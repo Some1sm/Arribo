@@ -60,3 +60,52 @@ func TestCombineRailLegs(t *testing.T) {
 		t.Errorf("journeys leaving before the request: %+v", r)
 	}
 }
+
+func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+	leg := func(agency, trip, line, from, fromKey, to, toKey string, board, alight int64, blat, blon, alat, alon float64) railLeg {
+		return railLeg{Agency: agency, Trip: trip, Line: line, Dir: 0,
+			BoardStop: from, BoardKey: fromKey, BoardName: from,
+			AlightStop: to, AlightKey: toKey, AlightName: to,
+			BoardLat: blat, BoardLon: blon, AlightLat: alat, AlightLon: alon,
+			Board: board, Alight: alight, Stops: 4}
+	}
+	origins := map[string]railEnd{"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró", Lat: 41.53, Lon: 2.44}}
+	dests := map[string]railEnd{"renfe\x00RIB": {Agency: "renfe", StopID: "RIB", Name: "Ribes de Freser", Lat: 42.30, Lon: 2.16}}
+
+	// Leg 1: Mataró -> Barcelona Clot (no direct connection to Ribes)
+	first := []railLeg{
+		leg("renfe", "r1", "R1", "MAT", "renfe:MAT", "CLOT", "renfe:CLOT", t0+600, t0+2400, 41.53, 2.44, 41.409, 2.187),
+	}
+	// Leg 2: Bus bridge Clot -> Vic (arrives Vic at t0+6000)
+	middle := []railLeg{
+		// Too tight after R1 (< 180s) -> must be skipped
+		leg("bus", "b_tight", "e12", "CLOT", "bus:CLOT", "VIC_B", "bus:VIC_B", t0+2500, t0+5500, 41.4092, 2.1872, 41.932, 2.249),
+		// Valid connection (~30m walk at Clot, ~50m walk at Vic)
+		leg("bus", "b_ok", "e12", "CLOT", "bus:CLOT", "VIC_B", "bus:VIC_B", t0+3000, t0+6000, 41.4092, 2.1872, 41.932, 2.249),
+	}
+	// Leg 3: R3 Vic -> Ribes de Freser
+	second := []railLeg{
+		leg("renfe", "r3", "R3", "VIC_R", "renfe:VIC_R", "RIB", "renfe:RIB", t0+6600, t0+9600, 41.9318, 2.2495, 42.30, 2.16),
+	}
+
+	if directOrOne := combineRailLegs(first, second, origins, dests, t0, 80); len(directOrOne) != 0 {
+		t.Fatalf("expected 0 direct/1-transfer routes, got %d", len(directOrOne))
+	}
+
+	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 two-transfer itinerary, got %d: %+v", len(got), got)
+	}
+	it := got[0]
+	if len(it.Legs) != 3 || it.Legs[1].Trip != "b_ok" {
+		t.Fatalf("expected 3 legs via b_ok, got %+v", it.Legs)
+	}
+	j := railItinJSON(it, t0, 80)
+	if j.Num("transfersCount") != 2 {
+		t.Fatalf("expected transfersCount=2, got %v", j.Num("transfersCount"))
+	}
+	if legs, _ := j.Get("legs").([]any); len(legs) != 3 {
+		t.Fatalf("expected 3 JSON legs, got %d", len(legs))
+	}
+}

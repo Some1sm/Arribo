@@ -2831,6 +2831,48 @@ body {
   border-color: var(--c10-primary);
 }
 
+.map-direction-legend[hidden] {
+  display: none;
+}
+
+.map-direction-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.9rem;
+  padding: 0.5rem 0.95rem;
+  margin-bottom: 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.map-dir-legend-label {
+  font-weight: 600;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+
+.map-dir-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.map-dir-legend-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-full);
+  background: var(--dir-dot-color, var(--brand));
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  flex-shrink: 0;
+}
+
 #map-container {
   width: 100%;
   max-width: 100%;

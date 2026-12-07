@@ -26,15 +26,18 @@ import (
 )
 
 const (
-	railPlanLeaveWindow  = 4 * 3600 // seconds after the departure instant
-	railPlanArriveWindow = 8 * 3600 // seconds after the departure instant
-	railChangeSec        = 180      // minimum change between trains
-	railChangeWalkMaxM   = 400      // a change may walk to another station this far
-	railWalkDetour       = 1.25     // straight-line distance to walking distance
-	railPlanMaxResults   = 5        // itineraries returned
-	railEndpointNearM    = 2500.0   // stations considered around a point
-	railEndpointPerOp    = 3        // nearest stations per operator around a point
-	railPlanQueryTimeout = 6 * time.Second
+	railPlanLeaveWindow     = 4 * 3600  // seconds after the departure instant
+	railPlanArriveWindow    = 8 * 3600  // seconds after the departure instant
+	railPlanExtLeaveWindow  = 12 * 3600 // fallback overnight/morning window when no trips found
+	railPlanExtArriveWindow = 16 * 3600
+	railBridgeMaxStopsPerOp = 12
+	railChangeSec           = 180    // minimum change between trains
+	railChangeWalkMaxM      = 400    // a change may walk to another station this far
+	railWalkDetour          = 1.25   // straight-line distance to walking distance
+	railPlanMaxResults      = 5      // itineraries returned
+	railEndpointNearM       = 2500.0 // stations considered around a point
+	railEndpointPerOp       = 3      // nearest stations per operator around a point
+	railPlanQueryTimeout    = 8 * time.Second
 )
 
 // railEnd is a station at one end of the journey, with the walk to or from it.
@@ -69,6 +72,7 @@ type railItin struct {
 	Legs            []railLeg
 	From, To        railEnd
 	ChangeWalkM     float64
+	ChangeWalks     []float64
 	Leave, Arrive   int64 // leaving the origin point, arriving at the destination point
 	WalkM, WalkSecs float64
 }
@@ -163,6 +167,225 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
 	}
 	return pickRailItins(out)
+}
+
+// combineRailLegs3 builds 2-transfer (3-leg) journeys: origin -> bridge -> dest,
+// used when 0-1 transfer routing finds no connection (e.g. during line cuts).
+func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64) []railItin {
+	if len(first) == 0 || len(middle) == 0 || len(second) == 0 {
+		return nil
+	}
+	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
+		e, ok := m[agency+"\x00"+stop]
+		return e, ok
+	}
+	// Index valid second legs by boarding station.
+	secByKey := map[string][]railLeg{}
+	for _, s := range second {
+		if _, ok := endOf(dests, s.Agency, s.AlightStop); ok {
+			secByKey[s.BoardKey] = append(secByKey[s.BoardKey], s)
+		}
+	}
+	if len(secByKey) == 0 {
+		return nil
+	}
+	type spot struct {
+		key      string
+		lat, lon float64
+	}
+	var secSpots []spot
+	for k, ls := range secByKey {
+		secSpots = append(secSpots, spot{k, ls[0].BoardLat, ls[0].BoardLon})
+	}
+	sort.Slice(secSpots, func(i, j int) bool { return secSpots[i].key < secSpots[j].key })
+
+	// Pair each middle leg with its best valid second leg, indexed by m.BoardKey.
+	type tail struct {
+		mid, sec railLeg
+		walk2    float64
+		dest     railEnd
+		arrive   int64
+	}
+	tailsByKey := map[string][]tail{}
+	for _, m := range middle {
+		if m.BoardKey == m.AlightKey {
+			continue
+		}
+		best := -1
+		var bestSec railLeg
+		var bestWalk2 float64
+		var bestArrive int64
+		for _, sp := range secSpots {
+			walk2 := 0.0
+			if sp.key != m.AlightKey {
+				walk2 = distM(m.AlightLat, m.AlightLon, sp.lat, sp.lon)
+				if walk2 > railChangeWalkMaxM {
+					continue
+				}
+			}
+			ready := m.alightAt() + railChangeSec + int64(walkSecsFor(walk2, speed))
+			for _, s := range secByKey[sp.key] {
+				if s.Trip == m.Trip || s.boardAt() < ready || s.BoardKey == m.BoardKey {
+					continue
+				}
+				d, _ := endOf(dests, s.Agency, s.AlightStop)
+				arrive := s.alightAt() + int64(walkSecsFor(d.WalkM, speed))
+				if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk2 < bestWalk2) {
+					best, bestSec, bestWalk2, bestArrive = 1, s, walk2, arrive
+				}
+			}
+		}
+		if best >= 0 {
+			d, _ := endOf(dests, bestSec.Agency, bestSec.AlightStop)
+			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], tail{
+				mid: m, sec: bestSec, walk2: bestWalk2, dest: d, arrive: bestArrive,
+			})
+		}
+	}
+	if len(tailsByKey) == 0 {
+		return nil
+	}
+	var midSpots []spot
+	for k, ts := range tailsByKey {
+		midSpots = append(midSpots, spot{k, ts[0].mid.BoardLat, ts[0].mid.BoardLon})
+	}
+	sort.Slice(midSpots, func(i, j int) bool { return midSpots[i].key < midSpots[j].key })
+
+	var out []railItin
+	for _, f := range first {
+		o, ok := endOf(origins, f.Agency, f.BoardStop)
+		if !ok {
+			continue
+		}
+		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
+		if leave < depart {
+			continue
+		}
+		best := -1
+		var bestTail tail
+		var bestWalk1 float64
+		var bestTotalWalk float64
+		var bestArrive int64
+		for _, sp := range midSpots {
+			walk1 := 0.0
+			if sp.key != f.AlightKey {
+				walk1 = distM(f.AlightLat, f.AlightLon, sp.lat, sp.lon)
+				if walk1 > railChangeWalkMaxM {
+					continue
+				}
+			}
+			ready := f.alightAt() + railChangeSec + int64(walkSecsFor(walk1, speed))
+			for _, tl := range tailsByKey[sp.key] {
+				if tl.mid.Trip == f.Trip || tl.sec.Trip == f.Trip || tl.mid.boardAt() < ready || tl.mid.BoardKey == f.BoardKey {
+					continue
+				}
+				totalWalk := walk1 + tl.walk2
+				if best < 0 || tl.arrive < bestArrive || (tl.arrive == bestArrive && totalWalk < bestTotalWalk) {
+					best, bestTail, bestWalk1, bestTotalWalk, bestArrive = 1, tl, walk1, totalWalk, tl.arrive
+				}
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		out = append(out, railItin{
+			Legs:        []railLeg{f, bestTail.mid, bestTail.sec},
+			From:        o,
+			To:          bestTail.dest,
+			ChangeWalkM: bestTotalWalk,
+			ChangeWalks: []float64{bestWalk1, bestTail.walk2},
+			Leave:       leave,
+			Arrive:      bestArrive,
+			WalkM:       o.WalkM + bestTail.dest.WalkM + bestTotalWalk,
+		})
+	}
+	for i := range out {
+		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
+	}
+	return pickRailItins(out)
+}
+
+// bridgeStopsForSecond collects boarding stations from second legs plus nearby
+// cross-operator transfer stops within railChangeWalkMaxM, capped per agency.
+func bridgeStopsForSecond(second []railLeg) map[string][]string {
+	type cand struct {
+		agency, stopID string
+		score          int
+	}
+	byStop := map[string]*cand{}
+	addCand := func(agency, stopID string, bonus int) {
+		k := agency + "\x00" + stopID
+		if c, ok := byStop[k]; ok {
+			c.score += bonus
+			return
+		}
+		byStop[k] = &cand{agency: agency, stopID: stopID, score: bonus}
+	}
+	type anchorPt struct {
+		lat, lon float64
+		count    int
+	}
+	seenCoord := map[[2]int]*anchorPt{}
+	for _, s := range second {
+		addCand(s.Agency, s.BoardStop, 2)
+		cell := [2]int{int(math.Floor(s.BoardLat * 500)), int(math.Floor(s.BoardLon * 500))}
+		if pt, ok := seenCoord[cell]; ok {
+			pt.count++
+		} else {
+			seenCoord[cell] = &anchorPt{lat: s.BoardLat, lon: s.BoardLon, count: 1}
+		}
+	}
+	allowed := map[string]bool{}
+	for _, info := range railPlanOperators() {
+		allowed[info.ID] = true
+	}
+	snap := getCatalogSearchSnapshot()
+	for _, pt := range seenCoord {
+		dLat := (railChangeWalkMaxM / 110574.0) * 1.05
+		cosLat := math.Cos(pt.lat * math.Pi / 180)
+		if cosLat < 0.1 {
+			cosLat = 0.1
+		}
+		dLon := (railChangeWalkMaxM / (111320.0 * cosLat)) * 1.05
+		minCLat := int(math.Floor((pt.lat - dLat) * 100))
+		maxCLat := int(math.Floor((pt.lat + dLat) * 100))
+		minCLon := int(math.Floor((pt.lon - dLon) * 100))
+		maxCLon := int(math.Floor((pt.lon + dLon) * 100))
+		for cLat := minCLat; cLat <= maxCLat; cLat++ {
+			for cLon := minCLon; cLon <= maxCLon; cLon++ {
+				for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
+					if !allowed[st.agency.ID] {
+						continue
+					}
+					if distM(pt.lat, pt.lon, st.lat, st.lon) <= railChangeWalkMaxM {
+						addCand(st.agency.ID, st.stopID, pt.count)
+					}
+				}
+			}
+		}
+	}
+	perOp := map[string][]cand{}
+	for _, c := range byStop {
+		perOp[c.agency] = append(perOp[c.agency], *c)
+	}
+	out := map[string][]string{}
+	for ag, list := range perOp {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].score != list[j].score {
+				return list[i].score > list[j].score
+			}
+			return list[i].stopID < list[j].stopID
+		})
+		if len(list) > railBridgeMaxStopsPerOp {
+			list = list[:railBridgeMaxStopsPerOp]
+		}
+		stops := make([]string, len(list))
+		for i, c := range list {
+			stops[i] = c.stopID
+		}
+		out[ag] = stops
+	}
+	return out
 }
 
 // pickRailItins sorts by arrival (then fewer changes, less walking, later
@@ -563,52 +786,113 @@ func (k *Worker) railPlanOp(args *Obj) (any, error) {
 		}
 		return out
 	}
-	var first, second []railLeg
 	var expOrigins, expDests map[string]railEnd
-	var queryErr error
-	// Run read-only GTFS SQLite queries outside the worker World lock so
-	// heavy planner queries cannot stall SIRI polling or PING heartbeats.
-	runQueries := func() {
-		for agency, stops := range byAgency(origins) {
-			tt, err := k.railTT.get(agency)
-			if err != nil {
-				continue
-			}
-			ls, err := tt.railLegsQuery(ctx, agency, stops, true, depart, depart+railPlanLeaveWindow)
-			if err != nil {
-				queryErr = err
-				return
-			}
-			first = append(first, ls...)
-		}
-		if preference != "direct_only" {
-			for agency, stops := range byAgency(dests) {
+	runPlan := func(leaveWin, arriveWin int64) ([]railItin, error) {
+		var first, second []railLeg
+		var queryErr error
+		// Run read-only GTFS SQLite queries outside the worker World lock so
+		// heavy planner queries cannot stall SIRI polling or PING heartbeats.
+		runQueries := func() {
+			for agency, stops := range byAgency(origins) {
 				tt, err := k.railTT.get(agency)
 				if err != nil {
 					continue
 				}
-				ls, err := tt.railLegsQuery(ctx, agency, stops, false, depart, depart+railPlanArriveWindow)
+				ls, err := tt.railLegsQuery(ctx, agency, stops, true, depart, depart+leaveWin)
 				if err != nil {
 					queryErr = err
 					return
 				}
-				second = append(second, ls...)
+				first = append(first, ls...)
+			}
+			if preference != "direct_only" {
+				for agency, stops := range byAgency(dests) {
+					tt, err := k.railTT.get(agency)
+					if err != nil {
+						continue
+					}
+					ls, err := tt.railLegsQuery(ctx, agency, stops, false, depart, depart+arriveWin)
+					if err != nil {
+						queryErr = err
+						return
+					}
+					second = append(second, ls...)
+				}
+			}
+			if expOrigins == nil {
+				expOrigins = k.expandRailEnds(ctx, origins)
+			}
+			if expDests == nil {
+				expDests = k.expandRailEnds(ctx, dests)
 			}
 		}
-		expOrigins = k.expandRailEnds(ctx, origins)
-		expDests = k.expandRailEnds(ctx, dests)
+		if k.w != nil {
+			k.w.await(runQueries)
+		} else {
+			runQueries()
+		}
+		if queryErr != nil {
+			return nil, queryErr
+		}
+		first = applyLiveRailDelays(first)
+		second = applyLiveRailDelays(second)
+		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed)
+		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
+			bridgeByAgency := bridgeStopsForSecond(second)
+			if len(bridgeByAgency) > 0 {
+				minFirstAlight := first[0].alightAt()
+				for _, f := range first[1:] {
+					if a := f.alightAt(); a < minFirstAlight {
+						minFirstAlight = a
+					}
+				}
+				maxSecondBoard := second[0].boardAt()
+				for _, s := range second[1:] {
+					if b := s.boardAt(); b > maxSecondBoard {
+						maxSecondBoard = b
+					}
+				}
+				if minFirstAlight < maxSecondBoard {
+					var middle []railLeg
+					var midErr error
+					runMid := func() {
+						for agency, stops := range bridgeByAgency {
+							tt, err := k.railTT.get(agency)
+							if err != nil {
+								continue
+							}
+							ls, err := tt.railLegsQuery(ctx, agency, stops, false, minFirstAlight, maxSecondBoard)
+							if err != nil {
+								midErr = err
+								return
+							}
+							middle = append(middle, ls...)
+						}
+					}
+					if k.w != nil {
+						k.w.await(runMid)
+					} else {
+						runMid()
+					}
+					if midErr == nil && len(middle) > 0 {
+						middle = applyLiveRailDelays(middle)
+						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed)
+					}
+				}
+			}
+		}
+		return itins, nil
 	}
-	if k.w != nil {
-		k.w.await(runQueries)
-	} else {
-		runQueries()
-	}
+
+	itins, queryErr := runPlan(railPlanLeaveWindow, railPlanArriveWindow)
 	if queryErr != nil {
 		return nil, queryErr
 	}
-	first = applyLiveRailDelays(first)
-	second = applyLiveRailDelays(second)
-	itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed)
+	if len(itins) == 0 && ctx.Err() == nil {
+		if ext, err := runPlan(railPlanExtLeaveWindow, railPlanExtArriveWindow); err == nil && len(ext) > 0 {
+			itins = ext
+		}
+	}
 	list := make([]any, 0, len(itins))
 	for _, it := range itins {
 		list = append(list, railItinJSON(it, depart, speed))
@@ -756,9 +1040,26 @@ func railItinJSON(it railItin, depart int64, speed float64) *Obj {
 	first, last := it.Legs[0], it.Legs[len(it.Legs)-1]
 	kind, transfers := "direct", 0.0
 	var transferWalk any = nil
+	var transferWalks []any
 	if len(it.Legs) > 1 {
-		kind, transfers = "transfer", 1
-		transferWalk = walk(first.AlightLat, first.AlightLon, last.BoardLat, last.BoardLon, first.AlightName, last.BoardName, it.ChangeWalkM)
+		kind, transfers = "transfer", float64(len(it.Legs)-1)
+		walk0 := it.ChangeWalkM
+		if len(it.ChangeWalks) > 0 {
+			walk0 = it.ChangeWalks[0]
+		}
+		transferWalk = walk(first.AlightLat, first.AlightLon, it.Legs[1].BoardLat, it.Legs[1].BoardLon, first.AlightName, it.Legs[1].BoardName, walk0)
+		if len(it.Legs) > 2 {
+			for i := 0; i < len(it.Legs)-1; i++ {
+				wM := 0.0
+				if i < len(it.ChangeWalks) {
+					wM = it.ChangeWalks[i]
+				}
+				if wM > 0 {
+					a, b := it.Legs[i], it.Legs[i+1]
+					transferWalks = append(transferWalks, walk(a.AlightLat, a.AlightLon, b.BoardLat, b.BoardLon, a.AlightName, b.BoardName, wM))
+				}
+			}
+		}
 	}
 	timingSource := "timetable"
 	if live {
@@ -796,6 +1097,9 @@ func railItinJSON(it railItin, depart int64, speed float64) *Obj {
 		"nextDepartureMinutes", mins(first.boardAt()-depart), "nextDepartureMins", mins(first.boardAt()-depart),
 		"isRealTime", live, "isFutureSchedule", false, "timingSource", timingSource,
 	)
+	if len(transferWalks) > 0 {
+		out.Set("transferWalks", transferWalks)
+	}
 	out.Set("fare", itineraryFare(out))
 	return out
 }
@@ -823,7 +1127,7 @@ func (s *Server) railPlanFor(typedFrom, typedTo, origin, destination any, explic
 		"departUnix", math.Floor(departMs/1000),
 		"walkingSpeed", parseFloatJS(or(speed, "80")), "maxWalkingDistance", parseFloatJS(or(maxWalk, "2000")),
 		"preference", jsString(or(preference, "fastest")))
-	data, err := s.historyQuery("planRail", args, 10000)
+	data, err := s.historyQuery("planRail", args, 12000)
 	if err != nil {
 		return nil, false
 	}

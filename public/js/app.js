@@ -738,6 +738,7 @@ class TransitApp {
         this.activeDirection,
         cached.geometryEstimated === undefined ? null : { estimated: Boolean(cached.geometryEstimated), source: String(cached.geometrySource || '') }
       );
+      this.renderMapDirectionLegend(cached, isBoth, lineColor, secondaryColor);
     } else if (this.activeLineData) {
       const etaMins = document.getElementById('target-countdown');
       if (etaMins) {
@@ -749,6 +750,54 @@ class TransitApp {
     this.refreshAllData(true).finally(() => {
       document.querySelectorAll('.btn-direction.loading, .btn-stops-dir-tab.loading').forEach(b => b.classList.remove('loading'));
     });
+  }
+
+  renderMapDirectionLegend(lData, isBoth, primaryColor, secondaryColor) {
+    const legend = document.getElementById('map-direction-legend');
+    if (!legend) return;
+    const dirs = (lData?.allDirections && lData.allDirections.length >= 2)
+      ? lData.allDirections
+      : (lData?.directions || []);
+    const hasTwoDirs = dirs.length >= 2 || Boolean(lData?.secondaryStops?.length || lData?.secondaryCoords?.length);
+    if (!isBoth || !hasTwoDirs) {
+      legend.hidden = true;
+      legend.replaceChildren();
+      return;
+    }
+
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    legend.hidden = false;
+    legend.replaceChildren();
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'map-dir-legend-label';
+    labelEl.textContent = t('map.dirLegendLabel');
+    legend.appendChild(labelEl);
+
+    const items = [
+      {
+        name: dirs[0]?.name || t('app.dirN', { id: 1 }),
+        color: primaryColor || 'var(--c10-primary)'
+      },
+      {
+        name: dirs[1]?.name || t('app.dirN', { id: 2 }),
+        color: secondaryColor || 'var(--brand)'
+      }
+    ];
+
+    for (const item of items) {
+      const chip = document.createElement('span');
+      chip.className = 'map-dir-legend-item';
+      const dot = document.createElement('span');
+      dot.className = 'map-dir-legend-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.style.setProperty('--dir-dot-color', item.color);
+      const text = document.createElement('span');
+      text.textContent = item.name;
+      chip.appendChild(dot);
+      chip.appendChild(text);
+      legend.appendChild(chip);
+    }
   }
 
   getContrastColor(hex) {
@@ -836,6 +885,7 @@ class TransitApp {
           this.renderRouteTimeline(lData, targetId);
           this.setStopsViewMode(this.stopsViewMode || 'schematic');
           this.renderStopsBrowser(lData, this.activeLineId);
+          this.renderMapDirectionLegend(lData, String(this.activeDirection) === 'both', lData.color, lData.secondaryColor);
         }
       }
       // An open stop window is redrawn from the departures cache (works from both line view and landing).
@@ -2006,6 +2056,7 @@ class TransitApp {
           dir,
           lData.geometryEstimated === undefined ? null : { estimated: Boolean(lData.geometryEstimated), source: String(lData.geometrySource || '') }
         );
+        this.renderMapDirectionLegend(lData, isBoth, lineColor, secondaryColor);
         this.mapController.updateBusMarkers(
           this.activeBuses, 
           lineColor, 
