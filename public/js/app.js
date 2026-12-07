@@ -229,10 +229,12 @@ class TransitApp {
   }
 
   updateThemeButton() {
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const btn = document.getElementById('btn-theme-toggle');
     if (btn) {
-      btn.setAttribute('aria-label', `Canviar a mode ${this.currentTheme === 'dark' ? 'clar' : 'fosc'}`);
-      btn.setAttribute('title', `Canviar a mode ${this.currentTheme === 'dark' ? 'clar' : 'fosc'}`);
+      const label = t(this.currentTheme === 'dark' ? 'index.themeToLight' : 'index.themeToDark');
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
     }
   }
 
@@ -625,7 +627,8 @@ class TransitApp {
       const activeStop = this.allStops.find(s => String(s.id || s.mouteStopId || s.code) === String(activeTargetId)) || this.allStops[0];
       const stopName = activeStop?.name || t('stop.selected');
       const stopCode = activeStop?.code || activeStop?.id || '...';
-      const destName = lineObj?.directions?.[0]?.name || lineObj?.name || t('common.destination');
+      const activeDirObj = (lineObj?.directions || []).find(d => String(d.dirId ?? d.id) === String(this.activeDirection)) || lineObj?.directions?.[0];
+      const destName = activeDirObj?.name || lineObj?.name || t('common.destination');
       this.renderTargetCardLoading(cached || lineObj, stopName, stopCode, destName);
     }
 
@@ -640,10 +643,20 @@ class TransitApp {
 
   switchDirection(dirId, opts = {}) {
     if (!dirId || dirId === this.activeDirection) return;
+    if (this.activeDirection !== 'both') {
+      this._lastSingleDir = this.activeDirection;
+    }
     if (!opts.auto) {
       this._autoPickActiveDirLine = null;
     }
     this.activeDirection = String(dirId);
+    if (this.activeDirection !== 'both') {
+      this._scheduleDir = this.activeDirection;
+      if (this._scheduleData) {
+        this._scheduleStopId = '';
+        this.renderLineSchedule();
+      }
+    }
     this.selectedVehicleId = null;
     this.mapController?.clearVehicleTrail();
 
@@ -1643,12 +1656,16 @@ class TransitApp {
 
     // 3. Find upstream approaching buses strictly ordered by proximity to target stop
     if (stopSeq !== null) {
+      const wantDir = (dep.direction !== undefined && dep.direction !== null && String(dep.direction) !== '') ? String(dep.direction) : null;
       const upstreamBuses = buses.filter(b => {
-        const bSeq = b.fromSeq || b.currentStopSeq || 0;
-        return bSeq <= stopSeq;
+        if (wantDir && b.direction !== undefined && b.direction !== null && String(b.direction) !== '' && String(b.direction) !== wantDir) {
+          return false;
+        }
+        const bSeq = Number(b.fromSeq || b.currentStopSeq || 0);
+        return bSeq > 0 && bSeq <= stopSeq;
       }).sort((a, b) => {
-        const aSeq = a.fromSeq || a.currentStopSeq || 0;
-        const bSeq = b.fromSeq || b.currentStopSeq || 0;
+        const aSeq = Number(a.fromSeq || a.currentStopSeq || 0);
+        const bSeq = Number(b.fromSeq || b.currentStopSeq || 0);
         return bSeq - aSeq; // Closest upstream bus first
       });
 
@@ -1882,6 +1899,18 @@ class TransitApp {
         }
       }
 
+      // Traffic segments are only measured for Mataró Bus lines.
+      const trafficBtn = document.getElementById('btn-map-toggle-traffic');
+      if (trafficBtn) {
+        const isMataro = !window.TransitUtils?.isRailLineId?.(lId);
+        trafficBtn.hidden = !isMataro;
+        if (!isMataro && this.isTrafficVisible) {
+          this.isTrafficVisible = false;
+          trafficBtn.classList.remove('active');
+          this.mapController?.toggleTrafficHeatmap(false);
+        }
+      }
+
       // 3. Asynchronously handle Target Stop ETA without delaying map transition
       etaPromise.then(etaRes => {
         if (this.activeLineId !== lId || this.activeDirection !== dir) return;
@@ -1901,7 +1930,8 @@ class TransitApp {
             this.renderTargetCard({
               targetStop: fallbackStop,
               nextBus: null,
-              upcomingDepartures: []
+              upcomingDepartures: [],
+              _railPending: Boolean(window.TransitUtils?.isRailLineId?.(lId))
             }, lineContext);
           }
         }
@@ -1978,15 +2008,16 @@ class TransitApp {
 
     if (statsContainer) {
       statsContainer._currentLineQuery = lData?.code || lData?.id || this.activeLineId || '';
+      statsContainer._currentAgencyId = lData?.agencyId || '';
       if (!statsContainer._boundClick) {
         statsContainer._boundClick = true;
         statsContainer.addEventListener('click', () => {
-          this.openJournalismModal(24, statsContainer._currentLineQuery);
+          this.openJournalismModal(24, statsContainer._currentLineQuery, statsContainer._currentAgencyId);
         });
         statsContainer.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            this.openJournalismModal(24, statsContainer._currentLineQuery);
+            this.openJournalismModal(24, statsContainer._currentLineQuery, statsContainer._currentAgencyId);
           }
         });
       }
@@ -2344,7 +2375,7 @@ class TransitApp {
     this.renderUpstreamOutageBanner(false);
 
     const esc = (v) => this.esc(v);
-    const trains = (Array.isArray(lData?.activeBuses) ? lData.activeBuses : []).filter(b => b && b.positionSource === 'gtfsrt');
+    const trains = (Array.isArray(lData?.activeBuses) ? lData.activeBuses : []).filter(b => b && !b.isGhostVehicle);
     const n = trains.length;
     const staleN = Number(lData?.railData?.staleTrains) || 0;
     const etaBigEl = document.getElementById('eta-big-display');
@@ -2518,7 +2549,18 @@ class TransitApp {
     try {
       container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('app.disruptionsLoading'))}</div>`;
       const res = await fetch('/api/disruptions').then(r => r.json());
-      const disruptions = (res.disruptions || []).filter(d => this.isDisruptionActive(d));
+      const mataroDisruptions = (res.disruptions || []).filter(d => this.isDisruptionActive(d));
+      const railAlerts = (this.activeLineId && Array.isArray(this.activeLineData?.railAlerts))
+        ? this.activeLineData.railAlerts.map(a => ({
+            title: a.header || a.title || '',
+            description: a.description || '',
+            affectedLines: Array.isArray(a.lines) && a.lines.length ? a.lines.join(', ') : (this.activeLineData?.code || ''),
+            affectedCities: this.activeLineData?.agency || '',
+            url: a.url || '',
+            active: true
+          }))
+        : [];
+      const disruptions = railAlerts.length > 0 ? [...railAlerts, ...mataroDisruptions] : mataroDisruptions;
       this._lastDisruptions = disruptions;
 
       this.renderDisruptionsList(disruptions, searchInput ? searchInput.value : '');
@@ -2570,9 +2612,12 @@ class TransitApp {
   // 1.5 JOURNALISM & HISTORICAL DELAY ANALYTICS
   // ==========================================
 
-  openJournalismModal(hours = 24, initialFilter = null) {
+  openJournalismModal(hours = 24, initialFilter = null, agencyId = null) {
     const params = new URLSearchParams();
     if (hours && Number(hours) !== 24) params.set('h', String(hours));
+    if (agencyId && agencyId !== 'mataro') {
+      params.set('xarxa', String(agencyId));
+    }
     if (initialFilter) params.set('q', String(initialFilter));
     const qs = params.toString() ? '?' + params.toString() : '';
     window.location.href = `/dades${qs}`;
@@ -2821,8 +2866,13 @@ class TransitApp {
     }
     this.updateTargetFavButton(stop.id || stop.code);
 
-    this.renderEtaDisplay(next, etaBigEl, etaClockEl, etaPillEl, etaStatusText);
-    this.renderDeparturesInto('departures-list-container', 'dep-count-badge', data.upcomingDepartures || []);
+    if (!data._railPending) {
+      this.renderEtaDisplay(next, etaBigEl, etaClockEl, etaPillEl, etaStatusText);
+      this.renderDeparturesInto('departures-list-container', 'dep-count-badge', data.upcomingDepartures || []);
+    } else {
+      if (etaBigEl) etaBigEl.innerHTML = '<span class="loading-spinner-inline" style="width:22px; height:22px; border-width:3px;"></span>';
+      if (etaClockEl) etaClockEl.textContent = t('stop.loadDepartures');
+    }
     this.renderRailPanel(lData);
   }
 
@@ -2998,9 +3048,11 @@ class TransitApp {
       const isFirstToday = dep.isToday === true && dep.isFirstOfDay === true && !dep.isRealTime && !dep.isEstimated;
       const isDiff = schedTime && schedTime !== clockTime && (!dep.isEstimated || dep.delaySource === 'upstream_propagated');
       const rawDelayMins = dep.delayMins !== undefined && dep.delayMins !== null ? Number(dep.delayMins) : 0;
-      const delayText = rawDelayMins >= 2
+      const isDelayedBand = dep.delayStatus ? dep.delayStatus === 'delayed' : rawDelayMins >= 2;
+      const isEarlyBand = dep.delayStatus ? dep.delayStatus === 'early' : rawDelayMins <= -1;
+      const delayText = isDelayedBand
         ? t('dep.late', { n: rawDelayMins })
-        : (rawDelayMins <= -1 ? t('dep.early', { n: Math.abs(rawDelayMins) }) : t('dep.onTime'));
+        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : t('dep.onTime'));
 
       const isLiveOrEstimated = Boolean(dep.isRealTime || dep.isEstimated || dep.vehicleId);
       const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(dep, targetStopSeq, targetStopId, idx) : null;
@@ -3081,9 +3133,9 @@ class TransitApp {
 
       let pillLabel;
       if (isRegulating) {
-        if (rawDelayMins >= 2) {
+        if (isDelayedBand) {
           pillLabel = delayText;
-        } else if (rawDelayMins <= -1) {
+        } else if (isEarlyBand) {
           pillLabel = t('dep.early', { n: Math.abs(rawDelayMins) });
         } else {
           pillLabel = `⏱️ ${t('dep.regulation')}`;
@@ -3093,7 +3145,7 @@ class TransitApp {
       } else if (isTomorrow) {
         pillLabel = t('dep.scheduled');
       } else if (dep.isEstimated) {
-        pillLabel = (rawDelayMins >= 2 || rawDelayMins <= -1) ? delayText : `⚡ ${t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
+        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
       } else if (dep.delayDiscarded) {
         // The operator published an impossible delay: say so, never "on time".
         pillLabel = t('trainPopup.delayDiscarded');
@@ -3108,8 +3160,8 @@ class TransitApp {
       if (dep.isCancelled) pillLabel = t('dep.cancelled');
 
       const pillClass = isRegulating
-        ? (rawDelayMins >= 2 ? 'delayed' : (rawDelayMins <= -1 ? 'early' : 'regulating'))
-        : ((isTomorrow || isFirstToday) ? 'scheduled' : (rawDelayMins >= 2 ? 'delayed' : (rawDelayMins <= -1 ? 'early' : (dep.delayStatus || 'on-time'))));
+        ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
+        : ((isTomorrow || isFirstToday) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (dep.delayStatus || 'on-time'))));
 
       const cleanDest = (dep.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim() || t('common.destination');
       let subtextHtml = '';
@@ -3149,7 +3201,7 @@ class TransitApp {
         subtextTitle = t('dep.tomorrowTitle', { time: clockTime });
       } else if (dep.isRealTime) {
         if (schedTime && isDiff) {
-          subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(schedTime)}</strong> <span class="dep-delay-note ${rawDelayMins >= 2 ? 'delay' : (rawDelayMins <= -1 ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
+          subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(schedTime)}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
           subtextTitle = t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
         } else {
           subtextHtml = `<span>🟢 ${this.esc(t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
@@ -3698,11 +3750,16 @@ class TransitApp {
             : null);
 
       if (isBoth && allDirs) {
+        const prefDir = this._lastSingleDir ? String(this._lastSingleDir) : null;
+        const hasPrefMatch = prefDir && allDirs.some(d => String(d.dirId ?? d.id) === prefDir && (d.stops || []).some(s => String(s.mouteStopId || s.id || s.code) === String(selectedId)));
+        let selectedAssigned = false;
         select.innerHTML = allDirs.map(d => {
+          const dId = String(d.dirId ?? d.id ?? '');
           const dirName = d.name || t('app.dirN', { id: d.dirId });
           const options = (d.stops || []).map(s => {
             const id = String(s.mouteStopId || s.id || s.code);
-            const isSel = id === String(selectedId);
+            const isSel = !selectedAssigned && id === String(selectedId) && (!hasPrefMatch || dId === prefDir);
+            if (isSel) selectedAssigned = true;
             return `<option value="${id}" ${isSel ? 'selected' : ''}>#${s.seq || ''} ${this.esc(s.name)}</option>`;
           }).join('');
           return `<optgroup label="${this.esc(dirName)}">${options}</optgroup>`;
@@ -4343,15 +4400,19 @@ class TransitApp {
               ${dockedBuses.length > 0 ? `
                 <div class="schematic-docked-buses-container">
                   ${dockedBuses.map(b => {
-                    const delayClass = (b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time');
-                    const badgeText = b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime'));
+                    const hasDelay = b.delayMins !== undefined && b.delayMins !== null;
+                    const delayClass = !hasDelay ? 'delay-neutral' : ((b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time'));
+                    const badgeText = hasDelay
+                      ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
+                      : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
+                    const chipId = b.vehicleRef || b.vehicleId;
                     const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
                     // Only a sourced fact gets a chip (see the fleet registry in app/schedules.go).
                     const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
                     return `
                       <div class="schematic-bus-chip docked ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
                         <span class="schematic-bus-pulse-dot"></span>
-                        <strong class="schematic-bus-id">#${this.esc(b.vehicleId)}</strong>
+                        <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
                         <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
                         ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
                         <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
@@ -4370,15 +4431,19 @@ class TransitApp {
               <div class="schematic-segment-line" style="background:${this.esc(lineColor)};"></div>
               <div class="schematic-segment-buses">
                 ${transitBuses.map(b => {
-                  const delayClass = (b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time');
-                  const badgeText = b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime'));
+                  const hasDelay = b.delayMins !== undefined && b.delayMins !== null;
+                  const delayClass = !hasDelay ? 'delay-neutral' : ((b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time'));
+                  const badgeText = hasDelay
+                    ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
+                    : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
+                  const chipId = b.vehicleRef || b.vehicleId;
                   const speedText = b.speedKmh ? `${Math.round(b.speedKmh)} km/h` : t('timeline.inTransit');
                   const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
                   const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
                   return `
                     <div class="schematic-bus-chip in-transit ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
                       <span class="schematic-transit-arrow">↓</span>
-                      <strong class="schematic-bus-id">#${this.esc(b.vehicleId)}</strong>
+                      <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
                       <span class="schematic-bus-speed">${this.esc(speedText)}</span>
                       <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
                       ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
@@ -4782,9 +4847,10 @@ class TransitApp {
     return window.TransitUtils?.isRailLineId?.(this.activeLineId) ? `${key}Rail` : key;
   }
 
-  async inspectStop(stopId, stopName, stopSeq = null) {
+  async inspectStop(stopId, stopName, stopSeq = null, dirId = null) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    this._inspectArgs = [stopId, stopName, stopSeq];
+    this._inspectArgs = [stopId, stopName, stopSeq, dirId];
+    this._resolvedStopDirection = dirId ? String(dirId) : null;
     const modal = document.getElementById('stop-modal-backdrop');
     const titleEl = document.getElementById('modal-stop-title');
     const subEl = document.getElementById('modal-stop-subtitle');
@@ -5043,9 +5109,11 @@ class TransitApp {
 
       const isDiff = schedTime && schedTime !== estTime && (!d.isEstimated || d.delaySource === 'upstream_propagated');
       const rawDelayMins = d.delayMins !== undefined && d.delayMins !== null ? Number(d.delayMins) : 0;
-      const delayText = rawDelayMins >= 2
+      const isDelayedBand = d.delayStatus ? d.delayStatus === 'delayed' : rawDelayMins >= 2;
+      const isEarlyBand = d.delayStatus ? d.delayStatus === 'early' : rawDelayMins <= -1;
+      const delayText = isDelayedBand
         ? t('dep.late', { n: rawDelayMins })
-        : (rawDelayMins <= -1 ? t('dep.early', { n: Math.abs(rawDelayMins) }) : t('dep.onTime'));
+        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : t('dep.onTime'));
 
       const isLiveOrEstimated = Boolean(d.isRealTime || d.isEstimated || d.vehicleId);
       const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(d, stopSeq, stopId, idx) : null;
@@ -5126,9 +5194,9 @@ class TransitApp {
 
       let pillLabel;
       if (isRegulating) {
-        if (rawDelayMins >= 2) {
+        if (isDelayedBand) {
           pillLabel = delayText;
-        } else if (rawDelayMins <= -1) {
+        } else if (isEarlyBand) {
           pillLabel = t('dep.early', { n: Math.abs(rawDelayMins) });
         } else {
           pillLabel = `⏱️ ${t('dep.regulation')}`;
@@ -5138,7 +5206,7 @@ class TransitApp {
       } else if (isTomorrow) {
         pillLabel = t('dep.scheduled');
       } else if (d.isEstimated) {
-        pillLabel = (rawDelayMins >= 2 || rawDelayMins <= -1) ? delayText : `⚡ ${t(d.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
+        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${t(d.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
       } else if (d.delayDiscarded) {
         // The operator published an impossible delay: say so, never "on time".
         pillLabel = t('trainPopup.delayDiscarded');
@@ -5153,8 +5221,8 @@ class TransitApp {
       if (d.isCancelled) pillLabel = t('dep.cancelled');
 
       const pillClass = isRegulating
-        ? (rawDelayMins >= 2 ? 'delayed' : (rawDelayMins <= -1 ? 'early' : 'regulating'))
-        : ((isTomorrow || isFirstToday) ? 'scheduled' : (rawDelayMins >= 2 ? 'delayed' : (rawDelayMins <= -1 ? 'early' : (d.delayStatus || 'on-time'))));
+        ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
+        : ((isTomorrow || isFirstToday) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (d.delayStatus || 'on-time'))));
 
       const cleanDest = (d.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim() || t('common.destination');
             let subtextHtml = '';
@@ -5194,7 +5262,7 @@ class TransitApp {
         subtextTitle = t('dep.tomorrowTitle', { time: estTime });
       } else if (d.isRealTime) {
         if (schedTime && isDiff) {
-          subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${schedTime}</strong> <span class="dep-delay-note ${rawDelayMins >= 2 ? 'delay' : (rawDelayMins <= -1 ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
+          subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${schedTime}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
           subtextTitle = t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
         } else {
           subtextHtml = `<span>🟢 ${this.esc(t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
@@ -5385,7 +5453,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
                     <div class="line-card-sub">
                       <span>${this.esc(l.agency || op.name)}</span>
                       <span>•</span>
-                      <span>${this.esc(l.lineRef ? t('common.train') : (l.directions ? t('common.directions', { n: l.directions.length }) : t('common.inService')))}</span>
+                      <span>${this.esc(String(l.mode || '').toLowerCase() === 'rail' ? t('common.train') : (l.directions ? t('common.directions', { n: l.directions.length }) : (l.mode || t('common.inService'))))}</span>
                     </div>
                   </div>
                 </div>
@@ -5843,8 +5911,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         e.preventDefault();
         const stopId = row.getAttribute('data-stop-id');
         const stopName = row.getAttribute('data-stop-name');
+        const dirId = row.getAttribute('data-dir-id');
         if (stopId) {
-          this.inspectStop(stopId, stopName);
+          this.inspectStop(stopId, stopName, null, dirId);
         }
       });
     }
@@ -5895,8 +5964,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
           e.preventDefault();
           const stopId = node.getAttribute('data-stop-id');
           const stopName = node.getAttribute('data-stop-name');
+          const dirId = node.getAttribute('data-dir-id');
           if (stopId) {
-            this.inspectStop(stopId, stopName);
+            this.inspectStop(stopId, stopName, null, dirId);
           }
         }
       });

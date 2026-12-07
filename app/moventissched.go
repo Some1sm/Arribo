@@ -63,7 +63,7 @@ func newMovSchedStore(dir string) *movSchedStore {
 // movDayType classifies a Madrid-local timestamp so weekday, Saturday, and
 // Sunday/holiday schedules never bleed into each other.
 func movDayType(now time.Time) string {
-	if isHoliday(now.UnixMilli()) {
+	if isRegionalHoliday(now.UnixMilli()) {
 		return "sun"
 	}
 	switch now.In(madrid).Weekday() {
@@ -111,6 +111,10 @@ func (s *movSchedStore) load() {
 }
 
 func (s *movSchedStore) save(force bool) {
+	s.saveAt(force, time.Now())
+}
+
+func (s *movSchedStore) saveAt(force bool, now time.Time) {
 	if s == nil || s.path == "" {
 		return
 	}
@@ -119,7 +123,6 @@ func (s *movSchedStore) save(force bool) {
 		s.mu.Unlock()
 		return
 	}
-	now := time.Now()
 	cp := make(map[string]*movSchedEntry, len(s.entries))
 	for k, e := range s.entries {
 		if e == nil || now.After(e.ExpiresAt) {
@@ -133,7 +136,7 @@ func (s *movSchedStore) save(force bool) {
 		cp[k] = &movSchedEntry{ByDest: bd, FetchedAt: e.FetchedAt, ExpiresAt: e.ExpiresAt}
 	}
 	s.dirty = false
-	s.lastSave = now
+	s.lastSave = time.Now()
 	s.mu.Unlock()
 
 	b, err := json.Marshal(movSchedFile{UpdatedAt: now, Entries: cp})
@@ -197,7 +200,7 @@ func (s *movSchedStore) record(stopID int, etas []movStopETA, now time.Time) {
 	}
 	s.mu.Unlock()
 	if changed {
-		s.save(false)
+		s.saveAt(false, now)
 	}
 }
 

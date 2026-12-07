@@ -184,6 +184,7 @@ func TestGencatDayWithoutTripsIsUnknown(t *testing.T) {
 	g.Crosswalk.LineIds = map[string]int{"C-10": 53}
 	g.Crosswalk.Stops = map[string]struct {
 		Gtfs string `json:"gtfs"`
+		Code string `json:"code"`
 	}{"7001": {Gtfs: "S1"}}
 	g.index()
 	sat := time.UnixMilli(localTimeToUtcDate(2026, 10, 28, 10, 0, 0))
@@ -224,5 +225,67 @@ func TestGencatCalendarGapWeekdayFallback(t *testing.T) {
 		if got := matched.In(madrid).Format("15:04"); got != tc.wantHH {
 			t.Errorf("C-10 stop %d at %02d:%02d: matched %s, want %s", tc.stopID, tc.h, tc.m, got, tc.wantHH)
 		}
+	}
+}
+
+func TestGencatC10DirectionTerminusCrosswalkAndHolidayFallback(t *testing.T) {
+	g := loadTestGencat(t)
+
+	// 1. Hospital de Mataró (7340) Dir 0 after last 20:15 bus must NOT leak Dir 1 arrivals (21:00/22:00).
+	afterLast := time.UnixMilli(localTimeToUtcDate(2026, 11, 7, 20, 25, 0)) // Mon 2026-12-07 20:25
+	if deps := g.upcomingDeparturesForDir(53, 7340, 0, afterLast, 180*time.Minute); len(deps) != 0 {
+		t.Errorf("7340 dir 0 at 20:25 should have 0 departures, got %v", deps)
+	}
+	// And Dir 1 at 7340 (drop-off terminus) must have 0 boardable departures.
+	midDay := time.UnixMilli(localTimeToUtcDate(2026, 11, 7, 12, 0, 0))
+	if deps := g.upcomingDeparturesForDir(53, 7340, 1, midDay, 180*time.Minute); len(deps) != 0 {
+		t.Errorf("7340 dir 1 (drop-off terminus) should have 0 boardable departures, got %v", deps)
+	}
+
+	// 2. Metro La Pau (19946) Dir 1 must resolve to PF08019210 (boardable Dir 1 origin),
+	//    while Dir 0 (drop-off terminus) must return 0 boardable departures.
+	if deps := g.upcomingDeparturesForDir(53, 19946, 1, midDay, 180*time.Minute); len(deps) == 0 {
+		t.Errorf("19946 dir 1 (Metro La Pau) should return boardable departures via spatial fallback")
+	}
+	if deps := g.upcomingDeparturesForDir(53, 19946, 0, midDay, 180*time.Minute); len(deps) != 0 {
+		t.Errorf("19946 dir 0 (drop-off terminus) should return 0 boardable departures, got %v", deps)
+	}
+
+	// 3. Montgat opposite-direction crosswalk stops (7198 Dir 1, 14353 Dir 0) and
+	//    Badalona relocated stops (7189, 7190 Dir 1) must resolve in their own direction.
+	for _, tc := range []struct {
+		stopID int
+		dirID  int
+	}{
+		{7198, 1},
+		{14353, 0},
+		{7189, 1},
+		{7190, 1},
+	} {
+		if deps := g.upcomingDeparturesForDir(53, tc.stopID, tc.dirID, midDay, 180*time.Minute); len(deps) == 0 {
+			t.Errorf("stop %d dir %d should resolve departures in its own direction", tc.stopID, tc.dirID)
+		}
+	}
+
+	// 4. Weekday public holiday (Tue 2026-12-08 La Immaculada) must use Sunday/holiday
+	//    service (5 trips: 08:15, 11:15, 14:15, 17:15, 20:15), NOT 20-trip weekday grid.
+	loadHolidays("../src/data/holidays.json")
+	t.Cleanup(func() {
+		holidaysData = nil
+		holidayCacheM.Lock()
+		holidayCache = map[int]map[string]bool{}
+		regionalHolidayCache = map[int]map[string]bool{}
+		holidayCacheM.Unlock()
+	})
+	dec8Morning := time.UnixMilli(localTimeToUtcDate(2026, 11, 8, 8, 0, 0)) // Tue 2026-12-08 08:00
+	holDeps := g.upcomingDeparturesForDir(53, 7340, 0, dec8Morning, 240*time.Minute)
+	if len(holDeps) != 2 || holDeps[0].In(madrid).Format("15:04") != "08:15" || holDeps[1].In(madrid).Format("15:04") != "11:15" {
+		t.Errorf("2026-12-08 (public holiday) expected [08:15, 11:15], got %v", holDeps)
+	}
+	// Mataró local holiday (Mon 2026-07-27 Les Santes) must NOT demote C-10 to Sunday service.
+	jul27Morning := time.UnixMilli(localTimeToUtcDate(2026, 6, 27, 8, 0, 0))
+	locHolDeps := g.upcomingDeparturesForDir(53, 7340, 0, jul27Morning, 180*time.Minute)
+	if len(locHolDeps) < 3 {
+		t.Errorf("2026-07-27 (Mataró-only local holiday) should keep weekday frequency, got %d deps", len(locHolDeps))
 	}
 }

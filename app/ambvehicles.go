@@ -50,7 +50,8 @@ type ambVeh struct {
 	Lat        float64   `json:"lat"`
 	Lon        float64   `json:"lon"`
 	VehID      string    `json:"vehId"`
-	ObservedAt time.Time `json:"observedAt"` // when AMB last returned this vehicle (zero falls back to snap.At)
+	ObservedAt time.Time `json:"observedAt"`       // when AMB last returned this vehicle (zero falls back to snap.At)
+	MoveAt     time.Time `json:"moveAt,omitempty"` // last time the vehicle moved > 10 m
 	SpeedKmh   float64   `json:"speedKmh,omitempty"`
 }
 
@@ -254,14 +255,16 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 				prev.MoveAt = obsAt
 				prev.MoveLat = v.Lat
 				prev.MoveLon = v.Lon
-			} else if dKm > 0.005 {
+			} else if dKm > 0.010 {
 				prev.MoveAt = obsAt
 				prev.MoveLat = v.Lat
 				prev.MoveLon = v.Lon
 			}
+			v.MoveAt = prev.MoveAt
 			v.SpeedKmh = prev.SpeedKmh
 			prev.Veh = v
 		} else {
+			v.MoveAt = obsAt
 			p.tracked[tk] = &ambTrackedVeh{
 				Veh:     v,
 				MoveAt:  obsAt,
@@ -502,10 +505,37 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 			break
 		}
 	}
+	if rt == nil && len(s.Routes[id]) > 0 {
+		// Fallback when AMB's routeId last digit does not match Trayecto:
+		// pick the route closest to (v.Lat, v.Lon).
+		bestKm := math.Inf(1)
+		for i := range s.Routes[id] {
+			cand := &s.Routes[id][i]
+			for _, st := range cand.Stops {
+				if d := haversineKm(v.Lat, v.Lon, st.Lat, st.Lon); d < bestKm {
+					bestKm = d
+					rt = cand
+				}
+			}
+		}
+	}
 	dest := ""
 	lat, lon := v.Lat, v.Lon
 	bearingVal := 0.0
 	dirID := v.Dir
+	var totalProgress any = nil
+	var fromSeq any = nil
+	var fromStop any = nil
+	var toStop any = nil
+	isTerminalLayover := false
+	stationaryDur := time.Duration(0)
+	if !v.MoveAt.IsZero() && now.After(v.MoveAt) {
+		stationaryDur = now.Sub(v.MoveAt)
+	}
+	stationaryBeforeDrop := time.Duration(0)
+	if !v.MoveAt.IsZero() && obsAt.After(v.MoveAt) {
+		stationaryBeforeDrop = obsAt.Sub(v.MoveAt)
+	}
 	if rt != nil {
 		dest = rt.Dest
 		bearingVal = movBearingNear(*rt, lat, lon)
@@ -513,14 +543,22 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 	}
 
 	isLive := age <= ambVehMaxAge
+	isStale := false
 	posSource := "operator_gps"
 	if !isLive {
-		// Extrapolate smoothly forward along the route from the last known GPS.
+		// Extrapolate smoothly forward along the route from the last known GPS,
+		// unless the bus was already stationary before AMB dropped it.
 		if rt == nil || len(rt.Stops) < 2 {
+			return nil
+		}
+		if stationaryBeforeDrop > 2*time.Minute {
 			return nil
 		}
 		startKm, ok := movKmNear(*rt, v.Lat, v.Lon)
 		if !ok {
+			return nil
+		}
+		if startKm <= rt.Stops[0].Km+0.15 || startKm >= rt.Stops[len(rt.Stops)-1].Km-0.15 {
 			return nil
 		}
 		speedKmh := v.SpeedKmh
@@ -540,6 +578,38 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 		}
 		lat, lon, bearingVal = movAt(*rt, projKm)
 		posSource = "gps_extrapolated"
+	} else if rt != nil && len(rt.Stops) >= 2 && stationaryDur > 2*time.Minute {
+		atStart := haversineKm(lat, lon, rt.Stops[0].Lat, rt.Stops[0].Lon) <= 0.15
+		atEnd := haversineKm(lat, lon, rt.Stops[len(rt.Stops)-1].Lat, rt.Stops[len(rt.Stops)-1].Lon) <= 0.15
+		if atStart || atEnd {
+			isTerminalLayover = true
+		} else if stationaryDur > 12*time.Minute {
+			return nil
+		}
+	}
+	if rt != nil && len(rt.Stops) >= 2 {
+		if km, ok := movKmNear(*rt, lat, lon); ok {
+			endKm := rt.Stops[len(rt.Stops)-1].Km
+			if endKm > rt.Stops[0].Km {
+				pct := math.Round((km - rt.Stops[0].Km) / (endKm - rt.Stops[0].Km) * 100)
+				pct = math.Max(0, math.Min(100, pct))
+				totalProgress = pct
+			}
+			idx := 0
+			for i := 1; i < len(rt.Stops); i++ {
+				if km < rt.Stops[i].Km {
+					break
+				}
+				idx = i
+			}
+			fromSeq = float64(idx + 1)
+			fromStop = strOrNil(rt.Stops[idx].Name)
+			if idx+1 < len(rt.Stops) {
+				toStop = strOrNil(rt.Stops[idx+1].Name)
+			} else {
+				toStop = strOrNil(rt.Stops[idx].Name)
+			}
+		}
 	}
 
 	ageSec := math.Max(0, age.Seconds())
@@ -559,16 +629,23 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 		"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
 		"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
 		"bearing", jsRound(bearingVal),
+		"compass", getCompassDirection(bearingVal),
+		"totalProgress", totalProgress,
+		"fromSeq", fromSeq,
+		"currentStopSeq", fromSeq,
+		"fromStop", fromStop,
+		"toStop", toStop,
 		"vehicleRef", strOrNil(v.VehID),
-		"stopName", nil,
+		"stopName", toStop,
 		"currentStatus", "IN_TRANSIT_TO",
+		"isTerminalLayover", isTerminalLayover,
 		"isEstimated", !isLive,
 		"isRealTime", isLive,
 		"isTheoretical", false,
 		"positionSource", posSource,
 		"predictionAgeSec", jsRound(ageSec),
 		"delayMins", nil,
-		"stale", false,
+		"stale", isStale,
 	)
 }
 

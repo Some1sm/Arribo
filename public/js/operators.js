@@ -33,20 +33,22 @@
   // Moventis (/api/moventis): followed when enabled; its own Dades scope
   // ("est": estimated buses, no delays yet).
   let movEnabled = false;
+  let movLoaded = false;
   let opsLoaded = false; // the train operators' answer has arrived (applyScope then knows every id)
   fetch('/api/moventis').then(r => (r.ok ? r.json() : null)).then(j => {
+    movLoaded = true;
     movEnabled = Boolean(j && j.enabled);
     // Not before the train operators are known: an early call would drop a
     // train scope asked for in the URL (?xarxa=fgc).
-    if (movEnabled && opsLoaded) {
+    if (opsLoaded) {
       if (lastOps.length) render();
       else applyScope([]);
     }
-  }).catch(() => {});
+  }).catch(() => { movLoaded = true; });
 
   function applyScope(ops) {
     const ids = ops.map(o => o.id).concat(movEnabled ? ['moventis'] : []);
-    if (scope !== 'all' && scope !== 'mataro' && !ids.includes(scope)) scope = 'all';
+    if (scope !== 'all' && scope !== 'mataro' && !ids.includes(scope) && (scope !== 'moventis' || movLoaded)) scope = 'all';
     const nextDadesScope = scope === 'all' ? 'all' : (scope === 'mataro' ? 'bus' : (scope === 'moventis' ? 'est' : 'rail'));
     const prevDadesScope = document.body.dataset.dadesScope;
     document.body.dataset.dadesScope = nextDadesScope;

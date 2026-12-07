@@ -165,6 +165,10 @@ func matchMovSched(sched []string, expected time.Time, maxEarly, maxLate time.Du
 // observation when an approaching bus (eta <= movDelayMaxApproach) matches a
 // scheduled departure from the Generalitat GTFS or moventis.es timetable.
 func (t *movDelayTracker) observe(lineID int, lineCode string, stopID int, etas []float64, sched []string, at time.Time, g *gcData) {
+	t.observeDir(lineID, lineCode, stopID, -1, etas, sched, at, g)
+}
+
+func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID int, etas []float64, sched []string, at time.Time, g *gcData) {
 	if t == nil || len(etas) == 0 || lineID <= 0 {
 		return
 	}
@@ -180,7 +184,7 @@ func (t *movDelayTracker) observe(lineID int, lineCode string, stopID int, etas 
 	var matched time.Time
 	src := ""
 	if g != nil {
-		if m, ok := g.nearestDeparture(lineID, stopID, expected, movDelayMaxEarly, movDelayMaxLate); ok {
+		if m, ok := g.nearestDepartureForDir(lineID, stopID, dirID, expected, movDelayMaxEarly, movDelayMaxLate); ok {
 			matched = m
 			src = "gencat_gtfs"
 		}

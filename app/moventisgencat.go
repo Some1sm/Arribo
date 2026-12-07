@@ -102,6 +102,7 @@ type gcData struct {
 		LineIds map[string]int `json:"lineIds"`
 		Stops   map[string]struct {
 			Gtfs string `json:"gtfs"`
+			Code string `json:"code"`
 		} `json:"stops"`
 	} `json:"crosswalk"`
 
@@ -110,7 +111,7 @@ type gcData struct {
 	removed   map[string]map[string]bool
 
 	mu      sync.Mutex
-	times   map[[2]int][]gcStopTime // (moventis line, moventis stop) -> departures; nil entry: unknown
+	times   map[[4]int][]gcStopTime // (moventis line, moventis stop, dirID, excludeTerminus) -> departures; nil entry: unknown
 	lineSvc map[int]map[string]bool // moventis line -> the services its trips use
 	effDate map[[2]string]string    // (lineID, YYYYMMDD) -> representative YYYYMMDD ("" = none)
 }
@@ -167,7 +168,7 @@ func (g *gcData) index() {
 			g.removed[id][d] = true
 		}
 	}
-	g.times = map[[2]int][]gcStopTime{}
+	g.times = map[[4]int][]gcStopTime{}
 	g.lineSvc = map[int]map[string]bool{}
 	for id, l := range g.byMovLine {
 		svc := map[string]bool{}
@@ -213,11 +214,107 @@ func gcClock(s string) int {
 	return h*3600 + m*60 + sec
 }
 
-// stopTimes is every published departure of Moventis line lineID at
-// Moventis stop stopID; ok is false when the line or the stop is not in the
-// file (the timetable then says nothing about it).
-func (g *gcData) stopTimes(lineID, stopID int) ([]gcStopTime, bool) {
-	key := [2]int{lineID, stopID}
+// resolveGtfsStopInDir resolves a Moventis stop ID to its GTFS stop ID in
+// direction dirID, falling back to stop_code matching (e.g. relocated detour
+// stops) and same-location proximity within 200 m (for opposite-direction
+// terminal/crosswalk pairs like Metro La Pau and Montgat).
+func (g *gcData) resolveGtfsStopInDir(line *gcLine, stopID, dirID int) string {
+	if line == nil {
+		return ""
+	}
+	cw := g.Crosswalk.Stops[strconv.Itoa(stopID)]
+	var target *gcDir
+	for i := range line.Directions {
+		if line.Directions[i].DirectionID == dirID {
+			target = &line.Directions[i]
+			break
+		}
+	}
+	if target == nil {
+		return cw.Gtfs
+	}
+	if cw.Gtfs != "" {
+		for _, st := range target.Stops {
+			if st.ID == cw.Gtfs {
+				return cw.Gtfs
+			}
+		}
+	}
+	if cw.Code != "" {
+		for _, st := range target.Stops {
+			if st.Code == cw.Code {
+				return st.ID
+			}
+		}
+	}
+	if cw.Gtfs != "" {
+		var refLat, refLon float64
+		foundRef := false
+		for i := range line.Directions {
+			for _, st := range line.Directions[i].Stops {
+				if st.ID == cw.Gtfs {
+					refLat, refLon, foundRef = st.Lat, st.Lon, true
+					break
+				}
+			}
+			if foundRef {
+				break
+			}
+		}
+		if foundRef {
+			bestID := ""
+			bestDist := 0.200 // km
+			for _, st := range target.Stops {
+				if d := haversineKm(refLat, refLon, st.Lat, st.Lon); d < bestDist {
+					bestDist = d
+					bestID = st.ID
+				}
+			}
+			if bestID != "" {
+				return bestID
+			}
+		}
+	}
+	return ""
+}
+
+// dirIDForRoute returns the Generalitat GTFS directionId matching movRoute rt,
+// -1 when unknown (rt has <2 stops or line is absent), or -2 when the line has
+// GTFS directions but none runs in the same direction as rt.
+func (g *gcData) dirIDForRoute(lineID int, rt movRoute) int {
+	line := g.byMovLine[lineID]
+	if line == nil || len(rt.Stops) < 2 {
+		return -1
+	}
+	a, b := rt.Stops[0], rt.Stops[len(rt.Stops)-1]
+	bestDir := -2
+	bestScore := math.Inf(1)
+	for _, d := range line.Directions {
+		if len(d.Stops) < 2 {
+			continue
+		}
+		da, db := d.Stops[0], d.Stops[len(d.Stops)-1]
+		same := haversineKm(a.Lat, a.Lon, da.Lat, da.Lon) + haversineKm(b.Lat, b.Lon, db.Lat, db.Lon)
+		rev := haversineKm(a.Lat, a.Lon, db.Lat, db.Lon) + haversineKm(b.Lat, b.Lon, da.Lat, da.Lon)
+		if same < rev && same < bestScore {
+			bestScore = same
+			bestDir = d.DirectionID
+		}
+	}
+	return bestDir
+}
+
+// stopTimesFor returns published stop times of Moventis line lineID at stopID,
+// optionally restricted to dirID (>= 0) and excluding final drop-off stops.
+func (g *gcData) stopTimesFor(lineID, stopID, dirID int, excludeTerminus bool) ([]gcStopTime, bool) {
+	if dirID == -2 {
+		return nil, false
+	}
+	excl := 0
+	if excludeTerminus {
+		excl = 1
+	}
+	key := [4]int{lineID, stopID, dirID, excl}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if v, hit := g.times[key]; hit {
@@ -226,15 +323,24 @@ func (g *gcData) stopTimes(lineID, stopID int) ([]gcStopTime, bool) {
 	var out []gcStopTime
 	line := g.byMovLine[lineID]
 	gtfs := g.Crosswalk.Stops[strconv.Itoa(stopID)].Gtfs
+	if dirID >= 0 {
+		gtfs = g.resolveGtfsStopInDir(line, stopID, dirID)
+	}
 	if line != nil && gtfs != "" {
 		out = []gcStopTime{}
 		for _, d := range line.Directions {
+			if dirID >= 0 && d.DirectionID != dirID {
+				continue
+			}
 			for _, t := range d.Trips {
 				if t.Pattern < 0 || t.Pattern >= len(d.Patterns) {
 					continue
 				}
 				pat := d.Patterns[t.Pattern].Stops
 				for i, si := range pat {
+					if excludeTerminus && i == len(pat)-1 {
+						continue
+					}
 					if si >= 0 && si < len(d.Stops) && d.Stops[si].ID == gtfs && i < len(t.Times) {
 						if sec := gcClock(t.Times[i]); sec >= 0 {
 							st := gcStopTime{service: t.Service.String(), sec: sec}
@@ -262,6 +368,13 @@ func (g *gcData) stopTimes(lineID, stopID int) ([]gcStopTime, bool) {
 	}
 	g.times[key] = out
 	return out, out != nil
+}
+
+// stopTimes is every published departure of Moventis line lineID at
+// Moventis stop stopID; ok is false when the line or the stop is not in the
+// file (the timetable then says nothing about it).
+func (g *gcData) stopTimes(lineID, stopID int) ([]gcStopTime, bool) {
+	return g.stopTimesFor(lineID, stopID, -1, false)
 }
 
 // lineRuns says whether the timetable has any trip of the line on date.
@@ -314,6 +427,9 @@ func (g *gcData) findRepresentativeDate(lineID int, d time.Time) string {
 		return ""
 	}
 	wantWD := d.Weekday()
+	if isRegionalHoliday(d.UnixMilli()) {
+		wantWD = time.Sunday
+	}
 	wantStr := d.Format("20060102")
 	monIdx := (int(wantWD) + 6) % 7
 
@@ -433,10 +549,11 @@ func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bo
 	return best, true
 }
 
-// upcomingDepartures returns all published departures of lineID at stopID
-// within [now-2m, now+horizon], sorted chronologically.
-func (g *gcData) upcomingDepartures(lineID, stopID int, now time.Time, horizon time.Duration) []time.Time {
-	sts, ok := g.stopTimes(lineID, stopID)
+// upcomingDeparturesForDir returns all published boardable departures of
+// lineID at stopID in direction dirID (< 0 means all directions) within
+// [now-2m, now+horizon], sorted chronologically and truncated to whole minutes.
+func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Time, horizon time.Duration) []time.Time {
+	sts, ok := g.stopTimesFor(lineID, stopID, dirID, true)
 	if !ok {
 		return nil
 	}
@@ -459,7 +576,7 @@ func (g *gcData) upcomingDepartures(lineID, stopID int, now time.Time, horizon t
 			if !st.runsOn(g, date) {
 				continue
 			}
-			t := time.UnixMilli(base).Add(time.Duration(st.sec) * time.Second)
+			t := time.UnixMilli(base).Add(time.Duration((st.sec/60)*60) * time.Second)
 			if t.Before(lo) || t.After(hi) {
 				continue
 			}
@@ -474,12 +591,21 @@ func (g *gcData) upcomingDepartures(lineID, stopID int, now time.Time, horizon t
 	return out
 }
 
-// nearestDeparture finds the published departure of lineID at stopID closest to
-// expected within [expected - maxLate, expected + maxEarly] (i.e. delay in
-// [-maxEarly, +maxLate]). Returns ok=false when the timetable has no entry for
-// this line's weekday or nothing lies in that window.
-func (g *gcData) nearestDeparture(lineID, stopID int, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
-	sts, ok := g.stopTimes(lineID, stopID)
+// upcomingDepartures returns all published departures of lineID at stopID
+// within [now-2m, now+horizon], sorted chronologically.
+func (g *gcData) upcomingDepartures(lineID, stopID int, now time.Time, horizon time.Duration) []time.Time {
+	return g.upcomingDeparturesForDir(lineID, stopID, -1, now, horizon)
+}
+
+// nearestDepartureForDir finds the published departure of lineID at stopID in
+// direction dirID (< 0 means all directions) closest to expected within
+// [expected - maxLate, expected + maxEarly]. Excludes final drop-off stops
+// when dirID >= 0 unless the stop is only a terminus in that direction.
+func (g *gcData) nearestDepartureForDir(lineID, stopID, dirID int, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
+	sts, ok := g.stopTimesFor(lineID, stopID, dirID, dirID >= 0)
+	if !ok && dirID >= 0 {
+		sts, ok = g.stopTimesFor(lineID, stopID, dirID, false)
+	}
 	if !ok {
 		return time.Time{}, false
 	}
@@ -501,7 +627,7 @@ func (g *gcData) nearestDeparture(lineID, stopID int, expected time.Time, maxEar
 			if !st.runsOn(g, date) {
 				continue
 			}
-			sched := time.UnixMilli(baseMs).Add(time.Duration(st.sec) * time.Second)
+			sched := time.UnixMilli(baseMs).Add(time.Duration((st.sec/60)*60) * time.Second)
 			delay := expected.Sub(sched)
 			if delay < -maxEarly || delay > maxLate {
 				continue
@@ -517,6 +643,14 @@ func (g *gcData) nearestDeparture(lineID, stopID int, expected time.Time, maxEar
 		}
 	}
 	return best, !best.IsZero()
+}
+
+// nearestDeparture finds the published departure of lineID at stopID closest to
+// expected within [expected - maxLate, expected + maxEarly] (i.e. delay in
+// [-maxEarly, +maxLate]). Returns ok=false when the timetable has no entry for
+// this line's weekday or nothing lies in that window.
+func (g *gcData) nearestDeparture(lineID, stopID int, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
+	return g.nearestDepartureForDir(lineID, stopID, -1, expected, maxEarly, maxLate)
 }
 
 // movDueFunc is the poller's view of the timetable for one stop: when each

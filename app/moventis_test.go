@@ -374,6 +374,10 @@ func TestCleanMovStopName(t *testing.T) {
 		"Rda. D´O`Donnell (Biblioteca Pompeu Fabra)":         "Rda. d'O'Donnell (Biblioteca Pompeu Fabra)",
 		"Rbla. de  Guipúscoa (Metro la Pau)":                 "Rbla. de Guipúscoa (Metro la Pau)",
 		"(Torrent de L´Ase) Prat de la Riba/Mare Déu  Núria": "(Torrent de l'Ase) Prat de la Riba/Mare Déu Núria",
+		"Av. del Marquès de Mont-Roig/Pl. Països Catalans (": "Av. del Marquès de Mont-Roig/Pl. Països Catalans",
+		"C. de Brusel.Les (Centre Comercial)":                "C. de Brussel·les (Centre Comercial)",
+		"Pl.De França":                                       "Pl. de França",
+		"Ctra. N-II (Centre Comercialcarrefour)":             "Ctra. N-II (Centre Comercial Carrefour)",
 	}
 	for in, want := range cases {
 		if got := cleanMovStopName(in); got != want {

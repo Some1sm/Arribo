@@ -953,12 +953,17 @@ var (
 	reMovElidedD     = regexp.MustCompile(`(^|[\s/(.])D'(\p{L})`)
 	reMovElidedL     = regexp.MustCompile(`([\s/.])L'(\p{L})`)
 	reMovElidedDEn   = regexp.MustCompile(`(?i)(^|[\s/(.])d'en(\s)`)
+	reMovJoinedPrep  = regexp.MustCompile(`(?i)\b(Pl|C|Av|Pg|Rda|Ctra)\.(De|Del|La|El)\b`)
+	reMovBruselLes   = regexp.MustCompile(`(?i)\bBrusel\.Les\b`)
+	reMovComCarref   = regexp.MustCompile(`(?i)Comercialcarrefour`)
 )
 
 // cleanMovStopName repairs legacy Moventis encoding artifacts in stop names:
 // broken apostrophes ("D¿Ocata", "L´Ajuntament", "O`Donnell"), title-cased
 // Catalan elisions ("D'Ocata" -> "d'Ocata", "de L'Ajuntament" -> "de l'Ajuntament",
-// "d'En Valls" -> "d'en Valls"), and runs of multiple spaces.
+// "d'En Valls" -> "d'en Valls"), joined abbreviations ("Pl.De" -> "Pl. de",
+// "Comercialcarrefour" -> "Comercial Carrefour"), truncated trailing "(",
+// and runs of multiple spaces.
 func cleanMovStopName(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -970,7 +975,20 @@ func cleanMovStopName(s string) string {
 	s = reMovElidedD.ReplaceAllString(s, "${1}d'${2}")
 	s = reMovElidedL.ReplaceAllString(s, "${1}l'${2}")
 	s = reMovElidedDEn.ReplaceAllString(s, "${1}d'en${2}")
-	return strings.Join(strings.Fields(s), " ")
+	s = reMovJoinedPrep.ReplaceAllStringFunc(s, func(m string) string {
+		dot := strings.IndexByte(m, '.')
+		if dot < 0 {
+			return m
+		}
+		return m[:dot+1] + " " + strings.ToLower(m[dot+1:])
+	})
+	s = reMovBruselLes.ReplaceAllString(s, "Brussel·les")
+	s = reMovComCarref.ReplaceAllString(s, "Comercial Carrefour")
+	s = strings.Join(strings.Fields(s), " ")
+	if strings.HasSuffix(s, "(") {
+		s = strings.TrimSpace(strings.TrimSuffix(s, "("))
+	}
+	return s
 }
 
 // movTitle turns "VILASSAR DE DALT" into "Vilassar De Dalt"-like title case
@@ -1404,13 +1422,15 @@ func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.
 			delete(p.preds, k)
 		}
 	}
-	// Collect scheduled HH:MM departures per line from both this stop's
-	// response (where real:"N" entries live under a full-route Dest label
-	// separate from the real:"S" entry's short Dest) and the 24h schedule cache.
-	schedByLine := map[int][]string{}
+	// Collect scheduled HH:MM departures per (line, direction) from both this
+	// stop's response and the 24h schedule cache so opposite directions never
+	// cross-contaminate delay scoring.
+	schedByLineDir := map[[2]string][]string{}
 	for _, e := range etas {
 		if followed[e.LineID] && len(e.Sched) > 0 {
-			schedByLine[e.LineID] = append(schedByLine[e.LineID], e.Sched...)
+			dirStr, _ := movMatchRoute(s.Routes[e.LineID], e.Dest)
+			k := [2]string{strconv.Itoa(e.LineID), dirStr}
+			schedByLineDir[k] = append(schedByLineDir[k], e.Sched...)
 		}
 	}
 	ob := movStopObs{At: at, Lines: map[int]movLineObs{}}
@@ -1438,18 +1458,27 @@ func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.
 			if s != nil {
 				code = s.Lines[e.LineID].Code
 			}
-			lineSched := schedByLine[e.LineID]
+			dirStr := numToString(float64(movDirectionOf(s.Routes[e.LineID], rt.Trayecto)))
+			dirKey := [2]string{strconv.Itoa(e.LineID), dirStr}
+			lineSched := schedByLineDir[dirKey]
 			if p.sched != nil {
 				if cached := p.sched.lookup(e.LineID, stopID, at); len(cached) > 0 {
 					merged := make([]string, 0, len(lineSched)+8)
 					merged = append(merged, lineSched...)
-					for _, list := range cached {
-						merged = append(merged, list...)
+					for dest, list := range cached {
+						if d, _ := movMatchRoute(s.Routes[e.LineID], dest); d == dirStr {
+							merged = append(merged, list...)
+						}
 					}
 					lineSched = merged
 				}
 			}
-			p.delays.observe(e.LineID, code, stopID, e.EtaSec, lineSched, at, gencatData())
+			gc := gencatData()
+			gcDir := -1
+			if gc != nil {
+				gcDir = gc.dirIDForRoute(e.LineID, rt)
+			}
+			p.delays.observeDir(e.LineID, code, stopID, gcDir, e.EtaSec, lineSched, at, gc)
 		}
 	}
 	if p.obs == nil {

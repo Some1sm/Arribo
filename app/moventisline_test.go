@@ -214,3 +214,40 @@ func TestMovArrivingNowInfersDelayFromCachedSchedule(t *testing.T) {
 		t.Fatalf("second bus expected sched 09:06 (+8 min delayed), got: %s", toJSON(second))
 	}
 }
+
+func TestMovPropagateDoesNotGraftOntoNextTripWhenBusAlreadyLiveDownstream(t *testing.T) {
+	routes := []movRoute{
+		{LineID: 53, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+			{ID: 7340, Name: "Hospital", Km: 0},
+			{ID: 7001, Name: "Camí Ral", Km: 10.0},
+		}},
+	}
+	now := time.Date(2026, 12, 7, 19, 0, 0, 0, madrid)
+	sched := newMovSchedStore(t.TempDir())
+	// Origin 7340 scheduled 18:30; downstream 7001 scheduled 18:55 and next trip 19:40.
+	sched.record(7340, []movStopETA{
+		{LineID: 53, Dest: "(C10) MATARÓ - BCN (PER LA NII)", Sched: []string{"18:30", "19:15"}},
+	}, now)
+	p := &movPoller{sched: sched}
+	// Upstream bus at 7340 is 15 min late (expected 18:45), observed 2m ago (fresh).
+	preds := map[[3]int]movPrediction{
+		{53, 1, 7340}: {LineID: 53, Trayecto: 1, StopID: 7340, EtaSec: []float64{0}, At: now.Add(-2 * time.Minute)},
+	}
+	// At downstream 7001, the 18:55 trip IS ALREADY LIVE (isRealTime: true), while 19:40 is theoretical.
+	t1855 := time.Date(2026, 12, 7, 18, 55, 0, 0, madrid)
+	t1910 := time.Date(2026, 12, 7, 19, 10, 0, 0, madrid)
+	t1940 := time.Date(2026, 12, 7, 19, 40, 0, 0, madrid)
+	liveDep := O(
+		"direction", "0",
+		"isRealTime", true,
+		"isTheoretical", false,
+		"aimedIso", isoString(t1855.UnixMilli()),
+		"expectedIso", isoString(t1910.UnixMilli()),
+	)
+	nextTheo := movTheoDep("Barcelona", "0", t1940, now)
+	deps := []any{liveDep, nextTheo}
+	movPropagateUpstreamDelay(p, preds, 53, 7001, routes, deps, now)
+	if !truthy(nextTheo.Get("isTheoretical")) || jsString(nextTheo.Get("departureTime")) != "19:40" {
+		t.Fatalf("expected next trip 19:40 to stay theoretical (not grafted from 18:30 bus), got %s", toJSON(nextTheo))
+	}
+}

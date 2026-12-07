@@ -3190,12 +3190,17 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.65rem;
   padding: 0.65rem 0.85rem;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xs);
   cursor: pointer;
   transition: all var(--transition-fast);
+}
+
+.stop-row-item .btn-inspect-stop {
+  flex-shrink: 0;
 }
 
 .stop-row-item:hover {
@@ -3249,7 +3254,13 @@ body {
   display: flex;
   align-items: center;
   gap: 0.65rem;
+  flex: 1;
   min-width: 0;
+}
+
+.stop-row-left > div {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .stop-seq-badge {
@@ -9583,6 +9594,11 @@ body {
 .schematic-bus-chip.delay-late .schematic-bus-badge {
   background: rgba(239, 68, 68, 0.2);
   color: #f87171;
+}
+
+.schematic-bus-chip.delay-neutral .schematic-bus-badge {
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
 }
 
 .schematic-bus-speed {

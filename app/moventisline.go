@@ -42,6 +42,11 @@ func movLineBuses(code, direction string, now time.Time) []any {
 		}
 		b.Set("lineId", movAgencyID+":"+code)
 		b.Set("vehicleId", b.Get("id"))
+		if vr := jsString(b.Get("vehicleRef")); vr != "" && code != "" {
+			if strings.HasSuffix(strings.ToLower(vr), strings.ToLower(code)) && len(vr) > len(code) {
+				b.Set("vehicleRef", strings.TrimSpace(vr[:len(vr)-len(code)]))
+			}
+		}
 		b.Set("direction", dir)
 		b.Set("toStop", b.Get("stopName"))
 		b.Set("ageSec", b.Get("predictionAgeSec"))
@@ -190,7 +195,7 @@ func movSchedTime(hhmm string, now time.Time) (time.Time, bool) {
 		cand = cand.Add(24 * time.Hour)
 		diff = cand.Sub(now)
 	}
-	if diff < -2*time.Minute || diff > 120*time.Minute {
+	if diff < -2*time.Minute || diff > 180*time.Minute {
 		return time.Time{}, false
 	}
 	return cand, true
@@ -254,7 +259,7 @@ func movInferPriorSched(sched []string, expected, now time.Time) (time.Time, boo
 	}
 	t0, t1 := uniq[0], uniq[1]
 	h := t1.Sub(t0)
-	if h < 10*time.Minute || h > 90*time.Minute {
+	if h < 10*time.Minute || h > 185*time.Minute {
 		return time.Time{}, false
 	}
 	if !expected.Before(t0.Add(-movDelayMaxEarly)) {
@@ -289,9 +294,7 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 	}
 	if !hasMatch && p != nil && p.sched != nil {
 		if byDest := p.sched.lookup(lineID, stopID, now); len(byDest) > 0 {
-			var allTimes []string
 			for dest, list := range byDest {
-				allTimes = append(allTimes, list...)
 				if d, _ := movMatchRoute(routes, dest); d == dirStr {
 					cachedDirTimes = append(cachedDirTimes, list...)
 				}
@@ -299,10 +302,18 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 			if len(cachedDirTimes) > 0 {
 				matched, hasMatch = matchMovSched(cachedDirTimes, expected, movDelayMaxEarly, movDelayMaxLate)
 			}
-			if !hasMatch && len(allTimes) > 0 {
-				matched, hasMatch = matchMovSched(allTimes, expected, movDelayMaxEarly, movDelayMaxLate)
+		}
+	}
+	gc := gencatData()
+	if !hasMatch && gc != nil {
+		gcDir := -1
+		for _, rt := range routes {
+			if numToString(float64(movDirectionOf(routes, rt.Trayecto))) == dirStr {
+				gcDir = gc.dirIDForRoute(lineID, rt)
+				break
 			}
 		}
+		matched, hasMatch = gc.nearestDepartureForDir(lineID, stopID, gcDir, expected, movDelayMaxEarly, movDelayMaxLate)
 	}
 	if !hasMatch {
 		combined := make([]string, 0, len(extraSched)+len(cachedDirTimes))
@@ -313,14 +324,11 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 		}
 	}
 	if !hasMatch {
-		if gc := gencatData(); gc != nil {
-			matched, hasMatch = gc.nearestDeparture(lineID, stopID, expected, movDelayMaxEarly, movDelayMaxLate)
-		}
-	}
-	if !hasMatch {
 		return
 	}
-	dMin := math.Round(expected.Sub(matched).Minutes())
+	expMin := expected.In(madrid).Truncate(time.Minute)
+	matchMin := matched.In(madrid).Truncate(time.Minute)
+	dMin := math.Round(expMin.Sub(matchMin).Minutes())
 	schedTime = matched.In(madrid).Format("15:04")
 	aimedIso = isoString(matched.UnixMilli())
 	delayMins = dMin
@@ -413,12 +421,10 @@ func movTheoDep(destTitle any, dirStr string, at, now time.Time) *Obj {
 // arrival.
 func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRoute, etas []movStopETA, age float64, now time.Time) (deps []any, claimed []movClaimed) {
 	schedByDir := map[string][]string{}
-	var allLiveSched []string
 	for _, e := range etas {
 		if e.LineID == lineID && len(e.Sched) > 0 {
 			dirStr, _ := movMatchRoute(routes, e.Dest)
 			schedByDir[dirStr] = append(schedByDir[dirStr], e.Sched...)
-			allLiveSched = append(allLiveSched, e.Sched...)
 		}
 	}
 	// Pass 1: live real-time predictions.
@@ -429,9 +435,6 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 		dirStr, cleanDest := movMatchRoute(routes, e.Dest)
 		destTitle := strOrNil(cleanDest)
 		dirSched := schedByDir[dirStr]
-		if len(dirSched) == 0 {
-			dirSched = allLiveSched
-		}
 		for _, sec := range e.EtaSec {
 			left := sec - age
 			if left < -movPassedTolSec {
@@ -614,22 +617,48 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 
 			lineDeps = movFilterDepsByDir(lineDeps, direction, routes, stopNum)
 
-			// 4. Last-resort fallback: bundled Generalitat timetable so stops
-			// never show empty "0 sortides" if moventis.es is throttled/down.
-			if len(lineDeps) == 0 {
+			// Determine if the stop is strictly a drop-off-only terminus for the
+			// requested direction so we never fabricate outbound departures there.
+			isDropOnlyForDir := false
+			if direction != "" && direction != "both" {
+				for _, rt := range routes {
+					if numToString(float64(movDirectionOf(routes, rt.Trayecto))) != direction || len(rt.Stops) < 2 {
+						continue
+					}
+					lastIdx := len(rt.Stops) - 1
+					if rt.Stops[lastIdx].ID == stopNum {
+						boardable := false
+						for i := 0; i < lastIdx; i++ {
+							if rt.Stops[i].ID == stopNum {
+								boardable = true
+								break
+							}
+						}
+						if !boardable {
+							isDropOnlyForDir = true
+						}
+					}
+				}
+			}
+
+			// 4. Last-resort fallback: bundled Generalitat timetable (direction-scoped,
+			// excluding final drop-off stops) so boardable stops do not show empty
+			// when moventis.es has no upcoming slot in view or is throttled/down.
+			if len(lineDeps) == 0 && !isDropOnlyForDir {
 				if gc := gencatData(); gc != nil {
-					times := gc.upcomingDepartures(id, stopNum, now, 120*time.Minute)
 					destFallback := ""
 					dirFallback := "0"
+					gcDir := -1
 					for _, rt := range routes {
 						dStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
 						if direction != "" && direction != "both" && dStr != direction {
 							continue
 						}
-						for _, st := range rt.Stops {
-							if st.ID == stopNum {
+						for i, st := range rt.Stops {
+							if st.ID == stopNum && i < len(rt.Stops)-1 {
 								destFallback = movTitle(rt.Dest)
 								dirFallback = dStr
+								gcDir = gc.dirIDForRoute(id, rt)
 								break
 							}
 						}
@@ -638,6 +667,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 						}
 					}
 					if destFallback != "" {
+						times := gc.upcomingDeparturesForDir(id, stopNum, gcDir, now, 180*time.Minute)
 						for _, at := range times {
 							note = ""
 							lineDeps = append(lineDeps, movTheoDep(strOrNil(destFallback), dirFallback, at, now))
@@ -665,7 +695,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 	)
 }
 
-const movUpstreamMaxAge = 15 * time.Minute
+const movUpstreamMaxAge = 8 * time.Minute
 
 // movSnapshotPreds returns a copy of the freshest prediction map available:
 // p.preds (which includes recent interactive stop clicks recorded by
@@ -718,9 +748,27 @@ func movPropagateUpstreamDelay(p *movPoller, preds map[[3]int]movPrediction, lin
 		}
 		dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
 		var cands []*theoCand
+		var liveSchedTimes []time.Time
 		for _, raw := range deps {
 			o, ok := raw.(*Obj)
-			if !ok || !truthy(o.Get("isTheoretical")) || truthy(o.Get("isRealTime")) || jsString(o.Get("direction")) != dirStr {
+			if !ok || jsString(o.Get("direction")) != dirStr {
+				continue
+			}
+			if truthy(o.Get("isRealTime")) {
+				if iso := jsString(o.Get("aimedIso")); iso != "" {
+					if parsed, err := time.Parse(time.RFC3339Nano, iso); err == nil {
+						liveSchedTimes = append(liveSchedTimes, parsed)
+						continue
+					}
+				}
+				if iso := jsString(o.Get("expectedIso")); iso != "" {
+					if parsed, err := time.Parse(time.RFC3339Nano, iso); err == nil {
+						liveSchedTimes = append(liveSchedTimes, parsed)
+					}
+				}
+				continue
+			}
+			if !truthy(o.Get("isTheoretical")) {
 				continue
 			}
 			var at time.Time
@@ -793,6 +841,23 @@ func movPropagateUpstreamDelay(p *movPoller, preds map[[3]int]movPrediction, lin
 					}
 				}
 				if best == nil {
+					continue
+				}
+				// Guard against cross-trip grafting: if the upstream bus's expected
+				// scheduled slot at targetIdx is far from best.at or closer to an
+				// already-live departure at targetIdx, do not graft onto the next trip.
+				if bestErr > math.Max(15, estTravelMin*0.45) {
+					continue
+				}
+				estTargetSched := upSched.Add(time.Duration(estTravelMin * float64(time.Minute)))
+				ownedByLive := false
+				for _, lt := range liveSchedTimes {
+					if math.Abs(lt.Sub(estTargetSched).Minutes()) < bestErr && math.Abs(lt.Sub(estTargetSched).Minutes()) <= 20 {
+						ownedByLive = true
+						break
+					}
+				}
+				if ownedByLive {
 					continue
 				}
 				estAt := best.at.Add(upDelay)

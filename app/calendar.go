@@ -59,9 +59,10 @@ func (h *holidayYear) UnmarshalJSON(b []byte) error {
 }
 
 var (
-	holidaysData  map[string]*holidayYear
-	holidayCache  = map[int]map[string]bool{}
-	holidayCacheM sync.Mutex
+	holidaysData         map[string]*holidayYear
+	holidayCache         = map[int]map[string]bool{}
+	regionalHolidayCache = map[int]map[string]bool{}
+	holidayCacheM        sync.Mutex
 )
 
 func loadHolidays(path string) {
@@ -145,6 +146,25 @@ func holidaysForYear(year int) map[string]bool {
 	return set
 }
 
+func regionalHolidaysForYear(year int) map[string]bool {
+	holidayCacheM.Lock()
+	defer holidayCacheM.Unlock()
+	if s, ok := regionalHolidayCache[year]; ok {
+		return s
+	}
+	if y := holidaysData[strconv.Itoa(year)]; y != nil && y.hasRegional {
+		set := map[string]bool{}
+		for _, h := range y.Regional {
+			set[h.Date] = true
+		}
+		regionalHolidayCache[year] = set
+		return set
+	}
+	set := fallbackHolidayDatesForYear(year)
+	regionalHolidayCache[year] = set
+	return set
+}
+
 type holidayStatus struct{ regionalKnown, localKnown, known bool }
 
 func holidayYearStatus(year int) holidayStatus {
@@ -179,6 +199,13 @@ func isHolidayKnown(ms int64) bool {
 func isHoliday(ms int64) bool {
 	c := getDateComponents(ms)
 	return holidaysForYear(c.Year)[ymd(c.Year, c.Month, c.Day)]
+}
+
+// isRegionalHoliday reports whether ms falls on a Catalonia-wide or national
+// public holiday (excluding Mataró-only local holidays).
+func isRegionalHoliday(ms int64) bool {
+	c := getDateComponents(ms)
+	return regionalHolidaysForYear(c.Year)[ymd(c.Year, c.Month, c.Day)]
 }
 
 // holidayInfo returns nil when the date is not a modelled holiday.

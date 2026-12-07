@@ -9,8 +9,9 @@ func TestMovDelayTrackerObservesDeduplicatesAndReports(t *testing.T) {
 	dir := t.TempDir()
 	tr := newMovDelayTracker(dir)
 
-	// Base instant: 2026-11-24 10:00:00 Europe/Madrid
-	base := time.Date(2026, 11, 24, 10, 0, 0, 0, madrid)
+	// Base instant: today at 10:00:00 Europe/Madrid (stays within movDelayRetention on reload)
+	today := time.Now().In(madrid)
+	base := time.Date(today.Year(), today.Month(), today.Day(), 10, 0, 0, 0, madrid)
 
 	// Bus scheduled at 10:05 arrives in 8 min from 10:00 -> expected 10:08 -> +180 s (+3.0 min, on time).
 	tr.observe(53, "C-10", 7340, []float64{480}, []string{"10:05", "10:35"}, base, nil)

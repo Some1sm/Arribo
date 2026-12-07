@@ -403,3 +403,39 @@ func TestAmbMultiCatalogMatchingAndGencatCodeParse(t *testing.T) {
 		t.Fatalf("moventis_sarbus:A1 should only return sarbus1, got %s", toJSON(sarbusA1))
 	}
 }
+
+func TestAmbStationaryAndProgressFields(t *testing.T) {
+	rt1 := movRoute{LineID: 53, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+		{ID: 7340, Name: "Hospital", Lat: 41.555, Lon: 2.428, Km: 0},
+		{ID: 7001, Name: "Camí Ral", Lat: 41.490, Lon: 2.360, Km: 10.0},
+		{ID: 19946, Name: "Metro La Pau", Lat: 41.423, Lon: 2.206, Km: 27.0},
+	}}
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rt1}},
+	}
+	t0 := time.Now()
+	p := &ambVehPoller{}
+	// Mid-route moving bus: populates progress, fromSeq, compass.
+	p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.490, Lon: 2.360, VehID: "1306C-10", ObservedAt: t0}}, t0)
+	snap := p.snap.Load()
+	_ = snap
+	byLine := p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.490, Lon: 2.360, VehID: "1306C-10", ObservedAt: t0}}, t0)
+	obj := ambVehicleJSON(s, 53, s.Lines[53], byLine["c10"][0], t0, t0)
+	if obj == nil {
+		t.Fatal("expected non-nil active AMB vehicle")
+	}
+	if obj.Get("totalProgress") == nil || obj.Num("totalProgress") <= 0 || obj.Num("totalProgress") >= 100 {
+		t.Errorf("expected mid-route totalProgress in (0,100), got %v", obj.Get("totalProgress"))
+	}
+	if obj.Get("fromSeq") == nil || obj.ObjAt("compass") == nil || obj.ObjAt("compass").Str("label") == "" {
+		t.Errorf("expected fromSeq and compass.label populated, got %s", toJSON(obj))
+	}
+
+	// Stationary mid-route > 12 min must be dropped instead of marked live moving GPS.
+	t15 := t0.Add(15 * time.Minute)
+	byLine15 := p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.490, Lon: 2.360, VehID: "1306C-10", ObservedAt: t15}}, t15)
+	if dropped := ambVehicleJSON(s, 53, s.Lines[53], byLine15["c10"][0], t15, t15); dropped != nil {
+		t.Errorf("expected mid-route bus frozen >12m to be dropped, got %s", toJSON(dropped))
+	}
+}

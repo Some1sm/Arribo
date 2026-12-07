@@ -8,8 +8,12 @@ import (
 func TestMovSchedStoreRollingExpiryAndDayType(t *testing.T) {
 	dir := t.TempDir()
 	st := newMovSchedStore(dir)
-	// Wednesday 2026-11-25 15:00 Madrid
-	wed := time.Date(2026, 11, 25, 15, 0, 0, 0, madrid)
+	// First non-holiday weekday >= today at 15:00 Madrid (ExpiresAt stays > time.Now() on reload)
+	tNow := time.Now().In(madrid)
+	wed := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 15, 0, 0, 0, madrid)
+	for movDayType(wed) != "wkd" {
+		wed = wed.AddDate(0, 0, 1)
+	}
 	st.record(7018, []movStopETA{
 		{LineID: 53, Dest: "Barcelona", Sched: []string{"15:59", "16:44"}},
 	}, wed)
@@ -23,8 +27,12 @@ func TestMovSchedStoreRollingExpiryAndDayType(t *testing.T) {
 		t.Fatalf("expected 3 merged times, got %v", got)
 	}
 
-	// Saturday does not read Wednesday's weekday schedule.
-	sat := time.Date(2026, 11, 28, 10, 0, 0, 0, madrid)
+	// Next Saturday after wed does not read Wednesday's weekday schedule.
+	daysToSat := (int(time.Saturday) - int(wed.Weekday()) + 7) % 7
+	if daysToSat == 0 {
+		daysToSat = 7
+	}
+	sat := wed.AddDate(0, 0, daysToSat)
 	if gotSat := st.lookup(53, 7018, sat); gotSat != nil {
 		t.Fatalf("weekday schedule leaked into Saturday: %v", gotSat)
 	}

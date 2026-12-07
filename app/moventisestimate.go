@@ -73,7 +73,11 @@ func movEstimate(s *movStatic, lineIDs []int, preds map[[3]int]movPrediction, no
 			var prev *movPoint
 			for i := range pts {
 				pt := &pts[i]
-				if prev == nil || pt.t < prev.t-movDropSec {
+				dropTol := movDropSec
+				if prev != nil {
+					dropTol = math.Max(movDropSec, math.Abs(pt.age-prev.age)*0.15)
+				}
+				if prev == nil || pt.t < prev.t-dropTol {
 					km := pt.stop.Km - pt.t/3600*v
 					if prev == nil {
 						if km < rt.Stops[0].Km-movMaxApproachKm {
@@ -179,6 +183,25 @@ func movVehicleJSON(line movLine, rt movRoute, pt *movPoint, km float64, now tim
 	if code == "" {
 		code = numToString(float64(rt.LineID))
 	}
+	var totalProgress any = nil
+	var fromSeq any = nil
+	if len(rt.Stops) >= 2 {
+		endKm := rt.Stops[len(rt.Stops)-1].Km
+		if endKm > rt.Stops[0].Km {
+			pct := math.Round((km - rt.Stops[0].Km) / (endKm - rt.Stops[0].Km) * 100)
+			totalProgress = math.Max(0, math.Min(100, pct))
+		}
+		for i, st := range rt.Stops {
+			if st.ID == pt.stop.ID {
+				seq := i
+				if seq < 1 {
+					seq = 1
+				}
+				fromSeq = float64(seq)
+				break
+			}
+		}
+	}
 	return O(
 		"id", "EST_MOV_"+numToString(float64(rt.LineID))+"_"+numToString(float64(rt.Trayecto))+"_"+numToString(float64(pt.stop.ID)),
 		"agencyId", movAgencyID,
@@ -194,6 +217,10 @@ func movVehicleJSON(line movLine, rt movRoute, pt *movPoint, km float64, now tim
 		"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
 		"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
 		"bearing", jsRound(bearing),
+		"compass", getCompassDirection(bearing),
+		"totalProgress", totalProgress,
+		"fromSeq", fromSeq,
+		"currentStopSeq", fromSeq,
 		"stopName", strOrNil(pt.stop.Name),
 		"nextStopEtaSec", jsRound(pt.t),
 		"currentStatus", "IN_TRANSIT_TO",

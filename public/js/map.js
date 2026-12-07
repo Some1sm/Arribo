@@ -1391,20 +1391,24 @@ class TransitMap {
     if (bus && bus.positionSource === 'gtfsrt' && typeof window.buildTrainPopupHtml === 'function') {
       return window.buildTrainPopupHtml(bus, { name: bus.agency, attribution: bus.attribution });
     }
-    const isGhost = Boolean(ctx.isGhost);
+    const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
+    const isGhost = Boolean(ctx.isGhost) && !isPredEst;
     const isEst = Boolean(ctx.isEst);
     const isSecDir = Boolean(ctx.isSecDir);
     const busColor = ctx.busColor;
     const snapped = ctx.snapped || { lat: Number(bus.lat), lon: Number(bus.lon) };
     const bearingAngle = Math.round(Number(ctx.bearingAngle) || 0);
 
-      const compassLabel = bus.compass?.label || 'N/A';
+      const compassDirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const compassLabel = bus.compass?.label || (Number.isFinite(bearingAngle) ? compassDirs[Math.round(((bearingAngle % 360) + 360) % 360 / 45) % 8] : 'N/A');
       const coordsText = `${snapped.lat.toFixed(5)}°, ${snapped.lon.toFixed(5)}°`;
 
       const lineBadge = bus.lineCode || bus.lineId || ctx.lineCode || '';
+      const busDisplayId = bus.vehicleRef || bus.vehicleId || '';
       const fromStop = bus.fromStop ? escHtml(bus.fromStop) : '';
     const toStop = bus.toStop ? escHtml(bus.toStop) : (bus.destination ? escHtml(bus.destination) : '');
-    const progressNum = Math.max(0, Math.min(100, Math.round(Number(bus.totalProgress) || 0)));
+    const hasProgress = bus.totalProgress !== undefined && bus.totalProgress !== null && Number.isFinite(Number(bus.totalProgress));
+    const progressNum = hasProgress ? Math.max(0, Math.min(100, Math.round(Number(bus.totalProgress)))) : 0;
     // Speed telemetry honesty: only print a km/h figure when the field is an
     // actual finite measurement. Synthetic/estimated vehicles have no observed
     // speed -> show "—" flagged as estimated; a real vehicle with no speed ->
@@ -1428,7 +1432,8 @@ class TransitMap {
 
     let delayClass = 'on-time';
     let delayBadgeText = bus.delayFormatted || mapT('map.popup.onTime', null, 'Puntual');
-    const dMins = Number(bus.delayMins !== undefined ? bus.delayMins : (bus.delayMinutes !== undefined ? bus.delayMinutes : 0));
+    const hasDelayValue = bus.delayMins !== undefined && bus.delayMins !== null || bus.delayMinutes !== undefined && bus.delayMinutes !== null;
+    const dMins = Number(bus.delayMins !== undefined && bus.delayMins !== null ? bus.delayMins : (bus.delayMinutes !== undefined && bus.delayMinutes !== null ? bus.delayMinutes : 0));
 
     // A special service has no timetable: there is no delay to state.
     const isSpecial = Boolean(bus.isSpecialService);
@@ -1441,7 +1446,10 @@ class TransitMap {
     } else if (bus.isTerminalLayover || bus.delayStatus === 'regulating') {
       delayClass = 'layover';
       delayBadgeText = mapT('map.popup.regulating', null, 'Regulant');
-    } else if (bus.delayStatus === 'delayed' || dMins >= 2) {
+    } else if (bus.delayStatus === 'unknown' || !hasDelayValue) {
+      delayClass = 'unknown';
+      delayBadgeText = mapT('trainPopup.noDelay', null, 'Sense dada de retard');
+    } else if (bus.delayStatus === 'delayed' || (bus.delayStatus !== 'on_time' && dMins >= 2)) {
       delayClass = dMins >= 5 ? 'critical' : 'delayed';
       delayBadgeText = mapT('map.popup.delayLate', { n: dMins }, `+${dMins} min retard`);
     } else if (bus.delayStatus === 'early' || dMins <= -1) {
@@ -1482,9 +1490,13 @@ class TransitMap {
       : (isEst ? mapT('map.popup.statusEstimated', null, 'Estimació') : mapT('map.popup.statusLive', null, 'En directe'));
     const sourceTagText = isGhost
       ? mapT('map.popup.sourceGhost', null, '⚡ Horari Oficial (Sense GPS)')
-      : (isEst
-          ? mapT('map.popup.sourceDeadReckoning', null, 'Estimació per estima (GPS perdut)')
-          : mapT('map.popup.sourceLiveGps', null, 'GPS Directe (SIRI)'));
+      : (bus.positionSource === 'stop_predictions'
+          ? mapT('map.popup.sourceStopPreds', null, 'Posició estimada (previsions)')
+          : (isEst || bus.positionSource === 'gps_extrapolated'
+              ? mapT('map.popup.sourceDeadReckoning', null, 'Estimació per estima (GPS perdut)')
+              : (bus.positionSource === 'operator_gps'
+                  ? mapT('map.popup.sourceAmbGps', null, 'GPS en directe (AMB)')
+                  : mapT('map.popup.sourceLiveGps', null, 'GPS Directe (SIRI)'))));
 
     const popupHtml = bus.isTerminalLayover ? `
       <div class="map-popup-card">
@@ -1496,7 +1508,7 @@ class TransitMap {
             <div class="map-popup-title-text">
               <div class="map-popup-title">
                 ${lineBadge ? `<span class="map-popup-line-pill" style="background:${busColor || '#3b82f6'};">${escHtml(lineBadge)}</span>` : ''}
-                <span class="map-popup-bus-id">Bus ${bus.vehicleId ? `#${escHtml(bus.vehicleId)}` : ''}</span>
+                <span class="map-popup-bus-id">Bus ${busDisplayId ? `#${escHtml(busDisplayId)}` : ''}</span>
               </div>
               <div class="map-popup-subtitle" title="${escHtml(layoverSubtitle)}">${escHtml(layoverSubtitle)}</div>
             </div>
@@ -1573,7 +1585,7 @@ class TransitMap {
             <div class="map-popup-title-text">
               <div class="map-popup-title">
                 ${lineBadge ? `<span class="map-popup-line-pill" style="background:${busColor || 'var(--c10-primary)'};">${escHtml(lineBadge)}</span>` : ''}
-                <span class="map-popup-bus-id">Bus ${bus.vehicleId ? `#${escHtml(bus.vehicleId)}` : ''}</span>
+                <span class="map-popup-bus-id">Bus ${busDisplayId ? `#${escHtml(busDisplayId)}` : ''}</span>
               </div>
               <div class="map-popup-subtitle" title="${bus.destination ? escHtml(bus.destination) : ''}">
                 ${statusValSubtitle}
@@ -1652,7 +1664,7 @@ class TransitMap {
             </div>
           </div>
 
-          ${isSpecial ? '' : `
+          ${(isSpecial || !hasProgress) ? '' : `
           <div class="map-popup-metric-tile" title="${escHtml(mapT('map.popup.progressTitle', { pct: progressNum }))}">
             <div class="map-popup-metric-header">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -1734,6 +1746,10 @@ class TransitMap {
       return;
     }
 
+    const isTimetableGhost = b => Boolean(
+      b && (b.isGhostVehicle || b.isTheoretical ||
+        (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.positionSource !== 'stop_predictions' && b.positionSource !== 'gps_extrapolated'))
+    );
     const now = Date.now();
     const currentTripIds = new Set(activeBuses.map(b => this.busMarkerKey(b)));
     const activePhysicalVehIds = new Set(activeBuses.map(b => String(b.vehicleId || '').trim()).filter(Boolean));
@@ -1763,8 +1779,8 @@ class TransitMap {
           });
         }
 
-        // Invariant 3: If a live GPS bus is active on this direction and this was an estimated marker, purge it!
-        const isDirectionCovered = Boolean(obj.busData?.isEstimated && obj.busData?.direction !== undefined && activeDirsWithLiveGps.has(String(obj.busData.direction)));
+        // Invariant 3: If a live GPS bus is active on this direction and this was a timetable ghost marker, purge it!
+        const isDirectionCovered = Boolean(isTimetableGhost(obj.busData) && obj.busData?.direction !== undefined && activeDirsWithLiveGps.has(String(obj.busData.direction)));
 
         // A ghost/theoretical marker is merged back into `activeBuses` at the
         // app layer (see applyFleetSnapshot), so it normally stays in
@@ -1832,7 +1848,7 @@ class TransitMap {
         snapped = this.snapToPolyline(bus.lat, bus.lon, targetPolyline, prevSeg);
       }
 
-      const isGhost = Boolean(bus.isGhostVehicle || (bus.vehicleId && String(bus.vehicleId).startsWith('EST_')) || bus.isTheoretical);
+      const isGhost = isTimetableGhost(bus);
       const isEst = Boolean(bus.isEstimated);
       const reportedBearing = (bus.bearing !== undefined && bus.bearing !== null && Number.isFinite(Number(bus.bearing))) ? Number(bus.bearing) : null;
       const roadBearing = (snapped.bearing !== undefined && snapped.bearing !== null && Number.isFinite(Number(snapped.bearing))) ? Number(snapped.bearing) : null;
@@ -1880,7 +1896,7 @@ class TransitMap {
           // or within 1,200m to eliminate reconnection duplication!
           if (!bus.isEstimated && existingKey !== markerKey) {
             const exData = existingObj.busData;
-            const isExGhost = Boolean(exData?.isGhostVehicle || String(exData?.vehicleId || '').startsWith('EST_'));
+            const isExGhost = isTimetableGhost(exData);
             if (isExGhost && (String(exData?.direction) === String(bus.direction) || this.calculateDistanceMeters(snapped.lat, snapped.lon, Number(exData?.lat || 0), Number(exData?.lon || 0)) < 1200)) {
               this.map.removeLayer(existingObj.marker);
               this.busMarkersMap.delete(existingKey);
@@ -2003,7 +2019,9 @@ class TransitMap {
           maxWidth: 350,
           maxHeight: 520,
           autoPan: true,
-          autoPanPadding: [20, 20],
+          autoPanPaddingTopLeft: [24, 68],
+          autoPanPaddingBottomRight: [24, 52],
+          keepInView: true,
           closeButton: true
         });
         if (onBusClick) {
