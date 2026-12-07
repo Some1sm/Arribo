@@ -439,3 +439,44 @@ func TestAmbStationaryAndProgressFields(t *testing.T) {
 		t.Errorf("expected mid-route bus frozen >12m to be dropped, got %s", toJSON(dropped))
 	}
 }
+
+func TestMovAmbGpsStopDepsEstimatesETAFromLiveBus(t *testing.T) {
+	rt1 := movRoute{
+		Trayecto: 1, Dest: "Mataró",
+		Stops: []movStop{
+			{ID: 1001, Name: "Barcelona", Lat: 41.423, Lon: 2.206, Km: 0},
+			{ID: 7001, Name: "Vilassar", Lat: 41.505, Lon: 2.398, Km: 10.0},
+			{ID: 7218, Name: "Rda. de la República / Camí Ral", Lat: 41.536, Lon: 2.441, Km: 15.0},
+		},
+	}
+	now := time.Now()
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"c10": {{Line: "C-10", Dir: 1, Lat: 41.505, Lon: 2.398, VehID: "1306", SpeedKmh: 30, ObservedAt: now}},
+	}})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(nil) })
+
+	// Downstream stop 7218 (5 km ahead at 30 km/h -> ~10 min): gets live AMB GPS ETA.
+	deps, claimed := movAmbGpsStopDeps(nil, 53, "C-10", 7218, []movRoute{rt1}, nil, now)
+	if len(deps) != 1 || len(claimed) == 0 {
+		t.Fatalf("expected 1 estimated departure for downstream stop 7218, got deps=%d claimed=%d", len(deps), len(claimed))
+	}
+	d := deps[0].(*Obj)
+	if !truthy(d.Get("isRealTime")) || !truthy(d.Get("isEstimated")) || jsString(d.Get("etaSource")) != "amb_gps" {
+		t.Fatalf("unexpected AMB GPS departure flags: %s", toJSON(d))
+	}
+	if d.Num("minutesAway") < 8 || d.Num("minutesAway") > 12 {
+		t.Fatalf("expected ~10 min ETA for 5 km at 30 km/h, got %v", d.Get("minutesAway"))
+	}
+
+	// Upstream stop 1001 already passed: must return nothing.
+	if upDeps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 1001, []movRoute{rt1}, nil, now); len(upDeps) != 0 {
+		t.Fatalf("expected 0 departures for already-passed stop 1001, got %d", len(upDeps))
+	}
+
+	// Already-claimed Moventis prediction within dedup window: must not duplicate.
+	if dupDeps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7218, []movRoute{rt1}, claimed, now); len(dupDeps) != 0 {
+		t.Fatalf("expected 0 duplicate departures when already claimed, got %d", len(dupDeps))
+	}
+}

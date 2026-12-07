@@ -594,6 +594,15 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 				}
 			}
 
+			// 2b. Live AMB GPS fallback: if a bus is currently tracked via AMB GPS
+			// upstream of this stop and Moventis did not provide a prediction for it,
+			// estimate its arrival time from remaining route distance and speed.
+			if ambDeps, ambClaimed := movAmbGpsStopDeps(p, id, code, stopNum, routes, claimed, now); len(ambDeps) > 0 {
+				note = ""
+				lineDeps = append(lineDeps, ambDeps...)
+				claimed = append(claimed, ambClaimed...)
+			}
+
 			// 3. Rolling 24h schedule cache (DATA_DIR/moventis/schedules.json):
 			// supplements both live and fallback responses with cached day-type
 			// departures not already claimed by a live bus (even if late/early).
@@ -693,6 +702,131 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 		"note", strOrNil(note),
 		"attribution", movAttributionText(),
 	)
+}
+
+// movAmbGpsStopDeps estimates stop departures from live AMB GPS buses when
+// Moventis's per-stop prediction feed has no live slot for them.
+func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []movRoute, claimed []movClaimed, now time.Time) ([]any, []movClaimed) {
+	ap := ambVehLive.Load()
+	if ap == nil {
+		return nil, nil
+	}
+	asnap := ap.snap.Load()
+	if asnap == nil || now.Sub(asnap.At) > ambVehMaxAge {
+		return nil, nil
+	}
+	vs := asnap.ByLine[ambNormLine(code)]
+	if len(vs) == 0 {
+		return nil, nil
+	}
+	var out []any
+	var newClaimed []movClaimed
+	for _, v := range vs {
+		obsAt := v.ObservedAt
+		if obsAt.IsZero() {
+			obsAt = asnap.At
+		}
+		age := now.Sub(obsAt)
+		if age > ambVehMaxAge {
+			continue
+		}
+		var rt *movRoute
+		for i := range routes {
+			if routes[i].Trayecto == v.Dir {
+				rt = &routes[i]
+				break
+			}
+		}
+		if rt == nil && len(routes) > 0 {
+			bestKm := 1.5
+			for i := range routes {
+				cand := &routes[i]
+				for _, st := range cand.Stops {
+					if d := haversineKm(v.Lat, v.Lon, st.Lat, st.Lon); d < bestKm {
+						bestKm = d
+						rt = cand
+					}
+				}
+			}
+		}
+		if rt == nil || len(rt.Stops) < 2 {
+			continue
+		}
+		stopIdx := -1
+		for i, st := range rt.Stops {
+			if st.ID == stopNum {
+				stopIdx = i
+				break
+			}
+		}
+		if stopIdx < 0 {
+			continue
+		}
+		busKm, ok := movKmNear(*rt, v.Lat, v.Lon)
+		if !ok {
+			continue
+		}
+		// Skip buses sitting in layover at the origin terminus.
+		if busKm <= rt.Stops[0].Km+0.15 && !v.MoveAt.IsZero() && now.Sub(v.MoveAt) > 2*time.Minute {
+			continue
+		}
+		remKm := rt.Stops[stopIdx].Km - busKm
+		if remKm < -0.15 {
+			continue
+		}
+		remKm = math.Max(0, remKm)
+		stopsBetween := 0
+		for i := 0; i < stopIdx; i++ {
+			if rt.Stops[i].Km > busKm+0.05 {
+				stopsBetween++
+			}
+		}
+		speedKmh := v.SpeedKmh
+		if speedKmh < 12 || speedKmh > 65 {
+			speedKmh = movDefaultSpeedKmh
+		}
+		speedKmh = math.Max(18, math.Min(50, speedKmh))
+		etaSec := (remKm/speedKmh)*3600 + float64(stopsBetween)*15 - math.Max(0, age.Seconds())
+		if etaSec < 0 {
+			etaSec = 0
+		}
+		if etaSec > 90*60 {
+			continue
+		}
+		at := now.Add(time.Duration(etaSec) * time.Second)
+		dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
+		if movTimeClaimed(dirStr, at, claimed) || movTimeClaimed(dirStr, at, newClaimed) {
+			continue
+		}
+		matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, id, stopNum, dirStr, routes, at, now, nil)
+		newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: at})
+		if hasMatch {
+			newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: matched})
+		}
+		out = append(out, O(
+			"tripId", nil,
+			"vehicleId", strOrNil(v.VehID),
+			"destination", strOrNil(movCleanDest(rt.Dest, rt)),
+			"direction", dirStr,
+			"departureTime", at.In(madrid).Format("15:04"),
+			"scheduledTime", sTime,
+			"aimedIso", aIso,
+			"expectedIso", isoString(at.UnixMilli()),
+			"minutesAway", math.Floor(etaSec/60),
+			"delayMins", dMins,
+			"delayMinutes", dMins,
+			"delayStatus", dStatus,
+			"delayBadgeText", dBadge,
+			"delaySource", dSource,
+			"isRealTime", true,
+			"isEstimated", true,
+			"isTheoretical", false,
+			"isCancelled", false,
+			"etaSource", "amb_gps",
+			"predictionAgeSec", math.Round(math.Max(0, age.Seconds())),
+		))
+	}
+	return out, newClaimed
 }
 
 const movUpstreamMaxAge = 8 * time.Minute
