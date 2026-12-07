@@ -958,6 +958,8 @@ class PlannerPageApp {
 
       if (!data.success) {
         this.currentItineraries = [];
+        const scrollHint = document.getElementById('plan-scroll-hint');
+        if (scrollHint) scrollHint.style.display = 'none';
         const searchBox = document.getElementById('plan-search-box');
         if (searchBox) searchBox.classList.remove('has-results');
         this.setSecondaryOptionsVisibility(false);
@@ -973,6 +975,8 @@ class PlannerPageApp {
       this.currentItineraries = data.itineraries || [];
       this.journeyControls?.record();
       if (this.currentItineraries.length === 0) {
+        const scrollHint = document.getElementById('plan-scroll-hint');
+        if (scrollHint) scrollHint.style.display = 'none';
         const searchBox = document.getElementById('plan-search-box');
         if (searchBox) searchBox.classList.remove('has-results');
         this.setSecondaryOptionsVisibility(false);
@@ -1043,6 +1047,8 @@ class PlannerPageApp {
       if (err.name === 'AbortError' || requestId !== this.searchGeneration) return;
       console.error('Plan search error:', err);
       this.currentItineraries = [];
+      const scrollHint = document.getElementById('plan-scroll-hint');
+      if (scrollHint) scrollHint.style.display = 'none';
       const searchBox = document.getElementById('plan-search-box');
       if (searchBox) searchBox.classList.remove('has-results');
       this.setSecondaryOptionsVisibility(false);

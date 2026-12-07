@@ -2013,14 +2013,15 @@ class TransitMap {
           coneEl: busRoot ? busRoot.querySelector('.bus-heading-cone') : null,
           iconEl: busRoot ? busRoot.querySelector('.bus-icon-inner') : null
         };
+        const isNarrowPopup = typeof window !== 'undefined' && window.innerWidth <= 640;
         marker.bindPopup(() => this.buildBusPopupHtml(entry.busData, entry.popupCtx), {
           className: 'arribo-bus-popup',
-          minWidth: 290,
-          maxWidth: 350,
+          minWidth: isNarrowPopup ? 220 : 290,
+          maxWidth: isNarrowPopup ? 276 : 350,
           maxHeight: 520,
           autoPan: true,
-          autoPanPaddingTopLeft: [24, 68],
-          autoPanPaddingBottomRight: [24, 52],
+          autoPanPaddingTopLeft: isNarrowPopup ? [10, 56] : [24, 68],
+          autoPanPaddingBottomRight: isNarrowPopup ? [10, 24] : [24, 52],
           keepInView: true,
           closeButton: true
         });
