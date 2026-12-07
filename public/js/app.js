@@ -6507,11 +6507,13 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     this.networkMap.setLineCatalog(this.availableLines || []);
     this.networkMap.setOperatorNames(this.catalogOperators());
     this.networkMap.setTrainCatalog(this.catalogAllLines || []);
-    this.networkMap.setTrainsShown(this.readTrainsShown());
+    this.networkMapUserFilter = this.readNetworkMapFilter();
+    this.networkMap.setUserFilter(this.networkMapUserFilter);
     this.loadNetworkRailRoutes();
     // Honour a filter the visitor picked before scrolling the map into view.
     this.networkMap.setLineFilter(this.landingFilter || 'all');
     if (this.currentTheme) this.networkMap.setTheme(this.currentTheme);
+    this.renderNetworkTrainToggle();
 
     // Panning or zooming changes the area the trains are fetched for.
     this.networkTrainsSeq = this.networkTrainsSeq || 0;
@@ -6763,35 +6765,47 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       : t('netMap.busesLive', { total, live })) + trainText;
   }
 
-  readTrainsShown() {
-    try { return localStorage.getItem('arribo_network_trains') !== 'off'; } catch { return true; }
+  readNetworkMapFilter() {
+    const raw = window.TransitCookies?.getJSON?.('arribo_netmap_filter', null);
+    let hm = Array.isArray(raw?.hm) ? raw.hm.map(String) : null;
+    const ho = Array.isArray(raw?.ho) ? raw.ho.map(String) : [];
+    const ol = Array.isArray(raw?.ol) ? raw.ol.map(String) : [];
+    if (!hm) {
+      let legacyOff = false;
+      try { legacyOff = localStorage.getItem('arribo_network_trains') === 'off'; } catch {}
+      hm = legacyOff ? ['rail'] : [];
+    }
+    return {
+      hiddenModes: new Set(hm),
+      hiddenOps: new Set(ho),
+      onlyLines: new Set(ol)
+    };
+  }
+
+  saveNetworkMapFilter(state) {
+    const hm = Array.from(state?.hiddenModes || []);
+    const ho = Array.from(state?.hiddenOps || []);
+    const ol = Array.from(state?.onlyLines || []).slice(0, 30);
+    if (hm.length === 0 && ho.length === 0 && ol.length === 0) {
+      window.TransitCookies?.remove?.('arribo_netmap_filter');
+      try { localStorage.removeItem('arribo_network_trains'); } catch {}
+    } else {
+      window.TransitCookies?.setJSON?.('arribo_netmap_filter', { hm, ho, ol });
+    }
   }
 
   /**
-   * The "Trens" toggle above the network map: shown only while /api/trains
-   * has train data (polling on), so a Mataró-only deployment looks unchanged.
+   * Renders and binds the landing network map filter menu (transport modes,
+   * operators, line search/selection, saved via device cookies) alongside the
+   * bus-routes toggle.
    */
   renderNetworkTrainToggle() {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const btn = document.getElementById('network-map-trains-toggle');
     const map = this.networkMap;
-    if (!btn || !map) return;
-    btn.hidden = !map.trainFeed;
-    btn.setAttribute('aria-pressed', String(map.trainsShown));
-    btn.textContent = map.trainsShown ? t('netMap.hideTrains') : t('netMap.showTrains');
-    if (!btn.dataset.bound) {
-      btn.dataset.bound = '1';
-      btn.addEventListener('click', () => {
-        const next = !this.networkMap.trainsShown;
-        try { localStorage.setItem('arribo_network_trains', next ? 'on' : 'off'); } catch {}
-        this.networkMap.setTrainsShown(next);
-        this.renderNetworkTrainToggle();
-        this.updateNetworkMapBadge();
-      });
-    }
+    this.renderNetworkMapFilter();
     const busBtn = document.getElementById('network-map-bus-routes-toggle');
     const helpBtn = document.getElementById('network-map-bus-routes-help');
-    if (busBtn) {
+    if (busBtn && map) {
       const shown = Boolean(map.allBusRoutesShown);
       busBtn.setAttribute('aria-pressed', String(shown));
       busBtn.classList.toggle('active', shown);
@@ -6809,6 +6823,206 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       helpBtn.setAttribute('title', tip);
       helpBtn.setAttribute('aria-label', tip);
       helpBtn.setAttribute('data-tooltip', tip);
+    }
+  }
+
+  renderNetworkMapFilter() {
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    const wrap = document.getElementById('network-map-filter-wrap');
+    const btn = document.getElementById('network-map-filter-btn');
+    const countEl = document.getElementById('network-map-filter-count');
+    const menu = document.getElementById('network-map-filter-menu');
+    const resetBtn = document.getElementById('network-map-filter-reset');
+    const closeBtn = document.getElementById('network-map-filter-close');
+    const searchInput = document.getElementById('network-map-filter-search');
+    const modesEl = document.getElementById('network-map-filter-modes');
+    const opsEl = document.getElementById('network-map-filter-ops');
+    const linesEl = document.getElementById('network-map-filter-lines');
+    const modesSec = document.getElementById('network-map-filter-modes-section');
+    const opsSec = document.getElementById('network-map-filter-ops-section');
+    const linesSec = document.getElementById('network-map-filter-lines-section');
+    const emptyEl = document.getElementById('network-map-filter-empty');
+    if (!wrap || !btn || !menu || !modesEl || !opsEl || !linesEl) return;
+
+    if (!this.networkMapUserFilter) {
+      this.networkMapUserFilter = this.readNetworkMapFilter();
+    }
+    const state = this.networkMapUserFilter;
+    const activeCount = state.hiddenModes.size + state.hiddenOps.size + state.onlyLines.size;
+    btn.classList.toggle('active', activeCount > 0);
+    if (countEl) {
+      countEl.textContent = String(activeCount);
+      countEl.hidden = activeCount === 0;
+    }
+    if (resetBtn) resetBtn.hidden = activeCount === 0;
+
+    const closeMenu = () => {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    const openMenu = () => {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      this.renderNetworkMapFilterBody();
+      searchInput?.focus();
+    };
+
+    if (!wrap.dataset.bound) {
+      wrap.dataset.bound = '1';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (menu.hidden) openMenu();
+        else closeMenu();
+      });
+      closeBtn?.addEventListener('click', closeMenu);
+      resetBtn?.addEventListener('click', () => {
+        state.hiddenModes.clear();
+        state.hiddenOps.clear();
+        state.onlyLines.clear();
+        if (searchInput) searchInput.value = '';
+        this.saveNetworkMapFilter(state);
+        this.networkMap?.setUserFilter?.(state);
+        this.updateNetworkMapBadge();
+        this.renderNetworkMapFilter();
+      });
+      searchInput?.addEventListener('input', () => {
+        this.renderNetworkMapFilterBody();
+      });
+      menu.addEventListener('click', (e) => e.stopPropagation());
+      document.addEventListener('click', (e) => {
+        if (!menu.hidden && !wrap.contains(e.target)) closeMenu();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !menu.hidden) {
+          closeMenu();
+          btn.focus();
+        }
+      });
+      const handleFilterChange = (e) => {
+        const input = e.target.closest('input[data-filter-kind]');
+        if (!input) return;
+        const kind = input.dataset.filterKind;
+        const val = input.dataset.filterVal;
+        if (!val) return;
+        if (kind === 'mode') {
+          if (input.checked) state.hiddenModes.delete(val);
+          else state.hiddenModes.add(val);
+        } else if (kind === 'op') {
+          if (input.checked) state.hiddenOps.delete(val);
+          else state.hiddenOps.add(val);
+        } else if (kind === 'line') {
+          if (input.checked) state.onlyLines.add(val);
+          else state.onlyLines.delete(val);
+        }
+        this.saveNetworkMapFilter(state);
+        this.networkMap?.setUserFilter?.(state);
+        this.updateNetworkMapBadge();
+        this.renderNetworkMapFilter();
+      };
+      modesEl.addEventListener('change', handleFilterChange);
+      opsEl.addEventListener('change', handleFilterChange);
+      linesEl.addEventListener('change', handleFilterChange);
+    }
+
+    if (!menu.hidden || !modesEl.hasChildNodes()) {
+      this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+    }
+  }
+
+  renderNetworkMapFilterBody(tArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
+    const t = tArg || ((k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k));
+    const modesEl = modesArg || document.getElementById('network-map-filter-modes');
+    const opsEl = opsArg || document.getElementById('network-map-filter-ops');
+    const linesEl = linesArg || document.getElementById('network-map-filter-lines');
+    const modesSec = modesSecArg || document.getElementById('network-map-filter-modes-section');
+    const opsSec = opsSecArg || document.getElementById('network-map-filter-ops-section');
+    const linesSec = linesSecArg || document.getElementById('network-map-filter-lines-section');
+    const emptyEl = emptyArg || document.getElementById('network-map-filter-empty');
+    const searchInput = searchArg || document.getElementById('network-map-filter-search');
+    if (!modesEl || !opsEl || !linesEl) return;
+
+    const state = this.networkMapUserFilter || this.readNetworkMapFilter();
+    const q = String(searchInput?.value || '').trim().toLowerCase();
+
+    const modeDefs = [
+      { id: 'bus', label: t('netMap.modeBus', null, 'Bus') },
+      { id: 'rail', label: t('netMap.modeRail', null, 'Tren') },
+      { id: 'metro', label: t('netMap.modeMetro', null, 'Metro') },
+      { id: 'tram', label: t('netMap.modeTram', null, 'Tramvia') }
+    ].filter(m => !q || m.label.toLowerCase().includes(q) || m.id.includes(q));
+    modesSec.hidden = modeDefs.length === 0;
+    modesEl.innerHTML = modeDefs.map(m => {
+      const checked = !state.hiddenModes.has(m.id);
+      return `<label class="network-map-filter-chip${checked ? ' is-checked' : ''}">` +
+        `<input type="checkbox" data-filter-kind="mode" data-filter-val="${this.esc(m.id)}"${checked ? ' checked' : ''}>` +
+        `<span>${this.esc(m.label)}</span></label>`;
+    }).join('');
+
+    const opMap = new Map();
+    for (const o of this.catalogOperators()) {
+      if (o?.id && !opMap.has(o.id)) opMap.set(o.id, o.shortName || o.name || o.id);
+    }
+    for (const l of [...(this.availableLines || []), ...(this.catalogAllLines || [])]) {
+      const id = String(l?.agencyId || 'mataro');
+      if (!opMap.has(id)) opMap.set(id, String(l?.agency || id));
+    }
+    const opsList = Array.from(opMap.entries())
+      .map(([id, name]) => ({ id, name }))
+      .filter(o => !q || o.name.toLowerCase().includes(q) || o.id.toLowerCase().includes(q));
+    opsSec.hidden = opsList.length === 0;
+    opsEl.innerHTML = opsList.map(o => {
+      const checked = !state.hiddenOps.has(o.id);
+      return `<label class="network-map-filter-row">` +
+        `<input type="checkbox" data-filter-kind="op" data-filter-val="${this.esc(o.id)}"${checked ? ' checked' : ''}>` +
+        `<span class="network-map-filter-row-name">${this.esc(o.name)}</span></label>`;
+    }).join('');
+
+    const allLines = [];
+    const seenKeys = new Set();
+    for (const l of [...(this.availableLines || []), ...(this.catalogAllLines || [])]) {
+      if (!l) continue;
+      const agencyId = String(l.agencyId || 'mataro');
+      const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
+      if (!code) continue;
+      const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      allLines.push({
+        key,
+        code,
+        name: String(l.name || ''),
+        agency: String(l.agency || opMap.get(agencyId) || agencyId)
+      });
+    }
+    const showLines = Boolean(q) || state.onlyLines.size > 0;
+    const matchedLines = showLines
+      ? allLines.filter(l => {
+          if (state.onlyLines.has(l.key)) return true;
+          if (!q) return false;
+          return l.code.toLowerCase().includes(q) ||
+            l.name.toLowerCase().includes(q) ||
+            l.agency.toLowerCase().includes(q) ||
+            l.key.toLowerCase().includes(q);
+        })
+      : [];
+    matchedLines.sort((a, b) => {
+      const aSel = state.onlyLines.has(a.key) ? 0 : 1;
+      const bSel = state.onlyLines.has(b.key) ? 0 : 1;
+      if (aSel !== bSel) return aSel - bSel;
+      return a.code.localeCompare(b.code, undefined, { numeric: true });
+    });
+    const visibleLines = matchedLines.slice(0, 30);
+    linesSec.hidden = !showLines || visibleLines.length === 0;
+    linesEl.innerHTML = visibleLines.map(l => {
+      const checked = state.onlyLines.has(l.key);
+      return `<label class="network-map-filter-row">` +
+        `<input type="checkbox" data-filter-kind="line" data-filter-val="${this.esc(l.key)}"${checked ? ' checked' : ''}>` +
+        `<span class="network-map-filter-line-code">${this.esc(l.code)}</span>` +
+        `<span class="network-map-filter-row-name">${this.esc(l.name || l.agency)}</span></label>`;
+    }).join('');
+
+    if (emptyEl) {
+      emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);
     }
   }
 

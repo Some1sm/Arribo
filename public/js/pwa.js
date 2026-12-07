@@ -20,9 +20,39 @@
     update.hidden = true;
     update.addEventListener('click', applyUpdate);
     document.body.appendChild(update);
+
+    let cookieBanner = null;
+    let cookieText = null;
+    let cookieBtn = null;
+    const COOKIE_NOTICE_KEY = 'arribo_cookie_notice';
+    const isCookieNoticeAccepted = () => global.TransitCookies?.get?.(COOKIE_NOTICE_KEY) === '1';
+    if (!isCookieNoticeAccepted()) {
+      cookieBanner = document.createElement('div');
+      cookieBanner.className = 'cookie-banner';
+      cookieBanner.setAttribute('role', 'region');
+      cookieText = document.createElement('p');
+      cookieText.className = 'cookie-banner-text';
+      cookieBtn = document.createElement('button');
+      cookieBtn.type = 'button';
+      cookieBtn.className = 'btn btn-primary btn-sm cookie-banner-btn';
+      cookieBtn.addEventListener('click', () => {
+        global.TransitCookies?.set?.(COOKIE_NOTICE_KEY, '1');
+        cookieBanner?.remove();
+        cookieBanner = null;
+      });
+      cookieBanner.appendChild(cookieText);
+      cookieBanner.appendChild(cookieBtn);
+      document.body.appendChild(cookieBanner);
+    }
+
     const applyLabels = () => {
       update.textContent = t('pwa.updateAvailable', 'Nova versió disponible · Actualitzar');
       banner.textContent = t('pwa.offlineBanner', 'Sense connexió · Les arribades no estan actualitzades. Els trajectes desats continuen disponibles.');
+      if (cookieBanner && cookieText && cookieBtn) {
+        cookieBanner.setAttribute('aria-label', t('cookie.bannerAria', 'Avís de cookies'));
+        cookieText.textContent = t('cookie.bannerText', 'Utilitzem cookies tècniques desades al teu dispositiu per recordar els filtres del mapa, l’idioma i les preferències locals. Sense seguiment ni publicitat.');
+        cookieBtn.textContent = t('cookie.accept', 'Entesos');
+      }
     };
     applyLabels();
     document.addEventListener('arribo:lang', applyLabels);

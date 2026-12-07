@@ -128,6 +128,7 @@ class NetworkMap extends TransitMap {
     this.trainLineRefs = new Map();    // "<agencyId>:<line code>" -> lineRef, for lines the line view can open
     this.trainFeed = null;             // last /api/trains body with enabled:true, else null
     this.trainsShown = true;
+    this.userFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
 
     this.lineGeometries = new Map();   // code -> { color, name, primary, secondary }
     // Per-line layer groups, so filtering one line out is a remove() on two
@@ -431,9 +432,8 @@ class NetworkMap extends TransitMap {
     const zoom = this.map ? this.map.getZoom() : 12;
     const viewBounds = this.map ? this.map.getBounds().pad(0.35) : null;
     for (const r of this.railRoutes || []) {
-      const isTrain = r.mode === 'rail';
       const isBus = r.mode === 'bus';
-      let want = filterOpen && (!isTrain || this.trainsShown) && this.isRailLineVisible(r.agencyId, r.code, r.mode);
+      let want = filterOpen && this.isRailLineVisible(r.agencyId, r.code, r.mode);
       if (want && isBus && !showAllBus) {
         if (zoom < 11) {
           want = false;
@@ -448,11 +448,18 @@ class NetworkMap extends TransitMap {
     this.renderLegend();
   }
 
-  /** Whether a train/metro/tram/bus line passes the map filter (all, mode, operator, or line). */
+  /** Whether a train/metro/tram/bus line passes the active and user map filters. */
   isRailLineVisible(agencyId, code, mode = null) {
+    const m = mode || (agencyId === 'tmb' ? 'metro' : 'rail');
+    const uf = this.userFilter;
+    if (uf) {
+      if (uf.hiddenModes?.has(m)) return false;
+      if (uf.hiddenOps?.has(agencyId)) return false;
+      if (uf.onlyLines?.size > 0 && !uf.onlyLines.has(`${agencyId}:${code}`)) return false;
+    }
     const f = this.mapFilter || { kind: 'all' };
     if (f.kind === 'all') return true;
-    if (f.kind === 'mode') return mode ? mode === f.mode : true;
+    if (f.kind === 'mode') return m === f.mode;
     if (f.kind === 'op') return f.agencyId === agencyId;
     if (f.kind === 'rail') return f.agencyId === agencyId && f.code === code;
     return false; // a Mataró bus line is selected
@@ -466,8 +473,26 @@ class NetworkMap extends TransitMap {
 
   setTrainsShown(shown) {
     this.trainsShown = Boolean(shown);
+    if (!this.userFilter) this.userFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
+    if (this.trainsShown) this.userFilter.hiddenModes.delete('rail');
+    else this.userFilter.hiddenModes.add('rail');
     this.renderTrains();
     this.renderRailRoutes();
+  }
+
+  /** Applies user-selected map filter checkboxes (modes, operators, lines) persisted in cookies. */
+  setUserFilter(cfg) {
+    this.userFilter = {
+      hiddenModes: new Set(cfg?.hiddenModes || []),
+      hiddenOps: new Set(cfg?.hiddenOps || []),
+      onlyLines: new Set(cfg?.onlyLines || [])
+    };
+    this.trainsShown = !this.userFilter.hiddenModes.has('rail');
+    this.applyLineVisibility();
+    this.renderTrains();
+    this.renderMoventis();
+    this.renderRailRoutes();
+    this.renderLegend();
   }
 
   /** Whether the filter lets any rail/metro/tram/catalog line through: everything, a mode, a train operator, or a train line. */
@@ -476,9 +501,9 @@ class NetworkMap extends TransitMap {
     return f.kind === 'all' || f.kind === 'mode' || f.kind === 'rail' || (f.kind === 'op' && f.agencyId !== 'mataro');
   }
 
-  /** Trains are drawn when shown and the filter is not on Mataró's buses alone. */
+  /** Trains layer stays attached whenever feed & route filter allow it; per-mode/operator/line gating happens in isRailLineVisible. */
   trainsVisible() {
-    return Boolean(this.trainFeed) && this.trainsShown && this.railFilterOpen();
+    return Boolean(this.trainFeed) && this.railFilterOpen();
   }
 
   renderTrains() {
@@ -863,13 +888,20 @@ class NetworkMap extends TransitMap {
     this.renderRailRoutes();
   }
 
-  /** Whether a Mataró bus line passes the map filter. */
+  /** Whether a Mataró bus line passes the active and user map filters. */
   isLineVisible(code) {
+    const norm = canonicalLineCode(code);
+    const uf = this.userFilter;
+    if (uf) {
+      if (uf.hiddenModes?.has('bus')) return false;
+      if (uf.hiddenOps?.has('mataro')) return false;
+      if (uf.onlyLines?.size > 0 && !uf.onlyLines.has(`mataro:${norm}`)) return false;
+    }
     const f = this.mapFilter || { kind: 'all' };
     if (f.kind === 'all') return true;
     if (f.kind === 'mode') return f.mode === 'bus';
     if (f.kind === 'op') return f.agencyId === 'mataro';
-    if (f.kind === 'bus') return canonicalLineCode(code) === f.code;
+    if (f.kind === 'bus') return norm === f.code;
     return false; // a train line is selected
   }
 

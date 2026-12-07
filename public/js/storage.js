@@ -55,4 +55,59 @@
 
   const TransitStore = { available, read, write, remove };
   global.TransitStore = Object.freeze(TransitStore);
+
+  function readCookie(name) {
+    try {
+      const doc = global.document;
+      if (!doc || typeof doc.cookie !== 'string') return null;
+      const needle = encodeURIComponent(name) + '=';
+      for (const part of doc.cookie.split(';')) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(needle)) {
+          return decodeURIComponent(trimmed.slice(needle.length));
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function writeCookie(name, value, maxAgeSec = 31536000) {
+    try {
+      const doc = global.document;
+      if (!doc) return;
+      const secure = global.location?.protocol === 'https:' ? '; Secure' : '';
+      doc.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(String(value))}; path=/; max-age=${maxAgeSec}; SameSite=Lax${secure}`;
+    } catch {}
+  }
+
+  function removeCookie(name) {
+    try {
+      const doc = global.document;
+      if (!doc) return;
+      doc.cookie = `${encodeURIComponent(name)}=; path=/; max-age=0; SameSite=Lax`;
+    } catch {}
+  }
+
+  function getCookieJSON(name, fallback) {
+    const raw = readCookie(name);
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch { return fallback; }
+  }
+
+  function setCookieJSON(name, value, maxAgeSec = 31536000) {
+    try {
+      writeCookie(name, JSON.stringify(value), maxAgeSec);
+    } catch {}
+  }
+
+  global.TransitCookies = Object.freeze({
+    get: readCookie,
+    set: writeCookie,
+    remove: removeCookie,
+    getJSON: getCookieJSON,
+    setJSON: setCookieJSON
+  });
 })(typeof window !== 'undefined' ? window : globalThis);
