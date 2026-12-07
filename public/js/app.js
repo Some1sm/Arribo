@@ -6366,6 +6366,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     this.setupGlobalSearch();
     this.setupLinePicker();
     this.setupMapResizeControls();
+    this.setupWorkspaceCardOrder();
     this.setupDisruptionsModal();
     this.setupPlannerEvents();
     this.setupTrafficEvents();
@@ -6440,6 +6441,90 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     } catch {
       // Non-critical enhancement; ignore network errors.
     }
+  }
+
+  setupWorkspaceCardOrder() {
+    const grid = document.getElementById('view-explorer-grid');
+    const toggleBtn = document.getElementById('btn-reorder-cards');
+    if (!grid) return;
+
+    const STORAGE_KEY = 'arribo_line_card_order';
+    const DEFAULT_ORDER = ['eta', 'map', 'stops'];
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+
+    const loadOrder = () => {
+      try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (Array.isArray(raw) && raw.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every(id => raw.includes(id))) {
+          return raw;
+        }
+      } catch {}
+      return [...DEFAULT_ORDER];
+    };
+
+    let order = loadOrder();
+    const cards = Array.from(grid.querySelectorAll('[data-workspace-card]'));
+
+    const applyOrder = () => {
+      cards.forEach(card => {
+        const id = card.getAttribute('data-workspace-card');
+        const idx = order.indexOf(id);
+        if (idx >= 0) {
+          card.style.order = String(idx + 1);
+          const upBtn = card.querySelector('[data-reorder-dir="up"]');
+          const downBtn = card.querySelector('[data-reorder-dir="down"]');
+          if (upBtn) upBtn.disabled = idx === 0;
+          if (downBtn) downBtn.disabled = idx === order.length - 1;
+        }
+      });
+      this.mapController?.invalidateSize();
+    };
+
+    const saveOrder = () => {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(order)); } catch {}
+    };
+
+    cards.forEach(card => {
+      const id = card.getAttribute('data-workspace-card');
+      if (!id || card.querySelector('.card-reorder-bar')) return;
+      const bar = document.createElement('div');
+      bar.className = 'card-reorder-bar';
+      bar.innerHTML = `
+        <button type="button" class="card-reorder-btn" data-reorder-dir="up" title="${this.esc(t('line.moveUp'))}" aria-label="${this.esc(t('line.moveUp'))}">↑</button>
+        <button type="button" class="card-reorder-btn" data-reorder-dir="down" title="${this.esc(t('line.moveDown'))}" aria-label="${this.esc(t('line.moveDown'))}">↓</button>
+        <button type="button" class="card-reorder-btn" data-reorder-dir="reset" title="${this.esc(t('line.reorderReset'))}" aria-label="${this.esc(t('line.reorderReset'))}">↺</button>
+      `;
+      bar.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-reorder-dir]');
+        if (!btn) return;
+        const dir = btn.getAttribute('data-reorder-dir');
+        const idx = order.indexOf(id);
+        if (dir === 'up' && idx > 0) {
+          [order[idx - 1], order[idx]] = [order[idx], order[idx - 1]];
+        } else if (dir === 'down' && idx >= 0 && idx < order.length - 1) {
+          [order[idx], order[idx + 1]] = [order[idx + 1], order[idx]];
+        } else if (dir === 'reset') {
+          order = [...DEFAULT_ORDER];
+        } else {
+          return;
+        }
+        saveOrder();
+        applyOrder();
+      });
+      card.prepend(bar);
+    });
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => {
+        const active = grid.classList.toggle('is-reordering');
+        toggleBtn.classList.toggle('active', active);
+        toggleBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        const label = toggleBtn.querySelector('span');
+        if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
+      });
+    }
+
+    applyOrder();
   }
 
   setupDisruptionsModal() {
