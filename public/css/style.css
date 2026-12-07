@@ -1021,12 +1021,13 @@ body {
 
 /* Delay & Reliability Stats inside Line Selector Card */
 .line-selector-stats {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.65rem;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
-  padding: 0.4rem 0.85rem;
+  padding: 0.42rem 0.85rem;
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all var(--transition-fast);
@@ -1034,43 +1035,54 @@ body {
   flex-shrink: 0;
 }
 
+.line-selector-stats::after {
+  content: '↗';
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  transition: transform var(--transition-fast), color var(--transition-fast);
+}
+
 .line-selector-stats:hover {
-  border-color: var(--c10-primary);
-  background: rgba(0, 148, 133, 0.09);
+  border-color: var(--brand-strong);
+  background: var(--brand-tint);
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-sm);
+}
+
+.line-selector-stats:hover::after {
+  color: var(--brand);
+  transform: translate(1px, -1px);
 }
 
 .line-selector-stats:focus-visible {
-  outline: 2px solid var(--c10-primary);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 .line-stat-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
   font-size: 0.82rem;
   font-weight: 700;
-  padding: 0.25rem 0.65rem;
-  border-radius: var(--radius-xs);
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  transition: all var(--transition-fast);
+  padding: 0;
+  background: transparent;
+  color: var(--punct-on-time);
+  border: none;
+  transition: color var(--transition-fast);
   white-space: nowrap;
 }
 
 .line-stat-pill.moderate {
-  background: rgba(245, 158, 11, 0.15);
-  color: #f59e0b;
-  border-color: rgba(245, 158, 11, 0.35);
+  background: transparent;
+  color: var(--punct-late);
+  border: none;
 }
 
 .line-stat-pill.severe {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
-  border-color: rgba(239, 68, 68, 0.35);
+  background: transparent;
+  color: var(--punct-severe);
+  border: none;
 }
 
 .stat-pulse-dot {
@@ -1089,29 +1101,33 @@ body {
 }
 
 .stat-pill-label {
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-weight: 600;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
 }
 
 .stat-pill-val {
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 800;
-  letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .line-stat-details {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.78rem;
-  color: var(--text-secondary);
+  padding-left: 0.65rem;
+  border-left: 1px solid var(--border-subtle);
+  font-size: 0.76rem;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
 .line-stat-details strong {
   color: var(--text-primary);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .line-selector-actions {
@@ -1448,7 +1464,46 @@ body {
   letter-spacing: -0.04em;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.eta-big-time.is-empty-state {
+  font-size: 1.55rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.eta-notice-callout {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.5rem 0.7rem;
+  margin-top: 0.15rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 28%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 8%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.eta-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent-warning) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 45%, transparent);
+  color: var(--accent-warning);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .eta-details {
@@ -4887,6 +4942,10 @@ body {
     font-size: 2.35rem;
   }
 
+  .eta-big-time.is-empty-state {
+    font-size: 1.35rem;
+  }
+
   .direction-bar {
     flex-direction: column;
     align-items: stretch;
@@ -4964,6 +5023,7 @@ body {
     flex-wrap: wrap;
     gap: 0.45rem;
   }
+  .line-selector-actions .btn-line-fav,
   .line-selector-actions .btn-line-schedule,
   .line-selector-actions .btn-back-to-landing,
   .line-selector-actions .btn-change-line {
@@ -6051,7 +6111,9 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.65rem 0.85rem;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0.55rem 0.85rem;
   border-bottom: 1px solid var(--border-subtle);
 }
 .network-map-filter-title {
@@ -6063,18 +6125,19 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  min-height: 26px;
 }
 .network-map-filter-reset {
   font-size: 0.72rem;
-  padding: 0.18rem 0.5rem;
+  padding: 0 0.55rem;
 }
 .network-map-filter-close {
   background: transparent;
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   border-radius: var(--radius-full);
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6917,6 +6980,47 @@ body {
 
 .btn-star-fav.is-favorite .star-icon {
   animation: star-sparkle 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+#landing-favorite-lines-section[hidden] {
+  display: none;
+}
+
+.btn-line-card-fav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+}
+
+.btn-line-card-fav:hover {
+  color: var(--accent-warning);
+  border-color: var(--accent-warning);
+  background: color-mix(in srgb, var(--accent-warning) 14%, transparent);
+  transform: scale(1.06);
+}
+
+.btn-line-card-fav.is-favorite {
+  color: var(--accent-warning);
+  border-color: var(--accent-warning);
+  background: color-mix(in srgb, var(--accent-warning) 18%, transparent);
+}
+
+.line-selector-actions .btn-line-fav {
+  border-radius: var(--radius-xs);
+  padding: 0.5rem 0.85rem;
+  white-space: nowrap;
 }
 
 @keyframes star-sparkle {
@@ -8661,7 +8765,6 @@ body {
 .hourly-bar-col {
   flex: 1 1 0;
   min-width: 28px;
-  max-width: 48px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -8683,6 +8786,7 @@ body {
 
 .hourly-bar-fill {
   width: 100%;
+  max-width: 140px;
   border-radius: 4px 4px 0 0;
   transition: height 0.3s ease, transform 0.2s ease;
   min-height: 4px;
@@ -13590,20 +13694,23 @@ body.network-map-fullscreen-open { overflow: hidden; }
 .btn-line-schedule {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.45rem 0.8rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-size: 0.8rem;
-  font-weight: 600;
+  gap: 0.45rem;
+  padding: 0.52rem 0.9rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--brand-strong);
+  background: var(--brand-tint);
+  color: var(--brand);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 .btn-line-schedule:hover {
-  border-color: var(--c10-primary);
-  color: var(--c10-primary);
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
 }
 .stops-schedule-scroll {
   padding: 0.75rem 0.85rem 1rem;
@@ -13828,10 +13935,74 @@ body.network-map-fullscreen-open { overflow: hidden; }
   }
 }
 
+.network-map-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
 .network-map-bus-routes-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.35rem;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 0.3rem 0 0.7rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.network-map-bus-routes-wrap:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+.network-map-bus-routes-wrap:has(#network-map-bus-routes-toggle.active) {
+  border-color: var(--brand-strong);
+  background: var(--brand-tint);
+}
+#network-map-bus-routes-toggle {
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+#network-map-bus-routes-toggle:hover {
+  background: transparent;
+}
+.network-map-filter-wrap .network-map-filter-btn {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  gap: 0.4rem;
+}
+.network-map-filter-wrap .network-map-filter-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+.network-map-filter-wrap .network-map-filter-btn.active {
+  border-color: var(--brand-strong);
+  background: var(--brand-tint);
+  color: var(--text-primary);
+}
+.network-map-filter-menu .network-map-filter-reset {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 0.55rem;
+  font-size: 0.72rem;
+  line-height: 1;
+  border-radius: var(--radius-full);
 }
 .network-map-help-btn {
   position: relative;

@@ -28,6 +28,7 @@ class TransitApp {
     
     try { this.targetStopsByLine = JSON.parse(localStorage.getItem('bad_amb_target_stops') || '{}') || {}; } catch { this.targetStopsByLine = {}; }
     this.favoriteStops = this.loadFavoriteStops();
+    this.favoriteLines = this.loadFavoriteLines();
     this.currentNearbyStops = [];
     this.activeNearbyZone = null;
 
@@ -157,6 +158,16 @@ class TransitApp {
 
   updateHeaderFavoritesBadge(...args) { return window.TransitStopFeatures.updateHeaderFavoritesBadge.apply(this, args); }
 
+  loadFavoriteLines(...args) { return window.TransitStopFeatures.loadFavoriteLines.apply(this, args); }
+
+  saveFavoriteLines(...args) { return window.TransitStopFeatures.saveFavoriteLines.apply(this, args); }
+
+  resolveFavoriteLineKey(...args) { return window.TransitStopFeatures.resolveFavoriteLineKey.apply(this, args); }
+
+  isFavoriteLine(...args) { return window.TransitStopFeatures.isFavoriteLine.apply(this, args); }
+
+  toggleFavoriteLine(...args) { return window.TransitStopFeatures.toggleFavoriteLine.apply(this, args); }
+
   // LRU Bounded Cache to prevent unbounded memory growth
   setLineCache(key, data) {
     if (this.lineCache.has(key)) {
@@ -275,10 +286,11 @@ class TransitApp {
           this.renderLandingLines();
         } else {
           this.showActiveLineView();
-    this.syncSchedulePlacement();
-    if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
-      this.loadLineSchedule();
-    }
+          this.updateActiveLineFavButton();
+          this.syncSchedulePlacement();
+          if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
+            this.loadLineSchedule();
+          }
           await this.refreshAllData(true);
         }
       } else {
@@ -590,6 +602,7 @@ class TransitApp {
     }
 
     this.showActiveLineView();
+    this.updateActiveLineFavButton();
     this.syncSchedulePlacement();
     if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
       this.loadLineSchedule();
@@ -762,7 +775,9 @@ class TransitApp {
     document.addEventListener('arribo:lang', () => {
       const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       this.updateHeaderFavoritesBadge?.();
+      this.renderLandingFavoriteLines?.();
       this.renderLandingFavorites?.();
+      this.updateActiveLineFavButton?.();
       this.renderLandingFilterTabs();
       this.renderLandingHeader();
       this.renderLandingLines();
@@ -828,6 +843,7 @@ class TransitApp {
       if (stopModal?.classList.contains('active') && this._inspectArgs) this.inspectStop(...this._inspectArgs);
     });
     const container = document.getElementById('landing-lines-container');
+    const favLinesGrid = document.getElementById('landing-favorite-lines-grid');
     const favGrid = document.getElementById('landing-favorites-grid');
     const nearbyGrid = document.getElementById('landing-nearby-grid');
     const zoneGrid = document.getElementById('zone-picker-grid');
@@ -965,11 +981,39 @@ class TransitApp {
       if (this.activeLineId) {
         this.navigateToLanding();
       }
+      const favLinesSection = document.getElementById('landing-favorite-lines-section');
       const favSection = document.getElementById('landing-favorites-section');
-      if (favSection && this.favoriteStops.length > 0) {
+      if (favLinesSection && this.favoriteLines?.length > 0) {
+        favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (favSection && this.favoriteStops.length > 0) {
         favSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } else {
         this.openZonePicker();
+      }
+    });
+
+    document.getElementById('btn-active-line-fav')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (this.activeLineId) {
+        this.toggleFavoriteLine(this.activeLineId);
+      }
+    });
+
+    favLinesGrid?.addEventListener('click', (e) => {
+      const removeBtn = e.target.closest('.btn-fav-line-remove');
+      if (removeBtn) {
+        e.stopPropagation();
+        e.preventDefault();
+        const lineId = removeBtn.getAttribute('data-fav-line-id');
+        if (lineId) this.toggleFavoriteLine(lineId);
+        return;
+      }
+
+      const card = e.target.closest('.landing-fav-line-card');
+      if (card) {
+        e.preventDefault();
+        const lineId = card.getAttribute('data-line-id');
+        if (lineId) this.switchLine(lineId);
       }
     });
 
@@ -1072,6 +1116,15 @@ class TransitApp {
           }
           this.inspectStop(stopId, stopName);
         }
+        return;
+      }
+
+      const favBtn = e.target.closest('.btn-line-card-fav');
+      if (favBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const lineId = favBtn.getAttribute('data-fav-line-id');
+        if (lineId) this.toggleFavoriteLine(lineId);
         return;
       }
 
@@ -1378,6 +1431,7 @@ class TransitApp {
 
   renderLandingLines() {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    this.renderLandingFavoriteLines();
     this.renderLandingFavorites();
     this.updateHeaderFavoritesBadge();
 
@@ -1442,6 +1496,8 @@ class TransitApp {
             ${shown.map(l => {
               // Train lines open by their lineRef ("renfe_rodalies:R1"), as in the line picker.
               const openId = l.lineRef || l.id;
+              const isFav = this.isFavoriteLine(openId);
+              const favTitle = t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
               const dirCount = l.lineRef ? (l.mode || t('common.train')) : (l.directions ? t('common.directions', { n: l.directions.length }) : t('common.inService'));
               return `
                 <div class="landing-line-card" data-line-id="${this.esc(openId)}" title="${this.esc(t('landing.followLine', { code: l.code }))}">
@@ -1454,6 +1510,7 @@ class TransitApp {
                       <span>${this.esc(dirCount)}</span>
                     </div>
                   </div>
+                  <button type="button" class="btn-line-card-fav${isFav ? ' is-favorite' : ''}" data-fav-line-id="${this.esc(openId)}" aria-pressed="${isFav}" title="${this.esc(favTitle)}" aria-label="${this.esc(favTitle)}">${isFav ? '★' : '☆'}</button>
                   <span class="landing-line-arrow">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
                   </span>
@@ -1498,6 +1555,81 @@ class TransitApp {
 
     container.innerHTML = html;
   }
+  syncLandingLineFavButtons() {
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    for (const btn of document.querySelectorAll('#landing-lines-container .btn-line-card-fav[data-fav-line-id]')) {
+      const id = btn.getAttribute('data-fav-line-id');
+      const isFav = this.isFavoriteLine(id);
+      const label = t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
+      btn.classList.toggle('is-favorite', isFav);
+      btn.setAttribute('aria-pressed', String(isFav));
+      btn.setAttribute('title', label);
+      btn.setAttribute('aria-label', label);
+      btn.textContent = isFav ? '★' : '☆';
+    }
+  }
+
+  updateActiveLineFavButton() {
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    const btn = document.getElementById('btn-active-line-fav');
+    const icon = document.getElementById('active-line-star-icon');
+    const label = document.getElementById('active-line-star-label');
+    if (!btn) return;
+    const isFav = this.isFavoriteLine(this.activeLineId);
+    const tip = t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
+    btn.classList.toggle('is-favorite', isFav);
+    btn.setAttribute('aria-pressed', String(isFav));
+    btn.setAttribute('title', tip);
+    btn.setAttribute('aria-label', tip);
+    if (icon) icon.textContent = isFav ? '★' : '☆';
+    if (label) label.textContent = t('fav.label');
+  }
+
+  renderLandingFavoriteLines() {
+    const section = document.getElementById('landing-favorite-lines-section');
+    const grid = document.getElementById('landing-favorite-lines-grid');
+    const badge = document.getElementById('fav-lines-count-badge');
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    if (!section || !grid) return;
+
+    if (!this.favoriteLines || this.favoriteLines.length === 0) {
+      section.hidden = true;
+      grid.innerHTML = '';
+      if (badge) badge.textContent = t('landing.favLinesCountZero');
+      return;
+    }
+
+    section.hidden = false;
+    if (badge) {
+      badge.textContent = t(this.favoriteLines.length === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: this.favoriteLines.length });
+    }
+
+    grid.innerHTML = this.favoriteLines.map(fav => {
+      const liveMeta = this.catalogLine?.(fav.id) || this.railCatalogLine?.(fav.id) || fav;
+      const code = liveMeta.code || fav.code || fav.id;
+      const name = liveMeta.name || fav.name || code;
+      const agency = liveMeta.agency || fav.agency || '';
+      const sub = liveMeta.mode || (liveMeta.directions ? t('common.directions', { n: liveMeta.directions.length }) : '');
+      return `
+        <div class="landing-line-card landing-fav-line-card" data-line-id="${this.esc(fav.id)}" title="${this.esc(t('landing.followLine', { code }))}">
+          <span class="landing-line-badge"${this.lineAttr(liveMeta)}>${this.esc(code)}</span>
+          <div class="landing-line-info">
+            <div class="landing-line-title">${this.esc(name)}</div>
+            <div class="landing-line-operator">
+              ${agency ? `<span>${this.esc(agency)}</span>` : ''}
+              ${agency && sub ? '<span>•</span>' : ''}
+              ${sub ? `<span>${this.esc(sub)}</span>` : ''}
+            </div>
+          </div>
+          <button type="button" class="btn-fav-remove btn-fav-line-remove" data-fav-line-id="${this.esc(fav.id)}" title="${this.esc(t('landing.favRemove'))}" aria-label="${this.esc(t('landing.favRemove'))}">&times;</button>
+          <span class="landing-line-arrow">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </span>
+        </div>
+      `;
+    }).join('');
+  }
+
   renderLandingFavorites() {
     const section = document.getElementById('landing-favorites-section');
     const grid = document.getElementById('landing-favorites-grid');
@@ -2414,11 +2546,16 @@ class TransitApp {
       // The next train that actually runs: a cancelled one stays in the list, marked.
       const next = Array.isArray(deps) ? (deps.find(d => !d.isCancelled) || null) : null;
       if (title) title.textContent = stop.name ? t('rail.departuresAt', { name: stop.name }) : t('rail.trainsNow');
-      if (etaBigEl) etaBigEl.textContent = next ? (Number(next.minutesAway) <= 0 ? t('common.now') : `${next.minutesAway} min`) : (failed ? '--' : t('rail.noDepartures'));
+      if (etaBigEl) {
+        etaBigEl.classList.toggle('is-empty-state', !next);
+        etaBigEl.textContent = next ? (Number(next.minutesAway) <= 0 ? t('common.now') : `${next.minutesAway} min`) : (failed ? '--' : t('rail.noDepartures'));
+      }
       if (etaClockEl) {
-        etaClockEl.textContent = next
-          ? t('rail.nextAt', { time: next.departureTime, dest: next.destination || '--' }) + (next.scheduledTime && next.scheduledTime !== next.departureTime ? ` · ${t('dep.officialBracket', { time: next.scheduledTime }).trim()}` : '')
-          : (failed ? t('rail.departuresError') : t('rail.noDeparturesHint'));
+        if (next) {
+          etaClockEl.textContent = t('rail.nextAt', { time: next.departureTime, dest: next.destination || '--' }) + (next.scheduledTime && next.scheduledTime !== next.departureTime ? ` · ${t('dep.officialBracket', { time: next.scheduledTime }).trim()}` : '');
+        } else {
+          etaClockEl.innerHTML = `<span class="eta-notice-callout"><span class="eta-notice-icon" aria-hidden="true">!</span><span>${esc(failed ? t('rail.departuresError') : t('rail.noDeparturesHint'))}</span></span>`;
+        }
       }
       if (etaPillEl && etaStatusText) {
         // Live only with the operator's forecast; estimated if propagated from an upstream live bus; else timetable, or a discarded delay.
@@ -2741,6 +2878,7 @@ class TransitApp {
     if (opEl && lData) opEl.textContent = lData.agency || t('stop.operatorFallback');
 
     if (etaBigEl) {
+      etaBigEl.classList.remove('is-empty-state');
       etaBigEl.innerHTML = `<span class="eta-loading-box"><span class="loading-spinner-inline"></span> ${this.esc(t('stop.loadSync'))}</span>`;
     }
     if (etaClockEl) {
@@ -2870,7 +3008,10 @@ class TransitApp {
       this.renderEtaDisplay(next, etaBigEl, etaClockEl, etaPillEl, etaStatusText);
       this.renderDeparturesInto('departures-list-container', 'dep-count-badge', data.upcomingDepartures || []);
     } else {
-      if (etaBigEl) etaBigEl.innerHTML = '<span class="loading-spinner-inline" style="width:22px; height:22px; border-width:3px;"></span>';
+      if (etaBigEl) {
+        etaBigEl.classList.remove('is-empty-state');
+        etaBigEl.innerHTML = '<span class="loading-spinner-inline" style="width:22px; height:22px; border-width:3px;"></span>';
+      }
       if (etaClockEl) etaClockEl.textContent = t('stop.loadDepartures');
     }
     this.renderRailPanel(lData);
@@ -2897,6 +3038,7 @@ class TransitApp {
 
   renderEtaDisplay(next, etaBigEl, etaClockEl, etaPillEl, etaStatusText) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    if (etaBigEl) etaBigEl.classList.toggle('is-empty-state', !next);
     if (next) {
       const rawClock = (next.expectedIso && !next.expectedIso.startsWith('0001-') && !next.expectedIso.startsWith('1970-'))
         ? new Date(next.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -6133,10 +6275,11 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       this.parseUrlHash();
       if (this.activeLineId) {
         this.showActiveLineView();
-    this.syncSchedulePlacement();
-    if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
-      this.loadLineSchedule();
-    }
+        this.updateActiveLineFavButton();
+        this.syncSchedulePlacement();
+        if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
+          this.loadLineSchedule();
+        }
         this.refreshAllData(true);
       } else {
         this.showLandingView();
