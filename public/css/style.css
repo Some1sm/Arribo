@@ -12888,7 +12888,7 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .dades-bus-name { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
 .op-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-5); }
 .op-grid.op-grid-grouped { display: flex; flex-direction: column; gap: var(--space-5); }
-.op-tier-group { display: flex; flex-direction: column; gap: var(--space-3); }
+.op-tier-group { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; }
 .op-tier-group + .op-tier-group { padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); }
 .op-tier-group-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .op-tier-group-title { margin: 0; font-size: 0.85rem; font-weight: 700; color: var(--text-primary); }
@@ -12974,7 +12974,7 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
    and keep Operator Scorecards compact (equal-height, zero blank grid voids) */
 body[data-dades-scope="all"] #mataro-bus-tier-header { display: none; }
 body[data-dades-scope="all"][data-dades-view="overview"] #data-health-container { display: none; }
-body[data-dades-scope="all"] #operators-section .op-grid { align-items: start; }
+body[data-dades-scope="all"] #operators-section .op-grid:not(.op-grid-grouped) { align-items: start; }
 body[data-dades-scope="all"] #operators-section .op-table-wrap,
 body[data-dades-scope="all"] #operators-section .op-stations,
 body[data-dades-scope="all"] #operators-section .op-line-detail { display: none; }
