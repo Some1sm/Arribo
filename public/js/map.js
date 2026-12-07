@@ -807,24 +807,33 @@ class TransitMap {
         arrows.forEach(a => this.itineraryLayerGroup.addLayer(a));
       }
 
-      // Intermediate stops (subtle waypoint dots)
+      // Intermediate stops (clickable waypoint dots)
       if (Array.isArray(leg.intermediateStops)) {
-        leg.intermediateStops.slice(1, -1).forEach(s => {
+        const totalStops = leg.intermediateStops.length;
+        leg.intermediateStops.slice(1, -1).forEach((s, idx) => {
           const sLat = parseFloat(s.lat || s.latitude);
           const sLon = parseFloat(s.lon || s.longitude);
           if (Number.isFinite(sLat) && Number.isFinite(sLon)) {
             allPoints.push([sLat, sLon]);
             const dot = L.circleMarker([sLat, sLon], {
-              radius: 4.5,
+              radius: 5.5,
               fillColor: '#ffffff',
-              fillOpacity: 0.9,
+              fillOpacity: 0.92,
               color: legColor,
               weight: 2
             });
-            dot.bindTooltip(`<strong>${escHtml(s.name)}</strong><br><span style="font-size:11px; color:var(--text-secondary);">${escHtml(leg.lineCode)}</span>`, {
-              direction: 'top',
-              offset: [0, -4],
-              className: 'stop-hover-tooltip'
+            dot.bindTooltip(
+              `<strong>${escHtml(s.name)}</strong><br><span class="itin-stop-tip-meta">${escHtml(leg.lineCode)} · ${escHtml(mapT('map.itin.stopClickHint', null, 'Clica per més info'))}</span>`,
+              { direction: 'top', offset: [0, -5], className: 'stop-hover-tooltip' }
+            );
+            dot.on('click', () => {
+              this.openItineraryStopPopup([sLat, sLon], {
+                stop: s,
+                leg,
+                role: 'pass',
+                stopNum: idx + 2,
+                totalStops
+              });
             });
             this.itineraryLayerGroup.addLayer(dot);
           }
@@ -1003,6 +1012,7 @@ class TransitMap {
           iconAnchor: [20, 21]
         });
         const m = L.marker([oLat, oLon], { icon: originIcon, zIndexOffset: 2000 });
+        m.on('click', () => this.openItineraryStopPopup([oLat, oLon], { stop: firstLeg.fromStop, leg: firstLeg, role: 'board' }));
         this.itineraryLayerGroup.addLayer(m);
         this._itineraryBadgeMarkers.push({ marker: m, anchorX: 20, anchorY: 21 });
       }
@@ -1047,6 +1057,7 @@ class TransitMap {
             iconAnchor: [20, 21]
           });
           const m = L.marker([tLat, tLon], { icon: transferIcon, zIndexOffset: 2000 });
+          m.on('click', () => this.openItineraryStopPopup([tLat, tLon], { stop: tStop, leg: nextLeg, prevLeg: curLeg, role: 'transfer' }));
           this.itineraryLayerGroup.addLayer(m);
           this._itineraryBadgeMarkers.push({ marker: m, anchorX: 20, anchorY: 21 });
         }
@@ -1074,6 +1085,7 @@ class TransitMap {
           iconAnchor: [20, 18]
         });
         const m = L.marker([dLat, dLon], { icon: destIcon, zIndexOffset: 2000 });
+        m.on('click', () => this.openItineraryStopPopup([dLat, dLon], { stop: lastLeg.toStop, leg: lastLeg, role: 'alight' }));
         this.itineraryLayerGroup.addLayer(m);
         this._itineraryBadgeMarkers.push({ marker: m, anchorX: 20, anchorY: 18 });
       }
@@ -1093,6 +1105,123 @@ class TransitMap {
     }
 
     requestAnimationFrame(() => this.layoutItineraryBadges());
+  }
+
+  openItineraryStopPopup(latlng, info) {
+    const { stop, leg, prevLeg, role, stopNum, totalStops } = info || {};
+    if (!this.map || !stop) return;
+    const seq = (this._itinStopPopupSeq = (this._itinStopPopupSeq || 0) + 1);
+    const utils = window.TransitUtils;
+    const lineId = leg?.lineId || '';
+    const lineCode = leg?.lineCode || '';
+    const stopId = stop.id || stop.mouteStopId || stop.code || '';
+    const stopCode = stop.code && String(stop.code) !== String(stop.name) ? String(stop.code) : '';
+    const lat = Number(latlng?.[0] ?? stop.lat ?? stop.latitude);
+    const lon = Number(latlng?.[1] ?? stop.lon ?? stop.longitude);
+    const safeColor = utils?.safeCssColor ? utils.safeCssColor(leg?.lineColor || leg?.color) : 'var(--c10-primary)';
+    const inkColor = utils?.contrastInk && /^#/.test(safeColor) ? utils.contrastInk(safeColor) : 'var(--text-primary)';
+
+    let roleLabel = '';
+    if (role === 'board') {
+      roleLabel = mapT('map.itin.stopRoleBoard', null, 'Pujada');
+    } else if (role === 'transfer') {
+      roleLabel = mapT('map.itin.stopRoleTransfer', null, 'Transbord');
+    } else if (role === 'alight') {
+      roleLabel = mapT('map.itin.stopRoleAlight', null, 'Baixada');
+    } else if (Number.isFinite(stopNum) && Number.isFinite(totalStops)) {
+      roleLabel = mapT('map.itin.stopRolePass', { n: stopNum, total: totalStops }, `Parada ${stopNum} de ${totalStops}`);
+    }
+
+    const prevBadgeHtml = (role === 'transfer' && prevLeg?.lineCode)
+      ? `<span class="itin-stop-badge-muted">${escHtml(prevLeg.lineCode)}</span><span class="itin-stop-arrow">→</span>`
+      : '';
+    const destText = leg?.destination ? `→ ${escHtml(leg.destination)}` : '';
+    const depTimeText = (role === 'board' || role === 'transfer') && leg?.departureTime && leg.departureTime !== 'En breu'
+      ? leg.departureTime : '';
+
+    const canFetchDeps = Boolean(lineId && stopId);
+    const depsHtml = canFetchDeps
+      ? `<div class="itin-stop-deps" data-popup-seq="${seq}">
+           <div class="itin-stop-deps-head">${escHtml(mapT('map.itin.stopDepsHeading', null, 'Pròximes sortides'))}</div>
+           <div class="itin-stop-dep-empty">${escHtml(mapT('map.itin.stopDepsLoading', null, 'Carregant sortides...'))}</div>
+         </div>`
+      : '';
+
+    const lineLink = lineId
+      ? `<a class="itin-stop-btn itin-stop-btn-primary" href="/#l${encodeURIComponent(lineId)}">${escHtml(mapT('map.itin.stopOpenLine', null, 'Veure línia'))}</a>`
+      : '';
+    const mapsLink = (Number.isFinite(lat) && Number.isFinite(lon))
+      ? `<a class="itin-stop-btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lon}`)}" target="_blank" rel="noopener noreferrer">${escHtml(mapT('map.itin.stopMaps', null, 'Google Maps'))}</a>`
+      : '';
+
+    const html = `
+      <div class="itin-stop-popup">
+        <div class="itin-stop-head">
+          <div class="itin-stop-title-wrap">
+            <div class="itin-stop-title">${escHtml(stop.name || stopCode || stopId)}</div>
+            ${stopCode ? `<span class="itin-stop-code">#${escHtml(stopCode)}</span>` : ''}
+          </div>
+          ${roleLabel ? `<span class="itin-stop-role">${escHtml(roleLabel)}</span>` : ''}
+        </div>
+        ${lineCode ? `
+          <div class="itin-stop-line-row">
+            ${prevBadgeHtml}
+            <span class="itin-stop-badge" style="background:${safeColor}; color:${inkColor};">${escHtml(lineCode)}</span>
+            <span class="itin-stop-dest">${destText}</span>
+            ${depTimeText ? `<span class="itin-stop-time">${escHtml(depTimeText)}</span>` : ''}
+          </div>
+        ` : ''}
+        ${depsHtml}
+        ${(lineLink || mapsLink) ? `<div class="itin-stop-actions">${lineLink}${mapsLink}</div>` : ''}
+      </div>
+    `;
+
+    L.popup({ maxWidth: 300, minWidth: 220, className: 'itin-stop-leaflet-popup' })
+      .setLatLng([lat, lon])
+      .setContent(html)
+      .openOn(this.map);
+
+    if (!canFetchDeps) return;
+    const dirParam = (leg?.direction !== undefined && leg?.direction !== null && leg?.direction !== '')
+      ? `?direction=${encodeURIComponent(leg.direction)}` : '';
+    fetch(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${dirParam}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(payload => {
+        if (seq !== this._itinStopPopupSeq) return;
+        const box = document.querySelector(`.itin-stop-deps[data-popup-seq="${seq}"]`);
+        if (!box) return;
+        const list = Array.isArray(payload?.data?.departures) ? payload.data.departures
+          : (Array.isArray(payload?.departures) ? payload.departures : []);
+        const head = `<div class="itin-stop-deps-head">${escHtml(mapT('map.itin.stopDepsHeading', null, 'Pròximes sortides'))}</div>`;
+        if (list.length === 0) {
+          box.innerHTML = `${head}<div class="itin-stop-dep-empty">${escHtml(mapT('map.itin.stopDepsEmpty', null, 'Sense sortides imminents'))}</div>`;
+          return;
+        }
+        const rows = list.slice(0, 3).map(d => {
+          const mins = Number(d.minutesAway);
+          let etaStr = '';
+          if (Number.isFinite(mins)) {
+            etaStr = mins <= 0 ? mapT('map.itin.stopNow', null, 'Ara') : (mins < 1 ? '<1 min' : `${Math.round(mins)} min`);
+          }
+          const clock = d.clockTime || d.time || d.scheduledTime || '';
+          const live = Boolean(d.isRealTime);
+          return `
+            <div class="itin-stop-dep-item">
+              <span class="itin-stop-dep-eta ${live ? 'is-live' : ''}">${live ? '● ' : ''}${escHtml(etaStr || clock)}</span>
+              ${clock && etaStr ? `<span class="itin-stop-dep-clock">${escHtml(clock)}</span>` : ''}
+            </div>
+          `;
+        }).join('');
+        box.innerHTML = `${head}<div class="itin-stop-deps-list">${rows}</div>`;
+      })
+      .catch(() => {
+        if (seq !== this._itinStopPopupSeq) return;
+        const box = document.querySelector(`.itin-stop-deps[data-popup-seq="${seq}"]`);
+        if (box) {
+          box.innerHTML = `<div class="itin-stop-deps-head">${escHtml(mapT('map.itin.stopDepsHeading', null, 'Pròximes sortides'))}</div>
+            <div class="itin-stop-dep-empty">${escHtml(mapT('map.itin.stopDepsEmpty', null, 'Sense sortides imminents'))}</div>`;
+        }
+      });
   }
 
   layoutItineraryBadges() {
