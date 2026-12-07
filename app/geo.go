@@ -413,12 +413,7 @@ func composeRouteWithStops(coords [][]float64, stops []LatLon, thresholdM, maxSp
 const gapRadiusM = 100.0
 
 func gapDistanceM(lat1, lon1, lat2, lon2 float64) float64 {
-	dLat := toRad(lat2 - lat1)
-	dLon := toRad(lon2 - lon1)
-	s1 := jsSin(dLat / 2)
-	s2 := jsSin(dLon / 2)
-	a := jsPow(s1, 2) + jsCos(toRad(lat1))*jsCos(toRad(lat2))*jsPow(s2, 2)
-	return 6371000 * 2 * jsAtan2(math.Sqrt(a), math.Sqrt(1-a))
+	return distM(lat1, lon1, lat2, lon2)
 }
 
 type gapCluster struct {

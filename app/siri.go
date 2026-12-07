@@ -761,8 +761,14 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		}
 		return emptyArr(), nil
 	}
+	runOrCoalesce := func(fn func() *[]any) *[]any {
+		if bypassCache {
+			return fn()
+		}
+		return c.coalesce(key, fn)
+	}
 	if !direct && c.rpc != nil {
-		return c.coalesce(key, func() *[]any {
+		return runOrCoalesce(func() *[]any {
 			var res any
 			var err error
 			rpc := c.rpc
@@ -784,7 +790,7 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 			return emptyArr()
 		}), nil
 	}
-	return c.coalesce(key, func() *[]any {
+	return runOrCoalesce(func() *[]any {
 		ts := isoString(nowMs())
 		envelope := `<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">

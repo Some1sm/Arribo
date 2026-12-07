@@ -1065,7 +1065,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 				}
 			}
 			for t.stopDeparturesMemoryCache.Len() > 256 {
-				t.stopDeparturesMemoryCache.Delete(t.stopDeparturesMemoryCache.Keys()[0])
+				t.stopDeparturesMemoryCache.DeleteOldest()
 			}
 		}
 	}

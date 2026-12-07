@@ -632,6 +632,8 @@ func startGironaPoller() (stop func()) {
 			buses []*Obj
 		}{}
 		idx := 0
+		errStreak := 0
+		var lastErrLog time.Time
 		publish := func(now time.Time) {
 			var out []*Obj
 			for k, v := range byLine {
@@ -671,12 +673,29 @@ func startGironaPoller() (stop func()) {
 						buses []*Obj
 					}{at: now, buses: objs}
 					publish(now)
+					if len(objs) == 0 {
+						errStreak++
+						if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
+							lastErrLog = now
+							log.Printf("[Girona] %d consecutive empty line polls (latest: %s)", errStreak, line.Code)
+						}
+					} else {
+						errStreak = 0
+					}
 				}
+			}
+			wait := gironaPollStep
+			if errStreak >= 5 {
+				shift := errStreak - 4
+				if shift > 3 {
+					shift = 3
+				}
+				wait = gironaPollStep * time.Duration(1<<shift)
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(gironaPollStep):
+			case <-time.After(wait):
 			}
 		}
 	}()

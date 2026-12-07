@@ -2,8 +2,8 @@
 // Drives Chrome over CDP (no external deps) against a locally running server.
 const http = require('node:http');
 
-const CDP_PORT = 9222;
-const APP_URL = 'http://localhost:3777/#l1';
+const CDP_PORT = Number(process.env.CDP_PORT || 9222);
+const APP_URL = process.env.APP_URL || 'http://localhost:3777/#l1';
 const results = [];
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail });

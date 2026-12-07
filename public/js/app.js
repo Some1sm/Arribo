@@ -2321,10 +2321,7 @@ class TransitApp {
    * everything else (e.g. javascript:, data:) returns '#'.
    */
   safeUrl(value) {
-    const str = String(value || '').trim();
-    if (/^https?:\/\//i.test(str)) return this.esc(str);
-    if (/^\//.test(str) && !str.startsWith('//')) return this.esc(str);
-    return '#';
+    return window.TransitUtils.safeUrl(value);
   }
 
 
@@ -2722,13 +2719,36 @@ class TransitApp {
     return true;
   }
 
+  _openModalBackdrop(backdrop, focusEl) {
+    if (!backdrop) return;
+    if (!this._modalPrevFocus) this._modalPrevFocus = new Map();
+    if (!backdrop.classList.contains('active') && document.activeElement instanceof HTMLElement) {
+      this._modalPrevFocus.set(backdrop.id, document.activeElement);
+    }
+    backdrop.classList.add('active');
+    const target = focusEl || backdrop.querySelector('.modal-close-btn, [tabindex], button, input, a');
+    if (target && typeof target.focus === 'function') {
+      setTimeout(() => target.focus(), 50);
+    }
+  }
+
+  _closeModalBackdrop(backdrop) {
+    if (!backdrop) return;
+    backdrop.classList.remove('active');
+    const prev = this._modalPrevFocus?.get(backdrop.id);
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      prev.focus();
+    }
+    this._modalPrevFocus?.delete(backdrop.id);
+  }
+
   async openDisruptionsModal(filterQuery = '') {
     const backdrop = document.getElementById('disruptions-modal-backdrop');
     const container = document.getElementById('disruptions-list-container');
     const searchInput = document.getElementById('disruptions-search-input');
     if (!backdrop || !container) return;
 
-    backdrop.classList.add('active');
+    this._openModalBackdrop(backdrop, searchInput);
     if (searchInput && filterQuery) {
       searchInput.value = filterQuery;
     }
@@ -3725,7 +3745,7 @@ class TransitApp {
                 <strong>${this.esc(d.name)}</strong>
                 <span class="timeline-dir-badge">${this.esc(t('stops.count', { n: dirStops.length }))}</span>
               </div>
-              <button type="button" class="btn-timeline-select-dir" data-dir-id="${d.dirId}" title="${this.esc(t('timeline.onlyDirTitle', { name: d.name }))}">
+              <button type="button" class="btn-timeline-select-dir" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(t('timeline.onlyDirTitle', { name: d.name }))}">
                 <span>${this.esc(t('timeline.onlyDir'))}</span>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
               </button>
@@ -4908,7 +4928,7 @@ class TransitApp {
           <span class="stops-nav-label">${this.esc(t('timeline.goTo'))}</span>
           <div class="stops-nav-buttons">
             ${allDirs.map((d, idx) => `
-              <button type="button" class="btn-dir-jump" data-dir-target="stops-group-${d.dirId}" title="${this.esc(t('timeline.jumpTitle', { name: d.name }))}">
+              <button type="button" class="btn-dir-jump" data-dir-target="stops-group-${this.esc(d.dirId)}" title="${this.esc(t('timeline.jumpTitle', { name: d.name }))}">
                 <span>${idx === 0 ? '➔' : '⬅'} ${this.esc(d.name)}</span>
                 <span class="btn-dir-jump-badge">${d.stops?.length || 0}</span>
               </button>
@@ -4921,7 +4941,7 @@ class TransitApp {
         const dirStops = d.stops || [];
         const dirIcon = dIdx === 0 ? '➔' : '⬅';
         return `
-          <div class="stops-dir-section" id="stops-group-${d.dirId}" data-dir-id="${d.dirId}">
+          <div class="stops-dir-section" id="stops-group-${this.esc(d.dirId)}" data-dir-id="${this.esc(d.dirId)}">
             <div class="stops-dir-header">
               <div class="stops-dir-header-info">
                 <div class="stops-dir-header-title-row">
@@ -4930,7 +4950,7 @@ class TransitApp {
                   <span class="stops-dir-count-pill">${this.esc(t('stops.count', { n: dirStops.length }))}</span>
                 </div>
               </div>
-              <button type="button" class="btn-select-dir-view" data-dir-id="${d.dirId}" title="${this.esc(t('stops.filterDirTitle'))}">
+              <button type="button" class="btn-select-dir-view" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(t('stops.filterDirTitle'))}">
                 <span>${this.esc(t('stops.filterDir'))}</span>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
               </button>
@@ -4942,7 +4962,7 @@ class TransitApp {
                 const isTarget = id === String(currentTargetId);
                 const isCancelled = Boolean(s.isCancelled);
                 return `
-                  <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}" data-dir-id="${d.dirId}">
+                  <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${this.esc(id)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${this.esc(d.dirId)}">
                     <div class="stop-row-left">
                       <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
                       <div>
@@ -5173,13 +5193,13 @@ class TransitApp {
       }
     }
 
-    modal.classList.add('active');
+    this._openModalBackdrop(modal);
     this.loadModalHubConnections(currStop, stopId);
 
     if (setTargetBtn) {
       setTargetBtn.onclick = () => {
         this.setTargetStop(stopId);
-        modal.classList.remove('active');
+        this.closeStopModal();
       };
     }
 
@@ -5561,8 +5581,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     if (input) input.value = '';
     this.renderLinePickerHeader();
     this.renderLinePicker();
-    backdrop.classList.add('active');
-    setTimeout(() => input?.focus(), 50);
+    this._openModalBackdrop(backdrop, input);
   }
 
   /**
@@ -5585,8 +5604,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   }
 
   closeLinePicker() {
-    const backdrop = document.getElementById('line-picker-modal-backdrop');
-    if (backdrop) backdrop.classList.remove('active');
+    this._closeModalBackdrop(document.getElementById('line-picker-modal-backdrop'));
   }
 
   renderLinePicker() {
@@ -5958,6 +5976,27 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       let startScroll = 0;
       let activeTrack = null;
 
+      const onMouseMove = (e) => {
+        if (!isDragging || !activeTrack) return;
+        const dx = e.pageX - startX;
+        if (Math.abs(dx) > 4) {
+          this._timelineDragged = true;
+          e.preventDefault();
+        }
+        activeTrack.scrollLeft = startScroll - dx;
+      };
+
+      const onMouseUp = () => {
+        if (isDragging && activeTrack) {
+          activeTrack.classList.remove('is-dragging');
+        }
+        isDragging = false;
+        activeTrack = null;
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        setTimeout(() => { this._timelineDragged = false; }, 60);
+      };
+
       timelineContainer.addEventListener('mousedown', (e) => {
         const track = e.target.closest('.corridor-timeline-track');
         if (!track || e.target.closest('button')) return;
@@ -5967,25 +6006,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         startScroll = track.scrollLeft;
         this._timelineDragged = false;
         track.classList.add('is-dragging');
-      });
-
-      window.addEventListener('mousemove', (e) => {
-        if (!isDragging || !activeTrack) return;
-        const dx = e.pageX - startX;
-        if (Math.abs(dx) > 4) {
-          this._timelineDragged = true;
-          e.preventDefault();
-        }
-        activeTrack.scrollLeft = startScroll - dx;
-      });
-
-      window.addEventListener('mouseup', () => {
-        if (isDragging && activeTrack) {
-          activeTrack.classList.remove('is-dragging');
-        }
-        isDragging = false;
-        activeTrack = null;
-        setTimeout(() => { this._timelineDragged = false; }, 60);
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
       });
 
       // 3. Update arrow button states on scroll
@@ -6355,7 +6377,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   // ==========================================
 
   closeStopModal() {
-    document.getElementById('stop-modal-backdrop')?.classList.remove('active');
+    this._closeModalBackdrop(document.getElementById('stop-modal-backdrop'));
   }
 
   async loadModalHubConnections(currStop, stopId) {
@@ -6431,25 +6453,25 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     });
 
     closeBtn?.addEventListener('click', () => {
-      backdrop?.classList.remove('active');
+      this._closeModalBackdrop(backdrop);
     });
 
     backdrop?.addEventListener('click', (e) => {
       if (e.target === backdrop) {
-        backdrop.classList.remove('active');
+        this._closeModalBackdrop(backdrop);
       }
     });
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (backdrop?.classList.contains('active')) {
-        backdrop.classList.remove('active');
+        this._closeModalBackdrop(backdrop);
       } else if (document.getElementById('stop-modal-backdrop')?.classList.contains('active')) {
         this.closeStopModal?.();
       } else if (document.getElementById('zone-picker-modal-backdrop')?.classList.contains('active')) {
         this.closeZonePicker?.();
       } else if (document.getElementById('planner-modal-backdrop')?.classList.contains('active')) {
-        document.getElementById('planner-modal-backdrop').classList.remove('active');
+        this._closeModalBackdrop(document.getElementById('planner-modal-backdrop'));
       } else if (document.getElementById('alarm-alert-backdrop')?.style.display === 'flex') {
         this.dismissProximityAlert?.();
       }
@@ -6540,6 +6562,11 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         mapContainer.classList.add('is-resizing');
         document.body.style.cursor = 'ns-resize';
         document.body.style.userSelect = 'none';
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('touchmove', onMove, { passive: false });
+        window.addEventListener('mouseup', onEnd);
+        window.addEventListener('touchend', onEnd);
+        window.addEventListener('touchcancel', onEnd);
       };
 
       const onMove = (e) => {
@@ -6564,18 +6591,16 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
           document.body.style.cursor = '';
           document.body.style.userSelect = '';
           this.mapController?.invalidateSize();
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('touchmove', onMove);
+          window.removeEventListener('mouseup', onEnd);
+          window.removeEventListener('touchend', onEnd);
+          window.removeEventListener('touchcancel', onEnd);
         }
       };
 
       resizeBar.addEventListener('mousedown', onStart);
       resizeBar.addEventListener('touchstart', onStart, { passive: true });
-
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('touchmove', onMove, { passive: false });
-
-      window.addEventListener('mouseup', onEnd);
-      window.addEventListener('touchend', onEnd);
-      window.addEventListener('touchcancel', onEnd);
     }
   }
 
@@ -7563,13 +7588,13 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       if (b && b.tagName !== 'A') {
         b.addEventListener('click', (e) => {
           e.preventDefault();
-          if (modal) modal.classList.add('active');
+          this._openModalBackdrop(modal, originInput);
         });
       }
     });
 
     closeBtn?.addEventListener('click', () => {
-      if (modal) modal.classList.remove('active');
+      this._closeModalBackdrop(modal);
     });
 
     const backToPlannerBtn = document.getElementById('btn-itinerary-back-to-planner');
@@ -7577,7 +7602,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     const floatingBar = document.getElementById('itinerary-floating-bar');
 
     backToPlannerBtn?.addEventListener('click', () => {
-      if (modal) modal.classList.add('active');
+      this._openModalBackdrop(modal, originInput);
     });
 
     closeItineraryBtn?.addEventListener('click', () => {
@@ -7978,7 +8003,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
                 <div>
                   <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:2px;">
                     <div style="display:flex; align-items:center; gap:6px;">
-                      <span class="planner-leg-badge" style="background:${leg.lineColor || '#009485'};">
+                      <span class="planner-leg-badge" style="background:${window.TransitUtils.safeCssColor(leg.lineColor, '#009485')};">
                         ${this.esc(leg.lineCode)}
                       </span>
                       <span style="font-size:0.82rem; font-weight:700; color:var(--text-primary);">

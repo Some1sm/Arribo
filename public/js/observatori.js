@@ -538,18 +538,15 @@ class ObservatoriApp {
   }
 
   gpsGapTileUrl() {
-    const isDark = (document.documentElement.getAttribute('data-theme') || 'dark') === 'dark';
-    const cartoKey = 'cb1_2e4m_1_e5f70f18572ed17fe4483c7e';
-    return isDark
-      ? `https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${cartoKey}`
-      : `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`;
+    return window.TransitUtils.getTileLayerUrl();
   }
 
   ensureGpsGapMap() {
     if (this.gpsGapMap) return this.gpsGapMap;
     const el = document.getElementById('gps-gaps-map');
     if (!el || typeof L === 'undefined') return null;
-    const map = L.map(el, { preferCanvas: true }).setView([41.5405, 2.4445], 14);
+    const area = window.TransitUtils?.serviceArea?.();
+    const map = L.map(el, { preferCanvas: true }).setView(area?.center || [41.5405, 2.4445], area?.zoom || 14);
     this.gpsGapTiles = L.tileLayer(this.gpsGapTileUrl(), {
       attribution: '&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       subdomains: 'abcd',
@@ -2946,7 +2943,7 @@ class ObservatoriApp {
             <td style="font-weight:700; color:${avgDelayColor}; white-space:nowrap;">${sAvgStr}</td>
             <td style="white-space:nowrap; text-align:center;">
               ${st.severeLatePct > 0 ? `
-                <span style="background:${st.severeLatePct >= 30 ? 'rgba(239,68,68,0.2)' : (st.severeLatePct >= 20 ? 'rgba(245,158,11,0.15)' : 'rgba(255,255,255,0.06)')}; color:${st.severeLatePct >= 30 ? 'var(--accent-danger)' : (st.severeLatePct >= 20 ? 'var(--accent-warning)' : 'var(--text-muted)')}; padding:0.15rem 0.45rem; border-radius:6px; font-weight:600;">${st.severeLatePct}%</span>
+                <span class="observatori-rate-pill ${st.severeLatePct >= 30 ? 'is-severe' : (st.severeLatePct >= 20 ? 'is-warn' : 'is-mild')}">${st.severeLatePct}%</span>
               ` : '<span style="color:var(--accent-live); font-weight:600; font-size:0.75rem;">0%</span>'}
             </td>
             <td style="white-space:nowrap;">

@@ -688,6 +688,8 @@ func startLleidaPoller() (stop func()) {
 		}
 		var hubs []lleidaHubStop
 		idx := 0
+		errStreak := 0
+		var lastErrLog time.Time
 		for {
 			v, ok := rtCatalog.Load(movLleidaAgencyID)
 			if ok {
@@ -733,14 +735,30 @@ func startLleidaPoller() (stop func()) {
 							}
 						}
 						lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
+						errStreak = 0
+					} else {
+						errStreak++
+						now := time.Now()
+						if errStreak >= 3 && now.Sub(lastErrLog) >= 2*time.Minute {
+							lastErrLog = now
+							log.Printf("[Lleida] %d consecutive failed hub polls (latest: stop %s)", errStreak, hub.stopID)
+						}
 					}
 					pcancel()
 				}
 			}
+			wait := lleidaHubPollStep
+			if errStreak > 0 {
+				shift := errStreak
+				if shift > 3 {
+					shift = 3
+				}
+				wait = lleidaHubPollStep * time.Duration(1<<shift)
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(lleidaHubPollStep):
+			case <-time.After(wait):
 			}
 		}
 	}()

@@ -120,9 +120,9 @@ func quotedList(xs []string) string {
 // (agency_id) on Mataró's line codes. Every row is Mataró's today, so the
 // agency_id term changes no result; it keeps the reports Mataró-only once
 // other operators are ingested.
-var mataroScopeSQL = " AND agency_id = '" + mataroAgency.ID + "' AND (UPPER(line_code) IN (" + quotedList(mataroLineCodes) + ") AND line_id IN (" +
+var mataroScopeSQL = " AND agency_id = '" + mataroAgency.ID + "' AND (line_code IN (" + quotedList(mataroLineCodes) + ") AND line_id IN (" +
 	quotedList(append(append([]string{}, mataroLineIDs...), mataroLineCodes...)) + "))"
-var mataroVisitsScopeSQL = " AND agency_id = '" + mataroAgency.ID + "' AND (UPPER(line_code) IN (" + quotedList(mataroLineCodes) + "))"
+var mataroVisitsScopeSQL = " AND agency_id = '" + mataroAgency.ID + "' AND (line_code IN (" + quotedList(mataroLineCodes) + "))"
 
 // mataroAgencySQL keeps a per-line or per-stop Mataró query on Mataró's
 // rows. stop_visits also holds the GTFS-RT operators' station visits under
@@ -226,6 +226,19 @@ type HistoryDB struct {
 	closed                 bool
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
+	lastWriteErrMs         int64
+}
+
+func (h *HistoryDB) logWriteErr(op string, err error) {
+	if err == nil {
+		return
+	}
+	now := nowMs()
+	if now-h.lastWriteErrMs < 30000 {
+		return
+	}
+	h.lastWriteErrMs = now
+	log.Printf("[HistoryDB] %s failed: %v", op, err)
 }
 
 func newHistoryDB() *HistoryDB {
@@ -558,26 +571,6 @@ const historySchema = `
             UNIQUE(line_code, date_hour)
           );
 
-
-          -- Realtime bus observations (delay memory): AMB-tracked arrivals
-          -- persisted so downstream stops without realtime coverage can still
-          -- show the known delay. Purged after 2 route completions.
-          CREATE TABLE IF NOT EXISTS amb_bus_observations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            agency TEXT NOT NULL,
-            line_code TEXT NOT NULL,
-            line_id TEXT NOT NULL,
-            direction TEXT NOT NULL,
-            trip_id TEXT,
-            stop_id TEXT NOT NULL,
-            stop_name TEXT,
-            scheduled_ms INTEGER NOT NULL,
-            actual_ms INTEGER NOT NULL,
-            delay_mins INTEGER NOT NULL,
-            run_duration_secs INTEGER,
-            created_ms INTEGER NOT NULL
-          );
-          CREATE INDEX IF NOT EXISTS idx_ambobs_line ON amb_bus_observations(line_id, direction, scheduled_ms);
 
           -- GPS gaps: one row per silence of 90 s - 15 min in a bus's fixes
           -- (src/core/geo/gpsGapDetector.js). Where the signal was lost and
@@ -944,12 +937,16 @@ func bindArgs(args []any) ([]any, error) {
 	return out, nil
 }
 
+const historyDBQueryTimeout = 30 * time.Second
+
 func (h *HistoryDB) exec(q string, args ...any) error {
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
 	}
-	_, err = h.conn.ExecContext(context.Background(), q, b...)
+	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	defer cancel()
+	_, err = h.conn.ExecContext(ctx, q, b...)
 	return err
 }
 
@@ -960,7 +957,9 @@ func (h *HistoryDB) run(q string, args ...any) (runResult, error) {
 	if err != nil {
 		return runResult{}, err
 	}
-	res, err := h.conn.ExecContext(context.Background(), q, b...)
+	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	defer cancel()
+	res, err := h.conn.ExecContext(ctx, q, b...)
 	if err != nil {
 		return runResult{}, err
 	}
@@ -1024,7 +1023,9 @@ func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any
 	if err != nil {
 		return err
 	}
-	rows, err := h.conn.QueryContext(context.Background(), q, b...)
+	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	defer cancel()
+	rows, err := h.conn.QueryContext(ctx, q, b...)
 	if err != nil {
 		return err
 	}
@@ -1110,7 +1111,7 @@ func (h *HistoryDB) recordVehicleSnapshot(snap *Obj) {
 		rt = 1
 	}
 	agencyID, mode := rowAgency(snap)
-	_, _ = h.run(`
+	if _, err := h.run(`
           INSERT INTO vehicle_snapshots
           (vehicle_id, line_id, line_code, agency, lat, lon, speed_kmh, bearing, delay_mins, is_realtime, status, timestamp, agency_id, mode)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1128,7 +1129,9 @@ func (h *HistoryDB) recordVehicleSnapshot(snap *Obj) {
 		jsString(or(snap.Get("status"), "active")),
 		bindNumberish(ts),
 		agencyID, mode,
-	)
+	); err != nil {
+		h.logWriteErr("recordSnapshot", err)
+	}
 }
 
 // rowAgency is the operator and transport mode a history row is stored
@@ -1197,9 +1200,7 @@ func (h *HistoryDB) stopDistance(a, b string) any {
 	if !okA || !okB {
 		return nil
 	}
-	dLat := (pb[0] - pa[0]) * 111320
-	dLon := (pb[1] - pa[1]) * 83300
-	return math.Sqrt(dLat*dLat + dLon*dLon)
+	return distM(pa[0], pa[1], pb[0], pb[1])
 }
 
 func (h *HistoryDB) recordDelayLog(e *Obj) {
@@ -1225,7 +1226,7 @@ func (h *HistoryDB) recordDelayLog(e *Obj) {
 		ts = float64(nowMs())
 	}
 	agencyID, mode := rowAgency(e)
-	_, _ = h.run(`
+	if _, err := h.run(`
           INSERT INTO delay_logs
           (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, scheduled_time, actual_time, is_realtime, is_delayed, timestamp, direction, times_source, observed_at, agency_id, mode)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1245,7 +1246,9 @@ func (h *HistoryDB) recordDelayLog(e *Obj) {
 		jsString(or(e.Get("timesSource"), "")),
 		finiteOr(e.Get("observedAt"), nil),
 		agencyID, mode,
-	)
+	); err != nil {
+		h.logWriteErr("recordDelayLog", err)
+	}
 }
 
 func (h *HistoryDB) recordStopVisit(v *Obj) {
@@ -1277,7 +1280,7 @@ func (h *HistoryDB) recordStopVisit(v *Obj) {
 		agrees = a
 	}
 	agencyID, mode := rowAgency(v)
-	_, _ = h.run(`
+	if _, err := h.run(`
           INSERT INTO stop_visits
           (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, scheduled_time, actual_time, times_source, is_realtime, measured_delay_mins, source, measured_method, trip_agrees, agency_id, mode)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1299,7 +1302,9 @@ func (h *HistoryDB) recordStopVisit(v *Obj) {
 		jsString(or(v.Get("measuredMethod"), "")),
 		agrees,
 		agencyID, mode,
-	)
+	); err != nil {
+		h.logWriteErr("recordStopVisit", err)
+	}
 }
 
 func (h *HistoryDB) recordGpsGap(g *Obj) {
@@ -1320,7 +1325,7 @@ func (h *HistoryDB) recordGpsGap(g *Obj) {
 		gap = 0
 	}
 	agencyID, mode := rowAgency(g)
-	_, _ = h.run(`
+	if _, err := h.run(`
           INSERT INTO gps_gaps
           (vehicle_id, line_code, direction, lost_ts, regained_ts, gap_sec, lost_lat, lost_lon, regained_lat, regained_lon, stop_name, at_terminal, feed_wide, agency_id, mode)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1339,7 +1344,9 @@ func (h *HistoryDB) recordGpsGap(g *Obj) {
 		b2f(g.Get("atTerminal")),
 		b2f(g.Get("feedWide")),
 		agencyID, mode,
-	)
+	); err != nil {
+		h.logWriteErr("recordGpsGap", err)
+	}
 }
 
 func (h *HistoryDB) getVehicleTrail(vehicleID any, minutesBack float64) []any {

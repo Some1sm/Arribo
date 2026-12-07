@@ -400,13 +400,16 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		}
 		rn, isStr := rawName.(string)
 		if !isStr {
-			return []*Obj{} // rawName.trim is not a function
+			continue
 		}
 		cleanName := jsTrim(rn)
+		if cleanName == "" {
+			continue
+		}
 		cityV := or(or(p.Get("city"), p.Get("locality")), "Mataró")
 		city, isStr := cityV.(string)
 		if !isStr {
-			return []*Obj{}
+			city = "Mataró"
 		}
 		dedupe := jsLower(cleanName) + "_" + jsLower(city)
 		if seen[dedupe] {

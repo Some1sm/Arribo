@@ -242,7 +242,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	sqlWhere := "timestamp >= ? AND delay_mins >= ?"
 	baseParams := []any{cutoff, minDelayNum}
 	if !isAll {
-		sqlWhere += " AND (UPPER(line_code) = ? OR UPPER(line_code) = ? OR line_id = ?)"
+		sqlWhere += " AND (line_code = ? OR line_code = ? OR line_id = ?)"
 		baseParams = append(baseParams, codeWithL, codeWithoutL, codeWithoutL)
 	}
 	sqlWhere = appendMataroScope(sqlWhere, isAll)
@@ -251,7 +251,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	if isAll {
 		sc.lineWhereSQL = mataroScopeSQL
 	} else {
-		sc.lineWhereSQL = " AND (UPPER(line_code) = ? OR UPPER(line_code) = ? OR line_id = ?)"
+		sc.lineWhereSQL = " AND (line_code = ? OR line_code = ? OR line_id = ?)"
 		sc.lineParams = []any{codeWithL, codeWithoutL, codeWithoutL}
 	}
 	ph, err := h.findPhantomStretches(sc)
@@ -282,7 +282,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	var visitLineParams []any
 	var visitCode any
 	if !isAll {
-		visitLineWhere = mataroAgencySQL + " AND (UPPER(line_code) = ? OR UPPER(line_code) = ?)"
+		visitLineWhere = mataroAgencySQL + " AND (line_code = ? OR line_code = ?)"
 		visitLineParams = []any{codeWithL, codeWithoutL}
 		visitCode = codeWithL
 	}
@@ -786,7 +786,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
           delay_mins as delayMins,
           timestamp
         FROM delay_logs
-        WHERE (UPPER(line_code) = ? OR UPPER(line_code) = ?)
+        WHERE (line_code = ? OR line_code = ?)
           AND timestamp > ?
           AND timestamp <= ?
           AND delay_mins < ?
@@ -1346,7 +1346,7 @@ func (h *HistoryDB) delayDataQuality(hours, lineCode any) *Obj {
 		wh := "timestamp >= ?"
 		wp := []any{cutoff}
 		if !isAll {
-			wh += " AND (UPPER(line_code) = ? OR UPPER(line_code) = ? OR line_id = ?)"
+			wh += " AND (line_code = ? OR line_code = ? OR line_id = ?)"
 			wp = append(wp, codeWithL, codeWithoutL, codeWithoutL)
 		}
 		wh = appendMataroScope(wh, isAll)

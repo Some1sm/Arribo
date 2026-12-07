@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"math"
 	"time"
 )
@@ -109,12 +110,14 @@ func (d *IngestionDaemon) writeRailCancels() {
 	if len(batch) == 0 {
 		return
 	}
-	_ = d.db.withTx(func() error {
+	if err := d.db.withTx(func() error {
 		for _, c := range batch {
 			d.db.recordRailCancel(c)
 		}
 		return nil
-	})
+	}); err != nil {
+		log.Printf("[RailCancel] write batch: %v", err)
+	}
 }
 
 // recordRailCancel upserts one cancellation.
@@ -122,10 +125,12 @@ func (h *HistoryDB) recordRailCancel(c railCancel) {
 	if !h.ensureOpen() {
 		return
 	}
-	_, _ = h.run(`INSERT INTO rail_cancellations (agency_id, trip_id, service_date, line_code, headsign, scheduled_start, first_seen, last_seen)
+	if _, err := h.run(`INSERT INTO rail_cancellations (agency_id, trip_id, service_date, line_code, headsign, scheduled_start, first_seen, last_seen)
 	  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	  ON CONFLICT(agency_id, trip_id, service_date) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`,
-		c.AgencyID, c.TripID, c.ServiceDate, c.Line, c.Headsign, float64(c.Start*1000), float64(c.Seen*1000), float64(c.Seen*1000))
+		c.AgencyID, c.TripID, c.ServiceDate, c.Line, c.Headsign, float64(c.Start*1000), float64(c.Seen*1000), float64(c.Seen*1000)); err != nil {
+		log.Printf("[RailCancel] upsert %s/%s: %v", c.AgencyID, c.TripID, err)
+	}
 }
 
 // railCancelCounts is the cancellations of one operator whose scheduled

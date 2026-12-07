@@ -65,3 +65,17 @@ const payload = (feiners) => ({ seasons: { winter: { 1: { directions: { 11: { sc
 assert.deepEqual(stripDayAliases(payload(['06:00'])).seasons.winter[1].directions[11].schedules, { weekday: ['06:00'] });
 assert.throws(() => stripDayAliases(payload(['06:05'])), /not a copy/);
 console.log('  ✓ stripDayAliases drops exact copies only');
+
+// holidays.json schema check (human-edited, not packed with dataFileText).
+const holidays = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/holidays.json'), 'utf8'));
+assert.ok(holidays && typeof holidays.years === 'object' && !Array.isArray(holidays.years), 'holidays.json has years object');
+for (const [yr, entry] of Object.entries(holidays.years)) {
+  assert.ok(/^\d{4}$/.test(yr), `holidays.json year key "${yr}" is 4 digits`);
+  for (const key of ['regional', 'local', 'serviceOverrides']) {
+    assert.ok(Array.isArray(entry[key]), `holidays.json ${yr}.${key} is an array`);
+  }
+  if ('summerWindows' in entry) {
+    assert.ok(Array.isArray(entry.summerWindows), `holidays.json ${yr}.summerWindows is an array`);
+  }
+}
+console.log('  ✓ src/data/holidays.json schema valid');

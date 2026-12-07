@@ -23,7 +23,10 @@
         { "date": "2026-05-25", "name": "Fira a Mataró", "source": "Ajuntament de Mataró, https://www.mataro.cat/ca/la-ciutat/festius-locals" },
         { "date": "2026-07-27", "name": "Festa major de Les Santes", "source": "Ajuntament de Mataró, https://www.mataro.cat/ca/la-ciutat/festius-locals" }
       ],
-      "serviceOverrides": []
+      "serviceOverrides": [],
+      "summerWindows": [
+        { "from": "2026-07-27", "to": "2026-08-23", "season": "summer", "source": "notice 1505 \"HORARIS ESTIU 2026\"", "weekdaysOnly": true }
+      ]
     },
     "2027": {
       "regional": [

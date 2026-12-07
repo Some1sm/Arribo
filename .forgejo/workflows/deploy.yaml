@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -35,6 +36,23 @@ jobs:
           go vet ./...
           go test -count=1 ./...
 
+  go-race:
+    runs-on: docker
+    container:
+      image: golang:1.26
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - name: Fetch Repository
+        uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
+
+      - name: go test -race
+        shell: sh
+        run: |
+          set -e
+          cd app
+          go test -race -count=1 ./...
+
   node:
     runs-on: docker
     container:
@@ -55,7 +73,8 @@ jobs:
           node scripts/docs_check.js
 
   deploy:
-    needs: [go, node]
+    if: github.event_name != 'pull_request'
+    needs: [go, go-race, node]
     runs-on: docker
     container:
       image: docker:latest

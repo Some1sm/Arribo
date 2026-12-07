@@ -85,7 +85,7 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 	sqlWhere := "timestamp >= ? AND timestamp <= ? AND delay_mins >= ?"
 	params := []any{from, to, minDelayNum}
 	if !isAll {
-		sqlWhere += " AND (UPPER(line_code) = ? OR UPPER(line_code) = ? OR line_id = ?)"
+		sqlWhere += " AND (line_code = ? OR line_code = ? OR line_id = ?)"
 		params = append(params, codeWithL, codeWithoutL, codeWithoutL)
 	}
 	sqlWhere = appendMataroScope(sqlWhere, isAll)

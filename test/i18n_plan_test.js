@@ -295,7 +295,7 @@ async function run() {
   const swSrc = read('public/sw.js');
   const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
   assert.ok(/^\d+\.\d+\.\d+$/.test(swVer || ''), `sw.js VERSION missing or malformed: ${swVer}`);
-  for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html']) {
+  for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html']) {
     const html = read(htmlFile);
     const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(versions.length > 0, `No ?v= assets found in ${htmlFile}`);

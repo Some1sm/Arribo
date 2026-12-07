@@ -626,7 +626,7 @@ class PlannerPageApp {
                       <span style="color:#10b981; font-weight:700;">•</span> <span>${this.esc(s.name)}</span>
                     </div>
                     ${s.directionText ? `
-                      <div style="font-size:0.75rem; color:#38bdf8; font-weight:600; display:flex; align-items:center; gap:4px; padding-left:0.85rem;">
+                      <div class="planner-dir-line">
                         <span>→</span> <span>${this.esc(s.directionText)}</span>
                       </div>
                     ` : ''}
@@ -642,7 +642,7 @@ class PlannerPageApp {
             // 2. Streets & Addresses
             if (streets.length > 0) {
               html += streets.map(st => `
-                <div class="planner-dropdown-item" data-type="street" data-stop-name="${this.esc(st.name)}" data-lat="${st.lat}" data-lon="${st.lon}" data-nearest-id="${this.esc(st.nearestStop?.id || '')}">
+                <div class="planner-dropdown-item" data-type="street" data-stop-name="${this.esc(st.name)}" data-lat="${Number(st.lat) || ''}" data-lon="${Number(st.lon) || ''}" data-nearest-id="${this.esc(st.nearestStop?.id || '')}">
                   <div style="display:flex; flex-direction:column; gap:2px;">
                     <div style="font-weight:700; color:var(--text-primary); font-size:0.9rem; display:flex; align-items:center; gap:6px;">
                       <span style="color:#06b6d4; font-weight:700;">•</span> <span>${this.esc(st.name)}</span>

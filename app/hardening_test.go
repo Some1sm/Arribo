@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -198,5 +199,69 @@ func TestIsValidYearMonth(t *testing.T) {
 		if isValidYearMonth(bad) {
 			t.Fatalf("%q should be invalid", bad)
 		}
+	}
+}
+
+func TestJSMapDeleteOldest(t *testing.T) {
+	m := newJSMap()
+	if m.DeleteOldest() {
+		t.Fatal("expected false on empty JSMap")
+	}
+	m.Set("a", 1)
+	m.Set("b", 2)
+	m.Set("c", 3)
+	if !m.DeleteOldest() {
+		t.Fatal("expected true on non-empty JSMap")
+	}
+	if m.Has("a") || len(m.Keys()) != 2 {
+		t.Fatalf("expected oldest key 'a' evicted, len=2; got len=%d hasA=%v", len(m.Keys()), m.Has("a"))
+	}
+	if !m.DeleteOldest() || m.Has("b") || !m.Has("c") {
+		t.Fatalf("expected 'b' evicted next, keeping 'c'")
+	}
+}
+
+func TestFareNonMataroBusReturnsNil(t *testing.T) {
+	testFareTable(t)
+	leg := fareLegObj("bus", "A", "B", "2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z")
+	leg.Set("agencyId", "tmb")
+	if got := itineraryFare(O("legs", []any{leg})); got != nil {
+		t.Fatalf("expected nil fare for non-Mataró bus leg, got %#v", got)
+	}
+}
+
+func TestHNearbyRejectsInvalidCoords(t *testing.T) {
+	s := &Server{}
+	for _, rawQuery := range []string{
+		"lat=95&lon=2.44",
+		"lat=41.54&lon=200",
+		"lat=NaN&lon=2.44",
+		"lat=abc&lon=2.44",
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/nearby?"+rawQuery, nil)
+		q := &xreq{method: http.MethodGet, query: parseQuery(rawQuery), r: req}
+		res := newXres(rec, q)
+		if err := s.hNearby(q, res); err != nil {
+			t.Fatalf("hNearby(%s) returned error: %v", rawQuery, err)
+		}
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("hNearby(%s) status=%d, want 400 (body=%s)", rawQuery, res.status, string(res.body))
+		}
+	}
+}
+
+func TestParseIntOrHandlesInvalidInspectParams(t *testing.T) {
+	if got := parseIntOr("abc", 60); got != 60 || math.IsNaN(got) {
+		t.Fatalf("parseIntOr(abc, 60) = %v, want 60", got)
+	}
+	if got := parseIntOr("xyz", 5); got != 5 || math.IsNaN(got) {
+		t.Fatalf("parseIntOr(xyz, 5) = %v, want 5", got)
+	}
+	if got := parseIntOr("NaN", 60); got != 60 || math.IsNaN(got) {
+		t.Fatalf("parseIntOr(NaN, 60) = %v, want 60", got)
+	}
+	if got := parseIntOr("30", 60); got != 30 {
+		t.Fatalf("parseIntOr(30, 60) = %v, want 30", got)
 	}
 }

@@ -27,9 +27,10 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
   
   <!-- App Styles -->
-  <link rel="stylesheet" href="/css/style.css?v=9.4.167">
+  <link rel="stylesheet" href="/css/style.css?v=9.4.168">
 </head>
 <body>
+  <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
 
   <!-- Top Navigation Header -->
   <header class="app-header">
@@ -127,7 +128,7 @@
   </header>
 
   <!-- Main App Container -->
-  <main class="app-main">
+  <main class="app-main" id="main-content">
 
     <!-- ======================================================== -->
     <!-- 0. ARRIBO! WELCOME & LINE DISCOVERY HUB (LANDING VIEW)   -->
@@ -483,7 +484,7 @@
 
               <div class="target-body">
                 <div class="eta-hero-display">
-                  <div class="eta-big-time" id="eta-big-display">-- min</div>
+                  <div class="eta-big-time" id="eta-big-display" aria-live="polite">-- min</div>
                   <div class="eta-details">
                     <div class="eta-exact-time" id="eta-clock-display">Hora estimada: --:--</div>
                     <div class="eta-status-pill scheduled" id="eta-status-pill">
@@ -997,16 +998,16 @@
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   
   <!-- App Scripts -->
-  <script defer src="/js/utils.js?v=9.4.167"></script>
-  <script defer src="/js/i18n.js?v=9.4.167"></script>
-  <script defer src="/js/storage.js?v=9.4.167"></script>
-  <script defer src="/js/requests.js?v=9.4.167"></script>
-  <script defer src="/js/stopFeatures.js?v=9.4.167"></script>
-  <script defer src="/js/journeys.js?v=9.4.167"></script>
-  <script defer src="/js/journeyControls.js?v=9.4.167"></script>
-  <script defer src="/js/pwa.js?v=9.4.167"></script>
-  <script defer src="/js/map.js?v=9.4.167"></script>
-  <script defer src="/js/networkMap.js?v=9.4.167"></script>
-  <script defer src="/js/app.js?v=9.4.167"></script>
+  <script defer src="/js/utils.js?v=9.4.168"></script>
+  <script defer src="/js/i18n.js?v=9.4.168"></script>
+  <script defer src="/js/storage.js?v=9.4.168"></script>
+  <script defer src="/js/requests.js?v=9.4.168"></script>
+  <script defer src="/js/stopFeatures.js?v=9.4.168"></script>
+  <script defer src="/js/journeys.js?v=9.4.168"></script>
+  <script defer src="/js/journeyControls.js?v=9.4.168"></script>
+  <script defer src="/js/pwa.js?v=9.4.168"></script>
+  <script defer src="/js/map.js?v=9.4.168"></script>
+  <script defer src="/js/networkMap.js?v=9.4.168"></script>
+  <script defer src="/js/app.js?v=9.4.168"></script>
 </body>
 </html>

@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"time"
 )
 
@@ -88,12 +89,14 @@ func (d *IngestionDaemon) writeRailPlatforms() {
 	if len(batch) == 0 {
 		return
 	}
-	_ = d.db.withTx(func() error {
+	if err := d.db.withTx(func() error {
 		for _, s := range batch {
 			d.db.recordRailPlatform(s)
 		}
 		return nil
-	})
+	}); err != nil {
+		log.Printf("[RailPlatforms] write batch: %v", err)
+	}
 }
 
 // recordRailPlatform counts one announcement.
@@ -101,10 +104,12 @@ func (h *HistoryDB) recordRailPlatform(s railPlatformSighting) {
 	if !h.ensureOpen() {
 		return
 	}
-	_, _ = h.run(`INSERT INTO rail_platforms (agency_id, stop_id, line_code, direction, platform, sightings, first_seen, last_seen)
+	if _, err := h.run(`INSERT INTO rail_platforms (agency_id, stop_id, line_code, direction, platform, sightings, first_seen, last_seen)
 	  VALUES (?, ?, ?, ?, ?, 1, ?, ?)
 	  ON CONFLICT(agency_id, stop_id, line_code, direction, platform) DO UPDATE SET sightings = sightings + 1, last_seen = MAX(last_seen, excluded.last_seen)`,
-		s.AgencyID, s.StopID, s.Line, float64(s.Dir), s.Platform, float64(s.Seen*1000), float64(s.Seen*1000))
+		s.AgencyID, s.StopID, s.Line, float64(s.Dir), s.Platform, float64(s.Seen*1000), float64(s.Seen*1000)); err != nil {
+		log.Printf("[RailPlatforms] upsert %s/%s: %v", s.AgencyID, s.StopID, err)
+	}
 }
 
 // usualPlatforms is, for one station and line, the usual platform per

@@ -13,12 +13,14 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +50,8 @@ type liveDelayBucket struct {
 
 type liveDelaysStore struct {
 	mu       sync.Mutex
+	saveMu   sync.Mutex
+	saving   atomic.Bool
 	path     string
 	dirty    bool
 	lastSave time.Time
@@ -116,6 +120,8 @@ func (s *liveDelaysStore) save(force bool) {
 	if s == nil {
 		return
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	if s.path == "" || !s.dirty || (!force && time.Since(s.lastSave) < liveDelaySaveEvery) {
 		s.mu.Unlock()
@@ -141,14 +147,20 @@ func (s *liveDelaysStore) save(force bool) {
 
 	raw, err := json.Marshal(snap)
 	if err != nil {
+		log.Printf("[LiveDelays] marshal: %v", err)
 		return
 	}
-	if os.MkdirAll(filepath.Dir(p), 0o755) != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		log.Printf("[LiveDelays] mkdir %s: %v", filepath.Dir(p), err)
 		return
 	}
 	tmp := p + ".tmp"
-	if os.WriteFile(tmp, raw, 0o644) == nil {
-		_ = os.Rename(tmp, p)
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		log.Printf("[LiveDelays] write %s: %v", tmp, err)
+		return
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		log.Printf("[LiveDelays] rename %s: %v", p, err)
 	}
 }
 
@@ -249,8 +261,11 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	}
 	needSave := s.path != "" && time.Since(s.lastSave) >= liveDelaySaveEvery
 	s.mu.Unlock()
-	if needSave {
-		s.save(false)
+	if needSave && s.saving.CompareAndSwap(false, true) {
+		go func() {
+			defer s.saving.Store(false)
+			s.save(false)
+		}()
 	}
 }
 

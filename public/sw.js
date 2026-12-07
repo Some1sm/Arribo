@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v165';
+const CACHE_NAME = 'arribo-mataro-cache-v168';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.167';
+const VERSION = '9.4.168';
 const STATIC_SHELL_ASSETS = ['/', '/index.html', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', '/manifest.webmanifest',
   `/css/style.css?v=${VERSION}`, ...['utils', 'i18n', 'storage', 'requests', 'stopFeatures', 'journeys', 'journeyControls', 'pwa', 'app', 'plan', 'map', 'networkMap', 'observatori', 'operators', 'sources'].map(name => `/js/${name}.js?v=${VERSION}`)];
 
@@ -48,8 +48,9 @@ self.addEventListener('fetch', event => {
     event.respondWith(fetch(request).catch(async () => {
       const planner = ['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'].includes(url.pathname);
       const dades = ['/dades', '/dades.html', '/observatori', '/analytics'].includes(url.pathname);
+      const fonts = ['/fonts', '/fonts.html'].includes(url.pathname);
       const cache = await caches.open(CACHE_NAME);
-      return await cache.match(planner ? '/plan.html' : (dades ? '/dades.html' : '/index.html')) || offline();
+      return await cache.match(planner ? '/plan.html' : (dades ? '/dades.html' : (fonts ? '/fonts.html' : '/index.html'))) || offline();
     }));
     return;
   }

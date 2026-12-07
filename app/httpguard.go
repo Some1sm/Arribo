@@ -332,12 +332,15 @@ var (
 	repairErr    error
 )
 
-// newTransport is a non-keep-alive transport (each poll opens a connection,
-// like Node's default agent), verifying with the given roots (nil = system).
+// newTransport builds an HTTP transport with bounded keep-alive connection pooling,
+// verifying with the given roots (nil = system).
 func newTransport(roots *x509.CertPool) *http.Transport {
 	return &http.Transport{
 		Proxy:               nil,
-		DisableKeepAlives:   true,
+		DisableKeepAlives:   false,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     60 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
 		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		ForceAttemptHTTP2:   false,
@@ -453,6 +456,9 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 	}
 	nodeClientMu.Lock()
 	if len(nodeClientCache) > 32 {
+		for _, old := range nodeClientCache {
+			old.CloseIdleConnections()
+		}
 		nodeClientCache = map[nodeClientKey]*http.Client{}
 	}
 	nodeClientCache[key] = cli

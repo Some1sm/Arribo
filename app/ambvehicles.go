@@ -365,12 +365,7 @@ func fmtCoordKey(lat, lon float64) string {
 }
 
 func haversineKm(lat1, lon1, lat2, lon2 float64) float64 {
-	const earthKm = 6371.0
-	dLat := (lat2 - lat1) * math.Pi / 180
-	dLon := (lon2 - lon1) * math.Pi / 180
-	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
-		math.Cos(lat1*math.Pi/180)*math.Cos(lat2*math.Pi/180)*math.Sin(dLon/2)*math.Sin(dLon/2)
-	return 2 * earthKm * math.Asin(math.Min(1, math.Sqrt(a)))
+	return distM(lat1, lon1, lat2, lon2) / 1000.0
 }
 
 func (p *ambVehPoller) fetch(ctx context.Context) ([]byte, error) {
@@ -833,7 +828,18 @@ func cachedAmbRouteIndex(op *rtCatalogOp) map[string]rtRoute {
 	idx = ambCatalogRouteIndex(op)
 	ambRouteIdxMu.Lock()
 	if len(ambRouteIdxCache) > 32 {
-		ambRouteIdxCache = map[*rtCatalogOp]map[string]rtRoute{}
+		liveOps := map[*rtCatalogOp]bool{}
+		rtCatalog.Range(func(_, v any) bool {
+			if c, ok := v.(*rtCatalogOp); ok && c != nil {
+				liveOps[c] = true
+			}
+			return true
+		})
+		for k := range ambRouteIdxCache {
+			if !liveOps[k] {
+				delete(ambRouteIdxCache, k)
+			}
+		}
 	}
 	ambRouteIdxCache[op] = idx
 	ambRouteIdxMu.Unlock()

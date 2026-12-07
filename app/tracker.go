@@ -1037,7 +1037,7 @@ func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Ob
 		if generation == t.lineCacheGen && bucket == int64(math.Floor(float64(nowMs())/1000)) && source == cur {
 			t.lineDetailsCache.Set(key, &lineDetailsEntry{result: result, source: cur, bucket: bucket, generation: generation})
 			if t.lineDetailsCache.Len() > 24 {
-				t.lineDetailsCache.Delete(t.lineDetailsCache.Keys()[0])
+				t.lineDetailsCache.DeleteOldest()
 			}
 		}
 		pending.val = result
@@ -1045,6 +1045,9 @@ func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Ob
 	}
 	p := pending
 	t.w.await(func() { <-p.done })
+	if p.val == nil {
+		return nil
+	}
 	return deepClone(p.val).(*Obj)
 }
 

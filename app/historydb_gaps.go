@@ -632,10 +632,10 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
         FROM stop_visits
         WHERE (
-          UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
+          line_code = ?
+          OR line_code = ?
+          OR line_code = ?
+          OR line_code = ?
           OR UPPER(REPLACE(REPLACE(line_code, '-', ''), '_', '')) = ?
         ) AND last_ts >= ? AND `+validDelaySQL+mataroAgencySQL+service.visits+`
       `, codeUpper, codeNoHyphen, codeWithL, codeWithoutL, codeNoHyphen, cutoff)
@@ -670,11 +670,11 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
         FROM delay_logs
         WHERE (
-          UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
-          OR UPPER(line_code) = ?
+          line_code = ?
+          OR line_code = ?
+          OR line_code = ?
+          OR line_code = ?
+          OR line_code = ?
           OR UPPER(line_id) = ?
           OR UPPER(line_id) = ?
           OR UPPER(REPLACE(REPLACE(line_code, '-', ''), '_', '')) = ?
@@ -711,7 +711,7 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(early_count) as earlyCount,
           SUM(late_count) as lateCount
         FROM hourly_line_visit_stats
-        WHERE agency_id = ? AND (UPPER(line_code) = ? OR UPPER(line_code) = ? OR UPPER(line_code) = ?) AND timestamp >= ?
+        WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?
       `, mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff)
 		if err != nil {
 			return nil, err
@@ -743,7 +743,7 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN early_count IS NULL THEN 1 ELSE 0 END) as legacyHours,
           SUM(late_count) as lateCount
         FROM hourly_line_stats
-        WHERE agency_id = ? AND (UPPER(line_code) = ? OR UPPER(line_code) = ? OR UPPER(line_code) = ?) AND timestamp >= ?
+        WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?
       `, mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff)
 		if err != nil {
 			return nil, err

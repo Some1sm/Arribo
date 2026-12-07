@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"math"
 	"net/url"
 	"os"
@@ -312,16 +313,28 @@ func parseTmbBusStop(body []byte, skipAmb bool) ([]tmbArrival, int64, error) {
 }
 
 // pollTmbMetro refreshes tmbMetroLive from api.tmb.cat/v1/itransit/metro/estacions.
+var tmbErrLog atomic.Int64
+
+func logTmbErr(kind string, err error) {
+	now := time.Now().UnixMilli()
+	prev := tmbErrLog.Load()
+	if now-prev >= 60_000 && tmbErrLog.CompareAndSwap(prev, now) {
+		log.Printf("[TMB] %s: %v", kind, err)
+	}
+}
+
 func (p *rtPoller) pollTmbMetro(ctx context.Context) {
 	if p.src.tmbMetroURL == "" {
 		return
 	}
 	b, err := rtFetch(ctx, p.src.tmbMetroURL)
 	if err != nil {
+		logTmbErr("metro fetch", err)
 		return
 	}
 	snap, err := parseTmbMetro(b, time.Now())
 	if err != nil {
+		logTmbErr("metro parse", err)
 		return
 	}
 	tmbMetroLive.Store(snap)
@@ -354,11 +367,13 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 	u := tmbAuthedURL(tmbBaseURL, "/itransit/bus/parades/"+url.PathEscape(stopCode), appID, appKey)
 	b, err := rtFetch(ctx, u)
 	if err != nil {
+		logTmbErr("bus stop "+stopCode, err)
 		return nil, time.Time{}, false
 	}
 	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
 	arr, _, err := parseTmbBusStop(b, skipAmb)
 	if err != nil {
+		logTmbErr("bus parse "+stopCode, err)
 		return nil, time.Time{}, false
 	}
 	tmbBusCache.mu.Lock()

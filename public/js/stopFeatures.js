@@ -349,10 +349,7 @@
       const mapEl = document.getElementById('zone-picker-map');
       if (!mapEl || typeof L === 'undefined') return;
       const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
-      const cartoKey = 'cb1_2e4m_1_e5f70f18572ed17fe4483c7e';
-      const tileUrl = isDark
-        ? `https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${cartoKey}`
-        : `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`;
+      const tileUrl = window.TransitUtils.getTileLayerUrl(isDark ? 'dark' : 'light');
 
       if (!this._zoneMap) {
         this._zoneMap = L.map(mapEl, { zoomControl: true, attributionControl: false }).setView([defaultLat, defaultLon], 13);

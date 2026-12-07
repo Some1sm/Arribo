@@ -176,10 +176,14 @@ func (s *busGapStore) detectorFor(agencyID string) *GpsGapDetector {
 	}
 	switch agencyID {
 	case sagalesAgencyID:
-		// Sagalés cycles len(sagalesDefaultLines) × 2 directions × ~2 s/req.
+		// Sagalés cycles lineCount × 2 directions × ~2 s/req.
 		// Set minGap comfortably above one full cycle so normal polls never
 		// trigger false-positive GPS dropouts.
-		cycleMs := int64(len(sagalesDefaultLines)) * 2 * 2000
+		lineCount := len(sagalesDefaultLines)
+		if p := sagalesLive.Load(); p != nil && len(p.lineIDs) > 0 {
+			lineCount = len(p.lineIDs)
+		}
+		cycleMs := int64(lineCount) * 2 * 2000
 		minGapMs := cycleMs * 15 / 10
 		if minGapMs < 180*1000 {
 			minGapMs = 180 * 1000

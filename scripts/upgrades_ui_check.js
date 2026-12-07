@@ -1,7 +1,8 @@
 // One-off CDP smoke check for the passenger-reliability upgrades (Chrome DevTools Protocol, no deps).
 // Drives the locally running test server: main page boot, planner search, saved journeys, SW registration.
 const http = require('node:http');
-const APP_URL = 'http://localhost:3000/plan?from=Rodalies&to=Hospital';
+const APP_URL = process.env.APP_URL || 'http://localhost:3000/plan?from=Rodalies&to=Hospital';
+const CDP_PORT = Number(process.env.CDP_PORT || 9222);
 const results = [];
 function check(name, ok, detail = '') {
   results.push({ name, ok });
@@ -9,7 +10,7 @@ function check(name, ok, detail = '') {
 }
 (async () => {
   const target = await new Promise((resolve, reject) => {
-    const req = http.request(`http://localhost:9222/json/new?${encodeURIComponent(APP_URL)}`, { method: 'PUT' }, res => {
+    const req = http.request(`http://localhost:${CDP_PORT}/json/new?${encodeURIComponent(APP_URL)}`, { method: 'PUT' }, res => {
       let b = ''; res.on('data', c => b += c); res.on('end', () => resolve(JSON.parse(b)));
     });
     req.on('error', reject); req.end();

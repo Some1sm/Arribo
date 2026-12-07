@@ -51,6 +51,17 @@ func (m *JSMap) Delete(k string) bool {
 	return true
 }
 
+// DeleteOldest removes the oldest inserted entry without allocating a full Keys() slice.
+func (m *JSMap) DeleteOldest() bool {
+	if len(m.keys) == 0 {
+		return false
+	}
+	oldest := m.keys[0]
+	delete(m.vals, oldest)
+	m.keys = m.keys[1:]
+	return true
+}
+
 func (m *JSMap) Len() int { return len(m.keys) }
 
 // Keys returns a snapshot of the keys in insertion order. Iterating a snapshot

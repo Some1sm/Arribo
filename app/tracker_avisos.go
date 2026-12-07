@@ -241,6 +241,12 @@ func (t *MataroTracker) fetchAvisos() []any {
 	}
 	inf := &inflight{done: make(chan struct{})}
 	t.avisosInflight = inf
+	defer func() {
+		if t.avisosInflight == inf {
+			t.avisosInflight = nil
+		}
+		close(inf.done)
+	}()
 	var result []any
 	if t.avisosRpcBackend == nil {
 		result = t.fetchAvisosDirect()
@@ -256,8 +262,6 @@ func (t *MataroTracker) fetchAvisos() []any {
 		result = t.avisosList()
 	}
 	inf.val = result
-	t.avisosInflight = nil
-	close(inf.done)
 	return result
 }
 
@@ -421,6 +425,10 @@ func fetchAvisosOnline() []any {
 		return nil
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("[MataroTracker] Avisos fetch HTTP %d", resp.StatusCode)
+		return nil
+	}
 	data, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
 	if err != nil {
 		msg := err.Error()

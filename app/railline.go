@@ -366,12 +366,16 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		direction = jsTrim(jsString(v))
 	}
 	now := time.UnixMilli(nowMs())
+	reqCtx := context.Background()
+	if q != nil && q.r != nil {
+		reqCtx = q.r.Context()
+	}
 	if info.ID == movAgencyID {
 		// On-demand Moventis stop predictions + scheduled times (30 s TTL cache),
 		// falling back to the background poller's snapshot and Gencat timetable.
 		var out *Obj
 		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := context.WithTimeout(reqCtx, 8*time.Second)
 			out = movStopDepartures(ctx, stop, code, direction, now)
 			cancel()
 		})
@@ -391,7 +395,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		// Bus on-demand with 20 s TTL cache). L9/L10/FM and misses fall back to GTFS.
 		var live *Obj
 		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
 			live = tmbLiveDepartures(ctx, stop, code, direction, now)
 			cancel()
 		})
@@ -404,7 +408,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		// TMG Girona unofficial live appbus predictions (20 s TTL cache); falls back to GTFS.
 		var live *Obj
 		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
 			live = gironaLiveDepartures(ctx, stop, code, direction, now)
 			cancel()
 		})
@@ -417,7 +421,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		// Autobusos de Lleida unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
 		var live *Obj
 		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
 			live = lleidaLiveDepartures(ctx, stop, code, direction, now)
 			cancel()
 		})
@@ -430,7 +434,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		// Reus Transport unofficial live rtp.amersam.net predictions (25 s TTL cache); falls back to GTFS.
 		var live *Obj
 		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
 			live = reusLiveDepartures(ctx, stop, code, direction, now)
 			cancel()
 		})

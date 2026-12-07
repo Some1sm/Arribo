@@ -14161,3 +14161,46 @@ body.network-map-fullscreen-open { overflow: hidden; }
 .netmap-route-popup-open:hover {
   border-color: var(--c10-primary);
 }
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 10000;
+  padding: 0.5rem 0.9rem;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--c10-primary);
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  text-decoration: none;
+}
+.skip-link:focus {
+  left: 0.75rem;
+  top: 0.75rem;
+}
+.observatori-rate-pill {
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.observatori-rate-pill.is-severe {
+  background: color-mix(in srgb, var(--accent-danger) 18%, transparent);
+  color: var(--accent-danger);
+}
+.observatori-rate-pill.is-warn {
+  background: color-mix(in srgb, var(--accent-warning) 16%, transparent);
+  color: var(--accent-warning);
+}
+.observatori-rate-pill.is-mild {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.planner-dir-line {
+  font-size: 0.75rem;
+  color: var(--c10-primary);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 0.85rem;
+}

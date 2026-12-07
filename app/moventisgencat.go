@@ -814,9 +814,7 @@ func movShapeAt(shape [][2]float64, cum []float64, m float64) (lat, lon, bearing
 
 // movBearing is the initial heading from a to b ([lat, lon]), in degrees.
 func movBearing(a, b [2]float64) float64 {
-	y := math.Sin((b[1]-a[1])*math.Pi/180) * math.Cos(b[0]*math.Pi/180)
-	x := math.Cos(a[0]*math.Pi/180)*math.Sin(b[0]*math.Pi/180) - math.Sin(a[0]*math.Pi/180)*math.Cos(b[0]*math.Pi/180)*math.Cos((b[1]-a[1])*math.Pi/180)
-	return math.Mod(math.Atan2(y, x)*180/math.Pi+360, 360)
+	return bearing(a[0], a[1], b[0], b[1])
 }
 
 // movShapeTrim is the part of a route's shape from its first stop to its

@@ -258,7 +258,7 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 	rows, err := h.all(`
       SELECT vehicle_id AS vehicleId, stop_name AS stopName, timestamp
       FROM delay_logs
-      WHERE UPPER(line_code) = ? AND direction = ? AND vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?
+      WHERE line_code = ? AND direction = ? AND vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?
       ORDER BY timestamp ASC
     `, jsUpper(jsString(or(d.Get("lineCode"), ""))), jsString(closed.Get("direction")), due-3*3600*1000, due+3*3600*1000)
 	if err != nil {
@@ -504,7 +504,7 @@ func (h *HistoryDB) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	if !o.windowsReady {
 		sc := lineScope{since: o.since - 3*3600*1000, until: o.until}
 		if code != "" {
-			sc.lineWhereSQL, sc.lineParams = " AND UPPER(line_code) = ?", []any{code}
+			sc.lineWhereSQL, sc.lineParams = " AND line_code = ?", []any{code}
 		} else {
 			sc.lineWhereSQL, sc.lineParams = mataroScopeSQL, nil
 		}
@@ -526,7 +526,7 @@ func (h *HistoryDB) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 		filter := scopeSQL
 		args := []any{o.since, o.until}
 		if code != "" {
-			filter = " AND UPPER(line_code) = ?"
+			filter = " AND line_code = ?"
 			args = append(args, code)
 		}
 		if _, err := h.run(`

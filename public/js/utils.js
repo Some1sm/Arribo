@@ -185,6 +185,28 @@
       return fallback;
     },
 
+    /**
+     * Validates a URL before placing it in href/src.
+     * Only http(s) URLs and same-origin relative paths are allowed.
+     */
+    safeUrl(value) {
+      const str = String(value || '').trim();
+      if (/^https?:\/\//i.test(str)) return this.escapeHtml(str);
+      if (/^\//.test(str) && !str.startsWith('//')) return this.escapeHtml(str);
+      return '#';
+    },
+
+    /**
+     * Shared CARTO tile layer URL builder for all Leaflet maps.
+     */
+    getTileLayerUrl(theme) {
+      const isDark = theme ? theme === 'dark' : (global.document?.documentElement?.getAttribute('data-theme') !== 'light');
+      const cartoKey = 'cb1_2e4m_1_e5f70f18572ed17fe4483c7e';
+      return isDark
+        ? `https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${cartoKey}`
+        : `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`;
+    },
+
     contrastInk(bgHex, preferredHex = null) {
       const parse = (h) => {
         if (typeof h !== 'string') return null;

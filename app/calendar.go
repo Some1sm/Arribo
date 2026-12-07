@@ -30,9 +30,11 @@ type holidayYear struct {
 	Regional         []holidayEntry    `json:"regional"`
 	Local            []holidayEntry    `json:"local"`
 	ServiceOverrides []serviceOverride `json:"serviceOverrides"`
+	SummerWindows    []*seasonWindow   `json:"summerWindows"`
 	hasRegional      bool
 	hasLocal         bool
 	hasOverrides     bool
+	hasSummer        bool
 }
 
 func (h *holidayYear) UnmarshalJSON(b []byte) error {
@@ -53,6 +55,19 @@ func (h *holidayYear) UnmarshalJSON(b []byte) error {
 	if v, ok := raw["serviceOverrides"]; ok {
 		if err := json.Unmarshal(v, &h.ServiceOverrides); err == nil && h.ServiceOverrides != nil {
 			h.hasOverrides = true
+		}
+	}
+	if v, ok := raw["summerWindows"]; ok {
+		if err := json.Unmarshal(v, &h.SummerWindows); err == nil && h.SummerWindows != nil {
+			for _, w := range h.SummerWindows {
+				if w != nil {
+					if w.Season == "" {
+						w.Season = "summer"
+					}
+					w.isConfig = true
+				}
+			}
+			h.hasSummer = true
 		}
 	}
 	return nil
@@ -81,6 +96,15 @@ func loadHolidays(path string) {
 		return
 	}
 	holidaysData = file.Years
+	var loaded []*seasonWindow
+	for _, hy := range file.Years {
+		if hy != nil && hy.hasSummer {
+			loaded = append(loaded, hy.SummerWindows...)
+		}
+	}
+	if len(loaded) > 0 {
+		summerWindows = loaded
+	}
 }
 
 func easterSunday(year int) (int, int) {

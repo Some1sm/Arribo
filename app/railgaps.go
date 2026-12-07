@@ -1,5 +1,7 @@
 package main
 
+import "log"
+
 // Position losses for trains, the rail counterpart of the buses' GPS gaps
 // (GpsGapDetector in geo.go). A train's position "is lost" when the operator
 // stops publishing a fresh one for it for at least that operator's
@@ -95,10 +97,12 @@ func (d *IngestionDaemon) writeRailGaps() {
 	if len(batch) == 0 {
 		return
 	}
-	_ = d.db.withTx(func() error {
+	if err := d.db.withTx(func() error {
 		for _, g := range batch {
 			d.db.recordGpsGap(g)
 		}
 		return nil
-	})
+	}); err != nil {
+		log.Printf("[RailGaps] write batch: %v", err)
+	}
 }

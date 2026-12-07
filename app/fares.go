@@ -309,10 +309,12 @@ func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 		}
 		fl := fareLeg{
 			rail:     l.Str("mode") == "rail",
-			agency:   l.Str("agencyId"),
 			lineCode: lineCode,
 			boardMs:  int64(b),
 			alightMs: int64(a),
+		}
+		if ag, ok := l.Get("agencyId").(string); ok {
+			fl.agency = ag
 		}
 		if fs := l.ObjAt("fromStop"); fs != nil {
 			fl.fromID = fs.Str("id")
@@ -412,6 +414,11 @@ func itineraryFare(itin *Obj) any {
 	var windowSec float64
 
 	if rail == 0 {
+		for _, l := range legs {
+			if l.agency != "" && l.agency != mataroAgency.ID {
+				return nil
+			}
+		}
 		// Mataro Bus: every stop is sector 3E, one ATM zone for a trip.
 		zonesObj = O("count", 1.0, "from", t.MataroBus.Sector, "to", t.MataroBus.Sector,
 			"basis", "Mataró Bus, tot dins el sector "+t.MataroBus.Sector)

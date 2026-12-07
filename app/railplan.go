@@ -535,24 +535,35 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 
 // stationPlatforms expands stop ids to every platform of their parent station.
 func (t *rtTimetable) stationPlatforms(ctx context.Context, stops []string) ([]string, error) {
+	if len(stops) == 0 {
+		return nil, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(stops)), ",")
+	args := make([]any, 0, len(stops)*3)
+	for range 3 {
+		for _, s := range stops {
+			args = append(args, s)
+		}
+	}
+	rows, err := t.db.QueryContext(ctx, `SELECT stop_id FROM stops WHERE stop_id IN (`+marks+`)
+	  UNION SELECT s.stop_id FROM stops s JOIN stops p ON p.stop_id IN (`+marks+`)
+	    WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
+	  UNION SELECT s.stop_id FROM stops s WHERE s.parent_station IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	seen := map[string]bool{}
 	var out []string
-	for _, s := range stops {
-		rows, err := t.db.QueryContext(ctx, `SELECT stop_id FROM stops WHERE stop_id = ?1
-		  UNION SELECT s.stop_id FROM stops s JOIN stops p ON p.stop_id = ?1
-		    WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
-		  UNION SELECT s.stop_id FROM stops s WHERE s.parent_station = ?1`, s)
-		if err != nil {
-			return nil, err
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
 		}
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil && !seen[id] {
-				seen[id] = true
-				out = append(out, id)
-			}
-		}
-		rows.Close()
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	sort.Strings(out)
 	return out, nil
@@ -768,7 +779,7 @@ func (k *Worker) railPlanOp(args *Obj) (any, error) {
 		fLat, fLon := jsNumber(f.Get("lat")), jsNumber(f.Get("lon"))
 		tLat, tLon := jsNumber(t.Get("lat")), jsNumber(t.Get("lon"))
 		tripM := distM(fLat, fLon, tLat, tLon)
-		inMataro := distM(fLat, fLon, 41.54, 2.445) < 4000 && distM(tLat, tLon, 41.54, 2.445) < 4000
+		inMataro := mataroAgency.Bounds.contains(fLat, fLon) && mataroAgency.Bounds.contains(tLat, tLon)
 		minM := 350.0
 		if inMataro {
 			minM = railPlanMinTripM // let Mataró's urban bus graph handle short intra-Mataró trips

@@ -597,7 +597,7 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 		}
 		r.candidateCache.Set(cacheKey, candidates)
 		if r.candidateCache.Len() > 32 {
-			r.candidateCache.Delete(r.candidateCache.Keys()[0])
+			r.candidateCache.DeleteOldest()
 		}
 	}
 	var unique []*Obj

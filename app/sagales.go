@@ -149,43 +149,13 @@ var sagalesLive atomic.Pointer[sagalesPoller]
 // decodeSagalesPolyline decodes a Google encoded polyline (precision 1e5) into
 // [lat, lon] pairs (internal Arribo order).
 func decodeSagalesPolyline(enc string) [][2]float64 {
-	if enc == "" {
+	raw := decodePolyline(enc)
+	if len(raw) == 0 {
 		return nil
 	}
-	var pts [][2]float64
-	idx, lat, lon := 0, 0, 0
-	n := len(enc)
-	decodeVal := func() (int, bool) {
-		var shift, res uint
-		for idx < n {
-			b := int(enc[idx]) - 63
-			idx++
-			if b < 0 {
-				return 0, false
-			}
-			res |= uint(b&0x1f) << shift
-			shift += 5
-			if b < 0x20 {
-				if res&1 != 0 {
-					return ^int(res >> 1), true
-				}
-				return int(res >> 1), true
-			}
-		}
-		return 0, false
-	}
-	for idx < n {
-		dLat, ok1 := decodeVal()
-		if !ok1 {
-			break
-		}
-		dLon, ok2 := decodeVal()
-		if !ok2 {
-			break
-		}
-		lat += dLat
-		lon += dLon
-		pts = append(pts, [2]float64{float64(lat) / 1e5, float64(lon) / 1e5})
+	pts := make([][2]float64, len(raw))
+	for i, p := range raw {
+		pts[i] = [2]float64{p.Lat, p.Lon}
 	}
 	return pts
 }
@@ -646,6 +616,9 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 				wantStatic := lm == nil || lm.Dirs[d] == nil || time.Since(lm.FetchedAt) > sagalesStaticMaxAge
 				p.mu.RUnlock()
 				p.pollOne(ctx, id, d, wantStatic)
+				p.mu.RLock()
+				hasErr := p.lastErr != ""
+				p.mu.RUnlock()
 				if wantStatic {
 					staticChanged = true
 					pendingStatic++
@@ -657,10 +630,14 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 						lastPublish = time.Now()
 					}
 				}
+				gap := sagalesMinGap
+				if hasErr {
+					gap = sagalesMinGap * 3
+				}
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(sagalesMinGap):
+				case <-time.After(gap):
 				}
 			}
 		}

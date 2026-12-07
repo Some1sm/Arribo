@@ -89,7 +89,7 @@ func (s *Server) singleflightQuery(key, op string, args any, timeoutMs float64) 
 func (s *Server) storeOperatorCache(key string, data any, at float64) {
 	s.operatorCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.operatorCache.Len() > 64 {
-		s.operatorCache.Delete(s.operatorCache.Keys()[0])
+		s.operatorCache.DeleteOldest()
 	}
 }
 
@@ -1777,6 +1777,11 @@ func (s *Server) hNearby(q *xreq, res *xres) error {
 	err := tryJS(func() {
 		userLat := parseFloatJS(lat)
 		userLon := parseFloatJS(lon)
+		if !isFinite(userLat) || !isFinite(userLon) || userLat < -90 || userLat > 90 || userLon < -180 || userLon > 180 {
+			res.status = 400
+			res.json(O("success", false, "error", `Query parameters "lat" and "lon" must be valid coordinates.`))
+			return
+		}
 		var mataroStops []any
 		if includeDepartures {
 			mataroStops = s.w.tracker.getNearbyStopsWithDepartures(lat, lon, radius, limit)
@@ -1835,7 +1840,7 @@ func (s *Server) resolveStopName(query string) string {
 	return ""
 }
 
-func (s *Server) geocodeEndpoint(v any) any {
+func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 	str, ok := v.(string)
 	if !ok || reAllDigits.MatchString(str) {
 		return v
@@ -1852,7 +1857,10 @@ func (s *Server) geocodeEndpoint(v any) any {
 	if s.w != nil {
 		awaitFn = s.w.await
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 4*time.Second)
 	catHits := s.geocodeCataloniaWithAwait(ctx, str, 1, awaitFn)
 	cancel()
 	if len(catHits) > 0 && (catHits[0].Lat != 0 || catHits[0].Lon != 0) {
@@ -1905,8 +1913,12 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	}
 	_, explicitFrom := origin.(*Obj)
 	_, explicitTo := destination.(*Obj)
-	origin = s.geocodeEndpoint(origin)
-	destination = s.geocodeEndpoint(destination)
+	reqCtx := context.Background()
+	if q != nil && q.r != nil {
+		reqCtx = q.r.Context()
+	}
+	origin = s.geocodeEndpoint(reqCtx, origin)
+	destination = s.geocodeEndpoint(reqCtx, destination)
 	// If either end is a Mataró urban bus stop name without coordinates, attach its
 	// coordinates for the Catalonia-wide multimodal planner so trips from a Mataró
 	// stop (e.g. "Caminet") to anywhere in Catalonia find nearby Rodalies/interurban hubs.
@@ -2206,7 +2218,7 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 func (s *Server) storeMonthly(key string, data any, at float64) {
 	s.monthlyCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.monthlyCache.Len() > 24 {
-		s.monthlyCache.Delete(s.monthlyCache.Keys()[0])
+		s.monthlyCache.DeleteOldest()
 	}
 }
 
@@ -2336,7 +2348,7 @@ const incidentStaleMs = 10 * 60 * 1000
 func (s *Server) storeIncidents(key string, data any, at float64) {
 	s.incidentCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.incidentCache.Len() > 40 {
-		s.incidentCache.Delete(s.incidentCache.Keys()[0])
+		s.incidentCache.DeleteOldest()
 	}
 }
 
@@ -2397,8 +2409,8 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 func (s *Server) hInspect(q *xreq, res *xres) error {
 	lineParam := or(qv(q, "line"), "all")
 	at := jsNumber(or(qv(q, "at"), 0.0))
-	windowMins := math.Max(5, math.Min(240, parseIntJS(or(qv(q, "windowMins"), 60.0))))
-	minDelay := math.Max(1, parseIntJS(or(qv(q, "minDelay"), 5.0)))
+	windowMins := math.Max(5, math.Min(240, parseIntOr(qv(q, "windowMins"), 60)))
+	minDelay := math.Max(1, parseIntOr(qv(q, "minDelay"), 5))
 	data, err := s.historyQuery("inspectDelayIncident", O(
 		"lineCode", lineParam,
 		"stopName", jsString(or(qv(q, "stop"), "")),
@@ -2488,7 +2500,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		body := spreadAny(O("success", true), data)
 		s.gpsGapCache.Set(cacheKey, &cachedData{data: body, timestamp: now})
 		if s.gpsGapCache.Len() > 24 {
-			s.gpsGapCache.Delete(s.gpsGapCache.Keys()[0])
+			s.gpsGapCache.DeleteOldest()
 		}
 		res.h.Set("X-Cache", "MISS")
 		res.json(body)
@@ -2536,7 +2548,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	}
 	s.gpsGapCache.Set(cacheKey, &cachedData{data: data, timestamp: now})
 	if s.gpsGapCache.Len() > 20 {
-		s.gpsGapCache.Delete(s.gpsGapCache.Keys()[0])
+		s.gpsGapCache.DeleteOldest()
 	}
 	res.h.Set("X-Cache", "MISS")
 	res.json(spreadAny(O("success", true), data))

@@ -5,8 +5,8 @@ const path = require('node:path');
 
 const os = require('node:os');
 
-const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const CDP_PORT = 9223;
+const CHROME_PATH = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : 'google-chrome');
+const CDP_PORT = Number(process.env.CDP_PORT || 9223);
 
 async function run() {
   console.log('🚀 Starting headless Chrome for card height and visual cadence audit...');

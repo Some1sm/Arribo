@@ -1,7 +1,7 @@
 {
   "name": "arribo-mataro",
   "version": "3.0.0",
-  "description": "Real-time bus tracking, arrivals, journey planning and punctuality analytics for Mataró Bus Urbà lines L1-L8",
+  "description": "Real-time transit tracking, arrivals, journey planning and punctuality analytics for Mataró Bus and Catalonia networks",
   "engines": {
     "node": ">=22.5.0"
   },

@@ -13,6 +13,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - "3000:3000"
     environment:

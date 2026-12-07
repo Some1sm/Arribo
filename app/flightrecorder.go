@@ -430,7 +430,7 @@ func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
 	}
 	f.statsCache.Set(key, &statsEntry{data: data, timestamp: now})
 	if f.statsCache.Len() > 500 {
-		f.statsCache.Delete(f.statsCache.Keys()[0])
+		f.statsCache.DeleteOldest()
 	}
 	return data
 }
