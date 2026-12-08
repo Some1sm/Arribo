@@ -229,6 +229,9 @@ func (k *Worker) boot() {
 	k.w.mu.Lock()
 	if !k.db.init() {
 		log.Printf("[Worker] Fatal: SQLite initialization failed")
+		k.exit()
+		k.w.mu.Unlock()
+		return
 	}
 	k.reports.setDatabase(k.db)
 	k.reports.setIpcCallback(k.sendToMaster)
@@ -330,9 +333,11 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 			stopWG.Wait()
 			close(stopDone)
 		}()
+		pollerTimedOut := false
 		select {
 		case <-stopDone:
 		case <-time.After(pollerStopTimeout):
+			pollerTimedOut = true
 			log.Printf("[Worker] Shutdown poller stop timed out after %s; continuing", pollerStopTimeout)
 		}
 		// Flush stores after feeder pollers have stopped.
@@ -345,7 +350,11 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.daemon.writeRailVisits()
 		k.railTT.close()
 		k.daemon.stop()
-		k.db.close()
+		if pollerTimedOut {
+			log.Printf("[Worker] ⚠️ Skipping DB close: feeder goroutines may still be running")
+		} else {
+			k.db.close()
+		}
 		k.exit()
 	default:
 		log.Printf("[Worker] Unhandled master message type: %s", m.typ)

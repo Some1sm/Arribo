@@ -429,7 +429,7 @@
             weight: 1.5,
             fillColor: c,
             fillOpacity: 0.95
-          }).bindTooltip(`${s.name} (${s.distanceMeters} m)`).addTo(this._zoneStopsLayer);
+          }).bindTooltip(`${window.TransitUtils?.esc ? window.TransitUtils.esc(s.name) : String(s.name)} (${s.distanceMeters} m)`).addTo(this._zoneStopsLayer);
         }
       }
       if (stops.length === 0) {

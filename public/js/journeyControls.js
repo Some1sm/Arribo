@@ -56,7 +56,7 @@
           if (!el) continue;
           for (const key of Object.keys(el.dataset)) delete el.dataset[key];
           el.value = endpoint.name || endpoint.query;
-          for (const key of ['stopId', 'lat', 'lon']) if (endpoint[key] != null) el.dataset[key] = endpoint[key];
+          for (const key of ['stopId', 'lat', 'lon', 'direction']) if (endpoint[key] != null) el.dataset[key] = endpoint[key];
         }
         const walkSpeedEl = document.getElementById('plan-walking-speed');
         if (walkSpeedEl) walkSpeedEl.value = item.walkingSpeed || 80;
@@ -64,12 +64,16 @@
         if (maxWalkEl) maxWalkEl.value = item.maxWalkingDistance || 2000;
         this.app.selectedPreference = item.preference || 'fastest';
         document.querySelectorAll('[data-pref]').forEach(el => el.classList.toggle('active', el.dataset.pref === this.app.selectedPreference));
-        document.getElementById(item.departureDate || item.departureTime ? 'btn-time-future' : 'btn-time-now')?.click();
         const dateEl = document.getElementById('plan-date-val');
         if (item.departureDate && dateEl) dateEl.value = item.departureDate;
         const timeEl = document.getElementById('plan-time-val');
         if (item.departureTime && timeEl) timeEl.value = item.departureTime;
-        this.app.runSearch();
+        const originInput = document.getElementById('page-planner-origin');
+        const destInput = document.getElementById('page-planner-dest');
+        const hasEndpoints = Boolean(originInput?.value.trim() && destInput?.value.trim());
+        // plan.js's tab click handler already calls runSearch() when origin and dest are filled.
+        document.getElementById(item.departureDate || item.departureTime ? 'btn-time-future' : 'btn-time-now')?.click();
+        if (!hasEndpoints) this.app.runSearch();
       }
       this.render();
     }

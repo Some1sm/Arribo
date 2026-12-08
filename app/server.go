@@ -46,6 +46,7 @@ type Server struct {
 	limiter         *apiLimiter
 	publicDir       string
 	shuttingDown    bool
+	refreshMu       sync.Mutex // guards incidentRefresh and monthlyRefresh
 	incidentCache   *JSMap
 	incidentRefresh map[string]bool // incident cache keys being recomputed in the background
 	monthlyCache    *JSMap          // month ("2026-11") -> monthly report (hMonthly)
@@ -941,20 +942,13 @@ func newServer() (*Server, error) {
 		}
 		return O(), nil
 	})
-	s.bridge.onFleetUpdate(func(payload *Obj) {
-		if payload == nil {
-			return
-		}
-		if v, ok := payload.Get("vehicles").([]any); ok {
-			s.w.tracker.syncFleetVehicles(v)
-		}
-	})
 	s.fleet = newFleetBroadcaster(s)
 	s.bridge.onFleetUpdate(func(payload *Obj) {
 		if payload == nil {
 			return
 		}
 		if v, ok := payload.Get("vehicles").([]any); ok {
+			s.w.tracker.syncFleetVehicles(v)
 			ts := payload.Get("timestamp")
 			if !truthy(ts) {
 				ts = float64(nowMs())
@@ -967,7 +961,7 @@ func newServer() (*Server, error) {
 	return s, nil
 }
 
-var reCoreDump = regexp.MustCompile(`^core(\.|\b)`)
+var reCoreDump = regexp.MustCompile(`^core(\.\d+)?$`)
 
 func cleanCoreDumps() {
 	entries, err := os.ReadDir(appRoot)
@@ -1672,7 +1666,10 @@ func (s *Server) hLineVehicles(q *xreq, res *xres) error {
 			wanted := jsString(direction)
 			kept := []any{}
 			for _, x := range mapStandardize(vehicles) {
-				v := x.(*Obj)
+				v, ok := x.(*Obj)
+				if !ok || v == nil {
+					continue
+				}
 				d := v.Get("direction")
 				if isNullish(d) || jsString(d) == wanted {
 					kept = append(kept, v)
@@ -2202,11 +2199,18 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 			res.json(spreadAny(O("success", true), e.data))
 			return nil
 		case age < monthlyStaleMs:
-			if !s.monthlyRefresh[key] {
-				s.monthlyRefresh[key] = true
+			s.refreshMu.Lock()
+			refreshing := s.monthlyRefresh[key]
+			s.monthlyRefresh[key] = true
+			s.refreshMu.Unlock()
+			if !refreshing {
 				a := args()
 				s.w.spawn(func() {
-					defer delete(s.monthlyRefresh, key)
+					defer func() {
+						s.refreshMu.Lock()
+						delete(s.monthlyRefresh, key)
+						s.refreshMu.Unlock()
+					}()
 					fresh, err := s.historyQuery("getMonthlyReport", a, 30000)
 					if err == nil && reportTruthy(fresh) && isUndef(field(fresh, "error")) {
 						s.storeMonthly(key, fresh, float64(nowMs()))
@@ -2398,10 +2402,17 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 	// which with a 60 s cache nearly every visit used to wait for.
 	if v, ok := s.incidentCache.Get(cacheKey); ok {
 		if e := v.(*cachedData); now-e.timestamp < incidentStaleMs {
-			if !s.incidentRefresh[cacheKey] {
-				s.incidentRefresh[cacheKey] = true
+			s.refreshMu.Lock()
+			refreshing := s.incidentRefresh[cacheKey]
+			s.incidentRefresh[cacheKey] = true
+			s.refreshMu.Unlock()
+			if !refreshing {
 				s.w.spawn(func() {
-					defer delete(s.incidentRefresh, cacheKey)
+					defer func() {
+						s.refreshMu.Lock()
+						delete(s.incidentRefresh, cacheKey)
+						s.refreshMu.Unlock()
+					}()
 					fresh, err := s.historyQuery("getDelayIncidents", args, 35000)
 					if err == nil && truthy(fresh) {
 						s.storeIncidents(cacheKey, fresh, float64(nowMs()))
@@ -2542,11 +2553,13 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		cacheKey = agency + ":" + cacheKey
 	}
 	if data, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
-		if o, ok2 := data.(*Obj); ok2 {
+		if o, ok2 := data.(*Obj); ok2 && o != nil {
+			o = o.Clone()
 			o.Set("agency", or(strOrNil(agency), mataroAgency.ID))
 			o.Set("signalMode", "gps")
 			o.Set("lines", gapLinesForAgency(agency))
 			o.Set("availableAgencies", gapAgenciesMeta())
+			data = o
 		}
 		res.h.Set("X-Cache", "HIT")
 		res.json(spreadAny(O("success", true), data))

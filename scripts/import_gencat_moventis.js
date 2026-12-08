@@ -219,7 +219,7 @@ async function loadZip(opts) {
     const st = fs.statSync(opts.zip);
     return { buf: fs.readFileSync(opts.zip), lastModified: opts.lastModified || st.mtime.toUTCString(), source: ZIP_URL, local: true };
   }
-  const res = await fetch(ZIP_URL, { headers: { 'User-Agent': BROWSER_UA } });
+  const res = await fetch(ZIP_URL, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`GTFS download failed: HTTP ${res.status}`);
   return { buf: Buffer.from(await res.arrayBuffer()), lastModified: res.headers.get('last-modified') || '', source: ZIP_URL };
 }
@@ -557,8 +557,11 @@ async function fetchMoventisRoutes(opts) {
   for (const [, code, mov] of LINES) {
     const cacheFile = opts.cache ? path.join(opts.cache, `GetTrayectos_${mov}.json`) : null;
     let body;
-    if (cacheFile && fs.existsSync(cacheFile)) body = fs.readFileSync(cacheFile, 'utf8');
-    else {
+    let rows;
+    if (cacheFile && fs.existsSync(cacheFile)) {
+      body = fs.readFileSync(cacheFile, 'utf8');
+      rows = JSON.parse(body);
+    } else {
       const wait = lastRequest + MOVENTIS_GAP_MS - Date.now();
       if (wait > 0) await sleep(wait);
       lastRequest = Date.now();
@@ -568,9 +571,12 @@ async function fetchMoventisRoutes(opts) {
       lastRequest = Date.now();
       if (!res.ok) throw new Error(`moventis.es line ${mov}: HTTP ${res.status}`);
       body = await res.text();
+      let parsed;
+      try { parsed = JSON.parse(body); } catch { throw new Error(`moventis.es line ${mov}: invalid JSON answer`); }
+      if (!Array.isArray(parsed)) throw new Error(`moventis.es line ${mov}: unexpected answer`);
       if (cacheFile) { fs.mkdirSync(opts.cache, { recursive: true }); fs.writeFileSync(cacheFile, body); }
+      rows = parsed;
     }
-    const rows = JSON.parse(body);
     if (!Array.isArray(rows)) throw new Error(`moventis.es line ${mov}: unexpected answer`);
     for (const t of rows) {
       for (const d of t.TrayectosDet || []) {

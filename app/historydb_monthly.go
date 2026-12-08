@@ -232,7 +232,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	feedRows, err := h.all(`
         SELECT DISTINCT substr(madrid_datetime(`+tsCol+`), 1, 13) as hourKey
         FROM `+tbl+`
-        WHERE `+tsCol+` >= ? AND `+tsCol+` < ?`+scopeSQL+`
+        WHERE `+tsCol+` >= ? AND `+tsCol+` < ? AND `+validDelaySQL+scopeSQL+serviceSQL+`
       `, startTs, effectiveEndTs)
 	if err != nil {
 		return nil, err

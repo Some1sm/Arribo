@@ -222,7 +222,10 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 	sort.SliceStable(ops, func(i, j int) bool {
 		vi := jsNumber(field(field(ops[i], "agencyStats"), "totalVisits"))
 		vj := jsNumber(field(field(ops[j], "agencyStats"), "totalVisits"))
-		return vi > 0 && !(vj > 0)
+		if (vi > 0) != (vj > 0) {
+			return vi > 0
+		}
+		return vi > vj
 	})
 	return O("hours", hours, "generatedAt", float64(nowMs()), "operators", ops), nil
 }

@@ -131,6 +131,12 @@ class TransitMap {
         }
       });
     });
+
+    // One-time zoomend handler for itinerary badge repositioning (A006);
+    // guarded so it's a no-op outside itinerary mode.
+    this.map.on('zoomend', () => {
+      if (this.isItineraryMode) this.layoutItineraryBadges();
+    });
   }
 
   onLangChange() {
@@ -186,7 +192,15 @@ class TransitMap {
     if (!this.map) return;
     if (this.userLocationMarker) {
       this.userLocationMarker.setLatLng([lat, lon]);
-      if (this.userLocationAccuracyCircle) this.userLocationAccuracyCircle.setLatLng([lat, lon]);
+      if (this.userLocationAccuracyCircle) {
+        if (accuracyMeters > 0) {
+          this.userLocationAccuracyCircle.setLatLng([lat, lon]);
+          this.userLocationAccuracyCircle.setRadius(Math.min(accuracyMeters, 500));
+        } else {
+          this.map.removeLayer(this.userLocationAccuracyCircle);
+          this.userLocationAccuracyCircle = null;
+        }
+      }
       return;
     }
     const icon = L.divIcon({
@@ -270,6 +284,25 @@ class TransitMap {
       }
     });
     this.resizeObserver.observe(el);
+  }
+
+  /**
+   * Full teardown: remove document listener, disconnect the resize observer,
+   * and destroy the Leaflet map instance (A027).
+   */
+  destroy() {
+    if (this._onLang) {
+      document.removeEventListener('arribo:lang', this._onLang);
+      this._onLang = null;
+    }
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+    if (this.map) {
+      this.map.remove();
+      this.map = null;
+    }
   }
 
   updateTileLayer() {
@@ -474,32 +507,7 @@ class TransitMap {
       this.clearVehicleTrail();
 
       // Clean up previous markers & polylines
-      this.stopMarkers.forEach(m => this.map.removeLayer(m));
-      this.stopMarkers = [];
-
-      if (this.secondaryStopMarkers) {
-        this.secondaryStopMarkers.forEach(m => this.map.removeLayer(m));
-        this.secondaryStopMarkers = [];
-      } else {
-        this.secondaryStopMarkers = [];
-      }
-
-      if (this.directionalArrowMarkers) {
-        this.directionalArrowMarkers.forEach(m => this.map.removeLayer(m));
-        this.directionalArrowMarkers = [];
-      } else {
-        this.directionalArrowMarkers = [];
-      }
-
-      if (this.routePolyline) {
-        this.map.removeLayer(this.routePolyline);
-        this.routePolyline = null;
-      }
-
-      if (this.secondaryRoutePolyline) {
-        this.map.removeLayer(this.secondaryRoutePolyline);
-        this.secondaryRoutePolyline = null;
-      }
+      this.clearRouteOverlays();
 
       const latLngs = [];
 
@@ -1093,11 +1101,6 @@ class TransitMap {
       }
     }
 
-    if (!this._itineraryZoomBound && this.map) {
-      this._itineraryZoomBound = true;
-      this.map.on('zoomend', () => this.layoutItineraryBadges());
-    }
-
     // 6. Fit bounds
     if (opts.fitBounds !== false && allPoints.length > 1) {
       const bounds = L.latLngBounds(allPoints);
@@ -1372,18 +1375,25 @@ class TransitMap {
 
 
 
-  clearAll() {
+  /**
+   * Remove route overlay layers (stop markers, direction arrows, route
+   * polylines) and reset their collections. Shared by renderStops() re-renders
+   * and clearAll() so the cleanup logic lives in one place (A121).
+   */
+  clearRouteOverlays() {
     if (!this.map) return;
-    this.clearAllBusMarkers();
-    this.clearVehicleTrail();
     this.stopMarkers.forEach(m => this.map.removeLayer(m));
     this.stopMarkers = [];
     if (this.secondaryStopMarkers) {
       this.secondaryStopMarkers.forEach(m => this.map.removeLayer(m));
       this.secondaryStopMarkers = [];
+    } else {
+      this.secondaryStopMarkers = [];
     }
     if (this.directionalArrowMarkers) {
       this.directionalArrowMarkers.forEach(m => this.map.removeLayer(m));
+      this.directionalArrowMarkers = [];
+    } else {
       this.directionalArrowMarkers = [];
     }
     if (this.routePolyline) {
@@ -1394,6 +1404,13 @@ class TransitMap {
       this.map.removeLayer(this.secondaryRoutePolyline);
       this.secondaryRoutePolyline = null;
     }
+  }
+
+  clearAll() {
+    if (!this.map) return;
+    this.clearAllBusMarkers();
+    this.clearVehicleTrail();
+    this.clearRouteOverlays();
     this.lastStopsFingerprint = null;
     this._hasFittedInitialBounds = false;
     this.updateRouteSourceBadge(null);

@@ -81,6 +81,7 @@ type ambVehPoller struct {
 	lastErr  string
 	lastOK   time.Time
 	lastSave time.Time
+	dirty    bool // tracked map changed since last save
 	count    int
 	tracked  map[string]*ambTrackedVeh // keyed by ambNormLine(line)+"\x00"+vehID
 
@@ -271,12 +272,14 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 				MoveLat: v.Lat,
 				MoveLon: v.Lon,
 			}
+			p.dirty = true
 		}
 	}
 	byLine := map[string][]ambVeh{}
 	for tk, tv := range p.tracked {
 		if now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
 			delete(p.tracked, tk)
+			p.dirty = true
 			continue
 		}
 		k := ambNormLine(tv.Veh.Line)
@@ -335,6 +338,10 @@ func (p *ambVehPoller) saveTracked(now time.Time, force bool) {
 		p.mu.Unlock()
 		return
 	}
+	if !force && !p.dirty {
+		p.mu.Unlock()
+		return
+	}
 	cp := make(map[string]*ambTrackedVeh, len(p.tracked))
 	for tk, tv := range p.tracked {
 		if tv == nil || now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
@@ -344,6 +351,7 @@ func (p *ambVehPoller) saveTracked(now time.Time, force bool) {
 		cp[tk] = &dup
 	}
 	p.lastSave = now
+	p.dirty = false
 	p.mu.Unlock()
 
 	if err := os.MkdirAll(filepath.Dir(p.cachePath), 0o755); err != nil {

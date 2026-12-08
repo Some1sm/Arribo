@@ -7,6 +7,7 @@ package main
 import (
 	"log"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -596,10 +597,17 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	))
 }
 
+func canaryStopID() string {
+	if id := os.Getenv("MATARO_CANARY_STOP_ID"); id != "" {
+		return id
+	}
+	return "1016"
+}
+
 func (d *IngestionDaemon) pollCanary() {
 	checkedAt := float64(nowMs())
 	s := d.w.siri
-	_, err := s.getStopArrivalsOpt("1016", "", true, true)
+	_, err := s.getStopArrivalsOpt(canaryStopID(), "", true, true)
 	if err == nil {
 		if truthy(s.lastError) {
 			d.upstreamCanary = O("ok", false, "error", s.lastError, "checkedAt", checkedAt)

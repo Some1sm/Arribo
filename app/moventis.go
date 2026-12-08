@@ -140,8 +140,8 @@ func movSpacingKm(lineID int, routeKm float64) float64 {
 		v = movDefaultSpeedKmh
 	}
 	d := v * h / 60 * movSpacingFactor
-	if max := routeKm / 2; d > max {
-		d = max
+	if routeKm > 0 && d > routeKm/2 {
+		d = routeKm / 2
 	}
 	if d < movStopSpacingKm {
 		d = movStopSpacingKm

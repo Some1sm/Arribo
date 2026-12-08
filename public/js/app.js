@@ -37,6 +37,7 @@ class TransitApp {
     this.targetEtaCache = new Map(); // Client-side SWR target stop ETA cache
     this.TARGET_ETA_TTL_MS = 60000; // 60s target ETA cache TTL
     this.activeRequestSeq = 0; // Monotonic request sequence ID to prevent race conditions
+    this._landingSearchSeq = 0; // Sequence ID for landing search debounce
     this.allStops = [];
     this.activeBuses = [];
     this.selectedVehicleId = null;
@@ -412,13 +413,22 @@ class TransitApp {
         <button id="line-not-found-back" style="padding:10px 22px;border:none;border-radius:10px;cursor:pointer;font-weight:600;font-size:14px;background:var(--accent, #3b82f6);color:#fff;">${texts.btn}</button>
       </div>`;
     document.body.appendChild(overlay);
-    overlay.querySelector('#line-not-found-back').addEventListener('click', () => {
+    const closeDialog = () => {
+      document.removeEventListener('keydown', onEscape);
       overlay.remove();
+    };
+    const onEscape = (e) => {
+      if (e.key === 'Escape') closeDialog();
+    };
+    overlay.querySelector('#line-not-found-back').addEventListener('click', () => {
+      closeDialog();
       window.location.hash = '';
       history.replaceState(null, '', window.location.pathname);
       this.showLandingView();
       this.renderLandingLines();
     });
+    document.addEventListener('keydown', onEscape);
+    overlay.querySelector('#line-not-found-back').focus();
   }
 
   showLandingView() {
@@ -1379,7 +1389,7 @@ class TransitApp {
     let shown = expanded ? filtered : filtered.slice(0, COLLAPSE_MAX);
     if (!expanded && this.landingFilter && !shown.some(i => i.value === this.landingFilter)) {
       const activeItem = filtered.find(i => i.value === this.landingFilter);
-      if (activeItem) shown = [activeItem, ...shown.slice(0, COLLAPSE_MAX - 1)];
+      if (activeItem) shown = [activeItem, ...shown.filter(x => x !== activeItem).slice(0, COLLAPSE_MAX - 1)];
     }
     let html = shown.map(pill).join('');
     if (!q && filtered.length > COLLAPSE_MAX) {
@@ -1730,7 +1740,7 @@ class TransitApp {
     if (!el) return;
 
     try {
-      const res = await fetch(`/api/mataro/stop/${stopId}/departures`).then(r => r.json());
+      const res = await fetch(`/api/mataro/stop/${stopId}/departures`).then(r => (r.ok ? r.json() : null));
       const deps = res?.data?.departures || [];
 
       if (!document.getElementById(`fav-arrivals-${stopId}`)) return;
@@ -6994,9 +7004,25 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     const map = this.networkMap;
     if (!map || !this.isTabVisible) return;
     const seq = ++this.networkTrainsSeq;
+    const fetchDeduped = (url, inflightKey) => {
+      if (this[inflightKey] && this[inflightKey].url === url) {
+        this[inflightKey].seq = Math.max(this[inflightKey].seq, seq);
+        return this[inflightKey].promise;
+      }
+      const req = {
+        url,
+        seq,
+        promise: fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
+      };
+      req.promise.finally(() => {
+        if (this[inflightKey] === req) this[inflightKey] = null;
+      });
+      this[inflightKey] = req;
+      return req.promise;
+    };
     const [trains, mov] = await Promise.all([
-      fetch(this.networkTrainsUrl()).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-      fetch(this.networkBusesUrl()).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
+      fetchDeduped(this.networkTrainsUrl(), '_networkTrainsInflight'),
+      fetchDeduped(this.networkBusesUrl(), '_networkBusesInflight'),
     ]);
     if (seq !== this.networkTrainsSeq || map !== this.networkMap) return;
     if (trains !== undefined) map.applyTrains(trains);
@@ -7018,15 +7044,40 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       .filter((v, i, a) => v && a.indexOf(v) === i);
 
     // Rodalies / FGC trains, fetched alongside the bus lines. A failure only
-    // leaves the train layer as it was; it never blocks the buses.
+    // leaves the train layer as it was; it never blocks the buses. Reuses an
+    // in-flight request (if any) so overlapping refreshes fetch each URL once.
     const trainSeq = ++this.networkTrainsSeq;
-    const trainsReq = fetch(this.networkTrainsUrl())
-      .then(r => (r.ok ? r.json() : null))
-      .catch(() => undefined);
+    const trainUrl = this.networkTrainsUrl();
+    if (this._networkTrainsInflight && this._networkTrainsInflight.url === trainUrl) {
+      this._networkTrainsInflight.seq = Math.max(this._networkTrainsInflight.seq, trainSeq);
+    } else {
+      const req = {
+        url: trainUrl,
+        seq: trainSeq,
+        promise: fetch(trainUrl).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
+      };
+      req.promise.finally(() => {
+        if (this._networkTrainsInflight === req) this._networkTrainsInflight = null;
+      });
+      this._networkTrainsInflight = req;
+    }
+    const trainsReq = this._networkTrainsInflight.promise;
     // Regional & metropolitan buses (Moventis + AMB Barcelona/Badalona + Sagalés).
-    const movReq = fetch(this.networkBusesUrl())
-      .then(r => (r.ok ? r.json() : null))
-      .catch(() => undefined);
+    const busUrl = this.networkBusesUrl();
+    if (this._networkBusesInflight && this._networkBusesInflight.url === busUrl) {
+      this._networkBusesInflight.seq = Math.max(this._networkBusesInflight.seq, trainSeq);
+    } else {
+      const req = {
+        url: busUrl,
+        seq: trainSeq,
+        promise: fetch(busUrl).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
+      };
+      req.promise.finally(() => {
+        if (this._networkBusesInflight === req) this._networkBusesInflight = null;
+      });
+      this._networkBusesInflight = req;
+    }
+    const movReq = this._networkBusesInflight.promise;
 
     try {
       // Geometry once (full line views); after that one request for every

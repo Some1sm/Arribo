@@ -87,7 +87,7 @@ type movOnDemandEntry struct {
 
 var (
 	movOnDemandMu    sync.Mutex
-	movOnDemandCache = map[[2]int]movOnDemandEntry{}
+	movOnDemandCache = map[int]movOnDemandEntry{}
 )
 
 // movFetchStopLive fetches /api/json/GetTiemposParada on-demand for a clicked
@@ -97,7 +97,9 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 	if p == nil || ctx == nil {
 		return nil, time.Time{}, false
 	}
-	key := [2]int{lineID, stopID}
+	// GetTiemposParada returns ETAs for all lines serving this stop, so key
+	// the cache by stopID alone.
+	key := stopID
 	movOnDemandMu.Lock()
 	if ent, ok := movOnDemandCache[key]; ok && now.Sub(ent.at) < movOnDemandTTL {
 		movOnDemandMu.Unlock()
@@ -125,7 +127,7 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 			}
 		}
 		if len(movOnDemandCache) > 256 {
-			var oldestKey [2]int
+			var oldestKey int
 			var oldestAt time.Time
 			hasOldest := false
 			for k, v := range movOnDemandCache {
@@ -350,25 +352,11 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 	return
 }
 
-// movFilterDepsByDir filters Moventis stop departures by the requested
-// direction ("0", "1", ... or ""/"both"). At a shared terminal stop (e.g.
-// Metro La Pau 19946 or Hospital de Mataró 7340, which is the final drop-off
-// stop of one direction and the origin boarding stop of the opposite
-// direction), ""/"both" suppresses the drop-off-only terminating direction so
-// "Sortides" lists only boardable departures instead of mixing in arrivals.
-func movFilterDepsByDir(deps []any, direction string, routes []movRoute, stopNum int) []any {
-	if len(deps) == 0 {
-		return deps
-	}
-	if direction != "" && direction != "both" {
-		out := make([]any, 0, len(deps))
-		for _, raw := range deps {
-			if o, ok := raw.(*Obj); ok && jsString(o.Get("direction")) == direction {
-				out = append(out, raw)
-			}
-		}
-		return out
-	}
+// movDropOnlyDirs reports which directions are drop-off-only at stopNum: the
+// stop appears mid-route only with the alight-only flag, or is the final
+// drop-off stop of the direction. hasBoardingDir is true if any route lets
+// passengers board at the stop.
+func movDropOnlyDirs(routes []movRoute, stopNum int) (map[string]bool, bool) {
 	dropOnlyDirs := map[string]bool{}
 	hasBoardingDir := false
 	for _, rt := range routes {
@@ -395,6 +383,29 @@ func movFilterDepsByDir(deps []any, direction string, routes []movRoute, stopNum
 			dropOnlyDirs[dStr] = true
 		}
 	}
+	return dropOnlyDirs, hasBoardingDir
+}
+
+// movFilterDepsByDir filters Moventis stop departures by the requested
+// direction ("0", "1", ... or ""/"both"). At a shared terminal stop (e.g.
+// Metro La Pau 19946 or Hospital de Mataró 7340, which is the final drop-off
+// stop of one direction and the origin boarding stop of the opposite
+// direction), ""/"both" suppresses the drop-off-only terminating direction so
+// "Sortides" lists only boardable departures instead of mixing in arrivals.
+func movFilterDepsByDir(deps []any, direction string, routes []movRoute, stopNum int) []any {
+	if len(deps) == 0 {
+		return deps
+	}
+	if direction != "" && direction != "both" {
+		out := make([]any, 0, len(deps))
+		for _, raw := range deps {
+			if o, ok := raw.(*Obj); ok && jsString(o.Get("direction")) == direction {
+				out = append(out, raw)
+			}
+		}
+		return out
+	}
+	dropOnlyDirs, hasBoardingDir := movDropOnlyDirs(routes, stopNum)
 	if !hasBoardingDir || len(dropOnlyDirs) == 0 {
 		return deps
 	}
@@ -655,24 +666,8 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			// requested direction so we never fabricate outbound departures there.
 			isDropOnlyForDir := false
 			if direction != "" && direction != "both" {
-				for _, rt := range routes {
-					if numToString(float64(movDirectionOf(routes, rt.Trayecto))) != direction || len(rt.Stops) < 2 {
-						continue
-					}
-					lastIdx := len(rt.Stops) - 1
-					if rt.Stops[lastIdx].ID == stopNum {
-						boardable := false
-						for i := 0; i < lastIdx; i++ {
-							if rt.Stops[i].ID == stopNum {
-								boardable = true
-								break
-							}
-						}
-						if !boardable {
-							isDropOnlyForDir = true
-						}
-					}
-				}
+				dropOnlyDirs, _ := movDropOnlyDirs(routes, stopNum)
+				isDropOnlyForDir = dropOnlyDirs[direction]
 			}
 
 			// 4. Last-resort fallback: bundled Generalitat timetable (direction-scoped,

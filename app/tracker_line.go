@@ -11,6 +11,14 @@ import (
 
 const offRouteM = 75
 
+// Mataró service-area bounding box used to filter live vehicles.
+const (
+	mataroBBoxMinLat = 41.48
+	mataroBBoxMaxLat = 41.62
+	mataroBBoxMinLon = 2.36
+	mataroBBoxMaxLon = 2.52
+)
+
 // strictEq is JavaScript === for the primitive values compared here.
 func strictEq(a, b any) bool {
 	switch x := a.(type) {
@@ -179,7 +187,7 @@ func (t *MataroTracker) computeLineDetails(lineID any, direction any, opts *Obj)
 			continue
 		}
 		la, lo := jsNumber(lat), jsNumber(lon)
-		if la < 41.48 || la > 41.62 || lo < 2.36 || lo > 2.52 {
+		if la < mataroBBoxMinLat || la > mataroBBoxMaxLat || lo < mataroBBoxMinLon || lo > mataroBBoxMaxLon {
 			continue
 		}
 		filtered = append(filtered, v)
@@ -503,16 +511,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 	}
 	var linePolys [][]LatLon
 	for _, r := range src {
-		var p []LatLon
-		if r != nil {
-			for _, c := range objList(r.Get("coords")) {
-				la, lo := parseFloatJS(c.Get("Latitude")), parseFloatJS(c.Get("Longitude"))
-				if isFinite(la) && isFinite(lo) {
-					p = append(p, LatLon{la, lo})
-				}
-			}
-		}
-		if len(p) > 1 {
+		if p := t.routeCoords(r); len(p) > 1 {
 			linePolys = append(linePolys, p)
 		}
 	}

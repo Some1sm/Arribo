@@ -378,14 +378,25 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 	}
 	tmbBusCache.mu.Lock()
 	if len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
-		// Evict expired entries first, else reset.
+		// Evict expired entries first, then the oldest.
 		for k, v := range tmbBusCache.entries {
 			if now.Sub(v.at) > tmbBusCacheTTL {
 				delete(tmbBusCache.entries, k)
 			}
 		}
-		if len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
-			tmbBusCache.entries = map[string]tmbBusCacheEntry{}
+		for len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, v := range tmbBusCache.entries {
+				if first || v.at.Before(oldestAt) {
+					oldestKey, oldestAt, first = k, v.at, false
+				}
+			}
+			if first {
+				break
+			}
+			delete(tmbBusCache.entries, oldestKey)
 		}
 	}
 	tmbBusCache.entries[stopCode] = tmbBusCacheEntry{at: now, arrivals: arr}

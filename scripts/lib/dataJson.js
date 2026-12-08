@@ -127,7 +127,11 @@ if (require.main === module) {
     // the content, and write back in the file's own line endings.
     if (before.replace(/\r\n/g, '\n') === after) continue;
     stale++;
-    if (!check) fs.writeFileSync(file, before.includes('\r\n') ? after.replace(/\n/g, '\r\n') : after);
+    if (!check) {
+      const out = before.includes('\r\n') ? after.replace(/\n/g, '\r\n') : after;
+      fs.writeFileSync(file + '.tmp', out);
+      fs.renameSync(file + '.tmp', file);
+    }
     console.log(`${check ? 'would reformat' : 'reformatted'} ${path.relative(process.cwd(), file)}`);
   }
   if (check && stale) process.exitCode = 1;

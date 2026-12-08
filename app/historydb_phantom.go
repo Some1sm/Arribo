@@ -5,6 +5,7 @@ package main
 // _serviceFilter / _setRelinkWindows.
 
 import (
+	"log"
 	"math"
 	"sort"
 )
@@ -447,6 +448,9 @@ func (h *HistoryDB) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
     `, args...)
 	if err != nil {
 		return nil, err
+	}
+	if len(rows) == 200000 {
+		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", 200000)
 	}
 	return findBackwardLegs(rows, scheduleStopIndex()), nil
 }

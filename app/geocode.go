@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -54,7 +55,11 @@ func (s *Server) hGeocode(q *xreq, res *xres) error {
 		return nil
 	}
 	if len(raw) > 160 {
-		raw = raw[:160]
+		cut := 160
+		for cut > 0 && !utf8.RuneStart(raw[cut]) {
+			cut--
+		}
+		raw = raw[:cut]
 	}
 	var awaitFn func(func())
 	if s.w != nil {

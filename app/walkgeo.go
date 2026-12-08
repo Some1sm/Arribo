@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +89,8 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 	pr.order = append(pr.order, key)
 	for len(pr.cache) > pr.maxEntry {
 		oldest := pr.order[0]
-		pr.order = pr.order[1:]
+		copy(pr.order, pr.order[1:])
+		pr.order = pr.order[:len(pr.order)-1]
 		delete(pr.cache, oldest)
 	}
 }
@@ -108,7 +111,7 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 	if pr.url == "" || distance < 1 {
 		return fallback, nil
 	}
-	cacheKey := string(toJSON([]any{"foot-walking", latLonArr(from), latLonArr(to)}))
+	cacheKey := fmt.Sprintf("foot-walking:%.5f,%.5f->%.5f,%.5f", from[0], from[1], to[0], to[1])
 	var result *walkResult
 	pr.mu.Lock()
 	if c, ok := pr.cache[cacheKey]; ok && c.expires > float64(nowMs()) {
@@ -341,7 +344,7 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		g.setStopsCatalog(catalog())
 	}
 
-	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&lat=41.5388&lon=2.4445&bbox=2.30,41.48,2.58,41.62&limit=15"
+	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&lat=" + strconv.FormatFloat(mataroLat, 'f', -1, 64) + "&lon=" + strconv.FormatFloat(mataroLon, 'f', -1, 64) + "&bbox=2.30,41.48,2.58,41.62&limit=15"
 	ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -466,6 +469,14 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		g.order = g.order[1:]
 	}
 	if _, exists := g.cache[normKey]; !exists {
+		g.order = append(g.order, normKey)
+	} else {
+		for i, k := range g.order {
+			if k == normKey {
+				g.order = append(g.order[:i:i], g.order[i+1:]...)
+				break
+			}
+		}
 		g.order = append(g.order, normKey)
 	}
 	g.cache[normKey] = &geocodeEntry{ts: float64(nowMs()), results: results}

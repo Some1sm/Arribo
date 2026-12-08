@@ -20,6 +20,7 @@ const (
 	lateLimitMin  = 3.0
 	severeLateMin = 5.0
 	validDelayMin = -15.0
+	// validDelaySQL must stay in sync with validDelayMin (-15).
 	validDelaySQL = "delay_mins > -15"
 	onTimeSQL     = "(delay_mins >= -1 AND delay_mins <= 3)"
 	earlySQL      = "(delay_mins < -1 AND delay_mins > -15)"

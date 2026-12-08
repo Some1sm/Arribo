@@ -23,6 +23,7 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 		hubRadiusDefault = 180.0
 		hubRadiusMin     = 50.0
 		hubRadiusMax     = 400.0
+		hubNearbyCap     = 24
 	)
 	radius := hubRadiusDefault
 	if v := parseFloatJS(qv(q, "radius")); isFinite(v) && v > 0 {
@@ -122,7 +123,8 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 	}
 
 	// 2. All Catalonia operators via O(1) spatial grid.
-	for _, stObj := range nearbyCatalogStops(lat, lon, radius, 24) {
+	hits := nearbyCatalogStops(lat, lon, radius, hubNearbyCap)
+	for _, stObj := range hits {
 		agID := stObj.Str("agencyId")
 		ag := stObj.Str("agency")
 		sName := stObj.Str("name")
@@ -189,6 +191,6 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 		))
 	}
 	res.h.Set("Cache-Control", "public, max-age=60")
-	res.json(O("success", true, "radiusMeters", radius, "count", float64(len(out)), "connections", out))
+	res.json(O("success", true, "radiusMeters", radius, "count", float64(len(out)), "truncated", len(hits) >= hubNearbyCap, "connections", out))
 	return nil
 }

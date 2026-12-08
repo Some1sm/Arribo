@@ -392,6 +392,7 @@ function parseAtmFaresZip(buf, opts = {}) {
 async function fetchNapZip(apiKey) {
   const res = await fetch(NAP_FEED_URL, {
     headers: { ApiKey: apiKey, Accept: 'application/zip, application/octet-stream' },
+    signal: AbortSignal.timeout(30000),
   });
   if (!res.ok) throw new Error(`NAP 2059 download failed: HTTP ${res.status}`);
   return Buffer.from(await res.arrayBuffer());

@@ -19,7 +19,7 @@ function cdpSend(ws, id, method, params = {}) {
     const req = http.request(`http://localhost:${CDP_PORT}/json/new?${encodeURIComponent(APP_URL)}`, { method: 'PUT' }, (res) => {
       let b = '';
       res.on('data', c => b += c);
-      res.on('end', () => resolve(JSON.parse(b)));
+      res.on('end', () => { try { resolve(JSON.parse(b)); } catch (e) { reject(e); } });
     });
     req.on('error', reject);
     req.end();

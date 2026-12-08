@@ -70,6 +70,28 @@ func liveDelaysFilePath() string {
 	return filepath.Join(dir, "live_delays.json")
 }
 
+// pruneLiveDelaySamples keeps samples with TsMs >= cutoffMs, capped at the
+// most recent max samples. Returns the original slice when no pruning is
+// needed; otherwise a single freshly allocated slice.
+func pruneLiveDelaySamples(samples []liveDelaySample, cutoffMs int64, max int) []liveDelaySample {
+	changed := len(samples) > 0 && samples[0].TsMs < cutoffMs
+	out := samples
+	if len(out) > max {
+		changed = true
+		out = out[len(out)-max:]
+	}
+	if !changed {
+		return samples
+	}
+	kept := make([]liveDelaySample, 0, len(out))
+	for _, sm := range out {
+		if sm.TsMs >= cutoffMs {
+			kept = append(kept, sm)
+		}
+	}
+	return kept
+}
+
 // startLiveDelayStore loads persisted non-SQLite operator delay samples so
 // deploys/restarts don't wipe /dades for AMB, TRAM, Sagalés, Girona, Lleida, Reus.
 func startLiveDelayStore() func() {
@@ -110,9 +132,7 @@ func (s *liveDelaysStore) initPath(p string) {
 				bkt.samples = append(bkt.samples, sm)
 			}
 		}
-		if len(bkt.samples) > liveDelayMaxPerAgency {
-			bkt.samples = append([]liveDelaySample(nil), bkt.samples[len(bkt.samples)-liveDelayMaxPerAgency:]...)
-		}
+		bkt.samples = pruneLiveDelaySamples(bkt.samples, cutoff, liveDelayMaxPerAgency)
 	}
 }
 
@@ -145,22 +165,30 @@ func (s *liveDelaysStore) save(force bool) {
 	s.lastSave = time.Now()
 	s.mu.Unlock()
 
+	markRetry := func(op string, err error) {
+		log.Printf("[LiveDelays] %s %s: %v", op, p, err)
+		s.mu.Lock()
+		s.dirty = true
+		s.lastSave = time.Time{}
+		s.mu.Unlock()
+	}
+
 	raw, err := json.Marshal(snap)
 	if err != nil {
-		log.Printf("[LiveDelays] marshal: %v", err)
+		markRetry("marshal", err)
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		log.Printf("[LiveDelays] mkdir %s: %v", filepath.Dir(p), err)
+		markRetry("mkdir", err)
 		return
 	}
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		log.Printf("[LiveDelays] write %s: %v", tmp, err)
+		markRetry("write", err)
 		return
 	}
 	if err := os.Rename(tmp, p); err != nil {
-		log.Printf("[LiveDelays] rename %s: %v", p, err)
+		markRetry("rename", err)
 	}
 }
 
@@ -240,16 +268,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	// Prune expired or overflow samples occasionally.
 	if len(b.samples) > liveDelayMaxPerAgency+500 {
 		cutoff := nowMs - liveDelayMaxAge.Milliseconds()
-		keep := b.samples[:0]
-		for _, sm := range b.samples {
-			if sm.TsMs >= cutoff {
-				keep = append(keep, sm)
-			}
-		}
-		if len(keep) > liveDelayMaxPerAgency {
-			keep = keep[len(keep)-liveDelayMaxPerAgency:]
-		}
-		b.samples = append([]liveDelaySample(nil), keep...)
+		b.samples = pruneLiveDelaySamples(b.samples, cutoff, liveDelayMaxPerAgency)
 	}
 	if len(b.lastSeen) > 8000 {
 		staleCut := nowMs - 2*liveDelayDedupGapMs

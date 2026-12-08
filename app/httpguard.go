@@ -331,9 +331,8 @@ func readBoundedBody(r io.Reader, maxBytes int64) (string, error) {
 var chainRepairHosts = map[string]bool{"mataro.avanzagrupo.com": true}
 
 var (
-	repairOnce   sync.Once
+	repairMu     sync.Mutex
 	repairClient *http.Client
-	repairErr    error
 )
 
 // newTransport builds an HTTP transport with bounded keep-alive connection pooling,
@@ -362,30 +361,30 @@ func clientFor(host, dataDir string) *http.Client {
 	if dataDir == "" {
 		dataDir = filepath.Join(appRoot, "src", "data")
 	}
-	repairOnce.Do(func() {
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
-		}
-		for _, f := range []string{"sectigo-root-r46.pem", "sectigo-ov-r36-intermediate.pem"} {
-			b, err := os.ReadFile(filepath.Join(dataDir, "certs", f))
-			if err != nil {
-				repairErr = err
-				log.Printf("[TLS] Failed to read vendored CA %s: %v", f, err)
-				return
-			}
-			if !pool.AppendCertsFromPEM(b) {
-				repairErr = fmt.Errorf("bad PEM in %s", f)
-				log.Printf("[TLS] Failed to parse vendored CA %s", f)
-				return
-			}
-		}
-		repairPool = pool
-		repairClient = &http.Client{Transport: newTransport(pool)}
-	})
-	if repairClient == nil {
-		return defaultHTTPClient
+	repairMu.Lock()
+	defer repairMu.Unlock()
+	if repairClient != nil {
+		return repairClient
 	}
+	// On failure, repairClient stays nil so the next call retries (a transient
+	// vendored-CA read error must not poison the repair client forever).
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	for _, f := range []string{"sectigo-root-r46.pem", "sectigo-ov-r36-intermediate.pem"} {
+		b, err := os.ReadFile(filepath.Join(dataDir, "certs", f))
+		if err != nil {
+			log.Printf("[TLS] Failed to read vendored CA %s: %v", f, err)
+			return defaultHTTPClient
+		}
+		if !pool.AppendCertsFromPEM(b) {
+			log.Printf("[TLS] Failed to parse vendored CA %s", f)
+			return defaultHTTPClient
+		}
+	}
+	repairPool = pool
+	repairClient = &http.Client{Transport: newTransport(pool)}
 	return repairClient
 }
 

@@ -586,6 +586,7 @@ class PlannerPageApp {
   setupAutocomplete(inputElem, dropdownElem) {
     if (!inputElem || !dropdownElem) return;
     let debounceTimer = null;
+    let abortController = null;
 
     const closeDropdown = () => {
       dropdownElem.style.display = 'none';
@@ -593,6 +594,8 @@ class PlannerPageApp {
 
     inputElem.addEventListener('input', () => {
       clearTimeout(debounceTimer);
+      if (abortController) abortController.abort();
+      abortController = null;
       delete inputElem.dataset.stopId;
       delete inputElem.dataset.direction;
       delete inputElem.dataset.lat;
@@ -604,8 +607,9 @@ class PlannerPageApp {
       }
 
       debounceTimer = setTimeout(async () => {
+        abortController = new AbortController();
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(query)}`);
+          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(query)}`, { signal: abortController.signal });
           if (!res.ok) return;
           const data = await res.json();
           if (inputElem.value.trim() !== query) return;
@@ -661,8 +665,8 @@ class PlannerPageApp {
             dropdownElem.innerHTML = html;
           }
           dropdownElem.style.display = 'block';
-        } catch {
-          closeDropdown();
+        } catch (err) {
+          if (err.name !== 'AbortError') closeDropdown();
         }
       }, 180);
     });

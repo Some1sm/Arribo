@@ -266,8 +266,19 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 				delete(lleidaStopCache.entries, k)
 			}
 		}
-		if len(lleidaStopCache.entries) >= lleidaCacheMax {
-			lleidaStopCache.entries = map[string]lleidaStopCacheEntry{}
+		for len(lleidaStopCache.entries) >= lleidaCacheMax {
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, v := range lleidaStopCache.entries {
+				if first || v.at.Before(oldestAt) {
+					oldestKey, oldestAt, first = k, v.at, false
+				}
+			}
+			if first {
+				break
+			}
+			delete(lleidaStopCache.entries, oldestKey)
 		}
 	}
 	lleidaStopCache.entries[stopID] = lleidaStopCacheEntry{at: now, arrivals: arr}

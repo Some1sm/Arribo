@@ -4,6 +4,7 @@ package main
 // _signalEvidence, _buildEdgeCases, _snapshotTrail, _delayDataQuality.
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"regexp"
@@ -12,6 +13,14 @@ import (
 )
 
 var reLeadingLi = regexp.MustCompile(`(?i)^l`)
+
+// incidentSevereDelayMin is the minute threshold separating commercial delays
+// (< threshold) from investigation-worthy severe delays (>= threshold).
+const incidentSevereDelayMin = 25
+
+// incidentSevereDelayMinStr is the SQL-literal form of the constant above,
+// used inside SQL builders so they cannot drift from the numeric constant.
+const incidentSevereDelayMinStr = "25"
 
 // stopDistanceAny is _getStopDistance with JS falsy checks on the inputs.
 func (h *HistoryDB) stopDistanceAny(a, b any) any {
@@ -266,7 +275,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 
 	agg, err := h.get(`
         SELECT COUNT(*) as totalCount, COALESCE(MAX(delay_mins), 0) as maxDelay,
-          MAX(CASE WHEN delay_mins < 25 THEN delay_mins END) as maxCommercialDelay,
+          MAX(CASE WHEN delay_mins < `+incidentSevereDelayMinStr+` THEN delay_mins END) as maxCommercialDelay,
           SUM(CASE WHEN is_realtime = 0 THEN 1 ELSE 0 END) as nonRealtimeCount
         FROM delay_logs
         WHERE `+serviceWhere+` AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
@@ -312,34 +321,37 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			return nil, err
 		}
 		rows, err := h.all(`
-          SELECT madrid_hour(last_ts) as hourOfDay, COUNT(*) as visits, SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as cnt
-          FROM stop_visits
-          WHERE `+visitServiceWhere+`
-          GROUP BY hourOfDay
-        `, append([]any{minDelayNum, cutoff}, visitLineParams...)...)
+          SELECT hourOfDay, visits, cnt FROM (
+            SELECT madrid_hour(last_ts) as hourOfDay, COUNT(*) as visits, SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as cnt
+            FROM stop_visits
+            WHERE `+visitServiceWhere+`
+            GROUP BY hourOfDay
+            HAVING cnt > 0
+            ORDER BY visits >= `+fmt.Sprintf("%d", worstHourMinVisits)+` DESC, cnt DESC
+            LIMIT 1
+          )`, append([]any{minDelayNum, cutoff}, visitLineParams...)...)
 		if err != nil {
 			return nil, err
 		}
-		var hourRows, enough []*Obj
-		for _, r := range rows {
-			if r.Num("cnt") > 0 {
-				hourRows = append(hourRows, r)
+		// Fallback: if no hour reached worstHourMinVisits, retry without that
+		// preference (still bounded by the LIMIT) so the old pool semantics hold.
+		if len(rows) == 0 || rows[0].Num("visits") < worstHourMinVisits {
+			rows, err = h.all(`
+            SELECT hourOfDay, visits, cnt FROM (
+              SELECT madrid_hour(last_ts) as hourOfDay, COUNT(*) as visits, SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as cnt
+              FROM stop_visits
+              WHERE `+visitServiceWhere+`
+              GROUP BY hourOfDay
+              HAVING cnt > 0
+              ORDER BY cnt DESC
+              LIMIT 1
+            )`, append([]any{minDelayNum, cutoff}, visitLineParams...)...)
+			if err != nil {
+				return nil, err
 			}
 		}
-		for _, r := range hourRows {
-			if r.Num("visits") >= worstHourMinVisits {
-				enough = append(enough, r)
-			}
-		}
-		pool := hourRows
-		if len(enough) > 0 {
-			pool = enough
-		}
-		sortObjs(pool, func(a, b *Obj) float64 {
-			return orF(b.Num("cnt")/b.Num("visits")-a.Num("cnt")/a.Num("visits"), b.Num("cnt")-a.Num("cnt"))
-		})
-		if len(pool) > 0 {
-			worstHourRow = pool[0]
+		if len(rows) > 0 {
+			worstHourRow = rows[0]
 			worstHourRow.Set("latePct", jsRound(worstHourRow.Num("cnt")/worstHourRow.Num("visits")*100))
 		}
 	} else {
@@ -372,7 +384,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
         SELECT `+incidentColumns+`,
           0 as isAnomaly
         FROM delay_logs
-        WHERE `+serviceWhere+` AND delay_mins < 25 AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+        WHERE `+serviceWhere+` AND delay_mins < `+incidentSevereDelayMinStr+` AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
         ORDER BY delay_mins DESC, timestamp DESC
         LIMIT 3000
       `, baseParams...)
@@ -383,7 +395,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
         SELECT `+incidentColumns+`,
           0 as isAnomaly
         FROM delay_logs
-        WHERE `+serviceWhere+` AND delay_mins >= 25 AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+        WHERE `+serviceWhere+` AND delay_mins >= `+incidentSevereDelayMinStr+` AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
         ORDER BY delay_mins DESC, timestamp DESC
         LIMIT 2000
       `, baseParams...)

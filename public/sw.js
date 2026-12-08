@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v179';
+const CACHE_NAME = 'arribo-mataro-cache-v180';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.179';
+const VERSION = '9.4.180';
 const STATIC_SHELL_ASSETS = ['/', '/index.html', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', '/manifest.webmanifest',
   `/css/style.css?v=${VERSION}`, ...['utils', 'i18n', 'storage', 'requests', 'stopFeatures', 'journeys', 'journeyControls', 'pwa', 'app', 'plan', 'map', 'networkMap', 'observatori', 'operators', 'sources'].map(name => `/js/${name}.js?v=${VERSION}`)];
 
@@ -32,8 +32,19 @@ self.addEventListener('fetch', event => {
           const copy = new Response(await response.clone().arrayBuffer(), { status: response.status, headers });
           await cache.delete(request);
           await cache.put(request, copy);
+          // Trim DATA_CACHE per endpoint pathname; never evict /api/lines.
+          const PER_ENDPOINT_CAP = 32;
           const keys = await cache.keys();
-          await Promise.all(keys.slice(0, Math.max(0, keys.length - 32)).map(key => cache.delete(key)));
+          const perPath = new Map();
+          const evictions = [];
+          for (const key of keys) {
+            const path = new URL(key.url).pathname;
+            if (path === '/api/lines') continue;
+            const count = (perPath.get(path) || 0) + 1;
+            perPath.set(path, count);
+            if (count > PER_ENDPOINT_CAP) evictions.push(cache.delete(key));
+          }
+          await Promise.all(evictions);
         }
         return response;
       } catch {

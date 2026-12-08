@@ -17,6 +17,14 @@ var (
 	reAnyDigit    = regexp.MustCompile(`\d`)
 )
 
+// gpsGapPass margins: a gap lost within this window before/after a recorded
+// pass means the vehicle was still on the way, not lost. Shared by the SQL
+// filter and the Go post-filter so they cannot drift apart.
+const (
+	gpsGapPassMarginMs = 20 * 60 * 1000
+	gpsGapPassTailMs   = 60 * 1000
+)
+
 func sortedUniqueStrings(xs []string) []any {
 	seen := map[string]bool{}
 	var u []string
@@ -444,7 +452,7 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 		gapRows, err := h.all(`
         SELECT vehicle_id AS vehicleId, stop_name AS stopName, lost_ts AS lostTs
         FROM gps_gaps WHERE stop_name IN (`+marks+`) AND lost_ts >= ? AND lost_ts < ?`+mataroAgencySQL+`
-      `, append(append([]any{}, args...), since-20*60000, now)...)
+      `, append(append([]any{}, args...), since-gpsGapPassMarginMs, now)...)
 		if err != nil {
 			return nil, err
 		}
@@ -455,7 +463,7 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 		}
 		lostBefore := func(v *Obj) bool {
 			for _, t := range onTheWay[jsString(v.Get("vehicleId"))+"|"+jsString(v.Get("stopName"))] {
-				if t >= jsNumber(v.Get("firstTs"))-20*60000 && t <= jsNumber(v.Get("lastTs"))+60000 {
+				if t >= jsNumber(v.Get("firstTs"))-gpsGapPassMarginMs && t <= jsNumber(v.Get("lastTs"))+gpsGapPassTailMs {
 					return true
 				}
 			}

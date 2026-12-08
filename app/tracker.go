@@ -150,6 +150,9 @@ func (t *MataroTracker) routeCoords(r *Obj) []LatLon {
 	out := make([]LatLon, 0, len(raw))
 	for _, x := range raw {
 		c, _ := x.(*Obj)
+		if c == nil {
+			continue
+		}
 		out = append(out, LatLon{n0(parseFloatJS(c.Get("Latitude"))), n0(parseFloatJS(c.Get("Longitude")))})
 	}
 	t.coordsCache[r] = out
@@ -162,6 +165,9 @@ func polylinePairs(r *Obj) []any {
 	out := make([]any, 0, len(raw))
 	for _, x := range raw {
 		c, _ := x.(*Obj)
+		if c == nil {
+			continue
+		}
 		out = append(out, []any{parseFloatJS(c.Get("Latitude")), parseFloatJS(c.Get("Longitude"))})
 	}
 	return out

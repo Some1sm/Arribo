@@ -21,6 +21,9 @@ func parseQuery(str string) *Obj {
 	}
 	if len(str) > maxQueryBytes {
 		str = str[:maxQueryBytes]
+		if i := strings.LastIndexByte(str, '&'); i >= 0 {
+			str = str[:i]
+		}
 	}
 	if strings.HasPrefix(str, "?") {
 		str = str[1:]

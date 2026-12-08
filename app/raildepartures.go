@@ -386,7 +386,12 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	// In the order trains are expected (a late train may now come after a
 	// later scheduled one), then the first railDepShown.
 	sort.SliceStable(deps, func(i, j int) bool {
-		return jsString(deps[i].(*Obj).Get("expectedIso")) < jsString(deps[j].(*Obj).Get("expectedIso"))
+		a := jsString(deps[i].(*Obj).Get("expectedIso"))
+		b := jsString(deps[j].(*Obj).Get("expectedIso"))
+		if a == "" || b == "" {
+			return a == "" && b != "" // missing timestamps sort last
+		}
+		return a < b
 	})
 	if len(deps) > railDepShown {
 		deps = deps[:railDepShown]

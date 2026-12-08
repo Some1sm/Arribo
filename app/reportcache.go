@@ -25,6 +25,10 @@ type rawField struct {
 	v []byte
 }
 
+// reportDefaultTTLMs is the report's advertised freshness window (30 minutes),
+// used for both meta.expiresAt and the default staleness threshold.
+const reportDefaultTTLMs = 30 * 60 * 1000
+
 // reportEntry is one report as JSON: its top-level keys in order, each with
 // its value's compact JSON.
 type reportEntry struct {
@@ -381,7 +385,7 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 	meta := O(
 		"generatedAt", isoString(now),
 		"generatedTimestamp", float64(now),
-		"expiresAt", isoString(now+30*60*1000),
+		"expiresAt", isoString(now+reportDefaultTTLMs),
 		"generationDurationMs", float64(nowMs()-start),
 		"updateIntervalMinutes", 30.0,
 		"timeframeHours", float64(h),
@@ -393,13 +397,8 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 	targetPath := filepath.Join(c.reportsDir, name)
 	var writeErr error
 	c.w.await(func() {
-		var pretty bytes.Buffer
-		if err := json.Indent(&pretty, compact, "", "  "); err != nil {
-			writeErr = err
-			return
-		}
 		tmp := targetPath + ".tmp"
-		if err := os.WriteFile(tmp, pretty.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(tmp, compact, 0o644); err != nil {
 			writeErr = err
 			return
 		}
@@ -484,7 +483,7 @@ func (c *ReportCache) getFreshnessStatus() []any {
 
 func (c *ReportCache) isReportStale(e *reportEntry, maxAgeMs float64) bool {
 	if maxAgeMs == 0 {
-		maxAgeMs = 65 * 60 * 1000
+		maxAgeMs = reportDefaultTTLMs
 	}
 	if e == nil || !e.hasMetaTs {
 		return true

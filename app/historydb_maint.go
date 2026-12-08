@@ -47,6 +47,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		if visits {
 			table = "hourly_line_visit_stats"
 		}
+		upserted := 0
 		for _, b := range batches {
 			previous, err := h.get("SELECT * FROM "+table+" WHERE agency_id = ? AND line_code = ? AND date_hour = ?", b.Get("agency_id"), b.Get("line_code"), b.Get("date_hour"))
 			if err != nil {
@@ -112,6 +113,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 					minTs); err != nil {
 					return nil, err
 				}
+				upserted++
 			} else {
 				vis := jsPlus(numOrZeroOr(bget("visit_count")), b.Get("visits"))
 				samples := jsPlus(numOrZeroOr(bget("sample_count")), or(b.Get("samples"), b.Get("visits")))
@@ -132,6 +134,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 					minTs); err != nil {
 					return nil, err
 				}
+				upserted++
 			}
 		}
 		if _, err := h.run(`
@@ -143,7 +146,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		if err := h.exec("COMMIT"); err != nil {
 			return nil, err
 		}
-		return O("bucketsUpdated", float64(len(batches)), "lastId", maxID), nil
+		return O("bucketsUpdated", float64(upserted), "lastId", maxID), nil
 	}()
 	if err != nil {
 		_ = h.exec("ROLLBACK")
@@ -213,28 +216,58 @@ func (h *HistoryDB) pruneOldRecords() {
 			log.Printf("[HistoryDB] Rail history rollup failed: %s", err.Error())
 		}
 		snapCut := float64(nowMs()) - h.snapshotRetentionHours*3600*1000
-		snaps, err := h.run("DELETE FROM vehicle_snapshots WHERE timestamp < ?", snapCut)
-		if err != nil {
+		if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
-		cutoff := float64(nowMs()) - daysRetention*86400*1000
-		delays, err := h.run("DELETE FROM delay_logs WHERE timestamp < ?", cutoff)
-		if err != nil {
+		var snaps, delays runResult
+		txErr := func() error {
+			var err error
+			snaps, err = h.run("DELETE FROM vehicle_snapshots WHERE timestamp < ?", snapCut)
+			if err != nil {
+				return err
+			}
+			cutoff := float64(nowMs()) - daysRetention*86400*1000
+			delays, err = h.run("DELETE FROM delay_logs WHERE timestamp < ?", cutoff)
+			if err != nil {
+				return err
+			}
+			if _, err := h.run("DELETE FROM stop_visits WHERE last_ts < ?", cutoff); err != nil {
+				return err
+			}
+			if _, err := h.run("DELETE FROM gps_gaps WHERE lost_ts < ?", cutoff); err != nil {
+				return err
+			}
+			if _, err := h.run("DELETE FROM rail_cancellations WHERE last_seen < ?", cutoff); err != nil {
+				return err
+			}
+			if _, err := h.run("DELETE FROM rail_platforms WHERE last_seen < ?", cutoff); err != nil {
+				return err
+			}
+			return nil
+		}()
+		if txErr != nil {
+			_ = h.exec("ROLLBACK")
+			return txErr
+		}
+		if err := h.exec("COMMIT"); err != nil {
 			return err
 		}
-		if _, err := h.run("DELETE FROM stop_visits WHERE last_ts < ?", cutoff); err != nil {
-			return err
+		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
+		// which stalls behind large prune backlogs. Cap iterations so the
+		// maintenance pass cannot hang indefinitely.
+		for i := 0; i < 10; i++ {
+			before, err := h.get("PRAGMA freelist_count")
+			if err != nil {
+				return err
+			}
+			if !truthy(before.Get("freelist_count")) || jsNumber(before.Get("freelist_count")) <= 0 {
+				break
+			}
+			if _, err := h.run("PRAGMA incremental_vacuum(2000)"); err != nil {
+				return err
+			}
 		}
-		if _, err := h.run("DELETE FROM gps_gaps WHERE lost_ts < ?", cutoff); err != nil {
-			return err
-		}
-		if _, err := h.run("DELETE FROM rail_cancellations WHERE last_seen < ?", cutoff); err != nil {
-			return err
-		}
-		if _, err := h.run("DELETE FROM rail_platforms WHERE last_seen < ?", cutoff); err != nil {
-			return err
-		}
-		if err := h.exec("PRAGMA optimize; PRAGMA incremental_vacuum(2000); PRAGMA shrink_memory;"); err != nil {
+		if err := h.exec("PRAGMA optimize; PRAGMA shrink_memory;"); err != nil {
 			return err
 		}
 		h.checkpointTruncate()

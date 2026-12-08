@@ -107,8 +107,6 @@ class NetworkMap extends TransitMap {
     // Dedicated interactive Canvas for all regional/metropolitan buses, trains,
     // metro and trams (1,000+ pins rendered in ~1 ms/frame with zero DOM nodes).
     this.vehicleCanvas = createVehicleCanvas({ padding: 0.5, tolerance: 6 });
-    // The legend lists the lines in view: redo it after every pan or zoom.
-    this.map.on('moveend', () => this.renderLegend());
     this.railRouteLayer = L.featureGroup().addTo(this.map);
     this.railRoutes = [];              // [{ agencyId, code, mode, color, path, polyline, bounds }]
     this.catalogMeta = new Map();      // "agencyId:code" -> { name, agency, mode, color, textColor, lineRef, openable }
@@ -506,15 +504,29 @@ class NetworkMap extends TransitMap {
     return Boolean(this.trainFeed) && this.railFilterOpen();
   }
 
+  /** Cached theme-token lookup: getComputedStyle() runs once per theme, not on
+   *  every SSE tick. The cache key is the theme attribute so a setTheme()
+   *  invalidates it automatically. */
+  themeTokens() {
+    const key = document.documentElement.getAttribute('data-theme') || '';
+    if (!this._themeTokens || this._themeTokens.key !== key) {
+      const css = getComputedStyle(document.documentElement);
+      const token = (name) => css.getPropertyValue(name).trim();
+      this._themeTokens = {
+        key,
+        neutral: token('--text-muted'),
+        ring: token('--bg-surface'),
+        liveDot: token('--accent-live'),
+        estDot: token('--accent-warning')
+      };
+    }
+    return this._themeTokens;
+  }
+
   renderTrains() {
     if (!this.map || !this.trainLayer) return;
     const trains = this.trainFeed ? this.trainFeed.trains.slice(0, MAX_TRAIN_MARKERS) : [];
-    const css = getComputedStyle(document.documentElement);
-    const token = (name) => css.getPropertyValue(name).trim();
-    const neutral = token('--text-muted');
-    const ring = token('--bg-surface');
-    const liveDot = token('--accent-live');
-    const estDot = token('--accent-warning');
+    const { neutral, ring, liveDot, estDot } = this.themeTokens();
     const radius = this._vehRadius || vehicleRadiusForZoom(this.map.getZoom());
     const operators = new Map((this.trainFeed?.operators || []).map(o => [o.id, o]));
     const seen = new Set();
@@ -540,7 +552,8 @@ class NetworkMap extends TransitMap {
         existing.op = op;
         existing.lineRef = lineRef;
         existing.marker.setLatLng([lat, lon]);
-        if (existing.stale !== stale || existing.pinBg !== pinBg || existing.dotColor !== dotColor) {
+        if (existing.stale !== stale || existing.pinBg !== pinBg || existing.dotColor !== dotColor
+            || existing.lineColor !== lineColor || existing.pinInk !== pinInk) {
           existing.marker.setStyle({
             color: stale ? neutral : ring,
             fillColor: pinBg,
@@ -555,13 +568,15 @@ class NetworkMap extends TransitMap {
           existing.stale = stale;
           existing.pinBg = pinBg;
           existing.dotColor = dotColor;
+          existing.lineColor = lineColor;
+          existing.pinInk = pinInk;
         }
         if (existing.marker.isPopupOpen()) {
           existing.marker.setPopupContent(buildTrainPopupHtml(t, op, lineRef));
         }
         continue;
       }
-      const entry = { marker: null, data: t, op, lineRef, stale, pinBg, dotColor };
+      const entry = { marker: null, data: t, op, lineRef, stale, pinBg, dotColor, lineColor, pinInk };
       const marker = L.circleMarker([lat, lon], {
         renderer: this.vehicleCanvas,
         radius,
@@ -611,12 +626,7 @@ class NetworkMap extends TransitMap {
   renderMoventis() {
     if (!this.map || !this.movLayer) return;
     const buses = this.movFeed ? this.movFeed.vehicles.slice(0, MAX_MOV_MARKERS) : [];
-    const css = getComputedStyle(document.documentElement);
-    const token = (name) => css.getPropertyValue(name).trim();
-    const neutral = token('--text-muted');
-    const ring = token('--bg-surface');
-    const liveDot = token('--accent-live');
-    const estDot = token('--accent-warning');
+    const { neutral, ring, liveDot, estDot } = this.themeTokens();
     const radius = this._vehRadius || vehicleRadiusForZoom(this.map.getZoom());
     const hex = v => (typeof v === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) ? v : null);
     const seen = new Set();
@@ -1016,12 +1026,7 @@ class NetworkMap extends TransitMap {
     const buses = this.busesByLine.get(code) || [];
     const now = Date.now();
     const liveKeys = new Set();
-    const css = getComputedStyle(document.documentElement);
-    const token = (name) => css.getPropertyValue(name).trim();
-    const ring = token('--bg-surface');
-    const liveDot = token('--accent-live');
-    const estDot = token('--accent-warning');
-    const neutral = token('--text-muted');
+    const { ring, liveDot, estDot, neutral } = this.themeTokens();
     const radius = this._vehRadius || vehicleRadiusForZoom(this.map.getZoom());
 
     for (const bus of buses) {

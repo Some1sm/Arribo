@@ -276,6 +276,7 @@ func (h *HistoryDB) getRailHistory(agencyID, line string, days float64) (*Obj, e
 		if n > 0 {
 			avg = jsRound(jsNumber(r.Get("delay_sum"))*10/n) / 10
 		}
+		partial := partialReason(jsString(r.Get("date")))
 		daily = append(daily, O(
 			"date", r.Get("date"),
 			"visits", n,
@@ -287,8 +288,8 @@ func (h *HistoryDB) getRailHistory(agencyID, line string, days float64) (*Obj, e
 			"late30Pct", pct("late30"),
 			"late60Pct", pct("late60"),
 			"lateOver60Pct", pct("late_over60"),
-			"partial", partialReason(jsString(r.Get("date"))) != nil,
-			"partialReason", partialReason(jsString(r.Get("date"))),
+			"partial", partial != nil,
+			"partialReason", partial,
 			"cancelled", dayCancelled(jsString(r.Get("date"))),
 		))
 	}
