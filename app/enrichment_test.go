@@ -182,3 +182,40 @@ func TestFgcRidershipMergeAndLookup(t *testing.T) {
 		t.Fatalf("unexpected top ridership: %+v", top)
 	}
 }
+
+func TestMoventisTurnaroundLateDelay(t *testing.T) {
+	now := time.Date(2026, 12, 8, 18, 10, 0, 0, madrid)
+	routes := []movRoute{
+		{
+			LineID: 53, Trayecto: 1, Dest: "Barcelona",
+			Stops: []movStop{
+				{ID: 7340, Name: "Hospital", Lat: 41.55, Lon: 2.43, Km: 0},
+				{ID: 19946, Name: "Metro la Pau", Lat: 41.42, Lon: 2.20, Km: 25.0},
+			},
+		},
+		{
+			LineID: 53, Trayecto: 2, Dest: "Mataró",
+			Stops: []movStop{
+				{ID: 19946, Name: "Metro la Pau", Lat: 41.42, Lon: 2.20, Km: 0},
+				{ID: 4030, Name: "Av. Pi i Margall", Lat: 41.43, Lon: 2.22, Km: 2.5},
+			},
+		},
+	}
+	// Incoming bus reaches Metro la Pau in 15 min (18:25); dwell 2 min + ~5 min to stop 4030 -> ~18:32.
+	ta := O("etaUnixMs", float64(now.Add(15*time.Minute).UnixMilli()))
+	// Scheduled departure at 18:22 -> should be flagged ~10 min late (and stay isTheoretical=true).
+	depLate := movTheoDep("Mataró", "1", now.Add(12*time.Minute), now)
+	movAnnotateTurnaroundDelay(53, 4030, routes, "1", []any{depLate}, ta, now)
+	if !truthy(depLate.Get("isTheoretical")) || truthy(depLate.Get("isRealTime")) {
+		t.Fatalf("turnaround annotation must keep isTheoretical=true and isRealTime=false")
+	}
+	if lm, ok := depLate.Get("turnaroundDelayMins").(float64); !ok || lm < 5 {
+		t.Fatalf("expected turnaroundDelayMins >= 5, got %v", depLate.Get("turnaroundDelayMins"))
+	}
+	// Scheduled departure at 18:50 (40 min away) -> bus arrives plenty early -> no delay flag!
+	depOnTime := movTheoDep("Mataró", "1", now.Add(40*time.Minute), now)
+	movAnnotateTurnaroundDelay(53, 4030, routes, "1", []any{depOnTime}, ta, now)
+	if !isNullish(depOnTime.Get("turnaroundDelayMins")) {
+		t.Fatalf("expected no turnaroundDelayMins when bus arrives early, got %v", depOnTime.Get("turnaroundDelayMins"))
+	}
+}

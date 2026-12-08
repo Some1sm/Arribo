@@ -232,6 +232,12 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	if name == "" {
 		name = code
 	}
+	var turnaround any
+	if info.ID == movAgencyID && len(buses) == 0 && !isBoth {
+		if th := movTurnaroundHint(code, direction, now); th != nil {
+			turnaround = th
+		}
+	}
 	return O(
 		"lineId", ref,
 		"id", ref,
@@ -259,6 +265,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"secondaryColor", color,
 		"allDirections", allDirections,
 		"activeBuses", buses,
+		"turnaround", turnaround,
 		"isOnDemandService", prof != nil && prof.IsOnDemandService,
 		"delayStats", nil,
 		"railData", O(

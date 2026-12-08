@@ -2296,6 +2296,13 @@ class TransitApp {
     return `<span class="dep-accessible" title="${this.esc(t('dep.accessibleTitle'))}" aria-label="${this.esc(t('dep.accessibleTitle'))}">♿ ${this.esc(t('dep.accessible'))}</span>`;
   }
 
+  turnaroundDelayChip(d) {
+    const late = Number(d?.turnaroundDelayMins);
+    if (!Number.isFinite(late) || late < 2) return '';
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    return `<span class="dep-turnaround-late" title="${this.esc(t('dep.turnaroundLateTitle', { n: late }))}">${this.esc(t('dep.turnaroundLate', { n: late }))}</span>`;
+  }
+
   stopRestrictionChip(s) {
     if (!s || (!s.boardOnly && !s.alightOnly)) return '';
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
@@ -2597,8 +2604,12 @@ class TransitApp {
       return `<span class="chip ${cls}">${esc(b.delayBadgeText || t('rail.noDelay'))}</span>`;
     };
     const ageText = (s) => (Number.isFinite(Number(s)) ? (Number(s) < 60 ? t('rail.ageSec', { n: Math.round(s) }) : t('rail.ageMin', { n: Math.round(s / 60) })) : t('rail.ageUnknown'));
+    const ta = lData?.turnaround || null;
+    const turnaroundHtml = (n === 0 && ta)
+      ? `<div class="rail-turnaround-hint" role="status"><div class="rail-train-main"><strong>↩ ${esc(t('rail.turnaroundTitle'))}</strong><span class="rail-train-sub">${esc(t('rail.turnaroundSub', { dest: ta.fromDestination || '--', terminus: ta.terminusName || '--', mins: ta.etaMinutes ?? 0, time: ta.etaTime || '--' }))}</span></div><span class="chip chip-neutral chip-plain">${esc(t('rail.turnaroundChip', { mins: ta.etaMinutes ?? 0 }))}</span></div>`
+      : '';
     const trainsHtml = () => `<h4 class="rail-section-title">${esc(t('rail.trainsOnLine', { n }))}</h4>` + (n === 0
-      ? `<p class="rail-departures-note">${esc(t('rail.listNone') + (staleN > 0 ? t(staleN === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: staleN }) : ''))}</p>`
+      ? `<p class="rail-departures-note">${esc(t('rail.listNone') + (staleN > 0 ? t(staleN === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: staleN }) : ''))}</p>${turnaroundHtml}`
       : trains.map(b => `
       <div class="rail-train-row">
         <div class="rail-train-main">
@@ -3481,6 +3492,7 @@ class TransitApp {
               ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
               ${this.platformChip(dep)}
               ${this.accessibleChip(dep)}
+              ${this.turnaroundDelayChip(dep)}
             </div>
             <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
               ${this.esc(t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
@@ -5543,6 +5555,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
               ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
               ${this.platformChip(d)}
               ${this.accessibleChip(d)}
+              ${this.turnaroundDelayChip(d)}
             </div>
             
             <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">

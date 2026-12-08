@@ -707,6 +707,12 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			// 5. Propagate known upstream live delays to downstream theoretical
 			// departures that sit beyond Moventis's ~40-minute real-time horizon.
 			movPropagateUpstreamDelay(p, movSnapshotPreds(p, snap), id, stopNum, routes, lineDeps, now)
+			// 6. If the selected direction has no live buses yet, check if an
+			// incoming bus on the opposite direction will arrive at the terminus
+			// too late for the next scheduled return departure.
+			if turnaround := movTurnaroundHint(code, direction, now); turnaround != nil {
+				movAnnotateTurnaroundDelay(id, stopNum, routes, direction, lineDeps, turnaround, now)
+			}
 			deps = append(deps, lineDeps...)
 		}
 	}
@@ -1093,4 +1099,154 @@ func movLegAllowed(lineCode string, boardLat, boardLon, alightLat, alightLon flo
 		}
 	}
 	return true
+}
+
+// movTurnaroundHint returns an honest incoming-bus hint when a Moventis line's
+// selected direction currently has 0 active buses but the opposite direction has
+// a tracked bus approaching the terminus (within 45 min). Never marks the return
+// trip as live, because Moventis does not publish block_id assignments.
+func movTurnaroundHint(code, direction string, now time.Time) *Obj {
+	if code == "" || direction == "" || direction == "both" {
+		return nil
+	}
+	p := movLive.Load()
+	if p == nil {
+		return nil
+	}
+	snap := p.snap.Load()
+	if snap == nil || snap.Static == nil {
+		return nil
+	}
+	var lineID int
+	var routes []movRoute
+	for _, id := range snap.Lines {
+		if snap.Static.Lines[id].Code == code {
+			lineID = id
+			routes = snap.Static.Routes[id]
+			break
+		}
+	}
+	if lineID == 0 || len(routes) < 2 {
+		return nil
+	}
+	ordered := movOrderedRoutes(routes)
+	speedKmh := movSpeedKmh[lineID]
+	if speedKmh <= 0 {
+		speedKmh = movDefaultSpeedKmh
+	}
+	vehicles := movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now)
+	var best *Obj
+	bestEta := math.MaxFloat64
+	for _, v := range vehicles {
+		b, ok := v.(*Obj)
+		if !ok || jsString(b.Get("lineCode")) != code {
+			continue
+		}
+		dir := jsString(b.Get("directionId"))
+		if dir == direction {
+			return nil // selected direction already has an active bus
+		}
+		dirIdx, err := strconv.Atoi(dir)
+		if err != nil || dirIdx < 0 || dirIdx >= len(ordered) {
+			continue
+		}
+		rt := ordered[dirIdx]
+		if len(rt.Stops) < 2 {
+			continue
+		}
+		lat, lon := jsNumber(b.Get("lat")), jsNumber(b.Get("lon"))
+		busKm, ok := movKmNear(rt, lat, lon)
+		if !ok {
+			continue
+		}
+		totalKm := rt.Stops[len(rt.Stops)-1].Km
+		if totalKm <= 0 {
+			continue
+		}
+		remKm := math.Max(0, totalKm-busKm)
+		etaMin := remKm / speedKmh * 60
+		if etaMin > 45 {
+			continue
+		}
+		if etaMin < bestEta {
+			bestEta = etaMin
+			etaAt := now.Add(time.Duration(math.Round(etaMin)) * time.Minute)
+			best = O(
+				"vehicleId", b.Get("id"),
+				"fromDirection", dir,
+				"fromDestination", strOrNil(movTitle(rt.Dest)),
+				"terminusName", strOrNil(cleanMovStopName(rt.Stops[len(rt.Stops)-1].Name)),
+				"etaMinutes", math.Round(etaMin),
+				"etaTime", etaAt.In(madrid).Format("15:04"),
+				"etaUnixMs", float64(etaAt.UnixMilli()),
+				"remainingKm", math.Round(remKm*10)/10,
+				"isRealTime", truthy(b.Get("isRealTime")),
+			)
+		}
+	}
+	return best
+}
+
+// movAnnotateTurnaroundDelay flags the first theoretical departure in direction
+// if an incoming bus on the opposite direction is projected to reach the
+// terminus + stop later than the scheduled time (by 2..45 min). Keeps
+// isTheoretical=true so we never misrepresent a turnaround estimate as live.
+func movAnnotateTurnaroundDelay(lineID, stopNum int, routes []movRoute, direction string, deps []any, turnaround *Obj, now time.Time) {
+	if turnaround == nil || direction == "" || direction == "both" || len(deps) == 0 {
+		return
+	}
+	etaMs := jsNumber(turnaround.Get("etaUnixMs"))
+	if !(etaMs > 0) {
+		return
+	}
+	ordered := movOrderedRoutes(routes)
+	dirIdx, err := strconv.Atoi(direction)
+	if err != nil || dirIdx < 0 || dirIdx >= len(ordered) {
+		return
+	}
+	rt := ordered[dirIdx]
+	stopKm := -1.0
+	for _, st := range rt.Stops {
+		if st.ID == stopNum {
+			stopKm = st.Km
+			break
+		}
+	}
+	if stopKm < 0 {
+		return
+	}
+	speedKmh := movSpeedKmh[lineID]
+	if speedKmh <= 0 {
+		speedKmh = movDefaultSpeedKmh
+	}
+	const minTurnaroundDwell = 2 * time.Minute
+	travelDur := time.Duration(stopKm/speedKmh*3600) * time.Second
+	earliestAtStop := time.UnixMilli(int64(etaMs)).Add(minTurnaroundDwell + travelDur)
+
+	for _, raw := range deps {
+		o, ok := raw.(*Obj)
+		if !ok || jsString(o.Get("direction")) != direction {
+			continue
+		}
+		if truthy(o.Get("isRealTime")) {
+			return // already has a real-time bus in this direction
+		}
+		if !truthy(o.Get("isTheoretical")) {
+			continue
+		}
+		iso := jsString(o.Get("expectedIso"))
+		if iso == "" {
+			continue
+		}
+		schedAt, err := time.Parse(time.RFC3339Nano, iso)
+		if err != nil {
+			continue
+		}
+		lateMin := math.Round(earliestAtStop.Sub(schedAt).Minutes())
+		if lateMin >= 2 && lateMin <= 45 {
+			o.Set("turnaroundDelayMins", lateMin)
+			o.Set("turnaroundSource", "opposite_direction_gps")
+		}
+		return
+	}
 }
