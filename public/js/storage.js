@@ -27,7 +27,12 @@
 
   function writeRaw(key, value) {
     if (!usable) { memory.set(key, value); return; }
-    try { global.localStorage.setItem(PREFIX + key, value); } catch { memory.set(key, value); }
+    try {
+      global.localStorage.setItem(PREFIX + key, value);
+      memory.delete(key);
+    } catch {
+      memory.set(key, value);
+    }
   }
 
   function remove(key) {
@@ -84,7 +89,8 @@
     try {
       const doc = global.document;
       if (!doc) return;
-      doc.cookie = `${encodeURIComponent(name)}=; path=/; max-age=0; SameSite=Lax`;
+      const secure = global.location?.protocol === 'https:' ? '; Secure' : '';
+      doc.cookie = `${encodeURIComponent(name)}=; path=/; max-age=0; SameSite=Lax${secure}`;
     } catch {}
   }
 
@@ -99,7 +105,9 @@
 
   function setCookieJSON(name, value, maxAgeSec = 31536000) {
     try {
-      writeCookie(name, JSON.stringify(value), maxAgeSec);
+      const serialized = JSON.stringify(value);
+      if (encodeURIComponent(serialized).length > 3800) return;
+      writeCookie(name, serialized, maxAgeSec);
     } catch {}
   }
 

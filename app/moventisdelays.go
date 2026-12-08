@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -50,6 +51,7 @@ type movDelayTracker struct {
 	dir string
 
 	mu       sync.Mutex
+	saveMu   sync.Mutex
 	byKey    map[[3]int64]movDelayObs // (lineID, stopID, schedUnix) -> closest observation
 	dirty    bool
 	lastSave time.Time
@@ -107,17 +109,34 @@ func (t *movDelayTracker) save(force bool) {
 	t.lastSave = time.Now()
 	t.mu.Unlock()
 
+	t.saveMu.Lock()
+	defer t.saveMu.Unlock()
+
+	markRetry := func(op string, err error) {
+		log.Printf("[MovDelays] %s %s: %v", op, t.path(), err)
+		t.mu.Lock()
+		t.dirty = true
+		t.lastSave = time.Time{}
+		t.mu.Unlock()
+	}
+
 	sort.Slice(list, func(i, j int) bool { return list[i].ObservedAt < list[j].ObservedAt })
 	b, err := json.Marshal(list)
 	if err != nil {
+		markRetry("marshal", err)
 		return
 	}
-	if os.MkdirAll(t.dir, 0o755) != nil {
+	if err := os.MkdirAll(t.dir, 0o755); err != nil {
+		markRetry("mkdir", err)
 		return
 	}
 	tmp := t.path() + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, t.path())
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		markRetry("write", err)
+		return
+	}
+	if err := os.Rename(tmp, t.path()); err != nil {
+		markRetry("rename", err)
 	}
 }
 
@@ -176,8 +195,13 @@ func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID 
 		lineCode = strconv.Itoa(lineID)
 	}
 	// Take the nearest approaching live bus within movDelayMaxApproach.
-	etaSec := etas[0]
-	if etaSec < 0 || etaSec > movDelayMaxApproach.Seconds() {
+	etaSec := math.Inf(1)
+	for _, e := range etas {
+		if e >= 0 && e < etaSec {
+			etaSec = e
+		}
+	}
+	if math.IsInf(etaSec, 1) || etaSec > movDelayMaxApproach.Seconds() {
 		return
 	}
 	expected := at.Add(time.Duration(etaSec * float64(time.Second)))

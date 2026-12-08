@@ -78,7 +78,12 @@
         const inspect = () => { update.hidden = !registration.waiting; };
         inspect();
         registration.addEventListener('updatefound', () => {
-          registration.installing?.addEventListener('statechange', inspect);
+          inspect();
+          const sw = registration.installing || registration.waiting;
+          sw?.addEventListener('statechange', inspect);
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) inspect();
         });
         global.navigator.serviceWorker.addEventListener('controllerchange', () => {
           if (!accepted || reloaded) return;

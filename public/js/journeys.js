@@ -48,11 +48,14 @@
     listSaved() { return store().read(SAVED_KEY, [], entry => entry.from && entry.to && normalizeEndpoint(entry.from) && normalizeEndpoint(entry.to), SAVED_LIMIT); },
 
     save(from, to, label, options = {}) {
+      const normFrom = normalizeEndpoint(from);
+      const normTo = normalizeEndpoint(to);
+      if (!normFrom || !normTo) return null;
       const entry = {
         id: `j_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-        from: normalizeEndpoint(from),
-        to: normalizeEndpoint(to),
-        label: String(label || `${from.name || from.query} → ${to.name || to.query}`).slice(0, 80),
+        from: normFrom,
+        to: normTo,
+        label: String(label || `${normFrom.name || normFrom.query} → ${normTo.name || normTo.query}`).slice(0, 80),
         preference: ['fastest', 'least_walking', 'direct_only'].includes(options.preference) ? options.preference : 'fastest',
         departureDate: typeof options.departureDate === 'string' ? options.departureDate.slice(0, 10) : null,
         departureTime: typeof options.departureTime === 'string' ? options.departureTime.slice(0, 5) : null,
@@ -60,7 +63,6 @@
         usedAt: Date.now(),
         savedAt: Date.now()
       };
-      if (!entry.from || !entry.to) return null;
       const list = this.listSaved().filter(saved => !sameEndpoint(saved.from, entry.from) || !sameEndpoint(saved.to, entry.to));
       return store().write(SAVED_KEY, [entry, ...list], SAVED_LIMIT)[0];
     },
@@ -79,15 +81,17 @@
     clearSaved() { store().write(SAVED_KEY, [], SAVED_LIMIT); },
 
     addRecent(from, to, preference, options = {}) {
+      const normFrom = normalizeEndpoint(from);
+      const normTo = normalizeEndpoint(to);
+      if (!normFrom || !normTo) return;
       const entry = {
-        id: `r_${Date.now().toString(36)}`,
-        from: normalizeEndpoint(from),
-        to: normalizeEndpoint(to),
+        id: `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        from: normFrom,
+        to: normTo,
         preference: ['fastest', 'least_walking', 'direct_only'].includes(preference) ? preference : 'fastest',
         ...walkingSettings(options),
         usedAt: Date.now()
       };
-      if (!entry.from || !entry.to) return;
       const rest = this.listRecent().filter(saved => !sameEndpoint(saved.from, entry.from) || !sameEndpoint(saved.to, entry.to));
       store().write(RECENT_KEY, [entry, ...rest], RECENT_LIMIT);
     },

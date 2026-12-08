@@ -52,6 +52,7 @@ type IngestionDaemon struct {
 	lastDriftDate    string
 	noticesUpdatedAt any
 	gpsGaps          *GpsGapDetector
+	retryRailVisits  []railVisit
 
 	// fetchPage replaces the timetable download in tests.
 	fetchPage func(url string) (string, error)
@@ -764,7 +765,8 @@ func (d *IngestionDaemon) checkScheduleDrift() any {
 // timetable yet) are not stored. Runs as a daemon task, under the worker
 // lock, so only the worker writes the history database.
 func (d *IngestionDaemon) writeRailVisits() {
-	var batch []railVisit
+	batch := d.retryRailVisits
+	d.retryRailVisits = nil
 	for _, p := range gtfsRtPollers {
 		for _, v := range p.takeRailVisits() {
 			if v.LineCode == "" || v.StopName == "" {
@@ -776,7 +778,7 @@ func (d *IngestionDaemon) writeRailVisits() {
 	if len(batch) == 0 {
 		return
 	}
-	_ = d.db.withTx(func() error {
+	if err := d.db.withTx(func() error {
 		for _, v := range batch {
 			ms := float64(v.ActualUnix * 1000)
 			delay := math.Round(float64(v.DelaySec) / 60)
@@ -800,5 +802,11 @@ func (d *IngestionDaemon) writeRailVisits() {
 			))
 		}
 		return nil
-	})
+	}); err != nil {
+		log.Printf("[Ingestion] writeRailVisits failed (%d visits): %v", len(batch), err)
+		if len(batch) > 2000 {
+			batch = batch[len(batch)-2000:]
+		}
+		d.retryRailVisits = batch
+	}
 }

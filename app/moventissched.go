@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,6 +39,7 @@ type movSchedEntry struct {
 
 type movSchedStore struct {
 	mu       sync.Mutex
+	saveMu   sync.Mutex
 	path     string
 	entries  map[string]*movSchedEntry // "lineID:stopID:dayType"
 	dirty    bool
@@ -139,14 +141,33 @@ func (s *movSchedStore) saveAt(force bool, now time.Time) {
 	s.lastSave = time.Now()
 	s.mu.Unlock()
 
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	markRetry := func(op string, err error) {
+		log.Printf("[MovSched] %s %s: %v", op, s.path, err)
+		s.mu.Lock()
+		s.dirty = true
+		s.lastSave = time.Time{}
+		s.mu.Unlock()
+	}
+
 	b, err := json.Marshal(movSchedFile{UpdatedAt: now, Entries: cp})
 	if err != nil {
+		markRetry("marshal", err)
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(s.path), 0o755)
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		markRetry("mkdir", err)
+		return
+	}
 	tmp := s.path + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, s.path)
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		markRetry("write", err)
+		return
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		markRetry("rename", err)
 	}
 }
 

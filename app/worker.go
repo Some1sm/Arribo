@@ -293,6 +293,9 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.sendToMaster("REPORT_GENERATED", O("timestamp", float64(nowMs())))
 	case "DB_REQUEST":
 		if m.requestID == 0 || m.op == "" {
+			if m.requestID != 0 {
+				k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: "bad request"})
+			}
 			return
 		}
 		res, err := k.executeDbOperation(m.op, m.args)
@@ -350,13 +353,6 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 				k.stopReus()
 			}()
 		}
-		if k.stopLiveD != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopLiveD()
-			}()
-		}
 		if k.stopRt != nil {
 			stopWG.Add(1)
 			go func() {
@@ -364,14 +360,24 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 				k.stopRt()
 			}()
 		}
-		if k.stopBusG != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopBusG()
-			}()
+		stopDone := make(chan struct{})
+		go func() {
+			stopWG.Wait()
+			close(stopDone)
+		}()
+		select {
+		case <-stopDone:
+		case <-time.After(10 * time.Second):
+			log.Printf("[Worker] Shutdown poller stop timed out after 10s; continuing")
 		}
-		stopWG.Wait()
+		// Flush stores after feeder pollers have stopped.
+		if k.stopLiveD != nil {
+			k.stopLiveD()
+		}
+		if k.stopBusG != nil {
+			k.stopBusG()
+		}
+		k.daemon.writeRailVisits()
 		k.railTT.close()
 		k.daemon.stop()
 		k.db.close()
