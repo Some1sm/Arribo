@@ -16,9 +16,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="/css/style.css?v=9.4.174">
+  <link rel="stylesheet" href="/css/style.css?v=9.4.175">
 </head>
 <body class="observatori-page-body observatori-page">
+  <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
 
   <!-- Top Navigation Bar -->
   <header class="app-header observatori-header">
@@ -75,7 +76,7 @@
   </header>
 
   <!-- Main Observatory Dashboard Container -->
-  <main class="observatori-page-container">
+  <main class="observatori-page-container" id="main-content" tabindex="-1">
 
     <!-- Page Header / Hero -->
     <div class="observatori-page-hero">
@@ -227,15 +228,15 @@
       <div style="padding:0.25rem 1.2rem 1.2rem; font-size:0.82rem; line-height:1.6; color:var(--text-secondary); border-top:1px solid var(--border-subtle);">
         <div class="methodology-grid">
           <div>
-            <h5 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methSourceTitle">📡 Font de dades i telemetria</h5>
+            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methSourceTitle">📡 Font de dades i telemetria</h3>
             <p style="margin:0;" data-i18n="dades.methSourceText">Les dades provenen del canal oficial de telemetria en temps real (SIRI) del servei de Mataró Bus Urbà ofert per Avanza. Arribo! sondeja la posició i el retard de cada autobús cada 20 segons de forma ininterrompuda.</p>
           </div>
           <div>
-            <h5 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methUnitTitle">📍 Unitat d'anàlisi: Passos per parada</h5>
+            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methUnitTitle">📍 Unitat d'anàlisi: Passos per parada</h3>
             <p style="margin:0;"><span data-i18n="dades.methUnitPre">La unitat d'anàlisi és el </span><em data-i18n="dades.methUnitEm">pas per parada</em><span data-i18n="dades.methUnitPost"> (un vehicle donant servei a una parada concreta). Les múltiples observacions consecutives d'un mateix autobús mentre s'aproxima o fa parada es consoliden en un únic pas, evitant que una cua o retenció multipliqui artificialment les mostres.</span></p>
           </div>
           <div>
-            <h5 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methThreshTitle">⏱️ Llindars de puntualitat oficials</h5>
+            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methThreshTitle">⏱️ Llindars de puntualitat oficials</h3>
             <ul style="margin:0; padding-left:1.1rem;">
               <li><strong data-i18n="dades.methOnTimeLbl">Puntual:</strong><span data-i18n="dades.methOnTimePre"> retard entre </span><strong data-i18n="dades.methOnTimeRange">-1 i +3 minuts</strong>.</li>
               <li><strong data-i18n="dades.methEarlyLbl">Avançat:</strong><span data-i18n="dades.methEarlyPre"> més d'1 minut abans de l'horari (</span><strong data-i18n="dades.methEarlyRange">&lt; -1 min</strong><span data-i18n="dades.methEarlyPost">). Un bus que passa abans d'hora no és puntual perquè qui arriba a l'horari fixat el perd.</span></li>
@@ -244,11 +245,11 @@
             </ul>
           </div>
           <div>
-            <h5 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methSchedTitle">📅 Horaris i temporada de referència</h5>
+            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methSchedTitle">📅 Horaris i temporada de referència</h3>
             <p style="margin:0;"><span data-i18n="dades.methSchedPre">Es comparen les arribades contra la graella oficial publicada a </span><strong>maresme.net</strong><span data-i18n="dades.methSchedPost"> per a cada expedició concreta, aplicant automàticament el calendari de temporada vigent (estiu/hivern) i tipus de dia (feiner, dissabte o festiu).</span></p>
           </div>
           <div>
-            <h5 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methIndepTitle">🎯 Mesurament independent de retards</h5>
+            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methIndepTitle">🎯 Mesurament independent de retards</h3>
             <p style="margin:0;" data-i18n="dades.methIndepText">A més de recopilar el retard informat per l'operador (SIRI), Arribo! mesura amb el GPS l'instant real de pas davant la parada i el compara amb l'hora publicada de l'expedició que indica l'operador. La taxa de concordança (diferència &le; 1 min) valida el rellotge, no l'expedició: per això s'informa a part quants passos tenen com a expedició més propera la mateixa que indica l'operador.</p>
           </div>
         </div>
@@ -399,12 +400,12 @@
   </footer>
 
   <!-- Scripts -->
-  <script defer src="/js/utils.js?v=9.4.174"></script>
-  <script defer src="/js/i18n.js?v=9.4.174"></script>
-  <script defer src="/js/storage.js?v=9.4.174"></script>
-  <script defer src="/js/pwa.js?v=9.4.174"></script>
+  <script defer src="/js/utils.js?v=9.4.175"></script>
+  <script defer src="/js/i18n.js?v=9.4.175"></script>
+  <script defer src="/js/storage.js?v=9.4.175"></script>
+  <script defer src="/js/pwa.js?v=9.4.175"></script>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script defer src="/js/observatori.js?v=9.4.174"></script>
-  <script defer src="/js/operators.js?v=9.4.174"></script>
+  <script defer src="/js/observatori.js?v=9.4.175"></script>
+  <script defer src="/js/operators.js?v=9.4.175"></script>
 </body>
 </html>
