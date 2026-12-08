@@ -310,55 +310,16 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: passJSON(res)})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
+		const pollerStopTimeout = 10 * time.Second
 		var stopWG sync.WaitGroup
-		if k.stopMov != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopMov()
-			}()
-		}
-		if k.stopSag != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopSag()
-			}()
-		}
-		if k.stopAmbV != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopAmbV()
-			}()
-		}
-		if k.stopGir != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopGir()
-			}()
-		}
-		if k.stopLleida != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopLleida()
-			}()
-		}
-		if k.stopReus != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopReus()
-			}()
-		}
-		if k.stopRt != nil {
-			stopWG.Add(1)
-			go func() {
-				defer stopWG.Done()
-				k.stopRt()
-			}()
+		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopReus, k.stopRt} {
+			if stop != nil {
+				stopWG.Add(1)
+				go func(fn func()) {
+					defer stopWG.Done()
+					fn()
+				}(stop)
+			}
 		}
 		stopDone := make(chan struct{})
 		go func() {
@@ -367,8 +328,8 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		}()
 		select {
 		case <-stopDone:
-		case <-time.After(10 * time.Second):
-			log.Printf("[Worker] Shutdown poller stop timed out after 10s; continuing")
+		case <-time.After(pollerStopTimeout):
+			log.Printf("[Worker] Shutdown poller stop timed out after %s; continuing", pollerStopTimeout)
 		}
 		// Flush stores after feeder pollers have stopped.
 		if k.stopLiveD != nil {

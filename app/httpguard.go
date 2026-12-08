@@ -165,8 +165,12 @@ type apiLimiter struct {
 }
 
 func envNumberOr(name string, def float64) float64 {
-	n := stringToNumber(os.Getenv(name))
-	if os.Getenv(name) == "" || math.IsNaN(n) || n == 0 {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	n := stringToNumber(v)
+	if math.IsNaN(n) || n <= 0 {
 		return def
 	}
 	return n
@@ -436,9 +440,6 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 	}
 	dialer := &net.Dialer{Timeout: idle, KeepAlive: 30 * time.Second}
 	tr := newTransport(roots)
-	tr.DisableKeepAlives = false
-	tr.MaxIdleConnsPerHost = 8
-	tr.IdleConnTimeout = 60 * time.Second
 	tr.DisableCompression = true
 	tr.TLSHandshakeTimeout = 0
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {

@@ -72,7 +72,7 @@ var movDefaultLines = []int{47, 48, 51, 53, 57, 59, 68}
 // are polled on every second cycle so the primary Mataró lines stay fast.
 var movMaresmeExtraLines = []int{55, 56, 58, 60, 64, 67, 161, 340, 385, 627, 715}
 
-var movHTTP = &http.Client{Timeout: 20 * time.Second}
+var movHTTP = &http.Client{Timeout: 20 * time.Second, Transport: newTransport(nil)}
 
 // A stop's answer holds only the next live bus of each line and direction
 // (one real:"S" entry), so a bus is seen from any sampled stop between it

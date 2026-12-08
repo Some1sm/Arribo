@@ -108,8 +108,8 @@ async function initSession() {
   });
   const setCookie = res.setCookie;
   if (setCookie) {
-    sessionCookies = (Array.isArray(setCookie) ? setCookie.join(',') : setCookie)
-      .split(',').map(c => c.split(';')[0].trim()).join('; ');
+    const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+    sessionCookies = list.map(c => String(c).split(';')[0].trim()).filter(Boolean).join('; ');
   }
   console.log('✅ Session initialized.');
 }

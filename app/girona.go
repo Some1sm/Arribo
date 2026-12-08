@@ -34,7 +34,7 @@ import (
 
 const (
 	gironaAgencyID        = "girona"
-	gironaNapStaticURL    = "https://nap.transportes.gob.es/api/Fichero/download/1570"
+	gironaNapStaticURL    = napDownloadBaseURL + "1570"
 	gironaAppBusURL       = "https://web2.girona.cat/appbus/cat/busos_json.php"
 	gironaAppBusReferer   = "https://web2.girona.cat/appbus/cat/app_index.php"
 	gironaAttribution     = "TMG Girona · Previsions en temps real (font no oficial)"

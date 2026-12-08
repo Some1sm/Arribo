@@ -30,7 +30,7 @@ import (
 
 const (
 	reusAgencyID      = "reus_transport"
-	reusNapStaticURL  = "https://nap.transportes.gob.es/api/Fichero/download/1788"
+	reusNapStaticURL  = napDownloadBaseURL + "1788"
 	reusLiveBaseURL   = "https://rtp.amersam.net/timetoarrival_real_time"
 	reusAttribution   = "Reus Transport · Previsions en temps real (font no oficial)"
 	reusCacheTTL      = 25 * time.Second

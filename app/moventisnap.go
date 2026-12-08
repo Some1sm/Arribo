@@ -76,6 +76,8 @@ func isMoventisNapAgency(id string) bool {
 	}
 }
 
+const napDownloadBaseURL = "https://nap.transportes.gob.es/api/Fichero/download/"
+
 func moventisNapSources() []rtSource {
 	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
 		return nil
@@ -91,7 +93,7 @@ func moventisNapSources() []rtSource {
 			Mode:          "bus",
 			vehicleEvery:  time.Minute,
 			tripEvery:     time.Minute,
-			staticURL:     "https://nap.transportes.gob.es/api/Fichero/download/" + f.napID,
+			staticURL:     napDownloadBaseURL + f.napID,
 			staticHeaders: map[string]string{"ApiKey": napKey},
 			noHistory:     true,
 		})

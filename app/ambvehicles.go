@@ -89,7 +89,7 @@ type ambVehPoller struct {
 
 var ambVehLive atomic.Pointer[ambVehPoller]
 
-var ambVehHTTP = &http.Client{Timeout: 20 * time.Second}
+var ambVehHTTP = &http.Client{Timeout: 20 * time.Second, Transport: newTransport(nil)}
 
 // ambNormLine makes line codes from the two feeds comparable ("C-10"/"c10").
 func ambNormLine(s string) string {

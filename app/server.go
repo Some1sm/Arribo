@@ -263,10 +263,17 @@ func (s *Server) errorHandler(q *xreq, res *xres, err error) {
 		return
 	}
 	var he *httpErr
-	if errors.As(err, &he) && he.status >= 400 && he.status < 500 {
-		res.status = he.status
-		res.json(O("success", false, "error", "Bad request"))
-		return
+	if errors.As(err, &he) {
+		if he.status >= 400 && he.status < 500 {
+			res.status = he.status
+			res.json(O("success", false, "error", "Bad request"))
+			return
+		}
+		if he.status >= 500 {
+			res.status = he.status
+			res.json(O("success", false, "error", "Service unavailable"))
+			return
+		}
 	}
 	s.sendInternalError(q, res, err, nil)
 }
@@ -1179,6 +1186,7 @@ func heartbeatAge(now float64, hb any) any {
 }
 
 func (s *Server) hHealth(q *xreq, res *xres) error {
+	res.h.Set("Cache-Control", "no-store")
 	nowI := nowMs()
 	now := float64(nowI)
 	worker := s.bridge.getStatus()
@@ -1515,14 +1523,25 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 // without the geometry, stops and departures, which the map loads once.
 var (
 	netVehiclesCacheMu   sync.Mutex
+	netVehiclesBuildMu   sync.Mutex
 	netVehiclesCacheAt   time.Time
 	netVehiclesCacheBody *Obj
 )
 
 func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
-	now := time.Now()
 	netVehiclesCacheMu.Lock()
-	if netVehiclesCacheBody != nil && now.Sub(netVehiclesCacheAt) < 5*time.Second {
+	if netVehiclesCacheBody != nil && time.Since(netVehiclesCacheAt) < 5*time.Second {
+		cached := netVehiclesCacheBody
+		netVehiclesCacheMu.Unlock()
+		res.json(cached)
+		return nil
+	}
+	netVehiclesCacheMu.Unlock()
+
+	netVehiclesBuildMu.Lock()
+	defer netVehiclesBuildMu.Unlock()
+	netVehiclesCacheMu.Lock()
+	if netVehiclesCacheBody != nil && time.Since(netVehiclesCacheAt) < 5*time.Second {
 		cached := netVehiclesCacheBody
 		netVehiclesCacheMu.Unlock()
 		res.json(cached)
@@ -1552,7 +1571,7 @@ func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
 		}
 		body := O("success", true, "timestamp", float64(nowMs()), "lines", lines)
 		netVehiclesCacheMu.Lock()
-		netVehiclesCacheAt = now
+		netVehiclesCacheAt = time.Now()
 		netVehiclesCacheBody = body
 		netVehiclesCacheMu.Unlock()
 		res.json(body)

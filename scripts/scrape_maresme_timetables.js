@@ -57,12 +57,13 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 // ---------------------------------------------------------------------------
 
 /** The page is ISO-8859-1; decoding as UTF-8 turns "Català" into mojibake. */
-function fetchPage(url) {
+function fetchPage(url, depth = 0) {
   return new Promise((resolve, reject) => {
+    if (depth >= 5) return reject(new Error(`Too many redirects for ${url}`));
     const req = https.get(url, { headers: { 'User-Agent': USER_AGENT } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return resolve(fetchPage(new URL(res.headers.location, url).href));
+        return resolve(fetchPage(new URL(res.headers.location, url).href, depth + 1));
       }
       if (res.statusCode !== 200) {
         res.resume();

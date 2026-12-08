@@ -266,7 +266,7 @@ var (
 	reSiriAuth        = regexp.MustCompile(`(?i)invalid user|password|unauthori[sz]ed|credential`)
 	reSiriActivity    = jsRe(`(?i)<(?:[\w.-]+:)?VehicleActivity(?:[\s>])([\s\S]*?)</(?:[\w.-]+:)?VehicleActivity>`)
 	reSiriVisit       = jsRe(`(?i)<(?:[\w.-]+:)?MonitoredStopVisit(?:[\s>])([\s\S]*?)</(?:[\w.-]+:)?MonitoredStopVisit>`)
-	reSiriDuration    = regexp.MustCompile(`PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?`)
+	reSiriDuration    = regexp.MustCompile(`^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$`)
 	reSiriHexRef      = regexp.MustCompile(`&#x([0-9a-fA-F]+);`)
 	reSiriDecRef      = regexp.MustCompile(`&#(\d+);`)
 	reSiriUnsafeRef   = regexp.MustCompile(`[^A-Za-z0-9_.\-]`)
@@ -341,7 +341,7 @@ func (c *SiriClient) parseDurationMinutes(dur string) float64 {
 		str = str[1:]
 	}
 	m := reSiriDuration.FindStringSubmatch(str)
-	if m == nil {
+	if m == nil || (m[1] == "" && m[2] == "" && m[3] == "") {
 		return math.NaN()
 	}
 	part := func(s string) float64 {

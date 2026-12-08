@@ -1337,20 +1337,26 @@ class ObservatoriApp {
   bindEvents() {
     document.addEventListener('arribo:lang', () => this.onLangChange());
     // The Moventis scope follows the scraper's state (every minute while shown).
-    setInterval(async () => {
-      if (document.hidden || document.body.dataset.dadesScope !== 'est') return;
-      const h = this.currentHours || 24;
-      const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
-      if (!m || document.body.dataset.dadesScope !== 'est') return;
-      this.moventisData = m;
-      this.renderMovHealth(m);
-      if (this.currentTab === 'journalism') {
-        if (this.currentReport) {
-          this.renderJournalismReport(this.currentReport);
-        } else {
-          const container = document.getElementById('journalism-content-container');
-          if (container) this.renderMoventisScope(container, m);
+    if (this._moventisTimer) clearInterval(this._moventisTimer);
+    this._moventisTimer = setInterval(async () => {
+      if (this._moventisInFlight || document.hidden || document.body.dataset.dadesScope !== 'est') return;
+      this._moventisInFlight = true;
+      try {
+        const h = this.currentHours || 24;
+        const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        if (!m || document.body.dataset.dadesScope !== 'est') return;
+        this.moventisData = m;
+        this.renderMovHealth(m);
+        if (this.currentTab === 'journalism') {
+          if (this.currentReport) {
+            this.renderJournalismReport(this.currentReport);
+          } else {
+            const container = document.getElementById('journalism-content-container');
+            if (container) this.renderMoventisScope(container, m);
+          }
         }
+      } finally {
+        this._moventisInFlight = false;
       }
     }, 60000);
     document.addEventListener('arribo:scope', () => this.onScopeChange());

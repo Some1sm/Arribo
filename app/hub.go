@@ -19,9 +19,14 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "Invalid lat/lon"))
 		return nil
 	}
-	radius := 180.0
-	if v := parseFloatJS(qv(q, "radius")); isFinite(v) && v >= 50 {
-		radius = math.Min(400, v)
+	const (
+		hubRadiusDefault = 180.0
+		hubRadiusMin     = 50.0
+		hubRadiusMax     = 400.0
+	)
+	radius := hubRadiusDefault
+	if v := parseFloatJS(qv(q, "radius")); isFinite(v) && v > 0 {
+		radius = math.Min(hubRadiusMax, math.Max(hubRadiusMin, v))
 	}
 	excludeLine := strings.ToLower(strings.TrimSpace(jsString(qv(q, "excludeLineId"))))
 

@@ -398,7 +398,7 @@ func (f *FlightRecorder) getAllVehicles() []any {
 func (f *FlightRecorder) getVehicleTrail(vehicleID any) (any, error) {
 	if vv, ok := f.vehicles.Get(jsString(vehicleID)); ok {
 		if h, _ := vv.(*Obj).Get("history").([]any); len(h) > 0 {
-			return h, nil
+			return append([]any(nil), h...), nil
 		}
 	}
 	if f.gateway != nil {

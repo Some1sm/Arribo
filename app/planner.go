@@ -1131,7 +1131,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				if okF && okT && to > fo {
 					return to - fo
 				}
-				return math.Max(180, jsNumber(or(leg.Get("durationMinutes"), 3.0))*60)
+				return fallbackRideSec(leg)
 			}
 			cancelledAt := func(at float64, stopID string) bool {
 				canc := cancellationsAt(lineID, at)
@@ -1144,7 +1144,8 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 					if c == nil {
 						continue
 					}
-					if jsString(c.Get("stopId")) == stopID && (isNullish(c.Get("dirKey")) || jsString(c.Get("dirKey")) == legDirStr) {
+					dk := c.Get("dirKey")
+					if jsString(c.Get("stopId")) == stopID && (isNullish(dk) || jsString(dk) == legDirStr) {
 						return true
 					}
 				}
@@ -1201,7 +1202,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			case hasOffsets:
 				duration = to - fo
 			default:
-				duration = math.Max(180, jsNumber(or(leg.Get("durationMinutes"), 3.0))*60)
+				duration = fallbackRideSec(leg)
 			}
 			wait := (departure.at - cursor) / 1000
 			waitSeconds += wait
@@ -1435,4 +1436,10 @@ func mapKeyOf(v any) string {
 		return "b:false"
 	}
 	return "o:" + jsString(v)
+}
+
+const minRideSec = 180.0
+
+func fallbackRideSec(leg *Obj) float64 {
+	return math.Max(minRideSec, jsNumber(or(leg.Get("durationMinutes"), 3.0))*60)
 }

@@ -14,7 +14,7 @@ import (
 
 const (
 	emtTarragonaAgencyID    = "emt_tarragona"
-	emtTarragonaNapURL      = "https://nap.transportes.gob.es/api/Fichero/download/1694"
+	emtTarragonaNapURL      = napDownloadBaseURL + "1694"
 	emtTarragonaAttribution = "EMT Tarragona · Dades GTFS (NAP 1694)"
 )
 

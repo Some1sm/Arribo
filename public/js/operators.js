@@ -584,4 +584,5 @@
 
   load();
   setInterval(() => { if (!document.hidden) load(); }, 120000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 })();

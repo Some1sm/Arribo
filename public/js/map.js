@@ -116,7 +116,8 @@ class TransitMap {
     this.setupResizeObserver();
     this.requestUserLocation();
 
-    document.addEventListener('arribo:lang', () => this.onLangChange());
+    this._onLang = () => this.onLangChange();
+    document.addEventListener('arribo:lang', this._onLang);
 
     // Delegated handler replacing inline onclick in map popups (CSP compliance)
     this.map.on('popupopen', (e) => {
@@ -463,7 +464,8 @@ class TransitMap {
 
     // NOTE: targetStopId intentionally excluded from fingerprint so clicking a new
     // target stop toggles styling on cached markers instead of rebuilding them all.
-    const stopsFingerprint = `${lineId}_${direction}_${stops.length}_${lineColor}_${customPolyline ? customPolyline.length : 0}_${secondaryPolyline ? secondaryPolyline.length : 0}`;
+    const stopIds = stops.map(s => `${s.mouteStopId || s.id || s.code || ''}:${s.isCancelled ? 1 : 0}`).join(',');
+    const stopsFingerprint = `${lineId}_${direction}_${stops.length}_${stopIds}_${lineColor}_${customPolyline ? customPolyline.length : 0}_${secondaryPolyline ? secondaryPolyline.length : 0}`;
     const alreadyRendered = this.lastStopsFingerprint === stopsFingerprint && this.stopMarkers.length > 0;
 
     if (!alreadyRendered) {

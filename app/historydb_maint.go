@@ -261,12 +261,19 @@ func (h *HistoryDB) checkpointTruncate() bool {
 }
 
 func (h *HistoryDB) closeDB() {
-	h.checkpointTruncate()
-	if err := h.conn.Close(); err != nil {
-		log.Printf("[HistoryDB] close error: %s", err.Error())
+	if h.conn == nil && h.db == nil {
+		return
 	}
-	if err := h.db.Close(); err != nil {
-		log.Printf("[HistoryDB] close error: %s", err.Error())
+	h.checkpointTruncate()
+	if h.conn != nil {
+		if err := h.conn.Close(); err != nil {
+			log.Printf("[HistoryDB] close error: %s", err.Error())
+		}
+	}
+	if h.db != nil {
+		if err := h.db.Close(); err != nil {
+			log.Printf("[HistoryDB] close error: %s", err.Error())
+		}
 	}
 	h.conn, h.db = nil, nil
 }

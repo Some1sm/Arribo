@@ -1349,11 +1349,14 @@ class PlannerPageApp {
   }
 
   async refreshLiveDepartures() {
-    if (!this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || navigator.onLine === false) return;
+    if (this._pollInFlight || !this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || navigator.onLine === false) return;
+    this._pollInFlight = true;
     const generation = this.searchGeneration;
     const selectedId = this.currentItineraries[this.activeItineraryIndex]?.id;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const res = await fetch(this.lastSearchUrl);
+      const res = await fetch(this.lastSearchUrl, { signal: controller.signal });
       if (!res.ok) return;
       const data = await res.json();
       if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) return;
@@ -1384,7 +1387,10 @@ class PlannerPageApp {
 
       // Preserve active card without re-fitting map bounds
       this.selectItinerary(this.activeItineraryIndex, false);
-    } catch {}
+    } catch {} finally {
+      clearTimeout(timer);
+      this._pollInFlight = false;
+    }
   }
 
   buildGuideSteps(itin) {
