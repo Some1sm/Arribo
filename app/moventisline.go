@@ -980,7 +980,7 @@ func movPropagateUpstreamDelay(p *movPoller, preds map[[3]int]movPrediction, lin
 					continue
 				}
 				dMin, ok := dMinsAny.(float64)
-				if !ok || math.Abs(dMin) < 2 {
+				if !ok || math.IsNaN(dMin) {
 					continue
 				}
 				upDelay := upAt.Sub(upSched)
@@ -1021,6 +1021,12 @@ func movPropagateUpstreamDelay(p *movPoller, preds map[[3]int]movPrediction, lin
 					continue
 				}
 				estAt := best.at.Add(upDelay)
+				// Enforce monotonicity: a downstream stop cannot arrive earlier
+				// than the upstream live bus plus minimum travel time.
+				minTravel := time.Duration(math.Max(30, estTravelMin*60*0.4)) * time.Second
+				if floorAt := upAt.Add(minTravel); estAt.Before(floorAt) {
+					estAt = floorAt
+				}
 				left := math.Max(0, estAt.Sub(now).Seconds())
 				propDelayMin := math.Round(estAt.Sub(best.at).Minutes())
 				dStatus, dBadge := busDelayLabel(propDelayMin)

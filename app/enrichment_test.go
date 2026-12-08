@@ -219,3 +219,33 @@ func TestMoventisTurnaroundLateDelay(t *testing.T) {
 		t.Fatalf("expected no turnaroundDelayMins when bus arrives early, got %v", depOnTime.Get("turnaroundDelayMins"))
 	}
 }
+
+func TestMoventisUpstreamPropagatesOnTimeAndMonotonic(t *testing.T) {
+	now := time.Date(2026, 12, 8, 18, 21, 0, 0, madrid)
+	routes := []movRoute{
+		{
+			LineID: 53, Trayecto: 2, Dest: "Mataró",
+			Stops: []movStop{
+				{ID: 7192, Name: "Francesc Macià", Lat: 41.445, Lon: 2.245, Km: 5.0},
+				{ID: 7193, Name: "Francesc Layret", Lat: 41.448, Lon: 2.248, Km: 5.3},
+			},
+		},
+	}
+	sched := newMovSchedStore("")
+	// Seed Stop #8 scheduled at 19:00 so movEstimateDelay matches it (dMin = 0, on time).
+	sched.record(7192, []movStopETA{{LineID: 53, Dest: "Mataró", Sched: []string{"19:00"}}}, now)
+	p := &movPoller{sched: sched}
+	// Upstream Stop #8 has a live bus at 19:00 (39 min away, 0 min delay).
+	preds := map[[3]int]movPrediction{
+		{53, 2, 7192}: {At: now, EtaSec: []float64{39 * 60}},
+	}
+	// Downstream Stop #9 theoretical slot is 19:01 (40 min away).
+	dep := movTheoDep("Mataró", "0", now.Add(40*time.Minute), now)
+	movPropagateUpstreamDelay(p, preds, 53, 7193, routes, []any{dep}, now)
+	if !truthy(dep.Get("isEstimated")) || truthy(dep.Get("isTheoretical")) {
+		t.Fatalf("expected on-time upstream live bus to upgrade downstream stop to isEstimated=true")
+	}
+	if jsString(dep.Get("delaySource")) != "upstream_propagated" {
+		t.Fatalf("expected delaySource=upstream_propagated, got %v", dep.Get("delaySource"))
+	}
+}
