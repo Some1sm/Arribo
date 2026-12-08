@@ -158,23 +158,43 @@ type movLine struct {
 	TextColor string `json:"textColor"`
 }
 
+// Moventis SUBE_BAJA stop boarding/alighting codes verified against live
+// GetTrayectos payloads (C-10, local lines):
+//
+//	1 = board + alight (normal stop)
+//	2 = board-only (pickup only, no drop-off)
+//	3 = alight-only (drop-off only, no boarding)
+const (
+	movSubeBajaBoth       = 1
+	movSubeBajaBoardOnly  = 2
+	movSubeBajaAlightOnly = 3
+)
+
 // movStop is one stop of a route, with its distance from the route's start.
 type movStop struct {
-	ID   int     `json:"id"`
-	Name string  `json:"name"`
-	Town string  `json:"town"`
-	Lat  float64 `json:"lat"`
-	Lon  float64 `json:"lon"`
-	Km   float64 `json:"km"`
+	ID       int     `json:"id"`
+	Name     string  `json:"name"`
+	Town     string  `json:"town"`
+	Lat      float64 `json:"lat"`
+	Lon      float64 `json:"lon"`
+	Km       float64 `json:"km"`
+	SubeBaja int     `json:"subeBaja,omitempty"`
+	Zone     string  `json:"zone,omitempty"`
+	StopCode string  `json:"stopCode,omitempty"`
 }
 
 // movRoute is one direction (trayecto) of a line, its stops in order.
 type movRoute struct {
-	LineID   int       `json:"lineId"`
-	Trayecto int       `json:"trayecto"`
-	Desc     string    `json:"desc"`
-	Dest     string    `json:"dest"`
-	Stops    []movStop `json:"stops"`
+	LineID    int       `json:"lineId"`
+	Trayecto  int       `json:"trayecto"`
+	Desc      string    `json:"desc"`
+	ShortDesc string    `json:"shortDesc,omitempty"`
+	Dest      string    `json:"dest"`
+	Principal bool      `json:"principal,omitempty"`
+	Sentido   string    `json:"sentido,omitempty"`
+	FirstMin  int       `json:"firstMin,omitempty"`
+	LastMin   int       `json:"lastMin,omitempty"`
+	Stops     []movStop `json:"stops"`
 	// Geometry is the route's path from the site's KML ([lat, lon]); empty
 	// when it could not be fetched (the stops are joined instead).
 	Geometry [][2]float64 `json:"geometry,omitempty"`
@@ -315,35 +335,7 @@ func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
 		case <-time.After(wait):
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", movUserAgent)
-	req.Header.Set("Accept", "application/json")
-	resp, err := movHTTP.Do(req)
-	p.mu.Lock()
-	p.stats.Requests++
-	if end := time.Now().Add(movMinGap); end.After(p.until) {
-		p.until = end
-	}
-	p.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	const movMaxBody = 8 << 20
-	body, err := io.ReadAll(io.LimitReader(resp.Body, movMaxBody+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > movMaxBody {
-		return nil, fmt.Errorf("response body exceeded %d bytes", movMaxBody)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return body, nil
+	return p.doGet(ctx, path, true)
 }
 
 // getInteractive fetches a stop's live predictions for an interactive user
@@ -371,6 +363,11 @@ func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, er
 		case <-time.After(wait):
 		}
 	}
+	return p.doGet(ctx, path, false)
+}
+
+func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) ([]byte, error) {
+	const movMaxBody = 8 << 20
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
 	if err != nil {
 		return nil, err
@@ -380,12 +377,16 @@ func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, er
 	resp, err := movHTTP.Do(req)
 	p.mu.Lock()
 	p.stats.Requests++
+	if updateMinGap {
+		if end := time.Now().Add(movMinGap); end.After(p.until) {
+			p.until = end
+		}
+	}
 	p.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	const movMaxBody = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, movMaxBody+1))
 	if err != nil {
 		return nil, err
@@ -493,35 +494,83 @@ func parseMovRoutes(lineID int, body []byte) ([]movRoute, error) {
 		Trayecto float64 `json:"ID_TRAYECTO"`
 		Seq      float64 `json:"SECUENCIA"`
 		Km       float64 `json:"NKM_ORIGEN"`
+		SubeBaja int     `json:"SUBE_BAJA"`
 		Parada   struct {
-			ID   float64 `json:"ID_PARADA"`
-			Name string  `json:"DESC_PARADA"`
-			Town string  `json:"MUNICIPIO"`
-			Lat  any     `json:"LATITUD"`
-			Lon  any     `json:"LONGITUD"`
+			ID     float64 `json:"ID_PARADA"`
+			Cod    any     `json:"COD_PARADA"`
+			Name   string  `json:"DESC_PARADA"`
+			Town   string  `json:"MUNICIPIO"`
+			Zona   any     `json:"ZONA"`
+			IDZona any     `json:"ID_ZONA"`
+			Lat    any     `json:"LATITUD"`
+			Lon    any     `json:"LONGITUD"`
 		} `json:"Parada"`
 	}
 	var rows []struct {
-		Trayecto any      `json:"ID_TRAYECTO"`
-		Desc     string   `json:"DESC_TRAYECTO"`
-		Det      []detRow `json:"TrayectosDet"`
+		Trayecto  any      `json:"ID_TRAYECTO"`
+		Desc      string   `json:"DESC_TRAYECTO"`
+		ShortDesc string   `json:"DESC_REDUCIDA"`
+		Principal string   `json:"PRINCIPAL"`
+		Sentido   string   `json:"SENTIDO"`
+		IniMin    int      `json:"INI_TRAYECTO"`
+		FinMin    int      `json:"FIN_TRAYECTO"`
+		Det       []detRow `json:"TrayectosDet"`
 	}
 	if err := json.Unmarshal(body, &rows); err != nil {
 		return nil, err
 	}
-	buildRoute := func(tid int, desc string, det []detRow, preferLastTown bool) (movRoute, bool) {
+	movZoneStr := func(z, idz any) string {
+		if s, ok := z.(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+		if n := movNum(idz); !math.IsNaN(n) && n > 0 {
+			return strconv.Itoa(int(n))
+		}
+		return ""
+	}
+	movCodeStr := func(c any) string {
+		switch v := c.(type) {
+		case string:
+			return strings.TrimSpace(v)
+		case float64:
+			if v > 0 {
+				return strconv.Itoa(int(v))
+			}
+		}
+		return ""
+	}
+	buildRoute := func(tid int, desc, shortDesc, principal, sentido string, firstMin, lastMin int, det []detRow, preferLastTown bool) (movRoute, bool) {
 		if len(det) < 2 {
 			return movRoute{}, false
 		}
 		cp := append([]detRow(nil), det...)
 		sort.SliceStable(cp, func(i, j int) bool { return cp[i].Seq < cp[j].Seq })
-		rt := movRoute{LineID: lineID, Trayecto: tid, Desc: strings.TrimSpace(desc)}
+		rt := movRoute{
+			LineID:    lineID,
+			Trayecto:  tid,
+			Desc:      strings.TrimSpace(desc),
+			ShortDesc: strings.TrimSpace(shortDesc),
+			Principal: strings.EqualFold(strings.TrimSpace(principal), "S"),
+			Sentido:   strings.TrimSpace(sentido),
+			FirstMin:  firstMin,
+			LastMin:   lastMin,
+		}
 		for _, d := range cp {
 			lat, lon := movNum(d.Parada.Lat), movNum(d.Parada.Lon)
 			if d.Parada.ID <= 0 || lat == 0 || lon == 0 || math.IsNaN(lat) || math.IsNaN(lon) {
 				continue
 			}
-			rt.Stops = append(rt.Stops, movStop{ID: int(d.Parada.ID), Name: cleanMovStopName(d.Parada.Name), Town: strings.TrimSpace(d.Parada.Town), Lat: lat, Lon: lon, Km: d.Km})
+			rt.Stops = append(rt.Stops, movStop{
+				ID:       int(d.Parada.ID),
+				Name:     cleanMovStopName(d.Parada.Name),
+				Town:     strings.TrimSpace(d.Parada.Town),
+				Lat:      lat,
+				Lon:      lon,
+				Km:       d.Km,
+				SubeBaja: d.SubeBaja,
+				Zone:     movZoneStr(d.Parada.Zona, d.Parada.IDZona),
+				StopCode: movCodeStr(d.Parada.Cod),
+			})
 		}
 		if len(rt.Stops) < 2 {
 			return movRoute{}, false
@@ -540,7 +589,7 @@ func parseMovRoutes(lineID int, body []byte) ([]movRoute, error) {
 			continue
 		}
 		if len(tids) == 1 {
-			if rt, ok := buildRoute(tids[0], r.Desc, r.Det, false); ok {
+			if rt, ok := buildRoute(tids[0], r.Desc, r.ShortDesc, r.Principal, r.Sentido, r.IniMin, r.FinMin, r.Det, false); ok {
 				out = append(out, rt)
 			}
 			continue
@@ -553,13 +602,13 @@ func parseMovRoutes(lineID int, body []byte) ([]movRoute, error) {
 		}
 		added := 0
 		for idx, tid := range tids {
-			if rt, ok := buildRoute(tid, r.Desc, byTID[tid], idx > 0); ok {
+			if rt, ok := buildRoute(tid, r.Desc, r.ShortDesc, r.Principal, r.Sentido, r.IniMin, r.FinMin, byTID[tid], idx > 0); ok {
 				out = append(out, rt)
 				added++
 			}
 		}
 		if added == 0 {
-			if rt, ok := buildRoute(tids[0], r.Desc, r.Det, false); ok {
+			if rt, ok := buildRoute(tids[0], r.Desc, r.ShortDesc, r.Principal, r.Sentido, r.IniMin, r.FinMin, r.Det, false); ok {
 				out = append(out, rt)
 			}
 		}
@@ -568,6 +617,17 @@ func parseMovRoutes(lineID int, body []byte) ([]movRoute, error) {
 		return nil, errMovNoRoutes
 	}
 	return out, nil
+}
+
+// movMinToHHMM formats Moventis INI_TRAYECTO / FIN_TRAYECTO (minutes since
+// midnight, e.g. 495 -> "08:15", 1470 -> "00:30") into "HH:MM".
+func movMinToHHMM(mins int) string {
+	if mins <= 0 || mins >= 48*60 {
+		return ""
+	}
+	h := (mins / 60) % 24
+	m := mins % 60
+	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
 // movTrayectoIDs parses ID_TRAYECTO from either a scalar number (1) or an
@@ -643,9 +703,34 @@ type movStopETA struct {
 	LineID int
 	Dest   string
 	EtaSec []float64
+	// Accessible is parallel to EtaSec when Moventis includes "adaptada"
+	// ("S"/true -> true, "N"/false -> false, null/unknown -> nil).
+	Accessible []*bool
 	// Sched holds the "HH:MM" departures of the timetable-only entries
 	// ("real":"N", Madrid local time) of the answer, as listed.
 	Sched []string
+}
+
+func parseMovAdaptada(v any) *bool {
+	switch x := v.(type) {
+	case bool:
+		b := x
+		return &b
+	case string:
+		s := strings.ToUpper(strings.TrimSpace(x))
+		if s == "S" || s == "SI" || s == "TRUE" || s == "1" {
+			b := true
+			return &b
+		}
+		if s == "N" || s == "NO" || s == "FALSE" || s == "0" {
+			b := false
+			return &b
+		}
+	case float64:
+		b := x != 0
+		return &b
+	}
+	return nil
 }
 
 var reMovHora = regexp.MustCompile(`^\s*(\d{1,2}):(\d{2})\s*$`)
@@ -663,8 +748,9 @@ func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 		return nil, err
 	}
 	type entry struct {
-		Minutos string `json:"minutos"`
-		Real    string `json:"real"`
+		Minutos  string `json:"minutos"`
+		Real     string `json:"real"`
+		Adaptada any    `json:"adaptada"`
 	}
 	var out []movStopETA
 	placeholder := len(rows) > 0
@@ -696,7 +782,11 @@ func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 				}
 				continue
 			}
-			var etas []float64
+			type etaPair struct {
+				sec float64
+				acc *bool
+			}
+			var pairs []etaPair
 			for _, e := range list {
 				if e.Real != "S" {
 					continue
@@ -707,11 +797,16 @@ func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 				}
 				mins, _ := strconv.Atoi(m[1])
 				secs, _ := strconv.ParseFloat(m[2], 64)
-				etas = append(etas, float64(mins)*60+secs)
+				pairs = append(pairs, etaPair{sec: float64(mins)*60 + secs, acc: parseMovAdaptada(e.Adaptada)})
 			}
-			if len(etas) > 0 {
-				sort.Float64s(etas)
-				out = append(out, movStopETA{LineID: int(id), Dest: dest, EtaSec: etas})
+			if len(pairs) > 0 {
+				sort.Slice(pairs, func(i, j int) bool { return pairs[i].sec < pairs[j].sec })
+				etas := make([]float64, len(pairs))
+				accs := make([]*bool, len(pairs))
+				for i, pr := range pairs {
+					etas[i], accs[i] = pr.sec, pr.acc
+				}
+				out = append(out, movStopETA{LineID: int(id), Dest: dest, EtaSec: etas, Accessible: accs})
 			}
 		}
 	}
@@ -907,9 +1002,24 @@ func (s *movStatic) publishCatalog(lineIDs []int) {
 		op.Lines = append(op.Lines, rtRoute{Code: l.Code, Name: l.Name, Color: strings.ToUpper(l.Color), TextColor: strings.ToUpper(l.TextColor), RouteType: 3})
 		prof := &rtLineProfile{Code: l.Code}
 		for i, rt := range movOrderedRoutes(routes) {
-			d := rtLineDirection{DirectionID: i, Headsign: movTitle(rt.Dest)}
+			d := rtLineDirection{
+				DirectionID:  i,
+				Headsign:     movTitle(rt.Dest),
+				FirstService: movMinToHHMM(rt.FirstMin),
+				LastService:  movMinToHHMM(rt.LastMin),
+				Principal:    rt.Principal,
+				Sentido:      rt.Sentido,
+			}
 			for _, st := range rt.Stops {
-				d.Stops = append(d.Stops, rtLineStop{ID: numToString(float64(st.ID)), Name: cleanMovStopName(st.Name), Lat: st.Lat, Lon: st.Lon})
+				d.Stops = append(d.Stops, rtLineStop{
+					ID:       numToString(float64(st.ID)),
+					Name:     cleanMovStopName(st.Name),
+					Lat:      st.Lat,
+					Lon:      st.Lon,
+					SubeBaja: st.SubeBaja,
+					Zone:     st.Zone,
+					StopCode: st.StopCode,
+				})
 				if len(rt.Geometry) < 2 && len(rt.Shape) < 2 {
 					d.Geometry = append(d.Geometry, [2]float64{st.Lat, st.Lon})
 				}

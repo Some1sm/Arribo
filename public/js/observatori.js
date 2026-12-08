@@ -812,8 +812,13 @@ class ObservatoriApp {
     // Lines share streets (L6 and L8 run together through Parc Central): one
     // stripe width per line, widest underneath, so a shared street shows
     // every line's colour instead of only the last one drawn.
-    const lineOrder = [...new Set(paths.map(p => p.lineCode))]
-      .sort((a, b) => paths.filter(p => p.lineCode === b).length - paths.filter(p => p.lineCode === a).length);
+    const pathsByLine = new Map();
+    for (const p of paths) {
+      if (!pathsByLine.has(p.lineCode)) pathsByLine.set(p.lineCode, []);
+      pathsByLine.get(p.lineCode).push(p);
+    }
+    const lineOrder = [...pathsByLine.keys()]
+      .sort((a, b) => pathsByLine.get(b).length - pathsByLine.get(a).length);
     const widthOf = (code) => [8, 4, 2][Math.min(2, lineOrder.indexOf(code))];
     const style = { lineCap: 'round', lineJoin: 'round', interactive: false };
     this.gpsGapPathParts = new Map();
@@ -822,9 +827,9 @@ class ObservatoriApp {
       if (!this.gpsGapPathParts.has(p.id)) this.gpsGapPathParts.set(p.id, []);
       this.gpsGapPathParts.get(p.id).push(layer.addTo(this.gpsGapPathLayer));
     };
-    for (const p of paths) part(p, L.polyline(p.path, { ...style, color: casing, weight: widthOf(lineOrder[0]) + 4, opacity: 0.9 }), 0.9);
+    for (const p of paths) part(p, L.polyline(p.path, { ...style, color: casing, weight: widthOf(p.lineCode) + 4, opacity: 0.9 }), 0.9);
     for (const code of lineOrder) {
-      for (const p of paths.filter(q => q.lineCode === code)) part(p, L.polyline(p.path, { ...style, color: colourOf(code), weight: widthOf(code), opacity: 0.95 }), 0.95);
+      for (const p of pathsByLine.get(code)) part(p, L.polyline(p.path, { ...style, color: colourOf(code), weight: widthOf(code), opacity: 0.95 }), 0.95);
     }
     // Where each bus's GPS came back.
     for (const p of paths) {

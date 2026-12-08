@@ -508,6 +508,9 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 				if !bsec.Valid || !asec.Valid {
 					continue
 				}
+				if (agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis")) && !movLegAllowed(l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon) {
+					continue
+				}
 				l.Agency = agency
 				l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
 				l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64

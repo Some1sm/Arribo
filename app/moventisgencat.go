@@ -583,11 +583,7 @@ func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Ti
 			out = append(out, t)
 		}
 	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].Before(out[j-1]); j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
 	return out
 }
 

@@ -2280,6 +2280,20 @@ class TransitApp {
     return `<span class="${cls}" title="${this.esc(title)}">${this.esc(label)}</span>`;
   }
 
+  accessibleChip(d) {
+    if (!d || d.accessible !== true) return '';
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    return `<span class="dep-accessible" title="${this.esc(t('dep.accessibleTitle'))}" aria-label="${this.esc(t('dep.accessibleTitle'))}">♿ ${this.esc(t('dep.accessible'))}</span>`;
+  }
+
+  stopRestrictionChip(s) {
+    if (!s || (!s.boardOnly && !s.alightOnly)) return '';
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    const key = s.alightOnly ? 'stop.alightOnly' : 'stop.boardOnly';
+    const cls = s.alightOnly ? 'is-alight-only' : 'is-board-only';
+    return `<span class="stop-restriction-badge ${cls}">${this.esc(t(key))}</span>`;
+  }
+
   esc(value) {
     if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.esc === 'function') {
       return window.TransitUtils.esc(value);
@@ -3456,6 +3470,7 @@ class TransitApp {
                 : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(t('dep.officialTitle', { time: schedTime }))}">${this.esc(t('dep.officialPill', { time: schedTime }))}</span>` : '')}
               ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
               ${this.platformChip(dep)}
+              ${this.accessibleChip(dep)}
             </div>
             <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
               ${this.esc(t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
@@ -4970,6 +4985,7 @@ class TransitApp {
                           <span style="${isCancelled ? 'text-decoration:line-through; color:#f87171;' : ''}">${this.esc(s.name)}</span>
                           ${isTarget ? '⭐' : ''}
                           ${isCancelled ? '<span class="stop-status-badge cancelled" style="margin-left:6px; background:rgba(239,68,68,0.25); color:#fca5a5; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:4px; display:inline-block;">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
+                          ${this.stopRestrictionChip(s)}
                         </div>
                         <div class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</div>
                       </div>
@@ -5516,6 +5532,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
                 : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(t('dep.officialTitle', { time: schedTime }))}">${this.esc(t('dep.officialPill', { time: schedTime }))}</span>` : '')}
               ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
               ${this.platformChip(d)}
+              ${this.accessibleChip(d)}
             </div>
             
             <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">

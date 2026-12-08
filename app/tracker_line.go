@@ -749,10 +749,16 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		))
 	}
 
-	lineKey := jsString(route.Get("id_linea"))
+	lineKey := t.normalizeLineId(route.Get("id_linea"))
 	others := allLineLive
 	if others == nil {
 		others = liveBuses
+	}
+	activeIDs := make(map[string]bool, len(others))
+	for _, x := range others {
+		if id := jsString(asObj(x).Get("vehicleId")); id != "" {
+			activeIDs[id] = true
+		}
 	}
 	for _, vID := range t.vehicleHistory.Keys() {
 		hv, ok := t.vehicleHistory.Get(vID)
@@ -775,14 +781,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			t.vehicleHistory.Delete(vID)
 			continue
 		}
-		active := false
-		for _, x := range others {
-			if jsString(asObj(x).Get("vehicleId")) == vID {
-				active = true
-				break
-			}
-		}
-		if active || !numberIsFinite(hist.Get("speedKmh")) || !(elapsed >= 1 && elapsed <= 90) {
+		if activeIDs[vID] || !numberIsFinite(hist.Get("speedKmh")) || !(elapsed >= 1 && elapsed <= 90) {
 			continue
 		}
 		hSpeed := jsNumber(hist.Get("speedKmh"))

@@ -16,7 +16,9 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,23 +37,39 @@ func renfeMapEnabled() bool {
 }
 
 type renfeFlotaTrain struct {
-	CodTren    string
-	TripID     string
-	Via        string
-	NextVia    string
-	CodEstAct  string
-	CodEstSig  string
-	Accessible *bool
+	CodTren           string
+	TripID            string
+	CodLinea          string
+	Via               string
+	NextVia           string
+	CodEstAct         string
+	CodEstSig         string
+	CodEstOrig        string
+	CodEstDest        string
+	PorAvanc          string // "E" = at station (STOPPED_AT), "A" = advancing (IN_TRANSIT_TO)
+	HoraLlegadaSigEst string
+	DelayMins         *float64
+	Lat               float64
+	Lon               float64
+	Accessible        *bool
 }
 
 type renfeLDTrain struct {
-	CodComercial string
-	Units        []string
-	Series       string
-	ProductCode  int
-	Platform     string
-	CodEstSig    string
-	Accessible   *bool
+	CodComercial      string
+	Units             []string
+	Series            string
+	ProductCode       int
+	Platform          string
+	CodEstAnt         string
+	CodEstSig         string
+	CodOrigen         string
+	CodDestino        string
+	HoraLlegadaSigEst string
+	DelayMins         *float64
+	Lat               float64
+	Lon               float64
+	ObservedSec       int64
+	Accessible        *bool
 }
 
 type renfeMapSnapshot struct {
@@ -93,14 +111,22 @@ func (m *renfeMapSnapshot) ldFresh(now time.Time) bool {
 func parseRenfeFlota(b []byte) (map[string]renfeFlotaTrain, error) {
 	var doc struct {
 		Trenes []struct {
-			TripID     string `json:"tripId"`
-			CodTren    string `json:"codTren"`
-			Nucleo     string `json:"nucleo"`
-			Via        string `json:"via"`
-			NextVia    string `json:"nextVia"`
-			CodEstAct  string `json:"codEstAct"`
-			CodEstSig  string `json:"codEstSig"`
-			Accessible *bool  `json:"accesible"`
+			TripID            string  `json:"tripId"`
+			CodTren           string  `json:"codTren"`
+			CodLinea          string  `json:"codLinea"`
+			Nucleo            string  `json:"nucleo"`
+			Via               string  `json:"via"`
+			NextVia           string  `json:"nextVia"`
+			CodEstAct         string  `json:"codEstAct"`
+			CodEstSig         string  `json:"codEstSig"`
+			CodEstOrig        string  `json:"codEstOrig"`
+			CodEstDest        string  `json:"codEstDest"`
+			PorAvanc          string  `json:"porAvanc"`
+			RetrasoMin        string  `json:"retrasoMin"`
+			HoraLlegadaSigEst string  `json:"horaLlegadaSigEst"`
+			Latitud           float64 `json:"latitud"`
+			Longitud          float64 `json:"longitud"`
+			Accessible        *bool   `json:"accesible"`
 		} `json:"trenes"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
@@ -115,14 +141,28 @@ func parseRenfeFlota(b []byte) (map[string]renfeFlotaTrain, error) {
 		if num == "" {
 			continue
 		}
+		var dPtr *float64
+		if s := strings.TrimSpace(t.RetrasoMin); s != "" {
+			if v, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+				dPtr = &v
+			}
+		}
 		out[num] = renfeFlotaTrain{
-			CodTren:    num,
-			TripID:     strings.TrimSpace(t.TripID),
-			Via:        strings.TrimSpace(t.Via),
-			NextVia:    strings.TrimSpace(t.NextVia),
-			CodEstAct:  strings.TrimSpace(t.CodEstAct),
-			CodEstSig:  strings.TrimSpace(t.CodEstSig),
-			Accessible: t.Accessible,
+			CodTren:           num,
+			TripID:            strings.TrimSpace(t.TripID),
+			CodLinea:          strings.TrimSpace(t.CodLinea),
+			Via:               strings.TrimSpace(t.Via),
+			NextVia:           strings.TrimSpace(t.NextVia),
+			CodEstAct:         strings.TrimSpace(t.CodEstAct),
+			CodEstSig:         strings.TrimSpace(t.CodEstSig),
+			CodEstOrig:        strings.TrimSpace(t.CodEstOrig),
+			CodEstDest:        strings.TrimSpace(t.CodEstDest),
+			PorAvanc:          strings.ToUpper(strings.TrimSpace(t.PorAvanc)),
+			HoraLlegadaSigEst: strings.TrimSpace(t.HoraLlegadaSigEst),
+			DelayMins:         dPtr,
+			Lat:               t.Latitud,
+			Lon:               t.Longitud,
+			Accessible:        t.Accessible,
 		}
 	}
 	return out, nil
@@ -132,12 +172,20 @@ func parseRenfeFlota(b []byte) (map[string]renfeFlotaTrain, error) {
 func parseRenfeFlotaLD(b []byte) (map[string]renfeLDTrain, error) {
 	var doc struct {
 		Trenes []struct {
-			CodComercial string `json:"codComercial"`
-			CodProduct   int    `json:"codProduct"`
-			CodEstSig    string `json:"codEstSig"`
-			Platform     string `json:"p"`
-			Mat          string `json:"mat"`
-			Accessible   *bool  `json:"accesible"`
+			CodComercial      string  `json:"codComercial"`
+			CodProduct        int     `json:"codProduct"`
+			CodEstAnt         string  `json:"codEstAnt"`
+			CodEstSig         string  `json:"codEstSig"`
+			CodOrigen         string  `json:"codOrigen"`
+			CodDestino        string  `json:"codDestino"`
+			HoraLlegadaSigEst string  `json:"horaLlegadaSigEst"`
+			UltRetraso        string  `json:"ultRetraso"`
+			Latitud           float64 `json:"latitud"`
+			Longitud          float64 `json:"longitud"`
+			Time              int64   `json:"time"`
+			Platform          string  `json:"p"`
+			Mat               string  `json:"mat"`
+			Accessible        *bool   `json:"accesible"`
 		} `json:"trenes"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
@@ -159,14 +207,28 @@ func parseRenfeFlotaLD(b []byte) (map[string]renfeLDTrain, error) {
 		if len(units) > 0 {
 			series = renfeUnitSeries(units[0])
 		}
+		var dPtr *float64
+		if s := strings.TrimSpace(t.UltRetraso); s != "" {
+			if v, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+				dPtr = &v
+			}
+		}
 		out[num] = renfeLDTrain{
-			CodComercial: num,
-			Units:        units,
-			Series:       series,
-			ProductCode:  t.CodProduct,
-			Platform:     strings.TrimSpace(t.Platform),
-			CodEstSig:    strings.TrimSpace(t.CodEstSig),
-			Accessible:   t.Accessible,
+			CodComercial:      num,
+			Units:             units,
+			Series:            series,
+			ProductCode:       t.CodProduct,
+			Platform:          strings.TrimSpace(t.Platform),
+			CodEstAnt:         strings.TrimSpace(t.CodEstAnt),
+			CodEstSig:         strings.TrimSpace(t.CodEstSig),
+			CodOrigen:         strings.TrimSpace(t.CodOrigen),
+			CodDestino:        strings.TrimSpace(t.CodDestino),
+			HoraLlegadaSigEst: strings.TrimSpace(t.HoraLlegadaSigEst),
+			DelayMins:         dPtr,
+			Lat:               t.Latitud,
+			Lon:               t.Longitud,
+			ObservedSec:       t.Time,
+			Accessible:        t.Accessible,
 		}
 	}
 	return out, nil
@@ -350,4 +412,120 @@ func renfeMapAccessible(m *renfeMapSnapshot, tripID, label string, now time.Time
 		}
 	}
 	return nil
+}
+
+// renfeMapDelayFor returns the live delay (minutes) reported by Renfe's
+// unofficial visor feeds when official GTFS-RT has no update for the train.
+func renfeMapDelayFor(m *renfeMapSnapshot, tripID, label string, now time.Time) (float64, bool) {
+	if m == nil {
+		return 0, false
+	}
+	num := renfeTrainNumber(tripID, label)
+	if num == "" {
+		return 0, false
+	}
+	if m.commuterFresh(now) {
+		if c, ok := m.Commuter[num]; ok && c.DelayMins != nil {
+			return *c.DelayMins, true
+		}
+	}
+	if m.ldFresh(now) {
+		if ld, ok := m.LD[num]; ok && ld.DelayMins != nil {
+			return *ld.DelayMins, true
+		}
+	}
+	return 0, false
+}
+
+// renfeMapStatusFor maps Renfe's porAvanc ("E"=at station, "A"=advancing) to
+// GTFS-RT currentStatus strings when official GTFS-RT omits currentStatus.
+func renfeMapStatusFor(m *renfeMapSnapshot, tripID, label string, now time.Time) string {
+	if !m.commuterFresh(now) {
+		return ""
+	}
+	num := renfeTrainNumber(tripID, label)
+	if num == "" {
+		return ""
+	}
+	if c, ok := m.Commuter[num]; ok {
+		switch c.PorAvanc {
+		case "E":
+			return "STOPPED_AT"
+		case "A":
+			return "IN_TRANSIT_TO"
+		}
+	}
+	return ""
+}
+
+// renfeMapFallbackBuses builds read-only fallback train markers from Renfe's
+// unofficial flota.json ONLY when official GTFS-RT vehicle_positions.pb returns
+// zero active trains for a Rodalies line. Never written to SQLite history.db.
+func renfeMapFallbackBuses(m *renfeMapSnapshot, info operatorInfo, lineCode, ref string, now time.Time) []any {
+	if !m.commuterFresh(now) {
+		return nil
+	}
+	want := strings.ToUpper(strings.TrimSpace(lineCode))
+	if want == "" {
+		return nil
+	}
+	obsAt := m.CommuterAt
+	if obsAt.IsZero() {
+		obsAt = m.At
+	}
+	var out []any
+	for _, c := range m.Commuter {
+		if !strings.EqualFold(c.CodLinea, want) {
+			continue
+		}
+		if c.Lat == 0 && c.Lon == 0 {
+			continue
+		}
+		var dMins any
+		if c.DelayMins != nil {
+			dMins = *c.DelayMins
+		}
+		status, badge := railDelayLabel(dMins, false)
+		curStatus := ""
+		if c.PorAvanc == "E" {
+			curStatus = "STOPPED_AT"
+		} else if c.PorAvanc == "A" {
+			curStatus = "IN_TRANSIT_TO"
+		}
+		o := O(
+			"vehicleId", c.CodTren,
+			"tripId", strOrNil(c.TripID),
+			"lineId", ref,
+			"lineCode", lineCode,
+			"lat", c.Lat,
+			"lon", c.Lon,
+			"currentStatus", strOrNil(curStatus),
+			"platform", strOrNil(orStr(c.NextVia, c.Via)),
+			"delayMins", dMins,
+			"delayMinutes", dMins,
+			"delayStatus", status,
+			"delayBadgeText", badge,
+			"delayFormatted", badge,
+			"delaySource", renfeMapSourceTag,
+			"source", renfeMapSourceTag,
+			"unofficial", true,
+			"isGhostVehicle", false,
+			"isEstimated", false,
+			"observedAt", float64(obsAt.UnixMilli()),
+			"agency", info.Name,
+			"attribution", trainAttribution[info.ID],
+		)
+		if c.Accessible != nil {
+			o.Set("accessible", *c.Accessible)
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func orStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

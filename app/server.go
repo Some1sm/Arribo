@@ -1109,6 +1109,8 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/network/vehicles"), s.hNetworkVehicles)
 	s.get(p("/api/network/rail-routes"), s.hRailRoutes)
 	s.get(p("/api/rail/alerts"), s.hRailAlerts)
+	s.get(p("/api/fgc/ridership"), s.hFgcRidership)
+	s.get(p("/api/fgc/accessibility"), s.hFgcAccessibility)
 	s.get(p("/api/line/:lineId"), s.hLine)
 	s.get(p("/api/line/:lineId/target-eta"), s.hLineTargetEta)
 	s.get(p("/api/line/:lineId/vehicles"), s.hLineVehicles)

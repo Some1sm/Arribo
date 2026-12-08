@@ -87,6 +87,8 @@ type sagalesDirMeta struct {
 	Headsign string
 	Stops    []sagalesStop
 	Coords   [][2]float64
+	ClicCat  bool
+	Alerts   []railAlert
 }
 
 type sagalesLineMeta struct {
@@ -95,6 +97,7 @@ type sagalesLineMeta struct {
 	Name      string // longName
 	Color     string
 	TextColor string
+	ClicCat   bool
 	Dirs      [2]*sagalesDirMeta
 	FetchedAt time.Time
 }
@@ -220,6 +223,74 @@ type sagalesRawPayload struct {
 			} `json:"vehicle"`
 		} `json:"entities"`
 	} `json:"bus"`
+	Schedule *struct {
+		Anada                 bool            `json:"anada"`
+		Tornada               bool            `json:"tornada"`
+		ClicCat               bool            `json:"clicCat"`
+		Incidencies           json.RawMessage `json:"incidencies"`
+		RouteDirectionAnada   string          `json:"routeDirectionAnada"`
+		RouteDirectionTornada string          `json:"routeDirectionTornada"`
+	} `json:"schedule"`
+}
+
+func parseSagalesIncidencies(lineCode string, raw json.RawMessage) []railAlert {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		var single map[string]any
+		if err2 := json.Unmarshal(raw, &single); err2 == nil && len(single) > 0 {
+			items = []map[string]any{single}
+		} else {
+			var strs []string
+			if err3 := json.Unmarshal(raw, &strs); err3 == nil {
+				for i, s := range strs {
+					if t := cleanMovAlertText(s); t != "" {
+						items = append(items, map[string]any{"id": strconv.Itoa(i + 1), "title": t})
+					}
+				}
+			}
+		}
+	}
+	var out []railAlert
+	for i, it := range items {
+		strField := func(keys ...string) string {
+			for _, k := range keys {
+				if v, ok := it[k]; ok && v != nil {
+					if s := cleanMovAlertText(fmt.Sprint(v)); s != "" {
+						return s
+					}
+				}
+			}
+			return ""
+		}
+		hdr := strField("title", "titol", "header", "name", "nom", "asunto")
+		desc := strField("description", "descripcio", "text", "body", "missatge", "resum")
+		if hdr == "" && desc == "" {
+			continue
+		}
+		if hdr == "" {
+			hdr, desc = desc, ""
+		} else if desc == hdr {
+			desc = ""
+		}
+		id := strField("id", "nid", "code")
+		if id == "" {
+			id = fmt.Sprintf("%s:%d", lineCode, i+1)
+		}
+		out = append(out, railAlert{
+			ID:          "sagales:" + id,
+			AgencyID:    sagalesAgencyID,
+			Header:      hdr,
+			Description: desc,
+			Lang:        "ca",
+			Cause:       "OTHER_CAUSE",
+			Effect:      "OTHER_EFFECT",
+			Lines:       []string{lineCode},
+		})
+	}
+	return out
 }
 
 func parseSagalesColor(hex string) string {
@@ -281,14 +352,29 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 		}
 		sort.SliceStable(stops, func(i, j int) bool { return stops[i].Seq < stops[j].Seq })
 		hs := ""
-		if len(stops) > 0 {
+		if raw.Schedule != nil {
+			if dirID == 0 && strings.TrimSpace(raw.Schedule.RouteDirectionAnada) != "" {
+				hs = strings.TrimSpace(raw.Schedule.RouteDirectionAnada)
+			} else if dirID == 1 && strings.TrimSpace(raw.Schedule.RouteDirectionTornada) != "" {
+				hs = strings.TrimSpace(raw.Schedule.RouteDirectionTornada)
+			}
+		}
+		if hs == "" && len(stops) > 0 {
 			hs = stops[len(stops)-1].Name
+		}
+		var clic bool
+		var alerts []railAlert
+		if raw.Schedule != nil {
+			clic = raw.Schedule.ClicCat
+			alerts = parseSagalesIncidencies(code, raw.Schedule.Incidencies)
 		}
 		meta = &sagalesDirMeta{
 			DirID:    dirID,
 			Headsign: hs,
 			Stops:    stops,
 			Coords:   decodeSagalesPolyline(raw.Ruta.Shapes),
+			ClicCat:  clic,
+			Alerts:   alerts,
 		}
 	}
 
@@ -489,6 +575,9 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		}
 		if meta != nil {
 			lm.Dirs[dirID] = meta
+			if meta.ClicCat {
+				lm.ClicCat = true
+			}
 			for _, s := range meta.Stops {
 				p.stopName[s.ID] = s.Name
 			}
@@ -574,7 +663,7 @@ func (p *sagalesPoller) publishCatalog() {
 			Color:     lm.Color,
 			TextColor: lm.TextColor,
 		})
-		prof := &rtLineProfile{Code: lm.Code}
+		prof := &rtLineProfile{Code: lm.Code, IsOnDemandService: lm.ClicCat}
 		for d := 0; d < 2; d++ {
 			dm := lm.Dirs[d]
 			if dm == nil || len(dm.Stops) == 0 {
@@ -913,4 +1002,54 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 		"unofficial", true,
 		"attribution", sagalesAttribution,
 	)
+}
+
+// sagalesAlertsFor returns active inline alerts parsed from Sagalés
+// real-time-bus schedule.incidencies, formatted identically to railAlertsJSON.
+func sagalesAlertsFor(agencyID, line string) []any {
+	if agencyID != "" && agencyID != sagalesAgencyID {
+		return nil
+	}
+	p := sagalesLive.Load()
+	if p == nil {
+		return nil
+	}
+	want := strings.ToUpper(strings.TrimSpace(line))
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	seen := map[string]bool{}
+	var out []any
+	for _, lm := range p.lines {
+		if lm == nil {
+			continue
+		}
+		if want != "" && strings.ToUpper(lm.Code) != want {
+			continue
+		}
+		for d := 0; d < 2; d++ {
+			dm := lm.Dirs[d]
+			if dm == nil {
+				continue
+			}
+			for _, a := range dm.Alerts {
+				if seen[a.ID] {
+					continue
+				}
+				seen[a.ID] = true
+				lines := make([]any, len(a.Lines))
+				for i, l := range a.Lines {
+					lines[i] = l
+				}
+				out = append(out, O(
+					"id", a.ID, "agencyId", sagalesAgencyID,
+					"header", strOrNil(a.Header), "description", strOrNil(a.Description),
+					"lang", strOrNil(a.Lang), "url", nil,
+					"cause", a.Cause, "effect", a.Effect,
+					"featured", false,
+					"lines", lines, "stops", []any{}, "activePeriods", []any{},
+				))
+			}
+		}
+	}
+	return out
 }

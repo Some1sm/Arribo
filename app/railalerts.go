@@ -32,6 +32,7 @@ type railAlert struct {
 	Periods             []TimeRange
 	Lines               []string
 	Stops               []railAlertStop
+	Featured            bool
 }
 
 // pickText returns the text in the preferred language and that language.
@@ -244,6 +245,7 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 					"header", strOrNil(a.Header), "description", strOrNil(a.Description),
 					"lang", strOrNil(a.Lang), "url", strOrNil(a.URL),
 					"cause", a.Cause, "effect", a.Effect,
+					"featured", a.Featured,
 					"lines", lines, "stops", stops, "activePeriods", periods,
 				))
 			}
@@ -251,6 +253,9 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 	}
 	if mov := moventisAlertsFor(agencyID, line, now); len(mov) > 0 {
 		out = append(out, mov...)
+	}
+	if sag := sagalesAlertsFor(agencyID, line); len(sag) > 0 {
+		out = append(out, sag...)
 	}
 	return out
 }

@@ -285,6 +285,11 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 type rtLineStop struct {
 	ID, Name string
 	Lat, Lon float64
+	// SubeBaja holds Moventis boarding/alighting restrictions:
+	// 0 = unspecified, 1 = board+alight, 2 = board-only, 3 = alight-only.
+	SubeBaja int
+	Zone     string
+	StopCode string
 }
 
 // rtLineDirection is one direction of a rail line as the timetable
@@ -297,13 +302,18 @@ type rtLineDirection struct {
 	Stops             []rtLineStop
 	Geometry          [][2]float64 // [lat, lon]
 	GeometryFromStops bool
-	Trips             int // trips of the line in this direction in the timetable
+	Trips             int    // trips of the line in this direction in the timetable
+	FirstService      string // "HH:MM" first service when published by operator
+	LastService       string // "HH:MM" last service when published by operator
+	Principal         bool   // main branch vs variant when published
+	Sentido           string // "I" / "V" when published
 }
 
 // rtLineProfile is one line (grouped by short name, as in the catalog).
 type rtLineProfile struct {
-	Code       string
-	Directions []rtLineDirection // ordered by direction id
+	Code              string
+	Directions        []rtLineDirection // ordered by direction id
+	IsOnDemandService bool              // e.g. Sagalés Clic.cat on-demand line
 }
 
 // rtMaxShapePoints bounds a direction's geometry; longer shapes keep every

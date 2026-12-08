@@ -301,6 +301,20 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			status, badge, delayMins, isRT, discarded, delaySource = "cancelled", "Cancel·lat", nil, false, false, nil
 			expected = aimed
 		}
+		// Renfe: unofficial visor delay fallback when official GTFS-RT gave none.
+		if !isRT && !discarded && !cancelled && snap != nil && snap.RenfeMap != nil {
+			if dm, ok := renfeMapDelayFor(snap.RenfeMap, trip, "", now); ok {
+				delayMins = dm
+				expected = aimed + int64(math.Round(dm*60))
+				minutes = math.Floor(float64(expected-now.Unix()) / 60)
+				if minutes < 0 {
+					continue
+				}
+				isRT = true
+				delaySource = renfeMapSourceTag
+				status, badge = railDelayLabel(delayMins, false)
+			}
+		}
 		hhmm := func(u int64) string { return time.Unix(u, 0).In(madrid).Format("15:04") }
 		// The platform: the timetable's, unless the operator's live trip
 		// update sends the train to another platform of this station (FGC
@@ -337,7 +351,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 				platform, platformSource = u, "usual"
 			}
 		}
-		deps = append(deps, O(
+		depObj := O(
 			"tripId", trip,
 			"vehicleId", nil,
 			"destination", strOrNil(jsString(o.Get("headsign"))),
@@ -361,7 +375,13 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			"platformSource", strOrNil(platformSource),
 			"platformChanged", platformSource == "live" && scheduledPlatform != "" && platform != scheduledPlatform,
 			"scheduledPlatform", strOrNil(scheduledPlatform),
-		))
+		)
+		if snap != nil && snap.RenfeMap != nil && !cancelled {
+			if acc := renfeMapAccessible(snap.RenfeMap, trip, "", now); acc != nil {
+				depObj.Set("accessible", *acc)
+			}
+		}
+		deps = append(deps, depObj)
 	}
 	// In the order trains are expected (a late train may now come after a
 	// later scheduled one), then the first railDepShown.

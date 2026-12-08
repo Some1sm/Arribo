@@ -9,7 +9,6 @@ import (
 	"math"
 	"regexp"
 	"sort"
-	"strings"
 )
 
 // orF is JS `a || b` for numbers (0 and NaN are falsy).
@@ -94,8 +93,7 @@ func getHourlyTrafficContext(hourNum any) trafficContext {
 }
 
 func getAnomalyContext(timestamp, delayMins, stopName, lineCode any) *Obj {
-	sName := jsLower(jsString(or(stopName, "")))
-	isDepotStop := strings.Contains(sName, "cotxeres") || strings.Contains(sName, "depot") || strings.Contains(sName, "taller")
+	isDepotStop := depotName(jsString(or(stopName, "")))
 	if isDepotStop || isOutsideRevenueService(lineCode, jsNumber(timestamp)) {
 		return O("anomalyType", "maintenance", "diagnosticBadge", "🔧 Cotxeres / Manteniment nocturn", "anomalyIcon", "🔧")
 	}
@@ -216,7 +214,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	if useVisits {
 		tbl, tsCol, scopeSQL, which = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits"
 		agencyCol, rawCountCol = "'Mataró Bus (Avanza)'", "SUM(sample_count)"
-		stopIDCol, lineIDCol = "stop_name", "REPLACE(line_code, 'L', '')"
+		stopIDCol, lineIDCol = "stop_name", "CASE WHEN line_code LIKE 'L%' THEN SUBSTR(line_code, 2) ELSE line_code END"
 	}
 	sf, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), tables: []string{which}})
 	if err != nil {

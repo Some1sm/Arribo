@@ -41,6 +41,7 @@ func cleanMovAlertText(s string) string {
 func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 	var rows []struct {
 		NID        string `json:"nid"`
+		Destacada  string `json:"destacada"`
 		Title      string `json:"TITLE_INCIDENCIA"`
 		Summary    string `json:"RESUMEN_INCIDENCIA"`
 		CodeLinea  string `json:"CODE_LINEA"`
@@ -51,11 +52,12 @@ func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 		return nil, err
 	}
 	type acc struct {
-		nid     string
-		header  string
-		desc    string
-		endUnix int64
-		lines   map[string]bool
+		nid      string
+		header   string
+		desc     string
+		endUnix  int64
+		featured bool
+		lines    map[string]bool
 	}
 	byNID := map[string]*acc{}
 	var order []string
@@ -80,9 +82,11 @@ func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 					endUnix = t.Unix()
 				}
 			}
-			a = &acc{nid: nid, header: hdr, desc: desc, endUnix: endUnix, lines: map[string]bool{}}
+			a = &acc{nid: nid, header: hdr, desc: desc, endUnix: endUnix, featured: strings.TrimSpace(r.Destacada) == "1", lines: map[string]bool{}}
 			byNID[nid] = a
 			order = append(order, nid)
+		} else if strings.TrimSpace(r.Destacada) == "1" {
+			a.featured = true
 		}
 		if code := strings.TrimSpace(r.CodeLinea); code != "" {
 			a.lines[code] = true
@@ -118,6 +122,7 @@ func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 			AgencyID:    movAgencyID,
 			Header:      a.header,
 			Description: a.desc,
+			Featured:    a.featured,
 			Lang:        "ca",
 			URL:         movBase + "/ca/node/" + nid,
 			Cause:       cause,
@@ -239,8 +244,14 @@ func moventisAlertsFor(agencyID, line string, now time.Time) []any {
 			"header", strOrNil(a.Header), "description", strOrNil(a.Description),
 			"lang", strOrNil(a.Lang), "url", strOrNil(a.URL),
 			"cause", a.Cause, "effect", a.Effect,
+			"featured", a.Featured,
 			"lines", lines, "stops", []any{}, "activePeriods", periods,
 		))
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		fi := truthy(out[i].(*Obj).Get("featured"))
+		fj := truthy(out[j].(*Obj).Get("featured"))
+		return fi && !fj
+	})
 	return out
 }

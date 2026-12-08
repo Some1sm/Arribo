@@ -248,6 +248,9 @@ func (t *MataroTracker) loadDatasets() {
 			}
 			for _, x := range stops {
 				st, _ := x.(*Obj)
+				if st == nil {
+					continue
+				}
 				sID := jsString(st.Get("id"))
 				if !stopDirections.Has(sID) {
 					stopDirections.Set(sID, []string{})

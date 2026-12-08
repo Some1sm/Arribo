@@ -124,6 +124,19 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 				delete(movOnDemandCache, k)
 			}
 		}
+		if len(movOnDemandCache) > 256 {
+			var oldestKey [2]int
+			var oldestAt time.Time
+			hasOldest := false
+			for k, v := range movOnDemandCache {
+				if !hasOldest || v.at.Before(oldestAt) {
+					oldestKey, oldestAt, hasOldest = k, v.at, true
+				}
+			}
+			if hasOldest {
+				delete(movOnDemandCache, oldestKey)
+			}
+		}
 	}
 	movOnDemandCache[key] = movOnDemandEntry{etas: etas, at: fetchedAt}
 	movOnDemandMu.Unlock()
@@ -368,7 +381,11 @@ func movFilterDepsByDir(deps []any, direction string, routes []movRoute, stopNum
 		isBoardable := false
 		for i := 0; i < lastIdx; i++ {
 			if rt.Stops[i].ID == stopNum {
-				isBoardable = true
+				if rt.Stops[i].SubeBaja == movSubeBajaAlightOnly {
+					dropOnlyDirs[dStr] = true
+				} else {
+					isBoardable = true
+				}
 				break
 			}
 		}
@@ -435,7 +452,7 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 		dirStr, cleanDest := movMatchRoute(routes, e.Dest)
 		destTitle := strOrNil(cleanDest)
 		dirSched := schedByDir[dirStr]
-		for _, sec := range e.EtaSec {
+		for idx, sec := range e.EtaSec {
 			left := sec - age
 			if left < -movPassedTolSec {
 				continue
@@ -447,7 +464,11 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 			if hasMatch {
 				claimed = append(claimed, movClaimed{dir: dirStr, at: matched})
 			}
-			deps = append(deps, O(
+			var accAny any
+			if idx < len(e.Accessible) && e.Accessible[idx] != nil {
+				accAny = *e.Accessible[idx]
+			}
+			depObj := O(
 				"tripId", nil,
 				"vehicleId", nil,
 				"destination", destTitle,
@@ -467,7 +488,11 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 				"isTheoretical", false,
 				"isCancelled", false,
 				"predictionAgeSec", math.Round(age),
-			))
+			)
+			if accAny != nil {
+				depObj.Set("accessible", accAny)
+			}
+			deps = append(deps, depObj)
 		}
 	}
 	// Pass 2: scheduled times in the same direction not already claimed by a live bus.
@@ -1026,4 +1051,51 @@ func movSampled(s *movStatic, lineIDs []int, stopID int) bool {
 		}
 	}
 	return false
+}
+
+// movLegAllowed enforces Moventis SUBE_BAJA boarding/alighting restrictions in
+// the journey planner: returns false when the board stop is alight-only (3) or
+// the alight stop is board-only (2) on the matching Moventis route direction.
+func movLegAllowed(lineCode string, boardLat, boardLon, alightLat, alightLon float64) bool {
+	p := movLive.Load()
+	if p == nil {
+		return true
+	}
+	snap := p.snap.Load()
+	if snap == nil || snap.Static == nil {
+		return true
+	}
+	want := ambNormLine(lineCode)
+	if want == "" {
+		return true
+	}
+	const maxStopDistM = 140.0
+	for _, id := range snap.Lines {
+		l := snap.Static.Lines[id]
+		if ambNormLine(l.Code) != want {
+			continue
+		}
+		for _, rt := range snap.Static.Routes[id] {
+			bIdx, aIdx := -1, -1
+			bBest, aBest := maxStopDistM, maxStopDistM
+			for i, st := range rt.Stops {
+				if bd := distM(boardLat, boardLon, st.Lat, st.Lon); bd < bBest {
+					bBest, bIdx = bd, i
+				}
+				if ad := distM(alightLat, alightLon, st.Lat, st.Lon); ad < aBest {
+					aBest, aIdx = ad, i
+				}
+			}
+			if bIdx >= 0 && aIdx > bIdx {
+				if rt.Stops[bIdx].SubeBaja == movSubeBajaAlightOnly {
+					return false
+				}
+				if rt.Stops[aIdx].SubeBaja == movSubeBajaBoardOnly {
+					return false
+				}
+				return true
+			}
+		}
+	}
+	return true
 }

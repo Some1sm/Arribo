@@ -86,10 +86,19 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	stopsJSON := func(d rtLineDirection) []any {
 		out := make([]any, 0, len(d.Stops))
 		for i, st := range d.Stops {
-			out = append(out, O(
+			stObj := O(
 				"id", st.ID, "seq", float64(i+1), "name", st.Name,
-				"lat", st.Lat, "lon", st.Lon, "code", st.ID, "zone", nil, "color", color,
-			))
+				"lat", st.Lat, "lon", st.Lon, "code", or(strOrNil(st.StopCode), st.ID), "zone", strOrNil(st.Zone), "color", color,
+			)
+			if st.SubeBaja > 0 {
+				stObj.Set("subeBaja", float64(st.SubeBaja))
+				if st.SubeBaja == movSubeBajaBoardOnly {
+					stObj.Set("boardOnly", true)
+				} else if st.SubeBaja == movSubeBajaAlightOnly {
+					stObj.Set("alightOnly", true)
+				}
+			}
+			out = append(out, stObj)
 		}
 		return out
 	}
@@ -111,9 +120,16 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	allDirections := []any{}
 	for _, d := range dirs {
 		id := numToString(float64(d.DirectionID))
-		directions = append(directions, O(
+		dirObj := O(
 			"dirId", id, "routeId", nil, "name", dirName(d), "stopsCount", float64(len(d.Stops)),
-		))
+		)
+		if d.FirstService != "" {
+			dirObj.Set("firstService", d.FirstService)
+		}
+		if d.LastService != "" {
+			dirObj.Set("lastService", d.LastService)
+		}
+		directions = append(directions, dirObj)
 		allDirections = append(allDirections, O(
 			"dirId", id, "name", dirName(d), "polyline", geomJSON(d), "stops", stopsJSON(d),
 		))
@@ -243,6 +259,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"secondaryColor", color,
 		"allDirections", allDirections,
 		"activeBuses", buses,
+		"isOnDemandService", prof != nil && prof.IsOnDemandService,
 		"delayStats", nil,
 		"railData", O(
 			"source", source,
@@ -289,6 +306,19 @@ func railLineTrains(info operatorInfo, code, ref, direction string, headsign map
 			t.Set("direction", strOrNil(dir))
 			t.Set("destination", strOrNil(headsign[v.DirectionID]))
 			t.Set("toStop", strOrNil(v.StopName))
+			if f.snap.RenfeMap != nil {
+				if isNullish(t.Get("currentStatus")) {
+					if st := renfeMapStatusFor(f.snap.RenfeMap, v.TripID, v.Label, now); st != "" {
+						t.Set("currentStatus", st)
+					}
+				}
+				if isNullish(t.Get("delayMins")) {
+					if dm, ok := renfeMapDelayFor(f.snap.RenfeMap, v.TripID, v.Label, now); ok {
+						t.Set("delayMins", dm)
+						t.Set("delaySource", renfeMapSourceTag)
+					}
+				}
+			}
 			t.Set("delayMinutes", t.Get("delayMins"))
 			status, badge := railDelayLabel(t.Get("delayMins"), t.Get("delayDiscarded") == true)
 			t.Set("delayStatus", status)
@@ -298,6 +328,11 @@ func railLineTrains(info operatorInfo, code, ref, direction string, headsign map
 			t.Set("agency", info.Name)
 			t.Set("attribution", trainAttribution[info.ID])
 			buses = append(buses, t)
+		}
+		if len(buses) == 0 && info.ID == "rodalies" && f.snap.RenfeMap != nil {
+			if fb := renfeMapFallbackBuses(f.snap.RenfeMap, info, code, ref, now); len(fb) > 0 {
+				buses = append(buses, fb...)
+			}
 		}
 	}
 	return buses, stale
@@ -461,6 +496,12 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	if info.ID == tmbAgencyID {
 		out.Set("attribution", tmbAttributionWithDate(now))
 		out.Set("dataUpdatedAt", now.In(madrid).Format("2006-01-02"))
+	}
+	if info.ID == "fgc" {
+		if r, ok := fgcStationRidership(stop.Name); ok {
+			out.Set("annualRidership", float64(r.Total))
+			out.Set("ridershipYear", r.Year)
+		}
 	}
 	res.json(O("success", true, "data", out))
 }

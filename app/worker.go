@@ -168,25 +168,26 @@ type serverMsg struct {
 }
 
 type Worker struct {
-	w          *World
-	db         *HistoryDB
-	reports    *ReportCache
-	registry   *TrackerRegistry
-	daemon     *IngestionDaemon
-	stopRt     func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
-	stopMov    func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
-	stopSag    func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
-	stopAmbV   func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
-	stopGir    func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
-	stopLleida func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopReus   func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
-	stopBusG   func()          // flushes and stops the multi-operator bus gap store
-	stopLiveD  func()          // flushes persisted non-SQLite live delay samples
-	railTT     *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
-	inbox      *msgQueue[workerMsg]
-	out        func(serverMsg)
-	exited     chan struct{}
-	exitOnce   sync.Once
+	w           *World
+	db          *HistoryDB
+	reports     *ReportCache
+	registry    *TrackerRegistry
+	daemon      *IngestionDaemon
+	stopRt      func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
+	stopMov     func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
+	stopSag     func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
+	stopAmbV    func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
+	stopGir     func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
+	stopLleida  func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
+	stopReus    func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
+	stopFgcMeta func()          // stops the FGC Open Data station ridership sync
+	stopBusG    func()          // flushes and stops the multi-operator bus gap store
+	stopLiveD   func()          // flushes persisted non-SQLite live delay samples
+	railTT      *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
+	inbox       *msgQueue[workerMsg]
+	out         func(serverMsg)
+	exited      chan struct{}
+	exitOnce    sync.Once
 }
 
 func newWorker(out func(serverMsg)) *Worker {
@@ -248,6 +249,9 @@ func (k *Worker) boot() {
 	k.stopGir = startGironaPoller()
 	k.stopLleida = startLleidaPoller()
 	k.stopReus = startReusPoller()
+	if os.Getenv("ARRIBO_GTFSRT") == "1" {
+		k.stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
+	}
 	k.sendToMaster("WORKER_READY", O("pid", float64(os.Getpid()), "version", "3.0.0-mataro"))
 	log.Printf("[Worker] ✅ Ingestion Worker Ready and Listening.")
 	k.w.mu.Unlock()
@@ -312,7 +316,7 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		const pollerStopTimeout = 10 * time.Second
 		var stopWG sync.WaitGroup
-		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopReus, k.stopRt} {
+		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopReus, k.stopRt, k.stopFgcMeta} {
 			if stop != nil {
 				stopWG.Add(1)
 				go func(fn func()) {

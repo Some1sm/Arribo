@@ -12,7 +12,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +27,8 @@ const (
 	fgcGeotrenMaxAge = 7 * time.Minute
 )
 
+var reFgcNextStop = regexp.MustCompile(`"parada"\s*:\s*"([^"]+)"`)
+
 // fgcCar is one car's occupancy as FGC reports it.
 type fgcCar struct {
 	Car     string // FGC's car code, upper case (MI, RI, M1, M2...)
@@ -33,9 +37,15 @@ type fgcCar struct {
 
 // fgcUnit is what Geotren says about one train.
 type fgcUnit struct {
-	Series string
-	Cars   []fgcCar
-	At     time.Time // when it was fetched
+	Series      string
+	Cars        []fgcCar
+	OnTime      *bool
+	StoppedAt   string
+	NextStops   []string
+	Origin      string
+	Destination string
+	Dir         string
+	At          time.Time // when it was fetched
 }
 
 // parseGeotren reads a records answer into units by vehicle id (ut).
@@ -54,6 +64,32 @@ func parseGeotren(b []byte, at time.Time) (map[string]fgcUnit, error) {
 		}
 		u := fgcUnit{At: at}
 		u.Series, _ = rec["tipus_unitat"].(string)
+		if st, ok := rec["estacionat_a"].(string); ok {
+			u.StoppedAt = strings.TrimSpace(st)
+		}
+		if eh, ok := rec["en_hora"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(eh)) {
+			case "true", "1", "si", "sí":
+				b := true
+				u.OnTime = &b
+			case "false", "0", "no":
+				b := false
+				u.OnTime = &b
+			}
+		} else if ehb, ok := rec["en_hora"].(bool); ok {
+			b := ehb
+			u.OnTime = &b
+		}
+		if pp, ok := rec["properes_parades"].(string); ok && pp != "" {
+			for _, m := range reFgcNextStop.FindAllStringSubmatch(pp, -1) {
+				if len(m) > 1 && strings.TrimSpace(m[1]) != "" {
+					u.NextStops = append(u.NextStops, strings.TrimSpace(m[1]))
+				}
+			}
+		}
+		u.Origin, _ = rec["origen"].(string)
+		u.Destination, _ = rec["desti"].(string)
+		u.Dir, _ = rec["dir"].(string)
 		for k, v := range rec {
 			if !strings.HasPrefix(k, "ocupacio_") || !strings.HasSuffix(k, "_percent") {
 				continue
@@ -72,24 +108,51 @@ func parseGeotren(b []byte, at time.Time) (map[string]fgcUnit, error) {
 	return out, nil
 }
 
-// pollGeotren refreshes the units; a failure keeps the last ones (they age out).
+// pollGeotren refreshes the units with offset pagination; a failure keeps the
+// last snapshot (which ages out after fgcGeotrenMaxAge).
 func (p *rtPoller) pollGeotren(ctx context.Context) {
-	b, err := rtFetch(ctx, p.src.geotrenURL)
-	if err != nil {
-		log.Printf("[GTFS-RT] %s: geotren fetch failed: %v", p.src.AgencyID, err)
-		return
+	now := time.Now()
+	merged := map[string]fgcUnit{}
+	const pageLimit = 100
+	const maxPages = 5
+	for page := 0; page < maxPages; page++ {
+		u := p.src.geotrenURL
+		if page > 0 {
+			sep := "&"
+			if !strings.Contains(u, "?") {
+				sep = "?"
+			}
+			u = fmt.Sprintf("%s%soffset=%d", u, sep, page*pageLimit)
+		}
+		b, err := rtFetch(ctx, u)
+		if err != nil {
+			if page == 0 {
+				log.Printf("[GTFS-RT] %s: geotren fetch failed: %v", p.src.AgencyID, err)
+				return
+			}
+			break
+		}
+		units, err := parseGeotren(b, now)
+		if err != nil {
+			if page == 0 {
+				log.Printf("[GTFS-RT] %s: geotren parse failed: %v", p.src.AgencyID, err)
+				return
+			}
+			break
+		}
+		for k, v := range units {
+			merged[k] = v
+		}
+		if len(units) < pageLimit {
+			break
+		}
 	}
-	units, err := parseGeotren(b, time.Now())
-	if err != nil {
-		log.Printf("[GTFS-RT] %s: geotren parse failed: %v", p.src.AgencyID, err)
-		return
-	}
-	p.geotren.Store(&units)
+	p.geotren.Store(&merged)
 }
 
 // fgcUnitJSON is the additive "unit" key of an FGC train (nil when Geotren
-// has no fresh record for it): the series and the occupancy per car, with
-// the mean, all as FGC reports them.
+// has no fresh record for it): the series, per-car occupancy, punctuality,
+// docked station, and remaining stop sequence as FGC reports them.
 func fgcUnitJSON(units map[string]fgcUnit, vehicleID string, now time.Time) *Obj {
 	u, ok := units[vehicleID]
 	if !ok || vehicleID == "" || now.Sub(u.At) > fgcGeotrenMaxAge {
@@ -105,6 +168,26 @@ func fgcUnitJSON(units map[string]fgcUnit, vehicleID string, now time.Time) *Obj
 	if len(u.Cars) > 0 {
 		mean = jsRound(sum / float64(len(u.Cars)))
 	}
-	return O("series", strOrNil(u.Series), "occupancyPercent", mean, "cars", cars,
+	o := O("series", strOrNil(u.Series), "occupancyPercent", mean, "cars", cars,
 		"observedAt", float64(u.At.UnixMilli()), "source", "fgc_geotren")
+	if u.OnTime != nil {
+		o.Set("onTime", *u.OnTime)
+	}
+	if u.StoppedAt != "" {
+		o.Set("stoppedAt", u.StoppedAt)
+	}
+	if len(u.NextStops) > 0 {
+		ns := make([]any, len(u.NextStops))
+		for i, s := range u.NextStops {
+			ns[i] = s
+		}
+		o.Set("nextStops", ns)
+	}
+	if u.Origin != "" {
+		o.Set("origin", u.Origin)
+	}
+	if u.Destination != "" {
+		o.Set("destination", u.Destination)
+	}
+	return o
 }
