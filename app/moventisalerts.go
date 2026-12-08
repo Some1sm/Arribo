@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,14 +143,35 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 	go func() {
 		defer wg.Done()
 		var lastErr string
+		// poll fetches the alerts endpoint. Once the crawler is up it goes
+		// through p.get so the request shares the same polite pacing and
+		// backoff as every other Moventis hit (the site rate-limits per IP
+		// across endpoints). Before the poller exists (first poll at startup)
+		// it falls back to a direct request that still honours HTTP 429.
 		poll := func() {
-			if p := movLive.Load(); p != nil {
+			p := movLive.Load()
+			if p != nil {
 				p.mu.Lock()
 				throttled := time.Now().Before(p.throttledUntil)
 				p.mu.Unlock()
 				if throttled {
 					return
 				}
+				// Long budget on purpose: p.get may wait for the next
+				// (adaptive) gap slot before issuing the request.
+				reqCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+				defer cancel()
+				body, err := p.get(reqCtx, movAlertsPath)
+				if err != nil {
+					msg := movErrText(err)
+					if msg != lastErr && ctx.Err() == nil {
+						log.Printf("[Moventis-Alerts] fetch failed: %s", msg)
+						lastErr = msg
+					}
+					return
+				}
+				movAlertsBody(body, &lastErr)
+				return
 			}
 			reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
@@ -169,25 +191,63 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 				return
 			}
 			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests {
+				if ra := resp.Header.Get("Retry-After"); ra != "" {
+					if n, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil && n > 0 {
+						wait := time.Duration(n) * time.Second
+						if wait > movBackoffMax {
+							wait = movBackoffMax
+						}
+						movLiveBackoff(wait)
+						return
+					}
+				}
+				movLiveBackoff(movBackoffMin)
+				return
+			}
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			if err != nil || resp.StatusCode != http.StatusOK {
 				return
 			}
-			alerts, err := parseMovAlerts(body, time.Now())
-			if err != nil {
-				return
-			}
-			movAlertsLive.Store(&alerts)
-			if lastErr != "" {
-				log.Printf("[Moventis-Alerts] recovered (%d active alerts)", len(alerts))
-				lastErr = ""
-			}
+			movAlertsBody(body, &lastErr)
 		}
 		poll()
 		for movSleep(ctx, movAlertsGap) {
 			poll()
 		}
 	}()
+}
+
+// movAlertsBody parses a raw alerts JSON body and publishes it, logging the
+// recovery once the previous fetch had failed.
+func movAlertsBody(body []byte, lastErr *string) {
+	alerts, err := parseMovAlerts(body, time.Now())
+	if err != nil {
+		return
+	}
+	movAlertsLive.Store(&alerts)
+	if *lastErr != "" {
+		log.Printf("[Moventis-Alerts] recovered (%d active alerts)", len(alerts))
+		*lastErr = ""
+	}
+}
+
+// movLiveBackoff pushes the live Moventis poller's pacing forward by d, used
+// when a raw (pre-poller) request gets a 429.
+func movLiveBackoff(d time.Duration) {
+	p := movLive.Load()
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	until := time.Now().Add(d)
+	if until.After(p.until) {
+		p.until = until
+	}
+	if until.After(p.throttledUntil) {
+		p.throttledUntil = until
+	}
 }
 
 // moventisAlertsFor returns active Moventis alerts formatted identically to

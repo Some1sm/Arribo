@@ -12,12 +12,18 @@ package main
 //                                               every line serving it
 //
 // This poller asks for those, politely: one request at a time, at least
-// movMinGap apart (the site's robots.txt asks for a 10 s crawl delay), and
-// when the site answers with its placeholder (every field "A", which is how
-// it says "too many requests") it backs off, doubling from movBackoffMin up
-// to movBackoffMax. Routes and stops are cached on disk and refreshed once a
-// day. Only predictions the site marks as tracked ("real":"S", given to the
-// second) are used; timetable-only ones ("real":"N") are ignored.
+// movMinGap apart (the site's robots.txt asks for a 10 s crawl delay, and a
+// small jitter is added so scheduled slots do not line up), and when the
+// site answers with its placeholder (every field "A", which is how it says
+// "too many requests") or an HTTP 429 with Retry-After, it backs off,
+// doubling from movBackoffMin up to movBackoffMax. The polite gap floor
+// grows with the back-off (up to movMaxMinGap) so recovery does not resume
+// at the rate that earned the throttle, and only returns to movMinGap once
+// the site has been quiet for ten times the back-off AND five consecutive
+// answers came back clean. Routes and stops are cached on disk and
+// refreshed once a day. Only predictions the site marks as tracked
+// ("real":"S", given to the second) are used; timetable-only ones
+// ("real":"N") are ignored.
 //
 // Bus positions are estimated from those predictions (moventisestimate.go)
 // and always say so (isEstimated, positionSource "stop_predictions"): the
@@ -36,6 +42,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,6 +59,8 @@ const (
 	movBase          = "https://www.moventis.es"
 	movUserAgent     = "Mozilla/5.0 (compatible; Arribo transit observatory)"
 	movMinGap        = 11 * time.Second // robots.txt: Crawl-delay: 10
+	movMaxMinGap     = 30 * time.Second // the polite gap doubles up to this while the site throttles
+	movGapJitterMs   = 2000             // random 0-2 s spread on each scheduled slot (never below crawl-delay)
 	movBackoffMin    = time.Minute
 	movBackoffMax    = 10 * time.Minute
 	movStopSpacingKm = 1.5              // the closest stops are ever sampled (see movSpacingKm)
@@ -237,9 +246,12 @@ type movPoller struct {
 	obs              map[int]movStopObs       // stop -> what its last answer showed
 	stats            movStats
 	backoff          time.Duration
-	until            time.Time // background crawler pacing + backoff
-	throttledUntil   time.Time // hard site-throttle backoff (shared with interactive clicks)
-	interactiveUntil time.Time // lightweight 800 ms spacing for user stop clicks
+	minGap           time.Duration // polite gap floor: movMinGap, grown while the site throttles
+	okStreak         int           // consecutive good answers since the last throttle
+	lastThrottle     time.Time     // when the site last held requests back
+	until            time.Time     // background crawler pacing + backoff
+	throttledUntil   time.Time     // hard site-throttle backoff (shared with interactive clicks)
+	interactiveUntil time.Time     // lightweight 800 ms spacing for user stop clicks
 
 	snap atomic.Pointer[movSnapshot]
 }
@@ -287,6 +299,7 @@ func startMoventisPoller() (stop func()) {
 		delays:  newMovDelayTracker(dir),
 		sched:   newMovSchedStore(dir),
 		preds:   map[[3]int]movPrediction{},
+		minGap:  movMinGap,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var alertsWG sync.WaitGroup
@@ -317,7 +330,12 @@ func startMoventisPoller() (stop func()) {
 // errMovThrottled is the site's placeholder answer.
 var errMovThrottled = errors.New("throttled by the site (placeholder answer)")
 
+// errMovRateLimited is an HTTP 429: the site asked us to wait Retry-After.
+var errMovRateLimited = errors.New("rate limited by the site (HTTP 429)")
+
 // get fetches one API path, spacing requests and honouring the backoff.
+// Each scheduled slot carries a small random jitter (movGapJitterMs) so the
+// request pattern is not a metronome; it never falls below the crawl delay.
 func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
 	p.mu.Lock()
 	now := time.Now()
@@ -326,7 +344,7 @@ func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
 		nextAt = p.until
 	}
 	wait := nextAt.Sub(now)
-	p.until = nextAt.Add(movMinGap)
+	p.until = nextAt.Add(p.effectiveGapLocked())
 	p.mu.Unlock()
 	if wait > 0 {
 		select {
@@ -336,6 +354,16 @@ func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
 		}
 	}
 	return p.doGet(ctx, path, true)
+}
+
+// effectiveGapLocked returns the polite gap for the next slot: the adaptive
+// floor plus a random 0-movGapJitterMs jitter. Callers hold p.mu.
+func (p *movPoller) effectiveGapLocked() time.Duration {
+	gap := p.minGap
+	if gap <= 0 {
+		gap = movMinGap
+	}
+	return gap + time.Duration(rand.IntN(movGapJitterMs))*time.Millisecond
 }
 
 // getInteractive fetches a stop's live predictions for an interactive user
@@ -378,7 +406,7 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 	p.mu.Lock()
 	p.stats.Requests++
 	if updateMinGap {
-		if end := time.Now().Add(movMinGap); end.After(p.until) {
+		if end := time.Now().Add(p.effectiveGapLocked()); end.After(p.until) {
 			p.until = end
 		}
 	}
@@ -387,6 +415,29 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		// The site asked us to wait: honour Retry-After (seconds form; an
+		// HTTP-date or missing header falls back to the current backoff).
+		wait := movBackoffMin
+		if ra := resp.Header.Get("Retry-After"); ra != "" {
+			if n, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil && n > 0 {
+				wait = time.Duration(n) * time.Second
+				if wait > movBackoffMax {
+					wait = movBackoffMax
+				}
+			}
+		}
+		p.mu.Lock()
+		until := time.Now().Add(wait)
+		if until.After(p.until) {
+			p.until = until
+		}
+		if until.After(p.throttledUntil) {
+			p.throttledUntil = until
+		}
+		p.mu.Unlock()
+		return nil, errMovRateLimited
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, movMaxBody+1))
 	if err != nil {
 		return nil, err
@@ -400,11 +451,16 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 	return body, nil
 }
 
-// throttled records a placeholder answer and lengthens the backoff.
+// throttled records a placeholder answer and lengthens the backoff. The
+// polite gap floor grows with it (up to movMaxMinGap) so recovery does not
+// resume at the rate that earned the throttle; ok() restores it once the
+// site has been quiet for a while.
 func (p *movPoller) throttled() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stats.Throttled++
+	p.okStreak = 0
+	p.lastThrottle = time.Now()
 	if p.backoff == 0 {
 		log.Printf("[Moventis] the site is holding requests back; waiting %s", movBackoffMin)
 	}
@@ -416,16 +472,36 @@ func (p *movPoller) throttled() {
 			p.backoff = movBackoffMax
 		}
 	}
+	if p.minGap < movMaxMinGap {
+		p.minGap *= 2
+		if p.minGap > movMaxMinGap {
+			p.minGap = movMaxMinGap
+		}
+	}
 	until := time.Now().Add(p.backoff)
 	p.until = until
 	p.throttledUntil = until
 }
 
+// ok records a good answer. One good answer does not clear the penalty: the
+// backoff and the grown gap floor stay until the site has been quiet for ten
+// times the current backoff AND five consecutive answers came back clean
+// (hysteresis, so a single lucky response does not resume the rate that
+// earned the throttle and get throttled again).
 func (p *movPoller) ok() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.backoff = 0
 	p.stats.LastOK = time.Now()
+	p.okStreak++
+	if p.backoff == 0 {
+		return
+	}
+	quiet := p.lastThrottle.IsZero() || time.Since(p.lastThrottle) > 10*p.backoff
+	if p.okStreak >= 5 && quiet {
+		p.backoff = 0
+		p.okStreak = 0
+		p.minGap = movMinGap
+	}
 }
 
 func (p *movPoller) failed(err error) {

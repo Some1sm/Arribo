@@ -241,6 +241,26 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 			return nil, time.Time{}, false
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			// The site asked us to wait: honour Retry-After (seconds form)
+			// on both the raw limiter and the live poller's pacing.
+			wait := movBackoffMin
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				if n, aerr := strconv.Atoi(strings.TrimSpace(ra)); aerr == nil && n > 0 {
+					wait = time.Duration(n) * time.Second
+					if wait > movBackoffMax {
+						wait = movBackoffMax
+					}
+				}
+			}
+			lleidaStopCache.mu.Lock()
+			if until := time.Now().Add(wait); until.After(lleidaStopCache.until) {
+				lleidaStopCache.until = until
+			}
+			lleidaStopCache.mu.Unlock()
+			movLiveBackoff(wait)
+			return nil, time.Time{}, false
+		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, time.Time{}, false
 		}
