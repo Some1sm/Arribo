@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,10 +22,11 @@ func TestMataroLineReadsIgnoreOtherAgencies(t *testing.T) {
 		t.Fatal("init")
 	}
 	defer h.close()
-	// The visits sit in the hour before an anchor inside L6's service hours:
-	// now between 08:00 and 21:00 Madrid, else the latest 20:00 (late at
-	// night "the last hour" is outside service, and the anomaly filter
-	// rightly drops visits there). Either way inside the 24 h window.
+	// The visits sit in the hour before an anchor inside L6's weekday service
+	// hours: now between 08:00 and 21:00 Madrid, else the latest 20:00. L6 has
+	// no service on Sundays or public holidays (e.g. 8 Dec La Immaculada), so
+	// step back to the most recent non-holiday weekday and widen the query
+	// window to cover it.
 	nowT := time.UnixMilli(nowMs()).In(madrid)
 	anchor := nowT
 	if h := nowT.Hour(); h < 8 || h >= 21 {
@@ -33,6 +35,11 @@ func TestMataroLineReadsIgnoreOtherAgencies(t *testing.T) {
 			anchor = anchor.AddDate(0, 0, -1)
 		}
 	}
+	for i := 0; i < 7 && (anchor.Weekday() == time.Sunday || anchor.Weekday() == time.Saturday || isHoliday(anchor.UnixMilli())); i++ {
+		prev := anchor.AddDate(0, 0, -1)
+		anchor = time.Date(prev.Year(), prev.Month(), prev.Day(), 12, 0, 0, 0, madrid)
+	}
+	windowHours := math.Max(24.0, math.Ceil(nowT.Sub(anchor).Hours())+24.0)
 	now := float64(anchor.UnixMilli())
 	for i := 0; i < 6; i++ {
 		ts := now - float64(i+1)*600000
@@ -42,14 +49,14 @@ func TestMataroLineReadsIgnoreOtherAgencies(t *testing.T) {
 			"delayMins", 45.0, "sampleCount", 1.0, "isRealTime", true, "source", "live", "agencyId", "fgc", "mode", "rail",
 			"measuredMethod", "gtfsrt_trip_update", "timesSource", "gtfsrt"))
 	}
-	stats := string(toJSON(h.getLineDelayStats("L6", 24.0, nil)))
+	stats := string(toJSON(h.getLineDelayStats("L6", windowHours, nil)))
 	if strings.Contains(stats, `"maxDelayMins":45`) || strings.Contains(stats, "45") {
 		t.Errorf("Mataró L6 stats include FGC L6 visits: %s", stats)
 	}
 	if !strings.Contains(stats, `"totalVisits":6`) {
 		t.Errorf("Mataró L6 stats should count its 6 visits: %s", stats)
 	}
-	inc := string(toJSON(h.getDelayIncidents(O("lineCode", "L6", "hours", 24.0, "minDelay", 5.0))))
+	inc := string(toJSON(h.getDelayIncidents(O("lineCode", "L6", "hours", windowHours, "minDelay", 5.0))))
 	if strings.Contains(inc, "Sarrià") || strings.Contains(inc, "fgc-trip") {
 		t.Errorf("Mataró L6 incidents include FGC visits: %s", inc)
 	}
