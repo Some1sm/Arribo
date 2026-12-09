@@ -385,3 +385,55 @@ func TestCleanMovStopName(t *testing.T) {
 		}
 	}
 }
+
+func TestMovRecordFansOutAllFollowedLines(t *testing.T) {
+	// A single GetTiemposParada response for stop 7340 returns all 4 lines
+	// serving that stop (53, 57, 59, 68). record() must fan the board out to
+	// p.preds and p.obs[7340].Lines for every followed line.
+	const stopID = 7340
+	lineIDs := []int{53, 57, 59, 68}
+	static := &movStatic{
+		Lines:  map[int]movLine{},
+		Routes: map[int][]movRoute{},
+	}
+	for _, id := range lineIDs {
+		static.Lines[id] = movLine{ID: id, Code: "L" + numToString(float64(id))}
+		static.Routes[id] = []movRoute{{
+			LineID:   id,
+			Trayecto: 1,
+			Dest:     "MATARO",
+			Stops:    []movStop{{ID: stopID, Name: "Shared Stop", Km: 5.0}},
+		}}
+	}
+	body := []byte(`[
+		{"idLinea":53,"desc_linea":"C-10","trayectos":{"MATARO":[{"minutos":"04 min 10.0 s","adaptada":null,"real":"S"}]}},
+		{"idLinea":57,"desc_linea":"C-20","trayectos":{"MATARO":[{"minutos":"07 min 00.0 s","adaptada":null,"real":"S"}]}},
+		{"idLinea":59,"desc_linea":"C-30","trayectos":{"MATARO":[{"minutos":"11 min 30.0 s","adaptada":null,"real":"S"}]}},
+		{"idLinea":68,"desc_linea":"E11.1","trayectos":{"MATARO":[{"minutos":"15 min 00.0 s","adaptada":null,"real":"S"}]}}
+	]`)
+	etas, err := parseMovStopTimes(body)
+	if err != nil {
+		t.Fatalf("parseMovStopTimes: %v", err)
+	}
+	p := &movPoller{
+		lineIDs: lineIDs,
+		preds:   map[[3]int]movPrediction{},
+		obs:     map[int]movStopObs{},
+	}
+	now := time.Now()
+	p.record(static, stopID, etas, now)
+
+	obs, ok := p.obs[stopID]
+	if !ok {
+		t.Fatalf("expected p.obs[%d] to be populated", stopID)
+	}
+	for _, id := range lineIDs {
+		pr, ok := p.preds[[3]int{id, 1, stopID}]
+		if !ok || len(pr.EtaSec) == 0 {
+			t.Errorf("line %d missing prediction after single stop-7340 fan-out", id)
+		}
+		if !obs.Lines[id].Live {
+			t.Errorf("line %d expected Live=true in p.obs[%d].Lines", id, stopID)
+		}
+	}
+}

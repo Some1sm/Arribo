@@ -9,7 +9,9 @@ package main
 //                                               (id, name, coordinates, km)
 //   /api/json/GetTiemposParada/ca/<stop>/<line>/0
 //                                               the next buses at a stop, for
-//                                               every line serving it
+//                                               every line serving it (any
+//                                               valid line id works; 0 returns
+//                                               an empty "N" placeholder)
 //
 // This poller asks for those, politely: one request at a time, at least
 // movMinGap apart (the site's robots.txt asks for a 10 s crawl delay, and a
@@ -31,8 +33,9 @@ package main
 //
 // Opt-in with ARRIBO_MOVENTIS=1. ARRIBO_MOVENTIS_LINES lists the line ids to
 // follow (default: the seven lines through Mataró). The request budget is
-// what limits it: a line costs about one request per movStopSpacingKm of
-// route, and every request takes movMinGap.
+// what limits it: movSamples dedupes by stop so each sampled stop costs one
+// request per cycle it is asked (fanning the multi-line board out to every
+// followed line in record), and every request takes movMinGap.
 
 import (
 	"context"
@@ -262,9 +265,9 @@ type movStats struct {
 	LastError                   string
 	CycleStarted                time.Time
 	LastCycleSec                float64
-	SampledStops                int // stops picked by movSamples for a cycle
-	SkippedStops                int // of the last cycle's samples, not asked (no bus due)
-	AskedStops                  int // of the last cycle's samples, asked
+	SampledStops                int // unique stops picked by movSamples for a cycle (1 request each)
+	SkippedStops                int // of the last cycle's sampled stops, not asked (no bus due)
+	AskedStops                  int // of the last cycle's sampled stops, asked (1 request each)
 }
 
 var movLive atomic.Pointer[movPoller]
@@ -1234,7 +1237,10 @@ func (p *movPoller) retryMissing(ctx context.Context, s *movStatic) *movStatic {
 
 // --------------------------------------------------------------- polling
 
-// movSample is one stop to ask, with a followed line serving it.
+// movSample is one unique stop to ask. LineID rides along for the
+// GetTiemposParada path segment (which must be a valid line id — 0 returns
+// an empty "N" placeholder — even though the response includes every line
+// serving the stop).
 type movSample struct {
 	StopID, LineID int
 }
@@ -1587,8 +1593,9 @@ func movSleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// record stores a stop's predictions for the followed lines. A followed line
-// at the stop with no tracked bus clears the stop (no bus is coming soon).
+// record fans a single multi-line stop board out to every followed line at
+// stopID. A followed line at the stop with no tracked bus clears its entry
+// for the stop (no bus is coming soon).
 func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.Time) {
 	if p.sched != nil {
 		p.sched.record(stopID, etas, at)

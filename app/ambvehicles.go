@@ -35,12 +35,13 @@ import (
 )
 
 const (
-	ambVehURL      = "https://api.ambmobilitat.cat/v2/bus/vehicles"
-	ambVehGap      = 20 * time.Second
-	ambVehMaxAge   = 90 * time.Second // live GPS cutoff: older than this switches to dead-reckoning estimate
-	ambVehCarryMax = 10 * time.Minute // keep extrapolating from last live GPS up to this long between pings
-	ambVehSaveGap  = 40 * time.Second // throttle disk snapshots of tracked buses
-	ambDedupKm     = 2.5              // suppress Moventis stop-prediction estimate within this radius of an AMB bus
+	ambVehURL       = "https://api.ambmobilitat.cat/v2/bus/vehicles"
+	ambVehGap       = 20 * time.Second
+	ambVehMaxAge    = 90 * time.Second // live GPS cutoff: older than this switches to dead-reckoning estimate
+	ambVehCarryMax  = 10 * time.Minute // keep extrapolating from last live GPS up to this long between pings
+	ambVehSaveGap   = 40 * time.Second // throttle disk snapshots of tracked buses
+	ambDedupKm      = 6.0              // suppress Moventis stop-prediction estimate within this haversine radius of an AMB bus
+	ambDedupAheadKm = 8.5              // suppress Moventis stop-prediction estimate up to this far ahead along-route of an AMB bus
 )
 
 // ambVeh is one bus of a followed line, from /bus/vehicles.
@@ -428,8 +429,26 @@ func movVehiclesWithAMB(s *movStatic, lineIDs []int, preds map[[3]int]movPredict
 	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
 		return est
 	}
-	type ambPt struct{ lat, lon float64 }
+	type ambPt struct {
+		lat, lon float64
+		km       float64
+		hasKm    bool
+	}
 	ambCoords := map[[2]string][]ambPt{}
+	routeByLineDir := map[[2]string]*movRoute{}
+	for _, id := range lineIDs {
+		code := s.Lines[id].Code
+		if code == "" {
+			continue
+		}
+		for i := range s.Routes[id] {
+			rt := &s.Routes[id][i]
+			dirKey := [2]string{code, numToString(float64(movDirectionOf(s.Routes[id], rt.Trayecto)))}
+			if _, exists := routeByLineDir[dirKey]; !exists {
+				routeByLineDir[dirKey] = rt
+			}
+		}
+	}
 	var ambOut []any
 	for _, id := range lineIDs {
 		line := s.Lines[id]
@@ -446,7 +465,14 @@ func movVehiclesWithAMB(s *movStatic, lineIDs []int, preds map[[3]int]movPredict
 				continue
 			}
 			key := [2]string{line.Code, jsString(obj.Get("directionId"))}
-			ambCoords[key] = append(ambCoords[key], ambPt{lat: obj.Num("lat"), lon: obj.Num("lon")})
+			pt := ambPt{lat: obj.Num("lat"), lon: obj.Num("lon")}
+			if rt := routeByLineDir[key]; rt != nil {
+				if km, ok := movKmNear(*rt, pt.lat, pt.lon); ok {
+					pt.km = km
+					pt.hasKm = true
+				}
+			}
+			ambCoords[key] = append(ambCoords[key], pt)
 			ambOut = append(ambOut, obj)
 		}
 	}
@@ -467,9 +493,20 @@ func movVehiclesWithAMB(s *movStatic, lineIDs []int, preds map[[3]int]movPredict
 			continue
 		}
 		elat, elon := o.Num("lat"), o.Num("lon")
+		estKm, hasEstKm := 0.0, false
+		if rt := routeByLineDir[key]; rt != nil {
+			estKm, hasEstKm = movKmNear(*rt, elat, elon)
+		}
 		dup := false
 		for _, pt := range pts {
 			if haversineKm(elat, elon, pt.lat, pt.lon) <= ambDedupKm {
+				dup = true
+				break
+			}
+			// Stop-prediction estimates use a conservative cruise speed and
+			// age between poll cycles, which can place them several km ahead
+			// of the real GPS bus on interurban corridors like C-10.
+			if hasEstKm && pt.hasKm && estKm >= pt.km && estKm-pt.km <= ambDedupAheadKm {
 				dup = true
 				break
 			}
@@ -526,6 +563,10 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 	lat, lon := v.Lat, v.Lon
 	bearingVal := 0.0
 	dirID := v.Dir
+	if dirID > 0 {
+		// Normalize 1-based AMB route suffix to 0-based movDirectionOf when rt == nil.
+		dirID = v.Dir - 1
+	}
 	var totalProgress any = nil
 	var fromSeq any = nil
 	var fromStop any = nil

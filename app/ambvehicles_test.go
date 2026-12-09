@@ -220,6 +220,57 @@ func TestAmbSpatialDedupKeepsDistantSecondBus(t *testing.T) {
 	}
 }
 
+func TestAmbDedupSuppressesForwardDriftedEstimates(t *testing.T) {
+	// C-10 corridor (~30 km): 3 live AMB GPS buses at km 2, 12, 22.
+	// Aged / slow-speed stop predictions place 3 estimated buses ~4–5 km IN
+	// FRONT of each real bus (km 6.5, 16.5, 26.5). They must all be
+	// suppressed so the user sees 3 real-time buses, not 6.
+	rt1 := movRoute{LineID: 53, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+		{ID: 1, Name: "S0", Lat: 41.550, Lon: 2.450, Km: 0},
+		{ID: 2, Name: "S7", Lat: 41.505, Lon: 2.385, Km: 7.0},
+		{ID: 3, Name: "S17", Lat: 41.445, Lon: 2.295, Km: 17.0},
+		{ID: 4, Name: "S27", Lat: 41.385, Lon: 2.205, Km: 27.0},
+	}}
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rt1}},
+	}
+	now := time.Now()
+	lat1, lon1, _ := movAt(rt1, 2.0)
+	lat2, lon2, _ := movAt(rt1, 12.0)
+	lat3, lon3, _ := movAt(rt1, 22.0)
+	p := &ambVehPoller{}
+	p.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"c10": {
+			{Line: "C-10", Dir: 1, Lat: lat1, Lon: lon1, VehID: "1101", ObservedAt: now},
+			{Line: "C-10", Dir: 1, Lat: lat2, Lon: lon2, VehID: "1102", ObservedAt: now},
+			{Line: "C-10", Dir: 1, Lat: lat3, Lon: lon3, VehID: "1103", ObservedAt: now},
+		},
+	}})
+	ambVehLive.Store(p)
+	t.Cleanup(func() { ambVehLive.Store(nil) })
+
+	// Predictions that cause 3 countdown drops ~4.5 km ahead of each AMB bus.
+	preds := map[[3]int]movPrediction{
+		{53, 1, 2}: {LineID: 53, Trayecto: 1, StopID: 2, EtaSec: []float64{120}, At: now},
+		{53, 1, 3}: {LineID: 53, Trayecto: 1, StopID: 3, EtaSec: []float64{90}, At: now},
+		{53, 1, 4}: {LineID: 53, Trayecto: 1, StopID: 4, EtaSec: []float64{60}, At: now},
+	}
+	out := movVehiclesWithAMB(s, []int{53}, preds, now)
+	var realN, estN int
+	for _, raw := range out {
+		o := raw.(*Obj)
+		if truthy(o.Get("isRealTime")) {
+			realN++
+		} else {
+			estN++
+		}
+	}
+	if realN != 3 || estN != 0 {
+		t.Fatalf("expected 3 real AMB buses and 0 duplicate forward estimates; got real=%d est=%d (%s)", realN, estN, toJSON(out))
+	}
+}
+
 func countReal(vs []any, real bool) int {
 	n := 0
 	for _, v := range vs {
