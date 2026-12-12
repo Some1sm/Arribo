@@ -20,9 +20,28 @@ jobs:
       image: golang:1.26-alpine
     env:
       CGO_ENABLED: "0"
+      GOCACHE: /root/.cache/go-build
+      GOMODCACHE: /go/pkg/mod
     steps:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
+
+      - name: Ensure Node.js for cache action
+        shell: sh
+        run: |
+          if ! command -v node >/dev/null 2>&1; then
+            apk add --no-cache nodejs
+          fi
+
+      - name: Cache Go modules and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('app/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
 
       - name: gofmt, go vet, and go test
         shell: sh
@@ -42,9 +61,28 @@ jobs:
       image: golang:1.26
     env:
       CGO_ENABLED: "1"
+      GOCACHE: /root/.cache/go-build
+      GOMODCACHE: /go/pkg/mod
     steps:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
+
+      - name: Ensure Node.js for cache action
+        shell: sh
+        run: |
+          if ! command -v node >/dev/null 2>&1; then
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
+          fi
+
+      - name: Cache Go modules and race build
+        uses: actions/cache@v4
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: ${{ runner.os }}-go-race-${{ hashFiles('app/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-race-
 
       - name: go test -race
         shell: sh
@@ -62,11 +100,21 @@ jobs:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
 
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: /root/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
       - name: Syntax, lint, tests, docs
         shell: sh
+        env:
+          ARRIBO_LIVE_TESTS: ${{ github.event_name != 'pull_request' && '1' || '0' }}
         run: |
           set -e
-          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --cache /root/.npm
           npm run test:syntax
           npm run lint
           npm test
@@ -103,13 +151,13 @@ jobs:
       - name: Wait for the container to be healthy
         shell: sh
         run: |
-          for i in $(seq 1 40); do
+          for i in $(seq 1 120); do
             status=$(docker inspect -f '{{.State.Health.Status}}' arribo 2>/dev/null || echo missing)
             if [ "$status" = "healthy" ]; then
               echo ">>> arribo is healthy"
               exit 0
             fi
-            sleep 3
+            sleep 1
           done
           echo ">>> arribo is not healthy after 2 minutes (status: $status). Last log lines:"
           docker logs --tail 40 arribo 2>&1

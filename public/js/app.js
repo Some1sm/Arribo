@@ -1768,8 +1768,10 @@ class TransitApp {
           const rawText = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/, '').trim();
           if (rawText.toLowerCase().includes('regulaci') || (d.delayBadgeText && d.delayBadgeText.includes('⏱️'))) {
             delayBadge = `<span class="fav-status-badge status-regulation">${this.esc(t('fav.regulation'))}</span>`;
-          } else if (rawText.toLowerCase().includes('retard') || (d.delayMinutes && d.delayMinutes > 2)) {
-            delayBadge = `<span class="fav-status-badge status-delay">+${d.delayMinutes || 3}m</span>`;
+          } else if (rawText.toLowerCase().includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) {
+            delayBadge = `<span class="fav-status-badge status-delay">+${d.delayMinutes || 4}m</span>`;
+          } else if (d.delayMinutes && d.delayMinutes > 0) {
+            delayBadge = `<span class="fav-status-badge status-ontime">+${d.delayMinutes}m</span>`;
           } else {
             delayBadge = `<span class="fav-status-badge status-ontime">${this.esc(t('dep.onTime'))}</span>`;
           }
@@ -3300,7 +3302,7 @@ class TransitApp {
       const isEarlyBand = dep.delayStatus ? dep.delayStatus === 'early' : rawDelayMins <= -1;
       const delayText = isDelayedBand
         ? t('dep.late', { n: rawDelayMins })
-        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : t('dep.onTime'));
+        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : t('dep.onTime'))));
 
       const isLiveOrEstimated = Boolean(dep.isRealTime || dep.isEstimated || dep.vehicleId);
       const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(dep, targetStopSeq, targetStopId, idx) : null;
@@ -5364,7 +5366,7 @@ class TransitApp {
       const isEarlyBand = d.delayStatus ? d.delayStatus === 'early' : rawDelayMins <= -1;
       const delayText = isDelayedBand
         ? t('dep.late', { n: rawDelayMins })
-        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : t('dep.onTime'));
+        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : t('dep.onTime'))));
 
       const isLiveOrEstimated = Boolean(d.isRealTime || d.isEstimated || d.vehicleId);
       const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(d, stopSeq, stopId, idx) : null;

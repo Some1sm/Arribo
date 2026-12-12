@@ -1,12 +1,12 @@
 package main
 
 import (
-	"os"
 	"testing"
 	"time"
 )
 
 func TestParseMovDuration(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want float64
@@ -29,6 +29,7 @@ func TestParseMovDuration(t *testing.T) {
 }
 
 func TestParseLleidaStopTimes(t *testing.T) {
+	t.Parallel()
 	body := []byte(`[
 		{"idLinea":129,"desc_linea":"1 - INTERIOR","trayectos":{"ESTACIO":[{"minutos":"5 min 30 s","real":"S"}]}},
 		{"idLinea":132,"desc_linea":"4 - PARDINYES","trayectos":{"MARIOLA":[{"minutos":"12 min 00 s","real":"N"},{"minutos":"01 h 00 min 10 s","real":"S"}]}}
@@ -51,6 +52,7 @@ func TestParseLleidaStopTimes(t *testing.T) {
 }
 
 func TestLleidaEstimateAndHubPick(t *testing.T) {
+	t.Parallel()
 	op := &rtCatalogOp{
 		AgencyID: movLleidaAgencyID,
 		Mode:     "bus",
@@ -113,18 +115,12 @@ func TestLleidaEstimateAndHubPick(t *testing.T) {
 }
 
 func TestEmtTarragonaSourceGate(t *testing.T) {
-	origFlag := os.Getenv("ARRIBO_TARRAGONA")
-	origKey := os.Getenv("NAP_API_KEY")
-	defer func() {
-		_ = os.Setenv("ARRIBO_TARRAGONA", origFlag)
-		_ = os.Setenv("NAP_API_KEY", origKey)
-	}()
-	_ = os.Setenv("ARRIBO_TARRAGONA", "0")
-	_ = os.Setenv("NAP_API_KEY", "testkey")
+	t.Setenv("ARRIBO_TARRAGONA", "0")
+	t.Setenv("NAP_API_KEY", "testkey")
 	if _, ok := emtTarragonaSource(); ok {
 		t.Fatal("expected emtTarragonaSource disabled when ARRIBO_TARRAGONA=0")
 	}
-	_ = os.Setenv("ARRIBO_TARRAGONA", "1")
+	t.Setenv("ARRIBO_TARRAGONA", "1")
 	src, ok := emtTarragonaSource()
 	if !ok || src.AgencyID != emtTarragonaAgencyID || !src.noHistory {
 		t.Fatalf("unexpected emtTarragonaSource: ok=%v src=%+v", ok, src)
@@ -132,6 +128,7 @@ func TestEmtTarragonaSourceGate(t *testing.T) {
 }
 
 func TestBuildRailRoutesJSON(t *testing.T) {
+	t.Parallel()
 	op := &rtCatalogOp{
 		AgencyID: movLleidaAgencyID,
 		Mode:     "bus",

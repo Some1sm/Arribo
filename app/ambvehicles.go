@@ -482,7 +482,7 @@ func movVehiclesWithAMB(s *movStatic, lineIDs []int, preds map[[3]int]movPredict
 			continue
 		}
 		for _, v := range vs {
-			obj := ambVehicleJSON(s, id, line, v, snap.At, now)
+			obj := ambVehicleJSONWithPreds(s, id, line, v, preds, snap.At, now)
 			if obj == nil {
 				continue
 			}
@@ -540,14 +540,21 @@ func movVehiclesWithAMB(s *movStatic, lineIDs []int, preds map[[3]int]movPredict
 	return append(out, ambOut...)
 }
 
-// ambVehicleJSON builds one AMB bus in the shape movVehicleJSON uses. When
-// AMB reported the bus within ambVehMaxAge it is emitted as measured GPS
-// (isRealTime: true, positionSource: "operator_gps"). If AMB temporarily
-// dropped it between pings (up to ambVehCarryMax), it is projected forward
-// along the matched route from its last GPS position and marked honestly as
-// estimated (isEstimated: true, positionSource: "gps_extrapolated"). Returns
-// nil if the bus expired or its projection passed the terminus.
+// ambVehicleJSON builds one AMB bus in the shape movVehicleJSON uses.
 func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now time.Time) *Obj {
+	return ambVehicleJSONWithPreds(s, id, line, v, nil, snapAt, now)
+}
+
+// ambVehicleJSONWithPreds builds one AMB bus, optionally matching live Moventis
+// predictions and timetable schedules to report delayMins / delayStatus /
+// delayBadgeText alongside measured speed. When AMB reported the bus within
+// ambVehMaxAge it is emitted as measured GPS (isRealTime: true, positionSource:
+// "operator_gps"). If AMB temporarily dropped it between pings (up to
+// ambVehCarryMax), it is projected forward along the matched route from its
+// last GPS position and marked honestly as estimated (isEstimated: true,
+// positionSource: "gps_extrapolated"). Returns nil if the bus expired or its
+// projection passed the terminus.
+func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds map[[3]int]movPrediction, snapAt, now time.Time) *Obj {
 	obsAt := v.ObservedAt
 	if obsAt.IsZero() {
 		obsAt = snapAt
@@ -633,8 +640,11 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 			return nil
 		}
 	}
+	busKm := 0.0
+	busIdx := -1
 	if rt != nil && len(rt.Stops) >= 2 {
 		if km, _, _, ok := movKmNearDir(*rt, lat, lon, v.Bearing, v.HasBearing); ok {
+			busKm = km
 			endKm := rt.Stops[len(rt.Stops)-1].Km
 			if endKm > rt.Stops[0].Km {
 				pct := math.Round((km - rt.Stops[0].Km) / (endKm - rt.Stops[0].Km) * 100)
@@ -648,6 +658,7 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 				}
 				idx = i
 			}
+			busIdx = idx
 			fromSeq = float64(idx + 1)
 			fromStop = strOrNil(rt.Stops[idx].Name)
 			if idx+1 < len(rt.Stops) {
@@ -658,8 +669,39 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 		}
 	}
 
+	var speedVal any = nil
+	hasSpeed := false
+	if isLive && !isTerminalLayover && v.SpeedKmh > 0 {
+		speedVal = jsRound(v.SpeedKmh)
+		hasSpeed = true
+	}
+
+	etaAge := math.Max(0, age.Seconds())
+	if !isLive {
+		etaAge = 0 // projKm already extrapolated forward to now
+	}
+	var delayMins any = nil
+	delayStatus := "unknown"
+	delayBadge := "Sense dada de retard"
+	delayFormatted := "Sense dada de retard"
+	var delaySource any = nil
+	if isTerminalLayover {
+		delayStatus = "regulating"
+		delayBadge = "Regulant"
+		delayFormatted = "Regulant"
+	} else if busIdx >= 0 {
+		dMins, dStatus, dBadge, dFmt, dSrc := ambEstimateBusDelay(s, id, rt, busKm, busIdx, v, etaAge, preds, now)
+		if dMins != nil {
+			delayMins = dMins
+			delayStatus = dStatus
+			delayBadge = dBadge
+			delayFormatted = dFmt
+			delaySource = strOrNil(dSrc)
+		}
+	}
+
 	ageSec := math.Max(0, age.Seconds())
-	return O(
+	o := O(
 		"id", "AMB_MOV_"+code+"_"+v.VehID,
 		"agencyId", movAgencyID,
 		"mode", "bus",
@@ -690,9 +732,116 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 		"isTheoretical", false,
 		"positionSource", posSource,
 		"predictionAgeSec", jsRound(ageSec),
-		"delayMins", nil,
+		"hasSpeed", hasSpeed,
+		"delayMins", delayMins,
+		"delayMinutes", delayMins,
+		"delayStatus", delayStatus,
+		"delayBadgeText", delayBadge,
+		"delayFormatted", delayFormatted,
+		"delaySource", delaySource,
 		"stale", isStale,
 	)
+	if speedVal != nil {
+		o.Set("speedKmh", speedVal)
+	}
+	return o
+}
+
+// movFormatDelayText formats a bus delay status and minute offset for popups.
+func movFormatDelayText(status string, dMins any) string {
+	if status == "regulating" {
+		return "Regulant"
+	}
+	if dMins == nil || status == "" || status == "unknown" {
+		return "Sense dada de retard"
+	}
+	m := jsNumber(dMins)
+	switch {
+	case m > 3:
+		return "+" + numToString(m) + " min retard"
+	case m < -1:
+		return numToString(m) + " min avançat"
+	case m == 0:
+		return "Puntual"
+	case m > 0:
+		return "+" + numToString(m) + " min"
+	default:
+		return numToString(m) + " min"
+	}
+}
+
+// ambEstimateBusDelay computes live delay for an AMB bus by projecting its ETA
+// across the next upcoming stops (matching Moventis stop predictions within
+// +/- 4 min when available) and comparing against the stop timetable.
+func ambEstimateBusDelay(s *movStatic, id int, rt *movRoute, busKm float64, idx int, v ambVeh, ageSec float64, preds map[[3]int]movPrediction, now time.Time) (delayMins any, delayStatus, delayBadge, delayFormatted, delaySource string) {
+	if s == nil || rt == nil || idx < 0 || idx+1 >= len(rt.Stops) {
+		return nil, "unknown", "Sense dada de retard", "Sense dada de retard", ""
+	}
+	p := movLive.Load()
+	dirStr := numToString(float64(movDirectionOf(s.Routes[id], rt.Trayecto)))
+	speedKmh := v.SpeedKmh
+	if speedKmh < 12 || speedKmh > 65 {
+		speedKmh = movDefaultSpeedKmh
+	}
+	speedKmh = math.Max(18, math.Min(50, speedKmh))
+
+	var fallbackDMins any
+	var fallbackStatus, fallbackBadge, fallbackFmt, fallbackSrc string
+
+	limit := idx + 10
+	if limit >= len(rt.Stops) {
+		limit = len(rt.Stops) - 1
+	}
+	for i := idx + 1; i <= limit; i++ {
+		st := rt.Stops[i]
+		remKm := math.Max(0, st.Km-busKm)
+		stopsBetween := i - idx - 1
+		if stopsBetween < 0 {
+			stopsBetween = 0
+		}
+		gpsEtaSec := (remKm/speedKmh)*3600 + float64(stopsBetween)*15 - ageSec
+		if gpsEtaSec < 0 {
+			gpsEtaSec = 0
+		}
+		if gpsEtaSec > 90*60 {
+			break
+		}
+		expected := now.Add(time.Duration(gpsEtaSec) * time.Second)
+		matchedPred := false
+		if pr, ok := preds[[3]int{id, rt.Trayecto, st.ID}]; ok && len(pr.EtaSec) > 0 {
+			prAge := now.Sub(pr.At).Seconds()
+			if prAge >= -5 && prAge <= movObsMaxAge.Seconds() {
+				bestDiff := 240.0
+				for _, sec := range pr.EtaSec {
+					left := sec - prAge
+					if left < -movPassedTolSec {
+						continue
+					}
+					left = math.Max(0, left)
+					if diff := math.Abs(left - gpsEtaSec); diff <= bestDiff {
+						bestDiff = diff
+						expected = now.Add(time.Duration(left) * time.Second)
+						matchedPred = true
+					}
+				}
+			}
+		}
+		_, hasMatch, _, _, dMins, dStatus, dBadge, dSrc := movEstimateDelay(p, id, st.ID, dirStr, s.Routes[id], expected, now, nil)
+		if !hasMatch || dMins == nil {
+			continue
+		}
+		dFmt := movFormatDelayText(dStatus, dMins)
+		if matchedPred {
+			return dMins, dStatus, dBadge, dFmt, dSrc
+		}
+		if fallbackDMins == nil {
+			fallbackDMins, fallbackStatus, fallbackBadge, fallbackFmt, fallbackSrc = dMins, dStatus, dBadge, dFmt, dSrc
+		}
+	}
+	if fallbackDMins != nil {
+		return fallbackDMins, fallbackStatus, fallbackBadge, fallbackFmt, fallbackSrc
+	}
+	return nil, "unknown", "Sense dada de retard", "Sense dada de retard", ""
 }
 
 // movAngleDiff returns the smallest angular difference in degrees [0, 180].

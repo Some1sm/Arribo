@@ -1,9 +1,10 @@
 # Stage 1: minified copies of the browser JS/CSS (the repository keeps the readable sources).
 # The copy lives in dist/public because minify_public.js refuses the public/ next to it.
+# Keep the node digest in sync with .forgejo/workflows/deploy.yaml.
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS assets
 WORKDIR /build
 COPY package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY scripts/minify_public.js ./scripts/minify_public.js
 COPY public ./dist/public
 RUN node scripts/minify_public.js dist/public
@@ -12,9 +13,11 @@ RUN node scripts/minify_public.js dist/public
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY app/go.mod app/go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY app/ ./
-RUN CGO_ENABLED=0 GOAMD64=v1 go build -trimpath -ldflags="-s -w" -o /out/arribo . \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOAMD64=v1 go build -trimpath -ldflags="-s -w" -o /out/arribo . \
  && mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp
 
 # Stage 3: runtime. No shell, no package manager: the binary, the CA bundle
@@ -38,7 +41,7 @@ ENV PORT=3000 TZ=Europe/Madrid ARRIBO_ROOT=/app
 USER 1000:1000
 EXPOSE 3000
 
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=15s \
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=15s --start-interval=3s \
   CMD ["/app/arribo", "healthcheck"]
 
 ENTRYPOINT ["/app/arribo"]

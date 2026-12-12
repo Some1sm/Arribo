@@ -1,12 +1,12 @@
 package main
 
 import (
-	"os"
 	"testing"
 	"time"
 )
 
 func TestParseReusETA(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		body string
 		mins int
@@ -28,6 +28,7 @@ func TestParseReusETA(t *testing.T) {
 }
 
 func TestReusNumericStopID(t *testing.T) {
+	t.Parallel()
 	if got := reusNumericStopID("REU_042"); got != "42" {
 		t.Fatalf("reusNumericStopID(REU_042) = %q, want 42", got)
 	}
@@ -40,6 +41,7 @@ func TestReusNumericStopID(t *testing.T) {
 }
 
 func TestReusEstimateLineBuses(t *testing.T) {
+	t.Parallel()
 	route := rtRoute{Code: "L10", Name: "Montserrat - Barri Gaudí", Color: "#c8102e"}
 	prof := &rtLineProfile{
 		Code: "L10",
@@ -64,6 +66,7 @@ func TestReusEstimateLineBuses(t *testing.T) {
 }
 
 func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
+	t.Parallel()
 	if !matchGtfsRouteFilter(tusSabadellFilter, "TUS_109", "TUS_979") {
 		t.Error("expected TUS_109 to match tusSabadellFilter")
 	}
@@ -86,18 +89,12 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 }
 
 func TestCataloniaUrbanSourcesGate(t *testing.T) {
-	origFlag := os.Getenv("ARRIBO_CATALONIA_URBAN")
-	origKey := os.Getenv("NAP_API_KEY")
-	defer func() {
-		_ = os.Setenv("ARRIBO_CATALONIA_URBAN", origFlag)
-		_ = os.Setenv("NAP_API_KEY", origKey)
-	}()
-	_ = os.Setenv("ARRIBO_CATALONIA_URBAN", "0")
-	_ = os.Setenv("NAP_API_KEY", "testkey")
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "0")
+	t.Setenv("NAP_API_KEY", "testkey")
 	if got := cataloniaUrbanSources(); len(got) != 0 {
 		t.Fatalf("expected 0 sources when disabled, got %d", len(got))
 	}
-	_ = os.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
 	got := cataloniaUrbanSources()
 	if len(got) != 4 {
 		t.Fatalf("expected 4 Catalonia urban sources, got %d", len(got))

@@ -602,3 +602,57 @@ func TestExtrapolatePolylinePositionUsesBearingOnOverlappingCorridor(t *testing.
 		t.Fatalf("expected westward extrapolation on return pass (lon < 2.4080), got lon=%v", est.Lon)
 	}
 }
+
+func TestAmbVehicleExposesSpeedAndComputesDelayFromStopSchedule(t *testing.T) {
+	rt1 := movRoute{
+		LineID: 53, Trayecto: 2, Dest: "MATARÓ",
+		Stops: []movStop{
+			{ID: 19946, Name: "La Pau", Lat: 41.423, Lon: 2.206, Km: 0},
+			{ID: 7192, Name: "Francesc Macià", Lat: 41.490, Lon: 2.360, Km: 10.0},
+			{ID: 7195, Name: "Pomar de Baix", Lat: 41.505, Lon: 2.385, Km: 12.5},
+		},
+	}
+	now := time.Date(2026, 12, 12, 15, 51, 0, 0, madrid)
+	sched := newMovSchedStore(t.TempDir())
+	// Stop 7195 official schedule is 16:07; Moventis predicts arrival in 21 min (16:12 -> +5 min late).
+	sched.record(7195, []movStopETA{
+		{LineID: 53, Dest: "(C10) BCN - MATARÓ (PER LA NII)", Sched: []string{"16:07", "17:35"}},
+	}, now)
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rt1}},
+	}
+	mp := &movPoller{
+		lineIDs: []int{53},
+		static:  s,
+		sched:   sched,
+		preds: map[[3]int]movPrediction{
+			{53, 2, 7195}: {LineID: 53, Trayecto: 2, StopID: 7195, EtaSec: []float64{21 * 60}, At: now},
+		},
+		obs: map[int]movStopObs{},
+	}
+	mp.publish(now)
+	movLive.Store(mp)
+	t.Cleanup(func() { movLive.Store(nil) })
+
+	// Bus near km 1.0 (~11.5 km from 7195 at 34 km/h -> ~20 min GPS ETA, within +/-4 min of 21 min pred).
+	lat, lon, _ := movAt(rt1, 1.0)
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"c10": {{Line: "C-10", Dir: 2, Lat: lat, Lon: lon, VehID: "1102", SpeedKmh: 34.4, ObservedAt: now}},
+	}})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(nil) })
+
+	buses := movLineBuses("C-10", "both", now)
+	if len(buses) != 1 {
+		t.Fatalf("expected 1 C-10 bus, got %d (%s)", len(buses), toJSON(buses))
+	}
+	b := buses[0].(*Obj)
+	if !truthy(b.Get("hasSpeed")) || b.Num("speedKmh") != 34 {
+		t.Fatalf("expected live speedKmh=34 hasSpeed=true, got speedKmh=%v hasSpeed=%v", b.Get("speedKmh"), b.Get("hasSpeed"))
+	}
+	if b.Num("delayMins") != 5 || b.Num("delayMinutes") != 5 || jsString(b.Get("delayStatus")) != "delayed" {
+		t.Fatalf("expected +5 min delayed from upcoming stop 7195, got %s", toJSON(b))
+	}
+}

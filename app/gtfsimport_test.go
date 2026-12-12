@@ -55,6 +55,7 @@ func baseValidFeed() map[string]string {
 
 // 1. BOM on the first header, quoted field with a comma, columns in non-standard order.
 func TestGtfsImport_BOM_Quotes_ColumnOrder(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "bom_quotes.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -91,6 +92,7 @@ func TestGtfsImport_BOM_Quotes_ColumnOrder(t *testing.T) {
 
 // 2. 25:10:00 time, empty arrival_time falling back to departure and vice versa, both empty -> NULL.
 func TestGtfsImport_Time25HoursAndFallbacks(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "times.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -155,6 +157,7 @@ func TestGtfsImport_Time25HoursAndFallbacks(t *testing.T) {
 // 3. bbox filter: trip with one stop inside keeps ALL its stops and parent stations;
 // trip fully outside is dropped along with its unused stop, route, agency, service.
 func TestGtfsImport_BBoxFilter(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "bbox.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -257,6 +260,7 @@ func TestGtfsImport_BBoxFilter(t *testing.T) {
 
 // 4. calendar_dates-only feed (no calendar.txt).
 func TestGtfsImport_CalendarDatesOnly(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "calendar_dates_only.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -298,6 +302,7 @@ func TestGtfsImport_CalendarDatesOnly(t *testing.T) {
 
 // 5. Missing required file -> error and no output file left behind.
 func TestGtfsImport_MissingRequiredFile(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "missing_stop_times.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -339,6 +344,7 @@ func TestGtfsImport_MissingRequiredFile(t *testing.T) {
 
 // 6. That out.db is created by rename (no .tmp left).
 func TestGtfsImport_AtomicRenameNoTmpLeft(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "valid.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -361,6 +367,7 @@ func TestGtfsImport_AtomicRenameNoTmpLeft(t *testing.T) {
 
 // 7. CLI usage errors: bad args, unknown flags, invalid bbox.
 func TestGtfsImport_CLIUsage(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "valid.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -387,6 +394,7 @@ func TestGtfsImport_CLIUsage(t *testing.T) {
 
 // 8. Output metadata and created indexes.
 func TestGtfsImport_MetadataAndIndexes(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "meta.zip")
 	outDB := filepath.Join(tmpDir, "out.db")
@@ -458,6 +466,7 @@ func TestGtfsImport_MetadataAndIndexes(t *testing.T) {
 
 // 9. Finite lat/lon with (0,0) coordinate stop.
 func TestGtfsImport_ZeroCoordinateStop(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	zipPath := filepath.Join(tmpDir, "zero_coords.zip")
 	outDB := filepath.Join(tmpDir, "out.db")

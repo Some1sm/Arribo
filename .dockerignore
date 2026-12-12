@@ -20,3 +20,9 @@ data/cities/mataro/avanza_raw_timetables.json
 docs
 prompts
 .agents
+.forgejo
+*.md
+eslint.config.js
+vercel.json
+.gitattributes
+app/*_test.go

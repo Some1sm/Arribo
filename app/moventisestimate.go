@@ -88,7 +88,7 @@ func movEstimate(s *movStatic, lineIDs []int, preds map[[3]int]movPrediction, no
 					} else {
 						km = math.Min(math.Max(km, prev.stop.Km), pt.stop.Km)
 					}
-					b := movVehicleJSON(line, rt, pt, km, now)
+					b := movVehicleJSON(s, line, rt, pt, km, now)
 					b.Set("directionId", numToString(float64(movDirectionOf(s.Routes[id], rt.Trayecto))))
 					out = append(out, b)
 				}
@@ -177,7 +177,7 @@ func movAt(rt movRoute, km float64) (lat, lon, bearing float64) {
 	return st[0].Lat, st[0].Lon, 0
 }
 
-func movVehicleJSON(line movLine, rt movRoute, pt *movPoint, km float64, now time.Time) *Obj {
+func movVehicleJSON(s *movStatic, line movLine, rt movRoute, pt *movPoint, km float64, now time.Time) *Obj {
 	lat, lon, bearing := movAt(rt, km)
 	code := line.Code
 	if code == "" {
@@ -200,6 +200,22 @@ func movVehicleJSON(line movLine, rt movRoute, pt *movPoint, km float64, now tim
 				fromSeq = float64(seq)
 				break
 			}
+		}
+	}
+	var delayMins any = nil
+	delayStatus := "unknown"
+	delayBadge := "Sense dada de retard"
+	delayFormatted := "Sense dada de retard"
+	var delaySource any = nil
+	if s != nil {
+		dirStr := numToString(float64(movDirectionOf(s.Routes[rt.LineID], rt.Trayecto)))
+		expected := now.Add(time.Duration(math.Max(0, pt.t)) * time.Second)
+		if _, hasMatch, _, _, dMins, dStatus, dBadge, dSrc := movEstimateDelay(movLive.Load(), rt.LineID, pt.stop.ID, dirStr, s.Routes[rt.LineID], expected, now, nil); hasMatch && dMins != nil {
+			delayMins = dMins
+			delayStatus = dStatus
+			delayBadge = dBadge
+			delayFormatted = movFormatDelayText(dStatus, dMins)
+			delaySource = strOrNil(dSrc)
 		}
 	}
 	return O(
@@ -231,7 +247,12 @@ func movVehicleJSON(line movLine, rt movRoute, pt *movPoint, km float64, now tim
 		"isTheoretical", false,
 		"positionSource", "stop_predictions",
 		"predictionAgeSec", jsRound(pt.age),
-		"delayMins", nil,
+		"delayMins", delayMins,
+		"delayMinutes", delayMins,
+		"delayStatus", delayStatus,
+		"delayBadgeText", delayBadge,
+		"delayFormatted", delayFormatted,
+		"delaySource", delaySource,
 		"stale", false,
 	)
 }

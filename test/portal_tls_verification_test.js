@@ -359,9 +359,12 @@ console.log('\n📌 Test 4: Verification genuinely fails closed');
 }
 
 // ===========================================================================
-console.log('\n📌 Test 5: The real portal verifies end to end (skipped when offline)');
+console.log('\n📌 Test 5: The real portal verifies end to end (gated by ARRIBO_LIVE_TESTS=1)');
 // ===========================================================================
-{
+if (process.env.ARRIBO_LIVE_TESTS !== '1') {
+  skipped.push('live portal check (set ARRIBO_LIVE_TESTS=1 to enable)');
+  console.log('  ⚠ Test 5 Skipped: ARRIBO_LIVE_TESTS is not 1.');
+} else {
   const result = await new Promise((resolve) => {
     const req = https.get(`https://${PORTAL_HOST}/ca/avisos`, {
       agent: verifiedTls.agentFor(PORTAL_HOST),

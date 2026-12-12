@@ -31,7 +31,8 @@ func movLineBuses(code, direction string, now time.Time) []any {
 	if snap == nil || snap.Static == nil {
 		return out
 	}
-	for _, v := range movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now) {
+	preds := movSnapshotPreds(p, snap)
+	for _, v := range movVehiclesWithAMB(snap.Static, snap.Lines, preds, now) {
 		b := v.(*Obj)
 		if jsString(b.Get("lineCode")) != code {
 			continue
@@ -50,24 +51,35 @@ func movLineBuses(code, direction string, now time.Time) []any {
 		b.Set("direction", dir)
 		b.Set("toStop", b.Get("stopName"))
 		b.Set("ageSec", b.Get("predictionAgeSec"))
-		b.Set("delayMinutes", nil)
-		b.Set("delayStatus", "unknown")
+		hasDelay := b.Get("delayMins") != nil || jsString(b.Get("delayStatus")) == "regulating"
+		if !hasDelay {
+			b.Set("delayMinutes", nil)
+			b.Set("delayStatus", "unknown")
+		} else {
+			b.Set("delayMinutes", b.Get("delayMins"))
+		}
 		b.Set("isGhostVehicle", false)
 		if truthy(b.Get("isRealTime")) {
 			// AMB measured GPS, not a moventis.es prediction.
-			b.Set("delayBadgeText", "Posició GPS")
-			b.Set("delayFormatted", "Posició en temps real")
+			if !hasDelay {
+				b.Set("delayBadgeText", "Posició GPS")
+				b.Set("delayFormatted", "Posició en temps real")
+			}
 			b.Set("agency", ambOperator.Name)
 			b.Set("attribution", ambAttribution)
 		} else if jsString(b.Get("positionSource")) == "gps_extrapolated" {
 			// Dead-reckoning continuation from AMB's last real GPS ping.
-			b.Set("delayBadgeText", "Posició estimada (GPS)")
-			b.Set("delayFormatted", "Posició estimada (últim GPS)")
+			if !hasDelay {
+				b.Set("delayBadgeText", "Posició estimada (GPS)")
+				b.Set("delayFormatted", "Posició estimada (últim GPS)")
+			}
 			b.Set("agency", movOperator.Name)
 			b.Set("attribution", movAttributionText())
 		} else {
-			b.Set("delayBadgeText", "Posició estimada")
-			b.Set("delayFormatted", "Posició estimada")
+			if !hasDelay {
+				b.Set("delayBadgeText", "Posició estimada")
+				b.Set("delayFormatted", "Posició estimada")
+			}
 			b.Set("agency", movOperator.Name)
 			b.Set("attribution", movAttributionText())
 		}
