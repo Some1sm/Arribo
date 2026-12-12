@@ -224,9 +224,11 @@ type movClaimed struct {
 // movTimeClaimed reports whether t falls within 3 minutes of any already-listed
 // live arrival, claimed scheduled slot, or scheduled departure in the same
 // direction.
+const movStopMatchLate = 45 * time.Minute
+
 func movTimeClaimed(dir string, t time.Time, claimed []movClaimed) bool {
 	for _, c := range claimed {
-		if c.dir == dir && math.Abs(t.Sub(c.at).Seconds()) < 180 {
+		if c.dir == dir && math.Abs(t.Sub(c.at).Seconds()) <= 180 {
 			return true
 		}
 	}
@@ -285,7 +287,7 @@ func movInferPriorSched(sched []string, expected, now time.Time) (time.Time, boo
 		return time.Time{}, false
 	}
 	delay := expected.Sub(prev)
-	if delay < time.Minute || delay > movDelayMaxLate {
+	if delay < time.Minute || delay > movStopMatchLate {
 		return time.Time{}, false
 	}
 	return prev, true
@@ -305,7 +307,7 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 
 	var cachedDirTimes []string
 	if len(extraSched) > 0 {
-		matched, hasMatch = matchMovSched(extraSched, expected, movDelayMaxEarly, movDelayMaxLate)
+		matched, hasMatch = matchMovSched(extraSched, expected, movDelayMaxEarly, movStopMatchLate)
 	}
 	if !hasMatch && p != nil && p.sched != nil {
 		if byDest := p.sched.lookup(lineID, stopID, now); len(byDest) > 0 {
@@ -315,7 +317,7 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 				}
 			}
 			if len(cachedDirTimes) > 0 {
-				matched, hasMatch = matchMovSched(cachedDirTimes, expected, movDelayMaxEarly, movDelayMaxLate)
+				matched, hasMatch = matchMovSched(cachedDirTimes, expected, movDelayMaxEarly, movStopMatchLate)
 			}
 		}
 	}
@@ -328,7 +330,7 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 				break
 			}
 		}
-		matched, hasMatch = gc.nearestDepartureForDir(lineID, stopID, gcDir, expected, movDelayMaxEarly, movDelayMaxLate)
+		matched, hasMatch = gc.nearestDepartureForDir(lineID, stopID, gcDir, expected, movDelayMaxEarly, movStopMatchLate)
 	}
 	if !hasMatch {
 		combined := make([]string, 0, len(extraSched)+len(cachedDirTimes))
@@ -456,6 +458,10 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 		}
 	}
 	// Pass 1: live real-time predictions.
+	// Track claims per completed trayecto entry so multiple ETAs within one
+	// trayecto (genuine bunched buses) are kept, while the same bus repeated
+	// under two trayectos destination keys for the same direction is deduped.
+	var prevKeyClaimed []movClaimed
 	for _, e := range etas {
 		if e.LineID != lineID || len(e.EtaSec) == 0 {
 			continue
@@ -463,6 +469,7 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 		dirStr, cleanDest := movMatchRoute(routes, e.Dest)
 		destTitle := strOrNil(cleanDest)
 		dirSched := schedByDir[dirStr]
+		var curKeyClaimed []movClaimed
 		for idx, sec := range e.EtaSec {
 			left := sec - age
 			if left < -movPassedTolSec {
@@ -470,10 +477,17 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 			}
 			left = math.Max(left, 0)
 			at := now.Add(time.Duration(left) * time.Second)
-			claimed = append(claimed, movClaimed{dir: dirStr, at: at})
 			matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, lineID, stopNum, dirStr, routes, at, now, dirSched)
+			if movTimeClaimed(dirStr, at, prevKeyClaimed) || (hasMatch && movTimeClaimed(dirStr, matched, prevKeyClaimed)) {
+				continue
+			}
+			cAt := movClaimed{dir: dirStr, at: at}
+			claimed = append(claimed, cAt)
+			curKeyClaimed = append(curKeyClaimed, cAt)
 			if hasMatch {
-				claimed = append(claimed, movClaimed{dir: dirStr, at: matched})
+				cMatch := movClaimed{dir: dirStr, at: matched}
+				claimed = append(claimed, cMatch)
+				curKeyClaimed = append(curKeyClaimed, cMatch)
 			}
 			var accAny any
 			if idx < len(e.Accessible) && e.Accessible[idx] != nil {
@@ -505,6 +519,7 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 			}
 			deps = append(deps, depObj)
 		}
+		prevKeyClaimed = append(prevKeyClaimed, curKeyClaimed...)
 	}
 	// Pass 2: scheduled times in the same direction not already claimed by a live bus.
 	for _, e := range etas {
@@ -821,10 +836,11 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 		}
 		at := now.Add(time.Duration(etaSec) * time.Second)
 		dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
-		if movTimeClaimed(dirStr, at, claimed) || movTimeClaimed(dirStr, at, newClaimed) {
+		matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, id, stopNum, dirStr, routes, at, now, nil)
+		if movTimeClaimed(dirStr, at, claimed) || movTimeClaimed(dirStr, at, newClaimed) ||
+			(hasMatch && (movTimeClaimed(dirStr, matched, claimed) || movTimeClaimed(dirStr, matched, newClaimed))) {
 			continue
 		}
-		matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, id, stopNum, dirStr, routes, at, now, nil)
 		newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: at})
 		if hasMatch {
 			newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: matched})

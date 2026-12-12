@@ -118,6 +118,10 @@ type SnapResult struct {
 }
 
 func snapPointToPolyline(p LatLon, coords []LatLon) SnapResult {
+	return snapPointToPolylineWithBearing(p, 0, false, coords)
+}
+
+func snapPointToPolylineWithBearing(p LatLon, brg float64, hasBrg bool, coords []LatLon) SnapResult {
 	if len(coords) == 0 {
 		return SnapResult{Lat: p.Lat, Lon: p.Lon}
 	}
@@ -125,7 +129,7 @@ func snapPointToPolyline(p LatLon, coords []LatLon) SnapResult {
 		d := distM(p.Lat, p.Lon, coords[0].Lat, coords[0].Lon)
 		return SnapResult{Lat: coords[0].Lat, Lon: coords[0].Lon, Dist: d}
 	}
-	minD := math.Inf(1)
+	minScore := math.Inf(1)
 	best := SnapResult{Lat: coords[0].Lat, Lon: coords[0].Lon}
 	for i := 0; i < len(coords)-1; i++ {
 		p1, p2 := coords[i], coords[i+1]
@@ -142,13 +146,22 @@ func snapPointToPolyline(p LatLon, coords []LatLon) SnapResult {
 		projX := x1 + t*dx
 		projY := y1 + t*dy
 		d := distM(p.Lat, p.Lon, projY, projX)
-		if d < minD {
-			minD = d
+		segBrg := bearing(p1.Lat, p1.Lon, p2.Lat, p2.Lon)
+		score := d
+		if hasBrg {
+			if ad := movAngleDiff(brg, segBrg); ad > 100 {
+				score += 250
+			} else if ad > 60 {
+				score += 80
+			}
+		}
+		if score < minScore {
+			minScore = score
 			best = SnapResult{
 				Lat:     round6(projY),
 				Lon:     round6(projX),
 				Index:   i,
-				Bearing: bearing(p1.Lat, p1.Lon, p2.Lat, p2.Lon),
+				Bearing: segBrg,
 				Dist:    jsRound(d*10) / 10,
 			}
 		}
@@ -204,7 +217,13 @@ func extrapolatePolylinePosition(pos LatLon, posBearing any, elapsedSec, speedKm
 	if len(coords) < 2 {
 		return ExtrapResult{}, false
 	}
-	snap := snapPointToPolyline(pos, coords)
+	brgVal, hasBrg := 0.0, false
+	if posBearing != nil && !isUndef(posBearing) {
+		if b := jsNumber(posBearing); isFinite(b) {
+			brgVal, hasBrg = b, true
+		}
+	}
+	snap := snapPointToPolylineWithBearing(pos, brgVal, hasBrg, coords)
 	sp := speedKmh
 	if math.IsNaN(sp) || sp == 0 {
 		sp = 30

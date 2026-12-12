@@ -54,6 +54,8 @@ type ambVeh struct {
 	ObservedAt time.Time `json:"observedAt"`       // when AMB last returned this vehicle (zero falls back to snap.At)
 	MoveAt     time.Time `json:"moveAt,omitempty"` // last time the vehicle moved > 10 m
 	SpeedKmh   float64   `json:"speedKmh,omitempty"`
+	Bearing    float64   `json:"bearing,omitempty"`
+	HasBearing bool      `json:"hasBearing,omitempty"`
 }
 
 type ambTrackedVeh struct {
@@ -230,6 +232,7 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 	if p.tracked == nil {
 		p.tracked = map[string]*ambTrackedVeh{}
 	}
+	latestLineByVehID := map[string]string{}
 	for _, v := range fresh {
 		k := ambNormLine(v.Line)
 		id := v.VehID
@@ -237,6 +240,9 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 			id = fmtCoordKey(v.Lat, v.Lon)
 		}
 		tk := k + "\x00" + id
+		if v.VehID != "" {
+			latestLineByVehID[v.VehID] = tk
+		}
 		obsAt := v.ObservedAt
 		if obsAt.IsZero() {
 			obsAt = now
@@ -254,13 +260,20 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 						prev.SpeedKmh = inst
 					}
 				}
+				v.Bearing = bearing(prev.MoveLat, prev.MoveLon, v.Lat, v.Lon)
+				v.HasBearing = true
 				prev.MoveAt = obsAt
 				prev.MoveLat = v.Lat
 				prev.MoveLon = v.Lon
 			} else if dKm > 0.010 {
+				v.Bearing = prev.Veh.Bearing
+				v.HasBearing = prev.Veh.HasBearing
 				prev.MoveAt = obsAt
 				prev.MoveLat = v.Lat
 				prev.MoveLon = v.Lon
+			} else {
+				v.Bearing = prev.Veh.Bearing
+				v.HasBearing = prev.Veh.HasBearing
 			}
 			v.MoveAt = prev.MoveAt
 			v.SpeedKmh = prev.SpeedKmh
@@ -278,6 +291,15 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 	}
 	byLine := map[string][]ambVeh{}
 	for tk, tv := range p.tracked {
+		if tv.Veh.VehID != "" {
+			if curTK, ok := latestLineByVehID[tv.Veh.VehID]; ok && curTK != tk {
+				// Bus switched to a different line: evict old line immediately so it
+				// never becomes a gps_extrapolated ghost on the previous route.
+				delete(p.tracked, tk)
+				p.dirty = true
+				continue
+			}
+		}
 		if now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
 			delete(p.tracked, tk)
 			p.dirty = true
@@ -538,27 +560,7 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 	if code == "" {
 		code = numToString(float64(id))
 	}
-	var rt *movRoute
-	for i := range s.Routes[id] {
-		if s.Routes[id][i].Trayecto == v.Dir {
-			rt = &s.Routes[id][i]
-			break
-		}
-	}
-	if rt == nil && len(s.Routes[id]) > 0 {
-		// Fallback when AMB's routeId last digit does not match Trayecto:
-		// pick the route closest to (v.Lat, v.Lon).
-		bestKm := math.Inf(1)
-		for i := range s.Routes[id] {
-			cand := &s.Routes[id][i]
-			for _, st := range cand.Stops {
-				if d := haversineKm(v.Lat, v.Lon, st.Lat, st.Lon); d < bestKm {
-					bestKm = d
-					rt = cand
-				}
-			}
-		}
-	}
+	rt := movSelectRouteForAmb(s.Routes[id], v)
 	dest := ""
 	lat, lon := v.Lat, v.Lon
 	bearingVal := 0.0
@@ -598,7 +600,7 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 		if stationaryBeforeDrop > 2*time.Minute {
 			return nil
 		}
-		startKm, ok := movKmNear(*rt, v.Lat, v.Lon)
+		startKm, _, _, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
 		if !ok {
 			return nil
 		}
@@ -632,7 +634,7 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 		}
 	}
 	if rt != nil && len(rt.Stops) >= 2 {
-		if km, ok := movKmNear(*rt, lat, lon); ok {
+		if km, _, _, ok := movKmNearDir(*rt, lat, lon, v.Bearing, v.HasBearing); ok {
 			endKm := rt.Stops[len(rt.Stops)-1].Km
 			if endKm > rt.Stops[0].Km {
 				pct := math.Round((km - rt.Stops[0].Km) / (endKm - rt.Stops[0].Km) * 100)
@@ -693,16 +695,92 @@ func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now ti
 	)
 }
 
+// movAngleDiff returns the smallest angular difference in degrees [0, 180].
+func movAngleDiff(a, b float64) float64 {
+	d := math.Abs(math.Mod(a-b, 360))
+	if d > 180 {
+		d = 360 - d
+	}
+	return d
+}
+
+// movSelectRouteForAmb chooses the best Moventis route for an AMB vehicle,
+// disambiguating Trayecto variants or missing/mismatched routeId digits using
+// polyline proximity and travel bearing when known.
+func movSelectRouteForAmb(routes []movRoute, v ambVeh) *movRoute {
+	if len(routes) == 0 {
+		return nil
+	}
+	scoreRoute := func(cand *movRoute) (scoreKm, distKm, segBrg float64, ok bool) {
+		if _, dKm, sb, onRoute := movKmNearDir(*cand, v.Lat, v.Lon, v.Bearing, v.HasBearing); onRoute {
+			pen := 0.0
+			if v.HasBearing {
+				if ad := movAngleDiff(v.Bearing, sb); ad > 105 {
+					pen = 2.0
+				} else if ad > 65 {
+					pen = 0.3
+				}
+			}
+			return dKm + pen, dKm, sb, true
+		}
+		bestKm := math.Inf(1)
+		for _, st := range cand.Stops {
+			if d := haversineKm(v.Lat, v.Lon, st.Lat, st.Lon); d < bestKm {
+				bestKm = d
+			}
+		}
+		return bestKm + 5.0, bestKm, 0, false
+	}
+	var dirBest *movRoute
+	dirScore, dirDist, dirBrg := math.Inf(1), math.Inf(1), 0.0
+	dirOnRoute := false
+	var anyBest *movRoute
+	anyScore, anyDist, anyBrg := math.Inf(1), math.Inf(1), 0.0
+	anyOnRoute := false
+	for i := range routes {
+		cand := &routes[i]
+		sc, dKm, sb, onRt := scoreRoute(cand)
+		if sc < anyScore {
+			anyBest, anyScore, anyDist, anyBrg, anyOnRoute = cand, sc, dKm, sb, onRt
+		}
+		if cand.Trayecto == v.Dir && sc < dirScore {
+			dirBest, dirScore, dirDist, dirBrg, dirOnRoute = cand, sc, dKm, sb, onRt
+		}
+	}
+	if dirBest != nil {
+		// Override Trayecto tag if the bus is clearly moving the opposite way along
+		// another route of the same line (e.g. swapped AMB/Moventis dir numbering).
+		if v.HasBearing && dirOnRoute && movAngleDiff(v.Bearing, dirBrg) > 115 &&
+			anyBest != nil && anyBest != dirBest && anyOnRoute && anyDist <= 0.4 && movAngleDiff(v.Bearing, anyBrg) <= 65 {
+			return anyBest
+		}
+		_ = dirDist
+		return dirBest
+	}
+	return anyBest
+}
+
 // movKmNear projects (lat, lon) onto the route's stop polyline and returns
 // the cumulative km along the route. Returns ok=false if the bus is > 2 km
 // off the route.
 func movKmNear(rt movRoute, lat, lon float64) (float64, bool) {
+	km, _, _, ok := movKmNearDir(rt, lat, lon, 0, false)
+	return km, ok
+}
+
+// movKmNearDir projects (lat, lon) onto the route's stop polyline, preferring
+// segments whose bearing matches brg when hasBrg is true (important on loops
+// and shared bidirectional corridors).
+func movKmNearDir(rt movRoute, lat, lon, brg float64, hasBrg bool) (float64, float64, float64, bool) {
 	if len(rt.Stops) < 2 {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	cosLat := math.Cos(lat * math.Pi / 180)
-	bestDist2 := 1e18
+	bestScore := 1e18
+	bestRawDist2 := 1e18
+	bestSegDist2 := 1e18
 	bestKm := rt.Stops[0].Km
+	bestSegBrg := 0.0
 	for i := 1; i < len(rt.Stops); i++ {
 		a, b := rt.Stops[i-1], rt.Stops[i]
 		ax, ay := (a.Lon-lon)*cosLat*111.32, (a.Lat-lat)*110.57
@@ -715,15 +793,30 @@ func movKmNear(rt movRoute, lat, lon float64) (float64, bool) {
 		}
 		px, py := ax+t*dx, ay+t*dy
 		d2 := px*px + py*py
-		if d2 < bestDist2 {
-			bestDist2 = d2
+		if d2 < bestRawDist2 {
+			bestRawDist2 = d2
+		}
+		dKm := math.Sqrt(d2)
+		segBrg := bearing(a.Lat, a.Lon, b.Lat, b.Lon)
+		score := dKm
+		if hasBrg {
+			if ad := movAngleDiff(brg, segBrg); ad > 100 {
+				score += 0.60
+			} else if ad > 60 {
+				score += 0.15
+			}
+		}
+		if score < bestScore {
+			bestScore = score
+			bestSegDist2 = d2
 			bestKm = a.Km + t*(b.Km-a.Km)
+			bestSegBrg = segBrg
 		}
 	}
-	if bestDist2 > 4.0 { // > 2 km away from route
-		return 0, false
+	if bestRawDist2 > 4.0 { // > 2 km away from route
+		return 0, 0, 0, false
 	}
-	return bestKm, true
+	return bestKm, math.Sqrt(bestSegDist2), bestSegBrg, true
 }
 
 // movBearingNear is the route heading at the stop nearest (lat, lon).

@@ -1896,7 +1896,13 @@ class TransitMap {
     );
     const now = Date.now();
     const currentTripIds = new Set(activeBuses.map(b => this.busMarkerKey(b)));
-    const activePhysicalVehIds = new Set(activeBuses.map(b => String(b.vehicleId || '').trim()).filter(Boolean));
+    const activePhysicalVehIds = new Set();
+    for (const b of activeBuses) {
+      const vid = String(b.vehicleId || '').trim();
+      const vref = String(b.vehicleRef || '').trim();
+      if (vid) activePhysicalVehIds.add(vid);
+      if (vref && !vref.startsWith('EST_')) activePhysicalVehIds.add(vref);
+    }
     const activeDirsWithLiveGps = new Set(activeBuses.filter(b => !b.isEstimated).map(b => String(b.direction)));
 
     // Handle missing buses with strict 90s dead-reckoning hold buffer (§7.6)
@@ -1905,10 +1911,14 @@ class TransitMap {
       if (!currentTripIds.has(tId)) {
         const elapsedSec = (now - (obj.lastUpdated || now)) / 1000;
         const objVehId = String(obj.busData?.vehicleId || '').trim();
+        const objVehRef = String(obj.busData?.vehicleRef || '').trim();
 
-        // Invariant 1: If a physical vehicleId is already present in current incoming activeBuses under any key,
+        // Invariant 1: If a physical vehicleId or vehicleRef is already present in current incoming activeBuses under any key,
         // purge this stale entry immediately if its key differs, so we NEVER display duplicate markers for the same bus!
-        const isVehHandledByActiveKey = Boolean(objVehId && activePhysicalVehIds.has(objVehId));
+        const isVehHandledByActiveKey = Boolean(
+          (objVehId && activePhysicalVehIds.has(objVehId)) ||
+          (objVehRef && !objVehRef.startsWith('EST_') && activePhysicalVehIds.has(objVehRef))
+        );
 
         // Invariant 2: Stale marker proximity guard. If marker is within 800m of ANY active live bus on the same line,
         // it is a phantom duplicate resulting from position jitter or reconnection -> purge immediately.
@@ -1965,12 +1975,19 @@ class TransitMap {
       const isSelected = this.isBusSelected(bus, this.selectedVehicleId);
       let isSecDir = (String(bus.direction) === '1' || bus.direction === 1) && secondaryCoords && secondaryCoords.length > 1;
       
-      // Proximity check fallback: If bus.direction is not explicit, determine closest polyline
+      // Proximity + heading fallback: If bus.direction is not explicit, pick closest polyline (preferring aligned bearing)
       if (!isSecDir && secondaryCoords && secondaryCoords.length > 1 && this.activePolylineCoords && this.activePolylineCoords.length > 1) {
         if (bus.direction === undefined || bus.direction === null || bus.direction === '') {
           const snapPrimary = this.snapToPolyline(bus.lat, bus.lon, this.activePolylineCoords);
           const snapSecondary = this.snapToPolyline(bus.lat, bus.lon, secondaryCoords);
-          if (snapSecondary.distanceMeters < snapPrimary.distanceMeters) {
+          const brg = (bus.bearing !== undefined && bus.bearing !== null && Number.isFinite(Number(bus.bearing))) ? Number(bus.bearing) : null;
+          const angPenalty = snapBearing => {
+            if (brg === null || !Number.isFinite(Number(snapBearing))) return 0;
+            let diff = Math.abs((brg - Number(snapBearing)) % 360);
+            if (diff > 180) diff = 360 - diff;
+            return diff > 100 ? 150 : (diff > 60 ? 40 : 0);
+          };
+          if ((snapSecondary.distanceMeters + angPenalty(snapSecondary.bearing)) < (snapPrimary.distanceMeters + angPenalty(snapPrimary.bearing))) {
             isSecDir = true;
           }
         }
@@ -2026,11 +2043,15 @@ class TransitMap {
         ? '#fbbf24'
         : (window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pinBaseColor) : '#ffffff');
 
-      // Invariant: Enforce physical vehicle uniqueness across markers
-      if (bus.vehicleId && !String(bus.vehicleId).startsWith('EST_')) {
-        const vIdStr = String(bus.vehicleId).trim();
+      // Invariant: Enforce physical vehicle uniqueness across markers (vehicleRef or vehicleId)
+      const physRef = String(bus.vehicleRef || '').trim();
+      const physId = String(bus.vehicleId || '').trim();
+      const matchPhys = (!physRef.startsWith('EST_') && physRef) || (!physId.startsWith('EST_') && physId) || '';
+      if (matchPhys) {
         for (const [existingKey, existingObj] of this.busMarkersMap.entries()) {
-          if (existingKey !== markerKey && String(existingObj.busData?.vehicleId || '').trim() === vIdStr) {
+          const exVid = String(existingObj.busData?.vehicleId || '').trim();
+          const exVref = String(existingObj.busData?.vehicleRef || '').trim();
+          if (existingKey !== markerKey && (exVid === matchPhys || exVid === physId || (exVref && !exVref.startsWith('EST_') && exVref === matchPhys))) {
             this.map.removeLayer(existingObj.marker);
             this.busMarkersMap.delete(existingKey);
             continue;

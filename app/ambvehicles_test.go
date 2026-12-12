@@ -531,3 +531,74 @@ func TestMovAmbGpsStopDepsEstimatesETAFromLiveBus(t *testing.T) {
 		t.Fatalf("expected 0 duplicate departures when already claimed, got %d", len(dupDeps))
 	}
 }
+
+func TestAmbLineSwitchEvictsOldLineImmediately(t *testing.T) {
+	t0 := time.Now()
+	p := &ambVehPoller{}
+	p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.50, Lon: 2.40, VehID: "1109", ObservedAt: t0}}, t0)
+
+	// Two minutes later, physical bus 1109 switches to C-30.
+	t2 := t0.Add(2 * time.Minute)
+	byLine := p.mergeAndSnapshot([]ambVeh{{Line: "C-30", Dir: 1, Lat: 41.51, Lon: 2.41, VehID: "1109", ObservedAt: t2}}, t2)
+	if len(byLine["c10"]) != 0 {
+		t.Fatalf("expected switched bus 1109 to be evicted from c10 immediately, got %+v", byLine["c10"])
+	}
+	if len(byLine["c30"]) != 1 || byLine["c30"][0].VehID != "1109" {
+		t.Fatalf("expected switched bus 1109 active on c30, got %+v", byLine["c30"])
+	}
+}
+
+func TestAmbGpsLostHeadingSelectsMatchingDirectionAndSegment(t *testing.T) {
+	// Shared north-south corridor: Trayecto 1 runs North->South, Trayecto 2 runs South->North
+	// along the exact same stops. Bus reports swapped/unknown Dir=1 while actually moving
+	// North along Trayecto 2, then drops GPS for 3 minutes.
+	rtSouth := movRoute{LineID: 53, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+		{ID: 1, Name: "North", Lat: 41.550, Lon: 2.400, Km: 0},
+		{ID: 2, Name: "Mid", Lat: 41.500, Lon: 2.400, Km: 5.5},
+		{ID: 3, Name: "South", Lat: 41.450, Lon: 2.400, Km: 11.0},
+	}}
+	rtNorth := movRoute{LineID: 53, Trayecto: 2, Dest: "MATARO", Stops: []movStop{
+		{ID: 3, Name: "South", Lat: 41.450, Lon: 2.400, Km: 0},
+		{ID: 2, Name: "Mid", Lat: 41.500, Lon: 2.400, Km: 5.5},
+		{ID: 1, Name: "North", Lat: 41.550, Lon: 2.400, Km: 11.0},
+	}}
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rtSouth, rtNorth}},
+	}
+	t0 := time.Now()
+	p := &ambVehPoller{}
+	p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.490, Lon: 2.400, VehID: "1120", ObservedAt: t0}}, t0)
+	t1 := t0.Add(30 * time.Second)
+	byLine := p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.500, Lon: 2.400, VehID: "1120", ObservedAt: t1}}, t1)
+
+	// GPS drops for 3 minutes after t1: gps_extrapolated must continue NORTH (lat > 41.500) on Trayecto 2 (direction "1").
+	t4 := t1.Add(3 * time.Minute)
+	obj := ambVehicleJSON(s, 53, s.Lines[53], byLine["c10"][0], t1, t4)
+	if obj == nil {
+		t.Fatal("expected gps_extrapolated vehicle")
+	}
+	if jsString(obj.Get("positionSource")) != "gps_extrapolated" || jsString(obj.Get("directionId")) != "1" {
+		t.Fatalf("expected gps_extrapolated on northbound dir 1, got %s", toJSON(obj))
+	}
+	if obj.Num("lat") <= 41.500 {
+		t.Fatalf("expected northward extrapolation > 41.500, got lat=%v (%s)", obj.Num("lat"), toJSON(obj))
+	}
+}
+
+func TestExtrapolatePolylinePositionUsesBearingOnOverlappingCorridor(t *testing.T) {
+	// Bidirectional loop: legs 0->1 (East) and 1->2 (West back over the same street).
+	coords := []LatLon{
+		{Lat: 41.5000, Lon: 2.4000},
+		{Lat: 41.5000, Lon: 2.4100},
+		{Lat: 41.5000, Lon: 2.4000},
+	}
+	// Bus at midpoint heading West (bearing 270) after 60s at 36 km/h (600m west).
+	est, ok := extrapolatePolylinePosition(LatLon{Lat: 41.5000, Lon: 2.4080}, 270.0, 60, 36, coords)
+	if !ok {
+		t.Fatal("expected extrapolation success")
+	}
+	if est.Lon >= 2.4080 {
+		t.Fatalf("expected westward extrapolation on return pass (lon < 2.4080), got lon=%v", est.Lon)
+	}
+}

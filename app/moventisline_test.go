@@ -251,3 +251,60 @@ func TestMovPropagateDoesNotGraftOntoNextTripWhenBusAlreadyLiveDownstream(t *tes
 		t.Fatalf("expected next trip 19:40 to stay theoretical (not grafted from 18:30 bus), got %s", toJSON(nextTheo))
 	}
 }
+
+func TestMovBuildLiveAndSchedDepsDedupesDuplicateTrayectoAndLateSlot(t *testing.T) {
+	routes := []movRoute{
+		{LineID: 53, Trayecto: 2, Dest: "MATARÓ"},
+	}
+	now := time.Date(2026, 12, 12, 16, 55, 0, 0, madrid)
+	// Same bus reported under both short and long trayectos keys in one response,
+	// running +39 min late for 16:55 (predicted at 17:34). Must emit 1 live row
+	// and suppress 16:55 theoretical duplicate.
+	etas := []movStopETA{
+		{LineID: 53, Dest: "Mataró", EtaSec: []float64{39 * 60}},
+		{LineID: 53, Dest: "(C10) BCN - MATARÓ (PER LA NII)", EtaSec: []float64{39*60 + 30}, Sched: []string{"16:55", "17:40"}},
+	}
+	deps, _ := movBuildLiveAndSchedDeps(nil, 53, 999999, routes, etas, 0, now)
+	if len(deps) != 2 {
+		t.Fatalf("expected 2 departures (1 live 17:34 + 1 theo 17:40), got %d: %s", len(deps), toJSON(deps))
+	}
+	if jsString(deps[0].(*Obj).Get("scheduledTime")) != "16:55" || deps[0].(*Obj).Num("delayMins") != 39 {
+		t.Fatalf("expected +39 min delay matched to 16:55, got %s", toJSON(deps[0]))
+	}
+}
+
+func TestMovAmbGpsStopDepsSuppressesSameScheduledTripEvenOver3MinGap(t *testing.T) {
+	routes := []movRoute{
+		{LineID: 53, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+			{ID: 7340, Name: "Hospital", Lat: 41.555, Lon: 2.428, Km: 0},
+			{ID: 7001, Name: "Camí Ral", Lat: 41.490, Lon: 2.360, Km: 10.0},
+		}},
+	}
+	now := time.Date(2026, 12, 12, 17, 0, 0, 0, madrid)
+	sched := newMovSchedStore(t.TempDir())
+	sched.record(7001, []movStopETA{
+		{LineID: 53, Dest: "(C10) MATARÓ - BCN (PER LA NII)", Sched: []string{"17:15", "18:00"}},
+	}, now)
+	p := &movPoller{sched: sched}
+
+	// Moventis already predicted a live bus arriving at 17:20 (+5 min vs 17:15).
+	etas := []movStopETA{
+		{LineID: 53, Dest: "BCN", EtaSec: []float64{20 * 60}, Sched: []string{"17:15", "18:00"}},
+	}
+	_, claimed := movBuildLiveAndSchedDeps(p, 53, 7001, routes, etas, 0, now)
+
+	// AMB GPS places that same bus near km 0.5 at 22 km/h -> ~26 min out (17:26, +11 min vs 17:15),
+	// which is >3 min apart from 17:20, yet still matches the same 17:15 scheduled slot!
+	ap := &ambVehPoller{}
+	lat, lon, _ := movAt(routes[0], 0.5)
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"c10": {{Line: "C-10", Dir: 1, Lat: lat, Lon: lon, VehID: "1109", ObservedAt: now, SpeedKmh: 22}},
+	}})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(nil) })
+
+	ambDeps, _ := movAmbGpsStopDeps(p, 53, "C-10", 7001, routes, claimed, now)
+	if len(ambDeps) != 0 {
+		t.Fatalf("expected AMB estimate matching already-claimed 17:15 slot to be suppressed, got %s", toJSON(ambDeps))
+	}
+}
