@@ -521,7 +521,25 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 	case "getRailDepartures":
 		return k.railDeparturesOp(args)
 	case "getOperatorReport":
-		return db.getOperatorReport(jsNumber(args.Get("hours")), gtfsRtFeedStats())
+		rep, err := db.getOperatorReport(jsNumber(args.Get("hours")), gtfsRtFeedStats())
+		if err != nil || rep == nil {
+			return rep, err
+		}
+		if td := jsNumber(args.Get("trendDays")); td > 0 {
+			for _, raw := range rep.Arr("operators") {
+				op, ok := raw.(*Obj)
+				if !ok || op == nil || op.Str("tier") == "timetable" || op.Get("hasHistory") == false {
+					continue
+				}
+				id := op.Str("id")
+				if hist, herr := db.getRailHistory(id, "", td); herr == nil && hist != nil {
+					hist.Set("name", op.Get("name"))
+					hist.Set("shortName", op.Get("shortName"))
+					op.Set("trend", hist)
+				}
+			}
+		}
+		return rep, nil
 	case "getGpsGapHotspots":
 		return db.getGpsGapHotspots(gapOpts{days: args.Get("days"), lineCode: args.Get("lineCode"),
 			vehicleID: args.Get("vehicleId"), hide: args.Get("hide"), now: float64(nowMs()), agency: jsString(or(args.Get("agency"), ""))}), nil

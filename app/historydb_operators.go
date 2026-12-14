@@ -63,7 +63,7 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 		    SUM(CASE WHEN delay_mins > 30 AND delay_mins <= 60 THEN 1 ELSE 0 END) AS late60,
 		    SUM(CASE WHEN delay_mins > 60 THEN 1 ELSE 0 END) AS lateOver60,
 		    MIN(last_ts) AS firstTs, MAX(last_ts) AS lastTs
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?`, on, on, op.ID, cutoff)
+		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL, on, on, op.ID, cutoff)
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +83,7 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 		lines, err := h.all(`SELECT line_code AS line, COUNT(*) AS visits, AVG(delay_mins) AS avgDelay,
 		    MAX(delay_mins) AS maxDelay,
 		    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
+		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL+`
 		  GROUP BY line_code ORDER BY AVG(delay_mins) DESC`, on, op.ID, cutoff)
 		if err != nil {
 			return nil, err
@@ -97,10 +97,14 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 			n := jsNumber(l.Get("visits"))
 			code := jsString(l.Get("line"))
 			listed[code] = true
+			var lineOnTime any
+			if n > 0 {
+				lineOnTime = jsRound(jsNumber(l.Get("onTime"))*1000/n) / 10
+			}
 			lineRows = append(lineRows, O(
 				"line", l.Get("line"), "visits", n,
 				"avgDelay", round1(l.Get("avgDelay")), "maxDelay", l.Get("maxDelay"),
-				"onTimePct", jsRound(jsNumber(l.Get("onTime"))*1000/math.Max(n, 1))/10,
+				"onTimePct", lineOnTime,
 				"cancelled", cancelledByLine[code],
 			))
 		}
@@ -117,7 +121,7 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 		}
 		stations, err := h.all(`SELECT stop_name AS station, COUNT(*) AS visits, AVG(delay_mins) AS avgDelay,
 		    MAX(delay_mins) AS maxDelay
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
+		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL+`
 		  GROUP BY stop_name HAVING COUNT(*) >= 3 ORDER BY AVG(delay_mins) DESC LIMIT 10`, op.ID, cutoff)
 		if err != nil {
 			return nil, err
@@ -222,7 +226,7 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 	stations, err := h.all(`SELECT stop_name AS station, COUNT(*) AS visits, AVG(delay_mins) AS avgDelay,
 	    MAX(delay_mins) AS maxDelay,
 	    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime
-	  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ?
+	  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ? AND `+validDelaySQL+`
 	  GROUP BY stop_name`, on, agencyID, line, cutoff)
 	if err != nil {
 		return nil, err
@@ -239,7 +243,7 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 	}
 	hoursRows, err := h.all(`SELECT madrid_hour(last_ts) AS hour, COUNT(*) AS visits, AVG(delay_mins) AS avgDelay,
 	    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime
-	  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ?
+	  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ? AND `+validDelaySQL+`
 	  GROUP BY madrid_hour(last_ts) ORDER BY madrid_hour(last_ts)`, on, agencyID, line, cutoff)
 	if err != nil {
 		return nil, err
@@ -277,9 +281,10 @@ func (h *HistoryDB) getRailLineStats(agencyID, line string, hours float64) (*Obj
 	on := op.OnTimeMaxMins
 	r, err := h.get(`SELECT COUNT(*) AS n, AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
 	    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS late,
-	    SUM(CASE WHEN delay_mins < -1 THEN 1 ELSE 0 END) AS early
-	  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ?`,
-		on, agencyID, line, float64(nowMs())-hours*3600000)
+	    SUM(CASE WHEN delay_mins < -1 THEN 1 ELSE 0 END) AS early,
+	    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime
+	  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ? AND `+validDelaySQL,
+		on, on, agencyID, line, float64(nowMs())-hours*3600000)
 	if err != nil || r == nil {
 		return nil, err
 	}
@@ -288,14 +293,14 @@ func (h *HistoryDB) getRailLineStats(agencyID, line string, hours float64) (*Obj
 		return nil, nil
 	}
 	pct := func(v any) any { return jsRound(jsNumber(v)*1000/n) / 10 }
-	late, early := pct(r.Get("late")), pct(r.Get("early"))
+	late, early, onTime := pct(r.Get("late")), pct(r.Get("early")), pct(r.Get("onTime"))
 	return O(
 		"totalVisits", n,
 		"avgDelayMins", jsRound(jsNumber(r.Get("avgDelay"))*10)/10,
 		"maxDelayMins", r.Get("maxDelay"),
 		"latePct", late,
 		"earlyPct", early,
-		"onTimePct", jsRound((100-jsNumber(late)-jsNumber(early))*10)/10,
+		"onTimePct", onTime,
 		"onTimeMaxMins", on,
 		"source", "gtfsrt_trip_update",
 	), nil

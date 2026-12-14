@@ -176,7 +176,7 @@ func punctualityCmp(a, b *Obj) float64 {
 }
 
 func emptyJournalism() *Obj {
-	return O("summary", O(), "rankingMostDelayed", []any{}, "rankingBestPunctuality", []any{}, "rankingWorstStops", []any{}, "allStopDelays", []any{}, "agencyStats", []any{})
+	return O("summary", O(), "termometre", nil, "rankingMostDelayed", []any{}, "rankingBestPunctuality", []any{}, "rankingWorstStops", []any{}, "allStopDelays", []any{}, "agencyStats", []any{})
 }
 
 func (h *HistoryDB) getJournalismReport(hoursBack any, allLinesCatalog any) *Obj {
@@ -190,16 +190,26 @@ func (h *HistoryDB) getJournalismReport(hoursBack any, allLinesCatalog any) *Obj
 	res, err := h.journalismReport(hoursBack, catalog)
 	if err != nil {
 		log.Printf("[HistoryDB] getJournalismReport error: %s", err.Error())
-		return O("summary", O(), "termometre", nil, "rankingMostDelayed", []any{}, "rankingBestPunctuality", []any{}, "rankingWorstStops", []any{}, "allStopDelays", []any{}, "agencyStats", []any{})
+		return emptyJournalism()
 	}
 	return res
 }
 
 func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error) {
 	hb := jsNumber(hoursBack)
-	cutoff := float64(nowMs()) - hb*3600*1000
+	if !isFinite(hb) || hb <= 0 {
+		hb = 24
+	} else if hb > 720 {
+		hb = 720
+	}
+	now := float64(nowMs())
+	cutoff := now - hb*3600*1000
 
-	hv, err := h.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL, cutoff)
+	sf, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"visits", "logs"}})
+	if err != nil {
+		return nil, err
+	}
+	hv, err := h.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL+sf.visits, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -208,20 +218,14 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		hasVisitsCount = jsNumber(or(hv.Get("c"), 0.0))
 	}
 	useVisits := hasVisitsCount > 0
-	tbl, tsCol, scopeSQL, which := "delay_logs", "timestamp", mataroScopeSQL, "logs"
-	agencyCol, rawCountCol := "agency", "COUNT(*)"
+	tbl, tsCol, scopeSQL := "delay_logs", "timestamp", mataroScopeSQL
+	agencyCol, rawCountCol, nonRtCol := "agency", "COUNT(*)", "SUM(CASE WHEN is_realtime = 0 THEN 1 ELSE 0 END)"
 	stopIDCol, lineIDCol := "stop_id", "line_id"
-	if useVisits {
-		tbl, tsCol, scopeSQL, which = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits"
-		agencyCol, rawCountCol = "'Mataró Bus (Avanza)'", "SUM(sample_count)"
-		stopIDCol, lineIDCol = "stop_name", "CASE WHEN line_code LIKE 'L%' THEN SUBSTR(line_code, 2) ELSE line_code END"
-	}
-	sf, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), tables: []string{which}})
-	if err != nil {
-		return nil, err
-	}
 	serviceSQL := sf.logs
 	if useVisits {
+		tbl, tsCol, scopeSQL = "stop_visits", "last_ts", mataroVisitsScopeSQL
+		agencyCol, rawCountCol, nonRtCol = "'Mataró Bus (Avanza)'", "SUM(sample_count)", "SUM(CASE WHEN is_realtime = 0 THEN sample_count ELSE 0 END)"
+		stopIDCol, lineIDCol = "stop_name", "CASE WHEN line_code LIKE 'L%' THEN SUBSTR(line_code, 2) ELSE line_code END"
 		serviceSQL = sf.visits
 	}
 	where := `WHERE ` + tsCol + ` >= ? AND ` + validDelaySQL + scopeSQL + serviceSQL
@@ -236,7 +240,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as totalEarly,
           SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as totalLate,
           SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as totalSignificantDelay,
-          SUM(CASE WHEN is_realtime = 0 THEN 1 ELSE 0 END) as nonRealtimeSamples,
+          `+nonRtCol+` as nonRealtimeSamples,
           `+rawCountCol+` as rawSampleCount
         FROM `+tbl+`
         `+where+`
@@ -682,11 +686,18 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		worstBottleneck = O("stopName", b.Get("stopName"), "lineCode", b.Get("lineCode"), "avgDelay", b.Get("avgDelay"),
 			"severeLatePct", b.Get("severeLatePct"), "criticalHour", b.Get("criticalHour"), "criticalHourTag", b.Get("criticalHourTag"))
 	}
-	window := "7 dies"
-	if hb <= 24 {
+	var window string
+	switch {
+	case hb == 24:
 		window = "24h"
-	} else if hb <= 48 {
+	case hb == 48:
 		window = "48h"
+	case hb == 168:
+		window = "7 dies"
+	case hb < 48:
+		window = numToString(math.Round(hb)) + "h"
+	default:
+		window = numToString(math.Round(hb/24)) + " dies"
 	}
 	noDataReason := ""
 	if !hasSamples {
@@ -742,8 +753,8 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 
 	var totalSamples any = or(sum.Get("rawSampleCount"), totalArrivals)
 	var nonRealtimePct any
-	if hasSamples {
-		nonRealtimePct = jsRound(nonRealtimeSamples/totalArrivals*1000) / 10
+	if ts := jsNumber(totalSamples); hasSamples && ts > 0 {
+		nonRealtimePct = jsRound(nonRealtimeSamples/ts*1000) / 10
 	}
 	var networkMaxDelay any
 	if hasSamples {

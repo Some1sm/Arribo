@@ -46,7 +46,7 @@ func medianOrNull(xs []float64) any {
 	sort.Float64s(s)
 	m := len(s) / 2
 	if len(s)%2 == 1 {
-		return s[m]
+		return jsRound(s[m])
 	}
 	return jsRound((s[m-1] + s[m]) / 2)
 }
@@ -748,7 +748,7 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           MAX(max_delay_mins) as maxDelayMins,
           SUM(on_time_count) as onTimeCount,
           SUM(early_count) as earlyCount,
-          SUM(CASE WHEN early_count IS NULL THEN 1 ELSE 0 END) as legacyHours,
+          SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours,
           SUM(late_count) as lateCount
         FROM hourly_line_stats
         WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?

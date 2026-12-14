@@ -58,12 +58,18 @@
       document.dispatchEvent(new CustomEvent('arribo:scope', { detail: { scope, dadesScope: nextDadesScope } }));
     }
     if (!scopeDock || !scopeWrap) return;
+    const activeScopeBtn = document.activeElement?.closest?.('[data-dades-scope]');
+    const focusedScope = activeScopeBtn ? activeScopeBtn.dataset.dadesScope : null;
     const items = [['all', t('ops.scopeAll')], ['mataro', 'Mataró Bus'], ...ops.map(o => [o.id, o.shortName || o.name]), ...(movEnabled ? [['moventis', 'Moventis']] : [])];
     scopeDock.innerHTML = items.map(([v, label]) => {
       const on = v === scope;
       return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-dades-scope="${esc(v)}">${esc(label)}</button>`;
     }).join('');
     scopeWrap.hidden = false;
+    if (focusedScope && typeof CSS !== 'undefined' && CSS.escape) {
+      const nextBtn = scopeDock.querySelector?.(`[data-dades-scope="${CSS.escape(focusedScope)}"]`);
+      nextBtn?.focus?.();
+    }
   }
 
   function setScope(v) {
@@ -110,6 +116,11 @@
   }
 
   function render() {
+    const activeInBody = (typeof body.contains === 'function' && document.activeElement && body.contains(document.activeElement)) ? document.activeElement : null;
+    const escCss = (s) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : String(s));
+    const focusSel = activeInBody?.dataset?.opLine
+      ? `[data-op-agency="${escCss(activeInBody.dataset.opAgency || '')}"][data-op-line="${escCss(activeInBody.dataset.opLine)}"]`
+      : (activeInBody?.dataset?.opTrendDays ? `[data-op-trend-days="${escCss(activeInBody.dataset.opTrendDays)}"]` : null);
     applyScope(lastOps);
     const shown = scope === 'all' || scope === 'mataro' ? lastOps : lastOps.filter(o => o.id === scope);
     const predicted = shown.filter(o => o.tier === 'predicted');
@@ -126,12 +137,16 @@
     } else {
       body.innerHTML = shown.map(card).join('');
     }
-    if (openLine && !shown.some(o => o.id === openLine.agency && o.tier !== 'timetable')) openLine = null;
+    if (openLine && !shown.some(o => o.id === openLine.agency && o.tier !== 'timetable')) {
+      openLine = null;
+      lastLineData = null;
+    }
     if (openLine && lastLineData && lastLineData.key === lineKey()) {
       const host = document.getElementById(`op-line-detail-${openLine.agency}`);
       if (host) host.innerHTML = lineDetailHtml(lastLineData.data);
     }
     applyBarHeights(body);
+    if (focusSel) body.querySelector?.(focusSel)?.focus?.();
     loadTrends();
   }
 
@@ -221,7 +236,7 @@
     trendPending.add(key);
     try {
       const q = `agency=${encodeURIComponent(agency)}${line ? `&line=${encodeURIComponent(line)}` : ''}&days=${trendDays}`;
-      const res = await fetch(`/api/analytics/operators/history?${q}`, { cache: 'no-store' });
+      const res = await fetch(`/api/analytics/operators/history?${q}`);
       const data = await res.json();
       if (!res.ok || !data || !data.success) throw new Error(`HTTP ${res.status}`);
       trendFailed.delete(key);
@@ -309,7 +324,7 @@
     const order = d.stationOrder === 'line' ? t('ops.orderLine') : t('ops.orderDelay');
     return `<div class="op-line-detail-head"><h5><span class="line-badge" data-line="${esc(`${d.agencyId}:${d.line}`)}">${esc(d.line)}</span> ${esc(t('ops.visitsCount', { n: d.visits }))}</h5><button type="button" class="btn btn-ghost btn-sm" data-op-line-close>${esc(t('ops.close'))}</button></div>
       ${hourStrip(d.byHour || [], d.onTimeMaxMins || 5)}
-      ${hasHist ? `<div class="op-trend-block" id="op-trend-line-${esc(d.agencyId)}" data-line="${esc(d.line)}">${trendHtml(trendData.get(trendKey(d.agencyId, d.line))?.data || null)}</div>` : ''}
+      ${hasHist ? `<div class="op-trend-block" id="op-trend-line-${esc(d.agencyId)}" data-line="${esc(d.line)}">${trendHtml(trendData.get(trendKey(d.agencyId, d.line))?.data || null, trendFailed.has(trendKey(d.agencyId, d.line)))}</div>` : ''}
       <div class="op-table-wrap"><table class="op-table"><caption>${esc(t('ops.byStationCaption', { order }))}</caption><thead><tr><th scope="col">${esc(t('ops.colStation'))}</th><th scope="col">${esc(t('ops.colAvgDelay'))}</th><th scope="col">${esc(t('ops.colPunctuality'))}</th><th scope="col">${esc(t('ops.colMax'))}</th><th scope="col">${esc(t('ops.colVisits'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
@@ -320,7 +335,7 @@
     const host = document.getElementById(`op-line-detail-${agency}`);
     if (host && !host.innerHTML) host.innerHTML = `<p class="op-empty">${esc(t('ops.loading'))}</p>`;
     try {
-      const res = await fetch(`/api/analytics/operators/line?agency=${encodeURIComponent(agency)}&line=${encodeURIComponent(line)}&hours=${hours}`, { cache: 'no-store' });
+      const res = await fetch(`/api/analytics/operators/line?agency=${encodeURIComponent(agency)}&line=${encodeURIComponent(line)}&hours=${hours}`);
       const data = await res.json();
       if (seq !== lineSeq || !openLine || openLine.agency !== agency || openLine.line !== line) return;
       const el = document.getElementById(`op-line-detail-${agency}`);
@@ -491,9 +506,13 @@
     const buses = named.filter(o => o.trackable !== false).map(short);
     const trains = named.filter(o => o.trackable === false).map(short);
     const eyebrow = document.getElementById('dades-eyebrow');
-    if (eyebrow) eyebrow.textContent = t('ops.headerEyebrow', { ops: names.join(' · ') });
+    if (eyebrow) {
+      eyebrow.removeAttribute('data-i18n');
+      eyebrow.textContent = t('ops.headerEyebrow', { ops: names.join(' · ') });
+    }
     const intro = document.getElementById('dades-intro');
     if (intro && trains.length) {
+      intro.removeAttribute('data-i18n');
       intro.textContent = t('ops.headerIntro', { buses: list(buses), trains: list(trains) });
     }
     document.title = t('dades.pageTitleMulti');
@@ -505,10 +524,31 @@
     }
   }
 
+  let pollTimer = null;
+  let lastFetchAt = 0;
+
+  function syncPeriodButtons() {
+    section.querySelectorAll('[data-op-hours]').forEach(b => {
+      const on = Number(b.dataset.opHours) === hours;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function ensurePolling(active) {
+    if (active && !pollTimer) {
+      pollTimer = setInterval(() => { if (!document.hidden) load(); }, 120000);
+    } else if (!active && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
   async function load() {
     const seq = ++loadSeq;
+    lastFetchAt = Date.now();
     try {
-      const res = await fetch(`/api/analytics/operators?hours=${hours}`, { cache: 'no-store' });
+      const res = await fetch(`/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (seq !== loadSeq) return;
@@ -516,6 +556,7 @@
       const active = ops.some(o => o.visits > 0 || o.feed || o.tier === 'timetable');
       opsLoaded = true;
       section.hidden = !active;
+      ensurePolling(active);
       if (!active && movEnabled) {
         // No train data, but Moventis is followed: the scope selector still
         // offers it (the train section stays hidden).
@@ -527,19 +568,30 @@
         if (scopeWrap) scopeWrap.hidden = true;
         if (document.body.dataset.dadesScope !== undefined) {
           delete document.body.dataset.dadesScope;
+          scope = 'mataro';
           announcedScope = null;
           document.dispatchEvent(new CustomEvent('arribo:scope', { detail: { scope: 'mataro', dadesScope: '' } }));
         }
         return;
       }
+      const fetchedAt = Date.now();
+      for (const op of ops) {
+        if (op && op.trend && op.id) {
+          const tk = trendKey(op.id, '');
+          trendData.set(tk, { at: fetchedAt, data: op.trend });
+          trendFailed.delete(tk);
+        }
+      }
       lastOps = ops;
-      lastGeneratedAt = data.generatedAt || Date.now();
+      lastGeneratedAt = data.generatedAt || fetchedAt;
+      syncPeriodButtons();
       render();
       wordHeader(ops);
       loadLine();
       updateTimestamp();
     } catch {
       if (seq !== loadSeq) return;
+      if (!opsLoaded) section.hidden = false;
       if (!section.hidden) body.innerHTML = `<p class="op-empty">${esc(t('ops.loadError'))}</p>`;
     }
   }
@@ -548,11 +600,7 @@
     const btn = ev.target.closest('[data-op-hours]');
     if (!btn) return;
     hours = Number(btn.dataset.opHours) || 24;
-    section.querySelectorAll('[data-op-hours]').forEach(b => {
-      const on = b === btn;
-      b.classList.toggle('is-active', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+    syncPeriodButtons();
     load();
   });
 
@@ -561,11 +609,22 @@
     if (next) setScope(next);
   });
 
+  window.addEventListener?.('popstate', () => {
+    try {
+      const next = new URLSearchParams(window.location.search).get('xarxa') || 'all';
+      if (next !== scope) {
+        scope = next;
+        render();
+      }
+    } catch {}
+  });
+
   // One period for the whole page: the report toolbar's (24 h, 48 h, 7 days).
   document.addEventListener('arribo:dades-hours', ev => {
     const h = Number(ev.detail?.hours);
     if (![24, 48, 168].includes(h) || h === hours) return;
     hours = h;
+    syncPeriodButtons();
     load();
   });
 
@@ -583,6 +642,7 @@
   }).catch(() => {});
 
   load();
-  setInterval(() => { if (!document.hidden) load(); }, 120000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !section.hidden && Date.now() - lastFetchAt >= 15000) load();
+  });
 })();

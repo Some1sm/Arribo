@@ -2751,14 +2751,29 @@ func (s *Server) hDiagTest(q *xreq, res *xres) error {
 // (Rodalies, FGC): /api/analytics/operators?hours=24|168. Cached 60 s.
 func (s *Server) hOperators(q *xreq, res *xres) error {
 	hours := clampHours(qv(q, "hours"), 24, 168)
+	trendDays := 0.0
+	if rawTD := qv(q, "trendDays"); !isUndef(rawTD) {
+		switch v := parseIntOr(rawTD, 0); v {
+		case 7, 30, 90, 365:
+			trendDays = v
+		}
+	}
 	key := numToString(hours)
+	if trendDays > 0 {
+		key += ":t" + numToString(trendDays)
+	}
 	now := float64(nowMs())
+	res.h.Set("Cache-Control", "public, max-age=15")
 	if data, ok := cacheGetFresh(s.operatorCache, key, now); ok {
 		res.h.Set("X-Cache", "HIT")
 		res.json(spreadAny(O("success", true), data))
 		return nil
 	}
-	data, err := s.singleflightQuery("operators:"+key, "getOperatorReport", O("hours", hours), 15000)
+	args := O("hours", hours)
+	if trendDays > 0 {
+		args.Set("trendDays", trendDays)
+	}
+	data, err := s.singleflightQuery("operators:"+key, "getOperatorReport", args, 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "operators", []any{}))
 		return nil

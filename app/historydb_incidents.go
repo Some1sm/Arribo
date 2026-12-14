@@ -586,23 +586,26 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		enrichedAnomalies = append(enrichedAnomalies, o)
 	}
 
-	// Up to 30 000 samples feed the clustering; each is kept as a small
-	// record of the columns it reads instead of a full row object.
+	// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
+	// 30 000-row result is not misreported as truncated.
 	var clusterRowsDesc []*incRow
 	err = h.each(`
         SELECT `+incidentColumns+`
         FROM delay_logs
         WHERE `+sqlWhere+`
         ORDER BY timestamp DESC
-        LIMIT 30000
+        LIMIT 30001
       `, baseParams, func(cols []string, vals []any) bool {
 		clusterRowsDesc = append(clusterRowsDesc, newIncRow(cols, vals))
-		return len(clusterRowsDesc) < 30000
+		return len(clusterRowsDesc) < 30001
 	})
 	if err != nil {
 		return nil, err
 	}
-	trajectorySamplesTruncated := len(clusterRowsDesc) == 30000
+	trajectorySamplesTruncated := len(clusterRowsDesc) > 30000
+	if trajectorySamplesTruncated {
+		clusterRowsDesc = clusterRowsDesc[:30000]
+	}
 	var clusterRows []*incRow
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
 		r := clusterRowsDesc[i]
@@ -977,7 +980,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	if !isNullish(agg.Get("maxCommercialDelay")) {
 		commercialMaxDelay = agg.Get("maxCommercialDelay")
 	}
-	maxDelayIsFromInvestigationTier := jsNumber(trueMaxDelay) >= 25 && commercialMaxDelay == nil
+	maxDelayIsFromInvestigationTier := jsNumber(trueMaxDelay) >= incidentSevereDelayMin && commercialMaxDelay == nil
 
 	totalCount := or(agg.Get("totalCount"), 0.0)
 	var nonRealtimeSamplePct any
@@ -1057,14 +1060,16 @@ type vehicleTrajectory struct {
 }
 
 func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehicleTrajectory, error) {
+	lc := jsString(c.lineCode)
 	rows, err := h.all(`
         SELECT stop_name as stopName, delay_mins as delayMins, direction, timestamp
         FROM delay_logs
         WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
+          AND (? = '' OR line_code = ?)
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
         ORDER BY timestamp ASC
         LIMIT 2000
-      `, c.vehicleID, c.firstTs, c.lastTs+15*60*1000)
+      `, c.vehicleID, c.firstTs, c.lastTs+15*60*1000, lc, lc)
 	if err != nil {
 		return nil, err
 	}

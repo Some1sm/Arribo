@@ -74,7 +74,13 @@ func liveDelaysFilePath() string {
 // most recent max samples. Returns the original slice when no pruning is
 // needed; otherwise a single freshly allocated slice.
 func pruneLiveDelaySamples(samples []liveDelaySample, cutoffMs int64, max int) []liveDelaySample {
-	changed := len(samples) > 0 && samples[0].TsMs < cutoffMs
+	changed := false
+	for _, sm := range samples {
+		if sm.TsMs < cutoffMs {
+			changed = true
+			break
+		}
+	}
 	out := samples
 	if len(out) > max {
 		changed = true
@@ -101,6 +107,11 @@ func startLiveDelayStore() func() {
 	}
 }
 
+type liveDelayDiskFile struct {
+	Samples map[string][]liveDelaySample `json:"samples"`
+	Dropped map[string]int               `json:"dropped,omitempty"`
+}
+
 func (s *liveDelaysStore) initPath(p string) {
 	if s == nil || p == "" {
 		return
@@ -112,8 +123,13 @@ func (s *liveDelaysStore) initPath(p string) {
 	if err != nil {
 		return
 	}
+	var env liveDelayDiskFile
 	var loaded map[string][]liveDelaySample
-	if json.Unmarshal(b, &loaded) != nil {
+	var droppedMap map[string]int
+	if json.Unmarshal(b, &env) == nil && env.Samples != nil {
+		loaded = env.Samples
+		droppedMap = env.Dropped
+	} else if json.Unmarshal(b, &loaded) != nil {
 		return
 	}
 	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
@@ -125,10 +141,14 @@ func (s *liveDelaysStore) initPath(p string) {
 			bkt = &liveDelayBucket{lastSeen: map[string]int64{}}
 			s.byAgency[agency] = bkt
 		}
+		if d := droppedMap[agency]; d > 0 {
+			bkt.dropped = d
+		}
 		maxMins := float64(liveDelayMaxSecFor(agency)) / 60.0
 		minMins := float64(railMinDelaySec) / 60.0
 		for _, sm := range list {
 			if sm.TsMs >= cutoff && sm.Line != "" && sm.DelayMins >= minMins && sm.DelayMins <= maxMins {
+				sm.Line = strings.ToUpper(strings.TrimSpace(sm.Line))
 				bkt.samples = append(bkt.samples, sm)
 			}
 		}
@@ -149,7 +169,10 @@ func (s *liveDelaysStore) save(force bool) {
 	}
 	p := s.path
 	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
-	snap := make(map[string][]liveDelaySample, len(s.byAgency))
+	snap := liveDelayDiskFile{
+		Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
+		Dropped: make(map[string]int, len(s.byAgency)),
+	}
 	for agency, bkt := range s.byAgency {
 		var kept []liveDelaySample
 		for _, sm := range bkt.samples {
@@ -158,7 +181,10 @@ func (s *liveDelaysStore) save(force bool) {
 			}
 		}
 		if len(kept) > 0 {
-			snap[agency] = kept
+			snap.Samples[agency] = kept
+		}
+		if bkt.dropped > 0 {
+			snap.Dropped[agency] = bkt.dropped
 		}
 	}
 	s.dirty = false
@@ -248,6 +274,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 		s.mu.Unlock()
 		return
 	}
+	lineCode = strings.ToUpper(strings.TrimSpace(lineCode))
 	if tripKey == "" {
 		tripKey = lineCode + "\x00" + stopName
 	}
@@ -356,7 +383,7 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		byStop := map[string]*agg{}
 
 		for i, sm := range list {
-			tripsSet[sm.TripKey] = true
+			tripsSet[madridTime(sm.TsMs).Format("2006-01-02")+"|"+sm.TripKey] = true
 			sumDelay += sm.DelayMins
 			if i == 0 || sm.DelayMins > maxDelay {
 				maxDelay = sm.DelayMins
@@ -862,6 +889,10 @@ func (s *liveDelaysStore) lineStats24h(agencyID, lineCode string, now time.Time)
 		s.mu.Unlock()
 		return nil
 	}
+	onMax := liveDelayOnTimeMax
+	if opInfo, ok := isLiveDelayOperator(agencyID); ok && opInfo.OnTimeMaxMins > 0 {
+		onMax = opInfo.OnTimeMaxMins
+	}
 	var n, late, onTime, early float64
 	var sum float64
 	for _, sm := range b.samples {
@@ -871,7 +902,7 @@ func (s *liveDelaysStore) lineStats24h(agencyID, lineCode string, now time.Time)
 		n++
 		sum += sm.DelayMins
 		switch {
-		case sm.DelayMins > liveDelayOnTimeMax:
+		case sm.DelayMins > onMax:
 			late++
 		case sm.DelayMins < -1:
 			early++

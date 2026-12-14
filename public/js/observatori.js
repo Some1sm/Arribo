@@ -62,6 +62,15 @@ class ObservatoriApp {
     return this.lang() === 'en' ? String(x) : String(x).replace('.', ',');
   }
 
+  parseEpochMs(v) {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : null;
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+    const ms = Date.parse(String(v));
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+
   _afterStop(name) {
     const escaped = this.esc(name);
     const l = this.lang();
@@ -294,14 +303,19 @@ class ObservatoriApp {
   }
 
   async fetchDataHealth() {
+    const seq = (this._healthSeq = (this._healthSeq || 0) + 1);
+    this._healthAbort?.abort();
+    this._healthAbort = new AbortController();
     try {
-      const res = await fetch('/api/data-health').then(r => r.json());
+      const res = await fetch('/api/data-health', { signal: this._healthAbort.signal }).then(r => r.json());
+      if (seq !== this._healthSeq) return;
       if (res && res.success) {
         this.renderDataHealth(res);
       } else {
         this.renderDataHealth(null);
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || seq !== this._healthSeq) return;
       this.renderDataHealth(null);
     }
   }
@@ -694,7 +708,8 @@ class ObservatoriApp {
     const isStopMode = this._gpsGapData?.signalMode === 'stop';
     const hasBack = Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)) && Number.isFinite(Number(c.regainedLat)) && Number.isFinite(Number(c.regainedLon));
     const back = hasBack ? Math.round(L.latLng(c.lat, c.lon).distanceTo(L.latLng(c.regainedLat, c.regainedLon))) : null;
-    const last = new Date(c.lastTs).toLocaleString(this.locale(), { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const lastMs = this.parseEpochMs(c.lastTs);
+    const last = lastMs !== null ? new Date(lastMs).toLocaleString(this.locale(), { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
     const unitWord = isStopMode
       ? this.t(c.vehicles === 1 ? 'dades.gpsStopTripOne' : 'dades.gpsStopTripMany')
       : this.t(isRail ? (c.vehicles === 1 ? 'dades.gpsTrainOne' : 'dades.gpsTrainMany') : (c.vehicles === 1 ? 'dades.gpsBusOne' : 'dades.gpsBusMany'));
@@ -883,7 +898,15 @@ class ObservatoriApp {
     // them is out of view.
     const map = this.gpsGapMap;
     if (!map) return;
-    const bounds = L.latLngBounds([[cell.lat, cell.lon], ...paths.flatMap(p => p.path)]);
+    const pts = [];
+    if (Number.isFinite(Number(cell.lat)) && Number.isFinite(Number(cell.lon))) pts.push([Number(cell.lat), Number(cell.lon)]);
+    for (const p of paths) {
+      for (const pt of (p.path || [])) {
+        if (Array.isArray(pt) && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1]))) pts.push([Number(pt[0]), Number(pt[1])]);
+      }
+    }
+    if (!pts.length) return;
+    const bounds = L.latLngBounds(pts);
     if (!map.getBounds().pad(-0.05).contains(bounds)) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17 });
   }
 
@@ -932,9 +955,10 @@ class ObservatoriApp {
 
   fmtGapDuration(sec) {
     if (!Number.isFinite(sec)) return '--';
-    if (sec < 60) return `${sec} s`;
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
+    const whole = Math.max(0, Math.round(sec));
+    if (whole < 60) return `${whole} s`;
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
     return s ? `${m} min ${s} s` : `${m} min`;
   }
 
@@ -1055,7 +1079,9 @@ class ObservatoriApp {
     if (map) {
       // Straight from where the signal went to where it came back: the bus
       // drove the street in between with no GPS (skipped in per-stop mode).
-      const shown = new Set(cells.map(c => allCells.indexOf(c)));
+      const allIdx = new Map();
+      allCells.forEach((c, idx) => allIdx.set(c, idx));
+      const shown = new Set(cells.map(c => allIdx.get(c)));
       if (!isStopMode) {
         for (const g of (data.gaps || [])) {
           if (min > 1 && !shown.has(g.cell)) continue;
@@ -1133,7 +1159,8 @@ class ObservatoriApp {
     if (!data || data.upstreamCanary === null || data.upstreamCanary === undefined) {
       items.push(makeItem(canaryTitle, 'status-neutral', noData, this.esc(this.t('dades.dhCanaryNoData'))));
     } else if (data.upstreamCanary.ok === true) {
-      const ageStr = data.upstreamCanary.checkedAt ? this.t('dades.dhAgoSec', { n: Math.round(Math.max(0, Date.now() - data.upstreamCanary.checkedAt) / 1000) }) : this.t('dades.dhRecently');
+      const checkedMs = this.parseEpochMs(data.upstreamCanary.checkedAt);
+      const ageStr = checkedMs !== null ? this.t('dades.dhAgoSec', { n: Math.round(Math.max(0, Date.now() - checkedMs) / 1000) }) : this.t('dades.dhRecently');
       items.push(makeItem(canaryTitle, 'status-success', this.t('dades.dhCanaryOk'), this.esc(this.t('dades.dhCanaryOkDesc', { age: ageStr }))));
     } else {
       items.push(makeItem(canaryTitle, 'status-danger', this.t('dades.dhCanaryFail'), this.esc(this.t('dades.dhCanaryFailDesc', { err: data.upstreamCanary.error || this.t('dades.dhNoResponse') }))));
@@ -1155,7 +1182,8 @@ class ObservatoriApp {
     } else if (data.lastError === null || data.lastError === undefined) {
       items.push(makeItem(connTitle, 'status-success', this.t('dades.dhConnOk'), this.esc(this.t('dades.dhConnOkDesc'))));
     } else {
-      const ageMin = data.lastErrorAt ? Math.max(1, Math.round((Date.now() - data.lastErrorAt) / 60000)) : null;
+      const errMs = this.parseEpochMs(data.lastErrorAt);
+      const ageMin = errMs !== null ? Math.max(1, Math.round((Date.now() - errMs) / 60000)) : null;
       const when = ageMin === null ? '' : this.t('dades.dhAgoMinPrefix', { n: ageMin });
       const what = describeError(data.lastError);
       if (data.circuitOpen) {
@@ -1307,9 +1335,14 @@ class ObservatoriApp {
       this.renderDataHealth(this._lastDataHealth);
     }
     if (this._gpsGapData !== undefined) {
-      const sel = this.gpsGapSelected;
+      const prevCell = (this.gpsGapSelected !== null && this.gpsGapSelected !== undefined && Array.isArray(this.gpsGapCells))
+        ? this.gpsGapCells[this.gpsGapSelected]
+        : null;
       this.renderGpsGaps(this._gpsGapData, { fit: false, forceBuses: true });
-      if (sel !== null && sel !== undefined) this.selectGpsGapCell(sel);
+      if (prevCell && Array.isArray(this.gpsGapCells)) {
+        const idx = this.gpsGapCells.findIndex(c => c.lat === prevCell.lat && c.lon === prevCell.lon && c.stopName === prevCell.stopName);
+        if (idx >= 0) this.selectGpsGapCell(idx);
+      }
     }
     if (this.currentTab === 'journalism') {
       if (this.currentReport) {
@@ -1413,14 +1446,17 @@ class ObservatoriApp {
       }
     });
 
-    // Search input
+    // Search input (debounced to avoid full innerHTML rebuild on every keystroke)
     const searchInput = document.getElementById('journalism-search-input');
     searchInput?.addEventListener('input', (e) => {
       this.filterText = e.target.value;
-      this.updateUrl();
-      if (this.currentReport && this.currentTab === 'journalism') {
-        this.renderJournalismReport(this.currentReport);
-      }
+      clearTimeout(this._searchDebounce);
+      this._searchDebounce = setTimeout(() => {
+        this.updateUrl();
+        if (this.currentReport && this.currentTab === 'journalism') {
+          this.renderJournalismReport(this.currentReport);
+        }
+      }, 200);
     });
 
     // Event delegation for table sorting and pagination
@@ -1666,7 +1702,7 @@ class ObservatoriApp {
 
     // Global backdrop click and Escape key listeners for the drilldown modal
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && this._activeModal) {
         this.closeStopHourlyDrilldown();
       }
     });
@@ -1993,7 +2029,8 @@ class ObservatoriApp {
       items.push(item(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.rhFeedOff'), this.t('dades.mhOffDesc')));
     } else {
       const st = m.status || {};
-      const age = st.lastOkAt ? Math.round((Date.now() - st.lastOkAt) / 1000) : null;
+      const okMs = this.parseEpochMs(st.lastOkAt);
+      const age = okMs !== null ? Math.round(Math.max(0, Date.now() - okMs) / 1000) : null;
       items.push(age === null
         ? item(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhConnNone'))
         : (st.lastError && age > 300
@@ -3479,8 +3516,12 @@ class ObservatoriApp {
       }
     }
 
+    const reqSeq = (this._termometreSeq = (this._termometreSeq || 0) + 1);
+    this._termometreAbort?.abort();
+    this._termometreAbort = new AbortController();
     try {
-      const res = await fetch(`/api/analytics/termometre?hours=${hours}`).then(r => r.json());
+      const res = await fetch(`/api/analytics/termometre?hours=${hours}`, { signal: this._termometreAbort.signal }).then(r => r.json());
+      if (reqSeq !== this._termometreSeq) return;
       if (res && res.success && res.termometre) {
         this.termometreData = res.termometre;
         this.renderTermometreScorecard(res.termometre);
@@ -3489,7 +3530,8 @@ class ObservatoriApp {
           termometreContainer.innerHTML = `<div style="color:var(--danger); text-align:center; padding:2rem;">${this.esc(this.t('dades.termGenError'))}</div>`;
         }
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || reqSeq !== this._termometreSeq) return;
       if (termometreContainer) {
         termometreContainer.innerHTML = `<div style="color:var(--danger); text-align:center; padding:2rem;">${this.esc(this.t('dades.termConnError'))}</div>`;
       }
@@ -3525,10 +3567,10 @@ class ObservatoriApp {
     const gradeColor = isGradeA ? '#10b981' : (isGradeB ? '#38bdf8' : (isGradeC ? '#f59e0b' : '#ef4444'));
     // A missing sub-value stays missing. Each `—` below means "not measured",
     // which is different from a measured 0.
-    const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
-    const mins = (v) => (v === null || v === undefined ? '—' : `+${v} min`);
+    const pct = (v) => (v === null || v === undefined ? '—' : `${this.dec(v)}%`);
+    const mins = (v) => (v === null || v === undefined ? '—' : `+${this.dec(v)} min`);
     const championPct = t.championLine && t.championLine.onTimePct !== null && t.championLine.onTimePct !== undefined
-      ? `${t.championLine.onTimePct}%` : '—';
+      ? `${this.dec(t.championLine.onTimePct)}%` : '—';
     const visitsFmt = (t.totalTripsAnalyzed || 0).toLocaleString(loc);
 
     container.innerHTML = `
@@ -3613,9 +3655,17 @@ class ObservatoriApp {
         visits: visitsFmt
       });
 
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(shareText).then(() => {
-          alert(this.t('dades.termShareAlert'));
+      const shareBtn = e.currentTarget;
+      const showCopied = () => {
+        const span = shareBtn?.querySelector('span');
+        if (!span) return;
+        const orig = span.textContent;
+        span.textContent = '✓';
+        setTimeout(() => { span.textContent = orig; }, 1800);
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(shareText).then(showCopied).catch(() => {
+          prompt(this.t('dades.termSharePrompt'), shareText);
         });
       } else {
         prompt(this.t('dades.termSharePrompt'), shareText);
@@ -3645,7 +3695,7 @@ class ObservatoriApp {
   <text x="435" y="202" fill="#ffffff" font-size="18" font-weight="bold">${t.worstBottleneck ? this.esc(t.worstBottleneck.stopName) : '—'}</text>
   <text x="435" y="225" fill="#94a3b8" font-size="12">${t.worstBottleneck ? this.esc(t.worstBottleneck.lineCode || '') : ''} • ${this.esc(this.t('dades.termAvgDelaySuffix', { val: t.worstBottleneck ? mins(t.worstBottleneck.avgDelay) : '—' }))}</text>
 
-  <rect x="40" y="260" width="345" height="100" rx="10" fill="#f59e0b" stroke="#1.5"/>
+  <rect x="40" y="260" width="345" height="100" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5"/>
   <text x="60" y="290" fill="#f59e0b" font-size="13" font-weight="bold">${this.esc(this.t('dades.termSvgPeak'))}</text>
   <text x="60" y="322" fill="#ffffff" font-size="20" font-weight="bold">${t.peakHour ? this.esc(t.peakHour) : '—'}</text>
   <text x="60" y="345" fill="#94a3b8" font-size="12">${this.esc(this.t('dades.termPeakNetSuffix', { val: t.peakHour ? mins(t.peakHourDelay) : '—' }))}</text>
@@ -5354,10 +5404,14 @@ class ObservatoriApp {
       }
     }
 
+    const reqSeq = (this._monthlySeq = (this._monthlySeq || 0) + 1);
+    this._monthlyAbort?.abort();
+    this._monthlyAbort = new AbortController();
     try {
       const qMonth = month || this._currentMonthlyMonth || '';
       const url = qMonth ? `/api/analytics/report/monthly?month=${encodeURIComponent(qMonth)}` : '/api/analytics/report/monthly';
-      const res = await fetch(url).then(r => r.json());
+      const res = await fetch(url, { signal: this._monthlyAbort.signal }).then(r => r.json());
+      if (reqSeq !== this._monthlySeq) return;
       if (res && res.success) {
         this._monthlyData = res;
         this._currentMonthlyMonth = res.month;
@@ -5368,6 +5422,7 @@ class ObservatoriApp {
         }
       }
     } catch (e) {
+      if (e?.name === 'AbortError' || reqSeq !== this._monthlySeq) return;
       if (monthlyContainer) {
         monthlyContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-danger);">${this.esc(this.t('dades.mConnError', { err: e.message }))}</div>`;
       }
