@@ -466,7 +466,7 @@ func computeDelayStatus(delayMinutes any, isRealTime bool, opt *Obj) *Obj {
 }
 
 func formatCountdownStatus(minutesAway any) string {
-	if isNullish(minutesAway) || math.IsNaN(jsNumber(minutesAway)) {
+	if isNullish(minutesAway) || !isFinite(jsNumber(minutesAway)) {
 		return "--:--"
 	}
 	m := jsNumber(minutesAway)
@@ -713,18 +713,25 @@ func floorDiv(a, b int64) int64 {
 	return q
 }
 
+var offsetMu sync.Mutex
+
 func madridOffsetMs(ts int64) int64 {
 	bucket := floorDiv(ts, hourMs)
+	offsetMu.Lock()
 	if off, ok := offsetByHour[bucket]; ok {
+		offsetMu.Unlock()
 		return off
 	}
+	offsetMu.Unlock()
 	at := bucket * hourMs
 	c := getDateComponents(at)
 	off := dateUTC(c.Year, c.Month-1, c.Day, c.Hour, c.Minute, c.Second) - at
+	offsetMu.Lock()
 	if len(offsetByHour) > 20000 {
 		offsetByHour = map[int64]int64{}
 	}
 	offsetByHour[bucket] = off
+	offsetMu.Unlock()
 	return off
 }
 

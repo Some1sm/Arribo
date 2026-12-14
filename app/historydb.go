@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -218,6 +219,8 @@ func getMadridMonthRange(monthStr any) monthRange {
 
 // HistoryDB is the worker's SQLite store.
 type HistoryDB struct {
+	mu                     sync.Mutex
+	txMu                   sync.Mutex
 	dbPath                 string
 	snapshotRetentionHours float64
 	delayRetentionDays     float64
@@ -226,7 +229,7 @@ type HistoryDB struct {
 	closed                 bool
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
-	lastWriteErrMs         int64
+	lastWriteErrMs         atomic.Int64
 }
 
 func (h *HistoryDB) logWriteErr(op string, err error) {
@@ -234,10 +237,13 @@ func (h *HistoryDB) logWriteErr(op string, err error) {
 		return
 	}
 	now := nowMs()
-	if now-h.lastWriteErrMs < 30000 {
+	prev := h.lastWriteErrMs.Load()
+	if now-prev < 30000 {
 		return
 	}
-	h.lastWriteErrMs = now
+	if !h.lastWriteErrMs.CompareAndSwap(prev, now) {
+		return
+	}
 	log.Printf("[HistoryDB] %s failed: %v", op, err)
 }
 
@@ -409,6 +415,8 @@ func registerSQLFunctions() {
 func (h *HistoryDB) init() bool { return h.ensureOpen() }
 
 func (h *HistoryDB) ensureOpen() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.closed {
 		return false
 	}
@@ -888,22 +896,24 @@ func (h *HistoryDB) withTx(fn func() error) error {
 	if !h.ensureOpen() {
 		return errors.New("database unavailable")
 	}
+	h.txMu.Lock()
+	defer h.txMu.Unlock()
 	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
-	committed := false
+	needRollback := true
 	defer func() {
-		if !committed {
+		if needRollback {
 			_ = h.exec("ROLLBACK")
 		}
 	}()
 	if err := fn(); err != nil {
 		return err
 	}
+	needRollback = false
 	if err := h.exec("COMMIT"); err != nil {
 		return err
 	}
-	committed = true
 	return nil
 }
 
@@ -1154,15 +1164,16 @@ func bindNumberish(v any) any {
 }
 
 func (h *HistoryDB) stopCoordsMap() map[string][2]float64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.stopCoordsLoaded {
 		return h.stopCoords
 	}
-	h.stopCoordsLoaded = true
-	h.stopCoords = map[string][2]float64{}
 	b, err := os.ReadFile(filepath.Join(appRoot, "data", "cities", "mataro", "mataro_paradas.json"))
 	if err != nil {
-		return h.stopCoords
+		return map[string][2]float64{}
 	}
+	coords := map[string][2]float64{}
 	raw := parseJSONValue(b)
 	var list []any
 	if a, ok := raw.([]any); ok {
@@ -1182,8 +1193,10 @@ func (h *HistoryDB) stopCoordsMap() map[string][2]float64 {
 			continue
 		}
 		clean := jsLower(jsTrim(strings.SplitN(name, " - ", 2)[0]))
-		h.stopCoords[clean] = [2]float64{lat, lon}
+		coords[clean] = [2]float64{lat, lon}
 	}
+	h.stopCoords = coords
+	h.stopCoordsLoaded = true
 	return h.stopCoords
 }
 
@@ -1369,6 +1382,8 @@ func (h *HistoryDB) getVehicleTrail(vehicleID any, minutesBack float64) []any {
 }
 
 func (h *HistoryDB) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.closed = true
 	if h.conn == nil {
 		return

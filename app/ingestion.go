@@ -45,12 +45,14 @@ type IngestionDaemon struct {
 
 	ipc              func(typ string, payload any)
 	lastFleetEmit    float64
+	fleetEmitPending bool
 	lastWarnAt       map[string]float64
 	upstreamCanary   any // *Obj or nil
 	fleetAnomaly     any // string or nil
 	zeroFleetSince   float64
 	scheduleDrift    any // *Obj or nil
 	lastDriftDate    string
+	driftInFlight    bool
 	noticesUpdatedAt any
 	gpsGaps          *GpsGapDetector
 	retryRailVisits  []railVisit
@@ -82,8 +84,23 @@ func (d *IngestionDaemon) emitIpc(typ string, payload any) {
 func (d *IngestionDaemon) emitFleetUpdate() {
 	now := float64(nowMs())
 	if d.lastFleetEmit != 0 && now-d.lastFleetEmit < 500 {
+		if !d.fleetEmitPending {
+			d.fleetEmitPending = true
+			delay := time.Duration(500-(now-d.lastFleetEmit)) * time.Millisecond
+			if delay < 10*time.Millisecond {
+				delay = 10 * time.Millisecond
+			}
+			stop := d.stopCh
+			time.AfterFunc(delay, func() {
+				d.task(stop, func() {
+					d.fleetEmitPending = false
+					d.emitFleetUpdate()
+				})
+			})
+		}
 		return
 	}
+	d.fleetEmitPending = false
 	d.lastFleetEmit = now
 	vehicles := d.w.fr.getAllVehicles()
 	d.emitIpc("FLEET_UPDATE", O(
@@ -265,7 +282,11 @@ func (d *IngestionDaemon) flushExpiredVisits(now float64) {
 		if !ok {
 			continue
 		}
-		v := raw.(*openVisit)
+		v, ok := raw.(*openVisit)
+		if !ok || v == nil {
+			d.openVisits.Delete(k)
+			continue
+		}
 		if now-v.lastTs > 5*60*1000 {
 			d.flushVisit(v)
 			d.openVisits.Delete(k)
@@ -276,7 +297,9 @@ func (d *IngestionDaemon) flushExpiredVisits(now float64) {
 func (d *IngestionDaemon) flushAllVisits() {
 	for _, k := range d.openVisits.Keys() {
 		raw, _ := d.openVisits.Get(k)
-		d.flushVisit(raw.(*openVisit))
+		if v, ok := raw.(*openVisit); ok && v != nil {
+			d.flushVisit(v)
+		}
 	}
 	d.openVisits.Clear()
 }
@@ -562,7 +585,11 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 			oldestTs := inf
 			for _, k := range d.openVisits.Keys() {
 				raw, _ := d.openVisits.Get(k)
-				if v := raw.(*openVisit); v.lastTs < oldestTs {
+				v, ok := raw.(*openVisit)
+				if !ok || v == nil {
+					continue
+				}
+				if v.lastTs < oldestTs {
 					oldestTs = v.lastTs
 					oldestKey = k
 					found = true
@@ -570,7 +597,9 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 			}
 			if found {
 				raw, _ := d.openVisits.Get(oldestKey)
-				d.flushVisit(raw.(*openVisit))
+				if v, ok := raw.(*openVisit); ok && v != nil {
+					d.flushVisit(v)
+				}
 				d.openVisits.Delete(oldestKey)
 			}
 		}
@@ -695,9 +724,14 @@ func (d *IngestionDaemon) checkScheduleDriftSchedule(now float64) {
 	net := getNetworkTime(int64(now))
 	if net.Hour == 4 && net.Minute >= 10 && net.Minute <= 20 {
 		key := itoa(net.Year) + "-" + itoa(net.Month) + "-" + itoa(net.Day)
-		if d.lastDriftDate != key {
-			d.lastDriftDate = key
-			d.w.spawn(func() { d.checkScheduleDrift() })
+		if d.lastDriftDate != key && !d.driftInFlight {
+			d.driftInFlight = true
+			d.w.spawn(func() {
+				defer func() { d.driftInFlight = false }()
+				if d.checkScheduleDrift() != nil {
+					d.lastDriftDate = key
+				}
+			})
 		}
 	}
 }
@@ -813,7 +847,9 @@ func (d *IngestionDaemon) writeRailVisits() {
 	}); err != nil {
 		log.Printf("[Ingestion] writeRailVisits failed (%d visits): %v", len(batch), err)
 		if len(batch) > 2000 {
-			batch = batch[len(batch)-2000:]
+			dropped := len(batch) - 2000
+			log.Printf("[Ingestion] writeRailVisits retry cap exceeded: dropping %d oldest rail visits", dropped)
+			batch = batch[dropped:]
 		}
 		d.retryRailVisits = batch
 	}

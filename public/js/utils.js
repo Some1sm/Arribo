@@ -89,9 +89,15 @@
     global.document.addEventListener('DOMContentLoaded', () => {
       const host = global.document.getElementById('footer-sources');
       if (!host || !host.hasAttribute('data-autoload') || typeof global.fetch !== 'function') return;
-      global.fetch('/api/lines').then(r => (r.ok ? r.json() : null)).then((d) => {
-        if (d && Array.isArray(d.operators)) renderFooterSources(d.operators);
-      }).catch(() => { /* the static text stays */ });
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
+      global.fetch('/api/lines', ctrl ? { signal: ctrl.signal } : undefined)
+        .then(r => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d && Array.isArray(d.operators)) renderFooterSources(d.operators);
+        })
+        .catch(() => { /* the static text stays */ })
+        .finally(() => { if (timer) clearTimeout(timer); });
     });
     global.document.addEventListener('arribo:lang', () => renderFooterSources());
   }
@@ -191,8 +197,8 @@
      */
     safeUrl(value) {
       const str = String(value || '').trim();
-      if (/^https?:\/\//i.test(str)) return this.escapeHtml(str);
-      if (/^\//.test(str) && !str.startsWith('//')) return this.escapeHtml(str);
+      if (/^https?:\/\//i.test(str)) return this.esc(str);
+      if (/^\//.test(str) && !str.startsWith('//')) return this.esc(str);
       return '#';
     },
 

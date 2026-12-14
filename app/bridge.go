@@ -72,7 +72,11 @@ func newWorkerBridge(s *World, reports *ReportCache) *WorkerBridge {
 	return b
 }
 
-func (b *WorkerBridge) onFleetUpdate(fn func(*Obj)) { b.fleetListeners = append(b.fleetListeners, fn) }
+func (b *WorkerBridge) onFleetUpdate(fn func(*Obj)) {
+	b.mu.Lock()
+	b.fleetListeners = append(b.fleetListeners, fn)
+	b.mu.Unlock()
+}
 
 // start is called holding the server lock.
 func (b *WorkerBridge) start() {
@@ -204,7 +208,10 @@ func (b *WorkerBridge) handleWorkerMessage(m serverMsg) {
 				metrics.Set("scheduleDrift", payload.Get("scheduleDrift"))
 			}
 		}
-		for _, fn := range b.fleetListeners {
+		b.mu.Lock()
+		listeners := append(([]func(*Obj))(nil), b.fleetListeners...)
+		b.mu.Unlock()
+		for _, fn := range listeners {
 			fn(payload)
 		}
 	case "SCHEDULE_DRIFT_UPDATE":
@@ -326,10 +333,34 @@ func (b *WorkerBridge) watchdog() {
 	b.mu.Lock()
 	alive := b.worker != nil
 	b.mu.Unlock()
-	if !alive || b.isShuttingDown || !b.receivedReady {
+	if !alive || b.isShuttingDown {
 		return
 	}
 	now := float64(nowMs())
+	if b.isWedged(now) {
+		log.Printf("[WorkerBridge] ⚠️ Worker wedged (ignored SHUTDOWN >3m). Forcing replacement...")
+		b.mu.Lock()
+		b.worker = nil
+		pending := b.pending
+		b.pending = map[float64]chan dbResult{}
+		b.mu.Unlock()
+		b.isHealthy = false
+		b.pendingReplacement = false
+		b.pendingReplacementSince = 0
+		for _, ch := range pending {
+			ch <- dbResult{err: errors.New("Worker wedged and replaced")}
+		}
+		b.scheduleRestart("Worker wedged")
+		return
+	}
+	if !b.receivedReady {
+		if b.startedAt > 0 && now-b.startedAt > 60000 {
+			log.Printf("[WorkerBridge] ⚠️ Worker failed to send READY within 60s. Restarting...")
+			b.isHealthy = false
+			b.restartWorker()
+		}
+		return
+	}
 	ref := now
 	if ack, ok := b.lastHeartbeatAck.(float64); ok && ack != 0 {
 		ref = ack
@@ -450,13 +481,19 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 		case <-k.exited:
 		case <-time.After(timeout):
 			log.Printf("[WorkerBridge] Worker did not exit gracefully within timeout.")
+			k.inbox.close()
 		}
 	})
 	b.mu.Lock()
 	if b.worker == k {
 		b.worker = nil
 	}
+	pending := b.pending
+	b.pending = map[float64]chan dbResult{}
 	b.mu.Unlock()
+	for _, ch := range pending {
+		ch <- dbResult{err: errors.New("Server shutting down")}
+	}
 	b.outbox.close()
 	b.workerPid = nil
 }

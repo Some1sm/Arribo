@@ -429,7 +429,7 @@
             weight: 1.5,
             fillColor: c,
             fillOpacity: 0.95
-          }).bindTooltip(`${window.TransitUtils?.esc ? window.TransitUtils.esc(s.name) : String(s.name)} (${s.distanceMeters} m)`).addTo(this._zoneStopsLayer);
+          }).bindTooltip(`${window.TransitUtils?.esc ? window.TransitUtils.esc(s.name) : String(s.name)} (${window.TransitUtils?.esc ? window.TransitUtils.esc(s.distanceMeters) : Number(s.distanceMeters) || 0} m)`).addTo(this._zoneStopsLayer);
         }
       }
       if (stops.length === 0) {
@@ -443,11 +443,15 @@
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      pill.textContent = t('zones.previewEmpty', { r: fmtRadius(st.radius) }, `Cap parada dins de ${fmtRadius(st.radius)}`);
+      pill.textContent = t('zones.previewError', null, 'No s\'han pogut carregar les parades');
     }
   },
 
   closeZonePicker() {
+    clearTimeout(this._zoneAddrTimer);
+    clearTimeout(this._zonePreviewTimer);
+    this._zoneGeoReq?.cancel?.();
+    this._zonePreviewReq?.cancel?.();
     const modal = document.getElementById('zone-picker-modal-backdrop');
     if (modal) modal.classList.remove('active');
   },

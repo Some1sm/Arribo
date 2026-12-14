@@ -481,7 +481,7 @@ class ObservatoriApp {
     const agency = this.gpsGapAgency || 'mataro';
     const agencyQ = agency && agency !== 'mataro' ? `&agency=${encodeURIComponent(agency)}` : '';
     const modeQ = agency === 'moventis' && this.gpsGapMode === 'stop' ? '&mode=stop' : '';
-    const bus = this.gpsGapVehicle ? `&vehicle=${encodeURIComponent(this.gpsGapVehicle)}` : (this.gpsGapHide && agency === 'mataro' ? `&hide=${this.gpsGapHide}` : '');
+    const bus = this.gpsGapVehicle ? `&vehicle=${encodeURIComponent(this.gpsGapVehicle)}` : (this.gpsGapHide && agency === 'mataro' ? `&hide=${encodeURIComponent(this.gpsGapHide)}` : '');
     const url = `/api/analytics/gps-gaps?days=${this.gpsGapDays}&line=${encodeURIComponent(this.gpsGapLine)}${agencyQ}${modeQ}${bus}`;
     // A choice seen in the last minute (the server caches as long) is redrawn
     // without asking again: going back and forth between buses costs nothing.
@@ -558,8 +558,9 @@ class ObservatoriApp {
     this.gpsGapPassCache = new Map();
     // A click on the map background clears the selected hotspot.
     map.on('click', () => this.clearGpsGapSelection());
-    new MutationObserver(() => this.gpsGapTiles.setUrl(this.gpsGapTileUrl()))
-      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    this._gpsGapThemeObserver?.disconnect();
+    this._gpsGapThemeObserver = new MutationObserver(() => this.gpsGapTiles.setUrl(this.gpsGapTileUrl()));
+    this._gpsGapThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.gpsGapMap = map;
     return map;
   }
@@ -691,7 +692,8 @@ class ObservatoriApp {
     const isMataro = (this.gpsGapAgency || 'mataro') === 'mataro';
     const isRail = this.isGpsGapRailAgency();
     const isStopMode = this._gpsGapData?.signalMode === 'stop';
-    const back = Math.round(L.latLng(c.lat, c.lon).distanceTo(L.latLng(c.regainedLat, c.regainedLon)));
+    const hasBack = Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)) && Number.isFinite(Number(c.regainedLat)) && Number.isFinite(Number(c.regainedLon));
+    const back = hasBack ? Math.round(L.latLng(c.lat, c.lon).distanceTo(L.latLng(c.regainedLat, c.regainedLon))) : null;
     const last = new Date(c.lastTs).toLocaleString(this.locale(), { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const unitWord = isStopMode
       ? this.t(c.vehicles === 1 ? 'dades.gpsStopTripOne' : 'dades.gpsStopTripMany')
@@ -706,7 +708,7 @@ class ObservatoriApp {
         <dt>${this.esc(this.t('dades.gpsDtLosses'))}</dt><dd>${c.count} · ${c.vehicles} ${this.esc(unitWord)}</dd>
         <dt>${this.esc(this.t('dades.gpsDtNoSignal'))}</dt><dd>${this.esc(this.fmtGapDuration(c.medianGapSec))}${c.count > 1 ? this.esc(this.t('dades.gpsMedianSuffix')) : ''}</dd>
         ${c.count > 1 ? `<dt>${this.esc(this.t('dades.gpsDtLongest'))}</dt><dd>${this.esc(this.fmtGapDuration(c.maxGapSec))}</dd>` : ''}
-        ${!isStopMode ? `<dt>${this.esc(this.t('dades.gpsDtRegains'))}</dt><dd>${this.esc(this.t('dades.gpsRegainsM', { m: back }))}</dd>` : ''}
+        ${!isStopMode ? `<dt>${this.esc(this.t('dades.gpsDtRegains'))}</dt><dd>${back !== null ? this.esc(this.t('dades.gpsRegainsM', { m: back })) : '—'}</dd>` : ''}
         <dt>${this.esc(this.t('dades.gpsDtLast'))}</dt><dd>${this.esc(last)}</dd>
       </dl>
       <div class="gps-gaps-popup-lines">${c.lines.map(code => this.lineChip(code)).join('')}</div>
@@ -729,7 +731,7 @@ class ObservatoriApp {
     let data = this.gpsGapPassCache.get(key);
     if (!data) {
       try {
-        const res = await fetch(`/api/analytics/gps-gaps/passes?days=${this.gpsGapDays}&ids=${ids.join(',')}`).then(r => r.json());
+        const res = await fetch(`/api/analytics/gps-gaps/passes?days=${encodeURIComponent(this.gpsGapDays)}&ids=${encodeURIComponent(ids.join(','))}`).then(r => r.json());
         data = res && res.success ? res : null;
       } catch {
         data = null;
@@ -786,7 +788,7 @@ class ObservatoriApp {
     let failed = false;
     if (ids.length) {
       try {
-        const res = await fetch(`/api/analytics/gps-gaps/paths?ids=${ids.join(',')}`).then(r => r.json());
+        const res = await fetch(`/api/analytics/gps-gaps/paths?ids=${encodeURIComponent(ids.join(','))}`).then(r => r.json());
         failed = !(res && res.success);
         for (const p of (res && res.paths) || []) {
           this.gpsGapPathCache.set(p.id, p);

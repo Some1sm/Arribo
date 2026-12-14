@@ -11,7 +11,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // GTFS Realtime data model (absent != zero via pointers or has flags).
@@ -137,6 +136,9 @@ func (r *pbReader) readVarint() (uint64, error) {
 		}
 		b := r.b[r.i]
 		r.i++
+		if i == 9 && b > 1 {
+			return 0, errors.New("varint overflow")
+		}
 		val |= uint64(b&0x7f) << shift
 		if (b & 0x80) == 0 {
 			return val, nil
@@ -814,7 +816,7 @@ func readInputBytes(target string) ([]byte, error) {
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "arribo-gtfsrt/1")
-		resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+		resp, err := defaultHTTPClient.Do(req)
 		if err != nil {
 			return nil, err
 		}

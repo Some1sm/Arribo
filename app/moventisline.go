@@ -105,6 +105,29 @@ var (
 // movFetchStopLive fetches /api/json/GetTiemposParada on-demand for a clicked
 // stop with a 30 s TTL cache so unsampled stops (e.g. Montgat Nord) show live
 // Moventis predictions and scheduled departures instead of "not_sampled".
+func cloneMovStopETAs(src []movStopETA) []movStopETA {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]movStopETA, len(src))
+	for i, e := range src {
+		e.EtaSec = append([]float64(nil), e.EtaSec...)
+		e.Sched = append([]string(nil), e.Sched...)
+		if len(e.Accessible) > 0 {
+			acc := make([]*bool, len(e.Accessible))
+			for j, b := range e.Accessible {
+				if b != nil {
+					v := *b
+					acc[j] = &v
+				}
+			}
+			e.Accessible = acc
+		}
+		out[i] = e
+	}
+	return out
+}
+
 func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, stopID int, now time.Time) ([]movStopETA, time.Time, bool) {
 	if p == nil || ctx == nil {
 		return nil, time.Time{}, false
@@ -112,25 +135,35 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 	// GetTiemposParada returns ETAs for all lines serving this stop, so key
 	// the cache by stopID alone.
 	key := stopID
+	checkNow := time.Now()
 	movOnDemandMu.Lock()
-	if ent, ok := movOnDemandCache[key]; ok && now.Sub(ent.at) < movOnDemandTTL {
+	if ent, ok := movOnDemandCache[key]; ok && checkNow.Sub(ent.at) < movOnDemandTTL {
+		etas := cloneMovStopETAs(ent.etas)
+		at := ent.at
 		movOnDemandMu.Unlock()
-		return ent.etas, ent.at, true
+		return etas, at, true
 	}
 	movOnDemandMu.Unlock()
 
 	body, err := p.getInteractive(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", stopID, lineID))
 	if err != nil {
+		if ctx.Err() == nil {
+			p.failed(err)
+		}
 		return nil, time.Time{}, false
 	}
 	etas, err := parseMovStopTimes(body)
 	if err != nil {
 		if err == errMovThrottled {
 			p.throttled()
+		} else {
+			p.failed(err)
 		}
 		return nil, time.Time{}, false
 	}
+	p.ok()
 	fetchedAt := time.Now()
+	cachedETAs := cloneMovStopETAs(etas)
 	movOnDemandMu.Lock()
 	if len(movOnDemandCache) > 256 {
 		for k, v := range movOnDemandCache {
@@ -152,12 +185,12 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 			}
 		}
 	}
-	movOnDemandCache[key] = movOnDemandEntry{etas: etas, at: fetchedAt}
+	movOnDemandCache[key] = movOnDemandEntry{etas: cachedETAs, at: fetchedAt}
 	movOnDemandMu.Unlock()
 	if s != nil {
 		p.record(s, stopID, etas, fetchedAt)
 	}
-	return etas, fetchedAt, true
+	return cloneMovStopETAs(cachedETAs), fetchedAt, true
 }
 
 // movCleanDest returns a readable destination label for a matched route.
@@ -669,7 +702,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			// 3. Rolling 24h schedule cache (DATA_DIR/moventis/schedules.json):
 			// supplements both live and fallback responses with cached day-type
 			// departures not already claimed by a live bus (even if late/early).
-			if p.sched != nil {
+			if p != nil && p.sched != nil {
 				if byDest := p.sched.lookup(id, stopNum, now); len(byDest) > 0 {
 					for dest, hhList := range byDest {
 						dirStr, cleanDest := movMatchRoute(routes, dest)

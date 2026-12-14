@@ -331,6 +331,21 @@ func (s *busGapStore) observeMovStopArrivals(static *movStatic, stopID int, etas
 				// Past expected arrival time: trip naturally arrived/passed.
 				delete(s.watches, wk)
 				prev = nil
+			} else if dtPoll < stopLossMinPollGap {
+				// Too soon to declare a gap, but still refresh the watch if a matching
+				// live prediction is present so ExpectedAt/LastSeen stay current.
+				for _, sec := range incoming {
+					candExp := at.Add(time.Duration(sec * float64(time.Second)))
+					shift := candExp.Sub(prev.ExpectedAt).Seconds()
+					if shift >= -stopLossMatchEarlyS && shift <= stopLossMatchLateS {
+						prev.LastSeen = at
+						prev.ExpectedAt = candExp
+						if sec < stopLossMinEtaSec {
+							delete(s.watches, wk)
+						}
+						break
+					}
+				}
 			} else if dtPoll >= stopLossMinPollGap {
 				// Check if any incoming live prediction matches this watched bus.
 				matchedIdx := -1

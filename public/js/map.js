@@ -300,9 +300,15 @@ class TransitMap {
       this.resizeObserver = null;
     }
     if (this.map) {
+      this.clearAllBusMarkers();
+      this.clearRouteOverlays();
       this.map.remove();
       this.map = null;
     }
+    this.stopMarkers = [];
+    this.secondaryStopMarkers = [];
+    this.directionalArrowMarkers = [];
+    this.busMarkersMap?.clear?.();
   }
 
   updateTileLayer() {
@@ -497,8 +503,10 @@ class TransitMap {
 
     // NOTE: targetStopId intentionally excluded from fingerprint so clicking a new
     // target stop toggles styling on cached markers instead of rebuilding them all.
+    const safeLineColor = window.TransitUtils?.safeCssColor ? window.TransitUtils.safeCssColor(lineColor) : lineColor;
+    const polyHeadTail = (p) => (Array.isArray(p) && p.length ? `${p.length}:${p[0]}:${p[p.length - 1]}` : '0');
     const stopIds = stops.map(s => `${s.mouteStopId || s.id || s.code || ''}:${s.isCancelled ? 1 : 0}`).join(',');
-    const stopsFingerprint = `${lineId}_${direction}_${stops.length}_${stopIds}_${lineColor}_${customPolyline ? customPolyline.length : 0}_${secondaryPolyline ? secondaryPolyline.length : 0}`;
+    const stopsFingerprint = `${lineId}_${direction}_${stops.length}_${stopIds}_${safeLineColor}_${polyHeadTail(customPolyline)}_${polyHeadTail(secondaryPolyline)}`;
     const alreadyRendered = this.lastStopsFingerprint === stopsFingerprint && this.stopMarkers.length > 0;
 
     if (!alreadyRendered) {
@@ -546,10 +554,10 @@ class TransitMap {
           <div class="stop-marker-dot" style="
             width: ${isTarget ? '22px' : '14px'};
             height: ${isTarget ? '22px' : '14px'};
-            background-color: ${isTarget ? lineColor : '#06b6d4'};
+            background-color: ${isTarget ? safeLineColor : '#06b6d4'};
             border: 2px solid #ffffff;
             border-radius: 50%;
-            box-shadow: 0 0 10px ${isTarget ? lineColor : 'rgba(0,0,0,0.5)'};
+            box-shadow: 0 0 10px ${isTarget ? safeLineColor : 'rgba(0,0,0,0.5)'};
             cursor: pointer;
             transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.2s ease;
             ${isTarget ? 'animation: pulse-dot 1.5s infinite;' : ''}
@@ -576,7 +584,7 @@ class TransitMap {
           </div>
         ` : `
           <div style="display:flex; align-items:center; gap:6px;">
-            <span style="background:${lineColor}; color:#fff; font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;">#${stop.seq || index + 1}</span>
+            <span style="background:${safeLineColor}; color:#fff; font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;">#${escHtml(stop.seq || index + 1)}</span>
             <span>${escHtml(stop.name)}</span>
           </div>
         `;
@@ -733,7 +741,7 @@ class TransitMap {
         lineCap: 'round',
         lineJoin: 'round'
       });
-      poly.bindTooltip(`<strong>${escHtml(seg.label)}</strong> • ${seg.avgSpeedKmh} km/h`, {
+      poly.bindTooltip(`<strong>${escHtml(seg.label)}</strong> • ${escHtml(seg.avgSpeedKmh)} km/h`, {
         sticky: true,
         className: 'traffic-tooltip'
       });

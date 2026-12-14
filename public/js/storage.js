@@ -32,6 +32,9 @@
       memory.delete(key);
     } catch {
       memory.set(key, value);
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn(`[TransitStore] localStorage quota exceeded for "${key}"; kept in memory`);
+      }
     }
   }
 
@@ -106,7 +109,7 @@
   function setCookieJSON(name, value, maxAgeSec = 31536000) {
     try {
       const serialized = JSON.stringify(value);
-      if (encodeURIComponent(serialized).length > 3800) return;
+      if (encodeURIComponent(serialized).length > 3400) return;
       writeCookie(name, serialized, maxAgeSec);
     } catch {}
   }

@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v183';
+const CACHE_NAME = 'arribo-mataro-cache-v184';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.183';
+const VERSION = '9.4.184';
 const STATIC_SHELL_ASSETS = ['/', '/index.html', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', '/manifest.webmanifest',
   `/css/style.css?v=${VERSION}`, ...['utils', 'i18n', 'storage', 'requests', 'stopFeatures', 'journeys', 'journeyControls', 'pwa', 'app', 'plan', 'map', 'networkMap', 'observatori', 'operators', 'sources'].map(name => `/js/${name}.js?v=${VERSION}`)];
 
@@ -49,7 +49,9 @@ self.addEventListener('fetch', event => {
         return response;
       } catch {
         const cached = await cache.match(request);
-        return cached && Date.now() - Number(cached.headers.get('X-Arribo-Cached-At')) < 86400000 ? cached : offline();
+        if (!cached) return offline();
+        const cachedAt = Number(cached.headers.get('X-Arribo-Cached-At'));
+        return (!Number.isFinite(cachedAt) || Date.now() - cachedAt < 86400000) ? cached : offline();
       }
     })());
     return;

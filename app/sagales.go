@@ -586,7 +586,9 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		p.byCode[strings.ToUpper(lm.Code)] = routeID
 	}
 
-	p.buses[fmt.Sprintf("%d:%d", routeID, dirID)] = buses
+	if buses != nil {
+		p.buses[fmt.Sprintf("%d:%d", routeID, dirID)] = buses
+	}
 	for _, b := range buses {
 		if b.DelaySec != nil && b.LineCode != "" {
 			tk := b.TripID
@@ -616,7 +618,8 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		key := fmt.Sprintf("%d:%s", routeID, pr.StopID)
 		byStop[key] = append(byStop[key], pr)
 	}
-	// Replace only entries belonging to this direction.
+	// Replace only entries belonging to this direction, and drop stale predictions.
+	nowMs := now.UnixMilli()
 	prefix := strconv.Itoa(routeID) + ":"
 	for k, existing := range p.preds {
 		if !strings.HasPrefix(k, prefix) {
@@ -624,7 +627,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		}
 		var kept []sagalesStopPred
 		for _, e := range existing {
-			if e.DirID != dirID {
+			if e.DirID != dirID && e.ArriveMs >= nowMs-60_000 {
 				kept = append(kept, e)
 			}
 		}

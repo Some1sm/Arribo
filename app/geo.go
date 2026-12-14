@@ -247,7 +247,7 @@ func extrapolatePolylinePosition(pos LatLon, posBearing any, elapsedSec, speedKm
 		lat := snap.Lat + frac*(coords[cur+1].Lat-snap.Lat)
 		lon := snap.Lon + frac*(coords[cur+1].Lon-snap.Lon)
 		b := bearing(snap.Lat, snap.Lon, coords[cur+1].Lat, coords[cur+1].Lon)
-		return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords))*100))}, true
+		return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords)-1)*100))}, true
 	}
 	acc := toNext
 	cur++
@@ -262,7 +262,7 @@ func extrapolatePolylinePosition(pos LatLon, posBearing any, elapsedSec, speedKm
 			lat := p1.Lat + frac*(p2.Lat-p1.Lat)
 			lon := p1.Lon + frac*(p2.Lon-p1.Lon)
 			b := bearing(p1.Lat, p1.Lon, p2.Lat, p2.Lon)
-			return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords))*100))}, true
+			return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords)-1)*100))}, true
 		}
 		acc += seg
 		cur++
@@ -334,7 +334,7 @@ func buildPolylineDistanceTable(coords []LatLon) PolyTable {
 
 // pointAtDistance returns ok=false for an empty polyline (JS null).
 func pointAtDistance(coords []LatLon, table *PolyTable, d float64) (LatLon, float64, bool) {
-	if len(coords) < 2 || table == nil || len(table.Cum) != len(coords) {
+	if len(coords) < 2 || table == nil || len(table.Cum) != len(coords) || !isFinite(d) {
 		if len(coords) > 0 {
 			return coords[0], 0, true
 		}
@@ -406,21 +406,29 @@ func composeRouteWithStops(coords [][]float64, stops []LatLon, thresholdM, maxSp
 		out = append(out, []float64{stops[i].Lat, stops[i].Lon})
 		stitched++
 	}
+	lead := 0
+	if leadEnd > 0 {
+		lead = leadEnd
+	}
+	var insertedIdx []int
 	for s := leadEnd; s <= tailStart; s++ {
 		if proj[s].covered || proj[s].dist > maxSpliceM || proj[s].idx < 0 {
 			continue
 		}
-		lead := 0
-		if leadEnd > 0 {
-			lead = leadEnd
+		shift := 0
+		for _, pi := range insertedIdx {
+			if pi <= proj[s].idx {
+				shift++
+			}
 		}
-		at := proj[s].idx + 1 + lead
+		at := proj[s].idx + 1 + lead + shift
 		if at > len(out) {
 			at = len(out)
 		}
 		out = append(out, nil)
 		copy(out[at+1:], out[at:])
 		out[at] = []float64{stops[s].Lat, stops[s].Lon}
+		insertedIdx = append(insertedIdx, proj[s].idx)
 		stitched++
 	}
 	return out, stitched

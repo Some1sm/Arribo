@@ -257,7 +257,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 				id := jsString(s.Get("id"))
 				nearby = append(nearby, &stopCand{id: id, obj: O(
 					"id", id, "shorthandId", reShorthand.ReplaceAllString(id, ""), "name", cleanName(s.Get("name")),
-					"lat", sLat, "lon", sLon, "distanceMeters", jsRound(d), "walkingMinutes", math.Max(1, jsRound(d/80)),
+					"lat", sLat, "lon", sLon, "distanceMeters", jsRound(d), "walkingMinutes", walkMinutesFor(d),
 					"isWalkPoint", true, "pointName", or(q.Get("name"), nil), "pointCoord", O("lat", nLat, "lon", nLon),
 				)})
 			}
@@ -306,7 +306,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 			continue
 		}
 		sName := jsLower(jsString(or(s.Get("name"), "")))
-		if strings.Contains(sName, lower) || strings.Contains(lower, sName) {
+		if sName != "" && lower != "" && (strings.Contains(sName, lower) || strings.Contains(lower, sName)) {
 			dup := false
 			for _, b := range base {
 				if b != nil && jsString(b.Get("id")) == jsString(s.Get("id")) {
@@ -360,7 +360,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 					"name", cleanName(s.Get("name")), "lat", sLat, "lon", sLon, "distanceMeters", jsRound(dist),
 					"walkingMinutes", walkMinutesFor(dist), "requestedStop", ro)}
 			}
-			if sClean == bClean {
+			if sClean != "" && sClean == bClean {
 				cands.Set(sID, mk(distM(bLat, bLon, sLat, sLon)))
 				continue
 			}
@@ -733,7 +733,7 @@ func (r *TransitRouter) buildCandidates(orig, dest []*stopCand, opt planOptions,
 				for t1 := oi + 1; t1 < len(r1.stops); t1++ {
 					ts := r1.stops[t1]
 					for _, r2 := range r.routesGraph {
-						if r2.lineID == r1.lineID {
+						if r2.lineID == r1.lineID && r2.direction == r1.direction {
 							continue
 						}
 						di := stopIndexIn(r2.stops, d.id)
@@ -953,6 +953,12 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			}
 			from, _ := wo.Get("from").([]float64)
 			to, _ := wo.Get("to").([]float64)
+			if len(from) < 2 || len(to) < 2 {
+				if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
+					walkMeters += dm
+				}
+				continue
+			}
 			var res *walkResult
 			var werr error
 			w.await(func() { res, werr = walkRouter.route(from, to, speed, budget) })

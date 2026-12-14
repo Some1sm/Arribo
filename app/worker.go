@@ -60,6 +60,7 @@ type msgQueue[T any] struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
 	items  []T
+	head   int
 	closed bool
 }
 
@@ -89,12 +90,13 @@ func (q *msgQueue[T]) pushLatest(v T, max int) bool {
 	if q.closed {
 		return false
 	}
-	if len(q.items) >= max {
+	if len(q.items)-q.head >= max {
 		var zero T
-		for i := range q.items {
+		for i := q.head; i < len(q.items); i++ {
 			q.items[i] = zero
 		}
 		q.items = q.items[:0]
+		q.head = 0
 	}
 	q.items = append(q.items, v)
 	q.cond.Signal()
@@ -104,22 +106,30 @@ func (q *msgQueue[T]) pushLatest(v T, max int) bool {
 func (q *msgQueue[T]) pop() (T, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for len(q.items) == 0 && !q.closed {
+	for q.head == len(q.items) && !q.closed {
 		q.cond.Wait()
 	}
 	var zero T
-	if len(q.items) == 0 {
+	if q.head == len(q.items) {
 		return zero, false
 	}
-	v := q.items[0]
-	q.items[0] = zero
-	q.items = q.items[1:]
-	if len(q.items) == 0 {
+	v := q.items[q.head]
+	q.items[q.head] = zero
+	q.head++
+	if q.head == len(q.items) {
 		if cap(q.items) > 1024 {
 			q.items = nil
 		} else {
 			q.items = q.items[:0]
 		}
+		q.head = 0
+	} else if q.head >= 64 && q.head*2 >= len(q.items) {
+		n := copy(q.items, q.items[q.head:])
+		for i := n; i < len(q.items); i++ {
+			q.items[i] = zero
+		}
+		q.items = q.items[:n]
+		q.head = 0
 	}
 	return v, true
 }
@@ -186,6 +196,7 @@ type Worker struct {
 	railTT      *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
 	inbox       *msgQueue[workerMsg]
 	out         func(serverMsg)
+	born        time.Time
 	exited      chan struct{}
 	exitOnce    sync.Once
 }
@@ -198,6 +209,7 @@ func newWorker(out func(serverMsg)) *Worker {
 		railTT: &sharedRailTT,
 		inbox:  newMsgQueue[workerMsg](),
 		out:    out,
+		born:   time.Now(),
 		exited: make(chan struct{}),
 	}
 	k.reports = newReportCache(w)
@@ -264,13 +276,16 @@ func (k *Worker) boot() {
 // dispatch takes messages in order. Each starts as its own task holding the
 // lock; the next one starts once that task finishes or awaits.
 func (k *Worker) dispatch() {
+	sem := make(chan struct{}, 32)
 	for {
 		m, ok := k.inbox.pop()
 		if !ok {
 			return
 		}
+		sem <- struct{}{}
 		k.w.mu.Lock()
 		go func(m workerMsg) {
+			defer func() { <-sem }()
 			defer k.w.mu.Unlock()
 			defer func() {
 				if r := recover(); r != nil {
@@ -334,12 +349,14 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 			close(stopDone)
 		}()
 		pollerTimedOut := false
-		select {
-		case <-stopDone:
-		case <-time.After(pollerStopTimeout):
-			pollerTimedOut = true
-			log.Printf("[Worker] Shutdown poller stop timed out after %s; continuing", pollerStopTimeout)
-		}
+		k.w.await(func() {
+			select {
+			case <-stopDone:
+			case <-time.After(pollerStopTimeout):
+				pollerTimedOut = true
+				log.Printf("[Worker] Shutdown poller stop timed out after %s; continuing", pollerStopTimeout)
+			}
+		})
 		// Flush stores after feeder pollers have stopped.
 		if k.stopLiveD != nil {
 			k.stopLiveD()
@@ -351,7 +368,11 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.railTT.close()
 		k.daemon.stop()
 		if pollerTimedOut {
-			log.Printf("[Worker] ⚠️ Skipping DB close: feeder goroutines may still be running")
+			log.Printf("[Worker] ⚠️ Deferring DB close until remaining feeder goroutines finish")
+			go func() {
+				<-stopDone
+				k.db.close()
+			}()
 		} else {
 			k.db.close()
 		}
@@ -396,7 +417,7 @@ func (k *Worker) pongPayload() *Obj {
 		"timestamp", float64(nowMs()),
 		"pid", float64(os.Getpid()),
 		"memory", memoryUsage(),
-		"uptime", time.Since(processBornWorker).Seconds(),
+		"uptime", time.Since(k.born).Seconds(),
 		"activeVehicles", float64(len(vehicles)),
 		"upstream", k.w.siri.getUpstreamStatus(),
 		"noticesUpdatedAt", or(k.daemon.noticesUpdatedAt, nil),
@@ -452,6 +473,7 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		avisos := k.w.tracker.fetchAvisos()
 		return O("avisos", avisos, "timestamp", k.w.tracker.avisosCacheTime), nil
 	case "getMataroLiveVehicles":
+		siri.lastError = nil
 		r, err := siri.getLiveVehicles(jsString(or(args.Get("lineRef"), "")))
 		if err != nil {
 			return nil, err
@@ -461,6 +483,7 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		}
 		return derefList(r), nil
 	case "getMataroStopArrivals":
+		siri.lastError = nil
 		r, err := siri.getStopArrivalsOpt(jsString(or(args.Get("stopId"), "")), jsString(or(args.Get("lineRef"), "")), truthy(args.Get("bypassCache")), false)
 		if err != nil {
 			return nil, err

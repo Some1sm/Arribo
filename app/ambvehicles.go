@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"math"
@@ -300,6 +301,13 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 				continue
 			}
 		}
+		if tv.Veh.VehID == "" && now.Sub(tv.Veh.ObservedAt) > 2*ambVehGap {
+			// Coordinate-keyed anonymous vehicle missed a poll: expire quickly so it
+			// doesn't linger at a stale coordinate for ambVehCarryMax.
+			delete(p.tracked, tk)
+			p.dirty = true
+			continue
+		}
 		if now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
 			delete(p.tracked, tk)
 			p.dirty = true
@@ -373,22 +381,35 @@ func (p *ambVehPoller) saveTracked(now time.Time, force bool) {
 		dup := *tv
 		cp[tk] = &dup
 	}
+	prevSave := p.lastSave
 	p.lastSave = now
 	p.dirty = false
 	p.mu.Unlock()
 
+	restoreDirty := func(err error) {
+		log.Printf("[AMB] saveTracked failed: %v", err)
+		p.mu.Lock()
+		p.dirty = true
+		p.lastSave = prevSave
+		p.mu.Unlock()
+	}
 	if err := os.MkdirAll(filepath.Dir(p.cachePath), 0o755); err != nil {
+		restoreDirty(err)
 		return
 	}
 	raw, err := json.Marshal(ambTrackedFile{SavedAt: now, Tracked: cp})
 	if err != nil {
+		restoreDirty(err)
 		return
 	}
 	tmp := p.cachePath + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		restoreDirty(err)
 		return
 	}
-	_ = os.Rename(tmp, p.cachePath)
+	if err := os.Rename(tmp, p.cachePath); err != nil {
+		restoreDirty(err)
+	}
 }
 
 func fmtCoordKey(lat, lon float64) string {
@@ -415,7 +436,15 @@ func (p *ambVehPoller) fetch(ctx context.Context) ([]byte, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, &httpStatusError{res.StatusCode}
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	const maxAmbBody = 8 << 20
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxAmbBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxAmbBody {
+		return nil, errors.New("AMB vehicle response exceeds 8 MiB limit")
+	}
+	return b, nil
 }
 
 type httpStatusError struct{ code int }

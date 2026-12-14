@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 )
@@ -311,7 +312,11 @@ func railLineTrains(info operatorInfo, code, ref, direction string, headsign map
 			}
 			t.Set("lineId", ref)
 			t.Set("direction", strOrNil(dir))
-			t.Set("destination", strOrNil(headsign[v.DirectionID]))
+			dest := ""
+			if v.DirectionID >= 0 {
+				dest = headsign[v.DirectionID]
+			}
+			t.Set("destination", strOrNil(dest))
 			t.Set("toStop", strOrNil(v.StopName))
 			if f.snap.RenfeMap != nil {
 				if isNullish(t.Get("currentStatus")) {
@@ -492,8 +497,10 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	}
 	var snap *rtSnapshot
 	for _, f := range liveLineFeeds() {
-		if f.info.ID == info.ID {
-			snap = f.snap
+		if f.info.ID == info.ID && f.snap != nil {
+			if snap == nil || f.snap.FetchedAt.After(snap.FetchedAt) {
+				snap = f.snap
+			}
 		}
 	}
 	sched, _ := field(data, "departures").([]any)
@@ -561,6 +568,8 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 			}
 		} else if data, err := s.historyQuery("getRailLineStats", O("agencyId", info.ID, "line", code, "hours", 24.0), 8000); err == nil {
 			stats = data
+		} else {
+			log.Printf("[RailLine] stats query failed for %s:%s: %v", info.ID, code, err)
 		}
 		res.json(O("success", true, "lineId", info.ID+":"+code, "code", code, "hoursMonitored", 24.0, "stats", stats))
 	case "departures":

@@ -624,7 +624,7 @@ class PlannerPageApp {
             // 1. Bus Stops
             if (stops.length > 0) {
               html += stops.map(s => `
-                <div class="planner-dropdown-item" data-type="stop" data-stop-name="${this.esc(s.name)}" data-stop-id="${this.esc(s.id)}" data-direction="${this.esc(s.directionText || '')}" data-lat="${s.lat || ''}" data-lon="${s.lon || ''}">
+                <div class="planner-dropdown-item" data-type="stop" data-stop-name="${this.esc(s.name)}" data-stop-id="${this.esc(s.id)}" data-direction="${this.esc(s.directionText || '')}" data-lat="${this.esc(s.lat ?? '')}" data-lon="${this.esc(s.lon ?? '')}">
                   <div style="display:flex; flex-direction:column; gap:2px;">
                     <div style="font-weight:700; color:var(--text-primary); font-size:0.9rem; display:flex; align-items:center; gap:6px;">
                       <span style="color:#10b981; font-weight:700;">•</span> <span>${this.esc(s.name)}</span>
@@ -875,13 +875,16 @@ class PlannerPageApp {
             originInput.dataset.lat = String(lat);
             originInput.dataset.lon = String(lon);
           }
-          const res = await fetch(`/api/stops/nearby?lat=${lat}&lon=${lon}&departures=false&limit=1`);
+          const prevOriginVal = originInput ? originInput.value : '';
+          this._gpsAbortController?.abort();
+          this._gpsAbortController = new AbortController();
+          const res = await fetch(`/api/stops/nearby?lat=${lat}&lon=${lon}&departures=false&limit=1`, { signal: this._gpsAbortController.signal });
           if (res.ok) {
             const data = await res.json();
             const stops = data.data?.stops || data.stops || [];
             if (Array.isArray(stops) && stops.length > 0) {
               const nearest = stops[0];
-              if (originInput) {
+              if (originInput && originInput.value === prevOriginVal) {
                 originInput.value = nearest.name;
                 originInput.dataset.stopId = nearest.id;
               }
@@ -1236,7 +1239,7 @@ class PlannerPageApp {
                     <div>
                       <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px;">
                         <div style="display:flex; align-items:center; gap:6px;">
-                          <span class="planner-leg-badge" style="background:${leg.lineColor || '#009485'};">
+                          <span class="planner-leg-badge" style="background:${window.TransitUtils.safeCssColor(leg.lineColor)};">
                             ${this.esc(leg.lineCode)}
                           </span>
                           <span style="font-size:0.85rem; font-weight:700; color:var(--text-primary);">
@@ -1425,13 +1428,14 @@ class PlannerPageApp {
       const destName = leg.destination || (leg.toStop && leg.toStop.name) || '';
       const stopsN = Number(leg.stopsCount || leg.stopCount || 0);
       const rideMin = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
-      const badgeHtml = `<span class="planner-leg-badge" style="background:${leg.lineColor || '#009485'}; display:inline-block; padding:1px 6px; border-radius:4px; font-weight:700; color:#fff;">${this.esc(leg.lineCode)}</span>`;
+      const safeColor = window.TransitUtils.safeCssColor(leg.lineColor);
+      const badgeHtml = `<span class="planner-leg-badge" style="background:${safeColor}; display:inline-block; padding:1px 6px; border-radius:4px; font-weight:700; color:#fff;">${this.esc(leg.lineCode)}</span>`;
 
       steps.push({
         type: 'bus_board',
-        title: this.t('plan.guideBoardTitle', { line: leg.lineCode }),
+        title: this.esc(this.t('plan.guideBoardTitle', { line: leg.lineCode })),
         icon: '•',
-        lineColor: leg.lineColor || '#009485',
+        lineColor: safeColor,
         lineCode: leg.lineCode,
         desc: this.t('plan.guideBoardDesc', {
           badge: badgeHtml,

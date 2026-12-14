@@ -54,7 +54,7 @@ function minifyPublicDir(dir) {
       loader,
       minify: true,
       charset: 'utf8',
-      legalComments: 'none'
+      legalComments: 'eof'
     });
     if (loader === 'js') new vm.Script(code, { filename: file });
     fs.writeFileSync(file, code);

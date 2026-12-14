@@ -476,7 +476,12 @@ function buildLines(g, tolerance) {
       const stopIdx = new Map();
       for (const p of pats) {
         for (const id of p.ids) {
-          if (!stopIdx.has(id)) { stopIdx.set(id, stopList.length); stopList.push(g.stops.get(id)); }
+          if (!stopIdx.has(id)) {
+            const stopObj = g.stops.get(id);
+            if (!stopObj) throw new Error(`stop_times references unknown stop_id "${id}" in route ${code}`);
+            stopIdx.set(id, stopList.length);
+            stopList.push(stopObj);
+          }
         }
       }
       const patIdx = new Map(pats.map((p, i) => [p.key, i]));
@@ -567,7 +572,7 @@ async function fetchMoventisRoutes(opts) {
       lastRequest = Date.now();
       const url = `${MOVENTIS_BASE}/api/json/GetTrayectos/${mov}/${today}`;
       console.log(`  GET GetTrayectos/${mov} (${code})`);
-      const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' } });
+      const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
       lastRequest = Date.now();
       if (!res.ok) throw new Error(`moventis.es line ${mov}: HTTP ${res.status}`);
       body = await res.text();
@@ -707,7 +712,9 @@ async function main() {
   };
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   const text = formatDataJson(data);
-  fs.writeFileSync(opts.out, text);
+  const tmpOut = `${opts.out}.tmp.${process.pid}`;
+  fs.writeFileSync(tmpOut, text);
+  fs.renameSync(tmpOut, opts.out);
   const trips = lines.reduce((n, l) => n + l.directions.reduce((m, d) => m + d.trips.length, 0), 0);
   console.log(`Wrote ${path.relative(ROOT, opts.out)}: ${(text.length / 1024).toFixed(0)} KB, ${text.split('\n').length - 1} lines, ${lines.length} lines, ${trips} trips, ${Object.keys(services).length} services`);
 }

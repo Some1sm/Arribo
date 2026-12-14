@@ -160,19 +160,51 @@ type gironaCacheEntry struct {
 }
 
 var gironaCache = struct {
-	mu      sync.Mutex
-	entries map[string]gironaCacheEntry
-}{entries: map[string]gironaCacheEntry{}}
+	mu       sync.Mutex
+	entries  map[string]gironaCacheEntry
+	negUntil map[string]time.Time
+	inflight map[string]chan struct{}
+}{
+	entries:  map[string]gironaCacheEntry{},
+	negUntil: map[string]time.Time{},
+	inflight: map[string]chan struct{}{},
+}
+
+const gironaNegTTL = 15 * time.Second
 
 func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now time.Time) ([]gironaArrival, time.Time, bool) {
 	key := lineNum + "|" + dirWord + "|" + stopID
-	gironaCache.mu.Lock()
-	if e, hit := gironaCache.entries[key]; hit && now.Sub(e.at) <= gironaCacheTTL {
-		arr, at := e.arrivals, e.at
+	for {
+		gironaCache.mu.Lock()
+		if e, hit := gironaCache.entries[key]; hit && now.Sub(e.at) <= gironaCacheTTL {
+			arr, at := e.arrivals, e.at
+			gironaCache.mu.Unlock()
+			return arr, at, true
+		}
+		if until, neg := gironaCache.negUntil[key]; neg && now.Before(until) {
+			gironaCache.mu.Unlock()
+			return nil, time.Time{}, false
+		}
+		if ch, busy := gironaCache.inflight[key]; busy {
+			gironaCache.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, time.Time{}, false
+			}
+		}
+		ch := make(chan struct{})
+		gironaCache.inflight[key] = ch
 		gironaCache.mu.Unlock()
-		return arr, at, true
+		defer func() {
+			gironaCache.mu.Lock()
+			delete(gironaCache.inflight, key)
+			gironaCache.mu.Unlock()
+			close(ch)
+		}()
+		break
 	}
-	gironaCache.mu.Unlock()
 
 	q := url.Values{}
 	q.Set("linia", lineNum)
@@ -188,10 +220,16 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	req.Header.Set("Referer", gironaAppBusReferer)
 	res, err := rtHTTP.Do(req)
 	if err != nil {
+		gironaCache.mu.Lock()
+		gironaCache.negUntil[key] = now.Add(gironaNegTTL)
+		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		gironaCache.mu.Lock()
+		gironaCache.negUntil[key] = now.Add(gironaNegTTL)
+		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
@@ -207,6 +245,7 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 		return nil, time.Time{}, false
 	}
 	gironaCache.mu.Lock()
+	delete(gironaCache.negUntil, key)
 	if len(gironaCache.entries) >= gironaCacheMaxEntries {
 		for k, v := range gironaCache.entries {
 			if now.Sub(v.at) > gironaCacheTTL {
@@ -214,7 +253,17 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 			}
 		}
 		if len(gironaCache.entries) >= gironaCacheMaxEntries {
-			gironaCache.entries = map[string]gironaCacheEntry{}
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, v := range gironaCache.entries {
+				if first || v.at.Before(oldestAt) {
+					oldestKey, oldestAt, first = k, v.at, false
+				}
+			}
+			if !first {
+				delete(gironaCache.entries, oldestKey)
+			}
 		}
 	}
 	gironaCache.entries[key] = gironaCacheEntry{at: now, arrivals: arr}
@@ -239,10 +288,25 @@ func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		dirs = []string{"torna"}
 	}
 	var all []gironaArrival
-	for _, d := range dirs {
-		arr, _, ok := fetchGironaAppBus(ctx, lineNum, d, stop.ID, now)
-		if ok {
+	if len(dirs) == 1 {
+		if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirs[0], stop.ID, now); ok {
 			all = append(all, arr...)
+		}
+	} else {
+		results := make([][]gironaArrival, len(dirs))
+		var wg sync.WaitGroup
+		for i, d := range dirs {
+			wg.Add(1)
+			go func(idx int, dirWord string) {
+				defer wg.Done()
+				if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirWord, stop.ID, now); ok {
+					results[idx] = arr
+				}
+			}(i, d)
+		}
+		wg.Wait()
+		for _, r := range results {
+			all = append(all, r...)
 		}
 	}
 	// Only override GTFS when at least one live (RealTime) prediction was found.
@@ -658,7 +722,7 @@ func startGironaPoller() (stop func()) {
 				if len(op.Lines) > 0 {
 					line := op.Lines[idx%len(op.Lines)]
 					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
+					pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
 					raw := gironaBusLineBuses(pctx, op, line.Code, "both", time.Now())
 					pcancel()
 					now := time.Now()

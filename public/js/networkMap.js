@@ -156,7 +156,7 @@ class NetworkMap extends TransitMap {
         for (const obj of this.trainMarkers.values()) obj.marker.options.radius = r;
         for (const obj of this.movMarkers.values()) obj.marker.options.radius = r;
         for (const obj of this.busMarkersMap.values()) obj.marker.options.radius = r;
-        if (this.vehicleCanvas?._ctx) this.vehicleCanvas._redraw();
+        if (this.vehicleCanvas?._ctx && typeof this.vehicleCanvas._redraw === 'function') this.vehicleCanvas._redraw();
       }
     };
     this.map.on('zoomend', () => {
@@ -1230,7 +1230,7 @@ class NetworkMap extends TransitMap {
     this.lineGeometries.clear();
     this.lineLayers.clear();
     this.busesByLine.clear();
-    this.railRoutes?.clear?.();
+    this.railRoutes = [];
   }
 }
 
@@ -1351,7 +1351,7 @@ function buildTrainPopupHtml(t, op, lineRef) {
   // Same card as the bus popup (map.js buildBusPopupHtml: header, route
   // ribbon, metric tiles, footer, buttons), filled with what the operator
   // reported for this train. Colours come from data-line, not inline styles.
-  const esc = (v) => window.TransitUtils.esc(v);
+  const esc = (v) => (window.TransitUtils?.esc ? window.TransitUtils.esc(v) : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const lineKey = t.lineCode ? `${t.agencyId}:${t.lineCode}` : '';
   const age = formatAge(Number(t.ageSec));
   const known = !(t.ageSec === null || t.ageSec === undefined);
@@ -1473,7 +1473,7 @@ window.buildTrainPopupHtml = buildTrainPopupHtml;
 /** A Moventis bus's popup, in the bus popup's card: line, operator, next
  *  stop and when it gets there, and that the position is estimated. */
 function buildMoventisPopupHtml(b, feed) {
-  const esc = (v) => window.TransitUtils.esc(v);
+  const esc = (v) => (window.TransitUtils?.esc ? window.TransitUtils.esc(v) : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const isLiveGps = Boolean(b.isRealTime && !b.isEstimated);
   const isGpsExtrap = b.positionSource === 'gps_extrapolated';
   const eta = Number(b.nextStopEtaSec);

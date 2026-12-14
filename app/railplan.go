@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"log"
 	"math"
 	"sort"
 	"strings"
@@ -529,7 +530,10 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 		return nil, err
 	}
 	if len(out) == 0 {
-		if fb, ferr := runPass(true); ferr == nil && len(fb) > 0 {
+		fb, ferr := runPass(true)
+		if ferr != nil {
+			log.Printf("[RailPlan] fallback pass failed for %s: %v", agency, ferr)
+		} else if len(fb) > 0 {
 			out = fb
 		}
 	}
@@ -560,7 +564,10 @@ func (t *rtTimetable) stationPlatforms(ctx context.Context, stops []string) ([]s
 	var out []string
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) == nil && !seen[id] {
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if !seen[id] {
 			seen[id] = true
 			out = append(out, id)
 		}
@@ -742,7 +749,11 @@ func (k *Worker) railPlanOp(args *Obj) (any, error) {
 		speed = 80
 	}
 	maxWalk := orF(jsNumber(args.Get("maxWalkingDistance")), 2000)
-	depart := int64(jsNumber(args.Get("departUnix")))
+	depNum := jsNumber(args.Get("departUnix"))
+	depart := time.Now().Unix()
+	if isFinite(depNum) && depNum > 0 {
+		depart = int64(depNum)
+	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
 	end := func(key string) map[string]railEnd {
 		o := args.ObjAt(key)

@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY app/ ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOAMD64=v1 go build -trimpath -ldflags="-s -w" -o /out/arribo . \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arribo . \
  && mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp
 
 # Stage 3: runtime. No shell, no package manager: the binary, the CA bundle

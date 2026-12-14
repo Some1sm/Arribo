@@ -691,7 +691,7 @@ func findDeadheadReturns(samples []*Obj, stopIndex StopIndexFn, tripMinutes func
 				continue
 			}
 			returnMs := after.firstTs - before.lastTs
-			if returnMs >= dhSpeedFactor*oppMinutes*60000 {
+			if returnMs <= 0 || returnMs >= dhSpeedFactor*oppMinutes*60000 {
 				continue
 			}
 			lastServed := before.samples[len(before.samples)-1]
@@ -789,7 +789,6 @@ func scheduleStopIndex() StopIndexFn {
 	return func(lineCode, direction, stopName any) *StopPos {
 		key := jsString(lineCode) + "|" + jsString(direction)
 		if !known[key] {
-			known[key] = true
 			ds := getDirectionSchedule(lineIDFromCode(lineCode), dirArg(direction), "weekday", "")
 			if ds != nil && len(ds.Stops) > 0 {
 				names := make([]string, len(ds.Stops))
@@ -797,6 +796,7 @@ func scheduleStopIndex() StopIndexFn {
 					names[i] = normalizeStopName(strOr(s.Raw.Get("name"), ""))
 				}
 				cache[key] = names
+				known[key] = true
 			}
 		}
 		names := cache[key]

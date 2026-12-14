@@ -19,6 +19,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -147,7 +148,7 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 	}
 	reusStopCache.mu.Unlock()
 
-	u := fmt.Sprintf("%s/%s/%s", reusLiveBaseURL, code, numID)
+	u := fmt.Sprintf("%s/%s/%s", reusLiveBaseURL, url.PathEscape(code), url.PathEscape(numID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, false
@@ -175,7 +176,17 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 			}
 		}
 		if len(reusStopCache.entries) >= reusCacheMax {
-			reusStopCache.entries = map[string]reusCacheEntry{}
+			var oldestKey string
+			var oldestAt time.Time
+			first := true
+			for k, v := range reusStopCache.entries {
+				if first || v.at.Before(oldestAt) {
+					oldestKey, oldestAt, first = k, v.at, false
+				}
+			}
+			if !first {
+				delete(reusStopCache.entries, oldestKey)
+			}
 		}
 	}
 	reusStopCache.entries[key] = reusCacheEntry{at: now, mins: mins, live: live}

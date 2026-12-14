@@ -102,7 +102,11 @@ func trustedAddr(trust []netip.Prefix, a netip.Addr) bool {
 func requestIP(r *http.Request, trust []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = r.RemoteAddr
+		if _, parseErr := netip.ParseAddr(strings.TrimSpace(r.RemoteAddr)); parseErr == nil {
+			host = strings.TrimSpace(r.RemoteAddr)
+		} else {
+			host = "unknown"
+		}
 	}
 	if len(trust) == 0 {
 		return host
@@ -225,8 +229,20 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 	st := l.clients[key]
 	if st == nil || st.until <= now {
 		if st == nil && len(l.clients) >= l.maxClients {
-			// Evict the oldest tracked client rather than locking out all new users.
-			for len(l.order) > 0 && len(l.clients) >= l.maxClients {
+			// Sweep expired entries first; if still full of active budgets, refuse
+			// briefly instead of evicting active clients (prevents budget-reset flood).
+			kept := l.order[:0]
+			for _, k := range l.order {
+				if cst, ok := l.clients[k]; ok && cst.until <= now {
+					delete(l.clients, k)
+					continue
+				}
+				if _, ok := l.clients[k]; ok {
+					kept = append(kept, k)
+				}
+			}
+			l.order = kept
+			if len(l.clients) >= l.maxClients && len(l.order) > 0 {
 				oldest := l.order[0]
 				l.order = l.order[1:]
 				delete(l.clients, oldest)
@@ -339,18 +355,19 @@ var (
 // verifying with the given roots (nil = system).
 func newTransport(roots *x509.CertPool) *http.Transport {
 	return &http.Transport{
-		Proxy:               nil,
-		DisableKeepAlives:   false,
-		MaxIdleConns:        32,
-		MaxIdleConnsPerHost: 8,
-		IdleConnTimeout:     60 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		ForceAttemptHTTP2:   false,
+		Proxy:                 nil,
+		DisableKeepAlives:     false,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+		TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		ForceAttemptHTTP2:     false,
 	}
 }
 
-var defaultHTTPClient = &http.Client{Transport: newTransport(nil)}
+var defaultHTTPClient = &http.Client{Transport: newTransport(nil), Timeout: 30 * time.Second}
 
 // clientFor returns an HTTP client that trusts the system store plus, for the
 // one portal that serves an incomplete chain, the vendored Sectigo CAs.
@@ -384,11 +401,19 @@ func clientFor(host, dataDir string) *http.Client {
 		}
 	}
 	repairPool = pool
-	repairClient = &http.Client{Transport: newTransport(pool)}
+	repairClient = &http.Client{Transport: newTransport(pool), Timeout: 30 * time.Second}
 	return repairClient
 }
 
 var repairPool *x509.CertPool
+
+// repairCertPool returns the vendored CA pool for chain-repair hosts under repairMu.
+func repairCertPool(host, dataDir string) *x509.CertPool {
+	clientFor(host, dataDir)
+	repairMu.Lock()
+	defer repairMu.Unlock()
+	return repairPool
+}
 
 // idleConn applies Node's socket `timeout` option: the deadline moves forward
 // on every read and write, so only an idle socket times out.
@@ -434,13 +459,20 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 
 	var roots *x509.CertPool
 	if chainRepairHosts[key.host] {
-		clientFor(host, dataDir)
-		roots = repairPool
+		roots = repairCertPool(host, dataDir)
+		if roots == nil {
+			log.Printf("[TLS] Chain-repair root pool unavailable for %s; falling back to system roots", key.host)
+		}
 	}
 	dialer := &net.Dialer{Timeout: idle, KeepAlive: 30 * time.Second}
 	tr := newTransport(roots)
 	tr.DisableCompression = true
-	tr.TLSHandshakeTimeout = 0
+	hsTimeout := idle
+	if hsTimeout <= 0 || hsTimeout > 10*time.Second {
+		hsTimeout = 10 * time.Second
+	}
+	tr.TLSHandshakeTimeout = hsTimeout
+	tr.ResponseHeaderTimeout = 0 // idleConn deadline governs response timing
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dialer.DialContext(ctx, network, addr)
 		if err != nil {
@@ -456,9 +488,7 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 	}
 	nodeClientMu.Lock()
 	if len(nodeClientCache) > 32 {
-		for _, old := range nodeClientCache {
-			old.CloseIdleConnections()
-		}
+		// Rotate map without forcibly closing idle conns on active in-flight clients.
 		nodeClientCache = map[nodeClientKey]*http.Client{}
 	}
 	nodeClientCache[key] = cli

@@ -218,7 +218,13 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		}
 	} else {
 		lleidaStopCache.mu.Lock()
-		wait := time.Until(lleidaStopCache.until)
+		slot := lleidaStopCache.until
+		nowWall := time.Now()
+		if nowWall.After(slot) {
+			slot = nowWall
+		}
+		lleidaStopCache.until = slot.Add(movMinGap)
+		wait := slot.Sub(nowWall)
 		lleidaStopCache.mu.Unlock()
 		if wait > 0 {
 			select {
@@ -234,9 +240,6 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		req.Header.Set("User-Agent", movUserAgent)
 		req.Header.Set("Accept", "application/json")
 		resp, derr := movHTTP.Do(req)
-		lleidaStopCache.mu.Lock()
-		lleidaStopCache.until = time.Now().Add(movMinGap)
-		lleidaStopCache.mu.Unlock()
 		if derr != nil {
 			return nil, time.Time{}, false
 		}

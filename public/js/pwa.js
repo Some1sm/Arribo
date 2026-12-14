@@ -8,6 +8,10 @@
   }
   function init() {
     if (initialized) return;
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', init, { once: true });
+      return;
+    }
     initialized = true;
     const banner = document.createElement('div');
     banner.className = 'connection-banner';
@@ -17,6 +21,8 @@
     const update = document.createElement('button');
     update.type = 'button';
     update.className = 'update-banner';
+    update.setAttribute('role', 'status');
+    update.setAttribute('aria-live', 'polite');
     update.hidden = true;
     update.addEventListener('click', applyUpdate);
     document.body.appendChild(update);

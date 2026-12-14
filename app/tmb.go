@@ -347,36 +347,75 @@ type tmbBusCacheEntry struct {
 }
 
 var tmbBusCache = struct {
-	mu      sync.Mutex
-	entries map[string]tmbBusCacheEntry
-}{entries: map[string]tmbBusCacheEntry{}}
+	mu       sync.Mutex
+	entries  map[string]tmbBusCacheEntry
+	negUntil map[string]time.Time
+	inflight map[string]chan struct{}
+}{
+	entries:  map[string]tmbBusCacheEntry{},
+	negUntil: map[string]time.Time{},
+	inflight: map[string]chan struct{}{},
+}
+
+const tmbBusNegTTL = 15 * time.Second
 
 func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmbArrival, time.Time, bool) {
 	appID, appKey, ok := tmbCredentials()
 	if !ok || stopCode == "" {
 		return nil, time.Time{}, false
 	}
-	tmbBusCache.mu.Lock()
-	if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
-		arr, at := e.arrivals, e.at
+	for {
+		tmbBusCache.mu.Lock()
+		if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
+			arr, at := e.arrivals, e.at
+			tmbBusCache.mu.Unlock()
+			return arr, at, true
+		}
+		if until, neg := tmbBusCache.negUntil[stopCode]; neg && now.Before(until) {
+			tmbBusCache.mu.Unlock()
+			return nil, time.Time{}, false
+		}
+		if ch, busy := tmbBusCache.inflight[stopCode]; busy {
+			tmbBusCache.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, time.Time{}, false
+			}
+		}
+		ch := make(chan struct{})
+		tmbBusCache.inflight[stopCode] = ch
 		tmbBusCache.mu.Unlock()
-		return arr, at, true
+		defer func() {
+			tmbBusCache.mu.Lock()
+			delete(tmbBusCache.inflight, stopCode)
+			tmbBusCache.mu.Unlock()
+			close(ch)
+		}()
+		break
 	}
-	tmbBusCache.mu.Unlock()
 
 	u := tmbAuthedURL(tmbBaseURL, "/itransit/bus/parades/"+url.PathEscape(stopCode), appID, appKey)
 	b, err := rtFetch(ctx, u)
 	if err != nil {
 		logTmbErr("bus stop "+stopCode, err)
+		tmbBusCache.mu.Lock()
+		tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
+		tmbBusCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
 	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
 	arr, _, err := parseTmbBusStop(b, skipAmb)
 	if err != nil {
 		logTmbErr("bus parse "+stopCode, err)
+		tmbBusCache.mu.Lock()
+		tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
+		tmbBusCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
 	tmbBusCache.mu.Lock()
+	delete(tmbBusCache.negUntil, stopCode)
 	if len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
 		// Evict expired entries first, then the oldest.
 		for k, v := range tmbBusCache.entries {

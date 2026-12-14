@@ -532,7 +532,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		if len(linePolys) > 0 {
 			lineDist = math.Inf(1)
 			for _, lp := range linePolys {
-				if d := snapPointToPolyline(p, lp).Dist; d < lineDist || math.IsNaN(d) {
+				if d := snapPointToPolyline(p, lp).Dist; !math.IsNaN(d) && d < lineDist {
 					lineDist = d
 				}
 			}
@@ -578,7 +578,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		}
 		t.vehicleHistory.Set(vKey, O(
 			"vehicleId", b.Get("vehicleId"),
-			"lineId", b.Get("lineId"),
+			"lineId", t.normalizeLineId(b.Get("lineId")),
 			"direction", dirID,
 			"lat", roadLat,
 			"lon", roadLon,
@@ -702,7 +702,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		result = append(result, O(
 			"tripId", "mataro_"+jsString(b.Get("vehicleId")),
 			"vehicleId", b.Get("vehicleId"),
-			"lineId", b.Get("lineId"),
+			"lineId", t.normalizeLineId(b.Get("lineId")),
 			"lineName", lineName,
 			"direction", dirID,
 			"_snapDist", snapped.Dist,
@@ -915,7 +915,12 @@ func (t *MataroTracker) findNearestSegment(lat, lon float64, stops []*Obj) *Obj 
 	s1Lat, s1Lon := stopCoord(s1, "latitude", "lat"), stopCoord(s1, "longitude", "lon")
 	s2Lat, s2Lon := stopCoord(s2, "latitude", "lat"), stopCoord(s2, "longitude", "lon")
 	distToNext := jsRound(distM(lat, lon, jsNumber(s2Lat), jsNumber(s2Lon)))
-	totalProgress := jsRound(float64(toIdx) / math.Max(1, float64(len(stops)-1)) * 100)
+	segLen := distM(jsNumber(s1Lat), jsNumber(s1Lon), jsNumber(s2Lat), jsNumber(s2Lon))
+	frac := 0.0
+	if isFinite(segLen) && segLen > 1 && isFinite(distToNext) {
+		frac = math.Max(0, math.Min(1, 1-distToNext/segLen))
+	}
+	totalProgress := jsRound((float64(fromIdx) + frac) / math.Max(1, float64(len(stops)-1)) * 100)
 	secondsToNext := math.Max(15, jsRound(distToNext/30*3.6))
 	return O(
 		"fromStop", s1.Get("name"),
@@ -1054,7 +1059,7 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 			arrSec := depSec + travelSec
 			hasDelayedLive := false
 			for _, b := range physThis {
-				if b.IsUndef("totalProgress") || jsNumber(b.Get("totalProgress")) >= 60 {
+				if !b.IsUndef("totalProgress") && jsNumber(b.Get("totalProgress")) >= 60 {
 					hasDelayedLive = true
 					break
 				}

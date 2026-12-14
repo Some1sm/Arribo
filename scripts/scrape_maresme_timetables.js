@@ -70,7 +70,16 @@ function fetchPage(url, depth = 0) {
         return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
       }
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let totalBytes = 0;
+      const MAX_BYTES = 10 * 1024 * 1024;
+      res.on('data', (c) => {
+        totalBytes += c.length;
+        if (totalBytes > MAX_BYTES) {
+          req.destroy(new Error(`response exceeds ${MAX_BYTES} bytes for ${url}`));
+          return;
+        }
+        chunks.push(c);
+      });
       res.on('end', () => resolve(Buffer.concat(chunks).toString('latin1')));
     });
     req.on('error', reject);
@@ -528,7 +537,7 @@ async function main() {
     for (const [key, order] of Object.entries(scraped.orders)) {
       const [seasonName, lineKey] = key.split(' ');
       const dirs = seasons[seasonName][lineKey.slice(1)].directions;
-      const counts = order.map((k) => `d${k}=${dirs[k].schedules.weekday.length}`).join(' ');
+      const counts = order.map((k) => `d${k}=${(dirs[k]?.schedules?.weekday || []).length}`).join(' ');
       console.log(`  ${key}: ${counts} (order ${order.join(',')})`);
     }
   }
@@ -607,7 +616,9 @@ async function main() {
     seasons
   };
 
-  fs.writeFileSync(OUTPUT_PATH, dataFileText(payload));
+  const tmpPath = `${OUTPUT_PATH}.tmp.${process.pid}`;
+  fs.writeFileSync(tmpPath, dataFileText(payload));
+  fs.renameSync(tmpPath, OUTPUT_PATH);
   console.log(`\n✓ Wrote ${path.relative(process.cwd(), OUTPUT_PATH)}`);
   if (notes.length) {
     console.log(`\n── ${notes.length} note(s) ──`);

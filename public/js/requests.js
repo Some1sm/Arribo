@@ -8,14 +8,24 @@
       const generation = this.generation;
       const controller = new AbortController();
       this.controller = controller;
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 15000);
       try {
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const body = await response.json();
         if (generation !== this.generation) throw new DOMException('Obsolete request', 'AbortError');
         return body;
-      } finally { clearTimeout(timeout); }
+      } catch (err) {
+        if (timedOut) throw new DOMException('Request timed out', 'TimeoutError');
+        throw err;
+      } finally {
+        clearTimeout(timeout);
+        if (this.controller === controller) this.controller = null;
+      }
     }
     dispose() { this.cancel(); }
   };

@@ -91,11 +91,9 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 			}
 		}
 		if len(live) == 0 {
-			var siriRef *[]any
 			if !truthy(opts.Get("skipSiri")) {
 				if ref, err := t.w.siri.getLiveVehicles(lID); err == nil && ref != nil {
-					siriRef = ref
-					live = *ref
+					live = append([]any(nil), (*ref)...)
 					if len(live) > 0 {
 						t.stitchAnonymousVehicles(live, lID, routes, now)
 					}
@@ -134,11 +132,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 							))
 						}
 					}
-					// The source pushes into the array the SIRI client
-					// returned, which is that client's cached array.
-					if siriRef != nil && len(live) > 0 {
-						*siriRef = live
-					}
+					// Keep history-derived fallback buses local without mutating the shared SIRI cache.
 				}
 			}
 		}
@@ -245,7 +239,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 						if f, ok := targetLon.(float64); ok && isFinite(f) {
 							to = f
 						}
-						remainingMeters = calculatePolylineDistanceBetween(coords, snapped.Lat, snapped.Lon, tl, to)
+						remainingMeters = distM(snapped.Lat, snapped.Lon, tl, to)
 					}
 				}
 				upstream := vehStopIdx <= float64(targetIdx)
@@ -408,7 +402,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		if cv, ok := t.stopDeparturesMemoryCache.Get(cacheKey); ok {
 			c := cv.(*stopDepCacheEntry)
 			if float64(nowMs())-c.timestamp < t.stopCacheTtlMs {
-				return c.data
+				return deepClone(c.data).(*Obj)
 			}
 		}
 	}
@@ -488,11 +482,15 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		isLast := false
 		for _, r := range routesForStop {
 			st := objList(r.Get("stops"))
-			if jsString(r.Get("id_linea")) != jsString(dep.Get("lineId")) || len(st) <= 1 || jsString(st[len(st)-1].Get("id")) != sID {
+			if jsString(r.Get("id_linea")) != jsString(dep.Get("lineId")) || len(st) <= 1 {
 				continue
 			}
-			lastName := jsLower(jsString(or(st[len(st)-1].Get("name"), "")))
-			if jsString(r.Get("id")) == jsString(dep.Get("directionId")) || jsLower(jsString(or(r.Get("name"), ""))) == destName || strings.Contains(destName, lastName) {
+			lastSt := st[len(st)-1]
+			if lastSt == nil || jsString(lastSt.Get("id")) != sID {
+				continue
+			}
+			lastName := jsLower(jsString(or(lastSt.Get("name"), "")))
+			if jsString(r.Get("id")) == jsString(dep.Get("directionId")) || jsLower(jsString(or(r.Get("name"), ""))) == destName || (lastName != "" && strings.Contains(destName, lastName)) {
 				isLast = true
 				break
 			}
@@ -624,11 +622,12 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 					}
 				}
 			}
-			mStops, isArr := matching.Get("stops").([]any)
-			if matching != nil && isArr && len(mStops) > 1 {
-				stopIdx := t.stopIndexIn(matching, sID)
-				if stopIdx > 0 {
-					t.applyOriginRegulation(dep, matching, sID, dayToday, targetMs, hasVID, vID, nowSecOf)
+			if matching != nil {
+				if mStops, isArr := matching.Get("stops").([]any); isArr && len(mStops) > 1 {
+					stopIdx := t.stopIndexIn(matching, sID)
+					if stopIdx > 0 {
+						t.applyOriginRegulation(dep, matching, sID, dayToday, targetMs, hasVID, vID, nowSecOf)
+					}
 				}
 			}
 		}
@@ -1026,7 +1025,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 	sort.SliceStable(all, func(i, j int) bool {
 		a, b := all[i], all[j]
 		if !strictEq(a.Get("isToday"), b.Get("isToday")) {
-			return truthy(a.Get("isToday")) && !truthy(b.Get("isToday")) || (truthy(a.Get("isToday")) && truthy(b.Get("isToday")))
+			return truthy(a.Get("isToday")) && !truthy(b.Get("isToday"))
 		}
 		return jsNumber(or(a.Get("minutesAway"), 0.0)) < jsNumber(or(b.Get("minutesAway"), 0.0))
 	})
@@ -1042,7 +1041,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			}
 			seenVeh[v] = true
 		}
-		key := jsString(d.Get("lineId")) + "_" + jsString(d.Get("departureTime")) + "_" + jsString(d.Get("isToday"))
+		key := jsString(d.Get("lineId")) + "_" + jsString(d.Get("directionId")) + "_" + jsString(d.Get("departureTime")) + "_" + jsString(d.Get("isToday"))
 		if !seenKeys[key] {
 			seenKeys[key] = true
 			final = append(final, d)
@@ -1125,6 +1124,9 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 			originDepSec = trips[best].OriginSec
 			originDepTime = jsSlice(secondsToTimeString(math.Mod(trips[best].OriginSec, 86400)), 0, 5)
 			stopTravelSec = trips[best].StopSec - trips[best].OriginSec
+			if stopTravelSec < 0 {
+				stopTravelSec += 86400
+			}
 		}
 	}
 	if originDepTime == "" && hasAimed && dirSched != nil && len(dirSched.Departures) > 0 {
@@ -1430,7 +1432,7 @@ func (t *MataroTracker) getLineCongestion(lineID, direction any) *Obj {
 		sc = 8
 	}
 	segCount := int(math.Max(4, math.Min(12, sc)))
-	step := len(polyline) / segCount
+	step := max(1, len(polyline)/segCount)
 	segments := []any{}
 	for i := 0; i < segCount; i++ {
 		start := i * step

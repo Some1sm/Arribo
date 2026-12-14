@@ -2791,9 +2791,13 @@ class TransitApp {
     }
 
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    const reqId = (this._disruptionsReq = (this._disruptionsReq || 0) + 1);
+    this._disruptionsAbort?.abort();
+    this._disruptionsAbort = new AbortController();
     try {
       container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('app.disruptionsLoading'))}</div>`;
-      const res = await fetch('/api/disruptions').then(r => r.json());
+      const res = await fetch('/api/disruptions', { signal: this._disruptionsAbort.signal }).then(r => r.json());
+      if (reqId !== this._disruptionsReq) return;
       const mataroDisruptions = (res.disruptions || []).filter(d => this.isDisruptionActive(d));
       const railAlerts = (this.activeLineId && Array.isArray(this.activeLineData?.railAlerts))
         ? this.activeLineData.railAlerts.map(a => ({
@@ -2816,6 +2820,7 @@ class TransitApp {
         };
       }
     } catch(err) {
+      if (err?.name === 'AbortError' || reqId !== this._disruptionsReq) return;
       container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('app.disruptionsError', { err: err.message }))}</div>`;
     }
   }
@@ -8164,7 +8169,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       </div>
     ` + itineraries.map((it, idx) => {
       const isDirect = it.type === 'direct';
-      const firstLeg = it.legs[0];
+      const legs = Array.isArray(it.legs) ? it.legs : [];
+      const firstLeg = legs[0];
       const waitMin = Number.isFinite(firstLeg?.nextDepartureMins) 
         ? firstLeg.nextDepartureMins 
         : (Number.isFinite(it.nextDepartureMinutes) 
@@ -8196,7 +8202,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
               </div>
             ` : ''}
 
-            ${it.legs.map((leg, lIdx) => {
+            ${legs.map((leg, lIdx) => {
               const destText = leg.destination || (leg.toStop && leg.toStop.name) || '';
               const stopsN = leg.stopCount || leg.stopsCount || 0;
               const legMins = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
@@ -8299,12 +8305,18 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         return;
       }
 
+      const targetLineId = this.activeLineId;
+      const targetDir = this.activeDirection || '0';
+      this._trafficAbort?.abort();
+      this._trafficAbort = new AbortController();
       try {
-        const res = await fetch(`/api/mataro/line/${this.activeLineId}/traffic?direction=${this.activeDirection || '0'}`).then(r => r.json());
+        const res = await fetch(`/api/mataro/line/${encodeURIComponent(targetLineId)}/traffic?direction=${encodeURIComponent(targetDir)}`, { signal: this._trafficAbort.signal }).then(r => r.json());
+        if (!trafficBtn.classList.contains('active') || this.activeLineId !== targetLineId || (this.activeDirection || '0') !== targetDir) return;
         if (res.success && Array.isArray(res.segments)) {
           this.mapController?.toggleTrafficHeatmap(true, res.segments);
         }
       } catch (err) {
+        if (err?.name === 'AbortError') return;
         console.warn('Traffic fetch error:', err);
       }
     });

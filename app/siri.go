@@ -241,12 +241,12 @@ func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
 	req.ContentLength = int64(len(soapXML))
 	resp, err := nodeRequestClient(c.hostname, srcDataDir(), 3500*time.Millisecond).Do(req)
 	if err != nil {
-		return 0, "", errors.New(nodeErrMessage(err))
+		return 0, "", wrapNodeErr(err)
 	}
 	defer resp.Body.Close()
 	body, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
 	if err != nil {
-		return 0, "", errors.New(nodeErrMessage(err))
+		return 0, "", wrapNodeErr(err)
 	}
 	return resp.StatusCode, body, nil
 }
@@ -301,7 +301,10 @@ func (c *SiriClient) classifyDelivery(status int, xml, deliveryTag string) siriC
 	hasItems := reTestI(reSiriItems, trimmed)
 	emptyAnswer := reTestI(reSiriEmptyAns1, trimmed) || reTestI(reSiriEmptyAns2, trimmed)
 	emptyTs, hasEmptyTs := c.extractTag(trimmed, "ResponseTimestamp")
-	if !hasDelivery && !hasItems && emptyAnswer && hasEmptyTs && emptyTs != "" && !strings.HasPrefix(emptyTs, "0001-01-01") {
+	if !hasDelivery && !hasItems && emptyAnswer && hasEmptyTs && emptyTs != "" {
+		if strings.HasPrefix(emptyTs, "0001-01-01") {
+			return siriClass{err: "upstream_error"}
+		}
 		return siriClass{ok: true}
 	}
 	if !hasDelivery && !hasItems {
@@ -370,12 +373,25 @@ func (c *SiriClient) extractTag(xml, tag string) (string, bool) {
 	return decodeXMLEntities(jsTrim(m.g(1))), true
 }
 
-// tagS is extractTag(...) || ” (null and "" both read as "").
+type wrappedNodeErr struct {
+	msg string
+	err error
+}
+
+func (e wrappedNodeErr) Error() string { return e.msg }
+func (e wrappedNodeErr) Unwrap() error { return e.err }
+
+func wrapNodeErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return wrappedNodeErr{msg: nodeErrMessage(err), err: err}
+}
 func tagS(v string, _ bool) string { return v }
 
 func decodeXMLEntities(s string) string {
 	from := func(code float64, raw string) string {
-		if code <= 0x10FFFF {
+		if code > 0 && code <= 0x10FFFF {
 			return string(rune(int(code)))
 		}
 		return raw
@@ -386,6 +402,20 @@ func decodeXMLEntities(s string) string {
 	s = reSiriDecRef.ReplaceAllStringFunc(s, func(raw string) string {
 		return from(parseIntJS(raw[2:len(raw)-1]), raw)
 	})
+	s = strings.ReplaceAll(s, "&nbsp;", "\u00a0")
+	s = strings.ReplaceAll(s, "&aacute;", "á")
+	s = strings.ReplaceAll(s, "&eacute;", "é")
+	s = strings.ReplaceAll(s, "&iacute;", "í")
+	s = strings.ReplaceAll(s, "&oacute;", "ó")
+	s = strings.ReplaceAll(s, "&uacute;", "ú")
+	s = strings.ReplaceAll(s, "&agrave;", "à")
+	s = strings.ReplaceAll(s, "&egrave;", "è")
+	s = strings.ReplaceAll(s, "&ograve;", "ò")
+	s = strings.ReplaceAll(s, "&uuml;", "ü")
+	s = strings.ReplaceAll(s, "&iuml;", "ï")
+	s = strings.ReplaceAll(s, "&ntilde;", "ñ")
+	s = strings.ReplaceAll(s, "&ccedil;", "ç")
+	s = strings.ReplaceAll(s, "&middot;", "·")
 	s = strings.ReplaceAll(s, "&lt;", "<")
 	s = strings.ReplaceAll(s, "&gt;", ">")
 	s = strings.ReplaceAll(s, "&quot;", `"`)
@@ -840,7 +870,11 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 	}
 	c.lastError = nil
 
-	var arrivals []*Obj
+	type arrivalItem struct {
+		obj     *Obj
+		rawDiff float64
+	}
+	var arrivals []arrivalItem
 	for _, vm := range reFindAll(reSiriVisit, body, true) {
 		item := vm.g(1)
 		line := tagS(c.extractTag(item, "LineRef"))
@@ -897,6 +931,7 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 		}
 
 		minutesAway := 0.0
+		rawDiff := 0.0
 		formatted := "--:--"
 		valid := false
 		ref := expectedArr
@@ -908,6 +943,7 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 			if ok && float64(arrMs) >= float64(nowMs())-3600000 {
 				diffMin := jsRound(float64(arrMs-nowMs()) / 60000)
 				if diffMin >= -2 {
+					rawDiff = diffMin
 					minutesAway = math.Max(0, diffMin)
 					formatted = formatTimeToTimezone(arrMs, true)
 					if formatted != "--:--" {
@@ -928,7 +964,7 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 		if hasExpected {
 			source = "live"
 		}
-		arrivals = append(arrivals, O(
+		arrivals = append(arrivals, arrivalItem{obj: O(
 			"lineId", line,
 			"lineName", lineName,
 			"directionName", dirName,
@@ -946,12 +982,12 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 			"delayStatus", dstatus,
 			"isRealTime", hasExpected,
 			"busCoords", busCoords,
-		))
+		), rawDiff: rawDiff})
 	}
-	sort.SliceStable(arrivals, func(i, j int) bool { return arrivals[i].Num("minutesAway") < arrivals[j].Num("minutesAway") })
+	sort.SliceStable(arrivals, func(i, j int) bool { return arrivals[i].rawDiff < arrivals[j].rawDiff })
 	out := make([]any, len(arrivals))
 	for i, a := range arrivals {
-		out[i] = a
+		out[i] = a.obj
 	}
 	return out, nil
 }

@@ -30,6 +30,11 @@ jobs:
         shell: sh
         run: |
           set -e
+          if [ -d /home/server/containers ]; then
+            export GOMODCACHE=/home/server/containers/.ci-cache/arribo/gomod
+            export GOCACHE=/home/server/containers/.ci-cache/arribo/gobuild
+            mkdir -p "$GOMODCACHE" "$GOCACHE"
+          fi
           cd app
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
@@ -54,6 +59,11 @@ jobs:
         shell: sh
         run: |
           set -e
+          if [ -d /home/server/containers ]; then
+            export GOMODCACHE=/home/server/containers/.ci-cache/arribo/gomod
+            export GOCACHE=/home/server/containers/.ci-cache/arribo/gobuild-race
+            mkdir -p "$GOMODCACHE" "$GOCACHE"
+          fi
           cd app
           go test -race -count=1 ./...
 
@@ -72,14 +82,19 @@ jobs:
           ARRIBO_LIVE_TESTS: ${{ github.event_name != 'pull_request' && '1' || '0' }}
         run: |
           set -e
-          npm ci --no-audit --no-fund --cache /root/.npm
+          NPM_CACHE=/root/.npm
+          if [ -d /home/server/containers ]; then
+            NPM_CACHE=/home/server/containers/.ci-cache/arribo/npm
+            mkdir -p "$NPM_CACHE"
+          fi
+          npm ci --no-audit --no-fund --cache "$NPM_CACHE"
           npm run test:syntax
           npm run lint
           npm test
           node scripts/docs_check.js
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [go, go-race, node]
     runs-on: docker
     container:

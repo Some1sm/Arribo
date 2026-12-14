@@ -2249,7 +2249,7 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 
 func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {
 	hours := clampHours(qv(q, "hours"), 48, 720)
-	page := math.Max(1, parseIntOr(qv(q, "page"), 1))
+	page := math.Max(1, math.Min(1000, parseIntOr(qv(q, "page"), 1)))
 	var result any
 	var err error
 	if which == "exportCsv" {
@@ -2277,6 +2277,7 @@ func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {
 	if str, ok := csv.(string); ok {
 		res.send([]byte(str))
 	} else {
+		res.h.Set("Content-Type", "application/json; charset=utf-8")
 		res.json(csv)
 	}
 	return nil
@@ -2381,7 +2382,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 	lineParam := or(or(field(q.params, "lineId"), qv(q, "line")), "all")
 	hours := clampHours(qv(q, "hours"), 168, 720)
 	limit := math.Max(1, math.Min(100, parseIntOr(qv(q, "limit"), 20)))
-	minDelay := math.Max(1, parseIntOr(qv(q, "minDelay"), 5))
+	minDelay := math.Max(1, math.Min(180, parseIntOr(qv(q, "minDelay"), 5)))
 	upper := jsUpper(jsTrim(jsString(lineParam)))
 	if upper != "ALL" && !reGapLine.MatchString(upper) {
 		res.status = 400
@@ -2441,12 +2442,23 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 func (s *Server) hInspect(q *xreq, res *xres) error {
 	lineParam := or(qv(q, "line"), "all")
 	at := jsNumber(or(qv(q, "at"), 0.0))
+	if !isFinite(at) || at < 0 {
+		at = 0
+	}
 	windowMins := math.Max(5, math.Min(240, parseIntOr(qv(q, "windowMins"), 60)))
-	minDelay := math.Max(1, parseIntOr(qv(q, "minDelay"), 5))
+	minDelay := math.Max(1, math.Min(180, parseIntOr(qv(q, "minDelay"), 5)))
+	stopName := jsString(or(qv(q, "stop"), ""))
+	if len(stopName) > 128 {
+		stopName = stopName[:128]
+	}
+	vehID := jsString(or(qv(q, "vehicle"), ""))
+	if len(vehID) > 64 {
+		vehID = vehID[:64]
+	}
 	data, err := s.historyQuery("inspectDelayIncident", O(
 		"lineCode", lineParam,
-		"stopName", jsString(or(qv(q, "stop"), "")),
-		"vehicleId", jsString(or(qv(q, "vehicle"), "")),
+		"stopName", stopName,
+		"vehicleId", vehID,
 		"at", at,
 		"windowMins", windowMins,
 		"minDelay", minDelay,
@@ -2580,7 +2592,8 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		o.Set("lines", gapLinesForAgency(agency))
 		o.Set("availableAgencies", gapAgenciesMeta())
 	}
-	s.gpsGapCache.Set(cacheKey, &cachedData{data: data, timestamp: now})
+	cached := jsonClone(data)
+	s.gpsGapCache.Set(cacheKey, &cachedData{data: cached, timestamp: now})
 	if s.gpsGapCache.Len() > 20 {
 		s.gpsGapCache.DeleteOldest()
 	}
@@ -2750,7 +2763,9 @@ func (s *Server) hOperators(q *xreq, res *xres) error {
 		s.sendInternalError(q, res, err, O("success", false, "operators", []any{}))
 		return nil
 	}
-	s.storeOperatorCache(key, data, now)
+	if truthy(data) {
+		s.storeOperatorCache(key, data, now)
+	}
 	res.h.Set("X-Cache", "MISS")
 	res.json(spreadAny(O("success", true), data))
 	return nil
