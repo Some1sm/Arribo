@@ -153,9 +153,9 @@ class NetworkMap extends TransitMap {
       const r = vehicleRadiusForZoom(z);
       if (r !== this._vehRadius) {
         this._vehRadius = r;
-        for (const obj of this.trainMarkers.values()) obj.marker.options.radius = r;
-        for (const obj of this.movMarkers.values()) obj.marker.options.radius = r;
-        for (const obj of this.busMarkersMap.values()) obj.marker.options.radius = r;
+        for (const obj of this.trainMarkers.values()) obj.marker.setRadius(r);
+        for (const obj of this.movMarkers.values()) obj.marker.setRadius(r);
+        for (const obj of this.busMarkersMap.values()) obj.marker.setRadius(r);
         if (this.vehicleCanvas?._ctx && typeof this.vehicleCanvas._redraw === 'function') this.vehicleCanvas._redraw();
       }
     };

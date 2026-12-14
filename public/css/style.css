@@ -6104,12 +6104,16 @@ body {
 .btn-hero-action {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45rem;
+  min-height: 36px;
   padding: 0.45rem 1rem;
+  box-sizing: border-box;
   border-radius: var(--radius-full);
   font-family: inherit;
   font-size: 0.82rem;
   font-weight: 600;
+  line-height: 1.25;
   cursor: pointer;
   transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
   border: 1px solid var(--chip-tonal-border);
@@ -13506,7 +13510,9 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
 }
 /* Between the operator pills and the picked operator's line pills. */
 .pill-group-divider { align-self: stretch; width: 1px; margin: var(--space-1) var(--space-2); background: var(--border-subtle); }
-.landing-op-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; width: 100%; }
+.landing-op-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 4px; max-width: 100%; }
+#landing-filter-tabs { max-width: 100%; padding: 4px 6px; }
+.landing-fav-line-badge { font-size: 0.72rem; padding: 2px 7px; border-radius: var(--radius-xs); font-weight: 700; }
 .landing-op-subdock {
   display: flex;
   flex-direction: column;

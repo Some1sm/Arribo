@@ -571,7 +571,11 @@ class TransitApp {
             if (Array.isArray(json.operators)) localStorage.setItem('arribo_operators_cache', JSON.stringify(json.operators));
           } catch {}
           this.applyCatalog();
-          if (!this.activeLineId) {
+          if (this.activeLineId) {
+        this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
+        if (this._scheduleData) this.renderLineSchedule?.();
+      }
+      if (!this.activeLineId) {
             this.renderLandingLines();
           }
         }
@@ -850,6 +854,10 @@ class TransitApp {
         for (const code of this.networkMap.busesByLine?.keys?.() || []) {
           this.networkMap.redrawLineBuses(code);
         }
+      }
+      if (this.activeLineId) {
+        this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
+        if (this._scheduleData) this.renderLineSchedule?.();
       }
       if (!this.activeLineId) {
         const chipCount = document.getElementById('incidents-count-text');
@@ -1707,8 +1715,14 @@ class TransitApp {
 
     grid.innerHTML = this.favoriteStops.map(stop => {
       const linePills = (stop.lines && stop.lines.length > 0)
-        ? stop.lines.map(l => `<span class="line-badge-sm" style="font-size:0.7rem; padding:1px 6px; background:var(--c10-primary);">${this.esc(l.code || l.id || l)}</span>`).join('')
-        : '<span class="line-badge-sm" style="font-size:0.7rem; padding:1px 6px; background:var(--c10-primary);">L1..L8</span>';
+        ? stop.lines.map(l => {
+          const rawId = String((typeof l === 'object' && l !== null) ? (l.id || l.code || '') : (l ?? ''));
+          const meta = this.catalogLine?.(rawId) || this.railCatalogLine?.(rawId) || (typeof l === 'object' ? l : null);
+          const rawCode = (meta?.code || (typeof l === 'object' ? l?.code : '') || rawId);
+          const displayCode = String(rawCode).includes(':') ? String(rawCode).split(':').pop() : String(rawCode);
+          return `<span class="line-badge landing-fav-line-badge"${this.lineAttr(meta || { id: rawId })}>${this.esc(displayCode)}</span>`;
+        }).join('')
+        : '<span class="line-badge landing-fav-line-badge">L1..L8</span>';
 
       return `
         <div class="landing-fav-card" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}">
@@ -2885,6 +2899,16 @@ class TransitApp {
     return [];
   }
 
+  localizeDirName(name) {
+    if (!name || typeof name !== 'string') return name || '';
+    const m = /^Cap a\s+(.+)$/i.exec(name.trim());
+    if (m) {
+      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : `Cap a ${m[1]}`);
+      return t('rail.toward', { name: m[1] });
+    }
+    return name;
+  }
+
   renderDirectionButtons(directions, currentDir) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('direction-toggle-group');
@@ -2907,10 +2931,11 @@ class TransitApp {
         let html = resolvedDirs.map((d, i) => {
           const dirId = String(d.dirId || d.id);
           const isActive = dirId === String(currentDir);
+          const label = this.localizeDirName(d.name);
           return `
             <button type="button" class="btn-direction ${isActive ? 'active' : ''}" data-dir-id="${dirId}">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="${i === 0 ? 'm9 18 6-6-6-6' : 'm15 18-6-6 6-6'}"/></svg>
-              <span>${this.esc(d.name)}</span>
+              <span>${this.esc(label)}</span>
             </button>
           `;
         }).join('');
@@ -2936,9 +2961,10 @@ class TransitApp {
           const dirId = String(d.dirId || d.id);
           const isActive = dirId === String(currentDir);
           const icon = i === 0 ? '➔' : '⬅';
+          const label = this.localizeDirName(d.name);
           return `
-            <button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(t('line.stopsOfDir', { name: d.name }))}">
-              <span>${icon} ${this.esc(d.name)}</span>
+            <button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(t('line.stopsOfDir', { name: label }))}">
+              <span>${icon} ${this.esc(label)}</span>
             </button>
           `;
         }).join('');
@@ -4184,7 +4210,7 @@ class TransitApp {
 
     const dirOptionsHtml = data.directions.map(d => {
       const sel = String(d.direction) === String(dirObj.direction) ? ' selected' : '';
-      return `<option value="${this.esc(String(d.direction))}"${sel}>→ ${this.esc(d.name || d.direction)}</option>`;
+      return `<option value="${this.esc(String(d.direction))}"${sel}>→ ${this.esc(this.localizeDirName(d.name || d.direction))}</option>`;
     }).join('');
 
     const selStopId = dirObj.selectedStop?.id ? String(dirObj.selectedStop.id) : '';
@@ -8293,6 +8319,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         return;
       }
 
+      if (this.activeLineId) {
+        this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
+        if (this._scheduleData) this.renderLineSchedule?.();
+      }
       if (!this.activeLineId) {
         this.mapController?.toggleTrafficHeatmap(false);
         trafficBtn.classList.remove('active');
