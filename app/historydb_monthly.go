@@ -281,22 +281,35 @@ const (
 	stopVisitsCsvHeader = "Data i Hora,Vehicle,Linia,Direcció,Parada,Retard informat (min),Retard mesurat (min),Mostres,Horari Teoric,Horari Real,Origen horari,Es Temps Real,Font,Viatge confirmat\n"
 )
 
+const (
+	csvDefaultPageSize = 10000.0
+	csvMaxPageSize     = 25000.0
+)
+
 func csvPaging(page, pageSize any) (pageNum, limit, offset float64) {
 	if isUndef(page) {
 		page = 1.0
 	}
 	if isUndef(pageSize) {
-		pageSize = 50000.0
+		pageSize = csvDefaultPageSize
 	}
 	pageNum = math.Max(1, orF(parseIntJS(page), 1))
-	limit = math.Max(1, math.Min(100000, orF(parseIntJS(pageSize), 50000)))
+	limit = math.Max(1, math.Min(csvMaxPageSize, orF(parseIntJS(pageSize), csvDefaultPageSize)))
 	offset = (pageNum - 1) * limit
 	return
 }
 
-// csvClean is `(v || ”).replace(/"/g, '""')`.
+// csvClean escapes quotes as "" and neutralizes spreadsheet formula injection
+// by prefixing a leading =, +, -, @, \t, or \r with a single quote.
 func csvClean(v any) string {
-	return strings.ReplaceAll(jsString(or(v, "")), `"`, `""`)
+	s := strings.ReplaceAll(jsString(or(v, "")), `"`, `""`)
+	if len(s) > 0 {
+		switch s[0] {
+		case '=', '+', '-', '@', '\t', '\r':
+			s = "'" + s
+		}
+	}
+	return s
 }
 
 func csvQuotedSrc(v any) string {
@@ -312,7 +325,7 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any) *Obj {
 	}
 	pageNum, limit, offset := csvPaging(page, pageSize)
 	if !h.ensureOpen() {
-		return O("csv", delayLogsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0)
+		return O("csv", delayLogsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
 		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
@@ -362,7 +375,7 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any) *Obj {
 	}()
 	if err != nil {
 		log.Printf("[HistoryDB] exportDelayLogsCsv error: %s", err.Error())
-		return O("csv", "Error exporting CSV\n", "total", 0.0, "page", pageNum, "totalPages", 1.0)
+		return O("csv", "", "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "CSV export query failed")
 	}
 	return res
 }
@@ -373,7 +386,7 @@ func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any) *Obj {
 	}
 	pageNum, limit, offset := csvPaging(page, pageSize)
 	if !h.ensureOpen() {
-		return O("csv", stopVisitsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0)
+		return O("csv", stopVisitsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
 		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
@@ -436,7 +449,7 @@ func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any) *Obj {
 	}()
 	if err != nil {
 		log.Printf("[HistoryDB] exportStopVisitsCsv error: %s", err.Error())
-		return O("csv", "Error exporting CSV\n", "total", 0.0, "page", pageNum, "totalPages", 1.0)
+		return O("csv", "", "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "CSV export query failed")
 	}
 	return res
 }

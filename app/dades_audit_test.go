@@ -1,0 +1,513 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newTestHistoryDB(t *testing.T) *HistoryDB {
+	t.Helper()
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "test.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("HistoryDB init failed")
+	}
+	t.Cleanup(func() { h.close() })
+	return h
+}
+
+func newTestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
+	t.Helper()
+	t.Setenv("REPORTS_DIR", filepath.Join(t.TempDir(), "reports"))
+	w := newWorld("test")
+	s := &Server{
+		w:               w,
+		reports:         newReportCache(w),
+		registry:        newTrackerRegistry(w.tracker),
+		incidentCache:   newJSMap(),
+		incidentRefresh: map[string]bool{},
+		inspectCache:    newJSMap(),
+		monthlyCache:    newJSMap(),
+		monthlyRefresh:  map[string]bool{},
+		gpsGapCache:     newJSMap(),
+		operatorCache:   newJSMap(),
+		historyQueryFn:  queryFn,
+	}
+	return s
+}
+
+func runHandlerReq(t *testing.T, s *Server, method, target string, headers map[string]string, fn func(*xreq, *xres) error) *xres {
+	t.Helper()
+	req := httptest.NewRequest(method, target, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	pathname, rawQuery, _ := splitTarget(target)
+	q := &xreq{
+		r:        req,
+		method:   method,
+		url:      target,
+		pathname: pathname,
+		query:    parseQuery(rawQuery),
+		params:   O(),
+	}
+	res := newXres(httptest.NewRecorder(), q)
+	if s != nil && s.w != nil {
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+	}
+	if err := fn(q, res); err != nil {
+		t.Fatalf("handler %s returned error: %v", target, err)
+	}
+	return res
+}
+
+// ---------------------------------------------------------------- #19 CSV
+
+func TestCsvCleanFormulaInjection(t *testing.T) {
+	cases := []struct {
+		in   any
+		want string
+	}{
+		{"=SUM(A1:A2)", "'=SUM(A1:A2)"},
+		{"+1+1", "'+1+1"},
+		{"-2+3", "'-2+3"},
+		{"@SUM(1,2)", "'@SUM(1,2)"},
+		{"\tcmd", "'\tcmd"},
+		{"\rcmd", "'\rcmd"},
+		{`=HYPERLINK("http://evil")`, `'=HYPERLINK(""http://evil"")`},
+		{"Pl. Santa Anna", "Pl. Santa Anna"},
+		{`Stop "Central"`, `Stop ""Central""`},
+		{"", ""},
+		{nil, ""},
+	}
+	for _, tc := range cases {
+		if got := csvClean(tc.in); got != tc.want {
+			t.Errorf("csvClean(%#v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got := csvQuotedSrc("=1+1"); got != `"'=1+1"` {
+		t.Errorf("csvQuotedSrc(=1+1) = %q, want %q", got, `"'=1+1"`)
+	}
+	if got := csvQuotedSrc(""); got != `""` {
+		t.Errorf("csvQuotedSrc(\"\") = %q, want %q", got, `""`)
+	}
+}
+
+func TestCsvPagingBounds(t *testing.T) {
+	p, lim, off := csvPaging(Undefined, Undefined)
+	if p != 1 || lim != 10000 || off != 0 {
+		t.Fatalf("defaults: got page=%v limit=%v offset=%v, want 1/10000/0", p, lim, off)
+	}
+	p, lim, off = csvPaging(2.0, 999999.0)
+	if p != 2 || lim != 25000 || off != 25000 {
+		t.Fatalf("capped: got page=%v limit=%v offset=%v, want 2/25000/25000", p, lim, off)
+	}
+	p, lim, off = csvPaging(-3.0, 0.0)
+	if p != 1 || lim != 10000 || off != 0 {
+		t.Fatalf("clamped: got page=%v limit=%v offset=%v, want 1/10000/0", p, lim, off)
+	}
+}
+
+func TestCsvExportSanitizesFormulasAndKeepsNumbersUnquoted(t *testing.T) {
+	h := newTestHistoryDB(t)
+	ts := float64(nowMs()) - 60000
+	_, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, scheduled_time, actual_time, times_source, is_realtime)
+		 VALUES (?, ?, '1', 'L1', '+Dir', 'Mataró Bus', 'mataro', ?, -2, '10:00', '09:58', '=src', 1)`,
+		ts, "=BUS1", `=CMD|'/C calc'!A0`,
+	)
+	if err != nil {
+		t.Fatalf("insert delay_logs: %v", err)
+	}
+	_, err = h.run(
+		`INSERT INTO stop_visits (agency_id, mode, vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, scheduled_time, actual_time, times_source, is_realtime, source)
+		 VALUES ('mataro', 'bus', '@BUS2', 'L1', '-In', '+Stop', ?, ?, -3, 2, '10:00', '09:57', '+siri', 1, 'live')`,
+		ts, ts,
+	)
+	if err != nil {
+		t.Fatalf("insert stop_visits: %v", err)
+	}
+
+	dl := h.exportDelayLogsCsv(24.0, 1.0, 100.0)
+	if !dl.IsUndef("error") {
+		t.Fatalf("unexpected error: %v", dl.Get("error"))
+	}
+	dlCsv := dl.Str("csv")
+	for _, want := range []string{`"'=BUS1"`, `"'+Dir"`, `"'=CMD|'/C calc'!A0"`, `,-2,`, `"'=src"`} {
+		if !strings.Contains(dlCsv, want) {
+			t.Errorf("delay_logs CSV missing %q:\n%s", want, dlCsv)
+		}
+	}
+
+	sv := h.exportStopVisitsCsv(24.0, 1.0, 100.0)
+	if !sv.IsUndef("error") {
+		t.Fatalf("unexpected error: %v", sv.Get("error"))
+	}
+	svCsv := sv.Str("csv")
+	for _, want := range []string{`"'@BUS2"`, `"'-In"`, `"'+Stop"`, `,-3,`, `"'+siri"`} {
+		if !strings.Contains(svCsv, want) {
+			t.Errorf("stop_visits CSV missing %q:\n%s", want, svCsv)
+		}
+	}
+}
+
+func TestCsvExportDBErrorSurfacesHTTP500(t *testing.T) {
+	h := newTestHistoryDB(t)
+	h.close()
+
+	dl := h.exportDelayLogsCsv(24.0, 1.0, 100.0)
+	if !truthy(dl.Get("error")) {
+		t.Fatalf("closed DB exportDelayLogsCsv should set error field, got %s", toJSON(dl))
+	}
+	sv := h.exportStopVisitsCsv(24.0, 1.0, 100.0)
+	if !truthy(sv.Get("error")) {
+		t.Fatalf("closed DB exportStopVisitsCsv should set error field, got %s", toJSON(sv))
+	}
+
+	s := newTestServer(t, nil)
+	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+		return O("csv", "", "total", 0.0, "page", 1.0, "totalPages", 1.0, "error", "CSV export query failed"), nil
+	})
+	res := runHandlerReq(t, s, http.MethodGet, "/api/analytics/export?hours=24", nil, func(q *xreq, r *xres) error {
+		return s.hCsv(q, r, "exportCsv", "transit_delays_")
+	})
+	if res.status != http.StatusInternalServerError {
+		t.Fatalf("hCsv on DB error status=%d, want 500 (body=%s)", res.status, string(res.body))
+	}
+	if strings.Contains(string(res.body), "Error exporting CSV") {
+		t.Fatalf("hCsv should return 500 error JSON, not legacy CSV error text: %s", string(res.body))
+	}
+}
+
+// ---------------------------------------------------------------- #20 Error surfacing
+
+func TestJournalismAndGpsGapsClosedDBSurfacesErrors(t *testing.T) {
+	h := newTestHistoryDB(t)
+	h.close()
+
+	jr := h.getJournalismReport(24.0, []any{})
+	if !truthy(jr.Get("error")) {
+		t.Fatalf("getJournalismReport on closed DB should set error, got %s", toJSON(jr))
+	}
+
+	if _, err := h.getGpsGapsByIds([]any{1.0}); err == nil {
+		t.Fatal("getGpsGapsByIds on closed DB should return non-nil error")
+	}
+
+	gp := h.getGpsGapPasses([]any{1.0}, 7.0, float64(nowMs()))
+	if !truthy(gp.Get("error")) {
+		t.Fatalf("getGpsGapPasses on closed DB should set error, got %s", toJSON(gp))
+	}
+}
+
+// ---------------------------------------------------------------- #21 Validation & caching
+
+func TestHInspectValidationClampingAndCaching(t *testing.T) {
+	calls := 0
+	var lastArgs *Obj
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		calls++
+		lastArgs, _ = args.(*Obj)
+		return O("found", true, "episode", O("lineCode", lastArgs.Get("lineCode")), "dataQuality", O()), nil
+	})
+
+	// Invalid line -> 400
+	bad := runHandlerReq(t, s, http.MethodGet, "/api/analytics/incidents/inspect?line=INVALID", nil, s.hInspect)
+	if bad.status != http.StatusBadRequest {
+		t.Fatalf("invalid line status=%d, want 400", bad.status)
+	}
+	if calls != 0 {
+		t.Fatalf("invalid line should not query DB, calls=%d", calls)
+	}
+
+	// Future `at` clamped to <= now; line normalized "3" -> "L3"; cached on 2nd hit
+	futureAt := float64(nowMs()) + 86400*1000
+	target := "/api/analytics/incidents/inspect?line=3&stop=Pl.%20Santa%20Anna&vehicle=2601&at=" + numToString(futureAt)
+	before := float64(nowMs())
+	res1 := runHandlerReq(t, s, http.MethodGet, target, nil, s.hInspect)
+	after := float64(nowMs())
+	if res1.status != http.StatusOK || res1.h.Get("X-Cache") != "MISS" {
+		t.Fatalf("first inspect status=%d X-Cache=%q, want 200 MISS", res1.status, res1.h.Get("X-Cache"))
+	}
+	if lastArgs == nil || lastArgs.Str("lineCode") != "L3" {
+		t.Fatalf("expected normalized lineCode=L3, got %v", lastArgs)
+	}
+	gotAt := lastArgs.Num("at")
+	if gotAt < before || gotAt > after {
+		t.Fatalf("future at=%v was not clamped to [%v, %v]", gotAt, before, after)
+	}
+
+	// Exact same past `at` hits cache on 2nd call
+	pastAt := float64(nowMs()) - 3600*1000
+	pastURL := "/api/analytics/incidents/inspect?line=totes&at=" + numToString(pastAt)
+	calls = 0
+	r1 := runHandlerReq(t, s, http.MethodGet, pastURL, nil, s.hInspect)
+	r2 := runHandlerReq(t, s, http.MethodGet, pastURL, nil, s.hInspect)
+	if r1.h.Get("X-Cache") != "MISS" || r2.h.Get("X-Cache") != "HIT" || calls != 1 {
+		t.Fatalf("inspect cache failed: r1=%q r2=%q calls=%d", r1.h.Get("X-Cache"), r2.h.Get("X-Cache"), calls)
+	}
+}
+
+func TestHGpsGapPathsAndPassesCachingAndCap(t *testing.T) {
+	pathCalls := 0
+	passCalls := 0
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		switch op {
+		case "getGpsGapPaths":
+			pathCalls++
+			return []any{O("id", 1.0, "lengthM", 120.0)}, nil
+		case "getGpsGapPasses":
+			passCalls++
+			return O("stops", []any{"S1"}, "buses", []any{}, "totals", O("buses", 0.0)), nil
+		}
+		return nil, nil
+	})
+
+	p1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/gps-gaps/paths?ids=1,2", nil, s.hGpsGapPaths)
+	p2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/gps-gaps/paths?ids=1,2", nil, s.hGpsGapPaths)
+	if p1.status != 200 || p1.h.Get("X-Cache") != "MISS" || p1.h.Get("Cache-Control") != "public, max-age=60" {
+		t.Fatalf("paths 1st: status=%d X-Cache=%q CC=%q", p1.status, p1.h.Get("X-Cache"), p1.h.Get("Cache-Control"))
+	}
+	if p2.status != 200 || p2.h.Get("X-Cache") != "HIT" || p2.h.Get("Cache-Control") != "public, max-age=60" || pathCalls != 1 {
+		t.Fatalf("paths 2nd: status=%d X-Cache=%q calls=%d", p2.status, p2.h.Get("X-Cache"), pathCalls)
+	}
+
+	g1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/gps-gaps/passes?ids=1,2&days=7", nil, s.hGpsGapPasses)
+	g2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/gps-gaps/passes?ids=1,2&days=7", nil, s.hGpsGapPasses)
+	if g1.status != 200 || g1.h.Get("X-Cache") != "MISS" || g1.h.Get("Cache-Control") != "public, max-age=60" {
+		t.Fatalf("passes 1st: status=%d X-Cache=%q CC=%q", g1.status, g1.h.Get("X-Cache"), g1.h.Get("Cache-Control"))
+	}
+	if g2.status != 200 || g2.h.Get("X-Cache") != "HIT" || passCalls != 1 {
+		t.Fatalf("passes 2nd: status=%d X-Cache=%q calls=%d", g2.status, g2.h.Get("X-Cache"), passCalls)
+	}
+
+	// Unified cache cap enforcement
+	now := float64(nowMs())
+	for i := 0; i < gpsGapCacheMaxEntries+10; i++ {
+		s.storeGpsGapCache("k"+itoa(i), O("ok", true), now)
+	}
+	if s.gpsGapCache.Len() != gpsGapCacheMaxEntries {
+		t.Fatalf("gpsGapCache.Len()=%d, want %d", s.gpsGapCache.Len(), gpsGapCacheMaxEntries)
+	}
+
+	// Error payload in hGpsGapPasses returns 500 without Cache-Control and is not cached
+	errSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return O("stops", []any{}, "buses", []any{}, "error", "GPS gap passes query failed"), nil
+	})
+	er := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/gps-gaps/passes?ids=9&days=7", nil, errSrv.hGpsGapPasses)
+	if er.status != 500 || er.h.Get("Cache-Control") != "" || errSrv.gpsGapCache.Len() != 0 {
+		t.Fatalf("passes error: status=%d CC=%q cacheLen=%d", er.status, er.h.Get("Cache-Control"), errSrv.gpsGapCache.Len())
+	}
+}
+
+// ---------------------------------------------------------------- #22 ETag & Cache-Control
+
+func TestReportEndpointsCacheControlAndETag304(t *testing.T) {
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		switch op {
+		case "generateReport":
+			return O("summary", O("totalRecordedArrivals", 10.0), "rankingMostDelayed", []any{}, "agencyStats", []any{}), nil
+		case "getMonthlyReport":
+			return O("month", "2026-11", "summary", O("totalVisits", 5.0)), nil
+		case "getDelayIncidents":
+			return O("lineCode", "ALL", "hoursAnalyzed", 168.0, "summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}), nil
+		}
+		return nil, nil
+	})
+
+	checks := []struct {
+		name   string
+		url    string
+		wantCC string
+		fn     func(*xreq, *xres) error
+	}{
+		{"journalism", "/api/analytics/journalism?hours=24", "public, max-age=30", s.hJournalism},
+		{"ranking", "/api/analytics/ranking", "public, max-age=30", s.hRanking},
+		{"monthly", "/api/analytics/report/monthly?month=2026-11", "public, max-age=60", s.hMonthly},
+		{"incidents", "/api/analytics/incidents?hours=168", "public, max-age=30", s.hIncidents},
+	}
+
+	for _, tc := range checks {
+		r1 := runHandlerReq(t, s, http.MethodGet, tc.url, nil, tc.fn)
+		if r1.status != http.StatusOK {
+			t.Fatalf("%s 1st status=%d, want 200", tc.name, r1.status)
+		}
+		if gotCC := r1.h.Get("Cache-Control"); gotCC != tc.wantCC {
+			t.Errorf("%s Cache-Control=%q, want %q", tc.name, gotCC, tc.wantCC)
+		}
+		etag := r1.h.Get("ETag")
+		if etag == "" {
+			t.Fatalf("%s missing ETag", tc.name)
+		}
+		r2 := runHandlerReq(t, s, http.MethodGet, tc.url, map[string]string{"If-None-Match": etag}, tc.fn)
+		if r2.status != http.StatusNotModified {
+			t.Errorf("%s conditional GET status=%d, want 304", tc.name, r2.status)
+		}
+		if len(r2.body) != 0 {
+			t.Errorf("%s 304 body len=%d, want 0", tc.name, len(r2.body))
+		}
+	}
+
+	// Error responses must NOT emit Cache-Control
+	errSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		switch op {
+		case "generateReport":
+			return emptyJournalism().Set("error", "Journalism report query failed"), nil
+		case "getMonthlyReport":
+			msg := "Monthly report query failed"
+			return monthlyShell(getMadridMonthRange("2026-11"), &msg), nil
+		}
+		return nil, nil
+	})
+	ej := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/journalism?hours=24", nil, errSrv.hJournalism)
+	if ej.status != 500 || ej.h.Get("Cache-Control") != "" {
+		t.Fatalf("journalism error: status=%d CC=%q, want 500 and empty CC", ej.status, ej.h.Get("Cache-Control"))
+	}
+	em := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/report/monthly?month=2026-11", nil, errSrv.hMonthly)
+	if em.h.Get("Cache-Control") != "" {
+		t.Fatalf("monthly error should not set Cache-Control, got %q", em.h.Get("Cache-Control"))
+	}
+	ei := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/incidents?line=BAD", nil, errSrv.hIncidents)
+	if ei.status != 400 || ei.h.Get("Cache-Control") != "" {
+		t.Fatalf("incidents 400 should not set Cache-Control, got status=%d CC=%q", ei.status, ei.h.Get("Cache-Control"))
+	}
+}
+
+// ---------------------------------------------------------------- #23 Consolidated SQL
+
+func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
+	h := newTestHistoryDB(t)
+	// Empty DB -> nil, nil
+	empty, err := h.delayMeasurementComparison(0, mataroVisitsScopeSQL, "")
+	if err != nil || empty != nil {
+		t.Fatalf("empty comparison: got (%v, %v), want (nil, nil)", empty, err)
+	}
+
+	// Insert 3 rows across L2 and L1 and 2 distinct hours (10:00 and 12:00 UTC -> 11:00 and 13:00 Madrid in winter)
+	baseTs := float64(1763546400000) // 2025-11-19T10:00:00Z (11:00 CET)
+	rows := []struct {
+		line     string
+		ts       float64
+		delay    float64
+		measured float64
+		agrees   any
+	}{
+		{"L2", baseTs, 2.0, 2.5, 1.0},           // agreed (|0.5|<=1), confirmed
+		{"L1", baseTs + 7200000, 4.0, 7.0, 0.0}, // not agreed (|3|>1), checked not confirmed
+		{"L1", baseTs + 7260000, 1.0, 1.5, nil}, // agreed (|0.5|<=1), not checked
+	}
+	for i, r := range rows {
+		_, err := h.run(
+			`INSERT INTO stop_visits (agency_id, mode, vehicle_id, line_code, stop_name, first_ts, last_ts, delay_mins, measured_delay_mins, measured_method, trip_agrees, sample_count, is_realtime, source)
+			 VALUES ('mataro', 'bus', ?, ?, 'Stop', ?, ?, ?, ?, 'operator_trip', ?, 1, 1, 'live')`,
+			"260"+itoa(i), r.line, r.ts, r.ts, r.delay, r.measured, r.agrees,
+		)
+		if err != nil {
+			t.Fatalf("insert row %d: %v", i, err)
+		}
+	}
+
+	out, err := h.delayMeasurementComparison(baseTs-1000, mataroVisitsScopeSQL, "")
+	if err != nil || out == nil {
+		t.Fatalf("comparison failed: out=%v err=%v", out, err)
+	}
+	if out.Get("hasData") != true || out.Str("method") != "operator_trip" {
+		t.Fatalf("unexpected header: %s", toJSON(out))
+	}
+	if out.Num("comparedVisits") != 3 || out.Num("agreedVisits") != 2 || out.Num("tripCheckedVisits") != 2 || out.Num("tripConfirmedVisits") != 1 {
+		t.Fatalf("unexpected overall counts: %s", toJSON(out))
+	}
+	// operatorAvg = (2+4+1)/3 = 2.333 -> 2.3; measuredAvg = (2.5+7+1.5)/3 = 3.666 -> 3.7; bias = (0.5+3+0.5)/3 = 1.333 -> 1.3
+	if out.Num("operatorAvgDelay") != 2.3 || out.Num("measuredAvgDelay") != 3.7 || out.Num("biasMins") != 1.3 {
+		t.Fatalf("unexpected averages: %s", toJSON(out))
+	}
+	if out.Num("agreementPct") != 66.7 || out.Num("tripConfirmedPct") != 50 {
+		t.Fatalf("unexpected pcts: %s", toJSON(out))
+	}
+	byLine := out.Arr("byLine")
+	if len(byLine) != 2 || byLine[0].(*Obj).Str("lineCode") != "L1" || byLine[1].(*Obj).Str("lineCode") != "L2" {
+		t.Fatalf("byLine should be sorted [L1, L2], got %s", toJSON(byLine))
+	}
+	byHour := out.Arr("byHour")
+	if len(byHour) != 2 || !(byHour[0].(*Obj).Num("hour") < byHour[1].(*Obj).Num("hour")) {
+		t.Fatalf("byHour should be sorted ascending, got %s", toJSON(byHour))
+	}
+}
+
+func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
+	data := filepath.Join("..", "src", "data")
+	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
+		t.Fatalf("schedules: %v", err)
+	}
+	h := newTestHistoryDB(t)
+	// Anchor inside L1 weekday daytime service hours so serviceFilter never excludes our test rows.
+	nowT := madridTime(nowMs())
+	anchor := nowT
+	if anchor.Hour() < 8 || anchor.Hour() >= 21 {
+		anchor = anchor.Add(-12 * 3600 * 1e9)
+	}
+	ts := float64(anchor.UnixMilli()) - 60000
+	windowHours := 48.0
+
+	// 0. Empty -> noLineStatsDB
+	s0 := h.getLineDelayStats("L1", windowHours, nil)
+	if s0.Num("totalVisits") != 0 {
+		t.Fatalf("empty stats totalVisits=%v, want 0", s0.Num("totalVisits"))
+	}
+
+	// 4. Lowest priority: hourly_line_stats
+	if _, err := h.run(
+		`INSERT INTO hourly_line_stats (timestamp, date_hour, agency_id, line_code, sample_count, avg_delay_mins, delay_sum, max_delay_mins, on_time_count, early_count, late_count)
+		 VALUES (?, '2026-12-15 10', 'mataro', 'L1', 10, 2.0, 20.0, 6.0, 7, 1, 2)`,
+		ts,
+	); err != nil {
+		t.Fatalf("insert hourly_line_stats: %v", err)
+	}
+	s4 := h.getLineDelayStats("L1", windowHours, nil)
+	if s4.Num("totalSamples") != 10 || s4.Get("severitySplitMeasured") != false || s4.Num("onTimePct") != 70 {
+		t.Fatalf("hourly_line_stats fallback mismatch: %s", toJSON(s4))
+	}
+
+	// 3. Next priority: hourly_line_visit_stats overrides hourly_line_stats
+	if _, err := h.run(
+		`INSERT INTO hourly_line_visit_stats (timestamp, date_hour, agency_id, line_code, visit_count, sample_count, delay_sum, max_delay_mins, on_time_count, early_count, late_count)
+		 VALUES (?, '2026-12-15 10', 'mataro', 'L1', 5, 15, 10.0, 4.0, 4, 0, 1)`,
+		ts,
+	); err != nil {
+		t.Fatalf("insert hourly_line_visit_stats: %v", err)
+	}
+	s3 := h.getLineDelayStats("L1", windowHours, nil)
+	if s3.Num("totalVisits") != 5 || s3.Num("totalSamples") != 15 || s3.Num("onTimePct") != 80 {
+		t.Fatalf("hourly_line_visit_stats fallback mismatch: %s", toJSON(s3))
+	}
+
+	// 2. Next priority: delay_logs overrides hourly_line_visit_stats
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, agency, agency_id, stop_name, delay_mins, is_realtime)
+		 VALUES (?, '2601', '1', 'L1', 'Mataró Bus', 'mataro', 'S1', 6.0, 1)`,
+		ts,
+	); err != nil {
+		t.Fatalf("insert delay_logs: %v", err)
+	}
+	s2 := h.getLineDelayStats("L1", windowHours, nil)
+	if s2.Num("totalSamples") != 1 || s2.Get("severitySplitMeasured") != true || s2.Num("moderateLatePct") != 100 {
+		t.Fatalf("delay_logs fallback mismatch: %s", toJSON(s2))
+	}
+
+	// 1. Highest priority: stop_visits overrides delay_logs
+	if _, err := h.run(
+		`INSERT INTO stop_visits (agency_id, mode, vehicle_id, line_code, stop_name, first_ts, last_ts, delay_mins, sample_count, is_realtime, source)
+		 VALUES ('mataro', 'bus', '2601', 'L1', 'S1', ?, ?, 1.0, 4, 1, 'live')`,
+		ts, ts,
+	); err != nil {
+		t.Fatalf("insert stop_visits: %v", err)
+	}
+	s1 := h.getLineDelayStats("L1", windowHours, nil)
+	if s1.Num("totalVisits") != 1 || s1.Num("totalSamples") != 4 || s1.Num("onTimePct") != 100 {
+		t.Fatalf("stop_visits priority mismatch: %s", toJSON(s1))
+	}
+}

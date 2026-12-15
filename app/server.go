@@ -49,11 +49,13 @@ type Server struct {
 	refreshMu       sync.Mutex // guards incidentRefresh and monthlyRefresh
 	incidentCache   *JSMap
 	incidentRefresh map[string]bool // incident cache keys being recomputed in the background
+	inspectCache    *JSMap          // short-TTL cache for hInspect
 	monthlyCache    *JSMap          // month ("2026-11") -> monthly report (hMonthly)
 	monthlyRefresh  map[string]bool // months being recomputed in the background
 	gpsGapCache     *JSMap
 	operatorCache   *JSMap
 	queryFlights    map[string]*queryFlight // singleflight dedup for cold/expired historyQuery misses
+	historyQueryFn  func(op string, args any, timeoutMs float64) (any, error)
 	sseRoute        *routeEntry
 	routes          []*routeEntry
 }
@@ -410,6 +412,9 @@ func (s *Server) calendarInfo() *Obj {
 
 // historyQuery runs a worker request with the server's lock released.
 func (s *Server) historyQuery(op string, args any, timeoutMs float64) (any, error) {
+	if s.historyQueryFn != nil {
+		return s.historyQueryFn(op, args, timeoutMs)
+	}
 	var res any
 	var err error
 	s.w.await(func() { res, err = s.bridge.historyQuery(op, args, timeoutMs) })
@@ -904,6 +909,7 @@ func newServer() (*Server, error) {
 		publicDir:       filepath.Join(appRoot, "public"),
 		incidentCache:   newJSMap(),
 		incidentRefresh: map[string]bool{},
+		inspectCache:    newJSMap(),
 		monthlyCache:    newJSMap(),
 		monthlyRefresh:  map[string]bool{},
 		gpsGapCache:     newJSMap(),
@@ -2151,8 +2157,13 @@ func (s *Server) hJournalism(q *xreq, res *xres) error {
 			res.json(O("success", false, "error", "Report is warming up, retry shortly."))
 			return
 		}
+		if errMsg := field(report, "error"); truthy(errMsg) {
+			s.sendInternalError(q, res, errors.New(jsString(errMsg)), nil)
+			return
+		}
 		out := spreadAny(O("success", true), report)
 		out.Set("report", report)
+		res.h.Set("Cache-Control", "public, max-age=30")
 		res.json(out)
 	})
 	if err != nil {
@@ -2196,6 +2207,7 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 		switch age := now - e.timestamp; {
 		case age < monthlyFreshMs:
 			res.h.Set("X-Cache", "HIT")
+			res.h.Set("Cache-Control", "public, max-age=60")
 			res.json(spreadAny(O("success", true), e.data))
 			return nil
 		case age < monthlyStaleMs:
@@ -2218,6 +2230,7 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 				})
 			}
 			res.h.Set("X-Cache", "STALE")
+			res.h.Set("Cache-Control", "public, max-age=60")
 			res.json(spreadAny(O("success", true), e.data))
 			return nil
 		}
@@ -2234,6 +2247,7 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 	}
 	if isUndef(field(report, "error")) {
 		s.storeMonthly(key, report, now)
+		res.h.Set("Cache-Control", "public, max-age=60")
 	}
 	res.h.Set("X-Cache", "MISS")
 	res.json(spreadAny(O("success", true), report))
@@ -2259,6 +2273,10 @@ func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {
 	}
 	if err != nil {
 		s.sendInternalError(q, res, err, nil)
+		return nil
+	}
+	if errMsg := field(result, "error"); truthy(errMsg) {
+		s.sendInternalError(q, res, errors.New(jsString(errMsg)), nil)
 		return nil
 	}
 	var csv any
@@ -2292,11 +2310,16 @@ func (s *Server) hRanking(q *xreq, res *xres) error {
 				report = r
 			}
 		}
+		if errMsg := field(report, "error"); truthy(errMsg) {
+			s.sendInternalError(q, res, errors.New(jsString(errMsg)), O("ranking", []any{}, "rankingMostDelayed", []any{}, "agencyStats", []any{}, "timeframeHours", 24.0))
+			return
+		}
 		var ranking, agency any = []any{}, []any{}
 		if reportTruthy(report) {
 			ranking = or(field(report, "rankingMostDelayed"), []any{})
 			agency = or(field(report, "agencyStats"), []any{})
 		}
+		res.h.Set("Cache-Control", "public, max-age=30")
 		res.json(O("success", true, "timeframe", "24h", "timeframeHours", 24.0,
 			"ranking", ranking, "rankingMostDelayed", ranking, "agencyStats", agency))
 	})
@@ -2357,14 +2380,47 @@ func (s *Server) hTermometre(q *xreq, res *xres) error {
 	return nil
 }
 
-func cacheGetFresh(c *JSMap, key string, now float64) (any, bool) {
+func cacheGetFreshTTL(c *JSMap, key string, now, ttlMs float64) (any, bool) {
+	if c == nil {
+		return nil, false
+	}
 	if v, ok := c.Get(key); ok {
 		e := v.(*cachedData)
-		if now-e.timestamp < 60000 {
+		if now-e.timestamp < ttlMs {
 			return e.data, true
 		}
 	}
 	return nil, false
+}
+
+func cacheGetFresh(c *JSMap, key string, now float64) (any, bool) {
+	return cacheGetFreshTTL(c, key, now, 60000)
+}
+
+const (
+	gpsGapCacheMaxEntries  = 32
+	inspectCacheTTLMs      = 30 * 1000
+	inspectCacheMaxEntries = 64
+)
+
+func (s *Server) storeGpsGapCache(key string, data any, at float64) {
+	if s.gpsGapCache == nil {
+		s.gpsGapCache = newJSMap()
+	}
+	s.gpsGapCache.Set(key, &cachedData{data: data, timestamp: at})
+	if s.gpsGapCache.Len() > gpsGapCacheMaxEntries {
+		s.gpsGapCache.DeleteOldest()
+	}
+}
+
+func (s *Server) storeInspectCache(key string, data any, at float64) {
+	if s.inspectCache == nil {
+		s.inspectCache = newJSMap()
+	}
+	s.inspectCache.Set(key, &cachedData{data: data, timestamp: at})
+	if s.inspectCache.Len() > inspectCacheMaxEntries {
+		s.inspectCache.DeleteOldest()
+	}
 }
 
 // incidentStaleMs: how old a cached incidents result may be and still be
@@ -2393,6 +2449,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 	now := float64(nowMs())
 	if data, ok := cacheGetFresh(s.incidentCache, cacheKey, now); ok {
 		res.h.Set("X-Cache", "HIT")
+		res.h.Set("Cache-Control", "public, max-age=30")
 		res.json(spreadAny(O("success", true), data))
 		return nil
 	}
@@ -2421,6 +2478,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 				})
 			}
 			res.h.Set("X-Cache", "STALE")
+			res.h.Set("Cache-Control", "public, max-age=30")
 			res.json(spreadAny(O("success", true), e.data))
 			return nil
 		}
@@ -2435,15 +2493,32 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 		s.storeIncidents(cacheKey, data, now)
 	}
 	res.h.Set("X-Cache", "MISS")
+	if isUndef(field(data, "error")) {
+		res.h.Set("Cache-Control", "public, max-age=30")
+	}
 	res.json(spreadAny(O("success", true), data))
 	return nil
 }
 
 func (s *Server) hInspect(q *xreq, res *xres) error {
-	lineParam := or(qv(q, "line"), "all")
+	rawLine := jsUpper(jsTrim(jsString(or(qv(q, "line"), "all"))))
+	lineParam := "all"
+	switch {
+	case rawLine == "" || rawLine == "ALL" || rawLine == "TOTES":
+		lineParam = "all"
+	case reGapLine.MatchString(rawLine):
+		lineParam = "L" + strings.TrimPrefix(rawLine, "L")
+	default:
+		res.status = 400
+		res.json(O("success", false, "error", "Unknown line"))
+		return nil
+	}
+	now := float64(nowMs())
 	at := jsNumber(or(qv(q, "at"), 0.0))
 	if !isFinite(at) || at < 0 {
 		at = 0
+	} else if at > now {
+		at = now
 	}
 	windowMins := math.Max(5, math.Min(240, parseIntOr(qv(q, "windowMins"), 60)))
 	minDelay := math.Max(1, math.Min(180, parseIntOr(qv(q, "minDelay"), 5)))
@@ -2455,7 +2530,13 @@ func (s *Server) hInspect(q *xreq, res *xres) error {
 	if len(vehID) > 64 {
 		vehID = vehID[:64]
 	}
-	data, err := s.historyQuery("inspectDelayIncident", O(
+	cacheKey := lineParam + "|" + stopName + "|" + vehID + "|" + numToString(at) + "|" + numToString(windowMins) + "|" + numToString(minDelay)
+	if cached, ok := cacheGetFreshTTL(s.inspectCache, cacheKey, now, inspectCacheTTLMs); ok {
+		res.h.Set("X-Cache", "HIT")
+		res.json(cached)
+		return nil
+	}
+	data, err := s.singleflightQuery("inspect:"+cacheKey, "inspectDelayIncident", O(
 		"lineCode", lineParam,
 		"stopName", stopName,
 		"vehicleId", vehID,
@@ -2467,14 +2548,21 @@ func (s *Server) hInspect(q *xreq, res *xres) error {
 		s.sendInternalError(q, res, err, O("success", false, "found", false, "episode", nil, "dataQuality", O()))
 		return nil
 	}
+	var body *Obj
 	if truthy(data) && truthy(field(data, "found")) {
-		res.json(spreadAny(O("success", true), data))
-		return nil
+		body = spreadAny(O("success", true), data)
+	} else {
+		body = O("success", true, "found", false,
+			"error", or(field(data, "error"), "no data in window"),
+			"episode", nil,
+			"dataQuality", or(field(data, "dataQuality"), O()))
 	}
-	res.json(O("success", true, "found", false,
-		"error", or(field(data, "error"), "no data in window"),
-		"episode", nil,
-		"dataQuality", or(field(data, "dataQuality"), O())))
+	errStr := jsString(or(field(data, "error"), ""))
+	if truthy(data) && errStr != "database unavailable" && errStr != "incident inspection failed" {
+		s.storeInspectCache(cacheKey, body, now)
+	}
+	res.h.Set("X-Cache", "MISS")
+	res.json(body)
 	return nil
 }
 
@@ -2542,10 +2630,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		}
 		data.Set("availableAgencies", gapAgenciesMeta())
 		body := spreadAny(O("success", true), data)
-		s.gpsGapCache.Set(cacheKey, &cachedData{data: body, timestamp: now})
-		if s.gpsGapCache.Len() > 24 {
-			s.gpsGapCache.DeleteOldest()
-		}
+		s.storeGpsGapCache(cacheKey, body, now)
 		res.h.Set("X-Cache", "MISS")
 		res.json(body)
 		return nil
@@ -2564,17 +2649,9 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	if agency != "" {
 		cacheKey = agency + ":" + cacheKey
 	}
-	if data, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
-		if o, ok2 := data.(*Obj); ok2 && o != nil {
-			o = o.Clone()
-			o.Set("agency", or(strOrNil(agency), mataroAgency.ID))
-			o.Set("signalMode", "gps")
-			o.Set("lines", gapLinesForAgency(agency))
-			o.Set("availableAgencies", gapAgenciesMeta())
-			data = o
-		}
+	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
 		res.h.Set("X-Cache", "HIT")
-		res.json(spreadAny(O("success", true), data))
+		res.json(cached)
 		return nil
 	}
 	args := O("days", days, "lineCode", lineCode, "vehicleId", vehicleID, "hide", hide)
@@ -2586,19 +2663,14 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
 		return nil
 	}
-	if o, ok := data.(*Obj); ok {
-		o.Set("agency", or(strOrNil(agency), mataroAgency.ID))
-		o.Set("signalMode", "gps")
-		o.Set("lines", gapLinesForAgency(agency))
-		o.Set("availableAgencies", gapAgenciesMeta())
-	}
-	cached := jsonClone(data)
-	s.gpsGapCache.Set(cacheKey, &cachedData{data: cached, timestamp: now})
-	if s.gpsGapCache.Len() > 20 {
-		s.gpsGapCache.DeleteOldest()
-	}
+	body := spreadAny(O("success", true), data)
+	body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
+	body.Set("signalMode", "gps")
+	body.Set("lines", gapLinesForAgency(agency))
+	body.Set("availableAgencies", gapAgenciesMeta())
+	s.storeGpsGapCache(cacheKey, body, now)
 	res.h.Set("X-Cache", "MISS")
-	res.json(spreadAny(O("success", true), data))
+	res.json(body)
 	return nil
 }
 
@@ -2620,13 +2692,30 @@ func gapIDs(v any) []any {
 	return out
 }
 
+func gapIDsKey(ids []any) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = numToString(jsNumber(id))
+	}
+	return strings.Join(parts, ",")
+}
+
 func (s *Server) hGpsGapPaths(q *xreq, res *xres) error {
 	ids := gapIDs(qv(q, "ids"))
 	if len(ids) == 0 {
+		res.h.Set("Cache-Control", "public, max-age=60")
 		res.json(O("success", true, "paths", []any{}))
 		return nil
 	}
-	paths, err := s.historyQuery("getGpsGapPaths", O("ids", ids), 15000)
+	cacheKey := "paths:" + gapIDsKey(ids)
+	now := float64(nowMs())
+	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
+		res.h.Set("X-Cache", "HIT")
+		res.h.Set("Cache-Control", "public, max-age=60")
+		res.json(cached)
+		return nil
+	}
+	paths, err := s.singleflightQuery("gpsgappaths:"+cacheKey, "getGpsGapPaths", O("ids", ids), 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "paths", []any{}))
 		return nil
@@ -2634,7 +2723,11 @@ func (s *Server) hGpsGapPaths(q *xreq, res *xres) error {
 	if _, ok := paths.([]any); !ok {
 		paths = []any{}
 	}
-	res.json(O("success", true, "paths", paths))
+	body := O("success", true, "paths", paths)
+	s.storeGpsGapCache(cacheKey, body, now)
+	res.h.Set("X-Cache", "MISS")
+	res.h.Set("Cache-Control", "public, max-age=60")
+	res.json(body)
 	return nil
 }
 
@@ -2642,15 +2735,32 @@ func (s *Server) hGpsGapPasses(q *xreq, res *xres) error {
 	ids := gapIDs(qv(q, "ids"))
 	days := clampHours(qv(q, "days"), 7, 30)
 	if len(ids) == 0 {
+		res.h.Set("Cache-Control", "public, max-age=60")
 		res.json(O("success", true, "stops", []any{}, "buses", []any{}, "totals", nil))
 		return nil
 	}
-	data, err := s.historyQuery("getGpsGapPasses", O("ids", ids, "days", days), 15000)
+	cacheKey := "passes:" + gapIDsKey(ids) + ":" + numToString(days)
+	now := float64(nowMs())
+	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
+		res.h.Set("X-Cache", "HIT")
+		res.h.Set("Cache-Control", "public, max-age=60")
+		res.json(cached)
+		return nil
+	}
+	data, err := s.singleflightQuery("gpsgappasses:"+cacheKey, "getGpsGapPasses", O("ids", ids, "days", days), 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "buses", []any{}))
 		return nil
 	}
-	res.json(spreadAny(O("success", true), data))
+	if errMsg := field(data, "error"); truthy(errMsg) {
+		s.sendInternalError(q, res, errors.New(jsString(errMsg)), O("success", false, "buses", []any{}))
+		return nil
+	}
+	body := spreadAny(O("success", true), data)
+	s.storeGpsGapCache(cacheKey, body, now)
+	res.h.Set("X-Cache", "MISS")
+	res.h.Set("Cache-Control", "public, max-age=60")
+	res.json(body)
 	return nil
 }
 

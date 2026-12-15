@@ -546,7 +546,7 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 	case "getGpsGapPasses":
 		return db.getGpsGapPasses(args.Get("ids"), args.Get("days"), float64(nowMs())), nil
 	case "getGpsGapPaths":
-		return k.gpsGapPaths(args.Get("ids")), nil
+		return k.gpsGapPaths(args.Get("ids"))
 	case "generateReport":
 		var catalog any
 		if l, ok := args.Get("allLinesCatalog").([]any); ok {
@@ -594,8 +594,11 @@ func gapNorm(c any) LatLon {
 	return LatLon{jsNumber(lat), jsNumber(lon)}
 }
 
-func (k *Worker) gpsGapPaths(ids any) []any {
-	gaps := k.db.getGpsGapsByIds(ids)
+func (k *Worker) gpsGapPaths(ids any) ([]any, error) {
+	gaps, err := k.db.getGpsGapsByIds(ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]any, 0, len(gaps))
 	for _, g := range gaps {
 		routes := k.w.tracker.routes(reLeadingUpperL.ReplaceAllString(jsString(g.Get("lineCode")), ""))
@@ -634,5 +637,5 @@ func (k *Worker) gpsGapPaths(ids any) []any {
 				"lostTs", g.Get("lostTs"), "gapSec", g.Get("gapSec"), "lengthM", nil, "path", nil))
 		}
 	}
-	return out
+	return out, nil
 }

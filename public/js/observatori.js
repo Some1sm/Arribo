@@ -45,6 +45,15 @@ class ObservatoriApp {
       .replace(/'/g, '&#039;');
   }
 
+  sanitizeColor(c, fallback = 'var(--brand-primary)') {
+    if (typeof c !== 'string') return fallback;
+    const trimmed = c.trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(trimmed) || /^var\(--[a-z0-9-]+\)$/i.test(trimmed)) {
+      return trimmed;
+    }
+    return fallback;
+  }
+
   t(key, vars) {
     return window.ArriboI18n ? window.ArriboI18n.t(key, vars) : key;
   }
@@ -156,12 +165,14 @@ class ObservatoriApp {
 
   syncToolbarUi() {
     document.body.dataset.dadesView = this.currentView || 'overview';
+    document.body.classList.toggle('dades-monthly-active', this.currentView === 'monthly');
     document.querySelectorAll('#dades-view-tabs button').forEach(btn => {
       const v = btn.getAttribute('data-view') || btn.getAttribute('data-tab');
       const isActive = v === this.currentView;
       btn.classList.toggle('active', isActive);
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.setAttribute('tabindex', isActive ? '0' : '-1');
     });
     document.querySelectorAll('#journalism-timeframe-tabs button').forEach(btn => {
       const dataHours = parseInt(btn.getAttribute('data-hours') || '0', 10);
@@ -170,9 +181,28 @@ class ObservatoriApp {
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     });
+    this.syncCsvExportLinks();
+  }
+
+  syncCsvExportLinks() {
+    const hours = encodeURIComponent(this.currentHours || 24);
+    document.querySelectorAll('.btn-csv-export').forEach(link => {
+      const raw = link.getAttribute('data-base-href') || link.getAttribute('href') || '';
+      if (!raw) return;
+      const base = raw.split('?')[0];
+      if (!link.getAttribute('data-base-href')) link.setAttribute('data-base-href', base);
+      link.setAttribute('href', `${base}?hours=${hours}`);
+    });
   }
 
   setView(view) {
+    if (view !== 'incidents') {
+      if (this._incidentRetryTimer) {
+        clearTimeout(this._incidentRetryTimer);
+        this._incidentRetryTimer = null;
+      }
+      this._incidentAbort?.abort();
+    }
     this.currentView = view;
     if (view === 'termometre' || view === 'incidents' || view === 'monthly') {
       this.currentTab = view;
@@ -204,6 +234,9 @@ class ObservatoriApp {
   }
 
   onScopeChange() {
+    if (document.body.dataset.dadesScope !== 'est') {
+      this._moventisAbort?.abort();
+    }
     const active = this.isLineFilterActive();
     if (this._lastLineFilterActive !== active) {
       this._lastLineFilterActive = active;
@@ -303,6 +336,8 @@ class ObservatoriApp {
   }
 
   async fetchDataHealth() {
+    const grid = document.getElementById('data-health-grid');
+    if (grid) grid.setAttribute('aria-busy', 'true');
     const seq = (this._healthSeq = (this._healthSeq || 0) + 1);
     this._healthAbort?.abort();
     this._healthAbort = new AbortController();
@@ -317,6 +352,8 @@ class ObservatoriApp {
     } catch (err) {
       if (err?.name === 'AbortError' || seq !== this._healthSeq) return;
       this.renderDataHealth(null);
+    } finally {
+      if (seq === this._healthSeq && grid) grid.setAttribute('aria-busy', 'false');
     }
   }
 
@@ -500,8 +537,11 @@ class ObservatoriApp {
     // A choice seen in the last minute (the server caches as long) is redrawn
     // without asking again: going back and forth between buses costs nothing.
     if (!this.gpsGapResponses) this.gpsGapResponses = new Map();
+    const leafletReady = this.ensureLeafletLoaded();
     const seen = this.gpsGapResponses.get(url);
     if (seen && Date.now() - seen.at < 60000) {
+      await leafletReady;
+      if (reqId !== this._gpsGapReq) return;
       this.renderGpsGaps(seen.data);
       return;
     }
@@ -524,6 +564,7 @@ class ObservatoriApp {
       if (err?.name === 'AbortError' || reqId !== this._gpsGapReq) return;
       data = null;
     }
+    await leafletReady;
     if (reqId !== this._gpsGapReq) return; // a newer filter choice superseded this one
     if (data) {
       this.gpsGapResponses.set(url, { data, at: Date.now() });
@@ -555,10 +596,46 @@ class ObservatoriApp {
     return window.TransitUtils.getTileLayerUrl();
   }
 
+  ensureLeafletLoaded() {
+    if (typeof L !== 'undefined') return Promise.resolve();
+    if (this._leafletPromise) return this._leafletPromise;
+    if (typeof document === 'undefined' || !document.head) return Promise.resolve();
+    const cssHref = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+    if (!document.querySelector(`link[href="${cssHref}"]`)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = cssHref;
+      link.integrity = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=';
+      link.crossOrigin = '';
+      document.head.appendChild(link);
+    }
+    this._leafletPromise = new Promise((resolve) => {
+      const jsSrc = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      const existing = document.querySelector(`script[src="${jsSrc}"]`);
+      if (existing) {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => resolve(), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = jsSrc;
+      script.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
+      script.crossOrigin = '';
+      script.onload = () => resolve();
+      script.onerror = () => resolve();
+      document.head.appendChild(script);
+    });
+    return this._leafletPromise;
+  }
+
   ensureGpsGapMap() {
     if (this.gpsGapMap) return this.gpsGapMap;
     const el = document.getElementById('gps-gaps-map');
-    if (!el || typeof L === 'undefined') return null;
+    if (!el) return null;
+    if (typeof L === 'undefined') {
+      this.ensureLeafletLoaded();
+      return null;
+    }
     const area = window.TransitUtils?.serviceArea?.();
     const map = L.map(el, { preferCanvas: true }).setView(area?.center || [41.5405, 2.4445], area?.zoom || 14);
     this.gpsGapTiles = L.tileLayer(this.gpsGapTileUrl(), {
@@ -706,7 +783,7 @@ class ObservatoriApp {
     const isMataro = (this.gpsGapAgency || 'mataro') === 'mataro';
     const isRail = this.isGpsGapRailAgency();
     const isStopMode = this._gpsGapData?.signalMode === 'stop';
-    const hasBack = Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)) && Number.isFinite(Number(c.regainedLat)) && Number.isFinite(Number(c.regainedLon));
+    const hasBack = typeof L !== 'undefined' && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)) && Number.isFinite(Number(c.regainedLat)) && Number.isFinite(Number(c.regainedLon));
     const back = hasBack ? Math.round(L.latLng(c.lat, c.lon).distanceTo(L.latLng(c.regainedLat, c.regainedLon))) : null;
     const lastMs = this.parseEpochMs(c.lastTs);
     const last = lastMs !== null ? new Date(lastMs).toLocaleString(this.locale(), { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -742,6 +819,8 @@ class ObservatoriApp {
     const box = detail && detail.querySelector('[data-gps-passes]');
     const ids = cell.gapIds || [];
     if (!box || !ids.length) return;
+    const passSeq = (this._gpsGapPassSeq = (this._gpsGapPassSeq || 0) + 1);
+    if (box.dataset) box.dataset.passSeq = String(passSeq);
     const key = `${this.gpsGapDays}|${ids.join(',')}`;
     let data = this.gpsGapPassCache.get(key);
     if (!data) {
@@ -756,7 +835,7 @@ class ObservatoriApp {
         if (this.gpsGapPassCache.size > 40) this.gpsGapPassCache.delete(this.gpsGapPassCache.keys().next().value);
       }
     }
-    if (!box.isConnected) return; // another hotspot was picked meanwhile
+    if (!box.isConnected || passSeq !== this._gpsGapPassSeq || (box.dataset && box.dataset.passSeq !== String(passSeq))) return; // another hotspot or newer request superseded this one
     if (!data) {
       box.innerHTML = `<p>${this.esc(this.t('dades.gpsPassesError'))}</p>`;
       return;
@@ -1381,9 +1460,13 @@ class ObservatoriApp {
     this._moventisTimer = setInterval(async () => {
       if (this._moventisInFlight || document.hidden || document.body.dataset.dadesScope !== 'est') return;
       this._moventisInFlight = true;
+      this._moventisAbort?.abort();
+      this._moventisAbort = new AbortController();
       try {
         const h = this.currentHours || 24;
-        const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`, { signal: this._moventisAbort.signal })
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null);
         if (!m || document.body.dataset.dadesScope !== 'est') return;
         this.moventisData = m;
         this.renderMovHealth(m);
@@ -1399,6 +1482,17 @@ class ObservatoriApp {
         this._moventisInFlight = false;
       }
     }, 60000);
+    window.addEventListener('pagehide', () => {
+      this._moventisAbort?.abort();
+      if (this._moventisTimer) {
+        clearInterval(this._moventisTimer);
+        this._moventisTimer = null;
+      }
+      if (this._incidentRetryTimer) {
+        clearTimeout(this._incidentRetryTimer);
+        this._incidentRetryTimer = null;
+      }
+    });
     document.addEventListener('arribo:scope', () => this.onScopeChange());
 
     // Refresh Button
@@ -1675,6 +1769,13 @@ class ObservatoriApp {
         return;
       }
 
+      // Close incident forensic drill-down panel
+      if (e.target.closest('#btn-close-incident-drilldown')) {
+        e.preventDefault();
+        this.closeIncidentDrilldown();
+        return;
+      }
+
       // Close drilldown modal
       if (e.target.closest('#stop-drilldown-close-btn') || e.target.id === 'stop-drilldown-modal-backdrop') {
         e.preventDefault();
@@ -1700,10 +1801,21 @@ class ObservatoriApp {
       }
     });
 
-    // Global backdrop click and Escape key listeners for the drilldown modal
+    // Global backdrop click, Escape key, and modal focus trap listeners
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this._activeModal) {
-        this.closeStopHourlyDrilldown();
+      if (e.key === 'Tab' && this._activeModal) {
+        this._handleModalTabTrap(e);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (this._activeModal) {
+          this.closeStopHourlyDrilldown();
+          return;
+        }
+        const incPanel = document.getElementById('incident-drilldown-panel');
+        if (incPanel && incPanel.style.display !== 'none') {
+          this.closeIncidentDrilldown();
+        }
       }
     });
 
@@ -1714,8 +1826,11 @@ class ObservatoriApp {
       }
     });
 
-    // Keyboard support for sort headers and heatmap cells
+    // Keyboard support for ARIA tablists, sort headers and heatmap cells
     mainContainer?.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+        if (this._handleTablistKeydown(e)) return;
+      }
       if (e.key === 'Enter' || e.key === ' ') {
         const sortTh = e.target.closest('[data-sort-table][data-sort-key]');
         if (sortTh) {
@@ -3205,10 +3320,10 @@ class ObservatoriApp {
   getLineColor(code, agencyId = 'mataro') {
     const match = (this.availableLines || []).find(l => (l.agencyId || 'mataro') === (agencyId || 'mataro')
       && String(l.code || l.id).toUpperCase() === String(code).toUpperCase());
-    if (match?.color) return match.color;
+    if (match?.color) return this.sanitizeColor(match.color);
     if (agencyId === 'moventis') {
       const mov = (this.moventisData?.lines || []).find(l => String(l.code || '').toUpperCase() === String(code).toUpperCase());
-      if (mov?.color) return mov.color;
+      if (mov?.color) return this.sanitizeColor(mov.color);
     }
     return 'var(--brand-primary)';
   }
@@ -3261,6 +3376,9 @@ class ObservatoriApp {
     const stop = stops[stopIdx];
     if (!stop) return;
 
+    if (!this._activeModal) {
+      this._modalTriggerEl = document.activeElement || null;
+    }
     this._activeDrilldownStopIdx = stopIdx;
     this._activeDrilldownHour = selectedHour !== null ? parseInt(selectedHour, 10) : null;
     this._activeModal = { type: 'stop', stopIdx, hour: this._activeDrilldownHour };
@@ -3357,11 +3475,15 @@ class ObservatoriApp {
       backdrop.classList.add('active');
     });
     document.body.style.overflow = 'hidden';
+    document.getElementById('stop-drilldown-close-btn')?.focus();
   }
 
   openHourSummaryDrilldown(hour) {
     const stops = this._heatmapStops || [];
     const h = parseInt(hour, 10);
+    if (!this._activeModal) {
+      this._modalTriggerEl = document.activeElement || null;
+    }
     this._activeModal = { type: 'hour', hour: h };
     const stopsAtHour = stops.map((s, idx) => ({ ...s, stopIdx: idx, bucket: s.hourly?.[h] }))
       .filter(s => (s.bucket?.sampleCount || 0) > 0)
@@ -3434,6 +3556,54 @@ class ObservatoriApp {
       backdrop.classList.add('active');
     });
     document.body.style.overflow = 'hidden';
+    document.getElementById('stop-drilldown-close-btn')?.focus();
+  }
+
+  _handleModalTabTrap(e) {
+    const modal = document.querySelector('.stop-drilldown-modal');
+    if (!modal) return;
+    const focusables = [...modal.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )];
+    if (!focusables.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !modal.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !modal.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  _handleTablistKeydown(e) {
+    const tab = e.target?.closest?.('[role="tablist"] [role="tab"]');
+    if (!tab) return false;
+    const tablist = tab.closest('[role="tablist"]');
+    if (!tablist) return false;
+    const tabs = [...tablist.querySelectorAll('[role="tab"]')].filter(
+      el => !el.disabled && !el.hidden && (typeof el.offsetParent === 'undefined' || el.offsetParent !== null)
+    );
+    const idx = tabs.indexOf(tab);
+    if (idx < 0 || tabs.length < 2) return false;
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    else return false;
+    e.preventDefault();
+    const nextTab = tabs[nextIdx];
+    nextTab.focus();
+    nextTab.click();
+    return true;
   }
 
   closeStopHourlyDrilldown() {
@@ -3446,6 +3616,11 @@ class ObservatoriApp {
       }, 200);
     }
     document.body.style.overflow = '';
+    const trigger = this._modalTriggerEl;
+    this._modalTriggerEl = null;
+    if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      trigger.focus();
+    }
   }
 
   initObservatoriTableScrolls() {
@@ -3519,6 +3694,7 @@ class ObservatoriApp {
     const reqSeq = (this._termometreSeq = (this._termometreSeq || 0) + 1);
     this._termometreAbort?.abort();
     this._termometreAbort = new AbortController();
+    if (termometreContainer) termometreContainer.setAttribute('aria-busy', 'true');
     try {
       const res = await fetch(`/api/analytics/termometre?hours=${hours}`, { signal: this._termometreAbort.signal }).then(r => r.json());
       if (reqSeq !== this._termometreSeq) return;
@@ -3534,6 +3710,10 @@ class ObservatoriApp {
       if (err?.name === 'AbortError' || reqSeq !== this._termometreSeq) return;
       if (termometreContainer) {
         termometreContainer.innerHTML = `<div style="color:var(--danger); text-align:center; padding:2rem;">${this.esc(this.t('dades.termConnError'))}</div>`;
+      }
+    } finally {
+      if (reqSeq === this._termometreSeq && termometreContainer) {
+        termometreContainer.setAttribute('aria-busy', 'false');
       }
     }
   }
@@ -3795,6 +3975,10 @@ class ObservatoriApp {
   }
 
   async openDelayIncidentsView(lineCode = 'all', hours = 168, viewMode = 'top', retryCount = 0, forceRefresh = false) {
+    if (this._incidentRetryTimer) {
+      clearTimeout(this._incidentRetryTimer);
+      this._incidentRetryTimer = null;
+    }
     this._currentIncidentLine = lineCode;
     this._currentIncidentHours = hours;
     this._currentIncidentMode = viewMode;
@@ -3802,10 +3986,15 @@ class ObservatoriApp {
     const container = document.getElementById('journalism-incidents-container');
     if (!container) return;
 
+    const seq = (this._incidentSeq = (this._incidentSeq || 0) + 1);
+    this._incidentAbort?.abort();
+
+    // Cache key intentionally excludes viewMode because all three incident sub-tabs render from the same payload.
     const cacheKey = `${lineCode}:${hours}`;
     if (!forceRefresh && retryCount === 0 && this._incidentCache) {
       const cached = this._incidentCache.get(cacheKey);
       if (cached && (Date.now() - cached.timestamp < 45000)) {
+        container.setAttribute('aria-busy', 'false');
         this.lastIncidentData = cached.data;
         this.renderDelayIncidentsView(cached.data, lineCode, hours, viewMode);
         return;
@@ -3814,6 +4003,7 @@ class ObservatoriApp {
 
     const cleanLabel = (lineCode === 'all' || lineCode === 'ALL') ? this.t('dades.incWholeNetwork') : lineCode;
     const retryMsg = retryCount > 0 ? this.t('dades.incRetrying') : '';
+    container.setAttribute('aria-busy', 'true');
     container.innerHTML = `
       <div style="text-align:center; padding:3rem 1rem; color:var(--text-muted);">
         <span class="loading-spinner-inline" style="width:24px; height:24px; border-width:3px; margin-bottom:0.75rem;"></span>
@@ -3822,9 +4012,12 @@ class ObservatoriApp {
       </div>
     `;
 
+    this._incidentAbort = new AbortController();
+    let scheduledRetry = false;
     try {
       const cleanLine = encodeURIComponent(lineCode);
-      const res = await fetch(`/api/analytics/incidents?line=${cleanLine}&hours=${hours}&limit=30&minDelay=5`).then(r => r.json());
+      const res = await fetch(`/api/analytics/incidents?line=${cleanLine}&hours=${hours}&limit=30&minDelay=5`, { signal: this._incidentAbort.signal }).then(r => r.json());
+      if (seq !== this._incidentSeq) return;
       if (res && res.success) {
         if (this._incidentCache) {
           this._incidentCache.set(cacheKey, { data: res, timestamp: Date.now() });
@@ -3836,17 +4029,42 @@ class ObservatoriApp {
         this.renderDelayIncidentsView(res, lineCode, hours, viewMode);
       } else {
         if (retryCount === 0) {
-          setTimeout(() => this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh), 2000);
+          scheduledRetry = true;
+          this._incidentRetryTimer = setTimeout(() => {
+            this._incidentRetryTimer = null;
+            if (seq === this._incidentSeq) this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh);
+          }, 2000);
           return;
         }
         this.renderIncidentErrorState(container, lineCode, hours, viewMode);
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || seq !== this._incidentSeq) return;
       if (retryCount === 0) {
-        setTimeout(() => this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh), 2000);
+        scheduledRetry = true;
+        this._incidentRetryTimer = setTimeout(() => {
+          this._incidentRetryTimer = null;
+          if (seq === this._incidentSeq) this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh);
+        }, 2000);
         return;
       }
       this.renderIncidentErrorState(container, lineCode, hours, viewMode);
+    } finally {
+      if (seq === this._incidentSeq && !scheduledRetry) {
+        container.setAttribute('aria-busy', 'false');
+      }
+    }
+  }
+
+  closeIncidentDrilldown() {
+    this._inspectAbort?.abort();
+    this._lastIncidentInspect = null;
+    const panel = document.getElementById('incident-drilldown-panel');
+    if (panel) panel.style.display = 'none';
+    const trigger = this._inspectTriggerEl;
+    this._inspectTriggerEl = null;
+    if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      trigger.focus();
     }
   }
 
@@ -3855,11 +4073,18 @@ class ObservatoriApp {
     const content = document.getElementById('drilldown-content');
     const summary = document.getElementById('drilldown-summary');
     if (!panel || !content || !summary) return;
+    if (panel.style.display === 'none') {
+      this._inspectTriggerEl = document.activeElement || null;
+    }
+    const seq = (this._inspectSeq = (this._inspectSeq || 0) + 1);
+    this._inspectAbort?.abort();
+    this._inspectAbort = new AbortController();
     this._lastIncidentInspect = null;
     panel.style.display = 'block';
     content.innerHTML = `<span style="color:var(--text-muted);">${this.esc(this.t('dades.invLoading'))}</span>`;
     summary.innerHTML = '';
     panel.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('incident-drilldown-title')?.focus?.({ preventScroll: true });
     try {
       const params = new URLSearchParams({ line: lineCode, stop: stopName });
       if (at > 0) params.set('at', String(at));
@@ -3867,8 +4092,9 @@ class ObservatoriApp {
       // stops the drill-down from resolving to a neighbour that touched the
       // same stop inside the window.
       if (vehicleId) params.set('vehicle', vehicleId);
-      const res = await fetch(`/api/analytics/incidents/inspect?${params}`);
+      const res = await fetch(`/api/analytics/incidents/inspect?${params}`, { signal: this._inspectAbort.signal });
       const data = await res.json();
+      if (seq !== this._inspectSeq) return;
       if (!data || data.found === false) {
         content.innerHTML = `<span style="color:var(--accent-danger);">${this.esc(this.t('dades.invLoadError', { err: data?.error || '' }))}</span>`;
         summary.innerHTML = `<p style="color:var(--text-muted); font-size:0.82rem;">${this.esc(this.t('dades.invNoSamples60', { line: lineCode, stop: stopName }))}</p>`;
@@ -3877,6 +4103,7 @@ class ObservatoriApp {
       this._lastIncidentInspect = { data, lineCode, stopName };
       this._renderIncidentDrilldown(data, lineCode, stopName, false);
     } catch (e) {
+      if (e?.name === 'AbortError' || seq !== this._inspectSeq) return;
       content.innerHTML = `<span style="color:var(--accent-danger);">${this.esc(this.t('dades.invError', { err: e.message }))}</span>`;
     }
   }
@@ -4460,7 +4687,7 @@ class ObservatoriApp {
 
     const getLineColor = (code) => {
       const match = (this.availableLines || []).find(l => String(l.code || l.id).toUpperCase() === String(code).toUpperCase());
-      return match?.color || 'var(--brand-primary)';
+      return this.sanitizeColor(match?.color, 'var(--brand-primary)');
     };
 
     const formatBusBadge = (vehicleId) => {
@@ -4586,18 +4813,19 @@ class ObservatoriApp {
 
       <!-- Sub-Tab Mode Switcher -->
       <div class="incident-view-mode-tabs-container" role="tablist" aria-label="${this.esc(this.t('dades.incTabAria'))}">
-        <button type="button" class="incident-view-mode-tab ${activeTab === 'top' ? 'active' : ''}" data-incident-tab="top" role="tab" aria-selected="${activeTab === 'top'}">
+        <button type="button" class="incident-view-mode-tab ${activeTab === 'top' ? 'active' : ''}" data-incident-tab="top" role="tab" aria-selected="${activeTab === 'top'}" aria-controls="incident-tab-panel" tabindex="${activeTab === 'top' ? '0' : '-1'}">
           <span><span class="incident-tab-title">${this.esc(this.t('dades.incTabTop'))}</span> <span class="incident-tab-meta">(${minThr}–24 min) (${topList.length})</span></span>
         </button>
-        <button type="button" class="incident-view-mode-tab ${activeTab === 'investigation' ? 'active' : ''}" data-incident-tab="investigation" role="tab" aria-selected="${activeTab === 'investigation'}">
+        <button type="button" class="incident-view-mode-tab ${activeTab === 'investigation' ? 'active' : ''}" data-incident-tab="investigation" role="tab" aria-selected="${activeTab === 'investigation'}" aria-controls="incident-tab-panel" tabindex="${activeTab === 'investigation' ? '0' : '-1'}">
           <span><span class="incident-tab-title">${this.esc(this.t('dades.incTabInv'))}</span> <span class="incident-tab-meta">(&ge; 25 min) (${investigationList.length})</span></span>
         </button>
-        <button type="button" class="incident-view-mode-tab ${activeTab === 'trips' ? 'active' : ''}" data-incident-tab="trips" role="tab" aria-selected="${activeTab === 'trips'}">
+        <button type="button" class="incident-view-mode-tab ${activeTab === 'trips' ? 'active' : ''}" data-incident-tab="trips" role="tab" aria-selected="${activeTab === 'trips'}" aria-controls="incident-tab-panel" tabindex="${activeTab === 'trips' ? '0' : '-1'}">
           <span><span class="incident-tab-title">${this.esc(this.t('dades.incTabTrips'))}</span> <span class="incident-tab-meta">(${tripsList.length})</span></span>
         </button>
       </div>
 
       <!-- View Content Partition -->
+      <div id="incident-tab-panel" role="tabpanel">
       ${activeTab === 'top' ? `
         <!-- Table 1: Top Delays Table (Peak per Trip 0-24m) -->
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:0.6rem;">
@@ -4687,7 +4915,10 @@ class ObservatoriApp {
         <div id="incident-drilldown-panel" class="drilldown-panel" style="display:none;">
           <div class="drilldown-layout">
             <div class="drilldown-main">
-              <h3 class="drilldown-title">${this.esc(this.t('dades.invPanelTitle'))}</h3>
+              <div class="drilldown-header">
+                <h3 class="drilldown-title" id="incident-drilldown-title" tabindex="-1">${this.esc(this.t('dades.invPanelTitle'))}</h3>
+                <button type="button" class="btn-icon drilldown-close-btn" id="btn-close-incident-drilldown" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
+              </div>
               <div id="drilldown-content">${this.esc(this.t('dades.invPanelPrompt'))}</div>
             </div>
             <aside class="drilldown-aside" aria-label="${this.esc(this.t('dades.invAsideAria'))}">
@@ -5137,6 +5368,7 @@ class ObservatoriApp {
           </div>
         `}
       `}
+      </div>
 
       ${this._renderEdgeCaseTable(data)}
     `;
@@ -5407,6 +5639,7 @@ class ObservatoriApp {
     const reqSeq = (this._monthlySeq = (this._monthlySeq || 0) + 1);
     this._monthlyAbort?.abort();
     this._monthlyAbort = new AbortController();
+    if (monthlyContainer) monthlyContainer.setAttribute('aria-busy', 'true');
     try {
       const qMonth = month || this._currentMonthlyMonth || '';
       const url = qMonth ? `/api/analytics/report/monthly?month=${encodeURIComponent(qMonth)}` : '/api/analytics/report/monthly';
@@ -5425,6 +5658,10 @@ class ObservatoriApp {
       if (e?.name === 'AbortError' || reqSeq !== this._monthlySeq) return;
       if (monthlyContainer) {
         monthlyContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-danger);">${this.esc(this.t('dades.mConnError', { err: e.message }))}</div>`;
+      }
+    } finally {
+      if (reqSeq === this._monthlySeq && monthlyContainer) {
+        monthlyContainer.setAttribute('aria-busy', 'false');
       }
     }
   }
@@ -5445,7 +5682,7 @@ class ObservatoriApp {
       : '--';
 
     const linesRows = lines.map(l => {
-      const badgeColor = this.getLineColor(l.lineCode) || '#1976d2';
+      const badgeColor = this.sanitizeColor(this.getLineColor(l.lineCode), '#1976d2');
       return `
         <tr>
           <td><span class="line-badge" style="background:${badgeColor}; color:#fff; padding:2px 8px; border-radius:4px; font-weight:bold;">${this.esc(l.lineCode)}</span></td>

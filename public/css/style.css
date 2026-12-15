@@ -10799,10 +10799,25 @@ body {
 @container drilldown (min-width: 860px) {
   .drilldown-layout { grid-template-columns: minmax(0, 1fr) 17.5rem; }
 }
+.drilldown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
 .drilldown-title {
-  margin: 0 0 0.75rem;
+  margin: 0;
   font-size: 1.15rem;
   color: var(--text-primary);
+}
+.drilldown-title:focus {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.drilldown-close-btn {
+  flex-shrink: 0;
 }
 #drilldown-content {
   color: var(--text-secondary);
@@ -12985,19 +13000,27 @@ input#plan-max-walk:focus {
     line-height: 1.4 !important;
   }
 
+  .app-header,
   .observatori-page-hero,
-.observatori-toolbar,
-#journalism-search-bar-wrap,
-#journalism-line-filter,
-#observatori-methodology-details,
-#data-health-container,
-#journalism-termometre-container,
-#journalism-incidents-container,
-#journalism-content-container,
-.app-footer,
-.btn-print-report,
-.monthly-report-month-input,
-.monthly-controls-label {
+  .observatori-toolbar,
+  .dades-scope,
+  #journalism-search-bar-wrap,
+  #journalism-line-filter,
+  #observatori-methodology-details,
+  .app-footer,
+  .btn-print-report,
+  .monthly-report-month-input,
+  .monthly-controls-label {
+    display: none !important;
+  }
+
+  body.dades-monthly-active #data-health-container,
+  body.dades-monthly-active #journalism-termometre-container,
+  body.dades-monthly-active #journalism-incidents-container,
+  body.dades-monthly-active #journalism-content-container,
+  body.dades-monthly-active #operators-section,
+  body.dades-monthly-active #gps-gaps-section,
+  body.dades-monthly-active #journalism-operators-container {
     display: none !important;
   }
 
@@ -13007,7 +13030,7 @@ input#plan-max-walk:focus {
     padding: 0 !important;
   }
 
-  #journalism-monthly-container {
+  body.dades-monthly-active #journalism-monthly-container {
     display: block !important;
   }
 

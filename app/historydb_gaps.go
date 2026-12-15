@@ -4,6 +4,7 @@ package main
 // getLineDelayStats.
 
 import (
+	"errors"
 	"log"
 	"math"
 	"regexp"
@@ -413,7 +414,7 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 		return O("stops", []any{}, "buses", []any{}, "totals", O("buses", 0.0, "lossBuses", 0.0, "cleanBuses", 0.0, "gpsPasses", 0.0, "lost", 0.0))
 	}
 	if !h.ensureOpen() {
-		return empty()
+		return empty().Set("error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
 		here, err := h.getGpsGapsByIdsE(ids)
@@ -540,7 +541,7 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 	}()
 	if err != nil {
 		log.Printf("[HistoryDB] getGpsGapPasses error: %s", err.Error())
-		return empty()
+		return empty().Set("error", "GPS gap passes query failed")
 	}
 	return res
 }
@@ -565,7 +566,7 @@ func cleanGapIDs(ids any) []any {
 
 func (h *HistoryDB) getGpsGapsByIdsE(ids any) ([]*Obj, error) {
 	if !h.ensureOpen() {
-		return []*Obj{}, nil
+		return nil, errors.New("History database unavailable")
 	}
 	clean := cleanGapIDs(ids)
 	if len(clean) == 0 {
@@ -579,15 +580,14 @@ func (h *HistoryDB) getGpsGapsByIdsE(ids any) ([]*Obj, error) {
       `, clean...)
 }
 
-// getGpsGapsByIds logs and returns [] on a query error (getGpsGapPasses
-// lets the error reach its own handler instead).
-func (h *HistoryDB) getGpsGapsByIds(ids any) []*Obj {
+// getGpsGapsByIds returns the matching gps_gaps rows or propagates the DB error.
+func (h *HistoryDB) getGpsGapsByIds(ids any) ([]*Obj, error) {
 	rows, err := h.getGpsGapsByIdsE(ids)
 	if err != nil {
 		log.Printf("[HistoryDB] getGpsGapsByIds error: %s", err.Error())
-		return []*Obj{}
+		return nil, err
 	}
-	return rows
+	return rows, nil
 }
 
 var reHyphenWS = jsRe(`[-_\s]`)
@@ -627,8 +627,9 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		if err != nil {
 			return nil, err
 		}
-		v, err := h.get(`
+		row, err := h.get(`
         SELECT
+          'stop_visits' as src,
           COUNT(*) as totalVisits,
           SUM(sample_count) as totalSamples,
           AVG(delay_mins) as avgDelayMins,
@@ -637,7 +638,8 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
           SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
+          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+          0 as legacyHours
         FROM stop_visits
         WHERE (
           line_code = ?
@@ -646,28 +648,11 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           OR line_code = ?
           OR UPPER(REPLACE(REPLACE(line_code, '-', ''), '_', '')) = ?
         ) AND last_ts >= ? AND `+validDelaySQL+mataroAgencySQL+service.visits+`
-      `, codeUpper, codeNoHyphen, codeWithL, codeWithoutL, codeNoHyphen, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		if v != nil && jsNumber(v.Get("totalVisits")) > 0 {
-			total := v.Get("totalVisits")
-			return O(
-				"totalVisits", total,
-				"totalSamples", or(v.Get("totalSamples"), total),
-				"sampleCount", or(v.Get("totalSamples"), total),
-				"avgDelayMins", jsRound(jsNumber(or(v.Get("avgDelayMins"), 0.0))*10)/10,
-				"maxDelayMins", or(v.Get("maxDelayMins"), 0.0),
-				"onTimePct", pctOf(v.Get("onTimeCount"), total),
-				"earlyPct", pctOf(v.Get("earlyCount"), total),
-				"latePct", pctOf(v.Get("lateCount"), total),
-				"moderateLatePct", pctOf(v.Get("moderateLateCount"), total),
-				"severeLatePct", pctOf(v.Get("severeLateCount"), total),
-				"severitySplitMeasured", true,
-			), nil
-		}
-		r, err := h.get(`
+        HAVING COUNT(*) > 0
+        UNION ALL
         SELECT
+          'delay_logs' as src,
+          COUNT(*) as totalVisits,
           COUNT(*) as totalSamples,
           AVG(delay_mins) as avgDelayMins,
           MAX(delay_mins) as maxDelayMins,
@@ -675,7 +660,8 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
           SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
+          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+          0 as legacyHours
         FROM delay_logs
         WHERE (
           line_code = ?
@@ -687,28 +673,10 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           OR UPPER(line_id) = ?
           OR UPPER(REPLACE(REPLACE(line_code, '-', ''), '_', '')) = ?
         ) AND timestamp >= ? AND `+validDelaySQL+service.logs+`
-      `, codeUpper, codeNoHyphen, codeWithL, codeWithoutL, idClean, idUpper, codeUpper, codeNoHyphen, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		if r != nil && jsNumber(r.Get("totalSamples")) > 0 {
-			total := r.Get("totalSamples")
-			return O(
-				"totalVisits", total,
-				"totalSamples", total,
-				"sampleCount", total,
-				"avgDelayMins", jsRound(jsNumber(or(r.Get("avgDelayMins"), 0.0))*10)/10,
-				"maxDelayMins", or(r.Get("maxDelayMins"), 0.0),
-				"onTimePct", pctOf(r.Get("onTimeCount"), total),
-				"earlyPct", pctOf(r.Get("earlyCount"), total),
-				"latePct", pctOf(r.Get("lateCount"), total),
-				"moderateLatePct", pctOf(r.Get("moderateLateCount"), total),
-				"severeLatePct", pctOf(r.Get("severeLateCount"), total),
-				"severitySplitMeasured", true,
-			), nil
-		}
-		hv, err := h.get(`
+        HAVING COUNT(*) > 0
+        UNION ALL
         SELECT
+          'hourly_visits' as src,
           SUM(visit_count) as totalVisits,
           SUM(sample_count) as totalSamples,
           -- Weighted by volume: a plain AVG of hourly averages counts an hour
@@ -717,64 +685,108 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           MAX(max_delay_mins) as maxDelayMins,
           SUM(on_time_count) as onTimeCount,
           SUM(early_count) as earlyCount,
-          SUM(late_count) as lateCount
+          SUM(late_count) as lateCount,
+          NULL as moderateLateCount,
+          NULL as severeLateCount,
+          0 as legacyHours
         FROM hourly_line_visit_stats
         WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?
-      `, mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		if hv != nil && jsNumber(hv.Get("totalVisits")) > 0 {
-			total := hv.Get("totalVisits")
-			return O(
-				"totalVisits", total,
-				"totalSamples", or(hv.Get("totalSamples"), total),
-				"sampleCount", or(hv.Get("totalSamples"), total),
-				"avgDelayMins", jsRound(jsNumber(or(hv.Get("avgDelayMins"), 0.0))*10)/10,
-				"maxDelayMins", or(hv.Get("maxDelayMins"), 0.0),
-				"onTimePct", clampPct(hv.Get("onTimeCount"), total),
-				"earlyPct", clampPct(hv.Get("earlyCount"), total),
-				"latePct", clampPct(hv.Get("lateCount"), total),
-				"moderateLatePct", nil,
-				"severeLatePct", nil,
-				"severitySplitMeasured", false,
-				"severitySplitNote", "hourly rollups keep a single late bucket (> 3 min)",
-			), nil
-		}
-		hr, err := h.get(`
+        HAVING SUM(visit_count) > 0
+        UNION ALL
         SELECT
+          'hourly_logs' as src,
+          SUM(sample_count) as totalVisits,
           SUM(sample_count) as totalSamples,
           SUM(COALESCE(delay_sum, avg_delay_mins * sample_count)) * 1.0 / NULLIF(SUM(sample_count), 0) as avgDelayMins,
           MAX(max_delay_mins) as maxDelayMins,
           SUM(on_time_count) as onTimeCount,
           SUM(early_count) as earlyCount,
-          SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours,
-          SUM(late_count) as lateCount
+          SUM(late_count) as lateCount,
+          NULL as moderateLateCount,
+          NULL as severeLateCount,
+          SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours
         FROM hourly_line_stats
         WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?
-      `, mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff)
+        HAVING SUM(sample_count) > 0
+        LIMIT 1
+      `,
+			codeUpper, codeNoHyphen, codeWithL, codeWithoutL, codeNoHyphen, cutoff,
+			codeUpper, codeNoHyphen, codeWithL, codeWithoutL, idClean, idUpper, codeUpper, codeNoHyphen, cutoff,
+			mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff,
+			mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff,
+		)
 		if err != nil {
 			return nil, err
 		}
-		if hr != nil && jsNumber(hr.Get("totalSamples")) > 0 {
-			total := hr.Get("totalSamples")
-			split := !truthy(hr.Get("legacyHours"))
+		if row == nil {
+			return noLineStatsDB(), nil
+		}
+		switch row.Str("src") {
+		case "stop_visits":
+			total := row.Get("totalVisits")
+			return O(
+				"totalVisits", total,
+				"totalSamples", or(row.Get("totalSamples"), total),
+				"sampleCount", or(row.Get("totalSamples"), total),
+				"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
+				"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
+				"onTimePct", pctOf(row.Get("onTimeCount"), total),
+				"earlyPct", pctOf(row.Get("earlyCount"), total),
+				"latePct", pctOf(row.Get("lateCount"), total),
+				"moderateLatePct", pctOf(row.Get("moderateLateCount"), total),
+				"severeLatePct", pctOf(row.Get("severeLateCount"), total),
+				"severitySplitMeasured", true,
+			), nil
+		case "delay_logs":
+			total := row.Get("totalSamples")
+			return O(
+				"totalVisits", total,
+				"totalSamples", total,
+				"sampleCount", total,
+				"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
+				"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
+				"onTimePct", pctOf(row.Get("onTimeCount"), total),
+				"earlyPct", pctOf(row.Get("earlyCount"), total),
+				"latePct", pctOf(row.Get("lateCount"), total),
+				"moderateLatePct", pctOf(row.Get("moderateLateCount"), total),
+				"severeLatePct", pctOf(row.Get("severeLateCount"), total),
+				"severitySplitMeasured", true,
+			), nil
+		case "hourly_visits":
+			total := row.Get("totalVisits")
+			return O(
+				"totalVisits", total,
+				"totalSamples", or(row.Get("totalSamples"), total),
+				"sampleCount", or(row.Get("totalSamples"), total),
+				"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
+				"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
+				"onTimePct", clampPct(row.Get("onTimeCount"), total),
+				"earlyPct", clampPct(row.Get("earlyCount"), total),
+				"latePct", clampPct(row.Get("lateCount"), total),
+				"moderateLatePct", nil,
+				"severeLatePct", nil,
+				"severitySplitMeasured", false,
+				"severitySplitNote", "hourly rollups keep a single late bucket (> 3 min)",
+			), nil
+		case "hourly_logs":
+			total := row.Get("totalSamples")
+			split := !truthy(row.Get("legacyHours"))
 			var onTime, early any
 			note := "rolled-up hours before early buses were counted apart: on-time and early cannot be separated"
 			if split {
-				onTime = clampPct(hr.Get("onTimeCount"), total)
-				early = clampPct(or(hr.Get("earlyCount"), 0.0), total)
+				onTime = clampPct(row.Get("onTimeCount"), total)
+				early = clampPct(or(row.Get("earlyCount"), 0.0), total)
 				note = ""
 			}
 			return O(
 				"totalVisits", total,
 				"totalSamples", total,
 				"sampleCount", total,
-				"avgDelayMins", jsRound(jsNumber(or(hr.Get("avgDelayMins"), 0.0))*10)/10,
-				"maxDelayMins", or(hr.Get("maxDelayMins"), 0.0),
+				"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
+				"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
 				"onTimePct", onTime,
 				"earlyPct", early,
-				"latePct", clampPct(hr.Get("lateCount"), total),
+				"latePct", clampPct(row.Get("lateCount"), total),
 				"moderateLatePct", nil,
 				"severeLatePct", nil,
 				"severitySplitMeasured", false,

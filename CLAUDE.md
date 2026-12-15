@@ -164,7 +164,24 @@ Build the old and the new binary, run each against its own copy of the same data
 
 ## Deploying
 
-The repository is `some1sm/arribo` on the self-hosted Forgejo (`git@git.lan:some1sm/arribo.git`, private). From Windows push with `GIT_SSH_COMMAND=/c/Windows/System32/OpenSSH/ssh.exe` so the Windows ssh-agent supplies the key; "Permission denied (publickey)" means the agent does not hold it (the user runs `ssh-add`).
+The repository is `Some1sm/arribo` on the self-hosted Forgejo (`origin`: `ssh://git@git.lan:8050/Some1sm/arribo.git`, private). **Always work with and push only to Forgejo (`origin`)** — the `github` remote (`git@github.com:Some1sm/Arribo.git`) is an automated mirror of Forgejo; never push to `github` or create issues/PRs there. From Windows push with `GIT_SSH_COMMAND=/c/Windows/System32/OpenSSH/ssh.exe` so the Windows ssh-agent supplies the key; "Permission denied (publickey)" means the agent does not hold it (the user runs `ssh-add`).
+
+### Forgejo issues (via `ssh vps`)
+
+Forgejo's SSH port (`8050`) serves Git only. To create, comment on, or close issues on `Some1sm/arribo` via `ssh vps` without a manual token, mint a scoped `write:issue` token inside the `forgejo` container and call its loopback API (`http://127.0.0.1:3000/api/v1/repos/Some1sm/arribo/issues`):
+
+```bash
+ssh -o BatchMode=yes -o ConnectTimeout=5 vps '
+  set -euo pipefail
+  TOK=$(docker exec -u git forgejo forgejo admin user generate-access-token \
+    --username Some1sm --token-name "arribo-issue-$(date +%s)" --scopes write:issue --raw)
+  docker exec -i forgejo curl -sS -X POST \
+    -H "Authorization: token ${TOK}" -H "Content-Type: application/json" \
+    --data-binary @- "http://127.0.0.1:3000/api/v1/repos/Some1sm/arribo/issues"
+' <<< '{"title":"...","body":"..."}'
+```
+
+Issues can be closed automatically by referencing `Closes #N` / `Fixes #N` in commits pushed to `origin main`, or explicitly via `PATCH http://127.0.0.1:3000/api/v1/repos/Some1sm/arribo/issues/<N>` with `{"state":"closed"}`.
 
 **Every push to `main` deploys to production** through [.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml) on the server's runner:
 

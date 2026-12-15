@@ -185,12 +185,12 @@ func (h *HistoryDB) getJournalismReport(hoursBack any, allLinesCatalog any) *Obj
 	}
 	catalog, _ := allLinesCatalog.([]any)
 	if !h.ensureOpen() {
-		return emptyJournalism()
+		return emptyJournalism().Set("error", "History database unavailable")
 	}
 	res, err := h.journalismReport(hoursBack, catalog)
 	if err != nil {
 		log.Printf("[HistoryDB] getJournalismReport error: %s", err.Error())
-		return emptyJournalism()
+		return emptyJournalism().Set("error", "Journalism report query failed")
 	}
 	return res
 }
@@ -799,19 +799,26 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 // any error leaves the caller's default in place (the JS swallows it).
 func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
 	compWhere := `WHERE last_ts >= ? AND measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND ` + validDelaySQL + scopeSQL + serviceSQL
-	compCols := `
-              COUNT(*) as comparedVisits,
-              AVG(delay_mins) as operatorAvgDelay,
-              AVG(measured_delay_mins) as measuredAvgDelay,
-              AVG(measured_delay_mins - delay_mins) as biasMins,
-              SUM(CASE WHEN ABS(delay_mins - measured_delay_mins) <= 1 THEN 1 ELSE 0 END) as agreedVisits,
-              SUM(CASE WHEN trip_agrees IS NOT NULL THEN 1 ELSE 0 END) as tripCheckedVisits,
-              SUM(CASE WHEN trip_agrees = 1 THEN 1 ELSE 0 END) as tripConfirmedVisits`
-	round1 := func(x any) any {
-		if isNullish(x) {
-			return nil
-		}
-		return jsRound(jsNumber(x)*10) / 10
+	type compAgg struct {
+		comparedVisits      float64
+		operatorDelaySum    float64
+		measuredDelaySum    float64
+		biasSum             float64
+		agreedVisits        float64
+		tripCheckedVisits   float64
+		tripConfirmedVisits float64
+	}
+	addRow := func(a *compAgg, vals []any) {
+		a.comparedVisits += jsNumber(or(vals[2], 0.0))
+		a.operatorDelaySum += jsNumber(or(vals[3], 0.0))
+		a.measuredDelaySum += jsNumber(or(vals[4], 0.0))
+		a.biasSum += jsNumber(or(vals[5], 0.0))
+		a.agreedVisits += jsNumber(or(vals[6], 0.0))
+		a.tripCheckedVisits += jsNumber(or(vals[7], 0.0))
+		a.tripConfirmedVisits += jsNumber(or(vals[8], 0.0))
+	}
+	round1 := func(x float64) float64 {
+		return jsRound(x*10) / 10
 	}
 	pct := func(part, whole float64) any {
 		if whole > 0 {
@@ -819,44 +826,99 @@ func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, service
 		}
 		return nil
 	}
-	shape := func(o *Obj, r *Obj) *Obj {
-		agreed := jsNumber(or(r.Get("agreedVisits"), 0.0))
-		checked := jsNumber(or(r.Get("tripCheckedVisits"), 0.0))
-		confirmed := jsNumber(or(r.Get("tripConfirmedVisits"), 0.0))
-		o.Set("comparedVisits", r.Get("comparedVisits"))
-		o.Set("operatorAvgDelay", round1(r.Get("operatorAvgDelay")))
-		o.Set("measuredAvgDelay", round1(r.Get("measuredAvgDelay")))
-		o.Set("biasMins", round1(r.Get("biasMins")))
-		o.Set("agreedVisits", agreed)
-		o.Set("agreementPct", pct(agreed, jsNumber(r.Get("comparedVisits"))))
-		o.Set("tripCheckedVisits", checked)
-		o.Set("tripConfirmedVisits", confirmed)
-		o.Set("tripConfirmedPct", pct(confirmed, checked))
+	shape := func(o *Obj, a *compAgg) *Obj {
+		var opAvg, measAvg, bias any
+		if a.comparedVisits > 0 {
+			opAvg = round1(a.operatorDelaySum / a.comparedVisits)
+			measAvg = round1(a.measuredDelaySum / a.comparedVisits)
+			bias = round1(a.biasSum / a.comparedVisits)
+		}
+		o.Set("comparedVisits", a.comparedVisits)
+		o.Set("operatorAvgDelay", opAvg)
+		o.Set("measuredAvgDelay", measAvg)
+		o.Set("biasMins", bias)
+		o.Set("agreedVisits", a.agreedVisits)
+		o.Set("agreementPct", pct(a.agreedVisits, a.comparedVisits))
+		o.Set("tripCheckedVisits", a.tripCheckedVisits)
+		o.Set("tripConfirmedVisits", a.tripConfirmedVisits)
+		o.Set("tripConfirmedPct", pct(a.tripConfirmedVisits, a.tripCheckedVisits))
 		return o
 	}
-	comp, err := h.get(`SELECT `+compCols+` FROM stop_visits `+compWhere, cutoff)
+
+	type lineKey struct {
+		valid bool
+		s     string
+	}
+	type hourKey struct {
+		valid bool
+		n     float64
+	}
+	var overall compAgg
+	lineAggs := map[lineKey]*compAgg{}
+	var lineOrder []lineKey
+	hourAggs := map[hourKey]*compAgg{}
+	var hourOrder []hourKey
+
+	err := h.each(`
+              SELECT
+                UPPER(line_code) as lineCode,
+                madrid_hour(last_ts) as hour,
+                COUNT(*) as comparedVisits,
+                SUM(delay_mins) as operatorDelaySum,
+                SUM(measured_delay_mins) as measuredDelaySum,
+                SUM(measured_delay_mins - delay_mins) as biasSum,
+                SUM(CASE WHEN ABS(delay_mins - measured_delay_mins) <= 1 THEN 1 ELSE 0 END) as agreedVisits,
+                SUM(CASE WHEN trip_agrees IS NOT NULL THEN 1 ELSE 0 END) as tripCheckedVisits,
+                SUM(CASE WHEN trip_agrees = 1 THEN 1 ELSE 0 END) as tripConfirmedVisits
+              FROM stop_visits `+compWhere+`
+              GROUP BY UPPER(line_code), madrid_hour(last_ts)
+            `, []any{cutoff}, func(_ []string, vals []any) bool {
+		addRow(&overall, vals)
+
+		var lk lineKey
+		if s, ok := vals[0].(string); ok {
+			lk = lineKey{valid: true, s: s}
+		}
+		la := lineAggs[lk]
+		if la == nil {
+			la = &compAgg{}
+			lineAggs[lk] = la
+			lineOrder = append(lineOrder, lk)
+		}
+		addRow(la, vals)
+
+		var hk hourKey
+		if !isNullish(vals[1]) {
+			hk = hourKey{valid: true, n: jsNumber(vals[1])}
+		}
+		ha := hourAggs[hk]
+		if ha == nil {
+			ha = &compAgg{}
+			hourAggs[hk] = ha
+			hourOrder = append(hourOrder, hk)
+		}
+		addRow(ha, vals)
+		return true
+	})
 	if err != nil {
 		return nil, err
 	}
-	if comp == nil || !(jsNumber(comp.Get("comparedVisits")) > 0) {
+	if !(overall.comparedVisits > 0) {
 		return nil, nil
 	}
-	lineRows, err := h.all(`
-              SELECT UPPER(line_code) as lineCode, `+compCols+`
-              FROM stop_visits `+compWhere+`
-              GROUP BY UPPER(line_code)
-            `, cutoff)
-	if err != nil {
-		return nil, err
-	}
+
 	var byLine []*Obj
-	for _, r := range lineRows {
-		byLine = append(byLine, shape(O("lineCode", r.Get("lineCode")), r))
+	for _, lk := range lineOrder {
+		var code any
+		if lk.valid {
+			code = lk.s
+		}
+		byLine = append(byLine, shape(O("lineCode", code), lineAggs[lk]))
 	}
 	if len(byLine) >= 2 {
 		for _, r := range byLine {
 			if _, ok := r.Get("lineCode").(string); !ok {
-				return nil, errors.New("Cannot read properties of null (reading 'replace')")
+				return nil, errors.New("invalid line code")
 			}
 		}
 	}
@@ -864,21 +926,23 @@ func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, service
 		return orF(parseIntJS(reLeadingUpperL.ReplaceAllLiteralString(r.Str("lineCode"), "")), 0)
 	}
 	sortObjs(byLine, func(a, b *Obj) float64 { return lineNum(a) - lineNum(b) })
-	hourRows, err := h.all(`
-              SELECT madrid_hour(last_ts) as hour, `+compCols+`
-              FROM stop_visits `+compWhere+`
-              GROUP BY madrid_hour(last_ts)
-              ORDER BY hour
-            `, cutoff)
-	if err != nil {
-		return nil, err
-	}
-	byHour := []any{}
-	for _, r := range hourRows {
-		byHour = append(byHour, shape(O("hour", r.Get("hour")), r))
+
+	sort.Slice(hourOrder, func(i, j int) bool {
+		if hourOrder[i].valid != hourOrder[j].valid {
+			return !hourOrder[i].valid
+		}
+		return hourOrder[i].n < hourOrder[j].n
+	})
+	byHour := make([]any, 0, len(hourOrder))
+	for _, hk := range hourOrder {
+		var hr any
+		if hk.valid {
+			hr = hk.n
+		}
+		byHour = append(byHour, shape(O("hour", hr), hourAggs[hk]))
 	}
 	out := O("hasData", true, "method", "operator_trip")
-	shape(out, comp)
+	shape(out, &overall)
 	out.Set("byLine", objsToAny(byLine))
 	out.Set("byHour", byHour)
 	return out, nil
