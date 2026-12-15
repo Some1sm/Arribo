@@ -192,3 +192,71 @@ func TestOperatorDedupAndLookupFixes(t *testing.T) {
 		t.Fatalf("expected 010 -> 10 match, got %d", len(got))
 	}
 }
+
+func TestSagalesStaticCacheRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+
+	writer := &sagalesPoller{
+		lineIDs:  []int{680, 550},
+		cacheDir: dir,
+		lines: map[int]*sagalesLineMeta{
+			680: {
+				RouteID:   680,
+				Code:      "N82",
+				Name:      "Barcelona - Malgrat de Mar (nocturn)",
+				Color:     "#002F6C",
+				TextColor: "#FFFFFF",
+				FetchedAt: now,
+				Dirs: [2]*sagalesDirMeta{
+					{
+						DirID:    0,
+						Headsign: "Malgrat de Mar",
+						Stops:    []sagalesStop{{ID: "7438", Code: "7438", Name: "Pg. de Gràcia 6", Lat: 41.3888, Lon: 2.1691, Seq: 1}},
+						Coords:   [][2]float64{{41.3888, 2.1691}, {41.5329, 2.4447}},
+						Alerts:   []railAlert{{Header: "stale alert"}},
+					},
+					nil,
+				},
+			},
+		},
+		staticTried: map[string]bool{"680:0": true, "680:1": true},
+	}
+	writer.saveCache()
+
+	reader := &sagalesPoller{
+		lineIDs:     []int{680, 550},
+		cacheDir:    dir,
+		lines:       map[int]*sagalesLineMeta{},
+		byCode:      map[string][]int{},
+		stopName:    map[string]string{},
+		staticTried: map[string]bool{},
+		lastActive:  map[string]time.Time{},
+	}
+	if n := reader.loadCache(); n != 1 {
+		t.Fatalf("expected 1 cached line loaded, got %d", n)
+	}
+	lm := reader.lines[680]
+	if lm == nil || lm.Code != "N82" {
+		t.Fatalf("expected N82 restored, got %+v", lm)
+	}
+	if lm.Dirs[0] == nil || len(lm.Dirs[0].Alerts) != 0 {
+		t.Fatalf("expected stale alerts stripped from cache, got %+v", lm.Dirs[0])
+	}
+	if reader.stopName["7438"] != "Pg. de Gràcia 6" {
+		t.Fatalf("expected stopName restored, got %q", reader.stopName["7438"])
+	}
+	if ids := reader.byCode["N82"]; len(ids) != 1 || ids[0] != 680 {
+		t.Fatalf("expected byCode[N82]=[680], got %v", ids)
+	}
+	// Cached fresh line skips static refetch; uncached line 550 still fetches static.
+	if _, wantStatic := reader.shouldPollDir(680, 0, 0, now.Add(time.Minute)); wantStatic {
+		t.Fatal("fresh cached line 680 should not require static refetch on startup")
+	}
+	if poll, wantStatic := reader.shouldPollDir(680, 1, 0, now.Add(time.Minute)); poll || wantStatic {
+		t.Fatalf("cached empty dir 680:1 should be skipped, got poll=%v wantStatic=%v", poll, wantStatic)
+	}
+	if poll, wantStatic := reader.shouldPollDir(550, 0, 0, now.Add(time.Minute)); !poll || !wantStatic {
+		t.Fatalf("uncached line 550 should fetch static, got poll=%v wantStatic=%v", poll, wantStatic)
+	}
+}

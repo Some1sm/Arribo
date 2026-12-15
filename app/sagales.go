@@ -25,6 +25,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -149,9 +150,10 @@ type sagalesStopPred struct {
 }
 
 type sagalesPoller struct {
-	lineIDs []int
-	baseURL string
-	client  *http.Client
+	lineIDs  []int
+	baseURL  string
+	cacheDir string
+	client   *http.Client
 
 	mu          sync.RWMutex
 	lines       map[int]*sagalesLineMeta
@@ -787,9 +789,156 @@ func (p *sagalesPoller) shouldPollDir(routeID, dirID, cycle int, now time.Time) 
 	return false, false
 }
 
+type sagalesStaticCache struct {
+	SavedAt     time.Time                `json:"savedAt"`
+	Lines       map[int]*sagalesLineMeta `json:"lines"`
+	StaticTried map[string]bool          `json:"staticTried"`
+}
+
+func sagalesCacheDir() string {
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		dataDir = filepath.Join(appRoot, "data")
+	}
+	return filepath.Join(dataDir, "sagales")
+}
+
+func (p *sagalesPoller) cachePath() string {
+	if p.cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(p.cacheDir, "static.json")
+}
+
+func (p *sagalesPoller) loadCache() int {
+	path := p.cachePath()
+	if path == "" {
+		return 0
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	var sc sagalesStaticCache
+	if json.Unmarshal(b, &sc) != nil || len(sc.Lines) == 0 {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lines == nil {
+		p.lines = map[int]*sagalesLineMeta{}
+	}
+	if p.byCode == nil {
+		p.byCode = map[string][]int{}
+	}
+	if p.stopName == nil {
+		p.stopName = map[string]string{}
+	}
+	if p.staticTried == nil {
+		p.staticTried = map[string]bool{}
+	}
+	for k, v := range sc.StaticTried {
+		if v {
+			p.staticTried[k] = true
+		}
+	}
+	loaded := 0
+	seen := map[int]bool{}
+	addLine := func(id int, lm *sagalesLineMeta) {
+		if lm == nil || lm.Code == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		lm.RouteID = id
+		for d := 0; d < 2; d++ {
+			if dm := lm.Dirs[d]; dm != nil {
+				dm.Alerts = nil // never resurrect stale alerts from disk
+				for _, s := range dm.Stops {
+					p.stopName[s.ID] = s.Name
+				}
+			}
+		}
+		p.lines[id] = lm
+		up := strings.ToUpper(lm.Code)
+		exists := false
+		for _, eid := range p.byCode[up] {
+			if eid == id {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			p.byCode[up] = append(p.byCode[up], id)
+		}
+		loaded++
+	}
+	// Preserve configured lineIDs order first so primary variants lead byCode[code].
+	for _, id := range p.lineIDs {
+		if lm := sc.Lines[id]; lm != nil {
+			addLine(id, lm)
+		}
+	}
+	return loaded
+}
+
+func (p *sagalesPoller) saveCache() {
+	path := p.cachePath()
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(p.cacheDir, 0o755); err != nil {
+		return
+	}
+	p.mu.RLock()
+	if len(p.lines) == 0 {
+		p.mu.RUnlock()
+		return
+	}
+	sc := sagalesStaticCache{
+		SavedAt:     time.Now(),
+		Lines:       make(map[int]*sagalesLineMeta, len(p.lines)),
+		StaticTried: make(map[string]bool, len(p.staticTried)),
+	}
+	for id, lm := range p.lines {
+		if lm == nil {
+			continue
+		}
+		cp := *lm
+		for d := 0; d < 2; d++ {
+			if lm.Dirs[d] != nil {
+				dm := *lm.Dirs[d]
+				dm.Alerts = nil
+				cp.Dirs[d] = &dm
+			}
+		}
+		sc.Lines[id] = &cp
+	}
+	for k, v := range p.staticTried {
+		if v {
+			sc.StaticTried[k] = true
+		}
+	}
+	p.mu.RUnlock()
+
+	b, err := json.Marshal(&sc)
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
 func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	defer wg.Done()
 	consecErr := 0
+	dirtyCache := false
+	defer func() {
+		if dirtyCache {
+			p.saveCache()
+		}
+	}()
 	for {
 		staticChanged := false
 		pendingStatic := 0
@@ -814,11 +963,14 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 				p.mu.RUnlock()
 				if wantStatic {
 					staticChanged = true
+					dirtyCache = true
 					pendingStatic++
 					// Debounce catalog publication during cold start so railRoutesCache
 					// and linesCache are not invalidated on every single line.
 					if lastPublish.IsZero() || pendingStatic >= 15 || time.Since(lastPublish) >= 30*time.Second {
 						p.publishCatalog()
+						p.saveCache()
+						dirtyCache = false
 						pendingStatic = 0
 						lastPublish = time.Now()
 					}
@@ -846,6 +998,8 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 		}
 		if staticChanged && pendingStatic > 0 {
 			p.publishCatalog()
+			p.saveCache()
+			dirtyCache = false
 		}
 		p.mu.Lock()
 		p.cycles++
@@ -872,6 +1026,7 @@ func startSagalesPoller() (stop func()) {
 	p := &sagalesPoller{
 		lineIDs:     ids,
 		baseURL:     sagalesBaseURL,
+		cacheDir:    sagalesCacheDir(),
 		lines:       map[int]*sagalesLineMeta{},
 		byCode:      map[string][]int{},
 		buses:       map[string][]sagalesBus{},
@@ -879,6 +1034,10 @@ func startSagalesPoller() (stop func()) {
 		stopName:    map[string]string{},
 		lastActive:  map[string]time.Time{},
 		staticTried: map[string]bool{},
+	}
+	if n := p.loadCache(); n > 0 {
+		p.publishCatalog()
+		log.Printf("[Sagalés] loaded %d cached lines from %s", n, p.cachePath())
 	}
 	sagalesLive.Store(p)
 	ctx, cancel := context.WithCancel(context.Background())
