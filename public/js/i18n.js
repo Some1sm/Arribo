@@ -373,7 +373,7 @@
       'veh.chipOnLine': 'En línia',
       'veh.hideDetails': 'Amaga detalls',
       'veh.showDetails': 'Mostra detalls',
-      'dades.pageTitle': 'Observatori de Retards i Puntualitat — Dades | Arribo! Mataró',
+      'dades.pageTitle': 'Observatori de Retards i Puntualitat — Dades | Arribo!',
       'dades.pageTitleMulti': 'Observatori de Retards i Puntualitat — Dades | Arribo!',
       'dades.allLines': 'Totes',
       'dades.gpsLoading': 'Carregant pèrdues de senyal...',
@@ -1708,7 +1708,7 @@
       'plannerModal.clickMap': 'Fes clic per veure al mapa',
       'plannerModal.viewMapBtn': '🗺️ Veure ruta al mapa',
       'alarm.yourStop': 'La teva parada',
-      'alarm.notifTitle': 'Arribo! Mataró: Propera Parada!',
+      'alarm.notifTitle': 'Arribo!: Propera Parada!',
       'alarm.notifBody': "Estàs arribant a {stop}! Prepara't per baixar."
     },
     es: {
@@ -2165,7 +2165,7 @@
       'veh.chipOnLine': 'En línea',
       'veh.hideDetails': 'Oculta detalles',
       'veh.showDetails': 'Muestra detalles',
-      'dades.pageTitle': 'Observatorio de Retrasos y Puntualidad — Datos | Arribo! Mataró',
+      'dades.pageTitle': 'Observatorio de Retrasos y Puntualidad — Datos | Arribo!',
       'dades.pageTitleMulti': 'Observatorio de Retrasos y Puntualidad — Datos | Arribo!',
       'dades.brandTitle': 'Arribo! - Volver al mapa en tiempo real',
       'dades.headerPill': 'Datos',
@@ -3707,7 +3707,7 @@
       'plannerModal.clickMap': 'Haz clic para ver en el mapa',
       'plannerModal.viewMapBtn': '🗺️ Ver ruta en el mapa',
       'alarm.yourStop': 'Tu parada',
-      'alarm.notifTitle': 'Arribo! Mataró: ¡Próxima parada!',
+      'alarm.notifTitle': 'Arribo!: ¡Próxima parada!',
       'alarm.notifBody': '¡Estás llegando a {stop}! Prepárate para bajar.'
     },
     en: {
@@ -4164,7 +4164,7 @@
       'veh.chipOnLine': 'On the line',
       'veh.hideDetails': 'Hide details',
       'veh.showDetails': 'Show details',
-      'dades.pageTitle': 'Delay & Punctuality Observatory — Data | Arribo! Mataró',
+      'dades.pageTitle': 'Delay & Punctuality Observatory — Data | Arribo!',
       'dades.pageTitleMulti': 'Delay & Punctuality Observatory — Data | Arribo!',
       'dades.brandTitle': 'Arribo! - Back to the live map',
       'dades.headerPill': 'Data',
@@ -5706,7 +5706,7 @@
       'plannerModal.clickMap': 'Click to view on map',
       'plannerModal.viewMapBtn': '🗺️ View route on map',
       'alarm.yourStop': 'Your stop',
-      'alarm.notifTitle': 'Arribo! Mataró: Next stop!',
+      'alarm.notifTitle': 'Arribo!: Next stop!',
       'alarm.notifBody': 'You are approaching {stop}! Get ready to get off.'
     }
   };

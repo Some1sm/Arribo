@@ -1,7 +1,7 @@
 {
-  "name": "Arribo! Mataró Bus",
-  "short_name": "Arribo! Mataró",
-  "description": "Telemetria GPS i seguiment d'autobusos urbans en temps real per a les línies L1 a L8 de Mataró Bus",
+  "name": "Arribo!",
+  "short_name": "Arribo!",
+  "description": "Mapa en temps real, arribades i seguiment del transport públic a Catalunya: bus, tren, metro i tramvia.",
   "start_url": "/",
   "id": "/",
   "display": "standalone",

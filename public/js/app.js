@@ -468,7 +468,7 @@ class TransitApp {
       subtitle.textContent = 'Mataró Bus Urbà en directe';
     }
 
-    document.title = "Arribo! | Telemetria i Seguiment d'Autobusos en Temps Real";
+    document.title = "Arribo! | Transport públic en temps real";
     this.renderLandingHeader();
 
     this.resumeNetworkMap();

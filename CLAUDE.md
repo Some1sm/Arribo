@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents (Claude Code, Antigravity/Gemini via `GEMINI.md` symlink, etc.) when working with code in this repository.
 
 ## Project
 
@@ -10,7 +10,12 @@ The Go server was ported from a Node/Express backend (removed 2026-11-13) and ke
 
 **Work in progress:** the Catalonia research is being implemented step by step. The plan, with the status of every step, is [docs/plan/IMPLEMENTATION_PLAN.md](docs/plan/IMPLEMENTATION_PLAN.md); how to pick it up is [docs/plan/HANDOFF.md](docs/plan/HANDOFF.md). Update step statuses in the same commit as the work.
 
-**Read [AGENTS.md](AGENTS.md) first** — it is the authoritative contract for ownership boundaries, domain invariants, and required validation. [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical and describes a retired Catalonia-wide scope and the former Node code. Verify anything against source, not against those older documents.
+**Read [AGENTS.md](AGENTS.md) first** — it is the authoritative contract for ownership boundaries, domain invariants, and required validation (`AGENTS.md` is ~42 KB and may be truncated by agents with a 24 KB per-file rule cap — read from line ~250 onward on demand before making changes). [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical and describes a retired Catalonia-wide scope and the former Node code. Verify anything against source, not against those older documents.
+
+## Agent orchestration
+
+- **Do not spawn Gemini subagents** — perform implementation and edits directly in the current thread.
+- **For reading or auditing large amounts of files**, delegate to local **Qwen** via OpenCode (`local-qwen/qwen4-35b-a3b`) to save tokens.
 
 ## Commands
 
@@ -44,9 +49,9 @@ node scripts/history_backup.js backup <src.db> <dest.db>   # also: verify | rest
 node scripts/cdp_ui_check.js, upgrades_ui_check.js, ui_card_height_check.js   # CDP layout probes against a running server
 ```
 
-**Windows note:** this machine installs Node under `G:\Programas\nodejs`, not `C:\Program Files\nodejs`. If `npm` ever falls off PATH in the Git Bash tool, run it as
-`node /g/Programas/nodejs/node_modules/npm/bin/npm-cli.js <script>`
-with a process-local `PATH` that includes `/g/Programas/nodejs`, or use the PowerShell tool.
+**Environment notes:**
+- **Linux / NixOS workstation:** `docker` and `git` are on `PATH`, while host `go` and `node` are not — run Go commands in `golang:1.26-alpine` (mount the repo root `-v "$PWD":/repo -w /repo/app` so tests can read `../src/data/*.json`) and Node commands in `node:22-alpine` (`-v "$PWD":/work -w /work`). Ignore the Windows-only `G:\Programas\nodejs` and `GIT_SSH_COMMAND` workarounds.
+- **Windows machine:** installs Node under `G:\Programas\nodejs`, not `C:\Program Files\nodejs`. If `npm` ever falls off PATH in the Git Bash tool, run it as `node /g/Programas/nodejs/node_modules/npm/bin/npm-cli.js <script>` with a process-local `PATH` that includes `/g/Programas/nodejs`, or use PowerShell.
 
 ## Architecture
 
