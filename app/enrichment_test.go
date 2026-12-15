@@ -139,9 +139,17 @@ func TestRenfeVisorEnrichmentAndGeotrenExtras(t *testing.T) {
 	if st := renfeMapStatusFor(snap, "3041M23637R1", "", now); st != "STOPPED_AT" {
 		t.Fatalf("expected STOPPED_AT, got %q", st)
 	}
-	fb := renfeMapFallbackBuses(snap, operatorInfo{ID: "rodalies", Name: "Rodalies"}, "R1", "rodalies:R1", now)
+	rodInfo := operatorInfo{ID: "renfe_rodalies", Name: "Rodalies"}
+	fb := renfeMapFallbackBuses(snap, rodInfo, "R1", "rodalies:R1", now)
 	if len(fb) != 1 || fb[0].(*Obj).Get("unofficial") != true {
 		t.Fatalf("expected 1 unofficial fallback train, got %+v", fb)
+	}
+	// Verify railLineTrains actually invokes the visor fallback for renfe_rodalies when GTFS-RT has no vehicles.
+	lineBuses, _ := railLineTrains(rodInfo, "R1", "rodalies:R1", "both", nil, []trainFeed{
+		{info: rodInfo, snap: &rtSnapshot{RenfeMap: snap}},
+	}, now)
+	if len(lineBuses) != 1 || lineBuses[0].(*Obj).Get("unofficial") != true {
+		t.Fatalf("expected railLineTrains to fall back to visor for renfe_rodalies, got %+v", lineBuses)
 	}
 
 	geo := `{"results":[{"ut":"u1","tipus_unitat":"113","en_hora":"True","estacionat_a":"EN","origen":"PC","desti":"NA","properes_parades":"{\"parada\": \"SR\"};{\"parada\": \"NA\"}","ocupacio_m1_percent":"25"}]}`

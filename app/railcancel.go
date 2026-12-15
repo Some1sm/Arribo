@@ -143,6 +143,7 @@ func (h *HistoryDB) railCancelCounts(agencyID string, from, to float64) (total f
 	rows, err := h.all(`SELECT line_code AS line, COUNT(*) AS n FROM rail_cancellations
 	  WHERE agency_id = ? AND scheduled_start >= ? AND scheduled_start <= ? GROUP BY line_code`, agencyID, from, to)
 	if err != nil {
+		log.Printf("[RailCancel] counts %s: %v", agencyID, err)
 		return 0, byLine
 	}
 	for _, r := range rows {

@@ -287,19 +287,21 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 				}
 			}
 		}
+		// The operator cancelled this trip: shown as cancelled, never as running.
+		cancelled := snap != nil && snap.Canceled[trip]
+		if cancelled {
+			delayMins, isRT, discarded, delaySource = nil, false, false, nil
+			expected = aimed
+		}
 		minutes := math.Floor(float64(expected-now.Unix()) / 60)
 		if minutes < 0 {
 			continue // already left (by its live time)
 		}
 		status, badge := railDelayLabel(delayMins, discarded)
-		if !isRT && !discarded {
-			status, badge = "scheduled", "Horari"
-		}
-		// The operator cancelled this trip: shown as cancelled, never as running.
-		cancelled := snap != nil && snap.Canceled[trip]
 		if cancelled {
-			status, badge, delayMins, isRT, discarded, delaySource = "cancelled", "Cancel·lat", nil, false, false, nil
-			expected = aimed
+			status, badge = "cancelled", "Cancel·lat"
+		} else if !isRT && !discarded {
+			status, badge = "scheduled", "Horari"
 		}
 		// Renfe: unofficial visor delay fallback when official GTFS-RT gave none.
 		if !isRT && !discarded && !cancelled && snap != nil && snap.RenfeMap != nil {

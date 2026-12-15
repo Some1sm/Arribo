@@ -126,6 +126,7 @@ func (h *HistoryDB) usualPlatforms(agencyID, stopID, line string) map[string]str
 	  WHERE agency_id = ? AND stop_id = ? AND line_code = ? AND last_seen >= ?
 	  ORDER BY direction, sightings DESC, platform`, agencyID, stopID, line, since)
 	if err != nil {
+		log.Printf("[RailPlatforms] usual %s/%s/%s: %v", agencyID, stopID, line, err)
 		return out
 	}
 	type agg struct {

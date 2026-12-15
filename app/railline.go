@@ -341,7 +341,7 @@ func railLineTrains(info operatorInfo, code, ref, direction string, headsign map
 			t.Set("attribution", trainAttribution[info.ID])
 			buses = append(buses, t)
 		}
-		if len(buses) == 0 && info.ID == "rodalies" && f.snap.RenfeMap != nil {
+		if len(buses) == 0 && info.ID == "renfe_rodalies" && f.snap.RenfeMap != nil {
 			if fb := renfeMapFallbackBuses(f.snap.RenfeMap, info, code, ref, now); len(fb) > 0 {
 				buses = append(buses, fb...)
 			}

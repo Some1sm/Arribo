@@ -307,11 +307,22 @@ func TestRailDeparturesResponse(t *testing.T) {
 // cancelled, not live and not timetable.
 func TestRailDeparturesCancelled(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	sched := []any{O("tripId", "gone", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()+600))}
-	snap := &rtSnapshot{Vehicles: []rtVehicle{{TripID: "gone"}}, TripDelays: map[string]int32{"gone": 120}, Canceled: map[string]bool{"gone": true}}
+	sched := []any{
+		O("tripId", "gone", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()+600)),
+		O("tripId", "past_cancelled", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()-60)),
+	}
+	snap := &rtSnapshot{
+		Vehicles:   []rtVehicle{{TripID: "gone"}, {TripID: "past_cancelled"}},
+		TripDelays: map[string]int32{"gone": 120, "past_cancelled": 180},
+		Canceled:   map[string]bool{"gone": true, "past_cancelled": true},
+	}
 	o := railDeparturesResponse(reportOperators[1], rtLineStop{ID: "A", Name: "Sarrià"}, sched, snap, nil, nil, now)
-	d := o.Get("departures").([]any)[0].(*Obj)
-	if d.Get("isCancelled") != true || d.Get("delayStatus") != "cancelled" || d.Get("isRealTime") != false || d.Get("delayMins") != nil || d.Get("isTheoretical") != false {
+	deps := o.Get("departures").([]any)
+	if len(deps) != 1 {
+		t.Fatalf("expected 1 cancelled departure (past scheduled one dropped), got %d: %s", len(deps), string(toJSON(o)))
+	}
+	d := deps[0].(*Obj)
+	if d.Get("isCancelled") != true || d.Get("delayStatus") != "cancelled" || d.Get("isRealTime") != false || d.Get("delayMins") != nil || d.Get("isTheoretical") != false || d.Get("minutesAway") != 10.0 {
 		t.Errorf("cancelled: %s", string(toJSON(d)))
 	}
 }
