@@ -85,3 +85,29 @@ func TestParseSagalesDeduplicatesVehicleAndReadsPostion(t *testing.T) {
 		t.Errorf("expected 2 sorted predictions, got %+v", preds)
 	}
 }
+
+func TestSagalesDefaultLinesIncludeNightBuses(t *testing.T) {
+	have := map[int]bool{}
+	for _, id := range sagalesDefaultLines {
+		have[id] = true
+	}
+	for _, want := range []int{280, 380, 480, 580, 680, 683} {
+		if !have[want] {
+			t.Errorf("sagalesDefaultLines missing night bus routeId %d", want)
+		}
+	}
+	// Verify gencat_bus:N82 is deduplicated once sagales:N82 is registered in the Maresme corridor.
+	dedicated := map[string][][2]float64{}
+	sagProf := &rtLineProfile{
+		Code:       "N82",
+		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.54, Lon: 2.44}, {Lat: 41.65, Lon: 2.74}}}},
+	}
+	recordDedicatedBus(dedicated, sagalesAgencyID, "N82", sagProf)
+	gencatProf := &rtLineProfile{
+		Code:       "N82",
+		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.54, Lon: 2.45}, {Lat: 41.65, Lon: 2.74}}}},
+	}
+	if !isGencatBusDuplicate("N82", gencatProf, dedicated) {
+		t.Fatal("expected gencat_bus:N82 to be deduplicated against sagales:N82")
+	}
+}
