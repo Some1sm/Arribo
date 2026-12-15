@@ -210,16 +210,17 @@ func profileMidpoint(prof *rtLineProfile) (float64, float64, bool) {
 // towns that reuse generic codes like L1.
 func recordDedicatedBus(idx map[string][][2]float64, agencyID, code string, prof *rtLineProfile) {
 	pts := profileSamplePoints(prof)
+	if len(pts) == 0 {
+		// Never shadow unrelated gencat_bus lines across Catalonia when a
+		// dedicated operator line has no geometry to prove geographic overlap.
+		return
+	}
 	add := func(c string) {
 		norm := ambNormLine(c)
 		if norm == "" {
 			return
 		}
-		if len(pts) > 0 {
-			idx[norm] = append(idx[norm], pts...)
-		} else if _, exists := idx[norm]; !exists {
-			idx[norm] = nil
-		}
+		idx[norm] = append(idx[norm], pts...)
 	}
 	add(code)
 	// For city-prefixed atm_urban codes (e.g. "FIG-L1"), also index the local

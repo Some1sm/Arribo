@@ -22,6 +22,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand"
 	"net/http"
 	"os"
 	"sort"
@@ -37,37 +38,50 @@ const (
 	sagalesBaseURL      = "https://www.sagales.com/es/real-time-bus"
 	sagalesUserAgent    = "Mozilla/5.0 (compatible; Arribo transit observatory)"
 	sagalesAttribution  = "Sagalés (font no oficial)"
-	sagalesMinGap       = 1500 * time.Millisecond
+	sagalesMinGap       = 900 * time.Millisecond
+	sagalesJitterMs     = 250
+	sagalesMaxBackoff   = 60 * time.Second
 	sagalesStaticMaxAge = 20 * time.Hour
-	sagalesStaleSec     = 540 // 9 min GPS freshness across full Catalonia cycle (~6 min)
+	sagalesStaleSec     = 540 // 9 min GPS freshness (active dirs refresh every ~1.5-2 min)
+	sagalesActiveTTL    = 12 * time.Minute
+	sagalesIdleEvery    = 4 // idle dirs probed every 4th cycle to catch buses starting service
 )
 
-// sagalesDefaultLines: comprehensive Catalonia Sagalés networks with live GPS
-// and stop delays:
-//   - Mataró / Maresme: 550, 551, 553, 554, 555, 559, 691 (Pineda-Calella)
-//   - Vallès Oriental / Occidental & BCN corridors: 201, 211, 212, 213, 221,
-//     295, 296, 302, 320, 329 (Mollet L2), 330, 340, 348, 390, 396 (Mollet L1),
-//     400, 405, 406, 408, 416, 427, 455, 582, 590, 591 (Cardedeu), 596, 598
-//   - Transgran Granollers: 512, 901, 903, 907, 914, 920, 921, 922
-//   - BusManresa: 770, 791..798, 801, 802, 804, 805
-//   - Urbà de Vic (old 971..978 + new 10-line network 980..989) & Osona/Ripoll (468)
-//   - Caldes de Montbui (291, 293, 298, 299), Alella (646, 690), Sant Celoni (588, 589),
-//     Bigues i Riells (364, 377, 382, 383), L'Ametlla (424)
-//   - Girona / Costa Brava / LloretBus / Airport & Eix-Bus (Girona-Lleida):
-//     601..605, 607 (GRO), 613, 617 (e4), 650, 663, 671..675, 677, 800 (L-28 Eix-Bus)
-//   - Night lines (Línies Nocturnes):
-//     280 (N70), 380 (N71), 480 (N72), 580 (N73), 680 (N82), 683 (N83)
+// sagalesDefaultLines: full Catalonia Sagalés catalog across all 4 sagales.com
+// categories (expres, nocturnas, urbanas, interurbanas — 306 unique route IDs),
+// ordered with high-traffic corridors first so cold start populates them within
+// the first ~90 seconds. Adaptive active-first polling keeps live buses fresh
+// every ~1.5-2 min while skipping empty/one-way directions and staggering idle lines.
 var sagalesDefaultLines = []int{
-	550, 551, 553, 554, 680, 683, 400, 405, 691, 601, 604, 617, 671, 672, 673,
-	555, 559, 602, 603, 605, 607, 613, 650, 663, 674, 675, 677, 800,
-	280, 380, 480, 580,
-	201, 211, 212, 213, 221, 291, 293, 295, 296, 298, 299, 302, 320, 329, 330, 340, 348,
+	// Priority: Mataró / Maresme, all exprés.cat, all night lines (N70-N73, N82, N83)
+	550, 551, 553, 554, 555, 559, 680, 683, 691,
+	211, 212, 213, 218, 221, 321, 324, 326, 446, 617, 640, 642,
+	280, 380, 381, 480, 580, 581,
+	// Girona / Costa Brava / LloretBus / Airport & Eix-Bus
+	400, 405, 601, 602, 603, 604, 605, 607, 613, 650, 663, 671, 672, 673, 674, 675, 677, 800,
+	// Vallès Oriental / Occidental, Transgran, BusManresa, Vic, Caldes, Alella, Sant Celoni
+	201, 291, 293, 295, 296, 298, 299, 302, 320, 329, 330, 340, 348,
 	364, 377, 382, 383, 390, 396,
 	406, 408, 416, 424, 427, 455, 468, 512, 582, 588, 589, 590, 591, 596, 598, 646, 690,
 	901, 903, 907, 914, 920, 921, 922,
 	770, 791, 792, 793, 794, 795, 796, 797, 798, 801, 802, 804, 805,
 	971, 972, 973, 974, 976, 977, 978,
 	980, 981, 982, 983, 984, 985, 986, 987, 988, 989,
+	// Remaining urban lines (sagales.com/es/lineas/1/lineas-urbanas)
+	282, 283, 343, 344, 346, 347, 349, 354, 358, 359, 368, 369, 371, 372, 374,
+	378, 379, 384, 385, 389, 391, 393, 395, 397, 583, 597, 991, 992, 993, 994, 995,
+	// Remaining interurban lines (sagales.com/es/lineas/2/lineas-interurbanas)
+	202, 203, 220, 230, 231, 232, 233, 234, 236, 240, 245, 248, 250, 251, 252, 253, 254, 260,
+	332, 335, 345, 355, 356, 360, 365, 366, 370, 375, 376,
+	407, 410, 412, 418, 420, 422, 425, 426, 428, 429, 430, 431, 432, 433, 434, 436, 437, 438,
+	441, 449, 460, 462, 463, 464, 465, 466, 467, 469, 470, 471, 472, 476, 479,
+	482, 483, 484, 485, 486, 487, 488, 494, 495, 496, 498, 500, 501, 502, 522, 523,
+	557, 558, 560, 561, 565, 566, 567, 568, 570, 571, 572, 573, 576,
+	612, 618, 619, 621, 622, 625, 627, 628, 629, 641, 644, 648, 649, 651, 656, 662,
+	703, 705, 707, 708, 709, 710, 712, 714, 715, 716, 720, 722, 725, 726, 730, 740,
+	750, 752, 753, 758, 760, 761, 777, 779, 781, 782, 784, 785, 786, 787, 788, 789,
+	1401, 1403, 1411, 1412, 1416, 1417, 1422, 1423, 1424, 1425, 1427, 1428, 1431, 1432, 1441, 1442,
+	1501, 1504, 1505, 1508, 1512, 1514, 1515, 1516, 1517, 1518, 1519, 1521,
 }
 
 var sagalesOperator = operatorInfo{
@@ -139,15 +153,17 @@ type sagalesPoller struct {
 	baseURL string
 	client  *http.Client
 
-	mu       sync.RWMutex
-	lines    map[int]*sagalesLineMeta
-	byCode   map[string]int               // uppercase code -> routeID
-	buses    map[string][]sagalesBus      // "routeID:dir" -> deduplicated active buses
-	preds    map[string][]sagalesStopPred // "routeID:stopID" -> upcoming stop predictions
-	stopName map[string]string            // stopID -> name
-	lastPoll time.Time
-	lastErr  string
-	cycles   int
+	mu          sync.RWMutex
+	lines       map[int]*sagalesLineMeta
+	byCode      map[string][]int             // uppercase code -> routeIDs (primary + variants)
+	buses       map[string][]sagalesBus      // "routeID:dir" -> deduplicated active buses
+	preds       map[string][]sagalesStopPred // "routeID:stopID" -> upcoming stop predictions
+	stopName    map[string]string            // stopID -> name
+	lastActive  map[string]time.Time         // "routeID:dir" -> last time a live bus/pred was seen
+	staticTried map[string]bool              // "routeID:dir" -> static fetch already attempted
+	lastPoll    time.Time
+	lastErr     string
+	cycles      int
 }
 
 var sagalesLive atomic.Pointer[sagalesPoller]
@@ -558,7 +574,12 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 	p.lastPoll = now
 	p.lastErr = ""
 
+	dirKey := fmt.Sprintf("%d:%d", routeID, dirID)
 	if wantStatic {
+		if p.staticTried == nil {
+			p.staticTried = map[string]bool{}
+		}
+		p.staticTried[dirKey] = true
 		lm := p.lines[routeID]
 		if lm == nil {
 			lm = &sagalesLineMeta{RouteID: routeID, Code: code}
@@ -586,11 +607,38 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 			}
 		}
 		lm.FetchedAt = now
-		p.byCode[strings.ToUpper(lm.Code)] = routeID
+		if lm.Code != "" {
+			up := strings.ToUpper(lm.Code)
+			exists := false
+			for _, existingID := range p.byCode[up] {
+				if existingID == routeID {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				p.byCode[up] = append(p.byCode[up], routeID)
+			}
+		}
 	}
 
 	if buses != nil {
-		p.buses[fmt.Sprintf("%d:%d", routeID, dirID)] = buses
+		p.buses[dirKey] = buses
+	}
+	hasLive := len(buses) > 0
+	if !hasLive {
+		for _, pr := range preds {
+			if pr.RealTime {
+				hasLive = true
+				break
+			}
+		}
+	}
+	if hasLive {
+		if p.lastActive == nil {
+			p.lastActive = map[string]time.Time{}
+		}
+		p.lastActive[dirKey] = now
 	}
 	for _, b := range buses {
 		if b.DelaySec != nil && b.LineCode != "" {
@@ -658,17 +706,12 @@ func (p *sagalesPoller) publishCatalog() {
 		Mode:     "bus",
 		Profiles: map[string]*rtLineProfile{},
 	}
+	seenCode := map[string]bool{}
 	for _, id := range p.lineIDs {
 		lm := p.lines[id]
 		if lm == nil || lm.Code == "" {
 			continue
 		}
-		op.Lines = append(op.Lines, rtRoute{
-			Code:      lm.Code,
-			Name:      lm.Name,
-			Color:     lm.Color,
-			TextColor: lm.TextColor,
-		})
 		prof := &rtLineProfile{Code: lm.Code, IsOnDemandService: lm.ClicCat}
 		for d := 0; d < 2; d++ {
 			dm := lm.Dirs[d]
@@ -686,8 +729,21 @@ func (p *sagalesPoller) publishCatalog() {
 			}
 			prof.Directions = append(prof.Directions, rd)
 		}
+		upCode := strings.ToUpper(lm.Code)
+		if !seenCode[upCode] {
+			seenCode[upCode] = true
+			op.Lines = append(op.Lines, rtRoute{
+				Code:      lm.Code,
+				Name:      lm.Name,
+				Color:     lm.Color,
+				TextColor: lm.TextColor,
+			})
+		}
 		if len(prof.Directions) > 0 {
-			op.Profiles[lm.Code] = prof
+			prev := op.Profiles[lm.Code]
+			if prev == nil || profileStopCount(prof) > profileStopCount(prev) {
+				op.Profiles[lm.Code] = prof
+			}
 		}
 	}
 	if len(op.Lines) > 0 {
@@ -695,21 +751,63 @@ func (p *sagalesPoller) publishCatalog() {
 	}
 }
 
+func profileStopCount(p *rtLineProfile) int {
+	if p == nil {
+		return 0
+	}
+	n := 0
+	for _, d := range p.Directions {
+		n += len(d.Stops)
+	}
+	return n
+}
+
+// shouldPollDir implements adaptive active-first polling for Sagalés:
+//   - Static metadata is fetched once on startup and refreshed every 20h.
+//   - If a direction had no stops after static fetch (one-way/circular), skip live polls.
+//   - Active directions (live bus/pred within sagalesActiveTTL) poll every cycle.
+//   - Idle directions poll every sagalesIdleEvery cycles (staggered by routeID) to
+//     discover buses starting service without slowing down active lines.
+func (p *sagalesPoller) shouldPollDir(routeID, dirID, cycle int, now time.Time) (poll, wantStatic bool) {
+	dirKey := fmt.Sprintf("%d:%d", routeID, dirID)
+	lm := p.lines[routeID]
+	if lm == nil || !p.staticTried[dirKey] || now.Sub(lm.FetchedAt) > sagalesStaticMaxAge {
+		return true, true
+	}
+	dm := lm.Dirs[dirID]
+	if dm == nil || len(dm.Stops) == 0 {
+		return false, false
+	}
+	if last, ok := p.lastActive[dirKey]; ok && now.Sub(last) <= sagalesActiveTTL {
+		return true, false
+	}
+	if routeID%sagalesIdleEvery == cycle%sagalesIdleEvery {
+		return true, false
+	}
+	return false, false
+}
+
 func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	defer wg.Done()
+	consecErr := 0
 	for {
 		staticChanged := false
 		pendingStatic := 0
 		lastPublish := time.Time{}
+		p.mu.RLock()
+		cycle := p.cycles
+		p.mu.RUnlock()
 		for _, id := range p.lineIDs {
 			for d := 0; d < 2; d++ {
 				if ctx.Err() != nil {
 					return
 				}
 				p.mu.RLock()
-				lm := p.lines[id]
-				wantStatic := lm == nil || lm.Dirs[d] == nil || time.Since(lm.FetchedAt) > sagalesStaticMaxAge
+				poll, wantStatic := p.shouldPollDir(id, d, cycle, time.Now())
 				p.mu.RUnlock()
+				if !poll {
+					continue
+				}
 				p.pollOne(ctx, id, d, wantStatic)
 				p.mu.RLock()
 				hasErr := p.lastErr != ""
@@ -719,15 +817,25 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 					pendingStatic++
 					// Debounce catalog publication during cold start so railRoutesCache
 					// and linesCache are not invalidated on every single line.
-					if lastPublish.IsZero() || pendingStatic >= 10 || time.Since(lastPublish) >= 30*time.Second {
+					if lastPublish.IsZero() || pendingStatic >= 15 || time.Since(lastPublish) >= 30*time.Second {
 						p.publishCatalog()
 						pendingStatic = 0
 						lastPublish = time.Now()
 					}
 				}
-				gap := sagalesMinGap
+				gap := sagalesMinGap + time.Duration(rand.Intn(sagalesJitterMs))*time.Millisecond
 				if hasErr {
-					gap = sagalesMinGap * 3
+					consecErr++
+					shift := consecErr
+					if shift > 6 {
+						shift = 6
+					}
+					gap = sagalesMinGap * time.Duration(1<<shift)
+					if gap > sagalesMaxBackoff {
+						gap = sagalesMaxBackoff
+					}
+				} else {
+					consecErr = 0
 				}
 				select {
 				case <-ctx.Done():
@@ -762,13 +870,15 @@ func startSagalesPoller() (stop func()) {
 		}
 	}
 	p := &sagalesPoller{
-		lineIDs:  ids,
-		baseURL:  sagalesBaseURL,
-		lines:    map[int]*sagalesLineMeta{},
-		byCode:   map[string]int{},
-		buses:    map[string][]sagalesBus{},
-		preds:    map[string][]sagalesStopPred{},
-		stopName: map[string]string{},
+		lineIDs:     ids,
+		baseURL:     sagalesBaseURL,
+		lines:       map[int]*sagalesLineMeta{},
+		byCode:      map[string][]int{},
+		buses:       map[string][]sagalesBus{},
+		preds:       map[string][]sagalesStopPred{},
+		stopName:    map[string]string{},
+		lastActive:  map[string]time.Time{},
+		staticTried: map[string]bool{},
 	}
 	sagalesLive.Store(p)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -792,71 +902,80 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	routeID, ok := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
-	if !ok {
+	routeIDs := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
+	if len(routeIDs) == 0 {
 		return buses, 0
 	}
 	nowMs := now.UnixMilli()
 	ref := sagalesAgencyID + ":" + code
-	for d := 0; d < 2; d++ {
-		dirStr := strconv.Itoa(d)
-		if direction != "both" && direction != "" && direction != dirStr {
-			continue
-		}
-		for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
-			ageSec := math.Max(0, float64(nowMs-b.ObservedMs)/1000)
-			if ageSec > sagalesStaleSec {
-				stale++
+	seenVeh := map[string]bool{}
+	for _, routeID := range routeIDs {
+		for d := 0; d < 2; d++ {
+			dirStr := strconv.Itoa(d)
+			if direction != "both" && direction != "" && direction != dirStr {
 				continue
 			}
-			var delayMins any = nil
-			var delaySec any = nil
-			if b.DelaySec != nil {
-				delaySec = float64(*b.DelaySec)
-				delayMins = math.Round(float64(*b.DelaySec) / 60)
+			for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
+				if b.VehicleID != "" && seenVeh[b.VehicleID] {
+					continue
+				}
+				ageSec := math.Max(0, float64(nowMs-b.ObservedMs)/1000)
+				if ageSec > sagalesStaleSec {
+					stale++
+					continue
+				}
+				if b.VehicleID != "" {
+					seenVeh[b.VehicleID] = true
+				}
+				var delayMins any = nil
+				var delaySec any = nil
+				if b.DelaySec != nil {
+					delaySec = float64(*b.DelaySec)
+					delayMins = math.Round(float64(*b.DelaySec) / 60)
+				}
+				status, badge := busDelayLabelAny(delayMins)
+				buses = append(buses, O(
+					"id", sagalesAgencyID+":"+b.VehicleID,
+					"agencyId", sagalesAgencyID,
+					"agency", sagalesOperator.Name,
+					"mode", "bus",
+					"vehicleId", b.VehicleID,
+					"label", b.LineCode+"-"+b.VehicleID,
+					"lineId", ref,
+					"lineCode", b.LineCode,
+					"direction", dirStr,
+					"destination", strOrNil(b.Headsign),
+					"tripId", strOrNil(b.TripID),
+					"lat", b.Lat,
+					"lon", b.Lon,
+					"latitude", b.Lat,
+					"longitude", b.Lon,
+					"bearing", b.Bearing,
+					"speed", b.Speed,
+					"stopId", strOrNil(b.StopID),
+					"stopName", strOrNil(b.StopName),
+					"toStop", strOrNil(b.StopName),
+					"currentStatus", strOrNil(b.Status),
+					"observedAt", float64(b.ObservedMs),
+					"ageSec", math.Round(ageSec),
+					"stale", false,
+					"isRealTime", true,
+					"isEstimated", false,
+					"isTheoretical", false,
+					"isGhostVehicle", false,
+					"positionSource", "sagales_gps_unofficial",
+					"unofficial", true,
+					"delaySec", delaySec,
+					"delayMins", delayMins,
+					"delayMinutes", delayMins,
+					"delayStatus", status,
+					"delayBadgeText", badge,
+					"delayFormatted", badge,
+					"delaySource", "sagales_unofficial",
+					"delayDiscarded", false,
+					"attribution", sagalesAttribution,
+				))
 			}
-			status, badge := busDelayLabelAny(delayMins)
-			buses = append(buses, O(
-				"id", sagalesAgencyID+":"+b.VehicleID,
-				"agencyId", sagalesAgencyID,
-				"agency", sagalesOperator.Name,
-				"mode", "bus",
-				"vehicleId", b.VehicleID,
-				"label", b.LineCode+"-"+b.VehicleID,
-				"lineId", ref,
-				"lineCode", b.LineCode,
-				"direction", dirStr,
-				"destination", strOrNil(b.Headsign),
-				"tripId", strOrNil(b.TripID),
-				"lat", b.Lat,
-				"lon", b.Lon,
-				"latitude", b.Lat,
-				"longitude", b.Lon,
-				"bearing", b.Bearing,
-				"speed", b.Speed,
-				"stopId", strOrNil(b.StopID),
-				"stopName", strOrNil(b.StopName),
-				"toStop", strOrNil(b.StopName),
-				"currentStatus", strOrNil(b.Status),
-				"observedAt", float64(b.ObservedMs),
-				"ageSec", math.Round(ageSec),
-				"stale", false,
-				"isRealTime", true,
-				"isEstimated", false,
-				"isTheoretical", false,
-				"isGhostVehicle", false,
-				"positionSource", "sagales_gps_unofficial",
-				"unofficial", true,
-				"delaySec", delaySec,
-				"delayMins", delayMins,
-				"delayMinutes", delayMins,
-				"delayStatus", status,
-				"delayBadgeText", badge,
-				"delayFormatted", badge,
-				"delaySource", "sagales_unofficial",
-				"delayDiscarded", false,
-				"attribution", sagalesAttribution,
-			))
 		}
 	}
 	return buses, stale
@@ -943,12 +1062,15 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 	p := sagalesLive.Load()
 	if p != nil {
 		p.mu.RLock()
-		routeID, ok := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
+		routeIDs := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
 		var list []sagalesStopPred
-		if ok {
+		for _, routeID := range routeIDs {
 			list = append(list, p.preds[fmt.Sprintf("%d:%s", routeID, stop.ID)]...)
 		}
 		p.mu.RUnlock()
+		if len(routeIDs) > 1 && len(list) > 1 {
+			sort.Slice(list, func(i, j int) bool { return list[i].ArriveMs < list[j].ArriveMs })
+		}
 
 		nowMs := now.UnixMilli()
 		for _, pr := range list {

@@ -489,7 +489,17 @@ func nearestStopNameForBus(agencyID, lineCode string, lat, lon float64) string {
 	}
 	if v, ok := rtCatalog.Load(agencyID); ok {
 		op := v.(*rtCatalogOp)
-		if prof := op.Profiles[lineCode]; prof != nil {
+		prof := op.Profiles[lineCode]
+		if prof == nil && len(op.Profiles) > 0 {
+			want := ambNormLine(lineCode)
+			for k, p := range op.Profiles {
+				if ambNormLine(k) == want {
+					prof = p
+					break
+				}
+			}
+		}
+		if prof != nil {
 			for _, d := range prof.Directions {
 				for _, st := range d.Stops {
 					check(st.Name, st.Lat, st.Lon)

@@ -89,11 +89,18 @@ func TestParseSagalesDeduplicatesVehicleAndReadsPostion(t *testing.T) {
 func TestSagalesDefaultLinesIncludeNightBuses(t *testing.T) {
 	have := map[int]bool{}
 	for _, id := range sagalesDefaultLines {
+		if have[id] {
+			t.Errorf("duplicate routeId %d in sagalesDefaultLines", id)
+		}
 		have[id] = true
 	}
-	for _, want := range []int{280, 380, 480, 580, 680, 683} {
+	if len(have) < 300 {
+		t.Errorf("expected full Sagalés catalog (>=300 unique routeIds), got %d", len(have))
+	}
+	// Night lines (N70-N73, N82, N83) + exprés.cat (e7, e9, e12, e19, e21, e26)
+	for _, want := range []int{280, 380, 381, 480, 580, 581, 680, 683, 218, 321, 324, 326, 446, 640, 642} {
 		if !have[want] {
-			t.Errorf("sagalesDefaultLines missing night bus routeId %d", want)
+			t.Errorf("sagalesDefaultLines missing routeId %d", want)
 		}
 	}
 	// Verify gencat_bus:N82 is deduplicated once sagales:N82 is registered in the Maresme corridor.
@@ -109,5 +116,79 @@ func TestSagalesDefaultLinesIncludeNightBuses(t *testing.T) {
 	}
 	if !isGencatBusDuplicate("N82", gencatProf, dedicated) {
 		t.Fatal("expected gencat_bus:N82 to be deduplicated against sagales:N82")
+	}
+}
+
+func TestSagalesAdaptivePollingScheduler(t *testing.T) {
+	now := time.Now()
+	p := &sagalesPoller{
+		lines:       map[int]*sagalesLineMeta{},
+		lastActive:  map[string]time.Time{},
+		staticTried: map[string]bool{},
+	}
+	// 1. Cold start: must fetch static.
+	if poll, wantStatic := p.shouldPollDir(680, 0, 0, now); !poll || !wantStatic {
+		t.Fatalf("cold start: expected poll=true wantStatic=true, got %v %v", poll, wantStatic)
+	}
+	// 2. After static fetch: dir 0 has stops, dir 1 is empty (circular/one-way).
+	p.lines[680] = &sagalesLineMeta{
+		RouteID:   680,
+		Code:      "N82",
+		FetchedAt: now,
+		Dirs:      [2]*sagalesDirMeta{{DirID: 0, Stops: []sagalesStop{{ID: "1", Name: "Mataró"}}}, nil},
+	}
+	p.staticTried["680:0"] = true
+	p.staticTried["680:1"] = true
+
+	// Empty dir 1 must be skipped on live polls.
+	if poll, wantStatic := p.shouldPollDir(680, 1, 0, now); poll || wantStatic {
+		t.Fatalf("empty dir 1: expected poll=false wantStatic=false, got %v %v", poll, wantStatic)
+	}
+	// Idle dir 0 polls only when routeID%sagalesIdleEvery == cycle%sagalesIdleEvery.
+	hits := 0
+	for c := 0; c < sagalesIdleEvery; c++ {
+		if poll, _ := p.shouldPollDir(680, 0, c, now); poll {
+			hits++
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("idle dir expected 1 poll per %d cycles, got %d", sagalesIdleEvery, hits)
+	}
+	// Active dir 0 polls every cycle.
+	p.lastActive["680:0"] = now.Add(-2 * time.Minute)
+	for c := 0; c < sagalesIdleEvery; c++ {
+		if poll, wantStatic := p.shouldPollDir(680, 0, c, now); !poll || wantStatic {
+			t.Fatalf("active dir cycle %d: expected poll=true wantStatic=false, got %v %v", c, poll, wantStatic)
+		}
+	}
+}
+
+func TestOperatorDedupAndLookupFixes(t *testing.T) {
+	// M1: nil-geometry dedicated bus must NOT shadow unrelated gencat_bus lines.
+	idx := map[string][][2]float64{}
+	recordDedicatedBus(idx, sagalesAgencyID, "L1", nil)
+	gencatL1 := &rtLineProfile{
+		Code:       "L1",
+		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.22, Lon: 1.53}}}},
+	}
+	if isGencatBusDuplicate("L1", gencatL1, idx) {
+		t.Fatal("nil-geometry dedicated bus must not shadow gencat_bus:L1")
+	}
+
+	// L2: ambByLineLookup resolves l-prefix, zero-padding, and dot aliases (ByLine is keyed by ambNormLine).
+	v := ambVeh{Lat: 41.4, Lon: 2.1}
+	byLine := map[string][]ambVeh{
+		"l0256": {v},
+		"e112":  {v},
+		"10":    {v},
+	}
+	if got := ambByLineLookup(byLine, "256"); len(got) != 1 {
+		t.Fatalf("expected 256 -> l0256 match, got %d", len(got))
+	}
+	if got := ambByLineLookup(byLine, "e11.2"); len(got) != 1 {
+		t.Fatalf("expected e11.2 -> e112 match, got %d", len(got))
+	}
+	if got := ambByLineLookup(byLine, "010"); len(got) != 1 {
+		t.Fatalf("expected 010 -> 10 match, got %d", len(got))
 	}
 }

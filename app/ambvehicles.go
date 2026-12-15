@@ -1464,22 +1464,57 @@ func ambCatalogVehicles(now time.Time, box *trainBox) []any {
 	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
 		return nil
 	}
-	skipNorms := map[string]bool{}
+	skipLine := map[string]bool{}
+	skipPts := map[string][][2]float64{}
+	addSkipPts := func(norm string, pts [][2]float64) {
+		if norm == "" {
+			return
+		}
+		skipLine[norm] = true
+		if len(pts) > 0 {
+			skipPts[norm] = append(skipPts[norm], pts...)
+		}
+	}
 	if mp := movLive.Load(); mp != nil {
 		if ms := mp.snap.Load(); ms != nil && ms.Static != nil {
 			for _, id := range ms.Lines {
-				if l, ok := ms.Static.Lines[id]; ok && l.Code != "" {
-					skipNorms[ambNormLine(l.Code)] = true
+				l, ok := ms.Static.Lines[id]
+				if !ok || l.Code == "" {
+					continue
 				}
+				var pts [][2]float64
+				for _, rt := range ms.Static.Routes[id] {
+					if n := len(rt.Stops); n > 0 {
+						pts = append(pts, [2]float64{rt.Stops[0].Lat, rt.Stops[0].Lon},
+							[2]float64{rt.Stops[n/2].Lat, rt.Stops[n/2].Lon},
+							[2]float64{rt.Stops[n-1].Lat, rt.Stops[n-1].Lon})
+					}
+				}
+				addSkipPts(ambNormLine(l.Code), pts)
 			}
 		}
 	}
 	if sp := sagalesLive.Load(); sp != nil {
 		sp.mu.RLock()
-		for code, rid := range sp.byCode {
-			skipNorms[ambNormLine(code)] = true
-			if rid > 0 {
-				skipNorms[strconv.Itoa(rid)] = true
+		for code, rids := range sp.byCode {
+			var pts [][2]float64
+			for _, rid := range rids {
+				if lm := sp.lines[rid]; lm != nil {
+					for d := 0; d < 2; d++ {
+						if dm := lm.Dirs[d]; dm != nil && len(dm.Stops) > 0 {
+							n := len(dm.Stops)
+							pts = append(pts, [2]float64{dm.Stops[0].Lat, dm.Stops[0].Lon},
+								[2]float64{dm.Stops[n/2].Lat, dm.Stops[n/2].Lon},
+								[2]float64{dm.Stops[n-1].Lat, dm.Stops[n-1].Lon})
+						}
+					}
+				}
+			}
+			addSkipPts(ambNormLine(code), pts)
+			for _, rid := range rids {
+				if rid > 0 {
+					addSkipPts(strconv.Itoa(rid), pts)
+				}
 			}
 		}
 		sp.mu.RUnlock()
@@ -1489,16 +1524,27 @@ func ambCatalogVehicles(now time.Time, box *trainBox) []any {
 
 	keys := make([]string, 0, len(snap.ByLine))
 	for k := range snap.ByLine {
-		if !skipNorms[k] {
-			keys = append(keys, k)
-		}
+		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 
+	nearAny := func(lat, lon float64, pts [][2]float64) bool {
+		for _, pt := range pts {
+			if haversineKm(lat, lon, pt[0], pt[1]) <= 15.0 {
+				return true
+			}
+		}
+		return false
+	}
+
 	var out []any
 	for _, k := range keys {
+		pts := skipPts[k]
 		for _, v := range snap.ByLine[k] {
 			if !box.has(v.Lat, v.Lon) {
+				continue
+			}
+			if skipLine[k] && (len(pts) == 0 || nearAny(v.Lat, v.Lon, pts)) {
 				continue
 			}
 			entry, route, matched := ambResolveCatalogMatch(v, catalogs)
@@ -1516,6 +1562,49 @@ func ambCatalogVehicles(now time.Time, box *trainBox) []any {
 	return out
 }
 
+// ambByLineLookup resolves live AMB feed vehicles for a line code, trying the
+// normalized key plus L-prefix, leading-zero, and dot-stripped aliases so feeds
+// sending "L0256", "010", or "e112" match catalog codes "256", "10", or "e11.2".
+func ambByLineLookup(byLine map[string][]ambVeh, code string) []ambVeh {
+	if len(byLine) == 0 {
+		return nil
+	}
+	norm := ambNormLine(code)
+	if norm == "" {
+		return nil
+	}
+	if vs := byLine[norm]; len(vs) > 0 {
+		return vs
+	}
+	// Strip dots (e.g. "E11.2" -> "E112").
+	if nodot := strings.ReplaceAll(norm, ".", ""); nodot != norm {
+		if vs := byLine[nodot]; len(vs) > 0 {
+			return vs
+		}
+	}
+	// Strip leading l and/or leading zeros (e.g. "l0256" -> "256", "010" -> "10").
+	digits := strings.TrimPrefix(norm, "l")
+	trimmed := strings.TrimLeft(digits, "0")
+	if trimmed != "" && trimmed != norm {
+		if vs := byLine[trimmed]; len(vs) > 0 {
+			return vs
+		}
+	}
+	// Also try l-prefixed / zero-padded variants when catalog code is bare digits.
+	if trimmed != "" && trimmed == norm {
+		if vs := byLine["l"+trimmed]; len(vs) > 0 {
+			return vs
+		}
+		if len(trimmed) < 4 {
+			padded := "l" + strings.Repeat("0", 4-len(trimmed)) + trimmed
+			if vs := byLine[padded]; len(vs) > 0 {
+				return vs
+			}
+		}
+	}
+	return nil
+}
+
 // ambLineBuses returns the live GPS buses for one AMB / Moventis NAP /
 // Generalitat interurban line in the single-line view (/api/line/<agency>:<code>).
 // When multiple operators share a line code (e.g. amb:A1 vs moventis_sarbus:A1),
@@ -1530,7 +1619,7 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
 		return buses, 0
 	}
-	vs := snap.ByLine[ambNormLine(code)]
+	vs := ambByLineLookup(snap.ByLine, code)
 	if len(vs) == 0 {
 		return buses, 0
 	}

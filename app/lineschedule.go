@@ -355,7 +355,7 @@ func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *r
 			continue
 		}
 		d := haversineKm(srcLat, srcLon, lat, lon)
-		if d <= 20.0 && d < bestDist {
+		if d <= 15.0 && d < bestDist {
 			bestDist = d
 			bestCode = r.Code
 			bestProf = p

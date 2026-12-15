@@ -801,7 +801,7 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 	if asnap == nil || now.Sub(asnap.At) > ambVehMaxAge {
 		return nil, nil
 	}
-	vs := asnap.ByLine[ambNormLine(code)]
+	vs := ambByLineLookup(asnap.ByLine, code)
 	if len(vs) == 0 {
 		return nil, nil
 	}
