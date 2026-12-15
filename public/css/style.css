@@ -804,6 +804,46 @@ body {
   overflow: hidden;
 }
 
+.search-results-section {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0.45rem 0.75rem 0.25rem;
+  user-select: none;
+}
+
+.search-results-section:not(:first-child) {
+  margin-top: 0.35rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.search-result-stop-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.search-result-mini-badge {
+  display: inline-block;
+  font-size: 0.64rem;
+  font-weight: 800;
+  line-height: 1.25;
+  padding: 1px 5px;
+  border-radius: 3px;
+  vertical-align: middle;
+  margin-right: 0.25rem;
+}
+
 .search-result-badge {
   color: #fff;
   font-size: 0.75rem;
