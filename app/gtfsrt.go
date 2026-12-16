@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // GTFS Realtime data model (absent != zero via pointers or has flags).
@@ -811,20 +813,39 @@ func readInputBytes(target string) ([]byte, error) {
 	const maxBody = 32 * 1024 * 1024
 	var rc io.ReadCloser
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
-		req, err := http.NewRequest(http.MethodGet, target, nil)
-		if err != nil {
-			return nil, err
+		backoffKey := "gtfsrt_cli:" + upstreamHostKey(target)
+		cfg := upstreamBackoffConfig{
+			Base: 1 * time.Second,
+			Min:  500 * time.Millisecond,
+			Max:  15 * time.Second,
 		}
-		req.Header.Set("User-Agent", "arribo-gtfsrt/1")
-		resp, err := defaultHTTPClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode != http.StatusOK {
+		const maxAttempts = 3
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			if err := upstreamGuard.waitCooldown(context.Background(), backoffKey); err != nil {
+				return nil, err
+			}
+			req, err := http.NewRequest(http.MethodGet, target, nil)
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("User-Agent", "arribo-gtfsrt/1")
+			resp, err := defaultHTTPClient.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			if resp.StatusCode == http.StatusOK {
+				upstreamGuard.recordSuccess(backoffKey)
+				rc = resp.Body
+				break
+			}
+			status := resp.StatusCode
+			delay, retryable := upstreamGuard.recordResponse(backoffKey, resp, cfg)
 			resp.Body.Close()
-			return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
+			if retryable && attempt < maxAttempts && sleepWithContext(context.Background(), delay) {
+				continue
+			}
+			return nil, fmt.Errorf("HTTP status %d", status)
 		}
-		rc = resp.Body
 	} else {
 		f, err := os.Open(target)
 		if err != nil {

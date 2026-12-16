@@ -110,7 +110,7 @@ func parseGeotren(b []byte, at time.Time) (map[string]fgcUnit, error) {
 
 // pollGeotren refreshes the units with offset pagination; a failure keeps the
 // last snapshot (which ages out after fgcGeotrenMaxAge).
-func (p *rtPoller) pollGeotren(ctx context.Context) {
+func (p *rtPoller) pollGeotren(ctx context.Context) error {
 	now := time.Now()
 	merged := map[string]fgcUnit{}
 	const pageLimit = 100
@@ -128,7 +128,7 @@ func (p *rtPoller) pollGeotren(ctx context.Context) {
 		if err != nil {
 			if page == 0 {
 				log.Printf("[GTFS-RT] %s: geotren fetch failed: %v", p.src.AgencyID, err)
-				return
+				return err
 			}
 			break
 		}
@@ -136,7 +136,7 @@ func (p *rtPoller) pollGeotren(ctx context.Context) {
 		if err != nil {
 			if page == 0 {
 				log.Printf("[GTFS-RT] %s: geotren parse failed: %v", p.src.AgencyID, err)
-				return
+				return err
 			}
 			break
 		}
@@ -148,6 +148,7 @@ func (p *rtPoller) pollGeotren(ctx context.Context) {
 		}
 	}
 	p.geotren.Store(&merged)
+	return nil
 }
 
 // fgcUnitJSON is the additive "unit" key of an FGC train (nil when Geotren

@@ -47,6 +47,10 @@ func fetchTimetablePage(u string) (string, error) {
 		if (scheme != "http" && scheme != "https") || (host != allowedHost && !strings.HasSuffix(host, "."+allowedHost)) {
 			return "", errors.New("timetable redirect outside allowed host")
 		}
+		backoffKey := "scraper:" + host
+		if err := upstreamGuard.waitCooldown(ctx, backoffKey); err != nil {
+			return "", err
+		}
 		client := nodeRequestClient(pu.Hostname(), srcDataDir(), 30*time.Second)
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
@@ -67,9 +71,15 @@ func fetchTimetablePage(u string) (string, error) {
 			continue
 		}
 		if res.StatusCode != 200 {
+			upstreamGuard.recordResponse(backoffKey, res, upstreamBackoffConfig{
+				Base: 5 * time.Second,
+				Min:  2 * time.Second,
+				Max:  2 * time.Minute,
+			})
 			res.Body.Close()
 			return "", errors.New("HTTP " + strconv.Itoa(res.StatusCode) + " fetching timetable page")
 		}
+		upstreamGuard.recordSuccess(backoffKey)
 		raw, err := readBoundedBody(res.Body, defaultMaxBodyBytes)
 		res.Body.Close()
 		if err != nil {

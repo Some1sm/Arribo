@@ -22,7 +22,6 @@ import (
 	"io"
 	"log"
 	"math"
-	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -152,6 +151,7 @@ type sagalesPoller struct {
 	baseURL  string
 	cacheDir string
 	client   *http.Client
+	guard    *upstreamBackoff
 
 	mu          sync.RWMutex
 	lines       map[int]*sagalesLineMeta
@@ -527,6 +527,13 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 	return
 }
 
+func (p *sagalesPoller) backoffGuard() *upstreamBackoff {
+	if p != nil && p.guard != nil {
+		return p.guard
+	}
+	return upstreamGuard
+}
+
 func (p *sagalesPoller) fetch(ctx context.Context, routeID, dirID int, busOnly bool) ([]byte, error) {
 	u := fmt.Sprintf("%s/%d/%d", p.baseURL, routeID, dirID)
 	if busOnly {
@@ -548,18 +555,19 @@ func (p *sagalesPoller) fetch(ctx context.Context, routeID, dirID int, busOnly b
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), p.backoffGuard().now(), sagalesMaxBackoff)
+		return nil, &upstreamHTTPError{StatusCode: res.StatusCode, RetryAfter: ra, HasRetry: hasRA}
 	}
 	return io.ReadAll(io.LimitReader(res.Body, 4<<20))
 }
 
-func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantStatic bool) {
+func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantStatic bool) error {
 	body, err := p.fetch(ctx, routeID, dirID, !wantStatic)
 	if err != nil {
 		p.mu.Lock()
 		p.lastErr = err.Error()
 		p.mu.Unlock()
-		return
+		return err
 	}
 	now := time.Now()
 	p.mu.RLock()
@@ -575,7 +583,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		p.mu.Lock()
 		p.lastErr = err.Error()
 		p.mu.Unlock()
-		return
+		return err
 	}
 
 	p.mu.Lock()
@@ -702,6 +710,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		sort.Slice(merged, func(i, j int) bool { return merged[i].ArriveMs < merged[j].ArriveMs })
 		p.preds[k] = merged
 	}
+	return nil
 }
 
 func sagalesLineStopCount(lm *sagalesLineMeta) int {
@@ -1040,9 +1049,28 @@ func (p *sagalesPoller) saveCache() {
 	}
 }
 
+// sagalesNextGap computes the next inter-request delay for Sagalés, retaining
+// jitter during exponential error backoff and honoring Retry-After headers.
+func sagalesNextGap(guard *upstreamBackoff, key string, err error) time.Duration {
+	if guard == nil {
+		guard = upstreamGuard
+	}
+	if err == nil {
+		guard.recordSuccess(key)
+		return sagalesMinGap + time.Duration(guard.randFloat()*float64(sagalesJitterMs))*time.Millisecond
+	}
+	status, ra, hasRA := upstreamErrorMeta(err)
+	return guard.recordFailureWithRetryAfter(key, status, ra, hasRA, upstreamBackoffConfig{
+		Base: sagalesMinGap * 2,
+		Min:  sagalesMinGap,
+		Max:  sagalesMaxBackoff,
+	})
+}
+
 func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	defer wg.Done()
-	consecErr := 0
+	guard := p.backoffGuard()
+	backoffKey := "sagales:" + upstreamHostKey(p.baseURL)
 	dirtyCache := false
 	defer func() {
 		if dirtyCache {
@@ -1067,10 +1095,7 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 				if !poll {
 					continue
 				}
-				p.pollOne(ctx, id, d, wantStatic)
-				p.mu.RLock()
-				hasErr := p.lastErr != ""
-				p.mu.RUnlock()
+				pollErr := p.pollOne(ctx, id, d, wantStatic)
 				if wantStatic {
 					staticChanged = true
 					dirtyCache = true
@@ -1085,24 +1110,9 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 						lastPublish = time.Now()
 					}
 				}
-				gap := sagalesMinGap + time.Duration(rand.Intn(sagalesJitterMs))*time.Millisecond
-				if hasErr {
-					consecErr++
-					shift := consecErr
-					if shift > 6 {
-						shift = 6
-					}
-					gap = sagalesMinGap * time.Duration(1<<shift)
-					if gap > sagalesMaxBackoff {
-						gap = sagalesMaxBackoff
-					}
-				} else {
-					consecErr = 0
-				}
-				select {
-				case <-ctx.Done():
+				gap := sagalesNextGap(guard, backoffKey, pollErr)
+				if !sleepWithContext(ctx, gap) {
 					return
-				case <-time.After(gap):
 				}
 			}
 		}

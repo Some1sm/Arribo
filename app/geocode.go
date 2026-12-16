@@ -289,6 +289,10 @@ func acquireNominatimSlot(ctx context.Context) error {
 }
 
 func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]geocodeHit, error) {
+	backoffKey := "nominatim:" + upstreamHostKey(geocodeBase)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return nil, &httpStatusError{http.StatusTooManyRequests}
+	}
 	if err := acquireNominatimSlot(ctx); err != nil {
 		return nil, err
 	}
@@ -321,8 +325,14 @@ func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]ge
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
+			Base: 10 * time.Second,
+			Min:  5 * time.Second,
+			Max:  5 * time.Minute,
+		})
 		return nil, &httpStatusError{resp.StatusCode}
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 	if err != nil {
 		return nil, err

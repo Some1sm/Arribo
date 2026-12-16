@@ -240,7 +240,10 @@ type movPoller struct {
 	lineIDs   []int
 	primary   map[int]bool // primary lines polled every cycle (secondary-only stops every 2nd cycle)
 	dir       string       // cache directory
-	lastRetry time.Time    // last retryMissing (poller goroutine only)
+	baseURL   string       // optional override for tests (defaults to movBase)
+	client    *http.Client // optional override for tests (defaults to movHTTP)
+	guard     *upstreamBackoff
+	lastRetry time.Time // last retryMissing (poller goroutine only)
 	delays    *movDelayTracker
 	sched     *movSchedStore
 
@@ -398,19 +401,40 @@ func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, er
 	return p.doGet(ctx, path, false)
 }
 
+func (p *movPoller) backoffGuard() *upstreamBackoff {
+	if p != nil && p.guard != nil {
+		return p.guard
+	}
+	return upstreamGuard
+}
+
+func (p *movPoller) base() string {
+	if p != nil && p.baseURL != "" {
+		return p.baseURL
+	}
+	return movBase
+}
+
 func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) ([]byte, error) {
 	const movMaxBody = 8 << 20
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
+	base := p.base()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", movUserAgent)
 	req.Header.Set("Accept", "application/json")
-	resp, err := movHTTP.Do(req)
+	cli := p.client
+	if cli == nil {
+		cli = movHTTP
+	}
+	resp, err := cli.Do(req)
+	guard := p.backoffGuard()
+	now := guard.now()
 	p.mu.Lock()
 	p.stats.Requests++
 	if updateMinGap {
-		if end := time.Now().Add(p.effectiveGapLocked()); end.After(p.until) {
+		if end := now.Add(p.effectiveGapLocked()); end.After(p.until) {
 			p.until = end
 		}
 	}
@@ -419,20 +443,18 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 		return nil, err
 	}
 	defer resp.Body.Close()
+	backoffKey := "moventis:" + upstreamHostKey(base)
+	movCfg := upstreamBackoffConfig{
+		Base: movBackoffMin,
+		Min:  movBackoffMin / 2,
+		Max:  movBackoffMax,
+	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		// The site asked us to wait: honour Retry-After (seconds form; an
-		// HTTP-date or missing header falls back to the current backoff).
-		wait := movBackoffMin
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if n, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil && n > 0 {
-				wait = time.Duration(n) * time.Second
-				if wait > movBackoffMax {
-					wait = movBackoffMax
-				}
-			}
-		}
+		raHeader := resp.Header.Get("Retry-After")
+		ra, hasRA := parseRetryAfter(raHeader, now, movBackoffMax)
+		wait := guard.recordFailureWithRetryAfter(backoffKey, resp.StatusCode, ra, hasRA, movCfg)
 		p.mu.Lock()
-		until := time.Now().Add(wait)
+		until := now.Add(wait)
 		if until.After(p.until) {
 			p.until = until
 		}
@@ -440,7 +462,26 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 			p.throttledUntil = until
 		}
 		p.mu.Unlock()
-		return nil, errMovRateLimited
+		return nil, fmt.Errorf("%w: %w", errMovRateLimited, &upstreamHTTPError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: ra,
+			HasRetry:   hasRA,
+		})
+	}
+	if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
+		raHeader := resp.Header.Get("Retry-After")
+		ra, hasRA := parseRetryAfter(raHeader, now, movBackoffMax)
+		wait := guard.recordFailureWithRetryAfter(backoffKey, resp.StatusCode, ra, hasRA, movCfg)
+		p.mu.Lock()
+		if until := now.Add(wait); until.After(p.until) {
+			p.until = until
+		}
+		p.mu.Unlock()
+		return nil, &upstreamHTTPError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: ra,
+			HasRetry:   hasRA,
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, movMaxBody+1))
 	if err != nil {
@@ -450,21 +491,23 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 		return nil, fmt.Errorf("response body exceeded %d bytes", movMaxBody)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode}
 	}
 	return body, nil
 }
 
-// throttled records a placeholder answer and lengthens the backoff. The
-// polite gap floor grows with it (up to movMaxMinGap) so recovery does not
-// resume at the rate that earned the throttle; ok() restores it once the
-// site has been quiet for a while.
+// throttled records a placeholder answer or HTTP 429 and lengthens the backoff
+// with full jitter. The polite gap floor grows with it (up to movMaxMinGap) so
+// recovery does not resume at the rate that earned the throttle; ok() restores
+// it once the site has been quiet for a while.
 func (p *movPoller) throttled() {
+	guard := p.backoffGuard()
+	now := guard.now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stats.Throttled++
 	p.okStreak = 0
-	p.lastThrottle = time.Now()
+	p.lastThrottle = now
 	if p.backoff == 0 {
 		log.Printf("[Moventis] the site is holding requests back; waiting %s", movBackoffMin)
 	}
@@ -482,9 +525,18 @@ func (p *movPoller) throttled() {
 			p.minGap = movMaxMinGap
 		}
 	}
-	until := time.Now().Add(p.backoff)
-	p.until = until
-	p.throttledUntil = until
+	floor := p.backoff / 2
+	if floor < movBackoffMin/2 {
+		floor = movBackoffMin / 2
+	}
+	delay := floor + time.Duration(guard.randFloat()*float64(p.backoff-floor))
+	until := now.Add(delay)
+	if until.After(p.until) {
+		p.until = until
+	}
+	if until.After(p.throttledUntil) {
+		p.throttledUntil = until
+	}
 }
 
 // ok records a good answer. One good answer does not clear the penalty: the
@@ -493,6 +545,7 @@ func (p *movPoller) throttled() {
 // (hysteresis, so a single lucky response does not resume the rate that
 // earned the throttle and get throttled again).
 func (p *movPoller) ok() {
+	p.backoffGuard().recordSuccess("moventis:" + upstreamHostKey(p.base()))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stats.LastOK = time.Now()
@@ -1555,7 +1608,9 @@ func (p *movPoller) run(ctx context.Context) {
 			asked++
 			body, err := p.get(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", sm.StopID, sm.LineID))
 			if err != nil {
-				if ctx.Err() == nil {
+				if errors.Is(err, errMovRateLimited) {
+					p.throttled()
+				} else if ctx.Err() == nil {
 					p.failed(err)
 				}
 				continue

@@ -231,6 +231,10 @@ func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
 	if c.soap != nil {
 		return c.soap(action, soapXML)
 	}
+	backoffKey := "siri:" + strings.ToLower(c.hostname)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return http.StatusServiceUnavailable, "", errors.New("SIRI upstream in cooldown")
+	}
 	req, err := http.NewRequest("POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
 	if err != nil {
 		return 0, "", err
@@ -244,6 +248,11 @@ func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
 		return 0, "", wrapNodeErr(err)
 	}
 	defer resp.Body.Close()
+	upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
+		Base: 10 * time.Second,
+		Min:  5 * time.Second,
+		Max:  2 * time.Minute,
+	})
 	body, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
 	if err != nil {
 		return 0, "", wrapNodeErr(err)

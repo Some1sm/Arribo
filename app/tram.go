@@ -17,7 +17,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -58,11 +57,19 @@ type tramTokenCache struct {
 	clientID     string
 	clientSecret string
 	client       *http.Client
+	guard        *upstreamBackoff
 
 	mu        sync.Mutex
 	refreshMu sync.Mutex
 	header    string
 	expires   time.Time
+}
+
+func (c *tramTokenCache) backoffGuard() *upstreamBackoff {
+	if c != nil && c.guard != nil {
+		return c.guard
+	}
+	return upstreamGuard
 }
 
 func (c *tramTokenCache) token(ctx context.Context) (string, error) {
@@ -83,6 +90,17 @@ func (c *tramTokenCache) token(ctx context.Context) (string, error) {
 		return h, nil
 	}
 	c.mu.Unlock()
+
+	guard := c.backoffGuard()
+	backoffKey := "tram_oauth:" + upstreamHostKey(c.tokenURL)
+	if rem := guard.cooldownRemaining(backoffKey); rem > 0 {
+		return "", &upstreamHTTPError{
+			StatusCode: http.StatusTooManyRequests,
+			RetryAfter: rem,
+			HasRetry:   true,
+			Prefix:     "tram token ",
+		}
+	}
 
 	form := url.Values{}
 	form.Set("grant_type", "client_credentials")
@@ -106,8 +124,23 @@ func (c *tramTokenCache) token(ctx context.Context) (string, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("tram token HTTP %d", res.StatusCode)
+		const tramTokenMaxBackoff = 10 * time.Minute
+		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), guard.now(), tramTokenMaxBackoff)
+		if isRetryableHTTPStatus(res.StatusCode) {
+			guard.recordFailureWithRetryAfter(backoffKey, res.StatusCode, ra, hasRA, upstreamBackoffConfig{
+				Base: 30 * time.Second,
+				Min:  10 * time.Second,
+				Max:  tramTokenMaxBackoff,
+			})
+		}
+		return "", &upstreamHTTPError{
+			StatusCode: res.StatusCode,
+			RetryAfter: ra,
+			HasRetry:   hasRA,
+			Prefix:     "tram token ",
+		}
 	}
+	guard.recordSuccess(backoffKey)
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return "", errors.New("tram token read failed")

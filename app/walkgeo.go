@@ -171,6 +171,10 @@ func (pr *pedestrianRouter) fetchRoute(from, to []float64) (*walkResult, error) 
 		href += "/"
 	}
 	endpoint := strings.TrimSuffix(href, "/") + "/v2/directions/foot-walking/geojson"
+	backoffKey := "ors:" + upstreamHostKey(endpoint)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return nil, errors.New("Walking provider unavailable")
+	}
 	body := toJSON(O("coordinates", []any{[]any{from[1], from[0]}, []any{to[1], to[0]}}))
 	ctx, cancel := context.WithTimeout(context.Background(), pr.timeout)
 	defer cancel()
@@ -188,8 +192,14 @@ func (pr *pedestrianRouter) fetchRoute(from, to []float64) (*walkResult, error) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
+			Base: 15 * time.Second,
+			Min:  5 * time.Second,
+			Max:  5 * time.Minute,
+		})
 		return nil, errors.New("Walking provider unavailable")
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	text, err := readBoundedBody(resp.Body, 262144)
 	if err != nil {
 		return nil, errors.New("Walking response too large")
@@ -345,6 +355,10 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 	}
 
 	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&lat=" + strconv.FormatFloat(mataroLat, 'f', -1, 64) + "&lon=" + strconv.FormatFloat(mataroLon, 'f', -1, 64) + "&bbox=2.30,41.48,2.58,41.62&limit=15"
+	backoffKey := "photon:" + upstreamHostKey(u)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return []*Obj{}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -358,8 +372,14 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
+			Base: 15 * time.Second,
+			Min:  5 * time.Second,
+			Max:  5 * time.Minute,
+		})
 		return []*Obj{}
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	text, err := readBoundedBody(resp.Body, 1<<20)
 	if err != nil {
 		return []*Obj{}

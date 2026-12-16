@@ -148,6 +148,11 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 	}
 	reusStopCache.mu.Unlock()
 
+	backoffKey := "reus:" + upstreamHostKey(reusLiveBaseURL)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return 0, false
+	}
+
 	u := fmt.Sprintf("%s/%s/%s", reusLiveBaseURL, url.PathEscape(code), url.PathEscape(numID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -161,8 +166,14 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
+			Base: 15 * time.Second,
+			Min:  5 * time.Second,
+			Max:  5 * time.Minute,
+		})
 		return 0, false
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
 	if err != nil {
 		return 0, false
