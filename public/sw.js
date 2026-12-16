@@ -1,7 +1,9 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v192';
+const CACHE_NAME = 'arribo-mataro-cache-v193';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.192';
+const VERSION = '9.4.193';
+const DATA_CACHE_TTL_MS = 86400000;
+const PER_ENDPOINT_CAP = 32;
 const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
@@ -31,6 +33,12 @@ self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('arribo-mataro-cache-') && ![CACHE_NAME, DATA_CACHE].includes(key)).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 const offline = () => new Response('Sense connexió', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+const isExpiredDataEntry = (response, now = Date.now()) => {
+  const raw = response.headers.get('X-Arribo-Cached-At');
+  if (raw === null || raw.trim() === '') return false;
+  const cachedAt = Number(raw);
+  return Number.isFinite(cachedAt) && now - cachedAt >= DATA_CACHE_TTL_MS;
+};
 
 self.addEventListener('fetch', event => {
   const request = event.request;
@@ -43,22 +51,37 @@ self.addEventListener('fetch', event => {
       try {
         const response = await fetch(request);
         if (response.ok) {
+          const now = Date.now();
           const headers = new Headers(response.headers);
-          headers.set('X-Arribo-Cached-At', String(Date.now()));
+          headers.set('X-Arribo-Cached-At', String(now));
           const copy = new Response(await response.clone().arrayBuffer(), { status: response.status, headers });
           await cache.delete(request);
           await cache.put(request, copy);
-          // Trim DATA_CACHE per endpoint pathname; never evict /api/lines.
-          const PER_ENDPOINT_CAP = 32;
+          // Prune expired entries and trim DATA_CACHE oldest-first per pathname; never evict /api/lines.
           const keys = await cache.keys();
+          const nonLineKeys = keys.filter(key => new URL(key.url).pathname !== '/api/lines');
+          const matched = await Promise.all(nonLineKeys.map(key => cache.match(key)));
           const perPath = new Map();
           const evictions = [];
-          for (const key of keys) {
+          for (let i = 0; i < nonLineKeys.length; i++) {
+            const key = nonLineKeys[i];
+            const entry = matched[i];
+            if (!entry) continue;
+            if (isExpiredDataEntry(entry, now)) {
+              evictions.push(cache.delete(key));
+              continue;
+            }
             const path = new URL(key.url).pathname;
-            if (path === '/api/lines') continue;
-            const count = (perPath.get(path) || 0) + 1;
-            perPath.set(path, count);
-            if (count > PER_ENDPOINT_CAP) evictions.push(cache.delete(key));
+            let group = perPath.get(path);
+            if (!group) {
+              group = [];
+              perPath.set(path, group);
+            }
+            group.push(key);
+          }
+          for (const group of perPath.values()) {
+            const excess = group.length - PER_ENDPOINT_CAP;
+            for (let i = 0; i < excess; i++) evictions.push(cache.delete(group[i]));
           }
           await Promise.all(evictions);
         }
@@ -66,8 +89,11 @@ self.addEventListener('fetch', event => {
       } catch {
         const cached = await cache.match(request);
         if (!cached) return offline();
-        const cachedAt = Number(cached.headers.get('X-Arribo-Cached-At'));
-        return (!Number.isFinite(cachedAt) || Date.now() - cachedAt < 86400000) ? cached : offline();
+        if (isExpiredDataEntry(cached, Date.now())) {
+          await cache.delete(request);
+          return offline();
+        }
+        return cached;
       }
     })());
     return;
