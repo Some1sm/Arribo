@@ -17,6 +17,7 @@ concurrency:
 jobs:
   go:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: app
@@ -50,6 +51,7 @@ jobs:
 
   go-race:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: app
@@ -71,6 +73,7 @@ jobs:
 
   node:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       ARRIBO_LIVE_TESTS: ${{ github.event_name != 'pull_request' && '1' || '0' }}
     steps:
