@@ -193,6 +193,7 @@ func TestFetchResolvedAuthResetsOnlyOn401And403(t *testing.T) {
 		http.Error(w, "err", st)
 	}))
 	defer feedSrv.Close()
+	withTestRTTransport(t, feedSrv.Client().Transport)
 
 	tc := &tramTokenCache{
 		tokenURL:     tokenSrv.URL,

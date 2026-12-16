@@ -178,6 +178,7 @@ func TestGironaAppBusDirTornadaAndTeisaDepartures(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 
 	origURL := gironaAppBusURL
 	gironaAppBusURL = srv.URL
@@ -250,6 +251,7 @@ func TestGironaTeisaBusLineBusesAndRailLineDetails(t *testing.T) {
 		_, _ = w.Write([]byte(`{"contingut":"<div>4 minuts</div>"}`))
 	}))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 
 	origURL := gironaAppBusURL
 	gironaAppBusURL = srv.URL

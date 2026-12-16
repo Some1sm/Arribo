@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,16 @@ import (
 	"testing"
 	"time"
 )
+
+// withTestRTTransport temporarily overrides rtHTTP.Transport so unit tests
+// using local httptest.NewServer instances can reach loopback without
+// weakening production rtHTTP defaults.
+func withTestRTTransport(t *testing.T, tr http.RoundTripper) {
+	t.Helper()
+	orig := rtHTTP.Transport
+	rtHTTP.Transport = tr
+	t.Cleanup(func() { rtHTTP.Transport = orig })
+}
 
 type zeroReader struct{}
 
@@ -298,6 +311,7 @@ func TestPollTrips(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 
 	// vehicleURL == nil enables tripVehicles population.
 	p := &rtPoller{
@@ -424,6 +438,7 @@ func TestPollTrips(t *testing.T) {
 			_, _ = w.Write(histFeed)
 		}))
 		defer hsrv.Close()
+		withTestRTTransport(t, hsrv.Client().Transport)
 
 		hp := &rtPoller{
 			src: rtSource{
@@ -509,6 +524,7 @@ func TestPollVehicles(t *testing.T) {
 			}
 		}))
 		defer srv.Close()
+		withTestRTTransport(t, srv.Client().Transport)
 
 		p := &rtPoller{
 			src: rtSource{
@@ -604,6 +620,7 @@ func TestRtFetchAuth(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 
 	// Forward Authorization header and User-Agent.
 	b, err := rtFetchAuth(ctx, srv.URL+"/ok?key=secret-query", secretToken)
@@ -721,6 +738,7 @@ func TestRtFetchResolvedAuth(t *testing.T) {
 		_, _ = w.Write([]byte("ok-bytes"))
 	}))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 
 	cases := []struct {
 		name      string
@@ -837,13 +855,13 @@ func TestFgcFileURL(t *testing.T) {
 
 	// 3. Invalidate clears cache so next resolve fetches updated URL.
 	invalidate()
-	nextBody = `{"results":[{"file":{"url":"https://dadesobertes.fgc.cat/files/v2.pb"}}]}`
+	nextBody = `{"results":[{"file":{"url":"https://www.fgc.cat/files/v2.pb"}}]}`
 	u3, err := resolve(ctx)
-	if err != nil || u3 != "https://dadesobertes.fgc.cat/files/v2.pb" || calls != 2 {
+	if err != nil || u3 != "https://www.fgc.cat/files/v2.pb" || calls != 2 {
 		t.Fatalf("post-invalidate resolve = (%q, %v), calls=%d", u3, err, calls)
 	}
 
-	// 4. Error responses do not populate cache.
+	// 4. Error responses and untrusted URLs do not populate cache or leak the URL.
 	invalidate()
 	badCases := []struct {
 		name   string
@@ -855,16 +873,235 @@ func TestFgcFileURL(t *testing.T) {
 		{"invalid JSON", http.StatusOK, "{not-json", "dataset record has no file url"},
 		{"empty results", http.StatusOK, `{"results":[]}`, "dataset record has no file url"},
 		{"empty file url", http.StatusOK, `{"results":[{"file":{"url":""}}]}`, "dataset record has no file url"},
+		{"http scheme", http.StatusOK, `{"results":[{"file":{"url":"http://dadesobertes.fgc.cat/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"non-FGC host", http.StatusOK, `{"results":[{"file":{"url":"https://evil.example/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"suffix spoof host", http.StatusOK, `{"results":[{"file":{"url":"https://evil-fgc.cat/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"prefix spoof host", http.StatusOK, `{"results":[{"file":{"url":"https://fgc.cat.evil.example/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"loopback IP", http.StatusOK, `{"results":[{"file":{"url":"https://127.0.0.1/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"metadata IP", http.StatusOK, `{"results":[{"file":{"url":"https://169.254.169.254/latest/meta-data/"}}]}`, "untrusted fgc file url"},
+		{"userinfo credentials", http.StatusOK, `{"results":[{"file":{"url":"https://user:pass@dadesobertes.fgc.cat/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"userinfo host confusion", http.StatusOK, `{"results":[{"file":{"url":"https://dadesobertes.fgc.cat@evil.example/files/v1.pb"}}]}`, "untrusted fgc file url"},
+		{"opaque url", http.StatusOK, `{"results":[{"file":{"url":"https:dadesobertes.fgc.cat/files/v1.pb"}}]}`, "untrusted fgc file url"},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
+			beforeCalls := calls
 			nextStatus = tc.status
 			nextBody = tc.body
-			if _, err := resolve(ctx); err == nil || err.Error() != tc.want {
+			_, err := resolve(ctx)
+			if err == nil || err.Error() != tc.want {
 				t.Fatalf("got err=%v, want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "evil") || strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), "169.254") || strings.Contains(err.Error(), "pass") {
+				t.Fatalf("error leaked URL or credentials: %q", err.Error())
+			}
+			if calls != beforeCalls+1 {
+				t.Fatalf("expected uncached fetch, calls=%d want %d", calls, beforeCalls+1)
 			}
 		})
 	}
+}
+
+func TestRtHTTPHardening(t *testing.T) {
+	t.Run("transport and client defaults", func(t *testing.T) {
+		tr, ok := rtHTTP.Transport.(*http.Transport)
+		if !ok || tr == nil {
+			t.Fatalf("expected *http.Transport on rtHTTP, got %T", rtHTTP.Transport)
+		}
+		if tr.Proxy != nil {
+			t.Fatal("expected Proxy to be nil on rtHTTP transport")
+		}
+		if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+			t.Fatalf("expected TLS MinVersion >= TLS 1.2, got %+v", tr.TLSClientConfig)
+		}
+		if tr.DialContext == nil {
+			t.Fatal("expected custom DialContext on rtHTTP transport")
+		}
+		if rtHTTP.CheckRedirect == nil {
+			t.Fatal("expected CheckRedirect on rtHTTP")
+		}
+	})
+
+	t.Run("isBlockedOutboundIP classification", func(t *testing.T) {
+		blocked := []string{
+			"127.0.0.1",
+			"127.255.255.254",
+			"::1",
+			"10.0.0.1",
+			"172.16.0.1",
+			"192.168.1.1",
+			"fc00::1",
+			"fd12:3456:789a::1",
+			"169.254.169.254",
+			"fe80::1",
+			"fe80::1%eth0",
+			"224.0.0.1",
+			"ff02::1",
+			"0.0.0.0",
+			"0.1.2.3",
+			"::",
+			"100.64.0.1",
+			"::ffff:127.0.0.1",
+			"::ffff:169.254.169.254",
+			"::ffff:10.0.0.1",
+		}
+		for _, raw := range blocked {
+			ip := netip.MustParseAddr(raw)
+			if !isBlockedOutboundIP(ip) {
+				t.Errorf("isBlockedOutboundIP(%s) = false, want true", raw)
+			}
+		}
+		allowed := []string{
+			"1.1.1.1",
+			"8.8.8.8",
+			"2606:4700:4700::1111",
+			"::ffff:1.1.1.1",
+		}
+		for _, raw := range allowed {
+			ip := netip.MustParseAddr(raw)
+			if isBlockedOutboundIP(ip) {
+				t.Errorf("isBlockedOutboundIP(%s) = true, want false", raw)
+			}
+		}
+	})
+
+	t.Run("default rtHTTP rejects loopback httptest server", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write([]byte("should-not-reach"))
+		}))
+		defer srv.Close()
+
+		_, err := rtFetch(context.Background(), srv.URL+"/secret?token=abc")
+		if err == nil {
+			t.Fatal("expected loopback request to be rejected, got nil")
+		}
+		if !strings.Contains(err.Error(), "non-public") {
+			t.Fatalf("unexpected error: %q", err.Error())
+		}
+		if strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("error leaked URL or IP: %q", err.Error())
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("loopback server received %d hits, want 0", hits.Load())
+		}
+	})
+
+	t.Run("safe dialer rejects private DNS answers", func(t *testing.T) {
+		cases := []struct {
+			name string
+			ips  []netip.Addr
+		}{
+			{"loopback", []netip.Addr{netip.MustParseAddr("127.0.0.1")}},
+			{"private", []netip.Addr{netip.MustParseAddr("10.0.0.5")}},
+			{"link-local metadata", []netip.Addr{netip.MustParseAddr("169.254.169.254")}},
+			{"mixed public and private", []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("192.168.1.10")}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				dial := newSafeDialContext(nil, func(context.Context, string, string) ([]netip.Addr, error) {
+					return tc.ips, nil
+				})
+				conn, err := dial(context.Background(), "tcp", "internal.example:443")
+				if conn != nil {
+					_ = conn.Close()
+				}
+				if !errors.Is(err, errBlockedOutboundAddress) {
+					t.Fatalf("err = %v, want %v", err, errBlockedOutboundAddress)
+				}
+			})
+		}
+	})
+
+	t.Run("rtCheckRedirect limits schemes downgrade and strips Authorization", func(t *testing.T) {
+		initialReq, _ := http.NewRequest(http.MethodGet, "https://dadesobertes.fgc.cat/api/v1", nil)
+
+		// Enforce 10-redirect cap.
+		via10 := make([]*http.Request, rtMaxRedirects)
+		for i := range via10 {
+			via10[i] = initialReq
+		}
+		nextReq, _ := http.NewRequest(http.MethodGet, "https://dadesobertes.fgc.cat/api/next", nil)
+		if err := rtCheckRedirect(nextReq, via10); err == nil {
+			t.Fatal("expected error at 10 redirects")
+		}
+
+		// Reject HTTPS-to-HTTP downgrade and non-HTTPS schemes.
+		httpReq, _ := http.NewRequest(http.MethodGet, "http://dadesobertes.fgc.cat/files/v1.pb", nil)
+		if err := rtCheckRedirect(httpReq, []*http.Request{initialReq}); err == nil || !strings.Contains(err.Error(), "downgrade") {
+			t.Fatalf("expected downgrade error, got %v", err)
+		}
+		for _, rawURL := range []string{"file:///etc/passwd", "ftp://dadesobertes.fgc.cat/feed.pb", "https://user:pass@dadesobertes.fgc.cat/feed.pb"} {
+			badReq, _ := http.NewRequest(http.MethodGet, rawURL, nil)
+			if err := rtCheckRedirect(badReq, []*http.Request{initialReq}); err == nil {
+				t.Fatalf("expected redirect target %q to be rejected", rawURL)
+			}
+		}
+
+		// Same-origin HTTPS redirect preserves Authorization.
+		sameReq, _ := http.NewRequest(http.MethodGet, "https://dadesobertes.fgc.cat/files/v2.pb", nil)
+		sameReq.Header.Set("Authorization", "Bearer tok-same")
+		sameReq.Header.Set("User-Agent", "arribo-gtfsrt/1")
+		if err := rtCheckRedirect(sameReq, []*http.Request{initialReq}); err != nil {
+			t.Fatalf("same-origin https redirect failed: %v", err)
+		}
+		if got := sameReq.Header.Get("Authorization"); got != "Bearer tok-same" {
+			t.Fatalf("same-origin Authorization = %q, want preserved", got)
+		}
+
+		// Cross-origin HTTPS redirect strips Authorization and other auth headers.
+		crossReq, _ := http.NewRequest(http.MethodGet, "https://cdn.example.com/files/v2.pb", nil)
+		crossReq.Header.Set("Authorization", "Bearer tok-secret")
+		crossReq.Header.Set("ApiKey", "key-secret")
+		crossReq.Header.Set("Cookie", "sid=secret")
+		crossReq.Header.Set("User-Agent", "arribo-gtfsrt/1")
+		if err := rtCheckRedirect(crossReq, []*http.Request{initialReq}); err != nil {
+			t.Fatalf("cross-origin https redirect failed: %v", err)
+		}
+		for _, h := range []string{"Authorization", "ApiKey", "Cookie"} {
+			if got := crossReq.Header.Get(h); got != "" {
+				t.Fatalf("header %s not stripped on cross-origin redirect: %q", h, got)
+			}
+		}
+		if got := crossReq.Header.Get("User-Agent"); got != "arribo-gtfsrt/1" {
+			t.Fatalf("User-Agent = %q, want %q", got, "arribo-gtfsrt/1")
+		}
+	})
+
+	t.Run("rtFetchAuth blocks HTTPS-to-HTTP redirect end-to-end", func(t *testing.T) {
+		var httpHits atomic.Int32
+		httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpHits.Add(1)
+			_, _ = w.Write([]byte("should-not-be-fetched"))
+		}))
+		defer httpTarget.Close()
+
+		httpsOrigin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, httpTarget.URL+"/downgraded.pb", http.StatusFound)
+		}))
+		defer httpsOrigin.Close()
+
+		pool := x509.NewCertPool()
+		pool.AddCert(httpsOrigin.Certificate())
+		tr := newTransport(pool)
+		withTestRTTransport(t, tr)
+		t.Cleanup(func() { tr.CloseIdleConnections() })
+
+		_, err := rtFetchAuth(context.Background(), httpsOrigin.URL+"/start", "Bearer secret-tok")
+		if err == nil {
+			t.Fatal("expected HTTPS-to-HTTP redirect to fail, got nil")
+		}
+		if !strings.Contains(err.Error(), "downgrade") {
+			t.Fatalf("expected downgrade error, got %q", err.Error())
+		}
+		if strings.Contains(err.Error(), httpTarget.URL) || strings.Contains(err.Error(), httpsOrigin.URL) || strings.Contains(err.Error(), "secret-tok") {
+			t.Fatalf("error leaked URL or token: %q", err.Error())
+		}
+		if httpHits.Load() != 0 {
+			t.Fatalf("downgraded HTTP target received %d hits, want 0", httpHits.Load())
+		}
+	})
 }
 
 func TestTrackVisits(t *testing.T) {
