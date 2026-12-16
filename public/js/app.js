@@ -256,18 +256,49 @@ class TransitApp {
     }
   }
 
+  ensureMapController() {
+    if (this.mapController) return this.mapController;
+    const MapCtor = typeof TransitMap === 'function' ? TransitMap : window.TransitMap;
+    if (typeof MapCtor !== 'function') return null;
+    if (!document.getElementById('map-container')) return null;
+    this.mapController = new MapCtor('map-container');
+    if (this.currentTheme && typeof this.mapController.setTheme === 'function') {
+      this.mapController.setTheme(this.currentTheme);
+    }
+    return this.mapController;
+  }
+
+  _catalogSignature(lines, operators) {
+    try {
+      return JSON.stringify({
+        lines: Array.isArray(lines) ? lines : [],
+        operators: Array.isArray(operators) ? operators : []
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  findCatalogLine(lineId) {
+    if (!lineId) return null;
+    const railLine = this.railCatalogLine(lineId);
+    if (railLine) return railLine.openable ? railLine : null;
+    return (this.availableLines || []).find(l =>
+      String(l.id).toLowerCase() === String(lineId).toLowerCase() ||
+      String(l.code).toLowerCase() === String(lineId).toLowerCase()
+    ) || null;
+  }
+
   async init() {
     console.log('🚀 Initializing Arribo! Multi-Line Universal Engine...');
 
     try {
-      // 1. Initialize Map
-      this.mapController = new TransitMap('map-container');
-      this.mapController.setTheme(this.currentTheme);
+      // 1. Hydrate catalog synchronously from localStorage (or emergency fallback)
+      //    and parse the URL hash before any network await.
+      this.hydrateLinesFromCache();
+      this.parseUrlHash();
 
-      // 2. Start fetching catalog immediately while wiring UI, observer & SSE in parallel
-      const linesPromise = this.fetchLines();
-
-      // 3. Setup DOM Listeners, Landing Page & Controls
+      // 2. Setup DOM Listeners, Landing Page & Controls
       this.setupEventListeners();
       this.setupLandingControls();
       this.setupAudio();
@@ -275,21 +306,20 @@ class TransitApp {
       // actually scrolled into view.
       this.setupNetworkMapObserver();
       this.startAnimationLoop();
-      this.setupFleetStream();
 
-      await linesPromise;
-      this.parseUrlHash();
+      // 3. Refresh catalog in the background without blocking warm-cache boot.
+      const linesPromise = this.fetchLines();
 
       // 4. Initial Route or Landing View Routing
       if (this.activeLineId) {
-        // Validate the hash-resolved line actually exists — otherwise show a
-        // friendly 'not found' popup instead of an eternal loading screen.
-        // A rail line exists when the catalog lists it as openable.
-        const railLine = this.railCatalogLine(this.activeLineId);
-        const lineObj = (railLine && railLine.openable ? railLine : null) || (railLine ? null : this.availableLines.find(l => 
-          String(l.id).toLowerCase() === String(this.activeLineId).toLowerCase() || 
-          String(l.code).toLowerCase() === String(this.activeLineId).toLowerCase()
-        ));
+        // Validate the hash-resolved line actually exists — otherwise wait for
+        // /api/lines before showing a 'not found' popup (handles cold cache).
+        let lineObj = this.findCatalogLine(this.activeLineId);
+        if (!lineObj) {
+          await linesPromise;
+          this.parseUrlHash();
+          lineObj = this.findCatalogLine(this.activeLineId);
+        }
         if (!lineObj) {
           this.showLineNotFoundModal(this.activeLineId);
           this.activeLineId = null;
@@ -310,7 +340,7 @@ class TransitApp {
         this.renderLandingLines();
       }
 
-      // 5. Start Polling
+      // 5. Start Polling & initial upstream outage check
       this.checkUpstreamStatus();
       this.startAutoRefresh();
     } catch (err) {
@@ -485,6 +515,7 @@ class TransitApp {
     this.updateHeaderFavoritesBadge();
 
     this.resumeNetworkMap();
+    this.syncFleetStream();
   }
 
   showActiveLineView() {
@@ -505,8 +536,9 @@ class TransitApp {
     // animation loop so only the single-line map is doing per-frame work.
     this.pauseNetworkMap();
 
-    if (this.mapController) {
-      this.mapController.invalidateSize();
+    const mapController = this.ensureMapController();
+    if (mapController) {
+      mapController.invalidateSize();
       setTimeout(() => {
         this.mapController?.invalidateSize();
         this.mapController?.fitRouteBounds();
@@ -516,6 +548,7 @@ class TransitApp {
         this.mapController?.fitRouteBounds();
       }, 350);
     }
+    this.syncFleetStream();
   }
 
   navigateToLanding() {
@@ -532,7 +565,7 @@ class TransitApp {
   // 1. UNIVERSAL LINE NAVIGATION & CONTROLLER
   // ==========================================
 
-  async fetchLines() {
+  hydrateLinesFromCache() {
     const defaultEmergencyLines = [
       { id: '1', code: 'L1', name: 'Línia 1 - Circular Mataró', color: '#ff00ff', textColor: '#09090b', agency: 'Mataró Bus (Avanza)', agencyId: 'mataro', group: 'mataro', directions: [{ dirId: '0', name: 'Circular' }] },
       { id: '2', code: 'L2', name: 'Línia 2 - Circular Mataró', color: '#804000', textColor: '#ffffff', agency: 'Mataró Bus (Avanza)', agencyId: 'mataro', group: 'mataro', directions: [{ dirId: '0', name: 'Circular' }] },
@@ -544,25 +577,37 @@ class TransitApp {
       { id: '8', code: 'L8', name: 'Línia 8 - Estació Rodalies - Galícia', color: '#008040', textColor: '#ffffff', agency: 'Mataró Bus (Avanza)', agencyId: 'mataro', group: 'mataro', directions: [{ dirId: '0', name: 'Cap a Galícia' }, { dirId: '1', name: 'Cap a Estació' }] }
     ];
 
-    const cachedLinesStr = localStorage.getItem('arribo_lines_cache');
-    if (cachedLinesStr) {
-      try {
+    let hydratedFromStorage = false;
+    try {
+      const cachedLinesStr = localStorage.getItem('arribo_lines_cache');
+      if (cachedLinesStr) {
         const cached = JSON.parse(cachedLinesStr);
         if (Array.isArray(cached) && cached.length > 0) {
           this.availableLines = cached.filter(l => l.trackable !== false);
           this.catalogAllLines = cached;
+          hydratedFromStorage = true;
         }
-      } catch {}
-    }
+      }
+    } catch {}
 
-    if (!this.availableLines || this.availableLines.length === 0) {
+    if (!hydratedFromStorage || !this.availableLines || this.availableLines.length === 0) {
       this.availableLines = defaultEmergencyLines;
+      this.catalogAllLines = defaultEmergencyLines;
     }
     try {
       const cachedOps = JSON.parse(localStorage.getItem('arribo_operators_cache') || 'null');
       if (Array.isArray(cachedOps)) this.availableOperators = cachedOps;
     } catch {}
+
+    this._catalogHydrated = true;
+    this._catalogPayloadSignature = this._catalogSignature(this.catalogAllLines, this.availableOperators);
     this.applyCatalog();
+  }
+
+  async fetchLines() {
+    if (!this._catalogHydrated) {
+      this.hydrateLinesFromCache();
+    }
 
     // Fast non-blocking fetch to update the catalog in background
     try {
@@ -574,21 +619,27 @@ class TransitApp {
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.lines) && json.lines.length > 0) {
+          const nextOperators = Array.isArray(json.operators) ? json.operators : (this.availableOperators || []);
+          const nextSignature = this._catalogSignature(json.lines, nextOperators);
+          const catalogChanged = nextSignature !== this._catalogPayloadSignature;
+
           // All lines colour badges anywhere; only trackable ones (with a live
           // line view) are listed, filtered and drawn on the network map.
           this.catalogAllLines = json.lines;
           this.availableLines = json.lines.filter(l => l.trackable !== false);
           if (Array.isArray(json.operators)) this.availableOperators = json.operators;
+          this._catalogPayloadSignature = nextSignature;
           try {
             localStorage.setItem('arribo_lines_cache', JSON.stringify(json.lines));
             if (Array.isArray(json.operators)) localStorage.setItem('arribo_operators_cache', JSON.stringify(json.operators));
           } catch {}
-          this.applyCatalog();
+          if (catalogChanged) {
+            this.applyCatalog();
+          }
           if (this.activeLineId) {
-        this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
-        if (this._scheduleData) this.renderLineSchedule?.();
-      }
-      if (!this.activeLineId) {
+            this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
+            if (this._scheduleData) this.renderLineSchedule?.();
+          } else if (catalogChanged) {
             this.renderLandingLines();
           }
         }
@@ -751,7 +802,7 @@ class TransitApp {
       const secondaryStops = isBoth ? (cached.secondaryStops || cached.allDirections?.[1]?.stops || null) : null;
       const secondaryColor = isBoth ? (cached.secondaryColor || '#38bdf8') : '#38bdf8';
 
-      this.mapController.renderStops(
+      this.ensureMapController()?.renderStops(
         cached.stops || [],
         activeTargetId,
         (s) => this.inspectStop(s.id || s.mouteStopId, s.name),
@@ -1215,7 +1266,7 @@ class TransitApp {
         if (stopId) {
           this.setTargetStop(stopId);
           if (lat && lon) {
-            this.mapController.focusTargetStop(lat, lon);
+            this.mapController?.focusTargetStop(lat, lon);
           }
           this.inspectStop(stopId, stopName);
         }
@@ -2133,7 +2184,8 @@ class TransitApp {
         const secondaryColor = isBoth ? (lData.secondaryColor || '#38bdf8') : '#38bdf8';
         const primaryStopsForMap = lData.stops || [];
 
-        this.mapController.renderStops(
+        const mapController = this.ensureMapController();
+        mapController?.renderStops(
           primaryStopsForMap, 
           activeTargetId, 
           (s) => this.inspectStop(s.id || s.mouteStopId, s.name), 
@@ -2148,7 +2200,7 @@ class TransitApp {
           lData.geometryEstimated === undefined ? null : { estimated: Boolean(lData.geometryEstimated), source: String(lData.geometrySource || '') }
         );
         this.renderMapDirectionLegend(lData, isBoth, lineColor, secondaryColor);
-        this.mapController.updateBusMarkers(
+        mapController?.updateBusMarkers(
           this.activeBuses, 
           lineColor, 
           secondaryColor, 
@@ -5337,7 +5389,7 @@ class TransitApp {
           e.preventDefault();
           const pId = prevStop.id || prevStop.mouteStopId || prevStop.code;
           this.inspectStop(pId, prevStop.name, prevSeq);
-          if (prevStop.lat && prevStop.lon) this.mapController.focusTargetStop(prevStop.lat, prevStop.lon);
+          if (prevStop.lat && prevStop.lon) this.mapController?.focusTargetStop(prevStop.lat, prevStop.lon);
         };
       } else {
         prevBtn.disabled = true;
@@ -5354,7 +5406,7 @@ class TransitApp {
           e.preventDefault();
           const nId = nextStop.id || nextStop.mouteStopId || nextStop.code;
           this.inspectStop(nId, nextStop.name, nextSeq);
-          if (nextStop.lat && nextStop.lon) this.mapController.focusTargetStop(nextStop.lat, nextStop.lon);
+          if (nextStop.lat && nextStop.lon) this.mapController?.focusTargetStop(nextStop.lat, nextStop.lon);
         };
       } else {
         nextBtn.disabled = true;
@@ -6022,7 +6074,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     if (stopId) {
       this.setTargetStop(stopId);
       if (lat && lon) {
-        this.mapController.focusTargetStop(lat, lon);
+        this.mapController?.focusTargetStop(lat, lon);
       }
       this.inspectStop(stopId, stopName);
     }
@@ -6921,7 +6973,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       if (this.isTabVisible && !wasVisible) {
         // User returned to tab: resume animation loop and perform fresh fetch immediately
         this.startAnimationLoop();
-        this.setupFleetStream();
+        this.syncFleetStream();
         if (this.activeLineId) {
           this.refreshAllData(false);
         } else if (this.networkMap && this.networkMapInView) {
@@ -6935,8 +6987,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
           this.animFrameId = null;
         }
         // Suspend the SSE stream while hidden: the browser reopens it on
-        // return with a full fresh snapshot.
-        this.closeFleetStream();
+        // return with a full fresh snapshot if a live map is visible.
+        this.syncFleetStream();
         this.stopNetworkMapTimer();
       }
     });
@@ -6993,8 +7045,11 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
     if (typeof IntersectionObserver === 'undefined') {
       // No observer: build eagerly, but still only while the landing view is up.
-      this.networkMapInView = true;
-      this.ensureNetworkMap();
+      if (!this.activeLineId) {
+        this.networkMapInView = true;
+        this.ensureNetworkMap();
+        this.syncFleetStream();
+      }
       return;
     }
 
@@ -7014,6 +7069,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
           this.animFrameId = null;
         }
       }
+      this.syncFleetStream();
     }, { rootMargin: '200px 0px' });
     this.networkMapObserver.observe(section);
   }
@@ -7639,6 +7695,20 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   // ==========================================
   // 9b. LIVE FLEET STREAM (SSE) WITH POLLING FALLBACK
   // ==========================================
+
+  shouldStreamFleet() {
+    if (!this.isTabVisible) return false;
+    return Boolean(this.activeLineId || this.networkMapInView);
+  }
+
+  syncFleetStream() {
+    if (this.shouldStreamFleet()) {
+      this.setupFleetStream();
+    } else {
+      this.closeFleetStream();
+      this.stopFleetPolling();
+    }
+  }
 
   setupFleetStream() {
     if (typeof EventSource === 'undefined') return; // older browsers: keep polling
