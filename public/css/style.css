@@ -258,6 +258,7 @@
   /* Micro-Borders & Dividers (MD3 Outline-Variant / Outline) */
   --border-subtle: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.18);
+  --border-control: #747981;
   --border-focus: #34d399;
 
   /* Material 3 Elevation Shadows */
@@ -399,6 +400,7 @@
   /* Borders & Dividers (MD3 Outline-Variant / Outline) */
   --border-subtle: rgba(31, 31, 31, 0.1);
   --border-strong: rgba(31, 31, 31, 0.2);
+  --border-control: #7e8389;
   --border-focus: #00795c;
 
   /* Material 3 Elevation Shadows */
@@ -657,13 +659,12 @@ body {
 .global-search-input {
   width: 100%;
   background: var(--bg-surface-elevated);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   padding: 0.48rem 4rem 0.48rem 2.25rem;
   border-radius: var(--radius-full);
   font-size: 0.82rem;
   font-family: inherit;
-  outline: none;
   transition: all var(--transition-fast);
   box-sizing: border-box;
 }
@@ -1483,13 +1484,12 @@ body {
   font-size: 0.8rem;
   font-family: inherit;
   cursor: pointer;
-  outline: none;
   max-width: 180px;
   min-width: 0;
 }
 
 .target-stop-select:focus-visible {
-  outline: 2px solid var(--border-focus);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--radius-xs);
 }
@@ -3230,14 +3230,13 @@ body {
   max-width: 100%;
   box-sizing: border-box;
   background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   padding: 0.5rem 2.2rem 0.5rem 0.85rem;
   border-radius: var(--radius-xs);
   font-size: 0.82rem;
   font-family: inherit;
   margin-bottom: 0;
-  outline: none;
   transition: all var(--transition-fast);
 }
 
@@ -3693,13 +3692,12 @@ body {
 .line-picker-search-input {
   width: 100%;
   background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   padding: 0.75rem 1rem 0.75rem 2.6rem;
   border-radius: var(--radius-sm);
   font-size: 0.9rem;
   font-family: inherit;
-  outline: none;
   transition: all var(--transition-fast);
 }
 
@@ -5635,7 +5633,7 @@ body {
 .landing-hero-search-input {
   width: 100%;
   background: var(--bg-input);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.95rem;
@@ -5647,7 +5645,6 @@ body {
 }
 
 .landing-hero-search-input:focus {
-  outline: none;
   border-color: var(--border-focus);
   box-shadow: var(--shadow-md);
 }
@@ -6384,13 +6381,12 @@ body {
   width: 100%;
   box-sizing: border-box;
   background: var(--bg-surface-elevated);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.8rem;
   padding: 0.42rem 0.65rem;
-  outline: none;
 }
 .network-map-filter-search:focus {
   border-color: var(--border-focus);
@@ -6806,12 +6802,11 @@ body {
   width: 100%;
   padding: 0.6rem 2.2rem 0.6rem 2.35rem;
   border-radius: var(--radius-full);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   background: var(--bg-input);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.84rem;
-  outline: none;
   box-sizing: border-box;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
@@ -7320,7 +7315,7 @@ body {
   align-items: center;
   gap: 0.5rem;
   background: var(--bg-main);
-  border: 1.5px solid var(--border-subtle);
+  border: 1.5px solid var(--border-control);
   border-radius: var(--radius-sm);
   padding: 0 0.75rem;
   height: 48px;
@@ -7342,14 +7337,11 @@ body {
   border: none;
   color: var(--text-primary);
   font-size: 0.95rem;
-  outline: none;
   font-family: inherit;
   box-sizing: border-box;
 }
 
-.planner-input:focus,
-.planner-input:focus-visible {
-  outline: none;
+.planner-input:focus {
   box-shadow: none;
 }
 
@@ -11569,14 +11561,13 @@ select#plan-walking-speed {
   appearance: none;
   -webkit-appearance: none;
   background: var(--bg-input) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat calc(100% - 10px) center;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-xs);
   color: var(--text-primary);
   font-size: 0.82rem;
   font-family: inherit;
   padding: 0.45rem 1.8rem 0.45rem 0.7rem;
   cursor: pointer;
-  outline: none;
   transition: border-color var(--transition-fast);
 }
 
@@ -11589,7 +11580,7 @@ select#plan-walking-speed:focus {
 input#plan-max-walk {
   width: 100%;
   background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-xs);
   color: var(--text-primary);
   font-size: 0.82rem;
@@ -11597,7 +11588,6 @@ input#plan-max-walk {
   font-variant-numeric: tabular-nums;
   padding: 0.45rem 0.7rem;
   box-sizing: border-box;
-  outline: none;
   transition: border-color var(--transition-fast);
 }
 
@@ -13518,11 +13508,6 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
    (.btn.btn-primary, .card .card-title) so unmigrated screens keep their look.
    ===================================================================== */
 
-:where(button, a, input, select, [tabindex]):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
 /* Button: .btn plus exactly one variant */
 .btn {
   display: inline-flex;
@@ -13591,13 +13576,12 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
   max-width: 16rem;
   min-height: 28px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 0.8rem;
-  outline: none;
 }
 .landing-op-filter-input:focus { border-color: var(--border-focus); }
 .landing-op-subdock-pills {
@@ -14644,11 +14628,7 @@ body.network-map-fullscreen-open { overflow: hidden; }
   white-space: nowrap;
   border: 0;
 }
-.global-search-input:focus-visible,
-.landing-hero-search-input:focus-visible,
-.network-map-filter-search:focus-visible,
-.btn-reorder-cards:focus-visible,
-.card-reorder-btn:focus-visible {
+:is(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

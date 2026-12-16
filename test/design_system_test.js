@@ -84,7 +84,19 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     const r = ratio(consts[`--on-line-${n}`], consts[`--line-${n}`]);
     assert.ok(r >= 4.5, `L${n} ink is ${r.toFixed(2)}:1`);
   }
-  ok(`${pairs.length} token pairs and 8 line inks are 4.5:1 or better in both themes`);
+  const nonTextPairs = [];
+  for (const [name, theme] of [['dark', dark], ['light', light]]) {
+    for (const fg of ['--border-control', '--focus-ring']) {
+      for (const bg of ['--bg-main', '--bg-surface', '--bg-surface-elevated', '--bg-input']) {
+        nonTextPairs.push([name, theme, fg, bg]);
+      }
+    }
+  }
+  for (const [name, theme, fg, bg] of nonTextPairs) {
+    const r = ratio(tok(theme, fg), tok(theme, bg));
+    assert.ok(r >= 3.0, `${name}: ${fg} on ${bg} is ${r.toFixed(2)}:1 (expected >= 3.0:1)`);
+  }
+  ok(`${pairs.length} token pairs and 8 line inks are 4.5:1 or better, and ${nonTextPairs.length} non-text control/focus pairs are 3:1 or better in both themes`);
 }
 
 // 3. One radius scale, one nav style, flat primary buttons.
