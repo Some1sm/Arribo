@@ -495,8 +495,25 @@ func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
 		t.Fatalf("fgc health = %v, want ok / 2027-06-30 / >14", got)
 	}
 
-	// Integration test against GET /api/data-health.
-	s := newNetworkVehiclesTestServer(t, nil)
+	// Integration test against GET /api/data-health via the worker bridge.
+	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+		return []any{}, nil
+	})
+	k := newWorker(func(m serverMsg) {
+		s.bridge.outbox.push(m)
+	})
+	k.railTT = &railTimetables{}
+	s.bridge.mu.Lock()
+	s.bridge.worker = k
+	s.bridge.mu.Unlock()
+	go k.dispatch()
+	t.Cleanup(func() {
+		k.exit()
+		s.bridge.outbox.close()
+		<-s.bridge.consumeDone
+		k.railTT.close()
+	})
+
 	rec := serveReq(s, http.MethodGet, "/api/data-health", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/data-health status = %d, want 200", rec.Code)

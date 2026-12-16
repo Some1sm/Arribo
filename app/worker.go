@@ -593,7 +593,7 @@ func isReadOnlyDbOp(op string) bool {
 		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
 		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
 		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
-		"getGpsGapPaths":
+		"getGpsGapPaths", "getGtfsFeedHealth":
 		return true
 	}
 	return false
@@ -740,6 +740,26 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		return res, nil
 	case "getGpsGapPaths":
 		return k.gpsGapPaths(args.Get("ids"))
+	case "getGtfsFeedHealth":
+		ttPool := k.railTT
+		if ttPool == nil {
+			ttPool = &sharedRailTT
+		}
+		now := time.Now()
+		if ms := jsNumber(args.Get("nowMs")); isFinite(ms) && ms > 0 {
+			now = time.UnixMilli(int64(ms))
+		}
+		k.w.await(func() {
+			if err = ctx.Err(); err != nil {
+				return
+			}
+			list := gtfsFeedHealthListFrom(ctx, ttPool, now)
+			if err = ctx.Err(); err != nil {
+				return
+			}
+			res = list
+		})
+		return res, err
 	case "generateReport":
 		var catalog any
 		if l, ok := args.Get("allLinesCatalog").([]any); ok {

@@ -949,13 +949,29 @@ func classifyGtfsFeedHorizon(effectiveEndDate string, now time.Time) (daysRemain
 }
 
 func gtfsFeedHealthList(ctx context.Context, now time.Time) []any {
+	return gtfsFeedHealthListFrom(ctx, &sharedRailTT, now)
+}
+
+func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now time.Time) []any {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ttPool == nil {
+		ttPool = &sharedRailTT
+	}
 	out := []any{}
 	for _, info := range allGTFSFeedOperators() {
-		tt, err := sharedRailTT.get(info.ID)
+		if ctx.Err() != nil {
+			break
+		}
+		tt, err := ttPool.get(info.ID)
 		if err != nil || tt == nil {
 			continue
 		}
 		h := tt.feedHorizon(ctx)
+		if ctx.Err() != nil {
+			break
+		}
 		daysRem, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now)
 		var feedVer any
 		if h.FeedVersion != "" {
