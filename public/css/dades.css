@@ -3700,6 +3700,15 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
 .dades-op-row-clickable:hover td {
   background: var(--bg-surface-hover);
 }
+.dades-op-jump-btn {
+  flex-wrap: wrap;
+  padding: 0;
+}
+.dades-op-jump-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
 .dades-op-jump-arrow {
   color: var(--brand);
   font-weight: 700;
