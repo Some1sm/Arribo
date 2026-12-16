@@ -6816,6 +6816,57 @@ class TransitApp {
     const mapContainer = document.getElementById('map-container');
     const explorerGrid = document.querySelector('.explorer-grid');
     const resizeBar = document.getElementById('map-resize-bar');
+    const decreaseHeightBtn = document.getElementById('btn-map-height-decrease');
+    const increaseHeightBtn = document.getElementById('btn-map-height-increase');
+
+    const MIN_HEIGHT = 260;
+    const MAX_HEIGHT = 900;
+    const DEFAULT_HEIGHT = 480;
+    const EXPANDED_HEIGHT = 560;
+    const KEY_STEP = 40;
+    const PAGE_STEP = 120;
+    const BUTTON_STEP = 80;
+    const DRAG_THRESHOLD_PX = 4;
+    const HEIGHT_PRESETS = [260, 480, 700, 900];
+
+    const clampHeight = (heightPx) => Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.round(heightPx)));
+
+    const getCurrentHeight = () => {
+      const inline = parseInt(mapContainer?.style?.height, 10);
+      if (Number.isFinite(inline) && inline > 0) return clampHeight(inline);
+      const measured = Math.round(mapContainer?.getBoundingClientRect?.().height || mapContainer?.offsetHeight || 0);
+      if (measured > 0) return clampHeight(measured);
+      const ariaNow = parseInt(resizeBar?.getAttribute?.('aria-valuenow'), 10);
+      if (Number.isFinite(ariaNow) && ariaNow > 0) return clampHeight(ariaNow);
+      return DEFAULT_HEIGHT;
+    };
+
+    const syncResizeState = (heightPx) => {
+      const clamped = clampHeight(heightPx);
+      if (resizeBar) {
+        resizeBar.setAttribute('aria-valuenow', String(clamped));
+        resizeBar.setAttribute('aria-valuetext', `${clamped} px`);
+      }
+      if (decreaseHeightBtn) {
+        decreaseHeightBtn.disabled = clamped <= MIN_HEIGHT;
+      }
+      if (increaseHeightBtn) {
+        increaseHeightBtn.disabled = clamped >= MAX_HEIGHT;
+      }
+      return clamped;
+    };
+
+    const applyMapHeight = (heightPx) => {
+      const clamped = clampHeight(heightPx);
+      if (mapContainer) {
+        mapContainer.style.height = `${clamped}px`;
+        mapContainer.style.minHeight = `${Math.min(MIN_HEIGHT, clamped)}px`;
+        mapContainer.style.maxHeight = 'none';
+      }
+      syncResizeState(clamped);
+      this.mapController?.invalidateSize();
+      return clamped;
+    };
 
     const animateResize = (durationMs = 400) => {
       const startTime = performance.now();
@@ -6849,8 +6900,13 @@ class TransitApp {
         this.syncSchedulePlacement();
         applyExpandLabels();
         if (mapContainer) {
-          mapContainer.style.height = isExpanded ? '560px' : '';
+          mapContainer.style.height = isExpanded ? `${EXPANDED_HEIGHT}px` : '';
+          if (!isExpanded) {
+            mapContainer.style.minHeight = '';
+            mapContainer.style.maxHeight = '';
+          }
         }
+        syncResizeState(isExpanded ? EXPANDED_HEIGHT : DEFAULT_HEIGHT);
       };
 
       if (typeof document.startViewTransition === 'function' && !window.TransitUtils?.prefersReducedMotion?.()) {
@@ -6877,14 +6933,20 @@ class TransitApp {
 
     if (resizeBar && mapContainer) {
       let isDragging = false;
+      let didDrag = false;
+      let suppressClick = false;
+      let suppressClickTimer = null;
       let startY = 0;
       let startHeight = 0;
+
+      syncResizeState(getCurrentHeight());
 
       const onStart = (e) => {
         if (e.type === 'mousedown') e.preventDefault();
         isDragging = true;
+        didDrag = false;
         startY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
-        startHeight = mapContainer.getBoundingClientRect().height || mapContainer.offsetHeight;
+        startHeight = getCurrentHeight();
         resizeBar.classList.add('dragging');
         mapContainer.classList.add('is-resizing');
         document.body.style.cursor = 'ns-resize';
@@ -6901,18 +6963,28 @@ class TransitApp {
         if (e.cancelable) e.preventDefault();
         const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
         if (typeof clientY !== 'number') return;
-        
+
         const delta = clientY - startY;
-        const newHeight = Math.max(260, Math.min(900, Math.round(startHeight + delta)));
-        mapContainer.style.height = `${newHeight}px`;
-        mapContainer.style.minHeight = `${Math.min(260, newHeight)}px`;
-        mapContainer.style.maxHeight = 'none';
-        this.mapController?.invalidateSize();
+        if (Math.abs(delta) >= DRAG_THRESHOLD_PX) {
+          didDrag = true;
+        }
+        if (didDrag) {
+          applyMapHeight(startHeight + delta);
+        }
       };
 
       const onEnd = () => {
         if (isDragging) {
           isDragging = false;
+          if (didDrag) {
+            suppressClick = true;
+            if (suppressClickTimer) clearTimeout(suppressClickTimer);
+            suppressClickTimer = setTimeout(() => {
+              suppressClick = false;
+              suppressClickTimer = null;
+            }, 0);
+          }
+          didDrag = false;
           resizeBar.classList.remove('dragging');
           mapContainer.classList.remove('is-resizing');
           document.body.style.cursor = '';
@@ -6928,6 +7000,51 @@ class TransitApp {
 
       resizeBar.addEventListener('mousedown', onStart);
       resizeBar.addEventListener('touchstart', onStart, { passive: true });
+
+      resizeBar.addEventListener('click', () => {
+        if (suppressClick) {
+          suppressClick = false;
+          if (suppressClickTimer) {
+            clearTimeout(suppressClickTimer);
+            suppressClickTimer = null;
+          }
+          return;
+        }
+        const current = getCurrentHeight();
+        const nextPreset = HEIGHT_PRESETS.find((preset) => preset > current) ?? HEIGHT_PRESETS[0];
+        applyMapHeight(nextPreset);
+      });
+
+      resizeBar.addEventListener('keydown', (e) => {
+        const current = getCurrentHeight();
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          applyMapHeight(current + KEY_STEP);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          applyMapHeight(current - KEY_STEP);
+        } else if (e.key === 'PageDown') {
+          e.preventDefault();
+          applyMapHeight(current + PAGE_STEP);
+        } else if (e.key === 'PageUp') {
+          e.preventDefault();
+          applyMapHeight(current - PAGE_STEP);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          applyMapHeight(MIN_HEIGHT);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          applyMapHeight(MAX_HEIGHT);
+        }
+      });
+
+      decreaseHeightBtn?.addEventListener('click', () => {
+        applyMapHeight(getCurrentHeight() - BUTTON_STEP);
+      });
+
+      increaseHeightBtn?.addEventListener('click', () => {
+        applyMapHeight(getCurrentHeight() + BUTTON_STEP);
+      });
     }
   }
 
