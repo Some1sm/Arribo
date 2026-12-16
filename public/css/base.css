@@ -6770,6 +6770,14 @@ body {
   background: var(--chip-tonal-bg);
 }
 
+.zone-address-item.is-active,
+.zone-address-item[aria-selected="true"] {
+  background: var(--brand-tint);
+  color: var(--text-primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .zone-address-item-icon {
   font-size: 0.95rem;
   flex-shrink: 0;

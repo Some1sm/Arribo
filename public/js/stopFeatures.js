@@ -174,6 +174,7 @@
     const addrDropdown = document.getElementById('zone-address-dropdown');
 
     const closeAddrDropdown = () => {
+      this._zoneAddrCombo?.close({ clearStatus: true });
       if (addrDropdown) {
         addrDropdown.innerHTML = '';
         addrDropdown.classList.remove('open');
@@ -257,12 +258,30 @@
 
       const selectGeocodeHit = (hit) => {
         if (!hit || !Number.isFinite(hit.lat) || !Number.isFinite(hit.lon)) return;
+        clearTimeout(this._zoneAddrTimer);
         cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
         if (addrInput) addrInput.value = hit.name;
         if (addrClear) addrClear.style.display = hit.name ? 'inline-flex' : 'none';
         closeAddrDropdown();
         setCenter(hit.lat, hit.lon, hit.name, true);
       };
+
+      this._zoneAddrCombo = (addrInput && addrDropdown && global.TransitUtils?.attachCombobox)
+        ? global.TransitUtils.attachCombobox({
+            input: addrInput,
+            listbox: addrDropdown,
+            optionSelector: '.zone-address-item',
+            activeClass: 'is-active',
+            openClass: 'open',
+            useDisplayToggle: false,
+            selectFirstOnEnter: true,
+            onSelect: (optionEl) => {
+              const idx = Number(optionEl.getAttribute('data-geo-idx'));
+              const hit = this._zoneLastHits?.[idx];
+              if (hit) selectGeocodeHit(hit);
+            }
+          })
+        : null;
 
       const runAddressSearch = async (query, autoPickFirst = false) => {
         const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
@@ -273,7 +292,11 @@
         }
         if (addrDropdown && !autoPickFirst) {
           addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(t('zones.addressSearching', null, 'Cercant adreces...'))}</div>`;
-          addrDropdown.classList.add('open');
+          if (this._zoneAddrCombo) {
+            this._zoneAddrCombo.open({ announce: false });
+          } else {
+            addrDropdown.classList.add('open');
+          }
         }
         this._zoneGeoReq ||= new window.TransitRequest();
         try {
@@ -286,7 +309,13 @@
           }
           if (!addrDropdown) return;
           if (hits.length === 0) {
-            addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(t('zones.addressEmpty', null, 'No s\'han trobat adreces a Catalunya'))}</div>`;
+            const emptyMsg = t('zones.addressEmpty', null, 'No s\'han trobat adreces a Catalunya');
+            addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(emptyMsg)}</div>`;
+            if (this._zoneAddrCombo) {
+              this._zoneAddrCombo.open({ announce: true, emptyMessage: emptyMsg });
+            } else {
+              addrDropdown.classList.add('open');
+            }
           } else {
             addrDropdown.innerHTML = hits.map((h, idx) => `
               <button type="button" class="zone-address-item" role="option" data-geo-idx="${idx}">
@@ -297,8 +326,12 @@
                 </span>
               </button>
             `).join('');
+            if (this._zoneAddrCombo) {
+              this._zoneAddrCombo.open({ announce: true });
+            } else {
+              addrDropdown.classList.add('open');
+            }
           }
-          addrDropdown.classList.add('open');
         } catch (err) {
           if (err?.name === 'AbortError') return;
           closeAddrDropdown();
@@ -317,17 +350,13 @@
       });
 
       addrInput?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && !e.defaultPrevented) {
           e.preventDefault();
           clearTimeout(this._zoneAddrTimer);
           const v = addrInput.value.trim();
-          if (this._zoneLastHits && this._zoneLastHits.length > 0 && addrDropdown?.classList.contains('open')) {
-            selectGeocodeHit(this._zoneLastHits[0]);
-          } else if (v.length >= 2) {
+          if (v.length >= 2) {
             runAddressSearch(v, true);
           }
-        } else if (e.key === 'Escape') {
-          closeAddrDropdown();
         }
       });
 
@@ -339,14 +368,6 @@
         addrClear.style.display = 'none';
         this._zoneLastHits = [];
         closeAddrDropdown();
-      });
-
-      addrDropdown?.addEventListener('click', (e) => {
-        const btn = e.target.closest('.zone-address-item');
-        if (!btn) return;
-        const idx = Number(btn.getAttribute('data-geo-idx'));
-        const hit = this._zoneLastHits?.[idx];
-        if (hit) selectGeocodeHit(hit);
       });
     }
 
@@ -463,6 +484,7 @@
     clearTimeout(this._zonePreviewTimer);
     this._zoneGeoReq?.cancel?.();
     this._zonePreviewReq?.cancel?.();
+    this._zoneAddrCombo?.close({ clearStatus: true });
     const modal = document.getElementById('zone-picker-modal-backdrop');
     if (modal) {
       if (global.TransitUtils?.ModalFocusManager) {
