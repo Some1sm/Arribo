@@ -561,22 +561,21 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 			direction = jsTrim(jsString(v))
 		}
 		now := time.Now()
-		var data *Obj
 		s.w.await(func() {
-			data = railLineDetails(info, op, code, direction, liveLineFeeds(), now)
-		})
-		// The operator's active service alerts for this line: those naming
-		// it, and those naming only stations it stops at.
-		lineStops := map[string]bool{}
-		if prof := op.Profiles[code]; prof != nil {
-			for _, d := range prof.Directions {
-				for _, st := range d.Stops {
-					lineStops[st.ID] = true
+			data := railLineDetails(info, op, code, direction, liveLineFeeds(), now)
+			// The operator's active service alerts for this line: those naming
+			// it, and those naming only stations it stops at.
+			lineStops := map[string]bool{}
+			if prof := op.Profiles[code]; prof != nil {
+				for _, d := range prof.Directions {
+					for _, st := range d.Stops {
+						lineStops[st.ID] = true
+					}
 				}
 			}
-		}
-		data.Set("railAlerts", railAlertsJSON(info.ID, code, lineStops, now))
-		res.json(O("success", true, "data", data))
+			data.Set("railAlerts", railAlertsJSON(info.ID, code, lineStops, now))
+			res.json(O("success", true, "data", data))
+		})
 	case "stats":
 		// The line header's 24 h summary, from the station visits the
 		// operator's trip updates produced (the Dades train report's data),

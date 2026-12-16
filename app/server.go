@@ -26,10 +26,11 @@ import (
 var processStart = time.Now()
 
 type routeEntry struct {
-	paths   []*route
-	label   any // req.route.path: a string, or []any for an array of paths
-	all     bool
-	handler func(q *xreq, res *xres) error
+	paths       []*route
+	label       any // req.route.path: a string, or []any for an array of paths
+	all         bool
+	noWorldLock bool
+	handler     func(q *xreq, res *xres) error
 }
 
 // errNext is next() from a handler (res.sendFile on a directory).
@@ -144,11 +145,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	func() {
-		s.w.mu.Lock()
-		defer s.w.mu.Unlock()
-		s.dispatch(q, res, isAPI)
-	}()
+	if isAPI {
+		q.requestID = randomUUID()
+		res.h.Set("X-Request-ID", q.requestID)
+		q.apiLogged = true
+	}
+
+	entry, params, isSSE, startIdx, perr := s.matchFirstRoute(q)
+	if perr != nil {
+		s.errorHandler(q, res, perr)
+	} else if entry != nil && entry.noWorldLock {
+		if !isSSE {
+			res.compress = true
+		}
+		q.params = params
+		q.routePath = entry.label
+		if herr := s.runHandler(entry, q, res); herr == errNext {
+			s.dispatchLocked(q, res, nil, nil, false, startIdx+1)
+		} else if herr != nil {
+			s.errorHandler(q, res, herr)
+		}
+	} else {
+		s.dispatchLocked(q, res, entry, params, isSSE, startIdx)
+	}
 
 	if res.sse != nil {
 		s.fleet.serve(res)
@@ -176,14 +195,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// dispatch walks the in-world middleware and route stack.
-func (s *Server) dispatch(q *xreq, res *xres, isAPI bool) {
-	if isAPI {
-		q.requestID = randomUUID()
-		res.h.Set("X-Request-ID", q.requestID)
-		q.apiLogged = true
-	}
-	if err := s.runRoutes(q, res); err != nil {
+// dispatchLocked runs matched or remaining routes while holding the World lock.
+func (s *Server) dispatchLocked(q *xreq, res *xres, entry *routeEntry, params *Obj, isSSE bool, startIdx int) {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	if err := s.runRoutesFrom(q, res, entry, params, isSSE, startIdx); err != nil {
 		s.errorHandler(q, res, err)
 	}
 }
@@ -220,37 +236,70 @@ func (s *Server) serveStatic(q *xreq, res *xres) (bool, error) {
 	return r.file || r.dir, nil
 }
 
-func (s *Server) runRoutes(q *xreq, res *xres) error {
-	try := func(e *routeEntry) (bool, error) {
-		for _, rt := range e.paths {
-			params, ok, perr := rt.matchPath(q.pathname)
-			if perr != nil {
-				return true, perr
-			}
-			if !ok {
-				continue
-			}
-			if !e.all && q.method != "GET" && q.method != "HEAD" {
-				return false, nil
-			}
-			q.params = params
-			q.routePath = e.label
-			herr := s.runHandler(e, q, res)
-			if herr == errNext {
-				return false, nil
-			}
-			return true, herr
-		}
-		return false, nil
+func (s *Server) matchEntry(e *routeEntry, q *xreq) (*Obj, bool, error) {
+	if e == nil {
+		return nil, false, nil
 	}
-	if done, err := try(s.sseRoute); done {
-		return err
+	for _, rt := range e.paths {
+		params, ok, perr := rt.matchPath(q.pathname)
+		if perr != nil {
+			return nil, true, perr
+		}
+		if !ok {
+			continue
+		}
+		if !e.all && q.method != "GET" && q.method != "HEAD" {
+			return nil, false, nil
+		}
+		return params, true, nil
+	}
+	return nil, false, nil
+}
+
+// matchFirstRoute matches the request against s.sseRoute and s.routes
+// (both initialized once at startup) without acquiring s.w.mu.
+func (s *Server) matchFirstRoute(q *xreq) (entry *routeEntry, params *Obj, isSSE bool, idx int, err error) {
+	if p, ok, perr := s.matchEntry(s.sseRoute, q); ok {
+		return s.sseRoute, p, true, -1, perr
+	}
+	for i, e := range s.routes {
+		if p, ok, perr := s.matchEntry(e, q); ok {
+			return e, p, false, i, perr
+		}
+	}
+	return nil, nil, false, len(s.routes), nil
+}
+
+func (s *Server) runRoutesFrom(q *xreq, res *xres, entry *routeEntry, params *Obj, isSSE bool, startIdx int) error {
+	if entry != nil {
+		if !isSSE {
+			res.compress = true
+		}
+		q.params = params
+		q.routePath = entry.label
+		herr := s.runHandler(entry, q, res)
+		if herr != errNext {
+			return herr
+		}
+		startIdx++
 	}
 	res.compress = true
-	for _, e := range s.routes {
-		if done, err := try(e); done {
-			return err
+	for i := startIdx; i < len(s.routes); i++ {
+		e := s.routes[i]
+		p, ok, perr := s.matchEntry(e, q)
+		if perr != nil {
+			return perr
 		}
+		if !ok {
+			continue
+		}
+		q.params = p
+		q.routePath = e.label
+		herr := s.runHandler(e, q, res)
+		if herr == errNext {
+			continue
+		}
+		return herr
 	}
 	return nil
 }
@@ -1114,6 +1163,11 @@ func (s *Server) get(paths []string, h func(q *xreq, res *xres) error) {
 	s.routes = append(s.routes, e)
 }
 
+func (s *Server) getNoWorldLock(paths []string, h func(q *xreq, res *xres) error) {
+	s.get(paths, h)
+	s.routes[len(s.routes)-1].noWorldLock = true
+}
+
 func p(paths ...string) []string { return paths }
 
 func (s *Server) sendPage(res *xres, file string) error {
@@ -1170,7 +1224,7 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/disruptions"), s.hDisruptions)
 	s.get(p("/api/vehicles"), s.hVehicles)
 	s.get(p("/api/fleet/live"), s.hFleetLive)
-	s.get(p("/api/trains"), s.hTrains)
+	s.getNoWorldLock(p("/api/trains"), s.hTrains)
 	s.get(p("/api/vehicle/:vehicleId/trail"), s.hTrail)
 	s.get(p("/api/line/:lineId/stats"), s.hLineStats)
 	s.get(p("/api/line/:lineId/schedule"), s.hLineSchedule)
@@ -1191,7 +1245,7 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/analytics/operators/line"), s.hOperatorLine)
 	s.get(p("/api/analytics/operators/history"), s.hOperatorHistory)
 	s.get(p("/api/analytics/network"), s.hNetwork)
-	s.get(p("/api/moventis"), s.hMoventis)
+	s.getNoWorldLock(p("/api/moventis"), s.hMoventis)
 	s.get(p("/api/analytics/gps-gaps/paths"), s.hGpsGapPaths)
 	s.get(p("/api/analytics/gps-gaps/passes"), s.hGpsGapPasses)
 	s.get(p("/api/diagnostics/upstream"), s.hDiagUpstream)
@@ -2773,18 +2827,23 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		cacheKey := fmt.Sprintf("busgap:%s:%s:%s:%s:%v", agency, signalMode, lineCode, vehicleID, days)
 		if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
 			res.h.Set("X-Cache", "HIT")
-			res.json(cached)
+			s.w.await(func() {
+				res.json(cached)
+			})
 			return nil
 		}
-		data := busGapsLive.Load().hotspots(agency, signalMode, lineCode, vehicleID, days, now)
-		if len(data.Arr("lines")) == 0 {
-			data.Set("lines", gapLinesForAgency(agency))
-		}
-		data.Set("availableAgencies", gapAgenciesMeta())
-		body := spreadAny(O("success", true), data)
-		s.storeGpsGapCache(cacheKey, body, now)
+		var body *Obj
 		res.h.Set("X-Cache", "MISS")
-		res.json(body)
+		s.w.await(func() {
+			data := busGapsLive.Load().hotspots(agency, signalMode, lineCode, vehicleID, days, now)
+			if len(data.Arr("lines")) == 0 {
+				data.Set("lines", gapLinesForAgency(agency))
+			}
+			data.Set("availableAgencies", gapAgenciesMeta())
+			body = spreadAny(O("success", true), data)
+			res.json(body)
+		})
+		s.storeGpsGapCache(cacheKey, body, now)
 		return nil
 	}
 	keyLine, keyVeh, keyHide := lineCode, vehicleID, hide
@@ -2803,7 +2862,9 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	}
 	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
 		res.h.Set("X-Cache", "HIT")
-		res.json(cached)
+		s.w.await(func() {
+			res.json(cached)
+		})
 		return nil
 	}
 	args := O("days", days, "lineCode", lineCode, "vehicleId", vehicleID, "hide", hide)
@@ -2815,14 +2876,17 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
 		return nil
 	}
-	body := spreadAny(O("success", true), data)
-	body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
-	body.Set("signalMode", "gps")
-	body.Set("lines", gapLinesForAgency(agency))
-	body.Set("availableAgencies", gapAgenciesMeta())
-	s.storeGpsGapCache(cacheKey, body, now)
+	var body *Obj
 	res.h.Set("X-Cache", "MISS")
-	res.json(body)
+	s.w.await(func() {
+		body = spreadAny(O("success", true), data)
+		body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
+		body.Set("signalMode", "gps")
+		body.Set("lines", gapLinesForAgency(agency))
+		body.Set("availableAgencies", gapAgenciesMeta())
+		res.json(body)
+	})
+	s.storeGpsGapCache(cacheKey, body, now)
 	return nil
 }
 
