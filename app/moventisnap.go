@@ -6,7 +6,7 @@ package main
 //   - NAP 1577: Moventis Costa / Pujol (10 routes — Blanes, Lloret, Tossa, Malgrat)
 //   - NAP 1579: Moventis Autobusos de Lleida (14 routes — Lleida urban)
 //   - NAP 1580: Moventis TCC (8 routes — Sitges, Sant Sadurní, Garraf)
-//   - NAP 1581: Moventis Sarbus (58 routes — Vallès Occidental)
+//   - NAP 1581: Moventis Sarbus (12 routes — AMB Sud: L16, L20, L21, L22, LH1, LH2, M12, M14, M15, PR1, PR2, X30)
 //
 // Empresa Casas (NAP 1578, Maresme C-10..C-22) stays on the live moventis.es
 // poller (app/moventis.go) so Mataró/Maresme lines are not duplicated.
@@ -50,16 +50,18 @@ var movTccOperator = operatorInfo{
 	Source: "Previsions en temps real de Moventis TCC (Sitges, Sant Sadurní i Garraf, moventis.es, font no oficial) i horaris oficials GTFS via NAP 1580. Sense GPS.",
 }
 
+var movSarbusOperator = operatorInfo{
+	ID: movSarbusAgencyID, Name: "Moventis Sarbus", ShortName: "Sarbus",
+	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
+	Source: "Previsions en temps real de Moventis Sarbus (AMB Sud, moventis.es, font no oficial), GPS AMB (font no oficial) quan és actiu i horaris oficials GTFS via NAP 1581.",
+}
+
 var moventisNapOperators = []operatorInfo{
 	movSarfaOperator,
 	movCostaOperator,
 	movLleidaOperator,
 	movTccOperator,
-	{
-		ID: movSarbusAgencyID, Name: "Moventis Sarbus", ShortName: "Sarbus",
-		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Horaris i recorreguts oficials GTFS de Moventis Sarbus (Vallès Occidental) via NAP 1581.",
-	},
+	movSarbusOperator,
 }
 
 var moventisNapFeeds = []struct {

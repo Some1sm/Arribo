@@ -1057,6 +1057,7 @@ var movOperator = operatorInfo{ID: movAgencyID, Name: "Moventis", ShortName: "Mo
 func lineOperators() []operatorInfo {
 	extras := append([]operatorInfo{movOperator, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, sagalesOperator, gironaOperator, emtTarragonaOperator, reusOperator}, cataloniaUrbanOperators...)
 	extras = append(extras, moventisNapOperators...)
+	extras = append(extras, movVallesOperator)
 	extras = append(extras, gencatBusOperator)
 	ops := make([]operatorInfo, len(reportOperators), len(reportOperators)+len(extras))
 	copy(ops, reportOperators)

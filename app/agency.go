@@ -298,7 +298,7 @@ func railCatalog() (lines []any, ops []any) {
 		)
 		// Additive, for operators without GPS: what their map shows.
 		switch info.ID {
-		case movAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, reusAgencyID:
+		case movAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movVallesAgencyID, reusAgencyID:
 			o.Set("positions", "estimated") // estimated from stop predictions
 		case tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID,
 			emtTarragonaAgencyID, tusSabadellAgencyID, tmesaTerrassaAgencyID,
@@ -322,6 +322,12 @@ const mataroAttribution = "Mataró Bus Urbà (Avanza / Ajuntament de Mataró)"
 // predictions: Moventis), "predicted" (predicted times at stops, no positions)
 // or "timetable" (no live data).
 func catalogRealtime(info operatorInfo) string {
+	if info.ID == movSarbusAgencyID {
+		if ambVehLive.Load() != nil {
+			return "gps"
+		}
+		return "predicted"
+	}
 	switch {
 	case info.Tier == "timetable":
 		return "timetable"

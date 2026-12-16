@@ -341,6 +341,9 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 		} else {
 			log.Printf("[GTFS-RT] %s: line profiles not read: %v", p.src.AgencyID, err)
 		}
+		if p.src.AgencyID == movLleidaAgencyID {
+			op = mergeLleidaInterurbanCatalog(op)
+		}
 		rtCatalog.Store(p.src.AgencyID, op)
 	} else {
 		log.Printf("[GTFS-RT] %s: timetable lines not read: %v", p.src.AgencyID, err)
