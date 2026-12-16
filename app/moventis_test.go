@@ -872,6 +872,8 @@ func TestMovPollerGetAndGetInteractive(t *testing.T) {
 			t.Fatalf("canceled getInteractive should not call movHTTP (calls=%d)", calls)
 		}
 	})
+}
+
 func TestHMoventisIncludeVehiclesFalse(t *testing.T) {
 	now := time.Now()
 	routes := movTestRoutes(t)
