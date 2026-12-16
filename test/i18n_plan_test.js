@@ -335,11 +335,62 @@ async function run() {
     }
   }
 
-  // 6. Asset version sync: sw.js VERSION equals every ?v= in the three pages
-  // (any version; a literal here would fail on every bump).
+  // 6. Asset version sync: sw.js VERSION equals every ?v= in the four pages,
+  // and sw.js CACHE_NAME version suffix stays in lockstep with VERSION so
+  // activate evicts old precached shells (any version; a literal here would fail on every bump).
+  const stripJsComments = src => {
+    let out = '';
+    let i = 0;
+    let quote = null;
+    while (i < src.length) {
+      const ch = src[i];
+      const next = src[i + 1];
+      if (quote) {
+        out += ch;
+        if (ch === '\\' && i + 1 < src.length) {
+          out += next;
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === '\'' || ch === '"' || ch === '`') {
+        quote = ch;
+        out += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        i += 2;
+        while (i < src.length && src[i] !== '\n') i += 1;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i + 1 < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+        i += 2;
+        continue;
+      }
+      out += ch;
+      i += 1;
+    }
+    return out;
+  };
   const swSrc = read('public/sw.js');
-  const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
+  const swCode = stripJsComments(swSrc);
+  const swVer = swCode.match(/^\s*const\s+VERSION\s*=\s*'([^']+)';/m)?.[1];
   assert.ok(/^\d+\.\d+\.\d+$/.test(swVer || ''), `sw.js VERSION missing or malformed: ${swVer}`);
+  const swCacheName = swCode.match(/^\s*const\s+CACHE_NAME\s*=\s*'([^']+)';/m)?.[1];
+  const swCacheMatch = (swCacheName || '').match(/-v(\d+)$/);
+  assert.ok(swCacheMatch, `sw.js CACHE_NAME missing or malformed (expected -v<num> suffix): ${swCacheName}`);
+  const expectedCacheSuffix = swVer.split('.').pop();
+  assert.equal(
+    swCacheMatch[1],
+    expectedCacheSuffix,
+    `sw.js CACHE_NAME (${swCacheName}) version suffix v${swCacheMatch[1]} does not match VERSION (${swVer}, expected v${expectedCacheSuffix})`
+  );
   for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html']) {
     const html = read(htmlFile);
     const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
