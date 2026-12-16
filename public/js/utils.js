@@ -597,9 +597,141 @@
 
   const ModalFocusManager = createModalFocusManager();
 
+  const MADRID_TIME_ZONE = 'Europe/Madrid';
+  const madridPartsFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: MADRID_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  });
+  const madridHHMMFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: MADRID_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  });
+
+  function getMadridDateTimeParts(now) {
+    const d = (now === undefined || now === null)
+      ? new Date()
+      : (now instanceof Date ? now : new Date(now));
+    if (Number.isNaN(d.getTime())) return null;
+    const parts = madridPartsFormatter.formatToParts(d);
+    let year = 0;
+    let month = 0;
+    let day = 0;
+    let hour = 0;
+    let minute = 0;
+    let second = 0;
+    for (const p of parts) {
+      if (p.type === 'year') year = Number(p.value);
+      else if (p.type === 'month') month = Number(p.value);
+      else if (p.type === 'day') day = Number(p.value);
+      else if (p.type === 'hour') hour = Number(p.value);
+      else if (p.type === 'minute') minute = Number(p.value);
+      else if (p.type === 'second') second = Number(p.value);
+    }
+    if (hour === 24) hour = 0;
+    const yyyy = String(year).padStart(4, '0');
+    const mm = String(month).padStart(2, '0');
+    const dd = String(day).padStart(2, '0');
+    const hh = String(hour).padStart(2, '0');
+    const min = String(minute).padStart(2, '0');
+    return {
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      dateStr: `${yyyy}-${mm}-${dd}`,
+      timeStr: `${hh}:${min}`,
+      minutesOfDay: hour * 60 + minute
+    };
+  }
+
+  function formatMadridHHMM(isoOrMs) {
+    if (isoOrMs === null || isoOrMs === undefined || isoOrMs === '') return null;
+    const d = isoOrMs instanceof Date ? isoOrMs : new Date(isoOrMs);
+    if (Number.isNaN(d.getTime())) return null;
+    const parts = madridHHMMFormatter.formatToParts(d);
+    let hour = '';
+    let minute = '';
+    for (const p of parts) {
+      if (p.type === 'hour') hour = p.value;
+      else if (p.type === 'minute') minute = p.value;
+    }
+    if (!hour || !minute) return null;
+    if (hour === '24') hour = '00';
+    return `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
+  }
+
+  function compareMadridWallClock(target, now) {
+    if (!target || typeof target !== 'object') return NaN;
+    const nowParts = getMadridDateTimeParts(now);
+    if (!nowParts) return NaN;
+    const y = Number(target.year);
+    const mo = Number(target.month);
+    const da = Number(target.day);
+    const h = target.hour === undefined ? 0 : Number(target.hour);
+    const mi = target.minute === undefined ? 0 : Number(target.minute);
+    const s = target.second === undefined ? 0 : Number(target.second);
+    if (![y, mo, da, h, mi, s].every(Number.isFinite)) return NaN;
+    const targetUtc = Date.UTC(y, mo - 1, da, h, mi, s);
+    const nowUtc = Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day, nowParts.hour, nowParts.minute, nowParts.second);
+    if (targetUtc < nowUtc) return -1;
+    if (targetUtc > nowUtc) return 1;
+    return 0;
+  }
+
+  function findNextScheduleIndex(times, now) {
+    if (!Array.isArray(times) || times.length === 0) return -1;
+    const nowParts = getMadridDateTimeParts(now);
+    if (!nowParts) return -1;
+    const nowMins = nowParts.minutesOfDay;
+
+    let seenDaytime = false;
+    let hasPostMidnightTail = false;
+    const serviceMins = times.map(hhmm => {
+      if (typeof hhmm !== 'string') return NaN;
+      const parts = hhmm.trim().split(':');
+      if (parts.length < 2) return NaN;
+      const h = Number(parts[0]);
+      const m = Number(parts[1]);
+      if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0 || m >= 60) return NaN;
+      const raw = h * 60 + m;
+      if (raw >= 1440) {
+        hasPostMidnightTail = true;
+        return raw;
+      }
+      if (raw >= 240) {
+        seenDaytime = true;
+        return raw;
+      }
+      if (seenDaytime) {
+        hasPostMidnightTail = true;
+        return raw + 1440;
+      }
+      return raw;
+    });
+
+    if (hasPostMidnightTail && nowMins < 240) {
+      const wrappedNow = nowMins + 1440;
+      const nightIdx = serviceMins.findIndex(mins => Number.isFinite(mins) && mins >= wrappedNow);
+      if (nightIdx !== -1) return nightIdx;
+    }
+
+    return serviceMins.findIndex(mins => Number.isFinite(mins) && mins >= nowMins);
+  }
+
   const TransitUtils = {
     THEME_STORAGE_KEY,
     MOTION_STORAGE_KEY,
+    MADRID_TIME_ZONE,
     renderFooterSources,
     getStoredMotion,
     setStoredMotion,
@@ -608,6 +740,10 @@
     syncMotionToggleButtons,
     announceStatus,
     ModalFocusManager,
+    getMadridDateTimeParts,
+    formatMadridHHMM,
+    compareMadridWallClock,
+    findNextScheduleIndex,
 
     freshness(item, now = Date.now(), offline = global.navigator?.onLine === false) {
       const f = item?.freshness;

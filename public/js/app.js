@@ -2795,10 +2795,9 @@ class TransitApp {
     }
   }
 
-  isDisruptionActive(d) {
+  isDisruptionActive(d, now = Date.now()) {
     if (!d) return false;
     if (d.active === false) return false;
-    const now = Date.now();
     if (d.expiresAt) {
       const expTime = new Date(d.expiresAt).getTime();
       if (!isNaN(expTime) && expTime < now) return false;
@@ -2809,7 +2808,8 @@ class TransitApp {
       return true;
     }
 
-    const currentYear = new Date().getFullYear();
+    const madridNow = window.TransitUtils.getMadridDateTimeParts(now);
+    const currentYear = madridNow ? madridNow.year : new Date(now).getUTCFullYear();
     const dates = [];
 
     // 'del 01/09 al 02/09'
@@ -2820,7 +2820,7 @@ class TransitApp {
       const month = parseInt(m[5], 10);
       let year = m[6] ? parseInt(m[6], 10) : currentYear;
       if (year < 100) year += 2000;
-      dates.push(new Date(year, month - 1, day, 23, 59, 59));
+      dates.push({ year, month, day, hour: 23, minute: 59, second: 59 });
     }
 
     // '05/09/2026'
@@ -2829,7 +2829,7 @@ class TransitApp {
       const day = parseInt(m[1], 10);
       const month = parseInt(m[2], 10);
       const year = parseInt(m[3], 10);
-      dates.push(new Date(year, month - 1, day, 23, 59, 59));
+      dates.push({ year, month, day, hour: 23, minute: 59, second: 59 });
     }
 
     // Time check like 'a 22.30 hores'
@@ -2840,16 +2840,18 @@ class TransitApp {
     }
 
     if (dates.length > 0) {
-      dates.sort((a, b) => b.getTime() - a.getTime());
-      const expiry = dates[0];
+      dates.sort((a, b) => Date.UTC(b.year, b.month - 1, b.day, b.hour, b.minute, b.second) - Date.UTC(a.year, a.month - 1, a.day, a.hour, a.minute, a.second));
+      const expiry = { ...dates[0] };
       if (lastTime) {
         const h = parseInt(lastTime[1], 10);
         const min = parseInt(lastTime[2], 10);
         if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
-          expiry.setHours(h, min, 0, 0);
+          expiry.hour = h;
+          expiry.minute = min;
+          expiry.second = 0;
         }
       }
-      if (expiry.getTime() < now) {
+      if (window.TransitUtils.compareMadridWallClock(expiry, now) < 0) {
         return false;
       }
     }
@@ -3272,7 +3274,7 @@ class TransitApp {
     if (etaBigEl) etaBigEl.classList.toggle('is-empty-state', !next);
     if (next) {
       const rawClock = (next.expectedIso && !next.expectedIso.startsWith('0001-') && !next.expectedIso.startsWith('1970-'))
-        ? new Date(next.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        ? (window.TransitUtils.formatMadridHHMM(next.expectedIso) || next.departureTime || '--:--')
         : (next.departureTime || '--:--');
       const clockTime = this.formatTimeHHMM(rawClock);
 
@@ -3301,8 +3303,8 @@ class TransitApp {
           ? (mins <= 0 ? t('stop.imminent') : (mins === 1 ? '1 min' : `${mins} min`))
           : (next.formattedStatus || clockTime);
 
-        const rawSched = next.aimedIso
-          ? new Date(next.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        const rawSched = (next.aimedIso && !next.aimedIso.startsWith('0001-') && !next.aimedIso.startsWith('1970-'))
+          ? (window.TransitUtils.formatMadridHHMM(next.aimedIso) || next.departureTime || null)
           : (next.departureTime || null);
         const schedTime = rawSched ? this.formatTimeHHMM(rawSched) : null;
         const isDiff = schedTime && schedTime !== clockTime && (next.isRealTime || next.isEstimated);
@@ -3406,13 +3408,13 @@ class TransitApp {
 
     const itemsHtml = departures.map((dep, idx) => {
       const rawTime = (dep.expectedIso && !dep.expectedIso.startsWith('0001-') && !dep.expectedIso.startsWith('1970-'))
-        ? new Date(dep.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        ? (window.TransitUtils.formatMadridHHMM(dep.expectedIso) || dep.departureTime || '--:--')
         : (dep.departureTime || '--:--');
       const clockTime = this.formatTimeHHMM(String(rawTime).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim());
 
       const rawSched = dep.scheduledTime ||
         ((dep.aimedIso && !dep.isEstimated && !dep.aimedIso.startsWith('0001-') && !dep.aimedIso.startsWith('1970-'))
-          ? new Date(dep.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+          ? (window.TransitUtils.formatMadridHHMM(dep.aimedIso) || (dep.isRealTime && dep.scheduledTime ? dep.scheduledTime : null))
           : (dep.isRealTime && dep.scheduledTime ? dep.scheduledTime : null));
       const schedTime = rawSched ? this.formatTimeHHMM(String(rawSched).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim()) : null;
 
@@ -4340,16 +4342,8 @@ class TransitApp {
     if (times.length === 0) {
       gridHtml = `<div class="sched-empty">${this.esc(t('schedule.noService'))}</div>`;
     } else {
-      const now = new Date();
-      const nowMins = now.getHours() * 60 + now.getMinutes();
       const highlightToday = dayKey === data.todayDayType;
-      let nextIdx = -1;
-      if (highlightToday) {
-        nextIdx = times.findIndex(hhmm => {
-          const [h, m] = hhmm.split(':').map(Number);
-          return Number.isFinite(h) && Number.isFinite(m) && (h * 60 + m) >= nowMins;
-        });
-      }
+      const nextIdx = highlightToday ? window.TransitUtils.findNextScheduleIndex(times) : -1;
       const byHour = [];
       const hourMap = new Map();
       times.forEach((hhmm, idx) => {
@@ -5476,13 +5470,13 @@ class TransitApp {
 
     const modalItemsHtml = deps.map((d, idx) => {
       const rawTime = (d.expectedIso && !d.expectedIso.startsWith('0001-') && !d.expectedIso.startsWith('1970-'))
-        ? new Date(d.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        ? (window.TransitUtils.formatMadridHHMM(d.expectedIso) || d.departureTime || '--:--')
         : (d.departureTime || '--:--');
       const estTime = this.formatTimeHHMM(String(rawTime).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim());
 
       const rawSched = d.scheduledTime ||
         ((d.aimedIso && !d.isEstimated && !d.aimedIso.startsWith('0001-') && !d.aimedIso.startsWith('1970-'))
-          ? new Date(d.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+          ? (window.TransitUtils.formatMadridHHMM(d.aimedIso) || (d.isRealTime && d.scheduledTime ? d.scheduledTime : null))
           : (d.isRealTime && d.scheduledTime ? d.scheduledTime : null));
       const schedTime = rawSched ? this.formatTimeHHMM(String(rawSched).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim()) : null;
 

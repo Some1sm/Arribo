@@ -340,18 +340,15 @@ class PlannerPageApp {
     const timeInputVal = document.getElementById('plan-time-val');
     const dateInputVal = document.getElementById('plan-date-val');
 
-    // Default time & date inputs
-    const nowD = new Date();
-    if (timeInputVal && !timeInputVal.value) {
-      const hh = String(nowD.getHours()).padStart(2, '0');
-      const mm = String(nowD.getMinutes()).padStart(2, '0');
-      timeInputVal.value = `${hh}:${mm}`;
-    }
-    if (dateInputVal && !dateInputVal.value) {
-      const yyyy = nowD.getFullYear();
-      const mm = String(nowD.getMonth() + 1).padStart(2, '0');
-      const dd = String(nowD.getDate()).padStart(2, '0');
-      dateInputVal.value = `${yyyy}-${mm}-${dd}`;
+    // Default time & date inputs in Europe/Madrid (matching /api/mataro/plan parsing)
+    const madridNow = window.TransitUtils.getMadridDateTimeParts();
+    if (madridNow) {
+      if (timeInputVal && !timeInputVal.value) {
+        timeInputVal.value = madridNow.timeStr;
+      }
+      if (dateInputVal && !dateInputVal.value) {
+        dateInputVal.value = madridNow.dateStr;
+      }
     }
 
     if (timeTabs) {
