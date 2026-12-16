@@ -43,6 +43,21 @@ var reportOperators = []operatorInfo{
 	},
 }
 
+type operatorLineAgg struct {
+	line     string
+	visits   float64
+	delaySum float64
+	maxDelay float64
+	onTime   float64
+}
+
+type operatorStationAgg struct {
+	station  string
+	visits   float64
+	delaySum float64
+	maxDelay float64
+}
+
 // getOperatorReport summarises the last `hours` of stop visits per
 // GTFS-RT operator: totals, punctuality buckets, lines and worst stations.
 // feeds is the pollers' live state (nil when they are off).
@@ -54,64 +69,159 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 	ops := []any{}
 	for _, op := range reportOperators {
 		on := op.OnTimeMaxMins
-		sum, err := h.get(`SELECT COUNT(*) AS visits, COUNT(DISTINCT vehicle_id) AS trips,
-		    AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
-		    SUM(CASE WHEN delay_mins < -1 THEN 1 ELSE 0 END) AS early,
-		    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime,
-		    SUM(CASE WHEN delay_mins > ? AND delay_mins <= 15 THEN 1 ELSE 0 END) AS late15,
-		    SUM(CASE WHEN delay_mins > 15 AND delay_mins <= 30 THEN 1 ELSE 0 END) AS late30,
-		    SUM(CASE WHEN delay_mins > 30 AND delay_mins <= 60 THEN 1 ELSE 0 END) AS late60,
-		    SUM(CASE WHEN delay_mins > 60 THEN 1 ELSE 0 END) AS lateOver60,
-		    MIN(last_ts) AS firstTs, MAX(last_ts) AS lastTs
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL, on, on, op.ID, cutoff)
+		var (
+			visits     float64
+			delaySum   float64
+			maxDelay   float64
+			early      float64
+			onTime     float64
+			late15     float64
+			late30     float64
+			late60     float64
+			lateOver60 float64
+			firstTs    float64
+			lastTs     float64
+		)
+		trips := map[string]struct{}{}
+		lineMap := map[string]*operatorLineAgg{}
+		stationMap := map[string]*operatorStationAgg{}
+
+		err := h.each(`SELECT line_code, stop_name, vehicle_id, delay_mins, last_ts
+		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL,
+			[]any{op.ID, cutoff},
+			func(_ []string, vals []any) bool {
+				lineCode := jsString(vals[0])
+				stopName := jsString(vals[1])
+				delay := jsNumber(vals[3])
+				ts := jsNumber(vals[4])
+
+				if visits == 0 {
+					maxDelay = delay
+					firstTs = ts
+					lastTs = ts
+				} else {
+					if delay > maxDelay {
+						maxDelay = delay
+					}
+					if ts < firstTs {
+						firstTs = ts
+					}
+					if ts > lastTs {
+						lastTs = ts
+					}
+				}
+				visits++
+				delaySum += delay
+				if !isNullish(vals[2]) {
+					trips[jsString(vals[2])] = struct{}{}
+				}
+
+				inOnTime := false
+				if delay < -1 {
+					early++
+				} else if delay <= on {
+					onTime++
+					inOnTime = true
+				} else if delay <= 15 {
+					late15++
+				} else if delay <= 30 {
+					late30++
+				} else if delay <= 60 {
+					late60++
+				} else {
+					lateOver60++
+				}
+
+				la := lineMap[lineCode]
+				if la == nil {
+					la = &operatorLineAgg{line: lineCode, maxDelay: delay}
+					lineMap[lineCode] = la
+				} else if delay > la.maxDelay {
+					la.maxDelay = delay
+				}
+				la.visits++
+				la.delaySum += delay
+				if inOnTime {
+					la.onTime++
+				}
+
+				sa := stationMap[stopName]
+				if sa == nil {
+					sa = &operatorStationAgg{station: stopName, maxDelay: delay}
+					stationMap[stopName] = sa
+				} else if delay > sa.maxDelay {
+					sa.maxDelay = delay
+				}
+				sa.visits++
+				sa.delaySum += delay
+				return true
+			})
 		if err != nil {
 			return nil, err
 		}
-		visits := jsNumber(field(sum, "visits"))
-		pct := func(k string) any {
-			if !(visits > 0) {
-				return nil
+
+		round1 := func(v float64) float64 {
+			return jsRound(v*10) / 10
+		}
+		var (
+			avgDelayVal   any
+			maxDelayVal   any
+			onTimePctVal  any
+			earlyPctVal   any
+			firstTsVal    any
+			lastTsVal     any
+			earlyVal      any
+			onTimeVal     any
+			late15Val     any
+			late30Val     any
+			late60Val     any
+			lateOver60Val any
+		)
+		if visits > 0 {
+			avgDelayVal = round1(delaySum / visits)
+			maxDelayVal = maxDelay
+			onTimePctVal = jsRound(onTime*1000/visits) / 10
+			earlyPctVal = jsRound(early*1000/visits) / 10
+			firstTsVal = firstTs
+			lastTsVal = lastTs
+			earlyVal = early
+			onTimeVal = onTime
+			late15Val = late15
+			late30Val = late30
+			late60Val = late60
+			lateOver60Val = lateOver60
+		}
+
+		lineAggs := make([]*operatorLineAgg, 0, len(lineMap))
+		for _, la := range lineMap {
+			lineAggs = append(lineAggs, la)
+		}
+		sort.Slice(lineAggs, func(i, j int) bool {
+			ai := lineAggs[i].delaySum / lineAggs[i].visits
+			aj := lineAggs[j].delaySum / lineAggs[j].visits
+			if ai != aj {
+				return ai > aj
 			}
-			return jsRound(jsNumber(field(sum, k))*1000/visits) / 10
-		}
-		round1 := func(v any) any {
-			if isNullish(v) {
-				return nil
-			}
-			return jsRound(jsNumber(v)*10) / 10
-		}
-		lines, err := h.all(`SELECT line_code AS line, COUNT(*) AS visits, AVG(delay_mins) AS avgDelay,
-		    MAX(delay_mins) AS maxDelay,
-		    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL+`
-		  GROUP BY line_code ORDER BY AVG(delay_mins) DESC`, on, op.ID, cutoff)
-		if err != nil {
-			return nil, err
-		}
+			return lineAggs[i].line < lineAggs[j].line
+		})
+
 		// Cancellations the operator announced for trips scheduled to start in
 		// the window (railcancel.go), per line.
 		cancelled, cancelledByLine := h.railCancelCounts(op.ID, cutoff, float64(nowMs()))
-		lineRows := []any{}
-		listed := map[string]bool{}
-		for _, l := range lines {
-			n := jsNumber(l.Get("visits"))
-			code := jsString(l.Get("line"))
-			listed[code] = true
-			var lineOnTime any
-			if n > 0 {
-				lineOnTime = jsRound(jsNumber(l.Get("onTime"))*1000/n) / 10
-			}
+		lineRows := make([]any, 0, len(lineAggs))
+		for _, l := range lineAggs {
+			lineOnTime := jsRound(l.onTime*1000/l.visits) / 10
 			lineRows = append(lineRows, O(
-				"line", l.Get("line"), "visits", n,
-				"avgDelay", round1(l.Get("avgDelay")), "maxDelay", l.Get("maxDelay"),
+				"line", l.line, "visits", l.visits,
+				"avgDelay", round1(l.delaySum/l.visits), "maxDelay", l.maxDelay,
 				"onTimePct", lineOnTime,
-				"cancelled", cancelledByLine[code],
+				"cancelled", cancelledByLine[l.line],
 			))
 		}
 		// A line whose every train in the window was cancelled has no visits.
 		var onlyCancelled []string
 		for code := range cancelledByLine {
-			if !listed[code] {
+			if _, ok := lineMap[code]; !ok {
 				onlyCancelled = append(onlyCancelled, code)
 			}
 		}
@@ -119,18 +229,29 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 		for _, code := range onlyCancelled {
 			lineRows = append(lineRows, O("line", code, "visits", 0.0, "avgDelay", nil, "maxDelay", nil, "onTimePct", nil, "cancelled", cancelledByLine[code]))
 		}
-		stations, err := h.all(`SELECT stop_name AS station, COUNT(*) AS visits, AVG(delay_mins) AS avgDelay,
-		    MAX(delay_mins) AS maxDelay
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL+`
-		  GROUP BY stop_name HAVING COUNT(*) >= 3 ORDER BY AVG(delay_mins) DESC LIMIT 10`, op.ID, cutoff)
-		if err != nil {
-			return nil, err
+
+		stationAggs := make([]*operatorStationAgg, 0, len(stationMap))
+		for _, sa := range stationMap {
+			if sa.visits >= 3 {
+				stationAggs = append(stationAggs, sa)
+			}
 		}
-		stationRows := []any{}
-		for _, s := range stations {
+		sort.Slice(stationAggs, func(i, j int) bool {
+			ai := stationAggs[i].delaySum / stationAggs[i].visits
+			aj := stationAggs[j].delaySum / stationAggs[j].visits
+			if ai != aj {
+				return ai > aj
+			}
+			return stationAggs[i].station < stationAggs[j].station
+		})
+		if len(stationAggs) > 10 {
+			stationAggs = stationAggs[:10]
+		}
+		stationRows := make([]any, 0, len(stationAggs))
+		for _, s := range stationAggs {
 			stationRows = append(stationRows, O(
-				"station", s.Get("station"), "visits", s.Get("visits"),
-				"avgDelay", round1(s.Get("avgDelay")), "maxDelay", s.Get("maxDelay"),
+				"station", s.station, "visits", s.visits,
+				"avgDelay", round1(s.delaySum/s.visits), "maxDelay", s.maxDelay,
 			))
 		}
 		var feed any = nil
@@ -142,16 +263,16 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 			"onTimeMaxMins", on,
 			"source", op.Source,
 			"tier", op.Tier, "method", op.Method,
-			"visits", visits, "trips", field(sum, "trips"),
+			"visits", visits, "trips", float64(len(trips)),
 			"cancelled", cancelled,
-			"avgDelay", round1(field(sum, "avgDelay")), "maxDelay", field(sum, "maxDelay"),
-			"onTimePct", pct("onTime"), "earlyPct", pct("early"),
+			"avgDelay", avgDelayVal, "maxDelay", maxDelayVal,
+			"onTimePct", onTimePctVal, "earlyPct", earlyPctVal,
 			"buckets", O(
-				"early", field(sum, "early"), "onTime", field(sum, "onTime"),
-				"late15", field(sum, "late15"), "late30", field(sum, "late30"),
-				"late60", field(sum, "late60"), "lateOver60", field(sum, "lateOver60"),
+				"early", earlyVal, "onTime", onTimeVal,
+				"late15", late15Val, "late30", late30Val,
+				"late60", late60Val, "lateOver60", lateOver60Val,
 			),
-			"firstTs", field(sum, "firstTs"), "lastTs", field(sum, "lastTs"),
+			"firstTs", firstTsVal, "lastTs", lastTsVal,
 			"lines", lineRows, "worstStations", stationRows,
 			"feed", feed,
 		))
