@@ -441,7 +441,7 @@ func (s *Server) mcpBuildServiceHealth() *Obj {
 	now := float64(nowI)
 	worker := s.bridge.getStatus()
 	reports := s.reports.getFreshnessStatus()
-	ready := serviceStatus(worker, reports, len(s.registry.getAllLines()) > 0, s.shuttingDown, now)
+	ready := serviceStatus(worker, reports, len(s.registry.getAllLines()) > 0, s.shuttingDown, s.hasBeenReady, now)
 	v := getScheduleValidity()
 
 	return O(
