@@ -543,7 +543,9 @@ Historical exposure needs operator review; do not rotate accounts incidentally.
 ## 5. Validation and delivery
 
 ```bash
-# Go, in a golang:1.26-alpine container: gofmt -l . (no output), go vet ./..., go test -count=1 ./..., go build
+# Go, in app/ (golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):
+#   gofmt -l . (no output), go vet ./..., CGO_ENABLED=0 go test -count=1 ./...,
+#   CGO_ENABLED=1 go test -race -count=1 ./..., go build
 npm run test:syntax
 npm run lint
 npm test
@@ -551,7 +553,8 @@ node scripts/docs_check.js
 ```
 
 The Node runner discovers test/*.js (browser code, scripts, the TLS chain) with isolated
-DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (both run in
+DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (all checks run in
+`.github/workflows/ci.yml` on GitHub pull requests/`main` and in
 `.forgejo/workflows/deploy.yaml` on push to `main`). For major Mataró server changes,
 also compare the binary on a copy of the database before and after. Freeze schedule-sensitive
 fixtures and compare unexpected failures with HEAD before modifying assertions or production
