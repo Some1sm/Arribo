@@ -65,7 +65,6 @@ func TestGironaSourceGateAndNoHistory(t *testing.T) {
 }
 
 func TestGironaBusEstimateLinePositions(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
 	route := rtRoute{Code: "L1", Name: "Montjuïc - Avellaneda", Color: "#E2001A", TextColor: "#FFFFFF"}
 	prof := &rtLineProfile{
 		Code: "L1",
@@ -87,7 +86,7 @@ func TestGironaBusEstimateLinePositions(t *testing.T) {
 		"0\x0012": {{MinutesAway: 6, RealTime: true, Direction: "0"}},
 		"0\x0013": {{MinutesAway: 0, RealTime: true, Direction: "0"}, {MinutesAway: 12, RealTime: false, Direction: "0"}},
 	}
-	buses := gironaEstimateLineBusesFromSamples(route, prof, "0", samples, now)
+	buses := gironaEstimateLineBusesFromSamples(route, prof, "0", samples)
 	if len(buses) != 2 {
 		t.Fatalf("expected 2 estimated Girona buses, got %d (%s)", len(buses), toJSON(buses))
 	}

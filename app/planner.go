@@ -44,7 +44,7 @@ type cachedCandidate struct {
 
 type graphRoute struct {
 	lineID, lineCode, color, direction string
-	routeName, originName, destName    string
+	destName                           string
 	stops                              []*graphStop
 	stopIdx                            map[string]int
 	coords                             [][]float64
@@ -152,10 +152,6 @@ func (r *TransitRouter) buildGraph() {
 				}
 			}
 			if len(stops) > 1 {
-				name := jsString(route.Get("name"))
-				if !truthy(route.Get("name")) {
-					name = stops[0].name + " ➔ " + stops[len(stops)-1].name
-				}
 				stopIdx := make(map[string]int, len(stops)*2)
 				for idx, s := range stops {
 					if _, ok := stopIdx[s.id]; !ok {
@@ -167,8 +163,8 @@ func (r *TransitRouter) buildGraph() {
 				}
 				r.routesGraph = append(r.routesGraph, &graphRoute{
 					lineID: lineID, lineCode: "L" + lineID, color: color, direction: itoa(dirIdx),
-					routeName: name, originName: stops[0].name, destName: stops[len(stops)-1].name,
-					stops: stops, stopIdx: stopIdx, coords: coords,
+					destName: stops[len(stops)-1].name,
+					stops:    stops, stopIdx: stopIdx, coords: coords,
 				})
 			}
 		}

@@ -222,7 +222,7 @@ func (k *Worker) railDeparturesOp(args *Obj) (any, error) {
 			platforms.Set(p[0], p[1])
 		}
 	}
-	return O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(ctx, agency, stop, code)), nil
+	return O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(agency, stop, code)), nil
 }
 
 // railDeparturesResponse turns the worker's scheduled departures into the

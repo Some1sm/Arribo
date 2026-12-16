@@ -92,7 +92,7 @@ func getHourlyTrafficContext(hourNum any) trafficContext {
 	return trafficContext{"🌙 Tancament servei", false, false, "🌙", false}
 }
 
-func getAnomalyContext(timestamp, delayMins, stopName, lineCode any) *Obj {
+func getAnomalyContext(timestamp, stopName, lineCode any) *Obj {
 	isDepotStop := depotName(jsString(or(stopName, "")))
 	if isDepotStop || isOutsideRevenueService(lineCode, jsNumber(timestamp)) {
 		return O("anomalyType", "maintenance", "diagnosticBadge", "🔧 Cotxeres / Manteniment nocturn", "anomalyIcon", "🔧")

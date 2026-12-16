@@ -345,7 +345,7 @@ var reusLineCache = struct {
 	entries map[string]reusLineCacheEntry
 }{entries: map[string]reusLineCacheEntry{}}
 
-func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string]int, now time.Time) []any {
+func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string]int) []any {
 	buses := []any{}
 	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
 		return buses
@@ -527,7 +527,7 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 	}
 	wg.Wait()
 
-	buses := reusEstimateLineBusesFromSamples(route, prof, direction, samples, now)
+	buses := reusEstimateLineBusesFromSamples(route, prof, direction, samples)
 	for di := range prof.Directions {
 		d := &prof.Directions[di]
 		for _, st := range d.Stops {

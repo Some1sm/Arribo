@@ -128,7 +128,7 @@ func cloneMovStopETAs(src []movStopETA) []movStopETA {
 	return out
 }
 
-func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, stopID int, now time.Time) ([]movStopETA, time.Time, bool) {
+func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, stopID int) ([]movStopETA, time.Time, bool) {
 	if p == nil || ctx == nil {
 		return nil, time.Time{}, false
 	}
@@ -623,7 +623,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			var lineDeps []any
 			var claimed []movClaimed
 			// 1. Try live on-demand fetch (30 s cache) for real-time + scheduled departures.
-			if etas, fetchedAt, ok := movFetchStopLive(ctx, p, snap.Static, id, stopNum, now); ok {
+			if etas, fetchedAt, ok := movFetchStopLive(ctx, p, snap.Static, id, stopNum); ok {
 				age := math.Max(0, now.Sub(fetchedAt).Seconds())
 				note = "no_tracked_bus"
 				liveDeps, liveClaimed := movBuildLiveAndSchedDeps(p, id, stopNum, routes, etas, age, now)
@@ -771,7 +771,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			// incoming bus on the opposite direction will arrive at the terminus
 			// too late for the next scheduled return departure.
 			if turnaround := movTurnaroundHint(code, direction, now); turnaround != nil {
-				movAnnotateTurnaroundDelay(id, stopNum, routes, direction, lineDeps, turnaround, now)
+				movAnnotateTurnaroundDelay(id, stopNum, routes, direction, lineDeps, turnaround)
 			}
 			deps = append(deps, lineDeps...)
 		}
@@ -1258,7 +1258,7 @@ func movTurnaroundHint(code, direction string, now time.Time) *Obj {
 // if an incoming bus on the opposite direction is projected to reach the
 // terminus + stop later than the scheduled time (by 2..45 min). Keeps
 // isTheoretical=true so we never misrepresent a turnaround estimate as live.
-func movAnnotateTurnaroundDelay(lineID, stopNum int, routes []movRoute, direction string, deps []any, turnaround *Obj, now time.Time) {
+func movAnnotateTurnaroundDelay(lineID, stopNum int, routes []movRoute, direction string, deps []any, turnaround *Obj) {
 	if turnaround == nil || direction == "" || direction == "both" || len(deps) == 0 {
 		return
 	}

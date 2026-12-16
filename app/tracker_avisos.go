@@ -484,7 +484,6 @@ type avisoWindow struct{ start, end int64 }
 
 // AvisoValidity is parseAvisoValidity's result.
 type AvisoValidity struct {
-	IsOngoing      bool
 	StartsAt       int64
 	HasStart       bool
 	Expiry         int64
@@ -492,7 +491,6 @@ type AvisoValidity struct {
 	IsExpired      bool
 	IsFuture       bool
 	IsEffectiveNow bool
-	Windows        []avisoWindow
 }
 
 func (v *AvisoValidity) expiryISO() any {
@@ -550,7 +548,7 @@ func atoiJS(s string) int {
 }
 
 func ongoingValidity() *AvisoValidity {
-	return &AvisoValidity{IsOngoing: true, IsEffectiveNow: true, Windows: []avisoWindow{}}
+	return &AvisoValidity{IsEffectiveNow: true}
 }
 
 // parseAvisoValidity reads the service windows a notice states. title and
@@ -761,7 +759,6 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 		StartsAt: startsAt, HasStart: true,
 		Expiry: expiry, HasExpiry: true,
 		IsExpired: isExpired, IsFuture: isFuture, IsEffectiveNow: isEffectiveNow,
-		Windows: windows,
 	}
 }
 

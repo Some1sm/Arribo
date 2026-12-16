@@ -1489,7 +1489,7 @@ func (p *movPoller) run(ctx context.Context) {
 		p.mu.Unlock()
 		static.publishCatalog(p.lineIDs)
 	}
-	p.publish(time.Now())
+	p.publish()
 	cycle := 0
 	for ctx.Err() == nil {
 		if static == nil || time.Since(static.FetchedAt) > movStaticMaxAge || movStaticMissingLines(static, p.lineIDs) {
@@ -1503,7 +1503,7 @@ func (p *movPoller) run(ctx context.Context) {
 			case ctx.Err() == nil:
 				p.failed(err)
 			}
-			p.publish(time.Now())
+			p.publish()
 			if static == nil {
 				if !movSleep(ctx, movBackoffMin) {
 					return
@@ -1520,7 +1520,7 @@ func (p *movPoller) run(ctx context.Context) {
 		p.static = static
 		p.mu.Unlock()
 		static.publishCatalog(p.lineIDs)
-		p.publish(time.Now())
+		p.publish()
 		samples := movSamples(static, p.lineIDs)
 		p.mu.Lock()
 		p.stats.SampledStops = len(samples)
@@ -1571,7 +1571,7 @@ func (p *movPoller) run(ctx context.Context) {
 			}
 			p.ok()
 			p.record(static, sm.StopID, etas, time.Now())
-			p.publish(time.Now())
+			p.publish()
 		}
 		p.mu.Lock()
 		p.stats.LastCycleSec = math.Round(time.Since(start).Seconds())

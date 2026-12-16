@@ -24,15 +24,12 @@ func newTrackerRegistry(t *MataroTracker) *TrackerRegistry {
 }
 
 type lineResolution struct {
-	Type       string
-	AgencyID   string
-	Tracker    *MataroTracker
-	LineID     string
-	CleanCode  string
-	Agency     string
-	IsTrain    bool
-	Color      any
-	LineConfig *Obj
+	Type      string
+	AgencyID  string
+	Tracker   *MataroTracker
+	LineID    string
+	CleanCode string
+	Agency    string
 }
 
 var (
@@ -52,14 +49,9 @@ func (r *TrackerRegistry) getTrackerForLine(lineID any) (*lineResolution, error)
 		return nil, errors.New("No transit tracker registered for line '" + jsString(lineID) + "'.")
 	}
 	// Only Mataró is registered, and it has the one tracker r.t.
-	cfg := r.t.resolveLineConfig(id)
-	var color any = agency.DefaultColor
-	if cfg != nil && truthy(cfg.Get("color")) {
-		color = cfg.Get("color")
-	}
 	return &lineResolution{
 		Type: agency.ID, AgencyID: agency.ID, Tracker: r.t, LineID: id, CleanCode: "L" + id,
-		Agency: agency.Name, IsTrain: agency.Mode == "rail", Color: color, LineConfig: cfg,
+		Agency: agency.Name,
 	}, nil
 }
 

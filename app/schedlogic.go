@@ -59,16 +59,15 @@ func circularDiffSec(a, b float64) float64 {
 }
 
 type DayTypeInfo struct {
-	DayType    string
-	C          DateComponents
-	IsHoliday  bool
-	IsOverride bool
+	DayType   string
+	C         DateComponents
+	IsHoliday bool
 }
 
 func resolveDayType(ms int64) DayTypeInfo {
 	c := getDateComponents(ms)
 	if ov := getServiceOverride(ms); ov != "" {
-		return DayTypeInfo{DayType: ov, C: c, IsHoliday: false, IsOverride: true}
+		return DayTypeInfo{DayType: ov, C: c, IsHoliday: false}
 	}
 	dayType := "weekday"
 	hol := isHoliday(ms)

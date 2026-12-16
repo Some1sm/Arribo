@@ -206,7 +206,7 @@ func TestHistoryDBReadPoolConcurrentServiceFilterParity(t *testing.T) {
 
 	// Serial baseline for all 4 serviceFilter callers.
 	wantJournalism := stripGenTs(h.getJournalismReport(24.0, nil))
-	wantMonthly := stripGenTs(h.getMonthlyReport(monthStr, nil))
+	wantMonthly := stripGenTs(h.getMonthlyReport(monthStr))
 	wantIncidents := stripGenTs(h.getDelayIncidents(O("hours", 24.0, "lineCode", "all", "minDelay", 5.0)))
 	wantLineStats := stripGenTs(h.getLineDelayStats("L1", 24.0, "1"))
 
@@ -230,7 +230,7 @@ func TestHistoryDBReadPoolConcurrentServiceFilterParity(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		runCheck("getJournalismReport", wantJournalism, func() *Obj { return h.getJournalismReport(24.0, nil) })
-		runCheck("getMonthlyReport", wantMonthly, func() *Obj { return h.getMonthlyReport(monthStr, nil) })
+		runCheck("getMonthlyReport", wantMonthly, func() *Obj { return h.getMonthlyReport(monthStr) })
 		runCheck("getDelayIncidents", wantIncidents, func() *Obj {
 			return h.getDelayIncidents(O("hours", 24.0, "lineCode", "all", "minDelay", 5.0))
 		})

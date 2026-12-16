@@ -279,12 +279,12 @@ func (t *fareTable) isAirportMetroLeg(l fareLeg) bool {
 }
 
 type fareLeg struct {
-	rail              bool
-	agency            string
-	lineCode          string
-	fromID, toID      string
-	fromName, toName  string
-	boardMs, alightMs int64
+	rail             bool
+	agency           string
+	lineCode         string
+	fromID, toID     string
+	fromName, toName string
+	boardMs          int64
 }
 
 func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
@@ -299,7 +299,7 @@ func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 			return nil, false
 		}
 		b, okb := parseDateJS(l.Str("boardAt"))
-		a, oka := parseDateJS(l.Str("alightAt"))
+		_, oka := parseDateJS(l.Str("alightAt"))
 		if !okb || !oka {
 			return nil, false
 		}
@@ -311,7 +311,6 @@ func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 			rail:     l.Str("mode") == "rail",
 			lineCode: lineCode,
 			boardMs:  int64(b),
-			alightMs: int64(a),
 		}
 		if ag, ok := l.Get("agencyId").(string); ok {
 			fl.agency = ag

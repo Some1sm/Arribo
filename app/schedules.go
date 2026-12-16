@@ -542,7 +542,6 @@ type DirSchedule struct {
 	AfternoonOnly       bool
 	FirstTrip           any
 	LastTrip            any
-	TripsCount          int
 }
 
 func getDirectionSchedule(lineID, direction, dayType, season string) *DirSchedule {
@@ -604,7 +603,7 @@ func getDirectionSchedule(lineID, direction, dayType, season string) *DirSchedul
 		TotalTravelSec: totalTravelSec, TotalTravelMinutes: totalTravelMinutes,
 		TotalDistanceMeters: d.TotalDistanceMeters, TotalDistanceKm: d.TotalDistanceKm,
 		AfternoonOnly: d.AfternoonOnly[normDay],
-		FirstTrip:     nil, LastTrip: nil, TripsCount: len(deps),
+		FirstTrip:     nil, LastTrip: nil,
 	}
 	if ds.StopsRaw == nil {
 		ds.StopsRaw = []any{}
@@ -645,7 +644,6 @@ type TripAtStop struct {
 	OriginSec      float64 // NaN = null
 	StopSec        float64
 	FirstStopIndex int
-	LastStopIndex  int
 }
 
 func getTripsServingStop(lineID, direction, stopID, dayType, season string) []TripAtStop {
@@ -667,20 +665,18 @@ func getTripsServingStop(lineID, direction, stopID, dayType, season string) []Tr
 			if math.IsNaN(stopSec) || math.IsInf(stopSec, 0) {
 				continue
 			}
-			first, last := -1, -1
+			first := -1
 			for i, v := range t.S {
 				if !math.IsNaN(v) {
-					if first == -1 {
-						first = i
-					}
-					last = i
+					first = i
+					break
 				}
 			}
 			origin := math.NaN()
 			if len(t.S) > 0 && !math.IsNaN(t.S[0]) {
 				origin = t.S[0]
 			}
-			out = append(out, TripAtStop{TripIndex: ti, OriginSec: origin, StopSec: stopSec, FirstStopIndex: first, LastStopIndex: last})
+			out = append(out, TripAtStop{TripIndex: ti, OriginSec: origin, StopSec: stopSec, FirstStopIndex: first})
 		}
 		sort.SliceStable(out, func(i, j int) bool {
 			if out[i].StopSec != out[j].StopSec {
@@ -697,7 +693,7 @@ func getTripsServingStop(lineID, direction, stopID, dayType, season string) []Tr
 	out := make([]TripAtStop, 0, len(ds.Departures))
 	for i, dep := range ds.Departures {
 		o := timeStringToSec(dep)
-		out = append(out, TripAtStop{TripIndex: i, OriginSec: o, StopSec: o + travel, FirstStopIndex: 0, LastStopIndex: len(ds.Stops) - 1})
+		out = append(out, TripAtStop{TripIndex: i, OriginSec: o, StopSec: o + travel, FirstStopIndex: 0})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StopSec < out[j].StopSec })
 	return out

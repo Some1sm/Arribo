@@ -10,7 +10,6 @@ package main
 // platform clearly dominates: a guess is never shown.
 
 import (
-	"context"
 	"log"
 	"time"
 )
@@ -172,7 +171,7 @@ func (h *HistoryDB) usualPlatforms(agencyID, stopID, line string) map[string]str
 }
 
 // usualPlatformsFor is the worker's lookup for the departures op.
-func (k *Worker) usualPlatformsFor(ctx context.Context, agencyID, stopID, line string) *Obj {
+func (k *Worker) usualPlatformsFor(agencyID, stopID, line string) *Obj {
 	o := O()
 	if k.db == nil {
 		return o

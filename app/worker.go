@@ -528,8 +528,7 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		return res, nil
 	case "getMonthlyReport":
 		month := args.Get("month")
-		cat := k.catalogArg(args)
-		k.w.await(func() { res = db.getMonthlyReport(month, cat) })
+		k.w.await(func() { res = db.getMonthlyReport(month) })
 		return res, nil
 	case "exportDelayLogsCsv":
 		hrs, page, pageSize := args.Get("hours"), args.Get("page"), args.Get("pageSize")

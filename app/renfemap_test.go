@@ -62,7 +62,7 @@ func TestTrainJSONRenfeMapEnrichmentAndPrecedence(t *testing.T) {
 			"15780": {CodTren: "15780", NextVia: "6", CodEstSig: "79300", Accessible: &no},
 		},
 		LD: map[string]renfeLDTrain{
-			"15780": {CodComercial: "15780", Units: []string{"449027", "449034"}, Series: "449", ProductCode: 19, Platform: "4", CodEstSig: "79300", Accessible: &yes},
+			"15780": {CodComercial: "15780", Units: []string{"449027", "449034"}, Series: "449", Platform: "4", CodEstSig: "79300", Accessible: &yes},
 		},
 	}
 	info := operatorInfo{ID: "renfe_rodalies", Name: "Rodalies", Mode: "rail"}

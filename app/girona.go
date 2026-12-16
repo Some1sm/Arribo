@@ -424,7 +424,7 @@ var gironaLineCache = struct {
 // predictions ("N min" / "Imminent") onto the GTFS stop polyline for each
 // direction and deduplicates nearby predictions within gironaDedupKm (keeping
 // the closer/smaller-ETA observation).
-func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []any {
+func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival) []any {
 	buses := []any{}
 	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
 		return buses
@@ -632,7 +632,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 	}
 	wg.Wait()
 
-	buses := gironaEstimateLineBusesFromSamples(route, prof, direction, samples, now)
+	buses := gironaEstimateLineBusesFromSamples(route, prof, direction, samples)
 
 	// Record live prediction vs GTFS timetable delays into /dades (in-memory only).
 	for di := range prof.Directions {

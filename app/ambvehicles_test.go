@@ -631,7 +631,7 @@ func TestAmbVehicleExposesSpeedAndComputesDelayFromStopSchedule(t *testing.T) {
 		},
 		obs: map[int]movStopObs{},
 	}
-	mp.publish(now)
+	mp.publish()
 	movLive.Store(mp)
 	t.Cleanup(func() { movLive.Store(nil) })
 

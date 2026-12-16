@@ -28,7 +28,7 @@ func monthlyShell(mr monthRange, errMsg *string) *Obj {
 	return o
 }
 
-func (h *HistoryDB) getMonthlyReport(monthStr any, allLinesCatalog any) *Obj {
+func (h *HistoryDB) getMonthlyReport(monthStr any) *Obj {
 	if !h.ensureOpen() {
 		return monthlyShell(getMadridMonthRange(monthStr), nil)
 	}

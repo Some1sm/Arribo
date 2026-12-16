@@ -213,7 +213,7 @@ func TestMoventisTurnaroundLateDelay(t *testing.T) {
 	ta := O("etaUnixMs", float64(now.Add(15*time.Minute).UnixMilli()))
 	// Scheduled departure at 18:22 -> should be flagged ~10 min late (and stay isTheoretical=true).
 	depLate := movTheoDep("Mataró", "1", now.Add(12*time.Minute), now)
-	movAnnotateTurnaroundDelay(53, 4030, routes, "1", []any{depLate}, ta, now)
+	movAnnotateTurnaroundDelay(53, 4030, routes, "1", []any{depLate}, ta)
 	if !truthy(depLate.Get("isTheoretical")) || truthy(depLate.Get("isRealTime")) {
 		t.Fatalf("turnaround annotation must keep isTheoretical=true and isRealTime=false")
 	}
@@ -222,7 +222,7 @@ func TestMoventisTurnaroundLateDelay(t *testing.T) {
 	}
 	// Scheduled departure at 18:50 (40 min away) -> bus arrives plenty early -> no delay flag!
 	depOnTime := movTheoDep("Mataró", "1", now.Add(40*time.Minute), now)
-	movAnnotateTurnaroundDelay(53, 4030, routes, "1", []any{depOnTime}, ta, now)
+	movAnnotateTurnaroundDelay(53, 4030, routes, "1", []any{depOnTime}, ta)
 	if !isNullish(depOnTime.Get("turnaroundDelayMins")) {
 		t.Fatalf("expected no turnaroundDelayMins when bus arrives early, got %v", depOnTime.Get("turnaroundDelayMins"))
 	}

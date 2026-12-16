@@ -58,7 +58,6 @@ type renfeLDTrain struct {
 	CodComercial      string
 	Units             []string
 	Series            string
-	ProductCode       int
 	Platform          string
 	CodEstAnt         string
 	CodEstSig         string
@@ -68,7 +67,6 @@ type renfeLDTrain struct {
 	DelayMins         *float64
 	Lat               float64
 	Lon               float64
-	ObservedSec       int64
 	Accessible        *bool
 }
 
@@ -217,7 +215,6 @@ func parseRenfeFlotaLD(b []byte) (map[string]renfeLDTrain, error) {
 			CodComercial:      num,
 			Units:             units,
 			Series:            series,
-			ProductCode:       t.CodProduct,
 			Platform:          strings.TrimSpace(t.Platform),
 			CodEstAnt:         strings.TrimSpace(t.CodEstAnt),
 			CodEstSig:         strings.TrimSpace(t.CodEstSig),
@@ -227,7 +224,6 @@ func parseRenfeFlotaLD(b []byte) (map[string]renfeLDTrain, error) {
 			DelayMins:         dPtr,
 			Lat:               t.Latitud,
 			Lon:               t.Longitud,
-			ObservedSec:       t.Time,
 			Accessible:        t.Accessible,
 		}
 	}

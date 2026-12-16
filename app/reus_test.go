@@ -2,7 +2,6 @@ package main
 
 import (
 	"testing"
-	"time"
 )
 
 func TestParseReusETA(t *testing.T) {
@@ -55,7 +54,7 @@ func TestReusEstimateLineBuses(t *testing.T) {
 			},
 		}},
 	}
-	buses := reusEstimateLineBusesFromSamples(route, prof, "both", map[string]int{"2": 3}, time.Now())
+	buses := reusEstimateLineBusesFromSamples(route, prof, "both", map[string]int{"2": 3})
 	if len(buses) != 1 {
 		t.Fatalf("expected 1 estimated Reus bus, got %d", len(buses))
 	}

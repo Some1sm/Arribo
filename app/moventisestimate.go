@@ -31,23 +31,21 @@ const (
 // movSnapshot is what the server reads: the static data and predictions as
 // of the last answer, and the poller's state.
 type movSnapshot struct {
-	Static  *movStatic
-	Preds   map[[3]int]movPrediction
-	Lines   []int
-	Stats   movStats
-	Backoff time.Duration
-	Until   time.Time
+	Static *movStatic
+	Preds  map[[3]int]movPrediction
+	Lines  []int
+	Until  time.Time
 }
 
 // publish stores the current state for the server world.
-func (p *movPoller) publish(now time.Time) {
+func (p *movPoller) publish() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	preds := make(map[[3]int]movPrediction, len(p.preds))
 	for k, v := range p.preds {
 		preds[k] = v
 	}
-	p.snap.Store(&movSnapshot{Static: p.static, Preds: preds, Lines: append([]int(nil), p.lineIDs...), Stats: p.stats, Backoff: p.backoff, Until: p.until})
+	p.snap.Store(&movSnapshot{Static: p.static, Preds: preds, Lines: append([]int(nil), p.lineIDs...), Until: p.until})
 }
 
 type movPoint struct {

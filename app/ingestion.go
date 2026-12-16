@@ -41,7 +41,6 @@ type IngestionDaemon struct {
 
 	openVisits *JSMap // vehId -> *openVisit
 	stopCh     chan struct{}
-	timersMu   sync.Mutex
 
 	ipc              func(typ string, payload any)
 	lastFleetEmit    float64

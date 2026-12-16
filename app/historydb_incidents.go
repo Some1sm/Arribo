@@ -425,7 +425,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	}
 	var allAnomalyCandidates []*Obj
 	for _, r := range rawAnomalyRows {
-		allAnomalyCandidates = append(allAnomalyCandidates, r.Clone().Spread(getAnomalyContext(r.Get("timestamp"), r.Get("delayMins"), r.Get("stopName"), r.Get("lineCode"))))
+		allAnomalyCandidates = append(allAnomalyCandidates, r.Clone().Spread(getAnomalyContext(r.Get("timestamp"), r.Get("stopName"), r.Get("lineCode"))))
 	}
 	relinkRows, err := rdr.all(`
         SELECT `+incidentColumns+`,

@@ -1010,7 +1010,7 @@ func execOn(ex sqlExecer, q string, args ...any) error {
 	return err
 }
 
-type runResult struct{ changes, lastID float64 }
+type runResult struct{ changes float64 }
 
 func runOn(ex sqlExecer, q string, args ...any) (runResult, error) {
 	b, err := bindArgs(args)
@@ -1024,8 +1024,7 @@ func runOn(ex sqlExecer, q string, args ...any) (runResult, error) {
 		return runResult{}, err
 	}
 	n, _ := res.RowsAffected()
-	id, _ := res.LastInsertId()
-	return runResult{changes: float64(n), lastID: float64(id)}, nil
+	return runResult{changes: float64(n)}, nil
 }
 
 func (h *HistoryDB) exec(q string, args ...any) error {
