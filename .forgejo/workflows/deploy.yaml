@@ -10,12 +10,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-${{ github.repository }}
-  cancel-in-progress: false
+  group: deploy-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   go:
     runs-on: docker
+    timeout-minutes: 10
     container:
       image: golang:1.26-alpine
     env:
@@ -45,6 +46,7 @@ jobs:
 
   go-race:
     runs-on: docker
+    timeout-minutes: 15
     container:
       image: golang:1.26
     env:
@@ -69,6 +71,7 @@ jobs:
 
   node:
     runs-on: docker
+    timeout-minutes: 10
     container:
       # Same Node image as the Dockerfile's assets stage.
       image: node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
@@ -97,6 +100,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [go, go-race, node]
     runs-on: docker
+    timeout-minutes: 15
     container:
       image: docker:latest
     steps:
