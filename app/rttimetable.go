@@ -23,6 +23,7 @@ type rtTimetable struct {
 	cache                            map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
 	names                            map[string]string   // line and stop name lookups
 	platformChecked, platformCol     bool                // stops.platform_code looked up / present
+	stopCodeChecked, stopCodeCol     bool                // stops.stop_code looked up / present
 	maxStopSeqChecked, maxStopSeqCol bool                // trips.max_stop_sequence looked up / present
 	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
 	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
@@ -502,7 +503,11 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 
 // tripStops is a trip's stations in stop_sequence order.
 func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]rtLineStop, error) {
-	rows, err := t.db.QueryContext(ctx, `SELECT st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon
+	stopCodeExpr := "''"
+	if t.hasStopCodes(ctx) {
+		stopCodeExpr = "COALESCE(s.stop_code, '')"
+	}
+	rows, err := t.db.QueryContext(ctx, `SELECT st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, `+stopCodeExpr+`
 	  FROM stop_times st LEFT JOIN stops s ON s.stop_id = st.stop_id
 	  WHERE st.trip_id = ? ORDER BY st.stop_sequence`, tripID)
 	if err != nil {
@@ -513,13 +518,14 @@ func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]rtLineSto
 	for rows.Next() {
 		var s rtLineStop
 		var lat, lon sql.NullFloat64
-		if err := rows.Scan(&s.ID, &s.Name, &lat, &lon); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
 			return nil, err
 		}
 		if !lat.Valid || !lon.Valid { // a station without coordinates cannot be drawn
 			continue
 		}
 		s.Name = strings.Join(strings.Fields(s.Name), " ")
+		s.StopCode = strings.TrimSpace(s.StopCode)
 		s.Lat, s.Lon = lat.Float64, lon.Float64
 		out = append(out, s)
 	}
@@ -582,6 +588,36 @@ func (t *rtTimetable) hasPlatformCodes(ctx context.Context) bool {
 	}
 	t.mu.Lock()
 	t.platformChecked, t.platformCol = true, has
+	t.mu.Unlock()
+	return has
+}
+
+// hasStopCodes reports whether this timetable has stops.stop_code
+// (imported since format 5; an older file lacks it until its next import).
+func (t *rtTimetable) hasStopCodes(ctx context.Context) bool {
+	t.mu.Lock()
+	if t.stopCodeChecked {
+		v := t.stopCodeCol
+		t.mu.Unlock()
+		return v
+	}
+	t.mu.Unlock()
+	rows, err := t.db.QueryContext(ctx, `PRAGMA table_info(stops)`)
+	if err != nil {
+		return false
+	}
+	has := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "stop_code" {
+			has = true
+		}
+	}
+	rows.Close()
+	t.mu.Lock()
+	t.stopCodeChecked, t.stopCodeCol = true, has
 	t.mu.Unlock()
 	return has
 }

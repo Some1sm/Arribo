@@ -23,7 +23,8 @@ import (
 // the next refresh check, even when it is not yet stale.
 // 3: stops.platform_code (FGC names each platform; Renfe sends none).
 // 4: stop_times(stop_id, arrival_sec) index and trips.max_stop_sequence.
-const gtfsImportFormat = "4"
+// 5: stops.stop_code (Generalitat GTFS stop_code matches Girona appbus codi).
+const gtfsImportFormat = "5"
 
 // inferDirections fills trips.direction_id for routes where no trip has
 // one, and returns how many trips got a direction.

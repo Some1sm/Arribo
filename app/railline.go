@@ -188,8 +188,15 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		source = "sagales_gps_unofficial"
 	case ambAgencyID, gencatBusAgencyID, movSarbusAgencyID:
 		// AMB Bus Metropolità, Moventis Sarbus, and Generalitat interurban
-		// lines: live GPS from AMB's vehicles feed.
-		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
+		// lines: live GPS from AMB's vehicles feed (plus Girona appbus
+		// predictions for the 5 TEISA Girona/Salt urban lines).
+		if info.ID == gencatBusAgencyID && isGironaAppBusLine(info.ID, code) && gironaEnabled() {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
+			cancel()
+			stale = 0
+			source = "girona_bus_predictions"
+		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
 		}
@@ -220,7 +227,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// TMG Girona city buses: estimate positions along the opened line from
 		// sampled appbus live predictions (unofficial, 20 s cache).
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		buses = gironaBusLineBuses(ctx, op, code, direction, now)
+		buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
 		cancel()
 		stale = 0
 		source = "girona_bus_predictions"
@@ -251,6 +258,10 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		if th := movTurnaroundHint(code, direction, now); th != nil {
 			turnaround = th
 		}
+	}
+	attribution := railAttribution(info.ID)
+	if source == "girona_bus_predictions" {
+		attribution = gironaAttribution
 	}
 	return O(
 		"lineId", ref,
@@ -284,8 +295,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"delayStats", nil,
 		"railData", O(
 			"source", source,
-			"attribution", railAttribution(info.ID),
-			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (isMovNapLiveAgency(info.ID) && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
+			"attribution", attribution,
+			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (isMovNapLiveAgency(info.ID) && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || source == "girona_bus_predictions" || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
 			"stopsFrom", "longest_trip",
 			"staleAfterSec", trainStaleAfter(info.ID),
 			"staleTrains", float64(stale),
@@ -464,12 +475,13 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			return
 		}
 	}
-	if info.ID == gironaAgencyID {
-		// TMG Girona unofficial live appbus predictions (20 s TTL cache); falls back to GTFS.
+	if isGironaAppBusLine(info.ID, code) {
+		// TMG Girona and 5 TEISA Girona/Salt urban lines: unofficial live
+		// appbus predictions (20 s TTL cache); falls back to GTFS.
 		var live *Obj
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = gironaLiveDepartures(ctx, stop, code, direction, now)
+			live = gironaLiveDepartures(ctx, info.ID, stop, code, direction, now)
 			cancel()
 		})
 		if live != nil {

@@ -750,3 +750,87 @@ func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
 		t.Errorf("expected 0 legacy departures at terminal ST5, got %d", len(legacyDepsST5))
 	}
 }
+
+func TestGtfsImport_StopCodeAndLegacyFallback(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "teisa.zip")
+	outDB := filepath.Join(tmpDir, "teisa.db")
+
+	feed := baseValidFeed()
+	feed["stops.txt"] = "stop_id,stop_code,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+		"PF17079093,15226,Santa Eugènia 44 (Parc Central),41.9791,2.8174,0,\n" +
+		"PF17079094,,Salt Terminal Bus,41.9730,2.7890,0,\n"
+	feed["stop_times.txt"] = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+		"T1,08:00:00,08:00:00,PF17079093,1\n" +
+		"T1,08:15:00,08:15:00,PF17079094,2\n"
+	writeTestZip(t, zipPath, feed)
+
+	if code := runGtfsImport([]string{gencatBusAgencyID, zipPath, outDB}); code != 0 {
+		t.Fatalf("gtfs-import failed with code %d", code)
+	}
+
+	tt, err := openRtTimetable(outDB)
+	if err != nil || tt == nil {
+		t.Fatalf("openRtTimetable: %v", err)
+	}
+	defer tt.db.Close()
+
+	ctx := context.Background()
+	var fmtVer string
+	if err := tt.db.QueryRowContext(ctx, `SELECT value FROM gtfs_meta WHERE key = 'import_format'`).Scan(&fmtVer); err != nil || fmtVer != "5" {
+		t.Fatalf("expected import_format=5, got %q err=%v", fmtVer, err)
+	}
+	if !tt.hasStopCodes(ctx) {
+		t.Fatal("expected hasStopCodes=true on format-5 DB")
+	}
+	stops, err := tt.tripStops(ctx, "T1")
+	if err != nil {
+		t.Fatalf("tripStops: %v", err)
+	}
+	if len(stops) != 2 {
+		t.Fatalf("expected 2 stops, got %d", len(stops))
+	}
+	if stops[0].ID != "PF17079093" || stops[0].StopCode != "15226" {
+		t.Errorf("stop[0] = %+v, want ID=PF17079093 StopCode=15226", stops[0])
+	}
+	if stops[1].ID != "PF17079094" || stops[1].StopCode != "" {
+		t.Errorf("stop[1] = %+v, want ID=PF17079094 StopCode=\"\"", stops[1])
+	}
+
+	// Legacy format-4 DB fallback (without stops.stop_code column).
+	legacyDB := filepath.Join(tmpDir, "legacy_no_stop_code.db")
+	rawBytes, err := os.ReadFile(outDB)
+	if err != nil {
+		t.Fatalf("read outDB: %v", err)
+	}
+	if err := os.WriteFile(legacyDB, rawBytes, 0o644); err != nil {
+		t.Fatalf("write legacyDB: %v", err)
+	}
+	wdb, err := sql.Open("sqlite", legacyDB)
+	if err != nil {
+		t.Fatalf("open legacyDB: %v", err)
+	}
+	if _, err := wdb.Exec(`ALTER TABLE stops DROP COLUMN stop_code`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop stop_code: %v", err)
+	}
+	wdb.Close()
+
+	ttLegacy, err := openRtTimetable(legacyDB)
+	if err != nil || ttLegacy == nil {
+		t.Fatalf("openRtTimetable legacy: %v", err)
+	}
+	defer ttLegacy.db.Close()
+
+	if ttLegacy.hasStopCodes(ctx) {
+		t.Fatal("expected hasStopCodes=false on legacy DB")
+	}
+	legacyStops, err := ttLegacy.tripStops(ctx, "T1")
+	if err != nil {
+		t.Fatalf("legacy tripStops: %v", err)
+	}
+	if len(legacyStops) != 2 || legacyStops[0].StopCode != "" || legacyStops[1].StopCode != "" {
+		t.Errorf("unexpected legacy stops: %+v", legacyStops)
+	}
+}
