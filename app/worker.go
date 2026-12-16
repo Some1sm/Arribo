@@ -182,6 +182,7 @@ type serverMsg struct {
 	typ     string
 	payload any
 	report  *reportEntry // REPORT_CACHE_UPDATE
+	sender  *Worker
 	// DB_RESPONSE
 	requestID float64
 	ok        bool
@@ -345,55 +346,63 @@ func (k *Worker) forceStop() {
 	k.stopPollers()
 }
 
-// dispatch takes messages in order. Each starts as its own task holding the
-// lock; the next one starts once that task finishes or awaits.
-// SHUTDOWN bypasses the 32-slot concurrency semaphore and stops further
-// message dispatch so in-flight handlers can drain cleanly.
+// dispatch routes control messages (PING, SHUTDOWN) outside the 32-slot
+// DB_REQUEST semaphore so database bursts cannot stall heartbeats or shutdown.
 func (k *Worker) dispatch() {
-	sem := make(chan struct{}, 32)
+	dbQueue := newMsgQueue[workerMsg]()
+	defer dbQueue.close()
+	go func() {
+		sem := make(chan struct{}, 32)
+		for {
+			m, ok := dbQueue.pop()
+			if !ok {
+				return
+			}
+			sem <- struct{}{}
+			k.handlerWG.Add(1)
+			go func(m workerMsg) {
+				defer k.handlerWG.Done()
+				defer func() { <-sem }()
+				k.runMessage(m)
+			}(m)
+		}
+	}()
 	for {
 		m, ok := k.inbox.pop()
 		if !ok {
 			return
 		}
-		if m.typ == "SHUTDOWN" {
-			k.w.mu.Lock()
-			go func(m workerMsg) {
-				defer k.w.mu.Unlock()
-				defer func() {
-					if r := recover(); r != nil {
-						log.Printf("[Worker] Recovered panic handling %s: %v", m.typ, r)
-					}
-				}()
-				k.handleMasterMessage(m)
-			}(m)
+		switch m.typ {
+		case "SHUTDOWN":
+			go k.runMessage(m)
 			return
+		case "PING":
+			go k.runMessage(m)
+		default:
+			dbQueue.push(m)
 		}
-		sem <- struct{}{}
-		k.handlerWG.Add(1)
-		k.w.mu.Lock()
-		go func(m workerMsg) {
-			defer k.handlerWG.Done()
-			replied := false
-			defer func() { <-sem }()
-			defer k.w.mu.Unlock()
-			defer func() {
-				if r := recover(); r != nil {
-					log.Printf("[Worker] Recovered panic handling %s: %v", m.typ, r)
-					if m.typ == "DB_REQUEST" && m.requestID != 0 && !replied {
-						replied = true
-						k.out(serverMsg{
-							typ:       "DB_RESPONSE",
-							requestID: m.requestID,
-							ok:        false,
-							errMsg:    fmt.Sprintf("worker panic handling %s: %v", m.op, r),
-						})
-					}
-				}
-			}()
-			k.handleMasterMessage(m, &replied)
-		}(m)
 	}
+}
+
+func (k *Worker) runMessage(m workerMsg) {
+	k.w.mu.Lock()
+	defer k.w.mu.Unlock()
+	replied := false
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[Worker] Recovered panic handling %s: %v", m.typ, r)
+			if m.typ == "DB_REQUEST" && m.requestID != 0 && !replied {
+				replied = true
+				k.out(serverMsg{
+					typ:       "DB_RESPONSE",
+					requestID: m.requestID,
+					ok:        false,
+					errMsg:    fmt.Sprintf("worker panic handling %s: %v", m.op, r),
+				})
+			}
+		}
+	}()
+	k.handleMasterMessage(m, &replied)
 }
 
 func (k *Worker) exit() {

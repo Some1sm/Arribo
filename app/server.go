@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -47,6 +48,8 @@ type Server struct {
 	limiter           *apiLimiter
 	publicDir         string
 	shuttingDown      bool
+	hasBeenReady      bool
+	probeSnap         atomic.Pointer[probeSnapshot]
 	refreshMu         sync.Mutex // guards incidentRefresh and monthlyRefresh
 	incidentCache     *JSMap
 	incidentRefresh   map[string]bool // incident cache keys being recomputed in the background
@@ -163,6 +166,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if res.cors() {
 		_ = res.flush()
 		return
+	}
+	if q.method == "GET" || q.method == "HEAD" {
+		if kind := probeRoute(q.pathname); kind != "" {
+			res.compress = true
+			s.serveProbe(kind, res)
+			_ = res.flush()
+			return
+		}
 	}
 	isAPI := useMatches("/api", q.pathname)
 	if isAPI {
@@ -1114,6 +1125,7 @@ func newServer() (*Server, error) {
 	s.registry = newTrackerRegistry(s.w.tracker)
 	s.router = newTransitRouter(s.w.tracker)
 	s.bridge = newWorkerBridge(s.w, s.reports)
+	s.bridge.onStatusChange(s.publishProbeSnapshot)
 
 	s.bridge.start()
 	s.w.fr.setAutoExtrapolation(false)
@@ -1156,6 +1168,7 @@ func newServer() (*Server, error) {
 	})
 	s.fleet.start()
 	s.buildRoutes()
+	s.publishProbeSnapshot()
 	return s, nil
 }
 
@@ -1250,6 +1263,7 @@ func runServer() int {
 func (s *Server) shutdown(httpSrv *http.Server) {
 	s.w.mu.Lock()
 	s.shuttingDown = true
+	s.publishProbeSnapshot()
 	s.fleet.shutdown()
 	s.w.mu.Unlock()
 	if s.stopMemTrim != nil {
@@ -1308,8 +1322,8 @@ func (s *Server) buildRoutes() {
 	s.get(dadesPages, func(q *xreq, res *xres) error { return s.sendPage(res, "dades.html") })
 	s.get(fontsPages, func(q *xreq, res *xres) error { return s.sendPage(res, "fonts.html") })
 
-	s.get(p("/api/ready"), s.hReady)
-	s.get(p("/api/health"), s.hHealth)
+	s.get(p("/api/ready", "/ready"), s.hReady)
+	s.get(p("/api/health", "/health"), s.hHealth)
 	s.get(p("/api/data-health"), s.hDataHealth)
 	s.get(p("/api/lines"), s.hLines)
 	s.get(p("/api/search/stops"), s.hSearchStops)
@@ -1374,47 +1388,156 @@ func (s *Server) buildRoutes() {
 	s.get(p("*"), func(q *xreq, res *xres) error { return s.sendPage(res, "index.html") })
 }
 
-// ---------------------------------------------------------------- handlers
+// ---------------------------------------------------------------- probes
 
-func (s *Server) hReady(q *xreq, res *xres) error {
-	status := serviceStatus(s.bridge.getStatus(), s.reports.getFreshnessStatus(), len(s.registry.getAllLines()) > 0, s.shuttingDown, float64(nowMs()))
-	res.h.Set("Cache-Control", "no-store")
-	if truthy(status.Get("ready")) {
-		res.status = 200
-	} else {
-		res.status = 503
-	}
-	res.json(status)
-	return nil
+type probeReportEntry struct {
+	hours     int
+	metaTs    float64
+	hasMetaTs bool
 }
 
-func heartbeatAge(now float64, hb any) any {
-	if f, ok := hb.(float64); ok && isFinite(f) {
-		return math.Max(0, now-f)
-	}
-	return nil
+// probeSnapshot is an immutable snapshot of server/worker/report state published
+// via atomic.Pointer so /api/health, /health, /api/ready, and /ready never
+// acquire s.w.mu, b.mu, or k.w.mu.
+type probeSnapshot struct {
+	workerHealthy           bool
+	workerRunning           bool
+	workerWedged            bool
+	pendingReplacement      bool
+	pendingReplacementSince float64
+	workerLastHeartbeat     any
+	workerRestarts          float64
+	workerMetrics           *Obj
+	reports                 []probeReportEntry
+	catalogReady            bool
+	shuttingDown            bool
+	hasBeenReady            bool
 }
 
-func (s *Server) hHealth(q *xreq, res *xres) error {
+func probeRoute(pathname string) string {
+	p := strings.TrimSuffix(strings.ToLower(pathname), "/")
+	switch p {
+	case "/api/health", "/health":
+		return "health"
+	case "/api/ready", "/ready":
+		return "ready"
+	default:
+		return ""
+	}
+}
+
+// publishProbeSnapshot captures an immutable probeSnapshot and stores it
+// atomically. Caller must hold s.w.mu.
+func (s *Server) publishProbeSnapshot() {
+	snap := &probeSnapshot{
+		shuttingDown: s.shuttingDown,
+	}
+	if s.bridge != nil {
+		snap.workerHealthy = s.bridge.isHealthy
+		snap.workerRunning = s.bridge.isRunning()
+		snap.workerWedged = s.bridge.wedged
+		snap.pendingReplacement = s.bridge.pendingReplacement
+		snap.pendingReplacementSince = s.bridge.pendingReplacementSince
+		snap.workerLastHeartbeat = s.bridge.lastHeartbeat
+		snap.workerRestarts = s.bridge.restarts
+		if s.bridge.workerMetrics != nil {
+			if cloned, ok := passJSON(s.bridge.workerMetrics).(*Obj); ok {
+				snap.workerMetrics = cloned
+			}
+		}
+	}
+	if s.reports != nil {
+		entries := make([]probeReportEntry, 0, len(s.reports.supportedHours))
+		for _, h := range s.reports.supportedHours {
+			e := s.reports.cached[itoa(h)]
+			pe := probeReportEntry{hours: h}
+			if e != nil && e.hasMetaTs {
+				pe.metaTs = e.metaTs
+				pe.hasMetaTs = true
+			}
+			entries = append(entries, pe)
+		}
+		snap.reports = entries
+	}
+	if s.registry != nil {
+		snap.catalogReady = len(s.registry.getAllLines()) > 0
+	}
+	if snap.catalogReady && snap.workerHealthy && snap.workerRunning && !snap.shuttingDown {
+		s.hasBeenReady = true
+	}
+	snap.hasBeenReady = s.hasBeenReady
+	s.probeSnap.Store(snap)
+}
+
+func (snap *probeSnapshot) isWedged(now float64) bool {
+	if snap == nil {
+		return false
+	}
+	return snap.workerWedged || (snap.pendingReplacement && snap.pendingReplacementSince > 0 && now-snap.pendingReplacementSince > 3*60*1000)
+}
+
+func (snap *probeSnapshot) reportFreshness(now float64) ([]any, bool) {
+	if snap == nil || len(snap.reports) == 0 {
+		return []any{}, true
+	}
+	out := make([]any, 0, len(snap.reports))
+	allFresh := true
+	for _, r := range snap.reports {
+		var ts, age any = nil, nil
+		fresh := false
+		if r.hasMetaTs {
+			ts = r.metaTs
+			age = maxF(0, now-r.metaTs)
+			fresh = now-r.metaTs < reportDefaultTTLMs
+		}
+		if !fresh {
+			allFresh = false
+		}
+		out = append(out, O(
+			"hours", float64(r.hours),
+			"generatedTimestamp", ts,
+			"ageMs", age,
+			"fresh", fresh,
+		))
+	}
+	return out, allFresh
+}
+
+func (s *Server) serveProbe(kind string, res *xres) {
+	snap := s.probeSnap.Load()
+	if snap == nil {
+		snap = &probeSnapshot{}
+	}
 	res.h.Set("Cache-Control", "no-store")
 	nowI := nowMs()
 	now := float64(nowI)
-	worker := s.bridge.getStatus()
-	reports := s.reports.getFreshnessStatus()
-	v := getScheduleValidity()
-	allFresh := true
-	for _, r := range reports {
-		if !truthy(field(r, "fresh")) {
-			allFresh = false
-			break
+	reports, allFresh := snap.reportFreshness(now)
+	wedged := snap.isWedged(now)
+
+	if kind == "ready" {
+		worker := O(
+			"isHealthy", snap.workerHealthy,
+			"isRunning", snap.workerRunning,
+			"isWedged", wedged,
+			"metrics", snap.workerMetrics,
+		)
+		status := serviceStatus(worker, reports, snap.catalogReady, snap.shuttingDown, snap.hasBeenReady, now)
+		if truthy(status.Get("ready")) {
+			res.status = 200
+		} else {
+			res.status = 503
 		}
+		res.json(status)
+		return
 	}
-	var dataReady any = worker.Get("isHealthy")
+
+	v := getScheduleValidity()
+	var dataReady any = snap.workerHealthy
 	if truthy(dataReady) {
 		dataReady = allFresh
 	}
 	statusStr := "ok"
-	if s.bridge.isWedged(now) {
+	if wedged {
 		res.status = 503
 		statusStr = "unhealthy"
 	}
@@ -1424,11 +1547,11 @@ func (s *Server) hHealth(q *xreq, res *xres) error {
 		"timestamp", now,
 		"agency", "Mataró Bus Urbà",
 		"worker", O(
-			"healthy", worker.Get("isHealthy"),
-			"running", worker.Get("isRunning"),
-			"lastHeartbeat", worker.Get("lastHeartbeat"),
-			"heartbeatAgeMs", heartbeatAge(now, worker.Get("lastHeartbeat")),
-			"restarts", worker.Get("restarts"),
+			"healthy", snap.workerHealthy,
+			"running", snap.workerRunning,
+			"lastHeartbeat", snap.workerLastHeartbeat,
+			"heartbeatAgeMs", heartbeatAge(now, snap.workerLastHeartbeat),
+			"restarts", snap.workerRestarts,
 		),
 		"reports", reports,
 		"schedule", O(
@@ -1440,13 +1563,31 @@ func (s *Server) hHealth(q *xreq, res *xres) error {
 			"validUntil", v.Get("validUntil"),
 			"expired", v.Get("expired"),
 			"source", v.Get("source"),
-			"drift", or(field(worker.Get("metrics"), "scheduleDrift"), nil),
+			"drift", or(field(snap.workerMetrics, "scheduleDrift"), nil),
 			"holidaysKnownForYear", isHolidayKnown(nowI),
 			"holidayCoverage", getHolidayCoverage(nowI),
 			"seasonOutlook", getSeasonOutlook(nowI),
 		),
 		"dataReady", dataReady,
 	))
+}
+
+// ---------------------------------------------------------------- handlers
+
+func (s *Server) hReady(q *xreq, res *xres) error {
+	s.serveProbe("ready", res)
+	return nil
+}
+
+func heartbeatAge(now float64, hb any) any {
+	if f, ok := hb.(float64); ok && isFinite(f) {
+		return math.Max(0, now-f)
+	}
+	return nil
+}
+
+func (s *Server) hHealth(q *xreq, res *xres) error {
+	s.serveProbe("health", res)
 	return nil
 }
 

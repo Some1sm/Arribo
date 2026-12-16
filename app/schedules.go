@@ -381,7 +381,9 @@ func activeGrid() *activeGridT {
 		a.meta = seasonsMeta
 	} else {
 		a.grid = legacyGrid
-		a.meta = legacyGrid.meta
+		if legacyGrid != nil {
+			a.meta = legacyGrid.meta
+		}
 	}
 	if a.meta == nil {
 		a.meta = O()

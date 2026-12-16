@@ -283,9 +283,9 @@ func (d *IngestionDaemon) stop() {
 	log.Printf("[IngestionDaemon] Ingestion Daemon Stopped.")
 }
 
-func (d *IngestionDaemon) flushVisit(v *openVisit) {
+func (d *IngestionDaemon) buildStopVisitRecord(v *openVisit) *Obj {
 	if v == nil {
-		return
+		return nil
 	}
 	var measured any = nil
 	var tripAgrees any = nil
@@ -327,7 +327,7 @@ func (d *IngestionDaemon) flushVisit(v *openVisit) {
 	} else {
 		measured = nil
 	}
-	d.db.recordStopVisit(O(
+	return O(
 		"vehicleId", v.vehicleID,
 		"lineCode", v.lineCode,
 		"direction", v.direction,
@@ -344,10 +344,21 @@ func (d *IngestionDaemon) flushVisit(v *openVisit) {
 		"measuredMethod", method,
 		"tripAgrees", tripAgrees,
 		"source", "live",
-	))
+	)
+}
+
+func (d *IngestionDaemon) flushVisit(v *openVisit) {
+	rec := d.buildStopVisitRecord(v)
+	if rec == nil {
+		return
+	}
+	d.w.await(func() {
+		d.db.recordStopVisit(rec)
+	})
 }
 
 func (d *IngestionDaemon) flushExpiredVisits(now float64) {
+	var records []*Obj
 	for _, k := range d.openVisits.Keys() {
 		raw, ok := d.openVisits.Get(k)
 		if !ok {
@@ -359,20 +370,41 @@ func (d *IngestionDaemon) flushExpiredVisits(now float64) {
 			continue
 		}
 		if now-v.lastTs > 5*60*1000 {
-			d.flushVisit(v)
 			d.openVisits.Delete(k)
+			if rec := d.buildStopVisitRecord(v); rec != nil {
+				records = append(records, rec)
+			}
 		}
 	}
+	if len(records) == 0 {
+		return
+	}
+	d.w.await(func() {
+		for _, rec := range records {
+			d.db.recordStopVisit(rec)
+		}
+	})
 }
 
 func (d *IngestionDaemon) flushAllVisits() {
+	var records []*Obj
 	for _, k := range d.openVisits.Keys() {
 		raw, _ := d.openVisits.Get(k)
 		if v, ok := raw.(*openVisit); ok && v != nil {
-			d.flushVisit(v)
+			if rec := d.buildStopVisitRecord(v); rec != nil {
+				records = append(records, rec)
+			}
 		}
 	}
 	d.openVisits.Clear()
+	if len(records) == 0 {
+		return
+	}
+	d.w.await(func() {
+		for _, rec := range records {
+			d.db.recordStopVisit(rec)
+		}
+	})
 }
 
 // resolveObservedAt is the real observation time of a bus, or nil.
@@ -480,7 +512,12 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		"toStop", b.Get("toStop"),
 	))
 	if gap != nil && !isOutsideRevenueService(lID, gap.Num("lostTs")) {
-		d.db.recordGpsGap(gap)
+		d.w.await(func() {
+			d.db.recordGpsGap(gap)
+		})
+		if d.stopping {
+			return
+		}
 	}
 
 	var hasSpeed bool
@@ -620,6 +657,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	}
 	matched := trip.Bool("matched")
 
+	var toFlush []*Obj
 	if open != nil && open.key == visitKey && sampleTs-open.lastTs <= 5*60*1000 && sampleTs >= open.firstTs-60000 {
 		open.lastTs = sampleTs
 		open.lastDelay = dm
@@ -645,7 +683,9 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 			if !truthy(open.passingAt) && adjacentTransition {
 				open.passingAt = sampleTs
 			}
-			d.flushVisit(open)
+			if rec := d.buildStopVisitRecord(open); rec != nil {
+				toFlush = append(toFlush, rec)
+			}
 		}
 		nv := &openVisit{
 			key:            visitKey,
@@ -688,10 +728,12 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 			}
 			if found {
 				raw, _ := d.openVisits.Get(oldestKey)
-				if v, ok := raw.(*openVisit); ok && v != nil {
-					d.flushVisit(v)
-				}
 				d.openVisits.Delete(oldestKey)
+				if v, ok := raw.(*openVisit); ok && v != nil {
+					if rec := d.buildStopVisitRecord(v); rec != nil {
+						toFlush = append(toFlush, rec)
+					}
+				}
 			}
 		}
 	}
@@ -700,7 +742,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	if matched {
 		sched, actual, src = trip.Str("scheduledTime"), trip.Str("actualTime"), "derived_timetable"
 	}
-	d.db.recordDelayLog(O(
+	delayEntry := O(
 		"vehicleId", vehID,
 		"lineId", lID,
 		"lineCode", lineCode,
@@ -714,7 +756,13 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		"timesSource", src,
 		"isRealTime", !truthy(b.Get("isEstimated")),
 		"observedAt", obsOrNil,
-	))
+	)
+	d.w.await(func() {
+		for _, rec := range toFlush {
+			d.db.recordStopVisit(rec)
+		}
+		d.db.recordDelayLog(delayEntry)
+	})
 }
 
 func canaryStopID() string {
