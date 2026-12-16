@@ -396,7 +396,101 @@ func newTransport(roots *x509.CertPool) *http.Transport {
 	}
 }
 
-var defaultHTTPClient = &http.Client{Transport: newTransport(nil), Timeout: 30 * time.Second}
+const maxSafeRedirects = 10
+
+func effectivePort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	switch scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	schemeA := strings.ToLower(a.Scheme)
+	schemeB := strings.ToLower(b.Scheme)
+	if schemeA != schemeB {
+		return false
+	}
+	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	return effectivePort(schemeA, a.Port()) == effectivePort(schemeB, b.Port())
+}
+
+// safeCheckRedirectWithHeaders enforces a 10-redirect cap, allows only
+// http/https targets, blocks HTTPS-to-HTTP downgrades, rejects cross-origin
+// redirects for non-GET/HEAD requests carrying a body, and strips sensitive
+// and caller-supplied headers on cross-origin redirects. Error messages never
+// include request URLs or credential values.
+func safeCheckRedirectWithHeaders(extraHeaders map[string]string) func(req *http.Request, via []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxSafeRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxSafeRedirects)
+		}
+		if req == nil || req.URL == nil {
+			return errors.New("invalid redirect target")
+		}
+		scheme := strings.ToLower(req.URL.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return errors.New("unsupported redirect scheme")
+		}
+		if len(via) == 0 {
+			return nil
+		}
+		initial := via[0]
+		prev := via[len(via)-1]
+		if (prev != nil && prev.URL != nil && strings.EqualFold(prev.URL.Scheme, "https")) ||
+			(initial != nil && initial.URL != nil && strings.EqualFold(initial.URL.Scheme, "https")) {
+			if scheme != "https" {
+				return errors.New("refused redirect downgrade from https")
+			}
+		}
+		crossFromInitial := initial == nil || !sameOrigin(req.URL, initial.URL)
+		crossFromPrev := prev != nil && !sameOrigin(req.URL, prev.URL)
+		if crossFromInitial {
+			if req.Method != http.MethodGet && req.Method != http.MethodHead &&
+				((req.Body != nil && req.Body != http.NoBody) || req.GetBody != nil || req.ContentLength > 0) {
+				return errors.New("refused cross-origin redirect with request body")
+			}
+			for k := range extraHeaders {
+				req.Header.Del(k)
+			}
+			for _, h := range []string{
+				"Referer",
+				"ApiKey",
+				"X-Api-Key",
+				"Authorization",
+				"Proxy-Authorization",
+				"Cookie",
+				"Cookie2",
+				"Www-Authenticate",
+			} {
+				req.Header.Del(h)
+			}
+		} else if crossFromPrev {
+			req.Header.Del("Referer")
+		}
+		return nil
+	}
+}
+
+var safeCheckRedirect = safeCheckRedirectWithHeaders(nil)
+
+var defaultHTTPClient = &http.Client{
+	Transport:     newTransport(nil),
+	Timeout:       30 * time.Second,
+	CheckRedirect: safeCheckRedirect,
+}
 
 // clientFor returns an HTTP client that trusts the system store plus, for the
 // one portal that serves an incomplete chain, the vendored Sectigo CAs.
@@ -430,7 +524,11 @@ func clientFor(host, dataDir string) *http.Client {
 		}
 	}
 	repairPool = pool
-	repairClient = &http.Client{Transport: newTransport(pool), Timeout: 30 * time.Second}
+	repairClient = &http.Client{
+		Transport:     newTransport(pool),
+		Timeout:       30 * time.Second,
+		CheckRedirect: safeCheckRedirect,
+	}
 	return repairClient
 }
 

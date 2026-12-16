@@ -50,7 +50,7 @@ var (
 	geocodeNext         time.Time
 	geocodeWaiters      = make(chan struct{}, catGeocodeMaxWaiters+1)
 	geocodeSlot         = make(chan struct{}, 1)
-	geocodeHTTP         = &http.Client{Timeout: 6 * time.Second}
+	geocodeHTTP         = &http.Client{Timeout: 6 * time.Second, Transport: newTransport(nil), CheckRedirect: safeCheckRedirect}
 	geocodeBase         = "https://nominatim.openstreetmap.org/search"
 	errGeocodeQueueBusy = errors.New("nominatim queue busy")
 )
