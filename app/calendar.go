@@ -275,11 +275,6 @@ func getServiceOverride(ms int64) string {
 	return ""
 }
 
-func madridDate(ms int64) string {
-	c := getDateComponents(ms)
-	return ymd(c.Year, c.Month, c.Day)
-}
-
 // ---------------------------------------------------------------------------
 // seasonCalendar
 

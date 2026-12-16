@@ -16,30 +16,13 @@ import (
 // ---------------------------------------------------------------- punctuality
 
 const (
-	earlyLimitMin = -1.0
 	lateLimitMin  = 3.0
-	severeLateMin = 5.0
-	validDelayMin = -15.0
-	// validDelaySQL must stay in sync with validDelayMin (-15).
 	validDelaySQL = "delay_mins > -15"
 	onTimeSQL     = "(delay_mins >= -1 AND delay_mins <= 3)"
 	earlySQL      = "(delay_mins < -1 AND delay_mins > -15)"
 	lateSQL       = "(delay_mins > 3)"
 	severeLateSQL = "(delay_mins >= 5)"
 )
-
-func classifyDelay(d float64) string {
-	if !isFinite(d) {
-		return "unknown"
-	}
-	if d < earlyLimitMin {
-		return "early"
-	}
-	if d > lateLimitMin {
-		return "late"
-	}
-	return "on_time"
-}
 
 // ---------------------------------------------------------------- localeCompare
 
@@ -160,14 +143,6 @@ func maxIdx(xs []int) float64 {
 		}
 	}
 	return m
-}
-
-func intsToAny(xs []int) []any {
-	out := make([]any, len(xs))
-	for i, x := range xs {
-		out[i] = x
-	}
-	return out
 }
 
 func upperLine(v any) string { return jsUpper(strOr(v, "")) }
@@ -315,7 +290,7 @@ func coveringFind(list []*Obj, vehicleID, lineCode, ts any, fromKey, toKey strin
 	return nil
 }
 
-// overlappingFind implements jumpOverlapping / relinkOverlapping / backwardOverlapping.
+// overlappingFind implements relinkOverlapping / backwardOverlapping.
 func overlappingFind(list []*Obj, vehicleID, lineCode, fromTs, toTs any, fromKey, toKey string) *Obj {
 	if !truthy(vehicleID) {
 		return nil
@@ -332,9 +307,6 @@ func overlappingFind(list []*Obj, vehicleID, lineCode, fromTs, toTs any, fromKey
 
 func jumpCovering(j []*Obj, v, l, ts any) *Obj {
 	return coveringFind(j, v, l, ts, "staleFromTs", "staleToTs")
-}
-func jumpOverlapping(j []*Obj, v, l, f, t any) *Obj {
-	return overlappingFind(j, v, l, f, t, "staleFromTs", "staleToTs")
 }
 
 // ---------------------------------------------------------------- tripRelink

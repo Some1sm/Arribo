@@ -172,14 +172,6 @@ func inferRouteDirections(seqs map[string][]string) map[string]int {
 	return out
 }
 
-// sameOrder compares b's station order with a's: at the first two stations
-// of b that a visits exactly once (at different places), same is whether b
-// meets them in a's order. ok is false when they share no such pair.
-func sameOrder(a, b []string) (same, ok bool) {
-	pos, twice := stationPositions(a)
-	return orderAgainst(pos, twice, b)
-}
-
 // stationPositions maps each station of a to its first position, and marks
 // the stations a visits more than once.
 func stationPositions(a []string) (map[string]int, map[string]bool) {
@@ -195,7 +187,9 @@ func stationPositions(a []string) (map[string]int, map[string]bool) {
 	return pos, twice
 }
 
-// orderAgainst is sameOrder with a's positions already built.
+// orderAgainst compares b's station order against a's precomputed positions: at
+// the first two stations of b that a visits exactly once (at different places),
+// same is whether b meets them in a's order. ok is false when they share no such pair.
 func orderAgainst(pos map[string]int, twice map[string]bool, b []string) (same, ok bool) {
 	first := -1
 	for _, st := range b {

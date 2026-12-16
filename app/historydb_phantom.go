@@ -193,10 +193,6 @@ func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs
 	return rdr.all(q, vehicleID, fromTs, toTs)
 }
 
-func (r *dbReader) findTripRelinksDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
-	return r.findTripRelinksDBWithCache(sc, candidates, nil)
-}
-
 func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
 	drops := candidates
 	if drops == nil {
@@ -251,10 +247,6 @@ func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, c
 		}
 	}
 	return relinks, nil
-}
-
-func (r *dbReader) findDeadheadReturnsDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
-	return r.findDeadheadReturnsDBWithCache(sc, candidates, nil)
 }
 
 type deadheadPair struct {
@@ -534,10 +526,6 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 		)
 	}
 	return O("departure", departure, "gap", gap), nil
-}
-
-func (r *dbReader) findDelayJumpsDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
-	return r.findDelayJumpsDBWithCache(sc, candidates, nil)
 }
 
 func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {

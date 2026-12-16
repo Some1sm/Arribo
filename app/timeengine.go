@@ -29,12 +29,11 @@ func init() {
 // ARRIBO_FAKE_EPOCH_MS (start instant) and ARRIBO_FAKE_RATE (0 = frozen).
 
 var (
-	clockOnce   sync.Once
-	clockBase   int64
-	clockStart  time.Time
-	clockRate   float64
-	clockFaked  bool
-	processBorn = time.Now()
+	clockOnce  sync.Once
+	clockBase  int64
+	clockStart time.Time
+	clockRate  float64
+	clockFaked bool
 )
 
 func nowMs() int64 {
@@ -63,16 +62,6 @@ func madridTime(ms int64) time.Time { return time.UnixMilli(ms).In(madrid) }
 
 // ---------------------------------------------------------------------------
 // timeEngine
-
-// timeStringToMinutes: "HH:MM[:SS]" -> minutes since midnight, 0 when unparseable.
-func timeStringToMinutes(s string) float64 {
-	if s == "" {
-		return 0
-	}
-	h, rest, ok := strings.Cut(s, ":")
-	m := colonPart(rest, ok)
-	return numOr0(stringToNumber(h))*60 + numOr0(m)
-}
 
 func timeStringToSeconds(s string) float64 {
 	if s == "" {

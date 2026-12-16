@@ -384,9 +384,6 @@ func jsWordBoundary(s string, i int) bool {
 	return before != after
 }
 
-// jsIncludesStr is String.prototype.includes.
-func jsIncludesStr(s, sub string) bool { return strings.Contains(s, sub) }
-
 // stringsSortedUnique keeps first-seen order (Array.from(new Set(xs))).
 func uniqueStrings(xs []string) []string {
 	seen := make(map[string]bool, len(xs))

@@ -1137,15 +1137,6 @@ func (t *MataroTracker) fetchLiveVehicles(lineID any) []any {
 	return []any{}
 }
 
-func (t *MataroTracker) fetchStopArrivals(stopID, lineID, direction any) []any {
-	sID := t.normalizeStopId(stopID)
-	deps := t.getStopDepartures(sID, lineID, direction, O())
-	if a, ok := deps.Get("departures").([]any); ok {
-		return a
-	}
-	return []any{}
-}
-
 const passedStopToleranceM = 30
 
 const (

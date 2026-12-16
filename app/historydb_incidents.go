@@ -1325,34 +1325,6 @@ func selectFallbackCandidates(byLine map[string][]fallbackRow, lkWithL, lkNoL st
 	return out
 }
 
-func (r *dbReader) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehicleTrajectory, error) {
-	lc := jsString(c.lineCode)
-	var rows []trajRow
-	err := r.each(`
-        SELECT stop_name, delay_mins, direction, timestamp
-        FROM delay_logs
-        WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
-          AND (? = '' OR line_code = ?)
-          AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
-        ORDER BY timestamp ASC
-        LIMIT 2000
-      `, []any{c.vehicleID, c.firstTs, c.lastTs + 15*60*1000, lc, lc}, func(_ []string, vals []any) bool {
-		rows = append(rows, trajRow{
-			lineCode:  lc,
-			stopName:  vals[0],
-			delayMins: vals[1],
-			direction: vals[2],
-			timestamp: vals[3],
-			ts:        jsNumber(vals[3]),
-		})
-		return true
-	})
-	if err != nil {
-		return nil, err
-	}
-	return buildVehicleTrajectoryFromRows(c, minDelay, rows, scheduleStopIndex()), nil
-}
-
 func buildVehicleTrajectoryFromRows(c *incTrack, minDelay float64, rows []trajRow, stopIndex StopIndexFn) *vehicleTrajectory {
 	type visit struct {
 		stopName, delayMins, firstTs, lastTs any

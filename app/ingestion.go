@@ -112,15 +112,6 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 	))
 }
 
-func (d *IngestionDaemon) warnThrottled(key, message string) {
-	now := float64(nowMs())
-	if now-d.lastWarnAt[key] < 5*60*1000 {
-		return
-	}
-	d.lastWarnAt[key] = now
-	log.Printf("[IngestionDaemon] ⚠️ [%s] %s", key, message)
-}
-
 // task runs fn as an event-loop task: it takes the world lock, unless the
 // daemon has been stopped since the timer was armed.
 func (d *IngestionDaemon) task(stop chan struct{}, fn func()) {

@@ -335,11 +335,6 @@ func catalogRealtime(info operatorInfo) string {
 	return "predicted"
 }
 
-// catalogModeLabel is the catalog's mode word for an operator's lines.
-func catalogModeLabel(info operatorInfo) string {
-	return modeWord(info.Mode)
-}
-
 func catalogLineModeLabel(info operatorInfo, code string) string {
 	return modeWord(routeModeFor(info, code))
 }

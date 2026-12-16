@@ -508,15 +508,6 @@ func resolveDirectionKey(l *SchedLine, direction string) string {
 	return ""
 }
 
-func isDirectionUsable(lineID, direction, season string) bool {
-	l := getLineSchedule(lineID, season)
-	key := resolveDirectionKey(l, direction)
-	if key == "" {
-		return false
-	}
-	return l.Directions[key].Invalid == ""
-}
-
 // DirSchedule is the object getDirectionSchedule returns.
 type DirSchedule struct {
 	LineID              string
@@ -761,11 +752,6 @@ func getStopTravelTime(lineID, direction, stopID, dayType, season string) float6
 	return jsNumber(v)
 }
 
-func hasStopInSchedule(lineID, direction, stopID, dayType, season string) bool {
-	ds := getDirectionSchedule(lineID, direction, dayType, season)
-	return ds != nil && ds.stopIndex(stopID) >= 0
-}
-
 func getDeparturesForStop(lineID, direction, stopID, dayType, season string) []string {
 	trips := getTripsServingStop(lineID, direction, stopID, dayType, season)
 	out := make([]string, 0, len(trips))
@@ -795,38 +781,6 @@ func timeStringToSec(s string) float64 {
 	return get(0)*3600 + get(1)*60 + get(2)
 }
 
-func getAllScheduleLines(season string) []any {
-	grid := gridFor(season)
-	if grid == nil {
-		return []any{}
-	}
-	out := []any{}
-	for _, k := range grid.keys {
-		l := grid.lines[k]
-		order := l.DirKeys
-		if l.HasIndexOrder {
-			order = l.DirectionIndexOrder
-		}
-		dirs := []any{}
-		for _, dk := range order {
-			d := l.Directions[dk]
-			if d == nil || d.Invalid != "" {
-				continue
-			}
-			dirs = append(dirs, O(
-				"dirId", d.DirID, "pathId", d.PathID, "name", d.DirectionName,
-				"stopsCount", d.StopsCount, "distanceKm", d.TotalDistanceKm, "travelMinutes", d.TotalTravelMinutes,
-				"weekdayTrips", d.ScheduleStats["weekday"].Count,
-				"saturdayTrips", d.ScheduleStats["saturday"].Count,
-				"sundayTrips", d.ScheduleStats["sunday"].Count,
-			))
-		}
-		out = append(out, O("id", l.LineID, "code", l.Code, "name", l.LineName, "color", l.Color,
-			"agency", l.Agency, "operator", l.Operator, "directions", dirs))
-	}
-	return out
-}
-
 // getScheduleValidity mirrors mataroSchedules.getScheduleValidity.
 func getScheduleValidity() *Obj {
 	a := activeGrid()
@@ -852,12 +806,6 @@ func getScheduleValidity() *Obj {
 	expiry, ok := parseDateJS(validUntil + "T23:59:59Z")
 	o := O("validUntil", validUntil, "known", ok, "expired", ok && nowMs() > expiry, "source", source)
 	return add(o)
-}
-
-// activeSeasonObj is getActiveSeason() with no argument.
-func activeSeasonObj() *Obj {
-	a := activeGrid()
-	return O("season", a.res.Season, "source", a.res.Source, "known", a.res.Known, "window", a.res.Window.toObj(), "usingSeasonsFile", a.usingSeasons)
 }
 
 // --- fleet requirement --------------------------------------------------

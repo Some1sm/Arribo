@@ -863,17 +863,6 @@ func (p *sagalesPoller) publishCatalog() {
 	}
 }
 
-func profileStopCount(p *rtLineProfile) int {
-	if p == nil {
-		return 0
-	}
-	n := 0
-	for _, d := range p.Directions {
-		n += len(d.Stops)
-	}
-	return n
-}
-
 // shouldPollDir implements adaptive active-first polling for Sagalés:
 //   - Static metadata is fetched once on startup and refreshed every 20h.
 //   - If a direction had no stops after static fetch (one-way/circular), skip live polls.

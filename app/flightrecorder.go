@@ -12,7 +12,6 @@ import (
 	"math"
 	"os"
 	"strings"
-	"time"
 )
 
 func noLineStats() *Obj {
@@ -62,30 +61,6 @@ func newFlightRecorder(w *World) *FlightRecorder {
 		maxExtrapolationMs:     90000,
 		staleEvictionCeilingMs: 90000,
 	}
-}
-
-// startAutoExtrapolation runs the 5 s dead-reckoning tick under the world
-// lock (the source's setInterval). The server process never starts it.
-func (f *FlightRecorder) startAutoExtrapolation() {
-	if f.stopTick != nil || !f.autoExtrapolation {
-		return
-	}
-	stop := make(chan struct{})
-	f.stopTick = stop
-	go func() {
-		tk := time.NewTicker(5 * time.Second)
-		defer tk.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-tk.C:
-				f.w.mu.Lock()
-				f.extrapolateStaleVehicles()
-				f.w.mu.Unlock()
-			}
-		}
-	}()
 }
 
 func (f *FlightRecorder) setAutoExtrapolation(enabled bool) {
@@ -305,55 +280,6 @@ func (f *FlightRecorder) observedAtOf(v *Obj) float64 {
 		return o
 	}
 	return jsNumber(v.Get("lastSeen"))
-}
-
-func (f *FlightRecorder) extrapolateStaleVehicles() {
-	now := float64(nowMs())
-	for _, vID := range f.vehicles.Keys() {
-		vv, ok := f.vehicles.Get(vID)
-		if !ok {
-			continue
-		}
-		v := vv.(*Obj)
-		obs := f.observedAtOf(v)
-		age := math.Inf(1)
-		if isFinite(obs) {
-			age = now - obs
-		}
-		if age > f.maxExtrapolationMs {
-			f.vehicles.Delete(vID)
-			lc := v.Get("lineCode")
-			if truthy(lc) {
-				if sv, ok := f.lineIndex.Get(jsString(lc)); ok {
-					sv.(*JSMap).Delete(vID)
-				}
-			}
-			continue
-		}
-		speed, isNum := v.Get("speedKmh").(float64)
-		b := v.Get("bearing")
-		canProject := isNum && isFinite(speed) && speed > 5 && !isNullish(b)
-		if age > 15000 && canProject {
-			projected := jsNumber(or(v.Get("extrapolatedMs"), 0.0))
-			if projected >= f.maxExtrapolationMs {
-				continue
-			}
-			v.Set("status", "extrapolated")
-			v.Set("isEstimated", true)
-			v.Set("isRealTime", false)
-			const stepMs = 5000.0
-			stepCap := f.maxExtrapolationMs - projected
-			v.Set("extrapolatedMs", math.Min(f.maxExtrapolationMs, projected+stepMs))
-			speedMps := speed * 1000 / 3600
-			dist := speedMps * (math.Min(stepMs, stepCap) / 1000)
-			rad := jsNumber(b) * math.Pi / 180
-			lat := jsNumber(v.Get("lat"))
-			dLat := dist * jsCos(rad) / 111320
-			dLon := dist * jsSin(rad) / (111320 * jsCos(lat*math.Pi/180))
-			v.Set("lat", lat+dLat)
-			v.Set("lon", jsNumber(v.Get("lon"))+dLon)
-		}
-	}
 }
 
 func (f *FlightRecorder) isServiceable(v *Obj) bool {

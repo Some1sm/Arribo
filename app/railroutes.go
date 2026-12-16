@@ -79,10 +79,6 @@ func gunzipBytes(gz []byte) []byte {
 	return buf.Bytes()
 }
 
-func sendPrecompressedJSON(q *xreq, res *xres, raw, gz []byte, maxAgeSec int) {
-	sendPrecompressedJSONWithETag(q, res, raw, gz, "", "", maxAgeSec)
-}
-
 func sendPrecompressedJSONWithETag(q *xreq, res *xres, raw, gz []byte, etagRaw, etagGz string, maxAgeSec int) {
 	res.h.Set("Cache-Control", fmt.Sprintf("public, max-age=%d", maxAgeSec))
 	res.setContentType("application/json; charset=utf-8")

@@ -587,12 +587,6 @@ func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Ti
 	return out
 }
 
-// upcomingDepartures returns all published departures of lineID at stopID
-// within [now-2m, now+horizon], sorted chronologically.
-func (g *gcData) upcomingDepartures(lineID, stopID int, now time.Time, horizon time.Duration) []time.Time {
-	return g.upcomingDeparturesForDir(lineID, stopID, -1, now, horizon)
-}
-
 // nearestDepartureForDir finds the published departure of lineID at stopID in
 // direction dirID (< 0 means all directions) closest to expected within
 // [expected - maxLate, expected + maxEarly]. Excludes final drop-off stops

@@ -73,8 +73,6 @@ func distM(lat1, lon1, lat2, lon2 float64) float64 {
 	return earthRadiusMeters * c
 }
 
-func distLL(a, b LatLon) float64 { return distM(a.Lat, a.Lon, b.Lat, b.Lon) }
-
 // bearing is calculateBearing (degrees, one decimal).
 func bearing(lat1, lon1, lat2, lon2 float64) float64 {
 	lat1, lon1, lat2, lon2 = n0(lat1), n0(lon1), n0(lat2), n0(lon2)
@@ -103,11 +101,6 @@ func getCompassDirection(b float64) *Obj {
 }
 
 func round6(x float64) float64 { return jsRound(x*1000000) / 1000000 }
-
-func interpolateCoordinate(p1, p2 LatLon, fraction float64) LatLon {
-	f := math.Max(0, math.Min(1, n0(fraction)))
-	return LatLon{round6(p1.Lat + f*(p2.Lat-p1.Lat)), round6(p1.Lon + f*(p2.Lon-p1.Lon))}
-}
 
 // SnapResult is snapPointToPolyline's { lat, lon, index, bearing, dist }.
 type SnapResult struct {
@@ -369,83 +362,8 @@ func pointAtDistance(coords []LatLon, table *PolyTable, d float64) (LatLon, floa
 	return LatLon{lat, lon}, b, true
 }
 
-// composeRouteWithStops: coords [lat, lon] pairs; returns new coords and the
-// number of stops stitched in.
-func composeRouteWithStops(coords [][]float64, stops []LatLon, thresholdM, maxSpliceM float64) ([][]float64, int) {
-	if len(coords) < 2 || len(stops) == 0 {
-		if coords == nil {
-			coords = [][]float64{}
-		}
-		return coords, 0
-	}
-	type pj struct {
-		idx     int
-		dist    float64
-		covered bool
-	}
-	proj := make([]pj, len(stops))
-	for si, s := range stops {
-		bestIdx, bestD := -1, math.Inf(1)
-		for i, c := range coords {
-			d := distLL(s, normalizeCoordAny(c))
-			if d < bestD {
-				bestD = d
-				bestIdx = i
-			}
-		}
-		proj[si] = pj{bestIdx, bestD, bestD <= thresholdM}
-	}
-	leadEnd := 0
-	for leadEnd < len(stops) && !proj[leadEnd].covered {
-		leadEnd++
-	}
-	tailStart := len(stops) - 1
-	for tailStart >= leadEnd && !proj[tailStart].covered {
-		tailStart--
-	}
-	out := [][]float64{}
-	stitched := 0
-	for i := leadEnd - 1; i >= 0; i-- {
-		out = append(out, []float64{stops[i].Lat, stops[i].Lon})
-		stitched++
-	}
-	out = append(out, coords...)
-	for i := tailStart + 1; i < len(stops); i++ {
-		out = append(out, []float64{stops[i].Lat, stops[i].Lon})
-		stitched++
-	}
-	lead := 0
-	if leadEnd > 0 {
-		lead = leadEnd
-	}
-	var insertedIdx []int
-	for s := leadEnd; s <= tailStart; s++ {
-		if proj[s].covered || proj[s].dist > maxSpliceM || proj[s].idx < 0 {
-			continue
-		}
-		shift := 0
-		for _, pi := range insertedIdx {
-			if pi <= proj[s].idx {
-				shift++
-			}
-		}
-		at := proj[s].idx + 1 + lead + shift
-		if at > len(out) {
-			at = len(out)
-		}
-		out = append(out, nil)
-		copy(out[at+1:], out[at:])
-		out[at] = []float64{stops[s].Lat, stops[s].Lon}
-		insertedIdx = append(insertedIdx, proj[s].idx)
-		stitched++
-	}
-	return out, stitched
-}
-
 // ---------------------------------------------------------------------------
 // gapClusters
-
-const gapRadiusM = 100.0
 
 func gapDistanceM(lat1, lon1, lat2, lon2 float64) float64 {
 	return distM(lat1, lon1, lat2, lon2)

@@ -166,17 +166,6 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 	return snap
 }
 
-// railStationHit is one station: its name per operator, the lines that
-// stop there (catalog order) and the stop id the first of them uses, which
-// that line's departures and stop modal accept.
-type railStationHit struct {
-	agency     operatorInfo
-	stopID     string
-	name, fold string
-	lat, lon   float64
-	lines      []rtRoute
-}
-
 // searchRailStations returns up to limit rail stations (Rodalies, FGC) whose
 // name contains q (case and accents ignored). Used by the rail journey planner.
 func searchRailStations(q string, limit int) []any {

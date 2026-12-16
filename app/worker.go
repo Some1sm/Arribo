@@ -392,8 +392,6 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 	}
 }
 
-var processBornWorker = time.Now()
-
 func (k *Worker) pongPayload() *Obj {
 	vehicles := k.w.fr.getAllVehicles()
 	last := 0.0

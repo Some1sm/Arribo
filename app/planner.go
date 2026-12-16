@@ -1787,16 +1787,6 @@ func safeStopDepartures(trk *MataroTracker, stopID, lineID, direction string) (b
 
 func msUTC(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
 
-// stringIndexOf is list.findIndex(x => String(x) === id).
-func stringIndexOf(list []any, id string) int {
-	for i, x := range list {
-		if jsString(x) == id {
-			return i
-		}
-	}
-	return -1
-}
-
 // includesStrict is list.includes(s) for a string s.
 func includesStrict(list []any, s string) bool {
 	for _, x := range list {

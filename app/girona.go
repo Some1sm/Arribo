@@ -14,7 +14,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -406,8 +405,6 @@ func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		"attribution", gironaAttribution,
 	)
 }
-
-var errGironaBadInput = errors.New("invalid girona request")
 
 // Per-line TTL cache for estimated TMG Girona city bus positions.
 type gironaLineCacheEntry struct {
