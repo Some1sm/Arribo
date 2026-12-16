@@ -150,11 +150,90 @@ class TransitMap {
     if (this.isItineraryMode && this._lastItinerary && !window.planApp) {
       this.renderItinerary(this._lastItinerary, { fitBounds: false });
     }
+    for (const marker of this.stopMarkers || []) {
+      const meta = marker?._stopMeta;
+      if (!meta) continue;
+      const stopLabel = this.buildStopAriaLabel({ name: meta.name }, meta.seq, {
+        isCancelled: meta.isCancelled,
+        isSecondary: false
+      });
+      this.applyMarkerAccessibleName(marker, stopLabel);
+    }
+    for (const marker of this.secondaryStopMarkers || []) {
+      const meta = marker?._stopMeta;
+      if (!meta) continue;
+      const stopLabel = this.buildStopAriaLabel({ name: meta.name }, meta.seq, {
+        isCancelled: false,
+        isSecondary: true
+      });
+      this.applyMarkerAccessibleName(marker, stopLabel);
+    }
     for (const [, obj] of this.busMarkersMap.entries()) {
       if (obj.marker && obj.busData && obj.popupCtx) {
         obj.marker.setPopupContent(this.buildBusPopupHtml(obj.busData, obj.popupCtx));
+        const vehicleLabel = this.buildVehicleAriaLabel(obj.busData, obj.popupCtx);
+        this.applyMarkerAccessibleName(obj.marker, vehicleLabel);
       }
     }
+  }
+
+  applyMarkerAccessibleName(marker, label) {
+    if (!marker || !label) return;
+    if (marker.options) marker.options.title = label;
+    const el = marker.getElement ? marker.getElement() : null;
+    if (el) {
+      if (el.getAttribute('aria-label') !== label) {
+        el.setAttribute('aria-label', label);
+      }
+      if (el.getAttribute('title') !== label) {
+        el.setAttribute('title', label);
+      }
+    }
+  }
+
+  buildStopAriaLabel(stop, seq, { isCancelled = false, isSecondary = false } = {}) {
+    const name = String(stop?.name || stop?.id || stop?.code || '').trim();
+    const seqStr = String(seq || '');
+    if (isCancelled) {
+      return mapT('map.stop.ariaCancelled', { seq: seqStr, name }, `Parada ${seqStr}: ${name}, fora de servei`);
+    }
+    if (isSecondary) {
+      return mapT('map.stop.ariaDir2', { seq: seqStr, name }, `Parada ${seqStr}: ${name} (Sentit 2)`);
+    }
+    return mapT('map.stop.ariaLabel', { seq: seqStr, name }, `Parada ${seqStr}: ${name}`);
+  }
+
+  buildVehicleAriaLabel(bus, ctx = {}) {
+    const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
+    const isGhost = Boolean(ctx.isGhost) && !isPredEst;
+    const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : bus?.isEstimated);
+    const lineBadge = String(bus?.lineCode || bus?.lineId || ctx.lineCode || this.currentLineId || '').trim();
+    const busDisplayId = String(bus?.vehicleRef || bus?.vehicleId || '').trim();
+
+    let status;
+    if (isGhost) {
+      status = mapT('map.vehicle.statusTimetable', null, 'horari programat');
+    } else if (bus?.isTerminalLayover) {
+      status = mapT('map.vehicle.statusLayover', null, 'aturat a capçalera');
+    } else if (isEst) {
+      status = mapT('map.vehicle.statusEstimated', null, 'posició estimada');
+    } else {
+      status = mapT('map.vehicle.statusLive', null, 'en directe');
+    }
+
+    if (lineBadge && busDisplayId) {
+      return mapT(
+        'map.vehicle.ariaLabel',
+        { line: lineBadge, id: busDisplayId, status },
+        `Vehicle línia ${lineBadge}, #${busDisplayId}, ${status}`
+      );
+    }
+    const lineOrId = lineBadge || busDisplayId || 'Bus';
+    return mapT(
+      'map.vehicle.ariaLabelNoId',
+      { line: lineOrId, status },
+      `Vehicle línia ${lineOrId}, ${status}`
+    );
   }
 
   /**
@@ -535,7 +614,7 @@ class TransitMap {
         const isCancelled = Boolean(stop.isCancelled);
 
         const markerHtml = isCancelled ? `
-          <div class="stop-marker-dot cancelled" style="
+          <div class="stop-marker-dot cancelled" aria-hidden="true" style="
             width: 20px;
             height: 20px;
             background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
@@ -549,9 +628,9 @@ class TransitMap {
             font-size: 11px;
             color: #ffffff;
             font-weight: 900;
-          ">✕</div>
+          "><span aria-hidden="true">✕</span></div>
         ` : `
-          <div class="stop-marker-dot" style="
+          <div class="stop-marker-dot" aria-hidden="true" style="
             width: ${isTarget ? '22px' : '14px'};
             height: ${isTarget ? '22px' : '14px'};
             background-color: ${isTarget ? safeLineColor : '#06b6d4'};
@@ -564,14 +643,18 @@ class TransitMap {
           "></div>
         `;
 
+        const stopSeq = stop.seq || index + 1;
+        const stopLabel = this.buildStopAriaLabel(stop, stopSeq, { isCancelled, isSecondary: false });
+
         const customIcon = L.divIcon({
           html: markerHtml,
           className: `c10-stop-marker ${isCancelled ? 'cancelled' : ''}`,
-          iconSize: [isCancelled ? 20 : (isTarget ? 22 : 14), isCancelled ? 20 : (isTarget ? 22 : 14)],
-          iconAnchor: [isCancelled ? 10 : (isTarget ? 11 : 7), isCancelled ? 10 : (isTarget ? 11 : 7)]
+          iconSize: [24, 24],
+          iconAnchor: [12, 12]
         });
 
-        const marker = L.marker(markerLatLng, { icon: customIcon }).addTo(this.map);
+        const marker = L.marker(markerLatLng, { icon: customIcon, title: stopLabel }).addTo(this.map);
+        this.applyMarkerAccessibleName(marker, stopLabel);
 
         // Hover tooltip
         const tooltipHtml = isCancelled ? `
@@ -605,7 +688,7 @@ class TransitMap {
           }
         });
 
-        marker._stopMeta = { id: stopIdentifier, lineColor, isCancelled };
+        marker._stopMeta = { id: stopIdentifier, seq: stopSeq, name: stop.name || '', lineColor, isCancelled, isSecondary: false };
         const dotRoot = marker.getElement();
         marker._dotEl = dotRoot ? dotRoot.querySelector('.stop-marker-dot') : null;
         this.stopMarkers.push(marker);
@@ -634,7 +717,7 @@ class TransitMap {
           }
 
           const markerHtml = `
-            <div class="stop-marker-dot secondary" style="
+            <div class="stop-marker-dot secondary" aria-hidden="true" style="
               width: 12px;
               height: 12px;
               background-color: ${secondaryColor};
@@ -646,14 +729,18 @@ class TransitMap {
             "></div>
           `;
 
+          const stopSeq = stop.seq || index + 1;
+          const stopLabel = this.buildStopAriaLabel(stop, stopSeq, { isCancelled: false, isSecondary: true });
+
           const customIcon = L.divIcon({
             html: markerHtml,
             className: 'c10-stop-marker secondary',
-            iconSize: [12, 12],
-            iconAnchor: [6, 6]
+            iconSize: [24, 24],
+            iconAnchor: [12, 12]
           });
 
-          const marker = L.marker(secSnapped || [stop.lat, stop.lon], { icon: customIcon }).addTo(this.map);
+          const marker = L.marker(secSnapped || [stop.lat, stop.lon], { icon: customIcon, title: stopLabel }).addTo(this.map);
+          this.applyMarkerAccessibleName(marker, stopLabel);
 
           marker.bindTooltip(`
             <div style="display:flex; align-items:center; gap:6px;">
@@ -675,6 +762,7 @@ class TransitMap {
             }
           });
 
+          marker._stopMeta = { id: stopIdentifier, seq: stopSeq, name: stop.name || '', isCancelled: false, isSecondary: true };
           this.secondaryStopMarkers.push(marker);
         });
       }
@@ -1959,6 +2047,7 @@ class TransitMap {
         } else {
           // Transition marker visually to Estimated (Amber)
           if (obj.busData) obj.busData.isEstimated = true;
+          if (obj.popupCtx) obj.popupCtx.isEst = true;
           const pinEl = obj.marker.getElement()?.querySelector('.live-bus-pin');
           if (pinEl) {
             pinEl.style.background = 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)';
@@ -1966,6 +2055,10 @@ class TransitMap {
           const dotEl = obj.marker.getElement()?.querySelector('.bus-status-dot');
           if (dotEl) {
             dotEl.className = 'bus-status-dot estimated';
+          }
+          if (obj.busData) {
+            const estLabel = this.buildVehicleAriaLabel(obj.busData, obj.popupCtx || { isEst: true });
+            this.applyMarkerAccessibleName(obj.marker, estLabel);
           }
         }
       }
@@ -2078,6 +2171,8 @@ class TransitMap {
         }
       }
 
+      const vehicleLabel = this.buildVehicleAriaLabel(bus, popupCtx);
+
       if (this.busMarkersMap.has(markerKey)) {
         const obj = this.busMarkersMap.get(markerKey);
         obj.busData = bus;
@@ -2089,6 +2184,7 @@ class TransitMap {
         obj.reportedBearing = reportedBearing;
         obj.targetPolyline = followRoute ? targetPolyline : null;
         obj.lastUpdated = now;
+        this.applyMarkerAccessibleName(obj.marker, vehicleLabel);
         if (obj.marker.isPopupOpen?.()) {
           obj.marker.setPopupContent(this.buildBusPopupHtml(bus, popupCtx));
         }
@@ -2123,7 +2219,8 @@ class TransitMap {
             const iconKey = isGhost ? 'ghost' : (bus.isTerminalLayover ? 'layover' : vMode);
             if (obj._lastIconKey !== iconKey) {
               obj._lastIconKey = iconKey;
-              iconInner.innerHTML = isGhost ? '⚡' : (bus.isTerminalLayover ? '🅿️' : vehicleIconForMode(vMode));
+              iconInner.setAttribute('aria-hidden', 'true');
+              iconInner.innerHTML = isGhost ? '<span aria-hidden="true">⚡</span>' : (bus.isTerminalLayover ? '<span aria-hidden="true">🅿️</span>' : vehicleIconForMode(vMode));
             }
           }
           obj.marker.setZIndexOffset(isSelected ? 5000 : (isGhost ? 1500 : 2000));
@@ -2131,21 +2228,21 @@ class TransitMap {
       } else {
         const isHeadingWest = bearingAngle > 180 && bearingAngle < 360;
         const busHtml = bus.isTerminalLayover ? `
-          <div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''}">
+          <div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''}" aria-hidden="true">
             <div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div>
             <div class="live-bus-pin" style="background: ${isGhost ? 'rgba(15, 23, 42, 0.88)' : 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)'}; color: ${pinInk};">
-              <span class="bus-icon-inner">${isGhost ? '⚡' : '🅿️'}</span>
+              <span class="bus-icon-inner" aria-hidden="true">${isGhost ? '<span aria-hidden="true">⚡</span>' : '<span aria-hidden="true">🅿️</span>'}</span>
               ${isGhost ? `<span class="bus-status-dot ghost"></span>` : ''}
             </div>
           </div>
         ` : `
-          <div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''} ${(bus.positionSource === 'gtfsrt' || bus.positionSource === 'metro_predictions') ? 'is-train' : ''}">
+          <div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''} ${(bus.positionSource === 'gtfsrt' || bus.positionSource === 'metro_predictions') ? 'is-train' : ''}" aria-hidden="true">
             <div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div>
             <div class="bus-heading-cone" style="transform: rotate(${bearingAngle}deg);">
               <div class="bus-heading-arrow"></div>
             </div>
             <div class="live-bus-pin" style="background: ${pinBg}; color: ${pinInk};">
-              <span class="bus-icon-inner" style="transform: scaleX(${isHeadingWest ? -1 : 1});">${isGhost ? '⚡' : vehicleIconForMode(bus.mode || (bus.positionSource === 'gtfsrt' ? 'rail' : (bus.positionSource === 'metro_predictions' ? 'metro' : 'bus')))}</span>
+              <span class="bus-icon-inner" aria-hidden="true" style="transform: scaleX(${isHeadingWest ? -1 : 1});">${isGhost ? '<span aria-hidden="true">⚡</span>' : vehicleIconForMode(bus.mode || (bus.positionSource === 'gtfsrt' ? 'rail' : (bus.positionSource === 'metro_predictions' ? 'metro' : 'bus')))}</span>
               <span class="bus-status-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : 'live')}"></span>
             </div>
           </div>
@@ -2160,8 +2257,10 @@ class TransitMap {
 
         const marker = L.marker([snapped.lat, snapped.lon], {
           icon: busIcon,
+          title: vehicleLabel,
           zIndexOffset: isSelected ? 5000 : (isGhost ? 1500 : 2000)
         }).addTo(this.map);
+        this.applyMarkerAccessibleName(marker, vehicleLabel);
 
         const busRoot = marker.getElement();
         const vModeInit = bus.mode || (bus.positionSource === 'gtfsrt' ? 'rail' : (bus.positionSource === 'metro_predictions' ? 'metro' : 'bus'));
