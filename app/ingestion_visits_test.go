@@ -217,7 +217,9 @@ func TestFlushVisitPassesToSeqForDuplicateLoopStops(t *testing.T) {
 	}
 
 	ingestBusLocked(d, "3", makeBusSample("2674", "11", "TecnoCampus", 6, t0, 1.0, 20, false))
+	d.w.mu.Lock()
 	d.flushAllVisits()
+	d.w.mu.Unlock()
 
 	visits := fetchRecordedVisits(t, db)
 	if len(visits) != 1 {
