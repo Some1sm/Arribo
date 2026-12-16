@@ -71,6 +71,29 @@ class ObservatoriApp {
     return this.lang() === 'en' ? String(x) : String(x).replace('.', ',');
   }
 
+  formatSignedDelay(val, unit = ' min', opts = {}) {
+    if (val === null || val === undefined || val === '') return opts.empty ?? '—';
+    const raw = Number(val);
+    if (!Number.isFinite(raw)) return opts.empty ?? '—';
+    const fixed = typeof opts.fixed === 'number' ? opts.fixed : null;
+    const rounded = fixed !== null ? Number(raw.toFixed(fixed)) : raw;
+    const n = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
+    const numText = fixed !== null ? n.toFixed(fixed) : String(n);
+    const formatted = opts.dec ? this.dec(numText) : numText;
+    const sign = n > 0 ? '+' : '';
+    return `${sign}${formatted}${unit}`;
+  }
+
+  delayColor(val, onTimeMaxMins = 3) {
+    if (val === null || val === undefined || val === '') return 'var(--text-muted)';
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 'var(--text-muted)';
+    const maxOnTime = Number.isFinite(Number(onTimeMaxMins)) ? Number(onTimeMaxMins) : 3;
+    if (n < -1) return 'var(--punct-early)';
+    if (n <= maxOnTime) return 'var(--accent-live)';
+    return 'var(--accent-danger)';
+  }
+
   parseEpochMs(v) {
     if (v === null || v === undefined || v === '') return null;
     if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : null;
@@ -1956,12 +1979,14 @@ class ObservatoriApp {
       hours: serviceHours.length,
       max: peakVal.toLocaleString(loc)
     });
+    const safeMax = Math.max(1, Number(maxHDelay) || 2);
     const barsHtml = serviceHours.map(h => {
-      const dVal = Number(h.avgDelay) || 0;
-      const pctHeight = Math.max(6, Math.min(100, Math.round((dVal / maxHDelay) * 100)));
-      const tone = dVal >= 3.5 ? 'bad' : (dVal >= 1.5 ? 'mid' : (dVal > 0 ? 'good' : 'none'));
-      const delayLabel = dVal > 0 ? `+${dVal}m` : (h.sampleCount > 0 ? '0m' : '-');
-      const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: dVal, pct: h.latePercentage, n: h.sampleCount });
+      const hasSamples = (Number(h.sampleCount) || 0) > 0;
+      const dVal = hasSamples ? (Number(h.avgDelay) || 0) : null;
+      const pctHeight = hasSamples ? Math.max(6, Math.min(100, Math.round((Math.abs(dVal) / safeMax) * 100))) : 6;
+      const tone = !hasSamples ? 'none' : (dVal >= 3.5 ? 'bad' : (dVal >= 1.5 ? 'mid' : 'good'));
+      const delayLabel = hasSamples ? this.formatSignedDelay(dVal, 'm') : '-';
+      const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: dVal ?? 0, pct: h.latePercentage, n: h.sampleCount });
       return `
         <div class="hourly-bar-col" title="${this.esc(tooltip)}">
           <div class="hourly-bar-track">
@@ -1974,9 +1999,10 @@ class ObservatoriApp {
     }).join('');
 
     const tableRowsHtml = serviceHours.map(h => {
-      const dVal = Number(h.avgDelay) || 0;
-      const delayText = dVal > 0 ? `+${dVal} min` : (h.sampleCount > 0 ? '0 min' : '—');
-      const lateText = h.sampleCount > 0 ? `${h.latePercentage ?? 0}%` : '—';
+      const hasSamples = (Number(h.sampleCount) || 0) > 0;
+      const dVal = hasSamples ? (Number(h.avgDelay) || 0) : null;
+      const delayText = hasSamples ? this.formatSignedDelay(dVal) : '—';
+      const lateText = hasSamples ? `${h.latePercentage ?? 0}%` : '—';
       const countText = (Number(h.sampleCount) || 0).toLocaleString(loc);
       return `
         <tr>
@@ -2606,8 +2632,8 @@ class ObservatoriApp {
     const activeStopsSource = isAllStopsMode ? allStopsSource : bottlenecksSource;
 
     let mostDelayed = [
-      ...(report.rankingMostDelayed || []).map(l => ({ ...l, agencyId: l.agencyId || 'mataro', tier: 'measured' })),
-      ...netOps.flatMap(o => (o.rankingMostDelayed || []).map(l => ({ ...l, name: l.name || o.agency, agencyId: l.agencyId || o.agencyId, tier: o.tier || 'measured' })))
+      ...(report.rankingMostDelayed || []).map(l => ({ ...l, agencyId: l.agencyId || 'mataro', tier: 'measured', onTimeMaxMins: l.onTimeMaxMins ?? report.railOp?.onTimeMaxMins ?? 3 })),
+      ...netOps.flatMap(o => (o.rankingMostDelayed || []).map(l => ({ ...l, name: l.name || o.agency, agencyId: l.agencyId || o.agencyId, tier: o.tier || 'measured', onTimeMaxMins: l.onTimeMaxMins ?? o.onTimeMaxMins ?? 3 })))
     ].filter(l => ((l.sampleCount || 0) > 0 || (l.avgDelay || 0) > 0) && passAllScopeFilters(l, 'sampleCount'));
     if (netOps.length) mostDelayed.sort(byDelay);
     let worstStops = [...activeStopsSource]
@@ -2621,7 +2647,8 @@ class ObservatoriApp {
     const kpiSummary = (() => {
       if (!isAllScope) return null;
       let totalVisits = 0;
-      let measuredVisits = 0;
+      let onTimeVisits = 0;
+      let delayVisits = 0;
       let measuredOnTimeWeighted = 0;
       let measuredDelayWeighted = 0;
       let measuredOpsCount = 0;
@@ -2632,17 +2659,22 @@ class ObservatoriApp {
         if (typeof a.cancelled === 'number') totalCancelled += a.cancelled;
         if ((a.tier || 'measured') === 'measured' && v > 0) {
           measuredOpsCount++;
-          measuredVisits += v;
-          if (a.onTimePct !== null && a.onTimePct !== undefined) measuredOnTimeWeighted += Number(a.onTimePct) * v;
-          if (a.avgDelay !== null && a.avgDelay !== undefined) measuredDelayWeighted += Number(a.avgDelay) * v;
+          if (a.onTimePct !== null && a.onTimePct !== undefined && Number.isFinite(Number(a.onTimePct))) {
+            onTimeVisits += v;
+            measuredOnTimeWeighted += Number(a.onTimePct) * v;
+          }
+          if (a.avgDelay !== null && a.avgDelay !== undefined && Number.isFinite(Number(a.avgDelay))) {
+            delayVisits += v;
+            measuredDelayWeighted += Number(a.avgDelay) * v;
+          }
         }
       }
       return {
         totalVisits,
         activeOps: agencies.length,
         measuredOpsCount,
-        measuredPunctPct: measuredVisits > 0 ? Math.round((measuredOnTimeWeighted / measuredVisits) * 10) / 10 : null,
-        measuredAvgDelay: measuredVisits > 0 ? Math.round((measuredDelayWeighted / measuredVisits) * 10) / 10 : null,
+        measuredPunctPct: onTimeVisits > 0 ? Math.round((measuredOnTimeWeighted / onTimeVisits) * 10) / 10 : null,
+        measuredAvgDelay: delayVisits > 0 ? Math.round((measuredDelayWeighted / delayVisits) * 10) / 10 : null,
         totalCancelled
       };
     })();
@@ -2873,7 +2905,7 @@ class ObservatoriApp {
           const n = parseInt(h.hour, 10);
           return n >= 6 && n <= 23;
         });
-        const maxHDelay = Math.max(2, ...serviceHours.map(h => Number(h.avgDelay) || 0));
+        const maxHDelay = Math.max(2, ...serviceHours.map(h => Math.abs(Number(h.avgDelay) || 0)));
 
         return `
         <div class="hourly-delays-section" style="margin-bottom:1.5rem;">
@@ -2926,7 +2958,7 @@ class ObservatoriApp {
                   <div class="peak-hour-metrics">
                     <div class="peak-hour-stat">
                       <span class="stat-label">${this.esc(this.t('dades.peakAvgDelay'))}</span>
-                      <strong class="stat-val ${ph.avgDelay >= (ph.severeFrom ?? 3) ? 'severe' : 'warning'}">+${ph.avgDelay} min</strong>
+                      <strong class="stat-val ${ph.avgDelay >= (ph.severeFrom ?? 3) ? 'severe' : 'warning'}">${this.formatSignedDelay(ph.avgDelay)}</strong>
                     </div>
                     <div class="peak-hour-stat">
                       <span class="stat-label">${this.esc(this.t('dades.peakAffected'))}</span>
@@ -2946,7 +2978,7 @@ class ObservatoriApp {
                           <div class="bottleneck-item">
                             <span class="bottleneck-stop" title="${this.esc(bs.stopName)}">${this.esc(bs.stopName)}</span>
                             <span class="bottleneck-line"${bs.agencyId && bs.agencyId !== 'mataro' ? ` data-line="${this.esc(`${bs.agencyId}:${bs.lineCode}`)}"` : ''}>${this.esc(bs.lineCode)}</span>
-                            <span class="bottleneck-delay">+${bs.avgDelay}m</span>
+                            <span class="bottleneck-delay">${this.formatSignedDelay(bs.avgDelay, 'm')}</span>
                           </div>
                         `).join('')}
                       </div>
@@ -3024,9 +3056,11 @@ class ObservatoriApp {
               </thead>
               <tbody>
                 ${displayedLines.map((l, i) => {
-                  const avgStr = Number(l.avgDelay) > 0 ? `+${l.avgDelay} min` : (Number(l.avgDelay) < 0 ? `${l.avgDelay} min` : '0.0 min');
-                  const maxStr = Number(l.maxDelay) > 0 ? `+${l.maxDelay} min` : `${l.maxDelay || 0} min`;
-                  const onTime = Number(l.onTimePercentage || 0);
+                  const avgStr = this.formatSignedDelay(l.avgDelay);
+                  const maxStr = this.formatSignedDelay(l.maxDelay);
+                  const onTime = l.onTimePercentage !== null && l.onTimePercentage !== undefined && Number.isFinite(Number(l.onTimePercentage))
+                    ? Number(l.onTimePercentage)
+                    : null;
                   const isL95 = (l.lineCode || '').toUpperCase() === 'L95';
                   return `
                   <tr>
@@ -3037,11 +3071,11 @@ class ObservatoriApp {
                         <span class="observatori-line-name" title="${this.esc(l.name)}">${this.esc(l.name)}</span>
                       </div>
                     </td>
-                    <td style="font-weight:700; color:${Number(l.avgDelay) > 0 ? 'var(--accent-danger)' : 'var(--accent-live)'}; white-space:nowrap;">
+                    <td style="font-weight:700; color:${this.delayColor(l.avgDelay, l.onTimeMaxMins ?? 3)}; white-space:nowrap;">
                       ${avgStr}
                     </td>
-                    <td style="white-space:nowrap;">
-                      <div style="display:flex; flex-direction:column; gap:0.2rem;">
+                    <td style="white-space:nowrap;${onTime === null ? ' color:var(--text-muted); font-weight:600;' : ''}">
+                      ${onTime === null ? '—' : `<div style="display:flex; flex-direction:column; gap:0.2rem;">
                         <div style="display:flex; align-items:center; gap:0.4rem;">
                           <span style="font-weight:600; color:${onTime >= 85 ? 'var(--accent-live)' : 'var(--accent-warning)'}; min-width:34px;">${onTime.toLocaleString(loc)}%</span>
                           <div style="flex:1; max-width:60px; height:5px; background:var(--bg-main); border-radius:3px; overflow:hidden;">
@@ -3051,7 +3085,7 @@ class ObservatoriApp {
                         <div style="font-size:0.68rem; color:var(--text-muted);">
                           ${this.esc(this.t('dades.kpiPunctBreakdown', { onTime: onTime.toLocaleString(loc), early: (Number(l.earlyPercentage) || 0).toLocaleString(loc), late: (Number(l.latePercentage) || 0).toLocaleString(loc) }))}
                         </div>
-                      </div>
+                      </div>`}
                     </td>
                     <td class="observatori-col-desktop" style="color:var(--text-muted); white-space:nowrap;">${maxStr}</td>
                     <td class="observatori-col-desktop" style="color:var(--text-muted);">${(l.sampleCount || 0).toLocaleString(loc)}</td>
@@ -3148,7 +3182,7 @@ class ObservatoriApp {
               ${st.criticalHour && st.criticalHour !== '--' && Number(st.criticalHourAvgDelay) >= 1.5 ? `
                 <div class="bottleneck-hour-badge" title="${this.esc(this.t('dades.criticalHourTip', { d: st.criticalHourAvgDelay }))}">
                   <span class="badge-time">${this.esc(st.criticalHour)}</span>
-                  <span class="badge-delay">(+${st.criticalHourAvgDelay}m)</span>
+                  <span class="badge-delay">(${this.formatSignedDelay(st.criticalHourAvgDelay, 'm')})</span>
                 </div>
               ` : (isSevereStop ? `<span style="color:var(--text-muted); font-size:0.75rem;">${this.esc(this.t('dades.stopsUniform'))}</span>` : `<span style="color:var(--accent-live); font-size:0.75rem; font-weight:600;">${this.esc(this.t('dades.stopsPunctual'))}</span>`)}
             </td>
@@ -3201,7 +3235,7 @@ class ObservatoriApp {
                       <span style="font-size:0.72rem; color:var(--text-muted); font-weight:500;">(${lineStops.length} ${this.esc(this.t(lineStops.length === 1 ? 'dades.stopOne' : 'dades.stopMany'))})</span>
                     </div>
                     <div class="observatori-group-header-right">
-                      <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong style="color:${Number(lineAvg) >= 3 ? 'var(--accent-danger)' : 'var(--accent-warning)'};">+${lineAvg} min</strong></span>
+                      <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong style="color:${Number(lineAvg) >= 3 ? 'var(--accent-danger)' : 'var(--accent-warning)'};">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1 })}</strong></span>
                       <span style="border-left:1px solid var(--border-subtle); padding-left:0.6rem;">${this.esc(this.t('dades.groupSlowest'))} <strong style="color:var(--brand-primary);">#${slowestStop.overallRank}</strong> (${this.esc(slowestStop.stopName)})</span>
                     </div>
                   </div>
@@ -3307,7 +3341,7 @@ class ObservatoriApp {
             </thead>
             <tbody>
               ${agencies.map(a => {
-                const aAvg = Number(a.avgDelay) > 0 ? `+${a.avgDelay} min` : (Number(a.avgDelay) < 0 ? `${a.avgDelay} min` : '0.0 min');
+                const aAvg = this.formatSignedDelay(a.avgDelay);
                 const onTime = a.onTimePct !== undefined && a.onTimePct !== null ? Number(a.onTimePct) : null;
                 const tier = a.tier || 'measured';
                 const tierChipCls = tier === 'predicted' ? 'chip-estimated' : (tier === 'timetable' ? 'chip-scheduled' : 'chip-live');
@@ -3317,7 +3351,7 @@ class ObservatoriApp {
                   <td class="sticky-col" style="font-weight:700; color:var(--text-primary);">${this.esc(a.agency)} <span class="chip chip-plain ${tierChipCls} op-inline-chip" data-tier="${this.esc(tier)}">${this.esc(this.t(`tier.${tier}`))}</span>${netOps.length ? `<span class="dades-op-rule">${this.esc(this.t('dades.opRule', { n: a.onTimeMaxMins }))}</span>` : ''}<span class="dades-op-jump-arrow" aria-hidden="true">→</span></td>
                   <td class="observatori-col-desktop" style="color:var(--text-muted); text-align:center;">${a.linesCount || 0}</td>
                   <td class="observatori-col-desktop" style="color:var(--text-muted);">${(a.totalVisits || a.totalSamples || 0).toLocaleString(loc)}</td>
-                  <td style="font-weight:700; color:${Number(a.avgDelay) > 0 ? 'var(--accent-danger)' : 'var(--accent-live)'}; white-space:nowrap;">${aAvg}</td>
+                  <td style="font-weight:700; color:${this.delayColor(a.avgDelay, a.onTimeMaxMins ?? 3)}; white-space:nowrap;">${aAvg}</td>
                   <td style="white-space:nowrap;">
                     <span style="font-weight:700; color:${onTime === null ? 'var(--text-muted)' : (onTime >= 85 ? 'var(--accent-live)' : 'var(--accent-warning)')};">${onTime === null ? '—' : `${onTime.toLocaleString(loc)}%`}</span>
                     <span style="font-size:0.7rem; color:var(--text-muted); margin-left:0.3rem;">${this.esc(this.t('dades.opOnTimeWord'))}${a.earlyPct ? this.esc(this.t('dades.opEarlyPart', { n: Number(a.earlyPct).toLocaleString(loc) })) : ''}${a.latePct ? this.esc(this.t('dades.opLatePart', { n: Number(a.latePct).toLocaleString(loc) })) : ''}</span>
@@ -3470,7 +3504,7 @@ class ObservatoriApp {
           <div class="drilldown-kpi">
             <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalAvgDelay'))}</span>
             <strong class="drilldown-kpi-val ${selectedBucket.avgDelay >= 5 ? 'severe' : selectedBucket.avgDelay >= 3 ? 'warning' : 'ok'}">
-              ${selectedBucket.sampleCount ? `+${selectedBucket.avgDelay} min` : this.esc(this.t('dades.dhNoData'))}
+              ${selectedBucket.sampleCount ? this.formatSignedDelay(selectedBucket.avgDelay) : this.esc(this.t('dades.dhNoData'))}
             </strong>
           </div>
           <div class="drilldown-kpi">
@@ -3479,7 +3513,7 @@ class ObservatoriApp {
           </div>
           <div class="drilldown-kpi">
             <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalMaxDelay'))}</span>
-            <strong class="drilldown-kpi-val">${selectedBucket.maxDelay !== null ? `+${selectedBucket.maxDelay} min` : '—'}</strong>
+            <strong class="drilldown-kpi-val">${this.formatSignedDelay(selectedBucket.maxDelay)}</strong>
           </div>
           <div class="drilldown-kpi">
             <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalSevereTrips'))}</span>
@@ -3522,9 +3556,9 @@ class ObservatoriApp {
                   })}</th>
                   <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
                   <td style="font-weight:${isSelected ? '800' : '600'}; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
-                    ${b.avgDelay !== null ? `+${b.avgDelay} min` : '—'}
+                    ${this.formatSignedDelay(b.avgDelay)}
                   </td>
-                  <td>${b.maxDelay !== null ? `+${b.maxDelay} min` : '—'}</td>
+                  <td>${this.formatSignedDelay(b.maxDelay)}</td>
                   <td>${b.severeLatePct !== null ? `${b.severeLatePct}%` : '—'}</td>
                 </tr>
               `;
@@ -3605,9 +3639,9 @@ class ObservatoriApp {
                   <th scope="row">${stopBtn}</th>
                   <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
                   <td style="font-weight:700; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
-                    ${b.avgDelay !== null ? `+${b.avgDelay} min` : '—'}
+                    ${this.formatSignedDelay(b.avgDelay)}
                   </td>
-                  <td>${b.maxDelay !== null ? `+${b.maxDelay} min` : '—'}</td>
+                  <td>${this.formatSignedDelay(b.maxDelay)}</td>
                   <td>${b.severeLatePct !== null ? `${b.severeLatePct}%` : '—'}</td>
                 </tr>
               `;
@@ -3814,7 +3848,7 @@ class ObservatoriApp {
     // A missing sub-value stays missing. Each `—` below means "not measured",
     // which is different from a measured 0.
     const pct = (v) => (v === null || v === undefined ? '—' : `${this.dec(v)}%`);
-    const mins = (v) => (v === null || v === undefined ? '—' : `+${this.dec(v)} min`);
+    const mins = (v) => this.formatSignedDelay(v, ' min', { dec: true });
     const championPct = t.championLine && t.championLine.onTimePct !== null && t.championLine.onTimePct !== undefined
       ? `${this.dec(t.championLine.onTimePct)}%` : '—';
     const visitsFmt = (t.totalTripsAnalyzed || 0).toLocaleString(loc);
@@ -4534,9 +4568,9 @@ class ObservatoriApp {
     const flow = stops.map((st, i, arr) => {
       const d = st.delayMins;
       const badge = d != null
-        ? `<span class="drilldown-trip-delay ${st.isRecovered ? 'is-recovered' : (d >= 10 ? 'is-high' : 'is-mid')}">${st.isRecovered ? `${d > 0 ? `+${d}` : d}m ✓` : `+${d}m`}</span>`
+        ? `<span class="drilldown-trip-delay ${st.isRecovered ? 'is-recovered' : (d >= 10 ? 'is-high' : 'is-mid')}">${this.formatSignedDelay(d, 'm')}${st.isRecovered ? ' ✓' : ''}</span>`
         : '';
-      return `<span class="drilldown-trip-stop${st.isRecovered ? ' is-recovered' : ''}" title="${this.esc(st.stopName)}${d != null ? ` (${this.esc(this.t(st.isRecovered ? 'dades.matchTripRecovered' : 'dades.matchTripDelay'))}: +${d} min)` : ''}">${this.esc(st.stopName)}${badge}</span>${i < arr.length - 1 ? '<span class="drilldown-trip-arrow">→</span>' : ''}`;
+      return `<span class="drilldown-trip-stop${st.isRecovered ? ' is-recovered' : ''}" title="${this.esc(st.stopName)}${d != null ? ` (${this.esc(this.t(st.isRecovered ? 'dades.matchTripRecovered' : 'dades.matchTripDelay'))}: ${this.formatSignedDelay(d)})` : ''}">${this.esc(st.stopName)}${badge}</span>${i < arr.length - 1 ? '<span class="drilldown-trip-arrow">→</span>' : ''}`;
     }).join('');
 
     const endClock = this._clockOf(match.endMomentTs);
@@ -5386,7 +5420,7 @@ class ObservatoriApp {
                         delayBadge = `<span class="delay-chip ${chipClass}">${delayText}</span>`;
                       }
                       const stopTitle = dMins != null
-                        ? `${st.stopName} (${this.t(st.isRecovered ? 'dades.matchTripRecovered' : 'dades.matchTripDelay')}: +${dMins} min)`
+                        ? `${st.stopName} (${this.t(st.isRecovered ? 'dades.matchTripRecovered' : 'dades.matchTripDelay')}: ${this.formatSignedDelay(dMins)})`
                         : st.stopName;
                       return `
                         <span class="stop-step ${st.isRecovered ? 'is-recovered' : ''} ${st.belowThreshold && !st.isRecovered ? 'is-below-threshold' : ''}" title="${this.esc(stopTitle)}">

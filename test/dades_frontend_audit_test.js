@@ -403,6 +403,185 @@ function makeEl(extra = {}) {
     ok('#18: sanitizeColor, hotspot passes seq guard, Moventis AbortController, and lazy Leaflet work');
   }
 
+  // ── #19: Signed delay formatting, band colors, hourly negatives, null KPIs ─
+  {
+    const { ObservatoriApp } = loadObservatori();
+    const app = Object.create(ObservatoriApp.prototype);
+
+    // formatSignedDelay edge cases
+    assert.equal(app.formatSignedDelay(-8), '-8 min');
+    assert.equal(app.formatSignedDelay(-0.3), '-0.3 min');
+    assert.equal(app.formatSignedDelay(0), '0 min');
+    assert.equal(app.formatSignedDelay(-0), '0 min');
+    assert.equal(app.formatSignedDelay(2.5), '+2.5 min');
+    assert.equal(app.formatSignedDelay(null), '—');
+    assert.equal(app.formatSignedDelay(undefined), '—');
+    assert.equal(app.formatSignedDelay(NaN), '—');
+    assert.equal(app.formatSignedDelay(-0.3, 'm'), '-0.3m');
+    assert.equal(app.formatSignedDelay(2.5, 'm'), '+2.5m');
+    assert.equal(app.formatSignedDelay(0, 'm'), '0m');
+    assert.equal(app.formatSignedDelay(-0.01, ' min', { fixed: 1 }), '0.0 min');
+    assert.equal(app.formatSignedDelay(-0.3, ' min', { dec: true }), '-0,3 min');
+
+    // delayColor across -1..onTimeMaxMins band
+    assert.equal(app.delayColor(null), 'var(--text-muted)');
+    assert.equal(app.delayColor(undefined), 'var(--text-muted)');
+    assert.equal(app.delayColor(-8), 'var(--punct-early)');
+    assert.equal(app.delayColor(-1.1), 'var(--punct-early)');
+    assert.equal(app.delayColor(-1), 'var(--accent-live)');
+    assert.equal(app.delayColor(-0.3), 'var(--accent-live)');
+    assert.equal(app.delayColor(0), 'var(--accent-live)');
+    assert.equal(app.delayColor(2.5), 'var(--accent-live)');
+    assert.equal(app.delayColor(3), 'var(--accent-live)');
+    assert.equal(app.delayColor(3.1), 'var(--accent-danger)');
+    assert.equal(app.delayColor(4.5, 5), 'var(--accent-live)');
+    assert.equal(app.delayColor(5.1, 5), 'var(--accent-danger)');
+
+    // renderHourlyCongestionChart with negative hourly averages and unsampled hours
+    const serviceHours = [
+      { hour: '06', timeWindow: '06:00-06:59', avgDelay: -2.5, latePercentage: 0, sampleCount: 40 },
+      { hour: '07', timeWindow: '07:00-07:59', avgDelay: 0, latePercentage: 0, sampleCount: 20 },
+      { hour: '08', timeWindow: '08:00-08:59', avgDelay: 5, latePercentage: 50, sampleCount: 100 },
+      { hour: '23', timeWindow: '23:00-23:59', avgDelay: 0, latePercentage: 0, sampleCount: 0 }
+    ];
+    const chartHtml = app.renderHourlyCongestionChart(serviceHours, 5, 'ca-ES');
+    assert.ok(chartHtml.includes('<span class="hourly-bar-val">-2.5m</span>'), 'negative hourly bar shows signed -2.5m label');
+    assert.ok(chartHtml.includes('<div class="hourly-bar-fill op-fill-good" data-bar-h="50"></div>'), 'negative hourly bar scales height with Math.abs and uses op-fill-good');
+    assert.ok(chartHtml.includes('<td>-2.5 min</td>'), 'accessible hourly table preserves negative delay');
+    assert.ok(chartHtml.includes('<span class="hourly-bar-val">0m</span>'), 'zero delay with samples shows 0m');
+    assert.ok(chartHtml.includes('<span class="hourly-bar-val">-</span>') && chartHtml.includes('op-fill-none'), 'unsampled hour uses - and op-fill-none');
+    assert.ok(!chartHtml.includes('+-'), 'hourly chart never produces +- formatting');
+
+    // kpiSummary null-metric exclusion, mostDelayed null vs 0% punctuality, and band colors
+    const contentEl = makeEl({ querySelectorAll: () => [] });
+    const operatorsEl = makeEl();
+    const { ObservatoriApp: ObsReport } = loadObservatori({
+      document: {
+        activeElement: null,
+        body: { dataset: { dadesScope: 'all' }, style: {}, classList: { toggle() {} } },
+        getElementById: id => ({
+          'journalism-content-container': contentEl,
+          'journalism-operators-container': operatorsEl
+        }[id] || null),
+        querySelector: () => null,
+        querySelectorAll: () => []
+      }
+    });
+    const appRep = Object.create(ObsReport.prototype);
+    appRep.currentHours = 24;
+    appRep.filterText = '';
+    appRep.lineCode = '';
+    appRep.sorts = {
+      mostDelayed: { key: 'avgDelay', asc: false },
+      worstStops: { key: 'avgDelay', asc: false },
+      agencies: { key: 'totalSamples', asc: false }
+    };
+    appRep.linesLimit = 15;
+    appRep.rankingTierFilter = 'all';
+    appRep.minVisitsOnly = false;
+    appRep.hourlyOp = 'mataro';
+    appRep.worstStopsLimit = 10;
+    appRep.groupByLine = false;
+    appRep.stopFilterMode = 'bottlenecks';
+    appRep.availableLines = [];
+    appRep.initObservatoriTableScrolls = () => {};
+    appRep.networkReport = {
+      operators: [
+        {
+          agencyId: 'null_op',
+          agency: 'Null Metrics Op',
+          shortName: 'NullOp',
+          tier: 'measured',
+          onTimeMaxMins: 3,
+          agencyStats: { agency: 'Null Metrics Op', linesCount: 1, totalSamples: 100, totalVisits: 100, avgDelay: null, onTimePct: null },
+          rankingMostDelayed: [
+            { lineCode: 'N1', name: 'Null Line', agency: 'Null Metrics Op', avgDelay: 1.5, maxDelay: 3, sampleCount: 100, onTimePercentage: null }
+          ],
+          allStopDelays: []
+        },
+        {
+          agencyId: 'moventis_tcc',
+          agency: 'Moventis TCC',
+          shortName: 'TCC',
+          tier: 'measured',
+          onTimeMaxMins: 3,
+          agencyStats: { agency: 'Moventis TCC', linesCount: 1, totalSamples: 100, totalVisits: 100, avgDelay: -8, onTimePct: 0 },
+          rankingMostDelayed: [
+            { lineCode: 'T1', name: 'Early Line', agency: 'Moventis TCC', avgDelay: -8, maxDelay: -5, sampleCount: 100, onTimePercentage: 0, earlyPercentage: 100, latePercentage: 0 }
+          ],
+          allStopDelays: []
+        },
+        {
+          agencyId: 'rodalies',
+          agency: 'Rodalies',
+          shortName: 'Rodalies',
+          tier: 'measured',
+          onTimeMaxMins: 5,
+          agencyStats: { agency: 'Rodalies', linesCount: 1, totalSamples: 100, totalVisits: 100, avgDelay: 4, onTimePct: 90 },
+          rankingMostDelayed: [
+            { lineCode: 'R1', name: 'Rodalies R1', agency: 'Rodalies', avgDelay: 4, maxDelay: 8, sampleCount: 100, onTimePercentage: 90, earlyPercentage: 2, latePercentage: 8 }
+          ],
+          allStopDelays: []
+        }
+      ]
+    };
+
+    appRep.renderJournalismReport({
+      summary: { totalRecordedArrivals: 100, monitoredLinesCount: 1, networkPunctualityPct: 90, networkAvgDelay: 1, networkMaxDelay: 4 },
+      agencyStats: [{ agency: 'Mataró Bus', linesCount: 1, totalSamples: 100, totalVisits: 100, avgDelay: 1, onTimePct: 90 }],
+      rankingMostDelayed: [
+        { lineCode: 'L1', name: 'Mataró L1', agency: 'Mataró Bus', avgDelay: 1, maxDelay: 4, sampleCount: 100, onTimePercentage: 90, earlyPercentage: 5, latePercentage: 5 }
+      ],
+      allStopDelays: [],
+      hourlyDelays: []
+    });
+
+    // Weighted averages exclude null_op (100 visits with null metrics):
+    // onTimePct: (90*100 + 0*100 + 90*100) / 300 = 60% (NOT 45%)
+    // avgDelay: (1*100 + -8*100 + 4*100) / 300 = -1 min (NOT -0.8 min)
+    assert.ok(contentEl.innerHTML.includes('>60%</div>'), 'kpiSummary excludes null onTimePct visits from denominator');
+    assert.ok(contentEl.innerHTML.includes('>-1 min</div>'), 'kpiSummary excludes null avgDelay visits from denominator');
+    assert.ok(!contentEl.innerHTML.includes('+-'), 'rendered report has zero +- delay strings');
+    assert.ok(!operatorsEl.innerHTML.includes('+-'), 'rendered operators table has zero +- delay strings');
+
+    // mostDelayed: null punctuality renders — in var(--text-muted), while genuine 0% still renders 0%
+    assert.ok(contentEl.innerHTML.includes('color:var(--text-muted); font-weight:600;">\n                      —'), 'mostDelayed renders null punctuality as — in var(--text-muted)');
+    assert.ok(contentEl.innerHTML.includes('>0%</span>'), 'mostDelayed preserves genuine 0% punctuality');
+
+    // Band coloring in mostDelayed and operators tables:
+    // Early (-8) -> var(--punct-early), On-time (+4 with onTimeMaxMins=5, +1 with onTimeMaxMins=3) -> var(--accent-live), Null -> var(--text-muted)
+    assert.ok(contentEl.innerHTML.includes('color:var(--punct-early); white-space:nowrap;">\n                      -8 min'), 'mostDelayed colors early -8 min with var(--punct-early)');
+    assert.ok(contentEl.innerHTML.includes('color:var(--accent-live); white-space:nowrap;">\n                      +4 min'), 'mostDelayed colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
+    assert.ok(operatorsEl.innerHTML.includes('color:var(--punct-early); white-space:nowrap;">-8 min</td>'), 'operators table colors early -8 min with var(--punct-early)');
+    assert.ok(operatorsEl.innerHTML.includes('color:var(--accent-live); white-space:nowrap;">+4 min</td>'), 'operators table colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
+    assert.ok(operatorsEl.innerHTML.includes('color:var(--text-muted); white-space:nowrap;">—</td>'), 'operators table colors null avgDelay with var(--text-muted)');
+
+    // All-null agencies produce — instead of 0% / 0 min in kpiSummary
+    appRep.networkReport = {
+      operators: [
+        {
+          agencyId: 'only_null',
+          agency: 'Only Null',
+          shortName: 'OnlyNull',
+          tier: 'measured',
+          onTimeMaxMins: 3,
+          agencyStats: { agency: 'Only Null', linesCount: 1, totalSamples: 50, totalVisits: 50, avgDelay: null, onTimePct: null },
+          rankingMostDelayed: [],
+          allStopDelays: []
+        }
+      ]
+    };
+    appRep.renderJournalismReport({
+      summary: { totalRecordedArrivals: 0 },
+      agencyStats: [],
+      rankingMostDelayed: [],
+      allStopDelays: [],
+      hourlyDelays: []
+    });
+    assert.ok(!contentEl.innerHTML.includes('>0%</div>') && !contentEl.innerHTML.includes('>0 min</div>'), 'all-null kpiSummary renders — instead of 0% or 0 min');
+    ok('#19: formatSignedDelay, delayColor, negative hourly bars, null KPI denominators, and mostDelayed null punctuality work');
+  }
+
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);
