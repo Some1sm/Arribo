@@ -204,4 +204,4 @@ A re-run of an old job redeploys that old commit. `workflow_dispatch` redeploys 
 
 **After a deploy** check `docker ps` (healthy), `docker logs arribo` (no `error` / `panic`), and `/api/ready` (`ready`, fleet `fresh`). Memory is ~55–65 MiB in normal service and ~105–120 MiB with every cache full (Node used ~100 MiB in service); see *Memory* in [app/README.md](app/README.md).
 
-Base images: the Node pin (digest) is repeated in the Dockerfile and the workflow — change both together. `golang:1.26-alpine` and `docker:latest` float.
+Base images: `node`, `golang`, and `docker` base images are digest-pinned in [Dockerfile](Dockerfile) and [.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml). The `node:22.23.4-alpine` and `golang:1.26-alpine` digests are shared across both files — keep them synchronized whenever updating pins.

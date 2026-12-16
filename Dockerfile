@@ -10,7 +10,8 @@ COPY public ./dist/public
 RUN node scripts/minify_public.js dist/public
 
 # Stage 2: the server, one static binary (app/; pure Go SQLite, no cgo).
-FROM golang:1.26-alpine AS build
+# Keep the go digest in sync with .forgejo/workflows/deploy.yaml.
+FROM golang:1.26-alpine@sha256:d34389256c71ba781b9caf896befc399bc5327885fe91de8d3edf449a6c04b2c AS build
 WORKDIR /src
 COPY app/go.mod app/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download

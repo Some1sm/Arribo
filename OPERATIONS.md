@@ -131,12 +131,17 @@ deadline fits the 15-second Compose grace. Validate signal handling on Linux or 
 ## Reproducible installation
 
 The Dockerfile has three stages. `assets` uses the pinned official
-`node:22.23.4-alpine` manifest digest only to minify the browser files; `build`
-compiles the Go server with `golang:1.26-alpine` against the locked `go.sum`; the
-runtime image is `scratch` with the binary, CA certificates, the timezone data,
-`public/` and `src/data/`. The digest pin ensures repeatability, not that the image is
-the latest security patch. For updates, verify an existing official tag/digest, review
-security fixes, run the tests and container boot/shutdown checks, then update the pin.
+`node:22.23.4-alpine` multi-architecture manifest digest only to minify the browser
+files; `build` compiles the Go server with the pinned official `golang:1.26-alpine`
+multi-architecture manifest digest against the locked `go.sum`; the runtime image is
+`scratch` with the binary, CA certificates, the timezone data, `public/` and
+`src/data/`. The digest pins ensure repeatability, not that an image is the latest
+security patch. For updates, resolve an official multi-architecture manifest list
+digest, review security fixes, keep the shared `node:22.23.4-alpine` and
+`golang:1.26-alpine` digests synchronized between `Dockerfile` and
+`.forgejo/workflows/deploy.yaml` (where `golang:1.26` and `docker:<version>` are also
+digest-pinned), run the tests and container boot/shutdown checks, then commit the
+updated pins.
 Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GOGC=50` / `GOMEMLIMIT=128MiB` and the 400 MB Compose limit remain.
 
