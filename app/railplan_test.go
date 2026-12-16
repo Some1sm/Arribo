@@ -1,12 +1,16 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
 	"fmt"
+	"io"
 	"math/rand"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -1235,6 +1239,525 @@ func TestMergeRailItineraries(t *testing.T) {
 		if itins[0].(*Obj).Str("id") != "rail_a" || itins[1].(*Obj).Str("id") != "rail_b" {
 			t.Fatalf("expected fastest arrival order [rail_a, rail_b], got [%s, %s]",
 				itins[0].(*Obj).Str("id"), itins[1].(*Obj).Str("id"))
+		}
+	})
+}
+
+func writeRailPlanZip(tb testing.TB, path string, files map[string]string) {
+	tb.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		tb.Fatalf("create zip: %v", err)
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			tb.Fatalf("create zip entry %s: %v", name, err)
+		}
+		if _, err := io.WriteString(w, content); err != nil {
+			tb.Fatalf("write zip entry %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		tb.Fatalf("close zip: %v", err)
+	}
+}
+
+func importRailPlanTB(tb testing.TB, dir, agency string, files map[string]string) (*rtTimetable, string) {
+	tb.Helper()
+	zipPath := filepath.Join(dir, agency+".zip")
+	dbPath := filepath.Join(dir, agency+".db")
+	writeRailPlanZip(tb, zipPath, files)
+	if code := runGtfsImport([]string{agency, zipPath, dbPath}); code != 0 {
+		tb.Fatalf("runGtfsImport(%s) exit %d", agency, code)
+	}
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		tb.Fatalf("openRtTimetable(%s): %v", dbPath, err)
+	}
+	tb.Cleanup(func() { _ = tt.db.Close() })
+	return tt, dbPath
+}
+
+func setupMultiAgencyRailPlanEnv(tb testing.TB, feeds map[string]map[string]string) (*Worker, string) {
+	tb.Helper()
+	dir := tb.TempDir()
+	tb.Setenv("ARRIBO_GTFS_DIR", dir)
+
+	ctx := context.Background()
+	agencies := make([]string, 0, len(feeds))
+	for ag := range feeds {
+		agencies = append(agencies, ag)
+	}
+	sort.Strings(agencies)
+
+	for _, agency := range agencies {
+		tt, _ := importRailPlanTB(tb, dir, agency, feeds[agency])
+		routes, err := tt.catalogRoutes(ctx)
+		if err != nil {
+			tb.Fatalf("catalogRoutes(%s): %v", agency, err)
+		}
+		profs, err := tt.lineProfiles(ctx)
+		if err != nil {
+			tb.Fatalf("lineProfiles(%s): %v", agency, err)
+		}
+		op := &rtCatalogOp{AgencyID: agency, Mode: "rail", Lines: routes, Profiles: map[string]*rtLineProfile{}}
+		for i := range profs {
+			op.Profiles[profs[i].Code] = &profs[i]
+		}
+		prevCat, hadPrevCat := rtCatalog.Load(agency)
+		rtCatalog.Store(agency, op)
+		ag := agency
+		tb.Cleanup(func() {
+			if hadPrevCat {
+				rtCatalog.Store(ag, prevCat)
+			} else {
+				rtCatalog.Delete(ag)
+			}
+		})
+	}
+
+	prevPollers := rtLivePollers.Swap(nil)
+	tb.Cleanup(func() { rtLivePollers.Store(prevPollers) })
+
+	k := &Worker{railTT: &railTimetables{}}
+	tb.Cleanup(func() { k.railTT.close() })
+	return k, dir
+}
+
+// buildSyntheticMultiAgencyFeeds creates 6 agency GTFS feeds, each with 4 candidate
+// stops near origin and 4 near destination backed by multi-platform parent stations,
+// plus realistic trip density for benchmarking concurrent vs sequential SQLite queries.
+func buildSyntheticMultiAgencyFeeds(tripsPerLine int) (map[string]map[string]string, []string) {
+	agencies := []string{"renfe_rodalies", "fgc", tmbAgencyID, tramTbxAgencyID, tramTbsAgencyID, ambAgencyID}
+	feeds := make(map[string]map[string]string, len(agencies))
+
+	for ai, ag := range agencies {
+		var routesB, tripsB, stopsB, stimesB strings.Builder
+		routesB.WriteString("route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n")
+		tripsB.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id\n")
+		stopsB.WriteString("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n")
+		stimesB.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+
+		r1 := fmt.Sprintf("R%d_1", ai)
+		r2 := fmt.Sprintf("R%d_2", ai)
+		routesB.WriteString(fmt.Sprintf("%s,%s,L%dA,Origin - Hub,1,1155CC,FFFFFF\n", r1, ag, ai+1))
+		routesB.WriteString(fmt.Sprintf("%s,%s,L%dB,Hub - Dest,1,228844,FFFFFF\n", r2, ag, ai+1))
+
+		// 4 candidate origin stations (each a parent station with 2 platforms) within ~600m of (41.3850, 2.1700)
+		// and 4 candidate dest stations (each a parent station with 2 platforms) within ~600m of (41.4300, 2.1700),
+		// plus a shared transfer hub near (41.4075, 2.1700).
+		for si := 0; si < 4; si++ {
+			oLat := 41.3850 + float64(si)*0.0012 + float64(ai)*0.0001
+			oLon := 2.1700 + float64(ai)*0.0002
+			dLat := 41.4300 + float64(si)*0.0012 + float64(ai)*0.0001
+			dLon := 2.1700 + float64(ai)*0.0002
+
+			oParent := fmt.Sprintf("O%d_P%d", ai, si)
+			oPlat1 := fmt.Sprintf("O%d_S%d_1", ai, si)
+			oPlat2 := fmt.Sprintf("O%d_S%d_2", ai, si)
+			dParent := fmt.Sprintf("D%d_P%d", ai, si)
+			dPlat1 := fmt.Sprintf("D%d_S%d_1", ai, si)
+			dPlat2 := fmt.Sprintf("D%d_S%d_2", ai, si)
+
+			stopsB.WriteString(fmt.Sprintf("%s,Orig %d-%d,%.5f,%.5f,1,\n", oParent, ai, si, oLat, oLon))
+			stopsB.WriteString(fmt.Sprintf("%s,Orig %d-%d V1,%.5f,%.5f,0,%s\n", oPlat1, ai, si, oLat, oLon, oParent))
+			stopsB.WriteString(fmt.Sprintf("%s,Orig %d-%d V2,%.5f,%.5f,0,%s\n", oPlat2, ai, si, oLat, oLon, oParent))
+
+			stopsB.WriteString(fmt.Sprintf("%s,Dest %d-%d,%.5f,%.5f,1,\n", dParent, ai, si, dLat, dLon))
+			stopsB.WriteString(fmt.Sprintf("%s,Dest %d-%d V1,%.5f,%.5f,0,%s\n", dPlat1, ai, si, dLat, dLon, dParent))
+			stopsB.WriteString(fmt.Sprintf("%s,Dest %d-%d V2,%.5f,%.5f,0,%s\n", dPlat2, ai, si, dLat, dLon, dParent))
+		}
+		hubParent := fmt.Sprintf("H%d_P", ai)
+		hubPlat1 := fmt.Sprintf("H%d_1", ai)
+		hubPlat2 := fmt.Sprintf("H%d_2", ai)
+		stopsB.WriteString(fmt.Sprintf("%s,Hub %d,41.4075,2.1700,1,\n", hubParent, ai))
+		stopsB.WriteString(fmt.Sprintf("%s,Hub %d V1,41.4075,2.1700,0,%s\n", hubPlat1, ai, hubParent))
+		stopsB.WriteString(fmt.Sprintf("%s,Hub %d V2,41.4075,2.1700,0,%s\n", hubPlat2, ai, hubParent))
+
+		// Extra background stops to make stop_times tables realistic in size.
+		for bi := 0; bi < 8; bi++ {
+			stopsB.WriteString(fmt.Sprintf("M%d_%d,Mid %d-%d,%.5f,2.1700,0,\n", ai, bi, ai, bi, 41.3900+float64(bi)*0.004))
+		}
+
+		for ti := 0; ti < tripsPerLine; ti++ {
+			baseMin := 6*60 + (ti*14*60)/tripsPerLine // 06:00..20:00 evenly spaced
+			t1 := fmt.Sprintf("T1_%d_%d", ai, ti)
+			t2 := fmt.Sprintf("T2_%d_%d", ai, ti)
+			tripsB.WriteString(fmt.Sprintf("%s,ALL,%s,Hub,0\n", r1, t1))
+			tripsB.WriteString(fmt.Sprintf("%s,ALL,%s,Dest,0\n", r2, t2))
+
+			seq := 1
+			for si := 0; si < 4; si++ {
+				plat := fmt.Sprintf("O%d_S%d_1", ai, si)
+				if ti%2 == 1 {
+					plat = fmt.Sprintf("O%d_S%d_2", ai, si)
+				}
+				m := baseMin + si*2
+				ts := fmt.Sprintf("%02d:%02d:00", m/60, m%60)
+				stimesB.WriteString(fmt.Sprintf("%s,%s,%s,%s,%d\n", t1, ts, ts, plat, seq))
+				seq++
+			}
+			for bi := 0; bi < 4; bi++ {
+				m := baseMin + 10 + bi*2
+				ts := fmt.Sprintf("%02d:%02d:00", m/60, m%60)
+				stimesB.WriteString(fmt.Sprintf("%s,%s,%s,M%d_%d,%d\n", t1, ts, ts, ai, bi, seq))
+				seq++
+			}
+			hm := baseMin + 20
+			hts := fmt.Sprintf("%02d:%02d:00", hm/60, hm%60)
+			stimesB.WriteString(fmt.Sprintf("%s,%s,%s,%s,%d\n", t1, hts, hts, hubPlat1, seq))
+
+			seq = 1
+			h2m := baseMin + 25
+			h2ts := fmt.Sprintf("%02d:%02d:00", h2m/60, h2m%60)
+			stimesB.WriteString(fmt.Sprintf("%s,%s,%s,%s,%d\n", t2, h2ts, h2ts, hubPlat2, seq))
+			seq++
+			for bi := 4; bi < 8; bi++ {
+				m := baseMin + 27 + (bi-4)*2
+				ts := fmt.Sprintf("%02d:%02d:00", m/60, m%60)
+				stimesB.WriteString(fmt.Sprintf("%s,%s,%s,M%d_%d,%d\n", t2, ts, ts, ai, bi, seq))
+				seq++
+			}
+			for si := 0; si < 4; si++ {
+				plat := fmt.Sprintf("D%d_S%d_1", ai, si)
+				if ti%2 == 1 {
+					plat = fmt.Sprintf("D%d_S%d_2", ai, si)
+				}
+				m := baseMin + 36 + si*2
+				ts := fmt.Sprintf("%02d:%02d:00", m/60, m%60)
+				stimesB.WriteString(fmt.Sprintf("%s,%s,%s,%s,%d\n", t2, ts, ts, plat, seq))
+				seq++
+			}
+		}
+
+		feeds[ag] = map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				ag + "," + ag + ",http://example.com,Europe/Madrid\n",
+			"routes.txt":     routesB.String(),
+			"trips.txt":      tripsB.String(),
+			"stops.txt":      stopsB.String(),
+			"stop_times.txt": stimesB.String(),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		}
+	}
+	return feeds, agencies
+}
+
+func BenchmarkRailPlanOpMultiAgency(b *testing.B) {
+	feeds, _ := buildSyntheticMultiAgencyFeeds(120)
+	k, _ := setupMultiAgencyRailPlanEnv(b, feeds)
+	depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+	args := O(
+		"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+		"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+		"departUnix", float64(depart),
+		"walkingSpeed", 80.0,
+		"maxWalkingDistance", 2000.0,
+		"preference", "fastest",
+	)
+	// Warm up SQLite handle pool and catalog snapshot before timing.
+	res, err := k.railPlanOp(context.Background(), args)
+	if err != nil {
+		b.Fatalf("warmup railPlanOp: %v", err)
+	}
+	if itins, _ := res.(*Obj).Get("itineraries").([]any); len(itins) == 0 {
+		b.Fatal("warmup expected >= 1 itinerary, got 0")
+	}
+
+	platBefore := railPlatformQueryCount.Load()
+	legBefore := railLegsSQLQueryCount.Load()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := k.railPlanOp(context.Background(), args); err != nil {
+			b.Fatalf("railPlanOp: %v", err)
+		}
+	}
+	b.StopTimer()
+	platQ := railPlatformQueryCount.Load() - platBefore
+	legQ := railLegsSQLQueryCount.Load() - legBefore
+	b.ReportMetric(float64(platQ)/float64(b.N), "plat-queries/op")
+	b.ReportMetric(float64(platQ+legQ)/float64(b.N), "sql-queries/op")
+}
+
+func TestExpandRailEndsBatchedAndDeterministic(t *testing.T) {
+	makeFeed := func(ag string) map[string]string {
+		return map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				ag + "," + ag + ",http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"R1," + ag + ",L1,Line 1,1,1155CC,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"R1,ALL,T1,End,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"P1,Parent 1,41.3850,2.1700,1,\n" +
+				"P1_V1,Parent 1 V1,41.3850,2.1700,0,P1\n" +
+				"P1_V2,Parent 1 V2,41.3851,2.1700,0,P1\n" +
+				"P1_V3,Parent 1 V3,41.3852,2.1700,0,P1\n" +
+				"P2,Parent 2,41.3900,2.1700,1,\n" +
+				"P2_V1,Parent 2 V1,41.3900,2.1700,0,P2\n" +
+				"P2_V2,Parent 2 V2,41.3901,2.1700,0,P2\n" +
+				"SOLO,Solo Stop,41.3950,2.1700,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T1,10:00:00,10:00:00,P1_V1,1\n" +
+				"T1,10:10:00,10:10:00,P2_V1,2\n" +
+				"T1,10:20:00,10:20:00,SOLO,3\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		}
+	}
+	k, _ := setupMultiAgencyRailPlanEnv(t, map[string]map[string]string{
+		"renfe_rodalies": makeFeed("renfe_rodalies"),
+		"fgc":            makeFeed("fgc"),
+	})
+
+	// 8 candidate stops across 2 agencies (4 per agency):
+	// - P1_V1 (WalkM 180) and P1_V2 (WalkM 90) share parent station P1 -> P1_V2 must win for P1_V1, P1_V2, P1_V3.
+	// - P2_V2 (WalkM 120) and P2_V1 (WalkM 120) share parent station P2 with equal WalkM -> P2_V1 must win by StopID.
+	// - FGC uses parent station P1 directly + P2_V2 + P2_V1 + SOLO.
+	ends := map[string]railEnd{
+		"renfe_rodalies\x00P1_V1": {Agency: "renfe_rodalies", StopID: "P1_V1", Name: "P1 V1", WalkM: 180},
+		"renfe_rodalies\x00P1_V2": {Agency: "renfe_rodalies", StopID: "P1_V2", Name: "P1 V2", WalkM: 90},
+		"renfe_rodalies\x00P2_V2": {Agency: "renfe_rodalies", StopID: "P2_V2", Name: "P2 V2", WalkM: 120},
+		"renfe_rodalies\x00P2_V1": {Agency: "renfe_rodalies", StopID: "P2_V1", Name: "P2 V1", WalkM: 120},
+		"fgc\x00P1":               {Agency: "fgc", StopID: "P1", Name: "Parent 1", WalkM: 50},
+		"fgc\x00P2_V2":            {Agency: "fgc", StopID: "P2_V2", Name: "P2 V2", WalkM: 110},
+		"fgc\x00P2_V1":            {Agency: "fgc", StopID: "P2_V1", Name: "P2 V1", WalkM: 110},
+		"fgc\x00SOLO":             {Agency: "fgc", StopID: "SOLO", Name: "Solo", WalkM: 200},
+	}
+
+	before := railPlatformQueryCount.Load()
+	got := k.expandRailEnds(context.Background(), ends)
+	queries := railPlatformQueryCount.Load() - before
+
+	if queries > 2 {
+		t.Fatalf("expandRailEnds issued %d platform queries for 2 agencies (8 stops); want <= 2 (one batched query per agency)", queries)
+	}
+	if queries != 2 {
+		t.Fatalf("expected exactly 2 batched platform queries (1 per agency), got %d", queries)
+	}
+
+	// Verify deterministic winner for shared parent station P1 (lower WalkM wins).
+	for _, plat := range []string{"P1_V1", "P1_V2", "P1_V3"} {
+		e, ok := got["renfe_rodalies\x00"+plat]
+		if !ok {
+			t.Fatalf("missing expanded platform renfe_rodalies:%s", plat)
+		}
+		if e.StopID != "P1_V2" || e.WalkM != 90 {
+			t.Errorf("renfe_rodalies:%s mapped to (%s, WalkM=%.0f), want (P1_V2, WalkM=90)", plat, e.StopID, e.WalkM)
+		}
+	}
+
+	// Verify deterministic tie-break for shared parent station P2 (equal WalkM -> lower StopID wins).
+	for _, ag := range []string{"renfe_rodalies", "fgc"} {
+		for _, plat := range []string{"P2_V1", "P2_V2"} {
+			e, ok := got[ag+"\x00"+plat]
+			if !ok {
+				t.Fatalf("missing expanded platform %s:%s", ag, plat)
+			}
+			if e.StopID != "P2_V1" {
+				t.Errorf("%s:%s mapped to %s, want P2_V1 (lower StopID tie-breaker)", ag, plat, e.StopID)
+			}
+		}
+	}
+
+	// Verify parent station seed on FGC expands to all child platforms and SOLO stays mapped.
+	for _, plat := range []string{"P1", "P1_V1", "P1_V2", "P1_V3"} {
+		e, ok := got["fgc\x00"+plat]
+		if !ok || e.StopID != "P1" {
+			t.Errorf("fgc:%s expected mapping to P1, got ok=%v end=%+v", plat, ok, e)
+		}
+	}
+	if e, ok := got["fgc\x00SOLO"]; !ok || e.StopID != "SOLO" {
+		t.Errorf("fgc:SOLO expected mapping to SOLO, got ok=%v end=%+v", ok, e)
+	}
+}
+
+func TestRailPlanOpMultiAgency(t *testing.T) {
+	t.Run("concurrent_6_agencies_deterministic_and_bounded_platform_queries", func(t *testing.T) {
+		feeds, _ := buildSyntheticMultiAgencyFeeds(20)
+		k, _ := setupMultiAgencyRailPlanEnv(t, feeds)
+		depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(depart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+
+		before := railPlatformQueryCount.Load()
+		res1, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp run 1: %v", err)
+		}
+		queries := railPlatformQueryCount.Load() - before
+		if queries > 12 {
+			t.Fatalf("railPlanOp issued %d platform queries across 6 agencies, want <= 12", queries)
+		}
+
+		res2, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp run 2: %v", err)
+		}
+		itins1, _ := res1.(*Obj).Get("itineraries").([]any)
+		itins2, _ := res2.(*Obj).Get("itineraries").([]any)
+		if len(itins1) == 0 {
+			t.Fatal("expected >= 1 multi-agency itinerary, got 0")
+		}
+		if len(itins1) != len(itins2) {
+			t.Fatalf("non-deterministic itinerary count: %d vs %d", len(itins1), len(itins2))
+		}
+		for i := range itins1 {
+			id1 := itins1[i].(*Obj).Str("id")
+			id2 := itins2[i].(*Obj).Str("id")
+			if id1 != id2 {
+				t.Errorf("itinerary[%d] non-deterministic: %q vs %q", i, id1, id2)
+			}
+		}
+	})
+
+	t.Run("multi_agency_bridge_3leg_runMid", func(t *testing.T) {
+		// Leg 1 (renfe_rodalies): ORIG -> HUB1 (10:10 -> 10:30)
+		// Leg 2 (amb bridge):     HUB1_B (~30m from HUB1) -> HUB2_B (10:40 -> 11:10)
+		// Leg 3 (fgc):            HUB2 (~30m from HUB2_B) -> DEST (11:20 -> 11:45)
+		feeds := map[string]map[string]string{
+			"renfe_rodalies": {
+				"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nRENFE,Renfe,http://example.com,Europe/Madrid\n",
+				"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\nR1,RENFE,R1,Orig - Hub1,2,0072CE,FFFFFF\n",
+				"trips.txt":  "route_id,service_id,trip_id,trip_headsign,direction_id\nR1,ALL,t_r1,Hub1,0\n",
+				"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+					"ORIG,Estacio Origen,41.3600,2.1000,0,\n" +
+					"HUB1,Intercanviador Un,41.4000,2.1700,0,\n",
+				"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+					"t_r1,10:10:00,10:10:00,ORIG,1\n" +
+					"t_r1,10:30:00,10:30:00,HUB1,2\n",
+				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			},
+			ambAgencyID: {
+				"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nAMB,AMB,http://example.com,Europe/Madrid\n",
+				"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\nB1,AMB,B1,Hub1 - Hub2,3,FFCC00,000000\n",
+				"trips.txt":  "route_id,service_id,trip_id,trip_headsign,direction_id\nB1,ALL,t_b1,Hub2,0\n",
+				"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+					"HUB1_B,Bus Hub1,41.4002,2.1700,0,\n" +
+					"HUB2_B,Bus Hub2,41.4502,2.2200,0,\n",
+				"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+					"t_b1,10:40:00,10:40:00,HUB1_B,1\n" +
+					"t_b1,11:10:00,11:10:00,HUB2_B,2\n",
+				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			},
+			"fgc": {
+				"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nFGC,FGC,http://example.com,Europe/Madrid\n",
+				"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\nS1,FGC,S1,Hub2 - Dest,1,009900,FFFFFF\n",
+				"trips.txt":  "route_id,service_id,trip_id,trip_headsign,direction_id\nS1,ALL,t_s1,Dest,0\n",
+				"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+					"HUB2,Intercanviador Dos,41.4500,2.2200,0,\n" +
+					"DEST,Estacio Desti,41.5000,2.2500,0,\n",
+				"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+					"t_s1,11:20:00,11:20:00,HUB2,1\n" +
+					"t_s1,11:45:00,11:45:00,DEST,2\n",
+				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			},
+		}
+		k, _ := setupMultiAgencyRailPlanEnv(t, feeds)
+		depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("typed", "Estacio Origen", "name", "Estacio Origen", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio Desti", "name", "Estacio Desti", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(depart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp bridge: %v", err)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) != 1 {
+			t.Fatalf("expected 1 two-transfer bridge itinerary, got %d: %+v", len(itins), itins)
+		}
+		if got := itins[0].(*Obj).Num("transfersCount"); got != 2 {
+			t.Fatalf("expected transfersCount=2, got %v", got)
+		}
+	})
+
+	t.Run("extended_window_fallback_reuses_platform_expansion", func(t *testing.T) {
+		feeds, _ := buildSyntheticMultiAgencyFeeds(10)
+		k, _ := setupMultiAgencyRailPlanEnv(t, feeds)
+		// 23:30 CEST: no trains in standard 4h/8h window (until 03:30), triggers 12h/16h fallback to 06:00 trains.
+		lateDepart := time.Date(2026, 5, 12, 23, 30, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(lateDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+
+		before := railPlatformQueryCount.Load()
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp extended window: %v", err)
+		}
+		queries := railPlatformQueryCount.Load() - before
+		if queries > 12 {
+			t.Fatalf("extended-window railPlanOp issued %d platform queries, want <= 12 (fallback must reuse cached platforms)", queries)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) == 0 {
+			t.Fatal("expected >= 1 itinerary from 12h/16h extended-window fallback, got 0")
+		}
+	})
+
+	t.Run("fail_fast_cancellation_on_query_error", func(t *testing.T) {
+		feeds, _ := buildSyntheticMultiAgencyFeeds(10)
+		k, dir := setupMultiAgencyRailPlanEnv(t, feeds)
+		// Replace one agency's SQLite file with an empty file (valid open, missing schema -> SQL error)
+		// with a newer modtime so railTimetables.get opens it.
+		corruptPath := filepath.Join(dir, "fgc.db")
+		if err := os.WriteFile(corruptPath, []byte("not a valid sqlite database"), 0o600); err != nil {
+			t.Fatalf("write corrupt db: %v", err)
+		}
+		future := time.Now().Add(2 * time.Second)
+		_ = os.Chtimes(corruptPath, future, future)
+
+		depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(depart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		if _, err := k.railPlanOp(context.Background(), args); err == nil {
+			t.Fatal("expected error from corrupt agency SQLite database, got nil")
+		}
+	})
+
+	t.Run("canceled_context_returns_error", func(t *testing.T) {
+		feeds, _ := buildSyntheticMultiAgencyFeeds(10)
+		k, _ := setupMultiAgencyRailPlanEnv(t, feeds)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(depart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		if _, err := k.railPlanOp(ctx, args); err == nil {
+			t.Fatal("expected error for canceled context, got nil")
 		}
 	})
 }
