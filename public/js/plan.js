@@ -165,7 +165,7 @@ class PlannerPageApp {
         this.mapController.renderItinerary(activeIt, { fitBounds: false });
       }
       const guideModal = document.getElementById('nav-guide-modal');
-      if (guideModal && guideModal.style.display !== 'none' && this.currentGuideItinerary) {
+      if (guideModal && guideModal.classList.contains('active') && this.currentGuideItinerary) {
         this.guideSteps = this.buildGuideSteps(this.currentGuideItinerary);
         this.renderCurrentGuideStep(false);
       }
@@ -287,7 +287,7 @@ class PlannerPageApp {
       pickCancelBtn.addEventListener('click', () => this.setMapPickMode(null));
     }
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.mapPickMode) {
+      if (e.key === 'Escape' && this.mapPickMode && !window.TransitUtils?.ModalFocusManager?.isOpen?.()) {
         this.setMapPickMode(null);
       }
     });
@@ -1631,9 +1631,20 @@ class PlannerPageApp {
     this.currentGuideItinerary = itin;
     this.currentGuideStepIdx = 0;
     this.guideSteps = this.buildGuideSteps(itin);
-    const modal = document.getElementById('nav-guide-modal');
-    if (modal) modal.style.display = 'flex';
     this.renderCurrentGuideStep(true);
+    const modal = document.getElementById('nav-guide-modal');
+    if (modal) {
+      const closeBtn = document.getElementById('btn-close-nav-guide');
+      if (window.TransitUtils?.ModalFocusManager) {
+        window.TransitUtils.ModalFocusManager.open(modal, {
+          initialFocus: closeBtn,
+          onClose: () => this.closeGuidedNavigation(),
+          fallbackFocus: () => document.querySelector('.itinerary-card.active .btn-start-guided-nav, .btn-start-guided-nav')
+        });
+      } else {
+        modal.classList.add('active');
+      }
+    }
   }
 
   renderCurrentGuideStep(shouldPan = true) {
@@ -1656,7 +1667,7 @@ class PlannerPageApp {
         <div class="nav-step-card">
           <div class="nav-step-icon-bubble">${step.icon}</div>
           <div class="nav-step-content">
-            <h4 class="nav-step-title">${this.esc(step.title)}</h4>
+            <h2 class="nav-step-title">${this.esc(step.title)}</h2>
             <div class="nav-step-desc">${step.desc}</div>
             <div class="nav-step-details">${step.details}</div>
           </div>
@@ -1700,7 +1711,13 @@ class PlannerPageApp {
 
   closeGuidedNavigation() {
     const modal = document.getElementById('nav-guide-modal');
-    if (modal) modal.style.display = 'none';
+    if (modal) {
+      if (window.TransitUtils?.ModalFocusManager) {
+        window.TransitUtils.ModalFocusManager.close(modal);
+      } else {
+        modal.classList.remove('active');
+      }
+    }
   }
 
   esc(str) {

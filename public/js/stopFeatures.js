@@ -141,7 +141,15 @@
   openZonePicker() {
     const modal = document.getElementById('zone-picker-modal-backdrop');
     if (!modal) return;
-    modal.classList.add('active');
+    const initialFocus = document.getElementById('zone-address-input') || modal.querySelector('.modal-close-btn, button, input');
+    if (global.TransitUtils?.ModalFocusManager) {
+      global.TransitUtils.ModalFocusManager.open(modal, {
+        initialFocus,
+        onClose: () => this.closeZonePicker()
+      });
+    } else {
+      modal.classList.add('active');
+    }
 
     const defaultLat = this.activeNearbyZone?.lat ?? 41.5396;
     const defaultLon = this.activeNearbyZone?.lon ?? 2.4445;
@@ -456,7 +464,13 @@
     this._zoneGeoReq?.cancel?.();
     this._zonePreviewReq?.cancel?.();
     const modal = document.getElementById('zone-picker-modal-backdrop');
-    if (modal) modal.classList.remove('active');
+    if (modal) {
+      if (global.TransitUtils?.ModalFocusManager) {
+        global.TransitUtils.ModalFocusManager.close(modal);
+      } else {
+        modal.classList.remove('active');
+      }
+    }
   },
   async loadNearbyStops(lat, lon, label, radius = 800) {
     const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);

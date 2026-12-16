@@ -334,13 +334,13 @@
   </main>
 
   <!-- Interactive Step-by-Step Guided Navigation Mode Modal/Sheet -->
-  <div class="nav-guide-backdrop" id="nav-guide-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="nav-guide-step-counter">
+  <div class="nav-guide-backdrop" id="nav-guide-modal" role="dialog" aria-modal="true" aria-labelledby="nav-guide-title">
     <div class="nav-guide-sheet">
       <div class="nav-guide-header">
         <div class="nav-guide-title-row">
           <span class="nav-guide-badge">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-            <span data-i18n="plan.guideTitle">Guia de Viatge Pas a Pas</span>
+            <span id="nav-guide-title" data-i18n="plan.guideTitle">Guia de Viatge Pas a Pas</span>
           </span>
           <span class="nav-guide-step-counter" id="nav-guide-step-counter">Pas 1 de 3</span>
         </div>
@@ -353,7 +353,7 @@
       </div>
 
       <!-- Active Step Card -->
-      <div class="nav-guide-body" id="nav-guide-body"></div>
+      <div class="nav-guide-body" id="nav-guide-body" aria-live="polite"></div>
 
       <!-- Step Controls -->
       <div class="nav-guide-footer">

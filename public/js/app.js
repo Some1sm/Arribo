@@ -2850,27 +2850,32 @@ class TransitApp {
     return true;
   }
 
-  _openModalBackdrop(backdrop, focusEl) {
+  _openModalBackdrop(backdrop, focusEl, opts = {}) {
     if (!backdrop) return;
-    if (!this._modalPrevFocus) this._modalPrevFocus = new Map();
-    if (!backdrop.classList.contains('active') && document.activeElement instanceof HTMLElement) {
-      this._modalPrevFocus.set(backdrop.id, document.activeElement);
+    const mgr = window.TransitUtils?.ModalFocusManager;
+    if (mgr) {
+      mgr.open(backdrop, {
+        initialFocus: focusEl || undefined,
+        onClose: opts.onClose || (() => this._closeModalBackdrop(backdrop)),
+        fallbackFocus: opts.fallbackFocus
+      });
+      return;
     }
     backdrop.classList.add('active');
     const target = focusEl || backdrop.querySelector('.modal-close-btn, [tabindex], button, input, a');
     if (target && typeof target.focus === 'function') {
-      setTimeout(() => target.focus(), 50);
+      requestAnimationFrame(() => target.focus());
     }
   }
 
-  _closeModalBackdrop(backdrop) {
+  _closeModalBackdrop(backdrop, opts = {}) {
     if (!backdrop) return;
-    backdrop.classList.remove('active');
-    const prev = this._modalPrevFocus?.get(backdrop.id);
-    if (prev && prev.isConnected && typeof prev.focus === 'function') {
-      prev.focus();
+    const mgr = window.TransitUtils?.ModalFocusManager;
+    if (mgr) {
+      mgr.close(backdrop, opts);
+      return;
     }
-    this._modalPrevFocus?.delete(backdrop.id);
+    backdrop.classList.remove('active');
   }
 
   async openDisruptionsModal(filterQuery = '') {
@@ -5345,7 +5350,7 @@ class TransitApp {
       }
     }
 
-    this._openModalBackdrop(modal);
+    this._openModalBackdrop(modal, null, { onClose: () => this.closeStopModal() });
     this.loadModalHubConnections(currStop, stopId);
 
     if (setTargetBtn) {
@@ -5735,7 +5740,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     if (input) input.value = '';
     this.renderLinePickerHeader();
     this.renderLinePicker();
-    this._openModalBackdrop(backdrop, input);
+    this._openModalBackdrop(backdrop, input, { onClose: () => this.closeLinePicker() });
   }
 
   /**
@@ -5905,8 +5910,6 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         this.openLinePicker();
-      } else if (e.key === 'Escape') {
-        this.closeLinePicker();
       }
     });
   }
@@ -6777,21 +6780,6 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     backdrop?.addEventListener('click', (e) => {
       if (e.target === backdrop) {
         this._closeModalBackdrop(backdrop);
-      }
-    });
-
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      if (backdrop?.classList.contains('active')) {
-        this._closeModalBackdrop(backdrop);
-      } else if (document.getElementById('stop-modal-backdrop')?.classList.contains('active')) {
-        this.closeStopModal?.();
-      } else if (document.getElementById('zone-picker-modal-backdrop')?.classList.contains('active')) {
-        this.closeZonePicker?.();
-      } else if (document.getElementById('planner-modal-backdrop')?.classList.contains('active')) {
-        this._closeModalBackdrop(document.getElementById('planner-modal-backdrop'));
-      } else if (document.getElementById('alarm-alert-backdrop')?.style.display === 'flex') {
-        this.dismissProximityAlert?.();
       }
     });
   }
@@ -8579,7 +8567,12 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     const stopNameEl = document.getElementById('alarm-alert-stop-name');
     const stopLabel = stop.stopName || stop.name || t('alarm.yourStop');
     if (stopNameEl) stopNameEl.textContent = stopLabel;
-    if (alertModal) alertModal.style.display = 'flex';
+    if (alertModal) {
+      const dismissBtn = document.getElementById('btn-alarm-dismiss');
+      this._openModalBackdrop(alertModal, dismissBtn, {
+        onClose: () => this.dismissProximityAlert()
+      });
+    }
 
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
@@ -8595,7 +8588,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
   dismissProximityAlert() {
     const alertModal = document.getElementById('alarm-alert-backdrop');
-    if (alertModal) alertModal.style.display = 'none';
+    if (alertModal) this._closeModalBackdrop(alertModal);
   }
 
   clearProximityAlarm() {
