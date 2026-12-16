@@ -4,7 +4,9 @@
   let accepted = false;
   let reloaded = false;
   function t(key, fallback) {
-    return global.ArriboI18n ? global.ArriboI18n.t(key) : fallback;
+    if (!global.ArriboI18n) return fallback;
+    const value = global.ArriboI18n.t(key);
+    return !value || value === key ? fallback : value;
   }
   function init() {
     if (initialized) return;
@@ -52,6 +54,23 @@
     const register = async () => {
       try {
         const registration = await global.navigator.serviceWorker.register('/sw.js');
+        const warmLocale = () => {
+          const lang = global.ArriboI18n?.lang;
+          if (lang !== 'es' && lang !== 'en') return;
+          const worker = registration.active || global.navigator.serviceWorker.controller;
+          if (worker) {
+            worker.postMessage({ type: 'WARM_LOCALE', lang });
+            return;
+          }
+          global.navigator.serviceWorker.ready?.then(reg => {
+            const activeLang = global.ArriboI18n?.lang;
+            if (activeLang === 'es' || activeLang === 'en') {
+              reg?.active?.postMessage({ type: 'WARM_LOCALE', lang: activeLang });
+            }
+          }).catch(() => {});
+        };
+        warmLocale();
+        document.addEventListener('arribo:lang', warmLocale);
         const inspect = () => { update.hidden = !registration.waiting; };
         inspect();
         registration.addEventListener('updatefound', () => {
@@ -60,9 +79,13 @@
           sw?.addEventListener('statechange', inspect);
         });
         document.addEventListener('visibilitychange', () => {
-          if (!document.hidden) inspect();
+          if (!document.hidden) {
+            inspect();
+            registration.update?.()?.catch?.(() => {});
+          }
         });
         global.navigator.serviceWorker.addEventListener('controllerchange', () => {
+          inspect();
           if (!accepted || reloaded) return;
           reloaded = true;
           global.location.reload();

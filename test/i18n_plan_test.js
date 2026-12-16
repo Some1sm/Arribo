@@ -491,11 +491,14 @@ async function run() {
     }
   }
 
-  // 6. Asset version sync: sw.js VERSION equals every ?v= in the three pages
+  // 6. Asset version sync: sw.js VERSION and CACHE_NAME stay aligned with every ?v= in all four pages
   // (any version; a literal here would fail on every bump).
   const swSrc = read('public/sw.js');
   const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
   assert.ok(/^\d+\.\d+\.\d+$/.test(swVer || ''), `sw.js VERSION missing or malformed: ${swVer}`);
+  const swPatch = swVer.split('.')[2];
+  const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
+  assert.equal(swCacheName, `arribo-mataro-cache-v${swPatch}`, `sw.js CACHE_NAME (${swCacheName}) must match VERSION patch (${swVer})`);
   for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html']) {
     const html = read(htmlFile);
     const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
@@ -1085,6 +1088,14 @@ async function run() {
           const keyOf = req => (typeof req === 'string' ? req : new URL(req.url, 'https://arribo.example').pathname + new URL(req.url, 'https://arribo.example').search);
           return {
             async add(url) { map.set(keyOf(url), new Response(`precached:${url}`, { status: 200 })); },
+            async addAll(urls) {
+              const entries = [];
+              for (const url of urls) {
+                if (!online) throw new Error(`offline:${url}`);
+                entries.push([keyOf(url), new Response(`precached:${url}`, { status: 200 })]);
+              }
+              for (const [k, v] of entries) map.set(k, v);
+            },
             async put(req, res) { map.set(keyOf(req), res); },
             async match(req) { return map.get(keyOf(req)) || undefined; },
             async delete(req) { map.delete(keyOf(req)); },
@@ -1113,9 +1124,20 @@ async function run() {
 
     const shellCacheName = [...cacheStore.keys()][0];
     const precached = [...cacheStore.get(shellCacheName).keys()];
-    assert.equal(precached.length, 7, `Expected 7 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
-    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`));
-    for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
+    const expectedHomeShell = [
+      '/index.html',
+      '/manifest.webmanifest',
+      '/icons/icon-192.png',
+      '/icons/icon-512.png',
+      `/css/base.css?v=${swVer}`,
+      ...['utils', 'i18n', 'storage', 'pwa', 'requests', 'stopFeatures', 'journeys', 'journeyControls', 'map', 'networkMap', 'app'].map(name => `/js/${name}.js?v=${swVer}`),
+      `/js/i18n-ca.js?v=${swVer}`
+    ];
+    assert.equal(precached.length, expectedHomeShell.length, `Expected ${expectedHomeShell.length} home shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
+    for (const asset of expectedHomeShell) {
+      assert.ok(precached.includes(asset), `STATIC_SHELL_ASSETS must precache ${asset}`);
+    }
+    for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/operators.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/js/sources.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/i18n-es.js?v=${swVer}`, `/js/i18n-en.js?v=${swVer}`]) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
     }
 

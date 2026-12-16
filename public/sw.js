@@ -4,11 +4,18 @@ const DATA_CACHE = `${CACHE_NAME}-data`;
 const VERSION = '9.4.193';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
+const ALLOWED_LOCALES = ['ca', 'es', 'en'];
 const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
   `/css/base.css?v=${VERSION}`,
-  ...['utils', 'i18n', 'storage', 'pwa'].map(name => `/js/${name}.js?v=${VERSION}`)
+  ...[
+    'utils', 'i18n', 'storage', 'pwa',
+    'requests', 'stopFeatures', 'journeys', 'journeyControls', 'map', 'networkMap', 'app'
+  ].map(name => `/js/${name}.js?v=${VERSION}`),
+  `/js/i18n-ca.js?v=${VERSION}`
 ];
 
 const canonicalRoute = pathname => {
@@ -26,10 +33,23 @@ const isVersionedAsset = url => {
 };
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => Promise.all(STATIC_SHELL_ASSETS.map(url => cache.add(url).catch(() => {})))));
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_SHELL_ASSETS)));
 });
 self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+  if (event.data?.type === 'WARM_LOCALE') {
+    const lang = event.data?.lang;
+    if (!ALLOWED_LOCALES.includes(lang)) return;
+    const url = `/js/i18n-${lang}.js?v=${VERSION}`;
+    const task = caches.open(CACHE_NAME).then(async cache => {
+      if (await cache.match(url)) return;
+      await cache.add(url);
+    }).catch(() => {});
+    event.waitUntil?.(task);
+  }
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('arribo-mataro-cache-') && ![CACHE_NAME, DATA_CACHE].includes(key)).map(key => caches.delete(key)))).then(() => self.clients.claim()));
