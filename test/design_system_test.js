@@ -26,7 +26,7 @@ const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
-const CEILING = { hex: 277, rgba: 345, lightRules: 21, inlineStyles: 653 };
+const CEILING = { hex: 273, rgba: 341, lightRules: 21, inlineStyles: 586 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -159,7 +159,63 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     '.stop-drilldown-line-badge must pair background with var(--line-color, var(--action))');
   assert.match(badgeCss, /color\s*:\s*var\(--line-ink,\s*var\(--on-action\)\)\s*;/,
     '.stop-drilldown-line-badge must pair color with var(--line-ink, var(--on-action))');
-  ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge pairs background and ink tokens`);
+
+  const semanticPairedGuards = [
+    { sel: '.line-badge-sm', bg: '--action', fg: '--on-action' },
+    { sel: '.line-not-found-back-btn', bg: '--action', fg: '--on-action' },
+    { sel: '.line-not-found-back-btn:hover', bg: '--action-hover', fg: '--on-action' },
+    { sel: '.btn-start-guided-nav', bg: '--action', fg: '--on-action' },
+    { sel: '.btn-start-guided-nav:hover', bg: '--action-hover', fg: '--on-action' },
+    { sel: '.cancelled-stop-banner', bg: '--danger-tint', fg: '--danger' },
+    { sel: '.stop-status-badge.cancelled', bg: '--danger-tint', fg: '--danger' },
+    { sel: '.planner-status-badge.is-live', bg: '--status-live-tint', fg: '--status-live' },
+    { sel: '.planner-eco-strip', bg: '--status-live-tint', fg: '--status-live' },
+    { sel: '.planner-status-badge.is-scheduled', bg: '--status-estimated-tint', fg: '--status-estimated' }
+  ];
+  for (const { sel, bg, fg } of semanticPairedGuards) {
+    const bodies = getRuleBodies(sel);
+    assert.ok(bodies.length > 0, `missing CSS rule for ${sel}`);
+    const combined = bodies.join('\n');
+    assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(combined), `${sel} must not hardcode hex colors`);
+    assert.ok(!/rgba?\(/i.test(combined), `${sel} must not hardcode rgba() colors`);
+    assert.ok(!/(?:^|;)\s*color\s*:\s*(?:#[0-9a-fA-F]{3,8}\b|white\b)/i.test(combined),
+      `${sel} must not hardcode a foreground color (WCAG F24)`);
+    assert.match(combined, new RegExp(`background\\s*:\\s*var\\(${bg}\\)\\s*;`),
+      `${sel} must declare background: var(${bg})`);
+    assert.match(combined, new RegExp(`color\\s*:\\s*var\\(${fg}\\)\\s*(?:!important\\s*)?;`),
+      `${sel} must declare color: var(${fg})`);
+  }
+
+  const semanticTokenGuards = [
+    { sel: '.btn-primary:hover', prop: 'color', tokName: '--on-action' },
+    { sel: '.calendar-tag-badge', prop: 'color', tokName: '--status-scheduled' },
+    { sel: '.dep-mins.is-first-service', prop: 'color', tokName: '--status-estimated' },
+    { sel: '.dep-mins.is-tomorrow', prop: 'color', tokName: '--text-muted' },
+    { sel: '.stop-row-item.cancelled-stop', prop: 'background', tokName: '--danger-tint', forbidOpacity: true },
+    { sel: '.stop-seq-badge.cancelled', prop: 'color', tokName: '--danger' },
+    { sel: '.stop-row-name-cancelled', prop: 'color', tokName: '--danger' },
+    { sel: '.planner-error-card', prop: 'background', tokName: '--danger-tint' },
+    { sel: '.planner-error-title', prop: 'color', tokName: '--danger' },
+    { sel: '.disruption-banner-card.planner-service-notice', prop: 'background', tokName: '--status-estimated-tint' },
+    { sel: '.planner-service-notice .planner-service-notice-title', prop: 'color', tokName: '--status-estimated' }
+  ];
+  for (const { sel, prop, tokName, forbidOpacity } of semanticTokenGuards) {
+    const bodies = getRuleBodies(sel);
+    assert.ok(bodies.length > 0, `missing CSS rule for ${sel}`);
+    const combined = bodies.join('\n');
+    assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(combined), `${sel} must not hardcode hex colors`);
+    assert.ok(!/rgba?\(/i.test(combined), `${sel} must not hardcode rgba() colors`);
+    assert.ok(!/(?:^|;)\s*color\s*:\s*(?:#[0-9a-fA-F]{3,8}\b|white\b)/i.test(combined),
+      `${sel} must not hardcode a foreground color`);
+    assert.match(combined, new RegExp(`${prop}\\s*:\\s*var\\(${tokName}\\)\\s*(?:!important\\s*)?;`),
+      `${sel} must declare ${prop}: var(${tokName})`);
+    if (forbidOpacity) {
+      assert.ok(!/(?:^|;)\s*opacity\s*:/i.test(combined),
+        `${sel} must not apply opacity washout`);
+    }
+  }
+
+  ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge and ${semanticPairedGuards.length + semanticTokenGuards.length} migrated status/action selectors guarded on semantic tokens`);
 }
 
 // 3. One radius scale, one nav style, flat primary buttons.
