@@ -309,7 +309,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
 {
   const indexHtml = read('public/index.html');
   const planHtml = read('public/plan.html');
-  const css = read('public/css/style.css');
+  const css = read('public/css/base.css') + '\n' + read('public/css/plan.css');
   const appJs = read('public/js/app.js');
   const stopFeaturesJs = read('public/js/stopFeatures.js');
   const planJs = read('public/js/plan.js');

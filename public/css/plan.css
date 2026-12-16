@@ -509,6 +509,10 @@
   justify-content: center;
 }
 
+.nav-guide-backdrop.active {
+  display: flex;
+}
+
 @media (min-width: 769px) {
   .nav-guide-backdrop {
     align-items: center;

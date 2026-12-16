@@ -1765,6 +1765,12 @@
   'util.season.srcNoticeDetail': 'aviso del operador ({detail})',
   'util.season.srcWindow': 'calendario de temporada',
   'util.season.srcWindowDetail': 'calendario de temporada ({detail})',
+  'util.combobox.oneResult': '1 resultado disponible',
+  'util.combobox.manyResults': '{count} resultados disponibles',
+  'util.combobox.noResults': 'No se han encontrado resultados',
+  'util.combobox.suggestionsLabel': 'Sugerencias',
+  'index.globalSearchAria': 'Buscar línea o parada',
+  'index.heroSearchAria': 'Buscar por línea o parada',
   // Static labels in index.html (header, landing, stop modal, disruptions, planner modal, alarm, footer)
   'index.homeTitle': 'Arribo! - Volver al inicio',
   'index.activeLines8': '8 líneas activas',

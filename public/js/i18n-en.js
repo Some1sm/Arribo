@@ -1765,6 +1765,12 @@
   'util.season.srcNoticeDetail': 'operator notice ({detail})',
   'util.season.srcWindow': 'season calendar',
   'util.season.srcWindowDetail': 'season calendar ({detail})',
+  'util.combobox.oneResult': '1 suggestion available',
+  'util.combobox.manyResults': '{count} suggestions available',
+  'util.combobox.noResults': 'No suggestions found',
+  'util.combobox.suggestionsLabel': 'Suggestions',
+  'index.globalSearchAria': 'Search line or stop',
+  'index.heroSearchAria': 'Search by line or stop',
   // Static labels in index.html (header, landing, stop modal, disruptions, planner modal, alarm, footer)
   'index.homeTitle': 'Arribo! - Back to home',
   'index.activeLines8': '8 active lines',

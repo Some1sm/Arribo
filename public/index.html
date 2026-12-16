@@ -65,9 +65,9 @@
       <!-- Universal Stop & Line Search Input -->
       <div class="global-search-container">
         <svg class="search-icon-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="index.globalSearchPlaceholder" placeholder="Cercar línia o parada (ex: L1, Hospital, Rodalies, 7, Tereses)..." autocomplete="off">
+        <input type="text" id="global-search-input" class="global-search-input" data-i18n-placeholder="index.globalSearchPlaceholder" data-i18n-aria-label="index.globalSearchAria" aria-label="Cercar línia o parada" placeholder="Cercar línia o parada (ex: L1, Hospital, Rodalies, 7, Tereses)..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results-dropdown">
         <span class="search-shortcut-hint"><kbd>⌘</kbd><kbd>K</kbd></span>
-        <div class="search-results-dropdown" id="search-results-dropdown"></div>
+        <div class="search-results-dropdown" id="search-results-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
       </div>
 
       <div class="header-actions">
@@ -199,9 +199,9 @@
         <!-- Big Hero Search Input -->
         <div class="landing-hero-search-wrapper">
           <svg class="landing-search-icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="landing-hero-search-input" class="landing-hero-search-input" data-i18n-placeholder="hero.search" placeholder="Cerca per línia (ex: L1, L2, L3, 5, 8) o parada (ex: Hospital, Rodalies, Tereses)..." autocomplete="off">
+          <input type="text" id="landing-hero-search-input" class="landing-hero-search-input" data-i18n-placeholder="hero.search" data-i18n-aria-label="index.heroSearchAria" aria-label="Cercar per línia o parada" placeholder="Cerca per línia (ex: L1, L2, L3, 5, 8) o parada (ex: Hospital, Rodalies, Tereses)..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="landing-search-results-dropdown">
           <button type="button" class="landing-search-clear-btn" id="btn-landing-search-clear" data-i18n-aria-label="landing.searchClear" aria-label="Netejar cerca" style="display:none;">&times;</button>
-          <div class="search-results-dropdown landing-search-results-dropdown" id="landing-search-results-dropdown"></div>
+          <div class="search-results-dropdown landing-search-results-dropdown" id="landing-search-results-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
         </div>
 
         <!-- Quick GPS, Journey Planner & Mataró Zone Actions -->
@@ -955,10 +955,10 @@
         <div class="planner-input-group">
           <label for="planner-origin-input" class="planner-label" data-i18n="planner.modalOriginLabel">🟢 Origen:</label>
           <div class="planner-input-wrapper">
-            <input type="text" id="planner-origin-input" class="planner-input" data-i18n-placeholder="planner.modalOriginPlaceholder" placeholder="Parada d'origen (ex: Hospital, Tereses, 1016, Cerdanyola)..." autocomplete="off">
+            <input type="text" id="planner-origin-input" class="planner-input" data-i18n-placeholder="planner.modalOriginPlaceholder" placeholder="Parada d'origen (ex: Hospital, Tereses, 1016, Cerdanyola)..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="planner-origin-dropdown">
             <button type="button" class="btn-planner-geo" id="btn-planner-origin-geo" data-i18n-title="planner.modalGpsTitle" title="Utilitzar la meva ubicació GPS actual">📍 GPS</button>
           </div>
-          <div class="planner-dropdown" id="planner-origin-dropdown"></div>
+          <div class="planner-dropdown" id="planner-origin-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
         </div>
 
         <button type="button" class="btn-planner-swap" id="btn-planner-swap" data-i18n-title="planner.modalSwapTitle" title="Invertir origen i destinació">⇅</button>
@@ -966,9 +966,9 @@
         <div class="planner-input-group">
           <label for="planner-dest-input" class="planner-label" data-i18n="planner.modalDestLabel">🔴 Destinació:</label>
           <div class="planner-input-wrapper">
-            <input type="text" id="planner-dest-input" class="planner-input" data-i18n-placeholder="planner.modalDestPlaceholder" placeholder="Parada de destinació (ex: Estació Rodalies, Parc Central, 1)..." autocomplete="off">
+            <input type="text" id="planner-dest-input" class="planner-input" data-i18n-placeholder="planner.modalDestPlaceholder" placeholder="Parada de destinació (ex: Estació Rodalies, Parc Central, 1)..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="planner-dest-dropdown">
           </div>
-          <div class="planner-dropdown" id="planner-dest-dropdown"></div>
+          <div class="planner-dropdown" id="planner-dest-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
         </div>
 
         <button type="button" class="btn-primary btn-planner-search" id="btn-planner-submit">

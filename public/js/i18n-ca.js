@@ -1521,6 +1521,12 @@
   'util.season.srcNoticeDetail': "avís de l'operador ({detail})",
   'util.season.srcWindow': 'calendari de temporada',
   'util.season.srcWindowDetail': 'calendari de temporada ({detail})',
+  'util.combobox.oneResult': '1 resultat disponible',
+  'util.combobox.manyResults': '{count} resultats disponibles',
+  'util.combobox.noResults': 'Cap resultat trobat',
+  'util.combobox.suggestionsLabel': 'Suggeriments',
+  'index.globalSearchAria': 'Cercar línia o parada',
+  'index.heroSearchAria': 'Cercar per línia o parada',
   // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
   'modal.hubConnections': 'Connexions en aquest intercanviador',
   'app.dirN': 'Sentit {id}',
