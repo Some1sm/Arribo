@@ -725,6 +725,115 @@ function makeEl(extra = {}) {
     ok('#19: formatSignedDelay, delayColor, negative hourly bars, null KPI denominators, and mostDelayed null punctuality work');
   }
 
+  // 20. Mataró hourly chart uses data-driven service-day hours (04h..03h) with 06..23 fallback
+  {
+    const contentEl = makeEl({ querySelectorAll: () => [] });
+    const operatorsEl = makeEl();
+    const { ObservatoriApp } = loadObservatori({
+      document: {
+        activeElement: null,
+        body: { dataset: { dadesScope: 'mataro' }, style: {}, classList: { toggle() {} } },
+        getElementById: id => ({
+          'journalism-content-container': contentEl,
+          'journalism-operators-container': operatorsEl
+        }[id] || null),
+        querySelector: () => null,
+        querySelectorAll: () => []
+      }
+    });
+    const app = Object.create(ObservatoriApp.prototype);
+    app.currentHours = 24;
+    app.filterText = '';
+    app.lineCode = '';
+    app.sorts = {
+      mostDelayed: { key: 'avgDelay', asc: false },
+      worstStops: { key: 'avgDelay', asc: false },
+      agencies: { key: 'totalSamples', asc: false }
+    };
+    app.linesLimit = 15;
+    app.rankingTierFilter = 'all';
+    app.minVisitsOnly = false;
+    app.hourlyOp = 'mataro';
+    app.worstStopsLimit = 10;
+    app.groupByLine = false;
+    app.stopFilterMode = 'bottlenecks';
+    app.availableLines = [];
+    app.initObservatoriTableScrolls = () => {};
+
+    const make24Hours = overrides => Array.from({ length: 24 }, (_, hr) => {
+      const hStr = String(hr).padStart(2, '0');
+      const nextStr = String((hr + 1) % 24).padStart(2, '0');
+      return {
+        hour: hStr,
+        timeWindow: `${hStr}:00 - ${nextStr}:00`,
+        sampleCount: 0,
+        avgDelay: 0,
+        latePercentage: 0,
+        ...(overrides[hStr] || {})
+      };
+    });
+
+    // Sampled early-morning (05h) and post-midnight (00h) buckets plus midday and interior 0-sample hours,
+    // along with invalid hour entries that must be ignored cleanly.
+    const hourlyWithEarlyAndLate = [
+      ...make24Hours({
+        '05': { sampleCount: 14, avgDelay: 6, latePercentage: 40 },
+        '12': { sampleCount: 50, avgDelay: 3, latePercentage: 20 },
+        '23': { sampleCount: 18, avgDelay: 1.5, latePercentage: 10 },
+        '00': { sampleCount: 9, avgDelay: 4.5, latePercentage: 33 }
+      }),
+      { hour: null, timeWindow: 'invalid-null', sampleCount: 10, avgDelay: 9, latePercentage: 50 },
+      { hour: 'bad', timeWindow: 'invalid-text', sampleCount: 10, avgDelay: 9, latePercentage: 50 },
+      { hour: '24', timeWindow: 'invalid-24', sampleCount: 10, avgDelay: 9, latePercentage: 50 }
+    ];
+
+    app.renderJournalismReport({
+      summary: { totalRecordedArrivals: 91, monitoredLinesCount: 1, networkPunctualityPct: 80, networkAvgDelay: 2, networkMaxDelay: 6 },
+      agencyStats: [{ agency: 'Mataró Bus', linesCount: 1, totalSamples: 91, totalVisits: 91, avgDelay: 2, onTimePct: 80 }],
+      rankingMostDelayed: [],
+      allStopDelays: [],
+      hourlyDelays: hourlyWithEarlyAndLate,
+      peakHours: []
+    });
+
+    const barLabels = [...contentEl.innerHTML.matchAll(/<span class="hourly-bar-label">([^<]+)<\/span>/g)].map(m => m[1]);
+    const tableWindows = [...contentEl.innerHTML.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map(m => m[1]);
+
+    const expectedOrder = [
+      '05h', '06h', '07h', '08h', '09h', '10h', '11h', '12h', '13h', '14h',
+      '15h', '16h', '17h', '18h', '19h', '20h', '21h', '22h', '23h', '00h'
+    ];
+    assert.deepEqual(barLabels, expectedOrder, 'hourly chart bars render 05h..23h..00h in service-day order, keeping interior 0-sample hours and hiding unsampled overnight hours');
+    assert.equal(tableWindows[0], '05:00 - 06:00', 'accessible table starts with 05:00 - 06:00');
+    assert.ok(tableWindows.indexOf('05:00 - 06:00') < tableWindows.indexOf('12:00 - 13:00'), '05:00 - 06:00 appears before midday in table');
+    assert.ok(tableWindows.indexOf('23:00 - 00:00') < tableWindows.indexOf('00:00 - 01:00'), '00:00 - 01:00 appears after 23:00 - 00:00 in table');
+    assert.equal(tableWindows[tableWindows.length - 1], '00:00 - 01:00', 'accessible table ends with 00:00 - 01:00');
+    assert.equal(tableWindows.length, expectedOrder.length, 'table row count matches bar count');
+    assert.ok(!contentEl.innerHTML.includes('invalid-null') && !contentEl.innerHTML.includes('invalid-text') && !contentEl.innerHTML.includes('invalid-24'), 'invalid hour entries are ignored');
+    assert.ok(!barLabels.includes('04h') && !barLabels.includes('01h') && !barLabels.includes('02h') && !barLabels.includes('03h'), 'unsampled overnight hours stay hidden');
+
+    // maxHDelay includes early-morning peak (6m => 100%, 3m => 50%, 4.5m => 75%)
+    const barHeights = [...contentEl.innerHTML.matchAll(/data-bar-h="(\d+)"/g)].map(m => Number(m[1]));
+    assert.equal(barHeights[0], 100, '05h peak delay scales to 100% bar height');
+    assert.equal(barHeights[expectedOrder.indexOf('12h')], 50, '12h bar scales relative to 05h peak');
+    assert.equal(barHeights[expectedOrder.indexOf('00h')], 75, '00h bar scales relative to 05h peak');
+
+    // All-zero payload falls back to 06h..23h
+    app.renderJournalismReport({
+      summary: { totalRecordedArrivals: 0, monitoredLinesCount: 1, networkPunctualityPct: null, networkAvgDelay: null, networkMaxDelay: null },
+      agencyStats: [],
+      rankingMostDelayed: [],
+      allStopDelays: [],
+      hourlyDelays: make24Hours({}),
+      peakHours: []
+    });
+
+    const fallbackBars = [...contentEl.innerHTML.matchAll(/<span class="hourly-bar-label">([^<]+)<\/span>/g)].map(m => m[1]);
+    const fallbackExpected = Array.from({ length: 18 }, (_, i) => `${String(i + 6).padStart(2, '0')}h`);
+    assert.deepEqual(fallbackBars, fallbackExpected, 'all-zero hourlyDelays falls back to 06h..23h');
+    ok('#20: Mataró hourly chart renders data-driven service-day hours (05h..00h) and falls back to 06h..23h when empty');
+  }
+
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);
