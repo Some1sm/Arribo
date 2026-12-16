@@ -374,6 +374,57 @@ func asciiContainsFold(s, pat string) bool {
 
 var errInvalidTime = errors.New("Invalid time value")
 
+func madridHourAny(v any) (string, error) {
+	if !truthy(v) {
+		return "00", nil
+	}
+	ms, ok := jsDateMs(jsNumber(v))
+	if !ok {
+		return "", errInvalidTime
+	}
+	return pad2(madridTime(ms).Hour()), nil
+}
+
+func madridDatetimeAny(v any) (string, error) {
+	if !truthy(v) {
+		return "", nil
+	}
+	ms, ok := jsDateMs(jsNumber(v))
+	if !ok {
+		return "", errInvalidTime
+	}
+	return madridTime(ms).Format("2006-01-02 15:04:05"), nil
+}
+
+func isTelemetryAnomalyValues(tsTruthy bool, t, d float64, stopName string, lineCode any) bool {
+	if !tsTruthy {
+		return false
+	}
+	if depotName(stopName) {
+		return true
+	}
+	if isOutsideRevenueService(lineCode, t) {
+		return true
+	}
+	if isFinite(d) && d >= 10 && isServiceStartup(lineCode, t, float64(startupWindowMin)) {
+		return true
+	}
+	return false
+}
+
+func isTelemetryAnomalyAny(ts, delay, stopName, lineCode any) bool {
+	if !truthy(ts) {
+		return false
+	}
+	name := ""
+	if nv, ok := stopName.(string); ok {
+		name = nv
+	} else {
+		name = jsString(or(stopName, ""))
+	}
+	return isTelemetryAnomalyValues(true, jsNumber(ts), jsNumber(delay), name, lineCode)
+}
+
 func registerSQLFunctions() {
 	sqlFuncsOnce.Do(func() {
 		must := func(err error) {
@@ -411,16 +462,7 @@ func registerSQLFunctions() {
 			} else {
 				name = jsString(or(sqlArgToJS(args[2]), ""))
 			}
-			if depotName(name) {
-				return 1.0, nil
-			}
-			t := argNum(args[0])
-			line := sqlArgToJS(args[3])
-			if isOutsideRevenueService(line, t) {
-				return 1.0, nil
-			}
-			d := argNum(args[1])
-			if isFinite(d) && d >= 10 && isServiceStartup(line, t, float64(startupWindowMin)) {
+			if isTelemetryAnomalyValues(true, argNum(args[0]), argNum(args[1]), name, sqlArgToJS(args[3])) {
 				return 1.0, nil
 			}
 			return 0.0, nil
