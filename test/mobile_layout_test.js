@@ -24,7 +24,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const css = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'].map(read).join('\n');
+const css = fs.readdirSync(path.join(root, 'public/css')).filter(f => f.endsWith('.css')).sort().map(f => read(`public/css/${f}`)).join('\n');
 const obs = read('public/js/observatori.js');
 
 // Every @media block with this query, concatenated (a query can appear many
@@ -116,7 +116,7 @@ console.log('🧪 Testing phone-width layout rules...');
   const peakHeader = rule(css, '.peak-hour-header') || '';
   assert.ok(/flex-wrap:\s*wrap/.test(peakHeader) && !/flex-wrap:\s*nowrap/.test(peakHeader), '.peak-hour-header wraps on narrow viewports');
 
-  const tag = rule(css, '.map-bus-counter-tag') || '';
+  const tag = allRules(css, '.map-bus-counter-tag') || '';
   assert.ok(/min-height:\s*32px/.test(tag) && /height:\s*auto/.test(tag), '.map-bus-counter-tag uses min-height: 32px and height: auto');
   assert.ok(!/max-height:\s*32px/.test(tag), '.map-bus-counter-tag does not cap height at 32px');
   assert.ok(/max-width:\s*100%/.test(tag), '.map-bus-counter-tag clamps max-width to 100%');

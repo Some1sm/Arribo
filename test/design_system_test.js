@@ -21,7 +21,10 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'];
+const cssFiles = fs.readdirSync(path.join(root, 'public/css'))
+  .filter(f => f.endsWith('.css'))
+  .sort((a, b) => (a === 'base.css' ? -1 : b === 'base.css' ? 1 : a.localeCompare(b)))
+  .map(f => `public/css/${f}`);
 const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];

@@ -339,7 +339,7 @@ function loadUtils() {
   const planHtml = read('public/plan.html');
   const indexHtml = read('public/index.html');
   const planJs = read('public/js/plan.js');
-  const appJs = read('public/js/app.js');
+  const appJs = read('public/js/app.js') + '\n' + read('public/js/appPlanner.js');
 
   for (const [id, controls] of [
     ['page-planner-origin', 'page-planner-origin-dropdown'],

@@ -72,6 +72,8 @@ module.exports = [
         // TransitMap via an explicit window assignment).
         MATARO_ZONES: 'readonly',
         TransitMap: 'readonly',
+        TransitApp: 'readonly',
+        CANONICAL_BUS_ICON_SVG: 'readonly',
         // map.js also owns these; networkMap.js subclasses TransitMap and
         // reuses its snapping helper and bus/train icon markup rather than forking
         // them, so it reads them from the same shared lexical scope.

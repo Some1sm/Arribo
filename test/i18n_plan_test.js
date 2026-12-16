@@ -253,6 +253,13 @@ async function run() {
   // 3. JS keys across all app/planner/map/shared scripts must exist in ca, es, and en
   const jsFiles = [
     'public/js/app.js',
+    'public/js/appLineView.js',
+    'public/js/appStopModal.js',
+    'public/js/appLinePicker.js',
+    'public/js/appDisruptions.js',
+    'public/js/appNetworkMap.js',
+    'public/js/appPlanner.js',
+    'public/js/assetLoader.js',
     'public/js/networkMap.js',
     'public/js/plan.js',
     'public/js/map.js',
@@ -768,8 +775,8 @@ async function run() {
 
     const shellCacheName = [...cacheStore.keys()][0];
     const precached = [...cacheStore.get(shellCacheName).keys()];
-    assert.equal(precached.length, 7, `Expected 7 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
-    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`));
+    assert.equal(precached.length, 8, `Expected 8 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
+    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`) && precached.includes(`/js/assetLoader.js?v=${swVer}`));
     for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
     }

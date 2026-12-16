@@ -333,7 +333,7 @@ const { __STRINGS: STRINGS, ArriboI18n, TransitMap } = sandbox;
 
 // 4. CSS rules center stop dots inside 24px targets and provide focus-visible rings with --focus-ring
 {
-  const css = read('public/css/base.css');
+  const css = fs.readdirSync(path.join(ROOT, 'public/css')).filter(f => f.endsWith('.css')).sort().map(f => read(`public/css/${f}`)).join('\n');
   const stopRule = /\.c10-stop-marker\s*\{([^}]*)\}/.exec(css);
   assert.ok(stopRule, 'public/css/style.css must define .c10-stop-marker');
   for (const decl of ['display: flex', 'align-items: center', 'justify-content: center', 'min-width: 24px', 'min-height: 24px']) {

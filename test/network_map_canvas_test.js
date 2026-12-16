@@ -401,7 +401,7 @@ function loadFrontendSandbox() {
   sandbox.addEventListener = () => {};
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['public/js/map.js', 'public/js/networkMap.js', 'public/js/app.js']) {
+  for (const rel of ['public/js/map.js', 'public/js/networkMap.js', 'public/js/app.js', 'public/js/appNetworkMap.js']) {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
   }

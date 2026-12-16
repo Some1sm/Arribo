@@ -17,10 +17,18 @@ console.log('🧪 Testing native button cards and sibling actions...');
 
 const indexHtml = read('public/index.html');
 const planHtml = read('public/plan.html');
-const appJs = read('public/js/app.js');
+const appJs = fs.readdirSync(path.join(ROOT, 'public/js'))
+  .filter(f => /^app.*\.js$/.test(f))
+  .sort()
+  .map(f => read(`public/js/${f}`))
+  .join('\n');
 const stopFeaturesJs = read('public/js/stopFeatures.js');
 const planJs = read('public/js/plan.js');
-const css = read('public/css/base.css');
+const css = fs.readdirSync(path.join(ROOT, 'public/css'))
+  .filter(f => f.endsWith('.css'))
+  .sort()
+  .map(f => read(`public/css/${f}`))
+  .join('\n');
 
 // 1. Single-action controls converted to native <button type="button">
 assert.match(indexHtml, /<button\s+type="button"\s+class="line-selector-current"\s+id="line-selector-current-info"/, '#line-selector-current-info is a native button');

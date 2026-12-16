@@ -352,8 +352,17 @@
 
     syncRadiusUI(defaultRadius);
 
+    // Ensure modal/map styles and Leaflet are loaded before initializing the zone map
+    const ensureAssets = global.TransitAssets
+      ? Promise.all([
+          global.TransitAssets.loadStyle('/css/modals.css'),
+          global.TransitAssets.loadStyle('/css/map.css'),
+          global.TransitAssets.ensureLeaflet()
+        ])
+      : Promise.resolve();
+
     // Initialize or refresh the Leaflet map after modal becomes visible
-    requestAnimationFrame(() => {
+    ensureAssets.then(() => requestAnimationFrame(() => {
       const mapEl = document.getElementById('zone-picker-map');
       if (!mapEl || typeof L === 'undefined') return;
       const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
@@ -402,7 +411,7 @@
       setTimeout(recenter, 60);
       setTimeout(recenter, 260);
       global.TransitStopFeatures.scheduleZonePreview.call(this);
-    });
+    }));
   },
 
   scheduleZonePreview() {

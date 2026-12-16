@@ -1,12 +1,12 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v192';
+const CACHE_NAME = 'arribo-mataro-cache-v193';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.192';
+const VERSION = '9.4.193';
 const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
   `/css/base.css?v=${VERSION}`,
-  ...['utils', 'i18n', 'storage', 'pwa'].map(name => `/js/${name}.js?v=${VERSION}`)
+  ...['utils', 'i18n', 'storage', 'pwa', 'assetLoader'].map(name => `/js/${name}.js?v=${VERSION}`)
 ];
 
 const canonicalRoute = pathname => {

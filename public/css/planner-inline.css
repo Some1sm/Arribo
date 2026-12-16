@@ -1,0 +1,646 @@
+/* ======================================================== */
+/* JOURNEY PLANNER ("COM ANAR-HI") STYLES                   */
+/* ======================================================== */
+.planner-form-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  background: var(--bg-surface);
+  padding: 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  position: relative;
+}
+
+.planner-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  position: relative;
+  z-index: 10;
+}
+
+.planner-input-group:focus-within {
+  z-index: 200;
+}
+
+.planner-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.planner-input-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--bg-main);
+  border: 1.5px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 0 0.75rem;
+  height: 48px;
+  min-height: 48px;
+  box-sizing: border-box;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.planner-input-wrapper:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-tint);
+}
+
+.planner-input-wrapper:has(.planner-input[aria-invalid="true"]) {
+  border-color: var(--danger);
+}
+
+.planner-input-wrapper:has(.planner-input[aria-invalid="true"]):focus-within {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-tint);
+}
+
+.planner-field-error {
+  margin: var(--space-1) 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--danger);
+  line-height: 1.35;
+}
+
+.planner-field-error[hidden] {
+  display: none;
+}
+
+.planner-input-wrapper:has(.planner-input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.planner-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.planner-input:focus {
+  box-shadow: none;
+}
+
+.btn-planner-map-pick {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  padding: 0.34rem 0.45rem;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+  user-select: none;
+}
+
+.btn-planner-map-pick:hover {
+  border-color: var(--c10-primary);
+  color: var(--c10-primary);
+  background: var(--brand-tint);
+}
+
+.btn-planner-map-pick.is-picking {
+  background: var(--c10-primary);
+  border-color: var(--c10-primary);
+  color: var(--on-action);
+}
+
+#plan-map.is-map-picking,
+#plan-map.is-map-picking .leaflet-grab {
+  cursor: crosshair;
+}
+
+.plan-map-pick-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 650;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.48rem 0.65rem 0.48rem 0.9rem;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1.5px solid var(--c10-primary);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.84rem;
+  font-weight: 600;
+  max-width: calc(100% - 2rem);
+}
+
+.plan-map-pick-banner[hidden] {
+  display: none;
+}
+
+.plan-map-pick-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--c10-primary);
+}
+
+.plan-map-pick-dot.is-dest {
+  background: var(--danger);
+}
+
+.plan-map-pick-cancel {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: var(--radius-full);
+  padding: 0.22rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.plan-map-pick-cancel:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.plan-pick-pin {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.78rem;
+  color: var(--on-action);
+  border: 2px solid var(--bg-main);
+  box-shadow: var(--shadow-md);
+}
+
+.plan-pick-pin-origin {
+  background: var(--c10-primary);
+}
+
+.plan-pick-pin-dest {
+  background: var(--danger);
+}
+
+.btn-planner-geo,
+.btn-planner-gps {
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(14, 165, 233, 0.3);
+  color: #38bdf8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.32rem 0.65rem;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  white-space: nowrap;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.btn-planner-geo:hover,
+.btn-planner-gps:hover {
+  background: rgba(14, 165, 233, 0.25);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+  transform: translateY(-1px);
+}
+
+.btn-planner-geo:active,
+.btn-planner-gps:active {
+  transform: translateY(0);
+  background: rgba(14, 165, 233, 0.35);
+}
+
+.btn-planner-swap {
+  align-self: center;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 1.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--transition-fast);
+  margin: -0.25rem 0;
+  z-index: 2;
+}
+
+.btn-planner-swap:hover {
+  background: var(--action);
+  color: var(--on-action);
+  transform: rotate(180deg);
+}
+
+.btn-planner-search {
+  width: 100%;
+  padding: 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  margin-top: 0.25rem;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+
+.planner-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 1000;
+  display: none;
+  margin-top: 0;
+}
+
+.planner-dropdown-item {
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.88rem;
+  background: transparent;
+  color: var(--text-primary);
+  transition: background var(--transition-fast);
+}
+
+.planner-dropdown-item:last-child {
+  border-bottom: none;
+}
+
+.planner-dropdown-item:hover {
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+.planner-dropdown-item.is-active,
+.planner-dropdown-item[aria-selected="true"] {
+  background: var(--brand-tint);
+  color: var(--text-primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.planner-dropdown-empty {
+  padding: 0.65rem 0.85rem;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.planner-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.planner-item-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.planner-item-dot {
+  font-weight: 700;
+}
+
+.planner-item-dot--stop {
+  color: var(--brand);
+}
+
+.planner-item-dot--street {
+  color: var(--status-scheduled);
+}
+
+.planner-item-icon {
+  flex-shrink: 0;
+}
+
+.planner-item-icon--street {
+  color: var(--status-estimated);
+}
+
+.planner-item-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  padding-left: 0.85rem;
+}
+
+.planner-item-sub--indent {
+  padding-left: 1.35rem;
+}
+
+.planner-item-dir {
+  font-size: 0.75rem;
+  color: var(--status-scheduled);
+  font-weight: 600;
+  padding-left: 1.35rem;
+}
+
+.planner-item-meta {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.planner-item-code {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+}
+
+.planner-item-code-plain {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.planner-item-zone {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.planner-item-badge {
+  font-size: 0.72rem;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.planner-item-badge--street {
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+}
+
+.planner-item-badge--street-modal {
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
+}
+
+.planner-itinerary-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 1rem;
+  margin-bottom: 0.85rem;
+  transition: all var(--transition-fast);
+}
+
+.planner-itinerary-card:hover {
+  border-color: var(--c10-primary);
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.15);
+}
+
+.planner-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.planner-total-duration {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.planner-tag-direct {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-full);
+}
+
+.planner-tag-transfer {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-full);
+}
+
+.planner-legs-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  border-left: 2px dashed var(--border-subtle);
+  margin-left: 0.5rem;
+  padding-left: 1rem;
+}
+
+.planner-leg-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  position: relative;
+}
+
+.planner-leg-item::before {
+  content: '';
+  position: absolute;
+  left: -1.35rem;
+  top: 0.3rem;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c10-primary);
+}
+
+.planner-leg-badge {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #fff;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-xs);
+  display: inline-block;
+}
+
+
+/* Journey Library & Saved Trips Styling */
+.journey-library-card,
+#journey-library {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1rem;
+  margin: 0.75rem 0;
+  font-size: 0.82rem;
+}
+
+#journey-library h2 {
+  margin: 0 0 0.25rem 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+#journey-library p {
+  margin: 0 0 0.65rem 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+#journey-library button[data-save],
+#journey-library button[data-clear] {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  transition: all var(--transition-fast);
+}
+
+#journey-library button[data-save]:hover,
+#journey-library button[data-clear]:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+#journey-library label {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  margin: 0 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+}
+
+#journey-library h3 {
+  margin: 0.75rem 0 0.35rem 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.journey-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0;
+}
+
+.journey-row button:first-child {
+  flex: 1;
+  text-align: left;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  padding: 0.4rem 0.65rem;
+  font-size: 0.78rem;
+  font-family: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.journey-row button:first-child:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-focus);
+}
+
+.journey-row button[data-rename],
+.journey-row button[data-remove] {
+  padding: 0.35rem 0.5rem;
+  font-size: 0.76rem;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+}
+
+.journey-row button[data-rename]:hover,
+.journey-row button[data-remove]:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+/* Clean Route Search Button */
+.btn-planner-search {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--action);
+  color: var(--on-action);
+  border: none;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  margin-top: 0.65rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-planner-search:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+

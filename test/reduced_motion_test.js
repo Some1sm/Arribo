@@ -24,7 +24,7 @@ const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-const css = read('public/css/base.css') + '\n' + read('public/css/plan.css') + '\n' + read('public/css/dades.css');
+const css = fs.readdirSync(path.join(root, 'public/css')).filter(f => f.endsWith('.css')).sort().map(f => read(`public/css/${f}`)).join('\n');
 const utilsSrc = read('public/js/utils.js');
 const swSrc = read('public/sw.js');
 
