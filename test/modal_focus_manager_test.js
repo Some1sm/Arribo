@@ -373,7 +373,143 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.match(appJs, /ModalFocusManager/, 'app.js delegates modal management to ModalFocusManager');
   assert.match(stopFeaturesJs, /ModalFocusManager/, 'stopFeatures.js delegates zone picker to ModalFocusManager');
   assert.match(planJs, /ModalFocusManager/, 'plan.js delegates guided navigation to ModalFocusManager');
+
+  const focusBusStart = appJs.indexOf('focusBusOnMap(');
+  const focusBusEnd = appJs.indexOf('_createRequest()', focusBusStart);
+  assert.ok(focusBusStart !== -1 && focusBusEnd > focusBusStart, 'located focusBusOnMap method in public/js/app.js');
+  const focusBusBody = appJs.slice(focusBusStart, focusBusEnd);
+  assert.match(focusBusBody, /this\.closeStopModal\(\)/, 'focusBusOnMap closes stop modal via this.closeStopModal()');
+  assert.doesNotMatch(focusBusBody, /stopModal\.classList\.remove\(['"]active['"]\)/, 'focusBusOnMap does not remove .active directly on stopModal');
   ok('HTML semantics, CSS .active toggling, and JS ModalFocusManager wiring verified');
+}
+
+// 4. focusBusOnMap closes #stop-modal-backdrop through closeStopModal() so ModalFocusManager clears inert and keydown trap
+{
+  const dom = createMockDOM();
+  const header = dom.makeNode('HEADER');
+  const triggerBtn = dom.makeNode('BUTTON', 'stop-trigger-btn');
+  header.appendChild(triggerBtn);
+
+  const main = dom.makeNode('MAIN', 'main-content');
+  const events = [];
+  const mapContainer = dom.makeNode('DIV', 'map-container', {
+    scrollIntoView() { events.push('scrollIntoView'); }
+  });
+  main.appendChild(mapContainer);
+
+  const stopModal = dom.makeNode('DIV', 'stop-modal-backdrop');
+  const busDepRow = dom.makeNode('BUTTON', 'modal-bus-dep');
+  stopModal.appendChild(busDepRow);
+
+  const footer = dom.makeNode('FOOTER');
+  for (const el of [header, main, stopModal, footer]) {
+    dom.body.appendChild(el);
+  }
+
+  const origFocus = triggerBtn.focus.bind(triggerBtn);
+  triggerBtn.focus = () => {
+    events.push('restoreFocus');
+    origFocus();
+  };
+
+  const sandbox = {
+    window: null,
+    document: dom.document,
+    navigator: { onLine: true },
+    AbortController,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    fetch: () => Promise.resolve({ json: () => Promise.resolve({ success: false }) }),
+    requestAnimationFrame(fn) { fn(); return 1; },
+    cancelAnimationFrame() {},
+    setTimeout, clearTimeout, encodeURIComponent,
+    console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  vm.runInContext(`${read('public/js/app.js')}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+
+  const ModalFocusManager = sandbox.TransitUtils.ModalFocusManager;
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  let highlighted = null;
+  let popupOpened = null;
+  let focusedStop = null;
+  app.mapController = {
+    highlightBus(id, zoom, coords) { highlighted = { id, zoom, coords }; },
+    openBusPopup(id) { popupOpened = id; },
+    focusTargetStop(lat, lon) { focusedStop = { lat, lon }; },
+    fitRouteBounds() {}
+  };
+  app.renderTelemetryCockpit = () => {};
+  app.allStops = [{ id: 'S1', lat: 41.54, lon: 2.44 }];
+
+  // 4a. Normal path with vehicleId & coords
+  triggerBtn.focus();
+  events.length = 0;
+  let cancelCalls = 0;
+  app._inspectStopSeq = 3;
+  app._activeInspectStopId = 'S1';
+  app._inspectStopReq = { cancel() { cancelCalls++; } };
+  app._openModalBackdrop(stopModal, null, { onClose: () => app.closeStopModal() });
+
+  assert.equal(stopModal.classList.contains('active'), true, 'stop modal opens with .active');
+  assert.equal(ModalFocusManager.isOpen(stopModal), true, 'ModalFocusManager tracks stop modal as open');
+  assert.equal(header.inert, true, 'header is inert while stop modal is open');
+  assert.equal(main.inert, true, 'main is inert while stop modal is open');
+  assert.equal(footer.inert, true, 'footer is inert while stop modal is open');
+  assert.equal(dom.document.listenerCount('keydown'), 1, 'keydown trap attached while stop modal is open');
+
+  app.focusBusOnMap('2679', { lat: 41.54, lon: 2.44 });
+
+  assert.equal(stopModal.classList.contains('active'), false, 'focusBusOnMap removes .active via closeStopModal');
+  assert.equal(ModalFocusManager.isOpen(stopModal), false, 'ModalFocusManager marks stop modal closed');
+  assert.equal(ModalFocusManager.isOpen(), false, 'ModalFocusManager stack is empty');
+  assert.equal(header.inert, false, 'header inert cleared after focusBusOnMap');
+  assert.equal(main.inert, false, 'main inert cleared after focusBusOnMap');
+  assert.equal(footer.inert, false, 'footer inert cleared after focusBusOnMap');
+  assert.equal(dom.document.listenerCount('keydown'), 0, 'keydown trap detached after focusBusOnMap');
+  assert.equal(cancelCalls, 1, '_inspectStopReq.cancel() called by closeStopModal');
+  assert.equal(app._activeInspectStopId, null, '_activeInspectStopId cleared');
+  assert.equal(app._inspectStopSeq, 4, '_inspectStopSeq incremented');
+  assert.deepEqual(highlighted, { id: '2679', zoom: true, coords: { lat: 41.54, lon: 2.44 } }, 'bus highlighted on map');
+  assert.equal(popupOpened, '2679', 'bus popup opened');
+  assert.deepEqual(events, ['restoreFocus', 'scrollIntoView'], 'focus restores before mapContainer.scrollIntoView');
+
+  // 4b. Early-return path when no vehicle or coordinate resolves
+  events.length = 0;
+  let earlyCancelCalls = 0;
+  app._inspectStopSeq = 10;
+  app._activeInspectStopId = 'S1';
+  app._inspectStopReq = { cancel() { earlyCancelCalls++; } };
+  app._openModalBackdrop(stopModal, null, { onClose: () => app.closeStopModal() });
+  assert.equal(header.inert, true, 'header is inert before early-return focusBusOnMap');
+
+  app.focusBusOnMap(null, null, null, 'S1');
+
+  assert.equal(stopModal.classList.contains('active'), false, 'early-return focusBusOnMap closes stop modal');
+  assert.equal(ModalFocusManager.isOpen(stopModal), false, 'ModalFocusManager closes stop modal on early return');
+  assert.equal(header.inert, false, 'header inert cleared on early-return focusBusOnMap');
+  assert.equal(main.inert, false, 'main inert cleared on early-return focusBusOnMap');
+  assert.equal(footer.inert, false, 'footer inert cleared on early-return focusBusOnMap');
+  assert.equal(dom.document.listenerCount('keydown'), 0, 'keydown trap detached on early-return focusBusOnMap');
+  assert.equal(earlyCancelCalls, 1, '_inspectStopReq.cancel() called on early-return focusBusOnMap');
+  assert.deepEqual(focusedStop, { lat: 41.54, lon: 2.44 }, 'stop focused on map during early return');
+  assert.deepEqual(events, ['restoreFocus', 'scrollIntoView'], 'focus restores before scrollIntoView on early return');
+
+  // 4c. Closed-modal guard: clicking a departure outside the modal does not mutate stop inspection state
+  let closedCancelCalls = 0;
+  app._inspectStopSeq = 20;
+  app._activeInspectStopId = 'S_OTHER';
+  app._inspectStopReq = { cancel() { closedCancelCalls++; } };
+  app.focusBusOnMap('2680', { lat: 41.55, lon: 2.45 });
+
+  assert.equal(closedCancelCalls, 0, 'closed stop modal does not trigger _inspectStopReq.cancel()');
+  assert.equal(app._inspectStopSeq, 20, 'closed stop modal leaves _inspectStopSeq untouched');
+  assert.equal(app._activeInspectStopId, 'S_OTHER', 'closed stop modal leaves _activeInspectStopId untouched');
+  ok('focusBusOnMap dismisses stop modal via closeStopModal on normal and early-return paths while guarding closed state');
 }
 
 console.log('🎉 ALL MODAL FOCUS MANAGER ASSERTIONS PASSED!');
