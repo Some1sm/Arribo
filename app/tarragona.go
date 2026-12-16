@@ -6,12 +6,6 @@ package main
 //   - No public real-time GPS or ETA API is currently published by EMT.
 //   - Opt-in with ARRIBO_TARRAGONA=1 (on in compose) and requires NAP_API_KEY.
 
-import (
-	"os"
-	"strings"
-	"time"
-)
-
 const (
 	emtTarragonaAgencyID    = "emt_tarragona"
 	emtTarragonaNapURL      = napDownloadBaseURL + "1694"
@@ -25,20 +19,5 @@ var emtTarragonaOperator = operatorInfo{
 }
 
 func emtTarragonaSource() (rtSource, bool) {
-	if os.Getenv("ARRIBO_TARRAGONA") != "1" {
-		return rtSource{}, false
-	}
-	napKey := strings.TrimSpace(os.Getenv("NAP_API_KEY"))
-	if napKey == "" {
-		return rtSource{}, false
-	}
-	return rtSource{
-		AgencyID:      emtTarragonaAgencyID,
-		Mode:          "bus",
-		vehicleEvery:  time.Minute,
-		tripEvery:     time.Minute,
-		staticURL:     emtTarragonaNapURL,
-		staticHeaders: map[string]string{"ApiKey": napKey},
-		noHistory:     true,
-	}, true
+	return napBusSource("ARRIBO_TARRAGONA", emtTarragonaAgencyID, emtTarragonaNapURL)
 }

@@ -16,12 +16,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,22 +49,7 @@ var reusOperator = operatorInfo{
 }
 
 func reusSource() (rtSource, bool) {
-	if os.Getenv("ARRIBO_REUS") != "1" {
-		return rtSource{}, false
-	}
-	napKey := strings.TrimSpace(os.Getenv("NAP_API_KEY"))
-	if napKey == "" {
-		return rtSource{}, false
-	}
-	return rtSource{
-		AgencyID:      reusAgencyID,
-		Mode:          "bus",
-		vehicleEvery:  time.Minute,
-		tripEvery:     time.Minute,
-		staticURL:     reusNapStaticURL,
-		staticHeaders: map[string]string{"ApiKey": napKey},
-		noHistory:     true,
-	}, true
+	return napBusSource("ARRIBO_REUS", reusAgencyID, reusNapStaticURL)
 }
 
 // reusNumericStopID extracts the numeric stop ID expected by rtp.amersam.net
@@ -335,328 +318,68 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 	)
 }
 
-type reusLineCacheEntry struct {
-	at    time.Time
-	buses []any
+var reusLineCache = urbanBusLineCache{
+	ttl:     reusCacheTTL,
+	maxSize: reusLineCacheMax,
 }
 
-var reusLineCache = struct {
-	mu      sync.Mutex
-	entries map[string]reusLineCacheEntry
-}{entries: map[string]reusLineCacheEntry{}}
+var reusEstimatorConfig = urbanBusEstimatorConfig{
+	agencyID:       reusAgencyID,
+	agencyName:     reusOperator.Name,
+	defaultColor:   "#c8102e",
+	idPrefix:       "REUS_BUS_",
+	positionSource: "reus_stop_predictions",
+	attribution:    reusAttribution,
+	commercialKmh:  reusCommercialKmh,
+	dedupKm:        reusDedupKm,
+}
 
 func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string]int, now time.Time) []any {
-	buses := []any{}
-	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
-		return buses
+	if len(samples) == 0 {
+		return []any{}
 	}
-	ref := reusAgencyID + ":" + route.Code
-	color := route.Color
-	if color == "" {
-		color = "#c8102e"
-	}
-	textColor := route.TextColor
-	if textColor == "" {
-		textColor = "#FFFFFF"
-	}
-	type cand struct {
-		dir     *rtLineDirection
-		stopIdx int
-		etaMin  int
-		busKm   float64
-	}
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		dirStr := strconv.Itoa(d.DirectionID)
-		if direction != "both" && direction != "" && dirStr != direction {
-			continue
+	return estimateUrbanBusLineFromSamples(reusEstimatorConfig, route, prof, direction, func(_, stopID string) []int {
+		if etaMin, ok := samples[stopID]; ok {
+			return []int{etaMin}
 		}
-		if len(d.Stops) == 0 {
-			continue
-		}
-		cum := tmbCumKm(d.Stops)
-		var cands []cand
-		for si, st := range d.Stops {
-			etaMin, ok := samples[st.ID]
-			if !ok || etaMin < 0 || etaMin > 25 {
-				continue
-			}
-			backKm := (float64(etaMin) / 60.0) * reusCommercialKmh
-			busKm := cum[si] - backKm
-			if busKm < 0 {
-				busKm = 0
-			}
-			cands = append(cands, cand{dir: d, stopIdx: si, etaMin: etaMin, busKm: busKm})
-		}
-		sort.Slice(cands, func(i, j int) bool { return cands[i].etaMin < cands[j].etaMin })
-		var kept []cand
-		for _, c := range cands {
-			dup := false
-			for _, k := range kept {
-				if math.Abs(c.busKm-k.busKm) <= reusDedupKm {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				kept = append(kept, c)
-			}
-		}
-		for idx, c := range kept {
-			lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, c.busKm)
-			status := "IN_TRANSIT_TO"
-			if c.etaMin == 0 {
-				status = "STOPPED_AT"
-				nextIdx = c.stopIdx
-				lat = d.Stops[c.stopIdx].Lat
-				lon = d.Stops[c.stopIdx].Lon
-			}
-			nextStop := d.Stops[nextIdx]
-			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			buses = append(buses, O(
-				"id", "REUS_BUS_"+route.Code+"_"+vid,
-				"agencyId", reusAgencyID,
-				"agency", reusOperator.Name,
-				"mode", "bus",
-				"vehicleId", vid,
-				"vehicleRef", vid,
-				"label", route.Code+"-"+vid,
-				"lineId", ref,
-				"lineCode", route.Code,
-				"lineRef", ref,
-				"lineName", strOrNil(route.Name),
-				"color", color,
-				"textColor", textColor,
-				"direction", dirStr,
-				"directionId", dirStr,
-				"destination", strOrNil(d.Headsign),
-				"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
-				"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
-				"bearing", jsRound(brg),
-				"stopId", strOrNil(nextStop.ID),
-				"stopName", strOrNil(nextStop.Name),
-				"toStop", strOrNil(nextStop.Name),
-				"nextStopEtaSec", float64(c.etaMin*60),
-				"currentStatus", status,
-				"isEstimated", true,
-				"isRealTime", false,
-				"isTheoretical", false,
-				"isGhostVehicle", false,
-				"unofficial", true,
-				"positionSource", "reus_stop_predictions",
-				"predictionAgeSec", 0.0,
-				"delayMins", nil,
-				"stale", false,
-				"attribution", reusAttribution,
-			))
-		}
-	}
-	return buses
+		return nil
+	})
 }
 
 func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []any {
-	if os.Getenv("ARRIBO_REUS") != "1" || op == nil || op.Profiles == nil {
-		return []any{}
-	}
-	prof := op.Profiles[code]
-	if prof == nil || len(prof.Directions) == 0 {
-		return []any{}
-	}
-	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	reusLineCache.mu.Lock()
-	if e, hit := reusLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= reusCacheTTL {
-		out := append([]any(nil), e.buses...)
-		reusLineCache.mu.Unlock()
-		return out
-	}
-	reusLineCache.mu.Unlock()
-
-	var route rtRoute
-	for _, r := range op.Lines {
-		if strings.EqualFold(r.Code, code) {
-			route = r
-			break
-		}
-	}
-	if route.Code == "" {
-		route.Code = code
-	}
-
-	var stopIDs []string
-	seen := map[string]bool{}
-	for i := range prof.Directions {
-		d := &prof.Directions[i]
-		dirStr := strconv.Itoa(d.DirectionID)
-		if direction != "both" && direction != "" && dirStr != direction {
-			continue
-		}
-		for _, idx := range tmbSampleStopIndices(len(d.Stops), reusSamplePerDir) {
-			sid := d.Stops[idx].ID
-			if sid != "" && !seen[sid] {
-				seen[sid] = true
-				stopIDs = append(stopIDs, sid)
-			}
-		}
-	}
-	if len(stopIDs) == 0 {
-		return []any{}
-	}
-
-	samples := make(map[string]int, len(stopIDs))
-	var smu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 3)
-	for _, sid := range stopIDs {
-		wg.Add(1)
-		go func(id string) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
-			mins, live := fetchReusStopETA(ctx, route.Code, id, now)
+	return fetchUrbanBusLineBuses(ctx, urbanBusLineFetchConfig{
+		envVar:       "ARRIBO_REUS",
+		estimator:    reusEstimatorConfig,
+		cache:        &reusLineCache,
+		samplePerDir: reusSamplePerDir,
+		concurrency:  3,
+		dirScoped:    false,
+		fetchStop: func(ctx context.Context, route rtRoute, _ int, stopID string, now time.Time) []int {
+			mins, live := fetchReusStopETA(ctx, route.Code, stopID, now)
 			if !live {
-				return
+				return nil
 			}
-			smu.Lock()
-			samples[id] = mins
-			smu.Unlock()
-		}(sid)
-	}
-	wg.Wait()
-
-	buses := reusEstimateLineBusesFromSamples(route, prof, direction, samples, now)
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		for _, st := range d.Stops {
-			if mins, ok := samples[st.ID]; ok && mins >= 0 && mins <= 25 {
-				recordScheduleLiveDelay(ctx, reusAgencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(mins)*time.Minute), now)
-			}
-		}
-	}
-
-	reusLineCache.mu.Lock()
-	if len(reusLineCache.entries) >= reusLineCacheMax {
-		for k, v := range reusLineCache.entries {
-			if now.Sub(v.at) > reusCacheTTL {
-				delete(reusLineCache.entries, k)
-			}
-		}
-		if len(reusLineCache.entries) >= reusLineCacheMax {
-			reusLineCache.entries = map[string]reusLineCacheEntry{}
-		}
-	}
-	reusLineCache.entries[cacheKey] = reusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
-	reusLineCache.mu.Unlock()
-	return buses
+			return []int{mins}
+		},
+	}, op, code, direction, now)
 }
 
-type reusFleetSnap struct {
-	at       time.Time
-	vehicles []*Obj
-}
-
-var reusFleetLive atomic.Pointer[reusFleetSnap]
+var reusFleetLive atomic.Pointer[urbanFleetSnap]
 
 func startReusPoller() (stop func()) {
-	if os.Getenv("ARRIBO_REUS") != "1" {
-		return func() {}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		byLine := map[string]struct {
-			at    time.Time
-			buses []*Obj
-		}{}
-		idx := 0
-		errStreak := 0
-		var lastErrLog time.Time
-		publish := func(now time.Time) {
-			var out []*Obj
-			for k, v := range byLine {
-				if now.Sub(v.at) > reusLineMaxAge {
-					delete(byLine, k)
-					continue
-				}
-				out = append(out, v.buses...)
-			}
-			reusFleetLive.Store(&reusFleetSnap{at: now, vehicles: out})
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(14 * time.Second):
-		}
-		for {
-			if v, ok := rtCatalog.Load(reusAgencyID); ok {
-				op := v.(*rtCatalogOp)
-				if len(op.Lines) > 0 {
-					line := op.Lines[idx%len(op.Lines)]
-					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
-					raw := reusBusLineBuses(pctx, op, line.Code, "both", time.Now())
-					pcancel()
-					now := time.Now()
-					objs := make([]*Obj, 0, len(raw))
-					for _, item := range raw {
-						if o, _ := item.(*Obj); o != nil {
-							objs = append(objs, o)
-						}
-					}
-					byLine[line.Code] = struct {
-						at    time.Time
-						buses []*Obj
-					}{at: now, buses: objs}
-					publish(now)
-					if len(objs) == 0 {
-						errStreak++
-						if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
-							lastErrLog = now
-							log.Printf("[Reus] %d consecutive empty line polls (latest: %s)", errStreak, line.Code)
-						}
-					} else {
-						errStreak = 0
-					}
-				}
-			}
-			wait := reusPollStep
-			if errStreak >= 5 {
-				shift := errStreak - 4
-				if shift > 3 {
-					shift = 3
-				}
-				wait = reusPollStep * time.Duration(1<<shift)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-		}
-	}()
-	log.Printf("[Reus] background bus estimator started (ARRIBO_REUS=1)")
-	return func() {
-		cancel()
-		<-done
-		reusFleetLive.Store(nil)
-	}
+	return startUrbanBusPoller(urbanBusPollerConfig{
+		envVar:       "ARRIBO_REUS",
+		agencyID:     reusAgencyID,
+		logPrefix:    "[Reus]",
+		startupDelay: 14 * time.Second,
+		pollStep:     reusPollStep,
+		pollTimeout:  8 * time.Second,
+		lineMaxAge:   reusLineMaxAge,
+		live:         &reusFleetLive,
+		fetchLine:    reusBusLineBuses,
+	})
 }
 
 func reusAllVehicles(now time.Time, box *trainBox) []any {
-	snap := reusFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > reusLineMaxAge {
-		return nil
-	}
-	out := make([]any, 0, len(snap.vehicles))
-	for _, o := range snap.vehicles {
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		out = append(out, o)
-	}
-	return out
+	return urbanFleetVehicles(&reusFleetLive, reusLineMaxAge, now, box)
 }
