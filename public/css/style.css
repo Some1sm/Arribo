@@ -11,6 +11,7 @@
 }
 
 .stop-hourly-section { padding: 1rem; }
+.stop-hourly-section h3 { font-size: 1rem; margin: 0 0 0.5rem 0; }
 .stop-hourly-section p { color: var(--text-secondary); font-size: .85rem; margin: .7rem 0; }
 /* Stop Heatmap Sticky Header & 2D Grid Scroll */
 .stop-heatmap-wrapper,
@@ -637,6 +638,13 @@ body {
   flex-shrink: 0;
 }
 
+.header-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
 /* Universal Global Stop Search */
 .global-search-container {
   position: relative;
@@ -1058,6 +1066,7 @@ body {
 }
 
 .line-selector-title {
+  margin: 0;
   font-size: 1.15rem;
   font-weight: 800;
   color: var(--text-primary);
@@ -4979,6 +4988,10 @@ body {
     flex-wrap: nowrap;
   }
 
+  .header-nav {
+    gap: 0.2rem;
+  }
+
   /* Icon-only circles on phones: the label (and its counter) would spill out
      of 29px and cover the icons. Restored after faf972c removed it as unused. */
   .btn-header-nav span:not(.nav-icon) {
@@ -5726,7 +5739,7 @@ body {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.landing-group-header h3 {
+.landing-group-header h2 {
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--text-primary);
@@ -11626,7 +11639,7 @@ input#plan-max-walk:focus {
   font-size: 0.82rem;
 }
 
-#journey-library h3 {
+#journey-library h2 {
   margin: 0 0 0.25rem 0;
   font-size: 0.85rem;
   font-weight: 700;
@@ -11668,7 +11681,7 @@ input#plan-max-walk:focus {
   cursor: pointer;
 }
 
-#journey-library h4 {
+#journey-library h3 {
   margin: 0.75rem 0 0.35rem 0;
   font-size: 0.74rem;
   font-weight: 700;

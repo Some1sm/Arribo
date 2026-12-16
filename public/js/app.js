@@ -1559,7 +1559,7 @@ class TransitApp {
       html += `
         <div class="landing-group-section">
           <div class="landing-group-header">
-            <h3>${this.esc(op.name)}</h3>
+            <h2>${this.esc(op.name)}</h2>
             <span class="landing-group-badge">${this.esc(t(lines.length === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: lines.length }))}</span>
           </div>
           <div class="landing-lines-grid">
@@ -1597,7 +1597,7 @@ class TransitApp {
       html += `
         <div class="landing-group-section">
           <div class="landing-group-header">
-            <h3>${this.esc(t('landing.stopsFound'))}</h3>
+            <h2>${this.esc(t('landing.stopsFound'))}</h2>
             <span class="landing-group-badge">${this.esc(t(stopsToRender.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: stopsToRender.length }))}</span>
           </div>
           <div class="landing-lines-grid">
