@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -655,4 +656,431 @@ func TestAmbVehicleExposesSpeedAndComputesDelayFromStopSchedule(t *testing.T) {
 	if b.Num("delayMins") != 5 || b.Num("delayMinutes") != 5 || jsString(b.Get("delayStatus")) != "delayed" {
 		t.Fatalf("expected +5 min delayed from upcoming stop 7195, got %s", toJSON(b))
 	}
+}
+
+func TestAmbCatalogVehiclesCacheReuseAndInvalidation(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+
+	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
+	prevSarbus, hadSarbus := rtCatalog.Load(movSarbusAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	restoreCatalog := func(id string, prev any, had bool) {
+		if had {
+			rtCatalog.Store(id, prev)
+		} else {
+			rtCatalog.Delete(id)
+		}
+	}
+	t.Cleanup(func() {
+		restoreCatalog(ambAgencyID, prevAmb, hadAmb)
+		restoreCatalog(movSarbusAgencyID, prevSarbus, hadSarbus)
+		restoreCatalog(gencatBusAgencyID, prevGencat, hadGencat)
+	})
+
+	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
+		Lines: []rtRoute{
+			{Code: "B25", Name: "Badalona - Barcelona", Color: "#FFE600", TextColor: "#000000"},
+			{Code: "A1", Name: "Aerobús T1", Color: "#0099CC", TextColor: "#FFFFFF"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"B25": {
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25}, {ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17}}},
+					{DirectionID: 1, Headsign: "Badalona", Stops: []rtLineStop{{ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17}, {ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25}}},
+				},
+			},
+			"A1": {
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Headsign: "Aeroport T1", Stops: []rtLineStop{{Lat: 41.297, Lon: 2.078}, {Lat: 41.385, Lon: 2.170}}},
+				},
+			},
+		},
+	})
+	rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{
+		Lines: []rtRoute{{Code: "A1", Name: "Sabadell - Barcelona", Color: "#E30613", TextColor: "#FFFFFF"}},
+		Profiles: map[string]*rtLineProfile{
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "Sabadell", Stops: []rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.450, Lon: 2.170}}}}},
+		},
+	})
+	rtCatalog.Delete(gencatBusAgencyID)
+
+	mp := &movPoller{}
+	mp.snap.Store(&movSnapshot{
+		Lines:  []int{53},
+		Static: &movStatic{Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}}},
+	})
+	prevMov := movLive.Swap(mp)
+	t.Cleanup(func() { movLive.Store(prevMov) })
+
+	prevSag := sagalesLive.Swap(nil)
+	t.Cleanup(func() { sagalesLive.Store(prevSag) })
+
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"c10": {{Line: "C-10", Dir: 1, Lat: 41.45, Lon: 2.25, VehID: "1102", ObservedAt: now}},
+		"b25": {
+			{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now},
+			{Line: "B25", Dir: 2, Lat: 41.391, Lon: 2.174, VehID: "4502", ObservedAt: now.Add(-60 * time.Second)},
+		},
+		"a1": {
+			{Line: "A1", Dir: 1, Lat: 41.298, Lon: 2.079, VehID: "aero1", ObservedAt: now},
+			{Line: "A1", Dir: 1, Lat: 41.547, Lon: 2.109, VehID: "sarbus1", ObservedAt: now},
+		},
+	}})
+	prevAmbVeh := ambVehLive.Swap(ap)
+	t.Cleanup(func() { ambVehLive.Store(prevAmbVeh) })
+
+	// 1. Cold call populates the cache and runs spatial matching + bearing scans.
+	m0, p0, b0 := ambResolveMatchCalls.Load(), ambProfileDistCalls.Load(), ambBearingScanCalls.Load()
+	first := ambCatalogVehicles(now, nil)
+	if len(first) != 4 {
+		t.Fatalf("cold call: got %d vehicles, want 4 (%s)", len(first), toJSON(first))
+	}
+	m1, p1, b1 := ambResolveMatchCalls.Load(), ambProfileDistCalls.Load(), ambBearingScanCalls.Load()
+	if m1 == m0 || p1 == p0 || b1 == b0 {
+		t.Fatalf("expected cold call to execute spatial matching and bearing scans, deltas: match=%d dist=%d bearing=%d", m1-m0, p1-p0, b1-b0)
+	}
+
+	// 2. Warm call at same timestamp returns identical JSON payload and ordering with zero spatial scans.
+	second := ambCatalogVehicles(now, nil)
+	if string(toJSON(second)) != string(toJSON(first)) {
+		t.Fatalf("warm call JSON mismatch:\ngot:  %s\nwant: %s", toJSON(second), toJSON(first))
+	}
+	if ambResolveMatchCalls.Load() != m1 || ambProfileDistCalls.Load() != p1 || ambBearingScanCalls.Load() != b1 {
+		t.Fatalf("warm full-map call must not re-run spatial scans: match=%d dist=%d bearing=%d",
+			ambResolveMatchCalls.Load()-m1, ambProfileDistCalls.Load()-p1, ambBearingScanCalls.Load()-b1)
+	}
+
+	// 3. Warm bbox-filtered call with advancing clock updates ageSec and excludes vehicles outside bbox
+	//    or past ambVehMaxAge without re-running spatial scans.
+	bcnBox := &trainBox{minLat: 41.37, minLon: 2.14, maxLat: 41.47, maxLon: 2.28}
+	tPlus10 := now.Add(10 * time.Second)
+	inBox := ambCatalogVehicles(tPlus10, bcnBox)
+	if len(inBox) != 2 {
+		t.Fatalf("warm bbox call: got %d vehicles, want 2 (%s)", len(inBox), toJSON(inBox))
+	}
+	if inBox[0].(*Obj).Num("ageSec") != 10 || inBox[0].(*Obj).Num("predictionAgeSec") != 10 {
+		t.Fatalf("expected fresh ageSec=10 for 4501, got %s", toJSON(inBox[0]))
+	}
+	if inBox[1].(*Obj).Num("ageSec") != 70 || inBox[1].(*Obj).Num("predictionAgeSec") != 70 {
+		t.Fatalf("expected fresh ageSec=70 for 4502, got %s", toJSON(inBox[1]))
+	}
+
+	// Advance past ambVehMaxAge for 4502 (obsAt = now-60s -> at now+35s age=95s > 90s), while snap.At is still fresh (35s <= 90s).
+	tPlus35 := now.Add(35 * time.Second)
+	inBoxAged := ambCatalogVehicles(tPlus35, bcnBox)
+	if len(inBoxAged) != 1 || inBoxAged[0].(*Obj).Str("vehicleId") != "4501" {
+		t.Fatalf("expected 4502 to drop out past ambVehMaxAge on warm cache, got %s", toJSON(inBoxAged))
+	}
+	if ambResolveMatchCalls.Load() != m1 || ambProfileDistCalls.Load() != p1 || ambBearingScanCalls.Load() != b1 {
+		t.Fatalf("warm bbox/aged calls must not re-run spatial scans: match=%d dist=%d bearing=%d",
+			ambResolveMatchCalls.Load()-m1, ambProfileDistCalls.Load()-p1, ambBearingScanCalls.Load()-b1)
+	}
+
+	// 4. Updating ambVehLive snapshot invalidates the cache.
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"b25": {{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now}},
+		"a1":  {{Line: "A1", Dir: 1, Lat: 41.298, Lon: 2.079, VehID: "aero1", ObservedAt: now}},
+	}})
+	afterAmb := ambCatalogVehicles(now, nil)
+	if len(afterAmb) != 2 {
+		t.Fatalf("after ambVehLive update: got %d vehicles, want 2", len(afterAmb))
+	}
+	m2 := ambResolveMatchCalls.Load()
+	if m2 <= m1 {
+		t.Fatalf("expected ambVehLive snapshot update to invalidate cache")
+	}
+
+	// 5. Updating movLive snapshot invalidates the cache (now skipping B25 too).
+	mp.snap.Store(&movSnapshot{
+		Lines:  []int{53, 99},
+		Static: &movStatic{Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}, 99: {ID: 99, Code: "B25"}}},
+	})
+	afterMov := ambCatalogVehicles(now, nil)
+	if len(afterMov) != 1 || afterMov[0].(*Obj).Str("vehicleId") != "aero1" {
+		t.Fatalf("after movLive update: expected B25 skipped, got %s", toJSON(afterMov))
+	}
+	m3 := ambResolveMatchCalls.Load()
+	if m3 <= m2 {
+		t.Fatalf("expected movLive snapshot update to invalidate cache")
+	}
+
+	// 6. Updating sagalesLive invalidates the cache (both swap and in-place catalog mutation).
+	sp := &sagalesPoller{
+		byCode: map[string][]int{"A1": {701}},
+		lines: map[int]*sagalesLineMeta{
+			701: {RouteID: 701, Code: "A1", Dirs: [2]*sagalesDirMeta{
+				{Stops: []sagalesStop{{Lat: 41.298, Lon: 2.079}}},
+			}},
+		},
+	}
+	sagalesLive.Store(sp)
+	afterSag := ambCatalogVehicles(now, nil)
+	if len(afterSag) != 0 {
+		t.Fatalf("after sagalesLive swap: expected A1 skipped, got %s", toJSON(afterSag))
+	}
+	// Mutate sp in place (simulating Sagalés poller updating its catalog) to remove A1 skip.
+	sp.mu.Lock()
+	delete(sp.byCode, "A1")
+	sp.catalogVer++
+	sp.mu.Unlock()
+	afterSagMut := ambCatalogVehicles(now, nil)
+	if len(afterSagMut) != 1 || afterSagMut[0].(*Obj).Str("vehicleId") != "aero1" {
+		t.Fatalf("after sagalesLive in-place update: expected A1 restored, got %s", toJSON(afterSagMut))
+	}
+	m4 := ambResolveMatchCalls.Load()
+	if m4 <= m3 {
+		t.Fatalf("expected sagalesLive update to invalidate cache")
+	}
+
+	// 7. Updating rtCatalog invalidates the cache and refreshes metadata.
+	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
+		Lines: []rtRoute{{Code: "A1", Name: "Aerobús Updated", Color: "#112233", TextColor: "#FFFFFF"}},
+		Profiles: map[string]*rtLineProfile{
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "New Terminal", Stops: []rtLineStop{{Lat: 41.297, Lon: 2.078}}}}},
+		},
+	})
+	afterCat := ambCatalogVehicles(now, nil)
+	if len(afterCat) != 1 || afterCat[0].(*Obj).Str("color") != "#112233" || afterCat[0].(*Obj).Str("destination") != "New Terminal" {
+		t.Fatalf("after rtCatalog update: expected refreshed metadata, got %s", toJSON(afterCat))
+	}
+	if ambResolveMatchCalls.Load() <= m4 {
+		t.Fatalf("expected rtCatalog update to invalidate cache")
+	}
+
+	// 8. Concurrent warm reads must be race-free.
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for k := 0; k < 25; k++ {
+				res := ambCatalogVehicles(now.Add(time.Duration(i+k)*time.Second), nil)
+				if len(res) != 1 {
+					t.Errorf("concurrent read got %d vehicles, want 1", len(res))
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestAmbCatalogVehiclesLiveTripsStayFreshOnWarmCache(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+
+	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
+	t.Cleanup(func() {
+		if hadAmb {
+			rtCatalog.Store(ambAgencyID, prevAmb)
+		} else {
+			rtCatalog.Delete(ambAgencyID)
+		}
+	})
+	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
+		Lines: []rtRoute{{Code: "B25", Name: "Badalona - Barcelona", Color: "#FFE600", TextColor: "#000000"}},
+		Profiles: map[string]*rtLineProfile{
+			"B25": {
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{
+						{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25},
+						{ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17},
+					}},
+				},
+			},
+		},
+	})
+
+	prevMov := movLive.Swap(nil)
+	t.Cleanup(func() { movLive.Store(prevMov) })
+	prevSag := sagalesLive.Swap(nil)
+	t.Cleanup(func() { sagalesLive.Store(prevSag) })
+
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"b25": {{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now}},
+	}})
+	prevAmbVeh := ambVehLive.Swap(ap)
+	t.Cleanup(func() { ambVehLive.Store(prevAmbVeh) })
+
+	rtp := &rtPoller{src: rtSource{AgencyID: ambAgencyID}}
+	rtp.snap.Store(&rtSnapshot{
+		TripVehicles: map[string]string{"T1": "4501"},
+		TripDelays:   map[string]int32{"T1": 180}, // +3 min
+		TripStops:    map[string][]string{"T1": {"S1"}},
+	})
+	pollers := []*rtPoller{rtp}
+	prevRT := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prevRT) })
+
+	first := ambCatalogVehicles(now, nil)
+	if len(first) != 1 || first[0].(*Obj).Num("delayMins") != 3 || first[0].(*Obj).Str("stopName") != "Pomar" {
+		t.Fatalf("expected delayMins=3 and stopName=Pomar, got %s", toJSON(first))
+	}
+
+	// Update GTFS-RT snapshot while AMB GPS snapshot stays unchanged: live delay/stop updates
+	// without re-running spatial catalog matches.
+	mBefore := ambResolveMatchCalls.Load()
+	rtp.snap.Store(&rtSnapshot{
+		TripVehicles: map[string]string{"T1": "4501"},
+		TripDelays:   map[string]int32{"T1": 420}, // +7 min
+		TripStops:    map[string][]string{"T1": {"S2"}},
+	})
+	second := ambCatalogVehicles(now.Add(5*time.Second), nil)
+	if len(second) != 1 || second[0].(*Obj).Num("delayMins") != 7 || second[0].(*Obj).Str("stopName") != "Rda. St. Pere" {
+		t.Fatalf("expected updated delayMins=7 and stopName=Rda. St. Pere, got %s", toJSON(second))
+	}
+	if ambResolveMatchCalls.Load() != mBefore {
+		t.Fatalf("expected GTFS-RT refresh not to re-run spatial catalog matches")
+	}
+}
+
+func setupAmbCatalogBenchmark(b *testing.B) time.Time {
+	b.Helper()
+	now := time.Now()
+
+	// Build realistic catalogs with multiple lines, stops, and geometry vertices.
+	mkProfile := func(baseLat, baseLon float64) *rtLineProfile {
+		stops0 := make([]rtLineStop, 35)
+		stops1 := make([]rtLineStop, 35)
+		geom0 := make([][2]float64, 120)
+		geom1 := make([][2]float64, 120)
+		for i := range stops0 {
+			lat := baseLat + float64(i)*0.002
+			lon := baseLon + float64(i)*0.0025
+			stops0[i] = rtLineStop{ID: "S" + string(rune('A'+i%26)), Name: "Stop", Lat: lat, Lon: lon}
+			stops1[len(stops1)-1-i] = stops0[i]
+		}
+		for i := range geom0 {
+			lat := baseLat + float64(i)*0.0006
+			lon := baseLon + float64(i)*0.0007
+			geom0[i] = [2]float64{lat, lon}
+			geom1[len(geom1)-1-i] = geom0[i]
+		}
+		return &rtLineProfile{
+			Directions: []rtLineDirection{
+				{DirectionID: 0, Headsign: "Barcelona", Stops: stops0, Geometry: geom0},
+				{DirectionID: 1, Headsign: "Badalona", Stops: stops1, Geometry: geom1},
+			},
+		}
+	}
+
+	ambLines := make([]rtRoute, 0, 25)
+	ambProfs := make(map[string]*rtLineProfile, 25)
+	sarbusLines := make([]rtRoute, 0, 10)
+	sarbusProfs := make(map[string]*rtLineProfile, 10)
+	gencatLines := make([]rtRoute, 0, 15)
+	gencatProfs := make(map[string]*rtLineProfile, 15)
+
+	byLine := make(map[string][]ambVeh, 30)
+	for i := 0; i < 25; i++ {
+		code := "B" + string(rune('0'+i/10)) + string(rune('0'+i%10))
+		baseLat := 41.36 + float64(i%5)*0.02
+		baseLon := 2.10 + float64(i/5)*0.03
+		ambLines = append(ambLines, rtRoute{Code: code, Name: "AMB Line " + code, Color: "#FFE600", TextColor: "#000000"})
+		ambProfs[code] = mkProfile(baseLat, baseLon)
+		if i < 10 {
+			sarbusLines = append(sarbusLines, rtRoute{Code: code, Name: "Sarbus " + code, Color: "#E30613", TextColor: "#FFFFFF"})
+			sarbusProfs[code] = mkProfile(baseLat+0.15, baseLon-0.05)
+		}
+		if i < 15 {
+			gencatLines = append(gencatLines, rtRoute{Code: code, Name: "Gencat " + code, Color: "#0D9488", TextColor: "#FFFFFF"})
+			gencatProfs[code] = mkProfile(baseLat+0.25, baseLon+0.05)
+		}
+		vs := make([]ambVeh, 4)
+		for j := range vs {
+			vs[j] = ambVeh{
+				Line:       code,
+				Dir:        (j % 2) + 1,
+				Lat:        baseLat + float64(j*15)*0.0006,
+				Lon:        baseLon + float64(j*15)*0.0007,
+				VehID:      code + "_" + string(rune('1'+j)),
+				ObservedAt: now.Add(-time.Duration(j*5) * time.Second),
+			}
+		}
+		byLine[ambNormLine(code)] = vs
+	}
+	// Include a Moventis-followed line to exercise skipLine/skipPts.
+	byLine["c10"] = []ambVeh{{Line: "C-10", Dir: 1, Lat: 41.45, Lon: 2.25, VehID: "1102", ObservedAt: now}}
+
+	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
+	prevSarbus, hadSarbus := rtCatalog.Load(movSarbusAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	rtCatalog.Store(ambAgencyID, &rtCatalogOp{Lines: ambLines, Profiles: ambProfs})
+	rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{Lines: sarbusLines, Profiles: sarbusProfs})
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{Lines: gencatLines, Profiles: gencatProfs})
+	b.Cleanup(func() {
+		restore := func(id string, prev any, had bool) {
+			if had {
+				rtCatalog.Store(id, prev)
+			} else {
+				rtCatalog.Delete(id)
+			}
+		}
+		restore(ambAgencyID, prevAmb, hadAmb)
+		restore(movSarbusAgencyID, prevSarbus, hadSarbus)
+		restore(gencatBusAgencyID, prevGencat, hadGencat)
+	})
+
+	mp := &movPoller{}
+	mp.snap.Store(&movSnapshot{
+		Lines: []int{53},
+		Static: &movStatic{
+			Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}},
+			Routes: map[int][]movRoute{53: {{LineID: 53, Trayecto: 1, Stops: []movStop{
+				{ID: 1, Lat: 41.45, Lon: 2.25},
+				{ID: 2, Lat: 41.50, Lon: 2.35},
+				{ID: 3, Lat: 41.54, Lon: 2.44},
+			}}}},
+		},
+	})
+	prevMov := movLive.Swap(mp)
+	b.Cleanup(func() { movLive.Store(prevMov) })
+
+	sp := &sagalesPoller{
+		byCode: map[string][]int{"E9": {211}},
+		lines: map[int]*sagalesLineMeta{
+			211: {RouteID: 211, Code: "E9", Dirs: [2]*sagalesDirMeta{
+				{Stops: []sagalesStop{{Lat: 41.63, Lon: 2.16}, {Lat: 41.55, Lon: 2.18}, {Lat: 41.40, Lon: 2.18}}},
+			}},
+		},
+	}
+	prevSag := sagalesLive.Swap(sp)
+	b.Cleanup(func() { sagalesLive.Store(prevSag) })
+
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: byLine})
+	prevAmbVeh := ambVehLive.Swap(ap)
+	b.Cleanup(func() { ambVehLive.Store(prevAmbVeh) })
+
+	return now
+}
+
+func BenchmarkAmbCatalogVehicles(b *testing.B) {
+	now := setupAmbCatalogBenchmark(b)
+	bcnBox := &trainBox{minLat: 41.37, minLon: 2.11, maxLat: 41.43, maxLon: 2.19}
+
+	b.Run("FullMap", func(b *testing.B) {
+		// Warm up once before timing repeated requests on the same snapshot.
+		_ = ambCatalogVehicles(now, nil)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			res := ambCatalogVehicles(now.Add(time.Duration(i%10)*time.Second), nil)
+			if len(res) == 0 {
+				b.Fatal("expected non-empty result")
+			}
+		}
+	})
+
+	b.Run("BBox", func(b *testing.B) {
+		_ = ambCatalogVehicles(now, bcnBox)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			res := ambCatalogVehicles(now.Add(time.Duration(i%10)*time.Second), bcnBox)
+			if len(res) == 0 {
+				b.Fatal("expected non-empty bbox result")
+			}
+		}
+	})
 }
