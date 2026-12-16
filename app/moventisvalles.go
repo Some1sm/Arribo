@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -291,10 +292,14 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 
 // movVallesFetchStaticPath performs a polite background GET against moventis.es
 // routed through the shared serialized movLive limiter (or movNapStopCache's
-// movMinGap fallback if movLive is not running).
+// movMinGap fallback with upstreamGuard backoff if movLive is not running).
 func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) {
 	if p := movLive.Load(); p != nil {
 		return p.get(ctx, path)
+	}
+	backoffKey := "movnap:" + upstreamHostKey(movBase)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return nil, errMovRateLimited
 	}
 	movNapStopCache.mu.Lock()
 	slot := movNapStopCache.until
@@ -306,10 +311,8 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 	wait := slot.Sub(nowWall)
 	movNapStopCache.mu.Unlock()
 	if wait > 0 {
-		select {
-		case <-ctx.Done():
+		if !sleepWithContext(ctx, wait) {
 			return nil, ctx.Err()
-		case <-time.After(wait):
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
@@ -323,27 +326,38 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		backoff := movBackoffMin
-		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
-			if sec, serr := strconv.Atoi(ra); serr == nil && sec > 0 {
-				backoff = time.Duration(sec) * time.Second
-				if backoff > movBackoffMax {
-					backoff = movBackoffMax
-				}
-			}
-		}
+	if isRetryableHTTPStatus(resp.StatusCode) {
+		raHeader := resp.Header.Get("Retry-After")
+		ra, hasRA := parseRetryAfter(raHeader, upstreamGuard.now(), movBackoffMax)
+		wait := upstreamGuard.recordFailure(backoffKey, resp.StatusCode, raHeader, upstreamBackoffConfig{
+			Base: movBackoffMin,
+			Min:  movBackoffMin / 2,
+			Max:  movBackoffMax,
+		})
 		movNapStopCache.mu.Lock()
-		if until := time.Now().Add(backoff); until.After(movNapStopCache.until) {
+		if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
 			movNapStopCache.until = until
 		}
 		movNapStopCache.mu.Unlock()
-		return nil, errMovRateLimited
+		httpErr := &upstreamHTTPError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: ra,
+			HasRetry:   hasRA,
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, fmt.Errorf("%w: %w", errMovRateLimited, httpErr)
+		}
+		return nil, httpErr
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode}
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+}
+
+func isMovVallesAbortError(err error) bool {
+	return errors.Is(err, errMovRateLimited) || errors.Is(err, errMovThrottled) || isUpstreamRetryableError(err)
 }
 
 func fetchMovVallesLineRoutes(ctx context.Context, id int, fetch func(context.Context, string) ([]byte, error)) ([]movRoute, error) {
@@ -387,17 +401,31 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 					s.Lines[seed.ID] = l
 				}
 			}
-		} else if perr == errMovThrottled {
+		} else if errors.Is(perr, errMovThrottled) {
 			if p := movLive.Load(); p != nil {
 				p.throttled()
+			} else {
+				backoffKey := "movnap:" + upstreamHostKey(movBase)
+				wait := upstreamGuard.recordFailure(backoffKey, http.StatusTooManyRequests, "", upstreamBackoffConfig{
+					Base: movBackoffMin,
+					Min:  movBackoffMin / 2,
+					Max:  movBackoffMax,
+				})
+				movNapStopCache.mu.Lock()
+				if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+					movNapStopCache.until = until
+				}
+				movNapStopCache.mu.Unlock()
 			}
+			return prev
 		}
-	} else if ctx.Err() != nil {
+	} else if ctx.Err() != nil || isMovVallesAbortError(err) {
 		return prev
 	}
 
 	reusePrev := prev != nil && !prev.FetchedAt.IsZero() && time.Since(prev.FetchedAt) <= movStaticMaxAge
 	loaded := 0
+	aborted := false
 	for _, seed := range seeds {
 		if reusePrev && len(prev.Routes[seed.ID]) > 0 {
 			s.Routes[seed.ID] = prev.Routes[seed.ID]
@@ -418,9 +446,27 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 				saveMovVallesStaticCache(cachePath, s)
 			}
 			return s
+		} else if isMovVallesAbortError(err) {
+			aborted = true
+			break
 		} else if prev != nil && len(prev.Routes[seed.ID]) > 0 {
 			s.Routes[seed.ID] = prev.Routes[seed.ID]
 		}
+	}
+	if aborted {
+		if prev != nil {
+			for id, routes := range prev.Routes {
+				if len(s.Routes[id]) == 0 && len(routes) > 0 {
+					s.Routes[id] = routes
+				}
+			}
+		}
+		if loaded > 0 {
+			publishMovVallesAndLleidaStatic(s)
+			saveMovVallesStaticCache(cachePath, s)
+			return s
+		}
+		return prev
 	}
 	if len(s.Routes) > 0 {
 		publishMovVallesAndLleidaStatic(s)
