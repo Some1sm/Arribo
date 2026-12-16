@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -149,7 +150,7 @@ func TestHPlanParallelGeocoding(t *testing.T) {
 		w:        w,
 		router:   router,
 		registry: newTrackerRegistry(w.tracker),
-		historyQueryFn: func(op string, args any, timeoutMs float64) (any, error) {
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
 			return O("itineraries", []any{}, "originFound", false, "destFound", false), nil
 		},
 	}
@@ -207,7 +208,7 @@ func TestHPlanParallelRailAndBus(t *testing.T) {
 		w:        w,
 		router:   router,
 		registry: newTrackerRegistry(w.tracker),
-		historyQueryFn: func(op string, args any, timeoutMs float64) (any, error) {
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
 			if op != "planRail" {
 				return nil, nil
 			}

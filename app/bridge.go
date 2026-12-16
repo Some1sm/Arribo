@@ -9,6 +9,7 @@ package main
 // it gets round to the SHUTDOWN message.
 
 import (
+	"context"
 	"errors"
 	"log"
 	"math"
@@ -421,7 +422,13 @@ func (b *WorkerBridge) send(typ string) bool {
 }
 
 // historyQuery is called with the server lock released.
-func (b *WorkerBridge) historyQuery(op string, args any, timeoutMs float64) (any, error) {
+func (b *WorkerBridge) historyQuery(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 	k := b.worker
 	if k == nil {
@@ -433,7 +440,9 @@ func (b *WorkerBridge) historyQuery(op string, args any, timeoutMs float64) (any
 	ch := make(chan dbResult, 1)
 	b.pending[id] = ch
 	b.mu.Unlock()
-	if !k.inbox.push(workerMsg{typ: "DB_REQUEST", requestID: id, op: op, args: passJSON(args)}) {
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !k.inbox.push(workerMsg{typ: "DB_REQUEST", requestID: id, op: op, args: passJSON(args), ctx: reqCtx}) {
 		b.mu.Lock()
 		delete(b.pending, id)
 		b.mu.Unlock()
@@ -443,6 +452,16 @@ func (b *WorkerBridge) historyQuery(op string, args any, timeoutMs float64) (any
 	defer t.Stop()
 	select {
 	case r := <-ch:
+		return r.val, r.err
+	case <-ctx.Done():
+		b.mu.Lock()
+		if b.pending[id] == ch {
+			delete(b.pending, id)
+			b.mu.Unlock()
+			return nil, ctx.Err()
+		}
+		b.mu.Unlock()
+		r := <-ch
 		return r.val, r.err
 	case <-t.C:
 		b.mu.Lock()

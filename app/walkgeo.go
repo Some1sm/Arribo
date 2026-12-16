@@ -96,7 +96,13 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 }
 
 // route returns the walking leg; from/to are [lat, lon].
-func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *walkBudget) (*walkResult, error) {
+func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed float64, budget *walkBudget) (*walkResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !validLatLon(from) || !validLatLon(to) || !isFinite(speed) || speed <= 0 {
 		return nil, errInvalidWalk
 	}
@@ -119,8 +125,12 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 		pr.mu.Unlock()
 	} else if fl, ok := pr.pending[cacheKey]; ok {
 		pr.mu.Unlock()
-		<-fl.done
-		result = fl.val
+		select {
+		case <-fl.done:
+			result = fl.val
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	} else {
 		if budget.remaining <= 0 || pr.active >= 3 {
 			pr.mu.Unlock()
@@ -132,25 +142,33 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 		pr.pending[cacheKey] = fl
 		pr.mu.Unlock()
 		var res *walkResult
+		var canceledErr error
 		func() {
 			defer func() {
 				pr.mu.Lock()
-				ttl := 15000.0
-				if res != nil {
-					ttl = 3600000
+				if canceledErr == nil {
+					ttl := 15000.0
+					if res != nil {
+						ttl = 3600000
+					}
+					pr.cacheSet(cacheKey, &walkCacheEntry{value: res, expires: float64(nowMs()) + ttl})
 				}
-				pr.cacheSet(cacheKey, &walkCacheEntry{value: res, expires: float64(nowMs()) + ttl})
 				fl.val = res
 				delete(pr.pending, cacheKey)
 				pr.active--
 				close(fl.done)
 				pr.mu.Unlock()
 			}()
-			r, err := pr.fetchRoute(from, to)
+			r, err := pr.fetchRoute(ctx, from, to)
 			if err == nil {
 				res = r
+			} else if ctx.Err() != nil {
+				canceledErr = ctx.Err()
 			}
 		}()
+		if canceledErr != nil {
+			return nil, canceledErr
+		}
 		result = res
 	}
 	if result == nil {
@@ -161,7 +179,10 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 	return &cp, nil
 }
 
-func (pr *pedestrianRouter) fetchRoute(from, to []float64) (*walkResult, error) {
+func (pr *pedestrianRouter) fetchRoute(ctx context.Context, from, to []float64) (*walkResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	base, err := url.Parse(pr.url)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") {
 		return nil, errors.New("Invalid ORS URL")
@@ -176,7 +197,7 @@ func (pr *pedestrianRouter) fetchRoute(from, to []float64) (*walkResult, error) 
 		return nil, errors.New("Walking provider unavailable")
 	}
 	body := toJSON(O("coordinates", []any{[]any{from[1], from[0]}, []any{to[1], to[0]}}))
-	ctx, cancel := context.WithTimeout(context.Background(), pr.timeout)
+	ctx, cancel := context.WithTimeout(ctx, pr.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
 	if err != nil {

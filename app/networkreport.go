@@ -362,7 +362,7 @@ func (s *Server) hNetwork(q *xreq, res *xres) error {
 		res.json(spreadAny(O("success", true), data))
 		return nil
 	}
-	data, err := s.singleflightQuery("net:"+key, "getNetworkReport", O("hours", hours), 20000)
+	data, err := s.singleflightQuery(reqContext(q), "net:"+key, "getNetworkReport", O("hours", hours), 20000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "operators", []any{}))
 		return nil
