@@ -1606,11 +1606,11 @@ class ObservatoriApp {
       }
 
       // Sorting
-      const sortTh = e.target.closest('[data-sort-table][data-sort-key]');
-      if (sortTh) {
+      const sortBtn = e.target.closest('button[data-sort-table][data-sort-key]');
+      if (sortBtn) {
         e.preventDefault();
-        const tableKey = sortTh.getAttribute('data-sort-table');
-        const colKey = sortTh.getAttribute('data-sort-key');
+        const tableKey = sortBtn.getAttribute('data-sort-table');
+        const colKey = sortBtn.getAttribute('data-sort-key');
         this.handleJournalismSort(tableKey, colKey);
         return;
       }
@@ -1720,51 +1720,51 @@ class ObservatoriApp {
         return;
       }
 
-      // Stop Heatmap: click cell to open stop drilldown menu with that hour highlighted
-      const heatCell = e.target.closest('.stop-heat-cell[data-stop-idx]');
-      if (heatCell) {
+      // Stop Heatmap: click cell button to open stop drilldown menu with that hour highlighted
+      const heatCellBtn = e.target.closest('.stop-heatmap button.stop-heat-cell-btn[data-stop-idx][data-hour]');
+      if (heatCellBtn) {
         e.preventDefault();
-        const stopIdx = parseInt(heatCell.dataset.stopIdx, 10);
-        const hour = parseInt(heatCell.dataset.hour, 10);
+        const stopIdx = parseInt(heatCellBtn.dataset.stopIdx, 10);
+        const hour = parseInt(heatCellBtn.dataset.hour, 10);
         this.openStopHourlyDrilldown(stopIdx, hour);
         return;
       }
 
-      // Stop Heatmap: click stop row header to open stop drilldown menu
-      const stopHeader = e.target.closest('.stop-heatmap tbody th[data-stop-idx]');
-      if (stopHeader) {
+      // Stop Heatmap: click stop row header button to open stop drilldown menu
+      const stopHeaderBtn = e.target.closest('.stop-heatmap button.stop-heat-row-btn[data-stop-idx]');
+      if (stopHeaderBtn) {
         e.preventDefault();
-        const stopIdx = parseInt(stopHeader.dataset.stopIdx, 10);
+        const stopIdx = parseInt(stopHeaderBtn.dataset.stopIdx, 10);
         this.openStopHourlyDrilldown(stopIdx, null);
         return;
       }
 
-      // Stop Heatmap: click column header to open hourly summary ranking
-      const colHeader = e.target.closest('.stop-heatmap thead th[data-hour]');
-      if (colHeader) {
+      // Stop Heatmap: click column header button to open hourly summary ranking
+      const colHeaderBtn = e.target.closest('.stop-heatmap button.stop-heat-col-btn[data-hour]');
+      if (colHeaderBtn) {
         e.preventDefault();
-        const hour = parseInt(colHeader.dataset.hour, 10);
+        const hour = parseInt(colHeaderBtn.dataset.hour, 10);
         this.openHourSummaryDrilldown(hour);
         return;
       }
 
-      // Inside drilldown modal: click another hour to switch highlight
-      const selectHourRow = e.target.closest('[data-select-drilldown-hour]');
-      if (selectHourRow) {
+      // Inside drilldown modal: click another hour button to switch highlight
+      const selectHourBtn = e.target.closest('button[data-select-drilldown-hour]');
+      if (selectHourBtn) {
         e.preventDefault();
-        const h = parseInt(selectHourRow.dataset.selectDrilldownHour, 10);
+        const h = parseInt(selectHourBtn.dataset.selectDrilldownHour, 10);
         if (this._activeDrilldownStopIdx !== undefined && this._activeDrilldownStopIdx !== null) {
           this.openStopHourlyDrilldown(this._activeDrilldownStopIdx, h);
         }
         return;
       }
 
-      // Inside hour summary modal: click a stop to switch to that stop's detail
-      const switchStopRow = e.target.closest('[data-switch-stop-idx]');
-      if (switchStopRow) {
+      // Inside hour summary modal: click a stop button to switch to that stop's detail
+      const switchStopBtn = e.target.closest('button[data-switch-stop-idx]');
+      if (switchStopBtn) {
         e.preventDefault();
-        const stopIdx = parseInt(switchStopRow.dataset.switchStopIdx, 10);
-        const h = parseInt(switchStopRow.dataset.switchHour, 10);
+        const stopIdx = parseInt(switchStopBtn.dataset.switchStopIdx, 10);
+        const h = parseInt(switchStopBtn.dataset.switchHour, 10);
         this.openStopHourlyDrilldown(stopIdx, h);
         return;
       }
@@ -1826,55 +1826,11 @@ class ObservatoriApp {
       }
     });
 
-    // Keyboard support for ARIA tablists, sort headers and heatmap cells
+    // Keyboard support for ARIA tablists (sort headers, heatmap cells and drilldown
+    // triggers use native <button type="button"> controls with built-in Enter/Space)
     mainContainer?.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
-        if (this._handleTablistKeydown(e)) return;
-      }
-      if (e.key === 'Enter' || e.key === ' ') {
-        const sortTh = e.target.closest('[data-sort-table][data-sort-key]');
-        if (sortTh) {
-          e.preventDefault();
-          const tableKey = sortTh.getAttribute('data-sort-table');
-          const colKey = sortTh.getAttribute('data-sort-key');
-          this.handleJournalismSort(tableKey, colKey);
-          return;
-        }
-
-        const heatCell = e.target.closest('.stop-heat-cell[data-stop-idx]');
-        if (heatCell) {
-          e.preventDefault();
-          const stopIdx = parseInt(heatCell.dataset.stopIdx, 10);
-          const hour = parseInt(heatCell.dataset.hour, 10);
-          this.openStopHourlyDrilldown(stopIdx, hour);
-          return;
-        }
-
-        const stopHeader = e.target.closest('.stop-heatmap tbody th[data-stop-idx]');
-        if (stopHeader) {
-          e.preventDefault();
-          const stopIdx = parseInt(stopHeader.dataset.stopIdx, 10);
-          this.openStopHourlyDrilldown(stopIdx, null);
-          return;
-        }
-
-        const colHeader = e.target.closest('.stop-heatmap thead th[data-hour]');
-        if (colHeader) {
-          e.preventDefault();
-          const hour = parseInt(colHeader.dataset.hour, 10);
-          this.openHourSummaryDrilldown(hour);
-          return;
-        }
-
-        const selectHourRow = e.target.closest('[data-select-drilldown-hour]');
-        if (selectHourRow) {
-          e.preventDefault();
-          const h = parseInt(selectHourRow.dataset.selectDrilldownHour, 10);
-          if (this._activeDrilldownStopIdx !== undefined && this._activeDrilldownStopIdx !== null) {
-            this.openStopHourlyDrilldown(this._activeDrilldownStopIdx, h);
-          }
-          return;
-        }
+        this._handleTablistKeydown(e);
       }
     });
   }
@@ -1960,6 +1916,92 @@ class ObservatoriApp {
     }
   }
 
+  renderSortableHeader(tableKey, colKey, label, className = '') {
+    const cur = this.sorts?.[tableKey];
+    const isActive = !!(cur && cur.key === colKey);
+    const ariaSort = isActive ? (cur.asc ? 'ascending' : 'descending') : 'none';
+    const arrow = isActive ? (cur.asc ? '▲' : '▼') : '↕';
+    const clsAttr = className ? ` class="${this.esc(className)}"` : '';
+    return `<th${clsAttr} scope="col" aria-sort="${ariaSort}"><button type="button" class="observatori-sort-btn" data-sort-table="${this.esc(tableKey)}" data-sort-key="${this.esc(colKey)}"><span>${this.esc(label)}</span><span class="observatori-sort-arrow${isActive ? ' is-active' : ''}" aria-hidden="true">${arrow}</span></button></th>`;
+  }
+
+  renderCellButton({ label = '', content = null, className = '', attrs = '', title = '', ariaLabel = '', ariaPressed = undefined } = {}) {
+    const cls = className ? `observatori-cell-btn ${className}` : 'observatori-cell-btn';
+    const attrsPart = attrs ? ` ${attrs}` : '';
+    const titlePart = title ? ` title="${this.esc(title)}"` : '';
+    const ariaLabelPart = ariaLabel ? ` aria-label="${this.esc(ariaLabel)}"` : '';
+    const ariaPressedPart = ariaPressed !== undefined ? ` aria-pressed="${ariaPressed ? 'true' : 'false'}"` : '';
+    const inner = content !== null ? content : this.esc(label);
+    return `<button type="button" class="${this.esc(cls)}"${attrsPart}${titlePart}${ariaLabelPart}${ariaPressedPart}>${inner}</button>`;
+  }
+
+  renderHourlyCongestionChart(serviceHours, maxHDelay, loc) {
+    const peakVal = serviceHours.reduce((m, h) => Math.max(m, Number(h.avgDelay) || 0), 0);
+    const chartSummary = this.t('dades.hourlyChartSummary', {
+      hours: serviceHours.length,
+      max: peakVal.toLocaleString(loc)
+    });
+    const barsHtml = serviceHours.map(h => {
+      const dVal = Number(h.avgDelay) || 0;
+      const pctHeight = Math.max(6, Math.min(100, Math.round((dVal / maxHDelay) * 100)));
+      const tone = dVal >= 3.5 ? 'bad' : (dVal >= 1.5 ? 'mid' : (dVal > 0 ? 'good' : 'none'));
+      const delayLabel = dVal > 0 ? `+${dVal}m` : (h.sampleCount > 0 ? '0m' : '-');
+      const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: dVal, pct: h.latePercentage, n: h.sampleCount });
+      return `
+        <div class="hourly-bar-col" title="${this.esc(tooltip)}">
+          <div class="hourly-bar-track">
+            <span class="hourly-bar-val">${delayLabel}</span>
+            <div class="hourly-bar-fill op-fill-${tone}" data-bar-h="${pctHeight}"></div>
+          </div>
+          <span class="hourly-bar-label">${this.esc(h.hour)}h</span>
+        </div>
+      `;
+    }).join('');
+
+    const tableRowsHtml = serviceHours.map(h => {
+      const dVal = Number(h.avgDelay) || 0;
+      const delayText = dVal > 0 ? `+${dVal} min` : (h.sampleCount > 0 ? '0 min' : '—');
+      const lateText = h.sampleCount > 0 ? `${h.latePercentage ?? 0}%` : '—';
+      const countText = (Number(h.sampleCount) || 0).toLocaleString(loc);
+      return `
+        <tr>
+          <th scope="row">${this.esc(h.timeWindow || `${h.hour}:00`)}</th>
+          <td>${this.esc(delayText)}</td>
+          <td>${this.esc(lateText)}</td>
+          <td>${this.esc(countText)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <figure class="hourly-chart-figure">
+        <div class="hourly-chart-container" role="img" aria-label="${this.esc(chartSummary)}">
+          ${barsHtml}
+        </div>
+        <figcaption class="sr-only">${this.esc(chartSummary)}</figcaption>
+        <details class="hourly-chart-data-details">
+          <summary class="hourly-chart-data-summary">${this.esc(this.t('dades.hourlyTableToggle'))}</summary>
+          <div class="observatori-table-wrapper">
+            <table class="observatori-table hourly-chart-data-table">
+              <caption class="sr-only">${this.esc(this.t('dades.hourlyChartTitle'))}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">${this.esc(this.t('dades.modalColHour'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.colAvgDelay'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.peakAffected'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.peakTrips'))}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${tableRowsHtml}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </figure>
+    `;
+  }
+
   handleJournalismSort(tableKey, columnKey) {
     if (!this.sorts) this.sorts = {};
     const current = this.sorts[tableKey] || { key: null, asc: false };
@@ -1972,6 +2014,10 @@ class ObservatoriApp {
     this.sorts[tableKey] = current;
     if (this.currentReport) {
       this.renderJournalismReport(this.currentReport);
+      const sortBtn = document.querySelector(`button[data-sort-table="${tableKey}"][data-sort-key="${columnKey}"]`);
+      if (sortBtn && typeof sortBtn.focus === 'function') {
+        try { sortBtn.focus({ preventScroll: true }); } catch { sortBtn.focus(); }
+      }
     }
   }
 
@@ -2392,8 +2438,8 @@ class ObservatoriApp {
     return `
       <div class="observatori-table-container dades-mov-section">
         <div class="observatori-table-header-row"><h4 class="observatori-table-title"><span>${this.esc(this.t('dades.movLinesTitle'))}</span></h4></div>
-        ${lines.length ? `<div class="observatori-table-wrapper"><table class="observatori-table"><thead><tr>
-          <th class="sticky-col">${this.esc(this.t('dades.colLine'))}</th><th>${this.esc(this.t('dades.movColRoutes'))}</th><th>${this.esc(this.t('dades.movColStops'))}</th><th>${this.esc(this.t('dades.movColBuses'))}</th><th>${this.esc(this.t('dades.movColAvgDelay'))}</th><th>${this.esc(this.t('dades.movColOnTime'))}</th><th></th>
+        ${lines.length ? `<div class="observatori-table-wrapper"><table class="observatori-table"><caption class="sr-only">${this.esc(this.t('dades.movLinesTitle'))}</caption><thead><tr>
+          <th class="sticky-col" scope="col">${this.esc(this.t('dades.colLine'))}</th><th scope="col">${this.esc(this.t('dades.movColRoutes'))}</th><th scope="col">${this.esc(this.t('dades.movColStops'))}</th><th scope="col">${this.esc(this.t('dades.movColBuses'))}</th><th scope="col">${this.esc(this.t('dades.movColAvgDelay'))}</th><th scope="col">${this.esc(this.t('dades.movColOnTime'))}</th><th scope="col"><span class="sr-only">${this.esc(this.t('dades.movOpen'))}</span></th>
         </tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="dades-mov-muted">${this.esc(this.t('dades.movNoLines'))}</p>`}
       </div>`;
   }
@@ -2647,14 +2693,6 @@ class ObservatoriApp {
     worstStops = applySort(worstStops, this.sorts.worstStops);
     agencies = applySort(agencies, this.sorts.agencies);
 
-    const getSortIndicator = (tableKey, colKey) => {
-      const cur = this.sorts[tableKey];
-      if (cur && cur.key === colKey) {
-        return cur.asc ? '<span style="color:var(--brand-primary); margin-left:4px;">▲</span>' : '<span style="color:var(--brand-primary); margin-left:4px;">▼</span>';
-      }
-      return '<span style="opacity:0.3; margin-left:4px;">↕</span>';
-    };
-
     const compiledTime = report.meta?.generatedAt
       ? new Date(report.meta.generatedAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })
       : '';
@@ -2762,13 +2800,14 @@ class ObservatoriApp {
           ${lines.length ? `
           <div class="observatori-table-wrapper" style="margin-top:0.6rem;">
             <table class="observatori-table">
+              <caption class="sr-only">${this.esc(this.t('dades.contrastTitle'))}</caption>
               <thead>
                 <tr>
-                  <th class="sticky-col">${this.esc(this.t('dades.contrastColLine'))}</th>
-                  <th>${this.esc(this.t('dades.contrastColVisits'))}</th>
-                  <th>${this.esc(this.t('dades.contrastColAgree'))}</th>
-                  <th>${this.esc(this.t('dades.contrastColBias'))}</th>
-                  <th>${this.esc(this.t('dades.contrastColConfirmed'))}</th>
+                  <th class="sticky-col" scope="col">${this.esc(this.t('dades.contrastColLine'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.contrastColVisits'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.contrastColAgree'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.contrastColBias'))}</th>
+                  <th scope="col">${this.esc(this.t('dades.contrastColConfirmed'))}</th>
                 </tr>
               </thead>
               <tbody>
@@ -2834,45 +2873,22 @@ class ObservatoriApp {
             </div>
             <div class="hourly-chart-legend">
               <div class="hourly-legend-item">
-                <span class="hourly-legend-dot" style="background:#10b981;"></span>
+                <span class="hourly-legend-dot op-fill-good" aria-hidden="true"></span>
                 <span>${this.esc(this.t('dades.hourlyLegendOnTime'))}</span>
               </div>
               <div class="hourly-legend-item">
-                <span class="hourly-legend-dot" style="background:#f59e0b;"></span>
+                <span class="hourly-legend-dot op-fill-mid" aria-hidden="true"></span>
                 <span>${this.esc(this.t('dades.hourlyLegendMod'))}</span>
               </div>
               <div class="hourly-legend-item">
-                <span class="hourly-legend-dot" style="background:#ef4444;"></span>
+                <span class="hourly-legend-dot op-fill-bad" aria-hidden="true"></span>
                 <span>${this.esc(this.t('dades.hourlyLegendCrit'))}</span>
               </div>
             </div>
           </div>
 
           <!-- Congestion Bar Chart -->
-          <div class="hourly-chart-container" title="${this.esc(this.t('dades.hourlyChartTitle'))}">
-            ${serviceHours.map(h => {
-              const dVal = Number(h.avgDelay) || 0;
-              const pctHeight = Math.max(6, Math.min(100, Math.round((dVal / maxHDelay) * 100)));
-              const barBg = dVal >= 3.5
-                ? 'linear-gradient(180deg, #ef4444 0%, #b91c1c 100%)'
-                : (dVal >= 1.5
-                    ? 'linear-gradient(180deg, #f59e0b 0%, #b45309 100%)'
-                    : (dVal > 0
-                        ? 'linear-gradient(180deg, #10b981 0%, #047857 100%)'
-                        : 'rgba(255, 255, 255, 0.08)'));
-              const delayLabel = dVal > 0 ? `+${dVal}m` : (h.sampleCount > 0 ? '0m' : '-');
-              const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: dVal, pct: h.latePercentage, n: h.sampleCount });
-              return `
-                <div class="hourly-bar-col" title="${this.esc(tooltip)}">
-                  <div class="hourly-bar-track">
-                    <span class="hourly-bar-val">${delayLabel}</span>
-                    <div class="hourly-bar-fill" style="height:${pctHeight}%; background:${barBg};"></div>
-                  </div>
-                  <span class="hourly-bar-label">${h.hour}h</span>
-                </div>
-              `;
-            }).join('')}
-          </div>
+          ${this.renderHourlyCongestionChart(serviceHours, maxHDelay, loc)}
 
           `}
           <!-- Peak Hours Ranking & Critical Bottlenecks -->
@@ -2979,14 +2995,15 @@ class ObservatoriApp {
           </div>
           <div class="observatori-table-wrapper">
             <table class="observatori-table">
+              <caption class="sr-only">${this.esc(this.t('dades.linesTitle'))}</caption>
               <thead>
                 <tr>
-                  <th class="sticky-col" data-sort-table="mostDelayed" data-sort-key="lineCode" role="button" tabindex="0">${this.esc(this.t('dades.colLine'))} ${getSortIndicator('mostDelayed', 'lineCode')}</th>
-                  <th data-sort-table="mostDelayed" data-sort-key="avgDelay" role="button" tabindex="0">${this.esc(this.t('dades.colAvgDelay'))} ${getSortIndicator('mostDelayed', 'avgDelay')}</th>
-                  <th data-sort-table="mostDelayed" data-sort-key="onTimePercentage" role="button" tabindex="0">${this.esc(this.t('dades.colOnTimePct'))} ${getSortIndicator('mostDelayed', 'onTimePercentage')}</th>
-                  <th class="observatori-col-desktop" data-sort-table="mostDelayed" data-sort-key="maxDelay" role="button" tabindex="0">${this.esc(this.t('dades.colMaxDelay'))} ${getSortIndicator('mostDelayed', 'maxDelay')}</th>
-                  <th class="observatori-col-desktop" data-sort-table="mostDelayed" data-sort-key="sampleCount" role="button" tabindex="0">${this.esc(this.t('dades.colVisits'))} ${getSortIndicator('mostDelayed', 'sampleCount')}</th>
-                  <th class="observatori-col-desktop" data-sort-table="mostDelayed" data-sort-key="agency" role="button" tabindex="0">${this.esc(this.t('dades.colOperator'))} ${getSortIndicator('mostDelayed', 'agency')}</th>
+                  ${this.renderSortableHeader('mostDelayed', 'lineCode', this.t('dades.colLine'), 'sticky-col')}
+                  ${this.renderSortableHeader('mostDelayed', 'avgDelay', this.t('dades.colAvgDelay'))}
+                  ${this.renderSortableHeader('mostDelayed', 'onTimePercentage', this.t('dades.colOnTimePct'))}
+                  ${this.renderSortableHeader('mostDelayed', 'maxDelay', this.t('dades.colMaxDelay'), 'observatori-col-desktop')}
+                  ${this.renderSortableHeader('mostDelayed', 'sampleCount', this.t('dades.colVisits'), 'observatori-col-desktop')}
+                  ${this.renderSortableHeader('mostDelayed', 'agency', this.t('dades.colOperator'), 'observatori-col-desktop')}
                 </tr>
               </thead>
               <tbody>
@@ -3212,15 +3229,16 @@ class ObservatoriApp {
             </div>
             <div class="observatori-table-wrapper">
               <table class="observatori-table">
+                <caption class="sr-only">${this.esc(this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'))}</caption>
                 <thead>
                   <tr>
-                    <th class="sticky-col" data-sort-table="worstStops" data-sort-key="overallRank" role="button" tabindex="0">${this.esc(this.t(isAllStopsMode ? 'dades.colRankStop' : 'dades.colRankStopBottleneck'))} ${getSortIndicator('worstStops', 'overallRank')}</th>
-                    <th class="observatori-col-desktop" data-sort-table="worstStops" data-sort-key="lineCode" role="button" tabindex="0">${this.esc(this.t('dades.colLine'))} ${getSortIndicator('worstStops', 'lineCode')}</th>
-                    <th class="observatori-col-desktop" data-sort-table="worstStops" data-sort-key="agency" role="button" tabindex="0">${this.esc(this.t('dades.colOperator'))} ${getSortIndicator('worstStops', 'agency')}</th>
-                    <th data-sort-table="worstStops" data-sort-key="avgDelay" role="button" tabindex="0">${this.esc(this.t('dades.colAvgDelay'))} ${getSortIndicator('worstStops', 'avgDelay')}</th>
-                    <th data-sort-table="worstStops" data-sort-key="severeLatePct" role="button" tabindex="0">${this.esc(this.t('dades.colSeverePct'))} ${getSortIndicator('worstStops', 'severeLatePct')}</th>
-                    <th data-sort-table="worstStops" data-sort-key="criticalHourAvgDelay" role="button" tabindex="0">${this.esc(this.t('dades.colCriticalHour'))} ${getSortIndicator('worstStops', 'criticalHourAvgDelay')}</th>
-                    <th class="observatori-col-desktop" data-sort-table="worstStops" data-sort-key="maxDelay" role="button" tabindex="0">${this.esc(this.t('dades.colMaxShort'))} ${getSortIndicator('worstStops', 'maxDelay')}</th>
+                    ${this.renderSortableHeader('worstStops', 'overallRank', this.t(isAllStopsMode ? 'dades.colRankStop' : 'dades.colRankStopBottleneck'), 'sticky-col')}
+                    ${this.renderSortableHeader('worstStops', 'lineCode', this.t('dades.colLine'), 'observatori-col-desktop')}
+                    ${this.renderSortableHeader('worstStops', 'agency', this.t('dades.colOperator'), 'observatori-col-desktop')}
+                    ${this.renderSortableHeader('worstStops', 'avgDelay', this.t('dades.colAvgDelay'))}
+                    ${this.renderSortableHeader('worstStops', 'severeLatePct', this.t('dades.colSeverePct'))}
+                    ${this.renderSortableHeader('worstStops', 'criticalHourAvgDelay', this.t('dades.colCriticalHour'))}
+                    ${this.renderSortableHeader('worstStops', 'maxDelay', this.t('dades.colMaxShort'), 'observatori-col-desktop')}
                   </tr>
                 </thead>
                 <tbody>
@@ -3261,13 +3279,14 @@ class ObservatoriApp {
           </div>
           <div class="observatori-table-wrapper">
             <table class="observatori-table">
+            <caption class="sr-only">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</caption>
             <thead>
               <tr>
-                <th class="sticky-col" data-sort-table="agencies" data-sort-key="agency" role="button" tabindex="0">${this.esc(this.t('dades.colCompany'))} ${getSortIndicator('agencies', 'agency')}</th>
-                <th class="observatori-col-desktop" data-sort-table="agencies" data-sort-key="linesCount" role="button" tabindex="0">${this.esc(this.t('dades.colLinesCount'))} ${getSortIndicator('agencies', 'linesCount')}</th>
-                <th class="observatori-col-desktop" data-sort-table="agencies" data-sort-key="totalSamples" role="button" tabindex="0">${this.esc(this.t('dades.colVisits'))} ${getSortIndicator('agencies', 'totalSamples')}</th>
-                <th data-sort-table="agencies" data-sort-key="avgDelay" role="button" tabindex="0">${this.esc(this.t('dades.colAvgDelay'))} ${getSortIndicator('agencies', 'avgDelay')}</th>
-                <th data-sort-table="agencies" data-sort-key="onTimePct" role="button" tabindex="0">${this.esc(this.t('dades.colPunctualityIndex'))} ${getSortIndicator('agencies', 'onTimePct')}</th>
+                ${this.renderSortableHeader('agencies', 'agency', this.t('dades.colCompany'), 'sticky-col')}
+                ${this.renderSortableHeader('agencies', 'linesCount', this.t('dades.colLinesCount'), 'observatori-col-desktop')}
+                ${this.renderSortableHeader('agencies', 'totalSamples', this.t('dades.colVisits'), 'observatori-col-desktop')}
+                ${this.renderSortableHeader('agencies', 'avgDelay', this.t('dades.colAvgDelay'))}
+                ${this.renderSortableHeader('agencies', 'onTimePct', this.t('dades.colPunctualityIndex'))}
               </tr>
             </thead>
             <tbody>
@@ -3349,20 +3368,42 @@ class ObservatoriApp {
     }
     this._heatmapVisibleHours = visibleHours;
 
-    const cell = (bucket, stopIdx, h) => {
+    const cell = (bucket, stop, stopIdx, h) => {
       const b = bucket || { sampleCount: 0 };
       const label = b.sampleCount
         ? this.t('dades.heatCellLabel', { avg: b.avgDelay, n: b.sampleCount, max: b.maxDelay, severe: b.severeLatePct })
         : this.t('dades.dhNoData');
       const level = !b.sampleCount ? 'empty' : b.avgDelay >= 5 ? 'late' : b.avgDelay >= 3 ? 'moderate' : 'regular';
-      return `<td class="stop-heat-cell heat-${level}" data-stop-idx="${stopIdx}" data-hour="${h}" role="button" tabindex="0" title="${this.esc(this.t('dades.heatCellTip', { label }))}"><span aria-label="${this.esc(label)}">${b.sampleCount ? b.avgDelay : '—'}</span>${b.sampleCount > 0 && b.sampleCount < 5 ? '<small> *</small>' : ''}</td>`;
+      const padH = String(h).padStart(2, '0');
+      const btn = this.renderCellButton({
+        className: 'stop-heat-cell-btn',
+        attrs: `data-stop-idx="${stopIdx}" data-hour="${h}"`,
+        title: this.t('dades.heatCellTip', { label }),
+        ariaLabel: `${stop.stopName} (${stop.lineCode}) ${padH}:00 — ${label}`,
+        content: `<span>${b.sampleCount ? this.esc(b.avgDelay) : '—'}</span>${b.sampleCount > 0 && b.sampleCount < 5 ? '<small aria-hidden="true"> *</small>' : ''}`
+      });
+      return `<td class="stop-heat-cell heat-${level}">${btn}</td>`;
     };
 
     return `<section class="stop-hourly-section"><h4>${this.esc(this.t('dades.heatTitle'))}</h4>
       <p>${this.t('dades.heatDesc')}</p>
       <p class="stop-heat-legend"><span class="heat-regular">${this.esc(this.t('dades.heatLegendLow'))}</span> <span class="heat-moderate">${this.esc(this.t('dades.heatLegendMid'))}</span> <span class="heat-late">${this.esc(this.t('dades.heatLegendHigh'))}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
-      <div class="observatori-table-wrapper stop-heatmap-wrapper"><table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>${visibleHours.map(h => `<th scope="col" data-hour="${h}" role="button" tabindex="0" title="${this.esc(this.t('dades.heatColHourTip', { h: String(h).padStart(2, '0') }))}">${String(h).padStart(2, '0')}</th>`).join('')}</tr></thead>
-      <tbody>${stops.map((stop, stopIdx) => `<tr><th scope="row" data-stop-idx="${stopIdx}" role="button" tabindex="0" title="${this.esc(this.t('dades.heatRowStopTip', { stop: stop.stopName }))}">${this.esc(stop.stopName)} / ${this.esc(stop.lineCode)}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stopIdx, h)).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="observatori-table-wrapper stop-heatmap-wrapper"><table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>${visibleHours.map(h => {
+        const padH = String(h).padStart(2, '0');
+        return `<th scope="col">${this.renderCellButton({
+          className: 'stop-heat-col-btn',
+          attrs: `data-hour="${h}"`,
+          title: this.t('dades.heatColHourTip', { h: padH }),
+          ariaLabel: this.t('dades.heatColHourTip', { h: padH }),
+          label: padH
+        })}</th>`;
+      }).join('')}</tr></thead>
+      <tbody>${stops.map((stop, stopIdx) => `<tr><th scope="row">${this.renderCellButton({
+        className: 'stop-heat-row-btn',
+        attrs: `data-stop-idx="${stopIdx}"`,
+        title: this.t('dades.heatRowStopTip', { stop: stop.stopName }),
+        label: `${stop.stopName} / ${stop.lineCode}`
+      })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table></div>
       
       <!-- Single Drilldown Modal Menu -->
       <div class="modal-backdrop" id="stop-drilldown-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-drilldown-modal-title" style="display:none;">
@@ -3440,13 +3481,14 @@ class ObservatoriApp {
 
       <div class="observatori-table-wrapper" style="max-height: 48vh; overflow:auto;">
         <table class="observatori-table stop-drilldown-table">
+          <caption class="sr-only">${this.esc(this.t('dades.modalStopTableCaption', { stop: stop.stopName, line: stop.lineCode }))}</caption>
           <thead>
             <tr>
-              <th>${this.esc(this.t('dades.modalColHour'))}</th>
-              <th>${this.esc(this.t('dades.modalColSamples'))}</th>
-              <th>${this.esc(this.t('dades.modalColAvgMin'))}</th>
-              <th>${this.esc(this.t('dades.modalColMaxMin'))}</th>
-              <th>${this.esc(this.t('dades.modalColSevere'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColHour'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColSamples'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColAvgMin'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColMaxMin'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColSevere'))}</th>
             </tr>
           </thead>
           <tbody>
@@ -3454,8 +3496,14 @@ class ObservatoriApp {
               const bHour = parseInt(b.hour, 10);
               const isSelected = selH !== null && bHour === selH;
               return `
-                <tr class="${isSelected ? 'drilldown-selected-row' : ''}" data-select-drilldown-hour="${bHour}" role="button" tabindex="0" title="${this.esc(this.t('dades.modalSelectHourTip', { h: b.hour }))}">
-                  <th scope="row" style="font-weight:700;">${b.hour}:00 ${isSelected ? '•' : ''}</th>
+                <tr class="${isSelected ? 'drilldown-selected-row' : ''}">
+                  <th scope="row">${this.renderCellButton({
+                    className: 'drilldown-row-btn',
+                    attrs: `data-select-drilldown-hour="${bHour}"`,
+                    title: this.t('dades.modalSelectHourTip', { h: b.hour }),
+                    ariaPressed: isSelected,
+                    label: `${b.hour}:00${isSelected ? ' •' : ''}`
+                  })}</th>
                   <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
                   <td style="font-weight:${isSelected ? '800' : '600'}; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
                     ${b.avgDelay !== null ? `+${b.avgDelay} min` : '—'}
@@ -3512,14 +3560,15 @@ class ObservatoriApp {
 
       <div class="observatori-table-wrapper" style="max-height: 55vh; overflow:auto;">
         <table class="observatori-table stop-drilldown-table">
+          <caption class="sr-only">${this.esc(this.t('dades.modalHourTitle', { h: padH }))}</caption>
           <thead>
             <tr>
-              <th style="width:40px; text-align:center;">#</th>
-              <th>${this.esc(this.t('dades.heatColStopLine'))}</th>
-              <th>${this.esc(this.t('dades.modalColSamples'))}</th>
-              <th>${this.esc(this.t('dades.colAvgDelay'))}</th>
-              <th>${this.esc(this.t('dades.colMaxDelay'))}</th>
-              <th>${this.esc(this.t('dades.modalColSevere'))}</th>
+              <th scope="col" style="width:40px; text-align:center;">#</th>
+              <th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColSamples'))}</th>
+              <th scope="col">${this.esc(this.t('dades.colAvgDelay'))}</th>
+              <th scope="col">${this.esc(this.t('dades.colMaxDelay'))}</th>
+              <th scope="col">${this.esc(this.t('dades.modalColSevere'))}</th>
             </tr>
           </thead>
           <tbody>
@@ -3528,15 +3577,16 @@ class ObservatoriApp {
             ` : stopsAtHour.map((s, idx) => {
               const b = s.bucket;
               const lColor = this.getLineColor(s.lineCode);
+              const stopBtn = this.renderCellButton({
+                className: 'drilldown-stop-btn',
+                attrs: `data-switch-stop-idx="${s.stopIdx}" data-switch-hour="${h}"`,
+                title: this.t('dades.modalOpenStopTip', { stop: s.stopName }),
+                content: `<span class="drilldown-stop-btn-inner"><span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.1rem 0.35rem; border-radius:4px; font-size:0.7rem; font-weight:800;">${this.esc(s.lineCode)}</span><span>${this.esc(s.stopName)}</span></span>`
+              });
               return `
-                <tr data-switch-stop-idx="${s.stopIdx}" data-switch-hour="${h}" role="button" tabindex="0" style="cursor:pointer;" title="${this.esc(this.t('dades.modalOpenStopTip', { stop: s.stopName }))}">
+                <tr>
                   <td style="font-weight:700; color:var(--text-muted); text-align:center;">${idx + 1}</td>
-                  <td style="font-weight:600; color:var(--text-primary);">
-                    <div style="display:flex; align-items:center; gap:0.4rem;">
-                      <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.1rem 0.35rem; border-radius:4px; font-size:0.7rem; font-weight:800;">${this.esc(s.lineCode)}</span>
-                      <span>${this.esc(s.stopName)}</span>
-                    </div>
-                  </td>
+                  <th scope="row">${stopBtn}</th>
                   <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
                   <td style="font-weight:700; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
                     ${b.avgDelay !== null ? `+${b.avgDelay} min` : '—'}
