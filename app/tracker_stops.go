@@ -190,8 +190,10 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 			targetLon := stopCoord(target, "longitude", "lon")
 			hasGeom := len(coords) >= 2
 			var targetAlong float64
+			var startSnap SnapResult
 			if hasGeom {
 				start := coords[0]
+				startSnap = SnapResult{Lat: round6(start.Lat), Lon: round6(start.Lon), Index: 0}
 				tl, to := parseFloatJS(targetLat), parseFloatJS(targetLon)
 				if !isFinite(tl) {
 					tl = start.Lat
@@ -199,7 +201,8 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				if !isFinite(to) {
 					to = start.Lon
 				}
-				targetAlong = calculatePolylineDistanceBetween(coords, start.Lat, start.Lon, tl, to)
+				targetSnap := snapPointToPolyline(LatLon{n0(tl), n0(to)}, coords)
+				targetAlong = calculatePolylineDistanceBetweenSnaps(coords, startSnap, targetSnap)
 			}
 
 			for _, x := range live {
@@ -216,17 +219,23 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				effLat := any(latOf(veh))
 				effLon := any(lonOf(veh))
 				elapsed := math.Max(0, (now-jsNumber(or(veh.Get("timestamp"), or(veh.Get("lastSeen"), now))))/1000)
+				var snapped SnapResult
+				hasSnap := false
 				if elapsed > 15 && elapsed <= 600 {
 					if est, ok := extrapolatePolylinePosition(normalizeCoordAny(veh), veh.Get("bearing"), elapsed, jsNumber(or(veh.Get("speedKmh"), 25.0)), coords); ok {
 						effLat, effLon = est.Lat, est.Lon
+						snapped = SnapResult{Lat: est.Lat, Lon: est.Lon, Index: est.Index}
+						hasSnap = true
 					}
 				}
-				snapped := snapPointToPolyline(ptAny(effLat, effLon), coords)
+				if !hasSnap {
+					snapped = snapPointToPolyline(ptAny(effLat, effLon), coords)
+				}
 				near := t.findNearestSegment(snapped.Lat, snapped.Lon, routeStops)
 				vehStopIdx := math.Max(0, jsNumber(or(near.Get("fromSeq"), 1.0))-1)
 				var remainingMeters, remainingStops float64
 				if hasGeom {
-					busAlong := calculatePolylineDistanceBetween(coords, coords[0].Lat, coords[0].Lon, snapped.Lat, snapped.Lon)
+					busAlong := calculatePolylineDistanceBetweenSnaps(coords, startSnap, snapped)
 					remainingMeters = targetAlong - busAlong
 					remainingStops = math.Max(0, float64(targetIdx)-vehStopIdx)
 				} else {
