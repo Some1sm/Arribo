@@ -154,8 +154,8 @@ func clientKey(ip string) string {
 // ---------------------------------------------------------------- rate limiter
 
 type limiterState struct {
-	until                             float64
-	total, analytics, mapped, geocode int
+	until                                        float64
+	total, analytics, mapped, geocode, fgcAccess int
 }
 
 type apiLimiter struct {
@@ -165,6 +165,7 @@ type apiLimiter struct {
 	analyticsLimit int
 	mapLimit       int
 	geocodeLimit   int
+	fgcAccessLimit int
 	maxClients     int
 	clients        map[string]*limiterState
 	order          []string // insertion order, for the sweep
@@ -194,6 +195,7 @@ func newAPILimiter() *apiLimiter {
 		analyticsLimit: int(envNumberOr("RATE_LIMIT_ANALYTICS_MAX", analyticsDefault)),
 		mapLimit:       int(envNumberOr("RATE_LIMIT_MAP_MAX", 60)),
 		geocodeLimit:   int(envNumberOr("RATE_LIMIT_GEOCODE_MAX", 30)),
+		fgcAccessLimit: int(envNumberOr("RATE_LIMIT_FGC_ACCESS_MAX", 30)),
 		maxClients:     10000,
 		clients:        map[string]*limiterState{},
 	}
@@ -204,6 +206,7 @@ var (
 	reMapPath       = regexp.MustCompile(`(?i)^/(api/)?analytics/gps-gaps(/|$)`)
 	reAnalyticsPath = regexp.MustCompile(`(?i)^/(api/)?(analytics|retards)(/|$)`)
 	reGeocodePath   = regexp.MustCompile(`(?i)^/(api/)?geocode(/|$)`)
+	reFgcAccessPath = regexp.MustCompile(`(?i)^/(api/)?fgc/accessibility(/|$)`)
 )
 
 // allow returns 0 when the request may proceed, else the Retry-After seconds.
@@ -262,7 +265,8 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 	isMap := reMapPath.MatchString(pathname)
 	isAnalytics := !isMap && reAnalyticsPath.MatchString(pathname)
 	isGeocode := reGeocodePath.MatchString(pathname)
-	if st.total >= l.limit || (isAnalytics && st.analytics >= l.analyticsLimit) || (isMap && st.mapped >= l.mapLimit) || (isGeocode && st.geocode >= l.geocodeLimit) {
+	isFgcAccess := reFgcAccessPath.MatchString(pathname)
+	if st.total >= l.limit || (isAnalytics && st.analytics >= l.analyticsLimit) || (isMap && st.mapped >= l.mapLimit) || (isGeocode && st.geocode >= l.geocodeLimit) || (isFgcAccess && st.fgcAccess >= l.fgcAccessLimit) {
 		return retry(st.until)
 	}
 	st.total++
@@ -274,6 +278,9 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 	}
 	if isGeocode {
 		st.geocode++
+	}
+	if isFgcAccess {
+		st.fgcAccess++
 	}
 	return 0
 }

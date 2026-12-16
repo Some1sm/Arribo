@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -24,12 +25,41 @@ import (
 )
 
 const (
-	fgcRidershipBaseURL  = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/demanda-mensual-per-estacio-2019-2024/records?limit=100"
-	fgcAccessBaseURL     = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/accesibilidad-itinerarios/records?limit=1"
-	fgcRidershipCacheTTL = 7 * 24 * time.Hour
-	fgcAccessCacheTTL    = 24 * time.Hour
-	fgcAccessCacheMax    = 128
+	fgcRidershipCacheTTL  = 7 * 24 * time.Hour
+	fgcAccessCacheTTL     = 24 * time.Hour
+	fgcAccessCacheMax     = 128
+	fgcAccessFetchTimeout = 8 * time.Second
+	fgcMetaBackoffKey     = "fgc:opendata:meta"
 )
+
+var (
+	fgcRidershipBaseURL = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/demanda-mensual-per-estacio-2019-2024/records?limit=100"
+	fgcAccessBaseURL    = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/accesibilidad-itinerarios/records?limit=1"
+	fgcMetaBackoffCfg   = upstreamBackoffConfig{
+		Base: 15 * time.Second,
+		Min:  5 * time.Second,
+		Max:  rtMaxBackoff,
+	}
+	errFgcMetaCooldown = errors.New("fgc metadata upstream in cooldown")
+)
+
+func fgcMetaFetch(ctx context.Context, rawURL string) ([]byte, error) {
+	if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		return nil, errFgcMetaCooldown
+	}
+	b, err := rtFetch(ctx, rawURL)
+	if err != nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			status, ra, hasRA := upstreamErrorMeta(err)
+			if isRetryableHTTPStatus(status) || status == 0 {
+				upstreamGuard.recordFailureWithRetryAfter(fgcMetaBackoffKey, status, ra, hasRA, fgcMetaBackoffCfg)
+			}
+		}
+		return nil, err
+	}
+	upstreamGuard.recordSuccess(fgcMetaBackoffKey)
+	return b, nil
+}
 
 type fgcRidership struct {
 	Station string `json:"station"`
@@ -88,6 +118,64 @@ func mergeFgcRidership(rows []fgcRidership) map[string]fgcRidership {
 	return byStation
 }
 
+func refreshFgcRidership(ctx context.Context, path string) {
+	if cur := fgcRidershipLive.Load(); cur != nil && time.Since(cur.FetchedAt) < fgcRidershipCacheTTL {
+		return
+	}
+	if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		return
+	}
+	var all []fgcRidership
+	const maxPages = 8
+	for page := 0; page < maxPages; page++ {
+		if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+			break
+		}
+		u := fgcRidershipBaseURL
+		if page > 0 {
+			u = fmt.Sprintf("%s&offset=%d", u, page*100)
+		}
+		rctx, rcancel := context.WithTimeout(ctx, 15*time.Second)
+		b, err := fgcMetaFetch(rctx, u)
+		rcancel()
+		if err != nil {
+			if page == 0 {
+				if !errors.Is(err, errFgcMetaCooldown) && ctx.Err() == nil {
+					log.Printf("[FGC] ridership fetch failed: %v", err)
+				}
+				return
+			}
+			break
+		}
+		rows, err := parseFgcRidershipPage(b)
+		if err != nil {
+			if page == 0 {
+				log.Printf("[FGC] ridership parse failed: %v", err)
+				return
+			}
+			break
+		}
+		all = append(all, rows...)
+		if len(rows) < 100 {
+			break
+		}
+	}
+	if len(all) == 0 {
+		return
+	}
+	snap := &fgcRidershipCache{FetchedAt: time.Now(), ByStation: mergeFgcRidership(all)}
+	fgcRidershipLive.Store(snap)
+	if path != "" {
+		if raw, err := json.Marshal(snap); err == nil {
+			_ = os.MkdirAll(filepath.Dir(path), 0755)
+			tmp := path + ".tmp"
+			if os.WriteFile(tmp, raw, 0644) == nil {
+				_ = os.Rename(tmp, path)
+			}
+		}
+	}
+}
+
 func startFgcRidershipSync(dataDir string) (stop func()) {
 	path := ""
 	if dataDir != "" {
@@ -104,56 +192,7 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		refresh := func() {
-			if cur := fgcRidershipLive.Load(); cur != nil && time.Since(cur.FetchedAt) < fgcRidershipCacheTTL {
-				return
-			}
-			var all []fgcRidership
-			const maxPages = 8
-			for page := 0; page < maxPages; page++ {
-				u := fgcRidershipBaseURL
-				if page > 0 {
-					u = fmt.Sprintf("%s&offset=%d", u, page*100)
-				}
-				rctx, rcancel := context.WithTimeout(ctx, 15*time.Second)
-				b, err := rtFetch(rctx, u)
-				rcancel()
-				if err != nil {
-					if page == 0 {
-						log.Printf("[FGC] ridership fetch failed: %v", err)
-						return
-					}
-					break
-				}
-				rows, err := parseFgcRidershipPage(b)
-				if err != nil {
-					if page == 0 {
-						log.Printf("[FGC] ridership parse failed: %v", err)
-						return
-					}
-					break
-				}
-				all = append(all, rows...)
-				if len(rows) < 100 {
-					break
-				}
-			}
-			if len(all) == 0 {
-				return
-			}
-			snap := &fgcRidershipCache{FetchedAt: time.Now(), ByStation: mergeFgcRidership(all)}
-			fgcRidershipLive.Store(snap)
-			if path != "" {
-				if raw, err := json.Marshal(snap); err == nil {
-					_ = os.MkdirAll(filepath.Dir(path), 0755)
-					tmp := path + ".tmp"
-					if os.WriteFile(tmp, raw, 0644) == nil {
-						_ = os.Rename(tmp, path)
-					}
-				}
-			}
-		}
-		refresh()
+		refreshFgcRidership(ctx, path)
 		tk := time.NewTicker(24 * time.Hour)
 		defer tk.Stop()
 		for {
@@ -161,7 +200,7 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-tk.C:
-				refresh()
+				refreshFgcRidership(ctx, path)
 			}
 		}
 	}()
@@ -208,50 +247,23 @@ type fgcAccessEntry struct {
 	found       bool
 }
 
+type fgcAccessFlight struct {
+	done        chan struct{}
+	cancel      context.CancelFunc
+	waiters     int
+	instruction string
+	line        string
+	found       bool
+}
+
 var (
-	fgcAccessMu    sync.Mutex
-	fgcAccessCache = map[string]fgcAccessEntry{}
+	fgcAccessMu      sync.Mutex
+	fgcAccessCache   = map[string]fgcAccessEntry{}
+	fgcAccessFlights = map[string]*fgcAccessFlight{}
 )
 
-func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, line string, found bool) {
-	fKey, tKey := strings.ToUpper(strings.TrimSpace(from)), strings.ToUpper(strings.TrimSpace(to))
-	if fKey == "" || tKey == "" {
-		return "", "", false
-	}
-	key := fKey + "->" + tKey
-	now := time.Now()
-	fgcAccessMu.Lock()
-	if e, ok := fgcAccessCache[key]; ok && now.Sub(e.at) < fgcAccessCacheTTL {
-		fgcAccessMu.Unlock()
-		return e.instruction, e.line, e.found
-	}
-	fgcAccessMu.Unlock()
-
-	esc := func(s string) string { return strings.ReplaceAll(s, `"`, `\"`) }
-	where := fmt.Sprintf(`origen="%s" AND destino="%s"`, esc(fKey), esc(tKey))
-	u := fgcAccessBaseURL + "&where=" + url.QueryEscape(where)
-	rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	b, err := rtFetch(rctx, u)
-	cancel()
-	if err != nil {
-		return "", "", false
-	}
-	var doc struct {
-		Results []struct {
-			Linea     string `json:"linea"`
-			Solucion1 string `json:"solucion_1"`
-		} `json:"results"`
-	}
-	if json.Unmarshal(b, &doc) != nil {
-		return "", "", false
-	}
-	entry := fgcAccessEntry{at: now}
-	if len(doc.Results) > 0 && strings.TrimSpace(doc.Results[0].Solucion1) != "" {
-		entry.instruction = strings.TrimSpace(doc.Results[0].Solucion1)
-		entry.line = strings.TrimSpace(doc.Results[0].Linea)
-		entry.found = true
-	}
-	fgcAccessMu.Lock()
+func storeFgcAccessCacheLocked(key string, entry fgcAccessEntry) {
+	now := entry.at
 	if len(fgcAccessCache) >= fgcAccessCacheMax {
 		for k, v := range fgcAccessCache {
 			if now.Sub(v.at) >= fgcAccessCacheTTL {
@@ -272,8 +284,111 @@ func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, 
 		}
 	}
 	fgcAccessCache[key] = entry
+}
+
+func fetchFgcAccessibleItinerary(ctx context.Context, fKey, tKey string) (fgcAccessEntry, bool) {
+	esc := func(s string) string { return strings.ReplaceAll(s, `"`, `\"`) }
+	where := fmt.Sprintf(`origen="%s" AND destino="%s"`, esc(fKey), esc(tKey))
+	u := fgcAccessBaseURL + "&where=" + url.QueryEscape(where)
+	b, err := fgcMetaFetch(ctx, u)
+	if err != nil {
+		return fgcAccessEntry{}, false
+	}
+	var doc struct {
+		Results []struct {
+			Linea     string `json:"linea"`
+			Solucion1 string `json:"solucion_1"`
+		} `json:"results"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return fgcAccessEntry{}, false
+	}
+	entry := fgcAccessEntry{at: time.Now()}
+	if len(doc.Results) > 0 && strings.TrimSpace(doc.Results[0].Solucion1) != "" {
+		entry.instruction = strings.TrimSpace(doc.Results[0].Solucion1)
+		entry.line = strings.TrimSpace(doc.Results[0].Linea)
+		entry.found = true
+	}
+	return entry, true
+}
+
+func runFgcAccessFlight(flightCtx context.Context, key, fKey, tKey string, f *fgcAccessFlight) {
+	defer func() {
+		f.cancel()
+		fgcAccessMu.Lock()
+		if fgcAccessFlights[key] == f {
+			delete(fgcAccessFlights, key)
+		}
+		fgcAccessMu.Unlock()
+		close(f.done)
+	}()
+	entry, cacheable := fetchFgcAccessibleItinerary(flightCtx, fKey, tKey)
+	f.instruction = entry.instruction
+	f.line = entry.line
+	f.found = entry.found
+	if cacheable {
+		fgcAccessMu.Lock()
+		storeFgcAccessCacheLocked(key, entry)
+		fgcAccessMu.Unlock()
+	}
+}
+
+func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, line string, found bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fKey, tKey := strings.ToUpper(strings.TrimSpace(from)), strings.ToUpper(strings.TrimSpace(to))
+	if fKey == "" || tKey == "" {
+		return "", "", false
+	}
+	key := fKey + "->" + tKey
+	now := time.Now()
+	fgcAccessMu.Lock()
+	if e, ok := fgcAccessCache[key]; ok && now.Sub(e.at) < fgcAccessCacheTTL {
+		fgcAccessMu.Unlock()
+		return e.instruction, e.line, e.found
+	}
+	if ctx.Err() != nil {
+		fgcAccessMu.Unlock()
+		return "", "", false
+	}
+	f, ok := fgcAccessFlights[key]
+	if !ok {
+		if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+			fgcAccessMu.Unlock()
+			return "", "", false
+		}
+		flightCtx, cancel := context.WithTimeout(context.Background(), fgcAccessFetchTimeout)
+		f = &fgcAccessFlight{
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
+		fgcAccessFlights[key] = f
+		go runFgcAccessFlight(flightCtx, key, fKey, tKey, f)
+	} else {
+		f.waiters++
+	}
 	fgcAccessMu.Unlock()
-	return entry.instruction, entry.line, entry.found
+
+	select {
+	case <-f.done:
+		fgcAccessMu.Lock()
+		f.waiters--
+		fgcAccessMu.Unlock()
+		return f.instruction, f.line, f.found
+	case <-ctx.Done():
+		fgcAccessMu.Lock()
+		f.waiters--
+		if f.waiters == 0 {
+			if fgcAccessFlights[key] == f {
+				delete(fgcAccessFlights, key)
+			}
+			f.cancel()
+		}
+		fgcAccessMu.Unlock()
+		return "", "", false
+	}
 }
 
 func (s *Server) hFgcRidership(q *xreq, res *xres) error {
@@ -299,9 +414,17 @@ func (s *Server) hFgcAccessibility(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "from and to station names required"))
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(reqContext(q), 10*time.Second)
 	defer cancel()
-	instr, line, ok := fgcAccessibleItinerary(ctx, from, to)
+	var instr, line string
+	var ok bool
+	if s != nil && s.w != nil {
+		s.w.await(func() {
+			instr, line, ok = fgcAccessibleItinerary(ctx, from, to)
+		})
+	} else {
+		instr, line, ok = fgcAccessibleItinerary(ctx, from, to)
+	}
 	res.h.Set("Cache-Control", "public, max-age=3600")
 	res.json(O("success", true, "found", ok, "line", strOrNil(line), "instructions", strOrNil(instr), "source", "dadesobertes.fgc.cat"))
 	return nil

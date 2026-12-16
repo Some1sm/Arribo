@@ -1,0 +1,530 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func resetFgcMetaTestState(t *testing.T, accessURL, ridershipURL string) {
+	t.Helper()
+	origAccess := fgcAccessBaseURL
+	origRidership := fgcRidershipBaseURL
+	origRidershipLive := fgcRidershipLive.Swap(nil)
+
+	if accessURL != "" {
+		fgcAccessBaseURL = accessURL
+	}
+	if ridershipURL != "" {
+		fgcRidershipBaseURL = ridershipURL
+	}
+	fgcAccessMu.Lock()
+	fgcAccessCache = map[string]fgcAccessEntry{}
+	fgcAccessFlights = map[string]*fgcAccessFlight{}
+	fgcAccessMu.Unlock()
+	upstreamGuard.reset(fgcMetaBackoffKey)
+
+	t.Cleanup(func() {
+		fgcAccessBaseURL = origAccess
+		fgcRidershipBaseURL = origRidership
+		fgcRidershipLive.Store(origRidershipLive)
+		fgcAccessMu.Lock()
+		fgcAccessCache = map[string]fgcAccessEntry{}
+		fgcAccessFlights = map[string]*fgcAccessFlight{}
+		fgcAccessMu.Unlock()
+		upstreamGuard.reset(fgcMetaBackoffKey)
+	})
+}
+
+func withUpstreamGuardClock(t *testing.T, start time.Time) func(time.Duration) {
+	t.Helper()
+	now := start
+	var clockMu sync.Mutex
+
+	upstreamGuard.mu.Lock()
+	origNow := upstreamGuard.nowFn
+	upstreamGuard.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	upstreamGuard.mu.Unlock()
+
+	t.Cleanup(func() {
+		upstreamGuard.mu.Lock()
+		upstreamGuard.nowFn = origNow
+		upstreamGuard.mu.Unlock()
+	})
+	return func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+}
+
+func makeFgcAccessReq(ctx context.Context, from, to string) (*xreq, *xres, *httptest.ResponseRecorder) {
+	req := httptest.NewRequest(http.MethodGet, "/api/fgc/accessibility", nil).WithContext(ctx)
+	q := &xreq{
+		r:        req,
+		method:   http.MethodGet,
+		pathname: "/api/fgc/accessibility",
+		query:    O("from", from, "to", to),
+	}
+	rec := httptest.NewRecorder()
+	res := newXres(rec, q)
+	return q, res, rec
+}
+
+func TestFgcAccessibilityReleasesServerLockDuringSlowUpstream(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"linea":"S1","solucion_1":"Ascensor directe andana 1"}]}`))
+	}))
+	defer ts.Close()
+
+	resetFgcMetaTestState(t, ts.URL+"?limit=1", "")
+
+	s := &Server{w: &World{}}
+	q, res, rec := makeFgcAccessReq(context.Background(), "Pl. Catalunya", "Gràcia")
+
+	handlerDone := make(chan error, 1)
+	go func() {
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+		handlerDone <- s.hFgcAccessibility(q, res)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for slow upstream request to start")
+	}
+
+	// Prove another goroutine (e.g. concurrent API handler, SSE ping, or worker FLEET_UPDATE)
+	// can acquire s.w.mu immediately while hFgcAccessibility is waiting on the slow upstream.
+	lockAcquired := make(chan struct{})
+	go func() {
+		s.w.mu.Lock()
+		s.w.mu.Unlock()
+		close(lockAcquired)
+	}()
+
+	select {
+	case <-lockAcquired:
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		t.Fatal("s.w.mu remained blocked while /api/fgc/accessibility waited on slow upstream")
+	}
+
+	close(release)
+	if err := <-handlerDone; err != nil {
+		t.Fatalf("hFgcAccessibility returned error: %v", err)
+	}
+	if err := res.flush(); err != nil {
+		t.Fatalf("res.flush: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid JSON response: %v", err)
+	}
+	if payload["success"] != true || payload["found"] != true || payload["line"] != "S1" {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+}
+
+func TestFgcAccessibilityCancelUnblocksBeforeTimeout(t *testing.T) {
+	entered := make(chan struct{})
+	upstreamCanceled := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+		close(upstreamCanceled)
+	}))
+	defer ts.Close()
+
+	resetFgcMetaTestState(t, ts.URL+"?limit=1", "")
+
+	s := &Server{w: &World{}}
+	reqCtx, cancel := context.WithCancel(context.Background())
+	q, res, _ := makeFgcAccessReq(reqCtx, "Pl. Catalunya", "Sarrià")
+
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+		done <- s.hFgcAccessibility(q, res)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for upstream request")
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("hFgcAccessibility error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("hFgcAccessibility did not unblock promptly on request cancellation")
+	}
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Fatalf("hFgcAccessibility took too long after cancel: %v", elapsed)
+	}
+
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("upstream request was not cancelled after the last waiter disconnected")
+	}
+
+	// Caller cancellation must not trip upstreamGuard cooldown.
+	if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		t.Fatal("caller cancellation should not activate upstreamGuard cooldown")
+	}
+}
+
+func TestFgcAccessibilitySingleflightCoalescesAndDetachesContext(t *testing.T) {
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			t.Errorf("upstream flight was cancelled while waiters were still active")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"linea":"L6","solucion_1":"Rampa i ascensor"}]}`))
+	}))
+	defer ts.Close()
+
+	resetFgcMetaTestState(t, ts.URL+"?limit=1", "")
+
+	type result struct {
+		instr string
+		line  string
+		found bool
+	}
+
+	// Start waiter 1 with a cancellable context.
+	c1Ctx, cancel1 := context.WithCancel(context.Background())
+	w1Done := make(chan result, 1)
+	go func() {
+		instr, line, ok := fgcAccessibleItinerary(c1Ctx, "Pl. Catalunya", "Gràcia")
+		w1Done <- result{instr, line, ok}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		cancel1()
+		t.Fatal("timed out waiting for initial singleflight request")
+	}
+
+	// Join 3 more concurrent waiters with varying case/whitespace for the same normalized key.
+	const remainingWaiters = 3
+	results := make(chan result, remainingWaiters)
+	pairs := [][2]string{
+		{"pl. catalunya", "gràcia"},
+		{"  PL. CATALUNYA  ", "  GRÀCIA "},
+		{"Pl. Catalunya", "Gràcia"},
+	}
+	for _, p := range pairs {
+		go func(from, to string) {
+			instr, line, ok := fgcAccessibleItinerary(context.Background(), from, to)
+			results <- result{instr, line, ok}
+		}(p[0], p[1])
+	}
+
+	// Wait until all 4 waiters are registered on the shared flight.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		fgcAccessMu.Lock()
+		f := fgcAccessFlights["PL. CATALUNYA->GRÀCIA"]
+		w := 0
+		if f != nil {
+			w = f.waiters
+		}
+		fgcAccessMu.Unlock()
+		if w == 1+remainingWaiters {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatalf("expected %d waiters on shared flight, got %d", 1+remainingWaiters, w)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Cancel waiter 1: it must unblock immediately without aborting the upstream flight.
+	cancel1()
+	select {
+	case r := <-w1Done:
+		if r.found {
+			t.Fatalf("cancelled waiter unexpectedly got found=true: %+v", r)
+		}
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		t.Fatal("cancelled waiter did not unblock immediately")
+	}
+
+	// Complete the upstream request and verify all remaining waiters receive the result.
+	close(release)
+	for i := 0; i < remainingWaiters; i++ {
+		select {
+		case r := <-results:
+			if !r.found || r.line != "L6" || r.instr != "Rampa i ascensor" {
+				t.Fatalf("waiter %d got unexpected result: %+v", i, r)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for waiter %d", i)
+		}
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 upstream HTTP request, got %d", got)
+	}
+
+	// Subsequent call must hit cache without making another upstream request.
+	instr, line, ok := fgcAccessibleItinerary(context.Background(), "Pl. Catalunya", "Gràcia")
+	if !ok || line != "L6" || instr != "Rampa i ascensor" {
+		t.Fatalf("cached lookup failed: ok=%v line=%q instr=%q", ok, line, instr)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected cache hit with 1 total upstream call, got %d", got)
+	}
+}
+
+func TestFgcAccessibility429RetryAfterActivatesSharedCooldown(t *testing.T) {
+	var accessCalls atomic.Int32
+	var ridershipCalls atomic.Int32
+	var return429 atomic.Bool
+	return429.Store(true)
+
+	accessSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accessCalls.Add(1)
+		if return429.Load() {
+			w.Header().Set("Retry-After", "45")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"linea":"S2","solucion_1":"Accés adaptat"}]}`))
+	}))
+	defer accessSrv.Close()
+
+	ridershipSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ridershipCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"any":"2024","linia":"BV","estacio":"GRÀCIA","total":1000}]}`))
+	}))
+	defer ridershipSrv.Close()
+
+	resetFgcMetaTestState(t, accessSrv.URL+"?limit=1", ridershipSrv.URL+"?limit=100")
+	baseNow := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	advanceClock := withUpstreamGuardClock(t, baseNow)
+
+	// 1. Trigger 429 with Retry-After: 45 on accessibility fetcher.
+	if _, _, ok := fgcAccessibleItinerary(context.Background(), "Gràcia", "Sant Cugat"); ok {
+		t.Fatal("expected found=false on HTTP 429")
+	}
+	if !upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		t.Fatal("expected upstreamGuard cooldown to activate on HTTP 429")
+	}
+	if rem := upstreamGuard.cooldownRemaining(fgcMetaBackoffKey); rem < 45*time.Second {
+		t.Fatalf("cooldownRemaining = %v, want >= 45s", rem)
+	}
+
+	// 2. Subsequent accessibility and ridership fetches during cooldown must be suppressed.
+	if _, _, ok := fgcAccessibleItinerary(context.Background(), "Gràcia", "Sant Cugat"); ok {
+		t.Fatal("expected found=false during active cooldown")
+	}
+	refreshFgcRidership(context.Background(), "")
+	if accessCalls.Load() != 1 {
+		t.Fatalf("expected cooldown to suppress accessibility fetch (calls=1), got %d", accessCalls.Load())
+	}
+	if ridershipCalls.Load() != 0 {
+		t.Fatalf("expected shared cooldown to suppress ridership fetch (calls=0), got %d", ridershipCalls.Load())
+	}
+
+	// 3. Advance clock past cooldown and allow HTTP 200; verify transient 429 was not negatively cached.
+	return429.Store(false)
+	advanceClock(46 * time.Second)
+
+	instr, line, ok := fgcAccessibleItinerary(context.Background(), "Gràcia", "Sant Cugat")
+	if !ok || line != "S2" || instr != "Accés adaptat" {
+		t.Fatalf("expected fetch to succeed after cooldown expiry, got ok=%v line=%q instr=%q", ok, line, instr)
+	}
+	if accessCalls.Load() != 2 {
+		t.Fatalf("expected 2 total accessibility calls after cooldown expiry, got %d", accessCalls.Load())
+	}
+	if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		t.Fatal("expected recordSuccess to clear upstreamGuard cooldown")
+	}
+}
+
+func TestFgcRidership429StopsPaginationAndActivatesSharedCooldown(t *testing.T) {
+	var ridershipCalls atomic.Int32
+	var accessCalls atomic.Int32
+	var failPage1 atomic.Bool
+	failPage1.Store(true)
+
+	// Build a full 100-row page so refreshFgcRidership attempts page 1 (offset=100).
+	var rows100 strings.Builder
+	rows100.WriteString(`{"results":[`)
+	for i := 0; i < 100; i++ {
+		if i > 0 {
+			rows100.WriteByte(',')
+		}
+		fmt.Fprintf(&rows100, `{"any":"2024","linia":"BV","estacio":"EST_%03d","total":%d}`, i, 1000+i)
+	}
+	rows100.WriteString(`]}`)
+	page0Body := []byte(rows100.String())
+
+	ridershipSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ridershipCalls.Add(1)
+		offset := r.URL.Query().Get("offset")
+		if offset == "" {
+			w.Header().Set("Content-Type", "application/json")
+			if failPage1.Load() {
+				_, _ = w.Write(page0Body)
+			} else {
+				_, _ = w.Write([]byte(`{"results":[{"any":"2024","linia":"BV","estacio":"GRÀCIA","total":3251842}]}`))
+			}
+			return
+		}
+		if offset == "100" && failPage1.Load() {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		t.Errorf("unexpected pagination request after 429: offset=%q", offset)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ridershipSrv.Close()
+
+	accessSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accessCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"linea":"S1","solucion_1":"OK"}]}`))
+	}))
+	defer accessSrv.Close()
+
+	resetFgcMetaTestState(t, accessSrv.URL+"?limit=1", ridershipSrv.URL+"?limit=100")
+	baseNow := time.Date(2026, 12, 16, 13, 0, 0, 0, time.UTC)
+	advanceClock := withUpstreamGuardClock(t, baseNow)
+
+	// Page 0 succeeds (100 rows), page 1 returns 429 with Retry-After: 60 -> pagination stops immediately.
+	refreshFgcRidership(context.Background(), "")
+	if got := ridershipCalls.Load(); got != 2 {
+		t.Fatalf("expected pagination to stop at page 1 (2 calls), got %d", got)
+	}
+	if !upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		t.Fatal("expected upstreamGuard cooldown to activate after ridership 429")
+	}
+	if rem := upstreamGuard.cooldownRemaining(fgcMetaBackoffKey); rem < 60*time.Second {
+		t.Fatalf("cooldownRemaining = %v, want >= 60s", rem)
+	}
+
+	// Both accessibility and subsequent ridership calls must be suppressed during cooldown.
+	if _, _, ok := fgcAccessibleItinerary(context.Background(), "Pl. Catalunya", "Terrassa"); ok {
+		t.Fatal("expected accessibility lookup to be suppressed during shared cooldown")
+	}
+	if accessCalls.Load() != 0 {
+		t.Fatalf("expected 0 accessibility upstream calls during shared cooldown, got %d", accessCalls.Load())
+	}
+	fgcRidershipLive.Store(nil)
+	refreshFgcRidership(context.Background(), "")
+	if got := ridershipCalls.Load(); got != 2 {
+		t.Fatalf("expected ridership refresh to be suppressed during cooldown (calls=2), got %d", got)
+	}
+
+	// Advance clock past cooldown -> ridership fetch succeeds and clears cooldown.
+	failPage1.Store(false)
+	advanceClock(61 * time.Second)
+
+	refreshFgcRidership(context.Background(), "")
+	if got := ridershipCalls.Load(); got != 3 {
+		t.Fatalf("expected ridership fetch to resume after cooldown (calls=3), got %d", got)
+	}
+	if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+		t.Fatal("expected successful ridership fetch to clear cooldown")
+	}
+	r, ok := fgcStationRidership("Gràcia")
+	if !ok || r.Total != 3251842 {
+		t.Fatalf("unexpected ridership after recovery: ok=%v r=%+v", ok, r)
+	}
+}
+
+func TestFgcAccessibilityRateLimiterBucket(t *testing.T) {
+	l := newAPILimiter()
+	if l.fgcAccessLimit != 30 {
+		t.Fatalf("expected default fgcAccessLimit=30, got %d", l.fgcAccessLimit)
+	}
+	const ip = "198.51.100.42"
+	for i := 0; i < l.fgcAccessLimit; i++ {
+		if retry := l.allow("GET", "/api/fgc/accessibility", ip); retry != 0 {
+			t.Fatalf("fgc accessibility request %d unexpectedly limited (retry=%d)", i+1, retry)
+		}
+	}
+	if retry := l.allow("GET", "/api/fgc/accessibility", ip); retry == 0 {
+		t.Fatal("expected /api/fgc/accessibility to be rate limited after fgcAccessLimit requests")
+	}
+	// Unrelated general API routes and /api/fgc/ridership remain allowed up to l.limit.
+	if retry := l.allow("GET", "/api/lines", ip); retry != 0 {
+		t.Fatalf("expected /api/lines to remain allowed after fgc accessibility exhaustion, got retry=%d", retry)
+	}
+	if retry := l.allow("GET", "/api/fgc/ridership", ip); retry != 0 {
+		t.Fatalf("expected /api/fgc/ridership to remain allowed after fgc accessibility exhaustion, got retry=%d", retry)
+	}
+}
+
+func TestFgcAccessibilityNilWorldSafe(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"linea":"L7","solucion_1":"Ascensor disponible"}]}`))
+	}))
+	defer ts.Close()
+
+	resetFgcMetaTestState(t, ts.URL+"?limit=1", "")
+
+	s := &Server{} // s.w == nil
+	q, res, rec := makeFgcAccessReq(context.Background(), "Pl. Catalunya", "Av. Tibidabo")
+	if err := s.hFgcAccessibility(q, res); err != nil {
+		t.Fatalf("hFgcAccessibility with nil world returned error: %v", err)
+	}
+	if err := res.flush(); err != nil {
+		t.Fatalf("res.flush: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+}
