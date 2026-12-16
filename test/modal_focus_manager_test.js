@@ -374,6 +374,132 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.match(stopFeaturesJs, /ModalFocusManager/, 'stopFeatures.js delegates zone picker to ModalFocusManager');
   assert.match(planJs, /ModalFocusManager/, 'plan.js delegates guided navigation to ModalFocusManager');
   ok('HTML semantics, CSS .active toggling, and JS ModalFocusManager wiring verified');
+
+  // Line-not-found modal structural & i18n checks
+  const modalStart = appJs.indexOf('showLineNotFoundModal(lineId)');
+  const modalEnd = appJs.indexOf('\n  showLandingView()', modalStart);
+  assert.ok(modalStart >= 0 && modalEnd > modalStart, 'showLineNotFoundModal exists in app.js');
+  const modalSrc = appJs.slice(modalStart, modalEnd);
+
+  assert.match(modalSrc, /overlay\.className\s*=\s*'modal-backdrop line-not-found-backdrop'/, '#line-not-found-overlay uses .modal-backdrop and .line-not-found-backdrop');
+  assert.doesNotMatch(modalSrc, /style\.cssText|style="/, '#line-not-found-overlay has no inline styles');
+  assert.match(modalSrc, /role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="line-not-found-title"[^>]*aria-describedby="line-not-found-desc"/, 'line-not-found dialog sets aria-labelledby and aria-describedby');
+  assert.match(modalSrc, /<div class="line-not-found-icon" aria-hidden="true">/, 'decorative bus-stop emoji is aria-hidden');
+  assert.match(modalSrc, /<h2 id="line-not-found-title"/, 'dialog title has id="line-not-found-title"');
+  assert.match(modalSrc, /<p id="line-not-found-desc"/, 'dialog description has id="line-not-found-desc"');
+  assert.match(modalSrc, /id="line-not-found-back" class="line-not-found-action"/, 'action button uses .line-not-found-action');
+  assert.match(modalSrc, /this\._openModalBackdrop\(\s*overlay,\s*backBtn,\s*\{\s*onClose:\s*closeDialog,\s*fallbackFocus\s*\}\s*\)/, 'showLineNotFoundModal delegates to _openModalBackdrop');
+  assert.match(modalSrc, /this\._closeModalBackdrop\(\s*overlay,\s*\{\s*fallbackFocus\s*\}\s*\)/, 'closeDialog delegates to _closeModalBackdrop');
+  assert.doesNotMatch(modalSrc, /document\.addEventListener\(\s*'keydown'/, 'showLineNotFoundModal has no standalone keydown listener');
+  assert.doesNotMatch(modalSrc, /navigator\.language/, 'showLineNotFoundModal does not read navigator.language');
+  assert.match(appJs, /_getLineNotFoundCopy[\s\S]*?app\.lineNotFoundTitle[\s\S]*?app\.lineNotFoundBody[\s\S]*?app\.lineNotFoundAction/, 'app.js localizes line-not-found copy via ArriboI18n keys');
+  assert.match(appJs, /document\.addEventListener\(\s*'arribo:lang'[\s\S]*?this\._syncLineNotFoundModal/, 'arribo:lang listener refreshes open line-not-found modal');
+  assert.match(css, /\.line-not-found-backdrop\s*\{/, 'base.css defines .line-not-found-backdrop');
+  assert.match(css, /\.line-not-found-card\s*\{/, 'base.css defines .line-not-found-card');
+  assert.match(css, /\.line-not-found-action\s*\{/, 'base.css defines .line-not-found-action');
+  ok('#line-not-found-overlay ARIA, ModalFocusManager delegation, i18n wiring, and CSS classes verified');
+}
+
+// 4. Runtime test: #line-not-found-overlay opens on initial load (no trigger), traps Tab,
+// and restores focus to #landing-hero-search-input via fallbackFocus on Escape
+{
+  const dom = createMockDOM();
+  const header = dom.makeNode('HEADER');
+  const main = dom.makeNode('MAIN', 'main-content');
+  const heroInput = dom.makeNode('INPUT', 'landing-hero-search-input');
+  main.appendChild(heroInput);
+  dom.body.appendChild(header);
+  dom.body.appendChild(main);
+
+  const { ModalFocusManager, flushFrames } = loadUtils(dom);
+
+  const overlay = dom.makeNode('DIV', 'line-not-found-overlay');
+  const backBtn = dom.makeNode('BUTTON', 'line-not-found-back');
+  overlay.appendChild(backBtn);
+  dom.body.appendChild(overlay);
+
+  const fallbackFocus = () => dom.document.getElementById('landing-hero-search-input');
+  let removed = false;
+  const closeDialog = () => {
+    ModalFocusManager.close(overlay, { fallbackFocus });
+    removed = true;
+  };
+
+  // No trigger element held focus on initial page load
+  dom.document.activeElement = dom.body;
+  ModalFocusManager.open(overlay, { initialFocus: backBtn, onClose: closeDialog, fallbackFocus });
+  flushFrames();
+
+  assert.equal(overlay.classList.contains('active'), true, 'line-not-found overlay activates');
+  assert.equal(header.inert, true, 'header is inert while line-not-found modal is open');
+  assert.equal(main.inert, true, 'main landmark is inert while line-not-found modal is open');
+  assert.equal(dom.document.activeElement, backBtn, 'focus moves to #line-not-found-back');
+
+  const tabEv = keyEvent('Tab');
+  dom.document.dispatchEvent('keydown', tabEv);
+  assert.equal(tabEv.defaultPrevented, true, 'Tab wraps inside single-button line-not-found modal');
+  assert.equal(dom.document.activeElement, backBtn, 'Tab keeps focus on #line-not-found-back');
+
+  const escEv = keyEvent('Escape');
+  dom.document.dispatchEvent('keydown', escEv);
+  assert.equal(removed, true, 'Escape invokes closeDialog');
+  assert.equal(header.inert, false, 'header inert cleared on Escape');
+  assert.equal(main.inert, false, 'main inert cleared on Escape');
+  assert.equal(dom.document.activeElement, heroInput, 'Escape moves focus to #landing-hero-search-input via fallbackFocus');
+  ok('#line-not-found-overlay runtime inert isolation, Tab trap, and Escape fallbackFocus verified');
+}
+
+// 5. Runtime test: ArriboI18n line-not-found keys resolve and interpolate across ca, es, and en
+{
+  const expected = {
+    ca: {
+      title: 'Línia no trobada',
+      body: 'La línia «L99» no existeix o ja no està disponible.',
+      action: 'Veure totes les línies'
+    },
+    es: {
+      title: 'Línea no encontrada',
+      body: 'La línea «L99» no existe o ya no está disponible.',
+      action: 'Ver todas las líneas'
+    },
+    en: {
+      title: 'Line not found',
+      body: 'Line "L99" does not exist or is no longer available.',
+      action: 'View all lines'
+    }
+  };
+
+  for (const locale of ['ca', 'es', 'en']) {
+    const sandbox = {
+      window: null,
+      document: {
+        readyState: 'complete',
+        documentElement: { lang: locale },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        addEventListener() {},
+        dispatchEvent() {}
+      },
+      localStorage: {
+        getItem(k) { return k === 'arribo_lang' ? locale : null; },
+        setItem() {}
+      },
+      navigator: { language: locale, languages: [locale] },
+      CustomEvent: function CustomEvent(type, opts) { this.type = type; this.detail = opts?.detail; },
+      console, Object, Array, String, Number, Boolean, RegExp, Promise
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(read(`public/js/i18n-${locale}.js`), sandbox, { filename: `public/js/i18n-${locale}.js` });
+    vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
+
+    assert.equal(sandbox.ArriboI18n.lang, locale, `ArriboI18n initialized to ${locale}`);
+    assert.equal(sandbox.ArriboI18n.t('app.lineNotFoundTitle'), expected[locale].title, `${locale} title matches`);
+    assert.equal(sandbox.ArriboI18n.t('app.lineNotFoundBody', { lineId: 'L99' }), expected[locale].body, `${locale} body interpolates {lineId}`);
+    assert.equal(sandbox.ArriboI18n.t('app.lineNotFoundAction'), expected[locale].action, `${locale} action matches`);
+  }
+  ok('ArriboI18n line-not-found keys and {lineId} interpolation verified across ca, es, and en');
 }
 
 console.log('🎉 ALL MODAL FOCUS MANAGER ASSERTIONS PASSED!');

@@ -26,7 +26,7 @@ const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
-const CEILING = { hex: 277, rgba: 345, lightRules: 21, inlineStyles: 653 };
+const CEILING = { hex: 277, rgba: 345, lightRules: 21, inlineStyles: 609 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -159,7 +159,26 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     '.stop-drilldown-line-badge must pair background with var(--line-color, var(--action))');
   assert.match(badgeCss, /color\s*:\s*var\(--line-ink,\s*var\(--on-action\)\)\s*;/,
     '.stop-drilldown-line-badge must pair color with var(--line-ink, var(--on-action))');
-  ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge pairs background and ink tokens`);
+
+  const lineNotFoundActionCss = getRuleBodies('.line-not-found-action').join('\n');
+  assert.ok(lineNotFoundActionCss.length > 0, 'missing CSS rule for .line-not-found-action');
+  assert.match(lineNotFoundActionCss, /background\s*:\s*var\(--action\)\s*;/,
+    '.line-not-found-action must use background: var(--action)');
+  assert.match(lineNotFoundActionCss, /color\s*:\s*var\(--on-action\)\s*;/,
+    '.line-not-found-action must use color: var(--on-action)');
+  assert.ok(!/(?:^|;)\s*color\s*:\s*(?:#[0-9a-fA-F]{3,8}\b|white\b)/i.test(lineNotFoundActionCss),
+    '.line-not-found-action must not hardcode a foreground color');
+  const lineNotFoundHoverCss = getRuleBodies('.line-not-found-action:hover').join('\n');
+  assert.ok(lineNotFoundHoverCss.length > 0, 'missing CSS rule for .line-not-found-action:hover');
+  assert.match(lineNotFoundHoverCss, /background\s*:\s*var\(--action-hover\)\s*;/,
+    '.line-not-found-action:hover must use background: var(--action-hover)');
+  assert.match(lineNotFoundHoverCss, /color\s*:\s*var\(--on-action\)\s*;/,
+    '.line-not-found-action:hover must keep color: var(--on-action)');
+  const lineNotFoundFocusCss = getRuleBodies('.line-not-found-action:focus-visible').join('\n');
+  assert.ok(lineNotFoundFocusCss.length > 0, 'missing CSS rule for .line-not-found-action:focus-visible');
+  assert.match(lineNotFoundFocusCss, /outline\s*:\s*2px\s+solid\s+var\(--focus-ring\)\s*;/,
+    '.line-not-found-action:focus-visible must use outline: 2px solid var(--focus-ring)');
+  ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge and .line-not-found-action pair semantic tokens`);
 }
 
 // 3. One radius scale, one nav style, flat primary buttons.

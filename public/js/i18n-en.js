@@ -1849,6 +1849,9 @@
   'alarm.dismiss': '✓ Got it, I arrived',
   // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
   'app.dirN': 'Direction {id}',
+  'app.lineNotFoundTitle': 'Line not found',
+  'app.lineNotFoundBody': 'Line "{lineId}" does not exist or is no longer available.',
+  'app.lineNotFoundAction': 'View all lines',
   'app.disruptionsLoading': 'Loading live service notices...',
   'app.disruptionsError': 'Error loading incidents: {err}',
   'app.disruptionsEmpty': 'No incidents found for this filter.',
