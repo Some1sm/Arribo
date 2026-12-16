@@ -1,0 +1,1103 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+
+func pollTestFeed(ts uint64, entities ...[]byte) []byte {
+	var header []byte
+	header = append(header, encStringField(1, "2.0")...)
+	header = append(header, encVarintField(3, ts)...)
+	feed := encMsgField(1, header)
+	for _, e := range entities {
+		feed = append(feed, encMsgField(2, e)...)
+	}
+	return feed
+}
+
+func pollTestTripEntity(id, tripID, routeID string, schedRel int, delay *int32, vehID, vehLabel string, deleted bool, stops ...[]byte) []byte {
+	var td []byte
+	if tripID != "" {
+		td = append(td, encStringField(1, tripID)...)
+	}
+	if routeID != "" {
+		td = append(td, encStringField(5, routeID)...)
+	}
+	if schedRel != 0 {
+		td = append(td, encVarintField(4, uint64(schedRel))...)
+	}
+	var tu []byte
+	tu = append(tu, encMsgField(1, td)...)
+	for _, s := range stops {
+		tu = append(tu, encMsgField(2, s)...)
+	}
+	if vehID != "" || vehLabel != "" {
+		var vd []byte
+		if vehID != "" {
+			vd = append(vd, encStringField(1, vehID)...)
+		}
+		if vehLabel != "" {
+			vd = append(vd, encStringField(2, vehLabel)...)
+		}
+		tu = append(tu, encMsgField(3, vd)...)
+	}
+	if delay != nil {
+		tu = append(tu, encInt32Field(5, *delay)...)
+	}
+	var ent []byte
+	ent = append(ent, encStringField(1, id)...)
+	if deleted {
+		ent = append(ent, encVarintField(2, 1)...)
+	}
+	ent = append(ent, encMsgField(3, tu)...)
+	return ent
+}
+
+func pollTestStopTimeUpdate(stopID string, arrDelay *int32, arrTime *int64, depDelay *int32, depTime *int64) []byte {
+	var stu []byte
+	if arrDelay != nil || arrTime != nil {
+		var ev []byte
+		if arrDelay != nil {
+			ev = append(ev, encInt32Field(1, *arrDelay)...)
+		}
+		if arrTime != nil {
+			ev = append(ev, encInt64Field(2, *arrTime)...)
+		}
+		stu = append(stu, encMsgField(2, ev)...)
+	}
+	if depDelay != nil || depTime != nil {
+		var ev []byte
+		if depDelay != nil {
+			ev = append(ev, encInt32Field(1, *depDelay)...)
+		}
+		if depTime != nil {
+			ev = append(ev, encInt64Field(2, *depTime)...)
+		}
+		stu = append(stu, encMsgField(3, ev)...)
+	}
+	if stopID != "" {
+		stu = append(stu, encStringField(4, stopID)...)
+	}
+	return stu
+}
+
+func pollTestVehicleEntity(id, tripID, routeID, vehID, vehLabel, stopID string, hasPos bool, lat, lon float32, status *int, ts *uint64, deleted bool) []byte {
+	var vp []byte
+	if tripID != "" || routeID != "" {
+		var td []byte
+		if tripID != "" {
+			td = append(td, encStringField(1, tripID)...)
+		}
+		if routeID != "" {
+			td = append(td, encStringField(5, routeID)...)
+		}
+		vp = append(vp, encMsgField(1, td)...)
+	}
+	if hasPos {
+		pos := append(encFloatField(1, lat), encFloatField(2, lon)...)
+		vp = append(vp, encMsgField(2, pos)...)
+	}
+	if status != nil {
+		vp = append(vp, encVarintField(4, uint64(*status))...)
+	}
+	if ts != nil {
+		vp = append(vp, encVarintField(5, *ts)...)
+	}
+	if stopID != "" {
+		vp = append(vp, encStringField(7, stopID)...)
+	}
+	if vehID != "" || vehLabel != "" {
+		var vd []byte
+		if vehID != "" {
+			vd = append(vd, encStringField(1, vehID)...)
+		}
+		if vehLabel != "" {
+			vd = append(vd, encStringField(2, vehLabel)...)
+		}
+		vp = append(vp, encMsgField(8, vd)...)
+	}
+	var ent []byte
+	ent = append(ent, encStringField(1, id)...)
+	if deleted {
+		ent = append(ent, encVarintField(2, 1)...)
+	}
+	ent = append(ent, encMsgField(4, vp)...)
+	return ent
+}
+
+func i32Ptr(v int32) *int32   { return &v }
+func i64Ptr(v int64) *int64   { return &v }
+func u64Ptr(v uint64) *uint64 { return &v }
+func intPtrVal(v int) *int    { return &v }
+
+func TestTripUpdateDelay(t *testing.T) {
+	cases := []struct {
+		name string
+		tu   *TripUpdate
+		want *int32
+	}{
+		{
+			name: "top-level delay takes precedence",
+			tu: &TripUpdate{
+				Delay: i32Ptr(180),
+				StopTimeUpdates: []StopTimeUpdate{
+					{Arrival: &StopTimeEvent{Delay: i32Ptr(60)}},
+				},
+			},
+			want: i32Ptr(180),
+		},
+		{
+			name: "fallback to first stop arrival delay",
+			tu: &TripUpdate{
+				StopTimeUpdates: []StopTimeUpdate{
+					{
+						Arrival:   &StopTimeEvent{Delay: i32Ptr(-45)},
+						Departure: &StopTimeEvent{Delay: i32Ptr(15)},
+					},
+				},
+			},
+			want: i32Ptr(-45),
+		},
+		{
+			name: "fallback to first stop departure delay when arrival has none",
+			tu: &TripUpdate{
+				StopTimeUpdates: []StopTimeUpdate{
+					{
+						Arrival:   &StopTimeEvent{Time: i64Ptr(1700000100)},
+						Departure: &StopTimeEvent{Delay: i32Ptr(90)},
+					},
+				},
+			},
+			want: i32Ptr(90),
+		},
+		{
+			name: "scans across StopTimeUpdates until non-nil delay",
+			tu: &TripUpdate{
+				StopTimeUpdates: []StopTimeUpdate{
+					{StopID: "S1", Arrival: &StopTimeEvent{Time: i64Ptr(1700000100)}},
+					{StopID: "S2"},
+					{StopID: "S3", Departure: &StopTimeEvent{Delay: i32Ptr(240)}},
+					{StopID: "S4", Arrival: &StopTimeEvent{Delay: i32Ptr(300)}},
+				},
+			},
+			want: i32Ptr(240),
+		},
+		{
+			name: "no delay anywhere returns nil",
+			tu: &TripUpdate{
+				StopTimeUpdates: []StopTimeUpdate{
+					{StopID: "S1", Arrival: &StopTimeEvent{Time: i64Ptr(1700000100)}},
+				},
+			},
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tripUpdateDelay(tc.tu)
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("got %d, want nil", *got)
+				}
+				return
+			}
+			if got == nil || *got != *tc.want {
+				t.Fatalf("got %v, want %d", got, *tc.want)
+			}
+		})
+	}
+}
+
+func TestPollTrips(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nil tripURL is a no-op", func(t *testing.T) {
+		p := &rtPoller{src: rtSource{AgencyID: "test_nil", Mode: "rail", noHistory: true}}
+		p.pollTrips(ctx)
+		if p.trip != nil || p.terr != "" || p.trips != 0 {
+			t.Fatalf("expected untouched poller, got trip=%v terr=%q trips=%d", p.trip, p.terr, p.trips)
+		}
+	})
+
+	const feedTS uint64 = 1795500000
+	soonTime := int64(feedTS + 600)   // +10 min (within 30 min window)
+	farTime := int64(feedTS + 3600*2) // +2 hours (outside 30 min window)
+
+	validFeed := pollTestFeed(feedTS,
+		// Active trip with top-level delay, stops, and vehicle label (soon).
+		pollTestTripEntity("E1", "T1", "R1", 0, i32Ptr(120), "V1", "BUS-101", false,
+			pollTestStopTimeUpdate("S1", nil, &soonTime, nil, nil),
+			pollTestStopTimeUpdate("", nil, nil, nil, nil),
+			pollTestStopTimeUpdate("S2", nil, nil, nil, nil),
+		),
+		// Active trip with fallback delay in second stop and vehicle ID fallback (no label).
+		pollTestTripEntity("E2", "T2", "R1", 0, nil, "V2", "", false,
+			pollTestStopTimeUpdate("S10", nil, &soonTime, nil, nil),
+			pollTestStopTimeUpdate("S11", nil, nil, i32Ptr(75), nil),
+		),
+		// Active trip outside 30-min window: should NOT be added to tripVehicles.
+		pollTestTripEntity("E3", "T3", "R1", 0, i32Ptr(30), "V3", "BUS-FAR", false,
+			pollTestStopTimeUpdate("S20", nil, &farTime, nil, nil),
+		),
+		// Canceled trip: counted in total and canceled, excluded from delays/stops/vehicles.
+		pollTestTripEntity("E4", "T_CAN", "R1", gtfsTripCanceled, i32Ptr(999), "V4", "BUS-CAN", false,
+			pollTestStopTimeUpdate("S30", nil, &soonTime, nil, nil),
+		),
+		// Deleted entity: ignored completely.
+		pollTestTripEntity("E5", "T_DEL", "R1", 0, i32Ptr(50), "V5", "BUS-DEL", true),
+		// Empty trip ID: ignored completely.
+		pollTestTripEntity("E6", "", "R1", 0, i32Ptr(50), "", "", false),
+	)
+
+	recoveryFeed := pollTestFeed(feedTS+30,
+		pollTestTripEntity("E1", "T_REC", "R2", 0, i32Ptr(-15), "V9", "BUS-9", false,
+			pollTestStopTimeUpdate("S99", nil, i64Ptr(int64(feedTS+300)), nil, nil),
+		),
+	)
+
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			_, _ = w.Write(validFeed)
+		case 1:
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		case 2:
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		case 3:
+			// Corrupted protobuf (invalid field number 0).
+			_, _ = w.Write([]byte{0x00, 0xff})
+		case 4:
+			// Empty body (HTTP 200 with 0 bytes).
+			w.WriteHeader(http.StatusOK)
+		case 5:
+			_, _ = w.Write(recoveryFeed)
+		}
+	}))
+	defer srv.Close()
+
+	// vehicleURL == nil enables tripVehicles population.
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:  "test_trips",
+			Mode:      "bus",
+			tripURL:   fixedURL(srv.URL),
+			noHistory: true,
+		},
+	}
+
+	// Step 1: Initial valid poll.
+	mode.Store(0)
+	p.pollTrips(ctx)
+	if p.terr != "" {
+		t.Fatalf("unexpected trips err: %q", p.terr)
+	}
+	if p.trips != 4 {
+		t.Fatalf("trips = %d, want 4", p.trips)
+	}
+	if p.trip["T1"] != 120 || p.trip["T2"] != 75 || p.trip["T3"] != 30 {
+		t.Fatalf("unexpected delays: %v", p.trip)
+	}
+	if _, has := p.trip["T_CAN"]; has {
+		t.Errorf("canceled trip must not have a delay")
+	}
+	if _, has := p.trip["T_DEL"]; has {
+		t.Errorf("deleted trip must not have a delay")
+	}
+	if !p.canceled["T_CAN"] || len(p.canceled) != 1 {
+		t.Errorf("unexpected canceled map: %v", p.canceled)
+	}
+	if got := strings.Join(p.tripStops["T1"], ","); got != "S1,S2" {
+		t.Errorf("tripStops[T1] = %q, want S1,S2", got)
+	}
+	if got := strings.Join(p.tripStops["T2"], ","); got != "S10,S11" {
+		t.Errorf("tripStops[T2] = %q, want S10,S11", got)
+	}
+	if p.tripVehicles["T1"] != "BUS-101" || p.tripVehicles["T2"] != "V2" {
+		t.Errorf("unexpected tripVehicles: %v", p.tripVehicles)
+	}
+	if _, has := p.tripVehicles["T3"]; has {
+		t.Errorf("far-future trip T3 should not be in tripVehicles: %v", p.tripVehicles)
+	}
+
+	// Step 2: Error responses must retain prior good state and record p.terr.
+	errCases := []struct {
+		name    string
+		mode    int32
+		wantSub string
+	}{
+		{"HTTP 429", 1, "HTTP 429"},
+		{"HTTP 503", 2, "HTTP 503"},
+		{"corrupted protobuf", 3, "invalid field number 0"},
+	}
+	for _, tc := range errCases {
+		t.Run("retains state on "+tc.name, func(t *testing.T) {
+			mode.Store(tc.mode)
+			p.pollTrips(ctx)
+			if !strings.Contains(p.terr, tc.wantSub) {
+				t.Fatalf("p.terr = %q, want substring %q", p.terr, tc.wantSub)
+			}
+			if p.trip["T1"] != 120 || p.trip["T2"] != 75 || !p.canceled["T_CAN"] || p.trips != 4 {
+				t.Fatalf("prior state not retained: trip=%v canceled=%v trips=%d", p.trip, p.canceled, p.trips)
+			}
+		})
+	}
+
+	// Step 3: Empty body (HTTP 200 with 0 bytes) decodes as an empty FeedMessage
+	// without error; verify it does not panic and clears p.terr.
+	mode.Store(4)
+	p.pollTrips(ctx)
+	if p.terr != "" {
+		t.Fatalf("empty 200 body set unexpected error: %q", p.terr)
+	}
+	if p.trips != 0 || len(p.trip) != 0 {
+		t.Fatalf("empty 200 body expected 0 trips/delays, got trips=%d trip=%v", p.trips, p.trip)
+	}
+
+	// Step 4: Trigger an error again, then verify recovery clears p.terr and replaces state.
+	mode.Store(2)
+	p.pollTrips(ctx)
+	if p.terr != "HTTP 503" {
+		t.Fatalf("expected HTTP 503 before recovery, got %q", p.terr)
+	}
+	mode.Store(5)
+	p.pollTrips(ctx)
+	if p.terr != "" {
+		t.Fatalf("recovery did not clear p.terr: %q", p.terr)
+	}
+	if p.trips != 1 || p.trip["T_REC"] != -15 || len(p.canceled) != 0 {
+		t.Fatalf("unexpected recovered state: trips=%d trip=%v canceled=%v", p.trips, p.trip, p.canceled)
+	}
+	if p.tripVehicles["T_REC"] != "BUS-9" {
+		t.Errorf("recovered tripVehicles = %v", p.tripVehicles)
+	}
+
+	// Step 5: With timetable and noHistory=false, verify computed delays,
+	// canceled trip queuing, and visit tracking integration.
+	t.Run("computed delay and history queuing with timetable", func(t *testing.T) {
+		tt := openRailTestTimetable(t)
+		ref, err := gtfsServiceDayRef("20261123")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Trip "long" in openRailTestTimetable reaches stop B at 09:05:00.
+		predB := ref.Unix() + 9*3600 + 5*60 + 180 // +180s delay
+		var tdLong []byte
+		tdLong = append(tdLong, encStringField(1, "long")...)
+		tdLong = append(tdLong, encStringField(3, "20261123")...)
+		var tuLong []byte
+		tuLong = append(tuLong, encMsgField(1, tdLong)...)
+		tuLong = append(tuLong, encMsgField(2, pollTestStopTimeUpdate("B", nil, &predB, nil, nil))...)
+		entLong := append(encStringField(1, "E_COMP"), encMsgField(3, tuLong)...)
+
+		var tdCan []byte
+		tdCan = append(tdCan, encStringField(1, "back")...)
+		tdCan = append(tdCan, encStringField(3, "20261123")...)
+		tdCan = append(tdCan, encVarintField(4, gtfsTripCanceled)...)
+		entCan := append(encStringField(1, "E_CAN"), encMsgField(3, encMsgField(1, tdCan))...)
+
+		histFeed := pollTestFeed(uint64(ref.Unix()+9*3600), entLong, entCan)
+		hsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(histFeed)
+		}))
+		defer hsrv.Close()
+
+		hp := &rtPoller{
+			src: rtSource{
+				AgencyID:  "fgc_hist_test",
+				Mode:      "rail",
+				tripURL:   fixedURL(hsrv.URL),
+				noHistory: false,
+			},
+			tt: tt,
+		}
+		hp.pollTrips(ctx)
+		if hp.terr != "" {
+			t.Fatalf("unexpected err: %q", hp.terr)
+		}
+		if hp.computed != 1 || !hp.computedTrips["long"] || hp.trip["long"] != 180 {
+			t.Fatalf("expected computed delay 180 for long, got computed=%d trip=%v computedTrips=%v", hp.computed, hp.trip, hp.computedTrips)
+		}
+		if !hp.canceled["back"] || len(hp.pendingCancels) != 1 {
+			t.Fatalf("expected queued cancel for back, got canceled=%v pendingCancels=%+v", hp.canceled, hp.pendingCancels)
+		}
+	})
+}
+
+func TestPollVehicles(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nil vehicleURL publishes synthVehicles and trip state", func(t *testing.T) {
+		p := &rtPoller{
+			src:           rtSource{AgencyID: "tram_test", Mode: "tram"},
+			trip:          map[string]int32{"T1": 45},
+			trips:         1,
+			canceled:      map[string]bool{"T_CAN": true},
+			tripStops:     map[string][]string{"T1": {"S1", "S2"}},
+			tripVehicles:  map[string]string{"T1": "TRAM-1"},
+			synthVehicles: []rtVehicle{{AgencyID: "tram_test", VehicleID: "TRAM-1", TripID: "T1", Lat: 41.39, Lon: 2.16}},
+			tripFeedTS:    1795500100,
+		}
+		p.pollVehicles(ctx)
+		snap := p.snap.Load()
+		if snap == nil {
+			t.Fatal("expected non-nil snapshot")
+		}
+		if len(snap.Vehicles) != 1 || snap.Vehicles[0].VehicleID != "TRAM-1" {
+			t.Fatalf("unexpected synth vehicles: %+v", snap.Vehicles)
+		}
+		if snap.FeedTimestamp != 1795500100 || snap.TripDelays["T1"] != 45 || !snap.Canceled["T_CAN"] || snap.TripVehicles["T1"] != "TRAM-1" {
+			t.Fatalf("unexpected snapshot metadata: %+v", snap)
+		}
+	})
+
+	t.Run("filtering delay join degradation and recovery", func(t *testing.T) {
+		const ts1 uint64 = 1795501000
+		const ts2 uint64 = 1795501030
+
+		validFeed := pollTestFeed(ts1,
+			// In Catalonia (Barcelona) with matching trip delay (computed=true).
+			pollTestVehicleEntity("V1", "T1", "R2", "VEH-1", "R2-101", "ST1", true, 41.385, 2.173, intPtrVal(1), u64Ptr(ts1-5), false),
+			// In Catalonia (Girona) with no matching trip delay.
+			pollTestVehicleEntity("V2", "T_NODELAY", "R11", "VEH-2", "R11-202", "ST2", true, 41.980, 2.820, intPtrVal(2), u64Ptr(ts1-2), false),
+			// Outside Catalonia (Madrid): filtered out by cataloniaBounds.
+			pollTestVehicleEntity("V3", "T3", "C1", "VEH-3", "C1-303", "ST3", true, 40.416, -3.703, intPtrVal(0), u64Ptr(ts1-1), false),
+			// Deleted entity: skipped.
+			pollTestVehicleEntity("V4", "T4", "R1", "VEH-4", "R1-404", "ST4", true, 41.400, 2.190, nil, nil, true),
+			// Nil position: skipped.
+			pollTestVehicleEntity("V5", "T5", "R1", "VEH-5", "R1-505", "ST5", false, 0, 0, nil, nil, false),
+		)
+
+		recoveryFeed := pollTestFeed(ts2,
+			pollTestVehicleEntity("V9", "T1", "R2", "VEH-9", "R2-909", "ST9", true, 41.450, 2.250, intPtrVal(0), u64Ptr(ts2-1), false),
+		)
+
+		var mode atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch mode.Load() {
+			case 0:
+				_, _ = w.Write(validFeed)
+			case 1:
+				http.Error(w, "down", http.StatusServiceUnavailable)
+			case 2:
+				_, _ = w.Write([]byte{0x00, 0x01}) // corrupt protobuf
+			case 3:
+				_, _ = w.Write(recoveryFeed)
+			}
+		}))
+		defer srv.Close()
+
+		p := &rtPoller{
+			src: rtSource{
+				AgencyID:   "renfe_test",
+				Mode:       "rail",
+				vehicleURL: fixedURL(srv.URL),
+				bounds:     &cataloniaBounds,
+				noHistory:  true,
+			},
+			trip:          map[string]int32{"T1": 180},
+			trips:         1,
+			computed:      1,
+			computedTrips: map[string]bool{"T1": true},
+		}
+		units := map[string]fgcUnit{"VEH-1": {Series: "113"}}
+		p.geotren.Store(&units)
+		p.renfeMap.Store(&renfeMapSnapshot{})
+
+		// Step 1: Valid vehicle poll.
+		mode.Store(0)
+		p.pollVehicles(ctx)
+		snap := p.snap.Load()
+		if snap == nil || snap.VehiclesErr != "" {
+			t.Fatalf("expected clean snapshot, got %+v", snap)
+		}
+		if snap.FeedTimestamp != ts1 || len(snap.Vehicles) != 2 {
+			t.Fatalf("expected 2 in-bounds vehicles at ts %d, got %d at %d: %+v", ts1, len(snap.Vehicles), snap.FeedTimestamp, snap.Vehicles)
+		}
+		v1 := snap.Vehicles[0]
+		if v1.VehicleID != "VEH-1" || v1.Label != "R2-101" || v1.TripID != "T1" || v1.RouteID != "R2" ||
+			v1.StopID != "ST1" || v1.CurrentStatus != "STOPPED_AT" || v1.ObservedAt != int64(ts1-5) ||
+			!v1.HasDelayFromTripUpdate || v1.DelaySec == nil || *v1.DelaySec != 180 || !v1.DelayComputed {
+			t.Fatalf("unexpected v1: %+v", v1)
+		}
+		v2 := snap.Vehicles[1]
+		if v2.VehicleID != "VEH-2" || v2.HasDelayFromTripUpdate || v2.DelaySec != nil || v2.CurrentStatus != "IN_TRANSIT_TO" {
+			t.Fatalf("unexpected v2: %+v", v2)
+		}
+		if snap.Units["VEH-1"].Series != "113" || snap.RenfeMap == nil {
+			t.Errorf("expected geotren units and renfeMap carried on snapshot")
+		}
+
+		// Step 2: HTTP 503 preserves prev.Vehicles and FeedTimestamp, records VehiclesErr.
+		mode.Store(1)
+		p.pollVehicles(ctx)
+		snap = p.snap.Load()
+		if snap.VehiclesErr != "HTTP 503" {
+			t.Fatalf("VehiclesErr = %q, want HTTP 503", snap.VehiclesErr)
+		}
+		if len(snap.Vehicles) != 2 || snap.Vehicles[0].VehicleID != "VEH-1" || snap.FeedTimestamp != ts1 {
+			t.Fatalf("previous vehicles not preserved on HTTP 503: %+v", snap)
+		}
+
+		// Step 3: Decode error preserves prev.Vehicles and FeedTimestamp, records VehiclesErr.
+		mode.Store(2)
+		p.pollVehicles(ctx)
+		snap = p.snap.Load()
+		if !strings.Contains(snap.VehiclesErr, "invalid field number 0") {
+			t.Fatalf("VehiclesErr = %q, want decode error", snap.VehiclesErr)
+		}
+		if len(snap.Vehicles) != 2 || snap.FeedTimestamp != ts1 {
+			t.Fatalf("previous vehicles not preserved on decode error: %+v", snap)
+		}
+
+		// Step 4: Recovery clears VehiclesErr and publishes new vehicles.
+		mode.Store(3)
+		p.pollVehicles(ctx)
+		snap = p.snap.Load()
+		if snap.VehiclesErr != "" {
+			t.Fatalf("recovery did not clear VehiclesErr: %q", snap.VehiclesErr)
+		}
+		if len(snap.Vehicles) != 1 || snap.Vehicles[0].VehicleID != "VEH-9" || snap.FeedTimestamp != ts2 || snap.Vehicles[0].CurrentStatus != "INCOMING_AT" {
+			t.Fatalf("unexpected recovered vehicles: %+v", snap)
+		}
+	})
+}
+
+func TestRtFetchAuth(t *testing.T) {
+	ctx := context.Background()
+	const secretToken = "Bearer super-secret-test-token-12345"
+
+	var gotAuth, gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotUA = r.Header.Get("User-Agent")
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = w.Write([]byte("payload-ok"))
+		case "/status429":
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+		case "/status401":
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	// Forward Authorization header and User-Agent.
+	b, err := rtFetchAuth(ctx, srv.URL+"/ok?key=secret-query", secretToken)
+	if err != nil {
+		t.Fatalf("rtFetchAuth ok failed: %v", err)
+	}
+	if string(b) != "payload-ok" || gotAuth != secretToken || gotUA != "arribo-gtfsrt/1" {
+		t.Fatalf("got body=%q auth=%q ua=%q", string(b), gotAuth, gotUA)
+	}
+
+	// Empty auth omits Authorization header.
+	if _, err := rtFetchAuth(ctx, srv.URL+"/ok", ""); err != nil {
+		t.Fatalf("rtFetchAuth without auth failed: %v", err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("expected empty Authorization header, got %q", gotAuth)
+	}
+
+	// Error cases must not leak URL, query, or credentials.
+	errCases := []struct {
+		name    string
+		url     string
+		auth    string
+		wantErr string
+	}{
+		{"invalid URL", "://bad-url-secret", secretToken, "bad request"},
+		{"HTTP 429", srv.URL + "/status429?secret=abc", secretToken, "HTTP 429"},
+		{"HTTP 401", srv.URL + "/status401?secret=abc", secretToken, "HTTP 401"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := rtFetchAuth(ctx, tc.url, tc.auth)
+			if err == nil {
+				t.Fatalf("expected error %q, got nil", tc.wantErr)
+			}
+			msg := err.Error()
+			if msg != tc.wantErr {
+				t.Errorf("err = %q, want %q", msg, tc.wantErr)
+			}
+			if strings.Contains(msg, srv.URL) || strings.Contains(msg, "secret") || strings.Contains(msg, secretToken) {
+				t.Errorf("error leaked URL or credentials: %q", msg)
+			}
+		})
+	}
+
+	// Oversized body (> rtMaxBody) rejected via in-memory transport stub.
+	t.Run("oversized body", func(t *testing.T) {
+		orig := rtHTTP.Transport
+		rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(io.LimitReader(zeroReader{}, rtMaxBody+1)),
+				Header:     make(http.Header),
+			}, nil
+		})
+		t.Cleanup(func() { rtHTTP.Transport = orig })
+
+		_, err := rtFetchAuth(ctx, "https://private.example.invalid/oversized?token=secret", secretToken)
+		if err == nil || err.Error() != "body too large" {
+			t.Fatalf("err = %v, want %q", err, "body too large")
+		}
+	})
+
+	// Body read error omits URL and credentials.
+	t.Run("body read error", func(t *testing.T) {
+		orig := rtHTTP.Transport
+		rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(errReader{}),
+				Header:     make(http.Header),
+			}, nil
+		})
+		t.Cleanup(func() { rtHTTP.Transport = orig })
+
+		_, err := rtFetchAuth(ctx, "https://private.example.invalid/stream?token=secret", secretToken)
+		if err == nil {
+			t.Fatal("expected read error, got nil")
+		}
+		if strings.Contains(err.Error(), "private.example.invalid") || strings.Contains(err.Error(), secretToken) {
+			t.Errorf("read error leaked URL or credentials: %q", err.Error())
+		}
+	})
+
+	// Transport error omits URL and credentials.
+	t.Run("transport error omits URL and credentials", func(t *testing.T) {
+		orig := rtHTTP.Transport
+		rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		})
+		t.Cleanup(func() { rtHTTP.Transport = orig })
+
+		_, err := rtFetchAuth(ctx, "https://private.example.invalid/feed?token=secret", secretToken)
+		if err == nil {
+			t.Fatal("expected transport error, got nil")
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "private.example.invalid") || strings.Contains(msg, "secret") || strings.Contains(msg, secretToken) {
+			t.Errorf("transport error leaked URL or credentials: %q", msg)
+		}
+	})
+}
+
+func TestRtFetchResolvedAuth(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			http.Error(w, "boom", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer tok-1" {
+			http.Error(w, "missing auth", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("ok-bytes"))
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name      string
+		resolve   func(context.Context) (string, error)
+		authFn    func(context.Context) (string, error)
+		nilReset  bool
+		wantBody  string
+		wantErr   string
+		wantReset int
+	}{
+		{
+			name:      "success does not call reset",
+			resolve:   fixedURL(srv.URL + "/ok"),
+			authFn:    func(context.Context) (string, error) { return "Bearer tok-1", nil },
+			wantBody:  "ok-bytes",
+			wantReset: 0,
+		},
+		{
+			name:      "resolve failure calls reset",
+			resolve:   func(context.Context) (string, error) { return "", errors.New("resolve failed") },
+			authFn:    func(context.Context) (string, error) { return "Bearer tok-1", nil },
+			wantErr:   "resolve failed",
+			wantReset: 1,
+		},
+		{
+			name:      "auth failure calls reset",
+			resolve:   fixedURL(srv.URL + "/ok"),
+			authFn:    func(context.Context) (string, error) { return "", errors.New("oauth failed") },
+			wantErr:   "oauth failed",
+			wantReset: 1,
+		},
+		{
+			name:      "fetch failure calls reset",
+			resolve:   fixedURL(srv.URL + "/fail"),
+			authFn:    func(context.Context) (string, error) { return "Bearer tok-1", nil },
+			wantErr:   "HTTP 503",
+			wantReset: 1,
+		},
+		{
+			name:      "nil reset on failure does not panic",
+			resolve:   fixedURL(srv.URL + "/fail"),
+			nilReset:  true,
+			wantErr:   "HTTP 503",
+			wantReset: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resets := 0
+			var resetFn func()
+			if !tc.nilReset {
+				resetFn = func() { resets++ }
+			}
+			b, err := fetchResolvedAuth(ctx, tc.resolve, resetFn, tc.authFn)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if string(b) != tc.wantBody {
+					t.Fatalf("body = %q, want %q", string(b), tc.wantBody)
+				}
+			}
+			if resets != tc.wantReset {
+				t.Errorf("resets = %d, want %d", resets, tc.wantReset)
+			}
+		})
+	}
+}
+
+func TestFgcFileURL(t *testing.T) {
+	ctx := context.Background()
+	var calls int
+	var nextStatus int
+	var nextBody string
+	var lastReqURL string
+
+	orig := rtHTTP.Transport
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		lastReqURL = r.URL.String()
+		return &http.Response{
+			StatusCode: nextStatus,
+			Body:       io.NopCloser(strings.NewReader(nextBody)),
+			Header:     make(http.Header),
+		}, nil
+	})
+	t.Cleanup(func() { rtHTTP.Transport = orig })
+
+	resolve, invalidate := fgcFileURL("trip-updates-gtfs_realtime")
+
+	// 1. First resolve fetches from catalog and caches result.
+	nextStatus = http.StatusOK
+	nextBody = `{"results":[{"file":{"url":"https://dadesobertes.fgc.cat/files/v1.pb"}}]}`
+	u, err := resolve(ctx)
+	if err != nil || u != "https://dadesobertes.fgc.cat/files/v1.pb" {
+		t.Fatalf("first resolve = (%q, %v)", u, err)
+	}
+	if calls != 1 || !strings.Contains(lastReqURL, "/datasets/trip-updates-gtfs_realtime/records?limit=1") {
+		t.Fatalf("unexpected first request: calls=%d url=%q", calls, lastReqURL)
+	}
+
+	// 2. Second resolve uses cache without another HTTP call.
+	u2, err := resolve(ctx)
+	if err != nil || u2 != u || calls != 1 {
+		t.Fatalf("cached resolve = (%q, %v), calls=%d", u2, err, calls)
+	}
+
+	// 3. Invalidate clears cache so next resolve fetches updated URL.
+	invalidate()
+	nextBody = `{"results":[{"file":{"url":"https://dadesobertes.fgc.cat/files/v2.pb"}}]}`
+	u3, err := resolve(ctx)
+	if err != nil || u3 != "https://dadesobertes.fgc.cat/files/v2.pb" || calls != 2 {
+		t.Fatalf("post-invalidate resolve = (%q, %v), calls=%d", u3, err, calls)
+	}
+
+	// 4. Error responses do not populate cache.
+	invalidate()
+	badCases := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"HTTP 503", http.StatusServiceUnavailable, "err", "HTTP 503"},
+		{"invalid JSON", http.StatusOK, "{not-json", "dataset record has no file url"},
+		{"empty results", http.StatusOK, `{"results":[]}`, "dataset record has no file url"},
+		{"empty file url", http.StatusOK, `{"results":[{"file":{"url":""}}]}`, "dataset record has no file url"},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			nextStatus = tc.status
+			nextBody = tc.body
+			if _, err := resolve(ctx); err == nil || err.Error() != tc.want {
+				t.Fatalf("got err=%v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTrackVisits(t *testing.T) {
+	ctx := context.Background()
+
+	makeFM := func(trips map[string][][2]any) *FeedMessage {
+		fm := &FeedMessage{}
+		now := time.Now().Unix()
+		for tripID, stops := range trips {
+			tu := &TripUpdate{Trip: TripDescriptor{TripID: tripID}}
+			for _, st := range stops {
+				stopID := st[0].(string)
+				offset := st[1].(int64)
+				tm := now + offset
+				d := int32(60)
+				tu.StopTimeUpdates = append(tu.StopTimeUpdates, StopTimeUpdate{
+					StopID:  stopID,
+					Arrival: &StopTimeEvent{Time: &tm, Delay: &d},
+				})
+			}
+			fm.Entities = append(fm.Entities, Entity{ID: tripID, TripUpdate: tu})
+		}
+		return fm
+	}
+
+	t.Run("area filtering with timetable enriches LineCode and StopName", func(t *testing.T) {
+		now := time.Now().In(madrid)
+		today := now.Format("20060102")
+		ref, err := gtfsServiceDayRef(today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmtHMS := func(sec int64) string {
+			return fmt.Sprintf("%02d:%02d:%02d", sec/3600, (sec%3600)/60, sec%60)
+		}
+		secA := now.Unix() - ref.Unix() + 60
+		secB := secA + 180
+		tt := openRailTestTimetableWith(t, map[string]string{
+			"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nA,FGC,https://fgc.cat,Europe/Madrid\n",
+			"routes.txt":     "route_id,agency_id,route_short_name,route_long_name,route_type\nR_L6,A,L6,Sarria,2\n",
+			"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nR_L6,S,T_IN,Pl. Catalunya,0,\n",
+			"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nA,Sarria,41.40,2.12,0,\nB,Pl. Catalunya,41.38,2.17,0,\n",
+			"stop_times.txt": fmt.Sprintf("trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT_IN,%s,%s,A,1\nT_IN,%s,%s,B,2\n", fmtHMS(secA), fmtHMS(secA), fmtHMS(secB), fmtHMS(secB)),
+			"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20260101,20271231\n",
+		})
+		p := &rtPoller{
+			src: rtSource{AgencyID: "fgc", Mode: "rail", bounds: &cataloniaBounds},
+			tt:  tt,
+		}
+		predA := ref.Unix() + secA + 60
+		predB := ref.Unix() + secB + 60
+		d := int32(60)
+		fm1 := &FeedMessage{Entities: []Entity{
+			{ID: "T_IN", TripUpdate: &TripUpdate{
+				Trip: TripDescriptor{TripID: "T_IN", StartDate: today},
+				StopTimeUpdates: []StopTimeUpdate{
+					{StopID: "A", Departure: &StopTimeEvent{Time: &predA, Delay: &d}},
+					{StopID: "B", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+				},
+			}},
+			{ID: "T_OUT", TripUpdate: &TripUpdate{
+				Trip: TripDescriptor{TripID: "T_OUT", StartDate: today},
+				StopTimeUpdates: []StopTimeUpdate{
+					{StopID: "Z1", Arrival: &StopTimeEvent{Time: &predA, Delay: &d}},
+					{StopID: "Z2", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+				},
+			}},
+		}}
+		fm2 := &FeedMessage{Entities: []Entity{
+			{ID: "T_IN", TripUpdate: &TripUpdate{
+				Trip: TripDescriptor{TripID: "T_IN", StartDate: today},
+				StopTimeUpdates: []StopTimeUpdate{
+					{StopID: "B", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+				},
+			}},
+			{ID: "T_OUT", TripUpdate: &TripUpdate{
+				Trip: TripDescriptor{TripID: "T_OUT", StartDate: today},
+				StopTimeUpdates: []StopTimeUpdate{
+					{StopID: "Z2", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+				},
+			}},
+		}}
+		p.trackVisits(ctx, fm1)
+		p.trackVisits(ctx, fm2)
+
+		visits := p.takeRailVisits()
+		if len(visits) != 1 {
+			t.Fatalf("expected 1 visit (only timetable trip), got %+v", visits)
+		}
+		if visits[0].TripID != "T_IN" || visits[0].StopID != "A" || visits[0].LineCode != "L6" || visits[0].StopName != "Sarria" {
+			t.Fatalf("unexpected enriched visit: %+v", visits[0])
+		}
+		// Second drain returns nil.
+		if again := p.takeRailVisits(); again != nil {
+			t.Fatalf("expected nil on second takeRailVisits, got %v", again)
+		}
+	})
+
+	t.Run("area filtering without timetable uses snap.Vehicles", func(t *testing.T) {
+		p := &rtPoller{
+			src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail", bounds: &cataloniaBounds},
+		}
+		p.snap.Store(&rtSnapshot{
+			Vehicles: []rtVehicle{{TripID: "IN_AREA"}},
+		})
+
+		fm1 := makeFM(map[string][][2]any{
+			"IN_AREA":  {{"S1", int64(120)}, {"S2", int64(300)}},
+			"OUT_AREA": {{"S1", int64(120)}, {"S2", int64(300)}},
+		})
+		// Include an entity with nil TripUpdate to exercise the skip branch.
+		fm1.Entities = append(fm1.Entities, Entity{ID: "VEH_ONLY"})
+		p.trackVisits(ctx, fm1)
+
+		p.trackVisits(ctx, makeFM(map[string][][2]any{
+			"IN_AREA":  {{"S2", int64(300)}},
+			"OUT_AREA": {{"S2", int64(300)}},
+		}))
+
+		visits := p.takeRailVisits()
+		if len(visits) != 1 || visits[0].TripID != "IN_AREA" || visits[0].StopID != "S1" {
+			t.Fatalf("expected only IN_AREA visit, got %+v", visits)
+		}
+	})
+
+	t.Run("evicts oldest visits beyond rtMaxPending and accounts droppedVisits", func(t *testing.T) {
+		p := &rtPoller{
+			src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail"},
+		}
+		// Pre-fill pending to rtMaxPending so any newly closed visits trigger eviction.
+		p.pending = make([]railVisit, rtMaxPending)
+		for i := 0; i < rtMaxPending; i++ {
+			p.pending[i] = railVisit{TripID: "seed", StopID: "S", ScheduledUnix: int64(i)}
+		}
+
+		p.trackVisits(ctx, makeFM(map[string][][2]any{
+			"NEW1": {{"S1", int64(120)}, {"S2", int64(300)}},
+			"NEW2": {{"S1", int64(120)}, {"S2", int64(300)}},
+		}))
+		p.trackVisits(ctx, makeFM(map[string][][2]any{
+			"NEW1": {{"S2", int64(300)}},
+			"NEW2": {{"S2", int64(300)}},
+		}))
+
+		if p.droppedVisits != 2 {
+			t.Fatalf("droppedVisits = %d, want 2", p.droppedVisits)
+		}
+		if p.closedVisits != 2 {
+			t.Fatalf("closedVisits = %d, want 2", p.closedVisits)
+		}
+		visits := p.takeRailVisits()
+		if len(visits) != rtMaxPending {
+			t.Fatalf("len(visits) = %d, want %d", len(visits), rtMaxPending)
+		}
+		// Oldest two (ScheduledUnix 0 and 1) must be evicted; first remaining is ScheduledUnix 2.
+		if visits[0].ScheduledUnix != 2 {
+			t.Errorf("oldest remaining ScheduledUnix = %d, want 2", visits[0].ScheduledUnix)
+		}
+		// Newest two visits must be at the tail.
+		tail := map[string]bool{
+			visits[len(visits)-1].TripID: true,
+			visits[len(visits)-2].TripID: true,
+		}
+		if !tail["NEW1"] || !tail["NEW2"] {
+			t.Errorf("expected NEW1 and NEW2 at tail, got %+v", visits[len(visits)-2:])
+		}
+		if len(p.takeRailVisits()) != 0 {
+			t.Errorf("expected empty queue after drain")
+		}
+	})
+}
+
+func TestPollLogSnapshot(t *testing.T) {
+	p := &rtPoller{src: rtSource{AgencyID: "test_log", Mode: "rail"}}
+	// Nil snapshot is a no-op.
+	p.logSnapshot()
+
+	// Snapshot with delays, LD error, vehicles error, and trips error.
+	p.snap.Store(&rtSnapshot{
+		AgencyID:    "test_log",
+		Vehicles:    []rtVehicle{{HasDelayFromTripUpdate: true}, {HasDelayFromTripUpdate: false}},
+		TripDelays:  map[string]int32{"T1": -30, "T2": 60, "T3": 240},
+		TripUpdates: 3,
+		LDVehicles:  1,
+		LDDropped:   2,
+		LDErr:       "HTTP 503",
+		VehiclesErr: "HTTP 502",
+		TripsErr:    "HTTP 429",
+	})
+	p.logSnapshot()
+
+	// Snapshot with LD lag.
+	p.snap.Store(&rtSnapshot{
+		AgencyID: "test_log",
+		LDLagSec: 1800,
+	})
+	p.logSnapshot()
+}
+
+func TestPollSyncTimetable(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+
+	const agency = "sync_test_rail"
+	gtfsDir := filepath.Join(dir, "gtfs")
+	if err := os.MkdirAll(gtfsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(gtfsDir, agency+".db")
+	writeTestZip(t, zipPath, railTestFeed())
+	if code := runGtfsImport([]string{agency, zipPath, dbPath}); code != 0 {
+		t.Fatalf("import exit %d", code)
+	}
+
+	p := &rtPoller{src: rtSource{AgencyID: agency, Mode: "rail"}}
+	t.Cleanup(func() {
+		rtCatalog.Delete(agency)
+		if p.tt != nil {
+			_ = p.tt.db.Close()
+		}
+	})
+
+	ctx := context.Background()
+	p.syncTimetable(ctx)
+	if p.tt == nil || !p.logNext {
+		t.Fatalf("expected timetable opened and logNext=true, got tt=%v logNext=%v", p.tt, p.logNext)
+	}
+	if _, ok := rtCatalog.Load(agency); !ok {
+		t.Fatalf("expected rtCatalog populated for %s", agency)
+	}
+	// Second call with unchanged mtime is a no-op.
+	p.logNext = false
+	p.syncTimetable(ctx)
+	if p.logNext {
+		t.Fatalf("expected unchanged mtime to skip reopen")
+	}
+}
