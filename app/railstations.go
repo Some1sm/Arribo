@@ -92,14 +92,15 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			if prof == nil {
 				continue
 			}
-			mode := routeModeFor(info, r.Code)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(r.Code, prof, dedicatedBus) {
+			disp := r.displayCode()
+			mode := routeModeFor(info, disp)
+			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, r.Code, prof)
+				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
-			fCode := foldStationName(r.Code)
+			fCode := foldStationName(disp)
 			snap.lines = append(snap.lines, indexedCatalogLine{
 				info:         info,
 				r:            r,
@@ -245,13 +246,14 @@ func nearbyCatalogStops(lat, lon, radiusM float64, limit int) []*Obj {
 		}
 		lines := make([]any, 0, len(h.lines))
 		for _, l := range h.lines {
+			disp := l.displayCode()
 			lines = append(lines, O(
 				"id", h.agency.ID+":"+l.Code,
-				"code", l.Code,
+				"code", disp,
 				"name", l.Name,
 				"color", strOrNil(l.Color),
 				"textColor", strOrNil(l.TextColor),
-				"mode", routeModeFor(h.agency, l.Code),
+				"mode", routeModeFor(h.agency, disp),
 				"stopId", strOrNil(h.stopBy[l.Code]),
 			))
 		}
@@ -329,8 +331,8 @@ func searchCatalogLines(q string, limit int) []any {
 		if mi != mj {
 			return mi < mj
 		}
-		if len(hits[i].l.r.Code) != len(hits[j].l.r.Code) {
-			return len(hits[i].l.r.Code) < len(hits[j].l.r.Code)
+		if len(hits[i].l.r.displayCode()) != len(hits[j].l.r.displayCode()) {
+			return len(hits[i].l.r.displayCode()) < len(hits[j].l.r.displayCode())
 		}
 		return hits[i].l.idx < hits[j].l.idx
 	})
@@ -351,7 +353,7 @@ func searchCatalogLines(q string, limit int) []any {
 			"type", "line",
 			"isLine", true,
 			"lineId", h.l.info.ID+":"+h.l.r.Code,
-			"lineCode", h.l.r.Code,
+			"lineCode", h.l.r.displayCode(),
 			"lineName", h.l.r.Name,
 			"lineColor", color,
 			"agency", h.l.info.Name,
@@ -407,7 +409,8 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 		codes := make([]any, len(h.lines))
 		names := make([]string, len(h.lines))
 		for i, l := range h.lines {
-			codes[i], names[i] = l.Code, l.Code
+			disp := l.displayCode()
+			codes[i], names[i] = disp, disp
 		}
 		var color any
 		if first.Color != "" {
@@ -420,7 +423,7 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 		out = append(out, O(
 			"type", "stop",
 			"lineId", h.agency.ID+":"+first.Code,
-			"lineCode", first.Code,
+			"lineCode", first.displayCode(),
 			"lineName", first.Name,
 			"lineColor", color,
 			"stopId", h.stopID,

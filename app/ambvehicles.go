@@ -1030,40 +1030,51 @@ func anyMeasured(vs []any) bool {
 	return false
 }
 
-// ambCatalogRouteIndex maps normalized AMB line codes (plus underlying GTFS
-// numeric route_ids with leading zeros stripped, e.g. "0221" -> "221", and
-// "L0256" -> "256") to their GTFS catalog metadata for O(1) lookups when
-// emitting hundreds of live AMB/Generalitat buses.
-func ambCatalogRouteIndex(op *rtCatalogOp) map[string]rtRoute {
+// ambCatalogRouteIndex maps normalized AMB line codes (plus rider display
+// codes and underlying GTFS numeric route_ids with leading zeros stripped,
+// e.g. "0221" -> "221", and "L0256" -> "256") to all matching GTFS catalog
+// candidate routes for O(1) lookup and spatial disambiguation when emitting
+// hundreds of live AMB/Generalitat buses.
+func ambCatalogRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 	if op == nil || len(op.Lines) == 0 {
 		return nil
 	}
-	idx := make(map[string]rtRoute, len(op.Lines)*2)
-	addAlias := func(alias string, r rtRoute) {
+	idx := make(map[string][]rtRoute, len(op.Lines)*2)
+	addCandidate := func(alias string, r rtRoute) {
 		k := ambNormLine(alias)
-		if k != "" {
-			if _, exists := idx[k]; !exists {
-				idx[k] = r
+		if k == "" {
+			return
+		}
+		for _, existing := range idx[k] {
+			if existing.Code == r.Code {
+				return
 			}
 		}
+		idx[k] = append(idx[k], r)
 	}
 	for _, r := range op.Lines {
 		if r.Code == "" {
 			continue
 		}
-		// Exact rider-facing code always takes precedence.
-		idx[ambNormLine(r.Code)] = r
+		disp := r.displayCode()
+		addCandidate(disp, r)
+		addCandidate(r.Code, r)
+		if trimmed := strings.TrimLeft(strings.TrimSpace(r.Code), "0"); trimmed != "" {
+			addCandidate(trimmed, r)
+		}
 		// Also alias "L0256" / "L221" -> "256" / "221" as fallback.
-		if len(r.Code) > 1 && (r.Code[0] == 'L' || r.Code[0] == 'l') {
-			trimmed := strings.TrimLeft(r.Code[1:], "0")
-			if trimmed != "" {
-				addAlias(trimmed, r)
+		for _, c := range []string{disp, r.Code} {
+			if len(c) > 1 && (c[0] == 'L' || c[0] == 'l') {
+				trimmed := strings.TrimLeft(c[1:], "0")
+				if trimmed != "" {
+					addCandidate(trimmed, r)
+				}
 			}
 		}
 		for _, rid := range r.RouteIDs {
-			addAlias(rid, r)
+			addCandidate(rid, r)
 			if trimmed := strings.TrimLeft(strings.TrimSpace(rid), "0"); trimmed != "" {
-				addAlias(trimmed, r)
+				addCandidate(trimmed, r)
 			}
 		}
 	}
@@ -1127,15 +1138,15 @@ func ambBearingNearProfile(d *rtLineDirection, lat, lon float64) float64 {
 type ambCatalogEntry struct {
 	info     operatorInfo
 	op       *rtCatalogOp
-	routeIdx map[string]rtRoute
+	routeIdx map[string][]rtRoute
 }
 
 var (
 	ambRouteIdxMu    sync.RWMutex
-	ambRouteIdxCache = map[*rtCatalogOp]map[string]rtRoute{}
+	ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
 )
 
-func cachedAmbRouteIndex(op *rtCatalogOp) map[string]rtRoute {
+func cachedAmbRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 	if op == nil {
 		return nil
 	}
@@ -1217,25 +1228,31 @@ func ambProfileMinDistKm(prof *rtLineProfile, lat, lon float64) float64 {
 }
 
 // ambResolveCatalogMatch finds the best catalog entry for an AMB GPS vehicle.
-// When multiple operators share a line code (e.g. amb:A1 Aerobús vs
-// moventis_sarbus:A1 Sabadell), the one whose route is closest to (lat, lon)
-// wins.
+// When multiple operators or routes share a rider code (e.g. amb:A1 Aerobús vs
+// moventis_sarbus:A1 Sabadell, or multiple gencat_bus e1 corridors), the route
+// closest to (lat, lon) wins.
 func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry) (entry *ambCatalogEntry, route rtRoute, matched bool) {
 	norm := ambNormLine(v.Line)
 	bestDist := math.Inf(1)
 	for i := range catalogs {
 		c := &catalogs[i]
-		r, ok := c.routeIdx[norm]
+		routes, ok := c.routeIdx[norm]
 		if !ok {
 			continue
 		}
-		var prof *rtLineProfile
-		if c.op != nil && c.op.Profiles != nil {
-			prof = c.op.Profiles[r.Code]
-		}
-		dist := ambProfileMinDistKm(prof, v.Lat, v.Lon)
-		if !matched || dist < bestDist-0.25 {
-			entry, route, matched, bestDist = c, r, true, dist
+		for _, r := range routes {
+			var prof *rtLineProfile
+			if c.op != nil && c.op.Profiles != nil {
+				prof = c.op.Profiles[r.Code]
+			}
+			dist := ambProfileMinDistKm(prof, v.Lat, v.Lon)
+			margin := 0.25
+			if matched && entry == c {
+				margin = 0
+			}
+			if !matched || dist < bestDist-margin {
+				entry, route, matched, bestDist = c, r, true, dist
+			}
 		}
 	}
 	return entry, route, matched
@@ -1264,13 +1281,15 @@ func ambCatalogVehicleJSON(v ambVeh, snapAt, now time.Time, info operatorInfo, o
 		agencyID = ambAgencyID
 		agencyName = ambOperator.Name
 	}
-	code := strings.TrimSpace(v.Line)
+	routeKey := strings.TrimSpace(v.Line)
+	dispCode := routeKey
 	lineName := ""
 	color := "#007a5a"
 	textColor := "#ffffff"
 	if inCatalog {
 		if route.Code != "" {
-			code = route.Code
+			routeKey = route.Code
+			dispCode = route.displayCode()
 		}
 		lineName = route.Name
 		if route.Color != "" {
@@ -1285,7 +1304,7 @@ func ambCatalogVehicleJSON(v ambVeh, snapAt, now time.Time, info operatorInfo, o
 	dest := ""
 	bearingVal := 0.0
 	if op != nil && op.Profiles != nil {
-		if prof := op.Profiles[code]; prof != nil {
+		if prof := op.Profiles[routeKey]; prof != nil {
 			var sel *rtLineDirection
 			for i := range prof.Directions {
 				d := &prof.Directions[i]
@@ -1310,7 +1329,7 @@ func ambCatalogVehicleJSON(v ambVeh, snapAt, now time.Time, info operatorInfo, o
 	}
 	var lineRef any
 	if inCatalog {
-		lineRef = agencyID + ":" + code
+		lineRef = agencyID + ":" + routeKey
 	}
 	attr := trainAttribution[agencyID]
 	if attr == "" {
@@ -1330,22 +1349,22 @@ func ambCatalogVehicleJSON(v ambVeh, snapAt, now time.Time, info operatorInfo, o
 				delayBadge = bd
 			}
 			if live.stopID != "" {
-				if sn := ambStopNameFromProfile(op, code, live.stopID); sn != "" {
+				if sn := ambStopNameFromProfile(op, routeKey, live.stopID); sn != "" {
 					stopName = sn
 				}
 			}
 		}
 	}
 	return O(
-		"id", "AMB_BUS_"+agencyID+"_"+code+"_"+vehID,
+		"id", "AMB_BUS_"+agencyID+"_"+routeKey+"_"+vehID,
 		"agencyId", agencyID,
 		"agency", agencyName,
 		"mode", "bus",
 		"vehicleId", vehID,
 		"vehicleRef", vehID,
-		"label", code+"-"+vehID,
-		"lineId", agencyID+":"+code,
-		"lineCode", code,
+		"label", dispCode+"-"+vehID,
+		"lineId", agencyID+":"+routeKey,
+		"lineCode", dispCode,
 		"lineRef", lineRef,
 		"lineName", strOrNil(lineName),
 		"color", color,
@@ -1619,10 +1638,6 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
 		return buses, 0
 	}
-	vs := ambByLineLookup(snap.ByLine, code)
-	if len(vs) == 0 {
-		return buses, 0
-	}
 	info := ambOperator
 	for _, o := range lineOperators() {
 		if o.ID == agencyID {
@@ -1635,9 +1650,18 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 	inCatalog := false
 	if v, ok := rtCatalog.Load(agencyID); ok {
 		op = v.(*rtCatalogOp)
-		if r, found := cachedAmbRouteIndex(op)[ambNormLine(code)]; found {
-			route = r
-			inCatalog = true
+		for _, r := range op.Lines {
+			if strings.EqualFold(r.Code, code) {
+				route = r
+				inCatalog = true
+				break
+			}
+		}
+		if !inCatalog {
+			if cands := cachedAmbRouteIndex(op)[ambNormLine(code)]; len(cands) > 0 {
+				route = cands[0]
+				inCatalog = true
+			}
 		}
 	}
 	var prof *rtLineProfile
@@ -1647,6 +1671,35 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 		} else {
 			prof = op.Profiles[code]
 		}
+	}
+	lookupKeys := []string{code}
+	if inCatalog {
+		if disp := route.displayCode(); disp != "" && !strings.EqualFold(disp, code) {
+			lookupKeys = append([]string{disp}, lookupKeys...)
+		}
+		for _, rid := range route.RouteIDs {
+			if rid != "" {
+				lookupKeys = append(lookupKeys, rid)
+			}
+		}
+	}
+	var vs []ambVeh
+	seenVeh := map[string]bool{}
+	for _, lk := range lookupKeys {
+		for _, v := range ambByLineLookup(snap.ByLine, lk) {
+			vk := v.VehID
+			if vk == "" {
+				vk = fmtCoordKey(v.Lat, v.Lon)
+			}
+			if seenVeh[vk] {
+				continue
+			}
+			seenVeh[vk] = true
+			vs = append(vs, v)
+		}
+	}
+	if len(vs) == 0 {
+		return buses, 0
 	}
 	for _, v := range vs {
 		if prof != nil {

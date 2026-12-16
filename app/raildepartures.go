@@ -130,7 +130,7 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 		    JOIN trips tr ON tr.trip_id = st.trip_id
 		    JOIN routes r ON r.route_id = tr.route_id
 		   WHERE st.stop_id IN (SELECT stop_id FROM here)
-		     AND COALESCE(NULLIF(r.short_name, ''), r.route_id) = ?3
+		     AND (COALESCE(NULLIF(r.short_name, ''), r.route_id) = ?3 OR r.route_id = ?3)
 		     AND tr.service_id IN (SELECT service_id FROM active)
 		     AND st.departure_sec BETWEEN ?4 AND ?5
 		     AND (?6 < 0 OR tr.direction_id = ?6)

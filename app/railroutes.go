@@ -170,9 +170,10 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 			tol = gencatBusRouteTolerance
 		}
 		for _, r := range op.Lines {
-			mode := routeModeFor(info, r.Code)
+			disp := r.displayCode()
+			mode := routeModeFor(info, disp)
 			prof := op.Profiles[r.Code]
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(r.Code, prof, dedicatedBus) {
+			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, prof, dedicatedBus) {
 				continue
 			}
 			if prof == nil || len(prof.Directions) == 0 {
@@ -183,7 +184,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, r.Code, prof)
+				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 			pts := simplifyPath(d.Geometry, tol)
 			var color any
@@ -194,7 +195,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 				lines = append(lines, O(
 					"lineRef", info.ID+":"+r.Code,
 					"agencyId", info.ID,
-					"code", r.Code,
+					"code", disp,
 					"mode", mode,
 					"color", color,
 					"fromStops", d.GeometryFromStops,
@@ -208,7 +209,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 				lines = append(lines, O(
 					"lineRef", info.ID+":"+r.Code,
 					"agencyId", info.ID,
-					"code", r.Code,
+					"code", disp,
 					"mode", mode,
 					"color", color,
 					// The path joins the stations when the timetable has no shape.

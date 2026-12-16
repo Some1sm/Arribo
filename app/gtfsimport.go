@@ -509,6 +509,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		return fmt.Errorf("stops: %w", err)
 	}
 
+	seenGencatShort := map[string]bool{}
 	if err := eachCSV(routesFile, func(r *csvRow) error {
 		id := r.get("route_id")
 		rt, ok := parseInt(r.get("route_type"))
@@ -526,7 +527,11 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		kept["routes"]++
 		shortName, longName := r.get("route_short_name"), r.get("route_long_name")
 		if agencyID == gencatBusAgencyID {
-			shortName, longName = parseGencatBusRouteCode(shortName, longName)
+			shortName = strings.TrimSpace(shortName)
+			if shortName == "" || seenGencatShort[shortName] {
+				shortName = id
+			}
+			seenGencatShort[shortName] = true
 		} else if agencyID == atmUrbanAgencyID {
 			shortName, longName = formatAtmUrbanRoute(gid, id, shortName, longName)
 		}

@@ -253,20 +253,34 @@ class NetworkMap extends TransitMap {
     this.catalogMeta.clear();
     for (const l of Array.isArray(lines) ? lines : []) {
       if (!l || !l.agencyId) continue;
-      const key = `${l.agencyId}:${l.code || l.id}`;
-      if (l.openable && l.lineRef) this.trainLineRefs.set(key, l.lineRef);
-      this.catalogMeta.set(key, {
+      const refKey = l.lineRef || `${l.agencyId}:${l.id || l.code}`;
+      const codeKey = `${l.agencyId}:${l.code || l.id}`;
+      const meta = {
+        code: l.code || l.id || '',
         name: l.name || '',
         agency: l.agency || l.agencyId,
         mode: l.mode || '',
         color: typeof l.color === 'string' ? l.color.trim() : '',
         textColor: typeof l.textColor === 'string' ? l.textColor.trim() : '',
-        lineRef: l.lineRef || key,
+        lineRef: refKey,
         openable: Boolean(l.openable)
-      });
+      };
+      this.catalogMeta.set(refKey, meta);
+      if (codeKey !== refKey && !this.catalogMeta.has(codeKey)) {
+        this.catalogMeta.set(codeKey, meta);
+      }
+      if (l.openable && l.lineRef) {
+        this.trainLineRefs.set(refKey, l.lineRef);
+        if (codeKey !== refKey && !this.trainLineRefs.has(codeKey)) {
+          this.trainLineRefs.set(codeKey, l.lineRef);
+        }
+      }
       if (typeof l.color !== 'string') continue;
       if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(l.color.trim())) continue;
-      this.trainColors.set(key, l.color.trim());
+      this.trainColors.set(refKey, l.color.trim());
+      if (codeKey !== refKey && !this.trainColors.has(codeKey)) {
+        this.trainColors.set(codeKey, l.color.trim());
+      }
     }
     this.renderTrains();
   }
@@ -333,7 +347,8 @@ class NetworkMap extends TransitMap {
         interactive: false
       });
       const mode = typeof l.mode === 'string' && l.mode ? l.mode : (l.agencyId === 'renfe_rodalies' || l.agencyId === 'fgc' ? 'rail' : 'bus');
-      this.railRoutes.push({ agencyId: l.agencyId, code: l.code, mode, color, path, polyline, bounds: polyline.getBounds() });
+      const lineRef = l.lineRef || `${l.agencyId}:${l.code}`;
+      this.railRoutes.push({ lineRef, agencyId: l.agencyId, code: l.code, mode, color, path, polyline, bounds: polyline.getBounds() });
     }
     this.renderRailRoutes();
   }
@@ -406,14 +421,14 @@ class NetworkMap extends TransitMap {
       if (r.bounds && !r.bounds.intersects(clickBox)) continue;
       const dist = minDistToPath(r.path);
       if (dist <= maxPx) {
-        const key = `${r.agencyId}:${r.code}`;
+        const key = r.lineRef || `${r.agencyId}:${r.code}`;
         if (!seen.has(key)) {
           seen.add(key);
-          const meta = this.catalogMeta.get(key) || {};
+          const meta = this.catalogMeta.get(key) || this.catalogMeta.get(`${r.agencyId}:${r.code}`) || {};
           hits.push({
             dist,
             isMataro: false,
-            code: r.code,
+            code: meta.code || r.code,
             name: meta.name || r.code,
             agency: meta.agency || r.agencyId,
             color: meta.color || r.color || '#007a5a',
@@ -481,7 +496,7 @@ class NetworkMap extends TransitMap {
     const viewBounds = this.map ? this.map.getBounds().pad(0.35) : null;
     for (const r of this.railRoutes || []) {
       const isBus = r.mode === 'bus';
-      let want = filterOpen && this.isRailLineVisible(r.agencyId, r.code, r.mode);
+      let want = filterOpen && this.isRailLineVisible(r.agencyId, r.code, r.mode, r.lineRef);
       if (want && isBus && !showAllBus) {
         if (zoom < 11) {
           want = false;
@@ -497,19 +512,23 @@ class NetworkMap extends TransitMap {
   }
 
   /** Whether a train/metro/tram/bus line passes the active and user map filters. */
-  isRailLineVisible(agencyId, code, mode = null) {
+  isRailLineVisible(agencyId, code, mode = null, lineRef = null) {
     const m = mode || (agencyId === 'tmb' ? 'metro' : 'rail');
+    const ref = lineRef || `${agencyId}:${code}`;
     const uf = this.userFilter;
     if (uf) {
       if (uf.hiddenModes?.has(m)) return false;
       if (uf.hiddenOps?.has(agencyId)) return false;
-      if (uf.onlyLines?.size > 0 && !uf.onlyLines.has(`${agencyId}:${code}`)) return false;
+      if (uf.onlyLines?.size > 0 && !uf.onlyLines.has(ref) && !uf.onlyLines.has(`${agencyId}:${code}`)) return false;
     }
     const f = this.mapFilter || { kind: 'all' };
     if (f.kind === 'all') return true;
     if (f.kind === 'mode') return m === f.mode;
     if (f.kind === 'op') return f.agencyId === agencyId;
-    if (f.kind === 'rail') return f.agencyId === agencyId && f.code === code;
+    if (f.kind === 'rail') {
+      if (f.agencyId !== agencyId) return false;
+      return lineRef ? ref === `${f.agencyId}:${f.code}` : f.code === code;
+    }
     return false; // a Mataró bus line is selected
   }
 
@@ -684,7 +703,7 @@ class NetworkMap extends TransitMap {
       const lat = Number(b?.lat);
       const lon = Number(b?.lon);
       if (!b || !b.id || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-      if (!this.isRailLineVisible(b.agencyId, b.lineCode, b.mode || 'bus')) continue;
+      if (!this.isRailLineVisible(b.agencyId, b.lineCode, b.mode || 'bus', b.lineRef || b.lineId)) continue;
       seen.add(b.id);
       const isLiveGps = Boolean(b.isRealTime && !b.isEstimated);
       const pinBg = hex(b.color) || neutral;
@@ -782,8 +801,8 @@ class NetworkMap extends TransitMap {
     const inView = (layer) => !view || pathCrossesBounds(layer, view);
     const entries = []; // { group, code, color }
     const seen = new Set();
-    const push = (group, code, color) => {
-      const key = `${group}:${code}`;
+    const push = (group, code, color, ref = null) => {
+      const key = ref || `${group}:${code}`;
       if (seen.has(key)) return;
       seen.add(key);
       entries.push({ group, code, color });
@@ -804,7 +823,7 @@ class NetworkMap extends TransitMap {
         // once past NETWORK_LEGEND_MAX we group by operator, so bbox intersection is instant.
         if (zoom >= 12 && entries.length <= NETWORK_LEGEND_MAX && !pathCrossesBounds(r.polyline, view)) continue;
       }
-      push(r.agencyId, r.code, r.polyline.options.color);
+      push(r.agencyId, r.code, r.polyline.options.color, r.lineRef);
     }
     host.textContent = '';
     host.hidden = entries.length === 0;

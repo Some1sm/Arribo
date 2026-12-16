@@ -158,7 +158,7 @@ func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, 
 		  JOIN trips t ON t.trip_id = st.trip_id
 		  JOIN routes r ON r.route_id = t.route_id
 		  JOIN active a ON a.service_id = t.service_id
-		  WHERE LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(` + pCode + `)
+		  WHERE (LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(` + pCode + `) OR LOWER(r.route_id) = LOWER(` + pCode + `))
 		    AND COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL` + dirClause + `
 		    AND EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)
 		  ORDER BY 1`
@@ -320,8 +320,9 @@ func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time
 
 // findGencatBusScheduleMatch locates the matching route & profile in gencat_bus
 // for live web-polled operators (Moventis Casas, Sagalés) that do not have
-// their own static GTFS SQLite file. Matches by normalized code ("C-10" == "C10")
-// and spatial proximity (<= 20 km).
+// their own static GTFS SQLite file. Matches against the list of candidate
+// routes sharing the normalized rider display code ("C-10" == "C10") and picks
+// the route closest to the source profile midpoint (<= 15 km).
 func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *rtLineProfile, bool) {
 	v, ok := rtCatalog.Load(gencatBusAgencyID)
 	if !ok {
@@ -332,14 +333,15 @@ func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *r
 	if wantNorm == "" {
 		return "", nil, false
 	}
+	candidates := cachedAmbRouteIndex(gbOp)[wantNorm]
+	if len(candidates) == 0 {
+		return "", nil, false
+	}
 	srcLat, srcLon, hasSrc := profileMidpoint(srcProf)
 	bestCode := ""
 	var bestProf *rtLineProfile
 	bestDist := 1e9
-	for _, r := range gbOp.Lines {
-		if ambNormLine(r.Code) != wantNorm {
-			continue
-		}
+	for _, r := range candidates {
 		p := gbOp.Profiles[r.Code]
 		if p == nil || len(p.Directions) == 0 {
 			continue
@@ -689,7 +691,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	}
 	return O(
 		"lineId", info.ID+":"+route.Code,
-		"code", route.Code,
+		"code", route.displayCode(),
 		"name", route.Name,
 		"agency", info.Name,
 		"source", "gtfs_timetable",

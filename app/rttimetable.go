@@ -226,9 +226,17 @@ func (t *rtTimetable) stopName(ctx context.Context, stopID string) string {
 
 // rtRoute is one line of an imported timetable, for the line catalog.
 type rtRoute struct {
-	Code, Name, Color, TextColor string
-	RouteType                    int
-	RouteIDs                     []string // underlying GTFS route_id(s) for cross-feed matching
+	Code, DisplayCode, Name, Color, TextColor string
+	RouteType                                 int
+	RouteIDs                                  []string // underlying GTFS route_id(s) for cross-feed matching
+}
+
+// displayCode returns the rider-facing badge code (DisplayCode if set, else Code).
+func (r rtRoute) displayCode() string {
+	if r.DisplayCode != "" {
+		return r.DisplayCode
+	}
+	return r.Code
 }
 
 // defaultRouteColor supplies a contrast-safe brand or network color when a
@@ -343,7 +351,12 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 		if r.Code == "" {
 			continue
 		}
-		if idx, exists := byCode[r.Code]; exists {
+		if agencyID == gencatBusAgencyID {
+			if _, exists := byCode[r.Code]; exists && rid != "" {
+				r.Code = rid
+			}
+			r.DisplayCode, r.Name = parseGencatBusRouteCode(r.Code, r.Name)
+		} else if idx, exists := byCode[r.Code]; exists {
 			if rid != "" {
 				out[idx].RouteIDs = append(out[idx].RouteIDs, rid)
 			}
@@ -353,7 +366,7 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 		r.Name = strings.Join(strings.Fields(r.Name), " ") // Renfe pads its names with runs of spaces
 		r.Color, r.TextColor = hex(r.Color), hex(r.TextColor)
 		if r.Color == "" {
-			r.Color = defaultRouteColor(agencyID, subAgency, r.Code, r.Name)
+			r.Color = defaultRouteColor(agencyID, subAgency, r.displayCode(), r.Name)
 		}
 		if rid != "" {
 			r.RouteIDs = []string{rid}
@@ -410,14 +423,23 @@ const rtMaxShapePoints = 600
 // workings are therefore not listed separately: this is a map of the
 // line, not its timetable.
 func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error) {
-	rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.direction_id, 0),
-	    tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
+	rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, COALESCE(r.agency_id, ''),
+	    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
 	  FROM trips tr
 	  JOIN routes r ON r.route_id = tr.route_id
 	  JOIN (SELECT trip_id, COUNT(*) AS n FROM stop_times GROUP BY trip_id) sc ON sc.trip_id = tr.trip_id
 	  ORDER BY tr.rowid`)
 	if err != nil {
-		return nil, err
+		// Fallback for minimal test schemas without routes.agency_id.
+		rows, err = t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, '',
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
+		  FROM trips tr
+		  JOIN routes r ON r.route_id = tr.route_id
+		  JOIN (SELECT trip_id, COUNT(*) AS n FROM stop_times GROUP BY trip_id) sc ON sc.trip_id = tr.trip_id
+		  ORDER BY tr.rowid`)
+		if err != nil {
+			return nil, err
+		}
 	}
 	type pick struct {
 		tripID, headsign, shapeID string
@@ -430,15 +452,24 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 	best := map[key]*pick{}
 	var order []string
 	seenCode := map[string]bool{}
+	gencatCodeOwner := map[string]string{} // short_name -> first route_id for gencat_bus
 	for rows.Next() {
 		var k key
+		var rid, agencyID string
 		var p pick
-		if err := rows.Scan(&k.code, &k.dir, &p.tripID, &p.headsign, &p.shapeID, &p.n); err != nil {
+		if err := rows.Scan(&k.code, &rid, &agencyID, &k.dir, &p.tripID, &p.headsign, &p.shapeID, &p.n); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if k.code == "" || p.n < 2 {
 			continue
+		}
+		if agencyID == gencatBusAgencyID && rid != "" {
+			if owner, exists := gencatCodeOwner[k.code]; exists && owner != rid {
+				k.code = rid
+			} else if !exists {
+				gencatCodeOwner[k.code] = rid
+			}
 		}
 		if !seenCode[k.code] {
 			seenCode[k.code] = true
