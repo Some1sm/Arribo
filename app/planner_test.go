@@ -679,6 +679,146 @@ func TestBuildGraphRebuildClearsCacheAndIndexes(t *testing.T) {
 
 func TestRequestedInstantDST(t *testing.T) {
 	baseNow := float64(time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC).UnixMilli())
+// ---------------------------------------------------------------------------
+// Offline table-driven planner unit tests
+// ---------------------------------------------------------------------------
+
+// freezeTestClock freezes package-level nowMs() at epochMs and restores the
+// original clock state on t.Cleanup so tests never depend on wall-clock time.
+func freezeTestClock(t testing.TB, epochMs int64) {
+	t.Helper()
+	_ = nowMs() // ensure clockOnce has completed before mutating clock vars
+	origFaked := clockFaked
+	origBase := clockBase
+	origStart := clockStart
+	origRate := clockRate
+
+	clockFaked = true
+	clockBase = epochMs
+	clockStart = time.Now()
+	clockRate = 0
+
+	t.Cleanup(func() {
+		clockFaked = origFaked
+		clockBase = origBase
+		clockStart = origStart
+		clockRate = origRate
+	})
+}
+
+// withSyntheticScheduleGrid installs an isolated synthetic schedule grid for
+// both winter and summer seasons and restores the previous globals on cleanup.
+func withSyntheticScheduleGrid(t testing.TB, lines map[string]*SchedLine) {
+	t.Helper()
+	scheduleMu.Lock()
+	prevSeasonGrids := seasonGrids
+	prevLegacyGrid := legacyGrid
+	prevActiveCache := activeCache
+
+	grid := &schedGrid{lines: lines, meta: O()}
+	seasonGrids = map[string]*schedGrid{"winter": grid, "summer": grid}
+	legacyGrid = grid
+	activeCache = nil
+	scheduleMu.Unlock()
+
+	t.Cleanup(func() {
+		scheduleMu.Lock()
+		seasonGrids = prevSeasonGrids
+		legacyGrid = prevLegacyGrid
+		activeCache = prevActiveCache
+		scheduleMu.Unlock()
+	})
+}
+
+func makeTestSelectionItin(transfers float64, lineIDs ...string) *Obj {
+	legs := make([]any, len(lineIDs))
+	for i, id := range lineIDs {
+		legs[i] = O("lineId", id)
+	}
+	typ := "direct"
+	if transfers > 0 {
+		typ = "transfer"
+	}
+	return O("type", typ, "transfersCount", transfers, "legs", legs)
+}
+
+func makeTestWalkObj(distanceMeters, durationSeconds float64) *Obj {
+	if durationSeconds <= 0 && distanceMeters <= 0 {
+		return nil
+	}
+	return O(
+		"distanceMeters", distanceMeters,
+		"durationSeconds", durationSeconds,
+		"walkingMinutes", math.Ceil(durationSeconds/60),
+	)
+}
+
+func makeTestLeg(lineID, direction, fromID, fromName, toID, toName string, fallbackMins float64) *Obj {
+	fromStop := O("id", fromID, "name", fromName, "lat", 41.5000, "lon", 2.4000)
+	toStop := O("id", toID, "name", toName, "lat", 41.5100, "lon", 2.4100)
+	return O(
+		"lineId", lineID,
+		"lineCode", "L"+lineID,
+		"direction", direction,
+		"fromStop", fromStop,
+		"toStop", toStop,
+		"stopsCount", 2.0,
+		"durationMinutes", fallbackMins,
+		"durationMins", fallbackMins,
+		"travelTimeMins", fallbackMins,
+	)
+}
+
+func makeTestDirectCandidate(leg *Obj, walkToFirstSec, walkFromLastSec float64) *Obj {
+	return O(
+		"type", "direct",
+		"transfersCount", 0.0,
+		"stopsCount", 2.0,
+		"stopCount", 2.0,
+		"rideMinutes", leg.Num("durationMinutes"),
+		"totalDurationMinutes", leg.Num("durationMinutes"),
+		"totalDurationMins", leg.Num("durationMinutes"),
+		"originStop", leg.ObjAt("fromStop"),
+		"destStop", leg.ObjAt("toStop"),
+		"walkToFirstStop", makeTestWalkObj(walkToFirstSec, walkToFirstSec),
+		"walkFromLastStop", makeTestWalkObj(walkFromLastSec, walkFromLastSec),
+		"legs", []any{leg},
+	)
+}
+
+func makeTestTransferCandidate(leg1, leg2 *Obj, walkToFirstSec, transferWalkSec, walkFromLastSec float64) *Obj {
+	return O(
+		"type", "transfer",
+		"transfersCount", 1.0,
+		"stopsCount", 4.0,
+		"stopCount", 4.0,
+		"rideMinutes", leg1.Num("durationMinutes")+leg2.Num("durationMinutes"),
+		"totalDurationMinutes", leg1.Num("durationMinutes")+leg2.Num("durationMinutes"),
+		"totalDurationMins", leg1.Num("durationMinutes")+leg2.Num("durationMinutes"),
+		"originStop", leg1.ObjAt("fromStop"),
+		"destStop", leg2.ObjAt("toStop"),
+		"transferStop", leg1.ObjAt("toStop"),
+		"walkToFirstStop", makeTestWalkObj(walkToFirstSec, walkToFirstSec),
+		"transferWalk", makeTestWalkObj(transferWalkSec, transferWalkSec),
+		"walkFromLastStop", makeTestWalkObj(walkFromLastSec, walkFromLastSec),
+		"legs", []any{leg1, leg2},
+	)
+}
+
+func seedCachedStopBoard(trk *MataroTracker, stopID, lineID, direction string, nowAt int64, departures []any) {
+	sID := trk.normalizeStopId(stopID)
+	cleanLineID := trk.normalizeLineId(lineID)
+	dirKeyArg := jsString(or(direction, "0"))
+	cacheKey := sID + "_" + cleanLineID + "_" + dirKeyArg + "_10_"
+	trk.stopDeparturesMemoryCache.Set(cacheKey, &stopDepCacheEntry{
+		timestamp: float64(nowAt),
+		data:      O("departures", departures),
+	})
+}
+
+func TestRequestedInstant(t *testing.T) {
+	// 2026-10-15 10:35:00 Europe/Madrid (CEST = UTC+2 -> 08:35:00Z)
+	fixedNow := float64(time.Date(2026, 10, 15, 8, 35, 0, 0, time.UTC).UnixMilli())
 
 	cases := []struct {
 		name    string
@@ -695,6 +835,59 @@ func TestRequestedInstantDST(t *testing.T) {
 		},
 		{
 			name:    "spring-forward nonexistent 02:30 rejected",
+		wantMs  float64
+		wantErr string
+	}{
+		{
+			name:    "both_omitted_returns_now",
+			depDate: "",
+			depTime: "",
+			wantMs:  fixedNow,
+		},
+		{
+			name:    "date_omitted_defaults_to_now_madrid_date",
+			depDate: "",
+			depTime: "14:20",
+			wantMs:  float64(time.Date(2026, 10, 15, 12, 20, 0, 0, time.UTC).UnixMilli()),
+		},
+		{
+			name:    "time_omitted_defaults_to_now_madrid_clock",
+			depDate: "2026-10-16",
+			depTime: "",
+			wantMs:  float64(time.Date(2026, 10, 16, 8, 35, 0, 0, time.UTC).UnixMilli()),
+		},
+		{
+			name:    "explicit_normal_date_and_time",
+			depDate: "2026-10-15",
+			depTime: "09:15",
+			wantMs:  float64(time.Date(2026, 10, 15, 7, 15, 0, 0, time.UTC).UnixMilli()),
+		},
+		{
+			name:    "invalid_date_format",
+			depDate: "15/10/2026",
+			depTime: "10:00",
+			wantErr: "Data o hora no vàlida",
+		},
+		{
+			name:    "invalid_time_format",
+			depDate: "2026-10-15",
+			depTime: "25:99",
+			wantErr: "Data o hora no vàlida",
+		},
+		{
+			name:    "non_string_date_matching_regex",
+			depDate: []string{"2026-10-15"},
+			depTime: "10:00",
+			wantErr: "date.split is not a function",
+		},
+		{
+			name:    "non_string_time_matching_regex",
+			depDate: "2026-10-15",
+			depTime: []string{"10:00"},
+			wantErr: "clock.split is not a function",
+		},
+		{
+			name:    "madrid_dst_spring_forward_nonexistent_hour",
 			depDate: "2026-03-29",
 			depTime: "02:30",
 			wantErr: "Data o hora inexistent a Europe/Madrid",
@@ -734,6 +927,11 @@ func TestRequestedInstantDST(t *testing.T) {
 			depDate: "2026/03/29",
 			depTime: "02:30",
 			wantErr: "Data o hora no vàlida",
+			name:    "madrid_dst_fall_back_picks_earlier_cest_instant",
+			depDate: "2026-10-25",
+			depTime: "02:30",
+			// 2026-10-25 02:30 CEST (UTC+2) is 00:30Z; CET (UTC+1) would be 01:30Z.
+			wantMs: float64(time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC).UnixMilli()),
 		},
 	}
 
@@ -746,6 +944,13 @@ func TestRequestedInstantDST(t *testing.T) {
 				}
 				if err.Error() != tc.wantErr {
 					t.Fatalf("error = %q, want %q", err.Error(), tc.wantErr)
+			got, err := requestedInstant(tc.depDate, tc.depTime, fixedNow)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error %q, got nil (ms=%v)", tc.wantErr, got)
+				}
+				if err.Error() != tc.wantErr {
+					t.Fatalf("error mismatch: got %q, want %q", err.Error(), tc.wantErr)
 				}
 				return
 			}
@@ -757,6 +962,724 @@ func TestRequestedInstantDST(t *testing.T) {
 					tc.depDate, tc.depTime,
 					got, time.UnixMilli(int64(got)).UTC().Format(time.RFC3339),
 					want, tc.wantUTC.Format(time.RFC3339))
+			if got != tc.wantMs {
+				t.Fatalf("instant mismatch: got %v (%s), want %v (%s)",
+					got, isoString(int64(got)), tc.wantMs, isoString(int64(tc.wantMs)))
+			}
+		})
+	}
+}
+
+func TestShortlistCandidates(t *testing.T) {
+	cases := []struct {
+		name     string
+		sorted   []*Obj
+		limit    int
+		wantSigs []string
+	}{
+		{
+			name:     "empty_input_returns_nil",
+			sorted:   nil,
+			limit:    8,
+			wantSigs: nil,
+		},
+		{
+			name:     "zero_limit_returns_nil",
+			sorted:   []*Obj{makeTestSelectionItin(0, "1")},
+			limit:    0,
+			wantSigs: nil,
+		},
+		{
+			name: "skips_duplicate_signatures_and_honors_limit",
+			sorted: []*Obj{
+				makeTestSelectionItin(0, "1"),
+				makeTestSelectionItin(0, "1"),
+				makeTestSelectionItin(1, "1", "2"),
+				makeTestSelectionItin(1, "1", "2"),
+				makeTestSelectionItin(0, "3"),
+			},
+			limit:    2,
+			wantSigs: []string{"1", "1->2"},
+		},
+		{
+			name: "no_direct_in_top_limit_preserves_up_to_two_distinct_directs",
+			sorted: []*Obj{
+				makeTestSelectionItin(1, "1", "2"),
+				makeTestSelectionItin(1, "2", "3"),
+				makeTestSelectionItin(1, "3", "4"),
+				makeTestSelectionItin(0, "5"),
+				makeTestSelectionItin(0, "5"), // duplicate direct sig skipped in fallback
+				makeTestSelectionItin(0, "6"),
+				makeTestSelectionItin(0, "7"), // 3rd distinct direct capped at 2
+			},
+			limit:    2,
+			wantSigs: []string{"1->2", "2->3", "5", "6"},
+		},
+		{
+			name: "direct_already_in_top_limit_does_not_trigger_fallback",
+			sorted: []*Obj{
+				makeTestSelectionItin(1, "1", "2"),
+				makeTestSelectionItin(0, "3"),
+				makeTestSelectionItin(0, "4"),
+			},
+			limit:    2,
+			wantSigs: []string{"1->2", "3"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := shortlistCandidates(tc.sorted, tc.limit)
+			if tc.wantSigs == nil {
+				if got != nil {
+					t.Fatalf("expected nil, got %d items", len(got))
+				}
+				return
+			}
+			gotSigs := make([]string, len(got))
+			for i, it := range got {
+				gotSigs[i] = itineraryLineSignature(it)
+			}
+			if !reflect.DeepEqual(gotSigs, tc.wantSigs) {
+				t.Fatalf("shortlist signatures mismatch: got %v, want %v", gotSigs, tc.wantSigs)
+			}
+		})
+	}
+}
+
+func TestSelectFinalItineraries(t *testing.T) {
+	cases := []struct {
+		name     string
+		sorted   []*Obj
+		wantSigs []string
+	}{
+		{
+			name: "skips_duplicate_signatures_and_caps_at_four",
+			sorted: []*Obj{
+				makeTestSelectionItin(0, "1"),
+				makeTestSelectionItin(0, "1"),
+				makeTestSelectionItin(0, "2"),
+				makeTestSelectionItin(0, "3"),
+				makeTestSelectionItin(0, "4"),
+				makeTestSelectionItin(0, "5"),
+			},
+			wantSigs: []string{"1", "2", "3", "4"},
+		},
+		{
+			name: "no_direct_seen_caps_transfers_at_two_until_direct_arrives",
+			sorted: []*Obj{
+				makeTestSelectionItin(1, "1", "2"),
+				makeTestSelectionItin(1, "2", "3"),
+				makeTestSelectionItin(1, "3", "4"), // skipped: !sawDirect && len(selected) >= 2
+				makeTestSelectionItin(0, "5"),      // accepted: sets sawDirect=true (len=3)
+				makeTestSelectionItin(1, "4", "5"), // skipped: sawTransfer && len(selected) >= 3
+				makeTestSelectionItin(0, "6"),      // accepted: fills 4th slot
+			},
+			wantSigs: []string{"1->2", "2->3", "5", "6"},
+		},
+		{
+			name: "saw_transfer_caps_additional_transfers_at_three_selected",
+			sorted: []*Obj{
+				makeTestSelectionItin(0, "1"),
+				makeTestSelectionItin(1, "1", "2"),
+				makeTestSelectionItin(0, "3"),
+				makeTestSelectionItin(1, "3", "4"), // skipped: sawTransfer && len(selected) >= 3
+				makeTestSelectionItin(0, "4"),      // accepted: fills 4th slot
+			},
+			wantSigs: []string{"1", "1->2", "3", "4"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectFinalItineraries(tc.sorted)
+			gotSigs := make([]string, len(got))
+			for i, it := range got {
+				gotSigs[i] = itineraryLineSignature(it)
+			}
+			if !reflect.DeepEqual(gotSigs, tc.wantSigs) {
+				t.Fatalf("selected signatures mismatch: got %v, want %v", gotSigs, tc.wantSigs)
+			}
+		})
+	}
+}
+
+func TestMapKeyOf(t *testing.T) {
+	cases := []struct {
+		name string
+		in   any
+		want string
+	}{
+		{name: "string", in: "101", want: "s:101"},
+		{name: "float64_integer", in: 101.0, want: "n:101"},
+		{name: "nil", in: nil, want: "null"},
+		{name: "undefined", in: Undefined, want: "undefined"},
+		{name: "bool_true", in: true, want: "b:true"},
+		{name: "bool_false", in: false, want: "b:false"},
+		{name: "other_int_fallback", in: 42, want: "o:42"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mapKeyOf(tc.in); got != tc.want {
+				t.Fatalf("mapKeyOf(%#v) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+	if mapKeyOf("1") == mapKeyOf(1.0) {
+		t.Fatal(`expected mapKeyOf("1") and mapKeyOf(1.0) to differ`)
+	}
+}
+
+func TestEvaluateJourneysMultiLegTiming(t *testing.T) {
+	// Fixed weekday: Thursday 2026-10-15 10:00:00 Europe/Madrid (08:00:00Z).
+	startMs := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC).UnixMilli()
+
+	// Synthetic schedules:
+	// - Line 1 dir "0" (DayTrips): stops 9101 -> 9102.
+	//   Trip 0: short S slice (guards trip.S bounds check).
+	//   Trip 1: 10:01:59 -> 10:11:59 (59s after 10:01:00 cursor -> skipped by 60s buffer).
+	//   Trip 2: 10:02:00 -> 10:12:00 (60s after 10:01:00 cursor -> caught, 10 min ride).
+	// - Line 2 dir "0" (Departures + StopTravelSecMap offsets): stops 9201 -> 9202.
+	//   Offsets: 9201=0s, 9202=480s (8 min ride via hasOffsets branch).
+	//   Departures: 10:15:59 (119s after 10:14:00 transfer arrival -> skipped by 120s buffer),
+	//               10:16:00 (120s after 10:14:00 transfer arrival -> caught).
+	// - Line 3 dir "0" (DayTrips): stops 9301 -> 9302, only departs at 10:10:00 (too early for transfer).
+	// - Line 4 dir "0" (DayTrips): stops 9401 -> 9402, only departs next day 09:55:00 -> 10:05:00
+	//   (departs before 24h horizon 10:00:00 next day, but arrives 10:05:00 > horizon).
+	mkStops := func(aID, aName, bID, bName string) []*SchedStop {
+		return []*SchedStop{
+			{ID: aID, Name: aName, Lat: 41.5000, Lon: 2.4000},
+			{ID: bID, Name: bName, Lat: 41.5100, Lon: 2.4100},
+		}
+	}
+	dayTrip := func(h1, m1, s1, h2, m2, s2 int) tripRow {
+		return tripRow{S: []float64{
+			float64(h1*3600 + m1*60 + s1),
+			float64(h2*3600 + m2*60 + s2),
+		}}
+	}
+
+	lines := map[string]*SchedLine{
+		"1": {
+			LineID: "1", Code: "L1", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B1",
+					Stops:       mkStops("9101", "Stop A1", "9102", "Stop B1"),
+					HasDayTrips: true,
+					DayTrips: map[string][]tripRow{
+						"weekday": {
+							{S: []float64{36000}}, // shorter than toIdx=1 -> skipped
+							dayTrip(10, 1, 59, 10, 11, 59),
+							dayTrip(10, 2, 0, 10, 12, 0),
+						},
+					},
+				},
+			},
+		},
+		"2": {
+			LineID: "2", Code: "L2", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D2", PathID: "P2", Direction: "0", DirectionName: "Stop B2",
+					Stops:            mkStops("9201", "Stop A2", "9202", "Stop B2"),
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9201", 0.0, "9202", 480.0),
+					Schedules: map[string][]string{
+						"weekday": {"10:15:59", "10:16:00"},
+					},
+				},
+			},
+		},
+		"3": {
+			LineID: "3", Code: "L3", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D3", PathID: "P3", Direction: "0", DirectionName: "Stop B3",
+					Stops:       mkStops("9301", "Stop A3", "9302", "Stop B3"),
+					HasDayTrips: true,
+					DayTrips: map[string][]tripRow{
+						"weekday": {dayTrip(10, 10, 0, 10, 18, 0)},
+					},
+				},
+			},
+		},
+		"4": {
+			LineID: "4", Code: "L4", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D4", PathID: "P4", Direction: "0", DirectionName: "Stop B4",
+					Stops:       mkStops("9401", "Stop A4", "9402", "Stop B4"),
+					HasDayTrips: true,
+					DayTrips: map[string][]tripRow{
+						"weekday": {dayTrip(9, 55, 0, 10, 5, 0)},
+					},
+				},
+			},
+		},
+	}
+
+	cases := []struct {
+		name            string
+		candidate       func() *Obj
+		wantFeasible    bool
+		wantLeg1DepTime string
+		wantLeg2DepTime string
+		wantArrivalISO  string
+	}{
+		{
+			name: "enforces_60s_first_leg_and_120s_transfer_buffers",
+			candidate: func() *Obj {
+				// walkToFirstStop=60s -> cursor=10:01:00 -> ready=10:02:00 (skips 10:01:59, catches 10:02:00 -> alights 10:12:00)
+				// transferWalk=120s -> cursor=10:14:00 -> ready=10:16:00 (skips 10:15:59, catches 10:16:00 -> alights 10:24:00)
+				// walkFromLastStop=60s -> arrival=10:25:00 CEST (08:25:00Z)
+				leg1 := makeTestLeg("1", "0", "9101", "Stop A1", "9102", "Stop B1", 10)
+				leg2 := makeTestLeg("2", "0", "9201", "Stop A2", "9202", "Stop B2", 8)
+				return makeTestTransferCandidate(leg1, leg2, 60, 120, 60)
+			},
+			wantFeasible:    true,
+			wantLeg1DepTime: "10:02",
+			wantLeg2DepTime: "10:16",
+			wantArrivalISO:  isoString(time.Date(2026, 10, 15, 8, 25, 0, 0, time.UTC).UnixMilli()),
+		},
+		{
+			name: "rejects_missed_second_leg_connection",
+			candidate: func() *Obj {
+				// Leg 1 arrives 10:12:00; Line 3's only departure is 10:10:00 -> infeasible.
+				leg1 := makeTestLeg("1", "0", "9101", "Stop A1", "9102", "Stop B1", 10)
+				leg2 := makeTestLeg("3", "0", "9301", "Stop A3", "9302", "Stop B3", 8)
+				return makeTestTransferCandidate(leg1, leg2, 60, 120, 60)
+			},
+			wantFeasible: false,
+		},
+		{
+			name: "rejects_arrival_past_24h_horizon",
+			candidate: func() *Obj {
+				// Line 4 departs 09:55:00 next day (before 10:00:00 horizon) but arrives 10:05:00 + 60s walk > horizon.
+				leg1 := makeTestLeg("4", "0", "9401", "Stop A4", "9402", "Stop B4", 10)
+				return makeTestDirectCandidate(leg1, 0, 60)
+			},
+			wantFeasible: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Freeze clock far from departureDate so live=false and no SIRI prefetch runs.
+			freezeTestClock(t, startMs-3600*1000)
+			withSyntheticScheduleGrid(t, lines)
+			resetWalkRouter(t, "")
+
+			got, err := evaluateJourneys(nil, []*Obj{tc.candidate()}, nil, planOptions{
+				departureDate: "2026-10-15",
+				departureTime: "10:00",
+				preference:    "fastest",
+			})
+			if err != nil {
+				t.Fatalf("evaluateJourneys returned error: %v", err)
+			}
+			if !tc.wantFeasible {
+				if len(got) != 0 {
+					t.Fatalf("expected infeasible itinerary (0 results), got %d", len(got))
+				}
+				return
+			}
+			if len(got) != 1 {
+				t.Fatalf("expected 1 feasible itinerary, got %d", len(got))
+			}
+			itin := got[0]
+			legs := itin.Arr("legs")
+			if len(legs) != 2 {
+				t.Fatalf("expected 2 legs, got %d", len(legs))
+			}
+			if dep1 := legs[0].(*Obj).Str("departureTime"); dep1 != tc.wantLeg1DepTime {
+				t.Fatalf("leg 1 departureTime = %q, want %q", dep1, tc.wantLeg1DepTime)
+			}
+			if dep2 := legs[1].(*Obj).Str("departureTime"); dep2 != tc.wantLeg2DepTime {
+				t.Fatalf("leg 2 departureTime = %q, want %q", dep2, tc.wantLeg2DepTime)
+			}
+			if arr := itin.Str("arrivalAt"); arr != tc.wantArrivalISO {
+				t.Fatalf("arrivalAt = %q, want %q", arr, tc.wantArrivalISO)
+			}
+		})
+	}
+}
+
+func TestEvaluateJourneysSIRIMatchingAndDedup(t *testing.T) {
+	// Fixed weekday: Thursday 2026-10-15 10:00:00 Europe/Madrid (08:00:00Z).
+	// Freeze clock AT startMs so live == true.
+	startMs := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC).UnixMilli()
+
+	// Schedule for Line 1 dir "0" has DirID="DIR_OUT", PathID="PATH_10",
+	// and scheduled departures at 10:05:00 and 10:10:00 (offsets 9101=0s, 9102=600s).
+	lines := map[string]*SchedLine{
+		"1": {
+			LineID: "1", Code: "L1", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "DIR_OUT", PathID: "PATH_10", Direction: "0", DirectionName: "Stop B",
+					Stops: []*SchedStop{
+						{ID: "9101", Name: "Stop A", Lat: 41.5000, Lon: 2.4000},
+						{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+					},
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9101", 0.0, "9102", 600.0),
+					Schedules: map[string][]string{
+						"weekday": {"10:05:00", "10:10:00"},
+					},
+				},
+			},
+		},
+	}
+
+	atOffset := func(sec int64) string {
+		return isoString(startMs + sec*1000)
+	}
+
+	cases := []struct {
+		name          string
+		siriDeps      []any
+		wantBoardAt   string
+		wantRealTime  bool
+		wantTimingSrc string
+	}{
+		{
+			name: "matches_direction_and_deduplicates_within_60s",
+			// Live dep at 10:05:30 (30s from scheduled 10:05:00 -> deduplicates 10:05:00 scheduled).
+			// Earlier wrong-direction dep at 10:02:00 must be ignored.
+			siriDeps: []any{
+				nil, // non-*Obj entry safely skipped
+				O("direction", "OTHER_DIR", "expectedIso", atOffset(120), "isRealTime", true),
+				O("direction", "0", "expectedIso", atOffset(330), "isRealTime", true),
+			},
+			wantBoardAt:   atOffset(330),
+			wantRealTime:  true,
+			wantTimingSrc: "live",
+		},
+		{
+			name: "matches_cfg_dirId",
+			// Live dep at 10:03:00 matching cfg.DirID ("DIR_OUT") beats scheduled 10:05:00.
+			siriDeps: []any{
+				O("direction", "DIR_OUT", "expectedIso", atOffset(180), "isRealTime", true),
+			},
+			wantBoardAt:   atOffset(180),
+			wantRealTime:  true,
+			wantTimingSrc: "live",
+		},
+		{
+			name: "matches_cfg_pathId",
+			// Live dep at 10:03:30 matching cfg.PathID ("PATH_10") beats scheduled 10:05:00.
+			siriDeps: []any{
+				O("direction", "PATH_10", "expectedIso", atOffset(210), "isRealTime", true),
+			},
+			wantBoardAt:   atOffset(210),
+			wantRealTime:  true,
+			wantTimingSrc: "live",
+		},
+		{
+			name: "scheduled_at_60s_boundary_not_deduplicated",
+			// Live dep at 10:06:00 is exactly 60s after scheduled 10:05:00 (not < 60000ms),
+			// so scheduled 10:05:00 survives and is chosen first.
+			siriDeps: []any{
+				O("direction", "0", "expectedIso", atOffset(360), "isRealTime", true),
+			},
+			wantBoardAt:   atOffset(300),
+			wantRealTime:  false,
+			wantTimingSrc: "timetable",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			freezeTestClock(t, startMs)
+			withSyntheticScheduleGrid(t, lines)
+			resetWalkRouter(t, "")
+
+			w := newWorld("test-siri-match")
+			trk := w.tracker
+			trk.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+			seedCachedStopBoard(trk, "9101", "1", "0", startMs, tc.siriDeps)
+
+			leg := makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10)
+			cand := makeTestDirectCandidate(leg, 0, 0)
+
+			w.mu.Lock()
+			got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{preference: "fastest"})
+			w.mu.Unlock()
+			if err != nil {
+				t.Fatalf("evaluateJourneys returned error: %v", err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("expected 1 itinerary, got %d", len(got))
+			}
+			gotLeg := got[0].Arr("legs")[0].(*Obj)
+			if b := gotLeg.Str("boardAt"); b != tc.wantBoardAt {
+				t.Fatalf("boardAt = %q, want %q", b, tc.wantBoardAt)
+			}
+			if rt := truthy(gotLeg.Get("isRealTime")); rt != tc.wantRealTime {
+				t.Fatalf("isRealTime = %v, want %v", rt, tc.wantRealTime)
+			}
+			if src := gotLeg.Str("timingSource"); src != tc.wantTimingSrc {
+				t.Fatalf("timingSource = %q, want %q", src, tc.wantTimingSrc)
+			}
+		})
+	}
+}
+
+func TestEvaluateJourneysStopCancellationsAndNotices(t *testing.T) {
+	// Fixed weekday: Thursday 2026-10-15 10:00:00 Europe/Madrid (08:00:00Z).
+	startMs := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC).UnixMilli()
+
+	// Line 1 (DayTrips): stops 9101 ("Parada Alfa") -> 9102 ("Parada Beta") -> 9103 ("Parada Gamma").
+	//   Trip 0: 10:05 -> 10:15 -> 10:25
+	//   Trip 1: 10:40 -> 10:50 -> 11:00
+	// Line 2 (Departures + StopTravelSecMap): stops 9201 ("Parada Delta") -> 9202 ("Parada Epsilon").
+	//   Offsets: 9201=0s, 9202=600s; departures 10:05:00 and 10:40:00.
+	// Line 3 (Departures, no destination offset -> exercises legFallbackSec in legDuration):
+	//   stops 9301 ("Parada Zeta") -> 9302 ("Parada Eta"); offsets: 9301=0s only; departures 10:05:00, 10:40:00.
+	lines := map[string]*SchedLine{
+		"1": {
+			LineID: "1", Code: "L1", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Parada Gamma",
+					Stops: []*SchedStop{
+						{ID: "9101", Name: "Parada Alfa", Lat: 41.5000, Lon: 2.4000},
+						{ID: "9102", Name: "Parada Beta", Lat: 41.5050, Lon: 2.4050},
+						{ID: "9103", Name: "Parada Gamma", Lat: 41.5100, Lon: 2.4100},
+					},
+					HasDayTrips: true,
+					DayTrips: map[string][]tripRow{
+						"weekday": {
+							{S: []float64{10*3600 + 5*60, 10*3600 + 15*60, 10*3600 + 25*60}},
+							{S: []float64{10*3600 + 40*60, 10*3600 + 50*60, 11 * 3600}},
+						},
+					},
+				},
+			},
+		},
+		"2": {
+			LineID: "2", Code: "L2", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D2", PathID: "P2", Direction: "0", DirectionName: "Parada Epsilon",
+					Stops: []*SchedStop{
+						{ID: "9201", Name: "Parada Delta", Lat: 41.5000, Lon: 2.4000},
+						{ID: "9202", Name: "Parada Epsilon", Lat: 41.5100, Lon: 2.4100},
+					},
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9201", 0.0, "9202", 600.0),
+					Schedules: map[string][]string{
+						"weekday": {"10:05:00", "10:40:00"},
+					},
+				},
+			},
+		},
+		"3": {
+			LineID: "3", Code: "L3", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D3", PathID: "P3", Direction: "0", DirectionName: "Parada Eta",
+					Stops: []*SchedStop{
+						{ID: "9301", Name: "Parada Zeta", Lat: 41.5000, Lon: 2.4000},
+						{ID: "9302", Name: "Parada Eta", Lat: 41.5100, Lon: 2.4100},
+					},
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9301", 0.0),
+					Schedules: map[string][]string{
+						"weekday": {"10:05:00", "10:40:00"},
+					},
+				},
+			},
+		},
+	}
+
+	cases := []struct {
+		name           string
+		candidate      func() *Obj
+		avisos         []any
+		wantFeasible   bool
+		wantDepTime    string
+		wantNoticeIDs  []any
+		wantNoticeURLs map[string]string
+	}{
+		{
+			name: "boarding_stop_cancelled_skips_early_trip_and_attaches_deduped_notices",
+			candidate: func() *Obj {
+				leg := makeTestLeg("1", "0", "9101", "Parada Alfa", "9102", "Parada Beta", 10)
+				return makeTestDirectCandidate(leg, 0, 0)
+			},
+			avisos: []any{
+				// Cancels boarding stop "Parada Alfa" from 10:00 to 10:20 -> skips 10:05 trip, allows 10:40 trip.
+				O(
+					"id", "N-BOARD",
+					"severity", "warning",
+					"active", true,
+					"title", "Tall matí 15/10/2026 de 10.00 a 10.20",
+					"description", "Línia 1\nParades anul·lades: Parada Alfa",
+					"url", "https://example.test/aviso/board",
+				),
+				// Active all morning (09:00-12:00) on another stop (Parada Gamma) + provisional stop,
+				// using string id "101" twice (cancellation + provisional) to verify deduplication.
+				O(
+					"id", "101",
+					"severity", "warning",
+					"active", true,
+					"title", "Obres L1 15/10/2026 de 09.00 a 12.00",
+					"description", "Línia 1\nParades anul·lades: Parada Gamma\nParada provisional: Parada Temporal",
+					"url", "https://example.test/aviso/str-101",
+				),
+				// Numeric id 101.0 must remain distinct from string "101" via mapKeyOf.
+				O(
+					"id", 101.0,
+					"severity", "warning",
+					"active", true,
+					"title", "Desviament numèric 15/10/2026 de 09.00 a 12.00",
+					"description", "Línia 1\nParada provisional: Parada Num",
+					// Omit url to verify default fallback URL.
+				),
+			},
+			wantFeasible:  true,
+			wantDepTime:   "10:40",
+			wantNoticeIDs: []any{"101", 101.0},
+			wantNoticeURLs: map[string]string{
+				"s:101": "https://example.test/aviso/str-101",
+				"n:101": "https://mataro.avanzagrupo.com/ca/avisos",
+			},
+		},
+		{
+			name: "alighting_stop_cancelled_via_offset_duration_skips_early_trip",
+			candidate: func() *Obj {
+				// Line 2 has StopTravelSecMap offsets (10 min ride: 10:05->10:15).
+				// Alighting stop "Parada Epsilon" is cancelled 10:10-10:20 -> 10:05 trip skipped, 10:40 trip caught.
+				leg := makeTestLeg("2", "0", "9201", "Parada Delta", "9202", "Parada Epsilon", 10)
+				return makeTestDirectCandidate(leg, 0, 0)
+			},
+			avisos: []any{
+				O(
+					"id", "N-ALIGHT",
+					"severity", "warning",
+					"active", true,
+					"title", "Tall destí 15/10/2026 de 10.10 a 10.20",
+					"description", "Línia 2\nParades anul·lades: Parada Epsilon",
+				),
+			},
+			wantFeasible: true,
+			wantDepTime:  "10:40",
+		},
+		{
+			name: "alighting_stop_cancelled_via_fallback_duration_rejects_when_all_cancelled",
+			candidate: func() *Obj {
+				// Line 3 has no destination offset -> legDuration falls back to legFallbackSec (10 min).
+				// Both 10:05->10:15 and 10:40->10:50 arrive inside 10:00-11:30 cancellation window -> infeasible.
+				leg := makeTestLeg("3", "0", "9301", "Parada Zeta", "9302", "Parada Eta", 10)
+				return makeTestDirectCandidate(leg, 0, 0)
+			},
+			avisos: []any{
+				O(
+					"id", "N-ALL",
+					"severity", "warning",
+					"active", true,
+					"title", "Tall llarg 15/10/2026 de 10.00 a 11.30",
+					"description", "Línia 3\nParades anul·lades: Parada Eta",
+				),
+			},
+			wantFeasible: false,
+		},
+	}
+
+	t.Run("live_siri_departure_cancelled_at_boarding_stop", func(t *testing.T) {
+		freezeTestClock(t, startMs)
+		withSyntheticScheduleGrid(t, lines)
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-siri-cancel")
+		trk := w.tracker
+		trk.allStopsMap.Set("9201", O("id", "9201", "name", "Parada Delta", "latitude", 41.5000, "longitude", 2.4000))
+		seedCachedStopBoard(trk, "9201", "2", "0", startMs, []any{
+			// Live departure at 10:03:00 (dep.dayType == "") falls inside 10:00-10:20 cancellation.
+			O("direction", "0", "expectedIso", isoString(startMs+180*1000), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("2", "0", "9201", "Parada Delta", "9202", "Parada Epsilon", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		avisos := []any{
+			O(
+				"id", "N-LIVE",
+				"severity", "warning",
+				"active", true,
+				"title", "Tall en directe 15/10/2026 de 10.00 a 10.20",
+				"description", "Línia 2\nParades anul·lades: Parada Delta",
+			),
+		}
+
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{
+			preference: "fastest",
+			avisos:     avisos,
+		})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 feasible itinerary after skipping cancelled live trip, got %d", len(got))
+		}
+		gotLeg := got[0].Arr("legs")[0].(*Obj)
+		if dep := gotLeg.Str("departureTime"); dep != "10:40" {
+			t.Fatalf("departureTime = %q, want 10:40", dep)
+		}
+		if truthy(gotLeg.Get("isRealTime")) {
+			t.Fatal("expected cancelled live departure to be skipped in favor of scheduled 10:40")
+		}
+	})
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			freezeTestClock(t, startMs-3600*1000)
+			withSyntheticScheduleGrid(t, lines)
+			resetWalkRouter(t, "")
+
+			trk := newMataroTracker(nil)
+			got, err := evaluateJourneys(nil, []*Obj{tc.candidate()}, trk, planOptions{
+				departureDate: "2026-10-15",
+				departureTime: "10:00",
+				preference:    "fastest",
+				avisos:        tc.avisos,
+			})
+			if err != nil {
+				t.Fatalf("evaluateJourneys returned error: %v", err)
+			}
+			if !tc.wantFeasible {
+				if len(got) != 0 {
+					t.Fatalf("expected infeasible itinerary (0 results), got %d", len(got))
+				}
+				return
+			}
+			if len(got) != 1 {
+				t.Fatalf("expected 1 feasible itinerary, got %d", len(got))
+			}
+			gotLeg := got[0].Arr("legs")[0].(*Obj)
+			if dep := gotLeg.Str("departureTime"); dep != tc.wantDepTime {
+				t.Fatalf("departureTime = %q, want %q", dep, tc.wantDepTime)
+			}
+			if tc.wantNoticeIDs != nil {
+				notices := got[0].Arr("notices")
+				if len(notices) != len(tc.wantNoticeIDs) {
+					t.Fatalf("notices count = %d, want %d (notices=%s)", len(notices), len(tc.wantNoticeIDs), toJSON(notices))
+				}
+				for i, wantID := range tc.wantNoticeIDs {
+					n := notices[i].(*Obj)
+					if !strictEq(n.Get("id"), wantID) {
+						t.Fatalf("notice[%d].id = %#v, want %#v", i, n.Get("id"), wantID)
+					}
+					if wantURL, ok := tc.wantNoticeURLs[mapKeyOf(wantID)]; ok {
+						if gotURL := n.Str("url"); gotURL != wantURL {
+							t.Fatalf("notice[%d].url = %q, want %q", i, gotURL, wantURL)
+						}
+					}
+				}
 			}
 		})
 	}
