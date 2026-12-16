@@ -194,6 +194,9 @@ func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any
 }
 
 func (s *Server) storeOperatorCache(key string, data any, at float64) {
+	if s.operatorCache == nil {
+		s.operatorCache = newJSMap()
+	}
 	s.operatorCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.operatorCache.Len() > 64 {
 		s.operatorCache.DeleteOldest()
@@ -2943,15 +2946,100 @@ func (s *Server) storeInspectCache(key string, data any, at float64) {
 	}
 }
 
+type cacheStatus string
+
+const (
+	cacheHit   cacheStatus = "HIT"
+	cacheStale cacheStatus = "STALE"
+	cacheMiss  cacheStatus = "MISS"
+)
+
 // incidentStaleMs: how old a cached incidents result may be and still be
 // served (marked X-Cache: STALE) while a background query refreshes it.
 const incidentStaleMs = 10 * 60 * 1000
 
 func (s *Server) storeIncidents(key string, data any, at float64) {
+	if s.incidentCache == nil {
+		s.incidentCache = newJSMap()
+	}
 	s.incidentCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.incidentCache.Len() > 40 {
 		s.incidentCache.DeleteOldest()
 	}
+}
+
+// cachedDelayIncidents serves delay incidents through the shared 60s fresh
+// cache, 10m stale-while-revalidate window, and singleflight group. Caller
+// must hold s.w.mu.
+func (s *Server) cachedDelayIncidents(ctx context.Context, lineCode string, hours, limit, minDelay float64) (any, cacheStatus, error) {
+	if !isFinite(hours) || hours < 1 {
+		hours = 168
+	} else if hours > 720 {
+		hours = 720
+	}
+	if !isFinite(limit) || limit < 1 {
+		limit = 20
+	} else if limit > 100 {
+		limit = 100
+	}
+	if !isFinite(minDelay) || minDelay < 1 {
+		minDelay = 5
+	} else if minDelay > 180 {
+		minDelay = 180
+	}
+
+	upper := jsUpper(jsTrim(lineCode))
+	queryLine := upper
+	if upper == "" || upper == "ALL" {
+		upper = "ALL"
+		queryLine = "all"
+	}
+
+	cacheKey := upper + "_" + numToString(hours) + "_" + numToString(limit) + "_" + numToString(minDelay)
+	now := float64(nowMs())
+	if data, ok := cacheGetFresh(s.incidentCache, cacheKey, now); ok {
+		return data, cacheHit, nil
+	}
+	args := O("lineCode", queryLine, "hours", hours, "limit", limit, "minDelay", minDelay)
+	// A result up to incidentStaleMs old is served at once while one
+	// background query replaces it: the analysis covers past hours or days,
+	// and computing it takes seconds (a 7-day view about 2 s on the VPS),
+	// which with a 60 s cache nearly every visit used to wait for.
+	if s.incidentCache != nil {
+		if v, ok := s.incidentCache.Get(cacheKey); ok {
+			if e := v.(*cachedData); now-e.timestamp < incidentStaleMs {
+				s.refreshMu.Lock()
+				if s.incidentRefresh == nil {
+					s.incidentRefresh = map[string]bool{}
+				}
+				refreshing := s.incidentRefresh[cacheKey]
+				s.incidentRefresh[cacheKey] = true
+				s.refreshMu.Unlock()
+				if !refreshing {
+					s.w.spawn(func() {
+						defer func() {
+							s.refreshMu.Lock()
+							delete(s.incidentRefresh, cacheKey)
+							s.refreshMu.Unlock()
+						}()
+						fresh, err := s.historyQuery(context.Background(), "getDelayIncidents", args, 35000)
+						if err == nil && truthy(fresh) && isUndef(field(fresh, "error")) {
+							s.storeIncidents(cacheKey, fresh, float64(nowMs()))
+						}
+					})
+				}
+				return e.data, cacheStale, nil
+			}
+		}
+	}
+	data, err := s.singleflightQuery(ctx, "incidents:"+cacheKey, "getDelayIncidents", args, 35000)
+	if err != nil {
+		return nil, cacheMiss, err
+	}
+	if truthy(data) && isUndef(field(data, "error")) {
+		s.storeIncidents(cacheKey, data, float64(nowMs()))
+	}
+	return data, cacheMiss, nil
 }
 
 func (s *Server) hIncidents(q *xreq, res *xres) error {
@@ -2965,55 +3053,14 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "Unknown line"))
 		return nil
 	}
-	cacheKey := upper + "_" + numToString(hours) + "_" + numToString(limit) + "_" + numToString(minDelay)
-	now := float64(nowMs())
-	if data, ok := cacheGetFresh(s.incidentCache, cacheKey, now); ok {
-		res.h.Set("X-Cache", "HIT")
-		res.h.Set("Cache-Control", "public, max-age=30")
-		res.json(spreadAny(O("success", true), data))
-		return nil
-	}
-	args := O("lineCode", lineParam, "hours", hours, "limit", limit, "minDelay", minDelay)
-	// A result up to incidentStaleMs old is served at once while one
-	// background query replaces it: the analysis covers past hours or days,
-	// and computing it takes seconds (a 7-day view about 2 s on the VPS),
-	// which with a 60 s cache nearly every visit used to wait for.
-	if v, ok := s.incidentCache.Get(cacheKey); ok {
-		if e := v.(*cachedData); now-e.timestamp < incidentStaleMs {
-			s.refreshMu.Lock()
-			refreshing := s.incidentRefresh[cacheKey]
-			s.incidentRefresh[cacheKey] = true
-			s.refreshMu.Unlock()
-			if !refreshing {
-				s.w.spawn(func() {
-					defer func() {
-						s.refreshMu.Lock()
-						delete(s.incidentRefresh, cacheKey)
-						s.refreshMu.Unlock()
-					}()
-					fresh, err := s.historyQuery(context.Background(), "getDelayIncidents", args, 35000)
-					if err == nil && truthy(fresh) {
-						s.storeIncidents(cacheKey, fresh, float64(nowMs()))
-					}
-				})
-			}
-			res.h.Set("X-Cache", "STALE")
-			res.h.Set("Cache-Control", "public, max-age=30")
-			res.json(spreadAny(O("success", true), e.data))
-			return nil
-		}
-	}
-	data, err := s.singleflightQuery(reqContext(q), "incidents:"+cacheKey, "getDelayIncidents", args, 35000)
+	data, status, err := s.cachedDelayIncidents(reqContext(q), upper, hours, limit, minDelay)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "lineCode", upper, "hoursAnalyzed", hours,
 			"summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}))
 		return nil
 	}
-	if truthy(data) {
-		s.storeIncidents(cacheKey, data, now)
-	}
-	res.h.Set("X-Cache", "MISS")
-	if isUndef(field(data, "error")) {
+	res.h.Set("X-Cache", string(status))
+	if status != cacheMiss || isUndef(field(data, "error")) {
 		res.h.Set("Cache-Control", "public, max-age=30")
 	}
 	res.json(spreadAny(O("success", true), data))
@@ -3158,7 +3205,48 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		res.json(body)
 		return nil
 	}
-	keyLine, keyVeh, keyHide := lineCode, vehicleID, hide
+	data, status, err := s.cachedGpsGapHotspots(reqContext(q), agency, days, lineCode, vehicleID, hide)
+	if err != nil {
+		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
+		return nil
+	}
+	body := spreadAny(O("success", true), data)
+	body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
+	body.Set("signalMode", "gps")
+	body.Set("lines", gapLinesForAgency(agency))
+	body.Set("availableAgencies", gapAgenciesMeta())
+	res.h.Set("X-Cache", string(status))
+	res.json(body)
+	return nil
+}
+
+// cachedGpsGapHotspots serves raw getGpsGapHotspots payloads through the shared
+// 60s cache and singleflight group. Caller must hold s.w.mu.
+func (s *Server) cachedGpsGapHotspots(ctx context.Context, agency string, days float64, lineCode, vehicleID, hide string) (any, cacheStatus, error) {
+	if !isFinite(days) || days < 1 {
+		days = 7
+	} else if days > 30 {
+		days = 30
+	}
+	agency = jsTrim(agency)
+	if agency == mataroAgency.ID {
+		agency = ""
+	}
+	rawLine := jsUpper(jsTrim(lineCode))
+	normLine := ""
+	if rawLine != "" && rawLine != "ALL" {
+		if agency == "" && reGapLine.MatchString(rawLine) {
+			normLine = "L" + strings.TrimPrefix(rawLine, "L")
+		} else {
+			normLine = rawLine
+		}
+	}
+	vehicleID = jsTrim(vehicleID)
+	if hide != "suspect" && hide != "watch" {
+		hide = ""
+	}
+
+	keyLine, keyVeh, keyHide := normLine, vehicleID, hide
 	if keyLine == "" {
 		keyLine = "ALL"
 	}
@@ -3172,29 +3260,22 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	if agency != "" {
 		cacheKey = agency + ":" + cacheKey
 	}
+	now := float64(nowMs())
 	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
-		res.h.Set("X-Cache", "HIT")
-		res.json(cached)
-		return nil
+		return cached, cacheHit, nil
 	}
-	args := O("days", days, "lineCode", lineCode, "vehicleId", vehicleID, "hide", hide)
+	args := O("days", days, "lineCode", normLine, "vehicleId", vehicleID, "hide", hide)
 	if agency != "" {
 		args.Set("agency", agency)
 	}
-	data, err := s.singleflightQuery(reqContext(q), "gpsgaps:"+cacheKey, "getGpsGapHotspots", args, 15000)
+	data, err := s.singleflightQuery(ctx, "gpsgaps:"+cacheKey, "getGpsGapHotspots", args, 15000)
 	if err != nil {
-		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
-		return nil
+		return nil, cacheMiss, err
 	}
-	body := spreadAny(O("success", true), data)
-	body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
-	body.Set("signalMode", "gps")
-	body.Set("lines", gapLinesForAgency(agency))
-	body.Set("availableAgencies", gapAgenciesMeta())
-	s.storeGpsGapCache(cacheKey, body, now)
-	res.h.Set("X-Cache", "MISS")
-	res.json(body)
-	return nil
+	if truthy(data) && isUndef(field(data, "error")) {
+		s.storeGpsGapCache(cacheKey, data, float64(nowMs()))
+	}
+	return data, cacheMiss, nil
 }
 
 // gapIDs is the ?ids= list: unique positive integers, at most 12.
@@ -3380,6 +3461,41 @@ func (s *Server) hDiagTest(q *xreq, res *xres) error {
 	return nil
 }
 
+// cachedOperatorReport serves per-operator punctuality reports through the
+// shared 60s cache and singleflight group. Caller must hold s.w.mu.
+func (s *Server) cachedOperatorReport(ctx context.Context, hours, trendDays float64) (any, cacheStatus, error) {
+	if !isFinite(hours) || hours < 1 {
+		hours = 24
+	} else if hours > 168 {
+		hours = 168
+	}
+	switch trendDays {
+	case 7, 30, 90, 365:
+	default:
+		trendDays = 0
+	}
+	key := numToString(hours)
+	if trendDays > 0 {
+		key += ":t" + numToString(trendDays)
+	}
+	now := float64(nowMs())
+	if data, ok := cacheGetFresh(s.operatorCache, key, now); ok {
+		return data, cacheHit, nil
+	}
+	args := O("hours", hours)
+	if trendDays > 0 {
+		args.Set("trendDays", trendDays)
+	}
+	data, err := s.singleflightQuery(ctx, "operators:"+key, "getOperatorReport", args, 15000)
+	if err != nil {
+		return nil, cacheMiss, err
+	}
+	if truthy(data) && isUndef(field(data, "error")) {
+		s.storeOperatorCache(key, data, float64(nowMs()))
+	}
+	return data, cacheMiss, nil
+}
+
 // hOperators serves per-operator punctuality for the GTFS-RT operators
 // (Rodalies, FGC): /api/analytics/operators?hours=24|168. Cached 60 s.
 func (s *Server) hOperators(q *xreq, res *xres) error {
@@ -3391,30 +3507,13 @@ func (s *Server) hOperators(q *xreq, res *xres) error {
 			trendDays = v
 		}
 	}
-	key := numToString(hours)
-	if trendDays > 0 {
-		key += ":t" + numToString(trendDays)
-	}
-	now := float64(nowMs())
 	res.h.Set("Cache-Control", "public, max-age=15")
-	if data, ok := cacheGetFresh(s.operatorCache, key, now); ok {
-		res.h.Set("X-Cache", "HIT")
-		res.json(spreadAny(O("success", true), data))
-		return nil
-	}
-	args := O("hours", hours)
-	if trendDays > 0 {
-		args.Set("trendDays", trendDays)
-	}
-	data, err := s.singleflightQuery(reqContext(q), "operators:"+key, "getOperatorReport", args, 15000)
+	data, status, err := s.cachedOperatorReport(reqContext(q), hours, trendDays)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "operators", []any{}))
 		return nil
 	}
-	if truthy(data) {
-		s.storeOperatorCache(key, data, now)
-	}
-	res.h.Set("X-Cache", "MISS")
+	res.h.Set("X-Cache", string(status))
 	res.json(spreadAny(O("success", true), data))
 	return nil
 }

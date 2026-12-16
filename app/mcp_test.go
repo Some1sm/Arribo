@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newTestMCPServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
@@ -232,5 +237,431 @@ func TestMCPLifecycleToolsAndResources(t *testing.T) {
 	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":11,"method":"resources/read","params":{"uri":"arribo://feeds"}}`, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "busPollers") {
 		t.Fatalf("resources/read failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func decodeMCPToolPayload(t *testing.T, rec *httptest.ResponseRecorder) *Obj {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env, err := parseJSON(rec.Body.Bytes())
+	if err != nil {
+		t.Fatalf("invalid MCP JSON: %v", err)
+	}
+	if truthy(field(field(env, "result"), "isError")) {
+		t.Fatalf("unexpected MCP tool error: %s", rec.Body.String())
+	}
+	content, _ := field(field(env, "result"), "content").([]any)
+	if len(content) != 1 {
+		t.Fatalf("expected 1 content item, got %d", len(content))
+	}
+	text := jsString(field(content[0], "text"))
+	payload, err := parseJSON([]byte(text))
+	if err != nil {
+		t.Fatalf("invalid tool payload JSON %q: %v", text, err)
+	}
+	obj, _ := payload.(*Obj)
+	if obj == nil {
+		t.Fatalf("expected JSON object payload, got %T", payload)
+	}
+	return obj
+}
+
+func TestMCPAnalyticsRepeatedCallsUseCache(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	counts := map[string]int{}
+	var lastIncidentArgs *Obj
+	s := newTestMCPServer(t, func(op string, args any, _ float64) (any, error) {
+		counts[op]++
+		if op == "getDelayIncidents" {
+			lastIncidentArgs, _ = args.(*Obj)
+		}
+		switch op {
+		case "getOperatorReport":
+			return O("operators", []any{O("id", "renfe_rodalies", "visits", 42.0)}), nil
+		case "getDelayIncidents":
+			return O("lineCode", field(args, "lineCode"), "topIncidents", []any{O("lineCode", "L1", "maxDelayMin", 9.0)}), nil
+		case "getGpsGapHotspots":
+			return O("cells", []any{}, "gaps", []any{O("lineCode", "L2", "count", 5.0)}, "totals", O("gaps", 5.0)), nil
+		default:
+			return O(), nil
+		}
+	})
+	// Seed fresh Mataró report so get_punctuality_summary only queries getOperatorReport.
+	s.reports.cached["24"] = newReportEntry(O(
+		"summary", O("totalVisits", 120.0, "onTimePct", 84.5),
+		"meta", O("generatedTimestamp", float64(nowMs())),
+	))
+
+	// 1. get_punctuality_summary twice -> 1 getOperatorReport query
+	p1 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, nil))
+	p2 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, nil))
+	if counts["getOperatorReport"] != 1 {
+		t.Fatalf("expected 1 getOperatorReport query for 2 MCP calls, got %d", counts["getOperatorReport"])
+	}
+	if !truthy(p1.Get("railOperators")) || !truthy(p2.Get("railOperators")) {
+		t.Fatalf("expected railOperators in both responses: p1=%s p2=%s", toJSON(p1), toJSON(p2))
+	}
+
+	// 2. get_recent_incidents twice (filtered by lineId) -> 1 getDelayIncidents query with lineCode & minDelay=5
+	i1 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"1","limit":10}}}`, nil))
+	i2 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"1","limit":10}}}`, nil))
+	if counts["getDelayIncidents"] != 1 {
+		t.Fatalf("expected 1 getDelayIncidents query for 2 MCP calls, got %d", counts["getDelayIncidents"])
+	}
+	if lastIncidentArgs == nil || jsString(lastIncidentArgs.Get("lineCode")) != "1" || jsNumber(lastIncidentArgs.Get("minDelay")) != 5 {
+		t.Fatalf("unexpected getDelayIncidents args: %s", toJSON(lastIncidentArgs))
+	}
+	if jsString(i1.Get("lineId")) != "1" || jsString(i2.Get("lineId")) != "1" {
+		t.Fatalf("unexpected incident envelopes: i1=%s i2=%s", toJSON(i1), toJSON(i2))
+	}
+
+	// 3. get_gps_gaps twice -> 1 getGpsGapHotspots query
+	g1 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"L2"}}}`, nil))
+	g2 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"L2"}}}`, nil))
+	if counts["getGpsGapHotspots"] != 1 {
+		t.Fatalf("expected 1 getGpsGapHotspots query for 2 MCP calls, got %d", counts["getGpsGapHotspots"])
+	}
+	if jsString(g1.Get("lineCode")) != "L2" || jsString(g2.Get("lineCode")) != "L2" {
+		t.Fatalf("unexpected gps gaps envelopes: g1=%s g2=%s", toJSON(g1), toJSON(g2))
+	}
+}
+
+func TestHTTPAndMCPShareAnalyticsCache(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	counts := map[string]int{}
+	s := newTestMCPServer(t, func(op string, args any, _ float64) (any, error) {
+		counts[op]++
+		switch op {
+		case "getOperatorReport":
+			return O("operators", []any{O("id", "fgc", "visits", 19.0)}), nil
+		case "getDelayIncidents":
+			return O("lineCode", field(args, "lineCode"), "topIncidents", []any{O("lineCode", "L1", "maxDelayMin", 11.0)}), nil
+		case "getGpsGapHotspots":
+			return O("cells", []any{}, "gaps", []any{O("lineCode", "L2", "count", 3.0)}, "totals", O("gaps", 3.0)), nil
+		default:
+			return O(), nil
+		}
+	})
+	s.reports.cached["24"] = newReportEntry(O(
+		"summary", O("totalVisits", 100.0),
+		"meta", O("generatedTimestamp", float64(nowMs())),
+	))
+	s.reports.cached["48"] = newReportEntry(O(
+		"summary", O("totalVisits", 200.0),
+		"meta", O("generatedTimestamp", float64(nowMs())),
+	))
+
+	// Operators: HTTP -> MCP
+	opHTTP := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators?hours=24", nil, s.hOperators)
+	if opHTTP.status != 200 || opHTTP.h.Get("X-Cache") != "MISS" || opHTTP.h.Get("Cache-Control") != "public, max-age=15" {
+		t.Fatalf("HTTP operators MISS unexpected: status=%d X-Cache=%q CC=%q", opHTTP.status, opHTTP.h.Get("X-Cache"), opHTTP.h.Get("Cache-Control"))
+	}
+	_ = decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, nil))
+	if counts["getOperatorReport"] != 1 {
+		t.Fatalf("HTTP->MCP operators should hit cache: count=%d", counts["getOperatorReport"])
+	}
+
+	// Operators: MCP -> HTTP (48h window)
+	_ = decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":48}}}`, nil))
+	opHTTP2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators?hours=48", nil, s.hOperators)
+	if opHTTP2.status != 200 || opHTTP2.h.Get("X-Cache") != "HIT" || counts["getOperatorReport"] != 2 {
+		t.Fatalf("MCP->HTTP operators should hit cache: status=%d X-Cache=%q count=%d", opHTTP2.status, opHTTP2.h.Get("X-Cache"), counts["getOperatorReport"])
+	}
+
+	// Incidents (filtered line): HTTP -> MCP
+	incHTTP := runHandlerReq(t, s, http.MethodGet, "/api/analytics/incidents?line=1&hours=24&limit=10", nil, s.hIncidents)
+	if incHTTP.status != 200 || incHTTP.h.Get("X-Cache") != "MISS" || incHTTP.h.Get("Cache-Control") != "public, max-age=30" {
+		t.Fatalf("HTTP incidents MISS unexpected: status=%d X-Cache=%q CC=%q", incHTTP.status, incHTTP.h.Get("X-Cache"), incHTTP.h.Get("Cache-Control"))
+	}
+	_ = decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"1","limit":10}}}`, nil))
+	if counts["getDelayIncidents"] != 1 {
+		t.Fatalf("HTTP->MCP incidents should hit cache: count=%d", counts["getDelayIncidents"])
+	}
+
+	// Incidents (unfiltered): MCP -> HTTP
+	_ = decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"limit":20}}}`, nil))
+	incHTTP2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/incidents?hours=24&limit=20", nil, s.hIncidents)
+	if incHTTP2.status != 200 || incHTTP2.h.Get("X-Cache") != "HIT" || counts["getDelayIncidents"] != 2 {
+		t.Fatalf("MCP->HTTP incidents should hit cache: status=%d X-Cache=%q count=%d", incHTTP2.status, incHTTP2.h.Get("X-Cache"), counts["getDelayIncidents"])
+	}
+
+	// GPS Gaps: HTTP -> MCP (verify HTTP-only fields present in HTTP and absent from MCP)
+	gapHTTP := runHandlerReq(t, s, http.MethodGet, "/api/analytics/gps-gaps?days=7&line=L2", nil, s.hGpsGaps)
+	if gapHTTP.status != 200 || gapHTTP.h.Get("X-Cache") != "MISS" {
+		t.Fatalf("HTTP gps-gaps MISS unexpected: status=%d X-Cache=%q", gapHTTP.status, gapHTTP.h.Get("X-Cache"))
+	}
+	gapHTTPObj, err := parseJSON(gapHTTP.body)
+	if err != nil {
+		t.Fatalf("invalid HTTP gps-gaps JSON: %v", err)
+	}
+	for _, k := range []string{"success", "agency", "signalMode", "lines", "availableAgencies"} {
+		if isUndef(field(gapHTTPObj, k)) {
+			t.Fatalf("HTTP gps-gaps MISS missing %q: %s", k, string(gapHTTP.body))
+		}
+	}
+
+	gapMCP := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"L2"}}}`, nil))
+	if counts["getGpsGapHotspots"] != 1 {
+		t.Fatalf("HTTP->MCP gps-gaps should hit cache: count=%d", counts["getGpsGapHotspots"])
+	}
+	if len(gapMCP.Keys()) != 3 || !gapMCP.Has("days") || !gapMCP.Has("lineCode") || !gapMCP.Has("gpsGaps") {
+		t.Fatalf("MCP get_gps_gaps envelope keys=%v, want [days lineCode gpsGaps]", gapMCP.Keys())
+	}
+	innerGaps, _ := gapMCP.Get("gpsGaps").(*Obj)
+	for _, forbidden := range []string{"success", "agency", "signalMode", "lines", "availableAgencies"} {
+		if innerGaps != nil && innerGaps.Has(forbidden) {
+			t.Fatalf("HTTP-only field %q leaked into MCP gpsGaps payload: %s", forbidden, toJSON(innerGaps))
+		}
+	}
+
+	// GPS Gaps: MCP -> HTTP (14d window; verify HTTP HIT still includes all HTTP-only fields)
+	_ = decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":14,"lineCode":"L2"}}}`, nil))
+	gapHTTP2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/gps-gaps?days=14&line=2", nil, s.hGpsGaps)
+	if gapHTTP2.status != 200 || gapHTTP2.h.Get("X-Cache") != "HIT" || counts["getGpsGapHotspots"] != 2 {
+		t.Fatalf("MCP->HTTP gps-gaps should hit cache: status=%d X-Cache=%q count=%d", gapHTTP2.status, gapHTTP2.h.Get("X-Cache"), counts["getGpsGapHotspots"])
+	}
+	gapHTTP2Obj, err := parseJSON(gapHTTP2.body)
+	if err != nil {
+		t.Fatalf("invalid HTTP gps-gaps HIT JSON: %v", err)
+	}
+	for _, k := range []string{"success", "agency", "signalMode", "lines", "availableAgencies"} {
+		if isUndef(field(gapHTTP2Obj, k)) {
+			t.Fatalf("HTTP gps-gaps HIT missing %q: %s", k, string(gapHTTP2.body))
+		}
+	}
+}
+
+func TestHTTPAndMCPConcurrentSingleflightCoalescing(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	cases := []struct {
+		name      string
+		op        string
+		httpPath  string
+		httpFn    func(*Server) func(*xreq, *xres) error
+		mcpBody   string
+		queryResp any
+	}{
+		{
+			name:      "operators",
+			op:        "getOperatorReport",
+			httpPath:  "/api/analytics/operators?hours=24",
+			httpFn:    func(s *Server) func(*xreq, *xres) error { return s.hOperators },
+			mcpBody:   `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`,
+			queryResp: O("operators", []any{O("id", "renfe_rodalies", "visits", 12.0)}),
+		},
+		{
+			name:      "incidents",
+			op:        "getDelayIncidents",
+			httpPath:  "/api/analytics/incidents?line=1&hours=24&limit=10",
+			httpFn:    func(s *Server) func(*xreq, *xres) error { return s.hIncidents },
+			mcpBody:   `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"1","limit":10}}}`,
+			queryResp: O("lineCode", "1", "topIncidents", []any{O("lineCode", "L1", "maxDelayMin", 8.0)}),
+		},
+		{
+			name:      "gpsgaps",
+			op:        "getGpsGapHotspots",
+			httpPath:  "/api/analytics/gps-gaps?days=7&line=L2",
+			httpFn:    func(s *Server) func(*xreq, *xres) error { return s.hGpsGaps },
+			mcpBody:   `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"L2"}}}`,
+			queryResp: O("cells", []any{}, "gaps", []any{O("lineCode", "L2", "count", 4.0)}, "totals", O("gaps", 4.0)),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{}, 4)
+			release := make(chan struct{})
+			var calls atomic.Int32
+
+			var s *Server
+			s = newTestMCPServer(t, nil)
+			s.reports.cached["24"] = newReportEntry(O(
+				"summary", O("totalVisits", 50.0),
+				"meta", O("generatedTimestamp", float64(nowMs())),
+			))
+			s.historyQueryFn = func(_ context.Context, op string, _ any, _ float64) (any, error) {
+				if op != tc.op {
+					return O(), nil
+				}
+				calls.Add(1)
+				s.w.await(func() {
+					started <- struct{}{}
+					<-release
+				})
+				return tc.queryResp, nil
+			}
+
+			var wg sync.WaitGroup
+			wg.Add(2)
+
+			var httpRes *xres
+			go func() {
+				defer wg.Done()
+				httpRes = runHandlerReq(t, s, http.MethodGet, tc.httpPath, nil, tc.httpFn(s))
+			}()
+
+			var mcpRec *httptest.ResponseRecorder
+			go func() {
+				defer wg.Done()
+				mcpRec = doMCPReq(t, s, "POST", tc.mcpBody, nil)
+			}()
+
+			// Wait for the singleflight query to start, then give the second caller
+			// a brief window to join the in-flight query before releasing.
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%s: worker query did not start", tc.name)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				s.w.mu.Lock()
+				joined := false
+				for _, f := range s.queryFlights {
+					if f.waiters >= 2 {
+						joined = true
+					}
+				}
+				s.w.mu.Unlock()
+				if joined {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(release)
+			wg.Wait()
+
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("%s: expected 1 coalesced worker query, got %d", tc.name, got)
+			}
+			if httpRes == nil || httpRes.status != http.StatusOK {
+				t.Fatalf("%s: unexpected HTTP status: %v", tc.name, httpRes)
+			}
+			_ = decodeMCPToolPayload(t, mcpRec)
+		})
+	}
+}
+
+func TestMCPIncidentsStaleWhileRevalidate(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	refreshStarted := make(chan struct{}, 2)
+	refreshDone := make(chan struct{})
+	var calls atomic.Int32
+
+	var s *Server
+	s = newTestMCPServer(t, nil)
+	s.historyQueryFn = func(_ context.Context, op string, _ any, _ float64) (any, error) {
+		if op == "getDelayIncidents" {
+			calls.Add(1)
+			s.w.await(func() {
+				refreshStarted <- struct{}{}
+				<-refreshDone
+			})
+			return O("lineCode", "ALL", "version", "fresh"), nil
+		}
+		return O(), nil
+	}
+
+	// Seed a 2-minute-old entry (> 60s fresh TTL, < 10m incidentStaleMs).
+	staleAt := float64(nowMs()) - 2*60*1000
+	s.storeIncidents("ALL_24_20_5", O("lineCode", "ALL", "version", "stale"), staleAt)
+
+	// Two immediate MCP calls while refresh is in flight should both return stale
+	// immediately and only spawn one background refresh.
+	p1 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"limit":20}}}`, nil))
+	if jsString(field(p1.Get("incidents"), "version")) != "stale" {
+		t.Fatalf("expected stale payload on first SWR call, got %s", toJSON(p1))
+	}
+	select {
+	case <-refreshStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background SWR refresh did not start")
+	}
+
+	p2 := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"limit":20}}}`, nil))
+	if jsString(field(p2.Get("incidents"), "version")) != "stale" {
+		t.Fatalf("expected stale payload on second SWR call, got %s", toJSON(p2))
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 background refresh, got %d", calls.Load())
+	}
+
+	// Let background refresh complete and wait until incidentRefresh clears.
+	close(refreshDone)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.refreshMu.Lock()
+		busy := s.incidentRefresh["ALL_24_20_5"]
+		s.refreshMu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Next HTTP call should serve the freshly updated cache entry as HIT with no new query.
+	httpRes := runHandlerReq(t, s, http.MethodGet, "/api/analytics/incidents?hours=24&limit=20", nil, s.hIncidents)
+	if httpRes.status != 200 || httpRes.h.Get("X-Cache") != "HIT" {
+		t.Fatalf("expected HIT after SWR refresh, got status=%d X-Cache=%q", httpRes.status, httpRes.h.Get("X-Cache"))
+	}
+	if !strings.Contains(string(httpRes.body), `"version":"fresh"`) {
+		t.Fatalf("expected refreshed payload, got %s", string(httpRes.body))
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected no extra query after SWR refresh, got %d", calls.Load())
+	}
+}
+
+func TestSharedAnalyticsCachesDoNotStoreErrorsOrFalsy(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	// 1. Go errors must not be cached.
+	errSrv := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		return nil, errors.New("worker timeout")
+	})
+	_ = runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, errSrv.hOperators)
+	_ = runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, errSrv.hIncidents)
+	_ = runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, errSrv.hGpsGaps)
+	if errSrv.operatorCache.Len() != 0 || errSrv.incidentCache.Len() != 0 || errSrv.gpsGapCache.Len() != 0 {
+		t.Fatalf("errors should not be cached: op=%d inc=%d gap=%d",
+			errSrv.operatorCache.Len(), errSrv.incidentCache.Len(), errSrv.gpsGapCache.Len())
+	}
+
+	// 2. Payload-level error objects must not be cached.
+	payloadErrSrv := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		return O("error", "query failed"), nil
+	})
+	_ = runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, payloadErrSrv.hOperators)
+	incRes := runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, payloadErrSrv.hIncidents)
+	_ = runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, payloadErrSrv.hGpsGaps)
+	if payloadErrSrv.operatorCache.Len() != 0 || payloadErrSrv.incidentCache.Len() != 0 || payloadErrSrv.gpsGapCache.Len() != 0 {
+		t.Fatalf("error payloads should not be cached: op=%d inc=%d gap=%d",
+			payloadErrSrv.operatorCache.Len(), payloadErrSrv.incidentCache.Len(), payloadErrSrv.gpsGapCache.Len())
+	}
+	if incRes.h.Get("Cache-Control") != "" {
+		t.Fatalf("incidents error payload should not set Cache-Control, got %q", incRes.h.Get("Cache-Control"))
+	}
+
+	// 3. Falsy/nil payloads must not be cached.
+	nilSrv := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		return nil, nil
+	})
+	_ = runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, nilSrv.hOperators)
+	_ = runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, nilSrv.hIncidents)
+	_ = runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, nilSrv.hGpsGaps)
+	if nilSrv.operatorCache.Len() != 0 || nilSrv.incidentCache.Len() != 0 || nilSrv.gpsGapCache.Len() != 0 {
+		t.Fatalf("nil payloads should not be cached: op=%d inc=%d gap=%d",
+			nilSrv.operatorCache.Len(), nilSrv.incidentCache.Len(), nilSrv.gpsGapCache.Len())
 	}
 }
