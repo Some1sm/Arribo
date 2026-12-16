@@ -986,6 +986,7 @@ class TransitApp {
         for (const code of this.networkMap.busesByLine?.keys?.() || []) {
           this.networkMap.redrawLineBuses(code);
         }
+        this.wakeAnimationLoop();
       }
       if (this.activeLineId) {
         this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
@@ -2406,6 +2407,7 @@ class TransitApp {
           },
           lId
         );
+        this.wakeAnimationLoop();
 
         // 2.1 Process pending shared link focus (bus, stop, or search query)
         this.processPendingSharedFocus(lData);
@@ -7199,6 +7201,11 @@ class TransitApp {
     });
   }
 
+  wakeAnimationLoop() {
+    if (this.animFrameId) return;
+    this.startAnimationLoop();
+  }
+
   startAnimationLoop() {
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
@@ -7217,16 +7224,25 @@ class TransitApp {
         return;
       }
       const nowSec = Date.now() / 1000;
-      if (this.mapController) {
-        this.mapController.stepBusAnimation(nowSec);
+      let keepAnimating = false;
+      if (this.activeLineId && this.mapController) {
+        if (this.mapController.stepBusAnimation(nowSec)) {
+          keepAnimating = true;
+        }
       }
       if (networkLive()) {
         // Same inherited glider maths the single-line map uses; it walks this
         // map's own busMarkersMap, where each entry carries its own line's
         // polyline in `targetPolyline`.
-        this.networkMap.stepBusAnimation(nowSec);
+        if (this.networkMap.stepBusAnimation(nowSec)) {
+          keepAnimating = true;
+        }
       }
-      this.animFrameId = requestAnimationFrame(step);
+      if (keepAnimating) {
+        this.animFrameId = requestAnimationFrame(step);
+      } else {
+        this.animFrameId = null;
+      }
     };
 
     if (this.isTabVisible && (this.activeLineId || networkLive())) {
@@ -7473,6 +7489,7 @@ class TransitApp {
     try {
       let viewportFeeds = null;
       let anyGeometry = false;
+      let anyVehicles = false;
 
       if (loadGeometry) {
         // Initial reveal: fetch batched Mataró bus geometry and vehicles in
@@ -7501,6 +7518,7 @@ class TransitApp {
         for (const l of vehicleLines) {
           const code = String(l.code || l.id).toUpperCase();
           map.applyLineVehicles(code, l.activeBuses || []);
+          anyVehicles = true;
         }
 
         // Badge first, re-frame second. fitToNetwork() is cosmetic, and when it
@@ -7531,8 +7549,10 @@ class TransitApp {
         for (const l of vehicleLines) {
           const code = String(l.code || l.id).toUpperCase();
           map.applyLineVehicles(code, l.activeBuses || []);
+          anyVehicles = true;
         }
       }
+      if (anyVehicles) this.wakeAnimationLoop();
 
       const { trainSeq, trainsReq, movReq } = viewportFeeds;
       const trains = await trainsReq;
@@ -7961,6 +7981,7 @@ class TransitApp {
     if (this.networkMap && this.networkMapInView && !this.activeLineId) {
       this.networkMap.applyVehicleSnapshot(snapshot.vehicles);
       this.updateNetworkMapBadge();
+      this.wakeAnimationLoop();
     }
 
     const lId = this.activeLineId;
@@ -8020,6 +8041,7 @@ class TransitApp {
 
     const lineColor = lineData?.color || '#009485';
     this.mapController?.updateBusMarkers(merged, lineColor, '#38bdf8', this.selectedVehicleId, null, lId);
+    this.wakeAnimationLoop();
     this.updateActiveBusesCount(merged.length, lineData);
   }
 

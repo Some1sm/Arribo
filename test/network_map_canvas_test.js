@@ -609,8 +609,8 @@ function runTests() {
     app.networkMapInView = true;
     let singleLineSteps = 0;
     let networkSteps = 0;
-    app.mapController = { stepBusAnimation() { singleLineSteps++; } };
-    app.networkMap = { stepBusAnimation() { networkSteps++; } };
+    app.mapController = { stepBusAnimation() { singleLineSteps++; return true; } };
+    app.networkMap = { stepBusAnimation() { networkSteps++; return true; } };
     app.networkMapTimer = null;
     app.stopNetworkMapTimer = () => {};
     app.startNetworkMapTimer = () => {};
