@@ -7067,7 +7067,9 @@ class TransitApp {
 
     // Panning or zooming changes the area the trains are fetched for.
     this.networkTrainsSeq = this.networkTrainsSeq || 0;
+    this._suppressNetworkMoveend = false;
     this.networkMap.map?.on('moveend', () => {
+      if (this._suppressNetworkMoveend) return;
       clearTimeout(this._networkTrainsTimer);
       this._networkTrainsTimer = setTimeout(() => this.refreshNetworkTrains(), 400);
     });
@@ -7178,30 +7180,31 @@ class TransitApp {
     }
   }
 
+  _fetchNetworkFeedDeduped(url, inflightKey, seq) {
+    if (this[inflightKey] && this[inflightKey].url === url) {
+      this[inflightKey].seq = Math.max(this[inflightKey].seq, seq);
+      return this[inflightKey].promise;
+    }
+    const req = {
+      url,
+      seq,
+      promise: fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
+    };
+    req.promise.finally(() => {
+      if (this[inflightKey] === req) this[inflightKey] = null;
+    });
+    this[inflightKey] = req;
+    return req.promise;
+  }
+
   /** Refetches viewport-scoped trains and regional/metropolitan buses after the map moved. */
   async refreshNetworkTrains() {
     const map = this.networkMap;
     if (!map || !this.isTabVisible) return;
     const seq = ++this.networkTrainsSeq;
-    const fetchDeduped = (url, inflightKey) => {
-      if (this[inflightKey] && this[inflightKey].url === url) {
-        this[inflightKey].seq = Math.max(this[inflightKey].seq, seq);
-        return this[inflightKey].promise;
-      }
-      const req = {
-        url,
-        seq,
-        promise: fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-      };
-      req.promise.finally(() => {
-        if (this[inflightKey] === req) this[inflightKey] = null;
-      });
-      this[inflightKey] = req;
-      return req.promise;
-    };
     const [trains, mov] = await Promise.all([
-      fetchDeduped(this.networkTrainsUrl(), '_networkTrainsInflight'),
-      fetchDeduped(this.networkBusesUrl(), '_networkBusesInflight'),
+      this._fetchNetworkFeedDeduped(this.networkTrainsUrl(), '_networkTrainsInflight', seq),
+      this._fetchNetworkFeedDeduped(this.networkBusesUrl(), '_networkBusesInflight', seq),
     ]);
     if (seq !== this.networkTrainsSeq || map !== this.networkMap) return;
     if (trains !== undefined) map.applyTrains(trains);
@@ -7217,79 +7220,87 @@ class TransitApp {
 
     const seq = ++this.networkMapSeq;
     const map = this.networkMap;
-    // Every catalog line (its id is what /api/line/:id resolves), not a fixed L1-L8 list.
+    // Every catalog line (its id is what the backend resolves), not a fixed L1-L8 list.
     const lines = (this.availableLines || [])
       .map(l => String(l.id ?? ''))
       .filter((v, i, a) => v && a.indexOf(v) === i);
+    const lineSet = lines.length > 0 ? new Set(lines) : null;
+    const matchesCatalog = l => l && (!lineSet || lineSet.has(String(l.id)));
 
-    // Rodalies / FGC trains, fetched alongside the bus lines. A failure only
-    // leaves the train layer as it was; it never blocks the buses. Reuses an
-    // in-flight request (if any) so overlapping refreshes fetch each URL once.
-    const trainSeq = ++this.networkTrainsSeq;
-    const trainUrl = this.networkTrainsUrl();
-    if (this._networkTrainsInflight && this._networkTrainsInflight.url === trainUrl) {
-      this._networkTrainsInflight.seq = Math.max(this._networkTrainsInflight.seq, trainSeq);
-    } else {
-      const req = {
-        url: trainUrl,
-        seq: trainSeq,
-        promise: fetch(trainUrl).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
+    const startViewportFeeds = () => {
+      const trainSeq = ++this.networkTrainsSeq;
+      return {
+        trainSeq,
+        trainsReq: this._fetchNetworkFeedDeduped(this.networkTrainsUrl(), '_networkTrainsInflight', trainSeq),
+        movReq: this._fetchNetworkFeedDeduped(this.networkBusesUrl(), '_networkBusesInflight', trainSeq),
       };
-      req.promise.finally(() => {
-        if (this._networkTrainsInflight === req) this._networkTrainsInflight = null;
-      });
-      this._networkTrainsInflight = req;
-    }
-    const trainsReq = this._networkTrainsInflight.promise;
-    // Regional & metropolitan buses (Moventis + AMB Barcelona/Badalona + Sagalés).
-    const busUrl = this.networkBusesUrl();
-    if (this._networkBusesInflight && this._networkBusesInflight.url === busUrl) {
-      this._networkBusesInflight.seq = Math.max(this._networkBusesInflight.seq, trainSeq);
-    } else {
-      const req = {
-        url: busUrl,
-        seq: trainSeq,
-        promise: fetch(busUrl).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-      };
-      req.promise.finally(() => {
-        if (this._networkBusesInflight === req) this._networkBusesInflight = null;
-      });
-      this._networkBusesInflight = req;
-    }
-    const movReq = this._networkBusesInflight.promise;
+    };
 
     try {
-      // Geometry once (full line views); after that one request for every
-      // line's buses (/api/network/vehicles: same activeBuses, no geometry,
-      // stops or departures). On failure the buses on the map stay as they were.
-      const results = loadGeometry
-        ? await Promise.allSettled(
-          lines.map(id => fetch(`/api/line/${encodeURIComponent(id)}?direction=both&lite=1`)
-            .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-            .then(json => ({ id, data: json?.data }))
-            .catch(err => ({ id, error: err }))))
-        : await fetch('/api/network/vehicles')
-          .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-          .then(json => (Array.isArray(json?.lines) ? json.lines : [])
-            .filter(l => lines.includes(String(l.id)))
-            .map(l => ({ status: 'fulfilled', value: { id: String(l.id), data: { code: l.code, activeBuses: l.activeBuses } } })))
-          .catch(() => []);
-
-      // Stale-response guard: a slow refresh must not overwrite a newer one.
-      if (seq !== this.networkMapSeq || map !== this.networkMap) return;
-
+      let viewportFeeds = null;
       let anyGeometry = false;
-      for (const result of results) {
-        if (result.status !== 'fulfilled' || result.value?.error || !result.value?.data) continue;
-        const { id, data } = result.value;
-        const code = String(data.code || id).toUpperCase();
-        if (loadGeometry) {
-          map.loadLineGeometry(code, data);
+
+      if (loadGeometry) {
+        // Initial reveal: fetch batched Mataró bus geometry and vehicles in
+        // parallel (2 requests instead of 8 /api/line/:id calls). Viewport-scoped
+        // trains and regional buses are gated until after initial fitToNetwork so
+        // they run once against the settled viewport instead of twice.
+        const [busRoutes, vehicleLines] = await Promise.all([
+          fetch('/api/network/bus-routes?enc=1')
+            .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+            .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
+            .catch(() => []),
+          fetch('/api/network/vehicles')
+            .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+            .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
+            .catch(() => []),
+        ]);
+
+        // Stale-response guard: a slow refresh must not overwrite a newer one.
+        if (seq !== this.networkMapSeq || map !== this.networkMap) return;
+
+        for (const l of busRoutes) {
+          const code = String(l.code || l.id).toUpperCase();
+          map.loadLineGeometry(code, l);
           anyGeometry = true;
         }
-        map.applyLineVehicles(code, data.activeBuses || []);
+        for (const l of vehicleLines) {
+          const code = String(l.code || l.id).toUpperCase();
+          map.applyLineVehicles(code, l.activeBuses || []);
+        }
+
+        // Badge first, re-frame second. fitToNetwork() is cosmetic, and when it
+        // threw, the badge write after it was skipped entirely.
+        this.updateNetworkMapBadge();
+        if (anyGeometry) {
+          this._suppressNetworkMoveend = true;
+          try {
+            map.fitToNetwork({ animate: false });
+          } finally {
+            this._suppressNetworkMoveend = false;
+            clearTimeout(this._networkTrainsTimer);
+          }
+        }
+
+        // Fetch viewport-scoped trains & regional buses once against the settled viewport.
+        viewportFeeds = startViewportFeeds();
+      } else {
+        // Background 30 s poll: fetch trains, regional buses, and Mataró vehicles in parallel.
+        viewportFeeds = startViewportFeeds();
+        const vehicleLines = await fetch('/api/network/vehicles')
+          .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+          .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
+          .catch(() => []);
+
+        if (seq !== this.networkMapSeq || map !== this.networkMap) return;
+
+        for (const l of vehicleLines) {
+          const code = String(l.code || l.id).toUpperCase();
+          map.applyLineVehicles(code, l.activeBuses || []);
+        }
       }
 
+      const { trainSeq, trainsReq, movReq } = viewportFeeds;
       const trains = await trainsReq;
       if (seq !== this.networkMapSeq || map !== this.networkMap) return;
       // undefined = network error: keep the last trains (each says how old it is).
@@ -7297,16 +7308,9 @@ class TransitApp {
       if (trains !== undefined && trainSeq === this.networkTrainsSeq) map.applyTrains(trains);
       const mov = await movReq;
       if (seq !== this.networkMapSeq || map !== this.networkMap) return;
-      if (mov !== undefined) map.applyMoventis(mov);
+      if (mov !== undefined && trainSeq === this.networkTrainsSeq) map.applyMoventis(mov);
       this.renderNetworkTrainToggle();
       this.updateNetworkMapBadge();
-
-      // Badge first, re-frame second. fitToNetwork() is cosmetic, and when it
-      // threw, the badge write after it was skipped entirely — the count then
-      // kept the previous line until the next sweep, long after the map had
-      // already filtered.
-      this.updateNetworkMapBadge();
-      if (anyGeometry) map.fitToNetwork();
     } finally {
       this._isRefreshingNetwork = false;
     }
