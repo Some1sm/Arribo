@@ -84,10 +84,14 @@ class TransitApp {
     this.activeRequestSeq = 0; // Monotonic request sequence ID to prevent race conditions
     this._lineDetailsReq = null; // TransitRequest for /api/line/:id
     this._targetEtaReq = null; // TransitRequest for /api/line/:id/target-eta
+    this._railStationReq = null; // TransitRequest for rail/catalog station departures
+    this._railStationSeq = 0; // Sequence ID for rail/catalog station departures
     this._inFlightRefreshKey = null; // Active (line|dir|stop) key for background poll dedup
     this._inspectStopReq = null; // TransitRequest for stop modal departures
     this._inspectStopSeq = 0; // Sequence ID for stop modal departures
     this._activeInspectStopId = null; // Exact stop ID currently shown in stop modal
+    this._hubConnReq = null; // TransitRequest for stop modal hub connections
+    this._hubConnSeq = 0; // Sequence ID for stop modal hub connections
     this._scheduleReq = null; // TransitRequest for /api/line/:id/schedule
     this._scheduleSeq = 0; // Sequence ID for schedule fetches
     this._plannerRouteReq = null; // TransitRequest for planner modal /api/mataro/plan
@@ -508,6 +512,7 @@ class TransitApp {
     this._targetEtaReq?.cancel();
     this._scheduleSeq = (this._scheduleSeq || 0) + 1;
     this._scheduleReq?.cancel();
+    this._cancelRailStationRequest();
 
     const landingView = document.getElementById('view-landing');
     const activeLineView = document.getElementById('view-active-line');
@@ -672,6 +677,7 @@ class TransitApp {
     this.selectedVehicleId = null;
     this._scheduleSeq = (this._scheduleSeq || 0) + 1;
     this._scheduleReq?.cancel();
+    this._cancelRailStationRequest();
     this._scheduleData = null;
     this._scheduleStopId = '';
     this._scheduleDayType = null;
@@ -760,6 +766,7 @@ class TransitApp {
       this._autoPickActiveDirLine = null;
     }
     this.activeDirection = String(dirId);
+    this._cancelRailStationRequest();
     if (this.activeDirection !== 'both') {
       this._scheduleDir = this.activeDirection;
       if (this._scheduleData) {
@@ -2168,6 +2175,11 @@ class TransitApp {
   // 2. DATA REFRESH ENGINE (POLYMORPHIC)
   // ==========================================
 
+  _cancelRailStationRequest() {
+    this._railStationSeq = (this._railStationSeq || 0) + 1;
+    this._railStationReq?.cancel();
+  }
+
   _createRequest() {
     if (typeof window !== 'undefined' && typeof window.TransitRequest === 'function') {
       return new window.TransitRequest();
@@ -2897,7 +2909,10 @@ class TransitApp {
         ? t('timeline.subtitleRail', { approx: lData?.geometryEstimated ? t('timeline.approxTrace') : '' })
         : t('timeline.subtitleBus');
     }
-    if (!rail) return;
+    if (!rail) {
+      this._cancelRailStationRequest();
+      return;
+    }
     this.renderUpstreamOutageBanner(false);
 
     const esc = (v) => this.esc(v);
@@ -2936,10 +2951,11 @@ class TransitApp {
 
     // The station the visitor picked: its next departures in this direction,
     // as the bus view shows the chosen stop's arrivals.
+    const lineId = this.activeLineId;
     const stop = this.currentTargetStop || {};
     const stopId = stop.id || stop.code || null;
     const dir = String(this.activeDirection) === 'both' ? 'both' : String(this.activeDirection ?? '0');
-    const key = `${this.activeLineId}|${stopId}|${dir}`;
+    const key = `${lineId}|${stopId}|${dir}`;
     const draw = (deps, failed) => {
       // The next train that actually runs: a cancelled one stays in the list, marked.
       const next = Array.isArray(deps) ? (deps.find(d => !d.isCancelled) || null) : null;
@@ -2981,20 +2997,39 @@ class TransitApp {
       container.insertAdjacentHTML('beforeend', trainsHtml());
     };
 
-    if (!stopId) { draw(null, false); return; }
+    if (!stopId) {
+      this._cancelRailStationRequest();
+      draw(null, false);
+      return;
+    }
     // Redraw at once from the last answer for this station, then refresh.
     const cached = this._railStationCache?.key === key ? this._railStationCache.deps : null;
     if (cached) draw(cached, false);
     const seq = (this._railStationSeq = (this._railStationSeq || 0) + 1);
-    fetch(`/api/line/${encodeURIComponent(this.activeLineId)}/stop/${encodeURIComponent(stopId)}/departures?direction=${dir}`, { headers: { Accept: 'application/json' } })
-      .then(r => (r.ok ? r.json() : null))
+    this._railStationReq ||= this._createRequest();
+    const isStillCurrent = () => {
+      if (seq !== this._railStationSeq) return false;
+      if (String(this.activeLineId ?? '') !== String(lineId ?? '')) return false;
+      const curDir = String(this.activeDirection) === 'both' ? 'both' : String(this.activeDirection ?? '0');
+      if (curDir !== dir) return false;
+      const curStop = this.currentTargetStop || {};
+      const curStopId = curStop.id || curStop.code || null;
+      if (String(curStopId ?? '') !== String(stopId ?? '')) return false;
+      return true;
+    };
+    this._railStationReq.json(
+      `/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures?direction=${dir}`
+    )
       .then(res => {
-        if (seq !== this._railStationSeq) return; // another station, direction or line since
+        if (!isStillCurrent()) return; // another station, direction, line, or view since
         const deps = res?.success && Array.isArray(res.data?.departures) ? res.data.departures : null;
         if (deps) this._railStationCache = { key, deps };
         draw(deps, !deps);
       })
-      .catch(() => { if (seq === this._railStationSeq && !cached) draw(null, true); });
+      .catch(err => {
+        if (err?.name === 'AbortError') return;
+        if (isStillCurrent() && !cached) draw(null, true);
+      });
   }
 
   async checkUpstreamStatus() {
@@ -5381,6 +5416,7 @@ class TransitApp {
   }
 
   setTargetStop(stopId) {
+    this._cancelRailStationRequest();
     const routeKey = `${this.activeLineId}_${this.activeDirection}`;
     const rawTarget = String(stopId || '').toLowerCase().trim();
     const foundStop = (this.allStops || []).find(s => 
@@ -6539,23 +6575,32 @@ class TransitApp {
     this._inspectStopSeq = (this._inspectStopSeq || 0) + 1;
     this._activeInspectStopId = null;
     this._inspectStopReq?.cancel();
+    this._hubConnSeq = (this._hubConnSeq || 0) + 1;
+    this._hubConnReq?.cancel();
     this._closeModalBackdrop(document.getElementById('stop-modal-backdrop'));
   }
 
   async loadModalHubConnections(currStop, stopId) {
     const box = document.getElementById('modal-hub-connections');
-    if (!box) return;
+    if (!box) {
+      this._hubConnSeq = (this._hubConnSeq || 0) + 1;
+      this._hubConnReq?.cancel();
+      return;
+    }
     box.hidden = true;
     box.innerHTML = '';
     const lat = Number(currStop?.lat ?? currStop?.latitude);
     const lon = Number(currStop?.lon ?? currStop?.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) {
+      this._hubConnSeq = (this._hubConnSeq || 0) + 1;
+      this._hubConnReq?.cancel();
+      return;
+    }
     const reqSeq = (this._hubConnSeq = (this._hubConnSeq || 0) + 1);
+    this._hubConnReq ||= this._createRequest();
     const exclude = this.activeLineId ? `&excludeLineId=${encodeURIComponent(this.activeLineId)}` : '';
     try {
-      const res = await fetch(`/api/hub/connections?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&radius=180${exclude}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await this._hubConnReq.json(`/api/hub/connections?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&radius=180${exclude}`);
       if (this._hubConnSeq !== reqSeq) return;
       const conns = Array.isArray(data?.connections) ? data.connections : [];
       if (conns.length === 0) return;
@@ -6599,7 +6644,8 @@ class TransitApp {
       box.appendChild(heading);
       box.appendChild(pills);
       box.hidden = false;
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
       // Non-critical enhancement; ignore network errors.
     }
   }

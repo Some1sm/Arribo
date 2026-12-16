@@ -52,11 +52,17 @@ function createHarness() {
   function makeEl(id, extra = {}) {
     const listeners = new Map();
     const attrs = new Map();
+    let _innerHTML = '';
     return {
       id,
       tagName: extra.tagName || 'DIV',
       value: '',
-      innerHTML: '',
+      children: [],
+      get innerHTML() { return _innerHTML; },
+      set innerHTML(v) {
+        _innerHTML = String(v ?? '');
+        if (_innerHTML === '') this.children = [];
+      },
       textContent: '',
       hidden: false,
       disabled: false,
@@ -75,8 +81,9 @@ function createHarness() {
       removeAttribute(k) { attrs.delete(k); },
       querySelector() { return null; },
       querySelectorAll() { return []; },
-      replaceChildren() { this.innerHTML = ''; },
-      appendChild() {},
+      replaceChildren() { _innerHTML = ''; this.children = []; },
+      appendChild(child) { this.children.push(child); return child; },
+      insertAdjacentHTML(_pos, html) { _innerHTML += String(html || ''); },
       focus() {},
       contains() { return false; }
     };
@@ -262,7 +269,8 @@ function createHarness() {
     document: documentObj,
     window: null,
     TransitUtils: {
-      isRailLineId: (id) => String(id || '').startsWith('rodalies:'),
+      isRailLineId: (id) => typeof id === 'string' && id.includes(':'),
+      contrastInk: () => '#ffffff',
       attachCombobox: (cfg) => {
         const hook = {
           cfg,
@@ -784,14 +792,258 @@ async function testFlow5FavoriteArrivals() {
   console.log('  ✓ Flow 5 (Favorite arrivals): per-stop cancel, removed-stop cancel, and live DOM re-query pass');
 }
 
+async function testFlow6RailPanelDepartures() {
+  const h = createHarness();
+  const app = h.createApp();
+  const etaBigEl = h.documentObj.getElementById('eta-big-display');
+  const etaClockEl = h.documentObj.getElementById('eta-clock-display');
+  const containerEl = h.documentObj.getElementById('departures-list-container');
+  const titleEl = h.documentObj.getElementById('departures-card-title');
+  const railLineData = {
+    id: 'rodalies:R1',
+    code: 'R1',
+    directions: [
+      { dirId: '0', name: 'Cap a Maçanet' },
+      { dirId: '1', name: 'Cap a Molins de Rei' }
+    ],
+    activeBuses: []
+  };
+  const staleRailPayload = {
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 9, departureTime: '12:09', destination: 'Maçanet-Massanes', isRealTime: true }
+      ]
+    }
+  };
+
+  // 6a. Switching from rail line to Mataró bus line aborts /departures and blocks stale DOM overwrites even if fetch ignores abort
+  h.setIgnoreAbortInFetch(true);
+  app.activeLineId = 'rodalies:R1';
+  app.activeDirection = '0';
+  app.currentTargetStop = { id: '79600', code: '79600', name: 'Mataró' };
+  app.renderRailPanel(railLineData);
+  const r1Fetch = h.pendingFetches.find(f => f.url.includes('/api/line/rodalies%3AR1/stop/79600/departures'));
+  assert.ok(r1Fetch, 'renderRailPanel starts rail station departures fetch');
+
+  app.switchLine('1', '0');
+  assert.equal(r1Fetch.aborted, true, 'switchLine to Mataró bus aborts in-flight rail departures fetch');
+  etaBigEl.textContent = '4 min';
+  titleEl.textContent = 'dep.nextTitle';
+  containerEl.innerHTML = '<div class="bus-row">L1 4 min</div>';
+
+  r1Fetch.resolveJson(staleRailPayload);
+  await h.flushMicrotasks();
+
+  assert.equal(etaBigEl.textContent, '4 min', 'stale rail response must not overwrite Mataró bus ETA');
+  assert.equal(titleEl.textContent, 'dep.nextTitle', 'stale rail response must not overwrite Mataró departures title');
+  assert.equal(containerEl.innerHTML, '<div class="bus-row">L1 4 min</div>', 'stale rail response must not overwrite Mataró departures list');
+
+  // 6b. Navigating to landing view aborts in-flight catalog departures and blocks stale DOM overwrites
+  app.activeLineId = 'fgc:S1';
+  app.activeDirection = '0';
+  app.currentTargetStop = { id: 'PC', code: 'PC', name: 'Pl. Catalunya' };
+  app.renderRailPanel({ ...railLineData, id: 'fgc:S1', code: 'S1' });
+  const fgcFetch = h.pendingFetches.at(-1);
+  assert.ok(fgcFetch.url.includes('/api/line/fgc%3AS1/stop/PC/departures'));
+
+  app.showLandingView();
+  assert.equal(fgcFetch.aborted, true, 'showLandingView aborts in-flight catalog departures fetch');
+  etaBigEl.textContent = 'LANDING';
+  containerEl.innerHTML = '';
+
+  fgcFetch.resolveJson(staleRailPayload);
+  await h.flushMicrotasks();
+  assert.equal(etaBigEl.textContent, 'LANDING', 'stale catalog response must not mutate DOM after showLandingView');
+  assert.equal(containerEl.innerHTML, '', 'stale catalog response must not inject rows after showLandingView');
+
+  // 6c. Switching direction aborts in-flight rail departures and blocks stale DOM overwrites
+  app.activeLineId = 'rodalies:R1';
+  app.activeDirection = '0';
+  app.currentTargetStop = { id: '79600', code: '79600', name: 'Mataró' };
+  app.renderRailPanel(railLineData);
+  const dir0RailFetch = h.pendingFetches.at(-1);
+  assert.ok(dir0RailFetch.url.includes('direction=0'));
+
+  app.switchDirection('1');
+  assert.equal(dir0RailFetch.aborted, true, 'switchDirection aborts in-flight rail departures fetch');
+  etaBigEl.textContent = 'DIR1';
+  containerEl.innerHTML = 'dir1-list';
+
+  dir0RailFetch.resolveJson(staleRailPayload);
+  await h.flushMicrotasks();
+  assert.equal(etaBigEl.textContent, 'DIR1', 'stale dir 0 rail response must not overwrite dir 1 ETA');
+  assert.equal(containerEl.innerHTML, 'dir1-list', 'stale dir 0 rail response must not overwrite dir 1 list');
+
+  // 6d. Switching target stop aborts in-flight rail departures and blocks stale DOM overwrites
+  app.activeLineId = 'rodalies:R1';
+  app.activeDirection = '0';
+  app.allStops = [
+    { id: '79600', code: '79600', name: 'Mataró' },
+    { id: '79601', code: '79601', name: 'Cabrera de Mar' }
+  ];
+  app.currentTargetStop = app.allStops[0];
+  app.renderRailPanel(railLineData);
+  const stopAFetch = h.pendingFetches.at(-1);
+  assert.ok(stopAFetch.url.includes('/stop/79600/departures'));
+
+  app.setTargetStop('79601');
+  assert.equal(stopAFetch.aborted, true, 'setTargetStop aborts in-flight rail departures fetch');
+  etaBigEl.textContent = 'STOP_B';
+  containerEl.innerHTML = 'stop-b-list';
+
+  stopAFetch.resolveJson(staleRailPayload);
+  await h.flushMicrotasks();
+  assert.equal(etaBigEl.textContent, 'STOP_B', 'stale stop A rail response must not overwrite stop B ETA');
+  assert.equal(containerEl.innerHTML, 'stop-b-list', 'stale stop A rail response must not overwrite stop B list');
+
+  // 6e. Early return in renderRailPanel (!rail and !stopId) cancels in-flight rail departures
+  app.activeLineId = 'rodalies:R1';
+  app.activeDirection = '0';
+  app.currentTargetStop = { id: '79600', code: '79600', name: 'Mataró' };
+  app.renderRailPanel(railLineData);
+  const beforeNonRailFetch = h.pendingFetches.at(-1);
+  app.activeLineId = '1';
+  app.renderRailPanel({ id: '1', code: 'L1', activeBuses: [] });
+  assert.equal(beforeNonRailFetch.aborted, true, 'renderRailPanel early return for non-rail line aborts in-flight rail fetch');
+
+  app.activeLineId = 'rodalies:R1';
+  app.currentTargetStop = { id: '79600', code: '79600', name: 'Mataró' };
+  app.renderRailPanel(railLineData);
+  const beforeNoStopFetch = h.pendingFetches.at(-1);
+  app.currentTargetStop = {};
+  app.renderRailPanel(railLineData);
+  assert.equal(beforeNoStopFetch.aborted, true, 'renderRailPanel early return for missing stopId aborts in-flight rail fetch');
+
+  // 6f. Non-abort HTTP error and TimeoutError preserve error UI when uncached, and keep cached departures when cached
+  h.setIgnoreAbortInFetch(false);
+  app._lineDetailsReq?.cancel();
+  app._targetEtaReq?.cancel();
+  app._railStationCache = null;
+  app.activeLineId = 'rodalies:R1';
+  app.activeDirection = '0';
+  app.currentTargetStop = { id: '79600', code: '79600', name: 'Mataró' };
+  app.renderRailPanel(railLineData);
+  const httpErrFetch = h.pendingFetches.at(-1);
+  httpErrFetch.resolveJson({ error: 'Upstream unavailable' }, { ok: false, status: 503 });
+  await h.flushMicrotasks();
+  assert.equal(etaBigEl.textContent, '--', 'non-abort HTTP error renders -- when uncached');
+  assert.ok(etaClockEl.innerHTML.includes('rail.departuresError'), 'non-abort HTTP error renders departuresError notice when uncached');
+  assert.ok(containerEl.innerHTML.includes('rail.departuresError'), 'non-abort HTTP error renders departuresError note when uncached');
+
+  // Real TimeoutError when uncached also renders error UI
+  etaBigEl.textContent = '';
+  etaClockEl.innerHTML = '';
+  containerEl.innerHTML = '';
+  app.renderRailPanel(railLineData);
+  await h.advance(15000);
+  assert.equal(etaBigEl.textContent, '--', 'real TimeoutError renders -- when uncached');
+  assert.ok(containerEl.innerHTML.includes('rail.departuresError'), 'real TimeoutError renders departuresError note when uncached');
+
+  // When cached departures exist, a non-abort error preserves cached UI instead of overwriting with error banner
+  app.renderRailPanel(railLineData);
+  const okFetch = h.pendingFetches.at(-1);
+  okFetch.resolveJson({
+    success: true,
+    data: { departures: [{ minutesAway: 6, departureTime: '12:06', destination: 'Mataró', isRealTime: true }] }
+  });
+  await h.flushMicrotasks();
+  assert.equal(etaBigEl.textContent, '6 min', 'successful rail fetch renders ETA and populates cache');
+
+  app.renderRailPanel(railLineData);
+  const errAfterCacheFetch = h.pendingFetches.at(-1);
+  errAfterCacheFetch.resolveJson({ error: 'Temporary 502' }, { ok: false, status: 502 });
+  await h.flushMicrotasks();
+  assert.equal(etaBigEl.textContent, '6 min', 'non-abort error preserves cached departures instead of error banner');
+  assert.equal(h.consoleErrors.length, 0, 'no console errors from rail departure aborts or cancellations');
+
+  console.log('  ✓ Flow 6 (renderRailPanel): navigation aborts, abort-ignoring guards, early-return cancels, and error/cache fallback pass');
+}
+
+async function testFlow7HubConnections() {
+  const h = createHarness();
+  const app = h.createApp();
+  // Restore real loadModalHubConnections (createApp stubs it for Flows 1-5)
+  delete app.loadModalHubConnections;
+  app.activeLineId = '1';
+  const box = h.documentObj.getElementById('modal-hub-connections');
+
+  // 7a. closeStopModal aborts /api/hub/connections and blocks late DOM writes even if fetch ignores abort
+  h.setIgnoreAbortInFetch(true);
+  const pClose = app.loadModalHubConnections({ lat: 41.5381, lon: 2.4447 }, '101');
+  const hubFetch1 = h.pendingFetches.at(-1);
+  assert.ok(hubFetch1.url.includes('/api/hub/connections?lat=41.538100&lon=2.444700'));
+
+  app.closeStopModal();
+  assert.equal(hubFetch1.aborted, true, 'closeStopModal aborts in-flight /api/hub/connections request');
+
+  hubFetch1.resolveJson({
+    connections: [{ lineId: 'rodalies:R1', code: 'R1', agency: 'Rodalies', stopName: 'Mataró', distanceMeters: 45 }]
+  });
+  await pClose;
+  await h.flushMicrotasks();
+  assert.equal(box.hidden, true, 'closed stop modal hub connections box stays hidden on late response');
+  assert.equal(box.children.length, 0, 'closed stop modal hub connections box receives no stale DOM nodes');
+
+  // 7b. Invalid coordinates cancel any prior in-flight hub connections request
+  const pPrior = app.loadModalHubConnections({ lat: 41.5381, lon: 2.4447 }, '101');
+  const hubFetch2 = h.pendingFetches.at(-1);
+  await app.loadModalHubConnections({ lat: 0, lon: 0 }, '102');
+  assert.equal(hubFetch2.aborted, true, 'invalid coordinates cancel prior in-flight /api/hub/connections request');
+  hubFetch2.resolveJson({
+    connections: [{ lineId: 'rodalies:R1', code: 'R1', agency: 'Rodalies', stopName: 'Mataró', distanceMeters: 45 }]
+  });
+  await pPrior;
+  await h.flushMicrotasks();
+  assert.equal(box.hidden, true, 'stale hub response ignored after invalid-coordinate stop');
+  assert.equal(box.children.length, 0, 'no stale hub pills rendered after invalid-coordinate stop');
+
+  // 7c. Switching stop in modal aborts prior hub request and renders only latest stop connections
+  const pStopA = app.loadModalHubConnections({ lat: 41.5381, lon: 2.4447 }, '101');
+  const hubFetchA = h.pendingFetches.at(-1);
+  const pStopB = app.loadModalHubConnections({ lat: 41.5400, lon: 2.4500 }, '102');
+  assert.equal(hubFetchA.aborted, true, 'new loadModalHubConnections aborts prior request');
+  const hubFetchB = h.pendingFetches.at(-1);
+
+  hubFetchB.resolveJson({
+    connections: [{ lineId: 'fgc:S1', code: 'S1', agency: 'FGC', stopName: 'Stop B', distanceMeters: 80 }]
+  });
+  await pStopB;
+  hubFetchA.resolveJson({
+    connections: [{ lineId: 'rodalies:R1', code: 'R1', agency: 'Rodalies', stopName: 'Stop A', distanceMeters: 30 }]
+  });
+  await pStopA;
+  await h.flushMicrotasks();
+
+  assert.equal(box.hidden, false, 'latest hub connections box is shown');
+  assert.equal(box.children.length, 2, 'heading and pills rendered for latest stop');
+  const pillsEl = box.children[1];
+  assert.equal(pillsEl.children.length, 1, 'only latest stop hub pill rendered');
+  assert.equal(pillsEl.children[0].children[0].textContent, 'S1', 'rendered pill belongs to latest stop B');
+
+  // 7d. Network failure and abort stay silent
+  h.setIgnoreAbortInFetch(false);
+  const pErr = app.loadModalHubConnections({ lat: 41.5381, lon: 2.4447 }, '101');
+  const hubErrFetch = h.pendingFetches.at(-1);
+  hubErrFetch.rejectWith(new Error('Network down'));
+  await pErr;
+  await h.flushMicrotasks();
+  assert.equal(box.hidden, true, 'failed hub connections keeps box hidden');
+  assert.equal(h.consoleErrors.length, 0, 'no console errors on hub connection aborts or network errors');
+
+  console.log('  ✓ Flow 7 (loadModalHubConnections): closeStopModal abort, invalid-coords cancel, and latest-only render pass');
+}
+
 (async () => {
-  console.log('🧪 Testing TransitRequest standardization and concurrency guards across all 5 flows...');
+  console.log('🧪 Testing TransitRequest standardization and concurrency guards across all 7 flows...');
   await testTransitRequestExtensions();
   await testFlow1RefreshAllDataAndNavigation();
   await testFlow2InspectStop();
   await testFlow3LoadLineSchedule();
   await testFlow4PlannerModal();
   await testFlow5FavoriteArrivals();
+  await testFlow6RailPanelDepartures();
+  await testFlow7HubConnections();
   console.log('🎉 ALL TRANSIT REQUEST CONCURRENCY TESTS PASSED!');
 })().catch((err) => {
   console.error('FAIL:', err);
