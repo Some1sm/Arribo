@@ -71,3 +71,112 @@ func TestCancelForServiceDay(t *testing.T) {
 		t.Error("a trip outside the timetable is not kept")
 	}
 }
+
+func TestQueueAndTakeRailCancels(t *testing.T) {
+	p := &rtPoller{}
+
+	// Empty enqueue is a no-op.
+	p.queueCancels(nil)
+	p.queueCancels([]railCancel{})
+	if got := p.takeRailCancels(); len(got) != 0 {
+		t.Fatalf("empty queue drained %d items", len(got))
+	}
+
+	// Normal enqueue and atomic drain.
+	p.queueCancels([]railCancel{
+		{AgencyID: "fgc", TripID: "t1", ServiceDate: "20261123", Line: "L6"},
+		{AgencyID: "fgc", TripID: "t2", ServiceDate: "20261123", Line: "L6"},
+	})
+	first := p.takeRailCancels()
+	if len(first) != 2 || first[0].TripID != "t1" || first[1].TripID != "t2" {
+		t.Fatalf("first drain = %+v", first)
+	}
+	if second := p.takeRailCancels(); len(second) != 0 {
+		t.Fatalf("second drain should be empty, got %d", len(second))
+	}
+
+	// Overflow past rtMaxPendingCancels keeps the newest 2000 entries.
+	const extra = 50
+	overflow := make([]railCancel, rtMaxPendingCancels+extra)
+	for i := range overflow {
+		overflow[i] = railCancel{
+			AgencyID:    "renfe_rodalies",
+			TripID:      "trip_" + itoa(i),
+			ServiceDate: "20261123",
+			Line:        "R1",
+		}
+	}
+	p.queueCancels(overflow)
+	drained := p.takeRailCancels()
+	if len(drained) != rtMaxPendingCancels {
+		t.Fatalf("overflow drain len = %d, want %d", len(drained), rtMaxPendingCancels)
+	}
+	if drained[0].TripID != "trip_"+itoa(extra) || drained[len(drained)-1].TripID != "trip_"+itoa(rtMaxPendingCancels+extra-1) {
+		t.Fatalf("overflow kept wrong range: first=%s last=%s", drained[0].TripID, drained[len(drained)-1].TripID)
+	}
+	if again := p.takeRailCancels(); len(again) != 0 {
+		t.Fatalf("post-overflow drain should be empty, got %d", len(again))
+	}
+}
+
+func TestWriteRailCancels(t *testing.T) {
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "cancels.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("history db init failed")
+	}
+	defer h.close()
+
+	prevPollers := gtfsRtPollers
+	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+
+	p := &rtPoller{}
+	gtfsRtPollers = []*rtPoller{p}
+	w := &World{}
+	d := &IngestionDaemon{w: w, db: h}
+
+	// Empty queue is a no-op.
+	w.mu.Lock()
+	d.writeRailCancels()
+	w.mu.Unlock()
+
+	row, _ := h.get(`SELECT COUNT(*) AS n FROM rail_cancellations`)
+	if row.Num("n") != 0 {
+		t.Fatalf("expected 0 rows after empty batch, got %v", row.Num("n"))
+	}
+
+	const baseSec int64 = 1_800_000_000
+	p.queueCancels([]railCancel{
+		{AgencyID: "renfe_rodalies", TripID: "skip_empty_line", ServiceDate: "20261123", Line: "", Start: baseSec, Seen: baseSec},
+		{AgencyID: "renfe_rodalies", TripID: "t1", ServiceDate: "20261123", Line: "R1", Headsign: "Mataró", Start: baseSec + 600, Seen: baseSec + 100},
+		{AgencyID: "fgc", TripID: "t2", ServiceDate: "20261123", Line: "L6", Headsign: "Sarrià", Start: baseSec + 900, Seen: baseSec + 200},
+	})
+
+	w.mu.Lock()
+	d.writeRailCancels()
+	w.mu.Unlock()
+
+	if rem := p.takeRailCancels(); len(rem) != 0 {
+		t.Fatalf("poller queue not drained: %d remaining", len(rem))
+	}
+	row, _ = h.get(`SELECT COUNT(*) AS n FROM rail_cancellations`)
+	if row.Num("n") != 2 {
+		t.Fatalf("expected 2 persisted rows (empty Line skipped), got %v", row.Num("n"))
+	}
+
+	// Re-queue t1 with a later Seen timestamp -> ON CONFLICT updates last_seen without duplicating.
+	p.queueCancels([]railCancel{
+		{AgencyID: "renfe_rodalies", TripID: "t1", ServiceDate: "20261123", Line: "R1", Headsign: "Mataró", Start: baseSec + 600, Seen: baseSec + 500},
+	})
+	w.mu.Lock()
+	d.writeRailCancels()
+	w.mu.Unlock()
+
+	row, _ = h.get(`SELECT COUNT(*) AS n, first_seen AS fs, last_seen AS ls FROM rail_cancellations WHERE agency_id = 'renfe_rodalies' AND trip_id = 't1'`)
+	if row.Num("n") != 1 {
+		t.Fatalf("conflict created duplicate row: %s", toJSON(row))
+	}
+	if int64(row.Num("fs")) != (baseSec+100)*1000 || int64(row.Num("ls")) != (baseSec+500)*1000 {
+		t.Fatalf("unexpected timestamps after conflict update: %s", toJSON(row))
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -550,6 +551,480 @@ func TestRailDeparturesLateTrain(t *testing.T) {
 	deps := railDeparturesResponse(reportOperators[0], rtLineStop{ID: "A"}, sched, snap, nil, nil, now).Get("departures").([]any)
 	if len(deps) != 2 || deps[0].(*Obj).Get("tripId") != "next" || deps[1].(*Obj).Get("tripId") != "late" {
 		t.Fatalf("board: %s", toJSON(deps))
+	}
+}
+
+func invokeRailLineHandler(t *testing.T, s *Server, lineID, kind string, params, query *Obj) (bool, *xres, map[string]any) {
+	t.Helper()
+	if params == nil {
+		params = O()
+	}
+	params.Set("lineId", lineID)
+	if query == nil {
+		query = O()
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/line/"+lineID, nil)
+	q := &xreq{
+		r:      req,
+		method: http.MethodGet,
+		params: params,
+		query:  query,
+	}
+	rec := httptest.NewRecorder()
+	res := newXres(rec, q)
+	if s.w != nil {
+		s.w.mu.Lock()
+	}
+	handled := s.hRailLine(q, res, kind)
+	if s.w != nil {
+		s.w.mu.Unlock()
+	}
+	if !handled {
+		return false, res, nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(res.body, &payload); err != nil {
+		t.Fatalf("invalid JSON response for %s/%s: %v (%s)", lineID, kind, err, string(res.body))
+	}
+	return true, res, payload
+}
+
+func TestHRailLineHandlers(t *testing.T) {
+	storeRailTestCatalog(t)
+
+	// Register AMB and Moventis synthetic lines in rtCatalog for stats branches.
+	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "H10", Name: "AMB H10"}},
+		Profiles: map[string]*rtLineProfile{"H10": {Code: "H10"}},
+	})
+	rtCatalog.Store(movAgencyID, &rtCatalogOp{
+		AgencyID: movAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "C-10", Name: "Casas C-10"}},
+		Profiles: map[string]*rtLineProfile{"C-10": {Code: "C-10"}},
+	})
+	prevMov := movLive.Load()
+	liveDelaysLive.mu.Lock()
+	prevAmbBucket := liveDelaysLive.byAgency[ambAgencyID]
+	liveDelaysLive.byAgency[ambAgencyID] = &liveDelayBucket{lastSeen: map[string]int64{}}
+	liveDelaysLive.mu.Unlock()
+	t.Cleanup(func() {
+		rtCatalog.Delete(ambAgencyID)
+		rtCatalog.Delete(movAgencyID)
+		movLive.Store(prevMov)
+		liveDelaysLive.mu.Lock()
+		if prevAmbBucket == nil {
+			delete(liveDelaysLive.byAgency, ambAgencyID)
+		} else {
+			liveDelaysLive.byAgency[ambAgencyID] = prevAmbBucket
+		}
+		liveDelaysLive.mu.Unlock()
+	})
+
+	now := time.Now()
+	liveDelaysLive.record(ambAgencyID, "H10", "Parada Test", "trip-amb-1", 120, now)
+
+	movTracker := &movDelayTracker{
+		byKey: map[[3]int64]movDelayObs{
+			{10, 100, now.Unix()}: {
+				LineID:     10,
+				LineCode:   "C-10",
+				StopID:     100,
+				SchedUnix:  now.Unix(),
+				ObservedAt: now.Unix(),
+				EtaSec:     120,
+				DelaySec:   60,
+				Source:     "gencat_gtfs",
+			},
+		},
+	}
+	movLive.Store(&movPoller{delays: movTracker})
+
+	w := &World{}
+	s := &Server{
+		w: w,
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+			if op == "getRailLineStats" {
+				return O("visits", 12.0, "onTimePct", 91.5), nil
+			}
+			return O("departures", []any{}), nil
+		},
+	}
+
+	// Unknown line returns false.
+	if handled, _, _ := invokeRailLineHandler(t, s, "unknown:X99", "line", nil, nil); handled {
+		t.Fatal("expected handled=false for unknown line")
+	}
+
+	// stats: live-delay operator (AMB).
+	handled, res, payload := invokeRailLineHandler(t, s, ambAgencyID+":H10", "stats", nil, nil)
+	if !handled || res.status != 200 || payload["success"] != true || payload["stats"] == nil {
+		t.Fatalf("amb stats = %v %d %#v", handled, res.status, payload)
+	}
+
+	// stats: Moventis delay tracker.
+	handled, res, payload = invokeRailLineHandler(t, s, movAgencyID+":C-10", "stats", nil, nil)
+	if !handled || res.status != 200 || payload["success"] != true || payload["stats"] == nil {
+		t.Fatalf("moventis stats = %v %d %#v", handled, res.status, payload)
+	}
+
+	// stats: rail operator via historyQueryFn.
+	handled, res, payload = invokeRailLineHandler(t, s, "fgc:L6", "stats", nil, nil)
+	if !handled || res.status != 200 || payload["success"] != true {
+		t.Fatalf("fgc stats = %v %d %#v", handled, res.status, payload)
+	}
+	statsObj, ok := payload["stats"].(map[string]any)
+	if !ok || statsObj["visits"] != 12.0 {
+		t.Fatalf("fgc stats payload = %#v", payload["stats"])
+	}
+
+	// stats: historyQueryFn error falls back to stats=null while staying success=true.
+	sErr := &Server{
+		w: w,
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+			return nil, errors.New("history unavailable")
+		},
+	}
+	handled, res, payload = invokeRailLineHandler(t, sErr, "fgc:L6", "stats", nil, nil)
+	if !handled || res.status != 200 || payload["success"] != true || payload["stats"] != nil {
+		t.Fatalf("fgc stats error fallback = %v %d %#v", handled, res.status, payload)
+	}
+
+	// departures: delegates to railDepartures (unknown stop -> 404).
+	handled, res, payload = invokeRailLineHandler(t, s, "fgc:L6", "departures", O("stopId", "NOPE"), nil)
+	if !handled || res.status != 404 || payload["success"] != false {
+		t.Fatalf("departures unknown stop = %v %d %#v", handled, res.status, payload)
+	}
+
+	// eta: returns success=false.
+	handled, res, payload = invokeRailLineHandler(t, s, "fgc:L6", "eta", nil, nil)
+	if !handled || res.status != 200 || payload["success"] != false || payload["error"] != "Not available for rail lines yet" {
+		t.Fatalf("eta = %v %d %#v", handled, res.status, payload)
+	}
+
+	// vehicles (default): returns 404.
+	handled, res, payload = invokeRailLineHandler(t, s, "fgc:L6", "vehicles", nil, nil)
+	if !handled || res.status != 404 || payload["success"] != false || payload["error"] != "Not available for rail lines yet" {
+		t.Fatalf("vehicles = %v %d %#v", handled, res.status, payload)
+	}
+}
+
+func TestRailDeparturesHandlerAndOperators(t *testing.T) {
+	storeRailTestCatalog(t)
+
+	prevPollers := rtLivePollers.Load()
+	prevRidership := fgcRidershipLive.Load()
+	prevTmb := tmbMetroLive.Load()
+	prevMov := movLive.Load()
+	prevSag := sagalesLive.Load()
+	t.Cleanup(func() {
+		rtLivePollers.Store(prevPollers)
+		fgcRidershipLive.Store(prevRidership)
+		tmbMetroLive.Store(prevTmb)
+		movLive.Store(prevMov)
+		sagalesLive.Store(prevSag)
+		for _, id := range []string{tmbAgencyID, movAgencyID, sagalesAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, reusAgencyID} {
+			rtCatalog.Delete(id)
+		}
+		gironaCache.mu.Lock()
+		delete(gironaCache.entries, "1|anada|100")
+		gironaCache.mu.Unlock()
+		lleidaStopCache.mu.Lock()
+		delete(lleidaStopCache.entries, "LL1")
+		lleidaStopCache.mu.Unlock()
+		movNapStopCache.mu.Lock()
+		delete(movNapStopCache.entries, "SF1")
+		movNapStopCache.mu.Unlock()
+		reusStopCache.mu.Lock()
+		delete(reusStopCache.entries, "L10|100")
+		reusStopCache.mu.Unlock()
+	})
+
+	now := time.Now()
+	w := &World{}
+
+	// 1. Newest snapshot selection from liveLineFeeds + FGC ridership enrichment.
+	pOld := &rtPoller{src: rtSource{AgencyID: "fgc"}}
+	pOld.snap.Store(&rtSnapshot{
+		AgencyID:   "fgc",
+		FetchedAt:  now.Add(-2 * time.Minute),
+		Vehicles:   []rtVehicle{{TripID: "t1"}},
+		TripDelays: map[string]int32{"t1": 60}, // +1 min (stale snapshot)
+	})
+	pNew := &rtPoller{src: rtSource{AgencyID: "fgc"}}
+	pNew.snap.Store(&rtSnapshot{
+		AgencyID:   "fgc",
+		FetchedAt:  now,
+		Vehicles:   []rtVehicle{{TripID: "t1"}},
+		TripDelays: map[string]int32{"t1": 300}, // +5 min (newest snapshot)
+	})
+	pollers := []*rtPoller{pOld, pNew}
+	rtLivePollers.Store(&pollers)
+
+	fgcRidershipLive.Store(&fgcRidershipCache{
+		FetchedAt: now,
+		ByStation: map[string]fgcRidership{
+			foldStationName("Sarrià"): {Station: "Sarrià", Line: "L6", Year: "2024", Total: 1234567},
+		},
+	})
+
+	sFGC := &Server{
+		w: w,
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+			return O("departures", []any{
+				O("tripId", "t1", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()+300)),
+			}), nil
+		},
+	}
+	_, res, payload := invokeRailLineHandler(t, sFGC, "fgc:L6", "departures", O("stopId", "A"), O("direction", "0"))
+	if res.status != 200 || payload["success"] != true {
+		t.Fatalf("fgc departures = %d %#v", res.status, payload)
+	}
+	data := payload["data"].(map[string]any)
+	if data["annualRidership"] != float64(1234567) || data["ridershipYear"] != "2024" {
+		t.Errorf("fgc ridership missing: %#v", data)
+	}
+	deps := data["departures"].([]any)
+	if len(deps) != 1 || deps[0].(map[string]any)["delayMins"] != 5.0 {
+		t.Errorf("expected newest snapshot delay +5 min, got %#v", deps)
+	}
+
+	// 2. historyQueryFn error returns 500 via sendInternalError.
+	sHistErr := &Server{
+		w: w,
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+			return nil, errors.New("worker timeout")
+		},
+	}
+	_, res, payload = invokeRailLineHandler(t, sHistErr, "fgc:L6", "departures", O("stopId", "A"), nil)
+	if res.status != 500 || payload["success"] != false {
+		t.Fatalf("history error = %d %#v", res.status, payload)
+	}
+
+	// Helper to register single-stop catalog operator for dispatch tests.
+	regSingleOp := func(agencyID, mode, code string, routeIDs []string, stop rtLineStop) {
+		rtCatalog.Store(agencyID, &rtCatalogOp{
+			AgencyID: agencyID,
+			Mode:     mode,
+			Lines:    []rtRoute{{Code: code, Name: code + " Test", RouteIDs: routeIDs}},
+			Profiles: map[string]*rtLineProfile{
+				code: {
+					Code: code,
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Stops:       []rtLineStop{stop},
+					}},
+				},
+			},
+		})
+	}
+
+	// 3. Moventis dispatch (offline: movLive == nil).
+	movLive.Store(nil)
+	regSingleOp(movAgencyID, "bus", "C-10", nil, rtLineStop{ID: "1001", Name: "Parada Mov"})
+	_, res, payload = invokeRailLineHandler(t, sFGC, movAgencyID+":C-10", "departures", O("stopId", "1001"), nil)
+	if res.status != 200 || payload["success"] != true {
+		t.Fatalf("moventis departures = %d %#v", res.status, payload)
+	}
+	if payload["data"].(map[string]any)["note"] != "not_sampled" {
+		t.Errorf("moventis offline note = %#v", payload["data"])
+	}
+
+	// 4. Sagalés dispatch (offline: in-memory sagalesLive).
+	regSingleOp(sagalesAgencyID, "bus", "e11.1", nil, rtLineStop{ID: "SG1", Name: "Parada Sag"})
+	delay60 := int32(60)
+	sagalesLive.Store(&sagalesPoller{
+		byCode: map[string][]int{"E11.1": {7}},
+		lines: map[int]*sagalesLineMeta{
+			7: {
+				RouteID: 7,
+				Code:    "e11.1",
+				Dirs: [2]*sagalesDirMeta{
+					{DirID: 0, Stops: []sagalesStop{{ID: "SG1", Name: "Parada Sag"}}},
+				},
+			},
+		},
+		preds: map[string][]sagalesStopPred{
+			"7:SG1": {{
+				LineCode:  "e11.1",
+				DirID:     0,
+				Headsign:  "Barcelona",
+				VehicleID: "V7",
+				TripID:    "ST1",
+				StopID:    "SG1",
+				ArriveMs:  now.Add(4 * time.Minute).UnixMilli(),
+				DelaySec:  &delay60,
+				RealTime:  true,
+			}},
+		},
+	})
+	_, res, payload = invokeRailLineHandler(t, sFGC, sagalesAgencyID+":e11.1", "departures", O("stopId", "SG1"), O("direction", "0"))
+	if res.status != 200 || payload["success"] != true {
+		t.Fatalf("sagales departures = %d %#v", res.status, payload)
+	}
+	sagDeps := payload["data"].(map[string]any)["departures"].([]any)
+	if len(sagDeps) != 1 || sagDeps[0].(map[string]any)["isRealTime"] != true {
+		t.Errorf("sagales live departures = %#v", sagDeps)
+	}
+
+	// 5. TMB dispatch: live Metro cache hit AND GTFS fallback with TMB attribution.
+	regSingleOp(tmbAgencyID, "metro", "L1", nil, rtLineStop{ID: "1.101", Name: "Catalunya"})
+	tmbMetroLive.Store(&tmbMetroSnapshot{
+		At: now,
+		ByLineStation: map[string][]tmbArrival{
+			"L1\x00101": {{
+				Line:      "L1",
+				Dest:      "Fondo",
+				Direction: "0",
+				ArriveMs:  now.Add(3 * time.Minute).UnixMilli(),
+				VehicleID: "M101",
+			}},
+		},
+	})
+	historyCalled := false
+	sTMB := &Server{
+		w: w,
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+			historyCalled = true
+			return O("departures", []any{}), nil
+		},
+	}
+	_, res, payload = invokeRailLineHandler(t, sTMB, tmbAgencyID+":L1", "departures", O("stopId", "1.101"), nil)
+	if res.status != 200 || payload["success"] != true || historyCalled {
+		t.Fatalf("tmb live hit = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+	// TMB fallback when tmbMetroLive is nil -> calls historyQueryFn and attaches attribution + dataUpdatedAt.
+	tmbMetroLive.Store(nil)
+	_, res, payload = invokeRailLineHandler(t, sTMB, tmbAgencyID+":L1", "departures", O("stopId", "1.101"), nil)
+	if res.status != 200 || payload["success"] != true || !historyCalled {
+		t.Fatalf("tmb fallback = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+	tmbData := payload["data"].(map[string]any)
+	if attr, _ := tmbData["attribution"].(string); !strings.Contains(attr, tmbAttributionBase) {
+		t.Errorf("tmb attribution = %q", attr)
+	}
+	if upd, _ := tmbData["dataUpdatedAt"].(string); upd == "" {
+		t.Errorf("tmb dataUpdatedAt missing")
+	}
+
+	// 6. Girona dispatch: live cache hit (direction=0) and disabled fallback.
+	regSingleOp(gironaAgencyID, "bus", "L1", nil, rtLineStop{ID: "100", StopCode: "100", Name: "Girona Centre"})
+	t.Setenv("ARRIBO_GIRONA", "1")
+	gironaCache.mu.Lock()
+	gironaCache.entries["1|anada|100"] = gironaCacheEntry{
+		at: now,
+		arrivals: []gironaArrival{{
+			MinutesAway: 3,
+			RealTime:    true,
+			Direction:   "0",
+		}},
+	}
+	gironaCache.mu.Unlock()
+	historyCalled = false
+	_, res, payload = invokeRailLineHandler(t, sTMB, gironaAgencyID+":L1", "departures", O("stopId", "100"), O("direction", "0"))
+	if res.status != 200 || payload["success"] != true || historyCalled {
+		t.Fatalf("girona cache hit = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+	t.Setenv("ARRIBO_GIRONA", "0")
+	_, res, payload = invokeRailLineHandler(t, sTMB, gironaAgencyID+":L1", "departures", O("stopId", "100"), O("direction", "0"))
+	if res.status != 200 || payload["success"] != true || !historyCalled {
+		t.Fatalf("girona disabled fallback = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+
+	// 7. Lleida dispatch: live cache hit and disabled fallback.
+	regSingleOp(movLleidaAgencyID, "bus", "1", nil, rtLineStop{ID: "LL1", Name: "Ricard Viñes"})
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	lleidaStopCache.mu.Lock()
+	lleidaStopCache.entries["LL1"] = lleidaStopCacheEntry{
+		at: now,
+		arrivals: []lleidaArrival{{
+			LineCode: "1",
+			Headsign: "Interior",
+			EtaSec:   240,
+			RealTime: true,
+		}},
+	}
+	lleidaStopCache.mu.Unlock()
+	historyCalled = false
+	_, res, payload = invokeRailLineHandler(t, sTMB, movLleidaAgencyID+":1", "departures", O("stopId", "LL1"), nil)
+	if res.status != 200 || payload["success"] != true || historyCalled {
+		t.Fatalf("lleida cache hit = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+
+	// 8. Moventis NAP (Sarfa) dispatch: live cache hit and disabled fallback.
+	regSingleOp(movSarfaAgencyID, "bus", "5", []string{"555"}, rtLineStop{ID: "SF1", Name: "Palafrugell"})
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries["SF1"] = movNapStopCacheEntry{
+		at: now,
+		arrivals: []movNapArrival{{
+			MovLineID: 555,
+			Headsign:  "Girona",
+			EtaSec:    300,
+			RealTime:  true,
+		}},
+	}
+	movNapStopCache.mu.Unlock()
+	historyCalled = false
+	_, res, payload = invokeRailLineHandler(t, sTMB, movSarfaAgencyID+":5", "departures", O("stopId", "SF1"), nil)
+	if res.status != 200 || payload["success"] != true || historyCalled {
+		t.Fatalf("movNap cache hit = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
+	_, res, payload = invokeRailLineHandler(t, sTMB, movSarfaAgencyID+":5", "departures", O("stopId", "SF1"), nil)
+	if res.status != 200 || payload["success"] != true || !historyCalled {
+		t.Fatalf("movNap disabled fallback = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+
+	// 9. Reus dispatch: live cache hit and disabled fallback.
+	regSingleOp(reusAgencyID, "bus", "L10", nil, rtLineStop{ID: "100", Name: "Plaça Llibertat"})
+	t.Setenv("ARRIBO_REUS", "1")
+	reusStopCache.mu.Lock()
+	reusStopCache.entries["L10|100"] = reusCacheEntry{at: now, mins: 4, live: true}
+	reusStopCache.mu.Unlock()
+	historyCalled = false
+	_, res, payload = invokeRailLineHandler(t, sTMB, reusAgencyID+":L10", "departures", O("stopId", "100"), nil)
+	if res.status != 200 || payload["success"] != true || historyCalled {
+		t.Fatalf("reus cache hit = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+	t.Setenv("ARRIBO_REUS", "0")
+	_, res, payload = invokeRailLineHandler(t, sTMB, reusAgencyID+":L10", "departures", O("stopId", "100"), nil)
+	if res.status != 200 || payload["success"] != true || !historyCalled {
+		t.Fatalf("reus disabled fallback = %d historyCalled=%v %#v", res.status, historyCalled, payload)
+	}
+}
+
+func TestRailAttribution(t *testing.T) {
+	prevTmb := tmbMetroLive.Load()
+	t.Cleanup(func() { tmbMetroLive.Store(prevTmb) })
+
+	if got, _ := railAttribution(movAgencyID).(string); got != movAttributionText() || got == "" {
+		t.Errorf("mov attribution = %q", got)
+	}
+
+	tmbMetroLive.Store(nil)
+	if got, _ := railAttribution(tmbAgencyID).(string); !strings.Contains(got, tmbAttributionBase) {
+		t.Errorf("tmb attribution (nil snap) = %q", got)
+	}
+
+	fixedAt := time.Date(2026, 11, 15, 10, 0, 0, 0, madrid)
+	tmbMetroLive.Store(&tmbMetroSnapshot{At: fixedAt})
+	if got, _ := railAttribution(tmbAgencyID).(string); !strings.Contains(got, "2026-11-15") {
+		t.Errorf("tmb attribution (fixed snap) = %q, want date 2026-11-15", got)
+	}
+
+	for _, id := range []string{tramTbxAgencyID, tramTbsAgencyID} {
+		if got, _ := railAttribution(id).(string); !strings.Contains(got, tramAttribution) {
+			t.Errorf("%s attribution = %q", id, got)
+		}
+	}
+
+	if got := railAttribution("fgc"); got != trainAttribution["fgc"] {
+		t.Errorf("fgc attribution = %v, want %v", got, trainAttribution["fgc"])
+	}
+	if got := railAttribution("nonexistent_agency"); got != "" {
+		t.Errorf("unknown agency attribution = %#v, want empty string", got)
 	}
 }
 
