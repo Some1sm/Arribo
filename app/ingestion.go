@@ -515,7 +515,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		d.w.await(func() {
 			d.db.recordGpsGap(gap)
 		})
-		if d.stopping {
+		if d.stopping.Load() {
 			return
 		}
 	}
