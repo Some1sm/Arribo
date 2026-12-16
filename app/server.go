@@ -732,10 +732,52 @@ func (s *Server) harmonizeTargetEta(data any, direction any) any {
 
 // ---------------------------------------------------------------- SSE
 
+var ssePingFrame = []byte(": ping\n\n")
+
 type sseClient struct {
-	key     string
-	queue   *msgQueue[[]byte]
-	removed bool
+	key         string
+	queue       *msgQueue[[]byte]
+	pingPending bool // guarded by queue.mu
+	removed     bool
+}
+
+func (c *sseClient) signalPing() {
+	q := c.queue
+	q.mu.Lock()
+	if !q.closed {
+		c.pingPending = true
+		q.cond.Signal()
+	}
+	q.mu.Unlock()
+}
+
+func (c *sseClient) clearPing() {
+	q := c.queue
+	q.mu.Lock()
+	c.pingPending = false
+	q.mu.Unlock()
+}
+
+func (c *sseClient) nextFrame() (frame []byte, isPing bool, ok bool) {
+	q := c.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for q.head == len(q.items) && !c.pingPending && !q.closed {
+		q.cond.Wait()
+	}
+	if q.closed {
+		c.pingPending = false
+		return nil, false, false
+	}
+	if f, has := q.popLocked(); has {
+		c.pingPending = false
+		return f, false, true
+	}
+	if c.pingPending {
+		c.pingPending = false
+		return ssePingFrame, true, true
+	}
+	return nil, false, false
 }
 
 type fleetBroadcaster struct {
@@ -744,6 +786,7 @@ type fleetBroadcaster struct {
 	perClient map[string]int
 	latest    []byte // the latest snapshot's JSON, nil before the first
 	stop      chan struct{}
+	closed    bool
 }
 
 const sseMaxClients = 200
@@ -843,6 +886,11 @@ func (b *fleetBroadcaster) handleRequest(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "SSE stream requires GET."))
 		return nil
 	}
+	if b.closed || (b.s != nil && b.s.shuttingDown) {
+		res.status = 503
+		res.json(O("success", false, "error", "Server is shutting down."))
+		return nil
+	}
 	if len(b.clients) >= sseMaxClients {
 		res.status = 503
 		res.json(O("success", false, "error", "Too many fleet stream clients."))
@@ -870,26 +918,41 @@ func (b *fleetBroadcaster) handleRequest(q *xreq, res *xres) error {
 // serve streams one client's frames, outside the world lock.
 func (b *fleetBroadcaster) serve(res *xres) {
 	c := res.sse
+	done := make(chan struct{})
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[SSE] Recovered panic in fleet stream: %v", r)
+		}
+		b.s.w.mu.Lock()
+		b.removeClient(c)
+		b.s.w.mu.Unlock()
+		close(done)
+	}()
 	w := res.w
 	rc := http.NewResponseController(w)
 	res.h.Del("Connection") // hop-by-hop: net/http manages keep-alive itself
 	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
 	w.WriteHeader(200)
-	_ = rc.Flush()
+	if err := rc.Flush(); err != nil {
+		return
+	}
 	ctx := res.req.r.Context()
-	done := make(chan struct{})
-	defer close(done)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[SSE] Recovered panic in fleet disconnect watcher: %v", r)
+			}
+		}()
 		select {
 		case <-ctx.Done():
 		case <-done:
 		}
 		b.s.w.mu.Lock()
+		defer b.s.w.mu.Unlock()
 		b.removeClient(c)
-		b.s.w.mu.Unlock()
 	}()
 	for {
-		f, ok := c.queue.pop()
+		f, isPing, ok := c.nextFrame()
 		if !ok {
 			return
 		}
@@ -900,11 +963,22 @@ func (b *fleetBroadcaster) serve(res *xres) {
 		if err := rc.Flush(); err != nil {
 			return
 		}
+		if !isPing {
+			c.clearPing()
+		}
 	}
 }
 
+func (b *fleetBroadcaster) pingAll() {
+	b.s.w.mu.Lock()
+	for _, c := range append([]*sseClient(nil), b.clients...) {
+		c.signalPing()
+	}
+	b.s.w.mu.Unlock()
+}
+
 func (b *fleetBroadcaster) start() {
-	if b.stop != nil {
+	if b.closed || b.stop != nil {
 		return
 	}
 	b.stop = make(chan struct{})
@@ -917,17 +991,14 @@ func (b *fleetBroadcaster) start() {
 			case <-stop:
 				return
 			case <-t.C:
-				b.s.w.mu.Lock()
-				for _, c := range append([]*sseClient(nil), b.clients...) {
-					c.queue.pushLatest([]byte(": ping\n\n"), sseMaxQueued)
-				}
-				b.s.w.mu.Unlock()
+				b.pingAll()
 			}
 		}
 	}()
 }
 
 func (b *fleetBroadcaster) shutdown() {
+	b.closed = true
 	if b.stop != nil {
 		close(b.stop)
 		b.stop = nil
