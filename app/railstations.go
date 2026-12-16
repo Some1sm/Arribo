@@ -7,8 +7,9 @@ package main
 // opens): no database access and no World lock, like /api/lines.
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -226,11 +227,11 @@ func nearbyCatalogStops(lat, lon, radiusM float64, limit int) []*Obj {
 			}
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].dist != hits[j].dist {
-			return hits[i].dist < hits[j].dist
-		}
-		return len(hits[i].s.lines) > len(hits[j].s.lines)
+	slices.SortStableFunc(hits, func(a, b nearbyHit) int {
+		return cmp.Or(
+			cmp.Compare(a.dist, b.dist),
+			cmp.Compare(len(b.s.lines), len(a.s.lines)),
+		)
 	})
 	if len(hits) > limit {
 		hits = hits[:limit]
@@ -321,18 +322,13 @@ func searchCatalogLines(q string, limit int) []any {
 			hits = append(hits, lineHit{l: l, rank: rank})
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].rank != hits[j].rank {
-			return hits[i].rank < hits[j].rank
-		}
-		mi, mj := modeSearchRank(hits[i].l.mode), modeSearchRank(hits[j].l.mode)
-		if mi != mj {
-			return mi < mj
-		}
-		if len(hits[i].l.r.Code) != len(hits[j].l.r.Code) {
-			return len(hits[i].l.r.Code) < len(hits[j].l.r.Code)
-		}
-		return hits[i].l.idx < hits[j].l.idx
+	slices.SortStableFunc(hits, func(a, b lineHit) int {
+		return cmp.Or(
+			cmp.Compare(a.rank, b.rank),
+			cmp.Compare(modeSearchRank(a.l.mode), modeSearchRank(b.l.mode)),
+			cmp.Compare(len(a.l.r.Code), len(b.l.r.Code)),
+			cmp.Compare(a.l.idx, b.l.idx),
+		)
 	})
 	if len(hits) > limit {
 		hits = hits[:limit]
@@ -379,24 +375,26 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 			hits = append(hits, st)
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		ei, ej := hits[i].fold == fq, hits[j].fold == fq
+	slices.SortStableFunc(hits, func(a, b *indexedCatalogStop) int {
+		ei, ej := a.fold == fq, b.fold == fq
 		if ei != ej {
-			return ei
+			if ei {
+				return -1
+			}
+			return 1
 		}
-		pi, pj := strings.HasPrefix(hits[i].fold, fq), strings.HasPrefix(hits[j].fold, fq)
+		pi, pj := strings.HasPrefix(a.fold, fq), strings.HasPrefix(b.fold, fq)
 		if pi != pj {
-			return pi
+			if pi {
+				return -1
+			}
+			return 1
 		}
-		mi := modeSearchRank(hits[i].mode)
-		mj := modeSearchRank(hits[j].mode)
-		if mi != mj {
-			return mi < mj
-		}
-		if len(hits[i].lines) != len(hits[j].lines) {
-			return len(hits[i].lines) > len(hits[j].lines)
-		}
-		return hits[i].fold < hits[j].fold
+		return cmp.Or(
+			cmp.Compare(modeSearchRank(a.mode), modeSearchRank(b.mode)),
+			cmp.Compare(len(b.lines), len(a.lines)),
+			cmp.Compare(a.fold, b.fold),
+		)
 	})
 	if len(hits) > limit {
 		hits = hits[:limit]

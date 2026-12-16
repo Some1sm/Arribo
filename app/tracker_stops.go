@@ -4,10 +4,11 @@ package main
 // stop departure boards, the per-stop ETA view and the congestion heatmap.
 
 import (
+	"cmp"
 	"log"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -93,7 +94,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 		if len(live) == 0 {
 			if !truthy(opts.Get("skipSiri")) {
 				if ref, err := t.w.siri.getLiveVehicles(lID); err == nil && ref != nil {
-					live = append([]any(nil), (*ref)...)
+					live = slices.Clone(*ref)
 					if len(live) > 0 {
 						t.stitchAnonymousVehicles(live, lID, routes, now)
 					}
@@ -457,7 +458,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		}
 		sorted = append(sorted, d)
 	}
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Num("minutesAway") < sorted[j].Num("minutesAway") })
+	slices.SortStableFunc(sorted, func(a, b *Obj) int { return cmp.Compare(a.Num("minutesAway"), b.Num("minutesAway")) })
 
 	cleanStopName := jsTrim(jsLower(jsString(or(stopInfo.Get("name"), ""))))
 	routesForStop := t.findRoutesServingStop(sID, lineID)
@@ -530,7 +531,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 							secs = append(secs, v)
 						}
 					}
-					sort.Float64s(secs)
+					slices.Sort(secs)
 					headway := 0.0
 					for i := 1; i < len(secs); i++ {
 						headway = math.Max(headway, secs[i]-secs[i-1])
@@ -1031,12 +1032,18 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			all = append(all, standardizeDeparture(d, nil))
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool {
-		a, b := all[i], all[j]
+	slices.SortStableFunc(all, func(a, b *Obj) int {
 		if !strictEq(a.Get("isToday"), b.Get("isToday")) {
-			return truthy(a.Get("isToday")) && !truthy(b.Get("isToday"))
+			at, bt := truthy(a.Get("isToday")), truthy(b.Get("isToday"))
+			if at != bt {
+				if at {
+					return -1
+				}
+				return 1
+			}
+			return 0
 		}
-		return jsNumber(or(a.Get("minutesAway"), 0.0)) < jsNumber(or(b.Get("minutesAway"), 0.0))
+		return cmp.Compare(jsNumber(or(a.Get("minutesAway"), 0.0)), jsNumber(or(b.Get("minutesAway"), 0.0)))
 	})
 
 	seenKeys := map[string]bool{}

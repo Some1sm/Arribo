@@ -7,12 +7,13 @@ package main
 // then adds the live trip delays it already holds in memory.
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 )
@@ -391,13 +392,19 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	}
 	// In the order trains are expected (a late train may now come after a
 	// later scheduled one), then the first railDepShown.
-	sort.SliceStable(deps, func(i, j int) bool {
-		a := jsString(deps[i].(*Obj).Get("expectedIso"))
-		b := jsString(deps[j].(*Obj).Get("expectedIso"))
+	slices.SortStableFunc(deps, func(ai, bi any) int {
+		a := jsString(ai.(*Obj).Get("expectedIso"))
+		b := jsString(bi.(*Obj).Get("expectedIso"))
 		if a == "" || b == "" {
-			return a == "" && b != "" // missing timestamps sort last
+			if a == b {
+				return 0
+			}
+			if a == "" {
+				return -1
+			}
+			return 1
 		}
-		return a < b
+		return cmp.Compare(a, b)
 	})
 	if len(deps) > railDepShown {
 		deps = deps[:railDepShown]

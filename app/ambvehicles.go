@@ -27,7 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1526,7 +1526,7 @@ func ambCatalogVehicles(now time.Time, box *trainBox) []any {
 	for k := range snap.ByLine {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
 	nearAny := func(lat, lon float64, pts [][2]float64) bool {
 		for _, pt := range pts {

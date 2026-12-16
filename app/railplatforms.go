@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 )
 
@@ -66,7 +67,7 @@ func (p *rtPoller) notePlatforms(vehicles []rtVehicle, now time.Time) {
 	defer p.mu.Unlock()
 	p.pendingPlatforms = append(p.pendingPlatforms, out...)
 	if over := len(p.pendingPlatforms) - rtMaxPendingPlatforms; over > 0 {
-		p.pendingPlatforms = append([]railPlatformSighting(nil), p.pendingPlatforms[over:]...)
+		p.pendingPlatforms = slices.Clone(p.pendingPlatforms[over:])
 	}
 }
 

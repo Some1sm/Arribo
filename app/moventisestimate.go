@@ -16,7 +16,7 @@ import (
 	"errors"
 	"math"
 	"net/url"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 )
@@ -47,7 +47,7 @@ func (p *movPoller) publish(now time.Time) {
 	for k, v := range p.preds {
 		preds[k] = v
 	}
-	p.snap.Store(&movSnapshot{Static: p.static, Preds: preds, Lines: append([]int(nil), p.lineIDs...), Stats: p.stats, Backoff: p.backoff, Until: p.until})
+	p.snap.Store(&movSnapshot{Static: p.static, Preds: preds, Lines: slices.Clone(p.lineIDs), Stats: p.stats, Backoff: p.backoff, Until: p.until})
 }
 
 type movPoint struct {
@@ -144,7 +144,7 @@ func movRouteSpeed(pts []movPoint) float64 {
 	if len(vs) == 0 {
 		return movDefaultSpeedKmh
 	}
-	sort.Float64s(vs)
+	slices.Sort(vs)
 	return vs[len(vs)/2]
 }
 

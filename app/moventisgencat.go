@@ -20,7 +20,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -477,7 +477,7 @@ func (g *gcData) findRepresentativeDate(lineID int, d time.Time) string {
 	if len(candDates) == 0 {
 		return ""
 	}
-	sort.Strings(candDates)
+	slices.Sort(candDates)
 	var ordered []string
 	for _, ad := range candDates {
 		if ad >= wantStr {
@@ -583,7 +583,7 @@ func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Ti
 			out = append(out, t)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	slices.SortFunc(out, func(a, b time.Time) int { return a.Compare(b) })
 	return out
 }
 

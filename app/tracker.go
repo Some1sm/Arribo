@@ -10,12 +10,13 @@ package main
 // (World.await) wherever the source awaits real I/O.
 
 import (
+	"cmp"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -716,7 +717,7 @@ func (t *MataroTracker) getNearbyStops(lat, lon any, radius any, limit any) []an
 			))
 		}
 	}
-	sort.SliceStable(cands, func(i, j int) bool { return cands[i].Num("distanceMeters") < cands[j].Num("distanceMeters") })
+	slices.SortStableFunc(cands, func(a, b *Obj) int { return cmp.Compare(a.Num("distanceMeters"), b.Num("distanceMeters")) })
 	n := jsSliceLen(len(cands), jsNumber(limit))
 	out := make([]any, 0, n)
 	for _, c := range cands[:n] {
@@ -1178,10 +1179,10 @@ func (t *MataroTracker) pruneGhostHysteresis() {
 		return
 	}
 	keys := t.ghostHysteresisMemory.Keys()
-	sort.SliceStable(keys, func(i, j int) bool {
-		a, _ := t.ghostHysteresisMemory.Get(keys[i])
-		b, _ := t.ghostHysteresisMemory.Get(keys[j])
-		return a.(float64) < b.(float64)
+	slices.SortStableFunc(keys, func(ki, kj string) int {
+		a, _ := t.ghostHysteresisMemory.Get(ki)
+		b, _ := t.ghostHysteresisMemory.Get(kj)
+		return cmp.Compare(a.(float64), b.(float64))
 	})
 	for i := 0; i < len(keys)-256; i++ {
 		t.ghostHysteresisMemory.Delete(keys[i])

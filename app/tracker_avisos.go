@@ -4,13 +4,14 @@ package main
 // windows, affected lines, season windows) and stop cancellations.
 
 import (
+	"cmp"
 	"errors"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,7 +87,7 @@ func detectAffectedLines(text any) []string {
 	for d := range found {
 		out = append(out, d)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -723,9 +724,9 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 		return ongoingValidity()
 	}
 
-	sort.SliceStable(windows, func(i, j int) bool { return windows[i].start < windows[j].start })
-	byEnd := append([]avisoWindow(nil), windows...)
-	sort.SliceStable(byEnd, func(i, j int) bool { return byEnd[i].end > byEnd[j].end })
+	slices.SortStableFunc(windows, func(a, b avisoWindow) int { return cmp.Compare(a.start, b.start) })
+	byEnd := slices.Clone(windows)
+	slices.SortStableFunc(byEnd, func(a, b avisoWindow) int { return cmp.Compare(b.end, a.end) })
 	expiry := byEnd[0].end
 
 	if lastTime != nil {
@@ -937,7 +938,7 @@ func (t *MataroTracker) getStopCancellations(lineID any, avisos []any, nowAt flo
 					}
 				}
 				if len(matchedDirKeys) == 0 {
-					matchedDirKeys = append([]string(nil), lineSched.DirKeys...)
+					matchedDirKeys = slices.Clone(lineSched.DirKeys)
 					unmatched = append(unmatched, O(
 						"noticeId", aviso.Get("id"),
 						"address", adr.g(1),
@@ -945,7 +946,7 @@ func (t *MataroTracker) getStopCancellations(lineID any, avisos []any, nowAt flo
 					))
 				}
 			} else {
-				matchedDirKeys = append([]string(nil), lineSched.DirKeys...)
+				matchedDirKeys = slices.Clone(lineSched.DirKeys)
 			}
 
 			for _, pm := range reFindAll(reProvStop, block, true) {

@@ -8,6 +8,7 @@ package main
 //     between two FGC stations, fetched on demand with a bounded 24h cache.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -189,11 +190,11 @@ func fgcTopRidership(limit int) []fgcRidership {
 	for _, r := range snap.ByStation {
 		out = append(out, r)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Total != out[j].Total {
-			return out[i].Total > out[j].Total
-		}
-		return out[i].Station < out[j].Station
+	slices.SortFunc(out, func(a, b fgcRidership) int {
+		return cmp.Or(
+			cmp.Compare(b.Total, a.Total),
+			cmp.Compare(a.Station, b.Station),
+		)
 	})
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]

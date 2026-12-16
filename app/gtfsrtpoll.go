@@ -18,7 +18,7 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -697,7 +697,7 @@ func (p *rtPoller) logSnapshot() {
 		for _, d := range s.TripDelays {
 			ds = append(ds, int(d))
 		}
-		sort.Ints(ds)
+		slices.Sort(ds)
 		msg += fmt.Sprintf("; trip delay s min/median/max %d/%d/%d", ds[0], ds[len(ds)/2], ds[len(ds)-1])
 	}
 	if s.LDLagSec > 0 {
@@ -752,7 +752,7 @@ func startGtfsRtPollers() (stop func()) {
 		defer wg.Done()
 		runTimetableRefresher(ctx, srcs)
 	}(srcs)
-	live := append([]*rtPoller(nil), gtfsRtPollers...)
+	live := slices.Clone(gtfsRtPollers)
 	rtLivePollers.Store(&live)
 	log.Printf("[GTFS-RT] polling %d operators (ARRIBO_GTFSRT=1)", len(gtfsRtPollers))
 	return func() {
@@ -807,7 +807,7 @@ func (p *rtPoller) trackVisits(ctx context.Context, fm *FeedMessage) {
 	defer p.mu.Unlock()
 	p.pending = append(p.pending, closed...)
 	if over := len(p.pending) - rtMaxPending; over > 0 {
-		p.pending = append([]railVisit(nil), p.pending[over:]...)
+		p.pending = slices.Clone(p.pending[over:])
 		p.droppedVisits += over
 	}
 	p.closedVisits += len(closed)

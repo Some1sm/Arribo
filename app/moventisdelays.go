@@ -12,12 +12,13 @@ package main
 //     without the server world ever touching SQLite.
 
 import (
+	"cmp"
 	"encoding/json"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,7 +121,7 @@ func (t *movDelayTracker) save(force bool) {
 		t.mu.Unlock()
 	}
 
-	sort.Slice(list, func(i, j int) bool { return list[i].ObservedAt < list[j].ObservedAt })
+	slices.SortFunc(list, func(a, b movDelayObs) int { return cmp.Compare(a.ObservedAt, b.ObservedAt) })
 	b, err := json.Marshal(list)
 	if err != nil {
 		markRetry("marshal", err)
@@ -258,7 +259,7 @@ func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID 
 			for _, v := range t.byKey {
 				all = append(all, v)
 			}
-			sort.Slice(all, func(i, j int) bool { return all[i].ObservedAt > all[j].ObservedAt })
+			slices.SortFunc(all, func(a, b movDelayObs) int { return cmp.Compare(b.ObservedAt, a.ObservedAt) })
 			t.byKey = make(map[[3]int64]movDelayObs, movDelayMaxObs)
 			for _, v := range all[:movDelayMaxObs] {
 				t.byKey[[3]int64{int64(v.LineID), int64(v.StopID), v.SchedUnix}] = v
@@ -361,8 +362,8 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		if n == 0 {
 			return 0, 0, 0, 0, 0, 0, 0
 		}
-		sorted := append([]int(nil), sc.delays...)
-		sort.Ints(sorted)
+		sorted := slices.Clone(sc.delays)
+		slices.Sort(sorted)
 		sum := 0
 		for _, d := range sorted {
 			sum += d
@@ -495,11 +496,11 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		)
 		lineTmp = append(lineTmp, lineRowTmp{code: code, avg: laAvg, obj: o})
 	}
-	sort.Slice(lineTmp, func(i, j int) bool {
-		if lineTmp[i].avg != lineTmp[j].avg {
-			return lineTmp[i].avg > lineTmp[j].avg
-		}
-		return lineTmp[i].code < lineTmp[j].code
+	slices.SortFunc(lineTmp, func(a, b lineRowTmp) int {
+		return cmp.Or(
+			cmp.Compare(b.avg, a.avg),
+			cmp.Compare(a.code, b.code),
+		)
 	})
 	lineRows := make([]any, 0, len(lineTmp))
 	for _, lr := range lineTmp {
@@ -594,17 +595,13 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		)
 		stopTmp = append(stopTmp, stopRowTmp{avg: sAvg, max: sMax, code: sa.key.lineCode, id: sa.key.stopID, obj: o})
 	}
-	sort.Slice(stopTmp, func(i, j int) bool {
-		if stopTmp[i].avg != stopTmp[j].avg {
-			return stopTmp[i].avg > stopTmp[j].avg
-		}
-		if stopTmp[i].max != stopTmp[j].max {
-			return stopTmp[i].max > stopTmp[j].max
-		}
-		if stopTmp[i].code != stopTmp[j].code {
-			return stopTmp[i].code < stopTmp[j].code
-		}
-		return stopTmp[i].id < stopTmp[j].id
+	slices.SortFunc(stopTmp, func(a, b stopRowTmp) int {
+		return cmp.Or(
+			cmp.Compare(b.avg, a.avg),
+			cmp.Compare(b.max, a.max),
+			cmp.Compare(a.code, b.code),
+			cmp.Compare(a.id, b.id),
+		)
 	})
 	if len(stopTmp) > movMaxReportStops {
 		stopTmp = stopTmp[:movMaxReportStops]
@@ -629,7 +626,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	for d := range byDay {
 		dayKeys = append(dayKeys, d)
 	}
-	sort.Strings(dayKeys)
+	slices.Sort(dayKeys)
 	dailyRows := make([]any, 0, len(dayKeys))
 	for _, d := range dayKeys {
 		dc := byDay[d]

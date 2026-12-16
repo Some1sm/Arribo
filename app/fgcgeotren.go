@@ -10,12 +10,13 @@ package main
 // fgcGeotrenEvery adds 480. A record older than fgcGeotrenMaxAge is not shown.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -102,7 +103,7 @@ func parseGeotren(b []byte, at time.Time) (map[string]fgcUnit, error) {
 			car := strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(k, "ocupacio_"), "_percent"))
 			u.Cars = append(u.Cars, fgcCar{Car: car, Percent: p})
 		}
-		sort.Slice(u.Cars, func(i, j int) bool { return u.Cars[i].Car < u.Cars[j].Car })
+		slices.SortFunc(u.Cars, func(a, b fgcCar) int { return cmp.Compare(a.Car, b.Car) })
 		out[ut] = u
 	}
 	return out, nil

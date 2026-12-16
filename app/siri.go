@@ -9,6 +9,7 @@ package main
 // array, and the vehicle objects are shared *Obj values.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -18,7 +19,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -984,7 +985,7 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 			"busCoords", busCoords,
 		), rawDiff: rawDiff})
 	}
-	sort.SliceStable(arrivals, func(i, j int) bool { return arrivals[i].rawDiff < arrivals[j].rawDiff })
+	slices.SortStableFunc(arrivals, func(a, b arrivalItem) int { return cmp.Compare(a.rawDiff, b.rawDiff) })
 	out := make([]any, len(arrivals))
 	for i, a := range arrivals {
 		out[i] = a.obj

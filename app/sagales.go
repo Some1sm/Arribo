@@ -16,6 +16,7 @@ package main
 //     "font no oficial", no SQLite history writes.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,7 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -369,7 +370,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 				OnDemand: s.OnDemand != 0,
 			})
 		}
-		sort.SliceStable(stops, func(i, j int) bool { return stops[i].Seq < stops[j].Seq })
+		slices.SortStableFunc(stops, func(a, b sagalesStop) int { return cmp.Compare(a.Seq, b.Seq) })
 		hs := ""
 		if raw.Schedule != nil {
 			if dirID == 0 && strings.TrimSpace(raw.Schedule.RouteDirectionAnada) != "" {
@@ -522,8 +523,8 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 	for _, c := range byVeh {
 		buses = append(buses, c.bus)
 	}
-	sort.Slice(buses, func(i, j int) bool { return buses[i].VehicleID < buses[j].VehicleID })
-	sort.Slice(preds, func(i, j int) bool { return preds[i].ArriveMs < preds[j].ArriveMs })
+	slices.SortFunc(buses, func(a, b sagalesBus) int { return cmp.Compare(a.VehicleID, b.VehicleID) })
+	slices.SortFunc(preds, func(a, b sagalesStopPred) int { return cmp.Compare(a.ArriveMs, b.ArriveMs) })
 	return
 }
 
@@ -699,7 +700,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 	}
 	for k, list := range byStop {
 		merged := append(p.preds[k], list...)
-		sort.Slice(merged, func(i, j int) bool { return merged[i].ArriveMs < merged[j].ArriveMs })
+		slices.SortFunc(merged, func(a, b sagalesStopPred) int { return cmp.Compare(a.ArriveMs, b.ArriveMs) })
 		p.preds[k] = merged
 	}
 }
@@ -1345,7 +1346,7 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 		}
 		p.mu.RUnlock()
 		if len(routeIDs) > 1 && len(list) > 1 {
-			sort.Slice(list, func(i, j int) bool { return list[i].ArriveMs < list[j].ArriveMs })
+			slices.SortFunc(list, func(a, b sagalesStopPred) int { return cmp.Compare(a.ArriveMs, b.ArriveMs) })
 		}
 
 		nowMs := now.UnixMilli()

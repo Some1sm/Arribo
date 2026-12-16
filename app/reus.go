@@ -12,6 +12,7 @@ package main
 //   - Opt-in with ARRIBO_REUS=1 (on in compose); requires NAP_API_KEY.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -388,7 +389,7 @@ func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direct
 			}
 			cands = append(cands, cand{dir: d, stopIdx: si, etaMin: etaMin, busKm: busKm})
 		}
-		sort.Slice(cands, func(i, j int) bool { return cands[i].etaMin < cands[j].etaMin })
+		slices.SortFunc(cands, func(a, b cand) int { return cmp.Compare(a.etaMin, b.etaMin) })
 		var kept []cand
 		for _, c := range cands {
 			dup := false
@@ -465,7 +466,7 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
 	reusLineCache.mu.Lock()
 	if e, hit := reusLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= reusCacheTTL {
-		out := append([]any(nil), e.buses...)
+		out := slices.Clone(e.buses)
 		reusLineCache.mu.Unlock()
 		return out
 	}
@@ -548,7 +549,7 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 			reusLineCache.entries = map[string]reusLineCacheEntry{}
 		}
 	}
-	reusLineCache.entries[cacheKey] = reusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+	reusLineCache.entries[cacheKey] = reusLineCacheEntry{at: now, buses: slices.Clone(buses)}
 	reusLineCache.mu.Unlock()
 	return buses
 }

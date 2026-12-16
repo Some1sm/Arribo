@@ -38,6 +38,7 @@ package main
 // followed line in record), and every request takes movMinGap.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,7 +51,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -279,7 +280,7 @@ func startMoventisPoller() (stop func()) {
 	if os.Getenv("ARRIBO_MOVENTIS") != "1" {
 		return func() {}
 	}
-	ids := append([]int(nil), movDefaultLines...)
+	ids := slices.Clone(movDefaultLines)
 	primary := map[int]bool{}
 	for _, id := range movDefaultLines {
 		primary[id] = true
@@ -623,8 +624,8 @@ func parseMovRoutes(lineID int, body []byte) ([]movRoute, error) {
 		if len(det) < 2 {
 			return movRoute{}, false
 		}
-		cp := append([]detRow(nil), det...)
-		sort.SliceStable(cp, func(i, j int) bool { return cp[i].Seq < cp[j].Seq })
+		cp := slices.Clone(det)
+		slices.SortStableFunc(cp, func(a, b detRow) int { return cmp.Compare(a.Seq, b.Seq) })
 		rt := movRoute{
 			LineID:    lineID,
 			Trayecto:  tid,
@@ -857,7 +858,7 @@ func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 					}
 				}
 				if len(sched) > 0 {
-					sort.Strings(sched)
+					slices.Sort(sched)
 					out = append(out, movStopETA{LineID: int(id), Dest: dest, Sched: sched})
 				}
 				continue
@@ -880,7 +881,7 @@ func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 				pairs = append(pairs, etaPair{sec: float64(mins)*60 + secs, acc: parseMovAdaptada(e.Adaptada)})
 			}
 			if len(pairs) > 0 {
-				sort.Slice(pairs, func(i, j int) bool { return pairs[i].sec < pairs[j].sec })
+				slices.SortFunc(pairs, func(a, b etaPair) int { return cmp.Compare(a.sec, b.sec) })
 				etas := make([]float64, len(pairs))
 				accs := make([]*bool, len(pairs))
 				for i, pr := range pairs {
@@ -1123,8 +1124,8 @@ func (s *movStatic) publishCatalog(lineIDs []int) {
 // movOrderedRoutes is a line's routes in trayecto order: their index is
 // the line view's direction id.
 func movOrderedRoutes(routes []movRoute) []movRoute {
-	out := append([]movRoute(nil), routes...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Trayecto < out[j].Trayecto })
+	out := slices.Clone(routes)
+	slices.SortStableFunc(out, func(a, b movRoute) int { return cmp.Compare(a.Trayecto, b.Trayecto) })
 	return out
 }
 

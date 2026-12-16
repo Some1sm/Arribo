@@ -15,7 +15,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,7 +101,7 @@ func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 		for code := range a.lines {
 			lines = append(lines, code)
 		}
-		sort.Strings(lines)
+		slices.Sort(lines)
 		var periods []TimeRange
 		if a.endUnix > 0 {
 			periods = []TimeRange{{End: uint64(a.endUnix)}}
@@ -308,10 +308,16 @@ func moventisAlertsFor(agencyID, line string, now time.Time) []any {
 			"lines", lines, "stops", []any{}, "activePeriods", periods,
 		))
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		fi := truthy(out[i].(*Obj).Get("featured"))
-		fj := truthy(out[j].(*Obj).Get("featured"))
-		return fi && !fj
+	slices.SortStableFunc(out, func(a, b any) int {
+		fi := truthy(a.(*Obj).Get("featured"))
+		fj := truthy(b.(*Obj).Get("featured"))
+		if fi != fj {
+			if fi {
+				return -1
+			}
+			return 1
+		}
+		return 0
 	})
 	return out
 }

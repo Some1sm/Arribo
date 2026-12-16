@@ -1,6 +1,9 @@
 package main
 
-import "log"
+import (
+	"log"
+	"slices"
+)
 
 // Position losses for trains, the rail counterpart of the buses' GPS gaps
 // (GpsGapDetector in geo.go). A train's position "is lost" when the operator
@@ -74,7 +77,7 @@ func (p *rtPoller) noteGaps(snap *rtSnapshot) {
 	defer p.mu.Unlock()
 	p.pendingGaps = append(p.pendingGaps, out...)
 	if over := len(p.pendingGaps) - rtMaxPendingGaps; over > 0 {
-		p.pendingGaps = append([]*Obj(nil), p.pendingGaps[over:]...)
+		p.pendingGaps = slices.Clone(p.pendingGaps[over:])
 	}
 }
 

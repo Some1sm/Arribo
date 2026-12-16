@@ -14,8 +14,9 @@ package main
 // direction_id are left as the operator sent them.
 
 import (
+	"cmp"
 	"database/sql"
-	"sort"
+	"slices"
 )
 
 // gtfsImportFormat is written to gtfs_meta as "import_format". A timetable
@@ -54,7 +55,7 @@ func inferDirections(db *sql.DB) (int, error) {
 		for id := range dirs {
 			ids = append(ids, id)
 		}
-		sort.Strings(ids)
+		slices.Sort(ids)
 		for _, id := range ids {
 			if _, err := upd.Exec(dirs[id], id); err != nil {
 				return 0, err
@@ -109,11 +110,11 @@ func inferRouteDirections(seqs map[string][]string) map[string]int {
 	for _, p := range byKey {
 		pats = append(pats, p)
 	}
-	sort.Slice(pats, func(i, j int) bool {
-		if len(pats[i].stops) != len(pats[j].stops) {
-			return len(pats[i].stops) > len(pats[j].stops)
-		}
-		return pats[i].key < pats[j].key
+	slices.SortFunc(pats, func(a, b *pattern) int {
+		return cmp.Or(
+			cmp.Compare(len(b.stops), len(a.stops)),
+			cmp.Compare(a.key, b.key),
+		)
 	})
 	// Spread from the reference, breadth first: each newly oriented pattern
 	// is compared once with the still unknown patterns that share a station
@@ -151,7 +152,7 @@ func inferRouteDirections(seqs map[string][]string) map[string]int {
 				}
 			}
 		}
-		sort.Ints(cand)
+		slices.Sort(cand)
 		for _, i := range cand {
 			if same, ok := orderAgainst(pos, twice, pats[i].stops); ok {
 				pats[i].dir = o.dir

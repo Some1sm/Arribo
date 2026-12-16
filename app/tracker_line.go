@@ -4,8 +4,9 @@ package main
 // live and dead-reckoned buses, nearest-segment progress and timetable ghosts.
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -1193,8 +1194,14 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 		oppPhysical := physicalOn(oppKey)
 		claimed := map[string]bool{}
 		sorted := append([]*activeTrip{}, active...)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			return sorted[i].isTerminalLayover && !sorted[j].isTerminalLayover
+		slices.SortStableFunc(sorted, func(a, b *activeTrip) int {
+			if a.isTerminalLayover != b.isTerminalLayover {
+				if a.isTerminalLayover {
+					return -1
+				}
+				return 1
+			}
+			return 0
 		})
 		for _, tr := range sorted {
 			if tr.paired {
@@ -1279,18 +1286,18 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 			}
 		}
 	}
-	sort.SliceStable(cands, func(i, j int) bool {
+	slices.SortStableFunc(cands, func(a, b candidate) int {
 		pi, pj := 0, 0
-		if cands[i].trip.isTerminalLayover {
+		if a.trip.isTerminalLayover {
 			pi = 1
 		}
-		if cands[j].trip.isTerminalLayover {
+		if b.trip.isTerminalLayover {
 			pj = 1
 		}
-		if pi != pj {
-			return pi < pj
-		}
-		return cands[i].trip.depSec < cands[j].trip.depSec
+		return cmp.Or(
+			cmp.Compare(pi, pj),
+			cmp.Compare(a.trip.depSec, b.trip.depSec),
+		)
 	})
 
 	var synth []*Obj

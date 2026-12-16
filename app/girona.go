@@ -12,6 +12,7 @@ package main
 //   - Labelled "font no oficial"; noHistory: true.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -474,8 +475,8 @@ func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, dire
 			}
 		}
 		// Keep closest/smallest-ETA observations first, deduplicating within gironaDedupKm.
-		sort.Slice(cands, func(i, j int) bool {
-			return cands[i].etaMin < cands[j].etaMin
+		slices.SortFunc(cands, func(a, b cand) int {
+			return cmp.Compare(a.etaMin, b.etaMin)
 		})
 		var kept []cand
 		for _, c := range cands {
@@ -560,7 +561,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
 	gironaLineCache.mu.Lock()
 	if e, hit := gironaLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= gironaCacheTTL {
-		out := append([]any(nil), e.buses...)
+		out := slices.Clone(e.buses)
 		gironaLineCache.mu.Unlock()
 		return out
 	}
@@ -663,7 +664,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 			gironaLineCache.entries = map[string]gironaLineCacheEntry{}
 		}
 	}
-	gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+	gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: slices.Clone(buses)}
 	gironaLineCache.mu.Unlock()
 
 	return buses

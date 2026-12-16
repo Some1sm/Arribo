@@ -18,13 +18,14 @@ package main
 //     TMB_APP_KEY in the environment (never logged or committed).
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log"
 	"math"
 	"net/url"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,7 +235,7 @@ func parseTmbMetro(body []byte, now time.Time) (*tmbMetroSnapshot, error) {
 	}
 	for k := range byLS {
 		arr := byLS[k]
-		sort.Slice(arr, func(i, j int) bool { return arr[i].ArriveMs < arr[j].ArriveMs })
+		slices.SortFunc(arr, func(a, b tmbArrival) int { return cmp.Compare(a.ArriveMs, b.ArriveMs) })
 		byLS[k] = arr
 	}
 	return &tmbMetroSnapshot{At: now, ServerMs: raw.Timestamp, ByLineStation: byLS}, nil
@@ -308,7 +309,7 @@ func parseTmbBusStop(body []byte, skipAmb bool) ([]tmbArrival, int64, error) {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ArriveMs < out[j].ArriveMs })
+	slices.SortFunc(out, func(a, b tmbArrival) int { return cmp.Compare(a.ArriveMs, b.ArriveMs) })
 	return out, raw.Timestamp, nil
 }
 
@@ -870,7 +871,7 @@ func tmbEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, directi
 	for k := range bestByBus {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
 	for _, k := range keys {
 		obs := bestByBus[k]
@@ -961,7 +962,7 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
 	tmbBusLineCache.mu.Lock()
 	if e, hit := tmbBusLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
-		out := append([]any(nil), e.buses...)
+		out := slices.Clone(e.buses)
 		tmbBusLineCache.mu.Unlock()
 		return out
 	}
@@ -1036,7 +1037,7 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 			tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
 		}
 	}
-	tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+	tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: slices.Clone(buses)}
 	tmbBusLineCache.mu.Unlock()
 
 	return buses

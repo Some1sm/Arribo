@@ -13,6 +13,7 @@ import (
 	"context"
 	"log"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -81,7 +82,7 @@ func (p *rtPoller) queueCancels(list []railCancel) {
 	defer p.mu.Unlock()
 	p.pendingCancels = append(p.pendingCancels, list...)
 	if over := len(p.pendingCancels) - rtMaxPendingCancels; over > 0 {
-		p.pendingCancels = append([]railCancel(nil), p.pendingCancels[over:]...)
+		p.pendingCancels = slices.Clone(p.pendingCancels[over:])
 	}
 }
 

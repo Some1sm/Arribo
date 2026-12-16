@@ -8,10 +8,11 @@ package main
 // times.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,8 +112,8 @@ func cloneMovStopETAs(src []movStopETA) []movStopETA {
 	}
 	out := make([]movStopETA, len(src))
 	for i, e := range src {
-		e.EtaSec = append([]float64(nil), e.EtaSec...)
-		e.Sched = append([]string(nil), e.Sched...)
+		e.EtaSec = slices.Clone(e.EtaSec)
+		e.Sched = slices.Clone(e.Sched)
 		if len(e.Accessible) > 0 {
 			acc := make([]*bool, len(e.Accessible))
 			for j, b := range e.Accessible {
@@ -309,7 +310,7 @@ func movInferPriorSched(sched []string, expected, now time.Time) (time.Time, boo
 	if len(times) < 2 {
 		return time.Time{}, false
 	}
-	sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
+	slices.SortFunc(times, func(a, b time.Time) int { return a.Compare(b) })
 	uniq := times[:0]
 	for _, t := range times {
 		if len(uniq) == 0 || !t.Equal(uniq[len(uniq)-1]) {
@@ -776,8 +777,8 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			deps = append(deps, lineDeps...)
 		}
 	}
-	sort.SliceStable(deps, func(i, j int) bool {
-		return jsString(deps[i].(*Obj).Get("expectedIso")) < jsString(deps[j].(*Obj).Get("expectedIso"))
+	slices.SortStableFunc(deps, func(a, b any) int {
+		return cmp.Compare(jsString(a.(*Obj).Get("expectedIso")), jsString(b.(*Obj).Get("expectedIso")))
 	})
 	return O(
 		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", movAgencyID),

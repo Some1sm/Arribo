@@ -9,8 +9,9 @@ package main
 // text is the operator's own, in its language: nothing is rewritten.
 
 import (
+	"cmp"
 	"context"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -122,11 +123,11 @@ func buildRailAlerts(ctx context.Context, agencyID string, tt *rtTimetable, fm *
 		for l := range lines {
 			r.Lines = append(r.Lines, l)
 		}
-		sort.Strings(r.Lines)
+		slices.Sort(r.Lines)
 		for id, n := range stops {
 			r.Stops = append(r.Stops, railAlertStop{ID: id, Name: n})
 		}
-		sort.Slice(r.Stops, func(i, j int) bool { return r.Stops[i].Name < r.Stops[j].Name })
+		slices.SortFunc(r.Stops, func(a, b railAlertStop) int { return cmp.Compare(a.Name, b.Name) })
 		out = append(out, r)
 	}
 	// Renfe sends some alerts twice under one id: tagged with the line it is
@@ -159,7 +160,7 @@ func buildRailAlerts(ctx context.Context, agencyID string, tt *rtTimetable, fm *
 		}
 	}
 	out = merged
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortStableFunc(out, func(a, b railAlert) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 

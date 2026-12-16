@@ -16,7 +16,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,7 +133,7 @@ func (s *movSchedStore) saveAt(force bool, now time.Time) {
 		}
 		bd := make(map[string][]string, len(e.ByDest))
 		for d, times := range e.ByDest {
-			bd[d] = append([]string(nil), times...)
+			bd[d] = slices.Clone(times)
 		}
 		cp[k] = &movSchedEntry{ByDest: bd, FetchedAt: e.FetchedAt, ExpiresAt: e.ExpiresAt}
 	}
@@ -211,7 +211,7 @@ func (s *movSchedStore) record(stopID int, etas []movStopETA, now time.Time) {
 			}
 		}
 		if added {
-			sort.Strings(ent.ByDest[dest])
+			slices.Sort(ent.ByDest[dest])
 			ent.FetchedAt = now
 			changed = true
 		}
@@ -245,7 +245,7 @@ func (s *movSchedStore) lookup(lineID, stopID int, now time.Time) map[string][]s
 	}
 	out := make(map[string][]string, len(ent.ByDest))
 	for d, times := range ent.ByDest {
-		out[d] = append([]string(nil), times...)
+		out[d] = slices.Clone(times)
 	}
 	return out
 }

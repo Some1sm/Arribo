@@ -15,6 +15,7 @@ package main
 // single-line / stop-departure views, plus in-memory /dades punctuality.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,7 +24,7 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -369,7 +370,7 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if !hasLive {
 		return nil
 	}
-	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
+	slices.SortFunc(matching, func(a, b movNapArrival) int { return cmp.Compare(a.EtaSec, b.EtaSec) })
 	var gtfsDeps []railDeparture
 	if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
 		dirInt := -1
@@ -537,7 +538,7 @@ func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *
 				cands = append(cands, cand{dir: d, stopIdx: si, etaSec: remSec, ageSec: ageSec, busKm: busKm})
 			}
 		}
-		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
+		slices.SortFunc(cands, func(a, b cand) int { return cmp.Compare(a.etaSec, b.etaSec) })
 		var kept []cand
 		for _, c := range cands {
 			dup := false

@@ -14,6 +14,7 @@ package main
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,7 +82,7 @@ func liveTrainFeeds() []trainFeed {
 		return nil
 	}
 	var feeds []trainFeed
-	for _, info := range append(append([]operatorInfo(nil), reportOperators...), tramTbxOperator, tramTbsOperator) {
+	for _, info := range slices.Concat(reportOperators, []operatorInfo{tramTbxOperator, tramTbsOperator}) {
 		for _, p := range *pp {
 			if p.src.AgencyID == info.ID {
 				feeds = append(feeds, trainFeed{info: info, snap: p.snap.Load()})
