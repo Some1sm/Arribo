@@ -10,10 +10,12 @@ const STATIC_SHELL_ASSETS = [
 ];
 
 const canonicalRoute = pathname => {
-  if (['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'].includes(pathname)) return '/plan.html';
-  if (['/dades', '/dades.html', '/observatori', '/analytics'].includes(pathname)) return '/dades.html';
-  if (['/fonts', '/fonts.html'].includes(pathname)) return '/fonts.html';
-  return '/index.html';
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'].includes(normalized)) return '/plan.html';
+  if (['/dades', '/dades.html', '/observatori', '/analytics'].includes(normalized)) return '/dades.html';
+  if (['/fonts', '/fonts.html', '/sources', '/fuentes'].includes(normalized)) return '/fonts.html';
+  if (normalized === '/' || normalized === '/index.html') return '/index.html';
+  return null;
 };
 
 const isVersionedAsset = url => {
@@ -79,10 +81,10 @@ self.addEventListener('fetch', event => {
       const cache = await caches.open(CACHE_NAME);
       try {
         const res = await fetch(request);
-        if (res.ok) cache.put(canonical, res.clone()).catch(() => {});
+        if (res.ok && canonical) cache.put(canonical, res.clone()).catch(() => {});
         return res;
       } catch {
-        return await cache.match(canonical) || offline();
+        return await cache.match(canonical || '/index.html') || offline();
       }
     })());
     return;
