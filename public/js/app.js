@@ -18,6 +18,51 @@ const MATARO_ZONES = [
 
 const CANONICAL_BUS_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; margin-right:3px; display:inline-block;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
 
+function appParseCoord(value) {
+  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.parseCoord === 'function') {
+    return window.TransitUtils.parseCoord(value);
+  }
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : null;
+  }
+  return null;
+}
+
+function appPickCoord(obj, ...keys) {
+  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.pickCoord === 'function') {
+    return window.TransitUtils.pickCoord(obj, ...keys);
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  for (let i = 0; i < keys.length; i++) {
+    const parsed = appParseCoord(obj[keys[i]]);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+function appParseCoordPair(lat, lon) {
+  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.parseCoordPair === 'function') {
+    return window.TransitUtils.parseCoordPair(lat, lon);
+  }
+  const parsedLat = appParseCoord(lat);
+  const parsedLon = appParseCoord(lon);
+  if (parsedLat === null || parsedLon === null) return null;
+  return { lat: parsedLat, lon: parsedLon };
+}
+
+function appFormatCoordAttr(value) {
+  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.formatCoordAttr === 'function') {
+    return window.TransitUtils.formatCoordAttr(value);
+  }
+  const parsed = appParseCoord(value);
+  return parsed === null ? '' : String(parsed);
+}
+
 class TransitApp {
   constructor() {
     this.activeLineId = null;
@@ -1208,14 +1253,13 @@ class TransitApp {
         const lineId = stopCard.getAttribute('data-line-id') || '1';
         const stopId = stopCard.getAttribute('data-stop-id');
         const stopName = stopCard.getAttribute('data-stop-name');
-        const lat = parseFloat(stopCard.getAttribute('data-lat'));
-        const lon = parseFloat(stopCard.getAttribute('data-lon'));
+        const coords = appParseCoordPair(stopCard.getAttribute('data-lat'), stopCard.getAttribute('data-lon'));
         if (dropdown) dropdown.classList.remove('active');
         this.switchLine(lineId);
         if (stopId) {
           this.setTargetStop(stopId);
-          if (lat && lon) {
-            this.mapController.focusTargetStop(lat, lon);
+          if (coords) {
+            this.mapController.focusTargetStop(coords.lat, coords.lon);
           }
           this.inspectStop(stopId, stopName);
         }
@@ -1664,7 +1708,7 @@ class TransitApp {
           <div class="landing-lines-grid">
             ${stopsToRender.map(s => {
               return `
-                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(s.lat || '')}" data-lon="${this.esc(s.lon || '')}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
+                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(appFormatCoordAttr(s.lat))}" data-lon="${this.esc(appFormatCoordAttr(s.lon))}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
                   <span class="landing-line-badge"${this.lineAttr(this.catalogLine(s.lineId || s.lineCode))}>${this.esc(s.lineCode || 'Bus')}</span>
                   <span class="landing-line-info">
                     <span class="landing-line-title">${this.esc(s.stopName || s.name)}</span>
@@ -4787,9 +4831,11 @@ class TransitApp {
                     const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
                     // Only a sourced fact gets a chip (see the fleet registry in app/schedules.go).
                     const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
+                    const busLatAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'latitude', 'lat')));
+                    const busLonAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'longitude', 'lon')));
                     return `
-                      <div class="schematic-bus-chip docked ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}">
-                        <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
+                      <div class="schematic-bus-chip docked ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}">
+                        <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}" title="${this.esc(t('timeline.centreBusTitle'))}">
                           <span class="schematic-bus-pulse-dot"></span>
                           <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
                           <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
@@ -4820,9 +4866,11 @@ class TransitApp {
                   const speedText = b.speedKmh ? `${Math.round(b.speedKmh)} km/h` : t('timeline.inTransit');
                   const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
                   const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
+                  const busLatAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'latitude', 'lat')));
+                  const busLonAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'longitude', 'lon')));
                   return `
-                    <div class="schematic-bus-chip in-transit ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}">
-                      <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
+                    <div class="schematic-bus-chip in-transit ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}">
+                      <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}" title="${this.esc(t('timeline.centreBusTitle'))}">
                         <span class="schematic-transit-arrow">↓</span>
                         <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
                         <span class="schematic-bus-speed">${this.esc(speedText)}</span>
@@ -5337,7 +5385,8 @@ class TransitApp {
           e.preventDefault();
           const pId = prevStop.id || prevStop.mouteStopId || prevStop.code;
           this.inspectStop(pId, prevStop.name, prevSeq);
-          if (prevStop.lat && prevStop.lon) this.mapController.focusTargetStop(prevStop.lat, prevStop.lon);
+          const prevCoords = appParseCoordPair(prevStop.lat, prevStop.lon);
+          if (prevCoords) this.mapController.focusTargetStop(prevCoords.lat, prevCoords.lon);
         };
       } else {
         prevBtn.disabled = true;
@@ -5354,7 +5403,8 @@ class TransitApp {
           e.preventDefault();
           const nId = nextStop.id || nextStop.mouteStopId || nextStop.code;
           this.inspectStop(nId, nextStop.name, nextSeq);
-          if (nextStop.lat && nextStop.lon) this.mapController.focusTargetStop(nextStop.lat, nextStop.lon);
+          const nextCoords = appParseCoordPair(nextStop.lat, nextStop.lon);
+          if (nextCoords) this.mapController.focusTargetStop(nextCoords.lat, nextCoords.lon);
         };
       } else {
         nextBtn.disabled = true;
@@ -6015,14 +6065,13 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
     const stopId = item.getAttribute('data-stop-id');
     const stopName = item.getAttribute('data-name');
-    const lat = parseFloat(item.getAttribute('data-lat'));
-    const lon = parseFloat(item.getAttribute('data-lon'));
+    const coords = appParseCoordPair(item.getAttribute('data-lat'), item.getAttribute('data-lon'));
 
     this.switchLine(lineId);
     if (stopId) {
       this.setTargetStop(stopId);
-      if (lat && lon) {
-        this.mapController.focusTargetStop(lat, lon);
+      if (coords) {
+        this.mapController.focusTargetStop(coords.lat, coords.lon);
       }
       this.inspectStop(stopId, stopName);
     }
@@ -6079,7 +6128,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         ? `<span class="search-result-mini-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(lineCode)}</span> `
         : '';
       return `
-        <div class="search-result-item stop-item" data-type="stop" data-line-id="${this.esc(r.lineId)}" data-stop-id="${this.esc(r.stopId)}" data-name="${this.esc(r.stopName || '')}" data-lat="${this.esc(r.lat || '')}" data-lon="${this.esc(r.lon || '')}">
+        <div class="search-result-item stop-item" data-type="stop" data-line-id="${this.esc(r.lineId)}" data-stop-id="${this.esc(r.stopId)}" data-name="${this.esc(r.stopName || '')}" data-lat="${this.esc(appFormatCoordAttr(r.lat))}" data-lon="${this.esc(appFormatCoordAttr(r.lon))}">
           <div class="search-result-left">
             <span class="search-result-stop-icon" aria-hidden="true">${stopPinSvg}</span>
             <div class="search-result-info">
@@ -6359,10 +6408,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         if (busChip) {
           e.preventDefault();
           const vId = busChip.getAttribute('data-vehicle-id');
-          const lat = parseFloat(busChip.getAttribute('data-lat'));
-          const lon = parseFloat(busChip.getAttribute('data-lon'));
-          if (lat && lon && !isNaN(lat) && !isNaN(lon)) {
-            this.focusBusOnMap(vId, { lat, lon });
+          const coords = appParseCoordPair(busChip.getAttribute('data-lat'), busChip.getAttribute('data-lon'));
+          if (coords) {
+            this.focusBusOnMap(vId, coords);
           }
           return;
         }
@@ -8129,18 +8177,20 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       const nearestId = item.getAttribute('data-nearest-id');
 
       if (isStreet) {
+        const streetCoords = appParseCoordPair(lat, lon);
         inputEl.value = name;
         inputEl.dataset.stopId = nearestId || '';
-        inputEl.dataset.lat = lat || '';
-        inputEl.dataset.lon = lon || '';
+        inputEl.dataset.lat = streetCoords ? String(streetCoords.lat) : '';
+        inputEl.dataset.lon = streetCoords ? String(streetCoords.lon) : '';
         delete inputEl.dataset.direction;
       } else {
+        const stopCoords = appParseCoordPair(lat, lon);
         inputEl.value = direction ? `${name} (${direction})` : name;
         inputEl.dataset.stopId = id;
         inputEl.dataset.direction = direction || '';
-        if (lat && lon) {
-          inputEl.dataset.lat = lat;
-          inputEl.dataset.lon = lon;
+        if (stopCoords) {
+          inputEl.dataset.lat = String(stopCoords.lat);
+          inputEl.dataset.lon = String(stopCoords.lon);
         } else {
           delete inputEl.dataset.lat;
           delete inputEl.dataset.lon;
@@ -8246,7 +8296,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         dropdown.innerHTML = matches.map(m => {
           if (m.isStreet) {
             return `
-              <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-type="street" data-lat="${m.lat}" data-lon="${m.lon}" data-nearest-id="${this.esc(m.nearestId || '')}">
+              <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-type="street" data-lat="${this.esc(appFormatCoordAttr(m.lat))}" data-lon="${this.esc(appFormatCoordAttr(m.lon))}" data-nearest-id="${this.esc(m.nearestId || '')}">
                 <div class="planner-item-main">
                   <span class="planner-item-title"><span class="planner-item-icon planner-item-icon--street" aria-hidden="true">🛣️</span> <strong>${this.esc(m.name)}</strong></span>
                   <span class="planner-item-sub planner-item-sub--indent">${this.esc(m.subtitle || t('plannerModal.streetIn', { city: m.cityName || 'Mataró' }))}</span>
@@ -8256,7 +8306,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
             `;
           }
           return `
-            <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-direction="${this.esc(m.directionText || '')}" data-lat="${m.lat || ''}" data-lon="${m.lon || ''}">
+            <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-direction="${this.esc(m.directionText || '')}" data-lat="${this.esc(appFormatCoordAttr(m.lat))}" data-lon="${this.esc(appFormatCoordAttr(m.lon))}">
               <div class="planner-item-main">
                 <span class="planner-item-title"><span class="planner-item-icon" aria-hidden="true">${m.isPoi ? '📍' : '🚏'}</span> <strong>${this.esc(m.name)}</strong></span>
                 ${m.directionText ? `
