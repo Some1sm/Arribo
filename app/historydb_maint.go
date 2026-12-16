@@ -5,9 +5,16 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"runtime/debug"
+	"time"
+)
+
+const (
+	pruneBatchSize  = 1000
+	pruneBatchYield = 5 * time.Millisecond
 )
 
 // jsPlus is a + b for numbers or null (null reads as 0, undefined as NaN).
@@ -202,6 +209,50 @@ func (h *HistoryDB) aggregateHourlyVisitStats() (*Obj, error) {
       `, true)
 }
 
+// pruneTableBatched deletes expired rows from table in bounded rowid batches,
+// acquiring and releasing h.writeMu per batch and yielding briefly between
+// chunks so concurrent live ingestion writers do not stall.
+func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff float64, batchSize int) (float64, error) {
+	if batchSize <= 0 {
+		batchSize = pruneBatchSize
+	}
+	q := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s < ? LIMIT %d)", table, table, tsCol, batchSize)
+	var total float64
+	for {
+		if h.isClosed() {
+			return total, errors.New("database unavailable")
+		}
+		deleted, err := func() (float64, error) {
+			h.writeMu.Lock()
+			defer h.writeMu.Unlock()
+			if h.conn == nil {
+				return 0, errors.New("database unavailable")
+			}
+			if err := h.exec("BEGIN IMMEDIATE"); err != nil {
+				return 0, err
+			}
+			res, txErr := h.run(q, cutoff)
+			if txErr != nil {
+				_ = h.exec("ROLLBACK")
+				return 0, txErr
+			}
+			if err := h.exec("COMMIT"); err != nil {
+				_ = h.exec("ROLLBACK")
+				return 0, err
+			}
+			return res.changes, nil
+		}()
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if deleted < float64(batchSize) {
+			return total, nil
+		}
+		time.Sleep(pruneBatchYield)
+	}
+}
+
 // pruneOldRecords is called without arguments everywhere, so the retention
 // is always this.delayRetentionDays.
 func (h *HistoryDB) pruneOldRecords() {
@@ -221,48 +272,24 @@ func (h *HistoryDB) pruneOldRecords() {
 			log.Printf("[HistoryDB] Rail history rollup failed: %s", err.Error())
 		}
 		snapCut := float64(nowMs()) - h.snapshotRetentionHours*3600*1000
-		var snaps, delays runResult
-		if err := func() error {
-			h.writeMu.Lock()
-			defer h.writeMu.Unlock()
-			if h.conn == nil {
-				return errors.New("database unavailable")
-			}
-			if err := h.exec("BEGIN IMMEDIATE"); err != nil {
+		snaps, err := h.pruneTableBatched("vehicle_snapshots", "timestamp", snapCut, pruneBatchSize)
+		if err != nil {
+			return err
+		}
+		cutoff := float64(nowMs()) - daysRetention*86400*1000
+		delays, err := h.pruneTableBatched("delay_logs", "timestamp", cutoff, pruneBatchSize)
+		if err != nil {
+			return err
+		}
+		for _, spec := range []struct{ table, col string }{
+			{"stop_visits", "last_ts"},
+			{"gps_gaps", "lost_ts"},
+			{"rail_cancellations", "last_seen"},
+			{"rail_platforms", "last_seen"},
+		} {
+			if _, err := h.pruneTableBatched(spec.table, spec.col, cutoff, pruneBatchSize); err != nil {
 				return err
 			}
-			txErr := func() error {
-				var err error
-				snaps, err = h.run("DELETE FROM vehicle_snapshots WHERE timestamp < ?", snapCut)
-				if err != nil {
-					return err
-				}
-				cutoff := float64(nowMs()) - daysRetention*86400*1000
-				delays, err = h.run("DELETE FROM delay_logs WHERE timestamp < ?", cutoff)
-				if err != nil {
-					return err
-				}
-				if _, err := h.run("DELETE FROM stop_visits WHERE last_ts < ?", cutoff); err != nil {
-					return err
-				}
-				if _, err := h.run("DELETE FROM gps_gaps WHERE lost_ts < ?", cutoff); err != nil {
-					return err
-				}
-				if _, err := h.run("DELETE FROM rail_cancellations WHERE last_seen < ?", cutoff); err != nil {
-					return err
-				}
-				if _, err := h.run("DELETE FROM rail_platforms WHERE last_seen < ?", cutoff); err != nil {
-					return err
-				}
-				return nil
-			}()
-			if txErr != nil {
-				_ = h.exec("ROLLBACK")
-				return txErr
-			}
-			return h.exec("COMMIT")
-		}(); err != nil {
-			return err
 		}
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
 		// which stalls behind large prune backlogs. Cap iterations so the
@@ -303,15 +330,33 @@ func (h *HistoryDB) pruneOldRecords() {
 		}(); err != nil {
 			return err
 		}
-		h.checkpointTruncate()
+		h.checkpointPassive()
 		debug.FreeOSMemory()
 		log.Printf("[HistoryDB] Pruned old records (snapshots: %sh, delays: %sd, deleted: %s, hourly stats preserved).",
-			numToString(h.snapshotRetentionHours), numToString(daysRetention), numToString(snaps.changes+delays.changes))
+			numToString(h.snapshotRetentionHours), numToString(daysRetention), numToString(snaps+delays))
 		return nil
 	}()
 	if err != nil {
 		log.Printf("[HistoryDB] pruneOldRecords error: %s", err.Error())
 	}
+}
+
+func (h *HistoryDB) checkpointPassive() bool {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	return h.checkpointPassiveLocked()
+}
+
+func (h *HistoryDB) checkpointPassiveLocked() bool {
+	if h.conn == nil {
+		return false
+	}
+	if err := h.exec("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;"); err != nil {
+		log.Printf("[HistoryDB] checkpointPassive error: %s", err.Error())
+		return false
+	}
+	log.Printf("[HistoryDB] WAL checkpoint (PASSIVE) executed successfully.")
+	return true
 }
 
 func (h *HistoryDB) checkpointTruncate() bool {
