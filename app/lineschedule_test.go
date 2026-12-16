@@ -609,3 +609,256 @@ func TestFindGencatBusScheduleMatchAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatScheduleTimesFromStrings(t *testing.T) {
+	cases := []struct {
+		name      string
+		raw       []string
+		wantCount float64
+		wantFirst any
+		wantLast  any
+	}{
+		{
+			name:      "empty slice",
+			raw:       nil,
+			wantCount: 0,
+			wantFirst: nil,
+			wantLast:  nil,
+		},
+		{
+			name:      "all invalid entries skipped",
+			raw:       []string{"", "12", "ab:cd", "-1:00", "10:60", "10:-5", "bad"},
+			wantCount: 0,
+			wantFirst: nil,
+			wantLast:  nil,
+		},
+		{
+			name:      "mixed valid and invalid entries deduplicated and sorted",
+			raw:       []string{" 08:30 ", "bad", "07:15", "07:15", "09:00", "99:99"},
+			wantCount: 3,
+			wantFirst: "07:15",
+			wantLast:  "09:00",
+		},
+		{
+			name:      "post-midnight 00:00..03:59 rolls over after 23:59 when len > 5",
+			raw:       []string{"06:00", "08:00", "12:00", "18:00", "23:45", "00:15", "01:30", "03:59"},
+			wantCount: 8,
+			wantFirst: "06:00",
+			wantLast:  "03:59",
+		},
+		{
+			name:      "early morning stays first when len <= 5",
+			raw:       []string{"01:00", "02:30", "03:45"},
+			wantCount: 3,
+			wantFirst: "01:00",
+			wantLast:  "03:45",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatScheduleTimesFromStrings(tc.raw)
+			if got.Num("count") != tc.wantCount {
+				t.Fatalf("count = %v, want %v", got.Num("count"), tc.wantCount)
+			}
+			if got.Get("first") != tc.wantFirst || got.Get("last") != tc.wantLast {
+				t.Fatalf("first=%v last=%v, want %v .. %v", got.Get("first"), got.Get("last"), tc.wantFirst, tc.wantLast)
+			}
+		})
+	}
+}
+
+func TestBuildMataroLineScheduleAliasesAndStopSelection(t *testing.T) {
+	ref := time.Date(2026, 6, 3, 12, 0, 0, 0, madrid) // Wednesday
+	freezeTestClock(t, ref.UnixMilli())
+	ensureTestSchedules(t)
+
+	s := &Server{}
+
+	// Verify line aliases resolve to canonical Mataró line "1".
+	for _, alias := range []string{"1", "L1", "l1", "mataro:1", "MATARO:L1"} {
+		t.Run("alias_"+alias, func(t *testing.T) {
+			sched := s.buildMataroLineSchedule(alias, "", ref)
+			if sched == nil {
+				t.Fatalf("buildMataroLineSchedule(%q) returned nil", alias)
+			}
+			if sched.Str("lineId") != "1" || sched.Str("source") != "mataro_schedules" || sched.Str("agency") != "Mataró Bus" {
+				t.Fatalf("unexpected header for %q: lineId=%q source=%q agency=%q", alias, sched.Str("lineId"), sched.Str("source"), sched.Str("agency"))
+			}
+			if sched.Str("todayDayType") != "weekday" {
+				t.Errorf("todayDayType = %q, want weekday", sched.Str("todayDayType"))
+			}
+			dirs, _ := sched.Get("directions").([]any)
+			if len(dirs) == 0 {
+				t.Fatalf("expected non-empty directions for %q", alias)
+			}
+			d0 := dirs[0].(*Obj)
+			days := d0.Get("days").(*Obj)
+			for _, dayKey := range []string{"weekday", "saturday", "sunday"} {
+				if days.Get(dayKey).(*Obj).Num("count") <= 0 {
+					t.Errorf("%q dir0 %s count = 0, want > 0", alias, dayKey)
+				}
+			}
+		})
+	}
+
+	// Verify requested stop selection picks the requested non-first stop when present,
+	// and falls back to the first stop when unknown.
+	base := s.buildMataroLineSchedule("1", "", ref)
+	dirs0 := base.Get("directions").([]any)[0].(*Obj)
+	stops0 := dirs0.Get("stops").([]any)
+	if len(stops0) < 2 {
+		t.Fatalf("expected at least 2 stops on L1 dir0, got %d", len(stops0))
+	}
+	firstStopID := stops0[0].(*Obj).Str("id")
+	secondStopID := stops0[1].(*Obj).Str("id")
+
+	withReq := s.buildMataroLineSchedule("L1", secondStopID, ref)
+	gotSel := withReq.Get("directions").([]any)[0].(*Obj).Get("selectedStop").(*Obj).Str("id")
+	if gotSel != secondStopID {
+		t.Errorf("selectedStop = %q, want requested %q", gotSel, secondStopID)
+	}
+
+	withUnknownStop := s.buildMataroLineSchedule("L1", "UNKNOWN_STOP_ID", ref)
+	gotFallback := withUnknownStop.Get("directions").([]any)[0].(*Obj).Get("selectedStop").(*Obj).Str("id")
+	if gotFallback != firstStopID {
+		t.Errorf("unknown stop fallback selectedStop = %q, want first stop %q", gotFallback, firstStopID)
+	}
+
+	// Unknown line returns nil.
+	if got := s.buildMataroLineSchedule("999", "", ref); got != nil {
+		t.Fatalf("expected nil for unknown line 999, got %v", got)
+	}
+
+	// Verify Saturday and Sunday todayDayType reporting.
+	sat := time.Date(2026, 6, 6, 12, 0, 0, 0, madrid)
+	if got := s.buildMataroLineSchedule("1", "", sat).Str("todayDayType"); got != "saturday" {
+		t.Errorf("Saturday todayDayType = %q, want saturday", got)
+	}
+	sun := time.Date(2026, 6, 7, 12, 0, 0, 0, madrid)
+	if got := s.buildMataroLineSchedule("1", "", sun).Str("todayDayType"); got != "sunday" {
+		t.Errorf("Sunday todayDayType = %q, want sunday", got)
+	}
+}
+
+func TestHLineSchedule(t *testing.T) {
+	ensureTestSchedules(t)
+
+	// Isolate and restore lineScheduleCache and gcLoaded on cleanup.
+	lineScheduleCache.mu.Lock()
+	origEntries := lineScheduleCache.entries
+	lineScheduleCache.entries = map[string]lineScheduleCacheEntry{}
+	lineScheduleCache.mu.Unlock()
+
+	prevLoaded := gcLoaded
+	gcOnce.Do(func() {})
+	g := loadTestGencat(t)
+	gcLoaded = g
+
+	t.Cleanup(func() {
+		lineScheduleCache.mu.Lock()
+		lineScheduleCache.entries = origEntries
+		lineScheduleCache.mu.Unlock()
+		gcLoaded = prevLoaded
+	})
+
+	s := newNetworkVehiclesTestServer(t, nil)
+
+	// 1. Missing lineId (whitespace-only) returns 400.
+	t.Run("400 missing lineId", func(t *testing.T) {
+		rec := serveReq(s, http.MethodGet, "/api/line/%20/schedule", nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Success bool   `json:"success"`
+			Error   string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal 400 response: %v", err)
+		}
+		if payload.Success || payload.Error != "Missing lineId" {
+			t.Fatalf("unexpected 400 payload: %+v", payload)
+		}
+	})
+
+	// 2. Mataró routing returns 200 and populates cache.
+	t.Run("200 Mataro routing and cache hit", func(t *testing.T) {
+		rec := serveReq(s, http.MethodGet, "/api/line/mataro:1/schedule", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/line/mataro:1/schedule status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=120" {
+			t.Errorf("Cache-Control = %q, want public, max-age=120", cc)
+		}
+		var payload struct {
+			Success bool `json:"success"`
+			Data    struct {
+				LineID string `json:"lineId"`
+				Source string `json:"source"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if !payload.Success || payload.Data.LineID != "1" || payload.Data.Source != "mataro_schedules" {
+			t.Fatalf("unexpected payload: %+v", payload)
+		}
+
+		// Replace the cached entry's data sentinel to prove the second request serves directly from cache.
+		lineScheduleCache.mu.Lock()
+		if len(lineScheduleCache.entries) != 1 {
+			lineScheduleCache.mu.Unlock()
+			t.Fatalf("expected 1 cache entry, got %d", len(lineScheduleCache.entries))
+		}
+		for k, e := range lineScheduleCache.entries {
+			e.data = O("lineId", "1", "source", "cached_sentinel")
+			lineScheduleCache.entries[k] = e
+		}
+		lineScheduleCache.mu.Unlock()
+
+		rec2 := serveReq(s, http.MethodGet, "/api/line/mataro:1/schedule", nil)
+		if rec2.Code != http.StatusOK {
+			t.Fatalf("cached GET status = %d, want 200", rec2.Code)
+		}
+		if err := json.Unmarshal(rec2.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal cached response: %v", err)
+		}
+		if payload.Data.Source != "cached_sentinel" {
+			t.Errorf("second request did not hit cache: source = %q, want cached_sentinel", payload.Data.Source)
+		}
+	})
+
+	// 3. Crosswalk hit and miss diagnostic logging path on a Gencat/Moventis line.
+	t.Run("crosswalk diagnostics on unknown stopId", func(t *testing.T) {
+		// Pick a crosswalk stop ID if present, otherwise use a synthetic unmatched ID.
+		xwalkStop := "UNMATCHED_STOP_999"
+		for k := range g.Crosswalk.Stops {
+			xwalkStop = k
+			break
+		}
+		rec := serveReq(s, http.MethodGet, "/api/line/moventis:C-10/schedule?stopId="+xwalkStop, nil)
+		// Whether moventis is registered in rtCatalog or not, the diagnostic block runs before returning 200 or 404.
+		if rec.Code != http.StatusOK && rec.Code != http.StatusNotFound {
+			t.Fatalf("unexpected status = %d for crosswalk check", rec.Code)
+		}
+	})
+
+	// 4. Unknown line returns 404.
+	t.Run("404 unknown line", func(t *testing.T) {
+		rec := serveReq(s, http.MethodGet, "/api/line/unknown_line_999/schedule", nil)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET unknown line status = %d, want 404; body=%s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Success bool   `json:"success"`
+			Error   string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal 404 response: %v", err)
+		}
+		if payload.Success || payload.Error != "Schedule not available for this line" {
+			t.Fatalf("unexpected 404 payload: %+v", payload)
+		}
+	})
+}
