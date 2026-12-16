@@ -571,12 +571,14 @@ func (t *MataroTracker) recordVehicleState(v *Obj) {
 		}
 		observedAt = or(x, nil)
 	}
+	histLat, _ := pickCoord(v.Get("lat"), v.Get("latitude"))
+	histLon, _ := pickCoord(v.Get("lon"), v.Get("longitude"))
 	t.vehicleHistory.Set(vID, O(
 		"vehicleId", vID,
 		"lineId", lID,
 		"direction", jsString(dir),
-		"lat", jsNumber(or(v.Get("lat"), v.Get("latitude"))),
-		"lon", jsNumber(or(v.Get("lon"), v.Get("longitude"))),
+		"lat", histLat,
+		"lon", histLon,
 		"bearing", jsNumber(or(v.Get("bearing"), 0.0)),
 		"speedKmh", speed,
 		"hasSpeed", hasSpeed,
@@ -695,10 +697,11 @@ func (t *MataroTracker) getNearbyStops(lat, lon any, radius any, limit any) []an
 	var cands []*Obj
 	for _, k := range t.allStopsMap.Keys() {
 		stop := t.stopObj(k)
-		if !truthy(stop.Get("lat")) || !truthy(stop.Get("lon")) {
+		stopLat, stopLon, ok := validCoordPair(stop.Get("lat"), stop.Get("lon"))
+		if !ok {
 			continue
 		}
-		dist := distM(userLat, userLon, jsNumber(stop.Get("lat")), jsNumber(stop.Get("lon")))
+		dist := distM(userLat, userLon, stopLat, stopLon)
 		if dist <= radiusN {
 			lines := []any{}
 			for _, l := range objList(or(stop.Get("lineas"), []any{})) {
@@ -835,18 +838,12 @@ func (t *MataroTracker) matchVehicleToRouteIndex(v *Obj, routes []*Obj) int {
 		}
 	}
 
-	vLat := v.Get("lat")
-	if isUndef(vLat) {
-		vLat = v.Get("latitude")
-	}
-	vLon := v.Get("lon")
-	if isUndef(vLon) {
-		vLon = v.Get("longitude")
-	}
-	if truthy(vLat) && truthy(vLon) {
+	vLat, okLat := pickCoord(v.Get("lat"), v.Get("latitude"))
+	vLon, okLon := pickCoord(v.Get("lon"), v.Get("longitude"))
+	if okLat && okLon {
 		best := 0
 		minD := math.Inf(1)
-		p := LatLon{n0(jsNumber(vLat)), n0(jsNumber(vLon))}
+		p := LatLon{n0(vLat), n0(vLon)}
 		for i, r := range routes {
 			coords := t.routeCoords(r)
 			if len(coords) < 2 {
@@ -956,15 +953,9 @@ func (t *MataroTracker) stitchAnonymousVehicles(live []any, lineID string, route
 		if !t.isAnonymousVehicle(anon) {
 			continue
 		}
-		aLat := anon.Get("lat")
-		if isUndef(aLat) {
-			aLat = anon.Get("latitude")
-		}
-		aLon := anon.Get("lon")
-		if isUndef(aLon) {
-			aLon = anon.Get("longitude")
-		}
-		if !truthy(aLat) || !truthy(aLon) {
+		aLat, okLat := pickCoord(anon.Get("lat"), anon.Get("latitude"))
+		aLon, okLon := pickCoord(anon.Get("lon"), anon.Get("longitude"))
+		if !okLat || !okLon {
 			continue
 		}
 		anonDir := t.matchVehicleToRouteIndex(anon, routes)
@@ -975,7 +966,11 @@ func (t *MataroTracker) stitchAnonymousVehicles(live []any, lineID string, route
 			if claimed[c.vehicleID] {
 				continue
 			}
-			dist := distM(jsNumber(c.obj.Get("lat")), jsNumber(c.obj.Get("lon")), jsNumber(aLat), jsNumber(aLon))
+			cLat, cLon, okCand := validCoordPair(c.obj.Get("lat"), c.obj.Get("lon"))
+			if !okCand {
+				continue
+			}
+			dist := distM(cLat, cLon, aLat, aLon)
 			if dist > math.Max(400, (c.elapsedSec+15)*22) {
 				continue
 			}

@@ -637,7 +637,7 @@ func parseMovRoutes(lineID int, body []byte) ([]movRoute, error) {
 		}
 		for _, d := range cp {
 			lat, lon := movNum(d.Parada.Lat), movNum(d.Parada.Lon)
-			if d.Parada.ID <= 0 || lat == 0 || lon == 0 || math.IsNaN(lat) || math.IsNaN(lon) {
+			if d.Parada.ID <= 0 || !isFinite(lat) || !isFinite(lon) {
 				continue
 			}
 			rt.Stops = append(rt.Stops, movStop{

@@ -39,9 +39,9 @@ func strictEq(a, b any) bool {
 	return a == b
 }
 
-// latOf / lonOf are b.lat || b.latitude and b.lon || b.longitude.
-func latOf(b *Obj) any { return or(b.Get("lat"), b.Get("latitude")) }
-func lonOf(b *Obj) any { return or(b.Get("lon"), b.Get("longitude")) }
+// latOf / lonOf resolve the first finite coordinate from lat/latitude and lon/longitude.
+func latOf(b *Obj) any { return pickCoordAny(b.Get("lat"), b.Get("latitude")) }
+func lonOf(b *Obj) any { return pickCoordAny(b.Get("lon"), b.Get("longitude")) }
 
 // distAny is calculateDistanceMeters on raw values (Number(x) || 0).
 func distAny(lat1, lon1, lat2, lon2 any) float64 {
@@ -182,11 +182,10 @@ func (t *MataroTracker) computeLineDetails(lineID any, direction any, opts *Obj)
 	filtered := []any{}
 	for _, x := range live {
 		v := asObj(x)
-		lat, lon := latOf(v), lonOf(v)
-		if !truthy(lat) || !truthy(lon) {
+		la, lo, ok := validCoordPair(latOf(v), lonOf(v))
+		if !ok {
 			continue
 		}
-		la, lo := jsNumber(lat), jsNumber(lon)
 		if la < mataroBBoxMinLat || la > mataroBBoxMaxLat || lo < mataroBBoxMinLon || lo > mataroBBoxMaxLon {
 			continue
 		}
@@ -795,11 +794,11 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			if !isNullish(bd) && bd != "" && jsString(bd) != dirID {
 				continue
 			}
-			bl, bo := latOf(ob), lonOf(ob)
-			if !truthy(bl) || !truthy(bo) {
+			bl, bo, ok := validCoordPair(latOf(ob), lonOf(ob))
+			if !ok {
 				continue
 			}
-			if distM(est.Lat, est.Lon, jsNumber(bl), jsNumber(bo)) < 600 {
+			if distM(est.Lat, est.Lon, bl, bo) < 600 {
 				bunched = true
 				break
 			}
@@ -1147,11 +1146,11 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 		origin := raw[0]
 		unmatched := 0.0
 		for _, bus := range physicalOn(dk) {
-			bl, bo := latOf(bus), lonOf(bus)
-			if !truthy(bl) || !truthy(bo) {
+			bl, bo, ok := validCoordPair(latOf(bus), lonOf(bus))
+			if !ok {
 				continue
 			}
-			dOrigin := distM(jsNumber(bl), jsNumber(bo), origin.Lat, origin.Lon)
+			dOrigin := distM(bl, bo, origin.Lat, origin.Lon)
 			var layover *activeTrip
 			for _, tr := range active {
 				if tr.isTerminalLayover && !tr.paired {
@@ -1206,11 +1205,11 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 					if claimed[jsString(b.Get("vehicleId"))] {
 						continue
 					}
-					bl, bo := latOf(b), lonOf(b)
-					if !truthy(bl) || !truthy(bo) {
+					bl, bo, ok := validCoordPair(latOf(b), lonOf(b))
+					if !ok {
 						continue
 					}
-					d := distM(origin.Lat, origin.Lon, jsNumber(bl), jsNumber(bo))
+					d := distM(origin.Lat, origin.Lon, bl, bo)
 					near := d < 400
 					atEnd := near
 					if !b.IsUndef("totalProgress") {
@@ -1335,11 +1334,11 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 			fromSeq, toSeq = 1.0, 2.0
 			var clash *Obj
 			for _, b := range allCurrent {
-				bl, bo := latOf(b), lonOf(b)
-				if !truthy(bl) || !truthy(bo) {
+				bl, bo, ok := validCoordPair(latOf(b), lonOf(b))
+				if !ok {
 					continue
 				}
-				if distM(lat, lon, jsNumber(bl), jsNumber(bo)) < 150 {
+				if distM(lat, lon, bl, bo) < 150 {
 					clash = b
 					break
 				}
@@ -1382,11 +1381,11 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 
 			nearSame, nearCross := math.Inf(1), math.Inf(1)
 			for _, ex := range allCurrent {
-				el, eo := latOf(ex), lonOf(ex)
-				if !truthy(el) || !truthy(eo) {
+				el, eo, ok := validCoordPair(latOf(ex), lonOf(ex))
+				if !ok {
 					continue
 				}
-				d := distM(lat, lon, jsNumber(el), jsNumber(eo))
+				d := distM(lat, lon, el, eo)
 				if jsString(ex.Get("direction")) == cand.dirKey {
 					if d < nearSame {
 						nearSame = d

@@ -597,6 +597,43 @@
 
   const ModalFocusManager = createModalFocusManager();
 
+  function parseCoord(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') return null;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return null;
+      return Object.is(value, -0) ? 0 : value;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const num = Number(trimmed);
+      if (!Number.isFinite(num)) return null;
+      return Object.is(num, -0) ? 0 : num;
+    }
+    return null;
+  }
+
+  function pickCoord(obj, ...keys) {
+    if (!obj || typeof obj !== 'object') return null;
+    for (let i = 0; i < keys.length; i++) {
+      const parsed = parseCoord(obj[keys[i]]);
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  }
+
+  function parseCoordPair(lat, lon) {
+    const parsedLat = parseCoord(lat);
+    const parsedLon = parseCoord(lon);
+    if (parsedLat === null || parsedLon === null) return null;
+    return { lat: parsedLat, lon: parsedLon };
+  }
+
+  function formatCoordAttr(value) {
+    const parsed = parseCoord(value);
+    return parsed === null ? '' : String(parsed);
+  }
+
   const TransitUtils = {
     THEME_STORAGE_KEY,
     MOTION_STORAGE_KEY,
@@ -608,6 +645,10 @@
     syncMotionToggleButtons,
     announceStatus,
     ModalFocusManager,
+    parseCoord,
+    pickCoord,
+    parseCoordPair,
+    formatCoordAttr,
 
     freshness(item, now = Date.now(), offline = global.navigator?.onLine === false) {
       const f = item?.freshness;

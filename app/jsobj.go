@@ -493,6 +493,69 @@ func parseIntOr(v any, def float64) float64 {
 
 func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
+// parseCoord parses a single coordinate value (number or non-empty numeric string)
+// and returns (f, true) iff it is finite. Unlike truthy/jsNumber, it preserves 0.0
+// and rejects nil, Undefined, bool, empty/whitespace strings, NaN, and Inf.
+func parseCoord(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		if isFinite(x) {
+			if x == 0 {
+				return 0, true
+			}
+			return x, true
+		}
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err == nil && isFinite(f) {
+			if f == 0 {
+				return 0, true
+			}
+			return f, true
+		}
+	}
+	return 0, false
+}
+
+// pickCoord returns the first candidate value that parses as a finite coordinate.
+// Returns (math.NaN(), false) when no candidate is a valid finite coordinate.
+func pickCoord(vals ...any) (float64, bool) {
+	for _, v := range vals {
+		if f, ok := parseCoord(v); ok {
+			return f, true
+		}
+	}
+	return math.NaN(), false
+}
+
+// pickCoordAny returns the first valid finite coordinate as a float64,
+// or Undefined if none of the candidates is valid.
+func pickCoordAny(vals ...any) any {
+	if f, ok := pickCoord(vals...); ok {
+		return f
+	}
+	return Undefined
+}
+
+// validCoordPair validates a (lat, lon) coordinate pair, preserving 0.0 and
+// rejecting missing, nullish, empty, non-numeric, NaN, or infinite values.
+func validCoordPair(lat, lon any) (float64, float64, bool) {
+	la, okLa := parseCoord(lat)
+	lo, okLo := parseCoord(lon)
+	if !okLa || !okLo {
+		return math.NaN(), math.NaN(), false
+	}
+	return la, lo, true
+}
+
 // numberIsFinite is Number.isFinite(v): true only for finite numbers.
 func numberIsFinite(v any) bool {
 	f, ok := toF(v)

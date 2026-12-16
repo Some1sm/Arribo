@@ -1157,12 +1157,12 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 
 	cur := nowSecOf()
 	distToOrigin := math.Inf(1)
-	vLat := or(objGet(dep.Get("busCoords"), "lat"), or(dep.Get("latitude"), dep.Get("lat")))
-	vLon := or(objGet(dep.Get("busCoords"), "lon"), or(dep.Get("longitude"), dep.Get("lon")))
-	oLat := or(originStop.Get("latitude"), originStop.Get("lat"))
-	oLon := or(originStop.Get("longitude"), originStop.Get("lon"))
-	if truthy(vLat) && truthy(vLon) && truthy(oLat) && truthy(oLon) {
-		distToOrigin = distAny(vLat, vLon, oLat, oLon)
+	vLat, vLatOk := pickCoord(objGet(dep.Get("busCoords"), "lat"), dep.Get("latitude"), dep.Get("lat"))
+	vLon, vLonOk := pickCoord(objGet(dep.Get("busCoords"), "lon"), dep.Get("longitude"), dep.Get("lon"))
+	oLat, oLatOk := pickCoord(originStop.Get("latitude"), originStop.Get("lat"))
+	oLon, oLonOk := pickCoord(originStop.Get("longitude"), originStop.Get("lon"))
+	if vLatOk && vLonOk && oLatOk && oLonOk {
+		distToOrigin = distM(vLat, vLon, oLat, oLon)
 	} else if hasVID {
 		if hv, ok := t.vehicleHistory.Get(vID); ok {
 			h := hv.(*Obj)
@@ -1170,8 +1170,10 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 			if truthy(h.Get("timestamp")) {
 				age = float64(targetMs) - jsNumber(h.Get("timestamp"))
 			}
-			if age <= 90000 && truthy(oLat) && truthy(oLon) {
-				distToOrigin = distAny(or(h.Get("lat"), h.Get("latitude")), or(h.Get("lon"), h.Get("longitude")), oLat, oLon)
+			if age <= 90000 && oLatOk && oLonOk {
+				if hLat, hLon, okHist := validCoordPair(pickCoordAny(h.Get("lat"), h.Get("latitude")), pickCoordAny(h.Get("lon"), h.Get("longitude"))); okHist {
+					distToOrigin = distM(hLat, hLon, oLat, oLon)
+				}
 			}
 		}
 	}
@@ -1400,8 +1402,8 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 			"id", sID,
 			"mouteStopId", sID,
 			"name", reStopSuffix.ReplaceAllLiteralString(jsString(chosen.Get("name")), ""),
-			"lat", or(chosen.Get("latitude"), chosen.Get("lat")),
-			"lon", or(chosen.Get("longitude"), chosen.Get("lon")),
+			"lat", pickCoordAny(chosen.Get("latitude"), chosen.Get("lat")),
+			"lon", pickCoordAny(chosen.Get("longitude"), chosen.Get("lon")),
 			"zone", "Mataró Urbà",
 			"seq", float64(seq+1),
 		),
