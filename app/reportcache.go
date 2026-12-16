@@ -369,7 +369,11 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 		n = len(l)
 	}
 	log.Printf("[ReportCacheService] 📊 Generating fresh %dh Journalism Report (catalog lines: %d)...", h, n)
-	report := c.db.getJournalismReport(float64(h), cat)
+	var report *Obj
+	db := c.db
+	c.w.await(func() {
+		report = db.getJournalismReport(float64(h), cat)
+	})
 	if report == nil {
 		return nil, errors.New("historyDb.getJournalismReport returned empty or invalid summary")
 	}
@@ -392,11 +396,12 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 		"isCached", true,
 	)
 	full := report.Clone().Set("meta", meta)
-	compact := toJSON(full)
 	name := "journalism_report_" + key + "h_" + numToString(float64(now)) + ".json"
 	targetPath := filepath.Join(c.reportsDir, name)
+	var entry *reportEntry
 	var writeErr error
 	c.w.await(func() {
+		compact := toJSON(full)
 		tmp := targetPath + ".tmp"
 		if err := os.WriteFile(tmp, compact, 0o644); err != nil {
 			writeErr = err
@@ -405,16 +410,14 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 		if err := os.Rename(tmp, targetPath); err != nil {
 			_ = os.Remove(tmp)
 			writeErr = err
+			return
 		}
+		entry, writeErr = reportEntryFromJSON(compact)
 	})
 	if writeErr != nil {
 		return nil, writeErr
 	}
 	log.Printf("[ReportCacheService] 💾 Saved %dh report to %s (%dms).", h, name, nowMs()-start)
-	entry, err := reportEntryFromJSON(compact)
-	if err != nil {
-		return nil, err
-	}
 	c.cached[key] = entry
 	c.emitIpc("REPORT_CACHE_UPDATE", O("timeframeHours", float64(h), "report", entry, "generatedAt", float64(now)))
 	c.pruneOldReports()
@@ -431,7 +434,7 @@ func (c *ReportCache) generateAllReports(catalog any) {
 	defer func() { c.isGenerating = false }()
 	log.Printf("[ReportCacheService] 🔄 Starting batch generation for all timeframes (24h, 48h, 7d/168h)...")
 	for _, h := range c.supportedHours {
-		if c.db == nil || c.db.closed {
+		if c.db == nil || c.db.isClosed() {
 			return
 		}
 		if _, err := c.generateAndSaveReport(float64(h), catalog); err != nil {

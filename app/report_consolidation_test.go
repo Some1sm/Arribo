@@ -15,7 +15,12 @@ import (
 // golden-output equivalence checks and before/after benchmarks.
 // ---------------------------------------------------------------------------
 
-func legacyJournalismReport(h *HistoryDB, hoursBack any, catalog []any) (*Obj, error) {
+func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, error) {
+	h, err := db.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer h.close()
 	hb := jsNumber(hoursBack)
 	if !isFinite(hb) || hb <= 0 {
 		hb = 24
@@ -550,7 +555,12 @@ func legacyJournalismReport(h *HistoryDB, hoursBack any, catalog []any) (*Obj, e
 	), nil
 }
 
-func legacyMonthlyReport(h *HistoryDB, monthStr any) (*Obj, error) {
+func legacyMonthlyReport(db *HistoryDB, monthStr any) (*Obj, error) {
+	h, err := db.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer h.close()
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
 	hv, err := h.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL, startTs, endTs)
@@ -901,7 +911,12 @@ func legacyNetworkReport(h *HistoryDB, hours float64, feeds map[string]*Obj, sch
 	return O("hours", hours, "generatedAt", float64(nowMs()), "operators", ops), nil
 }
 
-func legacyFindPhantomStretches(h *HistoryDB, sc lineScope) (*phantomStretches, error) {
+func legacyFindPhantomStretches(db *HistoryDB, sc lineScope) (*phantomStretches, error) {
+	h, err := db.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer h.close()
 	c, err := h.phantomCandidates(sc)
 	if err != nil {
 		return nil, err

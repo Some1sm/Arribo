@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func ensureTestSchedules(tb testing.TB) {
+func ensureIncidentTestSchedules(tb testing.TB) {
 	tb.Helper()
 	data := filepath.Join("..", "src", "data")
 	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
@@ -122,7 +122,7 @@ func testDayBaseMs(daysAgo int, madridHour int) float64 {
 
 func l1Stops(t *testing.T, dir string) []string {
 	t.Helper()
-	ensureTestSchedules(t)
+	ensureIncidentTestSchedules(t)
 	ds := getDirectionSchedule("1", dir, "weekday", "")
 	if ds == nil || len(ds.Stops) < 10 {
 		t.Fatalf("expected L1 weekday schedule for dir %s with >=10 stops", dir)
@@ -433,7 +433,7 @@ func TestDelayIncidentsParityAndBatching(t *testing.T) {
 
 func seedLargeIncidentFixture(tb testing.TB, h *HistoryDB, numClusters, numEdgeCases int) {
 	tb.Helper()
-	ensureTestSchedules(tb)
+	ensureIncidentTestSchedules(tb)
 	ds := getDirectionSchedule("1", "0", "weekday", "")
 	if ds == nil || len(ds.Stops) < 6 {
 		tb.Fatalf("L1 weekday schedule unavailable")
@@ -561,14 +561,19 @@ func TestDelayIncidentsQueryCountRegression(t *testing.T) {
 		totalQueries, snapQueries, gapQueries, trajBatchQueries, len(res.Arr("edgeCases")))
 
 	// Also verify buildEdgeCases directly executes <= 3 queries for 60+ edge cases.
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
 	sc := lineScope{since: float64(nowMs()) - 168*3600*1000, until: float64(nowMs()), lineWhereSQL: " AND (line_code = ? OR line_code = ? OR line_id = ?)", lineParams: []any{"L1", "1", "1"}}
-	ph, err := h.findPhantomStretches(sc)
+	ph, err := rdr.findPhantomStretches(sc)
 	if err != nil {
 		t.Fatalf("findPhantomStretches: %v", err)
 	}
 	ecQueries := 0
 	h.onQuery = func(string) { ecQueries++ }
-	ecs := h.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
+	ecs := rdr.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
 	h.onQuery = nil
 	if len(ecs) < 60 {
 		t.Fatalf("expected >= 60 edgeCases, got %d", len(ecs))

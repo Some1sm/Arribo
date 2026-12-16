@@ -74,7 +74,7 @@ type vehicleSampleCache struct {
 	byVehicle map[string][]mergedVehicleRange
 }
 
-func (h *HistoryDB) loadVehicleSampleCache(windows []vehicleTimeWindow, needSchedTime bool) (*vehicleSampleCache, error) {
+func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSchedTime bool) (*vehicleSampleCache, error) {
 	cache := &vehicleSampleCache{byVehicle: map[string][]mergedVehicleRange{}}
 	if len(windows) == 0 {
 		return cache, nil
@@ -142,7 +142,7 @@ func (h *HistoryDB) loadVehicleSampleCache(windows []vehicleTimeWindow, needSche
 			b.WriteString("SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT ?)")
 			args = append(args, float64(i), r.vehicleID, r.fromTs, r.toTs, float64(lim))
 		}
-		err := h.each(b.String(), args, func(cols []string, vals []any) bool {
+		err := rdr.each(b.String(), args, func(cols []string, vals []any) bool {
 			idx := int(jsNumber(vals[0]))
 			if idx < 0 || idx >= len(chunk) {
 				return true
@@ -167,7 +167,7 @@ func (h *HistoryDB) loadVehicleSampleCache(windows []vehicleTimeWindow, needSche
 	return cache, nil
 }
 
-func (c *vehicleSampleCache) slice(h *HistoryDB, vehicleID string, fromTs, toTs float64, needSchedTime bool) ([]*Obj, error) {
+func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs float64, needSchedTime bool) ([]*Obj, error) {
 	if c != nil {
 		for i := range c.byVehicle[vehicleID] {
 			r := &c.byVehicle[vehicleID][i]
@@ -190,18 +190,18 @@ func (c *vehicleSampleCache) slice(h *HistoryDB, vehicleID string, fromTs, toTs 
 	if needSchedTime {
 		q = samplesByVehicleWithSchedSQL
 	}
-	return h.all(q, vehicleID, fromTs, toTs)
+	return rdr.all(q, vehicleID, fromTs, toTs)
 }
 
-func (h *HistoryDB) findTripRelinksDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
-	return h.findTripRelinksDBWithCache(sc, candidates, nil)
+func (r *dbReader) findTripRelinksDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
+	return r.findTripRelinksDBWithCache(sc, candidates, nil)
 }
 
-func (h *HistoryDB) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
+func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
 	drops := candidates
 	if drops == nil {
 		var err error
-		drops, err = h.all(`
+		drops, err = r.all(`
       SELECT vehicleId, timestamp FROM (
         SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp, delay_mins AS delayMins,
           LAG(delay_mins) OVER w AS prevDelay,
@@ -231,7 +231,7 @@ func (h *HistoryDB) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, 
 			ws = append(ws, vehicleTimeWindow{vehicleID: jsString(d.Get("vehicleId")), fromTs: ts - 3*3600*1000, toTs: ts})
 		}
 		var err error
-		cache, err = h.loadVehicleSampleCache(ws, false)
+		cache, err = r.loadVehicleSampleCache(ws, false)
 		if err != nil {
 			return nil, err
 		}
@@ -239,7 +239,7 @@ func (h *HistoryDB) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, 
 	stopIndex := scheduleStopIndex()
 	for _, d := range drops {
 		ts := jsNumber(d.Get("timestamp"))
-		rows, err := cache.slice(h, jsString(d.Get("vehicleId")), ts-3*3600*1000, ts, false)
+		rows, err := cache.slice(r, jsString(d.Get("vehicleId")), ts-3*3600*1000, ts, false)
 		if err != nil {
 			return nil, err
 		}
@@ -253,8 +253,8 @@ func (h *HistoryDB) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, 
 	return relinks, nil
 }
 
-func (h *HistoryDB) findDeadheadReturnsDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
-	return h.findDeadheadReturnsDBWithCache(sc, candidates, nil)
+func (r *dbReader) findDeadheadReturnsDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
+	return r.findDeadheadReturnsDBWithCache(sc, candidates, nil)
 }
 
 type deadheadPair struct {
@@ -286,11 +286,11 @@ func qualifyingDeadheadPairs(changes []*Obj) []deadheadPair {
 	return pairs
 }
 
-func (h *HistoryDB) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
+func (r *dbReader) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
 	changes := candidates
 	if changes == nil {
 		var err error
-		changes, err = h.all(`
+		changes, err = r.all(`
       SELECT vehicleId, lineCode, direction, timestamp FROM (
         SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp,
           LAG(direction) OVER w AS prevDirection,
@@ -319,7 +319,7 @@ func (h *HistoryDB) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*O
 			ws = append(ws, vehicleTimeWindow{vehicleID: p.vehicleID, fromTs: p.fromTs, toTs: p.toTs})
 		}
 		var err error
-		cache, err = h.loadVehicleSampleCache(ws, true)
+		cache, err = r.loadVehicleSampleCache(ws, true)
 		if err != nil {
 			return nil, err
 		}
@@ -327,7 +327,7 @@ func (h *HistoryDB) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*O
 	stopIndex := scheduleStopIndex()
 	found := newJSMap()
 	for _, p := range pairs {
-		rows, err := cache.slice(h, p.vehicleID, p.fromTs, p.toTs, true)
+		rows, err := cache.slice(r, p.vehicleID, p.fromTs, p.toTs, true)
 		if err != nil {
 			return nil, err
 		}
@@ -536,15 +536,15 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 	return O("departure", departure, "gap", gap), nil
 }
 
-func (h *HistoryDB) findDelayJumpsDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
-	return h.findDelayJumpsDBWithCache(sc, candidates, nil)
+func (r *dbReader) findDelayJumpsDB(sc lineScope, candidates []*Obj) ([]*Obj, error) {
+	return r.findDelayJumpsDBWithCache(sc, candidates, nil)
 }
 
-func (h *HistoryDB) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
+func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
 	rises := candidates
 	if rises == nil {
 		var err error
-		rises, err = h.all(`
+		rises, err = r.all(`
       SELECT vehicleId, prevTs FROM (
         SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, timestamp, delay_mins AS delayMins,
           LAG(delay_mins) OVER w AS prevDelay,
@@ -572,15 +572,15 @@ func (h *HistoryDB) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, c
 			ws = append(ws, vehicleTimeWindow{vehicleID: jsString(r.Get("vehicleId")), fromTs: pts, toTs: math.Min(sc.until, pts+3*3600*1000)})
 		}
 		var err error
-		cache, err = h.loadVehicleSampleCache(ws, false)
+		cache, err = r.loadVehicleSampleCache(ws, false)
 		if err != nil {
 			return nil, err
 		}
 	}
 	found := newJSMap()
-	for _, r := range rises {
-		pts := jsNumber(r.Get("prevTs"))
-		rows, err := cache.slice(h, jsString(r.Get("vehicleId")), pts, math.Min(sc.until, pts+3*3600*1000), false)
+	for _, row := range rises {
+		pts := jsNumber(row.Get("prevTs"))
+		rows, err := cache.slice(r, jsString(row.Get("vehicleId")), pts, math.Min(sc.until, pts+3*3600*1000), false)
 		if err != nil {
 			return nil, err
 		}
@@ -607,8 +607,8 @@ func (h *HistoryDB) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, c
 
 type phantomCands struct{ drops, changes, rises []*Obj }
 
-func (h *HistoryDB) phantomCandidates(sc lineScope) (phantomCands, error) {
-	rows, err := h.all(`
+func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
+	rows, err := r.all(`
       SELECT vehicleId, lineCode, direction, timestamp, delayMins, prevTs, prevDelay, prevDirection FROM (
         SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp, delay_mins AS delayMins,
           LAG(delay_mins) OVER w AS prevDelay,
@@ -654,10 +654,10 @@ func (h *HistoryDB) phantomCandidates(sc lineScope) (phantomCands, error) {
 	return pc, nil
 }
 
-func (h *HistoryDB) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
+func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
 	args := []any{backMinDelayMins, sc.since, sc.until}
 	args = append(args, sc.lineParams...)
-	rows, err := h.all(`
+	rows, err := r.all(`
       SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName
       FROM delay_logs
       WHERE vehicle_id <> '' AND delay_mins >= ? AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
@@ -677,8 +677,8 @@ type phantomStretches struct {
 	relinks, deadheads, jumps, backs, windows []*Obj
 }
 
-func (h *HistoryDB) findPhantomStretches(sc lineScope) (*phantomStretches, error) {
-	c, err := h.phantomCandidates(sc)
+func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error) {
+	c, err := r.phantomCandidates(sc)
 	if err != nil {
 		return nil, err
 	}
@@ -695,22 +695,22 @@ func (h *HistoryDB) findPhantomStretches(sc lineScope) (*phantomStretches, error
 		pts := jsNumber(r.Get("prevTs"))
 		windows = append(windows, vehicleTimeWindow{vehicleID: jsString(r.Get("vehicleId")), fromTs: pts, toTs: math.Min(sc.until, pts+3*3600*1000)})
 	}
-	cache, err := h.loadVehicleSampleCache(windows, len(dhPairs) > 0)
+	cache, err := r.loadVehicleSampleCache(windows, len(dhPairs) > 0)
 	if err != nil {
 		return nil, err
 	}
 
 	p := &phantomStretches{}
-	if p.relinks, err = h.findTripRelinksDBWithCache(sc, c.drops, cache); err != nil {
+	if p.relinks, err = r.findTripRelinksDBWithCache(sc, c.drops, cache); err != nil {
 		return nil, err
 	}
-	if p.deadheads, err = h.findDeadheadReturnsDBWithCache(sc, c.changes, cache); err != nil {
+	if p.deadheads, err = r.findDeadheadReturnsDBWithCache(sc, c.changes, cache); err != nil {
 		return nil, err
 	}
-	if p.jumps, err = h.findDelayJumpsDBWithCache(sc, c.rises, cache); err != nil {
+	if p.jumps, err = r.findDelayJumpsDBWithCache(sc, c.rises, cache); err != nil {
 		return nil, err
 	}
-	if p.backs, err = h.findBackwardLegsDB(sc); err != nil {
+	if p.backs, err = r.findBackwardLegsDB(sc); err != nil {
 		return nil, err
 	}
 	p.windows = append(p.windows, p.relinks...)
@@ -724,6 +724,15 @@ func (h *HistoryDB) findPhantomStretches(sc lineScope) (*phantomStretches, error
 	return p, nil
 }
 
+func (h *HistoryDB) findPhantomStretches(sc lineScope) (*phantomStretches, error) {
+	r, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	return r.findPhantomStretches(sc)
+}
+
 type serviceFilterOpts struct {
 	since, until float64
 	lineCode     any // nil = all lines
@@ -733,7 +742,7 @@ type serviceFilterOpts struct {
 
 type serviceSQL struct{ visits, logs string }
 
-func (h *HistoryDB) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
+func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	code := ""
 	if truthy(o.lineCode) {
 		code = jsUpper(jsString(o.lineCode))
@@ -748,19 +757,19 @@ func (h *HistoryDB) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 		} else {
 			sc.lineWhereSQL, sc.lineParams = mataroScopeSQL, nil
 		}
-		p, err := h.findPhantomStretches(sc)
+		p, err := r.findPhantomStretches(sc)
 		if err != nil {
 			return serviceSQL{}, err
 		}
-		if err := h.setRelinkWindows(p.windows); err != nil {
+		if err := r.setRelinkWindows(p.windows); err != nil {
 			return serviceSQL{}, err
 		}
 	}
 	exclude := func(name, table, tsCol, inRelink, scopeSQL string) (string, error) {
-		if err := h.exec("CREATE TEMP TABLE IF NOT EXISTS " + name + " (id INTEGER PRIMARY KEY)"); err != nil {
+		if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + name + " (id INTEGER PRIMARY KEY)"); err != nil {
 			return "", err
 		}
-		if err := h.exec("DELETE FROM temp." + name); err != nil {
+		if err := r.exec("DELETE FROM temp." + name); err != nil {
 			return "", err
 		}
 		filter := scopeSQL
@@ -769,7 +778,7 @@ func (h *HistoryDB) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 			filter = " AND line_code = ?"
 			args = append(args, code)
 		}
-		if _, err := h.run(`
+		if _, err := r.run(`
         INSERT INTO temp.`+name+` (id)
         SELECT id FROM `+table+`
         WHERE `+tsCol+` >= ? AND `+tsCol+` <= ?`+filter+`
@@ -798,23 +807,23 @@ func (h *HistoryDB) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	return out, nil
 }
 
-func (h *HistoryDB) setRelinkWindows(rs []*Obj) error {
-	if err := h.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
+func (r *dbReader) setRelinkWindows(rs []*Obj) error {
+	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
 		return err
 	}
-	if err := h.exec("CREATE INDEX IF NOT EXISTS temp.idx_relink_windows_vehicle ON relink_windows (vehicle_id, line_code)"); err != nil {
+	if err := r.exec("CREATE INDEX IF NOT EXISTS temp.idx_relink_windows_vehicle ON relink_windows (vehicle_id, line_code)"); err != nil {
 		return err
 	}
-	if err := h.exec("DELETE FROM temp.relink_windows"); err != nil {
+	if err := r.exec("DELETE FROM temp.relink_windows"); err != nil {
 		return err
 	}
 	if len(rs) == 0 {
 		return nil
 	}
-	return h.withTx(func() error {
-		for _, r := range rs {
-			if _, err := h.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
-				r.Get("vehicleId"), r.Get("lineCode"), r.Get("staleFromTs"), r.Get("staleToTs")); err != nil {
+	return r.withDeferredTx(func() error {
+		for _, row := range rs {
+			if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
+				row.Get("vehicleId"), row.Get("lineCode"), row.Get("staleFromTs"), row.Get("staleToTs")); err != nil {
 				return err
 			}
 		}

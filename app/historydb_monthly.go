@@ -46,7 +46,12 @@ func pct1(n any, total float64) float64 { return jsRound(jsNumber(n)*1000/total)
 func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
-	hv, err := h.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", startTs, endTs)
+	rdr, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer rdr.close()
+	hv, err := rdr.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", startTs, endTs)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +62,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	}
 	now := float64(nowMs())
 	effectiveEndTs := math.Min(now, endTs)
-	sf, err := h.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
+	sf, err := rdr.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +116,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	stopAggs := map[string]*monthlyStopAgg{}
 	activeFeedHourKeys := map[string]struct{}{}
 
-	err = h.each(`
+	err = rdr.each(`
         SELECT
           line_code as lineCode,
           stop_name as stopName,

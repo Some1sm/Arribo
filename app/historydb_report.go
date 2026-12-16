@@ -472,7 +472,7 @@ type journalismScan struct {
 	comp               *compAccumulator
 }
 
-func (h *HistoryDB) scanJournalismReport(cutoff float64, useVisits bool, serviceSQL string) (*journalismScan, error) {
+func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceSQL string) (*journalismScan, error) {
 	sc := &journalismScan{
 		monitoredLines: map[string]struct{}{},
 		lines:          map[string]*journalismLineAgg{},
@@ -616,7 +616,7 @@ func (h *HistoryDB) scanJournalismReport(cutoff float64, useVisits bool, service
 	if useVisits {
 		where := `WHERE last_ts >= ? AND ` + validDelaySQL + mataroVisitsScopeSQL + serviceSQL
 		const mataroVisitAgency = "Mataró Bus (Avanza)"
-		err := h.each(`
+		err := r.each(`
         SELECT
           line_code as lineCode,
           stop_name as stopName,
@@ -673,7 +673,7 @@ func (h *HistoryDB) scanJournalismReport(cutoff float64, useVisits bool, service
 	}
 
 	where := `WHERE timestamp >= ? AND ` + validDelaySQL + mataroScopeSQL + serviceSQL
-	err := h.each(`
+	err := r.each(`
       SELECT
         agency as agency,
         line_code as lineCode,
@@ -718,7 +718,13 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	now := float64(nowMs())
 	cutoff := now - hb*3600*1000
 
-	hv, err := h.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", cutoff)
+	r, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+
+	hv, err := r.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -727,7 +733,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	if useVisits {
 		tables = []string{"visits"}
 	}
-	sf, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: tables})
+	sf, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: tables})
 	if err != nil {
 		return nil, err
 	}
@@ -736,17 +742,17 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		serviceSQL = sf.visits
 	}
 
-	scan, err := h.scanJournalismReport(cutoff, useVisits, serviceSQL)
+	scan, err := r.scanJournalismReport(cutoff, useVisits, serviceSQL)
 	if err != nil {
 		return nil, err
 	}
 	if useVisits && scan.totalArrivals == 0 {
-		sfLogs, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}, windowsReady: true})
+		sfLogs, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}, windowsReady: true})
 		if err != nil {
 			return nil, err
 		}
 		useVisits = false
-		scan, err = h.scanJournalismReport(cutoff, false, sfLogs.logs)
+		scan, err = r.scanJournalismReport(cutoff, false, sfLogs.logs)
 		if err != nil {
 			return nil, err
 		}
@@ -1365,13 +1371,22 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	), nil
 }
 
+func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
+	r, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	return r.delayMeasurementComparison(cutoff, scopeSQL, serviceSQL)
+}
+
 // delayMeasurementComparison returns (nil, nil) when nothing was compared;
 // any error leaves the caller's default in place (the JS swallows it).
-func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
+func (r *dbReader) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
 	compWhere := `WHERE last_ts >= ? AND measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND ` + validDelaySQL + scopeSQL + serviceSQL
 	ca := newCompAccumulator()
 
-	err := h.each(`
+	err := r.each(`
               SELECT
                 UPPER(line_code) as lineCode,
                 madrid_hour(last_ts) as hour,

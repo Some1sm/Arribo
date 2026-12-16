@@ -89,12 +89,16 @@ func (d *IngestionDaemon) writeRailPlatforms() {
 	if len(batch) == 0 {
 		return
 	}
-	if err := d.db.withTx(func() error {
-		for _, s := range batch {
-			d.db.recordRailPlatform(s)
-		}
-		return nil
-	}); err != nil {
+	var err error
+	d.w.await(func() {
+		err = d.db.withTx(func() error {
+			for _, s := range batch {
+				d.db.recordRailPlatformLocked(s)
+			}
+			return nil
+		})
+	})
+	if err != nil {
 		log.Printf("[RailPlatforms] write batch: %v", err)
 	}
 }
@@ -102,6 +106,15 @@ func (d *IngestionDaemon) writeRailPlatforms() {
 // recordRailPlatform counts one announcement.
 func (h *HistoryDB) recordRailPlatform(s railPlatformSighting) {
 	if !h.ensureOpen() {
+		return
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	h.recordRailPlatformLocked(s)
+}
+
+func (h *HistoryDB) recordRailPlatformLocked(s railPlatformSighting) {
+	if h.conn == nil {
 		return
 	}
 	if _, err := h.run(`INSERT INTO rail_platforms (agency_id, stop_id, line_code, direction, platform, sightings, first_seen, last_seen)

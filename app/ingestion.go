@@ -182,12 +182,12 @@ func (d *IngestionDaemon) start() {
 	stop := make(chan struct{})
 	d.stopCh = stop
 
-	d.after(stop, 1000*time.Millisecond, func() { d.db.pruneOldRecords() })
+	d.after(stop, 1000*time.Millisecond, func() { d.w.await(d.db.pruneOldRecords) })
 	d.after(stop, 200*time.Millisecond, d.pollMataroVehicles)
 	d.after(stop, 800*time.Millisecond, d.pollDisruptions)
 	d.every(stop, 20*time.Second, d.pollMataroVehicles)
 	d.every(stop, 5*time.Minute, d.pollDisruptions)
-	d.every(stop, time.Hour, func() { d.db.pruneOldRecords() })
+	d.every(stop, time.Hour, func() { d.w.await(d.db.pruneOldRecords) })
 	d.after(stop, 45*time.Second, d.generateJournalismReport)
 	d.every(stop, 30*time.Minute, d.generateJournalismReport)
 	d.after(stop, 1500*time.Millisecond, d.pollCanary)
@@ -820,32 +820,37 @@ func (d *IngestionDaemon) writeRailVisits() {
 	if len(batch) == 0 {
 		return
 	}
-	if err := d.db.withTx(func() error {
-		for _, v := range batch {
-			ms := float64(v.ActualUnix * 1000)
-			delay := math.Round(float64(v.DelaySec) / 60)
-			d.db.recordStopVisit(O(
-				"vehicleId", v.TripID,
-				"lineCode", v.LineCode,
-				"stopName", v.StopName,
-				"firstTs", ms,
-				"lastTs", ms,
-				"delayMins", delay,
-				"sampleCount", 1.0,
-				"scheduledTime", madridTime(v.ScheduledUnix*1000).Format("15:04"),
-				"actualTime", madridTime(v.ActualUnix*1000).Format("15:04"),
-				"timesSource", "gtfsrt",
-				"isRealTime", true,
-				"measuredDelayMins", delay,
-				"source", "live",
-				"measuredMethod", "gtfsrt_trip_update",
-				"agencyId", v.AgencyID,
-				"mode", v.Mode,
-			))
-		}
-		return nil
-	}); err != nil {
+	var err error
+	d.w.await(func() {
+		err = d.db.withTx(func() error {
+			for _, v := range batch {
+				ms := float64(v.ActualUnix * 1000)
+				delay := math.Round(float64(v.DelaySec) / 60)
+				d.db.recordStopVisitLocked(O(
+					"vehicleId", v.TripID,
+					"lineCode", v.LineCode,
+					"stopName", v.StopName,
+					"firstTs", ms,
+					"lastTs", ms,
+					"delayMins", delay,
+					"sampleCount", 1.0,
+					"scheduledTime", madridTime(v.ScheduledUnix*1000).Format("15:04"),
+					"actualTime", madridTime(v.ActualUnix*1000).Format("15:04"),
+					"timesSource", "gtfsrt",
+					"isRealTime", true,
+					"measuredDelayMins", delay,
+					"source", "live",
+					"measuredMethod", "gtfsrt_trip_update",
+					"agencyId", v.AgencyID,
+					"mode", v.Mode,
+				))
+			}
+			return nil
+		})
+	})
+	if err != nil {
 		log.Printf("[Ingestion] writeRailVisits failed (%d visits): %v", len(batch), err)
+		batch = append(batch, d.retryRailVisits...)
 		if len(batch) > 2000 {
 			dropped := len(batch) - 2000
 			log.Printf("[Ingestion] writeRailVisits retry cap exceeded: dropping %d oldest rail visits", dropped)

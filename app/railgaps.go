@@ -97,12 +97,16 @@ func (d *IngestionDaemon) writeRailGaps() {
 	if len(batch) == 0 {
 		return
 	}
-	if err := d.db.withTx(func() error {
-		for _, g := range batch {
-			d.db.recordGpsGap(g)
-		}
-		return nil
-	}); err != nil {
+	var err error
+	d.w.await(func() {
+		err = d.db.withTx(func() error {
+			for _, g := range batch {
+				d.db.recordGpsGapLocked(g)
+			}
+			return nil
+		})
+	})
+	if err != nil {
 		log.Printf("[RailGaps] write batch: %v", err)
 	}
 }
