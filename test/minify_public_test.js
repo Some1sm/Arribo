@@ -57,7 +57,7 @@ try {
     }
   }
 
-  for (const rel of ['index.html', 'plan.html', 'dades.html', 'sw.js', 'manifest.webmanifest']) {
+  for (const rel of ['index.html', 'plan.html', 'dades.html', 'fonts.html', 'sw.js', 'manifest.webmanifest']) {
     assert.ok(
       fs.readFileSync(path.join(copy, rel)).equals(fs.readFileSync(path.join(SOURCE, rel))),
       `${rel} must stay byte-identical`
