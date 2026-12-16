@@ -1017,6 +1017,57 @@ async function run() {
     }
   }
 
+  // 9e. Operator delay verdicts and cell classes respect each operator's onTimeMaxMins (falling back to 5)
+  {
+    const res = await runOperatorsScenario([
+      {
+        ...baseOp,
+        id: 'sagales',
+        name: 'Sagalés',
+        mode: 'bus',
+        onTimeMaxMins: 3,
+        avgDelay: 4.3,
+        lines: [{ line: '400', avgDelay: 4.3, onTimePct: 59.2, maxDelay: 12, visits: 42 }],
+        worstStations: [{ station: 'Granollers', avgDelay: 4.3, visits: 20 }]
+      },
+      {
+        ...baseOp,
+        id: 'renfe_rodalies',
+        name: 'Rodalies de Catalunya',
+        mode: 'rail',
+        onTimeMaxMins: 5,
+        avgDelay: 4.3,
+        lines: [{ line: 'R1', avgDelay: 4.3, onTimePct: 88, maxDelay: 11, visits: 42 }],
+        worstStations: [{ station: 'Mataró', avgDelay: 4.3, visits: 20 }]
+      },
+      {
+        ...baseOp,
+        id: 'fallback_op',
+        name: 'Fallback Op',
+        mode: 'rail',
+        onTimeMaxMins: undefined,
+        avgDelay: 4.3,
+        lines: [{ line: 'F1', avgDelay: 4.3, onTimePct: 88, maxDelay: 11, visits: 42 }],
+        worstStations: [{ station: 'Estació', avgDelay: 4.3, visits: 20 }]
+      }
+    ]);
+    const html = res.body.innerHTML;
+    const sagCard = html.slice(html.indexOf('id="op-sagales"'), html.indexOf('id="op-renfe_rodalies"'));
+    const railCard = html.slice(html.indexOf('id="op-renfe_rodalies"'), html.indexOf('id="op-fallback_op"'));
+    const fallbackCard = html.slice(html.indexOf('id="op-fallback_op"'));
+
+    assert.ok(sagCard.includes('kpi-value is-warn'), `Sagalés (+4.3 min, onTimeMaxMins: 3) KPI must be is-warn, got: ${sagCard}`);
+    assert.ok(!sagCard.includes('kpi-value is-good'), 'Sagalés (+4.3 min, onTimeMaxMins: 3) KPI must NOT be is-good');
+    assert.ok(sagCard.includes('class="op-late"'), 'Sagalés line/station +4.3 min must be op-late');
+    assert.ok(!sagCard.includes('class="op-ontime"'), 'Sagalés line/station +4.3 min must NOT be op-ontime');
+
+    assert.ok(railCard.includes('kpi-value is-good'), 'Rail (+4.3 min, onTimeMaxMins: 5) KPI must stay is-good');
+    assert.ok(railCard.includes('class="op-ontime"'), 'Rail line/station +4.3 min must stay op-ontime');
+
+    assert.ok(fallbackCard.includes('kpi-value is-good'), 'Missing onTimeMaxMins must fall back to 5 (is-good at +4.3 min)');
+    assert.ok(fallbackCard.includes('class="op-ontime"'), 'Missing onTimeMaxMins must fall back to 5 (op-ontime at +4.3 min)');
+  }
+
   // 10. Service worker slim precache & on-demand route/asset caching
   {
     const cacheStore = new Map();

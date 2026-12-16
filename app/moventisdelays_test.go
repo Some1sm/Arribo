@@ -124,3 +124,26 @@ func TestMovDelayReportWithStaticStopsBucketsAndRecordMergesSched(t *testing.T) 
 		t.Fatalf("expected 1 day in daily trend, got %d", len(rep.Arr("daily")))
 	}
 }
+
+func TestMovDelaySevereExactFiveMinuteBoundary(t *testing.T) {
+	dir := t.TempDir()
+	tr := newMovDelayTracker(dir)
+	today := time.Now().In(madrid)
+	base := time.Date(today.Year(), today.Month(), today.Day(), 10, 0, 0, 0, madrid)
+
+	// Scheduled at 10:05, ETA 600s from 10:00 -> expected 10:10 -> +300s (+5.0 min, severe).
+	tr.observe(53, "C-10", 7340, []float64{600}, []string{"10:05"}, base, nil)
+	repExact := tr.report(24, base.Add(5*time.Minute))
+	sumExact := repExact.ObjAt("summary")
+	if sumExact.Num("latePct") != 100 || sumExact.Num("severeLatePct") != 100 {
+		t.Fatalf("expected +300s (5.0 min) observation to report severeLatePct=100, got %s", toJSON(sumExact))
+	}
+
+	// Scheduled at 10:10, ETA 840s from 10:00 -> expected 10:14 -> +240s (+4.0 min, late but not severe).
+	tr.observe(47, "e11.1", 7340, []float64{840}, []string{"10:10"}, base, nil)
+	repBoth := tr.report(24, base.Add(5*time.Minute))
+	sumBoth := repBoth.ObjAt("summary")
+	if sumBoth.Num("latePct") != 100 || sumBoth.Num("severeLatePct") != 50 {
+		t.Fatalf("expected 1 of 2 observations severe (severeLatePct=50), got %s", toJSON(sumBoth))
+	}
+}

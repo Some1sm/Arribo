@@ -51,3 +51,30 @@ func TestLiveDelaysStoreReportAndDedup(t *testing.T) {
 		t.Fatalf("unexpected AMB B25 lineReport: %s", toJSON(lr))
 	}
 }
+
+func TestLiveDelaysSevereExactFiveMinuteBoundary(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+
+	// Exact 5.0 min (300s) must count as severe (>= 5.0 min).
+	s.record(sagalesAgencyID, "400", "Granollers", "v-exact5", 300, t0)
+	// Below 5.0 min (4.0 min = 240s) is late (> 3 min) but not severe.
+	s.record(ambAgencyID, "B25", "Pomar", "v-below5", 240, t0)
+
+	reps := s.networkReports(24, nil, t0.Add(5*time.Minute))
+	byID := map[string]*Obj{}
+	for _, r := range reps {
+		o := r.(*Obj)
+		stats := o.ObjAt("agencyStats")
+		byID[o.Str("agencyId")] = stats
+	}
+
+	sag := byID[sagalesAgencyID]
+	if sag == nil || sag.Num("latePct") != 100 || sag.Num("severeLatePct") != 100 {
+		t.Fatalf("expected 300s (5.0 min) sample to be severeLatePct=100, got %s", toJSON(sag))
+	}
+	amb := byID[ambAgencyID]
+	if amb == nil || amb.Num("latePct") != 100 || amb.Num("severeLatePct") != 0 {
+		t.Fatalf("expected 240s (4.0 min) sample to be latePct=100 and severeLatePct=0, got %s", toJSON(amb))
+	}
+}

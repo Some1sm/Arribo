@@ -671,11 +671,19 @@ func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits
           SUM(sample_count) as totalSamples,
           AVG(delay_mins) as avgDelayMins,
           MAX(delay_mins) as maxDelayMins,
+<<<<<<< HEAD
           SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
           SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
           SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
+=======
+          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+>>>>>>> 54438da (Align severe, moderate, and operator late thresholds)
           0 as legacyHours
         FROM stop_visits
         WHERE line_code IN (` + inPlaceholders(len(codes)) + `) AND last_ts >= ? AND ` + validDelaySQL + mataroAgencySQL + serviceVisits + `
@@ -692,11 +700,19 @@ func lineDelayStatsDelayLogsByCodeQuery(codes []string, cutoff float64, serviceL
           COUNT(*) as totalSamples,
           AVG(delay_mins) as avgDelayMins,
           MAX(delay_mins) as maxDelayMins,
+<<<<<<< HEAD
           SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
           SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
           SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
+=======
+          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+>>>>>>> 54438da (Align severe, moderate, and operator late thresholds)
           0 as legacyHours
         FROM delay_logs
         WHERE line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `

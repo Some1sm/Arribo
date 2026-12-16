@@ -29,7 +29,7 @@ const (
 	liveDelayMaxAge        = 7 * 24 * time.Hour
 	liveDelayDedupGapMs    = 3 * 60 * 1000 // score each trip/bus at most once per 3 min
 	liveDelayOnTimeMax     = 3.0           // urban/metropolitan bus & tram standard (<= 3 min)
-	liveDelaySevereMins    = 5.0           // urban bus/tram severe delay threshold (> 5 min)
+	liveDelaySevereMins    = 5.0           // urban bus/tram severe delay threshold (>= 5 min)
 	liveDelayBottleneckAvg = 3.0           // urban bus/tram stop bottleneck avg threshold
 	liveDelaySaveEvery     = 5 * time.Minute
 )
@@ -714,7 +714,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			isEarly := sm.DelayMins < -1
 			isOnTime := sm.DelayMins >= -1 && sm.DelayMins <= on
 			isLate := sm.DelayMins > on
-			isSevere := sm.DelayMins > liveDelaySevereMins
+			isSevere := sm.DelayMins >= liveDelaySevereMins
 			if isEarly {
 				early++
 			}

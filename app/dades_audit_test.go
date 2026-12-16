@@ -500,8 +500,19 @@ func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
 		t.Fatalf("insert delay_logs: %v", err)
 	}
 	s2 := h.getLineDelayStats("L1", windowHours, nil)
-	if s2.Num("totalSamples") != 1 || s2.Get("severitySplitMeasured") != true || s2.Num("moderateLatePct") != 100 {
+	if s2.Num("totalSamples") != 1 || s2.Get("severitySplitMeasured") != true || s2.Num("moderateLatePct") != 0 || s2.Num("severeLatePct") != 100 {
 		t.Fatalf("delay_logs fallback mismatch: %s", toJSON(s2))
+	}
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, agency, agency_id, stop_name, delay_mins, is_realtime)
+		 VALUES (?, '2602', '1', 'L1', 'Mataró Bus', 'mataro', 'S1', 4.0, 1)`,
+		ts,
+	); err != nil {
+		t.Fatalf("insert moderate delay_logs: %v", err)
+	}
+	s2Mod := h.getLineDelayStats("L1", windowHours, nil)
+	if s2Mod.Num("totalSamples") != 2 || s2Mod.Num("moderateLatePct") != 50 || s2Mod.Num("severeLatePct") != 50 {
+		t.Fatalf("delay_logs moderate/severe partition mismatch: %s", toJSON(s2Mod))
 	}
 
 	// 1. Highest priority: stop_visits overrides delay_logs
@@ -515,5 +526,18 @@ func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
 	s1 := h.getLineDelayStats("L1", windowHours, nil)
 	if s1.Num("totalVisits") != 1 || s1.Num("totalSamples") != 4 || s1.Num("onTimePct") != 100 {
 		t.Fatalf("stop_visits priority mismatch: %s", toJSON(s1))
+	}
+	// Verify stop_visits moderate (3 < d < 5) and severe (d >= 5) partition cleanly at 4.0 and 5.0 min.
+	if _, err := h.run(
+		`INSERT INTO stop_visits (agency_id, mode, vehicle_id, line_code, stop_name, first_ts, last_ts, delay_mins, sample_count, is_realtime, source)
+		 VALUES ('mataro', 'bus', '2602', 'L1', 'S1', ?, ?, 4.0, 1, 1, 'live'),
+		        ('mataro', 'bus', '2603', 'L1', 'S1', ?, ?, 5.0, 1, 1, 'live')`,
+		ts, ts, ts, ts,
+	); err != nil {
+		t.Fatalf("insert stop_visits moderate/severe: %v", err)
+	}
+	s1Split := h.getLineDelayStats("L1", windowHours, nil)
+	if s1Split.Num("totalVisits") != 3 || s1Split.Num("moderateLatePct") != 33 || s1Split.Num("severeLatePct") != 33 {
+		t.Fatalf("stop_visits moderate/severe partition mismatch: %s", toJSON(s1Split))
 	}
 }
