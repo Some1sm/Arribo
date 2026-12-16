@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newMataroTestRouter(tb testing.TB) *TransitRouter {
@@ -673,5 +674,90 @@ func TestBuildGraphRebuildClearsCacheAndIndexes(t *testing.T) {
 	}
 	if len(r.transfers) != 1 || len(r.transfers[0]) != 2 {
 		t.Fatalf("unexpected transfers shape after rebuild: len=%d", len(r.transfers))
+	}
+}
+
+func TestRequestedInstantDST(t *testing.T) {
+	baseNow := float64(time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC).UnixMilli())
+
+	cases := []struct {
+		name    string
+		depDate any
+		depTime any
+		wantUTC time.Time
+		wantErr string
+	}{
+		{
+			name:    "empty date and time returns now",
+			depDate: "",
+			depTime: "",
+			wantUTC: time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC),
+		},
+		{
+			name:    "spring-forward nonexistent 02:30 rejected",
+			depDate: "2026-03-29",
+			depTime: "02:30",
+			wantErr: "Data o hora inexistent a Europe/Madrid",
+		},
+		{
+			name:    "spring-forward before gap 01:30 CET",
+			depDate: "2026-03-29",
+			depTime: "01:30",
+			wantUTC: time.Date(2026, 3, 29, 0, 30, 0, 0, time.UTC),
+		},
+		{
+			name:    "spring-forward after gap 03:30 CEST",
+			depDate: "2026-03-29",
+			depTime: "03:30",
+			wantUTC: time.Date(2026, 3, 29, 1, 30, 0, 0, time.UTC),
+		},
+		{
+			name:    "fall-back ambiguous 02:30 picks first CEST instant",
+			depDate: "2026-10-25",
+			depTime: "02:30",
+			wantUTC: time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC),
+		},
+		{
+			name:    "fall-back before overlap 01:30 CEST",
+			depDate: "2026-10-25",
+			depTime: "01:30",
+			wantUTC: time.Date(2026, 10, 24, 23, 30, 0, 0, time.UTC),
+		},
+		{
+			name:    "fall-back after overlap 03:30 CET",
+			depDate: "2026-10-25",
+			depTime: "03:30",
+			wantUTC: time.Date(2026, 10, 25, 2, 30, 0, 0, time.UTC),
+		},
+		{
+			name:    "invalid format rejected",
+			depDate: "2026/03/29",
+			depTime: "02:30",
+			wantErr: "Data o hora no vàlida",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := requestedInstant(tc.depDate, tc.depTime, baseNow)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error %q, got nil (instant=%v)", tc.wantErr, got)
+				}
+				if err.Error() != tc.wantErr {
+					t.Fatalf("error = %q, want %q", err.Error(), tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if want := float64(tc.wantUTC.UnixMilli()); got != want {
+				t.Errorf("requestedInstant(%v, %v) = %.0f (%s), want %.0f (%s)",
+					tc.depDate, tc.depTime,
+					got, time.UnixMilli(int64(got)).UTC().Format(time.RFC3339),
+					want, tc.wantUTC.Format(time.RFC3339))
+			}
+		})
 	}
 }
