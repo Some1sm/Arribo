@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,9 +20,12 @@ import (
 )
 
 const (
-	catGeocodeCacheTTL = 15 * time.Minute
-	catGeocodeCacheMax = 512
-	catGeocodeMinGap   = 1050 * time.Millisecond // Nominatim usage policy: max 1 req/sec
+	catGeocodeCacheTTL       = 15 * time.Minute
+	catGeocodeCacheMax       = 512
+	catGeocodeMinGap         = 1050 * time.Millisecond // Nominatim usage policy: max 1 req/sec
+	catGeocodeMaxWait        = 2 * time.Second         // Fail fast to local fallbacks when queue wait exceeds cap
+	catGeocodeMaxWaiters     = 2                       // Max queued waiters behind the active Nominatim slot
+	catGeocodeHandlerTimeout = 4 * time.Second         // Server-side timeout for /api/geocode
 )
 
 // Catalonia bounding box: west,north,east,south for Nominatim viewbox.
@@ -41,11 +45,14 @@ type geocodeCacheEntry struct {
 }
 
 var (
-	geocodeMu    sync.Mutex
-	geocodeCache = map[string]geocodeCacheEntry{}
-	geocodeNext  time.Time
-	geocodeHTTP  = &http.Client{Timeout: 6 * time.Second}
-	geocodeBase  = "https://nominatim.openstreetmap.org/search"
+	geocodeMu           sync.Mutex
+	geocodeCache        = map[string]geocodeCacheEntry{}
+	geocodeNext         time.Time
+	geocodeWaiters      = make(chan struct{}, catGeocodeMaxWaiters+1)
+	geocodeSlot         = make(chan struct{}, 1)
+	geocodeHTTP         = &http.Client{Timeout: 6 * time.Second}
+	geocodeBase         = "https://nominatim.openstreetmap.org/search"
+	errGeocodeQueueBusy = errors.New("nominatim queue busy")
 )
 
 func (s *Server) hGeocode(q *xreq, res *xres) error {
@@ -65,7 +72,9 @@ func (s *Server) hGeocode(q *xreq, res *xres) error {
 	if s.w != nil {
 		awaitFn = s.w.await
 	}
-	hits := s.geocodeCataloniaWithAwait(q.r.Context(), raw, 6, awaitFn)
+	ctx, cancel := context.WithTimeout(q.r.Context(), catGeocodeHandlerTimeout)
+	defer cancel()
+	hits := s.geocodeCataloniaWithAwait(ctx, raw, 6, awaitFn)
 	out := make([]any, 0, len(hits))
 	for _, h := range hits {
 		out = append(out, O(
@@ -166,19 +175,26 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 		hits = hits[:limit]
 	}
 
-	geocodeMu.Lock()
-	if len(geocodeCache) >= catGeocodeCacheMax {
-		for k, v := range geocodeCache {
-			if now.Sub(v.at) >= catGeocodeCacheTTL {
-				delete(geocodeCache, k)
+	skipCache := ctx.Err() != nil ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, errGeocodeQueueBusy)
+
+	if !skipCache {
+		geocodeMu.Lock()
+		if len(geocodeCache) >= catGeocodeCacheMax {
+			for k, v := range geocodeCache {
+				if now.Sub(v.at) >= catGeocodeCacheTTL {
+					delete(geocodeCache, k)
+				}
+			}
+			if len(geocodeCache) >= catGeocodeCacheMax {
+				geocodeCache = map[string]geocodeCacheEntry{}
 			}
 		}
-		if len(geocodeCache) >= catGeocodeCacheMax {
-			geocodeCache = map[string]geocodeCacheEntry{}
-		}
+		geocodeCache[key] = geocodeCacheEntry{at: now, hits: hits}
+		geocodeMu.Unlock()
 	}
-	geocodeCache[key] = geocodeCacheEntry{at: now, hits: hits}
-	geocodeMu.Unlock()
 	return hits
 }
 
@@ -191,22 +207,90 @@ func hasNearbyGeocodeHit(hits []geocodeHit, lat, lon, radiusM float64) bool {
 	return false
 }
 
-func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]geocodeHit, error) {
-	geocodeMu.Lock()
-	wait := time.Until(geocodeNext)
-	nextAt := time.Now()
-	if wait > 0 {
-		nextAt = nextAt.Add(wait)
+func acquireNominatimSlot(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	geocodeNext = nextAt.Add(catGeocodeMinGap)
+
+	now := time.Now()
+	waitDeadline := now.Add(catGeocodeMaxWait)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(waitDeadline) {
+		waitDeadline = dl
+	}
+
+	// Fast pre-check before entering the bounded waiter queue.
+	geocodeMu.Lock()
+	nextAt := geocodeNext
+	geocodeMu.Unlock()
+	if nextAt.After(waitDeadline) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errGeocodeQueueBusy
+	}
+
+	select {
+	case geocodeWaiters <- struct{}{}:
+		defer func() { <-geocodeWaiters }()
+	default:
+		return errGeocodeQueueBusy
+	}
+
+	rem := time.Until(waitDeadline)
+	if rem <= 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errGeocodeQueueBusy
+	}
+	slotTimer := time.NewTimer(rem)
+	defer slotTimer.Stop()
+
+	select {
+	case geocodeSlot <- struct{}{}:
+		defer func() { <-geocodeSlot }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-slotTimer.C:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errGeocodeQueueBusy
+	}
+
+	geocodeMu.Lock()
+	nextAt = geocodeNext
 	geocodeMu.Unlock()
 
-	if wait > 0 {
+	if wait := time.Until(nextAt); wait > 0 {
+		if nextAt.After(waitDeadline) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return errGeocodeQueueBusy
+		}
+		waitTimer := time.NewTimer(wait)
+		defer waitTimer.Stop()
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
+			return ctx.Err()
+		case <-waitTimer.C:
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	geocodeMu.Lock()
+	geocodeNext = time.Now().Add(catGeocodeMinGap)
+	geocodeMu.Unlock()
+	return nil
+}
+
+func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]geocodeHit, error) {
+	if err := acquireNominatimSlot(ctx); err != nil {
+		return nil, err
 	}
 
 	u, err := url.Parse(geocodeBase)
