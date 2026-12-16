@@ -34,19 +34,20 @@ func TestParseLleidaStopTimes(t *testing.T) {
 		{"idLinea":129,"desc_linea":"1 - INTERIOR","trayectos":{"ESTACIO":[{"minutos":"5 min 30 s","real":"S"}]}},
 		{"idLinea":132,"desc_linea":"4 - PARDINYES","trayectos":{"MARIOLA":[{"minutos":"12 min 00 s","real":"N"},{"minutos":"01 h 00 min 10 s","real":"S"}]}}
 	]`)
-	arr, err := parseLleidaStopTimes(body)
+	arr, err := parseMovNapStopTimes(body)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(arr) != 3 {
 		t.Fatalf("got %d arrivals, want 3", len(arr))
 	}
-	if arr[0].LineCode != "1" || !arr[0].RealTime || arr[0].EtaSec != 330 {
-		t.Errorf("arr[0] = %+v", arr[0])
+	byID, _ := movNapCfgLineMaps(movNapLiveCfgs[movLleidaAgencyID], nil)
+	if byID[arr[0].MovLineID] != "1" || !arr[0].RealTime || arr[0].EtaSec != 330 {
+		t.Errorf("arr[0] = %+v (code=%q)", arr[0], byID[arr[0].MovLineID])
 	}
 
 	throttled := []byte(`[{"idLinea":"A","trayectos":{"A":[{"minutos":"A","real":"A"}]}}]`)
-	if _, err := parseLleidaStopTimes(throttled); err != errMovThrottled {
+	if _, err := parseMovNapStopTimes(throttled); err != errMovThrottled {
 		t.Errorf("throttled err = %v, want errMovThrottled", err)
 	}
 }
@@ -87,27 +88,31 @@ func TestLleidaEstimateAndHubPick(t *testing.T) {
 			},
 		},
 	}
-	hubs := lleidaPickHubStops(op)
+	cfg := movNapLiveCfgs[movLleidaAgencyID]
+	hubs := movNapPickHubStops(movLleidaAgencyID, op, cfg.maxHubs)
 	if len(hubs) != 1 || hubs[0].stopID != "10380" {
 		t.Fatalf("expected single shared hub 10380, got %+v", hubs)
 	}
 	now := time.Now()
-	obs := map[string]lleidaHubObs{
+	obs := map[string]movNapHubObs{
 		"10380": {
 			stopID: "10380",
 			at:     now.Add(-30 * time.Second),
-			arrivals: []lleidaArrival{
-				{LineCode: "1", Headsign: "Estació", EtaSec: 180, RealTime: true},
-				{LineCode: "1", Headsign: "Estació", EtaSec: 900, RealTime: false}, // timetable ignored
+			arrivals: []movNapArrival{
+				{MovLineID: lleidaMovLineID["1"], Headsign: "Estació", EtaSec: 180, RealTime: true},
+				{MovLineID: lleidaMovLineID["1"], Headsign: "Estació", EtaSec: 900, RealTime: false}, // timetable ignored
 			},
 		},
 	}
-	buses := lleidaEstimateLineBuses(op.Lines[0], op.Profiles["1"], "both", obs, now)
+	buses := movNapEstimateLineBuses(cfg, op.Lines[0], lleidaMovLineID["1"], op.Profiles["1"], "both", obs, now)
 	if len(buses) != 1 {
 		t.Fatalf("expected 1 estimated Lleida bus, got %d", len(buses))
 	}
 	if buses[0].Str("agencyId") != movLleidaAgencyID || buses[0].Str("lineRef") != "moventis_lleida:1" {
 		t.Errorf("unexpected bus metadata: agencyId=%q lineRef=%q", buses[0].Str("agencyId"), buses[0].Str("lineRef"))
+	}
+	if buses[0].Str("positionSource") != "moventis_lleida_predictions" {
+		t.Errorf("unexpected positionSource: %q", buses[0].Str("positionSource"))
 	}
 	if buses[0].Get("isEstimated") != true || buses[0].Get("isRealTime") != false {
 		t.Errorf("expected isEstimated=true isRealTime=false")

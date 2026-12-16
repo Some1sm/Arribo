@@ -331,9 +331,6 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 	if agencyID == gironaAgencyID && gironaFleetLive.Load() != nil {
 		return true
 	}
-	if agencyID == movLleidaAgencyID && lleidaFleetLive.Load() != nil {
-		return true
-	}
 	if isMovNapLiveAgency(agencyID) && movNapFleetLive.Load() != nil {
 		return true
 	}

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,5 +114,164 @@ func TestMovMaresmeExtraLinesExpanded(t *testing.T) {
 		if !seen[want] {
 			t.Fatalf("expected Maresme line ID %d in movMaresmeExtraLines", want)
 		}
+	}
+}
+
+type movNapRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f movNapRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestMovNapLleidaStaticLineMapping(t *testing.T) {
+	if !isMovNapLiveAgency(movLleidaAgencyID) {
+		t.Fatalf("expected %s to be registered in movNapLiveCfgs", movLleidaAgencyID)
+	}
+	for _, agID := range movNapLiveOrder {
+		if agID == movLleidaAgencyID {
+			t.Fatalf("expected %s to stay outside regional movNapLiveOrder", movLleidaAgencyID)
+		}
+	}
+	cfg := movNapLiveCfgs[movLleidaAgencyID]
+	byID, byCode := movNapCfgLineMaps(cfg, nil)
+	if len(byID) != len(lleidaMovLineID) || len(byCode) != len(lleidaMovLineID) {
+		t.Fatalf("expected %d static line mappings, got byID=%d byCode=%d", len(lleidaMovLineID), len(byID), len(byCode))
+	}
+	if byCode["1"] != 129 || byID[129] != "1" || byCode["N1"] != 717 || byID[717] != "N1" {
+		t.Fatalf("unexpected static Lleida line maps: byID=%v byCode=%v", byID, byCode)
+	}
+}
+
+func TestMovNapLleidaLiveDeparturesSourceTag(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	origHTTP := movHTTP
+	origLive := movLive.Load()
+	movLive.Store(nil)
+	rtCatalog.Delete(movLleidaAgencyID)
+	movNapStopCache.mu.Lock()
+	origEntries := movNapStopCache.entries
+	origUntil := movNapStopCache.until
+	movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+	movNapStopCache.until = time.Time{}
+	movNapStopCache.mu.Unlock()
+	t.Cleanup(func() {
+		movHTTP = origHTTP
+		movLive.Store(origLive)
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = origEntries
+		movNapStopCache.until = origUntil
+		movNapStopCache.mu.Unlock()
+	})
+
+	movHTTP = &http.Client{
+		Transport: movNapRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body: io.NopCloser(strings.NewReader(`[
+					{"idLinea": 129, "trayectos": {"ESTACIO": [{"minutos": "4 min 00 s", "real": "S"}]}}
+				]`)),
+			}, nil
+		}),
+	}
+
+	stop := rtLineStop{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623}
+	res := movNapLiveDepartures(context.Background(), movLleidaAgencyID, stop, "1", "0", time.Now())
+	if res == nil {
+		t.Fatal("expected live Lleida departures even before rtCatalog is loaded")
+	}
+	if got := res.Str("source"); got != "moventis_lleida_unofficial" {
+		t.Fatalf("source = %q, want moventis_lleida_unofficial", got)
+	}
+	if got := res.Str("attribution"); got != lleidaAttribution {
+		t.Fatalf("attribution = %q, want %q", got, lleidaAttribution)
+	}
+	deps, _ := res.Get("departures").([]any)
+	if len(deps) != 1 {
+		t.Fatalf("expected 1 departure, got %d", len(deps))
+	}
+	dep, _ := deps[0].(*Obj)
+	if got := dep.Str("delaySource"); got != "moventis_lleida_unofficial" {
+		t.Fatalf("delaySource = %q, want moventis_lleida_unofficial", got)
+	}
+}
+
+func TestFetchMovNapStopTimes429Backoff(t *testing.T) {
+	origHTTP := movHTTP
+	origLive := movLive.Load()
+	movNapStopCache.mu.Lock()
+	origEntries := movNapStopCache.entries
+	origUntil := movNapStopCache.until
+	movNapStopCache.mu.Unlock()
+	t.Cleanup(func() {
+		movHTTP = origHTTP
+		movLive.Store(origLive)
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = origEntries
+		movNapStopCache.until = origUntil
+		movNapStopCache.mu.Unlock()
+	})
+
+	cases := []struct {
+		name       string
+		retryAfter string
+		wantWait   time.Duration
+	}{
+		{name: "below min clamped", retryAfter: "5", wantWait: movBackoffMin},
+		{name: "within bounds", retryAfter: "120", wantWait: 120 * time.Second},
+		{name: "above max clamped", retryAfter: "9999", wantWait: movBackoffMax},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			movLive.Store(nil)
+			movNapStopCache.mu.Lock()
+			movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+			movNapStopCache.until = time.Time{}
+			movNapStopCache.mu.Unlock()
+
+			poller := &movPoller{}
+			movHTTP = &http.Client{
+				Transport: movNapRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					// Simulate movLive becoming active while fallback request is in flight
+					// so we can assert movLiveBackoff(wait) is called.
+					movLive.Store(poller)
+					h := make(http.Header)
+					h.Set("Retry-After", tc.retryAfter)
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     h,
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}),
+			}
+
+			before := time.Now()
+			_, _, ok := fetchMovNapStopTimes(context.Background(), "10380", 129, false, before)
+			if ok {
+				t.Fatal("expected fetchMovNapStopTimes to fail on HTTP 429")
+			}
+
+			movNapStopCache.mu.Lock()
+			gotCacheUntil := movNapStopCache.until
+			movNapStopCache.mu.Unlock()
+
+			wantMin := before.Add(tc.wantWait - 2*time.Second)
+			wantMax := time.Now().Add(tc.wantWait + 2*time.Second)
+			if gotCacheUntil.Before(wantMin) || gotCacheUntil.After(wantMax) {
+				t.Fatalf("cache until = %v, want within [%v, %v]", gotCacheUntil, wantMin, wantMax)
+			}
+
+			poller.mu.Lock()
+			gotPollerUntil := poller.until
+			gotPollerThrottled := poller.throttledUntil
+			poller.mu.Unlock()
+			if gotPollerUntil.Before(wantMin) || gotPollerUntil.After(wantMax) {
+				t.Fatalf("movLiveBackoff until = %v, want within [%v, %v]", gotPollerUntil, wantMin, wantMax)
+			}
+			if gotPollerThrottled.Before(wantMin) || gotPollerThrottled.After(wantMax) {
+				t.Fatalf("movLiveBackoff throttledUntil = %v, want within [%v, %v]", gotPollerThrottled, wantMin, wantMax)
+			}
+		})
 	}
 }

@@ -228,7 +228,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// Autobusos de Lleida (Moventis): estimate positions from hub/stop live
 		// predictions on moventis.es (unofficial, 60 s cache).
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = lleidaBusLineBuses(ctx, op, code, direction, now)
+		buses = movNapBusLineBuses(ctx, info.ID, op, code, direction, now)
 		cancel()
 		stale = 0
 		source = "moventis_lleida_predictions"
@@ -477,21 +477,8 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			return
 		}
 	}
-	if info.ID == movLleidaAgencyID {
-		// Autobusos de Lleida unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
-		var live *Obj
-		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = lleidaLiveDepartures(ctx, stop, code, direction, now)
-			cancel()
-		})
-		if live != nil {
-			res.json(O("success", true, "data", live))
-			return
-		}
-	}
 	if isMovNapLiveAgency(info.ID) {
-		// Moventis Sarfa/Costa/TCC unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
+		// Moventis Lleida/Sarfa/Costa/TCC unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
 		var live *Obj
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
