@@ -37,6 +37,19 @@ class TransitApp {
     this.targetEtaCache = new Map(); // Client-side SWR target stop ETA cache
     this.TARGET_ETA_TTL_MS = 60000; // 60s target ETA cache TTL
     this.activeRequestSeq = 0; // Monotonic request sequence ID to prevent race conditions
+    this._lineDetailsReq = null; // TransitRequest for /api/line/:id
+    this._targetEtaReq = null; // TransitRequest for /api/line/:id/target-eta
+    this._inFlightRefreshKey = null; // Active (line|dir|stop) key for background poll dedup
+    this._inspectStopReq = null; // TransitRequest for stop modal departures
+    this._inspectStopSeq = 0; // Sequence ID for stop modal departures
+    this._activeInspectStopId = null; // Exact stop ID currently shown in stop modal
+    this._scheduleReq = null; // TransitRequest for /api/line/:id/schedule
+    this._scheduleSeq = 0; // Sequence ID for schedule fetches
+    this._plannerRouteReq = null; // TransitRequest for planner modal /api/mataro/plan
+    this._plannerRouteSeq = 0; // Sequence ID for planner modal route search
+    this._plannerCancelFns = []; // Cancel callbacks for planner autocomplete inputs
+    this._favArrivalReqs = new Map(); // Per-stop TransitRequest map for landing favorites
+    this._favArrivalSeqs = new Map(); // Per-stop sequence map for landing favorites
     this._landingSearchSeq = 0; // Sequence ID for landing search debounce
     this._globalSearchSeq = 0; // Sequence ID for global search debounce
     this._landingSearchAbort = null; // Active AbortController for landing hero stop search
@@ -441,6 +454,13 @@ class TransitApp {
   }
 
   showLandingView() {
+    this.activeRequestSeq = (this.activeRequestSeq || 0) + 1;
+    this._inFlightRefreshKey = null;
+    this._lineDetailsReq?.cancel();
+    this._targetEtaReq?.cancel();
+    this._scheduleSeq = (this._scheduleSeq || 0) + 1;
+    this._scheduleReq?.cancel();
+
     const landingView = document.getElementById('view-landing');
     const activeLineView = document.getElementById('view-active-line');
 
@@ -602,6 +622,8 @@ class TransitApp {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this.activeLineId = String(lineId);
     this.selectedVehicleId = null;
+    this._scheduleSeq = (this._scheduleSeq || 0) + 1;
+    this._scheduleReq?.cancel();
     this._scheduleData = null;
     this._scheduleStopId = '';
     this._scheduleDayType = null;
@@ -774,8 +796,12 @@ class TransitApp {
     }
 
     // 3. Fetch fresh data
-    this.refreshAllData(true).finally(() => {
-      document.querySelectorAll('.btn-direction.loading, .btn-stops-dir-tab.loading').forEach(b => b.classList.remove('loading'));
+    const refreshPromise = this.refreshAllData(true);
+    const expectedSeq = this.activeRequestSeq;
+    refreshPromise.finally(() => {
+      if (this.activeRequestSeq === expectedSeq) {
+        document.querySelectorAll('.btn-direction.loading, .btn-stops-dir-tab.loading').forEach(b => b.classList.remove('loading'));
+      }
     });
   }
 
@@ -1771,8 +1797,24 @@ class TransitApp {
     if (!section || !grid) return;
 
     if (!this.favoriteStops || this.favoriteStops.length === 0) {
+      if (this._favArrivalReqs) {
+        for (const req of this._favArrivalReqs.values()) req.cancel();
+        this._favArrivalReqs.clear();
+      }
+      if (this._favArrivalSeqs) this._favArrivalSeqs.clear();
       section.style.display = 'none';
       return;
+    }
+
+    if (this._favArrivalReqs) {
+      const activeIds = new Set(this.favoriteStops.map(s => String(s.id)));
+      for (const [stopKey, req] of this._favArrivalReqs.entries()) {
+        if (!activeIds.has(stopKey)) {
+          req.cancel();
+          this._favArrivalReqs.delete(stopKey);
+          this._favArrivalSeqs?.delete(stopKey);
+        }
+      }
     }
 
     section.style.display = 'block';
@@ -1815,14 +1857,26 @@ class TransitApp {
 
   async fetchAndRenderFavArrivals(stopId) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const el = document.getElementById(`fav-arrivals-${stopId}`);
-    if (!el) return;
+    const key = String(stopId);
+    if (!document.getElementById(`fav-arrivals-${key}`)) return;
+
+    this._favArrivalReqs ||= new Map();
+    this._favArrivalSeqs ||= new Map();
+    let req = this._favArrivalReqs.get(key);
+    if (!req) {
+      req = this._createRequest();
+      this._favArrivalReqs.set(key, req);
+    }
+    const reqSeq = (this._favArrivalSeqs.get(key) || 0) + 1;
+    this._favArrivalSeqs.set(key, reqSeq);
 
     try {
-      const res = await fetch(`/api/mataro/stop/${stopId}/departures`).then(r => (r.ok ? r.json() : null));
-      const deps = res?.data?.departures || [];
+      const res = await req.json(`/api/mataro/stop/${stopId}/departures`);
+      if (this._favArrivalSeqs.get(key) !== reqSeq) return;
+      const el = document.getElementById(`fav-arrivals-${key}`);
+      if (!el) return;
 
-      if (!document.getElementById(`fav-arrivals-${stopId}`)) return;
+      const deps = res?.data?.departures || [];
 
       if (deps.length === 0) {
         el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.none'))}</div>`;
@@ -1871,8 +1925,11 @@ class TransitApp {
           </div>
         `;
       }).join('');
-    } catch {
-      if (document.getElementById(`fav-arrivals-${stopId}`)) {
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (this._favArrivalSeqs.get(key) !== reqSeq) return;
+      const el = document.getElementById(`fav-arrivals-${key}`);
+      if (el) {
         el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.fallback'))}</div>`;
       }
     }
@@ -2031,20 +2088,71 @@ class TransitApp {
   // 2. DATA REFRESH ENGINE (POLYMORPHIC)
   // ==========================================
 
-  async refreshAllData(shouldFitBounds = false) {
-    if (this._isRefreshingData) return;
-    this._isRefreshingData = true;
+  _createRequest() {
+    if (typeof window !== 'undefined' && typeof window.TransitRequest === 'function') {
+      return new window.TransitRequest();
+    }
+    let generation = 0;
+    let controller = null;
+    return {
+      get controller() { return controller; },
+      cancel() { generation++; controller?.abort(); controller = null; },
+      async json(url) {
+        this.cancel();
+        const gen = generation;
+        controller = new AbortController();
+        const ctrl = controller;
+        try {
+          const res = await fetch(url, { signal: ctrl.signal });
+          if (gen !== generation) {
+            const err = new Error('Obsolete request');
+            err.name = 'AbortError';
+            throw err;
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const body = await res.json();
+          if (gen !== generation) {
+            const err = new Error('Obsolete request');
+            err.name = 'AbortError';
+            throw err;
+          }
+          return body;
+        } finally {
+          if (controller === ctrl) controller = null;
+        }
+      },
+      dispose() { this.cancel(); }
+    };
+  }
+
+  async refreshAllData(shouldFitBounds = false, opts = {}) {
+    const lId = this.activeLineId;
+    const dir = this.activeDirection;
+    if (!lId) return;
+
+    const routeKey = `${lId}_${dir}`;
+    const savedStopId = this.targetStopsByLine[routeKey] || null;
+    const refreshKey = `${lId}|${dir}|${savedStopId ?? ''}`;
+
+    // Background poll ticks skip duplicate work only when an identical
+    // line + direction + target stop refresh is already in flight.
+    if (opts && opts.background) {
+      const hasInFlight = Boolean(this._lineDetailsReq?.controller || this._targetEtaReq?.controller);
+      if (hasInFlight && this._inFlightRefreshKey === refreshKey) {
+        return;
+      }
+    }
+
+    this._lineDetailsReq ||= this._createRequest();
+    this._targetEtaReq ||= this._createRequest();
+
+    const reqSeq = (this.activeRequestSeq = (this.activeRequestSeq || 0) + 1);
+    this._inFlightRefreshKey = refreshKey;
+
     this.secondsRemaining = this.fleetStreamOk ? this.sseRestRefreshSec : this.pollInterval;
     this.updateCountdownLabel();
+
     try {
-      ++this.activeRequestSeq;
-      const lId = this.activeLineId;
-      const dir = this.activeDirection;
-      if (!lId) return;
-
-      const routeKey = `${lId}_${dir}`;
-      const savedStopId = this.targetStopsByLine[routeKey] || null;
-
       // 0. Instant Optimistic Render from in-memory cache if available
       const cached = this.lineCache.get(routeKey);
       if (cached && !this.activeLineData) {
@@ -2056,23 +2164,31 @@ class TransitApp {
       }
 
       // 1. Kick off Line details and Target ETA in parallel
-      const linePromise = fetch(`/api/line/${lId}?direction=${dir}`).then(r => r.json()).catch(() => ({ success: false }));
+      const linePromise = this._lineDetailsReq.json(`/api/line/${lId}?direction=${dir}`);
+      const isRail = Boolean(window.TransitUtils?.isRailLineId?.(lId));
       // Rail lines have no stop ETA yet; their panel is built from the live trains.
-      const etaPromise = window.TransitUtils?.isRailLineId?.(lId)
-        ? Promise.resolve({ success: false })
-        : fetch(`/api/line/${lId}/target-eta?direction=${dir}${savedStopId ? `&stopId=${savedStopId}` : ''}`).then(r => r.json()).catch(() => ({ success: false }));
+      let etaPromise;
+      if (isRail) {
+        this._targetEtaReq.cancel();
+        etaPromise = Promise.resolve({ ok: true, data: { success: false } });
+      } else {
+        const etaUrl = `/api/line/${lId}/target-eta?direction=${dir}${savedStopId ? `&stopId=${savedStopId}` : ''}`;
+        etaPromise = this._targetEtaReq.json(etaUrl)
+          .then(data => ({ ok: true, data }))
+          .catch(err => ({ ok: false, err }));
+      }
 
       // 2. Process Line details immediately (<5ms)
       const lineRes = await linePromise;
 
-      // Guard: Discard stale responses only if user navigated to a different line or direction
-      if (this.activeLineId !== lId || this.activeDirection !== dir) {
+      // Guard: Discard stale responses if superseded or user navigated elsewhere
+      if (reqSeq !== this.activeRequestSeq || this.activeLineId !== lId || this.activeDirection !== dir) {
         return;
       }
 
       let activeTargetId = null;
       let lData = null;
-      if (lineRes.success && lineRes.data) {
+      if (lineRes && lineRes.success && lineRes.data) {
         lData = lineRes.data;
         this.activeLineData = lData;
         const isBoth = this.activeDirection === 'both' || lData.direction === 'both';
@@ -2186,8 +2302,24 @@ class TransitApp {
       }
 
       // 3. Asynchronously handle Target Stop ETA without delaying map transition
-      etaPromise.then(etaRes => {
-        if (this.activeLineId !== lId || this.activeDirection !== dir) return;
+      const expectedTargetStopId = savedStopId ?? activeTargetId;
+      etaPromise.then(etaOutcome => {
+        if (!etaOutcome.ok && etaOutcome.err?.name === 'AbortError') return;
+        const currentSavedStopId = this.targetStopsByLine[routeKey] || null;
+        const currentTargetStopId = currentSavedStopId ?? activeTargetId;
+        if (
+          reqSeq !== this.activeRequestSeq ||
+          this.activeLineId !== lId ||
+          this.activeDirection !== dir ||
+          String(currentSavedStopId ?? '') !== String(savedStopId ?? '') ||
+          String(currentTargetStopId ?? '') !== String(expectedTargetStopId ?? '')
+        ) {
+          return;
+        }
+        if (!etaOutcome.ok) {
+          console.error('Target ETA async handler error:', etaOutcome.err);
+        }
+        const etaRes = etaOutcome.ok ? etaOutcome.data : null;
         const lineContext = this.activeLineData || lData;
         if (etaRes && etaRes.success && etaRes.data) {
           const targetStopId = activeTargetId || etaRes.data.targetStop?.id || savedStopId;
@@ -2210,15 +2342,15 @@ class TransitApp {
           }
         }
       }).catch(err => {
+        if (err?.name === 'AbortError') return;
         console.error('Target ETA async handler error:', err);
       });
 
       this.secondsRemaining = this.fleetStreamOk ? this.sseRestRefreshSec : this.pollInterval;
       this.updateCountdownLabel();
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.error('Data refresh error:', err);
-    } finally {
-      this._isRefreshingData = false;
     }
   }
 
@@ -4243,17 +4375,24 @@ class TransitApp {
     if (!box || !this.activeLineId) return;
     const reqStop = stopId !== null ? String(stopId) : (this._scheduleStopId || '');
     const reqLine = this.activeLineId;
-    if (this._scheduleData && this._scheduleData._reqLine === reqLine && this._scheduleStopId === reqStop) {
+    if (
+      this._scheduleData &&
+      this._scheduleData._reqLine === reqLine &&
+      (this._scheduleData._reqStop ?? '') === reqStop &&
+      this._scheduleStopId === reqStop
+    ) {
+      this._scheduleReq?.cancel();
       this.renderLineSchedule();
       return;
     }
     this._scheduleStopId = reqStop;
+    this._scheduleReq ||= this._createRequest();
+    const reqSeq = (this._scheduleSeq = (this._scheduleSeq || 0) + 1);
     box.innerHTML = `<div class="sched-empty">${this.esc(t('schedule.loading'))}</div>`;
     try {
       const qs = reqStop ? `?stopId=${encodeURIComponent(reqStop)}` : '';
-      const resp = await fetch(`/api/line/${encodeURIComponent(reqLine)}/schedule${qs}`);
-      const json = await resp.json();
-      if (this.activeLineId !== reqLine) return;
+      const json = await this._scheduleReq.json(`/api/line/${encodeURIComponent(reqLine)}/schedule${qs}`);
+      if (this._scheduleSeq !== reqSeq || this.activeLineId !== reqLine || this._scheduleStopId !== reqStop) return;
       const targetBox = this.getActiveScheduleContainer();
       if (!targetBox) return;
       if (!json?.success || !json.data || !Array.isArray(json.data.directions) || json.data.directions.length === 0) {
@@ -4261,6 +4400,7 @@ class TransitApp {
         return;
       }
       json.data._reqLine = reqLine;
+      json.data._reqStop = reqStop;
       this._scheduleData = json.data;
       if (!this._scheduleDayType) {
         this._scheduleDayType = json.data.todayDayType || 'weekday';
@@ -4270,9 +4410,10 @@ class TransitApp {
         this._scheduleDir = String((matchActive || json.data.directions[0]).direction);
       }
       this.renderLineSchedule();
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
       const targetBox = this.getActiveScheduleContainer();
-      if (this.activeLineId === reqLine && targetBox) {
+      if (this._scheduleSeq === reqSeq && this.activeLineId === reqLine && this._scheduleStopId === reqStop && targetBox) {
         targetBox.innerHTML = `<div class="sched-empty">${this.esc(t('schedule.unavailable'))}</div>`;
       }
     }
@@ -5411,6 +5552,18 @@ class TransitApp {
     }
 
     // Silent background fetch / SWR revalidation
+    this._inspectStopReq ||= this._createRequest();
+    const reqSeq = (this._inspectStopSeq = (this._inspectStopSeq || 0) + 1);
+    const reqStopId = String(stopId);
+    const reqLineId = this.activeLineId;
+    this._activeInspectStopId = reqStopId;
+
+    const isCurrentInspect = () => (
+      this._inspectStopSeq === reqSeq &&
+      this._activeInspectStopId === reqStopId &&
+      modal.classList.contains('active')
+    );
+
     try {
       let fetchDirection = this.activeDirection || '0';
       if (String(fetchDirection) === 'both' && this._resolvedStopDirection) {
@@ -5419,11 +5572,13 @@ class TransitApp {
       const endpoint = this.activeLineId
         ? `/api/line/${this.activeLineId}/stop/${stopId}/departures?direction=${fetchDirection}`
         : `/api/mataro/stop/${stopId}/departures`;
-      const res = await fetch(endpoint).then(r => r.json());
+      const res = await this._inspectStopReq.json(endpoint);
+
+      if (!isCurrentInspect()) return;
 
       // A rail station whose timetable cannot be read: say so, rather than
       // an error or an empty board, which would read as "no trains".
-      if (!(res.success && res.data) && window.TransitUtils?.isRailLineId?.(this.activeLineId)) {
+      if (!(res.success && res.data) && window.TransitUtils?.isRailLineId?.(reqLineId)) {
         if (listEl) listEl.innerHTML = `<p class="rail-departures-note">${this.esc(t('inspect.railError'))}</p>`;
         if (countBadge) countBadge.textContent = '—';
         return;
@@ -5437,12 +5592,12 @@ class TransitApp {
         }
         this.stopDeparturesCache.set(stopCacheKey, { ts: Date.now(), data: res.data });
 
-        // If modal is still open and displaying this stop, update seamlessly
-        if (modal.classList.contains('active') && subEl && subEl.textContent.includes(String(displayCode))) {
-          this.renderModalDepartures(res.data, stopId, currIndex, stopsList);
-        }
+        // Modal is still open and displaying this exact stop and request generation
+        this.renderModalDepartures(res.data, stopId, currIndex, stopsList);
       }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
+      if (!isCurrentInspect()) return;
       console.error('Stop departures fetch error:', e);
       if (!cachedEntry && listEl) {
         listEl.innerHTML = `<div style="color:var(--danger); font-size:0.85rem;">${this.esc(t('inspect.fetchError'))}</div>`;
@@ -6572,6 +6727,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   // ==========================================
 
   closeStopModal() {
+    this._inspectStopSeq = (this._inspectStopSeq || 0) + 1;
+    this._activeInspectStopId = null;
+    this._inspectStopReq?.cancel();
     this._closeModalBackdrop(document.getElementById('stop-modal-backdrop'));
   }
 
@@ -7766,7 +7924,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     if (this.fleetPollTimer || !this.activeLineId) return;
     this.fleetPollTimer = setInterval(() => {
       if (!this.isTabVisible) return;
-      this.refreshAllData(false);
+      this.refreshAllData(false, { background: true });
     }, this.pollInterval * 1000);
   }
 
@@ -7804,7 +7962,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       if (this.secondsRemaining <= 0) {
         this.secondsRemaining = effectiveInterval;
         this.updateCountdownLabel();
-        this.refreshAllData(false);
+        this.refreshAllData(false, { background: true });
         this.checkUpstreamStatus();
       } else {
         this.updateCountdownLabel();
@@ -7935,6 +8093,19 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   // JOURNEY PLANNER ("COM ANAR-HI")
   // ==========================================
 
+  cancelPlannerRequests() {
+    this._plannerRouteSeq = (this._plannerRouteSeq || 0) + 1;
+    this._plannerRouteReq?.cancel();
+    if (Array.isArray(this._plannerCancelFns)) {
+      for (const fn of this._plannerCancelFns) fn();
+    }
+  }
+
+  closePlannerModal() {
+    this.cancelPlannerRequests();
+    this._closeModalBackdrop(document.getElementById('planner-modal-backdrop'));
+  }
+
   setupPlannerEvents() {
     const modal = document.getElementById('planner-modal-backdrop');
     const openBtns = [document.getElementById('btn-header-planner'), document.getElementById('btn-hero-planner')];
@@ -7945,18 +8116,19 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     const destInput = document.getElementById('planner-dest-input');
     const originGeoBtn = document.getElementById('btn-planner-origin-geo');
     const resultsContainer = document.getElementById('planner-results-container');
+    this._plannerCancelFns = [];
 
     openBtns.forEach(b => {
       if (b && b.tagName !== 'A') {
         b.addEventListener('click', (e) => {
           e.preventDefault();
-          this._openModalBackdrop(modal, originInput);
+          this._openModalBackdrop(modal, originInput, { onClose: () => this.closePlannerModal() });
         });
       }
     });
 
     closeBtn?.addEventListener('click', () => {
-      this._closeModalBackdrop(modal);
+      this.closePlannerModal();
     });
 
     const backToPlannerBtn = document.getElementById('btn-itinerary-back-to-planner');
@@ -7964,7 +8136,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     const floatingBar = document.getElementById('itinerary-floating-bar');
 
     backToPlannerBtn?.addEventListener('click', () => {
-      this._openModalBackdrop(modal, originInput);
+      this._openModalBackdrop(modal, originInput, { onClose: () => this.closePlannerModal() });
     });
 
     closeItineraryBtn?.addEventListener('click', () => {
@@ -7980,11 +8152,14 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     });
 
     modal?.addEventListener('click', (e) => {
-      if (e.target === modal) modal.classList.remove('active');
+      if (e.target === modal) this.closePlannerModal();
     });
 
     swapBtn?.addEventListener('click', (e) => {
       e.preventDefault();
+      if (Array.isArray(this._plannerCancelFns)) {
+        for (const fn of this._plannerCancelFns) fn();
+      }
       if (originInput && destInput) {
         const tmp = originInput.value;
         originInput.value = destInput.value;
@@ -8031,6 +8206,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         return;
       }
 
+      if (Array.isArray(this._plannerCancelFns)) {
+        for (const fn of this._plannerCancelFns) fn();
+      }
+
       if (resultsContainer) {
         resultsContainer.innerHTML = `<div style="text-align:center; padding:2rem;"><span class="loading-spinner-inline"></span> ${this.esc(t('plannerModal.calculating'))}</div>`;
       }
@@ -8049,18 +8228,13 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         url += `&toLat=${this._plannerDestCoords.lat}&toLon=${this._plannerDestCoords.lon}`;
       }
 
-      try {
-        const fetchRes = await fetch(url);
-        if (!fetchRes.ok) {
-          let serverMsg = t('plannerModal.httpError', { status: fetchRes.status });
-          try {
-            const errBody = await fetchRes.json();
-            if (errBody.error) serverMsg = errBody.error;
-          } catch {}
-          throw new Error(serverMsg);
-        }
+      this._plannerRouteReq ||= this._createRequest();
+      const reqSeq = (this._plannerRouteSeq = (this._plannerRouteSeq || 0) + 1);
 
-        const res = await fetchRes.json();
+      try {
+        const res = await this._plannerRouteReq.json(url, { parseErrorBody: true });
+        if (this._plannerRouteSeq !== reqSeq || (modal && !modal.classList.contains('active'))) return;
+
         if (!res.success || !res.itineraries || res.itineraries.length === 0) {
           if (resultsContainer) {
             resultsContainer.innerHTML = `
@@ -8077,6 +8251,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
         this.renderPlannerResults(res.itineraries, res.originStop, res.destStop);
       } catch (err) {
+        if (err?.name === 'AbortError') return;
+        if (this._plannerRouteSeq !== reqSeq || (modal && !modal.classList.contains('active'))) return;
+
         let errTitle = t('plannerModal.errConnectTitle');
         let errDetail = t('plannerModal.errConnectDetail');
 
@@ -8086,6 +8263,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         } else if (err.name === 'TypeError' && String(err.message).toLowerCase().includes('fetch')) {
           errTitle = t('plannerModal.errUnavailableTitle');
           errDetail = t('plannerModal.errUnavailableDetail');
+        } else if (err.body && (err.body.error || err.body.message)) {
+          errDetail = err.body.error || err.body.message;
+        } else if (err.status) {
+          errDetail = t('plannerModal.httpError', { status: err.status });
         } else if (err.message) {
           errDetail = err.message;
         }
@@ -8117,9 +8298,22 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     const dropdown = document.getElementById(dropdownId);
     if (!dropdown) return null;
     let debounceTimer = null;
+    const acReq = this._createRequest();
+    let acSeq = 0;
+
+    const cancelPending = () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+      acSeq++;
+      acReq.cancel();
+    };
+
+    this._plannerCancelFns ||= [];
+    this._plannerCancelFns.push(cancelPending);
 
     const selectItem = (item) => {
       if (!item) return;
+      cancelPending();
       const isStreet = item.getAttribute('data-type') === 'street';
       const id = item.getAttribute('data-id');
       const name = item.getAttribute('data-name');
@@ -8167,7 +8361,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     };
 
     inputEl.addEventListener('input', () => {
-      clearTimeout(debounceTimer);
+      cancelPending();
       delete inputEl.dataset.stopId;
       delete inputEl.dataset.direction;
       delete inputEl.dataset.lat;
@@ -8179,7 +8373,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         return;
       }
 
+      const reqSeq = ++acSeq;
+      const reqQuery = q;
       debounceTimer = setTimeout(async () => {
+        if (acSeq !== reqSeq || inputEl.value.trim().toLowerCase() !== reqQuery) return;
         const seen = new Set();
         const matches = [];
 
@@ -8201,7 +8398,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         }
 
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`).then(r => r.json());
+          const res = await acReq.json(`/api/search/stops?q=${encodeURIComponent(q)}`);
+          if (acSeq !== reqSeq || inputEl.value.trim().toLowerCase() !== reqQuery) return;
           const stops = Array.isArray(res.stops)
             ? res.stops
             : (Array.isArray(res.results)
@@ -8233,7 +8431,11 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
               });
             }
           }
-        } catch {}
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+
+        if (acSeq !== reqSeq || inputEl.value.trim().toLowerCase() !== reqQuery) return;
 
         if (matches.length === 0) {
           const emptyMsg = t('plan.noStopsOrStreets');
