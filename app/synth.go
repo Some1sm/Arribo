@@ -319,10 +319,16 @@ func compileStopDepartures(opt *Obj) []*Obj {
 		rawLive = l
 	}
 
+	type liveDedupEntry struct {
+		dep         *Obj
+		depMin      float64
+		aimedMin    float64
+		hasExplicit bool
+	}
+
 	// 1. live departures
 	var live []*Obj
-	var liveMin, liveAimed []float64
-	var liveExplicit []bool
+	var liveDedup []liveDedupEntry
 	for _, rv := range rawLive {
 		raw, _ := rv.(*Obj)
 		if raw == nil {
@@ -391,43 +397,31 @@ func compileStopDepartures(opt *Obj) []*Obj {
 		}
 
 		if hasDep {
-			liveMin = append(liveMin, depMin)
+			am := depMin
 			if hasAimed {
-				liveAimed = append(liveAimed, aimedMin)
-			} else {
-				liveAimed = append(liveAimed, depMin)
+				am = aimedMin
 			}
-			liveExplicit = append(liveExplicit, hasExplicit)
+			liveDedup = append(liveDedup, liveDedupEntry{
+				dep:         std,
+				depMin:      depMin,
+				aimedMin:    am,
+				hasExplicit: hasExplicit,
+			})
 		}
 		live = append(live, std)
 	}
 
-	// isDuplicateWithLive indexes `live` with the position in the
-	// minutes-of-day arrays, exactly as the JavaScript does (the two only line
-	// up when every live departure had a parseable time).
 	isDuplicateWithLive := func(schedMin float64) bool {
-		for i := range liveMin {
-			if i < len(live) {
-				d := live[i]
-				if d.Bool("_isSynthetic") || (!d.Bool("isRealTime") && !d.Bool("isEstimated")) {
-					continue
-				}
-			} else {
-				// live[i] is undefined: `undefined?.isRealTime` is falsy -> skipped
+		for _, entry := range liveDedup {
+			d := entry.dep
+			if d.Bool("_isSynthetic") || (!d.Bool("isRealTime") && !d.Bool("isEstimated")) {
 				continue
 			}
-			lm := liveMin[i]
-			if liveExplicit[i] {
-				diff := math.Abs(liveAimed[i] - schedMin)
-				if diff > 720 {
-					diff = 1440 - diff
-				}
-				if diff <= dupWin {
-					return true
-				}
-				continue
+			targetMin := entry.depMin
+			if entry.hasExplicit {
+				targetMin = entry.aimedMin
 			}
-			diff := math.Abs(lm - schedMin)
+			diff := math.Abs(targetMin - schedMin)
 			if diff > 720 {
 				diff = 1440 - diff
 			}
