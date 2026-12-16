@@ -8,13 +8,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -235,7 +236,7 @@ func (c *ReportCache) getReportFilesForHours(h int) []reportFile {
 		}
 		out = append(out, reportFile{f, full, float64(st.ModTime().UnixNano()) / 1e6})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].mtime > out[j].mtime })
+	slices.SortStableFunc(out, func(a, b reportFile) int { return cmp.Compare(b.mtime, a.mtime) })
 	return out
 }
 

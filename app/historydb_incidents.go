@@ -4,11 +4,12 @@ package main
 // _signalEvidence, _buildEdgeCases, _snapshotTrail, _delayDataQuality.
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -500,7 +501,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 		for _, k := range byBus.Keys() {
 			cur, _ := byBus.Get(k)
-			list := append([]*Obj(nil), cur.([]*Obj)...)
+			list := slices.Clone(cur.([]*Obj))
 			sortObjs(list, func(a, b *Obj) float64 { return a.Num("timestamp") - b.Num("timestamp") })
 			var prev *Obj
 			for _, r := range list {
@@ -556,7 +557,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 		return deduped
 	}
-	assignTrips(append(append([]*Obj(nil), regularCandidates...), investigationCandidates...))
+	assignTrips(slices.Concat(regularCandidates, investigationCandidates))
 	assignTrips(allAnomalyCandidates)
 	dedupedRegular := dedupe(regularCandidates, limitNum)
 	dedupedInvestigation := dedupe(investigationCandidates, limitNum)
@@ -625,9 +626,11 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 	}
 	clusterRowsDesc = nil
-	sort.SliceStable(clusterRows, func(i, j int) bool {
-		a, b := clusterRows[i], clusterRows[j]
-		return orF(float64(localeCompareJS(jsString(a.lineCode), jsString(b.lineCode), false)), a.ts-b.ts) < 0
+	slices.SortStableFunc(clusterRows, func(a, b *incRow) int {
+		return cmp.Or(
+			localeCompareJS(jsString(a.lineCode), jsString(b.lineCode), false),
+			cmp.Compare(a.ts, b.ts),
+		)
 	})
 
 	byLine := newJSMap()
@@ -822,16 +825,19 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 	}
 	totalClusters := float64(len(ranked))
-	sort.SliceStable(ranked, func(i, j int) bool {
-		a, b := ranked[i], ranked[j]
-		var ar, br float64
+	slices.SortStableFunc(ranked, func(a, b rankedCluster) int {
+		var ar, br int
 		if a.isRelink {
 			ar = 1
 		}
 		if b.isRelink {
 			br = 1
 		}
-		return orF(orF(ar-br, b.track.maxDelay-a.track.maxDelay), b.track.sampleCount-a.track.sampleCount) < 0
+		return cmp.Or(
+			cmp.Compare(ar, br),
+			cmp.Compare(b.track.maxDelay, a.track.maxDelay),
+			cmp.Compare(b.track.sampleCount, a.track.sampleCount),
+		)
 	})
 	kept := ranked
 	if float64(len(kept)) > limitNum {
@@ -1193,7 +1199,9 @@ func sliceTrajectoryRows(all []trajRow, fromTs, toTs float64, lineCode string) [
 	if len(all) == 0 {
 		return nil
 	}
-	lo := sort.Search(len(all), func(i int) bool { return all[i].ts >= fromTs })
+	lo, _ := slices.BinarySearchFunc(all, fromTs, func(a trajRow, target float64) int {
+		return cmp.Compare(a.ts, target)
+	})
 	var out []trajRow
 	for i := lo; i < len(all); i++ {
 		r := all[i]
@@ -1305,8 +1313,18 @@ func selectFallbackCandidates(byLine map[string][]fallbackRow, lkWithL, lkNoL st
 	if lkNoL != lkWithL {
 		b = byLine[lkNoL]
 	}
-	ia := sort.Search(len(a), func(i int) bool { return a[i].ts > afterTs })
-	ib := sort.Search(len(b), func(i int) bool { return b[i].ts > afterTs })
+	ia, _ := slices.BinarySearchFunc(a, afterTs, func(r fallbackRow, target float64) int {
+		if r.ts > target {
+			return 1
+		}
+		return -1
+	})
+	ib, _ := slices.BinarySearchFunc(b, afterTs, func(r fallbackRow, target float64) int {
+		if r.ts > target {
+			return 1
+		}
+		return -1
+	})
 	out := make([]fallbackRow, 0, 10)
 	for len(out) < 10 {
 		hasA := ia < len(a) && a[ia].ts <= maxTs
@@ -1781,7 +1799,9 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 			trailFrom := c.Num("fromTs") - snapshotContextMs
 			trailTo := c.Num("toTs") + snapshotContextMs
 			if snaps := snapsByVeh[vid]; len(snaps) > 0 && isFinite(trailFrom) && isFinite(trailTo) && trailTo >= trailFrom {
-				lo := sort.Search(len(snaps), func(i int) bool { return snaps[i].ts >= trailFrom })
+				lo, _ := slices.BinarySearchFunc(snaps, trailFrom, func(s snapPoint, target float64) int {
+					return cmp.Compare(s.ts, target)
+				})
 				for i := lo; i < len(snaps) && snaps[i].ts <= trailTo; i++ {
 					n++
 					if n >= 50 {
@@ -1826,7 +1846,9 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 			}
 			rtSnaps := 0
 			if snaps := snapsByVeh[vid]; len(snaps) > 0 {
-				lo := sort.Search(len(snaps), func(i int) bool { return snaps[i].ts >= sigFrom })
+				lo, _ := slices.BinarySearchFunc(snaps, sigFrom, func(s snapPoint, target float64) int {
+					return cmp.Compare(s.ts, target)
+				})
 				for i := lo; i < len(snaps) && snaps[i].ts <= sigTo; i++ {
 					if snaps[i].isRealtime {
 						rtSnaps++

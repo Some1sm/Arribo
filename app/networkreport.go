@@ -14,8 +14,9 @@ package main
 // buses (GPS gaps, the operator-vs-GPS contrast) is not invented here.
 
 import (
+	"cmp"
 	"errors"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -207,13 +208,11 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 		for code, la := range oa.lines {
 			lineEntries = append(lineEntries, lineEntry{code: code, agg: la})
 		}
-		sort.Slice(lineEntries, func(i, j int) bool {
-			ai := lineEntries[i].agg.delaySum / lineEntries[i].agg.visits
-			aj := lineEntries[j].agg.delaySum / lineEntries[j].agg.visits
-			if ai != aj {
-				return ai > aj
-			}
-			return lineEntries[i].code < lineEntries[j].code
+		slices.SortFunc(lineEntries, func(a, b lineEntry) int {
+			return cmp.Or(
+				cmp.Compare(b.agg.delaySum/b.agg.visits, a.agg.delaySum/a.agg.visits),
+				cmp.Compare(a.code, b.code),
+			)
 		})
 		cancelled, cancelledByLine := h.railCancelCounts(op.ID, cutoff, float64(nowMs()))
 		stats.Set("cancelled", cancelled)
@@ -241,19 +240,13 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 				stopEntries = append(stopEntries, sa)
 			}
 		}
-		sort.Slice(stopEntries, func(i, j int) bool {
-			ai := stopEntries[i].agg.delaySum / stopEntries[i].agg.visits
-			aj := stopEntries[j].agg.delaySum / stopEntries[j].agg.visits
-			if ai != aj {
-				return ai > aj
-			}
-			if stopEntries[i].agg.maxDelay != stopEntries[j].agg.maxDelay {
-				return stopEntries[i].agg.maxDelay > stopEntries[j].agg.maxDelay
-			}
-			if stopEntries[i].line != stopEntries[j].line {
-				return stopEntries[i].line < stopEntries[j].line
-			}
-			return stopEntries[i].stop < stopEntries[j].stop
+		slices.SortFunc(stopEntries, func(a, b *netStopAgg) int {
+			return cmp.Or(
+				cmp.Compare(b.agg.delaySum/b.agg.visits, a.agg.delaySum/a.agg.visits),
+				cmp.Compare(b.agg.maxDelay, a.agg.maxDelay),
+				cmp.Compare(a.line, b.line),
+				cmp.Compare(a.stop, b.stop),
+			)
 		})
 		if len(stopEntries) > railNetworkStops {
 			stopEntries = stopEntries[:railNetworkStops]
@@ -341,13 +334,16 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 	}
 	ops = append(ops, liveDelaysLive.networkReports(hours, feeds, time.UnixMilli(nowMs()))...)
 	// Operators with no visits in the period come last, in registry order.
-	sort.SliceStable(ops, func(i, j int) bool {
-		vi := jsNumber(field(field(ops[i], "agencyStats"), "totalVisits"))
-		vj := jsNumber(field(field(ops[j], "agencyStats"), "totalVisits"))
+	slices.SortStableFunc(ops, func(a, b any) int {
+		vi := jsNumber(field(field(a, "agencyStats"), "totalVisits"))
+		vj := jsNumber(field(field(b, "agencyStats"), "totalVisits"))
 		if (vi > 0) != (vj > 0) {
-			return vi > 0
+			if vi > 0 {
+				return -1
+			}
+			return 1
 		}
-		return vi > vj
+		return cmp.Compare(vj, vi)
 	})
 	return O("hours", hours, "generatedAt", float64(nowMs()), "operators", ops), nil
 }

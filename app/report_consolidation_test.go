@@ -1,10 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,7 +139,7 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 		}
 		return float64(localeCompareJS(jsString(or(a.Get("lineCode"), "")), jsString(or(b.Get("lineCode"), "")), true))
 	})
-	rankingBestPunctuality := append([]*Obj(nil), rankingMostDelayed...)
+	rankingBestPunctuality := slices.Clone(rankingMostDelayed)
 	sortObjs(rankingBestPunctuality, punctualityCmp)
 	if len(rankingBestPunctuality) > 1000 {
 		rankingBestPunctuality = rankingBestPunctuality[:1000]
@@ -682,7 +683,7 @@ func legacyMonthlyReport(db *HistoryDB, monthStr any) (*Obj, error) {
 		c.Set("avgDelayMins", jsRound(jsNumber(or(r.Get("avgDelayMins"), 0.0))*10)/10)
 		if s, ok := r.Get("linesServed").(string); ok && s != "" {
 			parts := strings.Split(s, ",")
-			sort.Strings(parts)
+			slices.Sort(parts)
 			c.Set("linesServed", strings.Join(parts, ","))
 		}
 		worstStops = append(worstStops, c)
@@ -900,13 +901,16 @@ func legacyNetworkReport(h *HistoryDB, hours float64, feeds map[string]*Obj, sch
 		))
 	}
 	ops = append(ops, liveDelaysLive.networkReports(hours, feeds, time.UnixMilli(nowMs()))...)
-	sort.SliceStable(ops, func(i, j int) bool {
-		vi := jsNumber(field(field(ops[i], "agencyStats"), "totalVisits"))
-		vj := jsNumber(field(field(ops[j], "agencyStats"), "totalVisits"))
+	slices.SortStableFunc(ops, func(a, b any) int {
+		vi := jsNumber(field(field(a, "agencyStats"), "totalVisits"))
+		vj := jsNumber(field(field(b, "agencyStats"), "totalVisits"))
 		if (vi > 0) != (vj > 0) {
-			return vi > 0
+			if vi > 0 {
+				return -1
+			}
+			return 1
 		}
-		return vi > vj
+		return cmp.Compare(vj, vi)
 	})
 	return O("hours", hours, "generatedAt", float64(nowMs()), "operators", ops), nil
 }
@@ -982,11 +986,11 @@ func legacyFindPhantomStretches(db *HistoryDB, sc lineScope) (*phantomStretches,
 			v, _ := found.Get(k)
 			p.jumps = append(p.jumps, v.(*Obj))
 		}
-		sort.SliceStable(p.jumps, func(i, j int) bool {
-			if c := localeCompareJS(jsString(p.jumps[i].Get("vehicleId")), jsString(p.jumps[j].Get("vehicleId")), false); c != 0 {
-				return c < 0
-			}
-			return p.jumps[i].Num("jumpTs") < p.jumps[j].Num("jumpTs")
+		slices.SortStableFunc(p.jumps, func(a, b *Obj) int {
+			return cmp.Or(
+				localeCompareJS(jsString(a.Get("vehicleId")), jsString(b.Get("vehicleId")), false),
+				cmp.Compare(a.Num("jumpTs"), b.Num("jumpTs")),
+			)
 		})
 	}
 	if p.backs, err = h.findBackwardLegsDB(sc); err != nil {

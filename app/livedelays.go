@@ -12,12 +12,13 @@ package main
 // and the Comparison by Operator table without touching SQLite.
 
 import (
+	"cmp"
 	"encoding/json"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -469,13 +470,11 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		for c, a := range byLine {
 			lItems = append(lItems, lineItem{c, a})
 		}
-		sort.Slice(lItems, func(i, j int) bool {
-			ai := lItems[i].a.sum / float64(lItems[i].a.n)
-			aj := lItems[j].a.sum / float64(lItems[j].a.n)
-			if ai != aj {
-				return ai > aj
-			}
-			return lItems[i].code < lItems[j].code
+		slices.SortFunc(lItems, func(a, b lineItem) int {
+			return cmp.Or(
+				cmp.Compare(b.a.sum/float64(b.a.n), a.a.sum/float64(a.a.n)),
+				cmp.Compare(a.code, b.code),
+			)
 		})
 		lineRows := make([]any, 0, len(lItems))
 		for _, it := range lItems {
@@ -498,13 +497,11 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 				sItems = append(sItems, stopItem{nm, a})
 			}
 		}
-		sort.Slice(sItems, func(i, j int) bool {
-			ai := sItems[i].a.sum / float64(sItems[i].a.n)
-			aj := sItems[j].a.sum / float64(sItems[j].a.n)
-			if ai != aj {
-				return ai > aj
-			}
-			return sItems[i].name < sItems[j].name
+		slices.SortFunc(sItems, func(a, b stopItem) int {
+			return cmp.Or(
+				cmp.Compare(b.a.sum/float64(b.a.n), a.a.sum/float64(a.a.n)),
+				cmp.Compare(a.name, b.name),
+			)
 		})
 		if len(sItems) > 10 {
 			sItems = sItems[:10]
@@ -638,7 +635,7 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 	for h := range byHour {
 		hourKeys = append(hourKeys, h)
 	}
-	sort.Ints(hourKeys)
+	slices.Sort(hourKeys)
 	hourRows := make([]any, 0, len(hourKeys))
 	for _, h := range hourKeys {
 		a := byHour[h]
@@ -798,8 +795,8 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 		for c, a := range byLine {
 			lItems = append(lItems, lineItem{c, a})
 		}
-		sort.Slice(lItems, func(i, j int) bool {
-			return lItems[i].a.sum/float64(lItems[i].a.n) > lItems[j].a.sum/float64(lItems[j].a.n)
+		slices.SortFunc(lItems, func(a, b lineItem) int {
+			return cmp.Compare(b.a.sum/float64(b.a.n), a.a.sum/float64(a.a.n))
 		})
 		lines := make([]any, 0, len(lItems))
 		for _, it := range lItems {
@@ -825,8 +822,8 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 				sItems = append(sItems, stopItem{k, a})
 			}
 		}
-		sort.Slice(sItems, func(i, j int) bool {
-			return sItems[i].a.sum/float64(sItems[i].a.n) > sItems[j].a.sum/float64(sItems[j].a.n)
+		slices.SortFunc(sItems, func(a, b stopItem) int {
+			return cmp.Compare(b.a.sum/float64(b.a.n), a.a.sum/float64(a.a.n))
 		})
 		if len(sItems) > railNetworkStops {
 			sItems = sItems[:railNetworkStops]

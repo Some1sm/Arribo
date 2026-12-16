@@ -4,11 +4,12 @@ package main
 // getAnomalyContext.
 
 import (
+	"cmp"
 	"errors"
 	"log"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 )
 
 // orF is JS `a || b` for numbers (0 and NaN are falsy).
@@ -20,8 +21,17 @@ func orF(a, b float64) float64 {
 }
 
 // sortObjs is Array.prototype.sort with a comparator (stable, like V8).
-func sortObjs(list []*Obj, cmp func(a, b *Obj) float64) {
-	sort.SliceStable(list, func(i, j int) bool { return cmp(list[i], list[j]) < 0 })
+func sortObjs(list []*Obj, cmpFn func(a, b *Obj) float64) {
+	slices.SortStableFunc(list, func(a, b *Obj) int {
+		d := cmpFn(a, b)
+		if d < 0 {
+			return -1
+		}
+		if d > 0 {
+			return 1
+		}
+		return 0
+	})
 }
 
 // valueKey stands in for JSON.stringify of a SQLite value inside a
@@ -365,12 +375,15 @@ func (ca *compAccumulator) build() (*Obj, error) {
 	}
 	sortObjs(byLine, func(a, b *Obj) float64 { return lineNum(a) - lineNum(b) })
 
-	hourOrder := append([]compHourKey(nil), ca.hourOrder...)
-	sort.Slice(hourOrder, func(i, j int) bool {
-		if hourOrder[i].valid != hourOrder[j].valid {
-			return !hourOrder[i].valid
+	hourOrder := slices.Clone(ca.hourOrder)
+	slices.SortFunc(hourOrder, func(a, b compHourKey) int {
+		if a.valid != b.valid {
+			if !a.valid {
+				return -1
+			}
+			return 1
 		}
-		return hourOrder[i].n < hourOrder[j].n
+		return cmp.Compare(a.n, b.n)
 	})
 	byHour := make([]any, 0, len(hourOrder))
 	for _, hk := range hourOrder {
@@ -788,13 +801,11 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 			lineAggList = append(lineAggList, la)
 		}
 	}
-	sort.Slice(lineAggList, func(i, j int) bool {
-		ai := lineAggList[i].delaySum / lineAggList[i].cnt
-		aj := lineAggList[j].delaySum / lineAggList[j].cnt
-		if ai != aj {
-			return ai > aj
-		}
-		return sqlValCmp(lineAggList[i].lineCode, lineAggList[j].lineCode) < 0
+	slices.SortFunc(lineAggList, func(a, b *journalismLineAgg) int {
+		return cmp.Or(
+			cmp.Compare(b.delaySum/b.cnt, a.delaySum/a.cnt),
+			sqlValCmp(a.lineCode, b.lineCode),
+		)
 	})
 	if len(lineAggList) > 2000 {
 		lineAggList = lineAggList[:2000]
@@ -856,7 +867,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		return float64(localeCompareJS(jsString(or(a.Get("lineCode"), "")), jsString(or(b.Get("lineCode"), "")), true))
 	})
 
-	rankingBestPunctuality := append([]*Obj(nil), rankingMostDelayed...)
+	rankingBestPunctuality := slices.Clone(rankingMostDelayed)
 	sortObjs(rankingBestPunctuality, punctualityCmp)
 	if len(rankingBestPunctuality) > 1000 {
 		rankingBestPunctuality = rankingBestPunctuality[:1000]
@@ -869,13 +880,11 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 			agencyAggList = append(agencyAggList, aa)
 		}
 	}
-	sort.Slice(agencyAggList, func(i, j int) bool {
-		ai := agencyAggList[i].delaySum / agencyAggList[i].cnt
-		aj := agencyAggList[j].delaySum / agencyAggList[j].cnt
-		if ai != aj {
-			return ai > aj
-		}
-		return sqlValCmp(agencyAggList[i].agency, agencyAggList[j].agency) < 0
+	slices.SortFunc(agencyAggList, func(a, b *journalismAgencyAgg) int {
+		return cmp.Or(
+			cmp.Compare(b.delaySum/b.cnt, a.delaySum/a.cnt),
+			sqlValCmp(a.agency, b.agency),
+		)
 	})
 	var agencyStats []*Obj
 	for _, aa := range agencyAggList {
@@ -915,25 +924,15 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	for _, sha := range scan.stopHours {
 		stopHourList = append(stopHourList, sha)
 	}
-	sort.Slice(stopHourList, func(i, j int) bool {
-		a, b := stopHourList[i], stopHourList[j]
-		if a.hourOfDay != b.hourOfDay {
-			return a.hourOfDay < b.hourOfDay
-		}
-		aa, ba := sqlRound1(a.delaySum/a.cnt), sqlRound1(b.delaySum/b.cnt)
-		if aa != ba {
-			return aa > ba
-		}
-		if a.cnt != b.cnt {
-			return a.cnt > b.cnt
-		}
-		if c := sqlValCmp(a.agency, b.agency); c != 0 {
-			return c < 0
-		}
-		if c := sqlValCmp(a.recordedLineId, b.recordedLineId); c != 0 {
-			return c < 0
-		}
-		return sqlValCmp(a.stopId, b.stopId) < 0
+	slices.SortFunc(stopHourList, func(a, b *journalismStopHourAgg) int {
+		return cmp.Or(
+			cmp.Compare(a.hourOfDay, b.hourOfDay),
+			cmp.Compare(sqlRound1(b.delaySum/b.cnt), sqlRound1(a.delaySum/a.cnt)),
+			cmp.Compare(b.cnt, a.cnt),
+			sqlValCmp(a.agency, b.agency),
+			sqlValCmp(a.recordedLineId, b.recordedLineId),
+			sqlValCmp(a.stopId, b.stopId),
+		)
 	})
 	stopHoursMap := map[string][]*Obj{}
 	hourlyStopsMap := map[string][]*Obj{}
@@ -967,22 +966,14 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 			allStopList = append(allStopList, sa)
 		}
 	}
-	sort.Slice(allStopList, func(i, j int) bool {
-		a, b := allStopList[i], allStopList[j]
-		aa, ba := a.delaySum/a.cnt, b.delaySum/b.cnt
-		if aa != ba {
-			return aa > ba
-		}
-		if a.maxDelay != b.maxDelay {
-			return a.maxDelay > b.maxDelay
-		}
-		if c := sqlValCmp(a.agency, b.agency); c != 0 {
-			return c < 0
-		}
-		if c := sqlValCmp(a.recordedLineId, b.recordedLineId); c != 0 {
-			return c < 0
-		}
-		return sqlValCmp(a.stopId, b.stopId) < 0
+	slices.SortFunc(allStopList, func(a, b *journalismStopAgg) int {
+		return cmp.Or(
+			cmp.Compare(b.delaySum/b.cnt, a.delaySum/a.cnt),
+			cmp.Compare(b.maxDelay, a.maxDelay),
+			sqlValCmp(a.agency, b.agency),
+			sqlValCmp(a.recordedLineId, b.recordedLineId),
+			sqlValCmp(a.stopId, b.stopId),
+		)
 	})
 	var allStopDelays []*Obj
 	for _, sa := range allStopList {

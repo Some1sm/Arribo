@@ -4,8 +4,9 @@ package main
 // bus around a clicked delay. Pure: no database, no clock.
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -219,7 +220,7 @@ func buildIncidentRun(rows []*Obj, opt IncidentRunOpts) *IncidentRun {
 		}
 		sorted = append(sorted, r)
 	}
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Num("timestamp")-sorted[j].Num("timestamp") < 0 })
+	slices.SortStableFunc(sorted, func(a, b *Obj) int { return cmp.Compare(a.Num("timestamp"), b.Num("timestamp")) })
 
 	towardsCache := map[string]string{}
 	terminusOf := func(lineCode any, direction string) string {
@@ -547,18 +548,17 @@ func traceDelayOrigin(stops []*runStop, clickedIdx, clickedTripStart int) (*Obj,
 		}
 		prev = s
 	}
-	named := append([]event(nil), events...)
-	sort.SliceStable(named, func(a, b int) bool {
-		x, y := named[a], named[b]
-		if d := y.growth - x.growth; d != 0 {
-			return d < 0
-		}
-		return x.index-y.index < 0
+	named := slices.Clone(events)
+	slices.SortStableFunc(named, func(x, y event) int {
+		return cmp.Or(
+			cmp.Compare(y.growth, x.growth),
+			cmp.Compare(x.index, y.index),
+		)
 	})
 	if len(named) > maxOriginEvents {
 		named = named[:maxOriginEvents]
 	}
-	sort.SliceStable(named, func(a, b int) bool { return named[a].index < named[b].index })
+	slices.SortStableFunc(named, func(a, b event) int { return cmp.Compare(a.index, b.index) })
 	for _, e := range named {
 		stops[e.index].delayGrowth = e.growth
 	}

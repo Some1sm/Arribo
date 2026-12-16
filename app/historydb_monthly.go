@@ -3,9 +3,10 @@ package main
 // Port of src/historyDb.js: getMonthlyReport and the CSV exports.
 
 import (
+	"cmp"
 	"log"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -231,8 +232,8 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	for _, la := range lineAggs {
 		lineList = append(lineList, la)
 	}
-	sort.Slice(lineList, func(i, j int) bool {
-		return sqlValCmp(lineList[i].lineCode, lineList[j].lineCode) < 0
+	slices.SortFunc(lineList, func(a, b *monthlyLineAgg) int {
+		return sqlValCmp(a.lineCode, b.lineCode)
 	})
 	linesPunctuality := []any{}
 	for _, la := range lineList {
@@ -257,8 +258,8 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	for _, ha := range hourAggs {
 		hourList = append(hourList, ha)
 	}
-	sort.Slice(hourList, func(i, j int) bool {
-		return hourList[i].hourStr < hourList[j].hourStr
+	slices.SortFunc(hourList, func(a, b *monthlyHourAgg) int {
+		return cmp.Compare(a.hourStr, b.hourStr)
 	})
 	hourlyPunctuality := []any{}
 	for _, ha := range hourList {
@@ -283,13 +284,11 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 			stopList = append(stopList, sa)
 		}
 	}
-	sort.Slice(stopList, func(i, j int) bool {
-		ai := stopList[i].agg.delaySum / stopList[i].agg.cnt
-		aj := stopList[j].agg.delaySum / stopList[j].agg.cnt
-		if ai != aj {
-			return ai > aj
-		}
-		return sqlValCmp(stopList[i].stopName, stopList[j].stopName) < 0
+	slices.SortFunc(stopList, func(a, b *monthlyStopAgg) int {
+		return cmp.Or(
+			cmp.Compare(b.agg.delaySum/b.agg.cnt, a.agg.delaySum/a.agg.cnt),
+			sqlValCmp(a.stopName, b.stopName),
+		)
 	})
 	if len(stopList) > 20 {
 		stopList = stopList[:20]
@@ -301,7 +300,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		for l := range sa.lines {
 			lines = append(lines, l)
 		}
-		sort.Strings(lines)
+		slices.Sort(lines)
 		var linesServed any
 		if len(lines) > 0 {
 			linesServed = strings.Join(lines, ",")

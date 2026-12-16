@@ -7,8 +7,9 @@ package main
 // here from the line's timetable profile, which the server already holds.
 
 import (
+	"cmp"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -38,13 +39,13 @@ func orderStationsAlongLine(stations []any, prof *rtLineProfile) {
 		}
 		return len(pos), -jsNumber(o.Get("avgDelay"))
 	}
-	sort.SliceStable(stations, func(i, j int) bool {
-		pi, di := rank(stations[i].(*Obj))
-		pj, dj := rank(stations[j].(*Obj))
-		if pi != pj {
-			return pi < pj
-		}
-		return di < dj
+	slices.SortStableFunc(stations, func(a, b any) int {
+		pi, di := rank(a.(*Obj))
+		pj, dj := rank(b.(*Obj))
+		return cmp.Or(
+			cmp.Compare(pi, pj),
+			cmp.Compare(di, dj),
+		)
 	})
 	for _, s := range stations {
 		o := s.(*Obj)

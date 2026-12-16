@@ -5,6 +5,7 @@ package main
 import (
 	"log"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -259,7 +260,7 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 		backLegs := findBackwardLegs(vehicleRows, scheduleStopIndex())
 		backwardLeg = backwardOverlapping(backLegs, vid, first.Get("lineCode"), first.Num("timestamp")-runContextMs, last.Num("timestamp")+runContextMs)
 		clickedBackward = backwardCovering(backLegs, peakRow.Get("vehicleId"), peakRow.Get("lineCode"), peakRow.Get("timestamp")) != nil
-		phantomStretches := append([]*Obj(nil), deadheadList...)
+		phantomStretches := slices.Clone(deadheadList)
 		for _, b := range backLegs {
 			phantomStretches = append(phantomStretches, O("lineCode", b.Get("lineCode"), "phantomFromTs", b.Get("staleFromTs"), "phantomToTs", b.Get("staleToTs"), "kind", "backward"))
 		}

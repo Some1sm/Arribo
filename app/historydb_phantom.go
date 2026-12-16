@@ -5,9 +5,10 @@ package main
 // _serviceFilter / _setRelinkWindows.
 
 import (
+	"cmp"
 	"log"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -87,16 +88,16 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 	for v := range byVeh {
 		vehs = append(vehs, v)
 	}
-	sort.Strings(vehs)
+	slices.Sort(vehs)
 
 	var allRanges []mergedVehicleRange
 	for _, v := range vehs {
 		ws := byVeh[v]
-		sort.Slice(ws, func(i, j int) bool {
-			if ws[i].fromTs != ws[j].fromTs {
-				return ws[i].fromTs < ws[j].fromTs
-			}
-			return ws[i].toTs < ws[j].toTs
+		slices.SortFunc(ws, func(a, b vehicleTimeWindow) int {
+			return cmp.Or(
+				cmp.Compare(a.fromTs, b.fromTs),
+				cmp.Compare(a.toTs, b.toTs),
+			)
 		})
 		cur := mergedVehicleRange{vehicleID: v, fromTs: ws[0].fromTs, toTs: ws[0].toTs, count: 1}
 		for _, w := range ws[1:] {
@@ -175,8 +176,8 @@ func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs
 				if r.truncated {
 					break
 				}
-				start := sort.Search(len(r.rows), func(j int) bool {
-					return jsNumber(r.rows[j].Get("timestamp")) >= fromTs
+				start, _ := slices.BinarySearchFunc(r.rows, fromTs, func(row *Obj, target float64) int {
+					return cmp.Compare(jsNumber(row.Get("timestamp")), target)
 				})
 				end := start
 				for end < len(r.rows) && jsNumber(r.rows[end].Get("timestamp")) <= toTs && end-start < phantomSampleCap {
@@ -485,7 +486,7 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 		}
 		lastByBus[vid] = ts
 	}
-	sort.Float64s(passes)
+	slices.Sort(passes)
 	before, after := math.NaN(), math.NaN()
 	for _, ts := range passes {
 		if ts <= due {
@@ -596,11 +597,11 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 		v, _ := found.Get(k)
 		res = append(res, v.(*Obj))
 	}
-	sort.SliceStable(res, func(i, j int) bool {
-		if c := localeCompareJS(jsString(res[i].Get("vehicleId")), jsString(res[j].Get("vehicleId")), false); c != 0 {
-			return c < 0
-		}
-		return res[i].Num("jumpTs") < res[j].Num("jumpTs")
+	slices.SortStableFunc(res, func(a, b *Obj) int {
+		return cmp.Or(
+			localeCompareJS(jsString(a.Get("vehicleId")), jsString(b.Get("vehicleId")), false),
+			cmp.Compare(a.Num("jumpTs"), b.Num("jumpTs")),
+		)
 	})
 	return res, nil
 }

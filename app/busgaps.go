@@ -16,13 +16,14 @@ package main
 //   - Outputs the exact JSON shape expected by /api/analytics/gps-gaps.
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,7 +156,7 @@ func (s *busGapStore) save(force bool) {
 		s.mu.Unlock()
 		return
 	}
-	cp := append([]busGapRecord(nil), s.recs...)
+	cp := slices.Clone(s.recs)
 	s.dirty = false
 	s.lastSave = time.Now()
 	s.mu.Unlock()
@@ -640,14 +641,12 @@ func (s *busGapStore) hotspots(agencyID, signalMode, lineCode, vehicleID string,
 		)
 		cells = append(cells, c)
 	}
-	sort.SliceStable(cells, func(i, j int) bool {
-		if cells[i].count != cells[j].count {
-			return cells[i].count > cells[j].count
-		}
-		if cells[i].vehicles != cells[j].vehicles {
-			return cells[i].vehicles > cells[j].vehicles
-		}
-		return cells[i].lastTs > cells[j].lastTs
+	slices.SortStableFunc(cells, func(a, b *cellT) int {
+		return cmp.Or(
+			cmp.Compare(b.count, a.count),
+			cmp.Compare(b.vehicles, a.vehicles),
+			cmp.Compare(b.lastTs, a.lastTs),
+		)
 	})
 	inRecurrent := 0.0
 	for _, c := range cells {
@@ -701,7 +700,7 @@ func (s *busGapStore) hotspots(agencyID, signalMode, lineCode, vehicleID string,
 	for c := range lineSet {
 		linesOut = append(linesOut, c)
 	}
-	sort.Strings(linesOut)
+	slices.Sort(linesOut)
 
 	return O(
 		"days", d,

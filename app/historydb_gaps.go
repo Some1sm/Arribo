@@ -4,11 +4,12 @@ package main
 // getLineDelayStats.
 
 import (
+	"cmp"
 	"errors"
 	"log"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -35,7 +36,7 @@ func sortedUniqueStrings(xs []string) []any {
 			u = append(u, x)
 		}
 	}
-	sort.Strings(u)
+	slices.Sort(u)
 	return stringsToAny(u)
 }
 
@@ -43,8 +44,8 @@ func medianOrNull(xs []float64) any {
 	if len(xs) == 0 {
 		return nil
 	}
-	s := append([]float64(nil), xs...)
-	sort.Float64s(s)
+	s := slices.Clone(xs)
+	slices.Sort(s)
 	m := len(s) / 2
 	if len(s)%2 == 1 {
 		return jsRound(s[m])
@@ -276,8 +277,8 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 			}
 			n := float64(len(rs))
 			mean := func(f string) float64 { return jsRound(sums[f]/n*1e6) / 1e6 }
-			byTs := append([]*Obj(nil), rs...)
-			sort.SliceStable(byTs, func(i, j int) bool { return byTs[i].Num("lostTs") > byTs[j].Num("lostTs") })
+			byTs := slices.Clone(rs)
+			slices.SortStableFunc(byTs, func(a, b *Obj) int { return cmp.Compare(b.Num("lostTs"), a.Num("lostTs")) })
 			var gapIDs []any
 			for i, r := range byTs {
 				if i >= 12 {
@@ -307,15 +308,12 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 			)
 			cells = append(cells, c)
 		}
-		sort.SliceStable(cells, func(i, j int) bool {
-			a, b := cells[i], cells[j]
-			if d := b.count - a.count; d != 0 {
-				return d < 0
-			}
-			if d := b.vehicles - a.vehicles; d != 0 {
-				return d < 0
-			}
-			return b.lastTs-a.lastTs < 0
+		slices.SortStableFunc(cells, func(a, b *cellT) int {
+			return cmp.Or(
+				cmp.Compare(b.count, a.count),
+				cmp.Compare(b.vehicles, a.vehicles),
+				cmp.Compare(b.lastTs, a.lastTs),
+			)
 		})
 		inRecurrent := 0.0
 		for _, c := range cells {
@@ -515,18 +513,17 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 			b, _ := byBus.Get(k)
 			list = append(list, b.(*busT))
 		}
-		sort.SliceStable(list, func(i, j int) bool {
-			a, b := list[i], list[j]
-			if d := b.lost - a.lost; d != 0 {
-				return d < 0
-			}
-			return b.gpsPasses-a.gpsPasses < 0
+		slices.SortStableFunc(list, func(a, b *busT) int {
+			return cmp.Or(
+				cmp.Compare(b.lost, a.lost),
+				cmp.Compare(b.gpsPasses, a.gpsPasses),
+			)
 		})
 		busesOut := []any{}
 		lossBuses, cleanBuses, gpsPasses, lost := 0.0, 0.0, 0.0, 0.0
 		for _, b := range list {
-			l := append([]string(nil), b.lines...)
-			sort.Strings(l)
+			l := slices.Clone(b.lines)
+			slices.Sort(l)
 			busesOut = append(busesOut, O("vehicleId", b.id, "lines", stringsToAny(l), "gpsPasses", b.gpsPasses, "lost", b.lost))
 			if b.lost != 0 {
 				lossBuses++

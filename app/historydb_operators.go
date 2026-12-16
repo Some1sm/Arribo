@@ -8,7 +8,7 @@ package main
 import (
 	"errors"
 	"math"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -115,7 +115,7 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 				onlyCancelled = append(onlyCancelled, code)
 			}
 		}
-		sort.Strings(onlyCancelled)
+		slices.Sort(onlyCancelled)
 		for _, code := range onlyCancelled {
 			lineRows = append(lineRows, O("line", code, "visits", 0.0, "avgDelay", nil, "maxDelay", nil, "onTimePct", nil, "cancelled", cancelledByLine[code]))
 		}

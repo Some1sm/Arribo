@@ -8,8 +8,9 @@ package main
 // whole row ({...s}) and read optional columns such as scheduledTime.
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -213,12 +214,12 @@ func groupSamples(samples []*Obj, mk func(s *Obj, ts, delay float64) *Obj) []veh
 		}
 		groups[i].list = append(groups[i].list, c)
 	}
-	sort.SliceStable(groups, func(i, j int) bool { return localeCompareJS(groups[i].id, groups[j].id, false) < 0 })
+	slices.SortStableFunc(groups, func(a, b vehicleGroup) int { return localeCompareJS(a.id, b.id, false) })
 	return groups
 }
 
 func sortByTs(list []*Obj, key string) {
-	sort.SliceStable(list, func(i, j int) bool { return list[i].Num(key)-list[j].Num(key) < 0 })
+	slices.SortStableFunc(list, func(a, b *Obj) int { return cmp.Compare(a.Num(key), b.Num(key)) })
 }
 
 func staleStopNames(stale []*Obj, key string) []any {
@@ -820,11 +821,11 @@ func newAnomalyIndex(list []*Obj, fromKey, toKey string) *anomalyIndex {
 		})
 	}
 	for k, bucket := range byKey {
-		sort.Slice(bucket, func(i, j int) bool {
-			if bucket[i].from != bucket[j].from {
-				return bucket[i].from < bucket[j].from
-			}
-			return bucket[i].origIdx < bucket[j].origIdx
+		slices.SortFunc(bucket, func(a, b anomalyEntry) int {
+			return cmp.Or(
+				cmp.Compare(a.from, b.from),
+				cmp.Compare(a.origIdx, b.origIdx),
+			)
 		})
 		maxTo := bucket[0].to
 		for i := range bucket {
@@ -873,11 +874,11 @@ func newDeadheadIndex(list []*Obj) *anomalyIndex {
 		})
 	}
 	for k, bucket := range touchingByKey {
-		sort.Slice(bucket, func(i, j int) bool {
-			if bucket[i].minStart != bucket[j].minStart {
-				return bucket[i].minStart < bucket[j].minStart
-			}
-			return bucket[i].origIdx < bucket[j].origIdx
+		slices.SortFunc(bucket, func(a, b anomalyEntry) int {
+			return cmp.Or(
+				cmp.Compare(a.minStart, b.minStart),
+				cmp.Compare(a.origIdx, b.origIdx),
+			)
 		})
 		maxEnd := bucket[0].maxEnd
 		for i := range bucket {
@@ -904,11 +905,18 @@ func (idx *anomalyIndex) covering(vehicleID, lineCode, ts any) *Obj {
 	if len(bucket) == 0 {
 		return nil
 	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > t })
+	hi, _ := slices.BinarySearchFunc(bucket, t, func(e anomalyEntry, target float64) int {
+		if e.from > target {
+			return 1
+		}
+		return -1
+	})
 	if hi == 0 || bucket[hi-1].maxTo < t {
 		return nil
 	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= t })
+	lo, _ := slices.BinarySearchFunc(bucket[:hi], t, func(e anomalyEntry, target float64) int {
+		return cmp.Compare(e.maxTo, target)
+	})
 	var best *Obj
 	bestIdx := 0
 	for i := lo; i < hi; i++ {
@@ -935,11 +943,18 @@ func (idx *anomalyIndex) overlapping(vehicleID, lineCode, fromTs, toTs any) *Obj
 	if len(bucket) == 0 {
 		return nil
 	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > to })
+	hi, _ := slices.BinarySearchFunc(bucket, to, func(e anomalyEntry, target float64) int {
+		if e.from > target {
+			return 1
+		}
+		return -1
+	})
 	if hi == 0 || bucket[hi-1].maxTo < from {
 		return nil
 	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= from })
+	lo, _ := slices.BinarySearchFunc(bucket[:hi], from, func(e anomalyEntry, target float64) int {
+		return cmp.Compare(e.maxTo, target)
+	})
 	var best *Obj
 	bestIdx := 0
 	for i := lo; i < hi; i++ {
@@ -966,11 +981,18 @@ func (idx *anomalyIndex) touching(vehicleID, lineCode, fromTs, toTs any) *Obj {
 	if len(bucket) == 0 {
 		return nil
 	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].minStart > to })
+	hi, _ := slices.BinarySearchFunc(bucket, to, func(e anomalyEntry, target float64) int {
+		if e.minStart > target {
+			return 1
+		}
+		return -1
+	})
 	if hi == 0 || bucket[hi-1].maxEnd < from {
 		return nil
 	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxEnd >= from })
+	lo, _ := slices.BinarySearchFunc(bucket[:hi], from, func(e anomalyEntry, target float64) int {
+		return cmp.Compare(e.maxEnd, target)
+	})
 	var best *Obj
 	bestIdx := 0
 	for i := lo; i < hi; i++ {
