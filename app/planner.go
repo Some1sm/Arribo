@@ -23,18 +23,45 @@ type graphStop struct {
 	lat, lon float64
 }
 
+const maxTransferWalkMeters = 160
+
+type transferEdge struct {
+	r2Idx int
+	s2Idx int
+	dist  float64
+}
+
+type cachedCandidate struct {
+	itin     *Obj
+	origID   string
+	destID   string
+	first    *graphStop
+	last     *graphStop
+	baseMins float64
+}
+
 type graphRoute struct {
 	lineID, lineCode, color, direction string
 	routeName, originName, destName    string
 	stops                              []*graphStop
+	stopIdx                            map[string]int
 	coords                             [][]float64
+}
+
+func (gr *graphRoute) indexOf(id string) int {
+	if idx, ok := gr.stopIdx[id]; ok {
+		return idx
+	}
+	return -1
 }
 
 type TransitRouter struct {
 	t              *MataroTracker
 	routesGraph    []*graphRoute
+	routesByKey    map[string]*graphRoute
+	transfers      [][][]transferEdge
 	isBuilt        bool
-	candidateCache *JSMap // JSON key -> []*Obj
+	candidateCache *JSMap // canonical stop-ID key -> []cachedCandidate
 }
 
 var (
@@ -66,11 +93,13 @@ func cleanName(v any) string {
 
 func (r *TransitRouter) buildGraph() {
 	r.candidateCache.Clear()
+	r.routesGraph = nil
+	r.routesByKey = nil
+	r.transfers = nil
 	t := r.t
 	if t == nil || t.routesData == nil {
 		return
 	}
-	r.routesGraph = nil
 	cfgs := map[string]*Obj{}
 	for _, l := range t.linesData {
 		k := jsString(l.Get("id"))
@@ -125,13 +154,50 @@ func (r *TransitRouter) buildGraph() {
 				if !truthy(route.Get("name")) {
 					name = stops[0].name + " ➔ " + stops[len(stops)-1].name
 				}
+				stopIdx := make(map[string]int, len(stops)*2)
+				for idx, s := range stops {
+					if _, ok := stopIdx[s.id]; !ok {
+						stopIdx[s.id] = idx
+					}
+					if _, ok := stopIdx[s.sh]; !ok {
+						stopIdx[s.sh] = idx
+					}
+				}
 				r.routesGraph = append(r.routesGraph, &graphRoute{
 					lineID: lineID, lineCode: "L" + lineID, color: color, direction: itoa(dirIdx),
 					routeName: name, originName: stops[0].name, destName: stops[len(stops)-1].name,
-					stops: stops, coords: coords,
+					stops: stops, stopIdx: stopIdx, coords: coords,
 				})
 			}
 		}
+	}
+	r.routesByKey = make(map[string]*graphRoute, len(r.routesGraph))
+	for _, gr := range r.routesGraph {
+		r.routesByKey[gr.lineID+":"+gr.direction] = gr
+	}
+	r.transfers = make([][][]transferEdge, len(r.routesGraph))
+	for r1Idx, r1 := range r.routesGraph {
+		edgesByStop := make([][]transferEdge, len(r1.stops))
+		for t1 := 1; t1 < len(r1.stops); t1++ {
+			ts := r1.stops[t1]
+			var edges []transferEdge
+			for r2Idx, r2 := range r.routesGraph {
+				if r2.lineID == r1.lineID && r2.direction == r1.direction {
+					continue
+				}
+				for s2Idx, s2 := range r2.stops {
+					if s2.id == ts.id || s2.sh == ts.id {
+						edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: 0})
+					} else if s2.lname == ts.lname {
+						edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: distM(ts.lat, ts.lon, s2.lat, s2.lon)})
+					} else if dist := distM(ts.lat, ts.lon, s2.lat, s2.lon); dist <= maxTransferWalkMeters {
+						edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: dist})
+					}
+				}
+			}
+			edgesByStop[t1] = edges
+		}
+		r.transfers[r1Idx] = edgesByStop
 	}
 	r.isBuilt = true
 }
@@ -432,15 +498,6 @@ func trimStrict(v any) (string, error) {
 	return jsTrim(s), nil
 }
 
-func stopIndexIn(stops []*graphStop, id string) int {
-	for i, s := range stops {
-		if s.id == id || s.sh == id {
-			return i
-		}
-	}
-	return -1
-}
-
 func latLonOf(o *Obj) []float64       { return []float64{o.Num("lat"), o.Num("lon")} }
 func gsLatLon(s *graphStop) []float64 { return []float64{s.lat, s.lon} }
 
@@ -549,7 +606,7 @@ func (r *TransitRouter) makeLeg(route *graphRoute, stops []*graphStop, ride floa
 		"lineId", route.lineID, "lineCode", route.lineCode, "lineColor", route.color, "color", route.color,
 		"direction", route.direction, "destination", dest,
 		"fromStop", first.obj, "toStop", last.obj, "intermediateStops", stopObjs(stops),
-		"polyline", r.sliceRoutePolyline(route.coords, first, last),
+		"polyline", nil,
 		"stopsCount", n, "stopCount", n,
 		"durationMinutes", ride, "durationMins", ride, "travelTimeMins", ride,
 	)
@@ -586,39 +643,63 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 		return O("success", true, "originStop", orig[0].obj, "destStop", dest[0].obj,
 			"message", "L'origen i la destinació són la mateixa parada.", "itineraries", []any{}), nil
 	}
-	cacheKey := string(toJSON([]any{origin, destination}))
-	var candidates []*Obj
+	cacheKey := candidateCacheKey(orig, dest)
+	var candidates []cachedCandidate
 	if v, ok := r.candidateCache.Get(cacheKey); ok {
-		candidates = v.([]*Obj)
+		candidates = v.([]cachedCandidate)
 	} else {
-		candidates, err = r.buildCandidates(orig, dest, opt, origin, destination)
-		if err != nil {
-			return nil, err
-		}
+		candidates = r.buildCandidates(orig, dest)
 		r.candidateCache.Set(cacheKey, candidates)
 		if r.candidateCache.Len() > 32 {
 			r.candidateCache.DeleteOldest()
 		}
 	}
+	origByID := make(map[string]*stopCand, len(orig))
+	for _, o := range orig {
+		if _, ok := origByID[o.id]; !ok {
+			origByID[o.id] = o
+		}
+	}
+	destByID := make(map[string]*stopCand, len(dest))
+	for _, d := range dest {
+		if _, ok := destByID[d.id]; !ok {
+			destByID[d.id] = d
+		}
+	}
 	var unique []*Obj
-	for _, itin := range candidates {
-		if strictEq(opt.preference, "direct_only") && itin.Str("type") != "direct" {
+	for _, cand := range candidates {
+		if strictEq(opt.preference, "direct_only") && cand.itin.Str("type") != "direct" {
 			continue
 		}
-		c := itin.Clone()
-		legs := itin.Arr("legs")
+		o := origByID[cand.origID]
+		d := destByID[cand.destID]
+		w1, err := walkTo(o, cand.first, opt, origin)
+		if err != nil {
+			return nil, err
+		}
+		w2, err := walkFrom(d, cand.last, opt, destination)
+		if err != nil {
+			return nil, err
+		}
+		total := walkMins(w1) + cand.baseMins + walkMins(w2)
+		c := cand.itin.Clone()
+		legs := cand.itin.Arr("legs")
 		nl := make([]any, len(legs))
 		for i, l := range legs {
 			nl[i] = l.(*Obj).Clone()
 		}
 		c.Set("legs", nl)
-		for _, f := range []string{"walkToFirstStop", "transferWalk", "walkFromLastStop"} {
-			if wo, ok := itin.Get(f).(*Obj); ok {
-				c.Set(f, wo.Clone())
-			} else {
-				c.Set(f, nil)
-			}
+		c.Set("originStop", o.obj)
+		c.Set("destStop", d.obj)
+		c.Set("walkToFirstStop", w1)
+		if tw, ok := cand.itin.Get("transferWalk").(*Obj); ok {
+			c.Set("transferWalk", tw.Clone())
+		} else {
+			c.Set("transferWalk", nil)
 		}
+		c.Set("walkFromLastStop", w2)
+		c.Set("totalDurationMinutes", total)
+		c.Set("totalDurationMins", total)
 		unique = append(unique, c)
 	}
 	itineraries, err := evaluateJourneys(w, unique, r.t, opt)
@@ -629,6 +710,19 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 		total := 0.0
 		for _, l := range itin.Arr("legs") {
 			leg := l.(*Obj)
+			if leg.Get("polyline") == nil {
+				fromObj := leg.ObjAt("fromStop")
+				toObj := leg.ObjAt("toStop")
+				if fromObj != nil && toObj != nil {
+					fromStop := &graphStop{lat: fromObj.Num("lat"), lon: fromObj.Num("lon")}
+					toStop := &graphStop{lat: toObj.Num("lat"), lon: toObj.Num("lon")}
+					var raw [][]float64
+					if route := r.routesByKey[leg.Str("lineId")+":"+leg.Str("direction")]; route != nil {
+						raw = route.coords
+					}
+					leg.Set("polyline", r.sliceRoutePolyline(raw, fromStop, toStop))
+				}
+			}
 			m := 0.0
 			switch pl := leg.Get("polyline").(type) {
 			case *routeSlice:
@@ -676,21 +770,59 @@ func itinKey(itin *Obj) string {
 	return strings.Join(parts, "|")
 }
 
-func (r *TransitRouter) buildCandidates(orig, dest []*stopCand, opt planOptions, origin, destination any) ([]*Obj, error) {
-	var direct, transfer []*Obj
+func candidateCacheKey(orig, dest []*stopCand) string {
+	var b strings.Builder
+	for i, o := range orig {
+		if i > 0 {
+			b.WriteByte('\x1f')
+		}
+		b.WriteString(o.id)
+	}
+	b.WriteByte('\x1e')
+	for i, d := range dest {
+		if i > 0 {
+			b.WriteByte('\x1f')
+		}
+		b.WriteString(d.id)
+	}
+	return b.String()
+}
+
+func (r *TransitRouter) buildCandidates(orig, dest []*stopCand) []cachedCandidate {
+	numRoutes := len(r.routesGraph)
+	origIdx := make([][]int, len(orig))
+	for i, o := range orig {
+		row := make([]int, numRoutes)
+		for rIdx, route := range r.routesGraph {
+			row[rIdx] = route.indexOf(o.id)
+		}
+		origIdx[i] = row
+	}
+	destIdx := make([][]int, len(dest))
+	for i, d := range dest {
+		row := make([]int, numRoutes)
+		for rIdx, route := range r.routesGraph {
+			row[rIdx] = route.indexOf(d.id)
+		}
+		destIdx[i] = row
+	}
+
+	var direct, transfer []cachedCandidate
 	seenDirect := map[string]bool{}
 	seenTransfer := map[string]bool{}
-	for _, o := range orig {
-		for _, d := range dest {
+	for oIdx, o := range orig {
+		oRow := origIdx[oIdx]
+		for dIdx, d := range dest {
 			if o.id == d.id {
 				continue
 			}
-			for _, route := range r.routesGraph {
-				oi := stopIndexIn(route.stops, o.id)
+			dRow := destIdx[dIdx]
+			for rIdx, route := range r.routesGraph {
+				oi := oRow[rIdx]
 				if oi == -1 {
 					continue
 				}
-				di := stopIndexIn(route.stops, d.id)
+				di := dRow[rIdx]
 				if di == -1 || di <= oi {
 					continue
 				}
@@ -702,112 +834,88 @@ func (r *TransitRouter) buildCandidates(orig, dest []*stopCand, opt planOptions,
 				inter := route.stops[oi : di+1]
 				n := float64(di - oi)
 				ride := math.Max(3, jsRound(n*1.8))
-				w1, err := walkTo(o, inter[0], opt, origin)
-				if err != nil {
-					return nil, err
-				}
-				w2, err := walkFrom(d, inter[len(inter)-1], opt, destination)
-				if err != nil {
-					return nil, err
-				}
-				total := walkMins(w1) + ride + walkMins(w2)
-				direct = append(direct, O(
-					"type", "direct", "transfersCount", 0.0, "stopsCount", n, "stopCount", n,
-					"rideMinutes", ride, "totalDurationMinutes", total, "totalDurationMins", total,
-					"originStop", o.obj, "destStop", d.obj, "walkToFirstStop", w1, "walkFromLastStop", w2,
-					"legs", []any{r.makeLeg(route, inter, ride)},
-				))
+				direct = append(direct, cachedCandidate{
+					itin: O(
+						"type", "direct", "transfersCount", 0.0, "stopsCount", n, "stopCount", n,
+						"rideMinutes", ride, "totalDurationMinutes", ride, "totalDurationMins", ride,
+						"originStop", nil, "destStop", nil, "walkToFirstStop", nil, "walkFromLastStop", nil,
+						"legs", []any{r.makeLeg(route, inter, ride)},
+					),
+					origID:   o.id,
+					destID:   d.id,
+					first:    inter[0],
+					last:     inter[len(inter)-1],
+					baseMins: ride,
+				})
 			}
 		}
 	}
-	for _, o := range orig {
-		for _, d := range dest {
+	for oIdx, o := range orig {
+		oRow := origIdx[oIdx]
+		for dIdx, d := range dest {
 			if o.id == d.id {
 				continue
 			}
-			for _, r1 := range r.routesGraph {
-				oi := stopIndexIn(r1.stops, o.id)
+			dRow := destIdx[dIdx]
+			for r1Idx, r1 := range r.routesGraph {
+				oi := oRow[r1Idx]
 				if oi == -1 {
 					continue
 				}
+				edgesByStop := r.transfers[r1Idx]
 				for t1 := oi + 1; t1 < len(r1.stops); t1++ {
 					ts := r1.stops[t1]
-					for _, r2 := range r.routesGraph {
-						if r2.lineID == r1.lineID && r2.direction == r1.direction {
+					for _, edge := range edgesByStop[t1] {
+						di := dRow[edge.r2Idx]
+						if di == -1 || di <= edge.s2Idx {
 							continue
 						}
-						di := stopIndexIn(r2.stops, d.id)
-						if di == -1 {
+						r2 := r.routesGraph[edge.r2Idx]
+						s2 := r2.stops[edge.s2Idx]
+						key := r1.lineID + "_" + r2.lineID + "_" + ts.id + "_" + s2.id + "_" + o.id + "_" + d.id
+						if seenTransfer[key] {
 							continue
 						}
-						type pt2 struct {
-							idx  int
-							stop *graphStop
-							dist float64
-						}
-						var possible []pt2
-						for i, s2 := range r2.stops {
-							if i >= di {
-								continue
-							}
-							if s2.id == ts.id || s2.sh == ts.id {
-								possible = append(possible, pt2{i, s2, 0})
-							} else if s2.lname == ts.lname {
-								possible = append(possible, pt2{i, s2, distM(ts.lat, ts.lon, s2.lat, s2.lon)})
-							} else if dist := distM(ts.lat, ts.lon, s2.lat, s2.lon); dist <= 160 {
-								possible = append(possible, pt2{i, s2, dist})
-							}
-						}
-						for _, p := range possible {
-							if di <= p.idx {
-								continue
-							}
-							key := r1.lineID + "_" + r2.lineID + "_" + ts.id + "_" + p.stop.id + "_" + o.id + "_" + d.id
-							if seenTransfer[key] {
-								continue
-							}
-							seenTransfer[key] = true
-							leg1 := r1.stops[oi : t1+1]
-							leg2 := r2.stops[p.idx : di+1]
-							n1, n2 := float64(t1-oi), float64(di-p.idx)
-							ride1 := math.Max(2, jsRound(n1*1.8))
-							ride2 := math.Max(2, jsRound(n2*1.8))
-							l1last, l2first := leg1[len(leg1)-1], leg2[0]
-							tw := O("from", gsLatLon(l1last), "to", gsLatLon(l2first), "fromStop", l1last.obj, "toStop", l2first.obj,
-								"distanceMeters", jsRound(p.dist), "walkingMinutes", math.Max(0, jsRound(p.dist/80)))
-							w1, err := walkTo(o, leg1[0], opt, origin)
-							if err != nil {
-								return nil, err
-							}
-							w2, err := walkFrom(d, leg2[len(leg2)-1], opt, destination)
-							if err != nil {
-								return nil, err
-							}
-							total := walkMins(w1) + ride1 + 5 + ride2 + tw.Num("walkingMinutes") + walkMins(w2)
-							transfer = append(transfer, O(
+						seenTransfer[key] = true
+						leg1 := r1.stops[oi : t1+1]
+						leg2 := r2.stops[edge.s2Idx : di+1]
+						n1, n2 := float64(t1-oi), float64(di-edge.s2Idx)
+						ride1 := math.Max(2, jsRound(n1*1.8))
+						ride2 := math.Max(2, jsRound(n2*1.8))
+						l1last, l2first := leg1[len(leg1)-1], leg2[0]
+						tw := O("from", gsLatLon(l1last), "to", gsLatLon(l2first), "fromStop", l1last.obj, "toStop", l2first.obj,
+							"distanceMeters", jsRound(edge.dist), "walkingMinutes", math.Max(0, jsRound(edge.dist/80)))
+						base := ride1 + 5 + ride2 + tw.Num("walkingMinutes")
+						transfer = append(transfer, cachedCandidate{
+							itin: O(
 								"type", "transfer", "transfersCount", 1.0, "transferStop", ts.obj, "transferWalk", tw,
-								"walkToFirstStop", w1, "walkFromLastStop", w2,
+								"walkToFirstStop", nil, "walkFromLastStop", nil,
 								"stopsCount", n1+n2, "stopCount", n1+n2, "rideMinutes", ride1+ride2,
-								"transferWaitMinutes", 5.0, "totalDurationMinutes", total, "totalDurationMins", total,
-								"originStop", o.obj, "destStop", d.obj,
+								"transferWaitMinutes", 5.0, "totalDurationMinutes", base, "totalDurationMins", base,
+								"originStop", nil, "destStop", nil,
 								"legs", []any{r.makeLeg(r1, leg1, ride1), r.makeLeg(r2, leg2, ride2)},
-							))
-						}
+							),
+							origID:   o.id,
+							destID:   d.id,
+							first:    leg1[0],
+							last:     leg2[len(leg2)-1],
+							baseMins: base,
+						})
 					}
 				}
 			}
 		}
 	}
 	m := newJSMap()
-	for _, itin := range append(direct, transfer...) {
-		m.Set(itinKey(itin), itin)
+	for _, cand := range append(direct, transfer...) {
+		m.Set(itinKey(cand.itin), cand)
 	}
-	out := make([]*Obj, 0, m.Len())
+	out := make([]cachedCandidate, 0, m.Len())
 	for _, k := range m.Keys() {
 		v, _ := m.Get(k)
-		out = append(out, v.(*Obj))
+		out = append(out, v.(cachedCandidate))
 	}
-	return out, nil
+	return out
 }
 
 // ---------------------------------------------------------------- journeyTimeline
