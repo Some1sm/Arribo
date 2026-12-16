@@ -20,7 +20,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="/css/style.css?v=9.4.190">
+  <link rel="stylesheet" href="/css/style.css?v=9.4.191">
 </head>
 <body class="planner-page-body">
   <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
@@ -84,16 +84,16 @@
       <!-- Mobile Sheet Drag Handle & View Switcher -->
       <div class="plan-sheet-bar" id="plan-sheet-bar" title="Arrossega o prem per canviar mida" data-i18n-title="plan.sheetBarTitle">
         <div class="sheet-drag-pill" id="sheet-drag-pill"></div>
-        <div class="sheet-view-toggles">
-          <button type="button" class="sheet-toggle-btn" id="btn-sheet-map" title="Veure mapa ampliat" data-i18n-title="plan.sheetMapTitle">
+        <div class="sheet-view-toggles" id="sheet-view-toggles" role="group" aria-label="Vista del panell de rutes" data-i18n-aria-label="plan.sheetViewAria">
+          <button type="button" class="sheet-toggle-btn" id="btn-sheet-map" aria-pressed="false" title="Veure mapa ampliat" data-i18n-title="plan.sheetMapTitle">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
             <span data-i18n="plan.sheetMap">Mapa</span>
           </button>
-          <button type="button" class="sheet-toggle-btn active" id="btn-sheet-split" title="Vista dividida" data-i18n-title="plan.sheetSplitTitle">
+          <button type="button" class="sheet-toggle-btn active" id="btn-sheet-split" aria-pressed="true" title="Vista dividida" data-i18n-title="plan.sheetSplitTitle">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
             <span data-i18n="plan.sheetSplit">Mig</span>
           </button>
-          <button type="button" class="sheet-toggle-btn" id="btn-sheet-routes" title="Veure rutes a pantalla completa" data-i18n-title="plan.sheetRoutesTitle">
+          <button type="button" class="sheet-toggle-btn" id="btn-sheet-routes" aria-pressed="false" title="Veure rutes a pantalla completa" data-i18n-title="plan.sheetRoutesTitle">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             <span id="label-sheet-routes" data-i18n="plan.sheetRoutes">Rutes</span>
           </button>
@@ -165,8 +165,8 @@
 
             <!-- Preferences Selection Pills -->
             <div class="planner-prefs-container">
-              <span class="planner-prefs-label" data-i18n="plan.prefLabel">PREFERÈNCIA:</span>
-              <div class="planner-prefs-pills" id="planner-prefs-group">
+              <span class="planner-prefs-label" id="planner-prefs-label" data-i18n="plan.prefLabel">PREFERÈNCIA:</span>
+              <div class="planner-prefs-pills" id="planner-prefs-group" role="group" aria-labelledby="planner-prefs-label">
                 <button type="button" class="plan-pref-pill active" data-pref="fastest" aria-pressed="true" title="Troba la ruta amb menys temps total" data-i18n-title="plan.prefFastestTitle">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                   <span data-i18n="plan.prefFastest">Més ràpid</span>
@@ -190,7 +190,7 @@
 
             <!-- Collapsible Secondary Options Toggle Bar -->
             <div class="planner-options-toggle-bar" id="planner-options-toggle-bar">
-              <button type="button" class="btn-toggle-secondary-options" id="btn-toggle-secondary-options" aria-expanded="false" title="Canviar horari de sortida, ritme a peu o consultar trajectes desats" data-i18n-title="plan.moreOptionsTitle">
+              <button type="button" class="btn-toggle-secondary-options is-open" id="btn-toggle-secondary-options" aria-expanded="true" aria-controls="planner-secondary-options" title="Canviar horari de sortida, ritme a peu o consultar trajectes desats" data-i18n-title="plan.moreOptionsTitle">
                 <span style="display:flex; align-items:center; gap:6px;">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                   <span id="label-secondary-toggle" data-i18n="plan.moreOptions">Més opcions (Horari, a peu, trajectes)</span>
@@ -225,13 +225,13 @@
               <!-- Departure Time Switcher -->
               <div class="planner-time-container">
                 <div class="planner-time-toggle-row">
-                  <span class="planner-prefs-label" data-i18n="plan.timeLabel">HORARI:</span>
-                  <div class="planner-time-tabs" id="planner-time-tabs">
-                    <button type="button" class="plan-time-tab active" id="btn-time-now" data-time-mode="now">
+                  <span class="planner-prefs-label" id="planner-time-label" data-i18n="plan.timeLabel">HORARI:</span>
+                  <div class="planner-time-tabs" id="planner-time-tabs" role="group" aria-labelledby="planner-time-label">
+                    <button type="button" class="plan-time-tab active" id="btn-time-now" data-time-mode="now" aria-pressed="true">
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                       <span data-i18n="plan.timeNow">Ara mateix</span>
                     </button>
-                    <button type="button" class="plan-time-tab" id="btn-time-future" data-time-mode="future">
+                    <button type="button" class="plan-time-tab" id="btn-time-future" data-time-mode="future" aria-pressed="false">
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                       <span data-i18n="plan.timeFuture">Sortir a les...</span>
                     </button>
@@ -288,7 +288,7 @@
 
       <!-- Results List Wrapper -->
       <div class="plan-results-wrapper">
-        <div class="plan-results-area" id="page-planner-results">
+        <div class="plan-results-area" id="page-planner-results" aria-live="polite" aria-atomic="false">
           <div style="text-align:center; padding:3rem 1rem; color:var(--text-secondary);">
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" style="margin-bottom:0.75rem;"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <div style="font-weight:700; font-size:1rem; color:var(--text-primary); margin-bottom:0.35rem;" data-i18n="plan.emptyTitle">On vols anar?</div>
@@ -352,15 +352,15 @@
   </div>
 
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script defer src="/js/utils.js?v=9.4.190"></script>
-  <script defer src="/js/i18n.js?v=9.4.190"></script>
-  <script defer src="/js/storage.js?v=9.4.190"></script>
-  <script defer src="/js/requests.js?v=9.4.190"></script>
-  <script defer src="/js/stopFeatures.js?v=9.4.190"></script>
-  <script defer src="/js/journeys.js?v=9.4.190"></script>
-  <script defer src="/js/journeyControls.js?v=9.4.190"></script>
-  <script defer src="/js/pwa.js?v=9.4.190"></script>
-  <script defer src="/js/map.js?v=9.4.190"></script>
-  <script defer src="/js/plan.js?v=9.4.190"></script>
+  <script defer src="/js/utils.js?v=9.4.191"></script>
+  <script defer src="/js/i18n.js?v=9.4.191"></script>
+  <script defer src="/js/storage.js?v=9.4.191"></script>
+  <script defer src="/js/requests.js?v=9.4.191"></script>
+  <script defer src="/js/stopFeatures.js?v=9.4.191"></script>
+  <script defer src="/js/journeys.js?v=9.4.191"></script>
+  <script defer src="/js/journeyControls.js?v=9.4.191"></script>
+  <script defer src="/js/pwa.js?v=9.4.191"></script>
+  <script defer src="/js/map.js?v=9.4.191"></script>
+  <script defer src="/js/plan.js?v=9.4.191"></script>
 </body>
 </html>

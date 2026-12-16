@@ -382,6 +382,71 @@
 
 
     /**
+     * Synchronizes visual active class(es) and aria-pressed state across a
+     * segmented control or toggle button group (WCAG 2.2 SC 4.1.2 / G108).
+     * @param {Element|NodeList|Array<Element>} containerOrNodes
+     * @param {Element|function(Element):boolean} activeMatcher
+     * @param {{selector?: string, activeClass?: string|string[]}} [opts]
+     */
+    syncPressedGroup(containerOrNodes, activeMatcher, opts = {}) {
+      if (!containerOrNodes) return;
+      const selector = opts.selector || 'button';
+      const nodes = (typeof containerOrNodes.querySelectorAll === 'function')
+        ? Array.from(containerOrNodes.querySelectorAll(selector))
+        : Array.from(containerOrNodes);
+      const classes = Array.isArray(opts.activeClass)
+        ? opts.activeClass
+        : [opts.activeClass || 'active'];
+      const isMatch = typeof activeMatcher === 'function'
+        ? activeMatcher
+        : (el => el === activeMatcher);
+      for (const el of nodes) {
+        if (!el) continue;
+        const active = Boolean(isMatch(el));
+        for (const cls of classes) {
+          if (cls && el.classList) el.classList.toggle(cls, active);
+        }
+        if (typeof el.setAttribute === 'function') {
+          el.setAttribute('aria-pressed', active ? 'true' : 'false');
+        }
+      }
+    },
+
+    /**
+     * Synchronizes a disclosure button's aria-expanded and aria-controls
+     * attributes with its controlled panel's visibility (WCAG 2.2 SC 4.1.2).
+     * @param {Element|null} trigger
+     * @param {Element|null} panel
+     * @param {boolean} expanded
+     * @param {{controlsId?: string, openClass?: string|false, collapsedClass?: string, useHidden?: boolean}} [opts]
+     * @returns {boolean}
+     */
+    syncDisclosure(trigger, panel, expanded, opts = {}) {
+      const isExpanded = Boolean(expanded);
+      const controlsId = opts.controlsId || panel?.id || '';
+      if (trigger) {
+        if (controlsId && typeof trigger.setAttribute === 'function') {
+          trigger.setAttribute('aria-controls', controlsId);
+        }
+        if (typeof trigger.setAttribute === 'function') {
+          trigger.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+        }
+        if (opts.openClass !== false && trigger.classList) {
+          trigger.classList.toggle(opts.openClass || 'is-open', isExpanded);
+        }
+      }
+      if (panel) {
+        if (opts.collapsedClass && panel.classList) {
+          panel.classList.toggle(opts.collapsedClass, !isExpanded);
+        }
+        if (opts.useHidden) {
+          panel.hidden = !isExpanded;
+        }
+      }
+      return isExpanded;
+    },
+
+    /**
      * Reads the current theme preference from unified localStorage,
      * migrating legacy keys if necessary, or falling back to system preference.
      * @returns {'light'|'dark'}

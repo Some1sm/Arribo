@@ -100,6 +100,10 @@ class PlannerPageApp {
     this.initTheme();
     this.initMap();
     this.bindEvents();
+    const initialSecondary = document.getElementById('planner-secondary-options');
+    if (initialSecondary) {
+      this.setSecondaryOptionsVisibility(!initialSecondary.classList.contains('is-collapsed'));
+    }
     this.journeyControls = new window.JourneyControls(this);
     window.TransitPwa?.init();
     document.addEventListener('arribo:lang', () => this.onLangChange());
@@ -299,8 +303,7 @@ class PlannerPageApp {
       prefsGroup.addEventListener('click', (e) => {
         const pill = e.target.closest('.plan-pref-pill');
         if (!pill) return;
-        document.querySelectorAll('.plan-pref-pill').forEach(p => p.classList.remove('active'));
-        pill.classList.add('active');
+        window.TransitUtils?.syncPressedGroup(prefsGroup, pill, { selector: '.plan-pref-pill' });
         this.selectedPreference = pill.dataset.pref || 'fastest';
         if (originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
           this.runSearch();
@@ -332,8 +335,7 @@ class PlannerPageApp {
       timeTabs.addEventListener('click', (e) => {
         const tab = e.target.closest('.plan-time-tab');
         if (!tab) return;
-        document.querySelectorAll('.plan-time-tab').forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
+        window.TransitUtils?.syncPressedGroup(timeTabs, tab, { selector: '.plan-time-tab' });
         this.timeMode = tab.dataset.timeMode || 'now';
         if (timeInputs) {
           timeInputs.style.display = this.timeMode === 'future' ? 'block' : 'none';
@@ -499,9 +501,11 @@ class PlannerPageApp {
       sidebar.classList.add(`sheet-${state}`);
     }
 
-    if (btnMap) btnMap.classList.toggle('active', state === 'peek');
-    if (btnSplit) btnSplit.classList.toggle('active', state === 'split');
-    if (btnRoutes) btnRoutes.classList.toggle('active', state === 'expanded');
+    const activeSheetBtn = state === 'peek' ? btnMap : (state === 'expanded' ? btnRoutes : btnSplit);
+    window.TransitUtils?.syncPressedGroup(
+      [btnMap, btnSplit, btnRoutes].filter(Boolean),
+      activeSheetBtn
+    );
 
     if (floatBtn) {
       floatBtn.style.display = (state === 'peek' && this.currentItineraries.length > 0) ? 'flex' : 'none';
@@ -544,24 +548,15 @@ class PlannerPageApp {
     const toggleLabel = document.getElementById('label-secondary-toggle');
     if (!secondaryOptions) return;
 
-    if (visible) {
-      secondaryOptions.classList.remove('is-collapsed');
-      if (toggleBtn) {
-        toggleBtn.classList.add('is-open');
-        toggleBtn.setAttribute('aria-expanded', 'true');
-      }
-      if (toggleLabel) {
-        toggleLabel.textContent = this.t('plan.lessOptions');
-      }
-    } else {
-      secondaryOptions.classList.add('is-collapsed');
-      if (toggleBtn) {
-        toggleBtn.classList.remove('is-open');
-        toggleBtn.setAttribute('aria-expanded', 'false');
-      }
-      if (toggleLabel) {
-        toggleLabel.textContent = this.t('plan.moreOptions');
-      }
+    const isExpanded = window.TransitUtils
+      ? window.TransitUtils.syncDisclosure(toggleBtn, secondaryOptions, visible, {
+        controlsId: 'planner-secondary-options',
+        openClass: 'is-open',
+        collapsedClass: 'is-collapsed'
+      })
+      : Boolean(visible);
+    if (toggleLabel) {
+      toggleLabel.textContent = isExpanded ? this.t('plan.lessOptions') : this.t('plan.moreOptions');
     }
   }
 

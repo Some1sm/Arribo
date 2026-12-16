@@ -482,7 +482,15 @@ class ObservatoriApp {
         // The map without the buses the ranking flags, to see the places alone.
         this.gpsGapHide = hideBtn.dataset.gpsHide || '';
         this.gpsGapVehicle = '';
-        section.querySelectorAll('[data-gps-hide]').forEach(b => b.classList.toggle('active', b === hideBtn));
+        if (window.TransitUtils?.syncPressedGroup) {
+          window.TransitUtils.syncPressedGroup(section, hideBtn, { selector: '[data-gps-hide]' });
+        } else {
+          section.querySelectorAll('[data-gps-hide]').forEach(b => {
+            const active = b === hideBtn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+        }
         this.loadGpsGaps();
       } else if (e.target.closest('[data-gps-bus-clear]') || busBtn) {
         // One bus's losses on the map; the same bus again (or its chip) shows all.
@@ -493,7 +501,15 @@ class ObservatoriApp {
       } else if (lineBtn) {
         this.gpsGapLine = lineBtn.dataset.gpsLine || 'all';
         this.gpsGapVehicle = '';
-        section.querySelectorAll('[data-gps-line]').forEach(b => b.classList.toggle('active', b === lineBtn));
+        if (window.TransitUtils?.syncPressedGroup) {
+          window.TransitUtils.syncPressedGroup(section, lineBtn, { selector: '[data-gps-line]' });
+        } else {
+          section.querySelectorAll('[data-gps-line]').forEach(b => {
+            const active = b === lineBtn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+        }
         this.loadGpsGaps();
       } else if (item) {
         this.focusGpsGapCell(Number(item.dataset.gpsCell));
@@ -682,7 +698,7 @@ class ObservatoriApp {
     if (agWrap) {
       if (!locked && agencies.length > 1) {
         agWrap.hidden = false;
-        agWrap.innerHTML = agencies.map(a => `<button type="button" class="observatori-pill-btn${a.id === agency ? ' active' : ''}" data-gps-agency="${this.esc(a.id)}">${this.esc(a.name)}</button>`).join('');
+        agWrap.innerHTML = agencies.map(a => `<button type="button" class="observatori-pill-btn${a.id === agency ? ' active' : ''}" data-gps-agency="${this.esc(a.id)}" aria-pressed="${a.id === agency ? 'true' : 'false'}">${this.esc(a.name)}</button>`).join('');
       } else {
         agWrap.hidden = true;
       }
@@ -693,9 +709,16 @@ class ObservatoriApp {
     const modeWrap = document.getElementById('gps-gaps-mode');
     if (modeWrap) {
       modeWrap.hidden = !supportsStop;
-      modeWrap.querySelectorAll('[data-gps-mode]').forEach(b => {
-        b.classList.toggle('active', b.dataset.gpsMode === (supportsStop ? mode : 'gps'));
-      });
+      const targetMode = supportsStop ? mode : 'gps';
+      if (window.TransitUtils?.syncPressedGroup) {
+        window.TransitUtils.syncPressedGroup(modeWrap, b => b.dataset.gpsMode === targetMode, { selector: '[data-gps-mode]' });
+      } else {
+        modeWrap.querySelectorAll('[data-gps-mode]').forEach(b => {
+          const active = b.dataset.gpsMode === targetMode;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+      }
     }
 
     const title = document.getElementById('gps-gaps-title');
@@ -724,8 +747,11 @@ class ObservatoriApp {
         ? ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8']
         : (Array.isArray(data?.lines) ? data.lines.slice(0, 18) : []);
       const curLine = String(this.gpsGapLine || 'all');
-      const pills = [`<button type="button" class="observatori-pill-btn${curLine === 'all' ? ' active' : ''}" data-gps-line="all">${this.esc(this.t('dades.gpsAllLines'))}</button>`]
-        .concat(rawLines.map(c => `<button type="button" class="observatori-pill-btn${curLine.toUpperCase() === String(c).toUpperCase() ? ' active' : ''}" data-gps-line="${this.esc(c)}">${this.esc(c)}</button>`));
+      const pills = [`<button type="button" class="observatori-pill-btn${curLine === 'all' ? ' active' : ''}" data-gps-line="all" aria-pressed="${curLine === 'all' ? 'true' : 'false'}">${this.esc(this.t('dades.gpsAllLines'))}</button>`]
+        .concat(rawLines.map(c => {
+          const active = curLine.toUpperCase() === String(c).toUpperCase();
+          return `<button type="button" class="observatori-pill-btn${active ? ' active' : ''}" data-gps-line="${this.esc(c)}" aria-pressed="${active ? 'true' : 'false'}">${this.esc(c)}</button>`;
+        }));
       linesWrap.innerHTML = pills.join('');
     }
   }
@@ -2934,15 +2960,15 @@ class ObservatoriApp {
       ${isAllScope ? `
       <div class="dades-rankings-bar">
         <div class="dades-rankings-bar-group">
-          <div class="observatori-mode-toggle-group">
-            <button type="button" class="observatori-pill-btn ${this.rankingTierFilter === 'measured' ? 'active' : ''}" data-ranking-tier="measured">${this.esc(this.t('dades.tierFilterMeasured'))}</button>
-            <button type="button" class="observatori-pill-btn ${this.rankingTierFilter === 'all' ? 'active' : ''}" data-ranking-tier="all">${this.esc(this.t('dades.tierFilterAll'))}</button>
+          <div class="observatori-mode-toggle-group" role="group" aria-label="${this.esc(this.t('dades.tierFilterAria'))}">
+            <button type="button" class="observatori-pill-btn ${this.rankingTierFilter === 'measured' ? 'active' : ''}" data-ranking-tier="measured" aria-pressed="${this.rankingTierFilter === 'measured' ? 'true' : 'false'}">${this.esc(this.t('dades.tierFilterMeasured'))}</button>
+            <button type="button" class="observatori-pill-btn ${this.rankingTierFilter === 'all' ? 'active' : ''}" data-ranking-tier="all" aria-pressed="${this.rankingTierFilter === 'all' ? 'true' : 'false'}">${this.esc(this.t('dades.tierFilterAll'))}</button>
           </div>
         </div>
         <div class="dades-rankings-bar-group">
-          <div class="observatori-mode-toggle-group">
-            <button type="button" class="observatori-pill-btn ${this.minVisitsOnly ? 'active' : ''}" data-toggle-min-visits="1">${this.esc(this.t('dades.minVisitsOn', { n: minVisitThreshold }))}</button>
-            <button type="button" class="observatori-pill-btn ${!this.minVisitsOnly ? 'active' : ''}" data-toggle-min-visits="0">${this.esc(this.t('dades.minVisitsOff'))}</button>
+          <div class="observatori-mode-toggle-group" role="group" aria-label="${this.esc(this.t('dades.minVisitsAria'))}">
+            <button type="button" class="observatori-pill-btn ${this.minVisitsOnly ? 'active' : ''}" data-toggle-min-visits="1" aria-pressed="${this.minVisitsOnly ? 'true' : 'false'}">${this.esc(this.t('dades.minVisitsOn', { n: minVisitThreshold }))}</button>
+            <button type="button" class="observatori-pill-btn ${!this.minVisitsOnly ? 'active' : ''}" data-toggle-min-visits="0" aria-pressed="${!this.minVisitsOnly ? 'true' : 'false'}">${this.esc(this.t('dades.minVisitsOff'))}</button>
           </div>
         </div>
       </div>
@@ -2963,10 +2989,10 @@ class ObservatoriApp {
           </h4>
           <div class="observatori-filter-toolbar">
             ${totalLines > 15 ? `
-            <div class="observatori-filter-group">
-              <button type="button" class="observatori-pill-btn ${linesLimit === 15 ? 'active' : ''}" data-lines-limit="15">Top 15</button>
-              <button type="button" class="observatori-pill-btn ${linesLimit === 30 ? 'active' : ''}" data-lines-limit="30">Top 30</button>
-              <button type="button" class="observatori-pill-btn ${linesLimit >= 9999 ? 'active' : ''}" data-lines-limit="9999">${this.esc(this.t('dades.allCount', { n: totalLines }))}</button>
+            <div class="observatori-filter-group" role="group" aria-label="${this.esc(this.t('dades.linesLimitAria'))}">
+              <button type="button" class="observatori-pill-btn ${linesLimit === 15 ? 'active' : ''}" data-lines-limit="15" aria-pressed="${linesLimit === 15 ? 'true' : 'false'}">Top 15</button>
+              <button type="button" class="observatori-pill-btn ${linesLimit === 30 ? 'active' : ''}" data-lines-limit="30" aria-pressed="${linesLimit === 30 ? 'true' : 'false'}">Top 30</button>
+              <button type="button" class="observatori-pill-btn ${linesLimit >= 9999 ? 'active' : ''}" data-lines-limit="9999" aria-pressed="${linesLimit >= 9999 ? 'true' : 'false'}">${this.esc(this.t('dades.allCount', { n: totalLines }))}</button>
             </div>` : ''}
             <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
           </div>
@@ -3188,19 +3214,19 @@ class ObservatoriApp {
               <span class="observatori-table-subtitle">${this.esc(this.t('dades.showingOf', { shown: displayedWorstStops.length, total: totalWorst }))}</span>
             </h4>
             <div class="observatori-filter-toolbar">
-              <div class="observatori-mode-toggle-group">
-                <button type="button" class="observatori-pill-btn ${!isAllStopsMode ? 'active' : ''}" data-toggle-stop-mode="bottlenecks" title="${this.esc(this.t('dades.btnBottlenecksTitle'))}">${this.esc(this.t('dades.btnBottlenecks'))}</button>
-                <button type="button" class="observatori-pill-btn ${isAllStopsMode ? 'active' : ''}" data-toggle-stop-mode="all" title="${this.esc(this.t('dades.btnAllStopsTitle'))}">${this.esc(this.t('dades.btnAllStops'))}</button>
+              <div class="observatori-mode-toggle-group" role="group" aria-label="${this.esc(this.t('dades.stopModeAria'))}">
+                <button type="button" class="observatori-pill-btn ${!isAllStopsMode ? 'active' : ''}" data-toggle-stop-mode="bottlenecks" aria-pressed="${!isAllStopsMode ? 'true' : 'false'}" title="${this.esc(this.t('dades.btnBottlenecksTitle'))}">${this.esc(this.t('dades.btnBottlenecks'))}</button>
+                <button type="button" class="observatori-pill-btn ${isAllStopsMode ? 'active' : ''}" data-toggle-stop-mode="all" aria-pressed="${isAllStopsMode ? 'true' : 'false'}" title="${this.esc(this.t('dades.btnAllStopsTitle'))}">${this.esc(this.t('dades.btnAllStops'))}</button>
               </div>
               <label class="observatori-group-toggle" title="${this.esc(this.t('dades.groupByLineTitle'))}">
                 <input type="checkbox" id="observatori-group-by-line" ${isGroupedByLine ? 'checked' : ''}>
                 <span>${this.esc(this.t('dades.groupByLine'))}</span>
               </label>
-              <div class="observatori-filter-group" aria-label="${this.esc(this.t('dades.stopsFilterAria'))}">
+              <div class="observatori-filter-group" role="group" aria-label="${this.esc(this.t('dades.stopsFilterAria'))}">
                 <span class="observatori-filter-label">${this.esc(this.t('dades.filterLabel'))}</span>
-                <button type="button" class="observatori-pill-btn ${worstLimit === 10 ? 'active' : ''}" data-worst-limit="10">Top 10</button>
-                <button type="button" class="observatori-pill-btn ${worstLimit === 25 ? 'active' : ''}" data-worst-limit="25">Top 25</button>
-                <button type="button" class="observatori-pill-btn ${worstLimit >= 9999 ? 'active' : ''}" data-worst-limit="9999">${this.esc(this.t('dades.allCount', { n: totalWorst }))}</button>
+                <button type="button" class="observatori-pill-btn ${worstLimit === 10 ? 'active' : ''}" data-worst-limit="10" aria-pressed="${worstLimit === 10 ? 'true' : 'false'}">Top 10</button>
+                <button type="button" class="observatori-pill-btn ${worstLimit === 25 ? 'active' : ''}" data-worst-limit="25" aria-pressed="${worstLimit === 25 ? 'true' : 'false'}">Top 25</button>
+                <button type="button" class="observatori-pill-btn ${worstLimit >= 9999 ? 'active' : ''}" data-worst-limit="9999" aria-pressed="${worstLimit >= 9999 ? 'true' : 'false'}">${this.esc(this.t('dades.allCount', { n: totalWorst }))}</button>
               </div>
             </div>
           </div>
@@ -4749,24 +4775,24 @@ class ObservatoriApp {
         <div class="incident-filters">
           <!-- Timeframe selector -->
           <div class="incident-filter-row">
-            <span class="incident-filter-label">${this.esc(this.t('dades.incFilterPeriod'))}</span>
-            <div class="incident-filter-options incident-filter-options--period">
-              <button type="button" class="incident-filter-pill ${Number(selectedHours) === 24 ? 'active' : ''}" data-incident-hours="24">${this.esc(this.t('dades.incPeriod24h'))}</button>
-              <button type="button" class="incident-filter-pill ${Number(selectedHours) === 48 ? 'active' : ''}" data-incident-hours="48">${this.esc(this.t('dades.incPeriod48h'))}</button>
-              <button type="button" class="incident-filter-pill ${Number(selectedHours) === 168 ? 'active' : ''}" data-incident-hours="168">${this.esc(this.t('dades.incPeriod7d'))}</button>
+            <span class="incident-filter-label" id="incident-filter-period-label">${this.esc(this.t('dades.incFilterPeriod'))}</span>
+            <div class="incident-filter-options incident-filter-options--period" role="group" aria-labelledby="incident-filter-period-label">
+              <button type="button" class="incident-filter-pill ${Number(selectedHours) === 24 ? 'active' : ''}" data-incident-hours="24" aria-pressed="${Number(selectedHours) === 24 ? 'true' : 'false'}">${this.esc(this.t('dades.incPeriod24h'))}</button>
+              <button type="button" class="incident-filter-pill ${Number(selectedHours) === 48 ? 'active' : ''}" data-incident-hours="48" aria-pressed="${Number(selectedHours) === 48 ? 'true' : 'false'}">${this.esc(this.t('dades.incPeriod48h'))}</button>
+              <button type="button" class="incident-filter-pill ${Number(selectedHours) === 168 ? 'active' : ''}" data-incident-hours="168" aria-pressed="${Number(selectedHours) === 168 ? 'true' : 'false'}">${this.esc(this.t('dades.incPeriod7d'))}</button>
             </div>
           </div>
 
           <!-- Line selector -->
           <div class="incident-filter-row">
-            <span class="incident-filter-label">${this.esc(this.t('dades.incFilterLine'))}</span>
-            <div class="incident-filter-options incident-filter-options--lines">
-              <button type="button" class="incident-filter-pill ${activeLineNorm === 'ALL' ? 'active' : ''}" data-incident-line="all">${this.esc(this.t('dades.incAllLines'))}</button>
+            <span class="incident-filter-label" id="incident-filter-line-label">${this.esc(this.t('dades.incFilterLine'))}</span>
+            <div class="incident-filter-options incident-filter-options--lines" role="group" aria-labelledby="incident-filter-line-label">
+              <button type="button" class="incident-filter-pill ${activeLineNorm === 'ALL' ? 'active' : ''}" data-incident-line="all" aria-pressed="${activeLineNorm === 'ALL' ? 'true' : 'false'}">${this.esc(this.t('dades.incAllLines'))}</button>
               ${linesCatalog.map(lCode => {
                 const isActive = activeLineNorm === lCode;
                 const n = /^L([1-8])$/.exec(lCode);
                 return `
-                  <button type="button" class="incident-filter-pill ${isActive ? 'active' : ''}" data-incident-line="${lCode}">
+                  <button type="button" class="incident-filter-pill ${isActive ? 'active' : ''}" data-incident-line="${lCode}" aria-pressed="${isActive ? 'true' : 'false'}">
                     <span class="line-dot${n ? ` line-dot-${n[1]}` : ''}"></span>
                     <span>${lCode}</span>
                   </button>

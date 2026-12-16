@@ -3297,7 +3297,7 @@ class TransitApp {
 
     if (!departures || departures.length === 0) {
       container.innerHTML = `
-        <div class="departure-item" style="justify-content: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.25rem;">
+        <div class="departure-item" role="listitem" style="justify-content: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.25rem;">
           ${this.esc(t('dep.none'))}
         </div>
       `;
@@ -3308,9 +3308,11 @@ class TransitApp {
     const targetStopId = this.targetStopId || this.activeLineData?.targetStop?.id || null;
     const targetStop = (this.activeLineData?.stops || []).find(s => String(s.id) === String(targetStopId)) || this.activeLineData?.targetStop || null;
     const cancelledBanner = targetStop?.isCancelled ? `
-      <div style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:0.65rem 0.9rem; margin-bottom:0.85rem; font-size:0.82rem; color:#fca5a5; display:flex; align-items:center; gap:8px;">
-        <span style="font-size:1.1rem;">⚠️</span>
-        <div><strong>${this.esc(t('dep.cancelledTitle'))}</strong> ${this.esc(t('dep.cancelledText'))}</div>
+      <div role="listitem">
+        <div role="status" style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:0.65rem 0.9rem; margin-bottom:0.85rem; font-size:0.82rem; color:#fca5a5; display:flex; align-items:center; gap:8px;">
+          <span style="font-size:1.1rem;">⚠️</span>
+          <div><strong>${this.esc(t('dep.cancelledTitle'))}</strong> ${this.esc(t('dep.cancelledText'))}</div>
+        </div>
       </div>
     ` : '';
 
@@ -3507,7 +3509,7 @@ class TransitApp {
       const linePrefix = dep.lineId ? t('dep.linePrefix', { id: dep.lineId }) : (this.activeLineId ? t('dep.linePrefix', { id: this.activeLineId }) : '');
       const etaSuffix = minsText ? `, ${minsText}` : '';
 
-      return `
+      const itemHtml = `
         <div class="departure-item ${idx === 0 ? 'highlight-next' : ''} ${hasActiveBus ? 'clickable-bus-dep' : ''}"
              data-vehicle-id="${this.esc(resolvedVehicleId)}"
              data-bus-lat="${this.esc(resolvedLat)}"
@@ -3515,8 +3517,7 @@ class TransitApp {
              data-stop-seq="${this.esc(targetStopSeq || '')}"
              data-stop-id="${this.esc(targetStopId || '')}"
              data-dep-index="${idx}"
-             ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="listitem"'}
-             aria-label="${this.esc(t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
+             ${hasActiveBus ? 'tabindex="0" role="button"' : `role="listitem" aria-label="${this.esc(t('dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"`}
              title="${hasActiveBus ? this.esc(t('dep.locateTitle')) : ''}">
           <div class="dep-time-group">
             <div class="dep-time-row">
@@ -3543,17 +3544,18 @@ class TransitApp {
             </span>
             ${hasActiveBus ? `
               <span class="dep-map-cta">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
                 ${this.esc(t('dep.viewMap'))}
               </span>
             ` : ''}
           </div>
         </div>
       `;
+      return hasActiveBus ? `<div role="listitem">${itemHtml}</div>` : itemHtml;
     }).join('');
 
     const footerHint = departures.length > 5 ? `
-      <div class="dep-scroll-footer" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
+      <div class="dep-scroll-footer" role="listitem" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
         📜 ${this.esc(t('dep.footer'))}
       </div>
     ` : '';
@@ -4206,8 +4208,9 @@ class TransitApp {
 
     const dayTabsHtml = dayOrder.map(d => {
       const cnt = dirObj.days?.[d.key]?.count || 0;
-      const active = d.key === dayKey ? ' active' : '';
-      return `<button type="button" class="sched-seg-btn${active}" data-sched-day="${d.key}"><span>${this.esc(d.label)}</span><span class="sched-seg-count">${cnt}</span></button>`;
+      const isSelected = d.key === dayKey;
+      const active = isSelected ? ' active' : '';
+      return `<button type="button" class="sched-seg-btn${active}" role="tab" aria-selected="${isSelected ? 'true' : 'false'}" data-sched-day="${d.key}"><span>${this.esc(d.label)}</span><span class="sched-seg-count">${cnt}</span></button>`;
     }).join('');
 
     const dirOptionsHtml = data.directions.map(d => {
@@ -4290,7 +4293,7 @@ class TransitApp {
 
     box.innerHTML = `
       <div class="sched-toolbar">
-        <div class="sched-day-segment" role="tablist">${dayTabsHtml}</div>
+        <div class="sched-day-segment" role="tablist" aria-label="${this.esc(t('schedule.dayTabsAria'))}">${dayTabsHtml}</div>
         <div class="sched-controls-row${data.directions.length > 1 ? ' has-dir' : ''}">
           ${dirControlHtml}
           <div class="sched-field">
@@ -5570,7 +5573,7 @@ class TransitApp {
 const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       const etaSuffix = minsText ? `, ${minsText}` : '';
 
-      return `
+      const itemHtml = `
         <div class="departure-item ${idx === 0 ? 'highlight-next' : ''} ${hasActiveBus ? 'clickable-bus-dep' : ''}"
              data-vehicle-id="${this.esc(resolvedVehicleId)}"
              data-bus-lat="${this.esc(resolvedLat)}"
@@ -5578,8 +5581,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
              data-stop-seq="${stopSeq || ''}"
              data-stop-id="${this.esc(stopId || '')}"
              data-dep-index="${idx}"
-             ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="listitem"'}
-             aria-label="${this.esc(t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
+             ${hasActiveBus ? 'tabindex="0" role="button"' : `role="listitem" aria-label="${this.esc(t('dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"`}
              title="${hasActiveBus ? this.esc(t('dep.locateTitle')) : ''}">
           <div class="dep-time-group">
             <div class="dep-time-row">
@@ -5608,17 +5610,18 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
             <span class="dep-delay-pill ${pillClass}" title="${this.esc((d.isEstimated && rawDelayMins >= 2) ? pillLabel : (d.delayBadgeText || pillLabel))}">${this.esc(pillLabel)}</span>
             ${hasActiveBus ? `
               <span class="dep-map-cta">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
                 ${this.esc(t('dep.viewMap'))}
               </span>
             ` : ''}
           </div>
         </div>
       `;
+      return hasActiveBus ? `<div role="listitem">${itemHtml}</div>` : itemHtml;
     }).join('');
 
     const modalFooterHint = deps.length > 5 ? `
-      <div class="dep-scroll-footer" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
+      <div class="dep-scroll-footer" role="listitem" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
         📜 ${this.esc(t('dep.footer'))}
       </div>
     ` : '';

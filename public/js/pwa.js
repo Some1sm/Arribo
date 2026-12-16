@@ -18,14 +18,17 @@
     banner.setAttribute('role', 'status');
     banner.hidden = true;
     document.body.appendChild(banner);
+    const updateRegion = document.createElement('div');
+    updateRegion.className = 'update-banner-region';
+    updateRegion.setAttribute('role', 'status');
+    updateRegion.setAttribute('aria-live', 'polite');
     const update = document.createElement('button');
     update.type = 'button';
     update.className = 'update-banner';
-    update.setAttribute('role', 'status');
-    update.setAttribute('aria-live', 'polite');
     update.hidden = true;
     update.addEventListener('click', applyUpdate);
-    document.body.appendChild(update);
+    updateRegion.appendChild(update);
+    document.body.appendChild(updateRegion);
 
     const applyLabels = () => {
       update.textContent = t('pwa.updateAvailable', 'Nova versió disponible · Actualitzar');

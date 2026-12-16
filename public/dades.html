@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   
-  <link rel="stylesheet" href="/css/style.css?v=9.4.190">
+  <link rel="stylesheet" href="/css/style.css?v=9.4.191">
 </head>
 <body class="observatori-page-body observatori-page">
   <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
@@ -330,24 +330,24 @@
         <div class="gps-gaps-filters">
           <div class="observatori-mode-toggle-group" id="gps-gaps-agency" role="group" aria-label="Operador" data-i18n-aria-label="dades.gpsAgencyAria" hidden></div>
           <div class="observatori-mode-toggle-group" id="gps-gaps-mode" role="group" aria-label="Mode de detecció" data-i18n-aria-label="dades.gpsModeAria" hidden>
-            <button type="button" class="observatori-pill-btn active" data-gps-mode="gps" data-i18n="dades.gpsModeGps">GPS directe</button>
-            <button type="button" class="observatori-pill-btn" data-gps-mode="stop" data-i18n="dades.gpsModeStop">Per parada (previsions)</button>
+            <button type="button" class="observatori-pill-btn active" data-gps-mode="gps" aria-pressed="true" data-i18n="dades.gpsModeGps">GPS directe</button>
+            <button type="button" class="observatori-pill-btn" data-gps-mode="stop" aria-pressed="false" data-i18n="dades.gpsModeStop">Per parada (previsions)</button>
           </div>
           <div class="observatori-mode-toggle-group" id="gps-gaps-lines" role="group" aria-label="Línia" data-i18n-aria-label="dades.gpsLinesAria">
-            <button type="button" class="observatori-pill-btn active" data-gps-line="all" data-i18n="dades.gpsAllLines">Totes</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L1">L1</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L2">L2</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L3">L3</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L4">L4</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L5">L5</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L6">L6</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L7">L7</button>
-            <button type="button" class="observatori-pill-btn" data-gps-line="L8">L8</button>
+            <button type="button" class="observatori-pill-btn active" data-gps-line="all" aria-pressed="true" data-i18n="dades.gpsAllLines">Totes</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L1" aria-pressed="false">L1</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L2" aria-pressed="false">L2</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L3" aria-pressed="false">L3</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L4" aria-pressed="false">L4</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L5" aria-pressed="false">L5</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L6" aria-pressed="false">L6</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L7" aria-pressed="false">L7</button>
+            <button type="button" class="observatori-pill-btn" data-gps-line="L8" aria-pressed="false">L8</button>
           </div>
           <div class="observatori-mode-toggle-group" id="gps-gaps-hide" role="group" aria-label="Busos al mapa" data-i18n-aria-label="dades.gpsHideAria">
-            <button type="button" class="observatori-pill-btn active" data-gps-hide="" data-i18n="dades.gpsHideAll">Tots els busos</button>
-            <button type="button" class="observatori-pill-btn" data-gps-hide="suspect" data-i18n="dades.gpsHideSuspect">Sense problemes</button>
-            <button type="button" class="observatori-pill-btn" data-gps-hide="watch" data-i18n="dades.gpsHideWatch">Sense problemes ni «per sobre»</button>
+            <button type="button" class="observatori-pill-btn active" data-gps-hide="" aria-pressed="true" data-i18n="dades.gpsHideAll">Tots els busos</button>
+            <button type="button" class="observatori-pill-btn" data-gps-hide="suspect" aria-pressed="false" data-i18n="dades.gpsHideSuspect">Sense problemes</button>
+            <button type="button" class="observatori-pill-btn" data-gps-hide="watch" aria-pressed="false" data-i18n="dades.gpsHideWatch">Sense problemes ni «per sobre»</button>
           </div>
           <div class="observatori-mode-toggle-group gps-gaps-min" id="gps-gaps-min-group" hidden>
             <label for="gps-gaps-min" data-i18n="dades.gpsMinLabel">Mínim de pèrdues al mateix punt</label>
@@ -403,11 +403,11 @@
   </footer>
 
   <!-- Scripts -->
-  <script defer src="/js/utils.js?v=9.4.190"></script>
-  <script defer src="/js/i18n.js?v=9.4.190"></script>
-  <script defer src="/js/storage.js?v=9.4.190"></script>
-  <script defer src="/js/pwa.js?v=9.4.190"></script>
-  <script defer src="/js/observatori.js?v=9.4.190"></script>
-  <script defer src="/js/operators.js?v=9.4.190"></script>
+  <script defer src="/js/utils.js?v=9.4.191"></script>
+  <script defer src="/js/i18n.js?v=9.4.191"></script>
+  <script defer src="/js/storage.js?v=9.4.191"></script>
+  <script defer src="/js/pwa.js?v=9.4.191"></script>
+  <script defer src="/js/observatori.js?v=9.4.191"></script>
+  <script defer src="/js/operators.js?v=9.4.191"></script>
 </body>
 </html>
