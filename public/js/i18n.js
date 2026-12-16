@@ -104,9 +104,16 @@
     ['i18nAriaLabel', 'aria-label']
   ];
 
+  function syncServiceWorkerLang(next) {
+    try {
+      global.navigator?.serviceWorker?.controller?.postMessage?.({ type: 'SET_LANG', lang: next });
+    } catch { /* worker unavailable */ }
+  }
+
   function commitLang(next) {
     lang = next;
     try { global.localStorage?.setItem(STORAGE_KEY, next); } catch { /* keep it for this page only */ }
+    syncServiceWorkerLang(next);
     I18n.apply();
     I18n.mountPickers();
     global.document?.dispatchEvent(new CustomEvent('arribo:lang', { detail: { lang } }));

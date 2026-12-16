@@ -21,16 +21,43 @@ const isVersionedAsset = url => {
   return /^\/css\/[^/]+\.css$/.test(url.pathname) || /^\/js\/[^/]+\.js$/.test(url.pathname);
 };
 
+const OFFLINE_MESSAGES = {
+  ca: 'Sense connexió',
+  es: 'Sin conexión',
+  en: 'Offline'
+};
+let preferredLang = null;
+
+const pickOfflineLang = request => {
+  if (preferredLang && preferredLang in OFFLINE_MESSAGES) return preferredLang;
+  const header = request?.headers?.get?.('Accept-Language') || '';
+  for (const part of header.split(',')) {
+    const base = part.trim().split(';')[0].trim().toLowerCase().split(/[-_]/)[0];
+    if (base in OFFLINE_MESSAGES) return base;
+  }
+  return 'ca';
+};
+
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => Promise.all(STATIC_SHELL_ASSETS.map(url => cache.add(url).catch(() => {})))));
 });
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type === 'SET_LANG') {
+    const next = String(event.data.lang || '').toLowerCase();
+    preferredLang = next in OFFLINE_MESSAGES ? next : null;
+  }
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('arribo-mataro-cache-') && ![CACHE_NAME, DATA_CACHE].includes(key)).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
-const offline = () => new Response('Sense connexió', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+const offline = request => {
+  const lang = pickOfflineLang(request);
+  return new Response(OFFLINE_MESSAGES[lang], {
+    status: 503,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Language': lang }
+  });
+};
 
 self.addEventListener('fetch', event => {
   const request = event.request;
@@ -65,9 +92,9 @@ self.addEventListener('fetch', event => {
         return response;
       } catch {
         const cached = await cache.match(request);
-        if (!cached) return offline();
+        if (!cached) return offline(request);
         const cachedAt = Number(cached.headers.get('X-Arribo-Cached-At'));
-        return (!Number.isFinite(cachedAt) || Date.now() - cachedAt < 86400000) ? cached : offline();
+        return (!Number.isFinite(cachedAt) || Date.now() - cachedAt < 86400000) ? cached : offline(request);
       }
     })());
     return;
@@ -82,7 +109,7 @@ self.addEventListener('fetch', event => {
         if (res.ok) cache.put(canonical, res.clone()).catch(() => {});
         return res;
       } catch {
-        return await cache.match(canonical) || offline();
+        return await cache.match(canonical) || offline(request);
       }
     })());
     return;
@@ -96,7 +123,7 @@ self.addEventListener('fetch', event => {
         if (res.ok) cache.put(request, res.clone()).catch(() => {});
         return res;
       } catch {
-        return offline();
+        return offline(request);
       }
     }));
   }

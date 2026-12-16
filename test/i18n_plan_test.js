@@ -206,14 +206,16 @@ async function run() {
   // 1. AUTO_DETECT must now be enabled
   assert.equal(AUTO_DETECT, true, 'AUTO_DETECT must be true');
 
-  // 2. Static keys across index.html, dades.html, and plan.html must exist in es and en
+  // 2. Static keys across index.html, dades.html, plan.html, and fonts.html must exist in es and en
   const htmlFiles = [
     { rel: 'public/index.html', minKeys: 90 },
     { rel: 'public/dades.html', minKeys: 30 },
-    { rel: 'public/plan.html', minKeys: 40 }
+    { rel: 'public/plan.html', minKeys: 40 },
+    { rel: 'public/fonts.html', minKeys: 10 }
   ];
   const allStaticKeys = new Set();
   const missingStatic = [];
+  const htmlGuardFailures = [];
   for (const { rel, minKeys } of htmlFiles) {
     const html = read(rel);
     const keys = [...html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)].map(m => m[1]);
@@ -223,8 +225,49 @@ async function run() {
       if (!(key in STRINGS.es)) missingStatic.push(`${rel}:es:${key}`);
       if (!(key in STRINGS.en)) missingStatic.push(`${rel}:en:${key}`);
     }
+
+    // Every <title> must carry data-i18n backed by es and en
+    const titleMatches = [...html.matchAll(/<title\b([^>]*)>/gi)];
+    assert.ok(titleMatches.length >= 1, `Expected <title> in ${rel}`);
+    for (const m of titleMatches) {
+      const attrs = m[1];
+      const keyMatch = attrs.match(/\bdata-i18n="([^"]+)"/);
+      if (!keyMatch) {
+        htmlGuardFailures.push(`${rel}: <title> missing data-i18n attribute`);
+      } else {
+        const key = keyMatch[1];
+        if (!(key in STRINGS.es)) htmlGuardFailures.push(`${rel}: <title> key "${key}" missing in es`);
+        if (!(key in STRINGS.en)) htmlGuardFailures.push(`${rel}: <title> key "${key}" missing in en`);
+      }
+    }
+
+    // Every form input with aria-label (except data-lang-picker selects managed by mountPickers)
+    // must carry data-i18n-aria-label backed by es and en
+    const formTags = [...html.matchAll(/<(input|textarea|select)\b([^>]*)>/gi)];
+    for (const m of formTags) {
+      const tag = m[1].toLowerCase();
+      const attrs = m[2];
+      if (!/\baria-label="[^"]+"/.test(attrs)) continue;
+      if (tag === 'select' && /\bdata-lang-picker\b/.test(attrs)) continue;
+      const keyMatch = attrs.match(/\bdata-i18n-aria-label="([^"]+)"/);
+      if (!keyMatch) {
+        const idMatch = attrs.match(/\bid="([^"]+)"/);
+        htmlGuardFailures.push(`${rel}: <${tag}${idMatch ? `#${idMatch[1]}` : ''}> has aria-label without data-i18n-aria-label`);
+      } else {
+        const key = keyMatch[1];
+        if (!(key in STRINGS.es)) htmlGuardFailures.push(`${rel}: <${tag}> data-i18n-aria-label="${key}" missing in es`);
+        if (!(key in STRINGS.en)) htmlGuardFailures.push(`${rel}: <${tag}> data-i18n-aria-label="${key}" missing in en`);
+      }
+    }
   }
   assert.deepEqual(missingStatic, [], `Missing static HTML keys: ${missingStatic.join(', ')}`);
+  assert.deepEqual(htmlGuardFailures, [], `Static HTML i18n guard failures:\n${htmlGuardFailures.join('\n')}`);
+
+  // 2a. Key parity between i18n-es.js and i18n-en.js must be 100%
+  const esOnlyKeys = Object.keys(STRINGS.es).filter(k => !(k in STRINGS.en));
+  const enOnlyKeys = Object.keys(STRINGS.en).filter(k => !(k in STRINGS.es));
+  assert.deepEqual(esOnlyKeys, [], `Keys present in es but missing in en: ${esOnlyKeys.join(', ')}`);
+  assert.deepEqual(enOnlyKeys, [], `Keys present in en but missing in es: ${enOnlyKeys.join(', ')}`);
 
   // 2b. Verify index.html stop modal specifically has static data-i18n keys covered
   const indexHtml = read('public/index.html');
@@ -774,10 +817,10 @@ async function run() {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
     }
 
-    async function swFetch(pathAndQuery, mode = 'cors') {
+    async function swFetch(pathAndQuery, mode = 'cors', headers = {}) {
       let responsePromise = null;
       swListeners.fetch({
-        request: { method: 'GET', url: `https://arribo.example${pathAndQuery}`, mode },
+        request: { method: 'GET', url: `https://arribo.example${pathAndQuery}`, mode, headers: new Headers(headers) },
         respondWith(p) { responsePromise = p; }
       });
       return responsePromise ? await responsePromise : null;
@@ -804,9 +847,387 @@ async function run() {
       const res = await swFetch(asset);
       assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }
+
+    // 10b. Localized offline 503 responses via Accept-Language and SET_LANG message
+    const uncachedAsset = `/js/nonexistent.js?v=${swVer}`;
+    for (const [acceptLang, expectedText, expectedLang] of [
+      ['en-US,en;q=0.9', 'Offline', 'en'],
+      ['es-ES,es;q=0.9', 'Sin conexión', 'es'],
+      ['ca-ES,ca;q=0.9', 'Sense connexió', 'ca'],
+      ['fr-FR,de;q=0.8', 'Sense connexió', 'ca']
+    ]) {
+      const res = await swFetch(uncachedAsset, 'cors', { 'Accept-Language': acceptLang });
+      assert.equal(res.status, 503, `Uncached offline asset must return 503 for ${acceptLang}`);
+      assert.equal(await res.text(), expectedText, `Offline 503 body mismatch for ${acceptLang}`);
+      assert.equal(res.headers.get('Content-Language'), expectedLang);
+    }
+    swListeners.message({ data: { type: 'SET_LANG', lang: 'en' } });
+    {
+      const res = await swFetch(uncachedAsset, 'cors', { 'Accept-Language': 'ca-ES' });
+      assert.equal(res.status, 503);
+      assert.equal(await res.text(), 'Offline', 'SET_LANG en must override Accept-Language');
+      assert.equal(res.headers.get('Content-Language'), 'en');
+    }
+    swListeners.message({ data: { type: 'SET_LANG', lang: 'es' } });
+    {
+      const res = await swFetch(uncachedAsset, 'cors');
+      assert.equal(res.status, 503);
+      assert.equal(await res.text(), 'Sin conexión', 'SET_LANG es must return Spanish offline text');
+      assert.equal(res.headers.get('Content-Language'), 'es');
+    }
   }
 
-  console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across 3 HTML files, ${foundJsKeys.size} JS keys, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios checked)`);
+  // 11. Runtime tests for showLineNotFoundModal(), showLandingView(), ensureViewModeControlsExist()
+  {
+    const appSrc = read('public/js/app.js');
+    const appClassSrc = appSrc.replace(/document\.addEventListener\('DOMContentLoaded'[\s\S]*$/, '');
+
+    function makeMockDomEl(tag = 'div', id = '') {
+      const attrs = new Map();
+      const children = [];
+      let innerHtml = '';
+      const el = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: '',
+        textContent: '',
+        title: '',
+        style: { cssText: '' },
+        dataset: {},
+        children,
+        classList: {
+          _set: new Set(),
+          add(c) { this._set.add(c); },
+          remove(c) { this._set.delete(c); },
+          toggle(c, force) { if (force === undefined ? !this._set.has(c) : force) this._set.add(c); else this._set.delete(c); },
+          contains(c) { return this._set.has(c); }
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k.startsWith('data-')) {
+            const camel = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            this.dataset[camel] = String(v);
+          }
+          if (k === 'title') this.title = String(v);
+        },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        removeAttribute(k) { attrs.delete(k); },
+        appendChild(child) { children.push(child); return child; },
+        insertBefore(child) { children.unshift(child); return child; },
+        addEventListener() {},
+        focus() {},
+        remove() { this._removed = true; },
+        get innerHTML() { return innerHtml; },
+        set innerHTML(val) { innerHtml = String(val); },
+        querySelector(sel) {
+          if (sel === '#line-not-found-back') return { addEventListener() {}, focus() {} };
+          return null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = node => {
+            if (sel === '[data-i18n-aria-label]' && node.dataset?.i18nAriaLabel) out.push(node);
+            if (sel === '[data-i18n]' && node.dataset?.i18n) out.push(node);
+            if (sel === '[data-i18n-title]' && node.dataset?.i18nTitle) out.push(node);
+            for (const c of node.children || []) walk(c);
+          };
+          for (const c of children) walk(c);
+          return out;
+        }
+      };
+      return el;
+    }
+
+    const elements = new Map();
+    const headerRow = makeMockDomEl('div');
+    const bodyChildren = [];
+    const docListeners = new Map();
+    const doc = {
+      readyState: 'complete',
+      title: '',
+      documentElement: { lang: 'ca', setAttribute() {} },
+      body: {
+        appendChild(el) {
+          bodyChildren.push(el);
+          if (el.id) elements.set(el.id, el);
+          return el;
+        }
+      },
+      createElement(tag) { return makeMockDomEl(tag); },
+      getElementById(id) { return elements.get(id) || null; },
+      querySelector(sel) {
+        if (sel === '.stops-card-header-row') return headerRow;
+        return null;
+      },
+      querySelectorAll() { return []; },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatchEvent(ev) {
+        for (const fn of docListeners.get(ev.type) || []) fn(ev);
+      }
+    };
+
+    const appSandbox = {
+      console, Date, Math, Number, String, Array, Object, Map, Set, RegExp, Intl, URL, URLSearchParams,
+      CustomEvent: class CustomEvent { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      // Deliberately set navigator.language to es-ES to prove showLineNotFoundModal ignores it in favour of ArriboI18n
+      navigator: { languages: ['es-ES'], language: 'es-ES' },
+      location: { search: '', hash: '', pathname: '/' },
+      history: { replaceState() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      document: doc
+    };
+    appSandbox.window = appSandbox;
+    appSandbox.self = appSandbox;
+    vm.createContext(appSandbox);
+    vm.runInContext(read('public/js/utils.js'), appSandbox, { filename: 'public/js/utils.js' });
+    for (const code of ['ca', 'es', 'en']) {
+      vm.runInContext(read(`public/js/i18n-${code}.js`), appSandbox, { filename: `public/js/i18n-${code}.js` });
+    }
+    vm.runInContext(read('public/js/i18n.js'), appSandbox, { filename: 'public/js/i18n.js' });
+    vm.runInContext(`${appClassSrc}\nwindow.__TransitApp = TransitApp;`, appSandbox, { filename: 'public/js/app.js' });
+
+    const proto = appSandbox.__TransitApp.prototype;
+    const mockApp = Object.create(proto);
+    mockApp.stopsViewMode = 'schematic';
+    mockApp.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    mockApp.renderLandingHeader = () => {};
+    mockApp.renderLandingFavoriteLines = () => {};
+    mockApp.renderLandingFavorites = () => {};
+    mockApp.updateHeaderFavoritesBadge = () => {};
+    mockApp.resumeNetworkMap = () => {};
+
+    // 11a. showLineNotFoundModal() in ca, es, en
+    for (const [lang, expTitle, expBody, expBtn] of [
+      ['en', 'Line not found', 'Line "L99" does not exist or is no longer available.', 'View all lines'],
+      ['es', 'Línea no encontrada', 'La línea «L99» no existe o ya no está disponible.', 'Ver todas las líneas'],
+      ['ca', 'Línia no trobada', 'La línia «L99» no existeix o ja no està disponible.', 'Veure totes les línies']
+    ]) {
+      elements.delete('line-not-found-overlay');
+      appSandbox.ArriboI18n.setLang(lang);
+      mockApp.showLineNotFoundModal('L99');
+      const overlay = elements.get('line-not-found-overlay');
+      assert.ok(overlay, `line-not-found-overlay must be created in ${lang}`);
+      assert.ok(overlay.innerHTML.includes(`data-i18n="modal.lineNotFoundTitle"`), 'Modal heading must carry data-i18n');
+      assert.ok(overlay.innerHTML.includes(`data-i18n="modal.lineNotFoundBtn"`), 'Modal button must carry data-i18n');
+      assert.ok(overlay.innerHTML.includes(expTitle), `Modal title mismatch in ${lang}: ${overlay.innerHTML}`);
+      assert.ok(overlay.innerHTML.includes(mockApp.esc(expBody)), `Modal body mismatch in ${lang}: ${overlay.innerHTML}`);
+      assert.ok(overlay.innerHTML.includes(expBtn), `Modal button mismatch in ${lang}: ${overlay.innerHTML}`);
+    }
+
+    // 11b. showLandingView() localizes #header-mode-badge, #header-subtitle, and document.title
+    const modeBadge = makeMockDomEl('span', 'header-mode-badge');
+    const subtitle = makeMockDomEl('span', 'header-subtitle');
+    elements.set('header-mode-badge', modeBadge);
+    elements.set('header-subtitle', subtitle);
+    for (const lang of ['ca', 'es', 'en']) {
+      appSandbox.ArriboI18n.setLang(lang);
+      mockApp.showLandingView();
+      assert.equal(modeBadge.textContent, STRINGS[lang]['dep.realtime'], `header-mode-badge mismatch in ${lang}`);
+      assert.equal(subtitle.textContent, STRINGS[lang]['header.landingSubtitle'], `header-subtitle mismatch in ${lang}`);
+      assert.equal(doc.title, STRINGS[lang]['title.lines'], `document.title mismatch in ${lang}`);
+    }
+
+    // 11c. ensureViewModeControlsExist() emits data-i18n attributes and localizes pillsDiv
+    appSandbox.ArriboI18n.setLang('en');
+    mockApp.ensureViewModeControlsExist();
+    const pillsDiv = headerRow.children.find(c => c.id === 'stops-view-mode-pills');
+    assert.ok(pillsDiv, 'ensureViewModeControlsExist must create #stops-view-mode-pills');
+    assert.equal(pillsDiv.getAttribute('data-i18n-aria-label'), 'line.viewModeAria');
+    assert.equal(pillsDiv.getAttribute('aria-label'), STRINGS.en['line.viewModeAria'], 'pillsDiv aria-label must be localized to en');
+    assert.ok(pillsDiv.innerHTML.includes('data-i18n-title="line.modeSchematicTitle"'));
+    assert.ok(pillsDiv.innerHTML.includes('data-i18n="line.modeSchematic"'));
+    assert.ok(pillsDiv.innerHTML.includes('data-i18n-title="line.modeListTitle"'));
+    assert.ok(pillsDiv.innerHTML.includes('data-i18n="line.modeList"'));
+  }
+
+  // 12. Runtime test for renderNearbyStops() & #zone-preview-pill on arribo:lang with zero extra fetches
+  {
+    const listeners = new Map();
+    const elements = new Map();
+    const makeEl = id => ({
+      id,
+      innerHTML: '',
+      textContent: '',
+      style: {},
+      classList: {
+        _set: new Set(),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      scrollIntoView() {}
+    });
+    const doc = {
+      readyState: 'complete',
+      documentElement: { lang: 'ca', setAttribute() {} },
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, makeEl(id));
+        return elements.get(id);
+      },
+      querySelectorAll() { return []; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of listeners.get(ev.type) || []) fn(ev);
+      }
+    };
+    let nearbyFetchCount = 0;
+    const sampleStops = [
+      {
+        id: '101',
+        code: '101',
+        name: 'Plaça de les Tereses',
+        agency: 'Mataró Bus',
+        distanceMeters: 240,
+        walkingMinutes: 3,
+        lines: [{ id: '1', code: 'L1', color: '#e11d48' }],
+        departures: [{ lineId: '1', destination: 'Hospital', minutesAway: 0 }]
+      }
+    ];
+    let nextNearbyResponse = { stops: sampleStops };
+    let failNextNearby = false;
+
+    const sfSandbox = {
+      console: { log: console.log, warn: console.warn, error() {} }, Date, Math, Number, String, Array, Object, Map, Set, RegExp, Intl, URLSearchParams,
+      CustomEvent: class CustomEvent { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      navigator: { languages: ['ca-ES'], language: 'ca-ES' },
+      location: { search: '' },
+      document: doc,
+      TransitRequest: class TransitRequest {
+        async json() {
+          nearbyFetchCount++;
+          if (failNextNearby) throw new Error('network down');
+          return nextNearbyResponse;
+        }
+      }
+    };
+    sfSandbox.window = sfSandbox;
+    sfSandbox.self = sfSandbox;
+    vm.createContext(sfSandbox);
+    vm.runInContext(read('public/js/utils.js'), sfSandbox, { filename: 'public/js/utils.js' });
+    for (const code of ['ca', 'es', 'en']) {
+      vm.runInContext(read(`public/js/i18n-${code}.js`), sfSandbox, { filename: `public/js/i18n-${code}.js` });
+    }
+    vm.runInContext(read('public/js/i18n.js'), sfSandbox, { filename: 'public/js/i18n.js' });
+    vm.runInContext(read('public/js/stopFeatures.js'), sfSandbox, { filename: 'public/js/stopFeatures.js' });
+
+    const ctx = {
+      esc: s => String(s ?? ''),
+      loadNearbyStops(...args) { return sfSandbox.TransitStopFeatures.loadNearbyStops.apply(this, args); },
+      renderNearbyStops(...args) { return sfSandbox.TransitStopFeatures.renderNearbyStops.apply(this, args); },
+      renderZonePreviewPill(...args) { return sfSandbox.TransitStopFeatures.renderZonePreviewPill.apply(this, args); }
+    };
+    doc.addEventListener('arribo:lang', () => {
+      ctx.renderNearbyStops();
+      if (doc.getElementById('zone-picker-modal-backdrop').classList.contains('active')) {
+        ctx.renderZonePreviewPill();
+      }
+    });
+
+    // Loaded state with default baseLabelKey (stopFeat.nearbyDefault)
+    await ctx.loadNearbyStops(41.54, 2.44, null, 800);
+    assert.equal(nearbyFetchCount, 1, 'loadNearbyStops should fetch /api/stops/nearby once');
+    assert.equal(ctx.activeNearbyZone.baseLabelKey, 'stopFeat.nearbyDefault');
+
+    // Zone preview active modal state
+    doc.getElementById('zone-picker-modal-backdrop').classList.add('active');
+    ctx._zonePreviewState = { status: 'found', stops: 3, lines: 2, radius: 800 };
+
+    for (const lang of ['es', 'en', 'ca']) {
+      sfSandbox.ArriboI18n.setLang(lang);
+      const titleEl = doc.getElementById('nearby-zone-title');
+      const gridEl = doc.getElementById('landing-nearby-grid');
+      const pillEl = doc.getElementById('zone-preview-pill');
+      assert.equal(titleEl.textContent, `${STRINGS[lang]['stopFeat.nearbyDefault']} · 800 m`, `Zone heading mismatch in ${lang}`);
+      assert.ok(gridEl.innerHTML.includes(STRINGS[lang]['stopFeat.towards']), `Nearby card 'towards' mismatch in ${lang}`);
+      assert.ok(gridEl.innerHTML.includes(STRINGS[lang]['common.now']), `Nearby card 'now' mismatch in ${lang}`);
+      assert.ok(gridEl.innerHTML.includes(STRINGS[lang]['stopFeat.code'].replace('{code}', '101')), `Nearby card code mismatch in ${lang}`);
+      assert.equal(
+        pillEl.textContent,
+        STRINGS[lang]['zones.previewFound'].replace('{stops}', '3').replace('{lines}', '2').replace('{r}', '800 m'),
+        `Zone preview pill mismatch in ${lang}`
+      );
+    }
+    assert.equal(nearbyFetchCount, 1, 'Language switching must NOT refetch /api/stops/nearby');
+
+    // Empty state re-renders on arribo:lang without refetch
+    nextNearbyResponse = { stops: [] };
+    await ctx.loadNearbyStops(41.54, 2.44, null, 500, 'zones.customArea');
+    assert.equal(nearbyFetchCount, 2);
+    for (const lang of ['en', 'es', 'ca']) {
+      sfSandbox.ArriboI18n.setLang(lang);
+      assert.equal(doc.getElementById('nearby-zone-title').textContent, `${STRINGS[lang]['zones.customArea']} · 500 m`);
+      assert.ok(doc.getElementById('landing-nearby-grid').innerHTML.includes(STRINGS[lang]['stopFeat.noneNearbyHint']));
+    }
+    assert.equal(nearbyFetchCount, 2, 'Empty state language switch must not refetch');
+
+    // Error state re-renders on arribo:lang without refetch
+    failNextNearby = true;
+    await ctx.loadNearbyStops(41.54, 2.44, null, 800, 'stopFeat.yourGps');
+    assert.equal(nearbyFetchCount, 3);
+    for (const lang of ['en', 'es', 'ca']) {
+      sfSandbox.ArriboI18n.setLang(lang);
+      assert.equal(doc.getElementById('nearby-zone-title').textContent, `${STRINGS[lang]['stopFeat.yourGps']} · 800 m`);
+      assert.ok(doc.getElementById('landing-nearby-grid').innerHTML.includes(STRINGS[lang]['stopFeat.nearbyError']));
+    }
+    assert.equal(nearbyFetchCount, 3, 'Error state language switch must not refetch');
+  }
+
+  // 13. Runtime test for observatori.js stop fallback using stopFeat.stopFallback
+  {
+    const obsSrc = read('public/js/observatori.js');
+    const obsClassSrc = obsSrc.replace(/document\.addEventListener\('DOMContentLoaded'[\s\S]*$/, '');
+    const obsSandbox = {
+      console, Date, Math, Number, String, Array, Object, Map, Set, RegExp, Intl, URL, URLSearchParams,
+      CustomEvent: class CustomEvent { constructor(t, i = {}) { this.type = t; this.detail = i.detail; } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      navigator: { languages: ['ca-ES'], language: 'ca-ES' },
+      location: { search: '' },
+      addEventListener() {},
+      removeEventListener() {},
+      document: {
+        readyState: 'complete',
+        documentElement: { lang: 'ca', setAttribute() {} },
+        querySelectorAll() { return []; },
+        addEventListener() {},
+        dispatchEvent() {}
+      }
+    };
+    obsSandbox.window = obsSandbox;
+    obsSandbox.self = obsSandbox;
+    vm.createContext(obsSandbox);
+    for (const code of ['ca', 'es', 'en']) {
+      vm.runInContext(read(`public/js/i18n-${code}.js`), obsSandbox, { filename: `public/js/i18n-${code}.js` });
+    }
+    vm.runInContext(read('public/js/i18n.js'), obsSandbox, { filename: 'public/js/i18n.js' });
+    vm.runInContext(`${obsClassSrc}\nwindow.__ObservatoriApp = ObservatoriApp;`, obsSandbox, { filename: 'public/js/observatori.js' });
+
+    const obsCtx = Object.create(obsSandbox.__ObservatoriApp.prototype);
+    for (const [lang, expectedName] of [['ca', 'Parada 42'], ['es', 'Parada 42'], ['en', 'Stop 42']]) {
+      obsSandbox.ArriboI18n.setLang(lang);
+      const report = obsCtx.moventisReportFor({
+        lines: [],
+        delays: {
+          summary: {},
+          byHour: [],
+          byLine: [],
+          byStop: [{ stopId: '42', lineCode: 'C10', observations: 5, avgDelayMins: 2.0 }]
+        }
+      });
+      assert.equal(report.allStopDelays[0].stopName, expectedName, `observatori.js stop fallback mismatch in ${lang}`);
+    }
+  }
+
+  console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across ${htmlFiles.length} HTML files, ${foundJsKeys.size} JS keys, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios, modal/nearby/observatori/sw runtime checks passed)`);
 }
 
 run().catch((err) => {

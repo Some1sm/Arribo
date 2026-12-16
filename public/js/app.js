@@ -120,13 +120,14 @@ class TransitApp {
       pillsDiv.className = 'stops-view-mode-pills';
       pillsDiv.id = 'stops-view-mode-pills';
       pillsDiv.setAttribute('role', 'tablist');
+      pillsDiv.setAttribute('data-i18n-aria-label', 'line.viewModeAria');
       pillsDiv.setAttribute('aria-label', 'Mode de visualització de parades');
       pillsDiv.innerHTML = `
-        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'schematic' ? 'active' : ''}" id="btn-stops-mode-schematic" data-mode="schematic" role="tab" aria-selected="${this.stopsViewMode === 'schematic'}" title="Veure termòmetre esquemàtic estil metro amb posició de busos en viu">
-          <span>🚇 Termòmetre</span>
+        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'schematic' ? 'active' : ''}" id="btn-stops-mode-schematic" data-mode="schematic" role="tab" aria-selected="${this.stopsViewMode === 'schematic'}" data-i18n-title="line.modeSchematicTitle" title="Veure termòmetre esquemàtic estil metro amb posició de busos en viu">
+          <span data-i18n="line.modeSchematic">🚇 Termòmetre</span>
         </button>
-        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'list' ? 'active' : ''}" id="btn-stops-mode-list" data-mode="list" role="tab" aria-selected="${this.stopsViewMode === 'list'}" title="Veure llista detallada de parades">
-          <span>📋 Llista</span>
+        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'list' ? 'active' : ''}" id="btn-stops-mode-list" data-mode="list" role="tab" aria-selected="${this.stopsViewMode === 'list'}" data-i18n-title="line.modeListTitle" title="Veure llista detallada de parades">
+          <span data-i18n="line.modeList">📋 Llista</span>
         </button>
       `;
       pillsDiv.addEventListener('click', (e) => {
@@ -142,6 +143,7 @@ class TransitApp {
       } else {
         headerRow.appendChild(pillsDiv);
       }
+      window.ArriboI18n?.apply(typeof headerRow.querySelectorAll === 'function' ? headerRow : pillsDiv);
     }
 
     // 3. Ensure Stops Schematic Scroll container exists
@@ -409,19 +411,21 @@ class TransitApp {
     if (document.getElementById('line-not-found-overlay')) return;
     const overlay = document.createElement('div');
     overlay.id = 'line-not-found-overlay';
+    overlay.dataset.lineId = String(lineId ?? '');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);';
-    const lang = (navigator.language || 'ca').startsWith('es') ? 'es' : 'ca';
-    const texts = lang === 'es'
-      ? { title: 'Línea no encontrada', body: `La línea «${lineId}» no existe o ya no está disponible.`, btn: 'Ver todas las líneas' }
-      : { title: 'Línia no trobada', body: `La línia «${lineId}» no existeix o ja no està disponible.`, btn: 'Veure totes les línies' };
+    const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : fb);
+    const title = t('modal.lineNotFoundTitle', null, 'Línia no trobada');
+    const body = t('modal.lineNotFoundBody', { id: lineId }, `La línia «${lineId}» no existeix o ja no està disponible.`);
+    const btn = t('modal.lineNotFoundBtn', null, 'Veure totes les línies');
     overlay.innerHTML = `
       <div role="dialog" aria-modal="true" style="max-width:420px;width:calc(100% - 40px);padding:28px;border-radius:16px;text-align:center;background:var(--bg-card, #1a1d24);border:1px solid var(--border-subtle, rgba(255,255,255,0.1));box-shadow:0 20px 60px rgba(0,0,0,0.5);">
         <div style="font-size:40px;margin-bottom:12px;">🚏</div>
-        <h2 style="margin:0 0 8px;font-size:20px;color:var(--text-primary, #fff);">${this.esc(texts.title)}</h2>
-        <p style="margin:0 0 20px;color:var(--text-secondary, #9aa0aa);font-size:14px;line-height:1.5;">${this.esc(texts.body)}</p>
-        <button id="line-not-found-back" style="padding:10px 22px;border:none;border-radius:10px;cursor:pointer;font-weight:600;font-size:14px;background:var(--accent, #3b82f6);color:#fff;">${texts.btn}</button>
+        <h2 data-i18n="modal.lineNotFoundTitle" data-i18n-ca="Línia no trobada" style="margin:0 0 8px;font-size:20px;color:var(--text-primary, #fff);">${this.esc(title)}</h2>
+        <p data-line-not-found-body style="margin:0 0 20px;color:var(--text-secondary, #9aa0aa);font-size:14px;line-height:1.5;">${this.esc(body)}</p>
+        <button id="line-not-found-back" data-i18n="modal.lineNotFoundBtn" data-i18n-ca="Veure totes les línies" style="padding:10px 22px;border:none;border-radius:10px;cursor:pointer;font-weight:600;font-size:14px;background:var(--accent, #3b82f6);color:#fff;">${this.esc(btn)}</button>
       </div>`;
     document.body.appendChild(overlay);
+    window.ArriboI18n?.apply?.(overlay);
     const closeDialog = () => {
       document.removeEventListener('keydown', onEscape);
       overlay.remove();
@@ -469,15 +473,16 @@ class TransitApp {
       </svg>`;
       badge.removeAttribute('style');
     }
+    const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : fb);
     if (modeBadge) {
-      modeBadge.textContent = 'Temps Real';
+      modeBadge.textContent = t('dep.realtime', null, 'Temps Real');
       modeBadge.className = 'header-mode-badge universal';
     }
     if (subtitle) {
-      subtitle.textContent = 'Mataró Bus Urbà en directe';
+      subtitle.textContent = t('header.landingSubtitle', null, 'Mataró Bus Urbà en directe');
     }
 
-    document.title = "Arribo! | Transport públic en temps real";
+    document.title = t('title.lines', null, 'Arribo! | Transport públic en temps real');
     this._landingFavRefreshElapsed = 0;
     this.renderLandingHeader();
     this.renderLandingFavoriteLines();
@@ -853,6 +858,16 @@ class TransitApp {
       this.updateHeaderFavoritesBadge?.();
       this.renderLandingFavoriteLines?.();
       this.renderLandingFavorites?.();
+      this.renderNearbyStops?.();
+      const zonePickerModal = document.getElementById('zone-picker-modal-backdrop');
+      if (zonePickerModal?.classList.contains('active')) {
+        this.renderZonePreviewPill?.();
+      }
+      const notFoundOverlay = document.getElementById('line-not-found-overlay');
+      const notFoundBody = notFoundOverlay?.querySelector?.('[data-line-not-found-body]');
+      if (notFoundBody) {
+        notFoundBody.textContent = t('modal.lineNotFoundBody', { id: notFoundOverlay.dataset.lineId || '' });
+      }
       this.updateActiveLineFavButton?.();
       this.renderLandingFilterTabs();
       this.renderLandingHeader();
@@ -1885,6 +1900,10 @@ class TransitApp {
   closeZonePicker(...args) { return window.TransitStopFeatures.closeZonePicker.apply(this, args); }
 
   loadNearbyStops(...args) { return window.TransitStopFeatures.loadNearbyStops.apply(this, args); }
+
+  renderNearbyStops(...args) { return window.TransitStopFeatures.renderNearbyStops.apply(this, args); }
+
+  renderZonePreviewPill(...args) { return window.TransitStopFeatures.renderZonePreviewPill.apply(this, args); }
 
   resolveBusForDeparture(dep, stopSeq = null, stopId = null, depIndex = 0) {
     const buses = this.activeLineData?.activeBuses || [];

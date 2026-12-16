@@ -2268,7 +2268,7 @@ class ObservatoriApp {
 
     const stops = (delays.byStop || []).map(s => ({
       stopId: String(s.stopId || ''),
-      stopName: s.stopName || `Parada ${s.stopId}`,
+      stopName: s.stopName || this.t('stopFeat.stopFallback', { id: s.stopId }),
       lineCode: s.lineCode,
       agency: 'Moventis',
       agencyId: 'moventis',
