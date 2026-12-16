@@ -318,10 +318,23 @@ func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time
 	)
 }
 
+// gencatBusScheduleAliases maps normalized Moventis Maresme line codes to the
+// normalized route code published in the Generalitat interurban GTFS feed when
+// the two differ (e.g. C-15 -> 845, C-17 -> 847, C-19 -> 848, 805 -> "803 804 805",
+// 807 -> "807 c9").
+var gencatBusScheduleAliases = map[string]string{
+	"c15": "845",
+	"c17": "847",
+	"c19": "848",
+	"805": "803 804 805",
+	"807": "807 c9",
+}
+
 // findGencatBusScheduleMatch locates the matching route & profile in gencat_bus
 // for live web-polled operators (Moventis Casas, Sagalés) that do not have
-// their own static GTFS SQLite file. Matches by normalized code ("C-10" == "C10")
-// and spatial proximity (<= 20 km).
+// their own static GTFS SQLite file. Matches by normalized code ("C-10" == "C10"),
+// falling back to gencatBusScheduleAliases when Generalitat publishes a different
+// route code, and spatial proximity (<= 15 km).
 func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *rtLineProfile, bool) {
 	v, ok := rtCatalog.Load(gencatBusAgencyID)
 	if !ok {
@@ -332,42 +345,52 @@ func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *r
 	if wantNorm == "" {
 		return "", nil, false
 	}
+	candidates := []string{wantNorm}
+	if alias, ok := gencatBusScheduleAliases[wantNorm]; ok && alias != wantNorm {
+		candidates = append(candidates, alias)
+	}
 	srcLat, srcLon, hasSrc := profileMidpoint(srcProf)
-	bestCode := ""
-	var bestProf *rtLineProfile
-	bestDist := 1e9
-	for _, r := range gbOp.Lines {
-		if ambNormLine(r.Code) != wantNorm {
-			continue
-		}
-		p := gbOp.Profiles[r.Code]
-		if p == nil || len(p.Directions) == 0 {
-			continue
-		}
-		if !hasSrc {
-			return r.Code, p, true
-		}
-		lat, lon, hasPt := profileMidpoint(p)
-		if !hasPt {
-			if bestProf == nil {
-				bestCode, bestProf = r.Code, p
+	for _, targetNorm := range candidates {
+		bestCode := ""
+		var bestProf *rtLineProfile
+		bestDist := 1e9
+		for _, r := range gbOp.Lines {
+			if ambNormLine(r.Code) != targetNorm {
+				continue
 			}
-			continue
+			p := gbOp.Profiles[r.Code]
+			if p == nil || len(p.Directions) == 0 {
+				continue
+			}
+			if !hasSrc {
+				return r.Code, p, true
+			}
+			lat, lon, hasPt := profileMidpoint(p)
+			if !hasPt {
+				if bestProf == nil {
+					bestCode, bestProf = r.Code, p
+				}
+				continue
+			}
+			d := haversineKm(srcLat, srcLon, lat, lon)
+			if d <= 15.0 && d < bestDist {
+				bestDist = d
+				bestCode = r.Code
+				bestProf = p
+			}
 		}
-		d := haversineKm(srcLat, srcLon, lat, lon)
-		if d <= 15.0 && d < bestDist {
-			bestDist = d
-			bestCode = r.Code
-			bestProf = p
+		if bestProf != nil {
+			return bestCode, bestProf, true
 		}
 	}
-	return bestCode, bestProf, bestProf != nil
+	return "", nil, false
 }
 
 // buildMoventisGencatSchedule builds a full weekday/Saturday/Sunday schedule
-// from Arribo's bundled src/data/gencat_casas.json for Mataró's 7 Moventis
-// Casas lines (C-10, C-20, C-30, e11.1, e11.2, 865, N-80), which have
-// complete weekday/weekend calendars in gencat_casas.json.
+// from Arribo's bundled src/data/gencat_casas.json for all 24 Moventis Maresme
+// / Empresa Casas lines (7 primary Mataró + 17 Maresme extra lines), preserving
+// telemetry tiers (predicted unofficial for Moventis live ETAs and timetable
+// official Generalitat GTFS for static schedules).
 func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now time.Time) *Obj {
 	g := gencatData()
 	if g == nil {

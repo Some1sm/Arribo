@@ -17,8 +17,8 @@ func loadTestGencat(t *testing.T) *gcData {
 
 func TestGencatTimetable(t *testing.T) {
 	g := loadTestGencat(t)
-	if len(g.byMovLine) != 7 {
-		t.Fatalf("lines joined to moventis ids: %d, want 7", len(g.byMovLine))
+	if len(g.byMovLine) != 24 {
+		t.Fatalf("lines joined to moventis ids: %d, want 24", len(g.byMovLine))
 	}
 	// Saturday 28 Nov 2026, 10:00 in Madrid; stop 7001 (Camí Ral, Premià de
 	// Mar) is served by the C-10 (53) and the night N-80 (68).

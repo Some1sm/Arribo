@@ -4,9 +4,9 @@
  * test/gencat_casas_data_test.js
  *
  * src/data/gencat_casas.json is cut out of the Generalitat interurban GTFS
- * by scripts/import_gencat_moventis.js: the seven Empresa Casas lines through
- * Mataró, their stops, shapes, trips, calendar and the crosswalk to the
- * moventis.es stop ids. This guards its format and basic invariants.
+ * by scripts/import_gencat_moventis.js: all 24 Empresa Casas Maresme lines
+ * (7 primary Mataró + 17 Maresme), their stops, shapes, trips, calendar and the
+ * crosswalk to the moventis.es stop ids. This guards its format and basic invariants.
  */
 
 const assert = require('node:assert/strict');
@@ -30,9 +30,34 @@ assert.match(data.feed.calendarRange.start, /^\d{8}$/);
 assert.ok(data.feed.calendarRange.end > data.feed.calendarRange.start);
 assert.ok(data.feed.lastModified);
 
-// The seven lines
-const EXPECT = { 'C-10': '0498', 'C-20': '0501', 'C-30': '0495', 'e11.1': '0496', 'e11.2': '0497', 865: '0502', 'N-80': '0109' };
-assert.equal(data.lines.length, 7);
+// All 24 Moventis Maresme lines (7 primary Mataró + 17 Maresme extra lines)
+const EXPECT = {
+  'C-10': '0498',
+  'C-20': '0501',
+  'C-30': '0495',
+  'e11.1': '0496',
+  'e11.2': '0497',
+  865: '0502',
+  'N-80': '0109',
+  'C-12': '0832',
+  'C-15': '0273',
+  'C-22': '0642',
+  'C-16': '1498',
+  'C-14': '0575',
+  'C-21': '0704',
+  'C-13': '1497',
+  'C-19': '1711',
+  'C-18': '1803',
+  862: '1887',
+  'C-17': '2214',
+  805: '0831',
+  'N-81': '0147',
+  808: '1525',
+  806: '1683',
+  849: '1868',
+  807: '1875',
+};
+assert.equal(data.lines.length, 24);
 const timeRe = /^\d{2,3}:[0-5]\d:[0-5]\d$/;
 const usedServices = new Set();
 for (const line of data.lines) {
@@ -142,4 +167,4 @@ assert.ok(nameSimilarity('Camí Ral (Sant Simó)', 'cami ral - sant simo') > 0.9
   assert.ok(n6.tags.includes('academic_calendar'));
 }
 
-console.log('  ✓ gencat_casas.json: format, 7 lines, calendar and crosswalk invariants');
+console.log('  ✓ gencat_casas.json: format, 24 lines, calendar and crosswalk invariants');
