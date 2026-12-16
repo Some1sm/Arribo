@@ -12,6 +12,7 @@ package main
 //   ARRIBO_MCP_TOKEN=...  optional; when set, requires "Authorization: Bearer <token>"
 
 import (
+	"context"
 	"crypto/subtle"
 	"io"
 	"math"
@@ -204,7 +205,7 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		resp = mcpResultObj(id, O("tools", mcpToolDefinitions()))
 
 	case "tools/call":
-		resp = s.mcpHandleToolCall(id, params)
+		resp = s.mcpHandleToolCall(q.r.Context(), id, params)
 
 	case "resources/list":
 		resp = mcpResultObj(id, O("resources", mcpResourceDefinitions()))
@@ -357,7 +358,7 @@ func (s *Server) mcpHandleResourceRead(id any, params *Obj) *Obj {
 	))
 }
 
-func (s *Server) mcpHandleToolCall(id any, params *Obj) *Obj {
+func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Obj {
 	if params == nil {
 		return mcpErrObj(id, -32602, "Invalid params: missing tool name")
 	}
@@ -376,7 +377,7 @@ func (s *Server) mcpHandleToolCall(id any, params *Obj) *Obj {
 		return mcpToolTextResult(id, s.mcpBuildCataloniaFeedsStatus(), false)
 	case "get_punctuality_summary":
 		hours := mcpClampInt(args, "hours", 24, 1, 168)
-		data, err := s.mcpBuildPunctualitySummary(hours)
+		data, err := s.mcpBuildPunctualitySummary(ctx, hours)
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
@@ -390,7 +391,7 @@ func (s *Server) mcpHandleToolCall(id any, params *Obj) *Obj {
 				lineID = strings.TrimSpace(raw)
 			}
 		}
-		data, err := s.mcpBuildRecentIncidents(hours, lineID, limit)
+		data, err := s.mcpBuildRecentIncidents(ctx, hours, lineID, limit)
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
@@ -403,7 +404,7 @@ func (s *Server) mcpHandleToolCall(id any, params *Obj) *Obj {
 				lineCode = strings.TrimSpace(raw)
 			}
 		}
-		data, err := s.mcpBuildGpsGaps(days, lineCode)
+		data, err := s.mcpBuildGpsGaps(ctx, days, lineCode)
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
@@ -594,7 +595,7 @@ func (s *Server) mcpBuildCataloniaFeedsStatus() *Obj {
 	)
 }
 
-func (s *Server) mcpBuildPunctualitySummary(hours int) (*Obj, error) {
+func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Obj, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
@@ -603,6 +604,7 @@ func (s *Server) mcpBuildPunctualitySummary(hours int) (*Obj, error) {
 	if !reportTruthy(mataroReport) || !truthy(field(mataroReport, "summary")) || objKeysLen(field(mataroReport, "summary")) == 0 {
 		allLines := s.registry.getAllLines()
 		r, err := s.singleflightQuery(
+			ctx,
 			"report:"+numToString(h),
 			"generateReport",
 			O("hours", h, "allLinesCatalog", allLines),
@@ -615,6 +617,7 @@ func (s *Server) mcpBuildPunctualitySummary(hours int) (*Obj, error) {
 	}
 
 	opReport, opErr := s.singleflightQuery(
+		ctx,
 		"operators:"+numToString(h),
 		"getOperatorReport",
 		O("hours", h),
@@ -631,7 +634,7 @@ func (s *Server) mcpBuildPunctualitySummary(hours int) (*Obj, error) {
 	return out, nil
 }
 
-func (s *Server) mcpBuildRecentIncidents(hours int, lineID string, limit int) (*Obj, error) {
+func (s *Server) mcpBuildRecentIncidents(ctx context.Context, hours int, lineID string, limit int) (*Obj, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
@@ -641,20 +644,20 @@ func (s *Server) mcpBuildRecentIncidents(hours int, lineID string, limit int) (*
 		args.Set("lineId", lineID)
 		key += ":" + lineID
 	}
-	data, err := s.singleflightQuery(key, "getDelayIncidents", args, 15000)
+	data, err := s.singleflightQuery(ctx, key, "getDelayIncidents", args, 15000)
 	if err != nil {
 		return nil, err
 	}
 	return O("hours", float64(hours), "lineId", strOrNil(lineID), "incidents", data), nil
 }
 
-func (s *Server) mcpBuildGpsGaps(days int, lineCode string) (*Obj, error) {
+func (s *Server) mcpBuildGpsGaps(ctx context.Context, days int, lineCode string) (*Obj, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
 	args := O("days", float64(days), "lineCode", lineCode, "vehicleId", "", "hide", "")
 	key := "mcp:gpsgaps:" + itoa(days) + ":" + lineCode
-	data, err := s.singleflightQuery(key, "getGpsGapHotspots", args, 15000)
+	data, err := s.singleflightQuery(ctx, key, "getGpsGapHotspots", args, 15000)
 	if err != nil {
 		return nil, err
 	}
