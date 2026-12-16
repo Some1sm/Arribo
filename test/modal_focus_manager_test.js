@@ -33,6 +33,8 @@ function createMockDOM() {
     const node = {
       tagName: tagName.toUpperCase(),
       id,
+      className: '',
+      textContent: '',
       parentElement: null,
       children,
       inert: false,
@@ -124,6 +126,9 @@ function createMockDOM() {
     listenerCount(type) {
       return listeners.get(type)?.size || 0;
     },
+    createElement(tag) {
+      return makeNode(tag);
+    },
     getElementById(id) {
       return body.querySelector(`#${id}`);
     },
@@ -137,11 +142,21 @@ function createMockDOM() {
 
 function loadUtils(mockDom) {
   const frames = [];
+  let nextFrameId = 1;
   const sandbox = {
     window: null,
     document: mockDom.document,
     navigator: { onLine: true },
-    requestAnimationFrame(fn) { frames.push(fn); },
+    requestAnimationFrame(fn) {
+      const id = nextFrameId++;
+      frames.push({ id, fn, cancelled: false });
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      for (const frame of frames) {
+        if (frame.id === id) frame.cancelled = true;
+      }
+    },
     setTimeout, clearTimeout,
     console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat
   };
@@ -150,9 +165,13 @@ function loadUtils(mockDom) {
   vm.createContext(sandbox);
   vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
   return {
+    TransitUtils: sandbox.TransitUtils,
     ModalFocusManager: sandbox.TransitUtils.ModalFocusManager,
     flushFrames() {
-      while (frames.length) frames.shift()();
+      while (frames.length) {
+        const frame = frames.shift();
+        if (!frame.cancelled) frame.fn();
+      }
     }
   };
 }
@@ -182,6 +201,10 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   const main = dom.makeNode('MAIN', 'main-content');
   const footer = dom.makeNode('FOOTER');
   const scriptEl = dom.makeNode('SCRIPT');
+  const updateBanner = dom.makeNode('BUTTON', 'update-banner');
+  updateBanner.className = 'update-banner';
+  updateBanner.setAttribute('role', 'status');
+  updateBanner.setAttribute('aria-live', 'polite');
 
   const modal1 = dom.makeNode('DIV', 'modal-1');
   const m1Input = dom.makeNode('INPUT', 'm1-input');
@@ -193,11 +216,17 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   const m2Dismiss = dom.makeNode('BUTTON', 'm2-dismiss');
   modal2.appendChild(m2Dismiss);
 
-  for (const el of [skipLink, header, main, modal1, modal2, footer, scriptEl]) {
+  for (const el of [skipLink, header, main, modal1, modal2, footer, updateBanner, scriptEl]) {
     dom.body.appendChild(el);
   }
 
-  const { ModalFocusManager, flushFrames } = loadUtils(dom);
+  const { TransitUtils, ModalFocusManager, flushFrames } = loadUtils(dom);
+  const livePolite = dom.document.getElementById('arribo-live-polite');
+  const liveAssertive = dom.document.getElementById('arribo-live-assertive');
+  assert.ok(livePolite, 'polite live region is mounted in body');
+  assert.ok(liveAssertive, 'assertive live region is mounted in body');
+  assert.equal(livePolite.getAttribute('data-modal-inert-exempt'), 'true', 'polite live region opts out of modal inert');
+  assert.equal(liveAssertive.getAttribute('data-modal-inert-exempt'), 'true', 'assertive live region opts out of modal inert');
 
   triggerBtn.focus();
   let close1Calls = 0;
@@ -214,13 +243,20 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.equal(header.inert, true, 'header is marked inert');
   assert.equal(main.inert, true, 'main is marked inert');
   assert.equal(footer.inert, true, 'footer is marked inert');
+  assert.equal(updateBanner.inert, true, 'interactive role=status button is still marked inert');
   assert.equal(modal2.inert, true, 'inactive modal2 is marked inert');
   assert.equal(modal1.inert, false, 'active modal1 is not inert');
+  assert.equal(livePolite.inert, false, 'polite live region stays non-inert when modal1 opens');
+  assert.equal(liveAssertive.inert, false, 'assertive live region stays non-inert when modal1 opens');
   assert.equal(scriptEl.inert, false, 'script tag is skipped');
   assert.equal(dom.document.listenerCount('keydown'), 1, 'one document keydown listener attached');
 
+  TransitUtils.announceStatus('3 stops within 500 m', 'polite');
+  assert.equal(livePolite.textContent, '', 'live region clears before next animation frame');
   flushFrames();
   assert.equal(dom.document.activeElement, m1Input, 'rAF moves focus to initialFocus');
+  assert.equal(livePolite.inert, false, 'polite live region remains non-inert after announcement');
+  assert.equal(livePolite.textContent, '3 stops within 500 m', 'announceStatus updates non-inert live region while modal is open');
 
   // Shift+Tab from first wraps to last
   const st = keyEvent('Tab', { shiftKey: true });
@@ -245,10 +281,15 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
 
   // Stack modal2 on top of modal1 (LIFO)
   ModalFocusManager.open(modal2, { initialFocus: m2Dismiss });
+  TransitUtils.announceStatus('Alarm active', 'assertive');
   flushFrames();
   assert.equal(ModalFocusManager.getTop(), modal2, 'modal2 is top of LIFO stack');
   assert.equal(modal1.inert, true, 'modal1 becomes inert while modal2 is stacked on top');
   assert.equal(modal2.inert, false, 'modal2 is active and not inert');
+  assert.equal(updateBanner.inert, true, 'interactive role=status button remains inert while stacked');
+  assert.equal(livePolite.inert, false, 'polite live region stays non-inert when modal2 stacks');
+  assert.equal(liveAssertive.inert, false, 'assertive live region stays non-inert when modal2 stacks');
+  assert.equal(liveAssertive.textContent, 'Alarm active', 'assertive announcement updates non-inert region while stacked');
   assert.equal(dom.document.activeElement, m2Dismiss, 'focus moves into modal2');
 
   // Escape closes modal2 first, restoring modal1
@@ -258,6 +299,9 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.equal(ModalFocusManager.getTop(), modal1, 'modal1 is restored as top of stack');
   assert.equal(modal1.inert, false, 'modal1 inert cleared when modal2 closes');
   assert.equal(header.inert, true, 'background header remains inert while modal1 is still open');
+  assert.equal(updateBanner.inert, true, 'interactive role=status button remains inert while modal1 is still open');
+  assert.equal(livePolite.inert, false, 'polite live region stays non-inert after closing modal2');
+  assert.equal(liveAssertive.inert, false, 'assertive live region stays non-inert after closing modal2');
   assert.equal(dom.document.activeElement, m1Input, 'focus returns to modal1 element');
 
   // Re-opening modal1 while already open preserves original triggerBtn
@@ -274,7 +318,10 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.equal(main.inert, false, 'main inert restored');
   assert.equal(footer.inert, false, 'footer inert restored');
   assert.equal(skipLink.inert, false, 'skip link inert restored');
+  assert.equal(updateBanner.inert, false, 'interactive role=status button inert restored');
   assert.equal(modal2.inert, false, 'modal2 inert restored');
+  assert.equal(livePolite.inert, false, 'polite live region remains non-inert after closing all modals');
+  assert.equal(liveAssertive.inert, false, 'assertive live region remains non-inert after closing all modals');
   assert.equal(dom.document.listenerCount('keydown'), 0, 'document keydown listener detached');
   assert.equal(dom.document.activeElement, triggerBtn, 'focus restored to original triggerBtn');
   ok('LIFO stack, inert landmarks, dynamic Tab wrap, Escape, re-open preservation, and focus restore work');

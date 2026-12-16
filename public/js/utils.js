@@ -215,6 +215,7 @@
     polite: 'arribo-live-polite',
     assertive: 'arribo-live-assertive'
   };
+  const MODAL_INERT_EXEMPT_ATTR = 'data-modal-inert-exempt';
   const liveRegionTimers = { polite: null, assertive: null };
 
   function ensureLiveRegion(priority) {
@@ -230,6 +231,7 @@
       el.setAttribute('role', mode === 'assertive' ? 'alert' : 'status');
       el.setAttribute('aria-live', mode);
       el.setAttribute('aria-atomic', 'true');
+      el.setAttribute(MODAL_INERT_EXEMPT_ATTR, 'true');
       doc.body.appendChild(el);
     }
     return el;
@@ -374,6 +376,9 @@
       for (const child of children) {
         const tag = String(child.tagName || '').toUpperCase();
         if (NON_LANDMARK_TAGS.has(tag)) continue;
+        if (typeof child.getAttribute === 'function' && child.getAttribute(MODAL_INERT_EXEMPT_ATTR) === 'true') {
+          continue;
+        }
         if (!savedInert.has(child)) {
           savedInert.set(child, Boolean(child.inert));
         }
