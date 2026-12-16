@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -245,6 +246,47 @@ func TestMovKML(t *testing.T) {
 	}
 	if parseMovKML([]byte(`<kml><name>x</name></kml>`)) != nil {
 		t.Error("no coordinates should give nil")
+	}
+
+	// Malformed tuples and out-of-bounds coordinates (outside lat [35,45], lon [-5,5]) are skipped.
+	mixed := []byte(`<kml><coordinates>
+		badtuple abc,41.54 2.44,notanumber
+		10.0,41.54,0 2.44,50.0,0 -6.0,41.54,0 2.44,34.0,0
+		2.4416,41.5398,0 2.4431,41.5409,0
+	</coordinates></kml>`)
+	pts = parseMovKML(mixed)
+	if len(pts) != 2 || pts[0] != [2]float64{41.5398, 2.4416} || pts[1] != [2]float64{41.5409, 2.4431} {
+		t.Errorf("mixed malformed/out-of-bounds points: %v", pts)
+	}
+
+	// Single valid point returns nil.
+	single := []byte(`<kml><coordinates>2.4416,41.5398,0 99.0,99.0,0</coordinates></kml>`)
+	if got := parseMovKML(single); got != nil {
+		t.Errorf("single valid point should give nil, got %v", got)
+	}
+
+	// More than rtMaxShapePoints points are thinned to exactly rtMaxShapePoints preserving endpoints.
+	var sb strings.Builder
+	sb.WriteString(`<kml><coordinates>`)
+	totalPts := rtMaxShapePoints + 50
+	for i := 0; i < totalPts; i++ {
+		lat := 41.40 + float64(i)*0.0005
+		lon := 2.15 + float64(i)*0.0005
+		fmt.Fprintf(&sb, "%.6f,%.6f,0 ", lon, lat)
+	}
+	sb.WriteString(`</coordinates></kml>`)
+	thinned := parseMovKML([]byte(sb.String()))
+	if len(thinned) != rtMaxShapePoints {
+		t.Fatalf("thinned len=%d, want %d", len(thinned), rtMaxShapePoints)
+	}
+	wantFirst := [2]float64{41.40, 2.15}
+	wantLast := [2]float64{41.40 + float64(totalPts-1)*0.0005, 2.15 + float64(totalPts-1)*0.0005}
+	if math.Abs(thinned[0][0]-wantFirst[0]) > 1e-6 || math.Abs(thinned[0][1]-wantFirst[1]) > 1e-6 {
+		t.Errorf("thinned first=%v, want %v", thinned[0], wantFirst)
+	}
+	last := thinned[len(thinned)-1]
+	if math.Abs(last[0]-wantLast[0]) > 1e-6 || math.Abs(last[1]-wantLast[1]) > 1e-6 {
+		t.Errorf("thinned last=%v, want %v", last, wantLast)
 	}
 }
 
@@ -993,4 +1035,371 @@ func TestHMoventisIncludeVehiclesFalse(t *testing.T) {
 	}
 	t.Logf("/api/moventis payload bytes: full=%d, includeVehicles=false=%d",
 		len(fullRes.body), len(sumRes.body))
+}
+
+func TestParseMovLinesAndMovHex(t *testing.T) {
+	hexCases := map[string]string{
+		"#fff":      "#fff",
+		" #0A8ba0 ": "#0A8ba0",
+		"#AbC":      "#AbC",
+		"0A8BA0":    "",
+		"#1234":     "",
+		"#GGGGGG":   "",
+		"":          "",
+	}
+	for in, want := range hexCases {
+		if got := movHex(in); got != want {
+			t.Errorf("movHex(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	raw := []byte(`[
+		{"ID_LINEA":"53","COD_LINEA":" C-10 ","DESC_LINEA":" MATARÓ - BARCELONA ","COLOR":"#9Af","TEXT_COLOR":"#FFFFFF"},
+		{"ID_LINEA":"53","COD_LINEA":"DUP","DESC_LINEA":"DUPLICATE IGNORED","COLOR":"#000000","TEXT_COLOR":"#000"},
+		{"ID_LINEA":"57","COD_LINEA":"C-20","DESC_LINEA":"MATARÓ - SANT VICENÇ","COLOR":"not-hex","TEXT_COLOR":123},
+		{"ID_LINEA":"0","COD_LINEA":"ZERO","DESC_LINEA":"IGNORED","COLOR":"#111","TEXT_COLOR":"#222"},
+		{"ID_LINEA":"-5","COD_LINEA":"NEG","DESC_LINEA":"IGNORED","COLOR":"#111","TEXT_COLOR":"#222"},
+		{"ID_LINEA":"abc","COD_LINEA":"BAD","DESC_LINEA":"IGNORED","COLOR":"#111","TEXT_COLOR":"#222"}
+	]`)
+	lines, err := parseMovLines(raw)
+	if err != nil {
+		t.Fatalf("parseMovLines valid: %v", err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("parseMovLines len=%d, want 2", len(lines))
+	}
+	l53 := lines[53]
+	if l53.Code != "C-10" || l53.Name != "MATARÓ - BARCELONA" || l53.Color != "#9Af" || l53.TextColor != "#FFFFFF" {
+		t.Fatalf("unexpected line 53: %+v", l53)
+	}
+	l57 := lines[57]
+	if l57.Code != "C-20" || l57.Color != "" || l57.TextColor != "" {
+		t.Fatalf("unexpected line 57: %+v", l57)
+	}
+
+	// Invalid JSON returns unmarshal error.
+	if _, err := parseMovLines([]byte(`not-json`)); err == nil {
+		t.Fatalf("expected error on invalid JSON")
+	}
+
+	// Empty or all-invalid rows return errMovThrottled.
+	for _, body := range []string{`[]`, `[{"ID_LINEA":"0","COD_LINEA":"X"}]`, `[{"ID_LINEA":"A","COD_LINEA":"A"}]`} {
+		if _, err := parseMovLines([]byte(body)); !errors.Is(err, errMovThrottled) {
+			t.Fatalf("parseMovLines(%s): got %v, want errMovThrottled", body, err)
+		}
+	}
+}
+
+func TestMovPollerLoadAndSaveCache(t *testing.T) {
+	dir := t.TempDir()
+	p := &movPoller{dir: dir}
+
+	// Missing cache file returns nil.
+	if got := p.loadCache(); got != nil {
+		t.Fatalf("missing cache should return nil, got %+v", got)
+	}
+
+	// Corrupted JSON returns nil.
+	if err := os.WriteFile(p.cachePath(), []byte(`{corrupt`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.loadCache(); got != nil {
+		t.Fatalf("corrupted cache should return nil, got %+v", got)
+	}
+
+	// Empty routes map returns nil.
+	if err := os.WriteFile(p.cachePath(), []byte(`{"FetchedAt":"2026-10-07T10:00:00Z","Routes":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.loadCache(); got != nil {
+		t.Fatalf("empty routes cache should return nil, got %+v", got)
+	}
+
+	// Save and reload with >= 2 geometry points: atomic .tmp rename, stop name cleaning, Dest recomputed, FetchedAt kept.
+	fetchedAt := time.Date(2026, 10, 7, 10, 0, 0, 0, time.UTC)
+	withGeom := &movStatic{
+		FetchedAt: fetchedAt,
+		Lines:     map[int]movLine{53: {ID: 53, Code: "C-10", Name: "MATARÓ - BCN", Color: "#9AFF1F"}},
+		Routes: map[int][]movRoute{
+			53: {{
+				LineID:   53,
+				Trayecto: 1,
+				Desc:     "(C10) BCN - MATARÓ (PER LA NII)",
+				Dest:     "OLD DEST",
+				Stops:    []movStop{{ID: 7340, Name: "Pl.De  França (Estació D¿Ocata)", Lat: 41.5398, Lon: 2.4416}},
+				Geometry: [][2]float64{{41.5398, 2.4416}, {41.5409, 2.4431}},
+			}},
+		},
+	}
+	p.saveCache(withGeom)
+	if _, err := os.Stat(p.cachePath() + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("expected .tmp file to be renamed away")
+	}
+	loaded := p.loadCache()
+	if loaded == nil {
+		t.Fatalf("loadCache returned nil for valid cache")
+	}
+	if !loaded.FetchedAt.Equal(fetchedAt) {
+		t.Fatalf("FetchedAt=%v, want %v", loaded.FetchedAt, fetchedAt)
+	}
+	rt := loaded.Routes[53][0]
+	if rt.Dest != "MATARÓ" {
+		t.Fatalf("Dest=%q, want MATARÓ", rt.Dest)
+	}
+	if rt.Stops[0].Name != "Pl. de França (Estació d'Ocata)" {
+		t.Fatalf("stop name not cleaned: %q", rt.Stops[0].Name)
+	}
+
+	// Geometry with < 2 points resets FetchedAt to zero while still returning cached routes.
+	noGeom := &movStatic{
+		FetchedAt: fetchedAt,
+		Lines:     withGeom.Lines,
+		Routes: map[int][]movRoute{
+			53: {{
+				LineID:   53,
+				Trayecto: 1,
+				Desc:     "(C10) BCN - MATARÓ",
+				Stops:    []movStop{{ID: 7340, Name: "Mataró", Lat: 41.5398, Lon: 2.4416}},
+				Geometry: [][2]float64{{41.5398, 2.4416}}, // < 2 points
+			}},
+		},
+	}
+	p.saveCache(noGeom)
+	loadedNoGeom := p.loadCache()
+	if loadedNoGeom == nil || len(loadedNoGeom.Routes[53]) != 1 {
+		t.Fatalf("expected routes to still be returned when geometry < 2 points")
+	}
+	if !loadedNoGeom.FetchedAt.IsZero() {
+		t.Fatalf("expected FetchedAt to be reset to zero when geometry < 2 points, got %v", loadedNoGeom.FetchedAt)
+	}
+}
+
+func newZeroSleepMovPoller(t *testing.T, lineIDs []int, handler func(req *http.Request) (*http.Response, error)) *movPoller {
+	t.Helper()
+	var p *movPoller
+	p = &movPoller{
+		dir:     t.TempDir(),
+		lineIDs: lineIDs,
+		minGap:  movMinGap,
+		guard: &upstreamBackoff{
+			entries: map[string]*upstreamBackoffEntry{},
+			nowFn:   func() time.Time { return time.Now().Add(-time.Hour) },
+		},
+		client: &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			p.mu.Lock()
+			p.until = time.Time{}
+			p.mu.Unlock()
+			return handler(req)
+		})},
+	}
+	return p
+}
+
+func TestMovPollerRefreshStaticFetchRoutesAndRetryMissing(t *testing.T) {
+	const sampleLinesJSON = `[
+		{"ID_LINEA":"53","COD_LINEA":"C-10","DESC_LINEA":"MATARÓ - BARCELONA","COLOR":"#9AFF1F","TEXT_COLOR":"#000"},
+		{"ID_LINEA":"57","COD_LINEA":"C-20","DESC_LINEA":"MATARÓ - SANT VICENÇ","COLOR":"#0077CC","TEXT_COLOR":"#FFF"}
+	]`
+	const sampleTrayectos53 = `[{
+		"ID_TRAYECTO": 1,
+		"DESC_TRAYECTO": "(C10) BCN - MATARÓ",
+		"TrayectosDet": [
+			{"ID_TRAYECTO":1,"SECUENCIA":10,"NKM_ORIGEN":0,"Parada":{"ID_PARADA":7340,"DESC_PARADA":"Barcelona","MUNICIPIO":"BARCELONA","LATITUD":41.400,"LONGITUD":2.180}},
+			{"ID_TRAYECTO":1,"SECUENCIA":20,"NKM_ORIGEN":30,"Parada":{"ID_PARADA":7350,"DESC_PARADA":"Mataró","MUNICIPIO":"MATARÓ","LATITUD":41.5398,"LONGITUD":2.4416}}
+		]
+	}]`
+	const sampleTrayectos57 = `[{
+		"ID_TRAYECTO": 2,
+		"DESC_TRAYECTO": "(C20) MATARÓ - LLAVANERES",
+		"TrayectosDet": [
+			{"ID_TRAYECTO":2,"SECUENCIA":10,"NKM_ORIGEN":0,"Parada":{"ID_PARADA":7350,"DESC_PARADA":"Mataró","MUNICIPIO":"MATARÓ","LATITUD":41.5398,"LONGITUD":2.4416}},
+			{"ID_TRAYECTO":2,"SECUENCIA":20,"NKM_ORIGEN":11,"Parada":{"ID_PARADA":7380,"DESC_PARADA":"Llavaneres","MUNICIPIO":"LLAVANERES","LATITUD":41.573,"LONGITUD":2.482}}
+		]
+	}]`
+	const sampleKML = `<kml><coordinates>2.180,41.400,0 2.4416,41.5398,0</coordinates></kml>`
+
+	t.Run("fetchRoutes_3day_fallback_KML_and_cancel", func(t *testing.T) {
+		dayCalls := 0
+		kmlCalls := 0
+		p := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			switch {
+			case strings.Contains(req.URL.Path, "/GetTrayectos/53/"):
+				dayCalls++
+				if dayCalls == 1 {
+					return movResp(http.StatusOK, `[{"numLinea":"53"}]`, nil), nil
+				}
+				return movResp(http.StatusOK, sampleTrayectos53, nil), nil
+			case strings.Contains(req.URL.Path, "/GetKMLs/53/1"):
+				kmlCalls++
+				return movResp(http.StatusOK, sampleKML, nil), nil
+			default:
+				return movResp(http.StatusNotFound, "", nil), nil
+			}
+		})
+
+		routes, err := p.fetchRoutes(context.Background(), 53)
+		if err != nil || len(routes) != 1 || dayCalls != 2 || kmlCalls != 1 {
+			t.Fatalf("fetchRoutes 3-day fallback: routes=%d err=%v dayCalls=%d kmlCalls=%d", len(routes), err, dayCalls, kmlCalls)
+		}
+		if len(routes[0].Geometry) != 2 {
+			t.Fatalf("expected 2 KML geometry points, got %v", routes[0].Geometry)
+		}
+
+		// Context canceled during GetKMLs returns ctx.Err().
+		ctx, cancel := context.WithCancel(context.Background())
+		pCancel := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			if strings.Contains(req.URL.Path, "/GetTrayectos/53/") {
+				return movResp(http.StatusOK, sampleTrayectos53, nil), nil
+			}
+			cancel()
+			return nil, ctx.Err()
+		})
+		if _, err := pCancel.fetchRoutes(ctx, 53); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled during GetKMLs, got %v", err)
+		}
+
+		// All 3 days empty returns errMovNoRoutes.
+		emptyDays := 0
+		pEmpty := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			emptyDays++
+			return movResp(http.StatusOK, `[{"numLinea":"53"}]`, nil), nil
+		})
+		if _, err := pEmpty.fetchRoutes(context.Background(), 53); !errors.Is(err, errMovNoRoutes) || emptyDays != 3 {
+			t.Fatalf("all 3 days empty: err=%v days=%d", err, emptyDays)
+		}
+	})
+
+	t.Run("refreshStatic_cold_fresh_stale_and_errors", func(t *testing.T) {
+		// 1) Cold load succeeds for 53 and fails for 57 (falls back to stale prev for 57).
+		p := newZeroSleepMovPoller(t, []int{53, 57}, func(req *http.Request) (*http.Response, error) {
+			switch {
+			case req.URL.Path == "/es/moventis/ca/lines":
+				return movResp(http.StatusOK, sampleLinesJSON, nil), nil
+			case strings.Contains(req.URL.Path, "/GetTrayectos/53/"):
+				return movResp(http.StatusOK, sampleTrayectos53, nil), nil
+			case strings.Contains(req.URL.Path, "/GetKMLs/53/1"):
+				return movResp(http.StatusOK, sampleKML, nil), nil
+			case strings.Contains(req.URL.Path, "/GetTrayectos/57/"):
+				return movResp(http.StatusOK, `[{"numLinea":"57"}]`, nil), nil
+			default:
+				return movResp(http.StatusNotFound, "", nil), nil
+			}
+		})
+		stalePrev := &movStatic{
+			FetchedAt: time.Now().Add(-25 * time.Hour),
+			Routes: map[int][]movRoute{
+				57: {{LineID: 57, Trayecto: 9, Desc: "STALE C20"}},
+			},
+		}
+		res, err := p.refreshStatic(context.Background(), stalePrev)
+		if err != nil {
+			t.Fatalf("refreshStatic with stale fallback: %v", err)
+		}
+		if len(res.Routes[53]) != 1 || len(res.Routes[53][0].Geometry) != 2 {
+			t.Fatalf("expected fresh route+KML for line 53, got %+v", res.Routes[53])
+		}
+		if len(res.Routes[57]) != 1 || res.Routes[57][0].Trayecto != 9 {
+			t.Fatalf("expected stale fallback for line 57, got %+v", res.Routes[57])
+		}
+
+		// 2) Fresh prev reuses cached routes without calling GetTrayectos.
+		trayectosCalls := 0
+		pFresh := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/es/moventis/ca/lines" {
+				return movResp(http.StatusOK, sampleLinesJSON, nil), nil
+			}
+			trayectosCalls++
+			return movResp(http.StatusInternalServerError, "", nil), nil
+		})
+		freshPrev := &movStatic{
+			FetchedAt: time.Now(),
+			Routes:    map[int][]movRoute{53: res.Routes[53]},
+		}
+		if out, err := pFresh.refreshStatic(context.Background(), freshPrev); err != nil || len(out.Routes[53]) != 1 || trayectosCalls != 0 {
+			t.Fatalf("fresh prev reuse: err=%v calls=%d", err, trayectosCalls)
+		}
+
+		// 3) Throttled lines list returns errMovThrottled.
+		pThrot := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusOK, `[]`, nil), nil
+		})
+		if _, err := pThrot.refreshStatic(context.Background(), nil); !errors.Is(err, errMovThrottled) {
+			t.Fatalf("throttled lines: got %v, want errMovThrottled", err)
+		}
+
+		// 4) All lines failing with no prev returns errMovNoRoutes.
+		pNoRoutes := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/es/moventis/ca/lines" {
+				return movResp(http.StatusOK, sampleLinesJSON, nil), nil
+			}
+			return movResp(http.StatusOK, `[{"numLinea":"53"}]`, nil), nil
+		})
+		if _, err := pNoRoutes.refreshStatic(context.Background(), nil); !errors.Is(err, errMovNoRoutes) {
+			t.Fatalf("no routes: got %v, want errMovNoRoutes", err)
+		}
+
+		// 5) Context canceled during route fetch returns ctx.Err().
+		ctx, cancel := context.WithCancel(context.Background())
+		pCancel := newZeroSleepMovPoller(t, []int{53}, func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/es/moventis/ca/lines" {
+				return movResp(http.StatusOK, sampleLinesJSON, nil), nil
+			}
+			cancel()
+			return nil, ctx.Err()
+		})
+		if _, err := pCancel.refreshStatic(ctx, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled refreshStatic: got %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("retryMissing_throttling_and_copy_on_write", func(t *testing.T) {
+		calls := 0
+		p := newZeroSleepMovPoller(t, []int{53, 57}, func(req *http.Request) (*http.Response, error) {
+			calls++
+			switch {
+			case strings.Contains(req.URL.Path, "/GetTrayectos/57/"):
+				return movResp(http.StatusOK, sampleTrayectos57, nil), nil
+			case strings.Contains(req.URL.Path, "/GetKMLs/57/2"):
+				return movResp(http.StatusOK, sampleKML, nil), nil
+			default:
+				return movResp(http.StatusNotFound, "", nil), nil
+			}
+		})
+
+		orig := &movStatic{
+			FetchedAt: time.Now(),
+			Lines:     map[int]movLine{53: {ID: 53, Code: "C-10"}, 57: {ID: 57, Code: "C-20"}},
+			Routes:    map[int][]movRoute{53: {{LineID: 53, Trayecto: 1, Desc: "C-10"}}},
+		}
+
+		// Within movRetryMissing cooldown: returns orig immediately with 0 HTTP calls.
+		p.lastRetry = time.Now()
+		if got := p.retryMissing(context.Background(), orig); got != orig || calls != 0 {
+			t.Fatalf("throttled retryMissing: same=%v calls=%d", got == orig, calls)
+		}
+
+		// Once cooldown has passed: fetches missing line 57, returns new copy, preserves orig, and saves cache.
+		p.lastRetry = time.Now().Add(-movRetryMissing - time.Minute)
+		updated := p.retryMissing(context.Background(), orig)
+		if updated == orig {
+			t.Fatalf("expected new *movStatic copy after adding missing line 57")
+		}
+		if len(orig.Routes) != 1 {
+			t.Fatalf("orig.Routes mutated in place: len=%d", len(orig.Routes))
+		}
+		if len(updated.Routes[57]) != 1 || len(updated.Routes[57][0].Geometry) != 2 {
+			t.Fatalf("missing line 57 not populated with KML: %+v", updated.Routes[57])
+		}
+		if _, err := os.Stat(p.cachePath()); err != nil {
+			t.Fatalf("expected retryMissing to persist cache at %s: %v", p.cachePath(), err)
+		}
+
+		// When missing line still fails, returns original static unchanged.
+		pFail := newZeroSleepMovPoller(t, []int{53, 57}, func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusOK, `[{"numLinea":"57"}]`, nil), nil
+		})
+		if got := pFail.retryMissing(context.Background(), orig); got != orig {
+			t.Fatalf("failed retryMissing should return orig unchanged")
+		}
+	})
 }
