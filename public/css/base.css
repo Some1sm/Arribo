@@ -747,7 +747,6 @@ body {
   transition: all var(--transition-fast);
   flex-shrink: 0;
   padding: 0;
-  outline: none;
 }
 
 .btn-icon:hover {
@@ -763,14 +762,14 @@ body {
 }
 
 .btn-icon:focus-visible {
-  outline: 2px solid var(--border-focus);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 /* Theme Icon Display Logic */
 [data-theme="dark"] .theme-icon-sun {
   display: block;
-  color: #fbbf24;
+  color: var(--status-estimated);
 }
 
 [data-theme="dark"] .theme-icon-moon {
@@ -1311,14 +1310,14 @@ body {
 }
 
 .maps-link {
-  color: #38bdf8;
+  color: var(--status-scheduled);
   text-decoration: none;
   font-size: 0.78rem;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   padding: 0.35rem 0.65rem;
-  background: rgba(56, 189, 248, 0.1);
+  background: var(--status-scheduled-tint);
   border-radius: var(--radius-xs);
   transition: all var(--transition-fast);
   font-weight: 600;
@@ -1326,8 +1325,8 @@ body {
 }
 
 .maps-link:hover {
-  background: rgba(56, 189, 248, 0.2);
-  color: #0284c7;
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
 }
 
 /* Target Stop Selector */
@@ -1463,21 +1462,21 @@ body {
 }
 
 .eta-status-pill.live {
-  background: rgba(16, 185, 129, 0.15);
+  background: var(--brand-tint);
   color: var(--accent-live);
-  border: 1px solid rgba(16, 185, 129, 0.35);
+  border: 1px solid var(--brand);
 }
 
 .eta-status-pill.delayed {
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--danger-tint);
   color: var(--accent-danger);
   border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
 .eta-status-pill.early {
-  background: rgba(245, 158, 11, 0.15);
+  background: var(--status-estimated-tint);
   color: var(--accent-warning);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  border: 1px solid var(--status-estimated);
 }
 
 .eta-status-pill.scheduled {
@@ -1487,9 +1486,9 @@ body {
 }
 
 .eta-status-pill.estimated {
-  background: rgba(245, 158, 11, 0.15);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
 }
 
 .target-meta {
@@ -1559,21 +1558,21 @@ body {
 }
 
 .btn-target-action.is-favorite {
-  background: rgba(245, 158, 11, 0.15);
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #f59e0b;
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
 }
 
 .btn-target-action.is-favorite:hover {
-  background: rgba(245, 158, 11, 0.25);
-  border-color: #f59e0b;
-  color: #ffffff;
+  background: var(--status-estimated);
+  border-color: var(--status-estimated);
+  color: var(--text-inverse);
 }
 
 [data-theme="light"] .btn-target-action.is-favorite {
   color: #b45309;
-  background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.4);
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
 }
 
 /* ===================================================================
@@ -1763,8 +1762,8 @@ body {
 }
 
 .dep-tag-sub.first-service {
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.15);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
 }
 
 .dep-sched-pill {
@@ -1875,12 +1874,12 @@ body {
 }
 
 .dep-delay-pill.on-time {
-  background: rgba(16, 185, 129, 0.15);
+  background: var(--brand-tint);
   color: var(--accent-live);
 }
 
 .dep-delay-pill.delayed {
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--danger-tint);
   color: var(--accent-danger);
 }
 
@@ -1964,7 +1963,7 @@ body {
 }
 
 .dep-delay-pill.early {
-  background: rgba(245, 158, 11, 0.15);
+  background: var(--status-estimated-tint);
   color: var(--accent-warning);
 }
 
@@ -2041,15 +2040,15 @@ body {
 .telemetry-live-radar {
   width: 10px;
   height: 10px;
-  background: #10b981;
+  background: var(--brand);
   border-radius: 50%;
-  box-shadow: 0 0 12px #10b981;
+  box-shadow: 0 0 12px var(--brand);
   animation: radar-blip 1.5s 3;
 }
 
 .telemetry-live-radar.dead-zone {
-  background: #f59e0b;
-  box-shadow: 0 0 12px #f59e0b;
+  background: var(--status-estimated);
+  box-shadow: 0 0 12px var(--status-estimated);
 }
 
 .telemetry-live-radar.night {
@@ -2069,15 +2068,15 @@ body {
   font-weight: 700;
   padding: 0.25rem 0.65rem;
   border-radius: var(--radius-full);
-  background: rgba(16, 185, 129, 0.15);
+  background: var(--brand-tint);
   color: var(--accent-live);
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  border: 1px solid var(--brand);
 }
 
 .telemetry-status-badge.estimated {
-  background: rgba(245, 158, 11, 0.15);
+  background: var(--status-estimated-tint);
   color: var(--accent-warning);
-  border-color: rgba(245, 158, 11, 0.3);
+  border-color: var(--status-estimated);
 }
 
 .telemetry-status-badge.night {
@@ -2255,7 +2254,7 @@ body {
 
 .telemetry-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--c10-primary) 0%, #10b981 100%);
+  background: linear-gradient(90deg, var(--c10-primary) 0%, var(--brand) 100%);
   border-radius: var(--radius-full);
   transition: width 0.5s ease;
 }
@@ -2491,7 +2490,7 @@ body {
 }
 
 .corridor-step.passed:not(:last-child)::after {
-  background: #10b981;
+  background: var(--brand);
 }
 
 /* Do NOT transform the parent step on hover to prevent track line misalignment! */
@@ -2540,15 +2539,15 @@ body {
 
 .step-node.passed {
   background: var(--bg-surface-elevated, #1a2337);
-  border-color: #10b981;
-  color: #10b981;
+  border-color: var(--brand);
+  color: var(--brand);
   box-shadow: 0 0 0 4px var(--bg-surface-elevated, #1a2337);
 }
 
 .step-node.target {
   background: var(--bg-surface-elevated, #1a2337);
-  border-color: #fbbf24;
-  color: #fbbf24;
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
   box-shadow: 0 0 0 4px var(--bg-surface-elevated, #1a2337), 0 0 14px rgba(245, 158, 11, 0.4);
   z-index: 4;
 }
@@ -2726,7 +2725,7 @@ body {
 }
 
 .explorer-grid.expanded-width .map-card {
-  border-color: rgba(16, 185, 129, 0.3);
+  border-color: var(--brand);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35), 0 0 24px var(--c10-primary-glow);
 }
 
@@ -2774,7 +2773,7 @@ body {
   vertical-align: middle;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
-  color: #38bdf8;
+  color: var(--status-scheduled);
   gap: 0.3rem;
 }
 
@@ -2816,7 +2815,7 @@ body {
   min-width: 8px;
   min-height: 8px;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--brand);
   display: inline-block;
   flex-shrink: 0;
   margin-right: 4px;
@@ -3292,21 +3291,21 @@ body {
 
 .stop-row-item.cancelled-stop {
   opacity: 0.75;
-  background: rgba(239, 68, 68, 0.08);
+  background: var(--danger-tint);
   border-left: 3px solid #ef4444;
 }
 
 .stop-row-item.cancelled-stop:hover {
-  background: rgba(239, 68, 68, 0.14);
+  background: var(--danger-tint);
 }
 
 .stop-seq-badge.cancelled {
-  color: #f87171;
+  color: var(--danger);
 }
 
 .stop-status-badge.cancelled {
-  background: rgba(239, 68, 68, 0.25);
-  color: #fca5a5;
+  background: var(--danger-tint);
+  color: var(--danger);
   font-size: 0.65rem;
   font-weight: 800;
   padding: 1px 6px;
@@ -3837,9 +3836,9 @@ body {
 }
 
 .btn-toggle-favorite-action:hover {
-  border-color: #fbbf24;
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.1);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
   box-shadow: 0 4px 14px rgba(251, 191, 36, 0.2);
   transform: translateY(-1px);
 }
@@ -3849,9 +3848,9 @@ body {
 }
 
 .btn-toggle-favorite-action.is-favorite {
-  background: rgba(251, 191, 36, 0.18);
-  border-color: #fbbf24;
-  color: #fbbf24;
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
   box-shadow: 0 2px 10px rgba(251, 191, 36, 0.25);
 }
 
@@ -3972,9 +3971,9 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.18) 0%, rgba(14, 165, 233, 0.05) 100%);
-  border: 1px solid rgba(14, 165, 233, 0.3);
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4058,15 +4057,15 @@ body {
 }
 
 .map-popup-status-badge.live {
-  background: rgba(16, 185, 129, 0.15);
+  background: var(--brand-tint);
   color: var(--accent-live);
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  border: 1px solid var(--brand);
 }
 
 .map-popup-status-badge.estimated {
-  background: rgba(245, 158, 11, 0.15);
+  background: var(--status-estimated-tint);
   color: var(--accent-warning);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  border: 1px solid var(--status-estimated);
 }
 
 .map-popup-status-badge.layover {
@@ -4228,11 +4227,11 @@ body {
 }
 
 .map-popup-metric-val.on-time {
-  color: var(--accent-live, #10b981);
+  color: var(--brand);
 }
 
 .map-popup-metric-val.delayed {
-  color: var(--accent-warning, #f59e0b);
+  color: var(--status-estimated);
 }
 
 .map-popup-metric-val.critical {
@@ -4240,7 +4239,7 @@ body {
 }
 
 .map-popup-metric-val.early {
-  color: #38bdf8;
+  color: var(--status-scheduled);
 }
 
 .map-popup-metric-val.layover {
@@ -4248,7 +4247,7 @@ body {
 }
 
 .map-popup-metric-val.ghost {
-  color: #fbbf24;
+  color: var(--status-estimated);
 }
 
 .map-popup-compass-val {
@@ -4322,15 +4321,15 @@ body {
 }
 
 .map-popup-chip.pmr {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.1);
-  border-color: rgba(56, 189, 248, 0.25);
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
 }
 
 .map-popup-chip.electric {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.1);
-  border-color: rgba(16, 185, 129, 0.25);
+  color: var(--brand);
+  background: var(--brand-tint);
+  border-color: var(--brand);
 }
 
 .map-popup-chip.hybrid {
@@ -4399,9 +4398,9 @@ body {
   gap: 7px;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(14, 165, 233, 0.1);
-  border: 1px solid rgba(14, 165, 233, 0.25);
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 0.77rem;
   font-weight: 700;
@@ -4412,11 +4411,11 @@ body {
 }
 
 .map-popup-btn-share:hover {
-  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
-  border-color: #0ea5e9;
-  color: #ffffff;
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.4);
+  box-shadow: var(--shadow-md);
 }
 
 .map-popup-btn-share:active {
@@ -4467,17 +4466,6 @@ body {
   background: rgba(15, 23, 42, 0.08);
 }
 
-[data-theme="light"] .map-popup-btn-share {
-  background: rgba(14, 165, 233, 0.08);
-  border-color: rgba(14, 165, 233, 0.25);
-  color: #0284c7;
-}
-
-[data-theme="light"] .map-popup-btn-share:hover {
-  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
-  color: #ffffff;
-}
-
 /* Custom Live Bus Marker Pin */
 .live-bus-marker-wrap {
   position: relative;
@@ -4512,7 +4500,7 @@ body {
   width: 50px;
   height: 50px;
   border-radius: 50%;
-  border: 2.5px dashed #fbbf24;
+  border: 2.5px dashed var(--status-estimated);
   animation: rotate-selection-ring 5s linear 1;
   pointer-events: none;
   box-sizing: border-box;
@@ -4544,16 +4532,16 @@ body {
   height: 8px;
   border-radius: 50%;
   border: 1.5px solid #ffffff;
-  background: #10b981;
+  background: var(--brand);
 }
 
 .bus-status-dot.estimated {
-  background: #f59e0b;
+  background: var(--status-estimated);
 }
 
 /* Ghost / Estimated Active Fleet Markers */
 .live-bus-marker-wrap.ghost-bus .live-bus-pin {
-  border: 2px dashed #fbbf24 !important;
+  border: 2px dashed var(--status-estimated) !important;
   background: rgba(15, 23, 42, 0.88) !important;
   box-shadow: 0 0 10px rgba(251, 191, 36, 0.45), 0 4px 12px rgba(0, 0, 0, 0.4);
 }
@@ -4572,14 +4560,14 @@ body {
 
 .live-bus-marker-wrap.ghost-bus.selected .live-bus-pin {
   transform: scale(1.35);
-  border: 2.5px dashed #fbbf24 !important;
+  border: 2.5px dashed var(--status-estimated) !important;
   box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.9), 0 0 25px rgba(251, 191, 36, 0.9), 0 8px 20px rgba(0, 0, 0, 0.5);
 }
 
 .live-bus-marker-wrap.ghost-bus .bus-status-dot.ghost {
-  background: #fbbf24;
+  background: var(--status-estimated);
   border-color: #1e293b;
-  box-shadow: 0 0 6px #fbbf24;
+  box-shadow: 0 0 6px var(--status-estimated);
   animation: ghost-dot-pulse 2s 2 ease-in-out;
 }
 
@@ -4589,27 +4577,27 @@ body {
 }
 
 .radar-dot.ghost {
-  background: #fbbf24;
-  box-shadow: 0 0 8px #fbbf24;
+  background: var(--status-estimated);
+  box-shadow: 0 0 8px var(--status-estimated);
 }
 
 .map-popup-status-badge.ghost {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px dashed rgba(245, 158, 11, 0.5);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px dashed var(--status-estimated);
 }
 
 .map-popup-ghost-notice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px dashed rgba(245, 158, 11, 0.35);
+  background: var(--status-estimated-tint);
+  border: 1px dashed var(--status-estimated);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 0.72rem;
   line-height: 1.35;
-  color: #fbbf24;
+  color: var(--status-estimated);
 }
 
 /* A live bus the GPS puts away from its line's route (detour, shortcut). */
@@ -4634,41 +4622,41 @@ body {
 }
 
 .map-popup-chip.ghost {
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px dashed rgba(245, 158, 11, 0.5);
-  color: #fbbf24;
+  background: var(--status-estimated-tint);
+  border: 1px dashed var(--status-estimated);
+  color: var(--status-estimated);
 }
 
 .map-popup-bus-icon.ghost {
-  background: rgba(245, 158, 11, 0.12);
+  background: var(--status-estimated-tint);
 }
 
 .telemetry-bus-chip.ghost-chip {
   border-style: dashed;
-  border-color: rgba(245, 158, 11, 0.6);
-  color: #fbbf24;
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
 }
 
 .telemetry-bus-chip.ghost-chip.active {
-  background: rgba(245, 158, 11, 0.25);
-  border-color: #f59e0b;
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
 }
 
 .telemetry-status-badge.ghost {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px dashed rgba(245, 158, 11, 0.5);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px dashed var(--status-estimated);
 }
 
 .telemetry-ghost-notice {
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px dashed rgba(245, 158, 11, 0.4);
+  background: var(--status-estimated-tint);
+  border: 1px dashed var(--status-estimated);
   border-radius: var(--radius-xs);
   padding: 0.6rem 0.85rem;
   font-size: 0.8rem;
   line-height: 1.4;
-  color: #fbbf24;
+  color: var(--status-estimated);
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -4737,9 +4725,9 @@ body {
 .stop-marker-dot.target {
   width: 18px;
   height: 18px;
-  background: #fbbf24;
+  background: var(--status-estimated);
   border-color: #ffffff;
-  box-shadow: 0 0 12px #fbbf24;
+  box-shadow: 0 0 12px var(--status-estimated);
 }
 
 /* ===================================================================
@@ -5358,7 +5346,7 @@ body {
 }
 
 .disruption-item-card:hover {
-  border-color: rgba(245, 158, 11, 0.45);
+  border-color: var(--status-estimated);
   box-shadow: 0 4px 14px rgba(245, 158, 11, 0.12);
   transform: translateY(-1px);
 }
@@ -5383,9 +5371,9 @@ body {
   align-items: center;
   gap: 0.25rem;
   padding: 3px 8px;
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
   border-radius: 6px;
   font-size: 0.72rem;
   font-weight: 700;
@@ -5410,7 +5398,7 @@ body {
   background: rgba(0, 0, 0, 0.12);
   padding: 0.65rem 0.85rem;
   border-radius: var(--radius-xs);
-  border-left: 3px solid #fbbf24;
+  border-left: 3px solid var(--status-estimated);
 }
 
 #disruptions-list-container::-webkit-scrollbar {
@@ -5850,9 +5838,9 @@ body {
 }
 
 .header-mode-badge.universal {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--brand-tint);
+  color: var(--brand);
+  border: 1px solid var(--brand);
 }
 
 
@@ -6564,20 +6552,20 @@ body {
 }
 
 .fav-status-badge.status-ontime {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.15);
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  color: var(--brand);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
 }
 
 .fav-status-badge.status-regulation {
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.15);
-  border: 1px solid rgba(251, 191, 36, 0.25);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
+  border: 1px solid var(--status-estimated);
 }
 
 .fav-status-badge.status-delay {
   color: #ef4444;
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--danger-tint);
   border: 1px solid rgba(239, 68, 68, 0.25);
 }
 
@@ -6599,7 +6587,7 @@ body {
 }
 
 .fav-countdown-badge.countdown-now {
-  color: #10b981;
+  color: var(--brand);
   font-weight: 900;
 }
 
@@ -7032,7 +7020,7 @@ body {
 }
 
 .zone-card:hover {
-  background: rgba(14, 165, 233, 0.1);
+  background: var(--status-scheduled-tint);
   border-color: var(--c10-primary);
   transform: translateY(-2px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
@@ -7078,15 +7066,15 @@ body {
 }
 
 .btn-star-fav:hover {
-  border-color: #fbbf24;
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.1);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
 }
 
 .btn-star-fav.is-favorite {
-  background: rgba(251, 191, 36, 0.18);
-  border-color: #fbbf24;
-  color: #fbbf24;
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
 }
 
 .btn-star-fav.is-favorite .star-icon {
@@ -7162,7 +7150,7 @@ body {
 
 .btn-fav-remove:hover {
   color: var(--accent-danger, #ef4444);
-  background: rgba(239, 68, 68, 0.15);
+  background: var(--danger-tint);
 }
 
 /* ======================================================== */
@@ -7369,9 +7357,9 @@ body {
 
 .btn-planner-geo,
 .btn-planner-gps {
-  background: rgba(14, 165, 233, 0.12);
-  border: 1px solid rgba(14, 165, 233, 0.3);
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
   font-size: 0.78rem;
   font-weight: 700;
   padding: 0.32rem 0.65rem;
@@ -7389,17 +7377,17 @@ body {
 
 .btn-planner-geo:hover,
 .btn-planner-gps:hover {
-  background: rgba(14, 165, 233, 0.25);
-  border-color: #38bdf8;
-  color: #ffffff;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+  background: var(--status-scheduled);
+  border-color: var(--status-scheduled);
+  color: var(--text-inverse);
+  box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 
 .btn-planner-geo:active,
 .btn-planner-gps:active {
   transform: translateY(0);
-  background: rgba(14, 165, 233, 0.35);
+  background: var(--status-scheduled-tint);
 }
 
 .btn-planner-swap {
@@ -7625,9 +7613,9 @@ body {
 }
 
 .planner-tag-direct {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--brand-tint);
+  color: var(--brand);
+  border: 1px solid var(--brand);
   font-size: 0.75rem;
   font-weight: 700;
   padding: 0.2rem 0.5rem;
@@ -7635,9 +7623,9 @@ body {
 }
 
 .planner-tag-transfer {
-  background: rgba(245, 158, 11, 0.15);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
   font-size: 0.75rem;
   font-weight: 700;
   padding: 0.2rem 0.5rem;
@@ -7684,9 +7672,9 @@ body {
 /* MAP CONGESTION HEATMAP & TOGGLES                         */
 /* ======================================================== */
 .btn-traffic-toggle.active {
-  background: rgba(16, 185, 129, 0.25) !important;
-  color: #10b981 !important;
-  border-color: #10b981 !important;
+  background: var(--brand-tint) !important;
+  color: var(--brand) !important;
+  border-color: var(--brand) !important;
 }
 
 .traffic-tooltip {
@@ -7703,9 +7691,9 @@ body {
 /* PROXIMITY WAKE-UP ALARM STYLES                           */
 /* ======================================================== */
 .btn-proximity-alarm {
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: #fbbf24;
+  background: var(--status-estimated-tint);
+  border: 1px solid var(--status-estimated);
+  color: var(--status-estimated);
   font-size: 0.78rem;
   font-weight: 700;
   padding: 0.45rem 0.8rem;
@@ -7718,14 +7706,15 @@ body {
 }
 
 .btn-proximity-alarm:hover {
-  background: rgba(245, 158, 11, 0.25);
+  background: var(--status-estimated);
+  color: var(--text-inverse);
   transform: translateY(-1px);
 }
 
 .btn-proximity-alarm.active {
-  background: #f59e0b;
-  color: #1e293b;
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.5);
+  background: var(--status-estimated);
+  color: var(--text-inverse);
+  box-shadow: var(--shadow-md);
   animation: pulse-alarm-btn 1.5s infinite;
 }
 
@@ -7745,9 +7734,9 @@ body {
 }
 
 .alarm-alert-card {
-  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-  border: 2px solid #f59e0b;
-  box-shadow: 0 0 40px rgba(245, 158, 11, 0.6);
+  background: var(--bg-surface);
+  border: 2px solid var(--status-estimated);
+  box-shadow: var(--shadow-lg);
   border-radius: var(--radius-lg);
   padding: 2rem;
   text-align: center;
@@ -7772,14 +7761,14 @@ body {
 .alarm-alert-title {
   font-size: 1.4rem;
   font-weight: 800;
-  color: #fbbf24;
+  color: var(--status-estimated);
   margin-bottom: 0.4rem;
 }
 
 .alarm-alert-desc {
   font-size: 1.15rem;
   font-weight: 700;
-  color: #fff;
+  color: var(--text-primary);
   margin-bottom: 0.25rem;
 }
 
@@ -7794,10 +7783,15 @@ body {
   padding: 0.85rem;
   font-size: 1rem;
   font-weight: 800;
-  background: #10b981;
+  background: var(--action);
+  color: var(--on-action);
   border-radius: var(--radius-sm);
   border: none;
   cursor: pointer;
+}
+
+.btn-alarm-dismiss:hover {
+  background: var(--action-hover);
 }
 
 /* ======================================================== */
@@ -7813,10 +7807,10 @@ body {
   align-items: center;
   gap: 8px;
   background: var(--bg-surface-elevated, #1a2337);
-  border: 2px solid var(--node-color, #0ea5e9);
+  border: 2px solid var(--node-color);
   padding: 4px 10px 4px 6px;
   border-radius: 20px;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5), 0 0 10px var(--node-color, #0ea5e9);
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5), 0 0 10px var(--node-color);
   color: var(--text-primary, #ffffff);
   font-family: var(--font-sans, 'Plus Jakarta Sans', sans-serif);
   pointer-events: auto;
@@ -7862,7 +7856,7 @@ body {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  color: var(--node-color, #38bdf8);
+  color: var(--node-color);
 }
 
 .itinerary-node-badge .node-name {
@@ -7921,9 +7915,9 @@ body {
 }
 
 .btn-itinerary-back {
-  background: rgba(14, 165, 233, 0.15);
-  border: 1px solid rgba(14, 165, 233, 0.35);
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
   font-size: 0.78rem;
   font-weight: 700;
   padding: 0.35rem 0.65rem;
@@ -7936,7 +7930,7 @@ body {
 }
 
 .btn-itinerary-back:hover {
-  background: rgba(14, 165, 233, 0.3);
+  background: var(--status-scheduled-tint);
 }
 
 .btn-itinerary-close {
@@ -8269,8 +8263,8 @@ body {
   white-space: nowrap;
   flex-shrink: 0;
   font-size: 0.72rem;
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.1);
+  color: var(--brand);
+  background: var(--brand-tint);
   padding: 4px 10px;
   border-radius: 999px;
   font-weight: 700;
@@ -8314,7 +8308,7 @@ body {
 }
 
 .schematic-station-item.is-target {
-  background: rgba(14, 165, 233, 0.08);
+  background: var(--status-scheduled-tint);
 }
 
 .schematic-node-col {
@@ -8350,8 +8344,8 @@ body {
 }
 
 .schematic-node-circle.target-circle {
-  box-shadow: 0 0 10px #38bdf8;
-  border-color: #38bdf8 !important;
+  box-shadow: 0 0 10px var(--status-scheduled);
+  border-color: var(--status-scheduled) !important;
 }
 
 .schematic-node-circle.cancelled-circle {
@@ -8390,13 +8384,13 @@ body {
 
 .schematic-stop-name.is-cancelled {
   text-decoration: line-through;
-  color: #f87171;
+  color: var(--danger);
 }
 
 .schematic-target-badge {
   font-size: 0.65rem;
-  color: #38bdf8;
-  background: rgba(14, 165, 233, 0.12);
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
   padding: 1px 5px;
   border-radius: 4px;
   font-weight: 700;
@@ -8404,8 +8398,8 @@ body {
 
 .schematic-cancelled-badge {
   font-size: 0.65rem;
-  color: #fca5a5;
-  background: rgba(239, 68, 68, 0.2);
+  color: var(--danger);
+  background: var(--danger-tint);
   padding: 1px 5px;
   border-radius: 4px;
   font-weight: 700;
@@ -8417,8 +8411,8 @@ body {
   gap: 4px;
   font-size: 0.72rem;
   font-weight: 700;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.1);
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
   padding: 1px 6px;
   border-radius: 4px;
   margin-top: 2px;
@@ -8459,21 +8453,21 @@ body {
 }
 
 .schematic-bus-chip.docked {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
 }
 
 .schematic-bus-chip.in-transit {
-  background: rgba(14, 165, 233, 0.12);
-  border: 1px solid rgba(14, 165, 233, 0.25);
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
 }
 
 .schematic-bus-pulse-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 6px #10b981;
+  background: var(--brand);
+  box-shadow: 0 0 6px var(--brand);
   animation: busPulse 1.4s 3;
 }
 
@@ -8496,18 +8490,18 @@ body {
 }
 
 .schematic-bus-chip.delay-on-time .schematic-bus-badge {
-  background: rgba(16, 185, 129, 0.2);
-  color: #10b981;
+  background: var(--brand-tint);
+  color: var(--brand);
 }
 
 .schematic-bus-chip.delay-warning .schematic-bus-badge {
-  background: rgba(245, 158, 11, 0.2);
-  color: #f59e0b;
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
 }
 
 .schematic-bus-chip.delay-late .schematic-bus-badge {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
+  background: var(--danger-tint);
+  color: var(--danger);
 }
 
 .schematic-bus-chip.delay-neutral .schematic-bus-badge {
@@ -8532,9 +8526,9 @@ body {
 }
 
 .schematic-bus-eco.is-hybrid {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  color: var(--brand);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
 }
 
 /* In-Transit Segment Between Stops */
@@ -8581,14 +8575,14 @@ body {
 
 .schematic-stop-block.schematic-match {
   opacity: 1 !important;
-  background: rgba(56, 189, 248, 0.1) !important;
-  border-left: 3px solid #38bdf8;
+  background: var(--status-scheduled-tint) !important;
+  border-left: 3px solid var(--status-scheduled);
   border-radius: 8px;
   padding-left: 4px;
 }
 
 .schematic-stop-block.schematic-match .schematic-stop-name {
-  color: #38bdf8 !important;
+  color: var(--status-scheduled) !important;
   font-weight: 700;
 }
 
@@ -8614,9 +8608,9 @@ body {
 }
 
 .btn-share-bus:hover {
-  background: rgba(56, 189, 248, 0.22);
-  border-color: #38bdf8;
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
+  color: var(--status-scheduled);
   transform: scale(1.08);
 }
 
@@ -8629,10 +8623,10 @@ body {
   width: 100%;
   margin-top: 10px;
   padding: 7px 12px;
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
   border-radius: 8px;
-  color: #38bdf8;
+  color: var(--status-scheduled);
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
@@ -8640,20 +8634,20 @@ body {
 }
 
 .map-popup-btn-share:hover {
-  background: rgba(56, 189, 248, 0.24);
-  border-color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
   transform: translateY(-1px);
 }
 
 /* Spotlight Focus Pulse for Shared Bus */
 .schematic-bus-chip.spotlight-active {
-  box-shadow: 0 0 0 3px #38bdf8, 0 0 16px rgba(56, 189, 248, 0.5) !important;
+  box-shadow: 0 0 0 3px var(--status-scheduled), 0 0 16px rgba(56, 189, 248, 0.5) !important;
   animation: busSpotlightPulse 1.8s ease-in-out 2 alternate;
 }
 
 @keyframes busSpotlightPulse {
-  0% { transform: scale(1); box-shadow: 0 0 0 2px #38bdf8, 0 0 10px rgba(56, 189, 248, 0.4); }
-  100% { transform: scale(1.04); box-shadow: 0 0 0 4px #10b981, 0 0 20px rgba(16, 185, 129, 0.6); }
+  0% { transform: scale(1); box-shadow: 0 0 0 2px var(--status-scheduled), 0 0 10px rgba(56, 189, 248, 0.4); }
+  100% { transform: scale(1.04); box-shadow: 0 0 0 4px var(--brand), 0 0 20px rgba(16, 185, 129, 0.6); }
 }
 
 /* Floating Toast Notification Container */
@@ -8677,7 +8671,7 @@ body {
   padding: 10px 18px;
   background: rgba(15, 23, 42, 0.95);
   color: #f8fafc;
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  border: 1px solid var(--status-scheduled);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 15px rgba(56, 189, 248, 0.15);
   border-radius: 12px;
   font-size: 0.86rem;
@@ -8765,9 +8759,9 @@ body.observatori-page-body {
   border-radius: 20px;
   font-size: 0.75rem;
   font-weight: 700;
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  border: 1px solid var(--status-scheduled);
   margin-bottom: 0.5rem;
 }
 
@@ -8781,7 +8775,7 @@ body.observatori-page-body {
 
 .observatori-page-hero p {
   font-size: 0.9rem;
-  color: var(--text-secondary, #94a3b8);
+  color: var(--text-secondary);
   margin: 0;
   max-width: 800px;
   line-height: 1.45;
@@ -8956,8 +8950,8 @@ body.observatori-page-body {
   font-weight: 600;
   padding: 0.12rem 0.45rem;
   border-radius: var(--radius-xs);
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.28);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
   color: var(--c10-primary);
   font-family: var(--font-mono);
   letter-spacing: 0.02em;
@@ -8974,9 +8968,9 @@ body.observatori-page-body {
 }
 
 .season-pill.is-unverified {
-  background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.32);
-  color: #fbbf24;
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
 }
 
 :root[data-theme="light"] .season-pill {

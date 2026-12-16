@@ -3809,7 +3809,8 @@ class ObservatoriApp {
     const isGradeA = t.grade && t.grade.startsWith('A');
     const isGradeB = t.grade && t.grade.startsWith('B');
     const isGradeC = t.grade && t.grade.startsWith('C');
-    const gradeColorCss = isGradeA ? 'var(--accent-live)' : (isGradeB ? 'var(--accent-scheduled)' : (isGradeC ? 'var(--accent-warning)' : 'var(--accent-danger)'));
+    const gradeColorCss = isGradeA ? 'var(--brand)' : (isGradeB ? 'var(--status-scheduled)' : (isGradeC ? 'var(--status-estimated)' : 'var(--danger)'));
+    const gradeBgCss = isGradeA ? 'var(--brand-tint)' : (isGradeB ? 'var(--status-scheduled-tint)' : (isGradeC ? 'var(--status-estimated-tint)' : 'var(--danger-tint)'));
     const gradeColor = isGradeA ? '#10b981' : (isGradeB ? '#38bdf8' : (isGradeC ? '#f59e0b' : '#ef4444'));
     // A missing sub-value stays missing. Each `—` below means "not measured",
     // which is different from a measured 0.
@@ -3823,11 +3824,11 @@ class ObservatoriApp {
       <div class="termometre-scorecard" id="termometre-card-root">
         <div class="termometre-header">
           <div>
-            <span style="font-size:0.75rem; font-weight:800; color:var(--accent-scheduled); text-transform:uppercase; letter-spacing:0.5px;">${this.esc(this.t('dades.termEyebrow'))}</span>
+            <span style="font-size:0.75rem; font-weight:800; color:var(--status-scheduled); text-transform:uppercase; letter-spacing:0.5px;">${this.esc(this.t('dades.termEyebrow'))}</span>
             <h3 style="font-size:1.35rem; font-weight:800; color:var(--text-primary); margin:0.2rem 0;">${this.esc(this.t('dades.termTitle'))}</h3>
             <span style="font-size:0.78rem; color:var(--text-muted);">${this.esc(this.t('dades.termSubtitle'))}</span>
           </div>
-          <div class="termometre-grade-badge" style="border-color:${gradeColorCss}; background:rgba(16,185,129,0.12);">
+          <div class="termometre-grade-badge" style="border-color:${gradeColorCss}; background:${gradeBgCss};">
             <div>
               <div style="font-size:0.65rem; font-weight:800; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.termGradeLabel'))}</div>
               <div class="termometre-grade-letter" style="color:${gradeColorCss};">${this.esc(t.grade)}</div>
@@ -3836,33 +3837,33 @@ class ObservatoriApp {
         </div>
 
         <div class="termometre-metrics-grid">
-          <div class="termometre-metric-tile" style="border-left:3px solid var(--accent-live);">
+          <div class="termometre-metric-tile" style="border-left:3px solid var(--brand);">
             <span class="termometre-metric-label">${this.esc(this.t('dades.termChampLabel'))}</span>
-            <span class="termometre-metric-val" style="color:var(--accent-live);">
+            <span class="termometre-metric-val" style="color:var(--brand);">
               ${t.championLine ? this.esc(t.championLine.code) : '—'} (${championPct} ${this.esc(this.t('dades.termPunctualWord'))})
             </span>
             <span style="font-size:0.72rem; color:var(--text-muted);">${this.esc(this.t('dades.termAvgDelayLabel', { val: t.championLine ? mins(t.championLine.avgDelay) : '—' }))}</span>
           </div>
 
-          <div class="termometre-metric-tile" style="border-left:3px solid var(--accent-danger);">
+          <div class="termometre-metric-tile" style="border-left:3px solid var(--danger);">
             <span class="termometre-metric-label">${this.esc(this.t('dades.termWorstLabel'))}</span>
-            <span class="termometre-metric-val" style="color:var(--accent-danger); font-size:1rem;">
+            <span class="termometre-metric-val" style="color:var(--danger); font-size:1rem;">
               ${t.worstBottleneck ? this.esc(t.worstBottleneck.stopName) : '—'}
             </span>
             <span style="font-size:0.72rem; color:var(--text-muted);">${t.worstBottleneck ? this.esc(t.worstBottleneck.lineCode || '') : ''} • ${this.esc(this.t('dades.termAvgDelaySuffix', { val: t.worstBottleneck ? mins(t.worstBottleneck.avgDelay) : '—' }))}</span>
           </div>
 
-          <div class="termometre-metric-tile" style="border-left:3px solid var(--accent-warning);">
+          <div class="termometre-metric-tile" style="border-left:3px solid var(--status-estimated);">
             <span class="termometre-metric-label">${this.esc(this.t('dades.termPeakLabel'))}</span>
-            <span class="termometre-metric-val" style="color:var(--accent-warning);">
+            <span class="termometre-metric-val" style="color:var(--status-estimated);">
               ${t.peakHour ? this.esc(t.peakHour) : '—'}
             </span>
             <span style="font-size:0.72rem; color:var(--text-muted);">${this.esc(this.t('dades.termPeakNetSuffix', { val: t.peakHour ? mins(t.peakHourDelay) : '—' }))}</span>
           </div>
 
-          <div class="termometre-metric-tile" style="border-left:3px solid var(--accent-scheduled);">
+          <div class="termometre-metric-tile" style="border-left:3px solid var(--status-scheduled);">
             <span class="termometre-metric-label">${this.esc(this.t('dades.termGlobalLabel'))}</span>
-            <span class="termometre-metric-val" style="color:var(--accent-scheduled);">
+            <span class="termometre-metric-val" style="color:var(--status-scheduled);">
               ${pct(t.punctualityPct)}
             </span>
             <span style="font-size:0.72rem; color:var(--text-muted);">${this.esc(this.t('dades.termVisitsLabel', { n: visitsFmt }))}</span>

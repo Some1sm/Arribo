@@ -660,10 +660,10 @@ class TransitMap {
         const tooltipHtml = isCancelled ? `
           <div style="display:flex; flex-direction:column; gap:2px;">
             <div style="display:flex; align-items:center; gap:6px;">
-              <span style="background:#ef4444; color:#fff; font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;">${escHtml(mapT('map.stop.outOfService', null, '❌ FORA DE SERVEI'))}</span>
-              <span style="text-decoration:line-through; color:#f87171; font-weight:700;">${escHtml(stop.name)}</span>
+              <span style="background:var(--danger); color:var(--text-inverse); font-size:10px; font-weight:800; padding:1px 5px; border-radius:3px;">${escHtml(mapT('map.stop.outOfService', null, '❌ FORA DE SERVEI'))}</span>
+              <span style="text-decoration:line-through; color:var(--danger); font-weight:700;">${escHtml(stop.name)}</span>
             </div>
-            <div style="font-size:10px; color:#cbd5e1;">${escHtml(mapT('map.stop.cancelledDesc', null, 'Parada anul·lada temporalment per obres/tall'))}</div>
+            <div style="font-size:10px; color:var(--text-secondary);">${escHtml(mapT('map.stop.cancelledDesc', null, 'Parada anul·lada temporalment per obres/tall'))}</div>
           </div>
         ` : `
           <div style="display:flex; align-items:center; gap:6px;">
@@ -975,7 +975,7 @@ class TransitMap {
         const origPinIcon = L.divIcon({
           className: 'custom-itinerary-pin',
           html: `
-            <div style="display:flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:50%; background:#0284c7; border:2.5px solid #ffffff; box-shadow:0 3px 12px rgba(0,0,0,0.55); cursor:pointer;">
+            <div style="display:flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:50%; background:var(--status-scheduled); border:2.5px solid var(--bg-surface); box-shadow:var(--shadow-md); cursor:pointer;">
               <span style="font-size:14px; line-height:1;">📍</span>
             </div>
           `,
@@ -987,7 +987,7 @@ class TransitMap {
           name: escHtml(itinerary.walkToFirstStop.fromName || mapT('map.itin.originFallback', null, 'Punt d\'origen'))
         });
         const origPinMeta = mapT(origApprox ? 'map.itin.walkPinMetaApprox' : 'map.itin.walkPinMeta', { dist: origDist, min: origMin });
-        mOrig.bindTooltip(`${origPinHeader}<br><span style="color:#94a3b8; font-size:11px;">${escHtml(origPinMeta)}</span>`, {
+        mOrig.bindTooltip(`${origPinHeader}<br><span style="color:var(--text-muted); font-size:11px;">${escHtml(origPinMeta)}</span>`, {
           direction: 'top',
           offset: [0, -12],
           className: 'stop-hover-tooltip'
@@ -1063,7 +1063,7 @@ class TransitMap {
           name: escHtml(itinerary.walkFromLastStop.toName || mapT('map.itin.destFallback', null, 'Punt de destinació'))
         });
         const destPinMeta = mapT(destApprox ? 'map.itin.walkPinMetaApprox' : 'map.itin.walkPinMeta', { dist: destDist, min: destMin });
-        mDest.bindTooltip(`${destPinHeader}<br><span style="color:#94a3b8; font-size:11px;">${escHtml(destPinMeta)}</span>`, {
+        mDest.bindTooltip(`${destPinHeader}<br><span style="color:var(--text-muted); font-size:11px;">${escHtml(destPinMeta)}</span>`, {
           direction: 'top',
           offset: [0, -12],
           className: 'stop-hover-tooltip'
@@ -1091,11 +1091,11 @@ class TransitMap {
           ? originColor.trim() : '#10b981';
 
         const depTimeHtml = firstLeg.departureTime && firstLeg.departureTime !== 'En breu'
-          ? `<span style="font-size:11px; font-weight:800; color:#10b981; background:rgba(16,185,129,0.15); padding:1px 5px; border-radius:4px; margin-left:auto;">🕐 ${escHtml(firstLeg.departureTime)}</span>`
+          ? `<span style="font-size:11px; font-weight:800; color:var(--brand); background:var(--brand-tint); padding:1px 5px; border-radius:4px; margin-left:auto;">🕐 ${escHtml(firstLeg.departureTime)}</span>`
           : '';
         const rtBadge = firstLeg.isRealTime
-          ? `<span style="font-size:10px; color:#10b981; font-weight:700;">${liveLabel}</span>`
-          : `<span style="font-size:10px; color:#94a3b8;">${schedLabel}</span>`;
+          ? `<span style="font-size:10px; color:var(--brand); font-weight:700;">${liveLabel}</span>`
+          : `<span style="font-size:10px; color:var(--text-muted);">${schedLabel}</span>`;
 
         const originIcon = L.divIcon({
           className: 'custom-itinerary-marker',
@@ -1136,16 +1136,16 @@ class TransitMap {
           allPoints.push([tLat, tLon]);
 
           const tDepTimeHtml = nextLeg.departureTime && nextLeg.departureTime !== 'En breu'
-            ? `<span style="font-size:11px; font-weight:800; color:#f59e0b; background:rgba(245,158,11,0.15); padding:1px 5px; border-radius:4px; margin-left:auto;">🕐 ${escHtml(nextLeg.departureTime)}</span>`
+            ? `<span style="font-size:11px; font-weight:800; color:var(--status-estimated); background:var(--status-estimated-tint); padding:1px 5px; border-radius:4px; margin-left:auto;">🕐 ${escHtml(nextLeg.departureTime)}</span>`
             : '';
           const tRtBadge = nextLeg.isRealTime
-            ? `<span style="font-size:10px; color:#10b981; font-weight:700;">${liveLabel}</span>`
-            : `<span style="font-size:10px; color:#94a3b8;">${schedLabel}</span>`;
+            ? `<span style="font-size:10px; color:var(--brand); font-weight:700;">${liveLabel}</span>`
+            : `<span style="font-size:10px; color:var(--text-muted);">${schedLabel}</span>`;
 
           const transferIcon = L.divIcon({
             className: 'custom-itinerary-marker',
             html: `
-              <div class="itinerary-node-badge node-transfer" style="--node-color:#f59e0b; min-width:195px;">
+              <div class="itinerary-node-badge node-transfer" style="--node-color:var(--status-estimated); min-width:195px;">
                 <span class="node-icon">🔄</span>
                 <div class="node-label">
                   <div class="node-action" style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
@@ -1813,7 +1813,7 @@ class TransitMap {
       <div class="map-popup-card">
         <div class="map-popup-header">
           <div class="map-popup-title-group">
-            <div class="map-popup-bus-icon ${isGhost ? 'ghost' : ''}" style="border-color:${isGhost ? 'rgba(245, 158, 11, 0.5)' : (busColor ? busColor + '66' : 'rgba(14, 165, 233, 0.3)')}; color:${isGhost ? '#fbbf24' : (busColor || '#38bdf8')};">
+            <div class="map-popup-bus-icon ${isGhost ? 'ghost' : ''}" style="border-color:${isGhost ? 'var(--status-estimated)' : (busColor ? busColor + '66' : 'var(--status-scheduled)')}; color:${isGhost ? 'var(--status-estimated)' : (busColor || 'var(--status-scheduled)')};">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/>
                 <path d="M9.3 17.5h5.4"/>

@@ -77,10 +77,10 @@
     }
 
     .plan-preset-chip {
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.15));
+      background: var(--bg-hover);
+      border: 1px solid var(--border-subtle);
       border-radius: 12px;
-      color: var(--text-secondary, #94a3b8);
+      color: var(--text-secondary);
       font-size: 0.72rem;
       font-weight: 600;
       padding: 3px 8px;
@@ -90,14 +90,14 @@
     }
 
     .plan-preset-chip:hover {
-      background: rgba(14, 165, 233, 0.2);
-      color: #38bdf8;
-      border-color: rgba(14, 165, 233, 0.4);
+      background: var(--status-scheduled-tint);
+      color: var(--status-scheduled);
+      border-color: var(--status-scheduled);
     }
 
     .plan-itinerary-active {
-      border: 2px solid #38bdf8 !important;
-      box-shadow: 0 0 16px rgba(56, 189, 248, 0.35) !important;
+      border: 2px solid var(--status-scheduled) !important;
+      box-shadow: var(--shadow-md) !important;
     }
 
     /* Mobile Sheet & Controls */
@@ -264,7 +264,7 @@
       }
 
       .trip-summary-dot.dot-origin {
-        background: #10b981;
+        background: var(--brand);
       }
 
       .trip-summary-dot.dot-dest {
@@ -287,9 +287,9 @@
       }
 
       .btn-trip-edit {
-        background: rgba(14, 165, 233, 0.18);
-        border: 1px solid rgba(56, 189, 248, 0.35);
-        color: #38bdf8;
+        background: var(--status-scheduled-tint);
+        border: 1px solid var(--status-scheduled);
+        color: var(--status-scheduled);
         border-radius: 8px;
         padding: 4px 8px;
         font-size: 0.75rem;
@@ -304,18 +304,22 @@
         left: 50%;
         transform: translateX(-50%);
         z-index: 1000;
-        background: #0284c7;
-        color: #ffffff;
+        background: var(--action);
+        color: var(--on-action);
         border: none;
         border-radius: 24px;
         padding: 8px 18px;
         font-size: 0.88rem;
         font-weight: 700;
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        box-shadow: var(--shadow-lg);
         align-items: center;
         gap: 6px;
         cursor: pointer;
-        transition: transform 0.15s ease;
+        transition: transform 0.15s ease, background-color 0.15s ease;
+      }
+
+      .btn-floating-routes:hover {
+        background: var(--action-hover);
       }
 
       .btn-floating-routes:active {
@@ -323,7 +327,8 @@
       }
 
       .floating-routes-badge {
-        background: rgba(255, 255, 255, 0.25);
+        background: transparent;
+        border: 1px solid currentColor;
         padding: 1px 6px;
         border-radius: 10px;
         font-size: 0.75rem;
@@ -412,9 +417,9 @@
 }
 
 .plan-pref-pill.active {
-  background: rgba(14, 165, 233, 0.15);
-  border-color: #38bdf8;
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
+  color: var(--status-scheduled);
   font-weight: 700;
 }
 
@@ -558,7 +563,7 @@
 .nav-guide-badge {
   font-size: 0.82rem;
   font-weight: 700;
-  color: #38bdf8;
+  color: var(--status-scheduled);
 }
 
 .nav-guide-step-counter {
@@ -591,7 +596,7 @@
 
 .nav-guide-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #0ea5e9, #10b981);
+  background: linear-gradient(90deg, var(--status-scheduled), var(--brand));
   transition: width 0.3s ease;
 }
 
@@ -673,14 +678,15 @@
 }
 
 .btn-nav-step.primary {
-  background: #0ea5e9;
-  border-color: #0ea5e9;
-  color: #fff;
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
   font-weight: 700;
 }
 
 .btn-nav-step.primary:hover {
-  background: #0284c7;
+  background: var(--action-hover);
+  border-color: var(--action-hover);
 }
 
 /* The planner is a full-bleed app shell, not a centred document: the sidebar

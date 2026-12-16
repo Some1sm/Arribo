@@ -23,10 +23,10 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '
 const ok = msg => console.log(`  ✓ ${msg}`);
 const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'];
 const css = cssFiles.map(read).join('\n');
-const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
+const sources = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
-const CEILING = { hex: 282, rgba: 345, lightRules: 21, inlineStyles: 693 };
+const CEILING = { hex: 132, rgba: 205, lightRules: 19, inlineStyles: 654 };
 
 console.log('🧪 Testing the design system foundation...');
 

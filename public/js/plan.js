@@ -1261,7 +1261,7 @@ class PlannerPageApp {
           ${this.esc(this.t(itineraries.length === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: itineraries.length }))}
         </span>
         <span style="font-size:0.72rem; color:var(--text-muted); display:inline-flex; align-items:center; gap:4px;">
-          <span style="width:6px; height:6px; background:#10b981; border-radius:50%; display:inline-block;"></span> ${this.esc(statusLabel)}
+          <span style="width:6px; height:6px; background:var(--brand); border-radius:50%; display:inline-block;"></span> ${this.esc(statusLabel)}
         </span>
       </div>
       ${itineraries.map((it, idx) => {
@@ -1279,11 +1279,11 @@ class PlannerPageApp {
           ? this.fmtDepartureTime(firstLeg.departureTime)
           : (Number.isFinite(waitMin) ? `${waitMin} min` : this.t('plan.theoretical'));
         const waitBadge = isRealTime
-          ? `<span style="display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; color:#10b981; font-weight:700; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.25); padding:2px 7px; border-radius:4px;">
-               <span style="width:6px; height:6px; background:#10b981; border-radius:50%; box-shadow:0 0 6px #10b981;"></span>
+          ? `<span style="display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; color:var(--brand); font-weight:700; background:var(--brand-tint); border:1px solid var(--brand); padding:2px 7px; border-radius:4px;">
+               <span style="width:6px; height:6px; background:var(--brand); border-radius:50%;"></span>
                ${this.esc(Number.isFinite(waitMin) ? this.t('plan.rtInMins', { n: waitMin }) : this.t('plan.rtLabel'))}
              </span>`
-          : `<span style="display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; color:#f59e0b; font-weight:600; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.2); padding:2px 7px; border-radius:4px;">
+          : `<span style="display:inline-flex; align-items:center; gap:5px; font-size:0.75rem; color:var(--status-estimated); font-weight:600; background:var(--status-estimated-tint); border:1px solid var(--status-estimated); padding:2px 7px; border-radius:4px;">
                ${this.esc(this.t('plan.officialSched', { val: schedVal }))}
              </span>`;
 
@@ -1358,7 +1358,7 @@ class PlannerPageApp {
                           </span>
                         </div>
                         ${leg.departureTime && leg.departureTime !== 'En breu' ? `
-                          <span style="font-size:0.75rem; font-weight:700; color:${leg.isRealTime ? '#10b981' : '#f59e0b'}; background:${leg.isRealTime ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)'}; padding:2px 6px; border-radius:4px;">
+                          <span style="font-size:0.75rem; font-weight:700; color:${leg.isRealTime ? 'var(--brand)' : 'var(--status-estimated)'}; background:${leg.isRealTime ? 'var(--brand-tint)' : 'var(--status-estimated-tint)'}; padding:2px 6px; border-radius:4px;">
                             ${this.esc(leg.departureTime)}${this.esc(leg.isRealTime ? this.t('plan.legLive') : this.t('plan.legTimetable'))}
                           </span>
                         ` : ''}
@@ -1404,7 +1404,7 @@ class PlannerPageApp {
             ` : ''}
 
             <!-- Eco-Impact CO2 Savings Badge (clearly indicated as approximate) -->
-            <div class="planner-eco-strip" style="display:flex; align-items:center; gap:6px; margin-top:0.75rem; font-size:0.75rem; color:#10b981; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.2); padding:4px 8px; border-radius:5px;">
+            <div class="planner-eco-strip" style="display:flex; align-items:center; gap:6px; margin-top:0.75rem; font-size:0.75rem; color:var(--brand); background:var(--brand-tint); border:1px solid var(--brand); padding:4px 8px; border-radius:5px;">
               <span>${this.t('plan.co2Savings', { amount: `<strong>${this.esc(this.fmtCo2(it))}</strong>` })}</span>
               <span style="color:var(--text-muted); font-size:0.7rem; margin-left:auto;">${this.esc(this.t('plan.busDistance', { km: this.fmtKm(it.transitDistanceKm || 3.5) }))}</span>
             </div>
@@ -1412,7 +1412,7 @@ class PlannerPageApp {
             ${this.fareHtml(it)}
 
             <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem; border-top:1px solid var(--border-subtle); padding-top:0.6rem; gap:8px;">
-              <button type="button" class="btn-start-guided-nav" data-itinerary-index="${idx}" title="${this.esc(this.t('plan.startTripTitle'))}" style="display:inline-flex; align-items:center; gap:5px; background:linear-gradient(135deg, #0ea5e9, #0284c7); color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:0.82rem; font-weight:700; cursor:pointer; box-shadow:0 2px 6px rgba(14,165,233,0.3);">
+              <button type="button" class="btn-start-guided-nav" data-itinerary-index="${idx}" title="${this.esc(this.t('plan.startTripTitle'))}" style="display:inline-flex; align-items:center; gap:5px; background:var(--action); color:var(--on-action); border:none; border-radius:6px; padding:6px 12px; font-size:0.82rem; font-weight:700; cursor:pointer; box-shadow:var(--shadow-sm);">
                 <span>${this.esc(this.t('plan.startTrip'))}</span>
               </button>
               <span class="planner-itinerary-status-hint" style="font-size:0.73rem; color:var(--text-muted); font-weight:600; text-align:right;">
