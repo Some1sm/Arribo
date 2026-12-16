@@ -1,0 +1,331 @@
+/**
+ * test/modal_focus_manager_test.js
+ *
+ * Unit and structural tests for TransitUtils.ModalFocusManager and the seven
+ * modals across / (index.html) and /plan.html:
+ *  - LIFO modal stacking, inert background landmarks, and restoration
+ *  - Focus placement via requestAnimationFrame (initialFocus or first focusable)
+ *  - Dynamic Tab / Shift+Tab wrapping without escaping to background landmarks
+ *  - Escape dismissal with onClose callback and mapPickMode coordination
+ *  - Trigger focus restoration and fallbackFocus when trigger is disconnected
+ *  - Re-opening an already-open modal preserves its original trigger element
+ *  - Structural checks on #alarm-alert-backdrop and #nav-guide-modal markup/CSS/JS
+ */
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..');
+const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const ok = msg => console.log(`  ✓ ${msg}`);
+
+function createMockDOM() {
+  const listeners = new Map();
+  let activeElement = null;
+
+  function makeNode(tagName, id = '', extra = {}) {
+    const attrs = new Map();
+    const classes = new Set();
+    const children = [];
+    const node = {
+      tagName: tagName.toUpperCase(),
+      id,
+      parentElement: null,
+      children,
+      inert: false,
+      hidden: false,
+      disabled: false,
+      isConnected: true,
+      focusCount: 0,
+      focus() {
+        this.focusCount++;
+        activeElement = this;
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      closest() { return null; },
+      contains(target) {
+        if (target === this) return true;
+        return children.some(c => c.contains(target));
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (matchesFocusable(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) {
+        if (sel.startsWith('#')) {
+          const targetId = sel.slice(1);
+          const find = (n) => {
+            for (const c of n.children) {
+              if (c.id === targetId) return c;
+              const hit = find(c);
+              if (hit) return hit;
+            }
+            return null;
+          };
+          return find(this);
+        }
+        return this.querySelectorAll(sel)[0] || null;
+      },
+      appendChild(child) {
+        child.parentElement = this;
+        children.push(child);
+        return child;
+      },
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); }
+      },
+      ...extra
+    };
+    return node;
+  }
+
+  function matchesFocusable(el) {
+    if (el.disabled) return false;
+    const tag = el.tagName;
+    if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    if (tag === 'A' && el.hasAttribute('href')) return true;
+    const ti = el.getAttribute('tabindex');
+    if (ti !== null && ti !== '-1') return true;
+    return false;
+  }
+
+  const body = makeNode('BODY');
+  const documentElement = makeNode('HTML');
+
+  const document = {
+    body,
+    documentElement,
+    get activeElement() { return activeElement; },
+    set activeElement(v) { activeElement = v; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(type, event) {
+      for (const fn of [...(listeners.get(type) || [])]) fn(event);
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size || 0;
+    },
+    getElementById(id) {
+      return body.querySelector(`#${id}`);
+    },
+    querySelector(sel) {
+      return body.querySelector(sel);
+    }
+  };
+
+  return { document, body, makeNode };
+}
+
+function loadUtils(mockDom) {
+  const frames = [];
+  const sandbox = {
+    window: null,
+    document: mockDom.document,
+    navigator: { onLine: true },
+    requestAnimationFrame(fn) { frames.push(fn); },
+    setTimeout, clearTimeout,
+    console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  return {
+    ModalFocusManager: sandbox.TransitUtils.ModalFocusManager,
+    flushFrames() {
+      while (frames.length) frames.shift()();
+    }
+  };
+}
+
+function keyEvent(key, extra = {}) {
+  return {
+    key,
+    shiftKey: false,
+    defaultPrevented: false,
+    stopped: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.stopped = true; },
+    ...extra
+  };
+}
+
+console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility...');
+
+// 1. Open, inert background landmarks, rAF focus placement, Tab/Shift+Tab wrap, Escape & restore
+{
+  const dom = createMockDOM();
+  const skipLink = dom.makeNode('A', 'skip');
+  skipLink.setAttribute('href', '#main-content');
+  const header = dom.makeNode('HEADER');
+  const triggerBtn = dom.makeNode('BUTTON', 'open-btn');
+  header.appendChild(triggerBtn);
+  const main = dom.makeNode('MAIN', 'main-content');
+  const footer = dom.makeNode('FOOTER');
+  const scriptEl = dom.makeNode('SCRIPT');
+
+  const modal1 = dom.makeNode('DIV', 'modal-1');
+  const m1Input = dom.makeNode('INPUT', 'm1-input');
+  const m1Close = dom.makeNode('BUTTON', 'm1-close');
+  modal1.appendChild(m1Input);
+  modal1.appendChild(m1Close);
+
+  const modal2 = dom.makeNode('DIV', 'modal-2');
+  const m2Dismiss = dom.makeNode('BUTTON', 'm2-dismiss');
+  modal2.appendChild(m2Dismiss);
+
+  for (const el of [skipLink, header, main, modal1, modal2, footer, scriptEl]) {
+    dom.body.appendChild(el);
+  }
+
+  const { ModalFocusManager, flushFrames } = loadUtils(dom);
+
+  triggerBtn.focus();
+  let close1Calls = 0;
+  ModalFocusManager.open(modal1, {
+    initialFocus: m1Input,
+    onClose: () => {
+      close1Calls++;
+      ModalFocusManager.close(modal1);
+    }
+  });
+
+  assert.equal(modal1.classList.contains('active'), true, 'modal1 gets .active class');
+  assert.equal(skipLink.inert, true, 'skip link is marked inert');
+  assert.equal(header.inert, true, 'header is marked inert');
+  assert.equal(main.inert, true, 'main is marked inert');
+  assert.equal(footer.inert, true, 'footer is marked inert');
+  assert.equal(modal2.inert, true, 'inactive modal2 is marked inert');
+  assert.equal(modal1.inert, false, 'active modal1 is not inert');
+  assert.equal(scriptEl.inert, false, 'script tag is skipped');
+  assert.equal(dom.document.listenerCount('keydown'), 1, 'one document keydown listener attached');
+
+  flushFrames();
+  assert.equal(dom.document.activeElement, m1Input, 'rAF moves focus to initialFocus');
+
+  // Shift+Tab from first wraps to last
+  const st = keyEvent('Tab', { shiftKey: true });
+  dom.document.dispatchEvent('keydown', st);
+  assert.equal(st.defaultPrevented, true, 'Shift+Tab at first prevents default');
+  assert.equal(dom.document.activeElement, m1Close, 'Shift+Tab wraps to last focusable');
+
+  // Dynamically append a new button inside modal1 and verify Tab sees it immediately
+  const m1Dynamic = dom.makeNode('BUTTON', 'm1-dynamic');
+  modal1.appendChild(m1Dynamic);
+  // Active is m1Close (no longer last), so Tab should NOT wrap yet
+  const tMid = keyEvent('Tab');
+  dom.document.dispatchEvent('keydown', tMid);
+  assert.equal(tMid.defaultPrevented, false, 'Tab on middle element uses native traversal');
+
+  // Move to dynamic last element and press Tab -> wraps to first
+  m1Dynamic.focus();
+  const tWrap = keyEvent('Tab');
+  dom.document.dispatchEvent('keydown', tWrap);
+  assert.equal(tWrap.defaultPrevented, true, 'Tab at dynamic last prevents default');
+  assert.equal(dom.document.activeElement, m1Input, 'Tab wraps to first focusable');
+
+  // Stack modal2 on top of modal1 (LIFO)
+  ModalFocusManager.open(modal2, { initialFocus: m2Dismiss });
+  flushFrames();
+  assert.equal(ModalFocusManager.getTop(), modal2, 'modal2 is top of LIFO stack');
+  assert.equal(modal1.inert, true, 'modal1 becomes inert while modal2 is stacked on top');
+  assert.equal(modal2.inert, false, 'modal2 is active and not inert');
+  assert.equal(dom.document.activeElement, m2Dismiss, 'focus moves into modal2');
+
+  // Escape closes modal2 first, restoring modal1
+  const esc2 = keyEvent('Escape');
+  dom.document.dispatchEvent('keydown', esc2);
+  assert.equal(modal2.classList.contains('active'), false, 'Escape closes top modal2');
+  assert.equal(ModalFocusManager.getTop(), modal1, 'modal1 is restored as top of stack');
+  assert.equal(modal1.inert, false, 'modal1 inert cleared when modal2 closes');
+  assert.equal(header.inert, true, 'background header remains inert while modal1 is still open');
+  assert.equal(dom.document.activeElement, m1Input, 'focus returns to modal1 element');
+
+  // Re-opening modal1 while already open preserves original triggerBtn
+  m1Close.focus();
+  ModalFocusManager.open(modal1, { onClose: () => { close1Calls++; ModalFocusManager.close(modal1); } });
+  flushFrames();
+
+  // Escape closes modal1 via onClose, clears inert, detaches listener, restores triggerBtn
+  const esc1 = keyEvent('Escape');
+  dom.document.dispatchEvent('keydown', esc1);
+  assert.equal(close1Calls, 1, 'onClose callback invoked on Escape');
+  assert.equal(ModalFocusManager.isOpen(), false, 'stack is now empty');
+  assert.equal(header.inert, false, 'header inert restored');
+  assert.equal(main.inert, false, 'main inert restored');
+  assert.equal(footer.inert, false, 'footer inert restored');
+  assert.equal(skipLink.inert, false, 'skip link inert restored');
+  assert.equal(modal2.inert, false, 'modal2 inert restored');
+  assert.equal(dom.document.listenerCount('keydown'), 0, 'document keydown listener detached');
+  assert.equal(dom.document.activeElement, triggerBtn, 'focus restored to original triggerBtn');
+  ok('LIFO stack, inert landmarks, dynamic Tab wrap, Escape, re-open preservation, and focus restore work');
+}
+
+// 2. Fallback focus when trigger element is disconnected before close
+{
+  const dom = createMockDOM();
+  const dynamicTrigger = dom.makeNode('BUTTON', 'ephemeral-trigger');
+  const fallbackBtn = dom.makeNode('BUTTON', 'fallback-btn');
+  const modal = dom.makeNode('DIV', 'modal-fb');
+  const closeBtn = dom.makeNode('BUTTON', 'fb-close');
+  modal.appendChild(closeBtn);
+  dom.body.appendChild(dynamicTrigger);
+  dom.body.appendChild(fallbackBtn);
+  dom.body.appendChild(modal);
+
+  const { ModalFocusManager, flushFrames } = loadUtils(dom);
+  dynamicTrigger.focus();
+  ModalFocusManager.open(modal, { fallbackFocus: () => fallbackBtn });
+  flushFrames();
+  assert.equal(dom.document.activeElement, closeBtn, 'focus moves to first focusable');
+
+  // Simulate re-render detaching trigger
+  dynamicTrigger.isConnected = false;
+  ModalFocusManager.close(modal);
+  assert.equal(dom.document.activeElement, fallbackBtn, 'fallbackFocus receives focus when trigger is disconnected');
+  ok('fallbackFocus restores focus cleanly when original trigger was re-rendered away');
+}
+
+// 3. Structural checks across index.html, plan.html, style.css, app.js, stopFeatures.js, plan.js
+{
+  const indexHtml = read('public/index.html');
+  const planHtml = read('public/plan.html');
+  const css = read('public/css/style.css');
+  const appJs = read('public/js/app.js');
+  const stopFeaturesJs = read('public/js/stopFeatures.js');
+  const planJs = read('public/js/plan.js');
+
+  assert.doesNotMatch(indexHtml, /id="alarm-alert-backdrop"[^>]*style="/, '#alarm-alert-backdrop has no inline style');
+  assert.doesNotMatch(planHtml, /id="nav-guide-modal"[^>]*style="/, '#nav-guide-modal has no inline style');
+  assert.match(planHtml, /id="nav-guide-modal"[^>]*aria-labelledby="nav-guide-title"/, '#nav-guide-modal aria-labelledby points to nav-guide-title');
+  assert.match(planHtml, /id="nav-guide-title"/, '#nav-guide-title exists on dialog title');
+  assert.match(planHtml, /id="nav-guide-body"[^>]*aria-live="polite"/, '#nav-guide-body has aria-live="polite"');
+  assert.match(planJs, /<h2 class="nav-step-title">/, 'guided nav step heading uses <h2>');
+  assert.doesNotMatch(planJs, /<h4 class="nav-step-title">/, 'guided nav step heading no longer uses <h4>');
+  assert.match(css, /\.nav-guide-backdrop\.active\s*\{\s*display:\s*flex;/, '.nav-guide-backdrop toggles via .active class');
+  assert.match(appJs, /ModalFocusManager/, 'app.js delegates modal management to ModalFocusManager');
+  assert.match(stopFeaturesJs, /ModalFocusManager/, 'stopFeatures.js delegates zone picker to ModalFocusManager');
+  assert.match(planJs, /ModalFocusManager/, 'plan.js delegates guided navigation to ModalFocusManager');
+  ok('HTML semantics, CSS .active toggling, and JS ModalFocusManager wiring verified');
+}
+
+console.log('🎉 ALL MODAL FOCUS MANAGER ASSERTIONS PASSED!');

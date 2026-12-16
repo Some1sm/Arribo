@@ -277,7 +277,7 @@
   --btn-radius-md: 12px;
   --btn-radius-lg: 16px;
   --btn-radius-pill: 9999px;
-  --btn-transition: all 150ms cubic-bezier(0.2, 0, 0, 1);
+  --btn-transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1), transform 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms cubic-bezier(0.2, 0, 0, 1);
 
   --btn-primary-bg: var(--action);
   --btn-primary-bg-hover: var(--action-hover);
@@ -418,7 +418,7 @@
   --btn-radius-md: 12px;
   --btn-radius-lg: 16px;
   --btn-radius-pill: 9999px;
-  --btn-transition: all 150ms cubic-bezier(0.2, 0, 0, 1);
+  --btn-transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1), transform 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms cubic-bezier(0.2, 0, 0, 1);
 
   --btn-primary-bg: var(--action);
   --btn-primary-bg-hover: var(--action-hover);
@@ -3534,6 +3534,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition: opacity var(--transition-normal), visibility 0s;
 }
 
 .modal-hub-connections {
@@ -3700,7 +3701,7 @@ body {
   font-size: 0.9rem;
   font-family: inherit;
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background-color var(--transition-fast);
 }
 
 .line-picker-search-input:focus {
@@ -7804,6 +7805,7 @@ body {
 
 .alarm-alert-backdrop {
   background: rgba(0, 0, 0, 0.85);
+  z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -9737,9 +9739,13 @@ body {
   background: rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(4px);
   z-index: 9999;
-  display: flex;
+  display: none;
   align-items: flex-end;
   justify-content: center;
+}
+
+.nav-guide-backdrop.active {
+  display: flex;
 }
 
 @media (min-width: 769px) {
