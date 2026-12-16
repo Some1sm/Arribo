@@ -6,7 +6,7 @@ const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
   `/css/base.css?v=${VERSION}`,
-  ...['utils', 'i18n', 'storage', 'pwa'].map(name => `/js/${name}.js?v=${VERSION}`)
+  ...['utils', 'i18n', 'storage', 'lifecycle', 'pwa'].map(name => `/js/${name}.js?v=${VERSION}`)
 ];
 
 const canonicalRoute = pathname => {

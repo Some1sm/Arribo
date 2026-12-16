@@ -73,6 +73,12 @@ class TransitApp {
     // Inactive Tab Deep Sleep (Page Visibility API)
     this.isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
     this.animFrameId = null;
+    this._lifecycleRequests = window.TransitLifecycle?.createRequestTracker?.() || null;
+    this._activeDataRefreshCycle = null;
+    this._activeNetworkRefreshCycle = null;
+    this.lastFleetEventAt = null;
+    this._fleetWatchdog = null;
+    this._lifecycleDispose = null;
 
     // All-lines network map (landing screen). Built lazily the first time the
     // section scrolls into view so landing-page startup cost is unchanged, and
@@ -2031,8 +2037,71 @@ class TransitApp {
   // 2. DATA REFRESH ENGINE (POLYMORPHIC)
   // ==========================================
 
+  _startRequestCycle(key, options = {}) {
+    if (this._lifecycleRequests) {
+      return this._lifecycleRequests.start(key, options);
+    }
+    const controller = new AbortController();
+    const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 15000;
+    const boundedFetch = async (url, fetchOpts = {}) => {
+      const reqCtrl = new AbortController();
+      let timedOut = false;
+      const onParentAbort = () => reqCtrl.abort();
+      if (controller.signal.aborted) reqCtrl.abort();
+      else controller.signal.addEventListener('abort', onParentAbort, { once: true });
+      const timer = setTimeout(() => { timedOut = true; reqCtrl.abort(); }, fetchOpts.timeoutMs || timeoutMs);
+      try {
+        const res = await fetch(url, { ...fetchOpts, signal: reqCtrl.signal });
+        if (fetchOpts.parseJson) {
+          if (fetchOpts.requireOk !== false && !res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        }
+        return res;
+      } catch (err) {
+        if (timedOut) {
+          throw (typeof DOMException === 'function'
+            ? new DOMException('Request timed out', 'TimeoutError')
+            : Object.assign(new Error('Request timed out'), { name: 'TimeoutError' }));
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', onParentAbort);
+      }
+    };
+    return {
+      key,
+      controller,
+      signal: controller.signal,
+      fetch: (url, fetchOpts) => boundedFetch(url, fetchOpts),
+      fetchJson: (url, fetchOpts) => boundedFetch(url, { ...(fetchOpts || {}), parseJson: true }),
+      abort() { if (!controller.signal.aborted) { try { controller.abort(); } catch {} } },
+      done() {}
+    };
+  }
+
+  _abortInFlightRefreshes() {
+    if (this._lifecycleRequests) {
+      this._lifecycleRequests.abortAll();
+    } else {
+      this._activeDataRefreshCycle?.abort();
+      this._activeNetworkRefreshCycle?.abort();
+      this._networkTrainsInflight?.cycle?.abort();
+      this._networkBusesInflight?.cycle?.abort();
+    }
+    this._activeDataRefreshCycle = null;
+    this._isRefreshingData = false;
+    this._activeNetworkRefreshCycle = null;
+    this._isRefreshingNetwork = false;
+    this._networkTrainsInflight = null;
+    this._networkBusesInflight = null;
+  }
+
   async refreshAllData(shouldFitBounds = false) {
     if (this._isRefreshingData) return;
+    const cycle = this._startRequestCycle('data', { abortPrevious: true });
+    const etaCycle = this._startRequestCycle('dataEta', { abortPrevious: true });
+    this._activeDataRefreshCycle = cycle;
     this._isRefreshingData = true;
     this.secondsRemaining = this.fleetStreamOk ? this.sseRestRefreshSec : this.pollInterval;
     this.updateCountdownLabel();
@@ -2040,7 +2109,10 @@ class TransitApp {
       ++this.activeRequestSeq;
       const lId = this.activeLineId;
       const dir = this.activeDirection;
-      if (!lId) return;
+      if (!lId) {
+        etaCycle.done();
+        return;
+      }
 
       const routeKey = `${lId}_${dir}`;
       const savedStopId = this.targetStopsByLine[routeKey] || null;
@@ -2055,18 +2127,19 @@ class TransitApp {
         this.populateSelect('target-stop-select', this.allStops, savedStopId || this.allStops[0]?.id);
       }
 
-      // 1. Kick off Line details and Target ETA in parallel
-      const linePromise = fetch(`/api/line/${lId}?direction=${dir}`).then(r => r.json()).catch(() => ({ success: false }));
+      // 1. Kick off Line details and Target ETA in parallel with bounded 15s timeouts
+      const linePromise = cycle.fetchJson(`/api/line/${lId}?direction=${dir}`, { requireOk: false }).catch(() => ({ success: false }));
       // Rail lines have no stop ETA yet; their panel is built from the live trains.
       const etaPromise = window.TransitUtils?.isRailLineId?.(lId)
         ? Promise.resolve({ success: false })
-        : fetch(`/api/line/${lId}/target-eta?direction=${dir}${savedStopId ? `&stopId=${savedStopId}` : ''}`).then(r => r.json()).catch(() => ({ success: false }));
+        : etaCycle.fetchJson(`/api/line/${lId}/target-eta?direction=${dir}${savedStopId ? `&stopId=${savedStopId}` : ''}`, { requireOk: false }).catch(() => ({ success: false }));
 
       // 2. Process Line details immediately (<5ms)
       const lineRes = await linePromise;
 
-      // Guard: Discard stale responses only if user navigated to a different line or direction
-      if (this.activeLineId !== lId || this.activeDirection !== dir) {
+      // Guard: Discard stale or aborted responses
+      if (cycle.signal.aborted || this.activeLineId !== lId || this.activeDirection !== dir) {
+        etaCycle.abort();
         return;
       }
 
@@ -2187,7 +2260,7 @@ class TransitApp {
 
       // 3. Asynchronously handle Target Stop ETA without delaying map transition
       etaPromise.then(etaRes => {
-        if (this.activeLineId !== lId || this.activeDirection !== dir) return;
+        if (etaCycle.signal.aborted || this.activeLineId !== lId || this.activeDirection !== dir) return;
         const lineContext = this.activeLineData || lData;
         if (etaRes && etaRes.success && etaRes.data) {
           const targetStopId = activeTargetId || etaRes.data.targetStop?.id || savedStopId;
@@ -2211,6 +2284,8 @@ class TransitApp {
         }
       }).catch(err => {
         console.error('Target ETA async handler error:', err);
+      }).finally(() => {
+        etaCycle.done();
       });
 
       this.secondsRemaining = this.fleetStreamOk ? this.sseRestRefreshSec : this.pollInterval;
@@ -2218,7 +2293,11 @@ class TransitApp {
     } catch (err) {
       console.error('Data refresh error:', err);
     } finally {
-      this._isRefreshingData = false;
+      cycle.done();
+      if (this._activeDataRefreshCycle === cycle) {
+        this._activeDataRefreshCycle = null;
+        this._isRefreshingData = false;
+      }
     }
   }
 
@@ -6912,32 +6991,82 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   // 10. ANIMATION, AUDIO & UTILITIES (LOW-RAM OPTIMIZED)
   // ==========================================
 
+  _refreshActiveViewOnWake() {
+    if (this.activeLineId) {
+      this.refreshAllData(false);
+    } else {
+      if (this.networkMap && this.networkMapInView) {
+        this.refreshNetworkMap(false);
+        this.startNetworkMapTimer();
+      }
+      if (this.favoriteStops && this.favoriteStops.length > 0) {
+        this._landingFavRefreshElapsed = 0;
+        for (const stop of this.favoriteStops) {
+          this.fetchAndRenderFavArrivals(stop.id);
+        }
+      }
+    }
+  }
+
+  _handleSuspend() {
+    this.isTabVisible = false;
+    // Cancel RAF loop immediately to free up GPU & CPU RAM
+    if (this.animFrameId) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = null;
+    }
+    // Suspend SSE stream, polling timers, and abort in-flight fetches so
+    // suspended mobile sockets cannot wedge refresh locks on wake.
+    this.closeFleetStream();
+    this.stopAutoRefresh();
+    this.stopFleetPolling();
+    this.stopNetworkMapTimer();
+    this._abortInFlightRefreshes();
+  }
+
+  _handleResume() {
+    this.isTabVisible = true;
+    this.startAnimationLoop();
+    this.startAutoRefresh();
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      this.setupFleetStream();
+      this._refreshActiveViewOnWake();
+    }
+  }
+
+  _handleOffline() {
+    this.closeFleetStream();
+    this.stopFleetPolling();
+    this._abortInFlightRefreshes();
+  }
+
+  _handleOnline() {
+    if ((typeof document !== 'undefined' && document.hidden) || !this.isTabVisible) return;
+    this.startAnimationLoop();
+    if (!this.pollTimer) this.startAutoRefresh();
+    this.setupFleetStream(true);
+    this._refreshActiveViewOnWake();
+  }
+
   setupPageVisibility() {
     this.isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
+    if (window.TransitLifecycle) {
+      this._lifecycleDispose?.();
+      this._lifecycleDispose = window.TransitLifecycle.register({
+        onSuspend: () => this._handleSuspend(),
+        onResume: () => this._handleResume(),
+        onOffline: () => this._handleOffline(),
+        onOnline: () => this._handleOnline()
+      });
+      return;
+    }
     document.addEventListener('visibilitychange', () => {
       const wasVisible = this.isTabVisible;
       this.isTabVisible = !document.hidden;
-
       if (this.isTabVisible && !wasVisible) {
-        // User returned to tab: resume animation loop and perform fresh fetch immediately
-        this.startAnimationLoop();
-        this.setupFleetStream();
-        if (this.activeLineId) {
-          this.refreshAllData(false);
-        } else if (this.networkMap && this.networkMapInView) {
-          this.refreshNetworkMap(false);
-          this.startNetworkMapTimer();
-        }
+        this._handleResume();
       } else if (!this.isTabVisible) {
-        // User switched to another of their 15 tabs: cancel RAF loop immediately to free up GPU & CPU RAM
-        if (this.animFrameId) {
-          cancelAnimationFrame(this.animFrameId);
-          this.animFrameId = null;
-        }
-        // Suspend the SSE stream while hidden: the browser reopens it on
-        // return with a full fresh snapshot.
-        this.closeFleetStream();
-        this.stopNetworkMapTimer();
+        this._handleSuspend();
       }
     });
   }
@@ -7155,32 +7284,39 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     }
   }
 
+  _fetchNetworkAuxiliary(url, inflightKey, trackerKey, seq) {
+    const existing = this[inflightKey];
+    if (existing && existing.url === url && !existing.cycle.signal.aborted) {
+      existing.seq = Math.max(existing.seq, seq);
+      return existing.promise;
+    }
+    const cycle = this._startRequestCycle(trackerKey, { abortPrevious: true });
+    const req = {
+      url,
+      seq,
+      cycle,
+      promise: cycle.fetch(url)
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => undefined)
+    };
+    req.promise.finally(() => {
+      cycle.done();
+      if (this[inflightKey] === req) this[inflightKey] = null;
+    });
+    this[inflightKey] = req;
+    return req.promise;
+  }
+
   /** Refetches viewport-scoped trains and regional/metropolitan buses after the map moved. */
   async refreshNetworkTrains() {
     const map = this.networkMap;
     if (!map || !this.isTabVisible) return;
     const seq = ++this.networkTrainsSeq;
-    const fetchDeduped = (url, inflightKey) => {
-      if (this[inflightKey] && this[inflightKey].url === url) {
-        this[inflightKey].seq = Math.max(this[inflightKey].seq, seq);
-        return this[inflightKey].promise;
-      }
-      const req = {
-        url,
-        seq,
-        promise: fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-      };
-      req.promise.finally(() => {
-        if (this[inflightKey] === req) this[inflightKey] = null;
-      });
-      this[inflightKey] = req;
-      return req.promise;
-    };
     const [trains, mov] = await Promise.all([
-      fetchDeduped(this.networkTrainsUrl(), '_networkTrainsInflight'),
-      fetchDeduped(this.networkBusesUrl(), '_networkBusesInflight'),
+      this._fetchNetworkAuxiliary(this.networkTrainsUrl(), '_networkTrainsInflight', 'networkTrains', seq),
+      this._fetchNetworkAuxiliary(this.networkBusesUrl(), '_networkBusesInflight', 'networkBuses', seq),
     ]);
-    if (seq !== this.networkTrainsSeq || map !== this.networkMap) return;
+    if (seq !== this.networkTrainsSeq || map !== this.networkMap || !this.isTabVisible) return;
     if (trains !== undefined) map.applyTrains(trains);
     if (mov !== undefined) map.applyMoventis(mov);
     this.renderNetworkTrainToggle();
@@ -7190,6 +7326,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   async refreshNetworkMap(loadGeometry = false) {
     if (!this.networkMap || !this.isTabVisible) return;
     if (this._isRefreshingNetwork) return;
+    const cycle = this._startRequestCycle('network', { abortPrevious: true });
+    this._activeNetworkRefreshCycle = cycle;
     this._isRefreshingNetwork = true;
 
     const seq = ++this.networkMapSeq;
@@ -7203,37 +7341,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     // leaves the train layer as it was; it never blocks the buses. Reuses an
     // in-flight request (if any) so overlapping refreshes fetch each URL once.
     const trainSeq = ++this.networkTrainsSeq;
-    const trainUrl = this.networkTrainsUrl();
-    if (this._networkTrainsInflight && this._networkTrainsInflight.url === trainUrl) {
-      this._networkTrainsInflight.seq = Math.max(this._networkTrainsInflight.seq, trainSeq);
-    } else {
-      const req = {
-        url: trainUrl,
-        seq: trainSeq,
-        promise: fetch(trainUrl).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-      };
-      req.promise.finally(() => {
-        if (this._networkTrainsInflight === req) this._networkTrainsInflight = null;
-      });
-      this._networkTrainsInflight = req;
-    }
-    const trainsReq = this._networkTrainsInflight.promise;
+    const trainsReq = this._fetchNetworkAuxiliary(this.networkTrainsUrl(), '_networkTrainsInflight', 'networkTrains', trainSeq);
     // Regional & metropolitan buses (Moventis + AMB Barcelona/Badalona + Sagalés).
-    const busUrl = this.networkBusesUrl();
-    if (this._networkBusesInflight && this._networkBusesInflight.url === busUrl) {
-      this._networkBusesInflight.seq = Math.max(this._networkBusesInflight.seq, trainSeq);
-    } else {
-      const req = {
-        url: busUrl,
-        seq: trainSeq,
-        promise: fetch(busUrl).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-      };
-      req.promise.finally(() => {
-        if (this._networkBusesInflight === req) this._networkBusesInflight = null;
-      });
-      this._networkBusesInflight = req;
-    }
-    const movReq = this._networkBusesInflight.promise;
+    const movReq = this._fetchNetworkAuxiliary(this.networkBusesUrl(), '_networkBusesInflight', 'networkBuses', trainSeq);
 
     try {
       // Geometry once (full line views); after that one request for every
@@ -7241,19 +7351,19 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       // stops or departures). On failure the buses on the map stay as they were.
       const results = loadGeometry
         ? await Promise.allSettled(
-          lines.map(id => fetch(`/api/line/${id}?direction=both&lite=1`)
+          lines.map(id => cycle.fetch(`/api/line/${id}?direction=both&lite=1`)
             .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
             .then(json => ({ id, data: json?.data }))
             .catch(err => ({ id, error: err }))))
-        : await fetch('/api/network/vehicles')
+        : await cycle.fetch('/api/network/vehicles')
           .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
           .then(json => (Array.isArray(json?.lines) ? json.lines : [])
             .filter(l => lines.includes(String(l.id)))
             .map(l => ({ status: 'fulfilled', value: { id: String(l.id), data: { code: l.code, activeBuses: l.activeBuses } } })))
           .catch(() => []);
 
-      // Stale-response guard: a slow refresh must not overwrite a newer one.
-      if (seq !== this.networkMapSeq || map !== this.networkMap) return;
+      // Stale-response guard: a slow or aborted refresh must not overwrite a newer one.
+      if (cycle.signal.aborted || seq !== this.networkMapSeq || map !== this.networkMap) return;
 
       let anyGeometry = false;
       for (const result of results) {
@@ -7268,12 +7378,12 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       }
 
       const trains = await trainsReq;
-      if (seq !== this.networkMapSeq || map !== this.networkMap) return;
+      if (cycle.signal.aborted || seq !== this.networkMapSeq || map !== this.networkMap) return;
       // undefined = network error: keep the last trains (each says how old it is).
       // A pan refetch (refreshNetworkTrains) may have drawn a newer area meanwhile.
       if (trains !== undefined && trainSeq === this.networkTrainsSeq) map.applyTrains(trains);
       const mov = await movReq;
-      if (seq !== this.networkMapSeq || map !== this.networkMap) return;
+      if (cycle.signal.aborted || seq !== this.networkMapSeq || map !== this.networkMap) return;
       if (mov !== undefined) map.applyMoventis(mov);
       this.renderNetworkTrainToggle();
       this.updateNetworkMapBadge();
@@ -7285,7 +7395,11 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       this.updateNetworkMapBadge();
       if (anyGeometry) map.fitToNetwork();
     } finally {
-      this._isRefreshingNetwork = false;
+      cycle.done();
+      if (this._activeNetworkRefreshCycle === cycle) {
+        this._activeNetworkRefreshCycle = null;
+        this._isRefreshingNetwork = false;
+      }
     }
   }
 
@@ -7614,6 +7728,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     this.stopNetworkMapTimer();
     // Bump the sequence so an in-flight refresh cannot repaint behind the view.
     this.networkMapSeq++;
+    this._activeNetworkRefreshCycle?.abort();
+    this._activeNetworkRefreshCycle = null;
     this._isRefreshingNetwork = false;
   }
 
@@ -7640,18 +7756,66 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   // 9b. LIVE FLEET STREAM (SSE) WITH POLLING FALLBACK
   // ==========================================
 
-  setupFleetStream() {
-    if (typeof EventSource === 'undefined') return; // older browsers: keep polling
-    if (this.fleetSource) return;
+  _ensureFleetWatchdog() {
+    if (this._fleetWatchdog || !window.TransitLifecycle?.createSseWatchdog) return this._fleetWatchdog;
+    this._fleetWatchdog = window.TransitLifecycle.createSseWatchdog({
+      staleMs: 45000,
+      checkIntervalMs: 5000,
+      backoffMs: [5000, 15000, 30000],
+      isEligible: () => this.isTabVisible && (typeof document === 'undefined' || !document.hidden) && (typeof navigator === 'undefined' || navigator.onLine !== false),
+      onStale: () => {
+        this.fleetStreamOk = false;
+        // Close the half-open EventSource before scheduling replacement so we
+        // stay well below the server's 8-stream per-IP cap.
+        this.closeFleetStream({ keepWatchdog: true });
+        this.secondsRemaining = this.pollInterval;
+        this.updateCountdownLabel();
+        if (this.activeLineId) {
+          this.startFleetPolling();
+          this.refreshAllData(false);
+        } else if (this.networkMap && this.networkMapInView) {
+          this.refreshNetworkMap(false);
+        }
+      },
+      onReconnect: () => {
+        if (!this.isTabVisible || (typeof document !== 'undefined' && document.hidden)) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        this.setupFleetStream(true, { keepBackoff: true });
+      }
+    });
+    return this._fleetWatchdog;
+  }
 
+  setupFleetStream(forceReconnect = false, options = {}) {
+    if (typeof EventSource === 'undefined') return; // older browsers: keep polling
+    if (forceReconnect) {
+      this.closeFleetStream({ keepWatchdog: Boolean(options.keepBackoff) });
+    }
+    if (this.fleetSource) return;
+    if ((typeof document !== 'undefined' && document.hidden) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      return;
+    }
+
+    let source;
     try {
-      this.fleetSource = new EventSource('/api/fleet/events');
+      source = new EventSource('/api/fleet/events');
     } catch {
       this.fleetSource = null;
       return;
     }
+    this.fleetSource = source;
+    this.lastFleetEventAt = Date.now();
+    const watchdog = this._ensureFleetWatchdog();
+    watchdog?.start();
 
-    this.fleetSource.addEventListener('fleet', (ev) => {
+    source.addEventListener('open', () => {
+      if (this.fleetSource !== source) return;
+      this.lastFleetEventAt = Date.now();
+      watchdog?.markActivity(false);
+    });
+
+    source.addEventListener('fleet', (ev) => {
+      if (this.fleetSource !== source) return;
       let snapshot;
       try {
         snapshot = JSON.parse(ev.data);
@@ -7659,17 +7823,23 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         return;
       }
       if (!snapshot || !Array.isArray(snapshot.vehicles)) return;
+      this.lastFleetEventAt = Date.now();
       this.fleetStreamOk = true;
+      watchdog?.markActivity(true);
       this.stopFleetPolling();
       this.applyFleetSnapshot(snapshot);
     });
 
-    this.fleetSource.addEventListener('waiting', () => {
+    source.addEventListener('waiting', () => {
+      if (this.fleetSource !== source) return;
       // Stream is up but the worker has not produced a fleet snapshot yet.
+      this.lastFleetEventAt = Date.now();
       this.fleetStreamOk = true;
+      watchdog?.markActivity(true);
     });
 
-    this.fleetSource.onerror = () => {
+    source.onerror = () => {
+      if (this.fleetSource !== source) return;
       // EventSource auto-reconnects; startAutoRefresh already shortens its cadence
       // to this.pollInterval whenever fleetStreamOk is false (avoid double polling).
       this.fleetStreamOk = false;
@@ -7677,7 +7847,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     };
   }
 
-  closeFleetStream() {
+  closeFleetStream(options = {}) {
+    if (!options.keepWatchdog) {
+      this._fleetWatchdog?.stop();
+    }
     if (this.fleetSource) {
       try { this.fleetSource.close(); } catch {}
       this.fleetSource = null;
@@ -7810,6 +7983,13 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         this.updateCountdownLabel();
       }
     }, 1000);
+  }
+
+  stopAutoRefresh() {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
   }
 
   updateCountdownLabel() {

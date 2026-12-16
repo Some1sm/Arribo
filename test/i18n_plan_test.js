@@ -768,8 +768,8 @@ async function run() {
 
     const shellCacheName = [...cacheStore.keys()][0];
     const precached = [...cacheStore.get(shellCacheName).keys()];
-    assert.equal(precached.length, 7, `Expected 7 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
-    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`));
+    assert.equal(precached.length, 8, `Expected 8 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
+    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`) && precached.includes(`/js/lifecycle.js?v=${swVer}`));
     for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
     }

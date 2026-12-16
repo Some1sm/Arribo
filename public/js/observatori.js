@@ -1468,46 +1468,83 @@ class ObservatoriApp {
     }
   }
 
+  async _refreshMoventis() {
+    if (this._moventisInFlight || document.hidden || document.body.dataset.dadesScope !== 'est') return;
+    this._moventisInFlight = true;
+    this._moventisAbort?.abort();
+    this._moventisAbort = new AbortController();
+    const controller = this._moventisAbort;
+    try {
+      const h = this.currentHours || 24;
+      const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (!m || controller.signal.aborted || document.body.dataset.dadesScope !== 'est') return;
+      this.moventisData = m;
+      this.renderMovHealth(m);
+      if (this.currentTab === 'journalism') {
+        if (this.currentReport) {
+          this.renderJournalismReport(this.currentReport);
+        } else {
+          const container = document.getElementById('journalism-content-container');
+          if (container) this.renderMoventisScope(container, m);
+        }
+      }
+    } finally {
+      if (this._moventisAbort === controller) {
+        this._moventisAbort = null;
+        this._moventisInFlight = false;
+      }
+    }
+  }
+
+  _startMoventisTimer() {
+    if (this._moventisTimer) clearInterval(this._moventisTimer);
+    this._moventisTimer = setInterval(() => this._refreshMoventis(), 60000);
+  }
+
+  _stopMoventisTimer() {
+    if (this._moventisTimer) {
+      clearInterval(this._moventisTimer);
+      this._moventisTimer = null;
+    }
+  }
+
   bindEvents() {
     document.addEventListener('arribo:lang', () => this.onLangChange());
     // The Moventis scope follows the scraper's state (every minute while shown).
-    if (this._moventisTimer) clearInterval(this._moventisTimer);
-    this._moventisTimer = setInterval(async () => {
-      if (this._moventisInFlight || document.hidden || document.body.dataset.dadesScope !== 'est') return;
-      this._moventisInFlight = true;
+    this._startMoventisTimer();
+
+    const onSuspend = (info) => {
       this._moventisAbort?.abort();
-      this._moventisAbort = new AbortController();
-      try {
-        const h = this.currentHours || 24;
-        const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`, { signal: this._moventisAbort.signal })
-          .then(r => (r.ok ? r.json() : null))
-          .catch(() => null);
-        if (!m || document.body.dataset.dadesScope !== 'est') return;
-        this.moventisData = m;
-        this.renderMovHealth(m);
-        if (this.currentTab === 'journalism') {
-          if (this.currentReport) {
-            this.renderJournalismReport(this.currentReport);
-          } else {
-            const container = document.getElementById('journalism-content-container');
-            if (container) this.renderMoventisScope(container, m);
-          }
+      this._moventisAbort = null;
+      this._moventisInFlight = false;
+      this._stopMoventisTimer();
+      if (!info || info.source === 'pagehide') {
+        if (this._incidentRetryTimer) {
+          clearTimeout(this._incidentRetryTimer);
+          this._incidentRetryTimer = null;
         }
-      } finally {
-        this._moventisInFlight = false;
       }
-    }, 60000);
-    window.addEventListener('pagehide', () => {
-      this._moventisAbort?.abort();
-      if (this._moventisTimer) {
-        clearInterval(this._moventisTimer);
-        this._moventisTimer = null;
+    };
+    const onResume = () => {
+      if (!this._moventisTimer) {
+        this._startMoventisTimer();
       }
-      if (this._incidentRetryTimer) {
-        clearTimeout(this._incidentRetryTimer);
-        this._incidentRetryTimer = null;
+      if (document.body.dataset.dadesScope === 'est') {
+        this._refreshMoventis();
       }
-    });
+    };
+
+    if (window.TransitLifecycle) {
+      this._lifecycleDispose?.();
+      this._lifecycleDispose = window.TransitLifecycle.register({ onSuspend, onResume });
+    } else {
+      window.addEventListener('pagehide', () => onSuspend({ source: 'pagehide' }));
+      window.addEventListener('pageshow', (ev) => {
+        if (ev?.persisted) onResume({ source: 'pageshow', persisted: true });
+      });
+    }
     document.addEventListener('arribo:scope', () => this.onScopeChange());
 
     // Refresh Button

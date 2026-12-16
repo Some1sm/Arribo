@@ -41,12 +41,19 @@
       const planner = global.planApp;
       if (offline) planner?.stopPolling();
       else if (planner?.lastSearchUrl) { planner.refreshLiveDepartures(); planner.startPolling(); }
-      if (!offline && global.transitApp?.activeLineId) {
+      if (!global.TransitLifecycle && !offline && global.transitApp?.activeLineId) {
         global.transitApp.refreshAllData?.(false);
       }
     };
-    global.addEventListener('online', state);
-    global.addEventListener('offline', state);
+    if (global.TransitLifecycle) {
+      global.TransitLifecycle.register({
+        onOnline: state,
+        onOffline: state
+      });
+    } else {
+      global.addEventListener('online', state);
+      global.addEventListener('offline', state);
+    }
     state();
     if (!('serviceWorker' in global.navigator)) return;
     const register = async () => {
