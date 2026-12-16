@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,6 +24,12 @@ func newTestServer(t *testing.T, queryFn func(op string, args any, timeoutMs flo
 	t.Helper()
 	t.Setenv("REPORTS_DIR", filepath.Join(t.TempDir(), "reports"))
 	w := newWorld("test")
+	var hq func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
+	if queryFn != nil {
+		hq = func(_ context.Context, op string, args any, timeoutMs float64) (any, error) {
+			return queryFn(op, args, timeoutMs)
+		}
+	}
 	s := &Server{
 		w:               w,
 		reports:         newReportCache(w),
@@ -34,7 +41,7 @@ func newTestServer(t *testing.T, queryFn func(op string, args any, timeoutMs flo
 		monthlyRefresh:  map[string]bool{},
 		gpsGapCache:     newJSMap(),
 		operatorCache:   newJSMap(),
-		historyQueryFn:  queryFn,
+		historyQueryFn:  hq,
 	}
 	return s
 }

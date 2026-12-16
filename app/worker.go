@@ -7,7 +7,9 @@ package main
 // is already JSON and immutable (see reportcache.go).
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"os"
@@ -49,6 +51,11 @@ func (w *World) spawn(f func()) {
 	w.handoffs = append(w.handoffs, ch)
 	go func() {
 		defer w.release()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[World:%s] Recovered panic in spawned task: %v", w.name, r)
+			}
+		}()
 		f()
 	}()
 	<-ch
@@ -163,6 +170,7 @@ type workerMsg struct {
 	requestID float64
 	op        string
 	args      any
+	ctx       context.Context
 }
 
 // serverMsg is a message from the worker to the server.
@@ -252,7 +260,7 @@ func (k *Worker) boot() {
 	k.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
 		k.w.mu.Lock()
 		defer k.w.mu.Unlock()
-		return k.executeDbOperation(op, args)
+		return k.executeDbOperation(context.Background(), op, args)
 	})
 	k.registry.isInitialized = true
 	k.daemon.start()
@@ -287,14 +295,24 @@ func (k *Worker) dispatch() {
 		sem <- struct{}{}
 		k.w.mu.Lock()
 		go func(m workerMsg) {
+			replied := false
 			defer func() { <-sem }()
 			defer k.w.mu.Unlock()
 			defer func() {
 				if r := recover(); r != nil {
 					log.Printf("[Worker] Recovered panic handling %s: %v", m.typ, r)
+					if m.typ == "DB_REQUEST" && m.requestID != 0 && !replied {
+						replied = true
+						k.out(serverMsg{
+							typ:       "DB_RESPONSE",
+							requestID: m.requestID,
+							ok:        false,
+							errMsg:    fmt.Sprintf("worker panic handling %s: %v", m.op, r),
+						})
+					}
 				}
 			}()
-			k.handleMasterMessage(m)
+			k.handleMasterMessage(m, &replied)
 		}(m)
 	}
 }
@@ -306,7 +324,7 @@ func (k *Worker) exit() {
 	})
 }
 
-func (k *Worker) handleMasterMessage(m workerMsg) {
+func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 	switch m.typ {
 	case "PING":
 		k.sendToMaster("PONG", k.pongPayload())
@@ -316,19 +334,32 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.reports.generateAllReports(k.registry.getAllLines())
 		k.sendToMaster("REPORT_GENERATED", O("timestamp", float64(nowMs())))
 	case "DB_REQUEST":
+		sendResp := func(resp serverMsg) {
+			if replied != nil {
+				if *replied {
+					return
+				}
+				*replied = true
+			}
+			k.out(resp)
+		}
 		if m.requestID == 0 || m.op == "" {
 			if m.requestID != 0 {
-				k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: "bad request"})
+				sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: "bad request"})
 			}
 			return
 		}
-		res, err := k.executeDbOperation(m.op, m.args)
+		if m.ctx != nil && m.ctx.Err() != nil {
+			sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: m.ctx.Err().Error()})
+			return
+		}
+		res, err := k.executeDbOperation(m.ctx, m.op, m.args)
 		if err != nil {
 			msg := err.Error()
 			if msg == "" {
 				msg = "Error"
 			}
-			k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: msg})
+			sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: msg})
 			return
 		}
 		var cloned any
@@ -339,7 +370,7 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		} else {
 			cloned = passJSON(res)
 		}
-		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
+		sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		const pollerStopTimeout = 10 * time.Second
@@ -473,7 +504,10 @@ func isReadOnlyDbOp(op string) bool {
 	return false
 }
 
-func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error) {
+func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any) (res any, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[Worker] %s failed: %v", op, r)
@@ -556,7 +590,7 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 	case "getNetworkReport":
 		hrs := jsNumber(args.Get("hours"))
 		k.w.await(func() {
-			res, err = db.getNetworkReport(hrs, gtfsRtFeedStats(), k.railScheduledHours(hrs))
+			res, err = db.getNetworkReport(hrs, gtfsRtFeedStats(), k.railScheduledHours(ctx, hrs))
 		})
 		return res, err
 	case "getRailHistory":
@@ -568,9 +602,9 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		k.w.await(func() { res, err = db.getOperatorLineReport(agencyID, line, hrs) })
 		return res, err
 	case "planRail":
-		return k.railPlanOp(args)
+		return k.railPlanOp(ctx, args)
 	case "getRailDepartures":
-		k.w.await(func() { res, err = k.railDeparturesOp(args) })
+		k.w.await(func() { res, err = k.railDeparturesOp(ctx, args) })
 		return res, err
 	case "getOperatorReport":
 		hrs := jsNumber(args.Get("hours"))

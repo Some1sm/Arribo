@@ -190,7 +190,10 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 // railDeparturesOp is the worker op: args agencyId, code, stopId,
 // direction ("0", "1", anything else = both). The answer crosses the
 // bridge as plain JSON values.
-func (k *Worker) railDeparturesOp(args *Obj) (any, error) {
+func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	agency, code, stop := jsString(args.Get("agencyId")), jsString(args.Get("code")), jsString(args.Get("stopId"))
 	dir := -1
 	switch jsString(args.Get("direction")) {
@@ -203,7 +206,7 @@ func (k *Worker) railDeparturesOp(args *Obj) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	deps, err := tt.departures(ctx, code, stop, dir, time.UnixMilli(nowMs()))
 	if err != nil {
@@ -430,9 +433,12 @@ func lineStop(op *rtCatalogOp, code, stopID string) (rtLineStop, bool) {
 // the clock hours (0-23) in which trains are scheduled within the last
 // `hours`: each service day from the one before the period (its trips run
 // past midnight) to today, keeping only the hours inside the period.
-func (k *Worker) railScheduledHours(hours float64) map[string][]int {
+func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[string][]int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	out := map[string][]int{}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	now := time.UnixMilli(nowMs()).In(madrid)
 	start := now.Add(-time.Duration(hours * float64(time.Hour)))

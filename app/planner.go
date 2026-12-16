@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -482,6 +483,7 @@ func (r *TransitRouter) findNearestStop(lat, lon, maxD float64) (*stopCand, erro
 
 // planOptions are the options server.js passes to planJourney.
 type planOptions struct {
+	ctx                          context.Context
 	originName, destName         any
 	preference                   any
 	walkingSpeed, maxWalkingDist any
@@ -1717,8 +1719,12 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 					go func() {
 						defer wwg.Done()
 						for idx := range jobs {
+							if opt.ctx != nil && opt.ctx.Err() != nil {
+								routeErrs[idx] = opt.ctx.Err()
+								continue
+							}
 							req := walkReqs[idx]
-							routed[idx], routeErrs[idx] = walkRouter.route(req.from, req.to, speed, budget)
+							routed[idx], routeErrs[idx] = walkRouter.route(opt.ctx, req.from, req.to, speed, budget)
 						}
 					}()
 				}

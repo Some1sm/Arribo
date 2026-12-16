@@ -57,15 +57,17 @@ type Server struct {
 	queryFlights      map[string]*queryFlight // singleflight dedup for cold/expired historyQuery misses
 	netVehiclesFlight *netVehiclesFlight      // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
 	netVehiclesSnap   *netVehiclesSnapshot    // precompressed /api/network/vehicles cache (guarded by w.mu)
-	historyQueryFn    func(op string, args any, timeoutMs float64) (any, error)
+	historyQueryFn    func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
 	sseRoute          *routeEntry
 	routes            []*routeEntry
 }
 
 type queryFlight struct {
-	done chan struct{}
-	val  any
-	err  error
+	done    chan struct{}
+	val     any
+	err     error
+	waiters int
+	cancel  context.CancelFunc
 }
 
 type cachedData struct {
@@ -73,21 +75,63 @@ type cachedData struct {
 	timestamp float64
 }
 
-func (s *Server) singleflightQuery(key, op string, args any, timeoutMs float64) (any, error) {
+func reqContext(q *xreq) context.Context {
+	if q != nil && q.r != nil {
+		return q.r.Context()
+	}
+	return context.Background()
+}
+
+func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any, timeoutMs float64) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if s.queryFlights == nil {
 		s.queryFlights = map[string]*queryFlight{}
 	}
-	if f, ok := s.queryFlights[key]; ok {
-		s.w.await(func() { <-f.done })
-		return f.val, f.err
+	f, ok := s.queryFlights[key]
+	if !ok {
+		flightCtx, cancel := context.WithCancel(context.Background())
+		f = &queryFlight{
+			done:    make(chan struct{}),
+			waiters: 1,
+			cancel:  cancel,
+		}
+		s.queryFlights[key] = f
+		s.w.spawn(func() {
+			defer func() {
+				cancel()
+				if s.queryFlights[key] == f {
+					delete(s.queryFlights, key)
+				}
+				close(f.done)
+			}()
+			f.val, f.err = s.historyQuery(flightCtx, op, args, timeoutMs)
+		})
+	} else {
+		f.waiters++
 	}
-	f := &queryFlight{done: make(chan struct{})}
-	s.queryFlights[key] = f
-	defer func() {
-		delete(s.queryFlights, key)
-		close(f.done)
-	}()
-	f.val, f.err = s.historyQuery(op, args, timeoutMs)
+	var canceled bool
+	s.w.await(func() {
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			canceled = true
+		}
+	})
+	f.waiters--
+	if canceled {
+		if f.waiters == 0 {
+			if s.queryFlights[key] == f {
+				delete(s.queryFlights, key)
+			}
+			f.cancel()
+		}
+		return nil, ctx.Err()
+	}
 	return f.val, f.err
 }
 
@@ -413,13 +457,16 @@ func (s *Server) calendarInfo() *Obj {
 }
 
 // historyQuery runs a worker request with the server's lock released.
-func (s *Server) historyQuery(op string, args any, timeoutMs float64) (any, error) {
+func (s *Server) historyQuery(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s.historyQueryFn != nil {
-		return s.historyQueryFn(op, args, timeoutMs)
+		return s.historyQueryFn(ctx, op, args, timeoutMs)
 	}
 	var res any
 	var err error
-	s.w.await(func() { res, err = s.bridge.historyQuery(op, args, timeoutMs) })
+	s.w.await(func() { res, err = s.bridge.historyQuery(ctx, op, args, timeoutMs) })
 	return res, err
 }
 
@@ -971,13 +1018,13 @@ func newServer() (*Server, error) {
 		if op == "getLineDelayStats" {
 			timeout = 25000
 		}
-		return s.bridge.historyQuery(op, args, timeout)
+		return s.bridge.historyQuery(context.Background(), op, args, timeout)
 	})
 	s.w.siri.setRpcBackend(func(op string, args *Obj) (any, error) {
-		return s.bridge.historyQuery(op, args, 1200)
+		return s.bridge.historyQuery(context.Background(), op, args, 1200)
 	})
 	s.w.tracker.setAvisosRpcBackend(func() (*Obj, error) {
-		res, err := s.bridge.historyQuery("getMataroAvisos", O(), 7000)
+		res, err := s.bridge.historyQuery(context.Background(), "getMataroAvisos", O(), 7000)
 		if err != nil {
 			return nil, err
 		}
@@ -1024,6 +1071,24 @@ func cleanCoreDumps() {
 	}
 }
 
+const (
+	serverReadHeaderTimeout = 10 * time.Second
+	serverReadTimeout       = 15 * time.Second
+	serverIdleTimeout       = 5 * time.Second
+)
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
+		IdleTimeout:       serverIdleTimeout,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          log.New(os.Stderr, "", 0),
+	}
+}
+
 func runServer() int {
 	log.SetFlags(0)
 	log.SetOutput(os.Stdout)
@@ -1045,14 +1110,7 @@ func runServer() int {
 	if port == "" {
 		port = "3000"
 	}
-	httpSrv := &http.Server{
-		Addr:              ":" + port,
-		Handler:           s,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       5 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          log.New(os.Stderr, "", 0),
-	}
+	httpSrv := newHTTPServer(":"+port, s)
 	listenErr := make(chan error, 1)
 	go func() { listenErr <- httpSrv.ListenAndServe() }()
 	fmt.Println("\n======================================================")
@@ -2115,12 +2173,13 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	planWG.Add(2)
 	s.w.spawn(func() {
 		defer planWG.Done()
-		railItins, railEndsFound = s.railPlanFor(from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
+		railItins, railEndsFound = s.railPlanFor(reqCtx, from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
 	})
 	s.w.spawn(func() {
 		defer planWG.Done()
 		busErr = tryJS(func() {
 			p, perr := s.router.planJourney(s.w, origin, destination, planOptions{
+				ctx:            reqCtx,
 				originName:     label(origin, "fromName", from),
 				destName:       label(destination, "toName", to),
 				preference:     or(qv(q, "preference"), "fastest"),
@@ -2300,7 +2359,7 @@ func (s *Server) hJournalism(q *xreq, res *xres) error {
 	err := tryJS(func() {
 		report := s.latestReport(hours)
 		if !reportTruthy(report) || !truthy(field(report, "summary")) || objKeysLen(field(report, "summary")) == 0 {
-			if r, err := s.singleflightQuery("report:"+numToString(hours), "generateReport", O("hours", hours, "allLinesCatalog", allLines), 30000); err == nil {
+			if r, err := s.singleflightQuery(reqContext(q), "report:"+numToString(hours), "generateReport", O("hours", hours, "allLinesCatalog", allLines), 30000); err == nil {
 				report = r
 			}
 		}
@@ -2375,7 +2434,7 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 						delete(s.monthlyRefresh, key)
 						s.refreshMu.Unlock()
 					}()
-					fresh, err := s.historyQuery("getMonthlyReport", a, 30000)
+					fresh, err := s.historyQuery(context.Background(), "getMonthlyReport", a, 30000)
 					if err == nil && reportTruthy(fresh) && isUndef(field(fresh, "error")) {
 						s.storeMonthly(key, fresh, float64(nowMs()))
 					}
@@ -2387,7 +2446,7 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 			return nil
 		}
 	}
-	report, err := s.singleflightQuery("monthly:"+key, "getMonthlyReport", args(), 30000)
+	report, err := s.singleflightQuery(reqContext(q), "monthly:"+key, "getMonthlyReport", args(), 30000)
 	if err != nil {
 		s.sendInternalError(q, res, err, nil)
 		return nil
@@ -2458,7 +2517,7 @@ func (s *Server) hRanking(q *xreq, res *xres) error {
 	err := tryJS(func() {
 		report := s.latestReport(24)
 		if !reportTruthy(report) {
-			if r, err := s.singleflightQuery("report:24", "generateReport", O("hours", 24.0, "allLinesCatalog", allLines), 30000); err == nil {
+			if r, err := s.singleflightQuery(reqContext(q), "report:24", "generateReport", O("hours", 24.0, "allLinesCatalog", allLines), 30000); err == nil {
 				report = r
 			}
 		}
@@ -2487,7 +2546,7 @@ func (s *Server) hTermometre(q *xreq, res *xres) error {
 	err := tryJS(func() {
 		report := s.latestReport(hours)
 		if !reportTruthy(report) {
-			if r, err := s.singleflightQuery("report:"+numToString(hours), "generateReport", O("hours", hours, "allLinesCatalog", allLines), 30000); err == nil {
+			if r, err := s.singleflightQuery(reqContext(q), "report:"+numToString(hours), "generateReport", O("hours", hours, "allLinesCatalog", allLines), 30000); err == nil {
 				report = r
 			}
 		}
@@ -2623,7 +2682,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 						delete(s.incidentRefresh, cacheKey)
 						s.refreshMu.Unlock()
 					}()
-					fresh, err := s.historyQuery("getDelayIncidents", args, 35000)
+					fresh, err := s.historyQuery(context.Background(), "getDelayIncidents", args, 35000)
 					if err == nil && truthy(fresh) {
 						s.storeIncidents(cacheKey, fresh, float64(nowMs()))
 					}
@@ -2635,7 +2694,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 			return nil
 		}
 	}
-	data, err := s.singleflightQuery("incidents:"+cacheKey, "getDelayIncidents", args, 35000)
+	data, err := s.singleflightQuery(reqContext(q), "incidents:"+cacheKey, "getDelayIncidents", args, 35000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "lineCode", upper, "hoursAnalyzed", hours,
 			"summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}))
@@ -2688,7 +2747,7 @@ func (s *Server) hInspect(q *xreq, res *xres) error {
 		res.json(cached)
 		return nil
 	}
-	data, err := s.singleflightQuery("inspect:"+cacheKey, "inspectDelayIncident", O(
+	data, err := s.singleflightQuery(reqContext(q), "inspect:"+cacheKey, "inspectDelayIncident", O(
 		"lineCode", lineParam,
 		"stopName", stopName,
 		"vehicleId", vehID,
@@ -2810,7 +2869,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	if agency != "" {
 		args.Set("agency", agency)
 	}
-	data, err := s.singleflightQuery("gpsgaps:"+cacheKey, "getGpsGapHotspots", args, 15000)
+	data, err := s.singleflightQuery(reqContext(q), "gpsgaps:"+cacheKey, "getGpsGapHotspots", args, 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
 		return nil
@@ -2867,7 +2926,7 @@ func (s *Server) hGpsGapPaths(q *xreq, res *xres) error {
 		res.json(cached)
 		return nil
 	}
-	paths, err := s.singleflightQuery("gpsgappaths:"+cacheKey, "getGpsGapPaths", O("ids", ids), 15000)
+	paths, err := s.singleflightQuery(reqContext(q), "gpsgappaths:"+cacheKey, "getGpsGapPaths", O("ids", ids), 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "paths", []any{}))
 		return nil
@@ -2899,7 +2958,7 @@ func (s *Server) hGpsGapPasses(q *xreq, res *xres) error {
 		res.json(cached)
 		return nil
 	}
-	data, err := s.singleflightQuery("gpsgappasses:"+cacheKey, "getGpsGapPasses", O("ids", ids, "days", days), 15000)
+	data, err := s.singleflightQuery(reqContext(q), "gpsgappasses:"+cacheKey, "getGpsGapPasses", O("ids", ids, "days", days), 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "buses", []any{}))
 		return nil
@@ -3035,7 +3094,7 @@ func (s *Server) hOperators(q *xreq, res *xres) error {
 	if trendDays > 0 {
 		args.Set("trendDays", trendDays)
 	}
-	data, err := s.singleflightQuery("operators:"+key, "getOperatorReport", args, 15000)
+	data, err := s.singleflightQuery(reqContext(q), "operators:"+key, "getOperatorReport", args, 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "operators", []any{}))
 		return nil

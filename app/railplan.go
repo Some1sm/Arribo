@@ -865,7 +865,10 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 // railPlanOp is the worker op behind the planner's train journeys. args:
 // from / to (name, and lat/lon when a point), departUnix, walkingSpeed,
 // maxWalkingDistance. It answers with the itineraries, ready to merge.
-func (k *Worker) railPlanOp(args *Obj) (any, error) {
+func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	speed := orF(jsNumber(args.Get("walkingSpeed")), 80)
 	if speed <= 0 {
 		speed = 80
@@ -924,7 +927,7 @@ func (k *Worker) railPlanOp(args *Obj) (any, error) {
 			return O("itineraries", []any{}), nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), railPlanQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
 	defer cancel()
 	byAgency := func(m map[string]railEnd) map[string][]string {
 		out := map[string][]string{}
@@ -1255,7 +1258,7 @@ func railItinJSON(it railItin, depart int64, speed float64) *Obj {
 // endpoints (a name, or an *Obj with lat/lon/name after geocoding). Nothing
 // when the endpoints are points less than railPlanMinTripM apart: a trip
 // across one town is the bus planner's.
-func (s *Server) railPlanFor(typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, bool) {
+func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, bool) {
 	end := func(typed, v any, explicit bool) *Obj {
 		e := O("typed", jsString(or(typed, "")), "explicitPoint", explicit)
 		if o, ok := v.(*Obj); ok {
@@ -1274,7 +1277,7 @@ func (s *Server) railPlanFor(typedFrom, typedTo, origin, destination any, explic
 		"departUnix", math.Floor(departMs/1000),
 		"walkingSpeed", parseFloatJS(or(speed, "80")), "maxWalkingDistance", parseFloatJS(or(maxWalk, "2000")),
 		"preference", jsString(or(preference, "fastest")))
-	data, err := s.historyQuery("planRail", args, 12000)
+	data, err := s.historyQuery(ctx, "planRail", args, 12000)
 	if err != nil {
 		return nil, false
 	}

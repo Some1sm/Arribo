@@ -516,7 +516,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			return
 		}
 	}
-	data, err := s.historyQuery("getRailDepartures", O("agencyId", info.ID, "code", code, "stopId", stopID, "direction", direction), 8000)
+	data, err := s.historyQuery(reqCtx, "getRailDepartures", O("agencyId", info.ID, "code", code, "stopId", stopID, "direction", direction), 8000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false))
 		return
@@ -592,7 +592,7 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 					stats = st
 				}
 			}
-		} else if data, err := s.historyQuery("getRailLineStats", O("agencyId", info.ID, "line", code, "hours", 24.0), 8000); err == nil {
+		} else if data, err := s.historyQuery(reqContext(q), "getRailLineStats", O("agencyId", info.ID, "line", code, "hours", 24.0), 8000); err == nil {
 			stats = data
 		} else {
 			log.Printf("[RailLine] stats query failed for %s:%s: %v", info.ID, code, err)

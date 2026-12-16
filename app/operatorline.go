@@ -108,7 +108,7 @@ func (s *Server) hOperatorLine(q *xreq, res *xres) error {
 	if liveOnly {
 		data = liveDelaysLive.lineReport(agency, line, hours, time.UnixMilli(nowMs()))
 	} else {
-		data, err = s.singleflightQuery("opline:"+key, "getOperatorLineReport", O("agencyId", agency, "line", line, "hours", hours), 15000)
+		data, err = s.singleflightQuery(reqContext(q), "opline:"+key, "getOperatorLineReport", O("agencyId", agency, "line", line, "hours", hours), 15000)
 	}
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false))
@@ -192,7 +192,7 @@ func (s *Server) hOperatorHistory(q *xreq, res *xres) error {
 		res.json(spreadAny(O("success", true), data))
 		return nil
 	}
-	data, err := s.singleflightQuery("ophist:"+key, "getRailHistory", O("agencyId", agency, "line", line, "days", days), 15000)
+	data, err := s.singleflightQuery(reqContext(q), "ophist:"+key, "getRailHistory", O("agencyId", agency, "line", line, "days", days), 15000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false))
 		return nil

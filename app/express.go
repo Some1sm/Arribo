@@ -979,7 +979,9 @@ func (res *xres) flush() error {
 	if !res.ended {
 		return nil
 	}
-	_ = http.NewResponseController(res.w).SetWriteDeadline(time.Now().Add(responseWriteTimeout))
+	rc := http.NewResponseController(res.w)
+	_ = rc.SetWriteDeadline(time.Now().Add(responseWriteTimeout))
+	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
 	method := ""
 	if res.compress {
 		method = res.compressionMethod()
