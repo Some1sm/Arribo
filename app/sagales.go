@@ -154,6 +154,7 @@ type sagalesPoller struct {
 	client   *http.Client
 
 	mu          sync.RWMutex
+	catalogVer  uint64
 	lines       map[int]*sagalesLineMeta
 	byCode      map[string][]int             // uppercase code -> routeIDs (primary + variants)
 	buses       map[string][]sagalesBus      // "routeID:dir" -> deduplicated active buses
@@ -629,6 +630,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 				p.byCode[up] = append(p.byCode[up], routeID)
 			}
 		}
+		p.catalogVer++
 	}
 
 	if buses != nil {
@@ -987,6 +989,9 @@ func (p *sagalesPoller) loadCache() int {
 		if lm := sc.Lines[id]; lm != nil {
 			addLine(id, lm)
 		}
+	}
+	if loaded > 0 {
+		p.catalogVer++
 	}
 	return loaded
 }
