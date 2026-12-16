@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -376,4 +377,433 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 			t.Fatalf("oldest eviction failed: oldestPresent=%v insertedPresent=%v count=%d", oldestPresent, insertedPresent, count)
 		}
 	})
+}
+
+func TestMovNapAllVehicles(t *testing.T) {
+	prevSnap := movNapFleetLive.Load()
+	t.Cleanup(func() { movNapFleetLive.Store(prevSnap) })
+
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+
+	// Nil snapshot returns nil.
+	movNapFleetLive.Store(nil)
+	if got := movNapAllVehicles(now, nil); got != nil {
+		t.Fatalf("nil snapshot: got %v, want nil", got)
+	}
+
+	// Empty snapshot returns nil.
+	movNapFleetLive.Store(&movNapFleetSnap{at: now})
+	if got := movNapAllVehicles(now, nil); got != nil {
+		t.Fatalf("empty snapshot: got %v, want nil", got)
+	}
+
+	// Stale snapshot (> 20 minutes) returns nil.
+	vGirona := O("id", "sarfa_1", "lat", 41.979, "lon", 2.817)
+	vSabadell := O("id", "valles_1", "lat", 41.546, "lon", 2.108)
+	movNapFleetLive.Store(&movNapFleetSnap{
+		at:       now.Add(-21 * time.Minute),
+		vehicles: []*Obj{vGirona, vSabadell},
+	})
+	if got := movNapAllVehicles(now, nil); got != nil {
+		t.Fatalf("stale snapshot: got %v, want nil", got)
+	}
+
+	// Fresh snapshot without bbox returns all vehicles.
+	movNapFleetLive.Store(&movNapFleetSnap{
+		at:       now.Add(-5 * time.Minute),
+		vehicles: []*Obj{vGirona, vSabadell},
+	})
+	all := movNapAllVehicles(now, nil)
+	if len(all) != 2 {
+		t.Fatalf("fresh snapshot (nil box): got %d vehicles, want 2", len(all))
+	}
+
+	// Fresh snapshot with trainBox filters to Girona area only.
+	gironaBox := &trainBox{minLat: 41.90, minLon: 2.75, maxLat: 42.05, maxLon: 2.95}
+	filtered := movNapAllVehicles(now, gironaBox)
+	if len(filtered) != 1 || filtered[0].(*Obj).Str("id") != "sarfa_1" {
+		t.Fatalf("bbox filter: got %+v, want [sarfa_1]", filtered)
+	}
+}
+
+func TestMovNapBusLineBuses(t *testing.T) {
+	resetMovNapStopCache(t)
+	prevLive := movLive.Load()
+	movLive.Store(nil)
+	t.Cleanup(func() { movLive.Store(prevLive) })
+
+	movNapObsState.mu.Lock()
+	prevObs := movNapObsState.byStp
+	movNapObsState.byStp = map[string]movNapHubObs{}
+	movNapObsState.mu.Unlock()
+	t.Cleanup(func() {
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = prevObs
+		movNapObsState.mu.Unlock()
+	})
+	upstreamGuard.resetAll()
+	t.Cleanup(upstreamGuard.resetAll)
+
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+	op := &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{RouteIDs: []string{"73"}, Code: "1", Name: "Girona - Palafrugell", Color: "#FF6B00", TextColor: "#FFFFFF"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "Palafrugell",
+						Stops: []rtLineStop{
+							{ID: "10001", Name: "Girona Estació", Lat: 41.979, Lon: 2.817},
+							{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129},
+							{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
+						},
+					},
+					{
+						// Empty stops direction should be skipped cleanly during fallback.
+						DirectionID: 1,
+						Headsign:    "Empty",
+					},
+					{
+						// Mid-route stop with empty ID should be skipped cleanly during fallback.
+						DirectionID: 2,
+						Headsign:    "BlankMid",
+						Stops:       []rtLineStop{{ID: ""}},
+					},
+				},
+			},
+			"EMPTY": {Code: "EMPTY"},
+			"NOMOV": {
+				Code: "NOMOV",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops:       []rtLineStop{{ID: "10001", Lat: 41.979, Lon: 2.817}},
+				}},
+			},
+		},
+	}
+
+	// Guard returns: disabled agency, nil op, nil Profiles, unknown agency, missing/empty profile, unknown movID.
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+	if got := movNapBusLineBuses(context.Background(), movSarfaAgencyID, op, "1", "both", now); len(got) != 0 {
+		t.Fatalf("disabled agency: got %d buses, want 0", len(got))
+	}
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	if got := movNapBusLineBuses(context.Background(), movSarfaAgencyID, nil, "1", "both", now); len(got) != 0 {
+		t.Fatalf("nil op: got %d buses, want 0", len(got))
+	}
+	if got := movNapBusLineBuses(context.Background(), movSarfaAgencyID, &rtCatalogOp{}, "1", "both", now); len(got) != 0 {
+		t.Fatalf("nil Profiles: got %d buses, want 0", len(got))
+	}
+	if got := movNapBusLineBuses(context.Background(), "unknown_agency", op, "1", "both", now); len(got) != 0 {
+		t.Fatalf("unknown agency: got %d buses, want 0", len(got))
+	}
+	if got := movNapBusLineBuses(context.Background(), movSarfaAgencyID, op, "MISSING", "both", now); len(got) != 0 {
+		t.Fatalf("missing profile: got %d buses, want 0", len(got))
+	}
+	if got := movNapBusLineBuses(context.Background(), movSarfaAgencyID, op, "EMPTY", "both", now); len(got) != 0 {
+		t.Fatalf("empty directions: got %d buses, want 0", len(got))
+	}
+	if got := movNapBusLineBuses(context.Background(), movSarfaAgencyID, op, "NOMOV", "both", now); len(got) != 0 {
+		t.Fatalf("unknown movID: got %d buses, want 0", len(got))
+	}
+
+	// Cached movNapObsState reuse: fresh observation returns bus without any HTTP call; stale obs is ignored.
+	httpCalls := 0
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		httpCalls++
+		movNapStopCache.mu.Lock()
+		movNapStopCache.until = time.Time{}
+		movNapStopCache.mu.Unlock()
+		return movResp(http.StatusOK, `[{"idLinea":73,"trayectos":{"PALAFRUGELL":[{"minutos":"05 min 00 s","real":"S"}]}}]`, nil), nil
+	}))
+
+	movNapObsState.mu.Lock()
+	movNapObsState.byStp["10545"] = movNapHubObs{
+		stopID:   "10545",
+		at:       now.Add(-20 * time.Second),
+		arrivals: []movNapArrival{{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 360, RealTime: true}},
+	}
+	movNapObsState.byStp["10999"] = movNapHubObs{
+		stopID:   "10999",
+		at:       now.Add(-2 * time.Hour), // stale, beyond obsMaxAge
+		arrivals: []movNapArrival{{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 120, RealTime: true}},
+	}
+	movNapObsState.mu.Unlock()
+
+	cached := movNapBusLineBuses(context.Background(), movSarfaAgencyID, op, "1", "both", now)
+	if len(cached) != 1 || httpCalls != 0 {
+		t.Fatalf("cached obs reuse: len=%d httpCalls=%d, want len=1 httpCalls=0", len(cached), httpCalls)
+	}
+
+	// Interactive mid-route stop fallback: clear movNapObsState so it fetches mid-route stop 10545 via movHTTP and caches it.
+	movNapObsState.mu.Lock()
+	movNapObsState.byStp = map[string]movNapHubObs{}
+	movNapObsState.mu.Unlock()
+
+	fetched := movNapBusLineBuses(context.Background(), movSarfaAgencyID, op, "1", "both", now)
+	if len(fetched) != 1 || httpCalls != 1 {
+		t.Fatalf("interactive fallback: len=%d httpCalls=%d, want len=1 httpCalls=1", len(fetched), httpCalls)
+	}
+	movNapObsState.mu.Lock()
+	savedObs, ok := movNapObsState.byStp["10545"]
+	movNapObsState.mu.Unlock()
+	if !ok || len(savedObs.arrivals) != 1 || savedObs.arrivals[0].MovLineID != 73 {
+		t.Fatalf("movNapObsState not updated for mid-route stop 10545: ok=%v obs=%+v", ok, savedObs)
+	}
+}
+
+func TestMovNapLiveDeparturesGTFSDelayMatching(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	resetMovNapStopCache(t)
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	prevCat, hadPrev := rtCatalog.Load(movSarfaAgencyID)
+	t.Cleanup(func() {
+		if hadPrev {
+			rtCatalog.Store(movSarfaAgencyID, prevCat)
+		} else {
+			rtCatalog.Delete(movSarfaAgencyID)
+		}
+	})
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"SARFA,Moventis Sarfa,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"73,SARFA,1,Girona - Palafrugell,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"10545,Palamós Centre,41.848,3.129,0,\n" +
+			"10999,Palafrugell,41.917,3.163,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"73,SVC_ALL,T0_1010,Palafrugell,0\n" +
+			"73,SVC_ALL,T0_1030,Palafrugell,0\n" +
+			"73,SVC_ALL,T0_1050,Palafrugell,0\n" +
+			"73,SVC_ALL,T1_1020,Girona,1\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T0_1010,10:10:00,10:10:00,10545,1\n" +
+			"T0_1010,10:25:00,10:25:00,10999,2\n" +
+			"T0_1030,10:30:00,10:30:00,10545,1\n" +
+			"T0_1030,10:45:00,10:45:00,10999,2\n" +
+			"T0_1050,10:50:00,10:50:00,10545,1\n" +
+			"T0_1050,11:05:00,11:05:00,10999,2\n" +
+			"T1_1020,10:20:00,10:20:00,10545,1\n" +
+			"T1_1020,10:40:00,10:40:00,10999,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+	}
+	importTestTimetableInDir(t, tmpDir, movSarfaAgencyID, feed)
+
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+	stop := rtLineStop{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129}
+
+	// Guard returns: empty stop ID, agency missing from rtCatalog, unknown lineCode.
+	rtCatalog.Delete(movSarfaAgencyID)
+	if got := movNapLiveDepartures(context.Background(), movSarfaAgencyID, rtLineStop{}, "1", "0", now); got != nil {
+		t.Fatalf("empty stop ID should return nil")
+	}
+	if got := movNapLiveDepartures(context.Background(), movSarfaAgencyID, stop, "1", "0", now); got != nil {
+		t.Fatalf("missing catalog entry should return nil")
+	}
+
+	rtCatalog.Store(movSarfaAgencyID, &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{RouteIDs: []string{"73"}, Code: "1", Name: "Girona - Palafrugell"}},
+	})
+	if got := movNapLiveDepartures(context.Background(), movSarfaAgencyID, stop, "UNKNOWN", "0", now); got != nil {
+		t.Fatalf("unknown lineCode should return nil")
+	}
+
+	// Seed live and scheduled arrivals for direction 0:
+	// - 10:16 (EtaSec 960) -> matches T0_1010 (+6 min -> delayed)
+	// - 10:27 (EtaSec 1620) -> matches T0_1030 (-3 min -> early)
+	// - 10:50 (EtaSec 3000) -> matches T0_1050 (0 min -> on_time)
+	// - 11:30 (EtaSec 5400) -> >25 min past 10:50 -> unmatched live ("Temps real")
+	// - 11:45 (EtaSec 6300, RealTime: false) -> theoretical ("Horari")
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries[stop.ID] = movNapStopCacheEntry{
+		at: now,
+		arrivals: []movNapArrival{
+			{MovLineID: 999, Headsign: "Other", EtaSec: 120, RealTime: true},
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 5400, RealTime: true},
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 1620, RealTime: true},
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 960, RealTime: true},
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 3000, RealTime: true},
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 6300, RealTime: false},
+		},
+	}
+	movNapStopCache.mu.Unlock()
+
+	out := movNapLiveDepartures(context.Background(), movSarfaAgencyID, stop, "1", "0", now)
+	if out == nil {
+		t.Fatalf("expected non-nil live departures")
+	}
+	deps, _ := out.Get("departures").([]any)
+	if len(deps) != 5 {
+		t.Fatalf("expected 5 sorted departures for line 73, got %d", len(deps))
+	}
+
+	// 1) Delayed +6 min against 10:10
+	d0 := deps[0].(*Obj)
+	if d0.Str("scheduledTime") != "10:10" || d0.Str("delayStatus") != "delayed" || d0.Str("delayBadgeText") != "+6 min" || d0.Str("delaySource") != "timetable" || d0.Num("delayMins") != 6 {
+		t.Fatalf("delayed departure mismatch: %s", toJSON(d0))
+	}
+
+	// 2) Early -3 min against 10:30
+	d1 := deps[1].(*Obj)
+	if d1.Str("scheduledTime") != "10:30" || d1.Str("delayStatus") != "early" || !strings.Contains(d1.Str("delayBadgeText"), "3 min") || d1.Str("delaySource") != "timetable" || d1.Num("delayMins") != -3 {
+		t.Fatalf("early departure mismatch: %s", toJSON(d1))
+	}
+
+	// 3) On-time 0 min against 10:50
+	d2 := deps[2].(*Obj)
+	if d2.Str("scheduledTime") != "10:50" || d2.Str("delayStatus") != "on_time" || d2.Str("delayBadgeText") != "A l'hora" || d2.Str("delaySource") != "timetable" {
+		t.Fatalf("on-time departure mismatch: %s", toJSON(d2))
+	}
+
+	// 4) Unmatched live arrival (>25m from any GTFS trip)
+	d3 := deps[3].(*Obj)
+	if d3.Str("delayStatus") != "live" || d3.Str("delayBadgeText") != "Temps real" || d3.Str("delaySource") != movNapLiveCfgs[movSarfaAgencyID].sourceTag || d3.Get("delayMins") != nil {
+		t.Fatalf("unmatched live departure mismatch: %s", toJSON(d3))
+	}
+
+	// 5) Theoretical non-realtime row
+	d4 := deps[4].(*Obj)
+	if d4.Str("delayStatus") != "scheduled" || d4.Str("delayBadgeText") != "Horari" || d4.Get("isTheoretical") != true || d4.Get("isRealTime") != false {
+		t.Fatalf("theoretical departure mismatch: %s", toJSON(d4))
+	}
+
+	// Direction "1" matches T1_1020 (+2 min -> on_time, "+2 min").
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries[stop.ID] = movNapStopCacheEntry{
+		at:       now,
+		arrivals: []movNapArrival{{MovLineID: 73, Headsign: "Girona", EtaSec: 1320, RealTime: true}},
+	}
+	movNapStopCache.mu.Unlock()
+	outDir1 := movNapLiveDepartures(context.Background(), movSarfaAgencyID, stop, "1", "1", now)
+	if outDir1 == nil {
+		t.Fatalf("expected non-nil departures for direction 1")
+	}
+	dir1Deps := outDir1.Get("departures").([]any)
+	if len(dir1Deps) != 1 || dir1Deps[0].(*Obj).Str("scheduledTime") != "10:20" || dir1Deps[0].(*Obj).Str("delayStatus") != "on_time" || dir1Deps[0].(*Obj).Str("delayBadgeText") != "+2 min" {
+		t.Fatalf("direction 1 delay matching mismatch: %s", toJSON(outDir1))
+	}
+}
+
+func TestMovNapEstimateLineBusesDedupAndStoppedAt(t *testing.T) {
+	cfg := movNapLiveCfgs[movSarfaAgencyID]
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+	route := rtRoute{Code: "1", Name: "Girona - Palafrugell"} // empty Color/TextColor tests defaults
+
+	// Three stops ~1.0 km apart along a corridor in Catalonia.
+	prof := &rtLineProfile{
+		Code: "1",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Headsign:    "Palafrugell",
+				Stops: []rtLineStop{
+					{ID: "S0", Name: "Stop 0", Lat: 41.9700, Lon: 2.8200},
+					{ID: "S1", Name: "Stop 1", Lat: 41.9700, Lon: 2.8320}, // ~1.0 km east
+					{ID: "S2", Name: "Stop 2", Lat: 41.9700, Lon: 2.8440}, // ~2.0 km east
+					{ID: "S3", Name: "Stop 3", Lat: 41.9700, Lon: 2.9040}, // ~7.0 km east
+				},
+			},
+			{
+				DirectionID: 1,
+				Headsign:    "Girona",
+				Stops: []rtLineStop{
+					{ID: "R0", Name: "Rev 0", Lat: 41.9700, Lon: 2.9040},
+					{ID: "R1", Name: "Rev 1", Lat: 41.9700, Lon: 2.8200},
+				},
+			},
+		},
+	}
+
+	// Guard returns: nil prof, empty obs, non-positive movID.
+	if got := movNapEstimateLineBuses(cfg, route, 73, nil, "both", map[string]movNapHubObs{"S1": {}}, now); got != nil {
+		t.Fatalf("nil prof should return nil")
+	}
+	if got := movNapEstimateLineBuses(cfg, route, 73, prof, "both", nil, now); got != nil {
+		t.Fatalf("empty obs should return nil")
+	}
+	if got := movNapEstimateLineBuses(cfg, route, 0, prof, "both", map[string]movNapHubObs{"S1": {}}, now); got != nil {
+		t.Fatalf("movID=0 should return nil")
+	}
+
+	// Construct observations:
+	// - S1: EtaSec=20 (<= 25 -> STOPPED_AT S1, busKm ~ 0.8 km)
+	// - S2: EtaSec=100 (backKm = (100/3600)*cfg.commercialKmh ~ 1.1 km -> busKm ~ 0.9 km, within dedupKm of S1 -> deduplicated!)
+	// - S3: EtaSec=180 (backKm ~ 2.0 km -> busKm ~ 5.0 km, far from S1 -> kept as 2nd bus, IN_TRANSIT_TO)
+	// - S0: stale observation and out-of-range remSec -> ignored
+	obs := map[string]movNapHubObs{
+		"S0": {
+			stopID: "S0",
+			at:     now.Add(-cfg.obsMaxAge - time.Minute),
+			arrivals: []movNapArrival{
+				{MovLineID: 73, EtaSec: 120, RealTime: true},
+			},
+		},
+		"S1": {
+			stopID: "S1",
+			at:     now,
+			arrivals: []movNapArrival{
+				{MovLineID: 73, EtaSec: 20, RealTime: true},                 // STOPPED_AT
+				{MovLineID: 73, EtaSec: cfg.maxEtaSec + 60, RealTime: true}, // > maxEtaSec, ignored
+			},
+		},
+		"S2": {
+			stopID: "S2",
+			at:     now,
+			arrivals: []movNapArrival{
+				{MovLineID: 73, EtaSec: 100, RealTime: true}, // projects near S1 -> deduplicated
+			},
+		},
+		"S3": {
+			stopID: "S3",
+			at:     now,
+			arrivals: []movNapArrival{
+				{MovLineID: 73, EtaSec: 180, RealTime: true}, // distinct bus IN_TRANSIT_TO
+			},
+		},
+		"R1": {
+			stopID:   "R1",
+			at:       now,
+			arrivals: []movNapArrival{{MovLineID: 73, EtaSec: 60, RealTime: true}},
+		},
+	}
+
+	// Filter to direction "0" only (skips direction "1" R1).
+	buses := movNapEstimateLineBuses(cfg, route, 73, prof, "0", obs, now)
+	if len(buses) != 2 {
+		t.Fatalf("expected 2 deduplicated buses in dir 0, got %d", len(buses))
+	}
+
+	// First bus (smallest etaSec=20) must be STOPPED_AT S1 with exact stop coordinates and default color.
+	b0 := buses[0]
+	if b0.Str("currentStatus") != "STOPPED_AT" || b0.Str("stopId") != "S1" {
+		t.Fatalf("expected STOPPED_AT S1, got status=%q stopId=%q", b0.Str("currentStatus"), b0.Str("stopId"))
+	}
+	if b0.Num("lat") != 41.97 || b0.Num("lon") != 2.832 {
+		t.Fatalf("STOPPED_AT did not snap to S1 coords: lat=%v lon=%v", b0.Num("lat"), b0.Num("lon"))
+	}
+	if b0.Str("color") != cfg.defaultColor || b0.Str("textColor") != "#FFFFFF" {
+		t.Fatalf("default colors not applied: color=%q textColor=%q", b0.Str("color"), b0.Str("textColor"))
+	}
+
+	// Second bus (etaSec=180) must be IN_TRANSIT_TO.
+	b1 := buses[1]
+	if b1.Str("currentStatus") != "IN_TRANSIT_TO" {
+		t.Fatalf("expected IN_TRANSIT_TO for second bus, got %q", b1.Str("currentStatus"))
+	}
 }

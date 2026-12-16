@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -438,5 +442,391 @@ func TestMovLiveRateLimitAndBackoffHysteresis(t *testing.T) {
 	p.ok()
 	if p.backoff != 0 || p.minGap != movMinGap {
 		t.Fatalf("expected backoff=0 and minGap=%v after quiet hysteresis, got backoff=%v minGap=%v", movMinGap, p.backoff, p.minGap)
+	}
+}
+
+func TestMovVallesAllSeedLinesAndNeedsRefresh(t *testing.T) {
+	all := movVallesAllSeedLines()
+	wantLen := len(movVallesSeedLines) + len(movLleidaInterurbanSeedLines)
+	if len(all) != wantLen {
+		t.Fatalf("movVallesAllSeedLines() len=%d, want %d", len(all), wantLen)
+	}
+	seen := map[int]bool{}
+	for _, l := range all {
+		seen[l.ID] = true
+	}
+	if !seen[297] || !seen[178] || !seen[181] {
+		t.Fatalf("expected both Vallès (297) and Lleida interurban (178, 181) in movVallesAllSeedLines")
+	}
+
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+	if !movVallesStaticNeedsRefresh(nil, now) {
+		t.Fatalf("nil static should need refresh")
+	}
+	if !movVallesStaticNeedsRefresh(&movStatic{}, now) {
+		t.Fatalf("zero FetchedAt should need refresh")
+	}
+
+	// Build a full route map covering every seed line.
+	fullRoutes := map[int][]movRoute{}
+	for _, seed := range all {
+		fullRoutes[seed.ID] = []movRoute{{LineID: seed.ID, Trayecto: 1, Desc: seed.Name}}
+	}
+	fresh := &movStatic{FetchedAt: now.Add(-time.Hour), Routes: fullRoutes}
+	if movVallesStaticNeedsRefresh(fresh, now) {
+		t.Fatalf("complete fresh cache should not need refresh")
+	}
+
+	// Removing a single seed line must trigger refresh.
+	partialRoutes := map[int][]movRoute{}
+	for k, v := range fullRoutes {
+		partialRoutes[k] = v
+	}
+	delete(partialRoutes, all[len(all)-1].ID)
+	if !movVallesStaticNeedsRefresh(&movStatic{FetchedAt: now.Add(-time.Hour), Routes: partialRoutes}, now) {
+		t.Fatalf("fresh cache missing a seed line should need refresh")
+	}
+}
+
+func TestMovVallesFetchStaticPath(t *testing.T) {
+	resetMovNapStopCache(t)
+	prevLive := movLive.Load()
+	movLive.Store(nil)
+	t.Cleanup(func() { movLive.Store(prevLive) })
+	upstreamGuard.resetAll()
+	t.Cleanup(upstreamGuard.resetAll)
+
+	t.Run("delegates_to_movLive", func(t *testing.T) {
+		var p *movPoller
+		calls := 0
+		p = &movPoller{
+			minGap: movMinGap,
+			guard: &upstreamBackoff{
+				entries: map[string]*upstreamBackoffEntry{},
+				nowFn:   func() time.Time { return time.Now().Add(-time.Hour) },
+			},
+			client: &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				p.mu.Lock()
+				p.until = time.Time{}
+				p.mu.Unlock()
+				return movResp(http.StatusOK, `{"ok":true}`, nil), nil
+			})},
+		}
+		movLive.Store(p)
+		t.Cleanup(func() { movLive.Store(nil) })
+
+		b, err := movVallesFetchStaticPath(context.Background(), "/es/moventis/ca/lines")
+		if err != nil || string(b) != `{"ok":true}` || calls != 1 {
+			t.Fatalf("movLive delegation: body=%q err=%v calls=%d", string(b), err, calls)
+		}
+	})
+
+	t.Run("standalone_pacing_and_canceled_wait", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		movLive.Store(nil)
+		calls := 0
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return movResp(http.StatusOK, `["ok"]`, nil), nil
+		}))
+
+		before := time.Now()
+		b, err := movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261007")
+		if err != nil || string(b) != `["ok"]` || calls != 1 {
+			t.Fatalf("standalone 200: body=%q err=%v calls=%d", string(b), err, calls)
+		}
+		movNapStopCache.mu.Lock()
+		until := movNapStopCache.until
+		movNapStopCache.mu.Unlock()
+		if until.Before(before.Add(movMinGap)) {
+			t.Fatalf("standalone 200 did not advance movNapStopCache.until: %v", until)
+		}
+
+		// Canceled context while waiting on standalone pacing returns ctx.Err() without HTTP call.
+		cctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := movVallesFetchStaticPath(cctx, "/api/json/GetTrayectos/297/20261007"); !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Fatalf("canceled wait: err=%v calls=%d", err, calls)
+		}
+	})
+
+	t.Run("standalone_429_clamping_and_errors", func(t *testing.T) {
+		movLive.Store(nil)
+		cases := []struct {
+			name        string
+			retryAfter  string
+			wantMinWait time.Duration
+			wantMaxWait time.Duration
+		}{
+			{"retry_120s", "120", 119 * time.Second, 125 * time.Second},
+			{"retry_clamped_max", "9999", movBackoffMax - time.Second, movBackoffMax + 5*time.Second},
+			{"retry_invalid_defaults_min", "bad", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"retry_missing_defaults_min", "", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				resetMovNapStopCache(t)
+				swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					h := http.Header{}
+					if tc.retryAfter != "" {
+						h.Set("Retry-After", tc.retryAfter)
+					}
+					return movResp(http.StatusTooManyRequests, "", h), nil
+				}))
+				b := time.Now()
+				_, err := movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261007")
+				if !errors.Is(err, errMovRateLimited) {
+					t.Fatalf("expected errMovRateLimited, got %v", err)
+				}
+				movNapStopCache.mu.Lock()
+				d := movNapStopCache.until.Sub(b)
+				movNapStopCache.mu.Unlock()
+				if d < tc.wantMinWait || d > tc.wantMaxWait {
+					t.Fatalf("429 until delta=%v not in [%v, %v]", d, tc.wantMinWait, tc.wantMaxWait)
+				}
+			})
+		}
+
+		// Non-200 error.
+		resetMovNapStopCache(t)
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusBadGateway, "bad gateway", nil), nil
+		}))
+		if _, err := movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261007"); err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+			t.Fatalf("expected HTTP 502 error, got %v", err)
+		}
+
+		// Transport error.
+		resetMovNapStopCache(t)
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		}))
+		if _, err := movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261007"); err == nil || !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("expected transport error, got %v", err)
+		}
+	})
+}
+
+func movVallesSampleTrayectosJSON(desc string, stopID int) []byte {
+	return []byte(fmt.Sprintf(`[{
+		"ID_TRAYECTO": 1,
+		"DESC_TRAYECTO": %q,
+		"TrayectosDet": [
+			{"ID_TRAYECTO":1,"SECUENCIA":10,"NKM_ORIGEN":0,"Parada":{"ID_PARADA":%d,"DESC_PARADA":"Fabra i Puig","MUNICIPIO":"BARCELONA","LATITUD":41.430,"LONGITUD":2.183}},
+			{"ID_TRAYECTO":1,"SECUENCIA":20,"NKM_ORIGEN":14.5,"Parada":{"ID_PARADA":%d,"DESC_PARADA":"Sabadell Centre","MUNICIPIO":"SABADELL","LATITUD":41.546,"LONGITUD":2.108}}
+		]
+	}]`, desc, stopID, stopID+1))
+}
+
+func TestFetchMovVallesLineRoutesAndRefreshMovVallesStatic(t *testing.T) {
+	prevLive := movLive.Load()
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+	})
+
+	t.Run("fetchMovVallesLineRoutes_3day_fallback_and_errors", func(t *testing.T) {
+		p := &movPoller{minGap: movMinGap}
+		movLive.Store(p)
+		t.Cleanup(func() { movLive.Store(nil) })
+
+		// Day 0 empty, day 1 returns valid route -> succeeds on 2nd attempt and calls p.ok().
+		attempt := 0
+		routes, err := fetchMovVallesLineRoutes(context.Background(), 297, func(ctx context.Context, path string) ([]byte, error) {
+			attempt++
+			if attempt == 1 {
+				return []byte(`[{"numLinea":"297"}]`), nil
+			}
+			return movVallesSampleTrayectosJSON("(e1) BARCELONA - SABADELL", 12839), nil
+		})
+		if err != nil || len(routes) != 1 || attempt != 2 || p.okStreak != 1 {
+			t.Fatalf("3-day fallback: routes=%d err=%v attempt=%d okStreak=%d", len(routes), err, attempt, p.okStreak)
+		}
+
+		// All 3 days empty -> errMovNoRoutes.
+		emptyCalls := 0
+		if _, err := fetchMovVallesLineRoutes(context.Background(), 297, func(ctx context.Context, path string) ([]byte, error) {
+			emptyCalls++
+			return []byte(`[{"numLinea":"297"}]`), nil
+		}); !errors.Is(err, errMovNoRoutes) || emptyCalls != 3 {
+			t.Fatalf("all-3-days empty: err=%v calls=%d", err, emptyCalls)
+		}
+
+		// Fetch error aborts immediately on day 0.
+		errCalls := 0
+		if _, err := fetchMovVallesLineRoutes(context.Background(), 297, func(ctx context.Context, path string) ([]byte, error) {
+			errCalls++
+			return nil, errMovRateLimited
+		}); !errors.Is(err, errMovRateLimited) || errCalls != 1 {
+			t.Fatalf("fetch error propagation: err=%v calls=%d", err, errCalls)
+		}
+	})
+
+	t.Run("refreshMovVallesStatic_throttled_stale_reuse_progressive_save_and_cancel", func(t *testing.T) {
+		p := &movPoller{minGap: movMinGap}
+		movLive.Store(p)
+		t.Cleanup(func() { movLive.Store(nil) })
+
+		seeds := movVallesAllSeedLines()
+		cachePath := filepath.Join(t.TempDir(), "valles_static.json")
+
+		// 1) Canceled context on /es/moventis/ca/lines returns prev unchanged.
+		prevStale := &movStatic{
+			FetchedAt: time.Now().Add(-25 * time.Hour),
+			Routes: map[int][]movRoute{
+				seeds[0].ID: {{LineID: seeds[0].ID, Trayecto: 99, Desc: "STALE FALLBACK"}},
+			},
+		}
+		cctx, cancelNow := context.WithCancel(context.Background())
+		cancelNow()
+		gotCanceled := refreshMovVallesStatic(cctx, cachePath, prevStale, func(ctx context.Context, path string) ([]byte, error) {
+			return nil, ctx.Err()
+		})
+		if gotCanceled != prevStale {
+			t.Fatalf("canceled lines fetch should return prev")
+		}
+
+		// 2) Placeholder /es/moventis/ca/lines triggers p.throttled(), stale prev route is reused on line error,
+		// progressive save happens after 5 loaded lines, and context cancellation mid-loop saves partial cache.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var sawProgressiveSave bool
+		loadedCount := 0
+		staleLineID := seeds[0].ID
+
+		res := refreshMovVallesStatic(ctx, cachePath, prevStale, func(ctx context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[]`), nil // parseMovLines returns errMovThrottled
+			}
+			// Fail staleLineID so it falls back to prevStale.Routes[staleLineID].
+			if strings.Contains(path, fmt.Sprintf("/GetTrayectos/%d/", staleLineID)) {
+				return nil, errors.New("upstream error")
+			}
+			// After 5 lines have loaded and progressive save ran, check cache file and cancel context.
+			if loadedCount == 5 {
+				if _, err := os.Stat(cachePath); err == nil {
+					sawProgressiveSave = true
+				}
+				cancel()
+				return nil, ctx.Err()
+			}
+			loadedCount++
+			return movVallesSampleTrayectosJSON("(e1) BARCELONA - SABADELL", 12839+loadedCount*10), nil
+		})
+		if p.stats.Throttled != 1 {
+			t.Fatalf("expected p.throttled() to be called on empty lines list, throttled=%d", p.stats.Throttled)
+		}
+		if !sawProgressiveSave {
+			t.Fatalf("expected progressive 5-line save to write %s", cachePath)
+		}
+		if len(res.Routes[staleLineID]) != 1 || res.Routes[staleLineID][0].Trayecto != 99 {
+			t.Fatalf("expected stale fallback route for line %d, got %+v", staleLineID, res.Routes[staleLineID])
+		}
+		if len(res.Routes) != 6 { // 1 stale fallback + 5 loaded before cancel
+			t.Fatalf("expected 6 routes in partial result after cancel, got %d", len(res.Routes))
+		}
+		if loadedDisk := loadMovVallesStaticCache(cachePath); loadedDisk == nil || len(loadedDisk.Routes) != 6 {
+			t.Fatalf("expected partial cache persisted on cancel, got %+v", loadedDisk)
+		}
+
+		// 3) Valid /es/moventis/ca/lines updates line metadata and fresh prev routes are reused with 0 GetTrayectos calls.
+		p.okStreak = 0
+		freshPrev := &movStatic{
+			FetchedAt: time.Now(),
+			Routes:    map[int][]movRoute{},
+		}
+		for _, seed := range seeds {
+			freshPrev.Routes[seed.ID] = []movRoute{{
+				LineID: seed.ID, Trayecto: 1, Desc: seed.Name,
+				Stops: []movStop{{ID: 12839, Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183}},
+			}}
+		}
+		trayectosCalls := 0
+		cachePath2 := filepath.Join(t.TempDir(), "valles_fresh.json")
+		res2 := refreshMovVallesStatic(context.Background(), cachePath2, freshPrev, func(ctx context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"ID_LINEA":"297","COD_LINEA":"e1","DESC_LINEA":"UPDATED E1","COLOR":"#0A8BA0","TEXT_COLOR":"#FFF"}]`), nil
+			}
+			trayectosCalls++
+			return nil, errors.New("unexpected GetTrayectos call")
+		})
+		if trayectosCalls != 0 {
+			t.Fatalf("fresh prev should reuse all routes without GetTrayectos calls, got %d", trayectosCalls)
+		}
+		if res2.Lines[297].Name != "UPDATED E1" || p.okStreak != 1 {
+			t.Fatalf("expected updated line metadata and p.ok(), line=%+v okStreak=%d", res2.Lines[297], p.okStreak)
+		}
+	})
+}
+
+func TestRunMovVallesStaticSyncBounded(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("DATA_DIR", tmpDir)
+
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	t.Cleanup(func() {
+		movLleidaInterurbanStatic.Store(prevInter)
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+	})
+
+	// Pre-seed a fresh complete cache file at movVallesCachePath() so no HTTP fetch is triggered.
+	seeds := movVallesAllSeedLines()
+	s := &movStatic{
+		FetchedAt: time.Now(),
+		Lines:     map[int]movLine{},
+		Routes:    map[int][]movRoute{},
+	}
+	for _, seed := range seeds {
+		s.Lines[seed.ID] = seed
+		s.Routes[seed.ID] = []movRoute{{
+			LineID: seed.ID, Trayecto: 1, Desc: seed.Name,
+			Stops: []movStop{
+				{ID: 12839, Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183, Km: 0},
+				{ID: 12840, Name: "Sabadell Centre", Lat: 41.546, Lon: 2.108, Km: 15},
+			},
+		}}
+	}
+	saveMovVallesStaticCache(movVallesCachePath(), s)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		runMovVallesStaticSync(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("runMovVallesStaticSync did not exit promptly on canceled context")
+	}
+
+	if v, ok := rtCatalog.Load(movVallesAgencyID); !ok || len(v.(*rtCatalogOp).Lines) != len(movVallesSeedLines) {
+		t.Fatalf("expected runMovVallesStaticSync to publish Vallès catalog from fresh cache")
 	}
 }
