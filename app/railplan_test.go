@@ -707,7 +707,7 @@ func TestApplyLiveRailDelays(t *testing.T) {
 	})
 }
 
-func importTestTimetable(t *testing.T, dir, agency string, files map[string]string) (*rtTimetable, string) {
+func importRailPlanTestTimetable(t *testing.T, dir, agency string, files map[string]string) (*rtTimetable, string) {
 	t.Helper()
 	zipPath := filepath.Join(dir, agency+".zip")
 	dbPath := filepath.Join(dir, agency+".db")
@@ -754,7 +754,7 @@ func TestRailLegsQuery(t *testing.T) {
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
 				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
 		}
-		tt, _ := importTestTimetable(t, t.TempDir(), "fgc", feed)
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "fgc", feed)
 
 		// Window crosses midnight in Europe/Madrid: 2026-05-12 22:30 -> 2026-05-13 02:00 CEST.
 		from := time.Date(2026, 5, 12, 22, 30, 0, 0, madrid).Unix()
@@ -805,7 +805,7 @@ func TestRailLegsQuery(t *testing.T) {
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
 				"WDAY,1,1,1,1,1,0,0,20250101,20251231\n",
 		}
-		tt, _ := importTestTimetable(t, t.TempDir(), "fgc", feed)
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "fgc", feed)
 
 		// Tuesday 2026-05-12 is outside 2025 calendar bounds -> runPass(true) fallback returns t_tue.
 		tueFrom := time.Date(2026, 5, 12, 8, 30, 0, 0, madrid).Unix()
@@ -851,7 +851,7 @@ func TestRailLegsQuery(t *testing.T) {
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
 				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
 		}
-		tt, _ := importTestTimetable(t, t.TempDir(), "gencat_bus", feed)
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "gencat_bus", feed)
 
 		mp := &movPoller{}
 		mp.snap.Store(&movSnapshot{
@@ -916,7 +916,7 @@ func setupRailPlanTestEnv(t *testing.T, agency string, feed map[string]string) *
 	dir := t.TempDir()
 	t.Setenv("ARRIBO_GTFS_DIR", dir)
 
-	tt, _ := importTestTimetable(t, dir, agency, feed)
+	tt, _ := importRailPlanTestTimetable(t, dir, agency, feed)
 	ctx := context.Background()
 	routes, err := tt.catalogRoutes(ctx)
 	if err != nil {
