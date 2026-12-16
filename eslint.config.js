@@ -3,8 +3,8 @@
  *
  * Deliberately conservative: correctness rules that catch real defects
  * (unreachable code, duplicate keys, NaN comparisons) rather than style
- * churn. The repo has no build step, so this is advisory tooling only —
- * `npm run lint` reports, `npm run test:syntax` remains the hard gate.
+ * churn. `npm run lint` runs with `--max-warnings 0` as a strict CI gate
+ * alongside `npm run test:syntax`.
  */
 const globals = require('globals');
 
@@ -43,9 +43,9 @@ module.exports = [
     rules: correctness
   },
 
-  // Maintenance scripts and tests: CommonJS on Node.
+  // ESLint config, maintenance scripts, and tests (including .cjs helpers): CommonJS on Node.
   {
-    files: ['scripts/**/*.js', 'test/**/*.js'],
+    files: ['eslint.config.js', 'scripts/**/*.js', 'test/**/*.js', 'test/**/*.cjs'],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'commonjs',
