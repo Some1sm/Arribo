@@ -1665,6 +1665,7 @@
   'plan.walkMaxDistLabel': 'Distancia máx. (metros)',
   'plan.accessibilityNote': 'Accesibilidad sin escalones según vehículo asignado.',
   'plan.savedTripsAria': 'Trayectos guardados',
+  'plan.resultsAria': 'Resultados de itinerarios',
   'plan.emptyTitle': '¿Adónde quieres ir?',
   'plan.emptyDesc': 'Introduce un origen y un destino en Cataluña para calcular la ruta más rápida en bus, tren, metro o tranvía.',
   'plan.scrollHint': '↕ Desliza para ver todas las opciones',

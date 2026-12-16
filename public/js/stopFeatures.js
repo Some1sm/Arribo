@@ -572,12 +572,12 @@
         const distLabel = s.distanceMeters >= 1000 ? `${(s.distanceMeters / 1000).toFixed(1)} km` : `${s.distanceMeters} m`;
 
         return `
-          <div class="landing-nearby-card" role="button" tabindex="0" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
+          <div class="landing-nearby-card" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
             <div class="landing-nearby-card-header">
-              <div>
-                <div class="landing-nearby-title">${this.esc(s.name)}</div>
-                <div class="landing-nearby-code">${agencyTag}<span>${this.esc(t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></div>
-              </div>
+              <button type="button" class="landing-nearby-card-main" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
+                <span class="landing-nearby-title">${this.esc(s.name)}</span>
+                <span class="landing-nearby-code">${agencyTag}<span>${this.esc(t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></span>
+              </button>
               <span class="nearby-dist-badge">🚶 ${this.esc(distLabel)} • ${this.esc(s.walkingMinutes)} min</span>
             </div>
             <div class="landing-nearby-lines">${linePills}</div>

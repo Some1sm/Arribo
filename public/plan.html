@@ -119,17 +119,17 @@
       <div class="plan-search-box" id="plan-search-box">
         <!-- Compact Summary Header (displayed after search on mobile) -->
         <div class="plan-trip-summary" id="plan-trip-summary" style="display:none;">
-          <div class="trip-summary-content" id="btn-expand-search" role="button" tabindex="0" title="Prem per modificar origen o destinació" data-i18n-title="plan.summaryExpandTitle">
-            <div class="trip-summary-line">
+          <button type="button" class="trip-summary-content" id="btn-expand-search" title="Prem per modificar origen o destinació" data-i18n-title="plan.summaryExpandTitle">
+            <span class="trip-summary-line">
               <span class="trip-summary-dot dot-origin"></span>
               <span class="trip-summary-text" id="trip-summary-from" data-i18n="plan.summaryFromDefault">Origen</span>
-            </div>
-            <div class="trip-summary-arrow">➔</div>
-            <div class="trip-summary-line">
+            </span>
+            <span class="trip-summary-arrow">➔</span>
+            <span class="trip-summary-line">
               <span class="trip-summary-dot dot-dest"></span>
               <span class="trip-summary-text" id="trip-summary-to" data-i18n="plan.summaryToDefault">Destinació</span>
-            </div>
-          </div>
+            </span>
+          </button>
           <button type="button" class="btn-trip-edit" id="btn-trip-edit" title="Modificar adreces" data-i18n-title="plan.summaryEditTitle">
             <span data-i18n="plan.summaryEdit">✏️ Canviar</span>
           </button>
@@ -306,7 +306,7 @@
 
       <!-- Results List Wrapper -->
       <div class="plan-results-wrapper">
-        <div class="plan-results-area" id="page-planner-results" tabindex="0">
+        <div class="plan-results-area" id="page-planner-results" tabindex="0" role="region" aria-label="Resultats d'itineraris" data-i18n-aria-label="plan.resultsAria">
           <div style="text-align:center; padding:3rem 1rem; color:var(--text-secondary);">
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" style="margin-bottom:0.75rem;"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <div style="font-weight:700; font-size:1rem; color:var(--text-primary); margin-bottom:0.35rem;" data-i18n="plan.emptyTitle">On vols anar?</div>

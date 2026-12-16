@@ -398,16 +398,18 @@
       <!-- Multi-City Line Selector Bar & Return to Hub -->
       <section class="line-selector-section" data-i18n-aria-label="line.selectorAria" aria-label="Selector de línia i ciutat">
         <div class="line-selector-card">
-          <div class="line-selector-current" id="line-selector-current-info" data-i18n-title="line.changeLineHint" title="Fes clic per canviar de línia">
-            <span class="line-badge-hero" id="active-line-badge" style="background:var(--c10-primary);">--</span>
-            <div class="line-selector-info">
-              <div class="line-selector-city-tag">
-                <span class="city-dot"></span>
-                <span id="active-line-city-name">Xarxa de Transport</span>
-              </div>
-              <h1 class="line-selector-title" id="active-line-title">Carregant línia...</h1>
-            </div>
-          </div>
+          <h1 class="line-selector-heading">
+            <button type="button" class="line-selector-current" id="line-selector-current-info" data-i18n-title="line.changeLineHint" title="Fes clic per canviar de línia">
+              <span class="line-badge-hero" id="active-line-badge" style="background:var(--c10-primary);">--</span>
+              <span class="line-selector-info">
+                <span class="line-selector-city-tag">
+                  <span class="city-dot"></span>
+                  <span id="active-line-city-name">Xarxa de Transport</span>
+                </span>
+                <span class="line-selector-title" id="active-line-title">Carregant línia...</span>
+              </span>
+            </button>
+          </h1>
 
           <div class="line-selector-actions">
             <button type="button" class="btn-star-fav btn-line-fav" id="btn-active-line-fav" aria-pressed="false" data-i18n-title="line.favAddTitle" title="Afegir / treure de línies preferides" data-i18n-aria-label="line.favAria" aria-label="Afegir a línies preferides">

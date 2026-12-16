@@ -10346,3 +10346,253 @@ body.network-map-fullscreen-open { overflow: hidden; }
   transform: none !important;
 }
 
+/* ======================================================== */
+/* NATIVE BUTTON CARDS & SIBLING ACTIONS (WCAG 2.2)         */
+/* ======================================================== */
+button.line-selector-current,
+button.line-grid-card,
+button.landing-stop-card,
+button.trip-summary-content,
+.landing-line-card-main,
+.landing-fav-card-main,
+.landing-nearby-card-main,
+.schematic-station-btn,
+.schematic-bus-chip-main,
+.stop-row-main,
+.planner-itinerary-select-btn {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.line-selector-current {
+  background: transparent;
+  border: 0;
+  min-height: 32px;
+}
+
+button.line-grid-card,
+button.landing-stop-card {
+  width: 100%;
+  min-height: 32px;
+}
+
+button.trip-summary-content {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 32px;
+  border-radius: var(--radius-xs);
+}
+
+.landing-line-card {
+  overflow: visible;
+}
+
+.schematic-station-item,
+.schematic-bus-chip,
+.stop-row-item,
+.planner-itinerary-card {
+  position: relative;
+}
+
+.planner-itinerary-card {
+  cursor: pointer;
+}
+
+.landing-line-card-main,
+.landing-fav-card-main,
+.landing-nearby-card-main,
+.schematic-station-btn,
+.schematic-bus-chip-main,
+.stop-row-main,
+.planner-itinerary-select-btn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.landing-line-card-main::after,
+.landing-fav-card-main::after,
+.landing-nearby-card-main::after,
+.schematic-station-btn::after,
+.schematic-bus-chip-main::after,
+.stop-row-main::after,
+.planner-itinerary-select-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.landing-line-card-main {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  border-radius: var(--radius-lg);
+}
+
+.landing-fav-card-main,
+.landing-nearby-card-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+
+.schematic-station-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 32px;
+}
+
+.schematic-bus-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+
+.stop-row-main {
+  min-height: 32px;
+}
+
+.stop-row-left > .stop-row-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.planner-itinerary-select-btn {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+}
+
+.planner-itinerary-select-btn .planner-card-header {
+  width: 100%;
+}
+
+.line-selector-title,
+.line-card-name,
+.line-card-sub,
+.landing-line-info,
+.landing-line-title,
+.landing-fav-title,
+.landing-fav-code,
+.landing-nearby-title,
+.landing-nearby-code,
+.schematic-stop-meta,
+.stop-row-name,
+.stop-row-zone {
+  display: block;
+}
+
+.landing-line-arrow,
+.schematic-node-col {
+  pointer-events: none;
+}
+
+/* Sibling secondary actions sit above stretched primary card overlays */
+.landing-line-card .btn-line-card-fav,
+.landing-line-card .btn-fav-remove,
+.landing-fav-card .btn-fav-remove,
+.landing-nearby-card .nearby-line-jump,
+.schematic-station-item .schematic-docked-buses-container,
+.schematic-bus-chip .btn-share-bus,
+.stop-row-item .btn-inspect-stop,
+.planner-itinerary-card .planner-itinerary-notices a,
+.planner-itinerary-card .btn-start-guided-nav,
+.planner-itinerary-card .btn-view-itinerary-map {
+  position: relative;
+  z-index: 2;
+}
+
+.btn-line-card-fav,
+.btn-fav-remove,
+.btn-share-bus,
+.btn-inspect-stop,
+.nearby-line-jump,
+.btn-start-guided-nav {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn-line-card-fav,
+.btn-fav-remove {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+button.line-selector-current:focus-visible,
+button.line-grid-card:focus-visible,
+button.landing-stop-card:focus-visible,
+button.trip-summary-content:focus-visible,
+.landing-line-card-main:focus-visible,
+.btn-line-card-fav:focus-visible,
+.btn-fav-remove:focus-visible,
+.landing-fav-card-main:focus-visible,
+.landing-nearby-card-main:focus-visible,
+.nearby-line-jump:focus-visible,
+.schematic-station-btn:focus-visible,
+.schematic-bus-chip-main:focus-visible,
+.btn-share-bus:focus-visible,
+.stop-row-main:focus-visible,
+.btn-inspect-stop:focus-visible,
+.planner-itinerary-select-btn:focus-visible,
+.btn-start-guided-nav:focus-visible,
+.btn-view-itinerary-map:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.plan-results-area:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  button.line-selector-current,
+  button.line-grid-card,
+  button.landing-stop-card,
+  button.trip-summary-content,
+  .landing-line-card-main,
+  .landing-fav-card-main,
+  .landing-nearby-card-main,
+  .schematic-station-btn,
+  .schematic-bus-chip-main,
+  .stop-row-main,
+  .planner-itinerary-select-btn,
+  .btn-line-card-fav,
+  .btn-fav-remove {
+    min-height: 40px;
+  }
+
+  .btn-line-card-fav,
+  .btn-fav-remove {
+    min-width: 40px;
+  }
+}
+
+.line-selector-heading {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  display: contents;
+}
+

@@ -1665,6 +1665,7 @@
   'plan.walkMaxDistLabel': 'Max distance (metres)',
   'plan.accessibilityNote': 'Step-free accessibility depends on the assigned vehicle.',
   'plan.savedTripsAria': 'Saved trips',
+  'plan.resultsAria': 'Itinerary results',
   'plan.emptyTitle': 'Where do you want to go?',
   'plan.emptyDesc': 'Enter an origin and a destination in Catalonia to find the fastest route by bus, train, metro or tram.',
   'plan.scrollHint': '↕ Swipe to see all options',
