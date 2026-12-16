@@ -456,6 +456,57 @@ func TestAmbMultiCatalogMatchingAndGencatCodeParse(t *testing.T) {
 	}
 }
 
+func TestAmbSpatialDisambiguationForCollidingGencatDisplayCodes(t *testing.T) {
+	now := time.Now()
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		Lines: []rtRoute{
+			{Code: "0101", DisplayCode: "e1", Name: "Sabadell - Barcelona", Color: "#7CBA07", RouteIDs: []string{"R_E1_SAB"}},
+			{Code: "0102", DisplayCode: "e1", Name: "Tarragona - El Vendrell", Color: "#7CBA07", RouteIDs: []string{"R_E1_TAR"}},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"0101": {Code: "0101", Directions: []rtLineDirection{{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.422, Lon: 2.187}}}}},
+			"0102": {Code: "0102", Directions: []rtLineDirection{{DirectionID: 0, Headsign: "El Vendrell", Stops: []rtLineStop{{Lat: 41.119, Lon: 1.245}, {Lat: 41.220, Lon: 1.535}}}}},
+		},
+	})
+	t.Cleanup(func() { rtCatalog.Delete(gencatBusAgencyID) })
+
+	p := &ambVehPoller{}
+	p.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"e1": {
+			{Line: "e1", Dir: 1, Lat: 41.545, Lon: 2.109, VehID: "sab_e1", ObservedAt: now},
+			{Line: "e1", Dir: 1, Lat: 41.120, Lon: 1.246, VehID: "tar_e1", ObservedAt: now},
+		},
+	}})
+	ambVehLive.Store(p)
+	t.Cleanup(func() { ambVehLive.Store(nil) })
+
+	all := ambCatalogVehicles(now, nil)
+	if len(all) != 2 {
+		t.Fatalf("want 2 matched e1 buses, got %d (%s)", len(all), toJSON(all))
+	}
+	byVeh := map[string]*Obj{}
+	for _, raw := range all {
+		o := raw.(*Obj)
+		byVeh[o.Str("vehicleId")] = o
+	}
+	if byVeh["sab_e1"].Str("lineRef") != "gencat_bus:0101" || byVeh["sab_e1"].Str("lineCode") != "e1" {
+		t.Errorf("sab_e1 matched wrong route: %s", toJSON(byVeh["sab_e1"]))
+	}
+	if byVeh["tar_e1"].Str("lineRef") != "gencat_bus:0102" || byVeh["tar_e1"].Str("lineCode") != "e1" {
+		t.Errorf("tar_e1 matched wrong route: %s", toJSON(byVeh["tar_e1"]))
+	}
+
+	// Single-line lookup by unique GTFS key must return only the matching corridor's bus.
+	sabBuses, _ := ambLineBuses(gencatBusAgencyID, "0101", "both", now)
+	if len(sabBuses) != 1 || sabBuses[0].(*Obj).Str("vehicleId") != "sab_e1" || sabBuses[0].(*Obj).Str("lineCode") != "e1" {
+		t.Fatalf("ambLineBuses(gencat_bus, 0101) = %s, want only sab_e1", toJSON(sabBuses))
+	}
+	tarBuses, _ := ambLineBuses(gencatBusAgencyID, "0102", "both", now)
+	if len(tarBuses) != 1 || tarBuses[0].(*Obj).Str("vehicleId") != "tar_e1" || tarBuses[0].(*Obj).Str("lineCode") != "e1" {
+		t.Fatalf("ambLineBuses(gencat_bus, 0102) = %s, want only tar_e1", toJSON(tarBuses))
+	}
+}
+
 func TestAmbStationaryAndProgressFields(t *testing.T) {
 	rt1 := movRoute{LineID: 53, Trayecto: 1, Dest: "BCN", Stops: []movStop{
 		{ID: 7340, Name: "Hospital", Lat: 41.555, Lon: 2.428, Km: 0},

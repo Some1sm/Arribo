@@ -1337,7 +1337,15 @@ class TransitApp {
   railCatalogLine(lineId) {
     if (!window.TransitUtils?.isRailLineId?.(lineId)) return undefined;
     const want = String(lineId).toLowerCase();
-    return (this.catalogAllLines || []).find(l => String(l.lineRef || '').toLowerCase() === want);
+    const lines = this.catalogAllLines || [];
+    const exact = lines.find(l => String(l.lineRef || '').toLowerCase() === want);
+    if (exact) return exact;
+    if (want.startsWith('gencat_bus:')) {
+      const legacyCode = want.slice('gencat_bus:'.length);
+      const matches = lines.filter(l => l && l.agencyId === 'gencat_bus' && String(l.code || '').toLowerCase() === legacyCode);
+      if (matches.length === 1) return matches[0];
+    }
+    return undefined;
   }
 
   /** Catalog line for a line id or code, for badges outside the catalog lists. */
@@ -1785,13 +1793,14 @@ class TransitApp {
 
     grid.innerHTML = this.favoriteLines.map(fav => {
       const liveMeta = this.catalogLine?.(fav.id) || this.railCatalogLine?.(fav.id) || fav;
+      const openId = liveMeta.lineRef || fav.id;
       const code = liveMeta.code || fav.code || fav.id;
       const name = liveMeta.name || fav.name || code;
       const agency = liveMeta.agency || fav.agency || '';
       const sub = liveMeta.mode || (liveMeta.directions ? t('common.directions', { n: liveMeta.directions.length }) : '');
       return `
-        <div class="landing-line-card landing-fav-line-card" data-line-id="${this.esc(fav.id)}">
-          <button type="button" class="landing-line-card-main" data-line-id="${this.esc(fav.id)}" title="${this.esc(t('landing.followLine', { code }))}">
+        <div class="landing-line-card landing-fav-line-card" data-line-id="${this.esc(openId)}">
+          <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(t('landing.followLine', { code }))}">
             <span class="landing-line-badge"${this.lineAttr(liveMeta)}>${this.esc(code)}</span>
             <span class="landing-line-info">
               <span class="landing-line-title">${this.esc(name)}</span>

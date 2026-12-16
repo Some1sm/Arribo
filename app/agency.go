@@ -1,7 +1,5 @@
 package main
 
-import "strings"
-
 // Operators Arribo tracks. Phase 1 of the Catalonia plan
 // (docs/catalonia-review/REPORT.md): line resolution goes through this list
 // instead of hard-coding Mataró, so a second operator (Rodalies, FGC) is a
@@ -203,51 +201,77 @@ func profileMidpoint(prof *rtLineProfile) (float64, float64, bool) {
 	return p[0], p[1], true
 }
 
+// profileStopPoints returns all non-zero stop coordinates across directions of
+// prof, falling back to profileSamplePoints when stops are absent.
+func profileStopPoints(prof *rtLineProfile) [][2]float64 {
+	if prof == nil || len(prof.Directions) == 0 {
+		return nil
+	}
+	var pts [][2]float64
+	for _, d := range prof.Directions {
+		for _, st := range d.Stops {
+			if st.Lat == 0 && st.Lon == 0 {
+				continue
+			}
+			pts = append(pts, [2]float64{st.Lat, st.Lon})
+		}
+	}
+	if len(pts) > 0 {
+		return pts
+	}
+	return profileSamplePoints(prof)
+}
+
 // recordDedicatedBus registers a non-gencat_bus bus line's normalized code and
-// representative endpoints/midpoint so overlapping Generalitat interurban copies
-// (e.g. gencat_bus:C10 duplicating moventis:C-10, or gencat_bus:e11.2 duplicating
-// moventis:e11.2) are hidden from the rider catalog without shadowing unrelated
-// towns that reuse generic codes like L1.
+// stop coordinates so overlapping Generalitat interurban copies (e.g.
+// gencat_bus C10 duplicating moventis:C-10, or gencat_bus N82 duplicating
+// sagales:N82) are hidden from the rider catalog without shadowing unrelated
+// towns that reuse generic codes like L1, L11, or L33.
 func recordDedicatedBus(idx map[string][][2]float64, agencyID, code string, prof *rtLineProfile) {
-	pts := profileSamplePoints(prof)
+	pts := profileStopPoints(prof)
 	if len(pts) == 0 {
 		// Never shadow unrelated gencat_bus lines across Catalonia when a
 		// dedicated operator line has no geometry to prove geographic overlap.
 		return
 	}
-	add := func(c string) {
-		norm := ambNormLine(c)
-		if norm == "" {
-			return
-		}
-		idx[norm] = append(idx[norm], pts...)
+	norm := ambNormLine(code)
+	if norm == "" {
+		return
 	}
-	add(code)
-	// For city-prefixed atm_urban codes (e.g. "FIG-L1"), also index the local
-	// suffix ("L1") at the exact city coordinates.
-	if agencyID == atmUrbanAgencyID {
-		if dash := strings.IndexByte(code, '-'); dash > 0 && dash+1 < len(code) {
-			add(code[dash+1:])
-		}
-	}
+	idx[norm] = append(idx[norm], pts...)
 }
 
-func isGencatBusDuplicate(code string, prof *rtLineProfile, dedicated map[string][][2]float64) bool {
-	norm := ambNormLine(code)
+// isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
+// registered dedicated bus line with the same normalized rider display code.
+// To prevent neighboring-town shadowing (e.g. Vila-seca L11/L33 vs Reus ~6 km
+// away, or El Vendrell L1/L2 vs Calafell), it requires either at least two
+// representative sample points within 2.0 km or a stop-level overlap within
+// 0.5 km.
+func isGencatBusDuplicate(displayCode string, prof *rtLineProfile, dedicated map[string][][2]float64) bool {
+	norm := ambNormLine(displayCode)
 	pts, ok := dedicated[norm]
-	if !ok {
+	if !ok || len(pts) == 0 {
 		return false
 	}
-	if len(pts) == 0 {
-		return true
+	candSamples := profileSamplePoints(prof)
+	if len(candSamples) == 0 {
+		return false
 	}
-	candPts := profileSamplePoints(prof)
-	if len(candPts) == 0 {
-		return true
-	}
-	for _, cp := range candPts {
+	matchedSamples := 0
+	for _, cp := range candSamples {
 		for _, dp := range pts {
-			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= 15.0 {
+			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= 2.0 {
+				matchedSamples++
+				break
+			}
+		}
+	}
+	if matchedSamples >= 2 {
+		return true
+	}
+	for _, cp := range profileStopPoints(prof) {
+		for _, dp := range pts {
+			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= 0.5 {
 				return true
 			}
 		}
@@ -266,12 +290,13 @@ func railCatalog() (lines []any, ops []any) {
 		emitted := 0
 		for _, r := range op.Lines {
 			prof, hasProfile := op.Profiles[r.Code]
-			mode := routeModeFor(info, r.Code)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(r.Code, prof, dedicatedBus) {
+			disp := r.displayCode()
+			mode := routeModeFor(info, disp)
+			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, r.Code, prof)
+				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 			var color, ink any = nil, nil
 			if r.Color != "" {
@@ -280,11 +305,11 @@ func railCatalog() (lines []any, ops []any) {
 			if r.TextColor != "" {
 				ink = r.TextColor
 			}
-			// lineRef opens the line view (/api/line/<agency>:<code>);
+			// lineRef opens the line view (/api/line/<agency>:<key>);
 			// openable says a line profile exists to draw it.
 			lines = append(lines, O(
-				"id", r.Code, "code", r.Code, "name", r.Name, "color", color, "textColor", ink,
-				"agency", info.Name, "agencyId", info.ID, "group", info.ID, "mode", catalogLineModeLabel(info, r.Code),
+				"id", r.Code, "code", disp, "name", r.Name, "color", color, "textColor", ink,
+				"agency", info.Name, "agencyId", info.ID, "group", info.ID, "mode", catalogLineModeLabel(info, disp),
 				"directions", []any{}, "trackable", false,
 				"lineRef", info.ID+":"+r.Code, "openable", hasProfile,
 			))

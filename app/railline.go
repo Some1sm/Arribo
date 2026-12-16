@@ -44,6 +44,21 @@ func railLineRef(lineID any) (info operatorInfo, op *rtCatalogOp, code string, o
 				return o, c, r.Code, true
 			}
 		}
+		// Fallback for legacy gencat_bus:<riderCode> bookmarks/URLs when a
+		// single unique route matches that display code.
+		if o.ID == gencatBusAgencyID {
+			var matchCode string
+			matches := 0
+			for _, r := range c.Lines {
+				if strings.EqualFold(r.displayCode(), want) {
+					matchCode = r.Code
+					matches++
+				}
+			}
+			if matches == 1 {
+				return o, c, matchCode, true
+			}
+		}
 		return
 	}
 	return
@@ -258,9 +273,13 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		source = "reus_bus_predictions"
 	}
 
+	disp := route.displayCode()
+	if disp == "" {
+		disp = code
+	}
 	name := route.Name
 	if name == "" {
-		name = code
+		name = disp
 	}
 	var turnaround any
 	if info.ID == movAgencyID && len(buses) == 0 && !isBoth {
@@ -275,14 +294,14 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	return O(
 		"lineId", ref,
 		"id", ref,
-		"code", code,
+		"code", disp,
 		"name", name,
 		"color", color,
 		"textColor", ink,
 		"agency", info.Name,
 		"agencyId", info.ID,
 		"group", info.ID,
-		"mode", catalogLineModeLabel(info, code),
+		"mode", catalogLineModeLabel(info, disp),
 		"direction", direction,
 		"directionName", directionName,
 		"directions", directions,
@@ -626,7 +645,14 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 		} else {
 			log.Printf("[RailLine] stats query failed for %s:%s: %v", info.ID, code, err)
 		}
-		res.json(O("success", true, "lineId", info.ID+":"+code, "code", code, "hoursMonitored", 24.0, "stats", stats))
+		disp := code
+		for _, r := range op.Lines {
+			if r.Code == code {
+				disp = r.displayCode()
+				break
+			}
+		}
+		res.json(O("success", true, "lineId", info.ID+":"+code, "code", disp, "hoursMonitored", 24.0, "stats", stats))
 	case "departures":
 		s.railDepartures(q, res, info, op, code)
 	case "eta":
