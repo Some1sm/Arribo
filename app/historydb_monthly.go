@@ -5,6 +5,7 @@ package main
 import (
 	"log"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -45,20 +46,18 @@ func pct1(n any, total float64) float64 { return jsRound(jsNumber(n)*1000/total)
 func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
-	hv, err := h.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL, startTs, endTs)
+	hv, err := h.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", startTs, endTs)
 	if err != nil {
 		return nil, err
 	}
-	hasVisitsCount := 0.0
-	if hv != nil {
-		hasVisitsCount = jsNumber(or(hv.Get("c"), 0.0))
-	}
-	useVisits := hasVisitsCount > 0
+	useVisits := hv != nil
 	tbl, tsCol, scopeSQL, which, basis := "delay_logs", "timestamp", mataroScopeSQL, "logs", "delay_logs"
 	if useVisits {
 		tbl, tsCol, scopeSQL, which, basis = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits", "stop_visits"
 	}
-	sf, err := h.serviceFilter(serviceFilterOpts{since: startTs, until: math.Min(float64(nowMs()), endTs), tables: []string{which}})
+	now := float64(nowMs())
+	effectiveEndTs := math.Min(now, endTs)
+	sf, err := h.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
 	if err != nil {
 		return nil, err
 	}
@@ -68,27 +67,131 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	}
 	where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
 
-	sumRow, err := h.get(`
+	type monthlyAgg struct {
+		cnt        float64
+		delaySum   float64
+		maxDelay   float64
+		hasMax     bool
+		onTime     float64
+		early      float64
+		late       float64
+		severeLate float64
+	}
+	addAgg := func(a *monthlyAgg, cnt, delaySum, maxDelay, onTime, early, late, severe float64, hasMax bool) {
+		a.cnt += cnt
+		a.delaySum += delaySum
+		if hasMax && (!a.hasMax || maxDelay > a.maxDelay) {
+			a.maxDelay = maxDelay
+			a.hasMax = true
+		}
+		a.onTime += onTime
+		a.early += early
+		a.late += late
+		a.severeLate += severe
+	}
+
+	type monthlyLineAgg struct {
+		lineCode any
+		agg      monthlyAgg
+	}
+	type monthlyHourAgg struct {
+		hourStr string
+		agg     monthlyAgg
+	}
+	type monthlyStopAgg struct {
+		stopName any
+		lines    map[string]struct{}
+		agg      monthlyAgg
+	}
+
+	var overall monthlyAgg
+	monitoredLines := map[string]struct{}{}
+	lineAggs := map[string]*monthlyLineAgg{}
+	hourAggs := map[string]*monthlyHourAgg{}
+	stopAggs := map[string]*monthlyStopAgg{}
+	activeFeedHourKeys := map[string]struct{}{}
+
+	err = h.each(`
         SELECT
-          COUNT(*) as totalVisits,
-          COUNT(DISTINCT line_code) as monitoredLinesCount,
-          AVG(delay_mins) as networkAvgDelay,
-          MAX(delay_mins) as networkMaxDelay,
+          line_code as lineCode,
+          stop_name as stopName,
+          substr(madrid_datetime(`+tsCol+`), 1, 13) as hourKey,
+          COUNT(*) as cnt,
+          SUM(delay_mins) as delaySum,
+          MAX(delay_mins) as maxDelay,
           SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
+          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+          MAX(CASE WHEN `+tsCol+` < ? THEN 1 ELSE 0 END) as inFeedWindow
         FROM `+tbl+`
         `+where+`
-      `, startTs, endTs)
+        GROUP BY line_code, stop_name, hourKey
+      `, []any{effectiveEndTs, startTs, endTs}, func(_ []string, vals []any) bool {
+		lineCode := vals[0]
+		stopName := vals[1]
+		hourKey := ""
+		if s, ok := vals[2].(string); ok {
+			hourKey = s
+		}
+		hourStr := "00"
+		if len(hourKey) >= 13 {
+			hourStr = hourKey[11:13]
+		}
+		cnt := jsNumber(or(vals[3], 0.0))
+		delaySum := jsNumber(or(vals[4], 0.0))
+		hasMax := !isNullish(vals[5])
+		maxDelay := jsNumber(or(vals[5], 0.0))
+		onTime := jsNumber(or(vals[6], 0.0))
+		early := jsNumber(or(vals[7], 0.0))
+		late := jsNumber(or(vals[8], 0.0))
+		severe := jsNumber(or(vals[9], 0.0))
+		inFeed := jsNumber(or(vals[10], 0.0)) > 0
+
+		addAgg(&overall, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
+		if !isNullish(lineCode) {
+			monitoredLines[valueKey(lineCode)] = struct{}{}
+		}
+
+		lk := valueKey(lineCode)
+		la := lineAggs[lk]
+		if la == nil {
+			la = &monthlyLineAgg{lineCode: lineCode}
+			lineAggs[lk] = la
+		}
+		addAgg(&la.agg, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
+
+		ha := hourAggs[hourStr]
+		if ha == nil {
+			ha = &monthlyHourAgg{hourStr: hourStr}
+			hourAggs[hourStr] = ha
+		}
+		addAgg(&ha.agg, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
+
+		sk := valueKey(stopName)
+		sa := stopAggs[sk]
+		if sa == nil {
+			sa = &monthlyStopAgg{stopName: stopName, lines: map[string]struct{}{}}
+			stopAggs[sk] = sa
+		}
+		addAgg(&sa.agg, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
+		if s, ok := lineCode.(string); ok {
+			sa.lines[s] = struct{}{}
+		} else if !isNullish(lineCode) {
+			sa.lines[jsString(lineCode)] = struct{}{}
+		}
+
+		if inFeed && hourKey != "" {
+			activeFeedHourKeys[hourKey] = struct{}{}
+		}
+		return true
+	})
 	if err != nil {
 		return nil, err
 	}
-	if sumRow == nil {
-		sumRow = O()
-	}
-	totalVisits := jsNumber(or(sumRow.Get("totalVisits"), 0.0))
-	share := func(n any) any {
+
+	totalVisits := overall.cnt
+	share := func(n float64) any {
 		if totalVisits > 0 {
 			return pct1(n, totalVisits)
 		}
@@ -96,125 +199,126 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	}
 	var avgDelay, maxDelay any
 	if totalVisits > 0 {
-		avgDelay = jsRound(jsNumber(or(sumRow.Get("networkAvgDelay"), 0.0))*10) / 10
-		maxDelay = coalesce(sumRow.Get("networkMaxDelay"), nil)
+		avgDelay = jsRound((overall.delaySum/totalVisits)*10) / 10
+		if overall.hasMax {
+			maxDelay = overall.maxDelay
+		}
 	}
 	summary := O(
 		"totalVisits", totalVisits,
-		"monitoredLinesCount", or(sumRow.Get("monitoredLinesCount"), 0.0),
+		"monitoredLinesCount", float64(len(monitoredLines)),
 		"avgDelayMins", avgDelay,
 		"maxDelayMins", maxDelay,
-		"onTimePct", share(sumRow.Get("onTimeCount")),
-		"earlyPct", share(sumRow.Get("earlyCount")),
-		"latePct", share(sumRow.Get("lateCount")),
-		"severeLatePct", share(sumRow.Get("severeLateCount")),
+		"onTimePct", share(overall.onTime),
+		"earlyPct", share(overall.early),
+		"latePct", share(overall.late),
+		"severeLatePct", share(overall.severeLate),
 		"basis", basis,
 	)
 
-	lineRows, err := h.all(`
-        SELECT
-          line_code as lineCode,
-          COUNT(*) as visitCount,
-          AVG(delay_mins) as avgDelayMins,
-          MAX(delay_mins) as maxDelayMins,
-          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
-        FROM `+tbl+`
-        `+where+`
-        GROUP BY line_code
-        ORDER BY line_code ASC
-      `, startTs, endTs)
-	if err != nil {
-		return nil, err
-	}
-	pctOr0 := func(n any, v float64) float64 {
+	pctOr0 := func(n, v float64) float64 {
 		if v > 0 {
 			return pct1(n, v)
 		}
 		return 0
 	}
+	lineList := make([]*monthlyLineAgg, 0, len(lineAggs))
+	for _, la := range lineAggs {
+		lineList = append(lineList, la)
+	}
+	sort.Slice(lineList, func(i, j int) bool {
+		return sqlValCmp(lineList[i].lineCode, lineList[j].lineCode) < 0
+	})
 	linesPunctuality := []any{}
-	for _, r := range lineRows {
-		v := jsNumber(or(r.Get("visitCount"), 0.0))
+	for _, la := range lineList {
+		v := la.agg.cnt
+		maxD := 0.0
+		if la.agg.hasMax {
+			maxD = la.agg.maxDelay
+		}
 		linesPunctuality = append(linesPunctuality, O(
-			"lineCode", r.Get("lineCode"),
+			"lineCode", la.lineCode,
 			"visitCount", v,
-			"avgDelayMins", jsRound(jsNumber(or(r.Get("avgDelayMins"), 0.0))*10)/10,
-			"maxDelayMins", or(r.Get("maxDelayMins"), 0.0),
-			"onTimePct", pctOr0(r.Get("onTimeCount"), v),
-			"earlyPct", pctOr0(r.Get("earlyCount"), v),
-			"latePct", pctOr0(r.Get("lateCount"), v),
-			"severeLatePct", pctOr0(r.Get("severeLateCount"), v),
+			"avgDelayMins", jsRound((la.agg.delaySum/v)*10)/10,
+			"maxDelayMins", maxD,
+			"onTimePct", pctOr0(la.agg.onTime, v),
+			"earlyPct", pctOr0(la.agg.early, v),
+			"latePct", pctOr0(la.agg.late, v),
+			"severeLatePct", pctOr0(la.agg.severeLate, v),
 		))
 	}
 
-	hourRows, err := h.all(`
-        SELECT
-          madrid_hour(`+tsCol+`) as hourStr,
-          COUNT(*) as visitCount,
-          AVG(delay_mins) as avgDelayMins,
-          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount
-        FROM `+tbl+`
-        `+where+`
-        GROUP BY hourStr
-        ORDER BY hourStr ASC
-      `, startTs, endTs)
-	if err != nil {
-		return nil, err
+	hourList := make([]*monthlyHourAgg, 0, len(hourAggs))
+	for _, ha := range hourAggs {
+		hourList = append(hourList, ha)
 	}
+	sort.Slice(hourList, func(i, j int) bool {
+		return hourList[i].hourStr < hourList[j].hourStr
+	})
 	hourlyPunctuality := []any{}
-	for _, r := range hourRows {
-		v := jsNumber(or(r.Get("visitCount"), 0.0))
-		hNum := parseIntJS(r.Get("hourStr"))
+	for _, ha := range hourList {
+		v := ha.agg.cnt
+		hNum := parseIntJS(ha.hourStr)
 		hs := padStart(numToString(hNum), 2, "0")
 		hourlyPunctuality = append(hourlyPunctuality, O(
 			"hour", hNum,
 			"hourLabel", hs+":00 - "+hs+":59",
 			"visitCount", v,
-			"avgDelayMins", jsRound(jsNumber(or(r.Get("avgDelayMins"), 0.0))*10)/10,
-			"onTimePct", pctOr0(r.Get("onTimeCount"), v),
-			"earlyPct", pctOr0(r.Get("earlyCount"), v),
-			"latePct", pctOr0(r.Get("lateCount"), v),
-			"severeLatePct", pctOr0(r.Get("severeLateCount"), v),
+			"avgDelayMins", jsRound((ha.agg.delaySum/v)*10)/10,
+			"onTimePct", pctOr0(ha.agg.onTime, v),
+			"earlyPct", pctOr0(ha.agg.early, v),
+			"latePct", pctOr0(ha.agg.late, v),
+			"severeLatePct", pctOr0(ha.agg.severeLate, v),
 		))
 	}
 
-	worstRows, err := h.all(`
-        SELECT
-          stop_name as stopName,
-          COUNT(DISTINCT line_code) as linesCount,
-          GROUP_CONCAT(DISTINCT line_code) as linesServed,
-          COUNT(*) as visitCount,
-          AVG(delay_mins) as avgDelayMins,
-          MAX(delay_mins) as maxDelayMins,
-          ROUND((SUM(CASE WHEN `+onTimeSQL+` THEN 1.0 ELSE 0.0 END) / COUNT(*)) * 100, 1) as onTimePct,
-          ROUND((SUM(CASE WHEN `+earlySQL+` THEN 1.0 ELSE 0.0 END) / COUNT(*)) * 100, 1) as earlyPct,
-          ROUND((SUM(CASE WHEN `+lateSQL+` THEN 1.0 ELSE 0.0 END) / COUNT(*)) * 100, 1) as latePct,
-          ROUND((SUM(CASE WHEN `+severeLateSQL+` THEN 1.0 ELSE 0.0 END) / COUNT(*)) * 100, 1) as severeLatePct
-        FROM `+tbl+`
-        `+where+`
-        GROUP BY stop_name
-        HAVING visitCount >= 50
-        ORDER BY avgDelayMins DESC
-        LIMIT 20
-      `, startTs, endTs)
-	if err != nil {
-		return nil, err
+	stopList := make([]*monthlyStopAgg, 0, len(stopAggs))
+	for _, sa := range stopAggs {
+		if sa.agg.cnt >= 50 {
+			stopList = append(stopList, sa)
+		}
+	}
+	sort.Slice(stopList, func(i, j int) bool {
+		ai := stopList[i].agg.delaySum / stopList[i].agg.cnt
+		aj := stopList[j].agg.delaySum / stopList[j].agg.cnt
+		if ai != aj {
+			return ai > aj
+		}
+		return sqlValCmp(stopList[i].stopName, stopList[j].stopName) < 0
+	})
+	if len(stopList) > 20 {
+		stopList = stopList[:20]
 	}
 	worstStops := []any{}
-	for _, r := range worstRows {
-		c := r.Clone()
-		c.Set("avgDelayMins", jsRound(jsNumber(or(r.Get("avgDelayMins"), 0.0))*10)/10)
-		worstStops = append(worstStops, c)
+	for _, sa := range stopList {
+		v := sa.agg.cnt
+		lines := make([]string, 0, len(sa.lines))
+		for l := range sa.lines {
+			lines = append(lines, l)
+		}
+		sort.Strings(lines)
+		var linesServed any
+		if len(lines) > 0 {
+			linesServed = strings.Join(lines, ",")
+		}
+		var maxD any
+		if sa.agg.hasMax {
+			maxD = sa.agg.maxDelay
+		}
+		worstStops = append(worstStops, O(
+			"stopName", sa.stopName,
+			"linesCount", float64(len(lines)),
+			"linesServed", linesServed,
+			"visitCount", v,
+			"avgDelayMins", jsRound((sa.agg.delaySum/v)*10)/10,
+			"maxDelayMins", maxD,
+			"onTimePct", sqlRound1((sa.agg.onTime/v)*100),
+			"earlyPct", sqlRound1((sa.agg.early/v)*100),
+			"latePct", sqlRound1((sa.agg.late/v)*100),
+			"severeLatePct", sqlRound1((sa.agg.severeLate/v)*100),
+		))
 	}
 
-	now := float64(nowMs())
-	effectiveEndTs := math.Min(now, endTs)
 	pad2i := func(n int) string { return padStart(numToString(float64(n)), 2, "0") }
 	scheduled := map[string]bool{}
 	if effectiveEndTs > startTs {
@@ -229,17 +333,9 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		}
 	}
 	scheduledServiceHours := float64(len(scheduled))
-	feedRows, err := h.all(`
-        SELECT DISTINCT substr(madrid_datetime(`+tsCol+`), 1, 13) as hourKey
-        FROM `+tbl+`
-        WHERE `+tsCol+` >= ? AND `+tsCol+` < ? AND `+validDelaySQL+scopeSQL+serviceSQL+`
-      `, startTs, effectiveEndTs)
-	if err != nil {
-		return nil, err
-	}
 	activeFeedHours := 0.0
-	for _, r := range feedRows {
-		if k, ok := r.Get("hourKey").(string); ok && scheduled[k] {
+	for k := range activeFeedHourKeys {
+		if scheduled[k] {
 			activeFeedHours++
 		}
 	}
