@@ -7334,6 +7334,27 @@ body {
   box-shadow: 0 0 0 3px var(--brand-tint);
 }
 
+.planner-input-wrapper:has(.planner-input[aria-invalid="true"]) {
+  border-color: var(--danger);
+}
+
+.planner-input-wrapper:has(.planner-input[aria-invalid="true"]):focus-within {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-tint);
+}
+
+.planner-field-error {
+  margin: var(--space-1) 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--danger);
+  line-height: 1.35;
+}
+
+.planner-field-error[hidden] {
+  display: none;
+}
+
 .planner-input {
   flex: 1;
   min-width: 0;
