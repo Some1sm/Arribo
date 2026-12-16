@@ -470,18 +470,18 @@ func (f *FlightRecorder) getJournalismReport(hours, catalog any) (any, error) {
 	return f.callGateway("getJournalismReport", O("hours", hours, "allLinesCatalog", catalog))
 }
 
-func (f *FlightRecorder) exportCsv(hours, page any) (any, error) {
+func (f *FlightRecorder) exportCsv(hours, page any, raw bool) (any, error) {
 	if f.gateway == nil {
 		return nil, errNoGateway
 	}
-	return f.callGateway("exportDelayLogsCsv", O("hours", hours, "page", page))
+	return f.callGateway("exportDelayLogsCsv", O("hours", hours, "page", page, "raw", raw))
 }
 
-func (f *FlightRecorder) exportVisitsCsv(hours, page any) (any, error) {
+func (f *FlightRecorder) exportVisitsCsv(hours, page any, raw bool) (any, error) {
 	if f.gateway == nil {
 		return nil, errNoGateway
 	}
-	return f.callGateway("exportStopVisitsCsv", O("hours", hours, "page", page))
+	return f.callGateway("exportStopVisitsCsv", O("hours", hours, "page", page, "raw", raw))
 }
 
 func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {

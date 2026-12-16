@@ -747,13 +747,22 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	if truthy(o.lineCode) {
 		code = jsUpper(jsString(o.lineCode))
 	}
+	var codeWithL, codeWithoutL string
+	if code != "" {
+		codeWithoutL = reLeadingUpperL.ReplaceAllLiteralString(code, "")
+		codeWithL = code
+		if !strings.HasPrefix(codeWithL, "L") {
+			codeWithL = "L" + code
+		}
+	}
 	if o.tables == nil {
 		o.tables = []string{"visits", "logs"}
 	}
 	if !o.windowsReady {
 		sc := lineScope{since: o.since - 3*3600*1000, until: o.until}
 		if code != "" {
-			sc.lineWhereSQL, sc.lineParams = " AND line_code = ?", []any{code}
+			sc.lineWhereSQL = mataroAgencySQL + " AND (line_code = ? OR line_code = ?)"
+			sc.lineParams = []any{codeWithL, codeWithoutL}
 		} else {
 			sc.lineWhereSQL, sc.lineParams = mataroScopeSQL, nil
 		}
@@ -775,8 +784,8 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 		filter := scopeSQL
 		args := []any{o.since, o.until}
 		if code != "" {
-			filter = " AND line_code = ?"
-			args = append(args, code)
+			filter = mataroAgencySQL + " AND (line_code = ? OR line_code = ?)"
+			args = append(args, codeWithL, codeWithoutL)
 		}
 		if _, err := r.run(`
         INSERT INTO temp.`+name+` (id)

@@ -536,12 +536,12 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		k.w.await(func() { res = db.getMonthlyReport(month, cat) })
 		return res, nil
 	case "exportDelayLogsCsv":
-		hrs, page, pageSize := args.Get("hours"), args.Get("page"), args.Get("pageSize")
-		k.w.await(func() { res = db.exportDelayLogsCsv(hrs, page, pageSize) })
+		hrs, page, pageSize, raw := args.Get("hours"), args.Get("page"), args.Get("pageSize"), args.Get("raw")
+		k.w.await(func() { res = db.exportDelayLogsCsv(hrs, page, pageSize, raw) })
 		return res, nil
 	case "exportStopVisitsCsv":
-		hrs, page, pageSize := args.Get("hours"), args.Get("page"), args.Get("pageSize")
-		k.w.await(func() { res = db.exportStopVisitsCsv(hrs, page, pageSize) })
+		hrs, page, pageSize, raw := args.Get("hours"), args.Get("page"), args.Get("pageSize"), args.Get("raw")
+		k.w.await(func() { res = db.exportStopVisitsCsv(hrs, page, pageSize, raw) })
 		return res, nil
 	case "getDelayIncidents":
 		k.w.await(func() { res = db.getDelayIncidents(args) })
