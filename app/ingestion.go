@@ -406,7 +406,7 @@ func resolveObservedAt(bus *Obj, isDerived bool) any {
 }
 
 func (d *IngestionDaemon) pollMataroVehicles() {
-	if !d.stopping {
+	if !d.stopping.Load() {
 		d.flushExpiredVisits(float64(nowMs()))
 	}
 	lines := mataroAgency.LineIDs
