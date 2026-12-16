@@ -147,11 +147,15 @@ function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
     },
     async swFetch(pathAndQuery, mode = 'cors') {
       let responsePromise = null;
+      const waitPromises = [];
       listeners.fetch({
         request: { method: 'GET', url: `https://arribo.example${pathAndQuery}`, mode },
-        respondWith(p) { responsePromise = p; }
+        respondWith(p) { responsePromise = p; },
+        waitUntil(p) { waitPromises.push(Promise.resolve(p)); }
       });
-      return responsePromise ? await responsePromise : null;
+      const response = responsePromise ? await responsePromise : null;
+      if (waitPromises.length) await Promise.all(waitPromises);
+      return response;
     }
   };
 }

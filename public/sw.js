@@ -61,6 +61,7 @@ const isExpiredDataEntry = (response, now = Date.now()) => {
   const cachedAt = Number(raw);
   return Number.isFinite(cachedAt) && now - cachedAt >= DATA_CACHE_TTL_MS;
 };
+let dataCacheWriteChain = Promise.resolve();
 
 self.addEventListener('fetch', event => {
   const request = event.request;
@@ -69,53 +70,63 @@ self.addEventListener('fetch', event => {
   const staticData = url.pathname === '/api/lines' || (url.pathname === '/api/search/stops' && [...url.searchParams.keys()].every(key => key === 'q') && url.searchParams.has('q'));
   if (staticData) {
     event.respondWith((async () => {
-      const cache = await caches.open(DATA_CACHE);
       try {
         const response = await fetch(request);
         if (response.ok) {
+          const responseClone = response.clone();
           const now = Date.now();
-          const headers = new Headers(response.headers);
-          headers.set('X-Arribo-Cached-At', String(now));
-          const copy = new Response(await response.clone().arrayBuffer(), { status: response.status, headers });
-          await cache.delete(request);
-          await cache.put(request, copy);
-          // Prune expired entries and trim DATA_CACHE oldest-first per pathname; never evict /api/lines.
-          const keys = await cache.keys();
-          const nonLineKeys = keys.filter(key => new URL(key.url).pathname !== '/api/lines');
-          const matched = await Promise.all(nonLineKeys.map(key => cache.match(key)));
-          const perPath = new Map();
-          const evictions = [];
-          for (let i = 0; i < nonLineKeys.length; i++) {
-            const key = nonLineKeys[i];
-            const entry = matched[i];
-            if (!entry) continue;
-            if (isExpiredDataEntry(entry, now)) {
-              evictions.push(cache.delete(key));
-              continue;
+          const task = dataCacheWriteChain.then(async () => {
+            const cache = await caches.open(DATA_CACHE);
+            const headers = new Headers(responseClone.headers);
+            headers.set('X-Arribo-Cached-At', String(now));
+            const copy = new Response(await responseClone.arrayBuffer(), { status: responseClone.status, headers });
+            await cache.delete(request);
+            await cache.put(request, copy);
+            // Prune expired entries and trim DATA_CACHE oldest-first per pathname; never evict /api/lines.
+            const keys = await cache.keys();
+            const nonLineKeys = keys.filter(key => new URL(key.url).pathname !== '/api/lines');
+            const matched = await Promise.all(nonLineKeys.map(key => cache.match(key)));
+            const perPath = new Map();
+            const evictions = [];
+            for (let i = 0; i < nonLineKeys.length; i++) {
+              const key = nonLineKeys[i];
+              const entry = matched[i];
+              if (!entry) continue;
+              if (isExpiredDataEntry(entry, now)) {
+                evictions.push(cache.delete(key));
+                continue;
+              }
+              const path = new URL(key.url).pathname;
+              let group = perPath.get(path);
+              if (!group) {
+                group = [];
+                perPath.set(path, group);
+              }
+              group.push(key);
             }
-            const path = new URL(key.url).pathname;
-            let group = perPath.get(path);
-            if (!group) {
-              group = [];
-              perPath.set(path, group);
+            for (const group of perPath.values()) {
+              const excess = group.length - PER_ENDPOINT_CAP;
+              for (let i = 0; i < excess; i++) evictions.push(cache.delete(group[i]));
             }
-            group.push(key);
-          }
-          for (const group of perPath.values()) {
-            const excess = group.length - PER_ENDPOINT_CAP;
-            for (let i = 0; i < excess; i++) evictions.push(cache.delete(group[i]));
-          }
-          await Promise.all(evictions);
+            await Promise.all(evictions);
+          }).catch(() => {});
+          dataCacheWriteChain = task;
+          event.waitUntil?.(task);
         }
         return response;
       } catch {
-        const cached = await cache.match(request);
-        if (!cached) return offline();
-        if (isExpiredDataEntry(cached, Date.now())) {
-          await cache.delete(request);
+        try {
+          const cache = await caches.open(DATA_CACHE);
+          const cached = await cache.match(request);
+          if (!cached) return offline();
+          if (isExpiredDataEntry(cached, Date.now())) {
+            await cache.delete(request);
+            return offline();
+          }
+          return cached;
+        } catch {
           return offline();
         }
-        return cached;
       }
     })());
     return;
