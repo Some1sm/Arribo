@@ -1511,7 +1511,8 @@ class TransitMap {
 
     if (shouldPan && targetLatLng && this.map) {
       const currentZoom = this.map.getZoom();
-      this.map.setView(targetLatLng, Math.max(currentZoom, 15), { animate: true, duration: 0.6 });
+      const reduceMotion = !!window.TransitUtils?.prefersReducedMotion?.();
+      this.map.setView(targetLatLng, Math.max(currentZoom, 15), reduceMotion ? { animate: false } : { animate: true, duration: 0.6 });
     }
   }
 
@@ -2361,7 +2362,11 @@ class TransitMap {
 
   focusTargetStop(lat, lon, stopId = null) {
     if (!this.map || !lat || !lon) return;
-    this.map.flyTo([lat, lon], 16, { duration: 1.0 });
+    if (window.TransitUtils?.prefersReducedMotion?.()) {
+      this.map.setView([lat, lon], 16, { animate: false });
+    } else {
+      this.map.flyTo([lat, lon], 16, { duration: 1.0 });
+    }
     this.invalidateSize();
 
     // After flight/scroll settles, highlight the target marker & open its tooltip

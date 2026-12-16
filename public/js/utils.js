@@ -7,6 +7,7 @@
 
   const THEME_STORAGE_KEY = 'arribo_theme';
   const LEGACY_THEME_KEYS = ['bad_amb_theme', 'transit-theme'];
+  const MOTION_STORAGE_KEY = 'arribo_motion';
 
   const t = (key, vars, fallback) => {
     if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
@@ -110,9 +111,114 @@
     });
   }
 
+  function osPrefersReducedMotion() {
+    try {
+      return !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function getStoredMotion() {
+    try {
+      const stored = global.localStorage?.getItem?.(MOTION_STORAGE_KEY);
+      if (stored === 'reduced' || stored === 'default') return stored;
+    } catch {}
+    return null;
+  }
+
+  function applyMotionPreference(mode) {
+    const root = global.document?.documentElement;
+    if (!root) return;
+    if (mode === 'reduced') {
+      root.setAttribute?.('data-motion', 'reduced');
+    } else {
+      root.removeAttribute?.('data-motion');
+    }
+  }
+
+  function prefersReducedMotion() {
+    const root = global.document?.documentElement;
+    if (root?.getAttribute?.('data-motion') === 'reduced') return true;
+    return osPrefersReducedMotion();
+  }
+
+  function syncMotionToggleButtons() {
+    const doc = global.document;
+    if (!doc || typeof doc.querySelectorAll !== 'function') return;
+    const reduced = prefersReducedMotion();
+    const title = reduced
+      ? t('motion.restoreTitle', null, 'Activar animacions')
+      : t('motion.reduceTitle', null, 'Reduir animacions');
+    const ariaLabel = reduced
+      ? t('motion.restoreAria', null, 'Activar animacions i moviment')
+      : t('motion.reduceAria', null, 'Reduir animacions i moviment');
+    for (const btn of doc.querySelectorAll('[data-motion-toggle]')) {
+      btn.setAttribute?.('aria-pressed', reduced ? 'true' : 'false');
+      btn.setAttribute?.('title', title);
+      btn.setAttribute?.('aria-label', ariaLabel);
+    }
+  }
+
+  function setStoredMotion(mode) {
+    const normalized = mode === 'reduced' ? 'reduced' : 'default';
+    try {
+      if (normalized === 'reduced') {
+        global.localStorage?.setItem?.(MOTION_STORAGE_KEY, 'reduced');
+      } else {
+        global.localStorage?.removeItem?.(MOTION_STORAGE_KEY);
+      }
+    } catch {}
+    applyMotionPreference(normalized);
+    syncMotionToggleButtons();
+  }
+
+  function toggleReducedMotion() {
+    const root = global.document?.documentElement;
+    const currentlyExplicitReduced = root?.getAttribute?.('data-motion') === 'reduced';
+    setStoredMotion(currentlyExplicitReduced ? 'default' : 'reduced');
+    return prefersReducedMotion();
+  }
+
+  // Apply persisted reduced-motion preference immediately on script load.
+  if (getStoredMotion() === 'reduced') {
+    applyMotionPreference('reduced');
+  }
+
+  if (global.document && typeof global.document.addEventListener === 'function') {
+    global.document.addEventListener('DOMContentLoaded', () => {
+      const stored = getStoredMotion();
+      if (stored === 'reduced') applyMotionPreference('reduced');
+      syncMotionToggleButtons();
+      if (typeof global.document.querySelectorAll === 'function') {
+        for (const btn of global.document.querySelectorAll('[data-motion-toggle]')) {
+          btn.addEventListener?.('click', () => {
+            toggleReducedMotion();
+          });
+        }
+      }
+    });
+    global.document.addEventListener('arribo:lang', () => {
+      syncMotionToggleButtons();
+    });
+  }
+
+  try {
+    const mq = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)');
+    if (mq && typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', () => syncMotionToggleButtons());
+    }
+  } catch {}
+
   const TransitUtils = {
     THEME_STORAGE_KEY,
+    MOTION_STORAGE_KEY,
     renderFooterSources,
+    getStoredMotion,
+    setStoredMotion,
+    prefersReducedMotion,
+    toggleReducedMotion,
+    syncMotionToggleButtons,
 
     freshness(item, now = Date.now(), offline = global.navigator?.onLine === false) {
       const f = item?.freshness;

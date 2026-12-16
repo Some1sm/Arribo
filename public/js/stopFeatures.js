@@ -192,7 +192,7 @@
       if (this._zoneCircle) this._zoneCircle.setLatLng([lat, lon]);
       if (pan && this._zoneMap) {
         const zoom = this._zonePickerState.radius >= 3000 ? 12 : (this._zonePickerState.radius >= 1500 ? 13 : 14);
-        this._zoneMap.setView([lat, lon], Math.max(this._zoneMap.getZoom(), zoom), { animate: true });
+        this._zoneMap.setView([lat, lon], Math.max(this._zoneMap.getZoom(), zoom), { animate: !global.TransitUtils?.prefersReducedMotion?.() });
       }
       global.TransitStopFeatures.scheduleZonePreview.call(this);
     };
@@ -211,7 +211,7 @@
         const r = Number(pill.getAttribute('data-radius')) || 800;
         syncRadiusUI(r);
         if (this._zoneMap && this._zoneCircle) {
-          this._zoneMap.fitBounds(this._zoneCircle.getBounds(), { padding: [24, 24], maxZoom: 15 });
+          this._zoneMap.fitBounds(this._zoneCircle.getBounds(), { padding: [24, 24], maxZoom: 15, animate: !global.TransitUtils?.prefersReducedMotion?.() });
         }
         global.TransitStopFeatures.scheduleZonePreview.call(this);
       });

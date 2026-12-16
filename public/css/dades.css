@@ -524,7 +524,7 @@
   margin-bottom: 0.45rem;
   user-select: none;
   width: fit-content;
-  animation: pulseHint 3s infinite ease-in-out;
+  animation: pulseHint 3s 1 ease-in-out;
 }
 
 @keyframes pulseHint {
@@ -540,7 +540,7 @@
 .observatori-table-scroll-hint .scroll-hint-chevron {
   font-weight: 800;
   font-size: 0.85rem;
-  animation: bounceChevron 1.5s infinite ease-in-out;
+  animation: bounceChevron 1.5s 3 ease-in-out;
 }
 
 @keyframes bounceChevron {
