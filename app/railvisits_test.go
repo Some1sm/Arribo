@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -120,5 +122,279 @@ func TestStuTimesTimetableChecks(t *testing.T) {
 		if ok != k.ok || (ok && (sched != k.sched || pred != k.pred)) {
 			t.Errorf("%s: got %v %d %d, want %v %d %d", k.name, ok, sched-ref.Unix(), pred-ref.Unix(), k.ok, k.sched-ref.Unix(), k.pred-ref.Unix())
 		}
+	}
+}
+
+func TestRailVisitTrackerClosedKeyDedup(t *testing.T) {
+	ctx := context.Background()
+	tr := newRailVisitTracker("renfe_rodalies", "rail")
+	t0 := time.Unix(1795100000, 0)
+
+	// Poll 1: normal stop A@S1 and implausible stop B@S1.
+	feed := rvFeed(map[string][][3]int64{
+		"A": {{1, t0.Unix() + 60, 60}},
+		"B": {{1, t0.Unix() + 60, 12000}},
+	})
+	if got := tr.observe(ctx, t0, nil, feed); len(got) != 0 {
+		t.Fatalf("poll 1 closed %+v, want none", got)
+	}
+
+	// Poll 2 (+5 min): both are past railPastGrace while still listed -> close by time.
+	t1 := t0.Add(5 * time.Minute)
+	got := tr.observe(ctx, t1, nil, feed)
+	if len(got) != 1 || got[0].TripID != "A" || got[0].StopID != "S1" {
+		t.Fatalf("poll 2 closed %+v, want only A@S1", got)
+	}
+	if tr.Implausible != 1 {
+		t.Fatalf("poll 2 implausible = %d, want 1", tr.Implausible)
+	}
+	if len(tr.open) != 0 {
+		t.Fatalf("poll 2 open = %d, want 0", len(tr.open))
+	}
+
+	// Polls 3..5: past stops remain in the feed every 30 s -> must not re-open,
+	// emit duplicates, or increment Implausible.
+	for i := 1; i <= 3; i++ {
+		ti := t1.Add(time.Duration(i) * 30 * time.Second)
+		if dup := tr.observe(ctx, ti, nil, feed); len(dup) != 0 {
+			t.Fatalf("poll %d re-emitted %+v, want none", i+2, dup)
+		}
+		if len(tr.open) != 0 {
+			t.Fatalf("poll %d re-opened %d keys, want 0", i+2, len(tr.open))
+		}
+		if tr.Implausible != 1 {
+			t.Fatalf("poll %d implausible = %d, want 1", i+2, tr.Implausible)
+		}
+	}
+}
+
+func TestRailVisitTrackerInvalidStuTimesStaysOpen(t *testing.T) {
+	tt := openRailTestTimetable(t)
+	ctx := context.Background()
+	ref, err := gtfsServiceDayRef("20261123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(hms int64) int64 { return ref.Unix() + hms }
+	i64 := func(v int64) *int64 { return &v }
+	i32 := func(v int32) *int32 { return &v }
+	bSched := int64(9*3600 + 5*60) // trip "long" arrives at B at 09:05
+	cSched := int64(9*3600 + 9*60) // trip "long" arrives at C at 09:09
+
+	makeFeed := func(stops ...StopTimeUpdate) *FeedMessage {
+		return &FeedMessage{
+			Entities: []Entity{{
+				ID: "long",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "long"},
+					StopTimeUpdates: stops,
+				},
+			}},
+		}
+	}
+
+	tr := newRailVisitTracker("renfe_rodalies", "rail")
+	t0 := time.Unix(at(bSched-120), 0) // 09:03
+
+	// Poll 1: valid prediction for stop B (+60 s -> 09:06).
+	got := tr.observe(ctx, t0, tt, makeFeed(StopTimeUpdate{
+		StopID:  "B",
+		Arrival: &StopTimeEvent{Time: i64(at(bSched + 60)), Delay: i32(60)},
+	}))
+	if len(got) != 0 || len(tr.open) != 1 {
+		t.Fatalf("poll 1: closed=%d open=%d, want 0/1", len(got), len(tr.open))
+	}
+
+	// Poll 2 (+30 s): stop B is still listed but with contradictory delay (rejected by stuTimes).
+	// Must stay open rather than closing via passedByList.
+	got = tr.observe(ctx, t0.Add(30*time.Second), tt, makeFeed(StopTimeUpdate{
+		StopID:  "B",
+		Arrival: &StopTimeEvent{Time: i64(at(bSched + 840)), Delay: i32(-360)},
+	}))
+	if len(got) != 0 || len(tr.open) != 1 {
+		t.Fatalf("poll 2 (contradictory): closed=%+v open=%d, want 0/1", got, len(tr.open))
+	}
+
+	// Poll 3 (+60 s): stop B is listed with missing Arrival/Departure times (rejected by stuTimes).
+	// Must still stay open.
+	got = tr.observe(ctx, t0.Add(60*time.Second), tt, makeFeed(StopTimeUpdate{
+		StopID: "B",
+	}))
+	if len(got) != 0 || len(tr.open) != 1 {
+		t.Fatalf("poll 3 (missing times): closed=%+v open=%d, want 0/1", got, len(tr.open))
+	}
+
+	// Poll 4 (+90 s): valid prediction returns (+120 s -> 09:07).
+	got = tr.observe(ctx, t0.Add(90*time.Second), tt, makeFeed(StopTimeUpdate{
+		StopID:  "B",
+		Arrival: &StopTimeEvent{Time: i64(at(bSched + 120)), Delay: i32(120)},
+	}))
+	if len(got) != 0 || len(tr.open) != 1 {
+		t.Fatalf("poll 4 (valid returns): closed=%+v open=%d, want 0/1", got, len(tr.open))
+	}
+
+	// Poll 5 (+120 s): train moves on to stop C (B leaves list) -> B closes once with +120 s.
+	got = tr.observe(ctx, t0.Add(120*time.Second), tt, makeFeed(StopTimeUpdate{
+		StopID:  "C",
+		Arrival: &StopTimeEvent{Time: i64(at(cSched + 120)), Delay: i32(120)},
+	}))
+	if len(got) != 1 || got[0].StopID != "B" || got[0].DelaySec != 120 {
+		t.Fatalf("poll 5: closed=%+v, want B with delay 120", got)
+	}
+
+	// Also verify a stop with persistent invalid times eventually closes via passedByTime
+	// once railPastGrace expires, using its last valid prediction.
+	tPast := time.Unix(at(cSched+120), 0).Add(railPastGrace + time.Second)
+	got = tr.observe(ctx, tPast, tt, makeFeed(StopTimeUpdate{
+		StopID: "C",
+	}))
+	if len(got) != 1 || got[0].StopID != "C" || got[0].DelaySec != 120 {
+		t.Fatalf("past grace with invalid times: closed=%+v, want C with delay 120", got)
+	}
+}
+
+func TestRailVisitTrackerClosedPruning(t *testing.T) {
+	ctx := context.Background()
+	tr := newRailVisitTracker("fgc", "rail")
+	t0 := time.Unix(1795100000, 0)
+
+	// Day 1: open and close A@S1.
+	tr.observe(ctx, t0, nil, rvFeed(map[string][][3]int64{
+		"A": {{1, t0.Unix() + 60, 30}},
+	}))
+	tClose := t0.Add(5 * time.Minute)
+	got := tr.observe(ctx, tClose, nil, rvFeed(map[string][][3]int64{
+		"A": {{1, t0.Unix() + 60, 30}},
+	}))
+	if len(got) != 1 || len(tr.closed) != 1 {
+		t.Fatalf("day 1 close: closed=%d closedMap=%d, want 1/1", len(got), len(tr.closed))
+	}
+
+	// Just before retention expires: key is still suppressed.
+	tBefore := tClose.Add(railClosedRetention - time.Minute)
+	got = tr.observe(ctx, tBefore, nil, rvFeed(map[string][][3]int64{
+		"A": {{1, tBefore.Unix() + 60, 45}},
+	}))
+	if len(got) != 0 || len(tr.open) != 0 || len(tr.closed) != 1 {
+		t.Fatalf("before retention: closed=%d open=%d closedMap=%d, want 0/0/1", len(got), len(tr.open), len(tr.closed))
+	}
+
+	// At retention expiry (next service day): expired entry prunes and same key opens again.
+	tNextDay := tClose.Add(railClosedRetention)
+	got = tr.observe(ctx, tNextDay, nil, rvFeed(map[string][][3]int64{
+		"A": {{1, tNextDay.Unix() + 60, 45}},
+	}))
+	if len(got) != 0 || len(tr.open) != 1 || len(tr.closed) != 0 {
+		t.Fatalf("next day open: closed=%d open=%d closedMap=%d, want 0/1/0", len(got), len(tr.open), len(tr.closed))
+	}
+
+	// Day 2 stop closes normally.
+	got = tr.observe(ctx, tNextDay.Add(5*time.Minute), nil, rvFeed(map[string][][3]int64{
+		"A": {{2, tNextDay.Unix() + 600, 45}},
+	}))
+	if len(got) != 1 || got[0].TripID != "A" || got[0].StopID != "S1" || got[0].DelaySec != 45 {
+		t.Fatalf("day 2 close: got %+v, want A@S1 delay 45", got)
+	}
+}
+
+func TestWriteRailVisitsRollbackAndRetry(t *testing.T) {
+	dir := t.TempDir()
+	h := &HistoryDB{
+		dbPath:                 filepath.Join(dir, "rail_retry.db"),
+		snapshotRetentionHours: 6,
+		delayRetentionDays:     30,
+	}
+	if !h.init() {
+		t.Fatal("HistoryDB init failed")
+	}
+	t.Cleanup(h.close)
+
+	w := &World{}
+	d := newIngestionDaemon(w, h, nil)
+
+	poller := &rtPoller{}
+	prevPollers := gtfsRtPollers
+	gtfsRtPollers = []*rtPoller{poller}
+	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+
+	now := time.Now().Unix()
+	poller.mu.Lock()
+	poller.pending = []railVisit{
+		{AgencyID: "renfe_rodalies", Mode: "rail", TripID: "T1", StopID: "S1", LineCode: "R1", StopName: "Mataró", ScheduledUnix: now - 120, ActualUnix: now - 60, DelaySec: 60},
+		{AgencyID: "renfe_rodalies", Mode: "rail", TripID: "T2", StopID: "S2", LineCode: "R1", StopName: "Vilassar", ScheduledUnix: now - 120, ActualUnix: now, DelaySec: 120},
+		{AgencyID: "renfe_rodalies", Mode: "rail", TripID: "T3", StopID: "S3", LineCode: "R1", StopName: "Premià", ScheduledUnix: now - 120, ActualUnix: now + 60, DelaySec: 180},
+	}
+	poller.mu.Unlock()
+
+	// Fail on the 2nd insert so we verify the 1st insert is rolled back by withTx.
+	if err := h.exec(`CREATE TRIGGER fail_t2 BEFORE INSERT ON stop_visits WHEN NEW.vehicle_id = 'T2' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	w.mu.Lock()
+	d.writeRailVisits()
+	w.mu.Unlock()
+
+	row, err := h.get("SELECT COUNT(*) AS n FROM stop_visits")
+	if err != nil {
+		t.Fatalf("count stop_visits: %v", err)
+	}
+	if row.Num("n") != 0 {
+		t.Fatalf("stop_visits count after failed batch = %v, want 0 (rollback)", row.Num("n"))
+	}
+	if len(d.retryRailVisits) != 3 {
+		t.Fatalf("retryRailVisits len = %d, want 3", len(d.retryRailVisits))
+	}
+
+	// Remove the failure trigger and verify the next cycle drains retryRailVisits.
+	if err := h.exec(`DROP TRIGGER fail_t2;`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	w.mu.Lock()
+	d.writeRailVisits()
+	w.mu.Unlock()
+
+	row, err = h.get("SELECT COUNT(*) AS n FROM stop_visits")
+	if err != nil {
+		t.Fatalf("count stop_visits after retry: %v", err)
+	}
+	if row.Num("n") != 3 {
+		t.Fatalf("stop_visits count after retry = %v, want 3", row.Num("n"))
+	}
+	if len(d.retryRailVisits) != 0 {
+		t.Fatalf("retryRailVisits len after retry = %d, want 0", len(d.retryRailVisits))
+	}
+
+	// Verify the 2000-visit retry cap drops the oldest visits on persistent failure.
+	if err := h.exec(`CREATE TRIGGER fail_all BEFORE INSERT ON stop_visits BEGIN SELECT RAISE(ABORT, 'injected persistent failure'); END;`); err != nil {
+		t.Fatalf("create fail_all trigger: %v", err)
+	}
+	bigBatch := make([]railVisit, 2005)
+	for i := range bigBatch {
+		bigBatch[i] = railVisit{
+			AgencyID:      "fgc",
+			Mode:          "rail",
+			TripID:        fmt.Sprintf("V%d", i),
+			StopID:        "S1",
+			LineCode:      "S1",
+			StopName:      "Sarrià",
+			ScheduledUnix: now - 60,
+			ActualUnix:    now,
+			DelaySec:      60,
+		}
+	}
+	poller.mu.Lock()
+	poller.pending = bigBatch
+	poller.mu.Unlock()
+
+	w.mu.Lock()
+	d.writeRailVisits()
+	w.mu.Unlock()
+
+	if len(d.retryRailVisits) != 2000 {
+		t.Fatalf("retryRailVisits capped len = %d, want 2000", len(d.retryRailVisits))
+	}
+	if d.retryRailVisits[0].TripID != "V5" || d.retryRailVisits[1999].TripID != "V2004" {
+		t.Fatalf("retryRailVisits kept [%s..%s], want [V5..V2004]", d.retryRailVisits[0].TripID, d.retryRailVisits[1999].TripID)
 	}
 }

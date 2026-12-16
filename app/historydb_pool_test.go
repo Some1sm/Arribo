@@ -43,7 +43,7 @@ func seedPoolTestDB(tb testing.TB, numStops int) *HistoryDB {
 			veh := fmt.Sprintf("267%d", i%6)
 			ts := float64(base + int64(i)*1000)
 			delay := float64((i % 12) - 1) // -1..+10 min
-			h.recordStopVisitLocked(O(
+			if err := h.recordStopVisitLocked(O(
 				"vehicleId", veh,
 				"lineCode", line,
 				"direction", "0",
@@ -60,7 +60,9 @@ func seedPoolTestDB(tb testing.TB, numStops int) *HistoryDB {
 				"source", "live",
 				"measuredMethod", "operator_trip",
 				"tripAgrees", 1.0,
-			))
+			)); err != nil {
+				return err
+			}
 			if _, err := h.run(`
 				INSERT INTO delay_logs
 				(vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, scheduled_time, actual_time, is_realtime, is_delayed, timestamp, direction, times_source, observed_at, agency_id, mode)
