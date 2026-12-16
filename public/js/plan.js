@@ -398,6 +398,7 @@ class PlannerPageApp {
           this.runSearch();
           return;
         }
+        if (e.target.closest('a')) return;
         const btnGuide = e.target.closest('.btn-start-guided-nav');
         if (btnGuide) {
           e.stopPropagation();
@@ -1199,17 +1200,20 @@ class PlannerPageApp {
           ? it.walkFromLastStop.toName
           : (destVal || this.t('plan.destFallback'));
 
+        const isActive = idx === this.activeItineraryIndex;
         return `
-          <div class="planner-itinerary-card ${idx === this.activeItineraryIndex ? 'plan-itinerary-active' : ''}" data-itinerary-index="${idx}" style="cursor:pointer;">
-            <div class="planner-card-header">
-              <div class="planner-total-duration" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span>~${it.totalDurationMins} min</span>
-                ${waitBadge}
-              </div>
-              <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
-                ${this.esc(tagText)}
+          <div class="planner-itinerary-card ${isActive ? 'plan-itinerary-active' : ''}" data-itinerary-index="${idx}">
+            <button type="button" class="planner-itinerary-select-btn" data-itinerary-index="${idx}" aria-pressed="${isActive ? 'true' : 'false'}">
+              <span class="planner-card-header">
+                <span class="planner-total-duration" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span>~${it.totalDurationMins} min</span>
+                  ${waitBadge}
+                </span>
+                <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
+                  ${this.esc(tagText)}
+                </span>
               </span>
-            </div>
+            </button>
 
             <p class="journey-timeline">${this.esc(timelineLine)}</p>
             <p>${this.esc(walkTimingLine)}</p>
@@ -1304,7 +1308,7 @@ class PlannerPageApp {
               <button type="button" class="btn-start-guided-nav" data-itinerary-index="${idx}" title="${this.esc(this.t('plan.startTripTitle'))}" style="display:inline-flex; align-items:center; gap:5px; background:linear-gradient(135deg, #0ea5e9, #0284c7); color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:0.82rem; font-weight:700; cursor:pointer; box-shadow:0 2px 6px rgba(14,165,233,0.3);">
                 <span>${this.esc(this.t('plan.startTrip'))}</span>
               </button>
-              <span style="font-size:0.73rem; color:var(--text-muted); font-weight:600; text-align:right;">
+              <span class="planner-itinerary-status-hint" style="font-size:0.73rem; color:var(--text-muted); font-weight:600; text-align:right;">
                 ${this.esc(idx === this.activeItineraryIndex ? this.t('plan.showingOnMap') : this.t('plan.clickToView'))}
               </span>
             </div>
@@ -1318,12 +1322,17 @@ class PlannerPageApp {
     if (!this.currentItineraries[index]) return;
     this.activeItineraryIndex = index;
 
-    // Highlight active card
+    // Highlight active card and sync aria-pressed state
     document.querySelectorAll('.planner-itinerary-card').forEach((c, idx) => {
-      if (idx === index) {
-        c.classList.add('plan-itinerary-active');
-      } else {
-        c.classList.remove('plan-itinerary-active');
+      const isSelected = idx === index;
+      c.classList.toggle('plan-itinerary-active', isSelected);
+      const selectBtn = c.querySelector('.planner-itinerary-select-btn');
+      if (selectBtn) {
+        selectBtn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      }
+      const statusHint = c.querySelector('.planner-itinerary-status-hint');
+      if (statusHint) {
+        statusHint.textContent = isSelected ? this.t('plan.showingOnMap') : this.t('plan.clickToView');
       }
     });
 

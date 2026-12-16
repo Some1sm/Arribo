@@ -1570,18 +1570,20 @@ class TransitApp {
               const favTitle = t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
               const dirCount = l.lineRef ? (l.mode || t('common.train')) : (l.directions ? t('common.directions', { n: l.directions.length }) : t('common.inService'));
               return `
-                <div class="landing-line-card" data-line-id="${this.esc(openId)}" title="${this.esc(t('landing.followLine', { code: l.code }))}">
-                  <span class="landing-line-badge"${this.lineAttr(l)}>${this.esc(l.code)}</span>
-                  <div class="landing-line-info">
-                    <div class="landing-line-title">${this.esc(lineName(l))}</div>
-                    <div class="landing-line-operator">
-                      <span>${this.esc(l.agency || op.name)}</span>
-                      <span>•</span>
-                      <span>${this.esc(dirCount)}</span>
-                    </div>
-                  </div>
+                <div class="landing-line-card" data-line-id="${this.esc(openId)}">
+                  <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(t('landing.followLine', { code: l.code }))}">
+                    <span class="landing-line-badge"${this.lineAttr(l)}>${this.esc(l.code)}</span>
+                    <span class="landing-line-info">
+                      <span class="landing-line-title">${this.esc(lineName(l))}</span>
+                      <span class="landing-line-operator">
+                        <span>${this.esc(l.agency || op.name)}</span>
+                        <span>•</span>
+                        <span>${this.esc(dirCount)}</span>
+                      </span>
+                    </span>
+                  </button>
                   <button type="button" class="btn-line-card-fav${isFav ? ' is-favorite' : ''}" data-fav-line-id="${this.esc(openId)}" aria-pressed="${isFav}" title="${this.esc(favTitle)}" aria-label="${this.esc(favTitle)}">${isFav ? '★' : '☆'}</button>
-                  <span class="landing-line-arrow">
+                  <span class="landing-line-arrow" aria-hidden="true">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
                   </span>
                 </div>
@@ -1603,19 +1605,19 @@ class TransitApp {
           <div class="landing-lines-grid">
             ${stopsToRender.map(s => {
               return `
-                <div class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(s.lat || '')}" data-lon="${this.esc(s.lon || '')}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
+                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(s.lat || '')}" data-lon="${this.esc(s.lon || '')}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
                   <span class="landing-line-badge"${this.lineAttr(this.catalogLine(s.lineId || s.lineCode))}>${this.esc(s.lineCode || 'Bus')}</span>
-                  <div class="landing-line-info">
-                    <div class="landing-line-title">${this.esc(s.stopName || s.name)}</div>
-                    <div class="landing-line-operator">
+                  <span class="landing-line-info">
+                    <span class="landing-line-title">${this.esc(s.stopName || s.name)}</span>
+                    <span class="landing-line-operator">
                       <span>${this.esc(s.zone || 'Mataró Urbà')}${s.code && !s.isTrain ? ` • ${this.esc(t('landing.codeLabel', { code: s.code }))}` : ''}</span>
                       ${s.directionText ? `<span>• ${this.esc(s.directionText)}</span>` : ''}
-                    </div>
-                  </div>
-                  <span class="landing-line-arrow">
+                    </span>
+                  </span>
+                  <span class="landing-line-arrow" aria-hidden="true">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
                   </span>
-                </div>
+                </button>
               `;
             }).join('')}
           </div>
@@ -1681,18 +1683,20 @@ class TransitApp {
       const agency = liveMeta.agency || fav.agency || '';
       const sub = liveMeta.mode || (liveMeta.directions ? t('common.directions', { n: liveMeta.directions.length }) : '');
       return `
-        <div class="landing-line-card landing-fav-line-card" data-line-id="${this.esc(fav.id)}" title="${this.esc(t('landing.followLine', { code }))}">
-          <span class="landing-line-badge"${this.lineAttr(liveMeta)}>${this.esc(code)}</span>
-          <div class="landing-line-info">
-            <div class="landing-line-title">${this.esc(name)}</div>
-            <div class="landing-line-operator">
-              ${agency ? `<span>${this.esc(agency)}</span>` : ''}
-              ${agency && sub ? '<span>•</span>' : ''}
-              ${sub ? `<span>${this.esc(sub)}</span>` : ''}
-            </div>
-          </div>
+        <div class="landing-line-card landing-fav-line-card" data-line-id="${this.esc(fav.id)}">
+          <button type="button" class="landing-line-card-main" data-line-id="${this.esc(fav.id)}" title="${this.esc(t('landing.followLine', { code }))}">
+            <span class="landing-line-badge"${this.lineAttr(liveMeta)}>${this.esc(code)}</span>
+            <span class="landing-line-info">
+              <span class="landing-line-title">${this.esc(name)}</span>
+              <span class="landing-line-operator">
+                ${agency ? `<span>${this.esc(agency)}</span>` : ''}
+                ${agency && sub ? '<span>•</span>' : ''}
+                ${sub ? `<span>${this.esc(sub)}</span>` : ''}
+              </span>
+            </span>
+          </button>
           <button type="button" class="btn-fav-remove btn-fav-line-remove" data-fav-line-id="${this.esc(fav.id)}" title="${this.esc(t('landing.favRemove'))}" aria-label="${this.esc(t('landing.favRemove'))}">&times;</button>
-          <span class="landing-line-arrow">
+          <span class="landing-line-arrow" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
         </div>
@@ -1729,11 +1733,11 @@ class TransitApp {
       return `
         <div class="landing-fav-card" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}">
           <div class="landing-fav-card-header">
-            <div>
-              <div class="landing-fav-title">${this.esc(stop.name)}</div>
-              <div class="landing-fav-code">${this.esc(t('landing.favCode', { code: stop.code || stop.id }))}</div>
-            </div>
-            <button type="button" class="btn-fav-remove" data-stop-id="${this.esc(stop.id)}" title="${this.esc(t('landing.favRemove'))}">&times;</button>
+            <button type="button" class="landing-fav-card-main" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}">
+              <span class="landing-fav-title">${this.esc(stop.name)}</span>
+              <span class="landing-fav-code">${this.esc(t('landing.favCode', { code: stop.code || stop.id }))}</span>
+            </button>
+            <button type="button" class="btn-fav-remove" data-stop-id="${this.esc(stop.id)}" title="${this.esc(t('landing.favRemove'))}" aria-label="${this.esc(t('landing.favRemove'))}">&times;</button>
           </div>
           <div class="landing-fav-lines">${linePills}</div>
           <div class="landing-fav-arrivals" id="fav-arrivals-${this.esc(stop.id)}">
@@ -4657,30 +4661,32 @@ class TransitApp {
       html += `
         <div class="schematic-stop-block">
           <div class="schematic-station-item ${isTarget ? 'is-target' : ''} ${hub ? 'is-hub' : ''} ${isTerminus ? 'is-terminus' : ''}" data-stop-id="${this.esc(sId)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${dirId}">
-            <div class="schematic-node-col">
+            <div class="schematic-node-col" aria-hidden="true">
               <div class="schematic-node-circle ${hub ? 'hub-circle' : ''} ${isTarget ? 'target-circle' : ''} ${isCancelled ? 'cancelled-circle' : ''}" style="border-color:${this.esc(lineColor)};">
                 ${hub ? `<span class="schematic-node-hub-icon">${hub.icon}</span>` : `<span class="schematic-node-num">${idx + 1}</span>`}
               </div>
             </div>
 
             <div class="schematic-content-col">
-              <div class="schematic-stop-name-row">
-                <span class="schematic-stop-name ${isCancelled ? 'is-cancelled' : ''}">${this.esc(s.name)}</span>
-                ${isTarget ? `<span class="schematic-target-badge">⭐ ${this.esc(t('stop.selected'))}</span>` : ''}
-                ${isCancelled ? `<span class="schematic-cancelled-badge">${this.esc(t(s.divertedBy ? 'timeline.divertedBadge' : 'timeline.cancelledBadge'))}</span>` : ''}
-              </div>
+              <button type="button" class="schematic-station-btn" data-stop-id="${this.esc(sId)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${dirId}">
+                <span class="schematic-stop-name-row">
+                  <span class="schematic-stop-name ${isCancelled ? 'is-cancelled' : ''}">${this.esc(s.name)}</span>
+                  ${isTarget ? `<span class="schematic-target-badge">⭐ ${this.esc(t('stop.selected'))}</span>` : ''}
+                  ${isCancelled ? `<span class="schematic-cancelled-badge">${this.esc(t(s.divertedBy ? 'timeline.divertedBadge' : 'timeline.cancelledBadge'))}</span>` : ''}
+                </span>
 
-              ${hub ? `
-                <div class="schematic-hub-badge">
-                  <span>${hub.icon}</span>
-                  <span>${this.esc(hub.label)}</span>
-                </div>
-              ` : ''}
+                ${hub ? `
+                  <span class="schematic-hub-badge">
+                    <span>${hub.icon}</span>
+                    <span>${this.esc(hub.label)}</span>
+                  </span>
+                ` : ''}
 
-              <div class="schematic-stop-meta">
-                <span>#${this.esc(s.code || sId)}</span>
-                ${s.zone ? `<span>• ${this.esc(s.zone)}</span>` : ''}
-              </div>
+                <span class="schematic-stop-meta">
+                  <span>#${this.esc(s.code || sId)}</span>
+                  ${s.zone ? `<span>• ${this.esc(s.zone)}</span>` : ''}
+                </span>
+              </button>
 
               ${dockedBuses.length > 0 ? `
                 <div class="schematic-docked-buses-container">
@@ -4695,12 +4701,14 @@ class TransitApp {
                     // Only a sourced fact gets a chip (see the fleet registry in app/schedules.go).
                     const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
                     return `
-                      <div class="schematic-bus-chip docked ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
-                        <span class="schematic-bus-pulse-dot"></span>
-                        <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
-                        <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
-                        ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
-                        <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
+                      <div class="schematic-bus-chip docked ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}">
+                        <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
+                          <span class="schematic-bus-pulse-dot"></span>
+                          <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
+                          <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
+                          ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
+                        </button>
+                        <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}" aria-label="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
                           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                         </button>
                       </div>
@@ -4726,13 +4734,15 @@ class TransitApp {
                   const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
                   const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
                   return `
-                    <div class="schematic-bus-chip in-transit ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
-                      <span class="schematic-transit-arrow">↓</span>
-                      <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
-                      <span class="schematic-bus-speed">${this.esc(speedText)}</span>
-                      <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
-                      ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
-                      <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
+                    <div class="schematic-bus-chip in-transit ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}">
+                      <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${b.latitude || b.lat}" data-lon="${b.longitude || b.lon}" title="${this.esc(t('timeline.centreBusTitle'))}">
+                        <span class="schematic-transit-arrow">↓</span>
+                        <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
+                        <span class="schematic-bus-speed">${this.esc(speedText)}</span>
+                        <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
+                        ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
+                      </button>
+                      <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}" aria-label="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                       </button>
                     </div>
@@ -5035,19 +5045,19 @@ class TransitApp {
                 const isCancelled = Boolean(s.isCancelled);
                 return `
                   <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${this.esc(id)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${this.esc(d.dirId)}">
-                    <div class="stop-row-left">
+                    <button type="button" class="stop-row-main stop-row-left" data-stop-id="${this.esc(id)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${this.esc(d.dirId)}">
                       <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
-                      <div>
-                        <div class="stop-row-name">
+                      <span class="stop-row-text">
+                        <span class="stop-row-name">
                           <span style="${isCancelled ? 'text-decoration:line-through; color:#f87171;' : ''}">${this.esc(s.name)}</span>
                           ${isTarget ? '⭐' : ''}
                           ${isCancelled ? '<span class="stop-status-badge cancelled" style="margin-left:6px; background:rgba(239,68,68,0.25); color:#fca5a5; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:4px; display:inline-block;">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
                           ${this.stopRestrictionChip(s)}
-                        </div>
-                        <div class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</div>
-                      </div>
-                    </div>
-                    <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
+                        </span>
+                        <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
+                      </span>
+                    </button>
+                    <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
                     </button>
                   </div>
@@ -5070,18 +5080,18 @@ class TransitApp {
         const isCancelled = Boolean(s.isCancelled);
         return `
           <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
-            <div class="stop-row-left">
+            <button type="button" class="stop-row-main stop-row-left" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
               <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
-              <div>
-                <div class="stop-row-name">
+              <span class="stop-row-text">
+                <span class="stop-row-name">
                   <span style="${isCancelled ? 'text-decoration:line-through; color:#f87171;' : ''}">${this.esc(s.name)}</span>
                   ${isTarget ? '⭐' : ''}
                   ${isCancelled ? '<span class="stop-status-badge cancelled" style="margin-left:6px; background:rgba(239,68,68,0.25); color:#fca5a5; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:4px; display:inline-block;">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
-                </div>
-                <div class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</div>
-              </div>
-            </div>
-            <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
+                </span>
+                <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
+              </span>
+            </button>
+            <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
           </div>
@@ -5731,20 +5741,20 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
             const openId = l.lineRef || l.id;
             const isActive = String(openId).toLowerCase() === String(this.activeLineId).toLowerCase();
             return `
-              <div class="line-grid-card ${isActive ? 'active' : ''}" data-line-id="${this.esc(openId)}">
-                <div class="line-card-left">
+              <button type="button" class="line-grid-card ${isActive ? 'active' : ''}" data-line-id="${this.esc(openId)}"${isActive ? ' aria-current="true"' : ''}>
+                <span class="line-card-left">
                   <span class="line-card-badge"${this.lineAttr(l)}>${this.esc(l.code)}</span>
-                  <div class="line-card-details">
-                    <div class="line-card-name">${this.esc(l.code)}: ${this.esc(l.name)}</div>
-                    <div class="line-card-sub">
+                  <span class="line-card-details">
+                    <span class="line-card-name">${this.esc(l.code)}: ${this.esc(l.name)}</span>
+                    <span class="line-card-sub">
                       <span>${this.esc(l.agency || op.name)}</span>
                       <span>•</span>
                       <span>${this.esc(String(l.mode || '').toLowerCase() === 'rail' ? t('common.train') : (l.directions ? t('common.directions', { n: l.directions.length }) : (l.mode || t('common.inService'))))}</span>
-                    </div>
-                  </div>
-                </div>
-                <span class="line-card-arrow">➔</span>
-              </div>
+                    </span>
+                  </span>
+                </span>
+                <span class="line-card-arrow" aria-hidden="true">➔</span>
+              </button>
             `;
           }).join('')}
         </div>
@@ -8234,16 +8244,18 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       const isWalkApprox = (w) => Boolean(w && (w.isApproximate || w.approximate || w.geometrySource === 'approximate'));
 
       return `
-        <div class="planner-itinerary-card" data-itinerary-idx="${idx}" style="cursor:pointer;" title="${this.esc(t('plannerModal.cardTitle'))}">
-          <div class="planner-card-header">
-            <div class="planner-total-duration">
-              <span>⏱️ ~${it.totalDurationMins} min</span>
-              <span style="font-size:0.85rem; font-weight:600; color:var(--text-secondary);">${this.esc(waitText)}</span>
-            </div>
-            <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
-              ${this.esc(isDirect ? t('plannerModal.directRoute') : t('plannerModal.oneTransfer'))}
+        <div class="planner-itinerary-card" data-itinerary-idx="${idx}">
+          <button type="button" class="planner-itinerary-select-btn" data-itinerary-idx="${idx}" title="${this.esc(t('plannerModal.cardTitle'))}">
+            <span class="planner-card-header">
+              <span class="planner-total-duration">
+                <span>⏱️ ~${it.totalDurationMins} min</span>
+                <span style="font-size:0.85rem; font-weight:600; color:var(--text-secondary);">${this.esc(waitText)}</span>
+              </span>
+              <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
+                ${this.esc(isDirect ? t('plannerModal.directRoute') : t('plannerModal.oneTransfer'))}
+              </span>
             </span>
-          </div>
+          </button>
 
           <div class="planner-legs-flow">
             ${it.walkToFirstStop && it.walkToFirstStop.distanceMeters > 15 ? `
