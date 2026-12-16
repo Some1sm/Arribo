@@ -462,14 +462,14 @@ func TestGtfsRtTruncatedInput(t *testing.T) {
 }
 
 func TestGtfsRtOverLongVarint(t *testing.T) {
-	// A varint with 11 bytes where all have MSB set
+	// A varint whose 10th byte has value > 1 overflows uint64.
 	overLong := []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01}
 	_, err := decodeGtfsRealtime(overLong)
 	if err == nil {
 		t.Fatal("expected error for over-long varint, got nil")
 	}
-	if !strings.Contains(err.Error(), "over-long") && !strings.Contains(err.Error(), "varint") {
-		t.Errorf("unexpected error message: %v", err)
+	if err.Error() != "varint overflow" {
+		t.Errorf("err = %q, want %q", err.Error(), "varint overflow")
 	}
 }
 
@@ -655,6 +655,311 @@ func TestGtfsRtCLIDump(t *testing.T) {
 	if code := runGtfsRtDump([]string{hugePath}); code != 2 {
 		t.Errorf("expected exit 2 for oversized file, got %d", code)
 	}
+}
+
+func TestGtfsRtWireCorruption(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload []byte
+		wantErr string
+	}{
+		{
+			name:    "field number 0 in readTag",
+			payload: []byte{0x00, 0x01},
+			wantErr: "invalid field number 0",
+		},
+		{
+			name: "truncated fixed32 in readFloat32",
+			payload: encMsgField(2,
+				encMsgField(4,
+					encMsgField(2, append(encTag(1, 5), 0x01, 0x02)),
+				),
+			),
+			wantErr: "truncated fixed32",
+		},
+		{
+			name: "truncated fixed64 in readFloat64",
+			payload: encMsgField(2,
+				encMsgField(4,
+					encMsgField(2, append(encTag(4, 1), 0x01, 0x02, 0x03, 0x04)),
+				),
+			),
+			wantErr: "truncated fixed64",
+		},
+		{
+			name:    "truncated fixed64 in skip",
+			payload: append(encTag(99, 1), 0x01, 0x02, 0x03),
+			wantErr: "truncated fixed64",
+		},
+		{
+			name:    "truncated fixed32 in skip",
+			payload: append(encTag(99, 5), 0x01, 0x02),
+			wantErr: "truncated fixed32",
+		},
+		{
+			name:    "unsupported wire type 3 in skip",
+			payload: encTag(99, 3),
+			wantErr: "unsupported wire type 3",
+		},
+		{
+			name:    "unsupported wire type 4 in skip",
+			payload: encTag(99, 4),
+			wantErr: "unsupported wire type 4",
+		},
+		{
+			name:    "unsupported wire type 6 in skip",
+			payload: encTag(99, 6),
+			wantErr: "unsupported wire type 6",
+		},
+		{
+			name:    "unsupported wire type 7 in skip",
+			payload: encTag(99, 7),
+			wantErr: "unsupported wire type 7",
+		},
+		{
+			name: "nested sub-message error in readMsgPtr (VehiclePosition.Position)",
+			payload: encMsgField(2,
+				encMsgField(4,
+					encMsgField(2, []byte{0x00}), // field 0 inside Position
+				),
+			),
+			wantErr: "invalid field number 0",
+		},
+		{
+			name: "nested sub-message error in readMsgPtr (Entity.TripUpdate)",
+			payload: encMsgField(2,
+				encMsgField(3, encTag(99, 6)), // unsupported wire type inside TripUpdate
+			),
+			wantErr: "unsupported wire type 6",
+		},
+		{
+			name: "nested sub-message error in readMsgPtr (Entity.Alert)",
+			payload: encMsgField(2,
+				encMsgField(5, []byte{0x00}), // field 0 inside Alert
+			),
+			wantErr: "invalid field number 0",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeGtfsRealtime(tc.payload)
+			if err == nil {
+				t.Fatalf("expected error %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestGtfsRtJSONSerializers(t *testing.T) {
+	// Build a full FeedMessage exercising Header incrementality, deleted entity,
+	// TripUpdate (with TripDescriptor, VehicleDescriptor + WheelchairAccessible,
+	// StopTimeUpdates with Arrival & Departure StopTimeEvents), and Alert
+	// (ActivePeriods, InformedEntities with Trip, Cause, Effect, URL, HeaderText, DescriptionText).
+	var header []byte
+	header = append(header, encStringField(1, "2.0")...)
+	header = append(header, encVarintField(2, 1)...) // DIFFERENTIAL
+	header = append(header, encVarintField(3, 1795500000)...)
+
+	// Entity 1: Deleted entity
+	var delEnt []byte
+	delEnt = append(delEnt, encStringField(1, "DEL_1")...)
+	delEnt = append(delEnt, encVarintField(2, 1)...)
+
+	// Entity 2: Rich TripUpdate
+	var td []byte
+	td = append(td, encStringField(1, "TRIP_1")...)
+	td = append(td, encStringField(2, "08:15:00")...)
+	td = append(td, encStringField(3, "20261123")...)
+	td = append(td, encVarintField(4, 0)...) // SCHEDULED
+	td = append(td, encStringField(5, "R2S")...)
+	td = append(td, encVarintField(6, 1)...) // direction_id = 1
+
+	var vd []byte
+	vd = append(vd, encStringField(1, "VEH_1")...)
+	vd = append(vd, encStringField(2, "R2S-1001")...)
+	vd = append(vd, encStringField(3, "447-001")...)
+	vd = append(vd, encVarintField(4, 2)...) // WHEELCHAIR_ACCESSIBLE
+
+	var arrEv []byte
+	arrEv = append(arrEv, encInt32Field(1, 120)...)
+	arrEv = append(arrEv, encInt64Field(2, 1795500120)...)
+	arrEv = append(arrEv, encInt32Field(3, 15)...)
+
+	var depEv []byte
+	depEv = append(depEv, encInt32Field(1, 150)...)
+	depEv = append(depEv, encInt64Field(2, 1795500180)...)
+	depEv = append(depEv, encInt32Field(3, 20)...)
+
+	var stu []byte
+	stu = append(stu, encVarintField(1, 5)...)
+	stu = append(stu, encMsgField(2, arrEv)...)
+	stu = append(stu, encMsgField(3, depEv)...)
+	stu = append(stu, encStringField(4, "71801")...)
+	stu = append(stu, encVarintField(5, 1)...) // SKIPPED
+
+	var tu []byte
+	tu = append(tu, encMsgField(1, td)...)
+	tu = append(tu, encMsgField(2, stu)...)
+	tu = append(tu, encMsgField(3, vd)...)
+	tu = append(tu, encVarintField(4, 1795500050)...)
+	tu = append(tu, encInt32Field(5, 120)...)
+
+	var tuEnt []byte
+	tuEnt = append(tuEnt, encStringField(1, "TU_1")...)
+	tuEnt = append(tuEnt, encMsgField(3, tu)...)
+
+	// Entity 3: Rich Alert
+	var tr []byte
+	tr = append(tr, encVarintField(1, 1795500000)...)
+	tr = append(tr, encVarintField(2, 1795503600)...)
+
+	var ie []byte
+	ie = append(ie, encStringField(1, "renfe_rodalies")...)
+	ie = append(ie, encStringField(2, "R2S")...)
+	ie = append(ie, encInt32Field(3, 2)...)
+	ie = append(ie, encMsgField(4, td)...)
+	ie = append(ie, encStringField(5, "71801")...)
+
+	mkTS := func(text, lang string) []byte {
+		var tbuf []byte
+		tbuf = append(tbuf, encStringField(1, text)...)
+		if lang != "" {
+			tbuf = append(tbuf, encStringField(2, lang)...)
+		}
+		return encMsgField(1, tbuf)
+	}
+
+	var al []byte
+	al = append(al, encMsgField(1, tr)...)
+	al = append(al, encMsgField(5, ie)...)
+	al = append(al, encVarintField(6, 3)...) // TECHNICAL_PROBLEM
+	al = append(al, encVarintField(7, 3)...) // SIGNIFICANT_DELAYS
+	al = append(al, encMsgField(8, mkTS("https://rodalies.gencat.cat", ""))...)
+	al = append(al, encMsgField(10, mkTS("Retards a R2S", "ca"))...)
+	al = append(al, encMsgField(11, mkTS("Incidencia a la infraestructura", "ca"))...)
+
+	var alEnt []byte
+	alEnt = append(alEnt, encStringField(1, "AL_1")...)
+	alEnt = append(alEnt, encMsgField(5, al)...)
+
+	var feed []byte
+	feed = append(feed, encMsgField(1, header)...)
+	feed = append(feed, encMsgField(2, delEnt)...)
+	feed = append(feed, encMsgField(2, tuEnt)...)
+	feed = append(feed, encMsgField(2, alEnt)...)
+
+	msg, err := decodeGtfsRealtime(feed)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if len(msg.Entities) != 3 {
+		t.Fatalf("expected 3 entities, got %d", len(msg.Entities))
+	}
+
+	// Verify FeedMessage.MarshalJSON
+	feedJSON, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatalf("FeedMessage MarshalJSON failed: %v", err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(feedJSON, &root); err != nil {
+		t.Fatalf("unmarshal FeedMessage JSON: %v", err)
+	}
+	hdr := root["header"].(map[string]any)
+	if hdr["incrementality"] != "DIFFERENTIAL" || hdr["timestamp"] != "1795500000" {
+		t.Errorf("unexpected header JSON: %v", hdr)
+	}
+
+	// Verify Entity.MarshalJSON directly for each entity type.
+	marshalEnt := func(e Entity) map[string]any {
+		t.Helper()
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("Entity.MarshalJSON(%s) failed: %v", e.ID, err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("unmarshal entity %s: %v", e.ID, err)
+		}
+		return m
+	}
+
+	// 1. Deleted entity
+	delMap := marshalEnt(msg.Entities[0])
+	if delMap["id"] != "DEL_1" || delMap["isDeleted"] != true {
+		t.Errorf("unexpected deleted entity JSON: %v", delMap)
+	}
+
+	// 2. TripUpdate entity
+	tuMap := marshalEnt(msg.Entities[1])
+	tuObj := tuMap["tripUpdate"].(map[string]any)
+	if tuObj["timestamp"] != "1795500050" || tuObj["delay"] != float64(120) {
+		t.Errorf("unexpected tripUpdate top fields: %v", tuObj)
+	}
+	tripObj := tuObj["trip"].(map[string]any)
+	if tripObj["tripId"] != "TRIP_1" || tripObj["routeId"] != "R2S" || tripObj["directionId"] != float64(1) ||
+		tripObj["startTime"] != "08:15:00" || tripObj["startDate"] != "20261123" || tripObj["scheduleRelationship"] != "SCHEDULED" {
+		t.Errorf("unexpected trip descriptor JSON: %v", tripObj)
+	}
+	vehObj := tuObj["vehicle"].(map[string]any)
+	if vehObj["id"] != "VEH_1" || vehObj["label"] != "R2S-1001" || vehObj["licensePlate"] != "447-001" || vehObj["wheelchairAccessible"] != "WHEELCHAIR_ACCESSIBLE" {
+		t.Errorf("unexpected vehicle descriptor JSON: %v", vehObj)
+	}
+	stus := tuObj["stopTimeUpdate"].([]any)
+	if len(stus) != 1 {
+		t.Fatalf("expected 1 stopTimeUpdate, got %d", len(stus))
+	}
+	stuObj := stus[0].(map[string]any)
+	if stuObj["stopSequence"] != float64(5) || stuObj["stopId"] != "71801" || stuObj["scheduleRelationship"] != "SKIPPED" {
+		t.Errorf("unexpected stopTimeUpdate JSON: %v", stuObj)
+	}
+	arrObj := stuObj["arrival"].(map[string]any)
+	if arrObj["delay"] != float64(120) || arrObj["time"] != "1795500120" || arrObj["uncertainty"] != float64(15) {
+		t.Errorf("unexpected arrival JSON: %v", arrObj)
+	}
+	depObj := stuObj["departure"].(map[string]any)
+	if depObj["delay"] != float64(150) || depObj["time"] != "1795500180" || depObj["uncertainty"] != float64(20) {
+		t.Errorf("unexpected departure JSON: %v", depObj)
+	}
+
+	// 3. Alert entity
+	alMap := marshalEnt(msg.Entities[2])
+	alObj := alMap["alert"].(map[string]any)
+	if alObj["cause"] != "TECHNICAL_PROBLEM" || alObj["effect"] != "SIGNIFICANT_DELAYS" {
+		t.Errorf("unexpected alert cause/effect: %v", alObj)
+	}
+	aps := alObj["activePeriod"].([]any)
+	ap0 := aps[0].(map[string]any)
+	if ap0["start"] != "1795500000" || ap0["end"] != "1795503600" {
+		t.Errorf("unexpected activePeriod: %v", ap0)
+	}
+	ies := alObj["informedEntity"].([]any)
+	ie0 := ies[0].(map[string]any)
+	if ie0["agencyId"] != "renfe_rodalies" || ie0["routeId"] != "R2S" || ie0["routeType"] != float64(2) || ie0["stopId"] != "71801" {
+		t.Errorf("unexpected informedEntity: %v", ie0)
+	}
+	if ieTrip := ie0["trip"].(map[string]any); ieTrip["tripId"] != "TRIP_1" {
+		t.Errorf("unexpected informedEntity.trip: %v", ieTrip)
+	}
+	hdrTS := alObj["headerText"].(map[string]any)["translation"].([]any)[0].(map[string]any)
+	if hdrTS["text"] != "Retards a R2S" || hdrTS["language"] != "ca" {
+		t.Errorf("unexpected headerText: %v", hdrTS)
+	}
+	descTS := alObj["descriptionText"].(map[string]any)["translation"].([]any)[0].(map[string]any)
+	if descTS["text"] != "Incidencia a la infraestructura" || descTS["language"] != "ca" {
+		t.Errorf("unexpected descriptionText: %v", descTS)
+	}
+	urlTS := alObj["url"].(map[string]any)["translation"].([]any)[0].(map[string]any)
+	if urlTS["text"] != "https://rodalies.gencat.cat" || urlTS["language"] != nil {
+		t.Errorf("unexpected url translation: %v", urlTS)
+	}
+
+	// Exercise printSummary with TripUpdate and Alert entities as well.
+	printSummary(msg)
 }
 
 // Silence unused io import warning if any
