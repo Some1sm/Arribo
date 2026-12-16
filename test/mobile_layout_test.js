@@ -48,6 +48,10 @@ const rule = (scope, selector) => {
   const m = re.exec(scope);
   return m ? m[2] : null;
 };
+const allRules = (scope, selector) => {
+  const re = new RegExp(`(^|\\n)\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g');
+  return [...scope.matchAll(re)].map(m => m[2]).join('\n');
+};
 
 console.log('🧪 Testing phone-width layout rules...');
 
@@ -88,6 +92,36 @@ console.log('🧪 Testing phone-width layout rules...');
   assert.ok(/grid-template-columns:\s*minmax\(0, 1fr\)/.test(rule(css, '.drilldown-layout') || ''), 'the investigation column can shrink');
   assert.ok(!/white-space:\s*nowrap/.test(rule(css, '.drilldown-trip-meta') || ''), 'the trip meta line can break');
   ok('delay investigation fits the screen (shrinkable column, breakable meta)');
+}
+
+// 6. 320px reflow: root overflow uses clip, card grids clamp with min(100%, ...),
+//    peak-hour header wraps, and map-bus-counter-tag wraps cleanly.
+{
+  for (const sel of ['html', 'body']) {
+    const r = rule(css, sel) || '';
+    assert.ok(/overflow-x:\s*clip/.test(r), `${sel} uses overflow-x: clip`);
+    assert.ok(!/overflow-x:\s*hidden/.test(r), `${sel} does not use overflow-x: hidden`);
+  }
+
+  for (const [sel, minPx] of [
+    ['.peak-hours-grid', '310px'],
+    ['.landing-lines-grid', '280px'],
+    ['.landing-favorites-grid,\n.landing-nearby-grid', '280px'],
+    ['.sources-grid', '290px']
+  ]) {
+    const r = allRules(css, sel);
+    assert.ok(r.includes(`minmax(min(100%, ${minPx}), 1fr)`), `${sel} clamps minimum track width with min(100%, ${minPx})`);
+  }
+
+  const peakHeader = rule(css, '.peak-hour-header') || '';
+  assert.ok(/flex-wrap:\s*wrap/.test(peakHeader) && !/flex-wrap:\s*nowrap/.test(peakHeader), '.peak-hour-header wraps on narrow viewports');
+
+  const tag = rule(css, '.map-bus-counter-tag') || '';
+  assert.ok(/min-height:\s*32px/.test(tag) && /height:\s*auto/.test(tag), '.map-bus-counter-tag uses min-height: 32px and height: auto');
+  assert.ok(!/max-height:\s*32px/.test(tag), '.map-bus-counter-tag does not cap height at 32px');
+  assert.ok(/max-width:\s*100%/.test(tag), '.map-bus-counter-tag clamps max-width to 100%');
+  assert.ok(/white-space:\s*normal/.test(tag) && !/white-space:\s*nowrap/.test(tag), '.map-bus-counter-tag allows wrapping');
+  ok('320px reflow rules hold (overflow-x: clip, min(100%, ...) grids, wrapping peak-hour header & bus counter tag)');
 }
 
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
