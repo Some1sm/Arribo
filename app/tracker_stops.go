@@ -96,6 +96,13 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 					live = append([]any(nil), (*ref)...)
 					if len(live) > 0 {
 						t.stitchAnonymousVehicles(live, lID, routes, now)
+						kept := []any{}
+						for _, x := range live {
+							if !t.isAnonymousVehicle(asObj(x)) {
+								kept = append(kept, x)
+							}
+						}
+						live = kept
 					}
 				}
 			}

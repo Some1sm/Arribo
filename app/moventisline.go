@@ -857,7 +857,7 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 			continue
 		}
 		remKm := rt.Stops[stopIdx].Km - busKm
-		if remKm < -0.15 {
+		if remKm < -passedStopToleranceM/1000.0 {
 			continue
 		}
 		remKm = math.Max(0, remKm)
