@@ -421,5 +421,85 @@ func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
 	}
 	if !foundGirona {
 		t.Fatalf("/api/data-health gtfsFeeds missing expected girona entry: %+v", payload.GtfsFeeds)
+func TestBuildMoventisGencatScheduleAliasedLines(t *testing.T) {
+	g := loadTestGencat(t)
+	prevLoaded := gcLoaded
+	gcOnce.Do(func() {})
+	gcLoaded = g
+	t.Cleanup(func() {
+		gcLoaded = prevLoaded
+	})
+
+	info := operatorInfo{ID: movAgencyID, Name: "Moventis"}
+	now := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid) // Wednesday
+	for _, code := range []string{"805", "807", "C-15", "C-17", "C-19", "C-10"} {
+		sched := buildMoventisGencatSchedule(info, code, "", now)
+		if sched == nil {
+			t.Fatalf("buildMoventisGencatSchedule(%q) returned nil", code)
+		}
+		if got := sched.Str("source"); got != "gencat_casas" {
+			t.Errorf("buildMoventisGencatSchedule(%q) source = %q, want gencat_casas", code, got)
+		}
+		if got := sched.Str("lineId"); got != "moventis:"+code {
+			t.Errorf("buildMoventisGencatSchedule(%q) lineId = %q, want moventis:%s", code, got, code)
+		}
+		dirs, ok := sched.Get("directions").([]any)
+		if !ok || len(dirs) == 0 {
+			t.Errorf("buildMoventisGencatSchedule(%q) has no directions", code)
+		}
+	}
+}
+
+func TestFindGencatBusScheduleMatchAliases(t *testing.T) {
+	prev, hadPrev := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadPrev {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	mkProf := func(code string, lat, lon float64) *rtLineProfile {
+		return &rtLineProfile{
+			Code:       code,
+			Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "S1", Lat: lat, Lon: lon}}}},
+		}
+	}
+	gbOp := &rtCatalogOp{
+		Lines: []rtRoute{
+			{Code: "845"},
+			{Code: "847"},
+			{Code: "848"},
+			{Code: "803 804 805"},
+			{Code: "807 C9"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"845":         mkProf("845", 41.49, 2.32),
+			"847":         mkProf("847", 41.49, 2.32),
+			"848":         mkProf("848", 41.48, 2.31),
+			"803 804 805": mkProf("803 804 805", 41.50, 2.36),
+			"807 C9":      mkProf("807 C9", 41.54, 2.40),
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, gbOp)
+
+	cases := []struct {
+		movCode  string
+		wantCode string
+		lat, lon float64
+	}{
+		{"C-15", "845", 41.49, 2.32},
+		{"C-17", "847", 41.49, 2.32},
+		{"C-19", "848", 41.48, 2.31},
+		{"805", "803 804 805", 41.50, 2.36},
+		{"807", "807 C9", 41.54, 2.40},
+	}
+	for _, tc := range cases {
+		srcProf := mkProf(tc.movCode, tc.lat, tc.lon)
+		gotCode, gotProf, ok := findGencatBusScheduleMatch(tc.movCode, srcProf)
+		if !ok || gotCode != tc.wantCode || gotProf == nil {
+			t.Errorf("findGencatBusScheduleMatch(%q) = (%q, %v, %v), want (%q, non-nil, true)", tc.movCode, gotCode, gotProf != nil, ok, tc.wantCode)
+		}
 	}
 }

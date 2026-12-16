@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Cuts the seven Empresa Casas (Moventis) lines through Mataró out of the
- * Generalitat de Catalunya interurban bus GTFS and writes
- * src/data/gencat_casas.json (data-file format, see
+ * Cuts all 24 Empresa Casas (Moventis) Maresme lines (7 primary Mataró + 17
+ * secondary Maresme lines) out of the Generalitat de Catalunya interurban bus
+ * GTFS and writes src/data/gencat_casas.json (data-file format, see
  * scripts/lib/dataJson.js), with a stop crosswalk to the moventis.es stop ids.
  *
  *   node scripts/import_gencat_moventis.js                 # download + moventis.es
@@ -38,7 +38,8 @@ const MOVENTIS_BASE = 'https://www.moventis.es';
 const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const MOVENTIS_GAP_MS = 11500;
 
-// route_id -> [rider-facing code, Moventis ID_LINEA]
+// route_id -> [GTFS parenthetical code, Moventis ID_LINEA]
+// Primary 7 Mataró lines (movDefaultLines) + 17 Maresme extra lines (movMaresmeExtraLines).
 const LINES = [
   ['0498', 'C10', 53],
   ['0501', 'C20', 57],
@@ -47,8 +48,50 @@ const LINES = [
   ['0497', 'e11.2', 48],
   ['0502', '865', 51],
   ['0109', 'N80', 68],
+  ['0832', 'C12', 55],
+  ['0273', '845', 56],
+  ['0642', 'C22', 58],
+  ['1498', 'C16', 60],
+  ['0575', 'C14', 64],
+  ['0704', 'C21', 67],
+  ['1497', 'C13', 161],
+  ['1711', '848', 340],
+  ['1803', 'C18', 385],
+  ['1887', '862', 627],
+  ['2214', '847', 715],
+  ['0831', '803 804 805', 49],
+  ['0147', 'N81', 70],
+  ['1525', '808', 266],
+  ['1683', '806', 335],
+  ['1868', '849', 603],
+  ['1875', '807 C9', 623],
 ];
-const DISPLAY_CODE = { C10: 'C-10', C20: 'C-20', C30: 'C-30', 'e11.1': 'e11.1', 'e11.2': 'e11.2', 865: '865', N80: 'N-80' };
+const DISPLAY_CODE = {
+  C10: 'C-10',
+  C20: 'C-20',
+  C30: 'C-30',
+  'e11.1': 'e11.1',
+  'e11.2': 'e11.2',
+  865: '865',
+  N80: 'N-80',
+  C12: 'C-12',
+  845: 'C-15',
+  C22: 'C-22',
+  C16: 'C-16',
+  C14: 'C-14',
+  C21: 'C-21',
+  C13: 'C-13',
+  848: 'C-19',
+  C18: 'C-18',
+  862: '862',
+  847: 'C-17',
+  '803 804 805': '805',
+  N81: 'N-81',
+  808: '808',
+  806: '806',
+  849: '849',
+  '807 C9': '807',
+};
 
 const ROOT = path.join(__dirname, '..');
 
@@ -597,7 +640,7 @@ async function fetchMoventisRoutes(opts) {
 }
 
 function buildCrosswalk(movStops, g) {
-  // candidate GTFS stops: those the seven lines use
+  // candidate GTFS stops: those the 24 lines use
   const gtfs = [...g.stops.values()];
   const byCode = new Map();
   for (const s of gtfs) {
