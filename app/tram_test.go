@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -139,5 +140,23 @@ func TestTramVehiclesFromFeed(t *testing.T) {
 	}
 	if !v.HasDelayFromTripUpdate || v.DelaySec == nil || *v.DelaySec != 60 {
 		t.Errorf("expected delay 60s on tram, got %+v", v.DelaySec)
+	}
+}
+
+func TestTramTokenRejectsOversizedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte(" "), (1<<20)+1))
+	}))
+	defer srv.Close()
+
+	tc := &tramTokenCache{
+		tokenURL:     srv.URL,
+		clientID:     "test-id",
+		clientSecret: "test-sec",
+		client:       srv.Client(),
+	}
+	if _, err := tc.token(context.Background()); err == nil || !strings.Contains(err.Error(), "tram token read failed") {
+		t.Fatalf("expected tram token read failed error on oversized body, got %v", err)
 	}
 }

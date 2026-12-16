@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -357,5 +362,19 @@ func TestDefaultRouteColor(t *testing.T) {
 		if got := defaultRouteColor(tc.agency, tc.sub, tc.code, tc.name); got != tc.want {
 			t.Errorf("defaultRouteColor(%q, %q, %q) = %q, want %q", tc.agency, tc.sub, tc.code, got, tc.want)
 		}
+	}
+}
+
+func TestSagalesFetchRejectsOversizedBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte(" "), (4<<20)+1))
+	}))
+	defer ts.Close()
+
+	p := &sagalesPoller{baseURL: ts.URL, client: ts.Client()}
+	_, err := p.fetch(context.Background(), 691, 0, true)
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("expected oversized body error, got %v", err)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -319,11 +318,11 @@ func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]ge
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return nil, &httpStatusError{resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	body, err := readBoundedBytes(resp.Body, 512<<10)
 	if err != nil {
 		return nil, err
 	}

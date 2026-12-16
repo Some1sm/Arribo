@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -269,7 +268,7 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if derr != nil {
 			return nil, time.Time{}, false
 		}
-		defer resp.Body.Close()
+		defer drainAndClose(resp.Body)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			wait := movBackoffMin
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
@@ -292,7 +291,7 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if resp.StatusCode != 200 {
 			return nil, time.Time{}, false
 		}
-		body, err = io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		body, err = readBoundedBytes(resp.Body, 512*1024)
 		if err != nil {
 			return nil, time.Time{}, false
 		}

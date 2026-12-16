@@ -1,6 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -42,5 +49,107 @@ func TestParseMovAlertsDedupAndMatch(t *testing.T) {
 	}
 	if got := moventisAlertsFor("renfe_rodalies", "R1", now); len(got) != 0 {
 		t.Fatalf("unexpected match for renfe_rodalies: %d", len(got))
+	}
+}
+
+func TestMovAlertsDirectPollRejectsNon200BeforeFullRead(t *testing.T) {
+	origLive := movLive.Swap(nil)
+	origAlerts := movAlertsLive.Swap(nil)
+	t.Cleanup(func() {
+		movLive.Store(origLive)
+		movAlertsLive.Store(origAlerts)
+	})
+
+	payload := bytes.Repeat([]byte("x"), 256<<10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var readN atomic.Int64
+	var closed atomic.Bool
+	origHTTP := movHTTP
+	movHTTP = &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &rewriteRoundTripper{
+			base:    srv.Client().Transport,
+			target:  target,
+			readN:   &readN,
+			closed:  &closed,
+			onClose: cancel,
+		},
+	}
+	t.Cleanup(func() { movHTTP = origHTTP })
+
+	var wg sync.WaitGroup
+	startMovAlertsPoller(ctx, &wg)
+	wg.Wait()
+
+	if !closed.Load() {
+		t.Fatal("response body was not closed")
+	}
+	if got := readN.Load(); got > 64<<10 {
+		t.Fatalf("non-200 alerts response read %d bytes, want <= %d (drain cap)", got, 64<<10)
+	}
+	if movAlertsLive.Load() != nil {
+		t.Fatal("movAlertsLive should remain nil after non-200 response")
+	}
+}
+
+func TestMovAlertsDirectPollRejectsOversizedBody(t *testing.T) {
+	origLive := movLive.Swap(nil)
+	origAlerts := movAlertsLive.Swap(nil)
+	t.Cleanup(func() {
+		movLive.Store(origLive)
+		movAlertsLive.Store(origAlerts)
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("["))
+		_, _ = w.Write(bytes.Repeat([]byte(" "), (4<<20)-1))
+		_, _ = w.Write([]byte("]"))
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var readN atomic.Int64
+	var closed atomic.Bool
+	origHTTP := movHTTP
+	movHTTP = &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &rewriteRoundTripper{
+			base:    srv.Client().Transport,
+			target:  target,
+			readN:   &readN,
+			closed:  &closed,
+			onClose: cancel,
+		},
+	}
+	t.Cleanup(func() { movHTTP = origHTTP })
+
+	var wg sync.WaitGroup
+	startMovAlertsPoller(ctx, &wg)
+	wg.Wait()
+
+	if !closed.Load() {
+		t.Fatal("response body was not closed")
+	}
+	if movAlertsLive.Load() != nil {
+		t.Fatal("oversized alerts response should be rejected instead of published")
 	}
 }

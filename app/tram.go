@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -104,11 +103,11 @@ func (c *tramTokenCache) token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", errors.New("tram token request failed")
 	}
-	defer res.Body.Close()
+	defer drainAndClose(res.Body)
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("tram token HTTP %d", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	body, err := readBoundedBytes(res.Body, 1<<20)
 	if err != nil {
 		return "", errors.New("tram token read failed")
 	}

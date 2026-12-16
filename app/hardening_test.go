@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -263,5 +266,94 @@ func TestParseIntOrHandlesInvalidInspectParams(t *testing.T) {
 	}
 	if got := parseIntOr("30", 60); got != 30 {
 		t.Fatalf("parseIntOr(30, 60) = %v, want 30", got)
+	}
+}
+
+type errReader struct {
+	err error
+}
+
+func (e errReader) Read([]byte) (int, error) {
+	return 0, e.err
+}
+
+type trackingReadCloser struct {
+	r      io.Reader
+	readN  int64
+	closed bool
+}
+
+func (tc *trackingReadCloser) Read(p []byte) (int, error) {
+	n, err := tc.r.Read(p)
+	tc.readN += int64(n)
+	return n, err
+}
+
+func (tc *trackingReadCloser) Close() error {
+	tc.closed = true
+	return nil
+}
+
+func TestReadBoundedBytesAndBody(t *testing.T) {
+	// Exact limit succeeds.
+	exact := bytes.Repeat([]byte("a"), 16)
+	got, err := readBoundedBytes(bytes.NewReader(exact), 16)
+	if err != nil {
+		t.Fatalf("exact limit returned error: %v", err)
+	}
+	if !bytes.Equal(got, exact) {
+		t.Fatalf("exact limit mismatch: got %d bytes", len(got))
+	}
+	gotStr, err := readBoundedBody(bytes.NewReader(exact), 16)
+	if err != nil || gotStr != string(exact) {
+		t.Fatalf("readBoundedBody exact limit: got %q err=%v", gotStr, err)
+	}
+
+	// Zero limit allows empty body and rejects 1 byte.
+	if b, err := readBoundedBytes(bytes.NewReader(nil), 0); err != nil || len(b) != 0 {
+		t.Fatalf("zero limit empty body: len=%d err=%v", len(b), err)
+	}
+	if _, err := readBoundedBytes(bytes.NewReader([]byte("x")), 0); err == nil {
+		t.Fatal("zero limit 1-byte body should fail")
+	}
+
+	// Limit+1 overflow fails explicitly.
+	over := bytes.Repeat([]byte("b"), 17)
+	if _, err := readBoundedBytes(bytes.NewReader(over), 16); err == nil || !strings.Contains(err.Error(), "larger than 16 bytes") {
+		t.Fatalf("expected overflow error, got %v", err)
+	}
+	if _, err := readBoundedBody(bytes.NewReader(over), 16); err == nil || !strings.Contains(err.Error(), "larger than 16 bytes") {
+		t.Fatalf("readBoundedBody expected overflow error, got %v", err)
+	}
+
+	// Underlying reader error propagates.
+	wantErr := errors.New("boom")
+	if _, err := readBoundedBytes(errReader{err: wantErr}, 16); !errors.Is(err, wantErr) {
+		t.Fatalf("expected %v, got %v", wantErr, err)
+	}
+}
+
+func TestDrainAndClose(t *testing.T) {
+	// Nil reader is a safe no-op.
+	drainAndClose(nil)
+
+	// Small body is completely drained and closed.
+	small := &trackingReadCloser{r: bytes.NewReader(bytes.Repeat([]byte("s"), 1024))}
+	drainAndClose(small)
+	if !small.closed {
+		t.Fatal("small body was not closed")
+	}
+	if small.readN != 1024 {
+		t.Fatalf("small body drained %d bytes, want 1024", small.readN)
+	}
+
+	// Oversized body caps draining at 64 KiB and still closes.
+	big := &trackingReadCloser{r: bytes.NewReader(bytes.Repeat([]byte("b"), 256<<10))}
+	drainAndClose(big)
+	if !big.closed {
+		t.Fatal("oversized body was not closed")
+	}
+	if big.readN != 64<<10 {
+		t.Fatalf("oversized body drained %d bytes, want %d", big.readN, 64<<10)
 	}
 }

@@ -42,7 +42,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"math/rand/v2"
@@ -418,7 +417,7 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if resp.StatusCode == http.StatusTooManyRequests {
 		// The site asked us to wait: honour Retry-After (seconds form; an
 		// HTTP-date or missing header falls back to the current backoff).
@@ -442,17 +441,10 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 		p.mu.Unlock()
 		return nil, errMovRateLimited
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, movMaxBody+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > movMaxBody {
-		return nil, fmt.Errorf("response body exceeded %d bytes", movMaxBody)
-	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return body, nil
+	return readBoundedBytes(resp.Body, movMaxBody)
 }
 
 // throttled records a placeholder answer and lengthens the backoff. The

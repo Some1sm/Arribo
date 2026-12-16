@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -225,14 +224,14 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
-	defer res.Body.Close()
+	defer drainAndClose(res.Body)
 	if res.StatusCode != http.StatusOK {
 		gironaCache.mu.Lock()
 		gironaCache.negUntil[key] = now.Add(gironaNegTTL)
 		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
+	body, err := readBoundedBytes(res.Body, 256<<10)
 	if err != nil {
 		return nil, time.Time{}, false
 	}

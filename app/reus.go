@@ -15,7 +15,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -159,11 +158,11 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 	if err != nil {
 		return 0, false
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return 0, false
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
+	body, err := readBoundedBytes(resp.Body, 32<<10)
 	if err != nil {
 		return 0, false
 	}

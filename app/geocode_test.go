@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -299,5 +301,20 @@ func TestGeocodeRateLimiterBucket(t *testing.T) {
 	// General API endpoints remain available for the same IP up to l.limit.
 	if retry := l.allow("GET", "/api/lines", "198.51.100.7"); retry != 0 {
 		t.Fatalf("expected /api/lines to remain allowed after geocode bucket exhaustion, got retry=%d", retry)
+	}
+}
+
+func TestFetchNominatimRejectsOversizedBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte(" "), (512<<10)+1))
+	}))
+	defer ts.Close()
+
+	resetGeocodeState(t, ts.URL)
+
+	_, err := fetchNominatimCatalonia(context.Background(), "oversized-query", 3)
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("expected oversized body error, got %v", err)
 	}
 }

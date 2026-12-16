@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"html"
-	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -190,7 +189,7 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 				}
 				return
 			}
-			defer resp.Body.Close()
+			defer drainAndClose(resp.Body)
 			if resp.StatusCode == http.StatusTooManyRequests {
 				if ra := resp.Header.Get("Retry-After"); ra != "" {
 					if n, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil && n > 0 {
@@ -205,8 +204,11 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 				movLiveBackoff(movBackoffMin)
 				return
 			}
-			body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-			if err != nil || resp.StatusCode != http.StatusOK {
+			if resp.StatusCode != http.StatusOK {
+				return
+			}
+			body, err := readBoundedBytes(resp.Body, 4<<20)
+			if err != nil {
 				return
 			}
 			movAlertsBody(body, &lastErr)

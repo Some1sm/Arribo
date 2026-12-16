@@ -337,16 +337,35 @@ func serviceStatus(worker *Obj, reports any, catalogReady, shuttingDown bool, no
 
 const defaultMaxBodyBytes = 4 * 1024 * 1024
 
-// readBoundedBody reads at most maxBytes; a larger body is an error.
-func readBoundedBody(r io.Reader, maxBytes int64) (string, error) {
+// readBoundedBytes reads at most maxBytes; a larger body is an error.
+func readBoundedBytes(r io.Reader, maxBytes int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("upstream response larger than %d bytes", maxBytes)
+	}
+	return b, nil
+}
+
+// readBoundedBody reads at most maxBytes as UTF-8 text; a larger body is an error.
+func readBoundedBody(r io.Reader, maxBytes int64) (string, error) {
+	b, err := readBoundedBytes(r, maxBytes)
 	if err != nil {
 		return "", err
 	}
-	if int64(len(b)) > maxBytes {
-		return "", fmt.Errorf("upstream response larger than %d bytes", maxBytes)
-	}
 	return nodeUTF8(b), nil
+}
+
+// drainAndClose discards up to 64 KiB of unread response body so the HTTP
+// transport can reuse keep-alive connections without reading unbounded data.
+func drainAndClose(rc io.ReadCloser) {
+	if rc == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(rc, 64<<10))
+	_ = rc.Close()
 }
 
 // ---------------------------------------------------------------- outbound TLS

@@ -19,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"math/rand"
@@ -546,11 +545,11 @@ func (p *sagalesPoller) fetch(ctx context.Context, routeID, dirID int, busOnly b
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer drainAndClose(res.Body)
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	return readBoundedBytes(res.Body, 4<<20)
 }
 
 func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantStatic bool) {

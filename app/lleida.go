@@ -16,7 +16,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -243,7 +242,7 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if derr != nil {
 			return nil, time.Time{}, false
 		}
-		defer resp.Body.Close()
+		defer drainAndClose(resp.Body)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			// The site asked us to wait: honour Retry-After (seconds form)
 			// on both the raw limiter and the live poller's pacing.
@@ -267,7 +266,7 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if resp.StatusCode != http.StatusOK {
 			return nil, time.Time{}, false
 		}
-		body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		body, err = readBoundedBytes(resp.Body, 2<<20)
 		if err != nil {
 			return nil, time.Time{}, false
 		}

@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -435,5 +443,92 @@ func TestMovRecordFansOutAllFollowedLines(t *testing.T) {
 		if !obs.Lines[id].Live {
 			t.Errorf("line %d expected Live=true in p.obs[%d].Lines", id, stopID)
 		}
+	}
+}
+
+type countingBody struct {
+	io.ReadCloser
+	readN   *atomic.Int64
+	closed  *atomic.Bool
+	onClose func()
+}
+
+func (c *countingBody) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	c.readN.Add(int64(n))
+	return n, err
+}
+
+func (c *countingBody) Close() error {
+	err := c.ReadCloser.Close()
+	c.closed.Store(true)
+	if c.onClose != nil {
+		c.onClose()
+	}
+	return err
+}
+
+type rewriteRoundTripper struct {
+	base    http.RoundTripper
+	target  *url.URL
+	readN   *atomic.Int64
+	closed  *atomic.Bool
+	onClose func()
+}
+
+func (rt *rewriteRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	r2 := req.Clone(req.Context())
+	r2.URL.Scheme = rt.target.Scheme
+	r2.URL.Host = rt.target.Host
+	r2.Host = rt.target.Host
+	resp, err := rt.base.RoundTrip(r2)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &countingBody{
+		ReadCloser: resp.Body,
+		readN:      rt.readN,
+		closed:     rt.closed,
+		onClose:    rt.onClose,
+	}
+	return resp, nil
+}
+
+func TestMovPollerDoGetRejectsNon200BeforeFullRead(t *testing.T) {
+	payload := bytes.Repeat([]byte("e"), 256<<10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var readN atomic.Int64
+	var closed atomic.Bool
+	origHTTP := movHTTP
+	movHTTP = &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &rewriteRoundTripper{
+			base:   srv.Client().Transport,
+			target: target,
+			readN:  &readN,
+			closed: &closed,
+		},
+	}
+	t.Cleanup(func() { movHTTP = origHTTP })
+
+	p := &movPoller{}
+	_, err = p.doGet(context.Background(), "/test-500", false)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("expected HTTP 500 error, got %v", err)
+	}
+	if !closed.Load() {
+		t.Fatal("response body was not closed")
+	}
+	if got := readN.Load(); got > 64<<10 {
+		t.Fatalf("non-200 response read %d bytes, want <= %d (drain cap)", got, 64<<10)
 	}
 }

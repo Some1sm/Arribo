@@ -58,7 +58,7 @@ func fetchTimetablePage(u string) (string, error) {
 			return "", err
 		}
 		if loc := res.Header.Get("Location"); res.StatusCode >= 300 && res.StatusCode < 400 && loc != "" {
-			res.Body.Close()
+			drainAndClose(res.Body)
 			next, err := pu.Parse(loc)
 			if err != nil {
 				return "", errors.New("invalid redirect location")
@@ -67,11 +67,11 @@ func fetchTimetablePage(u string) (string, error) {
 			continue
 		}
 		if res.StatusCode != 200 {
-			res.Body.Close()
+			drainAndClose(res.Body)
 			return "", errors.New("HTTP " + strconv.Itoa(res.StatusCode) + " fetching timetable page")
 		}
 		raw, err := readBoundedBody(res.Body, defaultMaxBodyBytes)
-		res.Body.Close()
+		drainAndClose(res.Body)
 		if err != nil {
 			return "", err
 		}
