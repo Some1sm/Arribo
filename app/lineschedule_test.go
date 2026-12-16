@@ -524,6 +524,9 @@ func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
 	}
 	if !foundGirona {
 		t.Fatalf("/api/data-health gtfsFeeds missing expected girona entry: %+v", payload.GtfsFeeds)
+	}
+}
+
 func TestBuildMoventisGencatScheduleAliasedLines(t *testing.T) {
 	g := loadTestGencat(t)
 	prevLoaded := gcLoaded
