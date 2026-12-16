@@ -321,6 +321,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.match(planHtml, /id="nav-guide-body"[^>]*aria-live="polite"/, '#nav-guide-body has aria-live="polite"');
   assert.match(planJs, /<h2 class="nav-step-title">/, 'guided nav step heading uses <h2>');
   assert.doesNotMatch(planJs, /<h4 class="nav-step-title">/, 'guided nav step heading no longer uses <h4>');
+  assert.match(css, /\.nav-guide-backdrop\s*\{[^}]*\bdisplay:\s*none;/, '.nav-guide-backdrop is hidden by default');
   assert.match(css, /\.nav-guide-backdrop\.active\s*\{\s*display:\s*flex;/, '.nav-guide-backdrop toggles via .active class');
   assert.match(appJs, /ModalFocusManager/, 'app.js delegates modal management to ModalFocusManager');
   assert.match(stopFeaturesJs, /ModalFocusManager/, 'stopFeatures.js delegates zone picker to ModalFocusManager');
