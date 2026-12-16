@@ -210,6 +210,127 @@ function placeholders(str) {
   return [...String(str).matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map(m => m[1]).sort();
 }
 
+function stripOuterParens(expr) {
+  let s = expr.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let quote = null;
+    let esc = false;
+    let wraps = true;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (quote) {
+        if (esc) { esc = false; continue; }
+        if (ch === '\\') { esc = true; continue; }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue; }
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0 && i < s.length - 1) { wraps = false; break; }
+      }
+    }
+    if (!wraps) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function splitTopLevelTernary(expr) {
+  let depth = 0;
+  let quote = null;
+  let esc = false;
+  let qIdx = -1;
+  let ternDepth = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      if (esc) { esc = false; continue; }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth--;
+    else if (depth === 0) {
+      if (ch === '?' && expr[i + 1] !== '?' && expr[i + 1] !== '.' && expr[i - 1] !== '?') {
+        if (qIdx === -1) qIdx = i;
+        ternDepth++;
+      } else if (ch === ':' && qIdx !== -1) {
+        ternDepth--;
+        if (ternDepth === 0) {
+          return [expr.slice(qIdx + 1, i), expr.slice(i + 1)];
+        }
+      }
+    }
+  }
+  return null;
+}
+
+const I18N_KEY_LITERAL_RE = /^['"]([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)['"]$/;
+
+function extractKeysFromFirstArg(expr, out) {
+  const s = stripOuterParens(expr);
+  const direct = s.match(I18N_KEY_LITERAL_RE);
+  if (direct) {
+    out.add(direct[1]);
+    return;
+  }
+  const tern = splitTopLevelTernary(s);
+  if (tern) {
+    extractKeysFromFirstArg(tern[0], out);
+    extractKeysFromFirstArg(tern[1], out);
+  }
+}
+
+function extractFirstCallArg(src, openParenIdx) {
+  let depth = 1;
+  let quote = null;
+  let esc = false;
+  for (let i = openParenIdx + 1; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (esc) { esc = false; continue; }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i + 2);
+      i = nl === -1 ? src.length : nl;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end === -1 ? src.length : end + 1;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      depth--;
+      if (depth === 0) return src.slice(openParenIdx + 1, i);
+    } else if (ch === ',' && depth === 1) {
+      return src.slice(openParenIdx + 1, i);
+    }
+  }
+  return '';
+}
+
+function extractJsI18nKeys(src) {
+  const keys = new Set();
+  const callRe = /(?<![.\w])(?:this\.t|mapT|netT|ArriboI18n\??\.t|t)\s*\(/g;
+  for (const m of src.matchAll(callRe)) {
+    const openIdx = m.index + m[0].length - 1;
+    const firstArg = extractFirstCallArg(src, openIdx);
+    extractKeysFromFirstArg(firstArg, keys);
+  }
+  return keys;
+}
+
 async function run() {
   const i18nSrc = read('public/js/i18n.js');
   const { STRINGS, AUTO_DETECT } = extractStringsTable(i18nSrc);
@@ -217,11 +338,12 @@ async function run() {
   // 1. AUTO_DETECT must now be enabled
   assert.equal(AUTO_DETECT, true, 'AUTO_DETECT must be true');
 
-  // 2. Static keys across index.html, dades.html, and plan.html must exist in es and en
+  // 2. Static keys across index.html, dades.html, plan.html, and fonts.html must exist in es and en
   const htmlFiles = [
     { rel: 'public/index.html', minKeys: 90 },
     { rel: 'public/dades.html', minKeys: 30 },
-    { rel: 'public/plan.html', minKeys: 40 }
+    { rel: 'public/plan.html', minKeys: 40 },
+    { rel: 'public/fonts.html', minKeys: 25 }
   ];
   const allStaticKeys = new Set();
   const missingStatic = [];
@@ -261,27 +383,28 @@ async function run() {
     assert.ok(requiredKey in STRINGS.en, `STRINGS.en missing ${requiredKey}`);
   }
 
-  // 3. JS keys across all app/planner/map/shared scripts must exist in ca, es, and en
-  const jsFiles = [
-    'public/js/app.js',
-    'public/js/networkMap.js',
-    'public/js/plan.js',
-    'public/js/map.js',
-    'public/js/utils.js',
-    'public/js/journeyControls.js',
-    'public/js/stopFeatures.js',
-    'public/js/pwa.js',
-    'public/js/operators.js'
-  ];
-  const jsKeyRegex = /\b(?:this\.t|mapT|netT|ArriboI18n\??\.t|t)\(\s*['"]([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)['"]/g;
+  // 3. JS keys across all non-dictionary scripts in public/js/ must exist in ca, es, and en
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'public/js'))
+    .filter(name => name.endsWith('.js') && !/^i18n(?:-(?:ca|es|en))?\.js$/.test(name))
+    .sort()
+    .map(name => `public/js/${name}`);
+  for (const requiredScript of [
+    'public/js/observatori.js',
+    'public/js/sources.js',
+    'public/js/journeys.js',
+    'public/js/storage.js',
+    'public/js/requests.js'
+  ]) {
+    assert.ok(jsFiles.includes(requiredScript), `Expected ${requiredScript} to be included in JS i18n scan`);
+  }
   const foundJsKeys = new Set();
   for (const rel of jsFiles) {
     const src = read(rel);
-    for (const m of src.matchAll(jsKeyRegex)) {
-      foundJsKeys.add(m[1]);
+    for (const key of extractJsI18nKeys(src)) {
+      foundJsKeys.add(key);
     }
   }
-  assert.ok(foundJsKeys.size >= 250, `Expected >=250 JS i18n keys across app/planner/shared scripts, found ${foundJsKeys.size}`);
+  assert.ok(foundJsKeys.size >= 1500, `Expected >=1500 JS i18n keys across public/js scripts, found ${foundJsKeys.size}`);
   const missingJs = [];
   for (const key of foundJsKeys) {
     for (const lang of ['ca', 'es', 'en']) {
@@ -289,6 +412,28 @@ async function run() {
     }
   }
   assert.deepEqual(missingJs, [], `Missing JS i18n keys: ${missingJs.join(', ')}`);
+
+  // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori.js syncGpsGapAgencyUi()
+  // must resolve to Catalan strings (never raw key names) and be captured by the ternary extractor.
+  {
+    const expectedCatalanGpsKeys = {
+      'dades.gpsTitle': 'On perden el GPS els autobusos',
+      'dades.gpsSubtitle': "Llocs on un bus deixa d'enviar la seva posició durant 90 s o més i el mapa en directe l'ha d'estimar.",
+      'dades.gpsLegendRecurrent': 'Punt recurrent (3+ pèrdues, 2+ busos)',
+      'dades.gpsBusesTitle': 'Quins busos el perden més',
+      'dades.gpsBusesIntro': "Cada bus comparat amb els altres que fan les mateixes línies, per cada 100 parades. Si un bus el perd molt més que els companys pels mateixos carrers, apunta a l'equip del bus; si el perd on els altres també el perden, és la cobertura.",
+      'dades.gpsAllLines': 'Totes'
+    };
+    const caEnv = loadI18nAndUtils({ i18nOnly: true, languages: ['ca-ES'] });
+    await caEnv.sandbox.ArriboI18n.ready;
+    assert.equal(caEnv.sandbox.ArriboI18n.lang, 'ca');
+    for (const [key, expectedText] of Object.entries(expectedCatalanGpsKeys)) {
+      assert.ok(foundJsKeys.has(key), `JS i18n extractor must discover ${key}`);
+      const resolved = caEnv.sandbox.ArriboI18n.t(key);
+      assert.notEqual(resolved, key, `Catalan t('${key}') must not fall back to raw key`);
+      assert.equal(resolved, expectedText, `Catalan t('${key}') mismatch`);
+    }
+  }
 
   // 4. Placeholder parity across all languages for every key in STRINGS
   const allKeys = new Set([...Object.keys(STRINGS.ca), ...Object.keys(STRINGS.es), ...Object.keys(STRINGS.en)]);
@@ -955,7 +1100,7 @@ async function run() {
     }
   }
 
-  console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across 3 HTML files, ${foundJsKeys.size} JS keys, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios checked)`);
+  console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across ${htmlFiles.length} HTML files, ${foundJsKeys.size} JS keys across ${jsFiles.length} JS files, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios checked)`);
 }
 
 run().catch((err) => {
