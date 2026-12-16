@@ -1,0 +1,576 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '..');
+const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
+const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+
+function createHarness(opts = {}) {
+  const elements = new Map();
+  const docListeners = new Map();
+  const consoleErrors = [];
+  const storageMap = new Map();
+
+  function makeClassList() {
+    const set = new Set();
+    return {
+      add(c) { set.add(c); },
+      remove(c) { set.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (set.has(c)) set.delete(c);
+          else set.add(c);
+        } else if (force) {
+          set.add(c);
+        } else {
+          set.delete(c);
+        }
+      },
+      contains(c) { return set.has(c); }
+    };
+  }
+
+  function makeEl(id) {
+    const listeners = new Map();
+    const attrs = new Map();
+    return {
+      id,
+      value: '',
+      innerHTML: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      classList: makeClassList(),
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of listeners.get(ev.type) || []) fn(ev);
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      focus() {},
+      contains() { return false; }
+    };
+  }
+
+  // Deterministic virtual clock for setTimeout / setInterval
+  let now = 0;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const intervals = new Map();
+
+  function fakeSetTimeout(fn, delay) {
+    const id = nextTimerId++;
+    timers.set(id, { fn, at: now + (Number(delay) || 0) });
+    return id;
+  }
+
+  function fakeClearTimeout(id) {
+    timers.delete(id);
+  }
+
+  function fakeSetInterval(fn, period) {
+    const id = nextTimerId++;
+    const p = Math.max(1, Number(period) || 1);
+    intervals.set(id, { fn, period: p, nextAt: now + p });
+    return id;
+  }
+
+  function fakeClearInterval(id) {
+    intervals.delete(id);
+  }
+
+  async function flushMicrotasks(rounds = 4) {
+    for (let i = 0; i < rounds; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+
+  async function advance(ms) {
+    const target = now + ms;
+    while (true) {
+      let earliest = null;
+      for (const [id, t] of timers) {
+        if (t.at <= target && (!earliest || t.at < earliest.at)) {
+          earliest = { kind: 'timeout', id, at: t.at, fn: t.fn };
+        }
+      }
+      for (const [id, it] of intervals) {
+        if (it.nextAt <= target && (!earliest || it.nextAt < earliest.at)) {
+          earliest = { kind: 'interval', id, at: it.nextAt, fn: it.fn, it };
+        }
+      }
+      if (!earliest) break;
+      now = earliest.at;
+      if (earliest.kind === 'timeout') {
+        timers.delete(earliest.id);
+      } else {
+        earliest.it.nextAt += earliest.it.period;
+      }
+      earliest.fn();
+      await flushMicrotasks();
+    }
+    now = target;
+    await flushMicrotasks();
+  }
+
+  const fetchLog = [];
+  const defaultSearchDelay = opts.searchDelayMs ?? 300;
+  const searchResponder = opts.searchResponder || (() => ({ success: true, results: [] }));
+
+  function fakeFetch(url, fetchOpts = {}) {
+    const entry = {
+      url: String(url),
+      signal: fetchOpts.signal || null,
+      aborted: false,
+      resolved: false
+    };
+    fetchLog.push(entry);
+
+    if (entry.url.includes('/departures')) {
+      entry.resolved = true;
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ data: { departures: [{ lineCode: 'L1', minutes: 4 }] } })
+      });
+    }
+
+    if (entry.url.includes('/api/search/stops')) {
+      const parsed = new URL(entry.url, 'http://localhost');
+      const q = parsed.searchParams.get('q') || '';
+      return new Promise((resolve, reject) => {
+        const sig = fetchOpts.signal;
+        const makeAbortErr = () => {
+          const err = new Error('The operation was aborted.');
+          err.name = 'AbortError';
+          return err;
+        };
+        if (sig && sig.aborted) {
+          entry.aborted = true;
+          return reject(makeAbortErr());
+        }
+        let timerId = null;
+        const onAbort = () => {
+          entry.aborted = true;
+          if (timerId !== null) fakeClearTimeout(timerId);
+          reject(makeAbortErr());
+        };
+        if (sig) sig.addEventListener('abort', onAbort, { once: true });
+        timerId = fakeSetTimeout(() => {
+          if (sig) sig.removeEventListener('abort', onAbort);
+          entry.resolved = true;
+          const payload = searchResponder(q, entry);
+          resolve({ ok: true, json: async () => payload });
+        }, defaultSearchDelay);
+      });
+    }
+
+    entry.resolved = true;
+    return Promise.resolve({ ok: true, json: async () => ({ success: true }) });
+  }
+
+  const documentObj = {
+    title: '',
+    hidden: false,
+    documentElement: { setAttribute() {} },
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, makeEl(id));
+      return elements.get(id);
+    },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of docListeners.get(ev.type) || []) fn(ev);
+    },
+    createElement(tag) { return makeEl(`el-${tag}`); }
+  };
+
+  const sandbox = {
+    console: {
+      log() {},
+      warn() {},
+      error(...args) { consoleErrors.push(args.map(String).join(' ')); }
+    },
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClearInterval,
+    AbortController,
+    URLSearchParams,
+    Map,
+    Set,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    String,
+    Number,
+    RegExp,
+    Promise,
+    encodeURIComponent,
+    fetch: fakeFetch,
+    localStorage: {
+      getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+      setItem(k, v) { storageMap.set(k, String(v)); }
+    },
+    navigator: { language: 'ca' },
+    history: { replaceState() {}, pushState() {} },
+    location: { hash: '', search: '', pathname: '/' },
+    document: documentObj,
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.addEventListener = () => {};
+  sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
+
+  vm.createContext(sandbox);
+  vm.runInContext(stopFeaturesSrc, sandbox);
+  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox);
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.activeLineId = null;
+  app.activeDirection = '1';
+  app.isTabVisible = true;
+  app.targetStopsByLine = {};
+  app.allStops = [];
+  app.availableLines = opts.lines || [
+    { id: '1', code: 'L1', name: 'Línia 1 - Circular Mataró', agency: 'Mataró Bus', agencyId: 'mataro' },
+    { id: '2', code: 'L2', name: 'Línia 2 - Circular Mataró', agency: 'Mataró Bus', agencyId: 'mataro' }
+  ];
+  app.catalogAllLines = app.availableLines;
+  app.availableOperators = opts.operators || [{ id: 'mataro', name: 'Mataró Bus' }];
+  app.favoriteStops = opts.favoriteStops || [
+    { id: '101', code: '101', name: 'Pl. de les Tereses', lines: ['1'] },
+    { id: '102', code: '102', name: 'Estació Rodalies', lines: ['1', '2'] },
+    { id: '103', code: '103', name: 'Hospital de Mataró', lines: ['2'] }
+  ];
+  app.favoriteLines = opts.favoriteLines || [];
+  app.expandedGroups = new Set();
+  app.landingFilter = 'all';
+  app.landingSearch = '';
+  app.landingSearchResults = null;
+  app.globalSearchResults = null;
+  app._landingSearchSeq = 0;
+  app._globalSearchSeq = 0;
+  app._landingSearchAbort = null;
+  app._globalSearchAbort = null;
+  app.landingSearchDebounceTimer = null;
+  app.landingCatalogDebounceTimer = null;
+  app.searchDebounceTimer = null;
+  app.pollTimer = null;
+  app.landingFavRefreshSec = 60;
+  app._landingFavRefreshElapsed = 0;
+  app.showTrainsInUI = true;
+  app.renderLandingHeader = () => {};
+  app.renderLandingFilterTabs = () => {};
+  app.renderPickerFilterTabs = () => {};
+  app.renderLinePickerHeader = () => {};
+  app.renderLinePicker = () => {};
+  app.resumeNetworkMap = () => {};
+  app.switchLine = () => {};
+  app.setTargetStop = () => {};
+  app.mapController = { focusTargetStop() {} };
+
+  app.setupLandingControls();
+  app.setupGlobalSearch();
+
+  return {
+    app,
+    document: documentObj,
+    fetchLog,
+    consoleErrors,
+    advance,
+    flushMicrotasks,
+    countDepartures: () => fetchLog.filter(f => f.url.includes('/departures')).length,
+    searchRequests: () => fetchLog.filter(f => f.url.includes('/api/search/stops'))
+  };
+}
+
+async function run() {
+  console.log('🧪 Testing landing search performance, favorites decoupling, and AbortController cancellation...');
+
+  // 1. Landing view entry renders favorites once; renderLandingLines() does NOT re-fetch departures
+  {
+    const h = createHarness();
+    h.app.showLandingView();
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), 3, 'showLandingView() should fetch departures once per favorite stop');
+    const favGrid = h.document.getElementById('landing-favorites-grid');
+    const snapshotHtml = favGrid.innerHTML;
+    assert.ok(snapshotHtml.includes('Pl. de les Tereses'), 'favorite stops should be rendered on landing entry');
+    const headerFavText = h.document.getElementById('header-favs-count-text').textContent;
+    assert.ok(headerFavText.includes('3'), 'header favorites badge should show saved count');
+
+    h.app.renderLandingLines();
+    h.app.renderLandingLines();
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), 3, 'renderLandingLines() must not trigger additional departure fetches');
+    assert.equal(favGrid.innerHTML, snapshotHtml, 'renderLandingLines() must not wipe #landing-favorites-grid');
+    console.log('  ✓ showLandingView() renders favorites once; renderLandingLines() never re-fetches departures');
+  }
+
+  // 2. 5-character hero search: zero departure fetches, debounced catalog render, skipped redundant post-fetch render
+  {
+    const h = createHarness({ searchDelayMs: 300 });
+    h.app.showLandingView();
+    await h.flushMicrotasks();
+    const initialDeps = h.countDepartures();
+    assert.equal(initialDeps, 3);
+
+    let renderCalls = 0;
+    const origRender = h.app.renderLandingLines.bind(h.app);
+    h.app.renderLandingLines = () => {
+      renderCalls++;
+      return origRender();
+    };
+
+    const heroInput = h.document.getElementById('landing-hero-search-input');
+    for (const q of ['m', 'ma', 'mat', 'mata', 'matar']) {
+      heroInput.value = q;
+      heroInput.dispatchEvent({ type: 'input', target: heroInput });
+      await h.advance(50);
+    }
+    assert.equal(renderCalls, 0, 'rapid 5-char typing must debounce renderLandingLines() instead of redrawing on every keystroke');
+
+    await h.advance(500);
+    assert.equal(h.countDepartures() - initialDeps, 0, '5-char hero typing must issue 0 departure fetches');
+    assert.equal(h.searchRequests().length, 1, 'rapid 5-char typing should issue 1 /api/search/stops request');
+    assert.equal(renderCalls, 1, 'post-fetch renderLandingLines() should be skipped when stop results did not change');
+    assert.equal(h.consoleErrors.length, 0, 'no console errors expected');
+    console.log('  ✓ fast 5-character hero search: 0 departure fetches, 1 catalog render, 1 stop search');
+  }
+
+  // 3. Overlapping hero searches abort stale /api/search/stops requests cleanly and re-render when stops change
+  {
+    const h = createHarness({
+      searchDelayMs: 300,
+      searchResponder: (q) => ({
+        success: true,
+        results: q === 'matar'
+          ? [{ type: 'stop', stopId: '201', stopName: 'Mataró Centre', lineId: '1', lineCode: 'L1' }]
+          : []
+      })
+    });
+    const heroInput = h.document.getElementById('landing-hero-search-input');
+    for (const q of ['m', 'ma', 'mat', 'mata', 'matar']) {
+      heroInput.value = q;
+      heroInput.dispatchEvent({ type: 'input', target: heroInput });
+      await h.advance(200);
+    }
+    await h.advance(500);
+
+    const searches = h.searchRequests();
+    assert.equal(searches.length, 5, 'slow typing (200ms/char) triggers 5 search requests');
+    const aborted = searches.filter(r => r.aborted);
+    assert.equal(aborted.length, 4, 'all 4 earlier in-flight /api/search/stops requests must be aborted');
+    assert.equal(searches[4].aborted, false, 'final search request must not be aborted');
+    assert.equal(searches[4].resolved, true, 'final search request must resolve');
+    assert.equal(h.countDepartures(), 0, '0 departure fetches during slow 5-char hero search');
+    assert.equal(h.consoleErrors.length, 0, 'AbortError must be ignored without console.error');
+    const containerHtml = h.document.getElementById('landing-lines-container').innerHTML;
+    assert.ok(containerHtml.includes('Mataró Centre'), 'catalog should render stop results when stops list changes');
+    console.log('  ✓ slow 5-character hero search: 4/4 stale /api/search/stops aborted, 0 departure fetches, 0 AbortError logs');
+  }
+
+  // 4. 1-character query keeps large operator groups collapsed at GROUP_PREVIEW (8), honors manual expand, uncollapses at 2+ chars
+  {
+    const bigLines = Array.from({ length: 12 }, (_, i) => ({
+      id: `r${i + 1}`,
+      code: `R${i + 1}`,
+      name: `Rodalies R${i + 1}`,
+      agency: 'Rodalies',
+      agencyId: 'rodalies'
+    }));
+    const h = createHarness({
+      lines: bigLines,
+      operators: [{ id: 'rodalies', name: 'Rodalies' }]
+    });
+    const container = h.document.getElementById('landing-lines-container');
+
+    // 1-character query stays collapsed at 8 cards
+    h.app.landingSearch = 'r';
+    h.app.renderLandingLines();
+    const cards1Char = (container.innerHTML.match(/class="landing-line-card"/g) || []).length;
+    assert.equal(cards1Char, 8, '1-character query must cap unexpanded operator group at GROUP_PREVIEW (8)');
+    assert.ok(container.innerHTML.includes('btn-expand-landing-group'), '1-character query must keep expand button');
+
+    // Clicking .btn-expand-landing-group honors expandedGroups even for 1-char query
+    container.dispatchEvent({
+      type: 'click',
+      preventDefault() {},
+      target: {
+        closest(sel) {
+          if (sel === '.btn-expand-landing-group') {
+            return { getAttribute: (k) => (k === 'data-group-id' ? 'op:rodalies' : null) };
+          }
+          return null;
+        }
+      }
+    });
+    const cardsExpanded = (container.innerHTML.match(/class="landing-line-card"/g) || []).length;
+    assert.equal(cardsExpanded, 12, 'manual expand must show all 12 lines even on a 1-character query');
+
+    // Reset expandedGroups and verify 2-character query uncollapses automatically
+    h.app.expandedGroups.clear();
+    h.app.landingSearch = 'ro';
+    h.app.renderLandingLines();
+    const cards2Char = (container.innerHTML.match(/class="landing-line-card"/g) || []).length;
+    assert.equal(cards2Char, 12, '2-character query must uncollapse matching operator group');
+    console.log('  ✓ 1-char query stays collapsed at 8, honors manual expand, and 2-char query uncollapses');
+  }
+
+  // 5. Clearing via backspace, clearBtn, and result selection cancels pending timers and aborts in-flight fetches
+  {
+    const h = createHarness({
+      searchDelayMs: 300,
+      searchResponder: () => ({
+        success: true,
+        results: [{ type: 'stop', stopId: '301', stopName: 'Late Stop', lineId: '1', lineCode: 'L1' }]
+      })
+    });
+    const heroInput = h.document.getElementById('landing-hero-search-input');
+    const clearBtn = h.document.getElementById('btn-landing-search-clear');
+    const dropdown = h.document.getElementById('landing-search-results-dropdown');
+    const container = h.document.getElementById('landing-lines-container');
+
+    // 5a: Backspace to empty while fetch is in flight
+    heroInput.value = 'ma';
+    heroInput.dispatchEvent({ type: 'input', target: heroInput });
+    await h.advance(200); // fetch started, not resolved yet
+    assert.equal(h.searchRequests().length, 1);
+    heroInput.value = '';
+    heroInput.dispatchEvent({ type: 'input', target: heroInput });
+    assert.equal(h.searchRequests()[0].aborted, true, 'emptying hero input must abort in-flight fetch');
+    await h.advance(400);
+    assert.ok(!container.innerHTML.includes('Late Stop'), 'late response must not overwrite cleared catalog');
+
+    // 5b: clearBtn click while fetch is in flight
+    heroInput.value = 'ma';
+    heroInput.dispatchEvent({ type: 'input', target: heroInput });
+    await h.advance(200); // second fetch in flight
+    assert.equal(h.searchRequests().length, 2);
+    clearBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+    assert.equal(h.searchRequests()[1].aborted, true, 'clearBtn click must abort in-flight fetch');
+    await h.advance(400);
+    assert.equal(h.app.landingSearch, '', 'clearBtn must leave landingSearch empty');
+    assert.ok(!dropdown.classList.contains('active'), 'dropdown must stay closed after clearBtn');
+
+    // 5c: Result selection aborts in-flight hero and global searches
+    heroInput.value = 'ma';
+    heroInput.dispatchEvent({ type: 'input', target: heroInput });
+    const globalInput = h.document.getElementById('global-search-input');
+    globalInput.value = 'ma';
+    globalInput.dispatchEvent({ type: 'input', target: globalInput });
+    await h.advance(200); // both fetches in flight (indices 2 and 3)
+    assert.equal(h.searchRequests().length, 4);
+
+    // Wire delegation once via renderSearchResults, then click a result item
+    h.app.renderSearchResults([{ isLine: true, lineId: '1', lineCode: 'L1', lineName: 'Línia 1' }], dropdown, heroInput);
+    dropdown.dispatchEvent({
+      type: 'click',
+      preventDefault() {},
+      target: {
+        closest(sel) {
+          if (sel === '.search-result-item') {
+            return {
+              getAttribute(k) {
+                if (k === 'data-type') return 'line';
+                if (k === 'data-line-id') return '1';
+                return null;
+              }
+            };
+          }
+          return null;
+        }
+      }
+    });
+    assert.equal(h.searchRequests()[2].aborted, true, 'result selection must abort in-flight hero search');
+    assert.equal(h.searchRequests()[3].aborted, true, 'result selection must abort in-flight global search');
+    console.log('  ✓ backspace, clearBtn, and result selection abort in-flight searches cleanly');
+  }
+
+  // 6. Global search aborts stale requests on subsequent input and empty input
+  {
+    const h = createHarness({ searchDelayMs: 300 });
+    const globalInput = h.document.getElementById('global-search-input');
+    globalInput.value = 'ho';
+    globalInput.dispatchEvent({ type: 'input', target: globalInput });
+    await h.advance(200);
+    globalInput.value = 'hos';
+    globalInput.dispatchEvent({ type: 'input', target: globalInput });
+    await h.advance(200);
+    globalInput.value = '';
+    globalInput.dispatchEvent({ type: 'input', target: globalInput });
+    await h.advance(400);
+
+    const searches = h.searchRequests();
+    assert.equal(searches.length, 2);
+    assert.equal(searches[0].aborted, true, 'first global search must be aborted on new input');
+    assert.equal(searches[1].aborted, true, 'second global search must be aborted on empty input');
+    assert.equal(h.consoleErrors.length, 0, 'global search must ignore AbortError');
+    console.log('  ✓ global search aborts stale requests on new input and empty input');
+  }
+
+  // 7. Language switch, favorite toggles, and visible-only periodic landing refresh
+  {
+    const h = createHarness();
+    h.app.showLandingView();
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), 3);
+
+    // Language switch redraws favorites
+    h.document.dispatchEvent({ type: 'arribo:lang' });
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), 6, 'arribo:lang should re-render favorites in new language');
+
+    // Favorite stop toggle updates favorites directly
+    h.app.toggleFavoriteStop('104', 'Parc Central', ['1']);
+    await h.flushMicrotasks();
+    assert.equal(h.app.favoriteStops.length, 4);
+    assert.equal(h.countDepartures(), 10, 'toggleFavoriteStop should update landing favorites');
+
+    // Favorite line toggle updates favorite lines and header badge directly
+    h.app.toggleFavoriteLine('1');
+    assert.equal(h.app.favoriteLines.length, 1);
+    assert.ok(h.document.getElementById('landing-favorite-lines-grid').innerHTML.includes('L1'), 'toggleFavoriteLine should render favorite lines');
+    assert.ok(h.document.getElementById('header-favs-count-text').textContent.includes('5'), 'header badge should reflect 4 stops + 1 line');
+
+    // Periodic refresh only runs on visible landing views
+    h.app.startAutoRefresh();
+    h.app.isTabVisible = false;
+    await h.advance(120000);
+    assert.equal(h.countDepartures(), 10, 'hidden tab must not refresh landing favorites');
+
+    h.app.isTabVisible = true;
+    h.app.activeLineId = '1';
+    await h.advance(60000);
+    assert.equal(h.countDepartures(), 10, 'active line view must not refresh landing favorites');
+
+    h.app.activeLineId = null;
+    h.app._landingFavRefreshElapsed = 0;
+    await h.advance(60000);
+    assert.equal(h.countDepartures(), 14, 'visible landing view should periodically refresh favorite stop departures in place');
+    clearInterval(h.app.pollTimer);
+    console.log('  ✓ language switch, favorite toggles, and visible-only periodic refresh all work');
+  }
+
+  console.log('🎉 ALL LANDING SEARCH PERFORMANCE & ABORT TESTS PASSED!');
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -38,6 +38,9 @@ class TransitApp {
     this.TARGET_ETA_TTL_MS = 60000; // 60s target ETA cache TTL
     this.activeRequestSeq = 0; // Monotonic request sequence ID to prevent race conditions
     this._landingSearchSeq = 0; // Sequence ID for landing search debounce
+    this._globalSearchSeq = 0; // Sequence ID for global search debounce
+    this._landingSearchAbort = null; // Active AbortController for landing hero stop search
+    this._globalSearchAbort = null; // Active AbortController for global stop search
     this.allStops = [];
     this.activeBuses = [];
     this.selectedVehicleId = null;
@@ -59,6 +62,9 @@ class TransitApp {
     this.pollTimer = null;
     this.searchDebounceTimer = null;
     this.landingSearchDebounceTimer = null;
+    this.landingCatalogDebounceTimer = null;
+    this.landingFavRefreshSec = 60;
+    this._landingFavRefreshElapsed = 0;
     
     try { this.soundEnabled = localStorage.getItem('c10_sound') === 'true'; } catch { this.soundEnabled = false; }
     this.audioContext = null;
@@ -292,6 +298,7 @@ class TransitApp {
         } else {
           this.showActiveLineView();
           this.updateActiveLineFavButton();
+          this.updateHeaderFavoritesBadge();
           this.syncSchedulePlacement();
           if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
             this.loadLineSchedule();
@@ -471,7 +478,11 @@ class TransitApp {
     }
 
     document.title = "Arribo! | Transport públic en temps real";
+    this._landingFavRefreshElapsed = 0;
     this.renderLandingHeader();
+    this.renderLandingFavoriteLines();
+    this.renderLandingFavorites();
+    this.updateHeaderFavoritesBadge();
 
     this.resumeNetworkMap();
   }
@@ -923,7 +934,7 @@ class TransitApp {
       const rawVal = e.target.value;
       const q = rawVal.trim();
       if (clearBtn) clearBtn.style.display = rawVal ? 'block' : 'none';
-      clearTimeout(this.landingSearchDebounceTimer);
+      this.cancelLandingSearch();
       const seq = ++this._landingSearchSeq;
 
       if (q.length < 1) {
@@ -938,22 +949,39 @@ class TransitApp {
       }
 
       this.landingSearch = q;
-      this.renderLandingLines();
+      this.landingCatalogDebounceTimer = setTimeout(() => {
+        this.landingCatalogDebounceTimer = null;
+        if (seq === this._landingSearchSeq) this.renderLandingLines();
+      }, 120);
 
       this.landingSearchDebounceTimer = setTimeout(async () => {
+        this.landingSearchDebounceTimer = null;
+        if (seq !== this._landingSearchSeq || heroInput.value.trim() !== q) return;
+        const controller = new AbortController();
+        this._landingSearchAbort = controller;
+        const prevStopsKey = this.getLandingStopResultsKey(this.landingSearchResults);
+        let stopsChanged = false;
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`).then(r => r.json());
+          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`, { signal: controller.signal }).then(r => r.json());
           if (seq !== this._landingSearchSeq || heroInput.value.trim() !== q) return;
           if (res.success && Array.isArray(res.results)) {
             this.landingSearchResults = res.results;
+            stopsChanged = this.getLandingStopResultsKey(res.results) !== prevStopsKey;
             if (dropdown) {
               this.renderSearchResults(res.results, dropdown, heroInput);
             }
           }
         } catch (err) {
+          if (err && err.name === 'AbortError') return;
           console.error('[LandingSearch] Search error:', err);
+        } finally {
+          if (this._landingSearchAbort === controller) this._landingSearchAbort = null;
         }
-        if (seq === this._landingSearchSeq) this.renderLandingLines();
+        if (seq === this._landingSearchSeq && (stopsChanged || this.landingCatalogDebounceTimer)) {
+          clearTimeout(this.landingCatalogDebounceTimer);
+          this.landingCatalogDebounceTimer = null;
+          this.renderLandingLines();
+        }
       }, 180);
     });
 
@@ -975,6 +1003,8 @@ class TransitApp {
 
     clearBtn?.addEventListener('click', (e) => {
       e.preventDefault();
+      this.cancelLandingSearch();
+      this._landingSearchSeq = (this._landingSearchSeq || 0) + 1;
       if (heroInput) {
         heroInput.value = '';
         heroInput.focus();
@@ -1499,11 +1529,37 @@ class TransitApp {
     }).join('');
   }
 
+  cancelLandingSearch() {
+    clearTimeout(this.landingSearchDebounceTimer);
+    this.landingSearchDebounceTimer = null;
+    clearTimeout(this.landingCatalogDebounceTimer);
+    this.landingCatalogDebounceTimer = null;
+    if (this._landingSearchAbort) {
+      this._landingSearchAbort.abort();
+      this._landingSearchAbort = null;
+    }
+  }
+
+  cancelGlobalSearch() {
+    clearTimeout(this.searchDebounceTimer);
+    this.searchDebounceTimer = null;
+    if (this._globalSearchAbort) {
+      this._globalSearchAbort.abort();
+      this._globalSearchAbort = null;
+    }
+  }
+
+  getLandingStopResultsKey(results) {
+    if (!Array.isArray(results)) return '';
+    let stops = results.filter(r => !r.isLine && (r.type === 'stop' || r.stopId));
+    if (!this.showTrainsInUI) {
+      stops = stops.filter(r => !(r.isTrain || r.mode === 'rail'));
+    }
+    return stops.map(s => `${s.stopId || s.code || ''}:${s.lineId || ''}:${s.stopName || s.name || ''}`).join('|');
+  }
+
   renderLandingLines() {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    this.renderLandingFavoriteLines();
-    this.renderLandingFavorites();
-    this.updateHeaderFavoritesBadge();
 
     const container = document.getElementById('landing-lines-container');
     if (!container) return;
@@ -1552,9 +1608,9 @@ class TransitApp {
     // One group per operator, in catalog order.
     for (const { op, lines } of this.linesByOperator(linesToRender)) {
       // A long operator (Rodalies, FGC) shows its first lines and a button,
-      // unless the visitor expanded it or is searching.
+      // unless the visitor expanded it or entered a 2+ character search.
       const groupId = `op:${op.id}`;
-      const collapsed = !q && lines.length > GROUP_PREVIEW && !this.expandedGroups.has(groupId);
+      const collapsed = q.length < 2 && lines.length > GROUP_PREVIEW && !this.expandedGroups.has(groupId);
       const shown = collapsed ? lines.slice(0, GROUP_PREVIEW) : lines;
       html += `
         <div class="landing-group-section">
@@ -5840,7 +5896,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     this._landingSearchSeq = this._landingSearchSeq || 0;
 
     input.addEventListener('input', () => {
-      clearTimeout(this.searchDebounceTimer);
+      this.cancelGlobalSearch();
       const q = input.value.trim();
       const seq = ++this._globalSearchSeq;
 
@@ -5852,15 +5908,22 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       }
 
       this.searchDebounceTimer = setTimeout(async () => {
+        this.searchDebounceTimer = null;
+        if (seq !== this._globalSearchSeq || input.value.trim() !== q) return;
+        const controller = new AbortController();
+        this._globalSearchAbort = controller;
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`).then(r => r.json());
+          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`, { signal: controller.signal }).then(r => r.json());
           if (seq !== this._globalSearchSeq || input.value.trim() !== q) return;
           if (res.success && Array.isArray(res.results)) {
             this.globalSearchResults = res.results;
             this.renderSearchResults(res.results, dropdown, input);
           }
         } catch (e) {
+          if (e && e.name === 'AbortError') return;
           console.error('Search error:', e);
+        } finally {
+          if (this._globalSearchAbort === controller) this._globalSearchAbort = null;
         }
       }, 180);
     });
@@ -5999,6 +6062,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         if (landingDropdown) landingDropdown.classList.remove('active');
         const globalDropdown = document.getElementById('search-results-dropdown');
         if (globalDropdown) globalDropdown.classList.remove('active');
+        this.cancelLandingSearch();
+        this.cancelGlobalSearch();
+        this._landingSearchSeq = (this._landingSearchSeq || 0) + 1;
+        this._globalSearchSeq = (this._globalSearchSeq || 0) + 1;
         this.landingSearch = '';
         this.landingSearchResults = null;
 
@@ -7698,8 +7765,21 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   startAutoRefresh() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(() => {
-      // Inactive Tab Sleep or Landing View: pause single-line polling when hidden or on '/'
-      if (!this.isTabVisible || !this.activeLineId) {
+      // Inactive Tab Sleep: pause all polling when hidden.
+      if (!this.isTabVisible) {
+        return;
+      }
+      // On visible landing view, periodically refresh favorite stop departures in place.
+      if (!this.activeLineId) {
+        if (this.favoriteStops && this.favoriteStops.length > 0) {
+          this._landingFavRefreshElapsed = (this._landingFavRefreshElapsed || 0) + 1;
+          if (this._landingFavRefreshElapsed >= (this.landingFavRefreshSec || 60)) {
+            this._landingFavRefreshElapsed = 0;
+            for (const stop of this.favoriteStops) {
+              this.fetchAndRenderFavArrivals(stop.id);
+            }
+          }
+        }
         return;
       }
       // While the SSE fleet stream is delivering snapshots, stretch the REST
