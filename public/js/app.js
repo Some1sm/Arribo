@@ -6872,7 +6872,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
     // The network map animates on the landing page, where activeLineId is null,
     // so it counts as live work for the deep-sleep guard.
-    const networkLive = () => Boolean(this.networkMap && this.networkMapInView);
+    const networkLive = () => Boolean(!this.activeLineId && this.networkMap && this.networkMapInView);
 
     const step = () => {
       // Deep Sleep: Stop 60fps loop if tab is hidden and neither map has buses
@@ -6931,6 +6931,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       } else {
         // Off-screen: stop the poll, keep the built map so returning is instant.
         this.stopNetworkMapTimer();
+        if (!this.activeLineId && this.animFrameId) {
+          cancelAnimationFrame(this.animFrameId);
+          this.animFrameId = null;
+        }
       }
     }, { rootMargin: '200px 0px' });
     this.networkMapObserver.observe(section);

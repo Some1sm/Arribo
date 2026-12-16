@@ -107,6 +107,19 @@ class NetworkMap extends TransitMap {
     // Dedicated interactive Canvas for all regional/metropolitan buses, trains,
     // metro and trams (1,000+ pins rendered in ~1 ms/frame with zero DOM nodes).
     this.vehicleCanvas = createVehicleCanvas({ padding: 0.5, tolerance: 6 });
+    // Dedicated interactive Canvas for gliding Mataró buses in its own pane
+    // above overlayPane (z-index 410, pointer-events: none so map-level click
+    // dispatch still hit-tests both vehicleCanvas and busCanvas markers).
+    const busPane = typeof this.map.createPane === 'function' ? this.map.createPane('busPane') : null;
+    if (busPane?.style) {
+      busPane.style.zIndex = '410';
+      busPane.style.pointerEvents = 'none';
+    }
+    this.busCanvas = createVehicleCanvas({
+      ...(busPane ? { pane: 'busPane' } : {}),
+      padding: 0.5,
+      tolerance: 6
+    });
     this.railRouteLayer = L.featureGroup().addTo(this.map);
     this.railRoutes = [];              // [{ agencyId, code, mode, color, path, polyline, bounds }]
     this.catalogMeta = new Map();      // "agencyId:code" -> { name, agency, mode, color, textColor, lineRef, openable }
@@ -157,6 +170,7 @@ class NetworkMap extends TransitMap {
         for (const obj of this.movMarkers.values()) obj.marker.setRadius(r);
         for (const obj of this.busMarkersMap.values()) obj.marker.setRadius(r);
         if (this.vehicleCanvas?._ctx && typeof this.vehicleCanvas._redraw === 'function') this.vehicleCanvas._redraw();
+        if (this.busCanvas?._ctx && typeof this.busCanvas._redraw === 'function') this.busCanvas._redraw();
       }
     };
     this.map.on('zoomend', () => {
@@ -1177,7 +1191,7 @@ class NetworkMap extends TransitMap {
       };
 
       const marker = L.circleMarker([snapped.lat, snapped.lon], {
-        renderer: this.vehicleCanvas,
+        renderer: this.busCanvas,
         radius,
         color: isGhost ? estDot : ring,
         weight: 2,
@@ -1260,6 +1274,9 @@ class NetworkMap extends TransitMap {
       try { this.map.remove(); } catch {}
       this.map = null;
     }
+    this.busCanvas = null;
+    this.vehicleCanvas = null;
+    this.routeCanvas = null;
     this.busMarkersMap.clear();
     this.trainMarkers.clear();
     this.movMarkers.clear();
