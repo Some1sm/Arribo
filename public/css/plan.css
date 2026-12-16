@@ -181,12 +181,21 @@
         color: var(--text-secondary);
         font-size: 0.76rem;
         font-weight: 600;
-        padding: 4px 10px;
+        min-height: 40px;
+        padding: 4px 12px;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 4px;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
         transition: all 0.15s ease;
+      }
+
+      .sheet-toggle-btn:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
       }
 
       .sheet-toggle-btn.active {
@@ -291,16 +300,24 @@
         border: 1px solid rgba(56, 189, 248, 0.35);
         color: #38bdf8;
         border-radius: 8px;
-        padding: 4px 8px;
+        min-height: 40px;
+        padding: 4px 10px;
         font-size: 0.75rem;
         font-weight: 700;
         cursor: pointer;
         flex-shrink: 0;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      .btn-trip-edit:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
       }
 
       .btn-floating-routes {
         position: absolute;
-        bottom: 16px;
+        bottom: calc(1rem + var(--bottom-stack-offset, 0px));
         left: 50%;
         transform: translateX(-50%);
         z-index: 1000;
@@ -308,6 +325,7 @@
         color: #ffffff;
         border: none;
         border-radius: 24px;
+        min-height: 40px;
         padding: 8px 18px;
         font-size: 0.88rem;
         font-weight: 700;
@@ -315,7 +333,14 @@
         align-items: center;
         gap: 6px;
         cursor: pointer;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
         transition: transform 0.15s ease;
+      }
+
+      .btn-floating-routes:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
       }
 
       .btn-floating-routes:active {
@@ -577,6 +602,18 @@
   color: var(--text-muted);
   cursor: pointer;
   line-height: 1;
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nav-guide-close-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .nav-guide-close-btn:hover {
@@ -656,6 +693,7 @@
 }
 
 .btn-nav-step {
+  min-height: 32px;
   padding: 8px 14px;
   border-radius: 8px;
   font-size: 0.82rem;
@@ -664,7 +702,14 @@
   background: var(--bg-surface, #0f172a);
   color: var(--text-primary);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: all 0.15s ease;
+}
+
+.btn-nav-step:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .btn-nav-step:disabled {
@@ -743,6 +788,7 @@
 .planner-select,
 select#plan-walking-speed {
   width: 100%;
+  min-height: 32px;
   appearance: none;
   -webkit-appearance: none;
   background: var(--bg-input) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat calc(100% - 10px) center;
@@ -753,7 +799,15 @@ select#plan-walking-speed {
   font-family: inherit;
   padding: 0.45rem 1.8rem 0.45rem 0.7rem;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: border-color var(--transition-fast);
+}
+
+.planner-select:focus-visible,
+select#plan-walking-speed:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .planner-select:focus,
@@ -796,6 +850,7 @@ input#plan-max-walk:focus {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  min-height: 32px;
   padding: 0.4rem 0.75rem;
   border-radius: var(--radius-sm);
   font-size: 0.76rem;
@@ -804,7 +859,15 @@ input#plan-max-walk:focus {
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: all var(--transition-fast);
+}
+
+.plan-pref-pill:focus-visible,
+.plan-time-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .plan-pref-pill:hover,
@@ -878,6 +941,7 @@ input#plan-max-walk:focus {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  min-height: 32px;
   padding: 0.32rem 0.7rem;
   border-radius: var(--radius-full);
   font-size: 0.74rem;
@@ -886,7 +950,14 @@ input#plan-max-walk:focus {
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: all var(--transition-fast);
+}
+
+.plan-preset-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .plan-preset-chip:hover {
@@ -909,13 +980,38 @@ input#plan-max-walk:focus {
   color: var(--text-secondary);
   font-size: 0.74rem;
   font-weight: 600;
+  min-height: 32px;
   padding: 0.42rem 0.75rem;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: all var(--transition-fast);
+}
+
+.btn-toggle-secondary-options:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .plan-pref-pill,
+  .plan-time-tab,
+  .plan-preset-chip,
+  .btn-toggle-secondary-options,
+  .btn-nav-step,
+  .planner-select,
+  select#plan-walking-speed {
+    min-height: 40px;
+  }
+
+  .nav-guide-close-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 
 .btn-toggle-secondary-options:hover {

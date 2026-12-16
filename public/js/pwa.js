@@ -13,11 +13,29 @@
       return;
     }
     initialized = true;
-    const banner = document.createElement('div');
-    banner.className = 'connection-banner';
-    banner.setAttribute('role', 'status');
-    banner.hidden = true;
-    document.body.appendChild(banner);
+    let stack = document.querySelector('.bottom-notice-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.className = 'bottom-notice-stack';
+      stack.id = 'bottom-notice-stack';
+      document.body.appendChild(stack);
+    }
+
+    const updateStackOffset = () => {
+      const rect = stack.getBoundingClientRect();
+      const offset = rect.height > 0 ? `${Math.ceil(rect.height)}px` : '0px';
+      document.documentElement.style.setProperty('--bottom-stack-offset', offset);
+    };
+
+    const adoptCookieBanners = () => {
+      for (const el of document.querySelectorAll('.cookie-banner')) {
+        if (el.parentElement !== stack) {
+          stack.appendChild(el);
+        }
+      }
+      updateStackOffset();
+    };
+
     const update = document.createElement('button');
     update.type = 'button';
     update.className = 'update-banner';
@@ -25,11 +43,40 @@
     update.setAttribute('aria-live', 'polite');
     update.hidden = true;
     update.addEventListener('click', applyUpdate);
-    document.body.appendChild(update);
+    stack.appendChild(update);
+
+    const banner = document.createElement('div');
+    banner.className = 'connection-banner';
+    banner.setAttribute('role', 'status');
+    banner.hidden = true;
+    stack.appendChild(banner);
+
+    adoptCookieBanners();
+
+    if (typeof global.ResizeObserver === 'function') {
+      const ro = new global.ResizeObserver(updateStackOffset);
+      ro.observe(stack);
+    }
+    if (typeof global.MutationObserver === 'function') {
+      const bodyObserver = new global.MutationObserver((mutations) => {
+        let adopted = false;
+        for (const m of mutations) {
+          for (const node of m.addedNodes) {
+            if (node.nodeType === 1 && node.classList?.contains('cookie-banner') && node.parentElement !== stack) {
+              stack.appendChild(node);
+              adopted = true;
+            }
+          }
+        }
+        if (adopted) updateStackOffset();
+      });
+      bodyObserver.observe(document.body, { childList: true });
+    }
 
     const applyLabels = () => {
       update.textContent = t('pwa.updateAvailable', 'Nova versió disponible · Actualitzar');
       banner.textContent = t('pwa.offlineBanner', 'Sense connexió · Les arribades no estan actualitzades. Els trajectes desats continuen disponibles.');
+      updateStackOffset();
     };
     applyLabels();
     document.addEventListener('arribo:lang', applyLabels);
@@ -52,7 +99,10 @@
     const register = async () => {
       try {
         const registration = await global.navigator.serviceWorker.register('/sw.js');
-        const inspect = () => { update.hidden = !registration.waiting; };
+        const inspect = () => {
+          update.hidden = !registration.waiting;
+          updateStackOffset();
+        };
         inspect();
         registration.addEventListener('updatefound', () => {
           inspect();

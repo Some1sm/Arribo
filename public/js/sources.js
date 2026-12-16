@@ -87,6 +87,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     initTheme();
+    window.TransitPwa?.init?.();
     fetch('/api/lines')
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);

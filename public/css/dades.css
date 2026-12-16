@@ -330,7 +330,7 @@
 }
 
 .observatori-page .line-filter-tab {
-  min-height: 28px;
+  min-height: 32px;
   height: auto;
   padding: 0 11px;
   border: 0;
@@ -348,7 +348,15 @@
   white-space: nowrap;
   user-select: none;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+@media (max-width: 768px) {
+  .observatori-page .line-filter-tab {
+    min-height: 40px;
+  }
 }
 
 .observatori-page .line-filter-tab:hover:not(.active):not(.is-active) {

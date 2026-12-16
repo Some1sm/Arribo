@@ -58,9 +58,11 @@ console.log('🧪 Testing phone-width layout rules...');
 // 1. Header labels hidden where the links are icon circles.
 {
   const m = mediaBlock('(max-width: 768px)');
-  assert.ok(/width:\s*29px/.test(rule(m, '.btn-header-nav') || ''), 'header links are 29px circles under 768px');
+  const navRule = rule(m, '.btn-header-nav') || '';
+  assert.ok(/width:\s*40px/.test(navRule), 'header links are 40px circles under 768px');
+  assert.ok(/height:\s*40px/.test(navRule), 'header links are 40px tall under 768px');
   assert.ok(/display:\s*none/.test(rule(m, '.btn-header-nav span:not(.nav-icon)') || ''), 'and their labels are hidden there');
-  ok('header links are icon-only circles on phones, labels hidden');
+  ok('header links are 40px icon-only circles on phones, labels hidden');
 }
 
 // 2. Hero glow.
@@ -122,6 +124,36 @@ console.log('🧪 Testing phone-width layout rules...');
   assert.ok(/max-width:\s*100%/.test(tag), '.map-bus-counter-tag clamps max-width to 100%');
   assert.ok(/white-space:\s*normal/.test(tag) && !/white-space:\s*nowrap/.test(tag), '.map-bus-counter-tag allows wrapping');
   ok('320px reflow rules hold (overflow-x: clip, min(100%, ...) grids, wrapping peak-hour header & bus counter tag)');
+}
+
+// 7. Unified bottom notice stack & dynamic offset for toasts / floating routes.
+{
+  const stackRule = rule(css, '.bottom-notice-stack') || '';
+  assert.ok(/position:\s*fixed/.test(stackRule), '.bottom-notice-stack is fixed to viewport bottom');
+  assert.ok(/display:\s*flex/.test(stackRule) && /flex-direction:\s*column/.test(stackRule), '.bottom-notice-stack stacks children in a flex column');
+  assert.ok(/pointer-events:\s*none/.test(stackRule), '.bottom-notice-stack passes pointer events through');
+  assert.ok(/env\(safe-area-inset-bottom\)/.test(stackRule), '.bottom-notice-stack respects safe-area-inset-bottom');
+
+  const bannerRule = rule(css, '.connection-banner,\n.update-banner') || '';
+  assert.ok(/position:\s*static/.test(bannerRule), '.connection-banner and .update-banner are flow children inside the stack');
+  assert.ok(/pointer-events:\s*auto/.test(bannerRule), 'banners accept pointer events');
+
+  const cookieRule = rule(css, '.cookie-banner') || '';
+  assert.ok(/position:\s*static/.test(cookieRule), '.cookie-banner is a flow child inside the stack');
+
+  const toastRule = rule(css, '.app-toast-container') || '';
+  assert.ok(/var\(--bottom-stack-offset/.test(toastRule), '.app-toast-container offsets above --bottom-stack-offset');
+
+  const floatRule = rule(mediaBlock('(max-width: 768px)'), '.btn-floating-routes') || '';
+  assert.ok(/var\(--bottom-stack-offset/.test(floatRule), '.btn-floating-routes offsets above --bottom-stack-offset');
+
+  const pwaJs = read('public/js/pwa.js');
+  assert.ok(pwaJs.includes('bottom-notice-stack') && pwaJs.includes('ResizeObserver') && pwaJs.includes('--bottom-stack-offset'),
+    'pwa.js mounts banners in .bottom-notice-stack and publishes --bottom-stack-offset via ResizeObserver');
+
+  const sourcesJs = read('public/js/sources.js');
+  assert.ok(/TransitPwa\?\.init/.test(sourcesJs), 'sources.js initializes TransitPwa on /fonts');
+  ok('bottom notice stack uses flex layout with --bottom-stack-offset and /fonts initializes TransitPwa');
 }
 
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
