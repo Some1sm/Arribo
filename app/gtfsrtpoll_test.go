@@ -746,9 +746,11 @@ func TestRtFetchResolvedAuth(t *testing.T) {
 			wantReset: 1,
 		},
 		{
-			name:      "auth failure calls reset",
-			resolve:   fixedURL(srv.URL + "/ok"),
-			authFn:    func(context.Context) (string, error) { return "", &upstreamHTTPError{StatusCode: http.StatusUnauthorized} },
+			name:    "auth failure calls reset",
+			resolve: fixedURL(srv.URL + "/ok"),
+			authFn: func(context.Context) (string, error) {
+				return "", &upstreamHTTPError{StatusCode: http.StatusUnauthorized}
+			},
 			wantErr:   "HTTP 401",
 			wantReset: 1,
 		},

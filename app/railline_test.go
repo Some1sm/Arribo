@@ -612,4 +612,3 @@ func BenchmarkRailLineDetailsJSON(b *testing.B) {
 		})
 	}
 }
-

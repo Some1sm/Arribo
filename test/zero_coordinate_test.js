@@ -264,7 +264,8 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
 {
   const sandbox = {
     console,
-    setTimeout: (fn) => { fn(); return 1; },
+    AbortController,
+    setTimeout: (fn, ms = 0) => { if (ms <= 1000) fn(); return 1; },
     clearTimeout() {},
     addEventListener() {},
     removeEventListener() {},
