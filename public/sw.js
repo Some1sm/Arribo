@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v191';
+const CACHE_NAME = 'arribo-mataro-cache-v192';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.191';
+const VERSION = '9.4.192';
 const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',

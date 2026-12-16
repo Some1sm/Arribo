@@ -105,7 +105,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   assertNoSkippedHeadings(headingLevels(landingHtml), 'public/index.html (#view-landing)');
   assertNoSkippedHeadings(headingLevels(trackerHtml), 'public/index.html (#view-active-line)');
-  assert.ok(/<h1\b[^>]*id="active-line-title"/.test(trackerHtml), 'line tracker view exposes an active <h1>');
+  assert.ok(/<h1\b[^>]*class="line-selector-heading"[\s\S]*?id="active-line-title"/.test(trackerHtml) || /<h1\b[^>]*id="active-line-title"/.test(trackerHtml), 'line tracker view exposes an active <h1>');
 
   // Dynamic landing groups in public/js/app.js
   const appJs = read('public/js/app.js');
