@@ -5,6 +5,6 @@
   "buildCommand": "mkdir -p .vercel-proxy && printf 'Arribo is served from the VPS through the rewrite below.\\n' > .vercel-proxy/README.txt",
   "outputDirectory": ".vercel-proxy",
   "rewrites": [
-    { "source": "/(.*)", "destination": "http://87.106.33.66:3000/$1" }
+    { "source": "/(.*)", "destination": "https://origin.arribo.example/$1" }
   ]
 }

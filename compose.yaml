@@ -16,8 +16,11 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    # Bind to host loopback only; TLS is terminated by the VPS reverse proxy
+    # (Caddy/Nginx) in front of 127.0.0.1:3000 so cleartext HTTP is never
+    # exposed on the public interface.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - PORT=3000
       - TZ=Europe/Madrid

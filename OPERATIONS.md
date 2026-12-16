@@ -509,7 +509,16 @@ departures.
 
 ## Vercel domain (proxy only)
 
-The Vercel project for the `bad-amb-bus-tracker` domain does not run Arribo: the Go server, its polling, SQLite and SSE need the always-on VPS, and Vercel functions are short-lived with no persistent disk. `vercel.json` makes each deployment a proxy instead: no install or build (the build only writes an empty `.vercel-proxy/` output folder, so no stale copy of `public/` is ever served from Vercel), and every path is rewritten to the live app on the VPS (`http://87.106.33.66:3000`). Change that address there if the VPS moves.
+The Vercel project for the `bad-amb-bus-tracker` domain does not run Arribo: the Go server, its polling, SQLite and SSE need the always-on VPS, and Vercel functions are short-lived with no persistent disk. `vercel.json` makes each deployment a proxy instead: no install or build (the build only writes an empty `.vercel-proxy/` output folder, so no stale copy of `public/` is ever served from Vercel), and every path is rewritten over HTTPS to a dedicated VPS origin hostname (placeholder `https://origin.arribo.example/$1` in `vercel.json`; replace with your live `origin.<domain>` hostname before deploying on Vercel).
+
+VPS origin TLS requirements:
+
+- **Loopback-only container port.** `compose.yaml` binds the Go server to `127.0.0.1:3000:3000` so cleartext HTTP is never exposed directly on the VPS public interface.
+- **TLS termination and certificate renewal.** Run a TLS-terminating reverse proxy (Caddy or Nginx with automated Let's Encrypt certificate renewal, e.g. Caddy's built-in ACME or Certbot systemd timer) on ports 80/443 for the dedicated origin hostname, forwarding traffic to `http://127.0.0.1:3000`. Ensure the origin hostname's DNS record and valid TLS certificate are live before merging a `vercel.json` destination change so Vercel edge requests do not fail TLS handshakes.
+- **Unbuffered SSE and preserved headers.** Disable response buffering in the reverse proxy so `/api/fleet/events` streams without delay, and pass through the security headers set by `app/httpguard.go`:
+  - Caddy: `reverse_proxy 127.0.0.1:3000 { flush_interval -1 }`
+  - Nginx: `proxy_pass http://127.0.0.1:3000; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_buffering off;`
+- **Post-deploy verification.** Confirm the origin certificate and health endpoint with `curl -I https://<origin-hostname>/api/health` (expect HTTP `200` over verified TLS). `test/vercel_proxy_config_test.js` (run by `npm test`) guards `vercel.json` against regressions back to cleartext HTTP or raw IP destinations, and guards `compose.yaml` against re-exposing port 3000 on all interfaces.
 
 Limits of the proxy:
 
