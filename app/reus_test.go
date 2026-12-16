@@ -82,9 +82,72 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 	if matchGtfsRouteFilter(atmUrbanFilter, "ALS_720", "ALS_9999") {
 		t.Error("expected ALS_9999 not to match atmUrbanFilter")
 	}
-	code, name := formatAtmUrbanRoute("FIG_47", "FIG_416", "L1", "Vilatenim - Geriàtric")
-	if code != "FIG-L1" || name != "Figueres · Vilatenim - Geriàtric" {
-		t.Errorf("formatAtmUrbanRoute = (%q, %q)", code, name)
+	if matchGtfsRouteFilter(atmUrbanFilter, "TEI_1", "TEI_53") {
+		t.Error("expected invalid Banyoles route TEI_53 not to match atmUrbanFilter")
+	}
+	if matchGtfsRouteFilter(atmUrbanFilter, "TEI_1", "TEI_999") {
+		t.Error("expected unmapped TEI_ route not to match atmUrbanFilter")
+	}
+
+	matchCases := []struct {
+		agencyID string
+		routeID  string
+	}{
+		{"TRD_1", "TRD_1"},
+		{"HIF_1", "TRD_fzvo"},
+		{"HIF_1", "TRD_zrwf"},
+		{"HIF_1", "TRD_fzvo.1"},
+		{"TEI_1", "TEI_1648"},
+		{"TEI_1", "TEI_1648.1"},
+		{"TEI_1", "TEI_530"},
+		{"TEI_1", "TEI_531"},
+		{"TEI_1", "TEI_532"},
+		{"PIE_1", "PIE_1"},
+		{"VHI_1", "VHI_1"},
+		{"MAC_1", "MAC_1"},
+		{"SUR_1", "SUR_1"},
+		{"FOG_1", "FOG_1"},
+		{"BIS_1", "BIS_ny71"},
+		{"MOR_1", "MOR_1"},
+	}
+	for _, tc := range matchCases {
+		if !matchGtfsRouteFilter(atmUrbanFilter, tc.agencyID, tc.routeID) {
+			t.Errorf("expected (%q, %q) to match atmUrbanFilter", tc.agencyID, tc.routeID)
+		}
+	}
+
+	formatCases := []struct {
+		agencyID  string
+		routeID   string
+		shortName string
+		longName  string
+		wantCode  string
+		wantName  string
+	}{
+		{"FIG_47", "FIG_416", "L1", "Vilatenim - Geriàtric", "FIG-L1", "Figueres · Vilatenim - Geriàtric"},
+		{"TRD_1", "TRD_1", "U1", "Urbanitzacions 1", "TRD-U1", "Tordera · Urbanitzacions 1"},
+		{"HIF_1", "TRD_fzvo", "L1", "Pl. del Mar - Rotonda N-340", "TDB-L1", "Torredembarra · Pl. del Mar - Rotonda N-340"},
+		{"TRD_1", "TRD_zrwf.1", "L2", "Pl. del Mar - Centre Onada", "TDB-L2", "Torredembarra · Pl. del Mar - Centre Onada"},
+		{"TEI_1", "TEI_1648", "L053", "Bus Banyoles", "BAN-L053", "Bus Banyoles"},
+		{"TEI_1", "TEI_1648.2", "L053", "Circular", "BAN-L053", "Banyoles · Circular"},
+		{"TEI_1", "TEI_530", "LB", "Sant Miquel - Hospital - Pla de Dalt", "OLO-LB", "Olot · Sant Miquel - Hospital - Pla de Dalt"},
+		{"TEI_1", "TEI_531", "LC", "Les Tries - Hospital - Hostal del Sol", "OLO-LC", "Olot · Les Tries - Hospital - Hostal del Sol"},
+		{"TEI_1", "TEI_532.1", "LD", "Sant Pere Màrtir - Estació - Hospital", "OLO-LD", "Olot · Sant Pere Màrtir - Estació - Hospital"},
+		{"TEI_1", "TEI_999", "L9", "Interurbà", "L9", "Interurbà"},
+		{"PIE_1", "PIE_1", "P1", "Línia P1", "PIE-P1", "Piera · Línia P1"},
+		{"VHI_1", "VHI_1", "Alm-Van (lab)", "L'Almadrava-L'Hospitalet-Vandellós", "VHI-Alm-Van (lab)", "Vandellòs i l'Hospitalet de l'Infant · L'Almadrava-L'Hospitalet-Vandellós"},
+		{"MAC_1", "MAC_1", "MBRBT-RNF1", "Montbarbat - Renfe", "MAC-MBRBT-RNF1", "Maçanet de la Selva · Montbarbat - Renfe"},
+		{"SUR_1", "SUR_1", "Dill-Div", "Dilluns a divendres curs escolar", "SUR-Dill-Div", "Súria · Dilluns a divendres curs escolar"},
+		{"FOG_1", "FOG_1", "R1", "Ruta 1", "FOG-R1", "Fogars de la Selva · Ruta 1"},
+		{"BIS_1", "BIS_ny71", "L1", "Línia 1", "BIS-L1", "la Bisbal del Penedès · Línia 1"},
+		{"MOR_1", "MOR_1", "M1", "La Figuera - Móra d'Ebre (Hospital) - La Figuera", "MOR-M1", "La Figuera - Móra d'Ebre (Hospital) - La Figuera"},
+	}
+	for _, tc := range formatCases {
+		code, name := formatAtmUrbanRoute(tc.agencyID, tc.routeID, tc.shortName, tc.longName)
+		if code != tc.wantCode || name != tc.wantName {
+			t.Errorf("formatAtmUrbanRoute(%q, %q, %q, %q) = (%q, %q), want (%q, %q)",
+				tc.agencyID, tc.routeID, tc.shortName, tc.longName, code, name, tc.wantCode, tc.wantName)
+		}
 	}
 }
 

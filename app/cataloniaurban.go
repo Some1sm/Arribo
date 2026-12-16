@@ -4,12 +4,15 @@ package main
 //   - TUS Sabadell (tus_sabadell): 24 urban lines via ATM/T-mobilitat CGIM (NAP 2059, agency TUS_)
 //   - TMESA Terrassa (tmesa_terrassa): 17 urban lines via NAP 1175
 //   - Rubíbus (rubibus): 7 urban lines via ATM/T-mobilitat CGIM (NAP 2059, agency RUB_)
-//   - Urbans de Catalunya (atm_urban): 18 municipal urban networks via ATM/T-mobilitat CGIM (NAP 2059):
-//       Barcelona: Vilafranca del Penedès (VFP_), Martorell (SSL_), Cubelles (CUB_), Abrera (ABR_)
-//       Girona:    Figueres (FIG_), Olot (OLO_), Banyoles (TEI_53), Roses (ROS_),
-//                  Castelló d'Empúries/Empuriabrava (EMP_), Puigcerdà (PUI_)
+//   - Urbans de Catalunya (atm_urban): 26 municipal urban networks via ATM/T-mobilitat CGIM (NAP 2059):
+//       Barcelona: Vilafranca del Penedès (VFP_), Martorell (SSL_), Cubelles (CUB_), Abrera (ABR_),
+//                  Tordera (TRD_), Piera (PIE_), Súria (SUR_), Fogars de la Selva (FOG_)
+//       Girona:    Figueres (FIG_), Olot (OLO_, TEI_530..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
+//                  Castelló d'Empúries/Empuriabrava (EMP_), Puigcerdà (PUI_), Maçanet de la Selva (MAC_)
 //       Tarragona: Tortosa (TTS_), Calafell (CAL_), Valls (VAL_), Amposta (AMP_),
-//                  Torredembarra (TRD_), Cunit (CUN_), Mont-roig del Camp (MON_)
+//                  Torredembarra (TRD_fzvo, TRD_zrwf), Cunit (CUN_), Mont-roig del Camp (MON_),
+//                  Vandellòs i l'Hospitalet de l'Infant (VHI_), la Bisbal del Penedès (BIS_),
+//                  Móra d'Ebre (MOR_)
 //       Lleida:    Balaguer (ALS_3229, ALS_3703)
 //
 // All are official NAP static GTFS feeds (no public real-time API exists for these
@@ -33,7 +36,7 @@ const (
 
 	tusSabadellFilter = "agency:TUS_"
 	rubibusFilter     = "agency:RUB_"
-	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,CUN_,MON_;route:TEI_53,ALS_3229,ALS_3703"
+	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_530,TEI_531,TEI_532,TRD_fzvo,TRD_zrwf,ALS_3229,ALS_3703"
 )
 
 var (
@@ -55,7 +58,7 @@ var (
 	atmUrbanOperator = operatorInfo{
 		ID: atmUrbanAgencyID, Name: "Urbans de Catalunya (ATM)", ShortName: "Urbans",
 		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Recorreguts i horaris oficials GTFS de 18 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vilafranca, Martorell, Cubelles, Abrera i Balaguer) via ATM/T-mobilitat (NAP 2059).",
+		Source: "Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l'Hospitalet de l'Infant, la Bisbal del Penedès, Móra d'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) via ATM/T-mobilitat (NAP 2059).",
 	}
 )
 
@@ -119,7 +122,7 @@ func cataloniaUrbanSources() []rtSource {
 }
 
 // matchGtfsRouteFilter evaluates a semicolon-separated filter spec like
-// "agency:VFP_,FIG_;route:TEI_53,ALS_3229" against a route's agency_id and route_id.
+// "agency:VFP_,FIG_;route:TEI_1648,ALS_3229" against a route's agency_id and route_id.
 func matchGtfsRouteFilter(spec, gtfsAgencyID, routeID string) bool {
 	if spec == "" {
 		return true
@@ -145,10 +148,24 @@ func matchGtfsRouteFilter(spec, gtfsAgencyID, routeID string) bool {
 	return false
 }
 
-var atmUrbanCityPrefix = map[string]struct {
+type atmUrbanCityMeta struct {
 	tag  string
 	city string
-}{
+}
+
+// atmUrbanRouteOverride maps exact route IDs (ignoring any "." suffix) before
+// prefix matching, distinguishing shared-prefix operators such as TEISA
+// (Banyoles vs. Olot weekdays) and HIFE Torredembarra vs. Tordera (TRD_).
+var atmUrbanRouteOverride = map[string]atmUrbanCityMeta{
+	"TEI_1648": {"BAN", "Banyoles"},
+	"TEI_530":  {"OLO", "Olot"},
+	"TEI_531":  {"OLO", "Olot"},
+	"TEI_532":  {"OLO", "Olot"},
+	"TRD_fzvo": {"TDB", "Torredembarra"},
+	"TRD_zrwf": {"TDB", "Torredembarra"},
+}
+
+var atmUrbanCityPrefix = map[string]atmUrbanCityMeta{
 	"VFP_": {"VFP", "Vilafranca del Penedès"},
 	"CUB_": {"CUB", "Cubelles"},
 	"SSL_": {"MAR", "Martorell"},
@@ -162,11 +179,17 @@ var atmUrbanCityPrefix = map[string]struct {
 	"CAL_": {"CAL", "Calafell"},
 	"VAL_": {"VAL", "Valls"},
 	"AMP_": {"AMP", "Amposta"},
-	"TRD_": {"TRD", "Torredembarra"},
+	"TRD_": {"TRD", "Tordera"},
 	"CUN_": {"CUN", "Cunit"},
 	"MON_": {"MON", "Mont-roig del Camp"},
-	"TEI_": {"BAN", "Banyoles"},
 	"ALS_": {"BAL", "Balaguer"},
+	"PIE_": {"PIE", "Piera"},
+	"VHI_": {"VHI", "Vandellòs i l'Hospitalet de l'Infant"},
+	"MAC_": {"MAC", "Maçanet de la Selva"},
+	"SUR_": {"SUR", "Súria"},
+	"FOG_": {"FOG", "Fogars de la Selva"},
+	"BIS_": {"BIS", "la Bisbal del Penedès"},
+	"MOR_": {"MOR", "Móra d'Ebre"},
 }
 
 // formatAtmUrbanRoute namespaces each municipal urban line code with its city
@@ -178,16 +201,23 @@ func formatAtmUrbanRoute(gtfsAgencyID, routeID, shortName, longName string) (str
 	if shortName == "" {
 		shortName = routeID
 	}
+	apply := func(meta atmUrbanCityMeta) (string, string) {
+		code := meta.tag + "-" + shortName
+		name := longName
+		if name == "" {
+			name = meta.city + " · " + shortName
+		} else if !strings.Contains(strings.ToLower(name), strings.ToLower(meta.city)) {
+			name = meta.city + " · " + name
+		}
+		return code, name
+	}
+	baseRouteID, _, _ := strings.Cut(strings.TrimSpace(routeID), ".")
+	if meta, ok := atmUrbanRouteOverride[baseRouteID]; ok {
+		return apply(meta)
+	}
 	for pref, meta := range atmUrbanCityPrefix {
 		if strings.HasPrefix(gtfsAgencyID, pref) || strings.HasPrefix(routeID, pref) {
-			code := meta.tag + "-" + shortName
-			name := longName
-			if name == "" {
-				name = meta.city + " · " + shortName
-			} else if !strings.Contains(strings.ToLower(name), strings.ToLower(meta.city)) {
-				name = meta.city + " · " + name
-			}
-			return code, name
+			return apply(meta)
 		}
 	}
 	return shortName, longName
