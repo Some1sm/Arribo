@@ -1547,7 +1547,8 @@ class PlannerPageApp {
     // Pan map to step position if available
     if (shouldPan && step.coord && this.mapController && this.mapController.map) {
       try {
-        this.mapController.map.panTo([step.coord[0], step.coord[1]], { animate: true, duration: 0.6 });
+        const reduceMotion = !!window.TransitUtils?.prefersReducedMotion?.();
+        this.mapController.map.panTo([step.coord[0], step.coord[1]], reduceMotion ? { animate: false } : { animate: true, duration: 0.6 });
       } catch {}
     }
   }
