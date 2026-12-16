@@ -152,8 +152,8 @@ func clientKey(ip string) string {
 // ---------------------------------------------------------------- rate limiter
 
 type limiterState struct {
-	until                    float64
-	total, analytics, mapped int
+	until                             float64
+	total, analytics, mapped, geocode int
 }
 
 type apiLimiter struct {
@@ -162,6 +162,7 @@ type apiLimiter struct {
 	limit          int
 	analyticsLimit int
 	mapLimit       int
+	geocodeLimit   int
 	maxClients     int
 	clients        map[string]*limiterState
 	order          []string // insertion order, for the sweep
@@ -190,6 +191,7 @@ func newAPILimiter() *apiLimiter {
 		limit:          120,
 		analyticsLimit: int(envNumberOr("RATE_LIMIT_ANALYTICS_MAX", analyticsDefault)),
 		mapLimit:       int(envNumberOr("RATE_LIMIT_MAP_MAX", 60)),
+		geocodeLimit:   int(envNumberOr("RATE_LIMIT_GEOCODE_MAX", 30)),
 		maxClients:     10000,
 		clients:        map[string]*limiterState{},
 	}
@@ -199,6 +201,7 @@ var (
 	reHealthPath    = regexp.MustCompile(`(?i)^/(api/)?health/?$`)
 	reMapPath       = regexp.MustCompile(`(?i)^/(api/)?analytics/gps-gaps(/|$)`)
 	reAnalyticsPath = regexp.MustCompile(`(?i)^/(api/)?(analytics|retards)(/|$)`)
+	reGeocodePath   = regexp.MustCompile(`(?i)^/(api/)?geocode(/|$)`)
 )
 
 // allow returns 0 when the request may proceed, else the Retry-After seconds.
@@ -256,7 +259,8 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 	}
 	isMap := reMapPath.MatchString(pathname)
 	isAnalytics := !isMap && reAnalyticsPath.MatchString(pathname)
-	if st.total >= l.limit || (isAnalytics && st.analytics >= l.analyticsLimit) || (isMap && st.mapped >= l.mapLimit) {
+	isGeocode := reGeocodePath.MatchString(pathname)
+	if st.total >= l.limit || (isAnalytics && st.analytics >= l.analyticsLimit) || (isMap && st.mapped >= l.mapLimit) || (isGeocode && st.geocode >= l.geocodeLimit) {
 		return retry(st.until)
 	}
 	st.total++
@@ -265,6 +269,9 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 	}
 	if isMap {
 		st.mapped++
+	}
+	if isGeocode {
+		st.geocode++
 	}
 	return 0
 }
