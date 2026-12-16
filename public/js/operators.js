@@ -16,8 +16,16 @@
   const updated = document.getElementById('operators-updated');
   if (!section || !body) return;
 
-  let hours = 24;
+  let hours = (() => {
+    try {
+      const h = parseInt(new URLSearchParams(window.location.search).get('h') || '', 10);
+      return [24, 48, 168].includes(h) ? h : 24;
+    } catch {
+      return 24;
+    }
+  })();
   let loadSeq = 0;
+  let loadAbort = null;
   let lastOps = [];
   let lastGeneratedAt = null;
 
@@ -35,7 +43,10 @@
   let movEnabled = false;
   let movLoaded = false;
   let opsLoaded = false; // the train operators' answer has arrived (applyScope then knows every id)
-  fetch('/api/moventis').then(r => (r.ok ? r.json() : null)).then(j => {
+  const movSummaryReq = window.TransitUtils?.fetchMoventisSummary
+    ? window.TransitUtils.fetchMoventisSummary(hours)
+    : fetch(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`).then(r => (r.ok ? r.json() : null));
+  movSummaryReq.then(j => {
     movLoaded = true;
     movEnabled = Boolean(j && j.enabled);
     // Not before the train operators are known: an early call would drop a
@@ -553,9 +564,14 @@
 
   async function load() {
     const seq = ++loadSeq;
+    loadAbort?.abort();
+    loadAbort = typeof AbortController === 'function' ? new AbortController() : null;
     lastFetchAt = Date.now();
     try {
-      const res = await fetch(`/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`);
+      const res = await fetch(
+        `/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`,
+        loadAbort ? { signal: loadAbort.signal } : undefined
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (seq !== loadSeq) return;
@@ -596,8 +612,8 @@
       wordHeader(ops);
       loadLine();
       updateTimestamp();
-    } catch {
-      if (seq !== loadSeq) return;
+    } catch (err) {
+      if (err?.name === 'AbortError' || seq !== loadSeq) return;
       if (!opsLoaded) section.hidden = false;
       if (!section.hidden) body.innerHTML = `<p class="op-empty">${esc(t('ops.loadError'))}</p>`;
     }
@@ -643,7 +659,10 @@
   });
 
   // Line colours (GTFS route_color / route_text_color) for the badges, from the catalog.
-  fetch('/api/lines').then(r => (r.ok ? r.json() : null)).then(j => {
+  const linesReq = window.TransitUtils?.fetchLines
+    ? window.TransitUtils.fetchLines()
+    : fetch('/api/lines').then(r => (r.ok ? r.json() : null));
+  linesReq.then(j => {
     if (j && Array.isArray(j.lines)) window.TransitUtils?.applyLineColors?.(j.lines);
     if (j && Array.isArray(j.operators)) { catalogOps = j.operators; if (lastOps.length) wordHeader(lastOps); }
   }).catch(() => {});

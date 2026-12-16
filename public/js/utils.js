@@ -87,14 +87,94 @@
       host.textContent = t('footer.sourcesCount', { n }, `${t('footer.sources', null, 'Fonts de dades')} (${n})`);
     }
   }
+  // Shared JSON fetch coordinator for /dades and footer metadata.
+  // Deduplicates concurrent in-flight requests and briefly caches successful
+  // responses so scripts initializing in sequence share one network request.
+  const sharedFetchEntries = new Map();
+
+  function makeAbortError() {
+    const err = new Error('The operation was aborted.');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  function awaitWithSignal(promise, signal) {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(makeAbortError());
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(makeAbortError());
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        val => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(val);
+        },
+        err => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  function fetchSharedJson(key, url, { ttlMs = 15000, force = false, signal = null } = {}) {
+    if (signal?.aborted) return Promise.reject(makeAbortError());
+    if (typeof global.fetch !== 'function') return Promise.resolve(null);
+    const now = Date.now();
+    const existing = sharedFetchEntries.get(key);
+    if (!force && existing) {
+      if (existing.promise) return awaitWithSignal(existing.promise, signal);
+      if (existing.value !== undefined && now - existing.at < ttlMs) {
+        return Promise.resolve(existing.value);
+      }
+    }
+    let req;
+    try {
+      req = Promise.resolve(global.fetch(url));
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const entry = { promise: null, value: undefined, at: 0 };
+    const p = req
+      .then(r => (r && r.ok ? r.json() : null))
+      .then(data => {
+        if (data !== null && data !== undefined) {
+          entry.value = data;
+          entry.at = Date.now();
+          entry.promise = null;
+        } else if (sharedFetchEntries.get(key) === entry) {
+          sharedFetchEntries.delete(key);
+        }
+        return data;
+      })
+      .catch(err => {
+        if (sharedFetchEntries.get(key) === entry) {
+          sharedFetchEntries.delete(key);
+        }
+        throw err;
+      });
+    entry.promise = p;
+    sharedFetchEntries.set(key, entry);
+    return awaitWithSignal(p, signal);
+  }
+
+  function fetchLines(opts = {}) {
+    return fetchSharedJson('lines', '/api/lines', { ttlMs: 60000, ...opts });
+  }
+
+  function fetchMoventisSummary(hours = 24, opts = {}) {
+    const h = Number(hours) || 24;
+    const url = `/api/moventis?hours=${encodeURIComponent(h)}&includeVehicles=false`;
+    return fetchSharedJson(`moventis:${h}`, url, { ttlMs: 15000, ...opts });
+  }
+
   if (global.document && typeof global.document.addEventListener === 'function') {
     global.document.addEventListener('DOMContentLoaded', () => {
       const host = global.document.getElementById('footer-sources');
       if (!host || !host.hasAttribute('data-autoload') || typeof global.fetch !== 'function') return;
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
-      global.fetch('/api/lines', ctrl ? { signal: ctrl.signal } : undefined)
-        .then(r => (r.ok ? r.json() : null))
+      fetchLines(ctrl ? { signal: ctrl.signal } : undefined)
         .then((d) => {
           if (d && Array.isArray(d.operators)) renderFooterSources(d.operators);
         })
@@ -1272,7 +1352,10 @@
           }
         }
       };
-    }
+    },
+
+    fetchLines,
+    fetchMoventisSummary
   };
 
   // Prevent external tampering

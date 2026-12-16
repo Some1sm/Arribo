@@ -248,7 +248,24 @@ class ObservatoriApp {
     return !scope || scope === 'bus';
   }
 
-  onScopeChange() {
+  _activeScopeKey(detail) {
+    const dadesScope = detail?.dadesScope !== undefined
+      ? String(detail.dadesScope || '')
+      : String(document.body?.dataset?.dadesScope || '');
+    if (dadesScope === 'all') return 'all|all';
+    if (dadesScope === 'bus') return 'bus|mataro';
+    if (dadesScope === 'est') return 'est|moventis';
+    if (dadesScope === 'rail') {
+      let scope = detail?.scope !== undefined ? String(detail.scope || '') : '';
+      if (!scope) {
+        try { scope = new URLSearchParams(window.location.search).get('xarxa') || ''; } catch { /* ignore */ }
+      }
+      return `rail|${scope}`;
+    }
+    return `${dadesScope}|`;
+  }
+
+  onScopeChange(e) {
     if (document.body.dataset.dadesScope !== 'est') {
       this._moventisAbort?.abort();
     }
@@ -266,8 +283,11 @@ class ObservatoriApp {
     // Sync the GPS/signal-loss section with the active network scope.
     this.syncGpsGapScope();
     // Any scope change re-renders the report: under "Tot" it lists the trains beside Mataró.
+    const nextScopeKey = this._activeScopeKey(e?.detail);
     if (this.currentReport && this.currentTab === 'journalism') {
-      this.renderJournalismReport(this.currentReport);
+      if (this._lastRenderedScope !== nextScopeKey) {
+        this.renderJournalismReport(this.currentReport);
+      }
     } else if (this._lastDataHealth !== undefined) {
       this.renderDataHealth(this._lastDataHealth);
     }
@@ -340,7 +360,9 @@ class ObservatoriApp {
 
   async fetchLinesMetadata() {
     try {
-      const res = await fetch('/api/lines').then(r => r.json());
+      const res = window.TransitUtils?.fetchLines
+        ? await window.TransitUtils.fetchLines()
+        : await fetch('/api/lines').then(r => (r.ok ? r.json() : null));
       if (res && res.success && Array.isArray(res.lines)) {
         this.availableLines = res.lines;
         window.TransitUtils?.applyLineColors?.(res.lines);
@@ -1480,7 +1502,7 @@ class ObservatoriApp {
       this._moventisAbort = new AbortController();
       try {
         const h = this.currentHours || 24;
-        const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}`, { signal: this._moventisAbort.signal })
+        const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}&includeVehicles=false`, { signal: this._moventisAbort.signal })
           .then(r => (r.ok ? r.json() : null))
           .catch(() => null);
         if (!m || document.body.dataset.dadesScope !== 'est') return;
@@ -1509,7 +1531,7 @@ class ObservatoriApp {
         this._incidentRetryTimer = null;
       }
     });
-    document.addEventListener('arribo:scope', () => this.onScopeChange());
+    document.addEventListener('arribo:scope', (e) => this.onScopeChange(e));
 
     // Refresh Button
     document.getElementById('btn-observatori-refresh')?.addEventListener('click', (e) => {
@@ -1907,7 +1929,9 @@ class ObservatoriApp {
         // The trains' figures in the same shapes (networkreport.go); optional.
         fetch(`/api/analytics/network?hours=${hours}`, { signal }).then(r => (r.ok ? r.json() : null)),
         // Moventis (scraped predictions, estimated buses + timetable-matched delays): its Dades scope.
-        fetch(`/api/moventis?hours=${encodeURIComponent(hours)}`, { signal }).then(r => (r.ok ? r.json() : null))
+        window.TransitUtils?.fetchMoventisSummary
+          ? window.TransitUtils.fetchMoventisSummary(hours, { signal, force })
+          : fetch(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`, { signal }).then(r => (r.ok ? r.json() : null))
       ]);
       if (reqSeq !== this._reportSeq) return;
       this.networkReport = net.status === 'fulfilled' && net.value?.success ? net.value : null;
@@ -2229,7 +2253,9 @@ class ObservatoriApp {
         : missing.length
         ? item(this.t('dades.mhRoutesTitle'), 'status-warning', `${lines.length - missing.length}/${lines.length}`, this.t('dades.mhRoutesMissing', { lines: missing.map(l => l.code).join(', ') }))
         : item(this.t('dades.mhRoutesTitle'), 'status-success', `${lines.length}/${lines.length}`, this.t('dades.mhRoutesOk')));
-      const n = (m.vehicles || []).length;
+      const n = (typeof m.vehicleCount === 'number' && Number.isFinite(m.vehicleCount))
+        ? m.vehicleCount
+        : (m.vehicles || []).length;
       items.push(item(this.t('dades.mhBusesTitle'), n > 0 ? 'status-success' : 'status-neutral', String(n), this.t(n > 0 ? 'dades.mhBusesDesc' : 'dades.mhBusesNone')));
       items.push(item(this.t('dades.rhTierTitle'), 'status-neutral', this.t('tier.predicted'), this.t('tier.method.stop_predictions')));
     }
@@ -2430,7 +2456,15 @@ class ObservatoriApp {
   renderMoventisLinesTableHtml(m) {
     const lines = m?.lines || [];
     const counts = new Map();
-    for (const v of m?.vehicles || []) counts.set(v.lineCode, (counts.get(v.lineCode) || 0) + 1);
+    const byLineCounts = m?.vehicleCountsByLine;
+    if (byLineCounts && typeof byLineCounts === 'object') {
+      for (const [code, cnt] of Object.entries(byLineCounts)) {
+        const num = Number(cnt);
+        if (Number.isFinite(num)) counts.set(code, num);
+      }
+    } else {
+      for (const v of m?.vehicles || []) counts.set(v.lineCode, (counts.get(v.lineCode) || 0) + 1);
+    }
     const byLine = new Map();
     for (const r of m?.delays?.byLine || []) byLine.set(r.lineCode, r);
     const fmtSignedMin = v => {
@@ -2523,6 +2557,7 @@ class ObservatoriApp {
   renderJournalismReport(report) {
     const container = document.getElementById('journalism-content-container');
     if (!container) return;
+    this._lastRenderedScope = this._activeScopeKey();
 
     if (!report.isRail && document.body.dataset.dadesScope === 'est') {
       this.currentReport = report;
