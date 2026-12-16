@@ -360,10 +360,11 @@ func (k *Worker) dispatch() {
 			}
 			sem <- struct{}{}
 			k.handlerWG.Add(1)
+			k.w.mu.Lock()
 			go func(m workerMsg) {
 				defer k.handlerWG.Done()
 				defer func() { <-sem }()
-				k.runMessage(m)
+				k.runMessageLocked(m)
 			}(m)
 		}
 	}()
@@ -386,6 +387,10 @@ func (k *Worker) dispatch() {
 
 func (k *Worker) runMessage(m workerMsg) {
 	k.w.mu.Lock()
+	k.runMessageLocked(m)
+}
+
+func (k *Worker) runMessageLocked(m workerMsg) {
 	defer k.w.mu.Unlock()
 	replied := false
 	defer func() {

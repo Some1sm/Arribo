@@ -94,6 +94,12 @@ func makeBusSample(vehID, dir, toStop string, toSeq any, observedAt float64, del
 	return b
 }
 
+func ingestBusLocked(d *IngestionDaemon, lineID string, bus *Obj) {
+	d.w.mu.Lock()
+	defer d.w.mu.Unlock()
+	d.ingestBus(lineID, bus)
+}
+
 func TestIngestBusTimeoutSplitDoesNotStampSampleTs(t *testing.T) {
 	d, db := newTestDaemon(t)
 	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017") // Ronda Barceló, seq 2
@@ -101,8 +107,8 @@ func TestIngestBusTimeoutSplitDoesNotStampSampleTs(t *testing.T) {
 	t0 := float64(depMs + 60_000) // +1 min after scheduled
 	tLate := t0 + 10*60*1000      // +10 min later (> 5 min timeout)
 
-	d.ingestBus("1", makeBusSample("2670", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
-	d.ingestBus("1", makeBusSample("2670", "11", "Pl. Doctor Fleming", 3, tLate, 2.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2670", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2670", "11", "Pl. Doctor Fleming", 3, tLate, 2.0, 120, false))
 
 	visits := fetchRecordedVisits(t, db)
 	if len(visits) != 1 {
@@ -127,13 +133,13 @@ func TestIngestBusLayoverEntryFlushesOpenVisit(t *testing.T) {
 	t0 := float64(depMs + 2*60_000) // +2 min after scheduled
 	tLayover := t0 + 15*60*1000     // 15 min later at terminal layover
 
-	d.ingestBus("1", makeBusSample("2671", "11", "Ronda Barceló", 2, t0, 2.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2671", "11", "Ronda Barceló", 2, t0, 2.0, 120, false))
 	if d.openVisits.Len() != 1 {
 		t.Fatalf("expected 1 open visit before layover, got %d", d.openVisits.Len())
 	}
 
 	// Layover entry (even with nil delay) must immediately flush and remove the open visit.
-	d.ingestBus("1", makeBusSample("2671", "11", "Rodalies", 1, tLayover, nil, 10, true))
+	ingestBusLocked(d, "1", makeBusSample("2671", "11", "Rodalies", 1, tLayover, nil, 10, true))
 	if d.openVisits.Len() != 0 {
 		t.Fatalf("expected 0 open visits after layover, got %d", d.openVisits.Len())
 	}
@@ -155,8 +161,8 @@ func TestIngestBusOutOfOrderSplitDoesNotStampSampleTs(t *testing.T) {
 	t0 := float64(depMs + 3*60_000) // +3 min after scheduled
 	tOld := t0 - 3*60*1000          // 3 min earlier (< firstTs - 60000)
 
-	d.ingestBus("1", makeBusSample("2672", "11", "Ronda Barceló", 2, t0, 3.0, 120, false))
-	d.ingestBus("1", makeBusSample("2672", "11", "Pl. Doctor Fleming", 3, tOld, 1.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2672", "11", "Ronda Barceló", 2, t0, 3.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2672", "11", "Pl. Doctor Fleming", 3, tOld, 1.0, 120, false))
 
 	visits := fetchRecordedVisits(t, db)
 	if len(visits) != 1 {
@@ -175,8 +181,8 @@ func TestIngestBusAdjacentTransitionInfersPassingAtFromSampleTs(t *testing.T) {
 	t0 := float64(depMs + 60_000) // +1 min after scheduled (not within30)
 	tNext := t0 + 2*60*1000       // +3 min after scheduled (adjacent stop within 5 min)
 
-	d.ingestBus("1", makeBusSample("2673", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
-	d.ingestBus("1", makeBusSample("2673", "11", "Pl. Doctor Fleming", 3, tNext, 2.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2673", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
+	ingestBusLocked(d, "1", makeBusSample("2673", "11", "Pl. Doctor Fleming", 3, tNext, 2.0, 120, false))
 
 	visits := fetchRecordedVisits(t, db)
 	if len(visits) != 1 {
@@ -210,7 +216,7 @@ func TestFlushVisitPassesToSeqForDuplicateLoopStops(t *testing.T) {
 		t.Fatalf("expected ambiguous match without ToSeq, got matched=%v reason=%q", amb.Bool("matched"), amb.Str("reason"))
 	}
 
-	d.ingestBus("3", makeBusSample("2674", "11", "TecnoCampus", 6, t0, 1.0, 20, false))
+	ingestBusLocked(d, "3", makeBusSample("2674", "11", "TecnoCampus", 6, t0, 1.0, 20, false))
 	d.flushAllVisits()
 
 	visits := fetchRecordedVisits(t, db)
