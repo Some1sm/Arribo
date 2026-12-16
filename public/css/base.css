@@ -4693,6 +4693,25 @@ body {
 }
 
 /* Stop Marker Dot */
+.c10-stop-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: var(--radius-full);
+}
+
+.c10-live-bus-icon {
+  border-radius: var(--radius-full);
+}
+
+.c10-stop-marker:focus-visible,
+.c10-live-bus-icon:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .stop-marker-dot {
   width: 14px;
   height: 14px;
