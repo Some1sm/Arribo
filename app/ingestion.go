@@ -826,7 +826,7 @@ func (d *IngestionDaemon) writeRailVisits() {
 			for _, v := range batch {
 				ms := float64(v.ActualUnix * 1000)
 				delay := math.Round(float64(v.DelaySec) / 60)
-				d.db.recordStopVisitLocked(O(
+				if err := d.db.recordStopVisitLocked(O(
 					"vehicleId", v.TripID,
 					"lineCode", v.LineCode,
 					"stopName", v.StopName,
@@ -843,7 +843,9 @@ func (d *IngestionDaemon) writeRailVisits() {
 					"measuredMethod", "gtfsrt_trip_update",
 					"agencyId", v.AgencyID,
 					"mode", v.Mode,
-				))
+				)); err != nil {
+					return err
+				}
 			}
 			return nil
 		})

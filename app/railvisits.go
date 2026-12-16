@@ -40,6 +40,10 @@ const (
 	// A trip missing from the feed this long is forgotten; its stops close
 	// only if their predicted time had already passed.
 	railTripGone = 10 * time.Minute
+	// Closed trip+stop keys are remembered this long so past stops that stay
+	// in successive feeds do not re-open, while daily trip IDs work again on
+	// the next service day.
+	railClosedRetention = 24 * time.Hour
 )
 
 // railVisitTracker turns successive trip-update feeds into closed visits.
@@ -47,11 +51,17 @@ const (
 type railVisitTracker struct {
 	agencyID, mode string
 	open           map[string]*openRailVisit // trip_id + "\x00" + stop_id
+	closed         map[string]time.Time      // trip_id + "\x00" + stop_id -> close time
 	Implausible    int                       // delays dropped by the bounds, since start
 }
 
 func newRailVisitTracker(agencyID, mode string) *railVisitTracker {
-	return &railVisitTracker{agencyID: agencyID, mode: mode, open: map[string]*openRailVisit{}}
+	return &railVisitTracker{
+		agencyID: agencyID,
+		mode:     mode,
+		open:     map[string]*openRailVisit{},
+		closed:   map[string]time.Time{},
+	}
 }
 
 // railOriginSlack: how much earlier than the trip's scheduled departure from
@@ -144,6 +154,15 @@ func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUp
 
 // observe folds one trip-update feed in and returns the visits that closed.
 func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTimetable, fm *FeedMessage) []railVisit {
+	if t.closed == nil {
+		t.closed = map[string]time.Time{}
+	}
+	cutoff := now.Add(-railClosedRetention)
+	for key, closedAt := range t.closed {
+		if !closedAt.After(cutoff) {
+			delete(t.closed, key)
+		}
+	}
 	listed := map[string]bool{}    // keys listed in this feed
 	tripsSeen := map[string]bool{} // trips present in this feed
 	for _, e := range fm.Entities {
@@ -154,12 +173,18 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 		}
 		tripsSeen[tu.Trip.TripID] = true
 		for _, s := range tu.StopTimeUpdates {
+			if s.StopID == "" {
+				continue
+			}
+			key := tu.Trip.TripID + "\x00" + s.StopID
+			if _, ok := t.closed[key]; ok {
+				continue
+			}
+			listed[key] = true
 			sched, pred, ok := stuTimes(ctx, tt, tu, s)
 			if !ok {
 				continue
 			}
-			key := tu.Trip.TripID + "\x00" + s.StopID
-			listed[key] = true
 			v := t.open[key]
 			if v == nil {
 				v = &openRailVisit{railVisit: railVisit{AgencyID: t.agencyID, Mode: t.mode, TripID: tu.Trip.TripID, StopID: s.StopID}}
@@ -176,6 +201,7 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 		switch {
 		case passedByList || passedByTime || (tripGone && time.Unix(v.ActualUnix, 0).Before(now)):
 			delete(t.open, key)
+			t.closed[key] = now
 			if v.DelaySec < railMinDelaySec || v.DelaySec > railMaxDelaySec {
 				t.Implausible++
 				continue
@@ -183,6 +209,7 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 			closed = append(closed, v.railVisit)
 		case tripGone:
 			delete(t.open, key) // never reached as far as we know: no visit
+			t.closed[key] = now
 		}
 	}
 	return closed

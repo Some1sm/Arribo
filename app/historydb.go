@@ -1486,19 +1486,19 @@ func (h *HistoryDB) recordStopVisit(v *Obj) {
 	}
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
-	h.recordStopVisitLocked(v)
+	_ = h.recordStopVisitLocked(v)
 }
 
-func (h *HistoryDB) recordStopVisitLocked(v *Obj) {
+func (h *HistoryDB) recordStopVisitLocked(v *Obj) error {
 	if v == nil || !truthy(v.Get("lineCode")) || !truthy(v.Get("vehicleId")) || !truthy(v.Get("stopName")) {
-		return
+		return nil
 	}
 	if h.conn == nil {
-		return
+		return errors.New("database unavailable")
 	}
 	delay := jsNumber(v.Get("delayMins"))
 	if !isFinite(delay) || delay <= -15 || delay > 300 {
-		return
+		return nil
 	}
 	now := float64(nowMs())
 	dir := ""
@@ -1542,7 +1542,9 @@ func (h *HistoryDB) recordStopVisitLocked(v *Obj) {
 		agencyID, mode,
 	); err != nil {
 		h.logWriteErr("recordStopVisit", err)
+		return err
 	}
+	return nil
 }
 
 func (h *HistoryDB) recordGpsGap(g *Obj) {
