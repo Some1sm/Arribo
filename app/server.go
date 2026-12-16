@@ -2776,7 +2776,10 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 			res.json(cached)
 			return nil
 		}
-		data := busGapsLive.Load().hotspots(agency, signalMode, lineCode, vehicleID, days, now)
+		var data *Obj
+		s.w.await(func() {
+			data = busGapsLive.Load().hotspots(agency, signalMode, lineCode, vehicleID, days, now)
+		})
 		if len(data.Arr("lines")) == 0 {
 			data.Set("lines", gapLinesForAgency(agency))
 		}
