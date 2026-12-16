@@ -2,7 +2,7 @@
  * test/combobox_controller_test.js
  *
  * Verifies the shared WAI-ARIA 1.2 combobox controller (TransitUtils.attachCombobox)
- * in public/js/utils.js and its adoption across all six search/autocomplete inputs
+ * in public/js/utils.js and its adoption across all seven search/autocomplete inputs
  * on public/plan.html and public/index.html.
  */
 
@@ -131,7 +131,7 @@ function createMockElement(tag, id = '') {
 
 function matchesSelector(el, selector) {
   if (!selector) return false;
-  if (selector === '.opt') return el.classList.contains('opt');
+  if (selector.startsWith('.')) return el.classList.contains(selector.slice(1));
   if (selector === '[role="option"]') return el.getAttribute('role') === 'option';
   return false;
 }
@@ -334,12 +334,100 @@ function loadUtils() {
   ok('TransitUtils.attachCombobox handles ARIA state, keyboard nav, Enter/Escape, mousedown, and live status');
 }
 
-// 2. Verify all six inputs in plan.html, index.html, plan.js, and app.js adopt combobox semantics
+// 1b. Zone picker configuration: openClass: 'open', useDisplayToggle: false, selectFirstOnEnter: true, Escape propagation stop
+{
+  const { TransitUtils, document } = loadUtils();
+
+  const wrapper = createMockElement('div', 'zone-wrap');
+  const input = createMockElement('input', 'zone-address-input');
+  const listbox = createMockElement('div', 'zone-address-dropdown');
+  input.ownerDocument = document;
+  listbox.ownerDocument = document;
+  wrapper.appendChild(input);
+  wrapper.appendChild(listbox);
+
+  const selected = [];
+  const combo = TransitUtils.attachCombobox({
+    input,
+    listbox,
+    optionSelector: '.zone-address-item',
+    activeClass: 'is-active',
+    openClass: 'open',
+    useDisplayToggle: false,
+    selectFirstOnEnter: true,
+    onSelect: (el) => selected.push(el.getAttribute('data-geo-idx'))
+  });
+
+  // Loading state opens dropdown via class only (preserves flex layout) without false empty announcement
+  combo.open({ announce: false });
+  assert.equal(listbox.classList.contains('open'), true, 'openClass "open" is added');
+  assert.equal(listbox.style.display, undefined, 'useDisplayToggle: false must not set inline style.display');
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(combo.liveRegion.textContent, '', 'announce: false suppresses empty-state announcement during fetch');
+
+  // Escape during loading closes dropdown and stops propagation so parent modal stays open
+  const escLoading = input.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escLoading.defaultPrevented, true);
+  assert.equal(escLoading.propagationStopped, true);
+  assert.equal(listbox.classList.contains('open'), false);
+  assert.equal(listbox.style.display, undefined, 'closing with useDisplayToggle: false leaves style.display unset');
+
+  // Populate rendered geocode options
+  const opts = ['Balmes 120, Barcelona', 'Balmes 12, Mataró'].map((name, idx) => {
+    const btn = createMockElement('button');
+    btn.classList.add('zone-address-item');
+    btn.setAttribute('data-geo-idx', String(idx));
+    btn.textContent = name;
+    listbox.appendChild(btn);
+    return btn;
+  });
+
+  combo.open({ announce: true });
+  assert.equal(combo.liveRegion.textContent, '2 suggestions available');
+  assert.equal(listbox.classList.contains('open'), true);
+  assert.equal(listbox.style.display, undefined);
+  assert.equal(opts[0].id, 'zone-address-dropdown-opt-0');
+  assert.equal(opts[1].id, 'zone-address-dropdown-opt-1');
+
+  // Enter with no active option and selectFirstOnEnter: true commits first option
+  const enterFirst = input.dispatch('keydown', { key: 'Enter' });
+  assert.equal(enterFirst.defaultPrevented, true);
+  assert.deepEqual(selected, ['0']);
+  assert.equal(listbox.classList.contains('open'), false);
+
+  // Navigate to second option with ArrowDown x2, then Enter commits second option
+  combo.open({ announce: false });
+  input.dispatch('keydown', { key: 'ArrowDown' });
+  input.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(input.getAttribute('aria-activedescendant'), 'zone-address-dropdown-opt-1');
+  assert.equal(opts[1].getAttribute('aria-selected'), 'true');
+  assert.equal(opts[1].classList.contains('is-active'), true);
+  const enterSecond = input.dispatch('keydown', { key: 'Enter' });
+  assert.equal(enterSecond.defaultPrevented, true);
+  assert.deepEqual(selected, ['0', '1']);
+
+  // First Escape closes only the dropdown; second Escape lets ModalFocusManager close the modal
+  combo.open({ announce: false });
+  const escFirst = input.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escFirst.defaultPrevented, true);
+  assert.equal(escFirst.propagationStopped, true);
+  assert.equal(combo.isOpen(), false);
+  const escSecond = input.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escSecond.defaultPrevented, false, 'second Escape when closed must not preventDefault');
+  assert.equal(escSecond.propagationStopped, false, 'second Escape when closed must bubble to ModalFocusManager');
+
+  combo.destroy();
+  ok('TransitUtils.attachCombobox supports openClass without display toggle, selectFirstOnEnter, and two-step Escape');
+}
+
+// 2. Verify all seven inputs in plan.html, index.html, plan.js, app.js, and stopFeatures.js adopt combobox semantics
 {
   const planHtml = read('public/plan.html');
   const indexHtml = read('public/index.html');
   const planJs = read('public/js/plan.js');
   const appJs = read('public/js/app.js');
+  const stopFeaturesJs = read('public/js/stopFeatures.js');
+  const baseCss = read('public/css/base.css');
 
   for (const [id, controls] of [
     ['page-planner-origin', 'page-planner-origin-dropdown'],
@@ -354,19 +442,39 @@ function loadUtils() {
     ['global-search-input', 'search-results-dropdown'],
     ['landing-hero-search-input', 'landing-search-results-dropdown'],
     ['planner-origin-input', 'planner-origin-dropdown'],
-    ['planner-dest-input', 'planner-dest-dropdown']
+    ['planner-dest-input', 'planner-dest-dropdown'],
+    ['zone-address-input', 'zone-address-dropdown']
   ]) {
     assert.ok(indexHtml.includes(`id="${id}"`), `index.html contains #${id}`);
     assert.ok(indexHtml.includes(`aria-controls="${controls}"`), `index.html wires aria-controls="${controls}"`);
     assert.ok(indexHtml.includes(`id="${controls}" role="listbox"`), `index.html gives #${controls} role="listbox"`);
   }
 
+  const zoneInputLine = indexHtml.split('\n').find((line) => line.includes('id="zone-address-input"')) || '';
+  assert.ok(zoneInputLine.includes('role="combobox"'), '#zone-address-input has role="combobox"');
+  assert.ok(zoneInputLine.includes('aria-autocomplete="list"'), '#zone-address-input has aria-autocomplete="list"');
+  assert.ok(zoneInputLine.includes('aria-expanded="false"'), '#zone-address-input has aria-expanded="false"');
+  assert.ok(zoneInputLine.includes('aria-controls="zone-address-dropdown"'), '#zone-address-input has aria-controls="zone-address-dropdown"');
+
+  const zoneDropdownLine = indexHtml.split('\n').find((line) => line.includes('id="zone-address-dropdown"')) || '';
+  assert.ok(zoneDropdownLine.includes('role="listbox"'), '#zone-address-dropdown has role="listbox"');
+  assert.ok(zoneDropdownLine.includes('aria-label="Suggeriments"'), '#zone-address-dropdown has accessible name');
+  assert.ok(zoneDropdownLine.includes('data-i18n-aria-label="util.combobox.suggestionsLabel"'), '#zone-address-dropdown has localized aria-label key');
+
   assert.ok(planJs.includes('TransitUtils?.attachCombobox'), 'plan.js adopts TransitUtils.attachCombobox');
   assert.ok(planJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'plan.js guards Enter against active combobox option');
   const appAttachCount = (appJs.match(/TransitUtils\?\.attachCombobox/g) || []).length;
   assert.ok(appAttachCount >= 3, `app.js adopts TransitUtils.attachCombobox across hero, global, and embedded planner (${appAttachCount})`);
 
-  ok('all six search and planner inputs in plan.html, index.html, plan.js, and app.js adopt ARIA 1.2 combobox');
+  assert.ok(stopFeaturesJs.includes('TransitUtils?.attachCombobox'), 'stopFeatures.js adopts TransitUtils.attachCombobox');
+  assert.ok(stopFeaturesJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'stopFeatures.js guards fallback Enter against combobox selection');
+  assert.ok(stopFeaturesJs.includes('useDisplayToggle: false'), 'stopFeatures.js preserves flex layout with useDisplayToggle: false');
+  assert.ok(stopFeaturesJs.includes("openClass: 'open'"), 'stopFeatures.js configures openClass: "open"');
+  assert.ok(stopFeaturesJs.includes('selectFirstOnEnter: true'), 'stopFeatures.js configures selectFirstOnEnter: true');
+  assert.ok(stopFeaturesJs.includes('_zoneAddrCombo?.close({ clearStatus: true })'), 'stopFeatures.js closes combobox and clears status');
+  assert.ok(baseCss.includes('.zone-address-item.is-active') && baseCss.includes('.zone-address-item[aria-selected="true"]'), 'base.css styles active zone address option');
+
+  ok('all seven search, planner, and zone picker inputs adopt ARIA 1.2 combobox');
 }
 
 console.log('🎉 ALL COMBOBOX CONTROLLER ASSERTIONS PASSED!');

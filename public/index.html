@@ -889,10 +889,10 @@
       <div class="zone-address-search">
         <div class="zone-address-input-wrap">
           <svg class="zone-address-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="zone-address-input" class="zone-address-input" autocomplete="off" data-i18n-placeholder="zones.addressPlaceholder" placeholder="Cerca una adreça, carrer o lloc (ex: Balmes 120, Barcelona)..." data-i18n-aria-label="zones.addressAria" aria-label="Cerca una adreça">
+          <input type="text" id="zone-address-input" class="zone-address-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="zone-address-dropdown" data-i18n-placeholder="zones.addressPlaceholder" placeholder="Cerca una adreça, carrer o lloc (ex: Balmes 120, Barcelona)..." data-i18n-aria-label="zones.addressAria" aria-label="Cerca una adreça">
           <button type="button" id="btn-zone-address-clear" class="zone-address-clear" style="display:none;" data-i18n-aria-label="line.clearSearch" aria-label="Netejar cerca">✕</button>
         </div>
-        <div class="zone-address-dropdown" id="zone-address-dropdown" role="listbox"></div>
+        <div class="zone-address-dropdown" id="zone-address-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
       </div>
 
       <div class="zone-city-chips" id="zone-city-chips">
