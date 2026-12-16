@@ -195,29 +195,54 @@ func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, 
 	// Pass 3: Fallback for calendar_dates-only feeds (e.g. Generalitat interurban
 	// services whose calendar.days are all 0 and active dates live in calendar_dates
 	// with gaps): find the nearest active date matching sampleDay.Weekday().
-	repDate := t.findNearestMatchingCalendarDate(ctx, code, sampleDay)
+	repDate, isPast := t.findNearestMatchingCalendarDate(ctx, code, stopID, dir, sampleDay)
 	if repDate != "" && repDate != date {
 		fb2, err2 := runQuery(repDate, false)
 		if err2 == nil && len(fb2) > 0 {
-			return fb2, false, nil
+			return fb2, isPast, nil
 		}
 	}
 	return nil, false, nil
 }
 
-func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code string, sampleDay time.Time) string {
+func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) (string, bool) {
 	wantWD := sampleDay.Weekday()
 	wantStr := sampleDay.Format("20060102")
-	rows, err := t.db.QueryContext(ctx, `
-		SELECT DISTINCT cd.date
-		FROM calendar_dates cd
-		JOIN trips t ON t.service_id = cd.service_id
-		JOIN routes r ON r.route_id = t.route_id
-		WHERE cd.exception_type = 1
-		  AND LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(?1)
-		ORDER BY cd.date`, code)
+	notLastCond := `EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)`
+	if t.hasMaxStopSeq(ctx) {
+		notLastCond = `st.stop_sequence < tr.max_stop_sequence`
+	}
+	args := []any{code, stopID}
+	dirClause := ""
+	if dir >= 0 {
+		dirClause = " AND tr.direction_id = ?3"
+		args = append(args, dir)
+	}
+	q := `WITH here(stop_id) AS (
+		    SELECT stop_id FROM stops WHERE stop_id = ?2
+		    UNION SELECT stop_id FROM stops WHERE parent_station = ?2
+		    UNION SELECT s2.stop_id FROM stops s1 JOIN stops s2
+		      ON COALESCE(s1.parent_station, '') != '' AND s2.parent_station = s1.parent_station
+		      WHERE s1.stop_id = ?2
+		  )
+		  SELECT DISTINCT cd.date
+		  FROM stop_times st
+		  JOIN here h ON h.stop_id = st.stop_id
+		  JOIN trips tr ON tr.trip_id = st.trip_id
+		  JOIN routes r ON r.route_id = tr.route_id
+		  JOIN calendar_dates cd ON cd.service_id = tr.service_id
+		  WHERE cd.exception_type = 1
+		    AND NOT EXISTS (
+		      SELECT 1 FROM calendar_dates cd2
+		      WHERE cd2.service_id = cd.service_id AND cd2.date = cd.date AND cd2.exception_type = 2
+		    )
+		    AND LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(?1)
+		    AND COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL` + dirClause + `
+		    AND ` + notLastCond + `
+		  ORDER BY cd.date`
+	rows, err := t.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer rows.Close()
 	bestFuture := ""
@@ -240,9 +265,12 @@ func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code 
 		}
 	}
 	if bestFuture != "" {
-		return bestFuture
+		return bestFuture, false
 	}
-	return bestPast
+	if bestPast != "" {
+		return bestPast, true
+	}
+	return "", false
 }
 
 func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time) *Obj {
@@ -629,9 +657,25 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		return nil
 	}
 
-	wed := nextWeekdayDate(now, time.Wednesday)
+	weekdayDates := []time.Time{
+		nextWeekdayDate(now, time.Wednesday),
+		nextWeekdayDate(now, time.Monday),
+		nextWeekdayDate(now, time.Tuesday),
+		nextWeekdayDate(now, time.Thursday),
+		nextWeekdayDate(now, time.Friday),
+	}
 	sat := nextWeekdayDate(now, time.Saturday)
 	sun := nextWeekdayDate(now, time.Sunday)
+
+	weekdayScheduleSecs := func(stopID string, dirParam int) ([]int, bool) {
+		for _, day := range weekdayDates {
+			secs, exp, serr := tt.dayScheduleSecs(ctx, queryCode, stopID, dirParam, day)
+			if serr == nil && len(secs) > 0 {
+				return secs, exp
+			}
+		}
+		return nil, false
+	}
 
 	calExpired := false
 	dirs := make([]any, 0, len(schedProf.Directions))
@@ -655,12 +699,12 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 			stopsList = append(stopsList, O("id", st.ID, "name", st.Name))
 		}
 		dirParam := d.DirectionID
-		wkSecs, exp1, _ := tt.dayScheduleSecs(ctx, queryCode, targetStop.ID, dirParam, wed)
+		wkSecs, exp1 := weekdayScheduleSecs(targetStop.ID, dirParam)
 		// If no stop was explicitly picked and the longest-trip first stop is a
 		// rare branch extension (0 or very few weekday trips), try the midpoint stop.
 		if !explicitStop && len(wkSecs) < 3 && len(d.Stops) >= 4 {
 			midStop := d.Stops[len(d.Stops)/2]
-			if midSecs, midExp, merr := tt.dayScheduleSecs(ctx, queryCode, midStop.ID, dirParam, wed); merr == nil && len(midSecs) > len(wkSecs) {
+			if midSecs, midExp := weekdayScheduleSecs(midStop.ID, dirParam); len(midSecs) > len(wkSecs) {
 				targetStop = midStop
 				wkSecs = midSecs
 				exp1 = midExp
