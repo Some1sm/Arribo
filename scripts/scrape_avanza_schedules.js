@@ -20,6 +20,22 @@ const path = require('node:path');
 const https = require('node:https');
 const verifiedTls = require('./lib/verifiedTls');
 const { dataFileText } = require('./lib/dataJson');
+const maresmeTimetables = require('./scrape_maresme_timetables');
+
+const EXIT_CODE_UPSTREAM_EMPTY = 3;
+
+class UpstreamEmptyPayloadError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = 'UpstreamEmptyPayloadError';
+    this.code = 'UPSTREAM_EMPTY_PAYLOAD';
+    this.retryable = false;
+    this.endpoint = details.endpoint || null;
+    this.status = details.status ?? null;
+    this.contentType = details.contentType ?? null;
+    this.field = details.field || null;
+  }
+}
 
 // mataro.avanzagrupo.com serves its leaf certificate without the Sectigo
 // intermediate that signed it, so Node cannot build the chain and fails with
@@ -39,11 +55,11 @@ const { dataFileText } = require('./lib/dataJson');
 
 /**
  * Minimal fetch-shaped wrapper over https.request, using the chain-repairing
- * agent. Returns just what this scraper needs: status, ok, and set-cookie.
+ * agent. Returns just what this scraper needs: status, ok, contentType, and set-cookie.
  *
  * @param {string} url
  * @param {{method?: string, headers?: object, body?: string, redirects?: number}} options
- * @returns {Promise<{ok: boolean, status: number, statusText: string, setCookie: string|null, text: () => Promise<string>}>}
+ * @returns {Promise<{ok: boolean, status: number, statusText: string, contentType: string, setCookie: string|null, text: () => Promise<string>}>}
  */
 function httpsFetch(url, options = {}) {
   const target = new URL(url);
@@ -72,6 +88,7 @@ function httpsFetch(url, options = {}) {
           ok: res.statusCode >= 200 && res.statusCode < 300,
           status: res.statusCode,
           statusText: res.statusMessage || '',
+          contentType: String(res.headers['content-type'] || ''),
           setCookie: res.headers['set-cookie'] || null,
           text: async () => data
         });
@@ -101,9 +118,11 @@ async function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function initSession() {
-  console.log('🔄 Initializing session with Avanza portal...');
-  const res = await httpsFetch(`${BASE_URL}/detalle-linea?idBusLine=1`, {
+async function initSession(deps = {}) {
+  const fetchImpl = deps.fetchImpl || httpsFetch;
+  const logger = deps.logger || console;
+  logger.log('🔄 Initializing session with Avanza portal...');
+  const res = await fetchImpl(`${BASE_URL}/detalle-linea?idBusLine=1`, {
     headers: { 'User-Agent': USER_AGENT }
   });
   const setCookie = res.setCookie;
@@ -111,13 +130,17 @@ async function initSession() {
     const list = Array.isArray(setCookie) ? setCookie : [setCookie];
     sessionCookies = list.map(c => String(c).split(';')[0].trim()).filter(Boolean).join('; ');
   }
-  console.log('✅ Session initialized.');
+  logger.log('✅ Session initialized.');
 }
 
-async function postWithRetry(url, params, retries = 3) {
+async function postWithRetry(url, params, retries = 3, deps = {}) {
+  const fetchImpl = deps.fetchImpl || httpsFetch;
+  const delayImpl = deps.delayImpl || delay;
+  const logger = deps.logger || console;
+
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      const res = await httpsFetch(url, {
+      const res = await fetchImpl(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -133,13 +156,34 @@ async function postWithRetry(url, params, retries = 3) {
         throw new Error(`HTTP ${res.status} ${res.statusText}`);
       }
 
-      return JSON.parse(await res.text());
+      const contentType = String(res.contentType || '');
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+
+      if (!trimmed) {
+        throw new UpstreamEmptyPayloadError(
+          `Empty HTTP ${res.status} response body from ${url} (content-type: ${contentType || 'unknown'})`,
+          { endpoint: url, status: res.status, contentType }
+        );
+      }
+
+      if (/^\s*text\/html\b/i.test(contentType)) {
+        throw new UpstreamEmptyPayloadError(
+          `Unexpected text/html HTTP ${res.status} response from ${url} (content-type: ${contentType})`,
+          { endpoint: url, status: res.status, contentType }
+        );
+      }
+
+      return JSON.parse(trimmed);
     } catch (err) {
+      if (err instanceof UpstreamEmptyPayloadError || err?.retryable === false) {
+        throw err;
+      }
       if (attempt === retries) {
-        console.warn(`⚠️ Request failed after ${retries} attempts: ${err.message}`);
+        logger.warn(`⚠️ Request failed after ${retries} attempts: ${err.message}`);
         return null;
       }
-      await delay(500 * attempt);
+      await delayImpl(500 * attempt);
     }
   }
   return null;
@@ -148,7 +192,7 @@ async function postWithRetry(url, params, retries = 3) {
 /**
  * Fetches scheduled origin departures for a specific line, direction, and origin stop.
  */
-async function fetchOriginHorarios(lineId, pathId, direction, originStopId) {
+async function fetchOriginHorarios(lineId, pathId, direction, originStopId, deps = {}) {
   const url = `${BASE_URL}/detalle-linea?p_p_id=${PORTLET_LINEA}&p_p_lifecycle=2&p_p_state=normal&p_p_mode=view&p_p_cacheability=cacheLevelPage&_${PORTLET_LINEA}_cmd=getHorariosTeoricos`;
   const params = new URLSearchParams({
     [`_${PORTLET_LINEA}_idBusLine`]: String(lineId),
@@ -157,11 +201,19 @@ async function fetchOriginHorarios(lineId, pathId, direction, originStopId) {
     [`_${PORTLET_LINEA}_primeraParada`]: String(originStopId)
   });
 
-  const res = await postWithRetry(url, params);
-  if (!res || !res.horariosTeoricosResponse) return null;
+  const res = await postWithRetry(url, params, 3, deps);
+  if (!res) return null;
+
+  const rawField = res.horariosTeoricosResponse;
+  if (typeof rawField !== 'string' || !rawField.trim()) {
+    throw new UpstreamEmptyPayloadError(
+      `Empty horariosTeoricosResponse from ${url} (line=${lineId}, path=${pathId}, dir=${direction}, stop=${originStopId})`,
+      { endpoint: url, status: 200, field: 'horariosTeoricosResponse' }
+    );
+  }
 
   try {
-    return JSON.parse(res.horariosTeoricosResponse);
+    return JSON.parse(rawField);
   } catch {
     return null;
   }
@@ -170,7 +222,7 @@ async function fetchOriginHorarios(lineId, pathId, direction, originStopId) {
 /**
  * Fetches stop passing departures for a line and stop.
  */
-async function fetchStopHorarios(lineId, stopId, busDir = '1') {
+async function fetchStopHorarios(lineId, stopId, busDir = '1', deps = {}) {
   const url = `${BASE_URL}/detalleparada?p_p_id=${PORTLET_PARADA}&p_p_lifecycle=2&p_p_state=normal&p_p_mode=view&p_p_cacheability=cacheLevelPage&_${PORTLET_PARADA}_cmd=getHorarios`;
   const params = new URLSearchParams({
     [`_${PORTLET_PARADA}_idB`]: String(lineId),
@@ -178,11 +230,19 @@ async function fetchStopHorarios(lineId, stopId, busDir = '1') {
     [`_${PORTLET_PARADA}_busDir`]: String(busDir)
   });
 
-  const res = await postWithRetry(url, params);
-  if (!res || !res.horariosIdajson) return null;
+  const res = await postWithRetry(url, params, 3, deps);
+  if (!res) return null;
+
+  const rawField = res.horariosIdajson;
+  if (typeof rawField !== 'string' || !rawField.trim()) {
+    throw new UpstreamEmptyPayloadError(
+      `Empty horariosIdajson from ${url} (line=${lineId}, stop=${stopId}, busDir=${busDir})`,
+      { endpoint: url, status: 200, field: 'horariosIdajson' }
+    );
+  }
 
   try {
-    return JSON.parse(res.horariosIdajson);
+    return JSON.parse(rawField);
   } catch {
     return null;
   }
@@ -219,19 +279,198 @@ function calculateMedianOffset(originTimes = [], stopTimes = []) {
   return offsets.length % 2 === 0 ? Math.round((offsets[mid - 1] + offsets[mid]) / 2) : offsets[mid];
 }
 
-async function scrapeNetwork() {
-  await initSession();
+/**
+ * Selects a single line/direction/stop target for the pre-loop Avanza probe.
+ */
+function selectProbeTarget(currentSchedules, lines = ['1', '2', '3', '4', '5', '6', '7', '8']) {
+  for (const lineId of lines) {
+    const lineData = currentSchedules[lineId];
+    if (!lineData || !lineData.directions) continue;
+    for (const [dirKey, dirObj] of Object.entries(lineData.directions)) {
+      const dirDirection = dirObj.direction || (dirKey.endsWith('1') ? 'I' : 'V');
+      const originStopId = dirObj.originStop?.id || dirObj.stops?.[0]?.id;
+      const stopsList = dirObj.stops || [];
+      const intermediateStop = stopsList.find((s, idx) => idx > 0 && idx < stopsList.length - 1);
+      const stopId = intermediateStop?.id || originStopId;
+      if (originStopId && stopId) {
+        return {
+          lineId,
+          dirKey,
+          pathId: dirObj.pathId || dirKey,
+          direction: dirDirection,
+          originStopId: String(originStopId),
+          stopId: String(stopId),
+          busDir: dirDirection === 'V' ? '2' : '1'
+        };
+      }
+    }
+  }
+  return null;
+}
 
-  const currentSchedules = JSON.parse(fs.readFileSync(DATA_PATH_SRC, 'utf8'));
-  const cachedArchive = fs.existsSync(ARCHIVE_PATH) ? JSON.parse(fs.readFileSync(ARCHIVE_PATH, 'utf8')) : null;
+/**
+ * Probes both Avanza timetable endpoints once so empty upstream payloads abort
+ * before iterating across all 8 Mataró Bus lines.
+ */
+async function probeTimetableEndpoints(currentSchedules, deps = {}) {
+  const target = selectProbeTarget(currentSchedules, deps.lines);
+  if (!target) {
+    return { target: null, originError: null, stopError: null, bothEmpty: false };
+  }
+
+  let originError = null;
+  let stopError = null;
+
+  try {
+    await fetchOriginHorarios(target.lineId, target.pathId, target.direction, target.originStopId, deps);
+  } catch (err) {
+    if (err instanceof UpstreamEmptyPayloadError) {
+      originError = err;
+    } else {
+      throw err;
+    }
+  }
+
+  try {
+    await fetchStopHorarios(target.lineId, target.stopId, target.busDir, deps);
+  } catch (err) {
+    if (err instanceof UpstreamEmptyPayloadError) {
+      stopError = err;
+    } else {
+      throw err;
+    }
+  }
+
+  return {
+    target,
+    originError,
+    stopError,
+    bothEmpty: Boolean(originError && stopError)
+  };
+}
+
+/**
+ * Runs a read-only cross-check against maresme.net seasonal timetables and the
+ * shipped src/data/mataro_schedules.seasons.json without writing any files.
+ */
+async function runMaresmeCrossCheck(currentSchedules, options = {}) {
+  const mod = options.maresmeModule || maresmeTimetables;
+  const seasonsPath = options.seasonsPath || mod.OUTPUT_PATH;
+  const notes = [];
+
+  try {
+    if (!fs.existsSync(seasonsPath)) {
+      return {
+        ok: false,
+        drift: null,
+        differences: [],
+        notes,
+        error: `Shipped seasons file not found: ${seasonsPath}`
+      };
+    }
+
+    const shipped = JSON.parse(fs.readFileSync(seasonsPath, 'utf8'));
+    const scraped = await mod.scrapeSeasons(currentSchedules, notes, options.maresmeFetch);
+    if (scraped.error) {
+      return {
+        ok: false,
+        drift: null,
+        differences: [],
+        notes,
+        error: scraped.error
+      };
+    }
+
+    const differences = mod.diffAgainstShipped(shipped.seasons, scraped.seasons);
+    return {
+      ok: true,
+      drift: differences.length > 0,
+      differences,
+      notes,
+      error: null
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      drift: null,
+      differences: [],
+      notes,
+      error: err && err.message ? err.message : String(err)
+    };
+  }
+}
+
+function logUpstreamEmptyDiagnostics(failures, maresmeCheck, logger = console) {
+  logger.error('\n❌ Avanza Liferay timetable endpoints returned empty payloads. Aborting before writing schedule files.');
+  logger.error('   Failing Avanza endpoints:');
+  for (const failure of failures) {
+    const meta = [
+      failure.status ? `HTTP ${failure.status}` : null,
+      failure.contentType ? `content-type=${failure.contentType}` : null,
+      failure.field ? `empty field=${failure.field}` : null
+    ].filter(Boolean).join(', ');
+    logger.error(`   - ${failure.endpoint || 'unknown endpoint'}${meta ? ` (${meta})` : ''}: ${failure.message}`);
+  }
+
+  if (maresmeCheck.ok) {
+    if (!maresmeCheck.drift) {
+      logger.error('   Maresme fallback cross-check: OK — maresme.net matches src/data/mataro_schedules.seasons.json (0 differences).');
+    } else {
+      logger.error(`   Maresme fallback cross-check: DRIFT DETECTED — ${maresmeCheck.differences.length} difference(s) against src/data/mataro_schedules.seasons.json.`);
+      for (const d of maresmeCheck.differences.slice(0, 10)) {
+        logger.error(`     * ${d.season} L${d.line} d${d.dir || ''} ${d.day || ''} [${d.field}]: ${d.diff}`);
+      }
+      if (maresmeCheck.differences.length > 10) {
+        logger.error(`     ... and ${maresmeCheck.differences.length - 10} more difference(s).`);
+      }
+    }
+  } else {
+    logger.error(`   Maresme fallback cross-check failed (offline or upstream error): ${maresmeCheck.error}`);
+  }
+
+  logger.error('   Operator guidance: Verify or refresh official Mataró Bus seasonal timetables via:');
+  logger.error('     node scripts/scrape_maresme_timetables.js --diff');
+}
+
+async function scrapeNetwork(options = {}) {
+  const dataPath = options.dataPath || DATA_PATH_SRC;
+  const archivePath = options.archivePath || ARCHIVE_PATH;
+  const fetchImpl = options.fetchImpl || httpsFetch;
+  const delayImpl = options.delayImpl || delay;
+  const initSessionImpl = options.initSessionImpl || initSession;
+  const logger = options.logger || console;
+  const deps = { fetchImpl, delayImpl, logger };
+
+  await initSessionImpl(deps);
+
+  const currentSchedules = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  const lines = options.lines || ['1', '2', '3', '4', '5', '6', '7', '8'];
+
+  // Single-stop probe before the line loop: fail fast when both timetable endpoints return empty payloads
+  const probe = await probeTimetableEndpoints(currentSchedules, { ...deps, lines });
+  if (probe.bothEmpty) {
+    const failures = [probe.originError, probe.stopError];
+    const maresmeCheck = await runMaresmeCrossCheck(currentSchedules, {
+      maresmeModule: options.maresmeModule,
+      seasonsPath: options.seasonsPath,
+      maresmeFetch: options.maresmeFetch
+    });
+    logUpstreamEmptyDiagnostics(failures, maresmeCheck, logger);
+    return {
+      aborted: true,
+      exitCode: EXIT_CODE_UPSTREAM_EMPTY,
+      failures,
+      maresmeCheck
+    };
+  }
+
+  const cachedArchive = fs.existsSync(archivePath) ? JSON.parse(fs.readFileSync(archivePath, 'utf8')) : null;
   const rawArchive = cachedArchive ? { ...cachedArchive } : {};
 
-  const lines = ['1', '2', '3', '4', '5', '6', '7', '8'];
-
   for (const lineId of lines) {
-    console.log(`\n========================================`);
-    console.log(`🚌 Scraping Line ${lineId}...`);
-    console.log(`========================================`);
+    logger.log(`\n========================================`);
+    logger.log(`🚌 Scraping Line ${lineId}...`);
+    logger.log(`========================================`);
 
     const lineData = currentSchedules[lineId];
     if (!lineData) continue;
@@ -243,11 +482,11 @@ async function scrapeNetwork() {
       const originStopId = dirObj.originStop?.id || dirObj.stops?.[0]?.id;
       const terminalStopId = dirObj.terminalStop?.id || dirObj.stops?.[dirObj.stops.length - 1]?.id;
 
-      console.log(`  Direction ${dirKey} (${dirObj.directionName}): Origin=${originStopId}, Terminal=${terminalStopId}, Stops=${dirObj.stops?.length || 0}`);
+      logger.log(`  Direction ${dirKey} (${dirObj.directionName}): Origin=${originStopId}, Terminal=${terminalStopId}, Stops=${dirObj.stops?.length || 0}`);
 
       // 1. Fetch official origin departures
-      const originSchedules = await fetchOriginHorarios(lineId, dirObj.pathId || dirKey, dirDirection, originStopId);
-      await delay(100);
+      const originSchedules = await fetchOriginHorarios(lineId, dirObj.pathId || dirKey, dirDirection, originStopId, deps);
+      await delayImpl(100);
 
       const parsedOriginByDay = {};
       if (originSchedules && Array.isArray(originSchedules)) {
@@ -304,8 +543,8 @@ async function scrapeNetwork() {
         const busDir = dirDirection === 'V' ? '2' : '1';
         let stopData = cachedArchive?.[lineId]?.directions?.[dirKey]?.stops?.[sId];
         if (!stopData) {
-          stopData = await fetchStopHorarios(lineId, sId, busDir);
-          await delay(80);
+          stopData = await fetchStopHorarios(lineId, sId, busDir, deps);
+          await delayImpl(80);
         }
 
         if (!stopData) continue;
@@ -353,19 +592,55 @@ async function scrapeNetwork() {
   }
 
   // Save raw archive
-  console.log(`\n💾 Writing raw archive to ${ARCHIVE_PATH}...`);
-  fs.mkdirSync(path.dirname(ARCHIVE_PATH), { recursive: true });
-  fs.writeFileSync(ARCHIVE_PATH, JSON.stringify(rawArchive, null, 2), 'utf8');
+  logger.log(`\n💾 Writing raw archive to ${archivePath}...`);
+  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+  fs.writeFileSync(archivePath, JSON.stringify(rawArchive, null, 2), 'utf8');
 
   // Save updated schedule files
-  console.log(`💾 Updating ${DATA_PATH_SRC}...`);
-  fs.writeFileSync(DATA_PATH_SRC, dataFileText(currentSchedules), 'utf8');
+  logger.log(`💾 Updating ${dataPath}...`);
+  fs.writeFileSync(dataPath, dataFileText(currentSchedules), 'utf8');
 
-
-  console.log('\n🎉 Official Avanza schedule calibration completed successfully!');
+  logger.log('\n🎉 Official Avanza schedule calibration completed successfully!');
+  return { aborted: false, exitCode: 0 };
 }
 
-scrapeNetwork().catch(err => {
-  console.error('❌ Fatal error during scrape:', err);
-  process.exit(1);
-});
+async function main(options = {}) {
+  try {
+    const result = await scrapeNetwork(options);
+    if (result && result.aborted) {
+      process.exit(result.exitCode || EXIT_CODE_UPSTREAM_EMPTY);
+    }
+  } catch (err) {
+    if (err instanceof UpstreamEmptyPayloadError) {
+      console.error(`❌ Avanza returned an empty payload: ${err.message}`);
+      console.error('   Operator guidance: Verify or refresh official Mataró Bus seasonal timetables via:');
+      console.error('     node scripts/scrape_maresme_timetables.js --diff');
+      process.exit(EXIT_CODE_UPSTREAM_EMPTY);
+    }
+    console.error('❌ Fatal error during scrape:', err);
+    process.exit(1);
+  }
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  EXIT_CODE_UPSTREAM_EMPTY,
+  UpstreamEmptyPayloadError,
+  httpsFetch,
+  initSession,
+  postWithRetry,
+  fetchOriginHorarios,
+  fetchStopHorarios,
+  calculateMedianOffset,
+  selectProbeTarget,
+  probeTimetableEndpoints,
+  runMaresmeCrossCheck,
+  logUpstreamEmptyDiagnostics,
+  scrapeNetwork,
+  main,
+  DATA_PATH_SRC,
+  ARCHIVE_PATH
+};
