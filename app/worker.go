@@ -82,7 +82,7 @@ func (q *msgQueue[T]) push(v T) bool {
 }
 
 // pushLatest is push for a queue whose items supersede each other (SSE fleet
-// snapshots and pings): when max items are already waiting, they are dropped
+// snapshots): when max items are already waiting, they are dropped
 // and only v is kept, so a reader that stalls holds one frame, not a backlog.
 func (q *msgQueue[T]) pushLatest(v T, max int) bool {
 	q.mu.Lock()
@@ -103,12 +103,7 @@ func (q *msgQueue[T]) pushLatest(v T, max int) bool {
 	return true
 }
 
-func (q *msgQueue[T]) pop() (T, bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for q.head == len(q.items) && !q.closed {
-		q.cond.Wait()
-	}
+func (q *msgQueue[T]) popLocked() (T, bool) {
 	var zero T
 	if q.head == len(q.items) {
 		return zero, false
@@ -132,6 +127,15 @@ func (q *msgQueue[T]) pop() (T, bool) {
 		q.head = 0
 	}
 	return v, true
+}
+
+func (q *msgQueue[T]) pop() (T, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for q.head == len(q.items) && !q.closed {
+		q.cond.Wait()
+	}
+	return q.popLocked()
 }
 
 func (q *msgQueue[T]) close() {
