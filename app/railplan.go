@@ -24,7 +24,14 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+)
+
+var (
+	railPlatformQueryCount atomic.Int64
+	railLegsSQLQueryCount  atomic.Int64
 )
 
 const (
@@ -40,6 +47,7 @@ const (
 	railEndpointNearM       = 2500.0 // stations considered around a point
 	railEndpointPerOp       = 3      // nearest stations per operator around a point
 	railPlanQueryTimeout    = 8 * time.Second
+	railPlanMaxConcurrency  = 6 // max concurrent agency SQLite queries per plan phase
 )
 
 // railEnd is a station at one end of the journey, with the walk to or from it.
@@ -560,6 +568,15 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
+	return t.railLegsQueryWithPlatforms(ctx, agency, ids, leaving, from, to)
+}
+
+// railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
+// stop IDs so callers that already expanded platforms do not query stops twice.
+func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	runPass := func(ignoreDateBounds bool) ([]railLeg, error) {
 		var out []railLeg
@@ -615,6 +632,7 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 		     AND ` + timeCol + ` BETWEEN ? AND ?
 		   ORDER BY ` + timeCol + ` ASC
 		   LIMIT 20000`
+			railLegsSQLQueryCount.Add(1)
 			rows, err := t.db.QueryContext(ctx, q, args...)
 			if err != nil {
 				return nil, err
@@ -674,6 +692,7 @@ func (t *rtTimetable) stationPlatforms(ctx context.Context, stops []string) ([]s
 			args = append(args, s)
 		}
 	}
+	railPlatformQueryCount.Add(1)
 	rows, err := t.db.QueryContext(ctx, `SELECT stop_id FROM stops WHERE stop_id IN (`+marks+`)
 	  UNION SELECT s.stop_id FROM stops s JOIN stops p ON p.stop_id IN (`+marks+`)
 	    WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
@@ -699,6 +718,75 @@ func (t *rtTimetable) stationPlatforms(ctx context.Context, stops []string) ([]s
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// stationPlatformGroups expands each seed stop id to every platform of its
+// parent station in a single batched 3-way UNION query, returning a map from
+// seed_stop_id to its sorted platform stop IDs.
+func (t *rtTimetable) stationPlatformGroups(ctx context.Context, stops []string) (map[string][]string, error) {
+	if len(stops) == 0 {
+		return nil, nil
+	}
+	seenStop := make(map[string]bool, len(stops))
+	uniq := make([]string, 0, len(stops))
+	for _, s := range stops {
+		if !seenStop[s] {
+			seenStop[s] = true
+			uniq = append(uniq, s)
+		}
+	}
+	sort.Strings(uniq)
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(uniq)), ",")
+	args := make([]any, 0, len(uniq)*3)
+	for range 3 {
+		for _, s := range uniq {
+			args = append(args, s)
+		}
+	}
+	railPlatformQueryCount.Add(1)
+	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, stop_id FROM stops WHERE stop_id IN (`+marks+`)
+	  UNION SELECT p.stop_id, s.stop_id FROM stops s JOIN stops p ON p.stop_id IN (`+marks+`)
+	    WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
+	  UNION SELECT s.parent_station, s.stop_id FROM stops s WHERE s.parent_station IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := make(map[string][]string, len(uniq))
+	for rows.Next() {
+		var seed, plat string
+		if err := rows.Scan(&seed, &plat); err != nil {
+			return nil, err
+		}
+		groups[seed] = append(groups[seed], plat)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for seed := range groups {
+		sort.Strings(groups[seed])
+	}
+	return groups, nil
+}
+
+// flattenPlatformGroups collects all unique platform stop IDs across groups
+// in sorted order.
+func flattenPlatformGroups(groups map[string][]string) []string {
+	if len(groups) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(groups))
+	var out []string
+	for _, plats := range groups {
+		for _, id := range plats {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // railPlanOperators returns all GTFS-SQLite-backed Catalonia operators that
@@ -934,46 +1022,180 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		for _, e := range m {
 			out[e.Agency] = append(out[e.Agency], e.StopID)
 		}
+		for ag := range out {
+			sort.Strings(out[ag])
+		}
 		return out
 	}
+	sortedKeys := func(m map[string][]string) []string {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	originsByAg := byAgency(origins)
+	originAgencies := sortedKeys(originsByAg)
+	destsByAg := byAgency(dests)
+	destAgencies := sortedKeys(destsByAg)
+
 	var expOrigins, expDests map[string]railEnd
+	var originPlatforms, destPlatforms map[string][]string
 	runPlan := func(leaveWin, arriveWin int64) ([]railItin, error) {
 		var first, second []railLeg
 		var queryErr error
 		// Run read-only GTFS SQLite queries outside the worker World lock so
 		// heavy planner queries cannot stall SIRI polling or PING heartbeats.
 		runQueries := func() {
-			for agency, stops := range byAgency(origins) {
-				tt, err := k.railTT.get(agency)
-				if err != nil {
-					continue
-				}
-				ls, err := tt.railLegsQuery(ctx, agency, stops, true, depart, depart+leaveWin)
-				if err != nil {
+			qCtx, qCancel := context.WithCancel(ctx)
+			defer qCancel()
+
+			needOriginExp := expOrigins == nil
+			needDestExp := expDests == nil
+			firstByIdx := make([][]railLeg, len(originAgencies))
+			secondByIdx := make([][]railLeg, len(destAgencies))
+			originGroupsByIdx := make([]map[string][]string, len(originAgencies))
+			destGroupsByIdx := make([]map[string][]string, len(destAgencies))
+			originPlatsByIdx := make([][]string, len(originAgencies))
+			destPlatsByIdx := make([][]string, len(destAgencies))
+			originHasPlats := make([]bool, len(originAgencies))
+			destHasPlats := make([]bool, len(destAgencies))
+
+			sem := make(chan struct{}, railPlanMaxConcurrency)
+			var wg sync.WaitGroup
+			var errMu sync.Mutex
+			recordErr := func(err error) {
+				errMu.Lock()
+				if queryErr == nil {
 					queryErr = err
-					return
+					qCancel()
 				}
-				first = append(first, ls...)
+				errMu.Unlock()
 			}
-			if preference != "direct_only" {
-				for agency, stops := range byAgency(dests) {
-					tt, err := k.railTT.get(agency)
+			spawn := func(fn func()) bool {
+				select {
+				case sem <- struct{}{}:
+				case <-qCtx.Done():
+					return false
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-sem }()
+					fn()
+				}()
+				return true
+			}
+
+			for i, agency := range originAgencies {
+				idx, ag := i, agency
+				stops := originsByAg[ag]
+				cachedPlats, hasCached := originPlatforms[ag]
+				if !spawn(func() {
+					tt, err := k.railTT.get(ag)
 					if err != nil {
-						continue
-					}
-					ls, err := tt.railLegsQuery(ctx, agency, stops, false, depart, depart+arriveWin)
-					if err != nil {
-						queryErr = err
 						return
 					}
-					second = append(second, ls...)
+					ids := cachedPlats
+					if !hasCached {
+						groups, err := tt.stationPlatformGroups(qCtx, stops)
+						if err != nil {
+							recordErr(err)
+							return
+						}
+						originGroupsByIdx[idx] = groups
+						ids = flattenPlatformGroups(groups)
+						originPlatsByIdx[idx] = ids
+						originHasPlats[idx] = true
+					}
+					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, depart, depart+leaveWin)
+					if err != nil {
+						recordErr(err)
+						return
+					}
+					firstByIdx[idx] = ls
+				}) {
+					break
 				}
 			}
-			if expOrigins == nil {
-				expOrigins = k.expandRailEnds(ctx, origins)
+			if preference != "direct_only" || needDestExp {
+				for i, agency := range destAgencies {
+					idx, ag := i, agency
+					stops := destsByAg[ag]
+					cachedPlats, hasCached := destPlatforms[ag]
+					if !spawn(func() {
+						tt, err := k.railTT.get(ag)
+						if err != nil {
+							return
+						}
+						ids := cachedPlats
+						if !hasCached {
+							groups, err := tt.stationPlatformGroups(qCtx, stops)
+							if err != nil {
+								if preference != "direct_only" || qCtx.Err() != nil {
+									recordErr(err)
+								}
+								return
+							}
+							destGroupsByIdx[idx] = groups
+							ids = flattenPlatformGroups(groups)
+							destPlatsByIdx[idx] = ids
+							destHasPlats[idx] = true
+						}
+						if preference == "direct_only" {
+							return
+						}
+						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, depart, depart+arriveWin)
+						if err != nil {
+							recordErr(err)
+							return
+						}
+						secondByIdx[idx] = ls
+					}) {
+						break
+					}
+				}
 			}
-			if expDests == nil {
-				expDests = k.expandRailEnds(ctx, dests)
+
+			wg.Wait()
+			if queryErr == nil && ctx.Err() != nil {
+				queryErr = ctx.Err()
+			}
+			if queryErr != nil {
+				return
+			}
+			for _, ls := range firstByIdx {
+				first = append(first, ls...)
+			}
+			for _, ls := range secondByIdx {
+				second = append(second, ls...)
+			}
+			if needOriginExp {
+				groupsMap := make(map[string]map[string][]string, len(originAgencies))
+				originPlatforms = make(map[string][]string, len(originAgencies))
+				for i, ag := range originAgencies {
+					if originGroupsByIdx[i] != nil {
+						groupsMap[ag] = originGroupsByIdx[i]
+					}
+					if originHasPlats[i] {
+						originPlatforms[ag] = originPlatsByIdx[i]
+					}
+				}
+				expOrigins = buildExpandedRailEnds(origins, groupsMap)
+			}
+			if needDestExp {
+				groupsMap := make(map[string]map[string][]string, len(destAgencies))
+				destPlatforms = make(map[string][]string, len(destAgencies))
+				for i, ag := range destAgencies {
+					if destGroupsByIdx[i] != nil {
+						groupsMap[ag] = destGroupsByIdx[i]
+					}
+					if destHasPlats[i] {
+						destPlatforms[ag] = destPlatsByIdx[i]
+					}
+				}
+				expDests = buildExpandedRailEnds(dests, groupsMap)
 			}
 		}
 		if k.w != nil {
@@ -1006,16 +1228,55 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					var middle []railLeg
 					var midErr error
 					runMid := func() {
-						for agency, stops := range bridgeByAgency {
-							tt, err := k.railTT.get(agency)
-							if err != nil {
-								continue
-							}
-							ls, err := tt.railLegsQuery(ctx, agency, stops, false, minFirstAlight, maxSecondBoard)
-							if err != nil {
+						mCtx, mCancel := context.WithCancel(ctx)
+						defer mCancel()
+
+						midAgencies := sortedKeys(bridgeByAgency)
+						midByIdx := make([][]railLeg, len(midAgencies))
+						sem := make(chan struct{}, railPlanMaxConcurrency)
+						var wg sync.WaitGroup
+						var errMu sync.Mutex
+						recordErr := func(err error) {
+							errMu.Lock()
+							if midErr == nil {
 								midErr = err
-								return
+								mCancel()
 							}
+							errMu.Unlock()
+						}
+					midLoop:
+						for i, agency := range midAgencies {
+							idx, ag := i, agency
+							stops := bridgeByAgency[ag]
+							select {
+							case sem <- struct{}{}:
+							case <-mCtx.Done():
+								break midLoop
+							}
+							wg.Add(1)
+							go func() {
+								defer wg.Done()
+								defer func() { <-sem }()
+								tt, err := k.railTT.get(ag)
+								if err != nil {
+									return
+								}
+								ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight, maxSecondBoard)
+								if err != nil {
+									recordErr(err)
+									return
+								}
+								midByIdx[idx] = ls
+							}()
+						}
+						wg.Wait()
+						if midErr == nil && ctx.Err() != nil {
+							midErr = ctx.Err()
+						}
+						if midErr != nil {
+							return
+						}
+						for _, ls := range midByIdx {
 							middle = append(middle, ls...)
 						}
 					}
@@ -1050,23 +1311,96 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	return O("itineraries", list, "originFound", true, "destFound", true), nil
 }
 
-// expandRailEnds keys each end by every platform of its station, since the
-// legs name the platform a train calls at.
-func (k *Worker) expandRailEnds(ctx context.Context, m map[string]railEnd) map[string]railEnd {
-	out := map[string]railEnd{}
-	for key, e := range m {
-		out[key] = e
-		tt, err := k.railTT.get(e.Agency)
-		if err != nil {
-			continue
+// buildExpandedRailEnds maps every expanded platform back to its originating
+// railEnd. When two candidate stops share a parent station, the winner is
+// chosen deterministically by lowest WalkM, then StopID.
+func buildExpandedRailEnds(m map[string]railEnd, groupsByAgency map[string]map[string][]string) map[string]railEnd {
+	out := make(map[string]railEnd, len(m))
+	if len(m) == 0 {
+		return out
+	}
+	entries := make([]railEnd, 0, len(m))
+	for _, e := range m {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Agency != entries[j].Agency {
+			return entries[i].Agency < entries[j].Agency
 		}
-		if ids, err := tt.stationPlatforms(ctx, []string{e.StopID}); err == nil {
-			for _, id := range ids {
-				out[e.Agency+"\x00"+id] = e
+		if entries[i].WalkM != entries[j].WalkM {
+			return entries[i].WalkM < entries[j].WalkM
+		}
+		return entries[i].StopID < entries[j].StopID
+	})
+	setIfUnset := func(key string, e railEnd) {
+		if _, exists := out[key]; !exists {
+			out[key] = e
+		}
+	}
+	for _, e := range entries {
+		setIfUnset(e.Agency+"\x00"+e.StopID, e)
+		if groups := groupsByAgency[e.Agency]; groups != nil {
+			for _, id := range groups[e.StopID] {
+				setIfUnset(e.Agency+"\x00"+id, e)
 			}
 		}
 	}
 	return out
+}
+
+// expandRailEnds keys each end by every platform of its station, since the
+// legs name the platform a train calls at. Candidate stops are grouped by
+// agency and expanded with one batched stationPlatformGroups query per agency
+// in parallel.
+func (k *Worker) expandRailEnds(ctx context.Context, m map[string]railEnd) map[string]railEnd {
+	if len(m) == 0 {
+		return map[string]railEnd{}
+	}
+	byAg := map[string][]string{}
+	for _, e := range m {
+		byAg[e.Agency] = append(byAg[e.Agency], e.StopID)
+	}
+	agencies := make([]string, 0, len(byAg))
+	for ag := range byAg {
+		sort.Strings(byAg[ag])
+		agencies = append(agencies, ag)
+	}
+	sort.Strings(agencies)
+
+	results := make([]map[string][]string, len(agencies))
+	sem := make(chan struct{}, railPlanMaxConcurrency)
+	var wg sync.WaitGroup
+expLoop:
+	for i, agency := range agencies {
+		idx, ag := i, agency
+		stops := byAg[ag]
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break expLoop
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			tt, err := k.railTT.get(ag)
+			if err != nil {
+				return
+			}
+			if groups, err := tt.stationPlatformGroups(ctx, stops); err == nil {
+				results[idx] = groups
+			}
+		}()
+	}
+	wg.Wait()
+
+	groupsByAgency := make(map[string]map[string][]string, len(agencies))
+	for i, ag := range agencies {
+		if results[i] != nil {
+			groupsByAgency[ag] = results[i]
+		}
+	}
+	return buildExpandedRailEnds(m, groupsByAgency)
 }
 
 // applyLiveRailDelays drops the legs of trips the operator has cancelled
