@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 )
 
 func TestCombineRailLegs(t *testing.T) {
@@ -478,4 +481,760 @@ func BenchmarkCombineRailLegs3Ref(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80)
 	}
+}
+
+func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+	const speed = 80.0
+
+	t.Run("origin_station_backtrack_guard", func(t *testing.T) {
+		origins := map[string]railEnd{
+			"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró", Lat: 41.5300, Lon: 2.4400},
+		}
+		dests := map[string]railEnd{
+			"renfe\x00TER": {Agency: "renfe", StopID: "TER", Name: "Terrassa", Lat: 41.5600, Lon: 2.0200},
+		}
+		// Alight at NEAR (~110 m from MAT, well within railChangeWalkMaxM=400 m).
+		first := []railLeg{{
+			Agency: "renfe", Trip: "f1", Line: "R1",
+			BoardStop: "MAT", BoardKey: "renfe:MAT", BoardName: "Mataró", BoardLat: 41.5300, BoardLon: 2.4400,
+			AlightStop: "NEAR", AlightKey: "renfe:NEAR", AlightName: "Near", AlightLat: 41.5310, AlightLon: 2.4400,
+			Board: t0 + 600, Alight: t0 + 900, Stops: 1,
+		}}
+		// Second leg boards back at origin station renfe:MAT (g.key == f.BoardKey).
+		second := []railLeg{{
+			Agency: "renfe", Trip: "s1", Line: "R4",
+			BoardStop: "MAT", BoardKey: "renfe:MAT", BoardName: "Mataró", BoardLat: 41.5300, BoardLon: 2.4400,
+			AlightStop: "TER", AlightKey: "renfe:TER", AlightName: "Terrassa", AlightLat: 41.5600, AlightLon: 2.0200,
+			Board: t0 + 1800, Alight: t0 + 3600, Stops: 5,
+		}}
+		if got := combineRailLegs(first, second, origins, dests, t0, speed); len(got) != 0 {
+			t.Fatalf("expected origin-station backtrack transfer to be rejected, got %+v", got)
+		}
+	})
+
+	t.Run("same_trip_transfer_guard", func(t *testing.T) {
+		origins := map[string]railEnd{
+			"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró", Lat: 41.53, Lon: 2.44},
+		}
+		dests := map[string]railEnd{
+			"renfe\x00TER": {Agency: "renfe", StopID: "TER", Name: "Terrassa", Lat: 41.56, Lon: 2.02},
+		}
+		first := []railLeg{{
+			Agency: "renfe", Trip: "same-trip", Line: "R1",
+			BoardStop: "MAT", BoardKey: "renfe:MAT", BoardName: "Mataró", BoardLat: 41.53, BoardLon: 2.44,
+			AlightStop: "SAN", AlightKey: "renfe:SAN", AlightName: "Sants", AlightLat: 41.379, AlightLon: 2.140,
+			Board: t0 + 600, Alight: t0 + 2000, Stops: 4,
+		}}
+		sameTripSecond := []railLeg{{
+			Agency: "renfe", Trip: "same-trip", Line: "R1",
+			BoardStop: "SAN", BoardKey: "renfe:SAN", BoardName: "Sants", BoardLat: 41.379, BoardLon: 2.140,
+			AlightStop: "TER", AlightKey: "renfe:TER", AlightName: "Terrassa", AlightLat: 41.56, AlightLon: 2.02,
+			Board: t0 + 2400, Alight: t0 + 4200, Stops: 6,
+		}}
+		if got := combineRailLegs(first, sameTripSecond, origins, dests, t0, speed); len(got) != 0 {
+			t.Fatalf("expected same-trip transfer to be rejected, got %+v", got)
+		}
+
+		// Control: a different trip at the exact same time and station succeeds.
+		otherTripSecond := []railLeg{sameTripSecond[0]}
+		otherTripSecond[0].Trip = "other-trip"
+		got := combineRailLegs(first, otherTripSecond, origins, dests, t0, speed)
+		if len(got) != 1 || len(got[0].Legs) != 2 || got[0].Legs[1].Trip != "other-trip" {
+			t.Fatalf("expected different-trip transfer to succeed, got %+v", got)
+		}
+	})
+
+	t.Run("exact_change_sec_and_walk_boundaries", func(t *testing.T) {
+		origins := map[string]railEnd{
+			"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró", Lat: 41.53, Lon: 2.44},
+		}
+		dests := map[string]railEnd{
+			"renfe\x00TER": {Agency: "renfe", StopID: "TER", Name: "Terrassa", Lat: 41.56, Lon: 2.02},
+			"fgc\x00TRN":   {Agency: "fgc", StopID: "TRN", Name: "Terrassa Rambla", Lat: 41.562, Lon: 2.012},
+		}
+		first := []railLeg{{
+			Agency: "renfe", Trip: "r1", Line: "R1",
+			BoardStop: "MAT", BoardKey: "renfe:MAT", BoardName: "Mataró", BoardLat: 41.53, BoardLon: 2.44,
+			AlightStop: "PCR", AlightKey: "renfe:PCR", AlightName: "Pl. Catalunya", AlightLat: 41.3858, AlightLon: 2.1700,
+			Board: t0 + 600, Alight: t0 + 2100, Stops: 5,
+		}}
+
+		// Same-station transfer: exact 180s boundary (walk = 0).
+		sameStation := func(boardAt int64) []railLeg {
+			return []railLeg{{
+				Agency: "renfe", Trip: "r4", Line: "R4",
+				BoardStop: "PCR", BoardKey: "renfe:PCR", BoardName: "Pl. Catalunya", BoardLat: 41.3858, BoardLon: 2.1700,
+				AlightStop: "TER", AlightKey: "renfe:TER", AlightName: "Terrassa", AlightLat: 41.56, AlightLon: 2.02,
+				Board: boardAt, Alight: boardAt + 1800, Stops: 6,
+			}}
+		}
+		if got := combineRailLegs(first, sameStation(t0+2100+railChangeSec-1), origins, dests, t0, speed); len(got) != 0 {
+			t.Fatalf("expected 179s same-station change to be rejected, got %+v", got)
+		}
+		if got := combineRailLegs(first, sameStation(t0+2100+railChangeSec), origins, dests, t0, speed); len(got) != 1 {
+			t.Fatalf("expected exact 180s same-station change to be accepted, got %+v", got)
+		}
+
+		// Cross-station walk transfer: exact 180s + walkSecs boundary.
+		fgcLat, fgcLon := 41.3867, 2.1700 // ~100 m north of renfe:PCR
+		walkM := distM(41.3858, 2.1700, fgcLat, fgcLon)
+		walkSecs := int64(walkSecsFor(walkM, speed))
+		if walkM <= 0 || walkM > railChangeWalkMaxM || walkSecs <= 0 {
+			t.Fatalf("unexpected test walk geometry: walkM=%.1f walkSecs=%d", walkM, walkSecs)
+		}
+		crossStation := func(boardAt int64) []railLeg {
+			return []railLeg{{
+				Agency: "fgc", Trip: "s1", Line: "S1",
+				BoardStop: "PC", BoardKey: "fgc:PC", BoardName: "Pl. Catalunya FGC", BoardLat: fgcLat, BoardLon: fgcLon,
+				AlightStop: "TRN", AlightKey: "fgc:TRN", AlightName: "Terrassa Rambla", AlightLat: 41.562, AlightLon: 2.012,
+				Board: boardAt, Alight: boardAt + 1800, Stops: 8,
+			}}
+		}
+		ready := t0 + 2100 + railChangeSec + walkSecs
+		if got := combineRailLegs(first, crossStation(ready-1), origins, dests, t0, speed); len(got) != 0 {
+			t.Fatalf("expected 1s-too-short cross-station walk change (ready-1) to be rejected, got %+v", got)
+		}
+		got := combineRailLegs(first, crossStation(ready), origins, dests, t0, speed)
+		if len(got) != 1 || got[0].Legs[1].Trip != "s1" {
+			t.Fatalf("expected exact 180s+walkSecs cross-station change to be accepted, got %+v", got)
+		}
+	})
+}
+
+func TestApplyLiveRailDelays(t *testing.T) {
+	const baseBoard = int64(1_800_000_600)
+	const baseAlight = int64(1_800_002_400)
+
+	makeLeg := func(agency, trip string) railLeg {
+		return railLeg{
+			Agency: agency, Trip: trip, Line: "R1",
+			BoardStop: "A", BoardKey: agency + ":A", AlightStop: "B", AlightKey: agency + ":B",
+			Board: baseBoard, Alight: baseAlight, Stops: 3,
+		}
+	}
+
+	t.Run("nil_pollers_returns_unchanged", func(t *testing.T) {
+		prev := rtLivePollers.Swap(nil)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		in := []railLeg{makeLeg("fgc", "t1")}
+		got := applyLiveRailDelays(in)
+		if len(got) != 1 || got[0].Live || got[0].Delay != 0 || got[0].boardAt() != baseBoard || got[0].alightAt() != baseAlight {
+			t.Fatalf("expected unchanged leg when pollers nil, got %+v", got)
+		}
+	})
+
+	t.Run("canceled_valid_oob_and_non_running", func(t *testing.T) {
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		p.snap.Store(&rtSnapshot{
+			AgencyID: "fgc",
+			Vehicles: []rtVehicle{
+				{TripID: "t_delayed"},
+				{TripID: "t_early_min"},
+				{TripID: "t_late_max"},
+				{TripID: "t_oob_low"},
+				{TripID: "t_oob_high"},
+			},
+			Canceled: map[string]bool{
+				"t_canceled": true,
+			},
+			TripDelays: map[string]int32{
+				"t_delayed":     300,
+				"t_early_min":   int32(railMinDelaySec),
+				"t_late_max":    int32(railMaxDelaySec),
+				"t_oob_low":     int32(railMinDelaySec - 1),
+				"t_oob_high":    int32(railMaxDelaySec + 1),
+				"t_not_running": 420,
+			},
+		})
+		pollers := []*rtPoller{p}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		legs := []railLeg{
+			makeLeg("fgc", "t_canceled"),
+			makeLeg("fgc", "t_delayed"),
+			makeLeg("fgc", "t_early_min"),
+			makeLeg("fgc", "t_late_max"),
+			makeLeg("fgc", "t_oob_low"),
+			makeLeg("fgc", "t_oob_high"),
+			makeLeg("fgc", "t_not_running"),
+			makeLeg("renfe_rodalies", "t_other_agency"),
+		}
+		got := applyLiveRailDelays(legs)
+		if len(got) != 7 {
+			t.Fatalf("expected 7 legs after dropping canceled trip, got %d: %+v", len(got), got)
+		}
+		byTrip := map[string]railLeg{}
+		for _, l := range got {
+			byTrip[l.Trip] = l
+		}
+		if _, exists := byTrip["t_canceled"]; exists {
+			t.Fatal("canceled trip should have been removed")
+		}
+
+		// Valid running delays inside [railMinDelaySec, railMaxDelaySec].
+		for _, tc := range []struct {
+			trip  string
+			delay int64
+		}{
+			{"t_delayed", 300},
+			{"t_early_min", railMinDelaySec},
+			{"t_late_max", railMaxDelaySec},
+		} {
+			l, ok := byTrip[tc.trip]
+			if !ok {
+				t.Fatalf("missing trip %s", tc.trip)
+			}
+			if !l.Live || l.Delay != tc.delay || l.boardAt() != baseBoard+tc.delay || l.alightAt() != baseAlight+tc.delay {
+				t.Errorf("%s: got Live=%v Delay=%d boardAt=%d alightAt=%d, want Live=true Delay=%d",
+					tc.trip, l.Live, l.Delay, l.boardAt(), l.alightAt(), tc.delay)
+			}
+		}
+
+		// Out-of-bounds delays, non-running trips, and other agencies stay timetable-only.
+		for _, trip := range []string{"t_oob_low", "t_oob_high", "t_not_running", "t_other_agency"} {
+			l, ok := byTrip[trip]
+			if !ok {
+				t.Fatalf("missing trip %s", trip)
+			}
+			if l.Live || l.Delay != 0 || l.boardAt() != baseBoard || l.alightAt() != baseAlight {
+				t.Errorf("%s: expected timetable-only leg, got Live=%v Delay=%d boardAt=%d alightAt=%d",
+					trip, l.Live, l.Delay, l.boardAt(), l.alightAt())
+			}
+		}
+	})
+}
+
+func importTestTimetable(t *testing.T, dir, agency string, files map[string]string) (*rtTimetable, string) {
+	t.Helper()
+	zipPath := filepath.Join(dir, agency+".zip")
+	dbPath := filepath.Join(dir, agency+".db")
+	writeTestZip(t, zipPath, files)
+	if code := runGtfsImport([]string{agency, zipPath, dbPath}); code != 0 {
+		t.Fatalf("runGtfsImport(%s) exit %d", agency, code)
+	}
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		t.Fatalf("openRtTimetable(%s): %v", dbPath, err)
+	}
+	t.Cleanup(func() { _ = tt.db.Close() })
+	return tt, dbPath
+}
+
+func TestRailLegsQuery(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("empty_stops_returns_nil", func(t *testing.T) {
+		var tt rtTimetable
+		got, err := tt.railLegsQuery(ctx, "fgc", nil, true, 1_800_000_000, 1_800_003_600)
+		if err != nil || got != nil {
+			t.Fatalf("expected nil, nil for empty stops, got %+v, %v", got, err)
+		}
+	})
+
+	t.Run("cross_midnight_day_expansion", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"FGC,FGC,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,FGC,L1,Origin - Dest,1,7C7CBF,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,ALL,t_after24,Dest,0\n" +
+				"RL1,ALL,t_nextday,Dest,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Origin,41.4000,2.1200,0,\n" +
+				"STA_B,Dest,41.3800,2.1700,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_after24,24:30:00,24:30:00,STA_A,1\n" +
+				"t_after24,24:45:00,24:45:00,STA_B,2\n" +
+				"t_nextday,00:50:00,00:50:00,STA_A,1\n" +
+				"t_nextday,01:05:00,01:05:00,STA_B,2\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		}
+		tt, _ := importTestTimetable(t, t.TempDir(), "fgc", feed)
+
+		// Window crosses midnight in Europe/Madrid: 2026-05-12 22:30 -> 2026-05-13 02:00 CEST.
+		from := time.Date(2026, 5, 12, 22, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 5, 13, 2, 0, 0, 0, madrid).Unix()
+
+		legs, err := tt.railLegsQuery(ctx, "fgc", []string{"STA_A"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery leaving: %v", err)
+		}
+		wantAfter24 := time.Date(2026, 5, 13, 0, 30, 0, 0, madrid).Unix()
+		wantNextDay := time.Date(2026, 5, 13, 0, 50, 0, 0, madrid).Unix()
+		found := map[string]int64{}
+		for _, l := range legs {
+			found[l.Trip] = l.Board
+		}
+		if found["t_after24"] != wantAfter24 {
+			t.Errorf("t_after24 board=%d, want %d (legs=%+v)", found["t_after24"], wantAfter24, legs)
+		}
+		if found["t_nextday"] != wantNextDay {
+			t.Errorf("t_nextday board=%d, want %d (legs=%+v)", found["t_nextday"], wantNextDay, legs)
+		}
+
+		// Also verify arriving query (leaving=false) across midnight.
+		arrLegs, err := tt.railLegsQuery(ctx, "fgc", []string{"STA_B"}, false, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery arriving: %v", err)
+		}
+		if len(arrLegs) != 2 {
+			t.Fatalf("expected 2 arriving cross-midnight legs, got %d: %+v", len(arrLegs), arrLegs)
+		}
+	})
+
+	t.Run("expired_calendar_fallback", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"FGC,FGC,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,FGC,L1,Origin - Dest,1,7C7CBF,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,WDAY,t_tue,Dest,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Origin,41.4000,2.1200,0,\n" +
+				"STA_B,Dest,41.3800,2.1700,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_tue,09:00:00,09:00:00,STA_A,1\n" +
+				"t_tue,09:20:00,09:20:00,STA_B,2\n",
+			// Expired calendar: ended in 2025, active Monday-Friday only.
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"WDAY,1,1,1,1,1,0,0,20250101,20251231\n",
+		}
+		tt, _ := importTestTimetable(t, t.TempDir(), "fgc", feed)
+
+		// Tuesday 2026-05-12 is outside 2025 calendar bounds -> runPass(true) fallback returns t_tue.
+		tueFrom := time.Date(2026, 5, 12, 8, 30, 0, 0, madrid).Unix()
+		tueTo := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		legs, err := tt.railLegsQuery(ctx, "fgc", []string{"STA_A"}, true, tueFrom, tueTo)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired weekday: %v", err)
+		}
+		if len(legs) != 1 || legs[0].Trip != "t_tue" {
+			t.Fatalf("expected expired-calendar fallback to return t_tue, got %+v", legs)
+		}
+
+		// Sunday 2026-05-17 has sunday=0 -> fallback still respects weekday and returns nothing.
+		sunFrom := time.Date(2026, 5, 17, 8, 30, 0, 0, madrid).Unix()
+		sunTo := time.Date(2026, 5, 17, 10, 0, 0, 0, madrid).Unix()
+		sunLegs, err := tt.railLegsQuery(ctx, "fgc", []string{"STA_A"}, true, sunFrom, sunTo)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired sunday: %v", err)
+		}
+		if len(sunLegs) != 0 {
+			t.Fatalf("expected 0 legs on Sunday in weekday-only expired calendar, got %+v", sunLegs)
+		}
+	})
+
+	t.Run("movLegAllowed_filtering_for_gencat_and_moventis", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"BUS,Bus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RC10,BUS,C-10,Mataro - Barcelona,3,009485,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RC10,ALL,t_bus,Barcelona,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"S1,BoardOnly1,41.5500,2.4300,0,\n" +
+				"S2,BoardOnly2,41.5400,2.4400,0,\n" +
+				"S3,AlightOnly1,41.4200,2.2000,0,\n" +
+				"S4,AlightOnly2,41.4100,2.1900,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_bus,10:00:00,10:00:00,S1,1\n" +
+				"t_bus,10:05:00,10:05:00,S2,2\n" +
+				"t_bus,10:35:00,10:35:00,S3,3\n" +
+				"t_bus,10:40:00,10:40:00,S4,4\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		}
+		tt, _ := importTestTimetable(t, t.TempDir(), "gencat_bus", feed)
+
+		mp := &movPoller{}
+		mp.snap.Store(&movSnapshot{
+			Lines: []int{53},
+			Static: &movStatic{
+				Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}},
+				Routes: map[int][]movRoute{53: {{
+					Stops: []movStop{
+						{ID: 1, Lat: 41.5500, Lon: 2.4300, SubeBaja: movSubeBajaBoardOnly},
+						{ID: 2, Lat: 41.5400, Lon: 2.4400, SubeBaja: movSubeBajaBoardOnly},
+						{ID: 3, Lat: 41.4200, Lon: 2.2000, SubeBaja: movSubeBajaAlightOnly},
+						{ID: 4, Lat: 41.4100, Lon: 2.1900, SubeBaja: movSubeBajaAlightOnly},
+					},
+				}}},
+			},
+		})
+		prevMov := movLive.Swap(mp)
+		t.Cleanup(func() { movLive.Store(prevMov) })
+
+		from := time.Date(2026, 5, 12, 9, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 5, 12, 11, 0, 0, 0, madrid).Unix()
+
+		for _, agency := range []string{gencatBusAgencyID, "moventis_maresme"} {
+			// Boarding at S1 (board-only): S1->S2 (alighting at board-only) must be dropped,
+			// while S1->S3 and S1->S4 (alighting at alight-only) must be kept.
+			legsFromS1, err := tt.railLegsQuery(ctx, agency, []string{"S1"}, true, from, to)
+			if err != nil {
+				t.Fatalf("railLegsQuery(%s, S1): %v", agency, err)
+			}
+			if len(legsFromS1) != 2 {
+				t.Fatalf("%s S1: expected 2 allowed legs (S3, S4), got %d: %+v", agency, len(legsFromS1), legsFromS1)
+			}
+			for _, l := range legsFromS1 {
+				if l.AlightStop == "S2" {
+					t.Errorf("%s: disallowed board-only alighting S1->S2 should have been filtered", agency)
+				}
+			}
+
+			// Boarding at S3 (alight-only): S3->S4 must be completely filtered out.
+			legsFromS3, err := tt.railLegsQuery(ctx, agency, []string{"S3"}, true, from, to)
+			if err != nil {
+				t.Fatalf("railLegsQuery(%s, S3): %v", agency, err)
+			}
+			if len(legsFromS3) != 0 {
+				t.Fatalf("%s S3: expected 0 legs when boarding at alight-only stop, got %+v", agency, legsFromS3)
+			}
+		}
+
+		// Control: non-Gencat/non-Moventis agency is not filtered by movLegAllowed.
+		fgcLegs, err := tt.railLegsQuery(ctx, "fgc", []string{"S1"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery(fgc, S1): %v", err)
+		}
+		if len(fgcLegs) != 3 {
+			t.Fatalf("fgc S1: expected all 3 legs unfiltered, got %d", len(fgcLegs))
+		}
+	})
+}
+
+func setupRailPlanTestEnv(t *testing.T, agency string, feed map[string]string) *Worker {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", dir)
+
+	tt, _ := importTestTimetable(t, dir, agency, feed)
+	ctx := context.Background()
+	routes, err := tt.catalogRoutes(ctx)
+	if err != nil {
+		t.Fatalf("catalogRoutes: %v", err)
+	}
+	profs, err := tt.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles: %v", err)
+	}
+	op := &rtCatalogOp{AgencyID: agency, Mode: "rail", Lines: routes, Profiles: map[string]*rtLineProfile{}}
+	for i := range profs {
+		op.Profiles[profs[i].Code] = &profs[i]
+	}
+	prevCat, hadPrevCat := rtCatalog.Load(agency)
+	rtCatalog.Store(agency, op)
+	t.Cleanup(func() {
+		if hadPrevCat {
+			rtCatalog.Store(agency, prevCat)
+		} else {
+			rtCatalog.Delete(agency)
+		}
+	})
+
+	prevPollers := rtLivePollers.Swap(nil)
+	t.Cleanup(func() { rtLivePollers.Store(prevPollers) })
+
+	k := &Worker{railTT: &railTimetables{}}
+	t.Cleanup(func() { k.railTT.close() })
+	return k
+}
+
+func TestRailPlanOp(t *testing.T) {
+	// Synthetic FGC network covering:
+	// - Two stops inside Mataró (~1.5 km apart, < railPlanMinTripM=3000m, > 350m)
+	// - Three stops outside Mataró:
+	//   * BCN_A and BCN_NEAR (~200 m apart, < 350m)
+	//   * BCN_A -> BCN_B (line L1, direct, ~1.5 km apart)
+	//   * BCN_B -> BCN_C (line L2, requires 1 transfer from BCN_A)
+	// - Overnight morning trip on L1 at 06:00 -> 06:20 for 12h/16h fallback
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"FGC,FGC,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"RL1,FGC,L1,Alpha - Beta,1,7C7CBF,FFFFFF\n" +
+			"RL2,FGC,L2,Beta - Gamma,1,008000,FFFFFF\n" +
+			"RLM,FGC,LM,Mataro Nord - Sud,1,FF6600,FFFFFF\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"RL1,ALL,t_l1_day,Beta,0\n" +
+			"RL1,ALL,t_l1_morning,Beta,0\n" +
+			"RL2,ALL,t_l2_day,Gamma,0\n" +
+			"RLM,ALL,t_mat_day,Mataro Sud,0\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"BCN_A,Estacio Alpha,41.3850,2.1700,0,\n" +
+			"BCN_NEAR,Estacio Near,41.3868,2.1700,0,\n" +
+			"BCN_B,Estacio Beta,41.3990,2.1700,0,\n" +
+			"BCN_C,Estacio Gamma,41.4150,2.1700,0,\n" +
+			"MAT_1,Mataro Nord,41.5450,2.4400,0,\n" +
+			"MAT_2,Mataro Sud,41.5315,2.4400,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"t_l1_day,10:15:00,10:15:00,BCN_A,1\n" +
+			"t_l1_day,10:18:00,10:18:00,BCN_NEAR,2\n" +
+			"t_l1_day,10:30:00,10:30:00,BCN_B,3\n" +
+			"t_l1_morning,06:00:00,06:00:00,BCN_A,1\n" +
+			"t_l1_morning,06:15:00,06:15:00,BCN_B,2\n" +
+			"t_l2_day,10:40:00,10:40:00,BCN_B,1\n" +
+			"t_l2_day,10:55:00,10:55:00,BCN_C,2\n" +
+			"t_mat_day,10:15:00,10:15:00,MAT_1,1\n" +
+			"t_mat_day,10:25:00,10:25:00,MAT_2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+	}
+	k := setupRailPlanTestEnv(t, "fgc", feed)
+
+	dayDepart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+
+	t.Run("short_trip_guard_inside_mataro", func(t *testing.T) {
+		// Points ~1.5 km apart inside mataroAgency.Bounds (< railPlanMinTripM=3000m, > 350m),
+		// offset ~50 m from the synthetic stations so WalkM > 0 (byPoint == true).
+		args := O(
+			"from", O("name", "Mataro Point A", "lat", 41.5455, "lon", 2.4400, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "Mataro Point B", "lat", 41.5310, "lon", 2.4400, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(args)
+		if err != nil {
+			t.Fatalf("railPlanOp: %v", err)
+		}
+		o := res.(*Obj)
+		itins, _ := o.Get("itineraries").([]any)
+		if len(itins) != 0 {
+			t.Fatalf("expected 0 itineraries for intra-Mataro trip < 3000m, got %d", len(itins))
+		}
+	})
+
+	t.Run("short_trip_guard_outside_mataro", func(t *testing.T) {
+		// Points ~200 m apart outside Mataró (< 350 m), offset ~40 m from BCN_A and BCN_NEAR so WalkM > 0.
+		shortArgs := O(
+			"from", O("name", "BCN Point A", "lat", 41.3846, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "BCN Point Near", "lat", 41.3864, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(shortArgs)
+		if err != nil {
+			t.Fatalf("railPlanOp short outside: %v", err)
+		}
+		if itins, _ := res.(*Obj).Get("itineraries").([]any); len(itins) != 0 {
+			t.Fatalf("expected 0 itineraries for outside-Mataro trip < 350m, got %d", len(itins))
+		}
+
+		// Control: ~1.5 km apart outside Mataró (> 350 m) is NOT blocked by the short-trip guard.
+		okArgs := O(
+			"from", O("name", "BCN Point A", "lat", 41.3846, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "BCN Point B", "lat", 41.3994, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		resOk, err := k.railPlanOp(okArgs)
+		if err != nil {
+			t.Fatalf("railPlanOp outside >350m: %v", err)
+		}
+		if itins, _ := resOk.(*Obj).Get("itineraries").([]any); len(itins) == 0 {
+			t.Fatal("expected >= 1 itinerary for outside-Mataro trip > 350m, got 0")
+		}
+	})
+
+	t.Run("direct_only_skips_second_leg_transfers", func(t *testing.T) {
+		// Estacio Alpha -> Estacio Gamma requires a transfer at Estacio Beta (L1 -> L2).
+		baseArgs := func(pref string) *Obj {
+			return O(
+				"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "explicitPoint", false, "hasPoint", false),
+				"to", O("typed", "Estacio Gamma", "name", "Estacio Gamma", "explicitPoint", false, "hasPoint", false),
+				"departUnix", float64(dayDepart),
+				"walkingSpeed", 80.0,
+				"maxWalkingDistance", 2000.0,
+				"preference", pref,
+			)
+		}
+
+		fastestRes, err := k.railPlanOp(baseArgs("fastest"))
+		if err != nil {
+			t.Fatalf("railPlanOp fastest: %v", err)
+		}
+		fastestItins, _ := fastestRes.(*Obj).Get("itineraries").([]any)
+		if len(fastestItins) != 1 || fastestItins[0].(*Obj).Num("transfersCount") != 1 {
+			t.Fatalf("expected 1 transfer itinerary under fastest, got %+v", fastestItins)
+		}
+
+		directRes, err := k.railPlanOp(baseArgs("direct_only"))
+		if err != nil {
+			t.Fatalf("railPlanOp direct_only: %v", err)
+		}
+		directItins, _ := directRes.(*Obj).Get("itineraries").([]any)
+		if len(directItins) != 0 {
+			t.Fatalf("expected 0 itineraries for transfer-only route under direct_only, got %d", len(directItins))
+		}
+
+		// Direct route (Estacio Alpha -> Estacio Beta) still succeeds under direct_only.
+		directOkArgs := O(
+			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio Beta", "name", "Estacio Beta", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "direct_only",
+		)
+		directOkRes, err := k.railPlanOp(directOkArgs)
+		if err != nil {
+			t.Fatalf("railPlanOp direct_only direct route: %v", err)
+		}
+		directOkItins, _ := directOkRes.(*Obj).Get("itineraries").([]any)
+		if len(directOkItins) != 1 || directOkItins[0].(*Obj).Num("transfersCount") != 0 {
+			t.Fatalf("expected 1 direct itinerary under direct_only, got %+v", directOkItins)
+		}
+	})
+
+	t.Run("unknown_station_returns_empty", func(t *testing.T) {
+		args := O(
+			"from", O("typed", "Nonexistent Station", "name", "Nonexistent Station", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio Beta", "name", "Estacio Beta", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 0.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(args)
+		if err != nil {
+			t.Fatalf("railPlanOp unknown station: %v", err)
+		}
+		o := res.(*Obj)
+		if truthy(o.Get("originFound")) || !truthy(o.Get("destFound")) {
+			t.Fatalf("expected originFound=false destFound=true, got %+v", o)
+		}
+		if itins, _ := o.Get("itineraries").([]any); len(itins) != 0 {
+			t.Fatalf("expected 0 itineraries, got %d", len(itins))
+		}
+	})
+
+	t.Run("overnight_12h_16h_fallback", func(t *testing.T) {
+		// Depart at 23:30 CEST: no trains within standard 4h leave window (until 03:30),
+		// so railPlanOp falls back to the 12h/16h window and finds the 06:00 morning train.
+		lateDepart := time.Date(2026, 5, 12, 23, 30, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio Beta", "name", "Estacio Beta", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(lateDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(args)
+		if err != nil {
+			t.Fatalf("railPlanOp overnight: %v", err)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) == 0 {
+			t.Fatal("expected morning itinerary from overnight fallback, got 0")
+		}
+		it := itins[0].(*Obj)
+		if gotDep := it.Str("departureTime"); gotDep != "06:00" {
+			t.Errorf("expected earliest overnight fallback departureTime 06:00, got %q", gotDep)
+		}
+	})
+}
+
+func TestMergeRailItineraries(t *testing.T) {
+	makeItin := func(id, arrivalAt string, walkM, transfers float64) *Obj {
+		return O(
+			"id", id,
+			"arrivalAt", arrivalAt,
+			"walkingDistanceMeters", walkM,
+			"transfersCount", transfers,
+		)
+	}
+
+	t.Run("nil_plan_and_empty_rail_noop", func(t *testing.T) {
+		mergeRailItineraries(nil, []any{makeItin("r1", "2026-05-12T10:30:00.000Z", 100, 0)}, "fastest")
+		plan := O("success", true, "itineraries", []any{}, "count", 0.0)
+		mergeRailItineraries(plan, nil, "fastest")
+		if plan.Num("count") != 0 {
+			t.Fatalf("expected count=0 for empty rail slice, got %v", plan.Num("count"))
+		}
+	})
+
+	t.Run("direct_only_filtering", func(t *testing.T) {
+		plan := O("success", true, "itineraries", []any{
+			makeItin("bus1", "2026-05-12T10:40:00.000Z", 200, 0),
+		}, "count", 1.0)
+		rail := []any{
+			makeItin("rail_transfer", "2026-05-12T10:20:00.000Z", 50, 1),
+			makeItin("rail_direct", "2026-05-12T10:30:00.000Z", 300, 0),
+		}
+		mergeRailItineraries(plan, rail, "direct_only")
+		itins := plan.Get("itineraries").([]any)
+		if len(itins) != 2 || plan.Num("count") != 2 {
+			t.Fatalf("expected 2 itineraries (bus1 + rail_direct), got %d", len(itins))
+		}
+		if itins[0].(*Obj).Str("id") != "rail_direct" || itins[1].(*Obj).Str("id") != "bus1" {
+			t.Fatalf("unexpected direct_only order: %s, %s", itins[0].(*Obj).Str("id"), itins[1].(*Obj).Str("id"))
+		}
+
+		// When all rail options require transfers, plan stays untouched.
+		failedPlan := O("success", false, "error", "No bus route", "itineraries", []any{}, "count", 0.0)
+		mergeRailItineraries(failedPlan, []any{makeItin("rail_transfer", "2026-05-12T10:20:00.000Z", 50, 1)}, "direct_only")
+		if truthy(failedPlan.Get("success")) || failedPlan.Str("error") != "No bus route" {
+			t.Fatalf("expected failed plan to stay untouched when all rail itineraries are filtered out: %+v", failedPlan)
+		}
+	})
+
+	t.Run("least_walking_sorting", func(t *testing.T) {
+		plan := O("success", true, "itineraries", []any{
+			makeItin("bus_long_walk", "2026-05-12T10:10:00.000Z", 600, 0),
+			makeItin("bus_tie_late", "2026-05-12T10:35:00.000Z", 250, 0),
+		}, "count", 2.0)
+		rail := []any{
+			makeItin("rail_short_walk", "2026-05-12T10:50:00.000Z", 120, 0),
+			makeItin("rail_tie_early", "2026-05-12T10:25:00.000Z", 250, 0),
+		}
+		mergeRailItineraries(plan, rail, "least_walking")
+		itins := plan.Get("itineraries").([]any)
+		wantOrder := []string{"rail_short_walk", "rail_tie_early", "bus_tie_late", "bus_long_walk"}
+		if len(itins) != len(wantOrder) {
+			t.Fatalf("expected %d itineraries, got %d", len(wantOrder), len(itins))
+		}
+		for i, want := range wantOrder {
+			if got := itins[i].(*Obj).Str("id"); got != want {
+				t.Errorf("index %d: got %q, want %q", i, got, want)
+			}
+		}
+	})
+
+	t.Run("failed_bus_plan_recovery", func(t *testing.T) {
+		plan := O("success", false, "error", "Origin outside bus network", "itineraries", []any{}, "count", 0.0)
+		rail := []any{
+			makeItin("rail_b", "2026-05-12T10:45:00.000Z", 100, 0),
+			makeItin("rail_a", "2026-05-12T10:20:00.000Z", 400, 0),
+		}
+		mergeRailItineraries(plan, rail, "fastest")
+		if !truthy(plan.Get("success")) {
+			t.Fatal("expected success=true after merging valid rail itineraries")
+		}
+		if _, hasErr := plan.Get("error").(string); hasErr {
+			t.Fatalf("expected error key to be deleted, got %v", plan.Get("error"))
+		}
+		if plan.Num("count") != 2 {
+			t.Fatalf("expected count=2, got %v", plan.Num("count"))
+		}
+		itins := plan.Get("itineraries").([]any)
+		if itins[0].(*Obj).Str("id") != "rail_a" || itins[1].(*Obj).Str("id") != "rail_b" {
+			t.Fatalf("expected fastest arrival order [rail_a, rail_b], got [%s, %s]",
+				itins[0].(*Obj).Str("id"), itins[1].(*Obj).Str("id"))
+		}
+	})
 }
