@@ -2,8 +2,24 @@
 const CACHE_NAME = 'arribo-mataro-cache-v191';
 const DATA_CACHE = `${CACHE_NAME}-data`;
 const VERSION = '9.4.191';
-const STATIC_SHELL_ASSETS = ['/', '/index.html', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', '/manifest.webmanifest',
-  `/css/style.css?v=${VERSION}`, ...['utils', 'i18n', 'storage', 'requests', 'stopFeatures', 'journeys', 'journeyControls', 'pwa', 'app', 'plan', 'map', 'networkMap', 'observatori', 'operators', 'sources'].map(name => `/js/${name}.js?v=${VERSION}`)];
+const STATIC_SHELL_ASSETS = [
+  '/index.html',
+  '/manifest.webmanifest',
+  `/css/base.css?v=${VERSION}`,
+  ...['utils', 'i18n', 'storage', 'pwa'].map(name => `/js/${name}.js?v=${VERSION}`)
+];
+
+const canonicalRoute = pathname => {
+  if (['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'].includes(pathname)) return '/plan.html';
+  if (['/dades', '/dades.html', '/observatori', '/analytics'].includes(pathname)) return '/dades.html';
+  if (['/fonts', '/fonts.html'].includes(pathname)) return '/fonts.html';
+  return '/index.html';
+};
+
+const isVersionedAsset = url => {
+  if (url.searchParams.get('v') !== VERSION) return false;
+  return /^\/css\/[^/]+\.css$/.test(url.pathname) || /^\/js\/[^/]+\.js$/.test(url.pathname);
+};
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => Promise.all(STATIC_SHELL_ASSETS.map(url => cache.add(url).catch(() => {})))));
@@ -58,22 +74,26 @@ self.addEventListener('fetch', event => {
   }
   if (url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => {
-      const planner = ['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'].includes(url.pathname);
-      const dades = ['/dades', '/dades.html', '/observatori', '/analytics'].includes(url.pathname);
-      const fonts = ['/fonts', '/fonts.html'].includes(url.pathname);
+    event.respondWith((async () => {
+      const canonical = canonicalRoute(url.pathname);
       const cache = await caches.open(CACHE_NAME);
-      return await cache.match(planner ? '/plan.html' : (dades ? '/dades.html' : (fonts ? '/fonts.html' : '/index.html'))) || offline();
-    }));
+      try {
+        const res = await fetch(request);
+        if (res.ok) cache.put(canonical, res.clone()).catch(() => {});
+        return res;
+      } catch {
+        return await cache.match(canonical) || offline();
+      }
+    })());
     return;
   }
-  if (STATIC_SHELL_ASSETS.includes(url.pathname + url.search)) {
+  if (STATIC_SHELL_ASSETS.includes(url.pathname + url.search) || isVersionedAsset(url)) {
     event.respondWith(caches.open(CACHE_NAME).then(async cache => {
       const cached = await cache.match(request);
       if (cached) return cached;
       try {
         const res = await fetch(request);
-        if (res.ok) cache.put(request, res.clone());
+        if (res.ok) cache.put(request, res.clone()).catch(() => {});
         return res;
       } catch {
         return offline();

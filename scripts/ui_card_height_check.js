@@ -37,7 +37,9 @@ async function run() {
     console.log('✅ Chrome CDP connected. Browser:', versionData.Browser);
 
     // Read CSS
-    const cssContent = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+    const cssContent = ['base.css', 'plan.css', 'dades.css']
+      .map(name => fs.readFileSync(path.join(__dirname, '..', 'public', 'css', name), 'utf8'))
+      .join('\n');
 
     // Create a target page
     const target = await new Promise((resolve, reject) => {

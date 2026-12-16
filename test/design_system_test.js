@@ -1,7 +1,7 @@
 /**
  * test/design_system_test.js
  *
- * The Arribo! design system's foundation in public/css/style.css (UI_GUIDE.md).
+ * The Arribo! design system's foundation in public/css/{base,plan,dades}.css (UI_GUIDE.md).
  *  1. Every var(--name) the app uses without a fallback is defined. Undefined
  *     names painted nothing (the methodology card had no background).
  *  2. The pairs the system promises are legible: text-primary/secondary/muted
@@ -21,7 +21,8 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const css = read('public/css/style.css');
+const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'];
+const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
@@ -54,12 +55,12 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
 {
   const defined = new Set([...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map(m => m[1]));
   const missing = {};
-  for (const f of ['public/css/style.css', ...sources]) {
+  for (const f of [...cssFiles, ...sources]) {
     for (const m of read(f).matchAll(/var\((--[a-zA-Z0-9-]+)\s*(,)?/g)) {
       if (!defined.has(m[1]) && !m[2]) missing[m[1]] = `${f}`;
     }
   }
-  assert.deepEqual(missing, {}, 'every var() without a fallback is defined in style.css');
+  assert.deepEqual(missing, {}, 'every var() without a fallback is defined in public/css/*.css');
   ok('every var(--name) used without a fallback is defined');
 }
 

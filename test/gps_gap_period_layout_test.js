@@ -20,7 +20,7 @@ const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 try {
   const html = read('public/dades.html');
-  const css = read('public/css/style.css');
+  const css = read('public/css/base.css') + '\n' + read('public/css/dades.css');
   const src = read('public/js/observatori.js');
   const body = (name) => {
     let at = src.indexOf(`\n  ${name}(`);
