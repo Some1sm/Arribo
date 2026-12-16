@@ -254,6 +254,7 @@ func TestNetworkVehiclesParallelColdMissLatency(t *testing.T) {
 }
 
 func TestNetworkVehiclesWarmCacheGzipAnd304(t *testing.T) {
+	freezeTestClock(t, 1780480800000) // 2026-06-03 12:00:00 Europe/Madrid (ensures >1 KiB payload for gzip)
 	var rpcCalls atomic.Int32
 	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
 		rpcCalls.Add(1)

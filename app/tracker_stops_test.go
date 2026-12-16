@@ -474,6 +474,7 @@ func TestEstimateArrivalsForStopFiltersAnonymousSIRIVehicles(t *testing.T) {
 }
 
 func TestEstimateArrivalsForStopPassedStopTolerance(t *testing.T) {
+	freezeTestClock(t, 1780480800000) // 2026-06-03 12:00:00 Europe/Madrid
 	ensureTestSchedules(t)
 	w, _ := newTestNearbyWorld(0)
 	tr := w.tracker
