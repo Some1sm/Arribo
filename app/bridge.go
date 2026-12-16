@@ -53,6 +53,7 @@ type WorkerBridge struct {
 
 	fleetListeners []func(*Obj)
 	outbox         *msgQueue[serverMsg]
+	consumeDone    chan struct{}
 }
 
 func newWorkerBridge(s *World, reports *ReportCache) *WorkerBridge {
@@ -66,6 +67,7 @@ func newWorkerBridge(s *World, reports *ReportCache) *WorkerBridge {
 		workerPid:     nil,
 		workerMetrics: nil,
 		outbox:        newMsgQueue[serverMsg](),
+		consumeDone:   make(chan struct{}),
 	}
 	b.lastHeartbeatAck = nil
 	go b.consume()
@@ -133,6 +135,7 @@ func (b *WorkerBridge) spawnWorker() {
 // consume handles the worker's messages in order. A DB answer only wakes
 // its waiter; everything else runs on the server's event loop.
 func (b *WorkerBridge) consume() {
+	defer close(b.consumeDone)
 	for {
 		m, ok := b.outbox.pop()
 		if !ok {
@@ -340,10 +343,14 @@ func (b *WorkerBridge) watchdog() {
 	if b.isWedged(now) {
 		log.Printf("[WorkerBridge] ⚠️ Worker wedged (ignored SHUTDOWN >3m). Forcing replacement...")
 		b.mu.Lock()
+		old := b.worker
 		b.worker = nil
 		pending := b.pending
 		b.pending = map[float64]chan dbResult{}
 		b.mu.Unlock()
+		if old != nil {
+			old.forceStop()
+		}
 		b.isHealthy = false
 		b.pendingReplacement = false
 		b.pendingReplacementSince = 0
@@ -471,19 +478,20 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 	b.mu.Lock()
 	k := b.worker
 	b.mu.Unlock()
-	if k == nil {
-		return
+	if k != nil {
+		log.Printf("[WorkerBridge] Initiating graceful shutdown of ingestion worker...")
+		b.send("SHUTDOWN")
+		b.s.await(func() {
+			t := time.NewTimer(timeout)
+			defer t.Stop()
+			select {
+			case <-k.exited:
+			case <-t.C:
+				log.Printf("[WorkerBridge] Worker did not exit gracefully within timeout.")
+				k.inbox.close()
+			}
+		})
 	}
-	log.Printf("[WorkerBridge] Initiating graceful shutdown of ingestion worker...")
-	b.send("SHUTDOWN")
-	b.s.await(func() {
-		select {
-		case <-k.exited:
-		case <-time.After(timeout):
-			log.Printf("[WorkerBridge] Worker did not exit gracefully within timeout.")
-			k.inbox.close()
-		}
-	})
 	b.mu.Lock()
 	if b.worker == k {
 		b.worker = nil

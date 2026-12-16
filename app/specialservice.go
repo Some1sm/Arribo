@@ -106,7 +106,7 @@ func (d *IngestionDaemon) pollSpecialServiceVehicles() {
 	specialLastProbe = now
 	for _, ref := range refs {
 		list, err := d.w.siri.getLiveVehicles(ref)
-		if d.stopping {
+		if d.stopping.Load() {
 			return
 		}
 		if err != nil || list == nil {
