@@ -110,12 +110,16 @@ func (d *IngestionDaemon) writeRailCancels() {
 	if len(batch) == 0 {
 		return
 	}
-	if err := d.db.withTx(func() error {
-		for _, c := range batch {
-			d.db.recordRailCancel(c)
-		}
-		return nil
-	}); err != nil {
+	var err error
+	d.w.await(func() {
+		err = d.db.withTx(func() error {
+			for _, c := range batch {
+				d.db.recordRailCancelLocked(c)
+			}
+			return nil
+		})
+	})
+	if err != nil {
 		log.Printf("[RailCancel] write batch: %v", err)
 	}
 }
@@ -123,6 +127,15 @@ func (d *IngestionDaemon) writeRailCancels() {
 // recordRailCancel upserts one cancellation.
 func (h *HistoryDB) recordRailCancel(c railCancel) {
 	if !h.ensureOpen() {
+		return
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	h.recordRailCancelLocked(c)
+}
+
+func (h *HistoryDB) recordRailCancelLocked(c railCancel) {
+	if h.conn == nil {
 		return
 	}
 	if _, err := h.run(`INSERT INTO rail_cancellations (agency_id, trip_id, service_date, line_code, headsign, scheduled_start, first_seen, last_seen)

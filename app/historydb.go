@@ -220,17 +220,20 @@ func getMadridMonthRange(monthStr any) monthRange {
 // HistoryDB is the worker's SQLite store.
 type HistoryDB struct {
 	mu                     sync.Mutex
-	txMu                   sync.Mutex
+	writeMu                sync.Mutex
 	dbPath                 string
 	snapshotRetentionHours float64
 	delayRetentionDays     float64
 	db                     *sql.DB
 	conn                   *sql.Conn
-	closed                 bool
+	readDB                 *sql.DB
+	closed                 atomic.Bool
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
 	lastWriteErrMs         atomic.Int64
 }
+
+func (h *HistoryDB) isClosed() bool { return h.closed.Load() }
 
 func (h *HistoryDB) logWriteErr(op string, err error) {
 	if err == nil {
@@ -417,10 +420,10 @@ func (h *HistoryDB) init() bool { return h.ensureOpen() }
 func (h *HistoryDB) ensureOpen() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.closed.Load() {
 		return false
 	}
-	if h.conn != nil {
+	if h.conn != nil && h.readDB != nil {
 		return true
 	}
 	if err := os.MkdirAll(filepath.Dir(h.dbPath), 0o755); err != nil {
@@ -439,12 +442,34 @@ func (h *HistoryDB) ensureOpen() bool {
 			h.db, h.conn = db, conn
 			err = h.migrate()
 		}
-		if err != nil {
-			if h.conn != nil {
-				h.conn.Close()
+		if err == nil {
+			readDSN := "file:" + strings.NewReplacer("?", "%3F", "#", "%23").Replace(filepath.ToSlash(h.dbPath)) +
+				"?mode=ro&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-4096)"
+			var rdb *sql.DB
+			rdb, err = sql.Open("sqlite", readDSN)
+			if err == nil {
+				rdb.SetMaxOpenConns(4)
+				rdb.SetMaxIdleConns(4)
+				rdb.SetConnMaxLifetime(0)
+				ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+				err = rdb.PingContext(ctx)
+				cancel()
+				if err != nil {
+					_ = rdb.Close()
+				} else {
+					h.readDB = rdb
+				}
 			}
-			db.Close()
-			h.db, h.conn = nil, nil
+		}
+		if err != nil {
+			if h.readDB != nil {
+				_ = h.readDB.Close()
+			}
+			if h.conn != nil {
+				_ = h.conn.Close()
+			}
+			_ = db.Close()
+			h.db, h.conn, h.readDB = nil, nil, nil
 		}
 	}
 	if err != nil {
@@ -604,7 +629,7 @@ const historySchema = `
         `
 
 func (h *HistoryDB) columnNames(table string) ([]string, error) {
-	rows, err := h.all("PRAGMA table_info(" + table + ")")
+	rows, err := h.allWriter("PRAGMA table_info(" + table + ")")
 	if err != nil {
 		return nil, err
 	}
@@ -896,8 +921,11 @@ func (h *HistoryDB) withTx(fn func() error) error {
 	if !h.ensureOpen() {
 		return errors.New("database unavailable")
 	}
-	h.txMu.Lock()
-	defer h.txMu.Unlock()
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if h.conn == nil {
+		return errors.New("database unavailable")
+	}
 	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
@@ -949,33 +977,55 @@ func bindArgs(args []any) ([]any, error) {
 
 const historyDBQueryTimeout = 30 * time.Second
 
-func (h *HistoryDB) exec(q string, args ...any) error {
+type sqlQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func execOn(ex sqlExecer, q string, args ...any) error {
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
 	defer cancel()
-	_, err = h.conn.ExecContext(ctx, q, b...)
+	_, err = ex.ExecContext(ctx, q, b...)
 	return err
 }
 
 type runResult struct{ changes, lastID float64 }
 
-func (h *HistoryDB) run(q string, args ...any) (runResult, error) {
+func runOn(ex sqlExecer, q string, args ...any) (runResult, error) {
 	b, err := bindArgs(args)
 	if err != nil {
 		return runResult{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
 	defer cancel()
-	res, err := h.conn.ExecContext(ctx, q, b...)
+	res, err := ex.ExecContext(ctx, q, b...)
 	if err != nil {
 		return runResult{}, err
 	}
 	n, _ := res.RowsAffected()
 	id, _ := res.LastInsertId()
 	return runResult{changes: float64(n), lastID: float64(id)}, nil
+}
+
+func (h *HistoryDB) exec(q string, args ...any) error {
+	if h.conn == nil {
+		return errors.New("database unavailable")
+	}
+	return execOn(h.conn, q, args...)
+}
+
+func (h *HistoryDB) run(q string, args ...any) (runResult, error) {
+	if h.conn == nil {
+		return runResult{}, errors.New("database unavailable")
+	}
+	return runOn(h.conn, q, args...)
 }
 
 func sqlValueToJS(v any) any {
@@ -1001,41 +1051,14 @@ func sqlValueToJS(v any) any {
 	return v
 }
 
-// all is stmt.all(...): every row as an object keyed by column name.
-func (h *HistoryDB) all(q string, args ...any) ([]*Obj, error) {
-	return h.rows(q, -1, args...)
-}
-
-// rows runs q and returns up to max rows (all when max < 0). Each row is an
-// object keyed by column name; a repeated column name keeps its first
-// position and takes the last value, as in better-sqlite3.
-func (h *HistoryDB) rows(q string, max int, args ...any) ([]*Obj, error) {
-	out := []*Obj{}
-	err := h.each(q, args, func(cols []string, vals []any) bool {
-		o := &Obj{kvs: make([]objKV, 0, len(cols))}
-		for i, c := range cols {
-			o.Set(c, vals[i])
-		}
-		out = append(out, o)
-		return max < 0 || len(out) < max
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// each runs q and calls fn with every row's values (converted as in rows)
-// until fn returns false; vals is reused between calls. It lets a large
-// result be reduced as it is read instead of being held as objects.
-func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
+func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []any) bool) error {
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
 	defer cancel()
-	rows, err := h.conn.QueryContext(ctx, q, b...)
+	rows, err := qr.QueryContext(ctx, q, b...)
 	if err != nil {
 		return err
 	}
@@ -1077,14 +1100,167 @@ func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any
 	return rows.Err()
 }
 
-// get is stmt.get(...): the first row, or nil where the source gets undefined.
-// Like better-sqlite3 it stops stepping after that row.
-func (h *HistoryDB) get(q string, args ...any) (*Obj, error) {
-	rows, err := h.rows(q, 1, args...)
+func rowsOn(qr sqlQueryer, q string, max int, args ...any) ([]*Obj, error) {
+	out := []*Obj{}
+	err := eachOn(qr, q, args, func(cols []string, vals []any) bool {
+		o := &Obj{kvs: make([]objKV, 0, len(cols))}
+		for i, c := range cols {
+			o.Set(c, vals[i])
+		}
+		out = append(out, o)
+		return max < 0 || len(out) < max
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func getOn(qr sqlQueryer, q string, args ...any) (*Obj, error) {
+	rows, err := rowsOn(qr, q, 1, args...)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
 	return rows[0], nil
+}
+
+// dbReader is a scoped read-only SQLite connection checked out from readDB.
+// Queries that create connection-local TEMP tables (serviceFilter,
+// setRelinkWindows) run all their statements on one dbReader so concurrent
+// readers stay isolated and never contend for the writer connection.
+type dbReader struct {
+	h    *HistoryDB
+	conn *sql.Conn
+}
+
+func (h *HistoryDB) readPool() (*sql.DB, error) {
+	h.mu.Lock()
+	rdb := h.readDB
+	h.mu.Unlock()
+	if rdb == nil {
+		return nil, errors.New("database unavailable")
+	}
+	return rdb, nil
+}
+
+func (h *HistoryDB) acquireReader() (*dbReader, error) {
+	if !h.ensureOpen() {
+		return nil, errors.New("database unavailable")
+	}
+	rdb, err := h.readPool()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	defer cancel()
+	conn, err := rdb.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &dbReader{h: h, conn: conn}, nil
+}
+
+func (r *dbReader) close() {
+	if r != nil && r.conn != nil {
+		_ = r.conn.Close()
+		r.conn = nil
+	}
+}
+
+func (r *dbReader) exec(q string, args ...any) error {
+	return execOn(r.conn, q, args...)
+}
+
+func (r *dbReader) run(q string, args ...any) (runResult, error) {
+	return runOn(r.conn, q, args...)
+}
+
+func (r *dbReader) all(q string, args ...any) ([]*Obj, error) {
+	return rowsOn(r.conn, q, -1, args...)
+}
+
+func (r *dbReader) rows(q string, max int, args ...any) ([]*Obj, error) {
+	return rowsOn(r.conn, q, max, args...)
+}
+
+func (r *dbReader) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
+	return eachOn(r.conn, q, args, fn)
+}
+
+func (r *dbReader) get(q string, args ...any) (*Obj, error) {
+	return getOn(r.conn, q, args...)
+}
+
+// withDeferredTx wraps temp-table batches on a mode=ro connection using a
+// deferred BEGIN (never BEGIN IMMEDIATE, which would request a write lock on
+// the read-only main database).
+func (r *dbReader) withDeferredTx(fn func() error) error {
+	if err := r.exec("BEGIN"); err != nil {
+		return err
+	}
+	needRollback := true
+	defer func() {
+		if needRollback {
+			_ = r.exec("ROLLBACK")
+		}
+	}()
+	if err := fn(); err != nil {
+		return err
+	}
+	needRollback = false
+	return r.exec("COMMIT")
+}
+
+// allWriter and getWriter query the pinned writer connection directly.
+// Callers must hold h.writeMu (or h.mu during migrate).
+func (h *HistoryDB) allWriter(q string, args ...any) ([]*Obj, error) {
+	if h.conn == nil {
+		return nil, errors.New("database unavailable")
+	}
+	return rowsOn(h.conn, q, -1, args...)
+}
+
+func (h *HistoryDB) getWriter(q string, args ...any) (*Obj, error) {
+	if h.conn == nil {
+		return nil, errors.New("database unavailable")
+	}
+	return getOn(h.conn, q, args...)
+}
+
+// all is stmt.all(...): every row as an object keyed by column name, on readDB.
+func (h *HistoryDB) all(q string, args ...any) ([]*Obj, error) {
+	return h.rows(q, -1, args...)
+}
+
+// rows runs q on readDB and returns up to max rows (all when max < 0). Each
+// row is an object keyed by column name; a repeated column name keeps its
+// first position and takes the last value, as in better-sqlite3.
+func (h *HistoryDB) rows(q string, max int, args ...any) ([]*Obj, error) {
+	rdb, err := h.readPool()
+	if err != nil {
+		return nil, err
+	}
+	return rowsOn(rdb, q, max, args...)
+}
+
+// each runs q on readDB and calls fn with every row's values (converted as in
+// rows) until fn returns false; vals is reused between calls.
+func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
+	rdb, err := h.readPool()
+	if err != nil {
+		return err
+	}
+	return eachOn(rdb, q, args, fn)
+}
+
+// get is stmt.get(...): the first row, or nil where the source gets undefined.
+// Like better-sqlite3 it stops stepping after that row.
+func (h *HistoryDB) get(q string, args ...any) (*Obj, error) {
+	rdb, err := h.readPool()
+	if err != nil {
+		return nil, err
+	}
+	return getOn(rdb, q, args...)
 }
 
 // objs converts rows to []any for JSON output.
@@ -1121,6 +1297,11 @@ func (h *HistoryDB) recordVehicleSnapshot(snap *Obj) {
 		rt = 1
 	}
 	agencyID, mode := rowAgency(snap)
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if h.conn == nil {
+		return
+	}
 	if _, err := h.run(`
           INSERT INTO vehicle_snapshots
           (vehicle_id, line_id, line_code, agency, lat, lon, speed_kmh, bearing, delay_mins, is_realtime, status, timestamp, agency_id, mode)
@@ -1239,6 +1420,11 @@ func (h *HistoryDB) recordDelayLog(e *Obj) {
 		ts = float64(nowMs())
 	}
 	agencyID, mode := rowAgency(e)
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if h.conn == nil {
+		return
+	}
 	if _, err := h.run(`
           INSERT INTO delay_logs
           (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, scheduled_time, actual_time, is_realtime, is_delayed, timestamp, direction, times_source, observed_at, agency_id, mode)
@@ -1269,6 +1455,18 @@ func (h *HistoryDB) recordStopVisit(v *Obj) {
 		return
 	}
 	if !h.ensureOpen() {
+		return
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	h.recordStopVisitLocked(v)
+}
+
+func (h *HistoryDB) recordStopVisitLocked(v *Obj) {
+	if v == nil || !truthy(v.Get("lineCode")) || !truthy(v.Get("vehicleId")) || !truthy(v.Get("stopName")) {
+		return
+	}
+	if h.conn == nil {
 		return
 	}
 	delay := jsNumber(v.Get("delayMins"))
@@ -1325,6 +1523,18 @@ func (h *HistoryDB) recordGpsGap(g *Obj) {
 		return
 	}
 	if !h.ensureOpen() {
+		return
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	h.recordGpsGapLocked(g)
+}
+
+func (h *HistoryDB) recordGpsGapLocked(g *Obj) {
+	if g == nil || !truthy(g.Get("vehicleId")) {
+		return
+	}
+	if h.conn == nil {
 		return
 	}
 	b2f := func(v any) float64 {
@@ -1384,11 +1594,10 @@ func (h *HistoryDB) getVehicleTrail(vehicleID any, minutesBack float64) []any {
 func (h *HistoryDB) close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.closed = true
-	if h.conn == nil {
-		return
-	}
-	h.closeDB()
+	h.closed.Store(true)
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	h.closeDBLocked()
 }
 
 // parseJSONValue is JSON.parse for a file's bytes (undefined on error).

@@ -256,6 +256,12 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	}
 	sqlWhere = appendMataroScope(sqlWhere, isAll)
 
+	rdr, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer rdr.close()
+
 	sc := lineScope{since: cutoff, until: float64(nowMs())}
 	if isAll {
 		sc.lineWhereSQL = mataroScopeSQL
@@ -263,17 +269,17 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		sc.lineWhereSQL = " AND (line_code = ? OR line_code = ? OR line_id = ?)"
 		sc.lineParams = []any{codeWithL, codeWithoutL, codeWithoutL}
 	}
-	ph, err := h.findPhantomStretches(sc)
+	ph, err := rdr.findPhantomStretches(sc)
 	if err != nil {
 		return nil, err
 	}
 	relinks, deadheads, jumps, backs := ph.relinks, ph.deadheads, ph.jumps, ph.backs
-	if err := h.setRelinkWindows(ph.windows); err != nil {
+	if err := rdr.setRelinkWindows(ph.windows); err != nil {
 		return nil, err
 	}
 	serviceWhere := sqlWhere + " AND NOT " + inRelinkSQL
 
-	agg, err := h.get(`
+	agg, err := rdr.get(`
         SELECT COUNT(*) as totalCount, COALESCE(MAX(delay_mins), 0) as maxDelay,
           MAX(CASE WHEN delay_mins < `+incidentSevereDelayMinStr+` THEN delay_mins END) as maxCommercialDelay,
           SUM(CASE WHEN is_realtime = 0 THEN 1 ELSE 0 END) as nonRealtimeCount
@@ -295,12 +301,12 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		visitLineParams = []any{codeWithL, codeWithoutL}
 		visitCode = codeWithL
 	}
-	vf, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: visitCode, tables: []string{"visits"}, windowsReady: true})
+	vf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: visitCode, tables: []string{"visits"}, windowsReady: true})
 	if err != nil {
 		return nil, err
 	}
 	visitServiceWhere := "last_ts >= ? AND " + validDelaySQL + visitLineWhere + vf.visits
-	cv, err := h.get("SELECT COUNT(*) AS c FROM stop_visits WHERE "+visitServiceWhere, append([]any{cutoff}, visitLineParams...)...)
+	cv, err := rdr.get("SELECT COUNT(*) AS c FROM stop_visits WHERE "+visitServiceWhere, append([]any{cutoff}, visitLineParams...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +315,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	var worstBasis string
 	if hasVisits {
 		worstBasis = "visits"
-		worstStopRow, err = h.get(`
+		worstStopRow, err = rdr.get(`
           SELECT stop_name as stopName, COUNT(*) as cnt
           FROM stop_visits
           WHERE `+visitServiceWhere+` AND delay_mins >= ?
@@ -320,7 +326,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		if err != nil {
 			return nil, err
 		}
-		rows, err := h.all(`
+		rows, err := rdr.all(`
           SELECT hourOfDay, visits, cnt FROM (
             SELECT madrid_hour(last_ts) as hourOfDay, COUNT(*) as visits, SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as cnt
             FROM stop_visits
@@ -336,7 +342,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		// Fallback: if no hour reached worstHourMinVisits, retry without that
 		// preference (still bounded by the LIMIT) so the old pool semantics hold.
 		if len(rows) == 0 || rows[0].Num("visits") < worstHourMinVisits {
-			rows, err = h.all(`
+			rows, err = rdr.all(`
             SELECT hourOfDay, visits, cnt FROM (
               SELECT madrid_hour(last_ts) as hourOfDay, COUNT(*) as visits, SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as cnt
               FROM stop_visits
@@ -356,7 +362,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 	} else {
 		worstBasis = "samples"
-		worstStopRow, err = h.get(`
+		worstStopRow, err = rdr.get(`
           SELECT stop_name as stopName, COUNT(*) as cnt
           FROM delay_logs
           WHERE `+serviceWhere+` AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
@@ -367,7 +373,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		if err != nil {
 			return nil, err
 		}
-		worstHourRow, err = h.get(`
+		worstHourRow, err = rdr.get(`
           SELECT madrid_hour(timestamp) as hourOfDay, COUNT(*) as cnt
           FROM delay_logs
           WHERE `+serviceWhere+` AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
@@ -380,7 +386,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 	}
 
-	regularCandidates, err := h.all(`
+	regularCandidates, err := rdr.all(`
         SELECT `+incidentColumns+`,
           0 as isAnomaly
         FROM delay_logs
@@ -391,7 +397,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	if err != nil {
 		return nil, err
 	}
-	investigationCandidates, err := h.all(`
+	investigationCandidates, err := rdr.all(`
         SELECT `+incidentColumns+`,
           0 as isAnomaly
         FROM delay_logs
@@ -402,7 +408,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	if err != nil {
 		return nil, err
 	}
-	rawAnomalyRows, err := h.all(`
+	rawAnomalyRows, err := rdr.all(`
         SELECT `+incidentColumns+`,
           1 as isAnomaly
         FROM delay_logs
@@ -417,7 +423,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	for _, r := range rawAnomalyRows {
 		allAnomalyCandidates = append(allAnomalyCandidates, r.Clone().Spread(getAnomalyContext(r.Get("timestamp"), r.Get("delayMins"), r.Get("stopName"), r.Get("lineCode"))))
 	}
-	relinkRows, err := h.all(`
+	relinkRows, err := rdr.all(`
         SELECT `+incidentColumns+`,
           1 as isAnomaly
         FROM delay_logs
@@ -589,7 +595,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
 	// 30 000-row result is not misreported as truncated.
 	var clusterRowsDesc []*incRow
-	err = h.each(`
+	err = rdr.each(`
         SELECT `+incidentColumns+`
         FROM delay_logs
         WHERE `+sqlWhere+`
@@ -771,7 +777,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		c.endDelayMins = c.lastDelay
 		c.nextTrip = nil
 		if truthy(c.vehicleID) && !c.isDepot && len(c.stops) > 1 {
-			if traj, err := h.buildVehicleTrajectory(c, minDelayNum); err == nil {
+			if traj, err := rdr.buildVehicleTrajectory(c, minDelayNum); err == nil {
 				if len(traj.progression) > 0 {
 					c.stopProgression = traj.progression
 					c.stops = stopNames(traj.progression)
@@ -794,7 +800,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 					lkWithL = "L" + lkStr
 				}
 				lkNoL := reLeadingLi.ReplaceAllLiteralString(lkStr, "")
-				candidates, err := h.all(`
+				candidates, err := rdr.all(`
         SELECT
           vehicle_id as vehicleId,
           stop_name as stopName,
@@ -955,7 +961,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		return orF(orF(isRelink(a)-isRelink(b), b.Num("maxDelayMins")-a.Num("maxDelayMins")), b.Num("sampleCount")-a.Num("sampleCount"))
 	})
 
-	edgeCases := h.buildEdgeCases(relinks, deadheads, jumps, backs, enrichedClusters)
+	edgeCases := rdr.buildEdgeCases(relinks, deadheads, jumps, backs, enrichedClusters)
 	movingCount, stationaryCount, maintenanceCount := 0.0, 0.0, 0.0
 	for _, c := range enrichedClusters {
 		switch c.Get("incidentType") {
@@ -1039,7 +1045,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			"deadheadReturns", float64(len(deadheads)),
 			"delayJumps", float64(len(jumps)),
 			"backwardLegs", float64(len(backs)),
-			"dataQuality", h.delayDataQuality(hoursNum, lineCode),
+			"dataQuality", rdr.delayDataQuality(hoursNum, lineCode),
 		),
 		"topIncidents", enrichedTop,
 		"investigationIncidents", enrichedInvestigation,
@@ -1059,9 +1065,9 @@ type vehicleTrajectory struct {
 	nextTrip     any
 }
 
-func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehicleTrajectory, error) {
+func (r *dbReader) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehicleTrajectory, error) {
 	lc := jsString(c.lineCode)
-	rows, err := h.all(`
+	rows, err := r.all(`
         SELECT stop_name as stopName, delay_mins as delayMins, direction, timestamp
         FROM delay_logs
         WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
@@ -1162,19 +1168,27 @@ func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehi
 }
 
 func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {
+	rdb, err := h.readPool()
+	if err != nil {
+		return O("signal", "unknown", "gaps", []any{}, "snapshots", 0.0, "fromTs", fromTs, "toTs", toTs)
+	}
+	return signalEvidenceOn(rdb, vehicleID, fromTs, toTs)
+}
+
+func signalEvidenceOn(qr sqlQueryer, vehicleID, fromTs, toTs any) *Obj {
 	empty := O("signal", "unknown", "gaps", []any{}, "snapshots", 0.0, "fromTs", fromTs, "toTs", toTs)
 	f, t := jsNumber(fromTs), jsNumber(toTs)
 	if !truthy(vehicleID) || !isFinite(f) || !isFinite(t) || t < f {
 		return empty
 	}
-	rows, err := h.all(`
+	rows, err := rowsOn(qr, `
         SELECT lost_ts AS lostTs, regained_ts AS regainedTs, gap_sec AS gapSec, stop_name AS stopName,
                at_terminal AS atTerminal, feed_wide AS feedWide
         FROM gps_gaps
         WHERE vehicle_id = ? AND lost_ts <= ? AND regained_ts >= ?`+mataroAgencySQL+`
         ORDER BY lost_ts ASC
         LIMIT 5
-      `, jsString(vehicleID), t+signalMarginMs, f-signalMarginMs)
+      `, -1, jsString(vehicleID), t+signalMarginMs, f-signalMarginMs)
 	if err != nil {
 		return empty
 	}
@@ -1193,7 +1207,7 @@ func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {
 			terminal = true
 		}
 	}
-	sn, err := h.get("SELECT COUNT(*) AS c FROM vehicle_snapshots WHERE vehicle_id = ? AND is_realtime = 1 AND timestamp >= ? AND timestamp <= ?", jsString(vehicleID), f, t)
+	sn, err := getOn(qr, "SELECT COUNT(*) AS c FROM vehicle_snapshots WHERE vehicle_id = ? AND is_realtime = 1 AND timestamp >= ? AND timestamp <= ?", jsString(vehicleID), f, t)
 	if err != nil || sn == nil {
 		return empty
 	}
@@ -1213,8 +1227,16 @@ func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {
 }
 
 func (h *HistoryDB) snapshotTrail(vehicleID any, from, to float64) []*Obj {
-	rows, err := h.all(`SELECT lat, lon, speed_kmh as speedKmh, delay_mins as delayMins, timestamp FROM vehicle_snapshots WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT 50`,
-		jsString(vehicleID), from, to)
+	rdb, err := h.readPool()
+	if err != nil {
+		return []*Obj{}
+	}
+	return snapshotTrailOn(rdb, vehicleID, from, to)
+}
+
+func snapshotTrailOn(qr sqlQueryer, vehicleID any, from, to float64) []*Obj {
+	rows, err := rowsOn(qr, `SELECT lat, lon, speed_kmh as speedKmh, delay_mins as delayMins, timestamp FROM vehicle_snapshots WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT 50`,
+		-1, jsString(vehicleID), from, to)
 	if err != nil {
 		return []*Obj{}
 	}
@@ -1268,7 +1290,7 @@ func with(src *Obj, kv ...any) *Obj {
 	return o
 }
 
-func (h *HistoryDB) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*Obj) []*Obj {
+func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*Obj) []*Obj {
 	var cases []*Obj
 	for _, r := range relinks {
 		first := or(andFirst(r.Get("staleStops")), r.Get("relinkStop"))
@@ -1312,15 +1334,15 @@ func (h *HistoryDB) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []
 		shown = shown[:edgeCaseLimit]
 	}
 	now := float64(nowMs())
-	keptMs := h.snapshotRetentionHours * 3600 * 1000
+	keptMs := r.h.snapshotRetentionHours * 3600 * 1000
 	for _, c := range shown {
 		var n int
 		if truthy(c.Get("vehicleId")) {
-			n = len(h.snapshotTrail(c.Get("vehicleId"), c.Num("fromTs")-snapshotContextMs, c.Num("toTs")+snapshotContextMs))
+			n = len(snapshotTrailOn(r.conn, c.Get("vehicleId"), c.Num("fromTs")-snapshotContextMs, c.Num("toTs")+snapshotContextMs))
 		}
 		c.Set("gpsPoints", float64(n))
 		c.Set("gpsExpired", n == 0 && c.Num("toTs")+snapshotContextMs < now-keptMs)
-		ev := h.signalEvidence(c.Get("vehicleId"), c.Get("sigFromTs"), c.Get("sigToTs"))
+		ev := signalEvidenceOn(r.conn, c.Get("vehicleId"), c.Get("sigFromTs"), c.Get("sigToTs"))
 		c.Set("signal", ev.Get("signal"))
 		m := 0.0
 		for _, g := range ev.Arr("gaps") {
@@ -1351,6 +1373,18 @@ func (h *HistoryDB) delayDataQuality(hours, lineCode any) *Obj {
 	if !h.ensureOpen() {
 		return emptyDataQuality()
 	}
+	rdb, err := h.readPool()
+	if err != nil {
+		return emptyDataQuality()
+	}
+	return delayDataQualityOn(rdb, hours, lineCode)
+}
+
+func (r *dbReader) delayDataQuality(hours, lineCode any) *Obj {
+	return delayDataQualityOn(r.conn, hours, lineCode)
+}
+
+func delayDataQualityOn(qr sqlQueryer, hours, lineCode any) *Obj {
 	res, err := func() (*Obj, error) {
 		cutoff := float64(nowMs()) - math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))*3600*1000
 		cleanCode := jsTrim(jsUpper(jsString(or(lineCode, ""))))
@@ -1367,11 +1401,11 @@ func (h *HistoryDB) delayDataQuality(hours, lineCode any) *Obj {
 			wp = append(wp, codeWithL, codeWithoutL, codeWithoutL)
 		}
 		wh = appendMataroScope(wh, isAll)
-		agg, err := h.get(`SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv, COUNT(DISTINCT CASE WHEN vehicle_id != '' AND vehicle_id IS NOT NULL THEN vehicle_id END) as vehIds FROM delay_logs WHERE `+wh, wp...)
+		agg, err := getOn(qr, `SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv, COUNT(DISTINCT CASE WHEN vehicle_id != '' AND vehicle_id IS NOT NULL THEN vehicle_id END) as vehIds FROM delay_logs WHERE `+wh, wp...)
 		if err != nil {
 			return nil, err
 		}
-		ep, err := h.get(`
+		ep, err := getOn(qr, `
         WITH scoped AS (
           SELECT line_code, stop_name, vehicle_id, timestamp,
             CASE WHEN vehicle_id IS NULL OR vehicle_id = ''

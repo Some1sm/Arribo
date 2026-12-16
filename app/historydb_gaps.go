@@ -623,11 +623,16 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 			idUpper = jsTrim(jsUpper(jsString(lineID)))
 		}
 		idClean := reUpToUnderscore.ReplaceAllLiteralString(strings.Replace(idUpper, "CAT_GEN_", "", 1), "")
-		service, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: codeWithL})
+		r, err := h.acquireReader()
 		if err != nil {
 			return nil, err
 		}
-		row, err := h.get(`
+		defer r.close()
+		service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: codeWithL})
+		if err != nil {
+			return nil, err
+		}
+		row, err := r.get(`
         SELECT
           'stop_visits' as src,
           COUNT(*) as totalVisits,

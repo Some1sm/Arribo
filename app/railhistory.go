@@ -68,19 +68,26 @@ func (h *HistoryDB) aggregateRailHistory() (float64, error) {
 	}
 	in, on := railHistoryAgencies()
 	cols := railBucketsSQL(on)
-	p, err := h.get("SELECT last_id FROM rail_rollup_progress WHERE singleton = 1")
+	last, maxID, err := func() (float64, float64, error) {
+		h.writeMu.Lock()
+		defer h.writeMu.Unlock()
+		p, err := h.getWriter("SELECT last_id FROM rail_rollup_progress WHERE singleton = 1")
+		if err != nil {
+			return 0, 0, err
+		}
+		l := 0.0
+		if p != nil {
+			l = jsNumber(p.Get("last_id"))
+		}
+		mx, err := h.getWriter("SELECT COALESCE(MAX(id), 0) AS id FROM stop_visits")
+		if err != nil {
+			return 0, 0, err
+		}
+		return l, jsNumber(mx.Get("id")), nil
+	}()
 	if err != nil {
 		return 0, err
 	}
-	last := 0.0
-	if p != nil {
-		last = jsNumber(p.Get("last_id"))
-	}
-	mx, err := h.get("SELECT COALESCE(MAX(id), 0) AS id FROM stop_visits")
-	if err != nil {
-		return 0, err
-	}
-	maxID := jsNumber(mx.Get("id"))
 	start := last
 	for last < maxID {
 		to := last + railRollupChunk
@@ -104,7 +111,9 @@ func (h *HistoryDB) aggregateRailHistory() (float64, error) {
 // and service day in rail_cancellations, inserted once and only refreshed
 // (last_seen) afterwards, so folding by id counts each one once.
 func (h *HistoryDB) foldRailCancels() error {
-	p, err := h.get("SELECT last_id FROM rail_cancel_rollup_progress WHERE singleton = 1")
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	p, err := h.getWriter("SELECT last_id FROM rail_cancel_rollup_progress WHERE singleton = 1")
 	if err != nil {
 		return err
 	}
@@ -112,7 +121,7 @@ func (h *HistoryDB) foldRailCancels() error {
 	if p != nil {
 		last = jsNumber(p.Get("last_id"))
 	}
-	mx, err := h.get("SELECT COALESCE(MAX(id), 0) AS id FROM rail_cancellations")
+	mx, err := h.getWriter("SELECT COALESCE(MAX(id), 0) AS id FROM rail_cancellations")
 	if err != nil {
 		return err
 	}
@@ -144,6 +153,8 @@ func (h *HistoryDB) foldRailCancels() error {
 
 // foldRailChunk folds visit ids (from, to] in one transaction.
 func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64) error {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
 	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 		return err
 	}

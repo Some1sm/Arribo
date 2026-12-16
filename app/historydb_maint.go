@@ -22,11 +22,16 @@ func numOrZeroOr(v any) any {
 }
 
 func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) (*Obj, error) {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if h.conn == nil {
+		return nil, errors.New("database unavailable")
+	}
 	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 		return nil, err
 	}
 	res, err := func() (*Obj, error) {
-		progress, err := h.get("SELECT last_id FROM " + progressTable + " WHERE singleton = 1")
+		progress, err := h.getWriter("SELECT last_id FROM " + progressTable + " WHERE singleton = 1")
 		if err != nil {
 			return nil, err
 		}
@@ -34,12 +39,12 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		if progress != nil && truthy(progress.Get("last_id")) {
 			lastID = jsNumber(progress.Get("last_id"))
 		}
-		mx, err := h.get(maxSQL)
+		mx, err := h.getWriter(maxSQL)
 		if err != nil {
 			return nil, err
 		}
 		maxID := math.Max(lastID, jsNumber(mx.Get("id")))
-		batches, err := h.all(batchSQL, lastID, maxID)
+		batches, err := h.allWriter(batchSQL, lastID, maxID)
 		if err != nil {
 			return nil, err
 		}
@@ -49,7 +54,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		}
 		upserted := 0
 		for _, b := range batches {
-			previous, err := h.get("SELECT * FROM "+table+" WHERE agency_id = ? AND line_code = ? AND date_hour = ?", b.Get("agency_id"), b.Get("line_code"), b.Get("date_hour"))
+			previous, err := h.getWriter("SELECT * FROM "+table+" WHERE agency_id = ? AND line_code = ? AND date_hour = ?", b.Get("agency_id"), b.Get("line_code"), b.Get("date_hour"))
 			if err != nil {
 				return nil, err
 			}
@@ -216,58 +221,86 @@ func (h *HistoryDB) pruneOldRecords() {
 			log.Printf("[HistoryDB] Rail history rollup failed: %s", err.Error())
 		}
 		snapCut := float64(nowMs()) - h.snapshotRetentionHours*3600*1000
-		if err := h.exec("BEGIN IMMEDIATE"); err != nil {
-			return err
-		}
 		var snaps, delays runResult
-		txErr := func() error {
-			var err error
-			snaps, err = h.run("DELETE FROM vehicle_snapshots WHERE timestamp < ?", snapCut)
-			if err != nil {
+		if err := func() error {
+			h.writeMu.Lock()
+			defer h.writeMu.Unlock()
+			if h.conn == nil {
+				return errors.New("database unavailable")
+			}
+			if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 				return err
 			}
-			cutoff := float64(nowMs()) - daysRetention*86400*1000
-			delays, err = h.run("DELETE FROM delay_logs WHERE timestamp < ?", cutoff)
-			if err != nil {
-				return err
+			txErr := func() error {
+				var err error
+				snaps, err = h.run("DELETE FROM vehicle_snapshots WHERE timestamp < ?", snapCut)
+				if err != nil {
+					return err
+				}
+				cutoff := float64(nowMs()) - daysRetention*86400*1000
+				delays, err = h.run("DELETE FROM delay_logs WHERE timestamp < ?", cutoff)
+				if err != nil {
+					return err
+				}
+				if _, err := h.run("DELETE FROM stop_visits WHERE last_ts < ?", cutoff); err != nil {
+					return err
+				}
+				if _, err := h.run("DELETE FROM gps_gaps WHERE lost_ts < ?", cutoff); err != nil {
+					return err
+				}
+				if _, err := h.run("DELETE FROM rail_cancellations WHERE last_seen < ?", cutoff); err != nil {
+					return err
+				}
+				if _, err := h.run("DELETE FROM rail_platforms WHERE last_seen < ?", cutoff); err != nil {
+					return err
+				}
+				return nil
+			}()
+			if txErr != nil {
+				_ = h.exec("ROLLBACK")
+				return txErr
 			}
-			if _, err := h.run("DELETE FROM stop_visits WHERE last_ts < ?", cutoff); err != nil {
-				return err
-			}
-			if _, err := h.run("DELETE FROM gps_gaps WHERE lost_ts < ?", cutoff); err != nil {
-				return err
-			}
-			if _, err := h.run("DELETE FROM rail_cancellations WHERE last_seen < ?", cutoff); err != nil {
-				return err
-			}
-			if _, err := h.run("DELETE FROM rail_platforms WHERE last_seen < ?", cutoff); err != nil {
-				return err
-			}
-			return nil
-		}()
-		if txErr != nil {
-			_ = h.exec("ROLLBACK")
-			return txErr
-		}
-		if err := h.exec("COMMIT"); err != nil {
+			return h.exec("COMMIT")
+		}(); err != nil {
 			return err
 		}
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
 		// which stalls behind large prune backlogs. Cap iterations so the
 		// maintenance pass cannot hang indefinitely.
 		for i := 0; i < 10; i++ {
-			before, err := h.get("PRAGMA freelist_count")
+			done, err := func() (bool, error) {
+				h.writeMu.Lock()
+				defer h.writeMu.Unlock()
+				if h.conn == nil {
+					return true, errors.New("database unavailable")
+				}
+				before, err := h.getWriter("PRAGMA freelist_count")
+				if err != nil {
+					return true, err
+				}
+				if !truthy(before.Get("freelist_count")) || jsNumber(before.Get("freelist_count")) <= 0 {
+					return true, nil
+				}
+				if _, err := h.run("PRAGMA incremental_vacuum(2000)"); err != nil {
+					return true, err
+				}
+				return false, nil
+			}()
 			if err != nil {
 				return err
 			}
-			if !truthy(before.Get("freelist_count")) || jsNumber(before.Get("freelist_count")) <= 0 {
+			if done {
 				break
 			}
-			if _, err := h.run("PRAGMA incremental_vacuum(2000)"); err != nil {
-				return err
-			}
 		}
-		if err := h.exec("PRAGMA optimize; PRAGMA shrink_memory;"); err != nil {
+		if err := func() error {
+			h.writeMu.Lock()
+			defer h.writeMu.Unlock()
+			if h.conn == nil {
+				return errors.New("database unavailable")
+			}
+			return h.exec("PRAGMA optimize; PRAGMA shrink_memory;")
+		}(); err != nil {
 			return err
 		}
 		h.checkpointTruncate()
@@ -282,6 +315,12 @@ func (h *HistoryDB) pruneOldRecords() {
 }
 
 func (h *HistoryDB) checkpointTruncate() bool {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	return h.checkpointTruncateLocked()
+}
+
+func (h *HistoryDB) checkpointTruncateLocked() bool {
 	if h.conn == nil {
 		return false
 	}
@@ -293,11 +332,17 @@ func (h *HistoryDB) checkpointTruncate() bool {
 	return true
 }
 
-func (h *HistoryDB) closeDB() {
+func (h *HistoryDB) closeDBLocked() {
+	if h.readDB != nil {
+		if err := h.readDB.Close(); err != nil {
+			log.Printf("[HistoryDB] close readDB error: %s", err.Error())
+		}
+		h.readDB = nil
+	}
 	if h.conn == nil && h.db == nil {
 		return
 	}
-	h.checkpointTruncate()
+	h.checkpointTruncateLocked()
 	if h.conn != nil {
 		if err := h.conn.Close(); err != nil {
 			log.Printf("[HistoryDB] close error: %s", err.Error())

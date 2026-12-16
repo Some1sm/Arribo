@@ -331,7 +331,15 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 			k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: msg})
 			return
 		}
-		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: passJSON(res)})
+		var cloned any
+		if isReadOnlyDbOp(m.op) {
+			k.w.await(func() {
+				cloned = passJSON(res)
+			})
+		} else {
+			cloned = passJSON(res)
+		}
+		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		const pollerStopTimeout = 10 * time.Second
@@ -453,6 +461,18 @@ func memoryUsage() *Obj {
 	)
 }
 
+func isReadOnlyDbOp(op string) bool {
+	switch op {
+	case "getVehicleTrail", "getLineDelayStats", "getJournalismReport", "getMonthlyReport",
+		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
+		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
+		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
+		"getGpsGapPaths":
+		return true
+	}
+	return false
+}
+
 func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -468,9 +488,16 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 	siri := k.w.siri
 	switch op {
 	case "getVehicleTrail":
-		return db.getVehicleTrail(args.Get("vehicleId"), jsNumber(coalesce(args.Get("minutesBack"), 60.0))), nil
+		vid := args.Get("vehicleId")
+		mins := jsNumber(coalesce(args.Get("minutesBack"), 60.0))
+		k.w.await(func() { res = db.getVehicleTrail(vid, mins) })
+		return res, nil
 	case "getLineDelayStats":
-		return db.getLineDelayStats(args.Get("lineCode"), coalesce(args.Get("hours"), 24.0), args.Get("lineId")), nil
+		lc := args.Get("lineCode")
+		hrs := coalesce(args.Get("hours"), 24.0)
+		lid := args.Get("lineId")
+		k.w.await(func() { res = db.getLineDelayStats(lc, hrs, lid) })
+		return res, nil
 	case "getMataroAvisos":
 		avisos := k.w.tracker.fetchAvisos()
 		return O("avisos", avisos, "timestamp", k.w.tracker.avisosCacheTime), nil
@@ -495,58 +522,93 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		}
 		return derefList(r), nil
 	case "getJournalismReport":
-		return db.getJournalismReport(args.Get("hours"), k.catalogArg(args)), nil
+		hrs := args.Get("hours")
+		cat := k.catalogArg(args)
+		k.w.await(func() { res = db.getJournalismReport(hrs, cat) })
+		return res, nil
 	case "getMonthlyReport":
-		return db.getMonthlyReport(args.Get("month"), k.catalogArg(args)), nil
+		month := args.Get("month")
+		cat := k.catalogArg(args)
+		k.w.await(func() { res = db.getMonthlyReport(month, cat) })
+		return res, nil
 	case "exportDelayLogsCsv":
-		return db.exportDelayLogsCsv(args.Get("hours"), args.Get("page"), args.Get("pageSize")), nil
+		hrs, page, pageSize := args.Get("hours"), args.Get("page"), args.Get("pageSize")
+		k.w.await(func() { res = db.exportDelayLogsCsv(hrs, page, pageSize) })
+		return res, nil
 	case "exportStopVisitsCsv":
-		return db.exportStopVisitsCsv(args.Get("hours"), args.Get("page"), args.Get("pageSize")), nil
+		hrs, page, pageSize := args.Get("hours"), args.Get("page"), args.Get("pageSize")
+		k.w.await(func() { res = db.exportStopVisitsCsv(hrs, page, pageSize) })
+		return res, nil
 	case "getDelayIncidents":
-		return db.getDelayIncidents(args), nil
+		k.w.await(func() { res = db.getDelayIncidents(args) })
+		return res, nil
 	case "inspectDelayIncident":
-		return db.inspectDelayIncident(args), nil
+		k.w.await(func() { res = db.inspectDelayIncident(args) })
+		return res, nil
 	case "getRailLineStats":
-		st, err := db.getRailLineStats(jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours")))
+		agencyID, line, hrs := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours"))
+		var st *Obj
+		k.w.await(func() { st, err = db.getRailLineStats(agencyID, line, hrs) })
 		if st == nil {
 			return nil, err // an untyped nil: the answer is null
 		}
 		return st, err
 	case "getNetworkReport":
-		return db.getNetworkReport(jsNumber(args.Get("hours")), gtfsRtFeedStats(), k.railScheduledHours(jsNumber(args.Get("hours"))))
+		hrs := jsNumber(args.Get("hours"))
+		k.w.await(func() {
+			res, err = db.getNetworkReport(hrs, gtfsRtFeedStats(), k.railScheduledHours(hrs))
+		})
+		return res, err
 	case "getRailHistory":
-		return db.getRailHistory(jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("days")))
+		agencyID, line, days := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("days"))
+		k.w.await(func() { res, err = db.getRailHistory(agencyID, line, days) })
+		return res, err
 	case "getOperatorLineReport":
-		return db.getOperatorLineReport(jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours")))
+		agencyID, line, hrs := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours"))
+		k.w.await(func() { res, err = db.getOperatorLineReport(agencyID, line, hrs) })
+		return res, err
 	case "planRail":
 		return k.railPlanOp(args)
 	case "getRailDepartures":
-		return k.railDeparturesOp(args)
+		k.w.await(func() { res, err = k.railDeparturesOp(args) })
+		return res, err
 	case "getOperatorReport":
-		rep, err := db.getOperatorReport(jsNumber(args.Get("hours")), gtfsRtFeedStats())
-		if err != nil || rep == nil {
-			return rep, err
-		}
-		if td := jsNumber(args.Get("trendDays")); td > 0 {
-			for _, raw := range rep.Arr("operators") {
-				op, ok := raw.(*Obj)
-				if !ok || op == nil || op.Str("tier") == "timetable" || op.Get("hasHistory") == false {
-					continue
-				}
-				id := op.Str("id")
-				if hist, herr := db.getRailHistory(id, "", td); herr == nil && hist != nil {
-					hist.Set("name", op.Get("name"))
-					hist.Set("shortName", op.Get("shortName"))
-					op.Set("trend", hist)
+		hrs := jsNumber(args.Get("hours"))
+		td := jsNumber(args.Get("trendDays"))
+		k.w.await(func() {
+			var rep *Obj
+			rep, err = db.getOperatorReport(hrs, gtfsRtFeedStats())
+			if err != nil || rep == nil {
+				res = rep
+				return
+			}
+			if td > 0 {
+				for _, raw := range rep.Arr("operators") {
+					op, ok := raw.(*Obj)
+					if !ok || op == nil || op.Str("tier") == "timetable" || op.Get("hasHistory") == false {
+						continue
+					}
+					id := op.Str("id")
+					if hist, herr := db.getRailHistory(id, "", td); herr == nil && hist != nil {
+						hist.Set("name", op.Get("name"))
+						hist.Set("shortName", op.Get("shortName"))
+						op.Set("trend", hist)
+					}
 				}
 			}
-		}
-		return rep, nil
+			res = rep
+		})
+		return res, err
 	case "getGpsGapHotspots":
-		return db.getGpsGapHotspots(gapOpts{days: args.Get("days"), lineCode: args.Get("lineCode"),
-			vehicleID: args.Get("vehicleId"), hide: args.Get("hide"), now: float64(nowMs()), agency: jsString(or(args.Get("agency"), ""))}), nil
+		opts := gapOpts{days: args.Get("days"), lineCode: args.Get("lineCode"),
+			vehicleID: args.Get("vehicleId"), hide: args.Get("hide"), now: float64(nowMs()), agency: jsString(or(args.Get("agency"), ""))}
+		k.w.await(func() { res = db.getGpsGapHotspots(opts) })
+		return res, nil
 	case "getGpsGapPasses":
-		return db.getGpsGapPasses(args.Get("ids"), args.Get("days"), float64(nowMs())), nil
+		ids, days := args.Get("ids"), args.Get("days")
+		now := float64(nowMs())
+		k.w.await(func() { res = db.getGpsGapPasses(ids, days, now) })
+		return res, nil
 	case "getGpsGapPaths":
 		return k.gpsGapPaths(args.Get("ids"))
 	case "generateReport":
@@ -597,47 +659,61 @@ func gapNorm(c any) LatLon {
 }
 
 func (k *Worker) gpsGapPaths(ids any) ([]any, error) {
-	gaps, err := k.db.getGpsGapsByIds(ids)
+	var gaps []*Obj
+	var err error
+	k.w.await(func() {
+		gaps, err = k.db.getGpsGapsByIds(ids)
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]any, 0, len(gaps))
+	routesByCode := make(map[string][]*Obj, len(gaps))
 	for _, g := range gaps {
-		routes := k.w.tracker.routes(reLeadingUpperL.ReplaceAllString(jsString(g.Get("lineCode")), ""))
-		pref := jsNumber(g.Get("direction"))
-		if !truthyNum(pref) {
-			pref = 0
-		}
-		order := []float64{pref}
-		for i := range routes {
-			if float64(i) != pref {
-				order = append(order, float64(i))
-			}
-		}
-		lost := LatLon{g.Num("lostLat"), g.Num("lostLon")}
-		reg := LatLon{g.Num("regainedLat"), g.Num("regainedLon")}
-		found := false
-		for _, i := range order {
-			var coords []LatLon
-			if i >= 0 && i == math.Trunc(i) && int(i) < len(routes) && routes[int(i)] != nil {
-				raw, _ := routes[int(i)].Get("coords").([]any)
-				coords = make([]LatLon, len(raw))
-				for j, c := range raw {
-					coords[j] = gapNorm(c)
-				}
-			}
-			path, length, ok := gapPathCompute(coords, lost, reg, g.Num("gapSec"))
-			if ok {
-				out = append(out, O("id", g.Get("id"), "lineCode", g.Get("lineCode"), "vehicleId", g.Get("vehicleId"),
-					"lostTs", g.Get("lostTs"), "gapSec", g.Get("gapSec"), "lengthM", length, "path", path))
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, O("id", g.Get("id"), "lineCode", g.Get("lineCode"), "vehicleId", g.Get("vehicleId"),
-				"lostTs", g.Get("lostTs"), "gapSec", g.Get("gapSec"), "lengthM", nil, "path", nil))
+		code := reLeadingUpperL.ReplaceAllString(jsString(g.Get("lineCode")), "")
+		if _, ok := routesByCode[code]; !ok {
+			routesByCode[code] = k.w.tracker.routes(code)
 		}
 	}
+	var out []any
+	k.w.await(func() {
+		out = make([]any, 0, len(gaps))
+		for _, g := range gaps {
+			routes := routesByCode[reLeadingUpperL.ReplaceAllString(jsString(g.Get("lineCode")), "")]
+			pref := jsNumber(g.Get("direction"))
+			if !truthyNum(pref) {
+				pref = 0
+			}
+			order := []float64{pref}
+			for i := range routes {
+				if float64(i) != pref {
+					order = append(order, float64(i))
+				}
+			}
+			lost := LatLon{g.Num("lostLat"), g.Num("lostLon")}
+			reg := LatLon{g.Num("regainedLat"), g.Num("regainedLon")}
+			found := false
+			for _, i := range order {
+				var coords []LatLon
+				if i >= 0 && i == math.Trunc(i) && int(i) < len(routes) && routes[int(i)] != nil {
+					raw, _ := routes[int(i)].Get("coords").([]any)
+					coords = make([]LatLon, len(raw))
+					for j, c := range raw {
+						coords[j] = gapNorm(c)
+					}
+				}
+				path, length, ok := gapPathCompute(coords, lost, reg, g.Num("gapSec"))
+				if ok {
+					out = append(out, O("id", g.Get("id"), "lineCode", g.Get("lineCode"), "vehicleId", g.Get("vehicleId"),
+						"lostTs", g.Get("lostTs"), "gapSec", g.Get("gapSec"), "lengthM", length, "path", path))
+					found = true
+					break
+				}
+			}
+			if !found {
+				out = append(out, O("id", g.Get("id"), "lineCode", g.Get("lineCode"), "vehicleId", g.Get("vehicleId"),
+					"lostTs", g.Get("lostTs"), "gapSec", g.Get("gapSec"), "lengthM", nil, "path", nil))
+			}
+		}
+	})
 	return out, nil
 }

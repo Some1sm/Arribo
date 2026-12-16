@@ -45,7 +45,12 @@ func pct1(n any, total float64) float64 { return jsRound(jsNumber(n)*1000/total)
 func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
-	hv, err := h.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL, startTs, endTs)
+	rdr, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer rdr.close()
+	hv, err := rdr.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL, startTs, endTs)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +63,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	if useVisits {
 		tbl, tsCol, scopeSQL, which, basis = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits", "stop_visits"
 	}
-	sf, err := h.serviceFilter(serviceFilterOpts{since: startTs, until: math.Min(float64(nowMs()), endTs), tables: []string{which}})
+	sf, err := rdr.serviceFilter(serviceFilterOpts{since: startTs, until: math.Min(float64(nowMs()), endTs), tables: []string{which}})
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +73,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	}
 	where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
 
-	sumRow, err := h.get(`
+	sumRow, err := rdr.get(`
         SELECT
           COUNT(*) as totalVisits,
           COUNT(DISTINCT line_code) as monitoredLinesCount,
@@ -111,7 +116,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		"basis", basis,
 	)
 
-	lineRows, err := h.all(`
+	lineRows, err := rdr.all(`
         SELECT
           line_code as lineCode,
           COUNT(*) as visitCount,
@@ -150,7 +155,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		))
 	}
 
-	hourRows, err := h.all(`
+	hourRows, err := rdr.all(`
         SELECT
           madrid_hour(`+tsCol+`) as hourStr,
           COUNT(*) as visitCount,
@@ -184,7 +189,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		))
 	}
 
-	worstRows, err := h.all(`
+	worstRows, err := rdr.all(`
         SELECT
           stop_name as stopName,
           COUNT(DISTINCT line_code) as linesCount,
@@ -229,7 +234,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		}
 	}
 	scheduledServiceHours := float64(len(scheduled))
-	feedRows, err := h.all(`
+	feedRows, err := rdr.all(`
         SELECT DISTINCT substr(madrid_datetime(`+tsCol+`), 1, 13) as hourKey
         FROM `+tbl+`
         WHERE `+tsCol+` >= ? AND `+tsCol+` < ? AND `+validDelaySQL+scopeSQL+serviceSQL+`

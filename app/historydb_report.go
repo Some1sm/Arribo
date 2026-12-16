@@ -205,11 +205,17 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	now := float64(nowMs())
 	cutoff := now - hb*3600*1000
 
-	sf, err := h.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"visits", "logs"}})
+	r, err := h.acquireReader()
 	if err != nil {
 		return nil, err
 	}
-	hv, err := h.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL+sf.visits, cutoff)
+	defer r.close()
+
+	sf, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"visits", "logs"}})
+	if err != nil {
+		return nil, err
+	}
+	hv, err := r.get("SELECT COUNT(*) as c FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL+sf.visits, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +236,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	}
 	where := `WHERE ` + tsCol + ` >= ? AND ` + validDelaySQL + scopeSQL + serviceSQL
 
-	sum, err := h.get(`
+	sum, err := r.get(`
         SELECT
           COUNT(*) as totalRecordedArrivals,
           COUNT(DISTINCT line_code) as monitoredLinesCount,
@@ -254,7 +260,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	totalArrivals := jsNumber(or(sum.Get("totalRecordedArrivals"), 0.0))
 	nonRealtimeSamples := jsNumber(or(sum.Get("nonRealtimeSamples"), 0.0))
 
-	delayedRows, err := h.all(`
+	delayedRows, err := r.all(`
         SELECT
           line_code as lineCode,
           `+agencyCol+` as agency,
@@ -324,7 +330,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	if useVisits {
 		groupBy = "1"
 	}
-	agencyRows, err := h.all(`
+	agencyRows, err := r.all(`
         SELECT
           `+agencyCol+` as agency,
           COUNT(*) as totalSamples,
@@ -369,7 +375,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		}
 	}
 
-	stopHourlyRows, err := h.all(`
+	stopHourlyRows, err := r.all(`
         SELECT
           madrid_hour(`+tsCol+`) as hourOfDay,
           `+stopIDCol+` as stopId,
@@ -398,7 +404,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		hourlyStopsMap[hk] = append(hourlyStopsMap[hk], r)
 	}
 
-	allStopsRows, err := h.all(`
+	allStopsRows, err := r.all(`
         SELECT
           `+stopIDCol+` as stopId,
           `+lineIDCol+` as recordedLineId,
@@ -510,7 +516,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		totalMonitoredCount = math.Max(jsNumber(or(sum.Get("monitoredLinesCount"), 0.0)), float64(len(rankingMostDelayed)))
 	}
 
-	dbHourly, err := h.all(`
+	dbHourly, err := r.all(`
         SELECT
           madrid_hour(`+tsCol+`) as hourOfDay,
           COUNT(*) as sampleCount,
@@ -746,7 +752,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		"byHour", []any{},
 	)
 	if useVisits {
-		if c, err := h.delayMeasurementComparison(cutoff, scopeSQL, serviceSQL); err == nil && c != nil {
+		if c, err := r.delayMeasurementComparison(cutoff, scopeSQL, serviceSQL); err == nil && c != nil {
 			comparison = c
 		}
 	}
@@ -795,9 +801,18 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	), nil
 }
 
+func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
+	r, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	return r.delayMeasurementComparison(cutoff, scopeSQL, serviceSQL)
+}
+
 // delayMeasurementComparison returns (nil, nil) when nothing was compared;
 // any error leaves the caller's default in place (the JS swallows it).
-func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
+func (r *dbReader) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
 	compWhere := `WHERE last_ts >= ? AND measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND ` + validDelaySQL + scopeSQL + serviceSQL
 	type compAgg struct {
 		comparedVisits      float64
@@ -859,7 +874,7 @@ func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, service
 	hourAggs := map[hourKey]*compAgg{}
 	var hourOrder []hourKey
 
-	err := h.each(`
+	err := r.each(`
               SELECT
                 UPPER(line_code) as lineCode,
                 madrid_hour(last_ts) as hour,
