@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -436,4 +440,433 @@ func TestMovRecordFansOutAllFollowedLines(t *testing.T) {
 			t.Errorf("line %d expected Live=true in p.obs[%d].Lines", id, stopID)
 		}
 	}
+}
+
+type movRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f movRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func swapMovHTTP(t *testing.T, rt http.RoundTripper) {
+	t.Helper()
+	prev := movHTTP
+	movHTTP = &http.Client{Transport: rt}
+	t.Cleanup(func() { movHTTP = prev })
+}
+
+func movResp(status int, body string, hdr http.Header) *http.Response {
+	if hdr == nil {
+		hdr = http.Header{}
+	}
+	return &http.Response{
+		StatusCode: status,
+		Header:     hdr,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+type movZeroReader struct {
+	rem int
+}
+
+func (r *movZeroReader) Read(p []byte) (int, error) {
+	if r.rem <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if n > r.rem {
+		n = r.rem
+	}
+	clear(p[:n])
+	r.rem -= n
+	return n, nil
+}
+
+type movErrReader struct {
+	err error
+}
+
+func (r movErrReader) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
+func TestMovPollerEffectiveGapLocked(t *testing.T) {
+	p := &movPoller{}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	// Zero or negative minGap falls back to movMinGap.
+	for _, mg := range []time.Duration{0, -5 * time.Second} {
+		p.minGap = mg
+		for i := 0; i < 20; i++ {
+			g := p.effectiveGapLocked()
+			if g < movMinGap || g >= movMinGap+movGapJitterMs*time.Millisecond {
+				t.Fatalf("minGap=%v: effectiveGapLocked()=%v out of [%v, %v)", mg, g, movMinGap, movMinGap+movGapJitterMs*time.Millisecond)
+			}
+		}
+	}
+
+	// Positive minGap is preserved plus [0, movGapJitterMs) jitter.
+	p.minGap = 22 * time.Second
+	for i := 0; i < 20; i++ {
+		g := p.effectiveGapLocked()
+		if g < 22*time.Second || g >= 22*time.Second+movGapJitterMs*time.Millisecond {
+			t.Fatalf("minGap=22s: effectiveGapLocked()=%v out of [22s, 24s)", g)
+		}
+	}
+}
+
+func TestMovPollerThrottledBackoffAndMinGapGrowth(t *testing.T) {
+	p := &movPoller{
+		minGap:   movMinGap,
+		okStreak: 3,
+	}
+
+	wantBackoffs := []time.Duration{
+		1 * time.Minute,
+		2 * time.Minute,
+		4 * time.Minute,
+		8 * time.Minute,
+		10 * time.Minute,
+		10 * time.Minute,
+	}
+	wantMinGaps := []time.Duration{
+		22 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+	}
+
+	for i := range wantBackoffs {
+		before := time.Now()
+		p.throttled()
+		after := time.Now()
+
+		if p.backoff != wantBackoffs[i] {
+			t.Fatalf("step %d: backoff=%v, want %v", i, p.backoff, wantBackoffs[i])
+		}
+		if p.minGap != wantMinGaps[i] {
+			t.Fatalf("step %d: minGap=%v, want %v", i, p.minGap, wantMinGaps[i])
+		}
+		if p.okStreak != 0 {
+			t.Fatalf("step %d: okStreak=%d, want 0", i, p.okStreak)
+		}
+		if p.stats.Throttled != i+1 {
+			t.Fatalf("step %d: stats.Throttled=%d, want %d", i, p.stats.Throttled, i+1)
+		}
+		if p.lastThrottle.Before(before) || p.lastThrottle.After(after) {
+			t.Fatalf("step %d: lastThrottle=%v not in [%v, %v]", i, p.lastThrottle, before, after)
+		}
+		if !p.until.Equal(p.throttledUntil) {
+			t.Fatalf("step %d: until=%v != throttledUntil=%v", i, p.until, p.throttledUntil)
+		}
+		if p.until.Before(before.Add(wantBackoffs[i])) || p.until.After(after.Add(wantBackoffs[i])) {
+			t.Fatalf("step %d: until=%v out of expected range", i, p.until)
+		}
+	}
+}
+
+func TestMovPollerOkHysteresisRecovery(t *testing.T) {
+	// With backoff == 0, ok() only records LastOK and increments okStreak.
+	p := &movPoller{minGap: movMinGap}
+	p.ok()
+	if p.stats.LastOK.IsZero() || p.okStreak != 1 || p.backoff != 0 {
+		t.Fatalf("clean ok: lastOK=%v streak=%d backoff=%v", p.stats.LastOK, p.okStreak, p.backoff)
+	}
+
+	// While within the 10x quiet window, even 6 clean answers do NOT reset backoff or minGap.
+	p.backoff = movBackoffMin
+	p.minGap = 22 * time.Second
+	p.okStreak = 0
+	p.lastThrottle = time.Now().Add(-5 * movBackoffMin)
+	for i := 1; i <= 6; i++ {
+		p.ok()
+		if p.backoff != movBackoffMin || p.minGap != 22*time.Second {
+			t.Fatalf("within quiet window hit %d: unexpectedly cleared backoff=%v minGap=%v", i, p.backoff, p.minGap)
+		}
+		if p.okStreak != i {
+			t.Fatalf("within quiet window hit %d: okStreak=%d", i, p.okStreak)
+		}
+	}
+
+	// Once past 10x quiet window, 1..4 clean answers keep backoff; the 5th resets it.
+	p.okStreak = 0
+	p.lastThrottle = time.Now().Add(-(10*movBackoffMin + time.Second))
+	for i := 1; i <= 4; i++ {
+		p.ok()
+		if p.backoff != movBackoffMin || p.minGap != 22*time.Second {
+			t.Fatalf("quiet hit %d: cleared prematurely backoff=%v minGap=%v", i, p.backoff, p.minGap)
+		}
+		if p.okStreak != i {
+			t.Fatalf("quiet hit %d: okStreak=%d, want %d", i, p.okStreak, i)
+		}
+	}
+	p.ok()
+	if p.backoff != 0 || p.okStreak != 0 || p.minGap != movMinGap {
+		t.Fatalf("5th quiet hit did not reset: backoff=%v okStreak=%d minGap=%v", p.backoff, p.okStreak, p.minGap)
+	}
+
+	// Zero lastThrottle also counts as quiet after 5 clean hits.
+	p.backoff = 2 * time.Minute
+	p.minGap = movMaxMinGap
+	p.okStreak = 0
+	p.lastThrottle = time.Time{}
+	for i := 0; i < 4; i++ {
+		p.ok()
+	}
+	if p.backoff == 0 {
+		t.Fatalf("zero lastThrottle cleared before 5 hits")
+	}
+	p.ok()
+	if p.backoff != 0 || p.okStreak != 0 || p.minGap != movMinGap {
+		t.Fatalf("zero lastThrottle 5th hit did not reset: backoff=%v okStreak=%d minGap=%v", p.backoff, p.okStreak, p.minGap)
+	}
+}
+
+func TestMovPollerFailed(t *testing.T) {
+	p := &movPoller{minGap: movMinGap}
+	before := time.Now()
+	p.failed(errors.New("dial tcp timeout"))
+	if p.stats.Errors != 1 || p.stats.LastError == "" {
+		t.Fatalf("failed stats: errors=%d lastError=%q", p.stats.Errors, p.stats.LastError)
+	}
+	if p.until.Before(before.Add(movBackoffMin)) {
+		t.Fatalf("failed did not advance until by movBackoffMin: until=%v before=%v", p.until, before)
+	}
+
+	// A later until must not be shrunk by failed().
+	later := time.Now().Add(5 * time.Minute)
+	p.until = later
+	p.failed(errors.New("second error"))
+	if p.stats.Errors != 2 || !p.until.Equal(later) {
+		t.Fatalf("failed shrank later until: errors=%d until=%v want=%v", p.stats.Errors, p.until, later)
+	}
+}
+
+func TestMovPollerDoGet(t *testing.T) {
+	t.Run("200_updates_gap_and_headers", func(t *testing.T) {
+		var gotURL, gotUA, gotAccept string
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			gotURL = req.URL.String()
+			gotUA = req.Header.Get("User-Agent")
+			gotAccept = req.Header.Get("Accept")
+			return movResp(http.StatusOK, `{"ok":true}`, nil), nil
+		}))
+
+		p := &movPoller{minGap: movMinGap}
+		before := time.Now()
+		body, err := p.doGet(context.Background(), "/api/test", true)
+		if err != nil {
+			t.Fatalf("doGet 200: %v", err)
+		}
+		if string(body) != `{"ok":true}` {
+			t.Fatalf("body=%q", string(body))
+		}
+		if gotURL != movBase+"/api/test" || gotUA != movUserAgent || gotAccept != "application/json" {
+			t.Fatalf("request mismatch: url=%q ua=%q accept=%q", gotURL, gotUA, gotAccept)
+		}
+		if p.stats.Requests != 1 {
+			t.Fatalf("requests=%d, want 1", p.stats.Requests)
+		}
+		if p.until.Before(before.Add(movMinGap)) {
+			t.Fatalf("updateMinGap=true did not advance until: %v", p.until)
+		}
+
+		// updateMinGap=false must not touch until.
+		p2 := &movPoller{minGap: movMinGap}
+		if _, err := p2.doGet(context.Background(), "/api/test", false); err != nil {
+			t.Fatalf("doGet 200 no-gap: %v", err)
+		}
+		if !p2.until.IsZero() || p2.stats.Requests != 1 {
+			t.Fatalf("updateMinGap=false altered until=%v requests=%d", p2.until, p2.stats.Requests)
+		}
+	})
+
+	t.Run("429_retry_after_parsing_and_clamping", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			retryAfter  string
+			wantMinWait time.Duration
+			wantMaxWait time.Duration
+		}{
+			{"valid_seconds", "120", 119 * time.Second, 125 * time.Second},
+			{"clamped_to_max", "9999", movBackoffMax - time.Second, movBackoffMax + 5*time.Second},
+			{"missing_falls_back", "", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"invalid_http_date_falls_back", "Wed, 21 Oct 2026 07:28:00 GMT", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"zero_falls_back", "0", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"negative_falls_back", "-15", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					h := http.Header{}
+					if tc.retryAfter != "" {
+						h.Set("Retry-After", tc.retryAfter)
+					}
+					return movResp(http.StatusTooManyRequests, "slow down", h), nil
+				}))
+				p := &movPoller{minGap: movMinGap}
+				before := time.Now()
+				_, err := p.doGet(context.Background(), "/api/429", false)
+				if !errors.Is(err, errMovRateLimited) {
+					t.Fatalf("got err=%v, want errMovRateLimited", err)
+				}
+				dUntil := p.until.Sub(before)
+				dThrottled := p.throttledUntil.Sub(before)
+				if dUntil < tc.wantMinWait || dUntil > tc.wantMaxWait {
+					t.Fatalf("until delta=%v not in [%v, %v]", dUntil, tc.wantMinWait, tc.wantMaxWait)
+				}
+				if dThrottled < tc.wantMinWait || dThrottled > tc.wantMaxWait {
+					t.Fatalf("throttledUntil delta=%v not in [%v, %v]", dThrottled, tc.wantMinWait, tc.wantMaxWait)
+				}
+			})
+		}
+
+		// Does not shrink an already-later deadline.
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			h := http.Header{}
+			h.Set("Retry-After", "30")
+			return movResp(http.StatusTooManyRequests, "", h), nil
+		}))
+		later := time.Now().Add(8 * time.Minute)
+		p := &movPoller{minGap: movMinGap, until: later, throttledUntil: later}
+		if _, err := p.doGet(context.Background(), "/api/429", false); !errors.Is(err, errMovRateLimited) {
+			t.Fatalf("got err=%v, want errMovRateLimited", err)
+		}
+		if !p.until.Equal(later) || !p.throttledUntil.Equal(later) {
+			t.Fatalf("429 shrank later deadlines: until=%v throttledUntil=%v want=%v", p.until, p.throttledUntil, later)
+		}
+	})
+
+	t.Run("non_200_transport_and_body_limits", func(t *testing.T) {
+		// Non-200 HTTP error.
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusServiceUnavailable, "unavailable", nil), nil
+		}))
+		p := &movPoller{minGap: movMinGap}
+		if _, err := p.doGet(context.Background(), "/api/503", false); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+			t.Fatalf("expected HTTP 503 error, got %v", err)
+		}
+
+		// Transport error.
+		boom := errors.New("connection reset")
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, boom
+		}))
+		if _, err := p.doGet(context.Background(), "/api/err", false); !errors.Is(err, boom) {
+			t.Fatalf("expected transport error, got %v", err)
+		}
+
+		// 8 MiB body cap exceeded.
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(&movZeroReader{rem: (8 << 20) + 1}),
+			}, nil
+		}))
+		if _, err := p.doGet(context.Background(), "/api/big", false); err == nil || !strings.Contains(err.Error(), "exceeded") {
+			t.Fatalf("expected 8 MiB exceeded error, got %v", err)
+		}
+
+		// Body read error.
+		readBoom := errors.New("read interrupted")
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(movErrReader{err: readBoom}),
+			}, nil
+		}))
+		if _, err := p.doGet(context.Background(), "/api/readerr", false); !errors.Is(err, readBoom) {
+			t.Fatalf("expected read error, got %v", err)
+		}
+
+		// Invalid URL path fails NewRequestWithContext.
+		if _, err := p.doGet(context.Background(), "/\x7f", false); err == nil {
+			t.Fatalf("expected invalid URL error")
+		}
+	})
+}
+
+func TestMovPollerGetAndGetInteractive(t *testing.T) {
+	t.Run("get_immediate_and_canceled_wait", func(t *testing.T) {
+		calls := 0
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return movResp(http.StatusOK, "ok", nil), nil
+		}))
+
+		p := &movPoller{minGap: movMinGap}
+		before := time.Now()
+		body, err := p.get(context.Background(), "/api/bg")
+		if err != nil || string(body) != "ok" || calls != 1 {
+			t.Fatalf("get immediate: body=%q err=%v calls=%d", string(body), err, calls)
+		}
+		if p.until.Before(before.Add(movMinGap)) {
+			t.Fatalf("get did not advance until: %v", p.until)
+		}
+
+		// Canceled context during wait must return immediately without HTTP call.
+		p.until = time.Now().Add(5 * time.Minute)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := p.get(ctx, "/api/bg"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("get canceled wait: got %v, want context.Canceled", err)
+		}
+		if calls != 1 {
+			t.Fatalf("canceled get should not have called movHTTP (calls=%d)", calls)
+		}
+	})
+
+	t.Run("getInteractive_fast_fail_immediate_and_canceled", func(t *testing.T) {
+		calls := 0
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return movResp(http.StatusOK, "live", nil), nil
+		}))
+
+		// Fast-fail when throttledUntil is in the future.
+		p := &movPoller{
+			minGap:         movMinGap,
+			throttledUntil: time.Now().Add(time.Minute),
+		}
+		if _, err := p.getInteractive(context.Background(), "/api/click"); !errors.Is(err, errMovThrottled) {
+			t.Fatalf("throttled getInteractive: got %v, want errMovThrottled", err)
+		}
+		if calls != 0 {
+			t.Fatalf("throttled getInteractive should not call movHTTP (calls=%d)", calls)
+		}
+
+		// Clear throttle: immediate call succeeds and sets interactiveUntil (~800ms),
+		// leaving background until untouched even if background until is far in the future.
+		bgUntil := time.Now().Add(10 * time.Second)
+		p.throttledUntil = time.Time{}
+		p.until = bgUntil
+		before := time.Now()
+		body, err := p.getInteractive(context.Background(), "/api/click")
+		if err != nil || string(body) != "live" || calls != 1 {
+			t.Fatalf("getInteractive ok: body=%q err=%v calls=%d", string(body), err, calls)
+		}
+		if p.interactiveUntil.Before(before.Add(750 * time.Millisecond)) {
+			t.Fatalf("interactiveUntil not advanced by ~800ms: %v", p.interactiveUntil.Sub(before))
+		}
+		if !p.until.Equal(bgUntil) {
+			t.Fatalf("getInteractive modified background until: got %v want %v", p.until, bgUntil)
+		}
+
+		// Canceled context while waiting on interactiveUntil returns immediately without HTTP call.
+		p.interactiveUntil = time.Now().Add(5 * time.Minute)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := p.getInteractive(ctx, "/api/click"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("getInteractive canceled wait: got %v, want context.Canceled", err)
+		}
+		if calls != 1 {
+			t.Fatalf("canceled getInteractive should not call movHTTP (calls=%d)", calls)
+		}
+	})
 }

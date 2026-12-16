@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -306,5 +308,258 @@ func TestMovAmbGpsStopDepsSuppressesSameScheduledTripEvenOver3MinGap(t *testing.
 	ambDeps, _ := movAmbGpsStopDeps(p, 53, "C-10", 7001, routes, claimed, now)
 	if len(ambDeps) != 0 {
 		t.Fatalf("expected AMB estimate matching already-claimed 17:15 slot to be suppressed, got %s", toJSON(ambDeps))
+	}
+}
+
+func resetMovOnDemandCache(t *testing.T) {
+	t.Helper()
+	movOnDemandMu.Lock()
+	prev := movOnDemandCache
+	movOnDemandCache = map[int]movOnDemandEntry{}
+	movOnDemandMu.Unlock()
+	t.Cleanup(func() {
+		movOnDemandMu.Lock()
+		movOnDemandCache = prev
+		movOnDemandMu.Unlock()
+	})
+}
+
+func TestMovFetchStopLiveCacheThrottleAndEviction(t *testing.T) {
+	resetMovOnDemandCache(t)
+
+	// Nil poller or nil context returns false without hitting HTTP.
+	if etas, at, ok := movFetchStopLive(context.Background(), nil, nil, 53, 7201, time.Now()); ok || etas != nil || !at.IsZero() {
+		t.Fatalf("nil poller: got ok=%v etas=%v at=%v", ok, etas, at)
+	}
+	p := &movPoller{
+		lineIDs: []int{53},
+		preds:   map[[3]int]movPrediction{},
+		obs:     map[int]movStopObs{},
+		minGap:  movMinGap,
+	}
+	if _, _, ok := movFetchStopLive(nil, p, nil, 53, 7201, time.Now()); ok {
+		t.Fatalf("nil context should return ok=false")
+	}
+
+	// Fresh HTTP 200 fetch caches result, records into poller, and serves 30s cache hit.
+	calls := 0
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return movResp(http.StatusOK, movTestTwoBuses, nil), nil
+	}))
+	s := &movStatic{
+		Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{
+			53: {{LineID: 53, Trayecto: 2, Dest: "MATARÓ", Stops: []movStop{{ID: 7201, Name: "Stop A", Km: 1}}}},
+		},
+	}
+	now := time.Now()
+	etas, fetchedAt, ok := movFetchStopLive(context.Background(), p, s, 53, 7201, now)
+	if !ok || len(etas) != 1 || fetchedAt.IsZero() || calls != 1 {
+		t.Fatalf("fresh fetch: ok=%v len=%d calls=%d", ok, len(etas), calls)
+	}
+	if p.okStreak != 1 {
+		t.Fatalf("expected p.ok() to increment okStreak to 1, got %d", p.okStreak)
+	}
+	if _, recorded := p.preds[[3]int{53, 2, 7201}]; !recorded {
+		t.Fatalf("expected p.record to populate p.preds for stop 7201")
+	}
+
+	// Mutate returned slice and verify 30s cache hit returns an unmodified clone without HTTP call.
+	etas[0].EtaSec[0] = -999
+	etas2, fetchedAt2, ok := movFetchStopLive(context.Background(), p, s, 53, 7201, now)
+	if !ok || calls != 1 || !fetchedAt2.Equal(fetchedAt) || etas2[0].EtaSec[0] < 0 {
+		t.Fatalf("cache hit: ok=%v calls=%d eta=%v", ok, calls, etas2)
+	}
+
+	// Placeholder response escalates throttle via p.throttled().
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return movResp(http.StatusOK, movTestPlaceholder, nil), nil
+	}))
+	p.interactiveUntil = time.Time{}
+	if _, _, ok := movFetchStopLive(context.Background(), p, s, 53, 7202, now); ok {
+		t.Fatalf("placeholder should return ok=false")
+	}
+	if p.stats.Throttled != 1 || p.backoff != movBackoffMin || time.Now().After(p.throttledUntil) {
+		t.Fatalf("placeholder did not escalate throttle: throttled=%d backoff=%v throttledUntil=%v", p.stats.Throttled, p.backoff, p.throttledUntil)
+	}
+
+	// Subsequent call while throttled fast-fails in getInteractive and calls p.failed().
+	callsBefore := calls
+	if _, _, ok := movFetchStopLive(context.Background(), p, s, 53, 7203, now); ok {
+		t.Fatalf("throttled gate should return ok=false")
+	}
+	if calls != callsBefore || p.stats.Errors != 1 {
+		t.Fatalf("throttled gate: calls=%d (want %d) errors=%d (want 1)", calls, callsBefore, p.stats.Errors)
+	}
+
+	// Canceled context error must NOT increment p.stats.Errors.
+	p.throttledUntil = time.Time{}
+	p.interactiveUntil = time.Now().Add(5 * time.Minute)
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, ok := movFetchStopLive(cctx, p, s, 53, 7204, now); ok {
+		t.Fatalf("canceled context should return ok=false")
+	}
+	if p.stats.Errors != 1 {
+		t.Fatalf("canceled context should not call p.failed: errors=%d", p.stats.Errors)
+	}
+
+	// Non-placeholder parse error (invalid JSON) calls p.failed().
+	p.interactiveUntil = time.Time{}
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return movResp(http.StatusOK, `not-json`, nil), nil
+	}))
+	if _, _, ok := movFetchStopLive(context.Background(), p, s, 53, 7205, now); ok {
+		t.Fatalf("invalid JSON should return ok=false")
+	}
+	if p.stats.Errors != 2 {
+		t.Fatalf("invalid JSON should call p.failed: errors=%d, want 2", p.stats.Errors)
+	}
+
+	// Cache eviction over 256 entries: expired entries evicted first.
+	movOnDemandMu.Lock()
+	movOnDemandCache = map[int]movOnDemandEntry{}
+	expiredAt := time.Now().Add(-movOnDemandTTL - time.Second)
+	for i := 1; i <= 257; i++ {
+		at := time.Now()
+		if i <= 10 {
+			at = expiredAt
+		}
+		movOnDemandCache[10000+i] = movOnDemandEntry{at: at}
+	}
+	movOnDemandMu.Unlock()
+
+	p.interactiveUntil = time.Time{}
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return movResp(http.StatusOK, movTestTwoBuses, nil), nil
+	}))
+	if _, _, ok := movFetchStopLive(context.Background(), p, nil, 53, 20001, now); !ok {
+		t.Fatalf("eviction (expired) fetch failed")
+	}
+	movOnDemandMu.Lock()
+	if _, stillThere := movOnDemandCache[10001]; stillThere {
+		movOnDemandMu.Unlock()
+		t.Fatalf("expected expired cache entry 10001 to be evicted")
+	}
+	// Now fill 257 fresh entries with distinct timestamps to exercise oldest-entry eviction.
+	movOnDemandCache = map[int]movOnDemandEntry{}
+	baseFresh := time.Now().Add(-10 * time.Second)
+	for i := 0; i < 257; i++ {
+		movOnDemandCache[30000+i] = movOnDemandEntry{at: baseFresh.Add(time.Duration(i) * time.Millisecond)}
+	}
+	movOnDemandMu.Unlock()
+
+	p.interactiveUntil = time.Time{}
+	if _, _, ok := movFetchStopLive(context.Background(), p, nil, 53, 20002, now); !ok {
+		t.Fatalf("eviction (oldest) fetch failed")
+	}
+	movOnDemandMu.Lock()
+	_, oldestPresent := movOnDemandCache[30000]
+	_, newPresent := movOnDemandCache[20002]
+	movOnDemandMu.Unlock()
+	if oldestPresent || !newPresent {
+		t.Fatalf("oldest eviction failed: oldestPresent=%v newPresent=%v", oldestPresent, newPresent)
+	}
+}
+
+func TestMovStopDeparturesLiveAndDegradedFallbacks(t *testing.T) {
+	resetMovOnDemandCache(t)
+	prevLive := movLive.Load()
+	t.Cleanup(func() { movLive.Store(prevLive) })
+
+	// Synthetic line/stops so bundled gencatData does not interfere with fallback assertions.
+	const (
+		lineID   = 953
+		lineCode = "T-10"
+		stopA    = 99001
+		stopMid  = 99002
+		stopB    = 99003
+	)
+	routes := []movRoute{{
+		LineID:   lineID,
+		Trayecto: 1,
+		Dest:     "MATARÓ",
+		Stops: []movStop{
+			{ID: stopA, Name: "Origin", Km: 0},
+			{ID: stopMid, Name: "Mid", Km: 0.2},
+			{ID: stopB, Name: "End", Km: 10.0},
+		},
+	}}
+	static := &movStatic{
+		Lines:  map[int]movLine{lineID: {ID: lineID, Code: lineCode}},
+		Routes: map[int][]movRoute{lineID: routes},
+	}
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+
+	// 1. Live on-demand success returns real-time departure and clears note.
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return movResp(http.StatusOK, `[{"idLinea":953,"desc_linea":"T-10","trayectos":{"Mataró":[{"minutos":"05 min 00.0 s","adaptada":null,"real":"S"}]}}]`, nil), nil
+	}))
+	p := &movPoller{
+		lineIDs: []int{lineID},
+		preds:   map[[3]int]movPrediction{},
+		obs:     map[int]movStopObs{},
+		minGap:  movMinGap,
+	}
+	p.snap.Store(&movSnapshot{Static: static, Lines: []int{lineID}, Preds: map[[3]int]movPrediction{}})
+	movLive.Store(p)
+
+	res := movStopDepartures(context.Background(), rtLineStop{ID: "99001", Name: "Origin"}, lineCode, "both", now)
+	deps := res.Get("departures").([]any)
+	if len(deps) != 1 || res.Get("note") != nil {
+		t.Fatalf("live path: want 1 dep and nil note, got len=%d note=%v", len(deps), res.Get("note"))
+	}
+	if !truthy(deps[0].(*Obj).Get("isRealTime")) {
+		t.Fatalf("live path: expected isRealTime=true, got %s", toJSON(deps[0]))
+	}
+
+	// 2. Live fetch fails (poller throttled) -> falls back to fresh background snapshot prediction.
+	resetMovOnDemandCache(t)
+	p.throttledUntil = time.Now().Add(time.Minute)
+	p.snap.Store(&movSnapshot{
+		Static: static,
+		Lines:  []int{lineID},
+		Preds: map[[3]int]movPrediction{
+			{lineID, 1, stopA}: {LineID: lineID, Trayecto: 1, StopID: stopA, EtaSec: []float64{10 * 60}, At: now.Add(-1 * time.Minute)},
+		},
+	})
+	res = movStopDepartures(context.Background(), rtLineStop{ID: "99001", Name: "Origin"}, lineCode, "both", now)
+	deps = res.Get("departures").([]any)
+	if len(deps) != 1 || res.Get("note") != nil {
+		t.Fatalf("snapshot fallback: want 1 dep and nil note, got len=%d note=%v", len(deps), res.Get("note"))
+	}
+	if !truthy(deps[0].(*Obj).Get("isRealTime")) || deps[0].(*Obj).Num("minutesAway") != 9 {
+		t.Fatalf("snapshot fallback dep mismatch: %s", toJSON(deps[0]))
+	}
+
+	// 3. Stale snapshot prediction (> movObsMaxAge) is skipped; sampled stop gets note="no_tracked_bus".
+	p.snap.Store(&movSnapshot{
+		Static: static,
+		Lines:  []int{lineID},
+		Preds: map[[3]int]movPrediction{
+			{lineID, 1, stopA}: {LineID: lineID, Trayecto: 1, StopID: stopA, EtaSec: []float64{10 * 60}, At: now.Add(-movObsMaxAge - time.Minute)},
+		},
+	})
+	res = movStopDepartures(context.Background(), rtLineStop{ID: "99001", Name: "Origin"}, lineCode, "both", now)
+	deps = res.Get("departures").([]any)
+	if len(deps) != 0 || jsString(res.Get("note")) != "no_tracked_bus" {
+		t.Fatalf("stale snapshot: want 0 deps and note=no_tracked_bus, got len=%d note=%v", len(deps), res.Get("note"))
+	}
+
+	// 4. Failed live fetch + no snapshot prediction -> falls back to rolling 24h schedule cache (p.sched).
+	sched := newMovSchedStore(t.TempDir())
+	sched.record(stopMid, []movStopETA{
+		{LineID: lineID, Dest: "MATARÓ", Sched: []string{"10:25"}},
+	}, now)
+	p.sched = sched
+	res = movStopDepartures(context.Background(), rtLineStop{ID: "99002", Name: "Mid"}, lineCode, "both", now)
+	deps = res.Get("departures").([]any)
+	if len(deps) != 1 || res.Get("note") != nil {
+		t.Fatalf("sched fallback: want 1 dep and nil note, got len=%d note=%v", len(deps), res.Get("note"))
+	}
+	if !truthy(deps[0].(*Obj).Get("isTheoretical")) || jsString(deps[0].(*Obj).Get("departureTime")) != "10:25" {
+		t.Fatalf("sched fallback dep mismatch: %s", toJSON(deps[0]))
 	}
 }
