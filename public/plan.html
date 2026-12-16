@@ -44,17 +44,19 @@
       </a>
 
       <div class="header-actions">
-        <!-- Back to Main Map -->
-        <a href="/" class="btn-header-nav map-btn" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="plan.navMapTitle" style="text-decoration:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
-          <span data-i18n="plan.navMap">Mapa general</span>
-        </a>
+        <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
+          <!-- Back to Main Map -->
+          <a href="/" class="btn-header-nav map-btn" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="plan.navMapTitle" style="text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
+            <span data-i18n="plan.navMap">Mapa general</span>
+          </a>
 
-        <!-- Journalism & Delay Analytics Link -->
-        <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" title="Veure anàlisi de retards històrics, puntualitat i dades" data-i18n-title="plan.navDadesTitle" style="text-decoration:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-          <span data-i18n="plan.navDades">Dades</span>
-        </a>
+          <!-- Journalism & Delay Analytics Link -->
+          <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" title="Veure anàlisi de retards històrics, puntualitat i dades" data-i18n-title="plan.navDadesTitle" style="text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span data-i18n="plan.navDades">Dades</span>
+          </a>
+        </nav>
 
         <!-- Theme Toggle Button -->
         <select class="lang-select" data-lang-picker aria-label="Idioma"></select>

@@ -45,17 +45,19 @@
       </a>
 
       <div class="header-actions">
-        <!-- Back to Main Map -->
-        <a href="/" class="btn-header-nav map-btn" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="dades.navMapTitle" style="text-decoration:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
-          <span data-i18n="dades.navMap">Mapa general</span>
-        </a>
+        <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
+          <!-- Back to Main Map -->
+          <a href="/" class="btn-header-nav map-btn" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="dades.navMapTitle" style="text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
+            <span data-i18n="dades.navMap">Mapa general</span>
+          </a>
 
-        <!-- Journey Planner Navigation Button -->
-        <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" title="Com anar-hi: Planificador de viatges A a B" data-i18n-title="dades.navPlannerTitle" style="text-decoration:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-          <span data-i18n="dades.navPlanner">Com anar-hi</span>
-        </a>
+          <!-- Journey Planner Navigation Button -->
+          <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" title="Com anar-hi: Planificador de viatges A a B" data-i18n-title="dades.navPlannerTitle" style="text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span data-i18n="dades.navPlanner">Com anar-hi</span>
+          </a>
+        </nav>
 
         <!-- Theme Toggle Button -->
         <select class="lang-select" data-lang-picker aria-label="Idioma"></select>
@@ -128,7 +130,7 @@
     <!-- View Switcher, Timeframe Selector & CSV Download Toolbar -->
     <div class="observatori-toolbar">
       <div class="pill-group dades-view-tabs" id="dades-view-tabs" role="tablist" aria-label="Vista de l'observatori" data-i18n-aria-label="dades.viewTabsAria">
-        <button type="button" class="pill line-filter-tab active is-active" data-view="overview" role="tab" aria-selected="true" aria-controls="journalism-content-container" tabindex="0" title="Resum general i comparativa d'operadors" data-i18n-title="dades.viewOverviewTitle">
+        <button type="button" class="pill line-filter-tab active is-active" id="tab-dades-overview" data-view="overview" role="tab" aria-selected="true" aria-controls="journalism-content-container" tabindex="0" title="Resum general i comparativa d'operadors" data-i18n-title="dades.viewOverviewTitle">
           <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7"></rect>
             <rect x="14" y="3" width="7" height="7"></rect>
@@ -138,7 +140,7 @@
           <span class="tab-text-full" data-i18n="dades.viewOverview">Resum</span>
           <span class="tab-text-compact" data-i18n="dades.viewOverview">Resum</span>
         </button>
-        <button type="button" class="pill line-filter-tab" data-view="rankings" role="tab" aria-selected="false" aria-controls="journalism-content-container" tabindex="-1" title="Rànquing de línies i parades més afectades" data-i18n-title="dades.viewRankingsTitle">
+        <button type="button" class="pill line-filter-tab" id="tab-dades-rankings" data-view="rankings" role="tab" aria-selected="false" aria-controls="journalism-content-container" tabindex="-1" title="Rànquing de línies i parades més afectades" data-i18n-title="dades.viewRankingsTitle">
           <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="8" y1="6" x2="21" y2="6"></line>
             <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -150,7 +152,7 @@
           <span class="tab-text-full" data-i18n="dades.viewRankings">Línies i Parades</span>
           <span class="tab-text-compact" data-i18n="dades.viewRankingsCompact">Línies</span>
         </button>
-        <button type="button" class="pill line-filter-tab" data-view="signal" role="tab" aria-selected="false" aria-controls="gps-gaps-section" tabindex="-1" title="Estat dels canals i mapa de pèrdues de GPS" data-i18n-title="dades.viewSignalTitle">
+        <button type="button" class="pill line-filter-tab" id="tab-dades-signal" data-view="signal" role="tab" aria-selected="false" aria-controls="gps-gaps-section" tabindex="-1" title="Estat dels canals i mapa de pèrdues de GPS" data-i18n-title="dades.viewSignalTitle">
           <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
           </svg>
@@ -295,17 +297,20 @@
       </div>
     </section>
 
+    <!-- Concise live region for Observatory view/tab switches -->
+    <div id="dades-tab-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
     <!-- Termòmetre Infographic Scorecard Container -->
-    <div class="dades-bus-only" id="journalism-termometre-container" role="tabpanel" aria-live="polite" style="display:none; margin-bottom:1.5rem;"></div>
+    <div class="dades-bus-only" id="journalism-termometre-container" role="tabpanel" aria-labelledby="btn-observatori-termometre" style="display:none; margin-bottom:1.5rem;"></div>
 
     <!-- Incident Deep-Dive Inspector Container -->
-    <div class="dades-bus-only" id="journalism-incidents-container" role="tabpanel" aria-live="polite" style="display:none; margin-bottom:1.5rem;"></div>
+    <div class="dades-bus-only" id="journalism-incidents-container" role="tabpanel" aria-labelledby="btn-observatori-incidents" style="display:none; margin-bottom:1.5rem;"></div>
 
     <!-- Monthly Report Container (Plan 9.4) -->
-    <div id="journalism-monthly-container" class="journalism-monthly-section dades-bus-only" role="tabpanel" aria-live="polite" style="display:none; margin-bottom:1.5rem;"></div>
+    <div id="journalism-monthly-container" class="journalism-monthly-section dades-bus-only" role="tabpanel" aria-labelledby="btn-observatori-monthly" style="display:none; margin-bottom:1.5rem;"></div>
 
     <!-- Main Dynamic Analytics Container -->
-    <div id="journalism-content-container" role="tabpanel" style="min-height:320px;">
+    <div id="journalism-content-container" role="tabpanel" aria-labelledby="tab-dades-overview" style="min-height:320px;">
       <div style="text-align:center; padding:3rem; color:var(--text-muted);">
         <span class="loading-spinner-inline"></span> <span data-i18n="dades.loadingReport">Carregant informe de retards i puntualitat...</span>
       </div>
@@ -331,7 +336,7 @@
 
     <!-- After the delays: the GPS / signal loss map uses the report's period (24 h / 48 h / 7 dies) -->
     <!-- Where buses lose GPS or per-stop arrival signal -->
-    <section class="gps-gaps-card" id="gps-gaps-section" aria-labelledby="gps-gaps-title">
+    <section class="gps-gaps-card" id="gps-gaps-section" role="tabpanel" aria-labelledby="tab-dades-signal">
       <div class="gps-gaps-head">
         <div style="display:flex; align-items:center; gap:0.6rem;">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent-warning);" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>

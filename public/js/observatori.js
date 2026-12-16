@@ -181,7 +181,21 @@ class ObservatoriApp {
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     });
+    const contentPanel = document.getElementById?.('journalism-content-container');
+    if (contentPanel && (this.currentView === 'overview' || this.currentView === 'rankings')) {
+      contentPanel.setAttribute('aria-labelledby', this.currentView === 'rankings' ? 'tab-dades-rankings' : 'tab-dades-overview');
+    }
     this.syncCsvExportLinks();
+  }
+
+  announceTabChange(view) {
+    const statusEl = document.getElementById?.('dades-tab-status');
+    if (!statusEl) return;
+    const activeTab = document.querySelector?.(`#dades-view-tabs button[data-view="${view}"], #dades-view-tabs button[data-tab="${view}"]`);
+    const label = activeTab?.querySelector?.('.tab-text-full')?.textContent?.trim()
+      || activeTab?.textContent?.trim()
+      || view;
+    statusEl.textContent = label;
   }
 
   syncCsvExportLinks() {
@@ -204,6 +218,7 @@ class ObservatoriApp {
       this._incidentAbort?.abort();
     }
     this.currentView = view;
+    this.announceTabChange(view);
     if (view === 'termometre' || view === 'incidents' || view === 'monthly') {
       this.currentTab = view;
       this.syncToolbarUi();
@@ -2086,7 +2101,7 @@ class ObservatoriApp {
     const legend = [['good', this.t('ops.hourBandGood')], ['mid', this.t('ops.hourBandMid', { max: on })], ['bad', this.t('ops.hourBandBad', { max: on })]]
       .map(([tone, text]) => `<div class="hourly-legend-item"><span class="hourly-legend-dot op-fill-${tone}" aria-hidden="true"></span><span>${this.esc(text)}</span></div>`).join('');
     const title = inner ? this.t('dades.hourlyTitle') : this.t('dades.hourlyTitleOp', { op: op.shortName || op.agency });
-    const body = `<div class="hourly-chart-header"><h4 class="hourly-chart-title"><span>${this.esc(title)}</span></h4><div class="hourly-chart-legend">${legend}</div></div>
+    const body = `<div class="hourly-chart-header"><h3 class="hourly-chart-title"><span>${this.esc(title)}</span></h3><div class="hourly-chart-legend">${legend}</div></div>
       <div class="hourly-chart-container op-chart" role="img" aria-label="${this.esc(title)}">${cols.join('')}</div>`;
     return inner ? body : `<div class="hourly-delays-section dades-rail-hourly">${body}</div>`;
   }
@@ -2399,12 +2414,12 @@ class ObservatoriApp {
         return `<div class="hourly-bar-col" title="${this.esc(tip)}"><div class="hourly-bar-track"><span class="hourly-bar-val">${Math.round(pct)}%</span><div class="hourly-bar-fill op-fill-${tone}" data-bar-h="${Math.round(Math.max(6, pct))}"></div></div><span class="hourly-bar-label">${this.esc(lbl)}</span></div>`;
       }).join('');
       const trendTitle = this.t('dades.movDailyTitle', { max: onMax });
-      dailyHtml = `<div class="op-trend-block"><div class="hourly-chart-header"><h5 class="hourly-chart-title">${this.esc(trendTitle)}</h5></div><div class="hourly-chart-container op-chart is-trend" role="img" aria-label="${this.esc(trendTitle)}">${cols}</div></div>`;
+      dailyHtml = `<div class="op-trend-block"><div class="hourly-chart-header"><h4 class="hourly-chart-title">${this.esc(trendTitle)}</h4></div><div class="hourly-chart-container op-chart is-trend" role="img" aria-label="${this.esc(trendTitle)}">${cols}</div></div>`;
     }
 
     const distCard = (bucketHtml || dailyHtml) ? `
       <div class="observatori-table-container dades-mov-section">
-        <div class="observatori-table-header-row"><h4 class="observatori-table-title"><span>${this.esc(this.t('dades.movDistTitle'))}</span></h4></div>
+        <div class="observatori-table-header-row"><h3 class="observatori-table-title"><span>${this.esc(this.t('dades.movDistTitle'))}</span></h3></div>
         <div class="dades-mov-dist-body">${bucketHtml}${dailyHtml}</div>
       </div>` : '';
 
@@ -2437,7 +2452,7 @@ class ObservatoriApp {
     }).join('');
     return `
       <div class="observatori-table-container dades-mov-section">
-        <div class="observatori-table-header-row"><h4 class="observatori-table-title"><span>${this.esc(this.t('dades.movLinesTitle'))}</span></h4></div>
+        <div class="observatori-table-header-row"><h3 class="observatori-table-title"><span>${this.esc(this.t('dades.movLinesTitle'))}</span></h3></div>
         ${lines.length ? `<div class="observatori-table-wrapper"><table class="observatori-table"><caption class="sr-only">${this.esc(this.t('dades.movLinesTitle'))}</caption><thead><tr>
           <th class="sticky-col" scope="col">${this.esc(this.t('dades.colLine'))}</th><th scope="col">${this.esc(this.t('dades.movColRoutes'))}</th><th scope="col">${this.esc(this.t('dades.movColStops'))}</th><th scope="col">${this.esc(this.t('dades.movColBuses'))}</th><th scope="col">${this.esc(this.t('dades.movColAvgDelay'))}</th><th scope="col">${this.esc(this.t('dades.movColOnTime'))}</th><th scope="col"><span class="sr-only">${this.esc(this.t('dades.movOpen'))}</span></th>
         </tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="dades-mov-muted">${this.esc(this.t('dades.movNoLines'))}</p>`}
@@ -2867,9 +2882,9 @@ class ObservatoriApp {
             ${this.renderRailHourly(report.railOp || hourlyNetOp, true)}
           ` : `<div class="hourly-chart-header">
             <div class="dades-hourly-controls">
-              <h4 class="hourly-chart-title">
+              <h3 class="hourly-chart-title">
                 <span>${this.esc(this.t('dades.hourlyTitle'))}</span>
-              </h4>
+              </h3>
               ${hourlySelectHtml}
             </div>
             <div class="hourly-chart-legend">
@@ -2974,10 +2989,10 @@ class ObservatoriApp {
         return `
       <div class="observatori-table-container" style="margin-bottom:1.5rem;">
         <div class="observatori-table-header-row">
-          <h4 class="observatori-table-title">
+          <h3 class="observatori-table-title">
             <span>${this.esc(this.t('dades.linesTitle'))}</span>
             <span class="observatori-table-subtitle">${this.esc(this.t('dades.showingOf', { shown: displayedLines.length, total: totalLines }))}</span>
-          </h4>
+          </h3>
           <div class="observatori-filter-toolbar">
             ${totalLines > 15 ? `
             <div class="observatori-filter-group">
@@ -3201,10 +3216,10 @@ class ObservatoriApp {
         <div class="observatori-table-container" style="margin-bottom:1.5rem;">
           ${stopNoticeHtml}
           <div class="observatori-table-header-row">
-            <h4 class="observatori-table-title">
+            <h3 class="observatori-table-title">
               <span>${this.esc(this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'))}</span>
               <span class="observatori-table-subtitle">${this.esc(this.t('dades.showingOf', { shown: displayedWorstStops.length, total: totalWorst }))}</span>
-            </h4>
+            </h3>
             <div class="observatori-filter-toolbar">
               <div class="observatori-mode-toggle-group">
                 <button type="button" class="observatori-pill-btn ${!isAllStopsMode ? 'active' : ''}" data-toggle-stop-mode="bottlenecks" title="${this.esc(this.t('dades.btnBottlenecksTitle'))}">${this.esc(this.t('dades.btnBottlenecks'))}</button>
@@ -3267,9 +3282,9 @@ class ObservatoriApp {
       <!-- Ranking: Operators Performance -->
       <div class="observatori-table-container" style="margin-bottom:1.5rem;">
         <div class="observatori-table-header-row">
-          <h4 class="observatori-table-title">
+          <h3 class="observatori-table-title">
             <span style="display:flex; align-items:center; gap:0.4rem;">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</span>
-          </h4>
+          </h3>
           <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
         </div>
         ${agencies.length === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.opCompEmpty'))}</div>` : `
@@ -3386,7 +3401,7 @@ class ObservatoriApp {
       return `<td class="stop-heat-cell heat-${level}">${btn}</td>`;
     };
 
-    return `<section class="stop-hourly-section"><h4>${this.esc(this.t('dades.heatTitle'))}</h4>
+    return `<section class="stop-hourly-section"><h3>${this.esc(this.t('dades.heatTitle'))}</h3>
       <p>${this.t('dades.heatDesc')}</p>
       <p class="stop-heat-legend"><span class="heat-regular">${this.esc(this.t('dades.heatLegendLow'))}</span> <span class="heat-moderate">${this.esc(this.t('dades.heatLegendMid'))}</span> <span class="heat-late">${this.esc(this.t('dades.heatLegendHigh'))}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
       <div class="observatori-table-wrapper stop-heatmap-wrapper"><table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>${visibleHours.map(h => {
@@ -5804,7 +5819,7 @@ class ObservatoriApp {
         </div>
 
         <!-- Global KPIs -->
-        <h4 style="margin:1rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec1'))}</h4>
+        <h3 style="margin:1rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec1'))}</h3>
         <div class="monthly-kpi-grid">
           <div class="monthly-kpi-card">
             <div class="kpi-val">${(s.totalVisits || 0).toLocaleString(loc)}</div>
@@ -5833,7 +5848,7 @@ class ObservatoriApp {
         </div>
 
         <!-- Per Line Breakdown -->
-        <h4 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec2'))}</h4>
+        <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec2'))}</h3>
         <div class="observatori-table-wrapper">
         <table class="monthly-report-table">
           <thead>
@@ -5855,7 +5870,7 @@ class ObservatoriApp {
         </div>
 
         <!-- Per Hour Breakdown -->
-        <h4 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec3'))}</h4>
+        <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec3'))}</h3>
         <div class="observatori-table-wrapper">
         <table class="monthly-report-table">
           <thead>
@@ -5876,7 +5891,7 @@ class ObservatoriApp {
         </div>
 
         <!-- Worst Stops (>= 50 visits) -->
-        <h4 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec4'))}</h4>
+        <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec4'))}</h3>
         <div class="observatori-table-wrapper">
         <table class="monthly-report-table">
           <thead>

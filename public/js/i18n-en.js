@@ -60,6 +60,7 @@
   'common.closeWindow': 'Close window',
   'common.close': 'Close',
   'common.skipToContent': 'Skip to main content',
+  'common.primaryNavAria': 'Primary navigation',
   'motion.reduceTitle': 'Reduce animations',
   'motion.reduceAria': 'Reduce animations and motion',
   'motion.restoreTitle': 'Enable animations',

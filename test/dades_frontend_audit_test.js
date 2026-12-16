@@ -258,9 +258,7 @@ function makeEl(extra = {}) {
     }
     for (const id of [
       'data-health-grid',
-      'journalism-termometre-container',
-      'journalism-incidents-container',
-      'journalism-monthly-container'
+      'dades-tab-status'
     ]) {
       assert.ok(new RegExp(`id="${id}"[^>]*aria-live="polite"`).test(dadesHtml), `#${id} has aria-live="polite"`);
     }
@@ -268,7 +266,8 @@ function makeEl(extra = {}) {
       'journalism-termometre-container',
       'journalism-incidents-container',
       'journalism-monthly-container',
-      'journalism-content-container'
+      'journalism-content-container',
+      'gps-gaps-section'
     ]) {
       assert.ok(new RegExp(`id="${id}"[^>]*role="tabpanel"`).test(dadesHtml), `#${id} has role="tabpanel"`);
     }

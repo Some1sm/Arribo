@@ -71,23 +71,25 @@
       </div>
 
       <div class="header-actions">
-        <!-- Journey Planner Navigation Button -->
-        <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" data-i18n-title="index.headerPlannerTitle" title="Com anar-hi: Planificador de viatges A a B" style="text-decoration:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-          <span data-i18n="hero.planner">Com anar-hi</span>
-        </a>
+        <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
+          <!-- Journey Planner Navigation Button -->
+          <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" data-i18n-title="index.headerPlannerTitle" title="Com anar-hi: Planificador de viatges A a B" style="text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span data-i18n="hero.planner">Com anar-hi</span>
+          </a>
+
+          <!-- Journalism & Delay Analytics Link -->
+          <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" data-i18n-title="index.headerDadesTitle" title="Veure anàlisi de retards històrics, puntualitat i dades" style="text-decoration:none;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span data-i18n="index.headerDades">Dades</span>
+          </a>
+        </nav>
 
         <!-- Favorite Stops Hub Button -->
         <button type="button" class="btn-header-nav favorites-btn" id="btn-header-favorites" hidden data-i18n-title="index.headerFavsTitle" title="Veure les meves parades preferides">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           <span id="header-favs-count-text">Preferides</span>
         </button>
-
-        <!-- Journalism & Delay Analytics Link -->
-        <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" data-i18n-title="index.headerDadesTitle" title="Veure anàlisi de retards històrics, puntualitat i dades" style="text-decoration:none;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-          <span data-i18n="index.headerDades">Dades</span>
-        </a>
 
         <!-- Live Incidents / Disruptions Button -->
         <button type="button" class="btn-header-nav incidents-btn" id="btn-open-incidents" data-i18n-title="index.headerIncidentsTitle" title="Veure avisos de servei i incidències en temps real">
@@ -227,10 +229,10 @@
       <section class="landing-network-map-section" id="landing-network-map-section" data-i18n-aria-label="landing.networkMapLabel" aria-label="Mapa en directe de tota la xarxa">
         <div class="landing-group-header">
           <div class="network-map-header-left">
-            <h3>
+            <h2>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
               <span data-i18n="landing.networkMap">Mapa de la xarxa completa</span>
-            </h3>
+            </h2>
             <span class="landing-group-badge" id="network-map-fleet-badge">—</span>
           </div>
           <div class="network-map-header-tools">
@@ -290,10 +292,10 @@
       <!-- Favorite Lines Dynamic Section -->
       <section class="landing-favorites-section" id="landing-favorite-lines-section" hidden data-i18n-aria-label="index.favLinesSectionAria" aria-label="Línies preferides">
         <div class="landing-group-header">
-          <h3>
+          <h2>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             <span data-i18n="landing.favoriteLines">Les Meves Línies Preferides</span>
-          </h3>
+          </h2>
           <span class="landing-group-badge" id="fav-lines-count-badge" data-i18n="landing.favLinesCountZero">0 línies</span>
         </div>
         <div class="landing-lines-grid" id="landing-favorite-lines-grid"></div>
@@ -302,10 +304,10 @@
       <!-- Favorite Stops Dynamic Section -->
       <section class="landing-favorites-section" id="landing-favorites-section" style="display:none;" data-i18n-aria-label="index.favsSectionAria" aria-label="Parades preferides">
         <div class="landing-group-header">
-          <h3>
+          <h2>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             <span data-i18n="landing.favorites">Les Meves Parades Preferides</span>
-          </h3>
+          </h2>
           <span class="landing-group-badge" id="fav-stops-count-badge" data-i18n="landing.favCountZero">0 parades</span>
         </div>
         <div class="landing-favorites-grid" id="landing-favorites-grid"></div>
@@ -314,10 +316,10 @@
       <!-- Nearby Stops Dynamic Section -->
       <section class="landing-nearby-section" id="landing-nearby-section" style="display:none;" data-i18n-aria-label="index.nearbySectionAria" aria-label="Parades a prop">
         <div class="landing-group-header">
-          <h3>
+          <h2>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
             <span><span data-i18n="landing.nearbyHeading">Parades a Prop</span> (<span id="nearby-zone-title">La teva ubicació</span>)</span>
-          </h3>
+          </h2>
           <div style="display:flex; align-items:center; gap:0.5rem;">
             <button type="button" class="btn-nearby-change-zone" id="btn-nearby-change-zone" data-i18n="landing.changeZone">Canviar zona</button>
             <button type="button" class="btn-nearby-close" id="btn-nearby-close" data-i18n-title="landing.nearbyClose" title="Tancar parades properes">&times;</button>
@@ -403,7 +405,7 @@
                 <span class="city-dot"></span>
                 <span id="active-line-city-name">Xarxa de Transport</span>
               </div>
-              <div class="line-selector-title" id="active-line-title">Carregant línia...</div>
+              <h1 class="line-selector-title" id="active-line-title">Carregant línia...</h1>
             </div>
           </div>
 

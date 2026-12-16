@@ -28,6 +28,7 @@
   'filter.noMatchingLines': 'Cap línia trobada',
   'common.close': 'Tancar',
   'common.skipToContent': 'Salta al contingut principal',
+  'common.primaryNavAria': 'Navegació principal',
   'motion.reduceTitle': 'Reduir animacions',
   'motion.reduceAria': 'Reduir animacions i moviment',
   'motion.restoreTitle': 'Activar animacions',
