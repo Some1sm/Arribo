@@ -8,8 +8,9 @@ package main
 // the worker bridge, just like the HTTP API).
 //
 // Configuration:
-//   ARRIBO_MCP=1          enable /mcp (or set ARRIBO_MCP_TOKEN, which also enables it)
-//   ARRIBO_MCP_TOKEN=...  optional; when set, requires "Authorization: Bearer <token>"
+//   ARRIBO_MCP=1                    enable /mcp without a token (or set ARRIBO_MCP_TOKEN, which also enables it)
+//   ARRIBO_MCP_TOKEN=...            optional; when set, enables /mcp and requires "Authorization: Bearer <token>"
+//   ARRIBO_MCP_ALLOWED_ORIGINS=...  optional comma-separated CORS Origin allowlist (empty = no cross-origin reflection)
 
 import (
 	"context"
@@ -54,6 +55,31 @@ func mcpCheckAuth(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(tok)) == 1
 }
 
+func mcpAllowedOrigin(origin string) (string, bool) {
+	raw := strings.TrimSpace(os.Getenv("ARRIBO_MCP_ALLOWED_ORIGINS"))
+	if raw == "" {
+		return "", false
+	}
+	wildcard := false
+	for _, entry := range strings.Split(raw, ",") {
+		allowed := strings.TrimSpace(entry)
+		if allowed == "" {
+			continue
+		}
+		if allowed == "*" {
+			wildcard = true
+			continue
+		}
+		if origin != "" && allowed == origin {
+			return origin, true
+		}
+	}
+	if wildcard {
+		return "*", true
+	}
+	return "", false
+}
+
 // handleMCP handles /mcp requests before the read-only GET/HEAD guard in
 // ServeHTTP. It is strictly read-only: every exposed tool and resource only
 // inspects live in-memory telemetry or queries the worker bridge.
@@ -61,16 +87,17 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 	res.h.Set("Cache-Control", "no-store")
 	res.h.Set("X-Robots-Tag", "noindex, nofollow")
 
-	// CORS for remote MCP clients (e.g. Stitch Loop, browser inspectors).
-	if origin := q.r.Header.Get("Origin"); origin != "" {
-		res.h.Set("Access-Control-Allow-Origin", origin)
+	// Explicit CORS allowlist for remote MCP clients (never reflect untrusted Origins).
+	origin := strings.TrimSpace(q.r.Header.Get("Origin"))
+	if origin != "" {
 		res.h.Set("Vary", "Origin")
-	} else {
-		res.h.Set("Access-Control-Allow-Origin", "*")
 	}
-	res.h.Set("Access-Control-Allow-Methods", "POST, DELETE, OPTIONS")
-	res.h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version")
-	res.h.Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
+	if allowOrigin, ok := mcpAllowedOrigin(origin); ok {
+		res.h.Set("Access-Control-Allow-Origin", allowOrigin)
+		res.h.Set("Access-Control-Allow-Methods", "POST, DELETE, OPTIONS")
+		res.h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version")
+		res.h.Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
+	}
 
 	if q.method == "OPTIONS" {
 		res.status = http.StatusNoContent
@@ -177,6 +204,7 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 	}
 
 	var resp *Obj
+	httpStatus := http.StatusOK
 	switch method {
 	case "initialize":
 		proto := mcpProtocolVersion
@@ -205,7 +233,11 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		resp = mcpResultObj(id, O("tools", mcpToolDefinitions()))
 
 	case "tools/call":
-		resp = s.mcpHandleToolCall(q.r.Context(), id, params)
+		var retryAfter int
+		resp, httpStatus, retryAfter = s.mcpHandleToolCall(q.r.Context(), q.ip, id, params)
+		if retryAfter > 0 {
+			res.h.Set("Retry-After", itoa(retryAfter))
+		}
 
 	case "resources/list":
 		resp = mcpResultObj(id, O("resources", mcpResourceDefinitions()))
@@ -217,7 +249,7 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		resp = mcpErrObj(id, -32601, "Method not found: "+method)
 	}
 
-	res.status = http.StatusOK
+	res.status = httpStatus
 	res.json(resp)
 	_ = res.flush()
 }
@@ -358,59 +390,90 @@ func (s *Server) mcpHandleResourceRead(id any, params *Obj) *Obj {
 	))
 }
 
-func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Obj {
+func mcpIsAnalyticsTool(name string) bool {
+	return name == "get_punctuality_summary" || name == "get_recent_incidents" || name == "get_gps_gaps"
+}
+
+// mcpNormalizeLineParam validates an optional Mataró line parameter ("1".."8",
+// "L1".."L8", "", or "ALL") with reGapLine. Empty / "ALL" returns ("", true);
+// valid lines normalize to "L1".."L8".
+func mcpNormalizeLineParam(args *Obj, key string) (string, bool) {
+	if args == nil || !args.Has(key) {
+		return "", true
+	}
+	v := args.Get(key)
+	if v == nil || isUndef(v) {
+		return "", true
+	}
+	raw, ok := v.(string)
+	if !ok {
+		return "", false
+	}
+	upper := strings.ToUpper(strings.TrimSpace(raw))
+	if upper == "" || upper == "ALL" {
+		return "", true
+	}
+	if !reGapLine.MatchString(upper) {
+		return "", false
+	}
+	return "L" + strings.TrimPrefix(upper, "L"), true
+}
+
+func (s *Server) mcpHandleToolCall(ctx context.Context, clientIP string, id any, params *Obj) (*Obj, int, int) {
 	if params == nil {
-		return mcpErrObj(id, -32602, "Invalid params: missing tool name")
+		return mcpErrObj(id, -32602, "Invalid params: missing tool name"), http.StatusOK, 0
 	}
 	name, _ := params.Get("name").(string)
 	if name == "" {
-		return mcpErrObj(id, -32602, "Invalid params: missing tool name")
+		return mcpErrObj(id, -32602, "Invalid params: missing tool name"), http.StatusOK, 0
 	}
 	args, _ := params.Get("arguments").(*Obj)
 
+	if mcpIsAnalyticsTool(name) && s.limiter != nil {
+		if retry := s.limiter.allow("GET", "/api/analytics/mcp", clientKey(clientIP)); retry > 0 {
+			return mcpErrObj(id, -32029, "Too many analytics requests; retry shortly."), http.StatusTooManyRequests, retry
+		}
+	}
+
 	switch name {
 	case "get_service_health":
-		return mcpToolTextResult(id, s.mcpBuildServiceHealth(), false)
+		return mcpToolTextResult(id, s.mcpBuildServiceHealth(), false), http.StatusOK, 0
 	case "get_mataro_fleet_status":
-		return mcpToolTextResult(id, s.mcpBuildMataroFleetStatus(), false)
+		return mcpToolTextResult(id, s.mcpBuildMataroFleetStatus(), false), http.StatusOK, 0
 	case "get_catalonia_feeds_status":
-		return mcpToolTextResult(id, s.mcpBuildCataloniaFeedsStatus(), false)
+		return mcpToolTextResult(id, s.mcpBuildCataloniaFeedsStatus(), false), http.StatusOK, 0
 	case "get_punctuality_summary":
 		hours := mcpClampInt(args, "hours", 24, 1, 168)
 		data, err := s.mcpBuildPunctualitySummary(ctx, hours)
 		if err != nil {
-			return mcpToolTextResult(id, O("error", err.Error()), true)
+			return mcpToolTextResult(id, O("error", err.Error()), true), http.StatusOK, 0
 		}
-		return mcpToolTextResult(id, data, false)
+		return mcpToolTextResult(id, data, false), http.StatusOK, 0
 	case "get_recent_incidents":
 		hours := mcpClampInt(args, "hours", 24, 1, 168)
 		limit := mcpClampInt(args, "limit", 20, 1, 50)
-		lineID := ""
-		if args != nil {
-			if raw, ok := args.Get("lineId").(string); ok {
-				lineID = strings.TrimSpace(raw)
-			}
+		lineCode, ok := mcpNormalizeLineParam(args, "lineId")
+		if !ok {
+			return mcpErrObj(id, -32602, "Invalid params: unknown lineId"), http.StatusOK, 0
 		}
-		data, err := s.mcpBuildRecentIncidents(ctx, hours, lineID, limit)
+		data, err := s.mcpBuildRecentIncidents(ctx, hours, lineCode, limit)
 		if err != nil {
-			return mcpToolTextResult(id, O("error", err.Error()), true)
+			return mcpToolTextResult(id, O("error", err.Error()), true), http.StatusOK, 0
 		}
-		return mcpToolTextResult(id, data, false)
+		return mcpToolTextResult(id, data, false), http.StatusOK, 0
 	case "get_gps_gaps":
 		days := mcpClampInt(args, "days", 7, 1, 30)
-		lineCode := ""
-		if args != nil {
-			if raw, ok := args.Get("lineCode").(string); ok {
-				lineCode = strings.TrimSpace(raw)
-			}
+		lineCode, ok := mcpNormalizeLineParam(args, "lineCode")
+		if !ok {
+			return mcpErrObj(id, -32602, "Invalid params: unknown lineCode"), http.StatusOK, 0
 		}
 		data, err := s.mcpBuildGpsGaps(ctx, days, lineCode)
 		if err != nil {
-			return mcpToolTextResult(id, O("error", err.Error()), true)
+			return mcpToolTextResult(id, O("error", err.Error()), true), http.StatusOK, 0
 		}
-		return mcpToolTextResult(id, data, false)
+		return mcpToolTextResult(id, data, false), http.StatusOK, 0
 	default:
-		return mcpErrObj(id, -32602, "Unknown tool: "+name)
+		return mcpErrObj(id, -32602, "Unknown tool: "+name), http.StatusOK, 0
 	}
 }
 
@@ -599,30 +662,58 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
-	h := float64(hours)
+	normHours := 24
+	if s.reports != nil {
+		normHours = s.reports.normalizeHours(hours)
+	} else if hours > 96 {
+		normHours = 168
+	} else if hours > 36 {
+		normHours = 48
+	}
+	h := float64(normHours)
+	hKey := numToString(h)
+	now := float64(nowMs())
+
 	mataroReport := s.latestReport(h)
 	if !reportTruthy(mataroReport) || !truthy(field(mataroReport, "summary")) || objKeysLen(field(mataroReport, "summary")) == 0 {
-		allLines := s.registry.getAllLines()
-		r, err := s.singleflightQuery(
-			ctx,
-			"report:"+numToString(h),
-			"generateReport",
-			O("hours", h, "allLinesCatalog", allLines),
-			30000,
-		)
-		if err != nil {
-			return nil, err
+		reportCacheKey := "mcp:report:" + hKey
+		if cached, ok := cacheGetFresh(s.operatorCache, reportCacheKey, now); ok {
+			mataroReport = cached
+		} else {
+			allLines := s.registry.getAllLines()
+			r, err := s.singleflightQuery(
+				ctx,
+				"report:"+hKey,
+				"generateReport",
+				O("hours", h, "allLinesCatalog", allLines),
+				30000,
+			)
+			if err != nil {
+				return nil, err
+			}
+			if truthy(r) {
+				s.storeOperatorCache(reportCacheKey, r, now)
+			}
+			mataroReport = r
 		}
-		mataroReport = r
 	}
 
-	opReport, opErr := s.singleflightQuery(
-		ctx,
-		"operators:"+numToString(h),
-		"getOperatorReport",
-		O("hours", h),
-		15000,
-	)
+	var opReport any
+	var opErr error
+	if cached, ok := cacheGetFresh(s.operatorCache, hKey, now); ok {
+		opReport = cached
+	} else {
+		opReport, opErr = s.singleflightQuery(
+			ctx,
+			"operators:"+hKey,
+			"getOperatorReport",
+			O("hours", h),
+			15000,
+		)
+		if opErr == nil && truthy(opReport) {
+			s.storeOperatorCache(hKey, opReport, now)
+		}
+	}
 
 	out := O(
 		"hours", h,
@@ -634,32 +725,56 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 	return out, nil
 }
 
-func (s *Server) mcpBuildRecentIncidents(ctx context.Context, hours int, lineID string, limit int) (*Obj, error) {
+func (s *Server) mcpBuildRecentIncidents(ctx context.Context, hours int, lineCode string, limit int) (*Obj, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
-	args := O("hours", float64(hours), "limit", float64(limit))
-	key := "mcp:incidents:" + itoa(hours) + ":" + itoa(limit)
-	if lineID != "" {
-		args.Set("lineId", lineID)
-		key += ":" + lineID
+	keyLine := lineCode
+	lineArg := lineCode
+	if keyLine == "" {
+		keyLine = "ALL"
+		lineArg = "all"
 	}
-	data, err := s.singleflightQuery(ctx, key, "getDelayIncidents", args, 15000)
+	const minDelay = 5.0
+	cacheKey := keyLine + "_" + numToString(float64(hours)) + "_" + numToString(float64(limit)) + "_" + numToString(minDelay)
+	now := float64(nowMs())
+	if cached, ok := cacheGetFresh(s.incidentCache, cacheKey, now); ok {
+		return O("hours", float64(hours), "lineId", strOrNil(lineCode), "incidents", cached), nil
+	}
+
+	args := O("lineCode", lineArg, "hours", float64(hours), "limit", float64(limit), "minDelay", minDelay)
+	data, err := s.singleflightQuery(ctx, "incidents:"+cacheKey, "getDelayIncidents", args, 15000)
 	if err != nil {
 		return nil, err
 	}
-	return O("hours", float64(hours), "lineId", strOrNil(lineID), "incidents", data), nil
+	if truthy(data) {
+		s.storeIncidents(cacheKey, data, now)
+	}
+	return O("hours", float64(hours), "lineId", strOrNil(lineCode), "incidents", data), nil
 }
 
 func (s *Server) mcpBuildGpsGaps(ctx context.Context, days int, lineCode string) (*Obj, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
+	keyLine := lineCode
+	if keyLine == "" {
+		keyLine = "ALL"
+	}
+	sfKey := keyLine + "_" + numToString(float64(days)) + "_all_none"
+	cacheKey := "mcp:" + sfKey
+	now := float64(nowMs())
+	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
+		return O("days", float64(days), "lineCode", strOrNil(lineCode), "gpsGaps", cached), nil
+	}
+
 	args := O("days", float64(days), "lineCode", lineCode, "vehicleId", "", "hide", "")
-	key := "mcp:gpsgaps:" + itoa(days) + ":" + lineCode
-	data, err := s.singleflightQuery(ctx, key, "getGpsGapHotspots", args, 15000)
+	data, err := s.singleflightQuery(ctx, "gpsgaps:"+sfKey, "getGpsGapHotspots", args, 15000)
 	if err != nil {
 		return nil, err
+	}
+	if truthy(data) {
+		s.storeGpsGapCache(cacheKey, data, now)
 	}
 	return O("days", float64(days), "lineCode", strOrNil(lineCode), "gpsGaps", data), nil
 }

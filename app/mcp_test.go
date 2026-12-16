@@ -80,15 +80,25 @@ func TestMCPBearerAuth(t *testing.T) {
 func TestMCPMethodsAndLimits(t *testing.T) {
 	t.Setenv("ARRIBO_MCP", "1")
 	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	t.Setenv("ARRIBO_MCP_ALLOWED_ORIGINS", "https://stitch.withgoogle.com")
 	s := newTestMCPServer(t, nil)
 
-	// OPTIONS -> 204 CORS preflight
+	// OPTIONS -> 204 CORS preflight for allowlisted origin
 	rec := doMCPReq(t, s, "OPTIONS", "", map[string]string{"Origin": "https://stitch.withgoogle.com"})
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 for OPTIONS, got %d", rec.Code)
 	}
 	if rec.Header().Get("Access-Control-Allow-Origin") != "https://stitch.withgoogle.com" {
 		t.Fatalf("unexpected ACAO header: %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// Untrusted origin must not be reflected
+	rec = doMCPReq(t, s, "OPTIONS", "", map[string]string{"Origin": "https://example.invalid"})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for untrusted OPTIONS, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("expected empty ACAO for untrusted origin, got %q", got)
 	}
 
 	// GET -> 405 with Allow header
@@ -232,5 +242,204 @@ func TestMCPLifecycleToolsAndResources(t *testing.T) {
 	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":11,"method":"resources/read","params":{"uri":"arribo://feeds"}}`, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "busPollers") {
 		t.Fatalf("resources/read failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMCPCorsAllowlist(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	// Default (unset allowlist): never reflect untrusted Origin and emit no ACAO.
+	t.Setenv("ARRIBO_MCP_ALLOWED_ORIGINS", "")
+	rec := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, map[string]string{
+		"Origin": "https://example.invalid",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("expected no ACAO when allowlist is unset, got %q", got)
+	}
+
+	// Explicit allowlist: reflect only listed origins.
+	t.Setenv("ARRIBO_MCP_ALLOWED_ORIGINS", "https://trusted.example, https://stitch.withgoogle.com")
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"ping"}`, map[string]string{
+		"Origin": "https://trusted.example",
+	})
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://trusted.example" {
+		t.Fatalf("expected allowlisted ACAO, got %q", got)
+	}
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":3,"method":"ping"}`, map[string]string{
+		"Origin": "https://example.invalid",
+	})
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("expected untrusted origin to be omitted, got %q", got)
+	}
+
+	// Wildcard allowlist: emit literal "*" rather than reflecting Origin.
+	t.Setenv("ARRIBO_MCP_ALLOWED_ORIGINS", "*")
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":4,"method":"ping"}`, map[string]string{
+		"Origin": "https://example.invalid",
+	})
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("expected literal '*' ACAO, got %q", got)
+	}
+}
+
+func TestMCPAnalyticsValidation(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	bridgeCalls := 0
+	s := newTestMCPServer(t, func(op string, args any, timeoutMs float64) (any, error) {
+		bridgeCalls++
+		return O("ok", true), nil
+	})
+
+	invalidBodies := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"probe-cache-miss-1","limit":5}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"L9"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":123}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"bogus-line"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"0"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":["L1"]}}}`,
+	}
+	for _, body := range invalidBodies {
+		rec := doMCPReq(t, s, "POST", body, nil)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "-32602") {
+			t.Fatalf("expected JSON-RPC -32602 for %s, got %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	if bridgeCalls != 0 {
+		t.Fatalf("expected 0 bridge calls for invalid line params, got %d", bridgeCalls)
+	}
+
+	// Empty and "ALL" remain valid.
+	validBodies := []string{
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"","limit":5}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"ALL","limit":5}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":""}}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"all"}}}`,
+	}
+	for _, body := range validBodies {
+		rec := doMCPReq(t, s, "POST", body, nil)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "-32602") {
+			t.Fatalf("expected valid call for %s, got %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestMCPAnalyticsRateLimit(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	t.Setenv("BENCHMARK_MODE", "")
+	t.Setenv("RATE_LIMIT_ANALYTICS_MAX", "")
+
+	s := newTestMCPServer(t, func(op string, args any, timeoutMs float64) (any, error) {
+		return O("summary", O("totalVisits", 10.0)), nil
+	})
+
+	// 12 heavy analytics calls succeed (rotating across all 3 analytics tools).
+	bodies := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"L1","limit":5}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"L2"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`,
+	}
+	for i := 0; i < 12; i++ {
+		rec := doMCPReq(t, s, "POST", bodies[i%len(bodies)], nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("analytics call %d/12 failed: %d %s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 13th analytics call must be rate-limited with HTTP 429, Retry-After, and -32029.
+	rec := doMCPReq(t, s, "POST", bodies[0], nil)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 13th analytics call, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429")
+	}
+	if !strings.Contains(rec.Body.String(), "-32029") {
+		t.Fatalf("expected JSON-RPC -32029 on 429, got: %s", rec.Body.String())
+	}
+
+	// Lightweight tools stay on the general 120 req/min bucket and still succeed.
+	for _, tool := range []string{"get_service_health", "get_mataro_fleet_status", "get_catalonia_feeds_status"} {
+		body := `{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"` + tool + `","arguments":{}}}`
+		lrec := doMCPReq(t, s, "POST", body, nil)
+		if lrec.Code != http.StatusOK {
+			t.Fatalf("expected lightweight tool %s to succeed after analytics limit, got %d: %s", tool, lrec.Code, lrec.Body.String())
+		}
+	}
+}
+
+func TestMCPAnalyticsCachingAndLineCode(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	t.Setenv("RATE_LIMIT_ANALYTICS_MAX", "50")
+
+	opCounts := map[string]int{}
+	var lastIncidentArgs *Obj
+	s := newTestMCPServer(t, func(op string, args any, timeoutMs float64) (any, error) {
+		opCounts[op]++
+		if op == "getDelayIncidents" {
+			lastIncidentArgs, _ = args.(*Obj)
+			return O("incidents", []any{O("lineCode", "L1")}), nil
+		}
+		if op == "getGpsGapHotspots" {
+			return O("gaps", []any{O("lineCode", "L2")}), nil
+		}
+		if op == "generateReport" {
+			return O("summary", O("totalVisits", 42.0)), nil
+		}
+		if op == "getOperatorReport" {
+			return O("operators", []any{O("id", "renfe_rodalies")}), nil
+		}
+		return O(), nil
+	})
+
+	// 1. get_recent_incidents: passes "lineCode" (not "lineId") and caches normalized "1" / "L1".
+	rec := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"1","limit":10}}}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("incidents call 1 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if lastIncidentArgs == nil || jsString(lastIncidentArgs.Get("lineCode")) != "L1" || lastIncidentArgs.Has("lineId") {
+		t.Fatalf("expected getDelayIncidents args to carry lineCode=\"L1\" without lineId, got %v", lastIncidentArgs)
+	}
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"L1","limit":10}}}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("incidents call 2 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if opCounts["getDelayIncidents"] != 1 {
+		t.Fatalf("expected getDelayIncidents cache hit (1 bridge call), got %d", opCounts["getDelayIncidents"])
+	}
+
+	// Empty and "ALL" share the canonical "ALL" cache key.
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"","limit":10}}}`, nil)
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"lineId":"ALL","limit":10}}}`, nil)
+	if opCounts["getDelayIncidents"] != 2 {
+		t.Fatalf("expected empty and ALL to share cache (2 total bridge calls), got %d", opCounts["getDelayIncidents"])
+	}
+
+	// 2. get_gps_gaps: caches normalized "2" / "L2" and "" / "ALL".
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"2"}}}`, nil)
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"L2"}}}`, nil)
+	if opCounts["getGpsGapHotspots"] != 1 {
+		t.Fatalf("expected getGpsGapHotspots cache hit (1 bridge call), got %d", opCounts["getGpsGapHotspots"])
+	}
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":""}}}`, nil)
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"lineCode":"ALL"}}}`, nil)
+	if opCounts["getGpsGapHotspots"] != 2 {
+		t.Fatalf("expected empty and ALL gps_gaps to share cache (2 bridge calls), got %d", opCounts["getGpsGapHotspots"])
+	}
+
+	// 3. get_punctuality_summary: normalizes hours to supported report windows (24/48/168) and caches both report & operator queries.
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":12}}}`, nil)
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, nil)
+	doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":30}}}`, nil)
+	if opCounts["generateReport"] != 1 || opCounts["getOperatorReport"] != 1 {
+		t.Fatalf("expected normalized 24h window to hit cache (1 generateReport, 1 getOperatorReport), got %v", opCounts)
 	}
 }

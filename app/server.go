@@ -140,6 +140,9 @@ func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any
 }
 
 func (s *Server) storeOperatorCache(key string, data any, at float64) {
+	if s.operatorCache == nil {
+		s.operatorCache = newJSMap()
+	}
 	s.operatorCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.operatorCache.Len() > 64 {
 		s.operatorCache.DeleteOldest()
@@ -2895,6 +2898,9 @@ func (s *Server) storeInspectCache(key string, data any, at float64) {
 const incidentStaleMs = 10 * 60 * 1000
 
 func (s *Server) storeIncidents(key string, data any, at float64) {
+	if s.incidentCache == nil {
+		s.incidentCache = newJSMap()
+	}
 	s.incidentCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.incidentCache.Len() > 40 {
 		s.incidentCache.DeleteOldest()
