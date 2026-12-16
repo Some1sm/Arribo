@@ -27,7 +27,8 @@ The Arribo! Design System (tokens, 7 components, usage rules) is the reference. 
 | `--brand` / `--brand-strong` / `--brand-soft` / `--brand-tint` | `#10b981` / `#059669` / `#34d399` / 12% | `#047857` / `#065f46` / `#059669` / 10% | Live, selected, links, progress; tint is the selected ground |
 | `--action` / `--action-hover` / `--on-action` | `#10b981` / `#34d399` / `#022c1e` | `#047857` / `#065f46` / `#ffffff` | The one primary action, active pills and tabs. Dark ink in dark mode: white on emerald was 2.5:1 |
 | `--text-muted` | `#8b8b95` | `#63636b` | Hints and timestamps (was `#71717a`, 3.4:1 on elevated dark) |
-| `--focus-ring` | `#34d399` | `#047857` | Solid 2px `:focus-visible` outline |
+| `--border-control` | `#747981` | `#7e8389` | Resting form input & select borders (≥ 3:1 WCAG 2.2 SC 1.4.11 non-text contrast on all surfaces) |
+| `--focus-ring` | `#6ee7b7` | `#00795c` | Solid 2px `:focus-visible` outline (`outline-offset: 2px`) |
 | `--status-live` / `-estimated` / `-scheduled` / `-regulating`, `--danger` (+ `-tint`) | emerald / `#f59e0b` / `#38bdf8` / `#c084fc` / `#f43f5e` | emerald / `#b45309` / `#0369a1` / `#7e22ce` / `#e11d48` | Fresh GPS, GPS lost (estimated), timetable only, regulating, errors. Never decorative |
 | `--punct-early` / `-on-time` / `-late` / `-severe` | aliases of scheduled / brand / estimated / danger | same | Punctuality, always with the word or signed minutes |
 | `--line-1` … `--line-8`, `--on-line-N` | operator colours | same | Line identity only; ink is dark on L1, L3-L7, white on L2, L8 |
@@ -68,9 +69,11 @@ The seven components of the Arribo! Design System are in `public/css/style.css` 
 | `--bg-surface` | `#12131a` | `#ffffff` | Primary container surface |
 | `--bg-surface-elevated` | `#1e1f26` | `#f8fafc` | Elevated card & button surface |
 | `--bg-surface-glass` | `rgba(18, 20, 29, 0.78)` | `rgba(255, 255, 255, 0.9)` | Translucent glass overlay |
-| `--border-subtle` | `rgba(255, 255, 255, 0.08)` | `rgba(9, 9, 11, 0.08)` | Standard divider & card border |
-| `--border-strong` | `rgba(255, 255, 255, 0.16)` | `rgba(9, 9, 11, 0.16)` | Button border & high-contrast border |
-| `--border-focus` | `rgba(16, 185, 129, 0.6)` | `rgba(5, 150, 105, 0.6)` | Accessible focus ring color |
+| `--border-subtle` | `rgba(255, 255, 255, 0.09)` | `rgba(31, 31, 31, 0.1)` | Standard divider & card border |
+| `--border-strong` | `rgba(255, 255, 255, 0.18)` | `rgba(31, 31, 31, 0.2)` | Button border & emphasized divider |
+| `--border-control` | `#747981` | `#7e8389` | Interactive form input & select border (≥ 3:1 contrast) |
+| `--border-focus` | `#34d399` | `#00795c` | Focused input border highlight |
+| `--focus-ring` | `#6ee7b7` | `#00795c` | Accessible 2px `:focus-visible` outline ring |
 
 ### 2.2 Button Tokens
 
@@ -250,7 +253,7 @@ Used for in-table geographic stop locator and report exports with semantic color
 1. **Always Provide `:focus-visible`**:
    Never use `outline: none` without a high-visibility replacement. The standard outline is:
    ```css
-   outline: 2px solid var(--border-focus);
+   outline: 2px solid var(--focus-ring);
    outline-offset: 2px;
    ```
 2. **Touch Target Size**:
