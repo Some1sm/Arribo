@@ -118,6 +118,13 @@ func finiteNumOrNull(v any) any {
 	return nil
 }
 
+func finiteCoordOrUndef(raw any, num float64) any {
+	if !isNullish(raw) && isFinite(num) {
+		return num
+	}
+	return Undefined
+}
+
 func definedOr(v any, def any) any {
 	if isUndef(v) {
 		return def
@@ -164,12 +171,21 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 		offRouteM = snap.Get("offRouteM")
 	}
 
+	rawLat := snap.Get("lat")
+	rawLon := snap.Get("lon")
+	lat := jsNumber(rawLat)
+	lon := jsNumber(rawLon)
+	latCompat := finiteCoordOrUndef(rawLat, lat)
+	lonCompat := finiteCoordOrUndef(rawLon, lon)
+
 	var v *Obj
 	if vv, ok := f.vehicles.Get(vID); ok {
 		v = vv.(*Obj)
 		oldLineCode := jsString(v.Get("lineCode"))
-		v.Set("lat", jsNumber(snap.Get("lat")))
-		v.Set("lon", jsNumber(snap.Get("lon")))
+		v.Set("lat", lat)
+		v.Set("lon", lon)
+		v.Set("latitude", latCompat)
+		v.Set("longitude", lonCompat)
 		v.Set("speedKmh", speed)
 		if !snap.IsUndef("hasSpeed") {
 			v.Set("hasSpeed", truthy(snap.Get("hasSpeed")))
@@ -236,8 +252,10 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 			"direction", dir,
 			"agency", or(snap.Get("agency"), "Transit"),
 			"plateNumber", or(snap.Get("plateNumber"), ""),
-			"lat", jsNumber(snap.Get("lat")),
-			"lon", jsNumber(snap.Get("lon")),
+			"lat", lat,
+			"lon", lon,
+			"latitude", latCompat,
+			"longitude", lonCompat,
 			"speedKmh", speed,
 			"hasSpeed", hasSpeed,
 			"bearing", jsNumber(or(snap.Get("bearing"), 0.0)),
@@ -350,8 +368,12 @@ func (f *FlightRecorder) extrapolateStaleVehicles() {
 			lat := jsNumber(v.Get("lat"))
 			dLat := dist * jsCos(rad) / 111320
 			dLon := dist * jsSin(rad) / (111320 * jsCos(lat*math.Pi/180))
-			v.Set("lat", lat+dLat)
-			v.Set("lon", jsNumber(v.Get("lon"))+dLon)
+			nextLat := lat + dLat
+			nextLon := jsNumber(v.Get("lon")) + dLon
+			v.Set("lat", nextLat)
+			v.Set("lon", nextLon)
+			v.Set("latitude", finiteCoordOrUndef(nextLat, nextLat))
+			v.Set("longitude", finiteCoordOrUndef(nextLon, nextLon))
 		}
 	}
 }
@@ -531,6 +553,10 @@ func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {
 		if truthy(v.Get("offRoute")) {
 			offRouteM = v.Get("offRouteM")
 		}
+		rawLat := v.Get("lat")
+		rawLon := v.Get("lon")
+		lat := jsNumber(rawLat)
+		lon := jsNumber(rawLon)
 		state := O(
 			"vehicleId", vID,
 			"lineId", or(v.Get("lineId"), ""),
@@ -538,8 +564,10 @@ func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {
 			"direction", dir,
 			"agency", or(v.Get("agency"), "Transit"),
 			"plateNumber", or(v.Get("plateNumber"), ""),
-			"lat", jsNumber(v.Get("lat")),
-			"lon", jsNumber(v.Get("lon")),
+			"lat", lat,
+			"lon", lon,
+			"latitude", finiteCoordOrUndef(rawLat, lat),
+			"longitude", finiteCoordOrUndef(rawLon, lon),
 			"speedKmh", finiteNumOrNull(v.Get("speedKmh")),
 			"hasSpeed", hasSpeed,
 			"bearing", jsNumber(or(v.Get("bearing"), 0.0)),

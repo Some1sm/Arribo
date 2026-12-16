@@ -816,6 +816,34 @@ func stripFleetHistory(snapshot *Obj) *Obj {
 			}
 			cp.Set(kv.k, kv.v)
 		}
+		if cp.IsUndef("lat") {
+			if rawLat := cp.Get("latitude"); !isNullish(rawLat) {
+				if n := jsNumber(rawLat); isFinite(n) {
+					cp.Set("lat", n)
+				}
+			}
+		}
+		if cp.IsUndef("lon") {
+			if rawLon := cp.Get("longitude"); !isNullish(rawLon) {
+				if n := jsNumber(rawLon); isFinite(n) {
+					cp.Set("lon", n)
+				}
+			}
+		}
+		if cp.IsUndef("latitude") {
+			if rawLat := cp.Get("lat"); !isNullish(rawLat) {
+				if n := jsNumber(rawLat); isFinite(n) {
+					cp.Set("latitude", n)
+				}
+			}
+		}
+		if cp.IsUndef("longitude") {
+			if rawLon := cp.Get("lon"); !isNullish(rawLon) {
+				if n := jsNumber(rawLon); isFinite(n) {
+					cp.Set("longitude", n)
+				}
+			}
+		}
 		slim[i] = cp
 	}
 	out := O()
@@ -2221,14 +2249,15 @@ func (s *Server) hFleetLive(q *xreq, res *xres) error {
 	if vehicles == nil {
 		vehicles = []any{}
 	}
+	std := mapStandardize(vehicles)
 	metrics := s.bridge.getStatus().Get("metrics")
 	res.json(O(
 		"success", true,
-		"count", float64(len(vehicles)),
+		"count", float64(len(std)),
 		"timestamp", float64(nowMs()),
 		"anomaly", or(field(metrics, "fleetAnomaly"), nil),
 		"upstreamCanary", or(field(metrics, "upstreamCanary"), nil),
-		"vehicles", vehicles,
+		"vehicles", std,
 	))
 	return nil
 }
