@@ -69,7 +69,7 @@ func foldAccents(v any) string {
 		}
 		return r
 	}, s)
-	return jsTrim(jsLower(s))
+	return jsTrim(strings.ToLower(s))
 }
 
 type runStop struct {
@@ -292,7 +292,7 @@ func buildIncidentRun(rows []*Obj, opt IncidentRunOpts) *IncidentRun {
 	if len(opt.Deadheads) > 0 {
 		var group *Obj
 		for _, s := range stops {
-			code := jsUpper(s.lineCode)
+			code := strings.ToUpper(s.lineCode)
 			var d *Obj
 			for _, x := range opt.Deadheads {
 				if upperLine(x.Get("lineCode")) == code && s.firstTs >= x.Num("phantomFromTs") && s.firstTs <= x.Num("phantomToTs") {

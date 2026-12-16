@@ -395,7 +395,7 @@ func normalizeSeason(season string) string {
 	if season == "" {
 		return activeGrid().res.Season
 	}
-	s := jsLower(jsTrim(season))
+	s := strings.ToLower(jsTrim(season))
 	switch s {
 	case "hivern", "invierno", "winter":
 		return "winter"
@@ -429,7 +429,7 @@ var (
 
 // normalizeLineId: '1', 'mataro_1', 'L1', 'Line 1' -> '1'..'8'.
 func normalizeLineId(lineID string) string {
-	clean := jsLower(jsTrim(lineID))
+	clean := strings.ToLower(jsTrim(lineID))
 	clean = reMataroPrefix.ReplaceAllString(clean, "")
 	clean = reLinePrefix.ReplaceAllString(clean, "")
 	clean = reLiniaPrefix.ReplaceAllString(clean, "")
@@ -445,7 +445,7 @@ func normalizeDayType(dayType string) string {
 	if dayType == "" {
 		return "weekday"
 	}
-	s := jsLower(jsTrim(dayType))
+	s := strings.ToLower(jsTrim(dayType))
 	if strings.Contains(s, "dissabte") || strings.Contains(s, "sat") || s == "6" {
 		return "saturday"
 	}

@@ -459,7 +459,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 	}
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Num("minutesAway") < sorted[j].Num("minutesAway") })
 
-	cleanStopName := jsTrim(jsLower(jsString(or(stopInfo.Get("name"), ""))))
+	cleanStopName := jsTrim(strings.ToLower(jsString(or(stopInfo.Get("name"), ""))))
 	routesForStop := t.findRoutesServingStop(sID, lineID)
 
 	targetMs, ok := optionDate(opts)
@@ -487,7 +487,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		if hasVID {
 			vID = jsTrim(jsString(dep.Get("vehicleId")))
 		}
-		destName := jsTrim(jsLower(jsString(or(dep.Get("destination"), ""))))
+		destName := jsTrim(strings.ToLower(jsString(or(dep.Get("destination"), ""))))
 		isLast := false
 		for _, r := range routesForStop {
 			st := objList(r.Get("stops"))
@@ -498,8 +498,8 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			if lastSt == nil || jsString(lastSt.Get("id")) != sID {
 				continue
 			}
-			lastName := jsLower(jsString(or(lastSt.Get("name"), "")))
-			if jsString(r.Get("id")) == jsString(dep.Get("directionId")) || jsLower(jsString(or(r.Get("name"), ""))) == destName || (lastName != "" && strings.Contains(destName, lastName)) {
+			lastName := strings.ToLower(jsString(or(lastSt.Get("name"), "")))
+			if jsString(r.Get("id")) == jsString(dep.Get("directionId")) || strings.ToLower(jsString(or(r.Get("name"), ""))) == destName || (lastName != "" && strings.Contains(destName, lastName)) {
 				isLast = true
 				break
 			}
@@ -612,10 +612,10 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 					matching = r
 					break
 				}
-				rName := jsLower(jsString(or(r.Get("name"), "")))
+				rName := strings.ToLower(jsString(or(r.Get("name"), "")))
 				termName := ""
 				if ls := lastStopOf(r); ls != nil {
-					termName = jsTrim(reDestSuffix.ReplaceAllLiteralString(jsLower(jsString(or(ls.Get("name"), ""))), ""))
+					termName = jsTrim(reDestSuffix.ReplaceAllLiteralString(strings.ToLower(jsString(or(ls.Get("name"), ""))), ""))
 				}
 				if strings.Contains(termName, cleanDest) || strings.Contains(cleanDest, termName) || strings.HasSuffix(rName, cleanDest) ||
 					strings.Contains(rName, "- "+cleanDest) || rName == cleanDest {
@@ -652,7 +652,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			}
 			if idx != -1 {
 				ex := filtered[idx]
-				exDest := jsTrim(jsLower(jsString(or(ex.Get("destination"), ""))))
+				exDest := jsTrim(strings.ToLower(jsString(or(ex.Get("destination"), ""))))
 				exTerm := exDest != "" && (exDest == cleanStopName || strings.HasPrefix(cleanStopName, exDest))
 				if exTerm && !terminating {
 					filtered[idx] = dep
@@ -665,7 +665,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		idx := -1
 		for i, x := range filtered {
 			if jsString(x.Get("lineId")) == jsString(dep.Get("lineId")) &&
-				jsTrim(jsLower(jsString(or(x.Get("destination"), "")))) == destName &&
+				jsTrim(strings.ToLower(jsString(or(x.Get("destination"), "")))) == destName &&
 				math.Abs(x.Num("minutesAway")-dep.Num("minutesAway")) <= 3 {
 				idx = i
 				break
@@ -716,7 +716,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 				}
 				matchDir := jsString(od.Get("directionId")) == dk ||
 					(truthy(od.Get("destination")) && truthy(r.Get("name")) &&
-						strings.Contains(jsLower(jsString(od.Get("destination"))), jsLower(jsString(r.Get("name")))))
+						strings.Contains(strings.ToLower(jsString(od.Get("destination"))), strings.ToLower(jsString(r.Get("name")))))
 				if !matchDir {
 					continue
 				}
@@ -836,7 +836,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		depsTomorrow := getDeparturesForStop(lIDStr, dk, sID, dayTomorrow, "")
 		hasPerTrip := len(depsToday) > 0 || (schedToday != nil && len(schedToday.Trips) > 0)
 
-		rNameLower := jsLower(jsString(or(r.Get("name"), "")))
+		rNameLower := strings.ToLower(jsString(or(r.Get("name"), "")))
 		keywords := func(s string) []string {
 			var out []string
 			for _, k := range reKeywordSplit.Split(s, -1) {
@@ -851,7 +851,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			if jsString(d.Get("lineId")) != lIDStr {
 				continue
 			}
-			destLower := jsLower(jsString(or(d.Get("destination"), "")))
+			destLower := strings.ToLower(jsString(or(d.Get("destination"), "")))
 			liveKey := "time_" + jsString(d.Get("departureTime"))
 			if truthy(d.Get("vehicleId")) {
 				liveKey = "veh_" + jsString(d.Get("vehicleId"))
@@ -885,7 +885,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 					if strictEq(o.Get("id"), r.Get("id")) {
 						continue
 					}
-					for _, k := range reKeywordSplit.Split(jsLower(jsString(o.Get("name"))), -1) {
+					for _, k := range reKeywordSplit.Split(strings.ToLower(jsString(o.Get("name"))), -1) {
 						if utf16Count(k) > 3 && strings.Contains(destLower, k) {
 							better = true
 							break

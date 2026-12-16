@@ -334,7 +334,7 @@ func argNum(v driver.Value) float64 {
 func depotName(name string) bool {
 	for i := 0; i < len(name); i++ {
 		if name[i] >= utf8.RuneSelf {
-			l := jsLower(name)
+			l := strings.ToLower(name)
 			return strings.Contains(l, "cotxeres") || strings.Contains(l, "depot") || strings.Contains(l, "taller")
 		}
 	}
@@ -1336,7 +1336,7 @@ func (h *HistoryDB) recordVehicleSnapshot(snap *Obj) {
         `,
 		jsString(snap.Get("vehicleId")),
 		jsString(or(snap.Get("lineId"), "")),
-		jsUpper(jsString(or(snap.Get("lineCode"), ""))),
+		strings.ToUpper(jsString(or(snap.Get("lineCode"), ""))),
 		jsString(or(snap.Get("agency"), "Transit")),
 		finiteOr(snap.Get("lat"), 0.0),
 		finiteOr(snap.Get("lon"), 0.0),
@@ -1400,7 +1400,7 @@ func (h *HistoryDB) stopCoordsMap() map[string][2]float64 {
 		if !ok || name == "" || !ok1 || !ok2 || !isFinite(lat) || !isFinite(lon) {
 			continue
 		}
-		clean := jsLower(jsTrim(strings.SplitN(name, " - ", 2)[0]))
+		clean := strings.ToLower(jsTrim(strings.SplitN(name, " - ", 2)[0]))
 		coords[clean] = [2]float64{lat, lon}
 	}
 	h.stopCoords = coords
@@ -1412,12 +1412,12 @@ func (h *HistoryDB) stopDistance(a, b string) any {
 	if a == "" || b == "" {
 		return nil
 	}
-	if jsLower(a) == jsLower(b) {
+	if strings.ToLower(a) == strings.ToLower(b) {
 		return 0.0
 	}
 	m := h.stopCoordsMap()
-	pa, okA := m[jsLower(jsTrim(strings.SplitN(a, " - ", 2)[0]))]
-	pb, okB := m[jsLower(jsTrim(strings.SplitN(b, " - ", 2)[0]))]
+	pa, okA := m[strings.ToLower(jsTrim(strings.SplitN(a, " - ", 2)[0]))]
+	pb, okB := m[strings.ToLower(jsTrim(strings.SplitN(b, " - ", 2)[0]))]
 	if !okA || !okB {
 		return nil
 	}
@@ -1459,7 +1459,7 @@ func (h *HistoryDB) recordDelayLog(e *Obj) {
         `,
 		jsString(or(e.Get("vehicleId"), "")),
 		jsString(or(e.Get("lineId"), "")),
-		jsUpper(jsString(or(e.Get("lineCode"), ""))),
+		strings.ToUpper(jsString(or(e.Get("lineCode"), ""))),
 		jsString(or(e.Get("agency"), "Transit")),
 		jsString(or(e.Get("stopId"), "")),
 		jsString(or(e.Get("stopName"), "")),
@@ -1524,7 +1524,7 @@ func (h *HistoryDB) recordStopVisitLocked(v *Obj) {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
 		jsString(or(v.Get("vehicleId"), "")),
-		jsUpper(jsString(or(v.Get("lineCode"), ""))),
+		strings.ToUpper(jsString(or(v.Get("lineCode"), ""))),
 		dir,
 		jsString(or(v.Get("stopName"), "")),
 		jsNumber(or(v.Get("firstTs"), or(v.Get("lastTs"), now))),
@@ -1581,7 +1581,7 @@ func (h *HistoryDB) recordGpsGapLocked(g *Obj) {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
 		jsString(g.Get("vehicleId")),
-		jsUpper(jsString(or(g.Get("lineCode"), ""))),
+		strings.ToUpper(jsString(or(g.Get("lineCode"), ""))),
 		jsString(or(g.Get("direction"), "")),
 		jsNumber(g.Get("lostTs")),
 		jsNumber(g.Get("regainedTs")),

@@ -471,7 +471,7 @@ func (t *MataroTracker) normalizeLineId(lineID any) string {
 	if isNullish(lineID) {
 		return ""
 	}
-	s := jsLower(jsTrim(jsString(lineID)))
+	s := strings.ToLower(jsTrim(jsString(lineID)))
 	if strings.HasPrefix(s, "mataro") {
 		s = strings.TrimPrefix(s[6:], "_")
 	}
@@ -671,7 +671,7 @@ func (t *MataroTracker) getLines() []any {
 func (t *MataroTracker) resolveLineConfig(lineID any) *Obj {
 	clean := t.normalizeLineId(lineID)
 	for _, l := range t.linesData {
-		if jsLower(jsString(l.Get("id"))) == clean {
+		if strings.ToLower(jsString(l.Get("id"))) == clean {
 			return l
 		}
 	}
@@ -792,7 +792,7 @@ func (t *MataroTracker) getNearbyStopsWithDepartures(lat, lon, radius, limit any
 var reNonAlnumLower = regexp.MustCompile(`[^a-z0-9]`)
 
 func cleanAlnum(v any) string {
-	return reNonAlnumLower.ReplaceAllLiteralString(jsLower(jsString(or(v, ""))), "")
+	return reNonAlnumLower.ReplaceAllLiteralString(strings.ToLower(jsString(or(v, ""))), "")
 }
 
 // matchVehicleToRouteIndex picks a vehicle's direction (0 = Anada, 1 = Tornada).
@@ -823,7 +823,7 @@ func (t *MataroTracker) matchVehicleToRouteIndex(v *Obj, routes []*Obj) int {
 		} else if parts[0] != "" {
 			dp = parts[0]
 		}
-		dp = reNonAlnumLower.ReplaceAllLiteralString(jsLower(dp), "")
+		dp = reNonAlnumLower.ReplaceAllLiteralString(strings.ToLower(dp), "")
 		if cleanDest != "" && dp != "" && (strings.Contains(dp, cleanDest) || strings.Contains(cleanDest, dp)) {
 			return i
 		}
@@ -882,7 +882,7 @@ func (t *MataroTracker) isAnonymousVehicle(v *Obj) bool {
 	if raw == "" {
 		return true
 	}
-	l := jsLower(raw)
+	l := strings.ToLower(raw)
 	return l == "bus" || l == "vehicle" || l == "unknown"
 }
 

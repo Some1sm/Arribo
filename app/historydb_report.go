@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // orF is JS `a || b` for numbers (0 and NaN are falsy).
@@ -43,7 +44,7 @@ func valueKey(v any) string {
 var reNonAZ09 = regexp.MustCompile(`[^A-Z0-9]`)
 
 func normKey(s any) string {
-	return reNonAZ09.ReplaceAllLiteralString(jsUpper(jsString(or(s, ""))), "")
+	return reNonAZ09.ReplaceAllLiteralString(strings.ToUpper(jsString(or(s, ""))), "")
 }
 
 type trafficContext struct {
@@ -111,8 +112,8 @@ func buildCatalogIndex(catalog []any) catalogIndex {
 		}
 		line := asObj(x)
 		kCode, kID := normKey(line.Get("code")), normKey(line.Get("id"))
-		rawCode := jsUpper(jsString(or(line.Get("code"), "")))
-		rawID := jsUpper(jsString(or(line.Get("id"), "")))
+		rawCode := strings.ToUpper(jsString(or(line.Get("code"), "")))
+		rawID := strings.ToUpper(jsString(or(line.Get("id"), "")))
 		if kCode != "" {
 			m[kCode] = line
 		}
@@ -133,12 +134,12 @@ func (c catalogIndex) lookup(lineCode any) *Obj {
 	if l, ok := c[normKey(lineCode)]; ok {
 		return l
 	}
-	return c[jsUpper(jsString(or(lineCode, "")))]
+	return c[strings.ToUpper(jsString(or(lineCode, "")))]
 }
 
 func (c catalogIndex) has(lineCode any) bool {
 	_, a := c[normKey(lineCode)]
-	_, b := c[jsUpper(jsString(or(lineCode, "")))]
+	_, b := c[strings.ToUpper(jsString(or(lineCode, "")))]
 	return a || b
 }
 
@@ -658,7 +659,7 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 			if cv := jsNumber(or(vals[12], 0.0)); cv > 0 {
 				var upperCode any
 				if s, ok := lineCode.(string); ok {
-					upperCode = jsUpper(s)
+					upperCode = strings.ToUpper(s)
 				}
 				sc.comp.add(upperCode, vals[2], cv,
 					jsNumber(or(vals[13], 0.0)), jsNumber(or(vals[14], 0.0)), jsNumber(or(vals[15], 0.0)),
@@ -1008,7 +1009,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 			continue
 		}
 		cleanKey := normKey(r.Get("lineCode"))
-		rawKey := jsUpper(jsString(or(r.Get("lineCode"), "")))
+		rawKey := strings.ToUpper(jsString(or(r.Get("lineCode"), "")))
 		cl := idx.lookup(r.Get("lineCode"))
 		sk := stopKey(r)
 		hoursForStop := stopHoursMap[sk]

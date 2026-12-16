@@ -21,7 +21,7 @@ type graphStop struct {
 	obj      *Obj
 	id, sh   string
 	name     string
-	lname    string // jsLower(name), compared per stop pair in buildCandidates
+	lname    string // strings.ToLower(name), compared per stop pair in buildCandidates
 	lat, lon float64
 }
 
@@ -134,7 +134,7 @@ func (r *TransitRouter) buildGraph() {
 				lat := parseFloatJS(coalesce(coalesce(s.Get("latitude"), andJS(coords, fieldOf(coords, "lat"))), 0.0))
 				lon := parseFloatJS(coalesce(coalesce(s.Get("longitude"), andJS(coords, fieldOf(coords, "lon"))), 0.0))
 				name := cleanName(s.Get("name"))
-				gs := &graphStop{id: id, sh: reShorthand.ReplaceAllString(id, ""), name: name, lname: jsLower(name), lat: lat, lon: lon}
+				gs := &graphStop{id: id, sh: reShorthand.ReplaceAllString(id, ""), name: name, lname: strings.ToLower(name), lat: lat, lon: lon}
 				gs.obj = O("seq", float64(idx), "id", gs.id, "shorthandId", gs.sh, "name", gs.name, "lat", lat, "lon", lon)
 				stops = append(stops, gs)
 			}
@@ -355,7 +355,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 	if qStr == "" {
 		return nil, nil
 	}
-	lower := jsLower(qStr)
+	lower := strings.ToLower(qStr)
 	var base []*Obj
 	if raw, ok := all.Get(qStr); ok {
 		s, _ := raw.(*Obj)
@@ -373,7 +373,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 		if s == nil {
 			continue
 		}
-		sName := jsLower(jsString(or(s.Get("name"), "")))
+		sName := strings.ToLower(jsString(or(s.Get("name"), "")))
 		if sName != "" && lower != "" && (strings.Contains(sName, lower) || strings.Contains(lower, sName)) {
 			dup := false
 			for _, b := range base {
@@ -409,7 +409,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 	}
 	for _, b := range base {
 		bLat, bLon := stopLat(b), stopLon(b)
-		bClean := jsLower(cleanName(b.Get("name")))
+		bClean := strings.ToLower(cleanName(b.Get("name")))
 		ro := reqObj(b)
 		for _, k := range all.Keys() {
 			raw, _ := all.Get(k)
@@ -421,7 +421,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 			if cands.Has(sID) {
 				continue
 			}
-			sClean := jsLower(cleanName(s.Get("name")))
+			sClean := strings.ToLower(cleanName(s.Get("name")))
 			sLat, sLon := stopLat(s), stopLon(s)
 			mk := func(dist float64) *stopCand {
 				return &stopCand{id: sID, obj: O("id", sID, "shorthandId", reShorthand.ReplaceAllString(sID, ""),
@@ -636,10 +636,10 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 	}
 	oq, dq := "", ""
 	if s, ok := origin.(string); ok {
-		oq = jsLower(jsTrim(s))
+		oq = strings.ToLower(jsTrim(s))
 	}
 	if s, ok := destination.(string); ok {
-		dq = jsLower(jsTrim(s))
+		dq = strings.ToLower(jsTrim(s))
 	}
 	if (oq != "" && oq == dq) || orig[0].id == dest[0].id {
 		return O("success", true, "originStop", orig[0].obj, "destStop", dest[0].obj,

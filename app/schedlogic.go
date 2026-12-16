@@ -40,12 +40,8 @@ func normalizeStopName(name string) string {
 	s = rePunct.ReplaceAllString(s, " ")
 	s = reSpaces.ReplaceAllString(s, " ")
 	s = jsTrim(s)
-	return jsLower(s)
+	return strings.ToLower(s)
 }
-
-// jsLower is String.prototype.toLowerCase for the characters that occur in
-// stop and street names (Go's ToLower agrees except for a few special cases
-// that do not appear after NFD stripping).
 
 func circularDiffSec(a, b float64) float64 {
 	d := a - b

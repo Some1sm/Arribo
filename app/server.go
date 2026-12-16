@@ -1973,13 +1973,13 @@ func (s *Server) hNearby(q *xreq, res *xres) error {
 
 // resolveStopName matches an accent-free stop name to the catalog's.
 func (s *Server) resolveStopName(query string) string {
-	target := jsLower(normalizeStopName(query))
+	target := strings.ToLower(normalizeStopName(query))
 	if target == "" || s.w.tracker.allStopsMap == nil {
 		return ""
 	}
 	for _, stop := range s.allStops() {
 		name := jsString(stop.Get("name"))
-		if jsLower(normalizeStopName(name)) == target {
+		if strings.ToLower(normalizeStopName(name)) == target {
 			return name
 		}
 	}
@@ -2205,7 +2205,7 @@ func (s *Server) hVehicles(q *xreq, res *xres) error {
 		filter := "L" + reLeadingL.ReplaceAllString(rawLine, "")
 		kept := []any{}
 		for _, x := range vehicles {
-			if jsUpper(jsString(or(field(x, "lineCode"), ""))) == filter {
+			if strings.ToUpper(jsString(or(field(x, "lineCode"), ""))) == filter {
 				kept = append(kept, x)
 			}
 		}
@@ -2591,7 +2591,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 	hours := clampHours(qv(q, "hours"), 168, 720)
 	limit := math.Max(1, math.Min(100, parseIntOr(qv(q, "limit"), 20)))
 	minDelay := math.Max(1, math.Min(180, parseIntOr(qv(q, "minDelay"), 5)))
-	upper := jsUpper(jsTrim(jsString(lineParam)))
+	upper := strings.ToUpper(jsTrim(jsString(lineParam)))
 	if upper != "ALL" && !reGapLine.MatchString(upper) {
 		res.status = 400
 		res.json(O("success", false, "error", "Unknown line"))
@@ -2653,7 +2653,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 }
 
 func (s *Server) hInspect(q *xreq, res *xres) error {
-	rawLine := jsUpper(jsTrim(jsString(or(qv(q, "line"), "all"))))
+	rawLine := strings.ToUpper(jsTrim(jsString(or(qv(q, "line"), "all"))))
 	lineParam := "all"
 	switch {
 	case rawLine == "" || rawLine == "ALL" || rawLine == "TOTES":
@@ -2748,7 +2748,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	if strings.EqualFold(jsTrim(jsString(or(qv(q, "mode"), "gps"))), "stop") && agency == movAgencyID {
 		signalMode = "stop"
 	}
-	rawLine := jsUpper(jsTrim(jsString(or(qv(q, "line"), "all"))))
+	rawLine := strings.ToUpper(jsTrim(jsString(or(qv(q, "line"), "all"))))
 	lineCode := ""
 	if agency == "" && reGapLine.MatchString(rawLine) {
 		lineCode = "L" + strings.TrimPrefix(rawLine, "L")

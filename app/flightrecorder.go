@@ -142,7 +142,7 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 	if strings.HasPrefix(vID, "EST_") || truthy(snap.Get("isGhostVehicle")) || truthy(snap.Get("isTheoretical")) {
 		return
 	}
-	lineCode := jsUpper(jsString(or(snap.Get("lineCode"), "")))
+	lineCode := strings.ToUpper(jsString(or(snap.Get("lineCode"), "")))
 	special := truthy(snap.Get("isSpecialService"))
 	now := float64(nowMs())
 	fresh := !truthy(snap.Get("isEstimated")) && !truthy(snap.Get("isDeadReckoned"))
@@ -348,8 +348,8 @@ func (f *FlightRecorder) extrapolateStaleVehicles() {
 			dist := speedMps * (math.Min(stepMs, stepCap) / 1000)
 			rad := jsNumber(b) * math.Pi / 180
 			lat := jsNumber(v.Get("lat"))
-			dLat := dist * jsCos(rad) / 111320
-			dLon := dist * jsSin(rad) / (111320 * jsCos(lat*math.Pi/180))
+			dLat := dist * math.Cos(rad) / 111320
+			dLon := dist * math.Sin(rad) / (111320 * math.Cos(lat*math.Pi/180))
 			v.Set("lat", lat+dLat)
 			v.Set("lon", jsNumber(v.Get("lon"))+dLon)
 		}
@@ -371,7 +371,7 @@ func (f *FlightRecorder) getLineVehicles(lineCode string) []any {
 	if lineCode == "" {
 		return []any{}
 	}
-	sv, ok := f.lineIndex.Get(jsTrim(jsUpper(lineCode)))
+	sv, ok := f.lineIndex.Get(jsTrim(strings.ToUpper(lineCode)))
 	if !ok || sv.(*JSMap).Len() == 0 {
 		return []any{}
 	}
@@ -408,7 +408,7 @@ func (f *FlightRecorder) getVehicleTrail(vehicleID any) (any, error) {
 }
 
 func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
-	key := jsUpper(jsString(or(lineCode, ""))) + "|" + jsString(or(lineID, ""))
+	key := strings.ToUpper(jsString(or(lineCode, ""))) + "|" + jsString(or(lineID, ""))
 	now := float64(nowMs())
 	if cv, ok := f.statsCache.Get(key); ok {
 		c := cv.(*statsEntry)
@@ -476,7 +476,7 @@ func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {
 			continue
 		}
 		vID := jsString(v.Get("vehicleId"))
-		lineCode := jsUpper(jsString(or(v.Get("lineCode"), "")))
+		lineCode := strings.ToUpper(jsString(or(v.Get("lineCode"), "")))
 		var existing *Obj
 		if ev, ok := f.vehicles.Get(vID); ok {
 			existing = ev.(*Obj)

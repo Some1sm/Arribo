@@ -247,7 +247,7 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 			continue
 		}
 		cleanKey := normKey(r.Get("lineCode"))
-		rawKey := jsUpper(jsString(or(r.Get("lineCode"), "")))
+		rawKey := strings.ToUpper(jsString(or(r.Get("lineCode"), "")))
 		cl := idx.lookup(r.Get("lineCode"))
 		sk := stopKey(r)
 		hoursForStop := stopHoursMap[sk]

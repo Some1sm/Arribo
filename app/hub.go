@@ -62,7 +62,7 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 		if s.registry != nil {
 			for _, raw := range s.registry.getAllLines() {
 				if l, ok := raw.(*Obj); ok && l != nil {
-					lineMeta[jsLower(jsString(l.Get("id")))] = l
+					lineMeta[strings.ToLower(jsString(l.Get("id")))] = l
 				}
 			}
 		}
@@ -93,7 +93,7 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 				name := jsString(lo.Get("name"))
 				col := jsString(lo.Get("color"))
 				txt := ""
-				if lm := lineMeta[jsLower(lid)]; lm != nil {
+				if lm := lineMeta[strings.ToLower(lid)]; lm != nil {
 					if c := jsString(lm.Get("code")); c != "" {
 						code = c
 					}

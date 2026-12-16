@@ -463,7 +463,7 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
       FROM delay_logs
       WHERE line_code = ? AND direction = ? AND vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?
       ORDER BY timestamp ASC
-    `, jsUpper(jsString(or(d.Get("lineCode"), ""))), jsString(closed.Get("direction")), due-3*3600*1000, due+3*3600*1000)
+    `, strings.ToUpper(jsString(or(d.Get("lineCode"), ""))), jsString(closed.Get("direction")), due-3*3600*1000, due+3*3600*1000)
 	if err != nil {
 		return nil, err
 	}
@@ -745,7 +745,7 @@ type serviceSQL struct{ visits, logs string }
 func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	code := ""
 	if truthy(o.lineCode) {
-		code = jsUpper(jsString(o.lineCode))
+		code = strings.ToUpper(jsString(o.lineCode))
 	}
 	if o.tables == nil {
 		o.tables = []string{"visits", "logs"}

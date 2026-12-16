@@ -65,7 +65,7 @@ func (t *MataroTracker) syncAvisos(avisos any, timestamp float64) {
 //
 // by hand, because Go's regexp has no lookahead.
 func detectAffectedLines(text any) []string {
-	s := jsLower(stripMarks(strOr(jsStringOrEmpty(text), "")))
+	s := strings.ToLower(stripMarks(strOr(jsStringOrEmpty(text), "")))
 	s = reParenGroup.ReplaceAllLiteralString(s, " ")
 	found := map[string]bool{}
 	pos := 0
@@ -444,7 +444,7 @@ func fetchAvisosOnline() []any {
 
 // registerSeasonNotice feeds a seasonal-timetable notice to the season calendar.
 func registerSeasonNotice(title, description any, v *AvisoValidity) bool {
-	text := jsLower(stripMarks(jsString(title) + " " + jsString(description)))
+	text := strings.ToLower(stripMarks(jsString(title) + " " + jsString(description)))
 	isSummer := reSummerWord.MatchString(text)
 	isWinter := reWinterWord.MatchString(text)
 	if isSummer == isWinter {
@@ -562,7 +562,7 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 	if isUndef(description) {
 		description = ""
 	}
-	text := jsLower(jsString(title) + " " + jsString(description))
+	text := strings.ToLower(jsString(title) + " " + jsString(description))
 	text = reApostrophes.ReplaceAllLiteralString(text, "'")
 	currentYear := getDateComponents(refMs).Year
 
@@ -623,7 +623,7 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 			year = year2(mm, 3, currentYear)
 		} else {
 			day = atoiJS(mm.g(4))
-			month = avisoMonths[jsLower(mm.g(5))]
+			month = avisoMonths[strings.ToLower(mm.g(5))]
 			year = optInt(mm, 6, currentYear)
 		}
 		if month == 0 || day < 1 || day > 31 {
@@ -663,10 +663,10 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 	for _, mm := range reFindAll(reNamedRange, text, false) {
 		sDay := atoiJS(mm.g(1))
 		eDay := atoiJS(mm.g(3))
-		eMonth := avisoMonths[jsLower(mm.g(4))]
+		eMonth := avisoMonths[strings.ToLower(mm.g(4))]
 		sMonth := eMonth
 		if mm.has(2) && mm.g(2) != "" {
-			sMonth = avisoMonths[jsLower(mm.g(2))]
+			sMonth = avisoMonths[strings.ToLower(mm.g(2))]
 		}
 		eYear := optInt(mm, 5, currentYear)
 		sYear := eYear
@@ -693,7 +693,7 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 	// 6. 'fins al 2 de setembre de 2026'
 	for _, mm := range reFindAll(reUntilNamed, text, false) {
 		day := atoiJS(mm.g(1))
-		month := avisoMonths[jsLower(mm.g(2))]
+		month := avisoMonths[strings.ToLower(mm.g(2))]
 		year := optInt(mm, 3, currentYear)
 		if month != 0 && day >= 1 && day <= 31 && !hasSpecificHourOnDate(year, month, day) {
 			windows = append(windows, avisoWindow{
@@ -836,7 +836,7 @@ func cancNormName(v any) string {
 	if truthy(v) {
 		s = jsString(v)
 	}
-	s = jsLower(stripMarks(s))
+	s = strings.ToLower(stripMarks(s))
 	s = reNormPlaca.ReplaceAllLiteralString(s, "pl")
 	s = reNormAv.ReplaceAllLiteralString(s, "av")
 	s = reNormCarrer.ReplaceAllLiteralString(s, "c")

@@ -325,7 +325,7 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 	if utf16Count(rawQ) < 2 {
 		return []*Obj{}
 	}
-	normKey := norm.NFD.String(jsLower(rawQ))
+	normKey := norm.NFD.String(strings.ToLower(rawQ))
 	normKey = strings.Map(func(r rune) rune {
 		if r >= 0x300 && r <= 0x36f {
 			return -1
@@ -414,7 +414,7 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		if !isStr {
 			city = "Mataró"
 		}
-		dedupe := jsLower(cleanName) + "_" + jsLower(city)
+		dedupe := strings.ToLower(cleanName) + "_" + strings.ToLower(city)
 		if seen[dedupe] {
 			continue
 		}
@@ -456,8 +456,8 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 	}
 	sort.SliceStable(results, func(i, j int) bool {
 		a, b := results[i], results[j]
-		aM := strings.Contains(jsLower(a.Str("cityName")), "matar")
-		bM := strings.Contains(jsLower(b.Str("cityName")), "matar")
+		aM := strings.Contains(strings.ToLower(a.Str("cityName")), "matar")
+		bM := strings.Contains(strings.ToLower(b.Str("cityName")), "matar")
 		if aM != bM {
 			return aM
 		}

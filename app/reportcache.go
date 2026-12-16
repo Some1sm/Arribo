@@ -472,7 +472,7 @@ func (c *ReportCache) getFreshnessStatus() []any {
 		var ts, age any = nil, nil
 		if e != nil && e.hasMetaTs {
 			ts = e.metaTs
-			age = maxF(0, now-e.metaTs)
+			age = max(0, now-e.metaTs)
 		}
 		out = append(out, O(
 			"hours", float64(h),
@@ -492,11 +492,4 @@ func (c *ReportCache) isReportStale(e *reportEntry, maxAgeMs float64) bool {
 		return true
 	}
 	return float64(nowMs())-e.metaTs >= maxAgeMs
-}
-
-func maxF(a, b float64) float64 {
-	if a > b {
-		return a
-	}
-	return b
 }

@@ -90,7 +90,7 @@ Consequences that are easy to get wrong:
 - `geo.go` (geometry, GPS gap detection) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
 - `tracker*.go` (the Mataró tracker), `registry.go` — **only Mataró is registered**; there is nothing to re-enable.
 - `httpguard.go` — security headers, API rate limiter, trusted proxies, bounded bodies, the per-host TLS chain repair; `anomalies.go`, `incidentrun.go` — phantom-stretch and incident logic.
-- `jsobj.go`, `jsonparse.go`, `jsmap.go`, `jscase.go`, `mathjs.go` — JavaScript value semantics (ordered objects, `JSON.stringify` formatting, case mapping). Build responses with these, not Go maps or `encoding/json`, or key order and number formatting change.
+- `jsobj.go`, `jsonparse.go`, `jsmap.go`, `mathjs.go` — JavaScript value semantics (ordered objects, `JSON.stringify` formatting). Build responses with these, not Go maps or `encoding/json`, or key order and number formatting change.
 
 `server.go` is the route table, with compatibility aliases (`/api/mataro/*`, `/api/plan` vs `/api/mataro/plan`, and page aliases `/com-anar-hi`, `/rutes`, `/itinerari`, `/observatori`). Inspect it rather than assuming a contract has been retired.
 

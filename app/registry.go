@@ -46,7 +46,7 @@ var (
 
 func (r *TrackerRegistry) getTrackerForLine(lineID any) (*lineResolution, error) {
 	raw := jsTrim(jsString(or(lineID, "")))
-	clean := reRegLinePrefix.ReplaceAllLiteralString(jsLower(raw), "")
+	clean := reRegLinePrefix.ReplaceAllLiteralString(strings.ToLower(raw), "")
 	agency, id, ok := agencyForLine(clean)
 	if !ok {
 		return nil, errors.New("No transit tracker registered for line '" + jsString(lineID) + "'.")
@@ -79,12 +79,12 @@ func (r *TrackerRegistry) getAllLines() []any {
 		if l == nil || !truthy(l.Get("id")) {
 			continue
 		}
-		cleanID := jsLower(jsString(l.Get("id")))
+		cleanID := strings.ToLower(jsString(l.Get("id")))
 		routeID := ""
 		if truthy(l.Get("routeId")) {
-			routeID = jsUpper(jsString(l.Get("routeId")))
+			routeID = strings.ToUpper(jsString(l.Get("routeId")))
 		}
-		normCode := reRegNonAlnum.ReplaceAllLiteralString(jsLower(jsString(or(l.Get("code"), ""))), "")
+		normCode := reRegNonAlnum.ReplaceAllLiteralString(strings.ToLower(jsString(or(l.Get("code"), ""))), "")
 		if seenIDs[cleanID] {
 			continue
 		}
@@ -110,7 +110,7 @@ func (r *TrackerRegistry) getAllLines() []any {
 }
 
 func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
-	q := jsLower(jsTrim(jsString(or(query, ""))))
+	q := strings.ToLower(jsTrim(jsString(or(query, ""))))
 	if q == "" {
 		return []any{}
 	}
@@ -121,9 +121,9 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 	var matching []*Obj
 	for _, x := range allLines {
 		l := x.(*Obj)
-		code := jsLower(jsString(or(l.Get("code"), "")))
-		name := jsLower(jsString(or(l.Get("name"), "")))
-		id := jsLower(jsString(or(l.Get("id"), "")))
+		code := strings.ToLower(jsString(or(l.Get("code"), "")))
+		name := strings.ToLower(jsString(or(l.Get("name"), "")))
+		id := strings.ToLower(jsString(or(l.Get("id"), "")))
 		normCode := reRegSearchStrip.ReplaceAllLiteralString(code, "")
 		normID := reRegSearchStrip.ReplaceAllLiteralString(id, "")
 		var ok bool
@@ -138,7 +138,7 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 		}
 	}
 	exact := func(l *Obj) bool {
-		c := jsLower(jsString(or(l.Get("code"), "")))
+		c := strings.ToLower(jsString(or(l.Get("code"), "")))
 		return c == q || reRegSearchStrip.ReplaceAllLiteralString(c, "") == normQ
 	}
 	sort.SliceStable(matching, func(i, j int) bool { return exact(matching[i]) && !exact(matching[j]) })
@@ -163,8 +163,8 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 	lineMap := map[string]*Obj{}
 	for _, x := range allLines {
 		l := x.(*Obj)
-		lineMap[jsLower(jsString(l.Get("id")))] = l
-		lineMap[jsLower(jsString(l.Get("code")))] = l
+		lineMap[strings.ToLower(jsString(l.Get("id")))] = l
+		lineMap[strings.ToLower(jsString(l.Get("code")))] = l
 	}
 	fq := foldStationName(q)
 	for _, k := range r.t.allStopsMap.Keys() {
@@ -173,9 +173,9 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 		if len(results) >= limit || s == nil {
 			continue
 		}
-		sName := jsLower(jsString(or(s.Get("name"), "")))
+		sName := strings.ToLower(jsString(or(s.Get("name"), "")))
 		sFold := foldStationName(sName)
-		sCode := jsLower(jsString(or(s.Get("code"), or(s.Get("id"), ""))))
+		sCode := strings.ToLower(jsString(or(s.Get("code"), or(s.Get("id"), ""))))
 		matchesStop := strings.Contains(sName, q) || (fq != "" && strings.Contains(sFold, fq)) || strings.Contains(sCode, q)
 		linesForStop, isArr := s.Get("lineas").([]any)
 		if !isArr || len(linesForStop) == 0 {
@@ -188,9 +188,9 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 			lineRef := asObj(lr)
 			lID := jsString(or(lineRef.Get("id"), ""))
 			lCode := "L" + lID
-			catalog := lineMap[jsLower(lID)]
+			catalog := lineMap[strings.ToLower(lID)]
 			if catalog == nil {
-				catalog = lineMap[jsLower(lCode)]
+				catalog = lineMap[strings.ToLower(lCode)]
 			}
 			var lColor any = Undefined
 			if catalog != nil {
@@ -203,7 +203,7 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 				tokens := reRegWS.Split(q, -1)
 				if len(tokens) > 1 {
 					isLineTok := func(t string) bool {
-						return t == lID || t == jsLower(lCode) || t == "l"+lID || t == "línia"+lID || t == "linia"+lID
+						return t == lID || t == strings.ToLower(lCode) || t == "l"+lID || t == "línia"+lID || t == "linia"+lID
 					}
 					has := false
 					var others []string

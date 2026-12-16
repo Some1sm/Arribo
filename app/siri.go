@@ -322,7 +322,7 @@ func (c *SiriClient) classifyDelivery(status int, xml, deliveryTag string) siriC
 	}
 	var flag any
 	if st, ok := c.extractTag(trimmed, "Status"); ok {
-		switch jsLower(st) {
+		switch strings.ToLower(st) {
 		case "true":
 			flag = true
 		case "false":

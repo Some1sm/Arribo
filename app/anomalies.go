@@ -170,7 +170,7 @@ func intsToAny(xs []int) []any {
 	return out
 }
 
-func upperLine(v any) string { return jsUpper(strOr(v, "")) }
+func upperLine(v any) string { return strings.ToUpper(strOr(v, "")) }
 
 // dirString: s.direction === undefined || s.direction === null ? ” : String(s.direction)
 func dirString(v any) string {

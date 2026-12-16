@@ -306,7 +306,7 @@ func compileStopDepartures(opt *Obj) []*Obj {
 		stopTravelSec = 0
 	}
 	limit := numOpt(opt, "limit", 10)
-	minCountBeforeMorning := numOpt(opt, "minCountBeforeMorning", jsMin(limit, 5))
+	minCountBeforeMorning := numOpt(opt, "minCountBeforeMorning", math.Min(limit, 5))
 	maxMorningCount := numOpt(opt, "maxMorningCount", 10)
 	dupWin := numOpt(opt, "duplicateWindowMinutes", 3)
 	minAway := numOpt(opt, "minMinutesAway", -1)
@@ -538,9 +538,9 @@ func compileStopDepartures(opt *Obj) []*Obj {
 	if float64(len(final)) < minCountBeforeMorning && tomorrowOK && len(baseTomorrow) > 0 {
 		need := maxMorningCount
 		if limit > 0 {
-			need = jsMin(maxMorningCount, limit-float64(len(final)))
+			need = math.Min(maxMorningCount, limit-float64(len(final)))
 		} else {
-			need = jsMin(maxMorningCount, maxMorningCount)
+			need = math.Min(maxMorningCount, maxMorningCount)
 		}
 		if need > 0 {
 			mo := opt.Clone()
@@ -562,14 +562,6 @@ func compileStopDepartures(opt *Obj) []*Obj {
 		return final[:jsSliceLen(len(final), limit)]
 	}
 	return final
-}
-
-// jsMin is Math.min for two numbers (NaN if either is NaN; -0 < +0).
-func jsMin(a, b float64) float64 {
-	if math.IsNaN(a) || math.IsNaN(b) {
-		return math.NaN()
-	}
-	return math.Min(a, b)
 }
 
 // listOf is anyList without the ok flag (nil for a non-array).

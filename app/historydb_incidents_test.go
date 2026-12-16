@@ -386,7 +386,7 @@ func TestDelayIncidentsParityAndBatching(t *testing.T) {
 		}
 		wantGap := 0.0
 		for _, g := range ev.Arr("gaps") {
-			wantGap = jsMathMax(wantGap, jsNumber(asObj(g).Get("gapSec")))
+			wantGap = math.Max(wantGap, jsNumber(asObj(g).Get("gapSec")))
 		}
 		if ec.Num("signalGapSec") != wantGap {
 			t.Errorf("edgeCase(%s, %v) signalGapSec = %v, want %v", ec.Str("kind"), vid, ec.Num("signalGapSec"), wantGap)

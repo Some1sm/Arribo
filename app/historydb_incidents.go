@@ -110,7 +110,7 @@ func incidentsShell(lineCode, hours, minDelay any, full bool) *Obj {
 		summary.Set("backwardLegs", 0.0)
 	}
 	o := O(
-		"lineCode", jsUpper(jsString(or(lineCode, "all"))),
+		"lineCode", strings.ToUpper(jsString(or(lineCode, "all"))),
 		"hoursAnalyzed", orF(jsNumber(hours), 168),
 		"minDelayThreshold", orF(jsNumber(minDelay), 5),
 		"summary", summary,
@@ -240,7 +240,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	now := float64(nowMs())
 	cutoff := now - hoursNum*3600*1000
 
-	cleanCode := jsTrim(jsUpper(jsString(or(lineCode, ""))))
+	cleanCode := jsTrim(strings.ToUpper(jsString(or(lineCode, ""))))
 	isAll := cleanCode == "" || cleanCode == "ALL" || cleanCode == "TOTES"
 	codeWithL := cleanCode
 	if !strings.HasPrefix(cleanCode, "L") {
@@ -1541,7 +1541,7 @@ func edgeBase(kind string, o *Obj) *Obj {
 	}
 	return O(
 		"kind", kind,
-		"lineCode", jsUpper(jsString(or(o.Get("lineCode"), ""))),
+		"lineCode", strings.ToUpper(jsString(or(o.Get("lineCode"), ""))),
 		"vehicleId", jsString(or(o.Get("vehicleId"), "")),
 		"direction", dir,
 		"fromTs", o.Get("fromTs"),
@@ -1818,7 +1818,7 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 				if g.atTerminal {
 					terminal = true
 				}
-				maxGapSec = jsMathMax(maxGapSec, g.gapSec)
+				maxGapSec = math.Max(maxGapSec, g.gapSec)
 				gapCount++
 				if gapCount >= 5 {
 					break
@@ -1850,14 +1850,6 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 	return shown
 }
 
-// jsMathMax is Math.max(a, b): NaN wins.
-func jsMathMax(a, b float64) float64 {
-	if math.IsNaN(a) || math.IsNaN(b) {
-		return math.NaN()
-	}
-	return math.Max(a, b)
-}
-
 func emptyDataQuality() *Obj {
 	return O("totalRawRows", 0.0, "distinctEpisodes", 0.0, "episodeGapMinutes", float64(episodeGapMs)/60000, "episodesNote", "",
 		"rowsWithoutVehicleId", 0.0, "rowsWithoutProvenance", 0.0, "feedTailCap", "")
@@ -1881,7 +1873,7 @@ func (r *dbReader) delayDataQuality(hours, lineCode any) *Obj {
 func delayDataQualityOn(qr sqlQueryer, hours, lineCode any) *Obj {
 	res, err := func() (*Obj, error) {
 		cutoff := float64(nowMs()) - math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))*3600*1000
-		cleanCode := jsTrim(jsUpper(jsString(or(lineCode, ""))))
+		cleanCode := jsTrim(strings.ToUpper(jsString(or(lineCode, ""))))
 		isAll := cleanCode == "" || cleanCode == "ALL" || cleanCode == "TOTES"
 		codeWithL := cleanCode
 		if !strings.HasPrefix(cleanCode, "L") {

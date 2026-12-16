@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Operators Arribo tracks. Phase 1 of the Catalonia plan
 // (docs/catalonia-review/REPORT.md): line resolution goes through this list
@@ -46,7 +49,7 @@ func (b GeoBounds) contains(lat, lon float64) bool {
 }
 
 // hasLine reports whether id is exactly one of the operator's line ids.
-func (a *Agency) hasLine(id string) bool { return containsString(a.LineIDs, id) }
+func (a *Agency) hasLine(id string) bool { return slices.Contains(a.LineIDs, id) }
 
 // lineIDsAny is LineIDs as a fresh []any, for JSON values.
 func (a *Agency) lineIDsAny() []any {
@@ -75,7 +78,7 @@ var mataroAgency = &Agency{
 		if reRegL18.MatchString(id) {
 			id = id[1:]
 		}
-		if !containsString(mataroLineIDList, id) {
+		if !slices.Contains(mataroLineIDList, id) {
 			return "", false
 		}
 		return id, true
@@ -101,22 +104,13 @@ func agencyForLine(clean string) (*Agency, string, bool) {
 // package variable whose initializer refers to the variable).
 var mataroLineIDList = []string{"1", "2", "3", "4", "5", "6", "7", "8"}
 
-func containsString(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
 // catalogOperators describes the registered operators for the line catalog:
 // id, name, mode, how many lines and the map area their vehicles cover.
 func catalogOperators(lines []any) []any {
 	counts := map[string]float64{}
 	for _, x := range lines {
 		if l, ok := x.(*Obj); ok {
-			if a, _, ok := agencyForLine(jsLower(jsString(l.Get("id")))); ok {
+			if a, _, ok := agencyForLine(strings.ToLower(jsString(l.Get("id")))); ok {
 				counts[a.ID]++
 			}
 		}
@@ -139,7 +133,7 @@ func catalogOperators(lines []any) []any {
 // catalogLine is a catalog line with its operator id and text colour added.
 func catalogLine(l *Obj) *Obj {
 	out := spreadAny(O(), l)
-	a, id, ok := agencyForLine(jsLower(jsString(l.Get("id"))))
+	a, id, ok := agencyForLine(strings.ToLower(jsString(l.Get("id"))))
 	if !ok {
 		return out
 	}

@@ -68,8 +68,8 @@ func distM(lat1, lon1, lat2, lon2 float64) float64 {
 	}
 	dLat := toRad(lat2 - lat1)
 	dLon := toRad(lon2 - lon1)
-	a := jsSin(dLat/2)*jsSin(dLat/2) + jsCos(toRad(lat1))*jsCos(toRad(lat2))*jsSin(dLon/2)*jsSin(dLon/2)
-	c := 2 * jsAtan2(math.Sqrt(a), math.Sqrt(1-a))
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) + math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLon/2)*math.Sin(dLon/2)
+	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 	return earthRadiusMeters * c
 }
 
@@ -84,9 +84,9 @@ func bearing(lat1, lon1, lat2, lon2 float64) float64 {
 	phi1 := toRad(lat1)
 	phi2 := toRad(lat2)
 	dl := toRad(lon2 - lon1)
-	y := jsSin(dl) * jsCos(phi2)
-	x := jsCos(phi1)*jsSin(phi2) - jsSin(phi1)*jsCos(phi2)*jsCos(dl)
-	theta := jsAtan2(y, x)
+	y := math.Sin(dl) * math.Cos(phi2)
+	x := math.Cos(phi1)*math.Sin(phi2) - math.Sin(phi1)*math.Cos(phi2)*math.Cos(dl)
+	theta := math.Atan2(y, x)
 	b := math.Mod(toDeg(theta)+360, 360)
 	return jsRound(b*10) / 10
 }
@@ -525,7 +525,7 @@ type gapProj struct {
 }
 
 func gapProject(p, a, b LatLon) gapProj {
-	kx := jsCos((p.Lat * math.Pi) / 180)
+	kx := math.Cos((p.Lat * math.Pi) / 180)
 	ax, ay, bx, by, px, py := a.Lon*kx, a.Lat, b.Lon*kx, b.Lat, p.Lon*kx, p.Lat
 	dx, dy := bx-ax, by-ay
 	len2 := dx*dx + dy*dy
@@ -820,7 +820,7 @@ func poissonTail(n int, lambda float64) float64 {
 	if !(lambda > 0) {
 		return 0
 	}
-	term := jsExp(-lambda)
+	term := math.Exp(-lambda)
 	below := term
 	for k := 1; k < n; k++ {
 		term *= lambda / float64(k)
