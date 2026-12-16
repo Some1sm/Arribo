@@ -542,8 +542,32 @@ Historical exposure needs operator review; do not rotate accounts incidentally.
 
 ## 5. Validation and delivery
 
+### Pre-commit hooks
+
+Running `npm ci` or `npm install` automatically configures Git's `core.hooksPath` to
+`.githooks` via the `prepare` script (when `git` is installed inside a worktree).
+Contributors who do not run npm can enable the hook manually with:
+
 ```bash
-# Go, in a golang:1.26-alpine container: gofmt -l . (no output), go vet ./..., go test -count=1 ./..., go build
+git config core.hooksPath .githooks
+```
+
+`.githooks/pre-commit` inspects staged files only (`git diff --cached --name-only --diff-filter=ACMR`):
+- Staged `.go` files under `app/`: runs `gofmt -l` and blocks commit if any file needs formatting.
+- Staged `.js` files: runs `npm run test:syntax` and runs ESLint on staged `.js` files matching `eslint.config.js`.
+- Staged changes touching `README.md`, `AGENTS.md`, `OPERATIONS.md`, `CLAUDE.md`, `package.json`, or `scripts/`: runs `node scripts/docs_check.js`.
+
+Toolchain resolution tries host `gofmt` / `node` on `PATH` first, falls back to Docker
+(`golang:1.26-alpine` / `node:22-alpine`), and exits non-zero with a clear error if neither is
+available. Slow checks (`go vet`, `go test -race`, `npm test`) stay outside the pre-commit hook.
+
+### Full local CI parity suite
+
+Run the full validation suite before pushing (mirrors `.forgejo/workflows/deploy.yaml`):
+
+```bash
+# Go (host or golang:1.26-alpine / golang:1.26 container):
+#   gofmt -l . (no output), go vet ./..., go test -count=1 ./..., go test -race -count=1 ./..., go build
 npm run test:syntax
 npm run lint
 npm test

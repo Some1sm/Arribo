@@ -4,3 +4,6 @@ src/data/mataro_schedules.json linguist-generated=true
 src/data/mataro_schedules.seasons.json linguist-generated=true
 data/cities/mataro/mataro_routes_full.json linguist-generated=true
 data/cities/mataro/mataro_paradas.json linguist-generated=true
+
+# Keep Git hook scripts with Unix line endings on Windows checkouts.
+.githooks/* text eol=lf

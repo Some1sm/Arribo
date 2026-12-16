@@ -1,0 +1,171 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+staged_files=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)
+deleted_files=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=D)
+
+if [ -z "$staged_files" ] && [ -z "$deleted_files" ]; then
+  exit 0
+fi
+
+go_files=""
+has_js=0
+eslint_files=""
+need_docs=0
+
+append_line() {
+  if [ -z "$1" ]; then
+    printf '%s' "$2"
+  else
+    printf '%s\n%s' "$1" "$2"
+  fi
+}
+
+old_ifs=$IFS
+IFS='
+'
+set -f
+for f in $staged_files; do
+  case "$f" in
+    app/*.go)
+      go_files=$(append_line "$go_files" "$f")
+      ;;
+  esac
+
+  case "$f" in
+    *.js)
+      has_js=1
+      case "$f" in
+        public/sw.js|public/js/*.js|scripts/*.js|test/*.js)
+          eslint_files=$(append_line "$eslint_files" "$f")
+          ;;
+      esac
+      ;;
+  esac
+
+  case "$f" in
+    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|package.json|scripts/*)
+      need_docs=1
+      ;;
+  esac
+done
+
+for f in $deleted_files; do
+  case "$f" in
+    scripts/*)
+      need_docs=1
+      ;;
+  esac
+done
+set +f
+IFS=$old_ifs
+
+run_gofmt() {
+  if command -v gofmt >/dev/null 2>&1; then
+    gofmt -l "$@"
+  elif command -v docker >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$repo_root:/repo" -w /repo golang:1.26-alpine gofmt -l "$@"
+  else
+    echo "pre-commit: neither 'gofmt' nor 'docker' is available on PATH." >&2
+    echo "Install Go or Docker, then format staged Go files with:" >&2
+    echo "  gofmt -w app/" >&2
+    echo "  # or: docker run --rm -v \"\$PWD:/repo\" -w /repo golang:1.26-alpine gofmt -w app/" >&2
+    return 127
+  fi
+}
+
+run_syntax_check() {
+  if command -v node >/dev/null 2>&1; then
+    if command -v npm >/dev/null 2>&1; then
+      npm run test:syntax
+    else
+      node test/syntax_check.js
+    fi
+  elif command -v docker >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$repo_root:/work" -w /work node:22-alpine npm run test:syntax
+  else
+    echo "pre-commit: neither 'node' nor 'docker' is available on PATH." >&2
+    echo "Install Node.js or Docker, then run:" >&2
+    echo "  npm run test:syntax" >&2
+    echo "  # or: docker run --rm -v \"\$PWD:/work\" -w /work node:22-alpine npm run test:syntax" >&2
+    return 127
+  fi
+}
+
+run_eslint() {
+  if [ ! -f node_modules/eslint/bin/eslint.js ]; then
+    echo "pre-commit: ESLint is not installed (missing node_modules/eslint/bin/eslint.js)." >&2
+    echo "Install devDependencies first with: npm ci" >&2
+    return 1
+  fi
+
+  if command -v node >/dev/null 2>&1; then
+    node ./node_modules/eslint/bin/eslint.js "$@"
+  elif command -v docker >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$repo_root:/work" -w /work node:22-alpine node ./node_modules/eslint/bin/eslint.js "$@"
+  else
+    echo "pre-commit: neither 'node' nor 'docker' is available on PATH." >&2
+    echo "Install Node.js or Docker, then run:" >&2
+    echo "  npm run lint" >&2
+    echo "  # or: docker run --rm -v \"\$PWD:/work\" -w /work node:22-alpine npm run lint" >&2
+    return 127
+  fi
+}
+
+run_docs_check() {
+  if command -v node >/dev/null 2>&1; then
+    node scripts/docs_check.js
+  elif command -v docker >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$repo_root:/work" -w /work node:22-alpine node scripts/docs_check.js
+  else
+    echo "pre-commit: neither 'node' nor 'docker' is available on PATH." >&2
+    echo "Install Node.js or Docker, then run:" >&2
+    echo "  node scripts/docs_check.js" >&2
+    echo "  # or: docker run --rm -v \"\$PWD:/work\" -w /work node:22-alpine node scripts/docs_check.js" >&2
+    return 127
+  fi
+}
+
+if [ -n "$go_files" ]; then
+  old_ifs=$IFS
+  IFS='
+'
+  set -f
+  # shellcheck disable=SC2086
+  set -- $go_files
+  set +f
+  IFS=$old_ifs
+
+  if ! unformatted=$(run_gofmt "$@"); then
+    exit 1
+  fi
+  if [ -n "$unformatted" ]; then
+    echo "pre-commit: the following Go files are not formatted with gofmt:" >&2
+    printf '%s\n' "$unformatted" >&2
+    echo "Fix with: gofmt -w app/" >&2
+    exit 1
+  fi
+fi
+
+if [ "$has_js" -eq 1 ]; then
+  run_syntax_check
+  if [ -n "$eslint_files" ]; then
+    old_ifs=$IFS
+    IFS='
+'
+    set -f
+    # shellcheck disable=SC2086
+    set -- $eslint_files
+    set +f
+    IFS=$old_ifs
+
+    run_eslint "$@"
+  fi
+fi
+
+if [ "$need_docs" -eq 1 ]; then
+  run_docs_check
+fi
