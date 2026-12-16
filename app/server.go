@@ -36,28 +36,30 @@ type routeEntry struct {
 var errNext = errors.New("next")
 
 type Server struct {
-	w               *World
-	reports         *ReportCache
-	bridge          *WorkerBridge
-	registry        *TrackerRegistry
-	router          *TransitRouter
-	fleet           *fleetBroadcaster
-	trust           []netip.Prefix
-	limiter         *apiLimiter
-	publicDir       string
-	shuttingDown    bool
-	refreshMu       sync.Mutex // guards incidentRefresh and monthlyRefresh
-	incidentCache   *JSMap
-	incidentRefresh map[string]bool // incident cache keys being recomputed in the background
-	inspectCache    *JSMap          // short-TTL cache for hInspect
-	monthlyCache    *JSMap          // month ("2026-11") -> monthly report (hMonthly)
-	monthlyRefresh  map[string]bool // months being recomputed in the background
-	gpsGapCache     *JSMap
-	operatorCache   *JSMap
-	queryFlights    map[string]*queryFlight // singleflight dedup for cold/expired historyQuery misses
-	historyQueryFn  func(op string, args any, timeoutMs float64) (any, error)
-	sseRoute        *routeEntry
-	routes          []*routeEntry
+	w                 *World
+	reports           *ReportCache
+	bridge            *WorkerBridge
+	registry          *TrackerRegistry
+	router            *TransitRouter
+	fleet             *fleetBroadcaster
+	trust             []netip.Prefix
+	limiter           *apiLimiter
+	publicDir         string
+	shuttingDown      bool
+	refreshMu         sync.Mutex // guards incidentRefresh and monthlyRefresh
+	incidentCache     *JSMap
+	incidentRefresh   map[string]bool // incident cache keys being recomputed in the background
+	inspectCache      *JSMap          // short-TTL cache for hInspect
+	monthlyCache      *JSMap          // month ("2026-11") -> monthly report (hMonthly)
+	monthlyRefresh    map[string]bool // months being recomputed in the background
+	gpsGapCache       *JSMap
+	operatorCache     *JSMap
+	queryFlights      map[string]*queryFlight // singleflight dedup for cold/expired historyQuery misses
+	netVehiclesFlight *netVehiclesFlight      // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
+	netVehiclesSnap   *netVehiclesSnapshot    // precompressed /api/network/vehicles cache (guarded by w.mu)
+	historyQueryFn    func(op string, args any, timeoutMs float64) (any, error)
+	sseRoute          *routeEntry
+	routes            []*routeEntry
 }
 
 type queryFlight struct {
@@ -1562,36 +1564,56 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 // line in one response: each line's activeBuses exactly as
 // /api/line/:id?direction=both builds them (getLineDetails, mapStandardize),
 // without the geometry, stops and departures, which the map loads once.
-var (
-	netVehiclesCacheMu   sync.Mutex
-	netVehiclesBuildMu   sync.Mutex
-	netVehiclesCacheAt   time.Time
-	netVehiclesCacheBody *Obj
-)
+const netVehiclesCacheTTL = 5 * time.Second
+
+type netVehiclesSnapshot struct {
+	at      time.Time
+	raw     []byte
+	gz      []byte
+	etagRaw string
+	etagGz  string
+}
+
+type netVehiclesFlight struct {
+	done chan struct{}
+	snap *netVehiclesSnapshot
+	err  error
+}
 
 func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
-	netVehiclesCacheMu.Lock()
-	if netVehiclesCacheBody != nil && time.Since(netVehiclesCacheAt) < 5*time.Second {
-		cached := netVehiclesCacheBody
-		netVehiclesCacheMu.Unlock()
-		res.json(cached)
+	if snap := s.netVehiclesSnap; snap != nil && time.Since(snap.at) < netVehiclesCacheTTL {
+		sendPrecompressedJSONWithETag(q, res, snap.raw, snap.gz, snap.etagRaw, snap.etagGz, 5)
 		return nil
 	}
-	netVehiclesCacheMu.Unlock()
 
-	netVehiclesBuildMu.Lock()
-	defer netVehiclesBuildMu.Unlock()
-	netVehiclesCacheMu.Lock()
-	if netVehiclesCacheBody != nil && time.Since(netVehiclesCacheAt) < 5*time.Second {
-		cached := netVehiclesCacheBody
-		netVehiclesCacheMu.Unlock()
-		res.json(cached)
-		return nil
+	if f := s.netVehiclesFlight; f != nil {
+		s.w.await(func() { <-f.done })
+		if f.err != nil {
+			s.handleRouteError(q, res, f.err)
+			return nil
+		}
+		if f.snap != nil {
+			sendPrecompressedJSONWithETag(q, res, f.snap.raw, f.snap.gz, f.snap.etagRaw, f.snap.etagGz, 5)
+			return nil
+		}
 	}
-	netVehiclesCacheMu.Unlock()
 
-	err := tryJS(func() {
-		lines := []any{}
+	f := &netVehiclesFlight{done: make(chan struct{})}
+	s.netVehiclesFlight = f
+	defer func() {
+		if s.netVehiclesFlight == f {
+			s.netVehiclesFlight = nil
+		}
+		close(f.done)
+	}()
+
+	type lineTarget struct {
+		id   string
+		code any
+		res  *lineResolution
+	}
+	var targets []lineTarget
+	resolveErr := tryJS(func() {
 		for _, x := range s.registry.getAllLines() {
 			l, _ := x.(*Obj)
 			if l == nil {
@@ -1602,24 +1624,72 @@ func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
 			if rerr != nil || r == nil || r.Tracker == nil {
 				continue
 			}
-			buses := []any{}
-			if data := r.Tracker.getLineDetails(r.LineID, "both", nil); data != nil {
-				if arr, ok := data.Get("activeBuses").([]any); ok {
-					buses = mapStandardize(arr)
-				}
-			}
-			lines = append(lines, O("id", id, "code", or(l.Get("code"), id), "activeBuses", buses))
+			targets = append(targets, lineTarget{
+				id:   id,
+				code: or(l.Get("code"), id),
+				res:  r,
+			})
 		}
-		body := O("success", true, "timestamp", float64(nowMs()), "lines", lines)
-		netVehiclesCacheMu.Lock()
-		netVehiclesCacheAt = time.Now()
-		netVehiclesCacheBody = body
-		netVehiclesCacheMu.Unlock()
-		res.json(body)
 	})
-	if err != nil {
-		s.handleRouteError(q, res, err)
+	if resolveErr != nil {
+		f.err = resolveErr
+		s.handleRouteError(q, res, resolveErr)
+		return nil
 	}
+
+	slots := make([]any, len(targets))
+	slotErrs := make([]error, len(targets))
+	if len(targets) > 0 {
+		var wg sync.WaitGroup
+		wg.Add(len(targets))
+		for i, target := range targets {
+			i, target := i, target
+			s.w.spawn(func() {
+				defer wg.Done()
+				slotErrs[i] = tryJS(func() {
+					buses := []any{}
+					if data := target.res.Tracker.getLineDetails(target.res.LineID, "both", nil); data != nil {
+						if arr, ok := data.Get("activeBuses").([]any); ok {
+							buses = mapStandardize(arr)
+						}
+					}
+					slots[i] = O("id", target.id, "code", target.code, "activeBuses", buses)
+				})
+			})
+		}
+		s.w.await(func() {
+			wg.Wait()
+		})
+	}
+
+	for _, serr := range slotErrs {
+		if serr != nil {
+			f.err = serr
+			s.handleRouteError(q, res, serr)
+			return nil
+		}
+	}
+
+	body := O("success", true, "timestamp", float64(nowMs()), "lines", slots)
+	var raw, gz []byte
+	var eRaw, eGz string
+	s.w.await(func() {
+		raw = toJSON(body)
+		gz = gzipBytes(raw)
+		eRaw = weakETagBytes(raw)
+		eGz = weakETagBytes(gz)
+	})
+
+	snap := &netVehiclesSnapshot{
+		at:      time.Now(),
+		raw:     raw,
+		gz:      gz,
+		etagRaw: eRaw,
+		etagGz:  eGz,
+	}
+	s.netVehiclesSnap = snap
+	f.snap = snap
+	sendPrecompressedJSONWithETag(q, res, snap.raw, snap.gz, snap.etagRaw, snap.etagGz, 5)
 	return nil
 }
 
