@@ -117,7 +117,11 @@ func TestAnomalyIndexParity(t *testing.T) {
 // (within a 168h window, safely inside revenue service hours).
 func testDayBaseMs(daysAgo int, madridHour int) float64 {
 	t := madridTime(nowMs() - int64(daysAgo)*24*3600*1000)
-	return toMadridUtcEpoch(t.Year(), int(t.Month()), t.Day(), madridHour)
+	ts, ok := toMadridUtcEpoch(t.Year(), int(t.Month()), t.Day(), madridHour)
+	if !ok {
+		panic("testDayBaseMs: nonexistent Europe/Madrid wall hour")
+	}
+	return ts
 }
 
 func l1Stops(t *testing.T, dir string) []string {

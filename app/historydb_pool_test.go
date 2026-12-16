@@ -167,7 +167,10 @@ func TestHistoryDBReadPoolUDFs(t *testing.T) {
 		defer r.close()
 	}
 
-	ts := float64(toMadridUtcEpoch(2026, 6, 15, 14)) // 2026-06-15 14:00:00 Europe/Madrid
+	ts, ok := toMadridUtcEpoch(2026, 6, 15, 14) // 2026-06-15 14:00:00 Europe/Madrid
+	if !ok {
+		t.Fatal("toMadridUtcEpoch(2026, 6, 15, 14) returned ok=false")
+	}
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
 	for i := 0; i < n; i++ {
