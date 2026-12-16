@@ -2108,6 +2108,13 @@ class TransitApp {
       coords = { lat: targetBus.lat, lon: targetBus.lon };
     }
 
+    // If stop modal is currently open, close it cleanly before moving the viewport
+    const stopModal = document.getElementById('stop-modal-backdrop');
+    const modalMgr = window.TransitUtils?.ModalFocusManager;
+    if (stopModal && (stopModal.classList.contains('active') || modalMgr?.isOpen?.(stopModal))) {
+      this.closeStopModal();
+    }
+
     if (!vehicleId && !coords) {
       if (stopId && this.allStops) {
         const sObj = this.allStops.find(s => String(s.id || s.mouteStopId || s.code) === String(stopId));
@@ -2124,12 +2131,6 @@ class TransitApp {
       return;
     }
     this.selectedVehicleId = vehicleId;
-
-    // If stop modal is currently open, close it cleanly
-    const stopModal = document.getElementById('stop-modal-backdrop');
-    if (stopModal && stopModal.classList.contains('active')) {
-      stopModal.classList.remove('active');
-    }
 
     // Highlight marker and zoom/pan to it
     this.mapController?.highlightBus(vehicleId, true, coords);
