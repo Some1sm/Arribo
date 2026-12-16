@@ -20,6 +20,7 @@ type openVisit struct {
 	lineCode       string
 	direction      string
 	stopName       any
+	toSeq          any
 	firstTs        float64
 	lastTs         float64
 	lastDelay      float64
@@ -232,7 +233,7 @@ func (d *IngestionDaemon) flushVisit(v *openVisit) {
 			nearest := matchTrip(MatchArgs{
 				LineID:    reLeadingLi.ReplaceAllString(v.lineCode, ""),
 				Direction: v.direction,
-				ToSeq:     Undefined,
+				ToSeq:     v.toSeq,
 				StopName:  v.stopName,
 				DelayMins: Undefined,
 				At:        passingAt,
@@ -335,6 +336,9 @@ func resolveObservedAt(bus *Obj, isDerived bool) any {
 }
 
 func (d *IngestionDaemon) pollMataroVehicles() {
+	if !d.stopping {
+		d.flushExpiredVisits(float64(nowMs()))
+	}
 	lines := mataroAgency.LineIDs
 	var wg sync.WaitGroup
 	for _, lID := range lines {
@@ -485,16 +489,6 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 			isLayover = dm > 10 || dm < -5
 		}
 	}
-	plausible := false
-	if hasDelay {
-		dm := delayMins.(float64)
-		plausible = dm > -15 && dm <= 300
-	}
-	if !plausible || isLayover {
-		return
-	}
-	dm := delayMins.(float64)
-
 	var vehID any
 	if truthy(vehicleIDRaw) {
 		vehID = vehicleIDRaw
@@ -503,6 +497,27 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	} else {
 		vehID = "mataro_" + lID + "_bus"
 	}
+	mapKey := jsString(vehID)
+
+	plausible := false
+	if hasDelay {
+		dm := delayMins.(float64)
+		plausible = dm > -15 && dm <= 300
+	}
+	if isLayover {
+		if raw, ok := d.openVisits.Get(mapKey); ok {
+			if open, ok := raw.(*openVisit); ok && open != nil {
+				d.flushVisit(open)
+			}
+			d.openVisits.Delete(mapKey)
+		}
+		return
+	}
+	if !plausible {
+		return
+	}
+	dm := delayMins.(float64)
+
 	stopName := or(b.Get("toStop"), "Parada")
 	dirStr := ""
 	if !b.IsUndef("direction") {
@@ -520,7 +535,6 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		At:        sampleTs,
 	})
 
-	mapKey := jsString(vehID)
 	var open *openVisit
 	if raw, ok := d.openVisits.Get(mapKey); ok {
 		open = raw.(*openVisit)
@@ -540,6 +554,9 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		open.lastTs = sampleTs
 		open.lastDelay = dm
 		open.count++
+		if toSeq := b.Get("toSeq"); !isNullish(toSeq) && toSeq != "" {
+			open.toSeq = toSeq
+		}
 		if within30 {
 			open.passingAt = sampleTs
 		}
@@ -552,7 +569,10 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		open.lastObservedAt = obsOrNil
 	} else {
 		if open != nil {
-			if !truthy(open.passingAt) {
+			adjacentTransition := open.key != visitKey &&
+				sampleTs-open.lastTs <= 5*60*1000 &&
+				sampleTs >= open.firstTs-60000
+			if !truthy(open.passingAt) && adjacentTransition {
 				open.passingAt = sampleTs
 			}
 			d.flushVisit(open)
@@ -563,6 +583,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 			lineCode:       lineCode,
 			direction:      dirStr,
 			stopName:       stopName,
+			toSeq:          b.Get("toSeq"),
 			firstTs:        sampleTs,
 			lastTs:         sampleTs,
 			lastDelay:      dm,
