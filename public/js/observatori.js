@@ -2664,13 +2664,13 @@ class ObservatoriApp {
       ${report.isMoventis ? `<p class="dades-rail-scope-note">${this.esc(this.t('dades.movScopeNote'))}</p>` : (report.isRail ? `<p class="dades-rail-scope-note">${this.esc(this.t('dades.railScopeNote', { op: report.railOp.shortName || report.railOp.agency }))}</p>` : '')}
       <!-- Pre-generated Cache Banner -->
       ${report.meta?.generatedAt ? `
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; background:rgba(0,148,133,0.08); border:1px solid rgba(0,148,133,0.22); border-radius:10px; padding:0.6rem 0.95rem; margin-bottom:1.25rem; font-size:0.78rem;">
+        <div class="dades-cache-banner">
           <div style="display:flex; align-items:center; gap:0.4rem; color:var(--text-primary);">
             <span>⚡</span>
             <span><strong>${this.esc(this.t('dades.cacheTitle'))}</strong>${this.t('dades.cacheDesc', { time: this.esc(compiledTime) })}</span>
           </div>
           <div style="display:flex; align-items:center; gap:0.6rem;">
-            <span style="color:var(--brand-primary); font-weight:700; font-size:0.75rem;">${this.esc(this.t('dades.cacheInstant'))}</span>
+            <span class="dades-cache-instant">${this.esc(this.t('dades.cacheInstant'))}</span>
           </div>
         </div>
       ` : ''}
@@ -2735,14 +2735,15 @@ class ObservatoriApp {
         const signed = v => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${Number(v).toLocaleString(loc)} min`);
         const pctStr = v => (v === null || v === undefined ? '—' : `${Number(v).toLocaleString(loc)}%`);
         const tone = v => (v === null || v === undefined ? 'var(--text-muted)' : v >= 75 ? 'var(--accent-live)' : v >= 60 ? 'var(--accent-warning)' : 'var(--accent-danger)');
+        const chipTone = v => (v === null || v === undefined ? 'chip-neutral' : v >= 75 ? 'chip-live' : v >= 60 ? 'chip-estimated' : 'chip-danger');
         const num = v => (Number(v) || 0).toLocaleString(loc);
         const lines = (Array.isArray(comp.byLine) ? comp.byLine : []).filter(onLine);
         const hours = (Array.isArray(comp.byHour) ? comp.byHour : []).filter(h => h.comparedVisits >= 20);
         return `
-        <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.25); border-radius:10px; padding:0.8rem 1rem; margin-bottom:1.25rem; font-size:0.78rem; color:var(--text-secondary); line-height:1.5;">
+        <div class="dades-contrast-panel">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
-            <strong style="color:var(--accent-live); font-size:0.84rem;">${this.esc(this.t('dades.contrastTitle'))}</strong>
-            <span style="font-size:0.75rem; font-family:var(--font-mono); font-weight:600; background:rgba(16,185,129,0.15); color:${tone(comp.agreementPct)}; padding:0.15rem 0.5rem; border-radius:9999px;">
+            <strong class="dades-contrast-title">${this.esc(this.t('dades.contrastTitle'))}</strong>
+            <span class="chip chip-plain ${chipTone(comp.agreementPct)}">
               ${this.esc(this.t('dades.contrastAgree', { pct: pctStr(comp.agreementPct) }))}
             </span>
           </div>
@@ -2913,7 +2914,7 @@ class ObservatoriApp {
                         ${ph.worstStopsDuringHour.map(bs => `
                           <div class="bottleneck-item">
                             <span class="bottleneck-stop" title="${this.esc(bs.stopName)}">${this.esc(bs.stopName)}</span>
-                            <span class="bottleneck-line"${bs.agencyId && bs.agencyId !== 'mataro' ? ` data-line="${this.esc(`${bs.agencyId}:${bs.lineCode}`)}"` : ' style="background:var(--brand-primary);"'}>${this.esc(bs.lineCode)}</span>
+                            <span class="bottleneck-line"${bs.agencyId && bs.agencyId !== 'mataro' ? ` data-line="${this.esc(`${bs.agencyId}:${bs.lineCode}`)}"` : ''}>${this.esc(bs.lineCode)}</span>
                             <span class="bottleneck-delay">+${bs.avgDelay}m</span>
                           </div>
                         `).join('')}
@@ -3000,7 +3001,7 @@ class ObservatoriApp {
                     <td class="sticky-col" style="font-weight:700; color:var(--text-primary);">
                       <div class="observatori-line-cell">
                         <span class="observatori-rank-num">#${i + 1}</span>
-                        <span class="observatori-line-badge"${l.agencyId && l.agencyId !== 'mataro' ? ` data-line="${this.esc(`${l.agencyId}:${l.lineCode}`)}"` : ' style="background:var(--brand-primary);"'}>${this.esc(l.lineCode)}</span>
+                        <span class="observatori-line-badge"${l.agencyId && l.agencyId !== 'mataro' ? ` data-line="${this.esc(`${l.agencyId}:${l.lineCode}`)}"` : ''}>${this.esc(l.lineCode)}</span>
                         <span class="observatori-line-name" title="${this.esc(l.name)}">${this.esc(l.name)}</span>
                       </div>
                     </td>
@@ -3332,7 +3333,7 @@ class ObservatoriApp {
   // get dark text instead of the 1.19-1.66:1 white they used to carry. Falls
   // back to white when the colour is a var() we cannot measure.
   chipInk(lineColour) {
-    return window.TransitUtils?.chipTextColor?.(lineColour) || '#fff';
+    return window.TransitUtils?.chipTextColor?.(lineColour) || 'var(--on-action)';
   }
 
   renderStopHeatmap(stops) {
@@ -4737,7 +4738,7 @@ class ObservatoriApp {
       <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:1.1rem; margin-bottom:1.25rem;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem;">
           <div>
-            <span style="font-size:0.75rem; font-weight:800; color:var(--accent-scheduled); text-transform:uppercase; letter-spacing:0.5px;">${this.esc(this.t('dades.incEyebrow'))}</span>
+            <span class="inc-eyebrow">${this.esc(this.t('dades.incEyebrow'))}</span>
             <h3 style="font-size:1.35rem; font-weight:800; color:var(--text-primary); margin:0.2rem 0;">${this.esc(this.t('dades.incTitle'))}</h3>
             <p style="font-size:0.78rem; color:var(--text-muted); margin:0; max-width:740px; line-height:1.45;">
               ${this.esc(this.t('dades.incIntro', { min: minThr }))}
@@ -4778,36 +4779,36 @@ class ObservatoriApp {
       </div>
 
       <!-- KPI Summary Cards -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem; margin-bottom:1.25rem;">
-        <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:0.9rem;">
-          <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.incKpiMax'))}</div>
-          <div style="font-size:1.6rem; font-weight:800; color:${trueMaxDelay === null ? 'var(--text-muted)' : 'var(--accent-danger)'}; margin-top:0.2rem;">${maxDelayValue}</div>
-          <div style="font-size:0.72rem; color:var(--text-muted);">${this.esc(this.t('dades.incKpiMaxSub', { raw: this._fmtCount(s.rawSamplesOverThreshold ?? s.totalRecordedIncidents), min: minThr, ep: topList.length }))}</div>
+      <div class="inc-kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">${this.esc(this.t('dades.incKpiMax'))}</div>
+          <div class="kpi-value${trueMaxDelay === null ? '' : ' is-bad'}">${maxDelayValue}</div>
+          <div class="kpi-note">${this.esc(this.t('dades.incKpiMaxSub', { raw: this._fmtCount(s.rawSamplesOverThreshold ?? s.totalRecordedIncidents), min: minThr, ep: topList.length }))}</div>
           ${maxFromInvestigation ? `
-            <div style="font-size:0.72rem; color:var(--accent-danger); margin-top:0.2rem; line-height:1.4;">
+            <div class="kpi-note inc-kpi-note-danger">
               ${this.esc(this.t('dades.incKpiMaxInvNote', { min: minThr }))}
             </div>
           ` : `
-            <div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.2rem;">${this.esc(this.t('dades.incKpiMaxCommNote', { min: minThr, cap: commercialMaxCaption, inv: investigationList.length }))}</div>
+            <div class="kpi-note">${this.esc(this.t('dades.incKpiMaxCommNote', { min: minThr, cap: commercialMaxCaption, inv: investigationList.length }))}</div>
           `}
         </div>
 
-        <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:0.9rem;">
-          <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.incKpiWorstStop'))}</div>
-          <div style="font-size:1.05rem; font-weight:700; color:var(--brand-primary); margin-top:0.25rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${this.esc(worstStopLabel)}">${this.esc(worstStopLabel)}</div>
-          <div style="font-size:0.72rem; color:var(--text-muted);">${this.esc(this.t('dades.incKpiWorstStopSub', { n: this._fmtCount(s.worstStopCount || 0), unit: worstUnit, min: minThr }))}</div>
+        <div class="kpi">
+          <div class="kpi-label">${this.esc(this.t('dades.incKpiWorstStop'))}</div>
+          <div class="kpi-value is-good inc-kpi-stop" title="${this.esc(worstStopLabel)}">${this.esc(worstStopLabel)}</div>
+          <div class="kpi-note">${this.esc(this.t('dades.incKpiWorstStopSub', { n: this._fmtCount(s.worstStopCount || 0), unit: worstUnit, min: minThr }))}</div>
         </div>
 
-        <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:0.9rem;">
-          <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.incKpiWorstHour'))}</div>
-          <div style="font-size:1.15rem; font-weight:700; color:var(--accent-warning); margin-top:0.25rem;">${s.worstHour || '--:00'}</div>
-          <div style="font-size:0.72rem; color:var(--text-muted);">${s.worstHourLatePct !== null && s.worstHourLatePct !== undefined ? this.esc(this.t('dades.incKpiWorstHourPct', { pct: s.worstHourLatePct, min: minThr })) : ''}${this.esc(s.worstHourTag || this.t('dades.incRegularSched'))}</div>
+        <div class="kpi">
+          <div class="kpi-label">${this.esc(this.t('dades.incKpiWorstHour'))}</div>
+          <div class="kpi-value is-warn inc-kpi-value-compact">${s.worstHour || '--:00'}</div>
+          <div class="kpi-note">${s.worstHourLatePct !== null && s.worstHourLatePct !== undefined ? this.esc(this.t('dades.incKpiWorstHourPct', { pct: s.worstHourLatePct, min: minThr })) : ''}${this.esc(s.worstHourTag || this.t('dades.incRegularSched'))}</div>
         </div>
 
-        <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:0.9rem;">
-          <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.incKpiUnusual'))}</div>
-          <div style="font-size:1.15rem; font-weight:700; color:var(--accent-danger); margin-top:0.25rem;">${this.esc(this.t('dades.incInInvCount', { n: investigationList.length }))}</div>
-          <div style="font-size:0.72rem; color:var(--text-muted);">${this.esc(this.t('dades.incAnomaliesCount', { n: anomaliesList.length }))}</div>
+        <div class="kpi">
+          <div class="kpi-label">${this.esc(this.t('dades.incKpiUnusual'))}</div>
+          <div class="kpi-value is-bad inc-kpi-value-compact">${this.esc(this.t('dades.incInInvCount', { n: investigationList.length }))}</div>
+          <div class="kpi-note">${this.esc(this.t('dades.incAnomaliesCount', { n: anomaliesList.length }))}</div>
         </div>
       </div>
 
@@ -4929,12 +4930,10 @@ class ObservatoriApp {
         </div>
 
         <!-- Table 2: Dedicated Table for Non-Normal Schedules Under Investigation (>= 25 min) -->
-        <div style="margin-top:2.5rem; border-top:2px solid rgba(244, 63, 94, 0.35); padding-top:1.5rem;" id="section-investigation-incidents">
+        <div class="inc-investigation-section" id="section-investigation-incidents">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
             <div>
-              <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(244, 63, 94, 0.15); color:var(--accent-danger); padding:3px 8px; border-radius:6px; font-size:0.72rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px;">
-                <span>${this.esc(this.t('dades.incInvBadge'))}</span>
-              </div>
+              <span class="chip chip-plain chip-danger">${this.esc(this.t('dades.incInvBadge'))}</span>
               <h4 style="font-size:1.15rem; font-weight:800; color:var(--text-primary); margin:0.35rem 0 0.2rem 0;">
                 ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
               </h4>
@@ -5682,10 +5681,13 @@ class ObservatoriApp {
       : '--';
 
     const linesRows = lines.map(l => {
-      const badgeColor = this.sanitizeColor(this.getLineColor(l.lineCode), '#1976d2');
+      const m = /^L([1-8])$/i.exec(String(l.lineCode || '').trim());
+      const badgeHtml = m
+        ? `<span class="line-badge line-${m[1]}">${this.esc(l.lineCode)}</span>`
+        : `<span class="line-badge"${l.agencyId ? ` data-line="${this.esc(`${l.agencyId}:${l.lineCode}`)}"` : ''}>${this.esc(l.lineCode)}</span>`;
       return `
         <tr>
-          <td><span class="line-badge" style="background:${badgeColor}; color:#fff; padding:2px 8px; border-radius:4px; font-weight:bold;">${this.esc(l.lineCode)}</span></td>
+          <td>${badgeHtml}</td>
           <td style="text-align:right;">${l.visitCount.toLocaleString(loc)}</td>
           <td style="text-align:right; font-weight:bold; color:var(--color-on-time, #2e7d32);">${l.onTimePct}%</td>
           <td style="text-align:right; color:var(--color-early, #1976d2);">${l.earlyPct}%</td>

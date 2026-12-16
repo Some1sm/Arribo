@@ -26,7 +26,7 @@ const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
-const CEILING = { hex: 358, rgba: 484, lightRules: 34, inlineStyles: 734 };
+const CEILING = { hex: 282, rgba: 345, lightRules: 21, inlineStyles: 693 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -67,19 +67,46 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
 // 2. Contrast.
 {
   const hex = h => { const x = h.replace('#', ''); const f = x.length === 3 ? x.split('').map(c => c + c).join('') : x.slice(0, 6); return [0, 2, 4].map(i => parseInt(f.slice(i, i + 2), 16) / 255); };
-  const lum = h => { const [r, g, b] = hex(h).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const parseRgba = s => {
+    const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(s);
+    assert.ok(m, `expected rgba() value, got ${s}`);
+    return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] === undefined ? 1 : Number(m[4])];
+  };
+  const composite = (fgRgba, bgRgb) => {
+    const [r, g, b, a] = fgRgba;
+    return [r * a + bgRgb[0] * (1 - a), g * a + bgRgb[1] * (1 - a), b * a + bgRgb[2] * (1 - a)];
+  };
+  const lumRgb = rgb => { const [r, g, b] = rgb.map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratioRgb = (a, b) => { const x = lumRgb(a); const y = lumRgb(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const ratio = (a, b) => ratioRgb(hex(a), hex(b));
   const pairs = [];
+  const tintedPairs = [];
+  const statusTints = [
+    ['--brand', '--brand-tint'],
+    ['--status-live', '--status-live-tint'],
+    ['--status-estimated', '--status-estimated-tint'],
+    ['--status-scheduled', '--status-scheduled-tint'],
+    ['--status-regulating', '--status-regulating-tint'],
+    ['--danger', '--danger-tint']
+  ];
   for (const [name, theme] of [['dark', dark], ['light', light]]) {
     for (const fg of ['--text-primary', '--text-secondary', '--text-muted']) {
       for (const bg of ['--bg-main', '--bg-surface', '--bg-surface-elevated']) pairs.push([name, theme, fg, bg]);
     }
     pairs.push([name, theme, '--on-action', '--action'], [name, theme, '--on-action', '--action-hover']);
-    for (const fg of ['--brand', '--status-estimated', '--status-scheduled', '--status-regulating', '--danger']) pairs.push([name, theme, fg, '--bg-surface']);
+    for (const [fg, tint] of statusTints) {
+      pairs.push([name, theme, fg, '--bg-surface'], [name, theme, fg, '--bg-surface-elevated']);
+      tintedPairs.push([name, theme, fg, tint, '--bg-surface'], [name, theme, fg, tint, '--bg-surface-elevated']);
+    }
   }
   for (const [name, theme, fg, bg] of pairs) {
     const r = ratio(tok(theme, fg), tok(theme, bg));
     assert.ok(r >= 4.5, `${name}: ${fg} on ${bg} is ${r.toFixed(2)}:1`);
+  }
+  for (const [name, theme, fg, tint, base] of tintedPairs) {
+    const blended = composite(parseRgba(tok(theme, tint)), hex(tok(theme, base)));
+    const r = ratioRgb(hex(tok(theme, fg)), blended);
+    assert.ok(r >= 4.5, `${name}: ${fg} on ${tint} over ${base} is ${r.toFixed(2)}:1`);
   }
   for (let n = 1; n <= 8; n++) {
     const r = ratio(consts[`--on-line-${n}`], consts[`--line-${n}`]);
@@ -97,7 +124,7 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     const r = ratio(tok(theme, fg), tok(theme, bg));
     assert.ok(r >= 3.0, `${name}: ${fg} on ${bg} is ${r.toFixed(2)}:1 (expected >= 3.0:1)`);
   }
-  ok(`${pairs.length} token pairs and 8 line inks are 4.5:1 or better, and ${nonTextPairs.length} non-text control/focus pairs are 3:1 or better in both themes`);
+  ok(`${pairs.length} solid pairs, ${tintedPairs.length} tinted pairs, 8 line inks (>=4.5:1), and ${nonTextPairs.length} non-text pairs (>=3:1) in both themes`);
 }
 
 // 3. One radius scale, one nav style, flat primary buttons.

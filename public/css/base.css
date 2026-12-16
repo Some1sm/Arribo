@@ -137,9 +137,9 @@
   --danger: #fb7185;
   --status-live-tint: var(--brand-tint);
   --status-estimated-tint: rgba(251, 191, 36, 0.15);
-  --status-scheduled-tint: rgba(96, 165, 250, 0.15);
+  --status-scheduled-tint: rgba(96, 165, 250, 0.12);
   --status-regulating-tint: rgba(216, 180, 254, 0.16);
-  --danger-tint: rgba(251, 113, 133, 0.15);
+  --danger-tint: rgba(251, 113, 133, 0.12);
 
   /* Bus illustration (Volvo 7900 Hybrid in the service livery) */
   --bus-body: #eef2f6;
@@ -162,11 +162,11 @@
   --theme-name: 'light';
 
   /* Primary Accent & Brand (Material 3 / Google Maps Transit Green) */
-  --c10-primary: #00795c;
-  --c10-primary-dark: #005c45;
-  --c10-primary-light: #008968;
-  --c10-primary-glow: rgba(0, 121, 92, 0.16);
-  --brand-primary: #00795c;
+  --c10-primary: var(--brand);
+  --c10-primary-dark: var(--brand-strong);
+  --c10-primary-light: var(--brand-soft);
+  --c10-primary-glow: rgba(0, 105, 80, 0.16);
+  --brand-primary: var(--brand);
 
   /* Backgrounds & Surfaces (Material 3 Clean Tonal Light) */
   --bg-main: #f3f4f6;
@@ -188,15 +188,15 @@
   --text-inverse: #ffffff;
 
   /* Transit Accents */
-  --accent-live: #00795c;
-  --accent-live-glow: rgba(0, 121, 92, 0.2);
-  --accent-scheduled: #1a73e8;
-  --accent-warning: #b45309;
-  --accent-danger: #d93025;
+  --accent-live: var(--status-live);
+  --accent-live-glow: rgba(0, 105, 80, 0.2);
+  --accent-scheduled: var(--status-scheduled);
+  --accent-warning: var(--status-estimated);
+  --accent-danger: var(--danger);
   --accent-amb: #d95300;
   --accent-maresme: #0277bd;
-  --accent-regulating: #7e22ce;
-  --accent-regulating-bg: rgba(126, 34, 206, 0.1);
+  --accent-regulating: var(--status-regulating);
+  --accent-regulating-bg: var(--status-regulating-tint);
   --accent-regulating-border: rgba(126, 34, 206, 0.28);
 
   /* Map Chrome, Alerts & Material Tonal Chips */
@@ -217,7 +217,7 @@
   --border-subtle: rgba(31, 31, 31, 0.1);
   --border-strong: rgba(31, 31, 31, 0.2);
   --border-control: #7e8389;
-  --border-focus: #00795c;
+  --border-focus: var(--focus-ring);
 
   /* Material 3 Elevation Shadows */
   --shadow-sm: 0 1px 2px rgba(60, 64, 67, 0.12), 0 1px 3px rgba(60, 64, 67, 0.08);
@@ -263,25 +263,25 @@
   --btn-ghost-border-hover: var(--border-subtle);
 
   /* Arribo! Design System v1 */
-  --brand: #00795c;
-  --brand-strong: #005c45;
-  --brand-soft: #008968;
-  --brand-tint: rgba(0, 121, 92, 0.1);
-  --action: #00795c;
-  --action-hover: #005c45;
+  --brand: #006950;
+  --brand-strong: #00523e;
+  --brand-soft: #00795c;
+  --brand-tint: rgba(0, 105, 80, 0.09);
+  --action: #006950;
+  --action-hover: #00523e;
   --on-action: #ffffff;
-  --focus-ring: #00795c;
+  --focus-ring: #006950;
   --bg-glass: #ffffff;
   --status-live: var(--brand);
-  --status-estimated: #b45309;
-  --status-scheduled: #1a73e8;
+  --status-estimated: #92400e;
+  --status-scheduled: #0b57d0;
   --status-regulating: #7e22ce;
-  --danger: #d93025;
+  --danger: #b91c1c;
   --status-live-tint: var(--brand-tint);
-  --status-estimated-tint: rgba(180, 83, 9, 0.1);
-  --status-scheduled-tint: rgba(26, 115, 232, 0.1);
-  --status-regulating-tint: rgba(126, 34, 206, 0.1);
-  --danger-tint: rgba(217, 48, 37, 0.1);
+  --status-estimated-tint: rgba(146, 64, 14, 0.09);
+  --status-scheduled-tint: rgba(11, 87, 208, 0.09);
+  --status-regulating-tint: rgba(126, 34, 206, 0.09);
+  --danger-tint: rgba(185, 28, 28, 0.09);
 
   --bus-body: #ffffff;
   --bus-roof: #dfe5ec;
@@ -8085,17 +8085,17 @@ body {
 }
 
 .btn-report-investigation {
-  background: rgba(244, 63, 94, 0.12);
-  color: #fb7185;
-  border: 1px solid rgba(244, 63, 94, 0.35);
+  background: var(--danger-tint);
+  color: var(--danger);
+  border: 1px solid var(--danger);
 }
 
 .btn-report-investigation:hover {
-  background: rgba(244, 63, 94, 0.25);
-  border-color: #fb7185;
-  color: #ffffff;
+  background: var(--bg-surface-hover);
+  border-color: var(--danger);
+  color: var(--danger);
   transform: translateY(-1px);
-  box-shadow: 0 3px 12px rgba(244, 63, 94, 0.35);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-report-investigation:active {
@@ -8103,35 +8103,22 @@ body {
 }
 
 .btn-report-investigation:focus-visible {
-  outline: 2px solid #fb7185;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-[data-theme="light"] .btn-report-investigation {
-  background: rgba(225, 29, 72, 0.08);
-  color: #be123c;
-  border-color: rgba(225, 29, 72, 0.3);
-}
-
-[data-theme="light"] .btn-report-investigation:hover {
-  background: #e11d48;
-  color: #ffffff;
-  border-color: #e11d48;
-  box-shadow: 0 3px 12px rgba(225, 29, 72, 0.3);
-}
-
 .btn-report-anomalies {
-  background: rgba(245, 158, 11, 0.12);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
 }
 
 .btn-report-anomalies:hover {
-  background: rgba(245, 158, 11, 0.25);
-  border-color: #f59e0b;
-  color: #ffffff;
+  background: var(--bg-surface-hover);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
   transform: translateY(-1px);
-  box-shadow: 0 3px 12px rgba(245, 158, 11, 0.35);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-report-anomalies:active {
@@ -8139,21 +8126,8 @@ body {
 }
 
 .btn-report-anomalies:focus-visible {
-  outline: 2px solid #f59e0b;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-}
-
-[data-theme="light"] .btn-report-anomalies {
-  background: rgba(217, 119, 6, 0.08);
-  color: #b45309;
-  border-color: rgba(217, 119, 6, 0.3);
-}
-
-[data-theme="light"] .btn-report-anomalies:hover {
-  background: #d97706;
-  color: #ffffff;
-  border-color: #d97706;
-  box-shadow: 0 3px 12px rgba(217, 119, 6, 0.3);
 }
 
 .btn-termometre-action {
