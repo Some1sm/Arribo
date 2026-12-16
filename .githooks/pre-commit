@@ -38,11 +38,12 @@ for f in $staged_files; do
   case "$f" in
     *.js)
       has_js=1
-      case "$f" in
-        public/sw.js|public/js/*.js|scripts/*.js|test/*.js)
-          eslint_files=$(append_line "$eslint_files" "$f")
-          ;;
-      esac
+      ;;
+  esac
+
+  case "$f" in
+    eslint.config.js|public/sw.js|public/js/*.js|scripts/*.js|test/*.js|test/*.cjs)
+      eslint_files=$(append_line "$eslint_files" "$f")
       ;;
   esac
 
@@ -103,9 +104,9 @@ run_eslint() {
   fi
 
   if command -v node >/dev/null 2>&1; then
-    node ./node_modules/eslint/bin/eslint.js "$@"
+    node ./node_modules/eslint/bin/eslint.js --max-warnings 0 "$@"
   elif command -v docker >/dev/null 2>&1; then
-    MSYS_NO_PATHCONV=1 docker run --rm -v "$repo_root:/work" -w /work node:22-alpine node ./node_modules/eslint/bin/eslint.js "$@"
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$repo_root:/work" -w /work node:22-alpine node ./node_modules/eslint/bin/eslint.js --max-warnings 0 "$@"
   else
     echo "pre-commit: neither 'node' nor 'docker' is available on PATH." >&2
     echo "Install Node.js or Docker, then run:" >&2
@@ -152,18 +153,19 @@ fi
 
 if [ "$has_js" -eq 1 ]; then
   run_syntax_check
-  if [ -n "$eslint_files" ]; then
-    old_ifs=$IFS
-    IFS='
-'
-    set -f
-    # shellcheck disable=SC2086
-    set -- $eslint_files
-    set +f
-    IFS=$old_ifs
+fi
 
-    run_eslint "$@"
-  fi
+if [ -n "$eslint_files" ]; then
+  old_ifs=$IFS
+  IFS='
+'
+  set -f
+  # shellcheck disable=SC2086
+  set -- $eslint_files
+  set +f
+  IFS=$old_ifs
+
+  run_eslint "$@"
 fi
 
 if [ "$need_docs" -eq 1 ]; then

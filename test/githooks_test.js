@@ -233,7 +233,7 @@ try {
     fs.rmSync(path.join(repoDir, 'public', 'js', 'bad_syntax.js'));
   }
 
-  // 2f. JS ESLint correctness error fails; valid JS passes.
+  // 2f. JS/CJS ESLint errors and warnings fail; valid JS and CJS pass.
   {
     writeFile(path.join(repoDir, 'public', 'js', 'bad_lint.js'), 'const x = 1;\nx = 2;\n');
     run('git', ['add', 'public/js/bad_lint.js'], { cwd: repoDir });
@@ -246,10 +246,52 @@ try {
     run('git', ['reset', 'HEAD', '--', 'public/js/bad_lint.js'], { cwd: repoDir });
     fs.rmSync(path.join(repoDir, 'public', 'js', 'bad_lint.js'));
 
+    writeFile(path.join(repoDir, 'test', 'warn_lint.js'), 'const unusedVar = 1;\n');
+    run('git', ['add', 'test/warn_lint.js'], { cwd: repoDir });
+    const warnLint = run('git', ['commit', '-m', 'js eslint warning'], { cwd: repoDir });
+    assert.notEqual(warnLint.status, 0, 'JS ESLint warning should block commit (--max-warnings 0)');
+    assert.ok(
+      (warnLint.stdout + warnLint.stderr).includes('no-unused-vars'),
+      `expected no-unused-vars in output: ${warnLint.stdout}${warnLint.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'test/warn_lint.js'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'test', 'warn_lint.js'));
+
     writeFile(path.join(repoDir, 'public', 'js', 'good.js'), 'window.arriboHookTest = 1;\n');
     run('git', ['add', 'public/js/good.js'], { cwd: repoDir });
     const goodJs = run('git', ['commit', '-m', 'valid js'], { cwd: repoDir });
     assert.equal(goodJs.status, 0, `valid JS should pass: ${goodJs.stdout}${goodJs.stderr}`);
+
+    writeFile(path.join(repoDir, 'test', 'helpers', 'bad_helper.cjs'), 'module.exports = missingSymbol;\n');
+    run('git', ['add', 'test/helpers/bad_helper.cjs'], { cwd: repoDir });
+    const badCjs = run('git', ['commit', '-m', 'cjs eslint error'], { cwd: repoDir });
+    assert.notEqual(badCjs.status, 0, 'CJS ESLint error should block commit even without staged .js files');
+    assert.ok(
+      (badCjs.stdout + badCjs.stderr).includes('no-undef'),
+      `expected no-undef in output: ${badCjs.stdout}${badCjs.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'test/helpers/bad_helper.cjs'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'test', 'helpers', 'bad_helper.cjs'));
+
+    writeFile(path.join(repoDir, 'test', 'helpers', 'good_helper.cjs'), 'module.exports = { ok: true };\n');
+    run('git', ['add', 'test/helpers/good_helper.cjs'], { cwd: repoDir });
+    const goodCjs = run('git', ['commit', '-m', 'valid cjs'], { cwd: repoDir });
+    assert.equal(goodCjs.status, 0, `valid CJS helper should pass: ${goodCjs.stdout}${goodCjs.stderr}`);
+
+    const origEslintConfig = fs.readFileSync(path.join(repoDir, 'eslint.config.js'), 'utf8');
+    writeFile(
+      path.join(repoDir, 'eslint.config.js'),
+      origEslintConfig + '\nfunction _lintCheck() { return missingConfigRef; }\n'
+    );
+    run('git', ['add', 'eslint.config.js'], { cwd: repoDir });
+    const badConfig = run('git', ['commit', '-m', 'eslint config defect'], { cwd: repoDir });
+    assert.notEqual(badConfig.status, 0, 'lint defect in eslint.config.js should block commit');
+    assert.ok(
+      (badConfig.stdout + badConfig.stderr).includes('no-undef'),
+      `expected no-undef in eslint.config.js output: ${badConfig.stdout}${badConfig.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'eslint.config.js'], { cwd: repoDir });
+    run('git', ['checkout', '--', 'eslint.config.js'], { cwd: repoDir });
   }
 
   // 2g. Broken relative link in AGENTS.md fails with docs_check.js output; valid link passes.
