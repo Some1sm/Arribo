@@ -456,57 +456,277 @@ type gapCluster struct {
 	Members  []*Obj
 }
 
-func clusterPoints(points []*Obj, radius float64) []*gapCluster {
-	var clusters []*gapCluster
-	add := func(c *gapCluster, p *Obj) {
-		c.Members = append(c.Members, p)
-		n := float64(len(c.Members))
-		c.Lat += (p.Num("lat") - c.Lat) / n
-		c.Lon += (p.Num("lon") - c.Lon) / n
+type gapGridCell struct {
+	x, y int64
+}
+
+type gapSpatialGrid struct {
+	dLatDeg       float64
+	dLonDeg       float64
+	nLon          int64
+	singleLatCell bool
+	singleLonCell bool
+	cells         map[gapGridCell][]int
+}
+
+func newGapSpatialGrid(radius, maxAbsLat float64) *gapSpatialGrid {
+	g := &gapSpatialGrid{
+		cells: make(map[gapGridCell][]int),
 	}
+	if math.IsInf(radius, 1) || maxAbsLat > 180.0 {
+		g.singleLatCell = true
+		g.singleLonCell = true
+		return g
+	}
+	// Use a safe positive cell size >= radius so zero or tiny radii never
+	// divide by zero or overflow int64 grid indices.
+	cellRadius := radius
+	if cellRadius < 1.0 {
+		cellRadius = 1.0
+	}
+	// Small safety margin prevents 1-ULP rounding at exact cell boundaries from
+	// placing two points within radius more than one cell apart.
+	g.dLatDeg = toDeg(cellRadius/earthRadiusMeters) * (1 + 1e-9)
+	if g.dLatDeg >= 180.0 {
+		g.singleLatCell = true
+		g.singleLonCell = true
+		return g
+	}
+	const minCosLat = 1e-6
+	if maxAbsLat >= 90.0 {
+		g.singleLonCell = true
+		return g
+	}
+	cosLat := math.Cos(toRad(maxAbsLat))
+	if cosLat <= minCosLat {
+		g.singleLonCell = true
+		return g
+	}
+	dLonDeg := g.dLatDeg / cosLat
+	if dLonDeg >= 120.0 {
+		g.singleLonCell = true
+		return g
+	}
+	nLon := int64(math.Floor(360.0 / dLonDeg))
+	if nLon < 3 {
+		g.singleLonCell = true
+		return g
+	}
+	g.nLon = nLon
+	g.dLonDeg = 360.0 / float64(nLon)
+	return g
+}
+
+func (g *gapSpatialGrid) cellOf(lat, lon float64) gapGridCell {
+	var cx, cy int64
+	if !g.singleLatCell {
+		cy = int64(math.Floor(lat / g.dLatDeg))
+	}
+	if !g.singleLonCell {
+		normLon := math.Mod(lon, 360.0)
+		if normLon < 0 {
+			normLon += 360.0
+		}
+		cx = int64(math.Floor(normLon / g.dLonDeg))
+		if cx >= g.nLon {
+			cx = g.nLon - 1
+		}
+	}
+	return gapGridCell{x: cx, y: cy}
+}
+
+func (g *gapSpatialGrid) add(cell gapGridCell, idx int) {
+	g.cells[cell] = append(g.cells[cell], idx)
+}
+
+func (g *gapSpatialGrid) remove(cell gapGridCell, idx int) {
+	bucket := g.cells[cell]
+	for k, v := range bucket {
+		if v == idx {
+			last := len(bucket) - 1
+			bucket[k] = bucket[last]
+			bucket = bucket[:last]
+			if len(bucket) == 0 {
+				delete(g.cells, cell)
+			} else {
+				g.cells[cell] = bucket
+			}
+			return
+		}
+	}
+}
+
+func (g *gapSpatialGrid) forEachNeighbor(cell gapGridCell, fn func(idx int)) {
+	dyMin, dyMax := int64(-1), int64(1)
+	if g.singleLatCell {
+		dyMin, dyMax = 0, 0
+	}
+	dxMin, dxMax := int64(-1), int64(1)
+	if g.singleLonCell {
+		dxMin, dxMax = 0, 0
+	}
+	for dy := dyMin; dy <= dyMax; dy++ {
+		ny := cell.y + dy
+		for dx := dxMin; dx <= dxMax; dx++ {
+			var nx int64
+			if !g.singleLonCell {
+				nx = cell.x + dx
+				if nx < 0 {
+					nx += g.nLon
+				} else if nx >= g.nLon {
+					nx -= g.nLon
+				}
+			}
+			for _, idx := range g.cells[gapGridCell{x: nx, y: ny}] {
+				fn(idx)
+			}
+		}
+	}
+}
+
+func clusterPoints(points []*Obj, radius float64) []*gapCluster {
+	if len(points) == 0 {
+		return nil
+	}
+	if math.IsNaN(radius) || radius < 0 {
+		var clusters []*gapCluster
+		for _, p := range points {
+			lat, lon := p.Get("lat"), p.Get("lon")
+			if !numberIsFinite(lat) || !numberIsFinite(lon) {
+				continue
+			}
+			clusters = append(clusters, &gapCluster{Lat: jsNumber(lat), Lon: jsNumber(lon), Members: []*Obj{p}})
+		}
+		return clusters
+	}
+
+	type finitePoint struct {
+		obj      *Obj
+		lat, lon float64
+	}
+	valid := make([]finitePoint, 0, len(points))
+	maxAbsLat := 0.0
 	for _, p := range points {
 		lat, lon := p.Get("lat"), p.Get("lon")
 		if !numberIsFinite(lat) || !numberIsFinite(lon) {
 			continue
 		}
 		pl, pn := jsNumber(lat), jsNumber(lon)
-		var best *gapCluster
+		if a := math.Abs(pl); a > maxAbsLat {
+			maxAbsLat = a
+		}
+		valid = append(valid, finitePoint{obj: p, lat: pl, lon: pn})
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+
+	add := func(c *gapCluster, p *Obj) {
+		c.Members = append(c.Members, p)
+		n := float64(len(c.Members))
+		c.Lat += (p.Num("lat") - c.Lat) / n
+		c.Lon += (p.Num("lon") - c.Lon) / n
+	}
+
+	grid := newGapSpatialGrid(radius, maxAbsLat)
+	var clusters []*gapCluster
+	var clusterCells []gapGridCell
+
+	for _, vp := range valid {
+		pCell := grid.cellOf(vp.lat, vp.lon)
+		bestIdx := -1
 		bestD := math.Inf(1)
-		for _, c := range clusters {
-			d := gapDistanceM(pl, pn, c.Lat, c.Lon)
-			if d <= radius && d < bestD {
-				best = c
+		grid.forEachNeighbor(pCell, func(idx int) {
+			c := clusters[idx]
+			d := gapDistanceM(vp.lat, vp.lon, c.Lat, c.Lon)
+			if d <= radius && (d < bestD || (d == bestD && idx < bestIdx)) {
+				bestIdx = idx
 				bestD = d
 			}
-		}
-		if best != nil {
-			add(best, p)
-		} else {
-			clusters = append(clusters, &gapCluster{Lat: pl, Lon: pn, Members: []*Obj{p}})
-		}
-	}
-	merged := true
-	for merged {
-		merged = false
-	outer:
-		for i := 0; i < len(clusters); i++ {
-			for j := i + 1; j < len(clusters); j++ {
-				if gapDistanceM(clusters[i].Lat, clusters[i].Lon, clusters[j].Lat, clusters[j].Lon) <= radius {
-					keep, gone := i, j
-					if !(len(clusters[i].Members) >= len(clusters[j].Members)) {
-						keep, gone = j, i
-					}
-					for _, p := range clusters[gone].Members {
-						add(clusters[keep], p)
-					}
-					clusters = append(clusters[:gone], clusters[gone+1:]...)
-					merged = true
-					break outer
-				}
+		})
+		if bestIdx >= 0 {
+			c := clusters[bestIdx]
+			add(c, vp.obj)
+			newCell := grid.cellOf(c.Lat, c.Lon)
+			if newCell != clusterCells[bestIdx] {
+				grid.remove(clusterCells[bestIdx], bestIdx)
+				grid.add(newCell, bestIdx)
+				clusterCells[bestIdx] = newCell
 			}
+		} else {
+			idx := len(clusters)
+			clusters = append(clusters, &gapCluster{Lat: vp.lat, Lon: vp.lon, Members: []*Obj{vp.obj}})
+			clusterCells = append(clusterCells, pCell)
+			grid.add(pCell, idx)
 		}
 	}
-	return clusters
+
+	if len(clusters) <= 1 {
+		return clusters
+	}
+
+	active := make([]bool, len(clusters))
+	inQueue := make([]bool, len(clusters))
+	queue := make([]int, len(clusters))
+	for i := range clusters {
+		active[i] = true
+		inQueue[i] = true
+		queue[i] = i
+	}
+
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		inQueue[i] = false
+		if !active[i] {
+			continue
+		}
+		ci := clusters[i]
+		mergeJ := -1
+		grid.forEachNeighbor(clusterCells[i], func(j int) {
+			if j == i || !active[j] {
+				return
+			}
+			if mergeJ >= 0 && j >= mergeJ {
+				return
+			}
+			cj := clusters[j]
+			if gapDistanceM(ci.Lat, ci.Lon, cj.Lat, cj.Lon) <= radius {
+				mergeJ = j
+			}
+		})
+		if mergeJ < 0 {
+			continue
+		}
+		keep, gone := i, mergeJ
+		if len(clusters[mergeJ].Members) > len(clusters[i].Members) ||
+			(len(clusters[mergeJ].Members) == len(clusters[i].Members) && mergeJ < i) {
+			keep, gone = mergeJ, i
+		}
+		for _, p := range clusters[gone].Members {
+			add(clusters[keep], p)
+		}
+		active[gone] = false
+		grid.remove(clusterCells[gone], gone)
+
+		newCell := grid.cellOf(clusters[keep].Lat, clusters[keep].Lon)
+		if newCell != clusterCells[keep] {
+			grid.remove(clusterCells[keep], keep)
+			grid.add(newCell, keep)
+			clusterCells[keep] = newCell
+		}
+		if !inQueue[keep] {
+			inQueue[keep] = true
+			queue = append(queue, keep)
+		}
+	}
+
+	out := make([]*gapCluster, 0, len(clusters))
+	for i, c := range clusters {
+		if active[i] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
