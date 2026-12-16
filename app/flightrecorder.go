@@ -11,6 +11,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -42,6 +43,7 @@ type FlightRecorder struct {
 	gateway                func(op string, args *Obj) (any, error)
 	maxExtrapolationMs     float64
 	staleEvictionCeilingMs float64
+	extrapolationInterval  time.Duration
 	stopTick               chan struct{}
 }
 
@@ -61,7 +63,19 @@ func newFlightRecorder(w *World) *FlightRecorder {
 		autoExtrapolation:      true,
 		maxExtrapolationMs:     90000,
 		staleEvictionCeilingMs: 90000,
+		extrapolationInterval:  5 * time.Second,
 	}
+}
+
+func (f *FlightRecorder) runAutoExtrapolationTick() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[FlightRecorder] Recovered panic in auto-extrapolation tick: %v\n%s", r, debug.Stack())
+		}
+	}()
+	f.w.mu.Lock()
+	defer f.w.mu.Unlock()
+	f.extrapolateStaleVehicles()
 }
 
 // startAutoExtrapolation runs the 5 s dead-reckoning tick under the world
@@ -72,17 +86,19 @@ func (f *FlightRecorder) startAutoExtrapolation() {
 	}
 	stop := make(chan struct{})
 	f.stopTick = stop
+	interval := f.extrapolationInterval
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
 	go func() {
-		tk := time.NewTicker(5 * time.Second)
+		tk := time.NewTicker(interval)
 		defer tk.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-tk.C:
-				f.w.mu.Lock()
-				f.extrapolateStaleVehicles()
-				f.w.mu.Unlock()
+				f.runAutoExtrapolationTick()
 			}
 		}
 	}()

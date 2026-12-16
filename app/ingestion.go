@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,6 +134,11 @@ func (d *IngestionDaemon) warnThrottled(key, message string) {
 // task runs fn as an event-loop task: it takes the world lock, unless the
 // daemon has been stopped since the timer was armed.
 func (d *IngestionDaemon) task(stop chan struct{}, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[IngestionDaemon] Recovered panic in daemon task: %v\n%s", r, debug.Stack())
+		}
+	}()
 	d.w.mu.Lock()
 	defer d.w.mu.Unlock()
 	if d.stopping.Load() || stop == nil {

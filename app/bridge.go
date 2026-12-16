@@ -14,6 +14,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -33,8 +34,9 @@ type WorkerBridge struct {
 	pending map[float64]chan dbResult
 	nextID  float64
 
-	pingInterval time.Duration
-	pingTimeout  float64
+	pingInterval     time.Duration
+	watchdogInterval time.Duration
+	pingTimeout      float64
 
 	isHealthy               bool
 	isShuttingDown          bool
@@ -61,16 +63,17 @@ type WorkerBridge struct {
 
 func newWorkerBridge(s *World, reports *ReportCache) *WorkerBridge {
 	b := &WorkerBridge{
-		s:             s,
-		reports:       reports,
-		pending:       map[float64]chan dbResult{},
-		pingInterval:  15 * time.Second,
-		pingTimeout:   60000,
-		lastHeartbeat: nil,
-		workerPid:     nil,
-		workerMetrics: nil,
-		outbox:        newMsgQueue[serverMsg](),
-		consumeDone:   make(chan struct{}),
+		s:                s,
+		reports:          reports,
+		pending:          map[float64]chan dbResult{},
+		pingInterval:     15 * time.Second,
+		watchdogInterval: 5 * time.Second,
+		pingTimeout:      60000,
+		lastHeartbeat:    nil,
+		workerPid:        nil,
+		workerMetrics:    nil,
+		outbox:           newMsgQueue[serverMsg](),
+		consumeDone:      make(chan struct{}),
 	}
 	b.lastHeartbeatAck = nil
 	go b.consume()
@@ -170,6 +173,11 @@ func (b *WorkerBridge) consume() {
 			continue
 		}
 		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[WorkerBridge] Recovered panic handling worker message %q: %v\n%s", m.typ, r, debug.Stack())
+				}
+			}()
 			b.s.mu.Lock()
 			defer b.s.mu.Unlock()
 			b.handleWorkerMessage(m)
@@ -349,9 +357,17 @@ func (b *WorkerBridge) startHeartbeat() {
 	b.stopHeartbeat()
 	stop := make(chan struct{})
 	b.heartbeatStop = stop
+	pingInterval := b.pingInterval
+	if pingInterval <= 0 {
+		pingInterval = 15 * time.Second
+	}
+	watchdogInterval := b.watchdogInterval
+	if watchdogInterval <= 0 {
+		watchdogInterval = 5 * time.Second
+	}
 	go func() {
-		ping := time.NewTicker(b.pingInterval)
-		dog := time.NewTicker(5 * time.Second)
+		ping := time.NewTicker(pingInterval)
+		dog := time.NewTicker(watchdogInterval)
 		defer ping.Stop()
 		defer dog.Stop()
 		for {
@@ -359,15 +375,29 @@ func (b *WorkerBridge) startHeartbeat() {
 			case <-stop:
 				return
 			case <-ping.C:
-				b.s.mu.Lock()
-				if !b.isShuttingDown {
-					b.send("PING")
-				}
-				b.s.mu.Unlock()
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							log.Printf("[WorkerBridge] Recovered panic in heartbeat ping: %v\n%s", r, debug.Stack())
+						}
+					}()
+					b.s.mu.Lock()
+					defer b.s.mu.Unlock()
+					if !b.isShuttingDown {
+						b.send("PING")
+					}
+				}()
 			case <-dog.C:
-				b.s.mu.Lock()
-				b.watchdog()
-				b.s.mu.Unlock()
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							log.Printf("[WorkerBridge] Recovered panic in heartbeat watchdog: %v\n%s", r, debug.Stack())
+						}
+					}()
+					b.s.mu.Lock()
+					defer b.s.mu.Unlock()
+					b.watchdog()
+				}()
 			}
 		}
 	}()
