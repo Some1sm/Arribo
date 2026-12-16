@@ -2893,24 +2893,36 @@ body {
   transition: none !important;
 }
 
+.map-resize-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: auto;
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+}
+
 .map-resize-bar {
-  height: 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--target-size-min);
   background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: ns-resize;
-  margin-top: auto;
-  flex-shrink: 0;
   touch-action: none;
   user-select: none;
-  transition: background var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
 .map-resize-bar:hover,
 .map-resize-bar.dragging {
   background: var(--action);
+  border-color: var(--action);
 }
 
 .map-resize-bar:hover .resize-handle-dots,
@@ -2918,11 +2930,48 @@ body {
   background: var(--on-action);
 }
 
+.map-resize-bar:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .resize-handle-dots {
   width: 32px;
   height: 4px;
   background: var(--text-muted);
   border-radius: 2px;
+}
+
+.map-resize-step-btn {
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.map-resize-step-btn:hover:not(:disabled) {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+
+.map-resize-step-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.map-resize-step-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Stops Browser Card */

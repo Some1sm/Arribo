@@ -248,4 +248,243 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('#dades-view-tabs tabpanel ARIA bindings and #dades-tab-status live announcements verified');
 }
 
+// ── 4. Accessible map resize controls (WCAG 2.2 SC 2.1.1, 2.4.7, 2.5.7, 4.1.2) ─
+{
+  const indexHtml = read('public/index.html');
+  const baseCss = read('public/css/base.css');
+  const appJs = read('public/js/app.js');
+
+  const controlsStart = indexHtml.indexOf('<div class="map-resize-controls">');
+  assert.ok(controlsStart > 0, 'index.html wraps #map-resize-bar in .map-resize-controls');
+  const controlsEnd = indexHtml.indexOf('</div>\n          </div>', controlsStart);
+  assert.ok(controlsEnd > controlsStart, '.map-resize-controls wrapper closes cleanly');
+  const controlsHtml = indexHtml.slice(controlsStart, controlsEnd);
+
+  const decBtnMatch = /<button\b([^>]*\bid="btn-map-height-decrease"[^>]*)>/i.exec(controlsHtml);
+  assert.ok(decBtnMatch, '#btn-map-height-decrease is a native <button> inside .map-resize-controls');
+  assert.equal(getAttr(decBtnMatch[1], 'type'), 'button', '#btn-map-height-decrease sets type="button"');
+  assert.equal(getAttr(decBtnMatch[1], 'data-i18n-aria-label'), 'line.resizeDecreaseAria', '#btn-map-height-decrease binds line.resizeDecreaseAria');
+  assert.ok(getAttr(decBtnMatch[1], 'aria-label'), '#btn-map-height-decrease provides Catalan fallback aria-label');
+
+  const incBtnMatch = /<button\b([^>]*\bid="btn-map-height-increase"[^>]*)>/i.exec(controlsHtml);
+  assert.ok(incBtnMatch, '#btn-map-height-increase is a native <button> inside .map-resize-controls');
+  assert.equal(getAttr(incBtnMatch[1], 'type'), 'button', '#btn-map-height-increase sets type="button"');
+  assert.equal(getAttr(incBtnMatch[1], 'data-i18n-aria-label'), 'line.resizeIncreaseAria', '#btn-map-height-increase binds line.resizeIncreaseAria');
+  assert.ok(getAttr(incBtnMatch[1], 'aria-label'), '#btn-map-height-increase provides Catalan fallback aria-label');
+
+  const barMatch = /<div\b([^>]*\bid="map-resize-bar"[^>]*)>([\s\S]*?)<\/div>/i.exec(controlsHtml);
+  assert.ok(barMatch, '#map-resize-bar exists inside .map-resize-controls');
+  const barAttrs = barMatch[1];
+  assert.equal(getAttr(barAttrs, 'role'), 'separator', '#map-resize-bar exposes role="separator"');
+  assert.equal(getAttr(barAttrs, 'aria-orientation'), 'horizontal', '#map-resize-bar exposes aria-orientation="horizontal"');
+  assert.equal(getAttr(barAttrs, 'aria-controls'), 'map-container', '#map-resize-bar controls #map-container');
+  assert.equal(getAttr(barAttrs, 'tabindex'), '0', '#map-resize-bar is keyboard focusable (tabindex="0")');
+  assert.equal(getAttr(barAttrs, 'aria-valuemin'), '260', '#map-resize-bar sets aria-valuemin="260"');
+  assert.equal(getAttr(barAttrs, 'aria-valuemax'), '900', '#map-resize-bar sets aria-valuemax="900"');
+  assert.equal(getAttr(barAttrs, 'aria-valuenow'), '480', '#map-resize-bar sets aria-valuenow="480"');
+  assert.equal(getAttr(barAttrs, 'aria-valuetext'), '480 px', '#map-resize-bar sets aria-valuetext="480 px"');
+  assert.equal(getAttr(barAttrs, 'data-i18n-aria-label'), 'line.resizeAria', '#map-resize-bar binds line.resizeAria');
+  assert.ok(getAttr(barAttrs, 'aria-label'), '#map-resize-bar provides Catalan fallback aria-label');
+  assert.equal(getAttr(barAttrs, 'data-i18n-title'), 'line.resizeTitle', '#map-resize-bar binds line.resizeTitle');
+  assert.match(barMatch[2], /<span\b[^>]*class="resize-handle-dots"[^>]*aria-hidden="true"/, '.resize-handle-dots is aria-hidden="true"');
+
+  // Localized strings across ca, es, en
+  for (const localeFile of ['public/js/i18n-ca.js', 'public/js/i18n-es.js', 'public/js/i18n-en.js']) {
+    const dictSrc = read(localeFile);
+    for (const key of ['line.resizeTitle', 'line.resizeAria', 'line.resizeDecreaseAria', 'line.resizeIncreaseAria']) {
+      assert.ok(dictSrc.includes(`'${key}':`), `${localeFile} defines ${key}`);
+    }
+  }
+
+  // Visible focus rings in base.css
+  assert.match(baseCss, /\.map-resize-bar:focus-visible\s*\{[^}]*outline\s*:\s*2px\s+solid\s+var\(--focus-ring\)/, '.map-resize-bar defines :focus-visible outline with --focus-ring');
+  assert.match(baseCss, /\.map-resize-step-btn:focus-visible\s*\{[^}]*outline\s*:\s*2px\s+solid\s+var\(--focus-ring\)/, '.map-resize-step-btn defines :focus-visible outline with --focus-ring');
+
+  // Behavioral VM check on TransitApp.prototype.setupMapResizeControls
+  const makeEl = (id, initialAttrs = {}) => {
+    const listeners = new Map();
+    const attrs = new Map(Object.entries(initialAttrs));
+    const classes = new Set();
+    return {
+      id,
+      disabled: false,
+      title: '',
+      textContent: '',
+      style: {},
+      offsetHeight: 0,
+      getBoundingClientRect() {
+        const h = parseInt(this.style.height, 10);
+        return { height: Number.isFinite(h) ? h : 480 };
+      },
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: c => classes.has(c)
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+      querySelector: () => null,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        const event = { type, cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+        for (const fn of listeners.get(type) || []) fn(event);
+        return event;
+      }
+    };
+  };
+
+  const winListeners = new Map();
+  const win = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = winListeners.get(type) || [];
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatch(type, ev = {}) {
+      const event = { type, cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+      for (const fn of [...(winListeners.get(type) || [])]) fn(event);
+      return event;
+    }
+  };
+
+  const mapContainer = makeEl('map-container');
+  const resizeBar = makeEl('map-resize-bar', { 'aria-valuenow': '480', 'aria-valuetext': '480 px' });
+  const decBtn = makeEl('btn-map-height-decrease');
+  const incBtn = makeEl('btn-map-height-increase');
+  const expandBtn = makeEl('btn-map-expand-width');
+  const expandLabel = makeEl('map-expand-label');
+  const explorerGrid = makeEl('explorer-grid');
+  const elMap = {
+    'map-container': mapContainer,
+    'map-resize-bar': resizeBar,
+    'btn-map-height-decrease': decBtn,
+    'btn-map-height-increase': incBtn,
+    'btn-map-expand-width': expandBtn,
+    'map-expand-label': expandLabel
+  };
+
+  const sandbox = {
+    window: win,
+    document: {
+      body: { style: {} },
+      getElementById: id => elMap[id] || null,
+      querySelector: sel => (sel === '.explorer-grid' ? explorerGrid : null),
+      querySelectorAll: () => []
+    },
+    performance: { now: () => 1000 },
+    requestAnimationFrame: () => {},
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+
+  let invalidateCount = 0;
+  const transitApp = Object.create(sandbox.__TransitApp.prototype);
+  transitApp.mapController = { invalidateSize() { invalidateCount++; } };
+  transitApp.syncSchedulePlacement = () => {};
+  transitApp.setupMapResizeControls();
+
+  assert.equal(resizeBar.getAttribute('aria-valuenow'), '480', 'initial aria-valuenow is 480');
+  assert.equal(decBtn.disabled, false, 'decrease button enabled at 480px');
+  assert.equal(incBtn.disabled, false, 'increase button enabled at 480px');
+
+  // Keyboard interactions
+  const downEv = resizeBar.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(downEv.defaultPrevented, true, 'ArrowDown calls preventDefault');
+  assert.equal(mapContainer.style.height, '520px', 'ArrowDown increases height by 40px');
+  assert.equal(resizeBar.getAttribute('aria-valuenow'), '520');
+  assert.equal(resizeBar.getAttribute('aria-valuetext'), '520 px');
+
+  const upEv = resizeBar.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(upEv.defaultPrevented, true, 'ArrowUp calls preventDefault');
+  assert.equal(mapContainer.style.height, '480px', 'ArrowUp decreases height by 40px');
+
+  const pgDownEv = resizeBar.dispatch('keydown', { key: 'PageDown' });
+  assert.equal(pgDownEv.defaultPrevented, true, 'PageDown calls preventDefault');
+  assert.equal(mapContainer.style.height, '600px', 'PageDown increases height by 120px');
+
+  const pgUpEv = resizeBar.dispatch('keydown', { key: 'PageUp' });
+  assert.equal(pgUpEv.defaultPrevented, true, 'PageUp calls preventDefault');
+  assert.equal(mapContainer.style.height, '480px', 'PageUp decreases height by 120px');
+
+  const tabEv = resizeBar.dispatch('keydown', { key: 'Tab' });
+  assert.equal(tabEv.defaultPrevented, false, 'unhandled keys do not call preventDefault');
+
+  const homeEv = resizeBar.dispatch('keydown', { key: 'Home' });
+  assert.equal(homeEv.defaultPrevented, true, 'Home calls preventDefault');
+  assert.equal(mapContainer.style.height, '260px', 'Home jumps to 260px');
+  assert.equal(resizeBar.getAttribute('aria-valuenow'), '260');
+  assert.equal(decBtn.disabled, true, 'decrease button disabled at min 260px');
+  assert.equal(incBtn.disabled, false, 'increase button enabled at min 260px');
+
+  const endEv = resizeBar.dispatch('keydown', { key: 'End' });
+  assert.equal(endEv.defaultPrevented, true, 'End calls preventDefault');
+  assert.equal(mapContainer.style.height, '900px', 'End jumps to 900px');
+  assert.equal(resizeBar.getAttribute('aria-valuenow'), '900');
+  assert.equal(decBtn.disabled, false, 'decrease button enabled at max 900px');
+  assert.equal(incBtn.disabled, true, 'increase button disabled at max 900px');
+
+  // Step buttons (-80px / +80px)
+  decBtn.dispatch('click');
+  assert.equal(mapContainer.style.height, '820px', 'decrease button steps -80px');
+  assert.equal(incBtn.disabled, false, 'increase button re-enabled below 900px');
+  incBtn.dispatch('click');
+  assert.equal(mapContainer.style.height, '900px', 'increase button steps +80px and clamps at 900px');
+  assert.equal(incBtn.disabled, true, 'increase button disabled at 900px');
+
+  // Click preset cycling: 900 -> 260 -> 480 -> 700 -> 900
+  resizeBar.dispatch('click');
+  assert.equal(mapContainer.style.height, '260px', 'click at 900px cycles to 260px');
+  resizeBar.dispatch('click');
+  assert.equal(mapContainer.style.height, '480px', 'click at 260px cycles to 480px');
+  resizeBar.dispatch('click');
+  assert.equal(mapContainer.style.height, '700px', 'click at 480px cycles to 700px');
+  resizeBar.dispatch('click');
+  assert.equal(mapContainer.style.height, '900px', 'click at 700px cycles to 900px');
+
+  // Drag >= 4px resizes and suppresses trailing click
+  resizeBar.dispatch('keydown', { key: 'Home' }); // 260px
+  resizeBar.dispatch('mousedown', { clientY: 100 });
+  win.dispatch('mousemove', { clientY: 150 }); // +50px -> 310px
+  win.dispatch('mouseup');
+  assert.equal(mapContainer.style.height, '310px', 'drag >= 4px resizes map container');
+  resizeBar.dispatch('click');
+  assert.equal(mapContainer.style.height, '310px', 'trailing click after drag is suppressed');
+
+  // Subsequent pure click after drag works again
+  resizeBar.dispatch('click');
+  assert.equal(mapContainer.style.height, '480px', 'subsequent click after drag cycles to next preset');
+
+  // Rapid consecutive steps during CSS transition (getBoundingClientRect lagging behind style.height)
+  const origGetRect = mapContainer.getBoundingClientRect;
+  mapContainer.getBoundingClientRect = () => ({ height: 495 });
+  resizeBar.dispatch('keydown', { key: 'Home' }); // 260px
+  incBtn.dispatch('click'); // 340px (must not read lagging 495px)
+  assert.equal(mapContainer.style.height, '340px', 'rapid step uses target inline height during CSS transition');
+  mapContainer.getBoundingClientRect = origGetRect;
+
+  // Expand width button syncs ARIA height to 560px and back to 480px
+  expandBtn.dispatch('click');
+  assert.equal(mapContainer.style.height, '560px', 'expand width sets 560px height');
+  assert.equal(resizeBar.getAttribute('aria-valuenow'), '560', 'expand width syncs aria-valuenow to 560');
+  assert.equal(resizeBar.getAttribute('aria-valuetext'), '560 px', 'expand width syncs aria-valuetext to 560 px');
+  expandBtn.dispatch('click');
+  assert.equal(mapContainer.style.height, '', 'collapse width resets inline height');
+  assert.equal(resizeBar.getAttribute('aria-valuenow'), '480', 'collapse width syncs aria-valuenow back to 480');
+  assert.equal(resizeBar.getAttribute('aria-valuetext'), '480 px', 'collapse width syncs aria-valuetext back to 480 px');
+
+  assert.ok(invalidateCount > 10, 'mapController.invalidateSize() called on height updates');
+  ok('#map-resize-bar ARIA separator, localized labels, focus rings, keyboard, step buttons, preset cycling, and drag threshold verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');

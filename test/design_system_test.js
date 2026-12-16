@@ -239,7 +239,9 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { selector: '.nav-guide-close-btn', requireWidth: true, requireHeight: true },
     { selector: '.target-stop-select', requireWidth: false, requireHeight: true },
     { selector: '.network-map-help-btn', requireWidth: true, requireHeight: true },
-    { selector: '.zone-radius-pill', requireWidth: true, requireHeight: true }
+    { selector: '.zone-radius-pill', requireWidth: true, requireHeight: true },
+    { selector: '.map-resize-bar', requireWidth: false, requireHeight: true },
+    { selector: '.map-resize-step-btn', requireWidth: true, requireHeight: true }
   ];
 
   for (const { selector, requireWidth, requireHeight } of sharedControls) {

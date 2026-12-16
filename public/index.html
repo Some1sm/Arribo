@@ -644,9 +644,17 @@
               <div class="itinerary-bar-steps" id="itinerary-bar-steps"></div>
             </div>
 
-            <!-- Draggable Resize Bar -->
-            <div class="map-resize-bar" id="map-resize-bar" data-i18n-title="line.resizeTitle" title="Arrossega amunt o avall per canviar l'alçada del mapa">
-              <span class="resize-handle-dots"></span>
+            <!-- Accessible Map Resize Controls -->
+            <div class="map-resize-controls">
+              <button type="button" class="map-resize-step-btn" id="btn-map-height-decrease" aria-controls="map-container" data-i18n-aria-label="line.resizeDecreaseAria" aria-label="Reduir l'alçada del mapa" data-i18n-title="line.resizeDecreaseAria" title="Reduir l'alçada del mapa">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <div class="map-resize-bar" id="map-resize-bar" role="separator" aria-orientation="horizontal" aria-controls="map-container" tabindex="0" aria-valuemin="260" aria-valuemax="900" aria-valuenow="480" aria-valuetext="480 px" data-i18n-aria-label="line.resizeAria" aria-label="Alçada del mapa" data-i18n-title="line.resizeTitle" title="Arrossega, fes clic o usa les fletxes per canviar l'alçada del mapa">
+                <span class="resize-handle-dots" aria-hidden="true"></span>
+              </div>
+              <button type="button" class="map-resize-step-btn" id="btn-map-height-increase" aria-controls="map-container" data-i18n-aria-label="line.resizeIncreaseAria" aria-label="Augmentar l'alçada del mapa" data-i18n-title="line.resizeIncreaseAria" title="Augmentar l'alçada del mapa">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
             </div>
           </div>
 
