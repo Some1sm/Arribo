@@ -1003,7 +1003,7 @@ func TestRailPlanOp(t *testing.T) {
 			"maxWalkingDistance", 2000.0,
 			"preference", "fastest",
 		)
-		res, err := k.railPlanOp(args)
+		res, err := k.railPlanOp(context.Background(), args)
 		if err != nil {
 			t.Fatalf("railPlanOp: %v", err)
 		}
@@ -1024,7 +1024,7 @@ func TestRailPlanOp(t *testing.T) {
 			"maxWalkingDistance", 2000.0,
 			"preference", "fastest",
 		)
-		res, err := k.railPlanOp(shortArgs)
+		res, err := k.railPlanOp(context.Background(), shortArgs)
 		if err != nil {
 			t.Fatalf("railPlanOp short outside: %v", err)
 		}
@@ -1041,7 +1041,7 @@ func TestRailPlanOp(t *testing.T) {
 			"maxWalkingDistance", 2000.0,
 			"preference", "fastest",
 		)
-		resOk, err := k.railPlanOp(okArgs)
+		resOk, err := k.railPlanOp(context.Background(), okArgs)
 		if err != nil {
 			t.Fatalf("railPlanOp outside >350m: %v", err)
 		}
@@ -1063,7 +1063,7 @@ func TestRailPlanOp(t *testing.T) {
 			)
 		}
 
-		fastestRes, err := k.railPlanOp(baseArgs("fastest"))
+		fastestRes, err := k.railPlanOp(context.Background(), baseArgs("fastest"))
 		if err != nil {
 			t.Fatalf("railPlanOp fastest: %v", err)
 		}
@@ -1072,7 +1072,7 @@ func TestRailPlanOp(t *testing.T) {
 			t.Fatalf("expected 1 transfer itinerary under fastest, got %+v", fastestItins)
 		}
 
-		directRes, err := k.railPlanOp(baseArgs("direct_only"))
+		directRes, err := k.railPlanOp(context.Background(), baseArgs("direct_only"))
 		if err != nil {
 			t.Fatalf("railPlanOp direct_only: %v", err)
 		}
@@ -1090,7 +1090,7 @@ func TestRailPlanOp(t *testing.T) {
 			"maxWalkingDistance", 2000.0,
 			"preference", "direct_only",
 		)
-		directOkRes, err := k.railPlanOp(directOkArgs)
+		directOkRes, err := k.railPlanOp(context.Background(), directOkArgs)
 		if err != nil {
 			t.Fatalf("railPlanOp direct_only direct route: %v", err)
 		}
@@ -1109,7 +1109,7 @@ func TestRailPlanOp(t *testing.T) {
 			"maxWalkingDistance", 2000.0,
 			"preference", "fastest",
 		)
-		res, err := k.railPlanOp(args)
+		res, err := k.railPlanOp(context.Background(), args)
 		if err != nil {
 			t.Fatalf("railPlanOp unknown station: %v", err)
 		}
@@ -1134,7 +1134,7 @@ func TestRailPlanOp(t *testing.T) {
 			"maxWalkingDistance", 2000.0,
 			"preference", "fastest",
 		)
-		res, err := k.railPlanOp(args)
+		res, err := k.railPlanOp(context.Background(), args)
 		if err != nil {
 			t.Fatalf("railPlanOp overnight: %v", err)
 		}
