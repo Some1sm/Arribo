@@ -48,11 +48,12 @@ const (
 	sagalesIdleEvery    = 4 // idle dirs probed every 4th cycle to catch buses starting service
 )
 
-// sagalesDefaultLines: full Catalonia Sagalés catalog across all 4 sagales.com
-// categories (expres, nocturnas, urbanas, interurbanas — 306 unique route IDs),
-// ordered with high-traffic corridors first so cold start populates them within
-// the first ~90 seconds. Adaptive active-first polling keeps live buses fresh
-// every ~1.5-2 min while skipping empty/one-way directions and staggering idle lines.
+// sagalesDefaultLines: Catalonia Sagalés catalog across all 4 sagales.com
+// categories (expres, nocturnas, urbanas, interurbanas — excluding Mallorca
+// 14xx/15xx, Dénia 991-995, expired Osona 971-978, and empty 302/416/805),
+// ordered with high-traffic corridors first so cold start populates them quickly.
+// Adaptive active-first polling keeps live buses fresh every ~1.5-2 min while
+// skipping empty/one-way directions and staggering idle lines.
 var sagalesDefaultLines = []int{
 	// Priority: Mataró / Maresme, all exprés.cat, all night lines (N70-N73, N82, N83)
 	550, 551, 553, 554, 555, 559, 680, 683, 691,
@@ -61,17 +62,16 @@ var sagalesDefaultLines = []int{
 	// Girona / Costa Brava / LloretBus / Airport & Eix-Bus
 	400, 405, 601, 602, 603, 604, 605, 607, 613, 650, 663, 671, 672, 673, 674, 675, 677, 800,
 	// Vallès Oriental / Occidental, Transgran, BusManresa, Vic, Caldes, Alella, Sant Celoni
-	201, 291, 293, 295, 296, 298, 299, 302, 320, 329, 330, 340, 348,
+	201, 291, 293, 295, 296, 298, 299, 320, 329, 330, 340, 348,
 	364, 377, 382, 383, 390, 396,
-	406, 408, 416, 424, 427, 455, 468, 512, 582, 588, 589, 590, 591, 596, 598, 646, 690,
+	406, 408, 424, 427, 455, 468, 512, 582, 588, 589, 590, 591, 596, 598, 646, 690,
 	901, 903, 907, 914, 920, 921, 922,
-	770, 791, 792, 793, 794, 795, 796, 797, 798, 801, 802, 804, 805,
-	971, 972, 973, 974, 976, 977, 978,
+	770, 791, 792, 793, 794, 795, 796, 797, 798, 801, 802, 804,
 	980, 981, 982, 983, 984, 985, 986, 987, 988, 989,
-	// Remaining urban lines (sagales.com/es/lineas/1/lineas-urbanas)
+	// Remaining Catalonia urban lines (sagales.com/es/lineas/1/lineas-urbanas)
 	282, 283, 343, 344, 346, 347, 349, 354, 358, 359, 368, 369, 371, 372, 374,
-	378, 379, 384, 385, 389, 391, 393, 395, 397, 583, 597, 991, 992, 993, 994, 995,
-	// Remaining interurban lines (sagales.com/es/lineas/2/lineas-interurbanas)
+	378, 379, 384, 385, 389, 391, 393, 395, 397, 583, 597,
+	// Remaining Catalonia interurban lines (sagales.com/es/lineas/2/lineas-interurbanas)
 	202, 203, 220, 230, 231, 232, 233, 234, 236, 240, 245, 248, 250, 251, 252, 253, 254, 260,
 	332, 335, 345, 355, 356, 360, 365, 366, 370, 375, 376,
 	407, 410, 412, 418, 420, 422, 425, 426, 428, 429, 430, 431, 432, 433, 434, 436, 437, 438,
@@ -81,8 +81,6 @@ var sagalesDefaultLines = []int{
 	612, 618, 619, 621, 622, 625, 627, 628, 629, 641, 644, 648, 649, 651, 656, 662,
 	703, 705, 707, 708, 709, 710, 712, 714, 715, 716, 720, 722, 725, 726, 730, 740,
 	750, 752, 753, 758, 760, 761, 777, 779, 781, 782, 784, 785, 786, 787, 788, 789,
-	1401, 1403, 1411, 1412, 1416, 1417, 1422, 1423, 1424, 1425, 1427, 1428, 1431, 1432, 1441, 1442,
-	1501, 1504, 1505, 1508, 1512, 1514, 1515, 1516, 1517, 1518, 1519, 1521,
 }
 
 var sagalesOperator = operatorInfo{
@@ -430,6 +428,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 			}
 		}
 		if e.TripUpdate != nil {
+			var fallbackDelay *int32
 			for _, stu := range e.TripUpdate.StopTimeUpdate {
 				var tMs int64
 				var d *int32
@@ -443,13 +442,20 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 				if tMs <= 0 {
 					continue
 				}
-				if d != nil && delay == nil {
+				if d != nil && fallbackDelay == nil {
 					v := *d
-					delay = &v
+					fallbackDelay = &v
 				}
 				if tMs >= nowMs-60_000 {
 					if earliestMs == 0 || tMs < earliestMs {
 						earliestMs = tMs
+						if d != nil {
+							v := *d
+							delay = &v
+						}
+					} else if delay == nil && d != nil {
+						v := *d
+						delay = &v
 					}
 					if stu.StopID != "" {
 						preds = append(preds, sagalesStopPred{
@@ -465,6 +471,9 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 						})
 					}
 				}
+			}
+			if delay == nil {
+				delay = fallbackDelay
 			}
 		}
 		if e.Vehicle == nil || e.Vehicle.Postion == nil {
@@ -484,10 +493,8 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 		if stopNames != nil {
 			stName = stopNames[e.Vehicle.StopID]
 		}
+		// Preserve missing timestamps as 0 (unknown/stale) instead of faking nowMs.
 		obs := e.Vehicle.Timestamp
-		if obs <= 0 {
-			obs = nowMs
-		}
 		b := sagalesBus{
 			VehicleID:  vehID,
 			LineCode:   code,
@@ -697,6 +704,102 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 	}
 }
 
+func sagalesLineStopCount(lm *sagalesLineMeta) int {
+	if lm == nil {
+		return 0
+	}
+	n := 0
+	for d := 0; d < 2; d++ {
+		if lm.Dirs[d] != nil {
+			n += len(lm.Dirs[d].Stops)
+		}
+	}
+	return n
+}
+
+// sagalesLinesNear returns true when at least one stop of a lies within maxKm
+// of a stop of b, preventing cross-region variants sharing a short code from
+// merging buses, predictions, or alerts.
+func sagalesLinesNear(a, b *sagalesLineMeta, maxKm float64) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a.RouteID == b.RouteID {
+		return true
+	}
+	var ptsA, ptsB [][2]float64
+	for d := 0; d < 2; d++ {
+		if a.Dirs[d] != nil {
+			for _, s := range a.Dirs[d].Stops {
+				if s.Lat != 0 || s.Lon != 0 {
+					ptsA = append(ptsA, [2]float64{s.Lat, s.Lon})
+				}
+			}
+		}
+		if b.Dirs[d] != nil {
+			for _, s := range b.Dirs[d].Stops {
+				if s.Lat != 0 || s.Lon != 0 {
+					ptsB = append(ptsB, [2]float64{s.Lat, s.Lon})
+				}
+			}
+		}
+	}
+	if len(ptsA) == 0 || len(ptsB) == 0 {
+		return false
+	}
+	for _, pa := range ptsA {
+		for _, pb := range ptsB {
+			if haversineKm(pa[0], pa[1], pb[0], pb[1]) <= maxKm {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// primaryRouteForCodeLocked picks the single best non-empty route for code
+// (highest stop count, breaking ties by byCode / lineIDs order) so catalog
+// name, color, and stop profile always come from the same route.
+func (p *sagalesPoller) primaryRouteForCodeLocked(code string) *sagalesLineMeta {
+	ids := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
+	var best *sagalesLineMeta
+	bestStops := 0
+	for _, id := range ids {
+		lm := p.lines[id]
+		if lm == nil {
+			continue
+		}
+		n := sagalesLineStopCount(lm)
+		if n > bestStops {
+			best = lm
+			bestStops = n
+		}
+	}
+	return best
+}
+
+// routesForCodeLocked returns the primary route for code plus any same-code
+// variants within 15 km (e.g. e9/e19/N71/N73 branches), excluding empty or
+// geographically unrelated routes.
+func (p *sagalesPoller) routesForCodeLocked(code string) []int {
+	primary := p.primaryRouteForCodeLocked(code)
+	if primary == nil {
+		return nil
+	}
+	ids := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		lm := p.lines[id]
+		if lm == nil || sagalesLineStopCount(lm) == 0 {
+			continue
+		}
+		if id == primary.RouteID || sagalesLinesNear(primary, lm, 15.0) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (p *sagalesPoller) publishCatalog() {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -711,12 +814,21 @@ func (p *sagalesPoller) publishCatalog() {
 	seenCode := map[string]bool{}
 	for _, id := range p.lineIDs {
 		lm := p.lines[id]
-		if lm == nil || lm.Code == "" {
+		if lm == nil || lm.Code == "" || sagalesLineStopCount(lm) == 0 {
 			continue
 		}
-		prof := &rtLineProfile{Code: lm.Code, IsOnDemandService: lm.ClicCat}
+		upCode := strings.ToUpper(lm.Code)
+		if seenCode[upCode] {
+			continue
+		}
+		seenCode[upCode] = true
+		win := p.primaryRouteForCodeLocked(lm.Code)
+		if win == nil {
+			win = lm
+		}
+		prof := &rtLineProfile{Code: win.Code, IsOnDemandService: win.ClicCat}
 		for d := 0; d < 2; d++ {
-			dm := lm.Dirs[d]
+			dm := win.Dirs[d]
 			if dm == nil || len(dm.Stops) == 0 {
 				continue
 			}
@@ -731,22 +843,20 @@ func (p *sagalesPoller) publishCatalog() {
 			}
 			prof.Directions = append(prof.Directions, rd)
 		}
-		upCode := strings.ToUpper(lm.Code)
-		if !seenCode[upCode] {
-			seenCode[upCode] = true
-			op.Lines = append(op.Lines, rtRoute{
-				Code:      lm.Code,
-				Name:      lm.Name,
-				Color:     lm.Color,
-				TextColor: lm.TextColor,
-			})
+		if len(prof.Directions) == 0 {
+			continue
 		}
-		if len(prof.Directions) > 0 {
-			prev := op.Profiles[lm.Code]
-			if prev == nil || profileStopCount(prof) > profileStopCount(prev) {
-				op.Profiles[lm.Code] = prof
-			}
+		color := win.Color
+		if color == "" {
+			color = "#002F6C"
 		}
+		op.Lines = append(op.Lines, rtRoute{
+			Code:      win.Code,
+			Name:      win.Name,
+			Color:     color,
+			TextColor: win.TextColor,
+		})
+		op.Profiles[win.Code] = prof
 	}
 	if len(op.Lines) > 0 {
 		rtCatalog.Store(sagalesAgencyID, op)
@@ -1061,7 +1171,7 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	routeIDs := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
+	routeIDs := p.routesForCodeLocked(code)
 	if len(routeIDs) == 0 {
 		return buses, 0
 	}
@@ -1076,6 +1186,10 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 			}
 			for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
 				if b.VehicleID != "" && seenVeh[b.VehicleID] {
+					continue
+				}
+				if b.ObservedMs <= 0 {
+					stale++
 					continue
 				}
 				ageSec := math.Max(0, float64(nowMs-b.ObservedMs)/1000)
@@ -1171,6 +1285,9 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 				if !box.has(b.Lat, b.Lon) {
 					continue
 				}
+				if b.ObservedMs <= 0 {
+					continue
+				}
 				ageSec := math.Max(0, float64(nowMs-b.ObservedMs)/1000)
 				if ageSec > sagalesStaleSec {
 					continue
@@ -1221,7 +1338,7 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 	p := sagalesLive.Load()
 	if p != nil {
 		p.mu.RLock()
-		routeIDs := p.byCode[strings.ToUpper(strings.TrimSpace(code))]
+		routeIDs := p.routesForCodeLocked(code)
 		var list []sagalesStopPred
 		for _, routeID := range routeIDs {
 			list = append(list, p.preds[fmt.Sprintf("%d:%s", routeID, stop.ID)]...)
@@ -1306,13 +1423,21 @@ func sagalesAlertsFor(agencyID, line string) []any {
 	defer p.mu.RUnlock()
 	seen := map[string]bool{}
 	var out []any
-	for _, lm := range p.lines {
-		if lm == nil {
-			continue
+	var targets []*sagalesLineMeta
+	if want != "" {
+		for _, id := range p.routesForCodeLocked(want) {
+			if lm := p.lines[id]; lm != nil {
+				targets = append(targets, lm)
+			}
 		}
-		if want != "" && strings.ToUpper(lm.Code) != want {
-			continue
+	} else {
+		for _, id := range p.lineIDs {
+			if lm := p.lines[id]; lm != nil && sagalesLineStopCount(lm) > 0 {
+				targets = append(targets, lm)
+			}
 		}
+	}
+	for _, lm := range targets {
 		for d := 0; d < 2; d++ {
 			dm := lm.Dirs[d]
 			if dm == nil {

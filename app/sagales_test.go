@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -94,8 +95,14 @@ func TestSagalesDefaultLinesIncludeNightBuses(t *testing.T) {
 		}
 		have[id] = true
 	}
-	if len(have) < 300 {
-		t.Errorf("expected full Sagalés catalog (>=300 unique routeIds), got %d", len(have))
+	if len(have) < 260 {
+		t.Errorf("expected full Catalonia Sagalés catalog (>=260 unique routeIds), got %d", len(have))
+	}
+	// Must exclude Mallorca (14xx/15xx), Dénia (991-995), expired Osona (971-978), and dead 0-stop (302/416/805).
+	for _, forbid := range []int{1412, 1501, 991, 995, 971, 978, 302, 416, 805} {
+		if have[forbid] {
+			t.Errorf("sagalesDefaultLines should not contain non-Catalonia/expired/dead routeId %d", forbid)
+		}
 	}
 	// Night lines (N70-N73, N82, N83) + exprés.cat (e7, e9, e12, e19, e21, e26)
 	for _, want := range []int{280, 380, 381, 480, 580, 581, 680, 683, 218, 321, 324, 326, 446, 640, 642} {
@@ -258,5 +265,97 @@ func TestSagalesStaticCacheRoundTrip(t *testing.T) {
 	}
 	if poll, wantStatic := reader.shouldPollDir(550, 0, 0, now.Add(time.Minute)); !poll || !wantStatic {
 		t.Fatalf("uncached line 550 should fetch static, got poll=%v wantStatic=%v", poll, wantStatic)
+	}
+}
+
+func TestSagalesGeoFenceAndTimestampFixes(t *testing.T) {
+	now := time.Unix(1777000000, 0)
+	// Granollers L1 (901) vs Dénia L1 (991) — >300 km apart, must NOT merge.
+	p := &sagalesPoller{
+		lineIDs: []int{971, 901, 991},
+		lines: map[int]*sagalesLineMeta{
+			971: {RouteID: 971, Code: "L1", Name: "Expired 0-stop"},
+			901: {
+				RouteID: 901, Code: "L1", Name: "Granollers L1", Color: "#002F6C",
+				Dirs: [2]*sagalesDirMeta{
+					{DirID: 0, Stops: []sagalesStop{
+						{ID: "g1", Name: "Granollers A", Lat: 41.608, Lon: 2.287},
+						{ID: "g2", Name: "Granollers B", Lat: 41.612, Lon: 2.290},
+					}},
+				},
+			},
+			991: {
+				RouteID: 991, Code: "L1", Name: "Dénia L1", Color: "#EA2423",
+				Dirs: [2]*sagalesDirMeta{
+					{DirID: 0, Stops: []sagalesStop{{ID: "d1", Name: "Dénia Hospital", Lat: 38.831, Lon: 0.064}}},
+				},
+			},
+		},
+		byCode: map[string][]int{"L1": {971, 901, 991}},
+		buses: map[string][]sagalesBus{
+			"901:0": {
+				{VehicleID: "g-live", LineCode: "L1", RouteID: 901, DirID: 0, Lat: 41.61, Lon: 2.28, ObservedMs: now.Add(-30 * time.Second).UnixMilli()},
+				{VehicleID: "g-notime", LineCode: "L1", RouteID: 901, DirID: 0, Lat: 41.61, Lon: 2.28, ObservedMs: 0},
+			},
+			"991:0": {
+				{VehicleID: "denia-bus", LineCode: "L1", RouteID: 991, DirID: 0, Lat: 38.83, Lon: 0.06, ObservedMs: now.Add(-10 * time.Second).UnixMilli()},
+			},
+		},
+	}
+	routes := p.routesForCodeLocked("L1")
+	if len(routes) != 1 || routes[0] != 901 {
+		t.Fatalf("expected geo-fenced routesForCodeLocked(L1)=[901], got %v", routes)
+	}
+	prev := sagalesLive.Swap(p)
+	defer sagalesLive.Store(prev)
+	buses, stale := sagalesLineBuses("L1", "both", now)
+	if len(buses) != 1 || stale != 1 {
+		t.Fatalf("expected 1 live Granollers bus and 1 stale undated bus (Dénia excluded), got live=%d stale=%d", len(buses), stale)
+	}
+
+	// Delay selection should pick the earliest upcoming stop, not an earlier past stop's delay.
+	nowMs := now.UnixMilli()
+	raw := []byte(fmt.Sprintf(`{
+		"ruta":{"id":680,"shortName":"N82","longName":"Test"},
+		"bus":{"entities":[{
+			"id":"e1",
+			"vehicle":{"vehicle":{"id":"1354"},"trip":{"tripId":"t1"},"postion":{"latitude":41.53,"longitude":2.44},"timestamp":%d},
+			"tripUpdate":{"stopTimeUpdate":[
+				{"stopId":"s0","arrival":{"time":%d,"delay":600},"realTime":true},
+				{"stopId":"s2","arrival":{"time":%d,"delay":300},"realTime":true},
+				{"stopId":"s1","arrival":{"time":%d,"delay":120},"realTime":true}
+			]}
+		}]}
+	}`, nowMs-10_000, nowMs-300_000, nowMs+600_000, nowMs+120_000))
+	_, _, _, _, _, parsedBuses, _, err := parseSagalesResponse(680, 0, "N82", nil, raw, now)
+	if err != nil || len(parsedBuses) != 1 {
+		t.Fatalf("parseSagalesResponse failed: err=%v len=%d", err, len(parsedBuses))
+	}
+	if parsedBuses[0].DelaySec == nil || *parsedBuses[0].DelaySec != 120 {
+		t.Fatalf("expected earliest upcoming stop delay 120s, got %v", parsedBuses[0].DelaySec)
+	}
+}
+
+func TestDefaultRouteColor(t *testing.T) {
+	cases := []struct {
+		agency, sub, code, name, want string
+	}{
+		{"emt_tarragona", "", "71", "", "#00A6A6"},
+		{"emt_tarragona", "", "72", "", "#D6006E"},
+		{"emt_tarragona", "", "73", "", "#F39200"},
+		{"gencat_bus", "SA Alsina Graells", "e1", "El Vendrell - Tarragona", "#7CBA07"},
+		{"gencat_bus", "Empresa Sagalés, SA", "N1", "Barcelona (SN)", "#003B7A"},
+		{"gencat_bus", "SA Alsina Graells de Auto Transportes", "L0008", "Lleida", "#0065B3"},
+		{"gencat_bus", "Teresa y José Plana, Empresa Plana, SL", "L0256", "Tarragona", "#E85D04"},
+		{"gencat_bus", "Empresa Sagalés, SA", "550", "Mataró", "#002F6C"},
+		{"gencat_bus", "Transports Elèctrics Interurbans, SA -TEISA-", "L0100", "Girona", "#C8102E"},
+		{"gencat_bus", "La Hispano Igualadina, SL", "L0311", "Igualada", "#D50055"},
+		{"gencat_bus", "SARFA SL", "L0400", "Palafrugell", "#FF6B00"},
+		{"gencat_bus", "Unknown Small Rural SL", "L0999", "Rural", "#475569"},
+	}
+	for _, tc := range cases {
+		if got := defaultRouteColor(tc.agency, tc.sub, tc.code, tc.name); got != tc.want {
+			t.Errorf("defaultRouteColor(%q, %q, %q) = %q, want %q", tc.agency, tc.sub, tc.code, got, tc.want)
+		}
 	}
 }

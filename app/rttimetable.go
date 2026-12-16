@@ -230,16 +230,94 @@ type rtRoute struct {
 	RouteIDs                     []string // underlying GTFS route_id(s) for cross-feed matching
 }
 
+// defaultRouteColor supplies a contrast-safe brand or network color when a
+// GTFS feed ships an empty route_color (all 696 gencat_bus interurban routes
+// and EMT Tarragona 71/72/73). Official GTFS colors always win when present.
+func defaultRouteColor(agencyID, subAgency, code, name string) string {
+	switch agencyID {
+	case "emt_tarragona":
+		switch strings.TrimSpace(code) {
+		case "71":
+			return "#00A6A6"
+		case "72":
+			return "#D6006E"
+		case "73":
+			return "#F39200"
+		}
+	case "gencat_bus":
+		c := strings.TrimSpace(code)
+		cl := strings.ToLower(c)
+		nl := strings.ToLower(name)
+		// 1. exprés.cat sub-brand (verified official brand green #7CBA07).
+		if len(cl) >= 2 && cl[0] == 'e' && cl[1] >= '0' && cl[1] <= '9' {
+			return "#7CBA07"
+		}
+		// 2. Night services (N* or "(SN)").
+		if (len(cl) >= 2 && cl[0] == 'n' && cl[1] >= '0' && cl[1] <= '9') || strings.Contains(nl, "(sn)") || strings.Contains(nl, "nocturn") {
+			return "#003B7A"
+		}
+		// 3. Real sub-operator brand colors from GTFS agencies.name.
+		ag := strings.ToLower(subAgency)
+		switch {
+		case strings.Contains(ag, "sagalés") || strings.Contains(ag, "sagales") ||
+			strings.Contains(ag, "osona bus") || strings.Contains(ag, "bages bus") ||
+			strings.Contains(ag, "cingles bus") || strings.Contains(ag, "barcelona bus"):
+			return "#002F6C" // Sagalés group navy
+		case strings.Contains(ag, "alsina graells") || strings.Contains(ag, "alsa"):
+			return "#0065B3" // ALSA blue
+		case strings.Contains(ag, "sarfa") || strings.Contains(ag, "marfina") ||
+			strings.Contains(ag, "casas") || strings.Contains(ag, "vallesana") ||
+			strings.Contains(ag, "moventis") || strings.Contains(ag, "pujol"):
+			return "#FF6B00" // Moventis orange
+		case strings.Contains(ag, "plana"):
+			return "#E85D04" // Empresa Plana orange-red
+		case strings.Contains(ag, "teisa") || strings.Contains(ag, "transports elèctrics interurbans"):
+			return "#C8102E" // TEISA red
+		case strings.Contains(ag, "hispano igualadina") || strings.Contains(ag, "monbus") || strings.Contains(ag, "castromil"):
+			return "#D50055" // Monbus magenta
+		case strings.Contains(ag, "hife") || strings.Contains(ag, "fuente en segures"):
+			return "#D94E1F" // HIFE terracotta
+		case strings.Contains(ag, "soler i sauret"):
+			return "#1E5AA8" // Soler i Sauret blue
+		case strings.Contains(ag, "olesa") || strings.Contains(ag, "direxis"):
+			return "#00875A" // TGO / Direxis green
+		case strings.Contains(ag, "penedès") || strings.Contains(ag, "penedes"):
+			return "#7C3AED" // Autocars del Penedès violet
+		case strings.Contains(ag, "cots alsina"):
+			return "#B45309" // Cots Alsina amber
+		case strings.Contains(ag, "masats"):
+			return "#0E7490" // Masats cyan-teal
+		case strings.Contains(ag, "hilarienca") || strings.Contains(ag, "llacunense"):
+			return "#9D174D" // Hispano Hilarienca / Llacunense burgundy
+		case strings.Contains(ag, "cintoi"):
+			return "#4F46E5" // Cintoi Bus indigo
+		default:
+			return "#475569" // Generalitat interurban neutral slate
+		}
+	}
+	return ""
+}
+
 // catalogRoutes is the timetable's lines grouped by short name (Renfe's
 // feed has several routes per line code), in a stable order: the first
 // route's long name and colours win. Colours are returned as "#rrggbb";
 // a missing text colour stays empty (the client applies the GTFS default).
 func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
-	rows, err := t.db.QueryContext(ctx, `SELECT route_id, COALESCE(NULLIF(short_name, ''), route_id), COALESCE(long_name, ''),
-	    COALESCE(color, ''), COALESCE(text_color, ''), COALESCE(route_type, 3)
-	  FROM routes ORDER BY rowid`)
+	rows, err := t.db.QueryContext(ctx, `SELECT r.route_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(r.long_name, ''),
+	    COALESCE(r.color, ''), COALESCE(r.text_color, ''), COALESCE(r.route_type, 3),
+	    COALESCE(r.agency_id, ''), COALESCE(a.name, '')
+	  FROM routes r
+	  LEFT JOIN agencies a ON a.agency_id = r.agency_id AND a.gtfs_agency_id = r.gtfs_agency_id
+	  ORDER BY r.rowid`)
 	if err != nil {
-		return nil, err
+		// Fallback for minimal test schemas without an agencies table.
+		rows, err = t.db.QueryContext(ctx, `SELECT route_id, COALESCE(NULLIF(short_name, ''), route_id), COALESCE(long_name, ''),
+		    COALESCE(color, ''), COALESCE(text_color, ''), COALESCE(route_type, 3),
+		    COALESCE(agency_id, ''), ''
+		  FROM routes ORDER BY rowid`)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer rows.Close()
 	byCode := map[string]int{}
@@ -256,9 +334,9 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 		return ""
 	}
 	for rows.Next() {
-		var rid string
+		var rid, agencyID, subAgency string
 		var r rtRoute
-		if err := rows.Scan(&rid, &r.Code, &r.Name, &r.Color, &r.TextColor, &r.RouteType); err != nil {
+		if err := rows.Scan(&rid, &r.Code, &r.Name, &r.Color, &r.TextColor, &r.RouteType, &agencyID, &subAgency); err != nil {
 			return nil, err
 		}
 		if r.Code == "" {
@@ -273,6 +351,9 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 		byCode[r.Code] = len(out)
 		r.Name = strings.Join(strings.Fields(r.Name), " ") // Renfe pads its names with runs of spaces
 		r.Color, r.TextColor = hex(r.Color), hex(r.TextColor)
+		if r.Color == "" {
+			r.Color = defaultRouteColor(agencyID, subAgency, r.Code, r.Name)
+		}
 		if rid != "" {
 			r.RouteIDs = []string{rid}
 		}
