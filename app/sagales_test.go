@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"testing"
@@ -357,5 +358,32 @@ func TestDefaultRouteColor(t *testing.T) {
 		if got := defaultRouteColor(tc.agency, tc.sub, tc.code, tc.name); got != tc.want {
 			t.Errorf("defaultRouteColor(%q, %q, %q) = %q, want %q", tc.agency, tc.sub, tc.code, got, tc.want)
 		}
+	}
+}
+
+func TestSagalesOutOfRangeDirIDGuards(t *testing.T) {
+	now := time.Now()
+	p := &sagalesPoller{
+		lines: map[int]*sagalesLineMeta{
+			680: {
+				RouteID:   680,
+				Code:      "N82",
+				FetchedAt: now,
+				Dirs:      [2]*sagalesDirMeta{{DirID: 0, Stops: []sagalesStop{{ID: "1", Name: "Mataró"}}}, nil},
+			},
+		},
+		byCode:      map[string][]int{},
+		stopName:    map[string]string{},
+		buses:       map[string][]sagalesBus{},
+		lastActive:  map[string]time.Time{},
+		staticTried: map[string]bool{"680:-1": true, "680:2": true},
+	}
+
+	for _, badDir := range []int{-1, 2, 99} {
+		if poll, wantStatic := p.shouldPollDir(680, badDir, 0, now); poll || wantStatic {
+			t.Fatalf("shouldPollDir(680, %d) = (%v, %v), want (false, false)", badDir, poll, wantStatic)
+		}
+		// pollOne must return safely without fetching or panicking.
+		p.pollOne(context.Background(), 680, badDir, true)
 	}
 }

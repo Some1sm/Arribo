@@ -153,6 +153,9 @@ func movRouteSpeed(pts []movPoint) float64 {
 // else on the straight line between the two stops.
 func movAt(rt movRoute, km float64) (lat, lon, bearing float64) {
 	st := rt.Stops
+	if len(st) == 0 {
+		return 0, 0, 0
+	}
 	for i := 1; i < len(st); i++ {
 		a, b := st[i-1], st[i]
 		if km <= b.Km || i == len(st)-1 {
@@ -160,7 +163,7 @@ func movAt(rt movRoute, km float64) (lat, lon, bearing float64) {
 			if b.Km > a.Km {
 				f = math.Min(math.Max((km-a.Km)/(b.Km-a.Km), 0), 1)
 			}
-			if len(rt.Shape) >= 2 && len(rt.ShapeAlong) == len(st) {
+			if len(rt.Shape) >= 2 && len(rt.ShapeCum) == len(rt.Shape) && len(rt.ShapeAlong) == len(st) {
 				// Along the road: the same share of the way between the two
 				// stops, measured on the Generalitat shape.
 				m := rt.ShapeAlong[i-1] + f*(rt.ShapeAlong[i]-rt.ShapeAlong[i-1])
@@ -259,8 +262,11 @@ func movVehicleJSON(s *movStatic, line movLine, rt movRoute, pt *movPoint, km fl
 
 // movErrText is an error without the URL net/http puts in it.
 func movErrText(err error) string {
+	if err == nil {
+		return ""
+	}
 	var ue *url.Error
-	if errors.As(err, &ue) {
+	if errors.As(err, &ue) && ue != nil && ue.Err != nil {
 		return ue.Err.Error()
 	}
 	return err.Error()

@@ -657,5 +657,124 @@ func TestGtfsRtCLIDump(t *testing.T) {
 	}
 }
 
+func TestGtfsRtWireTypeValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "FeedMessage.header as varint",
+			data: encVarintField(1, 42),
+		},
+		{
+			name: "FeedMessage.entity as fixed32",
+			data: encFixed32Field(2, 1),
+		},
+		{
+			name: "FeedHeader.version as varint",
+			data: encMsgField(1, encVarintField(1, 2)),
+		},
+		{
+			name: "FeedHeader.timestamp as bytes",
+			data: encMsgField(1, encStringField(3, "1700000000")),
+		},
+		{
+			name: "Entity.is_deleted as bytes",
+			data: encMsgField(2, encStringField(2, "true")),
+		},
+		{
+			name: "Position.latitude as varint",
+			data: encMsgField(2, encMsgField(4, encMsgField(2, encVarintField(1, 41)))),
+		},
+		{
+			name: "Position.odometer as fixed32",
+			data: encMsgField(2, encMsgField(4, encMsgField(2, encFloatField(4, 12.5)))),
+		},
+		{
+			name: "TripDescriptor.direction_id as string",
+			data: encMsgField(2, encMsgField(4, encMsgField(1, encStringField(6, "1")))),
+		},
+		{
+			name: "VehicleDescriptor.wheelchair_accessible as string",
+			data: encMsgField(2, encMsgField(4, encMsgField(8, encStringField(4, "1")))),
+		},
+		{
+			name: "StopTimeEvent.delay as bytes",
+			data: encMsgField(2, encMsgField(3, encMsgField(2, encMsgField(2, encStringField(1, "60"))))),
+		},
+		{
+			name: "StopTimeUpdate.stop_sequence as bytes",
+			data: encMsgField(2, encMsgField(3, encMsgField(2, encStringField(1, "3")))),
+		},
+		{
+			name: "TripUpdate.delay as fixed32",
+			data: encMsgField(2, encMsgField(3, encFixed32Field(5, 120))),
+		},
+		{
+			name: "TimeRange.start as string",
+			data: encMsgField(2, encMsgField(5, encMsgField(1, encStringField(1, "100")))),
+		},
+		{
+			name: "EntitySelector.route_type as string",
+			data: encMsgField(2, encMsgField(5, encMsgField(5, encStringField(3, "3")))),
+		},
+		{
+			name: "Translation.text as varint",
+			data: encMsgField(2, encMsgField(5, encMsgField(10, encMsgField(1, encVarintField(1, 99))))),
+		},
+		{
+			name: "TranslatedString.translation as varint",
+			data: encMsgField(2, encMsgField(5, encMsgField(10, encVarintField(1, 99)))),
+		},
+		{
+			name: "Alert.cause as string",
+			data: encMsgField(2, encMsgField(5, encStringField(6, "1"))),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeGtfsRealtime(tc.data); err == nil {
+				t.Fatalf("expected wire-type mismatch error for %s, got nil", tc.name)
+			} else if !strings.Contains(err.Error(), "unexpected wire type") {
+				t.Fatalf("expected unexpected wire type error for %s, got: %v", tc.name, err)
+			}
+		})
+	}
+
+	// Unknown fields with valid wire types must still skip cleanly.
+	var withUnknown []byte
+	withUnknown = append(withUnknown, encVarintField(99, 12345)...)
+	withUnknown = append(withUnknown, encFixed64Field(100, 0xdeadbeef)...)
+	withUnknown = append(withUnknown, encStringField(101, "ignored")...)
+	withUnknown = append(withUnknown, encFixed32Field(102, 0x12345678)...)
+	withUnknown = append(withUnknown, encMsgField(1, encStringField(1, "2.0"))...)
+	msg, err := decodeGtfsRealtime(withUnknown)
+	if err != nil {
+		t.Fatalf("unknown fields should skip cleanly, got error: %v", err)
+	}
+	if msg.Header.GtfsRealtimeVersion != "2.0" {
+		t.Fatalf("expected header version 2.0 after skipping unknown fields, got %q", msg.Header.GtfsRealtimeVersion)
+	}
+}
+
+func FuzzDecodeGtfsRealtime(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(encMsgField(1, encStringField(1, "2.0")))
+	f.Add(encVarintField(1, 42))
+	f.Add(encMsgField(2, encMsgField(4, encMsgField(2, encFloatField(1, 41.5)))))
+	f.Add([]byte{0x0a, 0x05, 0x01})
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		msg, err := decodeGtfsRealtime(data)
+		if len(data) == 0 {
+			if err != nil || msg == nil {
+				t.Fatalf("empty input should return empty FeedMessage without error: msg=%v err=%v", msg, err)
+			}
+		}
+	})
+}
+
 // Silence unused io import warning if any
 var _ = io.EOF

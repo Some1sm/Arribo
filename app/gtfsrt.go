@@ -247,6 +247,20 @@ func (r *pbReader) scan(fn func(tag uint32, wt int) error) error {
 	return nil
 }
 
+const (
+	pbWireVarint  = 0
+	pbWireFixed64 = 1
+	pbWireBytes   = 2
+	pbWireFixed32 = 5
+)
+
+func (r *pbReader) expectWireType(t uint32, wt, want int) error {
+	if wt != want {
+		return fmt.Errorf("field %d: unexpected wire type %d (want %d)", t, wt, want)
+	}
+	return nil
+}
+
 func readMsg[T any](r *pbReader, dec func([]byte) (T, error)) (T, error) {
 	sub, err := r.readBytes()
 	if err != nil {
@@ -271,12 +285,21 @@ func decodeFeedHeader(b []byte) (h FeedHeader, err error) {
 	return h, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			h.GtfsRealtimeVersion, err = r.readString()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			var v int
 			v, err = r.int()
 			h.Incrementality, h.hasIncrementality = v, true
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			h.Timestamp, err = r.readVarint()
 		default:
 			err = r.skip(wt)
@@ -290,18 +313,36 @@ func decodeTripDescriptor(b []byte) (td TripDescriptor, err error) {
 	return td, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			td.TripID, err = r.readString()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			td.StartTime, err = r.readString()
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			td.StartDate, err = r.readString()
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			var v int
 			v, err = r.int()
 			td.ScheduleRelationship, td.hasScheduleRelationship = v, true
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			td.RouteID, err = r.readString()
 		case 6:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			td.DirectionID, err = r.u32()
 		default:
 			err = r.skip(wt)
@@ -315,12 +356,24 @@ func decodeVehicleDescriptor(b []byte) (vd VehicleDescriptor, err error) {
 	return vd, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vd.ID, err = r.readString()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vd.Label, err = r.readString()
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vd.LicensePlate, err = r.readString()
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			vd.WheelchairAccessible, err = r.intPtr()
 		default:
 			err = r.skip(wt)
@@ -334,14 +387,29 @@ func decodePosition(b []byte) (p Position, err error) {
 	return p, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireFixed32); err != nil {
+				return
+			}
 			p.Latitude, err = r.readFloat32()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireFixed32); err != nil {
+				return
+			}
 			p.Longitude, err = r.readFloat32()
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireFixed32); err != nil {
+				return
+			}
 			p.Bearing, err = r.f32()
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireFixed64); err != nil {
+				return
+			}
 			p.Odometer, err = r.f64()
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireFixed32); err != nil {
+				return
+			}
 			p.Speed, err = r.f32()
 		default:
 			err = r.skip(wt)
@@ -355,22 +423,46 @@ func decodeVehiclePosition(b []byte) (vp VehiclePosition, err error) {
 	return vp, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vp.Trip, err = readMsgPtr(r, decodeTripDescriptor)
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vp.Position, err = readMsgPtr(r, decodePosition)
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			vp.CurrentStopSequence, err = r.u32()
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			vp.CurrentStatus, err = r.intPtr()
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			vp.Timestamp, err = r.u64()
 		case 6:
 			err = r.skip(wt)
 		case 7:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vp.StopID, err = r.readString()
 		case 8:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			vp.Vehicle, err = readMsgPtr(r, decodeVehicleDescriptor)
 		case 9:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			vp.OccupancyStatus, err = r.intPtr()
 		default:
 			err = r.skip(wt)
@@ -384,10 +476,19 @@ func decodeStopTimeEvent(b []byte) (ste StopTimeEvent, err error) {
 	return ste, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			ste.Delay, err = r.i32()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			ste.Time, err = r.i64()
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			ste.Uncertainty, err = r.i32()
 		default:
 			err = r.skip(wt)
@@ -401,14 +502,29 @@ func decodeStopTimeUpdate(b []byte) (stu StopTimeUpdate, err error) {
 	return stu, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			stu.StopSequence, err = r.u32()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			stu.Arrival, err = readMsgPtr(r, decodeStopTimeEvent)
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			stu.Departure, err = readMsgPtr(r, decodeStopTimeEvent)
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			stu.StopID, err = r.readString()
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			var v int
 			v, err = r.int()
 			stu.ScheduleRelationship, stu.hasScheduleRelationship = v, true
@@ -424,16 +540,31 @@ func decodeTripUpdate(b []byte) (tu TripUpdate, err error) {
 	return tu, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			tu.Trip, err = readMsg(r, decodeTripDescriptor)
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			var s StopTimeUpdate
 			s, err = readMsg(r, decodeStopTimeUpdate)
 			tu.StopTimeUpdates = append(tu.StopTimeUpdates, s)
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			tu.Vehicle, err = readMsgPtr(r, decodeVehicleDescriptor)
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			tu.Timestamp, err = r.u64()
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			tu.Delay, err = r.i32()
 		default:
 			err = r.skip(wt)
@@ -447,8 +578,14 @@ func decodeTimeRange(b []byte) (tr TimeRange, err error) {
 	return tr, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			tr.Start, err = r.readVarint()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			tr.End, err = r.readVarint()
 		default:
 			err = r.skip(wt)
@@ -462,14 +599,29 @@ func decodeEntitySelector(b []byte) (es EntitySelector, err error) {
 	return es, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			es.AgencyID, err = r.readString()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			es.RouteID, err = r.readString()
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			es.RouteType, err = r.i32()
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			es.Trip, err = readMsgPtr(r, decodeTripDescriptor)
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			es.StopID, err = r.readString()
 		default:
 			err = r.skip(wt)
@@ -483,8 +635,14 @@ func decodeTranslation(b []byte) (tr Translation, err error) {
 	return tr, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			tr.Text, err = r.readString()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			tr.Language, err = r.readString()
 		default:
 			err = r.skip(wt)
@@ -497,6 +655,9 @@ func decodeTranslatedString(b []byte) (ts TranslatedString, err error) {
 	r := &pbReader{b: b}
 	return ts, r.scan(func(t uint32, wt int) (err error) {
 		if t == 1 {
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			var tr Translation
 			tr, err = readMsg(r, decodeTranslation)
 			ts = append(ts, tr)
@@ -512,26 +673,47 @@ func decodeAlert(b []byte) (a Alert, err error) {
 	return a, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			var tr TimeRange
 			tr, err = readMsg(r, decodeTimeRange)
 			a.ActivePeriods = append(a.ActivePeriods, tr)
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			var sel EntitySelector
 			sel, err = readMsg(r, decodeEntitySelector)
 			a.InformedEntities = append(a.InformedEntities, sel)
 		case 6:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			var v int
 			v, err = r.int()
 			a.Cause, a.hasCause = v, true
 		case 7:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			var v int
 			v, err = r.int()
 			a.Effect, a.hasEffect = v, true
 		case 8:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			a.URL, err = readMsg(r, decodeTranslatedString)
 		case 10:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			a.HeaderText, err = readMsg(r, decodeTranslatedString)
 		case 11:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			a.DescriptionText, err = readMsg(r, decodeTranslatedString)
 		default:
 			err = r.skip(wt)
@@ -545,16 +727,31 @@ func decodeEntity(b []byte) (e Entity, err error) {
 	return e, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			e.ID, err = r.readString()
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
+				return
+			}
 			var v uint64
 			v, err = r.readVarint()
 			e.IsDeleted = (v != 0)
 		case 3:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			e.TripUpdate, err = readMsgPtr(r, decodeTripUpdate)
 		case 4:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			e.Vehicle, err = readMsgPtr(r, decodeVehiclePosition)
 		case 5:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			e.Alert, err = readMsgPtr(r, decodeAlert)
 		default:
 			err = r.skip(wt)
@@ -572,8 +769,14 @@ func decodeGtfsRealtime(b []byte) (*FeedMessage, error) {
 	return msg, r.scan(func(t uint32, wt int) (err error) {
 		switch t {
 		case 1:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			msg.Header, err = readMsg(r, decodeFeedHeader)
 		case 2:
+			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
+				return
+			}
 			var ent Entity
 			ent, err = readMsg(r, decodeEntity)
 			msg.Entities = append(msg.Entities, ent)
