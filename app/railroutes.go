@@ -105,9 +105,38 @@ func sendPrecompressedJSONWithETag(q *xreq, res *xres, raw, gz []byte, etagRaw, 
 }
 
 var (
-	railRoutesCache precompressedCache
-	linesCache      precompressedCache
+	railRoutesCache    precompressedCache
+	railRoutesEncCache precompressedCache
+	linesCache         precompressedCache
 )
+
+// encodePolyline5 encodes [lat, lon] pairs using the Google Encoded Polyline
+// Algorithm (1e5 precision, ~1.1 m), cutting raw JSON size by ~75% vs arrays.
+func encodePolyline5(pts [][2]float64) string {
+	var b strings.Builder
+	b.Grow(len(pts) * 4)
+	encodeDelta := func(v int64) {
+		v <<= 1
+		if v < 0 {
+			v = ^v
+		}
+		for v >= 0x20 {
+			b.WriteByte(byte((0x20 | (v & 0x1f)) + 63))
+			v >>= 5
+		}
+		b.WriteByte(byte(v + 63))
+	}
+	var prevLat, prevLon int64
+	for _, p := range pts {
+		lat := int64(math.Round(p[0] * 1e5))
+		lon := int64(math.Round(p[1] * 1e5))
+		encodeDelta(lat - prevLat)
+		encodeDelta(lon - prevLon)
+		prevLat = lat
+		prevLon = lon
+	}
+	return b.String()
+}
 
 func railRoutesCatalogKey(ops []operatorInfo) (string, []*rtCatalogOp) {
 	var b strings.Builder
@@ -125,6 +154,10 @@ func railRoutesCatalogKey(ops []operatorInfo) (string, []*rtCatalogOp) {
 }
 
 func buildRailRoutesJSON(ops []operatorInfo, loaded []*rtCatalogOp) []byte {
+	return buildRailRoutesJSONMode(ops, loaded, false)
+}
+
+func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded bool) []byte {
 	lines := []any{}
 	dedicatedBus := map[string][][2]float64{}
 	for i, info := range ops {
@@ -153,24 +186,36 @@ func buildRailRoutesJSON(ops []operatorInfo, loaded []*rtCatalogOp) []byte {
 				recordDedicatedBus(dedicatedBus, info.ID, r.Code, prof)
 			}
 			pts := simplifyPath(d.Geometry, tol)
-			path := make([]any, len(pts))
-			for j, p := range pts {
-				path[j] = []any{round5(p[0]), round5(p[1])}
-			}
 			var color any
 			if r.Color != "" {
 				color = r.Color
 			}
-			lines = append(lines, O(
-				"lineRef", info.ID+":"+r.Code,
-				"agencyId", info.ID,
-				"code", r.Code,
-				"mode", mode,
-				"color", color,
-				// The path joins the stations when the timetable has no shape.
-				"fromStops", d.GeometryFromStops,
-				"path", path,
-			))
+			if encoded {
+				lines = append(lines, O(
+					"lineRef", info.ID+":"+r.Code,
+					"agencyId", info.ID,
+					"code", r.Code,
+					"mode", mode,
+					"color", color,
+					"fromStops", d.GeometryFromStops,
+					"enc", encodePolyline5(pts),
+				))
+			} else {
+				path := make([]any, len(pts))
+				for j, p := range pts {
+					path[j] = []any{round5(p[0]), round5(p[1])}
+				}
+				lines = append(lines, O(
+					"lineRef", info.ID+":"+r.Code,
+					"agencyId", info.ID,
+					"code", r.Code,
+					"mode", mode,
+					"color", color,
+					// The path joins the stations when the timetable has no shape.
+					"fromStops", d.GeometryFromStops,
+					"path", path,
+				))
+			}
 		}
 	}
 	return toJSON(O("success", true, "lines", lines))
@@ -180,20 +225,25 @@ func (s *Server) hRailRoutes(q *xreq, res *xres) error {
 	ops := lineOperators()
 	key, loaded := railRoutesCatalogKey(ops)
 	now := time.Now()
+	encoded := qv(q, "enc") == "1"
+	cache := &railRoutesCache
+	if encoded {
+		cache = &railRoutesEncCache
+	}
 
-	railRoutesCache.mu.RLock()
-	if (railRoutesCache.gz != nil || railRoutesCache.raw != nil) && railRoutesCache.key == key && now.Sub(railRoutesCache.at) <= railRouteCacheTTL {
-		raw, gz, eRaw, eGz := railRoutesCache.raw, railRoutesCache.gz, railRoutesCache.etagRaw, railRoutesCache.etagGz
-		railRoutesCache.mu.RUnlock()
+	cache.mu.RLock()
+	if (cache.gz != nil || cache.raw != nil) && cache.key == key && now.Sub(cache.at) <= railRouteCacheTTL {
+		raw, gz, eRaw, eGz := cache.raw, cache.gz, cache.etagRaw, cache.etagGz
+		cache.mu.RUnlock()
 		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
 		return nil
 	}
-	railRoutesCache.mu.RUnlock()
+	cache.mu.RUnlock()
 
 	var raw, gz []byte
 	var eRaw, eGz string
 	build := func() {
-		raw = buildRailRoutesJSON(ops, loaded)
+		raw = buildRailRoutesJSONMode(ops, loaded, encoded)
 		gz = gzipBytes(raw)
 		eRaw = weakETagBytes(raw)
 		eGz = weakETagBytes(gz)
@@ -207,14 +257,14 @@ func (s *Server) hRailRoutes(q *xreq, res *xres) error {
 	if len(gz) > 0 {
 		storedRaw = nil // keep only gzipped bytes in RAM; rare non-gzip clients decompress on the fly
 	}
-	railRoutesCache.mu.Lock()
-	railRoutesCache.key = key
-	railRoutesCache.at = now
-	railRoutesCache.raw = storedRaw
-	railRoutesCache.gz = gz
-	railRoutesCache.etagRaw = eRaw
-	railRoutesCache.etagGz = eGz
-	railRoutesCache.mu.Unlock()
+	cache.mu.Lock()
+	cache.key = key
+	cache.at = now
+	cache.raw = storedRaw
+	cache.gz = gz
+	cache.etagRaw = eRaw
+	cache.etagGz = eGz
+	cache.mu.Unlock()
 
 	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
 	return nil

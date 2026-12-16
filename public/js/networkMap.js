@@ -258,6 +258,40 @@ class NetworkMap extends TransitMap {
   }
 
   /**
+   * Decodes a Google Encoded Polyline string (1e5 precision) into [[lat, lon], ...].
+   */
+  decodePolyline5(str) {
+    if (typeof str !== 'string' || !str) return [];
+    const pts = [];
+    let index = 0;
+    let lat = 0;
+    let lon = 0;
+    const len = str.length;
+    while (index < len) {
+      let b;
+      let shift = 0;
+      let result = 0;
+      do {
+        b = str.charCodeAt(index++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20 && index < len);
+      lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+
+      shift = 0;
+      result = 0;
+      do {
+        b = str.charCodeAt(index++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20 && index < len);
+      lon += (result & 1) ? ~(result >> 1) : (result >> 1);
+      pts.push([lat / 1e5, lon / 1e5]);
+    }
+    return pts;
+  }
+
+  /**
    * Draws the train lines' paths (/api/network/rail-routes "lines"), thin and
    * in each line's own colour, under everything else. They follow the
    * trains' visibility and the operator/line filter.
@@ -267,7 +301,9 @@ class NetworkMap extends TransitMap {
     this.railRouteLayer.clearLayers();
     this.railRoutes = [];
     for (const l of Array.isArray(lines) ? lines : []) {
-      const path = Array.isArray(l?.path) ? l.path.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) : [];
+      const path = typeof l?.enc === 'string' && l.enc
+        ? this.decodePolyline5(l.enc)
+        : (Array.isArray(l?.path) ? l.path.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) : []);
       if (path.length < 2 || !l.agencyId || !l.code) continue;
       // Same fallback as the vehicle pin, so a colourless line matches its buses
       // and stands out from the basemap streets.

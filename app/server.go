@@ -788,8 +788,47 @@ func (b *fleetBroadcaster) removeClient(c *sseClient) {
 	c.queue.close()
 }
 
+// stripFleetHistory returns a shallow copy of the SSE fleet snapshot with
+// each vehicle's breadcrumb "history" array omitted (~83% of raw frame bytes;
+// unused by SSE clients, which fetch /api/vehicle/:id/trail on demand).
+// The original in-memory flightRecorder objects are never mutated.
+func stripFleetHistory(snapshot *Obj) *Obj {
+	if snapshot == nil {
+		return nil
+	}
+	raw, ok := snapshot.Get("vehicles").([]any)
+	if !ok || len(raw) == 0 {
+		return snapshot
+	}
+	slim := make([]any, len(raw))
+	for i, item := range raw {
+		o, ok := item.(*Obj)
+		if !ok || o == nil {
+			slim[i] = item
+			continue
+		}
+		cp := O()
+		for _, kv := range o.kvs {
+			if kv.k == "history" {
+				continue
+			}
+			cp.Set(kv.k, kv.v)
+		}
+		slim[i] = cp
+	}
+	out := O()
+	for _, kv := range snapshot.kvs {
+		if kv.k == "vehicles" {
+			out.Set("vehicles", slim)
+		} else {
+			out.Set(kv.k, kv.v)
+		}
+	}
+	return out
+}
+
 func (b *fleetBroadcaster) broadcast(snapshot *Obj) {
-	b.latest = toJSON(snapshot)
+	b.latest = toJSON(stripFleetHistory(snapshot))
 	f := b.frame()
 	for _, c := range append([]*sseClient(nil), b.clients...) {
 		c.queue.pushLatest(f, sseMaxQueued)
@@ -1604,7 +1643,20 @@ func (s *Server) hLine(q *xreq, res *xres) error {
 			if arr, ok := data.Get("activeBuses").([]any); ok {
 				data.Set("activeBuses", mapStandardize(arr))
 			}
-			data.Set("delayStats", s.w.fr.getLineStats(or(data.Get("code"), target), target))
+			if qv(q, "lite") == "1" {
+				// Slim payload for the landing network map: geometry + live buses only.
+				data = O(
+					"id", data.Get("id"),
+					"code", data.Get("code"),
+					"name", data.Get("name"),
+					"color", data.Get("color"),
+					"coords", data.Get("coords"),
+					"secondaryCoords", data.Get("secondaryCoords"),
+					"activeBuses", data.Get("activeBuses"),
+				)
+			} else {
+				data.Set("delayStats", s.w.fr.getLineStats(or(data.Get("code"), target), target))
+			}
 		}
 		res.json(O("success", true, "data", data))
 	})

@@ -258,9 +258,8 @@ class TransitApp {
       this.mapController = new TransitMap('map-container');
       this.mapController.setTheme(this.currentTheme);
 
-      // 2. Load Available Lines & Determine Initial Route from URL hash
-      await this.fetchLines();
-      this.parseUrlHash();
+      // 2. Start fetching catalog immediately while wiring UI, observer & SSE in parallel
+      const linesPromise = this.fetchLines();
 
       // 3. Setup DOM Listeners, Landing Page & Controls
       this.setupEventListeners();
@@ -269,6 +268,11 @@ class TransitApp {
       // Observes the all-lines map section; builds the map only once it is
       // actually scrolled into view.
       this.setupNetworkMapObserver();
+      this.startAnimationLoop();
+      this.setupFleetStream();
+
+      await linesPromise;
+      this.parseUrlHash();
 
       // 4. Initial Route or Landing View Routing
       if (this.activeLineId) {
@@ -299,11 +303,9 @@ class TransitApp {
         this.renderLandingLines();
       }
 
-      // 5. Start Polling & Animation Glider Loop
+      // 5. Start Polling
       this.checkUpstreamStatus();
       this.startAutoRefresh();
-      this.startAnimationLoop();
-      this.setupFleetStream();
     } catch (err) {
       console.error('Fatal initialization error:', err);
     }
@@ -1359,7 +1361,7 @@ class TransitApp {
     if (!this.networkMap || this._railRoutesLoaded || this._railRoutesLoading) return;
     this._railRoutesLoading = true;
     try {
-      const res = await fetch('/api/network/rail-routes', { headers: { Accept: 'application/json' } });
+      const res = await fetch('/api/network/rail-routes?enc=1', { headers: { Accept: 'application/json' } });
       const json = res.ok ? await res.json() : null;
       if (json?.success && Array.isArray(json.lines) && json.lines.length) {
         this.networkMap?.setRailRoutes?.(json.lines);
@@ -7157,7 +7159,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       // stops or departures). On failure the buses on the map stay as they were.
       const results = loadGeometry
         ? await Promise.allSettled(
-          lines.map(id => fetch(`/api/line/${id}?direction=both`)
+          lines.map(id => fetch(`/api/line/${id}?direction=both&lite=1`)
             .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
             .then(json => ({ id, data: json?.data }))
             .catch(err => ({ id, error: err }))))
