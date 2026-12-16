@@ -22,7 +22,8 @@ import (
 // imported by an older format (no direction inference) is re-imported at
 // the next refresh check, even when it is not yet stale.
 // 3: stops.platform_code (FGC names each platform; Renfe sends none).
-const gtfsImportFormat = "3"
+// 4: stop_times(stop_id, arrival_sec) index and trips.max_stop_sequence.
+const gtfsImportFormat = "4"
 
 // inferDirections fills trips.direction_id for routes where no trip has
 // one, and returns how many trips got a direction.

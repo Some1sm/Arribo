@@ -18,14 +18,15 @@ import (
 
 // rtTimetable answers scheduled-time lookups from one imported GTFS file.
 type rtTimetable struct {
-	db                           *sql.DB
-	mu                           sync.Mutex
-	cache                        map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
-	names                        map[string]string   // line and stop name lookups
-	platformChecked, platformCol bool                // stops.platform_code looked up / present
-	hours                        map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
-	numMu                        sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
-	byNumber                     map[string][]string // train number -> trip ids
+	db                               *sql.DB
+	mu                               sync.Mutex
+	cache                            map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
+	names                            map[string]string   // line and stop name lookups
+	platformChecked, platformCol     bool                // stops.platform_code looked up / present
+	maxStopSeqChecked, maxStopSeqCol bool                // trips.max_stop_sequence looked up / present
+	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
+	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
+	byNumber                         map[string][]string // train number -> trip ids
 }
 
 // openRtTimetable opens the imported timetable at path read-only, or
@@ -581,6 +582,36 @@ func (t *rtTimetable) hasPlatformCodes(ctx context.Context) bool {
 	}
 	t.mu.Lock()
 	t.platformChecked, t.platformCol = true, has
+	t.mu.Unlock()
+	return has
+}
+
+// hasMaxStopSeq reports whether this timetable has trips.max_stop_sequence
+// (imported since format 4; an older file lacks it until its next import).
+func (t *rtTimetable) hasMaxStopSeq(ctx context.Context) bool {
+	t.mu.Lock()
+	if t.maxStopSeqChecked {
+		v := t.maxStopSeqCol
+		t.mu.Unlock()
+		return v
+	}
+	t.mu.Unlock()
+	rows, err := t.db.QueryContext(ctx, `PRAGMA table_info(trips)`)
+	if err != nil {
+		return false
+	}
+	has := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "max_stop_sequence" {
+			has = true
+		}
+	}
+	rows.Close()
+	t.mu.Lock()
+	t.maxStopSeqChecked, t.maxStopSeqCol = true, has
 	t.mu.Unlock()
 	return has
 }

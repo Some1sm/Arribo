@@ -93,6 +93,10 @@ var gtfsWeekdayColumn = [...]string{"sunday", "monday", "tuesday", "wednesday", 
 // after midnight are found on the previous service day (GTFS times above
 // 24:00). Service days follow calendar and calendar_dates.
 func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir int, now time.Time) ([]railDeparture, error) {
+	notLastCond := `st.stop_sequence < (SELECT MAX(stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id)`
+	if t.hasMaxStopSeq(ctx) {
+		notLastCond = `st.stop_sequence < tr.max_stop_sequence`
+	}
 	runPass := func(ignoreDateBounds bool) ([]railDeparture, error) {
 		var out []railDeparture
 		today := now.In(madrid)
@@ -121,17 +125,17 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 		      WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
 		  )
 		  SELECT st.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
-		      COALESCE(st.departure_sec, st.arrival_sec) AS sec, st.stop_id, ` + t.platformSQL("st.stop_id") + `
+		      st.departure_sec AS sec, st.stop_id, ` + t.platformSQL("st.stop_id") + `
 		    FROM stop_times st
 		    JOIN trips tr ON tr.trip_id = st.trip_id
 		    JOIN routes r ON r.route_id = tr.route_id
 		   WHERE st.stop_id IN (SELECT stop_id FROM here)
 		     AND COALESCE(NULLIF(r.short_name, ''), r.route_id) = ?3
 		     AND tr.service_id IN (SELECT service_id FROM active)
-		     AND COALESCE(st.departure_sec, st.arrival_sec) BETWEEN ?4 AND ?5
+		     AND st.departure_sec BETWEEN ?4 AND ?5
 		     AND (?6 < 0 OR tr.direction_id = ?6)
-		     AND st.stop_sequence < (SELECT MAX(stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id)
-		   ORDER BY sec LIMIT 200`
+		     AND ` + notLastCond + `
+		   ORDER BY st.departure_sec LIMIT 200`
 			rows, err := t.db.QueryContext(ctx, q, date, stopID, code, from, to, dir)
 			if err != nil {
 				return nil, err

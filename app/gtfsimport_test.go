@@ -2,11 +2,15 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -443,9 +447,10 @@ func TestGtfsImport_MetadataAndIndexes(t *testing.T) {
 		t.Errorf("expected stops count 2, got %q", getMeta("rows_stops"))
 	}
 
-	// Verify all 8 indexes exist
+	// Verify expected indexes exist
 	expectedIndexes := []string{
 		"idx_stop_times_stop",
+		"idx_stop_times_stop_arr",
 		"idx_stop_times_trip",
 		"idx_trips_route",
 		"idx_trips_service",
@@ -461,6 +466,14 @@ func TestGtfsImport_MetadataAndIndexes(t *testing.T) {
 		if err != nil || name != idx {
 			t.Errorf("expected index %s to exist, err=%v", idx, err)
 		}
+	}
+
+	var maxSeq sql.NullInt64
+	if err := db.QueryRow("SELECT max_stop_sequence FROM trips WHERE trip_id = 'T1'").Scan(&maxSeq); err != nil {
+		t.Fatalf("query max_stop_sequence: %v", err)
+	}
+	if !maxSeq.Valid || maxSeq.Int64 != 2 {
+		t.Errorf("expected max_stop_sequence 2 for T1, got %v", maxSeq)
 	}
 }
 
@@ -495,5 +508,245 @@ func TestGtfsImport_ZeroCoordinateStop(t *testing.T) {
 	}
 	if lat != 0.0 || lon != 0.0 {
 		t.Errorf("expected lat 0.0, lon 0.0, got lat=%f lon=%f", lat, lon)
+	}
+}
+
+// 10. EXPLAIN QUERY PLAN verifies sargable index range scans on
+// idx_stop_times_stop and idx_stop_times_stop_arr, zero correlated subqueries
+// on stop_times in departures, and backward-compatible fallback on format-3 DBs.
+func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "plans.zip")
+	outDB := filepath.Join(tmpDir, "out.db")
+
+	var routesBuf, stopsBuf, tripsBuf, stBuf strings.Builder
+	routesBuf.WriteString("route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n")
+	stopsBuf.WriteString("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code\n")
+	tripsBuf.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n")
+	stBuf.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	// Populate multiple routes, stops, and trips so ANALYZE statistics favor
+	// composite index range scans on stop_times rather than scanning trips.
+	for r := 1; r <= 5; r++ {
+		routesBuf.WriteString(fmt.Sprintf("R%d,A1,R%d,Line R%d,2,0055AA,FFFFFF\n", r, r, r))
+	}
+	for s := 1; s <= 20; s++ {
+		stopsBuf.WriteString(fmt.Sprintf("ST%d,Stop %d,%.4f,%.4f,0,,1\n", s, s, 41.40+float64(s)*0.01, 2.20+float64(s)*0.01))
+	}
+	for r := 1; r <= 5; r++ {
+		for i := 0; i < 60; i++ {
+			tid := fmt.Sprintf("T%d_%03d", r, i)
+			tripsBuf.WriteString(fmt.Sprintf("R%d,S1,%s,Stop 20,0,SH1\n", r, tid))
+			base := 5*3600 + i*900 // every 15 min across 15 hours
+			for seq := 1; seq <= 5; seq++ {
+				stopIdx := (r-1)*3 + seq
+				if r == 1 {
+					stopIdx = seq // R1 serves ST1..ST5
+				}
+				sec := base + (seq-1)*300
+				ts := fmt.Sprintf("%02d:%02d:%02d", sec/3600, (sec%3600)/60, sec%60)
+				stBuf.WriteString(fmt.Sprintf("%s,%s,%s,ST%d,%d\n", tid, ts, ts, stopIdx, seq))
+			}
+		}
+	}
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"A1,Test Rail,http://example.com,Europe/Madrid\n",
+		"routes.txt":     routesBuf.String(),
+		"trips.txt":      tripsBuf.String(),
+		"stops.txt":      stopsBuf.String(),
+		"stop_times.txt": stBuf.String(),
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"S1,1,1,1,1,1,1,1,20260101,20261231\n",
+	}
+	writeTestZip(t, zipPath, feed)
+
+	if code := runGtfsImport([]string{"renfe_rodalies", zipPath, outDB}); code != 0 {
+		t.Fatalf("expected code 0, got %d", code)
+	}
+
+	tt, err := openRtTimetable(outDB)
+	if err != nil || tt == nil {
+		t.Fatalf("openRtTimetable: %v", err)
+	}
+	defer tt.db.Close()
+
+	ctx := context.Background()
+	if !tt.hasMaxStopSeq(ctx) {
+		t.Fatal("expected hasMaxStopSeq=true on format-4 DB")
+	}
+
+	explain := func(q string, args ...any) string {
+		t.Helper()
+		rows, err := tt.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+q, args...)
+		if err != nil {
+			t.Fatalf("explain query plan: %v\nSQL: %s", err, q)
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan plan: %v", err)
+			}
+			lines = append(lines, detail)
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	// 1. railLegsQuery (leaving=true) -> idx_stop_times_stop with departure_sec range bounds
+	qLeave := `WITH active(service_id) AS (
+		SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND monday = 1
+		UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
+		EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2
+	)
+	SELECT a.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
+		a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
+		COALESCE(a.departure_sec, a.arrival_sec),
+		b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
+		COALESCE(b.arrival_sec, b.departure_sec),
+		b.stop_sequence - a.stop_sequence
+	  FROM stop_times a
+	  JOIN trips tr ON tr.trip_id = a.trip_id
+	  JOIN routes r ON r.route_id = tr.route_id
+	  JOIN stop_times b ON b.trip_id = a.trip_id AND b.stop_sequence > a.stop_sequence
+	  LEFT JOIN stops sa ON sa.stop_id = a.stop_id
+	  LEFT JOIN stops sb ON sb.stop_id = b.stop_id
+	 WHERE a.stop_id IN (?)
+	   AND tr.service_id IN (SELECT service_id FROM active)
+	   AND a.departure_sec BETWEEN ? AND ?
+	 ORDER BY a.departure_sec ASC
+	 LIMIT 20000`
+	planLeave := explain(qLeave, "20260601", "20260601", "20260601", "20260601", "ST1", 8*3600, 12*3600)
+	if !strings.Contains(planLeave, "idx_stop_times_stop") || !strings.Contains(planLeave, "departure_sec>") || !strings.Contains(planLeave, "departure_sec<") {
+		t.Errorf("expected railLegsQuery(leaving=true) to use idx_stop_times_stop range scan, got:\n%s", planLeave)
+	}
+
+	// 2. railLegsQuery (leaving=false) -> idx_stop_times_stop_arr with arrival_sec range bounds
+	qArrive := `WITH active(service_id) AS (
+		SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND monday = 1
+		UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
+		EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2
+	)
+	SELECT b.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
+		a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
+		COALESCE(a.departure_sec, a.arrival_sec),
+		b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
+		COALESCE(b.arrival_sec, b.departure_sec),
+		b.stop_sequence - a.stop_sequence
+	  FROM stop_times b
+	  JOIN trips tr ON tr.trip_id = b.trip_id
+	  JOIN routes r ON r.route_id = tr.route_id
+	  JOIN stop_times a ON a.trip_id = b.trip_id AND a.stop_sequence < b.stop_sequence
+	  LEFT JOIN stops sa ON sa.stop_id = a.stop_id
+	  LEFT JOIN stops sb ON sb.stop_id = b.stop_id
+	 WHERE b.stop_id IN (?)
+	   AND tr.service_id IN (SELECT service_id FROM active)
+	   AND b.arrival_sec BETWEEN ? AND ?
+	 ORDER BY b.arrival_sec ASC
+	 LIMIT 20000`
+	planArrive := explain(qArrive, "20260601", "20260601", "20260601", "20260601", "ST5", 8*3600, 12*3600)
+	if !strings.Contains(planArrive, "idx_stop_times_stop_arr") || !strings.Contains(planArrive, "arrival_sec>") || !strings.Contains(planArrive, "arrival_sec<") {
+		t.Errorf("expected railLegsQuery(leaving=false) to use idx_stop_times_stop_arr range scan, got:\n%s", planArrive)
+	}
+
+	// 3. departures -> idx_stop_times_stop range scan and zero correlated MAX(stop_sequence) subquery
+	qDep := `WITH active(service_id) AS (
+		SELECT service_id FROM calendar WHERE start_date <= ?1 AND end_date >= ?1 AND monday = 1
+		UNION SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 1
+		EXCEPT SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 2
+	), here(stop_id) AS (
+		SELECT stop_id FROM stops WHERE stop_id = ?2
+		UNION SELECT s.stop_id FROM stops s JOIN stops p ON p.stop_id = ?2
+		  WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
+	)
+	SELECT st.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
+		st.departure_sec AS sec, st.stop_id, ''
+	  FROM stop_times st
+	  JOIN trips tr ON tr.trip_id = st.trip_id
+	  JOIN routes r ON r.route_id = tr.route_id
+	 WHERE st.stop_id IN (SELECT stop_id FROM here)
+	   AND COALESCE(NULLIF(r.short_name, ''), r.route_id) = ?3
+	   AND tr.service_id IN (SELECT service_id FROM active)
+	   AND st.departure_sec BETWEEN ?4 AND ?5
+	   AND (?6 < 0 OR tr.direction_id = ?6)
+	   AND st.stop_sequence < tr.max_stop_sequence
+	 ORDER BY st.departure_sec LIMIT 200`
+	planDep := explain(qDep, "20260601", "ST1", "R1", 8*3600, 10*3600, -1)
+	if !strings.Contains(planDep, "idx_stop_times_stop") || !strings.Contains(planDep, "departure_sec>") || !strings.Contains(planDep, "departure_sec<") {
+		t.Errorf("expected departures to use idx_stop_times_stop range scan, got:\n%s", planDep)
+	}
+	if strings.Contains(planDep, "CORRELATED") {
+		t.Errorf("expected zero correlated subqueries in departures plan, got:\n%s", planDep)
+	}
+
+	// 4. Functional verification of departures & railLegsQuery
+	now := time.Date(2026, 6, 1, 9, 0, 0, 0, madrid)
+	depsST1, err := tt.departures(ctx, "R1", "ST1", -1, now)
+	if err != nil {
+		t.Fatalf("departures ST1: %v", err)
+	}
+	if len(depsST1) == 0 {
+		t.Fatal("expected departures at ST1")
+	}
+	// Terminal stop ST5 must have zero departures
+	depsST5, err := tt.departures(ctx, "R1", "ST5", -1, now)
+	if err != nil {
+		t.Fatalf("departures ST5: %v", err)
+	}
+	if len(depsST5) != 0 {
+		t.Errorf("expected 0 departures at terminal stop ST5, got %d", len(depsST5))
+	}
+	leaveLegs, err := tt.railLegsQuery(ctx, "renfe_rodalies", []string{"ST1"}, true, now.Unix(), now.Unix()+3600)
+	if err != nil || len(leaveLegs) == 0 {
+		t.Fatalf("railLegsQuery leaving=true: len=%d err=%v", len(leaveLegs), err)
+	}
+	arriveLegs, err := tt.railLegsQuery(ctx, "renfe_rodalies", []string{"ST5"}, false, now.Unix(), now.Unix()+3600)
+	if err != nil || len(arriveLegs) == 0 {
+		t.Fatalf("railLegsQuery leaving=false: len=%d err=%v", len(arriveLegs), err)
+	}
+
+	// 5. Legacy format-3 DB fallback (without trips.max_stop_sequence)
+	legacyDB := filepath.Join(tmpDir, "legacy.db")
+	rawBytes, err := os.ReadFile(outDB)
+	if err != nil {
+		t.Fatalf("read outDB: %v", err)
+	}
+	if err := os.WriteFile(legacyDB, rawBytes, 0o644); err != nil {
+		t.Fatalf("write legacyDB: %v", err)
+	}
+	wdb, err := sql.Open("sqlite", legacyDB)
+	if err != nil {
+		t.Fatalf("open legacyDB: %v", err)
+	}
+	if _, err := wdb.Exec(`ALTER TABLE trips DROP COLUMN max_stop_sequence`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop max_stop_sequence: %v", err)
+	}
+	wdb.Close()
+
+	ttLegacy, err := openRtTimetable(legacyDB)
+	if err != nil || ttLegacy == nil {
+		t.Fatalf("openRtTimetable legacy: %v", err)
+	}
+	defer ttLegacy.db.Close()
+	if ttLegacy.hasMaxStopSeq(ctx) {
+		t.Fatal("expected hasMaxStopSeq=false on legacy DB")
+	}
+	legacyDepsST1, err := ttLegacy.departures(ctx, "R1", "ST1", -1, now)
+	if err != nil {
+		t.Fatalf("legacy departures ST1: %v", err)
+	}
+	if len(legacyDepsST1) != len(depsST1) {
+		t.Fatalf("legacy ST1 departures count %d != format-4 count %d", len(legacyDepsST1), len(depsST1))
+	}
+	legacyDepsST5, err := ttLegacy.departures(ctx, "R1", "ST5", -1, now)
+	if err != nil {
+		t.Fatalf("legacy departures ST5: %v", err)
+	}
+	if len(legacyDepsST5) != 0 {
+		t.Errorf("expected 0 legacy departures at terminal ST5, got %d", len(legacyDepsST5))
 	}
 }

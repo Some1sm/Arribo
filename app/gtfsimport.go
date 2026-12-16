@@ -207,7 +207,7 @@ CREATE TABLE gtfs_meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE agencies (agency_id TEXT, gtfs_agency_id TEXT, name TEXT, url TEXT, timezone TEXT);
 CREATE TABLE routes (agency_id TEXT, route_id TEXT, gtfs_agency_id TEXT, short_name TEXT, long_name TEXT, route_type INTEGER, color TEXT, text_color TEXT);
 CREATE TABLE stops (agency_id TEXT, stop_id TEXT, name TEXT, lat REAL, lon REAL, location_type INTEGER, parent_station TEXT, platform_code TEXT);
-CREATE TABLE trips (agency_id TEXT, trip_id TEXT, route_id TEXT, service_id TEXT, headsign TEXT, direction_id INTEGER, shape_id TEXT);
+CREATE TABLE trips (agency_id TEXT, trip_id TEXT, route_id TEXT, service_id TEXT, headsign TEXT, direction_id INTEGER, shape_id TEXT, max_stop_sequence INTEGER);
 CREATE TABLE stop_times (agency_id TEXT, trip_id TEXT, stop_sequence INTEGER, stop_id TEXT, arrival_sec INTEGER, departure_sec INTEGER);
 CREATE TABLE calendar (agency_id TEXT, service_id TEXT, monday INTEGER, tuesday INTEGER, wednesday INTEGER, thursday INTEGER, friday INTEGER, saturday INTEGER, sunday INTEGER, start_date TEXT, end_date TEXT);
 CREATE TABLE calendar_dates (agency_id TEXT, service_id TEXT, date TEXT, exception_type INTEGER);
@@ -216,6 +216,7 @@ CREATE TABLE shapes (agency_id TEXT, shape_id TEXT, seq INTEGER, lat REAL, lon R
 `
 	gtfsIndexes = `
 CREATE INDEX idx_stop_times_stop ON stop_times(stop_id, departure_sec);
+CREATE INDEX idx_stop_times_stop_arr ON stop_times(stop_id, arrival_sec);
 CREATE INDEX idx_stop_times_trip ON stop_times(trip_id, stop_sequence);
 CREATE INDEX idx_trips_route ON trips(route_id);
 CREATE INDEX idx_trips_trip ON trips(trip_id);
@@ -695,6 +696,11 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 	inferred, err := inferDirections(db)
 	if err != nil {
 		return fmt.Errorf("infer directions: %w", err)
+	}
+	// Precompute each trip's last stop_sequence so departure boards can exclude
+	// terminal arrivals without a correlated MAX(stop_sequence) subquery per row.
+	if _, err := db.ExecContext(ctx, `UPDATE trips SET max_stop_sequence = (SELECT MAX(stop_sequence) FROM stop_times st WHERE st.trip_id = trips.trip_id)`); err != nil {
+		return fmt.Errorf("fill max_stop_sequence: %w", err)
 	}
 	// A trip without a headsign (all of Renfe's) gets its own last station's
 	// name, so departures and trains show where they go.

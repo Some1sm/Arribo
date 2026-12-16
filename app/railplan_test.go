@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"math/rand"
+	"reflect"
+	"sort"
+	"testing"
+)
 
 func TestCombineRailLegs(t *testing.T) {
 	const t0 = int64(1_800_000_000)
@@ -107,5 +113,369 @@ func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
 	}
 	if legs, _ := j.Get("legs").([]any); len(legs) != 3 {
 		t.Fatalf("expected 3 JSON legs, got %d", len(legs))
+	}
+}
+
+// Reference quadratic implementations for equivalence verification.
+func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64) []railItin {
+	var out []railItin
+	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
+		e, ok := m[agency+"\x00"+stop]
+		return e, ok
+	}
+	for _, l := range first {
+		o, ok1 := endOf(origins, l.Agency, l.BoardStop)
+		d, ok2 := endOf(dests, l.Agency, l.AlightStop)
+		if !ok1 || !ok2 || l.BoardKey == l.AlightKey {
+			continue
+		}
+		leave := l.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
+		if leave < depart {
+			continue
+		}
+		out = append(out, railItin{Legs: []railLeg{l}, From: o, To: d, Leave: leave,
+			Arrive: l.alightAt() + int64(walkSecsFor(d.WalkM, speed)), WalkM: o.WalkM + d.WalkM})
+	}
+	byKey := map[string][]railLeg{}
+	for _, s := range second {
+		if _, ok := endOf(dests, s.Agency, s.AlightStop); ok {
+			byKey[s.BoardKey] = append(byKey[s.BoardKey], s)
+		}
+	}
+	type spot struct {
+		key      string
+		lat, lon float64
+	}
+	var spots []spot
+	for k, ls := range byKey {
+		spots = append(spots, spot{k, ls[0].BoardLat, ls[0].BoardLon})
+	}
+	sort.Slice(spots, func(i, j int) bool { return spots[i].key < spots[j].key })
+	for _, f := range first {
+		o, ok := endOf(origins, f.Agency, f.BoardStop)
+		if !ok {
+			continue
+		}
+		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
+		if leave < depart {
+			continue
+		}
+		best := -1
+		var bestLeg railLeg
+		var bestWalk float64
+		var bestArrive int64
+		for _, sp := range spots {
+			walk := 0.0
+			if sp.key != f.AlightKey {
+				walk = distM(f.AlightLat, f.AlightLon, sp.lat, sp.lon)
+				if walk > railChangeWalkMaxM {
+					continue
+				}
+			}
+			ready := f.alightAt() + railChangeSec + int64(walkSecsFor(walk, speed))
+			for _, s := range byKey[sp.key] {
+				if s.Trip == f.Trip || s.boardAt() < ready || s.BoardKey == f.BoardKey {
+					continue
+				}
+				d, _ := endOf(dests, s.Agency, s.AlightStop)
+				arrive := s.alightAt() + int64(walkSecsFor(d.WalkM, speed))
+				if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk < bestWalk) {
+					best, bestLeg, bestWalk, bestArrive = 1, s, walk, arrive
+				}
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		d, _ := endOf(dests, bestLeg.Agency, bestLeg.AlightStop)
+		out = append(out, railItin{Legs: []railLeg{f, bestLeg}, From: o, To: d, ChangeWalkM: bestWalk,
+			Leave: leave, Arrive: bestArrive, WalkM: o.WalkM + d.WalkM + bestWalk})
+	}
+	for i := range out {
+		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
+	}
+	return pickRailItins(out)
+}
+
+func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64) []railItin {
+	if len(first) == 0 || len(middle) == 0 || len(second) == 0 {
+		return nil
+	}
+	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
+		e, ok := m[agency+"\x00"+stop]
+		return e, ok
+	}
+	secByKey := map[string][]railLeg{}
+	for _, s := range second {
+		if _, ok := endOf(dests, s.Agency, s.AlightStop); ok {
+			secByKey[s.BoardKey] = append(secByKey[s.BoardKey], s)
+		}
+	}
+	if len(secByKey) == 0 {
+		return nil
+	}
+	type spot struct {
+		key      string
+		lat, lon float64
+	}
+	var secSpots []spot
+	for k, ls := range secByKey {
+		secSpots = append(secSpots, spot{k, ls[0].BoardLat, ls[0].BoardLon})
+	}
+	sort.Slice(secSpots, func(i, j int) bool { return secSpots[i].key < secSpots[j].key })
+	type tail struct {
+		mid, sec railLeg
+		walk2    float64
+		dest     railEnd
+		arrive   int64
+	}
+	tailsByKey := map[string][]tail{}
+	for _, m := range middle {
+		if m.BoardKey == m.AlightKey {
+			continue
+		}
+		best := -1
+		var bestSec railLeg
+		var bestWalk2 float64
+		var bestArrive int64
+		for _, sp := range secSpots {
+			walk2 := 0.0
+			if sp.key != m.AlightKey {
+				walk2 = distM(m.AlightLat, m.AlightLon, sp.lat, sp.lon)
+				if walk2 > railChangeWalkMaxM {
+					continue
+				}
+			}
+			ready := m.alightAt() + railChangeSec + int64(walkSecsFor(walk2, speed))
+			for _, s := range secByKey[sp.key] {
+				if s.Trip == m.Trip || s.boardAt() < ready || s.BoardKey == m.BoardKey {
+					continue
+				}
+				d, _ := endOf(dests, s.Agency, s.AlightStop)
+				arrive := s.alightAt() + int64(walkSecsFor(d.WalkM, speed))
+				if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk2 < bestWalk2) {
+					best, bestSec, bestWalk2, bestArrive = 1, s, walk2, arrive
+				}
+			}
+		}
+		if best >= 0 {
+			d, _ := endOf(dests, bestSec.Agency, bestSec.AlightStop)
+			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], tail{
+				mid: m, sec: bestSec, walk2: bestWalk2, dest: d, arrive: bestArrive,
+			})
+		}
+	}
+	if len(tailsByKey) == 0 {
+		return nil
+	}
+	var midSpots []spot
+	for k, ts := range tailsByKey {
+		midSpots = append(midSpots, spot{k, ts[0].mid.BoardLat, ts[0].mid.BoardLon})
+	}
+	sort.Slice(midSpots, func(i, j int) bool { return midSpots[i].key < midSpots[j].key })
+	var out []railItin
+	for _, f := range first {
+		o, ok := endOf(origins, f.Agency, f.BoardStop)
+		if !ok {
+			continue
+		}
+		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
+		if leave < depart {
+			continue
+		}
+		best := -1
+		var bestTail tail
+		var bestWalk1 float64
+		var bestTotalWalk float64
+		var bestArrive int64
+		for _, sp := range midSpots {
+			walk1 := 0.0
+			if sp.key != f.AlightKey {
+				walk1 = distM(f.AlightLat, f.AlightLon, sp.lat, sp.lon)
+				if walk1 > railChangeWalkMaxM {
+					continue
+				}
+			}
+			ready := f.alightAt() + railChangeSec + int64(walkSecsFor(walk1, speed))
+			for _, tl := range tailsByKey[sp.key] {
+				if tl.mid.Trip == f.Trip || tl.sec.Trip == f.Trip || tl.mid.boardAt() < ready || tl.mid.BoardKey == f.BoardKey {
+					continue
+				}
+				totalWalk := walk1 + tl.walk2
+				if best < 0 || tl.arrive < bestArrive || (tl.arrive == bestArrive && totalWalk < bestTotalWalk) {
+					best, bestTail, bestWalk1, bestTotalWalk, bestArrive = 1, tl, walk1, totalWalk, tl.arrive
+				}
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		out = append(out, railItin{
+			Legs:        []railLeg{f, bestTail.mid, bestTail.sec},
+			From:        o,
+			To:          bestTail.dest,
+			ChangeWalkM: bestTotalWalk,
+			ChangeWalks: []float64{bestWalk1, bestTail.walk2},
+			Leave:       leave,
+			Arrive:      bestArrive,
+			WalkM:       o.WalkM + bestTail.dest.WalkM + bestTotalWalk,
+		})
+	}
+	for i := range out {
+		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
+	}
+	return pickRailItins(out)
+}
+
+func makeSyntheticRailData(seed int64, nFirst, nMiddle, nSecond, nHubs int) (first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64) {
+	rng := rand.New(rand.NewSource(seed))
+	depart = 1_800_000_000
+	origins = map[string]railEnd{
+		"renfe\x00ORG1": {Agency: "renfe", StopID: "ORG1", Name: "Origin 1", Lat: 41.53, Lon: 2.44, WalkM: 120},
+		"fgc\x00ORG2":   {Agency: "fgc", StopID: "ORG2", Name: "Origin 2", Lat: 41.531, Lon: 2.441, WalkM: 80},
+	}
+	dests = map[string]railEnd{
+		"renfe\x00DST1": {Agency: "renfe", StopID: "DST1", Name: "Dest 1", Lat: 41.35, Lon: 2.05, WalkM: 150},
+		"fgc\x00DST2":   {Agency: "fgc", StopID: "DST2", Name: "Dest 2", Lat: 41.351, Lon: 2.051, WalkM: 60},
+	}
+	type hub struct {
+		agency, stop, key string
+		lat, lon          float64
+	}
+	hubs := make([]hub, 0, nHubs)
+	for i := 0; i < nHubs; i++ {
+		ag := "renfe"
+		if i%2 == 1 {
+			ag = "fgc"
+		}
+		// Group pairs of hubs within ~120 m of each other so cross-operator walks trigger,
+		// while spacing groups > 2 km apart.
+		grp := i / 2
+		lat := 41.38 + float64(grp)*0.025 + float64(i%2)*0.0008
+		lon := 2.15 + float64(grp%5)*0.025 + float64(i%2)*0.0006
+		st := fmt.Sprintf("H%02d", i)
+		hubs = append(hubs, hub{agency: ag, stop: st, key: ag + ":" + st, lat: lat, lon: lon})
+	}
+
+	first = make([]railLeg, 0, nFirst)
+	for i := 0; i < nFirst; i++ {
+		h := hubs[rng.Intn(len(hubs))]
+		oKey, oAg, oSt, oLat, oLon := "renfe:ORG1", "renfe", "ORG1", 41.53, 2.44
+		if i%3 == 0 {
+			oKey, oAg, oSt, oLat, oLon = "fgc:ORG2", "fgc", "ORG2", 41.531, 2.441
+		}
+		board := depart + int64(rng.Intn(7200))
+		dur := int64(600 + rng.Intn(2400))
+		delay := int64(rng.Intn(300))
+		first = append(first, railLeg{
+			Agency: oAg, Trip: fmt.Sprintf("F%04d", i), Line: "R1",
+			BoardStop: oSt, BoardKey: oKey, BoardLat: oLat, BoardLon: oLon,
+			AlightStop: h.stop, AlightKey: h.key, AlightLat: h.lat, AlightLon: h.lon,
+			Board: board, Alight: board + dur, Delay: delay, Stops: 4,
+		})
+	}
+	middle = make([]railLeg, 0, nMiddle)
+	for i := 0; i < nMiddle; i++ {
+		h1 := hubs[rng.Intn(len(hubs))]
+		h2 := hubs[rng.Intn(len(hubs))]
+		board := depart + int64(900+rng.Intn(9000))
+		// Mix fast express and slow local runs so later departures can overtake earlier ones.
+		dur := int64(300 + rng.Intn(2700))
+		middle = append(middle, railLeg{
+			Agency: h1.agency, Trip: fmt.Sprintf("M%04d", i), Line: "B1",
+			BoardStop: h1.stop, BoardKey: h1.key, BoardLat: h1.lat, BoardLon: h1.lon,
+			AlightStop: h2.stop, AlightKey: h2.key, AlightLat: h2.lat, AlightLon: h2.lon,
+			Board: board, Alight: board + dur, Delay: int64(rng.Intn(180)), Stops: 3,
+		})
+	}
+	second = make([]railLeg, 0, nSecond)
+	for i := 0; i < nSecond; i++ {
+		h := hubs[rng.Intn(len(hubs))]
+		dAg, dSt, dKey, dLat, dLon := "renfe", "DST1", "renfe:DST1", 41.35, 2.05
+		if i%2 == 1 {
+			dAg, dSt, dKey, dLat, dLon = "fgc", "DST2", "fgc:DST2", 41.351, 2.051
+		}
+		board := depart + int64(1200+rng.Intn(14400))
+		// Wide duration spread so express trains frequently overtake local trains.
+		dur := int64(400 + rng.Intn(3200))
+		second = append(second, railLeg{
+			Agency: dAg, Trip: fmt.Sprintf("S%04d", i), Line: "R4",
+			BoardStop: h.stop, BoardKey: h.key, BoardLat: h.lat, BoardLon: h.lon,
+			AlightStop: dSt, AlightKey: dKey, AlightLat: dLat, AlightLon: dLon,
+			Board: board, Alight: board + dur, Delay: int64(rng.Intn(240)), Stops: 5,
+		})
+	}
+	return first, middle, second, origins, dests, depart
+}
+
+func TestCombineRailLegs_Equivalence(t *testing.T) {
+	for _, seed := range []int64{1, 7, 42, 99} {
+		first, middle, second, origins, dests, depart := makeSyntheticRailData(seed, 160, 140, 320, 24)
+
+		got1 := combineRailLegs(first, second, origins, dests, depart, 80)
+		want1 := combineRailLegsRef(first, second, origins, dests, depart, 80)
+		if !reflect.DeepEqual(got1, want1) {
+			t.Fatalf("seed %d combineRailLegs mismatch:\ngot:  %+v\nwant: %+v", seed, got1, want1)
+		}
+
+		got3 := combineRailLegs3(first, middle, second, origins, dests, depart, 80)
+		want3 := combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80)
+		if !reflect.DeepEqual(got3, want3) {
+			t.Fatalf("seed %d combineRailLegs3 mismatch:\ngot:  %+v\nwant: %+v", seed, got3, want3)
+		}
+	}
+}
+
+func TestCombineRailLegs_ExpressOvertakingLocal(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+	origins := map[string]railEnd{"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró"}}
+	dests := map[string]railEnd{"renfe\x00TER": {Agency: "renfe", StopID: "TER", Name: "Terrassa"}}
+	first := []railLeg{
+		{Agency: "renfe", Trip: "f1", Line: "R1", BoardStop: "MAT", BoardKey: "renfe:MAT",
+			AlightStop: "SAN", AlightKey: "renfe:SAN", Board: t0 + 600, Alight: t0 + 2000},
+	}
+	second := []railLeg{
+		// Local leaves earlier (t0+2300) but arrives later (t0+6000)
+		{Agency: "renfe", Trip: "local", Line: "R4", BoardStop: "SAN", BoardKey: "renfe:SAN",
+			AlightStop: "TER", AlightKey: "renfe:TER", Board: t0 + 2300, Alight: t0 + 6000},
+		// Express leaves later (t0+2600) and arrives earlier (t0+4500)
+		{Agency: "renfe", Trip: "express", Line: "R4E", BoardStop: "SAN", BoardKey: "renfe:SAN",
+			AlightStop: "TER", AlightKey: "renfe:TER", Board: t0 + 2600, Alight: t0 + 4500},
+	}
+	got := combineRailLegs(first, second, origins, dests, t0, 80)
+	if len(got) != 1 || got[0].Legs[1].Trip != "express" {
+		t.Fatalf("expected express to beat earlier local, got %+v", got)
+	}
+}
+
+func BenchmarkCombineRailLegs(b *testing.B) {
+	first, _, second, origins, dests, depart := makeSyntheticRailData(42, 600, 0, 2000, 50)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = combineRailLegs(first, second, origins, dests, depart, 80)
+	}
+}
+
+func BenchmarkCombineRailLegsRef(b *testing.B) {
+	first, _, second, origins, dests, depart := makeSyntheticRailData(42, 600, 0, 2000, 50)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = combineRailLegsRef(first, second, origins, dests, depart, 80)
+	}
+}
+
+func BenchmarkCombineRailLegs3(b *testing.B) {
+	first, middle, second, origins, dests, depart := makeSyntheticRailData(42, 400, 500, 1500, 50)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = combineRailLegs3(first, middle, second, origins, dests, depart, 80)
+	}
+}
+
+func BenchmarkCombineRailLegs3Ref(b *testing.B) {
+	first, middle, second, origins, dests, depart := makeSyntheticRailData(42, 400, 500, 1500, 50)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80)
 	}
 }
