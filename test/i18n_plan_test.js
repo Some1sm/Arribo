@@ -145,14 +145,19 @@ function loadI18nAndUtils(opts = {}) {
   sandbox.window = sandbox;
   sandbox.self = sandbox;
 
+  const langEvents = [];
+  if (typeof opts.onLangEvent === 'function') {
+    documentObj.addEventListener('arribo:lang', opts.onLangEvent);
+  }
+  documentObj.addEventListener('arribo:lang', ev => langEvents.push(ev.detail?.lang));
+
   vm.createContext(sandbox);
   if (!opts.i18nOnly) {
     vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
   }
-  if (opts.preloadAllLocales) {
-    for (const code of ['ca', 'es', 'en']) {
-      vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
-    }
+  const preloads = opts.preloadAllLocales ? ['ca', 'es', 'en'] : (opts.preloadLocales || []);
+  for (const code of preloads) {
+    vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
   }
   vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
 
@@ -160,6 +165,7 @@ function loadI18nAndUtils(opts = {}) {
     sandbox,
     documentObj,
     loadedScripts,
+    langEvents,
     getFetchCalls: () => fetchCalls,
     setMockSchedule(next) { Object.assign(mockSchedule, next); }
   };
@@ -347,6 +353,11 @@ async function run() {
     for (const v of versions) {
       assert.equal(v, swVer, `${htmlFile} has mismatched ?v=${v} (expected ${swVer})`);
     }
+    const deferredI18nPair = new RegExp(
+      `<script\\s+defer\\s+src="/js/i18n-ca\\.js\\?v=${swVer.replace(/\./g, '\\.')}"><\\/script>\\s*` +
+      `<script\\s+defer\\s+src="/js/i18n\\.js\\?v=${swVer.replace(/\./g, '\\.')}"><\\/script>`
+    );
+    assert.match(html, deferredI18nPair, `${htmlFile} must defer /js/i18n-ca.js?v=${swVer} immediately before /js/i18n.js?v=${swVer}`);
   }
 
   // 7. AUTO_DETECT language precedence & zero-flash synchronous application
@@ -412,6 +423,42 @@ async function run() {
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     assert.equal(env.loadedScripts.length, 2, 'Cached locales must not be fetched again');
+  }
+
+  // 7c. Static deferred i18n-ca.js handoff before i18n.js: zero dynamic script injection and zero boot arribo:lang for ca
+  {
+    const sampleEl = { dataset: { i18n: 'modal.stopBadge' }, textContent: 'Detalls de parada' };
+    const env = loadI18nAndUtils({
+      i18nOnly: true,
+      readyState: 'loading',
+      preloadLocales: ['ca'],
+      languages: ['ca-ES'],
+      staticEls: [sampleEl]
+    });
+    // Synchronous availability before awaiting ready
+    assert.equal(env.sandbox.ArriboI18n.lang, 'ca');
+    assert.equal(env.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.ca['dep.onTime'], 'STRINGS.ca must be populated synchronously');
+    assert.equal(env.sandbox.__ARRIBO_I18N_DICTS__, undefined, '__ARRIBO_I18N_DICTS__ must be consumed and deleted');
+    assert.equal(env.loadedScripts.length, 0, 'Preloaded ca bundle must trigger 0 dynamic script injections');
+    assert.equal(env.langEvents.length, 0, 'Preloaded ca bundle must dispatch 0 arribo:lang events on boot');
+    await env.sandbox.ArriboI18n.ready;
+    assert.equal(env.loadedScripts.length, 0, 'After ready, preloaded ca still triggers 0 dynamic script injections');
+    assert.equal(env.langEvents.length, 0, 'After ready, preloaded ca still dispatches 0 arribo:lang events');
+
+    // Non-ca visitor with preloaded ca gets Catalan fallback instead of raw keys while es loads on demand
+    const esEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      asyncScriptLoad: true,
+      preloadLocales: ['ca'],
+      languages: ['es-ES'],
+      staticEls: [{ dataset: { i18n: 'modal.stopBadge' }, textContent: 'Detalls de parada' }]
+    });
+    assert.equal(esEnv.sandbox.ArriboI18n.lang, 'es');
+    assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.ca['dep.onTime'], 'Preloaded ca serves as readable fallback while es loads');
+    await esEnv.sandbox.ArriboI18n.ready;
+    assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.es['dep.onTime']);
+    assert.equal(esEnv.loadedScripts.length, 1, 'es visitor still fetches only i18n-es.js on demand');
+    assert.ok(esEnv.loadedScripts[0].includes('/js/i18n-es.js?v='));
   }
 
   // 8. Runtime tests for TransitUtils.freshness() and showSeasonPill() (including seasonSource localization)
@@ -768,8 +815,13 @@ async function run() {
 
     const shellCacheName = [...cacheStore.keys()][0];
     const precached = [...cacheStore.get(shellCacheName).keys()];
-    assert.equal(precached.length, 7, `Expected 7 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
-    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`));
+    assert.equal(precached.length, 8, `Expected 8 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
+    assert.ok(
+      precached.includes('/index.html')
+      && precached.includes('/manifest.webmanifest')
+      && precached.includes(`/css/base.css?v=${swVer}`)
+      && precached.includes(`/js/i18n-ca.js?v=${swVer}`)
+    );
     for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
     }
