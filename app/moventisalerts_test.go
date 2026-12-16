@@ -44,3 +44,85 @@ func TestParseMovAlertsDedupAndMatch(t *testing.T) {
 		t.Fatalf("unexpected match for renfe_rodalies: %d", len(got))
 	}
 }
+
+func TestMovAlertsBodyAndRecovery(t *testing.T) {
+	prevAlerts := movAlertsLive.Load()
+	movAlertsLive.Store(nil)
+	t.Cleanup(func() { movAlertsLive.Store(prevAlerts) })
+
+	// Malformed JSON must leave movAlertsLive nil and keep lastErr intact.
+	lastErr := "HTTP 503"
+	movAlertsBody([]byte(`not-json`), &lastErr)
+	if movAlertsLive.Load() != nil {
+		t.Fatalf("expected movAlertsLive to stay nil on invalid JSON")
+	}
+	if lastErr != "HTTP 503" {
+		t.Fatalf("expected lastErr to stay set on invalid JSON, got %q", lastErr)
+	}
+
+	// Valid JSON stores parsed alerts and clears lastErr on recovery.
+	futureEnd := time.Now().Add(24 * time.Hour).In(madrid).Format("2006-01-02 15:04:05")
+	valid := []byte(`[{"nid":"9001","TITLE_INCIDENCIA":"Desviament C-10","RESUMEN_INCIDENCIA":"Parada anul·lada","CODE_LINEA":"C-10","ENDATE":"` + futureEnd + `"}]`)
+	movAlertsBody(valid, &lastErr)
+	if lastErr != "" {
+		t.Fatalf("expected lastErr to clear on recovery, got %q", lastErr)
+	}
+	stored := movAlertsLive.Load()
+	if stored == nil || len(*stored) != 1 || (*stored)[0].ID != "moventis:9001" {
+		t.Fatalf("unexpected stored alerts: %+v", stored)
+	}
+
+	// Subsequent clean body when lastErr is already empty still updates movAlertsLive.
+	movAlertsBody([]byte(`[]`), &lastErr)
+	if lastErr != "" {
+		t.Fatalf("expected lastErr to remain empty, got %q", lastErr)
+	}
+	stored = movAlertsLive.Load()
+	if stored == nil || len(*stored) != 0 {
+		t.Fatalf("expected empty alerts slice, got %+v", stored)
+	}
+}
+
+func TestMovLiveBackoff(t *testing.T) {
+	prevLive := movLive.Load()
+	t.Cleanup(func() { movLive.Store(prevLive) })
+
+	// Nil movLive must be a safe no-op.
+	movLive.Store(nil)
+	movLiveBackoff(2 * time.Minute)
+
+	// Advances both until and throttledUntil when earlier.
+	p := &movPoller{minGap: movMinGap}
+	movLive.Store(p)
+	before := time.Now()
+	movLiveBackoff(2 * time.Minute)
+	if p.until.Before(before.Add(2*time.Minute)) || p.throttledUntil.Before(before.Add(2*time.Minute)) {
+		t.Fatalf("movLiveBackoff did not advance deadlines: until=%v throttledUntil=%v", p.until, p.throttledUntil)
+	}
+
+	// Must not shrink already-later deadlines (test both independently).
+	laterUntil := time.Now().Add(8 * time.Minute)
+	earlierThrottled := time.Now().Add(10 * time.Second)
+	p.until = laterUntil
+	p.throttledUntil = earlierThrottled
+	before2 := time.Now()
+	movLiveBackoff(3 * time.Minute)
+	if !p.until.Equal(laterUntil) {
+		t.Fatalf("movLiveBackoff shrank later until: got %v want %v", p.until, laterUntil)
+	}
+	if p.throttledUntil.Before(before2.Add(3 * time.Minute)) {
+		t.Fatalf("movLiveBackoff did not advance earlier throttledUntil: %v", p.throttledUntil)
+	}
+
+	laterThrottled := time.Now().Add(9 * time.Minute)
+	p.until = time.Now().Add(10 * time.Second)
+	p.throttledUntil = laterThrottled
+	before3 := time.Now()
+	movLiveBackoff(3 * time.Minute)
+	if p.until.Before(before3.Add(3 * time.Minute)) {
+		t.Fatalf("movLiveBackoff did not advance earlier until: %v", p.until)
+	}
+	if !p.throttledUntil.Equal(laterThrottled) {
+		t.Fatalf("movLiveBackoff shrank later throttledUntil: got %v want %v", p.throttledUntil, laterThrottled)
+	}
+}
