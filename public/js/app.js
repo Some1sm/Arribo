@@ -3465,7 +3465,7 @@ class TransitApp {
     if (codeEl) codeEl.textContent = stop.code || stop.id || '--';
     if (dirSubEl) {
       if (data.calendarInfo?.calendarTag) {
-        dirSubEl.innerHTML = `${this.esc(data.directionName || t('common.inService'))} • <span style="color:#38bdf8; font-weight:600;">📅 ${this.esc(data.calendarInfo.calendarTag)}</span>`;
+        dirSubEl.innerHTML = `${this.esc(data.directionName || t('common.inService'))} • <span class="calendar-tag-badge">📅 ${this.esc(data.calendarInfo.calendarTag)}</span>`;
       } else {
         dirSubEl.textContent = data.directionName || t('common.inService');
       }
@@ -3859,7 +3859,7 @@ class TransitApp {
       const linePrefix = effectiveLineId ? t('dep.linePrefix', { id: effectiveLineId }) : '';
       const etaSuffix = minsText ? `, ${minsText}` : '';
       const lineBadgeHtml = (showLineBadge && dep.lineId)
-        ? `<span class="line-badge-sm" style="font-size:0.68rem; padding:1px 5px; margin-right:4px; background:var(--c10-primary);">${this.esc(dep.lineId)}</span>`
+        ? `<span class="line-badge-sm">${this.esc(dep.lineId)}</span>`
         : '';
 
       return `
@@ -3893,7 +3893,7 @@ class TransitApp {
             </div>
           </div>
           <div class="dep-status">
-            <span class="dep-mins" style="${(isFirstMorning || isFirstToday) ? 'color:#fbbf24;' : (isTomorrow ? 'color:#94a3b8;' : '')}">${this.esc(minsText)}</span>
+            <span class="dep-mins${(isFirstMorning || isFirstToday) ? ' is-first-service' : (isTomorrow ? ' is-tomorrow' : '')}">${this.esc(minsText)}</span>
             <span class="dep-delay-pill ${safePillClass}" title="${this.esc((dep.isEstimated && rawDelayMins >= 2) ? pillLabel : (dep.delayBadgeText || pillLabel))}">
               ${this.esc(pillLabel)}
             </span>
@@ -3938,8 +3938,8 @@ class TransitApp {
     const targetStopId = this.targetStopId || this.activeLineData?.targetStop?.id || null;
     const targetStop = (this.activeLineData?.stops || []).find(s => String(s.id) === String(targetStopId)) || this.activeLineData?.targetStop || null;
     const cancelledBanner = targetStop?.isCancelled ? `
-      <div style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:0.65rem 0.9rem; margin-bottom:0.85rem; font-size:0.82rem; color:#fca5a5; display:flex; align-items:center; gap:8px;">
-        <span style="font-size:1.1rem;">⚠️</span>
+      <div class="cancelled-stop-banner">
+        <span class="cancelled-stop-banner-icon">⚠️</span>
         <div><strong>${this.esc(t('dep.cancelledTitle'))}</strong> ${this.esc(t('dep.cancelledText'))}</div>
       </div>
     ` : '';
@@ -5485,9 +5485,9 @@ class TransitApp {
                       <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
                       <span class="stop-row-text">
                         <span class="stop-row-name">
-                          <span style="${isCancelled ? 'text-decoration:line-through; color:#f87171;' : ''}">${this.esc(s.name)}</span>
+                          <span${isCancelled ? ' class="stop-row-name-cancelled"' : ''}>${this.esc(s.name)}</span>
                           ${isTarget ? '⭐' : ''}
-                          ${isCancelled ? '<span class="stop-status-badge cancelled" style="margin-left:6px; background:rgba(239,68,68,0.25); color:#fca5a5; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:4px; display:inline-block;">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
+                          ${isCancelled ? '<span class="stop-status-badge cancelled">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
                           ${this.stopRestrictionChip(s)}
                         </span>
                         <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
@@ -5517,9 +5517,9 @@ class TransitApp {
               <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
               <span class="stop-row-text">
                 <span class="stop-row-name">
-                  <span style="${isCancelled ? 'text-decoration:line-through; color:#f87171;' : ''}">${this.esc(s.name)}</span>
+                  <span${isCancelled ? ' class="stop-row-name-cancelled"' : ''}>${this.esc(s.name)}</span>
                   ${isTarget ? '⭐' : ''}
-                  ${isCancelled ? '<span class="stop-status-badge cancelled" style="margin-left:6px; background:rgba(239,68,68,0.25); color:#fca5a5; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:4px; display:inline-block;">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
+                  ${isCancelled ? '<span class="stop-status-badge cancelled">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
                 </span>
                 <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
               </span>
@@ -8389,10 +8389,10 @@ class TransitApp {
 
         if (resultsContainer) {
           resultsContainer.innerHTML = `
-            <div style="padding:1.5rem; text-align:center; color:var(--text-secondary); background:rgba(239, 68, 68, 0.06); border:1px solid rgba(239, 68, 68, 0.2); border-radius:10px; margin:1rem 0;">
-              <div style="font-size:1.8rem; margin-bottom:0.4rem;">⚠️</div>
-              <div style="font-weight:700; color:#ef4444; margin-bottom:0.25rem;">${this.esc(errTitle)}</div>
-              <div style="font-size:0.85rem; line-height:1.4; max-width:340px; margin:0 auto;">${this.esc(errDetail)}</div>
+            <div class="planner-error-card planner-error-card--compact">
+              <div class="planner-error-emoji">⚠️</div>
+              <div class="planner-error-title">${this.esc(errTitle)}</div>
+              <div class="planner-error-desc">${this.esc(errDetail)}</div>
             </div>
           `;
         }
@@ -8679,7 +8679,7 @@ class TransitApp {
                       </span>
                     </div>
                     ${leg.departureTime && leg.departureTime !== 'En breu' ? `
-                      <span style="font-size:0.72rem; font-weight:700; color:${leg.isRealTime ? '#10b981' : '#f59e0b'}; background:${leg.isRealTime ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)'}; padding:2px 5px; border-radius:4px;">
+                      <span class="planner-status-badge ${leg.isRealTime ? 'is-live' : 'is-scheduled'}">
                         🕐 ${this.esc(leg.departureTime)}${this.esc(leg.isRealTime ? t('plan.legLive') : t('plan.legTimetable'))}
                       </span>
                     ` : ''}
