@@ -63,7 +63,7 @@ console.log('🧪 Testing the bus drawings...');
   assert.ok(/role="img" aria-label="Autobús urbà de Mataró"/.test(s), 'it is labelled for screen readers');
   assert.ok(/>MATARÓ<\/text>/.test(s), 'the destination sign reads MATARÓ');
   assert.ok(!/(fill|stroke)="#[0-9a-f]{3,6}"/i.test(s), 'colours come from tokens');
-  const css = read('public/css/style.css');
+  const css = read('public/css/base.css');
   for (const name of new Set([...s.matchAll(/var\((--bus-[a-z-]+)\)/g)].map(m => m[1]))) {
     assert.equal(css.split(`${name}:`).length - 1, 2, `${name} is defined once per theme`);
   }

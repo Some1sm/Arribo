@@ -38,12 +38,48 @@ function loadI18nAndUtils(opts = {}) {
     };
   }
 
+  const loadedScripts = [];
+  const headChildren = [];
+  const currentScript = {
+    src: '/js/i18n.js?v=9.4.191',
+    getAttribute(attr) { return attr === 'src' ? this.src : null; }
+  };
+
   const documentObj = {
     readyState: opts.readyState || 'complete',
+    currentScript,
     documentElement: { lang: 'ca', setAttribute() {} },
+    head: {
+      appendChild(el) {
+        headChildren.push(el);
+        const match = String(el.src || '').match(/\/js\/(i18n-(?:ca|es|en)\.js)(?:\?.*)?$/);
+        loadedScripts.push(el.src);
+        if (match) {
+          const runScript = () => {
+            vm.runInContext(read(`public/js/${match[1]}`), sandbox, { filename: `public/js/${match[1]}` });
+            if (typeof el.onload === 'function') el.onload();
+          };
+          if (opts.asyncScriptLoad) {
+            Promise.resolve().then(runScript);
+          } else {
+            runScript();
+          }
+        } else if (typeof el.onerror === 'function') {
+          el.onerror();
+        }
+        return el;
+      }
+    },
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), src: '', async: false, onload: null, onerror: null };
+    },
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, makeEl(id));
       return elements.get(id);
+    },
+    querySelector(sel) {
+      if (sel === 'script[src*="/js/i18n.js"]') return currentScript;
+      return null;
     },
     querySelectorAll(sel) {
       if (sel === '[data-i18n]') return staticEls;
@@ -113,11 +149,17 @@ function loadI18nAndUtils(opts = {}) {
   if (!opts.i18nOnly) {
     vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
   }
+  if (opts.preloadAllLocales) {
+    for (const code of ['ca', 'es', 'en']) {
+      vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
+    }
+  }
   vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
 
   return {
     sandbox,
     documentObj,
+    loadedScripts,
     getFetchCalls: () => fetchCalls,
     setMockSchedule(next) { Object.assign(mockSchedule, next); }
   };
@@ -147,6 +189,9 @@ function extractStringsTable(i18nSrc) {
   );
   vm.createContext(sandbox);
   vm.runInContext(instrumented, sandbox, { filename: 'public/js/i18n.js' });
+  for (const code of ['ca', 'es', 'en']) {
+    vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
+  }
   return { STRINGS: sandbox.__STRINGS, AUTO_DETECT: sandbox.__AUTO_DETECT };
 }
 
@@ -329,16 +374,48 @@ async function run() {
       language: tc.language || (tc.languages?.[0] || ''),
       staticEls: [sampleEl]
     });
+    await env.sandbox.ArriboI18n.ready;
     assert.equal(env.sandbox.ArriboI18n.lang, tc.expected, `Detection failed for case: ${tc.name}`);
     assert.equal(env.documentObj.documentElement.lang, tc.expected, `<html lang> mismatch for case: ${tc.name}`);
-    // Synchronous application before DOMContentLoaded prevents wrong-language flash
+    // Startup loads ONLY the single detected locale dictionary file
+    assert.equal(env.loadedScripts.length, 1, `Expected 1 locale script on startup for ${tc.name}, got ${env.loadedScripts.length}`);
+    assert.ok(env.loadedScripts[0].includes(`/js/i18n-${tc.expected}.js?v=`), `Expected i18n-${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[0]}`);
     if (tc.expected === 'es') assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     if (tc.expected === 'en') assert.equal(sampleEl.textContent, STRINGS.en['modal.stopBadge']);
     if (tc.expected === 'ca') assert.equal(sampleEl.textContent, 'Detalls de parada');
   }
 
+  // 7b. Runtime on-demand loading & in-memory caching on setLang()
+  {
+    const sampleEl = { dataset: { i18n: 'modal.stopBadge' }, textContent: 'Detalls de parada' };
+    const langEvents = [];
+    const env = loadI18nAndUtils({
+      i18nOnly: true,
+      asyncScriptLoad: true,
+      languages: ['ca-ES'],
+      staticEls: [sampleEl]
+    });
+    env.documentObj.addEventListener('arribo:lang', ev => langEvents.push(ev.detail.lang));
+    await env.sandbox.ArriboI18n.ready;
+    assert.deepEqual(env.loadedScripts, ['/js/i18n-ca.js?v=9.4.191'], 'Initial boot only fetches ca');
+
+    await env.sandbox.ArriboI18n.setLang('es');
+    assert.equal(env.sandbox.ArriboI18n.lang, 'es');
+    assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
+    assert.equal(env.loadedScripts.length, 2, 'Switching to es loads i18n-es.js once');
+    assert.equal(env.loadedScripts[1], '/js/i18n-es.js?v=9.4.191');
+    assert.equal(langEvents[langEvents.length - 1], 'es', 'arribo:lang dispatched for es');
+
+    // Switching back to ca and again to es must reuse cached dictionaries with zero new fetches
+    await env.sandbox.ArriboI18n.setLang('ca');
+    assert.equal(sampleEl.textContent, 'Detalls de parada');
+    await env.sandbox.ArriboI18n.setLang('es');
+    assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
+    assert.equal(env.loadedScripts.length, 2, 'Cached locales must not be fetched again');
+  }
+
   // 8. Runtime tests for TransitUtils.freshness() and showSeasonPill() (including seasonSource localization)
-  const env = loadI18nAndUtils();
+  const env = loadI18nAndUtils({ preloadAllLocales: true });
   const { TransitUtils, ArriboI18n } = env.sandbox;
 
   const expectations = {
@@ -549,6 +626,9 @@ async function run() {
     sandbox.self = sandbox;
     vm.createContext(sandbox);
     vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+    for (const code of ['ca', 'es', 'en']) {
+      vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
+    }
     vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
     vm.runInContext(read('public/js/operators.js'), sandbox, { filename: 'public/js/operators.js' });
     await new Promise(r => setImmediate(r));
@@ -640,6 +720,89 @@ async function run() {
       assert.ok(predictedBlock.includes('Predicted Rail') && !predictedBlock.includes('Rodalies de Catalunya'), 'Predicted group must only contain predicted ops');
       assert.ok(predictedBlock.includes(STRINGS[lang]['tier.predicted']), `Predicted group must show predicted badge in ${lang}`);
       assert.ok(predictedBlock.includes(STRINGS[lang]['tier.predictedNote']), `Predicted group must show separation note in ${lang}`);
+    }
+  }
+
+  // 10. Service worker slim precache & on-demand route/asset caching
+  {
+    const cacheStore = new Map();
+    const swListeners = {};
+    let online = true;
+    const swSandbox = {
+      URL,
+      Headers,
+      Response,
+      location: { origin: 'https://arribo.example' },
+      caches: {
+        async open(name) {
+          if (!cacheStore.has(name)) cacheStore.set(name, new Map());
+          const map = cacheStore.get(name);
+          const keyOf = req => (typeof req === 'string' ? req : new URL(req.url, 'https://arribo.example').pathname + new URL(req.url, 'https://arribo.example').search);
+          return {
+            async add(url) { map.set(keyOf(url), new Response(`precached:${url}`, { status: 200 })); },
+            async put(req, res) { map.set(keyOf(req), res); },
+            async match(req) { return map.get(keyOf(req)) || undefined; },
+            async delete(req) { map.delete(keyOf(req)); },
+            async keys() { return [...map.keys()].map(k => ({ url: `https://arribo.example${k}` })); }
+          };
+        },
+        async keys() { return [...cacheStore.keys()]; },
+        async delete(name) { cacheStore.delete(name); }
+      },
+      fetch: async req => {
+        if (!online) throw new Error('offline');
+        const u = typeof req === 'string' ? req : req.url;
+        return new Response(`net:${u}`, { status: 200 });
+      },
+      addEventListener(type, fn) { swListeners[type] = fn; },
+      skipWaiting() {},
+      clients: { claim: async () => {} }
+    };
+    swSandbox.self = swSandbox;
+    vm.createContext(swSandbox);
+    vm.runInContext(swSrc, swSandbox, { filename: 'public/sw.js' });
+
+    let installDone;
+    swListeners.install({ waitUntil(p) { installDone = p; } });
+    await installDone;
+
+    const shellCacheName = [...cacheStore.keys()][0];
+    const precached = [...cacheStore.get(shellCacheName).keys()];
+    assert.equal(precached.length, 7, `Expected 7 core shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
+    assert.ok(precached.includes('/index.html') && precached.includes('/manifest.webmanifest') && precached.includes(`/css/base.css?v=${swVer}`));
+    for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
+      assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
+    }
+
+    async function swFetch(pathAndQuery, mode = 'cors') {
+      let responsePromise = null;
+      swListeners.fetch({
+        request: { method: 'GET', url: `https://arribo.example${pathAndQuery}`, mode },
+        respondWith(p) { responsePromise = p; }
+      });
+      return responsePromise ? await responsePromise : null;
+    }
+
+    // Online visits to /plan, /dades, /fonts and their versioned assets cache them for offline reload
+    online = true;
+    for (const route of ['/plan', '/dades', '/fonts']) {
+      const res = await swFetch(route, 'navigate');
+      assert.equal(res.status, 200);
+    }
+    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/js/i18n-es.js?v=${swVer}`]) {
+      const res = await swFetch(asset);
+      assert.equal(res.status, 200);
+    }
+
+    online = false;
+    for (const [route, expectedBody] of [['/plan', 'net:https://arribo.example/plan'], ['/dades', 'net:https://arribo.example/dades'], ['/fonts', 'net:https://arribo.example/fonts']]) {
+      const res = await swFetch(route, 'navigate');
+      assert.equal(res.status, 200, `Offline reload of ${route} must succeed`);
+      assert.equal(await res.text(), expectedBody);
+    }
+    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/js/i18n-es.js?v=${swVer}`]) {
+      const res = await swFetch(asset);
+      assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }
   }
 

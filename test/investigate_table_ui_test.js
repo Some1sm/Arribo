@@ -36,7 +36,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const observatoriSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'observatori.js'), 'utf8');
-const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'dades.css'), 'utf8');
 
 let passed = 0;
 const failed = [];

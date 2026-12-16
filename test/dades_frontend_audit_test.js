@@ -24,7 +24,7 @@ const ok = msg => console.log(`  ✓ ${msg}`);
 
 const obsSrc = read('public/js/observatori.js');
 const dadesHtml = read('public/dades.html');
-const css = read('public/css/style.css');
+const css = read('public/css/base.css') + '\n' + read('public/css/dades.css');
 
 function loadObservatori(env = {}) {
   const sandbox = {

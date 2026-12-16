@@ -24,7 +24,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const css = read('public/css/style.css');
+const css = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'].map(read).join('\n');
 const obs = read('public/js/observatori.js');
 
 // Every @media block with this query, concatenated (a query can appear many
