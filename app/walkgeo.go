@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -314,9 +315,9 @@ func (g *streetGeocoderT) findNearestStop(lat, lon float64) *Obj {
 
 func sliceObjs(list []*Obj, limit int) []*Obj {
 	if limit < len(list) {
-		return append([]*Obj(nil), list[:limit]...)
+		return slices.Clone(list[:limit])
 	}
-	return append([]*Obj(nil), list...)
+	return slices.Clone(list)
 }
 
 // searchStreets queries Photon around Mataró; errors yield an empty list.
@@ -454,14 +455,16 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		}
 		return n.Num("distMeters")
 	}
-	sort.SliceStable(results, func(i, j int) bool {
-		a, b := results[i], results[j]
+	slices.SortStableFunc(results, func(a, b *Obj) int {
 		aM := strings.Contains(jsLower(a.Str("cityName")), "matar")
 		bM := strings.Contains(jsLower(b.Str("cityName")), "matar")
 		if aM != bM {
-			return aM
+			if aM {
+				return -1
+			}
+			return 1
 		}
-		return distOf(a)-distOf(b) < 0
+		return cmp.Compare(distOf(a), distOf(b))
 	})
 	g.mu.Lock()
 	if len(g.cache) >= geocodeCacheMax && len(g.order) > 0 {

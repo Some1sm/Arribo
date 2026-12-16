@@ -5,7 +5,7 @@ package main
 
 import (
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,7 +91,7 @@ func medianHeadwayMinutes(passing []string) (float64, bool) {
 			secs = append(secs, s)
 		}
 	}
-	sort.Float64s(secs)
+	slices.Sort(secs)
 	if len(secs) < 2 {
 		return 0, false
 	}
@@ -99,7 +99,7 @@ func medianHeadwayMinutes(passing []string) (float64, bool) {
 	for i := 1; i < len(secs); i++ {
 		gaps = append(gaps, (secs[i]-secs[i-1])/60)
 	}
-	sort.Float64s(gaps)
+	slices.Sort(gaps)
 	mid := len(gaps) / 2
 	var med float64
 	if len(gaps)%2 == 1 {

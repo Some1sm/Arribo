@@ -17,12 +17,12 @@ package main
 // train for (as in the station departures); everything else is timetable.
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"log"
 	"math"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -130,7 +130,7 @@ func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float
 	for k := range byKey {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	spots := make([]railTransferSpot, len(keys))
 	groups := make([]indexedLegGroup, len(keys))
 	for i, k := range keys {
@@ -138,13 +138,7 @@ func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float
 		firstLeg := &second[ls[0].idx]
 		spots[i] = railTransferSpot{key: k, lat: firstLeg.BoardLat, lon: firstLeg.BoardLon}
 		slices.SortStableFunc(ls, func(a, b indexedRailLeg) int {
-			if a.boardAt < b.boardAt {
-				return -1
-			}
-			if a.boardAt > b.boardAt {
-				return 1
-			}
-			return 0
+			return cmp.Compare(a.boardAt, b.boardAt)
 		})
 		minArr := make([]int64, len(ls))
 		minArr[len(ls)-1] = ls[len(ls)-1].arrive
@@ -179,11 +173,11 @@ func reachableTransferSpots(cache map[string][]railReachableSpot, key string, la
 			walkSecs: int64(walkSecsFor(walk, speed)),
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].walk != out[j].walk {
-			return out[i].walk < out[j].walk
-		}
-		return spots[out[i].idx].key < spots[out[j].idx].key
+	slices.SortFunc(out, func(a, b railReachableSpot) int {
+		return cmp.Or(
+			cmp.Compare(a.walk, b.walk),
+			cmp.Compare(spots[a.idx].key, spots[b.idx].key),
+		)
 	})
 	cache[key] = out
 	return out
@@ -237,7 +231,9 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 					continue
 				}
 				ready := fAlight + railChangeSec + r.walkSecs
-				idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
+				idx, _ := slices.BinarySearchFunc(g.legs, ready, func(a indexedRailLeg, target int64) int {
+					return cmp.Compare(a.boardAt, target)
+				})
 				for i := idx; i < len(g.legs); i++ {
 					if bestIdx >= 0 && (g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestWalk)) {
 						break
@@ -307,7 +303,9 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 				continue
 			}
 			ready := mAlight + railChangeSec + r.walkSecs
-			idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
+			idx, _ := slices.BinarySearchFunc(g.legs, ready, func(a indexedRailLeg, target int64) int {
+				return cmp.Compare(a.boardAt, target)
+			})
 			for i := idx; i < len(g.legs); i++ {
 				if bestSecIdx >= 0 && (g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestWalk2)) {
 					break
@@ -339,7 +337,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 	for k := range tailsByKey {
 		midKeys = append(midKeys, k)
 	}
-	sort.Strings(midKeys)
+	slices.Sort(midKeys)
 	midSpots := make([]railTransferSpot, len(midKeys))
 	midGroups := make([]tailGroup, len(midKeys))
 	for i, k := range midKeys {
@@ -347,13 +345,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		firstMid := &middle[ts[0].midIdx]
 		midSpots[i] = railTransferSpot{key: k, lat: firstMid.BoardLat, lon: firstMid.BoardLon}
 		slices.SortStableFunc(ts, func(a, b tail) int {
-			if a.boardAt < b.boardAt {
-				return -1
-			}
-			if a.boardAt > b.boardAt {
-				return 1
-			}
-			return 0
+			return cmp.Compare(a.boardAt, b.boardAt)
 		})
 		minArr := make([]int64, len(ts))
 		minArr[len(ts)-1] = ts[len(ts)-1].arrive
@@ -391,7 +383,9 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 				continue
 			}
 			ready := fAlight + railChangeSec + r.walkSecs
-			idx := sort.Search(len(g.tails), func(i int) bool { return g.tails[i].boardAt >= ready })
+			idx, _ := slices.BinarySearchFunc(g.tails, ready, func(a tail, target int64) int {
+				return cmp.Compare(a.boardAt, target)
+			})
 			for i := idx; i < len(g.tails); i++ {
 				if best >= 0 && (g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestTotalWalk)) {
 					break
@@ -493,11 +487,11 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 	}
 	out := map[string][]string{}
 	for ag, list := range perOp {
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].score != list[j].score {
-				return list[i].score > list[j].score
-			}
-			return list[i].stopID < list[j].stopID
+		slices.SortFunc(list, func(a, b cand) int {
+			return cmp.Or(
+				cmp.Compare(b.score, a.score),
+				cmp.Compare(a.stopID, b.stopID),
+			)
 		})
 		if len(list) > railBridgeMaxStopsPerOp {
 			list = list[:railBridgeMaxStopsPerOp]
@@ -515,18 +509,13 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 // departure) and drops journeys another one beats: leaving no earlier,
 // arriving no later, with no more changes.
 func pickRailItins(all []railItin) []railItin {
-	sort.SliceStable(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		if a.Arrive != b.Arrive {
-			return a.Arrive < b.Arrive
-		}
-		if len(a.Legs) != len(b.Legs) {
-			return len(a.Legs) < len(b.Legs)
-		}
-		if a.WalkM != b.WalkM {
-			return a.WalkM < b.WalkM
-		}
-		return a.Leave > b.Leave
+	slices.SortStableFunc(all, func(a, b railItin) int {
+		return cmp.Or(
+			cmp.Compare(a.Arrive, b.Arrive),
+			cmp.Compare(len(a.Legs), len(b.Legs)),
+			cmp.Compare(a.WalkM, b.WalkM),
+			cmp.Compare(b.Leave, a.Leave),
+		)
 	})
 	var out []railItin
 	for _, c := range all {
@@ -697,7 +686,7 @@ func (t *rtTimetable) stationPlatforms(ctx context.Context, stops []string) ([]s
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out, nil
 }
 
@@ -809,14 +798,12 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	}
 	var picks []opPick
 	for ag, near := range byOp {
-		sort.Slice(near, func(i, j int) bool {
-			if near[i].end.WalkM != near[j].end.WalkM {
-				return near[i].end.WalkM < near[j].end.WalkM
-			}
-			if near[i].lineCount != near[j].lineCount {
-				return near[i].lineCount > near[j].lineCount
-			}
-			return near[i].end.StopID < near[j].end.StopID
+		slices.SortFunc(near, func(a, b nearEnd) int {
+			return cmp.Or(
+				cmp.Compare(a.end.WalkM, b.end.WalkM),
+				cmp.Compare(b.lineCount, a.lineCount),
+				cmp.Compare(a.end.StopID, b.end.StopID),
+			)
 		})
 		r := 3
 		switch ag {
@@ -829,11 +816,11 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 		}
 		picks = append(picks, opPick{agency: ag, minWalk: near[0].end.WalkM, rank: r, list: near})
 	}
-	sort.Slice(picks, func(i, j int) bool {
-		if picks[i].rank != picks[j].rank {
-			return picks[i].rank < picks[j].rank
-		}
-		return picks[i].minWalk < picks[j].minWalk
+	slices.SortFunc(picks, func(a, b opPick) int {
+		return cmp.Or(
+			cmp.Compare(a.rank, b.rank),
+			cmp.Compare(a.minWalk, b.minWalk),
+		)
 	})
 	if len(picks) > 6 {
 		picks = picks[:6]
@@ -1398,13 +1385,15 @@ func mergeRailItineraries(plan *Obj, rail []any, preference string) {
 		}
 		return jsString(o.Get("arrivalAt")), o.Num("walkingDistanceMeters")
 	}
-	sort.SliceStable(all, func(i, j int) bool {
-		ai, wi := key(all[i])
-		aj, wj := key(all[j])
-		if preference == "least_walking" && wi != wj {
-			return wi < wj
+	slices.SortStableFunc(all, func(a, b any) int {
+		ai, wi := key(a)
+		aj, wj := key(b)
+		if preference == "least_walking" {
+			if c := cmp.Compare(wi, wj); c != 0 {
+				return c
+			}
 		}
-		return ai < aj
+		return cmp.Compare(ai, aj)
 	})
 	plan.Set("itineraries", all)
 	plan.Set("count", float64(len(all)))

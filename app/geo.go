@@ -4,9 +4,10 @@ package main
 // gpsGapDetector.js and gapBuses.js.
 
 import (
+	"cmp"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -833,8 +834,8 @@ func medianRounded(xs []float64) any {
 	if len(xs) == 0 {
 		return nil
 	}
-	s := append([]float64(nil), xs...)
-	sort.Float64s(s)
+	s := slices.Clone(xs)
+	slices.Sort(s)
 	m := len(s) / 2
 	if len(s)%2 == 1 {
 		return s[m]
@@ -965,7 +966,7 @@ func rankBuses(gaps []GapRow, visits []VisitRow) *Obj {
 				lines = append(lines, l)
 			}
 		}
-		sort.Strings(lines) // default Array sort: UTF-16 code unit order (ASCII codes here)
+		slices.Sort(lines) // default Array sort: UTF-16 code unit order (ASCII codes here)
 		shared := 0
 		var secs []float64
 		for _, g := range b.gaps {
@@ -1009,19 +1010,18 @@ func rankBuses(gaps []GapRow, visits []VisitRow) *Obj {
 		buses = append(buses, busOut{o, verdict, ro, ratioOut != nil, n})
 	}
 	rank := map[string]int{"suspect": 0, "watch": 1, "normal": 2, "few": 3}
-	sort.SliceStable(buses, func(i, j int) bool {
-		a, b := buses[i], buses[j]
-		if d := rank[a.verdict] - rank[b.verdict]; d != 0 {
-			return d < 0
+	slices.SortStableFunc(buses, func(a, b busOut) int {
+		if c := cmp.Compare(rank[a.verdict], rank[b.verdict]); c != 0 {
+			return c
 		}
 		// (b.ratio || 0) - (a.ratio || 0) on the rounded ratios
 		if a.verdict == "suspect" {
-			return b.ratio-a.ratio < 0
+			return cmp.Compare(b.ratio, a.ratio)
 		}
-		if d := b.gaps - a.gaps; d != 0 {
-			return d < 0
-		}
-		return b.ratio-a.ratio < 0
+		return cmp.Or(
+			cmp.Compare(b.gaps, a.gaps),
+			cmp.Compare(b.ratio, a.ratio),
+		)
 	})
 	out := make([]any, len(buses))
 	for i, b := range buses {

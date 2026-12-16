@@ -1,10 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand"
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -150,7 +151,7 @@ func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railE
 	for k, ls := range byKey {
 		spots = append(spots, spot{k, ls[0].BoardLat, ls[0].BoardLon})
 	}
-	sort.Slice(spots, func(i, j int) bool { return spots[i].key < spots[j].key })
+	slices.SortFunc(spots, func(a, b spot) int { return cmp.Compare(a.key, b.key) })
 	for _, f := range first {
 		o, ok := endOf(origins, f.Agency, f.BoardStop)
 		if !ok {
@@ -222,7 +223,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 	for k, ls := range secByKey {
 		secSpots = append(secSpots, spot{k, ls[0].BoardLat, ls[0].BoardLon})
 	}
-	sort.Slice(secSpots, func(i, j int) bool { return secSpots[i].key < secSpots[j].key })
+	slices.SortFunc(secSpots, func(a, b spot) int { return cmp.Compare(a.key, b.key) })
 	type tail struct {
 		mid, sec railLeg
 		walk2    float64
@@ -272,7 +273,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 	for k, ts := range tailsByKey {
 		midSpots = append(midSpots, spot{k, ts[0].mid.BoardLat, ts[0].mid.BoardLon})
 	}
-	sort.Slice(midSpots, func(i, j int) bool { return midSpots[i].key < midSpots[j].key })
+	slices.SortFunc(midSpots, func(a, b spot) int { return cmp.Compare(a.key, b.key) })
 	var out []railItin
 	for _, f := range first {
 		o, ok := endOf(origins, f.Agency, f.BoardStop)

@@ -7,11 +7,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -330,8 +331,8 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 				)})
 			}
 		}
-		sort.SliceStable(nearby, func(i, j int) bool {
-			return nearby[i].obj.Num("distanceMeters") < nearby[j].obj.Num("distanceMeters")
+		slices.SortStableFunc(nearby, func(a, b *stopCand) int {
+			return cmp.Compare(a.obj.Num("distanceMeters"), b.obj.Num("distanceMeters"))
 		})
 		if len(nearby) > 0 {
 			if len(nearby) > 5 {
@@ -1472,7 +1473,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 					cands = append(cands, dep)
 				}
 			}
-			sort.SliceStable(cands, func(i, j int) bool { return cands[i].at < cands[j].at })
+			slices.SortStableFunc(cands, func(a, b timelineDep) int { return cmp.Compare(a.at, b.at) })
 			var departure *timelineDep
 			for i := range cands {
 				if !isCancelled(cands[i]) {
@@ -1657,18 +1658,21 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			math.Min(wt[2], jsNumber(or(it.Get("walkingMinutes"), 0.0))*wt[1]) +
 			jsNumber(or(it.Get("walkingDistanceMeters"), 0.0))*wt[3]
 	}
-	cmp := func(a, b *Obj) float64 {
+	cmpItin := func(a, b *Obj) int {
 		if d := score(a) - score(b); d != 0 && !math.IsNaN(d) {
-			return d
+			if d < 0 {
+				return -1
+			}
+			return 1
 		}
 		aa, _ := parseDateJS(a.Str("arrivalAt"))
 		bb, _ := parseDateJS(b.Str("arrivalAt"))
-		if d := float64(aa - bb); d != 0 {
-			return d
+		if c := cmp.Compare(aa, bb); c != 0 {
+			return c
 		}
-		return a.Num("walkingDistanceMeters") - b.Num("walkingDistanceMeters")
+		return cmp.Compare(a.Num("walkingDistanceMeters"), b.Num("walkingDistanceMeters"))
 	}
-	sort.SliceStable(results, func(i, j int) bool { return cmp(results[i], results[j]) < 0 })
+	slices.SortStableFunc(results, cmpItin)
 
 	// Stage 4: Prune to top-K shortlist and route unique walking legs concurrently.
 	shortlist := shortlistCandidates(results, plannerShortlistLimit)
@@ -1767,7 +1771,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 					refined = append(refined, itin)
 				}
 			}
-			sort.SliceStable(refined, func(i, j int) bool { return cmp(refined[i], refined[j]) < 0 })
+			slices.SortStableFunc(refined, cmpItin)
 			return selectFinalItineraries(refined), nil
 		}
 	}

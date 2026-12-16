@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,7 +58,7 @@ func formatScheduleDayObj(secs []int) *Obj {
 	if len(secs) == 0 {
 		return O("times", []any{}, "count", 0.0, "first", nil, "last", nil, "avgHeadwayMin", nil)
 	}
-	sort.Ints(secs)
+	slices.Sort(secs)
 	// Deduplicate identical minute slots while preserving post-midnight order.
 	times := make([]any, 0, len(secs))
 	uniqSecs := make([]int, 0, len(secs))
@@ -486,7 +486,7 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 				candDates = append(candDates, ad)
 			}
 		}
-		sort.Strings(candDates)
+		slices.Sort(candDates)
 		// Prefer future dates >= date first, then test up to 4 candidates to skip holidays.
 		var ordered []string
 		for _, ad := range candDates {

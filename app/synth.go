@@ -5,8 +5,9 @@ package main
 // (with generateMorningFirstService).
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -527,7 +528,7 @@ func compileStopDepartures(opt *Obj) []*Obj {
 		combined = append(combined, d)
 	}
 	combined = append(combined, sched...)
-	sort.SliceStable(combined, func(i, j int) bool { return numOr(combined[i])-numOr(combined[j]) < 0 })
+	slices.SortStableFunc(combined, func(a, b *Obj) int { return cmp.Compare(numOr(a), numOr(b)) })
 	if len(combined) > 0 && len(live) == 0 {
 		combined[0].Set("isNextService", true)
 	}

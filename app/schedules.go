@@ -4,11 +4,12 @@ package main
 // src/data/mataroSchedules.js and src/data/mataroFleet.js).
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -682,11 +683,11 @@ func getTripsServingStop(lineID, direction, stopID, dayType, season string) []Tr
 			}
 			out = append(out, TripAtStop{TripIndex: ti, OriginSec: origin, StopSec: stopSec, FirstStopIndex: first, LastStopIndex: last})
 		}
-		sort.SliceStable(out, func(i, j int) bool {
-			if out[i].StopSec != out[j].StopSec {
-				return out[i].StopSec < out[j].StopSec
-			}
-			return out[i].TripIndex < out[j].TripIndex
+		slices.SortStableFunc(out, func(a, b TripAtStop) int {
+			return cmp.Or(
+				cmp.Compare(a.StopSec, b.StopSec),
+				cmp.Compare(a.TripIndex, b.TripIndex),
+			)
 		})
 		return out
 	}
@@ -699,7 +700,7 @@ func getTripsServingStop(lineID, direction, stopID, dayType, season string) []Tr
 		o := timeStringToSec(dep)
 		out = append(out, TripAtStop{TripIndex: i, OriginSec: o, StopSec: o + travel, FirstStopIndex: 0, LastStopIndex: len(ds.Stops) - 1})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].StopSec < out[j].StopSec })
+	slices.SortStableFunc(out, func(a, b TripAtStop) int { return cmp.Compare(a.StopSec, b.StopSec) })
 	return out
 }
 
@@ -873,7 +874,13 @@ var (
 )
 
 func countAtOrBelow(sorted []float64, x float64) int {
-	return sort.Search(len(sorted), func(i int) bool { return sorted[i] > x })
+	idx, _ := slices.BinarySearchFunc(sorted, x, func(a, target float64) int {
+		if a > target {
+			return 1
+		}
+		return -1
+	})
+	return idx
 }
 
 // getScheduledFleetRequirement: whole-line peak concurrent trips over the next
@@ -918,8 +925,8 @@ func getScheduledFleetRequirement(lineID, dayType string, nowSec float64, hasNow
 			starts = append(starts, s)
 			ends = append(ends, s+t1+60)
 		}
-		sort.Float64s(starts)
-		sort.Float64s(ends)
+		slices.Sort(starts)
+		slices.Sort(ends)
 		iv = [2][]float64{starts, ends}
 		fleetIvCache[key] = iv
 	}

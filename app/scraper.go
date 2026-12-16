@@ -8,6 +8,7 @@ package main
 // an error, which the drift check treats the same way.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -15,7 +16,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -190,7 +191,7 @@ func medianOffsetSec(from, to []string) any {
 	if len(diffs) == 0 {
 		return nil
 	}
-	sort.Float64s(diffs)
+	slices.Sort(diffs)
 	mid := len(diffs) >> 1
 	if len(diffs)%2 == 1 {
 		return diffs[mid]
@@ -427,7 +428,7 @@ func buildSeasonDiffFields(html string, line *Obj) (*Obj, string, error) {
 				}
 				trips = append(trips, trip{s, first})
 			}
-			sort.SliceStable(trips, func(i, j int) bool { return trips[i].first < trips[j].first })
+			slices.SortStableFunc(trips, func(a, b trip) int { return cmp.Compare(a.first, b.first) })
 			tripList := make([]any, len(trips))
 			var departures []any
 			for i, t := range trips {
@@ -582,8 +583,8 @@ func diffAgainstShipped(shippedSeasons, freshSeasons any) ([]any, error) {
 					sMap := objOrEmpty(or(fieldOf(or(fieldOf(sDir, "dayStopTravelSec"), O()), day), O()))
 					fMap := objOrEmpty(or(fieldOf(or(fieldOf(fDir, "dayStopTravelSec"), O()), day), O()))
 					sKeys, fKeys := sMap.Keys(), fMap.Keys()
-					sort.Strings(sKeys)
-					sort.Strings(fKeys)
+					slices.Sort(sKeys)
+					slices.Sort(fKeys)
 					same := len(sKeys) == len(fKeys)
 					for i := 0; same && i < len(sKeys); i++ {
 						same = sKeys[i] == fKeys[i] && strictEq(sMap.Get(sKeys[i]), fMap.Get(sKeys[i]))
