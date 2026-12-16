@@ -139,7 +139,11 @@ function createHarness(opts = {}) {
       entry.resolved = true;
       return Promise.resolve({
         ok: true,
-        json: async () => ({ data: { departures: [{ lineCode: 'L1', minutes: 4 }] } })
+        json: async () => ({
+          data: {
+            departures: [{ lineId: '1', lineCode: 'L1', minutesAway: 4, isRealTime: false, destination: 'Hospital' }]
+          }
+        })
       });
     }
 
@@ -230,7 +234,8 @@ function createHarness(opts = {}) {
     history: { replaceState() {}, pushState() {} },
     location: { hash: '', search: '', pathname: '/' },
     document: documentObj,
-    window: null
+    window: null,
+    ArriboI18n: opts.i18n || undefined
   };
   sandbox.window = sandbox;
   sandbox.addEventListener = () => {};
@@ -526,21 +531,57 @@ async function run() {
 
   // 7. Language switch, favorite toggles, and visible-only periodic landing refresh
   {
-    const h = createHarness();
+    let activeLang = 'ca';
+    const dicts = {
+      ca: {
+        'landing.stopsMany': '{n} parades',
+        'landing.stopsOne': '1 parada',
+        'landing.favCode': 'Parada #{code}',
+        'landing.favRemove': 'Treure de preferides',
+        'landing.favLoading': 'Carregant...',
+        'fav.scheduled': 'Horari',
+        'common.destination': 'Destinació',
+        'stopFeat.favCount': 'Preferides ({n})'
+      },
+      en: {
+        'landing.stopsMany': '{n} stops',
+        'landing.stopsOne': '1 stop',
+        'landing.favCode': 'Stop #{code}',
+        'landing.favRemove': 'Remove from favorites',
+        'landing.favLoading': 'Loading...',
+        'fav.scheduled': 'Scheduled',
+        'common.destination': 'Destination',
+        'stopFeat.favCount': 'Favorites ({n})'
+      }
+    };
+    const mockI18n = {
+      get lang() { return activeLang; },
+      t(key, vars) {
+        const s = dicts[activeLang]?.[key] ?? key;
+        return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : s;
+      }
+    };
+
+    const h = createHarness({ i18n: mockI18n });
     h.app.showLandingView();
     await h.flushMicrotasks();
     assert.equal(h.countDepartures(), 3);
+    assert.ok(h.document.getElementById('landing-favorites-grid').innerHTML.includes('Treure de preferides'));
+    assert.ok(h.document.getElementById('fav-arrivals-101').innerHTML.includes('Horari'));
 
-    // Language switch redraws favorites
-    h.document.dispatchEvent({ type: 'arribo:lang' });
+    // Language switch redraws favorite cards and cached departures in the new language with 0 extra fetches
+    activeLang = 'en';
+    h.document.dispatchEvent({ type: 'arribo:lang', detail: { lang: 'en' } });
     await h.flushMicrotasks();
-    assert.equal(h.countDepartures(), 6, 'arribo:lang should re-render favorites in new language');
+    assert.equal(h.countDepartures(), 3, 'arribo:lang must reuse cached favorite departures without re-fetching');
+    assert.ok(h.document.getElementById('landing-favorites-grid').innerHTML.includes('Remove from favorites'), 'arribo:lang should re-render favorite card labels in new language');
+    assert.ok(h.document.getElementById('fav-arrivals-101').innerHTML.includes('Scheduled'), 'arribo:lang should re-render cached arrival badges in new language');
 
     // Favorite stop toggle updates favorites directly
     h.app.toggleFavoriteStop('104', 'Parc Central', ['1']);
     await h.flushMicrotasks();
     assert.equal(h.app.favoriteStops.length, 4);
-    assert.equal(h.countDepartures(), 10, 'toggleFavoriteStop should update landing favorites');
+    assert.equal(h.countDepartures(), 7, 'toggleFavoriteStop should update landing favorites');
 
     // Favorite line toggle updates favorite lines and header badge directly
     h.app.toggleFavoriteLine('1');
@@ -552,17 +593,17 @@ async function run() {
     h.app.startAutoRefresh();
     h.app.isTabVisible = false;
     await h.advance(120000);
-    assert.equal(h.countDepartures(), 10, 'hidden tab must not refresh landing favorites');
+    assert.equal(h.countDepartures(), 7, 'hidden tab must not refresh landing favorites');
 
     h.app.isTabVisible = true;
     h.app.activeLineId = '1';
     await h.advance(60000);
-    assert.equal(h.countDepartures(), 10, 'active line view must not refresh landing favorites');
+    assert.equal(h.countDepartures(), 7, 'active line view must not refresh landing favorites');
 
     h.app.activeLineId = null;
     h.app._landingFavRefreshElapsed = 0;
     await h.advance(60000);
-    assert.equal(h.countDepartures(), 14, 'visible landing view should periodically refresh favorite stop departures in place');
+    assert.equal(h.countDepartures(), 11, 'visible landing view should periodically refresh favorite stop departures in place');
     clearInterval(h.app.pollTimer);
     console.log('  ✓ language switch, favorite toggles, and visible-only periodic refresh all work');
   }

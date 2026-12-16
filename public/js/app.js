@@ -901,7 +901,7 @@ class TransitApp {
       this.updateThemeButton();
       this.updateHeaderFavoritesBadge?.();
       this.renderLandingFavoriteLines?.();
-      this.renderLandingFavorites?.();
+      this.renderLandingFavorites?.({ reuseCache: true });
       this.updateActiveLineFavButton?.();
       this.renderLandingFilterTabs();
       this.renderLandingHeader();
@@ -1820,7 +1820,7 @@ class TransitApp {
     }).join('');
   }
 
-  renderLandingFavorites() {
+  renderLandingFavorites({ reuseCache = false } = {}) {
     const section = document.getElementById('landing-favorites-section');
     const grid = document.getElementById('landing-favorites-grid');
     const badge = document.getElementById('fav-stops-count-badge');
@@ -1828,8 +1828,16 @@ class TransitApp {
     if (!section || !grid) return;
 
     if (!this.favoriteStops || this.favoriteStops.length === 0) {
+      if (this._favArrivalsCache) this._favArrivalsCache.clear();
       section.style.display = 'none';
       return;
+    }
+
+    if (this._favArrivalsCache) {
+      const activeIds = new Set(this.favoriteStops.map(s => String(s.id)));
+      for (const cachedId of this._favArrivalsCache.keys()) {
+        if (!activeIds.has(cachedId)) this._favArrivalsCache.delete(cachedId);
+      }
     }
 
     section.style.display = 'block';
@@ -1866,72 +1874,89 @@ class TransitApp {
     }).join('');
 
     for (const stop of this.favoriteStops) {
-      this.fetchAndRenderFavArrivals(stop.id);
+      if (reuseCache) {
+        const cached = this._favArrivalsCache?.get(String(stop.id));
+        if (cached) this.renderFavArrivals(stop.id, cached);
+      } else {
+        this.fetchAndRenderFavArrivals(stop.id);
+      }
     }
   }
 
-  async fetchAndRenderFavArrivals(stopId) {
+  renderFavArrivals(stopId, cached) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const el = document.getElementById(`fav-arrivals-${stopId}`);
-    if (!el) return;
+    if (!el || !cached) return;
+
+    if (cached.status === 'error') {
+      el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.fallback'))}</div>`;
+      return;
+    }
+
+    const deps = cached.departures || [];
+    if (deps.length === 0) {
+      el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.none'))}</div>`;
+      return;
+    }
+
+    const topDeps = deps.slice(0, 2);
+    el.innerHTML = topDeps.map(d => {
+      const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
+      const lineObj = this.availableLines?.find(l => String(l.id) === String(d.lineId) || String(l.code) === lineCode);
+      const lineColor = lineObj?.color || d.lineColor || '#0ea5e9';
+      const contrastColor = this.getContrastColor(lineColor);
+
+      const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
+      const minsText = minsAway !== null
+        ? (minsAway <= 0 ? t('common.now') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
+        : (d.departureTime || '--:--');
+
+      // Clean delay badge without duplicated emojis or wrapping
+      let delayBadge = '';
+      if (d.isRealTime) {
+        const rawText = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/, '').trim();
+        if (rawText.toLowerCase().includes('regulaci') || (d.delayBadgeText && d.delayBadgeText.includes('⏱️'))) {
+          delayBadge = `<span class="fav-status-badge status-regulation">${this.esc(t('fav.regulation'))}</span>`;
+        } else if (rawText.toLowerCase().includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) {
+          delayBadge = `<span class="fav-status-badge status-delay">+${d.delayMinutes || 4}m</span>`;
+        } else if (d.delayMinutes && d.delayMinutes > 0) {
+          delayBadge = `<span class="fav-status-badge status-ontime">+${d.delayMinutes}m</span>`;
+        } else {
+          delayBadge = `<span class="fav-status-badge status-ontime">${this.esc(t('dep.onTime'))}</span>`;
+        }
+      } else {
+        delayBadge = `<span class="fav-status-badge status-scheduled">${this.esc(t('fav.scheduled'))}</span>`;
+      }
+
+      const cleanDest = (d.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim();
+
+      return `
+        <div class="landing-fav-arrival-pill">
+          <div class="fav-arrival-route">
+            <span class="fav-line-chip" style="background:${this.esc(lineColor)}; color:${contrastColor};">${this.esc(lineCode)}</span>
+            <span class="fav-dest-text" title="${this.esc(cleanDest)}">${this.esc(cleanDest)}</span>
+          </div>
+          ${delayBadge}
+          <span class="fav-countdown-badge ${minsAway !== null && minsAway <= 1 ? 'countdown-now' : ''}">${this.esc(minsText)}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async fetchAndRenderFavArrivals(stopId) {
+    if (!document.getElementById(`fav-arrivals-${stopId}`)) return;
+    if (!this._favArrivalsCache) this._favArrivalsCache = new Map();
 
     try {
       const res = await fetch(`/api/mataro/stop/${encodeURIComponent(stopId)}/departures`).then(r => (r.ok ? r.json() : null));
       const deps = res?.data?.departures || [];
-
-      if (!document.getElementById(`fav-arrivals-${stopId}`)) return;
-
-      if (deps.length === 0) {
-        el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.none'))}</div>`;
-        return;
-      }
-
-      const topDeps = deps.slice(0, 2);
-      el.innerHTML = topDeps.map(d => {
-        const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
-        const lineObj = this.availableLines?.find(l => String(l.id) === String(d.lineId) || String(l.code) === lineCode);
-        const lineColor = lineObj?.color || d.lineColor || '#0ea5e9';
-        const contrastColor = this.getContrastColor(lineColor);
-
-        const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
-        const minsText = minsAway !== null
-          ? (minsAway <= 0 ? t('common.now') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
-          : (d.departureTime || '--:--');
-
-        // Clean delay badge without duplicated emojis or wrapping
-        let delayBadge = '';
-        if (d.isRealTime) {
-          const rawText = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/, '').trim();
-          if (rawText.toLowerCase().includes('regulaci') || (d.delayBadgeText && d.delayBadgeText.includes('⏱️'))) {
-            delayBadge = `<span class="fav-status-badge status-regulation">${this.esc(t('fav.regulation'))}</span>`;
-          } else if (rawText.toLowerCase().includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) {
-            delayBadge = `<span class="fav-status-badge status-delay">+${d.delayMinutes || 4}m</span>`;
-          } else if (d.delayMinutes && d.delayMinutes > 0) {
-            delayBadge = `<span class="fav-status-badge status-ontime">+${d.delayMinutes}m</span>`;
-          } else {
-            delayBadge = `<span class="fav-status-badge status-ontime">${this.esc(t('dep.onTime'))}</span>`;
-          }
-        } else {
-          delayBadge = `<span class="fav-status-badge status-scheduled">${this.esc(t('fav.scheduled'))}</span>`;
-        }
-
-        const cleanDest = (d.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim();
-
-        return `
-          <div class="landing-fav-arrival-pill">
-            <div class="fav-arrival-route">
-              <span class="fav-line-chip" style="background:${this.esc(lineColor)}; color:${contrastColor};">${this.esc(lineCode)}</span>
-              <span class="fav-dest-text" title="${this.esc(cleanDest)}">${this.esc(cleanDest)}</span>
-            </div>
-            ${delayBadge}
-            <span class="fav-countdown-badge ${minsAway !== null && minsAway <= 1 ? 'countdown-now' : ''}">${this.esc(minsText)}</span>
-          </div>
-        `;
-      }).join('');
+      const entry = { status: 'ok', departures: deps };
+      this._favArrivalsCache.set(String(stopId), entry);
+      this.renderFavArrivals(stopId, entry);
     } catch {
-      if (document.getElementById(`fav-arrivals-${stopId}`)) {
-        el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.fallback'))}</div>`;
-      }
+      const entry = { status: 'error', departures: [] };
+      this._favArrivalsCache.set(String(stopId), entry);
+      this.renderFavArrivals(stopId, entry);
     }
   }
 
