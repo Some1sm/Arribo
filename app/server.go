@@ -1993,8 +1993,17 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	if q != nil && q.r != nil {
 		reqCtx = q.r.Context()
 	}
-	origin = s.geocodeEndpoint(reqCtx, origin)
-	destination = s.geocodeEndpoint(reqCtx, destination)
+	var geoWG sync.WaitGroup
+	geoWG.Add(2)
+	s.w.spawn(func() {
+		defer geoWG.Done()
+		origin = s.geocodeEndpoint(reqCtx, origin)
+	})
+	s.w.spawn(func() {
+		defer geoWG.Done()
+		destination = s.geocodeEndpoint(reqCtx, destination)
+	})
+	s.w.await(geoWG.Wait)
 	// If either end is a Mataró urban bus stop name without coordinates, attach its
 	// coordinates for the Catalonia-wide multimodal planner so trips from a Mataró
 	// stop (e.g. "Caminet") to anywhere in Catalonia find nearby Rodalies/interurban hubs.
@@ -2020,36 +2029,57 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	}
 	// Train & Catalonia interurban journeys, merged with the Mataró bus planner's below.
 	departMs, _ := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs()))
-	railItins, railEndsFound := s.railPlanFor(from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
-
-	err := tryJS(func() {
-		label := func(v any, nameKey string, raw any) any {
-			if o, ok := v.(*Obj); ok && truthy(o.Get("name")) {
-				return o.Get("name")
-			}
-			return or(qv(q, nameKey), raw)
+	label := func(v any, nameKey string, raw any) any {
+		if o, ok := v.(*Obj); ok && truthy(o.Get("name")) {
+			return o.Get("name")
 		}
-		plan, perr := s.router.planJourney(s.w, origin, destination, planOptions{
-			originName:     label(origin, "fromName", from),
-			destName:       label(destination, "toName", to),
-			preference:     or(qv(q, "preference"), "fastest"),
-			walkingSpeed:   qv(q, "walkingSpeed"),
-			maxWalkingDist: qv(q, "maxWalkingDistance"),
-			departureTime:  or(or(qv(q, "departureTime"), qv(q, "time")), nil),
-			departureDate:  or(or(qv(q, "departureDate"), qv(q, "date")), nil),
-			avisos:         s.w.tracker.avisosList(),
-		})
-		if perr != nil {
-			panic(perr)
-		}
-		mergeRailItineraries(plan, railItins, jsString(or(qv(q, "preference"), "fastest")))
-		if !truthy(plan.Get("success")) && railEndsFound {
-			plan.Set("success", true)
-			plan.Delete("error")
-			plan.Set("itineraries", []any{})
-		}
-		res.json(plan)
+		return or(qv(q, nameKey), raw)
+	}
+	var (
+		railItins     []any
+		railEndsFound bool
+		plan          *Obj
+		busErr        error
+		planWG        sync.WaitGroup
+	)
+	planWG.Add(2)
+	s.w.spawn(func() {
+		defer planWG.Done()
+		railItins, railEndsFound = s.railPlanFor(from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
 	})
+	s.w.spawn(func() {
+		defer planWG.Done()
+		busErr = tryJS(func() {
+			p, perr := s.router.planJourney(s.w, origin, destination, planOptions{
+				originName:     label(origin, "fromName", from),
+				destName:       label(destination, "toName", to),
+				preference:     or(qv(q, "preference"), "fastest"),
+				walkingSpeed:   qv(q, "walkingSpeed"),
+				maxWalkingDist: qv(q, "maxWalkingDistance"),
+				departureTime:  or(or(qv(q, "departureTime"), qv(q, "time")), nil),
+				departureDate:  or(or(qv(q, "departureDate"), qv(q, "date")), nil),
+				avisos:         s.w.tracker.avisosList(),
+			})
+			if perr != nil {
+				panic(perr)
+			}
+			plan = p
+		})
+	})
+	s.w.await(planWG.Wait)
+
+	err := busErr
+	if err == nil {
+		err = tryJS(func() {
+			mergeRailItineraries(plan, railItins, jsString(or(qv(q, "preference"), "fastest")))
+			if !truthy(plan.Get("success")) && railEndsFound {
+				plan.Set("success", true)
+				plan.Delete("error")
+				plan.Set("itineraries", []any{})
+			}
+			res.json(plan)
+		})
+	}
 	if err != nil {
 		var jp *jsPanic
 		if errors.As(err, &jp) {

@@ -8,10 +8,12 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -894,6 +896,125 @@ func finiteOffset(m *Obj, id string) (float64, bool) {
 	return v, ok && isFinite(v)
 }
 
+const (
+	plannerBoardConcurrency = 6
+	plannerShortlistLimit   = 8
+	plannerWalkConcurrency  = 3
+)
+
+func approximateWalk(from, to []float64, speed float64) (*walkResult, error) {
+	if !validLatLon(from) || !validLatLon(to) || !isFinite(speed) || speed <= 0 {
+		return nil, errInvalidWalk
+	}
+	distance := distM(from[0], from[1], to[0], to[1])
+	return &walkResult{
+		distanceMeters:  jsRound(distance),
+		durationSeconds: math.Ceil(distance / speed * 60),
+		polyline:        []any{latLonArr(from), latLonArr(to)},
+		source:          "approximate",
+		approximate:     true,
+	}, nil
+}
+
+func applyWalkResult(wo *Obj, res *walkResult) float64 {
+	under := res.distanceMeters < 30
+	wm, ds := 0.0, 0.0
+	if !under {
+		wm = math.Ceil(res.durationSeconds / 60)
+		ds = res.durationSeconds
+	}
+	wo.Spread(res.toObj())
+	wo.Set("durationSeconds", ds)
+	wo.Set("walkingMinutes", wm)
+	return res.distanceMeters
+}
+
+func walkLegKey(from, to []float64) string {
+	return fmt.Sprintf("%.5f,%.5f->%.5f,%.5f", from[0], from[1], to[0], to[1])
+}
+
+func itineraryLineSignature(it *Obj) string {
+	legs := it.Arr("legs")
+	parts := make([]string, len(legs))
+	for i, lr := range legs {
+		parts[i] = lr.(*Obj).Str("lineId")
+	}
+	return strings.Join(parts, "->")
+}
+
+func shortlistCandidates(sorted []*Obj, limit int) []*Obj {
+	if len(sorted) == 0 || limit <= 0 {
+		return nil
+	}
+	shortlist := make([]*Obj, 0, limit)
+	sigs := map[string]bool{}
+	sawDirect := false
+	for _, it := range sorted {
+		sig := itineraryLineSignature(it)
+		if sigs[sig] {
+			continue
+		}
+		sigs[sig] = true
+		if it.Num("transfersCount") <= 0 {
+			sawDirect = true
+		}
+		shortlist = append(shortlist, it)
+		if len(shortlist) == limit {
+			break
+		}
+	}
+	// Preserve at least one direct candidate for final selection's !sawDirect rule
+	// if all top-K distinct signatures happened to be transfers.
+	if !sawDirect {
+		addedDirect := 0
+		for _, it := range sorted {
+			if it.Num("transfersCount") > 0 {
+				continue
+			}
+			sig := itineraryLineSignature(it)
+			if sigs[sig] {
+				continue
+			}
+			sigs[sig] = true
+			shortlist = append(shortlist, it)
+			addedDirect++
+			if addedDirect >= 2 {
+				break
+			}
+		}
+	}
+	return shortlist
+}
+
+func selectFinalItineraries(sorted []*Obj) []*Obj {
+	var selected []*Obj
+	sigs := map[string]bool{}
+	sawTransfer, sawDirect := false, false
+	for _, it := range sorted {
+		sig := itineraryLineSignature(it)
+		if sigs[sig] {
+			continue
+		}
+		if it.Num("transfersCount") > 0 {
+			if !sawDirect && len(selected) >= 2 {
+				continue
+			}
+			if sawTransfer && len(selected) >= 3 {
+				continue
+			}
+			sawTransfer = true
+		} else {
+			sawDirect = true
+		}
+		sigs[sig] = true
+		selected = append(selected, it)
+		if len(selected) == 4 {
+			break
+		}
+	}
+	return selected
+}
+
 func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planOptions) ([]*Obj, error) {
 	var activeAvisos []any
 	if l, ok := opt.avisos.([]any); ok {
@@ -929,7 +1050,6 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 	if !truthyNum(maxWalk) {
 		maxWalk = 2000
 	}
-	var results []*Obj
 	scheduleBoards := map[string][]timelineDep{}
 	startDay := getDateComponents(int64(start))
 	serviceDays := make([]DateComponents, 3)
@@ -944,6 +1064,13 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 	configs := map[string]*DirSchedule{}
 	walkFields := []string{"walkToFirstStop", "transferWalk", "walkFromLastStop"}
 
+	// Stage 1: Apply straight-line heuristic walking estimates and filter by maxWalk.
+	type walkCandidate struct {
+		itin             *Obj
+		walkMeters       float64
+		origLegFallbacks []float64
+	}
+	filtered := make([]walkCandidate, 0, len(candidates))
 	for _, itin := range candidates {
 		walkMeters := 0.0
 		for _, field := range walkFields {
@@ -959,26 +1086,90 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				}
 				continue
 			}
-			var res *walkResult
-			var werr error
-			w.await(func() { res, werr = walkRouter.route(from, to, speed, budget) })
+			res, werr := approximateWalk(from, to, speed)
 			if werr != nil {
 				return nil, werr
 			}
-			under := res.distanceMeters < 30
-			wm, ds := 0.0, 0.0
-			if !under {
-				wm = math.Ceil(res.durationSeconds / 60)
-				ds = res.durationSeconds
-			}
-			wo.Spread(res.toObj())
-			wo.Set("durationSeconds", ds)
-			wo.Set("walkingMinutes", wm)
-			walkMeters += res.distanceMeters
+			walkMeters += applyWalkResult(wo, res)
 		}
 		if walkMeters > maxWalk {
 			continue
 		}
+		legs := itin.Arr("legs")
+		origFallbacks := make([]float64, len(legs))
+		for i, lr := range legs {
+			origFallbacks[i] = fallbackRideSec(lr.(*Obj))
+		}
+		filtered = append(filtered, walkCandidate{
+			itin:             itin,
+			walkMeters:       walkMeters,
+			origLegFallbacks: origFallbacks,
+		})
+	}
+
+	// Stage 2: Prefetch unique live SIRI departure boards with bounded concurrency.
+	if live && trk != nil && len(filtered) > 0 {
+		type boardReq struct {
+			key, fromID, lineID, direction string
+		}
+		var boardReqs []boardReq
+		seenBoards := map[string]bool{}
+		for _, fc := range filtered {
+			for _, lr := range fc.itin.Arr("legs") {
+				leg := lr.(*Obj)
+				lineID := leg.Str("lineId")
+				direction := leg.Str("direction")
+				fromID := leg.ObjAt("fromStop").Str("id")
+				boardKey := lineID + "/" + direction + "/" + fromID
+				if seenBoards[boardKey] {
+					continue
+				}
+				seenBoards[boardKey] = true
+				boardReqs = append(boardReqs, boardReq{
+					key:       boardKey,
+					fromID:    fromID,
+					lineID:    lineID,
+					direction: direction,
+				})
+			}
+		}
+		if len(boardReqs) > 0 {
+			fetched := make([]*Obj, len(boardReqs))
+			if w != nil {
+				workers := len(boardReqs)
+				if workers > plannerBoardConcurrency {
+					workers = plannerBoardConcurrency
+				}
+				nextIdx := 0
+				var bwg sync.WaitGroup
+				bwg.Add(workers)
+				for i := 0; i < workers; i++ {
+					w.spawn(func() {
+						defer bwg.Done()
+						for {
+							if nextIdx >= len(boardReqs) {
+								return
+							}
+							idx := nextIdx
+							nextIdx++
+							req := boardReqs[idx]
+							fetched[idx] = safeStopDepartures(trk, req.fromID, req.lineID, req.direction)
+						}
+					})
+				}
+				w.await(bwg.Wait)
+			} else {
+				for i, req := range boardReqs {
+					fetched[i] = safeStopDepartures(trk, req.fromID, req.lineID, req.direction)
+				}
+			}
+			for i, req := range boardReqs {
+				boards[req.key] = fetched[i]
+			}
+		}
+	}
+
+	evalTimeline := func(itin *Obj, walkMeters float64, origFallbacks []float64) bool {
 		cursor := start + durationSecondsOf(objField(itin, "walkToFirstStop"))*1000
 		feasible := true
 		rideSeconds, waitSeconds := 0.0, 0.0
@@ -1006,11 +1197,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				configs[configKey] = cfg
 			}
 			if live && trk != nil {
-				board, ok := boards[boardKey]
-				if !ok {
-					board = safeStopDepartures(trk, fromID, lineID, direction)
-					boards[boardKey] = board
-				}
+				board := boards[boardKey]
 				var list []any
 				if board != nil {
 					list, _ = board.Get("departures").([]any)
@@ -1119,6 +1306,10 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			if legDirStr == "" {
 				legDirStr = "null"
 			}
+			legFallbackSec := fallbackRideSec(leg)
+			if index < len(origFallbacks) {
+				legFallbackSec = origFallbacks[index]
+			}
 			legDuration := func(dep timelineDep) float64 {
 				dt := dep.dayType
 				if dt == "" {
@@ -1137,7 +1328,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				if okF && okT && to > fo {
 					return to - fo
 				}
-				return fallbackRideSec(leg)
+				return legFallbackSec
 			}
 			cancelledAt := func(at float64, stopID string) bool {
 				canc := cancellationsAt(lineID, at)
@@ -1208,7 +1399,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			case hasOffsets:
 				duration = to - fo
 			default:
-				duration = fallbackRideSec(leg)
+				duration = legFallbackSec
 			}
 			wait := (departure.at - cursor) / 1000
 			waitSeconds += wait
@@ -1240,11 +1431,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			cursor = departure.at + duration*1000
 		}
 		if !feasible {
-			continue
+			return false
 		}
 		cursor += durationSecondsOf(objField(itin, "walkFromLastStop")) * 1000
 		if cursor > horizon {
-			continue
+			return false
 		}
 		walkSeconds := 0.0
 		for _, f := range walkFields {
@@ -1331,7 +1522,17 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 		itin.Set("plannedDepartureTime", or(opt.departureTime, nil))
 		itin.Set("plannedDepartureDate", or(opt.departureDate, nil))
 		itin.Set("timingSource", source)
-		results = append(results, itin)
+		return true
+	}
+
+	// Stage 3: Evaluate timelines with heuristic walks and rank candidates.
+	var results []*Obj
+	fallbacksByItin := make(map[*Obj][]float64, len(filtered))
+	for _, fc := range filtered {
+		if evalTimeline(fc.itin, fc.walkMeters, fc.origLegFallbacks) {
+			results = append(results, fc.itin)
+			fallbacksByItin[fc.itin] = fc.origLegFallbacks
+		}
 	}
 
 	wt, ok := planWeights[jsString(opt.preference)]
@@ -1360,36 +1561,110 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 		return a.Num("walkingDistanceMeters") - b.Num("walkingDistanceMeters")
 	}
 	sort.SliceStable(results, func(i, j int) bool { return cmp(results[i], results[j]) < 0 })
-	var selected []*Obj
-	sigs := map[string]bool{}
-	sawTransfer, sawDirect := false, false
-	for _, it := range results {
-		var parts []string
-		for _, lr := range it.Arr("legs") {
-			parts = append(parts, lr.(*Obj).Str("lineId"))
+
+	// Stage 4: Prune to top-K shortlist and route unique walking legs concurrently.
+	shortlist := shortlistCandidates(results, plannerShortlistLimit)
+	if walkRouter.url != "" && len(shortlist) > 0 {
+		type walkLegReq struct {
+			key      string
+			from, to []float64
 		}
-		sig := strings.Join(parts, "->")
-		if sigs[sig] {
-			continue
-		}
-		if it.Num("transfersCount") > 0 {
-			if !sawDirect && len(selected) >= 2 {
-				continue
+		var walkReqs []walkLegReq
+		seenWalks := map[string]bool{}
+		for _, itin := range shortlist {
+			for _, field := range walkFields {
+				wo := objField(itin, field)
+				if wo == nil {
+					continue
+				}
+				from, _ := wo.Get("from").([]float64)
+				to, _ := wo.Get("to").([]float64)
+				if len(from) < 2 || len(to) < 2 {
+					continue
+				}
+				key := walkLegKey(from, to)
+				if seenWalks[key] {
+					continue
+				}
+				seenWalks[key] = true
+				walkReqs = append(walkReqs, walkLegReq{key: key, from: from, to: to})
 			}
-			if sawTransfer && len(selected) >= 3 {
-				continue
-			}
-			sawTransfer = true
-		} else {
-			sawDirect = true
 		}
-		sigs[sig] = true
-		selected = append(selected, it)
-		if len(selected) == 4 {
-			break
+		if len(walkReqs) > 0 {
+			routed := make([]*walkResult, len(walkReqs))
+			routeErrs := make([]error, len(walkReqs))
+			runWalkBatch := func() {
+				workers := len(walkReqs)
+				if workers > plannerWalkConcurrency {
+					workers = plannerWalkConcurrency
+				}
+				jobs := make(chan int, len(walkReqs))
+				for i := range walkReqs {
+					jobs <- i
+				}
+				close(jobs)
+				var wwg sync.WaitGroup
+				wwg.Add(workers)
+				for i := 0; i < workers; i++ {
+					go func() {
+						defer wwg.Done()
+						for idx := range jobs {
+							req := walkReqs[idx]
+							routed[idx], routeErrs[idx] = walkRouter.route(req.from, req.to, speed, budget)
+						}
+					}()
+				}
+				wwg.Wait()
+			}
+			if w != nil {
+				w.await(runWalkBatch)
+			} else {
+				runWalkBatch()
+			}
+			routedByKey := make(map[string]*walkResult, len(walkReqs))
+			for i, req := range walkReqs {
+				if routeErrs[i] != nil {
+					return nil, routeErrs[i]
+				}
+				routedByKey[req.key] = routed[i]
+			}
+
+			// Stage 5: Apply routed walks, re-check maxWalk, recompute timelines, and re-sort.
+			refined := make([]*Obj, 0, len(shortlist))
+			for _, itin := range shortlist {
+				walkMeters := 0.0
+				for _, field := range walkFields {
+					wo := objField(itin, field)
+					if wo == nil {
+						continue
+					}
+					from, _ := wo.Get("from").([]float64)
+					to, _ := wo.Get("to").([]float64)
+					if len(from) < 2 || len(to) < 2 {
+						if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
+							walkMeters += dm
+						}
+						continue
+					}
+					if res, ok := routedByKey[walkLegKey(from, to)]; ok && res != nil {
+						walkMeters += applyWalkResult(wo, res)
+					} else if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
+						walkMeters += dm
+					}
+				}
+				if walkMeters > maxWalk {
+					continue
+				}
+				if evalTimeline(itin, walkMeters, fallbacksByItin[itin]) {
+					refined = append(refined, itin)
+				}
+			}
+			sort.SliceStable(refined, func(i, j int) bool { return cmp(refined[i], refined[j]) < 0 })
+			return selectFinalItineraries(refined), nil
 		}
 	}
-	return selected, nil
+
+	return selectFinalItineraries(results), nil
 }
 
 // safeStopDepartures is the live board, or nil when it fails.
