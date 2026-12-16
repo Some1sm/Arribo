@@ -114,16 +114,172 @@ func (r *csvRow) get(col string) string {
 	return strings.TrimSpace(r.rec[idx])
 }
 
-func eachCSV(zf *zip.File, fn func(*csvRow) error) error {
+const (
+	gtfsMaxEntryBytes       = 256 << 20 // 256 MiB max uncompressed size per GTFS ZIP entry
+	gtfsMaxTotalBytes       = 512 << 20 // 512 MiB max aggregate uncompressed size across GTFS ZIP entries
+	gtfsMaxCompressionRatio = 100       // max uncompressed/compressed ratio for entries above gtfsRatioMinBytes
+	gtfsRatioMinBytes       = 1 << 20   // 1 MiB minimum uncompressed bytes before enforcing compression ratio
+)
+
+type gtfsZipLimits struct {
+	maxEntryBytes int64
+	maxTotalBytes int64
+	maxRatio      uint64
+	ratioMinBytes uint64
+}
+
+var defaultGTFSZipLimits = gtfsZipLimits{
+	maxEntryBytes: gtfsMaxEntryBytes,
+	maxTotalBytes: gtfsMaxTotalBytes,
+	maxRatio:      gtfsMaxCompressionRatio,
+	ratioMinBytes: gtfsRatioMinBytes,
+}
+
+func exceedsCompressionRatio(uncompressed, compressed, maxRatio, minBytes uint64) bool {
+	if maxRatio == 0 || uncompressed <= minBytes {
+		return false
+	}
+	if compressed == 0 {
+		return true
+	}
+	if compressed >= uncompressed {
+		return false
+	}
+	if compressed > math.MaxUint64/maxRatio {
+		return false
+	}
+	return uncompressed > compressed*maxRatio
+}
+
+func validateGTFSZipEntries(limits gtfsZipLimits, files ...*zip.File) error {
+	seen := make(map[*zip.File]struct{}, len(files))
+	var total uint64
+	maxEntry := uint64(limits.maxEntryBytes)
+	maxTotal := uint64(limits.maxTotalBytes)
+	for _, zf := range files {
+		if zf == nil {
+			continue
+		}
+		if _, dup := seen[zf]; dup {
+			continue
+		}
+		seen[zf] = struct{}{}
+		u := zf.UncompressedSize64
+		c := zf.CompressedSize64
+		if u > maxEntry {
+			return fmt.Errorf("%s: uncompressed size %d exceeds limit of %d bytes", zf.Name, u, limits.maxEntryBytes)
+		}
+		if exceedsCompressionRatio(u, c, limits.maxRatio, limits.ratioMinBytes) {
+			return fmt.Errorf("%s: compression ratio exceeds limit of %dx (uncompressed=%d, compressed=%d)", zf.Name, limits.maxRatio, u, c)
+		}
+		if u > maxTotal-total {
+			return fmt.Errorf("%s: total uncompressed archive size exceeds limit of %d bytes", zf.Name, limits.maxTotalBytes)
+		}
+		total += u
+	}
+	return nil
+}
+
+// gtfsReadBudget tracks actual decompressed bytes across an import.
+// Unique archive entries are tracked by their maximum bytes read so multi-pass
+// imports (--bbox / routeFilter) do not double-count legitimate re-reads.
+type gtfsReadBudget struct {
+	limits       gtfsZipLimits
+	entryMaxRead map[*zip.File]int64
+	totalRead    int64
+}
+
+func newGTFSReadBudget(limits gtfsZipLimits) *gtfsReadBudget {
+	return &gtfsReadBudget{
+		limits:       limits,
+		entryMaxRead: make(map[*zip.File]int64),
+	}
+}
+
+type boundedZipReader struct {
+	zf        *zip.File
+	budget    *gtfsReadBudget
+	lr        io.Reader
+	prevMax   int64
+	entryRead int64
+}
+
+func (b *gtfsReadBudget) wrap(zf *zip.File, rc io.Reader) io.Reader {
+	prevMax := b.entryMaxRead[zf]
+	readLimit := b.limits.maxEntryBytes
+	remTotal := b.limits.maxTotalBytes - b.totalRead
+	if remTotal < 0 {
+		remTotal = 0
+	}
+	if prevMax <= math.MaxInt64-remTotal {
+		if totalCap := prevMax + remTotal; totalCap < readLimit {
+			readLimit = totalCap
+		}
+	}
+	if b.limits.maxRatio > 0 {
+		ratioCap := b.limits.ratioMinBytes
+		if c := zf.CompressedSize64; c > 0 {
+			if c > math.MaxUint64/b.limits.maxRatio {
+				ratioCap = math.MaxUint64
+			} else if prod := c * b.limits.maxRatio; prod > ratioCap {
+				ratioCap = prod
+			}
+		}
+		if ratioCap < uint64(readLimit) {
+			readLimit = int64(ratioCap)
+		}
+	}
+	return &boundedZipReader{
+		zf:      zf,
+		budget:  b,
+		lr:      io.LimitReader(rc, readLimit+1),
+		prevMax: prevMax,
+	}
+}
+
+func (r *boundedZipReader) checkLimits() error {
+	if r.entryRead > r.budget.limits.maxEntryBytes {
+		return fmt.Errorf("uncompressed size exceeds limit of %d bytes", r.budget.limits.maxEntryBytes)
+	}
+	if r.budget.totalRead > r.budget.limits.maxTotalBytes {
+		return fmt.Errorf("total uncompressed archive size exceeds limit of %d bytes", r.budget.limits.maxTotalBytes)
+	}
+	if exceedsCompressionRatio(uint64(r.entryRead), r.zf.CompressedSize64, r.budget.limits.maxRatio, r.budget.limits.ratioMinBytes) {
+		return fmt.Errorf("compression ratio exceeds limit of %dx (read=%d, compressed=%d)", r.budget.limits.maxRatio, r.entryRead, r.zf.CompressedSize64)
+	}
+	return nil
+}
+
+func (r *boundedZipReader) Read(p []byte) (int, error) {
+	n, err := r.lr.Read(p)
+	if n > 0 {
+		r.entryRead += int64(n)
+		if r.entryRead > r.prevMax {
+			delta := r.entryRead - r.prevMax
+			r.budget.totalRead += delta
+			r.prevMax = r.entryRead
+			r.budget.entryMaxRead[r.zf] = r.prevMax
+		}
+		if limitErr := r.checkLimits(); limitErr != nil {
+			return 0, limitErr
+		}
+	}
+	return n, err
+}
+
+func eachCSV(zf *zip.File, budget *gtfsReadBudget, fn func(*csvRow) error) error {
 	if zf == nil {
 		return nil
+	}
+	if budget == nil {
+		budget = newGTFSReadBudget(defaultGTFSZipLimits)
 	}
 	rc, err := zf.Open()
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	cr := csv.NewReader(rc)
+	cr := csv.NewReader(budget.wrap(zf, rc))
 	cr.FieldsPerRecord, cr.LazyQuotes = -1, true
 	headers, err := cr.Read()
 	if err == io.EOF {
@@ -235,6 +391,10 @@ func importGTFS(agencyID, zipPath, outPath string, bbox *bboxFilter, bboxStr str
 }
 
 func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, bbox *bboxFilter, bboxStr, routeFilter string) error {
+	return importGTFSContextWithLimits(ctx, agencyID, zipPath, outPath, bbox, bboxStr, routeFilter, defaultGTFSZipLimits)
+}
+
+func importGTFSContextWithLimits(ctx context.Context, agencyID, zipPath, outPath string, bbox *bboxFilter, bboxStr, routeFilter string, limits gtfsZipLimits) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -256,6 +416,10 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 	if calFile == nil && calDatesFile == nil {
 		return fmt.Errorf("missing calendar: requires calendar.txt or calendar_dates.txt")
 	}
+	if err := validateGTFSZipEntries(limits, stopsFile, routesFile, tripsFile, stopTimesFile, calFile, calDatesFile, agencyFile, freqFile, shapesFile, feedInfoFile); err != nil {
+		return fmt.Errorf("zip limits: %w", err)
+	}
+	budget := newGTFSReadBudget(limits)
 
 	tmpPath := outPath + ".tmp"
 	_ = os.Remove(tmpPath)
@@ -331,7 +495,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 
 	if routeFilter != "" {
 		keptRouteIDs, keptGtfsAgencyIDs = make(idSet), make(idSet)
-		if err := eachCSV(routesFile, func(r *csvRow) error {
+		if err := eachCSV(routesFile, budget, func(r *csvRow) error {
 			rid, gid := r.get("route_id"), r.get("agency_id")
 			if rid != "" && matchGtfsRouteFilter(routeFilter, gid, rid) {
 				keptRouteIDs[rid] = struct{}{}
@@ -344,7 +508,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 			return err
 		}
 		keptTripIDs, keptServiceIDs, keptShapeIDs = make(idSet), make(idSet), make(idSet)
-		if err := eachCSV(tripsFile, func(r *csvRow) error {
+		if err := eachCSV(tripsFile, budget, func(r *csvRow) error {
 			tid, rid := r.get("trip_id"), r.get("route_id")
 			if tid != "" && keptRouteIDs.has(rid) {
 				keptTripIDs[tid] = struct{}{}
@@ -353,7 +517,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		}); err != nil {
 			return err
 		}
-		if err := eachCSV(stopsFile, func(r *csvRow) error {
+		if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
 			id := r.get("stop_id")
 			if p := r.get("parent_station"); id != "" && p != "" {
 				parentOf[id] = p
@@ -366,7 +530,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 
 	if bbox != nil {
 		insideStops := make(map[string]bool)
-		if err := eachCSV(stopsFile, func(r *csvRow) error {
+		if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
 			id := r.get("stop_id")
 			lat, ok1 := parseFloat(r.get("stop_lat"))
 			lon, ok2 := parseFloat(r.get("stop_lon"))
@@ -385,7 +549,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		}
 
 		bboxTrips := make(idSet)
-		if err := eachCSV(stopTimesFile, func(r *csvRow) error {
+		if err := eachCSV(stopTimesFile, budget, func(r *csvRow) error {
 			tid, sid := r.get("trip_id"), r.get("stop_id")
 			if tid != "" && sid != "" && insideStops[sid] && (keptTripIDs == nil || keptTripIDs.has(tid)) {
 				bboxTrips[tid] = struct{}{}
@@ -398,7 +562,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		keptRouteIDs, keptServiceIDs, keptShapeIDs, keptGtfsAgencyIDs = make(idSet), make(idSet), make(idSet), make(idSet)
 	}
 
-	if err := eachCSV(tripsFile, func(r *csvRow) error {
+	if err := eachCSV(tripsFile, budget, func(r *csvRow) error {
 		id, rid, sid := r.get("trip_id"), r.get("route_id"), r.get("service_id")
 		if id == "" || rid == "" || sid == "" {
 			skipped["trips"]++
@@ -431,7 +595,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 	}
 
 	usedStopIDs := make(idSet)
-	if err := eachCSV(stopTimesFile, func(r *csvRow) error {
+	if err := eachCSV(stopTimesFile, budget, func(r *csvRow) error {
 		tid, sid := r.get("trip_id"), r.get("stop_id")
 		seq, ok := parseInt(r.get("stop_sequence"))
 		if tid == "" || sid == "" || !ok {
@@ -482,7 +646,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		}
 	}
 
-	if err := eachCSV(stopsFile, func(r *csvRow) error {
+	if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
 		id := r.get("stop_id")
 		lat, ok1 := parseFloat(r.get("stop_lat"))
 		lon, ok2 := parseFloat(r.get("stop_lon"))
@@ -510,7 +674,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 	}
 
 	seenGencatShort := map[string]bool{}
-	if err := eachCSV(routesFile, func(r *csvRow) error {
+	if err := eachCSV(routesFile, budget, func(r *csvRow) error {
 		id := r.get("route_id")
 		rt, ok := parseInt(r.get("route_type"))
 		if id == "" || !ok {
@@ -541,7 +705,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		return fmt.Errorf("routes: %w", err)
 	}
 
-	if err := eachCSV(agencyFile, func(r *csvRow) error {
+	if err := eachCSV(agencyFile, budget, func(r *csvRow) error {
 		name := r.get("agency_name")
 		if name == "" {
 			skipped["agencies"]++
@@ -561,7 +725,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		return fmt.Errorf("agency: %w", err)
 	}
 
-	if err := eachCSV(calFile, func(r *csvRow) error {
+	if err := eachCSV(calFile, budget, func(r *csvRow) error {
 		id, sd, ed := r.get("service_id"), r.get("start_date"), r.get("end_date")
 		if id == "" || sd == "" || ed == "" {
 			skipped["calendar"]++
@@ -586,7 +750,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		return fmt.Errorf("calendar: %w", err)
 	}
 
-	if err := eachCSV(calDatesFile, func(r *csvRow) error {
+	if err := eachCSV(calDatesFile, budget, func(r *csvRow) error {
 		id, d := r.get("service_id"), r.get("date")
 		et, ok := parseInt(r.get("exception_type"))
 		if id == "" || d == "" || !ok {
@@ -603,7 +767,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		return fmt.Errorf("calendar_dates: %w", err)
 	}
 
-	if err := eachCSV(freqFile, func(r *csvRow) error {
+	if err := eachCSV(freqFile, budget, func(r *csvRow) error {
 		id, hwStr := r.get("trip_id"), r.get("headway_secs")
 		hw, ok := parseInt(hwStr)
 		startSec, err1 := parseGTFSTime(r.get("start_time"))
@@ -631,7 +795,7 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 		return fmt.Errorf("frequencies: %w", err)
 	}
 
-	if err := eachCSV(shapesFile, func(r *csvRow) error {
+	if err := eachCSV(shapesFile, budget, func(r *csvRow) error {
 		id := r.get("shape_id")
 		seq, ok1 := parseInt(r.get("shape_pt_sequence"))
 		lat, ok2 := parseFloat(r.get("shape_pt_lat"))
@@ -651,12 +815,14 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 	}
 
 	var feedVersion, feedStartDate, feedEndDate string
-	_ = eachCSV(feedInfoFile, func(r *csvRow) error {
+	if err := eachCSV(feedInfoFile, budget, func(r *csvRow) error {
 		if feedVersion == "" && feedStartDate == "" && feedEndDate == "" {
 			feedVersion, feedStartDate, feedEndDate = r.get("feed_version"), r.get("feed_start_date"), r.get("feed_end_date")
 		}
 		return nil
-	})
+	}); err != nil {
+		return fmt.Errorf("feed_info: %w", err)
+	}
 
 	tableNames := []string{"agencies", "routes", "stops", "trips", "stop_times", "calendar", "calendar_dates", "frequencies", "shapes"}
 	meta := [][2]string{

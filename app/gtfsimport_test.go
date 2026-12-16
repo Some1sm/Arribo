@@ -2,8 +2,10 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -832,5 +834,267 @@ func TestGtfsImport_StopCodeAndLegacyFallback(t *testing.T) {
 	}
 	if len(legacyStops) != 2 || legacyStops[0].StopCode != "" || legacyStops[1].StopCode != "" {
 		t.Errorf("unexpected legacy stops: %+v", legacyStops)
+	}
+}
+
+// patchZipCentralDirUncompressedSize rewrites the 32-bit UncompressedSize in
+// the central directory header for entryName so zip.OpenReader sees a spoofed
+// UncompressedSize64 while the deflate stream still expands to its real size.
+func patchZipCentralDirUncompressedSize(t *testing.T, zipPath, entryName string, fakeSize uint32) {
+	t.Helper()
+	data, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+	sig := []byte{0x50, 0x4b, 0x01, 0x02} // central directory file header signature
+	patched := false
+	for i := 0; i <= len(data)-46; i++ {
+		if !bytes.Equal(data[i:i+4], sig) {
+			continue
+		}
+		nameLen := int(binary.LittleEndian.Uint16(data[i+28 : i+30]))
+		if i+46+nameLen <= len(data) && string(data[i+46:i+46+nameLen]) == entryName {
+			binary.LittleEndian.PutUint32(data[i+24:i+28], fakeSize)
+			patched = true
+			break
+		}
+	}
+	if !patched {
+		t.Fatalf("central directory entry %q not found in %s", entryName, zipPath)
+	}
+	if err := os.WriteFile(zipPath, data, 0o644); err != nil {
+		t.Fatalf("write patched zip: %v", err)
+	}
+}
+
+func TestGtfsImport_ZipBombRatioRejected(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "bomb.zip")
+	outDB := filepath.Join(tmpDir, "out.db")
+
+	feed := baseValidFeed()
+	// ~3 MiB of highly repetitive rows compresses to a few KiB (>100x ratio).
+	row := "S1," + strings.Repeat("A", 10000) + ",41.54,2.44\n"
+	var sb strings.Builder
+	sb.WriteString("stop_id,stop_name,stop_lat,stop_lon\n")
+	for i := 0; i < 300; i++ {
+		sb.WriteString(row)
+	}
+	feed["stops.txt"] = sb.String()
+	writeTestZip(t, zipPath, feed)
+
+	if fi, err := os.Stat(zipPath); err != nil || fi.Size() >= 1<<20 {
+		t.Fatalf("expected sub-1 MiB compressed bomb zip, err=%v size=%d", err, fi.Size())
+	}
+
+	if code := runGtfsImport([]string{"test_agency", zipPath, outDB, "--bbox", "0,1,0,1"}); code != 2 {
+		t.Fatalf("expected exit code 2 for zip bomb, got %d", code)
+	}
+	if _, err := os.Stat(outDB); !os.IsNotExist(err) {
+		t.Errorf("expected %s to not exist after zip bomb rejection", outDB)
+	}
+	if _, err := os.Stat(outDB + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("expected %s.tmp to not exist after zip bomb rejection", outDB)
+	}
+
+	err := importGTFS("test_agency", zipPath, outDB, nil, "")
+	if err == nil || !strings.Contains(err.Error(), "compression ratio") {
+		t.Fatalf("expected compression ratio error, got %v", err)
+	}
+}
+
+func TestGtfsImport_ZipBombSpoofedHeaderCaughtDuringStream(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "spoofed_bomb.zip")
+	outDB := filepath.Join(tmpDir, "out.db")
+
+	feed := baseValidFeed()
+	row := "S1," + strings.Repeat("A", 10000) + ",41.54,2.44\n"
+	var sb strings.Builder
+	sb.WriteString("stop_id,stop_name,stop_lat,stop_lon\n")
+	for i := 0; i < 300; i++ {
+		sb.WriteString(row)
+	}
+	feed["stops.txt"] = sb.String()
+	writeTestZip(t, zipPath, feed)
+
+	// 1. Direct streaming enforcement in eachCSV (bypassing validateGTFSZipEntries):
+	// boundedZipReader must abort on compression ratio and per-entry size limits.
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	stopsFile := findZipFile(&zr.Reader, "stops.txt")
+	if err := eachCSV(stopsFile, newGTFSReadBudget(defaultGTFSZipLimits), func(*csvRow) error { return nil }); err == nil || !strings.Contains(err.Error(), "compression ratio") {
+		zr.Close()
+		t.Fatalf("expected eachCSV streaming compression ratio error, got %v", err)
+	}
+	if err := eachCSV(stopsFile, newGTFSReadBudget(gtfsZipLimits{maxEntryBytes: 1024, maxTotalBytes: 1 << 20}), func(*csvRow) error { return nil }); err == nil || !strings.Contains(err.Error(), "uncompressed size") {
+		zr.Close()
+		t.Fatalf("expected eachCSV streaming per-entry size error, got %v", err)
+	}
+	zr.Close()
+
+	// 2. Spoof central directory UncompressedSize to 100 bytes so metadata check
+	// passes; streaming must still reject the archive and leave no DB behind.
+	patchZipCentralDirUncompressedSize(t, zipPath, "stops.txt", 100)
+
+	if err := importGTFS("test_agency", zipPath, outDB, nil, ""); err == nil {
+		t.Fatal("expected error for spoofed header zip bomb, got nil")
+	}
+	if _, err := os.Stat(outDB); !os.IsNotExist(err) {
+		t.Errorf("expected %s to not exist after spoofed zip bomb rejection", outDB)
+	}
+	if _, err := os.Stat(outDB + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("expected %s.tmp to not exist after spoofed zip bomb rejection", outDB)
+	}
+
+	// 3. Also verify a spoofed feed_info.txt aborts the import instead of being ignored.
+	zipPath2 := filepath.Join(tmpDir, "spoofed_feed_info.zip")
+	outDB2 := filepath.Join(tmpDir, "out2.db")
+	feed2 := baseValidFeed()
+	var fiBuf strings.Builder
+	fiBuf.WriteString("feed_publisher_name,feed_version,feed_start_date,feed_end_date\n")
+	fiRow := "Pub," + strings.Repeat("V", 10000) + ",20260101,20261231\n"
+	for i := 0; i < 300; i++ {
+		fiBuf.WriteString(fiRow)
+	}
+	feed2["feed_info.txt"] = fiBuf.String()
+	writeTestZip(t, zipPath2, feed2)
+	patchZipCentralDirUncompressedSize(t, zipPath2, "feed_info.txt", 100)
+
+	if err := importGTFS("test_agency", zipPath2, outDB2, nil, ""); err == nil {
+		t.Fatal("expected spoofed feed_info.txt to fail import, got nil")
+	}
+	if _, err := os.Stat(outDB2); !os.IsNotExist(err) {
+		t.Errorf("expected %s to not exist after spoofed feed_info rejection", outDB2)
+	}
+}
+
+func TestGtfsImport_ZipEntryTotalLimitsAndMultiPassBudget(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "valid.zip")
+	feed := baseValidFeed()
+	writeTestZip(t, zipPath, feed)
+
+	var totalBytes int64
+	var maxEntry int64
+	for _, content := range feed {
+		n := int64(len(content))
+		totalBytes += n
+		if n > maxEntry {
+			maxEntry = n
+		}
+	}
+
+	// 1. Per-entry limit exceeded (metadata check).
+	outEntry := filepath.Join(tmpDir, "entry_fail.db")
+	err := importGTFSContextWithLimits(context.Background(), "test_agency", zipPath, outEntry, nil, "", "", gtfsZipLimits{
+		maxEntryBytes: maxEntry - 1,
+		maxTotalBytes: totalBytes * 10,
+	})
+	if err == nil || !strings.Contains(err.Error(), "uncompressed size") {
+		t.Fatalf("expected per-entry size limit error, got %v", err)
+	}
+	if _, err := os.Stat(outEntry); !os.IsNotExist(err) {
+		t.Errorf("expected %s to not exist", outEntry)
+	}
+
+	// 2. Total archive limit exceeded across entries (metadata check).
+	outTotal := filepath.Join(tmpDir, "total_fail.db")
+	err = importGTFSContextWithLimits(context.Background(), "test_agency", zipPath, outTotal, nil, "", "", gtfsZipLimits{
+		maxEntryBytes: maxEntry + 100,
+		maxTotalBytes: totalBytes - 1,
+	})
+	if err == nil || !strings.Contains(err.Error(), "total uncompressed archive size") {
+		t.Fatalf("expected total archive size limit error, got %v", err)
+	}
+	if _, err := os.Stat(outTotal); !os.IsNotExist(err) {
+		t.Errorf("expected %s to not exist", outTotal)
+	}
+
+	// 3. Multi-pass import (--bbox + routeFilter) succeeds when total budget equals
+	// exact unique archive uncompressed bytes (re-reads are not double-counted).
+	outMulti := filepath.Join(tmpDir, "multipass_ok.db")
+	bbox, err := parseBBox("41.50,41.60,2.40,2.50")
+	if err != nil {
+		t.Fatalf("parseBBox: %v", err)
+	}
+	err = importGTFSContextWithLimits(context.Background(), "test_agency", zipPath, outMulti, bbox, "41.50,41.60,2.40,2.50", "A1", gtfsZipLimits{
+		maxEntryBytes: maxEntry,
+		maxTotalBytes: totalBytes,
+	})
+	if err != nil {
+		t.Fatalf("expected multi-pass import within exact unique-entry budget to succeed, got %v", err)
+	}
+	if _, err := os.Stat(outMulti); err != nil {
+		t.Errorf("expected %s to exist: %v", outMulti, err)
+	}
+
+	// 4. Streaming aggregate total budget enforcement in eachCSV across entries.
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	defer zr.Close()
+	budget := newGTFSReadBudget(gtfsZipLimits{
+		maxEntryBytes: maxEntry + 100,
+		maxTotalBytes: totalBytes - 1,
+	})
+	var streamErr error
+	for _, zf := range zr.File {
+		if err := eachCSV(zf, budget, func(*csvRow) error { return nil }); err != nil {
+			streamErr = err
+			break
+		}
+	}
+	if streamErr == nil || !strings.Contains(streamErr.Error(), "total uncompressed archive size") {
+		t.Fatalf("expected streaming total archive size error, got %v", streamErr)
+	}
+}
+
+func TestGtfsImport_EmptyStoredEntryAndZeroCompressedGuard(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "stored_empty.zip")
+	outDB := filepath.Join(tmpDir, "out.db")
+
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatalf("create zip: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	for name, content := range baseValidFeed() {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		if _, err := io.WriteString(w, content); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	// Add an empty stored entry (CompressedSize64 == 0, UncompressedSize64 == 0).
+	if _, err := zw.CreateHeader(&zip.FileHeader{Name: "frequencies.txt", Method: zip.Store}); err != nil {
+		t.Fatalf("create stored frequencies.txt: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close file: %v", err)
+	}
+
+	if code := runGtfsImport([]string{"test_agency", zipPath, outDB}); code != 0 {
+		t.Fatalf("expected code 0 with empty stored entry, got %d", code)
+	}
+
+	if exceedsCompressionRatio(0, 0, gtfsMaxCompressionRatio, gtfsRatioMinBytes) {
+		t.Error("empty file must not trigger compression ratio limit")
+	}
+	if !exceedsCompressionRatio(gtfsRatioMinBytes+1, 0, gtfsMaxCompressionRatio, gtfsRatioMinBytes) {
+		t.Error("zero compressed size above min threshold must trigger compression ratio limit")
 	}
 }
