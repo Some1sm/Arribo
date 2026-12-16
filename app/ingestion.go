@@ -33,16 +33,20 @@ type openVisit struct {
 	passingAt      any // float64 or nil
 }
 
+const daemonStopTimeout = 4 * time.Second
+
 type IngestionDaemon struct {
 	w         *World
 	db        *HistoryDB
 	reports   *ReportCache
 	isRunning bool
-	stopping  bool
+	stopping  atomic.Bool
 
-	openVisits *JSMap // vehId -> *openVisit
-	stopCh     chan struct{}
-	timersMu   sync.Mutex
+	openVisits  *JSMap // vehId -> *openVisit
+	stopCh      chan struct{}
+	timersMu    sync.Mutex
+	wg          sync.WaitGroup
+	stopTimeout time.Duration
 
 	ipc              func(typ string, payload any)
 	lastFleetEmit    float64
@@ -91,12 +95,16 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 			if delay < 10*time.Millisecond {
 				delay = 10 * time.Millisecond
 			}
+			d.timersMu.Lock()
 			stop := d.stopCh
-			time.AfterFunc(delay, func() {
-				d.task(stop, func() {
-					d.fleetEmitPending = false
-					d.emitFleetUpdate()
-				})
+			d.timersMu.Unlock()
+			if d.stopping.Load() || stop == nil {
+				d.fleetEmitPending = false
+				return
+			}
+			d.after(stop, delay, func() {
+				d.fleetEmitPending = false
+				d.emitFleetUpdate()
 			})
 		}
 		return
@@ -127,6 +135,9 @@ func (d *IngestionDaemon) warnThrottled(key, message string) {
 func (d *IngestionDaemon) task(stop chan struct{}, fn func()) {
 	d.w.mu.Lock()
 	defer d.w.mu.Unlock()
+	if d.stopping.Load() || stop == nil {
+		return
+	}
 	select {
 	case <-stop:
 		return
@@ -136,7 +147,18 @@ func (d *IngestionDaemon) task(stop chan struct{}, fn func()) {
 }
 
 func (d *IngestionDaemon) after(stop chan struct{}, delay time.Duration, fn func()) {
+	if stop == nil {
+		return
+	}
+	d.timersMu.Lock()
+	if d.stopping.Load() || d.stopCh != stop {
+		d.timersMu.Unlock()
+		return
+	}
+	d.wg.Add(1)
+	d.timersMu.Unlock()
 	go func() {
+		defer d.wg.Done()
 		t := time.NewTimer(delay)
 		defer t.Stop()
 		select {
@@ -150,7 +172,18 @@ func (d *IngestionDaemon) after(stop chan struct{}, delay time.Duration, fn func
 // every runs fn on a fixed cadence, skipping ticks while a prior run is still
 // in flight so slow upstream calls cannot pile up overlapping goroutines.
 func (d *IngestionDaemon) every(stop chan struct{}, period time.Duration, fn func()) {
+	if stop == nil {
+		return
+	}
+	d.timersMu.Lock()
+	if d.stopping.Load() || d.stopCh != stop {
+		d.timersMu.Unlock()
+		return
+	}
+	d.wg.Add(1)
+	d.timersMu.Unlock()
 	go func() {
+		defer d.wg.Done()
 		var running atomic.Bool
 		tk := time.NewTicker(period)
 		defer tk.Stop()
@@ -162,7 +195,9 @@ func (d *IngestionDaemon) every(stop chan struct{}, period time.Duration, fn fun
 				if !running.CompareAndSwap(false, true) {
 					continue
 				}
+				d.wg.Add(1)
 				go func() {
+					defer d.wg.Done()
 					defer running.Store(false)
 					d.task(stop, fn)
 				}()
@@ -172,16 +207,21 @@ func (d *IngestionDaemon) every(stop chan struct{}, period time.Duration, fn fun
 }
 
 func (d *IngestionDaemon) start() {
+	d.timersMu.Lock()
 	if d.isRunning {
+		d.timersMu.Unlock()
 		return
 	}
+	d.stopping.Store(false)
 	d.isRunning = true
-	log.Printf("[IngestionDaemon] 🚀 Starting Mataró Bus Ingestion Server...")
 	if d.stopCh != nil {
 		close(d.stopCh)
 	}
 	stop := make(chan struct{})
 	d.stopCh = stop
+	d.timersMu.Unlock()
+	d.fleetEmitPending = false
+	log.Printf("[IngestionDaemon] 🚀 Starting Mataró Bus Ingestion Server...")
 
 	d.after(stop, 1000*time.Millisecond, func() { d.w.await(d.db.pruneOldRecords) })
 	d.after(stop, 200*time.Millisecond, d.pollMataroVehicles)
@@ -202,12 +242,42 @@ func (d *IngestionDaemon) start() {
 	log.Printf("[IngestionDaemon] ✅ Mataró Bus Ingestion Engine Active.")
 }
 
-func (d *IngestionDaemon) stop() {
-	d.stopping = true
+// cancelTimers signals all daemon timers to exit without acquiring d.w.mu.
+func (d *IngestionDaemon) cancelTimers() {
+	d.timersMu.Lock()
+	d.stopping.Store(true)
 	d.isRunning = false
 	if d.stopCh != nil {
 		close(d.stopCh)
 		d.stopCh = nil
+	}
+	d.timersMu.Unlock()
+}
+
+func (d *IngestionDaemon) stop() {
+	d.cancelTimers()
+	waitDone := make(chan struct{})
+	go func() {
+		d.wg.Wait()
+		close(waitDone)
+	}()
+	timeout := d.stopTimeout
+	if timeout <= 0 {
+		timeout = daemonStopTimeout
+	}
+	drain := func() {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		select {
+		case <-waitDone:
+		case <-t.C:
+			log.Printf("[IngestionDaemon] Timed out after %s waiting for active tasks to drain; continuing", timeout)
+		}
+	}
+	if d.w != nil {
+		d.w.await(drain)
+	} else {
+		drain()
 	}
 	d.flushAllVisits()
 	log.Printf("[IngestionDaemon] Ingestion Daemon Stopped.")
@@ -355,7 +425,7 @@ func (d *IngestionDaemon) pollMataroVehicles() {
 		d.pollSpecialServiceVehicles()
 	})
 	d.w.await(wg.Wait)
-	if !d.stopping {
+	if !d.stopping.Load() {
 		now := float64(nowMs())
 		d.flushExpiredVisits(now)
 		d.checkFleetAnomaly(now)
@@ -371,7 +441,7 @@ func (d *IngestionDaemon) pollLine(lID string) {
 		}
 	}()
 	details := d.w.tracker.getLineDetails(lID, "both", nil)
-	if d.stopping {
+	if d.stopping.Load() {
 		return
 	}
 	if details == nil {
@@ -679,7 +749,7 @@ func (d *IngestionDaemon) pollCanary() {
 		}
 		d.upstreamCanary = O("ok", false, "error", name, "checkedAt", checkedAt)
 	}
-	if !d.stopping {
+	if !d.stopping.Load() {
 		d.emitFleetUpdate()
 	}
 }
@@ -723,7 +793,7 @@ func (d *IngestionDaemon) checkFleetAnomaly(now float64) *Obj {
 
 func (d *IngestionDaemon) pollDisruptions() {
 	disruptions := d.w.tracker.getDisruptions(Undefined)
-	if d.stopping {
+	if d.stopping.Load() {
 		return
 	}
 	d.noticesUpdatedAt = float64(nowMs())

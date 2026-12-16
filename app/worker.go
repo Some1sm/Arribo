@@ -198,12 +198,14 @@ type Worker struct {
 	stopFgcMeta func()          // stops the FGC Open Data station ridership sync
 	stopBusG    func()          // flushes and stops the multi-operator bus gap store
 	stopLiveD   func()          // flushes persisted non-SQLite live delay samples
+	pollersMu   sync.Mutex      // guards poller stop handles for safe teardown/replacement
 	railTT      *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
 	inbox       *msgQueue[workerMsg]
 	out         func(serverMsg)
 	born        time.Time
 	exited      chan struct{}
 	exitOnce    sync.Once
+	handlerWG   sync.WaitGroup
 }
 
 func newWorker(out func(serverMsg)) *Worker {
@@ -262,25 +264,83 @@ func (k *Worker) boot() {
 	k.daemon.start()
 	k.stopBusG = startBusGapStore()
 	k.stopLiveD = startLiveDelayStore()
-	k.stopRt = startGtfsRtPollers()
-	k.stopMov = startMoventisPoller()
-	k.stopSag = startSagalesPoller()
-	k.stopAmbV = startAmbVehiclesPoller()
-	k.stopGir = startGironaPoller()
-	k.stopLleida = startLleidaPoller()
-	k.stopMovNap = startMovNapLivePoller()
-	k.stopReus = startReusPoller()
+	stopRt := startGtfsRtPollers()
+	stopMov := startMoventisPoller()
+	stopSag := startSagalesPoller()
+	stopAmbV := startAmbVehiclesPoller()
+	stopGir := startGironaPoller()
+	stopLleida := startLleidaPoller()
+	stopMovNap := startMovNapLivePoller()
+	stopReus := startReusPoller()
+	var stopFgcMeta func()
 	if os.Getenv("ARRIBO_GTFSRT") == "1" {
-		k.stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
+		stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
 	}
+	k.pollersMu.Lock()
+	k.stopRt = stopRt
+	k.stopMov = stopMov
+	k.stopSag = stopSag
+	k.stopAmbV = stopAmbV
+	k.stopGir = stopGir
+	k.stopLleida = stopLleida
+	k.stopMovNap = stopMovNap
+	k.stopReus = stopReus
+	k.stopFgcMeta = stopFgcMeta
+	k.pollersMu.Unlock()
 	k.sendToMaster("WORKER_READY", O("pid", float64(os.Getpid()), "version", "3.0.0-mataro"))
 	log.Printf("[Worker] ✅ Ingestion Worker Ready and Listening.")
 	k.w.mu.Unlock()
 	go k.dispatch()
 }
 
+// stopPollers atomically claims all poller stop hooks so each runs at most once,
+// invokes them concurrently, and returns a channel closed when all complete.
+func (k *Worker) stopPollers() <-chan struct{} {
+	k.pollersMu.Lock()
+	stops := []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRt, k.stopFgcMeta}
+	k.stopMov = nil
+	k.stopSag = nil
+	k.stopAmbV = nil
+	k.stopGir = nil
+	k.stopLleida = nil
+	k.stopMovNap = nil
+	k.stopReus = nil
+	k.stopRt = nil
+	k.stopFgcMeta = nil
+	k.pollersMu.Unlock()
+
+	var stopWG sync.WaitGroup
+	for _, stop := range stops {
+		if stop != nil {
+			stopWG.Add(1)
+			go func(fn func()) {
+				defer stopWG.Done()
+				fn()
+			}(stop)
+		}
+	}
+	stopDone := make(chan struct{})
+	go func() {
+		stopWG.Wait()
+		close(stopDone)
+	}()
+	return stopDone
+}
+
+// forceStop tears down a wedged worker's inbox, daemon timers, and pollers
+// without blocking on k.w.mu (which a wedged worker may still hold).
+func (k *Worker) forceStop() {
+	k.inbox.close()
+	if k.daemon != nil {
+		k.daemon.cancelTimers()
+	}
+	k.stopPollers()
+}
+
 // dispatch takes messages in order. Each starts as its own task holding the
 // lock; the next one starts once that task finishes or awaits.
+// SHUTDOWN bypasses the 32-slot concurrency semaphore and stops further
+// message dispatch so in-flight handlers can drain cleanly.
 func (k *Worker) dispatch() {
 	sem := make(chan struct{}, 32)
 	for {
@@ -288,9 +348,24 @@ func (k *Worker) dispatch() {
 		if !ok {
 			return
 		}
+		if m.typ == "SHUTDOWN" {
+			k.w.mu.Lock()
+			go func(m workerMsg) {
+				defer k.w.mu.Unlock()
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("[Worker] Recovered panic handling %s: %v", m.typ, r)
+					}
+				}()
+				k.handleMasterMessage(m)
+			}(m)
+			return
+		}
 		sem <- struct{}{}
+		k.handlerWG.Add(1)
 		k.w.mu.Lock()
 		go func(m workerMsg) {
+			defer k.handlerWG.Done()
 			defer func() { <-sem }()
 			defer k.w.mu.Unlock()
 			defer func() {
@@ -346,28 +421,16 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
-		const pollerStopTimeout = 10 * time.Second
-		var stopWG sync.WaitGroup
-		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRt, k.stopFgcMeta} {
-			if stop != nil {
-				stopWG.Add(1)
-				go func(fn func()) {
-					defer stopWG.Done()
-					fn()
-				}(stop)
-			}
-		}
-		stopDone := make(chan struct{})
-		go func() {
-			stopWG.Wait()
-			close(stopDone)
-		}()
-		pollerTimedOut := false
+		k.inbox.close()
+		const pollerStopTimeout = 5 * time.Second
+		const handlerDrainTimeout = 4 * time.Second
+		stopDone := k.stopPollers()
 		k.w.await(func() {
+			t := time.NewTimer(pollerStopTimeout)
+			defer t.Stop()
 			select {
 			case <-stopDone:
-			case <-time.After(pollerStopTimeout):
-				pollerTimedOut = true
+			case <-t.C:
 				log.Printf("[Worker] Shutdown poller stop timed out after %s; continuing", pollerStopTimeout)
 			}
 		})
@@ -378,16 +441,30 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		if k.stopBusG != nil {
 			k.stopBusG()
 		}
-		k.daemon.writeRailVisits()
-		k.railTT.close()
-		k.daemon.stop()
-		if pollerTimedOut {
-			log.Printf("[Worker] ⚠️ Deferring DB close until remaining feeder goroutines finish")
-			go func() {
-				<-stopDone
-				k.db.close()
-			}()
-		} else {
+		// Stop daemon timers, drain active daemon tasks, and flush open visits.
+		if k.daemon != nil {
+			k.daemon.stop()
+			k.daemon.writeRailVisits()
+		}
+		// Drain in-flight DB_REQUEST and master message handlers before closing SQLite handles.
+		handlersDone := make(chan struct{})
+		go func() {
+			k.handlerWG.Wait()
+			close(handlersDone)
+		}()
+		k.w.await(func() {
+			t := time.NewTimer(handlerDrainTimeout)
+			defer t.Stop()
+			select {
+			case <-handlersDone:
+			case <-t.C:
+				log.Printf("[Worker] Shutdown handler drain timed out after %s; continuing", handlerDrainTimeout)
+			}
+		})
+		if k.railTT != nil {
+			k.railTT.close()
+		}
+		if k.db != nil {
 			k.db.close()
 		}
 		k.exit()

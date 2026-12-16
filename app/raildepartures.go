@@ -71,9 +71,12 @@ func (r *railTimetables) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, tt := range r.open {
-		_ = tt.db.Close()
+		if tt != nil && tt.db != nil {
+			_ = tt.db.Close()
+		}
 	}
 	r.open = nil
+	r.mod = nil
 }
 
 // railDeparture is one scheduled departure of a line from a station.

@@ -10,6 +10,7 @@ package main
 import (
 	"runtime/debug"
 	"runtime/metrics"
+	"sync"
 	"time"
 )
 
@@ -18,14 +19,31 @@ const (
 	memTrimThreshold = 8 << 20
 )
 
-func startMemTrimmer() {
+func startMemTrimmer() func() {
 	sample := []metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	var once sync.Once
 	go func() {
-		for range time.Tick(memTrimInterval) {
-			metrics.Read(sample)
-			if sample[0].Value.Kind() == metrics.KindUint64 && sample[0].Value.Uint64() > memTrimThreshold {
-				debug.FreeOSMemory()
+		defer close(done)
+		tk := time.NewTicker(memTrimInterval)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+				metrics.Read(sample)
+				if sample[0].Value.Kind() == metrics.KindUint64 && sample[0].Value.Uint64() > memTrimThreshold {
+					debug.FreeOSMemory()
+				}
 			}
 		}
 	}()
+	return func() {
+		once.Do(func() {
+			close(stop)
+			<-done
+		})
+	}
 }

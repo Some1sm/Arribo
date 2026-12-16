@@ -42,6 +42,7 @@ type Server struct {
 	registry          *TrackerRegistry
 	router            *TransitRouter
 	fleet             *fleetBroadcaster
+	stopMemTrim       func()
 	trust             []netip.Prefix
 	limiter           *apiLimiter
 	publicDir         string
@@ -1132,7 +1133,8 @@ func runServer() int {
 	log.SetOutput(os.Stdout)
 	cleanCoreDumps()
 	startPprof()
-	startMemTrimmer()
+	stopMemTrim := startMemTrimmer()
+	defer stopMemTrim()
 	loadHolidays(filepath.Join(srcDataDir(), "holidays.json"))
 	loadFares(filepath.Join(srcDataDir(), "fares.json"))
 	if err := loadSchedules(filepath.Join(srcDataDir(), "mataro_schedules.seasons.json"), filepath.Join(srcDataDir(), "mataro_schedules.json")); err != nil {
@@ -1144,6 +1146,7 @@ func runServer() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	s.stopMemTrim = stopMemTrim
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "3000"
@@ -1181,7 +1184,7 @@ func runServer() int {
 	select {
 	case <-done:
 		return 0
-	case <-time.After(12 * time.Second):
+	case <-time.After(22 * time.Second):
 		return 1
 	}
 }
@@ -1191,13 +1194,16 @@ func (s *Server) shutdown(httpSrv *http.Server) {
 	s.shuttingDown = true
 	s.fleet.shutdown()
 	s.w.mu.Unlock()
+	if s.stopMemTrim != nil {
+		s.stopMemTrim()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		httpSrv.Close()
 	}
 	cancel()
 	s.w.mu.Lock()
-	s.bridge.shutdown(5 * time.Second)
+	s.bridge.shutdown(15 * time.Second)
 	s.w.mu.Unlock()
 	consoleLog([]byte(`{"event":"shutdown_complete"}`))
 }
