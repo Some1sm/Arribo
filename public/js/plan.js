@@ -148,6 +148,15 @@ class PlannerPageApp {
       routesCountLabel.textContent = this.t('plan.routesCount', { n: this.currentItineraries.length });
     }
 
+    const originErr = document.getElementById('page-planner-origin-error');
+    if (originErr && !originErr.hidden) {
+      originErr.textContent = this.t('plan.originRequired');
+    }
+    const destErr = document.getElementById('page-planner-dest-error');
+    if (destErr && !destErr.hidden) {
+      destErr.textContent = this.t('plan.destRequired');
+    }
+
     if (this.currentItineraries.length > 0) {
       this.renderItineraries(this.currentItineraries, this.lastOriginStop, this.lastDestStop);
       this.selectItinerary(this.activeItineraryIndex, false);
@@ -213,11 +222,21 @@ class PlannerPageApp {
 
     if (originInput) {
       this.setupAutocomplete(originInput, document.getElementById('page-planner-origin-dropdown'));
+      originInput.addEventListener('input', () => {
+        if (originInput.value.trim()) {
+          this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
+        }
+      });
       originInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.runSearch(); });
     }
 
     if (destInput) {
       this.setupAutocomplete(destInput, document.getElementById('page-planner-dest-dropdown'));
+      destInput.addEventListener('input', () => {
+        if (destInput.value.trim()) {
+          this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
+        }
+      });
       destInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.runSearch(); });
     }
 
@@ -239,6 +258,8 @@ class PlannerPageApp {
           if (origVal !== undefined) destInput.dataset[key] = origVal;
           else delete destInput.dataset[key];
         }
+        if (originInput.value.trim()) this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
+        if (destInput.value.trim()) this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
         if (originInput.value && destInput.value) {
           this.runSearch();
         }
@@ -284,6 +305,7 @@ class PlannerPageApp {
           delete destInput.dataset.lat;
           delete destInput.dataset.lon;
           delete destInput.dataset.direction;
+          this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
           if (originInput && originInput.value.trim()) {
             this.runSearch();
           } else if (originInput) {
@@ -698,6 +720,11 @@ class PlannerPageApp {
           inputElem.dataset.direction = item.dataset.direction;
         }
       }
+      if (inputElem.id === 'page-planner-origin') {
+        this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
+      } else if (inputElem.id === 'page-planner-dest') {
+        this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
+      }
       closeDropdown();
     });
 
@@ -807,6 +834,10 @@ class PlannerPageApp {
     delete input.dataset.stopId;
     delete input.dataset.direction;
     input.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+    this.clearFieldError(
+      target === 'dest' ? 'page-planner-dest' : 'page-planner-origin',
+      target === 'dest' ? 'page-planner-dest-error' : 'page-planner-origin-error'
+    );
 
     this.setMapPickMode(null);
     if (window.innerWidth <= 768) {
@@ -887,6 +918,7 @@ class PlannerPageApp {
               if (originInput && originInput.value === prevOriginVal) {
                 originInput.value = nearest.name;
                 originInput.dataset.stopId = nearest.id;
+                this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
               }
             }
           }
@@ -899,6 +931,76 @@ class PlannerPageApp {
       },
       { timeout: 8000, enableHighAccuracy: true }
     );
+  }
+
+  setFieldError(inputId, errorId, message) {
+    const input = document.getElementById(inputId);
+    const errorEl = document.getElementById(errorId);
+    if (input) {
+      input.setAttribute('aria-invalid', 'true');
+      const existing = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      if (!existing.includes(errorId)) {
+        existing.push(errorId);
+        input.setAttribute('aria-describedby', existing.join(' '));
+      }
+    }
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    }
+  }
+
+  clearFieldError(inputId, errorId) {
+    const input = document.getElementById(inputId);
+    const errorEl = document.getElementById(errorId);
+    if (input) {
+      input.removeAttribute('aria-invalid');
+      const remaining = (input.getAttribute('aria-describedby') || '')
+        .split(/\s+/)
+        .filter((token) => token && token !== errorId);
+      if (remaining.length > 0) {
+        input.setAttribute('aria-describedby', remaining.join(' '));
+      } else {
+        input.removeAttribute('aria-describedby');
+      }
+    }
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.hidden = true;
+    }
+  }
+
+  validateEndpoints() {
+    const originEl = document.getElementById('page-planner-origin');
+    const destEl = document.getElementById('page-planner-dest');
+    const originVal = originEl?.value.trim() || '';
+    const destVal = destEl?.value.trim() || '';
+
+    const missingOrigin = !originVal;
+    const missingDest = !destVal;
+
+    if (missingOrigin) {
+      this.setFieldError('page-planner-origin', 'page-planner-origin-error', this.t('plan.originRequired'));
+    } else {
+      this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
+    }
+
+    if (missingDest) {
+      this.setFieldError('page-planner-dest', 'page-planner-dest-error', this.t('plan.destRequired'));
+    } else {
+      this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
+    }
+
+    if (missingOrigin || missingDest) {
+      const announcement = (missingOrigin && missingDest)
+        ? this.t('plan.enterBothStops')
+        : missingOrigin
+          ? this.t('plan.originRequired')
+          : this.t('plan.destRequired');
+      window.TransitUtils?.announceStatus?.(announcement, 'assertive');
+      return false;
+    }
+    return true;
   }
 
   async runSearch(targetIndex = 0) {
@@ -914,8 +1016,7 @@ class PlannerPageApp {
     const resultsContainer = document.getElementById('page-planner-results');
     if (!resultsContainer) return;
 
-    if (!originVal || !destVal) {
-      alert(this.t('plan.enterBothStops'));
+    if (!this.validateEndpoints()) {
       return;
     }
 
@@ -924,12 +1025,14 @@ class PlannerPageApp {
       this.mapController.clearItinerary();
     }
     this.setSecondaryOptionsVisibility(false);
+    const calculatingMsg = this.t('plan.calculating');
     resultsContainer.innerHTML = `
       <div style="text-align:center; padding:3rem 1rem;">
         <div style="width:28px; height:28px; border:2px solid var(--border-subtle); border-top-color:var(--brand-primary); border-radius:50%; animation:spin 0.8s linear infinite; margin:0 auto;"></div>
-        <div style="margin-top:0.75rem; font-weight:600; color:var(--text-primary); font-size:0.9rem;">${this.esc(this.t('plan.calculating'))}</div>
+        <div style="margin-top:0.75rem; font-weight:600; color:var(--text-primary); font-size:0.9rem;">${this.esc(calculatingMsg)}</div>
       </div>
     `;
+    window.TransitUtils?.announceStatus?.(calculatingMsg, 'polite');
 
     try {
       const fromQuery = originEl?.dataset?.stopId || originVal.replace(/\s*\([^)]*\)$/, '').trim();
@@ -972,6 +1075,10 @@ class PlannerPageApp {
         this.setSecondaryOptionsVisibility(false);
         this.lastResultView = { kind: 'not_found', serverMessage: data.error || data.message || null };
         this.renderResultErrorView(this.lastResultView);
+        window.TransitUtils?.announceStatus?.(
+          `${this.t('plan.notFoundTitle')}. ${this.lastResultView.serverMessage || this.t('plan.notFoundFallback')}`,
+          'polite'
+        );
         resultsContainer.scrollTop = 0;
         if (this.mapController && typeof this.mapController.clearItinerary === 'function') {
           this.mapController.clearItinerary();
@@ -989,6 +1096,10 @@ class PlannerPageApp {
         this.setSecondaryOptionsVisibility(false);
         this.lastResultView = { kind: 'no_routes', serverMessage: data.message || null };
         this.renderResultErrorView(this.lastResultView);
+        window.TransitUtils?.announceStatus?.(
+          `${this.t('plan.noRoutesTitle')}. ${this.lastResultView.serverMessage || this.t('plan.noRoutesFallback')}`,
+          'polite'
+        );
         resultsContainer.scrollTop = 0;
         if (this.mapController && typeof this.mapController.clearItinerary === 'function') {
           this.mapController.clearItinerary();
@@ -1040,6 +1151,10 @@ class PlannerPageApp {
 
       // Render Itineraries and scroll results to top
       this.renderItineraries(this.currentItineraries, data.originStop, data.destStop);
+      window.TransitUtils?.announceStatus?.(
+        this.t(this.currentItineraries.length === 1 ? 'plan.announceResultsOne' : 'plan.announceResultsMany', { n: this.currentItineraries.length }),
+        'polite'
+      );
       resultsContainer.scrollTop = 0;
 
       // Select target itinerary and paint on map
@@ -1078,6 +1193,20 @@ class PlannerPageApp {
         serverMessage: errKind === 'connect' && err.message ? err.message : null
       };
       this.renderResultErrorView(this.lastResultView);
+      let errTitle = this.t('plan.connectErrTitle');
+      let errDesc = this.t('plan.connectErrDesc');
+      if (errKind === 'offline') {
+        errTitle = this.t('plan.offlineErrTitle');
+        errDesc = this.t('plan.offlineErrDesc');
+      } else if (errKind === 'unavailable') {
+        errTitle = this.t('plan.serverUnavailableTitle');
+        errDesc = this.t('plan.serverUnavailableDesc');
+      } else if (errKind === 'http' && err._httpStatus) {
+        errDesc = this.t('plan.httpError', { status: err._httpStatus });
+      } else if (this.lastResultView.serverMessage) {
+        errDesc = this.lastResultView.serverMessage;
+      }
+      window.TransitUtils?.announceStatus?.(`${errTitle}. ${errDesc}`, 'assertive');
     }
   }
 

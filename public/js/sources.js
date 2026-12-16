@@ -23,7 +23,7 @@
     }
   }
 
-  function render() {
+  function render({ announce = false } = {}) {
     const grid = document.getElementById('sources-operators-grid');
     const summary = document.getElementById('sources-summary-pill');
     if (!grid || !cachedCatalog) return;
@@ -41,7 +41,11 @@
     }
 
     if (ops.length === 0) {
-      grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${esc(t('sources.empty', null, 'Cap operador actiu.'))}</p></div>`;
+      const emptyMsg = t('sources.empty', null, 'Cap operador actiu.');
+      grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${esc(emptyMsg)}</p></div>`;
+      if (announce) {
+        window.TransitUtils?.announceStatus?.(emptyMsg, 'polite');
+      }
       return;
     }
 
@@ -60,6 +64,13 @@
           <div class="source-card-meta">${lineBadge}${updated}</div>
         </article>`;
     }).join('');
+
+    if (announce) {
+      window.TransitUtils?.announceStatus?.(
+        t('sources.announceLoaded', { ops: ops.length, lines: lines.length }, `S'han carregat ${ops.length} operadors de transport i ${lines.length} línies.`),
+        'polite'
+      );
+    }
   }
 
   function initTheme() {
@@ -77,18 +88,23 @@
   document.addEventListener('DOMContentLoaded', () => {
     initTheme();
     fetch('/api/lines')
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((data) => {
-        if (!data) return;
+        if (!data) throw new Error('Empty catalog');
         cachedCatalog = data;
-        render();
+        render({ announce: true });
         window.TransitUtils?.renderFooterSources?.(data.operators);
       })
       .catch(() => {
         const grid = document.getElementById('sources-operators-grid');
-        if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${esc(t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.'))}</p></div>`;
+        const errMsg = t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.');
+        if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${esc(errMsg)}</p></div>`;
+        window.TransitUtils?.announceStatus?.(errMsg, 'polite');
       });
   });
 
-  document.addEventListener('arribo:lang', render);
+  document.addEventListener('arribo:lang', () => render());
 })();

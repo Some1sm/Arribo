@@ -409,6 +409,7 @@
     const fmtRadius = global.TransitStopFeatures.formatZoneRadius;
     const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
     pill.textContent = t('zones.previewLoading', null, 'Cercant parades a l\'àrea...');
+    window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
     this._zonePreviewReq ||= new window.TransitRequest();
     try {
       const res = await this._zonePreviewReq.json(
@@ -441,9 +442,11 @@
           `${stops.length} parades · ${lineSet.size} línies dins de ${fmtRadius(st.radius)}`
         );
       }
+      window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
     } catch (err) {
       if (err?.name === 'AbortError') return;
       pill.textContent = t('zones.previewError', null, 'No s\'han pogut carregar les parades');
+      window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
     }
   },
 

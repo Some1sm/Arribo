@@ -210,6 +210,74 @@
     }
   } catch {}
 
+  const LIVE_REGION_IDS = {
+    polite: 'arribo-live-polite',
+    assertive: 'arribo-live-assertive'
+  };
+  const liveRegionTimers = { polite: null, assertive: null };
+
+  function ensureLiveRegion(priority) {
+    const doc = global.document;
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return null;
+    const mode = priority === 'assertive' ? 'assertive' : 'polite';
+    const id = LIVE_REGION_IDS[mode];
+    let el = typeof doc.getElementById === 'function' ? doc.getElementById(id) : null;
+    if (!el) {
+      el = doc.createElement('div');
+      el.id = id;
+      el.className = 'sr-only';
+      el.setAttribute('role', mode === 'assertive' ? 'alert' : 'status');
+      el.setAttribute('aria-live', mode);
+      el.setAttribute('aria-atomic', 'true');
+      doc.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function mountLiveRegions() {
+    ensureLiveRegion('polite');
+    ensureLiveRegion('assertive');
+  }
+
+  if (global.document && typeof global.document.addEventListener === 'function') {
+    if (global.document.readyState === 'loading') {
+      global.document.addEventListener('DOMContentLoaded', mountLiveRegions, { once: true });
+    } else {
+      mountLiveRegions();
+    }
+  }
+
+  function announceStatus(message, priority = 'polite') {
+    const text = String(message ?? '').trim();
+    if (!text) return;
+    const mode = priority === 'assertive' ? 'assertive' : 'polite';
+    const region = ensureLiveRegion(mode);
+    if (!region) return;
+
+    const pending = liveRegionTimers[mode];
+    if (pending) {
+      if (pending.type === 'raf' && typeof global.cancelAnimationFrame === 'function') {
+        global.cancelAnimationFrame(pending.id);
+      } else if (pending.type === 'timeout') {
+        clearTimeout(pending.id);
+      }
+      liveRegionTimers[mode] = null;
+    }
+
+    // Clear first and re-insert on the next animation frame so identical
+    // repeated messages are still announced by NVDA, JAWS, and VoiceOver.
+    region.textContent = '';
+    const commit = () => {
+      liveRegionTimers[mode] = null;
+      region.textContent = text;
+    };
+    if (typeof global.requestAnimationFrame === 'function') {
+      liveRegionTimers[mode] = { type: 'raf', id: global.requestAnimationFrame(commit) };
+    } else {
+      liveRegionTimers[mode] = { type: 'timeout', id: setTimeout(commit, 0) };
+    }
+  }
+
   const TransitUtils = {
     THEME_STORAGE_KEY,
     MOTION_STORAGE_KEY,
@@ -219,6 +287,7 @@
     prefersReducedMotion,
     toggleReducedMotion,
     syncMotionToggleButtons,
+    announceStatus,
 
     freshness(item, now = Date.now(), offline = global.navigator?.onLine === false) {
       const f = item?.freshness;

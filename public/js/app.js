@@ -2475,6 +2475,7 @@ class TransitApp {
     if (!banner || !titleEl || !descEl) return;
 
     if (disruptions.length > 0) {
+      const wasVisible = banner.style.display === 'flex';
       const d = disruptions[0];
       titleEl.textContent = t('banner.alert', { title: this.decodeHtml(d.title) });
       descEl.textContent = this.decodeHtml(d.description || d.affectedStops || t('banner.defaultDesc'));
@@ -2488,8 +2489,14 @@ class TransitApp {
         };
       }
       banner.style.display = 'flex';
+      const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
+      if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
+        this._lastDisruptionAnnouncement = announcement;
+        window.TransitUtils?.announceStatus?.(announcement, 'assertive');
+      }
     } else {
       banner.style.display = 'none';
+      this._lastDisruptionAnnouncement = null;
     }
   }
 
@@ -2511,8 +2518,10 @@ class TransitApp {
       banner.style.display = 'none';
       banner.classList.remove('is-expanded');
       drawer?.remove();
+      this._lastDisruptionAnnouncement = null;
       return;
     }
+    const wasVisible = banner.style.display === 'flex';
     const lang = window.ArriboI18n?.lang || 'ca';
     const firstSentence = (s) => {
       const m = String(s || '').match(/^(.{20,140}?[.!?])(\s|$)/);
@@ -2577,6 +2586,11 @@ class TransitApp {
       };
     }
     banner.style.display = 'flex';
+    const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
+    if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
+      this._lastDisruptionAnnouncement = announcement;
+      window.TransitUtils?.announceStatus?.(announcement, 'assertive');
+    }
   }
 
   async maybeAutoPickActiveDirection(lId, currentDir, lData, lineMeta) {
@@ -2613,7 +2627,15 @@ class TransitApp {
     if (!banner) return;
     // The banner is about Mataró's bus feed; a rail line's data is its own.
     const onRail = window.TransitUtils?.isRailLineId?.(this.activeLineId);
-    banner.style.display = isOutage && !onRail ? 'flex' : 'none';
+    const wasVisible = banner.style.display === 'flex';
+    const shouldShow = Boolean(isOutage && !onRail);
+    banner.style.display = shouldShow ? 'flex' : 'none';
+    if (shouldShow && !wasVisible) {
+      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+      const title = document.getElementById('upstream-outage-banner-title')?.textContent?.trim() || t('line.outageTitle');
+      const desc = document.getElementById('upstream-outage-banner-desc')?.textContent?.trim() || t('line.outageDesc');
+      window.TransitUtils?.announceStatus?.([title, desc].filter(Boolean).join('. '), 'assertive');
+    }
   }
 
   /**
@@ -4519,6 +4541,7 @@ class TransitApp {
       setTimeout(() => item.remove(), 250);
     });
     toast.appendChild(item);
+    window.TransitUtils?.announceStatus?.(message, 'polite');
     requestAnimationFrame(() => item.classList.add('show'));
     setTimeout(() => {
       if (item.parentNode) {
@@ -5976,8 +5999,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     }
 
     if (itemsToRender.length === 0) {
-      dropdown.innerHTML = `<div style="padding:0.75rem 1rem; color:var(--text-muted); font-size:0.8rem;">${this.esc(t('app.searchNoResults'))}</div>`;
+      const emptyMsg = t('app.searchNoResults');
+      dropdown.innerHTML = `<div style="padding:0.75rem 1rem; color:var(--text-muted); font-size:0.8rem;">${this.esc(emptyMsg)}</div>`;
       dropdown.classList.add('active');
+      window.TransitUtils?.announceStatus?.(emptyMsg, 'polite');
       return;
     }
 

@@ -38,6 +38,9 @@
       if (!button) return;
       const journeys = global.TransitJourneys;
       if (button.hasAttribute('data-save')) {
+        if (typeof this.app?.validateEndpoints === 'function') {
+          if (!this.app.validateEndpoints()) return;
+        }
         const from = this.endpoint('page-planner-origin'), to = this.endpoint('page-planner-dest');
         if (!from.query || !to.query) return;
         const keep = document.getElementById('journey-keep-time')?.checked;
@@ -57,6 +60,9 @@
           for (const key of Object.keys(el.dataset)) delete el.dataset[key];
           el.value = endpoint.name || endpoint.query;
           for (const key of ['stopId', 'lat', 'lon', 'direction']) if (endpoint[key] != null) el.dataset[key] = endpoint[key];
+          if (el.value.trim()) {
+            this.app?.clearFieldError?.(id, `${id}-error`);
+          }
         }
         const walkSpeedEl = document.getElementById('plan-walking-speed');
         if (walkSpeedEl) walkSpeedEl.value = item.walkingSpeed || 80;
