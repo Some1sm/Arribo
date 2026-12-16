@@ -561,6 +561,9 @@ func TestMovStopDeparturesLiveAndDegradedFallbacks(t *testing.T) {
 	}
 	if !truthy(deps[0].(*Obj).Get("isTheoretical")) || jsString(deps[0].(*Obj).Get("departureTime")) != "10:25" {
 		t.Fatalf("sched fallback dep mismatch: %s", toJSON(deps[0]))
+	}
+}
+
 func TestMovBuildLiveAndSchedDepsLateBusSuppressesOnlyMatchedSlot(t *testing.T) {
 	routes := []movRoute{
 		{LineID: 53, Trayecto: 1, Dest: "BCN"},
