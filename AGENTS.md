@@ -563,11 +563,12 @@ available. Slow checks (`go vet`, `go test -race`, `npm test`) stay outside the 
 
 ### Full local CI parity suite
 
-Run the full validation suite before pushing (mirrors `.forgejo/workflows/deploy.yaml`):
+Run the full validation suite before pushing (mirrors `.github/workflows/ci.yml` and `.forgejo/workflows/deploy.yaml`):
 
 ```bash
-# Go (host or golang:1.26-alpine / golang:1.26 container):
-#   gofmt -l . (no output), go vet ./..., go test -count=1 ./..., go test -race -count=1 ./..., go build
+# Go, in app/ (golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):
+#   gofmt -l . (no output), go vet ./..., CGO_ENABLED=0 go test -count=1 ./...,
+#   CGO_ENABLED=1 go test -race -count=1 ./..., go build
 npm run test:syntax
 npm run lint
 npm test
@@ -575,7 +576,8 @@ node scripts/docs_check.js
 ```
 
 The Node runner discovers test/*.js (browser code, scripts, the TLS chain) with isolated
-DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (both run in
+DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (all checks run in
+`.github/workflows/ci.yml` on GitHub pull requests/`main` and in
 `.forgejo/workflows/deploy.yaml` on push to `main`). `npm run lint` runs with
 `--max-warnings 0` (failing on warnings as well as errors) and covers `eslint.config.js`
 and `test/**/*.cjs` helpers alongside `.js` scripts, tests, and browser files. For major Mataró server changes,

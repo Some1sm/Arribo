@@ -149,11 +149,12 @@ The binary does **not** load `.env` — set real environment variables (or Compo
 Validate before reporting done — a run is not finished while a check is red:
 
 ```bash
-# Go (in a golang:1.26-alpine container): gofmt -l . must print nothing; go vet ./...; go test -count=1 ./...; go build
+# Go (in app/: golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):
+#   gofmt -l . must print nothing; go vet ./...; CGO_ENABLED=0 go test -count=1 ./...; CGO_ENABLED=1 go test -race -count=1 ./...; go build
 npm run test:syntax && npm run lint && npm test && node scripts/docs_check.js
 ```
 
-Go unit tests live alongside the server code in `app/*_test.go` and run in CI (`deploy.yaml`). For major Mataró server changes, also compare the old and new binary side by side (*Checking a server change* below).
+Go unit tests live alongside the server code in `app/*_test.go` and run in CI (`.github/workflows/ci.yml` on GitHub pull requests/`main` and `.forgejo/workflows/deploy.yaml` on Forgejo). For major Mataró server changes, also compare the old and new binary side by side (*Checking a server change* below).
 
 `npm run lint` runs in CI under `set -e` with `--max-warnings 0`: both correctness errors and warnings (including `no-unused-vars`) exit non-zero and block deploys. `npm run test:syntax` remains a hard gate too.
 
