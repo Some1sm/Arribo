@@ -403,6 +403,149 @@ function makeEl(extra = {}) {
     ok('#18: sanitizeColor, hotspot passes seq guard, Moventis AbortController, and lazy Leaflet work');
   }
 
+  // ── #19: Shared incident table & drill-down helpers across top/investigation tabs ──
+  {
+    const container = makeEl();
+    const { ObservatoriApp } = loadObservatori({
+      document: {
+        activeElement: null,
+        body: { dataset: {}, style: {} },
+        getElementById: id => (id === 'journalism-incidents-container' ? container : null),
+        querySelector: () => null,
+        querySelectorAll: () => []
+      }
+    });
+    const app = Object.create(ObservatoriApp.prototype);
+    app.availableLines = [{ agencyId: 'mataro', code: 'L1', color: '#1976d2' }];
+    app.t = (key, vars = {}) => {
+      const suffix = Object.keys(vars).length ? `:${JSON.stringify(vars)}` : '';
+      return `${key}${suffix}`;
+    };
+
+    const sampleData = {
+      summary: {
+        maxDelayMins: 32,
+        maxCommercialDelayMins: 18,
+        minDelayThreshold: 5,
+        totalRecordedIncidents: 12,
+        worstStop: 'Pl. Tereses',
+        worstStopCount: 4,
+        worstHour: '08:00'
+      },
+      topIncidents: [{
+        rank: 1,
+        delayMins: 18,
+        lineCode: 'L1',
+        vehicleId: 'mataro_bus_2601',
+        stopName: 'Pl. Tereses',
+        stopId: '101',
+        formattedDate: '12/10 08:15',
+        trafficTag: 'Hora punta',
+        isRealTime: true,
+        timestamp: 1760256900000
+      }],
+      investigationIncidents: [{
+        rank: 1,
+        delayMins: 32,
+        lineCode: 'L1',
+        vehicleId: 'mataro_bus_2672',
+        stopName: 'Hospital',
+        stopId: '202',
+        formattedDate: '12/10 08:40',
+        isRealTime: true,
+        timestamp: 1760258400000
+      }],
+      telemetryAnomalies: [
+        {
+          rank: 1,
+          delayMins: 45,
+          lineCode: 'L1',
+          vehicleId: 'mataro_bus_2680',
+          stopName: 'Depot',
+          stopId: '303',
+          formattedDate: '12/10 05:30',
+          anomalyType: 'maintenance',
+          diagnosticBadge: 'Manteniment',
+          isRealTime: false,
+          timestamp: 1760247000000
+        },
+        {
+          rank: 2,
+          delayMins: 28,
+          lineCode: 'L1',
+          vehicleId: 'mataro_bus_2681',
+          stopName: 'Rodalies',
+          stopId: '304',
+          formattedDate: '12/10 09:10',
+          anomalyType: 'trip_relink',
+          diagnosticBadge: 'Relink',
+          isRealTime: true,
+          timestamp: 1760260200000
+        }
+      ],
+      incidentTrips: [],
+      edgeCases: []
+    };
+
+    const extractInvSection = html => {
+      const start = html.indexOf('id="section-investigation-incidents"');
+      assert.ok(start >= 0, 'renders #section-investigation-incidents');
+      const tableStart = html.indexOf('<table class="observatori-table">', start);
+      const tableEnd = html.indexOf('</table>', tableStart);
+      assert.ok(tableStart > start && tableEnd > tableStart, 'investigation section contains table.observatori-table');
+      return {
+        sectionHead: html.slice(start, tableStart),
+        tableHtml: html.slice(tableStart, tableEnd + '</table>'.length)
+      };
+    };
+
+    const extractThHeaders = tableHtml =>
+      [...tableHtml.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(m => m[1].trim());
+
+    app.renderDelayIncidentsView(sampleData, 'all', 168, 'top');
+    const topHtml = container.innerHTML;
+    const topInv = extractInvSection(topHtml);
+    const topInvHeaders = extractThHeaders(topInv.tableHtml);
+
+    app.renderDelayIncidentsView(sampleData, 'all', 168, 'investigation');
+    const invHtml = container.innerHTML;
+    const standaloneInv = extractInvSection(invHtml);
+    const standaloneInvHeaders = extractThHeaders(standaloneInv.tableHtml);
+
+    assert.equal(topInvHeaders.length, 8, 'investigation table in top tab has 8 columns');
+    assert.deepEqual(standaloneInvHeaders, topInvHeaders, 'top and investigation tabs emit matching investigation table columns');
+
+    for (const [label, html, inv] of [
+      ['top', topHtml, topInv],
+      ['investigation', invHtml, standaloneInv]
+    ]) {
+      assert.ok(inv.sectionHead.includes('class="chip chip-plain chip-danger"'), `${label} tab uses consistent investigation badge`);
+      assert.ok(inv.sectionHead.includes('id="btn-copy-investigation-report"'), `${label} tab includes copy investigation report button`);
+      assert.ok(inv.tableHtml.includes('data-investigate-vehicle="mataro_bus_2672"'), `${label} tab investigation row carries data-investigate-vehicle`);
+      assert.ok(inv.tableHtml.includes('title="dades.incSigTipGps"'), `${label} tab investigation row uses dades.incSigTipGps tooltip`);
+      assert.ok(html.includes('id="btn-close-incident-drilldown"'), `${label} tab includes #btn-close-incident-drilldown`);
+      assert.ok(html.includes('id="incident-drilldown-title" tabindex="-1"'), `${label} tab includes focusable #incident-drilldown-title`);
+    }
+
+    // Maintenance anomaly renders dash instead of stop name and omits action buttons, while relink keeps them
+    assert.ok(topHtml.includes('title="dades.incMaintNoStopTip">—</span>'), 'maintenance anomaly renders dash instead of stop name');
+    assert.ok(topHtml.includes('title="dades.incMaintNaTip">—</span>'), 'maintenance anomaly renders dash instead of action buttons');
+    assert.ok(!topHtml.includes('data-investigate-vehicle="mataro_bus_2680"'), 'maintenance anomaly omits investigate button');
+    assert.ok(topHtml.includes('data-investigate-vehicle="mataro_bus_2681"'), 'non-maintenance anomaly keeps investigate button');
+
+    // Empty lists render empty-state messages cleanly
+    const emptyData = { summary: {}, topIncidents: [], investigationIncidents: [], telemetryAnomalies: [], incidentTrips: [], edgeCases: [] };
+    app.renderDelayIncidentsView(emptyData, 'all', 48, 'top');
+    assert.ok(container.innerHTML.includes('dades.incTopEmpty'), 'empty top list renders empty state');
+    assert.ok(container.innerHTML.includes('dades.incInvEmpty'), 'empty investigation list in top tab renders empty state');
+    assert.ok(container.innerHTML.includes('dades.incAnomEmpty'), 'empty anomalies list renders empty state');
+
+    app.renderDelayIncidentsView(emptyData, 'all', 48, 'investigation');
+    assert.ok(container.innerHTML.includes('dades.incInvEmpty'), 'empty investigation list in investigation tab renders empty state');
+    assert.ok(container.innerHTML.includes('id="btn-close-incident-drilldown"'), 'empty investigation tab still renders drill-down close control');
+    ok('#19: renderDelayIncidentsView shares incident row, investigation table, and drill-down helpers across top and investigation tabs');
+  }
+
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

@@ -4759,6 +4759,152 @@ class ObservatoriApp {
     });
   }
 
+  _formatIncidentBusBadge(vehicleId) {
+    if (!vehicleId) return '';
+    const clean = String(vehicleId)
+      .replace(/^mataro_\w+_/i, '')
+      .replace(/^c10_\w+_/i, '')
+      .replace(/^AMB-/i, '')
+      .trim();
+    if (!clean || clean.toLowerCase() === 'bus') return '';
+    return `<span class="bus-id-badge" title="${this.esc(this.t('dades.incVehBadgeTitle', { id: vehicleId }))}">[ #${this.esc(clean)} ]</span>`;
+  }
+
+  _renderIncidentRow(inc, index, options = {}) {
+    const lColor = this.getLineColor(inc.lineCode);
+    const delayColor = options.delayColor || 'var(--accent-scheduled)';
+    const gpsTooltipKey = options.gpsTooltipKey || 'dades.incSigTipGps';
+    const estTooltipKey = options.estTooltipKey || 'dades.incSigTipEst';
+    const signalTooltip = inc.isRealTime ? this.t(gpsTooltipKey) : this.t(estTooltipKey);
+    const stopHtml = options.stopHtml !== undefined ? options.stopHtml : this.esc(inc.stopName);
+    const contextHtml = options.contextHtml !== undefined
+      ? options.contextHtml
+      : `<span style="color:var(--text-muted);">${this.esc(inc.trafficTag || '')}</span>`;
+    const showActions = options.showActions !== false;
+    const actionsHtml = showActions ? `
+      <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        <span>${this.esc(this.t('dades.incBtnMap'))}</span>
+      </button>
+      <button type="button" class="btn-investigate-incident" data-investigate-line="${this.esc(inc.lineCode)}" data-investigate-stop="${this.esc(inc.stopName)}" data-investigate-vehicle="${this.esc(inc.vehicleId || '')}" data-investigate-at="${inc.timestamp || ''}" title="${this.esc(this.t('dades.incBtnInvTip'))}">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        <span>${this.esc(this.t('dades.incBtnInv'))}</span>
+      </button>
+    ` : (options.actionsFallbackHtml || '');
+
+    return `
+      <tr>
+        <td style="font-weight:700; color:var(--text-muted); text-align:center;">${inc.rank || (index + 1)}</td>
+        <td style="font-weight:800; color:${delayColor}; white-space:nowrap;">+${inc.delayMins} min</td>
+        <td>
+          <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
+            <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.15rem 0.45rem; border-radius:5px; font-weight:800; font-size:0.75rem;">${this.esc(inc.lineCode)}</span>
+            ${this._formatIncidentBusBadge(inc.vehicleId)}
+          </div>
+        </td>
+        <td style="font-weight:600; color:var(--text-primary);">
+          ${stopHtml}
+        </td>
+        <td style="color:var(--text-secondary); white-space:nowrap; font-size:0.8rem;">
+          ${this.esc(inc.formattedDate || '')}
+        </td>
+        <td style="white-space:nowrap; font-size:0.78rem;">
+          ${contextHtml}
+        </td>
+        <td style="text-align:center; white-space:nowrap;">
+          <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
+            <span class="dot"></span>
+            <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
+          </span>
+        </td>
+        <td style="text-align:center; white-space:nowrap;">
+          ${actionsHtml}
+        </td>
+      </tr>
+    `;
+  }
+
+  _renderInvestigationSection(investigationList, selectedHours, options = {}) {
+    const wrapperStyle = options.standalone ? ' style="margin-bottom:1.5rem;"' : '';
+    const statusBadgeHtml = `
+      <span style="background:rgba(244,63,94,0.15); color:var(--accent-danger); padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
+        ${this.esc(this.t('dades.incStatusPending'))}
+      </span>
+    `;
+    return `
+      <div class="inc-investigation-section" id="section-investigation-incidents"${wrapperStyle}>
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
+          <div>
+            <span class="chip chip-plain chip-danger">${this.esc(this.t('dades.incInvBadge'))}</span>
+            <h4 style="font-size:1.15rem; font-weight:800; color:var(--text-primary); margin:0.35rem 0 0.2rem 0;">
+              ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
+            </h4>
+            <p style="font-size:0.78rem; color:var(--text-muted); margin:0; max-width:760px; line-height:1.45;">
+              ${this.t('dades.incInvDesc')}
+            </p>
+          </div>
+          ${investigationList.length > 0 ? `
+            <button type="button" class="btn-report-action btn-report-investigation" id="btn-copy-investigation-report" title="${this.esc(this.t('dades.incInvCopyTip'))}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>${this.esc(this.t('dades.incInvCopyBtn'))}</span>
+            </button>
+          ` : ''}
+        </div>
+
+        ${investigationList.length === 0 ? `
+          <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:1.5rem; text-align:center; color:var(--text-muted); font-size:0.85rem;">
+            ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
+          </div>
+        ` : `
+          <div class="observatori-table-wrapper">
+            <table class="observatori-table">
+              <thead>
+                <tr>
+                  <th style="width:45px; text-align:center;">#</th>
+                  <th>${this.esc(this.t('dades.incColDelaySent'))}</th>
+                  <th>${this.esc(this.t('dades.colLine'))}</th>
+                  <th>${this.esc(this.t('dades.incColStop'))}</th>
+                  <th>${this.esc(this.t('dades.incColDateTime'))}</th>
+                  <th>${this.esc(this.t('dades.incColStatus'))}</th>
+                  <th style="text-align:center; cursor:help;" title="${this.esc(this.t('dades.incColSignalTip'))}">${this.esc(this.t('dades.incColSignal'))}</th>
+                  <th style="text-align:center;">${this.esc(this.t('dades.incColMap'))}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
+                  delayColor: 'var(--accent-danger)',
+                  contextHtml: statusBadgeHtml,
+                  gpsTooltipKey: 'dades.incSigTipGps',
+                  estTooltipKey: 'dades.incSigTipEstShort'
+                })).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  _renderIncidentDrilldownPanel() {
+    return `
+      <div id="incident-drilldown-panel" class="drilldown-panel" style="display:none;">
+        <div class="drilldown-layout">
+          <div class="drilldown-main">
+            <div class="drilldown-header">
+              <h3 class="drilldown-title" id="incident-drilldown-title" tabindex="-1">${this.esc(this.t('dades.invPanelTitle'))}</h3>
+              <button type="button" class="btn-icon drilldown-close-btn" id="btn-close-incident-drilldown" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
+            </div>
+            <div id="drilldown-content">${this.esc(this.t('dades.invPanelPrompt'))}</div>
+          </div>
+          <aside class="drilldown-aside" aria-label="${this.esc(this.t('dades.invAsideAria'))}">
+            <h4 class="drilldown-aside-title">${this.esc(this.t('dades.invAsideTitle'))}</h4>
+            <div id="drilldown-summary"></div>
+          </aside>
+        </div>
+      </div>
+    `;
+  }
+
   renderDelayIncidentsView(data, selectedLine = 'all', selectedHours = 168, activeTab = 'top') {
     const container = document.getElementById('journalism-incidents-container');
     if (!container || !data) return;
@@ -4771,22 +4917,6 @@ class ObservatoriApp {
     const tripsList = data.incidentTrips || [];
     const activeLineNorm = String(selectedLine || 'all').toUpperCase();
     const linesCatalog = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'];
-
-    const getLineColor = (code) => {
-      const match = (this.availableLines || []).find(l => String(l.code || l.id).toUpperCase() === String(code).toUpperCase());
-      return this.sanitizeColor(match?.color, 'var(--brand-primary)');
-    };
-
-    const formatBusBadge = (vehicleId) => {
-      if (!vehicleId) return '';
-      const clean = String(vehicleId)
-        .replace(/^mataro_\w+_/i, '')
-        .replace(/^c10_\w+_/i, '')
-        .replace(/^AMB-/i, '')
-        .trim();
-      if (!clean || clean.toLowerCase() === 'bus') return '';
-      return `<span class="bus-id-badge" title="${this.esc(this.t('dades.incVehBadgeTitle', { id: vehicleId }))}">[ #${this.esc(clean)} ]</span>`;
-    };
 
     // The headline maximum is the true maximum over the whole window. The
     // commercial tier is only delays < 25 min, so when every recorded delay sits
@@ -4946,50 +5076,11 @@ class ObservatoriApp {
                 </tr>
               </thead>
               <tbody>
-                ${topList.map((inc, i) => {
-                  const lColor = getLineColor(inc.lineCode);
-                  const delayClass = inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)');
-                  const signalTooltip = inc.isRealTime
-                    ? this.t('dades.incSigTipGps')
-                    : this.t('dades.incSigTipEst');
-                  return `
-                    <tr>
-                      <td style="font-weight:700; color:var(--text-muted); text-align:center;">${inc.rank || (i + 1)}</td>
-                      <td style="font-weight:800; color:${delayClass}; white-space:nowrap;">+${inc.delayMins} min</td>
-                      <td>
-                        <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                          <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.15rem 0.45rem; border-radius:5px; font-weight:800; font-size:0.75rem;">${this.esc(inc.lineCode)}</span>
-                          ${formatBusBadge(inc.vehicleId)}
-                        </div>
-                      </td>
-                      <td style="font-weight:600; color:var(--text-primary);">
-                        ${this.esc(inc.stopName)}
-                      </td>
-                      <td style="color:var(--text-secondary); white-space:nowrap; font-size:0.8rem;">
-                        ${this.esc(inc.formattedDate || '')}
-                      </td>
-                      <td style="white-space:nowrap; font-size:0.78rem;">
-                        <span style="color:var(--text-muted);">${this.esc(inc.trafficTag || '')}</span>
-                      </td>
-                      <td style="text-align:center; white-space:nowrap;">
-                        <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
-                          <span class="dot"></span>
-                          <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
-                        </span>
-                      </td>
-                      <td style="text-align:center; white-space:nowrap;">
-                        <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-                          <span>${this.esc(this.t('dades.incBtnMap'))}</span>
-                        </button>
-                        <button type="button" class="btn-investigate-incident" data-investigate-line="${this.esc(inc.lineCode)}" data-investigate-stop="${this.esc(inc.stopName)}" data-investigate-vehicle="${this.esc(inc.vehicleId || '')}" data-investigate-at="${inc.timestamp || ''}" title="${this.esc(this.t('dades.incBtnInvTip'))}">
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                          <span>${this.esc(this.t('dades.incBtnInv'))}</span>
-                        </button>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
+                ${topList.map((inc, i) => this._renderIncidentRow(inc, i, {
+                  delayColor: inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)'),
+                  gpsTooltipKey: 'dades.incSigTipGps',
+                  estTooltipKey: 'dades.incSigTipEst'
+                })).join('')}
               </tbody>
             </table>
           </div>
@@ -4999,112 +5090,10 @@ class ObservatoriApp {
         ${this._renderIncidentDataQualityBanner(s)}
 
         <!-- Forensic drill-down panel (populated on click) -->
-        <div id="incident-drilldown-panel" class="drilldown-panel" style="display:none;">
-          <div class="drilldown-layout">
-            <div class="drilldown-main">
-              <div class="drilldown-header">
-                <h3 class="drilldown-title" id="incident-drilldown-title" tabindex="-1">${this.esc(this.t('dades.invPanelTitle'))}</h3>
-                <button type="button" class="btn-icon drilldown-close-btn" id="btn-close-incident-drilldown" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
-              </div>
-              <div id="drilldown-content">${this.esc(this.t('dades.invPanelPrompt'))}</div>
-            </div>
-            <aside class="drilldown-aside" aria-label="${this.esc(this.t('dades.invAsideAria'))}">
-              <h4 class="drilldown-aside-title">${this.esc(this.t('dades.invAsideTitle'))}</h4>
-              <div id="drilldown-summary"></div>
-            </aside>
-          </div>
-        </div>
+        ${this._renderIncidentDrilldownPanel()}
 
         <!-- Table 2: Dedicated Table for Non-Normal Schedules Under Investigation (>= 25 min) -->
-        <div class="inc-investigation-section" id="section-investigation-incidents">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
-            <div>
-              <span class="chip chip-plain chip-danger">${this.esc(this.t('dades.incInvBadge'))}</span>
-              <h4 style="font-size:1.15rem; font-weight:800; color:var(--text-primary); margin:0.35rem 0 0.2rem 0;">
-                ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
-              </h4>
-              <p style="font-size:0.78rem; color:var(--text-muted); margin:0; max-width:760px; line-height:1.45;">
-                ${this.t('dades.incInvDesc')}
-              </p>
-            </div>
-            ${investigationList.length > 0 ? `
-              <button type="button" class="btn-report-action btn-report-investigation" id="btn-copy-investigation-report" title="${this.esc(this.t('dades.incInvCopyTip'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <span>${this.esc(this.t('dades.incInvCopyBtn'))}</span>
-              </button>
-            ` : ''}
-          </div>
-
-          ${investigationList.length === 0 ? `
-            <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:1.5rem; text-align:center; color:var(--text-muted); font-size:0.85rem;">
-              ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
-            </div>
-          ` : `
-            <div class="observatori-table-wrapper">
-              <table class="observatori-table">
-                <thead>
-                  <tr>
-                    <th style="width:45px; text-align:center;">#</th>
-                    <th>${this.esc(this.t('dades.incColDelaySent'))}</th>
-                    <th>${this.esc(this.t('dades.colLine'))}</th>
-                    <th>${this.esc(this.t('dades.incColStop'))}</th>
-                    <th>${this.esc(this.t('dades.incColDateTime'))}</th>
-                    <th>${this.esc(this.t('dades.incColStatus'))}</th>
-                    <th style="text-align:center; cursor:help;" title="${this.esc(this.t('dades.incColSignalTip'))}">${this.esc(this.t('dades.incColSignal'))}</th>
-                    <th style="text-align:center;">${this.esc(this.t('dades.incColMap'))}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${investigationList.map((inc, i) => {
-                    const lColor = getLineColor(inc.lineCode);
-                    const signalTooltip = inc.isRealTime
-                      ? this.t('dades.incSigTipGps')
-                      : this.t('dades.incSigTipEstShort');
-                    return `
-                      <tr>
-                        <td style="font-weight:700; color:var(--text-muted); text-align:center;">${inc.rank || (i + 1)}</td>
-                        <td style="font-weight:800; color:var(--accent-danger); white-space:nowrap;">+${inc.delayMins} min</td>
-                        <td>
-                          <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                            <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.15rem 0.45rem; border-radius:5px; font-weight:800; font-size:0.75rem;">${this.esc(inc.lineCode)}</span>
-                            ${formatBusBadge(inc.vehicleId)}
-                          </div>
-                        </td>
-                        <td style="font-weight:600; color:var(--text-primary);">
-                          ${this.esc(inc.stopName)}
-                        </td>
-                        <td style="color:var(--text-secondary); white-space:nowrap; font-size:0.8rem;">
-                          ${this.esc(inc.formattedDate || '')}
-                        </td>
-                        <td style="white-space:nowrap; font-size:0.78rem;">
-                          <span style="background:rgba(244,63,94,0.15); color:var(--accent-danger); padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
-                            ${this.esc(this.t('dades.incStatusPending'))}
-                          </span>
-                        </td>
-                        <td style="text-align:center; white-space:nowrap;">
-                          <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
-                            <span class="dot"></span>
-                            <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
-                          </span>
-                        </td>
-                        <td style="text-align:center; white-space:nowrap;">
-                          <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-                            <span>${this.esc(this.t('dades.incBtnMap'))}</span>
-                          </button>
-                          <button type="button" class="btn-investigate-incident" data-investigate-line="${this.esc(inc.lineCode)}" data-investigate-stop="${this.esc(inc.stopName)}" data-investigate-vehicle="${this.esc(inc.vehicleId || '')}" data-investigate-at="${inc.timestamp || ''}" title="${this.esc(this.t('dades.incBtnInvTip'))}">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                            <span>${this.esc(this.t('dades.incBtnInv'))}</span>
-                          </button>
-                        </td>
-                      </tr>
-                    `;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>
-          `}
-        </div>
+        ${this._renderInvestigationSection(investigationList, selectedHours)}
 
         <!-- Table 3: Anomaly & SAE Desync Audit Table for Operator/Municipality -->
         <div style="margin-top:2.5rem; border-top:2px dashed var(--border-subtle); padding-top:1.5rem;">
@@ -5149,62 +5138,26 @@ class ObservatoriApp {
                 </thead>
                 <tbody>
                   ${anomaliesList.map((inc, i) => {
-                    const lColor = getLineColor(inc.lineCode);
                     const isStartup = inc.anomalyType === 'startup_sae';
                     const isRelink = inc.anomalyType === 'trip_relink' || inc.anomalyType === 'deadhead_return' || inc.anomalyType === 'delay_jump' || inc.anomalyType === 'backward_leg';
                     const isMaintenance = inc.anomalyType === 'maintenance' || (!isStartup && !isRelink);
                     const badgeBg = (isStartup || isRelink) ? 'rgba(245, 158, 11, 0.15)' : 'rgba(147, 51, 234, 0.15)';
                     const badgeColor = (isStartup || isRelink) ? 'var(--accent-warning)' : 'var(--accent-regulating)';
-                    const signalTooltip = inc.isRealTime
-                      ? this.t('dades.incSigTipGpsShort')
-                      : this.t('dades.incSigTipEstShort');
-                    return `
-                      <tr>
-                        <td style="font-weight:700; color:var(--text-muted); text-align:center;">${inc.rank || (i + 1)}</td>
-                        <td style="font-weight:800; color:var(--accent-warning); white-space:nowrap;">+${inc.delayMins} min</td>
-                        <td>
-                          <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                            <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.15rem 0.45rem; border-radius:5px; font-weight:800; font-size:0.75rem;">${this.esc(inc.lineCode)}</span>
-                            ${formatBusBadge(inc.vehicleId)}
-                          </div>
-                        </td>
-                        <td style="font-weight:600; color:var(--text-primary);">
-                          ${isMaintenance ? `
-                            <span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>
-                          ` : `
-                            ${this.esc(inc.stopName)}
-                          `}
-                        </td>
-                        <td style="color:var(--text-secondary); white-space:nowrap; font-size:0.8rem;">
-                          ${this.esc(inc.formattedDate || '')}
-                        </td>
-                        <td style="white-space:nowrap; font-size:0.78rem;">
-                          <span style="background:${badgeBg}; color:${badgeColor}; padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
-                            ${this.esc(inc.diagnosticBadge || inc.trafficTag || this.t('dades.incAnomFallback'))}
-                          </span>
-                        </td>
-                        <td style="text-align:center; white-space:nowrap;">
-                          <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
-                            <span class="dot"></span>
-                            <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
-                          </span>
-                        </td>
-                        <td style="text-align:center; white-space:nowrap;">
-                          ${isMaintenance ? `
-                            <span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>
-                          ` : `
-                            <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-                              <span>${this.esc(this.t('dades.incBtnMap'))}</span>
-                            </button>
-                            <button type="button" class="btn-investigate-incident" data-investigate-line="${this.esc(inc.lineCode)}" data-investigate-stop="${this.esc(inc.stopName)}" data-investigate-vehicle="${this.esc(inc.vehicleId || '')}" data-investigate-at="${inc.timestamp || ''}" title="${this.esc(this.t('dades.incBtnInvTip'))}">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                              <span>${this.esc(this.t('dades.incBtnInv'))}</span>
-                            </button>
-                          `}
-                        </td>
-                      </tr>
-                    `;
+                    return this._renderIncidentRow(inc, i, {
+                      delayColor: 'var(--accent-warning)',
+                      stopHtml: isMaintenance
+                        ? `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
+                        : this.esc(inc.stopName),
+                      contextHtml: `
+                        <span style="background:${badgeBg}; color:${badgeColor}; padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
+                          ${this.esc(inc.diagnosticBadge || inc.trafficTag || this.t('dades.incAnomFallback'))}
+                        </span>
+                      `,
+                      gpsTooltipKey: 'dades.incSigTipGpsShort',
+                      estTooltipKey: 'dades.incSigTipEstShort',
+                      showActions: !isMaintenance,
+                      actionsFallbackHtml: `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
+                    });
                   }).join('')}
                 </tbody>
               </table>
@@ -5213,111 +5166,10 @@ class ObservatoriApp {
         </div>
       ` : activeTab === 'investigation' ? `
         <!-- Mode: Standalone Investigation Table Focus -->
-        <div style="margin-bottom:1.5rem;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
-            <div>
-              <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(244, 63, 94, 0.15); color:var(--accent-danger); padding:3px 8px; border-radius:6px; font-size:0.72rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px;">
-                <span>${this.esc(this.t('dades.incInvBadge'))}</span>
-              </div>
-              <h4 style="font-size:1.25rem; font-weight:800; color:var(--text-primary); margin:0.35rem 0 0.2rem 0;">
-                ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
-              </h4>
-              <p style="font-size:0.8rem; color:var(--text-muted); margin:0; max-width:760px; line-height:1.45;">
-                ${this.t('dades.incInvDesc')}
-              </p>
-            </div>
-            ${investigationList.length > 0 ? `
-              <button type="button" class="btn-report-action btn-report-investigation" id="btn-copy-investigation-report" title="${this.esc(this.t('dades.incInvCopyTip'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <span>${this.esc(this.t('dades.incInvCopyBtn'))}</span>
-              </button>
-            ` : ''}
-          </div>
-
-          ${investigationList.length === 0 ? `
-            <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:2rem; text-align:center; color:var(--text-muted); font-size:0.85rem;">
-              ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
-            </div>
-          ` : `
-            <div class="observatori-table-wrapper">
-              <table class="observatori-table">
-                <thead>
-                  <tr>
-                    <th style="width:45px; text-align:center;">#</th>
-                    <th>${this.esc(this.t('dades.incColDelaySent'))}</th>
-                    <th>${this.esc(this.t('dades.colLine'))}</th>
-                    <th>${this.esc(this.t('dades.incColStop'))}</th>
-                    <th>${this.esc(this.t('dades.incColDateTime'))}</th>
-                    <th>${this.esc(this.t('dades.incColStatus'))}</th>
-                    <th style="text-align:center; cursor:help;" title="${this.esc(this.t('dades.incColSignalTip'))}">${this.esc(this.t('dades.incColSignal'))}</th>
-                    <th style="text-align:center;">${this.esc(this.t('dades.incColMap'))}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${investigationList.map((inc, i) => {
-                    const lColor = getLineColor(inc.lineCode);
-                    const signalTooltip = inc.isRealTime
-                      ? this.t('dades.incSigTipGpsShort')
-                      : this.t('dades.incSigTipEstShort');
-                    return `
-                      <tr>
-                        <td style="font-weight:700; color:var(--text-muted); text-align:center;">${inc.rank || (i + 1)}</td>
-                        <td style="font-weight:800; color:var(--accent-danger); white-space:nowrap;">+${inc.delayMins} min</td>
-                        <td>
-                          <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                            <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.15rem 0.45rem; border-radius:5px; font-weight:800; font-size:0.75rem;">${this.esc(inc.lineCode)}</span>
-                            ${formatBusBadge(inc.vehicleId)}
-                          </div>
-                        </td>
-                        <td style="font-weight:600; color:var(--text-primary);">
-                          ${this.esc(inc.stopName)}
-                        </td>
-                        <td style="color:var(--text-secondary); white-space:nowrap; font-size:0.8rem;">
-                          ${this.esc(inc.formattedDate || '')}
-                        </td>
-                        <td style="white-space:nowrap; font-size:0.78rem;">
-                          <span style="background:rgba(244,63,94,0.15); color:var(--accent-danger); padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
-                            ${this.esc(this.t('dades.incStatusPending'))}
-                          </span>
-                        </td>
-                        <td style="text-align:center; white-space:nowrap;">
-                          <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
-                            <span class="dot"></span>
-                            <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
-                          </span>
-                        </td>
-                        <td style="text-align:center; white-space:nowrap;">
-                          <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-                            <span>${this.esc(this.t('dades.incBtnMap'))}</span>
-                          </button>
-                          <button type="button" class="btn-investigate-incident" data-investigate-line="${this.esc(inc.lineCode)}" data-investigate-stop="${this.esc(inc.stopName)}" data-investigate-vehicle="${this.esc(inc.vehicleId || '')}" data-investigate-at="${inc.timestamp || ''}" title="${this.esc(this.t('dades.incBtnInvTip'))}">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                            <span>${this.esc(this.t('dades.incBtnInv'))}</span>
-                          </button>
-                        </td>
-                      </tr>
-                    `;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>
-          `}
-        </div>
+        ${this._renderInvestigationSection(investigationList, selectedHours, { standalone: true })}
 
         <!-- Forensic drill-down panel for this tab (populated by the Investigar buttons) -->
-        <div id="incident-drilldown-panel" class="drilldown-panel" style="display:none;">
-          <div class="drilldown-layout">
-            <div class="drilldown-main">
-              <h3 class="drilldown-title">${this.esc(this.t('dades.invPanelTitle'))}</h3>
-              <div id="drilldown-content">${this.esc(this.t('dades.invPanelPrompt'))}</div>
-            </div>
-            <aside class="drilldown-aside" aria-label="${this.esc(this.t('dades.invAsideAria'))}">
-              <h4 class="drilldown-aside-title">${this.esc(this.t('dades.invAsideTitle'))}</h4>
-              <div id="drilldown-summary"></div>
-            </aside>
-          </div>
-        </div>
+        ${this._renderIncidentDrilldownPanel()}
       ` : `
         <!-- Mode 2: Clustered Trips & Trajectories -->
         <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:10px; padding:0.85rem 1rem; margin-bottom:1rem; font-size:0.8rem; line-height:1.5;">
@@ -5354,7 +5206,7 @@ class ObservatoriApp {
         ` : `
           <div style="display:flex; flex-direction:column; gap:0.75rem;">
             ${tripsList.map(trip => {
-              const lColor = getLineColor(trip.lineCode);
+              const lColor = this.getLineColor(trip.lineCode);
               const typeBadgeClass = (trip.incidentType === 'maintenance' || trip.incidentType === 'trip_relink')
                 ? 'incident-badge-maintenance'
                 : (trip.isMovingTraffic ? 'incident-badge-traffic' : 'incident-badge-layover');
@@ -5377,7 +5229,7 @@ class ObservatoriApp {
                     <div style="display:flex; align-items:center; gap:0.5rem;">
                       <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.2rem 0.55rem; border-radius:6px; font-weight:800; font-size:0.8rem;">${this.esc(trip.lineCode)}</span>
                       <strong style="color:var(--text-primary); font-size:0.9rem;">${this.esc(this.t('dades.incTripHead', { start: trip.startTime }))}</strong>
-                      ${formatBusBadge(trip.vehicleId)}
+                      ${this._formatIncidentBusBadge(trip.vehicleId)}
                       <span style="color:var(--text-muted); font-size:0.78rem;">${this.esc(this.t('dades.incTripDur', { min: trip.durationMinutes || 1 }))}</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:0.5rem;">
