@@ -2,6 +2,11 @@
  * Plan.js — Dedicated Journey Planner Client Controller for Arribo!
  */
 class PlannerPageApp {
+  static POLL_REALTIME_DELAYS_MS = [30000, 60000, 120000];
+  static POLL_TIMETABLE_DELAY_MS = 120000;
+  static POLL_IDLE_CAP_MS = 15 * 60 * 1000;
+  static POLL_RESUME_COOLDOWN_MS = 30000;
+
   constructor() {
     window.planApp = this;
     this.mapController = null;
@@ -13,6 +18,10 @@ class PlannerPageApp {
     this.currentGuideStepIdx = 0;
     this.searchAbortController = null;
     this.pollTimer = null;
+    this._pollBackoffStep = 0;
+    this._lastPlanFetchAt = null;
+    this._lastInteractionAt = null;
+    this._lastRenderedFingerprint = null;
     this.lastSearchUrl = null;
     this.lastOriginStop = null;
     this.lastDestStop = null;
@@ -105,15 +114,8 @@ class PlannerPageApp {
     document.addEventListener('arribo:lang', () => this.onLangChange());
     this.checkUrlParams();
 
-    // Suspend polling when tab is hidden, resume when visible
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        this.stopPolling();
-      } else if (this.lastSearchUrl && this.currentItineraries.length > 0) {
-        this.refreshLiveDepartures();
-        this.startPolling();
-      }
-    });
+    // Suspend polling when tab is hidden, resume with cooldown when visible
+    document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
 
     // Handle responsive window resize
     window.addEventListener('resize', () => {
@@ -1047,6 +1049,7 @@ class PlannerPageApp {
 
       if (!data.success) {
         this.currentItineraries = [];
+        this._lastRenderedFingerprint = null;
         const scrollHint = document.getElementById('plan-scroll-hint');
         if (scrollHint) scrollHint.style.display = 'none';
         const searchBox = document.getElementById('plan-search-box');
@@ -1068,6 +1071,7 @@ class PlannerPageApp {
       this.currentItineraries = data.itineraries || [];
       this.journeyControls?.record();
       if (this.currentItineraries.length === 0) {
+        this._lastRenderedFingerprint = null;
         const scrollHint = document.getElementById('plan-scroll-hint');
         if (scrollHint) scrollHint.style.display = 'none';
         const searchBox = document.getElementById('plan-search-box');
@@ -1092,12 +1096,14 @@ class PlannerPageApp {
       const searchBox = document.getElementById('plan-search-box');
       if (searchBox) searchBox.classList.add('has-results');
 
-      // Save search state and start live polling (refreshes every 15s)
+      // Save search state and reset polling backoff / idle timer
+      const fetchCompletedAt = Date.now();
       this.lastSearchUrl = url;
       this.lastOriginStop = data.originStop;
       this.lastDestStop = data.destStop;
       this.lastResultView = null;
-      this.startPolling();
+      this._lastPlanFetchAt = fetchCompletedAt;
+      this.resetPollingState(fetchCompletedAt);
 
       // Update mobile trip summary text
       const sumFrom = document.getElementById('trip-summary-from');
@@ -1139,6 +1145,7 @@ class PlannerPageApp {
       // Select target itinerary and paint on map
       const selectIdx = (targetIndex >= 0 && targetIndex < this.currentItineraries.length) ? targetIndex : 0;
       this.selectItinerary(selectIdx);
+      this.startPolling();
 
       // Update URL without reload (uses originVal and destVal)
       const newUrl = `${window.location.pathname}?from=${encodeURIComponent(originVal)}&to=${encodeURIComponent(destVal)}&itin=${selectIdx}`;
@@ -1148,6 +1155,7 @@ class PlannerPageApp {
       if (err.name === 'AbortError' || requestId !== this.searchGeneration) return;
       console.error('Plan search error:', err);
       this.currentItineraries = [];
+      this._lastRenderedFingerprint = null;
       const scrollHint = document.getElementById('plan-scroll-hint');
       if (scrollHint) scrollHint.style.display = 'none';
       const searchBox = document.getElementById('plan-search-box');
@@ -1248,6 +1256,7 @@ class PlannerPageApp {
     const destVal = destStop?.name || document.getElementById('page-planner-dest')?.value || '';
     const container = document.getElementById('page-planner-results');
     if (!container) return;
+    this._lastRenderedFingerprint = this.computeItinerariesFingerprint(itineraries);
 
     const statusLabel = navigator.onLine === false
       ? this.t('plan.statusOffline')
@@ -1452,21 +1461,113 @@ class PlannerPageApp {
       if (window.innerWidth <= 768 && this.currentSheetState === 'expanded') {
         this.setSheetState('split');
       }
+      // Reset backoff and idle timer on user card selection, resuming polling if eligible
+      this.resetPollingState();
+      if (this.lastSearchUrl && this.currentItineraries.length > 0 && !this._pollInFlight && !document.hidden && this.timeMode !== 'future' && navigator.onLine !== false) {
+        this.startPolling();
+      }
     }
   }
 
-  startPolling() {
+  hasRealTimeItineraries(itineraries = this.currentItineraries) {
+    if (!Array.isArray(itineraries) || itineraries.length === 0) return false;
+    return itineraries.some(it => {
+      if (!it) return false;
+      if (it.isRealTime) return true;
+      return Array.isArray(it.legs) && it.legs.some(leg => Boolean(leg && leg.isRealTime));
+    });
+  }
+
+  computeItinerariesFingerprint(itineraries) {
+    if (!Array.isArray(itineraries) || itineraries.length === 0) return '';
+    return JSON.stringify(itineraries.map(it => ({
+      id: it?.id ?? null,
+      totalDurationMins: it?.totalDurationMins ?? null,
+      arrivalAt: it?.arrivalAt ?? null,
+      waitMinutes: it?.waitMinutes ?? null,
+      isRealTime: Boolean(it?.isRealTime),
+      nextDepartureMins: it?.nextDepartureMinutes ?? it?.nextDepartureMins ?? null,
+      notices: Array.isArray(it?.notices)
+        ? it.notices.map(n => (n && typeof n === 'object' ? [n.title ?? '', n.url ?? ''] : String(n ?? '')))
+        : [],
+      legs: Array.isArray(it?.legs)
+        ? it.legs.map(leg => ({
+            departureTime: leg?.departureTime ?? null,
+            nextDepartureMins: leg?.nextDepartureMins ?? null,
+            isRealTime: Boolean(leg?.isRealTime)
+          }))
+        : []
+    })));
+  }
+
+  resetPollingState(now = Date.now()) {
+    this._pollBackoffStep = 0;
+    this._lastInteractionAt = now;
+  }
+
+  getPollDelayMs() {
+    if (!this.hasRealTimeItineraries()) {
+      return PlannerPageApp.POLL_TIMETABLE_DELAY_MS;
+    }
+    const delays = PlannerPageApp.POLL_REALTIME_DELAYS_MS;
+    const step = Math.max(0, Math.min(this._pollBackoffStep || 0, delays.length - 1));
+    return delays[step];
+  }
+
+  handleVisibilityChange() {
+    if (document.hidden) {
+      this.stopPolling();
+      return;
+    }
+    if (!this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || navigator.onLine === false) {
+      return;
+    }
     this.stopPolling();
-    if (this.timeMode === 'future' || navigator.onLine === false) return;
-    this.pollTimer = setInterval(() => {
-      if (document.hidden) return;
+    const now = Date.now();
+    const wasIdleStopped = typeof this._lastInteractionAt === 'number'
+      && (now - this._lastInteractionAt) >= PlannerPageApp.POLL_IDLE_CAP_MS;
+    if (wasIdleStopped) {
+      this.resetPollingState(now);
+    }
+    const elapsedSinceFetch = typeof this._lastPlanFetchAt === 'number'
+      ? Math.max(0, now - this._lastPlanFetchAt)
+      : Infinity;
+    if (elapsedSinceFetch >= PlannerPageApp.POLL_RESUME_COOLDOWN_MS) {
+      this._lastInteractionAt = now;
       this.refreshLiveDepartures();
-    }, 15000);
+    } else {
+      const remaining = Math.max(0, this.getPollDelayMs() - elapsedSinceFetch);
+      this.startPolling(remaining);
+    }
+  }
+
+  startPolling(overrideDelayMs = null) {
+    this.stopPolling();
+    if (this.timeMode === 'future' || navigator.onLine === false || document.hidden || !this.lastSearchUrl || this.currentItineraries.length === 0) {
+      return;
+    }
+    const now = Date.now();
+    if (typeof this._lastInteractionAt !== 'number') {
+      this._lastInteractionAt = now;
+    }
+    const idleElapsed = now - this._lastInteractionAt;
+    const delay = typeof overrideDelayMs === 'number' ? Math.max(0, overrideDelayMs) : this.getPollDelayMs();
+    if (idleElapsed >= PlannerPageApp.POLL_IDLE_CAP_MS || idleElapsed + delay >= PlannerPageApp.POLL_IDLE_CAP_MS) {
+      return;
+    }
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
+      if (document.hidden) return;
+      if (typeof this._lastInteractionAt === 'number' && (Date.now() - this._lastInteractionAt) >= PlannerPageApp.POLL_IDLE_CAP_MS) {
+        return;
+      }
+      this.refreshLiveDepartures();
+    }, delay);
   }
 
   stopPolling() {
     if (this.pollTimer) {
-      clearInterval(this.pollTimer);
+      clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
   }
@@ -1476,24 +1577,39 @@ class PlannerPageApp {
     this._pollInFlight = true;
     const generation = this.searchGeneration;
     const selectedId = this.currentItineraries[this.activeItineraryIndex]?.id;
+    const maxStep = PlannerPageApp.POLL_REALTIME_DELAYS_MS.length - 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
+    let succeeded = false;
     try {
       const res = await fetch(this.lastSearchUrl, { signal: controller.signal });
       if (!res.ok) return;
       const data = await res.json();
+      if (generation !== this.searchGeneration) return;
+      this._lastPlanFetchAt = Date.now();
       if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) return;
 
-      if (generation !== this.searchGeneration) return;
+      succeeded = true;
       const selected = data.itineraries.findIndex(it => it.id === selectedId);
       const connectionLost = Boolean(selectedId && selected < 0);
-      if (connectionLost) {
-        this.closeGuidedNavigation();
-      }
+      const nextFingerprint = this.computeItinerariesFingerprint(data.itineraries);
+      const prevFingerprint = this._lastRenderedFingerprint ?? this.computeItinerariesFingerprint(this.currentItineraries);
+      const unchanged = Boolean(nextFingerprint && nextFingerprint === prevFingerprint);
+
       this.activeItineraryIndex = Math.max(0, selected);
       this.currentItineraries = data.itineraries;
       this.lastOriginStop = data.originStop || this.lastOriginStop;
       this.lastDestStop = data.destStop || this.lastDestStop;
+
+      if (unchanged && !connectionLost) {
+        this._pollBackoffStep = Math.min((this._pollBackoffStep || 0) + 1, maxStep);
+        return;
+      }
+
+      this._pollBackoffStep = 0;
+      if (connectionLost) {
+        this.closeGuidedNavigation();
+      }
 
       // Re-render itinerary cards with fresh real-time/scheduled data
       this.renderItineraries(this.currentItineraries, this.lastOriginStop, this.lastDestStop);
@@ -1513,6 +1629,14 @@ class PlannerPageApp {
     } catch {} finally {
       clearTimeout(timer);
       this._pollInFlight = false;
+      if (generation === this.searchGeneration) {
+        if (!succeeded) {
+          this._pollBackoffStep = Math.min((this._pollBackoffStep || 0) + 1, maxStep);
+        }
+        if (!document.hidden) {
+          this.startPolling();
+        }
+      }
     }
   }
 
