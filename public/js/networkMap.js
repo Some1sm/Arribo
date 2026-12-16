@@ -874,8 +874,12 @@ class NetworkMap extends TransitMap {
     const color = payload.color || catalogEntry?.color || '#009485';
     const name = payload.name || catalogEntry?.name || '';
 
-    const primary = normalizeCoords(payload.coords || payload.polyline);
-    const secondary = normalizeCoords(payload.secondaryCoords || payload.secondaryPolyline);
+    const primary = typeof payload.enc === 'string' && payload.enc
+      ? this.decodePolyline5(payload.enc)
+      : normalizeCoords(payload.coords || payload.polyline);
+    const secondary = typeof payload.secondaryEnc === 'string' && payload.secondaryEnc
+      ? this.decodePolyline5(payload.secondaryEnc)
+      : normalizeCoords(payload.secondaryCoords || payload.secondaryPolyline);
 
     const alreadyDrawn = this.lineGeometries.has(code);
     this.lineGeometries.set(code, { color, name, primary, secondary });
@@ -1018,7 +1022,7 @@ class NetworkMap extends TransitMap {
    * bounds of groups still attached to it, so a filtered map frames the lines
    * actually on screen.
    */
-  fitToNetwork() {
+  fitToNetwork(options = {}) {
     if (!this.map) return;
     // Framing the network is cosmetic. If the layer cannot report bounds, skip
     // the re-frame instead of throwing: callers do real work immediately after
@@ -1035,7 +1039,9 @@ class NetworkMap extends TransitMap {
     }
     if (!bounds || !bounds.isValid()) return;
     this.hasFittedNetworkBounds = true;
-    this.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+    const fitOpts = { padding: [30, 30], maxZoom: 15 };
+    if (options && typeof options.animate === 'boolean') fitOpts.animate = options.animate;
+    this.map.fitBounds(bounds, fitOpts);
   }
 
   // ----------------------------------------------------------------- buses

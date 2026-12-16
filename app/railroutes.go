@@ -107,6 +107,8 @@ func sendPrecompressedJSONWithETag(q *xreq, res *xres, raw, gz []byte, etagRaw, 
 var (
 	railRoutesCache    precompressedCache
 	railRoutesEncCache precompressedCache
+	busRoutesCache     precompressedCache
+	busRoutesEncCache  precompressedCache
 	linesCache         precompressedCache
 )
 
@@ -257,6 +259,255 @@ func (s *Server) hRailRoutes(q *xreq, res *xres) error {
 	storedRaw := raw
 	if len(gz) > 0 {
 		storedRaw = nil // keep only gzipped bytes in RAM; rare non-gzip clients decompress on the fly
+	}
+	cache.mu.Lock()
+	cache.key = key
+	cache.at = now
+	cache.raw = storedRaw
+	cache.gz = gz
+	cache.etagRaw = eRaw
+	cache.etagGz = eGz
+	cache.mu.Unlock()
+
+	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
+	return nil
+}
+
+type busRouteEntry struct {
+	id        string
+	code      string
+	name      string
+	color     string
+	primary   [][2]float64
+	secondary [][2]float64
+}
+
+func anyToLatLonPairs(v any) [][2]float64 {
+	if v == nil {
+		return nil
+	}
+	if pts, ok := v.([][2]float64); ok {
+		out := make([][2]float64, 0, len(pts))
+		for _, p := range pts {
+			if !math.IsNaN(p[0]) && !math.IsInf(p[0], 0) && !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 {
+		return nil
+	}
+	out := make([][2]float64, 0, len(arr))
+	for _, item := range arr {
+		switch p := item.(type) {
+		case []any:
+			if len(p) < 2 {
+				continue
+			}
+			lat, okLat := toFiniteFloat64(p[0])
+			lon, okLon := toFiniteFloat64(p[1])
+			if okLat && okLon {
+				out = append(out, [2]float64{lat, lon})
+			}
+		case [2]float64:
+			if !math.IsNaN(p[0]) && !math.IsInf(p[0], 0) && !math.IsNaN(p[1]) && !math.IsInf(p[1], 0) {
+				out = append(out, p)
+			}
+		case *Obj:
+			if p == nil {
+				continue
+			}
+			latVal := p.Get("lat")
+			if isNullish(latVal) {
+				latVal = p.Get("Latitude")
+			}
+			lonVal := p.Get("lon")
+			if isNullish(lonVal) {
+				lonVal = p.Get("Longitude")
+			}
+			lat, okLat := toFiniteFloat64(latVal)
+			lon, okLon := toFiniteFloat64(lonVal)
+			if okLat && okLon {
+				out = append(out, [2]float64{lat, lon})
+			}
+		}
+	}
+	return out
+}
+
+func toFiniteFloat64(v any) (float64, bool) {
+	if isNullish(v) {
+		return 0, false
+	}
+	f := parseFloatJS(v)
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+func buildBusRoutesJSONMode(entries []busRouteEntry, encoded bool) []byte {
+	lines := make([]any, 0, len(entries))
+	for _, e := range entries {
+		if len(e.primary) < 2 && len(e.secondary) < 2 {
+			continue
+		}
+		if encoded {
+			var enc any
+			if len(e.primary) >= 2 {
+				enc = encodePolyline5(e.primary)
+			}
+			var secEnc any
+			if len(e.secondary) >= 2 {
+				secEnc = encodePolyline5(e.secondary)
+			}
+			lines = append(lines, O(
+				"id", e.id,
+				"code", e.code,
+				"name", e.name,
+				"color", e.color,
+				"enc", enc,
+				"secondaryEnc", secEnc,
+			))
+		} else {
+			var coords any
+			if len(e.primary) >= 2 {
+				pts := make([]any, len(e.primary))
+				for i, p := range e.primary {
+					pts[i] = []any{round5(p[0]), round5(p[1])}
+				}
+				coords = pts
+			}
+			var secCoords any
+			if len(e.secondary) >= 2 {
+				pts := make([]any, len(e.secondary))
+				for i, p := range e.secondary {
+					pts[i] = []any{round5(p[0]), round5(p[1])}
+				}
+				secCoords = pts
+			}
+			lines = append(lines, O(
+				"id", e.id,
+				"code", e.code,
+				"name", e.name,
+				"color", e.color,
+				"coords", coords,
+				"secondaryCoords", secCoords,
+			))
+		}
+	}
+	return toJSON(O("success", true, "lines", lines))
+}
+
+// hBusRoutes serves static route geometry for every trackable Mataró bus line
+// in a single cached, precompressed response (GET /api/network/bus-routes[?enc=1]).
+// Lines whose geometry is unavailable during startup are skipped without
+// failing the response.
+func (s *Server) hBusRoutes(q *xreq, res *xres) error {
+	var allLines []any
+	if s.registry != nil {
+		_ = tryJS(func() { allLines = s.registry.getAllLines() })
+	}
+
+	entries := make([]busRouteEntry, 0, len(allLines))
+	var keyBuf strings.Builder
+	var trackerPtr any
+	if s.w != nil {
+		trackerPtr = s.w.tracker
+	}
+	fmt.Fprintf(&keyBuf, "%p:%d|", trackerPtr, len(allLines))
+
+	for _, x := range allLines {
+		l, _ := x.(*Obj)
+		if l == nil {
+			continue
+		}
+		_ = tryJS(func() {
+			id := jsString(l.Get("id"))
+			if id == "" {
+				return
+			}
+			r, rerr := s.registry.getTrackerForLine(id)
+			if rerr != nil || r == nil || r.Tracker == nil {
+				return
+			}
+			var primary, secondary [][2]float64
+			code := jsString(or(l.Get("code"), "L"+id))
+			name := jsTrim(jsString(l.Get("name")))
+			color := jsString(or(l.Get("color"), "#009485"))
+
+			if tmpl := r.Tracker.staticTemplate(r.LineID + "_both"); tmpl != nil {
+				if c := jsString(tmpl.Get("code")); c != "" {
+					code = c
+				}
+				if n := jsTrim(jsString(tmpl.Get("name"))); n != "" {
+					name = n
+				}
+				if col := jsString(tmpl.Get("color")); col != "" {
+					color = col
+				}
+				primary = anyToLatLonPairs(tmpl.Get("coords"))
+				secondary = anyToLatLonPairs(tmpl.Get("secondaryCoords"))
+			} else {
+				routes := r.Tracker.routes(r.LineID)
+				if len(routes) > 0 && routes[0] != nil {
+					primary = anyToLatLonPairs(polylinePairs(routes[0]))
+				}
+				if len(routes) > 1 && routes[1] != nil {
+					secondary = anyToLatLonPairs(polylinePairs(routes[1]))
+				}
+			}
+
+			if len(primary) < 2 && len(secondary) < 2 {
+				return
+			}
+			entries = append(entries, busRouteEntry{
+				id:        id,
+				code:      code,
+				name:      name,
+				color:     color,
+				primary:   primary,
+				secondary: secondary,
+			})
+			fmt.Fprintf(&keyBuf, "%s:%s:%d:%d|", id, color, len(primary), len(secondary))
+		})
+	}
+
+	key := keyBuf.String()
+	now := time.Now()
+	encoded := qv(q, "enc") == "1"
+	cache := &busRoutesCache
+	if encoded {
+		cache = &busRoutesEncCache
+	}
+
+	cache.mu.RLock()
+	if (cache.gz != nil || cache.raw != nil) && cache.key == key && now.Sub(cache.at) <= railRouteCacheTTL {
+		raw, gz, eRaw, eGz := cache.raw, cache.gz, cache.etagRaw, cache.etagGz
+		cache.mu.RUnlock()
+		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
+		return nil
+	}
+	cache.mu.RUnlock()
+
+	var raw, gz []byte
+	var eRaw, eGz string
+	build := func() {
+		raw = buildBusRoutesJSONMode(entries, encoded)
+		gz = gzipBytes(raw)
+		eRaw = weakETagBytes(raw)
+		eGz = weakETagBytes(gz)
+	}
+	if s != nil && s.w != nil {
+		s.w.await(build)
+	} else {
+		build()
+	}
+	storedRaw := raw
+	if len(gz) > 0 {
+		storedRaw = nil
 	}
 	cache.mu.Lock()
 	cache.key = key
