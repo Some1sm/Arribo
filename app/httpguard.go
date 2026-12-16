@@ -198,7 +198,7 @@ func newAPILimiter() *apiLimiter {
 }
 
 var (
-	reHealthPath    = regexp.MustCompile(`(?i)^/(api/)?health/?$`)
+	reProbePath     = regexp.MustCompile(`(?i)^/(api/)?(health|ready)/?$`)
 	reMapPath       = regexp.MustCompile(`(?i)^/(api/)?analytics/gps-gaps(/|$)`)
 	reAnalyticsPath = regexp.MustCompile(`(?i)^/(api/)?(analytics|retards)(/|$)`)
 	reGeocodePath   = regexp.MustCompile(`(?i)^/(api/)?geocode(/|$)`)
@@ -206,7 +206,7 @@ var (
 
 // allow returns 0 when the request may proceed, else the Retry-After seconds.
 func (l *apiLimiter) allow(method, pathname, key string) int {
-	if (method != "GET" && method != "HEAD") || reHealthPath.MatchString(pathname) {
+	if (method != "GET" && method != "HEAD") || reProbePath.MatchString(pathname) {
 		return 0
 	}
 	l.mu.Lock()
@@ -278,7 +278,7 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 
 // ---------------------------------------------------------------- serviceStatus
 
-func serviceStatus(worker *Obj, reports any, catalogReady, shuttingDown bool, now float64) *Obj {
+func serviceStatus(worker *Obj, reports any, catalogReady, shuttingDown, hasBeenReady bool, now float64) *Obj {
 	age := func(v any) any {
 		f, ok := toF(v)
 		if ok && isFinite(f) && f > 0 && f <= now {
@@ -307,7 +307,11 @@ func serviceStatus(worker *Obj, reports any, catalogReady, shuttingDown bool, no
 	case shuttingDown:
 		status = "stopping"
 	case !ready:
-		status = "starting"
+		if hasBeenReady || truthy(worker.Get("isWedged")) {
+			status = "unhealthy"
+		} else {
+			status = "starting"
+		}
 	case degraded:
 		status = "degraded"
 	}

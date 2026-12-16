@@ -38,6 +38,7 @@ type WorkerBridge struct {
 	isHealthy               bool
 	isShuttingDown          bool
 	receivedReady           bool
+	wedged                  bool
 	pendingReplacement      bool
 	pendingReplacementSince float64
 	restarts                float64
@@ -51,8 +52,9 @@ type WorkerBridge struct {
 	stabilityTimer          *time.Timer
 	heartbeatStop           chan struct{}
 
-	fleetListeners []func(*Obj)
-	outbox         *msgQueue[serverMsg]
+	fleetListeners  []func(*Obj)
+	statusListeners []func()
+	outbox          *msgQueue[serverMsg]
 }
 
 func newWorkerBridge(s *World, reports *ReportCache) *WorkerBridge {
@@ -78,6 +80,22 @@ func (b *WorkerBridge) onFleetUpdate(fn func(*Obj)) {
 	b.mu.Unlock()
 }
 
+func (b *WorkerBridge) onStatusChange(fn func()) {
+	b.mu.Lock()
+	b.statusListeners = append(b.statusListeners, fn)
+	b.mu.Unlock()
+}
+
+// notifyStatusChange invokes registered status listeners. Caller holds b.s.mu.
+func (b *WorkerBridge) notifyStatusChange() {
+	b.mu.Lock()
+	listeners := append(([]func())(nil), b.statusListeners...)
+	b.mu.Unlock()
+	for _, fn := range listeners {
+		fn()
+	}
+}
+
 // start is called holding the server lock.
 func (b *WorkerBridge) start() {
 	b.mu.Lock()
@@ -99,7 +117,11 @@ func (b *WorkerBridge) spawnWorker() {
 	}
 	b.mu.Unlock()
 	b.receivedReady = false
-	k := newWorker(func(m serverMsg) { b.outbox.push(m) })
+	var k *Worker
+	k = newWorker(func(m serverMsg) {
+		m.sender = k
+		b.outbox.push(m)
+	})
 	b.mu.Lock()
 	b.worker = k
 	b.mu.Unlock()
@@ -107,6 +129,7 @@ func (b *WorkerBridge) spawnWorker() {
 	b.workerPid = float64(os.Getpid())
 	b.startedAt = now
 	b.lastHeartbeatAck = now
+	b.notifyStatusChange()
 	log.Printf("[WorkerBridge] 🚀 Spawned ingestion worker (PID: %d)", os.Getpid())
 	go k.boot()
 	go func() {
@@ -170,17 +193,27 @@ func (b *WorkerBridge) resolve(m serverMsg) {
 }
 
 func (b *WorkerBridge) handleWorkerMessage(m serverMsg) {
+	if m.sender != nil {
+		b.mu.Lock()
+		active := b.worker == m.sender
+		b.mu.Unlock()
+		if !active {
+			return
+		}
+	}
 	payload, _ := m.payload.(*Obj)
 	now := float64(nowMs())
 	switch m.typ {
 	case "WORKER_READY":
 		b.receivedReady = true
 		b.isHealthy = true
+		b.wedged = false
 		b.lastHeartbeat = now
 		b.lastHeartbeatAck = now
 		if payload != nil && truthy(payload.Get("pid")) {
 			b.workerPid = payload.Get("pid")
 		}
+		b.notifyStatusChange()
 		log.Printf("[WorkerBridge] ✅ Worker confirmed READY (PID: %s)", jsString(b.workerPid))
 		b.send("PING")
 	case "FLEET_UPDATE":
@@ -207,6 +240,7 @@ func (b *WorkerBridge) handleWorkerMessage(m serverMsg) {
 			if !payload.IsUndef("scheduleDrift") {
 				metrics.Set("scheduleDrift", payload.Get("scheduleDrift"))
 			}
+			b.notifyStatusChange()
 		}
 		b.mu.Lock()
 		listeners := append(([]func(*Obj))(nil), b.fleetListeners...)
@@ -221,9 +255,11 @@ func (b *WorkerBridge) handleWorkerMessage(m serverMsg) {
 			b.workerMetrics = metrics
 		}
 		metrics.Set("scheduleDrift", m.payload)
+		b.notifyStatusChange()
 	case "REPORT_CACHE_UPDATE":
 		if payload != nil && truthy(payload.Get("timeframeHours")) && m.report != nil {
 			b.reports.updateMemoryCache(payload.Get("timeframeHours"), m.report)
+			b.notifyStatusChange()
 		}
 	case "DISRUPTIONS_UPDATE":
 		if payload == nil {
@@ -242,11 +278,13 @@ func (b *WorkerBridge) handleWorkerMessage(m serverMsg) {
 		b.lastHeartbeat = now
 		b.lastHeartbeatAck = now
 		b.isHealthy = true
+		b.wedged = false
 		if truthy(m.payload) {
 			b.workerMetrics = m.payload
 		} else {
 			b.workerMetrics = nil
 		}
+		b.notifyStatusChange()
 	}
 }
 
@@ -275,12 +313,14 @@ func (b *WorkerBridge) handleWorkerExit(k *Worker) {
 		b.stabilityTimer = nil
 	}
 	if b.isShuttingDown {
+		b.notifyStatusChange()
 		log.Printf("[WorkerBridge] Worker exited cleanly during shutdown.")
 		return
 	}
 	log.Printf("[WorkerBridge] ⚠️ Worker exited unexpectedly.")
 	b.restarts++
 	b.consecutiveRestarts++
+	b.notifyStatusChange()
 	b.scheduleRestart("Worker exit (0/null)")
 }
 
@@ -337,16 +377,18 @@ func (b *WorkerBridge) watchdog() {
 		return
 	}
 	now := float64(nowMs())
-	if b.isWedged(now) {
+	if b.pendingReplacementTimedOut(now) {
 		log.Printf("[WorkerBridge] ⚠️ Worker wedged (ignored SHUTDOWN >3m). Forcing replacement...")
 		b.mu.Lock()
 		b.worker = nil
 		pending := b.pending
 		b.pending = map[float64]chan dbResult{}
 		b.mu.Unlock()
+		b.wedged = true
 		b.isHealthy = false
 		b.pendingReplacement = false
 		b.pendingReplacementSince = 0
+		b.notifyStatusChange()
 		for _, ch := range pending {
 			ch <- dbResult{err: errors.New("Worker wedged and replaced")}
 		}
@@ -357,6 +399,7 @@ func (b *WorkerBridge) watchdog() {
 		if b.startedAt > 0 && now-b.startedAt > 60000 {
 			log.Printf("[WorkerBridge] ⚠️ Worker failed to send READY within 60s. Restarting...")
 			b.isHealthy = false
+			b.notifyStatusChange()
 			b.restartWorker()
 		}
 		return
@@ -370,6 +413,7 @@ func (b *WorkerBridge) watchdog() {
 	if since := now - ref; since > b.pingTimeout {
 		log.Printf("[WorkerBridge] ⚠️ Worker heartbeat timed out (%ss without PONG). Restarting hung worker...", numToString(jsRound(since/1000)))
 		b.isHealthy = false
+		b.notifyStatusChange()
 		b.restartWorker()
 	}
 }
@@ -391,16 +435,23 @@ func (b *WorkerBridge) restartWorker() {
 	if alive {
 		b.pendingReplacement = true
 		b.pendingReplacementSince = float64(nowMs())
+		b.notifyStatusChange()
 		b.send("SHUTDOWN")
 		return
 	}
 	b.isHealthy = false
+	b.notifyStatusChange()
 	b.scheduleRestart("Heartbeat timeout")
 }
 
-// isWedged reports true when a hung worker has ignored SHUTDOWN for over 3 minutes.
-func (b *WorkerBridge) isWedged(now float64) bool {
+func (b *WorkerBridge) pendingReplacementTimedOut(now float64) bool {
 	return b.pendingReplacement && b.pendingReplacementSince > 0 && now-b.pendingReplacementSince > 3*60*1000
+}
+
+// isWedged reports true when a hung worker has ignored SHUTDOWN for over 3 minutes,
+// staying latched until a replacement worker reports WORKER_READY or PONG.
+func (b *WorkerBridge) isWedged(now float64) bool {
+	return b.wedged || b.pendingReplacementTimedOut(now)
 }
 
 func (b *WorkerBridge) send(typ string) bool {
@@ -468,6 +519,7 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 	}
 	b.pendingReplacement = false
 	b.pendingReplacementSince = 0
+	b.notifyStatusChange()
 	b.mu.Lock()
 	k := b.worker
 	b.mu.Unlock()
@@ -496,6 +548,7 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 	}
 	b.outbox.close()
 	b.workerPid = nil
+	b.notifyStatusChange()
 }
 
 func (b *WorkerBridge) isRunning() bool {
