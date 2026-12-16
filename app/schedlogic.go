@@ -178,24 +178,9 @@ func matchTrip(a MatchArgs) *Obj {
 	dt := resolveDayType(atMs)
 	lineID := jsString(a.LineID)
 	direction := dirArg(a.Direction)
-	ds := getDirectionSchedule(lineID, direction, dt.DayType, "")
-	if ds == nil {
-		return empty("no direction schedule", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday))
-	}
 	stopName := ""
 	if truthy(a.StopName) {
 		stopName = jsString(a.StopName)
-	}
-	stop, ambiguous := resolveStop(ds, a.ToSeq, stopName)
-	if ambiguous {
-		return empty("ambiguous stop name in schedule", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday))
-	}
-	if stop == nil {
-		return empty("next stop not found in schedule", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday))
-	}
-	passing := getDeparturesForStop(lineID, direction, stop.ID, dt.DayType, "")
-	if len(passing) == 0 {
-		return empty("no scheduled departures for this stop", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday, "stopId", stop.ID, "stopSeq", stop.Raw.Get("seq")))
 	}
 	delayNum := 0.0
 	if f := jsNumber(a.DelayMins); isFinite(f) {
@@ -203,6 +188,45 @@ func matchTrip(a MatchArgs) *Obj {
 	}
 	c := dt.C
 	nowSec := float64((c.Hour%24)*3600 + c.Minute*60 + c.Second)
+
+	resCur, diffCur, okCur := matchTripForDay(a, empty, lineID, direction, stopName, dt, delayNum, nowSec)
+
+	dayNumber, secOfDay := madridClock(atMs)
+	prevMidday := (dayNumber-1)*dayMs + 10*hourMs
+	prevDt := resolveDayType(prevMidday)
+	if prevDt.DayType != dt.DayType {
+		if y := getServiceWindow(lineID, prevDt.DayType, ""); y != nil && y.EndSec > 86400 && float64(secOfDay+86400) <= y.EndSec {
+			resPrev, diffPrev, okPrev := matchTripForDay(a, empty, lineID, direction, stopName, prevDt, delayNum, nowSec)
+			if okPrev && (!okCur || diffPrev < diffCur) {
+				return resPrev
+			}
+		}
+	}
+	return resCur
+}
+
+func matchTripForDay(
+	a MatchArgs,
+	empty func(reason string, extra *Obj) *Obj,
+	lineID, direction, stopName string,
+	dt DayTypeInfo,
+	delayNum, nowSec float64,
+) (*Obj, float64, bool) {
+	ds := getDirectionSchedule(lineID, direction, dt.DayType, "")
+	if ds == nil {
+		return empty("no direction schedule", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday)), math.Inf(1), false
+	}
+	stop, ambiguous := resolveStop(ds, a.ToSeq, stopName)
+	if ambiguous {
+		return empty("ambiguous stop name in schedule", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday)), math.Inf(1), false
+	}
+	if stop == nil {
+		return empty("next stop not found in schedule", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday)), math.Inf(1), false
+	}
+	passing := getDeparturesForStop(lineID, direction, stop.ID, dt.DayType, "")
+	if len(passing) == 0 {
+		return empty("no scheduled departures for this stop", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday, "stopId", stop.ID, "stopSeq", stop.Raw.Get("seq"))), math.Inf(1), false
+	}
 	targetSec := nowSec - delayNum*60
 	var bestTime string
 	var bestDiff float64
@@ -218,7 +242,7 @@ func matchTrip(a MatchArgs) *Obj {
 		}
 	}
 	if !found {
-		return empty("no parseable scheduled departures", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday, "stopId", stop.ID, "stopSeq", stop.Raw.Get("seq")))
+		return empty("no parseable scheduled departures", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday, "stopId", stop.ID, "stopSeq", stop.Raw.Get("seq"))), math.Inf(1), false
 	}
 	residual := jsRound(bestDiff / 60)
 	headway, hasHeadway := medianHeadwayMinutes(passing)
@@ -229,7 +253,7 @@ func matchTrip(a MatchArgs) *Obj {
 	if math.Abs(residual) > tol {
 		return empty("no departure close enough to trust", O("dayType", dt.DayType, "isHoliday", dt.IsHoliday,
 			"stopId", stop.ID, "stopSeq", stop.Raw.Get("seq"), "residualMinutes", residual,
-			"toleranceMinutes", tol, "candidateCount", len(passing)))
+			"toleranceMinutes", tol, "candidateCount", len(passing))), math.Inf(1), false
 	}
 	schedSec := timeStringToSeconds(bestTime)
 	actualSec := schedSec + delayNum*60
@@ -254,7 +278,7 @@ func matchTrip(a MatchArgs) *Obj {
 		"toleranceMinutes", tol,
 		"headwayMinutes", headwayOut,
 		"candidateCount", len(passing),
-	)
+	), math.Abs(bestDiff), true
 }
 
 // dirArg converts a JavaScript direction argument as resolveDirectionKey's
