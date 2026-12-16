@@ -61,6 +61,7 @@ type Server struct {
 	queryFlights      map[string]*queryFlight // singleflight dedup for cold/expired historyQuery misses
 	netVehiclesFlight *netVehiclesFlight      // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
 	netVehiclesSnap   *netVehiclesSnapshot    // precompressed /api/network/vehicles cache (guarded by w.mu)
+	gtfsHealthCache   *gtfsHealthCacheEntry   // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
 	historyQueryFn    func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
 	sseRoute          *routeEntry
 	routes            []*routeEntry
@@ -77,6 +78,59 @@ type queryFlight struct {
 type cachedData struct {
 	data      any
 	timestamp float64
+}
+
+const (
+	gtfsHealthCacheTTL     = 60 * time.Second
+	gtfsHealthQueryTimeout = 2 * time.Second
+)
+
+type gtfsHealthCacheEntry struct {
+	feeds     []any
+	fetchedAt time.Time
+	madridDay string
+}
+
+// getGtfsFeedHealth returns the GTFS feed horizon summary via the worker bridge,
+// caching results for 60s (and rolling over on Europe/Madrid midnight) with
+// singleflight deduplication and graceful degradation on worker errors.
+// Must be called while holding s.w.mu.
+func (s *Server) getGtfsFeedHealth(ctx context.Context, now time.Time) []any {
+	day := now.In(madrid).Format("20060102")
+	if c := s.gtfsHealthCache; c != nil && c.madridDay == day {
+		if age := now.Sub(c.fetchedAt); age >= 0 && age < gtfsHealthCacheTTL {
+			return c.feeds
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	qctx, cancel := context.WithTimeout(ctx, gtfsHealthQueryTimeout)
+	defer cancel()
+	raw, err := s.singleflightQuery(
+		qctx,
+		"gtfsFeedHealth:"+day,
+		"getGtfsFeedHealth",
+		O("nowMs", float64(now.UnixMilli())),
+		float64(gtfsHealthQueryTimeout/time.Millisecond),
+	)
+	if err == nil {
+		if feeds, ok := raw.([]any); ok {
+			if feeds == nil {
+				feeds = []any{}
+			}
+			s.gtfsHealthCache = &gtfsHealthCacheEntry{
+				feeds:     feeds,
+				fetchedAt: now,
+				madridDay: day,
+			}
+			return feeds
+		}
+	}
+	if s.gtfsHealthCache != nil && s.gtfsHealthCache.feeds != nil {
+		return s.gtfsHealthCache.feeds
+	}
+	return []any{}
 }
 
 func reqContext(q *xreq) context.Context {
@@ -1691,9 +1745,7 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 		season = O("season", validity.Get("season"), "seasonKnown", validity.Get("seasonKnown"),
 			"seasonSource", validity.Get("seasonSource"))
 	}
-	gtfsCtx, gtfsCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	gtfsFeeds := gtfsFeedHealthList(gtfsCtx, time.UnixMilli(nowI))
-	gtfsCancel()
+	gtfsFeeds := s.getGtfsFeedHealth(reqContext(q), time.UnixMilli(nowI))
 	res.json(O(
 		"success", true,
 		"timestamp", now,
