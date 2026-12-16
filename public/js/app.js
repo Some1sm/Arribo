@@ -4438,6 +4438,9 @@ class TransitApp {
     } else {
       if (schematicScroll) schematicScroll.style.display = 'none';
       if (listScroll) listScroll.style.display = 'block';
+      if (this.activeLineData) {
+        this.renderStopsBrowser(this.activeLineData, this.activeLineId);
+      }
       if (searchInput) {
         searchInput.style.display = 'block';
         searchInput.placeholder = t('stops.searchList');
@@ -5097,11 +5100,53 @@ class TransitApp {
     return html;
   }
 
+  _buildSchematicFingerprint({ lang, lineKey, lineData, isBoth, currentTargetId, lineColor, secondaryColor, allDirs, stops, allActiveVehicles }) {
+    const lineCode = lineData?.code || '';
+    const textColor = lineData?.textColor || '';
+    const stopKey = (s) => {
+      const id = String(s.mouteStopId || s.id || s.code || '');
+      const lat = s.latitude ?? s.lat ?? s.coords?.lat ?? '';
+      const lon = s.longitude ?? s.lon ?? s.coords?.lon ?? '';
+      return `${id}\x1f${s.name || ''}\x1f${s.code || ''}\x1f${s.zone || ''}\x1f${s.isCancelled ? 1 : 0}\x1f${s.divertedBy || ''}\x1f${lat}\x1f${lon}`;
+    };
+    const dirsPart = (isBoth && allDirs && allDirs.length > 1)
+      ? `both:${allDirs.map((d, idx) => {
+          const dirId = String(d.dirId !== undefined ? d.dirId : (d.id !== undefined ? d.id : idx));
+          const dStops = d.stops || [];
+          return `${dirId}\x1f${d.name || ''}\x1f${dStops.length}\x1f${dStops.map(stopKey).join('\x1e')}`;
+        }).join('\x1d')}`
+      : `single:${String(lineData?.direction !== undefined ? lineData.direction : (this.activeDirection || '1'))}\x1f${lineData?.directionName || ''}\x1f${stops.length}\x1f${stops.map(stopKey).join('\x1e')}`;
+
+    const vehiclesPart = allActiveVehicles.map(b => {
+      const lat = b.latitude ?? b.lat ?? '';
+      const lon = b.longitude ?? b.lon ?? '';
+      return `${b.vehicleId ?? ''}\x1f${b.vehicleRef ?? ''}\x1f${lat}\x1f${lon}\x1f${b.direction ?? ''}\x1f${b.destination ?? ''}\x1f${b.delayMins ?? ''}\x1f${b.delayBadgeText ?? ''}\x1f${b.isRealTime ? 1 : 0}\x1f${b.speedKmh ?? ''}\x1f${b.isHybrid ? 1 : 0}\x1f${b.propulsion ?? ''}\x1f${b.propulsionBadge ?? ''}`;
+    }).join('\x1e');
+
+    return `${lang}|${lineKey ?? ''}|${lineCode}|${isBoth ? 1 : 0}|${currentTargetId}|${lineColor}|${secondaryColor}|${textColor}|${dirsPart}|v:${allActiveVehicles.length}:${vehiclesPart}`;
+  }
+
+  _buildStopsListFingerprint({ lang, lineKey, isBoth, currentTargetId, allDirs, stops }) {
+    const stopKey = (s) => {
+      const id = String(s.mouteStopId || s.id || s.code || '');
+      return `${id}\x1f${s.name || ''}\x1f${s.code || ''}\x1f${s.zone || ''}\x1f${s.isCancelled ? 1 : 0}\x1f${s.divertedBy || ''}\x1f${s.boardOnly ? 1 : 0}\x1f${s.alightOnly ? 1 : 0}`;
+    };
+    const dirsPart = (isBoth && allDirs && allDirs.length > 1)
+      ? `both:${allDirs.map(d => {
+          const dStops = d.stops || [];
+          return `${d.dirId ?? ''}\x1f${d.name || ''}\x1f${dStops.length}\x1f${dStops.map(stopKey).join('\x1e')}`;
+        }).join('\x1d')}`
+      : `single:${stops.length}\x1f${stops.map(stopKey).join('\x1e')}`;
+
+    return `${lang}|${lineKey ?? ''}|${isBoth ? 1 : 0}|${currentTargetId}|${dirsPart}`;
+  }
+
   renderSchematicThermometer(lineDataOrStops, lineKey) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('stops-schematic-scroll');
     if (!container) return;
 
+    const lang = window.ArriboI18n?.getLang?.() || 'ca';
     const isLineDataObject = lineDataOrStops && typeof lineDataOrStops === 'object' && !Array.isArray(lineDataOrStops);
     const lineData = isLineDataObject ? lineDataOrStops : (this.activeLineData || null);
     const isBoth = this.activeDirection === 'both' || lineData?.direction === 'both';
@@ -5133,7 +5178,26 @@ class TransitApp {
             : null)
     ) : null;
 
-    if (isBoth && allDirs && allDirs.length > 1) {
+    const isBothDirs = Boolean(isBoth && allDirs && allDirs.length > 1);
+    const singleStops = isBothDirs ? [] : (Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || this.allStops || []));
+    const schematicFp = this._buildSchematicFingerprint({
+      lang,
+      lineKey,
+      lineData,
+      isBoth: isBothDirs,
+      currentTargetId,
+      lineColor,
+      secondaryColor,
+      allDirs,
+      stops: singleStops,
+      allActiveVehicles
+    });
+    if (container._lastSchematicFp === schematicFp && container.innerHTML) {
+      return;
+    }
+    container._lastSchematicFp = schematicFp;
+
+    if (isBothDirs) {
       // Split vehicles accurately across directions
       const busesByDir = new Map();
       allDirs.forEach(d => busesByDir.set(String(d.dirId !== undefined ? d.dirId : (d.id !== undefined ? d.id : '0')), []));
@@ -5255,7 +5319,7 @@ class TransitApp {
     }
 
     // Single direction fallback
-    const stops = Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || this.allStops || []);
+    const stops = singleStops;
     if (!stops || stops.length === 0) {
       container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('timeline.noStops'))}</div>`;
       return;
@@ -5305,20 +5369,11 @@ class TransitApp {
   renderStopsBrowser(lineDataOrStops, lineKey) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this.ensureViewModeControlsExist();
-    // If schematic view mode is active, refresh the thermometer
-    if (this.stopsViewMode === 'schematic') {
-      this.renderSchematicThermometer(lineDataOrStops, lineKey);
-    }
-
-    const container = document.getElementById('stops-list-scroll');
-    const totalEl = document.getElementById('stops-total-count');
-    if (!container) return;
 
     // Handle either lineData object or flat stops array
     const isLineDataObject = lineDataOrStops && typeof lineDataOrStops === 'object' && !Array.isArray(lineDataOrStops);
     const lineData = isLineDataObject ? lineDataOrStops : null;
     const isBoth = this.activeDirection === 'both' || lineData?.direction === 'both';
-    const currentTargetId = this.targetStopsByLine[lineKey] || this.targetStopsByLine[`${lineKey}_${this.activeDirection}`] || '';
 
     // If "both directions" is active and we have direction definitions
     const allDirs = (isBoth && lineData) ? (
@@ -5332,12 +5387,49 @@ class TransitApp {
             : null)
     ) : null;
 
-    if (isBoth && allDirs && allDirs.length > 1) {
-      const totalStops = allDirs.reduce((acc, d) => acc + (d.stops?.length || 0), 0);
-      if (totalEl) {
-        totalEl.textContent = `${totalStops} (${allDirs.map(d => d.stops?.length || 0).join(' + ')})`;
-      }
+    const isBothDirs = Boolean(isBoth && allDirs && allDirs.length > 1);
+    const stops = isBothDirs ? [] : (Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || []));
 
+    const totalEl = document.getElementById('stops-total-count');
+    if (totalEl) {
+      if (isBothDirs) {
+        const totalStops = allDirs.reduce((acc, d) => acc + (d.stops?.length || 0), 0);
+        totalEl.textContent = `${totalStops} (${allDirs.map(d => d.stops?.length || 0).join(' + ')})`;
+      } else {
+        totalEl.textContent = stops.length;
+      }
+    }
+
+    // If schematic view mode is active, refresh only the thermometer
+    if (this.stopsViewMode === 'schematic') {
+      this.renderSchematicThermometer(lineDataOrStops, lineKey);
+      return;
+    }
+
+    // Skip hidden list rendering when schedule view is active
+    if (this.stopsViewMode === 'schedule') {
+      return;
+    }
+
+    const container = document.getElementById('stops-list-scroll');
+    if (!container) return;
+
+    const lang = window.ArriboI18n?.getLang?.() || 'ca';
+    const currentTargetId = this.targetStopsByLine[lineKey] || this.targetStopsByLine[`${lineKey}_${this.activeDirection}`] || '';
+    const listFp = this._buildStopsListFingerprint({
+      lang,
+      lineKey,
+      isBoth: isBothDirs,
+      currentTargetId,
+      allDirs,
+      stops
+    });
+    if (container._lastStopsListFp === listFp && container.innerHTML) {
+      return;
+    }
+    container._lastStopsListFp = listFp;
+
+    if (isBothDirs) {
       // Render top direction jump bar + both direction sections stacked one below the other
       let html = `
         <div class="stops-directions-nav" id="stops-directions-nav">
@@ -5405,9 +5497,6 @@ class TransitApp {
       container.innerHTML = html;
     } else {
       // Single direction mode
-      const stops = Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || []);
-      if (totalEl) totalEl.textContent = stops.length;
-
       container.innerHTML = stops.map((s, i) => {
         const id = String(s.mouteStopId || s.id || s.code);
         const isTarget = id === String(currentTargetId);
