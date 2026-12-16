@@ -80,6 +80,7 @@ func TestFetchResolvedInvalidatesOnFetchError(t *testing.T) {
 		http.Error(w, "gone", http.StatusGone)
 	}))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 
 	resolve := func(context.Context) (string, error) {
 		calls++

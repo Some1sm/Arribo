@@ -81,6 +81,7 @@ func TestLDMergeAndDedupe(t *testing.T) {
 		_, _ = w.Write(ldTestFeedBytes(1795530476, ldTU("15916", "1", d, 240), ldTU("15012", "1", d, 60)))
 	}))
 	defer tsrv.Close()
+	withTestRTTransport(t, vsrv.Client().Transport)
 
 	p := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail", ldVehicleURL: vsrv.URL, ldTripURL: tsrv.URL, bounds: &cataloniaBounds}, tt: tt}
 	ctx := context.Background()
@@ -111,6 +112,7 @@ func TestLDMergeAndDedupe(t *testing.T) {
 func TestLDFeedErrorKeepsCommuterVehicles(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 503) }))
 	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
 	p := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", ldVehicleURL: srv.URL, ldTripURL: srv.URL}, tt: openRailTestTimetable(t)}
 	snap := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
 	p.pollLDTrips(context.Background())
@@ -189,6 +191,7 @@ func TestLDLaggingFeedLeftOut(t *testing.T) {
 		_, _ = w.Write(ldTestFeedBytes(ldHeader, ldVP("15916", "1", "2026-11-23", 41.98, 2.82, "15916")))
 	}))
 	defer vsrv.Close()
+	withTestRTTransport(t, vsrv.Client().Transport)
 	p := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail", ldVehicleURL: vsrv.URL, bounds: &cataloniaBounds}, tt: tt}
 	ctx := context.Background()
 

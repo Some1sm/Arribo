@@ -16,7 +16,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -149,12 +152,142 @@ func (p *rtPoller) backoffGuard() *upstreamBackoff {
 
 var cataloniaBounds = GeoBounds{MinLat: 40.5, MaxLat: 42.9, MinLon: 0.15, MaxLon: 3.4}
 
-var rtHTTP = &http.Client{Timeout: 20 * time.Second}
-
 const (
-	rtMaxBody    = 32 << 20
-	rtMaxBackoff = 5 * time.Minute
+	rtMaxBody      = 32 << 20
+	rtMaxBackoff   = 5 * time.Minute
+	rtMaxRedirects = 10
 )
+
+var (
+	errBlockedOutboundAddress = errors.New("refused connection to non-public address")
+	cgnatPrefix               = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetPrefix             = netip.MustParsePrefix("0.0.0.0/8")
+)
+
+// isBlockedOutboundIP reports whether ip is non-public (loopback, private,
+// link-local, multicast, unspecified, CGNAT, or scoped) and must not be dialed
+// by outbound real-time HTTP clients.
+func isBlockedOutboundIP(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return true
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || !ip.IsGlobalUnicast() {
+		return true
+	}
+	return cgnatPrefix.Contains(ip) || thisNetPrefix.Contains(ip)
+}
+
+// newSafeDialContext wraps dialer so every outbound TCP dial resolves the host
+// once, refuses any non-public IP, and dials the validated IP directly (which
+// also prevents DNS rebinding between resolution and connect).
+func newSafeDialContext(dialer *net.Dialer, lookup func(context.Context, string, string) ([]netip.Addr, error)) func(context.Context, string, string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if isBlockedOutboundIP(ip) {
+				return nil, errBlockedOutboundAddress
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		}
+		lookupNet := "ip"
+		switch network {
+		case "tcp4", "udp4":
+			lookupNet = "ip4"
+		case "tcp6", "udp6":
+			lookupNet = "ip6"
+		}
+		ips, err := lookup(ctx, lookupNet, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, errors.New("no addresses resolved")
+		}
+		for _, ip := range ips {
+			if isBlockedOutboundIP(ip) {
+				return nil, errBlockedOutboundAddress
+			}
+		}
+		var lastErr error
+		for _, ip := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
+// newRTTransport builds a bounded outbound HTTP transport for rtHTTP with
+// TLS 1.2 minimum and private/loopback IP dial blocking on every hop.
+func newRTTransport() *http.Transport {
+	tr := newTransport(nil)
+	tr.DialContext = newSafeDialContext(&net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}, nil)
+	return tr
+}
+
+// rtCheckRedirect enforces a redirect cap, allows only https redirect targets
+// (blocking HTTPS-to-HTTP downgrades and userinfo), and strips credential
+// headers whenever a redirect crosses origin boundaries.
+func rtCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= rtMaxRedirects {
+		return fmt.Errorf("stopped after %d redirects", rtMaxRedirects)
+	}
+	if req == nil || req.URL == nil || req.URL.User != nil {
+		return errors.New("invalid redirect target")
+	}
+	scheme := strings.ToLower(req.URL.Scheme)
+	if scheme != "https" {
+		if len(via) > 0 {
+			prev := via[len(via)-1]
+			if prev != nil && prev.URL != nil && strings.EqualFold(prev.URL.Scheme, "https") {
+				return errors.New("refused redirect downgrade from https")
+			}
+		}
+		return errors.New("unsupported redirect scheme")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	initial := via[0]
+	if initial == nil || !gtfsSameOrigin(req.URL, initial.URL) {
+		for _, h := range []string{
+			"ApiKey",
+			"X-Api-Key",
+			"Authorization",
+			"Proxy-Authorization",
+			"Cookie",
+			"Cookie2",
+			"Www-Authenticate",
+		} {
+			req.Header.Del(h)
+		}
+	}
+	return nil
+}
+
+var rtHTTP = &http.Client{
+	Transport:     newRTTransport(),
+	CheckRedirect: rtCheckRedirect,
+	Timeout:       20 * time.Second,
+}
 
 // rtFetch GETs url and returns the body. Errors never include the URL.
 func rtFetch(ctx context.Context, url string) ([]byte, error) {
@@ -195,6 +328,30 @@ func fixedURL(u string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return u, nil }
 }
 
+func isTrustedFGCHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	if h == "" || strings.HasPrefix(h, ".") || strings.Contains(h, "..") {
+		return false
+	}
+	return h == "fgc.cat" || strings.HasSuffix(h, ".fgc.cat")
+}
+
+// validateFGCFileURL ensures an FGC catalog file URL uses https, has no
+// userinfo, and points at a trusted FGC host.
+func validateFGCFileURL(raw string) error {
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return errors.New("untrusted fgc file url")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.User != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return errors.New("untrusted fgc file url")
+	}
+	if !isTrustedFGCHost(u.Hostname()) {
+		return errors.New("untrusted fgc file url")
+	}
+	return nil
+}
+
 // fgcFileURL resolves an FGC Opendatasoft GTFS-RT dataset to its .pb file
 // URL (the dataset holds one record whose "file" field points at it). The
 // URL is cached; a failed fetch clears it so it is looked up again.
@@ -220,6 +377,9 @@ func fgcFileURL(dataset string) (resolve func(context.Context) (string, error), 
 		}
 		if json.Unmarshal(b, &rec) != nil || len(rec.Results) == 0 || rec.Results[0].File.URL == "" {
 			return "", errors.New("dataset record has no file url")
+		}
+		if err := validateFGCFileURL(rec.Results[0].File.URL); err != nil {
+			return "", err
 		}
 		cached = rec.Results[0].File.URL
 		return cached, nil
