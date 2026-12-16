@@ -268,6 +268,10 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		return nil, err
 	}
 	relinks, deadheads, jumps, backs := ph.relinks, ph.deadheads, ph.jumps, ph.backs
+	relinkIdx := newAnomalyIndex(relinks, "staleFromTs", "staleToTs")
+	deadheadIdx := newDeadheadIndex(deadheads)
+	jumpIdx := newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
+	backIdx := newAnomalyIndex(backs, "staleFromTs", "staleToTs")
 	if err := h.setRelinkWindows(ph.windows); err != nil {
 		return nil, err
 	}
@@ -431,7 +435,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	for _, r := range relinkRows {
 		v, l, ts := r.Get("vehicleId"), r.Get("lineCode"), r.Get("timestamp")
 		o := r.Clone()
-		if dh := deadheadCovering(deadheads, v, l, ts); dh != nil {
+		if dh := deadheadIdx.covering(v, l, ts); dh != nil {
 			o.Set("anomalyType", "deadhead_return")
 			o.Set("diagnosticBadge", "↩️ Tornada sense servei")
 			o.Set("anomalyIcon", "↩️")
@@ -439,8 +443,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			allAnomalyCandidates = append(allAnomalyCandidates, o)
 			continue
 		}
-		rl := relinkCovering(relinks, v, l, ts)
-		if bk := backwardCovering(backs, v, l, ts); bk != nil {
+		rl := relinkIdx.covering(v, l, ts)
+		if bk := backIdx.covering(v, l, ts); bk != nil {
 			o.Set("anomalyType", "backward_leg")
 			o.Set("diagnosticBadge", "⏪ Recorregut en sentit invers")
 			o.Set("anomalyIcon", "⏪")
@@ -450,7 +454,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 		var jp *Obj
 		if rl == nil {
-			jp = jumpCovering(jumps, v, l, ts)
+			jp = jumpIdx.covering(v, l, ts)
 		}
 		if jp != nil {
 			o.Set("anomalyType", "delay_jump")
@@ -609,8 +613,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	var clusterRows []*incRow
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
 		r := clusterRowsDesc[i]
-		if deadheadCovering(deadheads, r.vehicleID, r.lineCode, r.timestamp) == nil &&
-			backwardCovering(backs, r.vehicleID, r.lineCode, r.timestamp) == nil {
+		if deadheadIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil &&
+			backIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil {
 			clusterRows = append(clusterRows, r)
 		}
 	}
@@ -763,15 +767,99 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 		return out
 	}
-	var enrichedClusters []*Obj
-	for _, c := range allClusters {
+	type rankedCluster struct {
+		track    *incTrack
+		relink   *Obj
+		deadhead *Obj
+		backward *Obj
+		isRelink bool
+	}
+	ranked := make([]rankedCluster, len(allClusters))
+	movingCount, stationaryCount, maintenanceCount := 0.0, 0.0, 0.0
+	for i, c := range allClusters {
+		var relink, deadhead, backward *Obj
+		if truthy(c.vehicleID) {
+			relink = relinkIdx.overlapping(c.vehicleID, c.lineCode, c.firstTs, c.lastTs)
+			if relink == nil {
+				deadhead = deadheadIdx.touching(c.vehicleID, c.lineCode, c.firstTs, c.lastTs)
+			}
+			if relink == nil && deadhead == nil {
+				backward = backIdx.overlapping(c.vehicleID, c.lineCode, c.firstTs, c.lastTs+15*60*1000)
+			}
+		}
+		stopsLen := len(c.stops)
+		if deadhead != nil {
+			if at := lastIndexOfAny(c.stops, deadhead.Get("lastServedStop")); at >= 0 {
+				stopsLen = at + 1
+			}
+		} else if backward != nil {
+			if at := lastIndexOfAny(c.stops, backward.Get("lastServedStop")); at >= 0 {
+				stopsLen = at + 1
+			}
+		}
+		isRelinkCluster := relink != nil && !c.isDepot
+		switch {
+		case c.isDepot:
+			maintenanceCount++
+		case isRelinkCluster:
+		case stopsLen > 1:
+			movingCount++
+		default:
+			stationaryCount++
+		}
+		ranked[i] = rankedCluster{
+			track:    c,
+			relink:   relink,
+			deadhead: deadhead,
+			backward: backward,
+			isRelink: isRelinkCluster,
+		}
+	}
+	totalClusters := float64(len(ranked))
+	sort.SliceStable(ranked, func(i, j int) bool {
+		a, b := ranked[i], ranked[j]
+		var ar, br float64
+		if a.isRelink {
+			ar = 1
+		}
+		if b.isRelink {
+			br = 1
+		}
+		return orF(orF(ar-br, b.track.maxDelay-a.track.maxDelay), b.track.sampleCount-a.track.sampleCount) < 0
+	})
+	kept := ranked
+	if float64(len(kept)) > limitNum {
+		kept = kept[:int(limitNum)]
+	}
+
+	var vehClusters []*incTrack
+	var noVehClusters []*incTrack
+	for _, rc := range kept {
+		c := rc.track
+		if !c.isDepot && len(c.stops) > 1 {
+			if truthy(c.vehicleID) {
+				vehClusters = append(vehClusters, c)
+			} else {
+				noVehClusters = append(noVehClusters, c)
+			}
+		}
+	}
+	trajRowsByVeh, trajBatchErr := h.fetchTrajectoryRowsBatch(vehClusters)
+	fallbackRowsByLine, fallbackBatchErr := h.fetchFallbackRowsBatch(noVehClusters, minDelayNum)
+	stopIndex := scheduleStopIndex()
+
+	enrichedClusters := make([]*Obj, 0, len(kept))
+	for _, rc := range kept {
+		c := rc.track
 		c.endReason = nil
 		c.endStop = c.lastStop
 		c.endMomentTs = c.lastTs
 		c.endDelayMins = c.lastDelay
 		c.nextTrip = nil
 		if truthy(c.vehicleID) && !c.isDepot && len(c.stops) > 1 {
-			if traj, err := h.buildVehicleTrajectory(c, minDelayNum); err == nil {
+			if trajBatchErr == nil {
+				cRows := sliceTrajectoryRows(trajRowsByVeh[jsString(c.vehicleID)], c.firstTs, c.lastTs+15*60*1000, jsString(c.lineCode))
+				traj := buildVehicleTrajectoryFromRows(c, minDelayNum, cRows, stopIndex)
 				if len(traj.progression) > 0 {
 					c.stopProgression = traj.progression
 					c.stops = stopNames(traj.progression)
@@ -784,54 +872,36 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 				c.nextTrip = traj.nextTrip
 			}
 		} else if !c.isDepot && len(c.stops) > 1 {
-			func() {
-				lkStr, ok := c.lineCode.(string)
-				if !ok {
-					return // lk.startsWith throws: caught
-				}
-				lkWithL := lkStr
-				if !strings.HasPrefix(lkStr, "L") {
-					lkWithL = "L" + lkStr
-				}
-				lkNoL := reLeadingLi.ReplaceAllLiteralString(lkStr, "")
-				candidates, err := h.all(`
-        SELECT
-          vehicle_id as vehicleId,
-          stop_name as stopName,
-          delay_mins as delayMins,
-          timestamp
-        FROM delay_logs
-        WHERE (line_code = ? OR line_code = ?)
-          AND timestamp > ?
-          AND timestamp <= ?
-          AND delay_mins < ?
-          AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
-        ORDER BY timestamp ASC
-        LIMIT 10
-      `, lkWithL, lkNoL, c.lastTs, c.lastTs+15*60*1000, minDelayNum)
-				if err != nil {
-					return
-				}
-				var ping *Obj
-				for _, cand := range candidates {
-					var hit bool
-					if truthy(c.vehicleID) && truthy(cand.Get("vehicleId")) {
-						hit = strictEq(cand.Get("vehicleId"), c.vehicleID)
-					} else {
-						d := h.stopDistanceAny(c.lastStop, cand.Get("stopName"))
-						hit = d == nil || d.(float64) < 1500
+			if fallbackBatchErr == nil {
+				if lkStr, ok := c.lineCode.(string); ok {
+					lkWithL := lkStr
+					if !strings.HasPrefix(lkStr, "L") {
+						lkWithL = "L" + lkStr
 					}
-					if hit {
-						ping = cand
-						break
+					lkNoL := reLeadingLi.ReplaceAllLiteralString(lkStr, "")
+					candidates := selectFallbackCandidates(fallbackRowsByLine, lkWithL, lkNoL, c.lastTs, c.lastTs+15*60*1000)
+					var ping *fallbackRow
+					for i := range candidates {
+						cand := &candidates[i]
+						var hit bool
+						if truthy(c.vehicleID) && truthy(cand.vehicleID) {
+							hit = strictEq(cand.vehicleID, c.vehicleID)
+						} else {
+							d := h.stopDistanceAny(c.lastStop, cand.stopName)
+							hit = d == nil || d.(float64) < 1500
+						}
+						if hit {
+							ping = cand
+							break
+						}
+					}
+					if ping != nil && truthy(ping.stopName) && !includesAny(c.stops, ping.stopName) {
+						c.stops = append(c.stops, ping.stopName)
+						c.stopProgression = append(c.stopProgression, O("stopName", ping.stopName, "delayMins", ping.delayMins, "isRecovered", true))
+						c.lastStop = ping.stopName
 					}
 				}
-				if ping != nil && truthy(ping.Get("stopName")) && !includesAny(c.stops, ping.Get("stopName")) {
-					c.stops = append(c.stops, ping.Get("stopName"))
-					c.stopProgression = append(c.stopProgression, O("stopName", ping.Get("stopName"), "delayMins", ping.Get("delayMins"), "isRecovered", true))
-					c.lastStop = ping.Get("stopName")
-				}
-			}()
+			}
 			c.endReason = "unknown"
 			for _, p := range c.stopProgression {
 				if truthy(p.Get("isRecovered")) {
@@ -842,16 +912,10 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			c.endStop = c.lastStop
 		}
 
-		var relink, deadhead, backward *Obj
-		if truthy(c.vehicleID) {
-			relink = relinkOverlapping(relinks, c.vehicleID, c.lineCode, c.firstTs, c.lastTs)
-		}
+		relink, deadhead, backward := rc.relink, rc.deadhead, rc.backward
 		if relink != nil {
 			c.endReason = "relinked"
 			c.stopProgression = resetRecovered(c.stopProgression)
-		}
-		if relink == nil && truthy(c.vehicleID) {
-			deadhead = deadheadTouching(deadheads, c.vehicleID, c.lineCode, c.firstTs, c.lastTs)
 		}
 		if deadhead != nil {
 			progression := c.stopProgression
@@ -866,9 +930,6 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			c.endStop = deadhead.Get("lastServedStop")
 			c.endMomentTs = c.lastTs
 			c.nextTrip = nil
-		}
-		if relink == nil && deadhead == nil && truthy(c.vehicleID) {
-			backward = backwardOverlapping(backs, c.vehicleID, c.lineCode, c.firstTs, c.lastTs+15*60*1000)
 		}
 		if backward != nil {
 			progression := c.stopProgression
@@ -945,29 +1006,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			"backwardLeg", backwardOut,
 		))
 	}
-	isRelink := func(o *Obj) float64 {
-		if o.Get("incidentType") == "trip_relink" {
-			return 1
-		}
-		return 0
-	}
-	sortObjs(enrichedClusters, func(a, b *Obj) float64 {
-		return orF(orF(isRelink(a)-isRelink(b), b.Num("maxDelayMins")-a.Num("maxDelayMins")), b.Num("sampleCount")-a.Num("sampleCount"))
-	})
 
 	edgeCases := h.buildEdgeCases(relinks, deadheads, jumps, backs, enrichedClusters)
-	movingCount, stationaryCount, maintenanceCount := 0.0, 0.0, 0.0
-	for _, c := range enrichedClusters {
-		switch c.Get("incidentType") {
-		case "traffic":
-			movingCount++
-		case "layover":
-			stationaryCount++
-		case "maintenance":
-			maintenanceCount++
-		}
-	}
-	totalClusters := float64(len(enrichedClusters))
 
 	worstHourStr := "--:00"
 	worstHourTag := ""
@@ -1059,20 +1099,255 @@ type vehicleTrajectory struct {
 	nextTrip     any
 }
 
+const sqlInChunkSize = 200
+
+func sqlPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?,", n-1) + "?"
+}
+
+type trajRow struct {
+	lineCode  string
+	stopName  any
+	delayMins any
+	direction any
+	timestamp any
+	ts        float64
+}
+
+func (h *HistoryDB) fetchTrajectoryRowsBatch(clusters []*incTrack) (map[string][]trajRow, error) {
+	if len(clusters) == 0 {
+		return nil, nil
+	}
+	seenVeh := make(map[string]bool, len(clusters))
+	vehIDs := make([]string, 0, len(clusters))
+	minTs := math.Inf(1)
+	maxTs := math.Inf(-1)
+	for _, c := range clusters {
+		vid := jsString(c.vehicleID)
+		if vid == "" {
+			continue
+		}
+		if !seenVeh[vid] {
+			seenVeh[vid] = true
+			vehIDs = append(vehIDs, vid)
+		}
+		if c.firstTs < minTs {
+			minTs = c.firstTs
+		}
+		if end := c.lastTs + 15*60*1000; end > maxTs {
+			maxTs = end
+		}
+	}
+	if len(vehIDs) == 0 || !isFinite(minTs) || !isFinite(maxTs) {
+		return nil, nil
+	}
+	byVeh := make(map[string][]trajRow, len(vehIDs))
+	for start := 0; start < len(vehIDs); start += sqlInChunkSize {
+		end := start + sqlInChunkSize
+		if end > len(vehIDs) {
+			end = len(vehIDs)
+		}
+		chunk := vehIDs[start:end]
+		args := make([]any, 0, len(chunk)+2)
+		for _, v := range chunk {
+			args = append(args, v)
+		}
+		args = append(args, minTs, maxTs)
+		q := `
+        SELECT vehicle_id, line_code, stop_name, delay_mins, direction, timestamp
+        FROM delay_logs
+        WHERE vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `)
+          AND timestamp >= ? AND timestamp <= ?
+          AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+        ORDER BY vehicle_id ASC, timestamp ASC, id ASC
+      `
+		err := h.each(q, args, func(_ []string, vals []any) bool {
+			vid := jsString(vals[0])
+			byVeh[vid] = append(byVeh[vid], trajRow{
+				lineCode:  jsString(vals[1]),
+				stopName:  vals[2],
+				delayMins: vals[3],
+				direction: vals[4],
+				timestamp: vals[5],
+				ts:        jsNumber(vals[5]),
+			})
+			return true
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return byVeh, nil
+}
+
+func sliceTrajectoryRows(all []trajRow, fromTs, toTs float64, lineCode string) []trajRow {
+	if len(all) == 0 {
+		return nil
+	}
+	lo := sort.Search(len(all), func(i int) bool { return all[i].ts >= fromTs })
+	var out []trajRow
+	for i := lo; i < len(all); i++ {
+		r := all[i]
+		if r.ts > toTs {
+			break
+		}
+		if lineCode != "" && r.lineCode != lineCode {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= 2000 {
+			break
+		}
+	}
+	return out
+}
+
+type fallbackRow struct {
+	vehicleID any
+	stopName  any
+	delayMins any
+	timestamp any
+	ts        float64
+	seq       int
+}
+
+func (h *HistoryDB) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64) (map[string][]fallbackRow, error) {
+	if len(clusters) == 0 {
+		return nil, nil
+	}
+	seenLine := make(map[string]bool, len(clusters)*2)
+	lines := make([]string, 0, len(clusters)*2)
+	minTs := math.Inf(1)
+	maxTs := math.Inf(-1)
+	for _, c := range clusters {
+		lkStr, ok := c.lineCode.(string)
+		if !ok {
+			continue
+		}
+		lkWithL := lkStr
+		if !strings.HasPrefix(lkStr, "L") {
+			lkWithL = "L" + lkStr
+		}
+		lkNoL := reLeadingLi.ReplaceAllLiteralString(lkStr, "")
+		if !seenLine[lkWithL] {
+			seenLine[lkWithL] = true
+			lines = append(lines, lkWithL)
+		}
+		if !seenLine[lkNoL] {
+			seenLine[lkNoL] = true
+			lines = append(lines, lkNoL)
+		}
+		if c.lastTs < minTs {
+			minTs = c.lastTs
+		}
+		if end := c.lastTs + 15*60*1000; end > maxTs {
+			maxTs = end
+		}
+	}
+	if len(lines) == 0 || !isFinite(minTs) || !isFinite(maxTs) {
+		return nil, nil
+	}
+	byLine := make(map[string][]fallbackRow, len(lines))
+	seq := 0
+	for start := 0; start < len(lines); start += sqlInChunkSize {
+		end := start + sqlInChunkSize
+		if end > len(lines) {
+			end = len(lines)
+		}
+		chunk := lines[start:end]
+		args := make([]any, 0, len(chunk)+3)
+		for _, l := range chunk {
+			args = append(args, l)
+		}
+		args = append(args, minTs, maxTs, minDelay)
+		q := `
+        SELECT line_code, vehicle_id, stop_name, delay_mins, timestamp
+        FROM delay_logs
+        WHERE line_code IN (` + sqlPlaceholders(len(chunk)) + `)
+          AND timestamp > ?
+          AND timestamp <= ?
+          AND delay_mins < ?
+          AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+        ORDER BY timestamp ASC, id ASC
+      `
+		err := h.each(q, args, func(_ []string, vals []any) bool {
+			lc := jsString(vals[0])
+			seq++
+			byLine[lc] = append(byLine[lc], fallbackRow{
+				vehicleID: vals[1],
+				stopName:  vals[2],
+				delayMins: vals[3],
+				timestamp: vals[4],
+				ts:        jsNumber(vals[4]),
+				seq:       seq,
+			})
+			return true
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return byLine, nil
+}
+
+func selectFallbackCandidates(byLine map[string][]fallbackRow, lkWithL, lkNoL string, afterTs, maxTs float64) []fallbackRow {
+	a := byLine[lkWithL]
+	var b []fallbackRow
+	if lkNoL != lkWithL {
+		b = byLine[lkNoL]
+	}
+	ia := sort.Search(len(a), func(i int) bool { return a[i].ts > afterTs })
+	ib := sort.Search(len(b), func(i int) bool { return b[i].ts > afterTs })
+	out := make([]fallbackRow, 0, 10)
+	for len(out) < 10 {
+		hasA := ia < len(a) && a[ia].ts <= maxTs
+		hasB := ib < len(b) && b[ib].ts <= maxTs
+		if !hasA && !hasB {
+			break
+		}
+		if hasA && (!hasB || a[ia].ts < b[ib].ts || (a[ia].ts == b[ib].ts && a[ia].seq < b[ib].seq)) {
+			out = append(out, a[ia])
+			ia++
+		} else {
+			out = append(out, b[ib])
+			ib++
+		}
+	}
+	return out
+}
+
 func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehicleTrajectory, error) {
 	lc := jsString(c.lineCode)
-	rows, err := h.all(`
-        SELECT stop_name as stopName, delay_mins as delayMins, direction, timestamp
+	var rows []trajRow
+	err := h.each(`
+        SELECT stop_name, delay_mins, direction, timestamp
         FROM delay_logs
         WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
           AND (? = '' OR line_code = ?)
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
         ORDER BY timestamp ASC
         LIMIT 2000
-      `, c.vehicleID, c.firstTs, c.lastTs+15*60*1000, lc, lc)
+      `, []any{c.vehicleID, c.firstTs, c.lastTs + 15*60*1000, lc, lc}, func(_ []string, vals []any) bool {
+		rows = append(rows, trajRow{
+			lineCode:  lc,
+			stopName:  vals[0],
+			delayMins: vals[1],
+			direction: vals[2],
+			timestamp: vals[3],
+			ts:        jsNumber(vals[3]),
+		})
+		return true
+	})
 	if err != nil {
 		return nil, err
 	}
+	return buildVehicleTrajectoryFromRows(c, minDelay, rows, scheduleStopIndex()), nil
+}
+
+func buildVehicleTrajectoryFromRows(c *incTrack, minDelay float64, rows []trajRow, stopIndex StopIndexFn) *vehicleTrajectory {
 	type visit struct {
 		stopName, delayMins, firstTs, lastTs any
 	}
@@ -1083,19 +1358,19 @@ func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehi
 		if len(visits) > 0 {
 			last = visits[len(visits)-1]
 		}
-		if last != nil && jsNumber(last.firstTs) > c.lastTs && jsNumber(last.delayMins) < minDelay && !strictEq(last.stopName, row.Get("stopName")) {
+		if last != nil && jsNumber(last.firstTs) > c.lastTs && jsNumber(last.delayMins) < minDelay && !strictEq(last.stopName, row.stopName) {
 			break
 		}
-		if truthy(c.direction) && truthy(row.Get("direction")) && jsString(row.Get("direction")) != jsString(c.direction) {
+		if truthy(c.direction) && truthy(row.direction) && jsString(row.direction) != jsString(c.direction) {
 			endReason = "end_of_line"
-			nextTrip = O("stopName", row.Get("stopName"), "delayMins", row.Get("delayMins"), "ts", row.Get("timestamp"))
+			nextTrip = O("stopName", row.stopName, "delayMins", row.delayMins, "ts", row.timestamp)
 			break
 		}
-		if last != nil && strictEq(last.stopName, row.Get("stopName")) {
-			last.delayMins = row.Get("delayMins")
-			last.lastTs = row.Get("timestamp")
+		if last != nil && strictEq(last.stopName, row.stopName) {
+			last.delayMins = row.delayMins
+			last.lastTs = row.timestamp
 		} else {
-			visits = append(visits, &visit{row.Get("stopName"), row.Get("delayMins"), row.Get("timestamp"), row.Get("timestamp")})
+			visits = append(visits, &visit{row.stopName, row.delayMins, row.timestamp, row.timestamp})
 		}
 	}
 	if endReason == nil && len(visits) > 0 {
@@ -1105,7 +1380,9 @@ func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehi
 			if len(visits) >= 2 {
 				before = visits[len(visits)-2]
 			}
-			stopIndex := scheduleStopIndex()
+			if stopIndex == nil {
+				stopIndex = scheduleStopIndex()
+			}
 			var from *StopPos
 			if before != nil {
 				from = stopIndex(c.lineCode, c.direction, before.stopName)
@@ -1158,7 +1435,7 @@ func (h *HistoryDB) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehi
 	} else {
 		t.endTs, t.endDelayMins = c.lastTs, c.lastDelay
 	}
-	return t, nil
+	return t
 }
 
 func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {
@@ -1311,25 +1588,233 @@ func (h *HistoryDB) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []
 	if len(shown) > edgeCaseLimit {
 		shown = shown[:edgeCaseLimit]
 	}
+	if len(shown) == 0 {
+		return []*Obj{}
+	}
 	now := float64(nowMs())
 	keptMs := h.snapshotRetentionHours * 3600 * 1000
+
+	type snapPoint struct {
+		ts         float64
+		isRealtime bool
+	}
+	type gpsGapRow struct {
+		lostTs     float64
+		regainedTs float64
+		gapSec     float64
+		atTerminal bool
+		feedWide   bool
+	}
+
+	var hasAnySnapshots bool
+	var minRetainedTs float64
+	if minRow, err := h.get("SELECT MIN(timestamp) AS minTs FROM vehicle_snapshots"); err == nil && minRow != nil && !isNullish(minRow.Get("minTs")) {
+		minRetainedTs = jsNumber(minRow.Get("minTs"))
+		hasAnySnapshots = isFinite(minRetainedTs)
+	}
+
+	var snapsByVeh map[string][]snapPoint
+	if hasAnySnapshots {
+		seenVeh := make(map[string]bool, len(shown))
+		var vehIDs []string
+		minSnapTs := math.Inf(1)
+		maxSnapTs := math.Inf(-1)
+		for _, c := range shown {
+			vidVal := c.Get("vehicleId")
+			if !truthy(vidVal) {
+				continue
+			}
+			vid := jsString(vidVal)
+			trailFrom := c.Num("fromTs") - snapshotContextMs
+			trailTo := c.Num("toTs") + snapshotContextMs
+			sigFrom := jsNumber(c.Get("sigFromTs"))
+			sigTo := jsNumber(c.Get("sigToTs"))
+			need := false
+			if isFinite(trailFrom) && isFinite(trailTo) && trailTo >= trailFrom && trailTo >= minRetainedTs {
+				need = true
+				if trailFrom < minSnapTs {
+					minSnapTs = trailFrom
+				}
+				if trailTo > maxSnapTs {
+					maxSnapTs = trailTo
+				}
+			}
+			if isFinite(sigFrom) && isFinite(sigTo) && sigTo >= sigFrom && sigTo >= minRetainedTs {
+				need = true
+				if sigFrom < minSnapTs {
+					minSnapTs = sigFrom
+				}
+				if sigTo > maxSnapTs {
+					maxSnapTs = sigTo
+				}
+			}
+			if need && !seenVeh[vid] {
+				seenVeh[vid] = true
+				vehIDs = append(vehIDs, vid)
+			}
+		}
+		if len(vehIDs) > 0 && isFinite(minSnapTs) && isFinite(maxSnapTs) {
+			if minSnapTs < minRetainedTs {
+				minSnapTs = minRetainedTs
+			}
+			snapsByVeh = make(map[string][]snapPoint, len(vehIDs))
+			for start := 0; start < len(vehIDs); start += sqlInChunkSize {
+				end := start + sqlInChunkSize
+				if end > len(vehIDs) {
+					end = len(vehIDs)
+				}
+				chunk := vehIDs[start:end]
+				args := make([]any, 0, len(chunk)+2)
+				for _, v := range chunk {
+					args = append(args, v)
+				}
+				args = append(args, minSnapTs, maxSnapTs)
+				q := `SELECT vehicle_id, timestamp, is_realtime FROM vehicle_snapshots WHERE vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `) AND timestamp >= ? AND timestamp <= ? ORDER BY vehicle_id ASC, timestamp ASC`
+				if err := h.each(q, args, func(_ []string, vals []any) bool {
+					vid := jsString(vals[0])
+					snapsByVeh[vid] = append(snapsByVeh[vid], snapPoint{
+						ts:         jsNumber(vals[1]),
+						isRealtime: truthy(vals[2]),
+					})
+					return true
+				}); err != nil {
+					snapsByVeh = nil
+					break
+				}
+			}
+		}
+	}
+
+	var gapsByVeh map[string][]gpsGapRow
+	{
+		seenVeh := make(map[string]bool, len(shown))
+		var vehIDs []string
+		minGapFrom := math.Inf(1)
+		maxGapTo := math.Inf(-1)
+		for _, c := range shown {
+			vidVal := c.Get("vehicleId")
+			sigFrom := jsNumber(c.Get("sigFromTs"))
+			sigTo := jsNumber(c.Get("sigToTs"))
+			if !truthy(vidVal) || !isFinite(sigFrom) || !isFinite(sigTo) || sigTo < sigFrom {
+				continue
+			}
+			vid := jsString(vidVal)
+			if !seenVeh[vid] {
+				seenVeh[vid] = true
+				vehIDs = append(vehIDs, vid)
+			}
+			if f := sigFrom - signalMarginMs; f < minGapFrom {
+				minGapFrom = f
+			}
+			if t := sigTo + signalMarginMs; t > maxGapTo {
+				maxGapTo = t
+			}
+		}
+		if len(vehIDs) > 0 && isFinite(minGapFrom) && isFinite(maxGapTo) {
+			gapsByVeh = make(map[string][]gpsGapRow, len(vehIDs))
+			for start := 0; start < len(vehIDs); start += sqlInChunkSize {
+				end := start + sqlInChunkSize
+				if end > len(vehIDs) {
+					end = len(vehIDs)
+				}
+				chunk := vehIDs[start:end]
+				args := make([]any, 0, len(chunk)+2)
+				for _, v := range chunk {
+					args = append(args, v)
+				}
+				args = append(args, maxGapTo, minGapFrom)
+				q := `SELECT vehicle_id, lost_ts, regained_ts, gap_sec, at_terminal, feed_wide FROM gps_gaps WHERE agency_id = '` + mataroAgency.ID + `' AND vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `) AND lost_ts <= ? AND regained_ts >= ? ORDER BY vehicle_id ASC, lost_ts ASC`
+				if err := h.each(q, args, func(_ []string, vals []any) bool {
+					vid := jsString(vals[0])
+					gapsByVeh[vid] = append(gapsByVeh[vid], gpsGapRow{
+						lostTs:     jsNumber(vals[1]),
+						regainedTs: jsNumber(vals[2]),
+						gapSec:     jsNumber(vals[3]),
+						atTerminal: truthy(vals[4]),
+						feedWide:   truthy(vals[5]),
+					})
+					return true
+				}); err != nil {
+					gapsByVeh = nil
+					break
+				}
+			}
+		}
+	}
+
 	for _, c := range shown {
+		vidVal := c.Get("vehicleId")
+		vid := jsString(vidVal)
 		var n int
-		if truthy(c.Get("vehicleId")) {
-			n = len(h.snapshotTrail(c.Get("vehicleId"), c.Num("fromTs")-snapshotContextMs, c.Num("toTs")+snapshotContextMs))
+		if truthy(vidVal) {
+			trailFrom := c.Num("fromTs") - snapshotContextMs
+			trailTo := c.Num("toTs") + snapshotContextMs
+			if snaps := snapsByVeh[vid]; len(snaps) > 0 && isFinite(trailFrom) && isFinite(trailTo) && trailTo >= trailFrom {
+				lo := sort.Search(len(snaps), func(i int) bool { return snaps[i].ts >= trailFrom })
+				for i := lo; i < len(snaps) && snaps[i].ts <= trailTo; i++ {
+					n++
+					if n >= 50 {
+						break
+					}
+				}
+			}
 		}
 		c.Set("gpsPoints", float64(n))
 		c.Set("gpsExpired", n == 0 && c.Num("toTs")+snapshotContextMs < now-keptMs)
-		ev := h.signalEvidence(c.Get("vehicleId"), c.Get("sigFromTs"), c.Get("sigToTs"))
-		c.Set("signal", ev.Get("signal"))
-		m := 0.0
-		for _, g := range ev.Arr("gaps") {
-			m = jsMathMax(m, jsNumber(asObj(g).Get("gapSec")))
+
+		sigFrom := jsNumber(c.Get("sigFromTs"))
+		sigTo := jsNumber(c.Get("sigToTs"))
+		signal := "unknown"
+		maxGapSec := 0.0
+		if truthy(vidVal) && isFinite(sigFrom) && isFinite(sigTo) && sigTo >= sigFrom {
+			lost, stalled, terminal := false, false, false
+			gapCount := 0
+			gapMaxLost := sigTo + signalMarginMs
+			gapMinRegained := sigFrom - signalMarginMs
+			for _, g := range gapsByVeh[vid] {
+				if g.lostTs > gapMaxLost {
+					break
+				}
+				if g.regainedTs < gapMinRegained {
+					continue
+				}
+				if !g.feedWide && !g.atTerminal {
+					lost = true
+				}
+				if g.feedWide {
+					stalled = true
+				}
+				if g.atTerminal {
+					terminal = true
+				}
+				maxGapSec = jsMathMax(maxGapSec, g.gapSec)
+				gapCount++
+				if gapCount >= 5 {
+					break
+				}
+			}
+			rtSnaps := 0
+			if snaps := snapsByVeh[vid]; len(snaps) > 0 {
+				lo := sort.Search(len(snaps), func(i int) bool { return snaps[i].ts >= sigFrom })
+				for i := lo; i < len(snaps) && snaps[i].ts <= sigTo; i++ {
+					if snaps[i].isRealtime {
+						rtSnaps++
+					}
+				}
+			}
+			switch {
+			case lost:
+				signal = "lost"
+			case stalled:
+				signal = "feed_stalled"
+			case terminal:
+				signal = "terminal"
+			case rtSnaps >= 2:
+				signal = "kept"
+			}
 		}
-		c.Set("signalGapSec", m)
-	}
-	if shown == nil {
-		shown = []*Obj{}
+		c.Set("signal", signal)
+		c.Set("signalGapSec", maxGapSec)
 	}
 	return shown
 }

@@ -230,6 +230,7 @@ type HistoryDB struct {
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
 	lastWriteErrMs         atomic.Int64
+	onQuery                func(string)
 }
 
 func (h *HistoryDB) logWriteErr(op string, err error) {
@@ -1029,6 +1030,9 @@ func (h *HistoryDB) rows(q string, max int, args ...any) ([]*Obj, error) {
 // until fn returns false; vals is reused between calls. It lets a large
 // result be reduced as it is read instead of being held as objects.
 func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
+	if h.onQuery != nil {
+		h.onQuery(q)
+	}
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
