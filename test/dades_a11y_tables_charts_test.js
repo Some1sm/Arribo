@@ -221,4 +221,194 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ok('/api/health link uses Design System v1 .observatori-inline-link with underline and :focus-visible ring');
 }
 
+// 7. renderAccessibleTable helper unit tests (default caption, scope="col", column options, escaping, validation)
+{
+  const { ObservatoriApp } = loadObservatori();
+  const app = Object.create(ObservatoriApp.prototype);
+
+  const basic = app.renderAccessibleTable({
+    caption: 'Test <Caption>',
+    columns: [
+      'Line',
+      { label: 'Delay', style: 'text-align:right;', title: 'Avg "delay"', className: 'num-col' },
+      { label: 'Actions', srOnly: true }
+    ],
+    rowsHtml: '<tr><td>L1</td><td>+2 min</td><td><button type="button">Go</button></td></tr>'
+  });
+  assert.ok(basic.startsWith('<table class="observatori-table"><caption class="sr-only">Test &lt;Caption&gt;</caption><thead><tr>'), 'renders default class, escaped sr-only caption, and thead');
+  assert.ok(basic.includes('<th scope="col">Line</th>'), 'string column renders <th scope="col">');
+  assert.ok(basic.includes('<th class="num-col" scope="col" style="text-align:right;" title="Avg &quot;delay&quot;">Delay</th>'), 'object column preserves className, style, and escaped title');
+  assert.ok(basic.includes('<th scope="col"><span class="sr-only">Actions</span></th>'), 'srOnly column wraps label in <span class="sr-only">');
+  assert.ok(basic.includes('<tbody><tr><td>L1</td><td>+2 min</td><td><button type="button">Go</button></td></tr></tbody></table>'), 'wraps rowsHtml in <tbody>');
+
+  const visibleCap = app.renderAccessibleTable({
+    className: 'custom-table',
+    caption: 'Visible title',
+    captionClass: '',
+    columns: [{ label: 'Hour', scope: 'col' }],
+    rowsHtml: ''
+  });
+  assert.ok(visibleCap.startsWith('<table class="custom-table"><caption>Visible title</caption>'), 'supports custom className and visible caption when captionClass is empty');
+
+  assert.throws(() => app.renderAccessibleTable({ caption: '', columns: ['A'] }), /caption/i, 'throws on empty caption');
+  assert.throws(() => app.renderAccessibleTable({ caption: '   ', columns: ['A'] }), /caption/i, 'throws on whitespace caption');
+  assert.throws(() => app.renderAccessibleTable({ caption: 'Valid', columns: [] }), /column/i, 'throws on empty columns');
+  assert.throws(() => app.renderAccessibleTable({ caption: 'Valid', columns: ['A', { label: '   ' }] }), /label/i, 'throws on empty column label');
+  ok('renderAccessibleTable emits accessible table markup, escapes dynamic text, and rejects empty captions or headers');
+}
+
+// 8. All 8 migrated tables render captions, scope="col", and localized Edge Cases action header
+{
+  // Verify dades.ecColAction exists in all 3 locale dictionaries
+  for (const file of ['public/js/i18n-ca.js', 'public/js/i18n-es.js', 'public/js/i18n-en.js']) {
+    const src = read(file);
+    assert.match(src, /'dades\.ecColAction':\s*'[^']+'/, `${file} defines non-empty dades.ecColAction`);
+  }
+
+  // 8a. Forensic drilldown table: caption, 5 scope="col" headers, post-render translation & scroll anchor
+  const translatedHeaders = Array.from({ length: 5 }, () => ({ textContent: '' }));
+  const scroller = { scrollTop: -1 };
+  const panel = { style: {}, scrollIntoView() {} };
+  const summary = { innerHTML: '' };
+  const content = {
+    innerHTML: '',
+    querySelector: sel => {
+      if (sel === '.drilldown-table-scroll') return scroller;
+      if (sel === 'tr.is-clicked-trip') return { offsetTop: 120 };
+      if (sel === '.drilldown-samples-table thead tr') return { offsetHeight: 32 };
+      return null;
+    },
+    querySelectorAll: sel => (sel === '.drilldown-samples-table thead th[scope="col"]' ? translatedHeaders : [])
+  };
+  const incidentsContainer = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+  const monthlyContainer = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+  const { ObservatoriApp } = loadObservatori({
+    document: {
+      activeElement: null,
+      body: { dataset: {}, style: {} },
+      getElementById: id => ({
+        'incident-drilldown-panel': panel,
+        'drilldown-content': content,
+        'drilldown-summary': summary,
+        'journalism-incidents-container': incidentsContainer,
+        'journalism-monthly-container': monthlyContainer
+      }[id] || null),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    }
+  });
+  const app = Object.create(ObservatoriApp.prototype);
+
+  app._renderIncidentDrilldown({
+    stopName: 'Pl. Tereses',
+    episode: {
+      distinctVehicles: ['2672'],
+      run: {
+        summary: { pattern: 'sustained', minDelay: 10, maxDelay: 14, stopCount: 1, fromTime: '08:10:00', toTime: '08:10:00' },
+        trips: [{ isClickedTrip: true, startIndex: 0, direction: 0 }],
+        stops: [{ stopName: 'Pl. Tereses', time: '08:10:00', lastTime: '08:10:00', delayMins: 14, isClicked: true, source: 'gps' }]
+      }
+    }
+  }, 'L1', 'Pl. Tereses', false);
+  assert.ok(content.innerHTML.includes('<table class="drilldown-samples-table"><caption class="sr-only">'), 'forensic drilldown table renders sr-only caption');
+  assert.equal((content.innerHTML.match(/<th\b[^>]*scope="col"/g) || []).length, 5, 'forensic drilldown table has scope="col" on all 5 headers');
+  assert.deepEqual(translatedHeaders.map(th => th.textContent), [
+    'dades.invColPass', 'dades.invColDelay', 'dades.invColStop', 'dades.invColTimes', 'dades.invColSignal'
+  ], 'forensic drilldown post-render header translation still updates all 5 th[scope="col"] cells');
+  assert.equal(scroller.scrollTop, 88, 'forensic drilldown scroll anchor calculation (120 - 32 = 88) is preserved');
+
+  // 8b. Investigation, Top Delayed, and Telemetry Anomalies tables
+  const sampleInc = {
+    lineCode: 'L1',
+    stopName: 'Pl. Tereses',
+    delayMins: 28,
+    timestamp: Date.parse('2026-10-01T08:15:00Z'),
+    vehicleId: '2672',
+    isRealTime: true,
+    anomalyType: 'trip_relink'
+  };
+  app.renderDelayIncidentsView({
+    summary: { maxDelayMins: 28, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+    topIncidents: [{ ...sampleInc, delayMins: 14 }],
+    investigationIncidents: [sampleInc],
+    telemetryAnomalies: [sampleInc],
+    incidentTrips: []
+  }, 'all', 168, 'top');
+  const incTables = incidentsContainer.innerHTML.match(/<table\b[\s\S]*?<\/table>/g) || [];
+  assert.equal(incTables.length, 3, 'incidents top tab renders all 3 tables (Top, Investigation, Anomalies)');
+  for (const tbl of incTables) {
+    assert.ok(tbl.includes('<caption class="sr-only">'), 'each incident table has an sr-only caption');
+    assert.equal((tbl.match(/<th\b[^>]*scope="col"/g) || []).length, 8, 'each incident table has scope="col" on all 8 column headers');
+  }
+
+  // 8c. Edge Cases table (10 headers including sr-only action column)
+  const ecHtml = app._renderEdgeCaseTable({
+    snapshotRetentionHours: 6,
+    edgeCases: [{
+      kind: 'relink',
+      lineCode: 'L2',
+      vehicleId: '2679',
+      fromTs: Date.parse('2026-10-01T08:00:00Z'),
+      toTs: Date.parse('2026-10-01T08:05:00Z'),
+      fromStop: 'Stop A',
+      toStop: 'Stop B',
+      delayBefore: 20,
+      delayAfter: 0,
+      gpsPoints: 3,
+      signal: 'kept',
+      stop: 'Stop A',
+      at: Date.parse('2026-10-01T08:00:00Z')
+    }]
+  });
+  assert.ok(ecHtml.includes('<table class="observatori-table edge-cases-table"><caption class="sr-only">'), 'edge-cases table has sr-only caption');
+  assert.equal((ecHtml.match(/<th\b[^>]*scope="col"/g) || []).length, 10, 'edge-cases table has scope="col" on all 10 headers');
+  assert.ok(ecHtml.includes('<th scope="col"><span class="sr-only">dades.ecColAction</span></th>'), 'edge-cases 10th header renders localized sr-only label');
+  assert.ok(!/<th\b[^>]*>\s*<\/th>/i.test(ecHtml), 'edge-cases table has zero empty <th> cells');
+
+  // 8d. Monthly Report tables (3 tables: 8 + 7 + 8 = 23 headers)
+  app.renderMonthlyReport({
+    month: '2026-10',
+    generationTimestamp: Date.parse('2026-10-31T12:00:00Z'),
+    summary: { totalVisits: 1000, onTimePct: 80, earlyPct: 5, latePct: 10, severeLatePct: 5, avgDelayMins: 1.2 },
+    dataCoverage: { coveragePct: 99, activeFeedHours: 700, scheduledServiceHours: 708 },
+    linesPunctuality: [{ lineCode: 'L1', visitCount: 200, onTimePct: 82, earlyPct: 4, latePct: 10, severeLatePct: 4, avgDelayMins: 1.1, maxDelayMins: 12 }],
+    hourlyPunctuality: [{ hourLabel: '08:00', visitCount: 150, onTimePct: 75, earlyPct: 3, latePct: 15, severeLatePct: 7, avgDelayMins: 2.1 }],
+    worstStops: [{ stopName: 'Pl. Tereses', lines: ['L1'], visitCount: 80, onTimePct: 65, latePct: 25, severeLatePct: 10, avgDelayMins: 3.4 }],
+    methodology: 'Test methodology'
+  });
+  const monthlyTables = monthlyContainer.innerHTML.match(/<table\b[\s\S]*?<\/table>/g) || [];
+  assert.equal(monthlyTables.length, 3, 'monthly report renders all 3 data tables');
+  assert.deepEqual(
+    monthlyTables.map(tbl => (tbl.match(/<th\b[^>]*scope="col"/g) || []).length),
+    [8, 7, 8],
+    'monthly report tables have scope="col" on all 23 headers (8 + 7 + 8)'
+  );
+  for (const tbl of monthlyTables) {
+    assert.ok(tbl.includes('<caption class="sr-only">'), 'each monthly report table has an sr-only caption');
+  }
+  ok('all 8 migrated tables render localized captions, scope="col" headers, and Edge Cases sr-only action header');
+}
+
+// 9. Source-wide structural audit: EVERY <table> in public/js/observatori.js must have a caption, scope on every <th>, and zero empty <th> cells
+{
+  const tableBlocks = obsSrc.match(/<table\b[\s\S]*?<\/table>/g) || [];
+  const helperCalls = obsSrc.match(/this\.renderAccessibleTable\(/g) || [];
+  assert.ok(tableBlocks.length >= 10, `expected at least 10 <table> templates (9 specialized + renderAccessibleTable), found ${tableBlocks.length}`);
+  assert.ok(helperCalls.length >= 8, `expected at least 8 renderAccessibleTable call sites, found ${helperCalls.length}`);
+
+  tableBlocks.forEach((block, idx) => {
+    assert.match(block, /<caption\b[^>]*>[\s\S]*?<\/caption>/i, `table #${idx + 1} in observatori.js must include a <caption>`);
+    const capMatch = block.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i);
+    assert.ok(capMatch && capMatch[1].trim().length > 0, `table #${idx + 1} in observatori.js must have a non-empty <caption>`);
+
+    const thTags = [...block.matchAll(/<th\b([^>]*)>([\s\S]*?)<\/th>/gi)];
+    for (const [, attrs, inner] of thTags) {
+      assert.match(attrs, /\bscope\s*=\s*"(?:col|row|colgroup|rowgroup|\$\{this\.esc\(scope\)\})"/i,
+        `table #${idx + 1} has <th> missing valid scope attribute: <th${attrs}>`);
+      assert.ok(inner.trim().length > 0, `table #${idx + 1} has empty <th> cell: <th${attrs}></th>`);
+    }
+  });
+  ok(`source-wide audit passed across all ${tableBlocks.length} <table> templates and ${helperCalls.length} renderAccessibleTable call sites`);
+}
+
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');

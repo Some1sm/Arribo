@@ -150,12 +150,44 @@ const drilldownBody = observatoriSrc.slice(
   observatoriSrc.indexOf('const rowsHtml = runRows.map('),
   observatoriSrc.indexOf('_matchIncidentTrip(ep) {')
 );
-check(drilldownBody.includes('<table class="drilldown-samples-table">'),
+const drilldownPanelEl = { style: {}, scrollIntoView() {} };
+const drilldownContentEl = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+const drilldownSummaryEl = { innerHTML: '' };
+const origGetById = sandbox.document.getElementById;
+sandbox.document.getElementById = id => ({
+  'incident-drilldown-panel': drilldownPanelEl,
+  'drilldown-content': drilldownContentEl,
+  'drilldown-summary': drilldownSummaryEl
+}[id] || null);
+app._renderIncidentDrilldown({
+  stopName: 'Pl. Tereses',
+  episode: {
+    distinctVehicles: ['2672'],
+    run: {
+      summary: { pattern: 'sustained', minDelay: 12, maxDelay: 16, stopCount: 1, fromTime: '12:05:00', toTime: '12:05:00' },
+      trips: [{ isClickedTrip: true, startIndex: 0, direction: 0 }],
+      stops: [{
+        stopName: 'Pl. Tereses',
+        time: '12:05:00',
+        lastTime: '12:05:00',
+        delayMins: 16,
+        isClicked: true,
+        source: 'gps'
+      }]
+    }
+  }
+}, 'L3', 'Pl. Tereses', false);
+sandbox.document.getElementById = origGetById;
+
+const drilldownHtml = drilldownContentEl.innerHTML;
+check(drilldownHtml.includes('<table class="drilldown-samples-table">'),
   'the sample list is a real <table>');
-check(drilldownBody.includes('<thead>') && drilldownBody.includes('<tbody>'),
+check(drilldownHtml.includes('<caption class="sr-only">'),
+  'the sample table includes an sr-only <caption>');
+check(drilldownHtml.includes('<thead>') && drilldownHtml.includes('<tbody>'),
   'the table has a thead and a tbody');
 
-const headers = [...drilldownBody.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(m => m[1].trim());
+const headers = [...drilldownHtml.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(m => m[1].trim());
 check(headers.length === 5, `every column is labelled, found ${headers.length}: ${JSON.stringify(headers)}`);
 check(headers.join('|') === 'Pas|Retard|Parada|Teòric → Real|Senyal',
   `headers are the expected five, got ${JSON.stringify(headers)}`);

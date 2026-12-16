@@ -140,7 +140,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   // Monthly report template: headings must start at h2 and never skip to h4
   const monthlyStart = obsJs.indexOf('monthlyContainer.innerHTML = `');
-  const monthlyEnd = obsJs.indexOf('</table>\n        </div>', obsJs.indexOf('dades.mSec4', monthlyStart));
+  const monthlyEnd = obsJs.indexOf('monthly-methodology-box', obsJs.indexOf('dades.mSec4', monthlyStart));
   assert.ok(monthlyStart > 0 && monthlyEnd > monthlyStart, 'observatori.js monthly report template found');
   const monthlyLevels = headingLevels(obsJs.slice(monthlyStart, monthlyEnd));
   assert.equal(monthlyLevels[0], 2, 'monthly report starts at h2');

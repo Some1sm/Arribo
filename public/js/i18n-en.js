@@ -1267,6 +1267,7 @@
   'dades.ecColStops': 'Stops',
   'dades.ecColDetail': 'Detail',
   'dades.ecColGps': 'GPS',
+  'dades.ecColAction': 'Actions',
   'dades.ecTsvHeaders': 'Case\tLine\tBus\tFrom\tTo\tStart stop\tEnd stop\tDelay before\tDelay after\tDetail\tGPS\tSignal',
   'dades.copied': 'Copied!',
   'dades.copyTablePrompt': 'Copy this table:',

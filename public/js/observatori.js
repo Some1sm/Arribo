@@ -1998,6 +1998,40 @@ class ObservatoriApp {
     return `<button type="button" class="${this.esc(cls)}"${attrsPart}${titlePart}${ariaLabelPart}${ariaPressedPart}>${inner}</button>`;
   }
 
+  renderAccessibleTable({
+    caption,
+    captionClass = 'sr-only',
+    className = 'observatori-table',
+    columns = [],
+    rowsHtml = ''
+  } = {}) {
+    const captionText = typeof caption === 'string' ? caption.trim() : '';
+    if (!captionText) {
+      throw new Error('renderAccessibleTable requires a non-empty caption');
+    }
+    if (!Array.isArray(columns) || columns.length === 0) {
+      throw new Error('renderAccessibleTable requires at least one column');
+    }
+    const ths = columns.map((col, idx) => {
+      const spec = typeof col === 'string' ? { label: col } : (col || {});
+      const labelText = typeof spec.label === 'string' ? spec.label.trim() : '';
+      if (!labelText) {
+        throw new Error(`renderAccessibleTable column ${idx} requires a non-empty label`);
+      }
+      const scope = spec.scope || 'col';
+      const clsAttr = spec.className ? ` class="${this.esc(spec.className)}"` : '';
+      const styleAttr = spec.style ? ` style="${this.esc(spec.style)}"` : '';
+      const titleAttr = spec.title ? ` title="${this.esc(spec.title)}"` : '';
+      const inner = spec.srOnly
+        ? `<span class="sr-only">${this.esc(labelText)}</span>`
+        : this.esc(labelText);
+      return `<th${clsAttr} scope="${this.esc(scope)}"${styleAttr}${titleAttr}>${inner}</th>`;
+    }).join('');
+    const tableClsAttr = className ? ` class="${this.esc(className)}"` : '';
+    const capClsAttr = captionClass ? ` class="${this.esc(captionClass)}"` : '';
+    return `<table${tableClsAttr}><caption${capClsAttr}>${this.esc(captionText)}</caption><thead><tr>${ths}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+  }
+
   renderHourlyCongestionChart(serviceHours, maxHDelay, loc) {
     const peakVal = serviceHours.reduce((m, h) => Math.max(m, Number(h.avgDelay) || 0), 0);
     const chartSummary = this.t('dades.hourlyChartSummary', {
@@ -4544,18 +4578,12 @@ class ObservatoriApp {
       </p>
       ${tripLink}
       <div class="drilldown-table-scroll">
-        <table class="drilldown-samples-table">
-          <thead>
-            <tr>
-              <th scope="col">Pas</th>
-              <th scope="col">Retard</th>
-              <th scope="col">Parada</th>
-              <th scope="col">Teòric → Real</th>
-              <th scope="col">Senyal</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml || `<tr><td colspan="5" style="color:var(--text-muted);">${this.esc(this.t('dades.invNoRows'))}</td></tr>`}</tbody>
-        </table>
+        ${this.renderAccessibleTable({
+          className: 'drilldown-samples-table',
+          caption: this.t('dades.invPanelTitle'),
+          columns: ['Pas', 'Retard', 'Parada', 'Teòric → Real', 'Senyal'],
+          rowsHtml: rowsHtml || `<tr><td colspan="5" style="color:var(--text-muted);">${this.esc(this.t('dades.invNoRows'))}</td></tr>`
+        })}
       </div>
       <p class="drilldown-legend">${this.esc(this.t('dades.invLegend'))}</p>
     `;
@@ -4926,28 +4954,26 @@ class ObservatoriApp {
           </div>
         ` : `
           <div class="observatori-table-wrapper">
-            <table class="observatori-table">
-              <thead>
-                <tr>
-                  <th style="width:45px; text-align:center;">#</th>
-                  <th>${this.esc(this.t('dades.incColDelaySent'))}</th>
-                  <th>${this.esc(this.t('dades.colLine'))}</th>
-                  <th>${this.esc(this.t('dades.incColStop'))}</th>
-                  <th>${this.esc(this.t('dades.incColDateTime'))}</th>
-                  <th>${this.esc(this.t('dades.incColStatus'))}</th>
-                  <th style="text-align:center; cursor:help;" title="${this.esc(this.t('dades.incColSignalTip'))}">${this.esc(this.t('dades.incColSignal'))}</th>
-                  <th style="text-align:center;">${this.esc(this.t('dades.incColMap'))}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
-                  delayColor: 'var(--accent-danger)',
-                  contextHtml: statusBadgeHtml,
-                  gpsTooltipKey: 'dades.incSigTipGps',
-                  estTooltipKey: 'dades.incSigTipEstShort'
-                })).join('')}
-              </tbody>
-            </table>
+            ${this.renderAccessibleTable({
+              className: 'observatori-table',
+              caption: this.t('dades.incInvTitle', { n: investigationList.length }),
+              columns: [
+                { label: '#', style: 'width:45px; text-align:center;' },
+                this.t('dades.incColDelaySent'),
+                this.t('dades.colLine'),
+                this.t('dades.incColStop'),
+                this.t('dades.incColDateTime'),
+                this.t('dades.incColStatus'),
+                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+              ],
+              rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
+                delayColor: 'var(--accent-danger)',
+                contextHtml: statusBadgeHtml,
+                gpsTooltipKey: 'dades.incSigTipGps',
+                estTooltipKey: 'dades.incSigTipEstShort'
+              })).join('')
+            })}
           </div>
         `}
       </div>
@@ -5131,27 +5157,25 @@ class ObservatoriApp {
           </div>
         ` : `
           <div class="observatori-table-wrapper">
-            <table class="observatori-table">
-              <thead>
-                <tr>
-                  <th style="width:45px; text-align:center;">#</th>
-                  <th>${this.esc(this.t('dades.incColDelay'))}</th>
-                  <th>${this.esc(this.t('dades.colLine'))}</th>
-                  <th>${this.esc(this.t('dades.incColStop'))}</th>
-                  <th>${this.esc(this.t('dades.incColDateTime'))}</th>
-                  <th>${this.esc(this.t('dades.incColContext'))}</th>
-                  <th style="text-align:center; cursor:help;" title="${this.esc(this.t('dades.incColSignalTip'))}">${this.esc(this.t('dades.incColSignal'))}</th>
-                  <th style="text-align:center;">${this.esc(this.t('dades.incColMap'))}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${topList.map((inc, i) => this._renderIncidentRow(inc, i, {
-                  delayColor: inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)'),
-                  gpsTooltipKey: 'dades.incSigTipGps',
-                  estTooltipKey: 'dades.incSigTipEst'
-                })).join('')}
-              </tbody>
-            </table>
+            ${this.renderAccessibleTable({
+              className: 'observatori-table',
+              caption: this.t('dades.incTabTop'),
+              columns: [
+                { label: '#', style: 'width:45px; text-align:center;' },
+                this.t('dades.incColDelay'),
+                this.t('dades.colLine'),
+                this.t('dades.incColStop'),
+                this.t('dades.incColDateTime'),
+                this.t('dades.incColContext'),
+                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+              ],
+              rowsHtml: topList.map((inc, i) => this._renderIncidentRow(inc, i, {
+                delayColor: inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)'),
+                gpsTooltipKey: 'dades.incSigTipGps',
+                estTooltipKey: 'dades.incSigTipEst'
+              })).join('')
+            })}
           </div>
         `}
 
@@ -5192,44 +5216,42 @@ class ObservatoriApp {
             </div>
           ` : `
             <div class="observatori-table-wrapper">
-              <table class="observatori-table">
-                <thead>
-                  <tr>
-                    <th style="width:45px; text-align:center;">#</th>
-                    <th>${this.esc(this.t('dades.incColDelaySent'))}</th>
-                    <th>${this.esc(this.t('dades.colLine'))}</th>
-                    <th>${this.esc(this.t('dades.incColStopPoint'))}</th>
-                    <th>${this.esc(this.t('dades.incColDateTime'))}</th>
-                    <th>${this.esc(this.t('dades.incColDiag'))}</th>
-                    <th style="text-align:center; cursor:help;" title="${this.esc(this.t('dades.incColSignalTip'))}">${this.esc(this.t('dades.incColSignal'))}</th>
-                    <th style="text-align:center;">${this.esc(this.t('dades.incColMap'))}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${anomaliesList.map((inc, i) => {
-                    const isStartup = inc.anomalyType === 'startup_sae';
-                    const isRelink = inc.anomalyType === 'trip_relink' || inc.anomalyType === 'deadhead_return' || inc.anomalyType === 'delay_jump' || inc.anomalyType === 'backward_leg';
-                    const isMaintenance = inc.anomalyType === 'maintenance' || (!isStartup && !isRelink);
-                    const badgeBg = (isStartup || isRelink) ? 'rgba(245, 158, 11, 0.15)' : 'rgba(147, 51, 234, 0.15)';
-                    const badgeColor = (isStartup || isRelink) ? 'var(--accent-warning)' : 'var(--accent-regulating)';
-                    return this._renderIncidentRow(inc, i, {
-                      delayColor: 'var(--accent-warning)',
-                      stopHtml: isMaintenance
-                        ? `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
-                        : this.esc(inc.stopName),
-                      contextHtml: `
-                        <span style="background:${badgeBg}; color:${badgeColor}; padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
-                          ${this.esc(inc.diagnosticBadge || inc.trafficTag || this.t('dades.incAnomFallback'))}
-                        </span>
-                      `,
-                      gpsTooltipKey: 'dades.incSigTipGpsShort',
-                      estTooltipKey: 'dades.incSigTipEstShort',
-                      showActions: !isMaintenance,
-                      actionsFallbackHtml: `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
-                    });
-                  }).join('')}
-                </tbody>
-              </table>
+              ${this.renderAccessibleTable({
+                className: 'observatori-table',
+                caption: this.t('dades.incAnomTitle', { n: anomaliesList.length }),
+                columns: [
+                  { label: '#', style: 'width:45px; text-align:center;' },
+                  this.t('dades.incColDelaySent'),
+                  this.t('dades.colLine'),
+                  this.t('dades.incColStopPoint'),
+                  this.t('dades.incColDateTime'),
+                  this.t('dades.incColDiag'),
+                  { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                  { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+                ],
+                rowsHtml: anomaliesList.map((inc, i) => {
+                  const isStartup = inc.anomalyType === 'startup_sae';
+                  const isRelink = inc.anomalyType === 'trip_relink' || inc.anomalyType === 'deadhead_return' || inc.anomalyType === 'delay_jump' || inc.anomalyType === 'backward_leg';
+                  const isMaintenance = inc.anomalyType === 'maintenance' || (!isStartup && !isRelink);
+                  const badgeBg = (isStartup || isRelink) ? 'rgba(245, 158, 11, 0.15)' : 'rgba(147, 51, 234, 0.15)';
+                  const badgeColor = (isStartup || isRelink) ? 'var(--accent-warning)' : 'var(--accent-regulating)';
+                  return this._renderIncidentRow(inc, i, {
+                    delayColor: 'var(--accent-warning)',
+                    stopHtml: isMaintenance
+                      ? `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
+                      : this.esc(inc.stopName),
+                    contextHtml: `
+                      <span style="background:${badgeBg}; color:${badgeColor}; padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
+                        ${this.esc(inc.diagnosticBadge || inc.trafficTag || this.t('dades.incAnomFallback'))}
+                      </span>
+                    `,
+                    gpsTooltipKey: 'dades.incSigTipGpsShort',
+                    estTooltipKey: 'dades.incSigTipEstShort',
+                    showActions: !isMaintenance,
+                    actionsFallbackHtml: `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
+                  });
+                }).join('')
+              })}
             </div>
           `}
         </div>
@@ -5475,12 +5497,23 @@ class ObservatoriApp {
         <div class="edge-kinds">${chips}</div>
         ${list.length === 0 ? `<p class="edge-cases-note">${this.esc(this.t('dades.ecEmpty'))}</p>` : `
         <div class="observatori-table-wrapper">
-          <table class="observatori-table edge-cases-table">
-            <thead>
-              <tr><th scope="col">${this.esc(this.t('dades.ecColCase'))}</th><th scope="col">${this.esc(this.t('dades.colLine'))}</th><th scope="col">${this.esc(this.t('dades.ecColBus'))}</th><th scope="col">${this.esc(this.t('dades.ecColWhen'))}</th><th scope="col">${this.esc(this.t('dades.ecColStops'))}</th><th scope="col">${this.esc(this.t('dades.incColDelay'))}</th><th scope="col">${this.esc(this.t('dades.ecColDetail'))}</th><th scope="col">${this.esc(this.t('dades.ecColGps'))}</th><th scope="col">${this.esc(this.t('dades.incColSignal'))}</th><th scope="col"></th></tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
+          ${this.renderAccessibleTable({
+            className: 'observatori-table edge-cases-table',
+            caption: this.t('dades.ecTitle'),
+            columns: [
+              this.t('dades.ecColCase'),
+              this.t('dades.colLine'),
+              this.t('dades.ecColBus'),
+              this.t('dades.ecColWhen'),
+              this.t('dades.ecColStops'),
+              this.t('dades.incColDelay'),
+              this.t('dades.ecColDetail'),
+              this.t('dades.ecColGps'),
+              this.t('dades.incColSignal'),
+              { label: this.t('dades.ecColAction'), srOnly: true }
+            ],
+            rowsHtml: rows
+          })}
         </div>`}
       </section>`;
   }
@@ -5792,66 +5825,60 @@ class ObservatoriApp {
         <!-- Per Line Breakdown -->
         <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec2'))}</h3>
         <div class="observatori-table-wrapper">
-        <table class="monthly-report-table">
-          <thead>
-            <tr>
-              <th>${this.esc(this.t('dades.colLine'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColVisits'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColOnTime'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColEarly'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColLate'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColSevere'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.colAvgDelay'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.colMaxDelay'))}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${linesRows}
-          </tbody>
-        </table>
+        ${this.renderAccessibleTable({
+          className: 'monthly-report-table',
+          caption: this.t('dades.mSec2'),
+          columns: [
+            this.t('dades.colLine'),
+            { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
+            { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
+            { label: this.t('dades.mColEarly'), style: 'text-align:right;' },
+            { label: this.t('dades.mColLate'), style: 'text-align:right;' },
+            { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
+            { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' },
+            { label: this.t('dades.colMaxDelay'), style: 'text-align:right;' }
+          ],
+          rowsHtml: linesRows
+        })}
         </div>
 
         <!-- Per Hour Breakdown -->
         <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec3'))}</h3>
         <div class="observatori-table-wrapper">
-        <table class="monthly-report-table">
-          <thead>
-            <tr>
-              <th>${this.esc(this.t('dades.mColHour'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColVisits'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColOnTime'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColEarly'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColLate'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColSevere'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.colAvgDelay'))}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${hourlyRows}
-          </tbody>
-        </table>
+        ${this.renderAccessibleTable({
+          className: 'monthly-report-table',
+          caption: this.t('dades.mSec3'),
+          columns: [
+            this.t('dades.mColHour'),
+            { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
+            { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
+            { label: this.t('dades.mColEarly'), style: 'text-align:right;' },
+            { label: this.t('dades.mColLate'), style: 'text-align:right;' },
+            { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
+            { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
+          ],
+          rowsHtml: hourlyRows
+        })}
         </div>
 
         <!-- Worst Stops (>= 50 visits) -->
         <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec4'))}</h3>
         <div class="observatori-table-wrapper">
-        <table class="monthly-report-table">
-          <thead>
-            <tr>
-              <th style="text-align:center;">#</th>
-              <th>${this.esc(this.t('dades.mColStop'))}</th>
-              <th>${this.esc(this.t('dades.mColLines'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColVisits'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColOnTime'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColLate'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.mColSevere'))}</th>
-              <th style="text-align:right;">${this.esc(this.t('dades.colAvgDelay'))}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${worstRows}
-          </tbody>
-        </table>
+        ${this.renderAccessibleTable({
+          className: 'monthly-report-table',
+          caption: this.t('dades.mSec4'),
+          columns: [
+            { label: '#', style: 'text-align:center;' },
+            this.t('dades.mColStop'),
+            this.t('dades.mColLines'),
+            { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
+            { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
+            { label: this.t('dades.mColLate'), style: 'text-align:right;' },
+            { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
+            { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
+          ],
+          rowsHtml: worstRows
+        })}
         </div>
 
         <!-- Methodology & Audit Invariants -->
