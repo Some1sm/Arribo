@@ -584,6 +584,113 @@ func TestDelayIncidentsQueryCountRegression(t *testing.T) {
 	t.Logf("buildEdgeCases executed %d SQLite queries for %d edge cases (baseline would be %d)", ecQueries, len(ecs), len(ecs)*3)
 }
 
+func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
+	h := newTestHistoryDB(t)
+	ensureIncidentTestSchedules(t)
+
+	// Place all rows within the last 30 minutes so both a 1-hour delayDataQuality
+	// window and a 60-minute inspectDelayIncident window cover the exact same rows.
+	now := float64(nowMs())
+	base := now - 20*60*1000
+	const min = 60 * 1000.0
+
+	// 1) Vehicle 2670 switches from L1 to L2 within episodeGapMs (5 min):
+	//    must count as 2 distinct episodes (one per line+vehicle), not 1.
+	insertDelayRow(t, h, base+0*min, "2670", "1", "L1", "0", "Rodalies", 7)
+	insertDelayRow(t, h, base+2*min, "2670", "1", "L1", "0", "Pl. Tereses", 8) // same episode as above
+	insertDelayRow(t, h, base+3*min, "2670", "2", "L2", "0", "Parc Central", 7)
+
+	// 2) Vehicle-less rows sharing the same stop across L1 and L2 within episodeGapMs:
+	//    must count as 2 distinct episodes (one per line+stop), not 1.
+	insertDelayRow(t, h, base+1*min, "", "1", "L1", "0", "Pl. Tereses", 6)
+	insertDelayRow(t, h, base+3*min, "", "2", "L2", "0", "Pl. Tereses", 6)
+
+	// 3) Episode gap boundary for same line+vehicle (2671 on L1):
+	//    exact episodeGapMs (5 min) stays in the same episode; episodeGapMs+1ms starts a new one.
+	insertDelayRow(t, h, base+0*min, "2671", "1", "L1", "0", "Rodalies", 6)
+	insertDelayRow(t, h, base+0*min+episodeGapMs, "2671", "1", "L1", "0", "Pl. Tereses", 6)
+	insertDelayRow(t, h, base+0*min+2*episodeGapMs+1, "2671", "1", "L1", "0", "La Rambla", 6)
+
+	// 4) Sub-threshold rows (< minDelay=5) and sentinel rows (<= -15):
+	//    must be excluded from totalRawRows, rowsWithoutVehicleId, and distinctEpisodes.
+	insertDelayRow(t, h, base+4*min, "2680", "1", "L1", "0", "Rodalies", 4.9)
+	insertDelayRow(t, h, base+4*min, "", "1", "L1", "0", "Rodalies", 2.0)
+	insertDelayRow(t, h, base+4*min, "2681", "1", "L1", "0", "Rodalies", -15.0)
+	insertDelayRow(t, h, base+4*min, "2682", "2", "L2", "0", "Parc Central", -25.0)
+
+	// Expected qualifying rows at minDelay=5:
+	//   L1: 2670 (2 rows -> 1 ep), ""@Pl.Tereses (1 row -> 1 ep), 2671 (3 rows -> 2 eps) => 6 rows, 4 eps
+	//   L2: 2670 (1 row -> 1 ep), ""@Pl.Tereses (1 row -> 1 ep) => 2 rows, 2 eps
+	//   ALL: 8 rows, 2 without vehicleId, 6 distinctEpisodes.
+	dqAll := h.delayDataQuality(1.0, "ALL", 5.0)
+	if dqAll.Num("totalRawRows") != 8 {
+		t.Fatalf("ALL minDelay=5 totalRawRows = %v, want 8", dqAll.Num("totalRawRows"))
+	}
+	if dqAll.Num("rowsWithoutVehicleId") != 2 {
+		t.Fatalf("ALL minDelay=5 rowsWithoutVehicleId = %v, want 2", dqAll.Num("rowsWithoutVehicleId"))
+	}
+	if dqAll.Num("distinctEpisodes") != 6 {
+		t.Fatalf("ALL minDelay=5 distinctEpisodes = %v, want 6", dqAll.Num("distinctEpisodes"))
+	}
+
+	// Exact parity with inspectDelayIncident across ALL, L1, and L2 at minDelay=5.
+	for _, tc := range []struct {
+		line     string
+		wantRows float64
+		wantEps  float64
+	}{
+		{"ALL", 8, 6},
+		{"L1", 6, 4},
+		{"L2", 2, 2},
+	} {
+		dq := h.delayDataQuality(1.0, tc.line, 5.0)
+		insp := h.inspectDelayIncident(O("lineCode", tc.line, "at", base+10*min, "windowMins", 60.0, "minDelay", 5.0))
+		inspDQ := asObj(insp.Get("dataQuality"))
+		if dq.Num("totalRawRows") != tc.wantRows || inspDQ.Num("totalRawRowsReturned") != tc.wantRows {
+			t.Errorf("line=%s rows mismatch: delayDataQuality=%v inspectDelayIncident=%v want=%v",
+				tc.line, dq.Num("totalRawRows"), inspDQ.Num("totalRawRowsReturned"), tc.wantRows)
+		}
+		if dq.Num("distinctEpisodes") != tc.wantEps || inspDQ.Num("episodesInWindow") != tc.wantEps {
+			t.Errorf("line=%s episodes mismatch: delayDataQuality=%v inspectDelayIncident=%v want=%v",
+				tc.line, dq.Num("distinctEpisodes"), inspDQ.Num("episodesInWindow"), tc.wantEps)
+		}
+	}
+
+	// Higher minDelay=7 excludes the delay=6 rows (leaving only 2670 on L1 [2 rows, 1 ep] and L2 [1 row, 1 ep]).
+	dqHigh := h.delayDataQuality(1.0, "ALL", 7.0)
+	inspHigh := h.inspectDelayIncident(O("lineCode", "ALL", "at", base+10*min, "windowMins", 60.0, "minDelay", 7.0))
+	inspHighDQ := asObj(inspHigh.Get("dataQuality"))
+	if dqHigh.Num("totalRawRows") != 3 || inspHighDQ.Num("totalRawRowsReturned") != 3 {
+		t.Errorf("minDelay=7 rows mismatch: delayDataQuality=%v inspectDelayIncident=%v want=3",
+			dqHigh.Num("totalRawRows"), inspHighDQ.Num("totalRawRowsReturned"))
+	}
+	if dqHigh.Num("distinctEpisodes") != 2 || inspHighDQ.Num("episodesInWindow") != 2 {
+		t.Errorf("minDelay=7 episodes mismatch: delayDataQuality=%v inspectDelayIncident=%v want=2",
+			dqHigh.Num("distinctEpisodes"), inspHighDQ.Num("episodesInWindow"))
+	}
+
+	// Verify minDelay clamping: minDelay <= 0 clamps to 1 (excludes sentinels -15 and -25, includes 2.0 and 4.9).
+	dqClamped := h.delayDataQuality(1.0, "ALL", -30.0)
+	inspClamped := h.inspectDelayIncident(O("lineCode", "ALL", "at", base+10*min, "windowMins", 60.0, "minDelay", -30.0))
+	inspClampedDQ := asObj(inspClamped.Get("dataQuality"))
+	if dqClamped.Num("totalRawRows") != 10 || inspClampedDQ.Num("totalRawRowsReturned") != 10 {
+		t.Errorf("clamped minDelay rows mismatch: delayDataQuality=%v inspectDelayIncident=%v want=10",
+			dqClamped.Num("totalRawRows"), inspClampedDQ.Num("totalRawRowsReturned"))
+	}
+	if dqClamped.Num("distinctEpisodes") != 8 || inspClampedDQ.Num("episodesInWindow") != 8 {
+		t.Errorf("clamped minDelay episodes mismatch: delayDataQuality=%v inspectDelayIncident=%v want=8",
+			dqClamped.Num("distinctEpisodes"), inspClampedDQ.Num("episodesInWindow"))
+	}
+
+	// Verify getDelayIncidents passes minDelay through to summary.dataQuality.
+	inc := h.getDelayIncidents(O("lineCode", "ALL", "hours", 1.0, "limit", 20.0, "minDelay", 7.0))
+	incDQ := asObj(asObj(inc.Get("summary")).Get("dataQuality"))
+	if incDQ.Num("totalRawRows") != 3 || incDQ.Num("distinctEpisodes") != 2 {
+		t.Errorf("getDelayIncidents(minDelay=7) summary.dataQuality = (rows=%v, eps=%v), want (3, 2)",
+			incDQ.Num("totalRawRows"), incDQ.Num("distinctEpisodes"))
+	}
+}
+
 func BenchmarkAnomalyLookup_Linear(b *testing.B) {
 	list := make([]*Obj, 200)
 	for i := range list {

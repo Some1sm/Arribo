@@ -1085,7 +1085,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			"deadheadReturns", float64(len(deadheads)),
 			"delayJumps", float64(len(jumps)),
 			"backwardLegs", float64(len(backs)),
-			"dataQuality", rdr.delayDataQuality(hoursNum, lineCode),
+			"dataQuality", rdr.delayDataQuality(hoursNum, lineCode, minDelayNum),
 		),
 		"topIncidents", enrichedTop,
 		"investigationIncidents", enrichedInvestigation,
@@ -1863,7 +1863,7 @@ func emptyDataQuality() *Obj {
 		"rowsWithoutVehicleId", 0.0, "rowsWithoutProvenance", 0.0, "feedTailCap", "")
 }
 
-func (h *HistoryDB) delayDataQuality(hours, lineCode any) *Obj {
+func (h *HistoryDB) delayDataQuality(hours, lineCode, minDelay any) *Obj {
 	if !h.ensureOpen() {
 		return emptyDataQuality()
 	}
@@ -1871,16 +1871,17 @@ func (h *HistoryDB) delayDataQuality(hours, lineCode any) *Obj {
 	if err != nil {
 		return emptyDataQuality()
 	}
-	return delayDataQualityOn(rdb, hours, lineCode)
+	return delayDataQualityOn(rdb, hours, lineCode, minDelay)
 }
 
-func (r *dbReader) delayDataQuality(hours, lineCode any) *Obj {
-	return delayDataQualityOn(r.conn, hours, lineCode)
+func (r *dbReader) delayDataQuality(hours, lineCode, minDelay any) *Obj {
+	return delayDataQualityOn(r.conn, hours, lineCode, minDelay)
 }
 
-func delayDataQualityOn(qr sqlQueryer, hours, lineCode any) *Obj {
+func delayDataQualityOn(qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
 	res, err := func() (*Obj, error) {
 		cutoff := float64(nowMs()) - math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))*3600*1000
+		minDelayNum := math.Max(1, orF(jsNumber(minDelay), 5))
 		cleanCode := jsTrim(jsUpper(jsString(or(lineCode, ""))))
 		isAll := cleanCode == "" || cleanCode == "ALL" || cleanCode == "TOTES"
 		codeWithL := cleanCode
@@ -1888,8 +1889,8 @@ func delayDataQualityOn(qr sqlQueryer, hours, lineCode any) *Obj {
 			codeWithL = "L" + cleanCode
 		}
 		codeWithoutL := reLeadingUpperL.ReplaceAllLiteralString(cleanCode, "")
-		wh := "timestamp >= ?"
-		wp := []any{cutoff}
+		wh := "timestamp >= ? AND " + validDelaySQL + " AND delay_mins >= ?"
+		wp := []any{cutoff, minDelayNum}
 		if !isAll {
 			wh += " AND (line_code = ? OR line_code = ? OR line_id = ?)"
 			wp = append(wp, codeWithL, codeWithoutL, codeWithoutL)
@@ -1903,8 +1904,8 @@ func delayDataQualityOn(qr sqlQueryer, hours, lineCode any) *Obj {
         WITH scoped AS (
           SELECT line_code, stop_name, vehicle_id, timestamp,
             CASE WHEN vehicle_id IS NULL OR vehicle_id = ''
-              THEN '__novehicle__:' || COALESCE(stop_name, '')
-              ELSE 'veh:' || vehicle_id
+              THEN COALESCE(line_code, '') || '|__novehicle__:' || COALESCE(stop_name, '')
+              ELSE COALESCE(line_code, '') || '|veh:' || vehicle_id
             END AS epKey
           FROM delay_logs WHERE `+wh+`
         ),
