@@ -33,7 +33,11 @@ type openVisit struct {
 	passingAt      any // float64 or nil
 }
 
-const daemonStopTimeout = 4 * time.Second
+const (
+	daemonStopTimeout      = 4 * time.Second
+	visitExpiryMs          = 5 * 60 * 1000
+	maxLastObservedEntries = 1000
+)
 
 type IngestionDaemon struct {
 	w         *World
@@ -42,11 +46,12 @@ type IngestionDaemon struct {
 	isRunning bool
 	stopping  atomic.Bool
 
-	openVisits  *JSMap // vehId -> *openVisit
-	stopCh      chan struct{}
-	timersMu    sync.Mutex
-	wg          sync.WaitGroup
-	stopTimeout time.Duration
+	openVisits     *JSMap // vehId -> *openVisit
+	lastObservedAt *JSMap // vehId -> float64 (last processed observedAt across visit flushes)
+	stopCh         chan struct{}
+	timersMu       sync.Mutex
+	wg             sync.WaitGroup
+	stopTimeout    time.Duration
 
 	ipc              func(typ string, payload any)
 	lastFleetEmit    float64
@@ -64,6 +69,8 @@ type IngestionDaemon struct {
 
 	// fetchPage replaces the timetable download in tests.
 	fetchPage func(url string) (string, error)
+	// nowFn overrides the wall clock in tests when non-nil.
+	nowFn func() float64
 }
 
 func newIngestionDaemon(w *World, db *HistoryDB, reports *ReportCache) *IngestionDaemon {
@@ -72,9 +79,29 @@ func newIngestionDaemon(w *World, db *HistoryDB, reports *ReportCache) *Ingestio
 		db:               db,
 		reports:          reports,
 		openVisits:       newJSMap(),
+		lastObservedAt:   newJSMap(),
 		lastWarnAt:       map[string]float64{},
 		gpsGaps:          newGpsGapDetector(),
 		noticesUpdatedAt: Undefined,
+	}
+}
+
+func (d *IngestionDaemon) nowMsF() float64 {
+	if d.nowFn != nil {
+		return d.nowFn()
+	}
+	return float64(nowMs())
+}
+
+func (d *IngestionDaemon) recordProcessedObservedAt(mapKey string, obs float64) {
+	if d.lastObservedAt == nil {
+		d.lastObservedAt = newJSMap()
+	}
+	// Refresh insertion order so active vehicles are not evicted ahead of idle ones.
+	d.lastObservedAt.Delete(mapKey)
+	d.lastObservedAt.Set(mapKey, obs)
+	for d.lastObservedAt.Len() > maxLastObservedEntries {
+		d.lastObservedAt.DeleteOldest()
 	}
 }
 
@@ -369,7 +396,7 @@ func (d *IngestionDaemon) flushExpiredVisits(now float64) {
 			d.openVisits.Delete(k)
 			continue
 		}
-		if now-v.lastTs > 5*60*1000 {
+		if now-v.lastTs > visitExpiryMs {
 			d.openVisits.Delete(k)
 			if rec := d.buildStopVisitRecord(v); rec != nil {
 				records = append(records, rec)
@@ -439,7 +466,7 @@ func resolveObservedAt(bus *Obj, isDerived bool) any {
 
 func (d *IngestionDaemon) pollMataroVehicles() {
 	if !d.stopping.Load() {
-		d.flushExpiredVisits(float64(nowMs()))
+		d.flushExpiredVisits(d.nowMsF())
 	}
 	lines := mataroAgency.LineIDs
 	var wg sync.WaitGroup
@@ -458,7 +485,7 @@ func (d *IngestionDaemon) pollMataroVehicles() {
 	})
 	d.w.await(wg.Wait)
 	if !d.stopping.Load() {
-		now := float64(nowMs())
+		now := d.nowMsF()
 		d.flushExpiredVisits(now)
 		d.checkFleetAnomaly(now)
 		d.emitFleetUpdate()
@@ -582,10 +609,14 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		"distanceToNextMeters", b.Get("distanceToNextMeters"),
 	))
 
-	nowF := float64(nowMs())
+	nowF := d.nowMsF()
 	obsOrNow := nowF
+	var obsVal float64
+	hasObs := false
 	if truthy(observedAt) {
-		obsOrNow = observedAt.(float64)
+		obsVal = observedAt.(float64)
+		obsOrNow = obsVal
+		hasObs = true
 	}
 	outsideRevenue := isOutsideRevenueService(lID, obsOrNow)
 	isLayover := truthy(b.Get("isTerminalLayover")) || outsideRevenue
@@ -623,6 +654,22 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	if !plausible {
 		return
 	}
+	if hasObs {
+		// Skip stale fixes older than the visit expiration window so frozen
+		// GPS observations cannot recreate and immediately flush stop visits.
+		if nowF-obsVal > visitExpiryMs {
+			return
+		}
+		// Skip already-processed observations even after a visit was flushed
+		// (expiry, layover, or map eviction).
+		if d.lastObservedAt != nil {
+			if prev, ok := d.lastObservedAt.Get(mapKey); ok {
+				if prevTs, ok := prev.(float64); ok && prevTs == obsVal {
+					return
+				}
+			}
+		}
+	}
 	dm := delayMins.(float64)
 
 	stopName := or(b.Get("toStop"), "Parada")
@@ -658,7 +705,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	matched := trip.Bool("matched")
 
 	var toFlush []*Obj
-	if open != nil && open.key == visitKey && sampleTs-open.lastTs <= 5*60*1000 && sampleTs >= open.firstTs-60000 {
+	if open != nil && open.key == visitKey && sampleTs-open.lastTs <= visitExpiryMs && sampleTs >= open.firstTs-60000 {
 		open.lastTs = sampleTs
 		open.lastDelay = dm
 		open.count++
@@ -678,7 +725,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	} else {
 		if open != nil {
 			adjacentTransition := open.key != visitKey &&
-				sampleTs-open.lastTs <= 5*60*1000 &&
+				sampleTs-open.lastTs <= visitExpiryMs &&
 				sampleTs >= open.firstTs-60000
 			if !truthy(open.passingAt) && adjacentTransition {
 				open.passingAt = sampleTs
@@ -757,6 +804,9 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		"isRealTime", !truthy(b.Get("isEstimated")),
 		"observedAt", obsOrNil,
 	)
+	if hasObs {
+		d.recordProcessedObservedAt(mapKey, obsVal)
+	}
 	d.w.await(func() {
 		for _, rec := range toFlush {
 			d.db.recordStopVisit(rec)
