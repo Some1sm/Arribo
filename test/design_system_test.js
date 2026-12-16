@@ -26,7 +26,7 @@ const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
-const CEILING = { hex: 282, rgba: 345, lightRules: 21, inlineStyles: 693 };
+const CEILING = { hex: 277, rgba: 345, lightRules: 21, inlineStyles: 653 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -125,6 +125,41 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     assert.ok(r >= 3.0, `${name}: ${fg} on ${bg} is ${r.toFixed(2)}:1 (expected >= 3.0:1)`);
   }
   ok(`${pairs.length} solid pairs, ${tintedPairs.length} tinted pairs, 8 line inks (>=4.5:1), and ${nonTextPairs.length} non-text pairs (>=3:1) in both themes`);
+
+  // 2b. Selector-level guards: secondary form controls use --border-control (SC 1.4.11)
+  // and .stop-drilldown-line-badge pairs background + ink tokens without hardcoded foreground (SC 1.4.3 / F24).
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const getRuleBodies = selector => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|[}\\n])\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g');
+    return [...cssNoComments.matchAll(re)].map(m => m[1]);
+  };
+  const secondaryControls = [
+    '.lang-select',
+    '.sched-select',
+    '.planner-native-input',
+    '.monthly-report-month-input',
+    '.dades-hourly-select'
+  ];
+  for (const sel of secondaryControls) {
+    const bodies = getRuleBodies(sel);
+    assert.ok(bodies.length > 0, `missing CSS rule for ${sel}`);
+    const combined = bodies.join('\n');
+    assert.match(combined, /border\s*:\s*1px\s+solid\s+var\(--border-control\)\s*;/, `${sel} must use border: 1px solid var(--border-control)`);
+    assert.ok(!/border[^;]*var\(--border-(?:subtle|strong)/.test(combined), `${sel} must not use --border-subtle or --border-strong`);
+    assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(combined), `${sel} must not carry legacy hex fallbacks`);
+  }
+
+  const badgeBodies = getRuleBodies('.stop-drilldown-line-badge');
+  assert.ok(badgeBodies.length > 0, 'missing CSS rule for .stop-drilldown-line-badge');
+  const badgeCss = badgeBodies.join('\n');
+  assert.ok(!/(?:^|;)\s*color\s*:\s*(?:#[0-9a-fA-F]{3,8}\b|white\b)/i.test(badgeCss),
+    '.stop-drilldown-line-badge must not hardcode a foreground color (WCAG F24)');
+  assert.match(badgeCss, /background\s*:\s*var\(--line-color,\s*var\(--action\)\)\s*;/,
+    '.stop-drilldown-line-badge must pair background with var(--line-color, var(--action))');
+  assert.match(badgeCss, /color\s*:\s*var\(--line-ink,\s*var\(--on-action\)\)\s*;/,
+    '.stop-drilldown-line-badge must pair color with var(--line-ink, var(--on-action))');
+  ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge pairs background and ink tokens`);
 }
 
 // 3. One radius scale, one nav style, flat primary buttons.

@@ -488,7 +488,7 @@
 
 .planner-native-input {
   background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   color: var(--text-primary);
   font-size: 0.8rem;
