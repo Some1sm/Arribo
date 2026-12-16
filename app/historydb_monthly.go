@@ -43,6 +43,23 @@ func (h *HistoryDB) getMonthlyReport(monthStr any, allLinesCatalog any) *Obj {
 
 func pct1(n any, total float64) float64 { return jsRound(jsNumber(n)*1000/total) / 10 }
 
+func collectScheduledServiceHours(year, month int, startTs, effectiveEndTs float64, hoursForDay func(year, month, day int) map[int]bool) map[string]bool {
+	pad2i := func(n int) string { return padStart(numToString(float64(n)), 2, "0") }
+	scheduled := map[string]bool{}
+	if effectiveEndTs > startTs {
+		daysInMonth := time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		for d := 1; d <= daysInMonth; d++ {
+			for hr := range hoursForDay(year, month, d) {
+				hourTs, ok := toMadridUtcEpoch(year, month, d, hr)
+				if ok && hourTs >= startTs && hourTs < effectiveEndTs {
+					scheduled[numToString(float64(year))+"-"+pad2i(month)+"-"+pad2i(d)+" "+pad2i(hr)] = true
+				}
+			}
+		}
+	}
+	return scheduled
+}
+
 func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
@@ -324,19 +341,7 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		))
 	}
 
-	pad2i := func(n int) string { return padStart(numToString(float64(n)), 2, "0") }
-	scheduled := map[string]bool{}
-	if effectiveEndTs > startTs {
-		daysInMonth := time.Date(mr.Year, time.Month(mr.Month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
-		for d := 1; d <= daysInMonth; d++ {
-			for hr := range serviceHoursOnDate(mr.Year, mr.Month, d) {
-				hourTs := toMadridUtcEpoch(mr.Year, mr.Month, d, hr)
-				if hourTs >= startTs && hourTs < effectiveEndTs {
-					scheduled[numToString(float64(mr.Year))+"-"+pad2i(mr.Month)+"-"+pad2i(d)+" "+pad2i(hr)] = true
-				}
-			}
-		}
-	}
+	scheduled := collectScheduledServiceHours(mr.Year, mr.Month, startTs, effectiveEndTs, serviceHoursOnDate)
 	scheduledServiceHours := float64(len(scheduled))
 	activeFeedHours := 0.0
 	for k := range activeFeedHourKeys {

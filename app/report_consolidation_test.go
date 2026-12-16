@@ -695,8 +695,8 @@ func legacyMonthlyReport(db *HistoryDB, monthStr any) (*Obj, error) {
 		daysInMonth := time.Date(mr.Year, time.Month(mr.Month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
 		for d := 1; d <= daysInMonth; d++ {
 			for hr := range serviceHoursOnDate(mr.Year, mr.Month, d) {
-				hourTs := toMadridUtcEpoch(mr.Year, mr.Month, d, hr)
-				if hourTs >= startTs && hourTs < effectiveEndTs {
+				hourTs, ok := toMadridUtcEpoch(mr.Year, mr.Month, d, hr)
+				if ok && hourTs >= startTs && hourTs < effectiveEndTs {
 					scheduled[numToString(float64(mr.Year))+"-"+pad2i(mr.Month)+"-"+pad2i(d)+" "+pad2i(hr)] = true
 				}
 			}

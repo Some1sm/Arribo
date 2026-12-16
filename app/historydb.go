@@ -179,13 +179,22 @@ func getDataVersion() string {
 	return dataVersion
 }
 
-// toMadridUtcEpoch reproduces the source's offset trick: the Madrid offset is
-// taken at the UTC instant yr-mo-da hr:00Z, then subtracted from it.
-func toMadridUtcEpoch(yr, mo, da, hr int) float64 {
-	d := dateUTC(yr, mo-1, da, hr, 0, 0)
-	t := madridTime(d)
-	local := dateUTC(t.Year(), int(t.Month())-1, t.Day(), t.Hour(), t.Minute(), t.Second())
-	return float64(d - (local - d))
+func matchesMadridHour(t time.Time, yr, mo, da, hr int) bool {
+	return t.Year() == yr && int(t.Month()) == mo && t.Day() == da && t.Hour() == hr && t.Minute() == 0 && t.Second() == 0
+}
+
+// toMadridUtcEpoch converts a Europe/Madrid wall-clock hour (yr-mo-da hr:00:00)
+// to UTC epoch milliseconds. Nonexistent spring-forward hours return ok=false,
+// and repeated autumn fall-back hours resolve to the earlier occurrence.
+func toMadridUtcEpoch(yr, mo, da, hr int) (float64, bool) {
+	ms := localTimeToUtcDate(yr, mo-1, da, hr, 0, 0)
+	if earlier := ms - 3600000; matchesMadridHour(madridTime(earlier), yr, mo, da, hr) {
+		ms = earlier
+	}
+	if !matchesMadridHour(madridTime(ms), yr, mo, da, hr) {
+		return 0, false
+	}
+	return float64(ms), true
 }
 
 var reMonthStr = regexp.MustCompile(`^\d{4}-\d{2}$`)
@@ -209,11 +218,13 @@ func getMadridMonthRange(monthStr any) monthRange {
 	if m == 12 {
 		nextY, nextM = y+1, 1
 	}
+	startTs, _ := toMadridUtcEpoch(y, m, 1, 0)
+	endTs, _ := toMadridUtcEpoch(nextY, nextM, 1, 0)
 	return monthRange{
 		Year: y, Month: m,
 		MonthStr: numToString(float64(y)) + "-" + padStart(numToString(float64(m)), 2, "0"),
-		StartTs:  toMadridUtcEpoch(y, m, 1, 0),
-		EndTs:    toMadridUtcEpoch(nextY, nextM, 1, 0),
+		StartTs:  startTs,
+		EndTs:    endTs,
 	}
 }
 
