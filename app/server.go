@@ -1401,6 +1401,7 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 		"holidaysKnownForYear", holidaysKnown,
 		"holidayCoverage", holidayCoverage,
 		"reportFreshness", reports,
+		"gtfsFeeds", gtfsFeedsHealth(time.Now()),
 	))
 	return nil
 }

@@ -1406,6 +1406,26 @@ class ObservatoriApp {
       items.push(makeItem(freshTitle, 'status-warning', this.t('dades.dhFreshWarnBadge'), this.esc(this.t('dades.dhFreshWarnDesc'))));
     }
 
+    // 10. Horaris GTFS estàtics caducats (gtfsFeeds)
+    if (data && Array.isArray(data.gtfsFeeds)) {
+      const expiredFeeds = data.gtfsFeeds.filter(f => f && f.expired);
+      if (expiredFeeds.length > 0) {
+        const feedList = expiredFeeds
+          .map(f => (f.calendarEndDate ? `${f.name || f.agencyId} (${f.calendarEndDate})` : (f.name || f.agencyId)))
+          .join(', ');
+        const badge = this.t(
+          expiredFeeds.length === 1 ? 'dades.dhGtfsExpiredOneBadge' : 'dades.dhGtfsExpiredManyBadge',
+          { n: expiredFeeds.length }
+        );
+        items.push(makeItem(
+          this.t('dades.dhGtfsTitle'),
+          'status-warning',
+          badge,
+          this.esc(this.t('dades.dhGtfsExpiredDesc', { feeds: feedList }))
+        ));
+      }
+    }
+
     // Summary line: the one thing to read first.
     const count = tone => items.filter(i => i.tone === tone).length;
     const problems = count('warn') + count('bad');

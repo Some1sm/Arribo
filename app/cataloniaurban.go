@@ -2,7 +2,10 @@ package main
 
 // Additional official Catalonia municipal urban bus networks (>10,000 inh.):
 //   - TUS Sabadell (tus_sabadell): 24 urban lines via ATM/T-mobilitat CGIM (NAP 2059, agency TUS_)
-//   - TMESA Terrassa (tmesa_terrassa): 17 urban lines via NAP 1175
+//   - TMESA Terrassa (tmesa_terrassa): 17 urban lines via Spain NAP 1175
+//     (official open data, timetable tier; NAP 1175 / mdb-2716 expired in
+//     May 2026 — check NAP 1175, ATM CGIM NAP 2059, and any successor
+//     Terrassa municipal open-data feed periodically for updated calendars)
 //   - Rubíbus (rubibus): 7 urban lines via ATM/T-mobilitat CGIM (NAP 2059, agency RUB_)
 //   - Urbans de Catalunya (atm_urban): 18 municipal urban networks via ATM/T-mobilitat CGIM (NAP 2059):
 //       Barcelona: Vilafranca del Penedès (VFP_), Martorell (SSL_), Cubelles (CUB_), Abrera (ABR_)
@@ -45,7 +48,7 @@ var (
 	tmesaTerrassaOperator = operatorInfo{
 		ID: tmesaTerrassaAgencyID, Name: "TMESA Terrassa", ShortName: "Terrassa",
 		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Recorreguts i horaris oficials GTFS de TMESA Terrassa via NAP 1175 (sense API pública de temps real).",
+		Source: "Recorreguts i horaris oficials GTFS de TMESA Terrassa via NAP 1175 (dades obertes oficials; sense API pública de temps real; calendari publicat fins a maig de 2026, subjecte a actualització a NAP 1175, ATM CGIM NAP 2059 o nou portal municipal).",
 	}
 	rubibusOperator = operatorInfo{
 		ID: rubibusAgencyID, Name: "Rubíbus", ShortName: "Rubí",

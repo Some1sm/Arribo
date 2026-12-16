@@ -26,7 +26,9 @@
 | **Reus Transport** (`reus`) | `app/reus.go` | `ARRIBO_REUS=1`, `NAP_API_KEY` | Spain NAP **1788** (official GTFS, 15 routes) | `rtp.amersam.net/timetoarrival_real_time/{route}/{stopId}` | `predicted` (estimated positions) | GTFS = Official (NAP); live ETAs = **unofficial** (`font no oficial`) | 25 s cache; `noHistory` |
 | **Bus Interurbà Generalitat** (`gencat_bus`) | `app/gencatbus.go` | `ARRIBO_GENCAT_BUS=1` | Generalitat interurban GTFS (`territori.gencat.cat/.../busos-interurbans-GTFS.zip`, 110 agencies; sub-operator colors mapped in `app/rttimetable.go`) | None centrally (enriched with AMB GPS where routes enter AMB) | `timetable` | Official (Generalitat de Catalunya, open licence) | Daily GTFS; `noHistory` |
 | **EMT Tarragona** (`emt_tarragona`) | `app/tarragona.go` | `ARRIBO_TARRAGONA=1`, `NAP_API_KEY` | Spain NAP **1694** (official GTFS, 21 routes) | None public | `timetable` | Official (NAP) | Daily GTFS; `noHistory` |
-| **Catalonia Urban Networks** (`tus_sabadell`, `tmesa_terrassa`, `rubibus`, `atm_urban`) | `app/cataloniaurban.go` | `ARRIBO_CATALONIA_URBAN=1`, `NAP_API_KEY` | Spain NAP **2059** (ATM/T-mobilitat) & **1175** (TMESA Terrassa) | None public | `timetable` | Official (NAP) | Daily GTFS; `noHistory` |
+| **Catalonia Urban Networks** (`tus_sabadell`, `tmesa_terrassa`, `rubibus`, `atm_urban`) | `app/cataloniaurban.go` | `ARRIBO_CATALONIA_URBAN=1`, `NAP_API_KEY` | Spain NAP **2059** (ATM/T-mobilitat) & **1175** (TMESA Terrassa, `mdb-2716`, calendar expired May 2026) | None public | `timetable` | Official (Spain NAP open data licence) | Daily GTFS; `noHistory` |
+
+> **TMESA Terrassa (`tmesa_terrassa`) refresh path:** Classified as `timetable` tier under the official Spain NAP open data licence (`noHistory: true`). NAP **1175** (`mdb-2716`) expired in May 2026 while `opendata.terrassa.cat` (`tld-5846`) is deprecated and TMESA is not yet published inside ATM CGIM NAP **2059**. Periodically check NAP **1175**, ATM CGIM NAP **2059**, and any successor Terrassa municipal open-data feed for updated GTFS calendars; `/api/data-health` surfaces the expired status automatically until a fresher calendar is published.
 
 ---
 

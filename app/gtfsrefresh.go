@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -276,4 +278,120 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 			check()
 		}
 	}
+}
+
+type gtfsFeedMetaCacheEntry struct {
+	modTime         time.Time
+	calendarEndDate string
+}
+
+var (
+	gtfsFeedMetaMu    sync.Mutex
+	gtfsFeedMetaCache = map[string]gtfsFeedMetaCacheEntry{}
+)
+
+// readCachedGTFSCalendarEndDate returns the cached YYYYMMDD calendar_end_date
+// (falling back to feed_end_date for older DBs) from a static GTFS SQLite DB.
+// Returns ("", false) if the file does not exist.
+func readCachedGTFSCalendarEndDate(path string) (string, bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", false
+	}
+	gtfsFeedMetaMu.Lock()
+	if entry, ok := gtfsFeedMetaCache[path]; ok && entry.modTime.Equal(fi.ModTime()) {
+		gtfsFeedMetaMu.Unlock()
+		return entry.calendarEndDate, true
+	}
+	gtfsFeedMetaMu.Unlock()
+
+	var calEnd string
+	if db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&immutable=1"); err == nil {
+		var v sql.NullString
+		if db.QueryRow(`SELECT value FROM gtfs_meta WHERE key = 'calendar_end_date'`).Scan(&v) == nil && v.Valid && v.String != "" {
+			calEnd = v.String
+		} else if db.QueryRow(`SELECT value FROM gtfs_meta WHERE key = 'feed_end_date'`).Scan(&v) == nil && v.Valid && v.String != "" {
+			calEnd = v.String
+		}
+		_ = db.Close()
+	}
+
+	gtfsFeedMetaMu.Lock()
+	gtfsFeedMetaCache[path] = gtfsFeedMetaCacheEntry{modTime: fi.ModTime(), calendarEndDate: calEnd}
+	gtfsFeedMetaMu.Unlock()
+	return calEnd, true
+}
+
+func allKnownOperatorsByID() map[string]operatorInfo {
+	all := make([]operatorInfo, 0, len(reportOperators)+len(cataloniaUrbanOperators)+len(moventisNapOperators)+10)
+	all = append(all, reportOperators...)
+	all = append(all, movOperator, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, sagalesOperator, gironaOperator, emtTarragonaOperator, reusOperator, gencatBusOperator)
+	all = append(all, cataloniaUrbanOperators...)
+	all = append(all, moventisNapOperators...)
+	m := make(map[string]operatorInfo, len(all))
+	for _, op := range all {
+		m[op.ID] = op
+	}
+	return m
+}
+
+// gtfsFeedsHealth returns calendar expiration status for active static GTFS
+// feeds whose imported SQLite database exists on disk. Missing databases or
+// missing calendar_end_date metadata never fail the check.
+func gtfsFeedsHealth(now time.Time) []any {
+	today := now.In(madrid).Format("20060102")
+	opByID := allKnownOperatorsByID()
+
+	seen := map[string]bool{}
+	var agencyIDs []string
+	addID := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		agencyIDs = append(agencyIDs, id)
+	}
+	for _, src := range defaultRtSources() {
+		if src.staticURL != "" {
+			addID(src.AgencyID)
+		}
+	}
+	for _, op := range lineOperators() {
+		if op.ID == movAgencyID || op.ID == sagalesAgencyID {
+			continue
+		}
+		addID(op.ID)
+	}
+
+	feeds := []any{}
+	for _, id := range agencyIDs {
+		calEnd, ok := readCachedGTFSCalendarEndDate(gtfsTimetablePath(id))
+		if !ok {
+			continue
+		}
+		name := id
+		tier := "timetable"
+		if op, found := opByID[id]; found {
+			if op.Name != "" {
+				name = op.Name
+			}
+			if op.Tier != "" {
+				tier = op.Tier
+			}
+		}
+		var endDateOut any = nil
+		expired := false
+		if isYYYYMMDD(calEnd) {
+			endDateOut = calEnd[0:4] + "-" + calEnd[4:6] + "-" + calEnd[6:8]
+			expired = calEnd < today
+		}
+		feeds = append(feeds, O(
+			"agencyId", id,
+			"name", name,
+			"tier", tier,
+			"calendarEndDate", endDateOut,
+			"expired", expired,
+		))
+	}
+	return feeds
 }

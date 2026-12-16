@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -748,5 +750,201 @@ func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
 	}
 	if len(legacyDepsST5) != 0 {
 		t.Errorf("expected 0 legacy departures at terminal ST5, got %d", len(legacyDepsST5))
+	}
+}
+
+func TestRepairMojibake(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"ascii", "Terrassa Rambla", "Terrassa Rambla"},
+		{"cedilla", "St. LlorenÃ§", "St. Llorenç"},
+		{"e_acute", "Parc VallÃ©s", "Parc Vallés"},
+		{"trailing_a_grave_nbsp", "Francesc MaciÃ\u00a0", "Francesc Macià"},
+		{"cp1252_A_grave", "Ã€rea Metropolitana", "Àrea Metropolitana"},
+		{"cp1252_right_quote", "Lâ€™Hospitalet", "L’Hospitalet"},
+		{"valid_utf8_placa", "Plaça", "Plaça"},
+		{"valid_utf8_estacio", "Estació", "Estació"},
+		{"valid_utf8_macia", "Francesc Macià", "Francesc Macià"},
+		{"valid_utf8_quote", "L’Hospitalet", "L’Hospitalet"},
+		{"non_latin1_passthrough", "Estació ŀ", "Estació ŀ"},
+		{"invalid_utf8_bytes_fallback", "AÃB", "AÃB"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := repairMojibake(tc.in); got != tc.want {
+				t.Errorf("repairMojibake(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGtfsImport_MojibakeRepairAndCalendarEndDate(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "tmesa_mojibake.zip")
+	outDB := filepath.Join(tmpDir, "tmesa_terrassa.db")
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"TMESA,Transports Municipals d'Ãˆgara,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R1,TMESA,1,St. LlorenÃ§ - Hospital,3\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,S1,T1,St. LlorenÃ§,0,\n" +
+			"R1,S1,T2,Parc VallÃ©s,1,\n" +
+			"R1,S1,T3,Francesc MaciÃ\u00a0,0,\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Plaça,41.5630,2.0089,0,\n" +
+			"ST2,EstaciÃ³ del Nord,41.5700,2.0150,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,ST1,1\n" +
+			"T1,08:15:00,08:15:00,ST2,2\n" +
+			"T2,09:00:00,09:00:00,ST2,1\n" +
+			"T2,09:15:00,09:15:00,ST1,2\n" +
+			"T3,10:00:00,10:00:00,ST1,1\n" +
+			"T3,10:15:00,10:15:00,ST2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"S1,1,1,1,1,1,0,0,20260101,20260515\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"S1,20260531,1\n" +
+			"S1,20261225,2\n",
+		"feed_info.txt": "feed_publisher_name,feed_version,feed_start_date,feed_end_date\n" +
+			"TMESA,2026.1,20260101,20260520\n",
+	}
+	writeTestZip(t, zipPath, feed)
+
+	if code := runGtfsImport([]string{"tmesa_terrassa", zipPath, outDB}); code != 0 {
+		t.Fatalf("expected code 0, got %d", code)
+	}
+
+	db, err := sql.Open("sqlite", outDB)
+	if err != nil {
+		t.Fatalf("open out db: %v", err)
+	}
+	defer db.Close()
+
+	checkQuery := func(q, want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRow(q).Scan(&got); err != nil {
+			t.Fatalf("query %q: %v", q, err)
+		}
+		if got != want {
+			t.Errorf("query %q = %q, want %q", q, got, want)
+		}
+	}
+
+	checkQuery("SELECT headsign FROM trips WHERE trip_id = 'T1'", "St. Llorenç")
+	checkQuery("SELECT headsign FROM trips WHERE trip_id = 'T2'", "Parc Vallés")
+	checkQuery("SELECT headsign FROM trips WHERE trip_id = 'T3'", "Francesc Macià")
+	checkQuery("SELECT name FROM stops WHERE stop_id = 'ST1'", "Plaça")
+	checkQuery("SELECT name FROM stops WHERE stop_id = 'ST2'", "Estació del Nord")
+	checkQuery("SELECT long_name FROM routes WHERE route_id = 'R1'", "St. Llorenç - Hospital")
+	checkQuery("SELECT name FROM agencies WHERE gtfs_agency_id = 'TMESA'", "Transports Municipals d'Ègara")
+	// Latest across calendar.end_date (20260515), active calendar_dates (20260531),
+	// feed_end_date (20260520); exception_type=2 (20261225) must be ignored.
+	checkQuery("SELECT value FROM gtfs_meta WHERE key = 'calendar_end_date'", "20260531")
+	checkQuery("SELECT value FROM gtfs_meta WHERE key = 'import_format'", gtfsImportFormat)
+}
+
+func TestDataHealth_ExpiredGTFSFeed(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+	t.Setenv("NAP_API_KEY", "test-nap-key")
+
+	// Import expired TMESA Terrassa DB (May 2026) and active TUS Sabadell DB.
+	tmesaZip := filepath.Join(gtfsTmpDir, "tmesa.zip")
+	tmesaFeed := baseValidFeed()
+	tmesaFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,0,0,20260101,20260531\n"
+	writeTestZip(t, tmesaZip, tmesaFeed)
+	if code := runGtfsImport([]string{tmesaTerrassaAgencyID, tmesaZip, gtfsTimetablePath(tmesaTerrassaAgencyID)}); code != 0 {
+		t.Fatalf("import tmesa: code %d", code)
+	}
+
+	tusZip := filepath.Join(gtfsTmpDir, "tus.zip")
+	tusFeed := baseValidFeed()
+	tusFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,0,0,20260101,20991231\n"
+	writeTestZip(t, tusZip, tusFeed)
+	if code := runGtfsImport([]string{tusSabadellAgencyID, tusZip, gtfsTimetablePath(tusSabadellAgencyID)}); code != 0 {
+		t.Fatalf("import tus: code %d", code)
+	}
+
+	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+		return []any{}, nil
+	})
+	rec := serveReq(s, http.MethodGet, "/api/data-health", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/data-health status %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Success   bool `json:"success"`
+		GTFSFeeds []struct {
+			AgencyID        string `json:"agencyId"`
+			Name            string `json:"name"`
+			Tier            string `json:"tier"`
+			CalendarEndDate string `json:"calendarEndDate"`
+			Expired         bool   `json:"expired"`
+		} `json:"gtfsFeeds"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal /api/data-health: %v", err)
+	}
+	if !payload.Success {
+		t.Fatalf("expected success=true")
+	}
+
+	byID := map[string]int{}
+	for i, f := range payload.GTFSFeeds {
+		byID[f.AgencyID] = i
+	}
+	idx, ok := byID[tmesaTerrassaAgencyID]
+	if !ok {
+		t.Fatalf("expected tmesa_terrassa in gtfsFeeds, got %+v", payload.GTFSFeeds)
+	}
+	tmesa := payload.GTFSFeeds[idx]
+	if tmesa.Name != "TMESA Terrassa" || tmesa.Tier != "timetable" || tmesa.CalendarEndDate != "2026-05-31" || !tmesa.Expired {
+		t.Errorf("unexpected tmesa_terrassa feed entry: %+v", tmesa)
+	}
+
+	idxTus, ok := byID[tusSabadellAgencyID]
+	if !ok {
+		t.Fatalf("expected tus_sabadell in gtfsFeeds, got %+v", payload.GTFSFeeds)
+	}
+	tus := payload.GTFSFeeds[idxTus]
+	if tus.CalendarEndDate != "2099-12-31" || tus.Expired {
+		t.Errorf("unexpected tus_sabadell feed entry: %+v", tus)
+	}
+
+	// Missing DBs (rubibus, atm_urban) must not fail or appear in gtfsFeeds.
+	if _, found := byID[rubibusAgencyID]; found {
+		t.Errorf("missing rubibus.db should not appear in gtfsFeeds")
+	}
+
+	// When ARRIBO_CATALONIA_URBAN is disabled, /api/data-health must still succeed and omit tmesa_terrassa.
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "")
+	rec2 := serveReq(s, http.MethodGet, "/api/data-health", nil)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("GET /api/data-health (disabled) status %d", rec2.Code)
+	}
+	var payload2 struct {
+		GTFSFeeds []struct {
+			AgencyID string `json:"agencyId"`
+		} `json:"gtfsFeeds"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &payload2); err != nil {
+		t.Fatalf("unmarshal disabled /api/data-health: %v", err)
+	}
+	for _, f := range payload2.GTFSFeeds {
+		if f.AgencyID == tmesaTerrassaAgencyID {
+			t.Errorf("tmesa_terrassa should not be reported when ARRIBO_CATALONIA_URBAN is disabled")
+		}
 	}
 }
