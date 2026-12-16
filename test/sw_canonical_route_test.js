@@ -47,6 +47,11 @@ function createSwHarness({ initialCaches = {}, fetchImpl } = {}) {
           async add(url) {
             map.set(keyOf(url), new Response(`precached:${url}`, { status: 200 }));
           },
+          async addAll(urls) {
+            for (const url of urls) {
+              map.set(keyOf(url), new Response(`precached:${url}`, { status: 200 }));
+            }
+          },
           async put(req, res) {
             const key = keyOf(req);
             putCount++;
