@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -309,5 +311,205 @@ func TestGironaTeisaBusLineBusesAndRailLineDetails(t *testing.T) {
 		if q != "3|tornada|15226" && q != "3|tornada|15227" {
 			t.Errorf("unexpected query %q", q)
 		}
+	}
+}
+
+func TestFetchGironaAppBusResilienceAndCaching(t *testing.T) {
+	resetGironaCachesForTest()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 13, 0, 0, 0, madrid)
+
+	var calls atomic.Int32
+	var mode atomic.Int32 // 0=ok, 1=429+Retry-After, 2=503, 3=404, 4=malformed JSON, 5=coalesce
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch mode.Load() {
+		case 0:
+			_, _ = w.Write([]byte(`{"contingut":"<div>5 minuts</div>"}`))
+		case 1:
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("rate limited"))
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("unavailable"))
+		case 3:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("not found"))
+		case 4:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{malformed-json`))
+		case 5:
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			_, _ = w.Write([]byte(`{"contingut":"<div>3 minuts</div>"}`))
+		}
+	}))
+	defer srv.Close()
+
+	origURL := gironaAppBusURL
+	gironaAppBusURL = srv.URL
+	backoffKey := "girona:" + upstreamHostKey(srv.URL)
+	upstreamGuard.reset(backoffKey)
+	t.Cleanup(func() {
+		gironaAppBusURL = origURL
+		upstreamGuard.reset(backoffKey)
+		resetGironaCachesForTest()
+	})
+
+	// 1. HTTP 429 with Retry-After activates upstreamGuard cooldown and negUntil.
+	mode.Store(1)
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "101", now); ok {
+		t.Fatal("expected false on HTTP 429")
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 429")
+	}
+	// Different stop is also suppressed by host-wide upstreamGuard cooldown.
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "102", now); ok || calls.Load() != 1 {
+		t.Fatalf("expected cooldown to suppress 2nd HTTP call (ok=%v calls=%d)", ok, calls.Load())
+	}
+	upstreamGuard.reset(backoffKey)
+
+	// 2. HTTP 503 activates upstreamGuard cooldown and negUntil.
+	calls.Store(0)
+	mode.Store(2)
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "103", now); ok {
+		t.Fatal("expected false on HTTP 503")
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 503")
+	}
+	upstreamGuard.reset(backoffKey)
+
+	// 3. Non-retryable HTTP 404 sets gironaNegTTL negative cache (without upstreamGuard cooldown).
+	calls.Store(0)
+	mode.Store(3)
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "104", now); ok {
+		t.Fatal("expected false on HTTP 404")
+	}
+	if upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("did not expect upstreamGuard cooldown on HTTP 404")
+	}
+	// Retry within gironaNegTTL is suppressed.
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "104", now.Add(5*time.Second)); ok || calls.Load() != 1 {
+		t.Fatalf("expected gironaNegTTL suppression (ok=%v calls=%d)", ok, calls.Load())
+	}
+	// Retry after gironaNegTTL succeeds when server recovers.
+	mode.Store(0)
+	if arr, _, ok := fetchGironaAppBus(ctx, "1", "anada", "104", now.Add(gironaNegTTL+time.Second)); !ok || len(arr) != 1 || calls.Load() != 2 {
+		t.Fatalf("expected recovery after gironaNegTTL (ok=%v len=%d calls=%d)", ok, len(arr), calls.Load())
+	}
+
+	// 4. Malformed JSON returns false cleanly.
+	calls.Store(0)
+	mode.Store(4)
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "105", now); ok {
+		t.Fatal("expected false on malformed JSON")
+	}
+
+	// 5. Concurrent inflight coalescing: 8 goroutines -> 1 upstream HTTP request.
+	calls.Store(0)
+	mode.Store(5)
+	const callers = 8
+	var wg sync.WaitGroup
+	var okCount atomic.Int32
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			arr, _, ok := fetchGironaAppBus(ctx, "1", "anada", "200", now)
+			if ok && len(arr) == 1 && arr[0].MinutesAway == 3 {
+				okCount.Add(1)
+			}
+		}()
+	}
+	<-started
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("expected inflight coalescing to issue 1 HTTP request, got %d", calls.Load())
+	}
+	if okCount.Load() != callers {
+		t.Fatalf("expected all %d callers to receive shared result, got %d", callers, okCount.Load())
+	}
+
+	// 6. Cache eviction at gironaCacheMaxEntries (expired first, then oldest fresh).
+	mode.Store(0)
+	gironaCache.mu.Lock()
+	gironaCache.entries = make(map[string]gironaCacheEntry, gironaCacheMaxEntries)
+	for i := 0; i < gironaCacheMaxEntries; i++ {
+		ts := now.Add(-time.Duration(gironaCacheMaxEntries-i) * time.Millisecond)
+		if i == 0 {
+			ts = now.Add(-gironaCacheTTL - time.Minute)
+		}
+		gironaCache.entries[fmt.Sprintf("9|anada|%d", i)] = gironaCacheEntry{at: ts}
+	}
+	gironaCache.mu.Unlock()
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "301", now); !ok {
+		t.Fatal("expected eviction insert 1 to succeed")
+	}
+	gironaCache.mu.Lock()
+	_, expiredStillThere := gironaCache.entries["9|anada|0"]
+	gironaCache.mu.Unlock()
+	if expiredStillThere {
+		t.Error("expected expired entry 9|anada|0 evicted")
+	}
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "302", now); !ok {
+		t.Fatal("expected eviction insert 2 to succeed")
+	}
+	gironaCache.mu.Lock()
+	_, oldestStillThere := gironaCache.entries["9|anada|1"]
+	cacheLen := len(gironaCache.entries)
+	gironaCache.mu.Unlock()
+	if oldestStillThere {
+		t.Error("expected oldest fresh entry 9|anada|1 evicted")
+	}
+	if cacheLen > gironaCacheMaxEntries {
+		t.Errorf("gironaCache len %d > %d", cacheLen, gironaCacheMaxEntries)
+	}
+
+	// 7. Network error after server closes returns false and sets negUntil.
+	srv.Close()
+	if _, _, ok := fetchGironaAppBus(ctx, "1", "anada", "400", now); ok {
+		t.Fatal("expected false on network error")
+	}
+	gironaCache.mu.Lock()
+	_, negSet := gironaCache.negUntil["1|anada|400"]
+	gironaCache.mu.Unlock()
+	if !negSet {
+		t.Error("expected negUntil to be set after network error")
+	}
+}
+
+func TestGironaAllVehicles(t *testing.T) {
+	now := time.Date(2026, 12, 16, 13, 30, 0, 0, madrid)
+	prev := gironaFleetLive.Swap(nil)
+	t.Cleanup(func() { gironaFleetLive.Store(prev) })
+
+	if got := gironaAllVehicles(now, nil); got != nil {
+		t.Fatalf("expected nil when gironaFleetLive is nil, got %v", got)
+	}
+	v1 := O("id", "GIR_1", "lat", 41.980, "lon", 2.820)
+	v2 := O("id", "GIR_2", "lat", 42.100, "lon", 2.950)
+	gironaFleetLive.Store(&gironaFleetSnap{at: now.Add(-gironaLineMaxAge - time.Minute), vehicles: []*Obj{v1}})
+	if got := gironaAllVehicles(now, nil); got != nil {
+		t.Fatalf("expected nil for stale snapshot, got %v", got)
+	}
+	gironaFleetLive.Store(&gironaFleetSnap{at: now, vehicles: []*Obj{v1, v2}})
+	if got := gironaAllVehicles(now, nil); len(got) != 2 {
+		t.Fatalf("expected 2 vehicles without bbox, got %d", len(got))
+	}
+	box := &trainBox{minLat: 41.95, maxLat: 42.00, minLon: 2.78, maxLon: 2.85}
+	got := gironaAllVehicles(now, box)
+	if len(got) != 1 || got[0].(*Obj).Str("id") != "GIR_1" {
+		t.Fatalf("expected only GIR_1 inside bbox, got %v", got)
 	}
 }

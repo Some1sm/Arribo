@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -385,5 +389,280 @@ func TestSagalesOutOfRangeDirIDGuards(t *testing.T) {
 		}
 		// pollOne must return safely without fetching or panicking.
 		p.pollOne(context.Background(), 680, badDir, true)
+	}
+}
+
+func TestSagalesFetchAndPollOneOffline(t *testing.T) {
+	ctx := context.Background()
+	nowMs := time.Now().UnixMilli()
+
+	var mode atomic.Int32 // 0=static+live, 1=live-only, 2=429+Retry-After, 3=503, 4=malformed JSON
+	var lastQuery atomic.Value
+	lastQuery.Store("")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastQuery.Store(r.URL.RequestURI())
+		switch mode.Load() {
+		case 0:
+			fmt.Fprintf(w, `{
+				"linia": {"id":"691","shortName":"691","longName":"Pineda - Calella","color":"c51313","textColor":"ffffff"},
+				"ruta": {
+					"shapes": "_p~iF~ps|U_ulLnnqC",
+					"stops": [
+						{"id": 7483, "stopCode": "6801", "stopName": "Pineda", "stopLat": "41.628008", "stopLon": "2.693729", "stopsequence": 1},
+						{"id": 280,  "stopCode": "6802", "stopName": "Calella", "stopLat": "41.613000", "stopLon": "2.660000", "stopsequence": 2}
+					]
+				},
+				"bus": {
+					"entities": [{
+						"id": "280",
+						"tripUpdate": {"stopTimeUpdate": [{"stopId":"280","realTime":true,"arrival":{"delay":240,"time":%d}}]},
+						"vehicle": {
+							"currentStatus": "IN_TRANSIT_TO",
+							"stopId": "280",
+							"timestamp": %d,
+							"postion": {"latitude": 41.625, "longitude": 2.679, "bearing": 279, "speed": 5.2},
+							"trip": {"tripId": "TRIP_0", "directionId": "0", "headSign": "Calella"},
+							"vehicle": {"id": "0930"}
+						}
+					}]
+				}
+			}`, nowMs+300_000, nowMs-5_000)
+		case 1:
+			fmt.Fprintf(w, `{
+				"bus": {
+					"entities": [{
+						"id": "280",
+						"tripUpdate": {"stopTimeUpdate": [{"stopId":"280","realTime":true,"arrival":{"delay":180,"time":%d}}]},
+						"vehicle": {
+							"currentStatus": "IN_TRANSIT_TO",
+							"stopId": "280",
+							"timestamp": %d,
+							"postion": {"latitude": 41.620, "longitude": 2.670, "bearing": 270, "speed": 4.0},
+							"trip": {"tripId": "TRIP_0_UPDATED", "directionId": "0", "headSign": "Calella"},
+							"vehicle": {"id": "0930"}
+						}
+					}]
+				}
+			}`, nowMs+420_000, nowMs-2_000)
+		case 2:
+			w.Header().Set("Retry-After", "45")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("rate limited"))
+		case 3:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("service unavailable"))
+		case 4:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{malformed-json`))
+		}
+	}))
+	defer srv.Close()
+
+	p := &sagalesPoller{
+		lineIDs:     []int{691},
+		baseURL:     srv.URL,
+		client:      srv.Client(),
+		guard:       newUpstreamBackoff(),
+		lines:       map[int]*sagalesLineMeta{},
+		byCode:      map[string][]int{},
+		buses:       map[string][]sagalesBus{},
+		preds:       map[string][]sagalesStopPred{},
+		stopName:    map[string]string{},
+		lastActive:  map[string]time.Time{},
+		staticTried: map[string]bool{},
+	}
+
+	// 1. fetch HTTP 429 with Retry-After returns *upstreamHTTPError.
+	mode.Store(2)
+	_, err := p.fetch(ctx, 691, 0, true)
+	var httpErr *upstreamHTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusTooManyRequests || !httpErr.HasRetry || httpErr.RetryAfter != 45*time.Second {
+		t.Fatalf("fetch 429 err = %v, want *upstreamHTTPError(429, RetryAfter=45s)", err)
+	}
+	if got := lastQuery.Load().(string); got != "/691/0?bus=true" {
+		t.Errorf("busOnly request URI = %q, want /691/0?bus=true", got)
+	}
+
+	// 2. pollOne with wantStatic=true hydrates static metadata, buses, preds, and records live delay.
+	mode.Store(0)
+	if err := p.pollOne(ctx, 691, 0, true); err != nil {
+		t.Fatalf("pollOne static failed: %v", err)
+	}
+	if got := lastQuery.Load().(string); got != "/691/0" {
+		t.Errorf("wantStatic request URI = %q, want /691/0", got)
+	}
+	p.mu.RLock()
+	lm := p.lines[691]
+	stopName280 := p.stopName["280"]
+	byCode691 := append([]int(nil), p.byCode["691"]...)
+	busesDir0 := append([]sagalesBus(nil), p.buses["691:0"]...)
+	preds280 := append([]sagalesStopPred(nil), p.preds["691:280"]...)
+	ver1 := p.catalogVer
+	p.mu.RUnlock()
+	if lm == nil || lm.Code != "691" || lm.Name != "Pineda - Calella" || lm.Dirs[0] == nil || len(lm.Dirs[0].Stops) != 2 {
+		t.Fatalf("static metadata not hydrated: %+v", lm)
+	}
+	if stopName280 != "Calella" || len(byCode691) != 1 || byCode691[0] != 691 || ver1 != 1 {
+		t.Fatalf("unexpected static state: stopName=%q byCode=%v ver=%d", stopName280, byCode691, ver1)
+	}
+	if len(busesDir0) != 1 || busesDir0[0].TripID != "TRIP_0" || len(preds280) != 1 {
+		t.Fatalf("unexpected live state: buses=%+v preds=%+v", busesDir0, preds280)
+	}
+	if st := liveDelaysLive.lineStats24h(sagalesAgencyID, "691", time.Now()); st == nil {
+		t.Error("expected liveDelaysLive to record delay from pollOne")
+	}
+
+	// 3. Seed dir 1 fresh prediction + stale dir 1 prediction; live-only pollOne(dir=0) must
+	//    replace dir 0 prediction, keep fresh dir 1 prediction, and prune stale dir 1 prediction.
+	p.mu.Lock()
+	p.preds["691:280"] = append(p.preds["691:280"],
+		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
+		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true}, // stale
+	)
+	p.mu.Unlock()
+
+	mode.Store(1)
+	if err := p.pollOne(ctx, 691, 0, false); err != nil {
+		t.Fatalf("pollOne live-only failed: %v", err)
+	}
+	p.mu.RLock()
+	merged := append([]sagalesStopPred(nil), p.preds["691:280"]...)
+	busesUpdated := append([]sagalesBus(nil), p.buses["691:0"]...)
+	p.mu.RUnlock()
+	if len(merged) != 2 || merged[0].DirID != 0 || merged[1].DirID != 1 {
+		t.Fatalf("expected 2 merged sorted predictions (dir 0 updated + dir 1 fresh), got %+v", merged)
+	}
+	if len(busesUpdated) != 1 || busesUpdated[0].TripID != "TRIP_0_UPDATED" {
+		t.Fatalf("expected updated bus TRIP_0_UPDATED, got %+v", busesUpdated)
+	}
+
+	// 4. HTTP 503 records lastErr without wiping hydrated metadata.
+	mode.Store(3)
+	if err := p.pollOne(ctx, 691, 0, false); err == nil {
+		t.Fatal("expected error on HTTP 503")
+	}
+	p.mu.RLock()
+	lastErr503 := p.lastErr
+	stillHydrated := p.lines[691] != nil
+	p.mu.RUnlock()
+	if lastErr503 == "" || !stillHydrated {
+		t.Errorf("expected lastErr set and lines preserved, lastErr=%q hydrated=%v", lastErr503, stillHydrated)
+	}
+
+	// 5. Malformed JSON records lastErr and returns error.
+	mode.Store(4)
+	if err := p.pollOne(ctx, 691, 0, false); err == nil {
+		t.Fatal("expected error on malformed JSON")
+	}
+	p.mu.RLock()
+	lastErrJSON := p.lastErr
+	p.mu.RUnlock()
+	if lastErrJSON == "" {
+		t.Error("expected lastErr set after malformed JSON")
+	}
+
+	// 6. Transport error after server close returns error cleanly.
+	srv.Close()
+	if _, err := p.fetch(ctx, 691, 0, false); err == nil {
+		t.Fatal("expected transport error after server closed")
+	}
+}
+
+func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	nowMs := now.UnixMilli()
+	stop := rtLineStop{ID: "280", Name: "Calella", Lat: 41.613, Lon: 2.660}
+
+	prev := sagalesLive.Swap(nil)
+	t.Cleanup(func() { sagalesLive.Store(prev) })
+
+	// 1. When sagalesLive is nil: empty departures and nil alerts.
+	empty := sagalesStopDepartures(stop, "691", "", now)
+	if empty.Str("source") != "sagales_unofficial" || len(empty.Arr("departures")) != 0 {
+		t.Fatalf("expected empty departures when sagalesLive is nil, got %s", toJSON(empty))
+	}
+	if alerts := sagalesAlertsFor(sagalesAgencyID, "691"); alerts != nil {
+		t.Fatalf("expected nil alerts when sagalesLive is nil, got %v", alerts)
+	}
+
+	delay180 := int32(180)
+	p := &sagalesPoller{
+		lineIDs: []int{691, 692},
+		lines: map[int]*sagalesLineMeta{
+			691: {
+				RouteID: 691, Code: "691", Name: "Pineda - Calella",
+				Dirs: [2]*sagalesDirMeta{
+					{
+						DirID: 0,
+						Stops: []sagalesStop{{ID: "280", Name: "Calella", Lat: 41.613, Lon: 2.660}},
+						Alerts: []railAlert{
+							{ID: "A1", Header: "Obres a Pineda", Description: "Desviament", Lang: "ca", Cause: "CONSTRUCTION", Effect: "DETOUR", Lines: []string{"691"}},
+						},
+					},
+					{
+						DirID: 1,
+						Stops: []sagalesStop{{ID: "280", Name: "Calella", Lat: 41.613, Lon: 2.660}},
+						Alerts: []railAlert{
+							{ID: "A1", Header: "Obres a Pineda", Description: "Desviament", Lang: "ca", Cause: "CONSTRUCTION", Effect: "DETOUR", Lines: []string{"691"}}, // duplicate ID
+							{ID: "A2", Header: "Tall puntual", Description: "Festa major", Lang: "ca", Cause: "OTHER_CAUSE", Effect: "MODIFIED_SERVICE", Lines: []string{"691"}},
+						},
+					},
+				},
+			},
+			692: {
+				RouteID: 692, Code: "691", Name: "Pineda - Calella Variant",
+				Dirs: [2]*sagalesDirMeta{
+					{DirID: 0, Stops: []sagalesStop{{ID: "280", Name: "Calella", Lat: 41.613, Lon: 2.660}}},
+				},
+			},
+		},
+		byCode: map[string][]int{"691": {691, 692}},
+		preds: map[string][]sagalesStopPred{
+			"691:280": {
+				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_PAST", StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true},
+				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_SCHED", StopID: "280", ArriveMs: nowMs + 900_000, RealTime: false},
+				{LineCode: "691", DirID: 1, Headsign: "Pineda", VehicleID: "0931", TripID: "T_DIR1", StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
+			},
+			"692:280": {
+				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0932", TripID: "T_LIVE", StopID: "280", ArriveMs: nowMs + 240_000, DelaySec: &delay180, RealTime: true},
+			},
+		},
+	}
+	sagalesLive.Store(p)
+
+	// 2. All directions merges routes 691 + 692, sorts by ArriveMs, drops past prediction.
+	allDeps := sagalesStopDepartures(stop, "691", "", now).Arr("departures")
+	if len(allDeps) != 3 {
+		t.Fatalf("expected 3 upcoming departures across variants, got %d (%s)", len(allDeps), toJSON(allDeps))
+	}
+	d0 := allDeps[0].(*Obj)
+	if d0.Str("tripId") != "T_LIVE" || d0.Num("minutesAway") != 4 || d0.Num("delayMins") != 3 || d0.Get("isRealTime") != true {
+		t.Errorf("unexpected first departure: %s", toJSON(d0))
+	}
+	d2 := allDeps[2].(*Obj)
+	if d2.Str("tripId") != "T_SCHED" || d2.Get("isTheoretical") != true || d2.Str("delayStatus") != "scheduled" {
+		t.Errorf("unexpected scheduled departure: %s", toJSON(d2))
+	}
+
+	// 3. Direction filter returns only direction "0".
+	dir0Deps := sagalesStopDepartures(stop, "691", "0", now).Arr("departures")
+	if len(dir0Deps) != 2 {
+		t.Fatalf("expected 2 dir=0 departures, got %d", len(dir0Deps))
+	}
+
+	// 4. sagalesAlertsFor: wrong agency -> nil; line filter and unfiltered deduplicate A1.
+	if got := sagalesAlertsFor("other_agency", "691"); got != nil {
+		t.Fatalf("expected nil for non-sagales agency, got %v", got)
+	}
+	lineAlerts := sagalesAlertsFor(sagalesAgencyID, "691")
+	if len(lineAlerts) != 2 {
+		t.Fatalf("expected 2 deduplicated alerts for line 691, got %d (%s)", len(lineAlerts), toJSON(lineAlerts))
+	}
+	if lineAlerts[0].(*Obj).Str("id") != "A1" || lineAlerts[1].(*Obj).Str("id") != "A2" {
+		t.Errorf("unexpected alert IDs: %s", toJSON(lineAlerts))
+	}
+	allAlerts := sagalesAlertsFor("", "")
+	if len(allAlerts) != 2 {
+		t.Fatalf("expected 2 deduplicated alerts across all lines, got %d", len(allAlerts))
 	}
 }
