@@ -158,13 +158,35 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.ok(modalContent.innerHTML.includes('<caption class="sr-only">'), 'stop drilldown modal table has sr-only caption');
   assert.equal((modalContent.innerHTML.match(/<th scope="col">/g) || []).length, 5, 'stop drilldown modal has scope="col" on all 5 column headers');
   assert.ok(modalContent.innerHTML.includes('<button type="button" class="observatori-cell-btn drilldown-row-btn" data-select-drilldown-hour="8"'), 'stop drilldown modal rows use nested native button');
+  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge line-badge line-1">L1</span>'), 'Mataró L1 drilldown badge uses .line-badge.line-1 without inline style');
+
+  // Verify multi-operator catalog line (e.g. FGC L6) uses data-line instead of Mataró .line-6, and non-catalog line pairs chipInk
+  app.availableLines = [{ agencyId: 'fgc', id: 'L6', code: 'L6', color: '#8a82b8' }];
+  app.moventisData = { lines: [{ code: 'C10', color: '#facc15' }] };
+  app._heatmapStops = [
+    { ...sampleStops[0], lineCode: 'L6', agencyId: 'fgc' },
+    { ...sampleStops[0], lineCode: 'C10', agencyId: 'moventis' },
+    { ...sampleStops[0], lineCode: 'X1', agencyId: 'other' }
+  ];
+  app.openStopHourlyDrilldown(0, 8);
+  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge line-badge" data-line="fgc:L6">L6</span>'),
+    'catalog multi-operator line uses data-line and never Mataró .line-6');
+  app.openStopHourlyDrilldown(1, 8);
+  assert.match(modalContent.innerHTML, /<span class="stop-drilldown-line-badge" style="background:#facc15;color:[^"]+;">C10<\/span>/,
+    'non-catalog line with custom hex pairs background with chipInk color');
+  app.openStopHourlyDrilldown(2, 8);
+  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge">X1</span>'),
+    'unknown line falls back to default .stop-drilldown-line-badge tokens without inline style');
+  app._heatmapStops = sampleStops;
 
   app.openHourSummaryDrilldown(8);
   assert.ok(!/role="button"/.test(modalContent.innerHTML), 'hour summary modal has zero role="button"');
+  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge">⏰ 08:00h</span>'),
+    'hour summary badge uses default --action/--on-action tokens without inline style');
   assert.ok(modalContent.innerHTML.includes('<caption class="sr-only">'), 'hour summary modal table has sr-only caption');
   assert.equal((modalContent.innerHTML.match(/<th scope="col"/g) || []).length, 6, 'hour summary modal has scope="col" on all 6 column headers');
   assert.ok(modalContent.innerHTML.includes('<button type="button" class="observatori-cell-btn drilldown-stop-btn" data-switch-stop-idx="0" data-switch-hour="8"'), 'hour summary modal rows use nested native button');
-  ok('Stop Heatmap and both Stop Drilldown Modal tables preserve table semantics with nested native buttons and captions');
+  ok('Stop Heatmap and both Stop Drilldown Modal tables preserve table semantics with nested native buttons, captions, and token-based badges');
 }
 
 // 5. renderHourlyCongestionChart outputs <figure>, role="img", aria-label, <figcaption>, and companion <details> data <table>

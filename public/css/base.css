@@ -9387,7 +9387,7 @@ body.observatori-page-body {
 .lang-select {
   padding: 0.45rem 0.65rem 0.45rem 0.75rem;
   line-height: 1.2;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-full);
   background: var(--bg-surface-elevated);
   color: var(--text-secondary);
@@ -9699,7 +9699,7 @@ body.network-map-fullscreen-open { overflow: hidden; }
   min-width: 0;
   padding: 0.44rem 0.65rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: 0.8rem;

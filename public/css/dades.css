@@ -135,11 +135,13 @@
   margin-bottom: 1rem;
 }
 .stop-drilldown-line-badge {
-  color: #fff;
+  background: var(--line-color, var(--action));
+  color: var(--line-ink, var(--on-action));
   padding: 0.2rem 0.6rem;
   border-radius: 6px;
   font-weight: 800;
   font-size: 0.85rem;
+  height: auto;
   display: inline-flex;
   align-items: center;
 }
@@ -3139,9 +3141,9 @@
 }
 
 .monthly-report-month-input {
-  background: var(--bg-secondary, #252a35);
-  border: 1px solid var(--border-subtle, #444);
-  color: var(--text-primary, #fff);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-control);
+  color: var(--text-primary);
   padding: 0.45rem 0.75rem;
   border-radius: 6px;
   font-size: 0.85rem;
@@ -3651,7 +3653,7 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
 .dades-hourly-select {
   padding: 0.3rem 0.65rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   background: var(--bg-surface-elevated);
   color: var(--text-primary);
   font-family: var(--font-sans);

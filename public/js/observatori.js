@@ -343,6 +343,7 @@ class ObservatoriApp {
       const res = await fetch('/api/lines').then(r => r.json());
       if (res && res.success && Array.isArray(res.lines)) {
         this.availableLines = res.lines;
+        window.TransitUtils?.applyLineColors?.(res.lines);
         this.renderLineFilter();
       }
     } catch {
@@ -3447,13 +3448,33 @@ class ObservatoriApp {
     const visibleHours = this._heatmapVisibleHours || Array.from({ length: 24 }, (_, i) => i);
     const selH = this._activeDrilldownHour;
     const selectedBucket = selH !== null ? stop.hourly?.[selH] : null;
-    const lColor = this.getLineColor(stop.lineCode, stop.agencyId);
+    const agency = stop.agencyId || 'mataro';
+    const rawCode = String(stop.lineCode || '').trim();
+    const mataroMatch = agency === 'mataro' ? /^L([1-8])$/i.exec(rawCode) : null;
+    const catalogLine = !mataroMatch
+      ? (this.availableLines || []).find(l => (l.agencyId || 'mataro') === agency
+        && String(l.code || l.id).toUpperCase() === rawCode.toUpperCase()
+        && l.color)
+      : null;
+    let lineBadgeHtml;
+    if (mataroMatch) {
+      lineBadgeHtml = `<span class="stop-drilldown-line-badge line-badge line-${mataroMatch[1]}">${this.esc(stop.lineCode)}</span>`;
+    } else if (catalogLine) {
+      const lineKey = window.TransitUtils?.lineKey?.(catalogLine) || `${agency}:${catalogLine.id ?? rawCode}`;
+      lineBadgeHtml = `<span class="stop-drilldown-line-badge line-badge" data-line="${this.esc(lineKey)}">${this.esc(stop.lineCode)}</span>`;
+    } else {
+      const lColor = this.getLineColor(stop.lineCode, stop.agencyId);
+      const inlineColor = lColor && lColor !== 'var(--brand-primary)'
+        ? ` style="background:${lColor};color:${this.chipInk(lColor)};"`
+        : '';
+      lineBadgeHtml = `<span class="stop-drilldown-line-badge"${inlineColor}>${this.esc(stop.lineCode)}</span>`;
+    }
 
     content.innerHTML = `
       <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
       <div class="stop-drilldown-header">
         <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-          <span class="stop-drilldown-line-badge" style="background:${lColor};">${this.esc(stop.lineCode)}</span>
+          ${lineBadgeHtml}
           <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(stop.stopName)}</h3>
         </div>
         <p class="stop-drilldown-subtitle">
@@ -3562,7 +3583,7 @@ class ObservatoriApp {
       <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
       <div class="stop-drilldown-header">
         <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-          <span class="stop-drilldown-line-badge" style="background:var(--brand-primary);">⏰ ${padH}:00h</span>
+          <span class="stop-drilldown-line-badge">⏰ ${padH}:00h</span>
           <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(this.t('dades.modalHourTitle', { h: padH }))}</h3>
         </div>
         <p class="stop-drilldown-subtitle">
