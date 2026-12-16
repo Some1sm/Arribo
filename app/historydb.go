@@ -903,6 +903,7 @@ func (h *HistoryDB) migrate() error {
           CREATE INDEX IF NOT EXISTS idx_gps_gaps_veh ON gps_gaps(agency_id, vehicle_id, lost_ts, regained_ts);
           CREATE INDEX IF NOT EXISTS idx_gps_gaps_agency_time ON gps_gaps(agency_id, lost_ts, line_code);
           CREATE INDEX IF NOT EXISTS idx_visits_agency_line_time ON stop_visits(agency_id, line_code, last_ts);
+          CREATE INDEX IF NOT EXISTS idx_delay_line_time ON delay_logs(line_code, timestamp);
           CREATE INDEX IF NOT EXISTS idx_rail_cancels_seen ON rail_cancellations(last_seen);
           CREATE INDEX IF NOT EXISTS idx_rail_platforms_seen ON rail_platforms(last_seen);
         `); err != nil {
@@ -1458,7 +1459,7 @@ func (h *HistoryDB) recordDelayLog(e *Obj) {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
 		jsString(or(e.Get("vehicleId"), "")),
-		jsString(or(e.Get("lineId"), "")),
+		jsUpper(jsString(or(e.Get("lineId"), ""))),
 		jsUpper(jsString(or(e.Get("lineCode"), ""))),
 		jsString(or(e.Get("agency"), "Transit")),
 		jsString(or(e.Get("stopId"), "")),
