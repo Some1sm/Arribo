@@ -1863,7 +1863,7 @@ class TransitApp {
     if (!el) return;
 
     try {
-      const res = await fetch(`/api/mataro/stop/${stopId}/departures`).then(r => (r.ok ? r.json() : null));
+      const res = await fetch(`/api/mataro/stop/${encodeURIComponent(stopId)}/departures`).then(r => (r.ok ? r.json() : null));
       const deps = res?.data?.departures || [];
 
       if (!document.getElementById(`fav-arrivals-${stopId}`)) return;
@@ -2100,11 +2100,11 @@ class TransitApp {
       }
 
       // 1. Kick off Line details and Target ETA in parallel
-      const linePromise = fetch(`/api/line/${lId}?direction=${dir}`).then(r => r.json()).catch(() => ({ success: false }));
+      const linePromise = fetch(`/api/line/${encodeURIComponent(lId)}?direction=${dir}`).then(r => r.json()).catch(() => ({ success: false }));
       // Rail lines have no stop ETA yet; their panel is built from the live trains.
       const etaPromise = window.TransitUtils?.isRailLineId?.(lId)
         ? Promise.resolve({ success: false })
-        : fetch(`/api/line/${lId}/target-eta?direction=${dir}${savedStopId ? `&stopId=${savedStopId}` : ''}`).then(r => r.json()).catch(() => ({ success: false }));
+        : fetch(`/api/line/${encodeURIComponent(lId)}/target-eta?direction=${dir}${savedStopId ? `&stopId=${encodeURIComponent(savedStopId)}` : ''}`).then(r => r.json()).catch(() => ({ success: false }));
 
       // 2. Process Line details immediately (<5ms)
       const lineRes = await linePromise;
@@ -2655,7 +2655,7 @@ class TransitApp {
 
     const results = await Promise.all(others.map(async (otherDir) => {
       try {
-        const res = await fetch(`/api/line/${lId}?direction=${otherDir}`).then(r => r.json());
+        const res = await fetch(`/api/line/${encodeURIComponent(lId)}?direction=${otherDir}`).then(r => r.json());
         if (res && res.success && res.data) {
           this.setLineCache(`${lId}_${otherDir}`, res.data);
           return { dir: otherDir, count: countActive(res.data.activeBuses) };
@@ -5467,8 +5467,8 @@ class TransitApp {
         fetchDirection = this._resolvedStopDirection;
       }
       const endpoint = this.activeLineId
-        ? `/api/line/${this.activeLineId}/stop/${stopId}/departures?direction=${fetchDirection}`
-        : `/api/mataro/stop/${stopId}/departures`;
+        ? `/api/line/${encodeURIComponent(this.activeLineId)}/stop/${encodeURIComponent(stopId)}/departures?direction=${fetchDirection}`
+        : `/api/mataro/stop/${encodeURIComponent(stopId)}/departures`;
       const res = await fetch(endpoint).then(r => r.json());
 
       // A rail station whose timetable cannot be read: say so, rather than
@@ -7289,7 +7289,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       // stops or departures). On failure the buses on the map stay as they were.
       const results = loadGeometry
         ? await Promise.allSettled(
-          lines.map(id => fetch(`/api/line/${id}?direction=both&lite=1`)
+          lines.map(id => fetch(`/api/line/${encodeURIComponent(id)}?direction=both&lite=1`)
             .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
             .then(json => ({ id, data: json?.data }))
             .catch(err => ({ id, error: err }))))
