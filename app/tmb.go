@@ -323,21 +323,22 @@ func logTmbErr(kind string, err error) {
 	}
 }
 
-func (p *rtPoller) pollTmbMetro(ctx context.Context) {
+func (p *rtPoller) pollTmbMetro(ctx context.Context) error {
 	if p.src.tmbMetroURL == "" {
-		return
+		return nil
 	}
 	b, err := rtFetch(ctx, p.src.tmbMetroURL)
 	if err != nil {
 		logTmbErr("metro fetch", err)
-		return
+		return err
 	}
 	snap, err := parseTmbMetro(b, time.Now())
 	if err != nil {
 		logTmbErr("metro parse", err)
-		return
+		return err
 	}
 	tmbMetroLive.Store(snap)
+	return nil
 }
 
 // Per-stop TTL cache for on-demand TMB bus predictions.

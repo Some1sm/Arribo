@@ -263,21 +263,24 @@ func renfeTrainNumber(tripID, label string) string {
 
 // pollRenfeMap fetches flota.json and flotaLD.json independently; a transient
 // error on one keeps the other's fresh data.
-func (p *rtPoller) pollRenfeMap(ctx context.Context) {
+func (p *rtPoller) pollRenfeMap(ctx context.Context) error {
 	now := time.Now()
 	prev := p.renfeMap.Load()
 	next := &renfeMapSnapshot{At: now}
 	updated := false
+	var firstErr error
 
 	if p.src.renfeMapURL != "" {
 		if b, err := rtFetch(ctx, p.src.renfeMapURL); err != nil {
 			log.Printf("[GTFS-RT] %s: flota.json fetch failed: %v", p.src.AgencyID, err)
+			firstErr = err
 			if prev != nil {
 				next.Commuter = prev.Commuter
 				next.CommuterAt = prev.CommuterAt
 			}
 		} else if m, err := parseRenfeFlota(b); err != nil {
 			log.Printf("[GTFS-RT] %s: flota.json parse failed: %v", p.src.AgencyID, err)
+			firstErr = err
 			if prev != nil {
 				next.Commuter = prev.Commuter
 				next.CommuterAt = prev.CommuterAt
@@ -292,12 +295,18 @@ func (p *rtPoller) pollRenfeMap(ctx context.Context) {
 	if p.src.renfeMapLDURL != "" {
 		if b, err := rtFetch(ctx, p.src.renfeMapLDURL); err != nil {
 			log.Printf("[GTFS-RT] %s: flotaLD.json fetch failed: %v", p.src.AgencyID, err)
+			if firstErr == nil {
+				firstErr = err
+			}
 			if prev != nil {
 				next.LD = prev.LD
 				next.LDAt = prev.LDAt
 			}
 		} else if m, err := parseRenfeFlotaLD(b); err != nil {
 			log.Printf("[GTFS-RT] %s: flotaLD.json parse failed: %v", p.src.AgencyID, err)
+			if firstErr == nil {
+				firstErr = err
+			}
 			if prev != nil {
 				next.LD = prev.LD
 				next.LDAt = prev.LDAt
@@ -311,7 +320,9 @@ func (p *rtPoller) pollRenfeMap(ctx context.Context) {
 
 	if updated {
 		p.renfeMap.Store(next)
+		return nil
 	}
+	return firstErr
 }
 
 // renfeMapPlatformFor returns the platform announced in Renfe's unofficial

@@ -143,26 +143,51 @@ func downloadFile(ctx context.Context, url, path string) error {
 func downloadFileHeaders(ctx context.Context, url, path string, headers map[string]string) error {
 	ctx, cancel := context.WithTimeout(ctx, gtfsDownloadTime)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return errors.New("bad request")
-	}
-	req.Header.Set("User-Agent", "arribo-gtfs/1")
-	for k, v := range headers {
-		req.Header.Set(k, v)
+	backoffKey := "gtfsrefresh:" + upstreamHostKey(url)
+	const maxAttempts = 3
+	cfg := upstreamBackoffConfig{
+		Base: 2 * time.Second,
+		Min:  1 * time.Second,
+		Max:  30 * time.Second,
 	}
 	client := &http.Client{
 		Transport:     gtfsDownloadTransport,
 		CheckRedirect: gtfsCheckRedirect(headers),
 	}
-	res, err := client.Do(req)
-	if err != nil {
-		return errors.New(nodeErrMessage(err))
+	var res *http.Response
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := upstreamGuard.waitCooldown(ctx, backoffKey); err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return errors.New("bad request")
+		}
+		req.Header.Set("User-Agent", "arribo-gtfs/1")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		r, err := client.Do(req)
+		if err != nil {
+			return errors.New(nodeErrMessage(err))
+		}
+		if r.StatusCode == http.StatusOK {
+			upstreamGuard.recordSuccess(backoffKey)
+			res = r
+			break
+		}
+		ra, hasRA := parseRetryAfter(r.Header.Get("Retry-After"), upstreamGuard.now(), cfg.Max)
+		status := r.StatusCode
+		r.Body.Close()
+		if isRetryableHTTPStatus(status) {
+			delay := upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, cfg)
+			if attempt < maxAttempts && sleepWithContext(ctx, delay) {
+				continue
+			}
+		}
+		return &upstreamHTTPError{StatusCode: status, RetryAfter: ra, HasRetry: hasRA}
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", res.StatusCode)
-	}
 	tmp := path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {

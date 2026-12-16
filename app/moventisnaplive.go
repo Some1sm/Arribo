@@ -243,6 +243,10 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 			return nil, time.Time{}, false
 		}
 	} else {
+		backoffKey := "movnap:" + upstreamHostKey(movBase)
+		if upstreamGuard.inCooldown(backoffKey) {
+			return nil, time.Time{}, false
+		}
 		movNapStopCache.mu.Lock()
 		slot := movNapStopCache.until
 		nowWall := time.Now()
@@ -253,10 +257,8 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 		wait := slot.Sub(nowWall)
 		movNapStopCache.mu.Unlock()
 		if wait > 0 {
-			select {
-			case <-ctx.Done():
+			if !sleepWithContext(ctx, wait) {
 				return nil, time.Time{}, false
-			case <-time.After(wait):
 			}
 		}
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
@@ -270,28 +272,24 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 			return nil, time.Time{}, false
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests {
-			wait := movBackoffMin
-			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
-				if sec, serr := strconv.Atoi(ra); serr == nil && sec > 0 {
-					if d := time.Duration(sec) * time.Second; d > wait {
-						wait = d
-					}
-					if wait > movBackoffMax {
-						wait = movBackoffMax
-					}
-				}
-			}
+		if isRetryableHTTPStatus(resp.StatusCode) {
+			wait := upstreamGuard.recordFailure(backoffKey, resp.StatusCode, resp.Header.Get("Retry-After"), upstreamBackoffConfig{
+				Base: movBackoffMin,
+				Min:  movBackoffMin / 2,
+				Max:  movBackoffMax,
+			})
 			movNapStopCache.mu.Lock()
 			if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
 				movNapStopCache.until = until
 			}
 			movNapStopCache.mu.Unlock()
+			movLiveBackoff(wait)
 			return nil, time.Time{}, false
 		}
 		if resp.StatusCode != 200 {
 			return nil, time.Time{}, false
 		}
+		upstreamGuard.recordSuccess(backoffKey)
 		body, err = io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 		if err != nil {
 			return nil, time.Time{}, false

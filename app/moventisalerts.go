@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -138,6 +137,61 @@ func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 	return out, nil
 }
 
+// pollMovAlertsDirect performs a direct alerts fetch when movLive is nil,
+// applying local exponential backoff with jitter and Retry-After parsing on
+// HTTP 429 and 5xx responses and returning the next sleep duration.
+func pollMovAlertsDirect(ctx context.Context, guard *upstreamBackoff, client *http.Client, baseURL string, lastErr *string) time.Duration {
+	if guard == nil {
+		guard = upstreamGuard
+	}
+	if client == nil {
+		client = movHTTP
+	}
+	if baseURL == "" {
+		baseURL = movBase
+	}
+	backoffKey := "moventis_alerts:" + upstreamHostKey(baseURL)
+	if rem := guard.cooldownRemaining(backoffKey); rem > 0 {
+		return rem
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, baseURL+movAlertsPath, nil)
+	if err != nil {
+		return movAlertsGap
+	}
+	req.Header.Set("User-Agent", movUserAgent)
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		msg := movErrText(err)
+		if lastErr != nil && msg != *lastErr && ctx.Err() == nil {
+			log.Printf("[Moventis-Alerts] fetch failed: %s", msg)
+			*lastErr = msg
+		}
+		return movAlertsGap
+	}
+	defer resp.Body.Close()
+	if isRetryableHTTPStatus(resp.StatusCode) {
+		wait := guard.recordFailure(backoffKey, resp.StatusCode, resp.Header.Get("Retry-After"), upstreamBackoffConfig{
+			Base: movBackoffMin,
+			Min:  movBackoffMin / 2,
+			Max:  movBackoffMax,
+		})
+		movLiveBackoff(wait)
+		return wait
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return movAlertsGap
+	}
+	guard.recordSuccess(backoffKey)
+	if lastErr != nil {
+		movAlertsBody(body, lastErr)
+	}
+	return movAlertsGap
+}
+
 func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Add(1)
 	go func() {
@@ -147,15 +201,15 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 		// through p.get so the request shares the same polite pacing and
 		// backoff as every other Moventis hit (the site rate-limits per IP
 		// across endpoints). Before the poller exists (first poll at startup)
-		// it falls back to a direct request that still honours HTTP 429.
-		poll := func() {
+		// it falls back to a direct request with local exponential backoff.
+		poll := func() time.Duration {
 			p := movLive.Load()
 			if p != nil {
 				p.mu.Lock()
 				throttled := time.Now().Before(p.throttledUntil)
 				p.mu.Unlock()
 				if throttled {
-					return
+					return movAlertsGap
 				}
 				// Long budget on purpose: p.get may wait for the next
 				// (adaptive) gap slot before issuing the request.
@@ -168,52 +222,16 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 						log.Printf("[Moventis-Alerts] fetch failed: %s", msg)
 						lastErr = msg
 					}
-					return
+					return movAlertsGap
 				}
 				movAlertsBody(body, &lastErr)
-				return
+				return movAlertsGap
 			}
-			reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, movBase+movAlertsPath, nil)
-			if err != nil {
-				return
-			}
-			req.Header.Set("User-Agent", movUserAgent)
-			req.Header.Set("Accept", "application/json")
-			resp, err := movHTTP.Do(req)
-			if err != nil {
-				msg := movErrText(err)
-				if msg != lastErr && ctx.Err() == nil {
-					log.Printf("[Moventis-Alerts] fetch failed: %s", msg)
-					lastErr = msg
-				}
-				return
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusTooManyRequests {
-				if ra := resp.Header.Get("Retry-After"); ra != "" {
-					if n, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil && n > 0 {
-						wait := time.Duration(n) * time.Second
-						if wait > movBackoffMax {
-							wait = movBackoffMax
-						}
-						movLiveBackoff(wait)
-						return
-					}
-				}
-				movLiveBackoff(movBackoffMin)
-				return
-			}
-			body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-			if err != nil || resp.StatusCode != http.StatusOK {
-				return
-			}
-			movAlertsBody(body, &lastErr)
+			return pollMovAlertsDirect(ctx, upstreamGuard, movHTTP, movBase, &lastErr)
 		}
-		poll()
-		for movSleep(ctx, movAlertsGap) {
-			poll()
+		nextWait := poll()
+		for sleepWithContext(ctx, nextWait) {
+			nextWait = poll()
 		}
 	}()
 }

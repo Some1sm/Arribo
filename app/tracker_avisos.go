@@ -410,6 +410,10 @@ func (t *MataroTracker) fetchAvisosDirect() []any {
 
 // fetchAvisosOnline downloads and parses the portal page; nil on any failure.
 func fetchAvisosOnline() []any {
+	const backoffKey = "avisos:mataro.avanzagrupo.com"
+	if upstreamGuard.inCooldown(backoffKey) {
+		return nil
+	}
 	client := nodeRequestClient("mataro.avanzagrupo.com", srcDataDir(), 6000*time.Millisecond)
 	req, err := http.NewRequest("GET", avisosURL, nil)
 	if err != nil {
@@ -426,9 +430,15 @@ func fetchAvisosOnline() []any {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
+			Base: 30 * time.Second,
+			Min:  15 * time.Second,
+			Max:  10 * time.Minute,
+		})
 		log.Printf("[MataroTracker] Avisos fetch HTTP %d", resp.StatusCode)
 		return nil
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	data, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
 	if err != nil {
 		msg := err.Error()

@@ -136,15 +136,30 @@ func startAmbVehiclesPoller() (stop func()) {
 
 func (p *ambVehPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	defer wg.Done()
+	const ambMaxBackoff = 5 * time.Minute
+	backoffKey := "amb_veh:" + upstreamHostKey(ambVehURL)
 	for {
-		p.poll(ctx)
-		if !movSleep(ctx, ambVehGap) {
+		err := p.poll(ctx)
+		delay := ambVehGap
+		if err == nil {
+			upstreamGuard.recordSuccess(backoffKey)
+		} else {
+			status, ra, hasRA := upstreamErrorMeta(err)
+			if isRetryableHTTPStatus(status) || status == 0 {
+				delay = upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, upstreamBackoffConfig{
+					Base: ambVehGap * 2,
+					Min:  ambVehGap,
+					Max:  ambMaxBackoff,
+				})
+			}
+		}
+		if !sleepWithContext(ctx, delay) {
 			return
 		}
 	}
 }
 
-func (p *ambVehPoller) poll(ctx context.Context) {
+func (p *ambVehPoller) poll(ctx context.Context) error {
 	body, err := p.fetch(ctx)
 	if err != nil {
 		msg := movErrText(err)
@@ -155,7 +170,7 @@ func (p *ambVehPoller) poll(ctx context.Context) {
 		if changed && ctx.Err() == nil {
 			log.Printf("[AMB-GPS] poll failed: %s", msg)
 		}
-		return
+		return err
 	}
 	v, err := parseJSON(body)
 	if err != nil {
@@ -166,7 +181,7 @@ func (p *ambVehPoller) poll(ctx context.Context) {
 		if changed {
 			log.Printf("[AMB-GPS] poll failed: bad JSON")
 		}
-		return
+		return err
 	}
 	arr, _ := v.([]any)
 	now := time.Now()
@@ -221,6 +236,7 @@ func (p *ambVehPoller) poll(ctx context.Context) {
 	if recovered {
 		log.Printf("[AMB-GPS] recovered (%d vehicles)", len(fresh))
 	}
+	return nil
 }
 
 // mergeAndSnapshot updates tracked vehicles with a fresh poll and keeps
@@ -434,7 +450,8 @@ func (p *ambVehPoller) fetch(ctx context.Context) ([]byte, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, &httpStatusError{res.StatusCode}
+		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), upstreamGuard.now(), 5*time.Minute)
+		return nil, &upstreamHTTPError{StatusCode: res.StatusCode, RetryAfter: ra, HasRetry: hasRA}
 	}
 	const maxAmbBody = 8 << 20
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxAmbBody+1))

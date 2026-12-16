@@ -137,13 +137,24 @@ type rtPoller struct {
 	ldDelays                                 map[string]int32       // LD trip updates: train number -> delay seconds (guarded by mu)
 	ldTripsErr                               string                 // guarded by mu
 	tripStops                                map[string][]string    // stops each trip update named in the last trip feed (guarded by mu; replaced, never mutated)
+	guard                                    *upstreamBackoff       // injectable backoff tracker (defaults to upstreamGuard)
+}
+
+func (p *rtPoller) backoffGuard() *upstreamBackoff {
+	if p != nil && p.guard != nil {
+		return p.guard
+	}
+	return upstreamGuard
 }
 
 var cataloniaBounds = GeoBounds{MinLat: 40.5, MaxLat: 42.9, MinLon: 0.15, MaxLon: 3.4}
 
 var rtHTTP = &http.Client{Timeout: 20 * time.Second}
 
-const rtMaxBody = 32 << 20
+const (
+	rtMaxBody    = 32 << 20
+	rtMaxBackoff = 5 * time.Minute
+)
 
 // rtFetch GETs url and returns the body. Errors never include the URL.
 func rtFetch(ctx context.Context, url string) ([]byte, error) {
@@ -167,7 +178,8 @@ func rtFetchAuth(ctx context.Context, url, auth string) ([]byte, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), upstreamGuard.now(), rtMaxBackoff)
+		return nil, &upstreamHTTPError{StatusCode: res.StatusCode, RetryAfter: ra, HasRetry: hasRA}
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, rtMaxBody+1))
 	if err != nil {
@@ -222,10 +234,13 @@ func fetchResolved(ctx context.Context, resolve func(context.Context) (string, e
 	return fetchResolvedAuth(ctx, resolve, reset, nil)
 }
 
+// fetchResolvedAuth resolves a source URL and fetches it. It invokes reset
+// only on HTTP 401/403 auth failures (or explicit 404/410 URL-not-found
+// resolution errors when authFn is nil), never on HTTP 429 or 5xx responses.
 func fetchResolvedAuth(ctx context.Context, resolve func(context.Context) (string, error), reset func(), authFn func(context.Context) (string, error)) ([]byte, error) {
 	u, err := resolve(ctx)
 	if err != nil {
-		if reset != nil {
+		if reset != nil && !isUpstreamRetryableError(err) {
 			reset()
 		}
 		return nil, err
@@ -234,7 +249,7 @@ func fetchResolvedAuth(ctx context.Context, resolve func(context.Context) (strin
 	if authFn != nil {
 		auth, err = authFn(ctx)
 		if err != nil {
-			if reset != nil {
+			if reset != nil && isUpstreamAuthError(err) {
 				reset()
 			}
 			return nil, err
@@ -242,7 +257,7 @@ func fetchResolvedAuth(ctx context.Context, resolve func(context.Context) (strin
 	}
 	b, err := rtFetchAuth(ctx, u, auth)
 	if err != nil {
-		if reset != nil {
+		if reset != nil && (isUpstreamAuthError(err) || (authFn == nil && isUpstreamNotFoundError(err))) {
 			reset()
 		}
 		return nil, err
@@ -349,10 +364,10 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 	log.Printf("[GTFS-RT] %s: timetable opened (%s)", p.src.AgencyID, fi.ModTime().UTC().Format(time.RFC3339))
 }
 
-func (p *rtPoller) pollTrips(ctx context.Context) {
+func (p *rtPoller) pollTrips(ctx context.Context) error {
 	p.syncTimetable(ctx)
 	if p.src.tripURL == nil {
-		return
+		return nil
 	}
 	p.pollLDTrips(ctx)
 	total, computed := 0, 0
@@ -457,7 +472,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) {
 	defer p.mu.Unlock()
 	if err != nil {
 		p.terr = err.Error()
-		return
+		return err
 	}
 	p.trip, p.trips, p.computed, p.computedTrips, p.canceled, p.terr = delays, total, computed, computedTrips, canceled, ""
 	p.tripVehicles = tripVehicles
@@ -466,6 +481,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) {
 		p.synthVehicles = synthVeh
 		p.tripFeedTS = tripFeedTS
 	}
+	return nil
 }
 
 // tripUpdateDelay is the trip-level delay, else the first stop event's.
@@ -485,7 +501,7 @@ func tripUpdateDelay(tu *TripUpdate) *int32 {
 }
 
 // pollVehicles refreshes positions and publishes a new snapshot.
-func (p *rtPoller) pollVehicles(ctx context.Context) {
+func (p *rtPoller) pollVehicles(ctx context.Context) error {
 	snap := &rtSnapshot{AgencyID: p.src.AgencyID, FetchedAt: time.Now()}
 	p.mu.Lock()
 	snap.TripDelays, snap.TripUpdates, snap.Computed, snap.ComputedTrips, snap.TripsErr = p.trip, p.trips, p.computed, p.computedTrips, p.terr
@@ -509,7 +525,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) {
 			snap.FeedTimestamp = tripTS
 		}
 		p.snap.Store(snap)
-		return
+		return nil
 	}
 	fm, err := func() (*FeedMessage, error) {
 		b, err := fetchResolved(ctx, p.src.vehicleURL, p.src.vehicleReset)
@@ -526,7 +542,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) {
 		}
 		snap.VehiclesErr = err.Error()
 		p.snap.Store(snap)
-		return
+		return err
 	}
 	snap.FeedTimestamp = fm.Header.Timestamp
 	for _, e := range fm.Entities {
@@ -563,6 +579,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) {
 	p.notePlatforms(snap.Vehicles, time.Now())
 	p.noteGaps(snap)
 	p.snap.Store(snap)
+	return nil
 }
 
 // describeVehicle adds the line code and the station name from the
@@ -607,6 +624,32 @@ func catalogLineFromLabel(agencyID, label string) string {
 	return ""
 }
 
+// rtNextInterval computes the next poll delay for a GTFS-RT feed. On success
+// it clears backoff state and returns normalEvery; on error it applies capped
+// exponential backoff with full jitter and honors Retry-After metadata.
+func rtNextInterval(guard *upstreamBackoff, key string, normalEvery time.Duration, err error) time.Duration {
+	if guard == nil {
+		guard = upstreamGuard
+	}
+	if normalEvery <= 0 {
+		normalEvery = 30 * time.Second
+	}
+	if err == nil {
+		guard.recordSuccess(key)
+		return normalEvery
+	}
+	status, ra, hasRA := upstreamErrorMeta(err)
+	maxBackoff := rtMaxBackoff
+	if normalEvery*8 > maxBackoff {
+		maxBackoff = normalEvery * 8
+	}
+	return guard.recordFailureWithRetryAfter(key, status, ra, hasRA, upstreamBackoffConfig{
+		Base: normalEvery * 2,
+		Min:  normalEvery,
+		Max:  maxBackoff,
+	})
+}
+
 // run polls until ctx ends. The first poll of each kind starts at once
 // (trip updates first, so the first snapshot can carry delays).
 func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
@@ -616,60 +659,82 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 			_ = p.tt.db.Close()
 		}
 	}()
-	p.pollTrips(ctx)
+	guard := p.backoffGuard()
+	tripKey := "rt:" + p.src.AgencyID + ":trips"
+	vehKey := "rt:" + p.src.AgencyID + ":vehicles"
+	alertKey := "rt:" + p.src.AgencyID + ":alerts"
+	geoKey := "rt:" + p.src.AgencyID + ":geotren"
+	rmKey := "rt:" + p.src.AgencyID + ":renfemap"
+	tmbKey := "rt:" + p.src.AgencyID + ":tmbmetro"
+
+	tripErr := p.pollTrips(ctx)
+	var rmErr error
 	if p.src.renfeMapURL != "" || p.src.renfeMapLDURL != "" {
-		p.pollRenfeMap(ctx)
+		rmErr = p.pollRenfeMap(ctx)
 	}
-	p.pollVehicles(ctx)
+	vehErr := p.pollVehicles(ctx)
+	var geoErr error
 	if p.src.geotrenURL != "" {
-		p.pollGeotren(ctx)
+		geoErr = p.pollGeotren(ctx)
 	}
+	var tmbErr error
 	if p.src.tmbMetroURL != "" {
-		p.pollTmbMetro(ctx)
+		tmbErr = p.pollTmbMetro(ctx)
 	}
-	p.pollAlerts(ctx)
+	alertErr := p.pollAlerts(ctx)
 	p.logSnapshot()
-	vt := time.NewTicker(p.src.vehicleEvery)
-	tt := time.NewTicker(p.src.tripEvery)
-	at := time.NewTicker(railAlertEvery)
-	var geoC <-chan time.Time
-	if p.src.geotrenURL != "" {
-		gt := time.NewTicker(fgcGeotrenEvery)
-		defer gt.Stop()
-		geoC = gt.C
-	}
-	var rmC <-chan time.Time
-	if p.src.renfeMapURL != "" || p.src.renfeMapLDURL != "" {
-		rt := time.NewTicker(renfeMapEvery)
-		defer rt.Stop()
-		rmC = rt.C
-	}
-	var tmbC <-chan time.Time
-	if p.src.tmbMetroURL != "" {
-		mt := time.NewTicker(tmbMetroEvery)
-		defer mt.Stop()
-		tmbC = mt.C
-	}
+
+	vt := time.NewTimer(rtNextInterval(guard, vehKey, p.src.vehicleEvery, vehErr))
+	tt := time.NewTimer(rtNextInterval(guard, tripKey, p.src.tripEvery, tripErr))
+	at := time.NewTimer(rtNextInterval(guard, alertKey, railAlertEvery, alertErr))
 	defer vt.Stop()
 	defer tt.Stop()
 	defer at.Stop()
+
+	var gt *time.Timer
+	var geoC <-chan time.Time
+	if p.src.geotrenURL != "" {
+		gt = time.NewTimer(rtNextInterval(guard, geoKey, fgcGeotrenEvery, geoErr))
+		defer gt.Stop()
+		geoC = gt.C
+	}
+	var rt *time.Timer
+	var rmC <-chan time.Time
+	if p.src.renfeMapURL != "" || p.src.renfeMapLDURL != "" {
+		rt = time.NewTimer(rtNextInterval(guard, rmKey, renfeMapEvery, rmErr))
+		defer rt.Stop()
+		rmC = rt.C
+	}
+	var mt *time.Timer
+	var tmbC <-chan time.Time
+	if p.src.tmbMetroURL != "" {
+		mt = time.NewTimer(rtNextInterval(guard, tmbKey, tmbMetroEvery, tmbErr))
+		defer mt.Stop()
+		tmbC = mt.C
+	}
 	polls := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tt.C:
-			p.pollTrips(ctx)
+			err := p.pollTrips(ctx)
+			tt.Reset(rtNextInterval(guard, tripKey, p.src.tripEvery, err))
 		case <-at.C:
-			p.pollAlerts(ctx)
+			err := p.pollAlerts(ctx)
+			at.Reset(rtNextInterval(guard, alertKey, railAlertEvery, err))
 		case <-geoC:
-			p.pollGeotren(ctx)
+			err := p.pollGeotren(ctx)
+			gt.Reset(rtNextInterval(guard, geoKey, fgcGeotrenEvery, err))
 		case <-rmC:
-			p.pollRenfeMap(ctx)
+			err := p.pollRenfeMap(ctx)
+			rt.Reset(rtNextInterval(guard, rmKey, renfeMapEvery, err))
 		case <-tmbC:
-			p.pollTmbMetro(ctx)
+			err := p.pollTmbMetro(ctx)
+			mt.Reset(rtNextInterval(guard, tmbKey, tmbMetroEvery, err))
 		case <-vt.C:
-			p.pollVehicles(ctx)
+			err := p.pollVehicles(ctx)
+			vt.Reset(rtNextInterval(guard, vehKey, p.src.vehicleEvery, err))
 			polls++
 			// About every 10 minutes, and right after a timetable opens.
 			if polls%20 == 0 || p.logNext {

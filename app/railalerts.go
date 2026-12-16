@@ -166,21 +166,22 @@ func buildRailAlerts(ctx context.Context, agencyID string, tt *rtTimetable, fm *
 // pollAlerts fetches and stores the operator's alerts. A failed fetch keeps
 // the previous list (alerts change slowly; an empty list would read as "no
 // incidents").
-func (p *rtPoller) pollAlerts(ctx context.Context) {
+func (p *rtPoller) pollAlerts(ctx context.Context) error {
 	if p.src.alertURL == nil {
-		return
+		return nil
 	}
 	p.syncTimetable(ctx)
 	b, err := fetchResolved(ctx, p.src.alertURL, p.src.alertReset)
 	if err != nil {
-		return
+		return err
 	}
 	fm, err := decodeGtfsRealtime(b)
 	if err != nil {
-		return
+		return err
 	}
 	list := buildRailAlerts(ctx, p.src.AgencyID, p.tt, fm)
 	p.alerts.Store(&list)
+	return nil
 }
 
 // railAlertsJSON is the active alerts of an operator ("" = all), optionally

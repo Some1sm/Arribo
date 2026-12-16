@@ -217,6 +217,10 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 			return nil, time.Time{}, false
 		}
 	} else {
+		backoffKey := "lleida:" + upstreamHostKey(movBase)
+		if upstreamGuard.inCooldown(backoffKey) {
+			return nil, time.Time{}, false
+		}
 		lleidaStopCache.mu.Lock()
 		slot := lleidaStopCache.until
 		nowWall := time.Now()
@@ -227,10 +231,8 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		wait := slot.Sub(nowWall)
 		lleidaStopCache.mu.Unlock()
 		if wait > 0 {
-			select {
-			case <-ctx.Done():
+			if !sleepWithContext(ctx, wait) {
 				return nil, time.Time{}, false
-			case <-time.After(wait):
 			}
 		}
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
@@ -244,18 +246,12 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 			return nil, time.Time{}, false
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests {
-			// The site asked us to wait: honour Retry-After (seconds form)
-			// on both the raw limiter and the live poller's pacing.
-			wait := movBackoffMin
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if n, aerr := strconv.Atoi(strings.TrimSpace(ra)); aerr == nil && n > 0 {
-					wait = time.Duration(n) * time.Second
-					if wait > movBackoffMax {
-						wait = movBackoffMax
-					}
-				}
-			}
+		if isRetryableHTTPStatus(resp.StatusCode) {
+			wait := upstreamGuard.recordFailure(backoffKey, resp.StatusCode, resp.Header.Get("Retry-After"), upstreamBackoffConfig{
+				Base: movBackoffMin,
+				Min:  movBackoffMin / 2,
+				Max:  movBackoffMax,
+			})
 			lleidaStopCache.mu.Lock()
 			if until := time.Now().Add(wait); until.After(lleidaStopCache.until) {
 				lleidaStopCache.until = until
@@ -267,6 +263,7 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if resp.StatusCode != http.StatusOK {
 			return nil, time.Time{}, false
 		}
+		upstreamGuard.recordSuccess(backoffKey)
 		body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		if err != nil {
 			return nil, time.Time{}, false

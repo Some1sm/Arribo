@@ -275,6 +275,10 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 		break
 	}
 
+	backoffKey := "girona:" + upstreamHostKey(gironaAppBusURL)
+	if upstreamGuard.inCooldown(backoffKey) {
+		return nil, time.Time{}, false
+	}
 	q := url.Values{}
 	q.Set("linia", lineNum)
 	q.Set("dir", dirWord)
@@ -296,11 +300,20 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		neg := gironaNegTTL
+		if delay, retryable := upstreamGuard.recordResponse(backoffKey, res, upstreamBackoffConfig{
+			Base: gironaNegTTL,
+			Min:  gironaNegTTL / 2,
+			Max:  5 * time.Minute,
+		}); retryable && delay > neg {
+			neg = delay
+		}
 		gironaCache.mu.Lock()
-		gironaCache.negUntil[key] = now.Add(gironaNegTTL)
+		gironaCache.negUntil[key] = now.Add(neg)
 		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
 	if err != nil {
 		return nil, time.Time{}, false
