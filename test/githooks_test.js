@@ -1,0 +1,277 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const HOOK_SRC = path.join(ROOT, '.githooks', 'pre-commit');
+const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+function run(cmd, args, opts = {}) {
+  return spawnSync(cmd, args, { encoding: 'utf8', ...opts });
+}
+
+function hasCommand(name) {
+  return run(name, ['--version']).status === 0;
+}
+
+function copyFile(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+}
+
+function writeFile(dest, content) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, content, 'utf8');
+}
+
+function createTempRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arribo-githooks-'));
+  const init = run('git', ['init'], { cwd: dir });
+  assert.equal(init.status, 0, `git init failed: ${init.stderr}`);
+  run('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+  run('git', ['config', 'user.name', 'Test User'], { cwd: dir });
+
+  copyFile(HOOK_SRC, path.join(dir, '.githooks', 'pre-commit'));
+  fs.chmodSync(path.join(dir, '.githooks', 'pre-commit'), 0o755);
+  copyFile(path.join(ROOT, 'package.json'), path.join(dir, 'package.json'));
+  copyFile(path.join(ROOT, 'eslint.config.js'), path.join(dir, 'eslint.config.js'));
+  copyFile(path.join(ROOT, 'test', 'syntax_check.js'), path.join(dir, 'test', 'syntax_check.js'));
+  copyFile(path.join(ROOT, 'scripts', 'docs_check.js'), path.join(dir, 'scripts', 'docs_check.js'));
+
+  const nodeModulesSrc = path.join(ROOT, 'node_modules');
+  if (fs.existsSync(nodeModulesSrc)) {
+    fs.symlinkSync(nodeModulesSrc, path.join(dir, 'node_modules'), 'dir');
+  }
+
+  for (const doc of ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md']) {
+    writeFile(path.join(dir, doc), `# ${doc}\n`);
+  }
+
+  run('git', ['add', '.'], { cwd: dir });
+  const initialCommit = run('git', ['commit', '-m', 'init', '--no-verify'], { cwd: dir });
+  assert.equal(initialCommit.status, 0, `initial commit failed: ${initialCommit.stderr}`);
+  return dir;
+}
+
+function createMinimalBinDir(commands) {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arribo-bin-'));
+  for (const name of commands) {
+    const which = run('sh', ['-c', `command -v ${name}`]);
+    if (which.status === 0) {
+      const target = which.stdout.trim();
+      if (target && fs.existsSync(target)) {
+        fs.symlinkSync(target, path.join(binDir, name));
+      }
+    }
+  }
+  return binDir;
+}
+
+// 1. Static assertions (always run, including inside git-less CI containers).
+{
+  assert.ok(fs.existsSync(HOOK_SRC), '.githooks/pre-commit must exist');
+  const hookText = fs.readFileSync(HOOK_SRC, 'utf8');
+  assert.ok(hookText.startsWith('#!/bin/sh\n'), '.githooks/pre-commit must start with #!/bin/sh');
+  assert.ok(hookText.includes('set -eu'), '.githooks/pre-commit must enable set -eu');
+  assert.ok(!hookText.includes('\r'), '.githooks/pre-commit must use LF line endings');
+  if (process.platform !== 'win32') {
+    const mode = fs.statSync(HOOK_SRC).mode;
+    assert.ok((mode & 0o111) !== 0, '.githooks/pre-commit must be executable');
+  }
+
+  const gitattributes = fs.readFileSync(path.join(ROOT, '.gitattributes'), 'utf8');
+  assert.ok(
+    gitattributes.includes('.githooks/* text eol=lf'),
+    '.gitattributes must enforce LF line endings for .githooks/*'
+  );
+
+  assert.equal(typeof PKG.scripts.prepare, 'string', 'package.json must define a prepare script');
+
+  // Running prepare outside a git worktree must exit 0.
+  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arribo-nogit-'));
+  try {
+    const res = run('sh', ['-c', PKG.scripts.prepare], { cwd: nonGitDir });
+    assert.equal(res.status, 0, `prepare outside git repo should exit 0, got ${res.status}: ${res.stderr}`);
+  } finally {
+    fs.rmSync(nonGitDir, { recursive: true, force: true });
+  }
+
+  // Running prepare when git is absent from PATH must exit 0.
+  const nodeOnlyPath = path.dirname(process.execPath);
+  const resNoGit = run(process.execPath, ['-e', PKG.scripts.prepare.replace(/^node -e "/, '').replace(/"$/, '').replace(/\\"/g, '"')], {
+    cwd: ROOT,
+    env: { ...process.env, PATH: nodeOnlyPath }
+  });
+  assert.equal(resNoGit.status, 0, `prepare without git on PATH should exit 0, got ${resNoGit.status}: ${resNoGit.stderr}`);
+}
+
+// 2. End-to-end Git hook tests (run when git is available).
+if (!hasCommand('git')) {
+  console.log('githooks_test: git not installed; static and git-less prepare checks passed.');
+  process.exit(0);
+}
+
+const repoDir = createTempRepo();
+const cleanupDirs = [repoDir];
+
+try {
+  // 2a. prepare sets core.hooksPath to .githooks inside a git worktree.
+  {
+    const res = run('sh', ['-c', PKG.scripts.prepare], { cwd: repoDir });
+    assert.equal(res.status, 0, `prepare inside git repo failed: ${res.stderr}`);
+    const hooksPath = run('git', ['config', '--get', 'core.hooksPath'], { cwd: repoDir });
+    assert.equal(hooksPath.status, 0);
+    assert.equal(hooksPath.stdout.trim(), '.githooks');
+  }
+
+  // 2b. Unformatted Go file fails with file path and gofmt -w hint; formatted passes.
+  if (hasCommand('gofmt')) {
+    writeFile(path.join(repoDir, 'app', 'sample.go'), 'package main\nfunc main(){println("hi")}\n');
+    run('git', ['add', 'app/sample.go'], { cwd: repoDir });
+    const badGo = run('git', ['commit', '-m', 'unformatted go'], { cwd: repoDir });
+    assert.notEqual(badGo.status, 0, 'unformatted Go file should block commit');
+    const out = badGo.stdout + badGo.stderr;
+    assert.ok(out.includes('app/sample.go'), `expected app/sample.go in output: ${out}`);
+    assert.ok(out.includes('gofmt -w'), `expected gofmt -w hint in output: ${out}`);
+
+    writeFile(path.join(repoDir, 'app', 'sample.go'), 'package main\n\nfunc main() { println("hi") }\n');
+    run('git', ['add', 'app/sample.go'], { cwd: repoDir });
+    const goodGo = run('git', ['commit', '-m', 'formatted go'], { cwd: repoDir });
+    assert.equal(goodGo.status, 0, `formatted Go file should pass: ${goodGo.stdout}${goodGo.stderr}`);
+  }
+
+  // 2c. Docker fallback when host gofmt is absent.
+  {
+    const fakeBin = createMinimalBinDir(['git', 'sh', 'printf', 'env']);
+    cleanupDirs.push(fakeBin);
+    const dockerLog = path.join(fakeBin, 'docker.log');
+    const fakeDocker = path.join(fakeBin, 'docker');
+    writeFile(
+      fakeDocker,
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$*" >> "${dockerLog}"`,
+        'if [ "${FAKE_GOFMT_UNFORMATTED:-0}" = "1" ]; then',
+        '  echo "app/docker_test.go"',
+        'fi',
+        'exit 0'
+      ].join('\n') + '\n'
+    );
+    fs.chmodSync(fakeDocker, 0o755);
+
+    writeFile(path.join(repoDir, 'app', 'docker_test.go'), 'package main\n');
+    run('git', ['add', 'app/docker_test.go'], { cwd: repoDir });
+
+    const failDocker = run('git', ['commit', '-m', 'docker gofmt fail'], {
+      cwd: repoDir,
+      env: { ...process.env, PATH: fakeBin, FAKE_GOFMT_UNFORMATTED: '1' }
+    });
+    assert.notEqual(failDocker.status, 0, 'docker fallback should block unformatted Go');
+    assert.ok(
+      (failDocker.stdout + failDocker.stderr).includes('app/docker_test.go'),
+      'docker fallback should print unformatted file path'
+    );
+    const logged = fs.readFileSync(dockerLog, 'utf8');
+    assert.ok(logged.includes('golang:1.26-alpine gofmt -l app/docker_test.go'), `unexpected docker args: ${logged}`);
+
+    const passDocker = run('git', ['commit', '-m', 'docker gofmt pass'], {
+      cwd: repoDir,
+      env: { ...process.env, PATH: fakeBin, FAKE_GOFMT_UNFORMATTED: '0' }
+    });
+    assert.equal(passDocker.status, 0, `docker fallback should pass formatted Go: ${passDocker.stdout}${passDocker.stderr}`);
+  }
+
+  // 2d. Missing both host tool and docker exits non-zero with explicit error.
+  {
+    const noToolsBin = createMinimalBinDir(['git', 'sh', 'printf']);
+    cleanupDirs.push(noToolsBin);
+
+    writeFile(path.join(repoDir, 'app', 'missing_tool.go'), 'package main\n');
+    run('git', ['add', 'app/missing_tool.go'], { cwd: repoDir });
+    const noGo = run('git', ['commit', '-m', 'no go toolchain'], {
+      cwd: repoDir,
+      env: { ...process.env, PATH: noToolsBin }
+    });
+    assert.notEqual(noGo.status, 0, 'missing gofmt and docker must fail');
+    assert.ok(
+      (noGo.stdout + noGo.stderr).includes("neither 'gofmt' nor 'docker'"),
+      `expected missing gofmt/docker error: ${noGo.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'app/missing_tool.go'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'app', 'missing_tool.go'));
+
+    writeFile(path.join(repoDir, 'README.md'), '# Updated\n');
+    run('git', ['add', 'README.md'], { cwd: repoDir });
+    const noNode = run('git', ['commit', '-m', 'no node toolchain'], {
+      cwd: repoDir,
+      env: { ...process.env, PATH: noToolsBin }
+    });
+    assert.notEqual(noNode.status, 0, 'missing node and docker must fail');
+    assert.ok(
+      (noNode.stdout + noNode.stderr).includes("neither 'node' nor 'docker'"),
+      `expected missing node/docker error: ${noNode.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'README.md'], { cwd: repoDir });
+    run('git', ['checkout', '--', 'README.md'], { cwd: repoDir });
+  }
+
+  // 2e. JS syntax error fails.
+  {
+    writeFile(path.join(repoDir, 'public', 'js', 'bad_syntax.js'), 'function broken( {\n');
+    run('git', ['add', 'public/js/bad_syntax.js'], { cwd: repoDir });
+    const badSyntax = run('git', ['commit', '-m', 'js syntax error'], { cwd: repoDir });
+    assert.notEqual(badSyntax.status, 0, 'JS syntax error should block commit');
+    assert.ok(
+      (badSyntax.stdout + badSyntax.stderr).includes('Syntax Error'),
+      `expected syntax error output: ${badSyntax.stdout}${badSyntax.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'public/js/bad_syntax.js'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'public', 'js', 'bad_syntax.js'));
+  }
+
+  // 2f. JS ESLint correctness error fails; valid JS passes.
+  {
+    writeFile(path.join(repoDir, 'public', 'js', 'bad_lint.js'), 'const x = 1;\nx = 2;\n');
+    run('git', ['add', 'public/js/bad_lint.js'], { cwd: repoDir });
+    const badLint = run('git', ['commit', '-m', 'js eslint error'], { cwd: repoDir });
+    assert.notEqual(badLint.status, 0, 'JS ESLint error should block commit');
+    assert.ok(
+      (badLint.stdout + badLint.stderr).includes('no-const-assign'),
+      `expected no-const-assign in output: ${badLint.stdout}${badLint.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'public/js/bad_lint.js'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'public', 'js', 'bad_lint.js'));
+
+    writeFile(path.join(repoDir, 'public', 'js', 'good.js'), 'window.arriboHookTest = 1;\n');
+    run('git', ['add', 'public/js/good.js'], { cwd: repoDir });
+    const goodJs = run('git', ['commit', '-m', 'valid js'], { cwd: repoDir });
+    assert.equal(goodJs.status, 0, `valid JS should pass: ${goodJs.stdout}${goodJs.stderr}`);
+  }
+
+  // 2g. Broken relative link in AGENTS.md fails with docs_check.js output; valid link passes.
+  {
+    writeFile(path.join(repoDir, 'AGENTS.md'), '# AGENTS\nSee [missing](does_not_exist.md).\n');
+    run('git', ['add', 'AGENTS.md'], { cwd: repoDir });
+    const badDocs = run('git', ['commit', '-m', 'broken docs link'], { cwd: repoDir });
+    assert.notEqual(badDocs.status, 0, 'broken link in AGENTS.md should block commit');
+    assert.ok(
+      (badDocs.stdout + badDocs.stderr).includes('Missing link: does_not_exist.md'),
+      `expected docs_check output: ${badDocs.stdout}${badDocs.stderr}`
+    );
+
+    writeFile(path.join(repoDir, 'AGENTS.md'), '# AGENTS\nSee [readme](README.md).\n');
+    run('git', ['add', 'AGENTS.md'], { cwd: repoDir });
+    const goodDocs = run('git', ['commit', '-m', 'valid docs link'], { cwd: repoDir });
+    assert.equal(goodDocs.status, 0, `valid AGENTS.md should pass: ${goodDocs.stdout}${goodDocs.stderr}`);
+  }
+
+  console.log('githooks_test: all checks passed.');
+} finally {
+  for (const d of cleanupDirs) {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+}
