@@ -16,6 +16,7 @@ package main
 import (
 	"errors"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -50,131 +51,248 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 		}
 		return jsRound(jsNumber(part)*1000/n) / 10
 	}
+	type netAgg struct {
+		visits   float64
+		delaySum float64
+		maxDelay float64
+		hasMax   bool
+		early    float64
+		onTime   float64
+		late     float64
+		severe   float64
+	}
+	addNet := func(a *netAgg, visits, delaySum, maxDelay, early, onTime, late, severe float64, hasMax bool) {
+		a.visits += visits
+		a.delaySum += delaySum
+		if hasMax && (!a.hasMax || maxDelay > a.maxDelay) {
+			a.maxDelay = maxDelay
+			a.hasMax = true
+		}
+		a.early += early
+		a.onTime += onTime
+		a.late += late
+		a.severe += severe
+	}
+	type stopKey struct{ line, stop string }
+	type netStopAgg struct {
+		line   string
+		stop   string
+		agg    netAgg
+		byHour map[int]*netAgg
+	}
+	type netOpAgg struct {
+		total netAgg
+		lines map[string]*netAgg
+		stops map[stopKey]*netStopAgg
+		hours [24]*netAgg
+	}
+
+	opAggs := map[string]*netOpAgg{}
+	if len(reportOperators) > 0 {
+		var onTimeCases, lateCases strings.Builder
+		var args []any
+		placeholders := make([]string, len(reportOperators))
+		for _, op := range reportOperators {
+			onTimeCases.WriteString(" WHEN ? THEN (CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END)")
+			args = append(args, op.ID, op.OnTimeMaxMins)
+		}
+		for _, op := range reportOperators {
+			lateCases.WriteString(" WHEN ? THEN (CASE WHEN delay_mins > ? THEN 1 ELSE 0 END)")
+			args = append(args, op.ID, op.OnTimeMaxMins)
+		}
+		args = append(args, railSevereLateMins)
+		for i, op := range reportOperators {
+			placeholders[i] = "?"
+			args = append(args, op.ID)
+			opAggs[op.ID] = &netOpAgg{
+				lines: map[string]*netAgg{},
+				stops: map[stopKey]*netStopAgg{},
+			}
+		}
+		args = append(args, cutoff)
+
+		q := `SELECT agency_id, line_code, stop_name, madrid_hour(last_ts) AS hour,
+		    COUNT(*) AS visits, SUM(delay_mins) AS delaySum, MAX(delay_mins) AS maxDelay,
+		    SUM(CASE WHEN delay_mins < -1 THEN 1 ELSE 0 END) AS early,
+		    SUM(CASE agency_id` + onTimeCases.String() + ` ELSE 0 END) AS onTime,
+		    SUM(CASE agency_id` + lateCases.String() + ` ELSE 0 END) AS late,
+		    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS severe
+		  FROM stop_visits
+		  WHERE agency_id IN (` + strings.Join(placeholders, ", ") + `) AND last_ts >= ?
+		  GROUP BY agency_id, line_code, stop_name, hour`
+		err := h.each(q, args, func(_ []string, vals []any) bool {
+			agID := jsString(vals[0])
+			oa := opAggs[agID]
+			if oa == nil {
+				return true
+			}
+			line := jsString(vals[1])
+			stop := jsString(vals[2])
+			hr := int(jsNumber(vals[3]))
+			visits := jsNumber(or(vals[4], 0.0))
+			delaySum := jsNumber(or(vals[5], 0.0))
+			hasMax := !isNullish(vals[6])
+			maxDelay := jsNumber(or(vals[6], 0.0))
+			early := jsNumber(or(vals[7], 0.0))
+			onTime := jsNumber(or(vals[8], 0.0))
+			late := jsNumber(or(vals[9], 0.0))
+			severe := jsNumber(or(vals[10], 0.0))
+
+			addNet(&oa.total, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+
+			la := oa.lines[line]
+			if la == nil {
+				la = &netAgg{}
+				oa.lines[line] = la
+			}
+			addNet(la, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+
+			sk := stopKey{line, stop}
+			sa := oa.stops[sk]
+			if sa == nil {
+				sa = &netStopAgg{line: line, stop: stop, byHour: map[int]*netAgg{}}
+				oa.stops[sk] = sa
+			}
+			addNet(&sa.agg, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+			if hr >= 0 && hr < 24 {
+				sha := sa.byHour[hr]
+				if sha == nil {
+					sha = &netAgg{}
+					sa.byHour[hr] = sha
+				}
+				addNet(sha, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+
+				ha := oa.hours[hr]
+				if ha == nil {
+					ha = &netAgg{}
+					oa.hours[hr] = ha
+				}
+				addNet(ha, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+			}
+			return true
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	ops := []any{}
 	for _, op := range reportOperators {
 		on := op.OnTimeMaxMins
-		counts := `COUNT(*) AS visits, AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
-		  SUM(CASE WHEN delay_mins < -1 THEN 1 ELSE 0 END) AS early,
-		  SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime,
-		  SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS late,
-		  SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS severe`
-		sum, err := h.get(`SELECT `+counts+`, COUNT(DISTINCT line_code) AS lines
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?`, on, on, railSevereLateMins, op.ID, cutoff)
-		if err != nil {
-			return nil, err
+		oa := opAggs[op.ID]
+		visits := oa.total.visits
+		var totalAvg, totalMax any
+		if visits > 0 {
+			totalAvg = round1(oa.total.delaySum / visits)
+			if oa.total.hasMax {
+				totalMax = oa.total.maxDelay
+			}
 		}
-		visits := jsNumber(field(sum, "visits"))
 		stats := O(
 			"agency", op.Name, "agencyId", op.ID, "mode", op.Mode,
 			"totalVisits", visits, "totalSamples", visits,
-			"linesCount", jsNumber(field(sum, "lines")),
-			"avgDelay", round1(field(sum, "avgDelay")), "maxDelay", field(sum, "maxDelay"),
-			"onTimePct", pct(field(sum, "onTime"), visits),
-			"earlyPct", pct(field(sum, "early"), visits),
-			"latePct", pct(field(sum, "late"), visits),
-			"severeLatePct", pct(field(sum, "severe"), visits),
+			"linesCount", float64(len(oa.lines)),
+			"avgDelay", totalAvg, "maxDelay", totalMax,
+			"onTimePct", pct(oa.total.onTime, visits),
+			"earlyPct", pct(oa.total.early, visits),
+			"latePct", pct(oa.total.late, visits),
+			"severeLatePct", pct(oa.total.severe, visits),
 		)
 
-		lineRows, err := h.all(`SELECT line_code AS line, `+counts+`
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
-		  GROUP BY line_code ORDER BY AVG(delay_mins) DESC`, on, on, railSevereLateMins, op.ID, cutoff)
-		if err != nil {
-			return nil, err
+		type lineEntry struct {
+			code string
+			agg  *netAgg
 		}
+		lineEntries := make([]lineEntry, 0, len(oa.lines))
+		for code, la := range oa.lines {
+			lineEntries = append(lineEntries, lineEntry{code: code, agg: la})
+		}
+		sort.Slice(lineEntries, func(i, j int) bool {
+			ai := lineEntries[i].agg.delaySum / lineEntries[i].agg.visits
+			aj := lineEntries[j].agg.delaySum / lineEntries[j].agg.visits
+			if ai != aj {
+				return ai > aj
+			}
+			return lineEntries[i].code < lineEntries[j].code
+		})
 		cancelled, cancelledByLine := h.railCancelCounts(op.ID, cutoff, float64(nowMs()))
 		stats.Set("cancelled", cancelled)
-		lines := make([]any, 0, len(lineRows))
-		for _, r := range lineRows {
-			n := r.Get("visits")
+		lines := make([]any, 0, len(lineEntries))
+		for _, le := range lineEntries {
+			n := le.agg.visits
+			var maxD any
+			if le.agg.hasMax {
+				maxD = le.agg.maxDelay
+			}
 			lines = append(lines, O(
-				"cancelled", cancelledByLine[jsString(r.Get("line"))],
-				"lineCode", r.Get("line"), "agency", op.ShortName, "agencyId", op.ID,
+				"cancelled", cancelledByLine[le.code],
+				"lineCode", le.code, "agency", op.ShortName, "agencyId", op.ID,
 				"visitCount", n, "sampleCount", n,
-				"avgDelay", round1(r.Get("avgDelay")), "maxDelay", r.Get("maxDelay"),
-				"onTimePercentage", pct(r.Get("onTime"), n),
-				"earlyPercentage", pct(r.Get("early"), n),
-				"latePercentage", pct(r.Get("late"), n),
+				"avgDelay", round1(le.agg.delaySum/n), "maxDelay", maxD,
+				"onTimePercentage", pct(le.agg.onTime, n),
+				"earlyPercentage", pct(le.agg.early, n),
+				"latePercentage", pct(le.agg.late, n),
 			))
 		}
 
-		stopRows, err := h.all(`SELECT stop_name AS stop, line_code AS line, COUNT(*) AS visits,
-		    AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
-		    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS severe
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
-		  GROUP BY line_code, stop_name HAVING COUNT(*) >= ?
-		  ORDER BY AVG(delay_mins) DESC, MAX(delay_mins) DESC, line_code, stop_name LIMIT ?`,
-			railSevereLateMins, op.ID, cutoff, railNetworkMinVisits, railNetworkStops)
-		if err != nil {
-			return nil, err
+		stopEntries := make([]*netStopAgg, 0, len(oa.stops))
+		for _, sa := range oa.stops {
+			if sa.agg.visits >= railNetworkMinVisits {
+				stopEntries = append(stopEntries, sa)
+			}
 		}
-		type stopKey struct{ line, stop string }
-		kept := map[stopKey]*Obj{}
-		stops := make([]any, 0, len(stopRows))
-		for _, r := range stopRows {
-			n := r.Get("visits")
-			avg := round1(r.Get("avgDelay"))
-			severe := pct(r.Get("severe"), n)
+		sort.Slice(stopEntries, func(i, j int) bool {
+			ai := stopEntries[i].agg.delaySum / stopEntries[i].agg.visits
+			aj := stopEntries[j].agg.delaySum / stopEntries[j].agg.visits
+			if ai != aj {
+				return ai > aj
+			}
+			if stopEntries[i].agg.maxDelay != stopEntries[j].agg.maxDelay {
+				return stopEntries[i].agg.maxDelay > stopEntries[j].agg.maxDelay
+			}
+			if stopEntries[i].line != stopEntries[j].line {
+				return stopEntries[i].line < stopEntries[j].line
+			}
+			return stopEntries[i].stop < stopEntries[j].stop
+		})
+		if len(stopEntries) > railNetworkStops {
+			stopEntries = stopEntries[:railNetworkStops]
+		}
+		stops := make([]any, 0, len(stopEntries))
+		for _, sa := range stopEntries {
+			n := sa.agg.visits
+			avg := round1(sa.agg.delaySum / n)
+			severe := pct(sa.agg.severe, n)
+			var maxD any
+			if sa.agg.hasMax {
+				maxD = sa.agg.maxDelay
+			}
+			row := make([]any, 0, 24)
+			for hr := 0; hr < 24; hr++ {
+				cell := O("hour", padStart(numToString(float64(hr)), 2, "0"), "sampleCount", 0.0, "avgDelay", nil, "maxDelay", nil, "severeLatePct", nil)
+				if c := sa.byHour[hr]; c != nil {
+					var cMax any
+					if c.hasMax {
+						cMax = c.maxDelay
+					}
+					cell.Set("sampleCount", c.visits)
+					cell.Set("avgDelay", round1(c.delaySum/c.visits))
+					cell.Set("maxDelay", cMax)
+					cell.Set("severeLatePct", pct(c.severe, c.visits))
+				}
+				row = append(row, cell)
+			}
 			o := O(
-				"stopId", r.Get("stop"), "stopName", r.Get("stop"), "lineCode", r.Get("line"),
+				"stopId", sa.stop, "stopName", sa.stop, "lineCode", sa.line,
 				"agency", op.ShortName, "agencyId", op.ID,
 				"arrivalCount", n, "visitCount", n, "sampleCount", n,
-				"avgDelay", avg, "maxDelay", r.Get("maxDelay"), "severeLatePct", severe,
+				"avgDelay", avg, "maxDelay", maxD, "severeLatePct", severe,
 				"isBottleneck", jsNumber(avg) >= railBottleneckAvgMins || jsNumber(severe) >= railBottleneckSevere,
+				"hourly", row,
 			)
-			kept[stopKey{jsString(r.Get("line")), jsString(r.Get("stop"))}] = o
 			stops = append(stops, o)
 		}
-		// Per-hour cells for the kept stations (the heatmap).
-		hourly := map[stopKey][]any{}
-		if len(kept) > 0 {
-			cells, err := h.all(`SELECT stop_name AS stop, line_code AS line, madrid_hour(last_ts) AS hour,
-			    COUNT(*) AS visits, AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
-			    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS severe
-			  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
-			  GROUP BY line_code, stop_name, madrid_hour(last_ts)`, railSevereLateMins, op.ID, cutoff)
-			if err != nil {
-				return nil, err
-			}
-			byKey := map[stopKey]map[int]*Obj{}
-			for _, c := range cells {
-				k := stopKey{jsString(c.Get("line")), jsString(c.Get("stop"))}
-				if kept[k] == nil {
-					continue
-				}
-				if byKey[k] == nil {
-					byKey[k] = map[int]*Obj{}
-				}
-				byKey[k][int(jsNumber(c.Get("hour")))] = c
-			}
-			for k, m := range byKey {
-				row := make([]any, 0, 24)
-				for hr := 0; hr < 24; hr++ {
-					cell := O("hour", padStart(numToString(float64(hr)), 2, "0"), "sampleCount", 0.0, "avgDelay", nil, "maxDelay", nil, "severeLatePct", nil)
-					if c := m[hr]; c != nil {
-						cell.Set("sampleCount", c.Get("visits"))
-						cell.Set("avgDelay", round1(c.Get("avgDelay")))
-						cell.Set("maxDelay", c.Get("maxDelay"))
-						cell.Set("severeLatePct", pct(c.Get("severe"), c.Get("visits")))
-					}
-					row = append(row, cell)
-				}
-				hourly[k] = row
-			}
-		}
-		for k, o := range kept {
-			o.Set("hourly", hourly[k])
-		}
 
-		hourRows, err := h.all(`SELECT madrid_hour(last_ts) AS hour, `+counts+`
-		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
-		  GROUP BY madrid_hour(last_ts)`, on, on, railSevereLateMins, op.ID, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		byHour := map[int]*Obj{}
-		for _, r := range hourRows {
-			byHour[int(jsNumber(r.Get("hour")))] = r
-		}
 		hours24 := make([]any, 0, 24)
 		for hr := 0; hr < 24; hr++ {
 			hh := padStart(numToString(float64(hr)), 2, "0")
@@ -182,16 +300,20 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 			o := O("hour", hh, "timeWindow", hh+":00 - "+next+":00", "visitCount", 0.0, "sampleCount", 0.0,
 				"avgDelay", nil, "maxDelay", nil, "onTimePercentage", nil, "earlyPercentage", nil,
 				"latePercentage", nil, "severeLatePercentage", nil)
-			if r := byHour[hr]; r != nil {
-				n := r.Get("visits")
+			if r := oa.hours[hr]; r != nil {
+				n := r.visits
+				var hMax any
+				if r.hasMax {
+					hMax = r.maxDelay
+				}
 				o.Set("visitCount", n)
 				o.Set("sampleCount", n)
-				o.Set("avgDelay", round1(r.Get("avgDelay")))
-				o.Set("maxDelay", r.Get("maxDelay"))
-				o.Set("onTimePercentage", pct(r.Get("onTime"), n))
-				o.Set("earlyPercentage", pct(r.Get("early"), n))
-				o.Set("latePercentage", pct(r.Get("late"), n))
-				o.Set("severeLatePercentage", pct(r.Get("severe"), n))
+				o.Set("avgDelay", round1(r.delaySum/n))
+				o.Set("maxDelay", hMax)
+				o.Set("onTimePercentage", pct(r.onTime, n))
+				o.Set("earlyPercentage", pct(r.early, n))
+				o.Set("latePercentage", pct(r.late, n))
+				o.Set("severeLatePercentage", pct(r.severe, n))
 			}
 			hours24 = append(hours24, o)
 		}

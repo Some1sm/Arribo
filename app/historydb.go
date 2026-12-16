@@ -230,6 +230,7 @@ type HistoryDB struct {
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
 	lastWriteErrMs         atomic.Int64
+	queryHook              func(q string)
 }
 
 func (h *HistoryDB) logWriteErr(op string, err error) {
@@ -950,6 +951,9 @@ func bindArgs(args []any) ([]any, error) {
 const historyDBQueryTimeout = 30 * time.Second
 
 func (h *HistoryDB) exec(q string, args ...any) error {
+	if h.queryHook != nil {
+		h.queryHook(q)
+	}
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
@@ -963,6 +967,9 @@ func (h *HistoryDB) exec(q string, args ...any) error {
 type runResult struct{ changes, lastID float64 }
 
 func (h *HistoryDB) run(q string, args ...any) (runResult, error) {
+	if h.queryHook != nil {
+		h.queryHook(q)
+	}
 	b, err := bindArgs(args)
 	if err != nil {
 		return runResult{}, err
@@ -1029,6 +1036,9 @@ func (h *HistoryDB) rows(q string, max int, args ...any) ([]*Obj, error) {
 // until fn returns false; vals is reused between calls. It lets a large
 // result be reduced as it is read instead of being held as objects.
 func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
+	if h.queryHook != nil {
+		h.queryHook(q)
+	}
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
