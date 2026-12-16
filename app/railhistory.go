@@ -162,7 +162,7 @@ func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64) error {
 		if _, err := h.run(`INSERT INTO rail_hourly_stats
 		    (agency_id, line_code, date_hour, visits, delay_sum, max_delay, early, on_time, late15, late30, late60, late_over60, first_ts)
 		  SELECT agency_id, line_code, substr(madrid_datetime(last_ts), 1, 13) || ':00' AS date_hour, `+cols+`
-		  FROM stop_visits WHERE id > ? AND id <= ? AND agency_id IN `+in+`
+		  FROM stop_visits WHERE id > ? AND id <= ? AND agency_id IN `+in+` AND `+validDelaySQL+`
 		  GROUP BY agency_id, line_code, date_hour
 		  ON CONFLICT(agency_id, line_code, date_hour) DO UPDATE SET `+railCountersUpsert, from, to); err != nil {
 			return err
@@ -170,7 +170,7 @@ func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64) error {
 		if _, err := h.run(`INSERT INTO rail_daily_station_stats
 		    (agency_id, line_code, stop_name, service_date, visits, delay_sum, max_delay, early, on_time, late15, late30, late60, late_over60, first_ts)
 		  SELECT agency_id, line_code, stop_name, substr(madrid_datetime(last_ts), 1, 10) AS service_date, `+cols+`
-		  FROM stop_visits WHERE id > ? AND id <= ? AND agency_id IN `+in+`
+		  FROM stop_visits WHERE id > ? AND id <= ? AND agency_id IN `+in+` AND `+validDelaySQL+`
 		  GROUP BY agency_id, line_code, stop_name, service_date
 		  ON CONFLICT(agency_id, line_code, stop_name, service_date) DO UPDATE SET `+railCountersUpsert, from, to); err != nil {
 			return err

@@ -152,3 +152,69 @@ func TestRailHistoryDaily(t *testing.T) {
 		t.Error("unknown operator accepted")
 	}
 }
+
+// TestRailHistoryExcludesSentinelDelays verifies that foldRailChunk excludes
+// sentinel rows (delay_mins <= -15) from both rail_hourly_stats and
+// rail_daily_station_stats and preserves bucket-sum conservation.
+func TestRailHistoryExcludesSentinelDelays(t *testing.T) {
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("init")
+	}
+	defer h.close()
+
+	now := float64(nowMs())
+	ts := now - 120000
+	insertVisit := func(agency, veh, line, stop string, delay float64) {
+		h.writeMu.Lock()
+		defer h.writeMu.Unlock()
+		if _, err := h.run(`
+			INSERT INTO stop_visits
+			  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+			VALUES (?, ?, '', ?, ?, ?, ?, 1, ?, 'rail')`,
+			veh, line, stop, ts, ts, delay, agency); err != nil {
+			t.Fatalf("insert stop_visit: %v", err)
+		}
+	}
+
+	// Valid visits: -4 (early), 0 (on_time), 5 (on_time), 10 (late15), 25 (late30)
+	// => 5 visits, delay_sum=36, max_delay=25, early=1, on_time=2, late15=1, late30=1.
+	for i, d := range []float64{-4, 0, 5, 10, 25} {
+		insertVisit("renfe_rodalies", "v"+numToString(float64(i)), "R1", "Mataró", d)
+	}
+	// Sentinel visits at boundary (-15) and extreme (-120) in same bucket and sentinel-only bucket.
+	insertVisit("renfe_rodalies", "s1", "R1", "Mataró", -15)
+	insertVisit("renfe_rodalies", "s2", "R1", "Mataró", -120)
+	insertVisit("fgc", "fs1", "S1", "Sarrià", -15)
+	insertVisit("fgc", "fs2", "S1", "Sarrià", -60)
+
+	if _, err := h.aggregateRailHistory(); err != nil {
+		t.Fatalf("aggregateRailHistory: %v", err)
+	}
+
+	for _, tbl := range []string{"rail_hourly_stats", "rail_daily_station_stats"} {
+		r, err := h.get(`SELECT SUM(visits) AS visits, SUM(delay_sum) AS delay_sum, MAX(max_delay) AS max_delay,
+		  SUM(early) AS early, SUM(on_time) AS on_time, SUM(late15) AS late15, SUM(late30) AS late30,
+		  SUM(late60) AS late60, SUM(late_over60) AS late_over60 FROM ` + tbl + ` WHERE agency_id = 'renfe_rodalies'`)
+		if err != nil {
+			t.Fatalf("%s query: %v", tbl, err)
+		}
+		if r.Num("visits") != 5 || r.Num("delay_sum") != 36 || r.Num("max_delay") != 25 ||
+			r.Num("early") != 1 || r.Num("on_time") != 2 || r.Num("late15") != 1 || r.Num("late30") != 1 ||
+			r.Num("late60") != 0 || r.Num("late_over60") != 0 {
+			t.Errorf("%s renfe_rodalies mismatch: %s", tbl, toJSON(r))
+		}
+		sum := r.Num("early") + r.Num("on_time") + r.Num("late15") + r.Num("late30") + r.Num("late60") + r.Num("late_over60")
+		if sum != r.Num("visits") {
+			t.Errorf("%s bucket sum %v != visits %v", tbl, sum, r.Num("visits"))
+		}
+		fgcCount, err := h.get(`SELECT COUNT(*) AS n FROM ` + tbl + ` WHERE agency_id = 'fgc'`)
+		if err != nil {
+			t.Fatalf("%s fgc query: %v", tbl, err)
+		}
+		if fgcCount.Num("n") != 0 {
+			t.Errorf("%s created row for sentinel-only fgc visits: %s", tbl, toJSON(fgcCount))
+		}
+	}
+}
