@@ -599,87 +599,135 @@ func clampPct(n, total any) float64 {
 	return math.Max(0, math.Min(100, pctOf(n, total)))
 }
 
-func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
-	if isUndef(hoursBack) {
-		hoursBack = 24.0
+type lineStatsCandidates struct {
+	codeWithL       string
+	visitLineCodes  []string
+	logLineCodes    []string
+	logLineIDs      []string
+	hourlyLineCodes []string
+}
+
+func uniqueNonEmptyStrings(vals ...string) []string {
+	seen := make(map[string]struct{}, len(vals))
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
 	}
-	if isUndef(lineID) {
-		lineID = nil
+	return out
+}
+
+func inPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func buildLineStatsCandidates(lineCode, lineID any) lineStatsCandidates {
+	raw := jsTrim(jsString(or(lineCode, "")))
+	codeUpper := jsUpper(raw)
+	codeNoHyphen := reHyphenWS.ReplaceAllLiteralString(codeUpper, "")
+	codeWithL, codeWithoutL := "L"+codeUpper, codeUpper
+	if strings.HasPrefix(codeUpper, "L") {
+		codeWithL, codeWithoutL = codeUpper, codeUpper[1:]
 	}
-	if !h.ensureOpen() {
-		return noLineStatsDB()
+	noHyphenWithL, noHyphenWithoutL := "", ""
+	if codeNoHyphen != "" {
+		if strings.HasPrefix(codeNoHyphen, "L") {
+			noHyphenWithL, noHyphenWithoutL = codeNoHyphen, codeNoHyphen[1:]
+		} else {
+			noHyphenWithL, noHyphenWithoutL = "L"+codeNoHyphen, codeNoHyphen
+		}
 	}
-	res, err := func() (*Obj, error) {
-		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
-		raw := jsTrim(jsString(or(lineCode, "")))
-		codeUpper := jsUpper(raw)
-		codeNoHyphen := reHyphenWS.ReplaceAllLiteralString(codeUpper, "")
-		codeWithL, codeWithoutL := "L"+codeUpper, codeUpper
-		if strings.HasPrefix(codeUpper, "L") {
-			codeWithL, codeWithoutL = codeUpper, codeUpper[1:]
-		}
-		idUpper := codeUpper
-		if truthy(lineID) {
-			idUpper = jsTrim(jsUpper(jsString(lineID)))
-		}
-		idClean := reUpToUnderscore.ReplaceAllLiteralString(strings.Replace(idUpper, "CAT_GEN_", "", 1), "")
-		r, err := h.acquireReader()
-		if err != nil {
-			return nil, err
-		}
-		defer r.close()
-		service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: codeWithL})
-		if err != nil {
-			return nil, err
-		}
-		row, err := r.get(`
+	rawID := ""
+	idUpper := codeUpper
+	if truthy(lineID) {
+		rawID = jsTrim(jsString(lineID))
+		idUpper = jsUpper(rawID)
+	}
+	idClean := reUpToUnderscore.ReplaceAllLiteralString(strings.Replace(idUpper, "CAT_GEN_", "", 1), "")
+	visitCodes := uniqueNonEmptyStrings(codeUpper, codeNoHyphen, codeWithL, codeWithoutL, noHyphenWithL, noHyphenWithoutL)
+	logCodes := uniqueNonEmptyStrings(append(append([]string{}, visitCodes...), idClean)...)
+	logIDs := uniqueNonEmptyStrings(idUpper, codeUpper, rawID)
+	hourlyCodes := uniqueNonEmptyStrings(codeUpper, codeNoHyphen, codeWithL, noHyphenWithL)
+	return lineStatsCandidates{
+		codeWithL:       codeWithL,
+		visitLineCodes:  visitCodes,
+		logLineCodes:    logCodes,
+		logLineIDs:      logIDs,
+		hourlyLineCodes: hourlyCodes,
+	}
+}
+
+func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits string) (string, []any) {
+	sql := `
         SELECT
           'stop_visits' as src,
           COUNT(*) as totalVisits,
           SUM(sample_count) as totalSamples,
           AVG(delay_mins) as avgDelayMins,
           MAX(delay_mins) as maxDelayMins,
-          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
           SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM stop_visits
-        WHERE (
-          line_code = ?
-          OR line_code = ?
-          OR line_code = ?
-          OR line_code = ?
-          OR UPPER(REPLACE(REPLACE(line_code, '-', ''), '_', '')) = ?
-        ) AND last_ts >= ? AND `+validDelaySQL+mataroAgencySQL+service.visits+`
-        HAVING COUNT(*) > 0
-        UNION ALL
+        WHERE line_code IN (` + inPlaceholders(len(codes)) + `) AND last_ts >= ? AND ` + validDelaySQL + mataroAgencySQL + serviceVisits + `
+        HAVING COUNT(*) > 0`
+	args := append(stringsToAny(codes), cutoff)
+	return sql, args
+}
+
+func lineDelayStatsDelayLogsByCodeQuery(codes []string, cutoff float64, serviceLogs string) (string, []any) {
+	sql := `
         SELECT
           'delay_logs' as src,
           COUNT(*) as totalVisits,
           COUNT(*) as totalSamples,
           AVG(delay_mins) as avgDelayMins,
           MAX(delay_mins) as maxDelayMins,
-          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
           SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
+          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM delay_logs
-        WHERE (
-          line_code = ?
-          OR line_code = ?
-          OR line_code = ?
-          OR line_code = ?
-          OR line_code = ?
-          OR UPPER(line_id) = ?
-          OR UPPER(line_id) = ?
-          OR UPPER(REPLACE(REPLACE(line_code, '-', ''), '_', '')) = ?
-        ) AND timestamp >= ? AND `+validDelaySQL+service.logs+`
-        HAVING COUNT(*) > 0
-        UNION ALL
+        WHERE line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
+        HAVING COUNT(*) > 0`
+	args := append(stringsToAny(codes), cutoff)
+	return sql, args
+}
+
+func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff float64, serviceLogs string) (string, []any) {
+	sql := `
+        SELECT
+          'delay_logs' as src,
+          COUNT(*) as totalVisits,
+          COUNT(*) as totalSamples,
+          AVG(delay_mins) as avgDelayMins,
+          MAX(delay_mins) as maxDelayMins,
+          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
+          0 as legacyHours
+        FROM delay_logs
+        WHERE line_id IN (` + inPlaceholders(len(ids)) + `) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
+        HAVING COUNT(*) > 0`
+	args := append(stringsToAny(ids), cutoff)
+	return sql, args
+}
+
+func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []any) {
+	sql := `
         SELECT
           'hourly_visits' as src,
           SUM(visit_count) as totalVisits,
@@ -695,9 +743,17 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           NULL as severeLateCount,
           0 as legacyHours
         FROM hourly_line_visit_stats
-        WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?
-        HAVING SUM(visit_count) > 0
-        UNION ALL
+        WHERE agency_id = ? AND line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ?
+        HAVING SUM(visit_count) > 0`
+	args := make([]any, 0, len(codes)+2)
+	args = append(args, mataroAgency.ID)
+	args = append(args, stringsToAny(codes)...)
+	args = append(args, cutoff)
+	return sql, args
+}
+
+func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []any) {
+	sql := `
         SELECT
           'hourly_logs' as src,
           SUM(sample_count) as totalVisits,
@@ -711,17 +767,72 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           NULL as severeLateCount,
           SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours
         FROM hourly_line_stats
-        WHERE agency_id = ? AND (line_code = ? OR line_code = ? OR line_code = ?) AND timestamp >= ?
-        HAVING SUM(sample_count) > 0
-        LIMIT 1
-      `,
-			codeUpper, codeNoHyphen, codeWithL, codeWithoutL, codeNoHyphen, cutoff,
-			codeUpper, codeNoHyphen, codeWithL, codeWithoutL, idClean, idUpper, codeUpper, codeNoHyphen, cutoff,
-			mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff,
-			mataroAgency.ID, codeUpper, codeNoHyphen, codeWithL, cutoff,
-		)
+        WHERE agency_id = ? AND line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ?
+        HAVING SUM(sample_count) > 0`
+	args := make([]any, 0, len(codes)+2)
+	args = append(args, mataroAgency.ID)
+	args = append(args, stringsToAny(codes)...)
+	args = append(args, cutoff)
+	return sql, args
+}
+
+func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
+	if isUndef(hoursBack) {
+		hoursBack = 24.0
+	}
+	if isUndef(lineID) {
+		lineID = nil
+	}
+	if !h.ensureOpen() {
+		return noLineStatsDB()
+	}
+	res, err := func() (*Obj, error) {
+		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
+		cand := buildLineStatsCandidates(lineCode, lineID)
+		r, err := h.acquireReader()
 		if err != nil {
 			return nil, err
+		}
+		defer r.close()
+		service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: cand.codeWithL})
+		if err != nil {
+			return nil, err
+		}
+		var row *Obj
+		if len(cand.visitLineCodes) > 0 {
+			q, args := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, service.visits)
+			row, err = r.get(q, args...)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if row == nil && len(cand.logLineCodes) > 0 {
+			q, args := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, service.logs)
+			row, err = r.get(q, args...)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if row == nil && len(cand.logLineIDs) > 0 {
+			q, args := lineDelayStatsDelayLogsByIDQuery(cand.logLineIDs, cutoff, service.logs)
+			row, err = r.get(q, args...)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if row == nil && len(cand.hourlyLineCodes) > 0 {
+			q, args := lineDelayStatsHourlyVisitsQuery(cand.hourlyLineCodes, cutoff)
+			row, err = r.get(q, args...)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if row == nil && len(cand.hourlyLineCodes) > 0 {
+			q, args := lineDelayStatsHourlyLogsQuery(cand.hourlyLineCodes, cutoff)
+			row, err = r.get(q, args...)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if row == nil {
 			return noLineStatsDB(), nil
