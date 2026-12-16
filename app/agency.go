@@ -298,10 +298,9 @@ func railCatalog() (lines []any, ops []any) {
 		)
 		// Additive, for operators without GPS: what their map shows.
 		switch info.ID {
-		case movAgencyID, gironaAgencyID, movLleidaAgencyID, reusAgencyID:
+		case movAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, reusAgencyID:
 			o.Set("positions", "estimated") // estimated from stop predictions
 		case tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID,
-			movCostaAgencyID, movTccAgencyID, movSarfaAgencyID,
 			emtTarragonaAgencyID, tusSabadellAgencyID, tmesaTerrassaAgencyID,
 			rubibusAgencyID, atmUrbanAgencyID:
 			o.Set("positions", "none") // predicted/scheduled departures only

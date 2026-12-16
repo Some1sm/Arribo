@@ -231,9 +231,15 @@ func liveDelayOperators() []operatorInfo {
 	gir.OnTimeMaxMins = liveDelayOnTimeMax
 	lle := movLleidaOperator
 	lle.OnTimeMaxMins = liveDelayOnTimeMax
+	sar := movSarfaOperator
+	sar.OnTimeMaxMins = liveDelayOnTimeMax
+	cos := movCostaOperator
+	cos.OnTimeMaxMins = liveDelayOnTimeMax
+	tcc := movTccOperator
+	tcc.OnTimeMaxMins = liveDelayOnTimeMax
 	reu := reusOperator
 	reu.OnTimeMaxMins = liveDelayOnTimeMax
-	return []operatorInfo{amb, tbx, tbs, sag, gir, lle, reu}
+	return []operatorInfo{amb, tbx, tbs, sag, gir, lle, sar, cos, tcc, reu}
 }
 
 func isLiveDelayOperator(agencyID string) (operatorInfo, bool) {
@@ -326,6 +332,9 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 		return true
 	}
 	if agencyID == movLleidaAgencyID && lleidaFleetLive.Load() != nil {
+		return true
+	}
+	if isMovNapLiveAgency(agencyID) && movNapFleetLive.Load() != nil {
 		return true
 	}
 	if agencyID == reusAgencyID && reusFleetLive.Load() != nil {

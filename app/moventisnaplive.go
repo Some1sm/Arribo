@@ -1,0 +1,916 @@
+package main
+
+// Live Moventis stop-prediction polling and position estimation for the
+// additional Moventis Catalonia NAP networks (ARRIBO_MOVENTIS_ALL=1):
+//   - moventis_sarfa (NAP 1576): 27 Girona / Costa Brava routes
+//   - moventis_costa (NAP 1577): 10 Blanes, Lloret, Tossa, Malgrat, Palafolls routes
+//   - moventis_tcc   (NAP 1580):  7 Sitges, Sant Sadurní d'Anoia, Garraf routes
+//
+// In all three NAP GTFS feeds, route_id equals Moventis ID_LINEA and stop_id
+// equals Moventis ID_PARADA, so we derive the line maps straight from rtCatalog
+// and poll /api/json/GetTiemposParada/ca/{stopID}/{movLineID}/0 through the
+// shared movLive polite rate-limiter (respecting Crawl-delay: 10 and adaptive
+// backoff). Bus positions are estimated from live ("real":"S") predictions
+// (noHistory: true) and surfaced on both the Catalonia map (/api/moventis) and
+// single-line / stop-departure views, plus in-memory /dades punctuality.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type movNapLiveCfg struct {
+	agencyID      string
+	agencyName    string
+	idPrefix      string
+	attribution   string
+	sourceTag     string
+	commercialKmh float64
+	dedupKm       float64
+	obsMaxAge     time.Duration
+	maxEtaSec     float64
+	maxHubs       int
+	defaultColor  string
+}
+
+const (
+	movSarfaAttribution = "Moventis Sarfa · Previsions en temps real (font no oficial)"
+	movCostaAttribution = "Moventis Costa · Previsions en temps real (font no oficial)"
+	movTccAttribution   = "Moventis TCC · Previsions en temps real (font no oficial)"
+
+	movNapCacheTTL    = 60 * time.Second
+	movNapCacheMax    = 512
+	movNapHubPollStep = 40 * time.Second
+)
+
+var movNapLiveCfgs = map[string]movNapLiveCfg{
+	movSarfaAgencyID: {
+		agencyID:      movSarfaAgencyID,
+		agencyName:    "Moventis Sarfa",
+		idPrefix:      "SARFA_BUS_",
+		attribution:   movSarfaAttribution,
+		sourceTag:     "moventis_sarfa_predictions",
+		commercialKmh: 42.0,
+		dedupKm:       1.2,
+		obsMaxAge:     18 * time.Minute,
+		maxEtaSec:     45 * 60,
+		maxHubs:       12,
+		defaultColor:  "#FF6B00",
+	},
+	movCostaAgencyID: {
+		agencyID:      movCostaAgencyID,
+		agencyName:    "Moventis Costa",
+		idPrefix:      "COSTA_BUS_",
+		attribution:   movCostaAttribution,
+		sourceTag:     "moventis_costa_predictions",
+		commercialKmh: 24.0,
+		dedupKm:       0.7,
+		obsMaxAge:     14 * time.Minute,
+		maxEtaSec:     35 * 60,
+		maxHubs:       6,
+		defaultColor:  "#FF6B00",
+	},
+	movTccAgencyID: {
+		agencyID:      movTccAgencyID,
+		agencyName:    "Moventis TCC",
+		idPrefix:      "TCC_BUS_",
+		attribution:   movTccAttribution,
+		sourceTag:     "moventis_tcc_predictions",
+		commercialKmh: 18.0,
+		dedupKm:       0.5,
+		obsMaxAge:     14 * time.Minute,
+		maxEtaSec:     30 * 60,
+		maxHubs:       5,
+		defaultColor:  "#FF6B00",
+	},
+}
+
+var movNapLiveOrder = []string{movSarfaAgencyID, movCostaAgencyID, movTccAgencyID}
+
+func isMovNapLiveAgency(id string) bool {
+	_, ok := movNapLiveCfgs[id]
+	return ok
+}
+
+type movNapArrival struct {
+	MovLineID int
+	LineCode  string
+	Headsign  string
+	EtaSec    float64
+	RealTime  bool
+}
+
+type movNapStopCacheEntry struct {
+	at       time.Time
+	arrivals []movNapArrival
+}
+
+var movNapStopCache = struct {
+	mu      sync.Mutex
+	entries map[string]movNapStopCacheEntry
+	until   time.Time
+}{entries: map[string]movNapStopCacheEntry{}}
+
+// movNapLineMaps builds movID->code and UPPER(code)->movID from a Moventis NAP
+// rtCatalogOp, where GTFS route_id is the numeric Moventis ID_LINEA.
+func movNapLineMaps(op *rtCatalogOp) (map[int]string, map[string]int) {
+	byID := map[int]string{}
+	byCode := map[string]int{}
+	if op == nil {
+		return byID, byCode
+	}
+	for _, r := range op.Lines {
+		if r.Code == "" {
+			continue
+		}
+		codeKey := strings.ToUpper(strings.TrimSpace(r.Code))
+		for _, rid := range r.RouteIDs {
+			id, err := strconv.Atoi(strings.TrimSpace(rid))
+			if err != nil || id <= 0 {
+				continue
+			}
+			byID[id] = r.Code
+			if byCode[codeKey] == 0 {
+				byCode[codeKey] = id
+			}
+		}
+	}
+	return byID, byCode
+}
+
+// parseMovNapStopTimes decodes Moventis GetTiemposParada JSON into raw arrivals
+// keyed by numeric idLinea, returning errMovThrottled on placeholder "A".
+func parseMovNapStopTimes(body []byte) ([]movNapArrival, error) {
+	var rows []struct {
+		IDLinea   any `json:"idLinea"`
+		Trayectos any `json:"trayectos"`
+	}
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return nil, err
+	}
+	var out []movNapArrival
+	throttled := false
+	for _, r := range rows {
+		if s, ok := r.IDLinea.(string); ok {
+			if strings.EqualFold(strings.TrimSpace(s), "A") {
+				throttled = true
+				continue
+			}
+		}
+		var movID int
+		switch v := r.IDLinea.(type) {
+		case float64:
+			movID = int(v)
+		case string:
+			movID, _ = strconv.Atoi(strings.TrimSpace(v))
+		}
+		if movID <= 0 {
+			continue
+		}
+		trMap, ok := r.Trayectos.(map[string]any)
+		if !ok {
+			continue
+		}
+		for headsign, rawList := range trMap {
+			list, ok := rawList.([]any)
+			if !ok {
+				continue
+			}
+			for _, item := range list {
+				obj, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				minStr, _ := obj["minutos"].(string)
+				realStr, _ := obj["real"].(string)
+				if strings.EqualFold(strings.TrimSpace(minStr), "A") || strings.EqualFold(strings.TrimSpace(realStr), "A") {
+					throttled = true
+					continue
+				}
+				etaSec, ok := parseMovDuration(minStr)
+				if !ok || etaSec < 0 || etaSec > 7200 {
+					continue
+				}
+				out = append(out, movNapArrival{
+					MovLineID: movID,
+					Headsign:  strings.TrimSpace(headsign),
+					EtaSec:    etaSec,
+					RealTime:  strings.EqualFold(strings.TrimSpace(realStr), "S"),
+				})
+			}
+		}
+	}
+	if throttled && len(out) == 0 {
+		return nil, errMovThrottled
+	}
+	return out, nil
+}
+
+func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, interactive bool, now time.Time) ([]movNapArrival, time.Time, bool) {
+	if stopID == "" || movLineID <= 0 {
+		return nil, time.Time{}, false
+	}
+	movNapStopCache.mu.Lock()
+	if e, hit := movNapStopCache.entries[stopID]; hit && now.Sub(e.at) <= movNapCacheTTL {
+		arr, at := e.arrivals, e.at
+		movNapStopCache.mu.Unlock()
+		return arr, at, true
+	}
+	movNapStopCache.mu.Unlock()
+
+	path := fmt.Sprintf("/api/json/GetTiemposParada/ca/%s/%d/0", stopID, movLineID)
+	var body []byte
+	var err error
+	if p := movLive.Load(); p != nil {
+		if interactive {
+			body, err = p.getInteractive(ctx, path)
+		} else {
+			body, err = p.get(ctx, path)
+		}
+		if err != nil {
+			return nil, time.Time{}, false
+		}
+	} else {
+		movNapStopCache.mu.Lock()
+		slot := movNapStopCache.until
+		nowWall := time.Now()
+		if nowWall.After(slot) {
+			slot = nowWall
+		}
+		movNapStopCache.until = slot.Add(movMinGap)
+		wait := slot.Sub(nowWall)
+		movNapStopCache.mu.Unlock()
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, time.Time{}, false
+			case <-time.After(wait):
+			}
+		}
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
+		if rerr != nil {
+			return nil, time.Time{}, false
+		}
+		req.Header.Set("User-Agent", movUserAgent)
+		req.Header.Set("Accept", "application/json")
+		resp, derr := movHTTP.Do(req)
+		if derr != nil {
+			return nil, time.Time{}, false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			wait := movBackoffMin
+			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+				if sec, serr := strconv.Atoi(ra); serr == nil && sec > 0 {
+					if d := time.Duration(sec) * time.Second; d > wait {
+						wait = d
+					}
+					if wait > movBackoffMax {
+						wait = movBackoffMax
+					}
+				}
+			}
+			movNapStopCache.mu.Lock()
+			if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+				movNapStopCache.until = until
+			}
+			movNapStopCache.mu.Unlock()
+			return nil, time.Time{}, false
+		}
+		if resp.StatusCode != 200 {
+			return nil, time.Time{}, false
+		}
+		body, err = io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		if err != nil {
+			return nil, time.Time{}, false
+		}
+	}
+
+	arr, err := parseMovNapStopTimes(body)
+	if err != nil {
+		if err == errMovThrottled {
+			if p := movLive.Load(); p != nil {
+				p.throttled()
+			}
+		}
+		return nil, time.Time{}, false
+	}
+	movNapStopCache.mu.Lock()
+	if len(movNapStopCache.entries) >= movNapCacheMax {
+		for k, v := range movNapStopCache.entries {
+			if now.Sub(v.at) > movNapCacheTTL {
+				delete(movNapStopCache.entries, k)
+			}
+		}
+		for len(movNapStopCache.entries) >= movNapCacheMax {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, v := range movNapStopCache.entries {
+				if oldestKey == "" || v.at.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = v.at
+				}
+			}
+			delete(movNapStopCache.entries, oldestKey)
+		}
+	}
+	movNapStopCache.entries[stopID] = movNapStopCacheEntry{at: now, arrivals: arr}
+	movNapStopCache.mu.Unlock()
+	return arr, now, true
+}
+
+// movNapLiveDepartures returns live Moventis predictions for a Sarfa/Costa/TCC
+// stop, or nil so the caller falls back to the GTFS timetable when unavailable.
+func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
+	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+		return nil
+	}
+	cfg, ok := movNapLiveCfgs[agencyID]
+	if !ok || stop.ID == "" {
+		return nil
+	}
+	v, ok := rtCatalog.Load(agencyID)
+	if !ok {
+		return nil
+	}
+	op := v.(*rtCatalogOp)
+	_, byCode := movNapLineMaps(op)
+	movID, ok := byCode[strings.ToUpper(strings.TrimSpace(lineCode))]
+	if !ok || movID <= 0 {
+		return nil
+	}
+	arrs, _, ok := fetchMovNapStopTimes(ctx, stop.ID, movID, true, now)
+	if !ok || len(arrs) == 0 {
+		return nil
+	}
+	var matching []movNapArrival
+	hasLive := false
+	for _, a := range arrs {
+		if a.MovLineID != movID {
+			continue
+		}
+		matching = append(matching, a)
+		if a.RealTime {
+			hasLive = true
+		}
+	}
+	if !hasLive {
+		return nil
+	}
+	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
+	var gtfsDeps []railDeparture
+	if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
+		dirInt := -1
+		if direction == "0" {
+			dirInt = 0
+		} else if direction == "1" {
+			dirInt = 1
+		}
+		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
+			gtfsDeps = list
+		}
+	}
+	deps := make([]any, 0, len(matching))
+	for _, a := range matching {
+		exp := now.Add(time.Duration(a.EtaSec) * time.Second)
+		hhmm := exp.In(madrid).Format("15:04")
+		minsAway := math.Floor(a.EtaSec / 60.0)
+		var schedTime any = hhmm
+		var aimedIso any = isoString(exp.UnixMilli())
+		var delayMins any
+		status, badge := "scheduled", "Horari"
+		var src any = nil
+		if a.RealTime {
+			status, badge, src = "live", "Temps real", cfg.sourceTag
+			bestIdx := -1
+			bestDiff := int64(25 * 60)
+			for i, d := range gtfsDeps {
+				diff := exp.Unix() - d.DepartUnix
+				absDiff := diff
+				if absDiff < 0 {
+					absDiff = -absDiff
+				}
+				if diff >= -5*60 && diff <= 25*60 && absDiff < bestDiff {
+					bestDiff = absDiff
+					bestIdx = i
+				}
+			}
+			if bestIdx >= 0 {
+				schedAt := time.Unix(gtfsDeps[bestIdx].DepartUnix, 0)
+				dMin := math.Round(exp.Sub(schedAt).Minutes())
+				schedTime = schedAt.In(madrid).Format("15:04")
+				aimedIso = isoString(schedAt.UnixMilli())
+				delayMins = dMin
+				status, badge = busDelayLabel(dMin)
+				src = "timetable"
+			}
+		}
+		deps = append(deps, O(
+			"tripId", nil,
+			"vehicleId", nil,
+			"destination", strOrNil(a.Headsign),
+			"direction", strOrNil(direction),
+			"departureTime", hhmm,
+			"scheduledTime", schedTime,
+			"aimedIso", aimedIso,
+			"expectedIso", isoString(exp.UnixMilli()),
+			"minutesAway", minsAway,
+			"delayMins", delayMins,
+			"delayMinutes", delayMins,
+			"delayStatus", status,
+			"delayBadgeText", badge,
+			"delaySource", src,
+			"delayDiscarded", false,
+			"isRealTime", a.RealTime,
+			"isEstimated", false,
+			"isTheoretical", !a.RealTime,
+			"isCancelled", false,
+			"unofficial", true,
+			"platform", nil,
+			"platformSource", nil,
+			"platformChanged", false,
+			"scheduledPlatform", nil,
+		))
+	}
+	return O(
+		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", agencyID),
+		"departures", deps,
+		"windowMinutes", float64(railDepWindowSec/60),
+		"source", cfg.sourceTag,
+		"unofficial", true,
+		"attribution", cfg.attribution,
+	)
+}
+
+type movNapHubObs struct {
+	stopID   string
+	at       time.Time
+	arrivals []movNapArrival
+}
+
+type movNapFleetSnap struct {
+	at       time.Time
+	byAgency map[string][]*Obj
+	vehicles []*Obj
+}
+
+var (
+	movNapFleetLive atomic.Pointer[movNapFleetSnap]
+	movNapObsState  = struct {
+		mu    sync.Mutex
+		byStp map[string]movNapHubObs
+	}{byStp: map[string]movNapHubObs{}}
+)
+
+// movNapEstimateLineBuses back-projects live ("real":"S") Moventis stop ETAs
+// onto each direction's GTFS stops and deduplicates nearby estimates.
+func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *rtLineProfile, direction string, obs map[string]movNapHubObs, now time.Time) []*Obj {
+	if prof == nil || len(prof.Directions) == 0 || len(obs) == 0 || movID <= 0 {
+		return nil
+	}
+	ref := cfg.agencyID + ":" + route.Code
+	color := route.Color
+	if color == "" {
+		color = cfg.defaultColor
+	}
+	textColor := route.TextColor
+	if textColor == "" {
+		textColor = "#FFFFFF"
+	}
+
+	type cand struct {
+		dir     *rtLineDirection
+		stopIdx int
+		etaSec  float64
+		ageSec  float64
+		busKm   float64
+	}
+	var out []*Obj
+	for di := range prof.Directions {
+		d := &prof.Directions[di]
+		dirStr := strconv.Itoa(d.DirectionID)
+		if direction != "both" && direction != "" && dirStr != direction {
+			continue
+		}
+		if len(d.Stops) == 0 {
+			continue
+		}
+		cum := tmbCumKm(d.Stops)
+		var cands []cand
+		for si, st := range d.Stops {
+			o, ok := obs[st.ID]
+			if !ok {
+				continue
+			}
+			ageSec := now.Sub(o.at).Seconds()
+			if ageSec < 0 || ageSec > cfg.obsMaxAge.Seconds() {
+				continue
+			}
+			for _, a := range o.arrivals {
+				if !a.RealTime || a.MovLineID != movID {
+					continue
+				}
+				remSec := a.EtaSec - ageSec
+				if remSec < -30 || remSec > cfg.maxEtaSec {
+					continue
+				}
+				if remSec < 0 {
+					remSec = 0
+				}
+				backKm := (remSec / 3600.0) * cfg.commercialKmh
+				busKm := cum[si] - backKm
+				if busKm < 0 {
+					busKm = 0
+				}
+				cands = append(cands, cand{dir: d, stopIdx: si, etaSec: remSec, ageSec: ageSec, busKm: busKm})
+			}
+		}
+		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
+		var kept []cand
+		for _, c := range cands {
+			dup := false
+			for _, k := range kept {
+				if math.Abs(c.busKm-k.busKm) <= cfg.dedupKm {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				kept = append(kept, c)
+			}
+		}
+		for idx, c := range kept {
+			lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, c.busKm)
+			status := "IN_TRANSIT_TO"
+			if c.etaSec <= 25 {
+				status = "STOPPED_AT"
+				nextIdx = c.stopIdx
+				lat = d.Stops[c.stopIdx].Lat
+				lon = d.Stops[c.stopIdx].Lon
+			}
+			nextStop := d.Stops[nextIdx]
+			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
+			out = append(out, O(
+				"id", cfg.idPrefix+route.Code+"_"+vid,
+				"agencyId", cfg.agencyID,
+				"agency", cfg.agencyName,
+				"mode", "bus",
+				"vehicleId", vid,
+				"vehicleRef", vid,
+				"label", route.Code+"-"+vid,
+				"lineId", ref,
+				"lineCode", route.Code,
+				"lineRef", ref,
+				"lineName", strOrNil(route.Name),
+				"color", color,
+				"textColor", textColor,
+				"direction", dirStr,
+				"directionId", dirStr,
+				"destination", strOrNil(d.Headsign),
+				"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
+				"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
+				"bearing", jsRound(brg),
+				"stopId", strOrNil(nextStop.ID),
+				"stopName", strOrNil(nextStop.Name),
+				"toStop", strOrNil(nextStop.Name),
+				"nextStopEtaSec", jsRound(c.etaSec),
+				"currentStatus", status,
+				"isEstimated", true,
+				"isRealTime", false,
+				"isTheoretical", false,
+				"isGhostVehicle", false,
+				"unofficial", true,
+				"positionSource", cfg.sourceTag,
+				"predictionAgeSec", jsRound(c.ageSec),
+				"delayMins", nil,
+				"stale", false,
+				"attribution", cfg.attribution,
+			))
+		}
+	}
+	return out
+}
+
+type movNapHubStop struct {
+	agencyID  string
+	stopID    string
+	stopName  string
+	movLineID int
+}
+
+// movNapPickHubStops chooses a minimal greedy set-cover of mid-route hub stops
+// covering as many routes of a Moventis NAP operator as possible.
+func movNapPickHubStops(agencyID string, op *rtCatalogOp, maxHubs int) []movNapHubStop {
+	if op == nil || op.Profiles == nil || maxHubs <= 0 {
+		return nil
+	}
+	_, byCode := movNapLineMaps(op)
+	stopLines := map[string]map[string]bool{}
+	stopNames := map[string]string{}
+	stopAnyMovID := map[string]int{}
+	uncovered := map[string]bool{}
+	for _, r := range op.Lines {
+		code := strings.ToUpper(strings.TrimSpace(r.Code))
+		movID, ok := byCode[code]
+		if !ok || movID <= 0 {
+			continue
+		}
+		prof := op.Profiles[r.Code]
+		if prof == nil {
+			continue
+		}
+		uncovered[code] = true
+		for _, d := range prof.Directions {
+			start, end := 1, len(d.Stops)-1
+			if end <= start {
+				start, end = 0, len(d.Stops)
+			}
+			for i := start; i < end; i++ {
+				st := d.Stops[i]
+				if st.ID == "" {
+					continue
+				}
+				if stopLines[st.ID] == nil {
+					stopLines[st.ID] = map[string]bool{}
+				}
+				stopLines[st.ID][code] = true
+				if stopNames[st.ID] == "" {
+					stopNames[st.ID] = st.Name
+				}
+				if stopAnyMovID[st.ID] == 0 {
+					stopAnyMovID[st.ID] = movID
+				}
+			}
+		}
+	}
+	var hubs []movNapHubStop
+	for len(uncovered) > 0 && len(hubs) < maxHubs {
+		bestStop := ""
+		bestGain := 0
+		for sid, lines := range stopLines {
+			gain := 0
+			for code := range lines {
+				if uncovered[code] {
+					gain++
+				}
+			}
+			if gain > bestGain || (gain == bestGain && gain > 0 && sid < bestStop) {
+				bestGain = gain
+				bestStop = sid
+			}
+		}
+		if bestStop == "" || bestGain == 0 {
+			break
+		}
+		hubs = append(hubs, movNapHubStop{
+			agencyID:  agencyID,
+			stopID:    bestStop,
+			stopName:  stopNames[bestStop],
+			movLineID: stopAnyMovID[bestStop],
+		})
+		for code := range stopLines[bestStop] {
+			delete(uncovered, code)
+		}
+	}
+	return hubs
+}
+
+func startMovNapLivePoller() (stop func()) {
+	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(25 * time.Second):
+		}
+		hubsByAgency := map[string][]movNapHubStop{}
+		var flatHubs []movNapHubStop
+		idx := 0
+		errStreak := 0
+		var lastErrLog time.Time
+		for {
+			rebuilt := false
+			for _, agID := range movNapLiveOrder {
+				if len(hubsByAgency[agID]) > 0 {
+					continue
+				}
+				if v, ok := rtCatalog.Load(agID); ok {
+					op := v.(*rtCatalogOp)
+					cfg := movNapLiveCfgs[agID]
+					if picked := movNapPickHubStops(agID, op, cfg.maxHubs); len(picked) > 0 {
+						hubsByAgency[agID] = picked
+						rebuilt = true
+					}
+				}
+			}
+			if rebuilt {
+				flatHubs = nil
+				maxLen := 0
+				for _, agID := range movNapLiveOrder {
+					if n := len(hubsByAgency[agID]); n > maxLen {
+						maxLen = n
+					}
+				}
+				// Interleave agencies so Sarfa, Costa and TCC all get early coverage.
+				for i := 0; i < maxLen; i++ {
+					for _, agID := range movNapLiveOrder {
+						if i < len(hubsByAgency[agID]) {
+							flatHubs = append(flatHubs, hubsByAgency[agID][i])
+						}
+					}
+				}
+			}
+			if len(flatHubs) > 0 {
+				hub := flatHubs[idx%len(flatHubs)]
+				idx++
+				pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
+				arrs, at, fetched := fetchMovNapStopTimes(pctx, hub.stopID, hub.movLineID, false, time.Now())
+				if fetched {
+					now := time.Now()
+					movNapObsState.mu.Lock()
+					movNapObsState.byStp[hub.stopID] = movNapHubObs{stopID: hub.stopID, at: at, arrivals: arrs}
+					for k, o := range movNapObsState.byStp {
+						if now.Sub(o.at) > 20*time.Minute {
+							delete(movNapObsState.byStp, k)
+						}
+					}
+					obsCopy := make(map[string]movNapHubObs, len(movNapObsState.byStp))
+					for k, o := range movNapObsState.byStp {
+						obsCopy[k] = o
+					}
+					movNapObsState.mu.Unlock()
+
+					// Record live vs GTFS timetable delays into /dades (in-memory only).
+					if v, ok := rtCatalog.Load(hub.agencyID); ok {
+						op := v.(*rtCatalogOp)
+						byID, _ := movNapLineMaps(op)
+						scoredLine := map[string]bool{}
+						for _, a := range arrs {
+							if !a.RealTime {
+								continue
+							}
+							code, ok := byID[a.MovLineID]
+							if !ok || scoredLine[code] {
+								continue
+							}
+							scoredLine[code] = true
+							recordScheduleLiveDelay(pctx, hub.agencyID, code, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
+						}
+					}
+
+					// Rebuild estimated fleet across Sarfa, Costa and TCC.
+					byAgency := map[string][]*Obj{}
+					var all []*Obj
+					for _, agID := range movNapLiveOrder {
+						v, ok := rtCatalog.Load(agID)
+						if !ok {
+							continue
+						}
+						op := v.(*rtCatalogOp)
+						cfg := movNapLiveCfgs[agID]
+						_, byCode := movNapLineMaps(op)
+						var agVeh []*Obj
+						for _, r := range op.Lines {
+							movID := byCode[strings.ToUpper(strings.TrimSpace(r.Code))]
+							if prof := op.Profiles[r.Code]; prof != nil && movID > 0 {
+								agVeh = append(agVeh, movNapEstimateLineBuses(cfg, r, movID, prof, "both", obsCopy, now)...)
+							}
+						}
+						byAgency[agID] = agVeh
+						all = append(all, agVeh...)
+					}
+					movNapFleetLive.Store(&movNapFleetSnap{at: now, byAgency: byAgency, vehicles: all})
+					errStreak = 0
+				} else {
+					errStreak++
+					now := time.Now()
+					if errStreak >= 3 && now.Sub(lastErrLog) >= 2*time.Minute {
+						lastErrLog = now
+						log.Printf("[MoventisNAP] %d consecutive failed hub polls (latest: %s stop %s)", errStreak, hub.agencyID, hub.stopID)
+					}
+				}
+				pcancel()
+			}
+			wait := movNapHubPollStep
+			if errStreak > 0 {
+				shift := errStreak
+				if shift > 3 {
+					shift = 3
+				}
+				wait = movNapHubPollStep * time.Duration(1<<shift)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}()
+	log.Printf("[MoventisNAP] background hub poller started for Sarfa/Costa/TCC (ARRIBO_MOVENTIS_ALL=1)")
+	return func() {
+		cancel()
+		<-done
+		movNapFleetLive.Store(nil)
+	}
+}
+
+// movNapAllVehicles returns the latest estimated Moventis Sarfa/Costa/TCC
+// vehicles for /api/moventis?bbox=... on the homepage network map.
+func movNapAllVehicles(now time.Time, box *trainBox) []any {
+	snap := movNapFleetLive.Load()
+	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > 20*time.Minute {
+		return nil
+	}
+	out := make([]any, 0, len(snap.vehicles))
+	for _, o := range snap.vehicles {
+		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// movNapBusLineBuses returns estimated bus positions for a single opened
+// Moventis Sarfa/Costa/TCC line, reusing hub observations and fetching 1-2
+// mid-route stops interactively if the line has no recent observation yet.
+func movNapBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, code, direction string, now time.Time) []any {
+	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" || op == nil || op.Profiles == nil {
+		return []any{}
+	}
+	cfg, ok := movNapLiveCfgs[agencyID]
+	if !ok {
+		return []any{}
+	}
+	prof := op.Profiles[code]
+	if prof == nil || len(prof.Directions) == 0 {
+		return []any{}
+	}
+	var route rtRoute
+	for _, r := range op.Lines {
+		if strings.EqualFold(r.Code, code) {
+			route = r
+			break
+		}
+	}
+	if route.Code == "" {
+		route.Code = code
+	}
+	_, byCode := movNapLineMaps(op)
+	movID := byCode[strings.ToUpper(strings.TrimSpace(code))]
+	if movID <= 0 {
+		return []any{}
+	}
+
+	movNapObsState.mu.Lock()
+	obsCopy := make(map[string]movNapHubObs, len(movNapObsState.byStp))
+	for k, o := range movNapObsState.byStp {
+		if now.Sub(o.at) <= cfg.obsMaxAge {
+			obsCopy[k] = o
+		}
+	}
+	movNapObsState.mu.Unlock()
+
+	objs := movNapEstimateLineBuses(cfg, route, movID, prof, direction, obsCopy, now)
+	if len(objs) == 0 {
+		for di := range prof.Directions {
+			d := &prof.Directions[di]
+			if len(d.Stops) == 0 {
+				continue
+			}
+			mid := d.Stops[len(d.Stops)/2]
+			if mid.ID == "" {
+				continue
+			}
+			if arrs, at, fetched := fetchMovNapStopTimes(ctx, mid.ID, movID, true, now); fetched {
+				obsCopy[mid.ID] = movNapHubObs{stopID: mid.ID, at: at, arrivals: arrs}
+				movNapObsState.mu.Lock()
+				movNapObsState.byStp[mid.ID] = movNapHubObs{stopID: mid.ID, at: at, arrivals: arrs}
+				movNapObsState.mu.Unlock()
+			}
+		}
+		objs = movNapEstimateLineBuses(cfg, route, movID, prof, direction, obsCopy, now)
+	}
+	out := make([]any, len(objs))
+	for i, o := range objs {
+		out[i] = o
+	}
+	return out
+}

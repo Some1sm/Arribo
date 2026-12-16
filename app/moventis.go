@@ -77,12 +77,13 @@ const (
 // subzone Mataró): e11.1, e11.2, 865, C-10, C-20, C-30, N-80 (Empresa Casas).
 var movDefaultLines = []int{47, 48, 51, 53, 57, 59, 68}
 
-// movMaresmeExtraLines: Maresme Casas urban/feeder lines (plan step 6.1):
+// movMaresmeExtraLines: Maresme Casas urban/feeder/interurban lines (plan step 6.1):
 // C-12 (55), C-15 (56), C-22 (58), C-16 (60), C-14 (64), C-21 (67),
-// C-13 (161), C-19 (340), C-18 (385), 862 (627), C-17 (715).
+// C-13 (161), C-19 (340), C-18 (385), 862 (627), C-17 (715),
+// plus 805 (49), N-81 (70), 808 (266), 806 (335), 849 (603), 807 (623).
 // Enabled with ARRIBO_MOVENTIS_MARESME=1; stops serving only secondary lines
 // are polled on every second cycle so the primary Mataró lines stay fast.
-var movMaresmeExtraLines = []int{55, 56, 58, 60, 64, 67, 161, 340, 385, 627, 715}
+var movMaresmeExtraLines = []int{55, 56, 58, 60, 64, 67, 161, 340, 385, 627, 715, 49, 70, 266, 335, 603, 623}
 
 var movHTTP = &http.Client{Timeout: 20 * time.Second, Transport: newTransport(nil)}
 

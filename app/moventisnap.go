@@ -26,29 +26,35 @@ const (
 	movSarbusAgencyID = "moventis_sarbus"
 )
 
+var movSarfaOperator = operatorInfo{
+	ID: movSarfaAgencyID, Name: "Moventis Sarfa", ShortName: "Sarfa",
+	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
+	Source: "Previsions en temps real de Moventis Sarfa (Costa Brava i Girona, moventis.es, font no oficial) i horaris oficials GTFS via NAP 1576. Sense GPS.",
+}
+
+var movCostaOperator = operatorInfo{
+	ID: movCostaAgencyID, Name: "Moventis Costa", ShortName: "M. Costa",
+	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
+	Source: "Previsions en temps real de Moventis Costa (Blanes, Lloret, Tossa, Malgrat, moventis.es, font no oficial) i horaris oficials GTFS via NAP 1577. Sense GPS.",
+}
+
 var movLleidaOperator = operatorInfo{
 	ID: movLleidaAgencyID, Name: "Moventis Lleida", ShortName: "Lleida",
 	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
 	Source: "Previsions en temps real d'Autobusos de Lleida (moventis.es, font no oficial) i horaris oficials GTFS via NAP 1579. Sense GPS.",
 }
 
+var movTccOperator = operatorInfo{
+	ID: movTccAgencyID, Name: "Moventis TCC", ShortName: "M. TCC",
+	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
+	Source: "Previsions en temps real de Moventis TCC (Sitges, Sant Sadurní i Garraf, moventis.es, font no oficial) i horaris oficials GTFS via NAP 1580. Sense GPS.",
+}
+
 var moventisNapOperators = []operatorInfo{
-	{
-		ID: movSarfaAgencyID, Name: "Moventis Sarfa", ShortName: "Sarfa",
-		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Horaris i recorreguts oficials GTFS de Moventis Sarfa (Costa Brava i Girona) via NAP 1576.",
-	},
-	{
-		ID: movCostaAgencyID, Name: "Moventis Costa", ShortName: "M. Costa",
-		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Horaris i recorreguts oficials GTFS de Moventis Costa (Blanes, Lloret, Malgrat) via NAP 1577.",
-	},
+	movSarfaOperator,
+	movCostaOperator,
 	movLleidaOperator,
-	{
-		ID: movTccAgencyID, Name: "Moventis TCC", ShortName: "M. TCC",
-		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Horaris i recorreguts oficials GTFS de Moventis TCC (Sitges i Garraf) via NAP 1580.",
-	},
+	movTccOperator,
 	{
 		ID: movSarbusAgencyID, Name: "Moventis Sarbus", ShortName: "Sarbus",
 		Mode: "bus", Tier: "timetable", Method: "timetable",

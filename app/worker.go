@@ -189,6 +189,7 @@ type Worker struct {
 	stopAmbV    func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
 	stopGir     func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
 	stopLleida  func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
+	stopMovNap  func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
 	stopReus    func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
 	stopFgcMeta func()          // stops the FGC Open Data station ridership sync
 	stopBusG    func()          // flushes and stops the multi-operator bus gap store
@@ -263,6 +264,7 @@ func (k *Worker) boot() {
 	k.stopAmbV = startAmbVehiclesPoller()
 	k.stopGir = startGironaPoller()
 	k.stopLleida = startLleidaPoller()
+	k.stopMovNap = startMovNapLivePoller()
 	k.stopReus = startReusPoller()
 	if os.Getenv("ARRIBO_GTFSRT") == "1" {
 		k.stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
@@ -334,7 +336,7 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		const pollerStopTimeout = 10 * time.Second
 		var stopWG sync.WaitGroup
-		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopReus, k.stopRt, k.stopFgcMeta} {
+		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRt, k.stopFgcMeta} {
 			if stop != nil {
 				stopWG.Add(1)
 				go func(fn func()) {

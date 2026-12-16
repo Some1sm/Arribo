@@ -186,12 +186,25 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// Sagalés: real GPS vehicles from sagales.com (unofficial).
 		buses, stale = sagalesLineBuses(code, direction, now)
 		source = "sagales_gps_unofficial"
-	case ambAgencyID, gencatBusAgencyID, movSarbusAgencyID, movCostaAgencyID, movSarfaAgencyID, movTccAgencyID:
-		// AMB Bus Metropolità, Moventis NAP (Sarbus Vallès, etc.), and
-		// Generalitat interurban lines: live GPS from AMB's vehicles feed.
+	case ambAgencyID, gencatBusAgencyID, movSarbusAgencyID:
+		// AMB Bus Metropolità, Moventis Sarbus, and Generalitat interurban
+		// lines: live GPS from AMB's vehicles feed.
 		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
+		}
+	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID:
+		// Moventis Sarfa / Costa / TCC: prefer AMB real GPS if present, else
+		// estimate positions from live moventis.es hub/stop predictions.
+		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
+			buses, stale = ambBuses, ambStale
+			source = "amb_gps_unofficial"
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			buses = movNapBusLineBuses(ctx, info.ID, op, code, direction, now)
+			cancel()
+			stale = 0
+			source = info.ID + "_predictions"
 		}
 	case tmbAgencyID:
 		// TMB city buses have no citywide GPS feed: estimate positions along
@@ -272,7 +285,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"railData", O(
 			"source", source,
 			"attribution", railAttribution(info.ID),
-			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
+			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (isMovNapLiveAgency(info.ID) && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
 			"stopsFrom", "longest_trip",
 			"staleAfterSec", trainStaleAfter(info.ID),
 			"staleTrains", float64(stale),
@@ -470,6 +483,19 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
 			live = lleidaLiveDepartures(ctx, stop, code, direction, now)
+			cancel()
+		})
+		if live != nil {
+			res.json(O("success", true, "data", live))
+			return
+		}
+	}
+	if isMovNapLiveAgency(info.ID) {
+		// Moventis Sarfa/Costa/TCC unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
+		var live *Obj
+		s.w.await(func() {
+			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
+			live = movNapLiveDepartures(ctx, info.ID, stop, code, direction, now)
 			cancel()
 		})
 		if live != nil {

@@ -278,8 +278,9 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	extraBuses = append(extraBuses, sagalesAllVehicles(now, box)...)
 	extraBuses = append(extraBuses, gironaAllVehicles(now, box)...)
 	extraBuses = append(extraBuses, lleidaAllVehicles(now, box)...)
+	extraBuses = append(extraBuses, movNapAllVehicles(now, box)...)
 	extraBuses = append(extraBuses, reusAllVehicles(now, box)...)
-	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && reusFleetLive.Load() == nil {
+	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && movNapFleetLive.Load() == nil && reusFleetLive.Load() == nil {
 		res.json(O("success", true, "enabled", false, "lines", []any{}, "vehicles", []any{}))
 		return nil
 	}
