@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -425,14 +426,17 @@ func (s *Server) historyQuery(op string, args any, timeoutMs float64) (any, erro
 
 // searchStreets is `await streetGeocoder.searchStreets(q, limit)`; a thrown
 // error comes back as err.
-func (s *Server) searchStreets(query string, limit int) ([]*Obj, error) {
+func (s *Server) searchStreets(ctx context.Context, query string, limit int) ([]*Obj, error) {
+	if ctx == nil {
+		ctx = s.w.context()
+	}
 	var catalog func() []*Obj
 	if !streetGeocoder.hasCatalog() {
 		stops := s.allStops()
 		catalog = func() []*Obj { return stops }
 	}
 	var out []*Obj
-	err := tryJS(func() { s.w.await(func() { out = streetGeocoder.searchStreets(query, limit, catalog) }) })
+	err := tryJS(func() { s.w.await(func() { out = streetGeocoder.searchStreets(ctx, query, limit, catalog) }) })
 	return out, err
 }
 
@@ -957,6 +961,9 @@ func newServer() (*Server, error) {
 		operatorCache:   newJSMap(),
 	}
 	s.w = newWorld("server")
+	walkRouter.mu.Lock()
+	walkRouter.baseCtx = s.w.context
+	walkRouter.mu.Unlock()
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 	s.reports = newReportCache(s.w)
@@ -1048,6 +1055,7 @@ func runServer() int {
 	httpSrv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           s,
+		BaseContext:       func(net.Listener) context.Context { return s.w.context() },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       5 * time.Second,
 		MaxHeaderBytes:    16 << 10,
@@ -1086,6 +1094,7 @@ func runServer() int {
 func (s *Server) shutdown(httpSrv *http.Server) {
 	s.w.mu.Lock()
 	s.shuttingDown = true
+	s.w.shutdown()
 	s.fleet.shutdown()
 	s.w.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1526,7 +1535,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	}
 	streets := []any{}
 	if utf16Count(jsTrim(qs)) >= 3 {
-		if found, err := s.searchStreets(jsTrim(qs), 4); err == nil {
+		if found, err := s.searchStreets(q.r.Context(), jsTrim(qs), 4); err == nil {
 			streets = objsAny(found)
 		}
 		// Supplement with Catalonia-wide geocoding when Mataró local streets
@@ -1994,7 +2003,10 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 	if canonical := s.resolveStopName(str); canonical != "" {
 		return canonical
 	}
-	found, err := s.searchStreets(str, 1)
+	if baseCtx == nil {
+		baseCtx = s.w.context()
+	}
+	found, err := s.searchStreets(baseCtx, str, 1)
 	if err == nil && len(found) > 0 {
 		return O("lat", found[0].Get("lat"), "lon", found[0].Get("lon"), "name", or(found[0].Get("name"), str))
 	}
@@ -2002,9 +2014,6 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 	var awaitFn func(func())
 	if s.w != nil {
 		awaitFn = s.w.await
-	}
-	if baseCtx == nil {
-		baseCtx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 4*time.Second)
 	catHits := s.geocodeCataloniaWithAwait(ctx, str, 1, awaitFn)
@@ -2121,6 +2130,7 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		defer planWG.Done()
 		busErr = tryJS(func() {
 			p, perr := s.router.planJourney(s.w, origin, destination, planOptions{
+				ctx:            q.r.Context(),
 				originName:     label(origin, "fromName", from),
 				destName:       label(destination, "toName", to),
 				preference:     or(qv(q, "preference"), "fastest"),
@@ -2177,7 +2187,11 @@ func (s *Server) hTraffic(q *xreq, res *xres) error {
 
 func (s *Server) hDisruptions(q *xreq, res *xres) error {
 	err := tryJS(func() {
-		d := s.w.tracker.getDisruptions(or(qv(q, "line"), nil))
+		reqCtx := s.w.context()
+		if q != nil && q.r != nil {
+			reqCtx = q.r.Context()
+		}
+		d := s.w.tracker.getDisruptionsCtx(reqCtx, or(qv(q, "line"), nil))
 		if d == nil {
 			d = []any{}
 		}

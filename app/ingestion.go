@@ -765,7 +765,10 @@ func (d *IngestionDaemon) checkScheduleDrift() any {
 	var fresh *Obj
 	fetch := d.fetchPage
 	if fetch == nil {
-		fetch = fetchTimetablePage
+		rootCtx := d.w.context()
+		fetch = func(u string) (string, error) {
+			return fetchTimetablePage(rootCtx, u)
+		}
 	}
 	// The download is real I/O: the event loop keeps running meanwhile.
 	d.w.await(func() { fresh, err = scrapeSeasons(current, fetch) })

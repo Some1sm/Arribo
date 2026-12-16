@@ -29,8 +29,11 @@ const scraperUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 var errTypeError = errors.New("Cannot read properties of undefined")
 
 // fetchTimetablePage downloads a page and decodes it as ISO-8859-1.
-func fetchTimetablePage(u string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func fetchTimetablePage(ctx context.Context, u string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	initURL, err := url.Parse(u)
 	if err != nil {
@@ -47,7 +50,7 @@ func fetchTimetablePage(u string) (string, error) {
 		if (scheme != "http" && scheme != "https") || (host != allowedHost && !strings.HasSuffix(host, "."+allowedHost)) {
 			return "", errors.New("timetable redirect outside allowed host")
 		}
-		client := nodeRequestClient(pu.Hostname(), srcDataDir(), 30*time.Second)
+		client := nodeRequestClient(pu.Hostname(), srcDataDir(), 30*time.Second, 30*time.Second)
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
 			return "", err

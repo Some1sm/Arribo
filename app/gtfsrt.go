@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,11 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // GTFS Realtime data model (absent != zero via pointers or has flags).
@@ -807,11 +811,16 @@ func jsonAlert(a *Alert) map[string]any {
 	return m
 }
 
-func readInputBytes(target string) ([]byte, error) {
+func readInputBytes(ctx context.Context, target string) ([]byte, error) {
 	const maxBody = 32 * 1024 * 1024
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var rc io.ReadCloser
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
-		req, err := http.NewRequest(http.MethodGet, target, nil)
+		reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -863,7 +872,9 @@ func runGtfsRtDump(args []string) int {
 		return 1
 	}
 
-	b, err := readInputBytes(target)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	b, err := readInputBytes(ctx, target)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fetch/read error:", err)
 		return 2

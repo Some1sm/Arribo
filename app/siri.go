@@ -9,6 +9,7 @@ package main
 // array, and the vehicle objects are shared *Obj values.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -26,22 +27,31 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	siriIdleTimeout  = 3500 * time.Millisecond
+	siriTotalTimeout = 8000 * time.Millisecond
+)
+
 type siriCacheEntry struct {
 	ts   float64
 	data *[]any
 }
 
 type siriFlight struct {
-	done chan struct{}
-	val  *[]any
+	done     chan struct{}
+	val      *[]any
+	panicVal any
 }
 
 // SiriClient is one process's client (the worker's talks SOAP, the server's
 // goes through the worker over RPC).
 type SiriClient struct {
 	w                     *World
+	scheme                string
 	hostname, path        string
 	accountID, accountKey string
+	idleTimeout           time.Duration
+	totalTimeout          time.Duration
 	cache                 map[string]*siriCacheEntry
 	inflight              map[string]*siriFlight
 	cacheTtlMs            float64
@@ -73,10 +83,13 @@ func newSiriClient(w *World) *SiriClient {
 	}
 	return &SiriClient{
 		w:                  w,
+		scheme:             "https",
 		hostname:           "sirimataro.avanzagrupo.com",
 		path:               "/Siri/SiriWS.asmx",
 		accountID:          id,
 		accountKey:         key,
+		idleTimeout:        siriIdleTimeout,
+		totalTimeout:       siriTotalTimeout,
 		cache:              map[string]*siriCacheEntry{},
 		inflight:           map[string]*siriFlight{},
 		cacheTtlMs:         20000,
@@ -199,7 +212,7 @@ func nodeErrMessage(err error) string {
 			return "getaddrinfo ENOTFOUND " + dns.Name
 		}
 		return "getaddrinfo EAI_AGAIN " + dns.Name
-	case errors.As(err, &ne) && ne.Timeout():
+	case errors.As(err, &ne) && ne.Timeout(), errors.Is(err, context.DeadlineExceeded):
 		return "SIRI request timeout"
 	case errors.Is(err, syscall.ECONNRESET):
 		return "read ECONNRESET"
@@ -225,13 +238,30 @@ func nodeErrMessage(err error) string {
 	return err.Error()
 }
 
-// callSoap posts one envelope the way https.request does (3.5 s idle timeout).
-// It runs with the world unlocked.
-func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
+// callSoap posts one envelope with both a 3.5 s idle-stall bound and an 8 s
+// total deadline derived from ctx. It runs with the world unlocked.
+func (c *SiriClient) callSoap(ctx context.Context, action, soapXML string) (int, string, error) {
 	if c.soap != nil {
 		return c.soap(action, soapXML)
 	}
-	req, err := http.NewRequest("POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
+	if ctx == nil {
+		ctx = c.w.context()
+	}
+	idle := c.idleTimeout
+	if idle <= 0 {
+		idle = siriIdleTimeout
+	}
+	total := c.totalTimeout
+	if total <= 0 {
+		total = siriTotalTimeout
+	}
+	scheme := c.scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, total)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, "POST", scheme+"://"+c.hostname+c.path, strings.NewReader(soapXML))
 	if err != nil {
 		return 0, "", err
 	}
@@ -239,7 +269,7 @@ func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
 	req.Header.Set("SOAPAction", "http://tempuri.org/"+action)
 	req.Header.Set("User-Agent", "MataroBus/2.4.0 (Android; com.geoactio.matarobus)")
 	req.ContentLength = int64(len(soapXML))
-	resp, err := nodeRequestClient(c.hostname, srcDataDir(), 3500*time.Millisecond).Do(req)
+	resp, err := nodeRequestClient(c.hostname, srcDataDir(), idle, total).Do(req)
 	if err != nil {
 		return 0, "", wrapNodeErr(err)
 	}
@@ -457,23 +487,71 @@ func assertSafeRef(v, name string) error {
 	return nil
 }
 
+// waitFlight waits for an in-flight SIRI singleflight to finish or for ctx to
+// cancel. It returns (val, nil) on completion or (nil, ctx.Err()) on cancel.
+func (c *SiriClient) waitFlight(ctx context.Context, f *siriFlight) (*[]any, error) {
+	if ctx == nil {
+		ctx = c.w.context()
+	}
+	select {
+	case <-f.done:
+		return f.val, nil
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	canceled := false
+	c.w.await(func() {
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			canceled = true
+		}
+	})
+	if canceled {
+		return nil, ctx.Err()
+	}
+	return f.val, nil
+}
+
 // coalesce runs fn once per key while it is pending; joiners wait for the
-// same array. fn runs with the world locked and may await.
-func (c *SiriClient) coalesce(key string, fn func() *[]any) *[]any {
+// same array and unblock immediately if their caller context cancels. The
+// leader derives its context from the World's root shutdown context so a
+// single waiter disconnecting never aborts the shared upstream fetch.
+func (c *SiriClient) coalesce(ctx context.Context, key string, fn func(context.Context) *[]any) (*[]any, error) {
+	if ctx == nil {
+		ctx = c.w.context()
+	}
 	if f := c.inflight[key]; f != nil {
-		c.w.await(func() { <-f.done })
-		return f.val
+		return c.waitFlight(ctx, f)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	f := &siriFlight{done: make(chan struct{})}
 	c.inflight[key] = f
-	defer func() {
-		if c.inflight[key] == f {
-			delete(c.inflight, key)
-		}
-		close(f.done)
-	}()
-	f.val = fn()
-	return f.val
+	leaderCtx := c.w.context()
+	c.w.spawn(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				f.panicVal = r
+			}
+			if c.inflight[key] == f {
+				delete(c.inflight, key)
+			}
+			close(f.done)
+		}()
+		f.val = fn(leaderCtx)
+	})
+	val, err := c.waitFlight(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	if f.panicVal != nil {
+		panic(f.panicVal)
+	}
+	return val, nil
 }
 
 func (c *SiriClient) staleVehicles(cached *siriCacheEntry) *[]any {
@@ -541,16 +619,23 @@ func (c *SiriClient) logTransport(call string, ref string, msg string) {
 }
 
 // soapRoundTrip runs callSoap with the world unlocked.
-func (c *SiriClient) soapRoundTrip(action, envelope string) (int, string, error) {
+func (c *SiriClient) soapRoundTrip(ctx context.Context, action, envelope string) (int, string, error) {
 	var status int
 	var body string
 	var err error
-	c.w.await(func() { status, body, err = c.callSoap(action, envelope) })
+	c.w.await(func() { status, body, err = c.callSoap(ctx, action, envelope) })
 	return status, body, err
 }
 
 // getLiveVehicles is the line's vehicle list (lineRef "" = all lines).
 func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
+	return c.getLiveVehiclesCtx(c.w.context(), lineRef)
+}
+
+func (c *SiriClient) getLiveVehiclesCtx(ctx context.Context, lineRef string) (*[]any, error) {
+	if ctx == nil {
+		ctx = c.w.context()
+	}
 	if err := assertSafeRef(lineRef, "lineRef"); err != nil {
 		return nil, err
 	}
@@ -561,8 +646,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return cached.data, nil
 	}
 	if f := c.inflight[key]; f != nil {
-		c.w.await(func() { <-f.done })
-		return f.val, nil
+		return c.waitFlight(ctx, f)
 	}
 	if c.isCircuitOpen() {
 		if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
@@ -571,7 +655,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return emptyArr(), nil
 	}
 	if c.rpc != nil {
-		return c.coalesce(key, func() *[]any {
+		return c.coalesce(ctx, key, func(leaderCtx context.Context) *[]any {
 			var res any
 			var err error
 			rpc := c.rpc
@@ -588,9 +672,9 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 				return c.staleVehicles(cached)
 			}
 			return emptyArr()
-		}), nil
+		})
 	}
-	return c.coalesce(key, func() *[]any {
+	return c.coalesce(ctx, key, func(leaderCtx context.Context) *[]any {
 		ts := isoString(nowMs())
 		envelope := `<?xml version="1.0" encoding="utf-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/" xmlns:siri="http://www.siri.org.uk/siri">
@@ -612,7 +696,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
     </tem:GetVehicleMonitoring>
   </soapenv:Body>
 </soapenv:Envelope>`
-		vehicles, err := c.parseVehicles(lineRef, ts, envelope)
+		vehicles, err := c.parseVehicles(leaderCtx, lineRef, ts, envelope)
 		if err != nil {
 			c.noteError(err)
 			c.recordFailure(err.Error())
@@ -626,11 +710,11 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		p := &vehicles
 		c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
 		return p
-	}), nil
+	})
 }
 
-func (c *SiriClient) parseVehicles(lineRef, ts, envelope string) ([]any, error) {
-	status, body, err := c.soapRoundTrip("GetVehicleMonitoring", envelope)
+func (c *SiriClient) parseVehicles(ctx context.Context, lineRef, ts, envelope string) ([]any, error) {
+	status, body, err := c.soapRoundTrip(ctx, "GetVehicleMonitoring", envelope)
 	if err != nil {
 		return nil, err
 	}
@@ -758,7 +842,11 @@ func (c *SiriClient) normalizeStopId(stopID string) string {
 // getStopArrivals is the stop's countdown list. bypassCache and direct are
 // the source's options.
 func (c *SiriClient) getStopArrivals(stopID, lineRef string) ([]any, error) {
-	p, err := c.getStopArrivalsOpt(stopID, lineRef, false, false)
+	return c.getStopArrivalsCtx(c.w.context(), stopID, lineRef)
+}
+
+func (c *SiriClient) getStopArrivalsCtx(ctx context.Context, stopID, lineRef string) ([]any, error) {
+	p, err := c.getStopArrivalsOptCtx(ctx, stopID, lineRef, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -766,6 +854,13 @@ func (c *SiriClient) getStopArrivals(stopID, lineRef string) ([]any, error) {
 }
 
 func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, direct bool) (*[]any, error) {
+	return c.getStopArrivalsOptCtx(c.w.context(), stopID, lineRef, bypassCache, direct)
+}
+
+func (c *SiriClient) getStopArrivalsOptCtx(ctx context.Context, stopID, lineRef string, bypassCache, direct bool) (*[]any, error) {
+	if ctx == nil {
+		ctx = c.w.context()
+	}
 	norm := c.normalizeStopId(stopID)
 	if err := assertSafeRef(norm, "stopId"); err != nil {
 		return nil, err
@@ -781,8 +876,7 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 	}
 	if !bypassCache {
 		if f := c.inflight[key]; f != nil {
-			c.w.await(func() { <-f.done })
-			return f.val, nil
+			return c.waitFlight(ctx, f)
 		}
 	}
 	if c.isCircuitOpen() {
@@ -791,14 +885,14 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		}
 		return emptyArr(), nil
 	}
-	runOrCoalesce := func(fn func() *[]any) *[]any {
+	runOrCoalesce := func(fn func(context.Context) *[]any) (*[]any, error) {
 		if bypassCache {
-			return fn()
+			return fn(ctx), nil
 		}
-		return c.coalesce(key, fn)
+		return c.coalesce(ctx, key, fn)
 	}
 	if !direct && c.rpc != nil {
-		return runOrCoalesce(func() *[]any {
+		return runOrCoalesce(func(leaderCtx context.Context) *[]any {
 			var res any
 			var err error
 			rpc := c.rpc
@@ -818,9 +912,9 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 				return c.staleArrivals(cached)
 			}
 			return emptyArr()
-		}), nil
+		})
 	}
-	return runOrCoalesce(func() *[]any {
+	return runOrCoalesce(func(leaderCtx context.Context) *[]any {
 		ts := isoString(nowMs())
 		envelope := `<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -841,7 +935,7 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
     </GetStopMonitoring>
   </soap:Body>
 </soap:Envelope>`
-		arrivals, err := c.parseArrivals(envelope)
+		arrivals, err := c.parseArrivals(leaderCtx, envelope)
 		if err != nil {
 			c.noteError(err)
 			c.recordFailure(err.Error())
@@ -855,11 +949,11 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		p := &arrivals
 		c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
 		return p
-	}), nil
+	})
 }
 
-func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
-	status, body, err := c.soapRoundTrip("GetStopMonitoring", envelope)
+func (c *SiriClient) parseArrivals(ctx context.Context, envelope string) ([]any, error) {
+	status, body, err := c.soapRoundTrip(ctx, "GetStopMonitoring", envelope)
 	if err != nil {
 		return nil, err
 	}

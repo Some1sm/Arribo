@@ -430,12 +430,16 @@ type idleConn struct {
 }
 
 func (c *idleConn) Read(b []byte) (int, error) {
-	_ = c.Conn.SetDeadline(time.Now().Add(c.idle))
+	if c.idle > 0 {
+		_ = c.Conn.SetDeadline(time.Now().Add(c.idle))
+	}
 	return c.Conn.Read(b)
 }
 
 func (c *idleConn) Write(b []byte) (int, error) {
-	_ = c.Conn.SetDeadline(time.Now().Add(c.idle))
+	if c.idle > 0 {
+		_ = c.Conn.SetDeadline(time.Now().Add(c.idle))
+	}
 	return c.Conn.Write(b)
 }
 
@@ -443,6 +447,7 @@ type nodeClientKey struct {
 	host    string
 	dataDir string
 	idle    time.Duration
+	total   time.Duration
 }
 
 var (
@@ -450,13 +455,16 @@ var (
 	nodeClientCache = map[nodeClientKey]*http.Client{}
 )
 
-// nodeRequestClient behaves like https.request/https.get with a `timeout`
-// option: no redirects are followed, no Accept-Encoding is sent, and the
-// timeout is an idle-socket timeout rather than a total deadline. Clients are
-// pooled per (host, dataDir, idle) with keep-alives enabled to avoid repeated
-// TCP+TLS handshakes on every SIRI poll.
-func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
-	key := nodeClientKey{host: strings.ToLower(host), dataDir: dataDir, idle: idle}
+// nodeRequestClient behaves like https.request/https.get with both an
+// idle-socket stall detector (`idle`) and a bounded total request deadline
+// (`total`): no redirects are followed, no Accept-Encoding is sent, and
+// clients are pooled per (host, dataDir, idle, total) with keep-alives enabled
+// to avoid repeated TCP+TLS handshakes on every SIRI poll.
+func nodeRequestClient(host, dataDir string, idle, total time.Duration) *http.Client {
+	if total <= 0 {
+		total = idle
+	}
+	key := nodeClientKey{host: strings.ToLower(host), dataDir: dataDir, idle: idle, total: total}
 	nodeClientMu.Lock()
 	if c, ok := nodeClientCache[key]; ok {
 		nodeClientMu.Unlock()
@@ -471,15 +479,23 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 			log.Printf("[TLS] Chain-repair root pool unavailable for %s; falling back to system roots", key.host)
 		}
 	}
-	dialer := &net.Dialer{Timeout: idle, KeepAlive: 30 * time.Second}
+	dialTimeout := idle
+	if dialTimeout <= 0 || (total > 0 && total < dialTimeout) {
+		dialTimeout = total
+	}
+	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	tr := newTransport(roots)
 	tr.DisableCompression = true
-	hsTimeout := idle
+	hsTimeout := dialTimeout
 	if hsTimeout <= 0 || hsTimeout > 10*time.Second {
 		hsTimeout = 10 * time.Second
 	}
 	tr.TLSHandshakeTimeout = hsTimeout
-	tr.ResponseHeaderTimeout = 0 // idleConn deadline governs response timing
+	respHeaderTimeout := idle
+	if respHeaderTimeout <= 0 || (total > 0 && respHeaderTimeout > total) {
+		respHeaderTimeout = total
+	}
+	tr.ResponseHeaderTimeout = respHeaderTimeout
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dialer.DialContext(ctx, network, addr)
 		if err != nil {
@@ -489,17 +505,30 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 	}
 	cli := &http.Client{
 		Transport: tr,
+		Timeout:   total,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+	var evicted []*http.Client
 	nodeClientMu.Lock()
+	if existing, ok := nodeClientCache[key]; ok {
+		nodeClientMu.Unlock()
+		cli.CloseIdleConnections()
+		return existing
+	}
 	if len(nodeClientCache) > 32 {
-		// Rotate map without forcibly closing idle conns on active in-flight clients.
+		evicted = make([]*http.Client, 0, len(nodeClientCache))
+		for _, old := range nodeClientCache {
+			evicted = append(evicted, old)
+		}
 		nodeClientCache = map[nodeClientKey]*http.Client{}
 	}
 	nodeClientCache[key] = cli
 	nodeClientMu.Unlock()
+	for _, old := range evicted {
+		old.CloseIdleConnections()
+	}
 	return cli
 }
 

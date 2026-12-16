@@ -4,9 +4,11 @@ package main
 // windows, affected lines, season windows) and stop cancellations.
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -229,43 +231,85 @@ func (t *MataroTracker) avisosList() []any {
 
 // fetchAvisos returns the cached notices, refreshing them when stale. The
 // caller holds the world lock; it is released while the network or the RPC
-// is in flight.
-func (t *MataroTracker) fetchAvisos() []any {
+// is in flight. Waiting callers unblock immediately if ctx cancels while the
+// leader refresh runs under the World's root shutdown context.
+func (t *MataroTracker) fetchAvisos(ctx context.Context) []any {
+	if ctx == nil {
+		ctx = t.w.context()
+	}
 	if t.hasAvisos && float64(nowMs())-t.avisosCacheTime < t.avisosCacheTtlMs {
 		return t.avisosCache
 	}
-	if inf := t.avisosInflight; inf != nil {
-		t.w.await(func() { <-inf.done })
+	wait := func(inf *inflight) []any {
+		select {
+		case <-inf.done:
+			v, _ := inf.val.([]any)
+			return v
+		default:
+		}
+		if ctx.Err() != nil {
+			return t.avisosList()
+		}
+		canceled := false
+		t.w.await(func() {
+			select {
+			case <-inf.done:
+			case <-ctx.Done():
+				canceled = true
+			}
+		})
+		if canceled {
+			return t.avisosList()
+		}
 		v, _ := inf.val.([]any)
 		return v
 	}
+	if inf := t.avisosInflight; inf != nil {
+		return wait(inf)
+	}
+	if ctx.Err() != nil {
+		return t.avisosList()
+	}
 	inf := &inflight{done: make(chan struct{})}
 	t.avisosInflight = inf
-	defer func() {
-		if t.avisosInflight == inf {
-			t.avisosInflight = nil
+	leaderCtx := t.w.context()
+	t.w.spawn(func() {
+		defer func() {
+			if t.avisosInflight == inf {
+				t.avisosInflight = nil
+			}
+			close(inf.done)
+		}()
+		var result []any
+		if t.avisosRpcBackend == nil {
+			result = t.fetchAvisosDirect(leaderCtx)
+		} else {
+			previousGen := t.avisosGen
+			var res *Obj
+			var err error
+			backend := t.avisosRpcBackend
+			t.w.await(func() { res, err = backend() })
+			if err == nil && res != nil && t.avisosGen == previousGen {
+				t.syncAvisos(res.Get("avisos"), res.Num("timestamp"))
+			}
+			result = t.avisosList()
 		}
-		close(inf.done)
-	}()
-	var result []any
-	if t.avisosRpcBackend == nil {
-		result = t.fetchAvisosDirect()
-	} else {
-		previousGen := t.avisosGen
-		var res *Obj
-		var err error
-		backend := t.avisosRpcBackend
-		t.w.await(func() { res, err = backend() })
-		if err == nil && res != nil && t.avisosGen == previousGen {
-			t.syncAvisos(res.Get("avisos"), res.Num("timestamp"))
-		}
-		result = t.avisosList()
-	}
-	inf.val = result
-	return result
+		inf.val = result
+	})
+	return wait(inf)
 }
 
-const avisosURL = "https://mataro.avanzagrupo.com/ca/avisos"
+const (
+	avisosURL          = "https://mataro.avanzagrupo.com/ca/avisos"
+	avisosIdleTimeout  = 6000 * time.Millisecond
+	avisosTotalTimeout = 12000 * time.Millisecond
+)
+
+var (
+	avisosFetchURL = avisosURL
+	avisosIdle     = avisosIdleTimeout
+	avisosTotal    = avisosTotalTimeout
+)
 
 var (
 	reTabPane      = regexp.MustCompile(`(?i)<div class="tab-pane`)
@@ -361,14 +405,17 @@ func parseAvisosHTML(data string) []any {
 }
 
 // fetchAvisosDirect is _fetchAvisos: the portal, then the bundled fallback.
-func (t *MataroTracker) fetchAvisosDirect() []any {
+func (t *MataroTracker) fetchAvisosDirect(ctx context.Context) []any {
+	if ctx == nil {
+		ctx = t.w.context()
+	}
 	now := float64(nowMs())
 	if t.hasAvisos && now-t.avisosCacheTime < t.avisosCacheTtlMs {
 		return t.avisosCache
 	}
 
 	var online []any
-	t.w.await(func() { online = fetchAvisosOnline() })
+	t.w.await(func() { online = fetchAvisosOnline(ctx) })
 	if len(online) > 0 {
 		t.setAvisosCache(online, now)
 		return online
@@ -409,9 +456,27 @@ func (t *MataroTracker) fetchAvisosDirect() []any {
 }
 
 // fetchAvisosOnline downloads and parses the portal page; nil on any failure.
-func fetchAvisosOnline() []any {
-	client := nodeRequestClient("mataro.avanzagrupo.com", srcDataDir(), 6000*time.Millisecond)
-	req, err := http.NewRequest("GET", avisosURL, nil)
+func fetchAvisosOnline(ctx context.Context) []any {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	idle := avisosIdle
+	if idle <= 0 {
+		idle = avisosIdleTimeout
+	}
+	total := avisosTotal
+	if total <= 0 {
+		total = avisosTotalTimeout
+	}
+	targetURL := avisosFetchURL
+	host := "mataro.avanzagrupo.com"
+	if pu, err := url.Parse(targetURL); err == nil && pu.Hostname() != "" {
+		host = pu.Hostname()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, total)
+	defer cancel()
+	client := nodeRequestClient(host, srcDataDir(), idle, total)
+	req, err := http.NewRequestWithContext(reqCtx, "GET", targetURL, nil)
 	if err != nil {
 		return nil
 	}
@@ -433,7 +498,7 @@ func fetchAvisosOnline() []any {
 	if err != nil {
 		msg := err.Error()
 		var ne interface{ Timeout() bool }
-		if errors.As(err, &ne) && ne.Timeout() {
+		if (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded) {
 			msg = "aborted" // the response stream after req.destroy()
 		}
 		log.Printf("[MataroTracker] Avisos fetch failed — %s", msg)
@@ -768,7 +833,11 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 // getDisruptions returns the active notices, or a line's active warnings.
 // It marks expired cached notices inactive, as the source does.
 func (t *MataroTracker) getDisruptions(lineID any) []any {
-	all := t.fetchAvisos()
+	return t.getDisruptionsCtx(t.w.context(), lineID)
+}
+
+func (t *MataroTracker) getDisruptionsCtx(ctx context.Context, lineID any) []any {
+	all := t.fetchAvisos(ctx)
 	now := nowMs()
 	active := []any{}
 	for _, x := range all {

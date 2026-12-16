@@ -10,6 +10,7 @@ package main
 // (World.await) wherever the source awaits real I/O.
 
 import (
+	"context"
 	"log"
 	"math"
 	"os"
@@ -40,9 +41,28 @@ type World struct {
 	// handoffs holds, innermost last, the spawners waiting for their async
 	// function to reach its first await (guarded by mu itself).
 	handoffs []chan struct{}
+	ctx      context.Context
+	cancel   context.CancelFunc
 	tracker  *MataroTracker
 	siri     *SiriClient
 	fr       *FlightRecorder
+}
+
+// context returns the World's root lifecycle context, falling back to
+// context.Background() when a test constructs a bare &World{}.
+func (w *World) context() context.Context {
+	if w != nil && w.ctx != nil {
+		return w.ctx
+	}
+	return context.Background()
+}
+
+// shutdown cancels the World's root lifecycle context so in-flight upstream
+// fetches terminate promptly.
+func (w *World) shutdown() {
+	if w != nil && w.cancel != nil {
+		w.cancel()
+	}
 }
 
 // release ends the running synchronous stretch. As on Node's event loop, a

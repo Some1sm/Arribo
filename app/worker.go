@@ -7,6 +7,7 @@ package main
 // is already JSON and immutable (see reportcache.go).
 
 import (
+	"context"
 	"errors"
 	"log"
 	"math"
@@ -35,7 +36,8 @@ func readFileIfExists(p string) ([]byte, error) {
 }
 
 func newWorld(name string) *World {
-	w := &World{name: name}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &World{name: name, ctx: ctx, cancel: cancel}
 	w.siri = newSiriClient(w)
 	w.fr = newFlightRecorder(w)
 	w.tracker = newMataroTracker(w)
@@ -301,6 +303,7 @@ func (k *Worker) dispatch() {
 
 func (k *Worker) exit() {
 	k.exitOnce.Do(func() {
+		k.w.shutdown()
 		k.inbox.close()
 		close(k.exited)
 	})
@@ -342,6 +345,7 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
+		k.w.shutdown()
 		const pollerStopTimeout = 10 * time.Second
 		var stopWG sync.WaitGroup
 		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRt, k.stopFgcMeta} {
@@ -499,11 +503,11 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		k.w.await(func() { res = db.getLineDelayStats(lc, hrs, lid) })
 		return res, nil
 	case "getMataroAvisos":
-		avisos := k.w.tracker.fetchAvisos()
+		avisos := k.w.tracker.fetchAvisos(k.w.context())
 		return O("avisos", avisos, "timestamp", k.w.tracker.avisosCacheTime), nil
 	case "getMataroLiveVehicles":
 		siri.lastError = nil
-		r, err := siri.getLiveVehicles(jsString(or(args.Get("lineRef"), "")))
+		r, err := siri.getLiveVehiclesCtx(k.w.context(), jsString(or(args.Get("lineRef"), "")))
 		if err != nil {
 			return nil, err
 		}
@@ -513,7 +517,7 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		return derefList(r), nil
 	case "getMataroStopArrivals":
 		siri.lastError = nil
-		r, err := siri.getStopArrivalsOpt(jsString(or(args.Get("stopId"), "")), jsString(or(args.Get("lineRef"), "")), truthy(args.Get("bypassCache")), false)
+		r, err := siri.getStopArrivalsOptCtx(k.w.context(), jsString(or(args.Get("stopId"), "")), jsString(or(args.Get("lineRef"), "")), truthy(args.Get("bypassCache")), false)
 		if err != nil {
 			return nil, err
 		}

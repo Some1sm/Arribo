@@ -49,11 +49,27 @@ type pedestrianRouter struct {
 	url, key string
 	timeout  time.Duration
 	maxEntry int
+	baseCtx  func() context.Context
 	mu       sync.Mutex
 	cache    map[string]*walkCacheEntry
 	order    []string
 	pending  map[string]*walkFlight
 	active   int
+}
+
+func (pr *pedestrianRouter) leaderContext(caller context.Context) context.Context {
+	pr.mu.Lock()
+	fn := pr.baseCtx
+	pr.mu.Unlock()
+	if fn != nil {
+		if ctx := fn(); ctx != nil {
+			return ctx
+		}
+	}
+	if caller != nil {
+		return context.WithoutCancel(caller)
+	}
+	return context.Background()
 }
 
 var walkRouter = &pedestrianRouter{
@@ -95,8 +111,13 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 	}
 }
 
-// route returns the walking leg; from/to are [lat, lon].
-func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *walkBudget) (*walkResult, error) {
+// route returns the walking leg; from/to are [lat, lon]. Waiting callers
+// unblock immediately if ctx cancels while the shared singleflight leader
+// continues under the router's base shutdown context.
+func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed float64, budget *walkBudget) (*walkResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !validLatLon(from) || !validLatLon(to) || !isFinite(speed) || speed <= 0 {
 		return nil, errInvalidWalk
 	}
@@ -119,9 +140,17 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 		pr.mu.Unlock()
 	} else if fl, ok := pr.pending[cacheKey]; ok {
 		pr.mu.Unlock()
-		<-fl.done
-		result = fl.val
+		select {
+		case <-fl.done:
+			result = fl.val
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	} else {
+		if err := ctx.Err(); err != nil {
+			pr.mu.Unlock()
+			return nil, err
+		}
 		if budget.remaining <= 0 || pr.active >= 3 {
 			pr.mu.Unlock()
 			return fallback, nil
@@ -131,8 +160,9 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 		fl := &walkFlight{done: make(chan struct{})}
 		pr.pending[cacheKey] = fl
 		pr.mu.Unlock()
-		var res *walkResult
-		func() {
+		leaderCtx := pr.leaderContext(ctx)
+		go func() {
+			var res *walkResult
 			defer func() {
 				pr.mu.Lock()
 				ttl := 15000.0
@@ -146,12 +176,17 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 				close(fl.done)
 				pr.mu.Unlock()
 			}()
-			r, err := pr.fetchRoute(from, to)
+			r, err := pr.fetchRoute(leaderCtx, from, to)
 			if err == nil {
 				res = r
 			}
 		}()
-		result = res
+		select {
+		case <-fl.done:
+			result = fl.val
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	if result == nil {
 		return fallback, nil
@@ -161,7 +196,10 @@ func (pr *pedestrianRouter) route(from, to []float64, speed float64, budget *wal
 	return &cp, nil
 }
 
-func (pr *pedestrianRouter) fetchRoute(from, to []float64) (*walkResult, error) {
+func (pr *pedestrianRouter) fetchRoute(ctx context.Context, from, to []float64) (*walkResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	base, err := url.Parse(pr.url)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") {
 		return nil, errors.New("Invalid ORS URL")
@@ -172,9 +210,9 @@ func (pr *pedestrianRouter) fetchRoute(from, to []float64) (*walkResult, error) 
 	}
 	endpoint := strings.TrimSuffix(href, "/") + "/v2/directions/foot-walking/geojson"
 	body := toJSON(O("coordinates", []any{[]any{from[1], from[0]}, []any{to[1], to[0]}}))
-	ctx, cancel := context.WithTimeout(context.Background(), pr.timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, pr.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(reqCtx, "POST", endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -319,8 +357,13 @@ func sliceObjs(list []*Obj, limit int) []*Obj {
 	return append([]*Obj(nil), list...)
 }
 
+var photonBaseURL = "https://photon.komoot.io/api/"
+
 // searchStreets queries Photon around Mataró; errors yield an empty list.
-func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() []*Obj) []*Obj {
+func (g *streetGeocoderT) searchStreets(ctx context.Context, query string, limit int, catalog func() []*Obj) []*Obj {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	rawQ := jsTrim(query)
 	if utf16Count(rawQ) < 2 {
 		return []*Obj{}
@@ -344,10 +387,10 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		g.setStopsCatalog(catalog())
 	}
 
-	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&lat=" + strconv.FormatFloat(mataroLat, 'f', -1, 64) + "&lon=" + strconv.FormatFloat(mataroLon, 'f', -1, 64) + "&bbox=2.30,41.48,2.58,41.62&limit=15"
-	ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)
+	u := photonBaseURL + "?q=" + encodeURIComponent(rawQ) + "&lat=" + strconv.FormatFloat(mataroLat, 'f', -1, 64) + "&lon=" + strconv.FormatFloat(mataroLon, 'f', -1, 64) + "&bbox=2.30,41.48,2.58,41.62&limit=15"
+	reqCtx, cancel := context.WithTimeout(ctx, 1600*time.Millisecond)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	req, err := http.NewRequestWithContext(reqCtx, "GET", u, nil)
 	if err != nil {
 		return []*Obj{}
 	}

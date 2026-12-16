@@ -25,11 +25,12 @@ import (
 
 const (
 	fgcRidershipBaseURL  = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/demanda-mensual-per-estacio-2019-2024/records?limit=100"
-	fgcAccessBaseURL     = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/accesibilidad-itinerarios/records?limit=1"
 	fgcRidershipCacheTTL = 7 * 24 * time.Hour
 	fgcAccessCacheTTL    = 24 * time.Hour
 	fgcAccessCacheMax    = 128
 )
+
+var fgcAccessBaseURL = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/accesibilidad-itinerarios/records?limit=1"
 
 type fgcRidership struct {
 	Station string `json:"station"`
@@ -299,7 +300,11 @@ func (s *Server) hFgcAccessibility(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "from and to station names required"))
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	parent := context.Background()
+	if q != nil && q.r != nil {
+		parent = q.r.Context()
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	instr, line, ok := fgcAccessibleItinerary(ctx, from, to)
 	res.h.Set("Cache-Control", "public, max-age=3600")
