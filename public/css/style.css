@@ -784,9 +784,21 @@ body {
   box-sizing: border-box;
 }
 
-.search-result-item:hover,
-.search-result-item.is-highlighted {
+.search-result-item:hover {
   background: var(--bg-surface-elevated);
+}
+
+.search-result-item.is-highlighted,
+.search-result-item[aria-selected="true"] {
+  background: var(--brand-tint);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.search-results-empty {
+  padding: 0.75rem 1rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
 }
 
 .search-result-left {
@@ -7330,8 +7342,13 @@ body {
 }
 
 .planner-input-wrapper:focus-within {
-  border-color: var(--c10-primary);
+  border-color: var(--brand);
   box-shadow: 0 0 0 3px var(--brand-tint);
+}
+
+.planner-input-wrapper:has(.planner-input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .planner-input {
@@ -7565,8 +7582,124 @@ body {
 }
 
 .planner-dropdown-item:hover {
-  background: var(--chip-tonal-bg);
-  color: var(--chip-tonal-fg);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+.planner-dropdown-item.is-active,
+.planner-dropdown-item[aria-selected="true"] {
+  background: var(--brand-tint);
+  color: var(--text-primary);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.planner-dropdown-empty {
+  padding: 0.65rem 0.85rem;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.planner-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.planner-item-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.planner-item-dot {
+  font-weight: 700;
+}
+
+.planner-item-dot--stop {
+  color: var(--brand);
+}
+
+.planner-item-dot--street {
+  color: var(--status-scheduled);
+}
+
+.planner-item-icon {
+  flex-shrink: 0;
+}
+
+.planner-item-icon--street {
+  color: var(--status-estimated);
+}
+
+.planner-item-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  padding-left: 0.85rem;
+}
+
+.planner-item-sub--indent {
+  padding-left: 1.35rem;
+}
+
+.planner-item-dir {
+  font-size: 0.75rem;
+  color: var(--status-scheduled);
+  font-weight: 600;
+  padding-left: 1.35rem;
+}
+
+.planner-item-meta {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.planner-item-code {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+}
+
+.planner-item-code-plain {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.planner-item-zone {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.planner-item-badge {
+  font-size: 0.72rem;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.planner-item-badge--street {
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+}
+
+.planner-item-badge--street-modal {
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
 }
 
 .planner-itinerary-card {

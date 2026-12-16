@@ -918,6 +918,17 @@ class TransitApp {
     const nearbyGrid = document.getElementById('landing-nearby-grid');
     const zoneGrid = document.getElementById('zone-picker-grid');
     const dropdown = document.getElementById('landing-search-results-dropdown');
+    this._landingSearchCombobox = (heroInput && dropdown && window.TransitUtils?.attachCombobox)
+      ? window.TransitUtils.attachCombobox({
+          input: heroInput,
+          listbox: dropdown,
+          optionSelector: '.search-result-item',
+          activeClass: 'is-highlighted',
+          openClass: 'active',
+          selectFirstOnEnter: true,
+          onSelect: (item) => this.selectSearchResultItem(item, heroInput)
+        })
+      : null;
 
     heroInput?.addEventListener('input', (e) => {
       const rawVal = e.target.value;
@@ -928,8 +939,9 @@ class TransitApp {
 
       if (q.length < 1) {
         if (dropdown) {
-          dropdown.classList.remove('active');
           dropdown.innerHTML = '';
+          if (this._landingSearchCombobox) this._landingSearchCombobox.close({ clearStatus: true });
+          else dropdown.classList.remove('active');
         }
         this.landingSearch = '';
         this.landingSearchResults = null;
@@ -947,7 +959,7 @@ class TransitApp {
           if (res.success && Array.isArray(res.results)) {
             this.landingSearchResults = res.results;
             if (dropdown) {
-              this.renderSearchResults(res.results, dropdown, heroInput);
+              this.renderSearchResults(res.results, dropdown, heroInput, this._landingSearchCombobox);
             }
           }
         } catch (err) {
@@ -959,17 +971,7 @@ class TransitApp {
 
     heroInput?.addEventListener('focus', () => {
       if (heroInput.value.trim().length >= 1 && this.landingSearchResults && dropdown) {
-        this.renderSearchResults(this.landingSearchResults, dropdown, heroInput);
-      }
-    });
-
-    heroInput?.addEventListener('keydown', (e) => {
-      this.handleSearchKeydown(e, dropdown);
-    });
-
-    document.addEventListener('click', (e) => {
-      if (heroInput && dropdown && !heroInput.contains(e.target) && !dropdown.contains(e.target)) {
-        dropdown.classList.remove('active');
+        this.renderSearchResults(this.landingSearchResults, dropdown, heroInput, this._landingSearchCombobox);
       }
     });
 
@@ -980,8 +982,9 @@ class TransitApp {
         heroInput.focus();
       }
       if (dropdown) {
-        dropdown.classList.remove('active');
         dropdown.innerHTML = '';
+        if (this._landingSearchCombobox) this._landingSearchCombobox.close({ clearStatus: true });
+        else dropdown.classList.remove('active');
       }
       clearBtn.style.display = 'none';
       this.landingSearch = '';
@@ -5838,6 +5841,17 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     if (!input || !dropdown) return;
     this._globalSearchSeq = 0;
     this._landingSearchSeq = this._landingSearchSeq || 0;
+    this._globalSearchCombobox = window.TransitUtils?.attachCombobox
+      ? window.TransitUtils.attachCombobox({
+          input,
+          listbox: dropdown,
+          optionSelector: '.search-result-item',
+          activeClass: 'is-highlighted',
+          openClass: 'active',
+          selectFirstOnEnter: true,
+          onSelect: (item) => this.selectSearchResultItem(item, input)
+        })
+      : null;
 
     input.addEventListener('input', () => {
       clearTimeout(this.searchDebounceTimer);
@@ -5846,8 +5860,9 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
       if (q.length < 1) {
         this.globalSearchResults = null;
-        dropdown.classList.remove('active');
         dropdown.innerHTML = '';
+        if (this._globalSearchCombobox) this._globalSearchCombobox.close({ clearStatus: true });
+        else dropdown.classList.remove('active');
         return;
       }
 
@@ -5857,7 +5872,7 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
           if (seq !== this._globalSearchSeq || input.value.trim() !== q) return;
           if (res.success && Array.isArray(res.results)) {
             this.globalSearchResults = res.results;
-            this.renderSearchResults(res.results, dropdown, input);
+            this.renderSearchResults(res.results, dropdown, input, this._globalSearchCombobox);
           }
         } catch (e) {
           console.error('Search error:', e);
@@ -5867,45 +5882,52 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
     input.addEventListener('focus', () => {
       if (input.value.trim().length >= 1 && this.globalSearchResults) {
-        this.renderSearchResults(this.globalSearchResults, dropdown, input);
-      }
-    });
-
-    input.addEventListener('keydown', (e) => {
-      this.handleSearchKeydown(e, dropdown);
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!input.contains(e.target) && !dropdown.contains(e.target)) {
-        dropdown.classList.remove('active');
+        this.renderSearchResults(this.globalSearchResults, dropdown, input, this._globalSearchCombobox);
       }
     });
   }
 
-  handleSearchKeydown(e, dropdown) {
-    if (!dropdown) return;
-    if (e.key === 'Escape') {
-      dropdown.classList.remove('active');
+  selectSearchResultItem(item, input) {
+    if (!item) return;
+    const type = item.getAttribute('data-type');
+    const lineId = item.getAttribute('data-line-id');
+    if (input) {
+      input.value = '';
+    }
+    const searchInput = document.getElementById('global-search-input');
+    if (searchInput) searchInput.value = '';
+    const heroInput = document.getElementById('landing-hero-search-input');
+    if (heroInput) heroInput.value = '';
+    const clearBtn = document.getElementById('btn-landing-search-clear');
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (this._landingSearchCombobox) this._landingSearchCombobox.close({ clearStatus: true });
+    else document.getElementById('landing-search-results-dropdown')?.classList.remove('active');
+    if (this._globalSearchCombobox) this._globalSearchCombobox.close({ clearStatus: true });
+    else document.getElementById('search-results-dropdown')?.classList.remove('active');
+    this.landingSearch = '';
+    this.landingSearchResults = null;
+
+    if (type === 'line') {
+      this.switchLine(lineId);
       return;
     }
-    if (!dropdown.classList.contains('active')) return;
-    const items = Array.from(dropdown.querySelectorAll('.search-result-item'));
-    if (items.length === 0) return;
-    const cur = items.findIndex(el => el.classList.contains('is-highlighted'));
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const next = e.key === 'ArrowDown'
-        ? (cur < items.length - 1 ? cur + 1 : 0)
-        : (cur > 0 ? cur - 1 : items.length - 1);
-      items.forEach((el, i) => el.classList.toggle('is-highlighted', i === next));
-      items[next].scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      (items[cur >= 0 ? cur : 0]).click();
+
+    const stopId = item.getAttribute('data-stop-id');
+    const stopName = item.getAttribute('data-name');
+    const lat = parseFloat(item.getAttribute('data-lat'));
+    const lon = parseFloat(item.getAttribute('data-lon'));
+
+    this.switchLine(lineId);
+    if (stopId) {
+      this.setTargetStop(stopId);
+      if (lat && lon) {
+        this.mapController.focusTargetStop(lat, lon);
+      }
+      this.inspectStop(stopId, stopName);
     }
   }
 
-  renderSearchResults(results, dropdown, input) {
+  renderSearchResults(results, dropdown, input, combobox = null) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     let itemsToRender = results;
     if (!this.showTrainsInUI) {
@@ -5913,8 +5935,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     }
 
     if (itemsToRender.length === 0) {
-      dropdown.innerHTML = `<div style="padding:0.75rem 1rem; color:var(--text-muted); font-size:0.8rem;">${this.esc(t('app.searchNoResults'))}</div>`;
-      dropdown.classList.add('active');
+      const emptyMsg = t('app.searchNoResults');
+      dropdown.innerHTML = `<div class="search-results-empty">${this.esc(emptyMsg)}</div>`;
+      if (combobox) combobox.open({ announce: true, emptyMessage: emptyMsg });
+      else dropdown.classList.add('active');
       return;
     }
 
@@ -5975,52 +5999,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
     }
     dropdown.innerHTML = parts.join('');
 
-    dropdown.classList.add('active');
-
-    if (!dropdown._hasItemDelegation) {
-      dropdown._hasItemDelegation = true;
-      dropdown.addEventListener('click', async (e) => {
-        const item = e.target.closest('.search-result-item');
-        if (!item) return;
-        e.preventDefault();
-        const type = item.getAttribute('data-type');
-        const lineId = item.getAttribute('data-line-id');
-        dropdown.classList.remove('active');
-        if (input) {
-          input.value = '';
-        }
-        const searchInput = document.getElementById('global-search-input');
-        if (searchInput) searchInput.value = '';
-        const heroInput = document.getElementById('landing-hero-search-input');
-        if (heroInput) heroInput.value = '';
-        const clearBtn = document.getElementById('btn-landing-search-clear');
-        if (clearBtn) clearBtn.style.display = 'none';
-        const landingDropdown = document.getElementById('landing-search-results-dropdown');
-        if (landingDropdown) landingDropdown.classList.remove('active');
-        const globalDropdown = document.getElementById('search-results-dropdown');
-        if (globalDropdown) globalDropdown.classList.remove('active');
-        this.landingSearch = '';
-        this.landingSearchResults = null;
-
-        if (type === 'line') {
-          this.switchLine(lineId);
-          return;
-        }
-
-        const stopId = item.getAttribute('data-stop-id');
-        const stopName = item.getAttribute('data-name');
-        const lat = parseFloat(item.getAttribute('data-lat'));
-        const lon = parseFloat(item.getAttribute('data-lon'));
-
-        this.switchLine(lineId);
-        if (stopId) {
-          this.setTargetStop(stopId);
-          if (lat && lon) {
-            this.mapController.focusTargetStop(lat, lon);
-          }
-          this.inspectStop(stopId, stopName);
-        }
-      });
+    if (combobox) {
+      combobox.open({ announce: true });
+    } else {
+      dropdown.classList.add('active');
     }
   }
 
@@ -8018,13 +8000,57 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
   }
 
   setupPlannerAutocomplete(inputEl, dropdownId, onSelect) {
-    if (!inputEl) return;
+    if (!inputEl) return null;
     const dropdown = document.getElementById(dropdownId);
-    if (!dropdown) return;
+    if (!dropdown) return null;
     let debounceTimer = null;
 
-    const closeDropdown = () => {
-      dropdown.style.display = 'none';
+    const selectItem = (item) => {
+      if (!item) return;
+      const isStreet = item.getAttribute('data-type') === 'street';
+      const id = item.getAttribute('data-id');
+      const name = item.getAttribute('data-name');
+      const direction = item.getAttribute('data-direction');
+      const lat = item.getAttribute('data-lat');
+      const lon = item.getAttribute('data-lon');
+      const nearestId = item.getAttribute('data-nearest-id');
+
+      if (isStreet) {
+        inputEl.value = name;
+        inputEl.dataset.stopId = nearestId || '';
+        inputEl.dataset.lat = lat || '';
+        inputEl.dataset.lon = lon || '';
+        delete inputEl.dataset.direction;
+      } else {
+        inputEl.value = direction ? `${name} (${direction})` : name;
+        inputEl.dataset.stopId = id;
+        inputEl.dataset.direction = direction || '';
+        if (lat && lon) {
+          inputEl.dataset.lat = lat;
+          inputEl.dataset.lon = lon;
+        } else {
+          delete inputEl.dataset.lat;
+          delete inputEl.dataset.lon;
+        }
+      }
+      if (onSelect) onSelect({ id, name, direction, isStreet, lat, lon });
+    };
+
+    const combobox = window.TransitUtils?.attachCombobox
+      ? window.TransitUtils.attachCombobox({
+          input: inputEl,
+          listbox: dropdown,
+          optionSelector: '.planner-dropdown-item[data-name]',
+          activeClass: 'is-active',
+          useDisplayToggle: true,
+          selectFirstOnEnter: false,
+          onSelect: selectItem
+        })
+      : null;
+
+    const closeDropdown = (clearStatus = false) => {
+      if (combobox) combobox.close({ clearStatus });
+      else dropdown.style.display = 'none';
     };
 
     inputEl.addEventListener('input', () => {
@@ -8035,8 +8061,8 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
       delete inputEl.dataset.lon;
       const q = inputEl.value.trim().toLowerCase();
       if (!q || q.length < 2) {
-        closeDropdown();
         dropdown.innerHTML = '';
+        closeDropdown(true);
         return;
       }
 
@@ -8063,10 +8089,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
 
         try {
           const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`).then(r => r.json());
-          const stops = Array.isArray(res.stops) 
-            ? res.stops 
-            : (Array.isArray(res.results) 
-                ? res.results.filter(r => r.type === 'stop').map(r => ({ id: r.stopId || r.code, name: r.stopName, code: r.code || r.stopId, directionText: r.directionText, lat: r.lat, lon: r.lon })) 
+          const stops = Array.isArray(res.stops)
+            ? res.stops
+            : (Array.isArray(res.results)
+                ? res.results.filter(r => r.type === 'stop').map(r => ({ id: r.stopId || r.code, name: r.stopName, code: r.code || r.stopId, directionText: r.directionText, lat: r.lat, lon: r.lon }))
                 : []);
 
           for (const s of stops) {
@@ -8097,7 +8123,10 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
         } catch {}
 
         if (matches.length === 0) {
-          closeDropdown();
+          const emptyMsg = t('plan.noStopsOrStreets');
+          dropdown.innerHTML = `<div class="planner-dropdown-empty">${this.esc(emptyMsg)}</div>`;
+          if (combobox) combobox.open({ announce: true, emptyMessage: emptyMsg });
+          else dropdown.style.display = 'block';
           return;
         }
 
@@ -8105,96 +8134,32 @@ const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
           if (m.isStreet) {
             return `
               <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-type="street" data-lat="${m.lat}" data-lon="${m.lon}" data-nearest-id="${this.esc(m.nearestId || '')}">
-                <div style="display:flex; flex-direction:column; gap:2px;">
-                  <span style="display:flex; align-items:center; gap:6px;"><span style="color:#f59e0b;">🛣️</span> <strong>${this.esc(m.name)}</strong></span>
-                  <span style="font-size:0.75rem; color:var(--text-muted); padding-left:1.35rem;">${this.esc(m.subtitle || t('plannerModal.streetIn', { city: m.cityName || 'Mataró' }))}</span>
+                <div class="planner-item-main">
+                  <span class="planner-item-title"><span class="planner-item-icon planner-item-icon--street" aria-hidden="true">🛣️</span> <strong>${this.esc(m.name)}</strong></span>
+                  <span class="planner-item-sub planner-item-sub--indent">${this.esc(m.subtitle || t('plannerModal.streetIn', { city: m.cityName || 'Mataró' }))}</span>
                 </div>
-                <span style="font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.12); padding:2px 6px; border-radius:4px; font-weight:600;">${this.esc(t('plannerModal.streetBadge'))}</span>
+                <span class="planner-item-badge planner-item-badge--street-modal">${this.esc(t('plannerModal.streetBadge'))}</span>
               </div>
             `;
           }
           return `
             <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-direction="${this.esc(m.directionText || '')}" data-lat="${m.lat || ''}" data-lon="${m.lon || ''}">
-              <div style="display:flex; flex-direction:column; gap:2px;">
-                <span style="display:flex; align-items:center; gap:6px;"><span>${m.isPoi ? '📍' : '🚏'}</span> <strong>${this.esc(m.name)}</strong></span>
+              <div class="planner-item-main">
+                <span class="planner-item-title"><span class="planner-item-icon" aria-hidden="true">${m.isPoi ? '📍' : '🚏'}</span> <strong>${this.esc(m.name)}</strong></span>
                 ${m.directionText ? `
-                  <span style="font-size:0.75rem; color:#38bdf8; font-weight:600; padding-left:1.35rem;">➔ ${this.esc(m.directionText)}</span>
+                  <span class="planner-item-dir"><span aria-hidden="true">➔</span> ${this.esc(m.directionText)}</span>
                 ` : ''}
               </div>
-              <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">#${this.esc(m.id)}</span>
+              <span class="planner-item-code-plain">#${this.esc(m.id)}</span>
             </div>
           `;
         }).join('');
-        dropdown.style.display = 'block';
+        if (combobox) combobox.open({ announce: true });
+        else dropdown.style.display = 'block';
       }, 120);
     });
 
-    dropdown.addEventListener('click', (e) => {
-      const item = e.target.closest('.planner-dropdown-item');
-      if (!item) return;
-      const isStreet = item.getAttribute('data-type') === 'street';
-      const id = item.getAttribute('data-id');
-      const name = item.getAttribute('data-name');
-      const direction = item.getAttribute('data-direction');
-      const lat = item.getAttribute('data-lat');
-      const lon = item.getAttribute('data-lon');
-      const nearestId = item.getAttribute('data-nearest-id');
-
-      if (isStreet) {
-        inputEl.value = name;
-        inputEl.dataset.stopId = nearestId || '';
-        inputEl.dataset.lat = lat || '';
-        inputEl.dataset.lon = lon || '';
-        delete inputEl.dataset.direction;
-      } else {
-        inputEl.value = direction ? `${name} (${direction})` : name;
-        inputEl.dataset.stopId = id;
-        inputEl.dataset.direction = direction || '';
-        if (lat && lon) {
-          inputEl.dataset.lat = lat;
-          inputEl.dataset.lon = lon;
-        } else {
-          delete inputEl.dataset.lat;
-          delete inputEl.dataset.lon;
-        }
-      }
-      closeDropdown();
-      if (onSelect) onSelect({ id, name, direction, isStreet, lat, lon });
-    });
-
-    // Global listeners registered once for all planner autocomplete instances
-    if (!this._plannerAutocompleteGlobalBound) {
-      this._plannerAutocompleteGlobalBound = true;
-      const hideAllDropdowns = () => {
-        document.querySelectorAll('.planner-dropdown').forEach(dd => {
-          dd.classList.remove('active');
-          dd.style.display = 'none';
-        });
-      };
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('.planner-input-wrapper, .planner-input-group, .planner-dropdown')) {
-          hideAllDropdowns();
-        }
-      });
-
-      window.addEventListener('blur', hideAllDropdowns);
-
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) hideAllDropdowns();
-      });
-    }
-
-    // Close on blur (delayed so click events on dropdown items register first)
-    inputEl.addEventListener('blur', () => {
-      setTimeout(closeDropdown, 220);
-    });
-
-    // Close on Escape key
-    inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeDropdown();
-      }
-    });
+    return combobox;
   }
 
   renderPlannerResults(itineraries, originStop, destStop) {

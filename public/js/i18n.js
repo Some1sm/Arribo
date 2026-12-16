@@ -1526,6 +1526,13 @@
       'util.season.srcNoticeDetail': "avís de l'operador ({detail})",
       'util.season.srcWindow': 'calendari de temporada',
       'util.season.srcWindowDetail': 'calendari de temporada ({detail})',
+      // Shared ARIA combobox announcements & labels (utils.js / index.html / plan.html)
+      'util.combobox.oneResult': '1 resultat disponible',
+      'util.combobox.manyResults': '{count} resultats disponibles',
+      'util.combobox.noResults': 'Cap resultat trobat',
+      'util.combobox.suggestionsLabel': 'Suggeriments',
+      'index.globalSearchAria': 'Cercar línia o parada',
+      'index.heroSearchAria': 'Cercar per línia o parada',
       // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
       'modal.hubConnections': 'Connexions en aquest intercanviador',
       'app.dirN': 'Sentit {id}',
@@ -3466,6 +3473,13 @@
       'util.season.srcNoticeDetail': 'aviso del operador ({detail})',
       'util.season.srcWindow': 'calendario de temporada',
       'util.season.srcWindowDetail': 'calendario de temporada ({detail})',
+      // Shared ARIA combobox announcements & labels (utils.js / index.html / plan.html)
+      'util.combobox.oneResult': '1 resultado disponible',
+      'util.combobox.manyResults': '{count} resultados disponibles',
+      'util.combobox.noResults': 'No se han encontrado resultados',
+      'util.combobox.suggestionsLabel': 'Sugerencias',
+      'index.globalSearchAria': 'Buscar línea o parada',
+      'index.heroSearchAria': 'Buscar por línea o parada',
       // Static labels in index.html (header, landing, stop modal, disruptions, planner modal, alarm, footer)
       'index.homeTitle': 'Arribo! - Volver al inicio',
       'index.activeLines8': '8 líneas activas',
@@ -5467,6 +5481,13 @@
       'util.season.srcNoticeDetail': 'operator notice ({detail})',
       'util.season.srcWindow': 'season calendar',
       'util.season.srcWindowDetail': 'season calendar ({detail})',
+      // Shared ARIA combobox announcements & labels (utils.js / index.html / plan.html)
+      'util.combobox.oneResult': '1 suggestion available',
+      'util.combobox.manyResults': '{count} suggestions available',
+      'util.combobox.noResults': 'No suggestions found',
+      'util.combobox.suggestionsLabel': 'Suggestions',
+      'index.globalSearchAria': 'Search line or stop',
+      'index.heroSearchAria': 'Search by line or stop',
       // Static labels in index.html (header, landing, stop modal, disruptions, planner modal, alarm, footer)
       'index.homeTitle': 'Arribo! - Back to home',
       'index.activeLines8': '8 active lines',

@@ -213,12 +213,16 @@ class PlannerPageApp {
 
     if (originInput) {
       this.setupAutocomplete(originInput, document.getElementById('page-planner-origin-dropdown'));
-      originInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.runSearch(); });
+      originInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.defaultPrevented) this.runSearch();
+      });
     }
 
     if (destInput) {
       this.setupAutocomplete(destInput, document.getElementById('page-planner-dest-dropdown'));
-      destInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.runSearch(); });
+      destInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.defaultPrevented) this.runSearch();
+      });
     }
 
     if (searchBtn) {
@@ -584,12 +588,51 @@ class PlannerPageApp {
   }
 
   setupAutocomplete(inputElem, dropdownElem) {
-    if (!inputElem || !dropdownElem) return;
+    if (!inputElem || !dropdownElem) return null;
     let debounceTimer = null;
     let abortController = null;
 
-    const closeDropdown = () => {
-      dropdownElem.style.display = 'none';
+    const selectItem = (item) => {
+      if (!item || !item.dataset.stopName) return;
+
+      const isStreet = item.dataset.type === 'street';
+      if (isStreet) {
+        inputElem.value = item.dataset.stopName;
+        inputElem.dataset.lat = item.dataset.lat || '';
+        inputElem.dataset.lon = item.dataset.lon || '';
+        inputElem.dataset.stopId = item.dataset.nearestId || '';
+        delete inputElem.dataset.direction;
+      } else {
+        inputElem.value = item.dataset.direction
+          ? `${item.dataset.stopName} (${item.dataset.direction})`
+          : item.dataset.stopName;
+        inputElem.dataset.stopId = item.dataset.stopId || '';
+        if (item.dataset.lat && item.dataset.lon) {
+          inputElem.dataset.lat = item.dataset.lat;
+          inputElem.dataset.lon = item.dataset.lon;
+        } else {
+          delete inputElem.dataset.lat;
+          delete inputElem.dataset.lon;
+        }
+        if (item.dataset.direction) {
+          inputElem.dataset.direction = item.dataset.direction;
+        }
+      }
+    };
+
+    const combobox = window.TransitUtils?.attachCombobox({
+      input: inputElem,
+      listbox: dropdownElem,
+      optionSelector: '.planner-dropdown-item[data-stop-name]',
+      activeClass: 'is-active',
+      useDisplayToggle: true,
+      selectFirstOnEnter: false,
+      onSelect: selectItem
+    });
+
+    const closeDropdown = (clearStatus = false) => {
+      if (combobox) combobox.close({ clearStatus });
+      else dropdownElem.style.display = 'none';
     };
 
     inputElem.addEventListener('input', () => {
@@ -602,7 +645,8 @@ class PlannerPageApp {
       delete inputElem.dataset.lon;
       const query = inputElem.value.trim();
       if (query.length < 2) {
-        closeDropdown();
+        dropdownElem.innerHTML = '';
+        closeDropdown(true);
         return;
       }
 
@@ -617,127 +661,66 @@ class PlannerPageApp {
           const streets = Array.isArray(data.streets) ? data.streets.slice(0, 4) : [];
 
           if (stops.length === 0 && streets.length === 0) {
-            dropdownElem.innerHTML = `<div class="planner-dropdown-item" style="color:var(--text-muted); cursor:default;">${this.esc(this.t('plan.noStopsOrStreets'))}</div>`;
-          } else {
-            let html = '';
-
-            // 1. Bus Stops
-            if (stops.length > 0) {
-              html += stops.map(s => `
-                <div class="planner-dropdown-item" data-type="stop" data-stop-name="${this.esc(s.name)}" data-stop-id="${this.esc(s.id)}" data-direction="${this.esc(s.directionText || '')}" data-lat="${this.esc(s.lat ?? '')}" data-lon="${this.esc(s.lon ?? '')}">
-                  <div style="display:flex; flex-direction:column; gap:2px;">
-                    <div style="font-weight:700; color:var(--text-primary); font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                      <span style="color:#10b981; font-weight:700;">•</span> <span>${this.esc(s.name)}</span>
-                    </div>
-                    ${s.directionText ? `
-                      <div class="planner-dir-line">
-                        <span>→</span> <span>${this.esc(s.directionText)}</span>
-                      </div>
-                    ` : ''}
-                  </div>
-                  <div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:2px;">
-                    <span style="font-size:0.72rem; color:var(--text-secondary); background:rgba(255,255,255,0.06); padding:2px 6px; border-radius:4px; font-family:var(--font-mono);">#${this.esc(s.code || s.id)}</span>
-                    <span style="font-size:0.7rem; color:var(--text-muted);">${this.esc(s.zone || 'Mataró')}</span>
-                  </div>
-                </div>
-              `).join('');
-            }
-
-            // 2. Streets & Addresses
-            if (streets.length > 0) {
-              html += streets.map(st => `
-                <div class="planner-dropdown-item" data-type="street" data-stop-name="${this.esc(st.name)}" data-lat="${Number(st.lat) || ''}" data-lon="${Number(st.lon) || ''}" data-nearest-id="${this.esc(st.nearestStop?.id || '')}">
-                  <div style="display:flex; flex-direction:column; gap:2px;">
-                    <div style="font-weight:700; color:var(--text-primary); font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                      <span style="color:#06b6d4; font-weight:700;">•</span> <span>${this.esc(st.name)}</span>
-                    </div>
-                    <div style="font-size:0.75rem; color:var(--text-muted); padding-left:0.85rem;">
-                      ${this.esc(st.subtitle || this.t('plan.streetInCity', { city: st.cityName || 'Mataró' }))}
-                    </div>
-                  </div>
-                  <div style="text-align:right;">
-                    <span style="font-size:0.72rem; color:#06b6d4; background:rgba(6,182,212,0.12); padding:2px 6px; border-radius:4px; font-weight:600;">${this.esc(this.t('plan.streetBadge'))}</span>
-                  </div>
-                </div>
-              `).join('');
-            }
-
-            dropdownElem.innerHTML = html;
+            const emptyMsg = this.t('plan.noStopsOrStreets');
+            dropdownElem.innerHTML = `<div class="planner-dropdown-empty">${this.esc(emptyMsg)}</div>`;
+            if (combobox) combobox.open({ announce: true, emptyMessage: emptyMsg });
+            else dropdownElem.style.display = 'block';
+            return;
           }
-          dropdownElem.style.display = 'block';
+
+          let html = '';
+
+          // 1. Bus Stops
+          if (stops.length > 0) {
+            html += stops.map(s => `
+              <div class="planner-dropdown-item" data-type="stop" data-stop-name="${this.esc(s.name)}" data-stop-id="${this.esc(s.id)}" data-direction="${this.esc(s.directionText || '')}" data-lat="${this.esc(s.lat ?? '')}" data-lon="${this.esc(s.lon ?? '')}">
+                <div class="planner-item-main">
+                  <div class="planner-item-title">
+                    <span class="planner-item-dot planner-item-dot--stop" aria-hidden="true">•</span> <span>${this.esc(s.name)}</span>
+                  </div>
+                  ${s.directionText ? `
+                    <div class="planner-dir-line">
+                      <span aria-hidden="true">→</span> <span>${this.esc(s.directionText)}</span>
+                    </div>
+                  ` : ''}
+                </div>
+                <div class="planner-item-meta">
+                  <span class="planner-item-code">#${this.esc(s.code || s.id)}</span>
+                  <span class="planner-item-zone">${this.esc(s.zone || 'Mataró')}</span>
+                </div>
+              </div>
+            `).join('');
+          }
+
+          // 2. Streets & Addresses
+          if (streets.length > 0) {
+            html += streets.map(st => `
+              <div class="planner-dropdown-item" data-type="street" data-stop-name="${this.esc(st.name)}" data-lat="${Number(st.lat) || ''}" data-lon="${Number(st.lon) || ''}" data-nearest-id="${this.esc(st.nearestStop?.id || '')}">
+                <div class="planner-item-main">
+                  <div class="planner-item-title">
+                    <span class="planner-item-dot planner-item-dot--street" aria-hidden="true">•</span> <span>${this.esc(st.name)}</span>
+                  </div>
+                  <div class="planner-item-sub">
+                    ${this.esc(st.subtitle || this.t('plan.streetInCity', { city: st.cityName || 'Mataró' }))}
+                  </div>
+                </div>
+                <div class="planner-item-meta">
+                  <span class="planner-item-badge planner-item-badge--street">${this.esc(this.t('plan.streetBadge'))}</span>
+                </div>
+              </div>
+            `).join('');
+          }
+
+          dropdownElem.innerHTML = html;
+          if (combobox) combobox.open({ announce: true });
+          else dropdownElem.style.display = 'block';
         } catch (err) {
           if (err.name !== 'AbortError') closeDropdown();
         }
       }, 180);
     });
 
-    dropdownElem.addEventListener('click', (e) => {
-      const item = e.target.closest('.planner-dropdown-item');
-      if (!item || !item.dataset.stopName) return;
-
-      const isStreet = item.dataset.type === 'street';
-      if (isStreet) {
-        inputElem.value = item.dataset.stopName;
-        inputElem.dataset.lat = item.dataset.lat || '';
-        inputElem.dataset.lon = item.dataset.lon || '';
-        inputElem.dataset.stopId = item.dataset.nearestId || '';
-        delete inputElem.dataset.direction;
-      } else {
-        inputElem.value = item.dataset.direction 
-          ? `${item.dataset.stopName} (${item.dataset.direction})` 
-          : item.dataset.stopName;
-        inputElem.dataset.stopId = item.dataset.stopId || '';
-        if (item.dataset.lat && item.dataset.lon) {
-          inputElem.dataset.lat = item.dataset.lat;
-          inputElem.dataset.lon = item.dataset.lon;
-        } else {
-          delete inputElem.dataset.lat;
-          delete inputElem.dataset.lon;
-        }
-        if (item.dataset.direction) {
-          inputElem.dataset.direction = item.dataset.direction;
-        }
-      }
-      closeDropdown();
-    });
-
-    // Global listeners registered once for autocomplete dropdowns
-    if (!this._autocompleteGlobalBound) {
-      this._autocompleteGlobalBound = true;
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('.planner-input-wrapper, .planner-input-group, .planner-dropdown, .plan-search-box')) {
-          document.querySelectorAll('.planner-dropdown').forEach(dd => {
-            dd.style.display = 'none';
-          });
-        }
-      });
-
-      window.addEventListener('blur', () => {
-        document.querySelectorAll('.planner-dropdown').forEach(dd => {
-          dd.style.display = 'none';
-        });
-      });
-
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          document.querySelectorAll('.planner-dropdown').forEach(dd => {
-            dd.style.display = 'none';
-          });
-        }
-      });
-    }
-
-    // Close on blur (delayed so click events on dropdown items register first)
-    inputElem.addEventListener('blur', () => {
-      setTimeout(closeDropdown, 220);
-    });
-
-    // Close on Escape key
-    inputElem.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeDropdown();
-      }
-    });
+    return combobox;
   }
 
   setMapPickMode(target) {
