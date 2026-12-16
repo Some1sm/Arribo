@@ -3425,32 +3425,15 @@ class TransitApp {
     }
   }
 
-  renderDeparturesInto(containerId, badgeId, departures) {
+  buildDepartureRowsHtml(departures, options = {}) {
+    if (!departures || departures.length === 0) return '';
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const container = document.getElementById(containerId);
-    const badge = document.getElementById(badgeId);
-    if (!container) return;
-
-    if (badge) badge.textContent = t(departures.length === 1 ? 'dep.countOne' : 'dep.count', { n: departures.length });
-
-    if (!departures || departures.length === 0) {
-      container.innerHTML = `
-        <div class="departure-item" style="justify-content: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.25rem;">
-          ${this.esc(t('dep.none'))}
-        </div>
-      `;
-      return;
-    }
-
-    const targetStopSeq = this.activeLineData?.targetStop?.seq || null;
-    const targetStopId = this.targetStopId || this.activeLineData?.targetStop?.id || null;
-    const targetStop = (this.activeLineData?.stops || []).find(s => String(s.id) === String(targetStopId)) || this.activeLineData?.targetStop || null;
-    const cancelledBanner = targetStop?.isCancelled ? `
-      <div style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:0.65rem 0.9rem; margin-bottom:0.85rem; font-size:0.82rem; color:#fca5a5; display:flex; align-items:center; gap:8px;">
-        <span style="font-size:1.1rem;">⚠️</span>
-        <div><strong>${this.esc(t('dep.cancelledTitle'))}</strong> ${this.esc(t('dep.cancelledText'))}</div>
-      </div>
-    ` : '';
+    const {
+      stopSeq = null,
+      stopId = null,
+      showLineBadge = false,
+      fallbackLineId = ''
+    } = options;
 
     const itemsHtml = departures.map((dep, idx) => {
       const rawTime = (dep.expectedIso && !dep.expectedIso.startsWith('0001-') && !dep.expectedIso.startsWith('1970-'))
@@ -3476,7 +3459,7 @@ class TransitApp {
         : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : t('dep.onTime'))));
 
       const isLiveOrEstimated = Boolean(dep.isRealTime || dep.isEstimated || dep.vehicleId);
-      const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(dep, targetStopSeq, targetStopId, idx) : null;
+      const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(dep, stopSeq, stopId, idx) : null;
       const resolvedVehicleId = matchedBus?.vehicleId || matchedBus?.tripId || (dep.isRealTime ? dep.vehicleId : '');
       const resolvedLat = matchedBus?.lat || (dep.isRealTime ? dep.busCoords?.lat : '');
       const resolvedLon = matchedBus?.lon || (dep.isRealTime ? dep.busCoords?.lon : '');
@@ -3642,16 +3625,20 @@ class TransitApp {
       }
 
       const safePillClass = /^[a-z0-9_-]+$/i.test(String(pillClass || '')) ? pillClass : 'scheduled';
-      const linePrefix = dep.lineId ? t('dep.linePrefix', { id: dep.lineId }) : (this.activeLineId ? t('dep.linePrefix', { id: this.activeLineId }) : '');
+      const effectiveLineId = dep.lineId || fallbackLineId;
+      const linePrefix = effectiveLineId ? t('dep.linePrefix', { id: effectiveLineId }) : '';
       const etaSuffix = minsText ? `, ${minsText}` : '';
+      const lineBadgeHtml = (showLineBadge && dep.lineId)
+        ? `<span class="line-badge-sm" style="font-size:0.68rem; padding:1px 5px; margin-right:4px; background:var(--c10-primary);">${this.esc(dep.lineId)}</span>`
+        : '';
 
       return `
         <div class="departure-item ${idx === 0 ? 'highlight-next' : ''} ${hasActiveBus ? 'clickable-bus-dep' : ''}"
              data-vehicle-id="${this.esc(resolvedVehicleId)}"
              data-bus-lat="${this.esc(resolvedLat)}"
              data-bus-lon="${this.esc(resolvedLon)}"
-             data-stop-seq="${this.esc(targetStopSeq || '')}"
-             data-stop-id="${this.esc(targetStopId || '')}"
+             data-stop-seq="${this.esc(stopSeq || '')}"
+             data-stop-id="${this.esc(stopId || '')}"
              data-dep-index="${idx}"
              ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="listitem"'}
              aria-label="${this.esc(t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
@@ -3668,6 +3655,7 @@ class TransitApp {
               ${this.turnaroundDelayChip(dep)}
             </div>
             <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
+              ${lineBadgeHtml}
               ${this.esc(t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
             </div>
             <div class="dep-time-sub" title="${this.esc(subtextTitle)}">
@@ -3696,7 +3684,42 @@ class TransitApp {
       </div>
     ` : '';
 
-    container.innerHTML = cancelledBanner + itemsHtml + footerHint;
+    return itemsHtml + footerHint;
+  }
+
+  renderDeparturesInto(containerId, badgeId, departures) {
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    const container = document.getElementById(containerId);
+    const badge = document.getElementById(badgeId);
+    if (!container) return;
+
+    if (badge) badge.textContent = t(departures.length === 1 ? 'dep.countOne' : 'dep.count', { n: departures.length });
+
+    if (!departures || departures.length === 0) {
+      container.innerHTML = `
+        <div class="departure-item" style="justify-content: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.25rem;">
+          ${this.esc(t('dep.none'))}
+        </div>
+      `;
+      return;
+    }
+
+    const targetStopSeq = this.activeLineData?.targetStop?.seq || null;
+    const targetStopId = this.targetStopId || this.activeLineData?.targetStop?.id || null;
+    const targetStop = (this.activeLineData?.stops || []).find(s => String(s.id) === String(targetStopId)) || this.activeLineData?.targetStop || null;
+    const cancelledBanner = targetStop?.isCancelled ? `
+      <div style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:0.65rem 0.9rem; margin-bottom:0.85rem; font-size:0.82rem; color:#fca5a5; display:flex; align-items:center; gap:8px;">
+        <span style="font-size:1.1rem;">⚠️</span>
+        <div><strong>${this.esc(t('dep.cancelledTitle'))}</strong> ${this.esc(t('dep.cancelledText'))}</div>
+      </div>
+    ` : '';
+
+    container.innerHTML = cancelledBanner + this.buildDepartureRowsHtml(departures, {
+      stopSeq: targetStopSeq,
+      stopId: targetStopId,
+      showLineBadge: false,
+      fallbackLineId: this.activeLineId || ''
+    });
   }
 
   // ==========================================
@@ -5528,253 +5551,12 @@ class TransitApp {
     const currStop = (currIndex >= 0 && stopsList) ? stopsList[currIndex] : null;
     const stopSeq = currStop?.seq || (currIndex >= 0 ? currIndex + 1 : null);
 
-    const modalItemsHtml = deps.map((d, idx) => {
-      const rawTime = (d.expectedIso && !d.expectedIso.startsWith('0001-') && !d.expectedIso.startsWith('1970-'))
-        ? new Date(d.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-        : (d.departureTime || '--:--');
-      const estTime = this.formatTimeHHMM(String(rawTime).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim());
-
-      const rawSched = d.scheduledTime ||
-        ((d.aimedIso && !d.isEstimated && !d.aimedIso.startsWith('0001-') && !d.aimedIso.startsWith('1970-'))
-          ? new Date(d.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-          : (d.isRealTime && d.scheduledTime ? d.scheduledTime : null));
-      const schedTime = rawSched ? this.formatTimeHHMM(String(rawSched).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim()) : null;
-
-      const isTomorrow = d.isToday === false && !d.isRealTime && !d.isEstimated;
-      const isFirstMorning = isTomorrow && (d.isFirstOfDay === true || idx === 0) && !d.isRealTime && !d.isEstimated;
-      const isFirstToday = d.isToday === true && d.isFirstOfDay === true && !d.isRealTime && !d.isEstimated;
-
-      const isDiff = schedTime && schedTime !== estTime && (!d.isEstimated || d.delaySource === 'upstream_propagated');
-      const rawDelayMins = d.delayMins !== undefined && d.delayMins !== null ? Number(d.delayMins) : 0;
-      const isDelayedBand = d.delayStatus ? d.delayStatus === 'delayed' : rawDelayMins >= 2;
-      const isEarlyBand = d.delayStatus ? d.delayStatus === 'early' : rawDelayMins <= -1;
-      const delayText = isDelayedBand
-        ? t('dep.late', { n: rawDelayMins })
-        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : t('dep.onTime'))));
-
-      const isLiveOrEstimated = Boolean(d.isRealTime || d.isEstimated || d.vehicleId);
-      const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(d, stopSeq, stopId, idx) : null;
-      const resolvedVehicleId = matchedBus?.vehicleId || matchedBus?.tripId || (d.isRealTime ? d.vehicleId : '');
-      const resolvedLat = matchedBus?.lat || (d.isRealTime ? d.busCoords?.lat : '');
-      const resolvedLon = matchedBus?.lon || (d.isRealTime ? d.busCoords?.lon : '');
-      const hasActiveBus = Boolean(matchedBus && (resolvedVehicleId || (resolvedLat && resolvedLon)));
-
-      const minsText = isFirstMorning
-        ? `🌅 ${t('dep.tomorrow', { time: estTime })}`
-        : (isTomorrow
-            ? t('dep.tomorrow', { time: estTime })
-            : (isFirstToday && (d.minutesAway === undefined || d.minutesAway > 180)
-                ? `🌅 ${estTime}`
-                : ((d.minutesAway !== undefined && d.minutesAway >= 0 && d.minutesAway <= 180)
-                    ? (d.minutesAway <= 0 ? t('common.now') : (d.minutesAway === 1 ? '1 min' : `${d.minutesAway} min`))
-                    : `${estTime}`)));
-
-      const isRegulating = Boolean(d.delayStatus === 'regulating' || d.isRegulating || d.isTerminalLayover || d.arrivalTime);
-      const arrTime = d.arrivalTime ? this.formatTimeHHMM(String(d.arrivalTime).trim()) : null;
-      let depTime = (d.departureTime && d.departureTime !== '--:--') ? this.formatTimeHHMM(String(d.departureTime).trim()) : estTime;
-
-      // Invariant: Departure time can NEVER be earlier than arrival time
-      let hasValidLayoverInterval = false;
-      let layoverMins = 0;
-      let arrMinsAway = null;
-      let depMinsAway = (d.minutesAway !== undefined && d.minutesAway !== null) ? Number(d.minutesAway) : null;
-
-      if (arrTime && depTime && depTime !== '--:--' && arrTime !== '--:--') {
-        let aSec = this.timeStringToSeconds(arrTime);
-        let dSec = this.timeStringToSeconds(depTime);
-        if (dSec < aSec && aSec > 22 * 3600 && dSec < 3 * 3600) {
-          dSec += 86400; // Midnight rollover
-        }
-        if (dSec < aSec) {
-          depTime = arrTime;
-        } else if (dSec >= aSec) {
-          hasValidLayoverInterval = true;
-          layoverMins = Math.round((dSec - aSec) / 60);
-        }
-
-        if (d.arrivalMinutesAway !== undefined && d.arrivalMinutesAway !== null) {
-          arrMinsAway = Number(d.arrivalMinutesAway);
-        } else if (depMinsAway !== null && hasValidLayoverInterval) {
-          arrMinsAway = depMinsAway - layoverMins;
-        }
-      }
-
-      const isApproachingTerminal = isRegulating && arrMinsAway !== null && arrMinsAway > 0;
-      const isParkedAtTerminal = isRegulating && arrMinsAway !== null && arrMinsAway <= 0;
-
-      const tagLabel = isParkedAtTerminal
-        ? ''
-        : ((isFirstMorning || isFirstToday)
-            ? `🌅 ${t('stop.firstService')}`
-            : (isTomorrow ? t('dep.scheduled') : (d.isEstimated ? `⚡ ${t(d.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}` : (d.isRealTime ? `🟢 ${t('dep.realtime')}` : t('dep.scheduled')))));
-
-      let regBadgeText = '';
-      let regBadgeTitle = '';
-      if (isRegulating) {
-        if (isParkedAtTerminal) {
-          regBadgeText = `🅿️ ${t('dep.atStop')}`;
-          regBadgeTitle = arrTime ? t('dep.atStopSince', { time: arrTime }) : t('dep.atStopReg');
-        } else if (isApproachingTerminal) {
-          regBadgeText = `⏱️ ${t('dep.onWay')}`;
-          regBadgeTitle = `${t('dep.termArrival', { time: arrTime })}${arrMinsAway !== null ? ` (${arrMinsAway <= 0 ? t('common.now') : (arrMinsAway === 1 ? '1 min' : `${arrMinsAway} min`)})` : ''}`;
-        } else if (d.originTerminalName) {
-          regBadgeText = `⏱️ ${t('dep.regulating')}`;
-          regBadgeTitle = (d.originDepartureTime ? t('dep.regAtDep', { name: d.originTerminalName, time: d.originDepartureTime }) : t('dep.regAt', { name: d.originTerminalName }));
-        } else {
-          regBadgeText = `⏱️ ${t('dep.regulating')}`;
-          regBadgeTitle = t('dep.regLine');
-        }
-        if (schedTime && isDiff) {
-          regBadgeTitle += t('dep.officialSuffix', { time: schedTime });
-        }
-      }
-
-      let pillLabel;
-      if (isRegulating) {
-        if (isDelayedBand) {
-          pillLabel = delayText;
-        } else if (isEarlyBand) {
-          pillLabel = t('dep.early', { n: Math.abs(rawDelayMins) });
-        } else {
-          pillLabel = `⏱️ ${t('dep.regulation')}`;
-        }
-      } else if (isFirstMorning || isFirstToday) {
-        pillLabel = t('stop.firstService');
-      } else if (isTomorrow) {
-        pillLabel = t('dep.scheduled');
-      } else if (d.isEstimated) {
-        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${t(d.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
-      } else if (d.delayDiscarded) {
-        // The operator published an impossible delay: say so, never "on time".
-        pillLabel = t('trainPopup.delayDiscarded');
-      } else if (d.delayMins === null || d.delayMins === undefined) {
-        // No live delay for this departure: timetable only, never "on time".
-        pillLabel = d.isRealTime ? t('trainPopup.noDelay') : t('dep.scheduled');
-      } else {
-        pillLabel = delayText;
-      }
-
-      // The operator cancelled this trip: say so whatever else is known.
-      if (d.isCancelled) pillLabel = t('dep.cancelled');
-
-      const pillClass = isRegulating
-        ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
-        : ((isTomorrow || isFirstToday) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (d.delayStatus || 'on-time'))));
-
-      const cleanDest = (d.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim() || t('common.destination');
-            let subtextHtml = '';
-      let subtextTitle = '';
-
-      const minsLabel = (n) => (n <= 0 ? t('common.now') : (n === 1 ? '1 min' : `${n} min`));
-      const offBr = (schedTime && isDiff) ? t('dep.officialBracket', { time: schedTime }) : '';
-      const layPause = layoverMins > 0 ? t('dep.pause', { n: layoverMins }) : '';
-      const layMins = layoverMins > 0 ? ` • ${this.esc(t('dep.regMins', { n: layoverMins }))}` : '';
-      const inDep = depMinsAway !== null ? t('dep.inMin', { n: depMinsAway }) : '';
-      const leavesFor = t('dep.leavesFor', { dest: cleanDest, time: depTime }) + inDep;
-
-      if (isRegulating) {
-        if (hasValidLayoverInterval) {
-          if (isApproachingTerminal) {
-            subtextHtml = `<span>⏱️ ${this.esc(t('dep.arrivalShort', { time: arrTime }))}${arrMinsAway !== null ? ` (${this.esc(minsLabel(arrMinsAway))})` : ''}${layMins}</span>`;
-            subtextTitle = `${t('dep.tTermReg', { time: arrTime })}${arrMinsAway !== null ? t('dep.inMin', { n: arrMinsAway <= 0 ? '0' : arrMinsAway }) : ''}${layPause}${leavesFor}${offBr}`;
-          } else {
-            subtextHtml = `<span>⏱️ ${this.esc(t('dep.atStopSinceShort', { time: arrTime }))}${layMins}</span>`;
-            subtextTitle = `${t('dep.tTermAtStop', { time: arrTime })}${layPause}${leavesFor}${offBr}`;
-          }
-        } else if (d.originTerminalName) {
-          subtextHtml = `<span>⏱️ ${this.esc(t('dep.regulatingAtShort', { name: d.originTerminalName }))}${d.originDepartureTime ? ` • ${this.esc(t('dep.leavesAt', { time: d.originDepartureTime }))}` : ''}</span>`;
-          subtextTitle = `${t('dep.tOriginReg', { name: d.originTerminalName })}${d.originDepartureTime ? t('dep.tOriginDep', { time: d.originDepartureTime }) : ''}${t('dep.arrivesHereAt', { time: depTime })}${inDep}${offBr}`;
-        } else {
-          subtextHtml = `<span>⏱️ ${this.esc(t('dep.regAtTerminal', { time: depTime }))}</span>`;
-          subtextTitle = `${t('dep.tRegTerminal', { time: depTime })}${inDep}${offBr}`;
-        }
-      } else if (isFirstMorning) {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.firstMorningSub', { time: estTime }))}</span>`;
-        subtextTitle = t('dep.firstMorningTitle', { time: estTime });
-      } else if (isFirstToday) {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.firstTodaySub', { time: estTime }))}</span>`;
-        subtextTitle = t('dep.firstTodayTitle', { time: estTime });
-      } else if (isTomorrow) {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(t('dep.tomorrowAt', { time: estTime }))}</strong></span>`;
-        subtextTitle = t('dep.tomorrowTitle', { time: estTime });
-      } else if (d.isRealTime) {
-        if (schedTime && isDiff) {
-          subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${schedTime}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
-          subtextTitle = t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
-        } else {
-          subtextHtml = `<span>🟢 ${this.esc(t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
-          subtextTitle = t(this.rtSourceKey('dep.realtimeTitle'));
-        }
-      } else if (d.isEstimated) {
-        if (d.delaySource === 'upstream_propagated' && schedTime) {
-          subtextHtml = `<span>⚡ ${this.esc(t('dep.estUpstreamSub', { time: schedTime, delay: delayText }))}</span>`;
-          subtextTitle = t('dep.estUpstreamTitle', { time: schedTime, delay: delayText });
-        } else {
-          subtextHtml = `<span>⚡ ${this.esc(t('dep.estSub'))}</span>`;
-          subtextTitle = t('dep.estTitle');
-        }
-      } else {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.schedSub'))}</span>`;
-        subtextTitle = t('dep.schedTitle');
-      }
-
-const linePrefix = d.lineId ? t('dep.linePrefix', { id: d.lineId }) : '';
-      const etaSuffix = minsText ? `, ${minsText}` : '';
-
-      return `
-        <div class="departure-item ${idx === 0 ? 'highlight-next' : ''} ${hasActiveBus ? 'clickable-bus-dep' : ''}"
-             data-vehicle-id="${this.esc(resolvedVehicleId)}"
-             data-bus-lat="${this.esc(resolvedLat)}"
-             data-bus-lon="${this.esc(resolvedLon)}"
-             data-stop-seq="${stopSeq || ''}"
-             data-stop-id="${this.esc(stopId || '')}"
-             data-dep-index="${idx}"
-             ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="listitem"'}
-             aria-label="${this.esc(t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
-             title="${hasActiveBus ? this.esc(t('dep.locateTitle')) : ''}">
-          <div class="dep-time-group">
-            <div class="dep-time-row">
-              <span class="dep-clock">${depTime}</span>
-              ${isRegulating
-                ? `<span class="dep-regulating-pill" title="${this.esc(regBadgeTitle)}">${this.esc(regBadgeText)}</span>`
-                : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(t('dep.officialTitle', { time: schedTime }))}">${this.esc(t('dep.officialPill', { time: schedTime }))}</span>` : '')}
-              ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
-              ${this.platformChip(d)}
-              ${this.accessibleChip(d)}
-              ${this.turnaroundDelayChip(d)}
-            </div>
-            
-            <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
-              ${d.lineId ? `<span class="line-badge-sm" style="font-size:0.68rem; padding:1px 5px; margin-right:4px; background:var(--c10-primary);">${this.esc(d.lineId)}</span>` : ''}
-              ${this.esc(t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
-            </div>
-
-            <div class="dep-time-sub" title="${this.esc(subtextTitle)}">
-              ${subtextHtml}
-            </div>
-          </div>
-
-          <div class="dep-status">
-            <span class="dep-mins" style="${(isFirstMorning || isFirstToday) ? 'color:#fbbf24;' : (isTomorrow ? 'color:#94a3b8;' : '')}">${this.esc(minsText)}</span>
-            <span class="dep-delay-pill ${pillClass}" title="${this.esc((d.isEstimated && rawDelayMins >= 2) ? pillLabel : (d.delayBadgeText || pillLabel))}">${this.esc(pillLabel)}</span>
-            ${hasActiveBus ? `
-              <span class="dep-map-cta">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
-                ${this.esc(t('dep.viewMap'))}
-              </span>
-            ` : ''}
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    const modalFooterHint = deps.length > 5 ? `
-      <div class="dep-scroll-footer" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
-        📜 ${this.esc(t('dep.footer'))}
-      </div>
-    ` : '';
-
-    listEl.innerHTML = modalItemsHtml + modalFooterHint;
+    listEl.innerHTML = this.buildDepartureRowsHtml(deps, {
+      stopSeq,
+      stopId,
+      showLineBadge: true,
+      fallbackLineId: ''
+    });
 
     // Configure Proximity Wake-Up Alarm Button
     const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
