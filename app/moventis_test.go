@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -436,4 +438,125 @@ func TestMovRecordFansOutAllFollowedLines(t *testing.T) {
 			t.Errorf("line %d expected Live=true in p.obs[%d].Lines", id, stopID)
 		}
 	}
+}
+
+func TestHMoventisIncludeVehiclesFalse(t *testing.T) {
+	now := time.Now()
+	routes := movTestRoutes(t)
+	static := &movStatic{
+		FetchedAt: now,
+		Lines: map[int]movLine{
+			53: {ID: 53, Code: "C-10", Name: "Mataró - Barcelona", Color: "#0066CC", TextColor: "#FFFFFF"},
+			59: {ID: 59, Code: "C-30", Name: "Mataró - Vilassar", Color: "#009966", TextColor: "#FFFFFF"},
+		},
+		Routes: map[int][]movRoute{
+			53: routes,
+			59: {{
+				LineID:   59,
+				Trayecto: 1,
+				Desc:     "Mataró - Vilassar",
+				Dest:     "VILASSAR",
+				Stops: []movStop{
+					{ID: 8001, Name: "Stop A", Km: 0.0, Lat: 41.54, Lon: 2.44},
+					{ID: 8002, Name: "Stop B", Km: 2.0, Lat: 41.52, Lon: 2.41},
+				},
+			}},
+		},
+	}
+
+	// Pick two stops on C-10 route 0 so movEstimate produces 2 buses on C-10,
+	// plus 1 bus on C-30 -> 3 Moventis buses total.
+	r0 := routes[0]
+	preds := map[[3]int]movPrediction{
+		{53, r0.Trayecto, r0.Stops[1].ID}: {At: now, EtaSec: []float64{60}},
+		{53, r0.Trayecto, r0.Stops[5].ID}: {At: now, EtaSec: []float64{20}},
+		{59, 1, 8002}:                     {At: now, EtaSec: []float64{120}},
+	}
+
+	p := &movPoller{
+		lineIDs: []int{53, 59},
+		static:  static,
+		preds:   preds,
+		stats:   movStats{Requests: 12, LastOK: now, SampledStops: 10},
+	}
+	p.publish(now)
+	prevMov := movLive.Swap(p)
+	t.Cleanup(func() { movLive.Store(prevMov) })
+
+	// Populate a regional fleet (Sagalés) to prove includeVehicles=false skips it
+	// while the default /api/moventis endpoint still includes it.
+	sp := &sagalesPoller{
+		lineIDs: []int{680},
+		buses: map[string][]sagalesBus{
+			"680:0": {
+				{VehicleID: "sag-1", LineCode: "N82", RouteID: 680, DirID: 0, Lat: 41.53, Lon: 2.44, ObservedMs: now.Add(-5 * time.Second).UnixMilli()},
+				{VehicleID: "sag-2", LineCode: "N82", RouteID: 680, DirID: 0, Lat: 41.55, Lon: 2.45, ObservedMs: now.Add(-5 * time.Second).UnixMilli()},
+			},
+		},
+	}
+	prevSag := sagalesLive.Swap(sp)
+	t.Cleanup(func() { sagalesLive.Store(prevSag) })
+
+	prevAmb := ambVehLive.Swap(nil)
+	t.Cleanup(func() { ambVehLive.Store(prevAmb) })
+
+	s := newTestServer(t, nil)
+
+	// 1. Default GET /api/moventis (no includeVehicles param): includes full Moventis + Sagalés vehicles
+	// and does not add vehicleCount / vehicleCountsByLine.
+	fullRes := runHandlerReq(t, s, http.MethodGet, "/api/moventis?hours=24", nil, s.hMoventis)
+	if fullRes.status != http.StatusOK {
+		t.Fatalf("full /api/moventis status = %d", fullRes.status)
+	}
+	var fullBody map[string]any
+	if err := json.Unmarshal(fullRes.body, &fullBody); err != nil {
+		t.Fatalf("unmarshal full response: %v", err)
+	}
+	fullVehicles, ok := fullBody["vehicles"].([]any)
+	if !ok {
+		t.Fatalf("full vehicles missing or not array: %#v", fullBody["vehicles"])
+	}
+	if len(fullVehicles) != 5 {
+		t.Fatalf("full /api/moventis vehicles len = %d, want 5 (3 Moventis + 2 Sagalés)", len(fullVehicles))
+	}
+	if _, hasCount := fullBody["vehicleCount"]; hasCount {
+		t.Errorf("default /api/moventis should not expose vehicleCount")
+	}
+	if _, hasByLine := fullBody["vehicleCountsByLine"]; hasByLine {
+		t.Errorf("default /api/moventis should not expose vehicleCountsByLine")
+	}
+
+	// 2. Summary GET /api/moventis?hours=24&includeVehicles=false: skips regional fleets,
+	// returns empty vehicles[], and populates vehicleCount + vehicleCountsByLine.
+	sumRes := runHandlerReq(t, s, http.MethodGet, "/api/moventis?hours=24&includeVehicles=false", nil, s.hMoventis)
+	if sumRes.status != http.StatusOK {
+		t.Fatalf("summary /api/moventis status = %d", sumRes.status)
+	}
+	var sumBody map[string]any
+	if err := json.Unmarshal(sumRes.body, &sumBody); err != nil {
+		t.Fatalf("unmarshal summary response: %v", err)
+	}
+	if sumBody["enabled"] != true {
+		t.Fatalf("summary enabled = %#v, want true", sumBody["enabled"])
+	}
+	sumVehicles, ok := sumBody["vehicles"].([]any)
+	if !ok || len(sumVehicles) != 0 {
+		t.Fatalf("summary vehicles = %#v, want empty []", sumBody["vehicles"])
+	}
+	if got := sumBody["vehicleCount"]; got != float64(3) {
+		t.Fatalf("summary vehicleCount = %#v, want 3 (Moventis only, excluding Sagalés)", got)
+	}
+	byLine, ok := sumBody["vehicleCountsByLine"].(map[string]any)
+	if !ok {
+		t.Fatalf("summary vehicleCountsByLine missing or not object: %#v", sumBody["vehicleCountsByLine"])
+	}
+	if byLine["C-10"] != float64(2) || byLine["C-30"] != float64(1) || len(byLine) != 2 {
+		t.Fatalf("summary vehicleCountsByLine = %#v, want {C-10:2, C-30:1}", byLine)
+	}
+	if len(sumRes.body) >= len(fullRes.body) {
+		t.Errorf("expected summary payload (%d bytes) to be smaller than full payload (%d bytes)",
+			len(sumRes.body), len(fullRes.body))
+	}
+	t.Logf("/api/moventis payload bytes: full=%d, includeVehicles=false=%d",
+		len(fullRes.body), len(sumRes.body))
 }

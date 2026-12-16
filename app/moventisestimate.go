@@ -268,20 +268,31 @@ func movErrText(err error) string {
 
 // hMoventis serves /api/moventis: the followed Moventis lines, live regional
 // and metropolitan buses (Moventis + AMB GPS + Sagalés GPS, optionally filtered
-// to ?bbox=minLat,minLon,maxLat,maxLon) and the Moventis poller's state. No
-// lock, no database: it reads the pollers' published snapshots.
+// to ?bbox=minLat,minLon,maxLat,maxLon) and the Moventis poller's state. When
+// ?includeVehicles=false is set, regional map fleets are skipped, vehicles is
+// returned empty, and vehicleCount + vehicleCountsByLine report active tracked
+// Moventis buses. No lock, no database: it reads the pollers' published snapshots.
 func (s *Server) hMoventis(q *xreq, res *xres) error {
 	p := movLive.Load()
 	box := parseTrainBox(jsString(qv(q, "bbox")))
+	includeVehicles := jsString(qv(q, "includeVehicles")) != "false"
 	now := time.Now()
-	extraBuses := ambCatalogVehicles(now, box)
-	extraBuses = append(extraBuses, sagalesAllVehicles(now, box)...)
-	extraBuses = append(extraBuses, gironaAllVehicles(now, box)...)
-	extraBuses = append(extraBuses, lleidaAllVehicles(now, box)...)
-	extraBuses = append(extraBuses, movNapAllVehicles(now, box)...)
-	extraBuses = append(extraBuses, reusAllVehicles(now, box)...)
+	var extraBuses []any
+	if includeVehicles {
+		extraBuses = ambCatalogVehicles(now, box)
+		extraBuses = append(extraBuses, sagalesAllVehicles(now, box)...)
+		extraBuses = append(extraBuses, gironaAllVehicles(now, box)...)
+		extraBuses = append(extraBuses, lleidaAllVehicles(now, box)...)
+		extraBuses = append(extraBuses, movNapAllVehicles(now, box)...)
+		extraBuses = append(extraBuses, reusAllVehicles(now, box)...)
+	}
 	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && movNapFleetLive.Load() == nil && reusFleetLive.Load() == nil {
-		res.json(O("success", true, "enabled", false, "lines", []any{}, "vehicles", []any{}))
+		disabled := O("success", true, "enabled", false, "lines", []any{}, "vehicles", []any{})
+		if !includeVehicles {
+			disabled.Set("vehicleCount", 0.0)
+			disabled.Set("vehicleCountsByLine", O())
+		}
+		res.json(disabled)
 		return nil
 	}
 	var snap *movSnapshot
@@ -290,18 +301,35 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	}
 	lines := []any{}
 	vehicles := []any{}
+	vehicleCount := 0
+	var countsByLine map[string]int
+	if !includeVehicles {
+		countsByLine = map[string]int{}
+	}
 	status := O("requests", 0.0)
 	if snap != nil && snap.Static != nil {
 		for _, v := range movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now) {
+			o, _ := v.(*Obj)
 			if box != nil {
-				if o, _ := v.(*Obj); o != nil && !box.has(o.Num("lat"), o.Num("lon")) {
+				if o != nil && !box.has(o.Num("lat"), o.Num("lon")) {
 					continue
 				}
 			}
-			vehicles = append(vehicles, v)
+			if includeVehicles {
+				vehicles = append(vehicles, v)
+			} else {
+				vehicleCount++
+				if o != nil {
+					if code := jsString(o.Get("lineCode")); code != "" {
+						countsByLine[code]++
+					}
+				}
+			}
 		}
 	}
-	vehicles = append(vehicles, extraBuses...)
+	if includeVehicles {
+		vehicles = append(vehicles, extraBuses...)
+	}
 	if snap != nil {
 		for _, id := range snap.Lines {
 			if snap.Static == nil {
@@ -342,10 +370,36 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 		}
 		delaysObj = cachedMovDelayReport(p.delays, hours, now, st)
 	}
-	res.json(O("success", true, "enabled", true, "agencyId", movAgencyID, "mode", "bus",
+	payload := O("success", true, "enabled", true, "agencyId", movAgencyID, "mode", "bus",
 		"attribution", movAttributionText(),
 		"bbox", boxJSON(box),
-		"positionsEstimated", true, "lines", lines, "vehicles", vehicles, "status", status, "delays", delaysObj))
+		"positionsEstimated", true, "lines", lines, "vehicles", vehicles, "status", status, "delays", delaysObj)
+	if !includeVehicles {
+		countsObj := O()
+		emitted := map[string]bool{}
+		if snap != nil && snap.Static != nil {
+			for _, id := range snap.Lines {
+				code := snap.Static.Lines[id].Code
+				if code != "" && countsByLine[code] > 0 && !emitted[code] {
+					countsObj.Set(code, float64(countsByLine[code]))
+					emitted[code] = true
+				}
+			}
+		}
+		var extraCodes []string
+		for code := range countsByLine {
+			if !emitted[code] {
+				extraCodes = append(extraCodes, code)
+			}
+		}
+		sort.Strings(extraCodes)
+		for _, code := range extraCodes {
+			countsObj.Set(code, float64(countsByLine[code]))
+		}
+		payload.Set("vehicleCount", float64(vehicleCount))
+		payload.Set("vehicleCountsByLine", countsObj)
+	}
+	res.json(payload)
 	return nil
 }
 
