@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"net/http"
@@ -263,5 +264,85 @@ func TestParseIntOrHandlesInvalidInspectParams(t *testing.T) {
 	}
 	if got := parseIntOr("30", 60); got != 30 {
 		t.Fatalf("parseIntOr(30, 60) = %v, want 30", got)
+	}
+}
+
+func TestReadBoundedBytesPreservesRawBytesAndEnforcesLimit(t *testing.T) {
+	raw := []byte{'M', 'a', 't', 'a', 'r', 0xf3} // "Mataró" in ISO-8859-1 (invalid UTF-8)
+	got, err := readBoundedBytes(bytes.NewReader(raw), 16)
+	if err != nil {
+		t.Fatalf("readBoundedBytes returned unexpected error: %v", err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("readBoundedBytes altered bytes: got %x, want %x", got, raw)
+	}
+	if _, err := readBoundedBytes(bytes.NewReader(raw), 4); err == nil {
+		t.Fatal("expected error when body exceeds maxBytes")
+	}
+}
+
+func TestFetchTimetablePageEncoding(t *testing.T) {
+	// ISO-8859-1 bytes for "Mataró - Plaça" (0xf3 = ó, 0xe7 = ç)
+	latin1Bytes := []byte{'M', 'a', 't', 'a', 'r', 0xf3, ' ', '-', ' ', 'P', 'l', 'a', 0xe7, 'a'}
+	utf8Bytes := []byte("Mataró - Plaça")
+
+	cases := []struct {
+		name        string
+		contentType string
+		body        []byte
+		want        string
+	}{
+		{
+			name:        "explicit iso-8859-1 header",
+			contentType: "text/html; charset=ISO-8859-1",
+			body:        latin1Bytes,
+			want:        "Mataró - Plaça",
+		},
+		{
+			name:        "explicit utf-8 header",
+			contentType: "text/html; charset=utf-8",
+			body:        utf8Bytes,
+			want:        "Mataró - Plaça",
+		},
+		{
+			name:        "missing content-type with latin-1 bytes",
+			contentType: "",
+			body:        latin1Bytes,
+			want:        "Mataró - Plaça",
+		},
+		{
+			name:        "missing content-type with valid utf-8 bytes",
+			contentType: "",
+			body:        utf8Bytes,
+			want:        "Mataró - Plaça",
+		},
+		{
+			name:        "explicit iso-8859-1 with utf-8-like sequence stays latin-1",
+			contentType: "text/html; charset=iso-8859-1",
+			body:        []byte{0xc3, 0xb3},
+			want:        "Ã³",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				} else {
+					w.Header()["Content-Type"] = nil
+				}
+				w.Write(tc.body)
+			}))
+			defer srv.Close()
+
+			got, err := fetchTimetablePage(srv.URL)
+			if err != nil {
+				t.Fatalf("fetchTimetablePage failed: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %q (%x), want %q (%x)", got, []byte(got), tc.want, []byte(tc.want))
+			}
+		})
 	}
 }

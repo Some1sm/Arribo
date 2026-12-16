@@ -796,6 +796,12 @@ func gencatEnrich(s *movStatic) *movStatic {
 // heading of the segment there.
 func movShapeAt(shape [][2]float64, cum []float64, m float64) (lat, lon, bearing float64) {
 	n := len(shape)
+	if n == 0 {
+		return 0, 0, 0
+	}
+	if n == 1 || len(cum) < n {
+		return shape[0][0], shape[0][1], 0
+	}
 	i := 1
 	for i < n-1 && cum[i] < m {
 		i++

@@ -563,6 +563,9 @@ func (p *sagalesPoller) fetch(ctx context.Context, routeID, dirID int, busOnly b
 }
 
 func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantStatic bool) error {
+	if dirID < 0 || dirID >= len(sagalesLineMeta{}.Dirs) {
+		return nil
+	}
 	body, err := p.fetch(ctx, routeID, dirID, !wantStatic)
 	if err != nil {
 		p.mu.Lock()
@@ -892,6 +895,9 @@ func profileStopCount(p *rtLineProfile) int {
 //   - Idle directions poll every sagalesIdleEvery cycles (staggered by routeID) to
 //     discover buses starting service without slowing down active lines.
 func (p *sagalesPoller) shouldPollDir(routeID, dirID, cycle int, now time.Time) (poll, wantStatic bool) {
+	if dirID < 0 || dirID >= len(sagalesLineMeta{}.Dirs) {
+		return false, false
+	}
 	dirKey := fmt.Sprintf("%d:%d", routeID, dirID)
 	lm := p.lines[routeID]
 	if lm == nil || !p.staticTried[dirKey] || now.Sub(lm.FetchedAt) > sagalesStaticMaxAge {

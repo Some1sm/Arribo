@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"math"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -287,5 +289,58 @@ func TestGencatC10DirectionTerminusCrosswalkAndHolidayFallback(t *testing.T) {
 	locHolDeps := g.upcomingDeparturesForDir(53, 7340, 0, jul27Morning, 180*time.Minute)
 	if len(locHolDeps) < 3 {
 		t.Errorf("2026-07-27 (Mataró-only local holiday) should keep weekday frequency, got %d deps", len(locHolDeps))
+	}
+}
+
+func TestMovAtAndMovShapeAtGuards(t *testing.T) {
+	// Empty stops in movAt returns 0, 0, 0 without panicking.
+	if lat, lon, brg := movAt(movRoute{}, 1.0); lat != 0 || lon != 0 || brg != 0 {
+		t.Fatalf("movAt(empty) = (%v, %v, %v), want (0, 0, 0)", lat, lon, brg)
+	}
+
+	// Mismatched ShapeCum length falls back to straight-line interpolation instead of panicking.
+	stops := []movStop{{ID: 1, Lat: 41.50, Lon: 2.40, Km: 0}, {ID: 2, Lat: 41.52, Lon: 2.42, Km: 2}}
+	badShapeRt := movRoute{
+		Stops:      stops,
+		Shape:      [][2]float64{{41.50, 2.40}, {41.51, 2.41}, {41.52, 2.42}},
+		ShapeCum:   []float64{0}, // mismatched length
+		ShapeAlong: []float64{0, 1000},
+	}
+	lat, lon, _ := movAt(badShapeRt, 1.0)
+	if math.Abs(lat-41.51) > 1e-6 || math.Abs(lon-2.41) > 1e-6 {
+		t.Fatalf("movAt with mismatched ShapeCum = (%v, %v), want (41.51, 2.41)", lat, lon)
+	}
+
+	// movShapeAt with empty shape returns 0, 0, 0.
+	if lat, lon, brg := movShapeAt(nil, nil, 50); lat != 0 || lon != 0 || brg != 0 {
+		t.Fatalf("movShapeAt(empty) = (%v, %v, %v), want (0, 0, 0)", lat, lon, brg)
+	}
+
+	// movShapeAt with single-point shape returns that point with bearing 0.
+	if lat, lon, brg := movShapeAt([][2]float64{{41.53, 2.44}}, []float64{0}, 50); lat != 41.53 || lon != 2.44 || brg != 0 {
+		t.Fatalf("movShapeAt(single) = (%v, %v, %v), want (41.53, 2.44, 0)", lat, lon, brg)
+	}
+
+	// movShapeAt with short cum returns first point with bearing 0.
+	if lat, lon, brg := movShapeAt([][2]float64{{41.53, 2.44}, {41.54, 2.45}}, []float64{0}, 50); lat != 41.53 || lon != 2.44 || brg != 0 {
+		t.Fatalf("movShapeAt(short cum) = (%v, %v, %v), want (41.53, 2.44, 0)", lat, lon, brg)
+	}
+}
+
+func TestMovErrTextNilGuards(t *testing.T) {
+	if got := movErrText(nil); got != "" {
+		t.Fatalf("movErrText(nil) = %q, want empty string", got)
+	}
+	nilInner := &url.Error{Op: "Get", URL: "https://example.com", Err: nil}
+	if got := movErrText(nilInner); got != nilInner.Error() {
+		t.Fatalf("movErrText(url.Error{Err: nil}) = %q, want %q", got, nilInner.Error())
+	}
+	withInner := &url.Error{Op: "Get", URL: "https://example.com", Err: errors.New("timeout")}
+	if got := movErrText(withInner); got != "timeout" {
+		t.Fatalf("movErrText(url.Error{Err: timeout}) = %q, want %q", got, "timeout")
+	}
+	plain := errors.New("plain error")
+	if got := movErrText(plain); got != "plain error" {
+		t.Fatalf("movErrText(plain) = %q, want %q", got, "plain error")
 	}
 }

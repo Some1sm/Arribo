@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func scraperOutputPath() string  { return filepath.Join(srcDataDir(), "mataro_schedules.seasons.json") }
@@ -80,19 +82,37 @@ func fetchTimetablePage(u string) (string, error) {
 			return "", errors.New("HTTP " + strconv.Itoa(res.StatusCode) + " fetching timetable page")
 		}
 		upstreamGuard.recordSuccess(backoffKey)
-		raw, err := readBoundedBody(res.Body, defaultMaxBodyBytes)
+		raw, err := readBoundedBytes(res.Body, defaultMaxBodyBytes)
 		res.Body.Close()
 		if err != nil {
 			return "", err
 		}
-		b := []byte(raw)
-		r := make([]rune, len(b))
-		for i, c := range b {
-			r[i] = rune(c)
-		}
-		return string(r), nil
+		return decodeTimetableBody(raw, res.Header.Get("Content-Type")), nil
 	}
 	return "", errors.New("too many redirects fetching timetable page")
+}
+
+// decodeTimetableBody decodes raw timetable response bytes using the declared
+// Content-Type charset when present, otherwise UTF-8 if valid and ISO-8859-1
+// as fallback.
+func decodeTimetableBody(raw []byte, contentType string) string {
+	charset := ""
+	if contentType != "" {
+		if _, params, err := mime.ParseMediaType(contentType); err == nil {
+			charset = strings.ToLower(strings.TrimSpace(params["charset"]))
+		}
+	}
+	if charset == "utf-8" || charset == "utf8" {
+		return string(raw)
+	}
+	if charset == "" && utf8.Valid(raw) {
+		return string(raw)
+	}
+	r := make([]rune, len(raw))
+	for i, c := range raw {
+		r[i] = rune(c)
+	}
+	return string(r)
 }
 
 var scraperEntities = map[string]string{
