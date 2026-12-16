@@ -620,7 +620,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
 		r := clusterRowsDesc[i]
 		if deadheadIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil &&
-			backIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil {
+			backIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil &&
+			jumpIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil {
 			clusterRows = append(clusterRows, r)
 		}
 	}

@@ -113,8 +113,14 @@ func TestCsvPagingBounds(t *testing.T) {
 }
 
 func TestCsvExportSanitizesFormulasAndKeepsNumbersUnquoted(t *testing.T) {
+	ensureIncidentTestSchedules(t)
 	h := newTestHistoryDB(t)
-	ts := float64(nowMs()) - 60000
+	nowT := madridTime(nowMs())
+	anchor := nowT
+	if anchor.Hour() < 8 || anchor.Hour() >= 21 {
+		anchor = anchor.Add(-12 * 3600 * 1e9)
+	}
+	ts := float64(anchor.UnixMilli()) - 60000
 	_, err := h.run(
 		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, scheduled_time, actual_time, times_source, is_realtime)
 		 VALUES (?, ?, '1', 'L1', '+Dir', 'Mataró Bus', 'mataro', ?, -2, '10:00', '09:58', '=src', 1)`,

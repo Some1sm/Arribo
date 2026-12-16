@@ -2416,12 +2416,13 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {
 	hours := clampHours(qv(q, "hours"), 48, 720)
 	page := math.Max(1, math.Min(1000, parseIntOr(qv(q, "page"), 1)))
+	raw := strictEq(qv(q, "raw"), "1")
 	var result any
 	var err error
 	if which == "exportCsv" {
-		result, err = s.w.fr.exportCsv(hours, page)
+		result, err = s.w.fr.exportCsv(hours, page, raw)
 	} else {
-		result, err = s.w.fr.exportVisitsCsv(hours, page)
+		result, err = s.w.fr.exportVisitsCsv(hours, page, raw)
 	}
 	if err != nil {
 		s.sendInternalError(q, res, err, nil)

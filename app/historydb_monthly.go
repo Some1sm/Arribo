@@ -420,20 +420,35 @@ func csvQuotedSrc(v any) string {
 	return `""`
 }
 
-func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any) *Obj {
+func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
 	if isUndef(hoursBack) {
 		hoursBack = 48.0
 	}
+	rawMode := len(raw) > 0 && truthy(raw[0])
 	pageNum, limit, offset := csvPaging(page, pageSize)
 	if !h.ensureOpen() {
 		return O("csv", delayLogsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
-		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
-		c, err := h.get(`
+		rdr, err := h.acquireReader()
+		if err != nil {
+			return nil, err
+		}
+		defer rdr.close()
+		now := float64(nowMs())
+		cutoff := now - jsNumber(hoursBack)*3600*1000
+		serviceSQL := ""
+		if !rawMode {
+			sf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}})
+			if err != nil {
+				return nil, err
+			}
+			serviceSQL = sf.logs
+		}
+		c, err := rdr.get(`
         SELECT COUNT(*) as total
         FROM delay_logs
-        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+`
+        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+serviceSQL+`
       `, cutoff)
 		if err != nil {
 			return nil, err
@@ -445,7 +460,7 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any) *Obj {
 		totalPages := math.Max(1, math.Ceil(total/limit))
 		var b strings.Builder
 		b.WriteString(delayLogsCsvHeader)
-		err = h.each(`
+		err = rdr.each(`
         SELECT
           madrid_datetime(timestamp) as formatted_date,
           vehicle_id,
@@ -459,7 +474,7 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any) *Obj {
           times_source,
           is_realtime
         FROM delay_logs
-        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+`
+        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+serviceSQL+`
         ORDER BY timestamp DESC
         LIMIT ? OFFSET ?
       `, []any{cutoff, limit, offset}, func(_ []string, vals []any) bool {
@@ -481,20 +496,35 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any) *Obj {
 	return res
 }
 
-func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any) *Obj {
+func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
 	if isUndef(hoursBack) {
 		hoursBack = 48.0
 	}
+	rawMode := len(raw) > 0 && truthy(raw[0])
 	pageNum, limit, offset := csvPaging(page, pageSize)
 	if !h.ensureOpen() {
 		return O("csv", stopVisitsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
-		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
-		c, err := h.get(`
+		rdr, err := h.acquireReader()
+		if err != nil {
+			return nil, err
+		}
+		defer rdr.close()
+		now := float64(nowMs())
+		cutoff := now - jsNumber(hoursBack)*3600*1000
+		serviceSQL := ""
+		if !rawMode {
+			sf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"visits"}})
+			if err != nil {
+				return nil, err
+			}
+			serviceSQL = sf.visits
+		}
+		c, err := rdr.get(`
         SELECT COUNT(*) as total
         FROM stop_visits
-        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+`
+        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+serviceSQL+`
       `, cutoff)
 		if err != nil {
 			return nil, err
@@ -506,7 +536,7 @@ func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any) *Obj {
 		totalPages := math.Max(1, math.Ceil(total/limit))
 		var b strings.Builder
 		b.WriteString(stopVisitsCsvHeader)
-		err = h.each(`
+		err = rdr.each(`
         SELECT
           madrid_datetime(last_ts) as formatted_date,
           vehicle_id,
@@ -524,7 +554,7 @@ func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any) *Obj {
           is_realtime,
           source
         FROM stop_visits
-        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+`
+        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+serviceSQL+`
         ORDER BY last_ts DESC
         LIMIT ? OFFSET ?
       `, []any{cutoff, limit, offset}, func(_ []string, vals []any) bool {
