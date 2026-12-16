@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -345,4 +346,233 @@ func TestFetchTimetablePageEncoding(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIngestionDaemonTaskAndEveryRecoverPanics(t *testing.T) {
+	w := newWorld("worker-test")
+	stop := make(chan struct{})
+	d := &IngestionDaemon{
+		w:      w,
+		stopCh: stop,
+	}
+
+	// Direct task panic must recover and release d.w.mu.
+	d.task(stop, func() {
+		panic("boom daemon task")
+	})
+	if !w.mu.TryLock() {
+		t.Fatal("d.w.mu remained locked after panicking task")
+	}
+	w.mu.Unlock()
+
+	// Periodic every() task panic must recover, release d.w.mu, reset running flag,
+	// and allow subsequent ticks to execute.
+	var calls atomic.Int32
+	secondRan := make(chan struct{})
+	d.every(stop, 10*time.Millisecond, func() {
+		n := calls.Add(1)
+		if n == 1 {
+			panic("boom periodic tick")
+		}
+		if n == 2 {
+			close(secondRan)
+		}
+	})
+
+	select {
+	case <-secondRan:
+	case <-time.After(2 * time.Second):
+		d.cancelTimers()
+		d.wg.Wait()
+		t.Fatalf("subsequent every() tick did not run after panic (calls=%d)", calls.Load())
+	}
+
+	d.cancelTimers()
+	d.wg.Wait()
+
+	if !w.mu.TryLock() {
+		t.Fatal("d.w.mu remained locked after every() panic recovery")
+	}
+	w.mu.Unlock()
+}
+
+func TestFlightRecorderAutoExtrapolationRecoversPanic(t *testing.T) {
+	w := newWorld("fr-test")
+	fr := w.fr
+	fr.extrapolationInterval = 10 * time.Millisecond
+
+	// Inject a corrupt non-*Obj entry so extrapolateStaleVehicles panics on type assertion.
+	fr.vehicles.Set("corrupt", "not-an-obj")
+
+	// Direct tick must recover and unlock w.mu.
+	fr.runAutoExtrapolationTick()
+	if !w.mu.TryLock() {
+		t.Fatal("f.w.mu remained locked after panicking runAutoExtrapolationTick")
+	}
+	w.mu.Unlock()
+
+	// Start the background ticker goroutine with the corrupt entry still present.
+	w.mu.Lock()
+	fr.startAutoExtrapolation()
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		fr.setAutoExtrapolation(false)
+		w.mu.Unlock()
+	}()
+
+	// Allow at least one panicking tick to run, then acquire w.mu to prove it was unlocked,
+	// clear the corrupt entry, and add a stale vehicle that a subsequent tick must evict.
+	time.Sleep(35 * time.Millisecond)
+
+	w.mu.Lock()
+	fr.vehicles.Delete("corrupt")
+	staleTime := float64(nowMs()) - fr.maxExtrapolationMs - 10_000
+	fr.vehicles.Set("stale-1", O("vehicleId", "stale-1", "lineCode", "L1", "observedAt", staleTime))
+	w.mu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		w.mu.Lock()
+		_, exists := fr.vehicles.Get("stale-1")
+		w.mu.Unlock()
+		if !exists {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("auto-extrapolation ticker did not process subsequent tick after panic")
+}
+
+func TestWorkerBridgeConsumeRecoversPanic(t *testing.T) {
+	s := newWorld("server-consume-test")
+	b := newWorkerBridge(s, nil)
+	defer func() {
+		b.outbox.close()
+		<-b.consumeDone
+	}()
+
+	var calls atomic.Int32
+	secondHandled := make(chan struct{})
+	b.onStatusChange(func() {
+		n := calls.Add(1)
+		if n == 1 {
+			panic("boom status listener")
+		}
+		if n == 2 {
+			close(secondHandled)
+		}
+	})
+
+	b.outbox.push(serverMsg{typ: "PONG"})
+	b.outbox.push(serverMsg{typ: "PONG"})
+
+	select {
+	case <-secondHandled:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("WorkerBridge.consume stopped after panic (calls=%d)", calls.Load())
+	}
+
+	s.mu.Lock()
+	s.mu.Unlock()
+}
+
+func TestWorkerBridgeHeartbeatRecoversPanics(t *testing.T) {
+	t.Run("ping", func(t *testing.T) {
+		s := newWorld("server-ping-test")
+		b := newWorkerBridge(s, nil)
+		b.pingInterval = 10 * time.Millisecond
+		b.watchdogInterval = time.Hour
+		defer func() {
+			s.mu.Lock()
+			b.stopHeartbeat()
+			s.mu.Unlock()
+			b.outbox.close()
+			<-b.consumeDone
+		}()
+
+		// Worker with nil inbox forces b.send("PING") to panic.
+		b.mu.Lock()
+		b.worker = &Worker{}
+		b.mu.Unlock()
+
+		s.mu.Lock()
+		b.startHeartbeat()
+		s.mu.Unlock()
+
+		// Wait for at least one panicking ping tick, then verify s.mu is unlocked
+		// and replace the worker with a valid inbox to confirm subsequent pings run.
+		time.Sleep(35 * time.Millisecond)
+
+		inbox := newMsgQueue[workerMsg]()
+		s.mu.Lock()
+		b.mu.Lock()
+		b.worker = &Worker{inbox: inbox}
+		b.mu.Unlock()
+		s.mu.Unlock()
+
+		gotPing := make(chan struct{})
+		go func() {
+			defer close(gotPing)
+			m, ok := inbox.pop()
+			if ok && m.typ == "PING" {
+				return
+			}
+		}()
+
+		select {
+		case <-gotPing:
+		case <-time.After(2 * time.Second):
+			inbox.close()
+			t.Fatal("heartbeat ping ticker did not send subsequent PING after panic")
+		}
+		inbox.close()
+	})
+
+	t.Run("watchdog", func(t *testing.T) {
+		s := newWorld("server-watchdog-test")
+		b := newWorkerBridge(s, nil)
+		b.pingInterval = time.Hour
+		b.watchdogInterval = 10 * time.Millisecond
+		defer func() {
+			s.mu.Lock()
+			b.stopHeartbeat()
+			s.mu.Unlock()
+			b.outbox.close()
+			<-b.consumeDone
+		}()
+
+		inbox := newMsgQueue[workerMsg]()
+		defer inbox.close()
+		b.mu.Lock()
+		b.worker = &Worker{inbox: inbox}
+		b.mu.Unlock()
+		b.receivedReady = false
+		b.startedAt = float64(nowMs()) - 120_000
+
+		var calls atomic.Int32
+		secondTick := make(chan struct{})
+		b.onStatusChange(func() {
+			n := calls.Add(1)
+			if n == 1 {
+				panic("boom watchdog listener")
+			}
+			if n == 2 {
+				close(secondTick)
+			}
+		})
+
+		s.mu.Lock()
+		b.startHeartbeat()
+		s.mu.Unlock()
+
+		select {
+		case <-secondTick:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("heartbeat watchdog ticker did not run subsequent tick after panic (calls=%d)", calls.Load())
+		}
+
+		s.mu.Lock()
+		s.mu.Unlock()
+	})
 }
