@@ -175,9 +175,9 @@ func (h *HistoryDB) aggregateHourlyStats() (*Obj, error) {
           COUNT(*) AS samples, SUM(delay_mins) AS delay_sum, MAX(delay_mins) AS max_delay,
           SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) AS on_time,
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) AS early,
-          SUM(CASE WHEN delay_mins > 3 THEN 1 ELSE 0 END) AS late,
+          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) AS late,
           MIN(timestamp) AS timestamp
-        FROM delay_logs WHERE id > ? AND id <= ?
+        FROM delay_logs WHERE id > ? AND id <= ? AND `+validDelaySQL+`
         GROUP BY agency_id, line_code, date_hour
       `, false)
 }

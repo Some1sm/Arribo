@@ -118,7 +118,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 		    SUM(CASE agency_id` + lateCases.String() + ` ELSE 0 END) AS late,
 		    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS severe
 		  FROM stop_visits
-		  WHERE agency_id IN (` + strings.Join(placeholders, ", ") + `) AND last_ts >= ?
+		  WHERE agency_id IN (` + strings.Join(placeholders, ", ") + `) AND last_ts >= ? AND ` + validDelaySQL + `
 		  GROUP BY agency_id, line_code, stop_name, hour`
 		err := h.each(q, args, func(_ []string, vals []any) bool {
 			agID := jsString(vals[0])

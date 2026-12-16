@@ -116,3 +116,94 @@ func TestScheduledHoursOn(t *testing.T) {
 		t.Errorf("Monday: %v", hs)
 	}
 }
+
+// TestNetworkReportExcludesSentinelDelays verifies that sentinel rows with
+// delay_mins <= -15 in stop_visits are excluded from getNetworkReport and that
+// its totals, averages, and punctuality shares match getOperatorReport.
+func TestNetworkReportExcludesSentinelDelays(t *testing.T) {
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("init")
+	}
+	defer h.close()
+
+	now := float64(nowMs())
+	ts := now - 60000
+	insertVisit := func(agency, veh, line, stop string, delay float64) {
+		h.writeMu.Lock()
+		defer h.writeMu.Unlock()
+		if _, err := h.run(`
+			INSERT INTO stop_visits
+			  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+			VALUES (?, ?, '', ?, ?, ?, ?, 1, ?, 'rail')`,
+			veh, line, stop, ts, ts, delay, agency); err != nil {
+			t.Fatalf("insert stop_visit: %v", err)
+		}
+	}
+
+	// Valid Rodalies visits: -3 (early), 0 (on time), 4 (on time), 6 (late), 20 (severe)
+	// => 5 visits, sum=27, avg=5.4, max=20, early=20%, onTime=40%, late=40%, severe=20%.
+	for i, d := range []float64{-3, 0, 4, 6, 20} {
+		insertVisit("renfe_rodalies", fmt.Sprintf("r%d", i), "R1", "Mataró", d)
+	}
+	// Sentinel Rodalies visits (boundary -15 and extreme -99): must be excluded.
+	insertVisit("renfe_rodalies", "rs1", "R1", "Mataró", -15)
+	insertVisit("renfe_rodalies", "rs2", "R1", "Mataró", -99)
+	insertVisit("renfe_rodalies", "rs3", "R9", "Ghost", -180)
+
+	// Valid FGC visits: -2 (early), 1 (on time), 10 (late)
+	// => 3 visits, sum=9, avg=3.0, max=10, early=33.3%, onTime=33.3%, late=33.3%.
+	for i, d := range []float64{-2, 1, 10} {
+		insertVisit("fgc", fmt.Sprintf("f%d", i), "S1", "Sarrià", d)
+	}
+	// Sentinel FGC visits: must be excluded.
+	insertVisit("fgc", "fs1", "S1", "Sarrià", -15)
+	insertVisit("fgc", "fs2", "S1", "Sarrià", -45)
+
+	netRep, err := h.getNetworkReport(24, nil, nil)
+	if err != nil {
+		t.Fatalf("getNetworkReport: %v", err)
+	}
+	opRep, err := h.getOperatorReport(24, nil)
+	if err != nil {
+		t.Fatalf("getOperatorReport: %v", err)
+	}
+
+	opByID := map[string]*Obj{}
+	for _, o := range opRep.Get("operators").([]any) {
+		obj := o.(*Obj)
+		opByID[jsString(obj.Get("id"))] = obj
+	}
+
+	for _, o := range netRep.Get("operators").([]any) {
+		netOp := o.(*Obj)
+		id := jsString(netOp.Get("agencyId"))
+		opObj := opByID[id]
+		if opObj == nil {
+			continue
+		}
+		st := netOp.Get("agencyStats").(*Obj)
+		if st.Get("totalVisits") != opObj.Get("visits") {
+			t.Errorf("%s totalVisits=%v, operatorReport visits=%v", id, st.Get("totalVisits"), opObj.Get("visits"))
+		}
+		if st.Get("avgDelay") != opObj.Get("avgDelay") {
+			t.Errorf("%s avgDelay=%v, operatorReport avgDelay=%v", id, st.Get("avgDelay"), opObj.Get("avgDelay"))
+		}
+		if st.Get("maxDelay") != opObj.Get("maxDelay") {
+			t.Errorf("%s maxDelay=%v, operatorReport maxDelay=%v", id, st.Get("maxDelay"), opObj.Get("maxDelay"))
+		}
+		if st.Get("onTimePct") != opObj.Get("onTimePct") {
+			t.Errorf("%s onTimePct=%v, operatorReport onTimePct=%v", id, st.Get("onTimePct"), opObj.Get("onTimePct"))
+		}
+		if st.Get("earlyPct") != opObj.Get("earlyPct") {
+			t.Errorf("%s earlyPct=%v, operatorReport earlyPct=%v", id, st.Get("earlyPct"), opObj.Get("earlyPct"))
+		}
+		if id == "renfe_rodalies" {
+			lines := netOp.Get("rankingMostDelayed").([]any)
+			if len(lines) != 1 || field(lines[0], "lineCode") != "R1" {
+				t.Errorf("sentinel-only line R9 leaked into rankingMostDelayed: %s", toJSON(lines))
+			}
+		}
+	}
+}
