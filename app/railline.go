@@ -224,6 +224,14 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
 		}
+	case movVallesAgencyID:
+		// Moventis Sarbus Vallès: estimated positions from live moventis.es
+		// hub/stop predictions (unofficial, never measured GPS).
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		buses = movNapBusLineBuses(ctx, info.ID, op, code, direction, now)
+		cancel()
+		stale = 0
+		source = "moventis_valles_predictions"
 	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID:
 		// Moventis Sarfa / Costa / TCC: prefer AMB real GPS if present, else
 		// estimate positions from live moventis.es hub/stop predictions.
@@ -323,7 +331,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"railData", O(
 			"source", source,
 			"attribution", attribution,
-			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (isMovNapLiveAgency(info.ID) && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || source == "girona_bus_predictions" || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
+			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (isMovNapLiveAgency(info.ID) && info.ID != movSarbusAgencyID && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || source == "girona_bus_predictions" || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
 			"stopsFrom", "longest_trip",
 			"staleAfterSec", trainStaleAfter(info.ID),
 			"staleTrains", float64(stale),

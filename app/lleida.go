@@ -40,22 +40,36 @@ const (
 )
 
 // lleidaMovLineID maps Lleida GTFS route_short_name -> Moventis ID_LINEA
-// (from moventis.es/es/moventis/ca/lines, ID_ZONA=2, ID_SUBZONA=1).
+// (from moventis.es/es/moventis/ca/lines, ID_ZONA=2, ID_SUBZONA=1), including
+// the 4 Lleida interurban lines (120, 121, 122, 401).
 var lleidaMovLineID = map[string]int{
-	"1":  129,
-	"2":  130,
-	"3":  131,
-	"4":  132,
-	"5":  133,
-	"6":  134,
-	"7":  135,
-	"8":  136,
-	"9":  137,
-	"10": 138,
-	"16": 713,
-	"20": 332,
-	"70": 628,
-	"N1": 717,
+	"1":   129,
+	"2":   130,
+	"3":   131,
+	"4":   132,
+	"5":   133,
+	"6":   134,
+	"7":   135,
+	"8":   136,
+	"9":   137,
+	"10":  138,
+	"16":  713,
+	"20":  332,
+	"70":  628,
+	"N1":  717,
+	"120": 178,
+	"121": 177,
+	"122": 180,
+	"401": 181,
+}
+
+func isLleidaInterurbanCode(code string) bool {
+	switch strings.ToUpper(strings.TrimSpace(code)) {
+	case "120", "121", "122", "401":
+		return true
+	default:
+		return false
+	}
 }
 
 var lleidaCodeByMovID = func() map[int]string {
@@ -362,15 +376,42 @@ func recordScheduleLiveDelay(ctx context.Context, agencyID, lineCode, stopID, st
 // lleidaLiveDepartures returns live Moventis predictions for a Lleida stop;
 // returns nil so the caller falls back to the GTFS timetable when unavailable.
 func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
-	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+	interurban := isLleidaInterurbanCode(lineCode)
+	if interurban {
+		if os.Getenv("ARRIBO_MOVENTIS_VALLES") != "1" && os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+			return nil
+		}
+	} else if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
 		return nil
 	}
 	movID, ok := lleidaMovLineID[strings.ToUpper(strings.TrimSpace(lineCode))]
 	if !ok || stop.ID == "" {
 		return nil
 	}
-	arrs, _, ok := fetchLleidaStopTimes(ctx, stop.ID, movID, true, now)
-	if !ok || len(arrs) == 0 {
+	var arrs []lleidaArrival
+	if interurban {
+		napArrs, _, fetched := fetchMovNapStopTimes(ctx, stop.ID, movID, true, now)
+		if !fetched || len(napArrs) == 0 {
+			return nil
+		}
+		for _, a := range napArrs {
+			if code, ok := lleidaCodeByMovID[a.MovLineID]; ok {
+				arrs = append(arrs, lleidaArrival{
+					LineCode: code,
+					Headsign: a.Headsign,
+					EtaSec:   a.EtaSec,
+					RealTime: a.RealTime,
+				})
+			}
+		}
+	} else {
+		var fetched bool
+		arrs, _, fetched = fetchLleidaStopTimes(ctx, stop.ID, movID, true, now)
+		if !fetched || len(arrs) == 0 {
+			return nil
+		}
+	}
+	if len(arrs) == 0 {
 		return nil
 	}
 	var matching []lleidaArrival
@@ -640,6 +681,9 @@ func lleidaPickHubStops(op *rtCatalogOp) []lleidaHubStop {
 	uncovered := map[string]bool{}
 	for _, r := range op.Lines {
 		code := strings.ToUpper(strings.TrimSpace(r.Code))
+		if isLleidaInterurbanCode(code) {
+			continue
+		}
 		movID, ok := lleidaMovLineID[code]
 		if !ok {
 			continue
@@ -818,11 +862,62 @@ func lleidaAllVehicles(now time.Time, box *trainBox) []any {
 	return out
 }
 
+// lleidaIngestExternalHubObs records a Lleida interurban hub observation
+// polled by startMovNapLivePoller into lleidaObsState and refreshes
+// lleidaFleetLive so interurban buses appear on the map without duplication.
+func lleidaIngestExternalHubObs(stopID string, at time.Time, arrs []movNapArrival, now time.Time) {
+	if stopID == "" {
+		return
+	}
+	converted := make([]lleidaArrival, 0, len(arrs))
+	for _, a := range arrs {
+		if code, ok := lleidaCodeByMovID[a.MovLineID]; ok {
+			converted = append(converted, lleidaArrival{
+				LineCode: code,
+				Headsign: a.Headsign,
+				EtaSec:   a.EtaSec,
+				RealTime: a.RealTime,
+			})
+		}
+	}
+	lleidaObsState.mu.Lock()
+	lleidaObsState.byStp[stopID] = lleidaHubObs{stopID: stopID, at: at, arrivals: converted}
+	for k, o := range lleidaObsState.byStp {
+		if now.Sub(o.at) > lleidaObsMaxAge {
+			delete(lleidaObsState.byStp, k)
+		}
+	}
+	obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
+	for k, o := range lleidaObsState.byStp {
+		obsCopy[k] = o
+	}
+	lleidaObsState.mu.Unlock()
+
+	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
+		op := v.(*rtCatalogOp)
+		var vehicles []*Obj
+		for _, r := range op.Lines {
+			if prof := op.Profiles[r.Code]; prof != nil {
+				vehicles = append(vehicles, lleidaEstimateLineBuses(r, prof, "both", obsCopy, now)...)
+			}
+		}
+		lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
+	}
+}
+
 // lleidaBusLineBuses returns estimated bus positions for a single opened Lleida
 // line, reusing hub observations and fetching 1-2 mid-route stops interactively
 // if the line has no recent observation yet.
 func lleidaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []any {
-	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" || op == nil || op.Profiles == nil {
+	interurban := isLleidaInterurbanCode(code)
+	if interurban {
+		if os.Getenv("ARRIBO_MOVENTIS_VALLES") != "1" && os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+			return []any{}
+		}
+	} else if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+		return []any{}
+	}
+	if op == nil || op.Profiles == nil {
 		return []any{}
 	}
 	prof := op.Profiles[code]

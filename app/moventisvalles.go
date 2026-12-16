@@ -1,0 +1,511 @@
+package main
+
+// Vallès Occidental Sarbus (moventis_valles) and Lleida interurban (120, 121,
+// 122, 401 merged into moventis_lleida) via moventis.es GetTrayectos (20-hour
+// disk cache) + GetTiemposParada on-demand stop boards (60 s cache) + bounded
+// greedy set-cover hub polling (<= 8 interchange hubs combined, interleaved
+// into startMovNapLivePoller).
+//
+// Opt-in with ARRIBO_MOVENTIS_VALLES=1. All moventis.es requests go through
+// the shared serialized movLive limiter (Crawl-delay: 10, movMinGap = 11 s +
+// 0-2 s jitter, adaptive 1-10 min backoff on "A" placeholders or HTTP 429).
+// Every live ETA and estimated vehicle is classified as predicted
+// (isEstimated: true, isRealTime: false on vehicles), tagged unofficial: true
+// with "font no oficial", and never written to SQLite history (noHistory).
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	movVallesAgencyID         = "moventis_valles"
+	movVallesAttribution      = "Moventis Sarbus (Vallès Occidental) · Previsions en temps real (font no oficial)"
+	movVallesMaxHubs          = 8
+	movLleidaInterurbanMaxHub = 2
+)
+
+var movVallesOperator = operatorInfo{
+	ID: movVallesAgencyID, Name: "Moventis Sarbus Vallès", ShortName: "Sarbus Vallès",
+	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
+	Source: "Previsions en temps real de Moventis Sarbus (Vallès Occidental, moventis.es, font no oficial) i recorreguts via GetTrayectos. Sense GPS.",
+}
+
+// movVallesSeedLines lists the Vallès Occidental Sarbus interurban routes
+// (Moventis Zones 7/8 and 8/5 plus Barberà LB1 and Polígon Sant Joan SJ).
+// Sant Cugat (Zone 8/3) and Valldoreix (Zone 8/8) local lines are excluded.
+var movVallesSeedLines = []movLine{
+	// Exprés.cat Vallès
+	{ID: 297, Code: "e1", Name: "BARCELONA - SABADELL - CASTELLAR DEL VALLÈS", Color: "#0A8BA0", TextColor: "#FFFFFF"},
+	{ID: 298, Code: "e2.1", Name: "BARCELONA - TERRASSA", Color: "#0A8AB0", TextColor: "#FFFFFF"},
+	{ID: 360, Code: "e2.2", Name: "TERRASSA - ZONA UNIVERSITÀRIA", Color: "#0A8AB0", TextColor: "#FFFFFF"},
+	{ID: 299, Code: "e3", Name: "BARCELONA - CERDANYOLA - UAB", Color: "#0A8BAA", TextColor: "#FFFFFF"},
+	// Barcelona - Vallès A-series
+	{ID: 19, Code: "A1", Name: "SABADELL - BARCELONA", Color: "#F70010", TextColor: "#FFFFFF"},
+	{ID: 16, Code: "A2", Name: "BADIA - BARCELONA", Color: "#F7000C", TextColor: "#FFFFFF"},
+	{ID: 12, Code: "A4", Name: "SANT CUGAT DEL VALLÈS - BARCELONA", Color: "#F70008", TextColor: "#FFFFFF"},
+	{ID: 20, Code: "A6", Name: "BARCELONA (LESSEPS) - SANT CUGAT", Color: "#F7000C", TextColor: "#FFFFFF"},
+	{ID: 21, Code: "A7", Name: "CERDANYOLA - BARCELONA PER HORTA", Color: "#F70010", TextColor: "#FFFFFF"},
+	// Vallès interurban B-series
+	{ID: 14, Code: "B1", Name: "BADIA - SABADELL", Color: "#F70004", TextColor: "#FFFFFF"},
+	{ID: 15, Code: "B2", Name: "SABADELL - RIPOLLET", Color: "#F70023", TextColor: "#FFFFFF"},
+	{ID: 18, Code: "B3", Name: "SABADELL - MATADEPERA", Color: "#F70000", TextColor: "#FFFFFF"},
+	{ID: 22, Code: "B4", Name: "BADIA - CERDANYOLA", Color: "#F70010", TextColor: "#FFFFFF"},
+	{ID: 339, Code: "B5", Name: "RIPOLLET A SABADELL (DIRECTE)", Color: "#FF050D", TextColor: "#FFFFFF"},
+	{ID: 4, Code: "B6", Name: "UAB - BADIA - SABADELL", Color: "#F7004E", TextColor: "#FFFFFF"},
+	{ID: 184, Code: "B7", Name: "CERDANYOLA - S. CUGAT - RUBÍ", Color: "#F7000C", TextColor: "#FFFFFF"},
+	{ID: 32, Code: "B8", Name: "TERRASSA - RUBÍ - SANT CUGAT DEL VALLÈS", Color: "#F70000", TextColor: "#FFFFFF"},
+	{ID: 361, Code: "B9", Name: "CAN BARATA - SANT QUIRZE - TERRASSA", Color: "#F70004", TextColor: "#FFFFFF"},
+	// Vallès interurban C-series & UAB 648
+	{ID: 1, Code: "C1", Name: "SABADELL - CASTELLAR", Color: "#F70046", TextColor: "#FFFFFF"},
+	{ID: 2, Code: "C2", Name: "SABADELL - TERRASSA - MARTORELL", Color: "#F70000", TextColor: "#FFFFFF"},
+	{ID: 3, Code: "C3", Name: "SABADELL - CASTELLAR - SANT LLORENÇ", Color: "#F70000", TextColor: "#FFFFFF"},
+	{ID: 5, Code: "C4", Name: "CASTELLAR - EL BALCÓ - ST. FELIU DEL RACÓ", Color: "#F70023", TextColor: "#FFFFFF"},
+	{ID: 44, Code: "C5", Name: "SABADELL - TERRASSA", Color: "#F7002F", TextColor: "#FFFFFF"},
+	{ID: 249, Code: "C7", Name: "CAN RULL - HOSP. TERRASSA - CASTELLBISBAL", Color: "#F70010", TextColor: "#FFFFFF"},
+	{ID: 103, Code: "648", Name: "MONTCADA - UAB - BELLATERRA", Color: "#F70000", TextColor: "#FFFFFF"},
+	// Night Vallès N6x
+	{ID: 36, Code: "N61", Name: "BARCELONA - RUBÍ - TERRASSA - SABADELL - BARCELONA", Color: "#6DD700", TextColor: "#FFFFFF"},
+	{ID: 37, Code: "N62", Name: "BARCELONA - UAB - SANT CUGAT (NOC.)", Color: "#8C6A00", TextColor: "#FFFFFF"},
+	{ID: 39, Code: "N64", Name: "BARCELONA - SABADELL - TERRASSA - RUBÍ - BARCELONA", Color: "#28A300", TextColor: "#FFFFFF"},
+	{ID: 8, Code: "N65", Name: "BARCELONA - SABADELL - CASTELLAR (NOC.)", Color: "#F7000C", TextColor: "#FFFFFF"},
+	{ID: 38, Code: "N66", Name: "TERRASSA - MATADEPERA (NOC.)", Color: "#56009A", TextColor: "#FFFFFF"},
+	{ID: 10, Code: "N67", Name: "TERRASSA - VACARISSES (NOC.)", Color: "#7B5700", TextColor: "#FFFFFF"},
+	// Barberà & Polígon Sant Joan (present in gencat_bus)
+	{ID: 30, Code: "LB1", Name: "PL. ESPANYA - BARICENTRO", Color: "#F7000C", TextColor: "#FFFFFF"},
+	{ID: 45, Code: "SJ", Name: "POLÍGON SANT JOAN", Color: "#F7000C", TextColor: "#FFFFFF"},
+}
+
+// movLleidaInterurbanSeedLines lists the 4 Lleida interurban lines served by
+// Moventis (Zone 2/1) that are not in NAP 1579 and are merged into moventis_lleida.
+var movLleidaInterurbanSeedLines = []movLine{
+	{ID: 178, Code: "120", Name: "LLEIDA - L'ALBAGÉS", Color: "#EF0C00", TextColor: "#FFFFFF"},
+	{ID: 177, Code: "121", Name: "LLEIDA - EL COGUL", Color: "#FC8B00", TextColor: "#FFFFFF"},
+	{ID: 180, Code: "122", Name: "LLEIDA - TORRES DE SEGRE", Color: "#1844FF", TextColor: "#FFFFFF"},
+	{ID: 181, Code: "401", Name: "ALCARRÀS - TORRES DE SEGRE", Color: "#4AD800", TextColor: "#FFFFFF"},
+}
+
+var movLleidaInterurbanStatic atomic.Pointer[movStatic]
+
+func movVallesCachePath() string {
+	return filepath.Join(movCacheDir(), "valles_static.json")
+}
+
+func movVallesAllSeedLines() []movLine {
+	out := make([]movLine, 0, len(movVallesSeedLines)+len(movLleidaInterurbanSeedLines))
+	out = append(out, movVallesSeedLines...)
+	out = append(out, movLleidaInterurbanSeedLines...)
+	return out
+}
+
+func loadMovVallesStaticCache(path string) *movStatic {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var s movStatic
+	if json.Unmarshal(b, &s) != nil || len(s.Routes) == 0 {
+		return nil
+	}
+	for id, rs := range s.Routes {
+		for i := range rs {
+			for j := range rs[i].Stops {
+				rs[i].Stops[j].Name = cleanMovStopName(rs[i].Stops[j].Name)
+			}
+			rs[i].Dest = movRouteDest(rs[i])
+		}
+		s.Routes[id] = rs
+	}
+	return &s
+}
+
+func saveMovVallesStaticCache(path string, s *movStatic) {
+	if s == nil || path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+func movVallesStaticNeedsRefresh(s *movStatic, now time.Time) bool {
+	if s == nil || s.FetchedAt.IsZero() || now.Sub(s.FetchedAt) > movStaticMaxAge {
+		return true
+	}
+	for _, seed := range movVallesAllSeedLines() {
+		if len(s.Routes[seed.ID]) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// buildMovCatalogFromStatic constructs an rtCatalogOp from a movStatic cache
+// for the given seed lines, storing numeric Moventis ID_LINEA in RouteIDs so
+// movNapLineMaps works identically to NAP GTFS operators.
+func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *rtCatalogOp {
+	op := &rtCatalogOp{
+		AgencyID: agencyID,
+		Mode:     "bus",
+		Profiles: map[string]*rtLineProfile{},
+	}
+	if s == nil {
+		return op
+	}
+	for _, seed := range seeds {
+		routes := s.Routes[seed.ID]
+		if len(routes) == 0 {
+			continue
+		}
+		l := seed
+		if fresh, ok := s.Lines[seed.ID]; ok {
+			if fresh.Code != "" {
+				l.Code = fresh.Code
+			}
+			if fresh.Name != "" {
+				l.Name = fresh.Name
+			}
+			if fresh.Color != "" {
+				l.Color = fresh.Color
+			}
+			if fresh.TextColor != "" {
+				l.TextColor = fresh.TextColor
+			}
+		}
+		op.Lines = append(op.Lines, rtRoute{
+			RouteIDs:  []string{strconv.Itoa(seed.ID)},
+			Code:      l.Code,
+			Name:      l.Name,
+			Color:     strings.ToUpper(l.Color),
+			TextColor: strings.ToUpper(l.TextColor),
+			RouteType: 3,
+		})
+		prof := &rtLineProfile{Code: l.Code}
+		for i, rt := range movOrderedRoutes(routes) {
+			d := rtLineDirection{
+				DirectionID:       i,
+				Headsign:          movTitle(rt.Dest),
+				FirstService:      movMinToHHMM(rt.FirstMin),
+				LastService:       movMinToHHMM(rt.LastMin),
+				Principal:         rt.Principal,
+				Sentido:           rt.Sentido,
+				GeometryFromStops: true,
+			}
+			for _, st := range rt.Stops {
+				d.Stops = append(d.Stops, rtLineStop{
+					ID:       strconv.Itoa(st.ID),
+					Name:     cleanMovStopName(st.Name),
+					Lat:      st.Lat,
+					Lon:      st.Lon,
+					SubeBaja: st.SubeBaja,
+					Zone:     st.Zone,
+					StopCode: st.StopCode,
+				})
+				d.Geometry = append(d.Geometry, [2]float64{st.Lat, st.Lon})
+			}
+			prof.Directions = append(prof.Directions, d)
+		}
+		op.Profiles[l.Code] = prof
+	}
+	return op
+}
+
+// mergeLleidaInterurbanCatalog returns a copy of base with the 4 Lleida
+// interurban lines (120, 121, 122, 401) merged in when loaded.
+func mergeLleidaInterurbanCatalog(base *rtCatalogOp) *rtCatalogOp {
+	s := movLleidaInterurbanStatic.Load()
+	if s == nil {
+		return base
+	}
+	extra := buildMovCatalogFromStatic(movLleidaAgencyID, movLleidaInterurbanSeedLines, s)
+	if len(extra.Lines) == 0 {
+		return base
+	}
+	merged := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Profiles: map[string]*rtLineProfile{},
+	}
+	seen := map[string]bool{}
+	if base != nil {
+		if base.Mode != "" {
+			merged.Mode = base.Mode
+		}
+		for _, r := range base.Lines {
+			merged.Lines = append(merged.Lines, r)
+			seen[strings.ToUpper(strings.TrimSpace(r.Code))] = true
+		}
+		for k, p := range base.Profiles {
+			merged.Profiles[k] = p
+		}
+	}
+	for _, r := range extra.Lines {
+		key := strings.ToUpper(strings.TrimSpace(r.Code))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		merged.Lines = append(merged.Lines, r)
+		if p := extra.Profiles[r.Code]; p != nil {
+			merged.Profiles[r.Code] = p
+		}
+	}
+	return merged
+}
+
+func publishMovVallesAndLleidaStatic(s *movStatic) {
+	if s == nil {
+		return
+	}
+	movLleidaInterurbanStatic.Store(s)
+	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, s)
+	if len(vallesOp.Lines) > 0 {
+		rtCatalog.Store(movVallesAgencyID, vallesOp)
+	}
+	var baseLleida *rtCatalogOp
+	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
+		baseLleida = v.(*rtCatalogOp)
+	}
+	if merged := mergeLleidaInterurbanCatalog(baseLleida); merged != nil && len(merged.Lines) > 0 {
+		rtCatalog.Store(movLleidaAgencyID, merged)
+	}
+}
+
+// movVallesFetchStaticPath performs a polite background GET against moventis.es
+// routed through the shared serialized movLive limiter (or movNapStopCache's
+// movMinGap fallback if movLive is not running).
+func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) {
+	if p := movLive.Load(); p != nil {
+		return p.get(ctx, path)
+	}
+	movNapStopCache.mu.Lock()
+	slot := movNapStopCache.until
+	nowWall := time.Now()
+	if nowWall.After(slot) {
+		slot = nowWall
+	}
+	movNapStopCache.until = slot.Add(movMinGap)
+	wait := slot.Sub(nowWall)
+	movNapStopCache.mu.Unlock()
+	if wait > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, movBase+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", movUserAgent)
+	req.Header.Set("Accept", "application/json")
+	resp, err := movHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		backoff := movBackoffMin
+		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+			if sec, serr := strconv.Atoi(ra); serr == nil && sec > 0 {
+				backoff = time.Duration(sec) * time.Second
+				if backoff > movBackoffMax {
+					backoff = movBackoffMax
+				}
+			}
+		}
+		movNapStopCache.mu.Lock()
+		if until := time.Now().Add(backoff); until.After(movNapStopCache.until) {
+			movNapStopCache.until = until
+		}
+		movNapStopCache.mu.Unlock()
+		return nil, errMovRateLimited
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+}
+
+func fetchMovVallesLineRoutes(ctx context.Context, id int, fetch func(context.Context, string) ([]byte, error)) ([]movRoute, error) {
+	today := time.Now().In(madrid)
+	for d := 0; d < 3; d++ {
+		date := today.AddDate(0, 0, d).Format("20060102")
+		body, err := fetch(ctx, fmt.Sprintf("/api/json/GetTrayectos/%d/%s", id, date))
+		if err != nil {
+			return nil, err
+		}
+		if routes, err := parseMovRoutes(id, body); err == nil {
+			if p := movLive.Load(); p != nil {
+				p.ok()
+			}
+			return routes, nil
+		}
+	}
+	return nil, errMovNoRoutes
+}
+
+// refreshMovVallesStatic loads static routes from GetTrayectos for all Vallès
+// and Lleida interurban lines, reusing fresh cached routes and persisting the
+// updated cache to disk.
+func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStatic, fetch func(context.Context, string) ([]byte, error)) *movStatic {
+	s := &movStatic{
+		FetchedAt: time.Now(),
+		Lines:     map[int]movLine{},
+		Routes:    map[int][]movRoute{},
+	}
+	seeds := movVallesAllSeedLines()
+	for _, seed := range seeds {
+		s.Lines[seed.ID] = seed
+	}
+	if body, err := fetch(ctx, "/es/moventis/ca/lines"); err == nil {
+		if parsed, perr := parseMovLines(body); perr == nil {
+			if p := movLive.Load(); p != nil {
+				p.ok()
+			}
+			for _, seed := range seeds {
+				if l, ok := parsed[seed.ID]; ok {
+					s.Lines[seed.ID] = l
+				}
+			}
+		} else if perr == errMovThrottled {
+			if p := movLive.Load(); p != nil {
+				p.throttled()
+			}
+		}
+	} else if ctx.Err() != nil {
+		return prev
+	}
+
+	reusePrev := prev != nil && !prev.FetchedAt.IsZero() && time.Since(prev.FetchedAt) <= movStaticMaxAge
+	loaded := 0
+	for _, seed := range seeds {
+		if reusePrev && len(prev.Routes[seed.ID]) > 0 {
+			s.Routes[seed.ID] = prev.Routes[seed.ID]
+			continue
+		}
+		routes, err := fetchMovVallesLineRoutes(ctx, seed.ID, fetch)
+		if err == nil && len(routes) > 0 {
+			s.Routes[seed.ID] = routes
+			loaded++
+			// Publish and persist periodically during cold load so lines appear progressively.
+			if loaded%5 == 0 {
+				publishMovVallesAndLleidaStatic(s)
+				saveMovVallesStaticCache(cachePath, s)
+			}
+		} else if ctx.Err() != nil {
+			if len(s.Routes) > 0 {
+				publishMovVallesAndLleidaStatic(s)
+				saveMovVallesStaticCache(cachePath, s)
+			}
+			return s
+		} else if prev != nil && len(prev.Routes[seed.ID]) > 0 {
+			s.Routes[seed.ID] = prev.Routes[seed.ID]
+		}
+	}
+	if len(s.Routes) > 0 {
+		publishMovVallesAndLleidaStatic(s)
+		saveMovVallesStaticCache(cachePath, s)
+		log.Printf("[MoventisValles] static routes ready: %d/%d lines cached", len(s.Routes), len(seeds))
+	}
+	return s
+}
+
+func runMovVallesStaticSync(ctx context.Context) {
+	cachePath := movVallesCachePath()
+	cur := loadMovVallesStaticCache(cachePath)
+	if cur != nil {
+		publishMovVallesAndLleidaStatic(cur)
+	}
+	for {
+		if movVallesStaticNeedsRefresh(cur, time.Now()) {
+			cur = refreshMovVallesStatic(ctx, cachePath, cur, movVallesFetchStaticPath)
+		}
+		wait := time.Hour
+		if cur != nil && !cur.FetchedAt.IsZero() && !movVallesStaticNeedsRefresh(cur, time.Now()) {
+			if rem := movStaticMaxAge - time.Since(cur.FetchedAt); rem > time.Minute {
+				wait = rem
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// movPickVallesLleidaHubs selects a bounded greedy set-cover of at most
+// maxHubs (8) interchange hubs across Vallès Sarbus and the 4 Lleida
+// interurban lines combined. Up to movLleidaInterurbanMaxHub (2) hubs are
+// allocated to Lleida interurban so its 4 lines are not starved by Vallès,
+// and the remaining budget goes to Vallès Sarbus.
+func movPickVallesLleidaHubs(vallesOp, lleidaOp *rtCatalogOp, maxHubs int) []movNapHubStop {
+	if maxHubs <= 0 {
+		return nil
+	}
+	var lleidaHubs []movNapHubStop
+	if lleidaOp != nil && lleidaOp.Profiles != nil {
+		interOp := &rtCatalogOp{
+			AgencyID: movLleidaAgencyID,
+			Mode:     "bus",
+			Profiles: map[string]*rtLineProfile{},
+		}
+		for _, r := range lleidaOp.Lines {
+			if !isLleidaInterurbanCode(r.Code) {
+				continue
+			}
+			// Ensure numeric Moventis ID_LINEA is present in RouteIDs for movNapPickHubStops.
+			rr := r
+			if len(rr.RouteIDs) == 0 {
+				if id, ok := lleidaMovLineID[strings.ToUpper(strings.TrimSpace(r.Code))]; ok && id > 0 {
+					rr.RouteIDs = []string{strconv.Itoa(id)}
+				}
+			}
+			interOp.Lines = append(interOp.Lines, rr)
+			if prof := lleidaOp.Profiles[r.Code]; prof != nil {
+				interOp.Profiles[r.Code] = prof
+			}
+		}
+		lleidaCap := movLleidaInterurbanMaxHub
+		if lleidaCap > maxHubs {
+			lleidaCap = maxHubs
+		}
+		lleidaHubs = movNapPickHubStops(movLleidaAgencyID, interOp, lleidaCap)
+	}
+	vallesCap := maxHubs - len(lleidaHubs)
+	var vallesHubs []movNapHubStop
+	if vallesCap > 0 && vallesOp != nil {
+		vallesHubs = movNapPickHubStops(movVallesAgencyID, vallesOp, vallesCap)
+	}
+	out := make([]movNapHubStop, 0, len(vallesHubs)+len(lleidaHubs))
+	// Interleave Vallès and Lleida interurban hubs while strictly respecting maxHubs.
+	for i := 0; i < len(vallesHubs) || i < len(lleidaHubs); i++ {
+		if i < len(vallesHubs) && len(out) < maxHubs {
+			out = append(out, vallesHubs[i])
+		}
+		if i < len(lleidaHubs) && len(out) < maxHubs {
+			out = append(out, lleidaHubs[i])
+		}
+	}
+	return out
+}
