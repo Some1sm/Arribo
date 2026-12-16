@@ -473,6 +473,83 @@ func TestEstimateArrivalsForStopFiltersAnonymousSIRIVehicles(t *testing.T) {
 	})
 }
 
+func TestEstimateArrivalsForStopPassedStopTolerance(t *testing.T) {
+	ensureTestSchedules(t)
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+
+	now := float64(nowMs())
+
+	// Straight west-to-east route at lat=41.5400: 1 degree lon ≈ 83,240 m (~83.24 m per 0.001°).
+	// Target stop S2 is at lon=2.4500 (~832 m along route); next stop S3 is at lon=2.4600 (~1665 m).
+	routeCoords := []any{
+		O("Latitude", 41.5400, "Longitude", 2.4400),
+		O("Latitude", 41.5400, "Longitude", 2.4500),
+		O("Latitude", 41.5400, "Longitude", 2.4600),
+	}
+	routeStops := []any{
+		O("id", "S1", "name", "Origin", "latitude", 41.5400, "longitude", 2.4400),
+		O("id", "S2", "name", "Target", "latitude", 41.5400, "longitude", 2.4500),
+		O("id", "S3", "name", "Next", "latitude", 41.5400, "longitude", 2.4600),
+	}
+	route := O("id", "0", "name", "Anada", "coords", routeCoords, "stops", routeStops)
+	tr.routesByID["1"] = []*Obj{route}
+	tr.linesData = []*Obj{O("id", "1", "name", "L1")}
+	tr.allStopsMap.Set("S2", O("id", "S2", "name", "Target", "lat", 41.5400, "lon", 2.4500, "lineas", []any{O("id", "1", "name", "L1")}))
+
+	// 0.00018° lon ≈ 15 m (within passedStopToleranceM = 30 m)
+	// 0.00060° lon ≈ 50 m (past passedStopToleranceM = 30 m, while S2 is still the nearest stop!)
+	vApproaching := O(
+		"vehicleId", "V_APPROACH",
+		"lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.4480, // ~166 m before S2
+		"bearing", 90.0, "speedKmh", 25.0, "timestamp", now-2000,
+	)
+	vWithinTol := O(
+		"vehicleId", "V_AT_STOP",
+		"lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.45018, // ~15 m past S2 (remainingMeters ≈ -15 > -30)
+		"bearing", 90.0, "speedKmh", 25.0, "timestamp", now-2000,
+	)
+	vPastTol := O(
+		"vehicleId", "V_PASSED",
+		"lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.45060, // ~50 m past S2 (remainingMeters ≈ -50 <= -30)
+		"bearing", 90.0, "speedKmh", 25.0, "timestamp", now-2000,
+	)
+
+	vehSlice := []any{vApproaching, vWithinTol, vPastTol}
+	siriEntry := &siriCacheEntry{ts: now, data: &vehSlice}
+	tr.w.siri.setCache("veh_1", siriEntry)
+	tr.lineDetailsCache.Set("1_both", &lineDetailsEntry{
+		result:     O("activeBuses", vehSlice),
+		source:     siriEntry,
+		bucket:     int64(math.Floor(now / 1000)),
+		generation: tr.lineCacheGen,
+	})
+
+	w.mu.Lock()
+	est, ok := tr.estimateArrivalsForStop("S2", "1", nil, O())
+	w.mu.Unlock()
+	if !ok {
+		t.Fatal("estimateArrivalsForStop returned ok=false")
+	}
+
+	seen := map[string]bool{}
+	for _, x := range est {
+		seen[x.(*Obj).Str("vehicleId")] = true
+	}
+	if !seen["V_APPROACH"] {
+		t.Fatalf("approaching bus V_APPROACH should be listed; got %v", seen)
+	}
+	if !seen["V_AT_STOP"] {
+		t.Fatalf("bus V_AT_STOP within 30m passedStopToleranceM should still be listed; got %v", seen)
+	}
+	if seen["V_PASSED"] {
+		t.Fatalf("bus V_PASSED (~50m past stop, > 30m tolerance) must be excluded; got %v", seen)
+	}
+}
+
 func BenchmarkEstimateArrivalsForStop(b *testing.B) {
 	ensureTestSchedules(b)
 	w, _ := newTestNearbyWorld(0)
