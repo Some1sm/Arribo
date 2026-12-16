@@ -20,6 +20,7 @@ package main
 // flush, after the lock is released, as Node hands both to libuv/zlib.
 
 import (
+	"cmp"
 	"compress/gzip"
 	"compress/zlib"
 	"crypto/rand"
@@ -34,7 +35,7 @@ import (
 	"os"
 	pathpkg "path"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -372,7 +373,7 @@ func setCharset(typ, charset string) string {
 	for k := range params {
 		names = append(names, k)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	out := media
 	for _, k := range names {
 		v := params[k]
@@ -700,8 +701,8 @@ func parseRange(size int64, str string) ([][2]int64, int) {
 	if len(ranges) < 1 {
 		return nil, -1
 	}
-	ordered := append([]rng(nil), ranges...)
-	sort.SliceStable(ordered, func(a, b int) bool { return ordered[a].start < ordered[b].start })
+	ordered := slices.Clone(ranges)
+	slices.SortStableFunc(ordered, func(a, b rng) int { return cmp.Compare(a.start, b.start) })
 	j := 0
 	for i := 1; i < len(ordered); i++ {
 		r := ordered[i]
@@ -717,7 +718,7 @@ func parseRange(size int64, str string) ([][2]int64, int) {
 		}
 	}
 	ordered = ordered[:j+1]
-	sort.SliceStable(ordered, func(a, b int) bool { return ordered[a].index < ordered[b].index })
+	slices.SortStableFunc(ordered, func(a, b rng) int { return cmp.Compare(a.index, b.index) })
 	out := make([][2]int64, len(ordered))
 	for i, r := range ordered {
 		out[i] = [2]int64{int64(r.start), int64(r.end)}
@@ -903,25 +904,25 @@ func negotiateEncoding(accept string) string {
 		return ""
 	}
 	pref := func(e string) int { return indexOfStr(preferred, e) }
-	sort.SliceStable(prios, func(x, y int) bool {
-		a, b := prios[x], prios[y]
-		if a.q != b.q {
-			return a.q > b.q
+	slices.SortStableFunc(prios, func(a, b prio) int {
+		if c := cmp.Compare(b.q, a.q); c != 0 {
+			return c
 		}
 		ap, bp := pref(a.encoding), pref(b.encoding)
 		if ap == -1 && bp == -1 {
-			if a.s != b.s {
-				return a.s > b.s
-			}
-			if a.o != b.o {
-				return a.o < b.o
-			}
-			return a.i < b.i
+			return cmp.Or(
+				cmp.Compare(b.s, a.s),
+				cmp.Compare(a.o, b.o),
+				cmp.Compare(a.i, b.i),
+			)
 		}
 		if ap != -1 && bp != -1 {
-			return ap < bp
+			return cmp.Compare(ap, bp)
 		}
-		return ap != -1
+		if ap != -1 {
+			return -1
+		}
+		return 1
 	})
 	return prios[0].encoding
 }

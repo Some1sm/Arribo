@@ -5,6 +5,7 @@ package main
 // through the worker bridge, as in Node.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -832,7 +833,7 @@ func stripFleetHistory(snapshot *Obj) *Obj {
 func (b *fleetBroadcaster) broadcast(snapshot *Obj) {
 	b.latest = toJSON(stripFleetHistory(snapshot))
 	f := b.frame()
-	for _, c := range append([]*sseClient(nil), b.clients...) {
+	for _, c := range slices.Clone(b.clients) {
 		c.queue.pushLatest(f, sseMaxQueued)
 	}
 }
@@ -918,7 +919,7 @@ func (b *fleetBroadcaster) start() {
 				return
 			case <-t.C:
 				b.s.w.mu.Lock()
-				for _, c := range append([]*sseClient(nil), b.clients...) {
+				for _, c := range slices.Clone(b.clients) {
 					c.queue.pushLatest([]byte(": ping\n\n"), sseMaxQueued)
 				}
 				b.s.w.mu.Unlock()
@@ -932,7 +933,7 @@ func (b *fleetBroadcaster) shutdown() {
 		close(b.stop)
 		b.stop = nil
 	}
-	for _, c := range append([]*sseClient(nil), b.clients...) {
+	for _, c := range slices.Clone(b.clients) {
 		b.removeClient(c)
 	}
 }
@@ -1947,8 +1948,8 @@ func (s *Server) hNearby(q *xreq, res *xres) error {
 		}
 		catStops := nearbyCatalogStops(userLat, userLon, radius, int(limit))
 		merged = append(merged, catStops...)
-		sort.SliceStable(merged, func(i, j int) bool {
-			return merged[i].Num("distanceMeters") < merged[j].Num("distanceMeters")
+		slices.SortStableFunc(merged, func(a, b *Obj) int {
+			return cmp.Compare(a.Num("distanceMeters"), b.Num("distanceMeters"))
 		})
 		if len(merged) > int(limit) {
 			merged = merged[:int(limit)]

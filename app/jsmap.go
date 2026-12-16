@@ -7,6 +7,7 @@ package main
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -67,7 +68,7 @@ func (m *JSMap) Len() int { return len(m.keys) }
 // Keys returns a snapshot of the keys in insertion order. Iterating a snapshot
 // while deleting matches JavaScript's Map iteration for the deletions the
 // tracker performs (it only ever deletes the entry being visited or earlier).
-func (m *JSMap) Keys() []string { return append([]string(nil), m.keys...) }
+func (m *JSMap) Keys() []string { return slices.Clone(m.keys) }
 
 func (m *JSMap) Clear() {
 	m.keys = nil
@@ -105,7 +106,7 @@ func deepClone(v any) any {
 		}
 		return c
 	case []string:
-		return append([]string(nil), x...)
+		return slices.Clone(x)
 	}
 	return v
 }

@@ -6,7 +6,7 @@ package main
 import (
 	"errors"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -141,7 +141,16 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 		c := jsLower(jsString(or(l.Get("code"), "")))
 		return c == q || reRegSearchStrip.ReplaceAllLiteralString(c, "") == normQ
 	}
-	sort.SliceStable(matching, func(i, j int) bool { return exact(matching[i]) && !exact(matching[j]) })
+	slices.SortStableFunc(matching, func(a, b *Obj) int {
+		ea, eb := exact(a), exact(b)
+		if ea != eb {
+			if ea {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
 	for i, l := range matching {
 		if i >= 8 {
 			break

@@ -6,8 +6,9 @@ package main
 // O(1) spatial grid in railstations.go.
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -160,15 +161,12 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 	for _, c := range byLine {
 		list = append(list, c)
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		mi, mj := modeSearchRank(list[i].mode), modeSearchRank(list[j].mode)
-		if mi != mj {
-			return mi < mj
-		}
-		if list[i].distM != list[j].distM {
-			return list[i].distM < list[j].distM
-		}
-		return list[i].code < list[j].code
+	slices.SortStableFunc(list, func(a, b *hubConn) int {
+		return cmp.Or(
+			cmp.Compare(modeSearchRank(a.mode), modeSearchRank(b.mode)),
+			cmp.Compare(a.distM, b.distM),
+			cmp.Compare(a.code, b.code),
+		)
 	})
 	if len(list) > 16 {
 		list = list[:16]

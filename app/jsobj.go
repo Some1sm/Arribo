@@ -16,9 +16,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"math"
 	"math/big"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -176,10 +177,10 @@ func (o *Obj) Keys() []string {
 			strs = append(strs, k)
 		}
 	}
-	sort.Slice(ints, func(i, j int) bool {
-		a, _ := strconv.ParseUint(ints[i], 10, 64)
-		b, _ := strconv.ParseUint(ints[j], 10, 64)
-		return a < b
+	slices.SortFunc(ints, func(si, sj string) int {
+		a, _ := strconv.ParseUint(si, 10, 64)
+		b, _ := strconv.ParseUint(sj, 10, 64)
+		return cmp.Compare(a, b)
 	})
 	return append(ints, strs...)
 }

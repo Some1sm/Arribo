@@ -11,6 +11,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -272,7 +273,7 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 	hist, _ := v.Get("history").([]any)
 	hist = append(hist, O("lat", v.Get("lat"), "lon", v.Get("lon"), "speedKmh", v.Get("speedKmh"), "bearing", v.Get("bearing"), "timestamp", now))
 	if len(hist) > f.maxMemoryBreadcrumbs {
-		hist = append([]any(nil), hist[1:]...)
+		hist = slices.Clone(hist[1:])
 	}
 	v.Set("history", hist)
 
@@ -398,7 +399,7 @@ func (f *FlightRecorder) getAllVehicles() []any {
 func (f *FlightRecorder) getVehicleTrail(vehicleID any) (any, error) {
 	if vv, ok := f.vehicles.Get(jsString(vehicleID)); ok {
 		if h, _ := vv.(*Obj).Get("history").([]any); len(h) > 0 {
-			return append([]any(nil), h...), nil
+			return slices.Clone(h), nil
 		}
 	}
 	if f.gateway != nil {
