@@ -1387,6 +1387,9 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 		season = O("season", validity.Get("season"), "seasonKnown", validity.Get("seasonKnown"),
 			"seasonSource", validity.Get("seasonSource"))
 	}
+	gtfsCtx, gtfsCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	gtfsFeeds := gtfsFeedHealthList(gtfsCtx, time.UnixMilli(nowI))
+	gtfsCancel()
 	res.json(O(
 		"success", true,
 		"timestamp", now,
@@ -1405,6 +1408,7 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 		"holidaysKnownForYear", holidaysKnown,
 		"holidayCoverage", holidayCoverage,
 		"reportFreshness", reports,
+		"gtfsFeeds", gtfsFeeds,
 	))
 	return nil
 }

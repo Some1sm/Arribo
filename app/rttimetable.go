@@ -25,6 +25,8 @@ type rtTimetable struct {
 	platformChecked, platformCol     bool                // stops.platform_code looked up / present
 	maxStopSeqChecked, maxStopSeqCol bool                // trips.max_stop_sequence looked up / present
 	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
+	horizonChecked                   bool                // feedHorizon queried once per immutable DB handle
+	horizon                          gtfsFeedHorizon     // cached GTFS calendar horizon metadata
 	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
 	byNumber                         map[string][]string // train number -> trip ids
 }
@@ -725,4 +727,190 @@ func (t *rtTimetable) originStop(ctx context.Context, tripID string) string {
 	t.names[key] = stop
 	t.mu.Unlock()
 	return stop
+}
+
+const gtfsExpiringSoonDays = 14
+
+// gtfsFeedHorizon caches the static calendar end-date metadata for one
+// immutable imported GTFS SQLite handle.
+type gtfsFeedHorizon struct {
+	FeedVersion      string
+	ImportedAt       string
+	FeedEndDate      string // YYYYMMDD or ""
+	CalendarEndDate  string // YYYYMMDD or ""
+	CalDatesEndDate  string // YYYYMMDD or ""
+	EffectiveEndDate string // YYYYMMDD or ""
+}
+
+func isValidGtfsDate(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	_, err := time.Parse("20060102", s)
+	return err == nil
+}
+
+func formatGtfsDateISO(s string) any {
+	if !isValidGtfsDate(s) {
+		return nil
+	}
+	return s[:4] + "-" + s[4:6] + "-" + s[6:8]
+}
+
+// computeEffectiveEndDate determines the effective end date (YYYYMMDD) from
+// gtfs_meta.feed_end_date, MAX(calendar.end_date), and MAX(calendar_dates.date).
+func computeEffectiveEndDate(feedEnd, calEnd, calDatesEnd string) string {
+	if !isValidGtfsDate(feedEnd) {
+		feedEnd = ""
+	}
+	if !isValidGtfsDate(calEnd) {
+		calEnd = ""
+	}
+	if !isValidGtfsDate(calDatesEnd) {
+		calDatesEnd = ""
+	}
+	serviceEnd := calEnd
+	if calDatesEnd != "" && (serviceEnd == "" || calDatesEnd > serviceEnd) {
+		serviceEnd = calDatesEnd
+	}
+	if serviceEnd == "" {
+		return feedEnd
+	}
+	if feedEnd == "" {
+		return serviceEnd
+	}
+	if feedEnd < serviceEnd {
+		return feedEnd
+	}
+	return serviceEnd
+}
+
+// feedHorizon reads gtfs_meta, MAX(calendar.end_date), and MAX(calendar_dates.date)
+// once per immutable rtTimetable handle and caches the result in memory.
+func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
+	t.mu.Lock()
+	if t.horizonChecked {
+		h := t.horizon
+		t.mu.Unlock()
+		return h
+	}
+	t.mu.Unlock()
+
+	var h gtfsFeedHorizon
+	if rows, err := t.db.QueryContext(ctx, `SELECT key, value FROM gtfs_meta WHERE key IN ('feed_version', 'imported_at', 'feed_end_date')`); err == nil {
+		for rows.Next() {
+			var k, v string
+			if rows.Scan(&k, &v) == nil {
+				v = strings.TrimSpace(v)
+				switch k {
+				case "feed_version":
+					h.FeedVersion = v
+				case "imported_at":
+					h.ImportedAt = v
+				case "feed_end_date":
+					if isValidGtfsDate(v) {
+						h.FeedEndDate = v
+					}
+				}
+			}
+		}
+		rows.Close()
+	}
+
+	var calEnd sql.NullString
+	if err := t.db.QueryRowContext(ctx, `
+		SELECT MAX(end_date) FROM calendar
+		WHERE (monday = 1 OR tuesday = 1 OR wednesday = 1 OR thursday = 1 OR friday = 1 OR saturday = 1 OR sunday = 1)
+		  AND length(end_date) = 8`).Scan(&calEnd); err == nil && calEnd.Valid {
+		v := strings.TrimSpace(calEnd.String)
+		if isValidGtfsDate(v) {
+			h.CalendarEndDate = v
+		}
+	}
+
+	var calDatesEnd sql.NullString
+	if err := t.db.QueryRowContext(ctx, `
+		SELECT MAX(date) FROM calendar_dates
+		WHERE exception_type = 1 AND length(date) = 8`).Scan(&calDatesEnd); err == nil && calDatesEnd.Valid {
+		v := strings.TrimSpace(calDatesEnd.String)
+		if isValidGtfsDate(v) {
+			h.CalDatesEndDate = v
+		}
+	}
+
+	h.EffectiveEndDate = computeEffectiveEndDate(h.FeedEndDate, h.CalendarEndDate, h.CalDatesEndDate)
+
+	if ctx.Err() == nil {
+		t.mu.Lock()
+		t.horizon = h
+		t.horizonChecked = true
+		t.mu.Unlock()
+	}
+	return h
+}
+
+func allGTFSFeedOperators() []operatorInfo {
+	ops := make([]operatorInfo, 0, len(reportOperators)+7+len(cataloniaUrbanOperators)+len(moventisNapOperators)+1)
+	ops = append(ops, reportOperators...)
+	ops = append(ops, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, gironaOperator, emtTarragonaOperator, reusOperator)
+	ops = append(ops, cataloniaUrbanOperators...)
+	ops = append(ops, moventisNapOperators...)
+	ops = append(ops, gencatBusOperator)
+	return ops
+}
+
+func classifyGtfsFeedHorizon(effectiveEndDate string, now time.Time) (daysRemaining any, status string) {
+	if !isValidGtfsDate(effectiveEndDate) {
+		return nil, "unknown"
+	}
+	endParsed, err := time.Parse("20060102", effectiveEndDate)
+	if err != nil {
+		return nil, "unknown"
+	}
+	nowLocal := now.In(madrid)
+	todayUTC := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.UTC)
+	endUTC := time.Date(endParsed.Year(), endParsed.Month(), endParsed.Day(), 0, 0, 0, 0, time.UTC)
+	days := int(endUTC.Sub(todayUTC) / (24 * time.Hour))
+	switch {
+	case days < 0:
+		return float64(days), "expired"
+	case days <= gtfsExpiringSoonDays:
+		return float64(days), "expiring_soon"
+	default:
+		return float64(days), "ok"
+	}
+}
+
+func gtfsFeedHealthList(ctx context.Context, now time.Time) []any {
+	out := []any{}
+	for _, info := range allGTFSFeedOperators() {
+		tt, err := sharedRailTT.get(info.ID)
+		if err != nil || tt == nil {
+			continue
+		}
+		h := tt.feedHorizon(ctx)
+		daysRem, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now)
+		var feedVer any
+		if h.FeedVersion != "" {
+			feedVer = h.FeedVersion
+		}
+		var importedAt any
+		if h.ImportedAt != "" {
+			importedAt = h.ImportedAt
+		}
+		out = append(out, O(
+			"agencyId", info.ID,
+			"name", info.Name,
+			"tier", info.Tier,
+			"feedVersion", feedVer,
+			"importedAt", importedAt,
+			"feedEndDate", formatGtfsDateISO(h.FeedEndDate),
+			"calendarEndDate", formatGtfsDateISO(h.CalendarEndDate),
+			"calendarDatesEndDate", formatGtfsDateISO(h.CalDatesEndDate),
+			"effectiveEndDate", formatGtfsDateISO(h.EffectiveEndDate),
+			"daysRemaining", daysRem,
+			"status", status,
+		))
+	}
+	return out
 }

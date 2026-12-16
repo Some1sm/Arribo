@@ -97,7 +97,7 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 	if t.hasMaxStopSeq(ctx) {
 		notLastCond = `st.stop_sequence < tr.max_stop_sequence`
 	}
-	runPass := func(ignoreDateBounds bool) ([]railDeparture, error) {
+	runPass := func(mode int) ([]railDeparture, error) {
 		var out []railDeparture
 		today := now.In(madrid)
 		for _, back := range []int{1, 0} {
@@ -110,11 +110,20 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 			from := now.Unix() - ref.Unix() - railDepLookbackSec
 			to := now.Unix() - ref.Unix() + railDepWindowSec
 
+			queryDate := date
+			if mode == 3 {
+				repDate, _ := t.findNearestMatchingCalendarDate(ctx, code, stopID, dir, day)
+				if repDate == "" || repDate == date {
+					continue
+				}
+				queryDate = repDate
+			}
+
 			col := gtfsWeekdayColumn[day.Weekday()]
 			activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ?1 AND end_date >= ?1 AND ` + col + ` = 1
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 2`
-			if ignoreDateBounds {
+			if mode == 2 {
 				activeCTE = `SELECT service_id FROM calendar WHERE ` + col + ` = 1`
 			}
 			q := `WITH active(service_id) AS (
@@ -136,7 +145,7 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 		     AND (?6 < 0 OR tr.direction_id = ?6)
 		     AND ` + notLastCond + `
 		   ORDER BY st.departure_sec LIMIT 200`
-			rows, err := t.db.QueryContext(ctx, q, date, stopID, code, from, to, dir)
+			rows, err := t.db.QueryContext(ctx, q, queryDate, stopID, code, from, to, dir)
 			if err != nil {
 				return nil, err
 			}
@@ -162,15 +171,23 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 		return out, nil
 	}
 
-	out, err := runPass(false)
+	out, err := runPass(1)
 	if err != nil {
 		return nil, err
 	}
 	// Pass 2: if a GTFS feed's calendar range expired (e.g. TMESA Terrassa NAP 1175),
 	// fall back to the weekday bitmask so stop departure boards still populate.
 	if len(out) == 0 {
-		if fb, ferr := runPass(true); ferr == nil && len(fb) > 0 {
+		if fb, ferr := runPass(2); ferr == nil && len(fb) > 0 {
 			out = fb
+		}
+	}
+	// Pass 3: if a calendar_dates-only feed expired (e.g. TMG Girona NAP 1570),
+	// fall back to the nearest matching weekday in calendar_dates while keeping
+	// departure timestamps anchored to today's service day.
+	if len(out) == 0 {
+		if fb3, ferr3 := runPass(3); ferr3 == nil && len(fb3) > 0 {
+			out = fb3
 		}
 	}
 	// Merge the two service days in time order (each is already sorted).
