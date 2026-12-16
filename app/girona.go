@@ -273,7 +273,7 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 
 // gironaLiveDepartures returns live unofficial predictions for a TMG Girona
 // stop when available; returns nil so the caller falls back to GTFS timetable.
-func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
+func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time, gtfsDeps []railDeparture) *Obj {
 	if os.Getenv("ARRIBO_GIRONA") != "1" {
 		return nil
 	}
@@ -319,19 +319,6 @@ func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	}
 	if !hasLive {
 		return nil
-	}
-	// Load GTFS scheduled departures once so live arrivals show delay vs. timetable.
-	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(gironaAgencyID); err == nil && tt != nil {
-		dirInt := -1
-		if direction == "0" {
-			dirInt = 0
-		} else if direction == "1" {
-			dirInt = 1
-		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
-			gtfsDeps = list
-		}
 	}
 	deps := []any{}
 	for _, a := range all {
@@ -545,7 +532,7 @@ func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, dire
 // gironaBusLineBuses samples up to gironaSamplePerDir stops per visible
 // direction via TMG Girona's appbus endpoint (sharing the 20 s per-stop cache
 // plus a 20 s per-line cache) to estimate bus positions on the single-line view.
-func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []any {
+func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time, railTT *railTimetables) []any {
 	if os.Getenv("ARRIBO_GIRONA") != "1" || op == nil || op.Profiles == nil {
 		return []any{}
 	}
@@ -634,19 +621,21 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 
 	buses := gironaEstimateLineBusesFromSamples(route, prof, direction, samples, now)
 
-	// Record live prediction vs GTFS timetable delays into /dades (in-memory only).
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		dirStr := strconv.Itoa(d.DirectionID)
-		for _, st := range d.Stops {
-			arrs, ok := samples[dirStr+"\x00"+st.ID]
-			if !ok || len(arrs) == 0 {
-				continue
-			}
-			for _, a := range arrs {
-				if a.RealTime && a.MinutesAway >= 0 && a.MinutesAway <= 25 {
-					recordScheduleLiveDelay(ctx, gironaAgencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(a.MinutesAway)*time.Minute), now)
-					break // score soonest live bus per sampled stop
+	// Record live prediction vs GTFS timetable delays into /dades (worker-side only).
+	if railTT != nil {
+		for di := range prof.Directions {
+			d := &prof.Directions[di]
+			dirStr := strconv.Itoa(d.DirectionID)
+			for _, st := range d.Stops {
+				arrs, ok := samples[dirStr+"\x00"+st.ID]
+				if !ok || len(arrs) == 0 {
+					continue
+				}
+				for _, a := range arrs {
+					if a.RealTime && a.MinutesAway >= 0 && a.MinutesAway <= 25 {
+						recordScheduleLiveDelay(ctx, railTT, gironaAgencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(a.MinutesAway)*time.Minute), now)
+						break // score soonest live bus per sampled stop
+					}
 				}
 			}
 		}
@@ -683,7 +672,7 @@ type gironaFleetSnap struct {
 
 var gironaFleetLive atomic.Pointer[gironaFleetSnap]
 
-func startGironaPoller() (stop func()) {
+func startGironaPoller(railTT *railTimetables) (stop func()) {
 	if os.Getenv("ARRIBO_GIRONA") != "1" {
 		return func() {}
 	}
@@ -723,7 +712,7 @@ func startGironaPoller() (stop func()) {
 					line := op.Lines[idx%len(op.Lines)]
 					idx++
 					pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
-					raw := gironaBusLineBuses(pctx, op, line.Code, "both", time.Now())
+					raw := gironaBusLineBuses(pctx, op, line.Code, "both", time.Now(), railTT)
 					pcancel()
 					now := time.Now()
 					objs := make([]*Obj, 0, len(raw))

@@ -220,7 +220,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// TMG Girona city buses: estimate positions along the opened line from
 		// sampled appbus live predictions (unofficial, 20 s cache).
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		buses = gironaBusLineBuses(ctx, op, code, direction, now)
+		buses = gironaBusLineBuses(ctx, op, code, direction, now, nil)
 		cancel()
 		stale = 0
 		source = "girona_bus_predictions"
@@ -236,7 +236,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// Reus Transport: estimate positions from sampled rtp.amersam.net live
 		// stop ETAs (unofficial, 25 s cache).
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = reusBusLineBuses(ctx, op, code, direction, now)
+		buses = reusBusLineBuses(ctx, op, code, direction, now, nil)
 		cancel()
 		stale = 0
 		source = "reus_bus_predictions"
@@ -464,12 +464,19 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			return
 		}
 	}
+	data, err := s.historyQuery("getRailDepartures", O("agencyId", info.ID, "code", code, "stopId", stopID, "direction", direction), 8000)
+	var sched []any
+	var gtfsDeps []railDeparture
+	if err == nil {
+		sched, _ = field(data, "departures").([]any)
+		gtfsDeps = decodeRailDepartures(sched)
+	}
 	if info.ID == gironaAgencyID {
 		// TMG Girona unofficial live appbus predictions (20 s TTL cache); falls back to GTFS.
 		var live *Obj
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = gironaLiveDepartures(ctx, stop, code, direction, now)
+			live = gironaLiveDepartures(ctx, stop, code, direction, now, gtfsDeps)
 			cancel()
 		})
 		if live != nil {
@@ -482,7 +489,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		var live *Obj
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = lleidaLiveDepartures(ctx, stop, code, direction, now)
+			live = lleidaLiveDepartures(ctx, stop, code, direction, now, gtfsDeps)
 			cancel()
 		})
 		if live != nil {
@@ -495,7 +502,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		var live *Obj
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = movNapLiveDepartures(ctx, info.ID, stop, code, direction, now)
+			live = movNapLiveDepartures(ctx, info.ID, stop, code, direction, now, gtfsDeps)
 			cancel()
 		})
 		if live != nil {
@@ -508,7 +515,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		var live *Obj
 		s.w.await(func() {
 			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = reusLiveDepartures(ctx, stop, code, direction, now)
+			live = reusLiveDepartures(ctx, stop, code, direction, now, gtfsDeps)
 			cancel()
 		})
 		if live != nil {
@@ -516,7 +523,6 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			return
 		}
 	}
-	data, err := s.historyQuery("getRailDepartures", O("agencyId", info.ID, "code", code, "stopId", stopID, "direction", direction), 8000)
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false))
 		return
@@ -529,7 +535,6 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			}
 		}
 	}
-	sched, _ := field(data, "departures").([]any)
 	platforms, _ := field(data, "platforms").(*Obj)
 	usual, _ := field(data, "usualPlatforms").(*Obj)
 	out := railDeparturesResponse(info, stop, sched, snap, platforms, usual, now)

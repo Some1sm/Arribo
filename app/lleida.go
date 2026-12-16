@@ -309,11 +309,11 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 	return arr, now, true
 }
 
-func recordScheduleLiveDelay(ctx context.Context, agencyID, lineCode, stopID, stopName string, dir int, expected, now time.Time) {
-	if agencyID == "" || lineCode == "" || stopID == "" {
+func recordScheduleLiveDelay(ctx context.Context, railTT *railTimetables, agencyID, lineCode, stopID, stopName string, dir int, expected, now time.Time) {
+	if railTT == nil || agencyID == "" || lineCode == "" || stopID == "" {
 		return
 	}
-	tt, err := sharedRailTT.get(agencyID)
+	tt, err := railTT.get(agencyID)
 	if err != nil || tt == nil {
 		return
 	}
@@ -364,7 +364,7 @@ func recordScheduleLiveDelay(ctx context.Context, agencyID, lineCode, stopID, st
 
 // lleidaLiveDepartures returns live Moventis predictions for a Lleida stop;
 // returns nil so the caller falls back to the GTFS timetable when unavailable.
-func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
+func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time, gtfsDeps []railDeparture) *Obj {
 	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
 		return nil
 	}
@@ -391,18 +391,6 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		return nil
 	}
 	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
-	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(movLleidaAgencyID); err == nil && tt != nil {
-		dirInt := -1
-		if direction == "0" {
-			dirInt = 0
-		} else if direction == "1" {
-			dirInt = 1
-		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
-			gtfsDeps = list
-		}
-	}
 	deps := make([]any, 0, len(matching))
 	for _, a := range matching {
 		exp := now.Add(time.Duration(a.EtaSec) * time.Second)
@@ -707,7 +695,7 @@ func lleidaPickHubStops(op *rtCatalogOp) []lleidaHubStop {
 	return hubs
 }
 
-func startLleidaPoller() (stop func()) {
+func startLleidaPoller(railTT *railTimetables) (stop func()) {
 	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
 		return func() {}
 	}
@@ -758,7 +746,7 @@ func startLleidaPoller() (stop func()) {
 								continue
 							}
 							scoredLine[a.LineCode] = true
-							recordScheduleLiveDelay(pctx, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
+							recordScheduleLiveDelay(pctx, railTT, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
 						}
 
 						// Rebuild estimated fleet across all Lleida lines.

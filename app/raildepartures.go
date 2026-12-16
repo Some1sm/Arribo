@@ -27,22 +27,21 @@ const railDepLookbackSec = railMaxDelaySec
 // railDepShown is how many departures a board lists.
 const railDepShown = 30
 
-// sharedRailTT is the single process-wide read-only GTFS timetable handle pool
-// shared by the worker (station departures, journey planner) and live delay
-// estimators (Lleida, Girona), avoiding duplicate SQLite handles in memory.
-var sharedRailTT railTimetables
-
 // railTimetables is the worker's own read-only handles, one per operator,
 // reopened when a refresh replaces the file. Safe for concurrent readers.
 type railTimetables struct {
-	mu   sync.Mutex
-	open map[string]*rtTimetable
-	mod  map[string]time.Time
+	mu     sync.Mutex
+	closed bool
+	open   map[string]*rtTimetable
+	mod    map[string]time.Time
 }
 
 func (r *railTimetables) get(agencyID string) (*rtTimetable, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil, fmt.Errorf("timetable pool closed")
+	}
 	if r.open == nil {
 		r.open, r.mod = map[string]*rtTimetable{}, map[string]time.Time{}
 	}
@@ -70,10 +69,36 @@ func (r *railTimetables) get(agencyID string) (*rtTimetable, error) {
 func (r *railTimetables) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.closed = true
 	for _, tt := range r.open {
 		_ = tt.db.Close()
 	}
 	r.open = nil
+}
+
+// decodeRailDepartures converts the JSON-cloned "departures" slice returned by
+// the worker's getRailDepartures op back into typed railDeparture structs on
+// the server world without opening SQLite.
+func decodeRailDepartures(raw []any) []railDeparture {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]railDeparture, 0, len(raw))
+	for _, item := range raw {
+		o, ok := item.(*Obj)
+		if !ok || o == nil {
+			continue
+		}
+		out = append(out, railDeparture{
+			TripID:      o.Str("tripId"),
+			Headsign:    o.Str("headsign"),
+			DirectionID: int(o.Num("directionId")),
+			DepartUnix:  int64(o.Num("departUnix")),
+			StopID:      o.Str("stopId"),
+			Platform:    o.Str("platform"),
+		})
+	}
+	return out
 }
 
 // railDeparture is one scheduled departure of a line from a station.

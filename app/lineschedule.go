@@ -3,7 +3,7 @@ package main
 // GET /api/line/:lineId/schedule[?stopId=...]:
 // Full-day departure timetable across weekdays (Mon-Fri), Saturdays, and
 // Sundays/holidays for any line in Arribo — both Mataró Bus (from schedules.go)
-// and every GTFS-backed rail/metro/tram/bus operator (via sharedRailTT).
+// and every GTFS-backed rail/metro/tram/bus operator (via the worker's railTT).
 
 import (
 	"context"
@@ -591,11 +591,14 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 	)
 }
 
-func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalogOp, code, reqStopID string, now time.Time) *Obj {
+func buildRailLineSchedule(ctx context.Context, railTT *railTimetables, info operatorInfo, op *rtCatalogOp, code, reqStopID string, now time.Time) *Obj {
 	if info.ID == movAgencyID {
 		if bundled := buildMoventisGencatSchedule(info, code, reqStopID, now); bundled != nil {
 			return bundled
 		}
+	}
+	if railTT == nil {
+		return nil
 	}
 	prof := op.Profiles[code]
 	if prof == nil || len(prof.Directions) == 0 {
@@ -624,7 +627,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 			return nil
 		}
 	}
-	tt, err := sharedRailTT.get(ttAgency)
+	tt, err := railTT.get(ttAgency)
 	if err != nil || tt == nil {
 		return nil
 	}
@@ -699,6 +702,25 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	)
 }
 
+// railLineScheduleOp is the worker bridge op "getRailLineSchedule":
+// args lineId, stopId. Returns an ordered *Obj schedule (or untyped nil when
+// unavailable) so the server never opens GTFS SQLite handles directly.
+func (k *Worker) railLineScheduleOp(args *Obj) (any, error) {
+	lineID := jsTrim(jsString(args.Get("lineId")))
+	stopID := jsTrim(jsString(args.Get("stopId")))
+	info, op, code, ok := railLineRef(lineID)
+	if !ok {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	sched := buildRailLineSchedule(ctx, k.railTT, info, op, code, stopID, time.UnixMilli(nowMs()))
+	if sched == nil {
+		return nil, nil
+	}
+	return sched, nil
+}
+
 func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 	lineID := jsTrim(jsString(q.params.Get("lineId")))
 	stopID := jsTrim(jsString(qv(q, "stopId")))
@@ -757,16 +779,17 @@ func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 	}
 
 	var data *Obj
-	if info, op, code, ok := railLineRef(lineID); ok {
-		run := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			data = buildRailLineSchedule(ctx, info, op, code, stopID, now)
-			cancel()
+	if info, _, code, ok := railLineRef(lineID); ok {
+		if info.ID == movAgencyID {
+			data = buildMoventisGencatSchedule(info, code, stopID, now)
 		}
-		if s != nil && s.w != nil {
-			s.w.await(run)
-		} else {
-			run()
+		if data == nil {
+			raw, err := s.historyQuery("getRailLineSchedule", O("lineId", lineID, "stopId", stopID), 8000)
+			if err != nil {
+				s.sendInternalError(q, res, err, O("success", false))
+				return nil
+			}
+			data, _ = raw.(*Obj)
 		}
 	} else {
 		data = s.buildMataroLineSchedule(lineID, stopID, now)

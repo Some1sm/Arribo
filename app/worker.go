@@ -178,28 +178,32 @@ type serverMsg struct {
 }
 
 type Worker struct {
-	w           *World
-	db          *HistoryDB
-	reports     *ReportCache
-	registry    *TrackerRegistry
-	daemon      *IngestionDaemon
-	stopRt      func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
-	stopMov     func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
-	stopSag     func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
-	stopAmbV    func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
-	stopGir     func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
-	stopLleida  func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopMovNap  func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopReus    func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
-	stopFgcMeta func()          // stops the FGC Open Data station ridership sync
-	stopBusG    func()          // flushes and stops the multi-operator bus gap store
-	stopLiveD   func()          // flushes persisted non-SQLite live delay samples
-	railTT      *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
-	inbox       *msgQueue[workerMsg]
-	out         func(serverMsg)
-	born        time.Time
-	exited      chan struct{}
-	exitOnce    sync.Once
+	w            *World
+	db           *HistoryDB
+	reports      *ReportCache
+	registry     *TrackerRegistry
+	daemon       *IngestionDaemon
+	stopRt       func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
+	stopMov      func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
+	stopSag      func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
+	stopAmbV     func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
+	stopGir      func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
+	stopLleida   func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
+	stopMovNap   func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
+	stopReus     func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
+	stopFgcMeta  func()          // stops the FGC Open Data station ridership sync
+	stopBusG     func()          // flushes and stops the multi-operator bus gap store
+	stopLiveD    func()          // flushes persisted non-SQLite live delay samples
+	railTT       *railTimetables // worker-owned read-only rail timetables pool (app/raildepartures.go)
+	inbox        *msgQueue[workerMsg]
+	out          func(serverMsg)
+	born         time.Time
+	exited       chan struct{}
+	exitOnce     sync.Once
+	dbMu         sync.Mutex
+	shuttingDown bool
+	inFlightDB   int
+	dbDrained    chan struct{}
 }
 
 func newWorker(out func(serverMsg)) *Worker {
@@ -207,7 +211,7 @@ func newWorker(out func(serverMsg)) *Worker {
 	k := &Worker{
 		w:      w,
 		db:     newHistoryDB(),
-		railTT: &sharedRailTT,
+		railTT: &railTimetables{},
 		inbox:  newMsgQueue[workerMsg](),
 		out:    out,
 		born:   time.Now(),
@@ -262,10 +266,10 @@ func (k *Worker) boot() {
 	k.stopMov = startMoventisPoller()
 	k.stopSag = startSagalesPoller()
 	k.stopAmbV = startAmbVehiclesPoller()
-	k.stopGir = startGironaPoller()
-	k.stopLleida = startLleidaPoller()
-	k.stopMovNap = startMovNapLivePoller()
-	k.stopReus = startReusPoller()
+	k.stopGir = startGironaPoller(k.railTT)
+	k.stopLleida = startLleidaPoller(k.railTT)
+	k.stopMovNap = startMovNapLivePoller(k.railTT)
+	k.stopReus = startReusPoller(k.railTT)
 	if os.Getenv("ARRIBO_GTFSRT") == "1" {
 		k.stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
 	}
@@ -306,6 +310,39 @@ func (k *Worker) exit() {
 	})
 }
 
+func (k *Worker) beginDbRequest() bool {
+	k.dbMu.Lock()
+	defer k.dbMu.Unlock()
+	if k.shuttingDown {
+		return false
+	}
+	k.inFlightDB++
+	return true
+}
+
+func (k *Worker) endDbRequest() {
+	k.dbMu.Lock()
+	k.inFlightDB--
+	if k.shuttingDown && k.inFlightDB == 0 && k.dbDrained != nil {
+		close(k.dbDrained)
+		k.dbDrained = nil
+	}
+	k.dbMu.Unlock()
+}
+
+func (k *Worker) beginShutdownDbDrain() <-chan struct{} {
+	k.dbMu.Lock()
+	defer k.dbMu.Unlock()
+	k.shuttingDown = true
+	ch := make(chan struct{})
+	if k.inFlightDB == 0 {
+		close(ch)
+		return ch
+	}
+	k.dbDrained = ch
+	return ch
+}
+
 func (k *Worker) handleMasterMessage(m workerMsg) {
 	switch m.typ {
 	case "PING":
@@ -322,6 +359,11 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 			}
 			return
 		}
+		if !k.beginDbRequest() {
+			k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: "Worker shutting down"})
+			return
+		}
+		defer k.endDbRequest()
 		res, err := k.executeDbOperation(m.op, m.args)
 		if err != nil {
 			msg := err.Error()
@@ -342,6 +384,7 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		k.out(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
+		dbDrained := k.beginShutdownDbDrain()
 		const pollerStopTimeout = 10 * time.Second
 		var stopWG sync.WaitGroup
 		for _, stop := range []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRt, k.stopFgcMeta} {
@@ -356,6 +399,7 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 		stopDone := make(chan struct{})
 		go func() {
 			stopWG.Wait()
+			<-dbDrained
 			close(stopDone)
 		}()
 		pollerTimedOut := false
@@ -375,15 +419,16 @@ func (k *Worker) handleMasterMessage(m workerMsg) {
 			k.stopBusG()
 		}
 		k.daemon.writeRailVisits()
-		k.railTT.close()
 		k.daemon.stop()
 		if pollerTimedOut {
 			log.Printf("[Worker] ⚠️ Deferring DB close until remaining feeder goroutines finish")
 			go func() {
 				<-stopDone
+				k.railTT.close()
 				k.db.close()
 			}()
 		} else {
+			k.railTT.close()
 			k.db.close()
 		}
 		k.exit()
@@ -466,7 +511,7 @@ func isReadOnlyDbOp(op string) bool {
 	case "getVehicleTrail", "getLineDelayStats", "getJournalismReport", "getMonthlyReport",
 		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
 		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
-		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
+		"getRailDepartures", "getRailLineSchedule", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
 		"getGpsGapPaths":
 		return true
 	}
@@ -571,6 +616,9 @@ func (k *Worker) executeDbOperation(op string, rawArgs any) (res any, err error)
 		return k.railPlanOp(args)
 	case "getRailDepartures":
 		k.w.await(func() { res, err = k.railDeparturesOp(args) })
+		return res, err
+	case "getRailLineSchedule":
+		k.w.await(func() { res, err = k.railLineScheduleOp(args) })
 		return res, err
 	case "getOperatorReport":
 		hrs := jsNumber(args.Get("hours"))

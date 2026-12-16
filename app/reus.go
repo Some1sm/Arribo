@@ -194,7 +194,7 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 	return mins, live
 }
 
-func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
+func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time, gtfsDeps []railDeparture) *Obj {
 	if os.Getenv("ARRIBO_REUS") != "1" || stop.ID == "" {
 		return nil
 	}
@@ -213,18 +213,6 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 
 	// Overlay live next bus onto GTFS timetable so subsequent scheduled departures
 	// stay visible and the live bus shows its delay vs. official schedule.
-	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(reusAgencyID); err == nil && tt != nil {
-		dirInt := -1
-		if direction == "0" {
-			dirInt = 0
-		} else if direction == "1" {
-			dirInt = 1
-		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
-			gtfsDeps = list
-		}
-	}
 	matchedIdx := -1
 	bestDiff := int64(25 * 60)
 	for i, d := range gtfsDeps {
@@ -454,7 +442,7 @@ func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direct
 	return buses
 }
 
-func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []any {
+func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time, railTT *railTimetables) []any {
 	if os.Getenv("ARRIBO_REUS") != "1" || op == nil || op.Profiles == nil {
 		return []any{}
 	}
@@ -528,11 +516,13 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 	wg.Wait()
 
 	buses := reusEstimateLineBusesFromSamples(route, prof, direction, samples, now)
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		for _, st := range d.Stops {
-			if mins, ok := samples[st.ID]; ok && mins >= 0 && mins <= 25 {
-				recordScheduleLiveDelay(ctx, reusAgencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(mins)*time.Minute), now)
+	if railTT != nil {
+		for di := range prof.Directions {
+			d := &prof.Directions[di]
+			for _, st := range d.Stops {
+				if mins, ok := samples[st.ID]; ok && mins >= 0 && mins <= 25 {
+					recordScheduleLiveDelay(ctx, railTT, reusAgencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(mins)*time.Minute), now)
+				}
 			}
 		}
 	}
@@ -560,7 +550,7 @@ type reusFleetSnap struct {
 
 var reusFleetLive atomic.Pointer[reusFleetSnap]
 
-func startReusPoller() (stop func()) {
+func startReusPoller(railTT *railTimetables) (stop func()) {
 	if os.Getenv("ARRIBO_REUS") != "1" {
 		return func() {}
 	}
@@ -598,7 +588,7 @@ func startReusPoller() (stop func()) {
 					line := op.Lines[idx%len(op.Lines)]
 					idx++
 					pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
-					raw := reusBusLineBuses(pctx, op, line.Code, "both", time.Now())
+					raw := reusBusLineBuses(pctx, op, line.Code, "both", time.Now(), railTT)
 					pcancel()
 					now := time.Now()
 					objs := make([]*Obj, 0, len(raw))

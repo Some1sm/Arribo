@@ -333,7 +333,7 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 
 // movNapLiveDepartures returns live Moventis predictions for a Sarfa/Costa/TCC
 // stop, or nil so the caller falls back to the GTFS timetable when unavailable.
-func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
+func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop, lineCode, direction string, now time.Time, gtfsDeps []railDeparture) *Obj {
 	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
 		return nil
 	}
@@ -370,18 +370,6 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		return nil
 	}
 	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
-	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
-		dirInt := -1
-		if direction == "0" {
-			dirInt = 0
-		} else if direction == "1" {
-			dirInt = 1
-		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
-			gtfsDeps = list
-		}
-	}
 	deps := make([]any, 0, len(matching))
 	for _, a := range matching {
 		exp := now.Add(time.Duration(a.EtaSec) * time.Second)
@@ -687,7 +675,7 @@ func movNapPickHubStops(agencyID string, op *rtCatalogOp, maxHubs int) []movNapH
 	return hubs
 }
 
-func startMovNapLivePoller() (stop func()) {
+func startMovNapLivePoller(railTT *railTimetables) (stop func()) {
 	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
 		return func() {}
 	}
@@ -771,7 +759,7 @@ func startMovNapLivePoller() (stop func()) {
 								continue
 							}
 							scoredLine[code] = true
-							recordScheduleLiveDelay(pctx, hub.agencyID, code, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
+							recordScheduleLiveDelay(pctx, railTT, hub.agencyID, code, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
 						}
 					}
 
