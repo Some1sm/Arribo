@@ -616,13 +616,7 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 		mataroReport = r
 	}
 
-	opReport, opErr := s.singleflightQuery(
-		ctx,
-		"operators:"+numToString(h),
-		"getOperatorReport",
-		O("hours", h),
-		15000,
-	)
+	opReport, _, opErr := s.cachedOperatorReport(ctx, h, 0)
 
 	out := O(
 		"hours", h,
@@ -638,13 +632,7 @@ func (s *Server) mcpBuildRecentIncidents(ctx context.Context, hours int, lineID 
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
-	args := O("hours", float64(hours), "limit", float64(limit))
-	key := "mcp:incidents:" + itoa(hours) + ":" + itoa(limit)
-	if lineID != "" {
-		args.Set("lineId", lineID)
-		key += ":" + lineID
-	}
-	data, err := s.singleflightQuery(ctx, key, "getDelayIncidents", args, 15000)
+	data, _, err := s.cachedDelayIncidents(ctx, lineID, float64(hours), float64(limit), 5)
 	if err != nil {
 		return nil, err
 	}
@@ -655,9 +643,7 @@ func (s *Server) mcpBuildGpsGaps(ctx context.Context, days int, lineCode string)
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
-	args := O("days", float64(days), "lineCode", lineCode, "vehicleId", "", "hide", "")
-	key := "mcp:gpsgaps:" + itoa(days) + ":" + lineCode
-	data, err := s.singleflightQuery(ctx, key, "getGpsGapHotspots", args, 15000)
+	data, _, err := s.cachedGpsGapHotspots(ctx, "", float64(days), lineCode, "", "")
 	if err != nil {
 		return nil, err
 	}
