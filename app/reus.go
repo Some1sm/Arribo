@@ -202,15 +202,6 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 	if !live {
 		return nil
 	}
-	exp := now.Add(time.Duration(mins) * time.Minute)
-	hhmm := exp.In(madrid).Format("15:04")
-	var schedTime any = hhmm
-	var aimedIso any = isoString(exp.UnixMilli())
-	var delayMins any
-	delayStatus := "live"
-	delayBadge := "Temps real"
-	delaySource := "reus_amersam_unofficial"
-
 	// Overlay live next bus onto GTFS timetable so subsequent scheduled departures
 	// stay visible and the live bus shows its delay vs. official schedule.
 	var gtfsDeps []railDeparture
@@ -225,6 +216,27 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 			gtfsDeps = list
 		}
 	}
+	deps := reusMergeLiveAndGTFS(mins, direction, gtfsDeps, now)
+	return O(
+		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", reusAgencyID),
+		"departures", deps,
+		"windowMinutes", float64(railDepWindowSec/60),
+		"source", "reus_amersam_unofficial",
+		"unofficial", true,
+		"attribution", reusAttribution,
+	)
+}
+
+func reusMergeLiveAndGTFS(mins int, direction string, gtfsDeps []railDeparture, now time.Time) []any {
+	exp := now.Add(time.Duration(mins) * time.Minute)
+	hhmm := exp.In(madrid).Format("15:04")
+	var schedTime any = hhmm
+	var aimedIso any = isoString(exp.UnixMilli())
+	var delayMins any
+	delayStatus := "live"
+	delayBadge := "Temps real"
+	delaySource := "reus_amersam_unofficial"
+
 	matchedIdx := -1
 	bestDiff := int64(25 * 60)
 	for i, d := range gtfsDeps {
@@ -286,7 +298,7 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 			continue
 		}
 		at := time.Unix(d.DepartUnix, 0)
-		if at.Before(now.Add(-time.Minute)) || math.Abs(at.Sub(exp).Minutes()) < 3 {
+		if at.Before(now.Add(-time.Minute)) || (matchedIdx < 0 && math.Abs(at.Sub(exp).Minutes()) < 3) {
 			continue
 		}
 		if len(deps) >= railDepShown {
@@ -325,14 +337,7 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 			"scheduledPlatform", nil,
 		))
 	}
-	return O(
-		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", reusAgencyID),
-		"departures", deps,
-		"windowMinutes", float64(railDepWindowSec/60),
-		"source", "reus_amersam_unofficial",
-		"unofficial", true,
-		"attribution", reusAttribution,
-	)
+	return deps
 }
 
 type reusLineCacheEntry struct {

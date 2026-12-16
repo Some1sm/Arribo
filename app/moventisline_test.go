@@ -308,3 +308,236 @@ func TestMovAmbGpsStopDepsSuppressesSameScheduledTripEvenOver3MinGap(t *testing.
 		t.Fatalf("expected AMB estimate matching already-claimed 17:15 slot to be suppressed, got %s", toJSON(ambDeps))
 	}
 }
+
+func TestMovBuildLiveAndSchedDepsLateBusSuppressesOnlyMatchedSlot(t *testing.T) {
+	routes := []movRoute{
+		{LineID: 53, Trayecto: 1, Dest: "BCN"},
+		{LineID: 53, Trayecto: 2, Dest: "MATARÓ"},
+	}
+	now := time.Date(2026, 12, 16, 9, 55, 0, 0, madrid)
+	slot1000 := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	slot1010 := time.Date(2026, 12, 16, 10, 10, 0, 0, madrid)
+
+	// 10-minute headway (10:00, 10:10, 10:20): a live bus running +8 min (10:08) or
+	// +9 min (10:09) late for 10:00 must claim only 10:00, never the neighbouring 10:10 slot.
+	for _, lateMin := range []int{8, 9} {
+		etas := []movStopETA{
+			{LineID: 53, Dest: "Mataró", EtaSec: []float64{float64((5 + lateMin) * 60)}},
+			{LineID: 53, Dest: "(C10) BCN - MATARÓ (PER LA NII)", Sched: []string{"10:00"}},
+		}
+		deps, claimed := movBuildLiveAndSchedDeps(nil, 53, 999999, routes, etas, 0, now)
+		if len(deps) != 1 {
+			t.Fatalf("+%dm late: expected 1 dep (10:00 suppressed by live), got %d: %s", lateMin, len(deps), toJSON(deps))
+		}
+		live := deps[0].(*Obj)
+		if jsString(live.Get("scheduledTime")) != "10:00" || live.Num("delayMins") != float64(lateMin) {
+			t.Fatalf("+%dm late: expected matched 10:00 (+%d), got %s", lateMin, lateMin, toJSON(live))
+		}
+		if !movTimeClaimed("1", slot1000, claimed) {
+			t.Fatalf("+%dm late: expected matched 10:00 slot to be claimed", lateMin)
+		}
+		if movTimeClaimed("1", slot1010, claimed) {
+			t.Fatalf("+%dm late: neighbouring 10:10 slot must NOT be claimed by observed arrival", lateMin)
+		}
+	}
+
+	// Neighbouring scheduled slot within 180s of observed arrival (10:02 live matching 10:00,
+	// neighbour at 10:05) must remain visible in Pass 2.
+	etasTight := []movStopETA{
+		{LineID: 53, Dest: "Mataró", EtaSec: []float64{7 * 60}}, // 10:02 (+2 min on 10:00)
+		{LineID: 53, Dest: "(C10) BCN - MATARÓ (PER LA NII)", Sched: []string{"10:00", "10:05", "10:10"}},
+	}
+	tightDeps, _ := movBuildLiveAndSchedDeps(nil, 53, 999999, routes, etasTight, 0, now)
+	if len(tightDeps) != 3 {
+		t.Fatalf("expected 3 deps (10:02 live + 10:05 theo + 10:10 theo), got %d: %s", len(tightDeps), toJSON(tightDeps))
+	}
+	if jsString(tightDeps[1].(*Obj).Get("departureTime")) != "10:05" || !truthy(tightDeps[1].(*Obj).Get("isTheoretical")) {
+		t.Fatalf("expected 10:05 theoretical neighbour to stay visible, got %s", toJSON(tightDeps[1]))
+	}
+
+	// Unmatched live bus (>45m after 10:00 -> hasMatch == false) must still fall back
+	// to claiming its observed arrival time (180s proximity window).
+	etasUnmatched := []movStopETA{
+		{LineID: 53, Dest: "Mataró", EtaSec: []float64{55 * 60}}, // 10:50
+		{LineID: 53, Dest: "(C10) BCN - MATARÓ (PER LA NII)", Sched: []string{"10:00"}},
+	}
+	unmatchedDeps, unmatchedClaimed := movBuildLiveAndSchedDeps(nil, 53, 999999, routes, etasUnmatched, 0, now)
+	if len(unmatchedDeps) != 2 {
+		t.Fatalf("expected 2 deps (10:50 unmatched live + 10:00 theo), got %d: %s", len(unmatchedDeps), toJSON(unmatchedDeps))
+	}
+	if unmatchedDeps[0].(*Obj).Get("scheduledTime") != nil {
+		t.Fatalf("expected unmatched live bus to have nil scheduledTime, got %s", toJSON(unmatchedDeps[0]))
+	}
+	slot1052 := time.Date(2026, 12, 16, 10, 52, 0, 0, madrid)
+	if !movTimeClaimed("1", slot1052, unmatchedClaimed) {
+		t.Fatalf("expected unmatched live bus at 10:50 to claim 10:52 via 180s fallback")
+	}
+}
+
+func TestMovStopDeparturesPollerFallbackSuppressesOnlyMatchedSlot(t *testing.T) {
+	now := time.Date(2026, 12, 16, 9, 55, 0, 0, madrid)
+	const lineID = 99953
+	const stopID = 999997
+	routes := []movRoute{
+		{LineID: lineID, Trayecto: 1, Dest: "MATARÓ", Stops: []movStop{
+			{ID: 999996, Name: "Origin", Lat: 41.50, Lon: 2.35, Km: 0},
+			{ID: stopID, Name: "MidStop", Lat: 41.52, Lon: 2.40, Km: 5.0},
+			{ID: 999998, Name: "Terminus", Lat: 41.54, Lon: 2.44, Km: 10.0},
+		}},
+	}
+	static := &movStatic{
+		Lines:  map[int]movLine{lineID: {ID: lineID, Code: "TEST10", Name: "Test 10m"}},
+		Routes: map[int][]movRoute{lineID: routes},
+	}
+
+	// Case 1: poller fallback live bus at 10:02 matching 10:00 (+2m) must hide 10:00
+	// in Step 3 (p.sched), while keeping the neighbouring 10:05 slot (within 180s of 10:02) visible.
+	sched := newMovSchedStore(t.TempDir())
+	sched.record(stopID, []movStopETA{
+		{LineID: lineID, Dest: "MATARÓ", Sched: []string{"10:00", "10:05", "10:10"}},
+	}, now)
+	p := &movPoller{sched: sched}
+	p.snap.Store(&movSnapshot{
+		Static: static,
+		Lines:  []int{lineID},
+		Preds: map[[3]int]movPrediction{
+			{lineID, 1, stopID}: {LineID: lineID, Trayecto: 1, StopID: stopID, EtaSec: []float64{7 * 60}, At: now}, // 10:02
+		},
+	})
+	prevMov := movLive.Swap(p)
+	prevAmb := ambVehLive.Swap(nil)
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	// Pass nil ctx so movFetchStopLive returns false and exercises the poller fallback path.
+	res := movStopDepartures(nil, rtLineStop{ID: "999997", Name: "MidStop"}, "TEST10", "0", now)
+	deps := res.Get("departures").([]any)
+	if len(deps) != 3 {
+		t.Fatalf("poller fallback: expected 3 deps (10:02 live + 10:05 theo + 10:10 theo), got %d: %s", len(deps), toJSON(deps))
+	}
+	if !truthy(deps[0].(*Obj).Get("isRealTime")) || jsString(deps[0].(*Obj).Get("scheduledTime")) != "10:00" {
+		t.Fatalf("poller fallback: expected live dep matched to 10:00, got %s", toJSON(deps[0]))
+	}
+	if jsString(deps[1].(*Obj).Get("departureTime")) != "10:05" || !truthy(deps[1].(*Obj).Get("isTheoretical")) {
+		t.Fatalf("poller fallback: expected 10:05 neighbour to remain visible, got %s", toJSON(deps[1]))
+	}
+	if jsString(deps[2].(*Obj).Get("departureTime")) != "10:10" || !truthy(deps[2].(*Obj).Get("isTheoretical")) {
+		t.Fatalf("poller fallback: expected 10:10 slot to remain visible, got %s", toJSON(deps[2]))
+	}
+
+	// Case 2: 10-minute headway with 10:08 and 10:09 arrivals matching 10:10 (-2m / -1m)
+	// alongside a neighbouring slot within 180s of observed arrival (>180s from 10:10):
+	// only 10:10 is suppressed while the neighbour remains visible.
+	for _, tc := range []struct {
+		etaMin    int
+		neighbour string
+	}{
+		{13, "10:05"}, // 10:08 (-2m on 10:10); 10:05 is 180s from 10:08, 300s from 10:10
+		{14, "10:06"}, // 10:09 (-1m on 10:10); 10:06 is 180s from 10:09, 240s from 10:10
+	} {
+		sched2 := newMovSchedStore(t.TempDir())
+		sched2.record(stopID, []movStopETA{
+			{LineID: lineID, Dest: "MATARÓ", Sched: []string{"10:00", tc.neighbour, "10:10", "10:20"}},
+		}, now)
+		p2 := &movPoller{sched: sched2}
+		p2.snap.Store(&movSnapshot{
+			Static: static,
+			Lines:  []int{lineID},
+			Preds: map[[3]int]movPrediction{
+				{lineID, 1, stopID}: {LineID: lineID, Trayecto: 1, StopID: stopID, EtaSec: []float64{float64(tc.etaMin * 60)}, At: now},
+			},
+		})
+		movLive.Store(p2)
+		res2 := movStopDepartures(nil, rtLineStop{ID: "999997", Name: "MidStop"}, "TEST10", "0", now)
+		deps2 := res2.Get("departures").([]any)
+		// 10:00 theo, neighbour theo, live (10:08 or 10:09 matching 10:10 -> hides 10:10), 10:20 theo.
+		if len(deps2) != 4 {
+			t.Fatalf("eta +%dm: expected 4 deps (10:00, %s, live, 10:20; only 10:10 suppressed), got %d: %s", tc.etaMin, tc.neighbour, len(deps2), toJSON(deps2))
+		}
+		foundNeighbour := false
+		for _, raw := range deps2 {
+			o := raw.(*Obj)
+			if truthy(o.Get("isTheoretical")) && jsString(o.Get("departureTime")) == tc.neighbour {
+				foundNeighbour = true
+			}
+		}
+		if !foundNeighbour {
+			t.Fatalf("eta +%dm: expected neighbouring %s theoretical slot to remain visible: %s", tc.etaMin, tc.neighbour, toJSON(deps2))
+		}
+	}
+}
+
+func TestMovAmbGpsStopDepsSuppressesOnlyMatchedSlot(t *testing.T) {
+	const lineID = 99954
+	const stopID = 999995
+	routes := []movRoute{
+		{LineID: lineID, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+			{ID: 999994, Name: "Origin", Lat: 41.555, Lon: 2.428, Km: 0},
+			{ID: stopID, Name: "Target", Lat: 41.490, Lon: 2.360, Km: 10.0},
+		}},
+	}
+	now := time.Date(2026, 12, 16, 9, 55, 0, 0, madrid)
+	slot1000 := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	slot1010 := time.Date(2026, 12, 16, 10, 10, 0, 0, madrid)
+
+	// Bus at km 3.5 (6.5 km remaining) at 30 km/h -> 13 min ETA = 10:08 (+8m late for 10:00),
+	// and at km 3.0 (7.0 km remaining) at 30 km/h -> 14 min ETA = 10:09 (+9m late for 10:00).
+	sched := newMovSchedStore(t.TempDir())
+	sched.record(stopID, []movStopETA{
+		{LineID: lineID, Dest: "BCN", Sched: []string{"10:00"}},
+	}, now)
+	p := &movPoller{sched: sched}
+
+	for _, tc := range []struct {
+		name  string
+		busKm float64
+	}{
+		{"8m_late", 3.5}, // 6.5 km @ 30 km/h = 13m -> 10:08
+		{"9m_late", 3.0}, // 7.0 km @ 30 km/h = 14m -> 10:09
+	} {
+		lat, lon, _ := movAt(routes[0], tc.busKm)
+		ap := &ambVehPoller{}
+		ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+			"testamb": {{Line: "TESTAMB", Dir: 1, Lat: lat, Lon: lon, VehID: "9001", ObservedAt: now, SpeedKmh: 30}},
+		}})
+		ambVehLive.Store(ap)
+		t.Cleanup(func() { ambVehLive.Store(nil) })
+
+		// Even when neighbouring 10:10 is already in claimed (e.g. from Pass 2),
+		// the late AMB GPS bus matching 10:00 must NOT be suppressed and must claim only 10:00.
+		existingClaimed := []movClaimed{{dir: "0", at: slot1010}}
+		ambDeps, newClaimed := movAmbGpsStopDeps(p, lineID, "TESTAMB", stopID, routes, existingClaimed, now)
+		if len(ambDeps) != 1 {
+			t.Fatalf("%s: expected 1 AMB dep (not suppressed by 10:10 neighbour), got %d: %s", tc.name, len(ambDeps), toJSON(ambDeps))
+		}
+		if jsString(ambDeps[0].(*Obj).Get("scheduledTime")) != "10:00" {
+			t.Fatalf("%s: expected AMB dep matched to 10:00, got %s", tc.name, toJSON(ambDeps[0]))
+		}
+		if !movTimeClaimed("0", slot1000, newClaimed) {
+			t.Fatalf("%s: expected matched 10:00 slot to be in newClaimed", tc.name)
+		}
+		if movTimeClaimed("0", slot1010, newClaimed) {
+			t.Fatalf("%s: neighbouring 10:10 slot must NOT be claimed by late AMB GPS arrival", tc.name)
+		}
+	}
+
+	// Unmatched AMB GPS bus (no schedule -> hasMatch == false) still falls back to claiming observed at.
+	lat, lon, _ := movAt(routes[0], 3.5) // ~10:08
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"testamb": {{Line: "TESTAMB", Dir: 1, Lat: lat, Lon: lon, VehID: "9001", ObservedAt: now, SpeedKmh: 30}},
+	}})
+	ambVehLive.Store(ap)
+	unmatchedDeps, unmatchedClaimed := movAmbGpsStopDeps(nil, lineID, "TESTAMB", stopID, routes, nil, now)
+	if len(unmatchedDeps) != 1 {
+		t.Fatalf("unmatched AMB: expected 1 dep, got %d", len(unmatchedDeps))
+	}
+	if !movTimeClaimed("0", slot1010, unmatchedClaimed) {
+		t.Fatalf("unmatched AMB: expected 10:08 observed arrival to claim 10:10 via 180s fallback")
+	}
+	if dupDeps, _ := movAmbGpsStopDeps(nil, lineID, "TESTAMB", stopID, routes, []movClaimed{{dir: "0", at: slot1010}}, now); len(dupDeps) != 0 {
+		t.Fatalf("unmatched AMB: expected existing claim within 180s of observed at to suppress duplicate, got %s", toJSON(dupDeps))
+	}
+}

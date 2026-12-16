@@ -527,12 +527,13 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 				continue
 			}
 			cAt := movClaimed{dir: dirStr, at: at}
-			claimed = append(claimed, cAt)
 			curKeyClaimed = append(curKeyClaimed, cAt)
 			if hasMatch {
 				cMatch := movClaimed{dir: dirStr, at: matched}
 				claimed = append(claimed, cMatch)
 				curKeyClaimed = append(curKeyClaimed, cMatch)
+			} else {
+				claimed = append(claimed, cAt)
 			}
 			var accAny any
 			if idx < len(e.Accessible) && e.Accessible[idx] != nil {
@@ -659,10 +660,11 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 							}
 							left = math.Max(left, 0)
 							at := now.Add(time.Duration(left) * time.Second)
-							claimed = append(claimed, movClaimed{dir: dirStr, at: at})
 							matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, id, st.ID, dirStr, routes, at, now, nil)
 							if hasMatch {
 								claimed = append(claimed, movClaimed{dir: dirStr, at: matched})
+							} else {
+								claimed = append(claimed, movClaimed{dir: dirStr, at: at})
 							}
 							lineDeps = append(lineDeps, O(
 								"tripId", nil,
@@ -882,14 +884,14 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 		at := now.Add(time.Duration(etaSec) * time.Second)
 		dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
 		matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, id, stopNum, dirStr, routes, at, now, nil)
-		if movTimeClaimed(dirStr, at, claimed) || movTimeClaimed(dirStr, at, newClaimed) ||
-			(hasMatch && (movTimeClaimed(dirStr, matched, claimed) || movTimeClaimed(dirStr, matched, newClaimed))) {
+		claimAt := at
+		if hasMatch {
+			claimAt = matched
+		}
+		if movTimeClaimed(dirStr, claimAt, claimed) || movTimeClaimed(dirStr, claimAt, newClaimed) {
 			continue
 		}
-		newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: at})
-		if hasMatch {
-			newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: matched})
-		}
+		newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: claimAt})
 		out = append(out, O(
 			"tripId", nil,
 			"vehicleId", strOrNil(v.VehID),
