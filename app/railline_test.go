@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,6 +152,18 @@ func TestRailLineDetails(t *testing.T) {
 	if stop.Get("id") != "A" || stop.Get("lat") != 41.40 || stop.Get("seq") != 1.0 {
 		t.Errorf("stop: %s", string(toJSON(stop)))
 	}
+	if !d.IsUndef("polyline") {
+		t.Errorf("single-direction response must not include polyline, got %v", d.Get("polyline"))
+	}
+	if got := d.Get("allDirections").([]any); len(got) != 0 {
+		t.Errorf("single-direction allDirections = %d, want 0", len(got))
+	}
+	if coords, ok := d.Get("coords").([][2]float64); !ok || len(coords) != 4 {
+		t.Errorf("single-direction coords = %T (%v), want [][2]float64 len 4", d.Get("coords"), d.Get("coords"))
+	}
+	if raw := string(toJSON(d)); strings.Contains(raw, `"polyline"`) {
+		t.Errorf("single-direction JSON must not contain polyline key: %s", raw)
+	}
 
 	both := railLineDetails(info, op, code, "both", feeds, now)
 	if both.Get("direction") != "both" || both.Get("geometrySource") != "gtfs_stops" || both.Get("geometryEstimated") != true {
@@ -155,14 +172,149 @@ func TestRailLineDetails(t *testing.T) {
 	if n := len(both.Get("activeBuses").([]any)); n != 3 { // long, back, nodir (not old: stale; not other: S1)
 		t.Errorf("both trains: %d", n)
 	}
-	if n := len(both.Get("allDirections").([]any)); n != 2 {
-		t.Errorf("allDirections: %d", n)
+	allDirs := both.Get("allDirections").([]any)
+	if len(allDirs) != 2 {
+		t.Fatalf("allDirections: %d", len(allDirs))
+	}
+	if !both.IsUndef("polyline") {
+		t.Errorf("direction=both response must not include polyline")
+	}
+	if both.Get("secondaryStops") != nil {
+		t.Errorf("direction=both secondaryStops = %v, want nil when allDirections has 2 entries", both.Get("secondaryStops"))
+	}
+	if secCoords, ok := both.Get("secondaryCoords").([][2]float64); !ok || len(secCoords) != 2 {
+		t.Errorf("direction=both secondaryCoords = %T (%v), want [][2]float64 len 2", both.Get("secondaryCoords"), both.Get("secondaryCoords"))
+	}
+	for i, wantStops := range []int{3, 2} {
+		dirObj := allDirs[i].(*Obj)
+		if !dirObj.IsUndef("polyline") {
+			t.Errorf("allDirections[%d] must not include polyline", i)
+		}
+		if gotStops := dirObj.Get("stops").([]any); len(gotStops) != wantStops {
+			t.Errorf("allDirections[%d].stops = %d, want %d", i, len(gotStops), wantStops)
+		}
+	}
+	if raw := string(toJSON(both)); strings.Contains(raw, `"polyline"`) {
+		t.Errorf("direction=both JSON must not contain polyline key: %s", raw)
 	}
 
 	// An unknown direction falls back to the first one; no feeds is no trains.
 	d9 := railLineDetails(info, op, code, "9", nil, now)
 	if d9.Get("direction") != "0" || len(d9.Get("activeBuses").([]any)) != 0 || d9.Get("railData").(*Obj).Get("liveFeed") != false {
 		t.Errorf("fallback: %v", string(toJSON(d9)))
+	}
+
+	// Edge cases: zero directions and nil geometry must serialize coords as [] (not null),
+	// and a single-direction line requested as direction=both must return secondaryCoords: null
+	// while keeping stops populated.
+	emptyOp := &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "EMPTY", Name: "Empty"}},
+		Profiles: map[string]*rtLineProfile{"EMPTY": {Code: "EMPTY"}},
+	}
+	emptyRes := railLineDetails(info, emptyOp, "EMPTY", "0", nil, now)
+	var emptyParsed map[string]any
+	if err := json.Unmarshal(toJSON(emptyRes), &emptyParsed); err != nil {
+		t.Fatalf("unmarshal empty line: %v", err)
+	}
+	if coords, ok := emptyParsed["coords"].([]any); !ok || len(coords) != 0 {
+		t.Errorf("zero-direction coords = %#v, want empty array []", emptyParsed["coords"])
+	}
+
+	singleNilGeomOp := &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "ONE", Name: "One Dir"}},
+		Profiles: map[string]*rtLineProfile{
+			"ONE": {
+				Code: "ONE",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Dest",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Stop 1", Lat: 41.4, Lon: 2.1}},
+					Geometry:    nil,
+				}},
+			},
+		},
+	}
+	oneBoth := railLineDetails(info, singleNilGeomOp, "ONE", "both", nil, now)
+	var oneBothParsed map[string]any
+	if err := json.Unmarshal(toJSON(oneBoth), &oneBothParsed); err != nil {
+		t.Fatalf("unmarshal single-dir both: %v", err)
+	}
+	if coords, ok := oneBothParsed["coords"].([]any); !ok || len(coords) != 0 {
+		t.Errorf("nil-geometry coords = %#v, want empty array []", oneBothParsed["coords"])
+	}
+	if oneBothParsed["secondaryCoords"] != nil {
+		t.Errorf("single-direction direction=both secondaryCoords = %#v, want nil", oneBothParsed["secondaryCoords"])
+	}
+	if stopsArr, ok := oneBothParsed["stops"].([]any); !ok || len(stopsArr) != 1 {
+		t.Errorf("single-direction direction=both stops = %#v, want 1 stop", oneBothParsed["stops"])
+	}
+}
+
+func TestWriteJSONCoordPairs(t *testing.T) {
+	var nilCoords [][2]float64
+	if got := string(toJSON(nilCoords)); got != "[]" {
+		t.Errorf("nil [][2]float64 = %q, want []", got)
+	}
+	if got := string(toJSON([][2]float64{})); got != "[]" {
+		t.Errorf("empty [][2]float64 = %q, want []", got)
+	}
+	coords := [][2]float64{{41.4, 2.12}, {41.38, 2.17}}
+	if got := string(toJSON(coords)); got != "[[41.4,2.12],[41.38,2.17]]" {
+		t.Errorf("coords = %q, want [[41.4,2.12],[41.38,2.17]]", got)
+	}
+	nanCoords := [][2]float64{{math.NaN(), math.Inf(1)}}
+	if got := string(toJSON(nanCoords)); got != "[[null,null]]" {
+		t.Errorf("nanCoords = %q, want [[null,null]]", got)
+	}
+}
+
+func TestHRailLineLockFreeResponse(t *testing.T) {
+	storeRailTestCatalog(t)
+	w := &World{}
+	s := &Server{w: w}
+	req := httptest.NewRequest(http.MethodGet, "/api/line/fgc:L6?direction=both", nil)
+	q := &xreq{
+		r:      req,
+		method: http.MethodGet,
+		params: O("lineId", "fgc:L6"),
+		query:  O("direction", "both"),
+	}
+	rec := httptest.NewRecorder()
+	res := newXres(rec, q)
+
+	// Simulate the Express router holding w.mu while invoking the handler.
+	w.mu.Lock()
+	handled := s.hRailLine(q, res, "line")
+	w.mu.Unlock()
+
+	if !handled {
+		t.Fatal("hRailLine returned false for fgc:L6")
+	}
+	if ct := res.h.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("Content-Type = %q, want application/json...", ct)
+	}
+	var payload struct {
+		Success bool           `json:"success"`
+		Data    map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(res.body, &payload); err != nil {
+		t.Fatalf("invalid JSON response: %v (%s)", err, string(res.body))
+	}
+	if !payload.Success {
+		t.Errorf("success = false")
+	}
+	if _, hasPolyline := payload.Data["polyline"]; hasPolyline {
+		t.Errorf("response data must not contain polyline")
+	}
+	if _, hasAlerts := payload.Data["railAlerts"]; !hasAlerts {
+		t.Errorf("response data missing railAlerts")
+	}
+	if coords, ok := payload.Data["coords"].([]any); !ok || len(coords) != 4 {
+		t.Errorf("coords = %#v, want 4 points", payload.Data["coords"])
 	}
 }
 
@@ -400,3 +552,64 @@ func TestRailDeparturesLateTrain(t *testing.T) {
 		t.Fatalf("board: %s", toJSON(deps))
 	}
 }
+
+func benchmarkRailLineFixture() (operatorInfo, *rtCatalogOp, string, time.Time) {
+	makeDir := func(dirID int, headsign string) rtLineDirection {
+		stops := make([]rtLineStop, 30)
+		for i := range stops {
+			stops[i] = rtLineStop{
+				ID:       "ST_" + numToString(float64(dirID*100+i)),
+				StopCode: "C" + numToString(float64(dirID*100+i)),
+				Name:     "Estació " + numToString(float64(i+1)),
+				Lat:      41.38 + float64(i)*0.004,
+				Lon:      2.15 + float64(i)*0.005,
+				Zone:     "1",
+			}
+		}
+		geom := make([][2]float64, 800)
+		for i := range geom {
+			geom[i] = [2]float64{41.38 + float64(i)*0.00015, 2.15 + float64(i)*0.00018}
+		}
+		return rtLineDirection{
+			DirectionID:  dirID,
+			Headsign:     headsign,
+			Stops:        stops,
+			Geometry:     geom,
+			FirstService: "05:10",
+			LastService:  "23:40",
+		}
+	}
+	info := operatorInfo{ID: "renfe_rodalies", Name: "Rodalies de Catalunya", Mode: "rail"}
+	op := &rtCatalogOp{
+		AgencyID: "renfe_rodalies",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "R1", Name: "Molins de Rei - Maçanet-Massanes", Color: "#7DBCEC", TextColor: "#000000"}},
+		Profiles: map[string]*rtLineProfile{
+			"R1": {
+				Code: "R1",
+				Directions: []rtLineDirection{
+					makeDir(0, "Maçanet-Massanes"),
+					makeDir(1, "Molins de Rei"),
+				},
+			},
+		},
+	}
+	return info, op, "R1", time.Unix(1_800_000_000, 0)
+}
+
+func BenchmarkRailLineDetailsJSON(b *testing.B) {
+	info, op, code, now := benchmarkRailLineFixture()
+	for _, dir := range []string{"0", "both"} {
+		b.Run("dir="+dir, func(b *testing.B) {
+			b.ReportAllocs()
+			var lastLen int
+			for i := 0; i < b.N; i++ {
+				data := railLineDetails(info, op, code, dir, nil, now)
+				raw := toJSON(O("success", true, "data", data))
+				lastLen = len(raw)
+			}
+			b.ReportMetric(float64(lastLen), "bytes/resp")
+		})
+	}
+}
+

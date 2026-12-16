@@ -103,13 +103,6 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		}
 		return out
 	}
-	geomJSON := func(d rtLineDirection) []any {
-		out := make([]any, 0, len(d.Geometry))
-		for _, p := range d.Geometry {
-			out = append(out, []any{p[0], p[1]})
-		}
-		return out
-	}
 	dirName := func(d rtLineDirection) string {
 		if d.Headsign == "" {
 			return "Sentit " + numToString(float64(d.DirectionID))
@@ -119,7 +112,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 
 	directions := []any{}
 	allDirections := []any{}
-	for _, d := range dirs {
+	var dir0Stops []any
+	for i, d := range dirs {
 		id := numToString(float64(d.DirectionID))
 		dirObj := O(
 			"dirId", id, "routeId", nil, "name", dirName(d), "stopsCount", float64(len(d.Stops)),
@@ -131,9 +125,15 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			dirObj.Set("lastService", d.LastService)
 		}
 		directions = append(directions, dirObj)
-		allDirections = append(allDirections, O(
-			"dirId", id, "name", dirName(d), "polyline", geomJSON(d), "stops", stopsJSON(d),
-		))
+		if isBoth {
+			ds := stopsJSON(d)
+			if i == 0 {
+				dir0Stops = ds
+			}
+			allDirections = append(allDirections, O(
+				"dirId", id, "name", dirName(d), "stops", ds,
+			))
+		}
 	}
 
 	// The selected direction: the one asked for, else the first there is.
@@ -149,18 +149,27 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			direction = numToString(float64(sel.DirectionID))
 		}
 	}
-	stops, coords := []any{}, []any{}
+	stops := []any{}
+	var coords [][2]float64
 	directionName := any("Ambdós sentits")
 	fromStops := false
 	if sel != nil {
-		stops, coords, fromStops = stopsJSON(*sel), geomJSON(*sel), sel.GeometryFromStops
+		if isBoth && dir0Stops != nil {
+			stops = dir0Stops
+		} else {
+			stops = stopsJSON(*sel)
+		}
+		coords, fromStops = sel.Geometry, sel.GeometryFromStops
 		if !isBoth {
 			directionName = dirName(*sel)
 		}
 	}
 	var secCoords, secStops any = nil, nil
 	if isBoth && len(dirs) > 1 {
-		secCoords, secStops = geomJSON(dirs[1]), stopsJSON(dirs[1])
+		secCoords = dirs[1].Geometry
+		if len(allDirections) < 2 {
+			secStops = stopsJSON(dirs[1])
+		}
 		fromStops = fromStops || dirs[1].GeometryFromStops
 	}
 	geometrySource := "gtfs_shape"
@@ -269,7 +278,6 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"totalStops", float64(len(stops)),
 		"stops", stops,
 		"coords", coords,
-		"polyline", coords,
 		// "gtfs_stops": straight segments between stations, because the
 		// operator publishes no track shape for this line.
 		"geometrySource", geometrySource,
@@ -561,22 +569,31 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 			direction = jsTrim(jsString(v))
 		}
 		now := time.Now()
-		var data *Obj
-		s.w.await(func() {
-			data = railLineDetails(info, op, code, direction, liveLineFeeds(), now)
-		})
-		// The operator's active service alerts for this line: those naming
-		// it, and those naming only stations it stops at.
-		lineStops := map[string]bool{}
-		if prof := op.Profiles[code]; prof != nil {
-			for _, d := range prof.Directions {
-				for _, st := range d.Stops {
-					lineStops[st.ID] = true
+		var body []byte
+		build := func() {
+			data := railLineDetails(info, op, code, direction, liveLineFeeds(), now)
+			// The operator's active service alerts for this line: those naming
+			// it, and those naming only stations it stops at.
+			lineStops := map[string]bool{}
+			if prof := op.Profiles[code]; prof != nil {
+				for _, d := range prof.Directions {
+					for _, st := range d.Stops {
+						lineStops[st.ID] = true
+					}
 				}
 			}
+			data.Set("railAlerts", railAlertsJSON(info.ID, code, lineStops, now))
+			body = toJSON(O("success", true, "data", data))
 		}
-		data.Set("railAlerts", railAlertsJSON(info.ID, code, lineStops, now))
-		res.json(O("success", true, "data", data))
+		if s != nil && s.w != nil {
+			s.w.await(build)
+		} else {
+			build()
+		}
+		if res.h.Get("Content-Type") == "" {
+			res.setContentType("application/json")
+		}
+		res.send(body)
 	case "stats":
 		// The line header's 24 h summary, from the station visits the
 		// operator's trip updates produced (the Dades train report's data),

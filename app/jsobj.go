@@ -669,6 +669,14 @@ func toJSON(v any) []byte {
 	return b.Bytes()
 }
 
+func writeJSONFloat(b *bytes.Buffer, x float64) {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		b.WriteString("null")
+	} else {
+		b.WriteString(numToString(x))
+	}
+}
+
 func writeJSON(b *bytes.Buffer, v any) {
 	switch x := v.(type) {
 	case nil, undefinedT:
@@ -680,11 +688,7 @@ func writeJSON(b *bytes.Buffer, v any) {
 			b.WriteString("false")
 		}
 	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			b.WriteString("null")
-		} else {
-			b.WriteString(numToString(x))
-		}
+		writeJSONFloat(b, x)
 	case int:
 		b.WriteString(strconv.Itoa(x))
 	case int64:
@@ -758,6 +762,19 @@ func writeJSON(b *bytes.Buffer, v any) {
 				b.WriteByte(',')
 			}
 			writeJSON(b, e)
+		}
+		b.WriteByte(']')
+	case [][2]float64:
+		b.WriteByte('[')
+		for i, p := range x {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('[')
+			writeJSONFloat(b, p[0])
+			b.WriteByte(',')
+			writeJSONFloat(b, p[1])
+			b.WriteByte(']')
 		}
 		b.WriteByte(']')
 	case []*Obj:
