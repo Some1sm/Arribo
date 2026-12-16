@@ -1267,6 +1267,7 @@
   'dades.ecColStops': 'Paradas',
   'dades.ecColDetail': 'Detalle',
   'dades.ecColGps': 'GPS',
+  'dades.ecColAction': 'Acciones',
   'dades.ecTsvHeaders': 'Caso\tLínea\tBus\tDesde\tHasta\tParada inicial\tParada final\tRetraso antes\tRetraso después\tDetalle\tGPS\tSeñal',
   'dades.copied': '¡Copiado!',
   'dades.copyTablePrompt': 'Copia esta tabla:',
