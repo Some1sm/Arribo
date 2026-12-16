@@ -283,8 +283,7 @@ func TestPolylineDistanceBetweenSnapsAndExtrapIndex(t *testing.T) {
 
 func TestEstimateArrivalsForStopReuseSnaps(t *testing.T) {
 	// Freeze clock to midday Europe/Madrid so L1 is always within operating hours.
-	t.Setenv("ARRIBO_FAKE_EPOCH_MS", "1780480800000") // 2026-06-03 12:00:00 Europe/Madrid
-	t.Setenv("ARRIBO_FAKE_RATE", "0")
+	freezeTestClock(t, 1780480800000) // 2026-06-03 12:00:00 Europe/Madrid
 	ensureTestSchedules(t)
 	w, _ := newTestNearbyWorld(0)
 	tr := w.tracker
