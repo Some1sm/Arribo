@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -27,7 +26,7 @@ const (
 	gtfsMaxZipBytes        = 128 << 20
 	gtfsDownloadTime       = 5 * time.Minute
 	gtfsResponseHeaderTime = 60 * time.Second
-	gtfsMaxRedirects       = 10
+	gtfsMaxRedirects       = maxSafeRedirects
 )
 
 var gtfsDownloadTransport = newGTFSDownloadTransport()
@@ -38,77 +37,12 @@ func newGTFSDownloadTransport() *http.Transport {
 	return tr
 }
 
-func gtfsEffectivePort(scheme, port string) string {
-	if port != "" {
-		return port
-	}
-	switch scheme {
-	case "http":
-		return "80"
-	case "https":
-		return "443"
-	default:
-		return ""
-	}
-}
-
 func gtfsSameOrigin(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	schemeA := strings.ToLower(a.Scheme)
-	schemeB := strings.ToLower(b.Scheme)
-	if schemeA != schemeB {
-		return false
-	}
-	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
-		return false
-	}
-	return gtfsEffectivePort(schemeA, a.Port()) == gtfsEffectivePort(schemeB, b.Port())
+	return sameOrigin(a, b)
 }
 
-// gtfsCheckRedirect enforces a 10-redirect cap, allows only http/https
-// targets, blocks HTTPS-to-HTTP downgrades, and strips caller-supplied and
-// credential headers whenever a redirect changes scheme or host/port from the
-// initial request.
 func gtfsCheckRedirect(headers map[string]string) func(req *http.Request, via []*http.Request) error {
-	return func(req *http.Request, via []*http.Request) error {
-		if len(via) >= gtfsMaxRedirects {
-			return fmt.Errorf("stopped after %d redirects", gtfsMaxRedirects)
-		}
-		if req == nil || req.URL == nil {
-			return errors.New("invalid redirect target")
-		}
-		scheme := strings.ToLower(req.URL.Scheme)
-		if scheme != "http" && scheme != "https" {
-			return errors.New("unsupported redirect scheme")
-		}
-		if len(via) == 0 {
-			return nil
-		}
-		prev := via[len(via)-1]
-		if prev != nil && prev.URL != nil && strings.EqualFold(prev.URL.Scheme, "https") && scheme != "https" {
-			return errors.New("refused redirect downgrade from https")
-		}
-		initial := via[0]
-		if initial == nil || !gtfsSameOrigin(req.URL, initial.URL) {
-			for k := range headers {
-				req.Header.Del(k)
-			}
-			for _, h := range []string{
-				"ApiKey",
-				"X-Api-Key",
-				"Authorization",
-				"Proxy-Authorization",
-				"Cookie",
-				"Cookie2",
-				"Www-Authenticate",
-			} {
-				req.Header.Del(h)
-			}
-		}
-		return nil
-	}
+	return safeCheckRedirectWithHeaders(headers)
 }
 
 // gtfsDir is where imported timetables live: ARRIBO_GTFS_DIR, else
@@ -152,7 +86,7 @@ func downloadFileHeaders(ctx context.Context, url, path string, headers map[stri
 	}
 	client := &http.Client{
 		Transport:     gtfsDownloadTransport,
-		CheckRedirect: gtfsCheckRedirect(headers),
+		CheckRedirect: safeCheckRedirectWithHeaders(headers),
 	}
 	var res *http.Response
 	for attempt := 1; attempt <= maxAttempts; attempt++ {

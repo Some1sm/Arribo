@@ -149,7 +149,11 @@ func (p *rtPoller) backoffGuard() *upstreamBackoff {
 
 var cataloniaBounds = GeoBounds{MinLat: 40.5, MaxLat: 42.9, MinLon: 0.15, MaxLon: 3.4}
 
-var rtHTTP = &http.Client{Timeout: 20 * time.Second}
+var rtHTTP = &http.Client{
+	Timeout:       20 * time.Second,
+	Transport:     newTransport(nil),
+	CheckRedirect: safeCheckRedirect,
+}
 
 const (
 	rtMaxBody    = 32 << 20
