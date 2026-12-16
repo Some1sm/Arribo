@@ -139,10 +139,15 @@ func newMataroTracker(w *World) *MataroTracker {
 // routes is this.routesData[lId] || [].
 func (t *MataroTracker) routes(lID string) []*Obj { return t.routesByID[lID] }
 
-// routeCoords is (route.coords || []).map(c => ({lat: parseFloat(c.Latitude),
-// lon: parseFloat(c.Longitude)})), already passed through normalizeCoord as
-// every geoEngine call does.
+// routeCoords is (route.coords || []).map(c => ({lat: parseFloat(c.Latitude ?? c.lat),
+// lon: parseFloat(c.Longitude ?? c.lon)})), filtering out NaN and (0, 0).
 func (t *MataroTracker) routeCoords(r *Obj) []LatLon {
+	if r == nil {
+		return nil
+	}
+	if t.coordsCache == nil {
+		t.coordsCache = map[*Obj][]LatLon{}
+	}
 	if c, ok := t.coordsCache[r]; ok {
 		return c
 	}
@@ -153,7 +158,18 @@ func (t *MataroTracker) routeCoords(r *Obj) []LatLon {
 		if c == nil {
 			continue
 		}
-		out = append(out, LatLon{n0(parseFloatJS(c.Get("Latitude"))), n0(parseFloatJS(c.Get("Longitude")))})
+		la := c.Get("Latitude")
+		if isUndef(la) {
+			la = or(c.Get("lat"), 0.0)
+		}
+		lo := c.Get("Longitude")
+		if isUndef(lo) {
+			lo = or(c.Get("lon"), 0.0)
+		}
+		lat, lon := parseFloatJS(la), parseFloatJS(lo)
+		if !math.IsNaN(lat) && !math.IsNaN(lon) && (lat != 0 || lon != 0) {
+			out = append(out, LatLon{lat, lon})
+		}
 	}
 	t.coordsCache[r] = out
 	return out
@@ -718,19 +734,57 @@ func (t *MataroTracker) getNearbyStopsWithDepartures(lat, lon, radius, limit any
 		limit = 5.0
 	}
 	stops := t.getNearbyStops(lat, lon, radius, limit)
-	out := make([]any, 0, len(stops))
-	for _, x := range stops {
+	if len(stops) == 0 {
+		return []any{}
+	}
+	const nearbyDeparturesConcurrency = 6
+	out := make([]any, len(stops))
+	sem := make(chan struct{}, nearbyDeparturesConcurrency)
+	var wg sync.WaitGroup
+	var panicMu sync.Mutex
+	var firstPanic any
+	var hasPanic bool
+
+	for idx, x := range stops {
+		i := idx
 		stop := x.(*Obj)
-		dep := t.getStopDepartures(stop.Get("id"), "", "0", O())
-		deps, _ := dep.Get("departures").([]any)
-		upcoming := deps
-		if len(upcoming) > 3 {
-			upcoming = upcoming[:3]
-		}
-		c := stop.Clone()
-		c.Set("departures", append([]any{}, upcoming...))
-		c.Set("totalDepartures", float64(len(deps)))
-		out = append(out, c)
+		wg.Add(1)
+		t.w.spawn(func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					panicMu.Lock()
+					if !hasPanic {
+						hasPanic = true
+						firstPanic = r
+					}
+					panicMu.Unlock()
+				}
+			}()
+			t.w.await(func() {
+				sem <- struct{}{}
+			})
+			defer func() {
+				<-sem
+			}()
+			dep := t.getStopDepartures(stop.Get("id"), "", "0", O())
+			var deps []any
+			if dep != nil {
+				deps, _ = dep.Get("departures").([]any)
+			}
+			upcoming := deps
+			if len(upcoming) > 3 {
+				upcoming = upcoming[:3]
+			}
+			c := stop.Clone()
+			c.Set("departures", append([]any{}, upcoming...))
+			c.Set("totalDepartures", float64(len(deps)))
+			out[i] = c
+		})
+	}
+	t.w.await(wg.Wait)
+	if hasPanic {
+		panic(firstPanic)
 	}
 	return out
 }
@@ -794,21 +848,7 @@ func (t *MataroTracker) matchVehicleToRouteIndex(v *Obj, routes []*Obj) int {
 		minD := math.Inf(1)
 		p := LatLon{n0(jsNumber(vLat)), n0(jsNumber(vLon))}
 		for i, r := range routes {
-			var coords []LatLon
-			for _, c := range objList(r.Get("coords")) {
-				la := c.Get("Latitude")
-				if isUndef(la) {
-					la = or(c.Get("lat"), 0.0)
-				}
-				lo := c.Get("Longitude")
-				if isUndef(lo) {
-					lo = or(c.Get("lon"), 0.0)
-				}
-				lat, lon := parseFloatJS(la), parseFloatJS(lo)
-				if !math.IsNaN(lat) && !math.IsNaN(lon) && (lat != 0 || lon != 0) {
-					coords = append(coords, LatLon{lat, lon})
-				}
-			}
+			coords := t.routeCoords(r)
 			if len(coords) < 2 {
 				continue
 			}

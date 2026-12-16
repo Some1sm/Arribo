@@ -175,6 +175,13 @@ func calculatePolylineDistanceBetween(coords []LatLon, lat1, lon1, lat2, lon2 fl
 	}
 	s1 := snapPointToPolyline(LatLon{n0(lat1), n0(lon1)}, coords)
 	s2 := snapPointToPolyline(LatLon{n0(lat2), n0(lon2)}, coords)
+	return calculatePolylineDistanceBetweenSnaps(coords, s1, s2)
+}
+
+func calculatePolylineDistanceBetweenSnaps(coords []LatLon, s1, s2 SnapResult) float64 {
+	if len(coords) < 2 {
+		return distM(s1.Lat, s1.Lon, s2.Lat, s2.Lon)
+	}
 	startIdx := s1.Index
 	endIdx := s2.Index
 	if endIdx < startIdx {
@@ -210,6 +217,7 @@ func calculateRouteTotalDistance(coords []LatLon) float64 {
 type ExtrapResult struct {
 	Lat, Lon, Bearing, Progress float64
 	BearingRaw                  any // currentPos.bearing || 0 when it came from the input
+	Index                       int // final polyline segment index
 }
 
 // extrapolatePolylinePosition: posBearing is `currentPos.bearing || 0`.
@@ -233,7 +241,7 @@ func extrapolatePolylinePosition(pos LatLon, posBearing any, elapsedSec, speedKm
 	cur := snap.Index
 	lastC := coords[len(coords)-1]
 	tail := func() ExtrapResult {
-		return ExtrapResult{Lat: lastC.Lat, Lon: lastC.Lon, BearingRaw: or(posBearing, 0.0), Progress: 100}
+		return ExtrapResult{Lat: lastC.Lat, Lon: lastC.Lon, BearingRaw: or(posBearing, 0.0), Progress: 100, Index: len(coords) - 2}
 	}
 	if cur >= len(coords)-1 {
 		return tail(), true
@@ -247,7 +255,7 @@ func extrapolatePolylinePosition(pos LatLon, posBearing any, elapsedSec, speedKm
 		lat := snap.Lat + frac*(coords[cur+1].Lat-snap.Lat)
 		lon := snap.Lon + frac*(coords[cur+1].Lon-snap.Lon)
 		b := bearing(snap.Lat, snap.Lon, coords[cur+1].Lat, coords[cur+1].Lon)
-		return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords)-1)*100))}, true
+		return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords)-1)*100)), Index: cur}, true
 	}
 	acc := toNext
 	cur++
@@ -262,7 +270,7 @@ func extrapolatePolylinePosition(pos LatLon, posBearing any, elapsedSec, speedKm
 			lat := p1.Lat + frac*(p2.Lat-p1.Lat)
 			lon := p1.Lon + frac*(p2.Lon-p1.Lon)
 			b := bearing(p1.Lat, p1.Lon, p2.Lat, p2.Lon)
-			return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords)-1)*100))}, true
+			return ExtrapResult{Lat: round6(lat), Lon: round6(lon), BearingRaw: b, Progress: math.Min(100, jsRound((float64(cur)+frac)/float64(len(coords)-1)*100)), Index: cur}, true
 		}
 		acc += seg
 		cur++
