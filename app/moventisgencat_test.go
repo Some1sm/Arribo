@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -287,5 +288,82 @@ func TestGencatC10DirectionTerminusCrosswalkAndHolidayFallback(t *testing.T) {
 	locHolDeps := g.upcomingDeparturesForDir(53, 7340, 0, jul27Morning, 180*time.Minute)
 	if len(locHolDeps) < 3 {
 		t.Errorf("2026-07-27 (Mataró-only local holiday) should keep weekday frequency, got %d deps", len(locHolDeps))
+	}
+}
+
+func TestGencatDSTTransitions(t *testing.T) {
+	g := &gcData{
+		Services: map[string]gcService{
+			"1": {Days: [7]int{1, 1, 1, 1, 1, 1, 1}, Start: "20260101", End: "20261231"},
+		},
+		Lines: []gcLine{
+			{
+				Code: "C-10",
+				Directions: []gcDir{
+					{
+						DirectionID: 0,
+						Stops: []gcStop{
+							{ID: "gtfs-7001", Code: "7001", Name: "Stop A"},
+							{ID: "gtfs-7002", Code: "7002", Name: "Stop B"},
+						},
+						Patterns: []gcPattern{{Trips: 3, Stops: []int{0, 1}}},
+						Trips: []gcTrip{
+							{Service: json.Number("1"), Pattern: 0, Times: []string{"08:15:00", "08:45:00"}},
+							{Service: json.Number("1"), Pattern: 0, Times: []string{"09:00:00", "09:30:00"}},
+							{Service: json.Number("1"), Pattern: 0, Times: []string{"10:30:00", "11:00:00"}},
+						},
+					},
+				},
+			},
+		},
+	}
+	g.Crosswalk.LineIds = map[string]int{"C-10": 53}
+	g.Crosswalk.Stops = map[string]struct {
+		Gtfs string `json:"gtfs"`
+		Code string `json:"code"`
+	}{
+		"7001": {Gtfs: "gtfs-7001", Code: "7001"},
+		"7002": {Gtfs: "gtfs-7002", Code: "7002"},
+	}
+	g.index()
+
+	for _, tc := range []struct {
+		name  string
+		year  int
+		month time.Month
+		day   int
+	}{
+		{"spring-forward 2026-03-29", 2026, time.March, 29},
+		{"fall-back 2026-10-25", 2026, time.October, 25},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(tc.year, tc.month, tc.day, 8, 0, 0, 0, madrid)
+
+			next, ok := g.nextDeparture(53, 7001, now)
+			if !ok {
+				t.Fatalf("nextDeparture returned ok=false")
+			}
+			wantNext := time.Date(tc.year, tc.month, tc.day, 8, 15, 0, 0, madrid)
+			if !next.Equal(wantNext) {
+				t.Fatalf("nextDeparture = %v, want %v", next.In(madrid), wantNext)
+			}
+
+			upcoming := g.upcomingDeparturesForDir(53, 7001, 0, now, 3*time.Hour)
+			wantTimes := []string{"08:15", "09:00", "10:30"}
+			if len(upcoming) != len(wantTimes) {
+				t.Fatalf("upcomingDeparturesForDir len = %d (%v), want %d", len(upcoming), upcoming, len(wantTimes))
+			}
+			for i, want := range wantTimes {
+				if got := upcoming[i].In(madrid).Format("15:04"); got != want {
+					t.Errorf("upcoming[%d] = %s (%v), want %s", i, got, upcoming[i].In(madrid), want)
+				}
+			}
+
+			expected := time.Date(tc.year, tc.month, tc.day, 8, 20, 0, 0, madrid)
+			nearest, ok := g.nearestDepartureForDir(53, 7001, 0, expected, 10*time.Minute, 15*time.Minute)
+			if !ok || !nearest.Equal(wantNext) {
+				t.Fatalf("nearestDepartureForDir = %v (ok=%v), want %v", nearest.In(madrid), ok, wantNext)
+			}
+		})
 	}
 }

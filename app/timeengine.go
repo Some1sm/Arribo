@@ -61,6 +61,37 @@ func nowMs() int64 {
 
 func madridTime(ms int64) time.Time { return time.UnixMilli(ms).In(madrid) }
 
+// gtfsServiceDayAnchor returns the GTFS service-day reference instant for a
+// Europe/Madrid calendar date: local noon minus 12 hours. On normal days this
+// equals local midnight; on DST change days, adding GTFS stop_times seconds to
+// this anchor resolves the exact local wall-clock departure time.
+func gtfsServiceDayAnchor(year int, month time.Month, day int) time.Time {
+	noon := time.Date(year, month, day, 12, 0, 0, 0, madrid)
+	return noon.Add(-12 * time.Hour)
+}
+
+// madridDateNoonMs shifts ms by dayOffset calendar days in Europe/Madrid and
+// returns epoch milliseconds anchored at local noon (12:00:00 Europe/Madrid) on
+// the resulting date. Anchoring at noon avoids DST hour-shift skips or repeats
+// when resolving day types or extracting calendar dates.
+func madridDateNoonMs(ms int64, dayOffset int) int64 {
+	t := madridTime(ms)
+	return time.Date(t.Year(), t.Month(), t.Day()+dayOffset, 12, 0, 0, 0, madrid).UnixMilli()
+}
+
+// madridClockRollover resolves a Europe/Madrid HH:MM wall-clock time on the
+// calendar date of now, advancing by one calendar day (AddDate(0, 0, 1)) if the
+// candidate is earlier than now.Add(rollBefore). Using AddDate preserves the
+// exact wall-clock hour and minute across DST transition nights.
+func madridClockRollover(now time.Time, hh, mm int, rollBefore time.Duration) time.Time {
+	locNow := now.In(madrid)
+	cand := time.Date(locNow.Year(), locNow.Month(), locNow.Day(), hh, mm, 0, 0, madrid)
+	if cand.Sub(locNow) < rollBefore {
+		cand = cand.AddDate(0, 0, 1)
+	}
+	return cand
+}
+
 // ---------------------------------------------------------------------------
 // timeEngine
 

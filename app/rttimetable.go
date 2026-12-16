@@ -107,8 +107,7 @@ func gtfsServiceDayRef(date string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("bad service date %q", date)
 	}
-	noon := time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, madrid)
-	return noon.Add(-12 * time.Hour), nil
+	return gtfsServiceDayAnchor(d.Year(), d.Month(), d.Day()), nil
 }
 
 // tripUpdateComputedDelay derives a delay from predicted times: at the

@@ -203,8 +203,11 @@ func generateMorningFirstService(times []any, travelSec float64, opt *Obj) []*Ob
 	if !opt.IsUndef("dayOffset") {
 		dayOffset = opt.Num("dayOffset")
 	}
-	target := JSDate{timeClip(now.Ms + dayOffset*86400000)}
-	net := getNetworkTime(target.ms())
+	offsetDays := 0
+	if !math.IsNaN(dayOffset) && !math.IsInf(dayOffset, 0) {
+		offsetDays = int(math.Trunc(dayOffset))
+	}
+	net := getNetworkTime(madridDateNoonMs(now.ms(), offsetDays))
 	isTrain := opt.Bool("isTrain")
 	badgeFirst := opt.Get("badgeTextFirst")
 	if !truthy(badgeFirst) {

@@ -248,13 +248,8 @@ func movSchedTime(hhmm string, now time.Time) (time.Time, bool) {
 	}
 	hh, _ := strconv.Atoi(m[1])
 	mm, _ := strconv.Atoi(m[2])
-	locNow := now.In(madrid)
-	cand := time.Date(locNow.Year(), locNow.Month(), locNow.Day(), hh, mm, 0, 0, madrid)
+	cand := madridClockRollover(now, hh, mm, -12*time.Hour)
 	diff := cand.Sub(now)
-	if diff < -12*time.Hour {
-		cand = cand.Add(24 * time.Hour)
-		diff = cand.Sub(now)
-	}
 	if diff < -2*time.Minute || diff > 180*time.Minute {
 		return time.Time{}, false
 	}
@@ -283,7 +278,6 @@ func movTimeClaimed(dir string, t time.Time, claimed []movClaimed) bool {
 // movInferPriorSched infers the immediately preceding scheduled departure
 // when moventis.es has already dropped a late bus's past slot from sched.
 func movInferPriorSched(sched []string, expected, now time.Time) (time.Time, bool) {
-	locNow := now.In(madrid)
 	var times []time.Time
 	for _, s := range sched {
 		m := reMovHora.FindStringSubmatch(s)
@@ -295,12 +289,8 @@ func movInferPriorSched(sched []string, expected, now time.Time) (time.Time, boo
 		if hh > 23 || mm > 59 {
 			continue
 		}
-		cand := time.Date(locNow.Year(), locNow.Month(), locNow.Day(), hh, mm, 0, 0, madrid)
+		cand := madridClockRollover(now, hh, mm, -12*time.Hour)
 		diff := cand.Sub(now)
-		if diff < -12*time.Hour {
-			cand = cand.Add(24 * time.Hour)
-			diff = cand.Sub(now)
-		}
 		if diff < -2*time.Minute || diff > 6*time.Hour {
 			continue
 		}

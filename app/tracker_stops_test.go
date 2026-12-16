@@ -419,3 +419,82 @@ func BenchmarkEstimateArrivalsForStop(b *testing.B) {
 		}
 	}
 }
+
+func TestDSTNextDayServiceAndMorningFirstService(t *testing.T) {
+	ensureTestSchedules(t)
+
+	// 2026-03-28 23:30 CET (Saturday night before spring-forward):
+	// next day must resolve to 2026-03-29 (Sunday), not 2026-03-30 (Monday).
+	satNightSpring := time.Date(2026, time.March, 28, 23, 30, 0, 0, madrid).UnixMilli()
+	if got := resolveDayType(madridDateNoonMs(satNightSpring, 1)).DayType; got != "sunday" {
+		t.Fatalf("2026-03-28 23:30 CET next dayType = %q, want sunday", got)
+	}
+
+	// 2026-10-25 00:30 CEST (Sunday morning of fall-back):
+	// next day must resolve to 2026-10-26 (Monday / weekday), not repeat Sunday.
+	sunMorningFall := time.Date(2026, time.October, 25, 0, 30, 0, 0, madrid).UnixMilli()
+	if got := resolveDayType(madridDateNoonMs(sunMorningFall, 1)).DayType; got != "weekday" {
+		t.Fatalf("2026-10-25 00:30 CEST next dayType = %q, want weekday", got)
+	}
+
+	// generateMorningFirstService must anchor morning trips to the exact next calendar date.
+	springMorning := generateMorningFirstService([]any{"06:15"}, 0, O("referenceDate", satNightSpring, "dayOffset", 1.0))
+	if len(springMorning) != 1 {
+		t.Fatalf("spring generateMorningFirstService len = %d, want 1", len(springMorning))
+	}
+	wantSpringISO := isoString(time.Date(2026, time.March, 29, 6, 15, 0, 0, madrid).UnixMilli())
+	if got := jsString(springMorning[0].Get("expectedIso")); got != wantSpringISO {
+		t.Fatalf("spring morning expectedIso = %s, want %s", got, wantSpringISO)
+	}
+	if got := springMorning[0].Num("minutesAway"); got != 345 {
+		t.Fatalf("spring morning minutesAway = %v, want 345 (5h45m across spring-forward)", got)
+	}
+
+	fallMorning := generateMorningFirstService([]any{"06:15"}, 0, O("referenceDate", sunMorningFall, "dayOffset", 1.0))
+	if len(fallMorning) != 1 {
+		t.Fatalf("fall generateMorningFirstService len = %d, want 1", len(fallMorning))
+	}
+	wantFallISO := isoString(time.Date(2026, time.October, 26, 6, 15, 0, 0, madrid).UnixMilli())
+	if got := jsString(fallMorning[0].Get("expectedIso")); got != wantFallISO {
+		t.Fatalf("fall morning expectedIso = %s, want %s", got, wantFallISO)
+	}
+
+	// Verify MataroTracker.getTargetStopETA selects the Sunday first departure on
+	// 2026-03-28 23:30 CET and the weekday first departure on 2026-10-25 00:30 CEST.
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+	stopObj := O("id", "1016", "name", "Rodalies", "lat", 41.54, "lon", 2.44, "lineas", []any{O("id", "1", "name", "L1")})
+	tr.allStopsMap.Set("1016", stopObj)
+	tr.linesData = []*Obj{O("id", "1", "name", "L1", "color", "#E2001A")}
+	tr.routesByID["1"] = []*Obj{O("id", "0", "id_linea", "1", "name", "Rodalies - Hospital", "stops", []any{stopObj})}
+	w.siri.soap = func(action, body string) (int, string, error) {
+		if action == "GetStopMonitoring" {
+			return 200, `<StopMonitoringDelivery><Status>true</Status></StopMonitoringDelivery>`, nil
+		}
+		return 200, `<VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery>`, nil
+	}
+
+	wantSundayFirst := getDeparturesForStop("1", "0", "1016", "sunday", "")
+	wantWeekdayFirst := getDeparturesForStop("1", "0", "1016", "weekday", "")
+	if len(wantSundayFirst) == 0 || len(wantWeekdayFirst) == 0 || wantSundayFirst[0] == wantWeekdayFirst[0] {
+		t.Fatalf("expected distinct sunday (%v) and weekday (%v) first departures for L1 stop 1016", wantSundayFirst, wantWeekdayFirst)
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	statusSpring := tr.getTargetStopETA("1", "1016", "0", O("dateObj", satNightSpring, "skipCache", true, "skipSiri", true))
+	if statusSpring == nil {
+		t.Fatalf("getTargetStopETA returned nil on spring-forward eve")
+	}
+	if got := jsString(asObj(statusSpring.Get("serviceStatus")).Get("firstServiceTomorrow")); got != wantSundayFirst[0] {
+		t.Fatalf("spring-forward eve firstServiceTomorrow = %q, want Sunday %q", got, wantSundayFirst[0])
+	}
+
+	statusFall := tr.getTargetStopETA("1", "1016", "0", O("dateObj", sunMorningFall, "skipCache", true, "skipSiri", true))
+	if statusFall == nil {
+		t.Fatalf("getTargetStopETA returned nil on fall-back morning")
+	}
+	if got := jsString(asObj(statusFall.Get("serviceStatus")).Get("firstServiceTomorrow")); got != wantWeekdayFirst[0] {
+		t.Fatalf("fall-back morning firstServiceTomorrow = %q, want weekday %q", got, wantWeekdayFirst[0])
+	}
+}

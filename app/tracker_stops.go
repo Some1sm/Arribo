@@ -467,7 +467,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		return nil
 	}
 	dayToday := resolveDayType(targetMs).DayType
-	dayTomorrow := resolveDayType(targetMs + 24*3600*1000).DayType
+	dayTomorrow := resolveDayType(madridDateNoonMs(targetMs, 1)).DayType
 	nowSecOf := func() float64 {
 		n := getNetworkTime(targetMs)
 		return float64(n.Hour*3600 + n.Minute*60 + n.Second)
@@ -1341,7 +1341,7 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 		return nil
 	}
 	now := d.ms()
-	dayTomorrow := resolveDayType(now + 24*3600*1000).DayType
+	dayTomorrow := resolveDayType(madridDateNoonMs(now, 1)).DayType
 	dirArgV := jsString(or(selected.Get("id"), numToString(float64(dirIdx))))
 	schedTomorrow := getDirectionSchedule(lID, dirArgV, dayTomorrow, "")
 	depsTomorrow := getDeparturesForStop(lID, dirArgV, sID, dayTomorrow, "")

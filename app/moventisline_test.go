@@ -308,3 +308,45 @@ func TestMovAmbGpsStopDepsSuppressesSameScheduledTripEvenOver3MinGap(t *testing.
 		t.Fatalf("expected AMB estimate matching already-claimed 17:15 slot to be suppressed, got %s", toJSON(ambDeps))
 	}
 }
+
+func TestMovSchedAndPriorInferDSTMidnightRollover(t *testing.T) {
+	// Spring-forward night (2026-03-28 -> 2026-03-29):
+	// 00:15 rolls to 2026-03-29 00:15 CET; 03:15 rolls to 2026-03-29 03:15 CEST (not 04:15).
+	springNow := time.Date(2026, time.March, 28, 23, 50, 0, 0, madrid)
+	if got, ok := movSchedTime("00:15", springNow); !ok || got.In(madrid).Day() != 29 || got.In(madrid).Hour() != 0 || got.In(madrid).Minute() != 15 {
+		t.Fatalf("spring movSchedTime(00:15) = %v (ok=%v), want 2026-03-29 00:15", got.In(madrid), ok)
+	}
+	if got, ok := movSchedTime("03:15", springNow); !ok || got.In(madrid).Day() != 29 || got.In(madrid).Hour() != 3 || got.In(madrid).Minute() != 15 {
+		t.Fatalf("spring movSchedTime(03:15) = %v (ok=%v), want 2026-03-29 03:15", got.In(madrid), ok)
+	}
+
+	// Fall-back night (2026-10-24 -> 2026-10-25):
+	// 00:15 rolls to 2026-10-25 00:15 CEST; 01:45 rolls to 2026-10-25 01:45 CEST.
+	fallNow := time.Date(2026, time.October, 24, 23, 50, 0, 0, madrid)
+	if got, ok := movSchedTime("00:15", fallNow); !ok || got.In(madrid).Day() != 25 || got.In(madrid).Hour() != 0 || got.In(madrid).Minute() != 15 {
+		t.Fatalf("fall movSchedTime(00:15) = %v (ok=%v), want 2026-10-25 00:15", got.In(madrid), ok)
+	}
+	if got, ok := movSchedTime("01:45", fallNow); !ok || got.In(madrid).Day() != 25 || got.In(madrid).Hour() != 1 || got.In(madrid).Minute() != 45 {
+		t.Fatalf("fall movSchedTime(01:45) = %v (ok=%v), want 2026-10-25 01:45", got.In(madrid), ok)
+	}
+
+	// movInferPriorSched across spring-forward jump:
+	// 00:30 CET and 03:15 CEST are 1h45m apart -> prior slot is 22:45 CET on 2026-03-28.
+	springInferNow := time.Date(2026, time.March, 28, 23, 20, 0, 0, madrid)
+	springExpected := time.Date(2026, time.March, 28, 23, 25, 0, 0, madrid)
+	gotSpringPrev, ok := movInferPriorSched([]string{"00:30", "03:15"}, springExpected, springInferNow)
+	wantSpringPrev := time.Date(2026, time.March, 28, 22, 45, 0, 0, madrid)
+	if !ok || !gotSpringPrev.Equal(wantSpringPrev) {
+		t.Fatalf("spring movInferPriorSched = %v (ok=%v), want %v", gotSpringPrev.In(madrid), ok, wantSpringPrev)
+	}
+
+	// movInferPriorSched across fall-back jump:
+	// 01:30 CEST and 03:15 CET are 2h45m apart -> prior slot is 22:45 CEST on 2026-10-24.
+	fallInferNow := time.Date(2026, time.October, 24, 23, 15, 0, 0, madrid)
+	fallExpected := time.Date(2026, time.October, 24, 23, 20, 0, 0, madrid)
+	gotFallPrev, ok := movInferPriorSched([]string{"01:30", "03:15"}, fallExpected, fallInferNow)
+	wantFallPrev := time.Date(2026, time.October, 24, 22, 45, 0, 0, madrid)
+	if !ok || !gotFallPrev.Equal(wantFallPrev) {
+		t.Fatalf("fall movInferPriorSched = %v (ok=%v), want %v", gotFallPrev.In(madrid), ok, wantFallPrev)
+	}
+}

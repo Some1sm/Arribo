@@ -96,3 +96,33 @@ func TestGironaBusEstimateLinePositions(t *testing.T) {
 		t.Errorf("unexpected Girona bus: %s", toJSON(b0))
 	}
 }
+
+func TestGironaClockRolloverDST(t *testing.T) {
+	// Spring-forward night (2026-03-28 23:50 CET):
+	// 00:15 CET is 25 min away; 03:15 CEST is 145 min away (clocks skip 02:00->03:00).
+	springNow := time.Date(2026, time.March, 28, 23, 50, 0, 0, madrid)
+	springArr, err := parseGironaBusosJSON([]byte(`{"contingut":"<p>Pròxim pas: 00:15 i 03:15</p>"}`), "0", springNow)
+	if err != nil || len(springArr) != 2 {
+		t.Fatalf("spring-forward expected 2 arrivals, got %+v err=%v", springArr, err)
+	}
+	if springArr[0].ClockHHMM != "00:15" || springArr[0].MinutesAway != 25 {
+		t.Errorf("spring-forward 00:15 = %+v, want 00:15 / 25 min", springArr[0])
+	}
+	if springArr[1].ClockHHMM != "03:15" || springArr[1].MinutesAway != 145 {
+		t.Errorf("spring-forward 03:15 = %+v, want 03:15 / 145 min", springArr[1])
+	}
+
+	// Fall-back night (2026-10-24 23:50 CEST):
+	// 00:15 CEST is 25 min away; 01:45 CEST is 115 min away.
+	fallNow := time.Date(2026, time.October, 24, 23, 50, 0, 0, madrid)
+	fallArr, err := parseGironaBusosJSON([]byte(`{"contingut":"<p>Pròxim pas: 00:15 i 01:45</p>"}`), "0", fallNow)
+	if err != nil || len(fallArr) != 2 {
+		t.Fatalf("fall-back expected 2 arrivals, got %+v err=%v", fallArr, err)
+	}
+	if fallArr[0].ClockHHMM != "00:15" || fallArr[0].MinutesAway != 25 {
+		t.Errorf("fall-back 00:15 = %+v, want 00:15 / 25 min", fallArr[0])
+	}
+	if fallArr[1].ClockHHMM != "01:45" || fallArr[1].MinutesAway != 115 {
+		t.Errorf("fall-back 01:45 = %+v, want 01:45 / 115 min", fallArr[1])
+	}
+}

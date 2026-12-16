@@ -136,10 +136,7 @@ func parseGironaBusosJSON(body []byte, dirCode string, now time.Time) ([]gironaA
 		for _, m := range reGironaClock.FindAllStringSubmatch(text, 10) {
 			hh, _ := strconv.Atoi(m[1])
 			mm, _ := strconv.Atoi(m[2])
-			cand := time.Date(locNow.Year(), locNow.Month(), locNow.Day(), hh, mm, 0, 0, madrid)
-			if cand.Before(locNow.Add(-2 * time.Minute)) {
-				cand = cand.Add(24 * time.Hour)
-			}
+			cand := madridClockRollover(locNow, hh, mm, -2*time.Minute)
 			diff := int(math.Floor(cand.Sub(locNow).Minutes()))
 			if diff >= 0 && diff <= 180 {
 				out = append(out, gironaArrival{
