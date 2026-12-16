@@ -78,6 +78,10 @@ services:
       - TRAM_CLIENT_ID=${TRAM_CLIENT_ID:-}
       - TRAM_CLIENT_SECRET=${TRAM_CLIENT_SECRET:-}
       - NAP_API_KEY=${NAP_API_KEY:-}
+      # Read-only Streamable HTTP MCP endpoint (/mcp) for telemetry/health integrations (e.g. Stitch Loop).
+      # Set ARRIBO_MCP_TOKEN in host .env to require Bearer auth.
+      - ARRIBO_MCP=${ARRIBO_MCP:-1}
+      - ARRIBO_MCP_TOKEN=${ARRIBO_MCP_TOKEN:-}
     ulimits:
       core:
         soft: 0

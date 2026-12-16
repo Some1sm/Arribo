@@ -111,6 +111,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	res := newXres(w, q)
 
 	setSecurityHeaders(res.h)
+	if q.pathname == "/mcp" {
+		s.handleMCP(q, res)
+		return
+	}
 	if res.cors() {
 		_ = res.flush()
 		return
