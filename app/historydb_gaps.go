@@ -642,7 +642,7 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
           SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM stop_visits
@@ -664,7 +664,7 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
           SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
           SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
           SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN delay_mins > 3 AND delay_mins <= 8 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
           SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM delay_logs

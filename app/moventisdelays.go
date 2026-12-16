@@ -273,7 +273,7 @@ func round1(x float64) float64 { return math.Round(x*10) / 10 }
 
 const (
 	movDelayEarlySec     = -60 // < -1 min counts as early (same as Mataró/rail)
-	movDelaySevereSec    = 300 // > 5 min counts as severely late (bus standard)
+	movDelaySevereSec    = 300 // >= 5 min counts as severely late (bus standard)
 	movBottleneckAvgMins = 3.0 // a stop is a bottleneck from this avg delay...
 	movBottleneckSevere  = 20  // ...or this share (%) of severely late visits
 	movMaxReportStops    = 100
@@ -352,7 +352,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		} else {
 			sc.late++
 		}
-		if d > movDelaySevereSec {
+		if d >= movDelaySevereSec {
 			sc.severe++
 		}
 	}
