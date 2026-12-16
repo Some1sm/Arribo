@@ -162,10 +162,12 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
   assert.equal(polite.getAttribute('role'), 'status');
   assert.equal(polite.getAttribute('aria-live'), 'polite');
   assert.equal(polite.getAttribute('aria-atomic'), 'true');
+  assert.equal(polite.getAttribute('data-modal-inert-exempt'), 'true');
   assert.equal(assertive.className, 'sr-only');
   assert.equal(assertive.getAttribute('role'), 'alert');
   assert.equal(assertive.getAttribute('aria-live'), 'assertive');
   assert.equal(assertive.getAttribute('aria-atomic'), 'true');
+  assert.equal(assertive.getAttribute('data-modal-inert-exempt'), 'true');
 
   // Repeated identical messages clear immediately and re-insert on next rAF
   sandbox.TransitUtils.announceStatus('Toast saved', 'polite');
