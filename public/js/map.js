@@ -355,7 +355,7 @@ class TransitMap {
       badge.setAttribute('role', 'status');
       const container = this.map.getContainer();
       container.appendChild(badge);
-      // Delegated clicks: message area = retry, ✕ button = dismiss for this session.
+      // Delegated clicks: retry button = request location, ✕ button = dismiss for this session.
       badge.addEventListener('click', (e) => {
         if (e.target && e.target.closest('.user-location-badge-close')) {
           try { sessionStorage.setItem('arribo_loc_hint_dismissed', '1'); } catch {}
@@ -363,8 +363,10 @@ class TransitMap {
           this._lastLocHintState = null;
           return;
         }
-        badge.style.display = 'none';
-        this.requestUserLocation();
+        if (e.target && e.target.closest('.user-location-badge-retry')) {
+          badge.style.display = 'none';
+          this.requestUserLocation();
+        }
       });
     }
     const messages = {
@@ -375,7 +377,7 @@ class TransitMap {
     };
     const msg = messages[state] || messages.error;
     const closeAria = escHtml(mapT('map.loc.closeAria', null, 'Tanca l\'avís'));
-    badge.innerHTML = `<span class="user-location-badge-msg">${escHtml(msg)}</span>` +
+    badge.innerHTML = `<button type="button" class="user-location-badge-retry">${escHtml(msg)}</button>` +
       `<button type="button" class="user-location-badge-close" aria-label="${closeAria}">✕</button>`;
     badge.style.display = 'flex';
   }

@@ -18,6 +18,7 @@ console.log('🧪 Testing native button cards and sibling actions...');
 const indexHtml = read('public/index.html');
 const planHtml = read('public/plan.html');
 const appJs = read('public/js/app.js');
+const mapJs = read('public/js/map.js');
 const stopFeaturesJs = read('public/js/stopFeatures.js');
 const planJs = read('public/js/plan.js');
 const css = read('public/css/base.css');
@@ -39,13 +40,20 @@ assert.match(appJs, /<button type="button" class="schematic-bus-chip-main"/, 'sc
 assert.match(appJs, /<button type="button" class="stop-row-main stop-row-left"/, 'stop list row uses primary button with sibling inspect button');
 assert.doesNotMatch(stopFeaturesJs, /class="landing-nearby-card"[^>]*role="button"/, 'nearby stop card wrapper has no role="button"');
 assert.match(stopFeaturesJs, /<button type="button" class="landing-nearby-card-main"/, 'nearby stop card uses primary button with sibling line jump buttons');
+assert.match(mapJs, /badge\.setAttribute\('role',\s*'status'\)/, '#user-location-badge keeps non-interactive role="status" wrapper');
+assert.match(mapJs, /<button type="button" class="user-location-badge-retry">/, 'geolocation banner renders retry prompt as native button');
+assert.match(mapJs, /<button type="button" class="user-location-badge-close"/, 'geolocation banner keeps close button as sibling native button');
+assert.match(mapJs, /closest\('\.user-location-badge-retry'\)/, 'geolocation click handler scopes retry to .user-location-badge-retry');
+assert.doesNotMatch(mapJs, /class="user-location-badge-msg"/, 'geolocation banner no longer uses non-semantic span for retry action');
 ok('composite cards separate primary native buttons from sibling secondary actions');
 
-// 3. Planner results region and itinerary cards
+// 3. Focusable labeled regions and itinerary cards
 assert.match(planHtml, /<div class="plan-results-area" id="page-planner-results"[^>]*tabindex="0"[^>]*role="region"[^>]*data-i18n-aria-label="plan\.resultsAria"/, '#page-planner-results is a focusable labeled region');
+assert.match(indexHtml, /<div class="departures-list" id="departures-list-container"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-labelledby="departures-card-title"/, '#departures-list-container is a focusable labeled region');
+assert.doesNotMatch(appJs, /hasActiveBus \? 'tabindex="0" role="button"' : 'role="listitem"'/, 'departure rows do not emit orphaned role="listitem" inside role="region"');
 assert.match(planJs, /<button type="button" class="planner-itinerary-select-btn"[^>]*aria-pressed=/, 'planner itinerary card exposes native button with aria-pressed');
 assert.match(planJs, /selectBtn\.setAttribute\('aria-pressed',\s*isSelected \? 'true' : 'false'\)/, 'selectItinerary syncs aria-pressed state');
-ok('planner results region and itinerary selection buttons meet WCAG 2.2 requirements');
+ok('focusable labeled regions and itinerary selection buttons meet WCAG 2.2 requirements');
 
 // 4. Focus-visible styling using --focus-ring token
 for (const sel of [
@@ -60,7 +68,10 @@ for (const sel of [
   '.schematic-bus-chip-main:focus-visible',
   '.stop-row-main:focus-visible',
   '.planner-itinerary-select-btn:focus-visible',
-  '.plan-results-area:focus-visible'
+  '.plan-results-area:focus-visible',
+  '.departures-list:focus-visible',
+  '.user-location-badge-retry:focus-visible',
+  '.user-location-badge-close:focus-visible'
 ]) {
   assert.ok(css.includes(sel), `style.css defines :focus-visible rule for ${sel}`);
 }

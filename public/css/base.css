@@ -5938,16 +5938,35 @@ body {
   padding: 0.38rem 0.45rem 0.38rem 0.78rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--map-ctrl-border);
-  cursor: pointer;
   display: none;
   align-items: center;
   gap: 0.5rem;
   box-shadow: var(--shadow-md);
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.user-location-badge:hover {
+.user-location-badge-retry {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0.15rem 0.35rem;
+  border-radius: var(--radius-full);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--target-size-min);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.user-location-badge-retry:hover {
   background: var(--map-ctrl-hover);
-  border-color: var(--border-strong);
+}
+.user-location-badge-retry:focus-visible,
+.user-location-badge-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .user-location-badge-close {
   background: var(--bg-surface-elevated);
@@ -10584,7 +10603,8 @@ button.trip-summary-content:focus-visible,
   outline-offset: 2px;
 }
 
-.plan-results-area:focus-visible {
+.plan-results-area:focus-visible,
+.departures-list:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }

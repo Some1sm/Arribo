@@ -3382,9 +3382,17 @@ class ObservatoriApp {
                 const tier = a.tier || 'measured';
                 const tierChipCls = tier === 'predicted' ? 'chip-estimated' : (tier === 'timetable' ? 'chip-scheduled' : 'chip-live');
                 const scopeTarget = a.agencyId || 'mataro';
+                const jumpTitle = this.t('dades.opJumpTitle', { op: a.agency });
+                const opCellContent = `${this.esc(a.agency)} <span class="chip chip-plain ${tierChipCls} op-inline-chip" data-tier="${this.esc(tier)}">${this.esc(this.t(`tier.${tier}`))}</span>${netOps.length ? `<span class="dades-op-rule">${this.esc(this.t('dades.opRule', { n: a.onTimeMaxMins }))}</span>` : ''}<span class="dades-op-jump-arrow" aria-hidden="true">→</span>`;
                 return `
-                <tr class="dades-op-row-clickable" data-jump-scope="${this.esc(scopeTarget)}" title="${this.esc(this.t('dades.opJumpTitle', { op: a.agency }))}">
-                  <td class="sticky-col" style="font-weight:700; color:var(--text-primary);">${this.esc(a.agency)} <span class="chip chip-plain ${tierChipCls} op-inline-chip" data-tier="${this.esc(tier)}">${this.esc(this.t(`tier.${tier}`))}</span>${netOps.length ? `<span class="dades-op-rule">${this.esc(this.t('dades.opRule', { n: a.onTimeMaxMins }))}</span>` : ''}<span class="dades-op-jump-arrow" aria-hidden="true">→</span></td>
+                <tr class="dades-op-row-clickable" data-jump-scope="${this.esc(scopeTarget)}" title="${this.esc(jumpTitle)}">
+                  <td class="sticky-col" style="font-weight:700; color:var(--text-primary);">${this.renderCellButton({
+                    content: opCellContent,
+                    className: 'dades-op-jump-btn',
+                    attrs: `data-jump-scope="${this.esc(scopeTarget)}"`,
+                    title: jumpTitle,
+                    ariaLabel: jumpTitle
+                  })}</td>
                   <td class="observatori-col-desktop" style="color:var(--text-muted); text-align:center;">${a.linesCount || 0}</td>
                   <td class="observatori-col-desktop" style="color:var(--text-muted);">${(a.totalVisits || a.totalSamples || 0).toLocaleString(loc)}</td>
                   <td style="font-weight:700; color:${this.delayColor(a.avgDelay, a.onTimeMaxMins ?? 3)}; white-space:nowrap;">${aAvg}</td>

@@ -221,4 +221,35 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ok('/api/health link uses Design System v1 .observatori-inline-link with underline and :focus-visible ring');
 }
 
+// 7. Operator comparison table rows expose a native jump button via renderCellButton()
+{
+  assert.match(
+    obsSrc,
+    /<tr class="dades-op-row-clickable" data-jump-scope="\$\{this\.esc\(scopeTarget\)\}"[^>]*>\s*<td class="sticky-col"[^>]*>\$\{this\.renderCellButton\(\{[^}]*className:\s*'dades-op-jump-btn'[^}]*attrs:\s*`data-jump-scope="\$\{this\.esc\(scopeTarget\)\}"`/s,
+    'operator comparison rows render a native button via renderCellButton() with class dades-op-jump-btn and data-jump-scope'
+  );
+  assert.ok(
+    /\.observatori-cell-btn:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/s.test(css),
+    '.observatori-cell-btn defines :focus-visible outline using --focus-ring'
+  );
+  assert.ok(
+    /\.dades-op-jump-btn:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/s.test(css),
+    '.dades-op-jump-btn defines :focus-visible outline using --focus-ring'
+  );
+
+  // Verify renderCellButton emits native <button type="button"> with data-jump-scope and aria-label
+  const { ObservatoriApp } = loadObservatori();
+  const app = Object.create(ObservatoriApp.prototype);
+  const btnHtml = app.renderCellButton({
+    content: 'Mataró Bus <span class="dades-op-jump-arrow" aria-hidden="true">→</span>',
+    className: 'dades-op-jump-btn',
+    attrs: 'data-jump-scope="mataro"',
+    title: 'Obrir el detall de Mataró Bus',
+    ariaLabel: 'Obrir el detall de Mataró Bus'
+  });
+  assert.ok(btnHtml.startsWith('<button type="button" class="observatori-cell-btn dades-op-jump-btn" data-jump-scope="mataro"'), 'operator cell button is a native button with data-jump-scope');
+  assert.ok(btnHtml.includes('aria-label="Obrir el detall de Mataró Bus"'), 'operator cell button carries descriptive aria-label');
+  ok('operator comparison table uses native .dades-op-jump-btn via renderCellButton() with --focus-ring');
+}
+
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');

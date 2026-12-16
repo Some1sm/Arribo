@@ -216,6 +216,7 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
 
   const sharedControls = [
     { selector: '.btn-share-bus', requireWidth: true, requireHeight: true },
+    { selector: '.user-location-badge-retry', requireWidth: false, requireHeight: true },
     { selector: '.user-location-badge-close', requireWidth: true, requireHeight: true },
     { selector: '.nav-guide-close-btn', requireWidth: true, requireHeight: true },
     { selector: '.target-stop-select', requireWidth: false, requireHeight: true },

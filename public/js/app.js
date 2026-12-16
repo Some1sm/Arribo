@@ -3803,7 +3803,7 @@ class TransitApp {
              data-stop-seq="${this.esc(stopSeq || '')}"
              data-stop-id="${this.esc(stopId || '')}"
              data-dep-index="${idx}"
-             ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="listitem"'}
+             ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="group"'}
              aria-label="${this.esc(t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
              title="${hasActiveBus ? this.esc(t('dep.locateTitle')) : ''}">
           <div class="dep-time-group">
