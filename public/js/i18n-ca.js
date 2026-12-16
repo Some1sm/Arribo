@@ -1550,6 +1550,9 @@
   // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
   'modal.hubConnections': 'Connexions en aquest intercanviador',
   'app.dirN': 'Sentit {id}',
+  'app.lineNotFoundTitle': 'Línia no trobada',
+  'app.lineNotFoundBody': 'La línia «{lineId}» no existeix o ja no està disponible.',
+  'app.lineNotFoundAction': 'Veure totes les línies',
   'app.disruptionsLoading': 'Carregant avisos de servei en temps real...',
   'app.disruptionsError': 'Error en carregar incidències: {err}',
   'app.disruptionsEmpty': "No s'ha trobat cap incidència amb aquest filtre.",

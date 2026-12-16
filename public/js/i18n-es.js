@@ -1850,6 +1850,9 @@
   'alarm.dismiss': '✓ De acuerdo, he llegado',
   // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
   'app.dirN': 'Sentido {id}',
+  'app.lineNotFoundTitle': 'Línea no encontrada',
+  'app.lineNotFoundBody': 'La línea «{lineId}» no existe o ya no está disponible.',
+  'app.lineNotFoundAction': 'Ver todas las líneas',
   'app.disruptionsLoading': 'Cargando avisos de servicio en tiempo real...',
   'app.disruptionsError': 'Error al cargar incidencias: {err}',
   'app.disruptionsEmpty': 'No se ha encontrado ninguna incidencia con este filtro.',

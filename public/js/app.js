@@ -466,6 +466,43 @@ class TransitApp {
   // VIEW SWITCHING (LANDING HUB VS ACTIVE LINE)
   // ==========================================
 
+  _getLineNotFoundCopy(lineId) {
+    const i18n = window.ArriboI18n;
+    const title = i18n ? i18n.t('app.lineNotFoundTitle') : 'app.lineNotFoundTitle';
+    const body = i18n ? i18n.t('app.lineNotFoundBody', { lineId }) : 'app.lineNotFoundBody';
+    const action = i18n ? i18n.t('app.lineNotFoundAction') : 'app.lineNotFoundAction';
+    const isFallback = !i18n
+      || title === 'app.lineNotFoundTitle'
+      || body === 'app.lineNotFoundBody'
+      || action === 'app.lineNotFoundAction';
+    if (isFallback) {
+      return {
+        title: 'Línia no trobada',
+        body: `La línia «${lineId}» no existeix o ja no està disponible.`,
+        action: 'Veure totes les línies',
+        isFallback: true
+      };
+    }
+    return { title, body, action, isFallback: false };
+  }
+
+  _syncLineNotFoundModal(overlay = document.getElementById('line-not-found-overlay')) {
+    if (!overlay || typeof overlay.querySelector !== 'function') return;
+    const lineId = overlay.dataset?.lineId ?? '';
+    const copy = this._getLineNotFoundCopy(lineId);
+    const dialog = overlay.querySelector('[role="dialog"]');
+    const titleEl = overlay.querySelector('#line-not-found-title');
+    const descEl = overlay.querySelector('#line-not-found-desc');
+    const actionEl = overlay.querySelector('#line-not-found-back');
+    if (dialog) {
+      if (copy.isFallback) dialog.setAttribute('lang', 'ca');
+      else dialog.removeAttribute('lang');
+    }
+    if (titleEl) titleEl.textContent = copy.title;
+    if (descEl) descEl.textContent = copy.body;
+    if (actionEl) actionEl.textContent = copy.action;
+  }
+
   /**
    * Popup for a line ID that doesn't exist (bad URL hash). Offers a button
    * back to the full line catalog.
@@ -474,35 +511,35 @@ class TransitApp {
     if (document.getElementById('line-not-found-overlay')) return;
     const overlay = document.createElement('div');
     overlay.id = 'line-not-found-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);';
-    const lang = (navigator.language || 'ca').startsWith('es') ? 'es' : 'ca';
-    const texts = lang === 'es'
-      ? { title: 'Línea no encontrada', body: `La línea «${lineId}» no existe o ya no está disponible.`, btn: 'Ver todas las líneas' }
-      : { title: 'Línia no trobada', body: `La línia «${lineId}» no existeix o ja no està disponible.`, btn: 'Veure totes les línies' };
+    overlay.className = 'modal-backdrop line-not-found-backdrop';
+    overlay.dataset.lineId = String(lineId ?? '');
+    const copy = this._getLineNotFoundCopy(lineId);
+    const langAttr = copy.isFallback ? ' lang="ca"' : '';
     overlay.innerHTML = `
-      <div role="dialog" aria-modal="true" style="max-width:420px;width:calc(100% - 40px);padding:28px;border-radius:16px;text-align:center;background:var(--bg-card, #1a1d24);border:1px solid var(--border-subtle, rgba(255,255,255,0.1));box-shadow:0 20px 60px rgba(0,0,0,0.5);">
-        <div style="font-size:40px;margin-bottom:12px;">🚏</div>
-        <h2 style="margin:0 0 8px;font-size:20px;color:var(--text-primary, #fff);">${this.esc(texts.title)}</h2>
-        <p style="margin:0 0 20px;color:var(--text-secondary, #9aa0aa);font-size:14px;line-height:1.5;">${this.esc(texts.body)}</p>
-        <button id="line-not-found-back" style="padding:10px 22px;border:none;border-radius:10px;cursor:pointer;font-weight:600;font-size:14px;background:var(--accent, #3b82f6);color:#fff;">${texts.btn}</button>
+      <div class="line-not-found-card" role="dialog" aria-modal="true" aria-labelledby="line-not-found-title" aria-describedby="line-not-found-desc"${langAttr}>
+        <div class="line-not-found-icon" aria-hidden="true">🚏</div>
+        <h2 id="line-not-found-title" class="line-not-found-title">${this.esc(copy.title)}</h2>
+        <p id="line-not-found-desc" class="line-not-found-desc">${this.esc(copy.body)}</p>
+        <button type="button" id="line-not-found-back" class="line-not-found-action">${this.esc(copy.action)}</button>
       </div>`;
     document.body.appendChild(overlay);
+    const backBtn = overlay.querySelector('#line-not-found-back');
+    const fallbackFocus = () => document.getElementById('landing-hero-search-input');
+    let closed = false;
     const closeDialog = () => {
-      document.removeEventListener('keydown', onEscape);
+      if (closed) return;
+      closed = true;
+      this._closeModalBackdrop(overlay, { fallbackFocus });
       overlay.remove();
     };
-    const onEscape = (e) => {
-      if (e.key === 'Escape') closeDialog();
-    };
-    overlay.querySelector('#line-not-found-back').addEventListener('click', () => {
+    backBtn.addEventListener('click', () => {
       closeDialog();
       window.location.hash = '';
       history.replaceState(null, '', window.location.pathname);
       this.showLandingView();
       this.renderLandingLines();
     });
-    document.addEventListener('keydown', onEscape);
-    overlay.querySelector('#line-not-found-back').focus();
+    this._openModalBackdrop(overlay, backBtn, { onClose: closeDialog, fallbackFocus });
   }
 
   showLandingView() {
@@ -965,6 +1002,7 @@ class TransitApp {
         const q = document.getElementById('disruptions-search-input')?.value || '';
         this.renderDisruptionsList(this._lastDisruptions, q);
       }
+      this._syncLineNotFoundModal?.();
       const plannerModal = document.getElementById('planner-modal-backdrop');
       if (plannerModal?.classList.contains('active') && Array.isArray(this._lastPlannedItineraries)) {
         this.renderPlannerResults(this._lastPlannedItineraries, this._lastPlannerOrigin, this._lastPlannerDest);
