@@ -5,10 +5,12 @@ package main
 //     shapes, Fires & Temps de Flors calendars), downloaded daily with
 //     NAP_API_KEY (never logged).
 //   - Live stop predictions (unofficial, ARRIBO_GIRONA=1): on-demand GET to
-//     web2.girona.cat/appbus/cat/busos_json.php?linia=<n>&dir=<anada|torna>&codi=<stop_id>
+//     web2.girona.cat/appbus/cat/busos_json.php?linia=<n>&dir=<anada|tornada>&codi=<stop_id>
 //     with a 20 s per-(line,dir,stop) TTL cache. Parses HTML `contingut` for
 //     "N min" / "Imminent" live predictions and "HH:MM" scheduled fallback,
 //     falling back cleanly to the GTFS timetable when "(sense informació)".
+//     Also covers the 5 TEISA Girona/Salt urban lines (L3/L0968, L4/L1383,
+//     L6/L1665, L9/L1800, L16/L2021) under gencat_bus using GTFS stop_code.
 //   - Labelled "font no oficial"; noHistory: true.
 
 import (
@@ -35,7 +37,6 @@ import (
 const (
 	gironaAgencyID        = "girona"
 	gironaNapStaticURL    = napDownloadBaseURL + "1570"
-	gironaAppBusURL       = "https://web2.girona.cat/appbus/cat/busos_json.php"
 	gironaAppBusReferer   = "https://web2.girona.cat/appbus/cat/app_index.php"
 	gironaAttribution     = "TMG Girona · Previsions en temps real (font no oficial)"
 	gironaCacheTTL        = 20 * time.Second
@@ -45,6 +46,74 @@ const (
 	gironaCommercialKmh   = 14.0
 	gironaDedupKm         = 0.45
 )
+
+var gironaAppBusURL = "https://web2.girona.cat/appbus/cat/busos_json.php"
+
+// gironaTeisaLines maps Generalitat interurban GTFS line codes for the 5 TEISA
+// Girona and Salt urban lines to their line numbers on web2.girona.cat/appbus.
+var gironaTeisaLines = map[string]string{
+	"L0968": "3",
+	"L1383": "4",
+	"L1665": "6",
+	"L1800": "9",
+	"L2021": "16",
+}
+
+func gironaEnabled() bool {
+	return os.Getenv("ARRIBO_GIRONA") == "1"
+}
+
+func gironaAgencyName(agencyID string) string {
+	if agencyID == gencatBusAgencyID {
+		return gencatBusOperator.Name
+	}
+	return gironaOperator.Name
+}
+
+// gironaAppBusLineNumber resolves a line code for either TMG Girona or the
+// 5 TEISA Girona/Salt lines under gencat_bus to the numeric appbus `linia`.
+func gironaAppBusLineNumber(agencyID, code string) string {
+	switch agencyID {
+	case gironaAgencyID:
+		return gironaLineNumber(code)
+	case gencatBusAgencyID:
+		return gironaTeisaLines[strings.ToUpper(strings.TrimSpace(code))]
+	default:
+		return ""
+	}
+}
+
+func isGironaAppBusLine(agencyID, code string) bool {
+	return gironaAppBusLineNumber(agencyID, code) != ""
+}
+
+func isNumericStopCode(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// gironaStopCodi returns the numeric `codi` expected by busos_json.php.
+// It prefers stop.StopCode when numeric; for gencat_bus it returns "" if
+// stop_code is missing or non-numeric so PF... stop_ids are never sent.
+func gironaStopCodi(agencyID string, stop rtLineStop) string {
+	if sc := strings.TrimSpace(stop.StopCode); isNumericStopCode(sc) {
+		return sc
+	}
+	if agencyID == gencatBusAgencyID {
+		return ""
+	}
+	if id := strings.TrimSpace(stop.ID); isNumericStopCode(id) {
+		return id
+	}
+	return ""
+}
 
 var gironaOperator = operatorInfo{
 	ID: gironaAgencyID, Name: "TMG Girona", ShortName: "Girona",
@@ -89,7 +158,7 @@ type gironaArrival struct {
 	MinutesAway int
 	ClockHHMM   string // non-empty when parsed from "HH:MM"
 	RealTime    bool   // true for "N min" / "Imminent"; false for "HH:MM"
-	Direction   string // "0" (anada) or "1" (torna)
+	Direction   string // "0" (anada) or "1" (tornada)
 }
 
 var (
@@ -237,7 +306,7 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 		return nil, time.Time{}, false
 	}
 	dirCode := "0"
-	if dirWord == "torna" {
+	if dirWord == "tornada" {
 		dirCode = "1"
 	}
 	arr, err := parseGironaBusosJSON(body, dirCode, now)
@@ -272,24 +341,29 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 }
 
 // gironaLiveDepartures returns live unofficial predictions for a TMG Girona
-// stop when available; returns nil so the caller falls back to GTFS timetable.
-func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
-	if os.Getenv("ARRIBO_GIRONA") != "1" {
+// or mapped TEISA Girona/Salt stop when available; returns nil so the caller
+// falls back to GTFS timetable.
+func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
+	if !gironaEnabled() {
 		return nil
 	}
-	lineNum := gironaLineNumber(lineCode)
-	if lineNum == "" || stop.ID == "" {
+	if agencyID == "" {
+		agencyID = gironaAgencyID
+	}
+	lineNum := gironaAppBusLineNumber(agencyID, lineCode)
+	codi := gironaStopCodi(agencyID, stop)
+	if lineNum == "" || codi == "" {
 		return nil
 	}
-	dirs := []string{"anada", "torna"}
+	dirs := []string{"anada", "tornada"}
 	if direction == "0" {
 		dirs = []string{"anada"}
 	} else if direction == "1" {
-		dirs = []string{"torna"}
+		dirs = []string{"tornada"}
 	}
 	var all []gironaArrival
 	if len(dirs) == 1 {
-		if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirs[0], stop.ID, now); ok {
+		if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirs[0], codi, now); ok {
 			all = append(all, arr...)
 		}
 	} else {
@@ -299,7 +373,7 @@ func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 			wg.Add(1)
 			go func(idx int, dirWord string) {
 				defer wg.Done()
-				if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirWord, stop.ID, now); ok {
+				if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirWord, codi, now); ok {
 					results[idx] = arr
 				}
 			}(i, d)
@@ -322,7 +396,7 @@ func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	}
 	// Load GTFS scheduled departures once so live arrivals show delay vs. timetable.
 	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(gironaAgencyID); err == nil && tt != nil {
+	if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
 		dirInt := -1
 		if direction == "0" {
 			dirInt = 0
@@ -398,7 +472,7 @@ func gironaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		))
 	}
 	return O(
-		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", gironaAgencyID),
+		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", agencyID),
 		"departures", deps,
 		"windowMinutes", float64(railDepWindowSec/60),
 		"source", "girona_appbus_unofficial",
@@ -424,12 +498,16 @@ var gironaLineCache = struct {
 // predictions ("N min" / "Imminent") onto the GTFS stop polyline for each
 // direction and deduplicates nearby predictions within gironaDedupKm (keeping
 // the closer/smaller-ETA observation).
-func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []any {
+func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []any {
 	buses := []any{}
 	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
 		return buses
 	}
-	ref := gironaAgencyID + ":" + route.Code
+	if agencyID == "" {
+		agencyID = gironaAgencyID
+	}
+	ref := agencyID + ":" + route.Code
+	agencyName := gironaAgencyName(agencyID)
 	color := route.Color
 	if color == "" {
 		color = "#007a5a"
@@ -503,8 +581,8 @@ func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, dire
 			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
 			buses = append(buses, O(
 				"id", "GIRONA_BUS_"+route.Code+"_"+vid,
-				"agencyId", gironaAgencyID,
-				"agency", gironaOperator.Name,
+				"agencyId", agencyID,
+				"agency", agencyName,
 				"mode", "bus",
 				"vehicleId", vid,
 				"vehicleRef", vid,
@@ -543,13 +621,16 @@ func gironaEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, dire
 }
 
 // gironaBusLineBuses samples up to gironaSamplePerDir stops per visible
-// direction via TMG Girona's appbus endpoint (sharing the 20 s per-stop cache
+// direction via Girona's appbus endpoint (sharing the 20 s per-stop cache
 // plus a 20 s per-line cache) to estimate bus positions on the single-line view.
-func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []any {
-	if os.Getenv("ARRIBO_GIRONA") != "1" || op == nil || op.Profiles == nil {
+func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, code, direction string, now time.Time) []any {
+	if !gironaEnabled() || op == nil || op.Profiles == nil {
 		return []any{}
 	}
-	lineNum := gironaLineNumber(code)
+	if agencyID == "" {
+		agencyID = gironaAgencyID
+	}
+	lineNum := gironaAppBusLineNumber(agencyID, code)
 	if lineNum == "" {
 		return []any{}
 	}
@@ -557,7 +638,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 	if prof == nil || len(prof.Directions) == 0 {
 		return []any{}
 	}
-	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
+	cacheKey := agencyID + "\x00" + strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
 	gironaLineCache.mu.Lock()
 	if e, hit := gironaLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= gironaCacheTTL {
 		out := append([]any(nil), e.buses...)
@@ -581,6 +662,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 		dirStr  string
 		dirWord string
 		stopID  string
+		codi    string
 	}
 	var reqs []reqItem
 	seen := map[string]bool{}
@@ -592,14 +674,15 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 		}
 		dirWord := "anada"
 		if d.DirectionID == 1 {
-			dirWord = "torna"
+			dirWord = "tornada"
 		}
 		for _, idx := range tmbSampleStopIndices(len(d.Stops), gironaSamplePerDir) {
-			sid := d.Stops[idx].ID
-			k := dirStr + "\x00" + sid
-			if sid != "" && !seen[k] {
+			st := d.Stops[idx]
+			codi := gironaStopCodi(agencyID, st)
+			k := dirStr + "\x00" + st.ID
+			if st.ID != "" && codi != "" && !seen[k] {
 				seen[k] = true
-				reqs = append(reqs, reqItem{dirStr: dirStr, dirWord: dirWord, stopID: sid})
+				reqs = append(reqs, reqItem{dirStr: dirStr, dirWord: dirWord, stopID: st.ID, codi: codi})
 			}
 		}
 	}
@@ -621,7 +704,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 			case <-ctx.Done():
 				return
 			}
-			arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.stopID, now)
+			arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
 			if !ok || len(arr) == 0 {
 				return
 			}
@@ -632,7 +715,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 	}
 	wg.Wait()
 
-	buses := gironaEstimateLineBusesFromSamples(route, prof, direction, samples, now)
+	buses := gironaEstimateLineBusesFromSamples(agencyID, route, prof, direction, samples, now)
 
 	// Record live prediction vs GTFS timetable delays into /dades (in-memory only).
 	for di := range prof.Directions {
@@ -645,7 +728,7 @@ func gironaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 			}
 			for _, a := range arrs {
 				if a.RealTime && a.MinutesAway >= 0 && a.MinutesAway <= 25 {
-					recordScheduleLiveDelay(ctx, gironaAgencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(a.MinutesAway)*time.Minute), now)
+					recordScheduleLiveDelay(ctx, agencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(a.MinutesAway)*time.Minute), now)
 					break // score soonest live bus per sampled stop
 				}
 			}
@@ -716,36 +799,55 @@ func startGironaPoller() (stop func()) {
 		case <-time.After(8 * time.Second):
 		}
 		for {
-			v, ok := rtCatalog.Load(gironaAgencyID)
-			if ok {
+			type pollTarget struct {
+				agencyID string
+				op       *rtCatalogOp
+				code     string
+			}
+			var targets []pollTarget
+			if v, ok := rtCatalog.Load(gironaAgencyID); ok {
 				op := v.(*rtCatalogOp)
-				if len(op.Lines) > 0 {
-					line := op.Lines[idx%len(op.Lines)]
-					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
-					raw := gironaBusLineBuses(pctx, op, line.Code, "both", time.Now())
-					pcancel()
-					now := time.Now()
-					objs := make([]*Obj, 0, len(raw))
-					for _, item := range raw {
-						if o, _ := item.(*Obj); o != nil {
-							objs = append(objs, o)
-						}
+				for _, line := range op.Lines {
+					if isGironaAppBusLine(gironaAgencyID, line.Code) {
+						targets = append(targets, pollTarget{agencyID: gironaAgencyID, op: op, code: line.Code})
 					}
-					byLine[line.Code] = struct {
-						at    time.Time
-						buses []*Obj
-					}{at: now, buses: objs}
-					publish(now)
-					if len(objs) == 0 {
-						errStreak++
-						if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
-							lastErrLog = now
-							log.Printf("[Girona] %d consecutive empty line polls (latest: %s)", errStreak, line.Code)
-						}
-					} else {
-						errStreak = 0
+				}
+			}
+			if v, ok := rtCatalog.Load(gencatBusAgencyID); ok {
+				op := v.(*rtCatalogOp)
+				for _, line := range op.Lines {
+					if isGironaAppBusLine(gencatBusAgencyID, line.Code) {
+						targets = append(targets, pollTarget{agencyID: gencatBusAgencyID, op: op, code: line.Code})
 					}
+				}
+			}
+			if len(targets) > 0 {
+				t := targets[idx%len(targets)]
+				idx++
+				pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
+				raw := gironaBusLineBuses(pctx, t.agencyID, t.op, t.code, "both", time.Now())
+				pcancel()
+				now := time.Now()
+				objs := make([]*Obj, 0, len(raw))
+				for _, item := range raw {
+					if o, _ := item.(*Obj); o != nil {
+						objs = append(objs, o)
+					}
+				}
+				key := t.agencyID + ":" + t.code
+				byLine[key] = struct {
+					at    time.Time
+					buses []*Obj
+				}{at: now, buses: objs}
+				publish(now)
+				if len(objs) == 0 {
+					errStreak++
+					if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
+						lastErrLog = now
+						log.Printf("[Girona] %d consecutive empty line polls (latest: %s)", errStreak, key)
+					}
+				} else {
+					errStreak = 0
 				}
 			}
 			wait := gironaPollStep

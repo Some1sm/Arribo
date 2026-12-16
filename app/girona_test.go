@@ -1,9 +1,24 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
+
+func resetGironaCachesForTest() {
+	gironaCache.mu.Lock()
+	gironaCache.entries = map[string]gironaCacheEntry{}
+	gironaCache.negUntil = map[string]time.Time{}
+	gironaCache.inflight = map[string]chan struct{}{}
+	gironaCache.mu.Unlock()
+	gironaLineCache.mu.Lock()
+	gironaLineCache.entries = map[string]gironaLineCacheEntry{}
+	gironaLineCache.mu.Unlock()
+}
 
 func TestGironaLineNumberAndHTMLParser(t *testing.T) {
 	if got := gironaLineNumber("L10"); got != "10" {
@@ -87,12 +102,212 @@ func TestGironaBusEstimateLinePositions(t *testing.T) {
 		"0\x0012": {{MinutesAway: 6, RealTime: true, Direction: "0"}},
 		"0\x0013": {{MinutesAway: 0, RealTime: true, Direction: "0"}, {MinutesAway: 12, RealTime: false, Direction: "0"}},
 	}
-	buses := gironaEstimateLineBusesFromSamples(route, prof, "0", samples, now)
+	buses := gironaEstimateLineBusesFromSamples(gironaAgencyID, route, prof, "0", samples, now)
 	if len(buses) != 2 {
 		t.Fatalf("expected 2 estimated Girona buses, got %d (%s)", len(buses), toJSON(buses))
 	}
 	b0 := buses[0].(*Obj)
 	if b0.Str("agencyId") != gironaAgencyID || b0.Get("isEstimated") != true || b0.Get("isRealTime") != false || b0.Str("positionSource") != "girona_stop_predictions" {
 		t.Errorf("unexpected Girona bus: %s", toJSON(b0))
+	}
+}
+
+func TestGironaTeisaMappingAndStopCodi(t *testing.T) {
+	want := map[string]string{
+		"L0968": "3",
+		"l0968": "3",
+		"L1383": "4",
+		"L1665": "6",
+		"L1800": "9",
+		"L2021": "16",
+	}
+	for code, num := range want {
+		if got := gironaAppBusLineNumber(gencatBusAgencyID, code); got != num {
+			t.Errorf("gironaAppBusLineNumber(gencat_bus, %q) = %q, want %q", code, got, num)
+		}
+		if !isGironaAppBusLine(gencatBusAgencyID, code) {
+			t.Errorf("isGironaAppBusLine(gencat_bus, %q) = false, want true", code)
+		}
+	}
+	if got := gironaAppBusLineNumber(gencatBusAgencyID, "L0328"); got != "" {
+		t.Errorf("unmapped gencat_bus line should be empty, got %q", got)
+	}
+	if isGironaAppBusLine("fgc", "L6") {
+		t.Error("fgc:L6 should not be a Girona appbus line")
+	}
+
+	// Stop codi rules: prefer numeric StopCode; never send PF... IDs for gencat_bus.
+	if got := gironaStopCodi(gencatBusAgencyID, rtLineStop{ID: "PF17079093", StopCode: "15226"}); got != "15226" {
+		t.Errorf("gencat_bus numeric StopCode = %q, want 15226", got)
+	}
+	if got := gironaStopCodi(gencatBusAgencyID, rtLineStop{ID: "PF17079093", StopCode: ""}); got != "" {
+		t.Errorf("gencat_bus empty StopCode = %q, want empty", got)
+	}
+	if got := gironaStopCodi(gencatBusAgencyID, rtLineStop{ID: "PF17079093", StopCode: "PF17079093"}); got != "" {
+		t.Errorf("gencat_bus non-numeric StopCode = %q, want empty", got)
+	}
+	if got := gironaStopCodi(gironaAgencyID, rtLineStop{ID: "15164"}); got != "15164" {
+		t.Errorf("girona numeric ID fallback = %q, want 15164", got)
+	}
+	if got := gironaStopCodi(gironaAgencyID, rtLineStop{ID: "15164", StopCode: "15999"}); got != "15999" {
+		t.Errorf("girona numeric StopCode override = %q, want 15999", got)
+	}
+}
+
+func TestGironaAppBusDirTornadaAndTeisaDepartures(t *testing.T) {
+	t.Setenv("ARRIBO_GIRONA", "1")
+	resetGironaCachesForTest()
+
+	var mu sync.Mutex
+	var gotQueries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		mu.Lock()
+		gotQueries = append(gotQueries, q.Get("linia")+"|"+q.Get("dir")+"|"+q.Get("codi"))
+		mu.Unlock()
+		if q.Get("dir") == "torna" {
+			t.Errorf("received legacy dir=torna instead of dir=tornada")
+		}
+		switch q.Get("codi") {
+		case "15226":
+			_, _ = w.Write([]byte(`{"contingut":"<div>2 minuts</div><div>12 minuts</div>"}`))
+		case "15999":
+			_, _ = w.Write([]byte(`{"contingut":"<span>(sense informació)</span>"}`))
+		default:
+			_, _ = w.Write([]byte(`{"contingut":"<div>5 minuts</div>"}`))
+		}
+	}))
+	defer srv.Close()
+
+	origURL := gironaAppBusURL
+	gironaAppBusURL = srv.URL
+	t.Cleanup(func() {
+		gironaAppBusURL = origURL
+		resetGironaCachesForTest()
+	})
+
+	now := time.Date(2026, 12, 16, 10, 30, 0, 0, madrid)
+	ctx := context.Background()
+
+	// 1. Return direction ("1") sends dir=tornada and maps TEISA L0968 -> linia=3, codi=15226.
+	teisaStop := rtLineStop{ID: "PF17079093", StopCode: "15226", Name: "Santa Eugènia 44", Lat: 41.9791, Lon: 2.8174}
+	out := gironaLiveDepartures(ctx, gencatBusAgencyID, teisaStop, "L0968", "1", now)
+	if out == nil {
+		t.Fatal("expected live departures for TEISA L0968")
+	}
+	stopObj := out.Get("stop").(*Obj)
+	if stopObj.Str("agencyId") != gencatBusAgencyID || stopObj.Str("id") != "PF17079093" {
+		t.Errorf("unexpected stop metadata: %s", toJSON(stopObj))
+	}
+	if out.Get("unofficial") != true || out.Str("attribution") != gironaAttribution {
+		t.Errorf("missing unofficial/attribution: %s", toJSON(out))
+	}
+	deps := out.Get("departures").([]any)
+	if len(deps) != 2 || deps[0].(*Obj).Str("direction") != "1" || deps[0].(*Obj).Num("minutesAway") != 2 {
+		t.Errorf("unexpected departures: %s", toJSON(deps))
+	}
+	mu.Lock()
+	if len(gotQueries) != 1 || gotQueries[0] != "3|tornada|15226" {
+		t.Errorf("got queries %v, want [3|tornada|15226]", gotQueries)
+	}
+	gotQueries = nil
+	mu.Unlock()
+
+	// 2. Missing StopCode on gencat_bus skips appbus completely (0 HTTP calls, returns nil).
+	noCodeStop := rtLineStop{ID: "PF17079094", StopCode: "", Name: "Salt", Lat: 41.973, Lon: 2.789}
+	if res := gironaLiveDepartures(ctx, gencatBusAgencyID, noCodeStop, "L0968", "", now); res != nil {
+		t.Fatalf("expected nil for missing StopCode, got %s", toJSON(res))
+	}
+	mu.Lock()
+	if len(gotQueries) != 0 {
+		t.Errorf("expected 0 HTTP calls for missing StopCode, got %v", gotQueries)
+	}
+	mu.Unlock()
+
+	// 3. "(sense informació)" returns nil so caller falls back to GTFS timetable.
+	emptyStop := rtLineStop{ID: "PF17079095", StopCode: "15999", Name: "Girona Estació", Lat: 41.979, Lon: 2.817}
+	if res := gironaLiveDepartures(ctx, gencatBusAgencyID, emptyStop, "L1383", "1", now); res != nil {
+		t.Fatalf("expected nil for (sense informació), got %s", toJSON(res))
+	}
+	mu.Lock()
+	if len(gotQueries) != 1 || gotQueries[0] != "4|tornada|15999" {
+		t.Errorf("got queries %v, want [4|tornada|15999]", gotQueries)
+	}
+	mu.Unlock()
+}
+
+func TestGironaTeisaBusLineBusesAndRailLineDetails(t *testing.T) {
+	t.Setenv("ARRIBO_GIRONA", "1")
+	resetGironaCachesForTest()
+
+	var mu sync.Mutex
+	var gotQueries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		mu.Lock()
+		gotQueries = append(gotQueries, q.Get("linia")+"|"+q.Get("dir")+"|"+q.Get("codi"))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"contingut":"<div>4 minuts</div>"}`))
+	}))
+	defer srv.Close()
+
+	origURL := gironaAppBusURL
+	gironaAppBusURL = srv.URL
+	t.Cleanup(func() {
+		gironaAppBusURL = origURL
+		resetGironaCachesForTest()
+	})
+
+	now := time.Date(2026, 12, 16, 10, 30, 0, 0, madrid)
+	route := rtRoute{Code: "L0968", Name: "L3 Girona - Salt", Color: "#007a5a", TextColor: "#FFFFFF"}
+	prof := &rtLineProfile{
+		Code: "L0968",
+		Directions: []rtLineDirection{{
+			DirectionID: 1,
+			Headsign:    "Girona",
+			Stops: []rtLineStop{
+				{ID: "PF1", StopCode: "15225", Name: "Origin Stop", Lat: 41.970, Lon: 2.785},
+				{ID: "PF2", StopCode: "", Name: "No Code Mid-Route Stop", Lat: 41.973, Lon: 2.789},
+				{ID: "PF3", StopCode: "15226", Name: "Santa Eugènia 44", Lat: 41.979, Lon: 2.817},
+				{ID: "PF4", StopCode: "15227", Name: "Pl. Marquès de Camps", Lat: 41.983, Lon: 2.821},
+			},
+		}},
+	}
+	op := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{route},
+		Profiles: map[string]*rtLineProfile{"L0968": prof},
+	}
+
+	details := railLineDetails(gencatBusOperator, op, "L0968", "1", nil, now)
+	railData := details.Get("railData").(*Obj)
+	if railData.Str("source") != "girona_bus_predictions" {
+		t.Errorf("railData.source = %q, want girona_bus_predictions", railData.Str("source"))
+	}
+	if railData.Get("positionsEstimated") != true {
+		t.Errorf("railData.positionsEstimated = %v, want true", railData.Get("positionsEstimated"))
+	}
+	if railData.Str("attribution") != gironaAttribution {
+		t.Errorf("railData.attribution = %q, want %q", railData.Str("attribution"), gironaAttribution)
+	}
+	buses := details.Get("activeBuses").([]any)
+	if len(buses) == 0 {
+		t.Fatal("expected at least 1 estimated TEISA bus")
+	}
+	b0 := buses[0].(*Obj)
+	if b0.Str("agencyId") != gencatBusAgencyID || b0.Str("lineRef") != "gencat_bus:L0968" || b0.Get("isEstimated") != true || b0.Get("unofficial") != true || b0.Str("attribution") != gironaAttribution {
+		t.Errorf("unexpected TEISA bus: %s", toJSON(b0))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotQueries) != 2 {
+		t.Fatalf("expected 2 queries (skipping PF1 without StopCode), got %v", gotQueries)
+	}
+	for _, q := range gotQueries {
+		if q != "3|tornada|15226" && q != "3|tornada|15227" {
+			t.Errorf("unexpected query %q", q)
+		}
 	}
 }
