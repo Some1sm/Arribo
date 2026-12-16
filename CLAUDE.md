@@ -33,7 +33,7 @@ Node side (browser code, scripts):
 ```bash
 npm ci                  # dev tools only: esbuild, eslint
 npm run test:syntax     # vm.Script parse of every .js in the repo
-npm run lint            # ESLint (correctness rules; no-unused-vars is a warning)
+npm run lint            # ESLint (correctness rules; --max-warnings 0 fails on warnings)
 npm test                # auto-discovers test/*.js, one process per suite, isolated temp storage
 npm run test:list       # show which suites run
 node scripts/docs_check.js   # validates relative links + npm script refs in README/AGENTS/OPERATIONS
@@ -155,7 +155,7 @@ npm run test:syntax && npm run lint && npm test && node scripts/docs_check.js
 
 Go unit tests live alongside the server code in `app/*_test.go` and run in CI (`deploy.yaml`). For major Mataró server changes, also compare the old and new binary side by side (*Checking a server change* below).
 
-`npm run lint` runs in CI under `set -e`: it exits 0 with `no-unused-vars` warnings, so a non-zero exit means a genuine correctness error and blocks deploys. `npm run test:syntax` remains a hard gate too.
+`npm run lint` runs in CI under `set -e` with `--max-warnings 0`: both correctness errors and warnings (including `no-unused-vars`) exit non-zero and block deploys. `npm run test:syntax` remains a hard gate too.
 
 When a test fails, **compare against HEAD before changing anything** and prefer fixing the fixture over relaxing the assertion. Use a local ORS stub, never personal coordinates.
 

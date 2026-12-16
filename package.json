@@ -6,7 +6,7 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "test:syntax": "node test/syntax_check.js",
     "test": "node test/run.js",
     "test:list": "node test/run.js --list"

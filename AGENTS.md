@@ -552,7 +552,9 @@ node scripts/docs_check.js
 
 The Node runner discovers test/*.js (browser code, scripts, the TLS chain) with isolated
 DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (both run in
-`.forgejo/workflows/deploy.yaml` on push to `main`). For major Mataró server changes,
+`.forgejo/workflows/deploy.yaml` on push to `main`). `npm run lint` runs with
+`--max-warnings 0` (failing on warnings as well as errors) and covers `eslint.config.js`
+and `test/**/*.cjs` helpers alongside `.js` scripts, tests, and browser files. For major Mataró server changes,
 also compare the binary on a copy of the database before and after. Freeze schedule-sensitive
 fixtures and compare unexpected failures with HEAD before modifying assertions or production
 code. Use local ORS stubs, not personal coordinates. Review git diff/status and report files,
