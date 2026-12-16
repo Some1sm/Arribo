@@ -43,7 +43,10 @@
         { "date": "2027-12-08", "name": "La Immaculada", "source": "Ordre EMT/52/2026" },
         { "date": "2027-12-25", "name": "Nadal", "source": "Ordre EMT/52/2026" }
       ],
-      "local": [],
+      "local": [
+        { "date": "2027-05-17", "name": "Fira a Mataró", "source": "Ajuntament de Mataró, https://www.mataro.cat/ca/la-ciutat/festius-locals" },
+        { "date": "2027-07-27", "name": "Festa major de Les Santes", "source": "Ajuntament de Mataró, https://www.mataro.cat/ca/la-ciutat/festius-locals" }
+      ],
       "serviceOverrides": []
     }
   }
