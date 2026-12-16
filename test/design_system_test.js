@@ -153,4 +153,57 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
   ok(`ratchet holds: ${now.hex} hex, ${now.rgba} rgba, ${now.lightRules} light overrides, ${now.inlineStyles} inline styles`);
 }
 
+// 5. WCAG 2.2 SC 2.5.8 minimum target size token & shared controls.
+{
+  const parsePx = (raw) => {
+    const resolved = resolve(dark, raw.trim());
+    const px = /^([\d.]+)px$/.exec(resolved);
+    if (px) return Number(px[1]);
+    const rem = /^([\d.]+)rem$/.exec(resolved);
+    if (rem) return Number(rem[1]) * 16;
+    return NaN;
+  };
+  const ruleDecls = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g');
+    const decls = {};
+    for (const m of css.matchAll(re)) {
+      for (const prop of m[1].matchAll(/^\s*([a-z-]+)\s*:\s*([^;]+);/gm)) {
+        decls[prop[1].trim()] = prop[2].trim();
+      }
+    }
+    return decls;
+  };
+
+  assert.ok(consts['--target-size-min'], 'missing --target-size-min token in /* Constants */ :root');
+  const minTargetPx = parsePx(consts['--target-size-min']);
+  assert.ok(minTargetPx >= 24, `--target-size-min must be >= 24px, got ${consts['--target-size-min']}`);
+
+  const sharedControls = [
+    { selector: '.btn-share-bus', requireWidth: true, requireHeight: true },
+    { selector: '.user-location-badge-close', requireWidth: true, requireHeight: true },
+    { selector: '.nav-guide-close-btn', requireWidth: true, requireHeight: true },
+    { selector: '.target-stop-select', requireWidth: false, requireHeight: true },
+    { selector: '.network-map-help-btn', requireWidth: true, requireHeight: true },
+    { selector: '.zone-radius-pill', requireWidth: true, requireHeight: true }
+  ];
+
+  for (const { selector, requireWidth, requireHeight } of sharedControls) {
+    const decls = ruleDecls(selector);
+    if (requireHeight) {
+      const hRaw = decls['min-height'] || decls.height;
+      assert.ok(hRaw, `${selector} must declare min-height or height >= 24px`);
+      const hPx = parsePx(hRaw);
+      assert.ok(hPx >= 24, `${selector} height (${hRaw} -> ${hPx}px) must be >= 24px`);
+    }
+    if (requireWidth) {
+      const wRaw = decls['min-width'] || decls.width;
+      assert.ok(wRaw, `${selector} must declare min-width or width >= 24px`);
+      const wPx = parsePx(wRaw);
+      assert.ok(wPx >= 24, `${selector} width (${wRaw} -> ${wPx}px) must be >= 24px`);
+    }
+  }
+  ok(`--target-size-min (${consts['--target-size-min']}) enforced on all ${sharedControls.length} shared controls`);
+}
+
 console.log('🎉 ALL DESIGN SYSTEM ASSERTIONS PASSED!');
