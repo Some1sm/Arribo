@@ -2894,73 +2894,126 @@ func (s *Server) storeInspectCache(key string, data any, at float64) {
 // served (marked X-Cache: STALE) while a background query refreshes it.
 const incidentStaleMs = 10 * 60 * 1000
 
+var errInvalidLineFilter = errors.New("unknown line")
+
+// remainingTimeoutMs caps maxMs to the remaining deadline on ctx (if any) so
+// sequential queries cannot stack past an outer request/tool deadline.
+func remainingTimeoutMs(ctx context.Context, maxMs float64) float64 {
+	if ctx == nil {
+		return maxMs
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return maxMs
+	}
+	rem := float64(time.Until(deadline).Milliseconds())
+	if rem < 1 {
+		return 1
+	}
+	if rem < maxMs {
+		return rem
+	}
+	return maxMs
+}
+
+func normalizeMataroGapLine(raw string) (string, error) {
+	upper := jsUpper(jsTrim(raw))
+	if upper == "" || upper == "ALL" {
+		return "", nil
+	}
+	if !reGapLine.MatchString(upper) {
+		return "", errInvalidLineFilter
+	}
+	return "L" + strings.TrimPrefix(upper, "L"), nil
+}
+
 func (s *Server) storeIncidents(key string, data any, at float64) {
+	if s.incidentCache == nil {
+		s.incidentCache = newJSMap()
+	}
 	s.incidentCache.Set(key, &cachedData{data: data, timestamp: at})
 	if s.incidentCache.Len() > 40 {
 		s.incidentCache.DeleteOldest()
 	}
 }
 
-func (s *Server) hIncidents(q *xreq, res *xres) error {
-	lineParam := or(or(field(q.params, "lineId"), qv(q, "line")), "all")
-	hours := clampHours(qv(q, "hours"), 168, 720)
-	limit := math.Max(1, math.Min(100, parseIntOr(qv(q, "limit"), 20)))
-	minDelay := math.Max(1, math.Min(180, parseIntOr(qv(q, "minDelay"), 5)))
-	upper := jsUpper(jsTrim(jsString(lineParam)))
+// queryIncidents validates the Mataró line filter against reGapLine (or "all"),
+// serves fresh or stale entries from s.incidentCache, and coalesces cold misses
+// through singleflightQuery under "incidents:<cacheKey>". Caller must hold s.w.mu.
+func (s *Server) queryIncidents(ctx context.Context, lineParam string, hours, limit, minDelay float64) (any, string, string, error) {
+	raw := jsTrim(lineParam)
+	if raw == "" {
+		raw = "all"
+	}
+	upper := jsUpper(raw)
 	if upper != "ALL" && !reGapLine.MatchString(upper) {
-		res.status = 400
-		res.json(O("success", false, "error", "Unknown line"))
-		return nil
+		return nil, "", upper, errInvalidLineFilter
 	}
 	cacheKey := upper + "_" + numToString(hours) + "_" + numToString(limit) + "_" + numToString(minDelay)
 	now := float64(nowMs())
 	if data, ok := cacheGetFresh(s.incidentCache, cacheKey, now); ok {
-		res.h.Set("X-Cache", "HIT")
-		res.h.Set("Cache-Control", "public, max-age=30")
-		res.json(spreadAny(O("success", true), data))
-		return nil
+		return data, "HIT", upper, nil
 	}
-	args := O("lineCode", lineParam, "hours", hours, "limit", limit, "minDelay", minDelay)
+	args := O("lineCode", raw, "hours", hours, "limit", limit, "minDelay", minDelay)
 	// A result up to incidentStaleMs old is served at once while one
 	// background query replaces it: the analysis covers past hours or days,
 	// and computing it takes seconds (a 7-day view about 2 s on the VPS),
 	// which with a 60 s cache nearly every visit used to wait for.
-	if v, ok := s.incidentCache.Get(cacheKey); ok {
-		if e := v.(*cachedData); now-e.timestamp < incidentStaleMs {
-			s.refreshMu.Lock()
-			refreshing := s.incidentRefresh[cacheKey]
-			s.incidentRefresh[cacheKey] = true
-			s.refreshMu.Unlock()
-			if !refreshing {
-				s.w.spawn(func() {
-					defer func() {
-						s.refreshMu.Lock()
-						delete(s.incidentRefresh, cacheKey)
-						s.refreshMu.Unlock()
-					}()
-					fresh, err := s.historyQuery(context.Background(), "getDelayIncidents", args, 35000)
-					if err == nil && truthy(fresh) {
-						s.storeIncidents(cacheKey, fresh, float64(nowMs()))
-					}
-				})
+	if s.incidentCache != nil {
+		if v, ok := s.incidentCache.Get(cacheKey); ok {
+			if e := v.(*cachedData); now-e.timestamp < incidentStaleMs {
+				s.refreshMu.Lock()
+				if s.incidentRefresh == nil {
+					s.incidentRefresh = map[string]bool{}
+				}
+				refreshing := s.incidentRefresh[cacheKey]
+				s.incidentRefresh[cacheKey] = true
+				s.refreshMu.Unlock()
+				if !refreshing {
+					s.w.spawn(func() {
+						defer func() {
+							s.refreshMu.Lock()
+							delete(s.incidentRefresh, cacheKey)
+							s.refreshMu.Unlock()
+						}()
+						fresh, err := s.historyQuery(context.Background(), "getDelayIncidents", args, 35000)
+						if err == nil && truthy(fresh) {
+							s.storeIncidents(cacheKey, fresh, float64(nowMs()))
+						}
+					})
+				}
+				return e.data, "STALE", upper, nil
 			}
-			res.h.Set("X-Cache", "STALE")
-			res.h.Set("Cache-Control", "public, max-age=30")
-			res.json(spreadAny(O("success", true), e.data))
-			return nil
 		}
 	}
-	data, err := s.singleflightQuery(reqContext(q), "incidents:"+cacheKey, "getDelayIncidents", args, 35000)
+	data, err := s.singleflightQuery(ctx, "incidents:"+cacheKey, "getDelayIncidents", args, remainingTimeoutMs(ctx, 35000))
+	if err != nil {
+		return nil, "", upper, err
+	}
+	if truthy(data) {
+		s.storeIncidents(cacheKey, data, now)
+	}
+	return data, "MISS", upper, nil
+}
+
+func (s *Server) hIncidents(q *xreq, res *xres) error {
+	lineParam := jsString(or(or(field(q.params, "lineId"), qv(q, "line")), "all"))
+	hours := clampHours(qv(q, "hours"), 168, 720)
+	limit := math.Max(1, math.Min(100, parseIntOr(qv(q, "limit"), 20)))
+	minDelay := math.Max(1, math.Min(180, parseIntOr(qv(q, "minDelay"), 5)))
+	data, cacheStatus, upper, err := s.queryIncidents(reqContext(q), lineParam, hours, limit, minDelay)
+	if errors.Is(err, errInvalidLineFilter) {
+		res.status = 400
+		res.json(O("success", false, "error", "Unknown line"))
+		return nil
+	}
 	if err != nil {
 		s.sendInternalError(q, res, err, O("success", false, "lineCode", upper, "hoursAnalyzed", hours,
 			"summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}))
 		return nil
 	}
-	if truthy(data) {
-		s.storeIncidents(cacheKey, data, now)
-	}
-	res.h.Set("X-Cache", "MISS")
-	if isUndef(field(data, "error")) {
+	res.h.Set("X-Cache", cacheStatus)
+	if cacheStatus != "MISS" || isUndef(field(data, "error")) {
 		res.h.Set("Cache-Control", "public, max-age=30")
 	}
 	res.json(spreadAny(O("success", true), data))
@@ -3105,6 +3158,21 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		res.json(body)
 		return nil
 	}
+	body, cacheStatus, err := s.queryGpsGaps(reqContext(q), agency, days, lineCode, vehicleID, hide)
+	if err != nil {
+		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
+		return nil
+	}
+	res.h.Set("X-Cache", cacheStatus)
+	res.json(body)
+	return nil
+}
+
+// queryGpsGaps serves cached GPS gap hotspots from s.gpsGapCache or coalesces
+// cold misses through singleflightQuery under "gpsgaps:<cacheKey>".
+// Caller must hold s.w.mu.
+func (s *Server) queryGpsGaps(ctx context.Context, agency string, days float64, lineCode, vehicleID, hide string) (*Obj, string, error) {
+	now := float64(nowMs())
 	keyLine, keyVeh, keyHide := lineCode, vehicleID, hide
 	if keyLine == "" {
 		keyLine = "ALL"
@@ -3120,18 +3188,17 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		cacheKey = agency + ":" + cacheKey
 	}
 	if cached, ok := cacheGetFresh(s.gpsGapCache, cacheKey, now); ok {
-		res.h.Set("X-Cache", "HIT")
-		res.json(cached)
-		return nil
+		if body, ok := cached.(*Obj); ok {
+			return body, "HIT", nil
+		}
 	}
 	args := O("days", days, "lineCode", lineCode, "vehicleId", vehicleID, "hide", hide)
 	if agency != "" {
 		args.Set("agency", agency)
 	}
-	data, err := s.singleflightQuery(reqContext(q), "gpsgaps:"+cacheKey, "getGpsGapHotspots", args, 15000)
+	data, err := s.singleflightQuery(ctx, "gpsgaps:"+cacheKey, "getGpsGapHotspots", args, remainingTimeoutMs(ctx, 15000))
 	if err != nil {
-		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
-		return nil
+		return nil, "", err
 	}
 	body := spreadAny(O("success", true), data)
 	body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
@@ -3139,9 +3206,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 	body.Set("lines", gapLinesForAgency(agency))
 	body.Set("availableAgencies", gapAgenciesMeta())
 	s.storeGpsGapCache(cacheKey, body, now)
-	res.h.Set("X-Cache", "MISS")
-	res.json(body)
-	return nil
+	return body, "MISS", nil
 }
 
 // gapIDs is the ?ids= list: unique positive integers, at most 12.

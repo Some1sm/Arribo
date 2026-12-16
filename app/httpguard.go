@@ -206,11 +206,37 @@ var (
 	reGeocodePath   = regexp.MustCompile(`(?i)^/(api/)?geocode(/|$)`)
 )
 
+type limitBucket int
+
+const (
+	limitBucketStandard limitBucket = iota
+	limitBucketAnalytics
+	limitBucketMap
+	limitBucketGeocode
+)
+
 // allow returns 0 when the request may proceed, else the Retry-After seconds.
 func (l *apiLimiter) allow(method, pathname, key string) int {
 	if (method != "GET" && method != "HEAD") || reProbePath.MatchString(pathname) {
 		return 0
 	}
+	bucket := limitBucketStandard
+	switch {
+	case reMapPath.MatchString(pathname):
+		bucket = limitBucketMap
+	case reAnalyticsPath.MatchString(pathname):
+		bucket = limitBucketAnalytics
+	case reGeocodePath.MatchString(pathname):
+		bucket = limitBucketGeocode
+	}
+	return l.allowBucket(bucket, key, true)
+}
+
+// allowBucket enforces the requested rate-limit bucket for key, returning 0
+// when allowed or Retry-After seconds when limited. When countTotal is false,
+// only the sub-bucket counter is checked and incremented (used after an outer
+// envelope check has already counted the request against st.total).
+func (l *apiLimiter) allowBucket(bucket limitBucket, key string, countTotal bool) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := float64(nowMs())
@@ -259,20 +285,21 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 		st = &limiterState{until: now + l.windowMs}
 		l.clients[key] = st
 	}
-	isMap := reMapPath.MatchString(pathname)
-	isAnalytics := !isMap && reAnalyticsPath.MatchString(pathname)
-	isGeocode := reGeocodePath.MatchString(pathname)
-	if st.total >= l.limit || (isAnalytics && st.analytics >= l.analyticsLimit) || (isMap && st.mapped >= l.mapLimit) || (isGeocode && st.geocode >= l.geocodeLimit) {
+	if (countTotal && st.total >= l.limit) ||
+		(bucket == limitBucketAnalytics && st.analytics >= l.analyticsLimit) ||
+		(bucket == limitBucketMap && st.mapped >= l.mapLimit) ||
+		(bucket == limitBucketGeocode && st.geocode >= l.geocodeLimit) {
 		return retry(st.until)
 	}
-	st.total++
-	if isAnalytics {
+	if countTotal {
+		st.total++
+	}
+	switch bucket {
+	case limitBucketAnalytics:
 		st.analytics++
-	}
-	if isMap {
+	case limitBucketMap:
 		st.mapped++
-	}
-	if isGeocode {
+	case limitBucketGeocode:
 		st.geocode++
 	}
 	return 0

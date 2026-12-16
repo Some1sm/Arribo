@@ -14,6 +14,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -27,6 +28,20 @@ const (
 	mcpProtocolVersion     = "2025-03-26"
 	mcpPrevProtocolVersion = "2024-11-05"
 )
+
+// mcpToolTimeout bounds the total execution time of a single /mcp tools/call.
+var mcpToolTimeout = 30 * time.Second
+
+func mcpToolLimitBucket(name string) limitBucket {
+	switch name {
+	case "get_punctuality_summary", "get_recent_incidents":
+		return limitBucketAnalytics
+	case "get_gps_gaps":
+		return limitBucketMap
+	default:
+		return limitBucketStandard
+	}
+}
 
 func mcpToken() string {
 	return strings.TrimSpace(os.Getenv("ARRIBO_MCP_TOKEN"))
@@ -94,10 +109,11 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		return
 	}
 
-	if retry := s.limiter.allow("GET", "/mcp", clientKey(q.ip)); retry > 0 {
+	client := clientKey(q.ip)
+	if retry := s.limiter.allowBucket(limitBucketStandard, client, true); retry > 0 {
 		res.h.Set("Retry-After", itoa(retry))
 		res.status = http.StatusTooManyRequests
-		res.json(O("jsonrpc", "2.0", "id", nil, "error", O("code", -32029.0, "message", "Too many requests; retry shortly.")))
+		res.json(mcpErrObj(nil, -32029, "Too many requests; retry shortly."))
 		_ = res.flush()
 		return
 	}
@@ -205,7 +221,22 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		resp = mcpResultObj(id, O("tools", mcpToolDefinitions()))
 
 	case "tools/call":
-		resp = s.mcpHandleToolCall(q.r.Context(), id, params)
+		if params != nil {
+			if toolName, _ := params.Get("name").(string); toolName != "" {
+				if bucket := mcpToolLimitBucket(toolName); bucket != limitBucketStandard {
+					if retry := s.limiter.allowBucket(bucket, client, false); retry > 0 {
+						res.h.Set("Retry-After", itoa(retry))
+						res.status = http.StatusTooManyRequests
+						res.json(mcpErrObj(id, -32029, "Too many requests; retry shortly."))
+						_ = res.flush()
+						return
+					}
+				}
+			}
+		}
+		toolCtx, cancel := context.WithTimeout(q.r.Context(), mcpToolTimeout)
+		resp = s.mcpHandleToolCall(toolCtx, id, params)
+		cancel()
 
 	case "resources/list":
 		resp = mcpResultObj(id, O("resources", mcpResourceDefinitions()))
@@ -386,12 +417,20 @@ func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Ob
 		hours := mcpClampInt(args, "hours", 24, 1, 168)
 		limit := mcpClampInt(args, "limit", 20, 1, 50)
 		lineID := ""
-		if args != nil {
-			if raw, ok := args.Get("lineId").(string); ok {
+		if args != nil && args.Has("lineId") {
+			v := args.Get("lineId")
+			if v != nil && !isUndef(v) {
+				raw, ok := v.(string)
+				if !ok {
+					return mcpErrObj(id, -32602, "Invalid params: lineId must be a Mataró line ID (\"1\"..\"8\" or \"L1\"..\"L8\")")
+				}
 				lineID = strings.TrimSpace(raw)
 			}
 		}
 		data, err := s.mcpBuildRecentIncidents(ctx, hours, lineID, limit)
+		if errors.Is(err, errInvalidLineFilter) {
+			return mcpErrObj(id, -32602, "Invalid params: unknown lineId")
+		}
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
@@ -399,12 +438,20 @@ func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Ob
 	case "get_gps_gaps":
 		days := mcpClampInt(args, "days", 7, 1, 30)
 		lineCode := ""
-		if args != nil {
-			if raw, ok := args.Get("lineCode").(string); ok {
+		if args != nil && args.Has("lineCode") {
+			v := args.Get("lineCode")
+			if v != nil && !isUndef(v) {
+				raw, ok := v.(string)
+				if !ok {
+					return mcpErrObj(id, -32602, "Invalid params: lineCode must be a Mataró line code (\"L1\"..\"L8\" or \"1\"..\"8\")")
+				}
 				lineCode = strings.TrimSpace(raw)
 			}
 		}
 		data, err := s.mcpBuildGpsGaps(ctx, days, lineCode)
+		if errors.Is(err, errInvalidLineFilter) {
+			return mcpErrObj(id, -32602, "Invalid params: unknown lineCode")
+		}
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
@@ -435,14 +482,22 @@ func mcpClampInt(args *Obj, key string, def, minV, maxV int) int {
 // ---------------------------------------------------------------- tool builders
 
 func (s *Server) mcpBuildServiceHealth() *Obj {
-	s.w.mu.Lock()
-	defer s.w.mu.Unlock()
+	snap := s.probeSnap.Load()
+	if snap == nil {
+		snap = &probeSnapshot{}
+	}
 
 	nowI := nowMs()
 	now := float64(nowI)
-	worker := s.bridge.getStatus()
-	reports := s.reports.getFreshnessStatus()
-	ready := serviceStatus(worker, reports, len(s.registry.getAllLines()) > 0, s.shuttingDown, s.hasBeenReady, now)
+	reports, _ := snap.reportFreshness(now)
+	wedged := snap.isWedged(now)
+	worker := O(
+		"isHealthy", snap.workerHealthy,
+		"isRunning", snap.workerRunning,
+		"isWedged", wedged,
+		"metrics", snap.workerMetrics,
+	)
+	ready := serviceStatus(worker, reports, snap.catalogReady, snap.shuttingDown, snap.hasBeenReady, now)
 	v := getScheduleValidity()
 
 	return O(
@@ -450,10 +505,11 @@ func (s *Server) mcpBuildServiceHealth() *Obj {
 		"uptimeSec", math.Round(time.Since(processStart).Seconds()),
 		"readiness", ready,
 		"worker", O(
-			"healthy", worker.Get("isHealthy"),
-			"running", worker.Get("isRunning"),
-			"heartbeatAgeMs", heartbeatAge(now, worker.Get("lastHeartbeat")),
-			"restarts", worker.Get("restarts"),
+			"healthy", snap.workerHealthy,
+			"running", snap.workerRunning,
+			"isWedged", wedged,
+			"heartbeatAgeMs", heartbeatAge(now, snap.workerLastHeartbeat),
+			"restarts", snap.workerRestarts,
 		),
 		"schedule", O(
 			"season", v.Get("season"),
@@ -461,7 +517,7 @@ func (s *Server) mcpBuildServiceHealth() *Obj {
 			"seasonKnown", v.Get("seasonKnown"),
 			"validUntil", v.Get("validUntil"),
 			"expired", v.Get("expired"),
-			"drift", or(field(worker.Get("metrics"), "scheduleDrift"), nil),
+			"drift", or(field(snap.workerMetrics, "scheduleDrift"), nil),
 			"holidaysKnownForYear", isHolidayKnown(nowI),
 			"seasonOutlook", getSeasonOutlook(nowI),
 		),
@@ -608,7 +664,7 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 			"report:"+numToString(h),
 			"generateReport",
 			O("hours", h, "allLinesCatalog", allLines),
-			30000,
+			remainingTimeoutMs(ctx, 30000),
 		)
 		if err != nil {
 			return nil, err
@@ -621,8 +677,11 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 		"operators:"+numToString(h),
 		"getOperatorReport",
 		O("hours", h),
-		15000,
+		remainingTimeoutMs(ctx, 15000),
 	)
+	if opErr != nil && ctx.Err() != nil {
+		return nil, opErr
+	}
 
 	out := O(
 		"hours", h,
@@ -638,13 +697,7 @@ func (s *Server) mcpBuildRecentIncidents(ctx context.Context, hours int, lineID 
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
-	args := O("hours", float64(hours), "limit", float64(limit))
-	key := "mcp:incidents:" + itoa(hours) + ":" + itoa(limit)
-	if lineID != "" {
-		args.Set("lineId", lineID)
-		key += ":" + lineID
-	}
-	data, err := s.singleflightQuery(ctx, key, "getDelayIncidents", args, 15000)
+	data, _, _, err := s.queryIncidents(ctx, lineID, float64(hours), float64(limit), 5)
 	if err != nil {
 		return nil, err
 	}
@@ -652,14 +705,17 @@ func (s *Server) mcpBuildRecentIncidents(ctx context.Context, hours int, lineID 
 }
 
 func (s *Server) mcpBuildGpsGaps(ctx context.Context, days int, lineCode string) (*Obj, error) {
-	s.w.mu.Lock()
-	defer s.w.mu.Unlock()
-
-	args := O("days", float64(days), "lineCode", lineCode, "vehicleId", "", "hide", "")
-	key := "mcp:gpsgaps:" + itoa(days) + ":" + lineCode
-	data, err := s.singleflightQuery(ctx, key, "getGpsGapHotspots", args, 15000)
+	normLine, err := normalizeMataroGapLine(lineCode)
 	if err != nil {
 		return nil, err
 	}
-	return O("days", float64(days), "lineCode", strOrNil(lineCode), "gpsGaps", data), nil
+
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+
+	data, _, err := s.queryGpsGaps(ctx, "", float64(days), normLine, "", "")
+	if err != nil {
+		return nil, err
+	}
+	return O("days", float64(days), "lineCode", strOrNil(normLine), "gpsGaps", data), nil
 }
