@@ -748,16 +748,16 @@ func TestRtFetchResolvedAuth(t *testing.T) {
 		{
 			name:      "auth failure calls reset",
 			resolve:   fixedURL(srv.URL + "/ok"),
-			authFn:    func(context.Context) (string, error) { return "", errors.New("oauth failed") },
-			wantErr:   "oauth failed",
+			authFn:    func(context.Context) (string, error) { return "", &upstreamHTTPError{StatusCode: http.StatusUnauthorized} },
+			wantErr:   "HTTP 401",
 			wantReset: 1,
 		},
 		{
-			name:      "fetch failure calls reset",
+			name:      "fetch 503 does not reset auth",
 			resolve:   fixedURL(srv.URL + "/fail"),
 			authFn:    func(context.Context) (string, error) { return "Bearer tok-1", nil },
 			wantErr:   "HTTP 503",
-			wantReset: 1,
+			wantReset: 0,
 		},
 		{
 			name:      "nil reset on failure does not panic",

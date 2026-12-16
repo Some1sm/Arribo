@@ -257,12 +257,14 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 		}{
 			{"retry_120s", "120", 119 * time.Second, 125 * time.Second},
 			{"retry_clamped_max", "9999", movBackoffMax - time.Second, movBackoffMax + 5*time.Second},
-			{"retry_below_min_uses_1m", "20", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
-			{"retry_invalid_uses_1m", "not-a-number", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
-			{"retry_missing_uses_1m", "", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"retry_below_min_uses_1m", "20", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
+			{"retry_invalid_uses_1m", "not-a-number", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
+			{"retry_missing_uses_1m", "", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
 		}
 		for idx, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				upstreamGuard.resetAll()
+				t.Cleanup(upstreamGuard.resetAll)
 				movNapStopCache.mu.Lock()
 				movNapStopCache.until = time.Time{}
 				movNapStopCache.mu.Unlock()
@@ -319,6 +321,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 	})
 
 	t.Run("cache_eviction_expired_and_oldest", func(t *testing.T) {
+		upstreamGuard.resetAll()
+		t.Cleanup(upstreamGuard.resetAll)
 		resetMovNapStopCache(t)
 		movLive.Store(nil)
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {

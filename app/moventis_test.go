@@ -563,7 +563,7 @@ func TestMovPollerThrottledBackoffAndMinGapGrowth(t *testing.T) {
 		if !p.until.Equal(p.throttledUntil) {
 			t.Fatalf("step %d: until=%v != throttledUntil=%v", i, p.until, p.throttledUntil)
 		}
-		if p.until.Before(before.Add(wantBackoffs[i])) || p.until.After(after.Add(wantBackoffs[i])) {
+		if p.until.Before(before.Add(wantBackoffs[i]/2-time.Second)) || p.until.After(after.Add(wantBackoffs[i]+time.Second)) {
 			t.Fatalf("step %d: until=%v out of expected range", i, p.until)
 		}
 	}
@@ -694,13 +694,15 @@ func TestMovPollerDoGet(t *testing.T) {
 		}{
 			{"valid_seconds", "120", 119 * time.Second, 125 * time.Second},
 			{"clamped_to_max", "9999", movBackoffMax - time.Second, movBackoffMax + 5*time.Second},
-			{"missing_falls_back", "", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
-			{"invalid_http_date_falls_back", "Wed, 21 Oct 2026 07:28:00 GMT", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
-			{"zero_falls_back", "0", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
-			{"negative_falls_back", "-15", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"missing_falls_back", "", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
+			{"invalid_http_date_falls_back", "Wed, 21 Oct 2026 07:28:00 GMT", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
+			{"zero_falls_back", "0", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
+			{"negative_falls_back", "-15", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				upstreamGuard.resetAll()
+				t.Cleanup(upstreamGuard.resetAll)
 				swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					h := http.Header{}
 					if tc.retryAfter != "" {

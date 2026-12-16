@@ -306,6 +306,7 @@ func TestEstimateArrivalsForStopReuseSnaps(t *testing.T) {
 
 	// One fresh vehicle (no extrapolation) and one 30s-old vehicle (extrapolated).
 	v1 := O(
+		"id", "V1",
 		"vehicleId", "V1",
 		"lineId", "1",
 		"direction", "0",
@@ -316,6 +317,7 @@ func TestEstimateArrivalsForStopReuseSnaps(t *testing.T) {
 		"timestamp", now-5000,
 	)
 	v2 := O(
+		"id", "V2",
 		"vehicleId", "V2",
 		"lineId", "1",
 		"direction", "0",
