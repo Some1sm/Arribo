@@ -13,6 +13,9 @@ function loadI18nAndUtils(opts = {}) {
   const listeners = new Map();
   const elements = new Map();
   const staticEls = opts.staticEls || [];
+  for (const el of staticEls) {
+    if (el && el.id) elements.set(el.id, el);
+  }
 
   function makeEl(id) {
     return {
@@ -54,7 +57,7 @@ function loadI18nAndUtils(opts = {}) {
         headChildren.push(el);
         const match = String(el.src || '').match(/\/js\/(i18n-(?:ca|es|en)\.js)(?:\?.*)?$/);
         loadedScripts.push(el.src);
-        if (match) {
+        if (match && !opts.failScriptLoad) {
           const runScript = () => {
             vm.runInContext(read(`public/js/${match[1]}`), sandbox, { filename: `public/js/${match[1]}` });
             if (typeof el.onload === 'function') el.onload();
@@ -65,7 +68,11 @@ function loadI18nAndUtils(opts = {}) {
             runScript();
           }
         } else if (typeof el.onerror === 'function') {
-          el.onerror();
+          if (opts.asyncScriptLoad) {
+            Promise.resolve().then(() => el.onerror());
+          } else {
+            el.onerror();
+          }
         }
         return el;
       }
@@ -82,7 +89,10 @@ function loadI18nAndUtils(opts = {}) {
       return null;
     },
     querySelectorAll(sel) {
-      if (sel === '[data-i18n]') return staticEls;
+      if (sel === '[data-i18n]') return staticEls.filter(el => el.dataset?.i18n !== undefined);
+      if (sel === '[data-i18n-placeholder]') return staticEls.filter(el => el.dataset?.i18nPlaceholder !== undefined);
+      if (sel === '[data-i18n-title]') return staticEls.filter(el => el.dataset?.i18nTitle !== undefined);
+      if (sel === '[data-i18n-aria-label]') return staticEls.filter(el => el.dataset?.i18nAriaLabel !== undefined);
       return [];
     },
     addEventListener(type, fn) {
@@ -134,6 +144,7 @@ function loadI18nAndUtils(opts = {}) {
     },
     location: { search: opts.search || '' },
     document: documentObj,
+    addEventListener() {},
     fetch: async () => {
       fetchCalls++;
       return {
@@ -412,6 +423,144 @@ async function run() {
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     assert.equal(env.loadedScripts.length, 2, 'Cached locales must not be fetched again');
+  }
+
+  // 7c. Boot-race regression: snapshot Catalan attributes before app.js runs & refresh #btn-theme-toggle
+  {
+    function makeThemeToggleEl() {
+      const attrs = {
+        'aria-label': 'Canviar tema clar o fosc',
+        title: 'Canviar tema clar / fosc'
+      };
+      return {
+        id: 'btn-theme-toggle',
+        dataset: {
+          i18nTitle: 'index.themeToggleTitle',
+          i18nAriaLabel: 'index.themeToggleAria'
+        },
+        get title() { return attrs.title; },
+        set title(v) { attrs.title = String(v); },
+        getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+        setAttribute(name, val) { attrs[name] = String(val); },
+        addEventListener() {}
+      };
+    }
+
+    function attachThemeApp(sandbox, theme = 'dark') {
+      vm.runInContext(`${read('public/js/app.js')}\nwindow.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+      const app = Object.create(sandbox.__TransitApp.prototype);
+      app.currentTheme = theme;
+      app.activeLineId = null;
+      app.networkMap = null;
+      app.updateHeaderFavoritesBadge = () => {};
+      app.renderLandingFavoriteLines = () => {};
+      app.renderLandingFavorites = () => {};
+      app.updateActiveLineFavButton = () => {};
+      app.renderLandingFilterTabs = () => {};
+      app.renderLandingHeader = () => {};
+      app.renderLandingLines = () => {};
+      app.renderPickerFilterTabs = () => {};
+      app.renderLinePickerHeader = () => {};
+      app.renderLinePicker = () => {};
+      app.initTheme();
+      app.setupLandingControls();
+      return app;
+    }
+
+    // 7c-i. Deferred async boot: Catalan fallbacks preserved before ready, localized after ready and across ca/es/en
+    const themeBtn = makeThemeToggleEl();
+    const staticEls = [themeBtn];
+    const env = loadI18nAndUtils({
+      i18nOnly: true,
+      asyncScriptLoad: true,
+      languages: ['ca-ES'],
+      staticEls
+    });
+
+    // i18n.js start() must have snapshotted original Catalan attributes before app.js runs
+    assert.equal(themeBtn.dataset.i18nTitleCa, 'Canviar tema clar / fosc');
+    assert.equal(themeBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
+
+    const app = attachThemeApp(env.sandbox, 'dark');
+
+    // Before the async locale bundle arrives, updateThemeButton() must NOT write raw keys
+    assert.equal(themeBtn.title, 'Canviar tema clar / fosc');
+    assert.equal(themeBtn.getAttribute('aria-label'), 'Canviar tema clar o fosc');
+    assert.equal(themeBtn.dataset.i18nTitleCa, 'Canviar tema clar / fosc');
+    assert.equal(themeBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
+
+    // Late-inserted DOM element added before apply() must still record its Catalan original
+    const lateEl = {
+      dataset: { i18n: 'modal.stopBadge' },
+      textContent: 'Detalls de parada'
+    };
+    staticEls.push(lateEl);
+
+    await env.sandbox.ArriboI18n.ready;
+
+    // After ready resolves, #btn-theme-toggle receives the localized ca label and dataset.*Ca stays unpoisoned
+    assert.equal(themeBtn.title, STRINGS.ca['index.themeToLight']);
+    assert.equal(themeBtn.getAttribute('aria-label'), STRINGS.ca['index.themeToLight']);
+    assert.equal(themeBtn.dataset.i18nTitleCa, 'Canviar tema clar / fosc');
+    assert.equal(themeBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
+    assert.equal(lateEl.dataset.i18nCa, 'Detalls de parada');
+
+    // Language switches update #btn-theme-toggle across es, en, and back to ca
+    await env.sandbox.ArriboI18n.setLang('es');
+    assert.equal(themeBtn.title, STRINGS.es['index.themeToLight']);
+    assert.equal(themeBtn.getAttribute('aria-label'), STRINGS.es['index.themeToLight']);
+    assert.equal(lateEl.textContent, STRINGS.es['modal.stopBadge']);
+
+    await env.sandbox.ArriboI18n.setLang('en');
+    assert.equal(themeBtn.title, STRINGS.en['index.themeToLight']);
+    assert.equal(themeBtn.getAttribute('aria-label'), STRINGS.en['index.themeToLight']);
+
+    // Light theme also refreshes across ca, es, and en
+    app.currentTheme = 'light';
+    app.updateThemeButton();
+    assert.equal(themeBtn.title, STRINGS.en['index.themeToDark']);
+    assert.equal(themeBtn.getAttribute('aria-label'), STRINGS.en['index.themeToDark']);
+
+    await env.sandbox.ArriboI18n.setLang('ca');
+    assert.equal(themeBtn.title, STRINGS.ca['index.themeToDark']);
+    assert.equal(themeBtn.getAttribute('aria-label'), STRINGS.ca['index.themeToDark']);
+    assert.equal(lateEl.textContent, 'Detalls de parada');
+
+    await env.sandbox.ArriboI18n.setLang('es');
+    assert.equal(themeBtn.title, STRINGS.es['index.themeToDark']);
+    assert.equal(themeBtn.getAttribute('aria-label'), STRINGS.es['index.themeToDark']);
+
+    // 7c-ii. Offline / failed locale load keeps readable static Catalan attributes
+    const offlineBtn = makeThemeToggleEl();
+    const offlineEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      asyncScriptLoad: true,
+      failScriptLoad: true,
+      languages: ['ca-ES'],
+      staticEls: [offlineBtn]
+    });
+    const offlineApp = attachThemeApp(offlineEnv.sandbox, 'dark');
+    await offlineEnv.sandbox.ArriboI18n.ready;
+    assert.equal(offlineBtn.title, 'Canviar tema clar / fosc');
+    assert.equal(offlineBtn.getAttribute('aria-label'), 'Canviar tema clar o fosc');
+    offlineApp.currentTheme = 'light';
+    offlineApp.updateThemeButton();
+    assert.equal(offlineBtn.title, 'Canviar tema clar / fosc');
+    assert.equal(offlineBtn.getAttribute('aria-label'), 'Canviar tema clar o fosc');
+
+    // 7c-iii. Synchronous preloaded locale applies localized label immediately during initTheme()
+    const syncBtn = makeThemeToggleEl();
+    const syncEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      preloadAllLocales: true,
+      languages: ['es-ES'],
+      staticEls: [syncBtn]
+    });
+    attachThemeApp(syncEnv.sandbox, 'dark');
+    assert.equal(syncBtn.title, STRINGS.es['index.themeToLight']);
+    assert.equal(syncBtn.getAttribute('aria-label'), STRINGS.es['index.themeToLight']);
+    assert.equal(syncBtn.dataset.i18nTitleCa, 'Canviar tema clar / fosc');
+    assert.equal(syncBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
   }
 
   // 8. Runtime tests for TransitUtils.freshness() and showSeasonPill() (including seasonSource localization)

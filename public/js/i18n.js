@@ -104,6 +104,31 @@
     ['i18nAriaLabel', 'aria-label']
   ];
 
+  function attrSelector(attr) {
+    return `[data-${attr.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}]`;
+  }
+
+  function readTarget(el, prop) {
+    return prop === 'aria-label' ? el.getAttribute?.('aria-label') : el[prop];
+  }
+
+  function writeTarget(el, prop, value) {
+    if (prop === 'aria-label') el.setAttribute('aria-label', value);
+    else el[prop] = value;
+  }
+
+  function snapshotOriginals(root = global.document) {
+    if (!root?.querySelectorAll) return;
+    for (const [attr, prop] of TARGETS) {
+      const origKey = `${attr}Ca`;
+      root.querySelectorAll(attrSelector(attr)).forEach(el => {
+        if (el.dataset[origKey] === undefined) {
+          el.dataset[origKey] = readTarget(el, prop) ?? '';
+        }
+      });
+    }
+  }
+
   function commitLang(next) {
     lang = next;
     try { global.localStorage?.setItem(STORAGE_KEY, next); } catch { /* keep it for this page only */ }
@@ -139,16 +164,13 @@
     /** Fills every marked element under root; Catalan restores the original HTML text. */
     apply(root = global.document) {
       if (!root) return;
+      snapshotOriginals(root);
       for (const [attr, prop] of TARGETS) {
-        const sel = `[data-${attr.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}]`;
-        root.querySelectorAll(sel).forEach(el => {
+        const origKey = `${attr}Ca`;
+        root.querySelectorAll(attrSelector(attr)).forEach(el => {
           const key = el.dataset[attr];
-          const read = () => (prop === 'aria-label' ? el.getAttribute('aria-label') : el[prop]);
-          const write = v => { if (prop === 'aria-label') el.setAttribute('aria-label', v); else el[prop] = v; };
-          const origKey = `${attr}Ca`;
-          if (el.dataset[origKey] === undefined) el.dataset[origKey] = read() ?? '';
           const value = lang === 'ca' ? el.dataset[origKey] : (STRINGS[lang]?.[key] ?? el.dataset[origKey]);
-          if (read() !== value) write(value);
+          if (readTarget(el, prop) !== value) writeTarget(el, prop, value);
         });
       }
       if (global.document) global.document.documentElement.lang = lang;
@@ -195,6 +217,7 @@
       I18n.mountPickers();
       return;
     }
+    snapshotOriginals();
     I18n.mountPickers();
   };
 

@@ -295,9 +295,12 @@ class TransitApp {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const btn = document.getElementById('btn-theme-toggle');
     if (btn) {
-      const label = t(this.currentTheme === 'dark' ? 'index.themeToLight' : 'index.themeToDark');
-      btn.setAttribute('aria-label', label);
-      btn.setAttribute('title', label);
+      const key = this.currentTheme === 'dark' ? 'index.themeToLight' : 'index.themeToDark';
+      const label = t(key);
+      if (label !== key) {
+        btn.setAttribute('aria-label', label);
+        btn.setAttribute('title', label);
+      }
     }
   }
 
@@ -895,6 +898,7 @@ class TransitApp {
     // Language change (i18n.js): redraw the texts built from the catalog.
     document.addEventListener('arribo:lang', () => {
       const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+      this.updateThemeButton();
       this.updateHeaderFavoritesBadge?.();
       this.renderLandingFavoriteLines?.();
       this.renderLandingFavorites?.();
