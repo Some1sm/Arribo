@@ -104,6 +104,45 @@ func ingestBusLocked(d *IngestionDaemon, lineID string, bus *Obj) {
 	d.ingestBus(lineID, bus)
 }
 
+func fetchRecordedDelayLogCount(t *testing.T, db *HistoryDB, vehicleID string) int {
+	t.Helper()
+	var n int
+	if err := db.conn.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM delay_logs WHERE vehicle_id = ?
+	`, vehicleID).Scan(&n); err != nil {
+		t.Fatalf("query delay_logs count: %v", err)
+	}
+	return n
+}
+
+func fetchRecordedVisitCountForVehicle(t *testing.T, db *HistoryDB, vehicleID string) int {
+	t.Helper()
+	var n int
+	if err := db.conn.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM stop_visits WHERE vehicle_id = ?
+	`, vehicleID).Scan(&n); err != nil {
+		t.Fatalf("query stop_visits count: %v", err)
+	}
+	return n
+}
+
+func fetchRecordedGpsGapCount(t *testing.T, db *HistoryDB, vehicleID string) int {
+	t.Helper()
+	var n int
+	if err := db.conn.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM gps_gaps WHERE vehicle_id = ?
+	`, vehicleID).Scan(&n); err != nil {
+		t.Fatalf("query gps_gaps count: %v", err)
+	}
+	return n
+}
+
+func flushExpiredVisitsLocked(d *IngestionDaemon, now float64) {
+	d.w.mu.Lock()
+	defer d.w.mu.Unlock()
+	d.flushExpiredVisits(now)
+}
+
 func TestIngestBusTimeoutSplitDoesNotStampSampleTs(t *testing.T) {
 	d, db := newTestDaemon(t)
 	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017") // Ronda Barceló, seq 2
@@ -111,7 +150,11 @@ func TestIngestBusTimeoutSplitDoesNotStampSampleTs(t *testing.T) {
 	t0 := float64(depMs + 60_000) // +1 min after scheduled
 	tLate := t0 + 10*60*1000      // +10 min later (> 5 min timeout)
 
+	now := t0
+	d.nowFn = func() float64 { return now }
+
 	ingestBusLocked(d, "1", makeBusSample("2670", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
+	now = tLate
 	ingestBusLocked(d, "1", makeBusSample("2670", "11", "Pl. Doctor Fleming", 3, tLate, 2.0, 120, false))
 
 	visits := fetchRecordedVisits(t, db)
@@ -137,12 +180,16 @@ func TestIngestBusLayoverEntryFlushesOpenVisit(t *testing.T) {
 	t0 := float64(depMs + 2*60_000) // +2 min after scheduled
 	tLayover := t0 + 15*60*1000     // 15 min later at terminal layover
 
+	now := t0
+	d.nowFn = func() float64 { return now }
+
 	ingestBusLocked(d, "1", makeBusSample("2671", "11", "Ronda Barceló", 2, t0, 2.0, 120, false))
 	if d.openVisits.Len() != 1 {
 		t.Fatalf("expected 1 open visit before layover, got %d", d.openVisits.Len())
 	}
 
 	// Layover entry (even with nil delay) must immediately flush and remove the open visit.
+	now = tLayover
 	ingestBusLocked(d, "1", makeBusSample("2671", "11", "Rodalies", 1, tLayover, nil, 10, true))
 	if d.openVisits.Len() != 0 {
 		t.Fatalf("expected 0 open visits after layover, got %d", d.openVisits.Len())
@@ -165,6 +212,8 @@ func TestIngestBusOutOfOrderSplitDoesNotStampSampleTs(t *testing.T) {
 	t0 := float64(depMs + 3*60_000) // +3 min after scheduled
 	tOld := t0 - 3*60*1000          // 3 min earlier (< firstTs - 60000)
 
+	d.nowFn = func() float64 { return t0 }
+
 	ingestBusLocked(d, "1", makeBusSample("2672", "11", "Ronda Barceló", 2, t0, 3.0, 120, false))
 	ingestBusLocked(d, "1", makeBusSample("2672", "11", "Pl. Doctor Fleming", 3, tOld, 1.0, 120, false))
 
@@ -185,7 +234,11 @@ func TestIngestBusAdjacentTransitionInfersPassingAtFromSampleTs(t *testing.T) {
 	t0 := float64(depMs + 60_000) // +1 min after scheduled (not within30)
 	tNext := t0 + 2*60*1000       // +3 min after scheduled (adjacent stop within 5 min)
 
+	now := t0
+	d.nowFn = func() float64 { return now }
+
 	ingestBusLocked(d, "1", makeBusSample("2673", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
+	now = tNext
 	ingestBusLocked(d, "1", makeBusSample("2673", "11", "Pl. Doctor Fleming", 3, tNext, 2.0, 120, false))
 
 	visits := fetchRecordedVisits(t, db)
@@ -206,6 +259,7 @@ func TestFlushVisitPassesToSeqForDuplicateLoopStops(t *testing.T) {
 	// L3 dir "11" visits "TecnoCampus" twice: seq 2 (id 1173) and seq 6 (id 1177).
 	depMs, _ := weekdayDepartureMs(t, "3", "11", "1177")
 	t0 := float64(depMs + 60_000) // +1 min after seq 6 departure
+	d.nowFn = func() float64 { return t0 }
 
 	// Backward compatibility: ToSeq=Undefined still treats duplicate stop name as ambiguous.
 	amb := matchTrip(MatchArgs{
@@ -826,4 +880,201 @@ func TestCheckScheduleDrift(t *testing.T) {
 			t.Fatalf("expected 2 SCHEDULE_DRIFT_UPDATE IPC calls, got %d", ipcCount)
 		}
 	})
+}
+func TestIngestBusStaleFrozenObservedAtDoesNotDuplicateVisitsOrDelays(t *testing.T) {
+	d, db := newTestDaemon(t)
+	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017")
+	t0 := float64(depMs + 60_000)
+
+	now := t0
+	d.nowFn = func() float64 { return now }
+
+	// Initial fresh GPS fix.
+	ingestBusLocked(d, "1", makeBusSample("2663", "11", "Ronda Barceló", 2, t0, -5.0, 120, false))
+	if d.openVisits.Len() != 1 {
+		t.Fatalf("expected 1 open visit after initial fix, got %d", d.openVisits.Len())
+	}
+	if got := fetchRecordedDelayLogCount(t, db, "2663"); got != 1 {
+		t.Fatalf("expected 1 delay_logs row after initial fix, got %d", got)
+	}
+
+	// Simulate 20-second polls for 10 minutes with a frozen observedAt (aging past 5 min).
+	for step := 1; step <= 30; step++ {
+		now = t0 + float64(step*20_000)
+		flushExpiredVisitsLocked(d, now)
+
+		stale := makeBusSample("2663", "11", "Ronda Barceló", 2, t0, -5.0, 120, false)
+		stale.Set("isEstimated", step*20 > 45)
+		stale.Set("isRealTime", step*20 <= 45)
+		ingestBusLocked(d, "1", stale)
+
+		flushExpiredVisitsLocked(d, now)
+	}
+
+	if d.openVisits.Len() != 0 {
+		t.Fatalf("expected 0 open visits after stale polls past 5m, got %d", d.openVisits.Len())
+	}
+	if got := fetchRecordedVisitCountForVehicle(t, db, "2663"); got != 1 {
+		t.Fatalf("expected exactly 1 stop_visits row for frozen observedAt, got %d", got)
+	}
+	if got := fetchRecordedDelayLogCount(t, db, "2663"); got != 1 {
+		t.Fatalf("expected exactly 1 delay_logs row for frozen observedAt, got %d", got)
+	}
+	// Stale samples must still feed the live flight recorder.
+	if !d.w.fr.vehicles.Has("2663") {
+		t.Fatalf("expected vehicle 2663 to remain in live flight recorder during stale polls")
+	}
+
+	// Once a newer fresh GPS fix arrives after the stall, normal tracking, delay
+	// logging, and GPS gap detection must resume.
+	tResume := t0 + 10*60*1000 + 20_000
+	now = tResume
+	resumed := makeBusSample("2663", "11", "Pl. Doctor Fleming", 3, tResume, 1.0, 100, false)
+	resumed.Set("lat", 41.542)
+	resumed.Set("lon", 2.448)
+	ingestBusLocked(d, "1", resumed)
+
+	if d.openVisits.Len() != 1 {
+		t.Fatalf("expected 1 open visit after fresh fix resumes, got %d", d.openVisits.Len())
+	}
+	if got := fetchRecordedDelayLogCount(t, db, "2663"); got != 2 {
+		t.Fatalf("expected 2 delay_logs rows after fresh fix resumes, got %d", got)
+	}
+	if got := fetchRecordedGpsGapCount(t, db, "2663"); got != 1 {
+		t.Fatalf("expected 1 gps_gaps row recorded by GpsGapDetector across stall, got %d", got)
+	}
+
+	d.w.mu.Lock()
+	d.flushAllVisits()
+	d.w.mu.Unlock()
+	if got := fetchRecordedVisitCountForVehicle(t, db, "2663"); got != 2 {
+		t.Fatalf("expected 2 stop_visits rows after flushing resumed visit, got %d", got)
+	}
+}
+
+func TestIngestBusFrozenObservedAtAfterLayoverFlush(t *testing.T) {
+	d, db := newTestDaemon(t)
+	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017")
+	t0 := float64(depMs + 60_000)
+
+	now := t0
+	d.nowFn = func() float64 { return now }
+
+	ingestBusLocked(d, "1", makeBusSample("2664", "11", "Ronda Barceló", 2, t0, 2.0, 120, false))
+
+	// Layover flushes the open visit.
+	now = t0 + 20_000
+	ingestBusLocked(d, "1", makeBusSample("2664", "11", "Rodalies", 1, t0, nil, 10, true))
+	if d.openVisits.Len() != 0 {
+		t.Fatalf("expected 0 open visits after layover flush, got %d", d.openVisits.Len())
+	}
+
+	// Re-emitting the exact same frozen observedAt immediately after layover flush
+	// (still within 5 minutes) must not reopen a visit or write another delay_logs row.
+	now = t0 + 40_000
+	ingestBusLocked(d, "1", makeBusSample("2664", "11", "Ronda Barceló", 2, t0, 2.0, 120, false))
+
+	if d.openVisits.Len() != 0 {
+		t.Fatalf("expected 0 open visits after re-emitting frozen observedAt post-layover, got %d", d.openVisits.Len())
+	}
+	if got := fetchRecordedVisitCountForVehicle(t, db, "2664"); got != 1 {
+		t.Fatalf("expected 1 stop_visits row, got %d", got)
+	}
+	if got := fetchRecordedDelayLogCount(t, db, "2664"); got != 1 {
+		t.Fatalf("expected 1 delay_logs row, got %d", got)
+	}
+}
+
+func TestIngestBusFrozenObservedAtAfterOpenVisitsEviction(t *testing.T) {
+	d, db := newTestDaemon(t)
+	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017")
+	t0 := float64(depMs + 60_000)
+
+	now := t0
+	d.nowFn = func() float64 { return now }
+
+	// Seed target vehicle first so it is the oldest entry in openVisits.
+	ingestBusLocked(d, "1", makeBusSample("2665", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
+
+	// Insert 500 other distinct vehicles with slightly newer timestamps to trigger
+	// openVisits > 500 eviction of vehicle 2665.
+	for i := 1; i <= 500; i++ {
+		ts := t0 + float64(i*100)
+		now = ts
+		ingestBusLocked(d, "1", makeBusSample("evict_"+itoa(i), "11", "Ronda Barceló", 2, ts, 1.0, 120, false))
+	}
+	if d.openVisits.Has("2665") {
+		t.Fatalf("expected vehicle 2665 to be evicted from openVisits")
+	}
+	if got := fetchRecordedVisitCountForVehicle(t, db, "2665"); got != 1 {
+		t.Fatalf("expected 1 flushed stop_visits row for evicted vehicle 2665, got %d", got)
+	}
+
+	// Re-emitting the same frozen observedAt for 2665 within 5 minutes must not
+	// reopen a visit or write another delay_logs row.
+	now = t0 + 60_000
+	ingestBusLocked(d, "1", makeBusSample("2665", "11", "Ronda Barceló", 2, t0, 1.0, 120, false))
+
+	if d.openVisits.Has("2665") {
+		t.Fatalf("expected vehicle 2665 not to reopen visit after eviction")
+	}
+	if got := fetchRecordedVisitCountForVehicle(t, db, "2665"); got != 1 {
+		t.Fatalf("expected 1 stop_visits row for 2665, got %d", got)
+	}
+	if got := fetchRecordedDelayLogCount(t, db, "2665"); got != 1 {
+		t.Fatalf("expected 1 delay_logs row for 2665, got %d", got)
+	}
+}
+
+func TestIngestBusFirstSeenStaleObservedAtSkippedForAnalyticsButFeedsFlightRecorder(t *testing.T) {
+	d, db := newTestDaemon(t)
+	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017")
+	t0 := float64(depMs + 60_000)
+
+	// Wall clock is already > 5 minutes after the observation timestamp.
+	d.nowFn = func() float64 { return t0 + visitExpiryMs + 20_000 }
+
+	stale := makeBusSample("2699", "11", "Ronda Barceló", 2, t0, -2.0, 120, false)
+	stale.Set("isEstimated", true)
+	stale.Set("isRealTime", false)
+	ingestBusLocked(d, "1", stale)
+
+	if d.openVisits.Len() != 0 {
+		t.Fatalf("expected 0 open visits for first-seen stale sample, got %d", d.openVisits.Len())
+	}
+	if got := fetchRecordedVisitCountForVehicle(t, db, "2699"); got != 0 {
+		t.Fatalf("expected 0 stop_visits rows for first-seen stale sample, got %d", got)
+	}
+	if got := fetchRecordedDelayLogCount(t, db, "2699"); got != 0 {
+		t.Fatalf("expected 0 delay_logs rows for first-seen stale sample, got %d", got)
+	}
+	if !d.w.fr.vehicles.Has("2699") {
+		t.Fatalf("expected stale sample to still be passed to live flight recorder")
+	}
+}
+
+func TestIngestBusLastObservedAtCacheIsBounded(t *testing.T) {
+	d, _ := newTestDaemon(t)
+	depMs, _ := weekdayDepartureMs(t, "1", "11", "1017")
+	t0 := float64(depMs + 60_000)
+
+	now := t0
+	d.nowFn = func() float64 { return now }
+
+	total := maxLastObservedEntries + 150
+	for i := 0; i < total; i++ {
+		ts := t0 + float64(i*10)
+		now = ts
+		ingestBusLocked(d, "1", makeBusSample("veh_"+itoa(i), "11", "Ronda Barceló", 2, ts, 0.0, 120, false))
+	}
+
+	if got := d.lastObservedAt.Len(); got != maxLastObservedEntries {
+		t.Fatalf("lastObservedAt.Len() = %d, want %d", got, maxLastObservedEntries)
+	}
+	if d.lastObservedAt.Has("veh_0") {
+		t.Fatalf("expected oldest vehicle veh_0 to be evicted from lastObservedAt cache")
+	}
+	if !d.lastObservedAt.Has("veh_" + itoa(total-1)) {
+		t.Fatalf("expected newest vehicle to remain in lastObservedAt cache")
+	}
 }
