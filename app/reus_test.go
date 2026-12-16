@@ -1,6 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -236,5 +243,399 @@ func TestReusMergeLiveAndGTFSSuppressesOnlyMatchedTrip(t *testing.T) {
 	liveUnmatched := unmatchedDeps[0].(*Obj)
 	if jsString(liveUnmatched.Get("delaySource")) != "reus_amersam_unofficial" || liveUnmatched.Get("delayMins") != nil {
 		t.Fatalf("unmatched: expected unmatched live metadata, got %s", toJSON(liveUnmatched))
+	}
+}
+
+func resetReusStateForTest(t *testing.T) {
+	t.Helper()
+	backoffKey := "reus:" + upstreamHostKey(reusLiveBaseURL)
+	clearState := func() {
+		reusStopCache.mu.Lock()
+		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.mu.Unlock()
+		reusLineCache.mu.Lock()
+		reusLineCache.entries = map[string]reusLineCacheEntry{}
+		reusLineCache.mu.Unlock()
+		reusFleetLive.Store(nil)
+		upstreamGuard.reset(backoffKey)
+	}
+	clearState()
+	origTransport := rtHTTP.Transport
+	t.Cleanup(func() {
+		rtHTTP.Transport = origTransport
+		clearState()
+	})
+}
+
+func TestReusSourceGate(t *testing.T) {
+	t.Setenv("ARRIBO_REUS", "0")
+	t.Setenv("NAP_API_KEY", "test-key")
+	if _, ok := reusSource(); ok {
+		t.Fatal("expected reusSource disabled when ARRIBO_REUS=0")
+	}
+	t.Setenv("ARRIBO_REUS", "1")
+	t.Setenv("NAP_API_KEY", "")
+	if _, ok := reusSource(); ok {
+		t.Fatal("expected reusSource disabled without NAP_API_KEY")
+	}
+	t.Setenv("NAP_API_KEY", "test-key")
+	src, ok := reusSource()
+	if !ok || src.AgencyID != reusAgencyID || !src.noHistory || src.staticHeaders["ApiKey"] != "test-key" {
+		t.Fatalf("unexpected reusSource: ok=%v src=%+v", ok, src)
+	}
+}
+
+func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
+	resetReusStateForTest(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	backoffKey := "reus:" + upstreamHostKey(reusLiveBaseURL)
+
+	var calls atomic.Int32
+	var handler func(*http.Request) (*http.Response, error)
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return handler(r)
+	})
+
+	// 1. Invalid inputs do not issue HTTP requests.
+	if m, live := fetchReusStopETA(ctx, "", "42", now); live || m != 0 {
+		t.Fatalf("empty lineCode = (%d, %v), want (0, false)", m, live)
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "non-numeric", now); live || m != 0 {
+		t.Fatalf("non-numeric stopID = (%d, %v), want (0, false)", m, live)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 HTTP calls for invalid args, got %d", calls.Load())
+	}
+
+	// 2. HTTP 200 happy path, cache hit within TTL, and re-fetch after TTL expiry.
+	var gotPath string
+	handler = func(r *http.Request) (*http.Response, error) {
+		gotPath = r.URL.Path
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 6}`)),
+		}, nil
+	}
+	if m, live := fetchReusStopETA(ctx, "l10", "REU_042", now); !live || m != 6 {
+		t.Fatalf("HTTP 200 = (%d, %v), want (6, true)", m, live)
+	}
+	if !strings.HasSuffix(gotPath, "/L10/42") {
+		t.Errorf("unexpected request path %q, want suffix /L10/42", gotPath)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 HTTP call, got %d", calls.Load())
+	}
+	// Cache hit within reusCacheTTL.
+	if m, live := fetchReusStopETA(ctx, "L10", "42", now.Add(10*time.Second)); !live || m != 6 {
+		t.Fatalf("cache hit = (%d, %v), want (6, true)", m, live)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected cache hit (still 1 HTTP call), got %d", calls.Load())
+	}
+	// Expired TTL triggers fresh fetch.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 4}`)),
+		}, nil
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "42", now.Add(reusCacheTTL+time.Second)); !live || m != 4 {
+		t.Fatalf("post-TTL fetch = (%d, %v), want (4, true)", m, live)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 2 HTTP calls after TTL expiry, got %d", calls.Load())
+	}
+
+	// 3. HTTP 429 with Retry-After activates upstreamGuard cooldown.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Retry-After", "30")
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader("rate limited")),
+		}, nil
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "99", now); live || m != 0 {
+		t.Fatalf("HTTP 429 = (%d, %v), want (0, false)", m, live)
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 429")
+	}
+	// Cooldown skips subsequent network call.
+	if m, live := fetchReusStopETA(ctx, "L10", "100", now); live || m != 0 {
+		t.Fatalf("cooldown call = (%d, %v), want (0, false)", m, live)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected cooldown to suppress 2nd HTTP call, got %d", calls.Load())
+	}
+	upstreamGuard.reset(backoffKey)
+
+	// 4. HTTP 503 activates upstreamGuard cooldown.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("unavailable")),
+		}, nil
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "101", now); live || m != 0 {
+		t.Fatalf("HTTP 503 = (%d, %v), want (0, false)", m, live)
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 503")
+	}
+	upstreamGuard.reset(backoffKey)
+
+	// 5. Transport error returns (0, false) cleanly.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("synthetic dial failure")
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "102", now); live || m != 0 {
+		t.Fatalf("transport error = (%d, %v), want (0, false)", m, live)
+	}
+
+	// 6. Malformed JSON returns (0, false) and caches the non-live entry.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{malformed json`)),
+		}, nil
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "103", now); live || m != 0 {
+		t.Fatalf("malformed JSON = (%d, %v), want (0, false)", m, live)
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "103", now.Add(5*time.Second)); live || m != 0 {
+		t.Fatalf("cached malformed JSON = (%d, %v), want (0, false)", m, live)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected malformed non-live entry cached (1 call), got %d", calls.Load())
+	}
+
+	// 7. Cache eviction at reusCacheMax: expired entries evicted first, then oldest fresh entry.
+	reusStopCache.mu.Lock()
+	reusStopCache.entries = make(map[string]reusCacheEntry, reusCacheMax)
+	for i := 0; i < reusCacheMax; i++ {
+		at := now.Add(-time.Duration(reusCacheMax-i) * time.Millisecond)
+		if i == 0 {
+			at = now.Add(-reusCacheTTL - time.Minute) // expired
+		}
+		reusStopCache.entries[fmt.Sprintf("L99|%d", i)] = reusCacheEntry{at: at, mins: 1, live: true}
+	}
+	reusStopCache.mu.Unlock()
+
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 2}`)),
+		}, nil
+	}
+	if m, live := fetchReusStopETA(ctx, "L10", "700", now); !live || m != 2 {
+		t.Fatalf("eviction insert 1 = (%d, %v), want (2, true)", m, live)
+	}
+	reusStopCache.mu.Lock()
+	_, expiredStillPresent := reusStopCache.entries["L99|0"]
+	sizeAfterExpired := len(reusStopCache.entries)
+	reusStopCache.mu.Unlock()
+	if expiredStillPresent {
+		t.Error("expected expired entry L99|0 to be evicted")
+	}
+	if sizeAfterExpired > reusCacheMax {
+		t.Errorf("cache size %d exceeded reusCacheMax %d", sizeAfterExpired, reusCacheMax)
+	}
+
+	// Now all reusCacheMax entries are fresh; inserting another must evict the oldest (L99|1).
+	if m, live := fetchReusStopETA(ctx, "L10", "701", now); !live || m != 2 {
+		t.Fatalf("eviction insert 2 = (%d, %v), want (2, true)", m, live)
+	}
+	reusStopCache.mu.Lock()
+	_, oldestStillPresent := reusStopCache.entries["L99|1"]
+	sizeAfterOldest := len(reusStopCache.entries)
+	reusStopCache.mu.Unlock()
+	if oldestStillPresent {
+		t.Error("expected oldest fresh entry L99|1 to be evicted")
+	}
+	if sizeAfterOldest > reusCacheMax {
+		t.Errorf("cache size %d exceeded reusCacheMax %d", sizeAfterOldest, reusCacheMax)
+	}
+}
+
+func TestReusLiveDeparturesAndFallback(t *testing.T) {
+	resetReusStateForTest(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 15, 0, 0, madrid)
+	stop := rtLineStop{ID: "REU_042", Name: "Oques", Lat: 41.155, Lon: 1.105}
+
+	var calls atomic.Int32
+	var body string
+	status := http.StatusOK
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{
+			StatusCode: status,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+
+	// Disabled env gate returns nil without HTTP calls.
+	t.Setenv("ARRIBO_REUS", "0")
+	if got := reusLiveDepartures(ctx, stop, "L10", "0", now); got != nil {
+		t.Fatalf("expected nil when ARRIBO_REUS=0, got %s", toJSON(got))
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 HTTP calls when disabled, got %d", calls.Load())
+	}
+
+	// Enabled with live numeric ETA returns departure board.
+	t.Setenv("ARRIBO_REUS", "1")
+	body = `{"timetoarrival": 4}`
+	got := reusLiveDepartures(ctx, stop, "L10", "0", now)
+	if got == nil {
+		t.Fatal("expected live Reus departures, got nil")
+	}
+	if got.Str("source") != "reus_amersam_unofficial" || got.Get("unofficial") != true || got.Str("attribution") != reusAttribution {
+		t.Errorf("unexpected response metadata: %s", toJSON(got))
+	}
+	deps := got.Arr("departures")
+	if len(deps) < 1 || deps[0].(*Obj).Num("minutesAway") != 4 || deps[0].(*Obj).Get("isRealTime") != true {
+		t.Errorf("unexpected departures: %s", toJSON(deps))
+	}
+
+	// CONSULTEU HORARI returns nil so caller falls back to GTFS timetable.
+	stop2 := rtLineStop{ID: "REU_043", Name: "Pl. Llibertat", Lat: 41.156, Lon: 1.108}
+	body = `{"timetoarrival": "CONSULTEU HORARI"}`
+	if fallback := reusLiveDepartures(ctx, stop2, "L10", "0", now); fallback != nil {
+		t.Fatalf("expected nil fallback for CONSULTEU HORARI, got %s", toJSON(fallback))
+	}
+
+	// Upstream HTTP 500 returns nil so caller falls back to GTFS timetable.
+	stop3 := rtLineStop{ID: "REU_044", Name: "Estació", Lat: 41.158, Lon: 1.110}
+	status = http.StatusInternalServerError
+	body = "error"
+	if fallback := reusLiveDepartures(ctx, stop3, "L10", "0", now); fallback != nil {
+		t.Fatalf("expected nil fallback for HTTP 500, got %s", toJSON(fallback))
+	}
+}
+
+func TestReusBusLineBusesAndAllVehicles(t *testing.T) {
+	resetReusStateForTest(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 30, 0, 0, madrid)
+
+	op := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "L10", Name: "Montserrat - Barri Gaudí", Color: "#c8102e"}},
+		Profiles: map[string]*rtLineProfile{
+			"L10": {
+				Code: "L10",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Barri Gaudí",
+					Stops: []rtLineStop{
+						{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
+						{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
+						{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
+					},
+				}},
+			},
+		},
+	}
+
+	var calls atomic.Int32
+	status := http.StatusOK
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if status != http.StatusOK {
+			return &http.Response{
+				StatusCode: status,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("fail")),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 3}`)),
+		}, nil
+	})
+
+	t.Setenv("ARRIBO_REUS", "0")
+	if got := reusBusLineBuses(ctx, op, "L10", "0", now); len(got) != 0 {
+		t.Fatalf("expected empty when disabled, got %d", len(got))
+	}
+
+	t.Setenv("ARRIBO_REUS", "1")
+	if got := reusBusLineBuses(ctx, nil, "L10", "0", now); len(got) != 0 {
+		t.Fatalf("expected empty for nil op, got %d", len(got))
+	}
+	if got := reusBusLineBuses(ctx, op, "L99", "0", now); len(got) != 0 {
+		t.Fatalf("expected empty for unknown line, got %d", len(got))
+	}
+
+	// Happy path populates reusLineCache; second call hits cache with 0 extra HTTP requests.
+	buses := reusBusLineBuses(ctx, op, "L10", "0", now)
+	if len(buses) == 0 {
+		t.Fatal("expected at least 1 estimated Reus bus")
+	}
+	firstCalls := calls.Load()
+	if firstCalls == 0 {
+		t.Fatal("expected HTTP calls to sample stops")
+	}
+	cached := reusBusLineBuses(ctx, op, "L10", "0", now.Add(5*time.Second))
+	if len(cached) != len(buses) || calls.Load() != firstCalls {
+		t.Fatalf("expected cached line buses (%d == %d) with no new HTTP calls (%d == %d)", len(cached), len(buses), calls.Load(), firstCalls)
+	}
+
+	// Pre-fill reusLineCache to reusLineCacheMax and verify eviction on upstream failure fallback.
+	reusStopCache.mu.Lock()
+	reusStopCache.entries = map[string]reusCacheEntry{}
+	reusStopCache.mu.Unlock()
+	reusLineCache.mu.Lock()
+	reusLineCache.entries = make(map[string]reusLineCacheEntry, reusLineCacheMax)
+	for i := 0; i < reusLineCacheMax; i++ {
+		reusLineCache.entries[fmt.Sprintf("OLD%d\x00both", i)] = reusLineCacheEntry{at: now, buses: nil}
+	}
+	reusLineCache.mu.Unlock()
+
+	status = http.StatusServiceUnavailable
+	empty := reusBusLineBuses(ctx, op, "L10", "both", now)
+	if len(empty) != 0 {
+		t.Fatalf("expected empty fallback on HTTP 503, got %d", len(empty))
+	}
+	reusLineCache.mu.Lock()
+	lineCacheSize := len(reusLineCache.entries)
+	reusLineCache.mu.Unlock()
+	if lineCacheSize != 1 {
+		t.Errorf("expected full reusLineCache to reset to 1 entry, got %d", lineCacheSize)
+	}
+
+	// reusAllVehicles: nil, stale, and fresh with/without bbox.
+	if got := reusAllVehicles(now, nil); got != nil {
+		t.Fatalf("expected nil when reusFleetLive is empty, got %v", got)
+	}
+	v1 := O("id", "REUS_1", "lat", 41.155, "lon", 1.105)
+	v2 := O("id", "REUS_2", "lat", 41.200, "lon", 1.200)
+	reusFleetLive.Store(&reusFleetSnap{at: now.Add(-reusLineMaxAge - time.Minute), vehicles: []*Obj{v1}})
+	if got := reusAllVehicles(now, nil); got != nil {
+		t.Fatalf("expected nil for stale snapshot, got %v", got)
+	}
+	reusFleetLive.Store(&reusFleetSnap{at: now, vehicles: []*Obj{v1, v2}})
+	if got := reusAllVehicles(now, nil); len(got) != 2 {
+		t.Fatalf("expected 2 vehicles without bbox, got %d", len(got))
+	}
+	box := &trainBox{minLat: 41.14, maxLat: 41.17, minLon: 1.09, maxLon: 1.12}
+	if got := reusAllVehicles(now, box); len(got) != 1 || got[0].(*Obj).Str("id") != "REUS_1" {
+		t.Fatalf("expected only REUS_1 inside bbox, got %v", got)
 	}
 }

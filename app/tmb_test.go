@@ -2,7 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -282,5 +288,446 @@ func TestTmbBusEstimateLinePositions(t *testing.T) {
 	idxs := tmbSampleStopIndices(30, 6)
 	if len(idxs) != 6 || idxs[0] < 1 || idxs[len(idxs)-1] != 29 {
 		t.Fatalf("unexpected sample indices for 30 stops: %v", idxs)
+	}
+}
+
+func resetTmbStateForTest(t *testing.T) {
+	t.Helper()
+	clearCaches := func() {
+		tmbBusCache.mu.Lock()
+		tmbBusCache.entries = map[string]tmbBusCacheEntry{}
+		tmbBusCache.negUntil = map[string]time.Time{}
+		tmbBusCache.inflight = map[string]chan struct{}{}
+		tmbBusCache.mu.Unlock()
+		tmbBusLineCache.mu.Lock()
+		tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
+		tmbBusLineCache.mu.Unlock()
+		tmbErrLog.Store(0)
+	}
+	origTransport := rtHTTP.Transport
+	origMetro := tmbMetroLive.Swap(nil)
+	clearCaches()
+	t.Cleanup(func() {
+		rtHTTP.Transport = origTransport
+		tmbMetroLive.Store(origMetro)
+		clearCaches()
+	})
+}
+
+func TestPollTmbMetroOffline(t *testing.T) {
+	resetTmbStateForTest(t)
+	ctx := context.Background()
+
+	var calls atomic.Int32
+	var handler func(*http.Request) (*http.Response, error)
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return handler(r)
+	})
+
+	// 1. Empty tmbMetroURL is a no-op.
+	pEmpty := &rtPoller{src: rtSource{AgencyID: tmbAgencyID}}
+	if err := pEmpty.pollTmbMetro(ctx); err != nil || calls.Load() != 0 {
+		t.Fatalf("empty URL: err=%v calls=%d", err, calls.Load())
+	}
+
+	p := &rtPoller{src: rtSource{
+		AgencyID:    tmbAgencyID,
+		tmbMetroURL: tmbAuthedURL(tmbBaseURL, "/itransit/metro/estacions", "test-id", "test-key"),
+	}}
+
+	// 2. HTTP 200 stores fresh snapshot in tmbMetroLive.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{
+				"timestamp": 1795554000000,
+				"linies": [{
+					"nom_linia": "L1",
+					"estacions": [{
+						"codi_estacio": 111,
+						"codi_via": 1,
+						"id_sentit": 1,
+						"linies_trajectes": [{
+							"nom_linia": "L1",
+							"desti_trajecte": "Fondo",
+							"propers_trens": [{"temps_arribada": 1795554120000, "codi_servei": "103"}]
+						}]
+					}]
+				}]
+			}`)),
+		}, nil
+	}
+	if err := p.pollTmbMetro(ctx); err != nil {
+		t.Fatalf("pollTmbMetro HTTP 200 failed: %v", err)
+	}
+	snap := tmbMetroLive.Load()
+	if snap == nil || len(snap.ByLineStation["L1\x00111"]) != 1 {
+		t.Fatalf("expected stored metro snapshot, got %+v", snap)
+	}
+
+	// 3. HTTP 503 returns *upstreamHTTPError and preserves previous snapshot.
+	handler = func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Retry-After", "20")
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader("unavailable")),
+		}, nil
+	}
+	err := p.pollTmbMetro(ctx)
+	var httpErr *upstreamHTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("HTTP 503 err = %v, want *upstreamHTTPError(503)", err)
+	}
+	if tmbMetroLive.Load() != snap {
+		t.Error("expected previous snapshot preserved on HTTP 503")
+	}
+
+	// 4. Transport error returns error.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("synthetic tls timeout")
+	}
+	if err := p.pollTmbMetro(ctx); err == nil {
+		t.Fatal("expected error on transport failure")
+	}
+
+	// 5. Malformed JSON returns error.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{bad-json`)),
+		}, nil
+	}
+	if err := p.pollTmbMetro(ctx); err == nil {
+		t.Fatal("expected error on malformed JSON")
+	}
+}
+
+func TestFetchTmbBusStopFaultsCacheCoalescingAndAmb(t *testing.T) {
+	resetTmbStateForTest(t)
+	ctx := context.Background()
+	now := time.UnixMilli(1795554000000)
+
+	var calls atomic.Int32
+	var handler func(*http.Request) (*http.Response, error)
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return handler(r)
+	})
+
+	// 1. Missing credentials or empty stopCode makes 0 HTTP calls.
+	t.Setenv("ARRIBO_TMB", "0")
+	t.Setenv("TMB_APP_ID", "id")
+	t.Setenv("TMB_APP_KEY", "key")
+	if _, _, ok := fetchTmbBusStop(ctx, "108", now); ok || calls.Load() != 0 {
+		t.Fatalf("disabled gate: ok=%v calls=%d", ok, calls.Load())
+	}
+	t.Setenv("ARRIBO_TMB", "1")
+	if _, _, ok := fetchTmbBusStop(ctx, "", now); ok || calls.Load() != 0 {
+		t.Fatalf("empty stopCode: ok=%v calls=%d", ok, calls.Load())
+	}
+
+	busAndAmbBody := `{
+		"timestamp": 1795554000000,
+		"parades": [{
+			"codi_parada": "108",
+			"linies_trajectes": [
+				{
+					"transit_namespace": "bus",
+					"nom_linia": "109",
+					"id_sentit": 1,
+					"desti_trajecte": "Polígon Zona Franca",
+					"propers_busos": [{"temps_arribada": 1795554180000, "id_bus": 1825, "info_bus": {"accessibilitat": {"estat_rampa": "SENSE_INCIDENCIA"}}}]
+				},
+				{
+					"transit_namespace": "amb",
+					"nom_linia": "L95",
+					"id_sentit": 1,
+					"desti_trajecte": "Castelldefels",
+					"propers_busos": [{"temps_arribada": 1795554240000, "id_bus": 999}]
+				}
+			]
+		}]
+	}`
+
+	// 2. ARRIBO_AMB=1 drops transit_namespace="amb", caches result, and re-fetches after TTL.
+	t.Setenv("ARRIBO_AMB", "1")
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(busAndAmbBody)),
+		}, nil
+	}
+	arr, _, ok := fetchTmbBusStop(ctx, "108", now)
+	if !ok || len(arr) != 1 || arr[0].Line != "109" {
+		t.Fatalf("ARRIBO_AMB=1: ok=%v arr=%+v", ok, arr)
+	}
+	// Cache hit within tmbBusCacheTTL.
+	if arr2, _, ok2 := fetchTmbBusStop(ctx, "108", now.Add(5*time.Second)); !ok2 || len(arr2) != 1 || calls.Load() != 1 {
+		t.Fatalf("expected cache hit (ok=%v len=%d calls=%d)", ok2, len(arr2), calls.Load())
+	}
+	// ARRIBO_AMB=0 after TTL expiry keeps both bus and amb arrivals.
+	t.Setenv("ARRIBO_AMB", "0")
+	arrBoth, _, okBoth := fetchTmbBusStop(ctx, "108", now.Add(tmbBusCacheTTL+time.Second))
+	if !okBoth || len(arrBoth) != 2 || calls.Load() != 2 {
+		t.Fatalf("ARRIBO_AMB=0 post-TTL: ok=%v len=%d calls=%d", okBoth, len(arrBoth), calls.Load())
+	}
+
+	// 3. HTTP 500 sets negUntil negative cache for tmbBusNegTTL.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("server error")),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "201", now); ok {
+		t.Fatal("expected false on HTTP 500")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "201", now.Add(5*time.Second)); ok || calls.Load() != 1 {
+		t.Fatalf("expected negUntil cache to suppress retry (ok=%v calls=%d)", ok, calls.Load())
+	}
+	// After tmbBusNegTTL expires, retry hits server again and succeeds.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(busAndAmbBody)),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "201", now.Add(tmbBusNegTTL+time.Second)); !ok || calls.Load() != 2 {
+		t.Fatalf("expected retry after negUntil expiry to succeed (ok=%v calls=%d)", ok, calls.Load())
+	}
+
+	// 4. Malformed JSON sets negUntil.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{not-json`)),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "202", now); ok {
+		t.Fatal("expected false on malformed JSON")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "202", now.Add(5*time.Second)); ok || calls.Load() != 1 {
+		t.Fatalf("expected malformed JSON negUntil suppression (ok=%v calls=%d)", ok, calls.Load())
+	}
+
+	// 5. Transport error sets negUntil.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("synthetic dial error")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "203", now); ok {
+		t.Fatal("expected false on transport error")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "203", now.Add(5*time.Second)); ok || calls.Load() != 1 {
+		t.Fatalf("expected transport error negUntil suppression (ok=%v calls=%d)", ok, calls.Load())
+	}
+
+	// 6. Concurrent inflight coalescing: 8 goroutines -> 1 upstream HTTP request.
+	calls.Store(0)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Setenv("ARRIBO_AMB", "1")
+	handler = func(r *http.Request) (*http.Response, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(busAndAmbBody)),
+		}, nil
+	}
+	const callers = 8
+	var wg sync.WaitGroup
+	var okCount atomic.Int32
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, _, ok := fetchTmbBusStop(ctx, "300", now)
+			if ok && len(got) == 1 && got[0].Line == "109" {
+				okCount.Add(1)
+			}
+		}()
+	}
+	<-started
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("expected inflight coalescing to issue 1 HTTP request, got %d", calls.Load())
+	}
+	if okCount.Load() != callers {
+		t.Fatalf("expected all %d callers to receive shared result, got %d", callers, okCount.Load())
+	}
+
+	// 7. Cache eviction at tmbBusCacheMaxSize (expired first, then oldest fresh).
+	tmbBusCache.mu.Lock()
+	tmbBusCache.entries = make(map[string]tmbBusCacheEntry, tmbBusCacheMaxSize)
+	for i := 0; i < tmbBusCacheMaxSize; i++ {
+		ts := now.Add(-time.Duration(tmbBusCacheMaxSize-i) * time.Millisecond)
+		if i == 0 {
+			ts = now.Add(-tmbBusCacheTTL - time.Minute)
+		}
+		tmbBusCache.entries[fmt.Sprintf("ST%d", i)] = tmbBusCacheEntry{at: ts}
+	}
+	tmbBusCache.mu.Unlock()
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(busAndAmbBody)),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "NEW1", now); !ok {
+		t.Fatal("expected eviction insert 1 to succeed")
+	}
+	tmbBusCache.mu.Lock()
+	_, expiredStillThere := tmbBusCache.entries["ST0"]
+	tmbBusCache.mu.Unlock()
+	if expiredStillThere {
+		t.Error("expected expired entry ST0 evicted")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "NEW2", now); !ok {
+		t.Fatal("expected eviction insert 2 to succeed")
+	}
+	tmbBusCache.mu.Lock()
+	_, oldestStillThere := tmbBusCache.entries["ST1"]
+	cacheLen := len(tmbBusCache.entries)
+	tmbBusCache.mu.Unlock()
+	if oldestStillThere {
+		t.Error("expected oldest fresh entry ST1 evicted")
+	}
+	if cacheLen > tmbBusCacheMaxSize {
+		t.Errorf("tmbBusCache len %d > %d", cacheLen, tmbBusCacheMaxSize)
+	}
+}
+
+func TestTmbLiveDeparturesBusBranchAndLineBuses(t *testing.T) {
+	resetTmbStateForTest(t)
+	t.Setenv("ARRIBO_TMB", "1")
+	t.Setenv("TMB_APP_ID", "id")
+	t.Setenv("TMB_APP_KEY", "key")
+	t.Setenv("ARRIBO_AMB", "1")
+
+	ctx := context.Background()
+	now := time.UnixMilli(1795554000000)
+
+	var calls atomic.Int32
+	status := http.StatusOK
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if status != http.StatusOK {
+			return &http.Response{
+				StatusCode: status,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("error")),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{
+				"timestamp": 1795554000000,
+				"parades": [{
+					"codi_parada": "108",
+					"linies_trajectes": [{
+						"transit_namespace": "bus",
+						"nom_linia": "H10",
+						"id_sentit": 1,
+						"desti_trajecte": "Olímpic de Badalona",
+						"propers_busos": [{"temps_arribada": 1795554180000, "id_bus": 1825, "info_bus": {"accessibilitat": {"estat_rampa": "SENSE_INCIDENCIA"}}}]
+					}]
+				}]
+			}`)),
+		}, nil
+	})
+
+	// 1. tmbLiveDepartures bus branch returns filtered live departures.
+	busStop := rtLineStop{ID: "2.108.680249", Name: "Mallorca - Viladomat", Lat: 41.385, Lon: 2.150}
+	res := tmbLiveDepartures(ctx, busStop, "H10", "0", now)
+	if res == nil {
+		t.Fatal("expected live TMB bus departures, got nil")
+	}
+	deps := res.Arr("departures")
+	if len(deps) != 1 || deps[0].(*Obj).Str("vehicleId") != "1825" || deps[0].(*Obj).Get("wheelchairAccessible") != true {
+		t.Errorf("unexpected TMB bus departures: %s", toJSON(deps))
+	}
+	// Unmatched line returns nil (GTFS fallback).
+	if fallback := tmbLiveDepartures(ctx, busStop, "V15", "0", now); fallback != nil {
+		t.Fatalf("expected nil fallback for unmatched line, got %s", toJSON(fallback))
+	}
+	// Unknown stop format returns nil.
+	if fallback := tmbLiveDepartures(ctx, rtLineStop{ID: "invalid"}, "H10", "0", now); fallback != nil {
+		t.Fatalf("expected nil for invalid stop ID, got %s", toJSON(fallback))
+	}
+
+	// 2. tmbBusLineBuses samples stops, returns estimated buses, and caches per line.
+	op := &rtCatalogOp{
+		AgencyID: tmbAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "H10", Name: "Pl. Sants - Olímpic", Color: "#0072CE"}},
+		Profiles: map[string]*rtLineProfile{
+			"H10": {
+				Code: "H10",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Olímpic de Badalona",
+					Stops: []rtLineStop{
+						{ID: "2.100", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135},
+						{ID: "2.108", Name: "Mallorca - Viladomat", Lat: 41.385, Lon: 2.150},
+						{ID: "2.109", Name: "València - Balmes", Lat: 41.392, Lon: 2.162},
+					},
+				}},
+			},
+		},
+	}
+	if got := tmbBusLineBuses(ctx, nil, "H10", "0", now); len(got) != 0 {
+		t.Fatalf("expected empty for nil op, got %d", len(got))
+	}
+	buses := tmbBusLineBuses(ctx, op, "H10", "0", now)
+	if len(buses) != 1 || buses[0].(*Obj).Str("vehicleId") != "1825" {
+		t.Fatalf("expected 1 estimated H10 bus, got %s", toJSON(buses))
+	}
+	callsAfterFirst := calls.Load()
+	cached := tmbBusLineBuses(ctx, op, "H10", "0", now.Add(5*time.Second))
+	if len(cached) != 1 || calls.Load() != callsAfterFirst {
+		t.Fatalf("expected cached line buses with no new HTTP calls (%d == %d)", calls.Load(), callsAfterFirst)
+	}
+
+	// 3. Eviction at tmbBusLineCacheMax + upstream HTTP 503 fallback.
+	tmbBusCache.mu.Lock()
+	tmbBusCache.entries = map[string]tmbBusCacheEntry{}
+	tmbBusCache.negUntil = map[string]time.Time{}
+	tmbBusCache.mu.Unlock()
+	tmbBusLineCache.mu.Lock()
+	tmbBusLineCache.entries = make(map[string]tmbBusLineCacheEntry, tmbBusLineCacheMax)
+	for i := 0; i < tmbBusLineCacheMax; i++ {
+		tmbBusLineCache.entries[fmt.Sprintf("L%d\x00both", i)] = tmbBusLineCacheEntry{at: now}
+	}
+	tmbBusLineCache.mu.Unlock()
+	status = http.StatusServiceUnavailable
+	empty := tmbBusLineBuses(ctx, op, "H10", "both", now)
+	if len(empty) != 0 {
+		t.Fatalf("expected empty fallback on HTTP 503, got %d", len(empty))
+	}
+	tmbBusLineCache.mu.Lock()
+	lineCacheLen := len(tmbBusLineCache.entries)
+	tmbBusLineCache.mu.Unlock()
+	if lineCacheLen != 1 {
+		t.Errorf("expected full tmbBusLineCache to reset to 1 entry, got %d", lineCacheLen)
 	}
 }
