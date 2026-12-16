@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -439,4 +443,331 @@ func TestMovLiveRateLimitAndBackoffHysteresis(t *testing.T) {
 	if p.backoff != 0 || p.minGap != movMinGap {
 		t.Fatalf("expected backoff=0 and minGap=%v after quiet hysteresis, got backoff=%v minGap=%v", movMinGap, p.backoff, p.minGap)
 	}
+}
+
+func TestMovVallesFetchStaticPathFallbackUpstreamGuard(t *testing.T) {
+	prevLive := movLive.Swap(nil)
+	t.Cleanup(func() { movLive.Store(prevLive) })
+	resetMovNapStopCache(t)
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	randVal := 0.5
+	guard := &upstreamBackoff{
+		entries: map[string]*upstreamBackoffEntry{},
+		nowFn:   func() time.Time { return now },
+		randFn:  func() float64 { return randVal },
+	}
+	prevGuard := upstreamGuard
+	upstreamGuard = guard
+	t.Cleanup(func() { upstreamGuard = prevGuard })
+
+	backoffKey := "movnap:" + upstreamHostKey(movBase)
+	var hits atomic.Int32
+
+	// 1. HTTP 429 with HTTP-date Retry-After (+150s).
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		h := http.Header{}
+		h.Set("Retry-After", now.Add(150*time.Second).Format(http.TimeFormat))
+		return movResp(http.StatusTooManyRequests, "rate limited", h), nil
+	}))
+	before := time.Now()
+	_, err := movVallesFetchStaticPath(context.Background(), "/es/moventis/ca/lines")
+	if !errors.Is(err, errMovRateLimited) {
+		t.Fatalf("429 HTTP-date: expected errMovRateLimited, got %v", err)
+	}
+	status, ra, hasRA := upstreamErrorMeta(err)
+	if status != http.StatusTooManyRequests || !hasRA || ra != 150*time.Second {
+		t.Fatalf("429 HTTP-date meta = (%d, %v, %v), want (429, 150s, true)", status, ra, hasRA)
+	}
+	if rem := guard.cooldownRemaining(backoffKey); rem != 150*time.Second {
+		t.Fatalf("429 HTTP-date cooldownRemaining = %v, want 150s", rem)
+	}
+	movNapStopCache.mu.Lock()
+	untilDelta := movNapStopCache.until.Sub(before)
+	movNapStopCache.mu.Unlock()
+	if untilDelta < 149*time.Second || untilDelta > 155*time.Second {
+		t.Fatalf("429 HTTP-date movNapStopCache.until delta = %v, want ~150s", untilDelta)
+	}
+
+	// 2. Active cooldown short-circuits before sleeping or issuing HTTP requests.
+	_, err = movVallesFetchStaticPath(context.Background(), "/es/moventis/ca/lines")
+	if !errors.Is(err, errMovRateLimited) {
+		t.Fatalf("cooldown short-circuit: expected errMovRateLimited, got %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("cooldown short-circuit issued HTTP request: hits=%d, want 1", hits.Load())
+	}
+
+	// 3. HTTP 429 with delta-seconds Retry-After (120s) after cooldown expires.
+	now = now.Add(151 * time.Second)
+	movNapStopCache.mu.Lock()
+	movNapStopCache.until = time.Time{}
+	movNapStopCache.mu.Unlock()
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		h := http.Header{}
+		h.Set("Retry-After", "120")
+		return movResp(http.StatusTooManyRequests, "rate limited", h), nil
+	}))
+	_, err = movVallesFetchStaticPath(context.Background(), "/es/moventis/ca/lines")
+	if !errors.Is(err, errMovRateLimited) {
+		t.Fatalf("429 delta-seconds: expected errMovRateLimited, got %v", err)
+	}
+	status, ra, hasRA = upstreamErrorMeta(err)
+	if status != http.StatusTooManyRequests || !hasRA || ra != 120*time.Second {
+		t.Fatalf("429 delta-seconds meta = (%d, %v, %v), want (429, 120s, true)", status, ra, hasRA)
+	}
+	if rem := guard.cooldownRemaining(backoffKey); rem != 120*time.Second {
+		t.Fatalf("429 delta-seconds cooldownRemaining = %v, want 120s", rem)
+	}
+
+	// 4. HTTP 503 exponential backoff across consecutive failures.
+	guard.resetAll()
+	movNapStopCache.mu.Lock()
+	movNapStopCache.until = time.Time{}
+	movNapStopCache.mu.Unlock()
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return movResp(http.StatusServiceUnavailable, "unavailable", nil), nil
+	}))
+	// Attempt 1: Base=60s, Min=30s, rand=0.5 -> 45s.
+	_, err = movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261216")
+	if !isUpstreamRetryableError(err) || errors.Is(err, errMovRateLimited) {
+		t.Fatalf("503 attempt 1: expected retryable upstreamHTTPError (not errMovRateLimited), got %v", err)
+	}
+	if rem := guard.cooldownRemaining(backoffKey); rem != 45*time.Second {
+		t.Fatalf("503 attempt 1 cooldownRemaining = %v, want 45s", rem)
+	}
+
+	// Attempt 2 after cooldown expires: exp=120s, Min=30s, rand=0.5 -> 75s.
+	now = now.Add(46 * time.Second)
+	movNapStopCache.mu.Lock()
+	movNapStopCache.until = time.Time{}
+	movNapStopCache.mu.Unlock()
+	_, err = movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261216")
+	if !isUpstreamRetryableError(err) {
+		t.Fatalf("503 attempt 2: expected retryable upstreamHTTPError, got %v", err)
+	}
+	if rem := guard.cooldownRemaining(backoffKey); rem != 75*time.Second {
+		t.Fatalf("503 attempt 2 cooldownRemaining = %v, want 75s", rem)
+	}
+
+	// 5. HTTP 200 resets upstreamGuard attempt counter.
+	now = now.Add(76 * time.Second)
+	movNapStopCache.mu.Lock()
+	movNapStopCache.until = time.Time{}
+	movNapStopCache.mu.Unlock()
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return movResp(http.StatusOK, `[]`, nil), nil
+	}))
+	body, err := movVallesFetchStaticPath(context.Background(), "/es/moventis/ca/lines")
+	if err != nil || string(body) != `[]` {
+		t.Fatalf("200 reset: body=%q err=%v", string(body), err)
+	}
+	if guard.inCooldown(backoffKey) {
+		t.Fatalf("200 reset: expected cooldown cleared")
+	}
+	// Next 503 should start back at attempt 1 (45s), not attempt 3 (135s).
+	movNapStopCache.mu.Lock()
+	movNapStopCache.until = time.Time{}
+	movNapStopCache.mu.Unlock()
+	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return movResp(http.StatusServiceUnavailable, "unavailable", nil), nil
+	}))
+	_, err = movVallesFetchStaticPath(context.Background(), "/api/json/GetTrayectos/297/20261216")
+	if !isUpstreamRetryableError(err) {
+		t.Fatalf("post-200 503: expected retryable error, got %v", err)
+	}
+	if rem := guard.cooldownRemaining(backoffKey); rem != 45*time.Second {
+		t.Fatalf("post-200 503 cooldownRemaining = %v, want 45s (reset to attempt 1)", rem)
+	}
+}
+
+func TestRefreshMovVallesStaticAbortsOnThrottleAndRetryableErrors(t *testing.T) {
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevLive := movLive.Load()
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+	})
+
+	makePrev := func() *movStatic {
+		return &movStatic{
+			FetchedAt: time.Now().Add(-25 * time.Hour), // stale so refresh attempts GetTrayectos
+			Lines: map[int]movLine{
+				297: {ID: 297, Code: "e1", Name: "BARCELONA - SABADELL"},
+				298: {ID: 298, Code: "e2.1", Name: "BARCELONA - TERRASSA"},
+				178: {ID: 178, Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
+			},
+			Routes: map[int][]movRoute{
+				297: {{LineID: 297, Trayecto: 1, Desc: "OLD e1", Stops: []movStop{{ID: 1, Name: "A", Lat: 41.4, Lon: 2.1}, {ID: 2, Name: "B", Lat: 41.5, Lon: 2.1}}}},
+				298: {{LineID: 298, Trayecto: 1, Desc: "OLD e2.1", Stops: []movStop{{ID: 3, Name: "C", Lat: 41.4, Lon: 2.0}, {ID: 4, Name: "D", Lat: 41.5, Lon: 2.0}}}},
+				178: {{LineID: 178, Trayecto: 1, Desc: "OLD 120", Stops: []movStop{{ID: 5, Name: "E", Lat: 41.6, Lon: 0.6}, {ID: 6, Name: "F", Lat: 41.5, Lon: 0.7}}}},
+			},
+		}
+	}
+
+	const validLinesJSON = `[{"ID_LINEA":"297","COD_LINEA":"e1","DESC_LINEA":"BARCELONA - SABADELL","COLOR":"#0A8BA0","TEXT_COLOR":"#FFFFFF"}]`
+	const throttledLinesJSON = `[{"ID_LINEA":"A","COD_LINEA":"A","DESC_LINEA":"A"}]`
+	const validRouteJSON = `[{"ID_TRAYECTO":1,"DESC_TRAYECTO":"NEW e1","PRINCIPAL":"S","SENTIDO":"I","TrayectosDet":[{"ID_TRAYECTO":1,"SECUENCIA":1,"NKM_ORIGEN":0,"Parada":{"ID_PARADA":12839,"DESC_PARADA":"Fabra i Puig","LATITUD":41.430,"LONGITUD":2.183}},{"ID_TRAYECTO":1,"SECUENCIA":2,"NKM_ORIGEN":16,"Parada":{"ID_PARADA":12840,"DESC_PARADA":"Sabadell Centre","LATITUD":41.546,"LONGITUD":2.108}}]}]`
+
+	t.Run("lines_throttled_movLive_nil", func(t *testing.T) {
+		movLive.Store(nil)
+		resetMovNapStopCache(t)
+		upstreamGuard.resetAll()
+		t.Cleanup(upstreamGuard.resetAll)
+
+		prev := makePrev()
+		var routeCalls int
+		before := time.Now()
+		got := refreshMovVallesStatic(context.Background(), filepath.Join(t.TempDir(), "c.json"), prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(throttledLinesJSON), nil
+			}
+			routeCalls++
+			return []byte(validRouteJSON), nil
+		})
+		if got != prev {
+			t.Fatalf("expected prev returned unchanged on throttled /lines")
+		}
+		if routeCalls != 0 {
+			t.Fatalf("expected 0 GetTrayectos calls after throttled /lines, got %d", routeCalls)
+		}
+		backoffKey := "movnap:" + upstreamHostKey(movBase)
+		if !upstreamGuard.inCooldown(backoffKey) {
+			t.Fatalf("expected upstreamGuard cooldown recorded when movLive is nil")
+		}
+		movNapStopCache.mu.Lock()
+		untilDelta := movNapStopCache.until.Sub(before)
+		movNapStopCache.mu.Unlock()
+		if untilDelta < movBackoffMin/2-time.Second {
+			t.Fatalf("expected movNapStopCache.until extended on throttle, got delta=%v", untilDelta)
+		}
+	})
+
+	t.Run("lines_throttled_movLive_non_nil", func(t *testing.T) {
+		p := &movPoller{minGap: movMinGap}
+		movLive.Store(p)
+		prev := makePrev()
+		var routeCalls int
+		got := refreshMovVallesStatic(context.Background(), filepath.Join(t.TempDir(), "c.json"), prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(throttledLinesJSON), nil
+			}
+			routeCalls++
+			return []byte(validRouteJSON), nil
+		})
+		if got != prev {
+			t.Fatalf("expected prev returned unchanged on throttled /lines")
+		}
+		if routeCalls != 0 {
+			t.Fatalf("expected 0 GetTrayectos calls after throttled /lines, got %d", routeCalls)
+		}
+		if p.stats.Throttled != 1 || p.backoff != movBackoffMin {
+			t.Fatalf("expected p.throttled() called: throttled=%d backoff=%v", p.stats.Throttled, p.backoff)
+		}
+	})
+
+	t.Run("lines_fetch_429_and_503_abort", func(t *testing.T) {
+		movLive.Store(nil)
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{"rate_limited", fmt.Errorf("%w: %w", errMovRateLimited, &upstreamHTTPError{StatusCode: http.StatusTooManyRequests})},
+			{"http_503", &upstreamHTTPError{StatusCode: http.StatusServiceUnavailable}},
+			{"throttled", errMovThrottled},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				prev := makePrev()
+				var routeCalls int
+				got := refreshMovVallesStatic(context.Background(), filepath.Join(t.TempDir(), "c.json"), prev, func(_ context.Context, path string) ([]byte, error) {
+					if path == "/es/moventis/ca/lines" {
+						return nil, tc.err
+					}
+					routeCalls++
+					return []byte(validRouteJSON), nil
+				})
+				if got != prev {
+					t.Fatalf("expected prev returned unchanged on /lines error %v", tc.err)
+				}
+				if routeCalls != 0 {
+					t.Fatalf("expected 0 GetTrayectos calls, got %d", routeCalls)
+				}
+			})
+		}
+	})
+
+	t.Run("mid_loop_abort_zero_loaded_returns_prev", func(t *testing.T) {
+		movLive.Store(nil)
+		prev := makePrev()
+		var routeCalls int
+		cachePath := filepath.Join(t.TempDir(), "c.json")
+		got := refreshMovVallesStatic(context.Background(), cachePath, prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(validLinesJSON), nil
+			}
+			routeCalls++
+			return nil, fmt.Errorf("%w: %w", errMovRateLimited, &upstreamHTTPError{StatusCode: http.StatusTooManyRequests})
+		})
+		if got != prev {
+			t.Fatalf("expected prev returned when 0 new routes loaded before 429 abort")
+		}
+		if routeCalls != 1 {
+			t.Fatalf("expected loop to abort after 1 GetTrayectos call, got %d", routeCalls)
+		}
+		if loadMovVallesStaticCache(cachePath) != nil {
+			t.Fatalf("expected cache not overwritten when 0 new routes loaded")
+		}
+	})
+
+	t.Run("mid_loop_abort_partial_load_preserves_prev_routes", func(t *testing.T) {
+		movLive.Store(nil)
+		prev := makePrev()
+		var routeCalls int
+		cachePath := filepath.Join(t.TempDir(), "c.json")
+		got := refreshMovVallesStatic(context.Background(), cachePath, prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(validLinesJSON), nil
+			}
+			routeCalls++
+			if routeCalls == 1 {
+				return []byte(validRouteJSON), nil
+			}
+			return nil, &upstreamHTTPError{StatusCode: http.StatusServiceUnavailable}
+		})
+		if routeCalls != 2 {
+			t.Fatalf("expected loop to abort on 2nd line 503, got %d GetTrayectos calls", routeCalls)
+		}
+		if got == nil || got == prev {
+			t.Fatalf("expected new *movStatic published when 1 route loaded before abort")
+		}
+		if len(got.Routes[297]) != 1 || got.Routes[297][0].Desc != "NEW e1" {
+			t.Fatalf("expected refreshed route 297, got %+v", got.Routes[297])
+		}
+		if len(got.Routes[298]) != 1 || got.Routes[298][0].Desc != "OLD e2.1" {
+			t.Fatalf("expected unrefreshed route 298 copied from prev, got %+v", got.Routes[298])
+		}
+		if len(got.Routes[178]) != 1 || got.Routes[178][0].Desc != "OLD 120" {
+			t.Fatalf("expected unrefreshed route 178 copied from prev, got %+v", got.Routes[178])
+		}
+		disk := loadMovVallesStaticCache(cachePath)
+		if disk == nil || len(disk.Routes[297]) != 1 || len(disk.Routes[298]) != 1 || len(disk.Routes[178]) != 1 {
+			t.Fatalf("expected persisted cache to contain refreshed + prev routes, got %+v", disk)
+		}
+	})
 }
