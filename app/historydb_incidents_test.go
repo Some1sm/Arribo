@@ -783,3 +783,388 @@ func BenchmarkBuildEdgeCases_Batched(b *testing.B) {
 		_ = h.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
 	}
 }
+
+func insertIncidentVisitRow(t *testing.T, h *HistoryDB, ts float64, veh, lineCode, stop, agencyID string, delay float64) {
+	t.Helper()
+	_, err := h.run(
+		`INSERT INTO stop_visits (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, is_realtime, agency_id)
+		 VALUES (?, ?, '0', ?, ?, ?, ?, 1, 1, ?)`,
+		veh, lineCode, stop, ts-30*1000, ts, delay, agencyID,
+	)
+	if err != nil {
+		t.Fatalf("insert stop_visits: %v", err)
+	}
+}
+
+func TestIncidentTopKHeapOrderAndTieBreaking(t *testing.T) {
+	h := newIncidentTopKHeap(4)
+	// Insert 7 rows including ties on (delay, ts) and ties on delay only.
+	rows := []incidentCand{
+		{id: 1.0, delay: 10, ts: 1000, seq: 0},
+		{id: 2.0, delay: 15, ts: 2000, seq: 1},
+		{id: 3.0, delay: 15, ts: 2000, seq: 2}, // ties id=2 on (delay, ts); seq 1 must win
+		{id: 4.0, delay: 15, ts: 3000, seq: 3}, // higher ts than id=2,3
+		{id: 5.0, delay: 20, ts: 1000, seq: 4}, // highest delay
+		{id: 6.0, delay: 15, ts: 2000, seq: 5}, // worse tie-breaker than id=2,3
+		{id: 7.0, delay: 12, ts: 9000, seq: 6}, // lower delay than 15
+	}
+	for _, r := range rows {
+		r.delayMins = r.delay
+		r.timestamp = r.ts
+		h.consider(r)
+	}
+	got, err := h.materialize(0.0)
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	wantIDs := []float64{5, 4, 2, 3}
+	if len(got) != len(wantIDs) {
+		t.Fatalf("len(got) = %d, want %d", len(got), len(wantIDs))
+	}
+	for i, wantID := range wantIDs {
+		if got[i].Num("id") != wantID {
+			t.Errorf("pos %d: id = %v, want %v", i, got[i].Num("id"), wantID)
+		}
+		if got[i].Get("isAnomaly") != 0.0 {
+			t.Errorf("pos %d: isAnomaly = %v, want 0.0", i, got[i].Get("isAnomaly"))
+		}
+	}
+}
+
+func TestDelayIncidentsSinglePassParity(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	const min = 60 * 1000.0
+	t12 := testDayBaseMs(1, 12)
+	t14 := testDayBaseMs(1, 14)
+	t03 := testDayBaseMs(1, 3) // outside revenue service
+
+	// Commercial (<25) and investigation (>=25) samples on L1, plus non-realtime row.
+	insertDelayRow(t, h, t12+0*min, "2601", "1", "L1", "0", stops0[1], 12)
+	insertDelayRow(t, h, t12+2*min, "2601", "1", "L1", "0", stops0[2], 18)
+	// Exact tie on (delay_mins=18, timestamp=t12+2*min) with a different bus:
+	insertDelayRow(t, h, t12+2*min, "2602", "1", "L1", "0", stops0[3], 18)
+	// Investigation tier (>= 25) on L1, non-realtime (is_realtime = 0).
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+		 VALUES (?, '2603', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 28, 0, 1)`,
+		t14+0*min, stops0[2],
+	); err != nil {
+		t.Fatalf("insert non-realtime delay row: %v", err)
+	}
+
+	// Telemetry anomalies: depot stop name and outside revenue service.
+	insertDelayRow(t, h, t12+5*min, "2604", "1", "L1", "0", "Cotxeres Mataró", 22)
+	insertDelayRow(t, h, t03+5*min, "2605", "1", "L1", "0", stops0[1], 19)
+
+	// Trip relink on L1 (vehicle 2606): +20 -> +1 forward -> relink window covers the +20 rows.
+	insertDelayRow(t, h, t12+20*min, "2606", "1", "L1", "0", stops0[2], 20)
+	insertDelayRow(t, h, t12+22*min, "2606", "1", "L1", "0", stops0[3], 20)
+	insertDelayRow(t, h, t12+24*min, "2606", "1", "L1", "0", stops0[4], 1)
+
+	// Another Mataró line (L2) to verify single-line vs all-line scoping.
+	insertDelayRow(t, h, t12+10*min, "2607", "2", "L2", "0", "Parc Central", 15)
+
+	// Non-Mataró agency row with colliding line_code L6 (e.g. FGC) must never leak.
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+		 VALUES (?, 'FGC1', '6', 'L6', '0', 'FGC', 'fgc', 'Sarrià', 35, 1, 1)`,
+		t12+15*min,
+	); err != nil {
+		t.Fatalf("insert fgc delay row: %v", err)
+	}
+	insertIncidentVisitRow(t, h, t12+15*min, "FGC1", "L6", "Sarrià", "fgc", 35)
+
+	// 1) !hasVisits fallback (no Mataró stop_visits yet): worstBasis == "samples".
+	resL1 := h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	sumL1 := asObj(resL1.Get("summary"))
+	if sumL1.Str("worstBasis") != "samples" {
+		t.Fatalf("L1 without visits: worstBasis = %q, want samples", sumL1.Str("worstBasis"))
+	}
+	// Clean L1 samples >= 5: 2601@stops0[1](12), 2601@stops0[2](18), 2602@stops0[3](18), 2603@stops0[2](28) => 4 rows.
+	if sumL1.Num("totalRecordedIncidents") != 4 {
+		t.Errorf("L1 totalRecordedIncidents = %v, want 4", sumL1.Num("totalRecordedIncidents"))
+	}
+	if sumL1.Num("maxDelayMins") != 28 {
+		t.Errorf("L1 maxDelayMins = %v, want 28", sumL1.Num("maxDelayMins"))
+	}
+	if sumL1.Num("maxCommercialDelayMins") != 18 {
+		t.Errorf("L1 maxCommercialDelayMins = %v, want 18", sumL1.Num("maxCommercialDelayMins"))
+	}
+	if sumL1.Num("nonRealtimeSampleCount") != 1 {
+		t.Errorf("L1 nonRealtimeSampleCount = %v, want 1", sumL1.Num("nonRealtimeSampleCount"))
+	}
+	if sumL1.Num("nonRealtimeSamplePct") != 25 {
+		t.Errorf("L1 nonRealtimeSamplePct = %v, want 25", sumL1.Num("nonRealtimeSamplePct"))
+	}
+	if sumL1.Str("worstStop") != stops0[2] || sumL1.Num("worstStopCount") != 2 {
+		t.Errorf("L1 fallback worstStop = (%q, %v), want (%q, 2)", sumL1.Str("worstStop"), sumL1.Num("worstStopCount"), stops0[2])
+	}
+	if sumL1.Str("worstHour") != "12:00" {
+		t.Errorf("L1 fallback worstHour = %q, want 12:00", sumL1.Str("worstHour"))
+	}
+	// Verify tie-breaking order on topIncidents: 2601 (inserted first) before 2602 at delay=18, ts=t12+2m.
+	topL1 := resL1.Arr("topIncidents")
+	if len(topL1) != 2 {
+		t.Fatalf("L1 topIncidents len = %d, want 2", len(topL1))
+	}
+	if asObj(topL1[0]).Str("vehicleId") != "2601" || asObj(topL1[1]).Str("vehicleId") != "2602" {
+		t.Errorf("L1 tie-break order = [%s, %s], want [2601, 2602]",
+			asObj(topL1[0]).Str("vehicleId"), asObj(topL1[1]).Str("vehicleId"))
+	}
+	if len(resL1.Arr("investigationIncidents")) != 1 {
+		t.Errorf("L1 investigationIncidents len = %d, want 1", len(resL1.Arr("investigationIncidents")))
+	}
+	// Telemetry anomalies should include depot (2604), night (2605), and relink (2606).
+	if len(resL1.Arr("telemetryAnomalies")) != 3 {
+		t.Errorf("L1 telemetryAnomalies len = %d, want 3", len(resL1.Arr("telemetryAnomalies")))
+	}
+
+	// Numeric line code "1" must match "L1" identically.
+	res1 := h.getDelayIncidents(O("lineCode", "1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	if asObj(res1.Get("summary")).Num("totalRecordedIncidents") != 4 {
+		t.Errorf("lineCode='1' totalRecordedIncidents = %v, want 4", asObj(res1.Get("summary")).Num("totalRecordedIncidents"))
+	}
+
+	// Single-line query for L6 must NOT see FGC's L6 row.
+	resL6 := h.getDelayIncidents(O("lineCode", "L6", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	sumL6 := asObj(resL6.Get("summary"))
+	if sumL6.Num("totalRecordedIncidents") != 0 || sumL6.Str("worstBasis") != "samples" {
+		t.Errorf("L6 leaked non-Mataró data: total=%v worstBasis=%q", sumL6.Num("totalRecordedIncidents"), sumL6.Str("worstBasis"))
+	}
+
+	// All-line query sees L1 (4) + L2 (1) = 5 clean rows, excludes FGC L6.
+	resAll := h.getDelayIncidents(O("lineCode", "ALL", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	if asObj(resAll.Get("summary")).Num("totalRecordedIncidents") != 5 {
+		t.Errorf("ALL totalRecordedIncidents = %v, want 5", asObj(resAll.Get("summary")).Num("totalRecordedIncidents"))
+	}
+
+	// 2) hasVisits (< worstHourMinVisits fallback): insert 3 visits at 12:00 (2 late) and 5 visits at 14:00 (3 late).
+	for i := 0; i < 3; i++ {
+		d := 1.0
+		if i < 2 {
+			d = 8.0
+		}
+		insertIncidentVisitRow(t, h, t12+float64(i)*min, fmt.Sprintf("27%02d", i), "L1", stops0[1], "mataro", d)
+	}
+	for i := 0; i < 5; i++ {
+		d := 1.0
+		if i < 3 {
+			d = 9.0
+		}
+		insertIncidentVisitRow(t, h, t14+float64(i)*min, fmt.Sprintf("28%02d", i), "L1", stops0[3], "mataro", d)
+	}
+	resVisitsLow := h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	sumVL := asObj(resVisitsLow.Get("summary"))
+	if sumVL.Str("worstBasis") != "visits" {
+		t.Fatalf("worstBasis = %q, want visits", sumVL.Str("worstBasis"))
+	}
+	if sumVL.Str("worstStop") != stops0[3] || sumVL.Num("worstStopCount") != 3 {
+		t.Errorf("visits worstStop = (%q, %v), want (%q, 3)", sumVL.Str("worstStop"), sumVL.Num("worstStopCount"), stops0[3])
+	}
+	if sumVL.Str("worstHour") != "14:00" || sumVL.Num("worstHourLatePct") != 60 {
+		t.Errorf("visits low-volume worstHour = (%q, %v%%), want (14:00, 60%%)", sumVL.Str("worstHour"), sumVL.Num("worstHourLatePct"))
+	}
+
+	// 3) hasVisits (>= worstHourMinVisits preference): add 17 more on-time visits at 12:00 so hour 12 has 20 visits (2 late)
+	// while hour 14 still has 5 visits (3 late). Hour 12 must now win because visits >= 20!
+	for i := 3; i < worstHourMinVisits; i++ {
+		insertIncidentVisitRow(t, h, t12+float64(i)*min, fmt.Sprintf("27%02d", i), "L1", stops0[1], "mataro", 0)
+	}
+	resVisitsQual := h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	sumVQ := asObj(resVisitsQual.Get("summary"))
+	if sumVQ.Str("worstHour") != "12:00" || sumVQ.Num("worstHourLatePct") != 10 {
+		t.Errorf("visits qualified worstHour = (%q, %v%%), want (12:00, 10%%)", sumVQ.Str("worstHour"), sumVQ.Num("worstHourLatePct"))
+	}
+}
+
+func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	t12 := testDayBaseMs(1, 12)
+	insertDelayRow(t, h, t12, "2601", "1", "L1", "0", stops0[1], 12)
+	insertIncidentVisitRow(t, h, t12, "2601", "L1", stops0[1], "mataro", 12)
+
+	var delayScanSQL, visitGroupSQL string
+	h.onQuery = func(q string) {
+		if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "AND line_code IN (?, ?)") && !strings.Contains(q, "ORDER BY") && !strings.Contains(q, "WINDOW") {
+			delayScanSQL = q
+		}
+		if strings.Contains(q, "FROM stop_visits") && strings.Contains(q, "GROUP BY stop_name, hourOfDay") {
+			visitGroupSQL = q
+		}
+	}
+	_ = h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	h.onQuery = nil
+
+	if delayScanSQL == "" {
+		t.Fatal("failed to capture single-line delay_logs streaming query")
+	}
+	if visitGroupSQL == "" {
+		t.Fatal("failed to capture single-line stop_visits grouped query")
+	}
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	cutoff := float64(nowMs()) - 168*3600*1000
+	planRows, err := rdr.all("EXPLAIN QUERY PLAN "+delayScanSQL, cutoff, 5.0, "L1", "1")
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN delay_logs: %v", err)
+	}
+	var planLines []string
+	for _, r := range planRows {
+		planLines = append(planLines, r.Str("detail"))
+	}
+	planText := strings.Join(planLines, "\n")
+	if !strings.Contains(planText, "idx_delay_line_time") {
+		t.Errorf("single-line delay_logs query plan did not use idx_delay_line_time:\n%s", planText)
+	}
+	if strings.Contains(planText, "CORRELATED") {
+		t.Errorf("single-line delay_logs query plan contains correlated subquery:\n%s", planText)
+	}
+	if strings.Contains(planText, "TEMP B-TREE") {
+		t.Errorf("single-line delay_logs query plan contains temp B-tree sort:\n%s", planText)
+	}
+
+	// Prepare temp.excluded_visits so EXPLAIN QUERY PLAN can resolve the subquery in visitGroupSQL.
+	if err := rdr.exec("CREATE TEMP TABLE IF NOT EXISTS excluded_visits (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatalf("create temp excluded_visits: %v", err)
+	}
+	visitPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+visitGroupSQL, 5.0, cutoff, "L1", "1")
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN stop_visits: %v", err)
+	}
+	var visitPlanLines []string
+	for _, r := range visitPlanRows {
+		visitPlanLines = append(visitPlanLines, r.Str("detail"))
+	}
+	visitPlanText := strings.Join(visitPlanLines, "\n")
+	if !strings.Contains(visitPlanText, "idx_visits_agency_line_time") {
+		t.Errorf("single-line stop_visits query plan did not use idx_visits_agency_line_time:\n%s", visitPlanText)
+	}
+}
+
+func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
+	h := newTestHistoryDB(t)
+	h.snapshotRetentionHours = 36
+	seedLargeIncidentFixture(t, h, 20, 20)
+	stops0 := l1Stops(t, "0")
+	t12 := testDayBaseMs(1, 12)
+
+	checkCounts := func(label string, lineCode string) {
+		t.Helper()
+		var directVisitSelects, totalVisitQueries, delayAnomalyUDFs, delayRelinkSubqueries, delayStreamingScans int
+		h.onQuery = func(q string) {
+			if strings.Contains(q, "FROM stop_visits") {
+				totalVisitQueries++
+				if !strings.Contains(q, "INSERT INTO temp.excluded_visits") {
+					directVisitSelects++
+				}
+			}
+			if strings.Contains(q, "FROM delay_logs") {
+				isTrajBatch := strings.Contains(q, "WHERE vehicle_id IN (") || strings.Contains(q, "WHERE line_code IN (")
+				if !isTrajBatch && strings.Contains(q, "is_telemetry_anomaly(") {
+					delayAnomalyUDFs++
+				}
+				if strings.Contains(q, "temp.relink_windows") {
+					delayRelinkSubqueries++
+				}
+				// Count direct incident streaming/agg scans (exclude phantom, cluster, traj/fallback, dataQuality).
+				if strings.Contains(q, "delay_mins >= ?") &&
+					!strings.Contains(q, "ORDER BY timestamp DESC") &&
+					!strings.Contains(q, "WITH scoped AS") &&
+					!strings.Contains(q, "rowsWithoutVehicleId") &&
+					!strings.Contains(q, "noVeh") &&
+					!strings.Contains(q, "ORDER BY vehicle_id, timestamp ASC") {
+					delayStreamingScans++
+				}
+			}
+		}
+		_ = h.getDelayIncidents(O("lineCode", lineCode, "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+		h.onQuery = nil
+
+		if directVisitSelects != 1 {
+			t.Errorf("%s: direct stop_visits SELECT count = %d, want 1", label, directVisitSelects)
+		}
+		if totalVisitQueries > 2 {
+			t.Errorf("%s: total stop_visits query count = %d, want <= 2", label, totalVisitQueries)
+		}
+		if delayAnomalyUDFs != 0 {
+			t.Errorf("%s: delay_logs queries using SQL is_telemetry_anomaly = %d, want 0", label, delayAnomalyUDFs)
+		}
+		if delayRelinkSubqueries != 0 {
+			t.Errorf("%s: delay_logs queries using temp.relink_windows = %d, want 0", label, delayRelinkSubqueries)
+		}
+		if delayStreamingScans != 1 {
+			t.Errorf("%s: delay_logs streaming/agg scan count = %d, want 1", label, delayStreamingScans)
+		}
+	}
+
+	// Without stop_visits (!hasVisits fallback path): still 1 stop_visits SELECT and 1 delay_logs streaming scan.
+	checkCounts("no-visits/L1", "L1")
+	checkCounts("no-visits/ALL", "ALL")
+
+	// With stop_visits (hasVisits path): still 1 stop_visits SELECT and 1 delay_logs streaming scan.
+	for i := 0; i < 25; i++ {
+		insertIncidentVisitRow(t, h, t12+float64(i)*60*1000, fmt.Sprintf("29%02d", i), "L1", stops0[1], "mataro", float64(i%12))
+	}
+	checkCounts("with-visits/L1", "L1")
+	checkCounts("with-visits/ALL", "ALL")
+}
+
+func BenchmarkDelayIncidents_AllLines7d(b *testing.B) {
+	b.Setenv("DB_PATH", b.TempDir()+"/bench_all_7d.db")
+	h := newHistoryDB()
+	if !h.init() {
+		b.Fatal("HistoryDB init failed")
+	}
+	b.Cleanup(func() { h.close() })
+	h.snapshotRetentionHours = 36
+	ensureIncidentTestSchedules(b)
+
+	lines := []struct{ id, code string }{
+		{"1", "L1"}, {"2", "L2"}, {"3", "L3"}, {"4", "L4"},
+		{"5", "L5"}, {"6", "L6"}, {"7", "L7"}, {"8", "L8"},
+	}
+	const min = 60 * 1000.0
+	if err := h.withTx(func() error {
+		for day := 1; day <= 6; day++ {
+			base := testDayBaseMs(day, 8)
+			for li, ln := range lines {
+				for hOff := 0; hOff < 10; hOff++ {
+					veh := fmt.Sprintf("5%d%02d", li, hOff)
+					t0 := base + float64(hOff)*60*min
+					for s := 0; s < 4; s++ {
+						d := float64(5 + (day+li+hOff+s)%24)
+						if _, err := h.run(
+							`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+							 VALUES (?, ?, ?, ?, '0', 'Mataró Bus', 'mataro', ?, ?, 1, 1)`,
+							t0+float64(s)*3*min, veh, ln.id, ln.code, fmt.Sprintf("Stop_%s_%d", ln.code, s), d,
+						); err != nil {
+							return err
+						}
+						if _, err := h.run(
+							`INSERT INTO stop_visits (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, is_realtime, agency_id)
+							 VALUES (?, ?, '0', ?, ?, ?, ?, 1, 1, 'mataro')`,
+							veh, ln.code, fmt.Sprintf("Stop_%s_%d", ln.code, s), t0+float64(s)*3*min-30*1000, t0+float64(s)*3*min, d,
+						); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatalf("seed all-line 7d fixture: %v", err)
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = h.getDelayIncidents(O("lineCode", "ALL", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	}
+}
