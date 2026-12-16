@@ -2937,10 +2937,26 @@ class ObservatoriApp {
           return `<select id="dades-hourly-op-select" class="dades-hourly-select" aria-label="${this.esc(this.t('dades.hourlySelectAria'))}">${opts.map(([id, label]) => `<option value="${this.esc(id)}"${id === cur ? ' selected' : ''}>${this.esc(label)}</option>`).join('')}</select>`;
         })() : '';
 
-        const serviceHours = hourly.filter(h => {
-          const n = parseInt(h.hour, 10);
-          return n >= 6 && n <= 23;
-        });
+        const serviceOrder = hr => (hr + 20) % 24;
+        const parsedHourly = hourly
+          .map(h => {
+            const raw = String(h?.hour ?? '').trim();
+            const n = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+            return Number.isInteger(n) && n >= 0 && n <= 23 ? { h, n } : null;
+          })
+          .filter(Boolean)
+          .sort((a, b) => serviceOrder(a.n) - serviceOrder(b.n));
+        const firstActiveIdx = parsedHourly.findIndex(item => (Number(item.h.sampleCount) || 0) > 0);
+        let lastActiveIdx = -1;
+        for (let i = parsedHourly.length - 1; i >= 0; i--) {
+          if ((Number(parsedHourly[i].h.sampleCount) || 0) > 0) {
+            lastActiveIdx = i;
+            break;
+          }
+        }
+        const serviceHours = firstActiveIdx !== -1
+          ? parsedHourly.slice(firstActiveIdx, lastActiveIdx + 1).map(item => item.h)
+          : parsedHourly.filter(item => item.n >= 6 && item.n <= 23).map(item => item.h);
         const maxHDelay = Math.max(2, ...serviceHours.map(h => Math.abs(Number(h.avgDelay) || 0)));
 
         return `
