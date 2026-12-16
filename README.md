@@ -51,15 +51,20 @@ Arribo! integrates operators across four data tiers (each gated by environment t
 | Operator | Feed / Source | Notes |
 | --- | --- | --- |
 | **TMB Metro & Bus** | TMB iTransit API + static GTFS (`ARRIBO_TMB=1`, `TMB_APP_ID`/`KEY`) | Live Metro positions & station predictions, on-demand Bus stop predictions |
-| **Moventis (Maresme & Mataró corridors)** | `moventis.es` stop predictions + Generalitat GTFS (`ARRIBO_MOVENTIS=1`, `ARRIBO_MOVENTIS_MARESME=1`) | Stop boards, delay vs. timetable matching, and estimated bus positions |
-| **Moventis Lleida** | Live hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | Live bus predictions and estimated positions |
-| **TMG Girona** | Static GTFS (NAP 1570) + live stop predictions (`ARRIBO_GIRONA=1`) | Live stop departures and estimated bus positions |
-| **Reus Transport** | Static GTFS (NAP 1788) + live stop predictions (`ARRIBO_REUS=1`) | Live stop departures and estimated bus positions |
+| **Moventis (Maresme & Mataró corridors)** | `moventis.es` stop predictions + Generalitat GTFS (`ARRIBO_MOVENTIS=1`, `ARRIBO_MOVENTIS_MARESME=1`) | 24 Maresme/Casas lines: stop boards, delay vs. timetable matching, and estimated bus positions |
+| **Moventis Lleida** | Static GTFS (NAP 1579) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 15 urban lines: live bus predictions, `/dades` delays, and estimated positions (unofficial) |
+| **Moventis Sarfa (Girona / Costa Brava)** | Static GTFS (NAP 1576) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 27 interurban routes: live stop predictions, `/dades` delays, and estimated positions (unofficial) |
+| **Moventis Costa (Blanes / Lloret / Malgrat)** | Static GTFS (NAP 1577) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 10 coastal routes: live stop predictions, `/dades` delays, and estimated positions (unofficial) |
+| **Moventis TCC (Sitges / Garraf)** | Static GTFS (NAP 1580) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 7 Garraf/Sant Sadurní routes: live stop predictions, `/dades` delays, and estimated positions (unofficial) |
+| **TMG Girona** | Static GTFS (NAP 1570) + live stop predictions (`ARRIBO_GIRONA=1`) | Live stop departures and estimated bus positions (unofficial) |
+| **Reus Transport** | Static GTFS (NAP 1788) + `rtp.amersam.net` live stop predictions (`ARRIBO_REUS=1`) | Live stop departures and estimated bus positions (unofficial) |
 
 ### Timetable-Only (`timetable`)
-- **Bus Interurbà Generalitat (`gencat_bus`):** Catalonia-wide interurban GTFS schedules (`ARRIBO_GENCAT_BUS=1`).
-- **Moventis NAP networks:** Sarfa, Costa, TCC, Sarbus (`ARRIBO_MOVENTIS_ALL=1`).
+- **Bus Interurbà Generalitat (`gencat_bus`):** Catalonia-wide interurban GTFS schedules (`ARRIBO_GENCAT_BUS=1`, enriched with live AMB GPS where available).
+- **Moventis Sarbus (`moventis_sarbus`, NAP 1581):** AMB Sud lines (enriched with live AMB GPS via `ARRIBO_AMB_VEHICLES=1`).
 - **EMT Tarragona** (`ARRIBO_TARRAGONA=1`, NAP 1694) and **Catalonia urban networks** (`ARRIBO_CATALONIA_URBAN=1`: TUS Sabadell, TMESA Terrassa, Rubíbus, plus 18 ATM/T-mobilitat urban networks).
+
+See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) for the complete provenance ledger (exact endpoints, NAP file IDs, official vs. unofficial status, rate-limit rules, and verified static-only operators).
 
 ---
 
