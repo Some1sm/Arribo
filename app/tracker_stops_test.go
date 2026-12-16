@@ -357,6 +357,118 @@ func TestEstimateArrivalsForStopReuseSnaps(t *testing.T) {
 	}
 }
 
+func TestEstimateArrivalsForStopFiltersAnonymousSIRIVehicles(t *testing.T) {
+	ensureTestSchedules(t)
+	setup := func() (*World, *MataroTracker, float64) {
+		w, _ := newTestNearbyWorld(0)
+		tr := w.tracker
+		now := float64(nowMs())
+		routeCoords := []any{
+			O("Latitude", 41.5400, "Longitude", 2.4400),
+			O("Latitude", 41.5400, "Longitude", 2.4500),
+			O("Latitude", 41.5400, "Longitude", 2.4600),
+		}
+		routeStops := []any{
+			O("id", "10", "name", "Origin", "latitude", 41.5400, "longitude", 2.4400),
+			O("id", "11", "name", "Mid", "latitude", 41.5400, "longitude", 2.4500),
+			O("id", "12", "name", "Target", "latitude", 41.5400, "longitude", 2.4600),
+		}
+		route := O("id", "0", "name", "Anada", "coords", routeCoords, "stops", routeStops)
+		// Use synthetic line ID "99" (no schedule entry) so the test is independent of service hours.
+		tr.routesByID["99"] = []*Obj{route}
+		tr.linesData = []*Obj{O("id", "99", "name", "L99")}
+		tr.allStopsMap.Set("12", O("id", "12", "name", "Target", "lat", 41.5400, "lon", 2.4600, "lineas", []any{O("id", "99", "name", "L99")}))
+		return w, tr, now
+	}
+
+	t.Run("drops unstitched anonymous fixes and keeps stitched vehicle", func(t *testing.T) {
+		w, tr, now := setup()
+		tr.vehicleHistory.Set("2675", O(
+			"vehicleId", "2675",
+			"lineId", "99",
+			"direction", "0",
+			"lat", 41.5400,
+			"lon", 2.4505,
+			"bearing", 90.0,
+			"speedKmh", 25.0,
+			"lastSeen", now-20000,
+		))
+
+		siriVehicles := []any{
+			O("vehicleId", "Bus", "lineId", "99", "direction", "0", "lat", 41.5400, "lon", 2.4510, "bearing", 90.0, "speedKmh", 25.0, "timestamp", now-5000),
+			O("vehicleId", "Bus", "lineId", "99", "direction", "0", "lat", 41.5400, "lon", 2.4420, "bearing", 90.0, "speedKmh", 25.0, "timestamp", now-5000),
+			O("vehicleId", "", "lineId", "99", "direction", "0", "lat", 41.5400, "lon", 2.4450, "bearing", 90.0, "speedKmh", 25.0, "timestamp", now-5000),
+		}
+		siriEntry := &siriCacheEntry{ts: now, data: &siriVehicles}
+		tr.w.siri.setCache("veh_99", siriEntry)
+		// Force getLineDetails to return empty activeBuses so estimateArrivalsForStop hits the SIRI fallback path.
+		tr.lineDetailsCache.Set("99_both", &lineDetailsEntry{
+			result:     O("activeBuses", []any{}),
+			source:     siriEntry,
+			bucket:     int64(math.Floor(now / 1000)),
+			generation: tr.lineCacheGen,
+		})
+
+		w.mu.Lock()
+		est, ok := tr.estimateArrivalsForStop("12", "99", nil, O())
+		w.mu.Unlock()
+		if !ok {
+			t.Fatal("estimateArrivalsForStop returned ok=false")
+		}
+		if len(est) != 1 {
+			t.Fatalf("expected only the 1 stitched vehicle, got %d: %s", len(est), toJSON(est))
+		}
+		if gotID := est[0].(*Obj).Str("vehicleId"); gotID != "2675" {
+			t.Fatalf("expected stitched vehicleId=2675, got %q", gotID)
+		}
+	})
+
+	t.Run("all unstitched anonymous fixes fall through without mutating SIRI cache", func(t *testing.T) {
+		w, tr, now := setup()
+		// Seen 180s ago: outside the 90s stitching window, inside the 600s vehicleHistory fallback window.
+		tr.vehicleHistory.Set("2680", O(
+			"vehicleId", "2680",
+			"lineId", "99",
+			"direction", "0",
+			"lat", 41.5400,
+			"lon", 2.4520,
+			"bearing", 90.0,
+			"speedKmh", 25.0,
+			"lastSeen", now-180000,
+		))
+
+		siriVehicles := []any{
+			O("vehicleId", "Bus", "lineId", "99", "direction", "0", "lat", 41.5400, "lon", 2.4420, "bearing", 90.0, "speedKmh", 25.0, "timestamp", now-5000),
+			O("vehicleId", "", "lineId", "99", "direction", "0", "lat", 41.5400, "lon", 2.4450, "bearing", 90.0, "speedKmh", 25.0, "timestamp", now-5000),
+		}
+		siriEntry := &siriCacheEntry{ts: now, data: &siriVehicles}
+		tr.w.siri.setCache("veh_99", siriEntry)
+		tr.lineDetailsCache.Set("99_both", &lineDetailsEntry{
+			result:     O("activeBuses", []any{}),
+			source:     siriEntry,
+			bucket:     int64(math.Floor(now / 1000)),
+			generation: tr.lineCacheGen,
+		})
+
+		w.mu.Lock()
+		est, ok := tr.estimateArrivalsForStop("12", "99", nil, O())
+		w.mu.Unlock()
+		if !ok {
+			t.Fatal("estimateArrivalsForStop returned ok=false")
+		}
+		if len(est) != 1 {
+			t.Fatalf("expected 1 vehicleHistory fallback arrival, got %d: %s", len(est), toJSON(est))
+		}
+		if gotID := est[0].(*Obj).Str("vehicleId"); gotID != "2680" {
+			t.Fatalf("expected fallback vehicleId=2680, got %q", gotID)
+		}
+		// Shared SIRI cache slice must remain intact.
+		if len(*siriEntry.data) != 2 || (*siriEntry.data)[0].(*Obj).Str("vehicleId") != "Bus" || (*siriEntry.data)[1].(*Obj).Str("vehicleId") != "" {
+			t.Fatalf("shared SIRI cache was mutated: %s", toJSON(*siriEntry.data))
+		}
+	})
+}
+
 func BenchmarkEstimateArrivalsForStop(b *testing.B) {
 	ensureTestSchedules(b)
 	w, _ := newTestNearbyWorld(0)

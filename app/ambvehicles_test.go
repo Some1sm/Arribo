@@ -533,6 +533,45 @@ func TestMovAmbGpsStopDepsEstimatesETAFromLiveBus(t *testing.T) {
 	}
 }
 
+func TestMovAmbGpsStopDepsPassedStopCutoff(t *testing.T) {
+	rt1 := movRoute{
+		Trayecto: 1, Dest: "Mataró",
+		Stops: []movStop{
+			{ID: 1001, Name: "Barcelona", Lat: 41.423, Lon: 2.206, Km: 0},
+			{ID: 7001, Name: "Vilassar", Lat: 41.505, Lon: 2.398, Km: 10.0},
+			{ID: 7218, Name: "Rda. de la República / Camí Ral", Lat: 41.536, Lon: 2.441, Km: 15.0},
+		},
+	}
+	now := time.Now()
+	ap := &ambVehPoller{}
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(nil) })
+
+	// Within 30 m past stop 7001 (25 m past -> remKm = -0.025 >= -0.03): admitted and clamped to minutesAway=0.
+	latNear, lonNear, _ := movAt(rt1, 10.025)
+	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+		"c10": {{Line: "C-10", Dir: 1, Lat: latNear, Lon: lonNear, VehID: "1306", SpeedKmh: 30, ObservedAt: now}},
+	}})
+	deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7001, []movRoute{rt1}, nil, now)
+	if len(deps) != 1 {
+		t.Fatalf("expected 1 imminent departure 25m past stop, got %d (%s)", len(deps), toJSON(deps))
+	}
+	if ma := deps[0].(*Obj).Num("minutesAway"); ma != 0 {
+		t.Fatalf("expected minutesAway=0 for bus 25m past stop, got %v", ma)
+	}
+
+	// Past the 30 m cutoff (35 m, 100 m, and 140 m past stop 7001): must be excluded.
+	for _, pastKm := range []float64{0.035, 0.100, 0.140} {
+		latPast, lonPast, _ := movAt(rt1, 10.0+pastKm)
+		ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
+			"c10": {{Line: "C-10", Dir: 1, Lat: latPast, Lon: lonPast, VehID: "1306", SpeedKmh: 30, ObservedAt: now}},
+		}})
+		if got, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7001, []movRoute{rt1}, nil, now); len(got) != 0 {
+			t.Fatalf("expected 0 departures %.0fm past stop (cutoff %dm), got %d (%s)", pastKm*1000, passedStopToleranceM, len(got), toJSON(got))
+		}
+	}
+}
+
 func TestAmbLineSwitchEvictsOldLineImmediately(t *testing.T) {
 	t0 := time.Now()
 	p := &ambVehPoller{}
