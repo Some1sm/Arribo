@@ -1587,6 +1587,7 @@
   'settings.theme': 'Tema clar / fosc',
   'settings.animations': 'Animacions',
   'settings.sound': 'Alarma sonora',
+  'settings.sectionOrder': 'Ordre de seccions',
   'netMap.showBusRoutes': 'Mostra rutes de bus',
   'netMap.hideBusRoutes': 'Amaga rutes de bus',
   'netMap.busRoutesHelp': 'La majoria de rutes d\'autobús s\'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les.',

@@ -3764,6 +3764,7 @@ class TransitApp {
       stopSeq = null,
       stopId = null,
       showLineBadge = false,
+      showDestination = true,
       fallbackLineId = ''
     } = options;
 
@@ -3986,10 +3987,10 @@ class TransitApp {
               ${this.accessibleChip(dep)}
               ${this.turnaroundDelayChip(dep)}
             </div>
-            <div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
+            ${showDestination ? `<div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
               ${lineBadgeHtml}
               ${this.esc(t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
-            </div>
+            </div>` : ''}
             <div class="dep-time-sub" title="${this.esc(subtextTitle)}">
               ${subtextHtml}
             </div>
@@ -4050,6 +4051,7 @@ class TransitApp {
       stopSeq: targetStopSeq,
       stopId: targetStopId,
       showLineBadge: false,
+      showDestination: this.activeDirection === 'both' || this.activeLineData?.direction === 'both',
       fallbackLineId: this.activeLineId || ''
     });
   }
@@ -6972,6 +6974,10 @@ class TransitApp {
         const label = toggleBtn.querySelector('span');
         if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
         if (active) {
+          const settingsMenu = document.getElementById('header-settings-menu');
+          const settingsBtn = document.getElementById('btn-header-settings');
+          if (settingsMenu) settingsMenu.hidden = true;
+          settingsBtn?.setAttribute?.('aria-expanded', 'false');
           cards.forEach(c => {
             const lbl = c.querySelector('.card-reorder-label');
             if (lbl) lbl.textContent = labelFor(c.getAttribute('data-workspace-card'));

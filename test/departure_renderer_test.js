@@ -143,10 +143,10 @@ function loadTransitApp() {
   return { TransitApp, makeApp, elements, getOrCreate };
 }
 
-// 1. Shared field parity between renderDeparturesInto and renderModalDepartures
+// 1. Shared field parity between renderDeparturesInto (both directions) and renderModalDepartures
 {
   const { makeApp, getOrCreate } = loadTransitApp();
-  const app = makeApp();
+  const app = makeApp({ activeDirection: 'both' });
   const boardContainer = getOrCreate('departures-list-container');
   const boardBadge = getOrCreate('dep-count-badge');
   const modalContainer = getOrCreate('modal-departures-list');
@@ -184,6 +184,16 @@ function loadTransitApp() {
   ];
 
   app.renderDeparturesInto('departures-list-container', 'dep-count-badge', departures);
+  assert.ok(boardContainer.innerHTML.includes('class="dep-dest"'), 'both-directions board shows per-row destination');
+
+  // Single direction omits redundant per-row destination on the main board
+  const singleDirApp = makeApp({ activeDirection: '0' });
+  const singleContainer = getOrCreate('departures-list-single');
+  const singleBadge = getOrCreate('dep-count-badge-single');
+  singleDirApp.renderDeparturesInto('departures-list-single', 'dep-count-badge-single', departures);
+  assert.equal(singleBadge.textContent, 'dep.count[n=3]');
+  assert.ok(!singleContainer.innerHTML.includes('class="dep-dest"'), 'single-direction board omits redundant per-row destination');
+
   app.renderModalDepartures(
     { departures, stop: { lat: 41.54, lon: 2.44, name: 'Pl. Tereses' } },
     'S100',

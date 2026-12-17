@@ -6456,6 +6456,9 @@ body {
 .header-settings-row .lang-select {
   min-width: 72px;
 }
+body.is-landing-view .header-settings-row-reorder {
+  display: none;
+}
 body.network-map-filter-open {
   overflow: hidden;
 }

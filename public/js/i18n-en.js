@@ -1886,6 +1886,7 @@
   'settings.theme': 'Light / dark theme',
   'settings.animations': 'Animations',
   'settings.sound': 'Sound alarm',
+  'settings.sectionOrder': 'Section order',
   'netMap.showBusRoutes': 'Show bus routes',
   'netMap.hideBusRoutes': 'Hide bus routes',
   'netMap.busRoutesHelp': 'Most bus routes are hidden when zoomed out for performance optimization. Toggle this on or zoom in to see them.',
