@@ -437,6 +437,130 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     ok('inactive operators with Moventis disabled hides scope selector and resets dadesScope');
   }
 
+  // ── 1i. Collapsible scope ranking (opWeight, Mataró Bus/Moventis pinning, MAX_PRIMARY=3), activeInExtra, and scopeDock toggle ──
+  {
+    const rankedOperatorsPayload = () => ({
+      success: true,
+      generatedAt: Date.UTC(2026, 9, 15, 10, 0, 0),
+      operators: [
+        // Deliberately unsorted to verify opWeight fallback order & pinning:
+        // op_lines (lines.length=3 -> 3), op_vehicles (vehicles=5 -> 500),
+        // op_obs (observations=5000 -> 5000), op_trains (trains=12 -> 1200),
+        // op_summary_obs (summary.observations=2500 -> 2500)
+        { id: 'op_lines', name: 'Line Net', shortName: 'LineNet', mode: 'bus', tier: 'measured', visits: 10, lines: [{ line: 'A' }, { line: 'B' }, { line: 'C' }], hasHistory: false },
+        { id: 'op_vehicles', name: 'Vehicle Net', shortName: 'VehNet', mode: 'bus', tier: 'measured', visits: 10, vehicles: 5, lines: [{ line: 'V1' }], hasHistory: false },
+        { id: 'op_obs', name: 'Obs Net', shortName: 'ObsNet', mode: 'rail', tier: 'measured', visits: 10, observations: 5000, trains: 1, lines: [{ line: 'O1' }], hasHistory: false },
+        { id: 'op_trains', name: 'Train Net', shortName: 'TrainNet', mode: 'rail', tier: 'measured', visits: 10, trains: 12, lines: [{ line: 'T1' }], hasHistory: false },
+        { id: 'op_summary_obs', name: 'Summary Obs Net', shortName: 'SumObs', mode: 'rail', tier: 'measured', visits: 10, summary: { observations: 2500 }, vehicles: 1, hasHistory: false }
+      ]
+    });
+
+    const makeRankedFetch = ({ moventisEnabled = true } = {}) => (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: moventisEnabled, lines: [], vehicles: [] });
+      if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+      if (u.startsWith('/api/analytics/operators?')) return jsonResponse(rankedOperatorsPayload());
+      return jsonResponse({ success: true });
+    };
+
+    // Ranking order, MAX_PRIMARY=3 split, collapsed initial state, and toggle click handler
+    const env = createOperatorsEnv({ search: '', fetchImpl: makeRankedFetch({ moventisEnabled: true }) });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(25);
+
+    const dockHtml = env.scopeDock.innerHTML;
+    const toggleIdx = dockHtml.indexOf('data-dades-scope-toggle="1"');
+    const extraMatch = /<span class="dades-scope-extra([^"]*)" aria-hidden="([^"]+)">([\s\S]*?)<\/span>/.exec(dockHtml);
+    assert.ok(toggleIdx > 0, 'renders [data-dades-scope-toggle] when items exceed MAX_PRIMARY = 3');
+    assert.ok(extraMatch, 'renders .dades-scope-extra wrapper for overflow scope pills');
+
+    const primaryHtml = dockHtml.slice(0, toggleIdx);
+    const primaryScopes = Array.from(primaryHtml.matchAll(/data-dades-scope="([^"]+)"/g), m => m[1]);
+    const extraScopes = Array.from(extraMatch[3].matchAll(/data-dades-scope="([^"]+)"/g), m => m[1]);
+
+    assert.deepEqual(
+      primaryScopes,
+      ['all', 'mataro', 'op_obs'],
+      'MAX_PRIMARY=3 keeps all, Mataró Bus (pinned 1e9), and highest-weight operator in primary pills'
+    );
+    assert.deepEqual(
+      extraScopes,
+      ['op_summary_obs', 'op_trains', 'op_vehicles', 'op_lines', 'moventis'],
+      'extra pills follow opWeight fallback order (observations, summary.observations, trains*100, vehicles*100, lines.length) with Moventis pinned at weight 1'
+    );
+    assert.ok(
+      dockHtml.includes('class="pill dades-scope-toggle" data-dades-scope-toggle="1" aria-expanded="false"'),
+      'toggle starts collapsed with aria-expanded="false" when active scope is in primary'
+    );
+    assert.equal(extraMatch[1].includes('is-open'), false, '.dades-scope-extra starts without is-open');
+    assert.equal(extraMatch[2], 'true', '.dades-scope-extra starts with aria-hidden="true"');
+
+    // Clicking [data-dades-scope-toggle] on scopeDock toggles .is-open, aria-expanded, and .dades-scope-extra aria-hidden
+    const toggleEl = makeEl('scope-toggle');
+    toggleEl.setAttribute('aria-expanded', 'false');
+    const extraEl = makeEl('scope-extra');
+    extraEl.setAttribute('aria-hidden', 'true');
+    env.scopeDock.querySelector = sel => (sel === '.dades-scope-extra' ? extraEl : null);
+
+    env.scopeDock.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-dades-scope-toggle]' ? toggleEl : null) }
+    });
+    assert.equal(toggleEl.classList.contains('is-open'), true, 'first toggle click adds .is-open to toggle');
+    assert.equal(toggleEl.getAttribute('aria-expanded'), 'true', 'first toggle click sets aria-expanded="true"');
+    assert.equal(extraEl.classList.contains('is-open'), true, 'first toggle click adds .is-open to .dades-scope-extra');
+    assert.equal(extraEl.getAttribute('aria-hidden'), 'false', 'first toggle click sets .dades-scope-extra aria-hidden="false"');
+
+    env.scopeDock.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-dades-scope-toggle]' ? toggleEl : null) }
+    });
+    assert.equal(toggleEl.classList.contains('is-open'), false, 'second toggle click removes .is-open from toggle');
+    assert.equal(toggleEl.getAttribute('aria-expanded'), 'false', 'second toggle click sets aria-expanded="false"');
+    assert.equal(extraEl.classList.contains('is-open'), false, 'second toggle click removes .is-open from .dades-scope-extra');
+    assert.equal(extraEl.getAttribute('aria-hidden'), 'true', 'second toggle click sets .dades-scope-extra aria-hidden="true"');
+
+    // activeInExtra auto-expands scopeExpanded on initial load when URL selects an extra operator
+    const envExtra = createOperatorsEnv({ search: '?xarxa=op_lines', fetchImpl: makeRankedFetch({ moventisEnabled: true }) });
+    fl.runFilesInContext([fl.OPERATORS_FILE], envExtra.sandbox);
+    await flushMicrotasks(25);
+
+    const extraDockHtml = envExtra.scopeDock.innerHTML;
+    assert.ok(
+      extraDockHtml.includes('class="pill dades-scope-toggle is-open" data-dades-scope-toggle="1" aria-expanded="true"'),
+      'activeInExtra sets scopeExpanded=true and renders open toggle with aria-expanded="true"'
+    );
+    assert.ok(
+      extraDockHtml.includes('<span class="dades-scope-extra is-open" aria-hidden="false">'),
+      'activeInExtra renders .dades-scope-extra.is-open with aria-hidden="false"'
+    );
+    assert.ok(
+      extraDockHtml.includes('class="pill is-active" aria-pressed="true" data-dades-scope="op_lines"'),
+      'active extra operator pill is marked is-active'
+    );
+
+    // No toggle or extra container when total scope items <= MAX_PRIMARY (all + mataro + 1 operator)
+    const smallFetch = (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: false });
+      if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+      if (u.startsWith('/api/analytics/operators?')) {
+        return jsonResponse({
+          success: true,
+          operators: [{ id: 'rodalies', name: 'Rodalies', shortName: 'Rodalies', mode: 'rail', tier: 'measured', visits: 10, observations: 100, hasHistory: false }]
+        });
+      }
+      return jsonResponse({ success: true });
+    };
+    const envSmall = createOperatorsEnv({ search: '', fetchImpl: smallFetch });
+    fl.runFilesInContext([fl.OPERATORS_FILE], envSmall.sandbox);
+    await flushMicrotasks(20);
+    assert.equal(envSmall.scopeDock.innerHTML.includes('data-dades-scope-toggle'), false, 'omits toggle when scope items <= MAX_PRIMARY');
+    assert.equal(envSmall.scopeDock.innerHTML.includes('dades-scope-extra'), false, 'omits .dades-scope-extra when scope items <= MAX_PRIMARY');
+
+    ok('collapsible scope ranking (opWeight, Mataró Bus/Moventis pinning, MAX_PRIMARY=3), activeInExtra auto-expansion, and scopeDock toggle verified');
+  }
+
   // ── 2. Tier grouping, card rendering, bucketBar, feedLine, linesTable, stationsList, wordHeader ──
   {
     const fetchImpl = (url) => {

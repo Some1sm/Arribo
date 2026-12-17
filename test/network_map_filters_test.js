@@ -559,6 +559,7 @@ function loadSandbox() {
     'network-map-filter-lines',
     'network-map-filter-modes-section',
     'network-map-filter-ops-section',
+    'network-map-filter-ops-toggle-all',
     'network-map-filter-lines-section',
     'network-map-filter-empty'
   ]) {
@@ -574,6 +575,7 @@ function loadSandbox() {
     'network-map-filter-search',
     'network-map-filter-modes',
     'network-map-filter-ops',
+    'network-map-filter-ops-toggle-all',
     'network-map-filter-lines'
   ]) {
     wrapEl.addDescendant(domElements.get(childId));
@@ -1544,6 +1546,187 @@ function runTests() {
 
     nm.destroy();
     ok('cached filter catalog, debounce/cancellation, cache invalidation, and in-place checkbox updates verified');
+  }
+
+  // 8. HTML contract & behavioral tests for #network-map-filter-ops-toggle-all (full and search-filtered lists)
+  {
+    const indexHtml = fl.read('public/index.html');
+    const opsSecIdx = indexHtml.indexOf('id="network-map-filter-ops-section"');
+    const toggleBtnMatch = /<button\b[^>]*id="network-map-filter-ops-toggle-all"[^>]*>/.exec(indexHtml);
+    assert.ok(opsSecIdx >= 0, 'public/index.html renders #network-map-filter-ops-section');
+    assert.ok(toggleBtnMatch, 'public/index.html renders <button id="network-map-filter-ops-toggle-all">');
+    assert.ok(toggleBtnMatch.index > opsSecIdx, 'public/index.html places #network-map-filter-ops-toggle-all inside #network-map-filter-ops-section');
+
+    const fresh = loadSandbox();
+    const nm = buildPopulatedNetworkMap(fresh.NetworkMap);
+    const app = Object.create(fresh.TransitApp.prototype);
+    app.networkMap = nm;
+    app.networkMapUserFilter = null;
+    let badgeUpdates = 0;
+    app.updateNetworkMapBadge = () => { badgeUpdates++; };
+    app.renderLandingHeader = () => {};
+    app.renderLandingFilterTabs = () => {};
+    app.renderPickerFilterTabs = () => {};
+    app.loadNetworkRailRoutes = () => {};
+
+    let saveCalls = 0;
+    const origSave = app.saveNetworkMapFilter.bind(app);
+    app.saveNetworkMapFilter = (st) => {
+      saveCalls++;
+      return origSave(st);
+    };
+    let setUserFilterCalls = 0;
+    const origSetUserFilter = nm.setUserFilter.bind(nm);
+    nm.setUserFilter = (st) => {
+      setUserFilterCalls++;
+      return origSetUserFilter(st);
+    };
+
+    app.availableOperators = [
+      { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró' },
+      { id: 'moventis', name: 'Moventis', shortName: 'Moventis' },
+      { id: 'fgc', name: 'FGC', shortName: 'FGC' },
+      { id: 'renfe_rodalies', name: 'Rodalies', shortName: 'Rodalies' }
+    ];
+    app.availableLines = [
+      { id: '1', code: 'L1', name: 'Circular Mataró', agencyId: 'mataro', agency: 'Mataró Bus' }
+    ];
+    app.catalogAllLines = [
+      { id: 'mov1', lineRef: 'moventis:C10', code: 'C10', name: 'Mataró - Barcelona', agencyId: 'moventis', agency: 'Moventis' },
+      { id: 'fgc1', lineRef: 'fgc:S1', code: 'S1', name: 'Terrassa', agencyId: 'fgc', agency: 'FGC' },
+      { id: 'r1', lineRef: 'renfe_rodalies:R1', code: 'R1', name: 'Maresme', agencyId: 'renfe_rodalies', agency: 'Rodalies' }
+    ];
+
+    const dom = fresh.domElements;
+    const btn = dom.get('network-map-filter-btn');
+    const menu = dom.get('network-map-filter-menu');
+    const backdrop = dom.get('network-map-filter-backdrop');
+    const searchInput = dom.get('network-map-filter-search');
+    const opsEl = dom.get('network-map-filter-ops');
+    const opsToggleAllBtn = dom.get('network-map-filter-ops-toggle-all');
+    const countEl = dom.get('network-map-filter-count');
+    const resetBtn = dom.get('network-map-filter-reset');
+
+    menu.hidden = true;
+    backdrop.hidden = true;
+    menu.addDescendant(searchInput);
+    menu.addDescendant(opsToggleAllBtn);
+
+    // 8a. Fallback Catalan labels without ArriboI18n on initial render (all selected -> deselect)
+    app.renderNetworkMapFilter();
+    btn.dispatchClick();
+    assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'all operators selected sets dataset.action=deselect');
+    assert.equal(opsToggleAllBtn.textContent, 'Desseleccionar-ho tot', 'fallback deselect-all label applied without ArriboI18n');
+
+    // Click to deselect all operators (full list)
+    const opsSetsBeforeToggle = opsEl.innerHTMLSetCount;
+    opsToggleAllBtn.dispatchClick();
+    assert.equal(app.networkMapUserFilter.hiddenOps.size, 4, 'deselect-all hides all 4 operators');
+    for (const id of ['mataro', 'moventis', 'fgc', 'renfe_rodalies']) {
+      assert.equal(app.networkMapUserFilter.hiddenOps.has(id), true, `hiddenOps contains ${id}`);
+      assert.equal(nm.userFilter.hiddenOps.has(id), true, `networkMap.setUserFilter synced ${id}`);
+    }
+    assert.equal(saveCalls, 1, 'deselect-all calls saveNetworkMapFilter');
+    assert.equal(setUserFilterCalls, 1, 'deselect-all calls networkMap.setUserFilter');
+    assert.ok(badgeUpdates >= 1, 'deselect-all updates network map badge');
+    assert.deepEqual(
+      fresh.TransitCookies.getJSON('arribo_netmap_filter', null).ho.slice().sort(),
+      ['fgc', 'mataro', 'moventis', 'renfe_rodalies'],
+      'deselect-all persists all hidden operators in cookie'
+    );
+    assert.equal(opsEl.innerHTMLSetCount, opsSetsBeforeToggle, 'toggle-all syncs operator checkboxes in place');
+    const opsAfterDeselect = opsEl.querySelectorAll('input[data-filter-kind="op"]');
+    assert.equal(opsAfterDeselect.length, 4);
+    assert.ok(opsAfterDeselect.every(i => i.checked === false), 'all operator checkboxes unchecked after deselect-all');
+    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'action flips to select after deselect-all');
+    assert.equal(opsToggleAllBtn.textContent, 'Seleccionar-ho tot', 'fallback select-all label applied after deselect-all');
+    assert.equal(countEl.textContent, '4', 'filter badge count reflects 4 hidden operators');
+    assert.equal(resetBtn.hidden, false, 'reset button visible when operators are hidden');
+
+    // Click again to restore all operators (full list)
+    opsToggleAllBtn.dispatchClick();
+    assert.equal(app.networkMapUserFilter.hiddenOps.size, 0, 'select-all restores all operators');
+    assert.equal(nm.userFilter.hiddenOps.size, 0, 'networkMap.setUserFilter cleared hiddenOps');
+    assert.equal(saveCalls, 2, 'select-all calls saveNetworkMapFilter');
+    assert.equal(setUserFilterCalls, 2, 'select-all calls networkMap.setUserFilter');
+    assert.equal(fresh.TransitCookies.getJSON('arribo_netmap_filter', null), null, 'select-all clears filter cookie when empty');
+    assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === true), 'all operator checkboxes checked after select-all');
+    assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'action flips back to deselect');
+    assert.equal(opsToggleAllBtn.textContent, 'Desseleccionar-ho tot');
+    assert.equal(countEl.hidden, true);
+    assert.equal(resetBtn.hidden, true);
+
+    // 8b. Localized labels via window.ArriboI18n and partial selection state
+    fresh.sandbox.ArriboI18n = {
+      lang: 'en',
+      t(key) {
+        if (key === 'netMap.deselectAll') return 'Deselect all';
+        if (key === 'netMap.selectAll') return 'Select all';
+        return key;
+      }
+    };
+    const fgcInput = opsEl.querySelectorAll('input[data-filter-kind="op"]').find(i => i.dataset.filterVal === 'fgc');
+    fgcInput.checked = false;
+    opsEl.dispatchChange({ target: fgcInput });
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true);
+    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'partial selection switches toggle-all to select');
+    assert.equal(opsToggleAllBtn.textContent, 'Select all', 'localized select-all text rendered via ArriboI18n');
+
+    opsToggleAllBtn.dispatchClick();
+    assert.equal(app.networkMapUserFilter.hiddenOps.size, 0, 'clicking select-all on partial selection restores missing operator');
+    assert.equal(opsToggleAllBtn.dataset.action, 'deselect');
+    assert.equal(opsToggleAllBtn.textContent, 'Deselect all', 'localized deselect-all text rendered via ArriboI18n');
+
+    // 8c. Search-filtered operator list mutates only matched operators and preserves unmatched state
+    // Hide 'fgc' (unmatched by query 'm') while leaving 'renfe_rodalies' (also unmatched) visible
+    app.networkMapUserFilter.hiddenOps.add('fgc');
+    searchInput.value = 'm';
+    searchInput.dispatchInput();
+    fresh.flushTimers();
+    const matchedInputs = opsEl.querySelectorAll('input[data-filter-kind="op"]');
+    assert.deepEqual(
+      matchedInputs.map(i => i.dataset.filterVal).sort(),
+      ['mataro', 'moventis'],
+      'search "m" matches only mataro and moventis'
+    );
+    assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'all matched operators are selected despite unmatched fgc being hidden');
+    assert.equal(opsToggleAllBtn.textContent, 'Deselect all');
+
+    const saveBeforeFiltered = saveCalls;
+    const setFilterBeforeFiltered = setUserFilterCalls;
+    opsToggleAllBtn.dispatchClick();
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('mataro'), true, 'filtered deselect hides mataro');
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('moventis'), true, 'filtered deselect hides moventis');
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true, 'filtered deselect preserves previously hidden unmatched fgc');
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('renfe_rodalies'), false, 'filtered deselect leaves unmatched visible renfe_rodalies visible');
+    assert.equal(saveCalls, saveBeforeFiltered + 1, 'filtered deselect persists filter');
+    assert.equal(setUserFilterCalls, setFilterBeforeFiltered + 1, 'filtered deselect updates networkMap.setUserFilter');
+    assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === false), 'filtered operator checkboxes unchecked');
+    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'filtered toggle flips to select');
+    assert.equal(opsToggleAllBtn.textContent, 'Select all');
+
+    // Click again to restore only matched operators while keeping unmatched fgc hidden
+    opsToggleAllBtn.dispatchClick();
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('mataro'), false, 'filtered select restores mataro');
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('moventis'), false, 'filtered select restores moventis');
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true, 'filtered select keeps unmatched fgc hidden');
+    assert.equal(app.networkMapUserFilter.hiddenOps.has('renfe_rodalies'), false, 'filtered select keeps unmatched renfe_rodalies visible');
+    assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === true), 'filtered operator checkboxes re-checked');
+    assert.equal(opsToggleAllBtn.dataset.action, 'deselect');
+    assert.equal(opsToggleAllBtn.textContent, 'Deselect all');
+
+    // Unmatched search query -> opsList empty -> action='select', click leaves hiddenOps unchanged
+    searchInput.value = 'no-such-operator';
+    searchInput.dispatchInput();
+    fresh.flushTimers();
+    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'empty matched operator list sets dataset.action=select');
+    assert.equal(opsToggleAllBtn.textContent, 'Select all');
+    const hiddenBeforeEmptyClick = Array.from(app.networkMapUserFilter.hiddenOps).sort();
+    opsToggleAllBtn.dispatchClick();
+    assert.deepEqual(Array.from(app.networkMapUserFilter.hiddenOps).sort(), hiddenBeforeEmptyClick, 'clicking toggle-all with zero matched operators leaves hiddenOps unchanged');
+
+    nm.destroy();
+    ok('index.html #network-map-filter-ops-toggle-all contract, syncNetworkMapFilterOpsToggleAll, and full/filtered click toggles verified');
   }
 
   console.log('🎉 ALL NETWORK MAP FILTER TESTS PASSED!');

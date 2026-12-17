@@ -851,7 +851,7 @@ async function testBuildBusPopupHtml() {
     { isSecDir: true, bearingAngle: 180 }
   );
   assert.ok(earlyHtml.includes('map-popup-metric-val early'));
-  assert.ok(earlyHtml.includes('map-popup-chip electric'));
+  assert.ok(earlyHtml.includes('map-popup-chip electric nerd-only'), 'electric chip carries nerd-only');
   assert.ok(earlyHtml.includes('Sentit contrari'));
 
   const unknownDelayHtml = mapInst.buildBusPopupHtml(
@@ -861,6 +861,7 @@ async function testBuildBusPopupHtml() {
   assert.ok(unknownDelayHtml.includes('map-popup-metric-val unknown'));
   assert.ok(unknownDelayHtml.includes('map-popup-status-badge estimated'));
   assert.ok(unknownDelayHtml.includes('Estimat'));
+  assert.ok(unknownDelayHtml.includes('map-popup-chip propulsion nerd-only'), 'propulsion chip carries nerd-only');
   assert.ok(unknownDelayHtml.includes('CNG'));
 
   // 4. stop_predictions overrides isGhost -> treated as estimated predictions, not ghost
@@ -871,7 +872,7 @@ async function testBuildBusPopupHtml() {
   assert.ok(!predHtml.includes('map-popup-ghost-notice'));
   assert.ok(predHtml.includes('map-popup-status-badge estimated'));
 
-  // 5. Ghost bus
+  // 5. Ghost bus (only departureTime triggers hasChips; empty sourceTagText keeps footer nerd-only)
   const ghostHtml = mapInst.buildBusPopupHtml(
     { vehicleId: 'EST_L1_1400', lineCode: 'L1', lat: 41.53, lon: 2.44, departureTime: '14:00' },
     { isGhost: true, isEst: true }
@@ -881,9 +882,22 @@ async function testBuildBusPopupHtml() {
   assert.ok(ghostHtml.includes('map-popup-metric-val ghost'));
   assert.ok(!ghostHtml.includes('map-popup-chip ghost'), 'ghost popup should not repeat No GPS in a redundant fleet chip');
   assert.ok(!ghostHtml.includes('source-tag'), 'ghost popup should not repeat No GPS in the footer source tag');
+  assert.ok(ghostHtml.includes('map-popup-coords-footer nerd-only'), 'ghost coords footer carries nerd-only when sourceTagText is empty');
+  assert.ok(ghostHtml.includes('coords-item nerd-only'), 'ghost coords-item carries nerd-only');
+  assert.ok(ghostHtml.includes('map-popup-fleet-chips'), 'departureTime alone triggers hasChips fleet chips container');
+  assert.ok(ghostHtml.includes('<span class="map-popup-chip start-time">'), 'departureTime renders non-nerd-only start-time chip');
   assert.ok(ghostHtml.includes('14:00'));
 
-  // 6. Terminal layover (live and ghost; totalProgress >= 90 selects toStop)
+  // Non-ghost bus with only departureTime set also triggers hasChips and renders start-time chip without nerd-only
+  const depOnlyHtml = mapInst.buildBusPopupHtml(
+    { vehicleId: '2674', lineCode: 'L2', lat: 41.53, lon: 2.44, departureTime: '15:15' },
+    { isGhost: false, isEst: false }
+  );
+  assert.ok(depOnlyHtml.includes('map-popup-fleet-chips'), 'non-ghost departureTime alone triggers hasChips');
+  assert.ok(depOnlyHtml.includes('<span class="map-popup-chip start-time">'), 'non-ghost departureTime renders start-time chip without nerd-only');
+  assert.ok(depOnlyHtml.includes('15:15'));
+
+  // 6. Terminal layover (live and ghost; totalProgress >= 90 selects toStop; speed tile and coords-item are nerd-only)
   const layoverLive = mapInst.buildBusPopupHtml(
     {
       vehicleId: '2675',
@@ -903,6 +917,12 @@ async function testBuildBusPopupHtml() {
   assert.ok(layoverLive.includes('0 km/h'));
   assert.ok(layoverLive.includes('14:40'));
   assert.ok(!layoverLive.includes('map-popup-ghost-notice'));
+  assert.ok(
+    /<div class="map-popup-metric-tile nerd-only"[^>]*>[\s\S]*?0 km\/h[\s\S]*?<\/div>/.test(layoverLive),
+    'layover speed tile carries nerd-only'
+  );
+  assert.ok(layoverLive.includes('map-popup-coords-footer nerd-only'), 'layover coords footer carries nerd-only');
+  assert.ok(layoverLive.includes('coords-item nerd-only'), 'layover coords-item carries nerd-only');
 
   const layoverGhost = mapInst.buildBusPopupHtml(
     {
@@ -920,6 +940,8 @@ async function testBuildBusPopupHtml() {
   assert.ok(layoverGhost.includes('map-popup-bus-icon ghost'));
   assert.ok(layoverGhost.includes('map-popup-ghost-notice'));
   assert.ok(layoverGhost.includes('Start Term'));
+  assert.ok(layoverGhost.includes('map-popup-metric-tile nerd-only'), 'ghost layover speed tile carries nerd-only');
+  assert.ok(layoverGhost.includes('coords-item nerd-only'), 'ghost layover coords-item carries nerd-only');
 
   // 7. Special service omits progress tile and renders special service status
   const specialHtml = mapInst.buildBusPopupHtml(
