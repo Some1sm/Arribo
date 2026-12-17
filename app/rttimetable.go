@@ -415,8 +415,8 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 		dir  int
 	}
 
-	scan := func(withMaxSeq bool) (map[key]*pick, []string, error) {
-		rows, err := t.queryLineProfileTrips(ctx, withMaxSeq)
+	scan := func(withStopCount bool) (map[key]*pick, []string, error) {
+		rows, err := t.queryLineProfileTrips(ctx, withStopCount)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -464,13 +464,13 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 		return best, order, nil
 	}
 
-	useMaxSeq := t.hasMaxStopSeq(ctx)
-	best, order, err := scan(useMaxSeq)
+	useStopCount := t.hasStopCount(ctx)
+	best, order, err := scan(useStopCount)
 	if err != nil {
 		return nil, err
 	}
-	if useMaxSeq && len(best) == 0 {
-		// Fall back to stop_times aggregation when trips.max_stop_sequence is unpopulated/zeroed.
+	if useStopCount && len(best) == 0 {
+		// Fall back to stop_times aggregation when trips.stop_count is unpopulated/zeroed.
 		best, order, err = scan(false)
 		if err != nil {
 			return nil, err
@@ -547,10 +547,10 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 	return out, nil
 }
 
-func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useMaxSeq bool) (*sql.Rows, error) {
-	if useMaxSeq {
+func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useStopCount bool) (*sql.Rows, error) {
+	if useStopCount {
 		rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, COALESCE(r.agency_id, ''),
-		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.max_stop_sequence, 0)
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.stop_count, 0)
 		  FROM trips tr
 		  JOIN routes r ON r.route_id = tr.route_id
 		  ORDER BY tr.rowid`)
@@ -559,7 +559,7 @@ func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useMaxSeq bool)
 		}
 		// Fallback for minimal test schemas without routes.agency_id.
 		return t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, '',
-		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.max_stop_sequence, 0)
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.stop_count, 0)
 		  FROM trips tr
 		  JOIN routes r ON r.route_id = tr.route_id
 		  ORDER BY tr.rowid`)
@@ -808,6 +808,12 @@ func (t *rtTimetable) hasStopCodes(ctx context.Context) bool {
 // (imported since format 4; an older file lacks it until its next import).
 func (t *rtTimetable) hasMaxStopSeq(ctx context.Context) bool {
 	return t.hasColumn(ctx, "trips", "max_stop_sequence")
+}
+
+// hasStopCount reports whether this timetable has trips.stop_count
+// (imported since format 6; an older file lacks it until its next import).
+func (t *rtTimetable) hasStopCount(ctx context.Context) bool {
+	return t.hasColumn(ctx, "trips", "stop_count")
 }
 
 // platformSQL is an SQL expression for the platform code of the stop in

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -689,5 +690,171 @@ func TestLookupInt64CacheHitsMissesAndNilMaps(t *testing.T) {
 	}
 	if got := qCount.Load(); got != 0 {
 		t.Fatalf("empty batch loaders ran %d queries, want 0", got)
+	}
+}
+
+func TestLineProfilesZeroBasedTwoStopAndSparseSequence(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(dir, "format6.db")
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"GC,Marfina Bus,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"L0755,GC,L0755,Alcarràs - Torres de Segre,3\n" +
+			"L_ONE,GC,L_ONE,Single Stop Degenerate,3\n" +
+			"L_SPARSE,GC,L_SPARSE,Sparse Sequence Line,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S0,Alcarràs,41.5630,0.5240,0,\n" +
+			"S1,Torres de Segre,41.5340,0.5140,0,\n" +
+			"S2,Mid Stop,41.5480,0.5190,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"WD,1,1,1,1,1,0,0,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"L0755,WD,T_TWO_0,Torres de Segre,0,\n" +
+			"L0755,WD,T_TWO_1,Alcarràs,1,\n" +
+			"L_ONE,WD,T_ONE_HIGHSEQ,Single Stop,0,\n" +
+			"L_SPARSE,WD,T_SPARSE_2,Sparse Short,0,\n" +
+			"L_SPARSE,WD,T_DENSE_3,Dense Full,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			// 0-based two-stop trips (max_stop_sequence = 1, stop_count = 2)
+			"T_TWO_0,08:00:00,08:00:00,S0,0\n" +
+			"T_TWO_0,08:15:00,08:15:00,S1,1\n" +
+			"T_TWO_1,09:00:00,09:00:00,S1,0\n" +
+			"T_TWO_1,09:15:00,09:15:00,S0,1\n" +
+			// Degenerate 1-stop trip with high stop_sequence (max_stop_sequence = 5, stop_count = 1)
+			"T_ONE_HIGHSEQ,10:00:00,10:00:00,S0,5\n" +
+			// Sparse 2-stop trip (10, 20) vs dense 3-stop trip (1, 2, 3): 3-stop trip must win.
+			"T_SPARSE_2,11:00:00,11:00:00,S0,10\n" +
+			"T_SPARSE_2,11:10:00,11:10:00,S1,20\n" +
+			"T_DENSE_3,12:00:00,12:00:00,S0,1\n" +
+			"T_DENSE_3,12:05:00,12:05:00,S2,2\n" +
+			"T_DENSE_3,12:10:00,12:10:00,S1,3\n",
+	}
+
+	writeTestZip(t, zipPath, feed)
+	if err := importGTFS(gencatBusAgencyID, zipPath, dbPath, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+
+	if gtfsImportFormat != "6" {
+		t.Fatalf("gtfsImportFormat = %q, want %q", gtfsImportFormat, "6")
+	}
+	if !gtfsImportCurrent(dbPath, "", "") {
+		t.Fatal("expected format-6 DB to be reported current by gtfsImportCurrent")
+	}
+
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		t.Fatalf("openRtTimetable: %v", err)
+	}
+	defer tt.db.Close()
+
+	// Verify stored max_stop_sequence and stop_count values directly.
+	type seqCounts struct {
+		maxSeq, stopCount int
+	}
+	wantRows := map[string]seqCounts{
+		"T_TWO_0":       {maxSeq: 1, stopCount: 2},
+		"T_TWO_1":       {maxSeq: 1, stopCount: 2},
+		"T_ONE_HIGHSEQ": {maxSeq: 5, stopCount: 1},
+		"T_SPARSE_2":    {maxSeq: 20, stopCount: 2},
+		"T_DENSE_3":     {maxSeq: 3, stopCount: 3},
+	}
+	for tid, want := range wantRows {
+		var maxSeq, stopCount int
+		if err := tt.db.QueryRowContext(ctx, `SELECT max_stop_sequence, stop_count FROM trips WHERE trip_id = ?`, tid).Scan(&maxSeq, &stopCount); err != nil {
+			t.Fatalf("query %s: %v", tid, err)
+		}
+		if maxSeq != want.maxSeq || stopCount != want.stopCount {
+			t.Errorf("%s: got (max_stop_sequence=%d, stop_count=%d), want (%d, %d)",
+				tid, maxSeq, stopCount, want.maxSeq, want.stopCount)
+		}
+	}
+
+	profs, err := tt.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles (format-6): %v", err)
+	}
+	byCode := map[string]rtLineProfile{}
+	for _, p := range profs {
+		byCode[p.Code] = p
+	}
+	if _, ok := byCode["L_ONE"]; ok {
+		t.Fatal("expected 1-stop degenerate route L_ONE to be excluded from lineProfiles")
+	}
+	l0755, ok := byCode["L0755"]
+	if !ok {
+		t.Fatal("expected 0-based two-stop route L0755 to be included in lineProfiles")
+	}
+	if len(l0755.Directions) != 2 || len(l0755.Directions[0].Stops) != 2 || len(l0755.Directions[1].Stops) != 2 {
+		t.Fatalf("L0755 directions = %+v, want 2 directions with 2 stops each", l0755.Directions)
+	}
+	sparse, ok := byCode["L_SPARSE"]
+	if !ok || len(sparse.Directions) != 1 {
+		t.Fatalf("L_SPARSE profile = %+v, want 1 direction", sparse)
+	}
+	if got := len(sparse.Directions[0].Stops); got != 3 {
+		t.Fatalf("L_SPARSE picked trip with %d stops, want 3 (dense trip over sparse 2-stop trip)", got)
+	}
+	if sparse.Directions[0].Headsign != "Dense Full" {
+		t.Errorf("L_SPARSE headsign = %q, want %q", sparse.Directions[0].Headsign, "Dense Full")
+	}
+
+	// Format-5 DB (missing trips.stop_count and import_format='5'):
+	// gtfsImportCurrent must return false, and lineProfiles must fall back to stop_times COUNT(*) with identical output.
+	raw, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read format6 DB: %v", err)
+	}
+	format5DB := filepath.Join(dir, "format5.db")
+	if err := os.WriteFile(format5DB, raw, 0600); err != nil {
+		t.Fatalf("write format5 DB: %v", err)
+	}
+	wdb, err := sql.Open("sqlite", format5DB)
+	if err != nil {
+		t.Fatalf("open format5 DB: %v", err)
+	}
+	if _, err := wdb.Exec(`ALTER TABLE trips DROP COLUMN stop_count`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop stop_count: %v", err)
+	}
+	if _, err := wdb.Exec(`UPDATE gtfs_meta SET value = '5' WHERE key = 'import_format'`); err != nil {
+		wdb.Close()
+		t.Fatalf("downgrade import_format: %v", err)
+	}
+	wdb.Close()
+
+	if gtfsImportCurrent(format5DB, "", "") {
+		t.Fatal("expected format-5 DB to return false from gtfsImportCurrent")
+	}
+	ttF5, err := openRtTimetable(format5DB)
+	if err != nil || ttF5 == nil {
+		t.Fatalf("openRtTimetable(format5): %v", err)
+	}
+	defer ttF5.db.Close()
+	if !ttF5.hasMaxStopSeq(ctx) {
+		t.Fatal("expected format-5 DB to keep hasMaxStopSeq=true")
+	}
+	if ttF5.hasStopCount(ctx) {
+		t.Fatal("expected format-5 DB to have hasStopCount=false")
+	}
+	profsF5, err := ttF5.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles (format-5): %v", err)
+	}
+	if !reflect.DeepEqual(profs, profsF5) {
+		t.Fatalf("format-6 vs format-5 lineProfiles mismatch:\nformat-6: %+v\nformat-5: %+v", profs, profsF5)
+	}
+
+	// Verify hasMaxStopSeq + hasStopCount share a single PRAGMA table_info(trips) query.
+	ttCount, qCount := wrapCountingTimetable(t, dbPath)
+	if !ttCount.hasStopCount(ctx) || !ttCount.hasMaxStopSeq(ctx) {
+		t.Fatal("expected both hasStopCount and hasMaxStopSeq to be true on format-6 DB")
+	}
+	if got := qCount.Load(); got != 1 {
+		t.Errorf("hasStopCount + hasMaxStopSeq ran %d SQLite queries, want 1", got)
 	}
 }

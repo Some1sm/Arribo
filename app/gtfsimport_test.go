@@ -470,12 +470,15 @@ func TestGtfsImport_MetadataAndIndexes(t *testing.T) {
 		}
 	}
 
-	var maxSeq sql.NullInt64
-	if err := db.QueryRow("SELECT max_stop_sequence FROM trips WHERE trip_id = 'T1'").Scan(&maxSeq); err != nil {
-		t.Fatalf("query max_stop_sequence: %v", err)
+	var maxSeq, stopCount sql.NullInt64
+	if err := db.QueryRow("SELECT max_stop_sequence, stop_count FROM trips WHERE trip_id = 'T1'").Scan(&maxSeq, &stopCount); err != nil {
+		t.Fatalf("query max_stop_sequence/stop_count: %v", err)
 	}
 	if !maxSeq.Valid || maxSeq.Int64 != 2 {
 		t.Errorf("expected max_stop_sequence 2 for T1, got %v", maxSeq)
+	}
+	if !stopCount.Valid || stopCount.Int64 != 2 {
+		t.Errorf("expected stop_count 2 for T1, got %v", stopCount)
 	}
 }
 
@@ -847,8 +850,8 @@ func TestGtfsImport_StopCodeAndLegacyFallback(t *testing.T) {
 
 	ctx := context.Background()
 	var fmtVer string
-	if err := tt.db.QueryRowContext(ctx, `SELECT value FROM gtfs_meta WHERE key = 'import_format'`).Scan(&fmtVer); err != nil || fmtVer != "5" {
-		t.Fatalf("expected import_format=5, got %q err=%v", fmtVer, err)
+	if err := tt.db.QueryRowContext(ctx, `SELECT value FROM gtfs_meta WHERE key = 'import_format'`).Scan(&fmtVer); err != nil || fmtVer != gtfsImportFormat {
+		t.Fatalf("expected import_format=%s, got %q err=%v", gtfsImportFormat, fmtVer, err)
 	}
 	if !tt.hasStopCodes(ctx) {
 		t.Fatal("expected hasStopCodes=true on format-5 DB")
