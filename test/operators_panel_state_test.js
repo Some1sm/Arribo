@@ -437,6 +437,112 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     ok('inactive operators with Moventis disabled hides scope selector and resets dadesScope');
   }
 
+  // ── 1i. Collapsed scope extra inert, aria-controls, dynamic toggle labels, focus relocation & ?xarxa= overflow ──
+  {
+    const makeOpsFetch = ({ moventis = true } = {}) => (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) {
+        return jsonResponse({ success: true, enabled: moventis, lines: [], vehicles: [] });
+      }
+      if (u === '/api/lines') {
+        return jsonResponse({ success: true, lines: [], operators: [] });
+      }
+      if (u.startsWith('/api/analytics/operators?')) {
+        return jsonResponse({
+          success: true,
+          generatedAt: Date.UTC(2026, 9, 15, 10, 0, 0),
+          operators: [
+            { id: 'rodalies', name: 'Rodalies de Catalunya', shortName: 'Rodalies', mode: 'rail', tier: 'measured', observations: 500, visits: 120, trips: 14, onTimeMaxMins: 5, onTimePct: 84, avgDelay: 3.2, maxDelay: 18, hasHistory: false },
+            { id: 'fgc', name: 'Ferrocarrils', shortName: 'FGC', mode: 'rail', tier: 'measured', observations: 200, visits: 80, trips: 10, onTimeMaxMins: 3, onTimePct: 96, avgDelay: 0.4, maxDelay: 4, hasHistory: false }
+          ]
+        });
+      }
+      return jsonResponse({ success: true });
+    };
+
+    // Plural overflow (fgc + moventis => 2 hidden networks)
+    const env = createOperatorsEnv({ search: '', fetchImpl: makeOpsFetch({ moventis: true }) });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(20);
+
+    const html = env.scopeDock.innerHTML;
+    assert.ok(html.includes('id="dades-scope-extra"'), 'extra container has stable id="dades-scope-extra"');
+    assert.ok(html.includes('aria-controls="dades-scope-extra"'), 'scope toggle references dades-scope-extra via aria-controls');
+    assert.ok(html.includes('aria-expanded="false"'), 'scope toggle starts collapsed');
+    assert.ok(html.includes('aria-label="ops.scopeMore[n=2]"'), 'collapsed toggle sets plural aria-label with count');
+    assert.ok(html.includes('title="ops.scopeMore[n=2]"'), 'collapsed toggle sets matching plural title with count');
+    assert.ok(/<span id="dades-scope-extra" class="dades-scope-extra" aria-hidden="true" inert>/.test(html), 'collapsed .dades-scope-extra renders aria-hidden="true" and inert');
+
+    // Click toggle to expand, then click toggle to collapse while focus is inside .dades-scope-extra
+    const toggleEl = makeEl('toggle');
+    const extraBtn = makeEl('extra-fgc');
+    const extraEl = makeEl('dades-scope-extra', {
+      inert: true,
+      contains: el => el === extraBtn
+    });
+    env.scopeDock.querySelector = sel => (sel === '.dades-scope-extra' ? extraEl : null);
+
+    env.scopeDock.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-dades-scope-toggle]' ? toggleEl : null) }
+    });
+    assert.equal(toggleEl.getAttribute('aria-expanded'), 'true', 'click expands toggle aria-expanded');
+    assert.equal(toggleEl.getAttribute('aria-label'), 'ops.scopeLess', 'expanded toggle updates aria-label');
+    assert.equal(toggleEl.getAttribute('title'), 'ops.scopeLess', 'expanded toggle updates title');
+    assert.equal(extraEl.getAttribute('aria-hidden'), 'false', 'expanded extra clears aria-hidden');
+    assert.equal(extraEl.inert, false, 'expanded extra clears inert');
+
+    env.documentObj.activeElement = extraBtn;
+    env.scopeDock.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-dades-scope-toggle]' ? toggleEl : null) }
+    });
+    assert.equal(toggleEl.getAttribute('aria-expanded'), 'false', 'second click collapses toggle aria-expanded');
+    assert.equal(toggleEl.getAttribute('aria-label'), 'ops.scopeMore[n=2]', 'collapsed toggle restores aria-label');
+    assert.equal(toggleEl.getAttribute('title'), 'ops.scopeMore[n=2]', 'collapsed toggle restores title');
+    assert.equal(extraEl.getAttribute('aria-hidden'), 'true', 'collapsed extra sets aria-hidden="true"');
+    assert.equal(extraEl.inert, true, 'collapsed extra sets inert = true');
+    assert.equal(toggleEl.focused, 1, 'collapsing while focus is inside extra relocates focus back to toggle');
+
+    // Singular overflow (fgc only => 1 hidden network) uses ops.scopeMoreOne
+    const singleEnv = createOperatorsEnv({ search: '', fetchImpl: makeOpsFetch({ moventis: false }) });
+    fl.runFilesInContext([fl.OPERATORS_FILE], singleEnv.sandbox);
+    await flushMicrotasks(20);
+    assert.ok(singleEnv.scopeDock.innerHTML.includes('aria-label="ops.scopeMoreOne[n=1]"'), 'singular hidden network uses ops.scopeMoreOne for aria-label');
+    assert.ok(singleEnv.scopeDock.innerHTML.includes('title="ops.scopeMoreOne[n=1]"'), 'singular hidden network uses ops.scopeMoreOne for title');
+
+    // Loading directly with ?xarxa=fgc auto-expands without inert and uses ops.scopeLess
+    const overflowEnv = createOperatorsEnv({ search: '?xarxa=fgc', fetchImpl: makeOpsFetch({ moventis: true }) });
+    fl.runFilesInContext([fl.OPERATORS_FILE], overflowEnv.sandbox);
+    await flushMicrotasks(20);
+    const overflowHtml = overflowEnv.scopeDock.innerHTML;
+    assert.ok(overflowHtml.includes('aria-expanded="true"'), '?xarxa=fgc renders toggle expanded on first paint');
+    assert.ok(overflowHtml.includes('aria-label="ops.scopeLess"'), '?xarxa=fgc renders expanded aria-label');
+    assert.ok(overflowHtml.includes('title="ops.scopeLess"'), '?xarxa=fgc renders expanded title');
+    assert.ok(/<span id="dades-scope-extra" class="dades-scope-extra is-open" aria-hidden="false">/.test(overflowHtml), '?xarxa=fgc renders .dades-scope-extra open without inert');
+
+    // Language switch refreshes toggle aria-label and title
+    let currentLang = 'en';
+    const langEnv = createOperatorsEnv({
+      search: '',
+      fetchImpl: makeOpsFetch({ moventis: true }),
+      i18n: {
+        get lang() { return currentLang; },
+        t(key, vars) { return `${currentLang}:${key}:${vars?.n ?? ''}`; },
+        list(xs) { return xs.join(', '); }
+      }
+    });
+    fl.runFilesInContext([fl.OPERATORS_FILE], langEnv.sandbox);
+    await flushMicrotasks(20);
+    assert.ok(langEnv.scopeDock.innerHTML.includes('aria-label="en:ops.scopeMore:2"'), 'initial lang label applied');
+    currentLang = 'es';
+    langEnv.documentObj.dispatchEvent({ type: 'arribo:lang', detail: { lang: 'es' } });
+    assert.ok(langEnv.scopeDock.innerHTML.includes('aria-label="es:ops.scopeMore:2"'), 'arribo:lang refreshes toggle aria-label');
+    assert.ok(langEnv.scopeDock.innerHTML.includes('title="es:ops.scopeMore:2"'), 'arribo:lang refreshes toggle title');
+
+    ok('scope overflow inert, aria-controls, dynamic singular/plural labels, focus relocation, ?xarxa= auto-expand, and arribo:lang refresh verified');
+  }
+
   // ── 2. Tier grouping, card rendering, bucketBar, feedLine, linesTable, stationsList, wordHeader ──
   {
     const fetchImpl = (url) => {

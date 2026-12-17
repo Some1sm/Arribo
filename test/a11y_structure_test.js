@@ -1354,4 +1354,20 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('landing filter dock overflow clipping, resize sync, and toggle/Escape focus restoration verified');
 }
 
+// ── 14. Observatory .dades-scope-extra desktop visibility transitions (WCAG 2.2 SC 2.4.3 / 2.4.7) ─
+{
+  const dadesCss = fl.bundleCss('public/css/dades.css');
+  const collapsedMatch = /\.dades-scope-extra\s*\{([^}]*)\}/.exec(dadesCss);
+  assert.ok(collapsedMatch, 'dades.css defines .dades-scope-extra');
+  assert.match(collapsedMatch[1], /visibility\s*:\s*hidden\s*;/, 'collapsed .dades-scope-extra sets visibility: hidden');
+  assert.match(collapsedMatch[1], /visibility\s+0s\s+linear\s+260ms/, 'collapsed .dades-scope-extra delays visibility on hide');
+
+  const openMatch = /\.dades-scope-extra\.is-open\s*\{([^}]*)\}/.exec(dadesCss);
+  assert.ok(openMatch, 'dades.css defines .dades-scope-extra.is-open');
+  assert.match(openMatch[1], /visibility\s*:\s*visible\s*;/, 'expanded .dades-scope-extra.is-open sets visibility: visible');
+  assert.match(openMatch[1], /visibility\s+0s\s+linear\s+0s/, 'expanded .dades-scope-extra.is-open switches visibility immediately on show');
+
+  ok('Observatory .dades-scope-extra visibility transitions verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');

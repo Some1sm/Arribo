@@ -35,9 +35,17 @@
   const scopeDock = document.getElementById('dades-scope');
   let announcedScope = null; // the scope id last announced to the report (arribo:scope)
   let scopeExpanded = false;
+  let scopeExtraCount = 0;
   let scope = (() => {
     try { return new URLSearchParams(window.location.search).get('xarxa') || 'all'; } catch { return 'all'; }
   })();
+
+  function scopeToggleLabel(expanded, extraCount = scopeExtraCount) {
+    if (expanded) return t('ops.scopeLess');
+    return extraCount === 1
+      ? t('ops.scopeMoreOne', { n: 1 })
+      : t('ops.scopeMore', { n: extraCount });
+  }
 
   // Moventis (/api/moventis): followed when enabled; its own Dades scope
   // ("est": estimated buses, no delays yet).
@@ -87,17 +95,19 @@
     const MAX_PRIMARY = 3;
     const primary = items.slice(0, MAX_PRIMARY);
     const extra = items.slice(MAX_PRIMARY);
+    scopeExtraCount = extra.length;
     const activeInExtra = extra.some(([v]) => v === scope);
     if (activeInExtra) scopeExpanded = true;
     const renderPill = ([v, label]) => {
       const on = v === scope;
       return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-dades-scope="${esc(v)}">${esc(label)}</button>`;
     };
+    const toggleLabel = scopeToggleLabel(scopeExpanded, extra.length);
     const toggleHtml = extra.length
-      ? `<button type="button" class="pill dades-scope-toggle${scopeExpanded ? ' is-open' : ''}" data-dades-scope-toggle="1" aria-expanded="${scopeExpanded}" title="${esc(t(scopeExpanded ? 'ops.scopeLess' : 'ops.scopeMore'))}"><svg class="dades-scope-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg></button>`
+      ? `<button type="button" class="pill dades-scope-toggle${scopeExpanded ? ' is-open' : ''}" data-dades-scope-toggle="1" aria-expanded="${scopeExpanded}" aria-controls="dades-scope-extra" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}"><svg class="dades-scope-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg></button>`
       : '';
     const extraHtml = extra.length
-      ? `<span class="dades-scope-extra${scopeExpanded ? ' is-open' : ''}" aria-hidden="${!scopeExpanded}">${extra.map(renderPill).join('')}</span>`
+      ? `<span id="dades-scope-extra" class="dades-scope-extra${scopeExpanded ? ' is-open' : ''}" aria-hidden="${!scopeExpanded}"${scopeExpanded ? '' : ' inert'}>${extra.map(renderPill).join('')}</span>`
       : '';
     scopeDock.innerHTML = `${primary.map(renderPill).join('')}${toggleHtml}${extraHtml}`;
     scopeWrap.hidden = false;
@@ -414,12 +424,22 @@
     const toggle = ev.target.closest('[data-dades-scope-toggle]');
     if (toggle) {
       scopeExpanded = !scopeExpanded;
+      const toggleLabel = scopeToggleLabel(scopeExpanded);
       toggle.classList.toggle('is-open', scopeExpanded);
       toggle.setAttribute('aria-expanded', String(scopeExpanded));
+      toggle.setAttribute('aria-label', toggleLabel);
+      toggle.setAttribute('title', toggleLabel);
       const extraEl = scopeDock.querySelector('.dades-scope-extra');
       if (extraEl) {
+        const focusWasInExtra = !scopeExpanded && Boolean(
+          document.activeElement && typeof extraEl.contains === 'function' && extraEl.contains(document.activeElement)
+        );
         extraEl.classList.toggle('is-open', scopeExpanded);
         extraEl.setAttribute('aria-hidden', String(!scopeExpanded));
+        try { extraEl.inert = !scopeExpanded; } catch { /* ignore unsupported inert */ }
+        if (focusWasInExtra && typeof toggle.focus === 'function') {
+          try { toggle.focus(); } catch { /* ignore focus errors */ }
+        }
       }
       return;
     }
