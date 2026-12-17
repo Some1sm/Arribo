@@ -402,7 +402,10 @@ function buildMoventisPopupHtml(b, feed) {
 
     _deleteBusMarker(key, code = null) {
       const existing = this.busMarkersMap.get(key);
-      if (existing?.marker && this.busLayer) this.busLayer.removeLayer(existing.marker);
+      if (existing?.marker) {
+        window.__ArriboShared?.clearMarkerPopupState?.(existing.marker);
+        if (this.busLayer) this.busLayer.removeLayer(existing.marker);
+      }
       this.busMarkersMap.delete(key);
       const lineCode = code || existing?.lineCode || String(key).split('|')[0];
       const keys = this.busKeysByLine?.get(lineCode);
@@ -413,6 +416,9 @@ function buildMoventisPopupHtml(b, feed) {
     },
 
     _clearBusMarkers() {
+      for (const [, obj] of this.busMarkersMap.entries()) {
+        if (obj?.marker) window.__ArriboShared?.clearMarkerPopupState?.(obj.marker);
+      }
       this.busMarkersMap.clear();
       this.busKeysByLine?.clear();
     },
@@ -485,7 +491,7 @@ function buildMoventisPopupHtml(b, feed) {
             });
             existing.isGhost = isGhost; existing.isEst = isEst; existing.pinBg = pinBg; existing.ring = ring;
           }
-          if (existing.marker.isPopupOpen()) existing.marker.setPopupContent(this.buildBusPopupHtml(bus, popupOpts));
+          if (existing.marker.isPopupOpen()) this.refreshBusPopup(existing.marker, bus, popupOpts, { onlyIfOpen: true });
           continue;
         }
 

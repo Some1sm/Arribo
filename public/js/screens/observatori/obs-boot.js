@@ -285,7 +285,23 @@
           const table = expandColBtn.closest('.stop-heatmap');
           if (table) {
             const expanded = table.classList.toggle('is-col-expanded');
-            expandColBtn.setAttribute('aria-expanded', String(expanded));
+            const expandLabel = this.t('dades.heatColExpand');
+            const collapseLabel = this.t('dades.heatColCollapse');
+            const controlsId = table.id || expandColBtn.getAttribute('aria-controls') || '';
+            if (window.__ArriboShared?.syncDisclosureButton) {
+              window.__ArriboShared.syncDisclosureButton(expandColBtn, {
+                expanded,
+                expandLabel,
+                collapseLabel,
+                controlsId
+              });
+            } else {
+              const label = expanded ? collapseLabel : expandLabel;
+              expandColBtn.setAttribute('aria-expanded', String(expanded));
+              expandColBtn.setAttribute('aria-label', label);
+              expandColBtn.setAttribute('title', label);
+              if (controlsId) expandColBtn.setAttribute('aria-controls', controlsId);
+            }
           }
           return;
         }

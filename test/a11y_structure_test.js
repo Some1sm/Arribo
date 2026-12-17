@@ -1354,4 +1354,637 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('landing filter dock overflow clipping, resize sync, and toggle/Escape focus restoration verified');
 }
 
-console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
+// =========================================================================
+// 13. Shared disclosure helper, trilingual keys, and three disclosure controls
+//     (stop-modal .modal-hub-toggle, observatori .stop-heat-col-expand,
+//     and bus popup [data-toggle-ghost-notice] live/lang refresh preservation)
+// =========================================================================
+console.log('\n13. Shared disclosure helpers and dynamic disclosure controls (WCAG 2.2 SC 4.1.2)');
+
+function loadLocaleDict(filePath, lang) {
+  const sandbox = { window: {} };
+  sandbox.globalThis = sandbox.window;
+  vm.runInNewContext(read(filePath), sandbox, { filename: filePath });
+  return sandbox.window.__ARRIBO_I18N_DICTS__?.[lang] || {};
+}
+
+const localeDicts = {
+  ca: loadLocaleDict('public/js/i18n/ca.js', 'ca'),
+  es: loadLocaleDict('public/js/i18n/es.js', 'es'),
+  en: loadLocaleDict('public/js/i18n/en.js', 'en')
+};
+
+const REQUIRED_DISCLOSURE_KEYS = [
+  'modal.hubToggleExpand',
+  'modal.hubToggleCollapse',
+  'dades.heatColExpand',
+  'dades.heatColCollapse',
+  'map.popup.noGpsToggleExpand',
+  'map.popup.noGpsToggleCollapse'
+];
+
+for (const lang of ['ca', 'es', 'en']) {
+  for (const key of REQUIRED_DISCLOSURE_KEYS) {
+    const val = localeDicts[lang][key];
+    assert.equal(typeof val, 'string', `${lang} must define string key ${key}`);
+    assert.ok(val.trim().length > 0, `${lang} key ${key} must be non-empty`);
+  }
+  assert.ok(localeDicts[lang]['modal.hubToggleExpand'].includes('{count}'), `${lang} modal.hubToggleExpand must include {count}`);
+  assert.notEqual(localeDicts[lang]['dades.heatColExpand'], localeDicts[lang]['dades.heatColStopLine'], `${lang} heatColExpand must not reuse static heading`);
+  assert.notEqual(localeDicts[lang]['dades.heatColCollapse'], localeDicts[lang]['dades.heatColStopLine'], `${lang} heatColCollapse must not reuse static heading`);
+}
+ok('all 6 disclosure i18n keys exist and are non-empty across ca, es, and en');
+
+function makeTestTranslator(langRef) {
+  return (key, vars) => {
+    const dict = localeDicts[langRef.current] || localeDicts.ca;
+    let str = dict[key] ?? key;
+    if (vars && typeof str === 'string') {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return str;
+  };
+}
+
+function makeMiniClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add: (...cls) => cls.forEach(c => set.add(c)),
+    remove: (...cls) => cls.forEach(c => set.delete(c)),
+    contains: c => set.has(c),
+    toggle: (c, force) => {
+      const next = force === undefined ? !set.has(c) : Boolean(force);
+      if (next) set.add(c);
+      else set.delete(c);
+      return next;
+    }
+  };
+}
+
+// 13a. Unit tests for syncDisclosureButton, disclosureAttrs, refreshMarkerPopup, clearMarkerPopupState
+{
+  const a11yWin = {};
+  const a11yDoc = { activeElement: null, readyState: 'complete', addEventListener() {} };
+  const a11ySandbox = {
+    window: a11yWin,
+    document: a11yDoc,
+    console, Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, Error, setTimeout, clearTimeout
+  };
+  a11ySandbox.globalThis = a11yWin;
+  a11yWin.document = a11yDoc;
+  vm.runInNewContext(read('public/js/shared/a11y.js'), a11ySandbox, { filename: 'public/js/shared/a11y.js' });
+
+  const { syncDisclosureButton, disclosureAttrs, refreshMarkerPopup, clearMarkerPopupState } = a11yWin.__ArriboShared;
+  assert.equal(typeof syncDisclosureButton, 'function', 'syncDisclosureButton exported on window.__ArriboShared');
+  assert.equal(typeof disclosureAttrs, 'function', 'disclosureAttrs exported on window.__ArriboShared');
+  assert.equal(typeof refreshMarkerPopup, 'function', 'refreshMarkerPopup exported on window.__ArriboShared');
+  assert.equal(typeof clearMarkerPopupState, 'function', 'clearMarkerPopupState exported on window.__ArriboShared');
+
+  const btnAttrs = new Map();
+  const mockBtn = {
+    setAttribute: (k, v) => btnAttrs.set(k, String(v)),
+    getAttribute: k => (btnAttrs.has(k) ? btnAttrs.get(k) : null)
+  };
+
+  assert.throws(() => syncDisclosureButton(mockBtn, { expanded: false, expandLabel: '', collapseLabel: 'Hide' }), /non-empty/);
+  assert.throws(() => syncDisclosureButton(mockBtn, { expanded: false, expandLabel: 'Show', collapseLabel: '   ' }), /non-empty/);
+  assert.throws(() => disclosureAttrs({ expanded: false, expandLabel: '', collapseLabel: 'Hide' }), /non-empty/);
+
+  syncDisclosureButton(mockBtn, { expanded: false, expandLabel: 'Show more', collapseLabel: 'Show less', controlsId: 'panel-1' });
+  assert.equal(mockBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(mockBtn.getAttribute('aria-label'), 'Show more');
+  assert.equal(mockBtn.getAttribute('title'), 'Show more');
+  assert.equal(mockBtn.getAttribute('aria-controls'), 'panel-1');
+
+  syncDisclosureButton(mockBtn, { expanded: true, expandLabel: 'Show more', collapseLabel: 'Show less', controlsId: 'panel-1' });
+  assert.equal(mockBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(mockBtn.getAttribute('aria-label'), 'Show less');
+  assert.equal(mockBtn.getAttribute('title'), 'Show less');
+  assert.equal(mockBtn.getAttribute('aria-controls'), 'panel-1');
+
+  const attrsStr = disclosureAttrs({ expanded: true, expandLabel: 'Show', collapseLabel: 'Hide "info"', controlsId: 'notice-7' });
+  assert.ok(attrsStr.includes('aria-expanded="true"'));
+  assert.ok(attrsStr.includes('aria-label="Hide &quot;info&quot;"'));
+  assert.ok(attrsStr.includes('title="Hide &quot;info&quot;"'));
+  assert.ok(attrsStr.includes('aria-controls="notice-7"'));
+
+  // refreshMarkerPopup unit test (state + focus preservation + popupclose cleanup)
+  const makePopupNode = (open) => {
+    const toggleAttrs = new Map([['aria-expanded', String(open)]]);
+    const toggle = {
+      getAttribute: k => toggleAttrs.get(k) ?? null,
+      setAttribute: (k, v) => toggleAttrs.set(k, String(v)),
+      focus() { a11yDoc.activeElement = toggle; },
+      contains: el => el === toggle
+    };
+    const notice = { classList: makeMiniClassList(open ? ['map-popup-ghost-notice', 'is-open'] : ['map-popup-ghost-notice']) };
+    return {
+      toggle,
+      notice,
+      querySelector: sel => (sel === '[data-toggle-ghost-notice]' ? toggle : (sel === '.map-popup-ghost-notice' ? notice : null))
+    };
+  };
+
+  let popupOpen = false;
+  let popupNode = makePopupNode(true);
+  const markerEvents = new Map();
+  const mockMarker = {
+    isPopupOpen: () => popupOpen,
+    getPopup: () => ({ getElement: () => popupNode }),
+    on: (ev, fn) => {
+      if (!markerEvents.has(ev)) markerEvents.set(ev, []);
+      markerEvents.get(ev).push(fn);
+    },
+    emit: ev => { for (const fn of markerEvents.get(ev) || []) fn(); },
+    setPopupContent(html) {
+      const nextOpen = html.includes('is-open');
+      a11yDoc.activeElement = null; // Simulate Leaflet innerHTML replacement dropping focus
+      popupNode = makePopupNode(nextOpen);
+    }
+  };
+
+  // Closed popup skipped when onlyIfOpen: true
+  let builtCount = 0;
+  const skipped = refreshMarkerPopup(mockMarker, () => { builtCount++; return '<div/>'; }, { onlyIfOpen: true });
+  assert.equal(skipped, false, 'refreshMarkerPopup skips closed popup by default');
+  assert.equal(builtCount, 0);
+
+  // Open popup preserves open state and restores focus to new toggle button
+  popupOpen = true;
+  const prevToggle = popupNode.toggle;
+  prevToggle.focus();
+  let capturedState = null;
+  refreshMarkerPopup(mockMarker, ({ ghostNoticeOpen }) => {
+    capturedState = ghostNoticeOpen;
+    return `<div class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"></div>`;
+  });
+  assert.equal(capturedState, true, 'refreshMarkerPopup captures open ghost notice state');
+  assert.notEqual(popupNode.toggle, prevToggle, 'setPopupContent replaced toggle DOM node');
+  assert.equal(a11yDoc.activeElement, popupNode.toggle, 'refreshMarkerPopup restores focus to replaced toggle button');
+
+  // Closing popup clears tracked state
+  mockMarker.emit('popupclose');
+  popupNode = { querySelector: () => null };
+  let afterCloseState = null;
+  refreshMarkerPopup(mockMarker, ({ ghostNoticeOpen }) => {
+    afterCloseState = ghostNoticeOpen;
+    return '<div/>';
+  });
+  assert.equal(afterCloseState, false, 'popupclose clears tracked disclosure state');
+
+  ok('shared a11y disclosure & live-popup refresh helpers verified');
+}
+
+// 13b. Behavioral VM test: .modal-hub-toggle in stop-modal.js across ca, es, en
+const stopModalCheckPromise = (async () => {
+  for (const lang of ['ca', 'es', 'en']) {
+    const langRef = { current: lang };
+    const t = makeTestTranslator(langRef);
+
+    function createEl(tag) {
+      const attrs = new Map();
+      const listeners = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: '',
+        className: '',
+        hidden: false,
+        textContent: '',
+        title: '',
+        style: {},
+        children: [],
+        classList: makeMiniClassList(),
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+        appendChild(child) { this.children.push(child); return child; },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        click() { for (const fn of listeners.get('click') || []) fn({ target: el }); },
+        querySelector(sel) {
+          if (sel === '.modal-hub-toggle-count') return this._countSpan || null;
+          if (sel === '.modal-hub-toggle') return findByClass(this, 'modal-hub-toggle');
+          if (sel === '.modal-hub-pills') return findByClass(this, 'modal-hub-pills');
+          return null;
+        }
+      };
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return this._html || ''; },
+        set(val) {
+          this._html = String(val);
+          this.children = [];
+          this._countSpan = this._html.includes('modal-hub-toggle-count') ? { hidden: false } : null;
+        }
+      });
+      return el;
+    }
+
+    function findByClass(root, cls) {
+      if ((root.className || '').split(/\s+/).includes(cls)) return root;
+      for (const ch of root.children || []) {
+        const found = findByClass(ch, cls);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    const box = createEl('div');
+    box.id = 'modal-hub-connections';
+    const doc = {
+      readyState: 'complete',
+      addEventListener() {},
+      getElementById: id => (id === 'modal-hub-connections' ? box : null),
+      createElement: tag => createEl(tag)
+    };
+    const win = {
+      document: doc,
+      ArriboI18n: { t },
+      TransitApp: { prototype: {} },
+      TransitUtils: { contrastInk: () => '#ffffff' }
+    };
+    const sandbox = {
+      window: win,
+      document: doc,
+      TransitApp: win.TransitApp,
+      console, Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, Promise, Error, encodeURIComponent, setTimeout, clearTimeout
+    };
+    sandbox.globalThis = win;
+
+    vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
+    vm.runInNewContext(read('public/js/screens/main/stop-modal.js'), sandbox, { filename: 'public/js/screens/main/stop-modal.js' });
+
+    const appInst = Object.create(win.TransitApp.prototype);
+    appInst.activeLineId = '1';
+    appInst._createRequest = () => ({
+      cancel() {},
+      json: async () => ({
+        connections: [1, 2, 3, 4, 5].map(i => ({ lineId: `L${i}`, code: `L${i}`, agency: 'Mataró', stopName: `Stop ${i}`, distanceMeters: 50 * i }))
+      })
+    });
+
+    await appInst.loadModalHubConnections({ lat: 41.54, lon: 2.44 }, '1001');
+
+    const toggleBtn = findByClass(box, 'modal-hub-toggle');
+    const pills = findByClass(box, 'modal-hub-pills');
+    assert.ok(toggleBtn, `${lang}: .modal-hub-toggle rendered when connections > 3`);
+    assert.ok(pills && pills.id, `${lang}: .modal-hub-pills has a stable id`);
+    assert.equal(toggleBtn.getAttribute('aria-controls'), pills.id, `${lang}: aria-controls references .modal-hub-pills`);
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+    const expectedExpand = t('modal.hubToggleExpand', { count: 2 });
+    const expectedCollapse = t('modal.hubToggleCollapse');
+    assert.equal(toggleBtn.getAttribute('aria-label'), expectedExpand, `${lang}: collapsed aria-label is localized`);
+    assert.equal(toggleBtn.getAttribute('title'), expectedExpand, `${lang}: collapsed title is localized`);
+
+    toggleBtn.click();
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true', `${lang}: expanded sets aria-expanded="true"`);
+    assert.equal(toggleBtn._countSpan.hidden, true, `${lang}: +N badge hides visually when expanded`);
+    assert.equal(toggleBtn.getAttribute('aria-label'), expectedCollapse, `${lang}: expanded keeps non-empty localized collapse aria-label`);
+    assert.equal(toggleBtn.getAttribute('title'), expectedCollapse, `${lang}: expanded keeps non-empty localized collapse title`);
+
+    toggleBtn.click();
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', `${lang}: second click collapses`);
+    assert.equal(toggleBtn._countSpan.hidden, false, `${lang}: +N badge reappears on collapse`);
+    assert.equal(toggleBtn.getAttribute('aria-label'), expectedExpand, `${lang}: collapse restores expand aria-label`);
+  }
+  ok('.modal-hub-toggle exposes aria-controls and localized expand/collapse accessible names across ca, es, en');
+})();
+
+// 13c. Behavioral VM test: .stop-heat-col-expand in obs-heatmap.js + obs-boot.js across ca, es, en
+for (const lang of ['ca', 'es', 'en']) {
+  const langRef = { current: lang };
+  const t = makeTestTranslator(langRef);
+
+  const mainClickHandlers = [];
+  const mainContainer = {
+    addEventListener(type, fn) {
+      if (type === 'click') mainClickHandlers.push(fn);
+    }
+  };
+  const doc = {
+    readyState: 'complete',
+    body: { dataset: {} },
+    addEventListener() {},
+    getElementById: () => null,
+    querySelector: sel => (sel === '.observatori-page-container' ? mainContainer : null),
+    querySelectorAll: () => []
+  };
+  const win = {
+    document: doc,
+    location: { search: '', pathname: '/dades' },
+    addEventListener() {},
+    ObservatoriApp: function ObservatoriApp() { this.t = t; this.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
+    TransitUtils: { esc: s => String(s ?? '') }
+  };
+  win.ObservatoriApp.prototype.renderCellButton = ({ className, attrs, title, ariaLabel, label, content }) =>
+    `<button type="button" class="${className}" ${attrs || ''} title="${title || ''}" aria-label="${ariaLabel || ''}">${content || label || ''}</button>`;
+  win.ObservatoriApp.prototype.renderScrollableTableWrapper = ({ content }) => `<div class="wrapper">${content}</div>`;
+
+  const sandbox = {
+    window: win,
+    document: doc,
+    location: win.location,
+    console, Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, Error, URLSearchParams,
+    setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}
+  };
+  sandbox.globalThis = win;
+
+  vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
+  vm.runInNewContext(read('public/js/screens/observatori/obs-heatmap.js'), sandbox, { filename: 'public/js/screens/observatori/obs-heatmap.js' });
+  vm.runInNewContext(read('public/js/screens/observatori/obs-boot.js'), sandbox, { filename: 'public/js/screens/observatori/obs-boot.js' });
+
+  const obs = new win.ObservatoriApp();
+  const html = obs.renderStopHeatmap([{
+    stopName: 'Plaça de les Tereses',
+    lineCode: 'L1',
+    hourly: Array.from({ length: 24 }, (_, h) => (h === 8 ? { sampleCount: 6, avgDelay: 2.1, maxDelay: 4, severeLatePct: 0 } : { sampleCount: 0 }))
+  }]);
+
+  const tableMatch = /<table\b([^>]*)>/i.exec(html);
+  assert.ok(tableMatch, `${lang}: heatmap renders <table>`);
+  const tableId = getAttr(tableMatch[1], 'id');
+  assert.ok(tableId, `${lang}: heatmap table has an id`);
+
+  const expandBtnBlock = extractTagBlocks(html, 'button').find(b => (getAttr(b.attrs, 'class') || '').includes('stop-heat-col-expand'));
+  assert.ok(expandBtnBlock, `${lang}: heatmap renders .stop-heat-col-expand`);
+  assert.equal(getAttr(expandBtnBlock.attrs, 'aria-expanded'), 'false');
+  assert.equal(getAttr(expandBtnBlock.attrs, 'aria-controls'), tableId);
+  assert.equal(getAttr(expandBtnBlock.attrs, 'aria-label'), t('dades.heatColExpand'));
+  assert.equal(getAttr(expandBtnBlock.attrs, 'title'), t('dades.heatColExpand'));
+  assert.notEqual(getAttr(expandBtnBlock.attrs, 'aria-label'), t('dades.heatColStopLine'));
+
+  // Simulate clicking .stop-heat-col-expand through obs-boot.js delegated handler
+  obs.bindEvents();
+  const tableEl = { id: tableId, classList: makeMiniClassList(['observatori-table', 'stop-heatmap']) };
+  const btnAttrs = new Map([
+    ['aria-expanded', 'false'],
+    ['aria-label', t('dades.heatColExpand')],
+    ['title', t('dades.heatColExpand')],
+    ['aria-controls', tableId]
+  ]);
+  const btnEl = {
+    closest: sel => (sel === '.stop-heatmap button.stop-heat-col-expand' ? btnEl : (sel === '.stop-heatmap' ? tableEl : null)),
+    setAttribute: (k, v) => btnAttrs.set(k, String(v)),
+    getAttribute: k => btnAttrs.get(k) ?? null
+  };
+
+  assert.ok(mainClickHandlers.length > 0, `${lang}: obs-boot binds click handler on .observatori-page-container`);
+  for (const fn of mainClickHandlers) fn({ target: btnEl, preventDefault() {} });
+
+  assert.equal(tableEl.classList.contains('is-col-expanded'), true, `${lang}: click expands heatmap column`);
+  assert.equal(btnEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(btnEl.getAttribute('aria-label'), t('dades.heatColCollapse'));
+  assert.equal(btnEl.getAttribute('title'), t('dades.heatColCollapse'));
+
+  for (const fn of mainClickHandlers) fn({ target: btnEl, preventDefault() {} });
+  assert.equal(tableEl.classList.contains('is-col-expanded'), false, `${lang}: second click collapses heatmap column`);
+  assert.equal(btnEl.getAttribute('aria-expanded'), 'false');
+  assert.equal(btnEl.getAttribute('aria-label'), t('dades.heatColExpand'));
+  assert.equal(btnEl.getAttribute('title'), t('dades.heatColExpand'));
+}
+ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates on click across ca, es, en');
+
+// 13d. Behavioral VM test: [data-toggle-ghost-notice] live refresh + network refresh + language switch
+{
+  const langRef = { current: 'ca' };
+  const t = makeTestTranslator(langRef);
+  const docListeners = new Map();
+  let activeElement = null;
+
+  const doc = {
+    readyState: 'complete',
+    get activeElement() { return activeElement; },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    getElementById: () => null,
+    querySelector: () => null
+  };
+
+  function parseGhostPopupDom(html) {
+    const btnBlock = extractTagBlocks(html, 'button').find(b => b.attrs.includes('data-toggle-ghost-notice'));
+    const noticeMatch = /<div\b([^>]*class="[^"]*map-popup-ghost-notice[^"]*"[^>]*)>/i.exec(html);
+    assert.ok(btnBlock, 'ghost popup renders [data-toggle-ghost-notice] button');
+    assert.ok(noticeMatch, 'ghost popup renders .map-popup-ghost-notice container');
+
+    const noticeId = getAttr(noticeMatch[1], 'id');
+    const noticeClasses = (getAttr(noticeMatch[1], 'class') || '').split(/\s+/).filter(Boolean);
+    const noticeEl = { id: noticeId, classList: makeMiniClassList(noticeClasses) };
+
+    const btnAttrs = new Map();
+    for (const name of ['aria-expanded', 'aria-label', 'title', 'aria-controls']) {
+      const val = getAttr(btnBlock.attrs, name);
+      if (val !== null) btnAttrs.set(name, val);
+    }
+    const cardEl = {
+      querySelector: sel => (sel === '.map-popup-ghost-notice' ? noticeEl : (sel === '[data-toggle-ghost-notice]' ? btnEl : null))
+    };
+    const btnEl = {
+      getAttribute: k => btnAttrs.get(k) ?? null,
+      setAttribute: (k, v) => btnAttrs.set(k, String(v)),
+      closest: sel => (sel === '[data-toggle-ghost-notice]' ? btnEl : (sel === '.map-popup-card' ? cardEl : null)),
+      focus() { activeElement = btnEl; },
+      contains: el => el === btnEl
+    };
+    return {
+      btnEl,
+      noticeEl,
+      querySelector: sel => cardEl.querySelector(sel)
+    };
+  }
+
+  function createStatefulMarker() {
+    let popupOpen = false;
+    let popupHtml = '';
+    let popupDom = null;
+    const listeners = new Map();
+    const marker = {
+      options: {},
+      _latLng: { lat: 41.54, lng: 2.44 },
+      addTo() { return marker; },
+      setLatLng(ll) { marker._latLng = Array.isArray(ll) ? { lat: ll[0], lng: ll[1] } : ll; return marker; },
+      getLatLng() { return marker._latLng; },
+      setZIndexOffset() { return marker; },
+      setStyle() { return marker; },
+      getElement() { return null; },
+      on(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+        return marker;
+      },
+      emit(ev) { for (const fn of listeners.get(ev) || []) fn(); },
+      bindPopup(fn) { marker._popupFactory = fn; return marker; },
+      openPopup() {
+        popupOpen = true;
+        popupHtml = typeof marker._popupFactory === 'function' ? marker._popupFactory() : popupHtml;
+        popupDom = parseGhostPopupDom(popupHtml);
+        return marker;
+      },
+      closePopup() {
+        popupOpen = false;
+        popupDom = null;
+        activeElement = null;
+        marker.emit('popupclose');
+        return marker;
+      },
+      isPopupOpen: () => popupOpen,
+      getPopup: () => ({ getElement: () => popupDom }),
+      setPopupContent(html) {
+        popupHtml = html;
+        if (popupOpen) {
+          activeElement = null; // Simulate DOM replacement dropping focus
+          popupDom = parseGhostPopupDom(html);
+        }
+        return marker;
+      },
+      getPopupDom: () => popupDom,
+      getPopupHtml: () => popupHtml
+    };
+    return marker;
+  }
+
+  const fakeL = {
+    Canvas: { extend: () => function FakeCanvas() {} },
+    marker: () => createStatefulMarker(),
+    circleMarker: () => createStatefulMarker(),
+    divIcon: opts => opts
+  };
+
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    L: fakeL,
+    ArriboI18n: { t, get lang() { return langRef.current; } },
+    TransitUtils: {
+      esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+      contrastInk: () => '#ffffff'
+    }
+  };
+  const sandbox = {
+    window: win,
+    document: doc,
+    L: fakeL,
+    console, Math, Number, String, Boolean, Array, Object, Date, RegExp, Map, Set, WeakMap, WeakSet, Error, setTimeout, clearTimeout
+  };
+  sandbox.globalThis = win;
+
+  vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
+  vm.runInNewContext(read('public/js/features/map/map-helpers.js'), sandbox, { filename: 'public/js/features/map/map-helpers.js' });
+  vm.runInNewContext(read('public/js/features/map/map-core.js'), sandbox, { filename: 'public/js/features/map/map-core.js' });
+  vm.runInNewContext(read('public/js/features/map/map-vehicles.js'), sandbox, { filename: 'public/js/features/map/map-vehicles.js' });
+  vm.runInNewContext(read('public/js/features/map/network-core.js'), sandbox, { filename: 'public/js/features/map/network-core.js' });
+  vm.runInNewContext(read('public/js/features/map/network-vehicles.js'), sandbox, { filename: 'public/js/features/map/network-vehicles.js' });
+
+  // Single-line TransitMap live refresh & language switch
+  const tm = Object.create(win.TransitMap.prototype);
+  tm.map = { removeLayer() {} };
+  tm.isItineraryMode = false;
+  tm.currentLineId = 'L1';
+  tm.busMarkersMap = new Map();
+  tm.activePolylineCoords = [];
+  tm.secondaryRoutePolyline = null;
+  tm.stopMarkers = [];
+  tm.secondaryStopMarkers = [];
+
+  const ghostBus = {
+    vehicleId: 'EST_L1_1400',
+    tripId: 'EST_L1_1400',
+    lineCode: 'L1',
+    lat: 41.54,
+    lon: 2.44,
+    isGhostVehicle: true,
+    isEstimated: true,
+    totalProgress: 25,
+    departureTime: '14:00'
+  };
+
+  tm.updateBusMarkers([ghostBus], '#009485', '#38bdf8', null, null, 'L1');
+  const entry = tm.busMarkersMap.get('EST_L1_1400');
+  assert.ok(entry && entry.marker, 'ghost bus marker created');
+  entry.marker.openPopup();
+
+  const initialDom = entry.marker.getPopupDom();
+  assert.equal(initialDom.btnEl.getAttribute('aria-expanded'), 'false');
+  assert.equal(initialDom.btnEl.getAttribute('aria-controls'), initialDom.noticeEl.id, 'aria-controls binds to .map-popup-ghost-notice id');
+  assert.equal(initialDom.btnEl.getAttribute('aria-label'), t('map.popup.noGpsToggleExpand'));
+  assert.equal(initialDom.noticeEl.classList.contains('is-open'), false);
+
+  // User focuses and clicks [data-toggle-ghost-notice]
+  initialDom.btnEl.focus();
+  for (const fn of docListeners.get('click') || []) fn({ target: initialDom.btnEl });
+  assert.equal(initialDom.noticeEl.classList.contains('is-open'), true, 'clicking ghost toggle opens notice');
+  assert.equal(initialDom.btnEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(initialDom.btnEl.getAttribute('aria-label'), t('map.popup.noGpsToggleCollapse'));
+
+  // Live telemetry update via updateBusMarkers preserves .is-open and focus
+  tm.updateBusMarkers([{ ...ghostBus, totalProgress: 42 }], '#009485', '#38bdf8', null, null, 'L1');
+  const refreshedDom = entry.marker.getPopupDom();
+  assert.notEqual(refreshedDom.btnEl, initialDom.btnEl, 'live update rebuilt popup DOM');
+  assert.equal(refreshedDom.noticeEl.classList.contains('is-open'), true, 'updateBusMarkers preserves open ghost notice');
+  assert.equal(refreshedDom.btnEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(refreshedDom.btnEl.getAttribute('aria-label'), t('map.popup.noGpsToggleCollapse'));
+  assert.equal(doc.activeElement, refreshedDom.btnEl, 'updateBusMarkers restores keyboard focus to ghost toggle');
+  assert.ok(entry.marker.getPopupHtml().includes('42%'), 'live update refreshed bus telemetry metrics');
+
+  // Language switch via onLangChange preserves .is-open, focus, and translates labels
+  langRef.current = 'en';
+  tm.onLangChange();
+  const enDom = entry.marker.getPopupDom();
+  assert.equal(enDom.noticeEl.classList.contains('is-open'), true, 'onLangChange preserves open ghost notice');
+  assert.equal(enDom.btnEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(enDom.btnEl.getAttribute('aria-label'), localeDicts.en['map.popup.noGpsToggleCollapse']);
+  assert.equal(doc.activeElement, enDom.btnEl, 'onLangChange restores keyboard focus to ghost toggle');
+
+  // NetworkMap redrawLineBuses preserves .is-open and focus
+  const nm = Object.create(win.NetworkMap.prototype);
+  nm.map = { getZoom: () => 13, removeLayer() {} };
+  nm.busLayer = { addLayer() {}, removeLayer() {} };
+  nm.busCanvas = {};
+  nm.busMarkersMap = new Map();
+  nm.busKeysByLine = new Map();
+  nm.lineGeometries = new Map([['L1', { color: '#009485', primary: [], secondary: [] }]]);
+  nm.busesByLine = new Map([['L1', [ghostBus]]]);
+  nm.isLineVisible = () => true;
+  nm.themeTokens = () => ({ ring: '#ffffff', neutral: '#64748b', liveDot: '#22c55e', estDot: '#f59e0b' });
+
+  nm.redrawLineBuses('L1');
+  const netEntry = nm.busMarkersMap.get('L1|EST_L1_1400');
+  assert.ok(netEntry && netEntry.marker, 'network map ghost bus marker created');
+  netEntry.marker.openPopup();
+  const netInitDom = netEntry.marker.getPopupDom();
+  netInitDom.btnEl.focus();
+  for (const fn of docListeners.get('click') || []) fn({ target: netInitDom.btnEl });
+  assert.equal(netInitDom.noticeEl.classList.contains('is-open'), true);
+
+  nm.busesByLine.set('L1', [{ ...ghostBus, totalProgress: 60 }]);
+  nm.redrawLineBuses('L1');
+  const netRefreshedDom = netEntry.marker.getPopupDom();
+  assert.equal(netRefreshedDom.noticeEl.classList.contains('is-open'), true, 'network-vehicles redrawLineBuses preserves open ghost notice');
+  assert.equal(netRefreshedDom.btnEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(doc.activeElement, netRefreshedDom.btnEl, 'network-vehicles redrawLineBuses restores keyboard focus');
+  assert.ok(netEntry.marker.getPopupHtml().includes('60%'), 'network-vehicles refreshed bus metrics');
+
+  // Layover ghost popup also binds aria-controls and supports ghostNoticeOpen
+  const layoverOpenHtml = tm.buildBusPopupHtml({ ...ghostBus, isTerminalLayover: true, fromStop: 'Terminal A' }, { isGhost: true, ghostNoticeOpen: true });
+  const layoverDom = parseGhostPopupDom(layoverOpenHtml);
+  assert.equal(layoverDom.btnEl.getAttribute('aria-controls'), layoverDom.noticeEl.id);
+  assert.equal(layoverDom.btnEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(layoverDom.noticeEl.classList.contains('is-open'), true);
+
+  // Closing popup resets state on reopen
+  entry.marker.closePopup();
+  entry.marker.openPopup();
+  assert.equal(entry.marker.getPopupDom().noticeEl.classList.contains('is-open'), false, 'reopened popup starts collapsed after popupclose');
+
+  ok('[data-toggle-ghost-notice] binds aria-controls and preserves open state & focus across live, network, and language refreshes');
+}
+
+stopModalCheckPromise.then(() => {
+  console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
+}).catch(err => {
+  console.error(err);
+  process.exit(1);
+});
