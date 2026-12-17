@@ -840,12 +840,12 @@
 
       <div style="margin-bottom:1rem;">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
-          <h4 data-i18n="modal.arrivalsHeading" style="font-size:0.82rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase;">
+          <h4 id="modal-arrivals-heading" data-i18n="modal.arrivalsHeading" style="font-size:0.82rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase;">
             Arribades (Temps Real + Horari Teòric)
           </h4>
           <span class="dep-type-badge" id="modal-departures-count-badge">Carregant...</span>
         </div>
-        <div class="departures-list" id="modal-departures-list" style="max-height:280px; overflow-y:auto;"></div>
+        <div class="departures-list" id="modal-departures-list" tabindex="0" role="region" aria-labelledby="modal-arrivals-heading" style="max-height:280px; overflow-y:auto;"></div>
       </div>
 
       <div id="modal-hub-connections" class="modal-hub-connections" hidden></div>

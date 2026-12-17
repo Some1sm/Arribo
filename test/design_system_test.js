@@ -23,7 +23,7 @@ const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dade
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html', ...fl.listJsFiles()];
 
-const CEILING = { hex: 229, rgba: 295, lightRules: 19, inlineStyles: 544 };
+const CEILING = { hex: 229, rgba: 293, lightRules: 19, inlineStyles: 544 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -238,7 +238,8 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.incident-badge-traffic', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
     { sel: '.incident-badge-layover', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.schematic-bus-active-count', bg: '--status-live-tint', fg: '--status-live' },
-    { sel: '.schematic-hub-badge', bg: '--status-scheduled-tint', fg: '--status-scheduled' }
+    { sel: '.schematic-hub-badge', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.btn-proximity-alarm', bg: '--status-estimated-tint', fg: '--status-estimated' }
   ];
   for (const { sel, bg, fg, forbidOpacity } of semanticPairedGuards) {
     const bodies = getRuleBodies(sel);
@@ -364,7 +365,9 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { selector: '.network-map-help-btn', requireWidth: true, requireHeight: true },
     { selector: '.zone-radius-pill', requireWidth: true, requireHeight: true },
     { selector: '.map-resize-bar', requireWidth: false, requireHeight: true },
-    { selector: '.map-resize-step-btn', requireWidth: true, requireHeight: true }
+    { selector: '.map-resize-step-btn', requireWidth: true, requireHeight: true },
+    { selector: '.modal-hub-toggle', requireWidth: true, requireHeight: true },
+    { selector: '.modal-hub-pill', requireWidth: false, requireHeight: true }
   ];
 
   for (const { selector, requireWidth, requireHeight } of sharedControls) {
