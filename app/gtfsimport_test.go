@@ -17,7 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func writeTestZip(t *testing.T, path string, files map[string]string) {
+func writeTestZip(t testing.TB, path string, files map[string]string) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
