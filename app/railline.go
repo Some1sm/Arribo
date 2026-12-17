@@ -198,13 +198,20 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	}
 	buses, stale := railLineTrains(info, code, ref, direction, headsign, feeds, now)
 	source := "gtfsrt"
+	var turnaround any
 	switch info.ID {
 	case movAgencyID:
 		// Moventis: estimated from its stop predictions, or AMB real GPS for a
-		// Casas line while AMB has it live (movLineBuses overlays it).
-		buses, stale, source = movLineBuses(code, direction, now), 0, "moventis_predictions"
+		// Casas line while AMB has it live (movLineBusesAndTurnaround overlays it
+		// and reuses the same single-line vehicles for any empty-direction hint).
+		var th *Obj
+		buses, th = movLineBusesAndTurnaround(code, direction, now)
+		stale, source = 0, "moventis_predictions"
 		if anyMeasured(buses) {
 			source = "moventis_predictions+amb_gps"
+		}
+		if len(buses) == 0 && !isBoth && th != nil {
+			turnaround = th
 		}
 	case sagalesAgencyID:
 		// Sagalés: real GPS vehicles from sagales.com (unofficial).
@@ -288,12 +295,6 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	name := route.Name
 	if name == "" {
 		name = disp
-	}
-	var turnaround any
-	if info.ID == movAgencyID && len(buses) == 0 && !isBoth {
-		if th := movTurnaroundHint(code, direction, now); th != nil {
-			turnaround = th
-		}
 	}
 	attribution := railAttribution(info.ID)
 	if source == "girona_bus_predictions" {
