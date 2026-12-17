@@ -143,6 +143,38 @@ func TestMoventisSarbusNap1581RetiresMoventisVallesAndPreservesLleidaInterurban(
 	if len(codes) != 1 || codes[0] != "CV1" {
 		t.Fatalf("moventis_valles lines with NAP 1581 active = %v, want [CV1]", codes)
 	}
+
+	// Even if a stale pre-NAP vallesOp still carries a retired route (B1 at
+	// stop 9999) alongside CV1 (27358), movPickVallesLleidaHubs must ignore
+	// the retired route and pick only Cerdanyola + Lleida interurban hubs.
+	staleValles := &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{RouteIDs: []string{"14"}, Code: "B1", Name: "RETIRED B1"},
+			{RouteIDs: []string{"719"}, Code: "CV1", Name: "CERDANYOLA CV1"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"B1":  {Code: "B1", Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "9998"}, {ID: "9999"}}}}},
+			"CV1": {Code: "CV1", Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "27301"}, {ID: "27358"}}}}},
+		},
+	}
+	hubs := movPickVallesLleidaHubs(staleValles, lleidaOp, movVallesMaxHubs)
+	var sawCV, sawLleida bool
+	for _, h := range hubs {
+		if h.stopID == "9999" || h.stopID == "9998" {
+			t.Fatalf("movPickVallesLleidaHubs picked retired NAP-1581 stop %s: %+v", h.stopID, hubs)
+		}
+		if h.agencyID == movVallesAgencyID && (h.stopID == "27358" || h.stopID == "27301") {
+			sawCV = true
+		}
+		if h.agencyID == movLleidaAgencyID {
+			sawLleida = true
+		}
+	}
+	if !sawCV || !sawLleida {
+		t.Fatalf("expected both Cerdanyola CV1 and Lleida interurban hubs, got %+v", hubs)
+	}
 }
 
 func TestMoventisSarbusNap1581InactiveKeepsFullValles(t *testing.T) {

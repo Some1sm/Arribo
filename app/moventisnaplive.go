@@ -849,7 +849,7 @@ func startMovNapLivePoller() (stop func()) {
 					// budget with the Lleida interurban lines.
 					var vallesOp, lleidaOp *rtCatalogOp
 					if v, ok := rtCatalog.Load(movVallesAgencyID); ok {
-						vallesOp = v.(*rtCatalogOp)
+						vallesOp = filterMovVallesOpForNap(v.(*rtCatalogOp))
 					}
 					if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
 						lleidaOp = v.(*rtCatalogOp)
@@ -961,6 +961,12 @@ func startMovNapLivePoller() (stop func()) {
 								continue
 							}
 							op := v.(*rtCatalogOp)
+							if agID == movVallesAgencyID {
+								op = filterMovVallesOpForNap(op)
+								if op == nil {
+									continue
+								}
+							}
 							cfg := movNapLiveCfgs[agID]
 							_, byCode := movNapLineMaps(op)
 							var agVeh []*Obj

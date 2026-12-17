@@ -266,6 +266,54 @@ func movVallesCachePath() string {
 // in favour of the NAP feed.
 var movVallesOutsideNap1581 = map[int]bool{718: true, 719: true, 720: true, 721: true, 722: true}
 
+// movVallesRouteActive reports whether a moventis_valles catalog route is owned
+// by moventis_valles right now. While NAP 1581 (moventis_sarbus) is active,
+// only routes outside NAP 1581 (Cerdanyola CV1-CV5) remain active here so
+// stale pre-NAP catalog entries cannot be polled or duplicated.
+func movVallesRouteActive(r rtRoute) bool {
+	if !movSarbusNapActive() {
+		return true
+	}
+	for _, raw := range r.RouteIDs {
+		if id, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && movVallesOutsideNap1581[id] {
+			return true
+		}
+	}
+	switch strings.ToUpper(strings.TrimSpace(r.Code)) {
+	case "CV1", "CV2", "CV3", "CV4", "CV5":
+		return true
+	}
+	return false
+}
+
+// filterMovVallesOpForNap returns vallesOp unchanged when NAP 1581 is inactive,
+// or a shallow copy restricted to routes outside NAP 1581 (nil if none).
+func filterMovVallesOpForNap(vallesOp *rtCatalogOp) *rtCatalogOp {
+	if vallesOp == nil || !movSarbusNapActive() {
+		return vallesOp
+	}
+	filtered := &rtCatalogOp{
+		AgencyID: vallesOp.AgencyID,
+		Mode:     vallesOp.Mode,
+		Profiles: map[string]*rtLineProfile{},
+	}
+	for _, r := range vallesOp.Lines {
+		if !movVallesRouteActive(r) {
+			continue
+		}
+		filtered.Lines = append(filtered.Lines, r)
+		if vallesOp.Profiles != nil {
+			if p := vallesOp.Profiles[r.Code]; p != nil {
+				filtered.Profiles[r.Code] = p
+			}
+		}
+	}
+	if len(filtered.Lines) == 0 {
+		return nil
+	}
+	return filtered
+}
+
 // movVallesActiveSeedLines returns the Vallès seed lines that moventis_valles
 // owns right now: all of them while NAP 1581 is inactive, otherwise only the
 // lines NAP 1581 does not cover.
@@ -799,6 +847,7 @@ func movPickVallesLleidaHubs(vallesOp, lleidaOp *rtCatalogOp, maxHubs int) []mov
 		}
 		lleidaHubs = movNapPickHubStops(movLleidaAgencyID, interOp, lleidaCap)
 	}
+	vallesOp = filterMovVallesOpForNap(vallesOp)
 	vallesCap := maxHubs - len(lleidaHubs)
 	var vallesHubs []movNapHubStop
 	if vallesCap > 0 && vallesOp != nil {
