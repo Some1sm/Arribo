@@ -806,6 +806,10 @@ function testSetupWorkspaceCardOrder() {
     const toggleLabel = createElement('span');
     toggleLabel.textContent = 'Reordena';
     toggleBtn.appendChild(toggleLabel);
+    const settingsMenu = registerEl('header-settings-menu');
+    settingsMenu.hidden = true;
+    const settingsBtn = registerEl('btn-header-settings', 'button');
+    settingsBtn.setAttribute('aria-expanded', 'false');
 
     const cardsById = new Map();
     for (const id of DEFAULT_ORDER) {
@@ -823,7 +827,16 @@ function testSetupWorkspaceCardOrder() {
       invalidateSize() { invalidateCalls += 1; }
     };
 
-    return { ...env, grid, toggleBtn, toggleLabel, cardsById, getInvalidateCalls: () => invalidateCalls };
+    return {
+      ...env,
+      grid,
+      toggleBtn,
+      toggleLabel,
+      settingsMenu,
+      settingsBtn,
+      cardsById,
+      getInvalidateCalls: () => invalidateCalls
+    };
   }
 
   // 1. Corrupt localStorage JSON recovers to DEFAULT_ORDER
@@ -887,12 +900,18 @@ function testSetupWorkspaceCardOrder() {
     h.dispatchWindowEvent('resize');
     assert.equal(h.getInvalidateCalls(), callsBeforeResize, 'resize outside reorder mode must be a no-op');
 
-    // Toggle reorder mode ON
+    // Open header Settings popover before entering reorder mode
+    h.settingsMenu.hidden = false;
+    h.settingsBtn.setAttribute('aria-expanded', 'true');
+
+    // Toggle reorder mode ON -> dismisses #header-settings-menu and resets #btn-header-settings aria-expanded
     h.toggleBtn.dispatchEvent({ type: 'click' });
     assert.equal(h.grid.classList.contains('is-reordering'), true);
     assert.equal(h.toggleBtn.classList.contains('active'), true);
     assert.equal(h.toggleBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(h.toggleLabel.textContent, 'ca:line.reorderDone');
+    assert.equal(h.settingsMenu.hidden, true, 'entering reorder mode must hide #header-settings-menu');
+    assert.equal(h.settingsBtn.getAttribute('aria-expanded'), 'false', 'entering reorder mode must reset #btn-header-settings aria-expanded');
     assert.equal(h.getInvalidateCalls(), callsBeforeResize + 1);
 
     // Switch to mobile 1-column mode and fire resize -> visible group is [stops, map, telemetry, target]
@@ -912,12 +931,96 @@ function testSetupWorkspaceCardOrder() {
     const afterMobileSwap = JSON.parse(h.storageMap.get('arribo_line_card_order_v2'));
     assert.deepEqual(afterMobileSwap, ['map', 'departures', 'stops', 'schedule', 'telemetry', 'target']);
 
-    // Toggle reorder mode OFF
+    // Toggle reorder mode OFF -> does not reopen #header-settings-menu
     h.toggleBtn.dispatchEvent({ type: 'click' });
     assert.equal(h.grid.classList.contains('is-reordering'), false);
     assert.equal(h.toggleBtn.classList.contains('active'), false);
     assert.equal(h.toggleBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(h.toggleLabel.textContent, 'ca:line.reorderBtn');
+    assert.equal(h.settingsMenu.hidden, true, 'exiting reorder mode must not reopen #header-settings-menu');
+    assert.equal(h.settingsBtn.getAttribute('aria-expanded'), 'false');
+  }
+}
+
+function testRenderTargetCard() {
+  const lineData = {
+    id: 'L1',
+    code: 'L1',
+    agency: 'Mataró Bus',
+    color: '#e53935',
+    directions: [{ id: 0, name: 'Circular' }]
+  };
+
+  // 1. calendarInfo.calendarTag present -> wraps separator and .calendar-tag-badge inside .nerd-only with HTML escaping
+  {
+    const { app, registerEl } = createHarness();
+    const titleEl = registerEl('target-stop-title');
+    const codeEl = registerEl('target-stop-code');
+    const dirSubEl = registerEl('target-direction-sub');
+    registerEl('target-line-tag');
+    registerEl('next-bus-dest');
+    registerEl('target-operator-name');
+
+    app.renderTargetCard({
+      targetStop: { id: '901', code: '901', name: 'Parada Sintètica' },
+      directionName: 'Direcció <Centre> & "Nord"',
+      calendarInfo: { calendarTag: 'Feiner <Estiu> & "Especial"' },
+      upcomingDepartures: []
+    }, lineData);
+
+    assert.equal(titleEl.textContent, 'Parada Sintètica');
+    assert.equal(codeEl.textContent, '901');
+    assert.equal(
+      dirSubEl.innerHTML,
+      'Direcció &lt;Centre&gt; &amp; &quot;Nord&quot;<span class="nerd-only"><span aria-hidden="true"> • </span><span class="calendar-tag-badge">📅 Feiner &lt;Estiu&gt; &amp; &quot;Especial&quot;</span></span>'
+    );
+  }
+
+  // 2. calendarInfo.calendarTag present without directionName -> falls back to common.inService
+  {
+    const { app, registerEl } = createHarness();
+    const dirSubEl = registerEl('target-direction-sub');
+
+    app.renderTargetCard({
+      targetStop: { id: '902', code: '902', name: 'Parada Sense Direcció' },
+      calendarInfo: { calendarTag: 'Dissabte' },
+      upcomingDepartures: []
+    }, lineData);
+
+    assert.equal(
+      dirSubEl.innerHTML,
+      'ca:common.inService<span class="nerd-only"><span aria-hidden="true"> • </span><span class="calendar-tag-badge">📅 Dissabte</span></span>'
+    );
+  }
+
+  // 3. calendarTag absent -> sets plain textContent without .nerd-only or .calendar-tag-badge markup
+  {
+    const { app, registerEl } = createHarness();
+    const dirSubEl = registerEl('target-direction-sub');
+
+    app.renderTargetCard({
+      targetStop: { id: '903', code: '903', name: 'Parada Plana' },
+      directionName: 'Direcció <Plana> & Sud',
+      calendarInfo: {},
+      upcomingDepartures: []
+    }, lineData);
+
+    assert.equal(dirSubEl.textContent, 'Direcció <Plana> & Sud');
+    assert.equal(dirSubEl.innerHTML, '', 'absent calendarTag must set textContent rather than innerHTML');
+  }
+
+  // 4. calendarInfo omitted and directionName omitted -> plain textContent fallback
+  {
+    const { app, registerEl } = createHarness();
+    const dirSubEl = registerEl('target-direction-sub');
+
+    app.renderTargetCard({
+      targetStop: { id: '904', code: '904', name: 'Parada Fallback' },
+      upcomingDepartures: []
+    }, lineData);
+
+    assert.equal(dirSubEl.textContent, 'ca:common.inService');
+    assert.equal(dirSubEl.innerHTML, '');
   }
 }
 
@@ -927,7 +1030,8 @@ async function main() {
   testSchematicFingerprintAndThermometer();
   await testFavArrivalsWorkflow();
   testSetupWorkspaceCardOrder();
-  console.log('PASS app_schematic_favs_card_order_test (all 8 audited app.js methods verified)');
+  testRenderTargetCard();
+  console.log('PASS app_schematic_favs_card_order_test (all 9 audited app.js methods verified)');
 }
 
 main().catch((err) => {
