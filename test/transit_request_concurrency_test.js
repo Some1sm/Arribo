@@ -1096,7 +1096,7 @@ async function testFlow7HubConnections() {
   assert.ok(toggleBtn, 'overflowing hub connections render .modal-hub-toggle button');
   assert.equal(toggleBtn.className, 'modal-hub-toggle');
   assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'hub toggle starts collapsed');
-  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubShowMore', 'hub toggle starts with modal.hubShowMore aria-label');
+  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubToggleExpand', 'hub toggle starts with modal.hubShowMore aria-label');
   const countSpan = toggleBtn.children[0];
   assert.ok(countSpan && countSpan.className === 'modal-hub-toggle-count', 'hub toggle contains .modal-hub-toggle-count span');
   assert.equal(countSpan.textContent, '+2', 'hub toggle count displays +extraCount');
@@ -1105,13 +1105,13 @@ async function testFlow7HubConnections() {
   toggleBtn.dispatchEvent({ type: 'click' });
   assert.equal(box.classList.contains('is-expanded'), true, 'clicking hub toggle expands connections');
   assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true', 'hub toggle updates aria-expanded to true');
-  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubShowLess', 'hub toggle updates aria-label to modal.hubShowLess when expanded');
+  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubToggleCollapse', 'hub toggle updates aria-label to modal.hubShowLess when expanded');
   assert.equal(countSpan.hidden, true, 'hub toggle hides count span when expanded');
 
   toggleBtn.dispatchEvent({ type: 'click' });
   assert.equal(box.classList.contains('is-expanded'), false, 'clicking hub toggle again collapses connections');
   assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'hub toggle restores aria-expanded to false');
-  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubShowMore', 'hub toggle restores aria-label to modal.hubShowMore when collapsed');
+  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubToggleExpand', 'hub toggle restores aria-label to modal.hubShowMore when collapsed');
   assert.equal(countSpan.hidden, false, 'hub toggle shows count span again when collapsed');
 
   // Verify i18n key parity for modal.hubShowMore and modal.hubShowLess across ca, es, en

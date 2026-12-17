@@ -455,7 +455,7 @@ async function run() {
   }
   assert.deepEqual(missingJs, [], `Missing JS i18n keys: ${missingJs.join(', ')}`);
 
-  // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori.js syncGpsGapAgencyUi()
+  // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori modules syncGpsGapAgencyUi()
   // must resolve to Catalan strings (never raw key names) and be captured by the ternary extractor.
   {
     const expectedCatalanGpsKeys = {
@@ -620,7 +620,7 @@ async function run() {
     assert.equal(env.loadedScripts.length, 2, 'Cached locales must not be fetched again');
   }
 
-  // 7c. Boot-race regression: snapshot Catalan attributes before app.js runs & refresh #btn-theme-toggle
+  // 7c. Boot-race regression: snapshot Catalan attributes before main app modules runs & refresh #btn-theme-toggle
   {
     function makeThemeToggleEl() {
       const attrs = {
@@ -677,7 +677,7 @@ async function run() {
       staticEls
     });
 
-    // i18n.js start() must have snapshotted original Catalan attributes before app.js runs
+    // i18n/i18n.js start() must have snapshotted original Catalan attributes before main app modules runs
     assert.equal(themeBtn.dataset.i18nTitleCa, 'Canviar tema clar / fosc');
     assert.equal(themeBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
 
@@ -763,7 +763,7 @@ async function run() {
     assert.equal(syncBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
   }
 
-  // 7d. Static deferred i18n-ca.js handoff before i18n.js: zero dynamic script injection and zero boot arribo:lang for ca
+  // 7d. Static deferred i18n-ca.js handoff before i18n/i18n.js: zero dynamic script injection and zero boot arribo:lang for ca
   {
     const sampleEl = { dataset: { i18n: 'modal.stopBadge' }, textContent: 'Detalls de parada' };
     const env = loadI18nAndUtils({
@@ -925,7 +925,7 @@ async function run() {
     assert.ok(pill.title.includes('custom-unknown-source'), `Unknown source must fall back to raw text in ${lang}: ${pill.title}`);
   }
 
-  // 9. Data-quality tier keys and operators.js runtime rules
+  // 9. Data-quality tier keys and observatori/operators.js runtime rules
   for (const key of [
     'tier.measured',
     'tier.predicted',

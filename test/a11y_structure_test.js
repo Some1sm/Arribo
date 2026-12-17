@@ -2065,14 +2065,15 @@ const stopModalCheckPromise = (async () => {
     assert.equal(toggleBtn.getAttribute('title'), expectedExpand, `${lang}: collapsed title is localized`);
 
     toggleBtn.click();
+    const countBadge = toggleBtn._countSpan || findByClass(toggleBtn, 'modal-hub-toggle-count');
     assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true', `${lang}: expanded sets aria-expanded="true"`);
-    assert.equal(toggleBtn._countSpan.hidden, true, `${lang}: +N badge hides visually when expanded`);
+    assert.equal(countBadge.hidden, true, `${lang}: +N badge hides visually when expanded`);
     assert.equal(toggleBtn.getAttribute('aria-label'), expectedCollapse, `${lang}: expanded keeps non-empty localized collapse aria-label`);
     assert.equal(toggleBtn.getAttribute('title'), expectedCollapse, `${lang}: expanded keeps non-empty localized collapse title`);
 
     toggleBtn.click();
     assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', `${lang}: second click collapses`);
-    assert.equal(toggleBtn._countSpan.hidden, false, `${lang}: +N badge reappears on collapse`);
+    assert.equal(countBadge.hidden, false, `${lang}: +N badge reappears on collapse`);
     assert.equal(toggleBtn.getAttribute('aria-label'), expectedExpand, `${lang}: collapse restores expand aria-label`);
   }
   ok('.modal-hub-toggle exposes aria-controls and localized expand/collapse accessible names across ca, es, en');
