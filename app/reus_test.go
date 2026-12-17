@@ -95,15 +95,22 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 	if matchGtfsRouteFilter(atmUrbanFilter, "TEI_1", "TEI_999") {
 		t.Error("expected unmapped TEI_ route not to match atmUrbanFilter")
 	}
+	if matchGtfsRouteFilter(atmUrbanFilter, "HIF_1", "TRD_fzvo") {
+		t.Error("expected stale TRD_fzvo under HIF_1 not to match atmUrbanFilter")
+	}
+	if matchGtfsRouteFilter(atmUrbanFilter, "HIF_1", "TRD_zrwf") {
+		t.Error("expected stale TRD_zrwf under HIF_1 not to match atmUrbanFilter")
+	}
 
 	matchCases := []struct {
 		agencyID string
 		routeID  string
 	}{
+		{"TRD_", "TRD_1"},
 		{"TRD_1", "TRD_1"},
-		{"HIF_1", "TRD_fzvo"},
-		{"HIF_1", "TRD_zrwf"},
-		{"HIF_1", "TRD_fzvo.1"},
+		{"TOR_1", "TOR_fzvo"},
+		{"TOR_1", "TOR_zrwf"},
+		{"TOR_1", "TOR_abcd"},
 		{"TEI_1", "TEI_1648"},
 		{"TEI_1", "TEI_1648.1"},
 		{"TEI_1", "TEI_530"},
@@ -132,9 +139,11 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		wantName  string
 	}{
 		{"FIG_47", "FIG_416", "L1", "Vilatenim - Geriàtric", "FIG-L1", "Figueres · Vilatenim - Geriàtric"},
-		{"TRD_1", "TRD_1", "U1", "Urbanitzacions 1", "TRD-U1", "Tordera · Urbanitzacions 1"},
-		{"HIF_1", "TRD_fzvo", "L1", "Pl. del Mar - Rotonda N-340", "TDB-L1", "Torredembarra · Pl. del Mar - Rotonda N-340"},
-		{"TRD_1", "TRD_zrwf.1", "L2", "Pl. del Mar - Centre Onada", "TDB-L2", "Torredembarra · Pl. del Mar - Centre Onada"},
+		{"TRD_", "TRD_1", "U1", "Urbanitzacions 1", "TRD-U1", "Tordera · Urbanitzacions 1"},
+		{"TRD_", "TRD_5", "Citybus", "", "TRD-Citybus", "Tordera · Citybus"},
+		{"TOR_1", "TOR_fzvo", "L1", "Pl. del Mar - Rotonda N-340 (C. Comercial)", "TDB-L1", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial)"},
+		{"TOR_1", "TOR_zrwf", "L2", "Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada", "TDB-L2", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada"},
+		{"TTS_1", "TTS_2", "L2", "Línia 2", "TOR-L2", "Tortosa · Línia 2"},
 		{"TEI_1", "TEI_1648", "L053", "Bus Banyoles", "BAN-L053", "Bus Banyoles"},
 		{"TEI_1", "TEI_1648.2", "L053", "Circular", "BAN-L053", "Banyoles · Circular"},
 		{"TEI_1", "TEI_530", "LB", "Sant Miquel - Hospital - Pla de Dalt", "OLO-LB", "Olot · Sant Miquel - Hospital - Pla de Dalt"},

@@ -1165,3 +1165,106 @@ func TestGtfsImport_EmptyStoredEntryAndZeroCompressedGuard(t *testing.T) {
 		t.Error("zero compressed size above min threshold must trigger compression ratio limit")
 	}
 }
+
+func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "atm_urban.zip")
+	outDB := filepath.Join(tmpDir, "atm_urban.db")
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"TOR_1,HIFE,https://www.hife.es/,Europe/Madrid\n" +
+			"TRD_,Autocares Barrera SL,https://www.autocarsbarrera.cat/,Europe/Madrid\n" +
+			"TTS_1,HIFE,https://www.hife.es/,Europe/Madrid\n" +
+			"HIF_1,HIFE Legacy,https://www.hife.es/,Europe/Madrid\n" +
+			"AMB_44,AMB,https://www.amb.cat/,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"TOR_fzvo,TOR_1,L1,Pl. del Mar - Rotonda N-340 (C. Comercial),3,98dfbf,000000\n" +
+			"TOR_zrwf,TOR_1,L2,Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada,3,7393f3,ffffff\n" +
+			"TRD_1,TRD_,U1,Urbanitzacions 1,3,0066cc,ffffff\n" +
+			"TRD_5,TRD_,Citybus,,3,0066cc,ffffff\n" +
+			"TTS_2,TTS_1,L2,Línia 2,3,cc0000,ffffff\n" +
+			"TRD_fzvo,HIF_1,L1,Stale legacy Torredembarra ID,3,98dfbf,000000\n" +
+			"AMB_B25,AMB_44,B25,Badalona - Barcelona,3,ff0000,ffffff\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"TOR_fzvo,S1,T_TOR1,Rotonda N-340,0,\n" +
+			"TOR_zrwf,S1,T_TOR2,Centre Onada,0,\n" +
+			"TRD_1,S1,T_TRD1,Urbanitzacions 1,0,\n" +
+			"TRD_5,S1,T_TRD5,Citybus,0,\n" +
+			"TTS_2,S1,T_TTS2,Línia 2,0,\n" +
+			"TRD_fzvo,S1,T_STALE,Stale,0,\n" +
+			"AMB_B25,S1,T_AMB,Barcelona,0,\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"TOR_1070,Pl. del Mar,41.1603,1.4312,0,\n" +
+			"TOR_1071,Rotonda N-340,41.1471,1.4004,0,\n" +
+			"TRD_S1,Tordera Centre,41.7010,2.7180,0,\n" +
+			"TTS_S1,Tortosa Centre,40.8125,0.5216,0,\n" +
+			"AMB_S1,Barcelona,41.3870,2.1700,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_TOR1,08:00:00,08:00:00,TOR_1070,1\n" +
+			"T_TOR1,08:15:00,08:15:00,TOR_1071,2\n" +
+			"T_TOR2,08:30:00,08:30:00,TOR_1070,1\n" +
+			"T_TOR2,08:45:00,08:45:00,TOR_1071,2\n" +
+			"T_TRD1,09:00:00,09:00:00,TRD_S1,1\n" +
+			"T_TRD5,09:15:00,09:15:00,TRD_S1,1\n" +
+			"T_TTS2,09:30:00,09:30:00,TTS_S1,1\n" +
+			"T_STALE,10:00:00,10:00:00,TOR_1070,1\n" +
+			"T_AMB,10:15:00,10:15:00,AMB_S1,1\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"S1,1,1,1,1,1,0,0,20260101,20261231\n",
+	}
+	writeTestZip(t, zipPath, feed)
+
+	if err := importGTFSContext(context.Background(), atmUrbanAgencyID, zipPath, outDB, nil, "", atmUrbanFilter); err != nil {
+		t.Fatalf("importGTFSContext(atm_urban): %v", err)
+	}
+
+	db, err := sql.Open("sqlite", outDB)
+	if err != nil {
+		t.Fatalf("open out db: %v", err)
+	}
+	defer db.Close()
+
+	rows, err := db.Query(`SELECT route_id, short_name, long_name FROM routes ORDER BY route_id`)
+	if err != nil {
+		t.Fatalf("query routes: %v", err)
+	}
+	defer rows.Close()
+
+	got := map[string][2]string{}
+	for rows.Next() {
+		var rid, sn, ln string
+		if err := rows.Scan(&rid, &sn, &ln); err != nil {
+			t.Fatalf("scan route: %v", err)
+		}
+		got[rid] = [2]string{sn, ln}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows err: %v", err)
+	}
+
+	want := map[string][2]string{
+		"TOR_fzvo": {"TDB-L1", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial)"},
+		"TOR_zrwf": {"TDB-L2", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada"},
+		"TRD_1":    {"TRD-U1", "Tordera · Urbanitzacions 1"},
+		"TRD_5":    {"TRD-Citybus", "Tordera · Citybus"},
+		"TTS_2":    {"TOR-L2", "Tortosa · Línia 2"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("imported %d routes (%v), want %d (%v)", len(got), got, len(want), want)
+	}
+	for rid, w := range want {
+		if g, ok := got[rid]; !ok || g != w {
+			t.Errorf("route %q = %v (ok=%v), want %v", rid, g, ok, w)
+		}
+	}
+
+	var savedFilter string
+	if err := db.QueryRow(`SELECT value FROM gtfs_meta WHERE key = 'route_filter'`).Scan(&savedFilter); err != nil {
+		t.Fatalf("query gtfs_meta route_filter: %v", err)
+	}
+	if savedFilter != atmUrbanFilter {
+		t.Errorf("gtfs_meta route_filter = %q, want %q", savedFilter, atmUrbanFilter)
+	}
+}
