@@ -1244,6 +1244,183 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 	checkCounts("with-visits/ALL", "ALL")
 }
 
+func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+
+	base := testDayBaseMs(1, 12)
+	const min = 60 * 1000.0
+
+	// 1) Vehicle-less commercial delay followed by -99 and -15 sentinel rows.
+	//    Must NOT trigger fallback recovery ("recovered").
+	tNoVeh := base
+	insertDelayRow(t, h, tNoVeh, "", "1", "L1", "0", stops0[1], 12)
+	insertDelayRow(t, h, tNoVeh+2*min, "", "1", "L1", "0", stops0[2], 13)
+	insertDelayRow(t, h, tNoVeh+4*min, "", "1", "L1", "0", stops0[3], -99)
+	insertDelayRow(t, h, tNoVeh+6*min, "", "1", "L1", "0", stops0[4], -15)
+
+	// 2) Vehicle 2690: commercial delay followed by -99 and -15 sentinel rows.
+	//    Must NOT trigger false trip_relink, trip_change, or recovered endings.
+	tVeh99 := base + 30*min
+	insertDelayRow(t, h, tVeh99, "2690", "1", "L1", "0", stops0[2], 12)
+	insertDelayRow(t, h, tVeh99+2*min, "2690", "1", "L1", "0", stops0[3], 13)
+	insertDelayRow(t, h, tVeh99+4*min, "2690", "1", "L1", "0", stops0[4], -99)
+	insertDelayRow(t, h, tVeh99+6*min, "2690", "1", "L1", "0", stops0[5], -15)
+
+	// 3) Vehicle 2691: commercial delay followed by exact-boundary -15 sentinel row.
+	//    Must NOT trigger false trip_relink, trip_change, or recovered endings.
+	tVeh15 := base + 60*min
+	insertDelayRow(t, h, tVeh15, "2691", "1", "L1", "0", stops0[2], 8)
+	insertDelayRow(t, h, tVeh15+2*min, "2691", "1", "L1", "0", stops0[3], 9)
+	insertDelayRow(t, h, tVeh15+4*min, "2691", "1", "L1", "0", stops0[4], -15)
+
+	// 4) Vehicle 2692: commercial delay followed by a valid early arrival (-2.0, > -15).
+	//    Must still be retained and produce a genuine "recovered" ending.
+	tValidEarly := base + 90*min
+	insertDelayRow(t, h, tValidEarly, "2692", "1", "L1", "0", stops0[1], 6)
+	insertDelayRow(t, h, tValidEarly+2*min, "2692", "1", "L1", "0", stops0[2], 6)
+	insertDelayRow(t, h, tValidEarly+4*min, "2692", "1", "L1", "0", stops0[3], -2)
+
+	// Verify phantom stretch detection sees zero trip_relinks from sentinel rows.
+	sc := lineScope{
+		since:        base - 3*3600*1000,
+		until:        base + 3*3600*1000,
+		lineWhereSQL: mataroAgencySQL + " AND (line_code = ? OR line_code = ?)",
+		lineParams:   []any{"L1", "1"},
+	}
+	ph, err := h.findPhantomStretches(sc)
+	if err != nil {
+		t.Fatalf("findPhantomStretches: %v", err)
+	}
+	if len(ph.relinks) != 0 {
+		t.Fatalf("expected 0 trip_relinks from sentinel rows, got %d: %s", len(ph.relinks), toJSON(ph.relinks))
+	}
+
+	// Verify getDelayIncidents keeps all 8 commercial delayed rows (4 incidents * 2 rows each)
+	// and does not mark sentinel-followed incidents as recovered, trip_change, or relinked.
+	res := h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	summary := asObj(res.Get("summary"))
+	if got := summary.Num("totalRecordedIncidents"); got != 8 {
+		t.Fatalf("totalRecordedIncidents = %v, want 8 (sentinel rows must not suppress incidents via trip_relink)", got)
+	}
+	if got := summary.Num("tripRelinkEpisodes"); got != 0 {
+		t.Fatalf("tripRelinkEpisodes = %v, want 0", got)
+	}
+	if edgeCases := listOf(res.Get("edgeCases")); len(edgeCases) != 0 {
+		t.Fatalf("expected 0 edgeCases from sentinel rows, got %d: %s", len(edgeCases), toJSON(edgeCases))
+	}
+
+	if got := len(listOf(res.Get("topIncidents"))); got != 5 {
+		t.Fatalf("expected 5 incidents in topIncidents (2 vehicle-less stops + 3 vehicles), got %d", got)
+	}
+
+	byVeh := map[string]*Obj{}
+	for _, raw := range listOf(res.Get("incidentTrips")) {
+		inc := asObj(raw)
+		byVeh[jsString(inc.Get("vehicleId"))] = inc
+	}
+	if len(byVeh) != 4 {
+		t.Fatalf("expected 4 incidents in incidentTrips, got %d", len(byVeh))
+	}
+
+	// Vehicle-less incident must not be marked recovered by sentinel fallback rows.
+	noVehInc := byVeh[""]
+	if noVehInc == nil {
+		t.Fatal("missing vehicle-less incident")
+	}
+	if er := jsString(noVehInc.Get("endReason")); er == "recovered" || er == "trip_change" {
+		t.Errorf("vehicle-less incident endReason = %q, must not be recovered or trip_change", er)
+	}
+	for _, p := range listOf(noVehInc.Get("stopProgression")) {
+		if d := asObj(p).Num("delayMins"); d <= validDelayMin {
+			t.Errorf("vehicle-less stopProgression leaked sentinel delay %v", d)
+		}
+	}
+
+	// Vehicle 2690 (-99 and -15 sentinels) and 2691 (-15 sentinel) must end as signal_lost,
+	// not recovered or trip_change, and must not leak sentinel rows into stopProgression.
+	for _, vid := range []string{"2690", "2691"} {
+		inc := byVeh[vid]
+		if inc == nil {
+			t.Fatalf("missing incident for vehicle %s", vid)
+		}
+		if er := jsString(inc.Get("endReason")); er != "signal_lost" {
+			t.Errorf("vehicle %s endReason = %q, want signal_lost (sentinels must not trigger recovered/trip_change)", vid, er)
+		}
+		if inc.Get("nextTrip") != nil {
+			t.Errorf("vehicle %s nextTrip = %v, want nil", vid, inc.Get("nextTrip"))
+		}
+		prog := listOf(inc.Get("stopProgression"))
+		if len(prog) != 2 {
+			t.Errorf("vehicle %s stopProgression len = %d, want 2", vid, len(prog))
+		}
+		for _, p := range prog {
+			if d := asObj(p).Num("delayMins"); d <= validDelayMin {
+				t.Errorf("vehicle %s stopProgression leaked sentinel delay %v", vid, d)
+			}
+		}
+	}
+
+	// Vehicle 2692 (valid early -2.0) must still recover normally.
+	earlyInc := byVeh["2692"]
+	if earlyInc == nil {
+		t.Fatal("missing incident for vehicle 2692")
+	}
+	if er := jsString(earlyInc.Get("endReason")); er != "recovered" {
+		t.Errorf("vehicle 2692 (valid early -2.0) endReason = %q, want recovered", er)
+	}
+	if prog := listOf(earlyInc.Get("stopProgression")); len(prog) != 3 {
+		t.Errorf("vehicle 2692 stopProgression len = %d, want 3", len(prog))
+	}
+
+	// Verify direct buildVehicleTrajectory also excludes -99 and -15 sentinel rows.
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+	traj, err := rdr.buildVehicleTrajectory(&incTrack{
+		vehicleID: "2690",
+		lineCode:  "L1",
+		direction: "0",
+		firstTs:   tVeh99,
+		lastTs:    tVeh99 + 2*min,
+		lastStop:  stops0[3],
+		lastDelay: 13.0,
+	}, 5.0)
+	if err != nil {
+		t.Fatalf("buildVehicleTrajectory: %v", err)
+	}
+	if er := jsString(traj.endReason); er != "signal_lost" {
+		t.Errorf("direct buildVehicleTrajectory endReason = %q, want signal_lost", er)
+	}
+	if len(traj.progression) != 2 {
+		t.Errorf("direct buildVehicleTrajectory progression len = %d, want 2", len(traj.progression))
+	}
+
+	// Verify in-memory groupSamples / findTripRelinks excludes <= -15 sentinels
+	// while retaining valid early samples (> -15, e.g. -14.9).
+	inMemSamples := []*Obj{
+		O("vehicleId", "2690", "lineCode", "L1", "direction", "0", "stopName", stops0[2], "delayMins", 12.0, "timestamp", tVeh99),
+		O("vehicleId", "2690", "lineCode", "L1", "direction", "0", "stopName", stops0[3], "delayMins", 13.0, "timestamp", tVeh99+2*min),
+		O("vehicleId", "2690", "lineCode", "L1", "direction", "0", "stopName", stops0[4], "delayMins", -99.0, "timestamp", tVeh99+4*min),
+		O("vehicleId", "2690", "lineCode", "L1", "direction", "0", "stopName", stops0[5], "delayMins", -15.0, "timestamp", tVeh99+6*min),
+	}
+	if got := findTripRelinks(inMemSamples, scheduleStopIndex()); len(got) != 0 {
+		t.Errorf("in-memory findTripRelinks produced %d relinks from sentinel rows, want 0", len(got))
+	}
+	grouped := groupSamples([]*Obj{
+		O("vehicleId", "2699", "delayMins", -99.0, "timestamp", base),
+		O("vehicleId", "2699", "delayMins", -15.0, "timestamp", base+min),
+		O("vehicleId", "2699", "delayMins", -14.9, "timestamp", base+2*min),
+	}, func(s *Obj, ts, delay float64) *Obj {
+		return O("timestamp", ts, "delayMins", delay)
+	})
+	if len(grouped) != 1 || len(grouped[0].list) != 1 || grouped[0].list[0].Num("delayMins") != -14.9 {
+		t.Errorf("groupSamples boundary mismatch: got %d groups (want 1 sample with delay -14.9)", len(grouped))
+	}
+}
+
 func BenchmarkDelayIncidents_AllLines7d(b *testing.B) {
 	b.Setenv("DB_PATH", b.TempDir()+"/bench_all_7d.db")
 	h := newHistoryDB()

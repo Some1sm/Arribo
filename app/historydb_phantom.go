@@ -41,7 +41,7 @@ const (
 const samplesByVehicleSQL = `
       SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName
       FROM delay_logs
-      WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
+      WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + `
       ORDER BY timestamp ASC
       LIMIT 3000
     `
@@ -50,7 +50,7 @@ const samplesByVehicleWithSchedSQL = `
       SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp,
         stop_name AS stopName, scheduled_time AS scheduledTime
       FROM delay_logs
-      WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
+      WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + `
       ORDER BY timestamp ASC
       LIMIT 3000
     `
@@ -139,7 +139,7 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 			if i > 0 {
 				b.WriteString("\nUNION ALL\n")
 			}
-			b.WriteString("SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT ?)")
+			b.WriteString("SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND " + validDelaySQL + " ORDER BY timestamp ASC LIMIT ?)")
 			args = append(args, float64(i), r.vehicleID, r.fromTs, r.toTs, float64(lim))
 		}
 		err := rdr.each(b.String(), args, func(cols []string, vals []any) bool {
@@ -209,7 +209,7 @@ func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, c
           LAG(UPPER(line_code)) OVER w AS prevLine,
           LAG(direction) OVER w AS prevDirection
         FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
+        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
         WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
       )
       WHERE prevDelay - delayMins >= ? AND timestamp - prevTs <= ?
@@ -296,7 +296,7 @@ func (r *dbReader) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Ob
           LAG(direction) OVER w AS prevDirection,
           LAG(UPPER(line_code)) OVER w AS prevLine
         FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
+        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
         WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
       )
       WHERE direction <> '' AND prevDirection <> '' AND direction <> prevDirection AND lineCode = prevLine
@@ -461,7 +461,7 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 	rows, err := h.all(`
       SELECT vehicle_id AS vehicleId, stop_name AS stopName, timestamp
       FROM delay_logs
-      WHERE line_code = ? AND direction = ? AND vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?
+      WHERE line_code = ? AND direction = ? AND vehicle_id <> '' AND timestamp >= ? AND timestamp <= ? AND `+validDelaySQL+`
       ORDER BY timestamp ASC
     `, jsUpper(jsString(or(d.Get("lineCode"), ""))), jsString(closed.Get("direction")), due-3*3600*1000, due+3*3600*1000)
 	if err != nil {
@@ -551,7 +551,7 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
           LAG(timestamp) OVER w AS prevTs,
           LAG(UPPER(line_code)) OVER w AS prevLine
         FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
+        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
         WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
       )
       WHERE lineCode = prevLine AND prevDelay >= ? AND delayMins - prevDelay >= ?
@@ -616,7 +616,7 @@ func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
           LAG(UPPER(line_code)) OVER w AS prevLine,
           LAG(direction) OVER w AS prevDirection
         FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
+        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
         WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
       )
       WHERE lineCode = prevLine AND (

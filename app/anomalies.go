@@ -197,7 +197,7 @@ func groupSamples(samples []*Obj, mk func(s *Obj, ts, delay float64) *Obj) []veh
 		}
 		ts := s.Num("timestamp")
 		delay := s.Num("delayMins")
-		if !isFinite(ts) || !isFinite(delay) {
+		if !isFinite(ts) || !isFinite(delay) || delay <= validDelayMin {
 			continue
 		}
 		c := mk(s, ts, delay)

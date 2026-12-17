@@ -1421,6 +1421,7 @@ func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) (map[string][]
         WHERE vehicle_id IN (` + placeholders + `)
           AND timestamp >= ? AND timestamp <= ?
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+          AND ` + validDelaySQL + `
         ORDER BY vehicle_id ASC, timestamp ASC, id ASC
       `
 		},
@@ -1524,6 +1525,7 @@ func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64
           AND timestamp <= ?
           AND delay_mins < ?
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+          AND ` + validDelaySQL + `
         ORDER BY timestamp ASC, id ASC
       `
 		},
@@ -1583,6 +1585,7 @@ func (r *dbReader) buildVehicleTrajectory(c *incTrack, minDelay float64) (*vehic
         WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
           AND (? = '' OR line_code = ?)
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
+          AND `+validDelaySQL+`
         ORDER BY timestamp ASC
         LIMIT 2000
       `, []any{c.vehicleID, c.firstTs, c.lastTs + 15*60*1000, lc, lc}, func(_ []string, vals []any) bool {
