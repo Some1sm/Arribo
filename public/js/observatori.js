@@ -2105,6 +2105,14 @@ class ObservatoriApp {
     return `<div class="${this.esc(cls)}" tabindex="0" role="region" aria-label="${labelAttr}"${styleAttr}>${content}</div>`;
   }
 
+  renderTableScrollHint() {
+    return `<div class="observatori-table-scroll-hint" aria-hidden="true">
+      <span class="scroll-hint-icon">↔</span>
+      <span>${this.esc(this.t('dades.scrollHint'))}</span>
+      <span class="scroll-hint-chevron">›</span>
+    </div>`;
+  }
+
   renderAccessibleTable({
     caption,
     captionClass = 'sr-only',
@@ -3226,11 +3234,7 @@ class ObservatoriApp {
           </div>
         </div>
         ${totalLines === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.linesEmpty'))}</div>` : `
-          <div class="observatori-table-scroll-hint" aria-hidden="true">
-            <span class="scroll-hint-icon">↔</span>
-            <span>${this.esc(this.t('dades.scrollHint'))}</span>
-            <span class="scroll-hint-chevron">›</span>
-          </div>
+          ${this.renderTableScrollHint()}
           ${this.renderScrollableTableWrapper({
             label: this.t('dades.linesTitle'),
             content: `
@@ -3464,11 +3468,7 @@ class ObservatoriApp {
             </div>
           </div>
           ${totalWorst === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t(isAllStopsMode ? 'dades.stopsEmptyAll' : 'dades.stopsEmptyBottlenecks'))}</div>` : `
-            <div class="observatori-table-scroll-hint" aria-hidden="true">
-              <span class="scroll-hint-icon">↔</span>
-              <span>${this.esc(this.t('dades.scrollHint'))}</span>
-              <span class="scroll-hint-chevron">›</span>
-            </div>
+            ${this.renderTableScrollHint()}
             ${this.renderScrollableTableWrapper({
               label: this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'),
               content: `
@@ -3516,11 +3516,7 @@ class ObservatoriApp {
           <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
         </div>
         ${agencies.length === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.opCompEmpty'))}</div>` : `
-          <div class="observatori-table-scroll-hint" aria-hidden="true">
-            <span class="scroll-hint-icon">↔</span>
-            <span>${this.esc(this.t('dades.scrollHint'))}</span>
-            <span class="scroll-hint-chevron">›</span>
-          </div>
+          ${this.renderTableScrollHint()}
           ${this.renderScrollableTableWrapper({
             label: this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora',
             content: `
@@ -3670,21 +3666,63 @@ class ObservatoriApp {
     </section>`;
   }
 
+  _renderDrilldownMetricCells(bucket, { avgFontWeight = '600' } = {}) {
+    const avgColor = bucket.avgDelay >= 5
+      ? 'var(--accent-danger)'
+      : bucket.avgDelay >= 3
+        ? 'var(--accent-warning)'
+        : 'var(--text-primary)';
+    return `
+      <td>${bucket.sampleCount}${bucket.sampleCount > 0 && bucket.sampleCount < 5 ? ' *' : ''}</td>
+      <td style="font-weight:${avgFontWeight}; color:${avgColor};">
+        ${this.formatSignedDelay(bucket.avgDelay)}
+      </td>
+      <td>${this.formatSignedDelay(bucket.maxDelay)}</td>
+      <td>${bucket.severeLatePct !== null && bucket.severeLatePct !== undefined ? `${bucket.severeLatePct}%` : '—'}</td>
+    `;
+  }
+
+  _openDrilldownModal({ activeModal, badgeHtml, title, subtitleHtml, bodyHtml }) {
+    if (!this._activeModal) {
+      this._modalTriggerEl = document.activeElement || null;
+    }
+    this._activeModal = activeModal;
+
+    const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
+    const content = document.getElementById('stop-drilldown-modal-content');
+    if (!backdrop || !content) return;
+
+    content.innerHTML = `
+      <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
+      <div class="stop-drilldown-header">
+        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+          ${badgeHtml}
+          <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(title)}</h3>
+        </div>
+        <p class="stop-drilldown-subtitle">
+          ${subtitleHtml}
+        </p>
+      </div>
+
+      ${bodyHtml}
+    `;
+
+    this.initObservatoriTableScrolls();
+    backdrop.style.display = 'flex';
+    requestAnimationFrame(() => {
+      backdrop.classList.add('active');
+    });
+    document.body.style.overflow = 'hidden';
+    document.getElementById('stop-drilldown-close-btn')?.focus();
+  }
+
   openStopHourlyDrilldown(stopIdx, selectedHour = null) {
     const stops = this._heatmapStops || [];
     const stop = stops[stopIdx];
     if (!stop) return;
 
-    if (!this._activeModal) {
-      this._modalTriggerEl = document.activeElement || null;
-    }
     this._activeDrilldownStopIdx = stopIdx;
     this._activeDrilldownHour = selectedHour !== null ? parseInt(selectedHour, 10) : null;
-    this._activeModal = { type: 'stop', stopIdx, hour: this._activeDrilldownHour };
-
-    const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
-    const content = document.getElementById('stop-drilldown-modal-content');
-    if (!backdrop || !content) return;
 
     const visibleHours = this._heatmapVisibleHours || Array.from({ length: 24 }, (_, i) => i);
     const selH = this._activeDrilldownHour;
@@ -3711,18 +3749,7 @@ class ObservatoriApp {
       lineBadgeHtml = `<span class="stop-drilldown-line-badge"${inlineColor}>${this.esc(stop.lineCode)}</span>`;
     }
 
-    content.innerHTML = `
-      <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
-      <div class="stop-drilldown-header">
-        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-          ${lineBadgeHtml}
-          <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(stop.stopName)}</h3>
-        </div>
-        <p class="stop-drilldown-subtitle">
-          ${this.t('dades.modalStopSub', { count: this.esc(stop.arrivalCount), avg: this.esc(stop.avgDelay), max: this.esc(stop.maxDelay || 0) })}
-        </p>
-      </div>
-
+    const bodyHtml = `
       ${selH !== null && selectedBucket ? `
         <div class="drilldown-hour-highlight">
           <div class="drilldown-kpi">
@@ -3785,12 +3812,7 @@ class ObservatoriApp {
                     ariaPressed: isSelected,
                     label: `${b.hour}:00${isSelected ? ' •' : ''}`
                   })}</th>
-                  <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
-                  <td style="font-weight:${isSelected ? '800' : '600'}; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
-                    ${this.formatSignedDelay(b.avgDelay)}
-                  </td>
-                  <td>${this.formatSignedDelay(b.maxDelay)}</td>
-                  <td>${b.severeLatePct !== null ? `${b.severeLatePct}%` : '—'}</td>
+                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: isSelected ? '800' : '600' })}
                 </tr>
               `;
             }).join('')}
@@ -3799,43 +3821,28 @@ class ObservatoriApp {
       })}
     `;
 
-    this.initObservatoriTableScrolls();
-    backdrop.style.display = 'flex';
-    requestAnimationFrame(() => {
-      backdrop.classList.add('active');
+    this._openDrilldownModal({
+      activeModal: { type: 'stop', stopIdx, hour: this._activeDrilldownHour },
+      badgeHtml: lineBadgeHtml,
+      title: stop.stopName,
+      subtitleHtml: this.t('dades.modalStopSub', {
+        count: this.esc(stop.arrivalCount),
+        avg: this.esc(stop.avgDelay),
+        max: this.esc(stop.maxDelay || 0)
+      }),
+      bodyHtml
     });
-    document.body.style.overflow = 'hidden';
-    document.getElementById('stop-drilldown-close-btn')?.focus();
   }
 
   openHourSummaryDrilldown(hour) {
     const stops = this._heatmapStops || [];
     const h = parseInt(hour, 10);
-    if (!this._activeModal) {
-      this._modalTriggerEl = document.activeElement || null;
-    }
-    this._activeModal = { type: 'hour', hour: h };
     const stopsAtHour = stops.map((s, idx) => ({ ...s, stopIdx: idx, bucket: s.hourly?.[h] }))
       .filter(s => (s.bucket?.sampleCount || 0) > 0)
       .sort((a, b) => (b.bucket.avgDelay || 0) - (a.bucket.avgDelay || 0));
 
-    const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
-    const content = document.getElementById('stop-drilldown-modal-content');
-    if (!backdrop || !content) return;
-
     const padH = String(h).padStart(2, '0');
-    content.innerHTML = `
-      <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
-      <div class="stop-drilldown-header">
-        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-          <span class="stop-drilldown-line-badge">⏰ ${padH}:00h</span>
-          <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(this.t('dades.modalHourTitle', { h: padH }))}</h3>
-        </div>
-        <p class="stop-drilldown-subtitle">
-          ${this.esc(this.t('dades.modalHourSub', { n: stopsAtHour.length }))}
-        </p>
-      </div>
-
+    const bodyHtml = `
       <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.4rem;">
         ${this.esc(this.t('dades.modalClickStopHint'))}
       </div>
@@ -3872,12 +3879,7 @@ class ObservatoriApp {
                 <tr>
                   <td style="font-weight:700; color:var(--text-muted); text-align:center;">${idx + 1}</td>
                   <th scope="row">${stopBtn}</th>
-                  <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
-                  <td style="font-weight:700; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
-                    ${this.formatSignedDelay(b.avgDelay)}
-                  </td>
-                  <td>${this.formatSignedDelay(b.maxDelay)}</td>
-                  <td>${b.severeLatePct !== null ? `${b.severeLatePct}%` : '—'}</td>
+                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: '700' })}
                 </tr>
               `;
             }).join('')}
@@ -3886,13 +3888,13 @@ class ObservatoriApp {
       })}
     `;
 
-    this.initObservatoriTableScrolls();
-    backdrop.style.display = 'flex';
-    requestAnimationFrame(() => {
-      backdrop.classList.add('active');
+    this._openDrilldownModal({
+      activeModal: { type: 'hour', hour: h },
+      badgeHtml: `<span class="stop-drilldown-line-badge">⏰ ${padH}:00h</span>`,
+      title: this.t('dades.modalHourTitle', { h: padH }),
+      subtitleHtml: this.esc(this.t('dades.modalHourSub', { n: stopsAtHour.length })),
+      bodyHtml
     });
-    document.body.style.overflow = 'hidden';
-    document.getElementById('stop-drilldown-close-btn')?.focus();
   }
 
   _handleModalTabTrap(e) {
