@@ -11088,13 +11088,18 @@ button.trip-summary-content:focus-visible,
     -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
     transform: translateY(10px);
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
   }
 
   body.is-landing-view.is-map-explore .network-map-legend {
     opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
     transform: translateY(0);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   /* Centered floating frosted-glass hero command card */
@@ -11107,10 +11112,11 @@ button.trip-summary-content:focus-visible,
     -webkit-backdrop-filter: blur(18px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
+    visibility: visible;
     pointer-events: auto;
     position: relative;
     z-index: 20;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   body.is-landing-view .landing-hero-bus {
@@ -11143,8 +11149,9 @@ button.trip-summary-content:focus-visible,
     border: 1px solid var(--border-strong);
     border-bottom: none;
     box-shadow: var(--shadow-lg);
+    visibility: visible;
     pointer-events: auto;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   body.is-landing-view .landing-sheet-handle {
@@ -11165,22 +11172,27 @@ button.trip-summary-content:focus-visible,
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-top: 1px solid var(--border-subtle);
+    visibility: visible;
     pointer-events: auto;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   /* Explore-map mode: hide foreground hero & discovery sheet for unobstructed map browsing */
   body.is-landing-view.is-map-explore .landing-hero-card {
     opacity: 0;
+    visibility: hidden;
     transform: translateY(-14px);
     pointer-events: none;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
   }
 
   body.is-landing-view.is-map-explore .landing-discovery-sheet,
   body.is-landing-view.is-map-explore .app-footer {
     opacity: 0;
+    visibility: hidden;
     transform: translateY(20px);
     pointer-events: none;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
   }
 
   body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-enter {

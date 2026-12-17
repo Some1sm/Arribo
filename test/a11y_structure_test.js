@@ -665,4 +665,250 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('sticky header scroll-padding-top CSS rules and TransitUtils.syncStickyHeaderOffset verified');
 }
 
+// ── 6. Explore Map hidden overlays inert, visibility, and Escape focus (WCAG 2.2 SC 2.4.3 / 2.4.7 / 1.3.2) ─
+{
+  const baseCss = read('public/css/base.css');
+  const appJs = read('public/js/app.js');
+
+  // Static CSS checks inside the desktop landing @media (min-width: 960px) block
+  const legendDefaultMatch = /body\.is-landing-view\s+\.network-map-legend\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(legendDefaultMatch, 'base.css defines body.is-landing-view .network-map-legend');
+  assert.match(legendDefaultMatch[1], /opacity\s*:\s*0\s*;/, 'default desktop .network-map-legend sets opacity: 0');
+  assert.match(legendDefaultMatch[1], /visibility\s*:\s*hidden\s*;/, 'default desktop .network-map-legend sets visibility: hidden');
+  assert.match(legendDefaultMatch[1], /pointer-events\s*:\s*none\s*;/, 'default desktop .network-map-legend sets pointer-events: none');
+  assert.match(legendDefaultMatch[1], /visibility\s+0s\s+linear\s+200ms/, 'default desktop .network-map-legend delays visibility on hide');
+
+  const legendExploreMatch = /body\.is-landing-view\.is-map-explore\s+\.network-map-legend\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(legendExploreMatch, 'base.css defines body.is-landing-view.is-map-explore .network-map-legend');
+  assert.match(legendExploreMatch[1], /opacity\s*:\s*1\s*;/, 'explore desktop .network-map-legend sets opacity: 1');
+  assert.match(legendExploreMatch[1], /visibility\s*:\s*visible\s*;/, 'explore desktop .network-map-legend sets visibility: visible');
+  assert.match(legendExploreMatch[1], /pointer-events\s*:\s*auto\s*;/, 'explore desktop .network-map-legend restores pointer-events: auto');
+  assert.match(legendExploreMatch[1], /visibility\s+0s\s+linear\s+0s/, 'explore desktop .network-map-legend switches visibility immediately on show');
+
+  const heroDefaultMatch = /body\.is-landing-view\s+\.landing-hero-card\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(heroDefaultMatch, 'base.css defines body.is-landing-view .landing-hero-card');
+  assert.match(heroDefaultMatch[1], /visibility\s+0s\s+linear\s+0s/, 'desktop .landing-hero-card switches visibility immediately on show');
+
+  const sheetDefaultMatch = /body\.is-landing-view\s+\.landing-discovery-sheet\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(sheetDefaultMatch, 'base.css defines body.is-landing-view .landing-discovery-sheet');
+  assert.match(sheetDefaultMatch[1], /visibility\s+0s\s+linear\s+0s/, 'desktop .landing-discovery-sheet switches visibility immediately on show');
+
+  const footerDefaultMatch = /body\.is-landing-view\s+\.app-footer\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(footerDefaultMatch, 'base.css defines body.is-landing-view .app-footer');
+  assert.match(footerDefaultMatch[1], /visibility\s+0s\s+linear\s+0s/, 'desktop .app-footer switches visibility immediately on show');
+
+  const heroExploreMatch = /body\.is-landing-view\.is-map-explore\s+\.landing-hero-card\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(heroExploreMatch, 'base.css defines body.is-landing-view.is-map-explore .landing-hero-card');
+  assert.match(heroExploreMatch[1], /opacity\s*:\s*0\s*;/, 'explore .landing-hero-card sets opacity: 0');
+  assert.match(heroExploreMatch[1], /visibility\s*:\s*hidden\s*;/, 'explore .landing-hero-card sets visibility: hidden');
+  assert.match(heroExploreMatch[1], /pointer-events\s*:\s*none\s*;/, 'explore .landing-hero-card sets pointer-events: none');
+  assert.match(heroExploreMatch[1], /visibility\s+0s\s+linear\s+200ms/, 'explore .landing-hero-card delays visibility on hide');
+
+  const sheetFooterExploreMatch = /body\.is-landing-view\.is-map-explore\s+\.landing-discovery-sheet,\s*\n\s*body\.is-landing-view\.is-map-explore\s+\.app-footer\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(sheetFooterExploreMatch, 'base.css defines explore rule for .landing-discovery-sheet and .app-footer');
+  assert.match(sheetFooterExploreMatch[1], /opacity\s*:\s*0\s*;/, 'explore .landing-discovery-sheet and .app-footer set opacity: 0');
+  assert.match(sheetFooterExploreMatch[1], /visibility\s*:\s*hidden\s*;/, 'explore .landing-discovery-sheet and .app-footer set visibility: hidden');
+  assert.match(sheetFooterExploreMatch[1], /pointer-events\s*:\s*none\s*;/, 'explore .landing-discovery-sheet and .app-footer set pointer-events: none');
+  assert.match(sheetFooterExploreMatch[1], /visibility\s+0s\s+linear\s+200ms/, 'explore .landing-discovery-sheet and .app-footer delay visibility on hide');
+
+  // Behavioral VM checks on TransitApp.prototype.setupNetworkMapFullscreen, showLandingView, and showActiveLineView
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...cs) => cs.forEach(c => set.add(c)),
+      remove: (...cs) => cs.forEach(c => set.delete(c)),
+      toggle: (c, f) => (f === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (f ? (set.add(c), true) : (set.delete(c), false))),
+      contains: c => set.has(c)
+    };
+  };
+
+  let activeElement = null;
+  const makeNode = (id, { classes = [], children = [] } = {}) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const node = {
+      id,
+      inert: false,
+      dataset: {},
+      title: '',
+      classList: makeClassList(classes),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: k => attrs.delete(k),
+      contains: el => el === node || children.includes(el),
+      focus() { activeElement = node; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+        for (const fn of listeners.get(type) || []) fn(event);
+        return event;
+      }
+    };
+    return node;
+  };
+
+  const heroInput = makeNode('hero-search-input');
+  const heroCard = makeNode('landing-hero-card', { children: [heroInput] });
+  const discoverySheet = makeNode('landing-discovery-sheet');
+  const appFooter = makeNode('app-footer');
+  const legend = makeNode('network-map-legend');
+  const frame = makeNode('network-map-frame');
+  const fsBtn = makeNode('network-map-fullscreen');
+  fsBtn.closest = sel => (sel === '.network-map-frame' ? frame : null);
+  const landingView = makeNode('view-landing', { classes: ['active'] });
+  const activeLineView = makeNode('view-active-line');
+
+  const docListeners = new Map();
+  let desktopMatches = true;
+  let modalOpen = false;
+  const mqListeners = [];
+  const bodyClassList = makeClassList(['is-landing-view']);
+
+  const doc = {
+    body: { classList: bodyClassList },
+    fullscreenEnabled: false,
+    fullscreenElement: null,
+    title: '',
+    get activeElement() { return activeElement; },
+    getElementById(id) {
+      if (id === 'network-map-fullscreen') return fsBtn;
+      if (id === 'network-map-legend') return legend;
+      if (id === 'view-landing') return landingView;
+      if (id === 'view-active-line') return activeLineView;
+      return null;
+    },
+    querySelector(sel) {
+      if (sel === '.landing-hero-card') return heroCard;
+      if (sel === '.landing-discovery-sheet') return discoverySheet;
+      if (sel === '.app-footer') return appFooter;
+      return null;
+    },
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatch(type, ev = {}) {
+      const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+      for (const fn of docListeners.get(type) || []) fn(event);
+      return event;
+    }
+  };
+
+  const win = {
+    addEventListener() {},
+    matchMedia: () => ({
+      get matches() { return desktopMatches; },
+      addEventListener(type, fn) {
+        if (type === 'change') mqListeners.push(fn);
+      }
+    }),
+    TransitUtils: {
+      ModalFocus: {
+        isOpen: () => modalOpen
+      }
+    }
+  };
+
+  const sandbox = {
+    window: win,
+    document: doc,
+    requestAnimationFrame: fn => fn(),
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.networkMap = { map: { scrollWheelZoom: { enable() {}, disable() {} }, invalidateSize() {} } };
+  app.ensureViewModeControlsExist = () => {};
+  app.pauseNetworkMap = () => {};
+  app.resumeNetworkMap = () => {};
+  app._cancelRailStationRequest = () => {};
+  app.renderLandingHeader = () => {};
+  app.renderLandingFavoriteLines = () => {};
+  app.renderLandingFavorites = () => {};
+  app.updateHeaderFavoritesBadge = () => {};
+
+  // 1) Initial desktop landing state: overlays active, legend hidden & inert
+  app.setupNetworkMapFullscreen();
+  assert.equal(heroCard.inert, false, 'initial desktop landing: .landing-hero-card is not inert');
+  assert.equal(discoverySheet.inert, false, 'initial desktop landing: .landing-discovery-sheet is not inert');
+  assert.equal(appFooter.inert, false, 'initial desktop landing: .app-footer is not inert');
+  assert.equal(legend.inert, true, 'initial desktop landing: #network-map-legend is inert');
+  assert.equal(legend.getAttribute('aria-hidden'), 'true', 'initial desktop landing: #network-map-legend has aria-hidden="true"');
+
+  // 2) Entering Explore Map while focus is inside .landing-hero-card moves focus to #network-map-fullscreen
+  heroInput.focus();
+  assert.equal(doc.activeElement, heroInput, 'precondition: focus starts inside .landing-hero-card');
+  fsBtn.dispatch('click');
+  assert.equal(bodyClassList.contains('is-map-explore'), true, 'clicking fullscreen toggles is-map-explore on desktop');
+  assert.equal(heroCard.inert, true, 'explore mode: .landing-hero-card is inert');
+  assert.equal(discoverySheet.inert, true, 'explore mode: .landing-discovery-sheet is inert');
+  assert.equal(appFooter.inert, true, 'explore mode: .app-footer is inert');
+  assert.equal(legend.inert, false, 'explore mode: #network-map-legend is not inert');
+  assert.equal(legend.getAttribute('aria-hidden'), 'false', 'explore mode: #network-map-legend has aria-hidden="false"');
+  assert.equal(doc.activeElement, fsBtn, 'entering explore mode moves focus out of hidden overlay to #network-map-fullscreen');
+
+  // 3) Escape respects defaultPrevented and open modals without exiting Explore Map
+  doc.dispatch('keydown', { key: 'Escape', defaultPrevented: true });
+  assert.equal(bodyClassList.contains('is-map-explore'), true, 'defaultPrevented Escape does not exit Explore Map');
+  modalOpen = true;
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(bodyClassList.contains('is-map-explore'), true, 'Escape while a modal is open does not exit Explore Map');
+  modalOpen = false;
+
+  // 4) Escape exits Explore Map and restores focus to #network-map-fullscreen
+  activeElement = null;
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(bodyClassList.contains('is-map-explore'), false, 'Escape exits Explore Map');
+  assert.equal(heroCard.inert, false, 'Escape exit clears inert on .landing-hero-card');
+  assert.equal(discoverySheet.inert, false, 'Escape exit clears inert on .landing-discovery-sheet');
+  assert.equal(appFooter.inert, false, 'Escape exit clears inert on .app-footer');
+  assert.equal(legend.inert, true, 'Escape exit restores inert on #network-map-legend');
+  assert.equal(legend.getAttribute('aria-hidden'), 'true', 'Escape exit restores aria-hidden="true" on #network-map-legend');
+  assert.equal(doc.activeElement, fsBtn, 'Escape exit restores focus to #network-map-fullscreen');
+
+  // 5) Resizing below 960px clears Explore Map mode, overlay inert, and legend inert/aria-hidden
+  fsBtn.dispatch('click');
+  assert.equal(bodyClassList.contains('is-map-explore'), true, 're-entered Explore Map before resize');
+  desktopMatches = false;
+  for (const fn of mqListeners) fn({ matches: false });
+  assert.equal(bodyClassList.contains('is-map-explore'), false, 'resizing below 960px exits Explore Map');
+  assert.equal(heroCard.inert, false, 'resize below 960px clears inert on .landing-hero-card');
+  assert.equal(discoverySheet.inert, false, 'resize below 960px clears inert on .landing-discovery-sheet');
+  assert.equal(appFooter.inert, false, 'resize below 960px clears inert on .app-footer');
+  assert.equal(legend.inert, false, 'resize below 960px clears inert on #network-map-legend');
+  assert.equal(legend.getAttribute('aria-hidden'), 'false', 'resize below 960px sets aria-hidden="false" on #network-map-legend');
+
+  // 6) Navigating to line tracker view from desktop Explore Map clears inert on shared .app-footer
+  desktopMatches = true;
+  for (const fn of mqListeners) fn({ matches: true });
+  fsBtn.dispatch('click');
+  assert.equal(appFooter.inert, true, 'precondition: .app-footer is inert in Explore Map');
+  app.showActiveLineView();
+  assert.equal(bodyClassList.contains('is-landing-view'), false, 'showActiveLineView removes is-landing-view');
+  assert.equal(bodyClassList.contains('is-map-explore'), false, 'showActiveLineView removes is-map-explore');
+  assert.equal(heroCard.inert, false, 'showActiveLineView clears inert on .landing-hero-card');
+  assert.equal(discoverySheet.inert, false, 'showActiveLineView clears inert on .landing-discovery-sheet');
+  assert.equal(appFooter.inert, false, 'showActiveLineView clears inert on shared .app-footer');
+  assert.equal(legend.inert, false, 'showActiveLineView clears inert on #network-map-legend');
+  assert.equal(legend.getAttribute('aria-hidden'), 'false', 'showActiveLineView sets aria-hidden="false" on #network-map-legend');
+
+  // 7) Returning to desktop landing view re-hides #network-map-legend
+  app.showLandingView();
+  assert.equal(bodyClassList.contains('is-landing-view'), true, 'showLandingView restores is-landing-view');
+  assert.equal(heroCard.inert, false, 'showLandingView keeps .landing-hero-card interactive');
+  assert.equal(appFooter.inert, false, 'showLandingView keeps .app-footer interactive');
+  assert.equal(legend.inert, true, 'showLandingView re-applies inert to #network-map-legend on desktop');
+  assert.equal(legend.getAttribute('aria-hidden'), 'true', 'showLandingView re-applies aria-hidden="true" to #network-map-legend on desktop');
+
+  ok('Explore Map CSS visibility transitions, inert/aria-hidden sync, and Escape/overlay focus management verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
