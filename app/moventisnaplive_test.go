@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -806,4 +809,258 @@ func TestMovNapEstimateLineBusesDedupAndStoppedAt(t *testing.T) {
 	if b1.Str("currentStatus") != "IN_TRANSIT_TO" {
 		t.Fatalf("expected IN_TRANSIT_TO for second bus, got %q", b1.Str("currentStatus"))
 	}
+}
+
+func TestStartMovNapLivePollerOffline(t *testing.T) {
+	prevStartup := movNapStartupDelay
+	prevStep := movNapHubPollStep
+	prevNowFn := movNapNow
+	prevLive := movLive.Load()
+	prevFleet := movNapFleetLive.Load()
+	prevLleidaFleet := lleidaFleetLive.Load()
+	prevLleidaStatic := movLleidaInterurbanStatic.Load()
+	prevHTTP := movHTTP
+	prevJitter := movGapJitterMaxMs
+	prevBMin, prevBMax := movBackoffMin, movBackoffMax
+
+	prevCatalog := map[string]any{}
+	allAgencies := []string{movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID, movLleidaAgencyID}
+	for _, agID := range allAgencies {
+		if v, ok := rtCatalog.Load(agID); ok {
+			prevCatalog[agID] = v
+		}
+		rtCatalog.Delete(agID)
+	}
+
+	t.Cleanup(func() {
+		movNapStartupDelay = prevStartup
+		movNapHubPollStep = prevStep
+		movNapNow = prevNowFn
+		movLive.Store(prevLive)
+		movNapFleetLive.Store(prevFleet)
+		lleidaFleetLive.Store(prevLleidaFleet)
+		movLleidaInterurbanStatic.Store(prevLleidaStatic)
+		movHTTP = prevHTTP
+		movGapJitterMaxMs = prevJitter
+		movBackoffMin = prevBMin
+		movBackoffMax = prevBMax
+		for _, agID := range allAgencies {
+			if v, ok := prevCatalog[agID]; ok {
+				rtCatalog.Store(agID, v)
+			} else {
+				rtCatalog.Delete(agID)
+			}
+		}
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+		movNapStopCache.until = time.Time{}
+		movNapStopCache.mu.Unlock()
+		lleidaObsState.mu.Lock()
+		lleidaObsState.byStp = map[string]lleidaHubObs{}
+		lleidaObsState.mu.Unlock()
+	})
+
+	t.Run("disabled_when_env_unset", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "")
+		t.Setenv("ARRIBO_MOVENTIS_VALLES", "")
+		movNapFleetLive.Store(nil)
+		stop := startMovNapLivePoller()
+		stop()
+		if movNapFleetLive.Load() != nil {
+			t.Fatalf("expected movNapFleetLive == nil when both flags are unset")
+		}
+	})
+
+	t.Run("interleaved_multi_agency_expiry_lleida_and_error_backoff", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv("DATA_DIR", tmpDir)
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("ARRIBO_MOVENTIS_VALLES", "1")
+
+		// Pre-populate fresh Vallès static cache with all seed lines so runMovVallesStaticSync does zero network calls.
+		allSeeds := movVallesAllSeedLines()
+		vStatic := &movStatic{
+			FetchedAt: time.Now(),
+			Lines:     map[int]movLine{},
+			Routes:    map[int][]movRoute{},
+		}
+		for _, seed := range allSeeds {
+			vStatic.Lines[seed.ID] = seed
+			if isLleidaInterurbanCode(seed.Code) {
+				vStatic.Routes[seed.ID] = []movRoute{{
+					LineID: seed.ID, Trayecto: 1, Dest: "Lleida",
+					Stops: []movStop{
+						{ID: 5002, Name: "Lleida Orig", Lat: 41.610, Lon: 0.615, Km: 0},
+						{ID: 5001, Name: "Lleida Hub", Lat: 41.617, Lon: 0.620, Km: 2},
+					},
+				}}
+			} else {
+				vStatic.Routes[seed.ID] = []movRoute{{
+					LineID: seed.ID, Trayecto: 1, Dest: "Centre",
+					Stops: []movStop{
+						{ID: 4002, Name: "Vallès Orig", Lat: 41.546, Lon: 2.108, Km: 0},
+						{ID: 4001, Name: "Vallès Hub", Lat: 41.548, Lon: 2.110, Km: 2},
+					},
+				}}
+			}
+		}
+		saveMovVallesStaticCache(movVallesCachePath(), vStatic)
+
+		// Defense-in-depth: stub movHTTP so no live network call is ever possible.
+		movHTTP = &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusOK, `[]`, nil), nil
+		})}
+
+		mkOp := func(agID, code, routeID, stopID, stopName string, lat, lon float64) *rtCatalogOp {
+			return &rtCatalogOp{
+				AgencyID: agID,
+				Mode:     "bus",
+				Lines: []rtRoute{{
+					Code: code, Name: code + " Line", RouteIDs: []string{routeID},
+				}},
+				Profiles: map[string]*rtLineProfile{
+					code: {
+						Code: code,
+						Directions: []rtLineDirection{{
+							DirectionID: 0,
+							Headsign:    "Centre",
+							Stops: []rtLineStop{
+								{ID: stopID + "0", Name: stopName + " Orig", Lat: lat - 0.01, Lon: lon - 0.01},
+								{ID: stopID, Name: stopName, Lat: lat, Lon: lon},
+							},
+							Geometry: [][2]float64{{lat - 0.01, lon - 0.01}, {lat, lon}},
+						}},
+					},
+				},
+			}
+		}
+
+		rtCatalog.Store(movSarfaAgencyID, mkOp(movSarfaAgencyID, "1", "73", "1001", "Sarfa Hub", 41.970, 2.820))
+		rtCatalog.Store(movCostaAgencyID, mkOp(movCostaAgencyID, "601", "431", "2001", "Costa Hub", 41.674, 2.790))
+		rtCatalog.Store(movTccAgencyID, mkOp(movTccAgencyID, "e16", "501", "3001", "TCC Hub", 41.237, 1.805))
+		rtCatalog.Store(movVallesAgencyID, mkOp(movVallesAgencyID, "B1", "14", "4001", "Vallès Hub", 41.548, 2.110))
+		rtCatalog.Store(movLleidaAgencyID, mkOp(movLleidaAgencyID, "120", "178", "5001", "Lleida Hub", 41.617, 0.620))
+
+		baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+		var clockUnix atomic.Int64
+		clockUnix.Store(baseNow.Unix())
+		movNapNow = func() time.Time { return time.Unix(clockUnix.Load(), 0).In(madrid) }
+
+		// Seed an expired observation (>20 min old) that must be pruned on first successful poll.
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{
+			"STALE_STOP": {stopID: "STALE_STOP", at: baseNow.Add(-25 * time.Minute)},
+		}
+		movNapObsState.mu.Unlock()
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+		movNapStopCache.until = time.Time{}
+		movNapStopCache.mu.Unlock()
+		lleidaObsState.mu.Lock()
+		lleidaObsState.byStp = map[string]lleidaHubObs{}
+		lleidaObsState.mu.Unlock()
+
+		var reqMu sync.Mutex
+		var polledStops []string
+		var reqCount atomic.Int32
+		doneSignal := make(chan struct{})
+		var signalOnce sync.Once
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/json/GetTiemposParada/ca/"), "/")
+			stopID := ""
+			lineID := "73"
+			if len(parts) >= 2 {
+				stopID = parts[0]
+				lineID = parts[1]
+			}
+			n := reqCount.Add(1)
+			reqMu.Lock()
+			polledStops = append(polledStops, stopID)
+			reqMu.Unlock()
+
+			// First 5 polls succeed (covering all 5 interleaved agencies); next 4 fail to exercise errStreak >= 3 and exponential backoff.
+			if n <= 5 {
+				_, _ = fmt.Fprintf(w, `[{"idLinea":%s,"trayectos":{"Centre":[{"minutos":"04 min 00 s","real":"S"}]}}]`, lineID)
+				if n == 5 {
+					// Advance clock past 60s cache TTL and 2m error-log window before error phase.
+					clockUnix.Add(180)
+				}
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			if n >= 9 {
+				signalOnce.Do(func() { close(doneSignal) })
+			}
+		}))
+		defer srv.Close()
+
+		movGapJitterMaxMs = 0
+		movBackoffMin = 1 * time.Millisecond
+		movBackoffMax = 4 * time.Millisecond
+		movNapStartupDelay = 1 * time.Millisecond
+		movNapHubPollStep = 2 * time.Millisecond
+
+		movLive.Store(&movPoller{
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			minGap:  time.Millisecond,
+			preds:   map[[3]int]movPrediction{},
+		})
+
+		stop := startMovNapLivePoller()
+		select {
+		case <-doneSignal:
+		case <-time.After(4 * time.Second):
+			stop()
+			t.Fatalf("startMovNapLivePoller did not complete 9 polls in time (got %d)", reqCount.Load())
+		}
+
+		// Inspect fleet snapshot and state BEFORE stop() clears movNapFleetLive.
+		snap := movNapFleetLive.Load()
+		if snap == nil || len(snap.vehicles) == 0 {
+			stop()
+			t.Fatalf("expected rebuilt movNapFleetLive snapshot with vehicles, got %+v", snap)
+		}
+		movNapObsState.mu.Lock()
+		_, staleStillPresent := movNapObsState.byStp["STALE_STOP"]
+		obsCount := len(movNapObsState.byStp)
+		movNapObsState.mu.Unlock()
+		if staleStillPresent {
+			stop()
+			t.Fatalf("expected >20m STALE_STOP to be expired from movNapObsState")
+		}
+		if obsCount < 4 {
+			stop()
+			t.Fatalf("expected >=4 fresh hub observations in movNapObsState, got %d", obsCount)
+		}
+
+		lleidaObsState.mu.Lock()
+		_, hasLleidaObs := lleidaObsState.byStp["5001"]
+		lleidaObsState.mu.Unlock()
+		if !hasLleidaObs {
+			stop()
+			t.Fatalf("expected Lleida hub 5001 to be forwarded into lleidaObsState")
+		}
+
+		stop()
+		if movNapFleetLive.Load() != nil {
+			t.Fatalf("expected stop() to clear movNapFleetLive")
+		}
+
+		reqMu.Lock()
+		first5 := append([]string(nil), polledStops[:5]...)
+		reqMu.Unlock()
+		seen := map[string]bool{}
+		for _, s := range first5 {
+			seen[s] = true
+		}
+		if len(seen) < 4 {
+			t.Fatalf("expected interleaved polling across distinct agency hubs in first 5 polls, got %v", first5)
+		}
+	})
 }

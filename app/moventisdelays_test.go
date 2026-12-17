@@ -147,3 +147,104 @@ func TestMovDelaySevereExactFiveMinuteBoundary(t *testing.T) {
 		t.Fatalf("expected 1 of 2 observations severe (severeLatePct=50), got %s", toJSON(sumBoth))
 	}
 }
+
+func TestMovDelayObserveDirBoundsAndEviction(t *testing.T) {
+	now := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+
+	// Guard clauses: nil tracker, empty etas, invalid lineID, negative-only etas, > movDelayMaxApproach.
+	var nilTr *movDelayTracker
+	nilTr.observeDir(53, "C-10", 7340, 0, []float64{60}, []string{"10:00"}, now, nil)
+
+	tr := newMovDelayTracker(t.TempDir())
+	tr.observeDir(53, "C-10", 7340, 0, nil, []string{"10:00"}, now, nil)
+	tr.observeDir(0, "C-10", 7340, 0, []float64{60}, []string{"10:00"}, now, nil)
+	tr.observeDir(53, "C-10", 7340, 0, []float64{-10}, []string{"10:00"}, now, nil)
+	tr.observeDir(53, "C-10", 7340, 0, []float64{movDelayMaxApproach.Seconds() + 60}, []string{"10:16"}, now, nil)
+	if len(tr.byKey) != 0 {
+		t.Fatalf("expected 0 observations for guard-rejected inputs, got %d", len(tr.byKey))
+	}
+
+	// Unmatched departure (sched far outside [-5m, +35m] window) must not record.
+	tr.observeDir(53, "", 7340, 0, []float64{120}, []string{"12:30"}, now, nil)
+	if len(tr.byKey) != 0 {
+		t.Fatalf("expected 0 observations for unmatched schedule, got %d", len(tr.byKey))
+	}
+
+	// Empty lineCode falls back to numeric lineID when a match succeeds.
+	tr.observeDir(53, "", 7340, 0, []float64{120}, []string{"10:00"}, now, nil)
+	if len(tr.byKey) != 1 {
+		t.Fatalf("expected 1 observation, got %d", len(tr.byKey))
+	}
+	for _, v := range tr.byKey {
+		if v.LineCode != "53" {
+			t.Fatalf("expected fallback LineCode \"53\", got %q", v.LineCode)
+		}
+	}
+
+	// Retention cutoff pruning: prefill > movDelayMaxObs with old (expired) and fresh entries.
+	trPrune := newMovDelayTracker(t.TempDir())
+	trPrune.lastSave = now // avoid disk write during bulk test
+	expiredAt := now.Add(-movDelayRetention - time.Hour).Unix()
+	freshAt := now.Add(-time.Hour).Unix()
+	const expiredCount = 500
+	for i := 0; i < movDelayMaxObs; i++ {
+		obsAt := freshAt
+		if i < expiredCount {
+			obsAt = expiredAt
+		}
+		k := [3]int64{53, 7340, int64(100000 + i)}
+		trPrune.byKey[k] = movDelayObs{
+			LineID:     53,
+			LineCode:   "C-10",
+			StopID:     7340,
+			SchedUnix:  k[2],
+			ObservedAt: obsAt,
+			EtaSec:     120,
+			DelaySec:   60,
+			Source:     "moventis_sched",
+		}
+	}
+	// Adding one more triggers len(byKey) > movDelayMaxObs and prunes all expired entries.
+	trPrune.observeDir(53, "C-10", 7340, 0, []float64{120}, []string{"10:00"}, now, nil)
+	wantAfterPrune := movDelayMaxObs - expiredCount + 1
+	if len(trPrune.byKey) != wantAfterPrune {
+		t.Fatalf("expected %d observations after retention pruning, got %d", wantAfterPrune, len(trPrune.byKey))
+	}
+	for _, v := range trPrune.byKey {
+		if v.ObservedAt == expiredAt {
+			t.Fatalf("expired observation survived retention pruning")
+		}
+	}
+
+	// Cap eviction: when all entries are fresh and count exceeds movDelayMaxObs, oldest are evicted.
+	trCap := newMovDelayTracker(t.TempDir())
+	trCap.lastSave = now
+	baseUnix := now.Add(-3 * time.Hour).Unix()
+	for i := 0; i < movDelayMaxObs+5; i++ {
+		k := [3]int64{53, 7340, int64(200000 + i)}
+		trCap.byKey[k] = movDelayObs{
+			LineID:     53,
+			LineCode:   "C-10",
+			StopID:     7340,
+			SchedUnix:  k[2],
+			ObservedAt: baseUnix + int64(i),
+			EtaSec:     120,
+			DelaySec:   60,
+			Source:     "moventis_sched",
+		}
+	}
+	trCap.observeDir(53, "C-10", 7340, 0, []float64{120}, []string{"10:00"}, now, nil)
+	if len(trCap.byKey) != movDelayMaxObs {
+		t.Fatalf("expected cap eviction to keep %d observations, got %d", movDelayMaxObs, len(trCap.byKey))
+	}
+	// The 6 oldest (i = 0..5) must be evicted; newest (observed at now) must remain.
+	for i := 0; i < 6; i++ {
+		if _, exists := trCap.byKey[[3]int64{53, 7340, int64(200000 + i)}]; exists {
+			t.Fatalf("expected oldest entry i=%d to be evicted", i)
+		}
+	}
+	schedKey := [3]int64{53, 7340, now.Unix()}
+	if _, exists := trCap.byKey[schedKey]; !exists {
+		t.Fatalf("expected newest observation at %v to be retained after cap eviction", now)
+	}
+}

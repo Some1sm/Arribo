@@ -64,13 +64,18 @@ const (
 	movMinGap        = 11 * time.Second // robots.txt: Crawl-delay: 10
 	movMaxMinGap     = 30 * time.Second // the polite gap doubles up to this while the site throttles
 	movGapJitterMs   = 2000             // random 0-2 s spread on each scheduled slot (never below crawl-delay)
-	movBackoffMin    = time.Minute
-	movBackoffMax    = 10 * time.Minute
 	movStopSpacingKm = 1.5              // the closest stops are ever sampled (see movSpacingKm)
 	movStaticMaxAge  = 20 * time.Hour   // routes and stops are refetched after this
 	movObsMaxAge     = 40 * time.Minute // a stop's predictions are not used after this
 	movRetryMissing  = 30 * time.Minute // a followed line without routes is asked again after this
 	movAgencyID      = "moventis"
+)
+
+// Package-level timer seams for offline tests (production defaults unchanged).
+var (
+	movGapJitterMaxMs = movGapJitterMs
+	movBackoffMin     = time.Minute
+	movBackoffMax     = 10 * time.Minute
 )
 
 // movDefaultLines: the primary seven lines through Mataró (zone Maresme,
@@ -379,7 +384,10 @@ func (p *movPoller) effectiveGapLocked() time.Duration {
 	if gap <= 0 {
 		gap = movMinGap
 	}
-	return gap + time.Duration(rand.IntN(movGapJitterMs))*time.Millisecond
+	if movGapJitterMaxMs > 0 {
+		gap += time.Duration(rand.IntN(movGapJitterMaxMs)) * time.Millisecond
+	}
+	return gap
 }
 
 // getInteractive fetches a stop's live predictions for an interactive user

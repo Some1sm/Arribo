@@ -51,9 +51,15 @@ const (
 	movTccAttribution    = "Moventis TCC · Previsions en temps real (font no oficial)"
 	movSarbusAttribution = "Moventis Sarbus (AMB Sud) · Previsions en temps real (font no oficial)"
 
-	movNapCacheTTL    = 60 * time.Second
-	movNapCacheMax    = 512
-	movNapHubPollStep = 40 * time.Second
+	movNapCacheTTL = 60 * time.Second
+	movNapCacheMax = 512
+)
+
+// Package-level timer and clock seams for offline tests (production defaults unchanged).
+var (
+	movNapStartupDelay = 25 * time.Second
+	movNapHubPollStep  = 40 * time.Second
+	movNapNow          = time.Now
 )
 
 var movNapLiveCfgs = map[string]movNapLiveCfg{
@@ -763,7 +769,7 @@ func startMovNapLivePoller() (stop func()) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(25 * time.Second):
+		case <-time.After(movNapStartupDelay):
 		}
 		hubsByAgency := map[string][]movNapHubStop{}
 		var vallesLleidaHubs []movNapHubStop
@@ -844,9 +850,9 @@ func startMovNapLivePoller() (stop func()) {
 					idx++
 					pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
 					defer pcancel()
-					arrs, at, fetched := fetchMovNapStopTimes(pctx, hub.stopID, hub.movLineID, false, time.Now())
+					arrs, at, fetched := fetchMovNapStopTimes(pctx, hub.stopID, hub.movLineID, false, movNapNow())
 					if fetched {
-						now := time.Now()
+						now := movNapNow()
 						var obsCopy map[string]movNapHubObs
 						func() {
 							movNapObsState.mu.Lock()
@@ -921,7 +927,7 @@ func startMovNapLivePoller() (stop func()) {
 						errStreak = 0
 					} else {
 						errStreak++
-						now := time.Now()
+						now := movNapNow()
 						if errStreak >= 3 && now.Sub(lastErrLog) >= 2*time.Minute {
 							lastErrLog = now
 							log.Printf("[MoventisNAP] %d consecutive failed hub polls (latest: %s stop %s)", errStreak, hub.agencyID, hub.stopID)

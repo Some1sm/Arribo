@@ -1034,3 +1034,250 @@ func TestMovAnnotateTurnaroundDelay(t *testing.T) {
 		})
 	}
 }
+
+func TestMovPropagateUpstreamDelayGuards(t *testing.T) {
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	const lineID = 53 // speed = movDefaultSpeedKmh = 20 km/h (3 min/km)
+
+	mkPollerWithSched := func(t *testing.T, upStop int, hhmm []string) *movPoller {
+		t.Helper()
+		p := &movPoller{
+			dir:   t.TempDir(),
+			sched: newMovSchedStore(t.TempDir()),
+		}
+		p.sched.record(upStop, []movStopETA{{LineID: lineID, Dest: "BCN", Sched: hhmm}}, now)
+		return p
+	}
+
+	t.Run("live_expectedIso_fallback_blocks_cross_trip_graft", func(t *testing.T) {
+		// Stop 200 at km 10, Stop 300 at km 20 -> distKm=10 -> estTravelMin=30.
+		routes := []movRoute{{
+			LineID: lineID, Trayecto: 1, Dest: "BCN",
+			Stops: []movStop{
+				{ID: 100, Name: "Stop A", Km: 0},
+				{ID: 200, Name: "Stop B", Km: 10},
+				{ID: 300, Name: "Stop C", Km: 20},
+			},
+		}}
+		// Upstream bus scheduled 10:10 at Stop 200, arriving 10:18 (+8m).
+		// estTargetSched at Stop 300 = 10:40.
+		// Already-live dep at Stop 300 has NO aimedIso, only expectedIso=10:42 (dist 2m from 10:40).
+		// Theoretical candidate is at 10:50 (bestErr=10m > 2m), so ownedByLive must block grafting.
+		p := mkPollerWithSched(t, 200, []string{"10:10"})
+		preds := map[[3]int]movPrediction{
+			{lineID, 1, 200}: {LineID: lineID, Trayecto: 1, StopID: 200, EtaSec: []float64{18 * 60}, At: now},
+		}
+		liveNoAimed := O(
+			"direction", "0",
+			"isRealTime", true,
+			"isTheoretical", false,
+			"expectedIso", isoString(time.Date(2026, 12, 16, 10, 42, 0, 0, madrid).UnixMilli()),
+		)
+		theoNext := movTheoDep("BCN", "0", time.Date(2026, 12, 16, 10, 50, 0, 0, madrid), now)
+		movPropagateUpstreamDelay(p, preds, lineID, 300, routes, []any{liveNoAimed, theoNext}, now)
+		if !truthy(theoNext.Get("isTheoretical")) || jsString(theoNext.Get("delaySource")) == "upstream_propagated" {
+			t.Fatalf("expected ownedByLive (via expectedIso fallback) to block grafting, got %s", toJSON(theoNext))
+		}
+	})
+
+	t.Run("theoretical_movSchedTime_fallback_and_invalid_skip", func(t *testing.T) {
+		routes := []movRoute{{
+			LineID: lineID, Trayecto: 1, Dest: "BCN",
+			Stops: []movStop{
+				{ID: 100, Name: "Stop A", Km: 0},
+				{ID: 200, Name: "Stop B", Km: 10},
+				{ID: 300, Name: "Stop C", Km: 20},
+			},
+		}}
+		p := mkPollerWithSched(t, 200, []string{"10:10"})
+		preds := map[[3]int]movPrediction{
+			{lineID, 1, 200}: {LineID: lineID, Trayecto: 1, StopID: 200, EtaSec: []float64{18 * 60}, At: now},
+		}
+		// Empty expectedIso -> falls back to movSchedTime("10:40", now).
+		theoSchedOnly := O(
+			"direction", "0",
+			"isRealTime", false,
+			"isTheoretical", true,
+			"scheduledTime", "10:40",
+		)
+		theoBadSched := O(
+			"direction", "0",
+			"isRealTime", false,
+			"isTheoretical", true,
+			"scheduledTime", "not-a-time",
+		)
+		movPropagateUpstreamDelay(p, preds, lineID, 300, routes, []any{theoBadSched, theoSchedOnly}, now)
+		if jsString(theoSchedOnly.Get("delaySource")) != "upstream_propagated" || theoSchedOnly.Num("delayMins") != 8 {
+			t.Fatalf("expected movSchedTime fallback candidate to be upgraded with +8m, got %s", toJSON(theoSchedOnly))
+		}
+		if !truthy(theoBadSched.Get("isTheoretical")) {
+			t.Fatalf("expected invalid scheduledTime candidate to remain untouched, got %s", toJSON(theoBadSched))
+		}
+	})
+
+	t.Run("bestErr_guard_blocks_distant_trip_graft", func(t *testing.T) {
+		routes := []movRoute{{
+			LineID: lineID, Trayecto: 1, Dest: "BCN",
+			Stops: []movStop{
+				{ID: 100, Name: "Stop A", Km: 0},
+				{ID: 200, Name: "Stop B", Km: 10},
+				{ID: 300, Name: "Stop C", Km: 20},
+			},
+		}}
+		// estTravelMin = 30 -> maxErr = max(15, 30*0.45) = 15m, maxSchedMin = 78m.
+		// Candidate at 11:00 has schedDiffMin=50 (inside maxSchedMin), bestErr=20 > 15 -> blocked.
+		p := mkPollerWithSched(t, 200, []string{"10:10"})
+		preds := map[[3]int]movPrediction{
+			{lineID, 1, 200}: {LineID: lineID, Trayecto: 1, StopID: 200, EtaSec: []float64{18 * 60}, At: now},
+		}
+		theoFar := movTheoDep("BCN", "0", time.Date(2026, 12, 16, 11, 0, 0, 0, madrid), now)
+		movPropagateUpstreamDelay(p, preds, lineID, 300, routes, []any{theoFar}, now)
+		if !truthy(theoFar.Get("isTheoretical")) || jsString(theoFar.Get("delaySource")) == "upstream_propagated" {
+			t.Fatalf("expected bestErr guard to block grafting onto distant trip, got %s", toJSON(theoFar))
+		}
+	})
+
+	t.Run("downstream_monotonicity_floor_clamps_arrival", func(t *testing.T) {
+		// distKm = movDefaultSpeedKmh * 0.35 -> estTravelMin = 21m -> minTravel = 504s (8m24s).
+		// upSched = 10:10, upAt = 10:15 (upDelay = +5m).
+		// Target scheduled at 10:16 (schedDiffMin = 6m >= minSchedMin=2.35m, bestErr = 15m <= 15m).
+		// Raw estAt = 10:16 + 5m = 10:21, which is before floorAt = upAt + 8m24s = 10:23:24.
+		routes := []movRoute{{
+			LineID: lineID, Trayecto: 1, Dest: "BCN",
+			Stops: []movStop{
+				{ID: 100, Name: "Stop A", Km: 0},
+				{ID: 200, Name: "Stop B", Km: 10},
+				{ID: 300, Name: "Stop C", Km: 10 + movDefaultSpeedKmh*0.35},
+			},
+		}}
+		p := mkPollerWithSched(t, 200, []string{"10:10"})
+		preds := map[[3]int]movPrediction{
+			{lineID, 1, 200}: {LineID: lineID, Trayecto: 1, StopID: 200, EtaSec: []float64{15 * 60}, At: now},
+		}
+		theoClose := movTheoDep("BCN", "0", time.Date(2026, 12, 16, 10, 16, 0, 0, madrid), now)
+		movPropagateUpstreamDelay(p, preds, lineID, 300, routes, []any{theoClose}, now)
+		if jsString(theoClose.Get("delaySource")) != "upstream_propagated" {
+			t.Fatalf("expected candidate to be upgraded, got %s", toJSON(theoClose))
+		}
+		if got := jsString(theoClose.Get("departureTime")); got != "10:23" {
+			t.Fatalf("expected monotonicity floor departureTime=10:23, got %q (%s)", got, toJSON(theoClose))
+		}
+		if theoClose.Num("delayMins") != 7 {
+			t.Fatalf("expected floored delayMins=7, got %v", theoClose.Get("delayMins"))
+		}
+	})
+}
+
+func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+		gcLoaded = prevGC
+	})
+
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	routes := []movRoute{
+		{
+			LineID: 53, Trayecto: 1, Dest: "BARCELONA",
+			Stops: []movStop{
+				{ID: 7100, Name: "Mataró Nord", Lat: 41.5400, Lon: 2.4400, Km: 0.0},
+				{ID: 7101, Name: "Mataró Centre", Lat: 41.5300, Lon: 2.4300, Km: 2.0},
+				{ID: 7102, Name: "Barcelona Nord", Lat: 41.5100, Lon: 2.4100, Km: 5.0, SubeBaja: movSubeBajaAlightOnly},
+			},
+		},
+	}
+
+	t.Run("amb_gps_stop_deps_branches", func(t *testing.T) {
+		// nil ambVehLive -> nil
+		ambVehLive.Store(nil)
+		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, now); len(deps) != 0 {
+			t.Fatalf("expected nil when ambVehLive is nil")
+		}
+
+		// Stale snapshot -> nil
+		ap := &ambVehPoller{}
+		ap.snap.Store(&ambVehSnapshot{At: now.Add(-ambVehMaxAge - time.Minute)})
+		ambVehLive.Store(ap)
+		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, now); len(deps) != 0 {
+			t.Fatalf("expected nil for stale ambVeh snapshot")
+		}
+
+		// Mix of vehicles: stale obs, origin layover, passed stop, valid with Dir mismatch (nearest-route fallback), duplicate claimed.
+		ap.snap.Store(&ambVehSnapshot{
+			At: now,
+			ByLine: map[string][]ambVeh{
+				ambNormLine("C-10"): {
+					{VehID: "V_STALE", Dir: 1, Lat: 41.535, Lon: 2.435, ObservedAt: now.Add(-ambVehMaxAge - time.Second)},
+					{VehID: "V_LAYOVER", Dir: 1, Lat: 41.5400, Lon: 2.4400, ObservedAt: now, MoveAt: now.Add(-5 * time.Minute)},
+					{VehID: "V_PASSED", Dir: 1, Lat: 41.5150, Lon: 2.4150, ObservedAt: now},
+					{VehID: "V_VALID", Dir: 99, Lat: 41.5350, Lon: 2.4350, SpeedKmh: 5, ObservedAt: now}, // Dir 99 -> nearest-route fallback, speed clamped to default
+				},
+			},
+		})
+		deps, claimed := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, now)
+		if len(deps) != 1 || len(claimed) != 1 {
+			t.Fatalf("expected 1 AMB GPS departure, got deps=%d claimed=%d (%s)", len(deps), len(claimed), toJSON(deps))
+		}
+		d0 := deps[0].(*Obj)
+		if jsString(d0.Get("vehicleId")) != "V_VALID" || jsString(d0.Get("etaSource")) != "amb_gps" || !truthy(d0.Get("isRealTime")) {
+			t.Fatalf("unexpected AMB GPS dep: %s", toJSON(d0))
+		}
+		// Calling again with claimed suppresses duplicate.
+		deps2, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, claimed, now)
+		if len(deps2) != 0 {
+			t.Fatalf("expected already-claimed AMB GPS dep to be suppressed, got %d", len(deps2))
+		}
+	})
+
+	t.Run("stop_departures_snapshot_sched_and_drop_only", func(t *testing.T) {
+		ambVehLive.Store(nil)
+		gcLoaded = nil
+		// Poller whose client returns 500 so movFetchStopLive fails and falls back to snapshot + sched.
+		p := &movPoller{
+			lineIDs: []int{53},
+			dir:     t.TempDir(),
+			baseURL: "http://127.0.0.1:1",
+			client: &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return movResp(http.StatusInternalServerError, "", nil), nil
+			})},
+			guard:          newUpstreamBackoff(),
+			sched:          newMovSchedStore(t.TempDir()),
+			preds:          map[[3]int]movPrediction{},
+			throttledUntil: time.Now().Add(time.Minute),
+		}
+		p.sched.record(7101, []movStopETA{{LineID: 53, Dest: "BARCELONA", Sched: []string{"10:25"}}}, now)
+		static := &movStatic{
+			FetchedAt: now,
+			Lines:     map[int]movLine{53: {ID: 53, Code: "C-10"}},
+			Routes:    map[int][]movRoute{53: routes},
+		}
+		p.snap.Store(&movSnapshot{
+			Lines:  []int{53},
+			Static: static,
+			Preds: map[[3]int]movPrediction{
+				{53, 1, 7101}: {LineID: 53, Trayecto: 1, StopID: 7101, EtaSec: []float64{-120, 300}, At: now.Add(-10 * time.Second)},
+			},
+		})
+		movLive.Store(p)
+
+		// Stop 7101: gets snapshot live dep (300s-10s = 290s) + sched 10:25 theoretical dep.
+		res := movStopDepartures(context.Background(), rtLineStop{ID: "7101", Name: "Mataró Centre"}, "C-10", "0", now)
+		deps := res.Arr("departures")
+		if len(deps) != 2 {
+			t.Fatalf("expected 2 departures (1 snapshot live + 1 sched), got %d: %s", len(deps), toJSON(res))
+		}
+		if !truthy(deps[0].(*Obj).Get("isRealTime")) || !truthy(deps[1].(*Obj).Get("isTheoretical")) {
+			t.Fatalf("expected [live, theoretical], got %s", toJSON(deps))
+		}
+
+		// Drop-off-only terminus 7102 for direction "0": no departures fabricated.
+		resDrop := movStopDepartures(context.Background(), rtLineStop{ID: "7102", Name: "Barcelona Nord"}, "C-10", "0", now)
+		if len(resDrop.Arr("departures")) != 0 {
+			t.Fatalf("expected 0 departures at drop-off-only terminus, got %s", toJSON(resDrop))
+		}
+	})
+}
