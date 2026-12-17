@@ -1094,7 +1094,10 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 		if picks[i].rank != picks[j].rank {
 			return picks[i].rank < picks[j].rank
 		}
-		return picks[i].minWalk < picks[j].minWalk
+		if picks[i].minWalk != picks[j].minWalk {
+			return picks[i].minWalk < picks[j].minWalk
+		}
+		return picks[i].agency < picks[j].agency
 	})
 	if len(picks) > 6 {
 		picks = picks[:6]
