@@ -332,7 +332,31 @@ function createAppHarness(opts = {}) {
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;');
-      }
+      },
+      ModalFocusManager: (() => {
+        const openModals = new Map();
+        return {
+          open(backdrop, cfg = {}) {
+            backdrop.classList.add('active');
+            if (cfg.initialFocus && typeof cfg.initialFocus.focus === 'function') {
+              cfg.initialFocus.focus();
+            }
+            const onKey = (e) => {
+              if (e.key === 'Escape' && typeof cfg.onClose === 'function') cfg.onClose();
+            };
+            documentObj.addEventListener('keydown', onKey);
+            openModals.set(backdrop, onKey);
+          },
+          close(backdrop) {
+            backdrop.classList.remove('active');
+            const onKey = openModals.get(backdrop);
+            if (onKey) {
+              documentObj.removeEventListener('keydown', onKey);
+              openModals.delete(backdrop);
+            }
+          }
+        };
+      })()
     },
     window: null
   };

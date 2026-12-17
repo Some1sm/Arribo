@@ -534,6 +534,7 @@ func TestIngestBusOpenVisitsEvictionOver500(t *testing.T) {
 	}
 
 	// Ingesting a 501st distinct vehicle must evict "veh-oldest" and flush it to DB.
+	freezeTestClock(t, int64(baseTs))
 	ingestBusLocked(d, "1", makeBusSample("veh-new", "11", "Ronda Barceló", 2, baseTs, 1.0, 120, false))
 
 	if d.openVisits.Len() != 500 {

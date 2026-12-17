@@ -275,6 +275,7 @@ func rtCheckRedirect(req *http.Request, via []*http.Request) error {
 			"Proxy-Authorization",
 			"Cookie",
 			"Cookie2",
+			"Referer",
 			"Www-Authenticate",
 		} {
 			req.Header.Del(h)

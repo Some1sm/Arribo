@@ -18,6 +18,8 @@ func resetFgcMetaTestState(t *testing.T, accessURL, ridershipURL string) {
 	origAccess := fgcAccessBaseURL
 	origRidership := fgcRidershipBaseURL
 	origRidershipLive := fgcRidershipLive.Swap(nil)
+	origTransport := rtHTTP.Transport
+	rtHTTP.Transport = http.DefaultTransport
 
 	if accessURL != "" {
 		fgcAccessBaseURL = accessURL
@@ -32,6 +34,7 @@ func resetFgcMetaTestState(t *testing.T, accessURL, ridershipURL string) {
 	upstreamGuard.reset(fgcMetaBackoffKey)
 
 	t.Cleanup(func() {
+		rtHTTP.Transport = origTransport
 		fgcAccessBaseURL = origAccess
 		fgcRidershipBaseURL = origRidership
 		fgcRidershipLive.Store(origRidershipLive)

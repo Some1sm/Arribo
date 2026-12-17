@@ -356,10 +356,13 @@ func TestFetchGironaAppBusResilienceAndCaching(t *testing.T) {
 	defer srv.Close()
 
 	origURL := gironaAppBusURL
+	origTransport := rtHTTP.Transport
+	rtHTTP.Transport = srv.Client().Transport
 	gironaAppBusURL = srv.URL
 	backoffKey := "girona:" + upstreamHostKey(srv.URL)
 	upstreamGuard.reset(backoffKey)
 	t.Cleanup(func() {
+		rtHTTP.Transport = origTransport
 		gironaAppBusURL = origURL
 		upstreamGuard.reset(backoffKey)
 		resetGironaCachesForTest()

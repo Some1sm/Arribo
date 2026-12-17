@@ -138,6 +138,9 @@ func TestPollAlerts(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	origTransport := rtHTTP.Transport
+	rtHTTP.Transport = srv.Client().Transport
+	t.Cleanup(func() { rtHTTP.Transport = origTransport })
 
 	p := &rtPoller{
 		src: rtSource{

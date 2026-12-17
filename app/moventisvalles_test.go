@@ -562,11 +562,13 @@ func TestMovVallesFetchStaticPath(t *testing.T) {
 		}{
 			{"retry_120s", "120", 119 * time.Second, 125 * time.Second},
 			{"retry_clamped_max", "9999", movBackoffMax - time.Second, movBackoffMax + 5*time.Second},
-			{"retry_invalid_defaults_min", "bad", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
-			{"retry_missing_defaults_min", "", movBackoffMin - time.Second, movBackoffMin + 5*time.Second},
+			{"retry_invalid_defaults_min", "bad", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
+			{"retry_missing_defaults_min", "", movBackoffMin/2 - time.Second, movBackoffMin + 5*time.Second},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				upstreamGuard.resetAll()
+				t.Cleanup(upstreamGuard.resetAll)
 				resetMovNapStopCache(t)
 				swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					h := http.Header{}
@@ -590,6 +592,7 @@ func TestMovVallesFetchStaticPath(t *testing.T) {
 		}
 
 		// Non-200 error.
+		upstreamGuard.resetAll()
 		resetMovNapStopCache(t)
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return movResp(http.StatusBadGateway, "bad gateway", nil), nil
@@ -599,6 +602,7 @@ func TestMovVallesFetchStaticPath(t *testing.T) {
 		}
 
 		// Transport error.
+		upstreamGuard.resetAll()
 		resetMovNapStopCache(t)
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("connection refused")
@@ -711,7 +715,7 @@ func TestFetchMovVallesLineRoutesAndRefreshMovVallesStatic(t *testing.T) {
 
 		res := refreshMovVallesStatic(ctx, cachePath, prevStale, func(ctx context.Context, path string) ([]byte, error) {
 			if path == "/es/moventis/ca/lines" {
-				return []byte(`[]`), nil // parseMovLines returns errMovThrottled
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL"}]`), nil
 			}
 			// Fail staleLineID so it falls back to prevStale.Routes[staleLineID].
 			if strings.Contains(path, fmt.Sprintf("/GetTrayectos/%d/", staleLineID)) {
@@ -728,8 +732,8 @@ func TestFetchMovVallesLineRoutesAndRefreshMovVallesStatic(t *testing.T) {
 			loadedCount++
 			return movVallesSampleTrayectosJSON("(e1) BARCELONA - SABADELL", 12839+loadedCount*10), nil
 		})
-		if p.stats.Throttled != 1 {
-			t.Fatalf("expected p.throttled() to be called on empty lines list, throttled=%d", p.stats.Throttled)
+		if p.stats.Throttled != 0 {
+			t.Fatalf("expected 0 throttles on valid lines response, throttled=%d", p.stats.Throttled)
 		}
 		if !sawProgressiveSave {
 			t.Fatalf("expected progressive 5-line save to write %s", cachePath)

@@ -17,6 +17,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
@@ -164,16 +165,17 @@ function loadTransitApp() {
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} }
   };
 
-  sandbox.window = {
-    ArriboI18n: i18nMock,
-    addEventListener() {},
-    removeEventListener() {},
-    location: { search: '', pathname: '/', hash: '' },
-    history: { replaceState() {} }
-  };
+  sandbox.window = sandbox;
+  sandbox.ArriboI18n = i18nMock;
+  sandbox.addEventListener = () => {};
+  sandbox.removeEventListener = () => {};
+  sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
+  sandbox.location = { search: '', pathname: '/', hash: '' };
+  sandbox.history = { replaceState() {} };
   sandbox.globalThis = sandbox;
 
   vm.createContext(sandbox);
+  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
   vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox, {
     filename: 'public/js/app.js'
   });
