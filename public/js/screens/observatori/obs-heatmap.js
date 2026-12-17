@@ -55,13 +55,6 @@
         return `<td class="stop-heat-cell heat-${level}">${btn}</td>`;
       };
 
-      const shortStopLabel = (name) => {
-        const clean = String(name || '').trim();
-        if (!clean) return '—';
-        const firstWord = clean.split(/[\s/\-–]+/).find(Boolean) || clean;
-        return firstWord.length > 10 ? `${firstWord.slice(0, 9)}…` : firstWord;
-      };
-
       const heatTableId = 'stop-heatmap-table';
       const heatColExpandLabel = this.t('dades.heatColExpand');
       const heatColCollapseLabel = this.t('dades.heatColCollapse');
@@ -73,7 +66,6 @@
           controlsId: heatTableId
         })
         : `aria-expanded="false" aria-label="${this.esc(heatColExpandLabel)}" title="${this.esc(heatColExpandLabel)}" aria-controls="${heatTableId}"`;
-
       return `<section class="stop-hourly-section"><h3>${this.esc(this.t('dades.heatTitle'))}</h3>
         <p>${this.t('dades.heatDesc')}</p>
         <p class="stop-heat-legend"><span class="heat-regular">${this.esc(this.t('dades.heatLegendLow'))}</span> <span class="heat-moderate">${this.esc(this.t('dades.heatLegendMid'))}</span> <span class="heat-late">${this.esc(this.t('dades.heatLegendHigh'))}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
@@ -94,8 +86,7 @@
           className: 'stop-heat-row-btn',
           attrs: `data-stop-idx="${stopIdx}"`,
           title: this.t('dades.heatRowStopTip', { stop: stop.stopName }),
-          ariaLabel: `${stop.stopName} / ${stop.lineCode}`,
-          content: `<span class="stop-heat-name-short">${this.esc(shortStopLabel(stop.stopName))} <span class="stop-heat-line-code">${this.esc(stop.lineCode)}</span></span><span class="stop-heat-name-full">${this.esc(stop.stopName)} / ${this.esc(stop.lineCode)}</span>`
+          content: `<span class="stop-heat-name">${this.esc(stop.stopName)}</span> <span class="stop-heat-line-code">${this.esc(stop.lineCode)}</span>`
         })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table>`
         })}
       </section>`;

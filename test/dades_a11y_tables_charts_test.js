@@ -22,7 +22,7 @@ const obsSrc = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_
 const dadesHtml = read('public/dades.html');
 const css = fl.bundleCss('public/css/dades.css').replace(/\r\n/g, '\n');
 
-function loadObservatori(env = {}) {
+function loadObservatori(env = {}, opts = {}) {
   const sandbox = {
     window: { addEventListener() {}, location: { search: '' } },
     document: {
@@ -42,7 +42,7 @@ function loadObservatori(env = {}) {
   };
   sandbox.globalThis = sandbox;
   fl.loadSharedUtils(sandbox);
-  fl.loadObservatori(sandbox);
+  fl.loadObservatori(sandbox, opts);
   return { ObservatoriApp: sandbox.ObservatoriApp, sandbox };
 }
 
@@ -701,6 +701,133 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.equal((obsSrc.match(/this\.renderTableScrollHint\(\)/g) || []).length, 3, 'all 3 ranking tables use renderTableScrollHint()');
   assert.equal((obsSrc.match(/class="observatori-table-scroll-hint"/g) || []).length, 1, 'scroll hint markup is defined once in renderTableScrollHint()');
   ok('_renderDrilldownMetricCells and renderTableScrollHint preserve formatting, fallbacks, and single-source markup');
+}
+
+// 13. Mobile heatmap stop labels (WCAG 2.5.3 G211) and expand button naming (WCAG 4.1.2 ARIA14 & G108)
+{
+  // 13a. All three locale dictionaries define non-empty dades.heatColExpand and dades.heatColCollapse
+  for (const file of ['ca', 'es', 'en'].map(fl.I18N_LOCALE_FILE)) {
+    const src = read(file);
+    assert.match(src, /'dades\.heatColExpand':\s*'[^']+'/, `${file} defines non-empty dades.heatColExpand`);
+    assert.match(src, /'dades\.heatColCollapse':\s*'[^']+'/, `${file} defines non-empty dades.heatColCollapse`);
+  }
+
+  // 13b. renderStopHeatmap() emits single .stop-heat-name without dual spans or overriding aria-label,
+  // and initializes .stop-heat-col-expand with dades.heatColExpand
+  const { ObservatoriApp } = loadObservatori();
+  const app = Object.create(ObservatoriApp.prototype);
+  app.availableLines = [];
+  const sampleStops = [{
+    stopName: 'El Palau',
+    lineCode: 'L3',
+    agencyId: 'mataro',
+    arrivalCount: 18,
+    avgDelay: 2.5,
+    maxDelay: 6,
+    hourly: Array.from({ length: 24 }, (_, h) => ({
+      hour: String(h).padStart(2, '0'),
+      sampleCount: h === 9 ? 8 : 0,
+      avgDelay: h === 9 ? 2.5 : null,
+      maxDelay: h === 9 ? 6 : null,
+      severeLatePct: h === 9 ? 10 : null
+    }))
+  }];
+
+  const html = app.renderStopHeatmap(sampleStops);
+  assert.ok(!html.includes('stop-heat-name-short'), 'renderStopHeatmap omits legacy .stop-heat-name-short');
+  assert.ok(!html.includes('stop-heat-name-full'), 'renderStopHeatmap omits legacy .stop-heat-name-full');
+  assert.ok(!obsSrc.includes('shortStopLabel'), 'obs-heatmap.js removes shortStopLabel helper');
+
+  const rowBtnMatch = html.match(/<button\b[^>]*class="observatori-cell-btn stop-heat-row-btn"[^>]*>[\s\S]*?<\/button>/);
+  assert.ok(rowBtnMatch, 'renderStopHeatmap emits .stop-heat-row-btn');
+  assert.ok(!/\baria-label="/.test(rowBtnMatch[0]), '.stop-heat-row-btn omits overriding aria-label so accessible name matches visible text');
+  assert.ok(rowBtnMatch[0].includes('<span class="stop-heat-name">El Palau</span> <span class="stop-heat-line-code">L3</span>'),
+    '.stop-heat-row-btn renders single .stop-heat-name beside .stop-heat-line-code');
+
+  const expandBtnMatch = html.match(/<button\b[^>]*class="stop-heat-col-expand"[^>]*>/);
+  assert.ok(expandBtnMatch, 'renderStopHeatmap emits .stop-heat-col-expand');
+  assert.ok(expandBtnMatch[0].includes('aria-expanded="false"'), '.stop-heat-col-expand initializes aria-expanded="false"');
+  assert.ok(expandBtnMatch[0].includes('aria-label="dades.heatColExpand"'), '.stop-heat-col-expand initializes aria-label to dades.heatColExpand');
+  assert.ok(expandBtnMatch[0].includes('title="dades.heatColExpand"'), '.stop-heat-col-expand initializes title to dades.heatColExpand');
+
+  // 13c. Clicking .stop-heat-col-expand toggles aria-expanded and swaps aria-label & title
+  const clickHandlers = [];
+  const mainContainer = {
+    addEventListener(type, fn) {
+      if (type === 'click') clickHandlers.push(fn);
+    }
+  };
+  const { ObservatoriApp: BootApp } = loadObservatori({
+    document: {
+      activeElement: null,
+      hidden: false,
+      body: { dataset: {}, style: {} },
+      addEventListener() {},
+      getElementById: () => null,
+      querySelector: sel => (sel === '.observatori-page-container' ? mainContainer : null),
+      querySelectorAll: () => []
+    },
+    setInterval: () => 0,
+    clearInterval: () => {}
+  }, { boot: true });
+  const bootApp = Object.create(BootApp.prototype);
+  bootApp.bindEvents();
+  assert.ok(clickHandlers.length >= 1, 'bindEvents registers .observatori-page-container click handler');
+
+  let expandedState = false;
+  const tableEl = {
+    classList: {
+      toggle(cls) {
+        assert.equal(cls, 'is-col-expanded');
+        expandedState = !expandedState;
+        return expandedState;
+      }
+    }
+  };
+  const btnAttrs = new Map([
+    ['aria-expanded', 'false'],
+    ['aria-label', 'dades.heatColExpand'],
+    ['title', 'dades.heatColExpand']
+  ]);
+  const expandBtn = {
+    closest: sel => (sel === '.stop-heatmap' ? tableEl : null),
+    setAttribute(k, v) { btnAttrs.set(k, v); },
+    getAttribute(k) { return btnAttrs.get(k); }
+  };
+  const fakeEvent = {
+    preventDefault() {},
+    target: { closest: sel => (sel === '.stop-heatmap button.stop-heat-col-expand' ? expandBtn : null) }
+  };
+
+  for (const fn of clickHandlers) fn(fakeEvent);
+  assert.equal(btnAttrs.get('aria-expanded'), 'true', 'first click sets aria-expanded="true"');
+  assert.equal(btnAttrs.get('aria-label'), 'dades.heatColCollapse', 'first click updates aria-label to dades.heatColCollapse');
+  assert.equal(btnAttrs.get('title'), 'dades.heatColCollapse', 'first click updates title to dades.heatColCollapse');
+
+  for (const fn of clickHandlers) fn(fakeEvent);
+  assert.equal(btnAttrs.get('aria-expanded'), 'false', 'second click sets aria-expanded="false"');
+  assert.equal(btnAttrs.get('aria-label'), 'dades.heatColExpand', 'second click restores aria-label to dades.heatColExpand');
+  assert.equal(btnAttrs.get('title'), 'dades.heatColExpand', 'second click restores title to dades.heatColExpand');
+
+  // 13d. CSS uses flex layout + CSS ellipsis truncation in collapsed mobile state without dual-span display toggles
+  assert.ok(!css.includes('.stop-heat-name-short'), 'heatmap.css removes .stop-heat-name-short rules');
+  assert.ok(!css.includes('.stop-heat-name-full'), 'heatmap.css removes .stop-heat-name-full rules');
+  assert.match(
+    css,
+    /\.stop-heatmap\s+\.stop-heat-row-btn\s*\{[^}]*display:\s*flex[^}]*gap:\s*0\.25rem[^}]*min-width:\s*0/s,
+    '.stop-heat-row-btn is a flex container with gap: 0.25rem and min-width: 0'
+  );
+  assert.match(
+    css,
+    /\.stop-heat-line-code\s*\{[^}]*flex-shrink:\s*0/s,
+    '.stop-heat-line-code sets flex-shrink: 0'
+  );
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.stop-heatmap:not\(\.is-col-expanded\)\s+\.stop-heat-name\s*\{[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap[^}]*min-width:\s*0/s,
+    'heatmap.css applies CSS ellipsis truncation to .stop-heat-name when collapsed under @media (max-width: 640px)'
+  );
+  ok('mobile heatmap stop labels use single DOM node with CSS ellipsis and localized expand/collapse button naming');
 }
 
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');
