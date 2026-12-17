@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,6 +181,230 @@ func TestGetNearbyStopsWithDeparturesEdgeCases(t *testing.T) {
 	wPanic.mu.Unlock()
 	if err == nil {
 		t.Fatal("expected tryJS to capture re-panicked worker panic, got nil")
+	}
+}
+
+func TestGetMultiStopDeparturesBatchingAndConcurrency(t *testing.T) {
+	const numStops = 18
+	const baseDelay = 20 * time.Millisecond
+
+	w, stopOrder := newTestNearbyWorld(numStops)
+
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	var totalCalls atomic.Int32
+
+	expectedArrival := isoString(nowMs() + 5*60*1000)
+	w.siri.soap = func(action, body string) (int, string, error) {
+		if action != "GetStopMonitoring" {
+			return 200, `<VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery>`, nil
+		}
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+		totalCalls.Add(1)
+
+		stopID := "unknown"
+		if m := reTestMonitoringRef.FindStringSubmatch(body); len(m) == 2 {
+			stopID = m[1]
+		}
+		time.Sleep(baseDelay)
+		resp := fmt.Sprintf(`<StopMonitoringDelivery><Status>true</Status>
+			<MonitoredStopVisit>
+				<LineRef>1</LineRef>
+				<PublishedLineName>L1</PublishedLineName>
+				<DirectionName>Anada</DirectionName>
+				<DestinationName>Dest-%s</DestinationName>
+				<VehicleRef>V-%s</VehicleRef>
+				<ExpectedArrivalTime>%s</ExpectedArrivalTime>
+				<AimedArrivalTime>%s</AimedArrivalTime>
+			</MonitoredStopVisit>
+		</StopMonitoringDelivery>`, stopID, stopID, expectedArrival, expectedArrival)
+		return 200, resp, nil
+	}
+
+	// Include duplicates and whitespace to verify trimming and deduplication.
+	input := append([]string{" " + stopOrder[0] + " ", "", "   "}, stopOrder...)
+	input = append(input, stopOrder[1], stopOrder[2])
+
+	w.mu.Lock()
+	start := time.Now()
+	got := w.tracker.getMultiStopDepartures(input, "", nil)
+	elapsed := time.Since(start)
+	w.mu.Unlock()
+
+	if totalCalls.Load() != numStops {
+		t.Fatalf("total SIRI calls = %d, want %d (deduplicated)", totalCalls.Load(), numStops)
+	}
+	peak := maxInFlight.Load()
+	if peak < 2 || peak > 6 {
+		t.Fatalf("peak concurrent SIRI calls = %d, want between 2 and 6", peak)
+	}
+	seqFloor := time.Duration(numStops) * baseDelay
+	if elapsed >= seqFloor {
+		t.Fatalf("parallel cold-cache elapsed %v >= sequential lower bound %v (peak concurrency %d)", elapsed, seqFloor, peak)
+	}
+
+	if len(got.Keys()) != numStops {
+		t.Fatalf("got %d keys, want %d", len(got.Keys()), numStops)
+	}
+	for i, id := range stopOrder {
+		if got.Keys()[i] != id {
+			t.Fatalf("key[%d] = %q, want %q", i, got.Keys()[i], id)
+		}
+		entry := asObj(got.Get(id))
+		deps, _ := entry.Get("departures").([]any)
+		if len(deps) != 1 {
+			t.Fatalf("stop %s departures len = %d, want 1", id, len(deps))
+		}
+		if dest := deps[0].(*Obj).Str("destination"); dest != "Dest-"+id {
+			t.Fatalf("stop %s destination = %q, want %q", id, dest, "Dest-"+id)
+		}
+	}
+
+	// Second call within TTL must reuse stopDeparturesMemoryCache with 0 new SIRI calls.
+	w.mu.Lock()
+	cached := w.tracker.getMultiStopDepartures(stopOrder, "", nil)
+	w.mu.Unlock()
+	if totalCalls.Load() != numStops {
+		t.Fatalf("cached batch triggered extra SIRI calls: got %d, want %d", totalCalls.Load(), numStops)
+	}
+	if len(cached.Keys()) != numStops {
+		t.Fatalf("cached keys = %d, want %d", len(cached.Keys()), numStops)
+	}
+}
+
+func TestGetMultiStopDeparturesIsolation(t *testing.T) {
+	w, stopOrder := newTestNearbyWorld(3)
+	expectedArrival := isoString(nowMs() + 4*60*1000)
+
+	w.siri.soap = func(action, body string) (int, string, error) {
+		if action != "GetStopMonitoring" {
+			return 200, `<VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery>`, nil
+		}
+		stopID := "unknown"
+		if m := reTestMonitoringRef.FindStringSubmatch(body); len(m) == 2 {
+			stopID = m[1]
+		}
+		if stopID == stopOrder[1] {
+			panic("simulated stop failure")
+		}
+		resp := fmt.Sprintf(`<StopMonitoringDelivery><Status>true</Status>
+			<MonitoredStopVisit>
+				<LineRef>1</LineRef>
+				<PublishedLineName>L1</PublishedLineName>
+				<DirectionName>Anada</DirectionName>
+				<DestinationName>Dest-%s</DestinationName>
+				<VehicleRef>V-%s</VehicleRef>
+				<ExpectedArrivalTime>%s</ExpectedArrivalTime>
+				<AimedArrivalTime>%s</AimedArrivalTime>
+			</MonitoredStopVisit>
+		</StopMonitoringDelivery>`, stopID, stopID, expectedArrival, expectedArrival)
+		return 200, resp, nil
+	}
+
+	w.mu.Lock()
+	got := w.tracker.getMultiStopDepartures(stopOrder, "", nil)
+	w.mu.Unlock()
+
+	if !truthy(asObj(got.Get(stopOrder[1])).Get("error")) {
+		t.Fatalf("expected isolated error entry for %s", stopOrder[1])
+	}
+	for _, okID := range []string{stopOrder[0], stopOrder[2]} {
+		entry := asObj(got.Get(okID))
+		if truthy(entry.Get("error")) {
+			t.Fatalf("unexpected error for healthy stop %s: %v", okID, entry.Get("error"))
+		}
+		deps, _ := entry.Get("departures").([]any)
+		if len(deps) != 1 {
+			t.Fatalf("healthy stop %s departures len = %d, want 1", okID, len(deps))
+		}
+	}
+}
+
+func TestMataroStopsDeparturesHTTPValidationAndResponse(t *testing.T) {
+	w, stopOrder := newTestNearbyWorld(55)
+	expectedArrival := isoString(nowMs() + 6*60*1000)
+	w.siri.soap = func(action, body string) (int, string, error) {
+		if action != "GetStopMonitoring" {
+			return 200, `<VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery>`, nil
+		}
+		stopID := "unknown"
+		if m := reTestMonitoringRef.FindStringSubmatch(body); len(m) == 2 {
+			stopID = m[1]
+		}
+		resp := fmt.Sprintf(`<StopMonitoringDelivery><Status>true</Status>
+			<MonitoredStopVisit>
+				<LineRef>1</LineRef>
+				<PublishedLineName>L1</PublishedLineName>
+				<DirectionName>Anada</DirectionName>
+				<DestinationName>Dest-%s</DestinationName>
+				<VehicleRef>V-%s</VehicleRef>
+				<ExpectedArrivalTime>%s</ExpectedArrivalTime>
+				<AimedArrivalTime>%s</AimedArrivalTime>
+			</MonitoredStopVisit>
+		</StopMonitoringDelivery>`, stopID, stopID, expectedArrival, expectedArrival)
+		return 200, resp, nil
+	}
+
+	s := &Server{
+		w:       w,
+		limiter: newAPILimiter(),
+	}
+	s.buildRoutes()
+
+	// 1. Missing or empty stopIds -> HTTP 400.
+	for _, target := range []string{
+		"/api/mataro/stops/departures",
+		"/api/mataro/stops/departures?stopIds=",
+		"/api/mataro/stops/departures?stopIds=,%20,%20",
+	} {
+		rec := serveReq(s, "GET", target, nil)
+		if rec.Code != 400 {
+			t.Fatalf("GET %s status = %d, want 400", target, rec.Code)
+		}
+	}
+
+	// 2. More than 50 unique stopIds -> HTTP 400.
+	overLimit := strings.Join(stopOrder[:51], ",")
+	recOver := serveReq(s, "GET", "/api/mataro/stops/departures?stopIds="+overLimit, nil)
+	if recOver.Code != 400 {
+		t.Fatalf("GET over-limit status = %d, want 400", recOver.Code)
+	}
+
+	// 3. POST is rejected by read-only guard -> HTTP 405.
+	recPost := serveReq(s, "POST", "/api/mataro/stops/departures?stopIds=S01,S02", nil)
+	if recPost.Code != 405 {
+		t.Fatalf("POST status = %d, want 405", recPost.Code)
+	}
+
+	// 4. Valid batch with duplicates and whitespace -> HTTP 200 keyed by stop ID.
+	recOK := serveReq(s, "GET", "/api/mataro/stops/departures?stopIds=S01,%20S02,S01,,S03", nil)
+	if recOK.Code != 200 {
+		t.Fatalf("GET valid batch status = %d, want 200 (body: %s)", recOK.Code, recOK.Body.String())
+	}
+	var payload struct {
+		Success bool                       `json:"success"`
+		Data    map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(recOK.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !payload.Success {
+		t.Fatal("expected success=true")
+	}
+	if len(payload.Data) != 3 {
+		t.Fatalf("data keys len = %d, want 3", len(payload.Data))
+	}
+	for _, id := range []string{"S01", "S02", "S03"} {
+		if _, ok := payload.Data[id]; !ok {
+			t.Fatalf("missing stop %q in batch response", id)
+		}
 	}
 }
 

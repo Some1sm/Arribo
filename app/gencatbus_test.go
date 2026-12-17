@@ -97,19 +97,19 @@ func TestGencatBusImportPreservesCollidingRoutes(t *testing.T) {
 		byCode[r.Code] = r
 	}
 
-	// Verify colliding display codes stay distinct with clean names and colors.
+	// Verify colliding display codes stay distinct with clean names, colors, and sub-agencies.
 	want := []struct {
-		key, disp, name, color string
+		key, disp, name, color, subAgency string
 	}{
-		{"0101", "e1", "Sabadell - Barcelona", "#7CBA07"},
-		{"0102", "e1", "Tarragona - El Vendrell", "#7CBA07"},
-		{"0201", "L1", "Urbà de Cambrils", "#E85D04"},
-		{"0202", "L1", "Urbà de Berga", "#002F6C"},
-		{"0502", "502", "Granollers - Cardedeu", "#002F6C"},
-		{"0503", "502", "Girona - Banyoles", "#C8102E"},
-		{"0901", "Clic.cat", "Moianès Nord", "#002F6C"},
-		{"0902", "Clic.cat", "Garrotxa Sud", "#C8102E"},
-		{"0211", "e9", "Barcelona - Caldes de Montbui", "#7CBA07"},
+		{"0101", "e1", "Sabadell - Barcelona", "#7CBA07", "Empresa Sagalés SA"},
+		{"0102", "e1", "Tarragona - El Vendrell", "#7CBA07", "Empresa Plana SL"},
+		{"0201", "L1", "Urbà de Cambrils", "#E85D04", "Empresa Plana SL"},
+		{"0202", "L1", "Urbà de Berga", "#002F6C", "Empresa Sagalés SA"},
+		{"0502", "502", "Granollers - Cardedeu", "#002F6C", "Empresa Sagalés SA"},
+		{"0503", "502", "Girona - Banyoles", "#C8102E", "TEISA"},
+		{"0901", "Clic.cat", "Moianès Nord", "#002F6C", "Empresa Sagalés SA"},
+		{"0902", "Clic.cat", "Garrotxa Sud", "#C8102E", "TEISA"},
+		{"0211", "e9", "Barcelona - Caldes de Montbui", "#7CBA07", "Empresa Sagalés SA"},
 	}
 	for _, w := range want {
 		r, ok := byCode[w.key]
@@ -124,6 +124,9 @@ func TestGencatBusImportPreservesCollidingRoutes(t *testing.T) {
 		}
 		if r.Color != w.color {
 			t.Errorf("route %s Color = %q, want %q", w.key, r.Color, w.color)
+		}
+		if r.SubAgency != w.subAgency {
+			t.Errorf("route %s SubAgency = %q, want %q", w.key, r.SubAgency, w.subAgency)
 		}
 	}
 
@@ -205,5 +208,160 @@ func TestGencatBusImportPreservesCollidingRoutes(t *testing.T) {
 	}
 	if _, _, code, ok := railLineRef("gencat_bus:e1"); ok {
 		t.Errorf("ambiguous legacy code railLineRef(gencat_bus:e1) unexpectedly matched %q", code)
+	}
+}
+
+func TestParseGencatBusRouteCode(t *testing.T) {
+	cases := []struct {
+		shortName string
+		longName  string
+		wantCode  string
+		wantName  string
+	}{
+		{"0221", "(221) Sabadell - Caldes - Bigues", "221", "Sabadell - Caldes - Bigues"},
+		{"L0440", "Expres.cat E2 l'Estartit - Torroella de Montgrí - Girona", "E2", "l'Estartit - Torroella de Montgrí - Girona"},
+		{"L0885", "Expres.cat E4 Girona - Vidreres - Lloret de Mar", "E4", "Girona - Vidreres - Lloret de Mar"},
+		{"L1727", "Expres.cat E3) Palafrugell - Palamós - Platja d'Aro - Girona", "E3", "Palafrugell - Palamós - Platja d'Aro - Girona"},
+		{"L9999", "Exprés.cat e11.1 Mataró - Barcelona", "e11.1", "Mataró - Barcelona"},
+		{"L2216", "389.2 Sant Fost centre - La Conreria", "389.2", "Sant Fost centre - La Conreria"},
+		{"L1", "Urbà de Caldes", "L1", "Urbà de Caldes"},
+		{"L1148", "Palafrugell - Tamariu", "L1148", "Palafrugell - Tamariu"},
+		{"L2178", "R1 Clic.cat Baix Empordà La Bisbal d'Empordà - Fonteta", "L2178", "R1 Clic.cat Baix Empordà La Bisbal d'Empordà - Fonteta"},
+	}
+	for _, tc := range cases {
+		gotCode, gotName := parseGencatBusRouteCode(tc.shortName, tc.longName)
+		if gotCode != tc.wantCode || gotName != tc.wantName {
+			t.Errorf("parseGencatBusRouteCode(%q, %q) = (%q, %q), want (%q, %q)",
+				tc.shortName, tc.longName, gotCode, gotName, tc.wantCode, tc.wantName)
+		}
+	}
+}
+
+func TestGencatBusDedupConsistentAcrossCatalogRoutesAndSearch(t *testing.T) {
+	makeProf := func(code string, pts [][2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{
+			Code:       code,
+			Directions: []rtLineDirection{{DirectionID: 0, Stops: stops, Geometry: pts}},
+		}
+	}
+
+	sarfa1Pts := [][2]float64{{41.394, 2.183}, {41.720, 2.931}, {41.849, 3.128}, {41.917, 3.163}}
+	tamariuPts := [][2]float64{{41.917, 3.163}, {41.922, 3.185}, {41.919, 3.207}, {41.918, 3.209}, {41.920, 3.205}}
+	sagalesE4Pts := [][2]float64{{41.979, 2.817}, {41.898, 2.761}, {41.790, 2.779}, {41.700, 2.846}}
+	rosesAirPts := [][2]float64{{42.262, 3.176}, {42.266, 2.961}, {42.119, 2.851}, {41.979, 2.817}, {41.898, 2.761}}
+
+	sarfaOp := &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "Barcelona - Costa Brava"}},
+		Profiles: map[string]*rtLineProfile{"1": makeProf("1", sarfa1Pts)},
+	}
+	sagalesOp := &rtCatalogOp{
+		AgencyID: sagalesAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "e4", Name: "Girona - Lloret de Mar"}},
+		Profiles: map[string]*rtLineProfile{"e4": makeProf("e4", sagalesE4Pts)},
+	}
+	gcOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L0134", DisplayCode: "L0134", Name: "Barcelona-Costa Brava", SubAgency: "SARFA SL"},
+			{Code: "L1148", DisplayCode: "L1148", Name: "Palafrugell - Tamariu", SubAgency: "SARFA SL"},
+			{Code: "L0885", DisplayCode: "E4", Name: "Girona - Vidreres - Lloret de Mar", SubAgency: "Barcelona Bus, SL"},
+			{Code: "L1516", DisplayCode: "L1516", Name: "Roses - aeroport de Girona", SubAgency: "Barcelona Bus, SL"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0134": makeProf("L0134", sarfa1Pts),
+			"L1148": makeProf("L1148", tamariuPts),
+			"L0885": makeProf("L0885", sagalesE4Pts),
+			"L1516": makeProf("L1516", rosesAirPts),
+		},
+	}
+
+	restore := func(id string) func() {
+		prev, had := rtCatalog.Load(id)
+		return func() {
+			if had {
+				rtCatalog.Store(id, prev)
+			} else {
+				rtCatalog.Delete(id)
+			}
+		}
+	}
+	t.Cleanup(restore(movSarfaAgencyID))
+	t.Cleanup(restore(sagalesAgencyID))
+	t.Cleanup(restore(gencatBusAgencyID))
+
+	rtCatalog.Store(movSarfaAgencyID, sarfaOp)
+	rtCatalog.Store(sagalesAgencyID, sagalesOp)
+	rtCatalog.Store(gencatBusAgencyID, gcOp)
+
+	collectGencat := func(ops []operatorInfo, loaded []*rtCatalogOp) (cat, routes, search map[string]bool) {
+		cat = map[string]bool{}
+		catLines, _ := railCatalog()
+		for _, raw := range catLines {
+			o := raw.(*Obj)
+			if o.Str("agencyId") == gencatBusAgencyID {
+				cat[o.Str("id")] = true
+			}
+		}
+		routes = map[string]bool{}
+		rawRoutes := buildRailRoutesJSONMode(ops, loaded, false)
+		var parsed struct {
+			Lines []struct {
+				AgencyID string `json:"agencyId"`
+				LineRef  string `json:"lineRef"`
+			} `json:"lines"`
+		}
+		if err := json.Unmarshal(rawRoutes, &parsed); err != nil {
+			t.Fatalf("unmarshal routes: %v", err)
+		}
+		for _, l := range parsed.Lines {
+			if l.AgencyID == gencatBusAgencyID {
+				routes[l.LineRef] = true
+			}
+		}
+		search = map[string]bool{}
+		snap := buildCatalogSearchSnapshot("test-dedup", ops, loaded)
+		for _, l := range snap.lines {
+			if l.info.ID == gencatBusAgencyID {
+				search[l.r.Code] = true
+			}
+		}
+		return cat, routes, search
+	}
+
+	ops := []operatorInfo{sagalesOperator, movSarfaOperator, gencatBusOperator}
+	loaded := []*rtCatalogOp{sagalesOp, sarfaOp, gcOp}
+	cat, routes, search := collectGencat(ops, loaded)
+
+	// Duplicates L0134 and L0885 must be hidden in all three surfaces; uncovered L1148 and L1516 must stay visible.
+	for _, hidden := range []string{"L0134", "L0885"} {
+		if cat[hidden] || routes["gencat_bus:"+hidden] || search[hidden] {
+			t.Errorf("expected duplicate %s hidden across catalog=%v routes=%v search=%v",
+				hidden, cat[hidden], routes["gencat_bus:"+hidden], search[hidden])
+		}
+	}
+	for _, kept := range []string{"L1148", "L1516"} {
+		if !cat[kept] || !routes["gencat_bus:"+kept] || !search[kept] {
+			t.Errorf("expected uncovered %s visible across catalog=%v routes=%v search=%v",
+				kept, cat[kept], routes["gencat_bus:"+kept], search[kept])
+		}
+	}
+
+	// Disabling moventis_sarfa must automatically restore gencat_bus:L0134 across all three surfaces.
+	rtCatalog.Delete(movSarfaAgencyID)
+	cat2, routes2, search2 := collectGencat([]operatorInfo{sagalesOperator, gencatBusOperator}, []*rtCatalogOp{sagalesOp, gcOp})
+	if !cat2["L0134"] || !routes2["gencat_bus:L0134"] || !search2["L0134"] {
+		t.Errorf("expected L0134 restored when moventis_sarfa is unloaded: catalog=%v routes=%v search=%v",
+			cat2["L0134"], routes2["gencat_bus:L0134"], search2["L0134"])
+	}
+	if cat2["L0885"] || routes2["gencat_bus:L0885"] || search2["L0885"] {
+		t.Errorf("expected L0885 still hidden while sagales remains loaded")
 	}
 }

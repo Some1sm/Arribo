@@ -78,6 +78,26 @@ type lineDetailsEntry struct {
 	generation int
 }
 
+// fleetSummaryResult holds the lightweight per-line fleet state shared between
+// summary callers and full line detail assembly. Cached instances are read-only.
+type fleetSummaryResult struct {
+	activeBuses     []any
+	fleetStatus     *Obj
+	hasLiveGps      bool
+	isOnlyEstimated bool
+}
+
+// lineCacheBucketSec aligns Mataró line/fleet cache freshness with the 5-second
+// live map refresh cadence while remaining bounded by SiriClient.cacheTtlMs
+// (20s) and lineCacheGen invalidation. lineDetailsEntry.bucket stores the
+// 1-second floor timestamp for compatibility with existing test fixtures, and
+// cache matching compares bucket/lineCacheBucketSec.
+const lineCacheBucketSec int64 = 5
+
+func lineCacheBucket5(now float64) int64 {
+	return int64(math.Floor(now/1000)) / lineCacheBucketSec
+}
+
 type stopDepCacheEntry struct {
 	timestamp float64
 	data      *Obj
@@ -87,10 +107,11 @@ type MataroTracker struct {
 	w              *World
 	agencyTimezone string
 
-	linesData   []*Obj
-	routesData  *Obj
-	routesByID  map[string][]*Obj // routesData[lId] when it is an array
-	coordsCache map[*Obj][]LatLon // parseFloat(Latitude/Longitude), normalised
+	linesData      []*Obj
+	routesData     *Obj
+	routesByID     map[string][]*Obj  // routesData[lId] when it is an array
+	coordsCache    map[*Obj][]LatLon  // parseFloat(Latitude/Longitude), normalised
+	polyTableCache map[*Obj]PolyTable // cumulative distance table per route object
 
 	allStopsMap               *JSMap // sId -> *Obj
 	staticLineCache           *JSMap // `${lId}_${dir}` -> *Obj
@@ -107,9 +128,11 @@ type MataroTracker struct {
 	avisosRpcBackend func() (*Obj, error)
 	avisosInflight   *inflight
 
-	lineDetailsCache    *JSMap // key -> *lineDetailsEntry
-	lineDetailsInflight map[string]*inflight
-	lineCacheGen        int
+	lineDetailsCache     *JSMap // key -> *lineDetailsEntry
+	lineDetailsInflight  map[string]*inflight
+	fleetSummaryCache    *JSMap // key -> *lineDetailsEntry (result is *fleetSummaryResult)
+	fleetSummaryInflight map[string]*inflight
+	lineCacheGen         int
 
 	isInitialized bool
 }
@@ -121,6 +144,7 @@ func newMataroTracker(w *World) *MataroTracker {
 		routesData:                O(),
 		routesByID:                map[string][]*Obj{},
 		coordsCache:               map[*Obj][]LatLon{},
+		polyTableCache:            map[*Obj]PolyTable{},
 		allStopsMap:               newJSMap(),
 		staticLineCache:           newJSMap(),
 		vehicleHistory:            newJSMap(),
@@ -130,6 +154,8 @@ func newMataroTracker(w *World) *MataroTracker {
 		avisosCacheTtlMs:          5 * 60 * 1000,
 		lineDetailsCache:          newJSMap(),
 		lineDetailsInflight:       map[string]*inflight{},
+		fleetSummaryCache:         newJSMap(),
+		fleetSummaryInflight:      map[string]*inflight{},
 	}
 	t.loadDatasets()
 	t.precompileStaticRoutes()
@@ -173,6 +199,24 @@ func (t *MataroTracker) routeCoords(r *Obj) []LatLon {
 	}
 	t.coordsCache[r] = out
 	return out
+}
+
+// routePolyTable returns the cached parsed coordinates and cumulative distance
+// table for route r, computing and caching both on first access.
+func (t *MataroTracker) routePolyTable(r *Obj) ([]LatLon, PolyTable) {
+	raw := t.routeCoords(r)
+	if r == nil || len(raw) < 2 {
+		return raw, PolyTable{}
+	}
+	if t.polyTableCache == nil {
+		t.polyTableCache = map[*Obj]PolyTable{}
+	}
+	if tbl, ok := t.polyTableCache[r]; ok {
+		return raw, tbl
+	}
+	tbl := buildPolylineDistanceTable(raw)
+	t.polyTableCache[r] = tbl
+	return raw, tbl
 }
 
 // polylinePairs is coords.map(c => [parseFloat(c.Latitude), parseFloat(c.Longitude)]).
@@ -372,6 +416,9 @@ func (t *MataroTracker) precompileStaticRoutes() {
 	for _, line := range t.linesData {
 		lID := jsString(line.Get("id"))
 		routes := t.routes(lID)
+		for _, r := range routes {
+			t.routePolyTable(r)
+		}
 		for _, dir := range []string{"0", "1", "both"} {
 			isBoth := dir == "both"
 			dirIdx := 0
@@ -792,6 +839,77 @@ func (t *MataroTracker) getNearbyStopsWithDepartures(lat, lon, radius, limit any
 	return out
 }
 
+const maxBatchStopDepartures = 50
+
+// getMultiStopDepartures fetches departures for multiple stop IDs concurrently
+// with a 6-worker semaphore, reusing stopDeparturesMemoryCache via
+// getStopDepartures and isolating per-stop failures.
+func (t *MataroTracker) getMultiStopDepartures(stopIDs []string, lineID any, opts *Obj) *Obj {
+	seen := make(map[string]struct{}, len(stopIDs))
+	uniqueIDs := make([]string, 0, len(stopIDs))
+	for _, raw := range stopIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		return O()
+	}
+
+	const multiStopDeparturesConcurrency = 6
+	results := make([]*Obj, len(uniqueIDs))
+	sem := make(chan struct{}, multiStopDeparturesConcurrency)
+	var wg sync.WaitGroup
+
+	for idx, id := range uniqueIDs {
+		i := idx
+		stopID := id
+		wg.Add(1)
+		t.w.spawn(func() {
+			defer wg.Done()
+			t.w.await(func() {
+				sem <- struct{}{}
+			})
+			defer func() {
+				<-sem
+			}()
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[getMultiStopDepartures] error for stop %s: %v", stopID, r)
+					results[i] = O(
+						"error", "Failed to load stop departures",
+						"departures", []any{},
+						"totalDepartures", 0.0,
+					)
+				}
+			}()
+			dep := t.getStopDepartures(stopID, lineID, Undefined, opts)
+			if dep == nil {
+				results[i] = O(
+					"error", "Stop departures unavailable",
+					"departures", []any{},
+					"totalDepartures", 0.0,
+				)
+				return
+			}
+			results[i] = dep
+		})
+	}
+	t.w.await(wg.Wait)
+
+	out := O()
+	for i, id := range uniqueIDs {
+		out.Set(id, results[i])
+	}
+	return out
+}
+
 var reNonAlnumLower = regexp.MustCompile(`[^a-z0-9]`)
 
 func cleanAlnum(v any) string {
@@ -1035,8 +1153,79 @@ func asObj(v any) *Obj {
 	return o
 }
 
-// getLineDetails serves the computed line view, cached for one second per
-// SIRI snapshot. opts nil is the default {}.
+// getFleetSummary serves the lightweight per-line activeBuses and fleetStatus
+// view, cached in 5-second buckets per SIRI snapshot without disruption
+// lookups, stop cancellation annotation, or static route envelope assembly.
+// Returned *fleetSummaryResult and its nested values are read-only.
+func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+	if isUndef(direction) {
+		direction = "0"
+	}
+	direction, opts, notPlain := directionAsOptions(direction, opts)
+	lID := t.normalizeLineId(lineID)
+	if lID == "" {
+		lID = "1"
+	}
+	if !mataroAgency.hasLine(lID) || notPlain || (opts != nil && opts.Len() > 0) {
+		return t.computeFleetSummary(lineID, direction, opts)
+	}
+	dirKey := "both"
+	if direction != "both" {
+		dirKey = numToString(parseIntOr(direction, 0))
+	}
+	if t.fleetSummaryCache == nil {
+		t.fleetSummaryCache = newJSMap()
+	}
+	if t.fleetSummaryInflight == nil {
+		t.fleetSummaryInflight = map[string]*inflight{}
+	}
+	now := float64(nowMs())
+	nowSec := int64(math.Floor(now / 1000))
+	bucket5 := nowSec / lineCacheBucketSec
+	generation := t.lineCacheGen
+	source := t.w.siri.cacheEntry("veh_" + lID)
+	sourceFresh := source != nil && now-source.ts < t.w.siri.cacheTtlMs
+	key := lID + "_" + dirKey
+	if cv, ok := t.fleetSummaryCache.Get(key); ok {
+		c := cv.(*lineDetailsEntry)
+		if sourceFresh && c.bucket/lineCacheBucketSec == bucket5 && c.source == source && c.generation == generation {
+			s, _ := c.result.(*fleetSummaryResult)
+			return s
+		}
+	}
+	inflightKey := key + "_" + numToString(float64(bucket5)) + "_" + numToString(float64(generation))
+	pending := t.fleetSummaryInflight[inflightKey]
+	if pending == nil || pending.source != source {
+		pending = &inflight{done: make(chan struct{}), source: source}
+		t.fleetSummaryInflight[inflightKey] = pending
+		defer func() {
+			if t.fleetSummaryInflight[inflightKey] == pending {
+				delete(t.fleetSummaryInflight, inflightKey)
+			}
+			close(pending.done)
+		}()
+		result := t.computeFleetSummary(lID, dirKey, nil)
+		cur := t.w.siri.cacheEntry("veh_" + lID)
+		if result != nil && generation == t.lineCacheGen && bucket5 == lineCacheBucket5(float64(nowMs())) && cur != nil && (source == cur || !sourceFresh) {
+			t.fleetSummaryCache.Set(key, &lineDetailsEntry{result: result, source: cur, bucket: nowSec, generation: generation})
+			if t.fleetSummaryCache.Len() > 24 {
+				t.fleetSummaryCache.DeleteOldest()
+			}
+		}
+		pending.val = result
+		return result
+	}
+	p := pending
+	t.w.await(func() { <-p.done })
+	s, _ := p.val.(*fleetSummaryResult)
+	return s
+}
+
+// getLineDetails serves the computed line view, cached in 5-second buckets per
+// SIRI snapshot. Cached entries are treated as immutable: callers receive a
+// shallow top-level clone (Obj.Clone) so top-level keys like activeBuses and
+// delayStats can be replaced safely without deep-cloning static geometry or
+// stop trees. opts nil is the default {}.
 func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Obj {
 	if isUndef(direction) {
 		direction = "0"
@@ -1054,18 +1243,22 @@ func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Ob
 		dirKey = numToString(parseIntOr(direction, 0))
 	}
 	now := float64(nowMs())
-	bucket := int64(math.Floor(now / 1000))
+	nowSec := int64(math.Floor(now / 1000))
+	bucket5 := nowSec / lineCacheBucketSec
 	generation := t.lineCacheGen
 	source := t.w.siri.cacheEntry("veh_" + lID)
 	sourceFresh := source != nil && now-source.ts < t.w.siri.cacheTtlMs
 	key := lID + "_" + dirKey
 	if cv, ok := t.lineDetailsCache.Get(key); ok {
 		c := cv.(*lineDetailsEntry)
-		if sourceFresh && c.bucket == bucket && c.source == source && c.generation == generation {
-			return deepClone(c.result).(*Obj)
+		if sourceFresh && c.bucket/lineCacheBucketSec == bucket5 && c.source == source && c.generation == generation {
+			if o, ok := c.result.(*Obj); ok && o != nil {
+				return o.Clone()
+			}
+			return nil
 		}
 	}
-	inflightKey := key + "_" + numToString(float64(bucket)) + "_" + numToString(float64(generation))
+	inflightKey := key + "_" + numToString(float64(bucket5)) + "_" + numToString(float64(generation))
 	pending := t.lineDetailsInflight[inflightKey]
 	if pending == nil || pending.source != source {
 		pending = &inflight{done: make(chan struct{}), source: source}
@@ -1076,23 +1269,27 @@ func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Ob
 			}
 			close(pending.done)
 		}()
-		result := t.computeLineDetails(lID, dirKey, nil)
+		summary := t.getFleetSummary(lID, dirKey, nil)
+		result := t.assembleLineDetails(lID, dirKey, nil, summary)
 		cur := t.w.siri.cacheEntry("veh_" + lID)
-		if generation == t.lineCacheGen && bucket == int64(math.Floor(float64(nowMs())/1000)) && source == cur {
-			t.lineDetailsCache.Set(key, &lineDetailsEntry{result: result, source: cur, bucket: bucket, generation: generation})
+		if result != nil && generation == t.lineCacheGen && bucket5 == lineCacheBucket5(float64(nowMs())) && cur != nil && (source == cur || !sourceFresh) {
+			t.lineDetailsCache.Set(key, &lineDetailsEntry{result: result, source: cur, bucket: nowSec, generation: generation})
 			if t.lineDetailsCache.Len() > 24 {
 				t.lineDetailsCache.DeleteOldest()
 			}
 		}
 		pending.val = result
-		return deepClone(result).(*Obj)
+		if result == nil {
+			return nil
+		}
+		return result.Clone()
 	}
 	p := pending
 	t.w.await(func() { <-p.done })
-	if p.val == nil {
-		return nil
+	if o, ok := p.val.(*Obj); ok && o != nil {
+		return o.Clone()
 	}
-	return deepClone(p.val).(*Obj)
+	return nil
 }
 
 // directionAsOptions is the source's
@@ -1116,7 +1313,12 @@ func directionAsOptions(direction any, opts *Obj) (any, *Obj, bool) {
 
 func (t *MataroTracker) invalidateLineDetailsCache() {
 	t.lineCacheGen++
-	t.lineDetailsCache.Clear()
+	if t.lineDetailsCache != nil {
+		t.lineDetailsCache.Clear()
+	}
+	if t.fleetSummaryCache != nil {
+		t.fleetSummaryCache.Clear()
+	}
 }
 
 // fetchLiveVehicles is the BaseTracker interface: a line's active buses.

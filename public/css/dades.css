@@ -5,6 +5,7 @@
 .observatori-table-wrapper:has(.stop-heatmap) {
   max-height: 70vh;
   overflow: auto;
+  scroll-padding-top: 3rem;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -560,9 +561,9 @@
   gap: 0.35rem;
   font-size: 0.72rem;
   font-weight: 600;
-  color: var(--brand-primary);
-  background: rgba(0, 148, 133, 0.1);
-  border: 1px solid rgba(0, 148, 133, 0.25);
+  color: var(--brand);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
   padding: 0.25rem 0.6rem;
   border-radius: 12px;
   margin-bottom: 0.45rem;
@@ -572,8 +573,8 @@
 }
 
 @keyframes pulseHint {
-  0%, 100% { opacity: 0.85; transform: translateX(0); }
-  50% { opacity: 1; transform: translateX(2px); }
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(2px); }
 }
 
 .observatori-table-scroll-hint .scroll-hint-icon {
@@ -613,6 +614,12 @@
   background: var(--bg-surface);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.observatori-table-wrapper:focus-visible,
+.drilldown-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Custom sleek scrollbar for tables (both X and Y) */
@@ -2069,7 +2076,7 @@
 }
 .drilldown-trip-delay.is-high { color: #ef4444; }
 .drilldown-trip-delay.is-mid  { color: #f59e0b; }
-.drilldown-trip-delay.is-recovered { color: #34d399; }
+.drilldown-trip-delay.is-recovered { color: var(--status-live); }
 
 .drilldown-trip-arrow {
   color: var(--text-muted);
@@ -2095,15 +2102,15 @@
 }
 
 .incident-badge-traffic {
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  border: 1px solid var(--status-scheduled);
 }
 
 .incident-badge-layover {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
 }
 
 /* Bus ID Telematic Badge */
@@ -3499,7 +3506,7 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .observatori-toolbar {
   order: 4;
   position: sticky;
-  top: 56px;
+  top: var(--header-height);
   z-index: 40;
   background: var(--bg-main);
   padding: 0.5rem 0;

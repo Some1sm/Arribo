@@ -26,7 +26,7 @@ const css = cssFiles.map(read).join('\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
   ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
 
-const CEILING = { hex: 273, rgba: 341, lightRules: 21, inlineStyles: 586 };
+const CEILING = { hex: 231, rgba: 296, lightRules: 19, inlineStyles: 586 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -189,9 +189,30 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.stop-status-badge.cancelled', bg: '--danger-tint', fg: '--danger' },
     { sel: '.planner-status-badge.is-live', bg: '--status-live-tint', fg: '--status-live' },
     { sel: '.planner-eco-strip', bg: '--status-live-tint', fg: '--status-live' },
-    { sel: '.planner-status-badge.is-scheduled', bg: '--status-estimated-tint', fg: '--status-estimated' }
+    { sel: '.planner-status-badge.is-scheduled', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.dep-map-cta', bg: '--brand-tint', fg: '--brand' },
+    { sel: '.dep-tag-sub', bg: '--brand-tint', fg: '--brand' },
+    { sel: '.dep-tag-sub.first-service', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.observatori-table-scroll-hint', bg: '--brand-tint', fg: '--brand', forbidOpacity: true },
+    { sel: '.maps-link', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.maps-link:hover', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.btn-toggle-favorite-action:hover', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.btn-toggle-favorite-action.is-favorite', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.map-popup-chip.pmr', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.map-popup-chip.hybrid', bg: '--status-live-tint', fg: '--status-live' },
+    { sel: '.map-popup-btn-share', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.map-popup-btn-share:hover', bg: '--action', fg: '--on-action' },
+    { sel: '.map-popup-status-badge.ghost', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.map-popup-ghost-notice', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.plan-preset-chip:hover', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.btn-trip-edit', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.plan-pref-pill.active', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.incident-badge-traffic', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.incident-badge-layover', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.schematic-bus-active-count', bg: '--status-live-tint', fg: '--status-live' },
+    { sel: '.schematic-hub-badge', bg: '--status-scheduled-tint', fg: '--status-scheduled' }
   ];
-  for (const { sel, bg, fg } of semanticPairedGuards) {
+  for (const { sel, bg, fg, forbidOpacity } of semanticPairedGuards) {
     const bodies = getRuleBodies(sel);
     assert.ok(bodies.length > 0, `missing CSS rule for ${sel}`);
     const combined = bodies.join('\n');
@@ -203,6 +224,10 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
       `${sel} must declare background: var(${bg})`);
     assert.match(combined, new RegExp(`color\\s*:\\s*var\\(${fg}\\)\\s*(?:!important\\s*)?;`),
       `${sel} must declare color: var(${fg})`);
+    if (forbidOpacity) {
+      assert.ok(!/(?:^|;)\s*opacity\s*:/i.test(combined),
+        `${sel} must not apply opacity washout`);
+    }
   }
 
   const semanticTokenGuards = [
@@ -216,7 +241,13 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.planner-error-card', prop: 'background', tokName: '--danger-tint' },
     { sel: '.planner-error-title', prop: 'color', tokName: '--danger' },
     { sel: '.disruption-banner-card.planner-service-notice', prop: 'background', tokName: '--status-estimated-tint' },
-    { sel: '.planner-service-notice .planner-service-notice-title', prop: 'color', tokName: '--status-estimated' }
+    { sel: '.planner-service-notice .planner-service-notice-title', prop: 'color', tokName: '--status-estimated' },
+    { sel: '.step-node.target', prop: 'color', tokName: '--status-estimated' },
+    { sel: '.map-popup-metric-val.early', prop: 'color', tokName: '--status-scheduled' },
+    { sel: '.map-popup-metric-val.ghost', prop: 'color', tokName: '--status-estimated' },
+    { sel: '.nav-guide-badge', prop: 'color', tokName: '--status-scheduled' },
+    { sel: '.drilldown-trip-delay.is-recovered', prop: 'color', tokName: '--status-live' },
+    { sel: '.map-bus-counter-tag', prop: 'color', tokName: '--status-scheduled' }
   ];
   for (const { sel, prop, tokName, forbidOpacity } of semanticTokenGuards) {
     const bodies = getRuleBodies(sel);
@@ -233,6 +264,13 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
         `${sel} must not apply opacity washout`);
     }
   }
+
+  const pulseHintMatch = /@keyframes\s+pulseHint\s*\{([\s\S]*?\n)\}/.exec(cssNoComments);
+  assert.ok(pulseHintMatch, 'missing @keyframes pulseHint definition');
+  assert.ok(!/\bopacity\s*:/i.test(pulseHintMatch[1]),
+    '@keyframes pulseHint must not modulate opacity below 1');
+  assert.equal(getRuleBodies('.map-popup-btn-share').length, 1,
+    '.map-popup-btn-share declarations must stay consolidated');
 
   ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge and ${semanticPairedGuards.length + semanticTokenGuards.length} migrated status/action selectors guarded on semantic tokens`);
 }

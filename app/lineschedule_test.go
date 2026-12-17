@@ -2,9 +2,16 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -40,7 +47,7 @@ func TestTodayScheduleDayTypeAndNextWeekday(t *testing.T) {
 }
 
 func TestGencatBusSpatialDedup(t *testing.T) {
-	idx := map[string][][2]float64{}
+	idx := newDedicatedBusIndex()
 	// Moventis C-10 in Mataró-Barcelona
 	movC10 := &rtLineProfile{
 		Code: "C-10",
@@ -101,7 +108,7 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 			{Lat: 41.3910, Lon: 2.1810},
 		}}},
 	}
-	if !isGencatBusDuplicate("C10", gcC10, idx) {
+	if !isGencatBusDuplicate("C10", "", gcC10, idx) {
 		t.Fatal("expected gencat_bus C10 overlapping Mataró-Barcelona to be deduplicated against moventis:C-10")
 	}
 
@@ -120,10 +127,10 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 			{Lat: 41.1050, Lon: 1.1510},
 		}}},
 	}
-	if isGencatBusDuplicate("L11", vilaSecaL11, idx) {
+	if isGencatBusDuplicate("L11", "", vilaSecaL11, idx) {
 		t.Fatal("expected Vila-seca L11 NOT to be shadowed by Reus Transport L11")
 	}
-	if isGencatBusDuplicate("L33", vilaSecaL33, idx) {
+	if isGencatBusDuplicate("L33", "", vilaSecaL33, idx) {
 		t.Fatal("expected Vila-seca L33 NOT to be shadowed by Reus Transport L33")
 	}
 
@@ -142,11 +149,115 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 			{Lat: 41.2170, Lon: 1.5410},
 		}}},
 	}
-	if isGencatBusDuplicate("L1", gcVendrellL1, idx) {
+	if isGencatBusDuplicate("L1", "", gcVendrellL1, idx) {
 		t.Fatal("expected El Vendrell L1 NOT to be shadowed by Girona L1 or Calafell CAL-L1")
 	}
-	if isGencatBusDuplicate("L2", gcVendrellL2, idx) {
+	if isGencatBusDuplicate("L2", "", gcVendrellL2, idx) {
 		t.Fatal("expected El Vendrell L2 NOT to be shadowed by Calafell CAL-L2")
+	}
+}
+
+func TestGencatBusMultiTokenLPrefixAndSubAgencyOverlap(t *testing.T) {
+	idx := newDedicatedBusIndex()
+	prof := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops}}}
+	}
+
+	// Dedicated lines across Moventis SARFA, Moventis Lleida, Moventis Costa, and Sagalés.
+	recordDedicatedBus(idx, movSarfaAgencyID, "1", prof("1",
+		[2]float64{41.3940, 2.1830}, // Barcelona Nord
+		[2]float64{41.7200, 2.9310}, // Lloret
+		[2]float64{41.8490, 3.1280}, // Palamós
+		[2]float64{41.9170, 3.1630}, // Palafrugell
+	))
+	recordDedicatedBus(idx, movLleidaAgencyID, "120", prof("120",
+		[2]float64{41.6176, 0.6200}, // Lleida
+		[2]float64{41.5640, 0.5250}, // Alcarràs
+		[2]float64{41.5350, 0.5140}, // Torres de Segre
+	))
+	recordDedicatedBus(idx, movCostaAgencyID, "L1361", prof("L1361",
+		[2]float64{41.6360, 2.7140}, // Santa Susanna
+		[2]float64{41.6450, 2.7420}, // Malgrat
+		[2]float64{41.6690, 2.7500}, // Palafolls
+	))
+	recordDedicatedBus(idx, movCostaAgencyID, "L1 LLO/BLA", prof("L1 LLO/BLA",
+		[2]float64{41.6740, 2.7900}, // Blanes
+		[2]float64{41.7000, 2.8460}, // Lloret de Mar
+	))
+	recordDedicatedBus(idx, sagalesAgencyID, "424", prof("424",
+		[2]float64{41.6680, 2.2610}, // L'Ametlla del Vallès
+		[2]float64{41.6850, 2.2860}, // La Garriga
+	))
+	recordDedicatedBus(idx, sagalesAgencyID, "591", prof("591",
+		[2]float64{41.6400, 2.3590}, // Cardedeu Centre
+		[2]float64{41.6460, 2.3650}, // Cardedeu Nord
+	))
+
+	// 1. Multi-token compound codes & L-prefix variants match dedicated lines.
+	if !isGencatBusDuplicate("424 425", "Empresa Sagalés, SA", prof("L0427", [2]float64{41.6681, 2.2611}, [2]float64{41.6851, 2.2861}), idx) {
+		t.Error("expected compound code '424 425' to match sagales:424")
+	}
+	if !isGencatBusDuplicate("591 BUC", "Empresa Sagalés, SA", prof("L1213", [2]float64{41.6401, 2.3591}, [2]float64{41.6461, 2.3651}), idx) {
+		t.Error("expected compound code '591 BUC' to match sagales:591")
+	}
+	if !isGencatBusDuplicate("1361", "Circuitos Ruri SLU", prof("L0684", [2]float64{41.6361, 2.7141}, [2]float64{41.6451, 2.7421}), idx) {
+		t.Error("expected L-prefix variant '1361' to match moventis_costa:L1361")
+	}
+
+	// 2. Sub-agency stop-overlap suppresses raw L#### duplicates across SARFA, Lleida, and Costa.
+	if !isGencatBusDuplicate("L0134", "SARFA SL", prof("L0134",
+		[2]float64{41.3941, 2.1831},
+		[2]float64{41.7201, 2.9311},
+		[2]float64{41.8491, 3.1281},
+		[2]float64{41.9171, 3.1631},
+	), idx) {
+		t.Error("expected SARFA SL L0134 to be suppressed against moventis_sarfa:1")
+	}
+	if !isGencatBusDuplicate("L0755", "Marfina Bus, SA", prof("L0755",
+		[2]float64{41.5641, 0.5251},
+		[2]float64{41.5351, 0.5141},
+	), idx) {
+		t.Error("expected Marfina Bus, SA 2-stop L0755 to be suppressed against moventis_lleida:120")
+	}
+	if !isGencatBusDuplicate("L0168", "Circuitos Ruri SLU", prof("L0168",
+		[2]float64{41.6741, 2.7901},
+		[2]float64{41.7001, 2.8461},
+	), idx) {
+		t.Error("expected Circuitos Ruri SLU 2-stop L0168 to be suppressed against moventis_costa:L1 LLO/BLA")
+	}
+
+	// 3. Uncovered SARFA SL route (L1148 Palafrugell - Tamariu) sharing only Palafrugell hub must NOT be suppressed,
+	// even if the shared hub appears in both directions.
+	tamariuBothDirs := &rtLineProfile{
+		Code: "L1148",
+		Directions: []rtLineDirection{
+			{Stops: []rtLineStop{{Lat: 41.9170, Lon: 3.1630}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9190, Lon: 3.2070}}},
+			{Stops: []rtLineStop{{Lat: 41.9190, Lon: 3.2070}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9171, Lon: 3.1631}}},
+		},
+	}
+	if isGencatBusDuplicate("L1148", "SARFA SL", tamariuBothDirs, idx) {
+		t.Error("expected uncovered SARFA SL L1148 sharing only 1 hub stop (in both dirs) NOT to be suppressed")
+	}
+
+	// 4. Uncovered Marfina Bus, SA route in Vallès (L0151) far from Lleida must NOT be suppressed.
+	if isGencatBusDuplicate("L0151", "Marfina Bus, SA", prof("L0151",
+		[2]float64{41.5000, 2.0920},
+		[2]float64{41.4910, 2.1410},
+	), idx) {
+		t.Error("expected Marfina Bus, SA L0151 outside Lleida NOT to be suppressed")
+	}
+
+	// 5. Unrelated operator (TEISA) sharing stops with SARFA SL must NOT be suppressed when codes differ.
+	if isGencatBusDuplicate("L9001", "TEISA", prof("L9001",
+		[2]float64{41.3941, 2.1831},
+		[2]float64{41.7201, 2.9311},
+		[2]float64{41.8491, 3.1281},
+	), idx) {
+		t.Error("expected unrelated operator TEISA NOT to be suppressed against moventis_sarfa")
 	}
 }
 
@@ -878,4 +989,1022 @@ func TestHLineSchedule(t *testing.T) {
 			t.Fatalf("unexpected 404 payload: %+v", payload)
 		}
 	})
+}
+
+// countingConnector wraps a database/sql/driver.Driver to count SQLite queries
+// executed through QueryContext / Prepare in tests without modifying production code.
+type countingConnector struct {
+	drv   driver.Driver
+	dsn   string
+	count *atomic.Int64
+}
+
+func (c *countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.drv.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &countingConn{Conn: conn, count: c.count}, nil
+}
+
+func (c *countingConnector) Driver() driver.Driver { return c.drv }
+
+type countingConn struct {
+	driver.Conn
+	count *atomic.Int64
+}
+
+func (c *countingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.count.Add(1)
+	if qc, ok := c.Conn.(driver.QueryerContext); ok {
+		return qc.QueryContext(ctx, query, args)
+	}
+	stmt, err := c.Conn.Prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+	vals := make([]driver.Value, len(args))
+	for i, a := range args {
+		vals[i] = a.Value
+	}
+	//nolint:staticcheck // fallback only when driver lacks QueryerContext
+	return stmt.Query(vals)
+}
+
+func wrapCountingTimetable(t testing.TB, dbPath string) (*rtTimetable, *atomic.Int64) {
+	t.Helper()
+	base, err := openRtTimetable(dbPath)
+	if err != nil || base == nil {
+		t.Fatalf("openRtTimetable(%s): %v", dbPath, err)
+	}
+	drv := base.db.Driver()
+	_ = base.db.Close()
+
+	var count atomic.Int64
+	dsn := "file:" + dbPath + "?mode=ro&immutable=1&_pragma=cache_size(-2000)"
+	db := sql.OpenDB(&countingConnector{drv: drv, dsn: dsn, count: &count})
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	return &rtTimetable{db: db, cache: map[string]int64{}}, &count
+}
+
+func registerTestSharedTimetable(t testing.TB, agencyID, dbPath string, tt *rtTimetable) {
+	t.Helper()
+	fi, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("stat %s: %v", dbPath, err)
+	}
+	sharedRailTT.mu.Lock()
+	if sharedRailTT.open == nil {
+		sharedRailTT.open = map[string]*rtTimetable{}
+		sharedRailTT.mod = map[string]time.Time{}
+	}
+	sharedRailTT.open[agencyID] = tt
+	sharedRailTT.mod[agencyID] = fi.ModTime()
+	sharedRailTT.mu.Unlock()
+	t.Cleanup(func() {
+		sharedRailTT.mu.Lock()
+		delete(sharedRailTT.open, agencyID)
+		delete(sharedRailTT.mod, agencyID)
+		sharedRailTT.mu.Unlock()
+	})
+}
+
+func TestStopScheduleBatchParityWithDayScheduleSecs(t *testing.T) {
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"A1,Test,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R_ACT,A1,L1,Active Line,3\n" +
+			"R_CD,A1,L2,CalDates Line,3\n" +
+			"R_WKND,A1,L3,Weekend Line,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"P1,Parent Hub,41.50,2.10,1,\n" +
+			"ST_B1,Platform 1,41.50,2.10,0,P1\n" +
+			"ST_B2,Platform 2,41.50,2.10,0,P1\n" +
+			"ST_END,Terminus,41.52,2.12,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			// L1: active calendar (Mon-Fri + Sat) + cancelled on 20261216 + added on 20261220
+			"R_ACT,SVC_WD,T_A1,Terminus,0\n" +
+			"R_ACT,SVC_WD,T_A2,Terminus,0\n" +
+			"R_ACT,SVC_SAT,T_A3,Terminus,0\n" +
+			"R_ACT,SVC_EXTRA,T_A4,Terminus,0\n" +
+			// L2: calendar_dates-only with future & past Wednesdays plus a cancelled date
+			"R_CD,SVC_CD,T_C1,Terminus,0\n" +
+			"R_CD,SVC_CD,T_C2,Terminus,0\n" +
+			// L3: weekend-only line
+			"R_WKND,SVC_SAT,T_W1,Terminus,0\n" +
+			"R_WKND,SVC_SUN,T_W2,Terminus,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_A1,07:00:00,07:00:00,ST_B1,1\n" +
+			"T_A1,07:15:00,07:15:00,ST_END,2\n" +
+			"T_A2,08:30:00,08:30:00,ST_B1,1\n" +
+			"T_A2,08:45:00,08:45:00,ST_END,2\n" +
+			"T_A3,09:00:00,09:00:00,ST_B1,1\n" +
+			"T_A3,09:15:00,09:15:00,ST_END,2\n" +
+			"T_A4,07:00:00,07:00:00,ST_B1,1\n" + // duplicate time with T_A1 when both active
+			"T_A4,07:15:00,07:15:00,ST_END,2\n" +
+			"T_C1,10:00:00,10:00:00,ST_B1,1\n" +
+			"T_C1,10:15:00,10:15:00,ST_END,2\n" +
+			"T_C2,11:00:00,11:00:00,ST_B1,1\n" +
+			"T_C2,11:15:00,11:15:00,ST_END,2\n" +
+			"T_W1,12:00:00,12:00:00,ST_B1,1\n" +
+			"T_W1,12:15:00,12:15:00,ST_END,2\n" +
+			"T_W2,13:00:00,13:00:00,ST_B1,1\n" +
+			"T_W2,13:15:00,13:15:00,ST_END,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_WD,1,1,1,1,1,0,0,20260101,20261231\n" +
+			"SVC_SAT,0,0,0,0,0,1,0,20260101,20261231\n" +
+			"SVC_SUN,0,0,0,0,0,0,1,20260101,20261231\n" +
+			"SVC_CD,0,0,0,0,0,0,0,20260101,20261231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"SVC_WD,20261216,2\n" + // cancel SVC_WD on Wed 2026-12-16
+			"SVC_EXTRA,20261217,1\n" + // add SVC_EXTRA on Thu 2026-12-17
+			"SVC_EXTRA,20261220,1\n" + // add SVC_EXTRA on Sun 2026-12-20
+			"SVC_CD,20261216,1\n" + // past Wed
+			"SVC_CD,20261223,1\n" + // cancelled Wed (both 1 and 2 -> must be excluded!)
+			"SVC_CD,20261223,2\n" +
+			"SVC_CD,20261230,1\n", // future Wed
+	}
+
+	tt, dbPath := importTestTimetable(t, "parity_test", feed)
+	ctx := context.Background()
+
+	// Also construct a legacy DB handle without trips.max_stop_sequence to verify fallback parity.
+	legacyPath := filepath.Join(t.TempDir(), "legacy.db")
+	rawBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read db: %v", err)
+	}
+	if err := os.WriteFile(legacyPath, rawBytes, 0o600); err != nil {
+		t.Fatalf("write legacy db: %v", err)
+	}
+	rwDB, err := sql.Open("sqlite", legacyPath)
+	if err != nil {
+		t.Fatalf("open legacy rw: %v", err)
+	}
+	if _, err := rwDB.Exec(`ALTER TABLE trips DROP COLUMN max_stop_sequence`); err != nil {
+		rwDB.Close()
+		t.Fatalf("drop max_stop_sequence: %v", err)
+	}
+	rwDB.Close()
+	ttLegacy, err := openRtTimetable(legacyPath)
+	if err != nil || ttLegacy == nil {
+		t.Fatalf("openRtTimetable(legacy): %v", err)
+	}
+	t.Cleanup(func() { _ = ttLegacy.db.Close() })
+	if ttLegacy.hasMaxStopSeq(ctx) {
+		t.Fatal("expected legacy DB to have hasMaxStopSeq=false")
+	}
+
+	cases := []struct {
+		name      string
+		code      string
+		stopID    string
+		dir       int
+		day       time.Time
+		wantCount int
+		wantExp   bool
+	}{
+		{"active weekday Thu with duplicate time", "L1", "ST_B1", 0, time.Date(2026, 12, 17, 12, 0, 0, 0, madrid), 2, false},
+		{"active weekday cancelled Wed stays empty on active feed", "L1", "ST_B1", 0, time.Date(2026, 12, 16, 12, 0, 0, 0, madrid), 0, false},
+		{"active Sunday via exception_type=1", "L1", "ST_B1", 0, time.Date(2026, 12, 20, 12, 0, 0, 0, madrid), 1, false},
+		{"expired standard calendar", "L1", "ST_B1", 0, time.Date(2027, 1, 7, 12, 0, 0, 0, madrid), 2, true},
+		{"parent-station sibling ST_B2", "L1", "ST_B2", 0, time.Date(2026, 12, 17, 12, 0, 0, 0, madrid), 2, false},
+		{"parent station P1", "L1", "P1", 0, time.Date(2026, 12, 17, 12, 0, 0, 0, madrid), 2, false},
+		{"terminal stop excluded", "L1", "ST_END", 0, time.Date(2026, 12, 17, 12, 0, 0, 0, madrid), 0, false},
+		{"cal_dates cancelled Wed uses future Wed 20261230", "L2", "ST_B1", 0, time.Date(2026, 12, 23, 12, 0, 0, 0, madrid), 2, false},
+		{"cal_dates past-only Wed sets expired", "L2", "ST_B1", 0, time.Date(2027, 1, 6, 12, 0, 0, 0, madrid), 2, true},
+		{"weekend-only Wed empty", "L3", "ST_B1", 0, time.Date(2026, 12, 16, 12, 0, 0, 0, madrid), 0, false},
+		{"weekend-only Sat populated", "L3", "ST_B1", 0, time.Date(2026, 12, 19, 12, 0, 0, 0, madrid), 1, false},
+		{"weekend-only Sun populated", "L3", "ST_B1", 0, time.Date(2026, 12, 20, 12, 0, 0, 0, madrid), 1, false},
+	}
+
+	for _, handle := range []struct {
+		label string
+		tt    *rtTimetable
+	}{
+		{"max_stop_sequence", tt},
+		{"legacy_exists", ttLegacy},
+	} {
+		t.Run(handle.label, func(t *testing.T) {
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					wantSecs, wantExp, err := handle.tt.dayScheduleSecs(ctx, tc.code, tc.stopID, tc.dir, tc.day)
+					if err != nil {
+						t.Fatalf("dayScheduleSecs: %v", err)
+					}
+					batch, err := handle.tt.loadStopScheduleBatch(ctx, tc.code, tc.stopID, tc.dir)
+					if err != nil {
+						t.Fatalf("loadStopScheduleBatch: %v", err)
+					}
+					gotSecs, gotExp := batch.daySecs(tc.day)
+					if !slices.Equal(gotSecs, wantSecs) || gotExp != wantExp {
+						t.Fatalf("parity mismatch: batch=(%v, %v), dayScheduleSecs=(%v, %v)", gotSecs, gotExp, wantSecs, wantExp)
+					}
+					if len(gotSecs) != tc.wantCount || gotExp != tc.wantExp {
+						t.Fatalf("got=(len %d, exp=%v), want=(len %d, exp=%v)", len(gotSecs), gotExp, tc.wantCount, tc.wantExp)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestBuildRailLineScheduleMidpointReuseAndWeekdayPriority(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	// 4 stops so midpoint (index 2 = S3) is probed when S1 has < 3 weekday trips.
+	// S1 has 1 Tue trip + 1 Sat trip (10:00); S3 has 3 Tue trips + 2 Sat trips (11:00, 11:30) + 1 Sun trip (12:00).
+	// Also S3 has 4 Thu trips, verifying Wed, Mon, Tue, Thu, Fri priority picks Tue (3 trips) over Thu (4 trips).
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"RUB_,Rubíbus,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"RUB_1,RUB_,1,Branch - Centre,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Branch Start,41.49,2.03,0,\n" +
+			"S2,Stop 2,41.492,2.032,0,\n" +
+			"S3,Midpoint Hub,41.495,2.035,0,\n" +
+			"S4,Terminus,41.499,2.039,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"RUB_1,SVC_TUE,T_FULL1,Terminus,0\n" +
+			"RUB_1,SVC_TUE,T_MID2,Terminus,0\n" +
+			"RUB_1,SVC_TUE,T_MID3,Terminus,0\n" +
+			"RUB_1,SVC_THU,T_THU1,Terminus,0\n" +
+			"RUB_1,SVC_THU,T_THU2,Terminus,0\n" +
+			"RUB_1,SVC_THU,T_THU3,Terminus,0\n" +
+			"RUB_1,SVC_THU,T_THU4,Terminus,0\n" +
+			"RUB_1,SVC_SAT,T_SAT1,Terminus,0\n" +
+			"RUB_1,SVC_SAT,T_SAT2,Terminus,0\n" +
+			"RUB_1,SVC_SUN,T_SUN1,Terminus,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_FULL1,07:00:00,07:00:00,S1,1\n" +
+			"T_FULL1,07:05:00,07:05:00,S2,2\n" +
+			"T_FULL1,07:10:00,07:10:00,S3,3\n" +
+			"T_FULL1,07:20:00,07:20:00,S4,4\n" +
+			"T_MID2,08:10:00,08:10:00,S3,1\n" +
+			"T_MID2,08:20:00,08:20:00,S4,2\n" +
+			"T_MID3,09:10:00,09:10:00,S3,1\n" +
+			"T_MID3,09:20:00,09:20:00,S4,2\n" +
+			"T_THU1,06:10:00,06:10:00,S3,1\n" +
+			"T_THU1,06:20:00,06:20:00,S4,2\n" +
+			"T_THU2,06:20:00,06:20:00,S3,1\n" +
+			"T_THU2,06:30:00,06:30:00,S4,2\n" +
+			"T_THU3,06:30:00,06:30:00,S3,1\n" +
+			"T_THU3,06:40:00,06:40:00,S4,2\n" +
+			"T_THU4,06:40:00,06:40:00,S3,1\n" +
+			"T_THU4,06:50:00,06:50:00,S4,2\n" +
+			"T_SAT1,10:00:00,10:00:00,S1,1\n" +
+			"T_SAT1,11:00:00,11:00:00,S3,2\n" +
+			"T_SAT1,11:10:00,11:10:00,S4,3\n" +
+			"T_SAT2,11:30:00,11:30:00,S3,1\n" +
+			"T_SAT2,11:40:00,11:40:00,S4,2\n" +
+			"T_SUN1,12:00:00,12:00:00,S3,1\n" +
+			"T_SUN1,12:10:00,12:10:00,S4,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_TUE,0,1,0,0,0,0,0,20260101,20261231\n" +
+			"SVC_THU,0,0,0,1,0,0,0,20260101,20261231\n" +
+			"SVC_SAT,0,0,0,0,0,1,0,20260101,20261231\n" +
+			"SVC_SUN,0,0,0,0,0,0,1,20260101,20261231\n",
+	}
+	_, dbPath := importTestTimetableInDir(t, tmpDir, rubibusAgencyID, feed)
+	tt, qCount := wrapCountingTimetable(t, dbPath)
+	_ = tt.hasMaxStopSeq(context.Background()) // warm PRAGMA cache
+	_ = tt.feedHorizon(context.Background())   // warm horizon cache
+	qCount.Store(0)
+	registerTestSharedTimetable(t, rubibusAgencyID, dbPath, tt)
+
+	op := &rtCatalogOp{
+		AgencyID: rubibusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "Branch - Centre"}},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Terminus",
+					Stops: []rtLineStop{
+						{ID: "S1", Name: "Branch Start"},
+						{ID: "S2", Name: "Stop 2"},
+						{ID: "S3", Name: "Midpoint Hub"},
+						{ID: "S4", Name: "Terminus"},
+					},
+				}},
+			},
+		},
+	}
+
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	out := buildRailLineSchedule(context.Background(), rubibusOperator, op, "1", "", wed)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule returned nil")
+	}
+	d0 := out.Get("directions").([]any)[0].(*Obj)
+	if gotStop := d0.Get("selectedStop").(*Obj).Str("id"); gotStop != "S3" {
+		t.Fatalf("selectedStop = %q, want S3 (midpoint fallback)", gotStop)
+	}
+	days := d0.Get("days").(*Obj)
+	// Chronological weekday probing from Wed 2026-12-16 -> picks Thursday (4 trips: 06:10..06:40) before Tuesday.
+	if wk := days.Get("weekday").(*Obj); wk.Num("count") != 4 || wk.Str("first") != "06:10" {
+		t.Fatalf("weekday = %v, want 4 trips starting 06:10 (chronological Thursday priority)", wk)
+	}
+	// Saturday & Sunday must come from reused midpoint batch (S3), not S1.
+	if sat := days.Get("saturday").(*Obj); sat.Num("count") != 2 || sat.Str("first") != "11:00" {
+		t.Fatalf("saturday = %v, want 2 trips starting 11:00 from S3", sat)
+	}
+	if sun := days.Get("sunday").(*Obj); sun.Num("count") != 1 || sun.Str("first") != "12:00" {
+		t.Fatalf("sunday = %v, want 1 trip starting 12:00 from S3", sun)
+	}
+	// 1 direction with midpoint fallback = at most 6 queries (3 for S1 + 3 for S3, 0 extra for Sat/Sun).
+	if got := qCount.Load(); got > 6 {
+		t.Fatalf("query count = %d, want <= 6", got)
+	}
+}
+
+func TestBuildRailLineScheduleQueryBudget2DirWeekendOnly(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	// 2-direction weekend-only line with 4 stops per direction (triggers midpoint retry on both directions).
+	// Previously this issued up to 76 sequential SQLite queries.
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"RUB_,Rubíbus,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"RUB_W,RUB_,W1,Weekend Express,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"A1,Stop A1,41.49,2.03,0,\n" +
+			"A2,Stop A2,41.491,2.031,0,\n" +
+			"A3,Stop A3,41.492,2.032,0,\n" +
+			"A4,Stop A4,41.493,2.033,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"RUB_W,SVC_SAT,T0_SAT,Stop A4,0\n" +
+			"RUB_W,SVC_SUN,T0_SUN,Stop A4,0\n" +
+			"RUB_W,SVC_SAT,T1_SAT,Stop A1,1\n" +
+			"RUB_W,SVC_SUN,T1_SUN,Stop A1,1\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T0_SAT,09:00:00,09:00:00,A1,1\n" +
+			"T0_SAT,09:05:00,09:05:00,A2,2\n" +
+			"T0_SAT,09:10:00,09:10:00,A3,3\n" +
+			"T0_SAT,09:15:00,09:15:00,A4,4\n" +
+			"T0_SUN,10:00:00,10:00:00,A1,1\n" +
+			"T0_SUN,10:05:00,10:05:00,A2,2\n" +
+			"T0_SUN,10:10:00,10:10:00,A3,3\n" +
+			"T0_SUN,10:15:00,10:15:00,A4,4\n" +
+			"T1_SAT,09:30:00,09:30:00,A4,1\n" +
+			"T1_SAT,09:35:00,09:35:00,A3,2\n" +
+			"T1_SAT,09:40:00,09:40:00,A2,3\n" +
+			"T1_SAT,09:45:00,09:45:00,A1,4\n" +
+			"T1_SUN,10:30:00,10:30:00,A4,1\n" +
+			"T1_SUN,10:35:00,10:35:00,A3,2\n" +
+			"T1_SUN,10:40:00,10:40:00,A2,3\n" +
+			"T1_SUN,10:45:00,10:45:00,A1,4\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_SAT,0,0,0,0,0,1,0,20260101,20261231\n" +
+			"SVC_SUN,0,0,0,0,0,0,1,20260101,20261231\n",
+	}
+	_, dbPath := importTestTimetableInDir(t, tmpDir, rubibusAgencyID, feed)
+	tt, qCount := wrapCountingTimetable(t, dbPath)
+	_ = tt.hasMaxStopSeq(context.Background())
+	_ = tt.feedHorizon(context.Background())
+	qCount.Store(0)
+	registerTestSharedTimetable(t, rubibusAgencyID, dbPath, tt)
+
+	op := &rtCatalogOp{
+		AgencyID: rubibusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "W1", Name: "Weekend Express"}},
+		Profiles: map[string]*rtLineProfile{
+			"W1": {
+				Code: "W1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "Stop A4",
+						Stops:       []rtLineStop{{ID: "A1"}, {ID: "A2"}, {ID: "A3"}, {ID: "A4"}},
+					},
+					{
+						DirectionID: 1,
+						Headsign:    "Stop A1",
+						Stops:       []rtLineStop{{ID: "A4"}, {ID: "A3"}, {ID: "A2"}, {ID: "A1"}},
+					},
+				},
+			},
+		},
+	}
+
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	out := buildRailLineSchedule(context.Background(), rubibusOperator, op, "W1", "", wed)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule returned nil")
+	}
+	dirs := out.Get("directions").([]any)
+	if len(dirs) != 2 {
+		t.Fatalf("len(directions) = %d, want 2", len(dirs))
+	}
+	for i, raw := range dirs {
+		days := raw.(*Obj).Get("days").(*Obj)
+		if days.Get("weekday").(*Obj).Num("count") != 0 {
+			t.Errorf("dir %d weekday count != 0", i)
+		}
+		if days.Get("saturday").(*Obj).Num("count") != 1 || days.Get("sunday").(*Obj).Num("count") != 1 {
+			t.Errorf("dir %d weekend counts = sat:%v sun:%v, want 1/1", i, days.Get("saturday").(*Obj).Num("count"), days.Get("sunday").(*Obj).Num("count"))
+		}
+	}
+	if got := qCount.Load(); got > 12 {
+		t.Fatalf("2-dir weekend-only query count = %d, want <= 12 (bounded budget)", got)
+	}
+
+	// Empty-stop short-circuit: querying a stop with 0 departures must run exactly 1 query (skipping calendar tables).
+	qCount.Store(0)
+	emptyBatch, err := tt.loadStopScheduleBatch(context.Background(), "W1", "NON_EXISTENT_STOP", 0)
+	if err != nil {
+		t.Fatalf("loadStopScheduleBatch(empty): %v", err)
+	}
+	if secs, exp := emptyBatch.daySecs(wed); len(secs) != 0 || exp {
+		t.Fatalf("empty batch daySecs = (%v, %v), want (nil, false)", secs, exp)
+	}
+	if got := qCount.Load(); got != 1 {
+		t.Fatalf("empty stop query count = %d, want 1", got)
+	}
+}
+
+func TestLoadStopScheduleBatchServiceIDChunking(t *testing.T) {
+	const totalServices = scheduleServiceChunkSize + 25
+	var tripsBuf, stBuf, calBuf, cdBuf strings.Builder
+	tripsBuf.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id\n")
+	stBuf.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	calBuf.WriteString("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n")
+	cdBuf.WriteString("service_id,date,exception_type\n")
+
+	for i := 0; i < totalServices; i++ {
+		svc := fmt.Sprintf("SVC_%04d", i)
+		trip := fmt.Sprintf("T_%04d", i)
+		tripsBuf.WriteString(fmt.Sprintf("R1,%s,%s,End,0\n", svc, trip))
+		hh := 6 + (i / 60)
+		mm := i % 60
+		stBuf.WriteString(fmt.Sprintf("%s,%02d:%02d:00,%02d:%02d:00,S1,1\n", trip, hh, mm, hh, mm))
+		stBuf.WriteString(fmt.Sprintf("%s,%02d:%02d:30,%02d:%02d:30,S2,2\n", trip, hh, mm, hh, mm))
+		if i == totalServices-5 {
+			calBuf.WriteString(fmt.Sprintf("%s,0,0,1,0,0,0,0,20260101,20261231\n", svc))
+		} else {
+			calBuf.WriteString(fmt.Sprintf("%s,0,0,0,0,0,0,0,20260101,20261231\n", svc))
+		}
+		if i == totalServices-1 {
+			cdBuf.WriteString(fmt.Sprintf("%s,20261219,1\n", svc)) // Saturday
+		}
+	}
+
+	feed := map[string]string{
+		"agency.txt":         "agency_id,agency_name,agency_url,agency_timezone\nA1,Test,http://example.com,Europe/Madrid\n",
+		"routes.txt":         "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A1,L1,Chunk Line,3\n",
+		"stops.txt":          "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nS1,Start,41.5,2.1,0,\nS2,End,41.51,2.11,0,\n",
+		"trips.txt":          tripsBuf.String(),
+		"stop_times.txt":     stBuf.String(),
+		"calendar.txt":       calBuf.String(),
+		"calendar_dates.txt": cdBuf.String(),
+	}
+	tt, _ := importTestTimetable(t, "chunk_test", feed)
+	ctx := context.Background()
+
+	batch, err := tt.loadStopScheduleBatch(ctx, "L1", "S1", 0)
+	if err != nil {
+		t.Fatalf("loadStopScheduleBatch: %v", err)
+	}
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	sat := time.Date(2026, 12, 19, 12, 0, 0, 0, madrid)
+
+	wedSecs, wedExp := batch.daySecs(wed)
+	wantWed, wantWedExp, err := tt.dayScheduleSecs(ctx, "L1", "S1", 0, wed)
+	if err != nil {
+		t.Fatalf("dayScheduleSecs(wed): %v", err)
+	}
+	if len(wedSecs) != 1 || !slices.Equal(wedSecs, wantWed) || wedExp != wantWedExp {
+		t.Fatalf("chunked wed = (%v, %v), want (%v, %v)", wedSecs, wedExp, wantWed, wantWedExp)
+	}
+
+	satSecs, satExp := batch.daySecs(sat)
+	wantSat, wantSatExp, err := tt.dayScheduleSecs(ctx, "L1", "S1", 0, sat)
+	if err != nil {
+		t.Fatalf("dayScheduleSecs(sat): %v", err)
+	}
+	if len(satSecs) != 1 || !slices.Equal(satSecs, wantSat) || satExp != wantSatExp {
+		t.Fatalf("chunked sat = (%v, %v), want (%v, %v)", satSecs, satExp, wantSat, wantSatExp)
+	}
+}
+
+func buildBench120kTimetable(b *testing.B) (*rtTimetable, string, *rtCatalogOp) {
+	b.Helper()
+	dir := b.TempDir()
+	dbPath := filepath.Join(dir, rubibusAgencyID+".db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		b.Fatalf("open bench db: %v", err)
+	}
+	if _, err := db.Exec(gtfsSchema); err != nil {
+		db.Close()
+		b.Fatalf("schema: %v", err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		db.Close()
+		b.Fatalf("begin: %v", err)
+	}
+	// 60 routes, 2 directions, 50 trips/dir, 20 stops/trip = 120,000 stop_times.
+	// Route R0 is weekend-only (triggers worst-case 2-dir midpoint retry).
+	// Route R1 is active weekday + weekend.
+	stmtRoute, _ := tx.Prepare(`INSERT INTO routes VALUES ('bench', ?, 'A1', ?, ?, 3, '', '')`)
+	stmtStop, _ := tx.Prepare(`INSERT INTO stops VALUES ('bench', ?, ?, 41.5, 2.1, 0, '', '', '')`)
+	stmtTrip, _ := tx.Prepare(`INSERT INTO trips VALUES ('bench', ?, ?, ?, 'Head', ?, '', 20)`)
+	stmtST, _ := tx.Prepare(`INSERT INTO stop_times VALUES ('bench', ?, ?, ?, ?, ?)`)
+	stmtCal, _ := tx.Prepare(`INSERT INTO calendar VALUES ('bench', ?, ?, ?, ?, ?, ?, ?, ?, '20260101', '20261231')`)
+
+	for s := 1; s <= 20; s++ {
+		_, _ = stmtStop.Exec(fmt.Sprintf("S%02d", s), fmt.Sprintf("Stop %d", s))
+	}
+	_, _ = stmtCal.Exec("SVC_WD", 1, 1, 1, 1, 1, 0, 0)
+	_, _ = stmtCal.Exec("SVC_SAT", 0, 0, 0, 0, 0, 1, 0)
+	_, _ = stmtCal.Exec("SVC_SUN", 0, 0, 0, 0, 0, 0, 1)
+
+	for r := 0; r < 60; r++ {
+		rid := fmt.Sprintf("R%02d", r)
+		_, _ = stmtRoute.Exec(rid, rid, "Route "+rid)
+		for dir := 0; dir < 2; dir++ {
+			for tr := 0; tr < 50; tr++ {
+				svc := "SVC_WD"
+				if r == 0 {
+					if tr%2 == 0 {
+						svc = "SVC_SAT"
+					} else {
+						svc = "SVC_SUN"
+					}
+				} else if tr >= 40 {
+					if tr%2 == 0 {
+						svc = "SVC_SAT"
+					} else {
+						svc = "SVC_SUN"
+					}
+				}
+				tid := fmt.Sprintf("T_%02d_%d_%02d", r, dir, tr)
+				_, _ = stmtTrip.Exec(tid, rid, svc, dir)
+				baseSec := 6*3600 + tr*900
+				for seq := 1; seq <= 20; seq++ {
+					stopIdx := seq
+					if dir == 1 {
+						stopIdx = 21 - seq
+					}
+					sec := baseSec + (seq-1)*60
+					_, _ = stmtST.Exec(tid, seq, fmt.Sprintf("S%02d", stopIdx), sec, sec)
+				}
+			}
+		}
+	}
+	stmtRoute.Close()
+	stmtStop.Close()
+	stmtTrip.Close()
+	stmtST.Close()
+	stmtCal.Close()
+	if err := tx.Commit(); err != nil {
+		db.Close()
+		b.Fatalf("commit: %v", err)
+	}
+	if _, err := db.Exec(gtfsIndexes); err != nil {
+		db.Close()
+		b.Fatalf("indexes: %v", err)
+	}
+	db.Close()
+
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		b.Fatalf("openRtTimetable: %v", err)
+	}
+	b.Cleanup(func() { _ = tt.db.Close() })
+
+	fwdStops := make([]rtLineStop, 20)
+	revStops := make([]rtLineStop, 20)
+	for i := 0; i < 20; i++ {
+		fwdStops[i] = rtLineStop{ID: fmt.Sprintf("S%02d", i+1)}
+		revStops[i] = rtLineStop{ID: fmt.Sprintf("S%02d", 20-i)}
+	}
+	op := &rtCatalogOp{
+		AgencyID: rubibusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "R00", Name: "Weekend"}, {Code: "R01", Name: "Active"}},
+		Profiles: map[string]*rtLineProfile{
+			"R00": {
+				Code: "R00",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Stops: fwdStops},
+					{DirectionID: 1, Stops: revStops},
+				},
+			},
+			"R01": {
+				Code: "R01",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Stops: fwdStops},
+					{DirectionID: 1, Stops: revStops},
+				},
+			},
+		},
+	}
+	return tt, dbPath, op
+}
+
+func BenchmarkLineSchedule120kStopTimes(b *testing.B) {
+	tt, dbPath, op := buildBench120kTimetable(b)
+	ctx := context.Background()
+	_ = tt.hasMaxStopSeq(ctx)
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+
+	b.Run("DayScheduleSecs_Pass1_WithMaxStopSeq", func(b *testing.B) {
+		for b.Loop() {
+			secs, _, err := tt.dayScheduleSecs(ctx, "R01", "S01", 0, wed)
+			if err != nil || len(secs) == 0 {
+				b.Fatalf("unexpected: len=%d err=%v", len(secs), err)
+			}
+		}
+	})
+
+	b.Run("DayScheduleSecs_Pass1_LegacyExists", func(b *testing.B) {
+		ttLegacy, err := openRtTimetable(dbPath)
+		if err != nil {
+			b.Fatalf("open: %v", err)
+		}
+		defer ttLegacy.db.Close()
+		ttLegacy.maxStopSeqChecked = true
+		ttLegacy.maxStopSeqCol = false
+		for b.Loop() {
+			secs, _, err := ttLegacy.dayScheduleSecs(ctx, "R01", "S01", 0, wed)
+			if err != nil || len(secs) == 0 {
+				b.Fatalf("unexpected: len=%d err=%v", len(secs), err)
+			}
+		}
+	})
+
+	b.Run("BuildRailLineSchedule_Batched_WeekendOnly2Dir", func(b *testing.B) {
+		b.Setenv("ARRIBO_GTFS_DIR", filepath.Dir(dbPath))
+		registerTestSharedTimetable(b, rubibusAgencyID, dbPath, tt)
+		for b.Loop() {
+			out := buildRailLineSchedule(ctx, rubibusOperator, op, "R00", "", wed)
+			if out == nil {
+				b.Fatal("nil schedule")
+			}
+		}
+	})
+
+	b.Run("BuildRailLineSchedule_Batched_Active2Dir", func(b *testing.B) {
+		b.Setenv("ARRIBO_GTFS_DIR", filepath.Dir(dbPath))
+		registerTestSharedTimetable(b, rubibusAgencyID, dbPath, tt)
+		for b.Loop() {
+			out := buildRailLineSchedule(ctx, rubibusOperator, op, "R01", "", wed)
+			if out == nil {
+				b.Fatal("nil schedule")
+			}
+		}
+	})
+}
+
+func TestBuildRailLineScheduleActiveFeedExpiringSoon(t *testing.T) {
+	// Models reus_transport on Thursday 2026-12-17 with end_date 2026-12-21 (4 days remaining)
+	// as well as an active feed expiring in 1 day (2026-12-18) where upcoming Sat/Sun fall
+	// past effectiveEndDate.
+	mkOp := func(agencyID, code string) *rtCatalogOp {
+		return &rtCatalogOp{
+			AgencyID: agencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: code, Name: "Test Line " + code}},
+			Profiles: map[string]*rtLineProfile{
+				code: {
+					Code: code,
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Centre",
+						Stops: []rtLineStop{
+							{ID: "S1", Name: "Origin"},
+							{ID: "S2", Name: "Centre"},
+						},
+					}},
+				},
+			},
+		}
+	}
+	mkFeed := func(endDate string) map[string]string {
+		return map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"REUS,Reus Transport,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+				"R_L10,REUS,L10,L10 Test,3\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"S1,Origin,41.155,1.106,0,\n" +
+				"S2,Centre,41.150,1.112,0,\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"R_L10,SVC_WD,T_WD1,Centre,0\n" +
+				"R_L10,SVC_WD,T_WD2,Centre,0\n" +
+				"R_L10,SVC_SAT,T_SAT1,Centre,0\n" +
+				"R_L10,SVC_SUN,T_SUN1,Centre,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T_WD1,07:00:00,07:00:00,S1,1\n" +
+				"T_WD1,07:15:00,07:15:00,S2,2\n" +
+				"T_WD2,08:00:00,08:00:00,S1,1\n" +
+				"T_WD2,08:15:00,08:15:00,S2,2\n" +
+				"T_SAT1,09:00:00,09:00:00,S1,1\n" +
+				"T_SAT1,09:15:00,09:15:00,S2,2\n" +
+				"T_SUN1,10:00:00,10:00:00,S1,1\n" +
+				"T_SUN1,10:15:00,10:15:00,S2,2\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"SVC_WD,1,1,1,1,1,0,0,20260101," + endDate + "\n" +
+				"SVC_SAT,0,0,0,0,0,1,0,20260101," + endDate + "\n" +
+				"SVC_SUN,0,0,0,0,0,0,1,20260101," + endDate + "\n",
+		}
+	}
+
+	t.Run("expiring in 4 days (reus_transport 2026-12-17 -> 2026-12-21)", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+		sharedRailTT.close()
+		t.Cleanup(func() { sharedRailTT.close() })
+
+		importTestTimetableInDir(t, tmpDir, reusAgencyID, mkFeed("20261221"))
+		thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+		out := buildRailLineSchedule(context.Background(), reusOperator, mkOp(reusAgencyID, "L10"), "L10", "", thu)
+		if out == nil {
+			t.Fatal("buildRailLineSchedule returned nil")
+		}
+		if out.Get("calendarExpired") != false {
+			t.Fatalf("calendarExpired = %v, want false (4 days before expiry)", out.Get("calendarExpired"))
+		}
+		days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+		if days.Get("weekday").(*Obj).Num("count") != 2 {
+			t.Fatalf("weekday count = %v, want 2", days.Get("weekday").(*Obj).Num("count"))
+		}
+		if days.Get("saturday").(*Obj).Num("count") != 1 {
+			t.Fatalf("saturday count = %v, want 1", days.Get("saturday").(*Obj).Num("count"))
+		}
+		if days.Get("sunday").(*Obj).Num("count") != 1 {
+			t.Fatalf("sunday count = %v, want 1", days.Get("sunday").(*Obj).Num("count"))
+		}
+
+		// After expiry (Tue 2026-12-22), historical previews still populate with calendarExpired = true.
+		expiredDay := time.Date(2026, 12, 22, 12, 0, 0, 0, madrid)
+		outExp := buildRailLineSchedule(context.Background(), reusOperator, mkOp(reusAgencyID, "L10"), "L10", "", expiredDay)
+		if outExp == nil {
+			t.Fatal("buildRailLineSchedule(expired) returned nil")
+		}
+		if outExp.Get("calendarExpired") != true {
+			t.Fatalf("expired calendarExpired = %v, want true", outExp.Get("calendarExpired"))
+		}
+		expDays := outExp.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+		if expDays.Get("weekday").(*Obj).Num("count") != 2 || expDays.Get("saturday").(*Obj).Num("count") != 1 || expDays.Get("sunday").(*Obj).Num("count") != 1 {
+			t.Fatalf("expired counts = wk:%v sat:%v sun:%v, want 2/1/1",
+				expDays.Get("weekday").(*Obj).Num("count"),
+				expDays.Get("saturday").(*Obj).Num("count"),
+				expDays.Get("sunday").(*Obj).Num("count"))
+		}
+	})
+
+	t.Run("expiring in 1 day probes recent weekend within active window", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+		sharedRailTT.close()
+		t.Cleanup(func() { sharedRailTT.close() })
+
+		importTestTimetableInDir(t, tmpDir, reusAgencyID, mkFeed("20261218"))
+		thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+		out := buildRailLineSchedule(context.Background(), reusOperator, mkOp(reusAgencyID, "L10"), "L10", "", thu)
+		if out == nil {
+			t.Fatal("buildRailLineSchedule returned nil")
+		}
+		if out.Get("calendarExpired") != false {
+			t.Fatalf("calendarExpired = %v, want false (1 day before expiry)", out.Get("calendarExpired"))
+		}
+		days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+		if days.Get("weekday").(*Obj).Num("count") != 2 || days.Get("saturday").(*Obj).Num("count") != 1 || days.Get("sunday").(*Obj).Num("count") != 1 {
+			t.Fatalf("counts = wk:%v sat:%v sun:%v, want 2/1/1",
+				days.Get("weekday").(*Obj).Num("count"),
+				days.Get("saturday").(*Obj).Num("count"),
+				days.Get("sunday").(*Obj).Num("count"))
+		}
+	})
+}
+
+func TestBuildRailLineScheduleMondayThursdayRoute(t *testing.T) {
+	// Models atm_urban:MAC-MBRBT-RNF1 running only on Mondays and Thursdays.
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"ATM,ATM Urban,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"MAC-MBRBT-RNF1,ATM,MAC-MBRBT-RNF1,Maçanet Mon/Thu,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Stop 1,41.78,2.75,0,\n" +
+			"S2,Stop 2,41.79,2.76,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"MAC-MBRBT-RNF1,SVC_MT,T1,Stop 2,0\n" +
+			"MAC-MBRBT-RNF1,SVC_MT,T2,Stop 2,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:30:00,08:30:00,S1,1\n" +
+			"T1,08:45:00,08:45:00,S2,2\n" +
+			"T2,12:30:00,12:30:00,S1,1\n" +
+			"T2,12:45:00,12:45:00,S2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_MT,1,0,0,1,0,0,0,20260101,20280101\n",
+	}
+	importTestTimetableInDir(t, tmpDir, atmUrbanAgencyID, feed)
+
+	op := &rtCatalogOp{
+		AgencyID: atmUrbanAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "MAC-MBRBT-RNF1", Name: "Maçanet Mon/Thu"}},
+		Profiles: map[string]*rtLineProfile{
+			"MAC-MBRBT-RNF1": {
+				Code: "MAC-MBRBT-RNF1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Stop 2",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Stop 1"}, {ID: "S2", Name: "Stop 2"}},
+				}},
+			},
+		},
+	}
+
+	// Queried on Thursday 2026-12-17 -> probes Thursday first and returns active departures.
+	thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+	out := buildRailLineSchedule(context.Background(), atmUrbanOperator, op, "MAC-MBRBT-RNF1", "", thu)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule(thu) returned nil")
+	}
+	if out.Get("calendarExpired") != false {
+		t.Fatalf("thu calendarExpired = %v, want false", out.Get("calendarExpired"))
+	}
+	days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+	if days.Get("weekday").(*Obj).Num("count") != 2 {
+		t.Fatalf("thu weekday count = %v, want 2", days.Get("weekday").(*Obj).Num("count"))
+	}
+	if days.Get("saturday").(*Obj).Num("count") != 0 || days.Get("sunday").(*Obj).Num("count") != 0 {
+		t.Fatalf("thu weekend counts = sat:%v sun:%v, want 0/0", days.Get("saturday").(*Obj).Num("count"), days.Get("sunday").(*Obj).Num("count"))
+	}
+
+	// Queried on Wednesday 2026-12-16 -> probes strictly across weekdays and finds Thursday without expired flag.
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	outWed := buildRailLineSchedule(context.Background(), atmUrbanOperator, op, "MAC-MBRBT-RNF1", "", wed)
+	if outWed == nil {
+		t.Fatal("buildRailLineSchedule(wed) returned nil")
+	}
+	if outWed.Get("calendarExpired") != false {
+		t.Fatalf("wed calendarExpired = %v, want false", outWed.Get("calendarExpired"))
+	}
+	if got := outWed.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj).Get("weekday").(*Obj).Num("count"); got != 2 {
+		t.Fatalf("wed weekday count = %v, want 2", got)
+	}
+}
+
+func TestBuildRailLineScheduleHolidayOnlyRouteActiveFeed(t *testing.T) {
+	// Models tus_sabadell:F1..F6 on an active feed ending 2027-01-04:
+	// F1 runs on Sundays and public holidays (past and future weekday calendar_dates exception_type=1),
+	// and must return 0 weekday departures with calendarExpired=false.
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"TUS,TUS Sabadell,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R_F1,TUS,F1,Festius F1,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Can Rull,41.55,2.09,0,\n" +
+			"S2,Centre,41.54,2.10,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"R_F1,SVC_HOL,T_H1,Centre,0\n" +
+			"R_F1,SVC_HOL,T_H2,Centre,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_H1,08:00:00,08:00:00,S1,1\n" +
+			"T_H1,08:20:00,08:20:00,S2,2\n" +
+			"T_H2,09:00:00,09:00:00,S1,1\n" +
+			"T_H2,09:20:00,09:20:00,S2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_HOL,0,0,0,0,0,0,1,20260101,20270104\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"SVC_HOL,20261012,1\n" + // Past Monday public holiday
+			"SVC_HOL,20261208,1\n" + // Past Tuesday public holiday
+			"SVC_HOL,20261225,1\n", // Future Friday public holiday (Christmas)
+	}
+	importTestTimetableInDir(t, tmpDir, tusSabadellAgencyID, feed)
+
+	op := &rtCatalogOp{
+		AgencyID: tusSabadellAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "F1", Name: "Festius F1"}},
+		Profiles: map[string]*rtLineProfile{
+			"F1": {
+				Code: "F1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Centre",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Can Rull"}, {ID: "S2", Name: "Centre"}},
+				}},
+			},
+		},
+	}
+
+	thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+	out := buildRailLineSchedule(context.Background(), tusSabadellOperator, op, "F1", "", thu)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule(F1) returned nil")
+	}
+	if out.Get("calendarExpired") != false {
+		t.Fatalf("F1 calendarExpired = %v, want false", out.Get("calendarExpired"))
+	}
+	days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+	if days.Get("weekday").(*Obj).Num("count") != 0 {
+		t.Fatalf("F1 weekday count = %v, want 0 (must not backfill from holiday calendar_dates)", days.Get("weekday").(*Obj).Num("count"))
+	}
+	if days.Get("saturday").(*Obj).Num("count") != 0 {
+		t.Fatalf("F1 saturday count = %v, want 0", days.Get("saturday").(*Obj).Num("count"))
+	}
+	if days.Get("sunday").(*Obj).Num("count") != 2 {
+		t.Fatalf("F1 sunday count = %v, want 2", days.Get("sunday").(*Obj).Num("count"))
+	}
+}
+
+func TestBuildRailLineScheduleSaturdayOnlyRouteWithPastSundayHoliday(t *testing.T) {
+	// Models atm_urban:VAL-L1diss and VAL-L2diss on an active feed ending 2028-01-01:
+	// Saturday-only route with a past Sunday holiday exception_type=1 must return
+	// 0 Sunday departures and calendarExpired=false.
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"ATM,ATM Urban,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"VAL-L1diss,ATM,VAL-L1diss,Valls L1 Dissabtes,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Estació,41.28,1.25,0,\n" +
+			"S2,Hospital,41.29,1.26,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"VAL-L1diss,SVC_SAT,T_S1,Hospital,0\n" +
+			"VAL-L1diss,SVC_SAT,T_S2,Hospital,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_S1,09:00:00,09:00:00,S1,1\n" +
+			"T_S1,09:15:00,09:15:00,S2,2\n" +
+			"T_S2,11:00:00,11:00:00,S1,1\n" +
+			"T_S2,11:15:00,11:15:00,S2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_SAT,0,0,0,0,0,1,0,20260101,20280101\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"SVC_SAT,20261206,1\n", // Past Sunday public holiday
+	}
+	importTestTimetableInDir(t, tmpDir, atmUrbanAgencyID, feed)
+
+	op := &rtCatalogOp{
+		AgencyID: atmUrbanAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "VAL-L1diss", Name: "Valls L1 Dissabtes"}},
+		Profiles: map[string]*rtLineProfile{
+			"VAL-L1diss": {
+				Code: "VAL-L1diss",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Hospital",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Estació"}, {ID: "S2", Name: "Hospital"}},
+				}},
+			},
+		},
+	}
+
+	thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+	out := buildRailLineSchedule(context.Background(), atmUrbanOperator, op, "VAL-L1diss", "", thu)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule(VAL-L1diss) returned nil")
+	}
+	if out.Get("calendarExpired") != false {
+		t.Fatalf("VAL-L1diss calendarExpired = %v, want false", out.Get("calendarExpired"))
+	}
+	days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+	if days.Get("weekday").(*Obj).Num("count") != 0 {
+		t.Fatalf("VAL-L1diss weekday count = %v, want 0", days.Get("weekday").(*Obj).Num("count"))
+	}
+	if days.Get("saturday").(*Obj).Num("count") != 2 {
+		t.Fatalf("VAL-L1diss saturday count = %v, want 2", days.Get("saturday").(*Obj).Num("count"))
+	}
+	if days.Get("sunday").(*Obj).Num("count") != 0 {
+		t.Fatalf("VAL-L1diss sunday count = %v, want 0 (must not backfill from past Sunday holiday)", days.Get("sunday").(*Obj).Num("count"))
+	}
 }

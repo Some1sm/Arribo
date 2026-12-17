@@ -318,7 +318,9 @@ func startMoventisPoller() (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		p.run(ctx)
+		recoverRun("Moventis", func() {
+			p.run(ctx)
+		})
 	}()
 	movLive.Store(p)
 	log.Printf("[Moventis] following %d lines (ARRIBO_MOVENTIS=1)", len(ids))
@@ -348,15 +350,18 @@ var errMovRateLimited = errors.New("rate limited by the site (HTTP 429)")
 // Each scheduled slot carries a small random jitter (movGapJitterMs) so the
 // request pattern is not a metronome; it never falls below the crawl delay.
 func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
-	p.mu.Lock()
-	now := time.Now()
-	nextAt := now
-	if p.until.After(nextAt) {
-		nextAt = p.until
-	}
-	wait := nextAt.Sub(now)
-	p.until = nextAt.Add(p.effectiveGapLocked())
-	p.mu.Unlock()
+	var wait time.Duration
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		now := time.Now()
+		nextAt := now
+		if p.until.After(nextAt) {
+			nextAt = p.until
+		}
+		wait = nextAt.Sub(now)
+		p.until = nextAt.Add(p.effectiveGapLocked())
+	}()
 	if wait > 0 {
 		select {
 		case <-ctx.Done():
@@ -383,18 +388,25 @@ func (p *movPoller) effectiveGapLocked() time.Duration {
 // requests 800 ms apart.
 func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, error) {
 	const interactiveGap = 800 * time.Millisecond
-	p.mu.Lock()
-	if time.Now().Before(p.throttledUntil) {
-		p.mu.Unlock()
+	var wait time.Duration
+	throttled := false
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if time.Now().Before(p.throttledUntil) {
+			throttled = true
+			return
+		}
+		wait = time.Until(p.interactiveUntil)
+		nextAt := time.Now()
+		if wait > 0 {
+			nextAt = nextAt.Add(wait)
+		}
+		p.interactiveUntil = nextAt.Add(interactiveGap)
+	}()
+	if throttled {
 		return nil, errMovThrottled
 	}
-	wait := time.Until(p.interactiveUntil)
-	nextAt := time.Now()
-	if wait > 0 {
-		nextAt = nextAt.Add(wait)
-	}
-	p.interactiveUntil = nextAt.Add(interactiveGap)
-	p.mu.Unlock()
 	if wait > 0 {
 		select {
 		case <-ctx.Done():
@@ -435,14 +447,16 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 	resp, err := cli.Do(req)
 	guard := p.backoffGuard()
 	now := guard.now()
-	p.mu.Lock()
-	p.stats.Requests++
-	if updateMinGap {
-		if end := now.Add(p.effectiveGapLocked()); end.After(p.until) {
-			p.until = end
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.stats.Requests++
+		if updateMinGap {
+			if end := now.Add(p.effectiveGapLocked()); end.After(p.until) {
+				p.until = end
+			}
 		}
-	}
-	p.mu.Unlock()
+	}()
 	if err != nil {
 		return nil, err
 	}
@@ -457,15 +471,17 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 		raHeader := resp.Header.Get("Retry-After")
 		ra, hasRA := parseRetryAfter(raHeader, now, movBackoffMax)
 		wait := guard.recordFailureWithRetryAfter(backoffKey, resp.StatusCode, ra, hasRA, movCfg)
-		p.mu.Lock()
-		until := now.Add(wait)
-		if until.After(p.until) {
-			p.until = until
-		}
-		if until.After(p.throttledUntil) {
-			p.throttledUntil = until
-		}
-		p.mu.Unlock()
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			until := now.Add(wait)
+			if until.After(p.until) {
+				p.until = until
+			}
+			if until.After(p.throttledUntil) {
+				p.throttledUntil = until
+			}
+		}()
 		return nil, fmt.Errorf("%w: %w", errMovRateLimited, &upstreamHTTPError{
 			StatusCode: resp.StatusCode,
 			RetryAfter: ra,
@@ -476,11 +492,13 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 		raHeader := resp.Header.Get("Retry-After")
 		ra, hasRA := parseRetryAfter(raHeader, now, movBackoffMax)
 		wait := guard.recordFailureWithRetryAfter(backoffKey, resp.StatusCode, ra, hasRA, movCfg)
-		p.mu.Lock()
-		if until := now.Add(wait); until.After(p.until) {
-			p.until = until
-		}
-		p.mu.Unlock()
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if until := now.Add(wait); until.After(p.until) {
+				p.until = until
+			}
+		}()
 		return nil, &upstreamHTTPError{
 			StatusCode: resp.StatusCode,
 			RetryAfter: ra,
@@ -1529,7 +1547,7 @@ func (s *movStatic) routeFor(lineID, stopID int, dest string) (movRoute, bool) {
 }
 
 func (p *movPoller) run(ctx context.Context) {
-	static := p.loadCache()
+	var static *movStatic
 	// enriched is the last static given the Generalitat shapes (gencatEnrich
 	// makes a new value, so a changed static is noticed by its pointer).
 	var enriched *movStatic
@@ -1539,59 +1557,87 @@ func (p *movPoller) run(ctx context.Context) {
 			enriched = static
 		}
 	}
-	enrich()
-	if static != nil {
-		// The cached lines are listed at once, also while a refresh runs.
-		p.mu.Lock()
-		p.static = static
-		p.mu.Unlock()
-		static.publishCatalog(p.lineIDs)
-	}
-	p.publish(time.Now())
-	cycle := 0
-	for ctx.Err() == nil {
-		if static == nil || time.Since(static.FetchedAt) > movStaticMaxAge || movStaticMissingLines(static, p.lineIDs) {
-			fresh, err := p.refreshStatic(ctx, static)
-			switch {
-			case err == nil:
-				static = fresh
-				p.saveCache(static)
-			case errors.Is(err, errMovThrottled):
-				p.throttled()
-			case ctx.Err() == nil:
-				p.failed(err)
-			}
-			p.publish(time.Now())
-			if static == nil {
-				if !movSleep(ctx, movBackoffMin) {
-					return
-				}
-				continue
-			}
-		}
+	recoverRun("Moventis:init", func() {
+		static = p.loadCache()
 		enrich()
 		if static != nil {
-			static = p.retryMissing(ctx, static)
-			enrich()
+			// The cached lines are listed at once, also while a refresh runs.
+			func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.static = static
+			}()
+			static.publishCatalog(p.lineIDs)
 		}
-		p.mu.Lock()
-		p.static = static
-		p.mu.Unlock()
-		static.publishCatalog(p.lineIDs)
 		p.publish(time.Now())
-		samples := movSamples(static, p.lineIDs)
-		p.mu.Lock()
-		p.stats.SampledStops = len(samples)
-		p.stats.CycleStarted = time.Now()
-		p.mu.Unlock()
-		if len(samples) == 0 {
-			if !movSleep(ctx, movBackoffMax) {
+	})
+	cycle := 0
+	for ctx.Err() == nil {
+		var samples []movSample
+		var needSleep time.Duration
+		panicked := recoverRun("Moventis:cycle", func() {
+			if static == nil || time.Since(static.FetchedAt) > movStaticMaxAge || movStaticMissingLines(static, p.lineIDs) {
+				fresh, err := p.refreshStatic(ctx, static)
+				switch {
+				case err == nil:
+					static = fresh
+					p.saveCache(static)
+				case errors.Is(err, errMovThrottled):
+					p.throttled()
+				case ctx.Err() == nil:
+					p.failed(err)
+				}
+				p.publish(time.Now())
+				if static == nil {
+					needSleep = movBackoffMin
+					return
+				}
+			}
+			enrich()
+			if static != nil {
+				static = p.retryMissing(ctx, static)
+				enrich()
+			}
+			func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.static = static
+			}()
+			static.publishCatalog(p.lineIDs)
+			p.publish(time.Now())
+			samples = movSamples(static, p.lineIDs)
+			func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.stats.SampledStops = len(samples)
+				p.stats.CycleStarted = time.Now()
+			}()
+			if len(samples) == 0 {
+				needSleep = movBackoffMax
+			}
+		})
+		if panicked {
+			if !movSleep(ctx, movBackoffMin) {
+				return
+			}
+			continue
+		}
+		if needSleep > 0 {
+			if !movSleep(ctx, needSleep) {
 				return
 			}
 			continue
 		}
 		start := time.Now()
-		stopLines := movStopLines(static, p.lineIDs)
+		var stopLines map[int][]int
+		if recoverRun("Moventis:stopLines", func() {
+			stopLines = movStopLines(static, p.lineIDs)
+		}) {
+			if !movSleep(ctx, movBackoffMin) {
+				return
+			}
+			continue
+		}
 		asked, skipped := 0, 0
 		for _, sm := range samples {
 			if ctx.Err() != nil {
@@ -1603,45 +1649,55 @@ func (p *movPoller) run(ctx context.Context) {
 				skipped++
 				continue
 			}
-			p.mu.Lock()
-			obs, seenBefore := p.obs[sm.StopID]
-			p.mu.Unlock()
+			var obs movStopObs
+			var seenBefore bool
+			func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				obs, seenBefore = p.obs[sm.StopID]
+			}()
 			if now := time.Now(); !movShouldAsk(now, obs, seenBefore, stopLines[sm.StopID], movDueFunc(sm.StopID, now)) {
 				skipped++
 				continue
 			}
 			asked++
-			body, err := p.get(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", sm.StopID, sm.LineID))
-			if err != nil {
-				if errors.Is(err, errMovRateLimited) {
-					p.throttled()
-				} else if ctx.Err() == nil {
-					p.failed(err)
+			recoverRun("Moventis:stop", func() {
+				body, err := p.get(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", sm.StopID, sm.LineID))
+				if err != nil {
+					if errors.Is(err, errMovRateLimited) {
+						p.throttled()
+					} else if ctx.Err() == nil {
+						p.failed(err)
+					}
+					return
 				}
-				continue
-			}
-			etas, err := parseMovStopTimes(body)
-			if errors.Is(err, errMovThrottled) {
-				p.throttled()
-				continue
-			}
-			if err != nil {
-				p.failed(err)
-				continue
-			}
-			p.ok()
-			p.record(static, sm.StopID, etas, time.Now())
-			p.publish(time.Now())
+				etas, err := parseMovStopTimes(body)
+				if errors.Is(err, errMovThrottled) {
+					p.throttled()
+					return
+				}
+				if err != nil {
+					p.failed(err)
+					return
+				}
+				p.ok()
+				p.record(static, sm.StopID, etas, time.Now())
+				p.publish(time.Now())
+			})
 		}
-		p.mu.Lock()
-		p.stats.LastCycleSec = math.Round(time.Since(start).Seconds())
-		p.stats.AskedStops, p.stats.SkippedStops = asked, skipped
-		p.mu.Unlock()
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.stats.LastCycleSec = math.Round(time.Since(start).Seconds())
+			p.stats.AskedStops, p.stats.SkippedStops = asked, skipped
+		}()
 		cycle++
 		if asked == 0 && !movSleep(ctx, movBackoffMin) {
 			return // nothing due: do not spin
 		}
-		static = p.retryMissing(ctx, static)
+		recoverRun("Moventis:retryMissing", func() {
+			static = p.retryMissing(ctx, static)
+		})
 	}
 }
 

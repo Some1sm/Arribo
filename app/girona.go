@@ -244,34 +244,56 @@ const gironaNegTTL = 15 * time.Second
 func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now time.Time) ([]gironaArrival, time.Time, bool) {
 	key := lineNum + "|" + dirWord + "|" + stopID
 	for {
-		gironaCache.mu.Lock()
-		if e, hit := gironaCache.entries[key]; hit && now.Sub(e.at) <= gironaCacheTTL {
-			arr, at := e.arrivals, e.at
-			gironaCache.mu.Unlock()
-			return arr, at, true
-		}
-		if until, neg := gironaCache.negUntil[key]; neg && now.Before(until) {
-			gironaCache.mu.Unlock()
+		var hitArr []gironaArrival
+		var hitAt time.Time
+		var waitCh chan struct{}
+		var ownCh chan struct{}
+		var status int // 1=hit, 2=neg, 3=busy, 4=own
+		func() {
+			gironaCache.mu.Lock()
+			defer gironaCache.mu.Unlock()
+			if e, hit := gironaCache.entries[key]; hit && now.Sub(e.at) <= gironaCacheTTL {
+				hitArr, hitAt, status = e.arrivals, e.at, 1
+				return
+			}
+			if until, neg := gironaCache.negUntil[key]; neg {
+				if now.Before(until) {
+					status = 2
+					return
+				}
+				delete(gironaCache.negUntil, key)
+			}
+			if ch, busy := gironaCache.inflight[key]; busy {
+				waitCh, status = ch, 3
+				return
+			}
+			ownCh = make(chan struct{})
+			gironaCache.inflight[key] = ownCh
+			status = 4
+		}()
+		switch status {
+		case 1:
+			return hitArr, hitAt, true
+		case 2:
 			return nil, time.Time{}, false
-		}
-		if ch, busy := gironaCache.inflight[key]; busy {
-			gironaCache.mu.Unlock()
+		case 3:
 			select {
-			case <-ch:
+			case <-waitCh:
 				continue
 			case <-ctx.Done():
 				return nil, time.Time{}, false
 			}
+		case 4:
+			ch := ownCh
+			defer func() {
+				func() {
+					gironaCache.mu.Lock()
+					defer gironaCache.mu.Unlock()
+					delete(gironaCache.inflight, key)
+				}()
+				close(ch)
+			}()
 		}
-		ch := make(chan struct{})
-		gironaCache.inflight[key] = ch
-		gironaCache.mu.Unlock()
-		defer func() {
-			gironaCache.mu.Lock()
-			delete(gironaCache.inflight, key)
-			gironaCache.mu.Unlock()
-			close(ch)
-		}()
 		break
 	}
 
@@ -293,9 +315,11 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	req.Header.Set("Referer", gironaAppBusReferer)
 	res, err := rtHTTP.Do(req)
 	if err != nil {
-		gironaCache.mu.Lock()
-		gironaCache.negUntil[key] = now.Add(gironaNegTTL)
-		gironaCache.mu.Unlock()
+		func() {
+			gironaCache.mu.Lock()
+			defer gironaCache.mu.Unlock()
+			setNegUntil(gironaCache.negUntil, key, now.Add(gironaNegTTL), now, gironaCacheMaxEntries)
+		}()
 		return nil, time.Time{}, false
 	}
 	defer res.Body.Close()
@@ -308,9 +332,11 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 		}); retryable && delay > neg {
 			neg = delay
 		}
-		gironaCache.mu.Lock()
-		gironaCache.negUntil[key] = now.Add(neg)
-		gironaCache.mu.Unlock()
+		func() {
+			gironaCache.mu.Lock()
+			defer gironaCache.mu.Unlock()
+			setNegUntil(gironaCache.negUntil, key, now.Add(neg), now, gironaCacheMaxEntries)
+		}()
 		return nil, time.Time{}, false
 	}
 	upstreamGuard.recordSuccess(backoffKey)
@@ -326,30 +352,32 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	if err != nil {
 		return nil, time.Time{}, false
 	}
-	gironaCache.mu.Lock()
-	delete(gironaCache.negUntil, key)
-	if len(gironaCache.entries) >= gironaCacheMaxEntries {
-		for k, v := range gironaCache.entries {
-			if now.Sub(v.at) > gironaCacheTTL {
-				delete(gironaCache.entries, k)
-			}
-		}
+	func() {
+		gironaCache.mu.Lock()
+		defer gironaCache.mu.Unlock()
+		delete(gironaCache.negUntil, key)
 		if len(gironaCache.entries) >= gironaCacheMaxEntries {
-			var oldestKey string
-			var oldestAt time.Time
-			first := true
 			for k, v := range gironaCache.entries {
-				if first || v.at.Before(oldestAt) {
-					oldestKey, oldestAt, first = k, v.at, false
+				if now.Sub(v.at) > gironaCacheTTL {
+					delete(gironaCache.entries, k)
 				}
 			}
-			if !first {
-				delete(gironaCache.entries, oldestKey)
+			if len(gironaCache.entries) >= gironaCacheMaxEntries {
+				var oldestKey string
+				var oldestAt time.Time
+				first := true
+				for k, v := range gironaCache.entries {
+					if first || v.at.Before(oldestAt) {
+						oldestKey, oldestAt, first = k, v.at, false
+					}
+				}
+				if !first {
+					delete(gironaCache.entries, oldestKey)
+				}
 			}
 		}
-	}
-	gironaCache.entries[key] = gironaCacheEntry{at: now, arrivals: arr}
-	gironaCache.mu.Unlock()
+		gironaCache.entries[key] = gironaCacheEntry{at: now, arrivals: arr}
+	}()
 	return arr, now, true
 }
 
@@ -386,9 +414,11 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			wg.Add(1)
 			go func(idx int, dirWord string) {
 				defer wg.Done()
-				if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirWord, codi, now); ok {
-					results[idx] = arr
-				}
+				recoverRun("Girona:liveDepartures", func() {
+					if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirWord, codi, now); ok {
+						results[idx] = arr
+					}
+				})
 			}(i, d)
 		}
 		wg.Wait()
@@ -652,13 +682,16 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 		return []any{}
 	}
 	cacheKey := agencyID + "\x00" + strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	gironaLineCache.mu.Lock()
-	if e, hit := gironaLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= gironaCacheTTL {
-		out := append([]any(nil), e.buses...)
-		gironaLineCache.mu.Unlock()
+	if out, hit := func() ([]any, bool) {
+		gironaLineCache.mu.Lock()
+		defer gironaLineCache.mu.Unlock()
+		if e, ok := gironaLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= gironaCacheTTL {
+			return append([]any(nil), e.buses...), true
+		}
+		return nil, false
+	}(); hit {
 		return out
 	}
-	gironaLineCache.mu.Unlock()
 
 	var route rtRoute
 	for _, r := range op.Lines {
@@ -711,19 +744,21 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 		wg.Add(1)
 		go func(item reqItem) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
-			arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
-			if !ok || len(arr) == 0 {
-				return
-			}
-			smu.Lock()
-			samples[item.dirStr+"\x00"+item.stopID] = arr
-			smu.Unlock()
+			recoverRun("Girona:busLineBuses", func() {
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
+				if !ok || len(arr) == 0 {
+					return
+				}
+				smu.Lock()
+				defer smu.Unlock()
+				samples[item.dirStr+"\x00"+item.stopID] = arr
+			})
 		}(r)
 	}
 	wg.Wait()
@@ -748,19 +783,21 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 		}
 	}
 
-	gironaLineCache.mu.Lock()
-	if len(gironaLineCache.entries) >= gironaLineCacheMax {
-		for k, v := range gironaLineCache.entries {
-			if now.Sub(v.at) > gironaCacheTTL {
-				delete(gironaLineCache.entries, k)
+	func() {
+		gironaLineCache.mu.Lock()
+		defer gironaLineCache.mu.Unlock()
+		if len(gironaLineCache.entries) >= gironaLineCacheMax {
+			for k, v := range gironaLineCache.entries {
+				if now.Sub(v.at) > gironaCacheTTL {
+					delete(gironaLineCache.entries, k)
+				}
+			}
+			if len(gironaLineCache.entries) >= gironaLineCacheMax {
+				gironaLineCache.entries = map[string]gironaLineCacheEntry{}
 			}
 		}
-		if len(gironaLineCache.entries) >= gironaLineCacheMax {
-			gironaLineCache.entries = map[string]gironaLineCacheEntry{}
-		}
-	}
-	gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
-	gironaLineCache.mu.Unlock()
+		gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+	}()
 
 	return buses
 }
@@ -812,56 +849,60 @@ func startGironaPoller() (stop func()) {
 		case <-time.After(8 * time.Second):
 		}
 		for {
-			type pollTarget struct {
-				agencyID string
-				op       *rtCatalogOp
-				code     string
-			}
-			var targets []pollTarget
-			if v, ok := rtCatalog.Load(gironaAgencyID); ok {
-				op := v.(*rtCatalogOp)
-				for _, line := range op.Lines {
-					if isGironaAppBusLine(gironaAgencyID, line.Code) {
-						targets = append(targets, pollTarget{agencyID: gironaAgencyID, op: op, code: line.Code})
+			if recoverRun("Girona", func() {
+				type pollTarget struct {
+					agencyID string
+					op       *rtCatalogOp
+					code     string
+				}
+				var targets []pollTarget
+				if v, ok := rtCatalog.Load(gironaAgencyID); ok {
+					op := v.(*rtCatalogOp)
+					for _, line := range op.Lines {
+						if isGironaAppBusLine(gironaAgencyID, line.Code) {
+							targets = append(targets, pollTarget{agencyID: gironaAgencyID, op: op, code: line.Code})
+						}
 					}
 				}
-			}
-			if v, ok := rtCatalog.Load(gencatBusAgencyID); ok {
-				op := v.(*rtCatalogOp)
-				for _, line := range op.Lines {
-					if isGironaAppBusLine(gencatBusAgencyID, line.Code) {
-						targets = append(targets, pollTarget{agencyID: gencatBusAgencyID, op: op, code: line.Code})
+				if v, ok := rtCatalog.Load(gencatBusAgencyID); ok {
+					op := v.(*rtCatalogOp)
+					for _, line := range op.Lines {
+						if isGironaAppBusLine(gencatBusAgencyID, line.Code) {
+							targets = append(targets, pollTarget{agencyID: gencatBusAgencyID, op: op, code: line.Code})
+						}
 					}
 				}
-			}
-			if len(targets) > 0 {
-				t := targets[idx%len(targets)]
-				idx++
-				pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
-				raw := gironaBusLineBuses(pctx, t.agencyID, t.op, t.code, "both", time.Now())
-				pcancel()
-				now := time.Now()
-				objs := make([]*Obj, 0, len(raw))
-				for _, item := range raw {
-					if o, _ := item.(*Obj); o != nil {
-						objs = append(objs, o)
+				if len(targets) > 0 {
+					t := targets[idx%len(targets)]
+					idx++
+					pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
+					defer pcancel()
+					raw := gironaBusLineBuses(pctx, t.agencyID, t.op, t.code, "both", time.Now())
+					now := time.Now()
+					objs := make([]*Obj, 0, len(raw))
+					for _, item := range raw {
+						if o, _ := item.(*Obj); o != nil {
+							objs = append(objs, o)
+						}
+					}
+					key := t.agencyID + ":" + t.code
+					byLine[key] = struct {
+						at    time.Time
+						buses []*Obj
+					}{at: now, buses: objs}
+					publish(now)
+					if len(objs) == 0 {
+						errStreak++
+						if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
+							lastErrLog = now
+							log.Printf("[Girona] %d consecutive empty line polls (latest: %s)", errStreak, key)
+						}
+					} else {
+						errStreak = 0
 					}
 				}
-				key := t.agencyID + ":" + t.code
-				byLine[key] = struct {
-					at    time.Time
-					buses []*Obj
-				}{at: now, buses: objs}
-				publish(now)
-				if len(objs) == 0 {
-					errStreak++
-					if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
-						lastErrLog = now
-						log.Printf("[Girona] %d consecutive empty line polls (latest: %s)", errStreak, key)
-					}
-				} else {
-					errStreak = 0
-				}
+			}) {
+				errStreak++
 			}
 			wait := gironaPollStep
 			if errStreak >= 5 {
@@ -901,4 +942,14 @@ func gironaAllVehicles(now time.Time, box *trainBox) []any {
 		out = append(out, o)
 	}
 	return out
+}
+
+// gironaVehicleCounts counts active TMG Girona buses directly from the atomic
+// snapshot without allocating an intermediate []any slice.
+func gironaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	snap := gironaFleetLive.Load()
+	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > gironaLineMaxAge {
+		return feedVehicleCounts{}
+	}
+	return countSnapshotVehicles(snap.vehicles, box)
 }

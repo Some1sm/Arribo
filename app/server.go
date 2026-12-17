@@ -1402,6 +1402,7 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/mataro/line/:lineId"), s.hMataroLine)
 	s.get(p("/api/mataro/target-eta"), s.hMataroTargetEta)
 	s.get(p("/api/mataro/stop/:stopId/departures"), s.hMataroStopDepartures)
+	s.get(p("/api/mataro/stops/departures"), s.hMataroStopsDepartures)
 	s.get(p("/api/mataro/stops/nearby", "/api/mataro/nearby", "/api/stops/nearby"), s.hNearby)
 	s.get(p("/api/hub/connections"), s.hHubConnections)
 	s.get(p("/api/mataro/plan", "/api/plan"), s.hPlan)
@@ -1666,25 +1667,25 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 	holidayCoverage := getHolidayCoverage(nowI)
 
 	ids := mataroAgency.LineIDs
-	chans := make([]chan *Obj, len(ids))
+	chans := make([]chan *fleetSummaryResult, len(ids))
 	deadline := time.Now().Add(3 * time.Second)
 	for i, id := range ids {
-		ch := make(chan *Obj, 1)
+		ch := make(chan *fleetSummaryResult, 1)
 		chans[i] = ch
 		id := id
 		s.w.spawn(func() {
-			var d *Obj
-			_ = tryJS(func() { d = s.w.tracker.getLineDetails(id, "both", nil) })
-			ch <- d
+			var sum *fleetSummaryResult
+			_ = tryJS(func() { sum = s.w.tracker.getFleetSummary(id, "both", nil) })
+			ch <- sum
 		})
 	}
-	details := make([]*Obj, len(ids))
+	summaries := make([]*fleetSummaryResult, len(ids))
 	s.w.await(func() {
 		for i, ch := range chans {
 			t := time.NewTimer(time.Until(deadline))
 			select {
-			case d := <-ch:
-				details[i] = d
+			case sum := <-ch:
+				summaries[i] = sum
 			case <-t.C:
 			}
 			t.Stop()
@@ -1696,8 +1697,8 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 	complete := true
 	for i, id := range ids {
 		var fs any = Undefined
-		if details[i] != nil {
-			fs = details[i].Get("fleetStatus")
+		if summaries[i] != nil && summaries[i].fleetStatus != nil {
+			fs = summaries[i].fleetStatus
 		}
 		if !truthy(fs) {
 			complete = false
@@ -2016,10 +2017,8 @@ func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
 				defer wg.Done()
 				slotErrs[i] = tryJS(func() {
 					buses := []any{}
-					if data := target.res.Tracker.getLineDetails(target.res.LineID, "both", nil); data != nil {
-						if arr, ok := data.Get("activeBuses").([]any); ok {
-							buses = mapStandardize(arr)
-						}
+					if summary := target.res.Tracker.getFleetSummary(target.res.LineID, "both", nil); summary != nil && summary.activeBuses != nil {
+						buses = mapStandardize(summary.activeBuses)
 					}
 					slots[i] = O("id", target.id, "code", target.code, "activeBuses", buses)
 				})
@@ -2270,6 +2269,58 @@ func (s *Server) hMataroStopDepartures(q *xreq, res *xres) error {
 	lineID := or(qv(q, "lineId"), "")
 	err := tryJS(func() {
 		res.json(O("success", true, "data", s.w.tracker.getStopDepartures(stopID, lineID, Undefined, nil)))
+	})
+	if err != nil {
+		s.handleRouteError(q, res, err)
+	}
+	return nil
+}
+
+func parseBatchStopIDs(raw any) []string {
+	var parts []string
+	switch v := raw.(type) {
+	case string:
+		parts = strings.Split(v, ",")
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				parts = append(parts, strings.Split(s, ",")...)
+			}
+		}
+	default:
+		return nil
+	}
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		id := strings.TrimSpace(p)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func (s *Server) hMataroStopsDepartures(q *xreq, res *xres) error {
+	stopIDs := parseBatchStopIDs(qv(q, "stopIds"))
+	if len(stopIDs) == 0 {
+		res.status = 400
+		res.json(O("success", false, "error", `Query parameter "stopIds" must include at least one stop ID.`))
+		return nil
+	}
+	if len(stopIDs) > maxBatchStopDepartures {
+		res.status = 400
+		res.json(O("success", false, "error", `Query parameter "stopIds" cannot exceed 50 unique stop IDs.`))
+		return nil
+	}
+	lineID := or(qv(q, "lineId"), "")
+	err := tryJS(func() {
+		res.json(O("success", true, "data", s.w.tracker.getMultiStopDepartures(stopIDs, lineID, nil)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)

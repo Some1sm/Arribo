@@ -47,6 +47,7 @@
     .plan-results-area {
       flex: 1;
       overflow-y: auto;
+      scroll-padding-top: var(--space-5);
       padding: 1rem;
       display: flex;
       flex-direction: column;
@@ -90,9 +91,9 @@
     }
 
     .plan-preset-chip:hover {
-      background: rgba(14, 165, 233, 0.2);
-      color: #38bdf8;
-      border-color: rgba(14, 165, 233, 0.4);
+      background: var(--status-scheduled-tint);
+      color: var(--status-scheduled);
+      border-color: var(--status-scheduled);
     }
 
     .plan-itinerary-active {
@@ -287,9 +288,9 @@
       }
 
       .btn-trip-edit {
-        background: rgba(14, 165, 233, 0.18);
-        border: 1px solid rgba(56, 189, 248, 0.35);
-        color: #38bdf8;
+        background: var(--status-scheduled-tint);
+        border: 1px solid var(--status-scheduled);
+        color: var(--status-scheduled);
         border-radius: 8px;
         padding: 4px 8px;
         font-size: 0.75rem;
@@ -412,9 +413,9 @@
 }
 
 .plan-pref-pill.active {
-  background: rgba(14, 165, 233, 0.15);
-  border-color: #38bdf8;
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
+  color: var(--status-scheduled);
   font-weight: 700;
 }
 
@@ -558,7 +559,7 @@
 .nav-guide-badge {
   font-size: 0.82rem;
   font-weight: 700;
-  color: #38bdf8;
+  color: var(--status-scheduled);
 }
 
 .nav-guide-step-counter {

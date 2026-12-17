@@ -505,18 +505,14 @@ func (d *IngestionDaemon) pollLine(lID string) {
 			log.Printf("[IngestionDaemon] line %s poll error: %v", lID, r)
 		}
 	}()
-	details := d.w.tracker.getLineDetails(lID, "both", nil)
+	summary := d.w.tracker.getFleetSummary(lID, "both", nil)
 	if d.stopping.Load() {
 		return
 	}
-	if details == nil {
+	if summary == nil || summary.activeBuses == nil {
 		return
 	}
-	buses, ok := details.Get("activeBuses").([]any)
-	if !ok {
-		return
-	}
-	for _, raw := range buses {
+	for _, raw := range summary.activeBuses {
 		b, _ := raw.(*Obj)
 		if b == nil {
 			continue

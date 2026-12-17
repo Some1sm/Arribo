@@ -150,7 +150,8 @@ class NetworkMap extends TransitMap {
     // groups rather than a rebuild of the whole map.
     this.lineLayers = new Map();       // code -> { routes, stops, arrows }
     this.lineCatalog = [];
-    this.busesByLine = new Map();      // code -> Map(markerKey -> bus)
+    this.busesByLine = new Map();      // code -> array of buses
+    this.busKeysByLine = new Map();    // code -> Set(markerKey)
     this.lineFilter = 'all';
     // createDirectionalArrows() pushes into this; TransitMap only initialises it
     // inside renderStops(), which this map never calls.
@@ -1011,7 +1012,7 @@ class NetworkMap extends TransitMap {
     // Bus markers are added/removed individually: they already live in one
     // shared group, and a bus that is filtered out must not stay clickable.
     for (const [key, obj] of this.busMarkersMap.entries()) {
-      const code = String(key).split('|')[0];
+      const code = obj.lineCode || String(key).split('|')[0];
       const visible = this.isLineVisible(code);
       const attached = this.busLayer.hasLayer(obj.marker);
       if (visible && !attached) this.busLayer.addLayer(obj.marker);
@@ -1102,11 +1103,52 @@ class NetworkMap extends TransitMap {
     }
   }
 
+  /** Centralized marker insert so busMarkersMap and busKeysByLine stay in sync. */
+  _setBusMarker(code, key, entry) {
+    const lineCode = canonicalLineCode(code) || String(code || '').trim();
+    entry.lineCode = lineCode;
+    this.busMarkersMap.set(key, entry);
+    if (!this.busKeysByLine) this.busKeysByLine = new Map();
+    let keys = this.busKeysByLine.get(lineCode);
+    if (!keys) {
+      keys = new Set();
+      this.busKeysByLine.set(lineCode, keys);
+    }
+    keys.add(key);
+  }
+
+  /** Centralized marker delete so busLayer, busMarkersMap, and busKeysByLine stay in sync. */
+  _deleteBusMarker(key, code = null) {
+    const existing = this.busMarkersMap.get(key);
+    if (existing?.marker && this.busLayer) {
+      this.busLayer.removeLayer(existing.marker);
+    }
+    this.busMarkersMap.delete(key);
+    const lineCode = code || existing?.lineCode || String(key).split('|')[0];
+    const keys = this.busKeysByLine?.get(lineCode);
+    if (keys) {
+      keys.delete(key);
+      if (keys.size === 0) this.busKeysByLine.delete(lineCode);
+    }
+  }
+
+  /** Centralized clear for both marker map and per-line key index. */
+  _clearBusMarkers() {
+    this.busMarkersMap.clear();
+    this.busKeysByLine?.clear();
+  }
+
+  clearAllBusMarkers() {
+    super.clearAllBusMarkers();
+    this.busKeysByLine?.clear();
+  }
+
   /** Rebuilds the Canvas marker set for a single Mataró line, matching the
    *  unified vehicleCanvas pin style used by every other operator on the map. */
   redrawLineBuses(code) {
     const geom = this.lineGeometries.get(code);
     if (!geom) return;
+    const lineCode = canonicalLineCode(code) || String(code || '').trim();
     const buses = this.busesByLine.get(code) || [];
     const now = Date.now();
     const liveKeys = new Set();
@@ -1133,9 +1175,15 @@ class NetworkMap extends TransitMap {
 
       // A bus the server found off its route stays where its GPS puts it.
       const followRoute = !bus.offRoute && targetPolyline.length > 1;
+      const existing = this.busMarkersMap.get(key);
       let snapped = { lat, lon, bearing: bus.bearing || 0 };
       if (followRoute) {
-        snapped = this.snapToPolyline(lat, lon, targetPolyline);
+        // Reuse prior segment hint only while staying on the exact same polyline;
+        // reset to -1 on direction switch (primary <-> secondary) or off-route recovery.
+        const hintIndex = (existing && existing.targetPolyline === targetPolyline && Number.isInteger(existing._segIdx))
+          ? existing._segIdx
+          : -1;
+        snapped = this.snapToPolyline(lat, lon, targetPolyline, hintIndex);
       }
 
       const isGhost = isGhostBus(bus);
@@ -1165,12 +1213,12 @@ class NetworkMap extends TransitMap {
         showLineLink: !bus.isSpecialService
       };
 
-      const existing = this.busMarkersMap.get(key);
       if (existing) {
         existing.busData = bus;
         existing.popupOpts = popupOpts;
         existing.targetLat = snapped.lat;
         existing.targetLon = snapped.lon;
+        existing._segIdx = followRoute ? (snapped.index ?? -1) : -1;
         existing.targetBearing = bearingAngle;
         existing.reportedBearing = reportedBearing;
         existing.targetPolyline = followRoute ? targetPolyline : null;
@@ -1202,6 +1250,7 @@ class NetworkMap extends TransitMap {
 
       const entry = {
         marker: null,
+        lineCode,
         busData: bus,
         popupOpts,
         isGhost,
@@ -1209,6 +1258,7 @@ class NetworkMap extends TransitMap {
         pinBg,
         targetLat: snapped.lat,
         targetLon: snapped.lon,
+        _segIdx: followRoute ? (snapped.index ?? -1) : -1,
         targetBearing: bearingAngle,
         reportedBearing,
         currentBearing: bearingAngle,
@@ -1256,16 +1306,22 @@ class NetworkMap extends TransitMap {
       });
 
       entry.marker = marker;
-      this.busMarkersMap.set(key, entry);
+      this._setBusMarker(lineCode, key, entry);
     }
 
-    // Drop markers for buses this line no longer reports.
-    for (const [key, obj] of Array.from(this.busMarkersMap.entries())) {
-      if (String(key).split('|')[0] !== code) continue;
-      if (liveKeys.has(key)) continue;
-      if (now - (obj.lastUpdated || now) <= 90000) continue;   // same 90 s hold as the single-line map
-      this.busLayer.removeLayer(obj.marker);
-      this.busMarkersMap.delete(key);
+    // Drop markers for buses this line no longer reports using the per-line key index.
+    const lineKeys = this.busKeysByLine?.get(lineCode);
+    if (lineKeys) {
+      for (const key of lineKeys) {
+        if (liveKeys.has(key)) continue;
+        const obj = this.busMarkersMap.get(key);
+        if (!obj) {
+          this._deleteBusMarker(key, lineCode);
+          continue;
+        }
+        if (now - (obj.lastUpdated || now) <= 90000) continue;   // same 90 s hold as the single-line map
+        this._deleteBusMarker(key, lineCode);
+      }
     }
   }
 
@@ -1311,7 +1367,7 @@ class NetworkMap extends TransitMap {
     this.busCanvas = null;
     this.vehicleCanvas = null;
     this.routeCanvas = null;
-    this.busMarkersMap.clear();
+    this._clearBusMarkers();
     this.trainMarkers.clear();
     this.movMarkers.clear();
     this.lineGeometries.clear();

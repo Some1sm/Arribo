@@ -102,6 +102,13 @@ func (t *rtTimetable) originSec(ctx context.Context, tripID string) (int64, bool
 	return v, v >= 0
 }
 
+// gtfsServiceDayRefDate is the reference instant of a GTFS service date in
+// Europe/Madrid: "noon minus 12 hours", which is local midnight except on
+// DST change days, where GTFS times count from it.
+func gtfsServiceDayRefDate(y int, m time.Month, d int) time.Time {
+	return time.Date(y, m, d, 12, 0, 0, 0, madrid).Add(-12 * time.Hour)
+}
+
 // gtfsServiceDayRef is the reference instant of a GTFS service date
 // (YYYYMMDD) in Europe/Madrid: "noon minus 12 hours", which is local
 // midnight except on DST change days, where GTFS times count from it.
@@ -110,8 +117,7 @@ func gtfsServiceDayRef(date string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("bad service date %q", date)
 	}
-	noon := time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, madrid)
-	return noon.Add(-12 * time.Hour), nil
+	return gtfsServiceDayRefDate(d.Year(), d.Month(), d.Day()), nil
 }
 
 // tripUpdateComputedDelay derives a delay from predicted times: at the
@@ -229,9 +235,9 @@ func (t *rtTimetable) stopName(ctx context.Context, stopID string) string {
 
 // rtRoute is one line of an imported timetable, for the line catalog.
 type rtRoute struct {
-	Code, DisplayCode, Name, Color, TextColor string
-	RouteType                                 int
-	RouteIDs                                  []string // underlying GTFS route_id(s) for cross-feed matching
+	Code, DisplayCode, Name, Color, TextColor, SubAgency string
+	RouteType                                            int
+	RouteIDs                                             []string // underlying GTFS route_id(s) for cross-feed matching
 }
 
 // displayCode returns the rider-facing badge code (DisplayCode if set, else Code).
@@ -366,10 +372,11 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 			continue
 		}
 		byCode[r.Code] = len(out)
+		r.SubAgency = strings.TrimSpace(subAgency)
 		r.Name = strings.Join(strings.Fields(r.Name), " ") // Renfe pads its names with runs of spaces
 		r.Color, r.TextColor = hex(r.Color), hex(r.TextColor)
 		if r.Color == "" {
-			r.Color = defaultRouteColor(agencyID, subAgency, r.displayCode(), r.Name)
+			r.Color = defaultRouteColor(agencyID, r.SubAgency, r.displayCode(), r.Name)
 		}
 		if rid != "" {
 			r.RouteIDs = []string{rid}

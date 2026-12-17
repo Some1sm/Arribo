@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1350,4 +1353,1081 @@ func TestRefreshMovVallesStaticAbortsOnThrottleAndRetryableErrors(t *testing.T) 
 			t.Fatalf("expected persisted cache to contain refreshed + prev routes, got %+v", disk)
 		}
 	})
+}
+
+func TestBuildRailLineScheduleMoventisVallesAndLleidaDelegation(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	gencatFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"GC,Generalitat,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R_E1,GC,e1,Barcelona - Sabadell,3\n" +
+			"R_120,GC,L0425,Lleida - L'Albagés,3\n" +
+			"R_121,GC,L0271,Lleida - El Cogul,3\n" +
+			"R_122,GC,L0756,Lleida - Torres de Segre,3\n" +
+			"R_401,GC,L0755,Alcarràs - Torres de Segre,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"GE1_1,Fabra i Puig,41.430,2.183,0,\n" +
+			"GE1_2,Sabadell,41.546,2.108,0,\n" +
+			"GL_1,Lleida Estació,41.617,0.620,0,\n" +
+			"GL_2,Destí Lleida,41.450,0.740,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"R_E1,SVC_WD,T_E1_1,Sabadell,0\n" +
+			"R_120,SVC_WD,T_120_1,L'Albagés,0\n" +
+			"R_121,SVC_WD,T_121_1,El Cogul,0\n" +
+			"R_122,SVC_WD,T_122_1,Torres de Segre,0\n" +
+			"R_401,SVC_WD,T_401_1,Torres de Segre,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_E1_1,07:15:00,07:15:00,GE1_1,1\n" +
+			"T_E1_1,07:45:00,07:45:00,GE1_2,2\n" +
+			"T_120_1,08:05:00,08:05:00,GL_1,1\n" +
+			"T_120_1,08:35:00,08:35:00,GL_2,2\n" +
+			"T_121_1,09:10:00,09:10:00,GL_1,1\n" +
+			"T_121_1,09:40:00,09:40:00,GL_2,2\n" +
+			"T_122_1,10:15:00,10:15:00,GL_1,1\n" +
+			"T_122_1,10:45:00,10:45:00,GL_2,2\n" +
+			"T_401_1,11:20:00,11:20:00,GL_1,1\n" +
+			"T_401_1,11:50:00,11:50:00,GL_2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_WD,1,1,1,1,1,0,0,20260101,20261231\n",
+	}
+	importTestTimetableInDir(t, tmpDir, gencatBusAgencyID, gencatFeed)
+
+	lleidaUrbanFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"LL,Autobusos de Lleida,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R_U1,LL,1,INTERIOR,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"LU1,Estació,41.620,0.630,0,\n" +
+			"LU2,Ricard Vinyes,41.615,0.618,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"R_U1,SVC_WD,T_U1_1,Interior,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_U1_1,06:30:00,06:30:00,LU1,1\n" +
+			"T_U1_1,06:45:00,06:45:00,LU2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_WD,1,1,1,1,1,0,0,20260101,20261231\n",
+	}
+	importTestTimetableInDir(t, tmpDir, movLleidaAgencyID, lleidaUrbanFeed)
+
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "e1", DisplayCode: "e1", Name: "Barcelona - Sabadell"},
+			{Code: "L0425", DisplayCode: "L0425", Name: "Lleida - L'Albagés"},
+			{Code: "L0271", DisplayCode: "L0271", Name: "Lleida - El Cogul"},
+			{Code: "L0756", DisplayCode: "L0756", Name: "Lleida - Torres de Segre"},
+			{Code: "L0755", DisplayCode: "L0755", Name: "Alcarràs - Torres de Segre"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"e1":    {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GE1_1", Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183}, {ID: "GE1_2", Name: "Sabadell", Lat: 41.546, Lon: 2.108}}}}},
+			"L0425": {Code: "L0425", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "L'Albagés", Lat: 41.450, Lon: 0.740}}}}},
+			"L0271": {Code: "L0271", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "El Cogul", Lat: 41.450, Lon: 0.740}}}}},
+			"L0756": {Code: "L0756", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "Torres de Segre", Lat: 41.450, Lon: 0.740}}}}},
+			"L0755": {Code: "L0755", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Alcarràs", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "Torres de Segre", Lat: 41.450, Lon: 0.740}}}}},
+		},
+	})
+
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	vallesOp := &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "e1", Name: "BARCELONA - SABADELL"},
+			{Code: "L1", Name: "SANT CUGAT L1"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"e1": {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12839", Lat: 41.430, Lon: 2.183}, {ID: "12840", Lat: 41.546, Lon: 2.108}}}}},
+			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Lat: 41.473, Lon: 2.086}}}}},
+		},
+	}
+
+	firstWeekdayTime := func(out *Obj) string {
+		dirs, _ := out.Get("directions").([]any)
+		if len(dirs) == 0 {
+			return ""
+		}
+		days, _ := dirs[0].(*Obj).Get("days").(*Obj)
+		wk, _ := days.Get("weekday").(*Obj)
+		return wk.Str("first")
+	}
+
+	e1Sched := buildRailLineSchedule(context.Background(), movVallesOperator, vallesOp, "e1", "", wed)
+	if e1Sched == nil {
+		t.Fatal("expected moventis_valles:e1 to delegate to gencat_bus timetable")
+	}
+	if got := firstWeekdayTime(e1Sched); got != "07:15" {
+		t.Fatalf("moventis_valles:e1 first weekday = %q, want 07:15", got)
+	}
+	if e1Sched.Str("source") != "gtfs_timetable" {
+		t.Fatalf("moventis_valles:e1 source = %q, want gtfs_timetable", e1Sched.Str("source"))
+	}
+
+	// Sant Cugat urban line without gencat_bus counterpart must return nil (HTTP 404).
+	if l1Sched := buildRailLineSchedule(context.Background(), movVallesOperator, vallesOp, "L1", "", wed); l1Sched != nil {
+		t.Fatalf("expected nil schedule for unmatched Sant Cugat L1, got %s", toJSON(l1Sched))
+	}
+
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "1", Name: "INTERIOR"},
+			{Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
+			{Code: "121", Name: "LLEIDA - EL COGUL"},
+			{Code: "122", Name: "LLEIDA - TORRES DE SEGRE"},
+			{Code: "401", Name: "ALCARRÀS - TORRES DE SEGRE"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"1":   {Code: "1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "LU1", Lat: 41.620, Lon: 0.630}, {ID: "LU2", Lat: 41.615, Lon: 0.618}}}}},
+			"120": {Code: "120", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55002", Lat: 41.450, Lon: 0.740}}}}},
+			"121": {Code: "121", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55003", Lat: 41.450, Lon: 0.740}}}}},
+			"122": {Code: "122", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55004", Lat: 41.450, Lon: 0.740}}}}},
+			"401": {Code: "401", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55005", Lat: 41.450, Lon: 0.740}}}}},
+		},
+	}
+
+	var lleidaOperator operatorInfo
+	for _, op := range moventisNapOperators {
+		if op.ID == movLleidaAgencyID {
+			lleidaOperator = op
+			break
+		}
+	}
+
+	// Urban Lleida line 1 stays on NAP 1579.
+	u1Sched := buildRailLineSchedule(context.Background(), lleidaOperator, lleidaOp, "1", "", wed)
+	if u1Sched == nil || firstWeekdayTime(u1Sched) != "06:30" {
+		t.Fatalf("expected urban moventis_lleida:1 to stay on NAP 1579 (06:30), got %v", u1Sched)
+	}
+
+	// All 4 Lleida interurban codes delegate to gencat_bus via gencatBusScheduleAliases.
+	for code, wantFirst := range map[string]string{
+		"120": "08:05",
+		"121": "09:10",
+		"122": "10:15",
+		"401": "11:20",
+	} {
+		out := buildRailLineSchedule(context.Background(), lleidaOperator, lleidaOp, code, "", wed)
+		if out == nil {
+			t.Fatalf("expected moventis_lleida:%s to delegate to gencat_bus", code)
+		}
+		if got := firstWeekdayTime(out); got != wantFirst {
+			t.Fatalf("moventis_lleida:%s first weekday = %q, want %q", code, got, wantFirst)
+		}
+	}
+}
+
+func TestMoventisVallesAndLleidaScheduledRealNDepartures(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "1")
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	rtCatalog.Store(movVallesAgencyID, &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{RouteIDs: []string{"297"}, Code: "e1", Name: "BARCELONA - SABADELL"}},
+	})
+	t.Cleanup(func() {
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+	})
+
+	now := time.Now()
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries["12964"] = movNapStopCacheEntry{
+		at:       now,
+		arrivals: []movNapArrival{{MovLineID: 297, Headsign: "SABADELL", EtaSec: 720, RealTime: false}},
+	}
+	movNapStopCache.entries["55010"] = movNapStopCacheEntry{
+		at:       now,
+		arrivals: []movNapArrival{{MovLineID: 178, Headsign: "L'ALBAGÉS", EtaSec: 1200, RealTime: false}},
+	}
+	movNapStopCache.mu.Unlock()
+	lleidaStopCache.mu.Lock()
+	lleidaStopCache.entries["9001"] = lleidaStopCacheEntry{
+		at:       now,
+		arrivals: []lleidaArrival{{LineCode: "1", Headsign: "INTERIOR", EtaSec: 600, RealTime: false}},
+	}
+	lleidaStopCache.mu.Unlock()
+	t.Cleanup(func() {
+		movNapStopCache.mu.Lock()
+		delete(movNapStopCache.entries, "12964")
+		delete(movNapStopCache.entries, "55010")
+		movNapStopCache.mu.Unlock()
+		lleidaStopCache.mu.Lock()
+		delete(lleidaStopCache.entries, "9001")
+		lleidaStopCache.mu.Unlock()
+	})
+
+	assertScheduledRow := func(label string, out *Obj) {
+		t.Helper()
+		if out == nil {
+			t.Fatalf("%s: expected non-nil scheduled departures response", label)
+		}
+		deps, _ := out.Get("departures").([]any)
+		if len(deps) != 1 {
+			t.Fatalf("%s: expected 1 departure, got %d", label, len(deps))
+		}
+		dep := deps[0].(*Obj)
+		if dep.Get("isRealTime") != false || dep.Get("isTheoretical") != true {
+			t.Fatalf("%s: expected isRealTime=false isTheoretical=true, got %s", label, toJSON(dep))
+		}
+		if dep.Str("delayStatus") != "scheduled" || dep.Str("delayBadgeText") != "Horari" {
+			t.Fatalf("%s: expected delayStatus=scheduled delayBadgeText=Horari, got %s", label, toJSON(dep))
+		}
+	}
+
+	vOut := movNapLiveDepartures(context.Background(), movVallesAgencyID, rtLineStop{ID: "12964", Name: "Sabadell"}, "e1", "0", now)
+	assertScheduledRow("moventis_valles:e1 real:N", vOut)
+
+	lInterOut := lleidaLiveDepartures(context.Background(), rtLineStop{ID: "55010", Name: "Lleida Estació"}, "120", "0", now)
+	assertScheduledRow("moventis_lleida:120 real:N", lInterOut)
+
+	// Urban Lleida line 1 must still return nil when only real:N rows exist so it falls back to NAP 1579 GTFS.
+	if lUrbanOut := lleidaLiveDepartures(context.Background(), rtLineStop{ID: "9001", Name: "Estació"}, "1", "0", now); lUrbanOut != nil {
+		t.Fatalf("expected nil fallback for urban moventis_lleida:1 with only real:N rows, got %s", toJSON(lUrbanOut))
+	}
+}
+
+func TestRailDeparturesMoventisVallesAndLleidaNever500(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
+
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "e1", DisplayCode: "e1", Name: "Barcelona - Sabadell"},
+			{Code: "L0425", DisplayCode: "L0425", Name: "Lleida - L'Albagés"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"e1":    {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GC_E1_STOP", Name: "Sabadell", Lat: 41.5461, Lon: 2.1081}}}}},
+			"L0425": {Code: "L0425", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GC_120_STOP", Name: "Lleida Estació", Lat: 41.6171, Lon: 0.6201}}}}},
+		},
+	})
+
+	vallesOp := &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{RouteIDs: []string{"297"}, Code: "e1", Name: "BARCELONA - SABADELL"},
+			{RouteIDs: []string{"24"}, Code: "L1", Name: "SANT CUGAT L1"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"e1": {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12964", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080}}}}},
+			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860}}}}},
+		},
+	}
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{RouteIDs: []string{"178"}, Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"120": {Code: "120", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Name: "Lleida Estació", Lat: 41.6170, Lon: 0.6200}}}}},
+		},
+	}
+
+	var lleidaOperator operatorInfo
+	for _, op := range moventisNapOperators {
+		if op.ID == movLleidaAgencyID {
+			lleidaOperator = op
+			break
+		}
+	}
+
+	callDepartures := func(s *Server, info operatorInfo, op *rtCatalogOp, code, stopID string) *xres {
+		q := &xreq{method: "GET", params: O("stopId", stopID), query: O(), r: &http.Request{Header: http.Header{}}}
+		res := &xres{h: http.Header{}, req: q, status: 200}
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+		s.railDepartures(q, res, info, op, code)
+		return res
+	}
+
+	t.Run("gencat_bus_fallback_serves_200_with_official_departures", func(t *testing.T) {
+		s := &Server{w: newWorld("test")}
+		var queriedAgency, queriedCode, queriedStop string
+		futureUnix := float64(time.UnixMilli(nowMs()).Add(15 * time.Minute).Unix())
+		s.historyQueryFn = func(_ context.Context, opName string, args any, _ float64) (any, error) {
+			a := args.(*Obj)
+			queriedAgency = a.Str("agencyId")
+			queriedCode = a.Str("code")
+			queriedStop = a.Str("stopId")
+			return O("departures", []any{
+				O("tripId", "T1", "headsign", "Sabadell", "directionId", float64(0), "departUnix", futureUnix, "stopId", queriedStop, "platform", ""),
+			}), nil
+		}
+
+		res := callDepartures(s, movVallesOperator, vallesOp, "e1", "12964")
+		if res.status != 0 && res.status != 200 {
+			t.Fatalf("expected HTTP 200, got %d (%s)", res.status, string(res.body))
+		}
+		if queriedAgency != gencatBusAgencyID || queriedCode != "e1" || queriedStop != "GC_E1_STOP" {
+			t.Fatalf("expected gencat_bus fallback query, got agency=%q code=%q stop=%q", queriedAgency, queriedCode, queriedStop)
+		}
+		if !strings.Contains(string(res.body), gencatBusAttribution) {
+			t.Fatalf("expected gencatBusAttribution in body: %s", string(res.body))
+		}
+
+		res120 := callDepartures(s, lleidaOperator, lleidaOp, "120", "55001")
+		if res120.status != 0 && res120.status != 200 {
+			t.Fatalf("expected HTTP 200 for moventis_lleida:120, got %d (%s)", res120.status, string(res120.body))
+		}
+		if queriedAgency != gencatBusAgencyID || queriedCode != "L0425" || queriedStop != "GC_120_STOP" {
+			t.Fatalf("expected gencat_bus L0425 fallback query, got agency=%q code=%q stop=%q", queriedAgency, queriedCode, queriedStop)
+		}
+	})
+
+	t.Run("gencat_bus_error_or_unmatched_line_returns_empty_200_never_500", func(t *testing.T) {
+		s := &Server{w: newWorld("test")}
+		s.historyQueryFn = func(_ context.Context, _ string, _ any, _ float64) (any, error) {
+			return nil, errors.New("gencat_bus.db missing")
+		}
+
+		resValles := callDepartures(s, movVallesOperator, vallesOp, "e1", "12964")
+		if resValles.status != 0 && resValles.status != 200 {
+			t.Fatalf("expected HTTP 200 even when gencat_bus DB errors, got %d (%s)", resValles.status, string(resValles.body))
+		}
+		if !strings.Contains(string(resValles.body), `"departures":[]`) || !strings.Contains(string(resValles.body), movVallesAttribution) {
+			t.Fatalf("expected empty departures with movVallesAttribution, got %s", string(resValles.body))
+		}
+
+		resSantCugat := callDepartures(s, movVallesOperator, vallesOp, "L1", "9072")
+		if resSantCugat.status != 0 && resSantCugat.status != 200 {
+			t.Fatalf("expected HTTP 200 for unmatched Sant Cugat L1, got %d (%s)", resSantCugat.status, string(resSantCugat.body))
+		}
+		if !strings.Contains(string(resSantCugat.body), `"departures":[]`) {
+			t.Fatalf("expected empty departures for Sant Cugat L1, got %s", string(resSantCugat.body))
+		}
+
+		res120 := callDepartures(s, lleidaOperator, lleidaOp, "120", "55001")
+		if res120.status != 0 && res120.status != 200 {
+			t.Fatalf("expected HTTP 200 for moventis_lleida:120 on DB error, got %d (%s)", res120.status, string(res120.body))
+		}
+		if !strings.Contains(string(res120.body), `"departures":[]`) || !strings.Contains(string(res120.body), lleidaAttribution) {
+			t.Fatalf("expected empty departures with lleidaAttribution, got %s", string(res120.body))
+		}
+	})
+}
+
+func TestLleidaInterurbanCatalogDedupAndGencatGeometry(t *testing.T) {
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	curvedRoad := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5800, 0.6500},
+		{41.5400, 0.6800},
+		{41.5000, 0.7100},
+		{41.4500, 0.7400},
+	}
+	mkGencatProf := func(code string) *rtLineProfile {
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID:       0,
+				GeometryFromStops: false,
+				Geometry:          curvedRoad,
+				Stops: []rtLineStop{
+					{ID: code + "_1", Lat: 41.6170, Lon: 0.6200},
+					{ID: code + "_2", Lat: 41.4500, Lon: 0.7400},
+				},
+			}},
+		}
+	}
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L0425", DisplayCode: "L0425", Name: "Lleida - L'Albagés"},
+			{Code: "L0271", DisplayCode: "L0271", Name: "Lleida - El Cogul"},
+			{Code: "L0756", DisplayCode: "L0756", Name: "Lleida - Torres de Segre"},
+			{Code: "L0755", DisplayCode: "L0755", Name: "Alcarràs - Torres de Segre"},
+			{Code: "L0425_FAR", DisplayCode: "L0425", Name: "Distant unrelated L0425"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0425": mkGencatProf("L0425"),
+			"L0271": mkGencatProf("L0271"),
+			"L0756": mkGencatProf("L0756"),
+			"L0755": mkGencatProf("L0755"),
+			"L0425_FAR": {
+				Code: "L0425_FAR",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "FAR_1", Lat: 42.1000, Lon: 2.8000},
+						{ID: "FAR_2", Lat: 42.1200, Lon: 2.8200},
+					},
+				}},
+			},
+		},
+	})
+
+	mkLleidaProf := func(code string) *rtLineProfile {
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID:       0,
+				GeometryFromStops: true,
+				Geometry:          [][2]float64{{41.6170, 0.6200}, {41.4500, 0.7400}},
+				Stops: []rtLineStop{
+					{ID: code + "_S1", Lat: 41.6170, Lon: 0.6200},
+					{ID: code + "_S2", Lat: 41.4500, Lon: 0.7400},
+				},
+			}},
+		}
+	}
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
+			{Code: "121", Name: "LLEIDA - EL COGUL"},
+			{Code: "122", Name: "LLEIDA - TORRES DE SEGRE"},
+			{Code: "401", Name: "ALCARRÀS - TORRES DE SEGRE"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"120": mkLleidaProf("120"),
+			"121": mkLleidaProf("121"),
+			"122": mkLleidaProf("122"),
+			"401": mkLleidaProf("401"),
+		},
+	}
+
+	// Verify road-shape geometry enrichment upgrades all 4 Lleida interurban lines to gtfs_shape.
+	for _, code := range []string{"120", "121", "122", "401"} {
+		prof := lleidaOp.Profiles[code]
+		enrichMovProfileWithGencatGeometry(code, prof)
+		if prof.Directions[0].GeometryFromStops {
+			t.Fatalf("expected moventis_lleida:%s GeometryFromStops=false (gtfs_shape) after enrichment", code)
+		}
+		if len(prof.Directions[0].Geometry) < 4 {
+			t.Fatalf("expected curved road geometry (>= 4 pts) for moventis_lleida:%s, got %d", code, len(prof.Directions[0].Geometry))
+		}
+	}
+
+	rtCatalog.Store(movLleidaAgencyID, lleidaOp)
+	lines, _ := railCatalog()
+	seen := map[string]bool{}
+	for _, x := range lines {
+		l := x.(*Obj)
+		seen[l.Str("lineRef")] = true
+	}
+
+	for _, want := range []string{"moventis_lleida:120", "moventis_lleida:121", "moventis_lleida:122", "moventis_lleida:401"} {
+		if !seen[want] {
+			t.Fatalf("expected %s in railCatalog", want)
+		}
+	}
+	for _, dup := range []string{"gencat_bus:L0425", "gencat_bus:L0271", "gencat_bus:L0756", "gencat_bus:L0755"} {
+		if seen[dup] {
+			t.Fatalf("expected overlapping %s to be deduplicated from railCatalog", dup)
+		}
+	}
+	if !seen["gencat_bus:L0425_FAR"] {
+		t.Fatalf("expected distant unrelated gencat_bus:L0425_FAR to remain in railCatalog (proximity guard)")
+	}
+}
+
+func makeTestMovVallesGencatCatalog(e1Road, l120Road [][2]float64) *rtCatalogOp {
+	return &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L0297", DisplayCode: "e1", Name: "(e1) Barcelona - Sabadell"},
+			{Code: "L0120", DisplayCode: "120", Name: "(120) Lleida - L'Albagés"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0297": {
+				Code: "L0297",
+				Directions: []rtLineDirection{{
+					DirectionID:       0,
+					GeometryFromStops: false,
+					Geometry:          e1Road,
+					Stops: []rtLineStop{
+						{ID: "g1", Lat: 41.4300, Lon: 2.1830},
+						{ID: "g2", Lat: 41.5460, Lon: 2.1080},
+					},
+				}},
+			},
+			"L0120": {
+				Code: "L0120",
+				Directions: []rtLineDirection{{
+					DirectionID:       0,
+					GeometryFromStops: false,
+					Geometry:          l120Road,
+					Stops: []rtLineStop{
+						{ID: "l1", Lat: 41.6170, Lon: 0.6200},
+						{ID: "l2", Lat: 41.4500, Lon: 0.7400},
+					},
+				}},
+			},
+		},
+	}
+}
+
+func makeMovVallesSeedTrayectosJSON(seed movLine) []byte {
+	lat1, lon1 := 41.4300, 2.1830
+	lat2, lon2 := 41.5460, 2.1080
+	if seed.ID == 178 {
+		lat1, lon1 = 41.6170, 0.6200
+		lat2, lon2 = 41.4500, 0.7400
+	}
+	return []byte(fmt.Sprintf(`[{
+		"ID_TRAYECTO": 1,
+		"DESC_TRAYECTO": %q,
+		"TrayectosDet": [
+			{"ID_TRAYECTO":1,"SECUENCIA":10,"NKM_ORIGEN":0,"Parada":{"ID_PARADA":%d,"DESC_PARADA":"Origin","MUNICIPIO":"BARCELONA","LATITUD":%.4f,"LONGITUD":%.4f}},
+			{"ID_TRAYECTO":1,"SECUENCIA":20,"NKM_ORIGEN":14.5,"Parada":{"ID_PARADA":%d,"DESC_PARADA":"Dest","MUNICIPIO":"SABADELL","LATITUD":%.4f,"LONGITUD":%.4f}}
+		]
+	}]`, seed.Name, seed.ID*10+1, lat1, lon1, seed.ID*10+2, lat2, lon2))
+}
+
+func TestRefreshMovVallesStaticColdLoadLinearEnrichmentAndIdenticalCatalog(t *testing.T) {
+	prevLive := movLive.Swap(nil)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	movVallesProfileCache.reset()
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	e1Road := [][2]float64{
+		{41.4300, 2.1830},
+		{41.4600, 2.1650},
+		{41.4950, 2.1400},
+		{41.5250, 2.1200},
+		{41.5460, 2.1080},
+	}
+	l120Road := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5750, 0.6500},
+		{41.5300, 0.6800},
+		{41.4900, 0.7100},
+		{41.4500, 0.7400},
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(e1Road, l120Road))
+	rtCatalog.Delete(movVallesAgencyID)
+	rtCatalog.Delete(movLleidaAgencyID)
+
+	seeds := movVallesAllSeedLines()
+	seedByID := make(map[int]movLine, len(seeds))
+	for _, seed := range seeds {
+		seedByID[seed.ID] = seed
+	}
+
+	enrichBefore := movVallesEnrichCalls.Load()
+	publishBefore := movVallesPublishCalls.Load()
+	saveBefore := movVallesSaveCalls.Load()
+
+	var sawProgressiveCatalog bool
+	fetchedLines := 0
+	cachePath := filepath.Join(t.TempDir(), "valles_cold.json")
+	got := refreshMovVallesStatic(context.Background(), cachePath, nil, func(_ context.Context, path string) ([]byte, error) {
+		if path == "/es/moventis/ca/lines" {
+			return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+		}
+		if fetchedLines == 5 {
+			if v, ok := rtCatalog.Load(movVallesAgencyID); ok {
+				if op := v.(*rtCatalogOp); len(op.Lines) == 5 {
+					sawProgressiveCatalog = true
+				}
+			}
+		}
+		parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+		id, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return nil, err
+		}
+		fetchedLines++
+		return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+	})
+
+	enrichCalls := movVallesEnrichCalls.Load() - enrichBefore
+	publishCalls := movVallesPublishCalls.Load() - publishBefore
+	saveCalls := movVallesSaveCalls.Load() - saveBefore
+
+	if !sawProgressiveCatalog {
+		t.Fatalf("expected progressive 5-line publish to expose first 5 lines in rtCatalog during cold load")
+	}
+	if enrichCalls != int64(len(seeds)) {
+		t.Fatalf("expected exactly %d enrichment calls (O(N)) during cold load, got %d", len(seeds), enrichCalls)
+	}
+	wantFlushes := int64(len(seeds)/5 + 1)
+	if publishCalls != wantFlushes {
+		t.Fatalf("expected %d progressive+final publishes during cold load, got %d", wantFlushes, publishCalls)
+	}
+	if saveCalls != wantFlushes {
+		t.Fatalf("expected %d progressive+final disk saves during cold load, got %d", wantFlushes, saveCalls)
+	}
+
+	// Verify published catalogs match a fresh uncached build identically.
+	pubValles, ok := rtCatalog.Load(movVallesAgencyID)
+	if !ok {
+		t.Fatalf("expected moventis_valles published in rtCatalog")
+	}
+	pubLleida, ok := rtCatalog.Load(movLleidaAgencyID)
+	if !ok {
+		t.Fatalf("expected moventis_lleida published in rtCatalog")
+	}
+	vallesOp := pubValles.(*rtCatalogOp)
+	lleidaOp := pubLleida.(*rtCatalogOp)
+	if vallesOp.Profiles["e1"].Directions[0].GeometryFromStops {
+		t.Fatalf("expected e1 to be enriched with gencat_bus road shape")
+	}
+	if lleidaOp.Profiles["120"].Directions[0].GeometryFromStops {
+		t.Fatalf("expected 120 to be enriched with gencat_bus road shape")
+	}
+
+	movVallesProfileCache.reset()
+	freshValles := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, got)
+	freshLleida := buildMovCatalogFromStatic(movLleidaAgencyID, movLleidaInterurbanSeedLines, got)
+	if !reflect.DeepEqual(vallesOp, freshValles) {
+		t.Fatalf("cached progressive moventis_valles catalog differs from fresh uncached build")
+	}
+	if !reflect.DeepEqual(lleidaOp, freshLleida) {
+		t.Fatalf("cached progressive moventis_lleida catalog differs from fresh uncached build")
+	}
+}
+
+func TestRefreshMovVallesStaticWarmRefreshSinglePublishAndSave(t *testing.T) {
+	prevLive := movLive.Swap(nil)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	seeds := movVallesAllSeedLines()
+	seedByID := make(map[int]movLine, len(seeds))
+	for _, seed := range seeds {
+		seedByID[seed.ID] = seed
+	}
+	makeCompleteStalePrev := func() *movStatic {
+		prev := &movStatic{
+			FetchedAt: time.Now().Add(-25 * time.Hour),
+			Lines:     map[int]movLine{},
+			Routes:    map[int][]movRoute{},
+		}
+		for _, seed := range seeds {
+			prev.Lines[seed.ID] = seed
+			prev.Routes[seed.ID] = []movRoute{{
+				LineID: seed.ID, Trayecto: 1, Desc: "OLD " + seed.Code,
+				Stops: []movStop{
+					{ID: seed.ID*10 + 1, Name: "Old A", Lat: 41.430, Lon: 2.183},
+					{ID: seed.ID*10 + 2, Name: "Old B", Lat: 41.546, Lon: 2.108},
+				},
+			}}
+		}
+		return prev
+	}
+
+	t.Run("completion_publishes_and_saves_once", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		prev := makeCompleteStalePrev()
+		publishMovVallesAndLleidaStatic(prev)
+
+		enrichBefore := movVallesEnrichCalls.Load()
+		publishBefore := movVallesPublishCalls.Load()
+		saveBefore := movVallesSaveCalls.Load()
+
+		cachePath := filepath.Join(t.TempDir(), "valles_warm.json")
+		got := refreshMovVallesStatic(context.Background(), cachePath, prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+			}
+			parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+			id, err := strconv.Atoi(parts[0])
+			if err != nil {
+				return nil, err
+			}
+			return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+		})
+		if got == nil || len(got.Routes) != len(seeds) {
+			t.Fatalf("expected all %d routes refreshed, got %v", len(seeds), got)
+		}
+		if gotPub := movVallesPublishCalls.Load() - publishBefore; gotPub != 1 {
+			t.Fatalf("expected 1 publish on warm refresh completion, got %d", gotPub)
+		}
+		if gotSave := movVallesSaveCalls.Load() - saveBefore; gotSave != 1 {
+			t.Fatalf("expected 1 disk save on warm refresh completion, got %d", gotSave)
+		}
+		if gotEnrich := movVallesEnrichCalls.Load() - enrichBefore; gotEnrich != int64(len(seeds)) {
+			t.Fatalf("expected %d enrichments on warm refresh completion, got %d", len(seeds), gotEnrich)
+		}
+	})
+
+	t.Run("rate_limit_abort_publishes_and_saves_once", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		prev := makeCompleteStalePrev()
+		publishMovVallesAndLleidaStatic(prev)
+
+		enrichBefore := movVallesEnrichCalls.Load()
+		publishBefore := movVallesPublishCalls.Load()
+		saveBefore := movVallesSaveCalls.Load()
+
+		fetched := 0
+		cachePath := filepath.Join(t.TempDir(), "valles_warm_abort.json")
+		got := refreshMovVallesStatic(context.Background(), cachePath, prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+			}
+			if fetched == 10 {
+				return nil, errMovRateLimited
+			}
+			parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+			id, err := strconv.Atoi(parts[0])
+			if err != nil {
+				return nil, err
+			}
+			fetched++
+			return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+		})
+		if got == nil || len(got.Routes) != len(seeds) {
+			t.Fatalf("expected all %d routes preserved on warm abort, got %d", len(seeds), len(got.Routes))
+		}
+		if gotPub := movVallesPublishCalls.Load() - publishBefore; gotPub != 1 {
+			t.Fatalf("expected 1 publish on warm refresh abort, got %d", gotPub)
+		}
+		if gotSave := movVallesSaveCalls.Load() - saveBefore; gotSave != 1 {
+			t.Fatalf("expected 1 disk save on warm refresh abort, got %d", gotSave)
+		}
+		if gotEnrich := movVallesEnrichCalls.Load() - enrichBefore; gotEnrich != 10 {
+			t.Fatalf("expected 10 enrichments for newly fetched lines (42 cached from prev), got %d", gotEnrich)
+		}
+	})
+
+	t.Run("context_cancel_publishes_and_saves_once", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		prev := makeCompleteStalePrev()
+		publishMovVallesAndLleidaStatic(prev)
+
+		enrichBefore := movVallesEnrichCalls.Load()
+		publishBefore := movVallesPublishCalls.Load()
+		saveBefore := movVallesSaveCalls.Load()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		fetched := 0
+		cachePath := filepath.Join(t.TempDir(), "valles_warm_cancel.json")
+		got := refreshMovVallesStatic(ctx, cachePath, prev, func(ctx context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+			}
+			if fetched == 10 {
+				cancel()
+				return nil, ctx.Err()
+			}
+			parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+			id, err := strconv.Atoi(parts[0])
+			if err != nil {
+				return nil, err
+			}
+			fetched++
+			return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+		})
+		if got == nil || len(got.Routes) != len(seeds) {
+			t.Fatalf("expected all %d routes preserved on warm cancel, got %d", len(seeds), len(got.Routes))
+		}
+		if gotPub := movVallesPublishCalls.Load() - publishBefore; gotPub != 1 {
+			t.Fatalf("expected 1 publish on warm refresh cancel, got %d", gotPub)
+		}
+		if gotSave := movVallesSaveCalls.Load() - saveBefore; gotSave != 1 {
+			t.Fatalf("expected 1 disk save on warm refresh cancel, got %d", gotSave)
+		}
+		if gotEnrich := movVallesEnrichCalls.Load() - enrichBefore; gotEnrich != 10 {
+			t.Fatalf("expected 10 enrichments for newly fetched lines (42 cached from prev), got %d", gotEnrich)
+		}
+	})
+}
+
+func TestMovVallesGencatReloadInvalidatesProfileCache(t *testing.T) {
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	movVallesProfileCache.reset()
+	t.Cleanup(func() {
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	rtCatalog.Store(movLleidaAgencyID, &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "INTERIOR"}},
+		Profiles: map[string]*rtLineProfile{"1": {Code: "1"}},
+	})
+
+	st := &movStatic{
+		FetchedAt: time.Now(),
+		Lines: map[int]movLine{
+			297: {ID: 297, Code: "e1", Name: "BARCELONA - SABADELL", Color: "#0A8BA0", TextColor: "#FFFFFF"},
+			178: {ID: 178, Code: "120", Name: "LLEIDA - L'ALBAGÉS", Color: "#EF0C00", TextColor: "#FFFFFF"},
+		},
+		Routes: map[int][]movRoute{
+			297: {{
+				LineID: 297, Trayecto: 1, Desc: "(e1) BARCELONA - SABADELL", Dest: "SABADELL",
+				Stops: []movStop{
+					{ID: 12839, Name: "Fabra i Puig", Lat: 41.4300, Lon: 2.1830},
+					{ID: 12840, Name: "Sabadell Centre", Lat: 41.5460, Lon: 2.1080},
+				},
+			}},
+			178: {{
+				LineID: 178, Trayecto: 1, Desc: "LLEIDA - L'ALBAGÉS", Dest: "L'ALBAGÉS",
+				Stops: []movStop{
+					{ID: 55001, Name: "Lleida Estació", Lat: 41.6170, Lon: 0.6200},
+					{ID: 55002, Name: "L'Albagés", Lat: 41.4500, Lon: 0.7400},
+				},
+			}},
+		},
+	}
+
+	roadA := [][2]float64{
+		{41.4300, 2.1830},
+		{41.4800, 2.1500},
+		{41.5460, 2.1080},
+	}
+	l120RoadA := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5300, 0.6800},
+		{41.4500, 0.7400},
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(roadA, l120RoadA))
+
+	enrichBefore := movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(st)
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 2 {
+		t.Fatalf("expected 2 initial enrichments (e1 + 120), got %d", got)
+	}
+
+	// Re-publishing with the same gencat_bus snapshot should reuse cached profiles (0 enrichments).
+	enrichBefore = movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(st)
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 0 {
+		t.Fatalf("expected 0 enrichments on cache hit with unchanged gencat_bus snapshot, got %d", got)
+	}
+
+	// Reload gencat_bus with a new *rtCatalogOp and finer road shapes (as gtfsrtpoll.go does).
+	roadB := [][2]float64{
+		{41.4300, 2.1830},
+		{41.4550, 2.1680},
+		{41.4850, 2.1480},
+		{41.5150, 2.1280},
+		{41.5460, 2.1080},
+	}
+	l120RoadB := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5750, 0.6500},
+		{41.5300, 0.6800},
+		{41.4900, 0.7100},
+		{41.4500, 0.7400},
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(roadB, l120RoadB))
+
+	enrichBefore = movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(movLleidaInterurbanStatic.Load())
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 2 {
+		t.Fatalf("expected 2 enrichments (1 per loaded line) after gencat_bus reload, got %d", got)
+	}
+
+	v, _ := rtCatalog.Load(movVallesAgencyID)
+	vallesOp := v.(*rtCatalogOp)
+	if len(vallesOp.Profiles["e1"].Directions[0].Geometry) != len(roadB) {
+		t.Fatalf("expected e1 geometry updated to roadB (%d pts), got %d pts", len(roadB), len(vallesOp.Profiles["e1"].Directions[0].Geometry))
+	}
+	l, _ := rtCatalog.Load(movLleidaAgencyID)
+	lleidaOp := l.(*rtCatalogOp)
+	if len(lleidaOp.Profiles["120"].Directions[0].Geometry) != len(l120RoadB) {
+		t.Fatalf("expected 120 geometry updated to l120RoadB (%d pts), got %d pts", len(l120RoadB), len(lleidaOp.Profiles["120"].Directions[0].Geometry))
+	}
+
+	// Subsequent publish with the new gencat_bus snapshot hits cache again.
+	enrichBefore = movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(movLleidaInterurbanStatic.Load())
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 0 {
+		t.Fatalf("expected 0 enrichments after post-reload cache warm, got %d", got)
+	}
+}
+
+func BenchmarkRefreshMovVallesStaticColdLoad(b *testing.B) {
+	prevLogOut := log.Writer()
+	log.SetOutput(io.Discard)
+	prevLive := movLive.Swap(nil)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	b.Cleanup(func() {
+		log.SetOutput(prevLogOut)
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	e1Road := make([][2]float64, 120)
+	l120Road := make([][2]float64, 120)
+	for i := range e1Road {
+		t := float64(i) / float64(len(e1Road)-1)
+		e1Road[i] = [2]float64{41.4300 + t*(41.5460-41.4300), 2.1830 + t*(2.1080-2.1830)}
+		l120Road[i] = [2]float64{41.6170 + t*(41.4500-41.6170), 0.6200 + t*(0.7400-0.6200)}
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(e1Road, l120Road))
+
+	seeds := movVallesAllSeedLines()
+	payloadByID := make(map[int][]byte, len(seeds))
+	for _, seed := range seeds {
+		payloadByID[seed.ID] = makeMovVallesSeedTrayectosJSON(seed)
+	}
+	linesJSON := []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`)
+	fetch := func(_ context.Context, path string) ([]byte, error) {
+		if path == "/es/moventis/ca/lines" {
+			return linesJSON, nil
+		}
+		parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+		id, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return nil, err
+		}
+		return payloadByID[id], nil
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		movVallesProfileCache.reset()
+		rtCatalog.Delete(movVallesAgencyID)
+		rtCatalog.Delete(movLleidaAgencyID)
+		refreshMovVallesStatic(context.Background(), "", nil, fetch)
+	}
+}
+
+func BenchmarkGcFitWithSlack(b *testing.B) {
+	shape := make([][2]float64, 300)
+	for i := range shape {
+		t := float64(i) / float64(len(shape)-1)
+		shape[i] = [2]float64{41.4300 + t*0.12, 2.1830 - t*0.08}
+	}
+	stops := make([]movStop, 30)
+	for i := range stops {
+		t := float64(i) / float64(len(stops)-1)
+		stops[i] = movStop{Lat: 41.4300 + t*0.12, Lon: 2.1830 - t*0.08}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		along, off, cum := gcFitWithSlack(shape, stops, 50.0)
+		if len(along) != len(stops) || len(off) != len(stops) || len(cum) != len(shape) {
+			b.Fatalf("unexpected fit lengths")
+		}
+	}
 }

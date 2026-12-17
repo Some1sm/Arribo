@@ -12,6 +12,7 @@ package main
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -44,9 +45,17 @@ func gencatBusSource() (rtSource, bool) {
 	}, true
 }
 
+var (
+	reGencatExpresPrefix  = regexp.MustCompile(`(?i)^expr[eéè]s\.cat\s+(e\d+(?:\.\d+)?)\)?(?:\s+(.+))?$`)
+	reGencatNumericPrefix = regexp.MustCompile(`^(\d{1,4}(?:\.\d+)?)\s+(.+)$`)
+)
+
 // parseGencatBusRouteCode extracts the rider-facing line code from Generalitat
 // interurban GTFS routes, where route_short_name is an internal 4-digit id
-// (e.g. "0498") and route_long_name starts with "(221) Sabadell - Bigues".
+// (e.g. "0498" or "L0885") and route_long_name starts with "(221) Sabadell -
+// Bigues", a malformed "Expres.cat E#" prefix (e.g. "Expres.cat E4 Girona -
+// Lloret" or "Expres.cat E3) Palafrugell - Girona"), or an unparenthesized
+// numeric prefix (e.g. "389.2 Sant Fost centre - La Conreria").
 func parseGencatBusRouteCode(shortName, longName string) (code, cleanName string) {
 	shortName = strings.TrimSpace(shortName)
 	longName = strings.TrimSpace(longName)
@@ -60,6 +69,23 @@ func parseGencatBusRouteCode(shortName, longName string) (code, cleanName string
 				}
 				return inner, rest
 			}
+		}
+	}
+	if m := reGencatExpresPrefix.FindStringSubmatch(longName); len(m) == 3 {
+		inner := strings.TrimSpace(m[1])
+		rest := strings.TrimSpace(m[2])
+		if inner != "" {
+			if rest == "" {
+				rest = longName
+			}
+			return inner, rest
+		}
+	}
+	if m := reGencatNumericPrefix.FindStringSubmatch(longName); len(m) == 3 {
+		inner := strings.TrimSpace(m[1])
+		rest := strings.TrimSpace(m[2])
+		if inner != "" && rest != "" {
+			return inner, rest
 		}
 	}
 	return shortName, longName

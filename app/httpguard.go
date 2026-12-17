@@ -1003,3 +1003,34 @@ func (b *upstreamBackoff) resetAll() {
 	clear(b.entries)
 	b.mu.Unlock()
 }
+
+// setNegUntil records a negative-cache expiry in m while keeping len(m) bounded
+// by maxSize. When inserting a new key into a full map, expired entries are
+// swept first and, if still full, the earliest-expiring entry is evicted.
+func setNegUntil(m map[string]time.Time, key string, until, now time.Time, maxSize int) {
+	if m == nil || maxSize <= 0 {
+		return
+	}
+	if _, exists := m[key]; !exists && len(m) >= maxSize {
+		for k, v := range m {
+			if !now.Before(v) {
+				delete(m, k)
+			}
+		}
+		for len(m) >= maxSize {
+			var earliestKey string
+			var earliestUntil time.Time
+			first := true
+			for k, v := range m {
+				if first || v.Before(earliestUntil) {
+					earliestKey, earliestUntil, first = k, v, false
+				}
+			}
+			if first {
+				break
+			}
+			delete(m, earliestKey)
+		}
+	}
+	m[key] = until
+}

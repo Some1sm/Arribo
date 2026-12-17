@@ -330,6 +330,139 @@
     }
   }
 
+  const STICKY_OFFSET_BUFFER_PX = 16;
+
+  function measureElementHeight(el) {
+    if (!el) return 0;
+    let h = 0;
+    if (typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect && Number.isFinite(rect.height)) h = rect.height;
+      } catch {}
+    }
+    if ((!h || h <= 0) && Number.isFinite(el.offsetHeight)) {
+      h = el.offsetHeight;
+    }
+    return h > 0 ? Math.ceil(h) : 0;
+  }
+
+  function isStickyOrFixed(el) {
+    if (!el) return false;
+    if (typeof global.getComputedStyle !== 'function') return true;
+    try {
+      const cs = global.getComputedStyle(el);
+      if (!cs) return true;
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      return cs.position === 'sticky' || cs.position === 'fixed';
+    } catch {
+      return true;
+    }
+  }
+
+  function syncStickyHeaderOffset(options = {}) {
+    const doc = options.document || global.document;
+    const root = doc?.documentElement;
+    if (!doc || !root || !root.style || typeof root.style.setProperty !== 'function' || typeof doc.querySelector !== 'function') {
+      return { update() { return null; }, disconnect() {} };
+    }
+
+    const buffer = Number.isFinite(options.buffer) ? options.buffer : STICKY_OFFSET_BUFFER_PX;
+    let observer = null;
+    const observed = new Set();
+    let disconnected = false;
+
+    const observeTargets = () => {
+      if (!observer || disconnected) return;
+      const header = doc.querySelector('.app-header');
+      const toolbar = doc.querySelector('.observatori-toolbar');
+      for (const el of [header, toolbar]) {
+        if (el && !observed.has(el)) {
+          try {
+            observer.observe(el);
+            observed.add(el);
+          } catch {}
+        }
+      }
+    };
+
+    const update = () => {
+      if (disconnected) return null;
+      observeTargets();
+      const header = doc.querySelector('.app-header');
+      const headerHeight = measureElementHeight(header);
+      if (headerHeight <= 0) return null;
+
+      const toolbar = doc.querySelector('.observatori-toolbar');
+      const toolbarHeight = (toolbar && isStickyOrFixed(toolbar)) ? measureElementHeight(toolbar) : 0;
+      const stickyOffsetTop = headerHeight + toolbarHeight + buffer;
+
+      root.style.setProperty('--header-height', `${headerHeight}px`);
+      root.style.setProperty('--sticky-offset-top', `${stickyOffsetTop}px`);
+      return { headerHeight, toolbarHeight, stickyOffsetTop };
+    };
+
+    if (typeof global.ResizeObserver === 'function') {
+      try {
+        observer = new global.ResizeObserver(() => { update(); });
+      } catch {
+        observer = null;
+      }
+    }
+
+    const useResizeFallback = !observer && typeof global.addEventListener === 'function';
+    if (useResizeFallback) {
+      global.addEventListener('resize', update, { passive: true });
+    }
+
+    const onLangChange = () => { update(); };
+    if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener('arribo:lang', onLangChange);
+    }
+
+    if (doc.fonts && doc.fonts.ready && typeof doc.fonts.ready.then === 'function') {
+      doc.fonts.ready.then(() => { update(); }).catch(() => {});
+    }
+
+    update();
+
+    return {
+      update,
+      disconnect() {
+        disconnected = true;
+        if (observer) {
+          try { observer.disconnect(); } catch {}
+          observer = null;
+        }
+        observed.clear();
+        if (useResizeFallback && typeof global.removeEventListener === 'function') {
+          global.removeEventListener('resize', update);
+        }
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('arribo:lang', onLangChange);
+        }
+      }
+    };
+  }
+
+  let defaultStickyOffsetHandle = null;
+  function initStickyHeaderOffset() {
+    if (defaultStickyOffsetHandle) {
+      defaultStickyOffsetHandle.update();
+      return defaultStickyOffsetHandle;
+    }
+    defaultStickyOffsetHandle = syncStickyHeaderOffset();
+    return defaultStickyOffsetHandle;
+  }
+
+  if (global.document && typeof global.document.addEventListener === 'function') {
+    if (global.document.readyState === 'loading') {
+      global.document.addEventListener('DOMContentLoaded', initStickyHeaderOffset, { once: true });
+    } else {
+      initStickyHeaderOffset();
+    }
+  }
+
   function announceStatus(message, priority = 'polite') {
     const text = String(message ?? '').trim();
     if (!text) return;
@@ -729,6 +862,7 @@
     toggleReducedMotion,
     syncMotionToggleButtons,
     announceStatus,
+    syncStickyHeaderOffset,
     ModalFocusManager,
     parseCoord,
     pickCoord,

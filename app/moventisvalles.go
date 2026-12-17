@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -118,6 +119,131 @@ var movLleidaInterurbanSeedLines = []movLine{
 
 var movLleidaInterurbanStatic atomic.Pointer[movStatic]
 
+type movEnrichedLineEntry struct {
+	gencatOp  *rtCatalogOp
+	routesPtr *movRoute
+	routesLen int
+	line      movLine
+	route     rtRoute
+	profile   *rtLineProfile
+}
+
+type movEnrichedProfileCache struct {
+	mu      sync.Mutex
+	entries map[int]movEnrichedLineEntry
+}
+
+var movVallesProfileCache = &movEnrichedProfileCache{
+	entries: map[int]movEnrichedLineEntry{},
+}
+
+var (
+	movVallesEnrichCalls  atomic.Int64
+	movVallesPublishCalls atomic.Int64
+	movVallesSaveCalls    atomic.Int64
+)
+
+func currentGencatBusCatalog() *rtCatalogOp {
+	if v, ok := rtCatalog.Load(gencatBusAgencyID); ok {
+		if op, ok := v.(*rtCatalogOp); ok {
+			return op
+		}
+	}
+	return nil
+}
+
+func (c *movEnrichedProfileCache) reset() {
+	c.mu.Lock()
+	clear(c.entries)
+	c.mu.Unlock()
+}
+
+func buildMovLineRouteAndProfile(seedID int, l movLine, routes []movRoute) (rtRoute, *rtLineProfile) {
+	route := rtRoute{
+		RouteIDs:  []string{strconv.Itoa(seedID)},
+		Code:      l.Code,
+		Name:      l.Name,
+		Color:     strings.ToUpper(l.Color),
+		TextColor: strings.ToUpper(l.TextColor),
+		RouteType: 3,
+	}
+	prof := &rtLineProfile{Code: l.Code}
+	for i, rt := range movOrderedRoutes(routes) {
+		d := rtLineDirection{
+			DirectionID:       i,
+			Headsign:          movTitle(rt.Dest),
+			FirstService:      movMinToHHMM(rt.FirstMin),
+			LastService:       movMinToHHMM(rt.LastMin),
+			Principal:         rt.Principal,
+			Sentido:           rt.Sentido,
+			GeometryFromStops: true,
+		}
+		for _, st := range rt.Stops {
+			d.Stops = append(d.Stops, rtLineStop{
+				ID:       strconv.Itoa(st.ID),
+				Name:     cleanMovStopName(st.Name),
+				Lat:      st.Lat,
+				Lon:      st.Lon,
+				SubeBaja: st.SubeBaja,
+				Zone:     st.Zone,
+				StopCode: st.StopCode,
+			})
+			d.Geometry = append(d.Geometry, [2]float64{st.Lat, st.Lon})
+		}
+		prof.Directions = append(prof.Directions, d)
+	}
+	enrichMovProfileWithGencatGeometry(l.Code, prof)
+	return route, prof
+}
+
+func (c *movEnrichedProfileCache) getOrBuild(seedID int, l movLine, routes []movRoute, gencatOp *rtCatalogOp) (rtRoute, *rtLineProfile) {
+	routesPtr := &routes[0]
+	routesLen := len(routes)
+	c.mu.Lock()
+	if e, ok := c.entries[seedID]; ok &&
+		e.gencatOp == gencatOp &&
+		e.routesPtr == routesPtr &&
+		e.routesLen == routesLen &&
+		e.line == l {
+		c.mu.Unlock()
+		return e.route, e.profile
+	}
+	c.mu.Unlock()
+
+	route, prof := buildMovLineRouteAndProfile(seedID, l, routes)
+	c.mu.Lock()
+	if currentGencatBusCatalog() == gencatOp {
+		c.entries[seedID] = movEnrichedLineEntry{
+			gencatOp:  gencatOp,
+			routesPtr: routesPtr,
+			routesLen: routesLen,
+			line:      l,
+			route:     route,
+			profile:   prof,
+		}
+	}
+	c.mu.Unlock()
+	return route, prof
+}
+
+func cloneMovStaticShallow(s *movStatic) *movStatic {
+	if s == nil {
+		return nil
+	}
+	cp := &movStatic{
+		FetchedAt: s.FetchedAt,
+		Lines:     make(map[int]movLine, len(s.Lines)),
+		Routes:    make(map[int][]movRoute, len(s.Routes)),
+	}
+	for k, v := range s.Lines {
+		cp.Lines[k] = v
+	}
+	for k, v := range s.Routes {
+		cp.Routes[k] = v
+	}
+	return cp
+}
+
 func movVallesCachePath() string {
 	return filepath.Join(movCacheDir(), "valles_static.json")
 }
@@ -154,6 +280,7 @@ func saveMovVallesStaticCache(path string, s *movStatic) {
 	if s == nil || path == "" {
 		return
 	}
+	movVallesSaveCalls.Add(1)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
@@ -167,16 +294,23 @@ func saveMovVallesStaticCache(path string, s *movStatic) {
 	}
 }
 
+func movVallesStaticHasAllSeeds(s *movStatic, seeds []movLine) bool {
+	if s == nil {
+		return false
+	}
+	for _, seed := range seeds {
+		if len(s.Routes[seed.ID]) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func movVallesStaticNeedsRefresh(s *movStatic, now time.Time) bool {
 	if s == nil || s.FetchedAt.IsZero() || now.Sub(s.FetchedAt) > movStaticMaxAge {
 		return true
 	}
-	for _, seed := range movVallesAllSeedLines() {
-		if len(s.Routes[seed.ID]) == 0 {
-			return true
-		}
-	}
-	return false
+	return !movVallesStaticHasAllSeeds(s, movVallesAllSeedLines())
 }
 
 // buildMovCatalogFromStatic constructs an rtCatalogOp from a movStatic cache
@@ -191,6 +325,7 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 	if s == nil {
 		return op
 	}
+	gencatOp := currentGencatBusCatalog()
 	for _, seed := range seeds {
 		routes := s.Routes[seed.ID]
 		if len(routes) == 0 {
@@ -211,40 +346,8 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 				l.TextColor = fresh.TextColor
 			}
 		}
-		op.Lines = append(op.Lines, rtRoute{
-			RouteIDs:  []string{strconv.Itoa(seed.ID)},
-			Code:      l.Code,
-			Name:      l.Name,
-			Color:     strings.ToUpper(l.Color),
-			TextColor: strings.ToUpper(l.TextColor),
-			RouteType: 3,
-		})
-		prof := &rtLineProfile{Code: l.Code}
-		for i, rt := range movOrderedRoutes(routes) {
-			d := rtLineDirection{
-				DirectionID:       i,
-				Headsign:          movTitle(rt.Dest),
-				FirstService:      movMinToHHMM(rt.FirstMin),
-				LastService:       movMinToHHMM(rt.LastMin),
-				Principal:         rt.Principal,
-				Sentido:           rt.Sentido,
-				GeometryFromStops: true,
-			}
-			for _, st := range rt.Stops {
-				d.Stops = append(d.Stops, rtLineStop{
-					ID:       strconv.Itoa(st.ID),
-					Name:     cleanMovStopName(st.Name),
-					Lat:      st.Lat,
-					Lon:      st.Lon,
-					SubeBaja: st.SubeBaja,
-					Zone:     st.Zone,
-					StopCode: st.StopCode,
-				})
-				d.Geometry = append(d.Geometry, [2]float64{st.Lat, st.Lon})
-			}
-			prof.Directions = append(prof.Directions, d)
-		}
-		enrichMovProfileWithGencatGeometry(l.Code, prof)
+		route, prof := movVallesProfileCache.getOrBuild(seed.ID, l, routes, gencatOp)
+		op.Lines = append(op.Lines, route)
 		op.Profiles[l.Code] = prof
 	}
 	return op
@@ -254,6 +357,7 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 // geometry on Moventis Vallès / Lleida interurban directions with the matching
 // Generalitat interurban GTFS road shape when available in rtCatalog.
 func enrichMovProfileWithGencatGeometry(code string, prof *rtLineProfile) {
+	movVallesEnrichCalls.Add(1)
 	if prof == nil || len(prof.Directions) == 0 {
 		return
 	}
@@ -333,14 +437,15 @@ func mergeLleidaInterurbanCatalog(base *rtCatalogOp) *rtCatalogOp {
 		Mode:     "bus",
 		Profiles: map[string]*rtLineProfile{},
 	}
-	seen := map[string]bool{}
+	seenIdx := map[string]int{}
 	if base != nil {
 		if base.Mode != "" {
 			merged.Mode = base.Mode
 		}
 		for _, r := range base.Lines {
+			key := strings.ToUpper(strings.TrimSpace(r.Code))
+			seenIdx[key] = len(merged.Lines)
 			merged.Lines = append(merged.Lines, r)
-			seen[strings.ToUpper(strings.TrimSpace(r.Code))] = true
 		}
 		for k, p := range base.Profiles {
 			merged.Profiles[k] = p
@@ -348,10 +453,16 @@ func mergeLleidaInterurbanCatalog(base *rtCatalogOp) *rtCatalogOp {
 	}
 	for _, r := range extra.Lines {
 		key := strings.ToUpper(strings.TrimSpace(r.Code))
-		if seen[key] {
+		if idx, ok := seenIdx[key]; ok {
+			if isLleidaInterurbanCode(r.Code) {
+				merged.Lines[idx] = r
+				if p := extra.Profiles[r.Code]; p != nil {
+					merged.Profiles[r.Code] = p
+				}
+			}
 			continue
 		}
-		seen[key] = true
+		seenIdx[key] = len(merged.Lines)
 		merged.Lines = append(merged.Lines, r)
 		if p := extra.Profiles[r.Code]; p != nil {
 			merged.Profiles[r.Code] = p
@@ -364,8 +475,10 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	if s == nil {
 		return
 	}
-	movLleidaInterurbanStatic.Store(s)
-	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, s)
+	movVallesPublishCalls.Add(1)
+	snap := cloneMovStaticShallow(s)
+	movLleidaInterurbanStatic.Store(snap)
+	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, snap)
 	if len(vallesOp.Lines) > 0 {
 		rtCatalog.Store(movVallesAgencyID, vallesOp)
 	}
@@ -389,15 +502,18 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 	if upstreamGuard.inCooldown(backoffKey) {
 		return nil, errMovRateLimited
 	}
-	movNapStopCache.mu.Lock()
-	slot := movNapStopCache.until
-	nowWall := time.Now()
-	if nowWall.After(slot) {
-		slot = nowWall
-	}
-	movNapStopCache.until = slot.Add(movMinGap)
-	wait := slot.Sub(nowWall)
-	movNapStopCache.mu.Unlock()
+	var wait time.Duration
+	func() {
+		movNapStopCache.mu.Lock()
+		defer movNapStopCache.mu.Unlock()
+		slot := movNapStopCache.until
+		nowWall := time.Now()
+		if nowWall.After(slot) {
+			slot = nowWall
+		}
+		movNapStopCache.until = slot.Add(movMinGap)
+		wait = slot.Sub(nowWall)
+	}()
 	if wait > 0 {
 		if !sleepWithContext(ctx, wait) {
 			return nil, ctx.Err()
@@ -422,11 +538,13 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 			Min:  movBackoffMin / 2,
 			Max:  movBackoffMax,
 		})
-		movNapStopCache.mu.Lock()
-		if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
-			movNapStopCache.until = until
-		}
-		movNapStopCache.mu.Unlock()
+		func() {
+			movNapStopCache.mu.Lock()
+			defer movNapStopCache.mu.Unlock()
+			if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+				movNapStopCache.until = until
+			}
+		}()
 		httpErr := &upstreamHTTPError{
 			StatusCode: resp.StatusCode,
 			RetryAfter: ra,
@@ -499,11 +617,13 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 					Min:  movBackoffMin / 2,
 					Max:  movBackoffMax,
 				})
-				movNapStopCache.mu.Lock()
-				if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
-					movNapStopCache.until = until
-				}
-				movNapStopCache.mu.Unlock()
+				func() {
+					movNapStopCache.mu.Lock()
+					defer movNapStopCache.mu.Unlock()
+					if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+						movNapStopCache.until = until
+					}
+				}()
 			}
 			return prev
 		}
@@ -512,6 +632,7 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 	}
 
 	reusePrev := prev != nil && !prev.FetchedAt.IsZero() && time.Since(prev.FetchedAt) <= movStaticMaxAge
+	warmRefresh := movVallesStaticHasAllSeeds(prev, seeds)
 	loaded := 0
 	aborted := false
 	for _, seed := range seeds {
@@ -524,11 +645,23 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 			s.Routes[seed.ID] = routes
 			loaded++
 			// Publish and persist periodically during cold load so lines appear progressively.
-			if loaded%5 == 0 {
+			// During a warm 20-hour refresh with a complete prev cache, keep serving the
+			// existing catalog and publish/persist once at completion, cancellation, or abort.
+			if !warmRefresh && loaded%5 == 0 {
 				publishMovVallesAndLleidaStatic(s)
 				saveMovVallesStaticCache(cachePath, s)
 			}
 		} else if ctx.Err() != nil {
+			if warmRefresh && prev != nil {
+				if len(s.Routes) == 0 {
+					return prev
+				}
+				for id, routes := range prev.Routes {
+					if len(s.Routes[id]) == 0 && len(routes) > 0 {
+						s.Routes[id] = routes
+					}
+				}
+			}
 			if len(s.Routes) > 0 {
 				publishMovVallesAndLleidaStatic(s)
 				saveMovVallesStaticCache(cachePath, s)
@@ -566,20 +699,25 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 
 func runMovVallesStaticSync(ctx context.Context) {
 	cachePath := movVallesCachePath()
-	cur := loadMovVallesStaticCache(cachePath)
-	if cur != nil {
-		publishMovVallesAndLleidaStatic(cur)
-	}
+	var cur *movStatic
+	recoverRun("MoventisValles:init", func() {
+		cur = loadMovVallesStaticCache(cachePath)
+		if cur != nil {
+			publishMovVallesAndLleidaStatic(cur)
+		}
+	})
 	for {
-		if movVallesStaticNeedsRefresh(cur, time.Now()) {
-			cur = refreshMovVallesStatic(ctx, cachePath, cur, movVallesFetchStaticPath)
-		}
 		wait := time.Hour
-		if cur != nil && !cur.FetchedAt.IsZero() && !movVallesStaticNeedsRefresh(cur, time.Now()) {
-			if rem := movStaticMaxAge - time.Since(cur.FetchedAt); rem > time.Minute {
-				wait = rem
+		recoverRun("MoventisValles:sync", func() {
+			if movVallesStaticNeedsRefresh(cur, time.Now()) {
+				cur = refreshMovVallesStatic(ctx, cachePath, cur, movVallesFetchStaticPath)
 			}
-		}
+			if cur != nil && !cur.FetchedAt.IsZero() && !movVallesStaticNeedsRefresh(cur, time.Now()) {
+				if rem := movStaticMaxAge - time.Since(cur.FetchedAt); rem > time.Minute {
+					wait = rem
+				}
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return

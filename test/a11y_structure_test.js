@@ -488,4 +488,181 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('#map-resize-bar ARIA separator, localized labels, focus rings, keyboard, step buttons, preset cycling, and drag threshold verified');
 }
 
+// ── 5. Sticky header scroll-padding-top & syncStickyHeaderOffset (WCAG 2.2 SC 2.4.11 / 2.4.12 / C43) ─
+{
+  const baseCss = read('public/css/base.css');
+  const dadesCss = read('public/css/dades.css');
+  const planCss = read('public/css/plan.css');
+  const utilsJs = read('public/js/utils.js');
+
+  // Static CSS checks: :root defaults, html scroll-padding-top, mobile defaults, dades & plan containers
+  const constsStart = baseCss.indexOf('/* Constants */\n:root {');
+  const constsEnd = baseCss.indexOf('\n}\n', constsStart);
+  assert.ok(constsStart >= 0 && constsEnd > constsStart, 'base.css /* Constants */ :root block found');
+  const constsBlock = baseCss.slice(constsStart, constsEnd);
+  assert.match(constsBlock, /--header-height\s*:\s*56px\s*;/, 'base.css :root defines --header-height: 56px');
+  assert.match(constsBlock, /--sticky-offset-top\s*:\s*72px\s*;/, 'base.css :root defines --sticky-offset-top: 72px');
+
+  const htmlRuleMatch = /(?:^|\n)html\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(htmlRuleMatch, 'base.css html rule found');
+  assert.match(htmlRuleMatch[1], /scroll-padding-top\s*:\s*var\(--sticky-offset-top\)\s*;/, 'base.css html applies scroll-padding-top: var(--sticky-offset-top)');
+
+  const mobileStart = baseCss.indexOf('@media (max-width: 768px) {');
+  assert.ok(mobileStart >= 0, 'base.css @media (max-width: 768px) block found');
+  const mobileSnippet = baseCss.slice(mobileStart, mobileStart + 400);
+  assert.match(mobileSnippet, /:root\s*\{[^}]*--header-height\s*:\s*136px\s*;[^}]*--sticky-offset-top\s*:\s*152px\s*;/s,
+    'base.css mobile media query defines progressive-enhancement --header-height: 136px and --sticky-offset-top: 152px');
+
+  const toolbarMatch = /\.observatori-toolbar\s*\{[^}]*position\s*:\s*sticky;[^}]*\}/.exec(dadesCss);
+  assert.ok(toolbarMatch, 'dades.css sticky .observatori-toolbar rule found');
+  assert.match(toolbarMatch[0], /top\s*:\s*var\(--header-height\)\s*;/, 'dades.css .observatori-toolbar pins at top: var(--header-height)');
+
+  const heatmapMatch = /\.stop-heatmap-wrapper[\s\S]*?\{([^}]*)\}/.exec(dadesCss);
+  assert.ok(heatmapMatch, 'dades.css .stop-heatmap-wrapper rule found');
+  assert.match(heatmapMatch[1], /scroll-padding-top\s*:/, 'dades.css .stop-heatmap-wrapper declares scroll-padding-top');
+
+  const planResultsMatch = /\.plan-results-area\s*\{([^}]*)\}/.exec(planCss);
+  assert.ok(planResultsMatch, 'plan.css .plan-results-area rule found');
+  assert.match(planResultsMatch[1], /scroll-padding-top\s*:/, 'plan.css .plan-results-area declares scroll-padding-top');
+
+  // Behavioral VM checks for TransitUtils.syncStickyHeaderOffset with ResizeObserver
+  const makeMockEnv = ({ withResizeObserver = true, headerHeight = 56, toolbarHeight = 0, toolbarPosition = 'sticky' } = {}) => {
+    const props = new Map();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const roInstances = [];
+    let currentHeaderH = headerHeight;
+    let currentToolbarH = toolbarHeight;
+    let currentToolbarPos = toolbarPosition;
+
+    const headerEl = headerHeight !== null ? {
+      getBoundingClientRect: () => ({ height: currentHeaderH })
+    } : null;
+    const toolbarEl = toolbarHeight !== null ? {
+      getBoundingClientRect: () => ({ height: currentToolbarH })
+    } : null;
+
+    const doc = {
+      readyState: 'complete',
+      documentElement: {
+        style: {
+          setProperty(k, v) { props.set(k, String(v)); },
+          getPropertyValue(k) { return props.get(k) || ''; }
+        },
+        getAttribute: () => null
+      },
+      querySelector: sel => {
+        if (sel === '.app-header') return headerEl;
+        if (sel === '.observatori-toolbar') return toolbarEl;
+        return null;
+      },
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        const idx = list.indexOf(fn);
+        if (idx >= 0) list.splice(idx, 1);
+      }
+    };
+
+    const sandbox = {
+      document: doc,
+      getComputedStyle: el => (el === toolbarEl ? { display: 'flex', visibility: 'visible', position: currentToolbarPos } : { display: 'block', visibility: 'visible', position: 'sticky' }),
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const list = winListeners.get(type) || [];
+        const idx = list.indexOf(fn);
+        if (idx >= 0) list.splice(idx, 1);
+      },
+      setTimeout, clearTimeout,
+      console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+    };
+    if (withResizeObserver) {
+      sandbox.ResizeObserver = class MockResizeObserver {
+        constructor(cb) {
+          this.cb = cb;
+          this.observed = [];
+          this.disconnected = false;
+          roInstances.push(this);
+        }
+        observe(el) { this.observed.push(el); }
+        disconnect() { this.disconnected = true; }
+        trigger() { if (!this.disconnected) this.cb([]); }
+      };
+    }
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(utilsJs, sandbox, { filename: 'public/js/utils.js' });
+
+    return {
+      sandbox,
+      props,
+      roInstances,
+      winListeners,
+      headerEl,
+      toolbarEl,
+      setHeaderHeight(h) { currentHeaderH = h; },
+      setToolbarHeight(h) { currentToolbarH = h; },
+      setToolbarPosition(p) { currentToolbarPos = p; },
+      fireResize() {
+        for (const fn of [...(winListeners.get('resize') || [])]) fn();
+      }
+    };
+  };
+
+  // Desktop single sticky header (56px -> 72px offset)
+  const desktopEnv = makeMockEnv({ withResizeObserver: true, headerHeight: 56, toolbarHeight: null });
+  assert.equal(typeof desktopEnv.sandbox.TransitUtils.syncStickyHeaderOffset, 'function', 'TransitUtils exposes syncStickyHeaderOffset');
+  assert.equal(desktopEnv.props.get('--header-height'), '56px', 'desktop auto-init sets --header-height to 56px');
+  assert.equal(desktopEnv.props.get('--sticky-offset-top'), '72px', 'desktop auto-init sets --sticky-offset-top to 72px');
+  assert.equal(desktopEnv.roInstances.length, 1, 'ResizeObserver created on auto-init');
+  assert.equal(desktopEnv.roInstances[0].observed.length, 1, 'ResizeObserver observes .app-header');
+
+  // Mobile header wrap resize (132.3px -> ceil 133px header, 149px offset)
+  desktopEnv.setHeaderHeight(132.3);
+  desktopEnv.roInstances[0].trigger();
+  assert.equal(desktopEnv.props.get('--header-height'), '133px', 'ResizeObserver updates --header-height to 133px');
+  assert.equal(desktopEnv.props.get('--sticky-offset-top'), '149px', 'ResizeObserver updates --sticky-offset-top to 149px');
+
+  // Observatory page with stacked sticky .observatori-toolbar
+  const dadesEnv = makeMockEnv({ withResizeObserver: true, headerHeight: 56, toolbarHeight: 52, toolbarPosition: 'sticky' });
+  assert.equal(dadesEnv.props.get('--header-height'), '56px', 'dades --header-height remains 56px (header only)');
+  assert.equal(dadesEnv.props.get('--sticky-offset-top'), '124px', 'dades --sticky-offset-top includes header + sticky toolbar + 16px buffer');
+  assert.equal(dadesEnv.roInstances[0].observed.length, 2, 'ResizeObserver observes both .app-header and .observatori-toolbar');
+
+  // Non-sticky toolbar is excluded from offset
+  dadesEnv.setToolbarPosition('static');
+  dadesEnv.roInstances[0].trigger();
+  assert.equal(dadesEnv.props.get('--sticky-offset-top'), '72px', 'static .observatori-toolbar is excluded from --sticky-offset-top');
+
+  // Legacy fallback without ResizeObserver uses window resize listener and disconnects cleanly
+  const fallbackEnv = makeMockEnv({ withResizeObserver: false, headerHeight: 60, toolbarHeight: null });
+  assert.equal(fallbackEnv.props.get('--header-height'), '60px', 'fallback sets initial --header-height');
+  assert.equal(fallbackEnv.props.get('--sticky-offset-top'), '76px', 'fallback sets initial --sticky-offset-top');
+  assert.equal((fallbackEnv.winListeners.get('resize') || []).length, 1, 'fallback registers window resize listener');
+  fallbackEnv.setHeaderHeight(140);
+  fallbackEnv.fireResize();
+  assert.equal(fallbackEnv.props.get('--header-height'), '140px', 'resize fallback updates --header-height');
+  assert.equal(fallbackEnv.props.get('--sticky-offset-top'), '156px', 'resize fallback updates --sticky-offset-top');
+
+  const handle = fallbackEnv.sandbox.TransitUtils.syncStickyHeaderOffset();
+  handle.disconnect();
+  assert.equal(handle.update(), null, 'disconnected handle becomes a no-op');
+
+  // Missing/0px header does not clobber CSS defaults
+  const zeroEnv = makeMockEnv({ withResizeObserver: true, headerHeight: 0, toolbarHeight: null });
+  assert.equal(zeroEnv.props.has('--header-height'), false, '0px header does not overwrite CSS --header-height default');
+  assert.equal(zeroEnv.props.has('--sticky-offset-top'), false, '0px header does not overwrite CSS --sticky-offset-top default');
+
+  ok('sticky header scroll-padding-top CSS rules and TransitUtils.syncStickyHeaderOffset verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');

@@ -38,13 +38,16 @@ const (
 	sagalesBaseURL      = "https://www.sagales.com/es/real-time-bus"
 	sagalesUserAgent    = "Mozilla/5.0 (compatible; Arribo transit observatory)"
 	sagalesAttribution  = "Sagalés (font no oficial)"
-	sagalesMinGap       = 900 * time.Millisecond
-	sagalesJitterMs     = 250
 	sagalesMaxBackoff   = 60 * time.Second
 	sagalesStaticMaxAge = 20 * time.Hour
 	sagalesStaleSec     = 540 // 9 min GPS freshness (active dirs refresh every ~1.5-2 min)
 	sagalesActiveTTL    = 12 * time.Minute
 	sagalesIdleEvery    = 4 // idle dirs probed every 4th cycle to catch buses starting service
+)
+
+var (
+	sagalesMinGap   = 900 * time.Millisecond
+	sagalesJitterMs = 250
 )
 
 // sagalesDefaultLines: Catalonia Sagalés catalog across all 4 sagales.com
@@ -568,25 +571,32 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 	}
 	body, err := p.fetch(ctx, routeID, dirID, !wantStatic)
 	if err != nil {
-		p.mu.Lock()
-		p.lastErr = err.Error()
-		p.mu.Unlock()
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.lastErr = err.Error()
+		}()
 		return err
 	}
 	now := time.Now()
-	p.mu.RLock()
-	fallbackCode := ""
-	if lm := p.lines[routeID]; lm != nil {
-		fallbackCode = lm.Code
-	}
-	snames := p.stopName
-	p.mu.RUnlock()
+	var fallbackCode string
+	var snames map[string]string
+	func() {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		if lm := p.lines[routeID]; lm != nil {
+			fallbackCode = lm.Code
+		}
+		snames = p.stopName
+	}()
 
 	meta, code, name, color, textColor, buses, preds, err := parseSagalesResponse(routeID, dirID, fallbackCode, snames, body, now)
 	if err != nil {
-		p.mu.Lock()
-		p.lastErr = err.Error()
-		p.mu.Unlock()
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.lastErr = err.Error()
+		}()
 		return err
 	}
 
@@ -1019,36 +1029,43 @@ func (p *sagalesPoller) saveCache() {
 	if err := os.MkdirAll(p.cacheDir, 0o755); err != nil {
 		return
 	}
-	p.mu.RLock()
-	if len(p.lines) == 0 {
-		p.mu.RUnlock()
-		return
-	}
-	sc := sagalesStaticCache{
-		SavedAt:     time.Now(),
-		Lines:       make(map[int]*sagalesLineMeta, len(p.lines)),
-		StaticTried: make(map[string]bool, len(p.staticTried)),
-	}
-	for id, lm := range p.lines {
-		if lm == nil {
-			continue
+	var sc sagalesStaticCache
+	hasLines := false
+	func() {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		if len(p.lines) == 0 {
+			return
 		}
-		cp := *lm
-		for d := 0; d < 2; d++ {
-			if lm.Dirs[d] != nil {
-				dm := *lm.Dirs[d]
-				dm.Alerts = nil
-				cp.Dirs[d] = &dm
+		hasLines = true
+		sc = sagalesStaticCache{
+			SavedAt:     time.Now(),
+			Lines:       make(map[int]*sagalesLineMeta, len(p.lines)),
+			StaticTried: make(map[string]bool, len(p.staticTried)),
+		}
+		for id, lm := range p.lines {
+			if lm == nil {
+				continue
+			}
+			cp := *lm
+			for d := 0; d < 2; d++ {
+				if lm.Dirs[d] != nil {
+					dm := *lm.Dirs[d]
+					dm.Alerts = nil
+					cp.Dirs[d] = &dm
+				}
+			}
+			sc.Lines[id] = &cp
+		}
+		for k, v := range p.staticTried {
+			if v {
+				sc.StaticTried[k] = true
 			}
 		}
-		sc.Lines[id] = &cp
+	}()
+	if !hasLines {
+		return
 	}
-	for k, v := range p.staticTried {
-		if v {
-			sc.StaticTried[k] = true
-		}
-	}
-	p.mu.RUnlock()
 
 	b, err := json.Marshal(&sc)
 	if err != nil {
@@ -1085,41 +1102,52 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	dirtyCache := false
 	defer func() {
 		if dirtyCache {
-			p.saveCache()
+			recoverRun("Sagalés:saveCache", p.saveCache)
 		}
 	}()
 	for {
 		staticChanged := false
 		pendingStatic := 0
 		lastPublish := time.Time{}
-		p.mu.RLock()
-		cycle := p.cycles
-		p.mu.RUnlock()
+		var cycle int
+		func() {
+			p.mu.RLock()
+			defer p.mu.RUnlock()
+			cycle = p.cycles
+		}()
 		for _, id := range p.lineIDs {
 			for d := 0; d < 2; d++ {
 				if ctx.Err() != nil {
 					return
 				}
-				p.mu.RLock()
-				poll, wantStatic := p.shouldPollDir(id, d, cycle, time.Now())
-				p.mu.RUnlock()
+				var poll, wantStatic bool
+				func() {
+					p.mu.RLock()
+					defer p.mu.RUnlock()
+					poll, wantStatic = p.shouldPollDir(id, d, cycle, time.Now())
+				}()
 				if !poll {
 					continue
 				}
-				pollErr := p.pollOne(ctx, id, d, wantStatic)
-				if wantStatic {
-					staticChanged = true
-					dirtyCache = true
-					pendingStatic++
-					// Debounce catalog publication during cold start so railRoutesCache
-					// and linesCache are not invalidated on every single line.
-					if lastPublish.IsZero() || pendingStatic >= 15 || time.Since(lastPublish) >= 30*time.Second {
-						p.publishCatalog()
-						p.saveCache()
-						dirtyCache = false
-						pendingStatic = 0
-						lastPublish = time.Now()
+				var pollErr error
+				if recoverRun("Sagalés", func() {
+					pollErr = p.pollOne(ctx, id, d, wantStatic)
+					if wantStatic {
+						staticChanged = true
+						dirtyCache = true
+						pendingStatic++
+						// Debounce catalog publication during cold start so railRoutesCache
+						// and linesCache are not invalidated on every single line.
+						if lastPublish.IsZero() || pendingStatic >= 15 || time.Since(lastPublish) >= 30*time.Second {
+							p.publishCatalog()
+							p.saveCache()
+							dirtyCache = false
+							pendingStatic = 0
+							lastPublish = time.Now()
+						}
 					}
+				}) {
+					pollErr = errRecoveredPanic
 				}
 				gap := sagalesNextGap(guard, backoffKey, pollErr)
 				if !sleepWithContext(ctx, gap) {
@@ -1128,13 +1156,17 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 			}
 		}
 		if staticChanged && pendingStatic > 0 {
-			p.publishCatalog()
-			p.saveCache()
-			dirtyCache = false
+			recoverRun("Sagalés:publish", func() {
+				p.publishCatalog()
+				p.saveCache()
+				dirtyCache = false
+			})
 		}
-		p.mu.Lock()
-		p.cycles++
-		p.mu.Unlock()
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.cycles++
+		}()
 	}
 }
 
@@ -1351,6 +1383,43 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 		}
 	}
 	return out
+}
+
+// sagalesVehicleCounts counts live GPS Sagalés buses across all followed lines
+// without allocating per-vehicle *Obj maps.
+func sagalesVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	p := sagalesLive.Load()
+	if p == nil {
+		return feedVehicleCounts{}
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	nowMs := now.UnixMilli()
+	var c feedVehicleCounts
+	for _, routeID := range p.lineIDs {
+		prefix := strconv.Itoa(routeID) + ":"
+		for d := 0; d < 2; d++ {
+			key := prefix + "0"
+			if d == 1 {
+				key = prefix + "1"
+			}
+			for _, b := range p.buses[key] {
+				if !box.has(b.Lat, b.Lon) {
+					continue
+				}
+				if b.ObservedMs <= 0 {
+					continue
+				}
+				ageSec := math.Max(0, float64(nowMs-b.ObservedMs)/1000)
+				if ageSec > sagalesStaleSec {
+					continue
+				}
+				c.Total++
+				c.LiveGps++
+			}
+		}
+	}
+	return c
 }
 
 // sagalesStopDepartures builds the stop departure board for a Sagalés stop.

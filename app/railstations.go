@@ -76,7 +76,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 		stopsByOp:  map[string][]*indexedCatalogStop{},
 		spatialMap: map[[2]int][]*indexedCatalogStop{},
 	}
-	dedicatedBus := map[string][][2]float64{}
+	dedicatedBus := newDedicatedBusIndex()
 	lineIdx := 0
 	for i, info := range ops {
 		op := loaded[i]
@@ -94,7 +94,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, prof, dedicatedBus) {
+			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, r.SubAgency, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {

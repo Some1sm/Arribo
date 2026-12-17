@@ -136,6 +136,22 @@ function createHarness(opts = {}) {
     };
     fetchLog.push(entry);
 
+    if (entry.url.includes('/api/mataro/stops/departures')) {
+      const parsed = new URL(entry.url, 'http://localhost');
+      const ids = (parsed.searchParams.get('stopIds') || '').split(',').map(s => s.trim()).filter(Boolean);
+      const data = {};
+      for (const id of ids) {
+        data[id] = {
+          departures: [{ lineId: '1', lineCode: 'L1', minutesAway: 4, isRealTime: false, destination: 'Hospital' }]
+        };
+      }
+      entry.resolved = true;
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ success: true, data })
+      });
+    }
+
     if (entry.url.includes('/departures')) {
       entry.resolved = true;
       return Promise.resolve({
@@ -314,7 +330,7 @@ async function run() {
     const h = createHarness();
     h.app.showLandingView();
     await h.flushMicrotasks();
-    assert.equal(h.countDepartures(), 3, 'showLandingView() should fetch departures once per favorite stop');
+    assert.equal(h.countDepartures(), 1, 'showLandingView() should batch departures into 1 request for 3 favorite stops');
     const favGrid = h.document.getElementById('landing-favorites-grid');
     const snapshotHtml = favGrid.innerHTML;
     assert.ok(snapshotHtml.includes('Pl. de les Tereses'), 'favorite stops should be rendered on landing entry');
@@ -324,7 +340,7 @@ async function run() {
     h.app.renderLandingLines();
     h.app.renderLandingLines();
     await h.flushMicrotasks();
-    assert.equal(h.countDepartures(), 3, 'renderLandingLines() must not trigger additional departure fetches');
+    assert.equal(h.countDepartures(), 1, 'renderLandingLines() must not trigger additional departure fetches');
     assert.equal(favGrid.innerHTML, snapshotHtml, 'renderLandingLines() must not wipe #landing-favorites-grid');
     console.log('  ✓ showLandingView() renders favorites once; renderLandingLines() never re-fetches departures');
   }
@@ -335,7 +351,7 @@ async function run() {
     h.app.showLandingView();
     await h.flushMicrotasks();
     const initialDeps = h.countDepartures();
-    assert.equal(initialDeps, 3);
+    assert.equal(initialDeps, 1);
 
     let renderCalls = 0;
     const origRender = h.app.renderLandingLines.bind(h.app);
@@ -567,7 +583,7 @@ async function run() {
     const h = createHarness({ i18n: mockI18n });
     h.app.showLandingView();
     await h.flushMicrotasks();
-    assert.equal(h.countDepartures(), 3);
+    assert.equal(h.countDepartures(), 1);
     assert.ok(h.document.getElementById('landing-favorites-grid').innerHTML.includes('Treure de preferides'));
     assert.ok(h.document.getElementById('fav-arrivals-101').innerHTML.includes('Horari'));
 
@@ -575,15 +591,27 @@ async function run() {
     activeLang = 'en';
     h.document.dispatchEvent({ type: 'arribo:lang', detail: { lang: 'en' } });
     await h.flushMicrotasks();
-    assert.equal(h.countDepartures(), 3, 'arribo:lang must reuse cached favorite departures without re-fetching');
+    assert.equal(h.countDepartures(), 1, 'arribo:lang must reuse cached favorite departures without re-fetching');
     assert.ok(h.document.getElementById('landing-favorites-grid').innerHTML.includes('Remove from favorites'), 'arribo:lang should re-render favorite card labels in new language');
     assert.ok(h.document.getElementById('fav-arrivals-101').innerHTML.includes('Scheduled'), 'arribo:lang should re-render cached arrival badges in new language');
 
-    // Favorite stop toggle updates favorites directly
+    // Favorite stop toggle add fetches only the newly added uncached stop
     h.app.toggleFavoriteStop('104', 'Parc Central', ['1']);
     await h.flushMicrotasks();
     assert.equal(h.app.favoriteStops.length, 4);
-    assert.equal(h.countDepartures(), 7, 'toggleFavoriteStop should update landing favorites');
+    assert.equal(h.countDepartures(), 2, 'toggleFavoriteStop add should fetch only uncached stop in 1 request');
+    const lastDepUrl = h.fetchLog.filter(f => f.url.includes('/departures')).at(-1).url;
+    assert.equal(decodeURIComponent(lastDepUrl.split('stopIds=')[1]), '104', 'toggle add fetches only uncached stop 104');
+
+    // Favorite stop toggle remove reuses cache with 0 extra requests
+    h.app.toggleFavoriteStop('104');
+    await h.flushMicrotasks();
+    assert.equal(h.app.favoriteStops.length, 3);
+    assert.equal(h.countDepartures(), 2, 'toggleFavoriteStop remove must reuse cache with 0 extra requests');
+    h.app.toggleFavoriteStop('104', 'Parc Central', ['1']);
+    await h.flushMicrotasks();
+    assert.equal(h.app.favoriteStops.length, 4);
+    assert.equal(h.countDepartures(), 3);
 
     // Favorite line toggle updates favorite lines and header badge directly
     h.app.toggleFavoriteLine('1');
@@ -591,24 +619,58 @@ async function run() {
     assert.ok(h.document.getElementById('landing-favorite-lines-grid').innerHTML.includes('L1'), 'toggleFavoriteLine should render favorite lines');
     assert.ok(h.document.getElementById('header-favs-count-text').textContent.includes('5'), 'header badge should reflect 4 stops + 1 line');
 
-    // Periodic refresh only runs on visible landing views
+    // Periodic refresh only runs on visible landing views (and batches all favorites into 1 request)
     h.app.startAutoRefresh();
     h.app.isTabVisible = false;
     await h.advance(120000);
-    assert.equal(h.countDepartures(), 7, 'hidden tab must not refresh landing favorites');
+    assert.equal(h.countDepartures(), 3, 'hidden tab must not refresh landing favorites');
 
     h.app.isTabVisible = true;
     h.app.activeLineId = '1';
     await h.advance(60000);
-    assert.equal(h.countDepartures(), 7, 'active line view must not refresh landing favorites');
+    assert.equal(h.countDepartures(), 3, 'active line view must not refresh landing favorites');
 
     h.app.activeLineId = null;
     h.app._landingFavRefreshElapsed = 0;
     await h.advance(60000);
-    assert.equal(h.countDepartures(), 11, 'visible landing view should periodically refresh favorite stop departures in place');
+    assert.equal(h.countDepartures(), 4, 'visible landing view should periodically refresh favorite stop departures in 1 batched request');
     clearInterval(h.app.pollTimer);
     console.log('  ✓ language switch, favorite toggles, and visible-only periodic refresh all work');
   }
+
+  // 7. Batch request count scaling: ceil(K / 50) for 10 and 60 favorite stops
+  for (const k of [10, 60]) {
+    const stops = Array.from({ length: k }, (_, i) => ({
+      id: String(500 + i),
+      code: String(500 + i),
+      name: `Stop ${500 + i}`,
+      lines: ['1']
+    }));
+    const expectedBatches = Math.ceil(k / 50);
+    const h = createHarness({ favoriteStops: stops });
+    h.app.showLandingView();
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), expectedBatches, `${k} favorite stops boot should issue ${expectedBatches} batch request(s)`);
+
+    // Removing a stop reuses cache -> 0 new requests
+    const removedStop = { ...stops[0] };
+    h.app.toggleFavoriteStop(removedStop.id);
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), expectedBatches, `${k} stops: removing 1 favorite must issue 0 requests`);
+
+    // Adding back 1 uncached stop -> 1 request for that stop only
+    h.app.toggleFavoriteStop(removedStop.id, removedStop.name, removedStop.lines);
+    await h.flushMicrotasks();
+    assert.equal(h.countDepartures(), expectedBatches + 1, `${k} stops: adding 1 favorite must issue 1 request`);
+
+    // 60-second periodic refresh -> ceil(K / 50) requests
+    h.app.startAutoRefresh();
+    h.app._landingFavRefreshElapsed = 0;
+    await h.advance(60000);
+    assert.equal(h.countDepartures(), expectedBatches * 2 + 1, `${k} stops: 60s refresh should issue ${expectedBatches} batch request(s)`);
+    clearInterval(h.app.pollTimer);
+  }
+  console.log('  ✓ batch scaling verified for 10 (1 req) and 60 (2 reqs) favorite stops across boot, toggle, and 60s refresh');
 
   console.log('🎉 ALL LANDING SEARCH PERFORMANCE & ABORT TESTS PASSED!');
 }

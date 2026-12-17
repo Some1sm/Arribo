@@ -672,20 +672,24 @@ func tripUpdateDelay(tu *TripUpdate) *int32 {
 // pollVehicles refreshes positions and publishes a new snapshot.
 func (p *rtPoller) pollVehicles(ctx context.Context) error {
 	snap := &rtSnapshot{AgencyID: p.src.AgencyID, FetchedAt: time.Now()}
-	p.mu.Lock()
-	snap.TripDelays, snap.TripUpdates, snap.Computed, snap.ComputedTrips, snap.TripsErr = p.trip, p.trips, p.computed, p.computedTrips, p.terr
-	snap.TripVehicles = p.tripVehicles
-	if u := p.geotren.Load(); u != nil {
-		snap.Units = *u
-	}
-	if rm := p.renfeMap.Load(); rm != nil {
-		snap.RenfeMap = rm
-	}
-	snap.Canceled = p.canceled
-	snap.TripStops = p.tripStops
-	synth := p.synthVehicles
-	tripTS := p.tripFeedTS
-	p.mu.Unlock()
+	var synth []rtVehicle
+	var tripTS uint64
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		snap.TripDelays, snap.TripUpdates, snap.Computed, snap.ComputedTrips, snap.TripsErr = p.trip, p.trips, p.computed, p.computedTrips, p.terr
+		snap.TripVehicles = p.tripVehicles
+		if u := p.geotren.Load(); u != nil {
+			snap.Units = *u
+		}
+		if rm := p.renfeMap.Load(); rm != nil {
+			snap.RenfeMap = rm
+		}
+		snap.Canceled = p.canceled
+		snap.TripStops = p.tripStops
+		synth = p.synthVehicles
+		tripTS = p.tripFeedTS
+	}()
 	if p.src.vehicleURL == nil {
 		// No vehicle-positions feed (AMB, TRAM): carry trip updates, plus any
 		// predicted positions synthesized from trip_updates (TRAM T1-T6).
@@ -836,22 +840,31 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	rmKey := "rt:" + p.src.AgencyID + ":renfemap"
 	tmbKey := "rt:" + p.src.AgencyID + ":tmbmetro"
 
-	tripErr := p.pollTrips(ctx)
+	safePoll := func(name string, fn func() error) (err error) {
+		if recoverRun("GTFS-RT:"+p.src.AgencyID+":"+name, func() {
+			err = fn()
+		}) {
+			err = errRecoveredPanic
+		}
+		return err
+	}
+
+	tripErr := safePoll("trips", func() error { return p.pollTrips(ctx) })
 	var rmErr error
 	if p.src.renfeMapURL != "" || p.src.renfeMapLDURL != "" {
-		rmErr = p.pollRenfeMap(ctx)
+		rmErr = safePoll("renfemap", func() error { return p.pollRenfeMap(ctx) })
 	}
-	vehErr := p.pollVehicles(ctx)
+	vehErr := safePoll("vehicles", func() error { return p.pollVehicles(ctx) })
 	var geoErr error
 	if p.src.geotrenURL != "" {
-		geoErr = p.pollGeotren(ctx)
+		geoErr = safePoll("geotren", func() error { return p.pollGeotren(ctx) })
 	}
 	var tmbErr error
 	if p.src.tmbMetroURL != "" {
-		tmbErr = p.pollTmbMetro(ctx)
+		tmbErr = safePoll("tmbmetro", func() error { return p.pollTmbMetro(ctx) })
 	}
-	alertErr := p.pollAlerts(ctx)
-	p.logSnapshot()
+	alertErr := safePoll("alerts", func() error { return p.pollAlerts(ctx) })
+	recoverRun("GTFS-RT:"+p.src.AgencyID+":logSnapshot", p.logSnapshot)
 
 	vt := time.NewTimer(rtNextInterval(guard, vehKey, p.src.vehicleEvery, vehErr))
 	tt := time.NewTimer(rtNextInterval(guard, tripKey, p.src.tripEvery, tripErr))
@@ -887,28 +900,28 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 		case <-ctx.Done():
 			return
 		case <-tt.C:
-			err := p.pollTrips(ctx)
+			err := safePoll("trips", func() error { return p.pollTrips(ctx) })
 			tt.Reset(rtNextInterval(guard, tripKey, p.src.tripEvery, err))
 		case <-at.C:
-			err := p.pollAlerts(ctx)
+			err := safePoll("alerts", func() error { return p.pollAlerts(ctx) })
 			at.Reset(rtNextInterval(guard, alertKey, railAlertEvery, err))
 		case <-geoC:
-			err := p.pollGeotren(ctx)
+			err := safePoll("geotren", func() error { return p.pollGeotren(ctx) })
 			gt.Reset(rtNextInterval(guard, geoKey, fgcGeotrenEvery, err))
 		case <-rmC:
-			err := p.pollRenfeMap(ctx)
+			err := safePoll("renfemap", func() error { return p.pollRenfeMap(ctx) })
 			rt.Reset(rtNextInterval(guard, rmKey, renfeMapEvery, err))
 		case <-tmbC:
-			err := p.pollTmbMetro(ctx)
+			err := safePoll("tmbmetro", func() error { return p.pollTmbMetro(ctx) })
 			mt.Reset(rtNextInterval(guard, tmbKey, tmbMetroEvery, err))
 		case <-vt.C:
-			err := p.pollVehicles(ctx)
+			err := safePoll("vehicles", func() error { return p.pollVehicles(ctx) })
 			vt.Reset(rtNextInterval(guard, vehKey, p.src.vehicleEvery, err))
 			polls++
 			// About every 10 minutes, and right after a timetable opens.
 			if polls%20 == 0 || p.logNext {
 				p.logNext = false
-				p.logSnapshot()
+				recoverRun("GTFS-RT:"+p.src.AgencyID+":logSnapshot", p.logSnapshot)
 			}
 		}
 	}
@@ -948,9 +961,11 @@ func (p *rtPoller) logSnapshot() {
 	if s.TripsErr != "" {
 		msg += "; trip updates error: " + s.TripsErr
 	}
-	p.mu.Lock()
-	msg += fmt.Sprintf("; station visits closed %d (queued %d, implausible %d, dropped %d)", p.closedVisits, len(p.pending), p.implausible, p.droppedVisits)
-	p.mu.Unlock()
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		msg += fmt.Sprintf("; station visits closed %d (queued %d, implausible %d, dropped %d)", p.closedVisits, len(p.pending), p.implausible, p.droppedVisits)
+	}()
 	log.Print(msg)
 }
 

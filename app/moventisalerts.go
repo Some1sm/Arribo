@@ -24,8 +24,9 @@ import (
 
 const (
 	movAlertsPath = "/es/moventis/ca/incidencias"
-	movAlertsGap  = 10 * time.Minute
 )
+
+var movAlertsGap = 10 * time.Minute
 
 var (
 	movAlertsLive atomic.Pointer[[]railAlert]
@@ -205,9 +206,12 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 		poll := func() time.Duration {
 			p := movLive.Load()
 			if p != nil {
-				p.mu.Lock()
-				throttled := time.Now().Before(p.throttledUntil)
-				p.mu.Unlock()
+				var throttled bool
+				func() {
+					p.mu.Lock()
+					defer p.mu.Unlock()
+					throttled = time.Now().Before(p.throttledUntil)
+				}()
 				if throttled {
 					return movAlertsGap
 				}
@@ -229,9 +233,16 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 			}
 			return pollMovAlertsDirect(ctx, upstreamGuard, movHTTP, movBase, &lastErr)
 		}
-		nextWait := poll()
+		safePoll := func() time.Duration {
+			wait := movAlertsGap
+			recoverRun("Moventis-Alerts", func() {
+				wait = poll()
+			})
+			return wait
+		}
+		nextWait := safePoll()
 		for sleepWithContext(ctx, nextWait) {
-			nextWait = poll()
+			nextWait = safePoll()
 		}
 	}()
 }
