@@ -875,17 +875,19 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.equal(legend.getAttribute('aria-hidden'), 'true', 'Escape exit restores aria-hidden="true" on #network-map-legend');
   assert.equal(doc.activeElement, fsBtn, 'Escape exit restores focus to #network-map-fullscreen');
 
-  // 5) Resizing below 960px clears Explore Map mode, overlay inert, and legend inert/aria-hidden
+  // 5) Resizing below 960px preserves Explore Map mode on mobile landing (mobile also uses floating map)
   fsBtn.dispatch('click');
   assert.equal(bodyClassList.contains('is-map-explore'), true, 're-entered Explore Map before resize');
   desktopMatches = false;
   for (const fn of mqListeners) fn({ matches: false });
-  assert.equal(bodyClassList.contains('is-map-explore'), false, 'resizing below 960px exits Explore Map');
-  assert.equal(heroCard.inert, false, 'resize below 960px clears inert on .landing-hero-card');
-  assert.equal(discoverySheet.inert, false, 'resize below 960px clears inert on .landing-discovery-sheet');
-  assert.equal(appFooter.inert, false, 'resize below 960px clears inert on .app-footer');
-  assert.equal(legend.inert, false, 'resize below 960px clears inert on #network-map-legend');
-  assert.equal(legend.getAttribute('aria-hidden'), 'false', 'resize below 960px sets aria-hidden="false" on #network-map-legend');
+  assert.equal(bodyClassList.contains('is-map-explore'), true, 'resizing below 960px preserves Explore Map on mobile landing');
+  assert.equal(heroCard.inert, true, 'mobile Explore Map keeps .landing-hero-card inert');
+  assert.equal(discoverySheet.inert, true, 'mobile Explore Map keeps .landing-discovery-sheet inert');
+  assert.equal(appFooter.inert, true, 'mobile Explore Map keeps .app-footer inert');
+  assert.equal(legend.inert, false, 'mobile Explore Map keeps #network-map-legend interactive');
+  assert.equal(legend.getAttribute('aria-hidden'), 'false', 'mobile Explore Map keeps aria-hidden="false" on #network-map-legend');
+  fsBtn.dispatch('click');
+  assert.equal(bodyClassList.contains('is-map-explore'), false, 'clicking fullscreen exits mobile Explore Map');
 
   // 6) Navigating to line tracker view from desktop Explore Map clears inert on shared .app-footer
   desktopMatches = true;

@@ -7429,11 +7429,7 @@ class TransitApp {
     btn.dataset.ready = '1';
     const t = (k) => (window.ArriboI18n ? window.ArriboI18n.t(k) : k);
     const native = typeof frame.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
-    const isDesktopBg = () => (
-      typeof window.matchMedia === 'function'
-      && window.matchMedia('(min-width: 960px)').matches
-      && Boolean(document.body?.classList?.contains('is-landing-view'))
-    );
+    const isLandingBg = () => Boolean(document.body?.classList?.contains('is-landing-view'));
     const isOn = () => (
       document.fullscreenElement === frame
       || frame.classList.contains('is-pseudo-fullscreen')
@@ -7442,18 +7438,18 @@ class TransitApp {
     const syncWheelZoom = () => {
       const wheel = this.networkMap?.map?.scrollWheelZoom;
       if (!wheel) return;
-      if (isDesktopBg() && !document.body?.classList?.contains('is-map-explore')) {
+      if (isLandingBg() && !document.body?.classList?.contains('is-map-explore')) {
         if (typeof wheel.disable === 'function') wheel.disable();
       } else if (typeof wheel.enable === 'function') {
         wheel.enable();
       }
     };
     const syncExploreOverlays = () => {
-      const desktopLanding = isDesktopBg();
-      if (!desktopLanding && document.body?.classList?.contains('is-map-explore')) {
+      const landingBg = isLandingBg();
+      if (!landingBg && document.body?.classList?.contains('is-map-explore')) {
         document.body.classList.remove('is-map-explore');
       }
-      const exploreActive = desktopLanding && Boolean(document.body?.classList?.contains('is-map-explore'));
+      const exploreActive = landingBg && Boolean(document.body?.classList?.contains('is-map-explore'));
       const overlays = [
         document.querySelector?.('.landing-hero-card'),
         document.querySelector?.('.landing-discovery-sheet'),
@@ -7472,7 +7468,7 @@ class TransitApp {
       }
       const legend = document.getElementById('network-map-legend');
       if (legend) {
-        const legendHidden = desktopLanding && !exploreActive;
+        const legendHidden = landingBg && !exploreActive;
         try { legend.inert = legendHidden; } catch { /* ignore unsupported inert */ }
         if (typeof legend.setAttribute === 'function') {
           legend.setAttribute('aria-hidden', String(legendHidden));
@@ -7490,7 +7486,7 @@ class TransitApp {
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
       document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
-      this.setLandingForegroundInert(isDesktopBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
+      this.setLandingForegroundInert(isLandingBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
       syncWheelZoom();
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
@@ -7499,7 +7495,7 @@ class TransitApp {
     this._syncNetworkMapFullscreen = sync;
     const leavePseudo = () => frame.classList.remove('is-pseudo-fullscreen');
     btn.addEventListener('click', async () => {
-      if (isDesktopBg()) {
+      if (isLandingBg()) {
         document.body?.classList?.toggle('is-map-explore');
         if (document.body?.classList?.contains('is-map-explore')) {
           document.body.classList.remove('is-map-collapsed');
@@ -7552,9 +7548,7 @@ class TransitApp {
       const mq = window.matchMedia('(min-width: 960px)');
       if (typeof mq?.addEventListener === 'function') {
         mq.addEventListener('change', () => {
-          if (!isDesktopBg()) {
-            document.body?.classList?.remove('is-map-explore', 'is-map-collapsed');
-          } else {
+          if (isLandingBg()) {
             if (document.fullscreenElement === frame && typeof document.exitFullscreen === 'function') {
               document.exitFullscreen().catch(() => {});
             }
@@ -7569,9 +7563,10 @@ class TransitApp {
   }
 
   /**
-   * On desktop landing view, scrolling down collapses the transparent map
-   * window so the search hero card and discovery sheet sit together. Clicking
-   * #btn-landing-expand-map separates them again and scrolls back to the top.
+   * On the landing view (desktop & mobile), scrolling down collapses the
+   * transparent map window so the search hero card and discovery sheet sit
+   * together. Clicking #btn-landing-expand-map separates them again and
+   * scrolls back to the top.
    */
   setupLandingMapCollapse() {
     if (this._landingMapCollapseBound) return;
@@ -7582,7 +7577,6 @@ class TransitApp {
       const body = document.body;
       if (!body || !body.classList?.contains('is-landing-view')) return;
       if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
-      if (typeof window.innerWidth === 'number' && window.innerWidth < 960) return;
       if (Date.now() < (this._suppressMapCollapseUntil || 0)) return;
       const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
       if (y > 40) {

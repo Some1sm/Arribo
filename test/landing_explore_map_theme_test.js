@@ -769,14 +769,14 @@ async function testSetupNetworkMapFullscreenDesktopAndMobile() {
     assert.equal(env.document.body.classList.contains('is-map-explore'), false, 'second click exits Explore Map');
     assert.equal(app.networkMap.map.wheelEnabled, false, 'second click re-disables scrollWheelZoom');
 
-    // Crossing the 960px breakpoint via matchMedia change re-syncs scrollWheelZoom.
+    // Crossing the 960px breakpoint on landing keeps floating-map scrollWheelZoom disabled until Explore Map.
     env.setMediaMatch('(min-width: 960px)', false);
-    assert.equal(app.networkMap.map.wheelEnabled, true, 'crossing below 960px enables scrollWheelZoom');
+    assert.equal(app.networkMap.map.wheelEnabled, false, 'mobile landing keeps scrollWheelZoom disabled until Explore Map');
     env.setMediaMatch('(min-width: 960px)', true);
-    assert.equal(app.networkMap.map.wheelEnabled, false, 'crossing back >= 960px on landing disables scrollWheelZoom');
+    assert.equal(app.networkMap.map.wheelEnabled, false, 'crossing back >= 960px on landing keeps scrollWheelZoom disabled');
   }
 
-  // 2c. Mobile: native fullscreen unavailable -> pseudo-fullscreen overlay + body lock, click & Escape exit.
+  // 2c. Mobile landing view uses Explore Map (floating-map background); non-landing mobile uses pseudo-fullscreen.
   {
     const env = createVmHarness({ isDesktop: false, fullscreenEnabled: false });
     const app = makeStubApp(env.sandbox);
@@ -784,24 +784,24 @@ async function testSetupNetworkMapFullscreenDesktopAndMobile() {
     env.document.body.classList.add('is-landing-view');
 
     app.setupNetworkMapFullscreen();
-    assert.equal(app.networkMap.map.wheelEnabled, true, 'mobile viewport keeps scrollWheelZoom enabled');
+    assert.equal(app.networkMap.map.wheelEnabled, false, 'mobile landing disables scrollWheelZoom until Explore Map');
 
     env.fsBtn.dispatchEvent('click');
     await flushMicrotasks();
-    assert.equal(env.frame.classList.contains('is-pseudo-fullscreen'), true, 'unavailable native fullscreen adds is-pseudo-fullscreen');
-    assert.equal(env.document.body.classList.contains('network-map-fullscreen-open'), true, 'adds network-map-fullscreen-open body lock');
-    assert.equal(env.fsBtn.getAttribute('aria-pressed'), 'true', 'pseudo-fullscreen sets aria-pressed="true"');
+    assert.equal(env.document.body.classList.contains('is-map-explore'), true, 'mobile landing click enters Explore Map');
+    assert.equal(env.fsBtn.getAttribute('aria-pressed'), 'true', 'mobile Explore Map sets aria-pressed="true"');
 
-    // Escape exits pseudo-fullscreen.
+    // Escape exits mobile Explore Map.
     env.document.dispatchEvent('keydown', { key: 'Escape' });
-    assert.equal(env.frame.classList.contains('is-pseudo-fullscreen'), false, 'Escape removes is-pseudo-fullscreen');
-    assert.equal(env.document.body.classList.contains('network-map-fullscreen-open'), false, 'Escape removes network-map-fullscreen-open');
+    assert.equal(env.document.body.classList.contains('is-map-explore'), false, 'Escape exits mobile Explore Map');
     assert.equal(env.fsBtn.getAttribute('aria-pressed'), 'false', 'Escape resets aria-pressed="false"');
 
-    // Clicking again enters and exits pseudo-fullscreen.
+    // Outside landing view, unavailable native fullscreen falls back to pseudo-fullscreen.
+    env.document.body.classList.remove('is-landing-view');
     env.fsBtn.dispatchEvent('click');
     await flushMicrotasks();
-    assert.equal(env.frame.classList.contains('is-pseudo-fullscreen'), true, 'click re-enters pseudo-fullscreen');
+    assert.equal(env.frame.classList.contains('is-pseudo-fullscreen'), true, 'non-landing unavailable native fullscreen adds is-pseudo-fullscreen');
+    assert.equal(env.document.body.classList.contains('network-map-fullscreen-open'), true, 'adds network-map-fullscreen-open body lock');
     env.fsBtn.dispatchEvent('click');
     await flushMicrotasks();
     assert.equal(env.frame.classList.contains('is-pseudo-fullscreen'), false, 'second click exits pseudo-fullscreen');

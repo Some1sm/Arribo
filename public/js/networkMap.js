@@ -1112,14 +1112,13 @@ class NetworkMap extends TransitMap {
   }
 
   /**
-   * Pans the map when an opened popup would be obscured by the desktop landing
+   * Pans the map when an opened popup would be obscured by the landing
    * hero card or bottom discovery sheet so the full popup card fits cleanly on screen.
    */
   panPopupIntoView(popup) {
     if (!this.map || !popup || typeof this.map.panBy !== 'function') return;
     if (!document.body?.classList?.contains('is-landing-view')) return;
     if (document.body.classList.contains('is-map-explore')) return;
-    if (typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 960px)').matches) return;
 
     const adjust = () => {
       const el = popup.getElement?.();

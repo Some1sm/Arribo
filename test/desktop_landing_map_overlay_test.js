@@ -390,7 +390,7 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   assert.equal(h.footer.inert, false, 'switching to line view restores interactive .app-footer');
   ok('showActiveLineView clears is-map-explore and inert on foreground sections');
 
-  // Return to landing view, re-enter Explore Map, then resize below 960px
+  // Return to landing view, re-enter Explore Map, then resize below 960px (mobile also uses floating Explore Map)
   h.body.classList.add('is-landing-view');
   await h.fullscreenBtn.dispatch('click');
   assert.equal(h.body.classList.contains('is-map-explore'), true);
@@ -398,37 +398,46 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
 
   const beforeResizeInvalidates = h.getInvalidateCount();
   h.setDesktop(false);
-  assert.equal(h.body.classList.contains('is-map-explore'), false, 'resizing below 960px clears is-map-explore');
-  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false', 'aria-pressed resets to false below 960px');
+  assert.equal(h.body.classList.contains('is-map-explore'), true, 'resizing below 960px preserves Explore Map on mobile landing');
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'true', 'aria-pressed stays true in mobile Explore Map');
+  assert.equal(h.heroCard.inert, true);
+  assert.equal(h.discoverySheet.inert, true);
+  assert.equal(h.footer.inert, true);
+  assert.ok(h.getInvalidateCount() > beforeResizeInvalidates, 'invalidateSize runs on desktop-to-mobile resize');
+  ok('resizing below 960px preserves mobile Explore Map, inert, and triggers invalidateSize');
+
+  // Exit mobile Explore Map cleanly
+  await h.fullscreenBtn.dispatch('click');
+  assert.equal(h.body.classList.contains('is-map-explore'), false, 'clicking fullscreen exits mobile Explore Map');
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false');
   assert.equal(h.heroCard.inert, false);
   assert.equal(h.discoverySheet.inert, false);
   assert.equal(h.footer.inert, false);
-  assert.ok(h.getInvalidateCount() > beforeResizeInvalidates, 'invalidateSize runs on desktop-to-mobile resize');
-  ok('resizing below 960px clears is-map-explore, inert, and aria-pressed');
 
-  // Enter mobile pseudo-fullscreen, then resize upward to >= 960px
+  // Outside landing view, pseudo-fullscreen still works and clears cleanly when entering landing view
+  h.body.classList.remove('is-landing-view');
   await h.fullscreenBtn.dispatch('click');
   assert.equal(h.frame.classList.contains('is-pseudo-fullscreen'), true);
   assert.equal(h.body.classList.contains('network-map-fullscreen-open'), true);
   assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'true');
 
+  h.body.classList.add('is-landing-view');
   const beforeUpInvalidates = h.getInvalidateCount();
   h.setDesktop(true);
-  assert.equal(h.frame.classList.contains('is-pseudo-fullscreen'), false, 'resizing above 960px leaves pseudo-fullscreen');
+  assert.equal(h.frame.classList.contains('is-pseudo-fullscreen'), false, 'resizing on landing view leaves pseudo-fullscreen');
   assert.equal(h.body.classList.contains('network-map-fullscreen-open'), false);
   assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false');
   assert.ok(h.getInvalidateCount() > beforeUpInvalidates, 'invalidateSize runs on mobile-to-desktop resize');
-  ok('resizing above 960px clears mobile pseudo-fullscreen cleanly');
+  ok('resizing on landing view clears pseudo-fullscreen cleanly');
 
-  // Fallback: if is-map-explore is somehow still present below 960px, clicking recovers
-  h.setDesktop(false);
-  h.body.classList.add('is-map-explore');
-  await h.fullscreenBtn.dispatch('click');
-  assert.equal(h.body.classList.contains('is-map-explore'), false, 'mobile exit click clears stale is-map-explore');
-  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false');
-  ok('mobile fullscreen exit click clears stale is-map-explore if a resize event was missed');
+  // Verify mobile (< 960px) CSS defines floating map, map window, and 2-col line grid
+  const mobile = mediaBlock('(max-width: 959px)');
+  assert.ok(/position:\s*fixed/.test(rule(mobile, 'body.is-landing-view #network-map-container') || ''), 'mobile #network-map-container is fixed full-viewport');
+  assert.ok(/height:\s*clamp\(/.test(rule(mobile, 'body.is-landing-view .landing-map-window') || ''), 'mobile .landing-map-window defines open map window');
+  assert.ok(/repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(rule(mobile, 'body.is-landing-view .landing-lines-grid') || ''), 'mobile .landing-lines-grid uses 2-column grid');
+  ok('mobile CSS (< 960px) defines floating map, open map window, and 2-column line grid');
 
-  console.log('🎉 ALL DESKTOP LANDING MAP OVERLAY ASSERTIONS PASSED!');
+  console.log('🎉 ALL DESKTOP & MOBILE LANDING MAP OVERLAY ASSERTIONS PASSED!');
 })().catch((err) => {
   console.error(err);
   process.exit(1);
