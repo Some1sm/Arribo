@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -113,7 +115,11 @@ func TestLDFeedErrorKeepsCommuterVehicles(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 503) }))
 	defer srv.Close()
 	withTestRTTransport(t, srv.Client().Transport)
-	p := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", ldVehicleURL: srv.URL, ldTripURL: srv.URL}, tt: openRailTestTimetable(t)}
+	p := &rtPoller{
+		src:   rtSource{AgencyID: "renfe_rodalies", ldVehicleURL: srv.URL, ldTripURL: srv.URL},
+		tt:    openRailTestTimetable(t),
+		guard: newUpstreamBackoff(),
+	}
 	snap := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
 	p.pollLDTrips(context.Background())
 	p.appendLDVehicles(context.Background(), snap)
@@ -204,5 +210,236 @@ func TestLDLaggingFeedLeftOut(t *testing.T) {
 	p.appendLDVehicles(ctx, fresh)
 	if len(fresh.Vehicles) != 1 || fresh.LDLagSec != 0 || fresh.Vehicles[0].TripID != "5127M15916R11" {
 		t.Fatalf("fresh feed: lag %d, vehicles %+v", fresh.LDLagSec, fresh.Vehicles)
+	}
+}
+
+func TestLDSubfeedBackoff429And5xxAndRecovery(t *testing.T) {
+	feed := map[string]string{
+		"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nA,A,http://e.com,Europe/Madrid\n",
+		"routes.txt":     "route_id,agency_id,route_short_name,route_long_name,route_type\n51_R11,A,R11,R11,2\n",
+		"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n51_R11,S,5127M15916R11,X,0,\n",
+		"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n79300,Girona,41.98,2.82,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n5127M15916R11,08:00:00,08:00:00,79300,1\n",
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20260101,20271231\n",
+	}
+	tt := openRailTestTimetableWith(t, feed)
+	const d = "2026-11-23"
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	guard := &upstreamBackoff{
+		entries: map[string]*upstreamBackoffEntry{},
+		nowFn:   func() time.Time { return now },
+		randFn:  func() float64 { return 0.5 },
+	}
+
+	var tripMode, vehMode atomic.Int32 // 0=ok, 1=429(120s), 2=503, 3=429(HTTP-date +150s)
+	var tripHits, vehHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ld_trips":
+			tripHits.Add(1)
+			switch tripMode.Load() {
+			case 0:
+				_, _ = w.Write(ldTestFeedBytes(1795530476, ldTU("15916", "1", d, 240)))
+			case 1:
+				w.Header().Set("Retry-After", "120")
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			case 3:
+				w.Header().Set("Retry-After", now.Add(150*time.Second).Format(http.TimeFormat))
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			default:
+				http.Error(w, "down", http.StatusServiceUnavailable)
+			}
+		case "/ld_vehicles":
+			vehHits.Add(1)
+			switch vehMode.Load() {
+			case 0:
+				_, _ = w.Write(ldTestFeedBytes(1795526876, ldVP("15916", "1", d, 41.98, 2.82, "15916")))
+			case 2:
+				http.Error(w, "down", http.StatusServiceUnavailable)
+			default:
+				w.Header().Set("Retry-After", "90")
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:     "renfe_rodalies",
+			Mode:         "rail",
+			ldTripURL:    srv.URL + "/ld_trips?token=secret-trip-token",
+			ldVehicleURL: srv.URL + "/ld_vehicles?token=secret-veh-token",
+			tripEvery:    30 * time.Second,
+			vehicleEvery: 30 * time.Second,
+			bounds:       &cataloniaBounds,
+		},
+		tt:    tt,
+		guard: guard,
+	}
+	const (
+		ldTripsKey = "rt:renfe_rodalies:ld_trips"
+		ldVehKey   = "rt:renfe_rodalies:ld_vehicles"
+	)
+
+	// 1. HTTP 429 with Retry-After on ld_trips activates only ld_trips cooldown;
+	// ld_vehicles remains healthy and continues updating.
+	tripMode.Store(1)
+	vehMode.Store(0)
+	p.pollLDTrips(context.Background())
+	if tripHits.Load() != 1 {
+		t.Fatalf("tripHits = %d, want 1", tripHits.Load())
+	}
+	if rem := guard.cooldownRemaining(ldTripsKey); rem != 120*time.Second {
+		t.Fatalf("ld_trips cooldown = %v, want 120s", rem)
+	}
+	if guard.inCooldown(ldVehKey) {
+		t.Fatal("ld_vehicles must not enter cooldown when only ld_trips fails")
+	}
+	snap1 := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
+	p.appendLDVehicles(context.Background(), snap1)
+	if vehHits.Load() != 1 || snap1.LDErr != "" || snap1.LDVehicles != 1 || snap1.LDTripsErr != "HTTP 429" {
+		t.Fatalf("unexpected snap1: vehHits=%d LDErr=%q LDTripsErr=%q LDVehicles=%d",
+			vehHits.Load(), snap1.LDErr, snap1.LDTripsErr, snap1.LDVehicles)
+	}
+	if strings.Contains(snap1.LDTripsErr, "secret-trip-token") || strings.Contains(snap1.LDTripsErr, srv.URL) {
+		t.Fatalf("LDTripsErr leaked URL or token: %q", snap1.LDTripsErr)
+	}
+
+	// 2. Subsequent pollLDTrips during active cooldown makes zero outbound HTTP
+	// requests and does not extend the cooldown window or failure counter.
+	now = now.Add(60 * time.Second)
+	p.pollLDTrips(context.Background())
+	if tripHits.Load() != 1 {
+		t.Fatalf("pollLDTrips hit server during cooldown: tripHits=%d, want 1", tripHits.Load())
+	}
+	if rem := guard.cooldownRemaining(ldTripsKey); rem != 60*time.Second {
+		t.Fatalf("cooldown changed during skip: rem=%v, want 60s", rem)
+	}
+	p.mu.Lock()
+	gotTripsErr := p.ldTripsErr
+	p.mu.Unlock()
+	if gotTripsErr != errRTSubfeedCooldown.Error() {
+		t.Fatalf("ldTripsErr during cooldown = %q, want %q", gotTripsErr, errRTSubfeedCooldown.Error())
+	}
+
+	// 3. After cooldown expires, ld_trips recovers and clears backoff state.
+	now = now.Add(61 * time.Second)
+	tripMode.Store(0)
+	p.pollLDTrips(context.Background())
+	if tripHits.Load() != 2 {
+		t.Fatalf("tripHits after recovery = %d, want 2", tripHits.Load())
+	}
+	if guard.inCooldown(ldTripsKey) {
+		t.Fatal("ld_trips cooldown should clear after recovery")
+	}
+	p.mu.Lock()
+	if p.ldTripsErr != "" || p.ldDelays["15916"] != 240 {
+		t.Fatalf("expected recovered ldDelays[15916]=240 and empty err, got err=%q delays=%v", p.ldTripsErr, p.ldDelays)
+	}
+	p.mu.Unlock()
+
+	// 4. HTTP 503 exponential backoff on ld_vehicles:
+	// Attempt 1: Base=60s, Min=30s, rand=0.5 -> 45s.
+	vehMode.Store(2)
+	snap2 := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
+	p.appendLDVehicles(context.Background(), snap2)
+	if vehHits.Load() != 2 || snap2.LDErr != "HTTP 503" || len(snap2.Vehicles) != 1 {
+		t.Fatalf("attempt 1 503: vehHits=%d LDErr=%q vehicles=%d", vehHits.Load(), snap2.LDErr, len(snap2.Vehicles))
+	}
+	if rem := guard.cooldownRemaining(ldVehKey); rem != 45*time.Second {
+		t.Fatalf("ld_vehicles 503 attempt 1 cooldown = %v, want 45s", rem)
+	}
+
+	// Skip during cooldown without extending failure counter.
+	now = now.Add(20 * time.Second)
+	snap3 := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
+	p.appendLDVehicles(context.Background(), snap3)
+	if vehHits.Load() != 2 || snap3.LDErr != errRTSubfeedCooldown.Error() {
+		t.Fatalf("cooldown skip: vehHits=%d LDErr=%q", vehHits.Load(), snap3.LDErr)
+	}
+	if rem := guard.cooldownRemaining(ldVehKey); rem != 25*time.Second {
+		t.Fatalf("ld_vehicles cooldown extended on skip: rem=%v, want 25s", rem)
+	}
+
+	// Attempt 2 after cooldown expires: exp=120s, Min=30s, rand=0.5 -> 75s.
+	now = now.Add(26 * time.Second)
+	snap4 := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
+	p.appendLDVehicles(context.Background(), snap4)
+	if vehHits.Load() != 3 || snap4.LDErr != "HTTP 503" {
+		t.Fatalf("attempt 2 503: vehHits=%d LDErr=%q", vehHits.Load(), snap4.LDErr)
+	}
+	if rem := guard.cooldownRemaining(ldVehKey); rem != 75*time.Second {
+		t.Fatalf("ld_vehicles 503 attempt 2 cooldown = %v, want 75s", rem)
+	}
+
+	// Recovery on ld_vehicles clears backoff and merges train with delay.
+	now = now.Add(76 * time.Second)
+	vehMode.Store(0)
+	snap5 := &rtSnapshot{Vehicles: []rtVehicle{{Label: "R1-25750"}}}
+	p.appendLDVehicles(context.Background(), snap5)
+	if vehHits.Load() != 4 || snap5.LDErr != "" || snap5.LDVehicles != 1 {
+		t.Fatalf("recovery: vehHits=%d LDErr=%q LDVehicles=%d", vehHits.Load(), snap5.LDErr, snap5.LDVehicles)
+	}
+	if guard.inCooldown(ldVehKey) {
+		t.Fatal("ld_vehicles cooldown should clear after recovery")
+	}
+
+	// 5. HTTP-date Retry-After uses injected guard clock.
+	tripMode.Store(3)
+	p.pollLDTrips(context.Background())
+	if rem := guard.cooldownRemaining(ldTripsKey); rem != 150*time.Second {
+		t.Fatalf("HTTP-date Retry-After cooldown = %v, want 150s", rem)
+	}
+}
+
+func TestLDSubfeedCanceledContextDoesNotActivateCooldown(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(ldTestFeedBytes(1795530476))
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	guard := &upstreamBackoff{
+		entries: map[string]*upstreamBackoffEntry{},
+		nowFn:   func() time.Time { return now },
+		randFn:  func() float64 { return 0.5 },
+	}
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:     "renfe_rodalies",
+			ldTripURL:    srv.URL + "/trips",
+			ldVehicleURL: srv.URL + "/vehicles",
+			tripEvery:    30 * time.Second,
+			vehicleEvery: 30 * time.Second,
+		},
+		tt:    openRailTestTimetable(t),
+		guard: guard,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p.pollLDTrips(ctx)
+	snap := &rtSnapshot{}
+	p.appendLDVehicles(ctx, snap)
+
+	if guard.inCooldown("rt:renfe_rodalies:ld_trips") {
+		t.Fatal("canceled context must not activate ld_trips cooldown")
+	}
+	if guard.inCooldown("rt:renfe_rodalies:ld_vehicles") {
+		t.Fatal("canceled context must not activate ld_vehicles cooldown")
+	}
+
+	// Subsequent normal call goes through immediately.
+	p.pollLDTrips(context.Background())
+	if hits.Load() == 0 {
+		t.Fatal("expected request to proceed after canceled context")
 	}
 }

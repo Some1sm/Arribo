@@ -124,21 +124,21 @@ func (p *rtPoller) pollGeotren(ctx context.Context) error {
 			}
 			u = fmt.Sprintf("%s%soffset=%d", u, sep, page*pageLimit)
 		}
-		b, err := rtFetch(ctx, u)
+		b, err := rtFetchAuthWithNow(ctx, u, "", p.backoffGuard().now)
 		if err != nil {
-			if page == 0 {
-				log.Printf("[GTFS-RT] %s: geotren fetch failed: %v", p.src.AgencyID, err)
-				return err
+			log.Printf("[GTFS-RT] %s: geotren fetch failed (page %d): %v", p.src.AgencyID, page, err)
+			if page > 0 && len(merged) > 0 {
+				p.geotren.Store(&merged)
 			}
-			break
+			return err
 		}
 		units, err := parseGeotren(b, now)
 		if err != nil {
-			if page == 0 {
-				log.Printf("[GTFS-RT] %s: geotren parse failed: %v", p.src.AgencyID, err)
-				return err
+			log.Printf("[GTFS-RT] %s: geotren parse failed (page %d): %v", p.src.AgencyID, page, err)
+			if page > 0 && len(merged) > 0 {
+				p.geotren.Store(&merged)
 			}
-			break
+			return err
 		}
 		for k, v := range units {
 			merged[k] = v

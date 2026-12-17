@@ -222,7 +222,7 @@ func (p *rtPoller) pollLDTrips(ctx context.Context) {
 		return
 	}
 	delays := map[string]int32{}
-	b, err := rtFetch(ctx, p.src.ldTripURL)
+	b, err := p.rtFetchGuarded(ctx, "rt:"+p.src.AgencyID+":ld_trips", p.src.ldTripURL, p.src.tripEvery)
 	if err == nil {
 		var fm *FeedMessage
 		if fm, err = decodeGtfsRealtime(b); err == nil {
@@ -262,7 +262,7 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 	snap.LDTripsErr = p.ldTripsErr
 	delays := p.ldDelays
 	p.mu.Unlock()
-	b, err := rtFetch(ctx, p.src.ldVehicleURL)
+	b, err := p.rtFetchGuarded(ctx, "rt:"+p.src.AgencyID+":ld_vehicles", p.src.ldVehicleURL, p.src.vehicleEvery)
 	var fm *FeedMessage
 	if err == nil {
 		fm, err = decodeGtfsRealtime(b)

@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"os"
@@ -271,8 +272,11 @@ func (p *rtPoller) pollRenfeMap(ctx context.Context) error {
 	var firstErr error
 
 	if p.src.renfeMapURL != "" {
-		if b, err := rtFetch(ctx, p.src.renfeMapURL); err != nil {
-			log.Printf("[GTFS-RT] %s: flota.json fetch failed: %v", p.src.AgencyID, err)
+		commuterKey := "rt:" + p.src.AgencyID + ":renfemap:commuter"
+		if b, err := p.rtFetchGuarded(ctx, commuterKey, p.src.renfeMapURL, renfeMapEvery); err != nil {
+			if !errors.Is(err, errRTSubfeedCooldown) {
+				log.Printf("[GTFS-RT] %s: flota.json fetch failed: %v", p.src.AgencyID, err)
+			}
 			firstErr = err
 			if prev != nil {
 				next.Commuter = prev.Commuter
@@ -293,8 +297,11 @@ func (p *rtPoller) pollRenfeMap(ctx context.Context) error {
 	}
 
 	if p.src.renfeMapLDURL != "" {
-		if b, err := rtFetch(ctx, p.src.renfeMapLDURL); err != nil {
-			log.Printf("[GTFS-RT] %s: flotaLD.json fetch failed: %v", p.src.AgencyID, err)
+		ldKey := "rt:" + p.src.AgencyID + ":renfemap:ld"
+		if b, err := p.rtFetchGuarded(ctx, ldKey, p.src.renfeMapLDURL, renfeMapEvery); err != nil {
+			if !errors.Is(err, errRTSubfeedCooldown) {
+				log.Printf("[GTFS-RT] %s: flotaLD.json fetch failed: %v", p.src.AgencyID, err)
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
