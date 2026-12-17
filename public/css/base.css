@@ -9723,6 +9723,9 @@ body.observatori-page-body {
   flex: 0 0 auto;
   white-space: nowrap;
 }
+.landing-op-row .pill.is-clipped {
+  visibility: hidden;
+}
 .landing-op-row-toggle {
   flex: 0 0 auto;
   display: inline-flex;

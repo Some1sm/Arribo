@@ -521,6 +521,7 @@ class TransitApp {
     }
     document.body?.classList?.add('is-landing-view');
     this._syncNetworkMapFullscreen?.();
+    this.syncLandingOpRowOverflow?.();
 
     // Reset Header to Arribo! Brand State
     const badge = document.getElementById('header-line-badge');
@@ -1118,7 +1119,7 @@ class TransitApp {
         e.preventDefault();
         e.stopPropagation();
         this.landingOpRowExpanded = !this.landingOpRowExpanded;
-        this.renderLandingFilterTabs();
+        this.renderLandingFilterTabs({ focusToggle: true });
         return;
       }
       const toggleBtn = e.target.closest('[data-op-lines-toggle]');
@@ -1561,9 +1562,88 @@ class TransitApp {
    * then one pill per operator when there are several, or one per line while
    * there is a single operator. It filters the network map.
    */
-  renderLandingFilterTabs() {
+  syncLandingOpRowOverflow(dock = document.getElementById('landing-filter-tabs')) {
+    if (!dock) return;
+    const wrap = dock.querySelector?.('.landing-op-row-wrap');
+    const row = wrap?.querySelector?.('.landing-op-row');
+    if (!wrap || !row) return;
+    const pills = typeof row.querySelectorAll === 'function' ? Array.from(row.querySelectorAll('.pill')) : [];
+    if (!pills.length) return;
+
+    const clearPill = (pill) => {
+      pill.inert = false;
+      pill.removeAttribute?.('tabindex');
+      pill.removeAttribute?.('aria-hidden');
+      pill.classList?.remove?.('is-clipped');
+    };
+
+    const isCollapsedWithToggle = Boolean(
+      wrap.classList?.contains?.('has-toggle') && !wrap.classList?.contains?.('is-expanded')
+    );
+    if (!isCollapsedWithToggle || typeof row.getBoundingClientRect !== 'function') {
+      pills.forEach(clearPill);
+      return;
+    }
+
+    const rowRect = row.getBoundingClientRect();
+    if (!rowRect || !(rowRect.width > 0)) {
+      pills.forEach(clearPill);
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    let clippedActivePill = false;
+    for (const pill of pills) {
+      const rect = typeof pill.getBoundingClientRect === 'function' ? pill.getBoundingClientRect() : null;
+      const isOverflowing = Boolean(rect && rect.width > 0 && rect.right > rowRect.right + 1);
+      if (isOverflowing) {
+        if (activeEl && (activeEl === pill || pill.contains?.(activeEl))) {
+          clippedActivePill = true;
+        }
+        pill.inert = true;
+        pill.setAttribute?.('tabindex', '-1');
+        pill.setAttribute?.('aria-hidden', 'true');
+        pill.classList?.add?.('is-clipped');
+      } else {
+        clearPill(pill);
+      }
+    }
+
+    if (clippedActivePill) {
+      const toggleBtn = dock.querySelector?.('[data-op-row-toggle]');
+      if (toggleBtn && typeof toggleBtn.focus === 'function') {
+        try {
+          toggleBtn.focus({ preventScroll: true });
+        } catch {
+          try { toggleBtn.focus(); } catch { /* ignore focus errors */ }
+        }
+      }
+    }
+  }
+
+  renderLandingFilterTabs({ focusToggle = false } = {}) {
     const dock = document.getElementById('landing-filter-tabs');
     if (!dock) return;
+    const activeEl = document.activeElement;
+    const activeInsideDock = Boolean(
+      activeEl && typeof dock.contains === 'function' && dock.contains(activeEl)
+    );
+    const hadRowToggleFocus = Boolean(
+      activeInsideDock && (
+        activeEl.getAttribute?.('data-op-row-toggle') !== null
+        || activeEl.closest?.('[data-op-row-toggle]')
+      )
+    );
+    const hadLinesToggleFocus = Boolean(
+      activeInsideDock && !hadRowToggleFocus && (
+        activeEl.getAttribute?.('data-op-lines-toggle') !== null
+        || activeEl.closest?.('[data-op-lines-toggle]')
+      )
+    );
+    const activeFilterEl = activeInsideDock && !hadRowToggleFocus && !hadLinesToggleFocus
+      ? (activeEl.getAttribute?.('data-filter') !== null ? activeEl : activeEl.closest?.('[data-filter]'))
+      : null;
+    const prevFilterValue = activeFilterEl?.getAttribute?.('data-filter') ?? null;
     const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : fb);
     const lines = this.pickerLines();
     const ops = this.catalogOperators().filter(o => lines.some(l => (l.agencyId || 'mataro') === o.id));
@@ -1628,6 +1708,30 @@ class TransitApp {
     const overlayOpen = Boolean(hasRowToggle && opRowExpanded);
     dock.classList?.toggle?.('is-op-expanded', overlayOpen);
     document.querySelector?.('.landing-hero-card')?.classList?.toggle?.('is-op-expanded', overlayOpen);
+    this.syncLandingOpRowOverflow(dock);
+
+    const focusEl = (el) => {
+      if (!el || typeof el.focus !== 'function') return;
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        try { el.focus(); } catch { /* ignore focus errors */ }
+      }
+    };
+    if (focusToggle || hadRowToggleFocus) {
+      focusEl(dock.querySelector?.('[data-op-row-toggle]'));
+    } else if (hadLinesToggleFocus) {
+      focusEl(dock.querySelector?.('[data-op-lines-toggle]'));
+    } else if (prevFilterValue !== null) {
+      const pills = typeof dock.querySelectorAll === 'function' ? Array.from(dock.querySelectorAll('[data-filter]')) : [];
+      const matchingPill = pills.find((el) => el.getAttribute?.('data-filter') === prevFilterValue);
+      if (matchingPill && !matchingPill.inert && !matchingPill.classList?.contains?.('is-clipped')) {
+        focusEl(matchingPill);
+      } else {
+        focusEl(dock.querySelector?.('[data-op-row-toggle]'));
+      }
+    }
+
     if (!this._opRowOutsideBound && typeof document.addEventListener === 'function') {
       this._opRowOutsideBound = true;
       document.addEventListener('click', (ev) => {
@@ -1640,9 +1744,17 @@ class TransitApp {
       });
       document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape' && this.landingOpRowExpanded) {
+          if (ev.defaultPrevented || window.TransitUtils?.ModalFocus?.isOpen?.()) return;
+          ev.preventDefault?.();
           this.landingOpRowExpanded = false;
-          this.renderLandingFilterTabs();
+          this.renderLandingFilterTabs({ focusToggle: true });
         }
+      });
+    }
+    if (!this._opRowResizeBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this._opRowResizeBound = true;
+      window.addEventListener('resize', () => {
+        this.syncLandingOpRowOverflow();
       });
     }
   }
@@ -7619,9 +7731,46 @@ class TransitApp {
 
     const expandBtn = document.getElementById('btn-landing-expand-map');
     if (expandBtn) {
+      const isFocusableTarget = (el) => {
+        if (!el || typeof el.focus !== 'function') return false;
+        if (el.disabled || el.hidden || el.inert) return false;
+        if (el.getAttribute?.('aria-hidden') === 'true') return false;
+        if (typeof window.getComputedStyle === 'function' && typeof Element === 'function' && el instanceof Element) {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+        }
+        return true;
+      };
+      const focusNoScroll = (el) => {
+        if (!isFocusableTarget(el)) return false;
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          try {
+            el.focus();
+          } catch {
+            return false;
+          }
+        }
+        return document.activeElement === el;
+      };
       expandBtn.addEventListener('click', () => {
+        const activeEl = document.activeElement;
+        const hadFocus = Boolean(
+          activeEl && (
+            activeEl === expandBtn
+            || (typeof expandBtn.contains === 'function' && expandBtn.contains(activeEl))
+          )
+        );
         this._suppressMapCollapseUntil = Date.now() + 700;
         document.body?.classList?.remove('is-map-collapsed');
+        if (hadFocus) {
+          const fsBtn = document.getElementById('network-map-fullscreen');
+          if (!focusNoScroll(fsBtn)) {
+            const heroInput = document.getElementById('landing-hero-search-input');
+            focusNoScroll(heroInput);
+          }
+        }
         if (typeof window.scrollTo === 'function') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }

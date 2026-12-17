@@ -914,4 +914,260 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('Explore Map CSS visibility transitions, inert/aria-hidden sync, and Escape/overlay focus management verified');
 }
 
+// ── 7. Landing filter dock overflow clipping & toggle/Escape focus ─────
+{
+  const css = read('public/css/base.css');
+  const appJs = read('public/js/app.js');
+
+  assert.ok(
+    /\.landing-op-row\s+\.pill\.is-clipped\s*\{[^}]*visibility:\s*hidden/i.test(css),
+    'base.css must hide clipped operator pills with .landing-op-row .pill.is-clipped { visibility: hidden; }'
+  );
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add(...names) { names.forEach(n => set.add(n)); },
+      remove(...names) { names.forEach(n => set.delete(n)); },
+      contains: n => set.has(n),
+      toggle(n, force) {
+        if (typeof force === 'boolean') {
+          if (force) set.add(n);
+          else set.delete(n);
+          return force;
+        }
+        if (set.has(n)) { set.delete(n); return false; }
+        set.add(n);
+        return true;
+      }
+    };
+  };
+
+  let activeElement = null;
+  let rowWidth = 380;
+  let modalOpen = false;
+  const docListeners = new Map();
+  const winListeners = new Map();
+
+  const makeBtn = (attrsMap, classes, rectFn) => {
+    const attrs = new Map(Object.entries(attrsMap));
+    const node = {
+      classList: makeClassList(classes),
+      inert: false,
+      focusCalls: [],
+      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      focus(opts) {
+        this.focusCalls.push(opts || null);
+        activeElement = this;
+      },
+      contains: target => target === node,
+      closest(sel) {
+        if (sel === '[data-op-row-toggle]' && attrs.has('data-op-row-toggle')) return node;
+        if (sel === '[data-op-lines-toggle]' && attrs.has('data-op-lines-toggle')) return node;
+        if (sel === '[data-filter]' && attrs.has('data-filter')) return node;
+        return null;
+      },
+      getBoundingClientRect: rectFn
+    };
+    return node;
+  };
+
+  const outsideEl = makeBtn({ id: 'outside-el' }, [], () => ({ left: 0, right: 100, width: 100 }));
+  const heroCard = { classList: makeClassList(['landing-hero-card']) };
+
+  let currentWrap = null;
+  let currentRow = null;
+  let currentPills = [];
+  let currentToggle = null;
+  let rawHtml = '';
+
+  const dock = {
+    classList: makeClassList(['pill-group']),
+    get innerHTML() { return rawHtml; },
+    set innerHTML(html) {
+      rawHtml = String(html);
+      const wrapMatch = /<div class="([^"]*landing-op-row-wrap[^"]*)">/.exec(rawHtml);
+      const wrapClasses = wrapMatch ? wrapMatch[1].split(/\s+/).filter(Boolean) : [];
+      currentPills = [];
+      const pillRe = /<button\b([^>]*data-filter="([^"]*)"[^>]*)>/g;
+      let m;
+      let idx = 0;
+      while ((m = pillRe.exec(rawHtml)) !== null) {
+        const i = idx++;
+        const filterVal = m[2];
+        const clsMatch = /class="([^"]*)"/.exec(m[1]);
+        const cls = clsMatch ? clsMatch[1].split(/\s+/).filter(Boolean) : ['pill'];
+        currentPills.push(makeBtn(
+          { 'data-filter': filterVal },
+          cls,
+          () => ({ left: i * 95, right: i * 95 + 90, width: 90 })
+        ));
+      }
+      const hasToggleBtn = rawHtml.includes('data-op-row-toggle="1"');
+      currentToggle = hasToggleBtn
+        ? makeBtn({ 'data-op-row-toggle': '1' }, ['pill', 'landing-op-row-toggle'], () => ({ left: 370, right: 400, width: 30 }))
+        : null;
+      currentRow = {
+        classList: makeClassList(['landing-op-row']),
+        querySelectorAll: sel => (sel === '.pill' ? currentPills : []),
+        getBoundingClientRect: () => ({ left: 0, right: rowWidth, width: rowWidth })
+      };
+      currentWrap = {
+        classList: makeClassList(wrapClasses),
+        querySelector: sel => (sel === '.landing-op-row' ? currentRow : null)
+      };
+      // Replacing innerHTML detaches old nodes; drop activeElement to null (simulating body) if it was inside dock
+      if (activeElement && activeElement !== outsideEl) {
+        activeElement = null;
+      }
+    },
+    contains(target) {
+      if (!target) return false;
+      if (target === dock || target === currentToggle) return true;
+      return currentPills.includes(target);
+    },
+    querySelector(sel) {
+      if (sel === '.landing-op-row-wrap') return currentWrap;
+      if (sel === '[data-op-row-toggle]') return currentToggle;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '[data-filter]') return currentPills;
+      return [];
+    }
+  };
+
+  const doc = {
+    get activeElement() { return activeElement; },
+    getElementById: id => (id === 'landing-filter-tabs' ? dock : null),
+    querySelector: sel => (sel === '.landing-hero-card' ? heroCard : null),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatch(type, ev = {}) {
+      const event = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+      for (const fn of docListeners.get(type) || []) fn(event);
+      return event;
+    }
+  };
+
+  const win = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    dispatch(type, ev = {}) {
+      for (const fn of winListeners.get(type) || []) fn(ev);
+    },
+    TransitUtils: {
+      ModalFocus: {
+        isOpen: () => modalOpen
+      }
+    }
+  };
+
+  const sandbox = {
+    window: win,
+    document: doc,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.landingFilter = 'all';
+  app.landingOpRowExpanded = false;
+  app.landingOpLinesExpanded = false;
+  app.landingOpLineQuery = '';
+  app.esc = s => String(s ?? '');
+  app.renderLandingOpLinePillsHtml = () => '';
+  const ops = ['mataro', 'renfe_rodalies', 'fgc', 'moventis', 'amb', 'tram', 'tmb', 'sagales', 'girona'];
+  app.catalogOperators = () => ops.map(id => ({ id, name: id, shortName: id }));
+  app.pickerLines = () => ops.map((id, i) => ({ id: `L${i}`, lineRef: `${id}:L${i}`, code: `L${i}`, agencyId: id, mode: id === 'fgc' ? 'rail' : 'bus' }));
+
+  // 1) Collapsed row clips pills overflowing past rowWidth (360px -> pills 0..3 fit, pills 4+ overflow)
+  app.renderLandingFilterTabs();
+  assert.ok(currentPills.length > 6, 'rendered >6 pills so row toggle is present');
+  assert.ok(currentToggle, 'row toggle button rendered');
+  for (let i = 0; i < 4; i++) {
+    assert.equal(currentPills[i].inert, false, `fitting pill ${i} is not inert`);
+    assert.equal(currentPills[i].getAttribute('tabindex'), null, `fitting pill ${i} has no tabindex="-1"`);
+    assert.equal(currentPills[i].getAttribute('aria-hidden'), null, `fitting pill ${i} has no aria-hidden`);
+    assert.equal(currentPills[i].classList.contains('is-clipped'), false, `fitting pill ${i} is not marked is-clipped`);
+  }
+  for (let i = 4; i < currentPills.length; i++) {
+    assert.equal(currentPills[i].inert, true, `overflowing pill ${i} is inert`);
+    assert.equal(currentPills[i].getAttribute('tabindex'), '-1', `overflowing pill ${i} has tabindex="-1"`);
+    assert.equal(currentPills[i].getAttribute('aria-hidden'), 'true', `overflowing pill ${i} has aria-hidden="true"`);
+    assert.equal(currentPills[i].classList.contains('is-clipped'), true, `overflowing pill ${i} has is-clipped class`);
+  }
+
+  // 2) Zero-width layout skips clipping so pills never become permanently inert
+  rowWidth = 0;
+  win.dispatch('resize');
+  for (let i = 0; i < currentPills.length; i++) {
+    assert.equal(currentPills[i].inert, false, `zero-width layout clears inert on pill ${i}`);
+    assert.equal(currentPills[i].getAttribute('tabindex'), null, `zero-width layout clears tabindex on pill ${i}`);
+    assert.equal(currentPills[i].getAttribute('aria-hidden'), null, `zero-width layout clears aria-hidden on pill ${i}`);
+    assert.equal(currentPills[i].classList.contains('is-clipped'), false, `zero-width layout clears is-clipped on pill ${i}`);
+  }
+
+  // 3) Resize back to 380px re-clips overflowing pills; resizing narrower while a pill is focused moves focus to toggle
+  rowWidth = 380;
+  win.dispatch('resize');
+  assert.equal(currentPills[3].inert, false, 'pill 3 fits at 380px');
+  assert.equal(currentPills[4].inert, true, 'pill 4 clips at 380px');
+  currentPills[3].focus();
+  rowWidth = 290;
+  win.dispatch('resize');
+  assert.equal(currentPills[3].inert, true, 'pill 3 clips after resizing to 290px');
+  assert.equal(doc.activeElement, currentToggle, 'focus on newly clipped pill relocates to [data-op-row-toggle]');
+  rowWidth = 380;
+  win.dispatch('resize');
+
+  // 4) Expanding via toggle clears clipping on all pills and preserves focus on [data-op-row-toggle]
+  currentToggle.focus();
+  const prevToggle = currentToggle;
+  app.landingOpRowExpanded = true;
+  app.renderLandingFilterTabs({ focusToggle: true });
+  assert.notEqual(currentToggle, prevToggle, 'dock.innerHTML replaced toggle node');
+  assert.equal(doc.activeElement, currentToggle, 'expanding op row restores focus to new [data-op-row-toggle]');
+  for (let i = 0; i < currentPills.length; i++) {
+    assert.equal(currentPills[i].inert, false, `expanded pill ${i} is not inert`);
+    assert.equal(currentPills[i].getAttribute('tabindex'), null, `expanded pill ${i} has no tabindex`);
+    assert.equal(currentPills[i].getAttribute('aria-hidden'), null, `expanded pill ${i} has no aria-hidden`);
+    assert.equal(currentPills[i].classList.contains('is-clipped'), false, `expanded pill ${i} has no is-clipped`);
+  }
+
+  // 5) Escape respects ev.defaultPrevented and ModalFocus.isOpen()
+  doc.dispatch('keydown', { key: 'Escape', defaultPrevented: true });
+  assert.equal(app.landingOpRowExpanded, true, 'defaultPrevented Escape does not collapse op row');
+  modalOpen = true;
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(app.landingOpRowExpanded, true, 'Escape while a modal is open does not collapse op row');
+  modalOpen = false;
+
+  // 6) Escape collapses op row, re-clips overflowing pills, and restores focus to [data-op-row-toggle]
+  currentPills[5].focus();
+  const escEv = doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escEv.defaultPrevented, true, 'Escape calls preventDefault when collapsing op row');
+  assert.equal(app.landingOpRowExpanded, false, 'Escape collapses op row');
+  assert.equal(doc.activeElement, currentToggle, 'Escape restores focus to [data-op-row-toggle]');
+  assert.equal(currentPills[4].inert, true, 'Escape re-clips overflowing pills');
+
+  // 7) Clicking outside collapses without stealing focus from outside control
+  app.landingOpRowExpanded = true;
+  app.renderLandingFilterTabs();
+  outsideEl.focus();
+  doc.dispatch('click', { target: outsideEl });
+  assert.equal(app.landingOpRowExpanded, false, 'outside click collapses op row');
+  assert.equal(doc.activeElement, outsideEl, 'outside click does not steal focus from outside element');
+
+  ok('landing filter dock overflow clipping, resize sync, and toggle/Escape focus restoration verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
