@@ -443,7 +443,7 @@ class NetworkMap extends TransitMap {
     hits.sort((a, b) => a.dist - b.dist);
     const top = hits.slice(0, 6);
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const esc = window.TransitUtils.esc;
 
     const headerHtml = top.length > 1
       ? `<div class="netmap-route-popup-head">${esc(t('netMap.routePopupMulti', { n: top.length }))}</div>`
@@ -1423,7 +1423,7 @@ function buildTrainPopupHtml(t, op, lineRef) {
   // Same card as the bus popup (map.js buildBusPopupHtml: header, route
   // ribbon, metric tiles, footer, buttons), filled with what the operator
   // reported for this train. Colours come from data-line, not inline styles.
-  const esc = (v) => (window.TransitUtils?.esc ? window.TransitUtils.esc(v) : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  const esc = window.TransitUtils.esc;
   const lineKey = t.lineCode ? `${t.agencyId}:${t.lineCode}` : '';
   const age = formatAge(Number(t.ageSec));
   const known = !(t.ageSec === null || t.ageSec === undefined);
@@ -1545,7 +1545,7 @@ window.buildTrainPopupHtml = buildTrainPopupHtml;
 /** A Moventis bus's popup, in the bus popup's card: line, operator, next
  *  stop and when it gets there, and that the position is estimated. */
 function buildMoventisPopupHtml(b, feed) {
-  const esc = (v) => (window.TransitUtils?.esc ? window.TransitUtils.esc(v) : String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  const esc = window.TransitUtils.esc;
   const isLiveGps = Boolean(b.isRealTime && !b.isEstimated);
   const isGpsExtrap = b.positionSource === 'gps_extrapolated';
   const eta = Number(b.nextStopEtaSec);

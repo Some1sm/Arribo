@@ -226,6 +226,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
   vm.runInContext(obsJs + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
   const app = Object.create(sandbox.__ObservatoriApp.prototype);
   app.currentTab = 'journalism';

@@ -17,6 +17,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
@@ -110,6 +111,7 @@ function loadTransitApp() {
   sandbox.globalThis = sandbox;
 
   vm.createContext(sandbox);
+  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
   vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox, {
     filename: 'public/js/app.js'
   });

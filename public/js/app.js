@@ -2604,16 +2604,7 @@ class TransitApp {
   }
 
   esc(value) {
-    if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.esc === 'function') {
-      return window.TransitUtils.esc(value);
-    }
-    if (value === null || value === undefined) return '';
-    return String(value)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return window.TransitUtils.esc(value);
   }
 
   timeStringToSeconds(value) {
@@ -2899,7 +2890,7 @@ class TransitApp {
     if (!rail) return;
     this.renderUpstreamOutageBanner(false);
 
-    const esc = (v) => this.esc(v);
+    const esc = window.TransitUtils.esc;
     const trains = (Array.isArray(lData?.activeBuses) ? lData.activeBuses : []).filter(b => b && !b.isGhostVehicle);
     const n = trains.length;
     const staleN = Number(lData?.railData?.staleTrains) || 0;

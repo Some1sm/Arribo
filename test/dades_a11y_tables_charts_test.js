@@ -21,6 +21,7 @@ const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
+const utilsSrc = read('public/js/utils.js');
 const obsSrc = read('public/js/observatori.js');
 const dadesHtml = read('public/dades.html');
 const css = read('public/css/dades.css');
@@ -45,6 +46,7 @@ function loadObservatori(env = {}) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
   vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
   return { ObservatoriApp: sandbox.__ObservatoriApp, sandbox };
 }

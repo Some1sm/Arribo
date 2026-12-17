@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
 const requestsSrc = fs.readFileSync(path.join(ROOT, 'public/js/requests.js'), 'utf8');
 const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
@@ -260,26 +261,28 @@ function createHarness() {
     requestAnimationFrame() { return 1; },
     cancelAnimationFrame() {},
     document: documentObj,
-    window: null,
-    TransitUtils: {
-      isRailLineId: (id) => String(id || '').startsWith('rodalies:'),
-      attachCombobox: (cfg) => {
-        const hook = {
-          cfg,
-          opened: false,
-          open() { hook.opened = true; cfg.listbox.style.display = 'block'; },
-          close() { hook.opened = false; cfg.listbox.style.display = 'none'; }
-        };
-        comboboxHooks.push(hook);
-        return hook;
-      }
-    }
+    window: null
   };
   sandbox.window = sandbox;
   sandbox.addEventListener = () => {};
   sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
 
   vm.createContext(sandbox);
+  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+  sandbox.TransitUtils = {
+    ...sandbox.TransitUtils,
+    isRailLineId: (id) => String(id || '').startsWith('rodalies:'),
+    attachCombobox: (cfg) => {
+      const hook = {
+        cfg,
+        opened: false,
+        open() { hook.opened = true; cfg.listbox.style.display = 'block'; },
+        close() { hook.opened = false; cfg.listbox.style.display = 'none'; }
+      };
+      comboboxHooks.push(hook);
+      return hook;
+    }
+  };
   vm.runInContext(requestsSrc, sandbox);
   vm.runInContext(stopFeaturesSrc, sandbox);
   vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox);

@@ -35,6 +35,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const utilsSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'utils.js'), 'utf8');
 const observatoriSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'observatori.js'), 'utf8');
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'dades.css'), 'utf8');
 
@@ -59,6 +60,7 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
+vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
 vm.runInContext(observatoriSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
 const ObservatoriApp = sandbox.__ObservatoriApp;
 check(typeof ObservatoriApp === 'function', 'the real ObservatoriApp class loads from observatori.js');
