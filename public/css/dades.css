@@ -4,13 +4,13 @@
    scripts/lib/css_bundle.js; the browser imports them natively in development.
    =================================================================== */
 
-@import './dades/heatmap.css';
-@import './dades/scorecard.css';
-@import './dades/tables.css';
-@import './dades/charts.css';
-@import './dades/incidents.css';
-@import './dades/health.css';
-@import './dades/gps-gaps.css';
-@import './dades/monthly.css';
-@import './dades/rail.css';
-@import './dades/rework.css';
+@import './dades/heatmap.css?v=9.4.229';
+@import './dades/scorecard.css?v=9.4.229';
+@import './dades/tables.css?v=9.4.229';
+@import './dades/charts.css?v=9.4.229';
+@import './dades/incidents.css?v=9.4.229';
+@import './dades/health.css?v=9.4.229';
+@import './dades/gps-gaps.css?v=9.4.229';
+@import './dades/monthly.css?v=9.4.229';
+@import './dades/rail.css?v=9.4.229';
+@import './dades/rework.css?v=9.4.229';

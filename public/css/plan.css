@@ -4,5 +4,5 @@
    with scripts/lib/css_bundle.js; the browser imports them natively in dev.
    =================================================================== */
 
-@import './plan/layout.css';
-@import './plan/advanced.css';
+@import './plan/layout.css?v=9.4.229';
+@import './plan/advanced.css?v=9.4.229';

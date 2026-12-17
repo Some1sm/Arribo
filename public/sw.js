@@ -70,8 +70,42 @@ const isVersionedAsset = url => {
   return !url.pathname.includes('..') && (/^\/css\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.css$/.test(url.pathname) || /^\/js\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(url.pathname));
 };
 
+const BASE_CSS_ASSET = `/css/base.css?v=${VERSION}`;
+
+const extractCssImports = (cssText, baseAsset) => {
+  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const baseUrl = new URL(baseAsset, self.location.origin);
+  const imports = new Set();
+  const re = /@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)')\s*\)?\s*;/g;
+  let match;
+  while ((match = re.exec(withoutComments)) !== null) {
+    const specifier = match[1] || match[2];
+    if (!/^\.{1,2}\//.test(specifier)) continue;
+    const resolved = new URL(specifier, baseUrl);
+    if (resolved.origin === self.location.origin && isVersionedAsset(resolved)) {
+      imports.add(resolved.pathname + resolved.search);
+    }
+  }
+  return [...imports];
+};
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_SHELL_ASSETS)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    try {
+      await cache.addAll(STATIC_SHELL_ASSETS);
+      const baseRes = await cache.match(BASE_CSS_ASSET);
+      if (baseRes) {
+        const cssSlices = extractCssImports(await baseRes.clone().text(), BASE_CSS_ASSET);
+        if (cssSlices.length > 0) {
+          await cache.addAll(cssSlices);
+        }
+      }
+    } catch (err) {
+      await caches.delete(CACHE_NAME).catch(() => {});
+      throw err;
+    }
+  })());
 });
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') {

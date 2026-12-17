@@ -14,6 +14,7 @@ const vm = require('node:vm');
 const fl = require('./helpers/frontendLoader.cjs');
 
 const swSrc = fl.read('public/sw.js');
+const baseCssSrc = fl.read('public/css/base.css');
 const pwaSrc = fl.read(fl.PWA_FILE);
 const sourcesSrc = fl.read(fl.SOURCES_FILE);
 const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
@@ -21,6 +22,13 @@ const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
 
 assert.ok(swVer, 'public/sw.js must define VERSION');
 assert.ok(swCacheName, 'public/sw.js must define CACHE_NAME');
+
+const EXPECTED_BASE_CSS_SLICES = [...baseCssSrc.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)')\s*\)?\s*;/g)]
+  .map(m => {
+    const u = new URL(m[1] || m[2], 'https://arribo.example/css/base.css');
+    return u.pathname + u.search;
+  });
+assert.equal(EXPECTED_BASE_CSS_SLICES.length, 30, 'public/css/base.css must declare 30 relative @import slices');
 
 const EXPECTED_HOME_SHELL = [
   '/index.html',
@@ -68,7 +76,7 @@ const FORBIDDEN_PRECACHE = [
   `/js/i18n/en.js?v=${swVer}`
 ];
 
-function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
+function createSwHarness({ initialCaches = {}, failUrl = null, responses = {}, swSource = swSrc } = {}) {
   const cacheStore = new Map();
   for (const [name, entries] of Object.entries(initialCaches)) {
     cacheStore.set(name, new Map(Object.entries(entries)));
@@ -90,6 +98,11 @@ function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
     fetchedUrls.push(k);
     if (!online) throw new Error(`offline:${k}`);
     if (failUrl && k === failUrl) throw new Error(`network-fail:${k}`);
+    if (Object.hasOwn(responses, k)) {
+      const custom = responses[k];
+      if (custom instanceof Response) return custom.clone();
+      return new Response(String(custom), { status: 200, headers: { 'Content-Type': 'text/css; charset=utf-8' } });
+    }
     return new Response(`net:${k}`, { status: 200, headers: { 'Content-Type': 'text/plain' } });
   };
 
@@ -133,7 +146,7 @@ function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
   };
   sandbox.self = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(swSrc, sandbox, { filename: 'public/sw.js' });
+  vm.runInContext(swSource, sandbox, { filename: 'public/sw.js' });
 
   return {
     cacheStore,
@@ -328,13 +341,18 @@ async function flushMicrotasks() {
 async function run() {
   console.log('🧪 Testing PWA precache atomicity and lifecycle hardening...');
 
-  // 1. Cold offline boot of / immediately after install
+  // 1. Cold offline boot of / immediately after install (unbundled base.css with 30 @import slices)
   {
-    const sw = createSwHarness();
+    const sw = createSwHarness({
+      responses: {
+        [`/css/base.css?v=${swVer}`]: baseCssSrc
+      }
+    });
     await sw.install();
     const shell = sw.cacheStore.get(swCacheName);
     assert.ok(shell, `Expected shell cache ${swCacheName} after install`);
-    assert.equal(shell.size, EXPECTED_HOME_SHELL.length, `Expected ${EXPECTED_HOME_SHELL.length} precached home assets`);
+    const expectedTotal = EXPECTED_HOME_SHELL.length + EXPECTED_BASE_CSS_SLICES.length;
+    assert.equal(shell.size, expectedTotal, `Expected ${expectedTotal} precached home assets (${EXPECTED_HOME_SHELL.length} shell + ${EXPECTED_BASE_CSS_SLICES.length} base CSS slices)`);
     for (const forbidden of FORBIDDEN_PRECACHE) {
       assert.ok(!shell.has(forbidden), `Secondary asset must not be precached: ${forbidden}`);
     }
@@ -342,15 +360,56 @@ async function run() {
     sw.setOnline(false);
     const navRes = await sw.swFetch('/', 'navigate');
     assert.equal(navRes.status, 200, 'Offline navigation to / must return 200 immediately after install');
-    for (const asset of EXPECTED_HOME_SHELL) {
+    for (const asset of [...EXPECTED_HOME_SHELL, ...EXPECTED_BASE_CSS_SLICES]) {
       const res = await sw.swFetch(asset);
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);
     }
-    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and icons`);
+    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and ${EXPECTED_BASE_CSS_SLICES.length} base CSS slices`);
   }
 
-  // 2. Atomic install rejects on any single failed asset and preserves previous cache
+  // 1b. Bundled production install with zero @import rules caches no extra CSS slices
+  {
+    const sw = createSwHarness({
+      responses: {
+        [`/css/base.css?v=${swVer}`]: ':root{--brand:#10b981}body{margin:0}'
+      }
+    });
+    await sw.install();
+    const shell = sw.cacheStore.get(swCacheName);
+    assert.ok(shell, `Expected shell cache ${swCacheName} after bundled install`);
+    assert.equal(shell.size, EXPECTED_HOME_SHELL.length, `Bundled install must cache only ${EXPECTED_HOME_SHELL.length} shell entries with 0 extra CSS slices`);
+    for (const slice of EXPECTED_BASE_CSS_SLICES) {
+      assert.ok(!sw.fetchedUrls.includes(slice), `Bundled install must not fetch deleted CSS slice ${slice}`);
+    }
+    sw.setOnline(false);
+    const cssRes = await sw.swFetch(`/css/base.css?v=${swVer}`);
+    assert.equal(cssRes.status, 200, 'Bundled base.css must be served offline with HTTP 200');
+    console.log('  ✓ bundled production install with zero @import rules fetches no deleted CSS subdirectories');
+  }
+
+  // 1c. Secondary page versioned CSS slices cache on runtime fetch, while unversioned slices bypass SW
+  {
+    const sw = createSwHarness();
+    await sw.install();
+    const secondarySlices = [
+      `/css/plan/layout.css?v=${swVer}`,
+      `/css/dades/heatmap.css?v=${swVer}`
+    ];
+    for (const slice of secondarySlices) {
+      const res = await sw.swFetch(slice);
+      assert.ok(res && res.status === 200, `Online fetch for ${slice} must succeed via SW`);
+    }
+    assert.equal(await sw.swFetch('/css/plan/layout.css'), null, 'Unversioned CSS slice must not be intercepted by SW');
+    sw.setOnline(false);
+    for (const slice of secondarySlices) {
+      const res = await sw.swFetch(slice);
+      assert.ok(res && res.status === 200, `Cached secondary CSS slice ${slice} must return 200 offline`);
+    }
+    console.log('  ✓ secondary page versioned CSS slices cache on runtime fetch and serve offline');
+  }
+
+  // 2. Atomic install rejects on any single failed asset (shell or CSS slice) and preserves previous cache
   {
     const prevCacheName = 'arribo-mataro-cache-v191';
     const sw = createSwHarness({
@@ -369,7 +428,24 @@ async function run() {
     assert.ok(prev && prev.has('/index.html'), 'previous arribo-mataro-cache-* must remain untouched after failed install');
     const next = sw.cacheStore.get(swCacheName);
     assert.equal(next?.size || 0, 0, 'failed atomic addAll must not leave partial entries in new cache');
-    console.log('  ✓ atomic install rejects on fetch failure and preserves previous cache');
+
+    const swSliceFail = createSwHarness({
+      initialCaches: {
+        [prevCacheName]: { '/index.html': new Response('prev-shell', { status: 200 }) }
+      },
+      responses: {
+        [`/css/base.css?v=${swVer}`]: baseCssSrc
+      },
+      failUrl: EXPECTED_BASE_CSS_SLICES[5]
+    });
+    await assert.rejects(
+      () => swSliceFail.install(),
+      /network-fail/,
+      'install must reject when any CSS @import slice fetch fails'
+    );
+    assert.ok(swSliceFail.cacheStore.get(prevCacheName)?.has('/index.html'), 'previous cache must stay intact after CSS slice failure');
+    assert.equal(swSliceFail.cacheStore.get(swCacheName)?.size || 0, 0, 'failed CSS slice fetch must roll back partial CACHE_NAME');
+    console.log('  ✓ atomic install rejects on shell or CSS slice fetch failure and preserves previous cache');
   }
 
   // 3. Zero caching of dynamic /api/* routes

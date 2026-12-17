@@ -517,6 +517,17 @@ async function run() {
     );
     assert.match(html, deferredI18nPair, `${htmlFile} must defer /js/i18n/ca.js?v=${swVer} immediately before /js/i18n/i18n.js?v=${swVer}`);
   }
+  const cssImportRe = /@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)')\s*\)?\s*;/g;
+  for (const cssFile of ['public/css/base.css', 'public/css/dades.css', 'public/css/plan.css']) {
+    const css = fl.read(cssFile).replace(/\/\*[\s\S]*?\*\//g, '');
+    const imports = [...css.matchAll(cssImportRe)].map(m => m[1] || m[2]);
+    assert.ok(imports.length > 0, `No @import rules found in ${cssFile}`);
+    for (const specifier of imports) {
+      const vMatch = specifier.match(/\?v=([0-9.]+)$/);
+      assert.ok(vMatch, `${cssFile} @import "${specifier}" must include ?v=${swVer}`);
+      assert.equal(vMatch[1], swVer, `${cssFile} @import "${specifier}" has mismatched ?v=${vMatch[1]} (expected ${swVer})`);
+    }
+  }
 
   // 7. AUTO_DETECT language precedence & zero-flash synchronous application
   const detectCases = [
