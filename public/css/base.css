@@ -6425,6 +6425,7 @@ body {
 .network-map-filter-reset[hidden],
 .network-map-filter-section[hidden],
 .network-map-filter-empty[hidden],
+.network-map-filter-modal[hidden],
 .network-map-filter-backdrop[hidden],
 .network-map-filter-menu[hidden],
 .header-settings-menu[hidden] {
@@ -11947,12 +11948,6 @@ button.trip-summary-content:focus-visible,
   body.is-landing-view .landing-lines-grid {
     grid-template-columns: 1fr;
   }
-}
-
-/* Keep the Filter modal and its backdrop above .app-header (z=1000) and map HUD (z=520) */
-body.network-map-filter-open .landing-network-map-section .landing-group-header,
-body.is-landing-view.network-map-filter-open .landing-network-map-section .landing-group-header {
-  z-index: 2500;
 }
 
 /* Float expanded operator-filter dropdown above the map HUD without shifting layout below */

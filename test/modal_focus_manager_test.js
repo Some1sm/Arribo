@@ -638,4 +638,316 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   ok('focusBusOnMap dismisses stop modal via closeStopModal on normal and early-return paths while guarding closed state');
 }
 
+// 6. Hoisted Filter modal (#network-map-filter-modal), capture-phase Escape, and OverlayCoordinator
+{
+  const indexHtml = read('public/index.html');
+  const css = read('public/css/base.css');
+
+  // Structural assertions: hoisted out of #network-map-filter-wrap directly under <body>
+  const wrapStart = indexHtml.indexOf('id="network-map-filter-wrap"');
+  const wrapEnd = indexHtml.indexOf('</div>', wrapStart);
+  assert.ok(wrapStart > 0 && wrapEnd > wrapStart, '#network-map-filter-wrap exists in index.html');
+  const wrapHtml = indexHtml.slice(wrapStart, wrapEnd);
+  assert.match(wrapHtml, /id="network-map-filter-btn"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*aria-controls="network-map-filter-menu"/, '#network-map-filter-btn stays in map HUD wrap');
+  assert.doesNotMatch(wrapHtml, /id="network-map-filter-menu"/, '#network-map-filter-menu is hoisted out of #network-map-filter-wrap');
+  assert.doesNotMatch(wrapHtml, /id="network-map-filter-backdrop"/, '#network-map-filter-backdrop is hoisted out of #network-map-filter-wrap');
+
+  const mainClose = indexHtml.indexOf('</main>');
+  const filterModalIdx = indexHtml.indexOf('id="network-map-filter-modal"');
+  const footerIdx = indexHtml.indexOf('<footer class="app-footer">');
+  assert.ok(mainClose > 0 && filterModalIdx > mainClose && filterModalIdx < footerIdx, '#network-map-filter-modal is a top-level body sibling outside <main>');
+  const filterModalHtml = indexHtml.slice(filterModalIdx, footerIdx);
+  assert.match(filterModalHtml, /id="network-map-filter-backdrop"/, '#network-map-filter-modal contains backdrop');
+  assert.match(filterModalHtml, /id="network-map-filter-menu"[^>]*role="dialog"[^>]*aria-modal="true"/, '#network-map-filter-modal contains dialog menu');
+  assert.match(css, /\.network-map-filter-modal\[hidden\]/, 'base.css hides .network-map-filter-modal[hidden]');
+  assert.doesNotMatch(css, /body\.network-map-filter-open\s+\.landing-network-map-section\s+\.landing-group-header/, 'base.css removes .landing-group-header z-index: 2500 workaround');
+  ok('hoisted #network-map-filter-modal HTML structure and base.css cleanup verified');
+
+  // Runtime assertions: Filter modal focus trap, inert landmarks, close paths, combobox Escape, and OverlayCoordinator
+  const dom = createMockDOM();
+  const docListeners = new Map();
+  dom.document.addEventListener = (type, fn, capture = false) => {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push({ fn, capture: Boolean(capture) });
+  };
+  dom.document.removeEventListener = (type, fn, capture = false) => {
+    const arr = docListeners.get(type);
+    if (!arr) return;
+    const idx = arr.findIndex(item => item.fn === fn && item.capture === Boolean(capture));
+    if (idx !== -1) arr.splice(idx, 1);
+  };
+  dom.document.dispatchEvent = (type, event) => {
+    const arr = [...(docListeners.get(type) || [])];
+    // Run capture listeners first, then bubble listeners (matching DOM event flow)
+    for (const item of arr.filter(x => x.capture)) item.fn(event);
+    for (const item of arr.filter(x => !x.capture)) item.fn(event);
+  };
+  dom.document.listenerCount = (type) => (docListeners.get(type) || []).length;
+  dom.document.captureListenerCount = (type) => (docListeners.get(type) || []).filter(x => x.capture).length;
+
+  function makeInteractive(tag, id = '', extra = {}) {
+    const node = dom.makeNode(tag, id, extra);
+    const nodeListeners = new Map();
+    node.dataset = {};
+    node.addEventListener = (type, fn) => {
+      if (!nodeListeners.has(type)) nodeListeners.set(type, []);
+      nodeListeners.get(type).push(fn);
+    };
+    node.dispatch = (type, ev = {}) => {
+      const event = {
+        type,
+        target: node,
+        defaultPrevented: false,
+        stopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.stopped = true; },
+        ...ev
+      };
+      for (const fn of [...(nodeListeners.get(type) || [])]) fn(event);
+      return event;
+    };
+    node.hasChildNodes = () => node.children.length > 0;
+    const origClassList = node.classList;
+    node.classList = {
+      add(...names) { names.forEach(n => origClassList.add(n)); },
+      remove(...names) { names.forEach(n => origClassList.remove(n)); },
+      contains(n) { return origClassList.contains(n); },
+      toggle(n, force) {
+        if (typeof force === 'boolean') {
+          if (force) origClassList.add(n);
+          else origClassList.remove(n);
+          return force;
+        }
+        if (origClassList.contains(n)) { origClassList.remove(n); return false; }
+        origClassList.add(n);
+        return true;
+      }
+    };
+    return node;
+  }
+
+  // Upgrade body classList for toggle/remove multi-arg
+  const bodyClasses = new Set();
+  dom.body.classList = {
+    add(...names) { names.forEach(n => bodyClasses.add(n)); },
+    remove(...names) { names.forEach(n => bodyClasses.delete(n)); },
+    contains(n) { return bodyClasses.has(n); },
+    toggle(n, force) {
+      if (typeof force === 'boolean') {
+        if (force) bodyClasses.add(n);
+        else bodyClasses.delete(n);
+        return force;
+      }
+      if (bodyClasses.has(n)) { bodyClasses.delete(n); return false; }
+      bodyClasses.add(n);
+      return true;
+    }
+  };
+
+  // Build landmarks: header (with Settings popover), main (with Filter trigger + operator dropdown), hoisted Filter modal, footer
+  const header = makeInteractive('HEADER');
+  const settingsWrap = makeInteractive('DIV', 'header-settings-wrap');
+  const settingsBtn = makeInteractive('BUTTON', 'btn-header-settings');
+  settingsBtn.setAttribute('aria-expanded', 'false');
+  const settingsMenu = makeInteractive('DIV', 'header-settings-menu');
+  settingsMenu.hidden = true;
+  settingsWrap.appendChild(settingsBtn);
+  settingsWrap.appendChild(settingsMenu);
+  header.appendChild(settingsWrap);
+
+  const main = makeInteractive('MAIN', 'main-content');
+  main.className = 'app-main';
+  const filterWrap = makeInteractive('DIV', 'network-map-filter-wrap');
+  const filterBtn = makeInteractive('BUTTON', 'network-map-filter-btn');
+  filterBtn.setAttribute('aria-expanded', 'false');
+  const filterCount = makeInteractive('SPAN', 'network-map-filter-count');
+  filterWrap.appendChild(filterBtn);
+  filterWrap.appendChild(filterCount);
+  main.appendChild(filterWrap);
+
+  const filterModal = makeInteractive('DIV', 'network-map-filter-modal');
+  filterModal.hidden = true;
+  const filterBackdrop = makeInteractive('DIV', 'network-map-filter-backdrop');
+  filterBackdrop.hidden = true;
+  const filterMenu = makeInteractive('DIV', 'network-map-filter-menu');
+  filterMenu.hidden = true;
+  const filterReset = makeInteractive('BUTTON', 'network-map-filter-reset');
+  filterReset.hidden = true;
+  const filterClose = makeInteractive('BUTTON', 'network-map-filter-close');
+  const filterSearch = makeInteractive('INPUT', 'network-map-filter-search');
+  const modesSec = makeInteractive('DIV', 'network-map-filter-modes-section');
+  const modesEl = makeInteractive('DIV', 'network-map-filter-modes');
+  const modeCheckbox = makeInteractive('INPUT', 'mode-bus-cb');
+  modesEl.appendChild(modeCheckbox);
+  modesSec.appendChild(modesEl);
+  const opsSec = makeInteractive('DIV', 'network-map-filter-ops-section');
+  const opsEl = makeInteractive('DIV', 'network-map-filter-ops');
+  opsSec.appendChild(opsEl);
+  const linesSec = makeInteractive('DIV', 'network-map-filter-lines-section');
+  const linesEl = makeInteractive('DIV', 'network-map-filter-lines');
+  linesSec.appendChild(linesEl);
+  const emptyEl = makeInteractive('DIV', 'network-map-filter-empty');
+  filterMenu.appendChild(filterReset);
+  filterMenu.appendChild(filterClose);
+  filterMenu.appendChild(filterSearch);
+  filterMenu.appendChild(modesSec);
+  filterMenu.appendChild(opsSec);
+  filterMenu.appendChild(linesSec);
+  filterMenu.appendChild(emptyEl);
+  filterModal.appendChild(filterBackdrop);
+  filterModal.appendChild(filterMenu);
+
+  const footer = makeInteractive('FOOTER');
+  for (const el of [header, main, filterModal, footer]) {
+    dom.body.appendChild(el);
+  }
+
+  const frames = [];
+  const sandbox = {
+    window: null,
+    document: dom.document,
+    navigator: { onLine: true },
+    AbortController,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    fetch: () => Promise.resolve({ json: () => Promise.resolve({ success: false }) }),
+    requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {},
+    setTimeout, clearTimeout, encodeURIComponent,
+    console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  vm.runInContext(`${read('public/js/app.js')}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+
+  const flush = () => {
+    while (frames.length) frames.shift()();
+  };
+
+  const { ModalFocusManager, OverlayCoordinator, initHeaderSettingsMenu } = sandbox.TransitUtils;
+  initHeaderSettingsMenu();
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.networkMapUserFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
+  app.renderNetworkMapFilterBody = () => {};
+  app.saveNetworkMapFilter = () => {};
+  app.updateNetworkMapBadge = () => {};
+  app.renderNetworkMapFilter();
+
+  // Register simulated operator dropdown to verify mutual dismissal with Settings and Filter
+  let opRowOpen = false;
+  OverlayCoordinator.register('landing-op-row', {
+    isOpen: () => opRowOpen,
+    close: () => { opRowOpen = false; }
+  });
+
+  // 6a. Opening Settings then clicking Filter closes Settings and opens Filter via ModalFocusManager
+  settingsBtn.dispatch('click');
+  assert.equal(settingsMenu.hidden, false, 'Settings opens on button click');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(OverlayCoordinator.hasOpen(), true, 'OverlayCoordinator reports open popover');
+
+  filterBtn.focus();
+  filterBtn.dispatch('click');
+  flush();
+
+  assert.equal(settingsMenu.hidden, true, 'opening Filter closes #header-settings-menu');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false', 'Settings aria-expanded resets');
+  assert.equal(filterModal.hidden, false, '#network-map-filter-modal opens');
+  assert.equal(filterMenu.hidden, false, '#network-map-filter-menu opens');
+  assert.equal(filterBackdrop.hidden, false, '#network-map-filter-backdrop opens');
+  assert.equal(dom.body.classList.contains('network-map-filter-open'), true, 'body.network-map-filter-open added');
+  assert.equal(filterBtn.getAttribute('aria-expanded'), 'true', 'filter button aria-expanded="true"');
+  assert.equal(ModalFocusManager.isOpen(), true, 'ModalFocusManager.isOpen() is true');
+  assert.equal(ModalFocusManager.isOpen(filterModal), true, 'ModalFocusManager tracks #network-map-filter-modal');
+  assert.equal(dom.document.captureListenerCount('keydown'), 1, 'ModalFocusManager attaches capture-phase keydown listener');
+  assert.equal(header.inert, true, 'header is inert while Filter modal is open');
+  assert.equal(main.inert, true, '.app-main is inert while Filter modal is open');
+  assert.equal(footer.inert, true, 'footer is inert while Filter modal is open');
+  assert.equal(filterModal.inert, false, '#network-map-filter-modal stays interactive');
+  assert.equal(dom.document.activeElement, filterSearch, 'focus moves into #network-map-filter-search');
+
+  // Tab and Shift+Tab wrap inside Filter modal
+  filterClose.focus();
+  const stFilter = keyEvent('Tab', { shiftKey: true });
+  dom.document.dispatchEvent('keydown', stFilter);
+  assert.equal(stFilter.defaultPrevented, true, 'Shift+Tab at first focusable prevents default');
+  assert.equal(dom.document.activeElement, modeCheckbox, 'Shift+Tab wraps to last focusable inside Filter modal');
+
+  const tFilter = keyEvent('Tab');
+  dom.document.dispatchEvent('keydown', tFilter);
+  assert.equal(tFilter.defaultPrevented, true, 'Tab at last focusable prevents default');
+  assert.equal(dom.document.activeElement, filterClose, 'Tab wraps to first focusable inside Filter modal');
+
+  // Expanded combobox inside a modal still receives first Escape before ModalFocusManager closes modal
+  const fakeCombo = makeInteractive('INPUT', 'fake-combo');
+  fakeCombo.setAttribute('role', 'combobox');
+  fakeCombo.setAttribute('aria-expanded', 'true');
+  const comboEsc = keyEvent('Escape', { target: fakeCombo });
+  dom.document.dispatchEvent('keydown', comboEsc);
+  assert.equal(comboEsc.defaultPrevented, false, 'capture-phase ModalFocusManager yields Escape to expanded combobox');
+  assert.equal(ModalFocusManager.isOpen(filterModal), true, 'modal remains open on combobox Escape');
+
+  // 6b. Close via #network-map-filter-close restores inert, classes, aria-expanded, and focus to #network-map-filter-btn
+  filterClose.dispatch('click');
+  assert.equal(filterModal.hidden, true);
+  assert.equal(filterMenu.hidden, true);
+  assert.equal(filterBackdrop.hidden, true);
+  assert.equal(dom.body.classList.contains('network-map-filter-open'), false);
+  assert.equal(filterBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(ModalFocusManager.isOpen(), false);
+  assert.equal(header.inert, false);
+  assert.equal(main.inert, false);
+  assert.equal(footer.inert, false);
+  assert.equal(dom.document.activeElement, filterBtn, 'closing via close button returns focus to #network-map-filter-btn');
+
+  // 6c. Close via #network-map-filter-backdrop restores focus to #network-map-filter-btn
+  filterBtn.dispatch('click');
+  flush();
+  assert.equal(dom.document.activeElement, filterSearch);
+  filterBackdrop.dispatch('click');
+  assert.equal(ModalFocusManager.isOpen(), false);
+  assert.equal(dom.body.classList.contains('network-map-filter-open'), false);
+  assert.equal(filterBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.document.activeElement, filterBtn, 'closing via backdrop returns focus to #network-map-filter-btn');
+
+  // 6d. Close via Escape restores focus to #network-map-filter-btn and prevents default + stops propagation
+  filterBtn.dispatch('click');
+  flush();
+  const filterEsc = keyEvent('Escape');
+  dom.document.dispatchEvent('keydown', filterEsc);
+  assert.equal(filterEsc.defaultPrevented, true, 'Escape calls preventDefault');
+  assert.equal(filterEsc.stopped, true, 'Escape calls stopPropagation');
+  assert.equal(ModalFocusManager.isOpen(), false);
+  assert.equal(dom.body.classList.contains('network-map-filter-open'), false);
+  assert.equal(filterBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.document.activeElement, filterBtn, 'closing via Escape returns focus to #network-map-filter-btn');
+
+  // 6e. Mutual dismissal between Settings and operator dropdown
+  opRowOpen = true;
+  assert.equal(OverlayCoordinator.hasOpen(), true);
+  settingsBtn.dispatch('click');
+  assert.equal(opRowOpen, false, 'opening Settings dismisses operator dropdown');
+  assert.equal(settingsMenu.hidden, false, 'Settings is open');
+
+  OverlayCoordinator.dismissAll('landing-op-row');
+  opRowOpen = true;
+  assert.equal(settingsMenu.hidden, true, 'opening operator dropdown dismisses Settings');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false');
+
+  // Settings Escape calls preventDefault and stopPropagation
+  settingsBtn.dispatch('click');
+  assert.equal(settingsMenu.hidden, false);
+  const settingsEsc = keyEvent('Escape');
+  dom.document.dispatchEvent('keydown', settingsEsc);
+  assert.equal(settingsEsc.defaultPrevented, true, 'Settings Escape calls preventDefault');
+  assert.equal(settingsEsc.stopped, true, 'Settings Escape calls stopPropagation');
+  assert.equal(settingsMenu.hidden, true, 'Settings closes on Escape');
+  assert.equal(dom.document.activeElement, settingsBtn, 'Settings Escape restores focus to #btn-header-settings');
+  ok('Filter modal ModalFocusManager lifecycle, capture-phase Escape, combobox coexistence, and OverlayCoordinator mutual dismissal verified');
+}
+
 console.log('🎉 ALL MODAL FOCUS MANAGER ASSERTIONS PASSED!');

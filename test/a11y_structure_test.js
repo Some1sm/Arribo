@@ -808,7 +808,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
       }
     }),
     TransitUtils: {
-      ModalFocus: {
+      ModalFocusManager: {
         isOpen: () => modalOpen
       }
     }

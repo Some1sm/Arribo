@@ -573,6 +573,8 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
+    this.closeNetworkMapFilter?.({ restoreFocus: false });
+    window.TransitUtils?.OverlayCoordinator?.dismissAll?.();
     this._syncNetworkMapFullscreen?.();
     this.setLandingForegroundInert(false);
 
@@ -1117,7 +1119,11 @@ class TransitApp {
       if (rowToggleBtn) {
         e.preventDefault();
         e.stopPropagation();
-        this.landingOpRowExpanded = !this.landingOpRowExpanded;
+        const nextExpanded = !this.landingOpRowExpanded;
+        if (nextExpanded) {
+          window.TransitUtils?.OverlayCoordinator?.dismissAll?.('landing-op-row');
+        }
+        this.landingOpRowExpanded = nextExpanded;
         this.renderLandingFilterTabs();
         return;
       }
@@ -1630,6 +1636,14 @@ class TransitApp {
     document.querySelector?.('.landing-hero-card')?.classList?.toggle?.('is-op-expanded', overlayOpen);
     if (!this._opRowOutsideBound && typeof document.addEventListener === 'function') {
       this._opRowOutsideBound = true;
+      window.TransitUtils?.OverlayCoordinator?.register?.('landing-op-row', {
+        isOpen: () => Boolean(this.landingOpRowExpanded),
+        close: () => {
+          if (!this.landingOpRowExpanded) return;
+          this.landingOpRowExpanded = false;
+          this.renderLandingFilterTabs();
+        }
+      });
       document.addEventListener('click', (ev) => {
         if (!this.landingOpRowExpanded) return;
         const filterEl = document.getElementById('landing-filter-tabs');
@@ -1640,8 +1654,12 @@ class TransitApp {
       });
       document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape' && this.landingOpRowExpanded) {
+          if (ev.defaultPrevented) return;
+          ev.preventDefault();
+          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
           this.landingOpRowExpanded = false;
           this.renderLandingFilterTabs();
+          document.querySelector?.('[data-op-row-toggle]')?.focus?.();
         }
       });
     }
@@ -3236,7 +3254,8 @@ class TransitApp {
       mgr.open(backdrop, {
         initialFocus: focusEl || undefined,
         onClose: opts.onClose || (() => this._closeModalBackdrop(backdrop)),
-        fallbackFocus: opts.fallbackFocus
+        fallbackFocus: opts.fallbackFocus,
+        trigger: opts.trigger
       });
       return;
     }
@@ -7558,7 +7577,9 @@ class TransitApp {
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (e.defaultPrevented || window.TransitUtils?.ModalFocus?.isOpen?.()) return;
+        if (e.defaultPrevented
+            || window.TransitUtils?.ModalFocusManager?.isOpen?.()
+            || window.TransitUtils?.OverlayCoordinator?.hasOpen?.()) return;
         if (document.body?.classList?.contains('is-map-explore')) {
           document.body.classList.remove('is-map-explore');
           sync();
@@ -7963,30 +7984,15 @@ class TransitApp {
     }
     if (resetBtn) resetBtn.hidden = activeCount === 0;
 
-    const closeMenu = () => {
-      menu.hidden = true;
-      if (backdrop) backdrop.hidden = true;
-      document.body?.classList?.remove('network-map-filter-open');
-      btn.setAttribute('aria-expanded', 'false');
-    };
-    const openMenu = () => {
-      menu.hidden = false;
-      if (backdrop) backdrop.hidden = false;
-      document.body?.classList?.add('network-map-filter-open');
-      btn.setAttribute('aria-expanded', 'true');
-      this.renderNetworkMapFilterBody();
-      searchInput?.focus();
-    };
-
     if (!wrap.dataset.bound) {
       wrap.dataset.bound = '1';
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (menu.hidden) openMenu();
-        else closeMenu();
+        if (menu.hidden) this.openNetworkMapFilter();
+        else this.closeNetworkMapFilter();
       });
-      closeBtn?.addEventListener('click', closeMenu);
-      backdrop?.addEventListener('click', closeMenu);
+      closeBtn?.addEventListener('click', () => this.closeNetworkMapFilter());
+      backdrop?.addEventListener('click', () => this.closeNetworkMapFilter());
       resetBtn?.addEventListener('click', () => {
         state.hiddenModes.clear();
         state.hiddenOps.clear();
@@ -8001,15 +8007,6 @@ class TransitApp {
         this.renderNetworkMapFilterBody();
       });
       menu.addEventListener('click', (e) => e.stopPropagation());
-      document.addEventListener('click', (e) => {
-        if (!menu.hidden && !wrap.contains(e.target)) closeMenu();
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !menu.hidden) {
-          closeMenu();
-          btn.focus();
-        }
-      });
       const handleFilterChange = (e) => {
         const input = e.target.closest('input[data-filter-kind]');
         if (!input) return;
@@ -8038,6 +8035,53 @@ class TransitApp {
 
     if (!menu.hidden || !modesEl.hasChildNodes()) {
       this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+    }
+  }
+
+  openNetworkMapFilter() {
+    const modal = document.getElementById('network-map-filter-modal');
+    const menu = document.getElementById('network-map-filter-menu');
+    const backdrop = document.getElementById('network-map-filter-backdrop');
+    const btn = document.getElementById('network-map-filter-btn');
+    const searchInput = document.getElementById('network-map-filter-search');
+    if (!menu) return;
+    const modalTarget = modal || menu;
+    window.TransitUtils?.OverlayCoordinator?.dismissAll?.('network-map-filter');
+    if (modal) modal.hidden = false;
+    menu.hidden = false;
+    if (backdrop) backdrop.hidden = false;
+    document.body?.classList?.add('network-map-filter-open');
+    btn?.setAttribute?.('aria-expanded', 'true');
+    this.renderNetworkMapFilterBody();
+    this._openModalBackdrop(modalTarget, searchInput, {
+      onClose: () => this.closeNetworkMapFilter(),
+      fallbackFocus: btn || undefined,
+      trigger: btn || undefined
+    });
+  }
+
+  closeNetworkMapFilter(opts = {}) {
+    const modal = document.getElementById('network-map-filter-modal');
+    const menu = document.getElementById('network-map-filter-menu');
+    const backdrop = document.getElementById('network-map-filter-backdrop');
+    const btn = document.getElementById('network-map-filter-btn');
+    const modalTarget = modal || menu;
+    const wasOpen = Boolean(
+      (menu && !menu.hidden)
+      || (modal && !modal.hidden)
+      || document.body?.classList?.contains?.('network-map-filter-open')
+      || window.TransitUtils?.ModalFocusManager?.isOpen?.(modalTarget)
+    );
+    if (menu) menu.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    if (modal) modal.hidden = true;
+    document.body?.classList?.remove('network-map-filter-open');
+    btn?.setAttribute?.('aria-expanded', 'false');
+    if (modalTarget && wasOpen) {
+      this._closeModalBackdrop(modalTarget, {
+        fallbackFocus: btn || undefined,
+        restoreFocus: opts.restoreFocus
+      });
     }
   }
 
