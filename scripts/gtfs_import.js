@@ -16,38 +16,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
-
-function parseCsvLine(line) {
-  const out = [];
-  let cur = '';
-  let inQuote = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (inQuote) {
-      if (c === '"') {
-        if (i + 1 < line.length && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else {
-          inQuote = false;
-        }
-      } else {
-        cur += c;
-      }
-    } else {
-      if (c === '"') {
-        inQuote = true;
-      } else if (c === ',') {
-        out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += c;
-      }
-    }
-  }
-  out.push(cur.trim());
-  return out;
-}
+const { splitCsvLine: parseCsvLine } = require('./lib/gtfsZipCsv');
 
 function timeToSec(hhmmss) {
   if (!hhmmss) return null;
