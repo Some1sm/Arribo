@@ -723,7 +723,7 @@ function runTests() {
     ok('setLineFilter, isLineVisible, isRailLineVisible, and applyLineVisibility cover all/mode/op/rail/bus');
   }
 
-  // 2. setUserFilter (hiddenModes, hiddenOps, onlyLines) and setTrainsShown
+  // 2. setUserFilter (hiddenModes, hiddenOps, onlyLines)
   {
     const nm = buildPopulatedNetworkMap(NetworkMap);
     const l1Bus = nm.busMarkersMap.get('L1|2680').marker;
@@ -732,30 +732,26 @@ function runTests() {
     const tmbRoute = nm.railRoutes.find(r => r.agencyId === 'tmb' && r.code === 'L1').polyline;
     const movRoute = nm.railRoutes.find(r => r.agencyId === 'moventis' && r.code === 'C10').polyline;
 
-    // setTrainsShown(false) hides rail mode while preserving metro and bus
-    nm.userFilter = null;
-    nm.setTrainsShown(false);
-    assert.equal(nm.trainsShown, false);
+    // setUserFilter with hiddenModes: ['rail'] hides rail mode while preserving metro and bus
+    nm.setUserFilter({ hiddenModes: ['rail'], hiddenOps: [], onlyLines: [] });
     assert.equal(nm.userFilter.hiddenModes.has('rail'), true);
     assert.equal(nm.isRailLineVisible('renfe_rodalies', 'R1', 'rail'), false);
     assert.equal(nm.isRailLineVisible('tmb', 'L1', 'metro'), true);
     assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), true);
-    assert.equal(nm.railRouteLayer.hasLayer(r1Route), false, 'R1 polyline hidden when trains hidden');
-    assert.equal(nm.railRouteLayer.hasLayer(tmbRoute), true, 'TMB metro polyline stays visible when trains hidden');
-    assert.equal(nm.railRouteLayer.hasLayer(movRoute), true, 'in-view Moventis bus polyline stays visible when trains hidden');
+    assert.equal(nm.railRouteLayer.hasLayer(r1Route), false, 'R1 polyline hidden when rail hidden');
+    assert.equal(nm.railRouteLayer.hasLayer(tmbRoute), true, 'TMB metro polyline stays visible when rail hidden');
+    assert.equal(nm.railRouteLayer.hasLayer(movRoute), true, 'in-view Moventis bus polyline stays visible when rail hidden');
     assert.equal(nm.trainMarkers.has('TR_R1'), false);
     assert.equal(nm.trainMarkers.has('TR_M1'), true);
 
-    // setTrainsShown(true) restores rail mode
-    nm.setTrainsShown(true);
-    assert.equal(nm.trainsShown, true);
+    // setUserFilter with hiddenModes: [] restores rail mode
+    nm.setUserFilter({ hiddenModes: [], hiddenOps: [], onlyLines: [] });
     assert.equal(nm.userFilter.hiddenModes.has('rail'), false);
     assert.equal(nm.railRouteLayer.hasLayer(r1Route), true);
     assert.equal(nm.trainMarkers.has('TR_R1'), true);
 
     // setUserFilter with hiddenModes: ['bus'] detaches Mataró & regional buses
     nm.setUserFilter({ hiddenModes: ['bus'], hiddenOps: [], onlyLines: [] });
-    assert.equal(nm.trainsShown, true);
     assert.equal(nm.isLineVisible('L1'), false);
     assert.equal(nm.busLayer.hasLayer(l1Bus), false);
     assert.equal(nm.busLayer.hasLayer(l2Bus), false);
@@ -764,14 +760,12 @@ function runTests() {
 
     // setUserFilter with hiddenOps: ['mataro', 'fgc'] and hiddenModes: ['rail']
     nm.setUserFilter({ hiddenModes: ['rail'], hiddenOps: ['mataro', 'fgc'], onlyLines: [] });
-    assert.equal(nm.trainsShown, false, 'trainsShown syncs to false when rail is in hiddenModes');
     assert.equal(nm.isLineVisible('L1'), false, 'mataro hidden via hiddenOps');
     assert.equal(nm.isRailLineVisible('fgc', 'S1', 'rail'), false);
     assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), true);
 
     // setUserFilter with onlyLines isolating one Mataró line + one rail line
     nm.setUserFilter({ hiddenModes: [], hiddenOps: [], onlyLines: ['mataro:L1', 'renfe_rodalies:R1'] });
-    assert.equal(nm.trainsShown, true);
     assert.equal(nm.isLineVisible('L1'), true);
     assert.equal(nm.isLineVisible('L2'), false);
     assert.equal(nm.busLayer.hasLayer(l1Bus), true, 'onlyLines keeps L1 bus attached');
@@ -781,7 +775,7 @@ function runTests() {
     assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), false);
 
     nm.destroy();
-    ok('setUserFilter and setTrainsShown enforce multi-mode, operator, and onlyLines rules');
+    ok('setUserFilter enforces multi-mode, operator, and onlyLines rules');
   }
 
   // 3. renderRailRoutes & setAllBusRoutesShown: zoom-11 gating and padded viewport bounds clipping
