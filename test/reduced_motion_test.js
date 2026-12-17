@@ -126,7 +126,7 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
 
 // 3. Shared header motion toggle button present across all five HTML pages next to .btn-theme-toggle.
 {
-  const pages = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html'];
+  const pages = fl.HTML_PAGE_FILES;
   const swVer = /const VERSION = '([^']+)';/.exec(swSrc)?.[1];
   assert.ok(swVer, 'sw.js declares VERSION');
 

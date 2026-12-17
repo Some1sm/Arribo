@@ -17,6 +17,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { minifyPublicDir } = require('../scripts/minify_public');
 const { bundleCss } = require('../scripts/lib/css_bundle');
+const fl = require('./helpers/frontendLoader.cjs');
 
 const SOURCE = path.join(__dirname, '..', 'public');
 const TOP_LEVEL = /^(?:async\s+)?(?:class|function\*?|const|let|var)\s+([A-Za-z_$][\w$]*)/gm;
@@ -78,7 +79,12 @@ try {
   const remainingCssDirs = fs.readdirSync(path.join(copy, 'css'), { withFileTypes: true }).filter((e) => e.isDirectory());
   assert.equal(remainingCssDirs.length, 0, 'CSS module subdirectories must be removed from the minified copy');
 
-  for (const rel of ['index.html', 'plan.html', 'dades.html', 'fonts.html', 'sobre.html', 'sw.js', 'manifest.webmanifest']) {
+  const untouchedFiles = [
+    ...fl.HTML_PAGE_FILES.map(f => f.replace(/^public\//, '')),
+    'sw.js',
+    'manifest.webmanifest'
+  ];
+  for (const rel of untouchedFiles) {
     assert.ok(
       fs.readFileSync(path.join(copy, rel)).equals(fs.readFileSync(path.join(SOURCE, rel))),
       `${rel} must stay byte-identical`

@@ -487,6 +487,8 @@ body.is-landing-view .landing-hero-card.is-op-expanded {
 .about-mail-btn {
   width: fit-content;
   text-decoration: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .about-story-card {
   display: flex;
@@ -502,17 +504,28 @@ body.is-landing-view .landing-hero-card.is-op-expanded {
 .about-inline-link {
   color: var(--brand);
   font-weight: 600;
-  text-decoration: none;
-}
-.about-inline-link:hover,
-.about-inline-link:focus-visible {
   text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+  border-radius: var(--radius-xs);
+}
+.about-inline-link:hover {
+  color: var(--brand-soft);
+}
+.about-inline-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .about-social-row {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.25rem;
+}
+@media (max-width: 768px) {
+  .about-mail-btn {
+    min-height: 40px;
+  }
 }
 
 

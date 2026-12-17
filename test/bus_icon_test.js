@@ -19,7 +19,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const files = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html', 'public/manifest.webmanifest',
+const files = [...fl.HTML_PAGE_FILES, 'public/manifest.webmanifest',
   ...fl.listJsFiles()];
 const appSrc = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
 const mapSrc = fl.readConcat(fl.MAP_FILES).replace(/\r\n/g, '\n');
@@ -30,8 +30,8 @@ console.log('🧪 Testing the bus drawings...');
 {
   for (const f of files) assert.ok(!read(f).includes('M19 17h2l.64-2.54'), `${f} still draws the front-view bus`);
   const side = 'M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4';
-  assert.ok(/const CANONICAL_BUS_ICON_SVG = '[^']*M4\.7 17\.5H3\.4/.test(appSrc), 'public/js/screens/main/app-core.js counter icon is the side view');
-  assert.ok(/const CANONICAL_BUS_ICON_INNER_SVG = '[^']*M4\.7 17\.5H3\.4/.test(mapSrc), 'public/js/features/map/map-helpers.js marker icon is the side view');
+  assert.ok(/const CANONICAL_BUS_ICON_SVG = '[^']*M4\.7 17\.5H3\.4/.test(appSrc), 'app.js counter icon is the side view');
+  assert.ok(/const CANONICAL_BUS_ICON_INNER_SVG = '[^']*M4\.7 17\.5H3\.4/.test(mapSrc), 'map.js marker icon is the side view');
   assert.ok(read('public/manifest.webmanifest').includes(side), 'the PWA icon is the side view');
   assert.ok(mapSrc.includes('scaleX(${isHeadingWest ? -1 : 1})'), 'westbound markers still mirror the icon');
   ok('the front-view bus is gone; markers, counters, marks and icons draw the side view');

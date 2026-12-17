@@ -88,6 +88,7 @@ function loadI18nAndUtils(opts = {}) {
       if (sel === '[data-i18n-placeholder]') return staticEls.filter(el => el.dataset?.i18nPlaceholder !== undefined);
       if (sel === '[data-i18n-title]') return staticEls.filter(el => el.dataset?.i18nTitle !== undefined);
       if (sel === '[data-i18n-aria-label]') return staticEls.filter(el => el.dataset?.i18nAriaLabel !== undefined);
+      if (sel === '[data-i18n-href]') return staticEls.filter(el => el.dataset?.i18nHref !== undefined);
       return [];
     },
     addEventListener(type, fn) {
@@ -342,14 +343,8 @@ async function run() {
   // 1. AUTO_DETECT must now be enabled
   assert.equal(AUTO_DETECT, true, 'AUTO_DETECT must be true');
 
-  // 2. Static keys across index.html, dades.html, plan.html, fonts.html, and sobre.html must exist in es and en
-  const htmlFiles = [
-    { rel: 'public/index.html', minKeys: 90 },
-    { rel: 'public/dades.html', minKeys: 30 },
-    { rel: 'public/plan.html', minKeys: 40 },
-    { rel: 'public/fonts.html', minKeys: 25 },
-    { rel: 'public/sobre.html', minKeys: 45 }
-  ];
+  // 2. Static keys across all manifest HTML pages must exist in es and en (and data-i18n-href in ca too)
+  const htmlFiles = fl.HTML_PAGE_MANIFEST.map(p => ({ rel: p.file, minKeys: p.minI18nKeys }));
   const allStaticKeys = new Set();
   const missingStatic = [];
   for (const { rel, minKeys } of htmlFiles) {
@@ -361,8 +356,49 @@ async function run() {
       if (!(key in STRINGS.es)) missingStatic.push(`${rel}:es:${key}`);
       if (!(key in STRINGS.en)) missingStatic.push(`${rel}:en:${key}`);
     }
+    const hrefKeys = [...html.matchAll(/data-i18n-href="([^"]+)"/g)].map(m => m[1]);
+    for (const key of new Set(hrefKeys)) {
+      if (!(key in STRINGS.ca)) missingStatic.push(`${rel}:ca:${key}`);
+    }
   }
   assert.deepEqual(missingStatic, [], `Missing static HTML keys: ${missingStatic.join(', ')}`);
+
+  // 2a. Regression check: data-i18n-href localizes /sobre mailto: subjects across ca/es/en and restores Catalan
+  {
+    const supportLink = {
+      dataset: { i18nHref: 'about.supportMailto' },
+      href: 'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!'
+    };
+    const generalLink = {
+      dataset: { i18nHref: 'about.generalMailto' },
+      href: 'mailto:contacte@arribo.cat?subject=Contacte%20Arribo!'
+    };
+    const hrefEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      readyState: 'loading',
+      languages: ['ca-ES'],
+      staticEls: [supportLink, generalLink]
+    });
+    await hrefEnv.sandbox.ArriboI18n.ready;
+    assert.equal(supportLink.href, STRINGS.ca['about.supportMailto']);
+    assert.equal(generalLink.href, STRINGS.ca['about.generalMailto']);
+
+    await hrefEnv.sandbox.ArriboI18n.setLang('es');
+    assert.equal(supportLink.href, STRINGS.es['about.supportMailto']);
+    assert.equal(generalLink.href, STRINGS.es['about.generalMailto']);
+    assert.notEqual(supportLink.href, STRINGS.ca['about.supportMailto']);
+    assert.notEqual(generalLink.href, STRINGS.ca['about.generalMailto']);
+
+    await hrefEnv.sandbox.ArriboI18n.setLang('en');
+    assert.equal(supportLink.href, STRINGS.en['about.supportMailto']);
+    assert.equal(generalLink.href, STRINGS.en['about.generalMailto']);
+    assert.notEqual(supportLink.href, STRINGS.es['about.supportMailto']);
+    assert.notEqual(generalLink.href, STRINGS.es['about.generalMailto']);
+
+    await hrefEnv.sandbox.ArriboI18n.setLang('ca');
+    assert.equal(supportLink.href, 'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!');
+    assert.equal(generalLink.href, 'mailto:contacte@arribo.cat?subject=Contacte%20Arribo!');
+  }
 
   // 2b. Verify index.html stop modal specifically has static data-i18n keys covered
   const indexHtml = fl.read('public/index.html');
@@ -419,7 +455,7 @@ async function run() {
   }
   assert.deepEqual(missingJs, [], `Missing JS i18n keys: ${missingJs.join(', ')}`);
 
-  // 3b. Regression check: Catalan GPS-gaps bus keys used by public/js/screens/observatori/obs-gps-gaps.js syncGpsGapAgencyUi()
+  // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori.js syncGpsGapAgencyUi()
   // must resolve to Catalan strings (never raw key names) and be captured by the ternary extractor.
   {
     const expectedCatalanGpsKeys = {
@@ -505,7 +541,7 @@ async function run() {
   const swPatch = swVer.split('.')[2];
   const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
   assert.equal(swCacheName, `arribo-mataro-cache-v${swPatch}`, `sw.js CACHE_NAME (${swCacheName}) must match VERSION patch (${swVer})`);
-  for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html', 'public/sobre.html']) {
+  for (const htmlFile of fl.HTML_PAGE_FILES) {
     const html = fl.read(htmlFile);
     const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(versions.length > 0, `No ?v= assets found in ${htmlFile}`);
@@ -584,7 +620,7 @@ async function run() {
     assert.equal(env.loadedScripts.length, 2, 'Cached locales must not be fetched again');
   }
 
-  // 7c. Boot-race regression: snapshot Catalan attributes before public/js/screens/main/app-core.js runs & refresh #btn-theme-toggle
+  // 7c. Boot-race regression: snapshot Catalan attributes before app.js runs & refresh #btn-theme-toggle
   {
     function makeThemeToggleEl() {
       const attrs = {
@@ -641,7 +677,7 @@ async function run() {
       staticEls
     });
 
-    // public/js/i18n/i18n.js start() must have snapshotted original Catalan attributes before public/js/screens/main/app-core.js runs
+    // i18n.js start() must have snapshotted original Catalan attributes before app.js runs
     assert.equal(themeBtn.dataset.i18nTitleCa, 'Canviar tema clar / fosc');
     assert.equal(themeBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
 
@@ -727,7 +763,7 @@ async function run() {
     assert.equal(syncBtn.dataset.i18nAriaLabelCa, 'Canviar tema clar o fosc');
   }
 
-  // 7d. Static deferred public/js/i18n/ca.js handoff before public/js/i18n/i18n.js: zero dynamic script injection and zero boot arribo:lang for ca
+  // 7d. Static deferred i18n-ca.js handoff before i18n.js: zero dynamic script injection and zero boot arribo:lang for ca
   {
     const sampleEl = { dataset: { i18n: 'modal.stopBadge' }, textContent: 'Detalls de parada' };
     const env = loadI18nAndUtils({
@@ -889,7 +925,7 @@ async function run() {
     assert.ok(pill.title.includes('custom-unknown-source'), `Unknown source must fall back to raw text in ${lang}: ${pill.title}`);
   }
 
-  // 9. Data-quality tier keys and public/js/screens/observatori/operators.js runtime rules
+  // 9. Data-quality tier keys and operators.js runtime rules
   for (const key of [
     'tier.measured',
     'tier.predicted',

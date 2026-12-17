@@ -292,7 +292,7 @@ async function testObservatoriMonthlyLifecycleAndErrors() {
 }
 
 function testZeroInlineScriptsOrHandlers() {
-  const htmlFiles = ['index.html', 'plan.html', 'dades.html', 'fonts.html', 'sobre.html'];
+  const htmlFiles = fl.HTML_PAGE_FILES.map(f => f.replace(/^public\//, ''));
   for (const name of htmlFiles) {
     const html = fs.readFileSync(path.join(ROOT, 'public', name), 'utf8');
     const scriptTags = html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) || [];

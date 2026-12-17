@@ -1,12 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const swSrc = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
+const swSrc = fl.read('public/sw.js');
 
 function createSwHarness({ initialCaches = {}, fetchImpl } = {}) {
   const cacheStore = new Map();
@@ -170,68 +168,24 @@ async function run() {
     }
   }
 
-  // 1b. Online visits to /sobre aliases cache under /sobre.html and never poison /index.html
-  {
-    const sobreAliases = ['/sobre', '/sobre.html', '/about', '/info', '/contacte', '/contacto'];
-    const sw = createSwHarness({
-      fetchImpl: req => {
-        const pathname = new URL(req.url).pathname;
-        const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-        if (sobreAliases.includes(normalized)) {
-          return new Response(`sobre-page:${pathname}`, { status: 200 });
-        }
-        return new Response(`page:${pathname}`, { status: 200 });
-      }
-    });
-    await sw.install();
-    const shell = sw.cacheStore.get(shellCacheName);
-
-    for (const alias of sobreAliases) {
-      const res = await sw.swFetch(alias, 'navigate');
-      assert.equal(res.status, 200, `Online ${alias} must succeed`);
-      assert.equal(await res.text(), `sobre-page:${alias}`);
-      assert.equal(await shell.get('/index.html').clone().text(), 'precached:/index.html', `${alias} must not overwrite /index.html`);
-      assert.equal(await shell.get('/sobre.html').clone().text(), `sobre-page:${alias}`, `${alias} must cache under /sobre.html`);
-    }
-
-    // Offline recovery: / still serves index.html, while all six /sobre aliases serve cached /sobre.html
-    sw.setOnline(false);
-    const offlineRoot = await sw.swFetch('/', 'navigate');
-    assert.equal(offlineRoot.status, 200);
-    assert.equal(await offlineRoot.text(), 'precached:/index.html', 'Offline / must return /index.html after visiting /sobre aliases');
-
-    for (const alias of sobreAliases) {
-      const offlineSobre = await sw.swFetch(alias, 'navigate');
-      assert.equal(offlineSobre.status, 200, `Offline ${alias} must succeed`);
-      assert.equal(await offlineSobre.text(), 'sobre-page:/contacto', `Offline ${alias} must resolve to cached /sobre.html`);
-    }
-  }
-
-  // 2. Trailing-slash route variants normalize cleanly without breaking root /
+  // 2. Every manifest page's canonical routes & aliases (with and without trailing slashes)
+  //    cache under their canonical .html key, never poison /index.html, and recover offline
   {
     const sw = createSwHarness();
     await sw.install();
     const shell = sw.cacheStore.get(shellCacheName);
 
-    const trailingCases = [
-      ['/sources/', '/fonts.html'],
-      ['/fuentes/', '/fonts.html'],
-      ['/fonts/', '/fonts.html'],
-      ['/sobre/', '/sobre.html'],
-      ['/sobre.html/', '/sobre.html'],
-      ['/about/', '/sobre.html'],
-      ['/info/', '/sobre.html'],
-      ['/contacte/', '/sobre.html'],
-      ['/contacto/', '/sobre.html'],
-      ['/plan/', '/plan.html'],
-      ['/com-anar-hi/', '/plan.html'],
-      ['/dades/', '/dades.html'],
-      ['/observatori/', '/dades.html'],
-      ['/index.html/', '/index.html'],
-      ['/', '/index.html']
-    ];
+    const routeCases = [];
+    for (const page of fl.HTML_PAGE_MANIFEST) {
+      for (const alias of page.aliases) {
+        routeCases.push([alias, page.canonicalRoute]);
+        if (alias !== '/') {
+          routeCases.push([`${alias}/`, page.canonicalRoute]);
+        }
+      }
+    }
 
-    for (const [route, expectedKey] of trailingCases) {
+    for (const [route, expectedKey] of routeCases) {
       sw.setOnline(true);
       const res = await sw.swFetch(route, 'navigate');
       assert.equal(res.status, 200);
@@ -240,6 +194,13 @@ async function run() {
         `net:https://arribo.example${route}`,
         `${route} must cache under ${expectedKey}`
       );
+      if (expectedKey !== '/index.html') {
+        assert.notEqual(
+          await shell.get('/index.html').clone().text(),
+          `net:https://arribo.example${route}`,
+          `${route} must not overwrite /index.html`
+        );
+      }
 
       sw.setOnline(false);
       const offlineRes = await sw.swFetch(route, 'navigate');

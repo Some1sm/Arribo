@@ -100,6 +100,46 @@ const OPERATORS_FILE = 'public/js/screens/observatori/operators.js';
 const SOURCES_FILE = 'public/js/screens/sources/sources.js';
 const ABOUT_FILE = 'public/js/screens/about/about.js';
 
+const HTML_PAGE_MANIFEST = [
+  {
+    file: 'public/index.html',
+    canonicalRoute: '/index.html',
+    aliases: ['/', '/index.html'],
+    minI18nKeys: 90
+  },
+  {
+    file: 'public/plan.html',
+    canonicalRoute: '/plan.html',
+    aliases: ['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'],
+    minI18nKeys: 40
+  },
+  {
+    file: 'public/dades.html',
+    canonicalRoute: '/dades.html',
+    aliases: ['/dades', '/dades.html', '/observatori', '/analytics'],
+    minI18nKeys: 30
+  },
+  {
+    file: 'public/fonts.html',
+    canonicalRoute: '/fonts.html',
+    aliases: ['/fonts', '/fonts.html', '/sources', '/fuentes'],
+    minI18nKeys: 25,
+    staticInitScript: SOURCES_FILE
+  },
+  {
+    file: 'public/sobre.html',
+    canonicalRoute: '/sobre.html',
+    aliases: ['/sobre', '/sobre.html', '/about', '/info', '/contacte', '/contacto'],
+    minI18nKeys: 25,
+    staticInitScript: ABOUT_FILE
+  }
+];
+
+const HTML_PAGE_FILES = HTML_PAGE_MANIFEST.map(p => p.file);
+const STATIC_PAGE_INIT_SCRIPTS = HTML_PAGE_MANIFEST
+  .filter(p => p.staticInitScript)
+  .map(p => ({ page: p.file, route: p.canonicalRoute, script: p.staticInitScript }));
+
 function read(rel) {
   return fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
 }
@@ -125,6 +165,24 @@ function listJsFiles() {
     }
   }
   walk(jsRoot);
+  return out;
+}
+
+function listHtmlFiles() {
+  const publicRoot = path.join(ROOT, 'public');
+  const out = [];
+  function walk(dir) {
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(abs);
+      else if (entry.isFile() && entry.name.endsWith('.html')) {
+        out.push(path.relative(ROOT, abs).split(path.sep).join('/'));
+      }
+    }
+  }
+  walk(publicRoot);
   return out;
 }
 
@@ -176,6 +234,10 @@ module.exports = {
   bundleCss,
   readAllCss,
   listJsFiles,
+  listHtmlFiles,
+  HTML_PAGE_MANIFEST,
+  HTML_PAGE_FILES,
+  STATIC_PAGE_INIT_SCRIPTS,
   SHARED_UTILS_FILES,
   MAP_FILES,
   NETWORK_MAP_FILES,

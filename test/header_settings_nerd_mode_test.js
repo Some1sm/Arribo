@@ -32,7 +32,7 @@ console.log('🧪 Testing header Settings popover, Nerd mode lifecycle, and HTML
 
 // 1. HTML contracts across all five pages and CSS .nerd-only gating.
 {
-  const pages = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html'];
+  const pages = fl.HTML_PAGE_FILES;
 
   for (const page of pages) {
     const html = read(page);

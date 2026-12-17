@@ -101,7 +101,8 @@
     ['i18n', 'textContent'],
     ['i18nPlaceholder', 'placeholder'],
     ['i18nTitle', 'title'],
-    ['i18nAriaLabel', 'aria-label']
+    ['i18nAriaLabel', 'aria-label'],
+    ['i18nHref', 'href']
   ];
 
   function attrSelector(attr) {
@@ -109,12 +110,17 @@
   }
 
   function readTarget(el, prop) {
-    return prop === 'aria-label' ? el.getAttribute?.('aria-label') : el[prop];
+    if (prop === 'aria-label') return el.getAttribute?.('aria-label');
+    if (prop === 'href') return el.getAttribute?.('href') ?? el.href;
+    return el[prop];
   }
 
   function writeTarget(el, prop, value) {
     if (prop === 'aria-label') el.setAttribute('aria-label', value);
-    else el[prop] = value;
+    else if (prop === 'href') {
+      if (typeof el.setAttribute === 'function') el.setAttribute('href', value);
+      el.href = value;
+    } else el[prop] = value;
   }
 
   function snapshotOriginals(root = global.document) {
