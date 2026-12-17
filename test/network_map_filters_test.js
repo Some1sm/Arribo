@@ -343,7 +343,7 @@ function createLeafletHarness() {
   return { L };
 }
 
-function parseFilterCheckboxRows(html, container, onFocus) {
+function parseFilterCheckboxRows(html, container, onFocus, onRemoveInput) {
   const rows = [];
   const labelRe = /<label\s+class="([^"]+)">\s*<input\s+type="checkbox"\s+data-filter-kind="([^"]+)"\s+data-filter-val="([^"]+)"(\s+checked)?>/g;
   let m;
@@ -352,6 +352,7 @@ function parseFilterCheckboxRows(html, container, onFocus) {
     const labelClasses = new Set(classAttr.split(/\s+/).filter(Boolean));
     const row = {
       parentElement: container,
+      isConnected: true,
       removed: false,
       classList: {
         add(c) { labelClasses.add(c); },
@@ -366,6 +367,11 @@ function parseFilterCheckboxRows(html, container, onFocus) {
       },
       remove() {
         row.removed = true;
+        row.isConnected = false;
+        if (row.input) {
+          row.input.isConnected = false;
+          if (typeof onRemoveInput === 'function') onRemoveInput(row.input);
+        }
         const idx = container._parsedRows.indexOf(row);
         if (idx >= 0) container._parsedRows.splice(idx, 1);
       }
@@ -373,6 +379,7 @@ function parseFilterCheckboxRows(html, container, onFocus) {
     const input = {
       dataset: { filterKind: kind, filterVal: val },
       checked: Boolean(checkedAttr),
+      isConnected: true,
       parentElement: row,
       focus() {
         if (typeof onFocus === 'function') onFocus(input);
@@ -390,7 +397,7 @@ function parseFilterCheckboxRows(html, container, onFocus) {
   return rows;
 }
 
-function makeEl(id = '', onFocus = null) {
+function makeEl(id = '', onFocus = null, onRemoveInput = null) {
   const attrs = new Map();
   const classes = new Set();
   const listeners = new Map();
@@ -409,9 +416,18 @@ function makeEl(id = '', onFocus = null) {
       return htmlValue;
     },
     set innerHTML(next) {
+      if (typeof onRemoveInput === 'function') {
+        for (const r of el._parsedRows) {
+          r.isConnected = false;
+          if (r.input) {
+            r.input.isConnected = false;
+            onRemoveInput(r.input);
+          }
+        }
+      }
       htmlValue = String(next ?? '');
       el.innerHTMLSetCount++;
-      el._parsedRows = parseFilterCheckboxRows(htmlValue, el, onFocus);
+      el._parsedRows = parseFilterCheckboxRows(htmlValue, el, onFocus, onRemoveInput);
     },
     classList: {
       add(c) { classes.add(c); },
@@ -461,7 +477,7 @@ function makeEl(id = '', onFocus = null) {
       descendants.add(node);
     },
     contains(node) {
-      return node === el || descendants.has(node);
+      return node === el || descendants.has(node) || el._parsedRows.some(r => r === node || r.input === node);
     },
     hasChildNodes() {
       return el._parsedRows.length > 0 || Boolean(htmlValue);
@@ -540,6 +556,10 @@ function loadSandbox() {
   const docListeners = new Map();
   let activeElement = null;
   const setActive = (el) => { activeElement = el; };
+  let bodyEl = null;
+  const onRemoveInput = (input) => {
+    if (activeElement === input) activeElement = bodyEl;
+  };
 
   for (const id of [
     'network-map-container',
@@ -563,7 +583,7 @@ function loadSandbox() {
     'network-map-filter-lines-section',
     'network-map-filter-empty'
   ]) {
-    domElements.set(id, makeEl(id, setActive));
+    domElements.set(id, makeEl(id, setActive, onRemoveInput));
   }
 
   const wrapEl = domElements.get('network-map-filter-wrap');
@@ -581,11 +601,12 @@ function loadSandbox() {
     wrapEl.addDescendant(domElements.get(childId));
   }
 
+  bodyEl = makeEl('body', setActive);
   const documentMock = {
     hidden: false,
     readyState: 'complete',
     head: makeEl('head', setActive),
-    body: makeEl('body', setActive),
+    body: bodyEl,
     get activeElement() { return activeElement; },
     documentElement: {
       getAttribute: () => 'dark',
@@ -1532,17 +1553,38 @@ function runTests() {
     const emptyM2 = emptySearchLines.find(i => i.dataset.filterVal === 'moventis:M2');
     const linesSetsEmpty = linesEl.innerHTMLSetCount;
 
+    emptyM1.focus();
     emptyM1.checked = false;
     linesEl.dispatchChange({ target: emptyM1 });
     assert.equal(linesEl.innerHTMLSetCount, linesSetsEmpty, 'unchecking selected line with empty search removes row in place without innerHTML rewrite');
     assert.equal(linesEl.querySelectorAll('input[data-filter-kind="line"]').length, 1, 'unchecked line row removed from linesEl');
     assert.equal(linesEl.querySelectorAll('input[data-filter-kind="line"]')[0], emptyM2, 'remaining selected line node kept intact');
     assert.equal(linesSec.hidden, false, 'linesSec remains visible while one selected line remains');
+    assert.equal(doc.activeElement, emptyM2, 'unchecking focused first line moves focus to next remaining line checkbox');
 
     emptyM2.checked = false;
     linesEl.dispatchChange({ target: emptyM2 });
     assert.equal(app.networkMapUserFilter.onlyLines.size, 0, 'onlyLines is now empty');
     assert.equal(linesSec.hidden, true, 'linesSec hidden when last selected line is unchecked under empty search');
+    assert.equal(doc.activeElement, searchInput, 'unchecking last focused line moves focus to #network-map-filter-search');
+
+    // Unchecking the last of two selected lines moves focus to the previous remaining line checkbox
+    app.networkMapUserFilter.onlyLines.add('moventis:M1');
+    app.networkMapUserFilter.onlyLines.add('moventis:M2');
+    app.renderNetworkMapFilterBody();
+    const twoLines = linesEl.querySelectorAll('input[data-filter-kind="line"]');
+    const prevLine = twoLines.find(i => i.dataset.filterVal === 'moventis:M1');
+    const lastLine = twoLines.find(i => i.dataset.filterVal === 'moventis:M2');
+    lastLine.focus();
+    lastLine.checked = false;
+    linesEl.dispatchChange({ target: lastLine });
+    assert.equal(doc.activeElement, prevLine, 'unchecking focused last line moves focus to previous remaining line checkbox');
+
+    // Programmatic sync when focus is outside #network-map-filter-lines does not steal focus
+    closeBtn.focus();
+    app.networkMapUserFilter.onlyLines.clear();
+    app.syncNetworkMapFilterCheckboxes();
+    assert.equal(doc.activeElement, closeBtn, 'programmatic line removal does not steal focus from outside control');
 
     nm.destroy();
     ok('cached filter catalog, debounce/cancellation, cache invalidation, and in-place checkbox updates verified');

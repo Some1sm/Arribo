@@ -347,6 +347,44 @@
       else setTimeout(fn, 0);
     };
 
+    const containsElement = (root, target) => {
+      if (!root || !target) return false;
+      if (target === root) return true;
+      if (typeof root.contains === 'function') {
+        try { return Boolean(root.contains(target)); } catch {}
+      }
+      let cur = target.parentElement || target.parentNode || null;
+      while (cur) {
+        if (cur === root) return true;
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return false;
+    };
+
+    const hasHiddenOrInertAncestor = (el) => {
+      let cur = el;
+      while (cur) {
+        if (cur.hidden || cur.inert) return true;
+        if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') return true;
+        if (typeof global.getComputedStyle === 'function') {
+          try {
+            const cs = global.getComputedStyle(cur);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+          } catch {}
+        }
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return false;
+    };
+
+    const isUsableFocusTarget = (el, root) => (
+      Boolean(el)
+      && el.isConnected !== false
+      && typeof el.focus === 'function'
+      && isVisibleFocusable(el, root)
+      && !hasHiddenOrInertAncestor(el)
+    );
+
     const api = {
       open(backdrop, options = {}) {
         if (!backdrop) return;
@@ -424,7 +462,58 @@
       },
       isOpen(backdrop) { return backdrop ? stack.some(item => item.backdrop === backdrop) : stack.length > 0; },
       getTop() { return stack.length > 0 ? stack[stack.length - 1].backdrop : null; },
-      getFocusable
+      getFocusable,
+      preserveFocus(container, mutateFn, fallbackTarget) {
+        if (typeof mutateFn !== 'function') return undefined;
+        const doc = getDoc();
+        const containers = Array.isArray(container) ? container.filter(Boolean) : (container ? [container] : []);
+        const primaryContainer = containers[0] || null;
+        const activeBefore = doc?.activeElement || null;
+        const hadFocus = Boolean(
+          activeBefore
+          && activeBefore !== doc?.body
+          && activeBefore !== doc?.documentElement
+          && containers.some(c => containsElement(c, activeBefore))
+        );
+
+        const result = mutateFn();
+        if (!hadFocus) return result;
+
+        const activeAfter = doc?.activeElement || null;
+        const focusLost = !activeAfter
+          || activeAfter === doc?.body
+          || activeAfter === doc?.documentElement
+          || !isUsableFocusTarget(activeAfter, null)
+          || (activeAfter === activeBefore && !containers.some(c => containsElement(c, activeAfter)));
+
+        if (!focusLost) return result;
+
+        const activeModal = stack.length > 0 ? stack[stack.length - 1].backdrop : null;
+        const resolveRoot = primaryContainer || activeModal;
+        const resolved = resolveTarget(fallbackTarget, resolveRoot);
+        if (isUsableFocusTarget(resolved, activeModal)) {
+          try { resolved.focus(); } catch {}
+          return result;
+        }
+
+        if (activeModal) {
+          const modalFocusables = getFocusable(activeModal).filter(el => isUsableFocusTarget(el, activeModal));
+          if (modalFocusables.length > 0) {
+            try { modalFocusables[0].focus(); } catch {}
+            return result;
+          }
+          focusBackdropFallback(activeModal);
+          return result;
+        }
+
+        if (primaryContainer) {
+          const containerFocusables = getFocusable(primaryContainer).filter(el => isUsableFocusTarget(el, primaryContainer));
+          if (containerFocusables.length > 0) {
+            try { containerFocusables[0].focus(); } catch {}
+          }
+        }
+        return result;
+      }
     };
     return Object.freeze(api);
   }
