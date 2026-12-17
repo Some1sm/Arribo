@@ -4837,18 +4837,26 @@ class TransitApp {
     }
   }
 
-  shareLiveBus(vehicleId) {
+  shareLiveBus(vehicleId, lineHint) {
     if (!vehicleId) return;
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+    let resolvedLineId = (this.activeLineId !== null && this.activeLineId !== undefined && String(this.activeLineId).trim() !== '')
+      ? String(this.activeLineId).trim()
+      : '';
+    if (!resolvedLineId && lineHint) {
+      const rawHint = String(lineHint).trim();
+      resolvedLineId = /^l\d+$/i.test(rawHint) ? rawHint.slice(1) : rawHint;
+    }
     const line = this.activeLineData || {};
-    const lineCode = line.code || (this.activeLineId ? `L${this.activeLineId}` : '');
-    const lineHash = `l${this.activeLineId}`;
-    
+    const lineCode = line.code || (resolvedLineId ? (/^\d+$/.test(resolvedLineId) ? `L${resolvedLineId}` : resolvedLineId) : '');
+
     // Dynamically derive current origin and pathname (works on arribo.cat, localhost, or domain)
     const origin = window.location.origin || `${window.location.protocol}//${window.location.host}`;
-    const shareUrl = `${origin}${window.location.pathname}#${lineHash}?bus=${encodeURIComponent(vehicleId)}`;
+    const shareUrl = resolvedLineId
+      ? `${origin}${window.location.pathname}#l${resolvedLineId}?bus=${encodeURIComponent(vehicleId)}`
+      : `${origin}${window.location.pathname}`;
 
-    const shareTitle = `Arribo! — Bus #${vehicleId} (${lineCode})`;
+    const shareTitle = lineCode ? `Arribo! — Bus #${vehicleId} (${lineCode})` : `Arribo! — Bus #${vehicleId}`;
     const shareText = t('app.shareText', { id: vehicleId, line: lineCode });
 
     if (navigator.share && /mobile|android|iphone|ipad/i.test(navigator.userAgent)) {

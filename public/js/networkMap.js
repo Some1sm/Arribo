@@ -207,7 +207,7 @@ class NetworkMap extends TransitMap {
       root.addEventListener('click', (ev) => {
         const shareBtn = ev.target.closest('[data-share-vehicle]');
         if (shareBtn && window.transitApp?.shareLiveBus) {
-          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle);
+          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
           return;
         }
         const railBtn = ev.target.closest('[data-open-rail-line]');

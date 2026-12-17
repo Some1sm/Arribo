@@ -155,7 +155,7 @@ class TransitMap {
       root.addEventListener('click', (ev) => {
         const shareBtn = ev.target.closest('[data-share-vehicle]');
         if (shareBtn && window.transitApp?.shareLiveBus) {
-          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle);
+          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
         }
       });
     });
@@ -1814,7 +1814,7 @@ class TransitMap {
           <span class="source-tag">${escHtml(mapT('map.popup.terminusTag', null, 'Capçalera'))}</span>
         </div>
 
-        <button type="button" class="map-popup-btn-share" data-share-vehicle="${escHtml(bus.vehicleId)}">
+        <button type="button" class="map-popup-btn-share" data-share-vehicle="${escHtml(bus.vehicleId)}"${lineBadge ? ` data-share-line="${escHtml(lineBadge)}"` : ''}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle>
             <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
@@ -1953,7 +1953,7 @@ class TransitMap {
           <span class="source-tag">${escHtml(sourceTagText)}</span>
         </div>
 
-        <button type="button" class="map-popup-btn-share" data-share-vehicle="${escHtml(bus.vehicleId)}">
+        <button type="button" class="map-popup-btn-share" data-share-vehicle="${escHtml(bus.vehicleId)}"${lineBadge ? ` data-share-line="${escHtml(lineBadge)}"` : ''}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle>
             <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>

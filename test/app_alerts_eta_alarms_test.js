@@ -1165,6 +1165,21 @@ async function testShareLiveBusFallback() {
   app.shareLiveBus('2681');
   await h.flushMicrotasks();
   assert.equal(copied.length, 2, 'AbortError on navigator.share must not fall back to clipboard');
+
+  // Landing network map (activeLineId is null): lineHint resolves #l<id> instead of #lnull
+  const landingApp = h.createApp({ activeLineId: null, activeLineData: null });
+  h.navigatorObj.userAgent = 'Mozilla/5.0 (X11; Linux x86_64)';
+  const landingCopied = [];
+  landingApp.copyToClipboard = (text, msg) => landingCopied.push({ text, msg });
+  landingApp.shareLiveBus('2662', 'L1');
+  assert.equal(landingCopied.length, 1);
+  assert.equal(landingCopied[0].text, 'https://arribo.example/#l1?bus=2662');
+
+  // Defensive fallback when neither activeLineId nor lineHint is available: never emit #lnull
+  landingApp.shareLiveBus('2662');
+  assert.equal(landingCopied.length, 2);
+  assert.equal(landingCopied[1].text, 'https://arribo.example/');
+  assert.ok(!landingCopied[1].text.includes('lnull'));
 }
 
 function testLinePicker() {

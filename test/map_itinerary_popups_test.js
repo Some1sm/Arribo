@@ -842,6 +842,8 @@ async function testBuildBusPopupHtml() {
   assert.ok(liveHtml.includes('map-popup-chip hybrid'));
   assert.ok(liveHtml.includes('Volvo 7900'));
   assert.ok(liveHtml.includes('14:00'));
+  assert.ok(liveHtml.includes('data-share-vehicle="2671"'));
+  assert.ok(liveHtml.includes('data-share-line="L1"'));
   assert.ok(liveHtml.includes('data-open-line="L1"'));
   assert.ok(liveHtml.includes('E <span class="map-popup-bearing-deg">(90°)</span>'));
 
