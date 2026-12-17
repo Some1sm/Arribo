@@ -10,7 +10,7 @@
 
 **Done**
 - [x] This review: six agent lanes, with the main claims checked against the code (Section 7 lists the claims that were wrong).
-- [x] Quick wins shipped. Commit `6a8e63c`, merged to `main` as `c365414` (git.lan PR #1), deployed and confirmed live on http://87.106.33.66:3000/:
+- [x] Quick wins shipped. Commit `6a8e63c`, merged to `main` as `c365414` (git.lan PR #1), deployed and confirmed live on https://arribo.cat/:
   - Static files from `public/` are gzip/br-compressed (`app/server.go`, `serveStatic`). `app.js` went from 276 KB to 64 KB gzip.
   - SSE clients keep at most 4 waiting frames, and each frame write has a 30 s deadline (`msgQueue.pushLatest` in `app/worker.go`; `sseMaxQueued` and `sseWriteTimeout` in `app/server.go`).
   - Both are recorded in `app/README.md` under "Deliberate changes made after the Node code was removed".

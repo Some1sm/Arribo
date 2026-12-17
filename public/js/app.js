@@ -4844,7 +4844,7 @@ class TransitApp {
     const lineCode = line.code || (this.activeLineId ? `L${this.activeLineId}` : '');
     const lineHash = `l${this.activeLineId}`;
     
-    // Dynamically derive current origin and pathname (works on 87.106.33.66:3000, localhost, or domain)
+    // Dynamically derive current origin and pathname (works on arribo.cat, localhost, or domain)
     const origin = window.location.origin || `${window.location.protocol}//${window.location.host}`;
     const shareUrl = `${origin}${window.location.pathname}#${lineHash}?bus=${encodeURIComponent(vehicleId)}`;
 

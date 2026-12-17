@@ -4,7 +4,7 @@
 
 > **You are an implementation agent working on the Arribo! repository.** This file is
 > your complete brief. It was written after a full audit of the live site
-> (`http://87.106.33.66:3000`), the upstream Avanza SIRI feed, the maresme.net
+> (`https://arribo.cat`), the upstream Avanza SIRI feed, the maresme.net
 > timetables and the ATM GTFS feed. Every task below is backed by measured evidence
 > (see §2). Work through the phases **in order**, tick each checkbox in this file as
 > you finish it (`- [ ]` → `- [x]`), and never skip validation.
@@ -933,7 +933,7 @@ Files: `src/ingestionDaemon.js`, `src/historyDb.js`, `src/reportCacheService.js`
 
 - [x] Create `scripts/audit_observatori_csv.js` from **Appendix A.2**. Run it on a
       production CSV **only if the user allows you to download it**
-      (`curl -s "http://87.106.33.66:3000/api/analytics/export/csv?hours=168" -o <scratch>/prod.csv`);
+      (`curl -s "https://arribo.cat/api/analytics/export/csv?hours=168" -o <scratch>/prod.csv`);
       otherwise run it on a CSV exported from a local run. Compare its "visits /
       strict" figures with what the new API returns for the same window on a local copy of
       the data. They must agree within 0.5 points.
