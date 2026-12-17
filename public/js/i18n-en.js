@@ -444,6 +444,8 @@
   'schedule.everyHM': 'every {h}h {m}m',
   'schedule.noService': 'No scheduled service on this day type.',
   'schedule.expiredNote': 'Reference timetable (the operator\'s published GTFS calendar has expired).',
+  'schedule.cutoverNote': 'Notice: {agency} changed its network on {date}, but the official {feed} feed has not updated yet.',
+  'schedule.cutoverOfficialLink': 'Official timetables ↗',
   'schedule.nextBadge': 'Next',
   'stops.code': 'Code: {code}',
   'stops.outOfService': '❌ Out of service',

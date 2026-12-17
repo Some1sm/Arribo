@@ -347,6 +347,8 @@
   'schedule.everyHM': 'cada {h}h {m}m',
   'schedule.noService': 'Sense servei previst en aquest tipus de dia.',
   'schedule.expiredNote': 'Horari de referència (el calendari GTFS publicat per l\'operador ha caducat).',
+  'schedule.cutoverNote': 'Avís: {agency} ha canviat la xarxa el {date}, però el feed oficial {feed} encara no s\'ha actualitzat.',
+  'schedule.cutoverOfficialLink': 'Horaris oficials ↗',
   'schedule.nextBadge': 'Pròxim',
   'stops.code': 'Codi: {code}',
   'stops.outOfService': '❌ Fora de servei',

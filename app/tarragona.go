@@ -1,8 +1,8 @@
 package main
 
 // EMT Tarragona — Empresa Municipal de Transports Públics de Tarragona:
-//   - Official static GTFS via NAP feed 1694 (21 urban routes, 407 stops,
-//     shapes, timetables; noHistory: true).
+//   - Official static GTFS via NAP feed 1694 (urban routes, stops,
+//     shapes, timetables loaded dynamically; noHistory: true).
 //   - No public real-time GPS or ETA API is currently published by EMT.
 //   - Opt-in with ARRIBO_TARRAGONA=1 (on in compose) and requires NAP_API_KEY.
 

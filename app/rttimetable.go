@@ -28,6 +28,8 @@ type rtTimetable struct {
 	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
 	horizonChecked                   bool                // feedHorizon queried once per immutable DB handle
 	horizon                          gtfsFeedHorizon     // cached GTFS calendar horizon metadata
+	routeNamesChecked                bool                // routeShortNames queried once per immutable DB handle
+	routeNames                       map[string]struct{} // cached uppercased route short_name/route_id set
 	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
 	byNumber                         map[string][]string // train number -> trip ids
 }
@@ -946,6 +948,60 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 	return h
 }
 
+// routeShortNames returns the set of uppercased, trimmed route short names
+// (falling back to route_id when short_name is empty) in this immutable GTFS DB.
+func (t *rtTimetable) routeShortNames(ctx context.Context) map[string]struct{} {
+	t.mu.Lock()
+	if t.routeNamesChecked {
+		out := t.routeNames
+		t.mu.Unlock()
+		return out
+	}
+	t.mu.Unlock()
+
+	names := map[string]struct{}{}
+	if rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(TRIM(short_name), ''), TRIM(route_id)) FROM routes`); err == nil {
+		for rows.Next() {
+			var s sql.NullString
+			if rows.Scan(&s) == nil {
+				code := strings.ToUpper(strings.TrimSpace(s.String))
+				if code != "" {
+					names[code] = struct{}{}
+				}
+			}
+		}
+		rows.Close()
+	}
+	if ctx == nil || ctx.Err() == nil {
+		t.mu.Lock()
+		t.routeNames = names
+		t.routeNamesChecked = true
+		t.mu.Unlock()
+	}
+	return names
+}
+
+// httpValidators reads stored upstream ETag and Last-Modified headers from gtfs_meta.
+func (t *rtTimetable) httpValidators(ctx context.Context) gtfsHTTPValidators {
+	var v gtfsHTTPValidators
+	if rows, err := t.db.QueryContext(ctx, `SELECT key, value FROM gtfs_meta WHERE key IN ('http_etag', 'http_last_modified')`); err == nil {
+		for rows.Next() {
+			var k, val string
+			if rows.Scan(&k, &val) == nil {
+				val = strings.TrimSpace(val)
+				switch k {
+				case "http_etag":
+					v.ETag = val
+				case "http_last_modified":
+					v.LastModified = val
+				}
+			}
+		}
+		rows.Close()
+	}
+	return v
+}
+
 func allGTFSFeedOperators() []operatorInfo {
 	ops := make([]operatorInfo, 0, len(reportOperators)+7+len(cataloniaUrbanOperators)+len(moventisNapOperators)+1)
 	ops = append(ops, reportOperators...)
@@ -1045,6 +1101,13 @@ func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now tim
 			break
 		}
 		daysRem, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now, gtfsExpiringSoonThreshold(h))
+		cutover := evaluateGtfsCutover(ctx, info.ID, tt, now)
+		if ctx.Err() != nil {
+			break
+		}
+		if cutover != nil {
+			status = "cutover_stale"
+		}
 		var feedVer any
 		if h.FeedVersion != "" {
 			feedVer = h.FeedVersion
@@ -1053,7 +1116,7 @@ func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now tim
 		if h.ImportedAt != "" {
 			importedAt = h.ImportedAt
 		}
-		out = append(out, O(
+		entry := O(
 			"agencyId", info.ID,
 			"name", info.Name,
 			"tier", info.Tier,
@@ -1065,7 +1128,16 @@ func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now tim
 			"effectiveEndDate", formatGtfsDateISO(h.EffectiveEndDate),
 			"daysRemaining", daysRem,
 			"status", status,
-		))
+		)
+		if cutover != nil {
+			entry.Set("cutoverEffectiveDate", cutover.Cutover.EffectiveDate)
+			if cutover.Cutover.ReferenceURL != "" {
+				entry.Set("cutoverReferenceUrl", cutover.Cutover.ReferenceURL)
+			}
+			entry.Set("missingExpectedRoutes", stringSliceToAny(cutover.MissingExpected))
+			entry.Set("presentRetiredRoutes", stringSliceToAny(cutover.PresentRetired))
+		}
+		out = append(out, entry)
 	}
 	return out
 }

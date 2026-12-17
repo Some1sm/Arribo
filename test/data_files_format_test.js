@@ -79,3 +79,16 @@ for (const [yr, entry] of Object.entries(holidays.years)) {
   }
 }
 console.log('  ✓ src/data/holidays.json schema valid');
+
+// gtfs_cutovers.json schema check (human-edited, not packed with dataFileText).
+const cutovers = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/gtfs_cutovers.json'), 'utf8'));
+assert.ok(cutovers && Array.isArray(cutovers.cutovers), 'gtfs_cutovers.json has cutovers array');
+for (const c of cutovers.cutovers) {
+  assert.ok(typeof c.agencyId === 'string' && c.agencyId.length > 0, 'cutover has agencyId');
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(c.effectiveDate), `cutover ${c.id} effectiveDate is YYYY-MM-DD`);
+  assert.ok(Array.isArray(c.expectedRoutes), `cutover ${c.id} expectedRoutes is array`);
+  assert.ok(Array.isArray(c.retiredRoutes), `cutover ${c.id} retiredRoutes is array`);
+  assert.ok(c.expectedRoutes.length > 0 || c.retiredRoutes.length > 0, `cutover ${c.id} has route fingerprint`);
+  assert.ok(/^https?:\/\//.test(c.referenceUrl || ''), `cutover ${c.id} referenceUrl is http(s)`);
+}
+console.log('  ✓ src/data/gtfs_cutovers.json schema valid');

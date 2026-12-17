@@ -499,3 +499,281 @@ func TestRunTimetableRefresherSharedZipAndFreshSkip(t *testing.T) {
 		}
 	}
 }
+
+func makeExpiringFeed(routeCodes []string, endDate string) map[string]string {
+	f := baseValidFeed()
+	var routes strings.Builder
+	var trips strings.Builder
+	var stopTimes strings.Builder
+	routes.WriteString("route_id,agency_id,route_short_name,route_long_name,route_type\n")
+	trips.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id\n")
+	stopTimes.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	for i, code := range routeCodes {
+		rid := "R_" + code
+		tid := fmt.Sprintf("T_%d_%s", i, code)
+		routes.WriteString(fmt.Sprintf("%s,A1,%s,Line %s,3\n", rid, code, code))
+		trips.WriteString(fmt.Sprintf("%s,S1,%s,Centre,0\n", rid, tid))
+		stopTimes.WriteString(fmt.Sprintf("%s,08:00:00,08:00:00,ST1,1\n", tid))
+		stopTimes.WriteString(fmt.Sprintf("%s,08:15:00,08:15:00,ST2,2\n", tid))
+	}
+	f["routes.txt"] = routes.String()
+	f["trips.txt"] = trips.String()
+	f["stop_times.txt"] = stopTimes.String()
+	f["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260101," + endDate + "\n"
+	return f
+}
+
+func runSingleRefresherPass(t *testing.T, srcs []rtSource) {
+	t.Helper()
+	origEvery := gtfsCheckEvery
+	gtfsCheckEvery = 24 * time.Hour
+	t.Cleanup(func() { gtfsCheckEvery = origEvery })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	// Cancel shortly after the initial pass finishes by using a short ticker
+	// only if needed; here we instead wait for the initial safeCheck via a wrapper.
+	go func() {
+		defer close(done)
+		runTimetableRefresher(ctx, srcs)
+	}()
+	// Give the synchronous initial safeCheck time to complete.
+	time.Sleep(150 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("runTimetableRefresher did not exit after cancel")
+	}
+}
+
+func TestConditionalRefreshNotModifiedAndImmediateUpdate(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+	origNow := gtfsRefreshNow
+	// 2026-12-18 is 13 days before 2026-12-31 => expiring_soon.
+	gtfsRefreshNow = func() time.Time { return time.Date(2026, 12, 18, 10, 0, 0, 0, madrid) }
+	t.Cleanup(func() { gtfsRefreshNow = origNow })
+
+	fixtureDir := t.TempDir()
+	zipV1Path := filepath.Join(fixtureDir, "v1.zip")
+	zipV2Path := filepath.Join(fixtureDir, "v2.zip")
+	writeTestZip(t, zipV1Path, makeExpiringFeed([]string{"21", "23", "30"}, "20261231"))
+	writeTestZip(t, zipV2Path, makeExpiringFeed([]string{"20"}, "20270630"))
+	zipV1, err := os.ReadFile(zipV1Path)
+	if err != nil {
+		t.Fatalf("read v1 zip: %v", err)
+	}
+	zipV2, err := os.ReadFile(zipV2Path)
+	if err != nil {
+		t.Fatalf("read v2 zip: %v", err)
+	}
+
+	var mode atomic.Int32 // 1 = v1, 2 = v2
+	mode.Store(1)
+	var hits atomic.Int32
+	var notModHits atomic.Int32
+	var sawIfNoneMatch atomic.Value
+	var sawIfModSince atomic.Value
+
+	const (
+		etagV1    = `"nap-1694-v1"`
+		lastModV1 = "Thu, 17 Dec 2026 06:00:00 GMT"
+		etagV2    = `"nap-1694-v2"`
+		lastModV2 = "Tue, 22 Dec 2026 07:30:00 GMT"
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		inm := r.Header.Get("If-None-Match")
+		ims := r.Header.Get("If-Modified-Since")
+		if inm != "" {
+			sawIfNoneMatch.Store(inm)
+		}
+		if ims != "" {
+			sawIfModSince.Store(ims)
+		}
+		if mode.Load() == 1 {
+			if inm == etagV1 || ims == lastModV1 {
+				notModHits.Add(1)
+				w.Header().Set("ETag", etagV1)
+				w.Header().Set("Last-Modified", lastModV1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", etagV1)
+			w.Header().Set("Last-Modified", lastModV1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(zipV1)
+			return
+		}
+		w.Header().Set("ETag", etagV2)
+		w.Header().Set("Last-Modified", lastModV2)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(zipV2)
+	}))
+	defer srv.Close()
+
+	src := rtSource{AgencyID: emtTarragonaAgencyID, staticURL: srv.URL + "/1694.zip"}
+
+	// Pass 1: missing DB -> unconditional download & import stores ETag + Last-Modified.
+	runSingleRefresherPass(t, []rtSource{src})
+	dbPath := gtfsTimetablePath(emtTarragonaAgencyID)
+	fi1, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("expected initial db at %s: %v", dbPath, err)
+	}
+	tt1, err := openRtTimetable(dbPath)
+	if err != nil || tt1 == nil {
+		t.Fatalf("open initial db: %v", err)
+	}
+	v1 := tt1.httpValidators(context.Background())
+	routes1 := tt1.routeShortNames(context.Background())
+	_ = tt1.db.Close()
+	if v1.ETag != etagV1 || v1.LastModified != lastModV1 {
+		t.Fatalf("stored validators = %+v, want ETag=%q LastModified=%q", v1, etagV1, lastModV1)
+	}
+	if _, ok := routes1["21"]; !ok {
+		t.Fatalf("initial routes = %v, want route 21", routes1)
+	}
+
+	// Pass 2: DB is fresh (<20h) and expiring_soon -> conditional GET returns 304 and skips re-import.
+	runSingleRefresherPass(t, []rtSource{src})
+	if notModHits.Load() != 1 {
+		t.Fatalf("notModHits = %d, want 1", notModHits.Load())
+	}
+	if got, _ := sawIfNoneMatch.Load().(string); got != etagV1 {
+		t.Fatalf("If-None-Match = %q, want %q", got, etagV1)
+	}
+	if got, _ := sawIfModSince.Load().(string); got != lastModV1 {
+		t.Fatalf("If-Modified-Since = %q, want %q", got, lastModV1)
+	}
+	fi2, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("stat db after 304: %v", err)
+	}
+	if !fi2.ModTime().Equal(fi1.ModTime()) {
+		t.Fatalf("db mtime changed on 304 Not Modified: %v -> %v", fi1.ModTime(), fi2.ModTime())
+	}
+
+	// Pass 3: upstream publishes v2 -> conditional GET gets 200 OK and re-imports immediately before gtfsStaleAfter.
+	mode.Store(2)
+	runSingleRefresherPass(t, []rtSource{src})
+	tt2, err := openRtTimetable(dbPath)
+	if err != nil || tt2 == nil {
+		t.Fatalf("open updated db: %v", err)
+	}
+	v2 := tt2.httpValidators(context.Background())
+	routes2 := tt2.routeShortNames(context.Background())
+	_ = tt2.db.Close()
+	if v2.ETag != etagV2 || v2.LastModified != lastModV2 {
+		t.Fatalf("updated validators = %+v, want ETag=%q LastModified=%q", v2, etagV2, lastModV2)
+	}
+	if _, ok := routes2["20"]; !ok {
+		t.Fatalf("updated routes = %v, want route 20", routes2)
+	}
+	if _, ok := routes2["21"]; ok {
+		t.Fatalf("updated routes = %v, expected retired route 21 removed", routes2)
+	}
+}
+
+func TestConditionalRefreshFallbackWithoutValidators(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+	origNow := gtfsRefreshNow
+	gtfsRefreshNow = func() time.Time { return time.Date(2026, 12, 18, 10, 0, 0, 0, madrid) }
+	t.Cleanup(func() { gtfsRefreshNow = origNow })
+
+	fixtureDir := t.TempDir()
+	zipPath := filepath.Join(fixtureDir, "noval.zip")
+	writeTestZip(t, zipPath, makeExpiringFeed([]string{"21"}, "20261231"))
+	zipBytes, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		// Deliberately omit both ETag and Last-Modified headers.
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	src := rtSource{AgencyID: "agency_no_validators", staticURL: srv.URL + "/feed.zip"}
+
+	// Pass 1: initial import.
+	runSingleRefresherPass(t, []rtSource{src})
+	if hits.Load() != 1 {
+		t.Fatalf("hits after initial import = %d, want 1", hits.Load())
+	}
+
+	// Pass 2: fresh DB (<20h) without ETag/Last-Modified -> 20h fallback skips HTTP check.
+	runSingleRefresherPass(t, []rtSource{src})
+	if hits.Load() != 1 {
+		t.Fatalf("hits on fresh DB without validators = %d, want 1 (20h fallback)", hits.Load())
+	}
+
+	// Pass 3: age DB past gtfsStaleAfter (20h) -> refreshes via 20h fallback.
+	dbPath := gtfsTimetablePath(src.AgencyID)
+	oldTime := time.Now().Add(-(gtfsStaleAfter + time.Hour))
+	if err := os.Chtimes(dbPath, oldTime, oldTime); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	runSingleRefresherPass(t, []rtSource{src})
+	if hits.Load() != 2 {
+		t.Fatalf("hits after 20h fallback expiry = %d, want 2", hits.Load())
+	}
+}
+
+func TestConditionalRefreshSharedZipDeduplication(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+	origNow := gtfsRefreshNow
+	gtfsRefreshNow = func() time.Time { return time.Date(2026, 12, 18, 10, 0, 0, 0, madrid) }
+	t.Cleanup(func() { gtfsRefreshNow = origNow })
+
+	fixtureDir := t.TempDir()
+	zipPath := filepath.Join(fixtureDir, "shared_cond.zip")
+	writeTestZip(t, zipPath, makeExpiringFeed([]string{"L1"}, "20261231"))
+	zipBytes, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+
+	var hits atomic.Int32
+	var return304 atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if return304.Load() && r.Header.Get("If-None-Match") == `"shared-v1"` {
+			w.Header().Set("ETag", `"shared-v1"`)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"shared-v1"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	sharedURL := srv.URL + "/shared.zip"
+	srcs := []rtSource{
+		{AgencyID: "shared_cond_1", staticURL: sharedURL},
+		{AgencyID: "shared_cond_2", staticURL: sharedURL},
+	}
+
+	// Pass 1: initial shared import (1 HTTP request for 2 agencies).
+	runSingleRefresherPass(t, srcs)
+	if hits.Load() != 1 {
+		t.Fatalf("initial shared hits = %d, want 1", hits.Load())
+	}
+
+	// Pass 2: conditional 304 shared check (still 1 HTTP request total for both agencies).
+	return304.Store(true)
+	runSingleRefresherPass(t, srcs)
+	if hits.Load() != 2 {
+		t.Fatalf("shared conditional 304 hits = %d, want 2 (1 per pass)", hits.Load())
+	}
+}
