@@ -311,10 +311,10 @@
   white-space: nowrap;
 }
 
-/* 2x2 Telemetry Metrics Grid */
+/* Telemetry Metrics Grid (adapts cleanly when nerd-only tiles are hidden) */
 .map-popup-metrics-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 6px;
 }
 
@@ -451,6 +451,10 @@
   gap: 5px;
 }
 
+:root:not([data-nerd-mode="on"]) .map-popup-fleet-chips:not(:has(> :not(.nerd-only))) {
+  display: none;
+}
+
 .map-popup-chip {
   display: inline-flex;
   align-items: center;
@@ -542,7 +546,14 @@
   opacity: 0.8;
 }
 
-/* Share Live Bus Button */
+/* Popup Action Buttons (matches .btn-primary / .btn-secondary hierarchy) */
+.map-popup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
 .map-popup-btn-share {
   width: 100%;
   display: flex;
@@ -550,25 +561,36 @@
   justify-content: center;
   gap: 7px;
   padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--status-scheduled-tint);
-  border: 1px solid var(--status-scheduled);
-  color: var(--status-scheduled);
-  font-family: var(--font-sans);
-  font-size: 0.77rem;
+  border-radius: var(--btn-radius-md, 12px);
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--btn-secondary-border);
+  color: var(--btn-secondary-color);
+  font-family: var(--btn-font-family, var(--font-sans));
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
-  transition: all var(--transition-fast);
-  margin-top: 2px;
+  transition: var(--btn-transition);
   box-sizing: border-box;
 }
 
 .map-popup-btn-share:hover {
+  background: var(--btn-secondary-bg-hover);
+  border-color: var(--btn-secondary-border-hover);
+  color: var(--btn-secondary-color-hover);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.map-popup-btn-share.map-popup-btn-primary {
   background: var(--action);
   border-color: var(--action);
   color: var(--on-action);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
+}
+
+.map-popup-btn-share.map-popup-btn-primary:hover {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
 }
 
 .map-popup-btn-share:active {

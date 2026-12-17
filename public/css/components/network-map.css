@@ -382,6 +382,34 @@ body.network-map-filter-open {
   flex-direction: column;
   gap: 0.85rem;
 }
+.network-map-filter-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.network-map-filter-label-row .network-map-filter-label {
+  margin-bottom: 0;
+}
+.network-map-filter-toggle-all {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.network-map-filter-toggle-all:hover,
+.network-map-filter-toggle-all:focus-visible {
+  background: var(--brand-tint);
+  border-color: var(--brand);
+  color: var(--brand);
+}
 .network-map-filter-label {
   font-size: 0.7rem;
   font-weight: 700;

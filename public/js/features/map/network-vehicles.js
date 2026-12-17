@@ -58,7 +58,7 @@ function netPopupTile(esc, icon, label, value, cls = '', titleAttr = '') {
 
 function netPopupOpenLineBtn(esc, lineRef, lineCode) {
   if (!lineRef) return '';
-  return `<button type="button" class="map-popup-btn-share" data-open-rail-line="${esc(lineRef)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg><span>${esc(netT('trainPopup.openLine', { code: lineCode }, `Obre la línia ${lineCode}`))}</span></button>`;
+  return `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-rail-line="${esc(lineRef)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg><span>${esc(netT('trainPopup.openLine', { code: lineCode }, `Obre la línia ${lineCode}`))}</span></button>`;
 }
 
 /** Popup for one train. Every statement is about what the operator's feed reported. */

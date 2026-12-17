@@ -370,7 +370,22 @@
     if (emptyEl && modesSec && opsSec && linesSec) {
       emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);
     }
+    this.syncNetworkMapFilterOpsToggleAll(state, searchInput);
     return true;
+  },
+
+  syncNetworkMapFilterOpsToggleAll(state, searchInput) {
+    const toggleBtn = document.getElementById('network-map-filter-ops-toggle-all');
+    if (!toggleBtn) return;
+    const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : (fb || k));
+    const q = String(searchInput?.value || '').trim().toLowerCase();
+    const catalog = this.getNetworkMapFilterCatalog();
+    const opsList = q ? catalog.ops.filter(o => o.nameLower.includes(q) || o.idLower.includes(q)) : catalog.ops;
+    const allSelected = opsList.length > 0 && opsList.every(o => !state.hiddenOps.has(o.id));
+    toggleBtn.dataset.action = allSelected ? 'deselect' : 'select';
+    toggleBtn.textContent = allSelected
+      ? t('netMap.deselectAll', null, 'Desseleccionar-ho tot')
+      : t('netMap.selectAll', null, 'Seleccionar-ho tot');
   },
 
   renderNetworkMapFilter() {
@@ -418,6 +433,25 @@
         this.networkMap?.setUserFilter?.(currentState);
         this.updateNetworkMapBadge();
         this.renderNetworkMapFilter();
+      });
+      const opsToggleAllBtn = document.getElementById('network-map-filter-ops-toggle-all');
+      opsToggleAllBtn?.addEventListener('click', () => {
+        const currentState = this.networkMapUserFilter || state;
+        const q = String(searchInput?.value || '').trim().toLowerCase();
+        const catalog = this.getNetworkMapFilterCatalog();
+        const opsList = q ? catalog.ops.filter(o => o.nameLower.includes(q) || o.idLower.includes(q)) : catalog.ops;
+        const allSelected = opsList.length > 0 && opsList.every(o => !currentState.hiddenOps.has(o.id));
+        for (const op of opsList) {
+          if (allSelected) currentState.hiddenOps.add(op.id);
+          else currentState.hiddenOps.delete(op.id);
+        }
+        this.saveNetworkMapFilter(currentState);
+        this.networkMap?.setUserFilter?.(currentState);
+        this.updateNetworkMapBadge();
+        this.updateNetworkMapFilterHeader(currentState, btn, countEl, resetBtn);
+        if (!this.syncNetworkMapFilterCheckboxes(currentState, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput)) {
+          this.renderNetworkMapFilterBody(undefined, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+        }
       });
       searchInput?.addEventListener('input', () => {
         this._scheduleNetworkMapFilterSearch();
@@ -607,6 +641,7 @@
     if (emptyEl) {
       emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);
     }
+    this.syncNetworkMapFilterOpsToggleAll(state, searchInput);
   }
   });
 })();

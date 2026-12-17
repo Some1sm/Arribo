@@ -340,18 +340,22 @@
     color: var(--text-primary);
   }
 
-  /* Rounded-top frosted-glass bottom discovery sheet */
+  /* Hide duplicate header search bar on landing view (map overlay bubble has its own search) */
+  body.is-landing-view .global-search-container {
+    display: none;
+  }
+
+  /* Rounded frosted-glass bottom discovery sheet */
   body.is-landing-view .landing-discovery-sheet {
     position: relative;
     z-index: 15;
-    margin: 0 -0.25rem;
+    margin: 0 -0.25rem 0.75rem;
     padding: 0.65rem 0.75rem 1.25rem;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-radius: var(--radius-xl);
     background: var(--bg-surface-glass);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
     border: 1px solid var(--border-strong);
-    border-bottom: none;
     box-shadow: var(--shadow-lg);
     visibility: visible;
     pointer-events: auto;
@@ -400,8 +404,11 @@
   body.is-landing-view .app-footer {
     position: relative;
     z-index: 15;
+    margin: 0 -0.25rem 1rem;
+    border-radius: var(--radius-xl);
     background: var(--bg-surface);
-    border-top: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-md);
     visibility: visible;
     pointer-events: auto;
     transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;

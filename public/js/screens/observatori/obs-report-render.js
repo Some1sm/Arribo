@@ -212,13 +212,7 @@
         <!-- Pre-generated Cache Banner -->
         ${report.meta?.generatedAt ? `
           <div class="dades-cache-banner">
-            <div style="display:flex; align-items:center; gap:0.4rem; color:var(--text-primary);">
-              <span>⚡</span>
-              <span><strong>${this.esc(this.t('dades.cacheTitle'))}</strong>${this.t('dades.cacheDesc', { time: this.esc(compiledTime) })}</span>
-            </div>
-            <div style="display:flex; align-items:center; gap:0.6rem;">
-              <span class="dades-cache-instant">${this.esc(this.t('dades.cacheInstant'))}</span>
-            </div>
+            <span>${this.esc(this.t('dades.cacheTitle'))} · <strong>${this.esc(compiledTime)}</strong></span>
           </div>
         ` : ''}
 

@@ -834,12 +834,15 @@ async function testBuildBusPopupHtml() {
   assert.ok(liveHtml.includes('Stop &lt;B&gt;'));
   assert.ok(liveHtml.includes('64%'));
   assert.ok(liveHtml.includes('map-popup-chip pmr'));
-  assert.ok(liveHtml.includes('map-popup-chip hybrid'));
+  assert.ok(liveHtml.includes('map-popup-chip hybrid nerd-only'));
+  assert.ok(liveHtml.includes('map-popup-chip model nerd-only'));
   assert.ok(liveHtml.includes('Volvo 7900'));
   assert.ok(liveHtml.includes('14:00'));
+  assert.ok(liveHtml.includes('coords-item nerd-only'));
+  assert.ok(liveHtml.includes('map-popup-metric-tile nerd-only'));
   assert.ok(liveHtml.includes('data-share-vehicle="2671"'));
   assert.ok(liveHtml.includes('data-share-line="L1"'));
-  assert.ok(liveHtml.includes('data-open-line="L1"'));
+  assert.ok(liveHtml.includes('map-popup-btn-primary" data-open-line="L1"'));
   assert.ok(liveHtml.includes('E <span class="map-popup-bearing-deg">(90°)</span>'));
 
   // 3. Early, on-time, unknown delay, electric, and secondary direction branches
@@ -876,7 +879,8 @@ async function testBuildBusPopupHtml() {
   assert.ok(ghostHtml.includes('map-popup-ghost-notice'));
   assert.ok(ghostHtml.includes('map-popup-status-badge ghost'));
   assert.ok(ghostHtml.includes('map-popup-metric-val ghost'));
-  assert.ok(ghostHtml.includes('map-popup-chip ghost'));
+  assert.ok(!ghostHtml.includes('map-popup-chip ghost'), 'ghost popup should not repeat No GPS in a redundant fleet chip');
+  assert.ok(!ghostHtml.includes('source-tag'), 'ghost popup should not repeat No GPS in the footer source tag');
   assert.ok(ghostHtml.includes('14:00'));
 
   // 6. Terminal layover (live and ghost; totalProgress >= 90 selects toStop)

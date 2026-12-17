@@ -34,6 +34,7 @@
   const scopeWrap = document.getElementById('dades-scope-wrap');
   const scopeDock = document.getElementById('dades-scope');
   let announcedScope = null; // the scope id last announced to the report (arribo:scope)
+  let scopeExpanded = false;
   let scope = (() => {
     try { return new URLSearchParams(window.location.search).get('xarxa') || 'all'; } catch { return 'all'; }
   })();
@@ -71,11 +72,34 @@
     if (!scopeDock || !scopeWrap) return;
     const activeScopeBtn = document.activeElement?.closest?.('[data-dades-scope]');
     const focusedScope = activeScopeBtn ? activeScopeBtn.dataset.dadesScope : null;
-    const items = [['all', t('ops.scopeAll')], ['mataro', 'Mataró Bus'], ...ops.map(o => [o.id, o.shortName || o.name]), ...(movEnabled ? [['moventis', 'Moventis']] : [])];
-    scopeDock.innerHTML = items.map(([v, label]) => {
+    const opWeight = (o) => {
+      const obs = Number(o?.observations || o?.summary?.observations || 0);
+      const vehicles = Number(o?.trains || o?.vehicles || 0);
+      const lineCount = Array.isArray(o?.lines) ? o.lines.length : 0;
+      return obs || (vehicles * 100) || lineCount;
+    };
+    const rankedNetworks = [
+      ['mataro', 'Mataró Bus', 1e9],
+      ...ops.map(o => [o.id, o.shortName || o.name, opWeight(o)]),
+      ...(movEnabled ? [['moventis', 'Moventis', 1]] : [])
+    ].sort((a, b) => b[2] - a[2]);
+    const items = [['all', t('ops.scopeAll')], ...rankedNetworks.map(([v, label]) => [v, label])];
+    const MAX_PRIMARY = 3;
+    const primary = items.slice(0, MAX_PRIMARY);
+    const extra = items.slice(MAX_PRIMARY);
+    const activeInExtra = extra.some(([v]) => v === scope);
+    if (activeInExtra) scopeExpanded = true;
+    const renderPill = ([v, label]) => {
       const on = v === scope;
       return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-dades-scope="${esc(v)}">${esc(label)}</button>`;
-    }).join('');
+    };
+    const toggleHtml = extra.length
+      ? `<button type="button" class="pill dades-scope-toggle${scopeExpanded ? ' is-open' : ''}" data-dades-scope-toggle="1" aria-expanded="${scopeExpanded}" title="${esc(t(scopeExpanded ? 'ops.scopeLess' : 'ops.scopeMore'))}"><svg class="dades-scope-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>`
+      : '';
+    const extraHtml = extra.length
+      ? `<span class="dades-scope-extra${scopeExpanded ? ' is-open' : ''}" aria-hidden="${!scopeExpanded}">${extra.map(renderPill).join('')}</span>`
+      : '';
+    scopeDock.innerHTML = `${primary.map(renderPill).join('')}${toggleHtml}${extraHtml}`;
     scopeWrap.hidden = false;
     if (focusedScope && typeof CSS !== 'undefined' && CSS.escape) {
       const nextBtn = scopeDock.querySelector?.(`[data-dades-scope="${CSS.escape(focusedScope)}"]`);
@@ -387,6 +411,18 @@
   });
 
   scopeDock?.addEventListener('click', ev => {
+    const toggle = ev.target.closest('[data-dades-scope-toggle]');
+    if (toggle) {
+      scopeExpanded = !scopeExpanded;
+      toggle.classList.toggle('is-open', scopeExpanded);
+      toggle.setAttribute('aria-expanded', String(scopeExpanded));
+      const extraEl = scopeDock.querySelector('.dades-scope-extra');
+      if (extraEl) {
+        extraEl.classList.toggle('is-open', scopeExpanded);
+        extraEl.setAttribute('aria-hidden', String(!scopeExpanded));
+      }
+      return;
+    }
     const btn = ev.target.closest('[data-dades-scope]');
     if (btn) setScope(btn.dataset.dadesScope);
   });
