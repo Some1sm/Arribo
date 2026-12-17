@@ -1033,6 +1033,444 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     ok('line drilldown (hourStrip 04h service-day order, lineDetailHtml, lineSeq race guard, close cleanup, error fallback) verified');
   }
 
+  // ── 5. Regression: line click & close patch only #op-line-detail-<agency> in place ──
+  {
+    const fetchImpl = (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: false });
+      if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+      if (u.startsWith('/api/analytics/operators?')) {
+        return jsonResponse({
+          success: true,
+          operators: [
+            {
+              id: 'rodalies', name: 'Rodalies', shortName: 'Rodalies', mode: 'rail', tier: 'measured',
+              visits: 120, trips: 15, onTimeMaxMins: 5, onTimePct: 86, avgDelay: 2.0, maxDelay: 12,
+              hasHistory: true,
+              trend: {
+                onTimeMaxMins: 5, from: '2026-10-14', to: '2026-10-15', firstDate: '2026-10-14',
+                daily: [{ date: '2026-10-14', onTimePct: 88, avgDelay: 1.8, visits: 50 }],
+                total: { onTimePct: 88, avgDelay: 1.8, daysWithData: 1, visits: 50 }
+              },
+              lines: [{ line: 'R1', avgDelay: 2.0, onTimePct: 86, maxDelay: 12, visits: 120 }]
+            },
+            {
+              id: 'fgc', name: 'FGC', shortName: 'FGC', mode: 'rail', tier: 'measured',
+              visits: 90, trips: 10, onTimeMaxMins: 3, onTimePct: 95, avgDelay: 0.6, maxDelay: 5,
+              hasHistory: true,
+              trend: {
+                onTimeMaxMins: 3, from: '2026-10-14', to: '2026-10-15', firstDate: '2026-10-14',
+                daily: [{ date: '2026-10-14', onTimePct: 95, avgDelay: 0.6, visits: 40 }],
+                total: { onTimePct: 95, avgDelay: 0.6, daysWithData: 1, visits: 40 }
+              },
+              lines: [{ line: 'S1', avgDelay: 0.6, onTimePct: 95, maxDelay: 5, visits: 90 }]
+            }
+          ]
+        });
+      }
+      if (u.startsWith('/api/analytics/operators/line?')) {
+        const sp = new URL(u, 'http://localhost').searchParams;
+        const agencyId = sp.get('agency');
+        const line = sp.get('line');
+        return jsonResponse({
+          success: true, agencyId, line, visits: 50, onTimeMaxMins: 5, stationOrder: 'line',
+          byHour: [{ hour: 8, avgDelay: 1.5, visits: 20 }],
+          stations: [{ station: `${line} Central`, avgDelay: 1.5, onTimePct: 90, maxDelay: 5, visits: 50 }]
+        });
+      }
+      if (u.startsWith('/api/analytics/operators/history?')) {
+        return jsonResponse({
+          success: true, onTimeMaxMins: 5, from: '2026-10-14', to: '2026-10-15', firstDate: '2026-10-14',
+          daily: [{ date: '2026-10-14', onTimePct: 90, avgDelay: 1.5, visits: 40 }],
+          total: { onTimePct: 90, avgDelay: 1.5, daysWithData: 1, visits: 40 }
+        });
+      }
+      return jsonResponse({ success: true });
+    };
+
+    const env = createOperatorsEnv({ search: '', fetchImpl });
+    const btnR1 = makeEl('', { dataset: { opAgency: 'rodalies', opLine: 'R1' } });
+    btnR1.setAttribute('aria-expanded', 'false');
+    const btnS1 = makeEl('', { dataset: { opAgency: 'fgc', opLine: 'S1' } });
+    btnS1.setAttribute('aria-expanded', 'false');
+    env.body.querySelector = (sel) => {
+      if (sel === '[data-op-agency="rodalies"][data-op-line="R1"]') return btnR1;
+      if (sel === '[data-op-agency="fgc"][data-op-line="S1"]') return btnS1;
+      return null;
+    };
+
+    let bodyWrites = 0;
+    const origBodyDesc = Object.getOwnPropertyDescriptor(env.body, 'innerHTML');
+    Object.defineProperty(env.body, 'innerHTML', {
+      get: origBodyDesc.get,
+      set(v) { bodyWrites++; origBodyDesc.set.call(this, v); },
+      enumerable: true,
+      configurable: true
+    });
+
+    const trendHostRodalies = env.documentObj.getElementById('op-trend-rodalies');
+    const trendHostFgc = env.documentObj.getElementById('op-trend-fgc');
+    let trendWrites = 0;
+    for (const host of [trendHostRodalies, trendHostFgc]) {
+      let val = host.innerHTML;
+      Object.defineProperty(host, 'innerHTML', {
+        get() { return val; },
+        set(v) { trendWrites++; val = String(v); },
+        enumerable: true,
+        configurable: true
+      });
+    }
+
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(25);
+
+    assert.equal(bodyWrites, 1, 'initial load writes #operators-body once');
+    assert.equal(trendWrites, 0, 'initial load with op.trend performs zero duplicate #op-trend-* overwrites');
+
+    // Click R1 in rodalies
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-line]' ? btnR1 : null) }
+    });
+    await flushMicrotasks(20);
+    assert.equal(bodyWrites, 1, 'clicking [data-op-line] must not rewrite #operators-body');
+    assert.equal(trendWrites, 0, 'clicking [data-op-line] must not overwrite #op-trend-<agency>');
+    assert.equal(btnR1.getAttribute('aria-expanded'), 'true', 'clicked line button sets aria-expanded="true"');
+    assert.ok(env.documentObj.getElementById('op-line-detail-rodalies').innerHTML.includes('R1 Central'), 'R1 detail patched into #op-line-detail-rodalies');
+
+    // Switch to S1 in fgc: clears previous operator detail host and aria-expanded in place
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-line]' ? btnS1 : null) }
+    });
+    await flushMicrotasks(20);
+    assert.equal(bodyWrites, 1, 'switching lines across operators must not rewrite #operators-body');
+    assert.equal(trendWrites, 0, 'switching lines across operators must not overwrite #op-trend-<agency>');
+    assert.equal(btnR1.getAttribute('aria-expanded'), 'false', 'previous operator line button resets aria-expanded="false"');
+    assert.equal(btnS1.getAttribute('aria-expanded'), 'true', 'new operator line button sets aria-expanded="true"');
+    assert.equal(env.documentObj.getElementById('op-line-detail-rodalies').innerHTML, '', 'previous operator #op-line-detail-<prevAgency> cleared in place');
+    assert.ok(env.documentObj.getElementById('op-line-detail-fgc').innerHTML.includes('S1 Central'), 'S1 detail patched into #op-line-detail-fgc');
+
+    // Close via [data-op-line-close]
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-line-close]' ? {} : null) }
+    });
+    await flushMicrotasks(10);
+    assert.equal(bodyWrites, 1, 'clicking [data-op-line-close] must not rewrite #operators-body');
+    assert.equal(trendWrites, 0, 'clicking [data-op-line-close] must not overwrite #op-trend-<agency>');
+    assert.equal(btnS1.getAttribute('aria-expanded'), 'false', 'close button resets aria-expanded="false"');
+    assert.equal(env.documentObj.getElementById('op-line-detail-fgc').innerHTML, '', 'close button clears #op-line-detail-fgc in place');
+
+    // Open and toggle same line closed in place
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-line]' ? btnR1 : null) }
+    });
+    await flushMicrotasks(20);
+    assert.equal(btnR1.getAttribute('aria-expanded'), 'true');
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-line]' ? btnR1 : null) }
+    });
+    await flushMicrotasks(10);
+    assert.equal(bodyWrites, 1, 'toggling same line closed must not rewrite #operators-body');
+    assert.equal(btnR1.getAttribute('aria-expanded'), 'false', 'toggling same line closed resets aria-expanded="false"');
+    assert.equal(env.documentObj.getElementById('op-line-detail-rodalies').innerHTML, '', 'toggling same line closed clears detail host');
+    ok('in-place line drill-down patching (0 #operators-body writes, 0 #op-trend overwrites, cross-operator cleanup) verified');
+  }
+
+  // ── 6. Regression: cached Intl.DateTimeFormat (0 toLocaleDateString) & single-render 120s poll ──
+  {
+    const makeTrend = (days) => {
+      const daily = [];
+      for (let d = 1; d <= days; d++) {
+        const dt = new Date(Date.UTC(2026, 6, d));
+        daily.push({ date: dt.toISOString().slice(0, 10), onTimePct: 90, avgDelay: 1.2, visits: 40 });
+      }
+      return {
+        onTimeMaxMins: 5,
+        from: daily[0].date,
+        to: daily[daily.length - 1].date,
+        firstDate: daily[0].date,
+        daily,
+        total: { onTimePct: 90, avgDelay: 1.2, daysWithData: daily.length, visits: daily.length * 40 }
+      };
+    };
+
+    const fetchImpl = (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: false });
+      if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+      if (u.startsWith('/api/analytics/operators?')) {
+        return jsonResponse({
+          success: true,
+          generatedAt: Date.UTC(2026, 9, 15, 10, 0, 0),
+          operators: [
+            { id: 'rodalies', name: 'Rodalies', shortName: 'Rodalies', mode: 'rail', tier: 'measured', visits: 100, trips: 10, onTimeMaxMins: 5, onTimePct: 90, avgDelay: 1.2, maxDelay: 8, hasHistory: true, trend: makeTrend(30) },
+            { id: 'fgc', name: 'FGC', shortName: 'FGC', mode: 'rail', tier: 'measured', visits: 80, trips: 8, onTimeMaxMins: 3, onTimePct: 95, avgDelay: 0.5, maxDelay: 4, hasHistory: true, trend: makeTrend(30) }
+          ]
+        });
+      }
+      return jsonResponse({ success: true });
+    };
+
+    const env = createOperatorsEnv({ search: '', fetchImpl });
+    let toLocaleDateCalls = 0;
+    env.FakeDate.prototype.toLocaleDateString = function () {
+      toLocaleDateCalls++;
+      return 'bad';
+    };
+
+    const dtfConstructedLocales = [];
+    const RealDTF = Intl.DateTimeFormat;
+    env.sandbox.Intl = {
+      ...Intl,
+      DateTimeFormat: function (loc, opts) {
+        dtfConstructedLocales.push(loc);
+        return new RealDTF(loc, opts);
+      }
+    };
+
+    const trendHostR = env.documentObj.getElementById('op-trend-rodalies');
+    const trendHostF = env.documentObj.getElementById('op-trend-fgc');
+    let trendOverwrites = 0;
+    for (const host of [trendHostR, trendHostF]) {
+      let val = host.innerHTML;
+      Object.defineProperty(host, 'innerHTML', {
+        get() { return val; },
+        set(v) { trendOverwrites++; val = String(v); },
+        enumerable: true,
+        configurable: true
+      });
+    }
+
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(25);
+
+    assert.equal(toLocaleDateCalls, 0, 'fmtDay must never call Date.prototype.toLocaleDateString');
+    assert.deepEqual(dtfConstructedLocales, ['ca-ES'], 'Intl.DateTimeFormat constructed once for ca-ES and reused');
+    assert.equal(trendOverwrites, 0, 'initial load with op.trend must not double-render #op-trend-*');
+
+    // Trigger 120s poll
+    const poll = env.timers.find(t => t.kind === 'interval' && t.ms === 120000);
+    assert.ok(poll, '120s poll interval registered');
+    env.FakeDate.advance(120000);
+    poll.fn();
+    await flushMicrotasks(25);
+
+    assert.equal(toLocaleDateCalls, 0, '120s poll makes zero toLocaleDateString calls');
+    assert.deepEqual(dtfConstructedLocales, ['ca-ES'], '120s poll reuses cached ca-ES Intl.DateTimeFormat');
+    assert.equal(trendOverwrites, 0, '120s poll with op.trend must not double-render #op-trend-*');
+
+    // Switch UI language to es and en
+    env.windowObj.ArriboI18n.lang = 'es';
+    env.documentObj.dispatchEvent({ type: 'arribo:lang' });
+    env.windowObj.ArriboI18n.lang = 'en';
+    env.documentObj.dispatchEvent({ type: 'arribo:lang' });
+    env.windowObj.ArriboI18n.lang = 'ca';
+    env.documentObj.dispatchEvent({ type: 'arribo:lang' });
+    await flushMicrotasks(15);
+
+    assert.equal(toLocaleDateCalls, 0, 'language switches make zero toLocaleDateString calls');
+    assert.deepEqual(dtfConstructedLocales, ['ca-ES', 'es-ES', 'en-GB'], 'each locale constructs Intl.DateTimeFormat once and caches it');
+    assert.equal(trendOverwrites, 0, 'language re-renders with fresh cache perform zero duplicate #op-trend-* writes');
+    ok('cached Intl.DateTimeFormat across polls & arribo:lang switches and single-render fresh trends verified');
+  }
+
+  // ── 7. Regression: batched 30d->90d trend toggle, open-line history, race guard, error fallback, focus ──
+  {
+    const opIds = Array.from({ length: 8 }, (_, i) => `op${i}`);
+    const makeBatchTrend = (days) => {
+      const daily = [];
+      for (let d = 1; d <= days; d++) {
+        const dt = new Date(Date.UTC(2026, 5, d));
+        daily.push({ date: dt.toISOString().slice(0, 10), onTimePct: 85 + (days === 90 ? 5 : 0), avgDelay: 1.5, visits: 30 });
+      }
+      return {
+        onTimeMaxMins: 5,
+        from: daily[0].date,
+        to: daily[daily.length - 1].date,
+        firstDate: daily[0].date,
+        daily,
+        total: { onTimePct: days === 90 ? 90 : 85, avgDelay: 1.5, daysWithData: daily.length, visits: daily.length * 30 }
+      };
+    };
+
+    const operatorsReqs = [];
+    const historyReqs = [];
+    let holdNextOperatorsBatch = null;
+    let failNextOperatorsBatch = false;
+
+    const buildOperatorsResponse = (td) => ({
+      success: true,
+      generatedAt: Date.UTC(2026, 9, 15, 10, 0, 0),
+      operators: [
+        ...opIds.map(id => ({
+          id, name: `Op ${id}`, shortName: id, mode: 'rail', tier: 'measured',
+          visits: 100, trips: 10, onTimeMaxMins: 5, onTimePct: 88, avgDelay: 1.8, maxDelay: 10,
+          hasHistory: true,
+          trend: makeBatchTrend(td),
+          lines: [{ line: 'L1', avgDelay: 1.8, onTimePct: 88, maxDelay: 10, visits: 100 }]
+        })),
+        { id: 'nohist', name: 'NoHist', shortName: 'NoHist', mode: 'bus', tier: 'measured', visits: 40, trips: 5, onTimeMaxMins: 3, onTimePct: 92, avgDelay: 1, maxDelay: 4, hasHistory: false },
+        { id: 'sched', name: 'Sched', shortName: 'Sched', mode: 'bus', tier: 'timetable', visits: 0, hasHistory: false }
+      ]
+    });
+
+    const fetchImpl = (url, init) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: false });
+      if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+      if (u.startsWith('/api/analytics/operators?')) {
+        operatorsReqs.push({ url: u, signal: init?.signal });
+        if (failNextOperatorsBatch) {
+          failNextOperatorsBatch = false;
+          return jsonResponse({ success: false }, { ok: false, status: 500 });
+        }
+        const td = Number(new URL(u, 'http://localhost').searchParams.get('trendDays')) || 30;
+        if (holdNextOperatorsBatch) {
+          const holder = holdNextOperatorsBatch;
+          holdNextOperatorsBatch = null;
+          return new Promise((resolve) => {
+            holder.resolve = () => resolve({ ok: true, status: 200, json: async () => buildOperatorsResponse(td) });
+          });
+        }
+        return jsonResponse(buildOperatorsResponse(td));
+      }
+      if (u.startsWith('/api/analytics/operators/history?')) {
+        historyReqs.push(u);
+        const days = Number(new URL(u, 'http://localhost').searchParams.get('days')) || 30;
+        return jsonResponse({ success: true, ...makeBatchTrend(days) });
+      }
+      if (u.startsWith('/api/analytics/operators/line?')) {
+        return jsonResponse({
+          success: true, agencyId: 'op0', line: 'L1', visits: 60, onTimeMaxMins: 5, stationOrder: 'line',
+          byHour: [{ hour: 8, avgDelay: 1.5, visits: 20 }],
+          stations: [{ station: 'Central', avgDelay: 1.5, onTimePct: 90, maxDelay: 5, visits: 60 }]
+        });
+      }
+      return jsonResponse({ success: true });
+    };
+
+    const env = createOperatorsEnv({ search: '', fetchImpl });
+    let bodyWrites = 0;
+    const origBodyDesc = Object.getOwnPropertyDescriptor(env.body, 'innerHTML');
+    Object.defineProperty(env.body, 'innerHTML', {
+      get: origBodyDesc.get,
+      set(v) { bodyWrites++; origBodyDesc.set.call(this, v); },
+      enumerable: true,
+      configurable: true
+    });
+
+    // Wire focus tracking on #op-trend-op0
+    const trendHost0 = env.documentObj.getElementById('op-trend-op0');
+    const focusedToggleBtn = makeEl('', { dataset: { opTrendDays: '90' } });
+    const restoredBtn90 = makeEl('', { dataset: { opTrendDays: '90' } });
+    trendHost0.contains = (el) => el === focusedToggleBtn || el === restoredBtn90;
+    trendHost0.querySelector = (sel) => (sel === '[data-op-trend-days="90"]' ? restoredBtn90 : null);
+
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(25);
+
+    assert.equal(operatorsReqs.length, 1, 'initial load issues 1 /api/analytics/operators request');
+    assert.equal(historyReqs.length, 0, 'initial load with op.trend issues 0 history requests');
+    assert.equal(bodyWrites, 1);
+
+    // Toggle 30d -> 90d with 8 history-enabled operators (no open line)
+    env.documentObj.activeElement = focusedToggleBtn;
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? focusedToggleBtn : null) }
+    });
+    await flushMicrotasks(25);
+
+    assert.equal(bodyWrites, 1, '30d->90d toggle must not rewrite #operators-body');
+    assert.equal(operatorsReqs.length, 2, '30d->90d toggle issues exactly 1 batched /api/analytics/operators request');
+    assert.equal(operatorsReqs[1].url, '/api/analytics/operators?hours=24&trendDays=90');
+    assert.equal(historyReqs.length, 0, '30d->90d toggle with no open line issues 0 per-operator /api/analytics/operators/history requests');
+    for (const id of opIds) {
+      assert.ok(env.documentObj.getElementById(`op-trend-${id}`).innerHTML.includes('is-dense'), `#op-trend-${id} patched in place with 90d chart`);
+    }
+    assert.ok(restoredBtn90.focused >= 1, 'focus stays on active [data-op-trend-days="90"] button after in-place trend patch');
+
+    // Toggle back 90d -> 30d within TTL: renders from cache with 0 network requests
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? { dataset: { opTrendDays: '30' } } : null) }
+    });
+    await flushMicrotasks(15);
+    assert.equal(operatorsReqs.length, 2, 'cached 30d toggle issues 0 batched requests');
+    assert.equal(historyReqs.length, 0, 'cached 30d toggle issues 0 history requests');
+    assert.ok(!trendHost0.innerHTML.includes('is-dense'), 'cached 30d toggle renders 30d chart from cache');
+
+    // Open a line (op0:L1), expire TTL, then toggle 30d -> 90d:
+    // must issue 1 batched operators request + 1 line history request (NOT 8-9 history requests)
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-line]' ? { dataset: { opAgency: 'op0', opLine: 'L1' } } : null) }
+    });
+    await flushMicrotasks(25);
+    assert.equal(historyReqs.length, 1, 'opening L1 fetches its 30d line history');
+
+    env.FakeDate.advance(6 * 60 * 1000);
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? { dataset: { opTrendDays: '90' } } : null) }
+    });
+    await flushMicrotasks(25);
+    assert.equal(operatorsReqs.length, 3, '90d toggle with open line issues 1 batched /api/analytics/operators request');
+    assert.equal(historyReqs.length, 2, '90d toggle with open line issues only 1 /api/analytics/operators/history request for the open line');
+    assert.equal(historyReqs[1], '/api/analytics/operators/history?agency=op0&line=L1&days=90');
+    assert.ok(env.documentObj.getElementById('op-trend-line-op0').innerHTML.includes('is-dense'), 'open line trend updated to 90d');
+
+    // Rapid toggle race guard: expire TTL, start slow 30d batched fetch, immediately toggle to 90d (fresh)
+    env.FakeDate.advance(6 * 60 * 1000);
+    const delayedBatch = {};
+    holdNextOperatorsBatch = delayedBatch;
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? { dataset: { opTrendDays: '30' } } : null) }
+    });
+    const slowReq = operatorsReqs[operatorsReqs.length - 1];
+    assert.equal(slowReq.url, '/api/analytics/operators?hours=24&trendDays=30');
+    // Immediately toggle back to 90d before 30d resolves
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? { dataset: { opTrendDays: '90' } } : null) }
+    });
+    await flushMicrotasks(25);
+    assert.equal(slowReq.signal?.aborted, true, 'rapid toggle aborts superseded batched trend request');
+    // Even if delayed 30d response resolves out of order, it must be ignored
+    delayedBatch.resolve();
+    await flushMicrotasks(20);
+    assert.ok(trendHost0.innerHTML.includes('is-dense'), 'out-of-order 30d response does not overwrite active 90d chart');
+
+    // Batched fetch error fallback on uncached 90d toggle
+    const errBatchEnv = createOperatorsEnv({
+      search: '',
+      fetchImpl: (url) => {
+        const u = String(url);
+        if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: false });
+        if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+        if (u.startsWith('/api/analytics/operators?')) {
+          if (u.includes('trendDays=90')) return jsonResponse({ success: false }, { ok: false, status: 500 });
+          return jsonResponse(buildOperatorsResponse(30));
+        }
+        return jsonResponse({ success: true });
+      }
+    });
+    fl.runFilesInContext([fl.OPERATORS_FILE], errBatchEnv.sandbox);
+    await flushMicrotasks(25);
+    errBatchEnv.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? { dataset: { opTrendDays: '90' } } : null) }
+    });
+    await flushMicrotasks(25);
+    assert.ok(errBatchEnv.documentObj.getElementById('op-trend-op0').innerHTML.includes('ops.loadError'), 'failed batched trend toggle renders ops.loadError fallback');
+    ok('batched 30d->90d trend toggle, open-line history, rapid toggle race guard, error fallback, and focus preservation verified');
+  }
+
   console.log('🎉 ALL OPERATORS PANEL STATE TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

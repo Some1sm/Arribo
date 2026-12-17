@@ -150,9 +150,16 @@
     </section>`;
   }
 
+  const escCss = (s) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : String(s));
+
+  function setLineExpanded(agency, line, expanded) {
+    if (!agency || !line) return;
+    const sel = `[data-op-agency="${escCss(agency)}"][data-op-line="${escCss(line)}"]`;
+    body.querySelector?.(sel)?.setAttribute?.('aria-expanded', String(Boolean(expanded)));
+  }
+
   function render() {
     const activeInBody = (typeof body.contains === 'function' && document.activeElement && body.contains(document.activeElement)) ? document.activeElement : null;
-    const escCss = (s) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : String(s));
     const focusSel = activeInBody?.dataset?.opLine
       ? `[data-op-agency="${escCss(activeInBody.dataset.opAgency || '')}"][data-op-line="${escCss(activeInBody.dataset.opLine)}"]`
       : (activeInBody?.dataset?.opTrendDays ? `[data-op-trend-days="${escCss(activeInBody.dataset.opTrendDays)}"]` : null);
@@ -189,6 +196,8 @@
   // /api/analytics/operators/history): one chart per operator card and one
   // for the open line. Days without data are drawn as gaps, never as zero.
   let trendDays = 30;
+  let trendSeq = 0;
+  let trendAbort = null;
   const trendData = new Map(); // "<agency>:<line>:<days>" -> { at, data }
   const trendPending = new Set();
   const trendFailed = new Set(); // keys whose last load failed (retried on the next refresh)
@@ -206,7 +215,16 @@
     return out;
   }
 
-  const fmtDay = iso => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const dayFormatters = new Map();
+  const fmtDay = iso => {
+    const loc = locale();
+    let fmt = dayFormatters.get(loc);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+      dayFormatters.set(loc, fmt);
+    }
+    return fmt.format(new Date(`${iso}T12:00:00Z`));
+  };
 
   function trendHtml(d, failed) {
     const pills = [30, 90].map(n => `<button type="button" class="pill${n === trendDays ? ' is-active' : ''}" aria-pressed="${n === trendDays}" data-op-trend-days="${n}">${esc(t('ops.trendDays', { n }))}</button>`).join('');
@@ -258,16 +276,25 @@
   function fillTrend(agency, line) {
     const host = document.getElementById(line ? `op-trend-line-${agency}` : `op-trend-${agency}`);
     if (!host || (line && host.dataset.line !== line)) return;
-    const hit = trendData.get(trendKey(agency, line));
-    host.innerHTML = trendHtml(hit ? hit.data : null, trendFailed.has(trendKey(agency, line)));
-    applyBarHeights(host);
-  }
-
-  async function loadTrend(agency, line) {
+    const activeInHost = (typeof host.contains === 'function' && document.activeElement && host.contains(document.activeElement))
+      ? document.activeElement
+      : null;
+    const focusedDays = activeInHost?.dataset?.opTrendDays ? String(trendDays) : null;
     const key = trendKey(agency, line);
     const hit = trendData.get(key);
-    fillTrend(agency, line);
-    if ((hit && Date.now() - hit.at < TREND_TTL_MS) || trendPending.has(key)) return;
+    host.innerHTML = trendHtml(hit ? hit.data : null, trendFailed.has(key));
+    applyBarHeights(host);
+    if (focusedDays) {
+      host.querySelector?.(`[data-op-trend-days="${escCss(focusedDays)}"]`)?.focus?.();
+    }
+  }
+
+  async function loadTrend(agency, line, { forceFill = false } = {}) {
+    const key = trendKey(agency, line);
+    const hit = trendData.get(key);
+    const isFresh = Boolean(hit && Date.now() - hit.at < TREND_TTL_MS);
+    if (forceFill) fillTrend(agency, line);
+    if (isFresh || trendPending.has(key)) return;
     trendPending.add(key);
     try {
       const q = `agency=${encodeURIComponent(agency)}${line ? `&line=${encodeURIComponent(line)}` : ''}&days=${trendDays}`;
@@ -291,6 +318,66 @@
     if (openLine) {
       const op = lastOps.find(o => o.id === openLine.agency);
       if (!op || op.hasHistory !== false) loadTrend(openLine.agency, openLine.line);
+    }
+  }
+
+  async function switchTrendDays(targetDays) {
+    const seq = ++trendSeq;
+    trendAbort?.abort();
+    trendAbort = null;
+
+    const shown = scope === 'all' || scope === 'mataro' ? lastOps : lastOps.filter(o => o.id === scope);
+    const histOps = shown.filter(o => o.tier !== 'timetable' && o.hasHistory !== false);
+    const now = Date.now();
+    const isFresh = (agency) => {
+      const hit = trendData.get(trendKey(agency, ''));
+      return Boolean(hit && now - hit.at < TREND_TTL_MS);
+    };
+
+    histOps.forEach(o => fillTrend(o.id, ''));
+    if (openLine) {
+      const op = lastOps.find(o => o.id === openLine.agency);
+      if (!op || op.hasHistory !== false) loadTrend(openLine.agency, openLine.line, { forceFill: true });
+    }
+
+    const missingOps = histOps.filter(o => !isFresh(o.id));
+    if (!missingOps.length) return;
+
+    trendAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    try {
+      const res = await fetch(
+        `/api/analytics/operators?hours=${hours}&trendDays=${targetDays}`,
+        trendAbort ? { signal: trendAbort.signal } : undefined
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (seq !== trendSeq || trendDays !== targetDays) return;
+      const ops = Array.isArray(data.operators) ? data.operators : [];
+      const fetchedAt = Date.now();
+      const populated = new Set();
+      for (const op of ops) {
+        if (op && op.trend && op.id) {
+          const tk = trendKey(op.id, '');
+          trendData.set(tk, { at: fetchedAt, data: op.trend });
+          trendFailed.delete(tk);
+          if (trendData.size > 40) trendData.delete(trendData.keys().next().value);
+          populated.add(op.id);
+        }
+      }
+      for (const op of missingOps) {
+        if (populated.has(op.id)) {
+          fillTrend(op.id, '');
+        } else {
+          loadTrend(op.id, '');
+        }
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || seq !== trendSeq || trendDays !== targetDays) return;
+      for (const op of missingOps) {
+        const tk = trendKey(op.id, '');
+        if (!trendData.has(tk)) trendFailed.add(tk);
+        fillTrend(op.id, '');
+      }
     }
   }
 
@@ -391,22 +478,45 @@
   body.addEventListener('click', ev => {
     const days = ev.target.closest('[data-op-trend-days]');
     if (days) {
-      trendDays = Number(days.dataset.opTrendDays) === 90 ? 90 : 30;
-      loadTrends();
+      const nextDays = Number(days.dataset.opTrendDays) === 90 ? 90 : 30;
+      trendDays = nextDays;
+      switchTrendDays(nextDays);
       return;
     }
     if (ev.target.closest('[data-op-line-close]')) {
+      const prev = openLine;
       openLine = null;
       lastLineData = null;
       lineSeq++;
-      render();
+      if (prev) {
+        setLineExpanded(prev.agency, prev.line, false);
+        const prevHost = document.getElementById(`op-line-detail-${prev.agency}`);
+        if (prevHost) prevHost.innerHTML = '';
+      }
       return;
     }
     const btn = ev.target.closest('[data-op-line]');
     if (!btn) return;
+    const prev = openLine;
     const next = { agency: btn.dataset.opAgency, line: btn.dataset.opLine };
-    openLine = openLine && openLine.agency === next.agency && openLine.line === next.line ? null : next;
-    render();
+    const closing = Boolean(prev && prev.agency === next.agency && prev.line === next.line);
+    if (prev) {
+      setLineExpanded(prev.agency, prev.line, false);
+      const prevHost = document.getElementById(`op-line-detail-${prev.agency}`);
+      if (prevHost) prevHost.innerHTML = '';
+    }
+    lastLineData = null;
+    if (closing) {
+      openLine = null;
+      lineSeq++;
+      btn.setAttribute?.('aria-expanded', 'false');
+      return;
+    }
+    openLine = next;
+    setLineExpanded(next.agency, next.line, true);
+    btn.setAttribute?.('aria-expanded', 'true');
+    const nextHost = document.getElementById(`op-line-detail-${next.agency}`);
+    if (nextHost && nextHost.innerHTML) nextHost.innerHTML = '';
     loadLine();
   });
 
@@ -531,7 +641,7 @@
         ${showCancelled ? `<div class="kpi" title="${esc(t('ops.kpiCancelledTitle'))}"><span class="kpi-label">${esc(t('ops.kpiCancelled'))}</span><span class="kpi-value${op.cancelled > 0 ? ' is-bad' : ''}">${op.cancelled}</span></div>` : ''}
       </div>
       ${bucketBar(op)}
-      ${op.hasHistory === false ? '' : `<div class="op-trend-block" id="op-trend-${esc(op.id)}">${trendHtml(trendData.get(trendKey(op.id, ''))?.data || null)}</div>`}
+      ${op.hasHistory === false ? '' : `<div class="op-trend-block" id="op-trend-${esc(op.id)}">${trendHtml(trendData.get(trendKey(op.id, ''))?.data || null, trendFailed.has(trendKey(op.id, '')))}</div>`}
       ${linesTable(op)}
       <div class="op-line-detail" id="op-line-detail-${esc(op.id)}" aria-live="polite"></div>
       ${stationsList(op)}`)}
@@ -602,6 +712,9 @@
     const seq = ++loadSeq;
     loadAbort?.abort();
     loadAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    trendSeq++;
+    trendAbort?.abort();
+    trendAbort = null;
     lastFetchAt = Date.now();
     try {
       const res = await fetch(
