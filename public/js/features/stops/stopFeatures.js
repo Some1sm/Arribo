@@ -55,8 +55,7 @@
       btn.hidden = count === 0;
     }
     if (badge) {
-      const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
-      badge.textContent = count > 0 ? t('stopFeat.favCount', { n: count }, `Preferides (${count})`) : t('stopFeat.favLabel', null, 'Preferides');
+      badge.textContent = count > 0 ? global.TransitUtils.t('stopFeat.favCount', { n: count }, `Preferides (${count})`) : global.TransitUtils.t('stopFeat.favLabel', null, 'Preferides');
     }
   },
 
@@ -237,11 +236,10 @@
         }
       });
       gpsBtn?.addEventListener('click', () => {
-        const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
         if (!navigator?.geolocation || window.isSecureContext === false) return;
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            setCenter(pos.coords.latitude, pos.coords.longitude, t('stopFeat.yourGps', null, 'GPS 📍'), true);
+            setCenter(pos.coords.latitude, pos.coords.longitude, global.TransitUtils.t('stopFeat.yourGps', null, 'GPS 📍'), true);
           },
           () => {},
           { timeout: 5000, maximumAge: 60000, enableHighAccuracy: false }
@@ -250,8 +248,7 @@
       applyBtn?.addEventListener('click', () => {
         const st = this._zonePickerState;
         if (!st) return;
-        const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
-        const base = st.label || t('zones.customArea', null, 'Zona seleccionada');
+        const base = st.label || global.TransitUtils.t('zones.customArea', null, 'Zona seleccionada');
         closeAddrDropdown();
         this.closeZonePicker();
         this.loadNearbyStops(st.lat, st.lon, base, st.radius);
@@ -285,14 +282,13 @@
         : null;
 
       const runAddressSearch = async (query, autoPickFirst = false) => {
-        const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
         const q = String(query || '').trim();
         if (q.length < 2) {
           closeAddrDropdown();
           return;
         }
         if (addrDropdown && !autoPickFirst) {
-          addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(t('zones.addressSearching', null, 'Cercant adreces...'))}</div>`;
+          addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(global.TransitUtils.t('zones.addressSearching', null, 'Cercant adreces...'))}</div>`;
           if (this._zoneAddrCombo) {
             this._zoneAddrCombo.open({ announce: false });
           } else {
@@ -310,7 +306,7 @@
           }
           if (!addrDropdown) return;
           if (hits.length === 0) {
-            const emptyMsg = t('zones.addressEmpty', null, 'No s\'han trobat adreces a Catalunya');
+            const emptyMsg = global.TransitUtils.t('zones.addressEmpty', null, 'No s\'han trobat adreces a Catalunya');
             addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(emptyMsg)}</div>`;
             if (this._zoneAddrCombo) {
               this._zoneAddrCombo.open({ announce: true, emptyMessage: emptyMsg });
@@ -396,14 +392,12 @@
         this._zoneMarker = L.marker([defaultLat, defaultLon], { draggable: true }).addTo(this._zoneMap);
         this._zoneMarker.on('dragend', () => {
           const ll = this._zoneMarker.getLatLng();
-          const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
           cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
-          setCenter(ll.lat, ll.lng, t('zones.customArea', null, 'Zona al mapa'), false);
+          setCenter(ll.lat, ll.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false);
         });
         this._zoneMap.on('click', (ev) => {
-          const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
           cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
-          setCenter(ev.latlng.lat, ev.latlng.lng, t('zones.customArea', null, 'Zona al mapa'), false);
+          setCenter(ev.latlng.lat, ev.latlng.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false);
         });
       } else {
         if (this._zoneTileTheme !== (isDark ? 'dark' : 'light')) {
@@ -437,8 +431,7 @@
     const pill = document.getElementById('zone-preview-pill');
     if (!st || !pill) return;
     const fmtRadius = global.TransitStopFeatures.formatZoneRadius;
-    const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
-    pill.textContent = t('zones.previewLoading', null, 'Cercant parades a l\'àrea...');
+    pill.textContent = global.TransitUtils.t('zones.previewLoading', null, 'Cercant parades a l\'àrea...');
     window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
     this._zonePreviewReq ||= new window.TransitRequest();
     try {
@@ -464,9 +457,9 @@
         }
       }
       if (stops.length === 0) {
-        pill.textContent = t('zones.previewEmpty', { r: fmtRadius(st.radius) }, `Cap parada dins de ${fmtRadius(st.radius)}`);
+        pill.textContent = global.TransitUtils.t('zones.previewEmpty', { r: fmtRadius(st.radius) }, `Cap parada dins de ${fmtRadius(st.radius)}`);
       } else {
-        pill.textContent = t(
+        pill.textContent = global.TransitUtils.t(
           'zones.previewFound',
           { stops: stops.length, lines: lineSet.size, r: fmtRadius(st.radius) },
           `${stops.length} parades · ${lineSet.size} línies dins de ${fmtRadius(st.radius)}`
@@ -475,7 +468,7 @@
       window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      pill.textContent = t('zones.previewError', null, 'No s\'han pogut carregar les parades');
+      pill.textContent = global.TransitUtils.t('zones.previewError', null, 'No s\'han pogut carregar les parades');
       window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
     }
   },
@@ -496,10 +489,9 @@
     }
   },
   async loadNearbyStops(lat, lon, label, radius = 800) {
-    const t = (k, v, fb) => (global.ArriboI18n ? global.ArriboI18n.t(k, v) : fb);
     const fmtRadius = global.TransitStopFeatures.formatZoneRadius;
     const rad = Math.max(100, Math.min(10000, Math.round(Number(radius) || 800)));
-    const baseLabel = label || t('stopFeat.nearbyDefault', null, 'A prop');
+    const baseLabel = label || global.TransitUtils.t('stopFeat.nearbyDefault', null, 'A prop');
     const resolvedLabel = `${baseLabel} · ${fmtRadius(rad)}`;
     const section = document.getElementById('landing-nearby-section');
     const titleEl = document.getElementById('nearby-zone-title');
@@ -514,7 +506,7 @@
     grid.innerHTML = `
       <div style="grid-column: 1 / -1; padding: 2rem; text-align: center; color: var(--text-muted);">
         <span class="loading-spinner-inline" style="width:16px;height:16px;margin-bottom:0.5rem;"></span>
-        <div>${this.esc(t('stopFeat.loadingNearby', null, 'Cercant parades properes i horaris en directe...'))}</div>
+        <div>${this.esc(global.TransitUtils.t('stopFeat.loadingNearby', null, 'Cercant parades properes i horaris en directe...'))}</div>
       </div>
     `;
 
@@ -527,8 +519,8 @@
         grid.innerHTML = `
           <div style="grid-column: 1 / -1; padding: 2rem; text-align: center; color: var(--text-muted); background:var(--bg-surface-elevated); border-radius:var(--radius-sm);">
             <div style="font-size:1.6rem; margin-bottom:0.4rem;">🚏</div>
-            <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">${this.esc(t('stopFeat.noneNearbyTitle', { r: fmtRadius(rad) }, `Cap parada dins de ${fmtRadius(rad)}`))}</div>
-            <div style="font-size:0.82rem;">${this.esc(t('stopFeat.noneNearbyHint', null, 'Amplia el radi o tria un altre punt al mapa per consultar les parades.'))}</div>
+            <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">${this.esc(global.TransitUtils.t('stopFeat.noneNearbyTitle', { r: fmtRadius(rad) }, `Cap parada dins de ${fmtRadius(rad)}`))}</div>
+            <div style="font-size:0.82rem;">${this.esc(global.TransitUtils.t('stopFeat.noneNearbyHint', null, 'Amplia el radi o tria un altre punt al mapa per consultar les parades.'))}</div>
           </div>
         `;
         return;
@@ -551,7 +543,7 @@
       }
       const summaryHtml = uniqueLines.size > 0
         ? `<div class="nearby-lines-summary">
-            <span class="nearby-lines-summary-label">${this.esc(t('zones.linesInArea', { n: uniqueLines.size }, `${uniqueLines.size} línies a l'àrea:`))}</span>
+            <span class="nearby-lines-summary-label">${this.esc(global.TransitUtils.t('zones.linesInArea', { n: uniqueLines.size }, `${uniqueLines.size} línies a l'àrea:`))}</span>
             <div class="nearby-lines-summary-pills">${Array.from(uniqueLines.values()).map(l => {
               const bg = l.color || 'var(--action)';
               const fg = l.color && window.TransitUtils?.contrastInk
@@ -579,17 +571,17 @@
               const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
               const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
               const minsText = minsAway !== null
-                ? (minsAway <= 0 ? t('common.now', null, 'Ara') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
+                ? (minsAway <= 0 ? global.TransitUtils.t('common.now', null, 'Ara') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
                 : (d.departureTime || '--:--');
 
               return `
                 <div class="landing-fav-arrival-pill">
-                  <span><strong>${this.esc(lineCode)}</strong> ${this.esc(t('stopFeat.towards', null, 'cap a'))} ${this.esc((d.destination || t('common.destination', null, 'Destí')).replace(/^Cap a\s+/i, ''))}</span>
+                  <span><strong>${this.esc(lineCode)}</strong> ${this.esc(global.TransitUtils.t('stopFeat.towards', null, 'cap a'))} ${this.esc((d.destination || global.TransitUtils.t('common.destination', null, 'Destí')).replace(/^Cap a\s+/i, ''))}</span>
                   <strong style="color:${minsAway !== null && minsAway <= 3 ? 'var(--accent-live)' : 'var(--text-primary)'};">${this.esc(minsText)}</strong>
                 </div>
               `;
             }).join('')
-          : `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
+          : `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(global.TransitUtils.t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
 
         const agencyTag = s.agency ? `<span class="nearby-agency-tag">${this.esc(s.agency)}</span>` : '';
         const distLabel = s.distanceMeters >= 1000 ? `${(s.distanceMeters / 1000).toFixed(1)} km` : `${s.distanceMeters} m`;
@@ -599,7 +591,7 @@
             <div class="landing-nearby-card-header">
               <button type="button" class="landing-nearby-card-main" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
                 <span class="landing-nearby-title">${this.esc(s.name)}</span>
-                <span class="landing-nearby-code">${agencyTag}<span>${this.esc(t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></span>
+                <span class="landing-nearby-code">${agencyTag}<span>${this.esc(global.TransitUtils.t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></span>
               </button>
               <span class="nearby-dist-badge">🚶 ${this.esc(distLabel)} • ${this.esc(s.walkingMinutes)} min</span>
             </div>
@@ -611,7 +603,7 @@
     } catch (err) {
       if (err.name === 'AbortError') return;
       console.error('Nearby stops fetch error:', err);
-      grid.innerHTML = `<div style="color:var(--danger); padding:1rem; text-align:center;">${this.esc(t('stopFeat.nearbyError', null, 'Error en carregar les parades properes.'))}</div>`;
+      grid.innerHTML = `<div style="color:var(--danger); padding:1rem; text-align:center;">${this.esc(global.TransitUtils.t('stopFeat.nearbyError', null, 'Error en carregar les parades properes.'))}</div>`;
     }
   },
 

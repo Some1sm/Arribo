@@ -78,6 +78,7 @@ function renderWithLang(lang, scheduleData) {
     window: {
       ArriboI18n: { getLang: () => lang, t: translate },
       TransitUtils: {
+        t: (k, v, fb) => (translate ? translate(k, v) : (fb ?? k)),
         safeUrl(u) { return String(u || '').replace(/"/g, '&quot;'); }
       }
     },

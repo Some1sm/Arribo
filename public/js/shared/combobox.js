@@ -8,15 +8,6 @@
   const shared = (global.__ArriboShared = global.__ArriboShared || {});
   let comboboxUid = 0;
 
-  const t = (key, vars, fallback) => {
-    if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
-      return global.ArriboI18n.t(key, vars);
-    }
-    return vars
-      ? fallback.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
-      : fallback;
-  };
-
   function attachCombobox(config = {}) {
     const {
       input,
@@ -49,7 +40,7 @@
 
     listbox.setAttribute('role', 'listbox');
     if (!listbox.getAttribute('aria-label') && !listbox.getAttribute('aria-labelledby')) {
-      listbox.setAttribute('aria-label', listboxLabel || t('util.combobox.suggestionsLabel', null, 'Suggeriments'));
+      listbox.setAttribute('aria-label', listboxLabel || shared.t('util.combobox.suggestionsLabel', null, 'Suggeriments'));
     }
 
     let statusEl = liveRegion || (doc && typeof doc.getElementById === 'function' ? doc.getElementById(`${listboxId}-status`) : null);
@@ -120,11 +111,11 @@
 
       if (shouldAnnounce) {
         if (optionEls.length === 0) {
-          announce(emptyMessage || t('util.combobox.noResults', null, 'Cap resultat trobat'));
+          announce(emptyMessage || shared.t('util.combobox.noResults', null, 'Cap resultat trobat'));
         } else if (optionEls.length === 1) {
-          announce(t('util.combobox.oneResult', null, '1 resultat disponible'));
+          announce(shared.t('util.combobox.oneResult', null, '1 resultat disponible'));
         } else {
-          announce(t('util.combobox.manyResults', { count: optionEls.length }, '{count} resultats disponibles'));
+          announce(shared.t('util.combobox.manyResults', { count: optionEls.length }, '{count} resultats disponibles'));
         }
       }
       return optionEls.length;

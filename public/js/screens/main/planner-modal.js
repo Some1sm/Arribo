@@ -84,7 +84,6 @@
 
     originGeoBtn?.addEventListener('click', (e) => {
       e.preventDefault();
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       const showModalGeoError = (msg) => {
         if (resultsContainer) {
           resultsContainer.innerHTML = `<div class="planner-error-box" role="alert"><div class="planner-error-desc">${this.esc(msg)}</div></div>`;
@@ -93,7 +92,7 @@
         if (originInput && typeof originInput.focus === 'function') originInput.focus();
       };
       if (!navigator.geolocation) {
-        showModalGeoError(t('plannerModal.geoUnsupported'));
+        showModalGeoError(window.TransitUtils.t('plannerModal.geoUnsupported'));
         return;
       }
       originGeoBtn.textContent = '⌛ ...';
@@ -101,12 +100,12 @@
         (pos) => {
           this._plannerOriginCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
           this._plannerOriginIsGps = true;
-          if (originInput) originInput.value = t('plannerModal.myLocation');
+          if (originInput) originInput.value = window.TransitUtils.t('plannerModal.myLocation');
           originGeoBtn.textContent = '📍 GPS';
         },
         () => {
           originGeoBtn.textContent = '📍 GPS';
-          showModalGeoError(t('plannerModal.geoError'));
+          showModalGeoError(window.TransitUtils.t('plannerModal.geoError'));
         },
         { timeout: 8000 }
       );
@@ -114,11 +113,10 @@
 
     submitBtn?.addEventListener('click', async (e) => {
       e.preventDefault();
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       const origin = originInput?.value?.trim();
       const dest = destInput?.value?.trim();
       if (!origin || !dest) {
-        alert(t('plannerModal.missingInputs'));
+        alert(window.TransitUtils.t('plannerModal.missingInputs'));
         return;
       }
 
@@ -127,7 +125,7 @@
       }
 
       if (resultsContainer) {
-        resultsContainer.innerHTML = `<div style="text-align:center; padding:2rem;"><span class="loading-spinner-inline"></span> ${this.esc(t('plannerModal.calculating'))}</div>`;
+        resultsContainer.innerHTML = `<div style="text-align:center; padding:2rem;"><span class="loading-spinner-inline"></span> ${this.esc(window.TransitUtils.t('plannerModal.calculating'))}</div>`;
       }
 
       const fromQuery = originInput?.dataset?.stopId || origin.replace(/\s*\([^)]*\)$/, '').trim();
@@ -135,12 +133,12 @@
       let url = `/api/mataro/plan?from=${encodeURIComponent(fromQuery)}&to=${encodeURIComponent(toQuery)}&fromName=${encodeURIComponent(origin)}&toName=${encodeURIComponent(dest)}`;
       if (originInput?.dataset?.lat && originInput?.dataset?.lon) {
         url += `&fromLat=${originInput.dataset.lat}&fromLon=${originInput.dataset.lon}`;
-      } else if (this._plannerOriginCoords && (this._plannerOriginIsGps || origin === t('plannerModal.myLocation'))) {
+      } else if (this._plannerOriginCoords && (this._plannerOriginIsGps || origin === window.TransitUtils.t('plannerModal.myLocation'))) {
         url += `&fromLat=${this._plannerOriginCoords.lat}&fromLon=${this._plannerOriginCoords.lon}`;
       }
       if (destInput?.dataset?.lat && destInput?.dataset?.lon) {
         url += `&toLat=${destInput.dataset.lat}&toLon=${destInput.dataset.lon}`;
-      } else if (this._plannerDestCoords && (this._plannerDestIsGps || dest === t('plannerModal.myLocation'))) {
+      } else if (this._plannerDestCoords && (this._plannerDestIsGps || dest === window.TransitUtils.t('plannerModal.myLocation'))) {
         url += `&toLat=${this._plannerDestCoords.lat}&toLon=${this._plannerDestCoords.lon}`;
       }
 
@@ -156,9 +154,9 @@
             resultsContainer.innerHTML = `
               <div style="text-align:center; padding:2rem; color:var(--text-secondary);">
                 <div style="font-size:1.8rem; margin-bottom:0.4rem;">🔍</div>
-                <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">${this.esc(t('plannerModal.noRouteTitle'))}</div>
-                <div style="font-size:0.85rem; max-width:340px; margin:0 auto;">${this.esc(res.message || res.error || t('plannerModal.noRouteDefault'))}</div>
-                <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.4rem;">${this.esc(t('plannerModal.noRouteTip'))}</div>
+                <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">${this.esc(window.TransitUtils.t('plannerModal.noRouteTitle'))}</div>
+                <div style="font-size:0.85rem; max-width:340px; margin:0 auto;">${this.esc(res.message || res.error || window.TransitUtils.t('plannerModal.noRouteDefault'))}</div>
+                <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.4rem;">${this.esc(window.TransitUtils.t('plannerModal.noRouteTip'))}</div>
               </div>
             `;
           }
@@ -170,19 +168,19 @@
         if (err?.name === 'AbortError') return;
         if (this._plannerRouteSeq !== reqSeq || (modal && !modal.classList.contains('active'))) return;
 
-        let errTitle = t('plannerModal.errConnectTitle');
-        let errDetail = t('plannerModal.errConnectDetail');
+        let errTitle = window.TransitUtils.t('plannerModal.errConnectTitle');
+        let errDetail = window.TransitUtils.t('plannerModal.errConnectDetail');
 
         if (!navigator.onLine) {
-          errTitle = t('plannerModal.errOfflineTitle');
-          errDetail = t('plannerModal.errOfflineDetail');
+          errTitle = window.TransitUtils.t('plannerModal.errOfflineTitle');
+          errDetail = window.TransitUtils.t('plannerModal.errOfflineDetail');
         } else if (err.name === 'TypeError' && String(err.message).toLowerCase().includes('fetch')) {
-          errTitle = t('plannerModal.errUnavailableTitle');
-          errDetail = t('plannerModal.errUnavailableDetail');
+          errTitle = window.TransitUtils.t('plannerModal.errUnavailableTitle');
+          errDetail = window.TransitUtils.t('plannerModal.errUnavailableDetail');
         } else if (err.body && (err.body.error || err.body.message)) {
           errDetail = err.body.error || err.body.message;
         } else if (err.status) {
-          errDetail = t('plannerModal.httpError', { status: err.status });
+          errDetail = window.TransitUtils.t('plannerModal.httpError', { status: err.status });
         } else if (err.message) {
           errDetail = err.message;
         }
@@ -298,13 +296,12 @@
         const seen = new Set();
         const matches = [];
 
-        const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
         const pois = [
-          { name: 'Estació Rodalies Mataró (Renfe)', id: '1016', directionText: t('plannerModal.poiRail') },
-          { name: 'Plaça de les Tereses (Centre)', id: '1060', directionText: t('plannerModal.poiCentre') },
-          { name: 'Hospital de Mataró', id: '1001', directionText: t('plannerModal.poiHospital') },
-          { name: 'Mataró Parc (Centre Comercial)', id: '1002', directionText: t('plannerModal.poiMall') },
-          { name: 'TecnoCampus Mataró', id: '1080', directionText: t('plannerModal.poiCampus') },
+          { name: 'Estació Rodalies Mataró (Renfe)', id: '1016', directionText: window.TransitUtils.t('plannerModal.poiRail') },
+          { name: 'Plaça de les Tereses (Centre)', id: '1060', directionText: window.TransitUtils.t('plannerModal.poiCentre') },
+          { name: 'Hospital de Mataró', id: '1001', directionText: window.TransitUtils.t('plannerModal.poiHospital') },
+          { name: 'Mataró Parc (Centre Comercial)', id: '1002', directionText: window.TransitUtils.t('plannerModal.poiMall') },
+          { name: 'TecnoCampus Mataró', id: '1080', directionText: window.TransitUtils.t('plannerModal.poiCampus') },
           { name: 'Parc Central', id: '1015', directionText: 'Parc Central' }
         ];
 
@@ -356,7 +353,7 @@
         if (acSeq !== reqSeq || inputEl.value.trim().toLowerCase() !== reqQuery) return;
 
         if (matches.length === 0) {
-          const emptyMsg = t('plan.noStopsOrStreets');
+          const emptyMsg = window.TransitUtils.t('plan.noStopsOrStreets');
           dropdown.innerHTML = `<div class="planner-dropdown-empty">${this.esc(emptyMsg)}</div>`;
           if (combobox) combobox.open({ announce: true, emptyMessage: emptyMsg });
           else dropdown.style.display = 'block';
@@ -369,9 +366,9 @@
               <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-type="street" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(m.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(m.lon))}" data-nearest-id="${this.esc(m.nearestId || '')}">
                 <div class="planner-item-main">
                   <span class="planner-item-title"><span class="planner-item-icon planner-item-icon--street" aria-hidden="true">🛣️</span> <strong>${this.esc(m.name)}</strong></span>
-                  <span class="planner-item-sub planner-item-sub--indent">${this.esc(m.subtitle || t('plannerModal.streetIn', { city: m.cityName || 'Mataró' }))}</span>
+                  <span class="planner-item-sub planner-item-sub--indent">${this.esc(m.subtitle || window.TransitUtils.t('plannerModal.streetIn', { city: m.cityName || 'Mataró' }))}</span>
                 </div>
-                <span class="planner-item-badge planner-item-badge--street-modal">${this.esc(t('plannerModal.streetBadge'))}</span>
+                <span class="planner-item-badge planner-item-badge--street-modal">${this.esc(window.TransitUtils.t('plannerModal.streetBadge'))}</span>
               </div>
             `;
           }
@@ -396,7 +393,6 @@
   },
 
   renderPlannerResults(itineraries, originStop, destStop) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('planner-results-container');
     if (!container) return;
 
@@ -405,7 +401,7 @@
     this._lastPlannerDest = destStop;
 
     if (!Array.isArray(itineraries) || itineraries.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('plannerModal.noCombo'))}</div>`;
+      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(window.TransitUtils.t('plannerModal.noCombo'))}</div>`;
       return;
     }
 
@@ -414,9 +410,9 @@
 
     container.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; padding:0 4px;">
-        <span style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${this.esc(t(itineraries.length === 1 ? 'plannerModal.optionOne' : 'plannerModal.optionMany', { n: itineraries.length }))}</span>
-        <a href="/plan?from=${encodeURIComponent(origName)}&to=${encodeURIComponent(destName)}" target="_blank" rel="noopener noreferrer" class="maps-link" style="font-size:0.75rem; text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="${this.esc(t('plannerModal.fullPageTitle'))}">
-          <span>${this.esc(t('plannerModal.fullPage'))}</span>
+        <span style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${this.esc(window.TransitUtils.t(itineraries.length === 1 ? 'plannerModal.optionOne' : 'plannerModal.optionMany', { n: itineraries.length }))}</span>
+        <a href="/plan?from=${encodeURIComponent(origName)}&to=${encodeURIComponent(destName)}" target="_blank" rel="noopener noreferrer" class="maps-link" style="font-size:0.75rem; text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="${this.esc(window.TransitUtils.t('plannerModal.fullPageTitle'))}">
+          <span>${this.esc(window.TransitUtils.t('plannerModal.fullPage'))}</span>
         </a>
       </div>
     ` + itineraries.map((it, idx) => {
@@ -428,19 +424,19 @@
         : (Number.isFinite(it.nextDepartureMinutes) 
             ? it.nextDepartureMinutes 
             : (Number.isFinite(it.nextDepartureMins) ? it.nextDepartureMins : null));
-      const waitText = Number.isFinite(waitMin) ? t('plannerModal.leavesIn', { min: waitMin }) : '';
+      const waitText = Number.isFinite(waitMin) ? window.TransitUtils.t('plannerModal.leavesIn', { min: waitMin }) : '';
       const isWalkApprox = (w) => Boolean(w && (w.isApproximate || w.approximate || w.geometrySource === 'approximate'));
 
       return `
         <div class="planner-itinerary-card" data-itinerary-idx="${idx}">
-          <button type="button" class="planner-itinerary-select-btn" data-itinerary-idx="${idx}" title="${this.esc(t('plannerModal.cardTitle'))}">
+          <button type="button" class="planner-itinerary-select-btn" data-itinerary-idx="${idx}" title="${this.esc(window.TransitUtils.t('plannerModal.cardTitle'))}">
             <span class="planner-card-header">
               <span class="planner-total-duration">
                 <span>⏱️ ~${it.totalDurationMins} min</span>
                 <span style="font-size:0.85rem; font-weight:600; color:var(--text-secondary);">${this.esc(waitText)}</span>
               </span>
               <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
-                ${this.esc(isDirect ? t('plannerModal.directRoute') : t('plannerModal.oneTransfer'))}
+                ${this.esc(isDirect ? window.TransitUtils.t('plannerModal.directRoute') : window.TransitUtils.t('plannerModal.oneTransfer'))}
               </span>
             </span>
           </button>
@@ -450,8 +446,8 @@
               <div style="display:flex; align-items:center; gap:8px; padding:3px 0 5px 0; color:var(--text-secondary); font-size:0.8rem; border-bottom:1px dashed var(--border-subtle); margin-bottom:5px;">
                 <span style="font-size:1rem; line-height:1;">🚶</span>
                 <div>
-                  <span>${this.esc(t('plan.walkFrom', { name: (it.walkToFirstStop.fromName && !/^\d+$/.test(it.walkToFirstStop.fromName.trim())) ? it.walkToFirstStop.fromName : (origName || t('plan.originFallback')) }))}</span>
-                  <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(t(isWalkApprox(it.walkToFirstStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkToFirstStop.walkingMinutes, dist: `${it.walkToFirstStop.distanceMeters} m` }))}</span>
+                  <span>${this.esc(window.TransitUtils.t('plan.walkFrom', { name: (it.walkToFirstStop.fromName && !/^\d+$/.test(it.walkToFirstStop.fromName.trim())) ? it.walkToFirstStop.fromName : (origName || window.TransitUtils.t('plan.originFallback')) }))}</span>
+                  <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(window.TransitUtils.t(isWalkApprox(it.walkToFirstStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkToFirstStop.walkingMinutes, dist: `${it.walkToFirstStop.distanceMeters} m` }))}</span>
                 </div>
               </div>
             ` : ''}
@@ -464,7 +460,7 @@
               ${lIdx > 0 && it.transferWalk && it.transferWalk.distanceMeters > 15 ? `
                 <div style="display:flex; align-items:center; gap:8px; padding:3px 0 5px 0; color:var(--text-muted); font-size:0.78rem; margin-bottom:4px;">
                   <span>🔄🚶</span>
-                  <span>${this.esc(t(isWalkApprox(it.transferWalk) ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', { stop: leg.fromStop.name, min: it.transferWalk.walkingMinutes, dist: `${it.transferWalk.distanceMeters} m` }))}</span>
+                  <span>${this.esc(window.TransitUtils.t(isWalkApprox(it.transferWalk) ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', { stop: leg.fromStop.name, min: it.transferWalk.walkingMinutes, dist: `${it.transferWalk.distanceMeters} m` }))}</span>
                 </div>
               ` : ''}
               <div class="planner-leg-item">
@@ -475,20 +471,20 @@
                         ${this.esc(leg.lineCode)}
                       </span>
                       <span style="font-size:0.82rem; font-weight:700; color:var(--text-primary);">
-                        ${destText ? this.esc(t('plan.towards', { dest: destText })) : ''}
+                        ${destText ? this.esc(window.TransitUtils.t('plan.towards', { dest: destText })) : ''}
                       </span>
                     </div>
                     ${leg.departureTime && leg.departureTime !== 'En breu' ? `
                       <span class="planner-status-badge ${leg.isRealTime ? 'is-live' : 'is-scheduled'}">
-                        🕐 ${this.esc(leg.departureTime)}${this.esc(leg.isRealTime ? t('plan.legLive') : t('plan.legTimetable'))}
+                        🕐 ${this.esc(leg.departureTime)}${this.esc(leg.isRealTime ? window.TransitUtils.t('plan.legLive') : window.TransitUtils.t('plan.legTimetable'))}
                       </span>
                     ` : ''}
                   </div>
                   <div style="font-size:0.82rem; color:var(--text-secondary); margin-top:2px;">
-                    🟢 ${this.esc(t('plan.boardAt', { stop: leg.fromStop.name }))}
+                    🟢 ${this.esc(window.TransitUtils.t('plan.boardAt', { stop: leg.fromStop.name }))}
                   </div>
                   <div style="font-size:0.82rem; color:var(--text-secondary);">
-                    ${lIdx === it.legs.length - 1 ? '🏁' : '🔄'} ${this.esc(t(stopsN === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: leg.toStop.name, n: stopsN, min: legMins }))}
+                    ${lIdx === it.legs.length - 1 ? '🏁' : '🔄'} ${this.esc(window.TransitUtils.t(stopsN === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: leg.toStop.name, n: stopsN, min: legMins }))}
                   </div>
                 </div>
               </div>
@@ -499,17 +495,17 @@
               <div style="display:flex; align-items:center; gap:8px; padding:5px 0 2px 0; color:var(--text-secondary); font-size:0.8rem; border-top:1px dashed var(--border-subtle); margin-top:5px;">
                 <span style="font-size:1rem; line-height:1;">🚶</span>
                 <div>
-                  <span>${this.esc(t('plan.walkTo', { name: (it.walkFromLastStop.toName && !/^\d+$/.test(it.walkFromLastStop.toName.trim())) ? it.walkFromLastStop.toName : (destName || t('plan.destFallback')) }))}</span>
-                  <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(t(isWalkApprox(it.walkFromLastStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkFromLastStop.walkingMinutes, dist: `${it.walkFromLastStop.distanceMeters} m` }))}</span>
+                  <span>${this.esc(window.TransitUtils.t('plan.walkTo', { name: (it.walkFromLastStop.toName && !/^\d+$/.test(it.walkFromLastStop.toName.trim())) ? it.walkFromLastStop.toName : (destName || window.TransitUtils.t('plan.destFallback')) }))}</span>
+                  <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(window.TransitUtils.t(isWalkApprox(it.walkFromLastStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkFromLastStop.walkingMinutes, dist: `${it.walkFromLastStop.distanceMeters} m` }))}</span>
                 </div>
               </div>
             ` : ''}
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem; border-top:1px solid var(--border-subtle); padding-top:0.6rem;">
-            <span style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">${this.esc(t('plannerModal.clickMap'))}</span>
+            <span style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">${this.esc(window.TransitUtils.t('plannerModal.clickMap'))}</span>
             <button type="button" class="btn-primary btn-view-itinerary-map" data-itinerary-idx="${idx}" style="padding:0.35rem 0.8rem; font-size:0.82rem;">
-              <span>${this.esc(t('plannerModal.viewMapBtn'))}</span>
+              <span>${this.esc(window.TransitUtils.t('plannerModal.viewMapBtn'))}</span>
             </button>
           </div>
         </div>
@@ -584,7 +580,6 @@
 
   toggleProximityAlarm(stop) {
     if (!stop || !stop.id) return;
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const sId = String(stop.id);
 
     if (this.activeProximityAlarm && this.activeProximityAlarm.stopId === sId) {
@@ -592,7 +587,7 @@
       const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
       const alarmBtnText = document.getElementById('modal-alarm-btn-text');
       if (alarmBtn) alarmBtn.classList.remove('active');
-      if (alarmBtnText) alarmBtnText.textContent = t('modal.alarmOff');
+      if (alarmBtnText) alarmBtnText.textContent = window.TransitUtils.t('modal.alarmOff');
       return;
     }
 
@@ -607,7 +602,7 @@
 
     this.activeProximityAlarm = {
       stopId: sId,
-      stopName: stop.name || t('stop.fallbackName'),
+      stopName: stop.name || window.TransitUtils.t('stop.fallbackName'),
       lat: stop.lat,
       lon: stop.lon
     };
@@ -615,7 +610,7 @@
     const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
     const alarmBtnText = document.getElementById('modal-alarm-btn-text');
     if (alarmBtn) alarmBtn.classList.add('active');
-    if (alarmBtnText) alarmBtnText.textContent = t('modal.alarmOn');
+    if (alarmBtnText) alarmBtnText.textContent = window.TransitUtils.t('modal.alarmOn');
 
     if (navigator.geolocation) {
       this.alarmWatchId = navigator.geolocation.watchPosition(
@@ -647,7 +642,6 @@
   },
 
   triggerProximityAlert(stop) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (navigator.vibrate) {
       try {
         navigator.vibrate([400, 200, 400, 200, 800, 200, 800]);
@@ -658,7 +652,7 @@
 
     const alertModal = document.getElementById('alarm-alert-backdrop');
     const stopNameEl = document.getElementById('alarm-alert-stop-name');
-    const stopLabel = stop.stopName || stop.name || t('alarm.yourStop');
+    const stopLabel = stop.stopName || stop.name || window.TransitUtils.t('alarm.yourStop');
     if (stopNameEl) stopNameEl.textContent = stopLabel;
     if (alertModal) {
       const dismissBtn = document.getElementById('btn-alarm-dismiss');
@@ -669,8 +663,8 @@
 
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
-        new Notification(t('alarm.notifTitle'), {
-          body: t('alarm.notifBody', { stop: stopLabel }),
+        new Notification(window.TransitUtils.t('alarm.notifTitle'), {
+          body: window.TransitUtils.t('alarm.notifBody', { stop: stopLabel }),
           icon: '/favicon.ico'
         });
       } catch {}

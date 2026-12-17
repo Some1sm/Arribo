@@ -49,15 +49,7 @@ class TransitMap {
 
     // Delegated handler replacing inline onclick in map popups (CSP compliance)
     this.map.on('popupopen', (e) => {
-      const root = e.popup.getElement();
-      if (!root || root._arriboPopupBound) return;
-      root._arriboPopupBound = true;
-      root.addEventListener('click', (ev) => {
-        const shareBtn = ev.target.closest('[data-share-vehicle]');
-        if (shareBtn && window.transitApp?.shareLiveBus) {
-          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
-        }
-      });
+      window.TransitUtils.bindMapPopupHandlers(e.popup);
     });
 
     // One-time zoomend handler for itinerary badge repositioning (A006);

@@ -14,15 +14,6 @@
   const NERD_STORAGE_KEY = 'arribo_nerd_mode';
   const boundThemeButtons = new WeakSet();
 
-  const t = (key, vars, fallback) => {
-    if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
-      return global.ArriboI18n.t(key, vars);
-    }
-    return vars
-      ? fallback.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
-      : fallback;
-  };
-
   let footerOps = null;
   function renderFooterSources(ops) {
     if (Array.isArray(ops) && ops.length) footerOps = ops;
@@ -30,7 +21,7 @@
     if (!host || !footerOps) return;
     const n = footerOps.length;
     if (n > 0) {
-      host.textContent = t('footer.sourcesCount', { n }, `${t('footer.sources', null, 'Fonts de dades')} (${n})`);
+      host.textContent = shared.t('footer.sourcesCount', { n }, `${shared.t('footer.sources', null, 'Fonts de dades')} (${n})`);
     }
   }
 
@@ -125,11 +116,11 @@
     if (!doc || typeof doc.querySelectorAll !== 'function') return;
     const reduced = prefersReducedMotion();
     const title = reduced
-      ? t('motion.restoreTitle', null, 'Activar animacions')
-      : t('motion.reduceTitle', null, 'Reduir animacions');
+      ? shared.t('motion.restoreTitle', null, 'Activar animacions')
+      : shared.t('motion.reduceTitle', null, 'Reduir animacions');
     const ariaLabel = reduced
-      ? t('motion.restoreAria', null, 'Activar animacions i moviment')
-      : t('motion.reduceAria', null, 'Reduir animacions i moviment');
+      ? shared.t('motion.restoreAria', null, 'Activar animacions i moviment')
+      : shared.t('motion.reduceAria', null, 'Reduir animacions i moviment');
     for (const btn of doc.querySelectorAll('[data-motion-toggle]')) {
       btn.setAttribute?.('aria-pressed', reduced ? 'true' : 'false');
       btn.setAttribute?.('title', title);
@@ -173,7 +164,7 @@
     const doc = global.document;
     if (!doc || typeof doc.querySelectorAll !== 'function') return;
     const active = Boolean(doc.documentElement?.getAttribute?.('data-nerd-mode') === 'on');
-    const stateText = active ? t('settings.on', null, 'Actiu') : t('settings.off', null, 'Inactiu');
+    const stateText = active ? shared.t('settings.on', null, 'Actiu') : shared.t('settings.off', null, 'Inactiu');
     for (const btn of doc.querySelectorAll('[data-nerd-toggle]')) {
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.classList?.toggle?.('active', active);
@@ -312,6 +303,47 @@
     }
   } catch {}
 
+  function initStaticPageShell(opts = {}) {
+    const {
+      themeButton = '#btn-page-theme-toggle',
+      onLines = null,
+      onLinesError = null,
+      loadLines = true
+    } = opts || {};
+
+    const run = () => {
+      initThemeToggle(themeButton);
+      global.TransitPwa?.init?.();
+      if (!loadLines) return;
+      const req = typeof shared.fetchLines === 'function'
+        ? shared.fetchLines()
+        : (typeof global.fetch === 'function'
+            ? global.fetch('/api/lines').then((r) => {
+                if (!r || !r.ok) throw new Error(`HTTP ${r ? r.status : 'error'}`);
+                return r.json();
+              })
+            : Promise.resolve(null));
+      Promise.resolve(req)
+        .then((data) => {
+          if (!data) {
+            if (typeof onLinesError === 'function') onLinesError(new Error('Empty catalog'));
+            return;
+          }
+          if (typeof onLines === 'function') onLines(data);
+          if (data.operators) renderFooterSources(data.operators);
+        })
+        .catch((err) => {
+          if (typeof onLinesError === 'function') onLinesError(err);
+        });
+    };
+
+    const doc = global.document;
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('DOMContentLoaded', run);
+    }
+    return run;
+  }
+
   Object.assign(shared, {
     THEME_STORAGE_KEY,
     MOTION_STORAGE_KEY,
@@ -320,6 +352,7 @@
     getStoredTheme,
     setStoredTheme,
     initThemeToggle,
+    initStaticPageShell,
     getStoredMotion,
     setStoredMotion,
     getReducedMotion: getStoredMotion,

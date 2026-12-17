@@ -17,6 +17,7 @@
     getStoredTheme: s.getStoredTheme,
     setStoredTheme: s.setStoredTheme,
     initThemeToggle: s.initThemeToggle,
+    initStaticPageShell: s.initStaticPageShell,
     getStoredMotion: s.getStoredMotion,
     setStoredMotion: s.setStoredMotion,
     getReducedMotion: s.getReducedMotion,
@@ -42,6 +43,7 @@
     attachCombobox: s.attachCombobox,
 
     // Formatting, coordinates, colors & freshness
+    t: s.t,
     esc: s.esc,
     safeUrl: s.safeUrl,
     safeCssColor: s.safeCssColor,
@@ -59,6 +61,7 @@
     formatTimeHHMM: s.formatTimeHHMM,
     formatSignedDelay: s.formatSignedDelay,
     formatPct: s.formatPct,
+    resolveDirection: s.resolveDirection,
 
     // Fetch cache, service area, season provenance, tiles & lazy Leaflet
     fetchSharedJson: s.fetchSharedJson,
@@ -69,6 +72,7 @@
     showSeasonPill: s.showSeasonPill,
     getTileLayerUrl: s.getTileLayerUrl,
     ensureLeafletLoaded: s.ensureLeafletLoaded,
+    bindMapPopupHandlers: s.bindMapPopupHandlers,
 
     // Clipboard & status view builders
     copyTextWithFeedback: s.copyTextWithFeedback,

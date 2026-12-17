@@ -425,16 +425,14 @@
   },
 
   updateHeaderBrand(lData) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const code = lData.code || lData.id || 'C-10';
     const mapTitle = document.getElementById('map-line-title');
     if (mapTitle) {
-      mapTitle.textContent = t('map.lineTitle', { code });
+      mapTitle.textContent = window.TransitUtils.t('map.lineTitle', { code });
     }
   },
 
   renderLineBanner(lData) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const badge = document.getElementById('active-line-badge');
     const city = document.getElementById('active-line-city-name');
     const title = document.getElementById('active-line-title');
@@ -450,10 +448,10 @@
     }
 
     if (city) {
-      const agencyName = lData.agency || t('banner.agency');
+      const agencyName = lData.agency || window.TransitUtils.t('banner.agency');
       const text = calTag ? `${agencyName} • 📅 ${calTag}` : agencyName;
       if (lData.operatorWebsite) {
-        city.innerHTML = `${this.esc(text)} • <a href="${this.safeUrl(lData.operatorWebsite)}" target="_blank" rel="noopener noreferrer" class="line-website-link" style="color:var(--brand-primary, #38bdf8); text-decoration:underline; font-weight:600; cursor:pointer;" title="${this.esc(t('banner.pdfTitle'))}">${this.esc(t('banner.pdfLink'))}</a>`;
+        city.innerHTML = `${this.esc(text)} • <a href="${this.safeUrl(lData.operatorWebsite)}" target="_blank" rel="noopener noreferrer" class="line-website-link" style="color:var(--brand-primary, #38bdf8); text-decoration:underline; font-weight:600; cursor:pointer;" title="${this.esc(window.TransitUtils.t('banner.pdfTitle'))}">${this.esc(window.TransitUtils.t('banner.pdfLink'))}</a>`;
       } else {
         city.textContent = text;
       }
@@ -475,7 +473,6 @@
   },
 
   async renderLineDelayStats(lData) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const pillEl = document.getElementById('line-stat-pill');
     const delayValEl = document.getElementById('line-stat-delay-val');
     const avgValEl = document.getElementById('line-stat-avg-val');
@@ -537,7 +534,7 @@
 
     if (pillEl) {
       pillEl.classList.remove('moderate', 'severe');
-      pillEl.title = enough ? '' : t('banner.lowData', { n: visits });
+      pillEl.title = enough ? '' : window.TransitUtils.t('banner.lowData', { n: visits });
       if (latePct !== null && latePct > 25) {
         pillEl.classList.add('severe');
       } else if (latePct !== null && latePct > 10) {
@@ -591,14 +588,12 @@
     if (!name || typeof name !== 'string') return name || '';
     const m = /^Cap a\s+(.+)$/i.exec(name.trim());
     if (m) {
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : `Cap a ${m[1]}`);
-      return t('rail.toward', { name: m[1] });
+      return window.TransitUtils.t('rail.toward', { name: m[1] }, `Cap a ${m[1]}`);
     }
     return name;
   },
 
   renderDirectionButtons(directions, currentDir) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('direction-toggle-group');
     const toolbarContainer = document.getElementById('stops-card-dir-toolbar');
     const cardPillsContainer = document.getElementById('stops-card-dir-pills');
@@ -612,7 +607,7 @@
         container.innerHTML = `
           <button type="button" class="btn-direction active" data-dir-id="1">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
-            <span>${this.esc(t('line.singleDir'))}</span>
+            <span>${this.esc(window.TransitUtils.t('line.singleDir'))}</span>
           </button>
         `;
       } else {
@@ -630,9 +625,9 @@
 
         const isBothActive = String(currentDir) === 'both';
         html += `
-          <button type="button" class="btn-direction ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(t('line.bothTitle'))}">
+          <button type="button" class="btn-direction ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.bothTitle'))}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-            <span>${this.esc(t('line.both'))}</span>
+            <span>${this.esc(window.TransitUtils.t('line.both'))}</span>
           </button>
         `;
 
@@ -651,7 +646,7 @@
           const icon = i === 0 ? '➔' : '⬅';
           const label = this.localizeDirName(d.name);
           return `
-            <button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(t('line.stopsOfDir', { name: label }))}">
+            <button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(window.TransitUtils.t('line.stopsOfDir', { name: label }))}">
               <span>${icon} ${this.esc(label)}</span>
             </button>
           `;
@@ -659,8 +654,8 @@
 
         const isBothActive = String(currentDir) === 'both';
         tabsHtml += `
-          <button type="button" class="btn-stops-dir-tab ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(t('line.stopsBothTitle'))}">
-            <span>⇄ ${this.esc(t('line.both'))}</span>
+          <button type="button" class="btn-stops-dir-tab ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.stopsBothTitle'))}">
+            <span>⇄ ${this.esc(window.TransitUtils.t('line.both'))}</span>
           </button>
         `;
 

@@ -274,11 +274,10 @@ constructor() {
   },
 
   updateThemeButton() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const btn = document.getElementById('btn-theme-toggle');
     if (btn) {
       const key = this.currentTheme === 'dark' ? 'index.themeToLight' : 'index.themeToDark';
-      const label = t(key);
+      const label = window.TransitUtils?.t ? window.TransitUtils.t(key) : key;
       if (label !== key) {
         btn.setAttribute('aria-label', label);
         btn.setAttribute('title', label);
@@ -695,7 +694,6 @@ constructor() {
   },
 
   switchLine(lineId, direction = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this.activeLineId = String(lineId);
     this.selectedVehicleId = null;
     this._scheduleSeq = (this._scheduleSeq || 0) + 1;
@@ -764,10 +762,10 @@ constructor() {
       this.renderTargetCard(cachedEta.data, cached || lineObj);
     } else {
       const activeStop = this.allStops.find(s => String(s.id || s.mouteStopId || s.code) === String(activeTargetId)) || this.allStops[0];
-      const stopName = activeStop?.name || t('stop.selected');
+      const stopName = activeStop?.name || window.TransitUtils.t('stop.selected');
       const stopCode = activeStop?.code || activeStop?.id || '...';
       const activeDirObj = (lineObj?.directions || []).find(d => String(d.dirId ?? d.id) === String(this.activeDirection)) || lineObj?.directions?.[0];
-      const destName = activeDirObj?.name || lineObj?.name || t('common.destination');
+      const destName = activeDirObj?.name || lineObj?.name || window.TransitUtils.t('common.destination');
       this.renderTargetCardLoading(cached || lineObj, stopName, stopCode, destName);
     }
 
@@ -898,22 +896,21 @@ constructor() {
       return;
     }
 
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     legend.hidden = false;
     legend.replaceChildren();
 
     const labelEl = document.createElement('span');
     labelEl.className = 'map-dir-legend-label';
-    labelEl.textContent = t('map.dirLegendLabel');
+    labelEl.textContent = window.TransitUtils.t('map.dirLegendLabel');
     legend.appendChild(labelEl);
 
     const items = [
       {
-        name: dirs[0]?.name || t('app.dirN', { id: 1 }),
+        name: dirs[0]?.name || window.TransitUtils.t('app.dirN', { id: 1 }),
         color: primaryColor || 'var(--c10-primary)'
       },
       {
-        name: dirs[1]?.name || t('app.dirN', { id: 2 }),
+        name: dirs[1]?.name || window.TransitUtils.t('app.dirN', { id: 2 }),
         color: secondaryColor || 'var(--brand)'
       }
     ];

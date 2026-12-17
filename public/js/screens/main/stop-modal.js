@@ -7,7 +7,6 @@
   },
 
   async inspectStop(stopId, stopName, stopSeq = null, dirId = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this._inspectArgs = [stopId, stopName, stopSeq, dirId];
     this._resolvedStopDirection = dirId ? String(dirId) : null;
     const modal = document.getElementById('stop-modal-backdrop');
@@ -54,11 +53,11 @@
     const totalStops = stopsList.length;
     const currStop = currIndex >= 0 ? stopsList[currIndex] : null;
 
-    const displayName = stopName || currStop?.name || t('stop.fallbackName');
+    const displayName = stopName || currStop?.name || window.TransitUtils.t('stop.fallbackName');
     const displayCode = stopId || currStop?.code || currStop?.id || '--';
 
     if (titleEl) titleEl.textContent = displayName;
-    if (subEl) subEl.textContent = t('inspect.codeId', { code: displayCode });
+    if (subEl) subEl.textContent = window.TransitUtils.t('inspect.codeId', { code: displayCode });
 
     // SWR Cache Lookup for Instant 0ms Rendering
     const stopCacheKey = `${this.activeLineId}_${this.activeDirection}_${stopId}`;
@@ -69,11 +68,11 @@
       this.renderModalDepartures(cachedEntry.data, stopId, currIndex, stopsList);
     } else {
       if (countBadge) countBadge.innerHTML = '<span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;"></span>';
-      if (listEl) listEl.innerHTML = `<div class="departures-loading-placeholder"><span class="loading-spinner-inline"></span> ${this.esc(t('stop.loadDepartures'))}</div>`;
+      if (listEl) listEl.innerHTML = `<div class="departures-loading-placeholder"><span class="loading-spinner-inline"></span> ${this.esc(window.TransitUtils.t('stop.loadDepartures'))}</div>`;
     }
 
     if (seqBadge) {
-      seqBadge.textContent = currIndex >= 0 ? t('inspect.seq', { n: currIndex + 1, total: totalStops }) : t('stop.fallbackName');
+      seqBadge.textContent = currIndex >= 0 ? window.TransitUtils.t('inspect.seq', { n: currIndex + 1, total: totalStops }) : window.TransitUtils.t('stop.fallbackName');
     }
 
     let prevStop = null;
@@ -118,7 +117,7 @@
         };
       } else {
         prevBtn.disabled = true;
-        prevName.textContent = t('inspect.start');
+        prevName.textContent = window.TransitUtils.t('inspect.start');
         prevBtn.onclick = null;
       }
     }
@@ -136,7 +135,7 @@
         };
       } else {
         nextBtn.disabled = true;
-        nextName.textContent = t('inspect.end');
+        nextName.textContent = window.TransitUtils.t('inspect.end');
         nextBtn.onclick = null;
       }
     }
@@ -160,16 +159,16 @@
         const starIcon = favBtn.querySelector('#modal-star-icon') || favBtn.querySelector('.star-icon');
         const starLabel = favBtn.querySelector('#modal-star-label') || favBtn.querySelector('.star-label');
         if (starIcon) starIcon.textContent = isFav ? '⭐' : '☆';
-        if (starLabel) starLabel.textContent = t('fav.label');
-        favBtn.setAttribute('title', t(isFav ? 'modal.favRemoveTitle' : 'modal.favAddTitle'));
+        if (starLabel) starLabel.textContent = window.TransitUtils.t('fav.label');
+        favBtn.setAttribute('title', window.TransitUtils.t(isFav ? 'modal.favRemoveTitle' : 'modal.favAddTitle'));
       }
       if (footerFavBtn) {
         footerFavBtn.classList.toggle('is-favorite', isFav);
         const footerIcon = footerFavBtn.querySelector('#modal-footer-fav-icon') || footerFavBtn.querySelector('.fav-action-icon');
         const footerText = footerFavBtn.querySelector('#modal-footer-fav-text');
         if (footerIcon) footerIcon.textContent = isFav ? '⭐' : '☆';
-        if (footerText) footerText.textContent = isFav ? t('fav.label') : t('modal.favAddText');
-        footerFavBtn.setAttribute('title', t(isFav ? 'modal.favRemoveTitle' : 'modal.favAddTitle'));
+        if (footerText) footerText.textContent = isFav ? window.TransitUtils.t('fav.label') : window.TransitUtils.t('modal.favAddText');
+        footerFavBtn.setAttribute('title', window.TransitUtils.t(isFav ? 'modal.favRemoveTitle' : 'modal.favAddTitle'));
       }
     };
 
@@ -216,7 +215,7 @@
       // A rail station whose timetable cannot be read: say so, rather than
       // an error or an empty board, which would read as "no trains".
       if (!(res.success && res.data) && window.TransitUtils?.isRailLineId?.(reqLineId)) {
-        if (listEl) listEl.innerHTML = `<p class="rail-departures-note">${this.esc(t('inspect.railError'))}</p>`;
+        if (listEl) listEl.innerHTML = `<p class="rail-departures-note">${this.esc(window.TransitUtils.t('inspect.railError'))}</p>`;
         if (countBadge) countBadge.textContent = '—';
         return;
       }
@@ -237,13 +236,12 @@
       if (!isCurrentInspect()) return;
       console.error('Stop departures fetch error:', e);
       if (!cachedEntry && listEl) {
-        listEl.innerHTML = `<div style="color:var(--danger); font-size:0.85rem;">${this.esc(t('inspect.fetchError'))}</div>`;
+        listEl.innerHTML = `<div style="color:var(--danger); font-size:0.85rem;">${this.esc(window.TransitUtils.t('inspect.fetchError'))}</div>`;
       }
     }
   },
 
   renderModalDepartures(data, stopId, currIndex, stopsList) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const listEl = document.getElementById('modal-departures-list');
     const countBadge = document.getElementById('modal-departures-count-badge');
     const mapsLink = document.getElementById('modal-maps-link');
@@ -252,14 +250,14 @@
     const deps = data?.departures || [];
     const stopObj = data?.stop || {};
 
-    if (countBadge) countBadge.textContent = t(deps.length === 1 ? 'dep.countOne' : 'dep.count', { n: deps.length });
+    if (countBadge) countBadge.textContent = window.TransitUtils.t(deps.length === 1 ? 'dep.countOne' : 'dep.count', { n: deps.length });
 
     if (mapsLink && stopObj.lat && stopObj.lon) {
       mapsLink.href = `https://www.google.com/maps/search/?api=1&query=${stopObj.lat},${stopObj.lon}`;
     }
 
     if (deps.length === 0) {
-      listEl.innerHTML = `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.5rem;">${this.esc(t('modal.none'))}</div>`;
+      listEl.innerHTML = `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.5rem;">${this.esc(window.TransitUtils.t('modal.none'))}</div>`;
       return;
     }
 
@@ -279,12 +277,12 @@
     if (alarmBtn && alarmBtnText) {
       const isAlarmActive = this.activeProximityAlarm && this.activeProximityAlarm.stopId === String(stopId);
       alarmBtn.classList.toggle('active', Boolean(isAlarmActive));
-      alarmBtnText.textContent = isAlarmActive ? t('modal.alarmOn') : t('modal.alarmOff');
+      alarmBtnText.textContent = isAlarmActive ? window.TransitUtils.t('modal.alarmOn') : window.TransitUtils.t('modal.alarmOff');
       alarmBtn.onclick = (e) => {
         e.preventDefault();
         this.toggleProximityAlarm({
           id: String(stopId),
-          name: currStop?.name || stopObj?.name || t('stop.fallbackName'),
+          name: currStop?.name || stopObj?.name || window.TransitUtils.t('stop.fallbackName'),
           lat: stopObj?.lat || currStop?.lat,
           lon: stopObj?.lon || currStop?.lon
         });
@@ -326,7 +324,6 @@
       const conns = Array.isArray(data?.connections) ? data.connections : [];
       if (conns.length === 0) return;
 
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       const visible = conns.slice(0, 12);
       const COLLAPSED_LIMIT = 3;
       const hasOverflow = visible.length > COLLAPSED_LIMIT;
@@ -336,7 +333,7 @@
       header.className = 'modal-hub-header';
       const heading = document.createElement('div');
       heading.className = 'modal-hub-heading';
-      heading.textContent = `⇄ ${t('modal.hubConnections')} (${conns.length})`;
+      heading.textContent = `⇄ ${window.TransitUtils.t('modal.hubConnections')} (${conns.length})`;
       header.appendChild(heading);
 
       if (hasOverflow) {

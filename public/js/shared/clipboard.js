@@ -8,15 +8,6 @@
   const shared = (global.__ArriboShared = global.__ArriboShared || {});
   const activeFeedback = new WeakMap();
 
-  const t = (key, vars, fallback) => {
-    if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
-      return global.ArriboI18n.t(key, vars);
-    }
-    return vars
-      ? fallback.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
-      : fallback;
-  };
-
   function resolveButton(btn) {
     if (!btn) return null;
     if (typeof btn === 'object') return btn;
@@ -45,7 +36,7 @@
     if (useHtml) {
       btnEl.innerHTML = opts.feedbackHtml ?? opts.html;
     } else {
-      btnEl.textContent = opts.feedbackText ?? opts.label ?? t('dades.copied', null, 'Copiat!');
+      btnEl.textContent = opts.feedbackText ?? opts.label ?? shared.t('dades.copied', null, 'Copiat!');
     }
 
     const timer = setTimeout(() => {
@@ -105,7 +96,7 @@
       if (options.announce) {
         const msg = typeof options.announce === 'string'
           ? options.announce
-          : (options.feedbackText ?? options.label ?? t('dades.copied', null, 'Copiat!'));
+          : (options.feedbackText ?? options.label ?? shared.t('dades.copied', null, 'Copiat!'));
         shared.announceStatus?.(msg, 'polite');
       }
       if (typeof options.onSuccess === 'function') options.onSuccess();
@@ -115,7 +106,7 @@
     if (typeof options.onFallback === 'function') {
       options.onFallback(str);
     } else if (typeof global.prompt === 'function') {
-      const promptMsg = options.promptLabel || options.promptMessage || t('app.sharePrompt', null, 'Copia aquest enllaç:');
+      const promptMsg = options.promptLabel || options.promptMessage || shared.t('app.sharePrompt', null, 'Copia aquest enllaç:');
       global.prompt(promptMsg, str);
     }
     return false;

@@ -22,16 +22,17 @@
       this.render();
     }
     t(key, vars, fallback) {
-      return global.ArriboI18n ? global.ArriboI18n.t(key, vars) : fallback;
+      return global.TransitUtils?.t
+        ? global.TransitUtils.t(key, vars, fallback)
+        : (global.ArriboI18n ? global.ArriboI18n.t(key, vars) : fallback);
     }
     render() {
       if (!this.root) return;
-      const esc = global.TransitUtils.esc;
       const keepChecked = Boolean(document.getElementById('journey-keep-time')?.checked);
-      const renameAria = esc(this.t('journey.renameAria', null, 'Canviar el nom'));
-      const removeAria = esc(this.t('journey.removeAria', null, 'Eliminar trajecte'));
-      const rows = (list, saved) => list.map(item => `<div class="journey-row"><button type="button" data-journey="${esc(item.id)}" data-saved="${saved}">${esc(item.label || `${item.from.name} → ${item.to.name}`)}</button>${saved ? `<button type="button" data-rename="${esc(item.id)}" aria-label="${renameAria}">✎</button><button type="button" data-remove="${esc(item.id)}" aria-label="${removeAria}">×</button>` : ''}</div>`).join('');
-      this.root.innerHTML = `<h2>${esc(this.t('journey.title', null, 'Els teus trajectes'))}</h2><p>${esc(this.t('journey.privacy', null, 'Desats només en aquest dispositiu; poden contenir ubicacions personals.'))}</p><button type="button" data-save>${esc(this.t('journey.save', null, 'Desar trajecte actual'))}</button><label><input type="checkbox" id="journey-keep-time"${keepChecked ? ' checked' : ''}> ${esc(this.t('journey.keepTime', null, 'Conservar data i hora'))}</label><button type="button" data-clear>${esc(this.t('journey.clearAll', null, 'Esborrar tot'))}</button><h3>${esc(this.t('journey.savedHeading', null, 'Desats'))}</h3>${rows(global.TransitJourneys.listSaved(), true)}<h3>${esc(this.t('journey.recentHeading', null, 'Recents'))}</h3>${rows(global.TransitJourneys.listRecent(), false)}`;
+      const renameAria = global.TransitUtils.esc(this.t('journey.renameAria', null, 'Canviar el nom'));
+      const removeAria = global.TransitUtils.esc(this.t('journey.removeAria', null, 'Eliminar trajecte'));
+      const rows = (list, saved) => list.map(item => `<div class="journey-row"><button type="button" data-journey="${global.TransitUtils.esc(item.id)}" data-saved="${saved}">${global.TransitUtils.esc(item.label || `${item.from.name} → ${item.to.name}`)}</button>${saved ? `<button type="button" data-rename="${global.TransitUtils.esc(item.id)}" aria-label="${renameAria}">✎</button><button type="button" data-remove="${global.TransitUtils.esc(item.id)}" aria-label="${removeAria}">×</button>` : ''}</div>`).join('');
+      this.root.innerHTML = `<h2>${global.TransitUtils.esc(this.t('journey.title', null, 'Els teus trajectes'))}</h2><p>${global.TransitUtils.esc(this.t('journey.privacy', null, 'Desats només en aquest dispositiu; poden contenir ubicacions personals.'))}</p><button type="button" data-save>${global.TransitUtils.esc(this.t('journey.save', null, 'Desar trajecte actual'))}</button><label><input type="checkbox" id="journey-keep-time"${keepChecked ? ' checked' : ''}> ${global.TransitUtils.esc(this.t('journey.keepTime', null, 'Conservar data i hora'))}</label><button type="button" data-clear>${global.TransitUtils.esc(this.t('journey.clearAll', null, 'Esborrar tot'))}</button><h3>${global.TransitUtils.esc(this.t('journey.savedHeading', null, 'Desats'))}</h3>${rows(global.TransitJourneys.listSaved(), true)}<h3>${global.TransitUtils.esc(this.t('journey.recentHeading', null, 'Recents'))}</h3>${rows(global.TransitJourneys.listRecent(), false)}`;
     }
     handle(event) {
       const button = event.target.closest('button');

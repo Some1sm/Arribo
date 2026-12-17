@@ -356,4 +356,233 @@ function createHarness() {
   console.log('PASS 5: shared line search matcher works across renderLandingLines and renderLinePicker with cityFilter precedence');
 }
 
-console.log('ALL TRANSITAPP SHARED HELPERS TESTS PASSED');
+// 6. Canonical window.TransitUtils.t with and without ArriboI18n
+{
+  const h = createHarness();
+  const tu = h.sandbox.window.TransitUtils;
+  assert.equal(typeof tu.t, 'function', 'TransitUtils must expose canonical t');
+  assert.equal(tu.t('stops.count', { n: 4 }, '{n} parades'), 'stops.count:n=4', 'TransitUtils.t delegates to ArriboI18n.t when available');
+
+  // Without ArriboI18n: fallback with interpolation, 0 values, empty fallback, and key fallback
+  const noI18nCtx = { window: null, document: { addEventListener() {} } };
+  noI18nCtx.window = noI18nCtx;
+  vm.createContext(noI18nCtx);
+  fl.loadSharedUtils(noI18nCtx);
+  const tFallback = noI18nCtx.TransitUtils.t;
+  assert.equal(tFallback('util.fresh.agoSec', { n: 0 }, 'fa {n} s'), 'fa 0 s', 'TransitUtils.t interpolates 0 in fallback');
+  assert.equal(tFallback('util.fresh.live', null, 'En directe'), 'En directe', 'TransitUtils.t returns fallback string without vars');
+  assert.equal(tFallback('custom.empty', null, ''), '', 'TransitUtils.t preserves empty-string fallback');
+  assert.equal(tFallback('timeline.dir1'), 'timeline.dir1', 'TransitUtils.t falls back to key when fallback is omitted');
+  assert.equal(tFallback('timeline.title', { code: 'L1' }), 'timeline.title', 'TransitUtils.t does not throw when vars provided without fallback');
+  console.log('PASS 6: TransitUtils.t handles ArriboI18n delegation, fallback interpolation, and missing fallback');
+}
+
+// 7. TransitUtils.formatSignedDelay and ObservatoriApp.prototype.formatSignedDelay delegation
+{
+  const obsCtx = {
+    console: { log() {}, warn() {}, error() {} },
+    document: {
+      documentElement: { setAttribute() {}, getAttribute() { return 'dark'; } },
+      addEventListener() {},
+      getElementById() { return null; },
+      querySelectorAll() { return []; }
+    },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    ArriboI18n: { lang: 'ca', t: (k) => k },
+    window: null
+  };
+  obsCtx.window = obsCtx;
+  vm.createContext(obsCtx);
+  fl.loadSharedUtils(obsCtx);
+  fl.runFilesInContext(['public/js/screens/observatori/obs-core.js'], obsCtx);
+  vm.runInContext('this.__ObservatoriApp = ObservatoriApp;', obsCtx);
+
+  const obs = Object.create(obsCtx.__ObservatoriApp.prototype);
+  assert.equal(obs.formatSignedDelay(null), '—');
+  assert.equal(obs.formatSignedDelay(-0), '0 min');
+  assert.equal(obs.formatSignedDelay(2.4, ' min', { fixed: 1, dec: true }), '+2,4 min');
+  obs.lang = () => 'en';
+  assert.equal(obs.formatSignedDelay(2.4, ' min', { fixed: 1, dec: true }), '+2.4 min');
+  assert.equal(obs.formatSignedDelay(-1.5, ' min', { fixed: 1, dec: true }), '-1.5 min');
+  console.log('PASS 7: ObservatoriApp.prototype.formatSignedDelay delegates to TransitUtils.formatSignedDelay');
+}
+
+// 8. TransitUtils.resolveDirection handles allDirections, secondaryStops, single-dir, and custom dirIds
+{
+  const h = createHarness();
+  const resolveDirection = h.sandbox.window.TransitUtils.resolveDirection;
+  assert.equal(typeof resolveDirection, 'function', 'TransitUtils must expose resolveDirection');
+
+  assert.equal(resolveDirection(null, 'both'), null, 'null lineData returns null');
+  assert.equal(resolveDirection({ direction: '1', stops: [{ id: 'A' }], secondaryStops: [{ id: 'B' }] }, '1'), null, 'single direction returns null');
+
+  const explicitDirs = [{ dirId: '0', name: 'A', stops: [] }, { dirId: '1', name: 'B', stops: [] }];
+  assert.equal(resolveDirection({ direction: 'both', allDirections: explicitDirs }, 'both'), explicitDirs, 'returns allDirections when >1 entries');
+
+  const synth = JSON.parse(JSON.stringify(resolveDirection({
+    direction: 'both',
+    directionName: 'Hospital',
+    stops: [{ id: 'S1' }],
+    secondaryStops: [{ id: 'S2' }]
+  }, 'both')));
+  assert.deepEqual(synth, [
+    { dirId: '1', name: 'Hospital', stops: [{ id: 'S1' }] },
+    { dirId: '0', name: 'timeline.dir2', stops: [{ id: 'S2' }] }
+  ], 'synthesizes default dirId 1/0 from secondaryStops');
+
+  const synthCustom = JSON.parse(JSON.stringify(resolveDirection({
+    stops: [{ id: 'S1' }],
+    secondaryStops: [{ id: 'S2' }]
+  }, 'both', { primaryDirId: '0', secondaryDirId: '1' })));
+  assert.deepEqual(synthCustom, [
+    { dirId: '0', name: 'timeline.dir1', stops: [{ id: 'S1' }] },
+    { dirId: '1', name: 'timeline.dir2', stops: [{ id: 'S2' }] }
+  ], 'supports custom primaryDirId/secondaryDirId');
+  console.log('PASS 8: TransitUtils.resolveDirection handles allDirections, secondaryStops, and custom dirIds');
+}
+
+// 9. TransitUtils.bindMapPopupHandlers binds shareLiveBus, extraHandler, and guards double binding
+{
+  const h = createHarness();
+  const bind = h.sandbox.window.TransitUtils.bindMapPopupHandlers;
+  assert.equal(typeof bind, 'function', 'TransitUtils must expose bindMapPopupHandlers');
+
+  const shareCalls = [];
+  const extraCalls = [];
+  h.sandbox.window.transitApp = {
+    shareLiveBus(v, l) { shareCalls.push([v, l]); }
+  };
+
+  let clickHandler = null;
+  let listenerCount = 0;
+  const root = {
+    addEventListener(type, fn) {
+      if (type === 'click') {
+        listenerCount++;
+        clickHandler = fn;
+      }
+    }
+  };
+  const popup = { getElement: () => root };
+
+  assert.equal(bind(popup, (ev) => extraCalls.push(ev.tag)), true, 'first bind returns true');
+  assert.equal(bind(popup, (ev) => extraCalls.push(ev.tag)), false, 'second bind is idempotent and returns false');
+  assert.equal(listenerCount, 1, 'click listener attached only once');
+
+  clickHandler({
+    tag: 'share',
+    target: {
+      closest(sel) {
+        return sel === '[data-share-vehicle]' ? { dataset: { shareVehicle: '2670', shareLine: 'L1' } } : null;
+      }
+    }
+  });
+  assert.deepEqual(shareCalls, [['2670', 'L1']], 'share click invokes transitApp.shareLiveBus');
+  assert.deepEqual(extraCalls, [], 'share click does not fall through to extraHandler');
+
+  clickHandler({
+    tag: 'other',
+    target: { closest: () => null }
+  });
+  assert.deepEqual(extraCalls, ['other'], 'non-share click delegates to extraHandler');
+  console.log('PASS 9: TransitUtils.bindMapPopupHandlers handles share clicks, extraHandler, and idempotent binding');
+}
+
+// 10. TransitUtils.initStaticPageShell wires theme toggle, PWA init, /api/lines, footer sources, and error callback
+async function testInitStaticPageShell() {
+  async function runShell(fetchImpl) {
+    let domReadyFn = null;
+    let pwaInits = 0;
+    const themeAttrs = [];
+    const footerEl = { id: 'footer-sources', textContent: '' };
+    const themeBtn = { id: 'btn-page-theme-toggle', addEventListener() {} };
+    const onLinesData = [];
+    const onLinesErrors = [];
+
+    const ctx = {
+      console: { log() {}, warn() {}, error() {} },
+      Promise,
+      Date,
+      Map,
+      Set,
+      WeakSet,
+      localStorage: { getItem: () => 'light', setItem() {}, removeItem() {} },
+      document: {
+        documentElement: {
+          setAttribute(k, v) { if (k === 'data-theme') themeAttrs.push(v); },
+          getAttribute() { return themeAttrs.at(-1) || 'dark'; }
+        },
+        getElementById(id) {
+          if (id === 'footer-sources') return footerEl;
+          if (id === 'btn-page-theme-toggle') return themeBtn;
+          return null;
+        },
+        querySelectorAll: () => [],
+        addEventListener(type, fn) { if (type === 'DOMContentLoaded') domReadyFn = fn; }
+      },
+      fetch: fetchImpl,
+      TransitPwa: { init() { pwaInits++; } },
+      window: null
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    fl.loadSharedUtils(ctx);
+    assert.equal(typeof ctx.TransitUtils.initStaticPageShell, 'function', 'TransitUtils must expose initStaticPageShell');
+
+    ctx.TransitUtils.initStaticPageShell({
+      onLines(data) { onLinesData.push(data); },
+      onLinesError(err) { onLinesErrors.push(err); }
+    });
+    assert.equal(typeof domReadyFn, 'function', 'initStaticPageShell registers DOMContentLoaded listener');
+    domReadyFn();
+    await new Promise((r) => setTimeout(r, 10));
+    return { pwaInits, themeAttrs, footerText: footerEl.textContent, onLinesData, onLinesErrors };
+  }
+
+  const okRes = await runShell(async () => ({
+    ok: true,
+    json: async () => ({ operators: [{ id: 'mataro' }, { id: 'fgc' }], lines: [] })
+  }));
+  assert.equal(okRes.pwaInits, 1, 'initStaticPageShell calls TransitPwa.init()');
+  assert.equal(okRes.themeAttrs.at(-1), 'light', 'initStaticPageShell initializes theme toggle');
+  assert.equal(okRes.onLinesData.length, 1, 'initStaticPageShell calls onLines with payload');
+  assert.ok(okRes.footerText.includes('(2)'), 'initStaticPageShell renders footer sources count');
+  assert.equal(okRes.onLinesErrors.length, 0, 'successful load does not call onLinesError');
+
+  const errRes = await runShell(async () => ({ ok: false, status: 503 }));
+  assert.equal(errRes.onLinesData.length, 0, 'failed load does not call onLines');
+  assert.equal(errRes.onLinesErrors.length, 1, 'failed load calls onLinesError');
+  console.log('PASS 10: TransitUtils.initStaticPageShell wires theme, PWA, lines load, footer sources, and error handling');
+}
+
+// 11. Static regression check: zero duplicate `const t` translation wrappers or `const esc` wrappers in public/js/
+{
+  const jsFiles = fl.listJsFiles();
+  const dupT = [];
+  const dupEsc = [];
+  for (const rel of jsFiles) {
+    const src = fl.read(rel);
+    const lines = src.split('\n');
+    lines.forEach((line, idx) => {
+      if (/\bconst\s+t\s*=\s*\([^)]*\)\s*=>\s*(?:\{\s*$|[^\n]*(?:ArriboI18n|i18n))/.test(line)) {
+        // Allow only the specialized operator/bus suffix resolver in line-alerts.js if present
+        if (!(rel === 'public/js/screens/main/line-alerts.js' && /const\s+t\s*=\s*\(k,\s*v\)\s*=>\s*\{/.test(line))) {
+          dupT.push(`${rel}:${idx + 1}`);
+        }
+      }
+      if (/\bconst\s+esc\s*=\s*(?:(?:\(\w+\)\s*=>\s*)?(?:window|global)\.TransitUtils\.esc)/.test(line)) {
+        dupEsc.push(`${rel}:${idx + 1}`);
+      }
+    });
+  }
+  assert.deepEqual(dupT, [], `Duplicate const t translation wrappers found in public/js/: ${dupT.join(', ')}`);
+  assert.deepEqual(dupEsc, [], `Duplicate const esc wrappers found in public/js/: ${dupEsc.join(', ')}`);
+  console.log('PASS 11: zero duplicate const t or const esc wrappers remain across public/js/');
+}
+
+testInitStaticPageShell().then(() => {
+  console.log('ALL TRANSITAPP SHARED HELPERS TESTS PASSED');
+}).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

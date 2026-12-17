@@ -7,15 +7,6 @@
 
   const shared = (global.__ArriboShared = global.__ArriboShared || {});
 
-  const t = (key, vars, fallback) => {
-    if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
-      return global.ArriboI18n.t(key, vars);
-    }
-    return vars
-      ? fallback.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
-      : fallback;
-  };
-
   function escapeHtml(value) {
     if (typeof shared.esc === 'function') return shared.esc(value);
     if (value === null || value === undefined) return '';
@@ -28,14 +19,14 @@
   }
 
   function renderLoadingState(message, opts = {}) {
-    const text = message || t('common.loading', null, 'Carregant...');
+    const text = message || shared.t('common.loading', null, 'Carregant...');
     const extraClass = opts?.className ? ` ${escapeHtml(opts.className)}` : '';
     return `<div class="status-view status-view-loading${extraClass}" role="status" aria-live="polite" style="text-align:center; padding:2rem 1.5rem; color:var(--text-muted);"><span class="loading-spinner-inline" aria-hidden="true"></span> <span>${escapeHtml(text)}</span></div>`;
   }
 
   function buildRetryButton(retryAttrs) {
     if (!retryAttrs) return '';
-    const defaultLabel = t('common.retry', null, 'Torna-ho a provar');
+    const defaultLabel = shared.t('common.retry', null, 'Torna-ho a provar');
     if (typeof retryAttrs === 'string') {
       const trimmed = retryAttrs.trim();
       if (!trimmed) return '';
@@ -61,7 +52,7 @@
 
   function renderErrorState(message, retryAttrs = null) {
     const isObj = message && typeof message === 'object';
-    const title = isObj ? (message.title || '') : (message || t('common.error', null, 'No s’han pogut carregar les dades.'));
+    const title = isObj ? (message.title || '') : (message || shared.t('common.error', null, 'No s’han pogut carregar les dades.'));
     const detail = isObj && message.detail ? `<p style="font-size:0.82rem; margin:0 0 1.25rem 0; line-height:1.45;">${escapeHtml(message.detail)}</p>` : '';
     const icon = isObj && message.icon ? `<div style="font-size:2rem; margin-bottom:0.6rem;" aria-hidden="true">${escapeHtml(message.icon)}</div>` : '';
     const retryBtn = buildRetryButton(retryAttrs);

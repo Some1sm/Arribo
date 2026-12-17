@@ -178,7 +178,6 @@
   },
 
   updateNetworkMapBadge() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const badge = document.getElementById('network-map-fleet-badge');
     if (!badge || !this.networkMap) return;
     const { live, estimated, total } = this.networkMap.fleetCounts();
@@ -191,22 +190,22 @@
     // "fix" is what made a 5-bus fleet read "6 en servei" (see AGENTS.md §3).
     const trains = this.networkMap.trainCounts();
     const trainText = trains.total > 0
-      ? ` · ${t(trains.total === 1 ? 'netMap.trainOne' : 'netMap.trainMany', { n: trains.total })}${trains.inView ? t('netMap.inView') : ''}${trains.stale > 0 ? t('netMap.staleCount', { n: trains.stale }) : ''}`
+      ? ` · ${window.TransitUtils.t(trains.total === 1 ? 'netMap.trainOne' : 'netMap.trainMany', { n: trains.total })}${trains.inView ? window.TransitUtils.t('netMap.inView') : ''}${trains.stale > 0 ? window.TransitUtils.t('netMap.staleCount', { n: trains.stale }) : ''}`
       : '';
     const fullEl = document.getElementById('network-map-fleet-full');
     const compact = document.getElementById('network-map-fleet-compact');
     const pill = document.getElementById('network-map-fleet-pill');
     if (total === 0) {
-      const full = `${scope}${t('netMap.noBusesNow')}${trainText}`;
+      const full = `${scope}${window.TransitUtils.t('netMap.noBusesNow')}${trainText}`;
       badge.textContent = full;
       if (fullEl) fullEl.textContent = full;
-      if (compact) compact.textContent = `${scope}${t('netMap.noBusesNow')}`;
+      if (compact) compact.textContent = `${scope}${window.TransitUtils.t('netMap.noBusesNow')}`;
       if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
       return;
     }
     const busText = estimated > 0
-      ? t('netMap.busesSplit', { total, live, estimated })
-      : t('netMap.busesLive', { total, live });
+      ? window.TransitUtils.t('netMap.busesSplit', { total, live, estimated })
+      : window.TransitUtils.t('netMap.busesLive', { total, live });
     const full = scope + busText + trainText;
     badge.textContent = full;
     if (fullEl) fullEl.textContent = full;
@@ -247,7 +246,6 @@
   },
 
   renderNetworkTrainToggle() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const map = this.networkMap;
     this.renderNetworkMapFilter();
     const busBtn = document.getElementById('network-map-bus-routes-toggle');
@@ -256,7 +254,7 @@
       const shown = Boolean(map.allBusRoutesShown);
       busBtn.setAttribute('aria-pressed', String(shown));
       busBtn.classList.toggle('active', shown);
-      busBtn.textContent = shown ? t('netMap.hideBusRoutes') : t('netMap.showBusRoutes');
+      busBtn.textContent = shown ? window.TransitUtils.t('netMap.hideBusRoutes') : window.TransitUtils.t('netMap.showBusRoutes');
       if (!busBtn.dataset.bound) {
         busBtn.dataset.bound = '1';
         busBtn.addEventListener('click', () => {
@@ -266,7 +264,7 @@
       }
     }
     if (helpBtn) {
-      const tip = t('netMap.busRoutesHelp');
+      const tip = window.TransitUtils.t('netMap.busRoutesHelp');
       helpBtn.removeAttribute('title');
       helpBtn.setAttribute('aria-label', tip);
       helpBtn.setAttribute('data-tooltip', tip);
@@ -377,19 +375,17 @@
   syncNetworkMapFilterOpsToggleAll(state, searchInput) {
     const toggleBtn = document.getElementById('network-map-filter-ops-toggle-all');
     if (!toggleBtn) return;
-    const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : (fb || k));
     const q = String(searchInput?.value || '').trim().toLowerCase();
     const catalog = this.getNetworkMapFilterCatalog();
     const opsList = q ? catalog.ops.filter(o => o.nameLower.includes(q) || o.idLower.includes(q)) : catalog.ops;
     const allSelected = opsList.length > 0 && opsList.every(o => !state.hiddenOps.has(o.id));
     toggleBtn.dataset.action = allSelected ? 'deselect' : 'select';
     toggleBtn.textContent = allSelected
-      ? t('netMap.deselectAll', null, 'Desseleccionar-ho tot')
-      : t('netMap.selectAll', null, 'Seleccionar-ho tot');
+      ? window.TransitUtils.t('netMap.deselectAll', null, 'Desseleccionar-ho tot')
+      : window.TransitUtils.t('netMap.selectAll', null, 'Seleccionar-ho tot');
   },
 
   renderNetworkMapFilter() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const wrap = document.getElementById('network-map-filter-wrap');
     const btn = document.getElementById('network-map-filter-btn');
     const countEl = document.getElementById('network-map-filter-count');
@@ -489,10 +485,10 @@
 
     if (!menu.hidden) {
       if (!this.syncNetworkMapFilterCheckboxes(state, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput)) {
-        this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+        this.renderNetworkMapFilterBody(window.TransitUtils.t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
       }
     } else if (!modesEl.hasChildNodes()) {
-      this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+      this.renderNetworkMapFilterBody(window.TransitUtils.t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
     }
   },
 
@@ -547,7 +543,7 @@
 
   renderNetworkMapFilterBody(tArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
     this._cancelNetworkMapFilterSearchTimer();
-    const t = tArg || ((k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k));
+    const tr = typeof tArg === 'function' ? tArg : window.TransitUtils.t;
     const modesEl = modesArg || document.getElementById('network-map-filter-modes');
     const opsEl = opsArg || document.getElementById('network-map-filter-ops');
     const linesEl = linesArg || document.getElementById('network-map-filter-lines');
@@ -563,10 +559,10 @@
     const catalog = this.getNetworkMapFilterCatalog();
 
     const modeDefs = [
-      { id: 'bus', label: t('netMap.modeBus', null, 'Bus') },
-      { id: 'rail', label: t('netMap.modeRail', null, 'Tren') },
-      { id: 'metro', label: t('netMap.modeMetro', null, 'Metro') },
-      { id: 'tram', label: t('netMap.modeTram', null, 'Tramvia') }
+      { id: 'bus', label: tr('netMap.modeBus', null, 'Bus') },
+      { id: 'rail', label: tr('netMap.modeRail', null, 'Tren') },
+      { id: 'metro', label: tr('netMap.modeMetro', null, 'Metro') },
+      { id: 'tram', label: tr('netMap.modeTram', null, 'Tramvia') }
     ].filter(m => !q || m.label.toLowerCase().includes(q) || m.id.includes(q));
     modesSec.hidden = modeDefs.length === 0;
     modesEl.innerHTML = modeDefs.map(m => {

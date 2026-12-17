@@ -353,10 +353,6 @@ async function testSources() {
       console,
       document: dom.doc,
       fetch: fetchImpl,
-      TransitUtils: {
-        esc: (v) => String(v ?? ''),
-        announceStatus(msg, priority) { announcements.push({ msg, priority }); }
-      },
       ArriboI18n: {
         t(key, vars) {
           const dict = {
@@ -376,6 +372,11 @@ async function testSources() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
+    fl.loadSharedUtils(sandbox);
+    sandbox.TransitUtils = Object.freeze({
+      ...sandbox.TransitUtils,
+      announceStatus(msg, priority) { announcements.push({ msg, priority }); }
+    });
     fl.runFilesInContext([fl.SOURCES_FILE], sandbox);
     dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
     await new Promise((r) => setTimeout(r, 15));
@@ -419,6 +420,7 @@ async function testZonePreview() {
     clearTimeout,
     TransitUtils: {
       esc: (v) => String(v ?? ''),
+      t: (k, v, fb) => (sandbox.ArriboI18n ? sandbox.ArriboI18n.t(k, v) : (fb ?? k)),
       announceStatus(msg, priority) { announcements.push({ msg, priority }); }
     },
     ArriboI18n: {
