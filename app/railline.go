@@ -594,7 +594,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		// gencat_bus stop departure query when available, or return an empty HTTP
 		// 200 payload with operator attribution instead of failing with HTTP 500.
 		if prof := op.Profiles[code]; prof != nil && (s.historyQueryFn != nil || s.bridge != nil) {
-			if gbCode, gbProf, found := findGencatBusScheduleMatch(code, prof); found {
+			if gbCode, gbProf, found := findGencatBusScheduleMatch(info.ID, code, prof); found {
 				if gbStop, ok := findNearestProfileStop(gbProf, stop, 0.5); ok {
 					if data, err := s.historyQuery(reqCtx, "getRailDepartures", O("agencyId", gencatBusAgencyID, "code", gbCode, "stopId", gbStop.ID, "direction", ""), 8000); err == nil {
 						sched, _ := field(data, "departures").([]any)
