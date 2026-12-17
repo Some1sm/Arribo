@@ -1273,7 +1273,7 @@ function findRuleBody(scope, selector) {
 }
 
 function testDesktopLegendCssGating() {
-  const baseCss = fl.bundleCss('public/css/base.css').replace(/\r\n/g, '\n');
+  const baseCss = (fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css')).replace(/\r\n/g, '\n');
   const blocks = extractMediaBlocks(baseCss, '(min-width: 960px)');
   assert.ok(blocks.length > 0, 'public/css/base.css contains @media (min-width: 960px) block(s)');
   const desktopCss = blocks.join('\n');

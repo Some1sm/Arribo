@@ -639,7 +639,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
 // 6. Hoisted Filter modal (#network-map-filter-modal), capture-phase Escape, and OverlayCoordinator
 {
   const indexHtml = read('public/index.html');
-  const css = fl.bundleCss('public/css/base.css');
+  const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
   // Structural assertions: hoisted out of #network-map-filter-wrap directly under <body>
   const wrapStart = indexHtml.indexOf('id="network-map-filter-wrap"');

@@ -28,6 +28,7 @@ const EXPECTED_HOME_SHELL = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   `/css/base.css?v=${swVer}`,
+  `/css/index.css?v=${swVer}`,
   ...[
     ...fl.SHARED_UTILS_FILES,
     fl.I18N_LOCALE_FILE('ca'),

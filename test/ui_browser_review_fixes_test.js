@@ -183,7 +183,8 @@ function testStopListViewControlsAndCss() {
   assert.ok(schematicCss.includes('scroll-margin-top:'), 'stop-view controls must set scroll-margin-top to avoid sticky header occlusion');
   assert.ok(schematicCss.includes('.btn-stops-view-mode > span') && schematicCss.includes('pointer-events: none'), 'inner span must not intercept hit-testing');
   assert.ok(schematicCss.includes('.btn-stops-view-mode:active'), 'stop-view controls must define active pressed styling');
-  assert.ok(schematicCss.includes('.connection-banner[hidden]'), 'connection-banner[hidden] must force display: none');
+  const noticesCss = fs.readFileSync(path.join(ROOT, 'public/css/components/notices.css'), 'utf8');
+  assert.ok(noticesCss.includes('.connection-banner[hidden]'), 'connection-banner[hidden] must force display: none');
 
   const responsiveCss = fs.readFileSync(path.join(ROOT, 'public/css/screens/responsive.css'), 'utf8');
   assert.ok(responsiveCss.includes('min-height: 40px'), 'mobile stop-view buttons must have touch-friendly min-height');

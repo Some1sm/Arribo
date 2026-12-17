@@ -1,0 +1,420 @@
+/* Trip group rows inside the run table. */
+.drilldown-samples-table tbody tr.drilldown-trip-row th {
+  padding: 0.5rem 0.6rem 0.4rem;
+  background: var(--bg-surface-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.drilldown-samples-table tbody tr.drilldown-trip-row:not(:first-child) th {
+  border-top: 1px solid var(--border-subtle);
+}
+.drilldown-trip-name {
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-right: 0.5rem;
+}
+.drilldown-trip-meta {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.drilldown-trip-join {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.74rem;
+  color: var(--accent-warning);
+}
+.drilldown-samples-table tbody tr.is-clicked td {
+  background: color-mix(in srgb, var(--brand-primary, #38bdf8) 12%, transparent);
+  color: var(--text-primary);
+}
+/* Where the delay came from: the last stop without delay and the rises. */
+.drilldown-callout.drilldown-origin {
+  border-color: color-mix(in srgb, var(--accent-regulating) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-regulating) 7%, var(--bg-surface));
+}
+.drilldown-callout.drilldown-origin > strong:first-child { color: var(--accent-regulating); }
+.drilldown-callout .drilldown-jump { display: block; margin-top: 0.45rem; }
+.drilldown-growth {
+  margin-left: 0.25rem;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--accent-danger);
+  white-space: nowrap;
+}
+.drilldown-samples-table tbody tr.is-origin-start td {
+  background: color-mix(in srgb, var(--accent-live) 10%, transparent);
+}
+.drilldown-origin-tag {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent-live) 20%, transparent);
+  color: var(--text-primary);
+}
+.drilldown-clicked-tag {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--brand-primary, #38bdf8) 20%, transparent);
+  color: var(--text-primary);
+}
+
+/* Evidence facts: label above value, so the narrow column never squeezes text. */
+.drilldown-facts {
+  margin: 0;
+  display: grid;
+  gap: 0.8rem;
+}
+.drilldown-fact dt {
+  margin-bottom: 0.15rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.drilldown-fact dd {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.drilldown-fact-note {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.drilldown-bus-chip {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.76rem;
+  color: var(--text-primary);
+}
+
+/* A narrow panel keeps the three columns that tell the story. */
+@container drilldown (max-width: 560px) {
+  .drilldown-samples-table thead th:nth-child(4),
+  .drilldown-samples-table thead th:nth-child(5),
+  .drilldown-samples-table td.drilldown-cell-times,
+  .drilldown-samples-table td.drilldown-cell-src { display: none; }
+  .drilldown-samples-table thead th:nth-child(1) { width: 22%; }
+  .drilldown-samples-table thead th:nth-child(2) { width: 26%; }
+  .drilldown-samples-table thead th:nth-child(3) { width: 52%; }
+}
+
+/* ── Drill-down → Expedicions & Trajectòries cross-link ─────────────── */
+.drilldown-trip-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--brand-primary, #38bdf8);
+  border-radius: 8px;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.8rem;
+}
+
+.drilldown-trip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.drilldown-trip-label {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+}
+
+.drilldown-trip-meta {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.drilldown-trip-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  background: var(--bg-elevated);
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.55rem;
+}
+
+.drilldown-trip-outcome {
+  margin: 0 0 var(--space-2);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.edge-cases {
+  margin-top: var(--space-8);
+  border-top: 2px dashed var(--border-subtle);
+  padding-top: var(--space-6);
+}
+
+.edge-cases-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.edge-cases-head h4 {
+  margin: 0 0 var(--space-1);
+  font-size: 1.05rem;
+  color: var(--text-primary);
+}
+
+.edge-cases-note {
+  margin: 0;
+  max-width: 760px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.edge-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.edge-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.edge-when,
+.edge-delay {
+  white-space: nowrap;
+}
+
+.edge-gps {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.edge-signal {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.edge-signal-lost {
+  color: var(--accent-warning);
+  font-weight: 700;
+}
+
+.edge-signal-kept {
+  color: var(--accent-live);
+  font-weight: 700;
+}
+
+.edge-gps.has-gps {
+  color: var(--accent-live);
+  font-weight: 700;
+}
+
+.trajectory-note {
+  margin-top: var(--space-2);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--accent-warning);
+}
+
+.drilldown-trip-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 0.15rem 0.45rem;
+  border-radius: 5px;
+}
+
+.drilldown-trip-stop.is-recovered {
+  opacity: 0.7;
+}
+
+.drilldown-trip-delay {
+  font-weight: 700;
+  font-size: 0.7rem;
+}
+.drilldown-trip-delay.is-high { color: #ef4444; }
+.drilldown-trip-delay.is-mid  { color: #f59e0b; }
+.drilldown-trip-delay.is-recovered { color: var(--status-live); }
+
+.drilldown-trip-arrow {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.trip-trajectory-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+  background: var(--bg-elevated);
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.78rem;
+}
+
+.incident-badge-maintenance {
+  background: rgba(234, 179, 8, 0.16);
+  color: #eab308;
+  border: 1px solid rgba(234, 179, 8, 0.35);
+}
+
+.incident-badge-traffic {
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  border: 1px solid var(--status-scheduled);
+}
+
+.incident-badge-layover {
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
+}
+
+/* Bus ID Telematic Badge */
+.bus-id-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.4rem;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.stop-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  color: var(--text-primary);
+}
+
+.stop-node {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.stop-node.recovered {
+  background: var(--accent-live);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+}
+
+.stop-node.delayed {
+  background: var(--accent-warning);
+}
+
+.stop-node.critical {
+  background: var(--accent-danger);
+}
+
+.step-arrow {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+
+.delay-chip {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.08rem 0.35rem;
+  border-radius: var(--radius-xs);
+}
+
+.delay-chip.delay-low {
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--accent-live);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.delay-chip.delay-mid {
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--accent-warning);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.delay-chip.delay-high {
+  background: rgba(244, 63, 94, 0.15);
+  color: var(--accent-danger);
+  border: 1px solid rgba(244, 63, 94, 0.3);
+}
+
+.signal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-xs);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.signal-badge.gps {
+  background: var(--status-live-tint);
+  color: var(--status-live);
+  border: 1px solid var(--status-live);
+}
+
+.signal-badge.estimated {
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
+}
+
+.signal-badge .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}

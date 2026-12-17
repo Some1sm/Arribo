@@ -105,7 +105,7 @@ function read(rel) {
 }
 
 function readAllCss() {
-  return ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css']
+  return ['public/css/base.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css']
     .map(bundleCss)
     .join('\n');
 }

@@ -25,7 +25,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
-const css = fl.bundleCss('public/css/base.css').replace(/\r\n/g, '\n');
+const css = (fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css')).replace(/\r\n/g, '\n');
 const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
 
 const mediaBlock = (query) => {

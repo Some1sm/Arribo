@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v229';
+const CACHE_NAME = 'arribo-mataro-cache-v230';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.229';
+const VERSION = '9.4.230';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
@@ -11,6 +11,7 @@ const STATIC_SHELL_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   `/css/base.css?v=${VERSION}`,
+  `/css/index.css?v=${VERSION}`,
   ...[
     'shared/formatters',
     'shared/fetchCache',
