@@ -1782,20 +1782,7 @@ func (s *Server) hLines(q *xreq, res *xres) error {
 	}
 	catKey, _ := railRoutesCatalogKey(lineOperators())
 	key := fmt.Sprintf("m:%d|%s", len(lines), catKey)
-	now := time.Now()
-
-	linesCache.mu.RLock()
-	if (linesCache.gz != nil || linesCache.raw != nil) && linesCache.key == key && now.Sub(linesCache.at) <= linesCacheTTL {
-		raw, gz, eRaw, eGz := linesCache.raw, linesCache.gz, linesCache.etagRaw, linesCache.etagGz
-		linesCache.mu.RUnlock()
-		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 60)
-		return nil
-	}
-	linesCache.mu.RUnlock()
-
-	var raw, gz []byte
-	var eRaw, eGz string
-	build := func() {
+	linesCache.serve(s, q, res, key, linesCacheTTL, 60, func() []byte {
 		out := make([]any, 0, len(lines))
 		for _, x := range lines {
 			if l, ok := x.(*Obj); ok {
@@ -1807,30 +1794,8 @@ func (s *Server) hLines(q *xreq, res *xres) error {
 			out = append(out, railLines...)
 			ops = append(ops, railOps...)
 		}
-		raw = toJSON(O("success", true, "count", float64(len(out)), "lines", out, "operators", ops))
-		gz = gzipBytes(raw)
-		eRaw = weakETagBytes(raw)
-		eGz = weakETagBytes(gz)
-	}
-	if s != nil && s.w != nil {
-		s.w.await(build)
-	} else {
-		build()
-	}
-	storedRaw := raw
-	if len(gz) > 0 {
-		storedRaw = nil
-	}
-	linesCache.mu.Lock()
-	linesCache.key = key
-	linesCache.at = now
-	linesCache.raw = storedRaw
-	linesCache.gz = gz
-	linesCache.etagRaw = eRaw
-	linesCache.etagGz = eGz
-	linesCache.mu.Unlock()
-
-	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 60)
+		return toJSON(O("success", true, "count", float64(len(out)), "lines", out, "operators", ops))
+	})
 	return nil
 }
 
