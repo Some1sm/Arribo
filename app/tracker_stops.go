@@ -107,14 +107,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				}
 			}
 			if len(live) == 0 {
-				var mataro []any
-				for _, x := range t.w.fr.getLineVehicles("L" + lID) {
-					v := asObj(x)
-					if strings.Contains(jsString(or(v.Get("agency"), "")), "Mataró") || jsString(v.Get("lineId")) == lID {
-						mataro = append(mataro, v)
-					}
-				}
-				if len(mataro) > 0 {
+				if mataro := t.mataroFlightRecorderVehicles(lID); len(mataro) > 0 {
 					live = mataro
 				} else {
 					for _, k := range t.vehicleHistory.Keys() {
