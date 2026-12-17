@@ -286,13 +286,8 @@ func movInferPriorSched(sched []string, expected, now time.Time) (time.Time, boo
 	locNow := now.In(madrid)
 	var times []time.Time
 	for _, s := range sched {
-		m := reMovHora.FindStringSubmatch(s)
-		if m == nil {
-			continue
-		}
-		hh, _ := strconv.Atoi(m[1])
-		mm, _ := strconv.Atoi(m[2])
-		if hh > 23 || mm > 59 {
+		hh, mm, ok := parseMovHora(s)
+		if !ok {
 			continue
 		}
 		cand := time.Date(locNow.Year(), locNow.Month(), locNow.Day(), hh, mm, 0, 0, madrid)
@@ -489,6 +484,34 @@ func movTheoDep(destTitle any, dirStr string, at, now time.Time) *Obj {
 	)
 }
 
+func movLiveDep(destTitle any, dirStr string, at time.Time, left, age float64, sTime, aIso, dMins any, dStatus, dBadge, dSource string, accAny any) *Obj {
+	depObj := O(
+		"tripId", nil,
+		"vehicleId", nil,
+		"destination", destTitle,
+		"direction", dirStr,
+		"departureTime", at.In(madrid).Format("15:04"),
+		"scheduledTime", sTime,
+		"aimedIso", aIso,
+		"expectedIso", isoString(at.UnixMilli()),
+		"minutesAway", math.Floor(left/60),
+		"delayMins", dMins,
+		"delayMinutes", dMins,
+		"delayStatus", dStatus,
+		"delayBadgeText", dBadge,
+		"delaySource", dSource,
+		"isRealTime", true,
+		"isEstimated", false,
+		"isTheoretical", false,
+		"isCancelled", false,
+		"predictionAgeSec", math.Round(age),
+	)
+	if accAny != nil {
+		depObj.Set("accessible", accAny)
+	}
+	return depObj
+}
+
 // movBuildLiveAndSchedDeps merges live real-time predictions and scheduled
 // departures for one line at a stop. Live departures run first so any
 // scheduled slot claimed by a late/early live bus (e.g. 16:55 bus running at
@@ -539,31 +562,7 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 			if idx < len(e.Accessible) && e.Accessible[idx] != nil {
 				accAny = *e.Accessible[idx]
 			}
-			depObj := O(
-				"tripId", nil,
-				"vehicleId", nil,
-				"destination", destTitle,
-				"direction", dirStr,
-				"departureTime", at.In(madrid).Format("15:04"),
-				"scheduledTime", sTime,
-				"aimedIso", aIso,
-				"expectedIso", isoString(at.UnixMilli()),
-				"minutesAway", math.Floor(left/60),
-				"delayMins", dMins,
-				"delayMinutes", dMins,
-				"delayStatus", dStatus,
-				"delayBadgeText", dBadge,
-				"delaySource", dSource,
-				"isRealTime", true,
-				"isEstimated", false,
-				"isTheoretical", false,
-				"isCancelled", false,
-				"predictionAgeSec", math.Round(age),
-			)
-			if accAny != nil {
-				depObj.Set("accessible", accAny)
-			}
-			deps = append(deps, depObj)
+			deps = append(deps, movLiveDep(destTitle, dirStr, at, left, age, sTime, aIso, dMins, dStatus, dBadge, dSource, accAny))
 		}
 		prevKeyClaimed = append(prevKeyClaimed, curKeyClaimed...)
 	}
@@ -666,27 +665,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 							} else {
 								claimed = append(claimed, movClaimed{dir: dirStr, at: at})
 							}
-							lineDeps = append(lineDeps, O(
-								"tripId", nil,
-								"vehicleId", nil,
-								"destination", strOrNil(movCleanDest(rt.Dest, &rt)),
-								"direction", dirStr,
-								"departureTime", at.In(madrid).Format("15:04"),
-								"scheduledTime", sTime,
-								"aimedIso", aIso,
-								"expectedIso", isoString(at.UnixMilli()),
-								"minutesAway", math.Floor(left/60),
-								"delayMins", dMins,
-								"delayMinutes", dMins,
-								"delayStatus", dStatus,
-								"delayBadgeText", dBadge,
-								"delaySource", dSource,
-								"isRealTime", true,
-								"isEstimated", false,
-								"isTheoretical", false,
-								"isCancelled", false,
-								"predictionAgeSec", math.Round(age),
-							))
+							lineDeps = append(lineDeps, movLiveDep(strOrNil(movCleanDest(rt.Dest, &rt)), dirStr, at, left, age, sTime, aIso, dMins, dStatus, dBadge, dSource, nil))
 						}
 					}
 				}

@@ -1165,3 +1165,539 @@ func TestGtfsImport_EmptyStoredEntryAndZeroCompressedGuard(t *testing.T) {
 		t.Error("zero compressed size above min threshold must trigger compression ratio limit")
 	}
 }
+
+type failOnNthErrCtx struct {
+	context.Context
+	failAt int
+	calls  int
+}
+
+func (c *failOnNthErrCtx) Err() error {
+	c.calls++
+	if c.calls >= c.failAt {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+
+	// 1. routeFilter matching (agency + route clauses), parent_station preservation,
+	//    HTTP validators metadata, and __MACOSX / ._ zip entry skipping.
+	t.Run("routeFilter_and_macosx_skip", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "route_filter.zip")
+		outDB := filepath.Join(tmpDir, "route_filter.db")
+
+		feed := baseValidFeed()
+		feed["agency.txt"] = "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"VFP_1,Vilafranca Bus,http://example.com,Europe/Madrid\n" +
+			"TEI_1,TEISA,http://example.com,Europe/Madrid\n" +
+			"OTH_1,Other Op,http://example.com,Europe/Madrid\n"
+		feed["routes.txt"] = "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R_VFP,VFP_1,L1,Vilafranca L1,3\n" +
+			"TEI_1648,TEI_1,L2,Banyoles L2,3\n" +
+			"R_DROP,OTH_1,L9,Dropped Line,3\n"
+		feed["stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"P_HUB,Central Hub,41.346,1.697,1,\n" +
+			"ST_VFP,Platform 1,41.346,1.697,0,P_HUB\n" +
+			"ST_TEI,Banyoles Stop,42.119,2.766,0,\n" +
+			"ST_DROP,Unused Stop,41.100,1.100,0,\n"
+		feed["trips.txt"] = "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R_VFP,S1,T_VFP,Hub,0,SH_VFP\n" +
+			"TEI_1648,S1,T_TEI,Banyoles,0,\n" +
+			"R_DROP,S1,T_DROP,Nowhere,0,SH_DROP\n"
+		feed["stop_times.txt"] = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_VFP,08:00:00,08:00:00,ST_VFP,1\n" +
+			"T_VFP,08:10:00,08:10:00,ST_TEI,2\n" +
+			"T_TEI,09:00:00,09:00:00,ST_TEI,1\n" +
+			"T_DROP,10:00:00,10:00:00,ST_DROP,1\n"
+		feed["shapes.txt"] = "shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\n" +
+			"SH_VFP,1,41.346,1.697\n" +
+			"SH_DROP,1,41.100,1.100\n"
+		// Add __MACOSX and AppleDouble ._ decoy entries that must be skipped by findZipFile.
+		feed["__MACOSX/._stops.txt"] = "corrupt binary junk"
+		feed["__MACOSX/stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon\nBAD,Bad,0,0\n"
+		feed["._routes.txt"] = "corrupt appledouble"
+
+		writeTestZip(t, zipPath, feed)
+
+		// Verify findZipFile skips __MACOSX and ._ entries directly.
+		zr, err := zip.OpenReader(zipPath)
+		if err != nil {
+			t.Fatalf("open zip: %v", err)
+		}
+		if got := findZipFile(&zr.Reader, "stops.txt"); got == nil || got.Name != "stops.txt" {
+			zr.Close()
+			t.Fatalf("findZipFile(stops.txt) = %v, want stops.txt", got)
+		}
+		if got := findZipFile(&zr.Reader, "._routes.txt"); got != nil {
+			zr.Close()
+			t.Fatalf("findZipFile(._routes.txt) = %v, want nil", got)
+		}
+		zr.Close()
+
+		filterSpec := "agency:VFP_;route:TEI_1648"
+		err = importGTFSContextWithMeta(
+			context.Background(),
+			"test_filtered",
+			zipPath,
+			outDB,
+			nil,
+			"",
+			filterSpec,
+			defaultGTFSZipLimits,
+			gtfsHTTPValidators{ETag: `"etag-123"`, LastModified: "Wed, 01 Apr 2026 00:00:00 GMT"},
+		)
+		if err != nil {
+			t.Fatalf("importGTFSContextWithMeta: %v", err)
+		}
+
+		db, err := sql.Open("sqlite", outDB)
+		if err != nil {
+			t.Fatalf("open outDB: %v", err)
+		}
+		defer db.Close()
+
+		assertCount := func(query string, want int) {
+			t.Helper()
+			var got int
+			if err := db.QueryRow(query).Scan(&got); err != nil {
+				t.Fatalf("query %q: %v", query, err)
+			}
+			if got != want {
+				t.Errorf("query %q = %d, want %d", query, got, want)
+			}
+		}
+		assertCount("SELECT COUNT(*) FROM routes", 2)
+		assertCount("SELECT COUNT(*) FROM routes WHERE route_id = 'R_DROP'", 0)
+		assertCount("SELECT COUNT(*) FROM trips", 2)
+		assertCount("SELECT COUNT(*) FROM stops WHERE stop_id IN ('P_HUB', 'ST_VFP', 'ST_TEI')", 3)
+		assertCount("SELECT COUNT(*) FROM stops WHERE stop_id = 'ST_DROP'", 0)
+		assertCount("SELECT COUNT(*) FROM agencies WHERE gtfs_agency_id IN ('VFP_1', 'TEI_1')", 2)
+		assertCount("SELECT COUNT(*) FROM agencies WHERE gtfs_agency_id = 'OTH_1'", 0)
+		assertCount("SELECT COUNT(*) FROM shapes WHERE shape_id = 'SH_VFP'", 1)
+		assertCount("SELECT COUNT(*) FROM shapes WHERE shape_id = 'SH_DROP'", 0)
+
+		var gotFilter, gotETag, gotLM string
+		_ = db.QueryRow("SELECT value FROM gtfs_meta WHERE key = 'route_filter'").Scan(&gotFilter)
+		_ = db.QueryRow("SELECT value FROM gtfs_meta WHERE key = 'http_etag'").Scan(&gotETag)
+		_ = db.QueryRow("SELECT value FROM gtfs_meta WHERE key = 'http_last_modified'").Scan(&gotLM)
+		if gotFilter != filterSpec || gotETag != `"etag-123"` || gotLM != "Wed, 01 Apr 2026 00:00:00 GMT" {
+			t.Errorf("unexpected meta: route_filter=%q etag=%q last_modified=%q", gotFilter, gotETag, gotLM)
+		}
+	})
+
+	// 2. routeFilter matching zero routes also drops all agencies.
+	t.Run("routeFilter_no_match_drops_agencies", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "nomatch.zip")
+		outDB := filepath.Join(tmpDir, "nomatch.db")
+		writeTestZip(t, zipPath, baseValidFeed())
+
+		if err := importGTFSContext(context.Background(), "test_nomatch", zipPath, outDB, nil, "", "agency:NO_SUCH_"); err != nil {
+			t.Fatalf("importGTFSContext: %v", err)
+		}
+		db, err := sql.Open("sqlite", outDB)
+		if err != nil {
+			t.Fatalf("open outDB: %v", err)
+		}
+		defer db.Close()
+
+		var agencies, routes int
+		_ = db.QueryRow("SELECT COUNT(*) FROM agencies").Scan(&agencies)
+		_ = db.QueryRow("SELECT COUNT(*) FROM routes").Scan(&routes)
+		if agencies != 0 || routes != 0 {
+			t.Errorf("got agencies=%d routes=%d, want 0, 0", agencies, routes)
+		}
+	})
+
+	// 3. Pre-cancelled context fails immediately before opening zip.
+	t.Run("pre_cancelled_context", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "cancel_pre.zip")
+		outDB := filepath.Join(tmpDir, "cancel_pre.db")
+		writeTestZip(t, zipPath, baseValidFeed())
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := importGTFSContextWithMeta(ctx, "test_agency", zipPath, outDB, nil, "", "", defaultGTFSZipLimits, gtfsHTTPValidators{})
+		if err != context.Canceled {
+			t.Fatalf("got err=%v, want context.Canceled", err)
+		}
+		if _, statErr := os.Stat(outDB); !os.IsNotExist(statErr) {
+			t.Errorf("expected %s not to exist", outDB)
+		}
+	})
+
+	// 4. Context cancelled after index creation hits post-index ctx.Err() guard.
+	t.Run("post_index_cancelled_context", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "cancel_post.zip")
+		probeDB := filepath.Join(tmpDir, "cancel_probe.db")
+		outDB := filepath.Join(tmpDir, "cancel_post.db")
+		writeTestZip(t, zipPath, baseValidFeed())
+
+		// First measure how many ctx.Err() calls happen up to completion (no cancellation).
+		probeCtx := &failOnNthErrCtx{Context: context.Background(), failAt: 1 << 30}
+		if err := importGTFSContextWithMeta(probeCtx, "test_agency", zipPath, probeDB, nil, "", "", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != nil {
+			t.Fatalf("probe import failed: %v", err)
+		}
+		if probeCtx.calls < 2 {
+			t.Fatalf("expected at least 2 ctx.Err() checks, got %d", probeCtx.calls)
+		}
+
+		// Cancel on the final ctx.Err() check (the post-index check at L879).
+		cancelCtx := &failOnNthErrCtx{Context: context.Background(), failAt: probeCtx.calls}
+		err := importGTFSContextWithMeta(cancelCtx, "test_agency", zipPath, outDB, nil, "", "", defaultGTFSZipLimits, gtfsHTTPValidators{})
+		if err != context.Canceled {
+			t.Fatalf("got err=%v, want context.Canceled", err)
+		}
+		if _, statErr := os.Stat(outDB); !os.IsNotExist(statErr) {
+			t.Errorf("expected %s not to exist after cancellation", outDB)
+		}
+		if _, statErr := os.Stat(outDB + ".tmp"); !os.IsNotExist(statErr) {
+			t.Errorf("expected %s.tmp not to exist after cancellation", outDB)
+		}
+	})
+}
+
+func TestGtfsImport_MalformedCSVRowSkipCounters(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		file      string
+		content   string
+		table     string
+		wantCount int
+	}{
+		{
+			name: "trips missing required fields and invalid direction_id",
+			file: "trips.txt",
+			content: "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+				",S1,T_NOROUTE,Bad,0,\n" +
+				"R1,,T_NOSVC,Bad,0,\n" +
+				"R1,S1,,Bad,0,\n" +
+				"R1,S1,T_BADDIR,Bad,not_an_int,\n" +
+				"R1,S1,T1,Station,0,SH1\n",
+			table:     "trips",
+			wantCount: 1,
+		},
+		{
+			name: "stop_times missing fields bad sequence and invalid times",
+			file: "stop_times.txt",
+			content: "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				",08:00:00,08:00:00,ST1,1\n" +
+				"T1,08:00:00,08:00:00,,1\n" +
+				"T1,08:00:00,08:00:00,ST1,badseq\n" +
+				"T1,99:99:99,08:00:00,ST1,1\n" +
+				"T1,08:00:00,badtime,ST1,1\n" +
+				"T1,08:00:00,08:00:00,ST1,1\n" +
+				"T1,08:15:00,08:15:00,ST2,2\n",
+			table:     "stop_times",
+			wantCount: 2,
+		},
+		{
+			name: "stops missing id bad coords and bad location_type",
+			file: "stops.txt",
+			content: "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				",No ID,41.53,2.44,0,\n" +
+				"ST_BADLAT,Bad Lat,notfloat,2.44,0,\n" +
+				"ST_BADLON,Bad Lon,41.53,notfloat,0,\n" +
+				"ST_BADLOC,Bad Loc,41.53,2.44,notint,\n" +
+				"ST1,Stop One,41.5381,2.4447,0,\n" +
+				"ST2,Stop Two,41.5400,2.4500,0,\n",
+			table:     "stops",
+			wantCount: 2,
+		},
+		{
+			name: "routes missing id and bad route_type",
+			file: "routes.txt",
+			content: "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+				",A1,X,No ID,3\n" +
+				"R_BADTYPE,A1,Y,Bad Type,notint\n" +
+				"R1,A1,1,Route 1,3\n",
+			table:     "routes",
+			wantCount: 1,
+		},
+		{
+			name: "agency missing agency_name",
+			file: "agency.txt",
+			content: "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"A_NONAME,,http://example.com,Europe/Madrid\n" +
+				"A1,Test Agency,http://example.com,Europe/Madrid\n",
+			table:     "agencies",
+			wantCount: 1,
+		},
+		{
+			name: "calendar missing required fields and bad weekday bit",
+			file: "calendar.txt",
+			content: "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				",1,1,1,1,1,0,0,20260101,20261231\n" +
+				"S_NOSTART,1,1,1,1,1,0,0,,20261231\n" +
+				"S_NOEND,1,1,1,1,1,0,0,20260101,\n" +
+				"S_BADWD,1,1,bad,1,1,0,0,20260101,20261231\n" +
+				"S1,1,1,1,1,1,0,0,20260101,20261231\n",
+			table:     "calendar",
+			wantCount: 1,
+		},
+		{
+			name: "calendar_dates missing fields and bad exception_type",
+			file: "calendar_dates.txt",
+			content: "service_id,date,exception_type\n" +
+				",20260501,1\n" +
+				"S1,,1\n" +
+				"S1,20260501,notint\n" +
+				"S1,20260502,2\n",
+			table:     "calendar_dates",
+			wantCount: 1,
+		},
+		{
+			name: "frequencies missing fields bad times bad headway and bad exact_times",
+			file: "frequencies.txt",
+			content: "trip_id,start_time,end_time,headway_secs,exact_times\n" +
+				",08:00:00,10:00:00,600,0\n" +
+				"T1,bad,10:00:00,600,0\n" +
+				"T1,08:00:00,bad,600,0\n" +
+				"T1,08:00:00,10:00:00,notint,0\n" +
+				"T1,08:00:00,10:00:00,600,notint\n" +
+				"T1,08:00:00,10:00:00,600,1\n",
+			table:     "frequencies",
+			wantCount: 1,
+		},
+		{
+			name: "shapes missing id and bad sequence or coordinates",
+			file: "shapes.txt",
+			content: "shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\n" +
+				",1,41.53,2.44\n" +
+				"SH1,notint,41.53,2.44\n" +
+				"SH1,1,notfloat,2.44\n" +
+				"SH1,1,41.53,notfloat\n" +
+				"SH1,1,41.5381,2.4447\n",
+			table:     "shapes",
+			wantCount: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tmpDir := t.TempDir()
+			zipPath := filepath.Join(tmpDir, "malformed.zip")
+			outDB := filepath.Join(tmpDir, "out.db")
+
+			feed := baseValidFeed()
+			feed[tc.file] = tc.content
+			writeTestZip(t, zipPath, feed)
+
+			if err := importGTFS("test_agency", zipPath, outDB, nil, ""); err != nil {
+				t.Fatalf("importGTFS: %v", err)
+			}
+			db, err := sql.Open("sqlite", outDB)
+			if err != nil {
+				t.Fatalf("open db: %v", err)
+			}
+			defer db.Close()
+
+			var got int
+			if err := db.QueryRow("SELECT COUNT(*) FROM " + tc.table).Scan(&got); err != nil {
+				t.Fatalf("count %s: %v", tc.table, err)
+			}
+			if got != tc.wantCount {
+				t.Errorf("%s row count = %d, want %d", tc.table, got, tc.wantCount)
+			}
+		})
+	}
+}
+
+func TestGtfsImport_GencatBusShortNameDisambiguation(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "gencat_dup.zip")
+	outDB := filepath.Join(tmpDir, "gencat_dup.db")
+
+	feed := baseValidFeed()
+	feed["routes.txt"] = "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+		"R1,A1,L1,First L1,3\n" +
+		"R2,A1, L1 ,Duplicate L1,3\n" +
+		"R3,A1,   ,Empty Short Name,3\n"
+	feed["trips.txt"] = "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+		"R1,S1,T1,Station,0,\n" +
+		"R2,S1,T2,Station,0,\n" +
+		"R3,S1,T3,Station,0,\n"
+	feed["stop_times.txt"] = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+		"T1,08:00:00,08:00:00,ST1,1\n" +
+		"T1,08:15:00,08:15:00,ST2,2\n" +
+		"T2,09:00:00,09:00:00,ST1,1\n" +
+		"T2,09:15:00,09:15:00,ST2,2\n" +
+		"T3,10:00:00,10:00:00,ST1,1\n" +
+		"T3,10:15:00,10:15:00,ST2,2\n"
+	writeTestZip(t, zipPath, feed)
+
+	if err := importGTFS(gencatBusAgencyID, zipPath, outDB, nil, ""); err != nil {
+		t.Fatalf("importGTFS(gencat_bus): %v", err)
+	}
+	db, err := sql.Open("sqlite", outDB)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	want := map[string]string{
+		"R1": "L1",
+		"R2": "R2",
+		"R3": "R3",
+	}
+	for rid, wantShort := range want {
+		var got string
+		if err := db.QueryRow("SELECT short_name FROM routes WHERE route_id = ?", rid).Scan(&got); err != nil {
+			t.Fatalf("query route %s: %v", rid, err)
+		}
+		if got != wantShort {
+			t.Errorf("route %s short_name = %q, want %q", rid, got, wantShort)
+		}
+	}
+}
+
+func TestParseGTFSTime(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		input   string
+		wantSec int
+		wantErr bool
+	}{
+		{name: "midnight", input: "00:00:00", wantSec: 0},
+		{name: "trimmed valid", input: " 08:15:30 ", wantSec: 8*3600 + 15*60 + 30},
+		{name: "post-midnight", input: "25:59:59", wantSec: 25*3600 + 59*60 + 59},
+		{name: "empty", input: "", wantErr: true},
+		{name: "too few parts", input: "08:15", wantErr: true},
+		{name: "too many parts", input: "08:15:00:00", wantErr: true},
+		{name: "non-numeric hour", input: "ab:00:00", wantErr: true},
+		{name: "non-numeric minute", input: "08:cd:00", wantErr: true},
+		{name: "non-numeric second", input: "08:00:ef", wantErr: true},
+		{name: "negative hour", input: "-1:00:00", wantErr: true},
+		{name: "negative minute", input: "08:-1:00", wantErr: true},
+		{name: "minute 60", input: "08:60:00", wantErr: true},
+		{name: "negative second", input: "08:00:-1", wantErr: true},
+		{name: "second 60", input: "08:00:60", wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseGTFSTime(tc.input)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseGTFSTime(%q) = (%d, nil), want error", tc.input, got)
+				}
+				return
+			}
+			if err != nil || got != tc.wantSec {
+				t.Fatalf("parseGTFSTime(%q) = (%d, %v), want (%d, nil)", tc.input, got, err, tc.wantSec)
+			}
+		})
+	}
+}
+
+func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "atm_urban.zip")
+	outDB := filepath.Join(tmpDir, "atm_urban.db")
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"TOR_1,HIFE,https://www.hife.es/,Europe/Madrid\n" +
+			"TRD_,Autocares Barrera SL,https://www.autocarsbarrera.cat/,Europe/Madrid\n" +
+			"TTS_1,HIFE,https://www.hife.es/,Europe/Madrid\n" +
+			"HIF_1,HIFE Legacy,https://www.hife.es/,Europe/Madrid\n" +
+			"AMB_44,AMB,https://www.amb.cat/,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"TOR_fzvo,TOR_1,L1,Pl. del Mar - Rotonda N-340 (C. Comercial),3,98dfbf,000000\n" +
+			"TOR_zrwf,TOR_1,L2,Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada,3,7393f3,ffffff\n" +
+			"TRD_1,TRD_,U1,Urbanitzacions 1,3,0066cc,ffffff\n" +
+			"TRD_5,TRD_,Citybus,,3,0066cc,ffffff\n" +
+			"TTS_2,TTS_1,L2,Línia 2,3,cc0000,ffffff\n" +
+			"TRD_fzvo,HIF_1,L1,Stale legacy Torredembarra ID,3,98dfbf,000000\n" +
+			"AMB_B25,AMB_44,B25,Badalona - Barcelona,3,ff0000,ffffff\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"TOR_fzvo,S1,T_TOR1,Rotonda N-340,0,\n" +
+			"TOR_zrwf,S1,T_TOR2,Centre Onada,0,\n" +
+			"TRD_1,S1,T_TRD1,Urbanitzacions 1,0,\n" +
+			"TRD_5,S1,T_TRD5,Citybus,0,\n" +
+			"TTS_2,S1,T_TTS2,Línia 2,0,\n" +
+			"TRD_fzvo,S1,T_STALE,Stale,0,\n" +
+			"AMB_B25,S1,T_AMB,Barcelona,0,\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"TOR_1070,Pl. del Mar,41.1603,1.4312,0,\n" +
+			"TOR_1071,Rotonda N-340,41.1471,1.4004,0,\n" +
+			"TRD_S1,Tordera Centre,41.7010,2.7180,0,\n" +
+			"TTS_S1,Tortosa Centre,40.8125,0.5216,0,\n" +
+			"AMB_S1,Barcelona,41.3870,2.1700,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_TOR1,08:00:00,08:00:00,TOR_1070,1\n" +
+			"T_TOR1,08:15:00,08:15:00,TOR_1071,2\n" +
+			"T_TOR2,08:30:00,08:30:00,TOR_1070,1\n" +
+			"T_TOR2,08:45:00,08:45:00,TOR_1071,2\n" +
+			"T_TRD1,09:00:00,09:00:00,TRD_S1,1\n" +
+			"T_TRD5,09:15:00,09:15:00,TRD_S1,1\n" +
+			"T_TTS2,09:30:00,09:30:00,TTS_S1,1\n" +
+			"T_STALE,10:00:00,10:00:00,TOR_1070,1\n" +
+			"T_AMB,10:15:00,10:15:00,AMB_S1,1\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"S1,1,1,1,1,1,0,0,20260101,20261231\n",
+	}
+	writeTestZip(t, zipPath, feed)
+
+	if err := importGTFSContext(context.Background(), atmUrbanAgencyID, zipPath, outDB, nil, "", atmUrbanFilter); err != nil {
+		t.Fatalf("importGTFSContext(atm_urban): %v", err)
+	}
+
+	db, err := sql.Open("sqlite", outDB)
+	if err != nil {
+		t.Fatalf("open out db: %v", err)
+	}
+	defer db.Close()
+
+	rows, err := db.Query(`SELECT route_id, short_name, long_name FROM routes ORDER BY route_id`)
+	if err != nil {
+		t.Fatalf("query routes: %v", err)
+	}
+	defer rows.Close()
+
+	got := map[string][2]string{}
+	for rows.Next() {
+		var rid, sn, ln string
+		if err := rows.Scan(&rid, &sn, &ln); err != nil {
+			t.Fatalf("scan route: %v", err)
+		}
+		got[rid] = [2]string{sn, ln}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows err: %v", err)
+	}
+
+	want := map[string][2]string{
+		"TOR_fzvo": {"TDB-L1", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial)"},
+		"TOR_zrwf": {"TDB-L2", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada"},
+		"TRD_1":    {"TRD-U1", "Tordera · Urbanitzacions 1"},
+		"TRD_5":    {"TRD-Citybus", "Tordera · Citybus"},
+		"TTS_2":    {"TOR-L2", "Tortosa · Línia 2"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("imported %d routes (%v), want %d (%v)", len(got), got, len(want), want)
+	}
+	for rid, w := range want {
+		if g, ok := got[rid]; !ok || g != w {
+			t.Errorf("route %q = %v (ok=%v), want %v", rid, g, ok, w)
+		}
+	}
+
+	var savedFilter string
+	if err := db.QueryRow(`SELECT value FROM gtfs_meta WHERE key = 'route_filter'`).Scan(&savedFilter); err != nil {
+		t.Fatalf("query gtfs_meta route_filter: %v", err)
+	}
+	if savedFilter != atmUrbanFilter {
+		t.Errorf("gtfs_meta route_filter = %q, want %q", savedFilter, atmUrbanFilter)
+	}
+}

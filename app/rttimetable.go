@@ -28,6 +28,8 @@ type rtTimetable struct {
 	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
 	horizonChecked                   bool                // feedHorizon queried once per immutable DB handle
 	horizon                          gtfsFeedHorizon     // cached GTFS calendar horizon metadata
+	calDatesChecked                  bool                // activeCalendarDates queried once per immutable DB handle
+	calDates                         []gtfsCalDate       // sorted ascending distinct active calendar_dates (exception_type = 1)
 	routeNamesChecked                bool                // routeShortNames queried once per immutable DB handle
 	routeNames                       map[string]struct{} // cached uppercased route short_name/route_id set
 	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
@@ -946,6 +948,109 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 		t.mu.Unlock()
 	}
 	return h
+}
+
+// gtfsCalDate holds one distinct active calendar_dates date (exception_type = 1)
+// with precomputed Europe/Madrid weekday and noon timestamp for holiday checks.
+type gtfsCalDate struct {
+	date    string       // YYYYMMDD
+	weekday time.Weekday // weekday in Europe/Madrid
+	noonMs  int64        // 12:00 Europe/Madrid unix milliseconds
+}
+
+// activeCalendarDates loads distinct active calendar_dates dates (exception_type = 1
+// not cancelled by exception_type = 2 for the same service_id) once per immutable
+// rtTimetable handle using idx_calendar_dates_date, sorted ascending by date.
+func (t *rtTimetable) activeCalendarDates(ctx context.Context) []gtfsCalDate {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	t.mu.Lock()
+	if t.calDatesChecked {
+		out := t.calDates
+		t.mu.Unlock()
+		return out
+	}
+	t.mu.Unlock()
+
+	rows, err := t.db.QueryContext(ctx, `
+		SELECT DISTINCT cd.date
+		FROM calendar_dates cd
+		WHERE cd.exception_type = 1
+		  AND length(cd.date) = 8
+		  AND NOT EXISTS (
+		    SELECT 1 FROM calendar_dates cd2
+		    WHERE cd2.service_id = cd.service_id AND cd2.date = cd.date AND cd2.exception_type = 2
+		  )
+		ORDER BY cd.date`)
+	if err != nil {
+		return nil
+	}
+	var dates []gtfsCalDate
+	for rows.Next() {
+		var d string
+		if rows.Scan(&d) != nil || len(d) != 8 {
+			continue
+		}
+		parsed, perr := time.ParseInLocation("20060102", d, madrid)
+		if perr != nil {
+			continue
+		}
+		noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 12, 0, 0, 0, madrid)
+		dates = append(dates, gtfsCalDate{
+			date:    d,
+			weekday: parsed.Weekday(),
+			noonMs:  noon.UnixMilli(),
+		})
+	}
+	rowErr := rows.Err()
+	rows.Close()
+	if rowErr == nil && ctx.Err() == nil {
+		t.mu.Lock()
+		t.calDates = dates
+		t.calDatesChecked = true
+		t.mu.Unlock()
+	}
+	return dates
+}
+
+// nearestMatchingCalendarDates selects up to maxCandidates distinct YYYYMMDD dates
+// from sorted calDates matching day.Weekday(). It returns nil when day itself is
+// already present in calDates (already queried in Pass 1). Future dates are
+// preferred over past dates; past dates are included only when allowPast is true.
+// When skipHolidays is true, Catalan public holidays are excluded.
+func nearestMatchingCalendarDates(calDates []gtfsCalDate, day time.Time, skipHolidays, allowPast bool, maxCandidates int) []string {
+	if len(calDates) == 0 || maxCandidates <= 0 {
+		return nil
+	}
+	wantWD := day.Weekday()
+	wantStr := day.Format("20060102")
+	var future []string
+	var past []string
+	for _, cd := range calDates {
+		if cd.date == wantStr {
+			return nil
+		}
+		if cd.weekday != wantWD {
+			continue
+		}
+		if skipHolidays && isHoliday(cd.noonMs) {
+			continue
+		}
+		if cd.date > wantStr {
+			if len(future) < maxCandidates {
+				future = append(future, cd.date)
+			}
+		} else if allowPast {
+			past = append(past, cd.date)
+		}
+	}
+	out := make([]string, 0, maxCandidates)
+	out = append(out, future...)
+	for i := len(past) - 1; i >= 0 && len(out) < maxCandidates; i-- {
+		out = append(out, past[i])
+	}
+	return out
 }
 
 // routeShortNames returns the set of uppercased, trimmed route short names

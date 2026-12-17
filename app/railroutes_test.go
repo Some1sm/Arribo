@@ -1,0 +1,337 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func resetRailRoutesCaches(t *testing.T) {
+	t.Helper()
+	clearCache := func(c *precompressedCache) {
+		c.mu.Lock()
+		c.key = ""
+		c.at = c.at.Add(-1000)
+		c.raw = nil
+		c.gz = nil
+		c.etagRaw = ""
+		c.etagGz = ""
+		c.mu.Unlock()
+	}
+	clearCache(&railRoutesCache)
+	clearCache(&railRoutesEncCache)
+	t.Cleanup(func() {
+		clearCache(&railRoutesCache)
+		clearCache(&railRoutesEncCache)
+	})
+}
+
+func TestHRailRoutesRawEncodedAndGzip(t *testing.T) {
+	resetRailRoutesCaches(t)
+
+	// Seed a synthetic FGC rail line with enough non-collinear geometry points so
+	// simplified JSON exceeds 1024 B and gzip precompression is exercised.
+	geom := make([][2]float64, 0, 120)
+	for i := 0; i < 120; i++ {
+		zig := 0.0
+		if i%2 == 1 {
+			zig = 0.006
+		}
+		geom = append(geom, [2]float64{
+			41.4000 + float64(i)*0.002,
+			2.1200 + zig,
+		})
+	}
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines: []rtRoute{
+			{Code: "S1", Name: "Synthetic Line S1", Color: "#EE7600"},
+			{Code: "NOPROF", Name: "Missing Profile"},
+			{Code: "SHORT", Name: "Too Short Geom"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"S1": {
+				Code: "S1",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Geometry: geom, GeometryFromStops: false},
+				},
+			},
+			"SHORT": {
+				Code: "SHORT",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Geometry: [][2]float64{{41.40, 2.12}}},
+				},
+			},
+		},
+	})
+
+	s := newNetworkVehiclesTestServer(t, nil)
+
+	// 1. Raw JSON response (/api/network/rail-routes).
+	recRaw := serveReq(s, http.MethodGet, "/api/network/rail-routes", nil)
+	if recRaw.Code != http.StatusOK {
+		t.Fatalf("raw status = %d, want 200; body=%s", recRaw.Code, recRaw.Body.String())
+	}
+	if got := recRaw.Header().Get("Cache-Control"); got != "public, max-age=120" {
+		t.Fatalf("raw Cache-Control = %q, want public, max-age=120", got)
+	}
+	if vary := strings.ToLower(recRaw.Header().Get("Vary")); !strings.Contains(vary, "accept-encoding") {
+		t.Fatalf("raw Vary = %q, want Accept-Encoding", recRaw.Header().Get("Vary"))
+	}
+	var rawPayload struct {
+		Success bool `json:"success"`
+		Lines   []struct {
+			LineRef  string       `json:"lineRef"`
+			AgencyID string       `json:"agencyId"`
+			Code     string       `json:"code"`
+			Mode     string       `json:"mode"`
+			Color    string       `json:"color"`
+			Path     [][2]float64 `json:"path"`
+			Enc      string       `json:"enc"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(recRaw.Body.Bytes(), &rawPayload); err != nil {
+		t.Fatalf("unmarshal raw payload: %v", err)
+	}
+	if !rawPayload.Success {
+		t.Fatal("expected success=true on raw response")
+	}
+	foundS1 := false
+	for _, l := range rawPayload.Lines {
+		if l.LineRef == "fgc:NOPROF" || l.LineRef == "fgc:SHORT" {
+			t.Fatalf("unexpected invalid line in response: %+v", l)
+		}
+		if l.LineRef == "fgc:S1" {
+			foundS1 = true
+			if l.Code != "S1" || l.Color != "#EE7600" || len(l.Path) < 2 || l.Enc != "" {
+				t.Fatalf("unexpected raw S1 entry: %+v", l)
+			}
+		}
+	}
+	if !foundS1 {
+		t.Fatalf("expected fgc:S1 in raw rail routes, got %+v", rawPayload.Lines)
+	}
+
+	// 2. Gzipped raw response hits precompressed cache with Content-Encoding: gzip.
+	recRawGz := serveReq(s, http.MethodGet, "/api/network/rail-routes", map[string]string{
+		"Accept-Encoding": "gzip",
+	})
+	if recRawGz.Code != http.StatusOK {
+		t.Fatalf("raw gzip status = %d, want 200", recRawGz.Code)
+	}
+	if got := recRawGz.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("raw gzip Content-Encoding = %q, want gzip", got)
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(recRawGz.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	unzipped, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil || !bytes.Equal(unzipped, recRaw.Body.Bytes()) {
+		t.Fatalf("gunzipped raw payload mismatch (err=%v)", err)
+	}
+
+	// 3. Encoded polyline response (/api/network/rail-routes?enc=1).
+	recEnc := serveReq(s, http.MethodGet, "/api/network/rail-routes?enc=1", nil)
+	if recEnc.Code != http.StatusOK {
+		t.Fatalf("enc=1 status = %d, want 200; body=%s", recEnc.Code, recEnc.Body.String())
+	}
+	var encPayload struct {
+		Success bool `json:"success"`
+		Lines   []struct {
+			LineRef string `json:"lineRef"`
+			Code    string `json:"code"`
+			Enc     string `json:"enc"`
+			Path    any    `json:"path"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(recEnc.Body.Bytes(), &encPayload); err != nil {
+		t.Fatalf("unmarshal enc=1 payload: %v", err)
+	}
+	if !encPayload.Success {
+		t.Fatal("expected success=true on enc=1 response")
+	}
+	foundEncS1 := false
+	for _, l := range encPayload.Lines {
+		if l.LineRef == "fgc:S1" {
+			foundEncS1 = true
+			if l.Enc == "" || l.Path != nil {
+				t.Fatalf("expected enc string and nil path for fgc:S1, got %+v", l)
+			}
+		}
+	}
+	if !foundEncS1 {
+		t.Fatalf("expected fgc:S1 in enc=1 rail routes, got %+v", encPayload.Lines)
+	}
+}
+
+func TestSendPrecompressedJSON(t *testing.T) {
+	raw := []byte(`{"success":true,"data":"` + strings.Repeat("x", 1400) + `"}`)
+	gz := gzipBytes(raw)
+	if len(gz) == 0 {
+		t.Fatal("expected gzipBytes to compress >1024B payload")
+	}
+
+	// Gzip client receives precompressed bytes and headers.
+	rGz := httptest.NewRequest(http.MethodGet, "/test", nil)
+	rGz.Header.Set("Accept-Encoding", "br, gzip")
+	qGz := &xreq{r: rGz, method: http.MethodGet}
+	resGz := newXres(httptest.NewRecorder(), qGz)
+	sendPrecompressedJSON(qGz, resGz, raw, gz, 90)
+	if resGz.status != http.StatusOK {
+		t.Fatalf("gzip status = %d, want 200", resGz.status)
+	}
+	if got := resGz.h.Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	if got := resGz.h.Get("Cache-Control"); got != "public, max-age=90" {
+		t.Fatalf("Cache-Control = %q, want public, max-age=90", got)
+	}
+	if !bytes.Equal(resGz.body, gz) {
+		t.Fatal("gzip response body mismatch")
+	}
+
+	// Plain client with nil raw falls back to gunzipBytes(gz).
+	rPlain := httptest.NewRequest(http.MethodGet, "/test", nil)
+	qPlain := &xreq{r: rPlain, method: http.MethodGet}
+	resPlain := newXres(httptest.NewRecorder(), qPlain)
+	sendPrecompressedJSON(qPlain, resPlain, nil, gz, 45)
+	if resPlain.status != http.StatusOK {
+		t.Fatalf("plain status = %d, want 200", resPlain.status)
+	}
+	if got := resPlain.h.Get("Content-Encoding"); got != "" {
+		t.Fatalf("plain Content-Encoding = %q, want empty", got)
+	}
+	if got := resPlain.h.Get("Cache-Control"); got != "public, max-age=45" {
+		t.Fatalf("plain Cache-Control = %q, want public, max-age=45", got)
+	}
+	if !bytes.Equal(resPlain.body, raw) {
+		t.Fatal("plain gunzipped response body mismatch")
+	}
+}
+
+func TestGunzipBytesInvalidAndTruncated(t *testing.T) {
+	if got := gunzipBytes([]byte("not-gzip")); got != nil {
+		t.Fatalf("gunzipBytes(invalid) = %v, want nil", got)
+	}
+	raw := []byte(strings.Repeat("hello world ", 200))
+	gz := gzipBytes(raw)
+	if len(gz) < 16 {
+		t.Fatalf("unexpectedly short gz len %d", len(gz))
+	}
+	// Truncated gzip stream should return nil on ReadFrom error.
+	if got := gunzipBytes(gz[:len(gz)-10]); got != nil {
+		t.Fatalf("gunzipBytes(truncated) = %v, want nil", got)
+	}
+}
+
+func TestToFiniteFloat64AndAnyToLatLonPairs(t *testing.T) {
+	// toFiniteFloat64
+	if _, ok := toFiniteFloat64(nil); ok {
+		t.Error("expected nil to fail toFiniteFloat64")
+	}
+	if _, ok := toFiniteFloat64(Undefined); ok {
+		t.Error("expected Undefined to fail toFiniteFloat64")
+	}
+	if _, ok := toFiniteFloat64(math.NaN()); ok {
+		t.Error("expected NaN to fail toFiniteFloat64")
+	}
+	if _, ok := toFiniteFloat64(math.Inf(1)); ok {
+		t.Error("expected +Inf to fail toFiniteFloat64")
+	}
+	if _, ok := toFiniteFloat64("not-a-number"); ok {
+		t.Error("expected non-numeric string to fail toFiniteFloat64")
+	}
+	if f, ok := toFiniteFloat64("41.54"); !ok || f != 41.54 {
+		t.Errorf("toFiniteFloat64(\"41.54\") = (%v, %v), want (41.54, true)", f, ok)
+	}
+	if f, ok := toFiniteFloat64(0.0); !ok || f != 0 {
+		t.Errorf("toFiniteFloat64(0.0) = (%v, %v), want (0, true)", f, ok)
+	}
+
+	// anyToLatLonPairs: nil, non-slice, empty slice
+	if got := anyToLatLonPairs(nil); got != nil {
+		t.Errorf("anyToLatLonPairs(nil) = %v, want nil", got)
+	}
+	if got := anyToLatLonPairs("bad"); got != nil {
+		t.Errorf("anyToLatLonPairs(string) = %v, want nil", got)
+	}
+	if got := anyToLatLonPairs([]any{}); got != nil {
+		t.Errorf("anyToLatLonPairs(empty) = %v, want nil", got)
+	}
+
+	// Typed [][2]float64 filters out NaN and Inf.
+	typed := [][2]float64{
+		{41.54, 2.44},
+		{math.NaN(), 2.44},
+		{41.54, math.Inf(-1)},
+		{0, 0},
+	}
+	gotTyped := anyToLatLonPairs(typed)
+	if len(gotTyped) != 2 || gotTyped[0] != [2]float64{41.54, 2.44} || gotTyped[1] != [2]float64{0, 0} {
+		t.Fatalf("anyToLatLonPairs(typed) = %v, want 2 finite pairs", gotTyped)
+	}
+
+	// Mixed []any containing []any, [2]float64, and *Obj (both lat/lon and Latitude/Longitude).
+	var nilObj *Obj
+	mixed := []any{
+		[]any{41.51},                                 // too short -> skipped
+		[]any{41.51, 2.41},                           // valid []any
+		[]any{math.NaN(), 2.41},                      // non-finite -> skipped
+		[2]float64{41.52, 2.42},                      // valid [2]float64
+		[2]float64{41.52, math.Inf(1)},               // non-finite -> skipped
+		nilObj,                                       // nil *Obj -> skipped
+		O("lat", 41.53, "lon", 2.43),                 // valid *Obj lowercase
+		O("Latitude", "41.54", "Longitude", "2.44"),  // valid *Obj capitalized
+		O("Latitude", math.NaN(), "Longitude", 2.44), // invalid *Obj -> skipped
+		"ignored-type",                               // unsupported -> skipped
+	}
+	gotMixed := anyToLatLonPairs(mixed)
+	wantMixed := [][2]float64{
+		{41.51, 2.41},
+		{41.52, 2.42},
+		{41.53, 2.43},
+		{41.54, 2.44},
+	}
+	if len(gotMixed) != len(wantMixed) {
+		t.Fatalf("anyToLatLonPairs(mixed) = %v, want %v", gotMixed, wantMixed)
+	}
+	for i := range wantMixed {
+		if gotMixed[i] != wantMixed[i] {
+			t.Errorf("mixed[%d] = %v, want %v", i, gotMixed[i], wantMixed[i])
+		}
+	}
+}
+
+func TestBuildBusRoutesJSONModeSkipsShortAndSimplifyDegenerate(t *testing.T) {
+	raw := buildBusRoutesJSONMode([]busRouteEntry{
+		{id: "empty", code: "L0", primary: [][2]float64{{41.5, 2.4}}},
+		{id: "ok", code: "L1", primary: [][2]float64{{41.5, 2.4}, {41.51, 2.41}}},
+	}, false)
+	var decoded struct {
+		Lines []struct {
+			ID string `json:"id"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(decoded.Lines) != 1 || decoded.Lines[0].ID != "ok" {
+		t.Fatalf("expected only 'ok' entry, got %+v", decoded.Lines)
+	}
+
+	// Degenerate closed loop where first == last (l2 == 0) exercises math.Hypot branch in simplifyPath.
+	loop := [][2]float64{{41.50, 2.40}, {41.55, 2.45}, {41.50, 2.40}}
+	simp := simplifyPath(loop, 0.001)
+	if len(simp) != 3 {
+		t.Fatalf("simplifyPath degenerate loop = %v, want all 3 points kept", simp)
+	}
+}

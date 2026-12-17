@@ -1776,3 +1776,38 @@ func TestMovPollerRunOffline(t *testing.T) {
 		}
 	})
 }
+
+func TestParseMovHora(t *testing.T) {
+	tests := []struct {
+		name   string
+		in     string
+		wantHH int
+		wantMM int
+		wantOK bool
+	}{
+		{name: "midnight", in: "00:00", wantHH: 0, wantMM: 0, wantOK: true},
+		{name: "single digit hour", in: "9:05", wantHH: 9, wantMM: 5, wantOK: true},
+		{name: "padded hour", in: "09:05", wantHH: 9, wantMM: 5, wantOK: true},
+		{name: "last minute of day", in: "23:59", wantHH: 23, wantMM: 59, wantOK: true},
+		{name: "surrounding whitespace", in: " \t 14:30 \n ", wantHH: 14, wantMM: 30, wantOK: true},
+		{name: "hour 24 out of range", in: "24:00", wantOK: false},
+		{name: "hour 25 out of range", in: "25:15", wantOK: false},
+		{name: "minute 60 out of range", in: "12:60", wantOK: false},
+		{name: "minute 99 out of range", in: "08:99", wantOK: false},
+		{name: "single digit minute", in: "12:5", wantOK: false},
+		{name: "negative hour", in: "-1:00", wantOK: false},
+		{name: "seconds included", in: "12:30:00", wantOK: false},
+		{name: "empty string", in: "", wantOK: false},
+		{name: "non numeric", in: "ab:cd", wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			hh, mm, ok := parseMovHora(tc.in)
+			if ok != tc.wantOK || hh != tc.wantHH || mm != tc.wantMM {
+				t.Errorf("parseMovHora(%q) = (%d, %d, %v), want (%d, %d, %v)",
+					tc.in, hh, mm, ok, tc.wantHH, tc.wantMM, tc.wantOK)
+			}
+		})
+	}
+}

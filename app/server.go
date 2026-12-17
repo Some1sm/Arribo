@@ -58,17 +58,17 @@ type Server struct {
 	monthlyRefresh    map[string]bool // months being recomputed in the background
 	gpsGapCache       *JSMap
 	operatorCache     *JSMap
-	queryFlights      map[string]*queryFlight     // singleflight dedup for cold/expired historyQuery misses
-	csvFlights        map[csvFlightKey]*csvFlight // singleflight dedup for concurrent hCsv exports (guarded by w.mu)
-	netVehiclesFlight *netVehiclesFlight          // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
-	netVehiclesSnap   *netVehiclesSnapshot        // precompressed /api/network/vehicles cache (guarded by w.mu)
-	gtfsHealthCache   *gtfsHealthCacheEntry       // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
+	queryFlights      map[string]*singleflight       // singleflight dedup for cold/expired historyQuery misses
+	csvFlights        map[csvFlightKey]*singleflight // singleflight dedup for concurrent hCsv exports (guarded by w.mu)
+	netVehiclesFlight *netVehiclesFlight             // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
+	netVehiclesSnap   *netVehiclesSnapshot           // precompressed /api/network/vehicles cache (guarded by w.mu)
+	gtfsHealthCache   *gtfsHealthCacheEntry          // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
 	historyQueryFn    func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
 	sseRoute          *routeEntry
 	routes            []*routeEntry
 }
 
-type queryFlight struct {
+type singleflight struct {
 	done    chan struct{}
 	val     any
 	err     error
@@ -81,13 +81,6 @@ type csvFlightKey struct {
 	hours float64
 	page  float64
 	raw   bool
-}
-
-type csvFlight struct {
-	done    chan struct{}
-	val     any
-	err     error
-	waiters int
 }
 
 type cachedData struct {
@@ -155,34 +148,40 @@ func reqContext(q *xreq) context.Context {
 	return context.Background()
 }
 
-func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any, timeoutMs float64) (any, error) {
+func singleflightDo[K comparable](
+	s *Server,
+	ctx context.Context,
+	flights *map[K]*singleflight,
+	key K,
+	fn func(flightCtx context.Context) (any, error),
+) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s.queryFlights == nil {
-		s.queryFlights = map[string]*queryFlight{}
+	if *flights == nil {
+		*flights = map[K]*singleflight{}
 	}
-	f, ok := s.queryFlights[key]
+	f, ok := (*flights)[key]
 	if !ok {
 		flightCtx, cancel := context.WithCancel(context.Background())
-		f = &queryFlight{
+		f = &singleflight{
 			done:    make(chan struct{}),
 			waiters: 1,
 			cancel:  cancel,
 		}
-		s.queryFlights[key] = f
+		(*flights)[key] = f
 		s.w.spawn(func() {
 			defer func() {
 				cancel()
-				if s.queryFlights[key] == f {
-					delete(s.queryFlights, key)
+				if (*flights)[key] == f {
+					delete(*flights, key)
 				}
 				close(f.done)
 			}()
-			f.val, f.err = s.historyQuery(flightCtx, op, args, timeoutMs)
+			f.val, f.err = fn(flightCtx)
 		})
 	} else {
 		f.waiters++
@@ -198,14 +197,20 @@ func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any
 	f.waiters--
 	if canceled {
 		if f.waiters == 0 {
-			if s.queryFlights[key] == f {
-				delete(s.queryFlights, key)
+			if (*flights)[key] == f {
+				delete(*flights, key)
 			}
 			f.cancel()
 		}
 		return nil, ctx.Err()
 	}
 	return f.val, f.err
+}
+
+func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any, timeoutMs float64) (any, error) {
+	return singleflightDo(s, ctx, &s.queryFlights, key, func(flightCtx context.Context) (any, error) {
+		return s.historyQuery(flightCtx, op, args, timeoutMs)
+	})
 }
 
 func (s *Server) storeOperatorCache(key string, data any, at float64) {
@@ -2044,8 +2049,14 @@ func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
 	return nil
 }
 
-func (s *Server) hLine(q *xreq, res *xres) error {
-	if s.hRailLine(q, res, "line") {
+func (s *Server) withResolvedLine(
+	q *xreq,
+	res *xres,
+	railKind string,
+	onErr func(*xreq, *xres, error),
+	fn func(r *lineResolution, lineID, target, direction any),
+) error {
+	if s.hRailLine(q, res, railKind) {
 		return nil
 	}
 	lineID := q.params.Get("lineId")
@@ -2059,6 +2070,20 @@ func (s *Server) hLine(q *xreq, res *xres) error {
 		if r.LineID == "" {
 			target = lineID
 		}
+		fn(r, lineID, target, direction)
+	})
+	if err != nil {
+		if onErr != nil {
+			onErr(q, res, err)
+		} else {
+			s.handleRouteError(q, res, err)
+		}
+	}
+	return nil
+}
+
+func (s *Server) hLine(q *xreq, res *xres) error {
+	return s.withResolvedLine(q, res, "line", nil, func(r *lineResolution, _, target, direction any) {
 		data := r.Tracker.getLineDetails(target, direction, nil)
 		if data != nil {
 			if arr, ok := data.Get("activeBuses").([]any); ok {
@@ -2081,28 +2106,11 @@ func (s *Server) hLine(q *xreq, res *xres) error {
 		}
 		res.json(O("success", true, "data", data))
 	})
-	if err != nil {
-		s.handleRouteError(q, res, err)
-	}
-	return nil
 }
 
 func (s *Server) hLineTargetEta(q *xreq, res *xres) error {
-	if s.hRailLine(q, res, "eta") {
-		return nil
-	}
-	lineID := q.params.Get("lineId")
-	direction := or(qv(q, "direction"), "0")
-	stopID := or(qv(q, "stopId"), nil)
-	err := tryJS(func() {
-		r := s.resolveTrackerOr404(res, lineID)
-		if r == nil {
-			return
-		}
-		target := any(r.LineID)
-		if r.LineID == "" {
-			target = lineID
-		}
+	return s.withResolvedLine(q, res, "eta", nil, func(r *lineResolution, _, target, direction any) {
+		stopID := or(qv(q, "stopId"), nil)
 		data := r.Tracker.getTargetStopETA(target, stopID, direction, nil)
 		var d any = data
 		if data == nil {
@@ -2110,27 +2118,13 @@ func (s *Server) hLineTargetEta(q *xreq, res *xres) error {
 		}
 		res.json(O("success", true, "data", s.harmonizeTargetEta(d, direction)))
 	})
-	if err != nil {
-		s.handleRouteError(q, res, err)
-	}
-	return nil
 }
 
 func (s *Server) hLineVehicles(q *xreq, res *xres) error {
-	if s.hRailLine(q, res, "vehicles") {
-		return nil
+	onErr := func(q *xreq, res *xres, err error) {
+		s.sendInternalError(q, res, err, O("totalVehicles", 0.0, "vehicles", []any{}))
 	}
-	lineID := q.params.Get("lineId")
-	direction := or(qv(q, "direction"), "0")
-	err := tryJS(func() {
-		r := s.resolveTrackerOr404(res, lineID)
-		if r == nil {
-			return
-		}
-		target := any(r.LineID)
-		if r.LineID == "" {
-			target = lineID
-		}
+	return s.withResolvedLine(q, res, "vehicles", onErr, func(r *lineResolution, lineID, target, direction any) {
 		code := r.CleanCode
 		if code == "" {
 			code = jsString(target)
@@ -2180,28 +2174,11 @@ func (s *Server) hLineVehicles(q *xreq, res *xres) error {
 			"lastUpdated", isoString(nowMs()),
 		))
 	})
-	if err != nil {
-		s.sendInternalError(q, res, err, O("totalVehicles", 0.0, "vehicles", []any{}))
-	}
-	return nil
 }
 
 func (s *Server) hLineStopDepartures(q *xreq, res *xres) error {
-	if s.hRailLine(q, res, "departures") {
-		return nil
-	}
-	lineID := q.params.Get("lineId")
-	stopID := q.params.Get("stopId")
-	direction := or(qv(q, "direction"), "0")
-	err := tryJS(func() {
-		r := s.resolveTrackerOr404(res, lineID)
-		if r == nil {
-			return
-		}
-		target := any(r.LineID)
-		if r.LineID == "" {
-			target = lineID
-		}
+	return s.withResolvedLine(q, res, "departures", nil, func(r *lineResolution, _, target, direction any) {
+		stopID := q.params.Get("stopId")
 		data := r.Tracker.getStopDepartures(stopID, target, direction, nil)
 		var d any = data
 		if data == nil {
@@ -2209,10 +2186,6 @@ func (s *Server) hLineStopDepartures(q *xreq, res *xres) error {
 		}
 		res.json(O("success", true, "data", s.harmonizeDeparturesEnvelope(d, target)))
 	})
-	if err != nil {
-		s.handleRouteError(q, res, err)
-	}
-	return nil
 }
 
 func (s *Server) hMataroLine(q *xreq, res *xres) error {
@@ -2822,55 +2795,13 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 }
 
 func (s *Server) singleflightCsv(ctx context.Context, which string, hours, page float64, raw bool) (any, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	key := csvFlightKey{which: which, hours: hours, page: page, raw: raw}
-	if s.csvFlights == nil {
-		s.csvFlights = map[csvFlightKey]*csvFlight{}
-	}
-	f, ok := s.csvFlights[key]
-	if !ok {
-		f = &csvFlight{
-			done:    make(chan struct{}),
-			waiters: 1,
+	return singleflightDo(s, ctx, &s.csvFlights, key, func(_ context.Context) (any, error) {
+		if which == "exportCsv" {
+			return s.w.fr.exportCsv(hours, page, raw)
 		}
-		s.csvFlights[key] = f
-		s.w.spawn(func() {
-			defer func() {
-				if s.csvFlights[key] == f {
-					delete(s.csvFlights, key)
-				}
-				close(f.done)
-			}()
-			if which == "exportCsv" {
-				f.val, f.err = s.w.fr.exportCsv(hours, page, raw)
-			} else {
-				f.val, f.err = s.w.fr.exportVisitsCsv(hours, page, raw)
-			}
-		})
-	} else {
-		f.waiters++
-	}
-	var canceled bool
-	s.w.await(func() {
-		select {
-		case <-f.done:
-		case <-ctx.Done():
-			canceled = true
-		}
+		return s.w.fr.exportVisitsCsv(hours, page, raw)
 	})
-	f.waiters--
-	if canceled {
-		if f.waiters == 0 && s.csvFlights[key] == f {
-			delete(s.csvFlights, key)
-		}
-		return nil, ctx.Err()
-	}
-	return f.val, f.err
 }
 
 func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {

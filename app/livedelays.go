@@ -336,6 +336,96 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 	return false
 }
 
+type liveDelayAgg struct {
+	n      int
+	early  int
+	onTime int
+	late   int
+	severe int
+	sum    float64
+	max    float64
+}
+
+type liveDelayAggItem[K comparable] struct {
+	key K
+	a   *liveDelayAgg
+}
+
+func (s *liveDelaysStore) samplesSince(agencyID string, cutoff int64, line string) ([]liveDelaySample, int) {
+	if s == nil {
+		return nil, 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.byAgency[agencyID]
+	if b == nil {
+		return nil, 0
+	}
+	var list []liveDelaySample
+	for _, sm := range b.samples {
+		if sm.TsMs < cutoff {
+			continue
+		}
+		if line != "" && !strings.EqualFold(sm.Line, line) {
+			continue
+		}
+		list = append(list, sm)
+	}
+	return list, b.dropped
+}
+
+func addLiveDelayAgg[K comparable](m map[K]*liveDelayAgg, key K, delayMins, onTimeMax float64) {
+	a := m[key]
+	if a == nil {
+		a = &liveDelayAgg{}
+		m[key] = a
+	}
+	a.n++
+	a.sum += delayMins
+	if a.n == 1 || delayMins > a.max {
+		a.max = delayMins
+	}
+	switch {
+	case delayMins < -1:
+		a.early++
+	case delayMins <= onTimeMax:
+		a.onTime++
+	default:
+		a.late++
+	}
+	if delayMins >= liveDelaySevereMins {
+		a.severe++
+	}
+}
+
+func liveDelayPct(part, total float64) any {
+	if total <= 0 {
+		return nil
+	}
+	return math.Round(part*1000/total) / 10
+}
+
+func sortedLiveDelayAggs[K comparable](m map[K]*liveDelayAgg, minCount int, keyLess func(a, b K) bool) []liveDelayAggItem[K] {
+	items := make([]liveDelayAggItem[K], 0, len(m))
+	for k, a := range m {
+		if a.n >= minCount {
+			items = append(items, liveDelayAggItem[K]{key: k, a: a})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		ai := items[i].a.sum / float64(items[i].a.n)
+		aj := items[j].a.sum / float64(items[j].a.n)
+		if ai != aj {
+			return ai > aj
+		}
+		if keyLess != nil {
+			return keyLess(items[i].key, items[j].key)
+		}
+		return false
+	})
+	return items
+}
+
 // operatorReports builds /api/analytics/operators entries for every active
 // in-memory live-delay operator (AMB, TRAM Trambaix/Trambesòs, Sagalés).
 func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, now time.Time) []any {
@@ -343,25 +433,14 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		return nil
 	}
 	cutoff := now.UnixMilli() - int64(hours*3600000)
-	round1 := func(v float64) float64 { return math.Round(v*10) / 10 }
+	strLess := func(a, b string) bool { return a < b }
 	var out []any
 
 	for _, op := range liveDelayOperators() {
 		if !s.operatorActive(op.ID, feeds) {
 			continue
 		}
-		s.mu.Lock()
-		var list []liveDelaySample
-		dropped := 0
-		if b := s.byAgency[op.ID]; b != nil {
-			dropped = b.dropped
-			for _, sm := range b.samples {
-				if sm.TsMs >= cutoff {
-					list = append(list, sm)
-				}
-			}
-		}
-		s.mu.Unlock()
+		list, dropped := s.samplesSince(op.ID, cutoff, "")
 
 		on := op.OnTimeMaxMins
 		visits := float64(len(list))
@@ -370,14 +449,8 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		var early, onTime, late15, late30, late60, lateOver60 float64
 		var firstTs, lastTs int64
 
-		type agg struct {
-			n      int
-			sum    float64
-			max    float64
-			onTime int
-		}
-		byLine := map[string]*agg{}
-		byStop := map[string]*agg{}
+		byLine := map[string]*liveDelayAgg{}
+		byStop := map[string]*liveDelayAgg{}
 
 		for i, sm := range list {
 			tripsSet[madridTime(sm.TsMs).Format("2006-01-02")+"|"+sm.TripKey] = true
@@ -405,42 +478,12 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 			default:
 				lateOver60++
 			}
-			la := byLine[sm.Line]
-			if la == nil {
-				la = &agg{max: sm.DelayMins}
-				byLine[sm.Line] = la
-			}
-			la.n++
-			la.sum += sm.DelayMins
-			if sm.DelayMins > la.max {
-				la.max = sm.DelayMins
-			}
-			if sm.DelayMins >= -1 && sm.DelayMins <= on {
-				la.onTime++
-			}
+			addLiveDelayAgg(byLine, sm.Line, sm.DelayMins, on)
 			if sm.Stop != "" {
-				sa := byStop[sm.Stop]
-				if sa == nil {
-					sa = &agg{max: sm.DelayMins}
-					byStop[sm.Stop] = sa
-				}
-				sa.n++
-				sa.sum += sm.DelayMins
-				if sm.DelayMins > sa.max {
-					sa.max = sm.DelayMins
-				}
-				if sm.DelayMins >= -1 && sm.DelayMins <= on {
-					sa.onTime++
-				}
+				addLiveDelayAgg(byStop, sm.Stop, sm.DelayMins, on)
 			}
 		}
 
-		pct := func(v float64) any {
-			if visits <= 0 {
-				return nil
-			}
-			return math.Round(v*1000/visits) / 10
-		}
 		var avgDelayVal, maxDelayVal, firstTsVal, lastTsVal any
 		if visits > 0 {
 			avgDelayVal = round1(sumDelay / visits)
@@ -449,51 +492,19 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 			lastTsVal = float64(lastTs)
 		}
 
-		type lineItem struct {
-			code string
-			a    *agg
-		}
-		var lItems []lineItem
-		for c, a := range byLine {
-			lItems = append(lItems, lineItem{c, a})
-		}
-		sort.Slice(lItems, func(i, j int) bool {
-			ai := lItems[i].a.sum / float64(lItems[i].a.n)
-			aj := lItems[j].a.sum / float64(lItems[j].a.n)
-			if ai != aj {
-				return ai > aj
-			}
-			return lItems[i].code < lItems[j].code
-		})
+		lItems := sortedLiveDelayAggs(byLine, 1, strLess)
 		lineRows := make([]any, 0, len(lItems))
 		for _, it := range lItems {
 			n := float64(it.a.n)
 			lineRows = append(lineRows, O(
-				"line", it.code, "visits", n,
+				"line", it.key, "visits", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
-				"onTimePct", math.Round(float64(it.a.onTime)*1000/n)/10,
+				"onTimePct", liveDelayPct(float64(it.a.onTime), n),
 				"cancelled", 0.0,
 			))
 		}
 
-		type stopItem struct {
-			name string
-			a    *agg
-		}
-		var sItems []stopItem
-		for nm, a := range byStop {
-			if a.n >= 2 {
-				sItems = append(sItems, stopItem{nm, a})
-			}
-		}
-		sort.Slice(sItems, func(i, j int) bool {
-			ai := sItems[i].a.sum / float64(sItems[i].a.n)
-			aj := sItems[j].a.sum / float64(sItems[j].a.n)
-			if ai != aj {
-				return ai > aj
-			}
-			return sItems[i].name < sItems[j].name
-		})
+		sItems := sortedLiveDelayAggs(byStop, 2, strLess)
 		if len(sItems) > 10 {
 			sItems = sItems[:10]
 		}
@@ -501,7 +512,7 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		for _, it := range sItems {
 			n := float64(it.a.n)
 			stationRows = append(stationRows, O(
-				"station", it.name, "visits", n,
+				"station", it.key, "visits", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
 			))
 		}
@@ -543,7 +554,7 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 			"visits", visits, "trips", float64(len(tripsSet)),
 			"cancelled", 0.0,
 			"avgDelay", avgDelayVal, "maxDelay", maxDelayVal,
-			"onTimePct", pct(onTime), "earlyPct", pct(early),
+			"onTimePct", liveDelayPct(onTime, visits), "earlyPct", liveDelayPct(early, visits),
 			"buckets", O(
 				"early", early, "onTime", onTime,
 				"late15", late15, "late30", late30,
@@ -566,60 +577,28 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 		on = op.OnTimeMaxMins
 	}
 	cutoff := now.UnixMilli() - int64(hours*3600000)
-	s.mu.Lock()
 	var list []liveDelaySample
-	if b := s.byAgency[agencyID]; b != nil {
-		for _, sm := range b.samples {
-			if sm.TsMs >= cutoff && strings.EqualFold(sm.Line, line) {
-				list = append(list, sm)
-			}
-		}
+	if line != "" {
+		list, _ = s.samplesSince(agencyID, cutoff, line)
 	}
-	s.mu.Unlock()
 
-	type agg struct {
-		n, onTime int
-		sum, max  float64
-	}
-	byStop := map[string]*agg{}
-	byHour := map[int]*agg{}
+	byStop := map[string]*liveDelayAgg{}
+	byHour := map[int]*liveDelayAgg{}
 	for _, sm := range list {
 		if sm.Stop != "" {
-			sa := byStop[sm.Stop]
-			if sa == nil {
-				sa = &agg{max: sm.DelayMins}
-				byStop[sm.Stop] = sa
-			}
-			sa.n++
-			sa.sum += sm.DelayMins
-			if sm.DelayMins > sa.max {
-				sa.max = sm.DelayMins
-			}
-			if sm.DelayMins >= -1 && sm.DelayMins <= on {
-				sa.onTime++
-			}
+			addLiveDelayAgg(byStop, sm.Stop, sm.DelayMins, on)
 		}
 		h := time.UnixMilli(sm.TsMs).In(madrid).Hour()
-		ha := byHour[h]
-		if ha == nil {
-			ha = &agg{max: sm.DelayMins}
-			byHour[h] = ha
-		}
-		ha.n++
-		ha.sum += sm.DelayMins
-		if sm.DelayMins >= -1 && sm.DelayMins <= on {
-			ha.onTime++
-		}
+		addLiveDelayAgg(byHour, h, sm.DelayMins, on)
 	}
 
-	round1 := func(v float64) float64 { return math.Round(v*10) / 10 }
 	stationRows := make([]any, 0, len(byStop))
 	for nm, a := range byStop {
 		n := float64(a.n)
 		stationRows = append(stationRows, O(
 			"station", nm, "visits", n,
 			"avgDelay", round1(a.sum/n), "maxDelay", round1(a.max),
-			"onTimePct", math.Round(float64(a.onTime)*1000/n)/10,
+			"onTimePct", liveDelayPct(float64(a.onTime), n),
 		))
 	}
 	hourKeys := make([]int, 0, len(byHour))
@@ -634,7 +613,7 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 		hourRows = append(hourRows, O(
 			"hour", float64(h), "visits", n,
 			"avgDelay", round1(a.sum/n),
-			"onTimePct", math.Round(float64(a.onTime)*1000/n)/10,
+			"onTimePct", liveDelayPct(float64(a.onTime), n),
 		))
 	}
 
@@ -657,107 +636,45 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 		return nil
 	}
 	cutoff := now.UnixMilli() - int64(hours*3600000)
-	round1 := func(v float64) float64 { return math.Round(v*10) / 10 }
-	pct := func(part, total float64) any {
-		if total <= 0 {
-			return nil
-		}
-		return math.Round(part*1000/total) / 10
-	}
 
 	var out []any
 	for _, op := range liveDelayOperators() {
 		if !s.operatorActive(op.ID, feeds) {
 			continue
 		}
-		s.mu.Lock()
-		var list []liveDelaySample
-		if b := s.byAgency[op.ID]; b != nil {
-			for _, sm := range b.samples {
-				if sm.TsMs >= cutoff {
-					list = append(list, sm)
-				}
-			}
-		}
-		s.mu.Unlock()
+		list, _ := s.samplesSince(op.ID, cutoff, "")
 
 		on := op.OnTimeMaxMins
 		visits := float64(len(list))
 		var sumDelay, maxDelay, early, onTime, late, severe float64
 
-		type agg struct {
-			n, early, onTime, late, severe int
-			sum, max                       float64
-		}
-		byLine := map[string]*agg{}
+		byLine := map[string]*liveDelayAgg{}
 		type stopKey struct{ line, stop string }
-		byStop := map[stopKey]*agg{}
-		byHour := map[int]*agg{}
+		byStop := map[stopKey]*liveDelayAgg{}
+		byHour := map[int]*liveDelayAgg{}
 
 		for i, sm := range list {
 			sumDelay += sm.DelayMins
 			if i == 0 || sm.DelayMins > maxDelay {
 				maxDelay = sm.DelayMins
 			}
-			isEarly := sm.DelayMins < -1
-			isOnTime := sm.DelayMins >= -1 && sm.DelayMins <= on
-			isLate := sm.DelayMins > on
-			isSevere := sm.DelayMins >= liveDelaySevereMins
-			if isEarly {
+			switch {
+			case sm.DelayMins < -1:
 				early++
-			}
-			if isOnTime {
+			case sm.DelayMins <= on:
 				onTime++
-			}
-			if isLate {
+			default:
 				late++
 			}
-			if isSevere {
+			if sm.DelayMins >= liveDelaySevereMins {
 				severe++
 			}
-			addAgg := func(a *agg) {
-				a.n++
-				a.sum += sm.DelayMins
-				if a.n == 1 || sm.DelayMins > a.max {
-					a.max = sm.DelayMins
-				}
-				if isEarly {
-					a.early++
-				}
-				if isOnTime {
-					a.onTime++
-				}
-				if isLate {
-					a.late++
-				}
-				if isSevere {
-					a.severe++
-				}
-			}
-			la := byLine[sm.Line]
-			if la == nil {
-				la = &agg{}
-				byLine[sm.Line] = la
-			}
-			addAgg(la)
-
+			addLiveDelayAgg(byLine, sm.Line, sm.DelayMins, on)
 			if sm.Stop != "" {
-				sk := stopKey{sm.Line, sm.Stop}
-				sa := byStop[sk]
-				if sa == nil {
-					sa = &agg{}
-					byStop[sk] = sa
-				}
-				addAgg(sa)
+				addLiveDelayAgg(byStop, stopKey{sm.Line, sm.Stop}, sm.DelayMins, on)
 			}
-
 			hr := time.UnixMilli(sm.TsMs).In(madrid).Hour()
-			ha := byHour[hr]
-			if ha == nil {
-				ha = &agg{}
-				byHour[hr] = ha
-			}
-			addAgg(ha)
+			addLiveDelayAgg(byHour, hr, sm.DelayMins, on)
 		}
 
 		var avgVal, maxVal any
@@ -771,51 +688,29 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			"totalVisits", visits, "totalSamples", visits,
 			"linesCount", float64(len(byLine)),
 			"avgDelay", avgVal, "maxDelay", maxVal,
-			"onTimePct", pct(onTime, visits),
-			"earlyPct", pct(early, visits),
-			"latePct", pct(late, visits),
-			"severeLatePct", pct(severe, visits),
+			"onTimePct", liveDelayPct(onTime, visits),
+			"earlyPct", liveDelayPct(early, visits),
+			"latePct", liveDelayPct(late, visits),
+			"severeLatePct", liveDelayPct(severe, visits),
 			"cancelled", 0.0,
 		)
 
-		type lineItem struct {
-			code string
-			a    *agg
-		}
-		var lItems []lineItem
-		for c, a := range byLine {
-			lItems = append(lItems, lineItem{c, a})
-		}
-		sort.Slice(lItems, func(i, j int) bool {
-			return lItems[i].a.sum/float64(lItems[i].a.n) > lItems[j].a.sum/float64(lItems[j].a.n)
-		})
+		lItems := sortedLiveDelayAggs(byLine, 1, nil)
 		lines := make([]any, 0, len(lItems))
 		for _, it := range lItems {
 			n := float64(it.a.n)
 			lines = append(lines, O(
 				"cancelled", 0.0,
-				"lineCode", it.code, "agency", op.ShortName, "agencyId", op.ID,
+				"lineCode", it.key, "agency", op.ShortName, "agencyId", op.ID,
 				"visitCount", n, "sampleCount", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
-				"onTimePercentage", pct(float64(it.a.onTime), n),
-				"earlyPercentage", pct(float64(it.a.early), n),
-				"latePercentage", pct(float64(it.a.late), n),
+				"onTimePercentage", liveDelayPct(float64(it.a.onTime), n),
+				"earlyPercentage", liveDelayPct(float64(it.a.early), n),
+				"latePercentage", liveDelayPct(float64(it.a.late), n),
 			))
 		}
 
-		type stopItem struct {
-			k stopKey
-			a *agg
-		}
-		var sItems []stopItem
-		for k, a := range byStop {
-			if a.n >= 2 {
-				sItems = append(sItems, stopItem{k, a})
-			}
-		}
-		sort.Slice(sItems, func(i, j int) bool {
-			return sItems[i].a.sum/float64(sItems[i].a.n) > sItems[j].a.sum/float64(sItems[j].a.n)
-		})
+		sItems := sortedLiveDelayAggs(byStop, 2, nil)
 		if len(sItems) > railNetworkStops {
 			sItems = sItems[:railNetworkStops]
 		}
@@ -823,9 +718,9 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 		for _, it := range sItems {
 			n := float64(it.a.n)
 			avg := round1(it.a.sum / n)
-			sev := pct(float64(it.a.severe), n)
+			sev := liveDelayPct(float64(it.a.severe), n)
 			stops = append(stops, O(
-				"stopId", it.k.stop, "stopName", it.k.stop, "lineCode", it.k.line,
+				"stopId", it.key.stop, "stopName", it.key.stop, "lineCode", it.key.line,
 				"agency", op.ShortName, "agencyId", op.ID,
 				"arrivalCount", n, "visitCount", n, "sampleCount", n,
 				"avgDelay", avg, "maxDelay", round1(it.a.max), "severeLatePct", sev,
@@ -846,10 +741,10 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 				o.Set("sampleCount", n)
 				o.Set("avgDelay", round1(a.sum/n))
 				o.Set("maxDelay", round1(a.max))
-				o.Set("onTimePercentage", pct(float64(a.onTime), n))
-				o.Set("earlyPercentage", pct(float64(a.early), n))
-				o.Set("latePercentage", pct(float64(a.late), n))
-				o.Set("severeLatePercentage", pct(float64(a.severe), n))
+				o.Set("onTimePercentage", liveDelayPct(float64(a.onTime), n))
+				o.Set("earlyPercentage", liveDelayPct(float64(a.early), n))
+				o.Set("latePercentage", liveDelayPct(float64(a.late), n))
+				o.Set("severeLatePercentage", liveDelayPct(float64(a.severe), n))
 			}
 			hours24 = append(hours24, o)
 		}

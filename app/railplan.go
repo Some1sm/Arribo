@@ -657,6 +657,8 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 	return qb.String(), args
 }
 
+const railPlanCalDateFallbackCandidates = 3
+
 // railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
 // stop IDs so callers that already expanded platforms do not query stops twice.
 func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
@@ -690,87 +692,165 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		uniq = append(uniq, id)
 	}
 	ids = uniq
-	runPass := func(ignoreDateBounds bool) ([]railLeg, error) {
-		var out []railLeg
-		start := time.Unix(from, 0).In(madrid)
-		endT := time.Unix(to, 0).In(madrid)
-		days := []int{1, 0}
-		if endT.Year() != start.Year() || endT.Month() != start.Month() || endT.Day() != start.Day() {
-			days = append(days, -1)
-		}
-		for _, back := range days {
-			day := time.Date(start.Year(), start.Month(), start.Day()-back, 12, 0, 0, 0, madrid)
-			date := day.Format("20060102")
-			ref, err := gtfsServiceDayRef(date)
-			if err != nil {
-				return nil, err
-			}
-			lo, hi := from-ref.Unix(), to-ref.Unix()
-			col := gtfsWeekdayColumn[day.Weekday()]
-			activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND ` + col + ` = 1
+
+	start := time.Unix(from, 0).In(madrid)
+	endT := time.Unix(to, 0).In(madrid)
+	days := []int{1, 0}
+	if endT.Year() != start.Year() || endT.Month() != start.Month() || endT.Day() != start.Day() {
+		days = append(days, -1)
+	}
+	serviceDay := func(back int) time.Time {
+		return time.Date(start.Year(), start.Month(), start.Day()-back, 12, 0, 0, 0, madrid)
+	}
+	standardActiveCTE := func(col string) string {
+		return `SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND ` + col + ` = 1
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
-			var activeArgs []any
-			if ignoreDateBounds {
-				activeCTE = `SELECT service_id FROM calendar WHERE ` + col + ` = 1`
-			} else {
-				activeArgs = []any{date, date, date, date}
-			}
-			q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
-			railLegsSQLQueryCount.Add(1)
-			rows, err := t.db.QueryContext(ctx, q, args...)
-			if err != nil {
+	}
+	queryDay := func(day time.Time, activeCTE string, activeArgs []any) ([]railLeg, error) {
+		date := day.Format("20060102")
+		ref, err := gtfsServiceDayRef(date)
+		if err != nil {
+			return nil, err
+		}
+		lo, hi := from-ref.Unix(), to-ref.Unix()
+		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
+		railLegsSQLQueryCount.Add(1)
+		rows, err := t.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		var out []railLeg
+		for rows.Next() {
+			var l railLeg
+			var bsec, asec sql.NullInt64
+			if err := rows.Scan(&l.Trip, &l.Line, &l.Headsign, &l.Dir,
+				&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
+				&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops); err != nil {
+				rows.Close()
 				return nil, err
 			}
-			for rows.Next() {
-				var l railLeg
-				var bsec, asec sql.NullInt64
-				if err := rows.Scan(&l.Trip, &l.Line, &l.Headsign, &l.Dir,
-					&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
-					&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops); err != nil {
-					rows.Close()
-					return nil, err
+			if !bsec.Valid || !asec.Valid {
+				continue
+			}
+			if movSnap != nil {
+				key := movLegKey{line: l.Line, boardStop: l.BoardStop, alightStop: l.AlightStop}
+				allowed, ok := movAllowedCache[key]
+				if !ok {
+					allowed = movLegAllowedInSnapshot(movSnap, l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon)
+					movAllowedCache[key] = allowed
 				}
-				if !bsec.Valid || !asec.Valid {
+				if !allowed {
 					continue
 				}
-				if movSnap != nil {
-					key := movLegKey{line: l.Line, boardStop: l.BoardStop, alightStop: l.AlightStop}
-					allowed, ok := movAllowedCache[key]
-					if !ok {
-						allowed = movLegAllowedInSnapshot(movSnap, l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon)
-						movAllowedCache[key] = allowed
-					}
-					if !allowed {
-						continue
-					}
-				}
-				l.Agency = agency
-				l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
-				l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64
-				out = append(out, l)
 			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return nil, err
-			}
+			l.Agency = agency
+			l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
+			l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64
+			out = append(out, l)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
 		}
 		return out, nil
 	}
-	out, err := runPass(false)
-	if err != nil {
-		return nil, err
+
+	// Pass 1: strict active calendar + calendar_dates on each queried service day.
+	var out []railLeg
+	for _, back := range days {
+		day := serviceDay(back)
+		date := day.Format("20060102")
+		col := gtfsWeekdayColumn[day.Weekday()]
+		dayLegs, err := queryDay(day, standardActiveCTE(col), []any{date, date, date, date})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dayLegs...)
 	}
-	if len(out) == 0 {
-		fb, ferr := runPass(true)
+	if len(out) > 0 {
+		return out, nil
+	}
+
+	h := t.feedHorizon(ctx)
+	endDate := h.scheduleEndDate()
+
+	// Pass 2: horizon-gated fallback for expired static calendar.txt feeds
+	// (weekday bitmask without start_date/end_date bounds).
+	if h.CalendarEndDate != "" {
+		var fb []railLeg
+		var ferr error
+		for _, back := range days {
+			day := serviceDay(back)
+			_, status := classifyGtfsFeedHorizon(endDate, day, gtfsExpiringSoonDays)
+			if status != "expired" {
+				continue
+			}
+			col := gtfsWeekdayColumn[day.Weekday()]
+			dayLegs, err := queryDay(day, `SELECT service_id FROM calendar WHERE `+col+` = 1`, nil)
+			if err != nil {
+				ferr = err
+				break
+			}
+			fb = append(fb, dayLegs...)
+		}
 		if ferr != nil {
 			log.Printf("[RailPlan] fallback pass failed for %s: %v", agency, ferr)
 		} else if len(fb) > 0 {
-			out = fb
+			return fb, nil
 		}
 	}
-	return out, nil
+
+	// Pass 3: horizon-gated fallback for calendar_dates-only feeds.
+	// Active feeds with a single-day gap only consider future matching weekdays;
+	// expired feeds also allow nearest past matching weekdays (skipping Catalan
+	// public holidays on regular weekdays) and try up to 3 candidates per service
+	// day to handle stop- or route-specific calendar exceptions.
+	if ctx.Err() != nil {
+		return nil, nil
+	}
+	calDates := t.activeCalendarDates(ctx)
+	if len(calDates) == 0 {
+		return nil, nil
+	}
+	var fb3 []railLeg
+	for _, back := range days {
+		if ctx.Err() != nil {
+			break
+		}
+		day := serviceDay(back)
+		date := day.Format("20060102")
+		_, status := classifyGtfsFeedHorizon(endDate, day, gtfsExpiringSoonDays)
+		dayExpired := status == "expired"
+		if !dayExpired && h.CalendarEndDate != "" && date <= h.CalendarEndDate {
+			continue
+		}
+		candidates := nearestMatchingCalendarDates(calDates, day, isRegularWeekday(day), dayExpired, railPlanCalDateFallbackCandidates)
+		if len(candidates) == 0 {
+			continue
+		}
+		col := gtfsWeekdayColumn[day.Weekday()]
+		cte := standardActiveCTE(col)
+		for _, repDate := range candidates {
+			dayLegs, err := queryDay(day, cte, []any{repDate, repDate, repDate, repDate})
+			if err != nil {
+				log.Printf("[RailPlan] calendar_dates fallback pass failed for %s (%s): %v", agency, repDate, err)
+				if ctx.Err() != nil {
+					break
+				}
+				continue
+			}
+			if len(dayLegs) > 0 {
+				fb3 = append(fb3, dayLegs...)
+				break
+			}
+		}
+	}
+	if len(fb3) > 0 {
+		return fb3, nil
+	}
+	return nil, nil
 }
 
 // stationPlatforms expands stop ids to every platform of their parent station.

@@ -195,20 +195,24 @@ func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs
 	return rdr.all(q, vehicleID, fromTs, toTs)
 }
 
-func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
-	drops := candidates
-	if drops == nil {
-		var err error
-		drops, err = r.all(`
-      SELECT vehicleId, timestamp FROM (
+func delayLogsLagSubquerySQL(lineWhereSQL string) string {
+	return `
         SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp, delay_mins AS delayMins,
           LAG(delay_mins) OVER w AS prevDelay,
           LAG(timestamp) OVER w AS prevTs,
           LAG(UPPER(line_code)) OVER w AS prevLine,
           LAG(direction) OVER w AS prevDirection
         FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
+        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?` + lineWhereSQL + ` AND ` + validDelaySQL + `
+        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)`
+}
+
+func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
+	drops := candidates
+	if drops == nil {
+		var err error
+		drops, err = r.all(`
+      SELECT vehicleId, timestamp FROM (`+delayLogsLagSubquerySQL(sc.lineWhereSQL)+`
       )
       WHERE prevDelay - delayMins >= ? AND timestamp - prevTs <= ?
         AND lineCode = prevLine AND direction <> '' AND direction = prevDirection
@@ -599,15 +603,7 @@ type phantomCands struct{ drops, changes, rises []*Obj }
 
 func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
 	rows, err := r.all(`
-      SELECT vehicleId, lineCode, direction, timestamp, delayMins, prevTs, prevDelay, prevDirection FROM (
-        SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp, delay_mins AS delayMins,
-          LAG(delay_mins) OVER w AS prevDelay,
-          LAG(timestamp) OVER w AS prevTs,
-          LAG(UPPER(line_code)) OVER w AS prevLine,
-          LAG(direction) OVER w AS prevDirection
-        FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
+      SELECT vehicleId, lineCode, direction, timestamp, delayMins, prevTs, prevDelay, prevDirection FROM (`+delayLogsLagSubquerySQL(sc.lineWhereSQL)+`
       )
       WHERE lineCode = prevLine AND (
         (direction <> '' AND prevDirection <> '' AND direction <> prevDirection)
@@ -798,7 +794,7 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	return out, nil
 }
 
-func (r *dbReader) setRelinkWindows(rs []*Obj) error {
+func (r *dbReader) writeRelinkWindows(n int, rowArgs func(i int) (vehicleID, lineCode, fromTs, toTs any)) error {
 	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
 		return err
 	}
@@ -808,17 +804,25 @@ func (r *dbReader) setRelinkWindows(rs []*Obj) error {
 	if err := r.exec("DELETE FROM temp.relink_windows"); err != nil {
 		return err
 	}
-	if len(rs) == 0 {
+	if n == 0 {
 		return nil
 	}
 	return r.withDeferredTx(func() error {
-		for _, row := range rs {
+		for i := range n {
+			vehicleID, lineCode, fromTs, toTs := rowArgs(i)
 			if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
-				row.Get("vehicleId"), row.Get("lineCode"), row.Get("staleFromTs"), row.Get("staleToTs")); err != nil {
+				vehicleID, lineCode, fromTs, toTs); err != nil {
 				return err
 			}
 		}
 		return nil
+	})
+}
+
+func (r *dbReader) setRelinkWindows(rs []*Obj) error {
+	return r.writeRelinkWindows(len(rs), func(i int) (any, any, any, any) {
+		row := rs[i]
+		return row.Get("vehicleId"), row.Get("lineCode"), row.Get("staleFromTs"), row.Get("staleToTs")
 	})
 }
 
@@ -892,26 +896,9 @@ func (h *HistoryDB) nextCsvSnapGen() uint64 {
 }
 
 func (r *dbReader) setRelinkWindowsCached(rs []relinkWindow) error {
-	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
-		return err
-	}
-	if err := r.exec("CREATE INDEX IF NOT EXISTS temp.idx_relink_windows_vehicle ON relink_windows (vehicle_id, line_code)"); err != nil {
-		return err
-	}
-	if err := r.exec("DELETE FROM temp.relink_windows"); err != nil {
-		return err
-	}
-	if len(rs) == 0 {
-		return nil
-	}
-	return r.withDeferredTx(func() error {
-		for _, row := range rs {
-			if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
-				row.vehicleID, row.lineCode, row.staleFromTs, row.staleToTs); err != nil {
-				return err
-			}
-		}
-		return nil
+	return r.writeRelinkWindows(len(rs), func(i int) (any, any, any, any) {
+		row := rs[i]
+		return row.vehicleID, row.lineCode, row.staleFromTs, row.staleToTs
 	})
 }
 

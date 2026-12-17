@@ -1591,3 +1591,405 @@ func TestGetLineCongestion(t *testing.T) {
 		}
 	})
 }
+
+func TestGetStopDeparturesSentinelsAndErrors(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowF := float64(baseMs)
+
+	// 1. Table-driven sentinel filtering for --:--, empty departureTime, and 00:00 with 0001-/1970-/empty expectedIso.
+	sentinelCases := []struct {
+		name         string
+		liveArrivals []any
+		wantTimes    []string
+	}{
+		{
+			name: "drops --:--, empty time, and 00:00 sentinels with 0001-/1970-/empty expectedIso",
+			liveArrivals: []any{
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "--:--", "minutesAway", 1.0, "isRealTime", true),
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "", "minutesAway", 2.0, "isRealTime", true),
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "00:00", "minutesAway", 0.0, "isRealTime", true, "expectedIso", "0001-01-01T00:00:00Z"),
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "00:00", "minutesAway", 0.0, "isRealTime", true, "expectedIso", "1970-01-01T00:00:00Z"),
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "00:00", "minutesAway", 0.0, "isRealTime", true, "expectedIso", ""),
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "12:35", "minutesAway", 5.0, "isRealTime", true, "vehicleId", "2671"),
+			},
+			wantTimes: []string{"12:35"},
+		},
+		{
+			name: "keeps real 00:00 arrival with valid date expectedIso",
+			liveArrivals: []any{
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "00:00", "minutesAway", 0.0, "isRealTime", true, "expectedIso", "2026-02-19T00:00:00Z", "vehicleId", "2672"),
+			},
+			wantTimes: []string{"00:00"},
+		},
+	}
+
+	for _, tc := range sentinelCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := newSyntheticLine1World(t, baseMs, []string{}, []string{}, 40*60, 40*60, 0.01)
+			seedSiriStopCache(w, "A2", "1", nowF, tc.liveArrivals)
+			seedSiriStopCache(w, "A1", "1", nowF, []any{})
+			w.siri.soap = func(action, body string) (int, string, error) {
+				return 200, makeVehicleMonitoringXML(), nil
+			}
+
+			w.mu.Lock()
+			got := w.tracker.getStopDepartures("A2", "1", "0", O("skipCache", true))
+			w.mu.Unlock()
+
+			if got == nil {
+				t.Fatal("expected non-nil board")
+			}
+			deps, _ := got.Get("departures").([]any)
+			if len(deps) != len(tc.wantTimes) {
+				t.Fatalf("got %d departures (%s), want %d (%v)", len(deps), toJSON(deps), len(tc.wantTimes), tc.wantTimes)
+			}
+			for i, want := range tc.wantTimes {
+				if depTime := deps[i].(*Obj).Str("departureTime"); depTime != want {
+					t.Fatalf("dep[%d].departureTime = %q, want %q", i, depTime, want)
+				}
+			}
+		})
+	}
+
+	// 2. SIRI query error logs and falls back cleanly to scheduled departures.
+	t.Run("SIRI query error falls back to timetable", func(t *testing.T) {
+		w, _, _ := newSyntheticLine1World(t, baseMs, []string{"12:40"}, []string{}, 20*60, 20*60, 0.01)
+		w.siri.soap = func(action, body string) (int, string, error) {
+			return 500, "", fmt.Errorf("simulated offline SIRI failure")
+		}
+		w.mu.Lock()
+		got := w.tracker.getStopDepartures("A1", "1", "0", O("skipCache", true))
+		w.mu.Unlock()
+		if got == nil {
+			t.Fatal("expected non-nil board on SIRI error fallback")
+		}
+		deps, _ := got.Get("departures").([]any)
+		if len(deps) == 0 || deps[0].(*Obj).Str("departureTime") != "12:40" {
+			t.Fatalf("expected scheduled fallback departure 12:40, got %s", toJSON(deps))
+		}
+	})
+
+	// 3. Invalid targetDate triggers estimation error branch and returns nil.
+	t.Run("invalid targetDate returns nil", func(t *testing.T) {
+		w, _, _ := newSyntheticLine1World(t, baseMs, []string{"12:40"}, []string{}, 20*60, 20*60, 0.01)
+		w.mu.Lock()
+		got := w.tracker.getStopDepartures("A2", "1", "0", O("skipSiri", true, "skipCache", true, "targetDate", "not-a-valid-date"))
+		w.mu.Unlock()
+		if got != nil {
+			t.Fatalf("expected nil board for invalid targetDate, got %s", toJSON(got))
+		}
+	})
+}
+
+func TestGetStopDeparturesDedupAndOriginProjection(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowF := float64(baseMs)
+
+	// 1. Deduplication: real-time replaces estimated (both same vehicleId within 7 min and
+	//    anonymous same line+destination within 3 min), and non-terminating replaces terminating.
+	t.Run("real-time beats estimated and non-terminating beats terminating", func(t *testing.T) {
+		w, _, _ := newSyntheticLine1World(t, baseMs, []string{}, []string{}, 40*60, 40*60, 0.01)
+		liveArrivals := []any{
+			// Same vehicleId 2680: estimated (4 min) sorts before real-time (6 min) -> real-time wins.
+			O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "12:34", "minutesAway", 4.0, "isEstimated", true, "isRealTime", false, "vehicleId", "2680"),
+			O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "12:36", "minutesAway", 6.0, "isEstimated", false, "isRealTime", true, "vehicleId", "2680"),
+			// Same vehicleId 2681: terminating (destination matches stop name "A Mid", 8 min) sorts before non-terminating (10 min) -> non-terminating wins.
+			O("lineId", "1", "directionId", "0", "destination", "A Mid", "departureTime", "12:38", "minutesAway", 8.0, "isRealTime", true, "vehicleId", "2681"),
+			O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "12:40", "minutesAway", 10.0, "isRealTime", true, "vehicleId", "2681"),
+			// Anonymous (no vehicleId): estimated (15 min) sorts before real-time (17 min, <= 3 min apart) -> real-time wins.
+			O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "12:45", "minutesAway", 15.0, "isEstimated", true, "isRealTime", false),
+			O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "12:47", "minutesAway", 17.0, "isEstimated", false, "isRealTime", true),
+		}
+		seedSiriStopCache(w, "A2", "1", nowF, liveArrivals)
+		seedSiriStopCache(w, "A1", "1", nowF, []any{})
+		w.siri.soap = func(action, body string) (int, string, error) {
+			return 200, makeVehicleMonitoringXML(), nil
+		}
+
+		w.mu.Lock()
+		got := w.tracker.getStopDepartures("A2", "1", "0", O("skipCache", true))
+		w.mu.Unlock()
+
+		deps, _ := got.Get("departures").([]any)
+		if len(deps) != 3 {
+			t.Fatalf("expected 3 deduplicated departures, got %d: %s", len(deps), toJSON(deps))
+		}
+		// 2680 must be the real-time 12:36 record.
+		if deps[0].(*Obj).Str("vehicleId") != "2680" || deps[0].(*Obj).Str("departureTime") != "12:36" || !truthy(deps[0].(*Obj).Get("isRealTime")) {
+			t.Fatalf("dep[0] = %s, want real-time 2680 at 12:36", toJSON(deps[0]))
+		}
+		// 2681 must be the non-terminating 12:40 record.
+		if deps[1].(*Obj).Str("vehicleId") != "2681" || deps[1].(*Obj).Str("departureTime") != "12:40" {
+			t.Fatalf("dep[1] = %s, want non-terminating 2681 at 12:40", toJSON(deps[1]))
+		}
+		// Anonymous pair must keep the real-time 12:47 record.
+		if deps[2].(*Obj).Str("departureTime") != "12:47" || !truthy(deps[2].(*Obj).Get("isRealTime")) {
+			t.Fatalf("dep[2] = %s, want real-time anonymous at 12:47", toJSON(deps[2]))
+		}
+	})
+
+	// 2. Origin departure projection when per-trip times (Trips) are absent.
+	t.Run("origin departure projection without per-trip times", func(t *testing.T) {
+		w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:35"}, []string{}, 20*60, 20*60, 0.01)
+		// Clear last stop name on route 0 to also exercise the route-name fallback (L785-L787).
+		r0Stops := objList(routes[0].Get("stops"))
+		r0Stops[len(r0Stops)-1].Set("name", "")
+
+		// Seed origin A1 with two regulating departures: one on-time and one delayed by 3 min.
+		originDeps := []any{
+			O(
+				"lineId", "1", "directionId", "0", "destination", "Anada",
+				"departureTime", "12:34", "scheduledTime", "12:34", "minutesAway", 4.0,
+				"isRealTime", true, "isRegulating", true, "vehicleId", "2685",
+			),
+			O(
+				"lineId", "1", "directionId", "0", "destination", "Anada",
+				"departureTime", "12:38", "scheduledTime", "12:35", "minutesAway", 8.0,
+				"delayMins", 3.0, "isRealTime", true, "isRegulating", true, "vehicleId", "2686",
+			),
+		}
+		seedSiriStopCache(w, "A1", "1", nowF, originDeps)
+		seedSiriStopCache(w, "A2", "1", nowF, []any{})
+		w.siri.soap = func(action, body string) (int, string, error) {
+			return 200, makeVehicleMonitoringXML(), nil
+		}
+
+		w.mu.Lock()
+		got := w.tracker.getStopDepartures("A2", "1", "0", O("skipCache", true))
+		w.mu.Unlock()
+
+		deps, _ := got.Get("departures").([]any)
+		var projOnTime, projDelayed *Obj
+		for _, raw := range deps {
+			d := raw.(*Obj)
+			switch d.Str("vehicleId") {
+			case "2685":
+				projOnTime = d
+			case "2686":
+				projDelayed = d
+			}
+		}
+		if projOnTime == nil || projDelayed == nil {
+			t.Fatalf("expected both origin departures projected to A2, got %s", toJSON(deps))
+		}
+		if !truthy(projOnTime.Get("isOriginRegulating")) || projOnTime.Str("originTerminalName") != "A Start" {
+			t.Fatalf("projOnTime missing origin regulation metadata: %s", toJSON(projOnTime))
+		}
+		if projOnTime.Str("destination") != "Anada" {
+			t.Fatalf("projOnTime destination = %q, want fallback route name \"Anada\"", projOnTime.Str("destination"))
+		}
+		if projOnTime.Str("delayStatus") != "regulating" {
+			t.Fatalf("projOnTime delayStatus = %q, want regulating", projOnTime.Str("delayStatus"))
+		}
+		if projDelayed.Num("delayMins") != 3 || projDelayed.Str("delayBadgeText") != "+3 min retard" {
+			t.Fatalf("projDelayed delayMins=%v badge=%q, want 3 / +3 min retard", projDelayed.Get("delayMins"), projDelayed.Str("delayBadgeText"))
+		}
+	})
+}
+
+func TestGetStopDeparturesCacheEviction(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowF := float64(baseMs)
+	w, _, _ := newSyntheticLine1World(t, baseMs, []string{"12:40"}, []string{}, 20*60, 20*60, 0.01)
+
+	// Seed 10 expired entries (> 60s old) and 258 fresh entries (> 256 cap).
+	for i := 0; i < 10; i++ {
+		w.tracker.stopDeparturesMemoryCache.Set(fmt.Sprintf("expired_%d", i), &stopDepCacheEntry{
+			timestamp: nowF - 70000,
+			data:      O("departures", []any{}),
+		})
+	}
+	for i := 0; i < 258; i++ {
+		w.tracker.stopDeparturesMemoryCache.Set(fmt.Sprintf("fresh_%03d", i), &stopDepCacheEntry{
+			timestamp: nowF - 1000,
+			data:      O("departures", []any{}),
+		})
+	}
+
+	w.mu.Lock()
+	got := w.tracker.getStopDepartures("A1", "1", "0", O("skipSiri", true, "skipCache", true))
+	w.mu.Unlock()
+	if got == nil {
+		t.Fatal("expected non-nil board")
+	}
+
+	// All expired entries must be evicted and total cache length capped at 256.
+	for i := 0; i < 10; i++ {
+		if w.tracker.stopDeparturesMemoryCache.Has(fmt.Sprintf("expired_%d", i)) {
+			t.Fatalf("expected expired_%d to be evicted", i)
+		}
+	}
+	if gotLen := w.tracker.stopDeparturesMemoryCache.Len(); gotLen != 256 {
+		t.Fatalf("stopDeparturesMemoryCache len = %d, want 256", gotLen)
+	}
+	// Oldest fresh entries (fresh_000, fresh_001, fresh_002) should have been evicted to fit the new entry.
+	if w.tracker.stopDeparturesMemoryCache.Has("fresh_000") || w.tracker.stopDeparturesMemoryCache.Has("fresh_001") {
+		t.Fatal("expected oldest fresh entries to be evicted past 256 cap")
+	}
+}
+
+func TestApplyOriginRegulationClampingAndBadges(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowSecFn := func() float64 { return 12*3600 + 30*60 }
+
+	cases := []struct {
+		name           string
+		deps           []string
+		dep            *Obj
+		wantDelay      float64
+		wantDepTime    string
+		wantStatus     string
+		wantBadge      string
+		wantStatusText string
+		wantCompSubstr string
+	}{
+		{
+			name: "early departure with negative delayMinutes is clamped to 0 and aimed time",
+			deps: []string{"12:35"},
+			dep: O(
+				"lineId", "1", "departureTime", "12:42", "scheduledTime", "12:45",
+				"delayMinutes", -3.0, "delayMins", -3.0, "delayStatus", "early",
+				"lat", 41.5400, "lon", 2.4401, "speedKmh", 0.0,
+			),
+			wantDelay:      0,
+			wantDepTime:    "12:45",
+			wantStatus:     "regulating",
+			wantBadge:      "⏱️ Regulant a A Start",
+			wantStatusText: "⏱️ Regulant a A Start (sortida: 12:35)",
+			wantCompSubstr: "Horari teòric: 12:45 • Regulant a A Start (sortida: 12:35)",
+		},
+		{
+			name: "delayed regulating departure gets delayed status and badge",
+			deps: []string{"12:35"},
+			dep: O(
+				"lineId", "1", "departureTime", "12:49", "scheduledTime", "12:45",
+				"delayMins", 4.0, "lat", 41.5400, "lon", 2.4401, "speedKmh", 0.0,
+			),
+			wantDelay:      4,
+			wantDepTime:    "12:49",
+			wantStatus:     "delayed",
+			wantBadge:      "+4 min retard",
+			wantStatusText: "⏱️ Regulant a A Start (sortida: 12:35)",
+			wantCompSubstr: "Horari teòric: 12:45 • Regulant a A Start (sortida: 12:35)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, routes, _ := newSyntheticLine1World(t, baseMs, tc.deps, []string{}, 20*60, 20*60, 0.01)
+			w.tracker.applyOriginRegulation(tc.dep, routes[0], "A2", "weekday", baseMs, false, "", nowSecFn)
+
+			if !truthy(tc.dep.Get("isRegulating")) || !truthy(tc.dep.Get("isOriginRegulating")) {
+				t.Fatalf("expected isRegulating and isOriginRegulating true, got %s", toJSON(tc.dep))
+			}
+			if tc.dep.Num("delayMins") != tc.wantDelay {
+				t.Fatalf("delayMins = %v, want %v", tc.dep.Get("delayMins"), tc.wantDelay)
+			}
+			if tc.dep.Str("departureTime") != tc.wantDepTime {
+				t.Fatalf("departureTime = %q, want %q", tc.dep.Str("departureTime"), tc.wantDepTime)
+			}
+			if tc.dep.Str("delayStatus") != tc.wantStatus {
+				t.Fatalf("delayStatus = %q, want %q", tc.dep.Str("delayStatus"), tc.wantStatus)
+			}
+			if tc.dep.Str("delayBadgeText") != tc.wantBadge {
+				t.Fatalf("delayBadgeText = %q, want %q", tc.dep.Str("delayBadgeText"), tc.wantBadge)
+			}
+			if tc.dep.Str("statusText") != tc.wantStatusText {
+				t.Fatalf("statusText = %q, want %q", tc.dep.Str("statusText"), tc.wantStatusText)
+			}
+			if tc.dep.Str("comparisonText") != tc.wantCompSubstr {
+				t.Fatalf("comparisonText = %q, want %q", tc.dep.Str("comparisonText"), tc.wantCompSubstr)
+			}
+		})
+	}
+}
+
+func TestGetTargetStopETAFallbacksAndNightStatus(t *testing.T) {
+	// 1. Empty line fallback to "1", out-of-range direction fallback to routes[0],
+	//    unknown stop fallback to routeStops[0], and dateObj/targetDate parsing.
+	t.Run("fallbacks and date parsing", func(t *testing.T) {
+		dayMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+		w, _, _ := newSyntheticLine1World(t, dayMs, []string{"12:40"}, []string{"12:45"}, 20*60, 20*60, 0.01)
+		// Add an extra stop to allStopsMap that is not on route 0 to test unknown-to-route fallback.
+		w.tracker.allStopsMap.Set("EXTRA1", makeSyntheticStop("EXTRA1", "Parada Extra", 41.545, 2.455, "1"))
+
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		// Empty lineID -> "1", out-of-range direction "9" -> routes[0], unknown stop "UNKNOWN" -> routeStops[0] ("A1").
+		res := w.tracker.getTargetStopETA("", "UNKNOWN", "9", O("skipSiri", true, "skipCache", true, "dateObj", JSDate{float64(dayMs)}))
+		if res == nil {
+			t.Fatal("expected non-nil ETA response")
+		}
+		if res.ObjAt("line").Str("id") != "1" {
+			t.Fatalf("line.id = %q, want \"1\"", res.ObjAt("line").Str("id"))
+		}
+		if res.ObjAt("targetStop").Str("id") != "A1" {
+			t.Fatalf("targetStop.id = %q, want \"A1\"", res.ObjAt("targetStop").Str("id"))
+		}
+
+		// Stop present in allStopsMap but not in routeStops -> resolves via t.stopObj("EXTRA1").
+		resExtra := w.tracker.getTargetStopETA("1", "EXTRA1", "0", O("skipSiri", true, "skipCache", true, "targetDate", "2026-02-18T11:30:00Z"))
+		if resExtra == nil || resExtra.ObjAt("targetStop").Str("id") != "EXTRA1" {
+			t.Fatalf("expected targetStop EXTRA1, got %s", toJSON(resExtra))
+		}
+
+		// Invalid targetDate -> returns nil.
+		if invalid := w.tracker.getTargetStopETA("1", "A1", "0", O("skipSiri", true, "skipCache", true, "targetDate", "invalid-date")); invalid != nil {
+			t.Fatalf("expected nil for invalid targetDate, got %s", toJSON(invalid))
+		}
+
+		// Line with no routes and unknown stop -> returns targetStop: nil.
+		emptyRes := w.tracker.getTargetStopETA("99", "NOPE", "0", O("skipSiri", true))
+		if emptyRes == nil || emptyRes.Get("targetStop") != nil {
+			t.Fatalf("expected targetStop: nil for empty routes, got %s", toJSON(emptyRes))
+		}
+	})
+
+	// 2. Tomorrow travel-time offset calculation + out-of-hours night period status.
+	t.Run("tomorrow travel offset and night out-of-hours status", func(t *testing.T) {
+		nightMs := localTimeToUtcDate(2026, 2, 18, 23, 30, 0)
+		w, _, _ := newSyntheticLine1World(t, nightMs, []string{"06:00", "06:30"}, []string{}, 20*60, 20*60, 0.01)
+
+		// Install DayStopTravelSec for stop A2 (600s = 10 min offset) so tomorrow's first
+		// service at A2 computes FirstTrip ("06:00") + 10 min = "06:10".
+		scheduleMu.Lock()
+		dir0 := seasonGrids["winter"].lines["1"].Directions["0"]
+		dir0.DayStopTravelSec = map[string]*Obj{
+			"weekday":  O("A2", 600.0),
+			"saturday": O("A2", 600.0),
+			"sunday":   O("A2", 600.0),
+		}
+		scheduleMu.Unlock()
+
+		w.mu.Lock()
+		// maxMorningCount=0 ensures no tomorrow morning entries appear in upcomingDepartures at 23:30,
+		// exercising the out-of-hours night status branch.
+		res := w.tracker.getTargetStopETA("1", "A2", "0", O(
+			"skipSiri", true,
+			"skipCache", true,
+			"maxMorningCount", 0.0,
+			"minCountBeforeMorning", 0.0,
+			"dateObj", JSDate{float64(nightMs)},
+		))
+		w.mu.Unlock()
+
+		if res == nil {
+			t.Fatal("expected non-nil night ETA response")
+		}
+		ss := res.ObjAt("serviceStatus")
+		if ss.Str("period") != "night" {
+			t.Fatalf("serviceStatus.period = %q, want \"night\"", ss.Str("period"))
+		}
+		if truthy(ss.Get("isOperating")) {
+			t.Fatalf("serviceStatus.isOperating = true, want false")
+		}
+		if ss.Str("firstServiceTomorrow") != "06:10" {
+			t.Fatalf("serviceStatus.firstServiceTomorrow = %q, want \"06:10\"", ss.Str("firstServiceTomorrow"))
+		}
+		wantText := "Servei fora d'horari • Represa demà a les 06:10"
+		if ss.Str("statusText") != wantText {
+			t.Fatalf("serviceStatus.statusText = %q, want %q", ss.Str("statusText"), wantText)
+		}
+	})
+}

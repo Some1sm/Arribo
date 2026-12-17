@@ -10,7 +10,7 @@ package main
 //       Girona:    Figueres (FIG_), Olot (OLO_, TEI_530..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
 //                  Castelló d'Empúries/Empuriabrava (EMP_), Puigcerdà (PUI_), Maçanet de la Selva (MAC_)
 //       Tarragona: Tortosa (TTS_), Calafell (CAL_), Valls (VAL_), Amposta (AMP_),
-//                  Torredembarra (TRD_fzvo, TRD_zrwf), Cunit (CUN_), Mont-roig del Camp (MON_),
+//                  Torredembarra (TOR_), Cunit (CUN_), Mont-roig del Camp (MON_),
 //                  Vandellòs i l'Hospitalet de l'Infant (VHI_), la Bisbal del Penedès (BIS_),
 //                  Móra d'Ebre (MOR_)
 //       Lleida:    Balaguer (ALS_3229, ALS_3703)
@@ -36,7 +36,7 @@ const (
 
 	tusSabadellFilter = "agency:TUS_"
 	rubibusFilter     = "agency:RUB_"
-	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_530,TEI_531,TEI_532,TRD_fzvo,TRD_zrwf,ALS_3229,ALS_3703"
+	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,TOR_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703"
 )
 
 var (
@@ -155,14 +155,12 @@ type atmUrbanCityMeta struct {
 
 // atmUrbanRouteOverride maps exact route IDs (ignoring any "." suffix) before
 // prefix matching, distinguishing shared-prefix operators such as TEISA
-// (Banyoles vs. Olot weekdays) and HIFE Torredembarra vs. Tordera (TRD_).
+// (Banyoles vs. Olot weekdays).
 var atmUrbanRouteOverride = map[string]atmUrbanCityMeta{
 	"TEI_1648": {"BAN", "Banyoles"},
 	"TEI_530":  {"OLO", "Olot"},
 	"TEI_531":  {"OLO", "Olot"},
 	"TEI_532":  {"OLO", "Olot"},
-	"TRD_fzvo": {"TDB", "Torredembarra"},
-	"TRD_zrwf": {"TDB", "Torredembarra"},
 }
 
 var atmUrbanCityPrefix = map[string]atmUrbanCityMeta{
@@ -180,6 +178,7 @@ var atmUrbanCityPrefix = map[string]atmUrbanCityMeta{
 	"VAL_": {"VAL", "Valls"},
 	"AMP_": {"AMP", "Amposta"},
 	"TRD_": {"TRD", "Tordera"},
+	"TOR_": {"TDB", "Torredembarra"},
 	"CUN_": {"CUN", "Cunit"},
 	"MON_": {"MON", "Mont-roig del Camp"},
 	"ALS_": {"BAL", "Balaguer"},

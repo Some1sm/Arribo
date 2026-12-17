@@ -1172,24 +1172,34 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 
 	// Collect departure seconds at stopIdx in direction d for a given date & weekday (0=Mon..6=Sun).
 	collectSecs := func(d *gcDir, stopIdx int, date string, monIdx int) []int {
-		var secs []int
-		for _, tr := range d.Trips {
-			if tr.Pattern < 0 || tr.Pattern >= len(d.Patterns) {
-				continue
-			}
-			pat := d.Patterns[tr.Pattern]
-			pos := -1
-			for pi, si := range pat.Stops {
-				if si == stopIdx {
-					pos = pi
-					break
+		scanTrips := func(match func(tr gcTrip) bool) []int {
+			var out []int
+			for _, tr := range d.Trips {
+				if tr.Pattern < 0 || tr.Pattern >= len(d.Patterns) {
+					continue
+				}
+				pat := d.Patterns[tr.Pattern]
+				pos := -1
+				for pi, si := range pat.Stops {
+					if si == stopIdx {
+						pos = pi
+						break
+					}
+				}
+				if pos < 0 || pos >= len(tr.Times) || pos == len(pat.Stops)-1 {
+					continue
+				}
+				if !match(tr) {
+					continue
+				}
+				if s := gcClock(tr.Times[pos]); s >= 0 {
+					out = append(out, s)
 				}
 			}
-			if pos < 0 || pos >= len(tr.Times) || pos == len(pat.Stops)-1 {
-				continue
-			}
-			svcID := tr.Service.String()
-			runs := g.runs(svcID, date)
+			return out
+		}
+		secs := scanTrips(func(tr gcTrip) bool {
+			runs := g.runs(tr.Service.String(), date)
 			if !runs {
 				// Respect note overrides if present
 				for _, a := range tr.NoteAdded {
@@ -1205,40 +1215,16 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 					break
 				}
 			}
-			if !runs {
-				continue
-			}
-			if s := gcClock(tr.Times[pos]); s >= 0 {
-				secs = append(secs, s)
-			}
-		}
+			return runs
+		})
 		if len(secs) > 0 {
 			return secs
 		}
 		// Pass 2: Fallback to weekday bitmask if bundled calendar range rolled over.
-		for _, tr := range d.Trips {
-			if tr.Pattern < 0 || tr.Pattern >= len(d.Patterns) {
-				continue
-			}
-			pat := d.Patterns[tr.Pattern]
-			pos := -1
-			for pi, si := range pat.Stops {
-				if si == stopIdx {
-					pos = pi
-					break
-				}
-			}
-			if pos < 0 || pos >= len(tr.Times) || pos == len(pat.Stops)-1 {
-				continue
-			}
+		secs = scanTrips(func(tr gcTrip) bool {
 			svc, ok := g.Services[tr.Service.String()]
-			if !ok || svc.Days[monIdx] == 0 {
-				continue
-			}
-			if s := gcClock(tr.Times[pos]); s >= 0 {
-				secs = append(secs, s)
-			}
-		}
+			return ok && svc.Days[monIdx] != 0
+		})
 		if len(secs) > 0 {
 			return secs
 		}
@@ -1282,29 +1268,9 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 			ordered = ordered[:4]
 		}
 		for _, repDate := range ordered {
-			var candSecs []int
-			for _, tr := range d.Trips {
-				if tr.Pattern < 0 || tr.Pattern >= len(d.Patterns) {
-					continue
-				}
-				pat := d.Patterns[tr.Pattern]
-				pos := -1
-				for pi, si := range pat.Stops {
-					if si == stopIdx {
-						pos = pi
-						break
-					}
-				}
-				if pos < 0 || pos >= len(tr.Times) || pos == len(pat.Stops)-1 {
-					continue
-				}
-				if !g.runs(tr.Service.String(), repDate) {
-					continue
-				}
-				if s := gcClock(tr.Times[pos]); s >= 0 {
-					candSecs = append(candSecs, s)
-				}
-			}
+			candSecs := scanTrips(func(tr gcTrip) bool {
+				return g.runs(tr.Service.String(), repDate)
+			})
 			if len(candSecs) > len(secs) {
 				secs = candSecs
 			}

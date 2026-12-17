@@ -2912,3 +2912,424 @@ func TestFindGencatBusScheduleMatchSagalesCatalogFixtureAudit(t *testing.T) {
 		t.Fatalf("wrongMatches = %d, want 0", wrongMatches)
 	}
 }
+
+func TestQueryDayScheduleSecsAndDayScheduleSecsFallback(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Expired calendar feed (runs Mon-Fri 2026-01-01..2026-06-30) exercises
+	//    queryDayScheduleSecs(ignoreDateRange=true) and dayScheduleSecsFallback Pass 2.
+	expiredFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"A1,Expired Op,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R1,A1,L1,Line 1,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Origin,41.50,2.10,0,\n" +
+			"ST2,End,41.51,2.11,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"R1,SVC_WK,T0,End,0\n" +
+			"R1,SVC_WK,T1,Origin,1\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T0,08:00:00,08:00:00,ST1,1\n" +
+			"T0,08:20:00,08:20:00,ST2,2\n" +
+			"T1,09:00:00,09:00:00,ST2,1\n" +
+			"T1,09:20:00,09:20:00,ST1,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_WK,1,1,1,1,1,0,0,20260101,20260630\n",
+	}
+	ttExp, _ := importTestTimetable(t, "test_exp_cal", expiredFeed)
+	octWed := time.Date(2026, 10, 14, 12, 0, 0, 0, madrid) // Wednesday after end_date
+
+	t.Run("queryDayScheduleSecs_ignoreDateRange", func(t *testing.T) {
+		strict, err := ttExp.queryDayScheduleSecs(ctx, "L1", "ST1", 0, "wednesday", "20261014", false)
+		if err != nil || len(strict) != 0 {
+			t.Fatalf("strict query = (%v, %v), want ([], nil)", strict, err)
+		}
+		fbDir0, err := ttExp.queryDayScheduleSecs(ctx, "L1", "ST1", 0, "wednesday", "20261014", true)
+		if err != nil || !slices.Equal(fbDir0, []int{8 * 3600}) {
+			t.Fatalf("ignoreDateRange dir=0 = (%v, %v), want ([28800], nil)", fbDir0, err)
+		}
+		fbAnyDir, err := ttExp.queryDayScheduleSecs(ctx, "L1", "ST1", -1, "wednesday", "20261014", true)
+		if err != nil || !slices.Equal(fbAnyDir, []int{8 * 3600}) {
+			t.Fatalf("ignoreDateRange dir=-1 = (%v, %v), want ([28800], nil)", fbAnyDir, err)
+		}
+	})
+
+	t.Run("dayScheduleSecsFallback_pass2_expired_vs_active", func(t *testing.T) {
+		// feedExpired=false blocks Pass 2 on an active feed.
+		secs, expired, err := ttExp.dayScheduleSecsFallback(ctx, "L1", "ST1", 0, octWed, false)
+		if err != nil || len(secs) != 0 || expired {
+			t.Fatalf("feedExpired=false: got (%v, %v, %v), want (nil, false, nil)", secs, expired, err)
+		}
+		// feedExpired=true invokes Pass 2 and marks calendarExpired=true.
+		secs, expired, err = ttExp.dayScheduleSecsFallback(ctx, "L1", "ST1", 0, octWed, true)
+		if err != nil || !slices.Equal(secs, []int{8 * 3600}) || !expired {
+			t.Fatalf("feedExpired=true: got (%v, %v, %v), want ([28800], true, nil)", secs, expired, err)
+		}
+	})
+
+	// 2. calendar_dates-only feed exercises dayScheduleSecsFallback Pass 3
+	//    representative-date substitution (both future gap and expired past date).
+	calDatesFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"A1,CalDates Op,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R1,A1,L2,Line 2,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Origin,41.50,2.10,0,\n" +
+			"ST2,End,41.51,2.11,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"R1,SVC_CD,T1,End,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,07:30:00,07:30:00,ST1,1\n" +
+			"T1,07:45:00,07:45:00,ST2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_CD,0,0,0,0,0,0,0,20260101,20261231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"SVC_CD,20261118,1\n", // Wednesday
+	}
+	ttCD, _ := importTestTimetable(t, "test_cd_fallback", calDatesFeed)
+
+	t.Run("dayScheduleSecsFallback_pass3_future_and_past", func(t *testing.T) {
+		// Gap on Wednesday 2026-11-11 with future Wednesday 2026-11-18 -> calendarExpired=false.
+		gapWed := time.Date(2026, 11, 11, 12, 0, 0, 0, madrid)
+		secs, expired, err := ttCD.dayScheduleSecsFallback(ctx, "L2", "ST1", 0, gapWed, false)
+		if err != nil || !slices.Equal(secs, []int{7*3600 + 30*60}) || expired {
+			t.Fatalf("future Pass 3: got (%v, %v, %v), want ([27000], false, nil)", secs, expired, err)
+		}
+		// Expired query on Wednesday 2026-11-25 with feedExpired=true -> substitutes past 2026-11-18, calendarExpired=true.
+		pastWed := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
+		secs, expired, err = ttCD.dayScheduleSecsFallback(ctx, "L2", "ST1", 0, pastWed, true)
+		if err != nil || !slices.Equal(secs, []int{7*3600 + 30*60}) || !expired {
+			t.Fatalf("past Pass 3: got (%v, %v, %v), want ([27000], true, nil)", secs, expired, err)
+		}
+	})
+}
+
+func TestFindNearestMatchingCalendarDateOptsHolidayAndFuture(t *testing.T) {
+	// 2026-12-25 is a Friday public holiday (Christmas Day); 2026-12-18 (past Friday)
+	// and 2027-01-08 (future Friday) are regular non-holiday Fridays.
+	christmasNoon := time.Date(2026, 12, 25, 12, 0, 0, 0, madrid)
+	if !isHoliday(christmasNoon.UnixMilli()) {
+		t.Fatalf("precondition failed: expected 2026-12-25 to be a holiday")
+	}
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"A1,Test,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R1,A1,L1,Line 1,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Origin,41.50,2.10,0,\n" +
+			"ST2,End,41.51,2.11,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"R1,SVC_F,T1,End,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,ST1,1\n" +
+			"T1,08:15:00,08:15:00,ST2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_F,0,0,0,0,0,0,0,20260101,20271231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"SVC_F,20261218,1\n" + // past regular Friday
+			"SVC_F,20261225,1\n" + // future holiday Friday (Christmas)
+			"SVC_F,20270108,1\n", // future regular Friday
+	}
+	tt, _ := importTestTimetable(t, "test_holiday_opts", feed)
+	ctx := context.Background()
+
+	cases := []struct {
+		name         string
+		sampleDay    time.Time
+		skipHolidays bool
+		allowPast    bool
+		wantDate     string
+		wantPast     bool
+	}{
+		{
+			name:         "skipHolidays skips Christmas 20261225 and picks future regular Friday 20270108",
+			sampleDay:    time.Date(2026, 12, 25, 12, 0, 0, 0, madrid),
+			skipHolidays: true,
+			allowPast:    true,
+			wantDate:     "20270108",
+			wantPast:     false,
+		},
+		{
+			name:         "skipHolidays=false accepts holiday 20261225 as future match",
+			sampleDay:    time.Date(2026, 12, 25, 12, 0, 0, 0, madrid),
+			skipHolidays: false,
+			allowPast:    false,
+			wantDate:     "20261225",
+			wantPast:     false,
+		},
+		{
+			name:         "allowPast=false returns empty when only past dates exist",
+			sampleDay:    time.Date(2027, 1, 15, 12, 0, 0, 0, madrid),
+			skipHolidays: true,
+			allowPast:    false,
+			wantDate:     "",
+			wantPast:     false,
+		},
+		{
+			name:         "allowPast=true picks latest past non-holiday Friday",
+			sampleDay:    time.Date(2027, 1, 15, 12, 0, 0, 0, madrid),
+			skipHolidays: true,
+			allowPast:    true,
+			wantDate:     "20270108",
+			wantPast:     true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotDate, gotPast := tt.findNearestMatchingCalendarDateOpts(ctx, "L1", "ST1", 0, tc.sampleDay, tc.skipHolidays, tc.allowPast)
+			if gotDate != tc.wantDate || gotPast != tc.wantPast {
+				t.Fatalf("got (%q, %v), want (%q, %v)", gotDate, gotPast, tc.wantDate, tc.wantPast)
+			}
+		})
+	}
+}
+
+func TestBetterGencatScheduleCandidate(t *testing.T) {
+	base := stopOverlapMetrics{matchedCount: 4, overlapRatio: 0.8, medianDistKm: 0.15}
+
+	cases := []struct {
+		name            string
+		agencyMatch     bool
+		m               stopOverlapMetrics
+		code            string
+		bestAgencyMatch bool
+		bestM           stopOverlapMetrics
+		bestCode        string
+		want            bool
+	}{
+		{
+			name:            "agency match beats non-match",
+			agencyMatch:     true,
+			m:               stopOverlapMetrics{matchedCount: 1, overlapRatio: 0.2, medianDistKm: 0.4},
+			code:            "L9999",
+			bestAgencyMatch: false,
+			bestM:           base,
+			bestCode:        "L0001",
+			want:            true,
+		},
+		{
+			name:            "higher overlapRatio wins",
+			agencyMatch:     true,
+			m:               stopOverlapMetrics{matchedCount: 4, overlapRatio: 0.9, medianDistKm: 0.3},
+			code:            "L9999",
+			bestAgencyMatch: true,
+			bestM:           base,
+			bestCode:        "L0001",
+			want:            true,
+		},
+		{
+			name:            "smaller medianDistKm breaks overlapRatio tie",
+			agencyMatch:     true,
+			m:               stopOverlapMetrics{matchedCount: 4, overlapRatio: 0.8, medianDistKm: 0.05},
+			code:            "L9999",
+			bestAgencyMatch: true,
+			bestM:           base,
+			bestCode:        "L0001",
+			want:            true,
+		},
+		{
+			name:            "larger medianDistKm loses overlapRatio tie",
+			agencyMatch:     true,
+			m:               stopOverlapMetrics{matchedCount: 4, overlapRatio: 0.8, medianDistKm: 0.25},
+			code:            "L0001",
+			bestAgencyMatch: true,
+			bestM:           base,
+			bestCode:        "L9999",
+			want:            false,
+		},
+		{
+			name:            "higher matchedCount breaks medianDistKm tie",
+			agencyMatch:     true,
+			m:               stopOverlapMetrics{matchedCount: 6, overlapRatio: 0.8, medianDistKm: 0.15},
+			code:            "L9999",
+			bestAgencyMatch: true,
+			bestM:           base,
+			bestCode:        "L0001",
+			want:            true,
+		},
+		{
+			name:            "lexicographically smaller code breaks complete tie",
+			agencyMatch:     true,
+			m:               base,
+			code:            "L0100",
+			bestAgencyMatch: true,
+			bestM:           base,
+			bestCode:        "L0200",
+			want:            true,
+		},
+		{
+			name:            "lexicographically larger code loses complete tie",
+			agencyMatch:     true,
+			m:               base,
+			code:            "L0200",
+			bestAgencyMatch: true,
+			bestM:           base,
+			bestCode:        "L0100",
+			want:            false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := betterGencatScheduleCandidate(tc.agencyMatch, tc.m, tc.code, tc.bestAgencyMatch, tc.bestM, tc.bestCode); got != tc.want {
+				t.Fatalf("betterGencatScheduleCandidate() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildMoventisGencatScheduleNoteOverridesAndReqStopID(t *testing.T) {
+	now := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid) // Wednesday -> wedStr = 20261125
+	wedStr := "20261125"
+
+	synth := &gcData{
+		Services: map[string]gcService{
+			"1": {Days: [7]int{1, 1, 1, 1, 1, 0, 0}, Start: "20260101", End: "20261231"},
+			"2": {Days: [7]int{0, 0, 0, 0, 0, 1, 0}, Start: "20260101", End: "20261231"},
+		},
+		added:   map[string]map[string]bool{},
+		removed: map[string]map[string]bool{},
+		Lines: []gcLine{{
+			Code:     "C-10",
+			GtfsCode: "C10",
+			Name:     "Mataró - Barcelona",
+			Directions: []gcDir{{
+				DirectionID: 0,
+				Headsign:    "Barcelona",
+				Stops: []gcStop{
+					{ID: "ST_0", Code: "CODE_0", Name: "Mataró Estació", Lat: 41.53, Lon: 2.44},
+					{ID: "ST_1", Code: "CODE_1", Name: "Vilassar", Lat: 41.50, Lon: 2.39},
+					{ID: "ST_2", Code: "CODE_2", Name: "Barcelona", Lat: 41.39, Lon: 2.18},
+				},
+				Patterns: []gcPattern{{Trips: 3, Stops: []int{0, 1, 2}}},
+				Trips: []gcTrip{
+					// Runs normally on Wednesday.
+					{Service: "1", Pattern: 0, Times: []string{"08:00:00", "08:15:00", "08:45:00"}},
+					// Runs normally on Wednesday, but removed by NoteRemoved on wedStr.
+					{Service: "1", Pattern: 0, Times: []string{"09:00:00", "09:15:00", "09:45:00"}, NoteRemoved: []string{wedStr}},
+					// Saturday-only service, but added on wedStr by NoteAdded.
+					{Service: "2", Pattern: 0, Times: []string{"10:00:00", "10:15:00", "10:45:00"}, NoteAdded: []string{wedStr}},
+				},
+			}},
+		}},
+	}
+
+	prevLoaded := gcLoaded
+	gcOnce.Do(func() {})
+	gcLoaded = synth
+	t.Cleanup(func() { gcLoaded = prevLoaded })
+
+	info := operatorInfo{ID: movAgencyID, Name: "Moventis"}
+
+	cases := []struct {
+		name        string
+		reqStopID   string
+		wantStopID  string
+		wantFirst   string
+		wantLast    string
+		wantWkCount float64
+	}{
+		{
+			name:        "explicit reqStopID matches by stop ID with NoteAdded and NoteRemoved",
+			reqStopID:   "ST_1",
+			wantStopID:  "ST_1",
+			wantFirst:   "08:15",
+			wantLast:    "10:15",
+			wantWkCount: 2, // 08:15 kept, 09:15 removed by NoteRemoved, 10:15 added by NoteAdded
+		},
+		{
+			name:        "explicit reqStopID matches by stop Code",
+			reqStopID:   "CODE_1",
+			wantStopID:  "ST_1",
+			wantFirst:   "08:15",
+			wantLast:    "10:15",
+			wantWkCount: 2,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sched := buildMoventisGencatSchedule(info, "C-10", tc.reqStopID, now)
+			if sched == nil {
+				t.Fatal("buildMoventisGencatSchedule returned nil")
+			}
+			dirs := sched.Get("directions").([]any)
+			dir0 := dirs[0].(*Obj)
+			sel := dir0.Get("selectedStop").(*Obj)
+			if sel.Str("id") != tc.wantStopID {
+				t.Fatalf("selectedStop.id = %q, want %q", sel.Str("id"), tc.wantStopID)
+			}
+			wk := dir0.Get("days").(*Obj).Get("weekday").(*Obj)
+			if wk.Num("count") != tc.wantWkCount || wk.Str("first") != tc.wantFirst || wk.Str("last") != tc.wantLast {
+				t.Fatalf("weekday = count:%v first:%q last:%q, want count:%v first:%q last:%q",
+					wk.Num("count"), wk.Str("first"), wk.Str("last"), tc.wantWkCount, tc.wantFirst, tc.wantLast)
+			}
+		})
+	}
+}
+
+func TestHLineScheduleCacheEviction(t *testing.T) {
+	lineScheduleCache.mu.Lock()
+	origEntries := lineScheduleCache.entries
+	lineScheduleCache.mu.Unlock()
+	t.Cleanup(func() {
+		lineScheduleCache.mu.Lock()
+		lineScheduleCache.entries = origEntries
+		lineScheduleCache.mu.Unlock()
+	})
+
+	s := newNetworkVehiclesTestServer(t, nil)
+
+	t.Run("prunes expired entries when at capacity", func(t *testing.T) {
+		staleAt := time.Now().Add(-2 * lineScheduleCacheTTL)
+		freshAt := time.Now()
+		lineScheduleCache.mu.Lock()
+		lineScheduleCache.entries = make(map[string]lineScheduleCacheEntry, lineScheduleCacheMax)
+		for i := 0; i < lineScheduleCacheMax-1; i++ {
+			lineScheduleCache.entries[fmt.Sprintf("stale:%d", i)] = lineScheduleCacheEntry{at: staleAt, data: O("k", i)}
+		}
+		lineScheduleCache.entries["fresh:keep"] = lineScheduleCacheEntry{at: freshAt, data: O("k", "fresh")}
+		lineScheduleCache.mu.Unlock()
+
+		rec := serveReq(s, http.MethodGet, "/api/line/mataro:1/schedule", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+
+		lineScheduleCache.mu.Lock()
+		gotLen := len(lineScheduleCache.entries)
+		_, freshKept := lineScheduleCache.entries["fresh:keep"]
+		lineScheduleCache.mu.Unlock()
+		if !freshKept || gotLen != 2 {
+			t.Fatalf("after stale prune: len=%d freshKept=%v, want len=2 freshKept=true", gotLen, freshKept)
+		}
+	})
+
+	t.Run("resets map when all entries at capacity are still fresh", func(t *testing.T) {
+		freshAt := time.Now()
+		lineScheduleCache.mu.Lock()
+		lineScheduleCache.entries = make(map[string]lineScheduleCacheEntry, lineScheduleCacheMax)
+		for i := 0; i < lineScheduleCacheMax; i++ {
+			lineScheduleCache.entries[fmt.Sprintf("fresh:%d", i)] = lineScheduleCacheEntry{at: freshAt, data: O("k", i)}
+		}
+		lineScheduleCache.mu.Unlock()
+
+		rec := serveReq(s, http.MethodGet, "/api/line/mataro:1/schedule", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+
+		lineScheduleCache.mu.Lock()
+		gotLen := len(lineScheduleCache.entries)
+		_, oldExists := lineScheduleCache.entries["fresh:0"]
+		lineScheduleCache.mu.Unlock()
+		if gotLen != 1 || oldExists {
+			t.Fatalf("after full reset: len=%d oldExists=%v, want len=1 oldExists=false", gotLen, oldExists)
+		}
+	})
+}

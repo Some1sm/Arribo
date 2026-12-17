@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -326,4 +327,414 @@ func TestDeadReckonedVsLiveAndEstimatedAccounting(t *testing.T) {
 			t.Fatalf("dir=%v: fleetCoveragePct = %v, want 33 (live GPS only)", dirArg, gotCov)
 		}
 	}
+}
+
+func TestIsoStringChecked(t *testing.T) {
+	cases := []struct {
+		name string
+		ms   float64
+		want string
+	}{
+		{"finite epoch", 1791282600000, isoString(1791282600000)},
+		{"zero epoch", 0, isoString(0)},
+		{"NaN returns empty", math.NaN(), ""},
+		{"+Inf returns empty", math.Inf(1), ""},
+		{"-Inf returns empty", math.Inf(-1), ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isoStringChecked(tc.ms); got != tc.want {
+				t.Fatalf("isoStringChecked(%v) = %q, want %q", tc.ms, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProcessBusesWithDeadReckoningOffRouteAndStatuses(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	now := float64(baseMs)
+	w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:10"}, []string{"12:10"}, 40*60, 40*60, 0.01)
+	tr := w.tracker
+	route0 := routes[0]
+	stops0 := objList(route0.Get("stops"))
+
+	// 1. Two-fix off-route detection:
+	// Route 0 is at lat 41.5400, route 1 is at lat 41.5500.
+	// Place bus at lat 41.5420 (~222 m north of route 0, ~889 m south of route 1 -> > 75 m from all routes).
+	offLat, offLon := 41.5420, 2.4650
+	fix1 := makeSyntheticVehicle("2690", "1", "0", offLat, offLon, 25, 2, now-20000, now-5000, "bearing", 135.0)
+	res1 := tr.processBusesWithDeadReckoning([]any{fix1}, route0, stops0, "0", []any{fix1}, now, routes)
+	if len(res1) != 1 {
+		t.Fatalf("fix1: got %d buses, want 1", len(res1))
+	}
+	if truthy(res1[0].Get("offRoute")) {
+		t.Fatalf("fix1: expected offRoute=false on first off-route fix, got true")
+	}
+	if res1[0].Get("offRouteM") != nil {
+		t.Fatalf("fix1: expected offRouteM=nil, got %v", res1[0].Get("offRouteM"))
+	}
+	if math.Abs(res1[0].Num("lat")-41.5400) > 1e-4 {
+		t.Fatalf("fix1: expected snapped lat ~41.5400, got %v", res1[0].Num("lat"))
+	}
+
+	// Repeated same observedAt does not increment streak (still snapped, offRoute=false).
+	res1Dup := tr.processBusesWithDeadReckoning([]any{fix1}, route0, stops0, "0", []any{fix1}, now+2000, routes)
+	if truthy(res1Dup[0].Get("offRoute")) {
+		t.Fatalf("fix1 duplicate observedAt: expected offRoute=false, got true")
+	}
+
+	// Second distinct observedAt fix > 75 m off-route -> offRoute=true, raw coords preserved, offRouteM set.
+	fix2 := makeSyntheticVehicle("2690", "1", "0", offLat, offLon, 25, 2, now-5000, now-2000, "bearing", 135.0)
+	res2 := tr.processBusesWithDeadReckoning([]any{fix2}, route0, stops0, "0", []any{fix2}, now+5000, routes)
+	if len(res2) != 1 {
+		t.Fatalf("fix2: got %d buses, want 1", len(res2))
+	}
+	if !truthy(res2[0].Get("offRoute")) {
+		t.Fatalf("fix2: expected offRoute=true on second consecutive off-route fix")
+	}
+	if math.Abs(res2[0].Num("lat")-offLat) > 1e-6 || math.Abs(res2[0].Num("lon")-offLon) > 1e-6 {
+		t.Fatalf("fix2: expected raw coords (%v,%v), got (%v,%v)", offLat, offLon, res2[0].Num("lat"), res2[0].Num("lon"))
+	}
+	if res2[0].Num("offRouteM") < 200 || res2[0].Num("offRouteM") > 250 {
+		t.Fatalf("fix2: expected offRouteM ~222, got %v", res2[0].Get("offRouteM"))
+	}
+	if res2[0].Num("bearing") != 135.0 {
+		t.Fatalf("fix2: expected raw bearing 135, got %v", res2[0].Get("bearing"))
+	}
+
+	// 2. Table-driven status / delay / ghost-delay / stale-GPS checks.
+	statusCases := []struct {
+		name              string
+		bus               *Obj
+		wantDelay         any
+		wantFormatted     string
+		wantStatusText    string
+		wantBadge         string
+		wantIsEst         bool
+		wantIsTerminal    bool
+		wantFreshPosition bool
+	}{
+		{
+			name:           "isGhostDelay at origin terminal clamps delay to 0",
+			bus:            makeSyntheticVehicle("2691", "1", "0", 41.5400, 2.4402, 2, 15, now-5000, now-5000),
+			wantDelay:      0.0,
+			wantFormatted:  "Regulant a capçalera",
+			wantStatusText: "⏱️ Regulant a capçalera",
+			wantBadge:      "Regulant a capçalera",
+			wantIsEst:      false,
+			wantIsTerminal: true,
+		},
+		{
+			name:           "early negative delay mid-route",
+			bus:            makeSyntheticVehicle("2692", "1", "0", 41.5400, 2.4650, 22, -3, now-5000, now-5000),
+			wantDelay:      -3.0,
+			wantFormatted:  "-3 min avançat",
+			wantStatusText: "🟢 Senyal GPS Actiu",
+			wantBadge:      "-3 min avançat",
+			wantIsEst:      false,
+			wantIsTerminal: false,
+		},
+		{
+			name:           "positive delay mid-route",
+			bus:            makeSyntheticVehicle("2693", "1", "0", 41.5400, 2.4650, 22, 4, now-5000, now-5000),
+			wantDelay:      4.0,
+			wantFormatted:  "+4 min retard",
+			wantStatusText: "🟢 Senyal GPS Actiu",
+			wantBadge:      "+4 min retard",
+			wantIsEst:      false,
+			wantIsTerminal: false,
+		},
+		{
+			name:           "punctual zero delay mid-route",
+			bus:            makeSyntheticVehicle("2694", "1", "0", 41.5400, 2.4650, 22, 0, now-5000, now-5000),
+			wantDelay:      0.0,
+			wantFormatted:  "Puntual",
+			wantStatusText: "🟢 Senyal GPS Actiu",
+			wantBadge:      "Puntual",
+			wantIsEst:      false,
+			wantIsTerminal: false,
+		},
+		{
+			name:              "stale GPS fix over 45s becomes estimated with position freshness",
+			bus:               makeSyntheticVehicle("2695", "1", "0", 41.5400, 2.4650, 22, 2, now-60000, now-60000),
+			wantDelay:         2.0,
+			wantFormatted:     "⚡ Estimació en circuit",
+			wantStatusText:    "⚡ Estimació (60s sense GPS)",
+			wantBadge:         "⚡ En ruta (Estimat)",
+			wantIsEst:         true,
+			wantIsTerminal:    false,
+			wantFreshPosition: true,
+		},
+		{
+			name:              "explicit isEstimated without stale timestamp uses signal loss text",
+			bus:               makeSyntheticVehicle("2696", "1", "0", 41.5400, 2.4650, 22, 2, now-5000, now-5000, "isEstimated", true),
+			wantDelay:         2.0,
+			wantFormatted:     "⚡ Estimació en circuit",
+			wantStatusText:    "⚡ Estimació per pèrdua temporal de senyal",
+			wantBadge:         "⚡ En ruta (Estimat)",
+			wantIsEst:         true,
+			wantIsTerminal:    false,
+			wantFreshPosition: true,
+		},
+		{
+			name:           "missing delay uses no-data formatted string",
+			bus:            makeSyntheticVehicle("2697", "1", "0", 41.5400, 2.4650, 22, 0, now-5000, now-5000, "hasDelay", false),
+			wantDelay:      nil,
+			wantFormatted:  "Sense dades de retard",
+			wantStatusText: "🟢 Senyal GPS Actiu",
+			wantBadge:      "Sense dades de retard",
+			wantIsEst:      false,
+			wantIsTerminal: false,
+		},
+	}
+
+	for _, tc := range statusCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr.vehicleHistory.Clear()
+			out := tr.processBusesWithDeadReckoning([]any{tc.bus}, route0, stops0, "0", []any{tc.bus}, now, routes)
+			if len(out) != 1 {
+				t.Fatalf("got %d buses, want 1", len(out))
+			}
+			got := out[0]
+			if tc.wantDelay == nil {
+				if got.Get("delayMins") != nil {
+					t.Fatalf("delayMins = %v, want nil", got.Get("delayMins"))
+				}
+			} else if got.Num("delayMins") != tc.wantDelay.(float64) {
+				t.Fatalf("delayMins = %v, want %v", got.Get("delayMins"), tc.wantDelay)
+			}
+			if got.Str("delayFormatted") != tc.wantFormatted {
+				t.Fatalf("delayFormatted = %q, want %q", got.Str("delayFormatted"), tc.wantFormatted)
+			}
+			if got.Str("statusText") != tc.wantStatusText {
+				t.Fatalf("statusText = %q, want %q", got.Str("statusText"), tc.wantStatusText)
+			}
+			if got.Str("delayBadgeText") != tc.wantBadge {
+				t.Fatalf("delayBadgeText = %q, want %q", got.Str("delayBadgeText"), tc.wantBadge)
+			}
+			if truthy(got.Get("isEstimated")) != tc.wantIsEst {
+				t.Fatalf("isEstimated = %v, want %v", got.Get("isEstimated"), tc.wantIsEst)
+			}
+			if truthy(got.Get("isTerminalLayover")) != tc.wantIsTerminal {
+				t.Fatalf("isTerminalLayover = %v, want %v", got.Get("isTerminalLayover"), tc.wantIsTerminal)
+			}
+			if tc.wantFreshPosition {
+				fr := got.ObjAt("freshness")
+				if fr == nil || fr.Str("source") != "position" || fr.Num("fetchedAt") != now {
+					t.Fatalf("freshness = %s, want position source at fetchedAt=%v", toJSON(fr), now)
+				}
+			}
+		})
+	}
+}
+
+func TestProcessBusesWithDeadReckoningExtrapolationAndEviction(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	now := float64(baseMs)
+	w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:10"}, []string{"12:10"}, 40*60, 40*60, 0.01)
+	tr := w.tracker
+	route0 := routes[0]
+	stops0 := objList(route0.Get("stops"))
+
+	// Seed synthetic/ghost/expired/active history entries to verify eviction and extrapolation.
+	tr.vehicleHistory.Set("EST_1_0_1210", O("vehicleId", "EST_1_0_1210", "lineId", "1", "direction", "0", "lastSeen", now-10000, "speedKmh", 20.0))
+	tr.vehicleHistory.Set("GHOST_1", O("vehicleId", "GHOST_1", "lineId", "1", "direction", "0", "isGhostVehicle", true, "lastSeen", now-10000, "speedKmh", 20.0))
+	tr.vehicleHistory.Set("THEO_1", O("vehicleId", "THEO_1", "lineId", "1", "direction", "0", "isTheoretical", true, "lastSeen", now-10000, "speedKmh", 20.0))
+	tr.vehicleHistory.Set("2600_EXPIRED", O(
+		"vehicleId", "2600_EXPIRED", "lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.4500, "bearing", 90.0, "speedKmh", 25.0,
+		"lastSeen", now-95000, // > 90s -> evicted
+	))
+	// Lost bus 30s ago with positive delay and tripStartTime -> extrapolated in seconds format.
+	tr.vehicleHistory.Set("2601_30S", O(
+		"vehicleId", "2601_30S", "lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.4500, "bearing", 90.0, "speedKmh", 30.0,
+		"delayMins", 3.0, "lastSeen", now-30000, "observedAt", now-30000,
+		"origin", "Origin 0", "destination", "Terminal 0",
+		"tripStartTime", "12:10", "tripStartStop", "Origin 0",
+	))
+	// Lost bus 75s ago with punctual delay -> extrapolated in minutes format ("1 min sense GPS").
+	tr.vehicleHistory.Set("2602_75S", O(
+		"vehicleId", "2602_75S", "lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.4600, "bearing", 90.0, "speedKmh", 20.0,
+		"delayMins", 0.0, "lastSeen", now-75000, "observedAt", now-75000,
+	))
+	// Lost bus 20s ago that will be bunched within 600 m of a live bus on dir 0 at lon 2.4820.
+	tr.vehicleHistory.Set("2603_BUNCHED", O(
+		"vehicleId", "2603_BUNCHED", "lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.4800, "bearing", 90.0, "speedKmh", 20.0,
+		"lastSeen", now-20000,
+	))
+
+	// allLineLive contains:
+	// - an opposite-direction bus near 2601_30S (must NOT cause bunching on dir 0)
+	// - a live bus with invalid coords (must be skipped safely in bunching check)
+	// - a same-direction live bus at lon 2.4820 (suppresses 2603_BUNCHED within 600 m)
+	allLineLive := []any{
+		makeSyntheticVehicle("2650", "1", "1", 41.5400, 2.4520, 22, 0, now-2000, now-2000),
+		O("vehicleId", "2651", "lineId", "1", "direction", "0", "lat", math.NaN(), "lon", math.NaN()),
+		makeSyntheticVehicle("2652", "1", "0", 41.5400, 2.4820, 22, 0, now-2000, now-2000),
+	}
+
+	out := tr.processBusesWithDeadReckoning([]any{}, route0, stops0, "0", allLineLive, now, routes)
+
+	// Verify synthetic, ghost, theoretical, and >90s expired history entries were evicted.
+	for _, evictedID := range []string{"EST_1_0_1210", "GHOST_1", "THEO_1", "2600_EXPIRED"} {
+		if tr.vehicleHistory.Has(evictedID) {
+			t.Fatalf("expected %q to be evicted from vehicleHistory", evictedID)
+		}
+	}
+
+	byID := map[string]*Obj{}
+	for _, b := range out {
+		byID[b.Str("vehicleId")] = b
+	}
+	if _, suppressed := byID["2603_BUNCHED"]; suppressed {
+		t.Fatalf("expected 2603_BUNCHED to be suppressed by live bus within 600 m")
+	}
+	if len(byID) != 2 {
+		t.Fatalf("expected 2 extrapolated buses (2601_30S, 2602_75S), got %d: %v", len(byID), byID)
+	}
+
+	b30 := byID["2601_30S"]
+	if b30 == nil {
+		t.Fatalf("missing extrapolated bus 2601_30S")
+	}
+	if b30.Num("lon") <= 2.4500 {
+		t.Fatalf("2601_30S expected eastward extrapolation past lon 2.4500, got %v", b30.Num("lon"))
+	}
+	if !truthy(b30.Get("isEstimated")) || truthy(b30.Get("isRealTime")) {
+		t.Fatalf("2601_30S expected isEstimated=true isRealTime=false")
+	}
+	if b30.Str("statusText") != "⚡ Estimació de posició (30s sense GPS)" {
+		t.Fatalf("2601_30S statusText = %q", b30.Str("statusText"))
+	}
+	if b30.Str("delayFormatted") != "+3 min retard" {
+		t.Fatalf("2601_30S delayFormatted = %q", b30.Str("delayFormatted"))
+	}
+	if b30.Str("tripStartSource") != "timetable" {
+		t.Fatalf("2601_30S tripStartSource = %q, want timetable", b30.Str("tripStartSource"))
+	}
+	if !strings.HasSuffix(b30.Str("coordinatesFormatted"), "(Est.)") {
+		t.Fatalf("2601_30S coordinatesFormatted = %q, want (Est.) suffix", b30.Str("coordinatesFormatted"))
+	}
+	if b30.Str("recordedAt") != isoString(int64(now-30000)) {
+		t.Fatalf("2601_30S recordedAt = %q, want %q", b30.Str("recordedAt"), isoString(int64(now-30000)))
+	}
+
+	b75 := byID["2602_75S"]
+	if b75 == nil {
+		t.Fatalf("missing extrapolated bus 2602_75S")
+	}
+	if b75.Str("statusText") != "⚡ Estimació de posició (1 min sense GPS)" {
+		t.Fatalf("2602_75S statusText = %q", b75.Str("statusText"))
+	}
+	if b75.Str("delayFormatted") != "Puntual" {
+		t.Fatalf("2602_75S delayFormatted = %q, want Puntual", b75.Str("delayFormatted"))
+	}
+}
+
+func TestSynthesizeMissingScheduledBusesHistoryAndClashes(t *testing.T) {
+	dateMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowF := float64(dateMs)
+
+	// 1. Recent history seeding (within 90s) + ignoring EST_/ghost history entries.
+	t.Run("recent history seeding covers active trip", func(t *testing.T) {
+		w, routes, allDirs := newSyntheticLine1World(t, dateMs, []string{"12:10"}, []string{}, 40*60, 40*60, 0.01)
+		tr := w.tracker
+		// Dir 0 12:10 at 12:30 -> progress 0.50 -> lon 2.4650.
+		tr.vehicleHistory.Set("2661", O(
+			"vehicleId", "2661", "lineId", "1", "direction", "0",
+			"lat", 41.5400, "lon", 2.4650, "lastSeen", nowF-30000,
+		))
+		tr.vehicleHistory.Set("EST_1_0_1210", O(
+			"vehicleId", "EST_1_0_1210", "lineId", "1", "direction", "0",
+			"lat", 41.5400, "lon", 2.4500, "lastSeen", nowF-10000,
+		))
+		tr.vehicleHistory.Set("GHOST_H", O(
+			"vehicleId", "GHOST_H", "lineId", "1", "direction", "0",
+			"isGhostVehicle", true, "lat", 41.5400, "lon", 2.4500, "lastSeen", nowF-10000,
+		))
+
+		synth, status := tr.synthesizeMissingScheduledBuses("1", "both", routes, allDirs, nil, dateMs, nil)
+		if len(synth) != 0 {
+			t.Fatalf("expected 0 ghosts when recent history vehicle covers 12:10 trip, got %d (%s)", len(synth), toJSON(status))
+		}
+		if status.Num("deadReckonedVehicles") != 1 {
+			t.Fatalf("deadReckonedVehicles = %v, want 1", status.Get("deadReckonedVehicles"))
+		}
+	})
+
+	// 2. Missing direction on existing vehicle is resolved via matchVehicleToRouteIndex.
+	t.Run("missing direction resolved by route matching", func(t *testing.T) {
+		w, routes, allDirs := newSyntheticLine1World(t, dateMs, []string{}, []string{"12:10"}, 40*60, 40*60, 0.01)
+		tr := w.tracker
+		// Route 1 is at lat 41.5500; pass empty direction so synthesizeMissingScheduledBuses assigns "1".
+		noDirBus := O(
+			"vehicleId", "2662", "lineId", "1", "direction", "",
+			"lat", 41.5500, "lon", 2.4650, "bearing", 90.0,
+			"isRealTime", true, "isEstimated", false,
+		)
+		synth, _ := tr.synthesizeMissingScheduledBuses("1", "both", routes, allDirs, []*Obj{noDirBus}, dateMs, nil)
+		if noDirBus.Str("direction") != "1" {
+			t.Fatalf("expected missing direction to resolve to \"1\", got %q", noDirBus.Str("direction"))
+		}
+		if len(synth) != 0 {
+			t.Fatalf("expected 0 ghosts after matched bus covers dir 1 trip, got %d", len(synth))
+		}
+	})
+
+	// 3. Origin layover pairing within 350 m.
+	t.Run("origin layover paired within 350m", func(t *testing.T) {
+		// 12:35 departure at 12:30 is within the 600s layover window.
+		w, routes, allDirs := newSyntheticLine1World(t, dateMs, []string{"12:35"}, []string{}, 40*60, 40*60, 0.01)
+		tr := w.tracker
+		// Place physical bus ~100 m east of dir 0 origin (41.5400, 2.4400).
+		busAtOrigin := O(
+			"vehicleId", "2663", "lineId", "1", "direction", "0",
+			"lat", 41.5400, "lon", 2.4412,
+			"isRealTime", true, "isEstimated", false,
+		)
+		synth, _ := tr.synthesizeMissingScheduledBuses("1", "both", routes, allDirs, []*Obj{busAtOrigin}, dateMs, nil)
+		if len(synth) != 0 {
+			t.Fatalf("expected layover trip paired by bus within 350m of origin, got %d ghosts", len(synth))
+		}
+	})
+
+	// 4. Terminal clash suppression within 150 m: physical bus (terminalBus) and ghost (terminalGhost).
+	t.Run("terminal clash with physical bus within 150m", func(t *testing.T) {
+		// Dir 0 has layover at 12:35 (origin 41.5400, 2.4400).
+		// Dir 1 has active trip at 12:10 (so fleet max is 2), with a physical bus on dir 1
+		// sitting at (41.5405, 2.4400) (~55 m from dir 0 origin) with totalProgress=50 (<85,
+		// so it is not claimed as an incoming terminal bus, triggering the 150 m terminal clash).
+		w, routes, allDirs := newSyntheticLine1World(t, dateMs, []string{"12:35"}, []string{"12:10"}, 40*60, 40*60, 0.0005)
+		tr := w.tracker
+		busNearOrigin := O(
+			"vehicleId", "2664", "lineId", "1", "direction", "1",
+			"lat", 41.5405, "lon", 2.4400, "totalProgress", 50.0,
+			"isRealTime", true, "isEstimated", false,
+		)
+		synth, status := tr.synthesizeMissingScheduledBuses("1", "both", routes, allDirs, []*Obj{busNearOrigin}, dateMs, nil)
+		if len(synth) != 0 {
+			t.Fatalf("expected layover ghost suppressed by physical bus within 150m, got %d ghosts", len(synth))
+		}
+		if status.ObjAt("notDrawn").Num("terminal_bus") != 1 {
+			t.Fatalf("expected notDrawn.terminal_bus=1, got %s", toJSON(status.ObjAt("notDrawn")))
+		}
+	})
+
+	t.Run("terminal clash with existing ghost within 150m", func(t *testing.T) {
+		// Dir 0 has an active trip that just departed (12:29:30 -> 12:30, progress 0.01 -> ~42 m from origin)
+		// plus a layover trip at 12:35 at origin (0 m). In-transit candidate is drawn first, then layover
+		// candidate clashes within 150 m with that drawn ghost -> notDrawn.terminal_ghost=1.
+		w, routes, allDirs := newSyntheticLine1World(t, dateMs, []string{"12:30", "12:35"}, []string{}, 40*60, 40*60, 0.01)
+		tr := w.tracker
+		synth, status := tr.synthesizeMissingScheduledBuses("1", "both", routes, allDirs, nil, dateMs, nil)
+		if len(synth) != 1 || synth[0].Str("departureTime") != "12:30" {
+			t.Fatalf("expected only 12:30 in-transit ghost drawn, got %d (%s)", len(synth), toJSON(status))
+		}
+		if status.ObjAt("notDrawn").Num("terminal_ghost") != 1 {
+			t.Fatalf("expected notDrawn.terminal_ghost=1, got %s", toJSON(status.ObjAt("notDrawn")))
+		}
+	})
 }
