@@ -30,7 +30,7 @@ const EXPECTED_HOME_SHELL = [
   `/css/index.css?v=${swVer}`,
   ...[
     ...fl.SHARED_UTILS_FILES,
-    fl.I18N_LOCALE_FILE('ca'),
+    ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
     fl.I18N_ENGINE_FILE,
     fl.STORAGE_FILE,
     fl.REQUESTS_FILE,
@@ -64,8 +64,13 @@ const FORBIDDEN_PRECACHE = [
   `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/js/i18n/es.js?v=${swVer}`,
-  `/js/i18n/en.js?v=${swVer}`
+  `/js/i18n/dades/ca.js?v=${swVer}`,
+  `/js/i18n/plan/ca.js?v=${swVer}`,
+  `/js/i18n/static/ca.js?v=${swVer}`,
+  `/js/i18n/common/es.js?v=${swVer}`,
+  `/js/i18n/main/es.js?v=${swVer}`,
+  `/js/i18n/common/en.js?v=${swVer}`,
+  `/js/i18n/main/en.js?v=${swVer}`
 ];
 
 function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
@@ -407,21 +412,31 @@ async function run() {
     for (const bad of ['fr', '../index.html', 'es?x=1', '', null, undefined, 123, ['es']]) {
       await sw.message({ type: 'WARM_LOCALE', lang: bad });
     }
+    for (const badNs of ['common', [], ['../sw'], ['common', 'unknown'], [123]]) {
+      await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: badNs });
+    }
     assert.equal(sw.fetchedUrls.length, fetchesBefore, 'invalid WARM_LOCALE payloads must not trigger fetches');
 
-    // Already-cached ca must not re-fetch
-    await sw.message({ type: 'WARM_LOCALE', lang: 'ca' });
+    // Already-cached ca common+main must not re-fetch
+    await sw.message({ type: 'WARM_LOCALE', lang: 'ca', namespaces: ['common', 'main'] });
     assert.equal(sw.fetchedUrls.length, fetchesBefore, 'already-cached ca locale must not re-fetch');
 
-    // Valid es and en locales are warmed and served offline
-    await sw.message({ type: 'WARM_LOCALE', lang: 'es' });
-    await sw.message({ type: 'WARM_LOCALE', lang: 'en' });
+    // Valid es and en locales warm only requested namespaces and serve offline
+    await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: ['common', 'plan'] });
+    await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: ['common', 'static'] });
     sw.setOnline(false);
-    for (const code of ['es', 'en']) {
-      const res = await sw.swFetch(`/js/i18n/${code}.js?v=${swVer}`);
-      assert.equal(res.status, 200, `Warmed locale ${code} must return 200 offline`);
+    for (const url of [
+      `/js/i18n/common/es.js?v=${swVer}`,
+      `/js/i18n/plan/es.js?v=${swVer}`,
+      `/js/i18n/common/en.js?v=${swVer}`,
+      `/js/i18n/static/en.js?v=${swVer}`
+    ]) {
+      const res = await sw.swFetch(url);
+      assert.equal(res.status, 200, `Warmed namespace ${url} must return 200 offline`);
     }
-    console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] and caches non-Catalan bundles');
+    const unrequested = await sw.swFetch(`/js/i18n/dades/es.js?v=${swVer}`);
+    assert.equal(unrequested.status, 503, 'Unrequested namespace must not be warmed');
+    console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] + allowed namespaces and caches only requested slices');
   }
 
   // 5. Client banner fallback when ArriboI18n is absent or returns raw key before load
@@ -458,32 +473,32 @@ async function run() {
   {
     const postedEs = [];
     const envEs = createPwaClientHarness({
-      i18n: { lang: 'es', t: k => k },
-      active: { postMessage(msg) { postedEs.push({ type: msg.type, lang: msg.lang }); } }
+      i18n: { lang: 'es', namespaces: ['common', 'plan'], t: k => k },
+      active: { postMessage(msg) { postedEs.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } }
     });
     envEs.windowObj.TransitPwa.init();
     await flushMicrotasks();
-    assert.deepEqual(postedEs, [{ type: 'WARM_LOCALE', lang: 'es' }]);
+    assert.deepEqual(postedEs, [{ type: 'WARM_LOCALE', lang: 'es', namespaces: ['common', 'plan'] }]);
 
     const postedEn = [];
     const envEn = createPwaClientHarness({
-      i18n: { lang: 'en', t: k => k },
+      i18n: { lang: 'en', namespaces: ['common', 'static'], t: k => k },
       active: null,
-      readyPromise: Promise.resolve({ active: { postMessage(msg) { postedEn.push({ type: msg.type, lang: msg.lang }); } } })
+      readyPromise: Promise.resolve({ active: { postMessage(msg) { postedEn.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } } })
     });
     envEn.windowObj.TransitPwa.init();
     await flushMicrotasks();
-    assert.deepEqual(postedEn, [{ type: 'WARM_LOCALE', lang: 'en' }]);
+    assert.deepEqual(postedEn, [{ type: 'WARM_LOCALE', lang: 'en', namespaces: ['common', 'static'] }]);
 
     const postedCa = [];
     const envCa = createPwaClientHarness({
-      i18n: { lang: 'ca', t: k => k },
-      active: { postMessage(msg) { postedCa.push({ type: msg.type, lang: msg.lang }); } }
+      i18n: { lang: 'ca', namespaces: ['common', 'main'], t: k => k },
+      active: { postMessage(msg) { postedCa.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } }
     });
     envCa.windowObj.TransitPwa.init();
     await flushMicrotasks();
     assert.deepEqual(postedCa, [], 'default Catalan locale must not post WARM_LOCALE');
-    console.log('  ✓ TransitPwa posts WARM_LOCALE for active es/en locales and skips ca');
+    console.log('  ✓ TransitPwa posts WARM_LOCALE with active namespaces for es/en and skips ca');
   }
 
   // 7. Resume update check on visibilitychange

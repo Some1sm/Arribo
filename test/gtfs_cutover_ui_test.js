@@ -35,19 +35,20 @@ const emtCutover = cutoversJson.cutovers.find(c => c.agencyId === 'emt_tarragona
 assert.ok(emtCutover, 'src/data/gtfs_cutovers.json must contain emt_tarragona cutover');
 
 function loadLocaleDict(lang) {
-  let captured = null;
+  const captured = {};
   const sandbox = {
     window: {
       ArriboI18n: {
         _register(code, dict) {
-          if (code === lang) captured = dict;
+          if (code === lang) Object.assign(captured, dict);
         }
       }
     }
   };
-  const localeFile = fl.I18N_LOCALE_FILE(lang);
-  vm.runInNewContext(fl.read(localeFile), sandbox, { filename: localeFile });
-  assert.ok(captured, `Failed to load i18n-${lang}.js`);
+  for (const localeFile of fl.I18N_LOCALE_FILES(lang, ['common', 'main'])) {
+    vm.runInNewContext(fl.read(localeFile), sandbox, { filename: localeFile });
+  }
+  assert.ok(Object.keys(captured).length > 0, `Failed to load i18n namespaces for ${lang}`);
   return captured;
 }
 

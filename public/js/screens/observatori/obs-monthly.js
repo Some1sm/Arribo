@@ -254,13 +254,13 @@
             className: 'monthly-report-table',
             caption: this.t('dades.mSec2'),
             columns: [
-              this.t('dades.colLine'),
-              { label: this.t('dades.mColVisits'), className: 'monthly-cell-num' },
+              this.t('dades.contrastColLine'),
+              { label: this.t('dades.contrastColVisits'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColOnTime'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColEarly'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColLate'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColSevere'), className: 'monthly-cell-num' },
-              { label: this.t('dades.colAvgDelay'), className: 'monthly-cell-num' },
+              { label: this.t('dades.peakAvgDelay'), className: 'monthly-cell-num' },
               { label: this.t('dades.colMaxDelay'), className: 'monthly-cell-num' }
             ],
             rowsHtml: linesRows,
@@ -273,13 +273,13 @@
             className: 'monthly-report-table',
             caption: this.t('dades.mSec3'),
             columns: [
-              this.t('dades.mColHour'),
-              { label: this.t('dades.mColVisits'), className: 'monthly-cell-num' },
+              this.t('dades.modalHourRange'),
+              { label: this.t('dades.contrastColVisits'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColOnTime'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColEarly'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColLate'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColSevere'), className: 'monthly-cell-num' },
-              { label: this.t('dades.colAvgDelay'), className: 'monthly-cell-num' }
+              { label: this.t('dades.peakAvgDelay'), className: 'monthly-cell-num' }
             ],
             rowsHtml: hourlyRows,
             scrollable: true
@@ -292,13 +292,13 @@
             caption: this.t('dades.mSec4'),
             columns: [
               { label: '#', className: 'monthly-cell-center' },
-              this.t('dades.mColStop'),
-              this.t('dades.mColLines'),
-              { label: this.t('dades.mColVisits'), className: 'monthly-cell-num' },
+              this.t('dades.invColStop'),
+              this.t('dades.viewRankingsCompact'),
+              { label: this.t('dades.contrastColVisits'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColOnTime'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColLate'), className: 'monthly-cell-num' },
               { label: this.t('dades.mColSevere'), className: 'monthly-cell-num' },
-              { label: this.t('dades.colAvgDelay'), className: 'monthly-cell-num' }
+              { label: this.t('dades.peakAvgDelay'), className: 'monthly-cell-num' }
             ],
             rowsHtml: worstRows,
             scrollable: true

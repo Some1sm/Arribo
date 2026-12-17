@@ -36,12 +36,12 @@ assert.ok(plannerHits.some((h) => h.file === 'public/js/screens/planner/planner-
 const routeArea = aiIndex.formatArea(index, 'routes');
 assert.ok(routeArea.includes('/api/ready'));
 
-// 4. Frontend JS/CSS god-file ceiling check (excluding locale dicts)
-const nonLocaleFrontend = [
-  ...index.js.filter((f) => !/^public\/js\/i18n\/(ca|es|en)\.js$/.test(f.file)),
+// 4. Frontend JS/CSS god-file ceiling check (including split locale namespaces)
+const frontendFiles = [
+  ...index.js,
   ...index.css
 ];
-const oversizedFrontend = nonLocaleFrontend.filter((f) => f.lines > 950);
+const oversizedFrontend = frontendFiles.filter((f) => f.lines > 950);
 assert.strictEqual(
   oversizedFrontend.length,
   0,

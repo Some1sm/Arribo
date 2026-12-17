@@ -17,7 +17,7 @@
     _edgeCaseKinds() {
       return {
         relink: [this.t('dades.ecRelink'), this.t('dades.ecRelinkDesc')],
-        deadhead_return: [this.t('dades.ecDeadhead'), this.t('dades.ecDeadheadDesc')],
+        deadhead_return: [this.t('dades.invDeadheadTitle'), this.t('dades.ecDeadheadDesc')],
         delay_jump: [this.t('dades.ecJump'), this.t('dades.ecJumpDesc')],
         backward_leg: [this.t('dades.ecBackward'), this.t('dades.ecBackwardDesc')],
         trip_change: [this.t('dades.ecTripChange'), this.t('dades.ecTripChangeDesc')]
@@ -44,7 +44,7 @@
         case 'feed_stalled': return this.t('dades.ecSigStalled');
         case 'terminal': return this.t('dades.ecSigTerminal');
         case 'kept': return this.t('dades.ecSigKept');
-        default: return this.t('dades.ecSigUnknown');
+        default: return this.t('dades.dhFleetLineNoData');
       }
     },
 
@@ -104,14 +104,14 @@
             caption: this.t('dades.ecTitle'),
             columns: [
               this.t('dades.ecColCase'),
-              this.t('dades.colLine'),
-              this.t('dades.ecColBus'),
+              this.t('dades.contrastColLine'),
+              this.t('dades.invDtBus'),
               this.t('dades.ecColWhen'),
               this.t('dades.ecColStops'),
-              this.t('dades.incColDelay'),
+              this.t('dades.invColDelay'),
               this.t('dades.ecColDetail'),
-              this.t('dades.ecColGps'),
-              this.t('dades.incColSignal'),
+              this.t('dades.viewSignalCompact'),
+              this.t('dades.invColSignal'),
               { label: this.t('dades.ecColAction'), srOnly: true }
             ],
             rowsHtml: rows,
@@ -147,7 +147,7 @@
       if (list.length === 0) return;
 
       const lineLabel = (!this._currentIncidentLine || this._currentIncidentLine === 'all')
-        ? this.t('dades.allLines')
+        ? this.t('dades.gpsAllLines')
         : this._currentIncidentLine;
       let text = `${this.t('dades.repAnomHead')}\n`;
       text += `${this.t('dades.repPeriodLine', { h: this._currentIncidentHours || 168, line: lineLabel })}\n`;
@@ -157,7 +157,7 @@
       text += `${this.t('dades.repAnomList')}\n`;
 
       list.forEach((item, idx) => {
-        const sig = item.isRealTime ? this.t('dades.sigGps') : this.t('dades.repSigEst');
+        const sig = item.isRealTime ? this.t('dades.viewSignalCompact') : this.t('dades.repSigEst');
         const isMaint = item.anomalyType === 'maintenance' || (item.anomalyType !== 'startup_sae' && item.anomalyType !== 'trip_relink' && item.anomalyType !== 'deadhead_return' && item.anomalyType !== 'delay_jump' && item.anomalyType !== 'backward_leg');
         const stopInfo = isMaint ? this.t('dades.repAnomMaint') : this.t('dades.repAnomStop', { stop: item.stopName });
         const busTag = item.vehicleId && !item.vehicleId.toLowerCase().endsWith('bus') ? ` | Bus #${item.vehicleId.replace(/^mataro_\w+_/i, '')}` : '';
@@ -188,7 +188,7 @@
       if (list.length === 0) return;
 
       const lineLabel = (!this._currentIncidentLine || this._currentIncidentLine === 'all')
-        ? this.t('dades.allLines')
+        ? this.t('dades.gpsAllLines')
         : this._currentIncidentLine;
       let text = `${this.t('dades.repInvHead')}\n`;
       text += `${this.t('dades.repPeriodLine', { h: this._currentIncidentHours || 168, line: lineLabel })}\n`;
@@ -198,7 +198,7 @@
       text += `${this.t('dades.repInvList')}\n`;
 
       list.forEach((item, idx) => {
-        const sig = item.isRealTime ? this.t('dades.sigGps') : this.t('dades.repSigEst');
+        const sig = item.isRealTime ? this.t('dades.viewSignalCompact') : this.t('dades.repSigEst');
         const busTag = item.vehicleId && !item.vehicleId.toLowerCase().endsWith('bus') ? ` | Bus #${item.vehicleId.replace(/^mataro_\w+_/i, '')}` : '';
         text += `${this.t('dades.repInvItem', {
           idx: idx + 1,

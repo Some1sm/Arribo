@@ -133,7 +133,7 @@
             <div class="termometre-metric-tile termometre-metric-tile--live">
               <span class="termometre-metric-label">${this.esc(this.t('dades.termChampLabel'))}</span>
               <span class="termometre-metric-val termometre-metric-val--live">
-                ${t.championLine ? this.esc(t.championLine.code) : '—'} (${championPct} ${this.esc(this.t('dades.termPunctualWord'))})
+                ${t.championLine ? this.esc(t.championLine.code) : '—'} (${championPct} ${this.esc(this.t('dades.opOnTimeWord'))})
               </span>
               <span class="termometre-metric-sub">${this.esc(this.t('dades.termAvgDelayLabel', { val: t.championLine ? mins(t.championLine.avgDelay) : '—' }))}</span>
             </div>
@@ -155,7 +155,7 @@
             </div>
 
             <div class="termometre-metric-tile termometre-metric-tile--scheduled">
-              <span class="termometre-metric-label">${this.esc(this.t('dades.termGlobalLabel'))}</span>
+              <span class="termometre-metric-label">${this.esc(this.t('dades.kpiPunctuality'))}</span>
               <span class="termometre-metric-val termometre-metric-val--scheduled">
                 ${pct(t.punctualityPct)}
               </span>
@@ -218,7 +218,7 @@
 
     <rect x="40" y="140" width="345" height="100" rx="10" fill="#1e293b" stroke="#10b981" stroke-width="1.5"/>
     <text x="60" y="170" fill="#10b981" font-size="13" font-weight="bold">${this.esc(this.t('dades.termSvgChamp'))}</text>
-    <text x="60" y="202" fill="#ffffff" font-size="20" font-weight="bold">${t.championLine ? this.esc(t.championLine.code) : '—'} (${championPct} ${this.esc(this.t('dades.termPunctualWord'))})</text>
+    <text x="60" y="202" fill="#ffffff" font-size="20" font-weight="bold">${t.championLine ? this.esc(t.championLine.code) : '—'} (${championPct} ${this.esc(this.t('dades.opOnTimeWord'))})</text>
     <text x="60" y="225" fill="#94a3b8" font-size="12">${this.esc(this.t('dades.termAvgDelayLabel', { val: t.championLine ? mins(t.championLine.avgDelay) : '—' }))}</text>
 
     <rect x="415" y="140" width="345" height="100" rx="10" fill="#1e293b" stroke="#ef4444" stroke-width="1.5"/>
@@ -293,7 +293,7 @@
               <span class="termometre-metric-sub">${this.esc(this.t('dades.termNoSamples'))}</span>
             </div>
             <div class="termometre-metric-tile termometre-metric-tile--muted">
-              <span class="termometre-metric-label">${this.esc(this.t('dades.termGlobalLabel'))}</span>
+              <span class="termometre-metric-label">${this.esc(this.t('dades.kpiPunctuality'))}</span>
               <span class="termometre-metric-val termometre-metric-val--muted">—</span>
               <span class="termometre-metric-sub">${this.esc(this.t('dades.termZeroVisits'))}</span>
             </div>

@@ -284,10 +284,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   // Localized strings across ca, es, en
   for (const lang of ['ca', 'es', 'en']) {
-    const localeFile = fl.I18N_LOCALE_FILE(lang);
-    const dictSrc = read(localeFile);
+    const dictSrc = fl.readConcat(fl.I18N_LOCALE_FILES(lang, ['common', 'main']));
     for (const key of ['line.resizeTitle', 'line.resizeAria', 'line.resizeDecreaseAria', 'line.resizeIncreaseAria']) {
-      assert.ok(dictSrc.includes(`'${key}':`), `${localeFile} defines ${key}`);
+      assert.ok(dictSrc.includes(`'${key}':`), `${lang} (common+main) defines ${key}`);
     }
   }
 

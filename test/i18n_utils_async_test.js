@@ -142,7 +142,7 @@ function createI18nHarness(opts = {}) {
   fl.runFilesInContext([fl.I18N_ENGINE_FILE], sandbox);
 
   function finishScript(script, { ok = true, register = true } = {}) {
-    const match = script.src.match(/\/js\/i18n\/(ca|es|en)\.js/);
+    const match = script.src.match(/\/js\/i18n\/(?:common|main|dades|plan|static)\/(ca|es|en)\.js/);
     const code = match ? match[1] : null;
     if (ok) {
       if (register && code && dicts[code]) {
@@ -318,7 +318,7 @@ async function testI18nPendingLoadsDeduplication() {
   const p1 = h.I18n.setLang('es');
   const p2 = h.I18n.setLang('es');
   assert.equal(h.appendedScripts.length, 1, 'Concurrent setLang for same unloaded locale must append only one script');
-  assert.equal(h.appendedScripts[0].src, '/js/i18n/es.js?v=test1');
+  assert.equal(h.appendedScripts[0].src, '/js/i18n/common/es.js?v=test1');
 
   h.finishScript(h.appendedScripts[0], { ok: true });
   await Promise.all([p1, p2]);

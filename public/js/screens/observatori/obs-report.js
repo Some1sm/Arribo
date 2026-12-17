@@ -264,7 +264,7 @@
                 <thead>
                   <tr>
                     <th scope="col">${this.esc(this.t('dades.modalColHour'))}</th>
-                    <th scope="col">${this.esc(this.t('dades.colAvgDelay'))}</th>
+                    <th scope="col">${this.esc(this.t('dades.peakAvgDelay'))}</th>
                     <th scope="col">${this.esc(this.t('dades.peakAffected'))}</th>
                     <th scope="col">${this.esc(this.t('dades.peakTrips'))}</th>
                   </tr>
@@ -336,12 +336,12 @@
             <caption class="sr-only">${this.esc(this.t('dades.linesTitle'))}</caption>
             <thead>
               <tr>
-                ${this.renderSortableHeader('mostDelayed', 'lineCode', this.t('dades.colLine'), 'sticky-col')}
-                ${this.renderSortableHeader('mostDelayed', 'avgDelay', this.t('dades.colAvgDelay'))}
+                ${this.renderSortableHeader('mostDelayed', 'lineCode', this.t('dades.contrastColLine'), 'sticky-col')}
+                ${this.renderSortableHeader('mostDelayed', 'avgDelay', this.t('dades.peakAvgDelay'))}
                 ${this.renderSortableHeader('mostDelayed', 'onTimePercentage', this.t('dades.colOnTimePct'))}
                 ${this.renderSortableHeader('mostDelayed', 'maxDelay', this.t('dades.colMaxDelay'), 'observatori-col-desktop')}
                 ${this.renderSortableHeader('mostDelayed', 'sampleCount', this.t('dades.colVisits'), 'observatori-col-desktop')}
-                ${this.renderSortableHeader('mostDelayed', 'agency', this.t('dades.colOperator'), 'observatori-col-desktop')}
+                ${this.renderSortableHeader('mostDelayed', 'agency', this.t('dades.gpsAgencyAria'), 'observatori-col-desktop')}
               </tr>
             </thead>
             <tbody>
@@ -566,9 +566,9 @@
               <thead>
                 <tr>
                   ${this.renderSortableHeader('worstStops', 'overallRank', this.t(isAllStopsMode ? 'dades.colRankStop' : 'dades.colRankStopBottleneck'), 'sticky-col')}
-                  ${this.renderSortableHeader('worstStops', 'lineCode', this.t('dades.colLine'), 'observatori-col-desktop')}
-                  ${this.renderSortableHeader('worstStops', 'agency', this.t('dades.colOperator'), 'observatori-col-desktop')}
-                  ${this.renderSortableHeader('worstStops', 'avgDelay', this.t('dades.colAvgDelay'))}
+                  ${this.renderSortableHeader('worstStops', 'lineCode', this.t('dades.contrastColLine'), 'observatori-col-desktop')}
+                  ${this.renderSortableHeader('worstStops', 'agency', this.t('dades.gpsAgencyAria'), 'observatori-col-desktop')}
+                  ${this.renderSortableHeader('worstStops', 'avgDelay', this.t('dades.peakAvgDelay'))}
                   ${this.renderSortableHeader('worstStops', 'severeLatePct', this.t('dades.colSeverePct'))}
                   ${this.renderSortableHeader('worstStops', 'criticalHourAvgDelay', this.t('dades.colCriticalHour'))}
                   ${this.renderSortableHeader('worstStops', 'maxDelay', this.t('dades.colMaxShort'), 'observatori-col-desktop')}

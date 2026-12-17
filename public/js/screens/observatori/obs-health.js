@@ -78,7 +78,7 @@
 
       // One compact row per check: status dot, title, badge, one-line detail.
       // The tone travels with the item so the summary line can count it.
-      const noData = this.t('dades.dhNoData');
+      const noData = this.t('dades.gpsNoDataShort');
 
       // 1. Canari SIRI (upstreamCanary)
       const canaryTitle = this.t('dades.dhCanaryTitle');
@@ -86,7 +86,7 @@
         items.push(this.buildHealthItem(canaryTitle, 'status-neutral', noData, this.t('dades.dhCanaryNoData')));
       } else if (data.upstreamCanary.ok === true) {
         const checkedMs = this.parseEpochMs(data.upstreamCanary.checkedAt);
-        const ageStr = checkedMs !== null ? this.t('dades.dhAgoSec', { n: Math.round(Math.max(0, Date.now() - checkedMs) / 1000) }) : this.t('dades.dhRecently');
+        const ageStr = checkedMs !== null ? this.t('util.fresh.agoSec', { n: Math.round(Math.max(0, Date.now() - checkedMs) / 1000) }) : this.t('dades.dhRecently');
         items.push(this.buildHealthItem(canaryTitle, 'status-success', this.t('dades.dhCanaryOk'), this.t('dades.dhCanaryOkDesc', { age: ageStr })));
       } else {
         items.push(this.buildHealthItem(canaryTitle, 'status-danger', this.t('dades.dhCanaryFail'), this.t('dades.dhCanaryFailDesc', { err: data.upstreamCanary.error || this.t('dades.dhNoResponse') })));
@@ -192,7 +192,7 @@
       } else if (data.season.seasonKnown) {
         const label = data.season.season === 'summer' ? this.t('dades.dhSeasonSummer') : this.t('dades.dhSeasonWinter');
         const src = String(data.season.seasonSource || '');
-        const localizedSrc = src === 'calendar' ? this.t('dades.dhSeasonSourceCalendar') : src;
+        const localizedSrc = src === 'calendar' ? this.t('util.season.srcCalendar') : src;
         const srcText = src.startsWith('default')
           ? this.t('dades.dhSeasonDefaultWinter')
           : (src.startsWith('notice')
@@ -255,9 +255,9 @@
         const okMs = this.parseEpochMs(st.lastOkAt);
         const age = okMs !== null ? Math.round(Math.max(0, Date.now() - okMs) / 1000) : null;
         items.push(age === null
-          ? this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhConnNone'))
+          ? this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.gpsNoDataShort'), this.t('dades.mhConnNone'))
           : (st.lastError && age > 300
-            ? this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-danger', this.t('dades.rhFeedErr'), this.t('dades.mhConnErr', { err: st.lastError }))
+            ? this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-danger', this.t('dades.dhConnCircuitBadge'), this.t('dades.mhConnErr', { err: st.lastError }))
             : this.buildHealthItem(this.t('dades.mhConnTitle'), age <= 300 ? 'status-success' : 'status-warning', age <= 300 ? this.t('dades.rhFeedOk') : this.t('dades.rhFreshLate'), this.t('dades.mhConnDesc', { n: age }))));
         const backoff = Number(st.backoffSec) || 0;
         items.push(backoff > 0
@@ -267,18 +267,18 @@
         const cycleMin = Math.max(1, Math.round(((st.lastCycleSec || stops * (st.requestGapSec || 11)) / 60)));
         items.push(stops > 0
           ? this.buildHealthItem(this.t('dades.mhStopsTitle'), 'status-success', String(stops), this.t('dades.mhStopsDesc', { min: cycleMin }))
-          : this.buildHealthItem(this.t('dades.mhStopsTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhLoading')));
+          : this.buildHealthItem(this.t('dades.mhStopsTitle'), 'status-neutral', this.t('dades.gpsNoDataShort'), this.t('dades.mhLoading')));
         const lines = m.lines || [];
         const missing = lines.filter(l => !(l.routes || []).length);
         items.push(!lines.length
-          ? this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhLoading'))
+          ? this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-neutral', this.t('dades.gpsNoDataShort'), this.t('dades.mhLoading'))
           : missing.length
           ? this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-warning', `${lines.length - missing.length}/${lines.length}`, this.t('dades.mhRoutesMissing', { lines: missing.map(l => l.code).join(', ') }))
           : this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-success', `${lines.length}/${lines.length}`, this.t('dades.mhRoutesOk')));
         const n = (typeof m.vehicleCount === 'number' && Number.isFinite(m.vehicleCount))
           ? m.vehicleCount
           : (m.vehicles || []).length;
-        items.push(this.buildHealthItem(this.t('dades.mhBusesTitle'), n > 0 ? 'status-success' : 'status-neutral', String(n), this.t(n > 0 ? 'dades.mhBusesDesc' : 'dades.mhBusesNone')));
+        items.push(this.buildHealthItem(this.t('dades.movColBuses'), n > 0 ? 'status-success' : 'status-neutral', String(n), this.t(n > 0 ? 'dades.mhBusesDesc' : 'dades.mhBusesNone')));
         items.push(this.buildHealthItem(this.t('dades.rhTierTitle'), 'status-neutral', this.t('tier.predicted'), this.t('tier.method.stop_predictions')));
       }
       this.renderHealthPanel(items, { includeUnknownSummary: false, threeColWhenDivisible: true });
@@ -294,15 +294,15 @@
       } else {
         const err = f.vehiclesError || f.tripUpdatesError;
         items.push(err
-          ? this.buildHealthItem(this.t('dades.rhFeedTitle'), 'status-danger', this.t('dades.rhFeedErr'), this.t('dades.rhFeedErrDesc', { err }))
+          ? this.buildHealthItem(this.t('dades.rhFeedTitle'), 'status-danger', this.t('dades.dhConnCircuitBadge'), this.t('dades.rhFeedErrDesc', { err }))
           : this.buildHealthItem(this.t('dades.rhFeedTitle'), 'status-success', this.t('dades.rhFeedOk'), this.t('dades.rhFeedOkDesc')));
         const age = Number(f.fetchAgeSec);
         const bound = Number(op.staleAfterSec) || 180;
         items.push(Number.isFinite(age)
           ? (age <= bound
-            ? this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-success', this.t('dades.rhFreshOk'), this.t('dades.rhFreshDesc', { n: age, max: bound }))
+            ? this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-success', this.t('dades.dhFreshOkBadge'), this.t('dades.rhFreshDesc', { n: age, max: bound }))
             : this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-warning', this.t('dades.rhFreshLate'), this.t('dades.rhFreshDesc', { n: age, max: bound })))
-          : this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.rhFreshNone')));
+          : this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-neutral', this.t('dades.gpsNoDataShort'), this.t('dades.rhFreshNone')));
         const n = Number(f.vehiclesNow) || 0;
         items.push(n > 0
           ? this.buildHealthItem(this.t('dades.rhTrainsTitle'), 'status-success', String(n), this.t('dades.rhTrainsDesc', { n }))
@@ -313,7 +313,7 @@
       const cancelled = op.agencyStats?.cancelled;
       if (typeof cancelled === 'number') {
         // Cancellations describe the service, not our data: shown, not counted as a fault.
-        items.push(this.buildHealthItem(this.t('dades.rhCancelTitle'), 'status-neutral', String(cancelled), this.t('dades.rhCancelDesc', { h: this.currentHours })));
+        items.push(this.buildHealthItem(this.t('dades.allKpiCancelled'), 'status-neutral', String(cancelled), this.t('dades.rhCancelDesc', { h: this.currentHours })));
       }
       items.push(this.buildHealthItem(this.t('dades.rhTierTitle'), 'status-success', this.t(`tier.${op.tier || 'measured'}`), this.t(`tier.method.${op.method}`)));
       this.renderHealthPanel(items, { includeUnknownSummary: false, threeColWhenDivisible: true });

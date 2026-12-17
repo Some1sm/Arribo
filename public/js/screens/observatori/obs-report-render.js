@@ -511,9 +511,9 @@
               <thead>
                 <tr>
                   ${this.renderSortableHeader('agencies', 'agency', this.t('dades.colCompany'), 'sticky-col')}
-                  ${this.renderSortableHeader('agencies', 'linesCount', this.t('dades.colLinesCount'), 'observatori-col-desktop')}
+                  ${this.renderSortableHeader('agencies', 'linesCount', this.t('dades.viewRankingsCompact'), 'observatori-col-desktop')}
                   ${this.renderSortableHeader('agencies', 'totalSamples', this.t('dades.colVisits'), 'observatori-col-desktop')}
-                  ${this.renderSortableHeader('agencies', 'avgDelay', this.t('dades.colAvgDelay'))}
+                  ${this.renderSortableHeader('agencies', 'avgDelay', this.t('dades.peakAvgDelay'))}
                   ${this.renderSortableHeader('agencies', 'onTimePct', this.t('dades.colPunctualityIndex'))}
                 </tr>
               </thead>

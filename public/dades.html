@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ca" data-theme="dark">
+<html lang="ca" data-theme="dark" data-i18n-namespaces="common dades">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -132,7 +132,7 @@
         <span id="dades-eyebrow" data-i18n="dades.heroEyebrow">Xarxa Urbana • Mataró Bus • Telemetria en Temps Real</span>
       </div>
       <h1 data-i18n="dades.heroTitle">Observatori de Retards i Puntualitat</h1>
-      <p id="dades-intro" data-i18n="dades.heroIntro">Puntualitat històrica, colls d'ampolla i congestió horària enregistrats en temps real a la xarxa de transport públic de Catalunya.</p>
+      <p id="dades-intro" data-i18n="ops.headerIntro">Puntualitat històrica, colls d'ampolla i congestió horària enregistrats en temps real a la xarxa de transport públic de Catalunya.</p>
     </div>
 
     <!-- Network scope (all / Mataró's buses / one train operator): built by
@@ -218,15 +218,15 @@
       <div class="observatori-toolbar-right">
         <div class="pill-group line-picker-filter-tabs" id="journalism-timeframe-tabs" role="group" aria-label="Selecció de període d'anàlisi" data-i18n-aria-label="dades.tabsAria">
           <button type="button" class="pill line-filter-tab active is-active" data-hours="24" aria-pressed="true" title="Dades de les darreres 24 hores" data-i18n-title="dades.tab24hTitle">
-            <span class="tab-text-full" data-i18n="dades.tab24h">24 hores</span>
+            <span class="tab-text-full" data-i18n="dades.incPeriod24h">24 hores</span>
             <span class="tab-text-compact" data-i18n="dades.tab24hCompact">24h</span>
           </button>
           <button type="button" class="pill line-filter-tab" data-hours="48" aria-pressed="false" title="Dades de les darreres 48 hores" data-i18n-title="dades.tab48hTitle">
-            <span class="tab-text-full" data-i18n="dades.tab48h">48 hores</span>
+            <span class="tab-text-full" data-i18n="dades.incPeriod48h">48 hores</span>
             <span class="tab-text-compact" data-i18n="dades.tab48hCompact">48h</span>
           </button>
           <button type="button" class="pill line-filter-tab" data-hours="168" aria-pressed="false" title="Dades dels darrers 7 dies" data-i18n-title="dades.tab7dTitle">
-            <span class="tab-text-full" data-i18n="dades.tab7d">7 dies</span>
+            <span class="tab-text-full" data-i18n="dades.incPeriod7d">7 dies</span>
             <span class="tab-text-compact" data-i18n="dades.tab7dCompact">7d</span>
           </button>
         </div>
@@ -258,7 +258,7 @@
       <input type="text" id="journalism-search-input" class="line-picker-search-input" placeholder="Cerca per línia, parada o operadora..." data-i18n-placeholder="dades.searchPlaceholder" aria-label="Cercar incidències" data-i18n-aria-label="dades.searchAriaLabel" autocomplete="off">
     </div>
     <!-- Exact line filter for Mataró's report, built from the catalog (public/js/screens/observatori/obs-report.js renderLineFilter) -->
-    <div class="pill-group journalism-line-filter dades-bus-only dades-bus-scope-only" id="journalism-line-filter" role="group" aria-label="Línia" data-i18n-aria-label="dades.lineFilterAria" hidden></div>
+    <div class="pill-group journalism-line-filter dades-bus-only dades-bus-scope-only" id="journalism-line-filter" role="group" aria-label="Línia" data-i18n-aria-label="dades.contrastColLine" hidden></div>
 
     <!-- Collapsible Methodology Section (Plan 6.7) -->
     <details class="observatori-methodology-card dades-bus-only" id="observatori-methodology-details">
@@ -351,7 +351,7 @@
         <div class="op-section-tools">
           <div class="pill-group op-own-period" role="group" aria-label="Període" data-i18n-aria-label="ops.periodAria" hidden>
             <button type="button" class="pill is-active" aria-pressed="true" data-op-hours="24" data-i18n="ops.period24h">24 h</button>
-            <button type="button" class="pill" aria-pressed="false" data-op-hours="168" data-i18n="ops.period7d">7 dies</button>
+            <button type="button" class="pill" aria-pressed="false" data-op-hours="168" data-i18n="dades.incPeriod7d">7 dies</button>
           </div>
           <span class="op-updated" id="operators-updated" aria-live="polite"></span>
         </div>
@@ -377,7 +377,7 @@
             <button type="button" class="observatori-pill-btn active" data-gps-mode="gps" data-i18n="dades.gpsModeGps">GPS directe</button>
             <button type="button" class="observatori-pill-btn" data-gps-mode="stop" data-i18n="dades.gpsModeStop">Per parada (previsions)</button>
           </div>
-          <div class="observatori-mode-toggle-group" id="gps-gaps-lines" role="group" aria-label="Línia" data-i18n-aria-label="dades.gpsLinesAria">
+          <div class="observatori-mode-toggle-group" id="gps-gaps-lines" role="group" aria-label="Línia" data-i18n-aria-label="dades.contrastColLine">
             <button type="button" class="observatori-pill-btn active" data-gps-line="all" data-i18n="dades.gpsAllLines">Totes</button>
             <button type="button" class="observatori-pill-btn" data-gps-line="L1">L1</button>
             <button type="button" class="observatori-pill-btn" data-gps-line="L2">L2</button>
@@ -409,7 +409,7 @@
           </div>
           <div class="gps-gaps-legend">
             <span><i class="gps-gaps-dot recurrent"></i><span id="gps-gaps-legend-recurrent" data-i18n="dades.gpsLegendRecurrent">Punt recurrent (3+ pèrdues, 2+ busos)</span></span>
-            <span><i class="gps-gaps-dot"></i><span data-i18n="dades.gpsLegendSingle">Pèrdua puntual</span></span>
+            <span><i class="gps-gaps-dot"></i><span data-i18n="dades.gpsTagSingle">Pèrdua puntual</span></span>
             <span><i class="gps-gaps-line"></i><span data-i18n="dades.gpsLegendSegment">Tram sense senyal</span></span>
           </div>
         </div>
@@ -461,7 +461,8 @@
   <script defer src="/js/shared/a11y.js?v=9.4.230"></script>
   <script defer src="/js/shared/combobox.js?v=9.4.230"></script>
   <script defer src="/js/shared/utils.js?v=9.4.230"></script>
-  <script defer src="/js/i18n/ca.js?v=9.4.230"></script>
+  <script defer src="/js/i18n/common/ca.js?v=9.4.230"></script>
+  <script defer src="/js/i18n/dades/ca.js?v=9.4.230"></script>
   <script defer src="/js/i18n/i18n.js?v=9.4.230"></script>
   <script defer src="/js/shared/storage.js?v=9.4.230"></script>
   <script defer src="/js/shared/pwa.js?v=9.4.230"></script>
