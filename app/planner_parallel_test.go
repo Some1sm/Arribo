@@ -70,6 +70,12 @@ func setupMinimalRouterWorld(t testing.TB) (*World, *TransitRouter) {
 
 func resetWalkRouter(t testing.TB, baseURL string) {
 	t.Helper()
+	origTransport := defaultHTTPClient.Transport
+	var testTr *http.Transport
+	if baseURL != "" {
+		testTr = newTransportForTest(nil)
+		defaultHTTPClient.Transport = testTr
+	}
 	walkRouter.mu.Lock()
 	origURL := walkRouter.url
 	origKey := walkRouter.key
@@ -85,6 +91,10 @@ func resetWalkRouter(t testing.TB, baseURL string) {
 	walkRouter.pending = map[string]*walkFlight{}
 	walkRouter.mu.Unlock()
 	t.Cleanup(func() {
+		defaultHTTPClient.Transport = origTransport
+		if testTr != nil {
+			testTr.CloseIdleConnections()
+		}
 		walkRouter.mu.Lock()
 		walkRouter.url = origURL
 		walkRouter.key = origKey

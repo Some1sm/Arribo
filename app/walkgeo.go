@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,23 +47,60 @@ type walkFlight struct {
 }
 
 type pedestrianRouter struct {
-	url, key string
-	timeout  time.Duration
-	maxEntry int
-	mu       sync.Mutex
-	cache    map[string]*walkCacheEntry
-	order    []string
-	pending  map[string]*walkFlight
-	active   int
+	url, key     string
+	allowPrivate bool
+	timeout      time.Duration
+	maxEntry     int
+	mu           sync.Mutex
+	cache        map[string]*walkCacheEntry
+	order        []string
+	pending      map[string]*walkFlight
+	active       int
+	orsClient    *http.Client
+	orsClientKey string
+}
+
+func envBoolFlag(name string) bool {
+	v := strings.TrimSpace(os.Getenv(name))
+	return v == "1" || strings.EqualFold(v, "true")
 }
 
 var walkRouter = &pedestrianRouter{
-	url:      os.Getenv("ORS_BASE_URL"),
-	key:      os.Getenv("ORS_API_KEY"),
-	timeout:  2500 * time.Millisecond,
-	maxEntry: 256,
-	cache:    map[string]*walkCacheEntry{},
-	pending:  map[string]*walkFlight{},
+	url:          os.Getenv("ORS_BASE_URL"),
+	key:          os.Getenv("ORS_API_KEY"),
+	allowPrivate: envBoolFlag("ORS_ALLOW_PRIVATE_NETWORK"),
+	timeout:      2500 * time.Millisecond,
+	maxEntry:     256,
+	cache:        map[string]*walkCacheEntry{},
+	pending:      map[string]*walkFlight{},
+}
+
+func (pr *pedestrianRouter) httpClientFor(base *url.URL) *http.Client {
+	if !pr.allowPrivate {
+		return clientFor(base.Hostname(), "")
+	}
+	host := strings.ToLower(base.Hostname())
+	port := effectivePort(strings.ToLower(base.Scheme), base.Port())
+	key := host + ":" + port
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	if pr.orsClient != nil && pr.orsClientKey == key {
+		return pr.orsClient
+	}
+	tr := newTransport(nil)
+	tr.DialContext = newSafeDialContextForPrivateHost(
+		&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
+		nil,
+		host,
+		port,
+	)
+	pr.orsClient = &http.Client{
+		Transport:     tr,
+		Timeout:       30 * time.Second,
+		CheckRedirect: safeCheckRedirect,
+	}
+	pr.orsClientKey = key
+	return pr.orsClient
 }
 
 type walkBudget struct{ remaining int }
@@ -207,7 +245,7 @@ func (pr *pedestrianRouter) fetchRoute(ctx context.Context, from, to []float64) 
 	if pr.key != "" {
 		req.Header.Set("Authorization", pr.key)
 	}
-	resp, err := clientFor(base.Hostname(), "").Do(req)
+	resp, err := pr.httpClientFor(base).Do(req)
 	if err != nil {
 		return nil, err
 	}

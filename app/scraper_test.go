@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDecodeEntities(t *testing.T) {
@@ -52,6 +53,7 @@ func TestFetchTimetablePageRedirectsAndBackoff(t *testing.T) {
 	prevRoot := appRoot
 	appRoot = filepath.Clean("..")
 	upstreamGuard.resetAll()
+	withTestNodeClient(t, "127.0.0.1", srcDataDir(), 30*time.Second)
 	t.Cleanup(func() {
 		upstreamGuard.resetAll()
 		appRoot = prevRoot

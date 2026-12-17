@@ -17,8 +17,12 @@ import (
 func resetGeocodeState(t *testing.T, baseURL string) {
 	t.Helper()
 	origBase := geocodeBase
+	origTransport := geocodeHTTP.Transport
+	var testTr *http.Transport
 	if baseURL != "" {
 		geocodeBase = baseURL
+		testTr = newTransportForTest(nil)
+		geocodeHTTP.Transport = testTr
 	}
 	geocodeMu.Lock()
 	geocodeCache = map[string]geocodeCacheEntry{}
@@ -26,6 +30,10 @@ func resetGeocodeState(t *testing.T, baseURL string) {
 	geocodeMu.Unlock()
 	t.Cleanup(func() {
 		geocodeBase = origBase
+		geocodeHTTP.Transport = origTransport
+		if testTr != nil {
+			testTr.CloseIdleConnections()
+		}
 		geocodeMu.Lock()
 		geocodeCache = map[string]geocodeCacheEntry{}
 		geocodeNext = time.Time{}

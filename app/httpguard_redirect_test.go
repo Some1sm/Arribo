@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,10 +17,57 @@ import (
 	"time"
 )
 
+// newTransportForTest builds a test-only transport matching newTransport's TLS
+// and pooling settings while overriding DialContext so loopback httptest servers
+// remain reachable in unit tests.
+func newTransportForTest(roots *x509.CertPool) *http.Transport {
+	tr := newTransport(roots)
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	return tr
+}
+
+// withTestNodeClient installs a test-only nodeRequestClient entry in nodeClientCache
+// for loopback httptest servers and restores the previous cache entry on cleanup.
+func withTestNodeClient(t *testing.T, host, dataDir string, idle time.Duration) {
+	t.Helper()
+	key := nodeClientKey{host: strings.ToLower(host), dataDir: dataDir, idle: idle}
+	tr := newTransportForTest(nil)
+	tr.DisableCompression = true
+	tr.ResponseHeaderTimeout = 0
+	cli := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	nodeClientMu.Lock()
+	prev, hadPrev := nodeClientCache[key]
+	nodeClientCache[key] = cli
+	nodeClientMu.Unlock()
+	t.Cleanup(func() {
+		nodeClientMu.Lock()
+		if hadPrev {
+			nodeClientCache[key] = prev
+		} else {
+			delete(nodeClientCache, key)
+		}
+		nodeClientMu.Unlock()
+		tr.CloseIdleConnections()
+	})
+}
+
 // TestSafeRedirect_AmbVehCrossOriginStripsAPIKey verifies leak vector 1:
 // ambVehHTTP cross-origin 302 must not forward x-api-key.
 func TestSafeRedirect_AmbVehCrossOriginStripsAPIKey(t *testing.T) {
 	const secretKey = "DUMMY_AMB_KEY_123"
+
+	origTransport := ambVehHTTP.Transport
+	tr := newTransportForTest(nil)
+	ambVehHTTP.Transport = tr
+	t.Cleanup(func() {
+		ambVehHTTP.Transport = origTransport
+		tr.CloseIdleConnections()
+	})
 
 	var targetAPIKey, targetReferer, targetAuth, targetCookie string
 	var targetHits atomic.Int32
@@ -106,7 +155,7 @@ func TestSafeRedirect_TMBAuthedURLCrossOriginStripsReferer(t *testing.T) {
 	pool.AddCert(origin.Certificate())
 	pool.AddCert(target.Certificate())
 	origTransport := rtHTTP.Transport
-	tr := newTransport(pool)
+	tr := newTransportForTest(pool)
 	rtHTTP.Transport = tr
 	t.Cleanup(func() {
 		rtHTTP.Transport = origTransport
@@ -196,7 +245,7 @@ func TestSafeRedirect_PedestrianRouterHTTPSDowngradeBlocked(t *testing.T) {
 	pool := x509.NewCertPool()
 	pool.AddCert(httpsOrigin.Certificate())
 	origTransport := defaultHTTPClient.Transport
-	tr := newTransport(pool)
+	tr := newTransportForTest(pool)
 	defaultHTTPClient.Transport = tr
 	t.Cleanup(func() {
 		defaultHTTPClient.Transport = origTransport
@@ -238,7 +287,7 @@ func TestSafeRedirect_RTFetchAuthRejectsHTTPSDowngradeAndSanitizesError(t *testi
 	pool := x509.NewCertPool()
 	pool.AddCert(httpsOrigin.Certificate())
 	origTransport := rtHTTP.Transport
-	tr := newTransport(pool)
+	tr := newTransportForTest(pool)
 	rtHTTP.Transport = tr
 	t.Cleanup(func() {
 		rtHTTP.Transport = origTransport
@@ -281,7 +330,7 @@ func TestSafeRedirect_SameOriginHTTPSPreserved(t *testing.T) {
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
 	origTransport := ambVehHTTP.Transport
-	tr := newTransport(pool)
+	tr := newTransportForTest(pool)
 	ambVehHTTP.Transport = tr
 	t.Cleanup(func() {
 		ambVehHTTP.Transport = origTransport
@@ -432,6 +481,142 @@ func TestSharedOutboundClientsHardened(t *testing.T) {
 			if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
 				t.Fatalf("expected TLS MinVersion >= TLS 1.2, got %+v", tr.TLSClientConfig)
 			}
+			if tr.DialContext == nil {
+				t.Fatal("expected non-nil DialContext with private-IP guard")
+			}
+			for _, blockedAddr := range []string{"127.0.0.1:80", "169.254.169.254:80"} {
+				conn, err := tr.DialContext(context.Background(), "tcp", blockedAddr)
+				if conn != nil {
+					_ = conn.Close()
+				}
+				if !errors.Is(err, errBlockedOutboundAddress) {
+					t.Fatalf("DialContext(%q) err = %v, want errBlockedOutboundAddress", blockedAddr, err)
+				}
+			}
 		})
 	}
+
+	t.Run("gtfsDownloadTransport", func(t *testing.T) {
+		tr, ok := gtfsDownloadTransport.(*http.Transport)
+		if !ok || tr == nil {
+			t.Fatalf("gtfsDownloadTransport is %T, want *http.Transport", gtfsDownloadTransport)
+		}
+		if tr.Proxy != nil {
+			t.Fatal("expected Proxy to be nil")
+		}
+		if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+			t.Fatalf("expected TLS MinVersion >= TLS 1.2, got %+v", tr.TLSClientConfig)
+		}
+		if tr.DialContext == nil {
+			t.Fatal("expected non-nil DialContext with private-IP guard")
+		}
+		for _, blockedAddr := range []string{"127.0.0.1:80", "169.254.169.254:80"} {
+			conn, err := tr.DialContext(context.Background(), "tcp", blockedAddr)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if !errors.Is(err, errBlockedOutboundAddress) {
+				t.Fatalf("DialContext(%q) err = %v, want errBlockedOutboundAddress", blockedAddr, err)
+			}
+		}
+	})
+}
+
+// TestOutboundTransportsBlockLoopbackAndRedirects verifies end-to-end that
+// shared outbound transports, GTFS downloads following a 302 to loopback, and
+// nodeRequestClient all reject loopback targets before dialing.
+func TestOutboundTransportsBlockLoopbackAndRedirects(t *testing.T) {
+	var internalHits atomic.Int32
+	internalSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		internalHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("internal-secret"))
+	}))
+	defer internalSrv.Close()
+
+	pool := x509.NewCertPool()
+	pool.AddCert(internalSrv.Certificate())
+
+	t.Run("newRTTransport_blocks_loopback", func(t *testing.T) {
+		rtTr := newRTTransport()
+		defer rtTr.CloseIdleConnections()
+		rtTr.TLSClientConfig.RootCAs = pool
+		_, err := (&http.Client{Transport: rtTr}).Get(internalSrv.URL + "/control")
+		if !errors.Is(err, errBlockedOutboundAddress) {
+			t.Fatalf("newRTTransport Get err = %v, want errBlockedOutboundAddress", err)
+		}
+		if internalHits.Load() != 0 {
+			t.Fatalf("internalHits = %d, want 0", internalHits.Load())
+		}
+	})
+
+	t.Run("newGTFSDownloadTransport_blocks_302_to_loopback", func(t *testing.T) {
+		dlTr := newGTFSDownloadTransport()
+		defer dlTr.CloseIdleConnections()
+		dlTr.TLSClientConfig.RootCAs = pool
+
+		// Simulate a public origin returning a 302 redirect to the internal loopback server,
+		// then delegate the redirected request to the real newGTFSDownloadTransport.
+		redirectingRT := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "public-gtfs.example" {
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": []string{internalSrv.URL + "/internal.zip"}},
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			}
+			return dlTr.RoundTrip(req)
+		})
+		cli := &http.Client{
+			Transport:     redirectingRT,
+			CheckRedirect: safeCheckRedirectWithHeaders(nil),
+		}
+		_, err := cli.Get("https://public-gtfs.example/feed.zip")
+		if !errors.Is(err, errBlockedOutboundAddress) {
+			t.Fatalf("newGTFSDownloadTransport 302 err = %v, want errBlockedOutboundAddress", err)
+		}
+		if internalHits.Load() != 0 {
+			t.Fatalf("internalHits = %d, want 0", internalHits.Load())
+		}
+	})
+
+	t.Run("nodeRequestClient_blocks_loopback", func(t *testing.T) {
+		cli := nodeRequestClient("127.0.0.1", t.TempDir(), 2*time.Second)
+		_, err := cli.Get(internalSrv.URL + "/siri")
+		if !errors.Is(err, errBlockedOutboundAddress) {
+			t.Fatalf("nodeRequestClient Get err = %v, want errBlockedOutboundAddress", err)
+		}
+		if internalHits.Load() != 0 {
+			t.Fatalf("internalHits = %d, want 0", internalHits.Load())
+		}
+	})
+
+	t.Run("shared_clients_block_loopback", func(t *testing.T) {
+		plainInternal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			internalHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer plainInternal.Close()
+
+		for _, tc := range []struct {
+			name   string
+			client *http.Client
+		}{
+			{"defaultHTTPClient", defaultHTTPClient},
+			{"ambVehHTTP", ambVehHTTP},
+			{"movHTTP", movHTTP},
+			{"geocodeHTTP", geocodeHTTP},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := tc.client.Get(plainInternal.URL + "/probe")
+				if !errors.Is(err, errBlockedOutboundAddress) {
+					t.Fatalf("%s Get err = %v, want errBlockedOutboundAddress", tc.name, err)
+				}
+			})
+		}
+		if internalHits.Load() != 0 {
+			t.Fatalf("internalHits = %d, want 0", internalHits.Load())
+		}
+	})
 }

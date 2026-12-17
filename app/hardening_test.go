@@ -333,6 +333,7 @@ func TestFetchTimetablePageEncoding(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			withTestNodeClient(t, "127.0.0.1", srcDataDir(), 30*time.Second)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tc.contentType != "" {
 					w.Header().Set("Content-Type", tc.contentType)

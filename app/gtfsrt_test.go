@@ -607,6 +607,7 @@ func TestGtfsRtCLIDump(t *testing.T) {
 	}
 
 	// Test HTTP GET via httptest
+	withTestDefaultTransport(t)
 	var userAgentReceived string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userAgentReceived = r.Header.Get("User-Agent")
@@ -1323,6 +1324,7 @@ type gtfsRtRoundTripFunc func(*http.Request) (*http.Response, error)
 func (f gtfsRtRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestReadInputBytesAndRunGtfsRtDumpOfflineErrors(t *testing.T) {
+	withTestDefaultTransport(t)
 	origCfg := gtfsRtCLIBackoffCfg
 	gtfsRtCLIBackoffCfg = upstreamBackoffConfig{
 		Base: time.Millisecond,

@@ -1087,7 +1087,7 @@ func TestRtHTTPHardening(t *testing.T) {
 
 		pool := x509.NewCertPool()
 		pool.AddCert(httpsOrigin.Certificate())
-		tr := newTransport(pool)
+		tr := newTransportForTest(pool)
 		withTestRTTransport(t, tr)
 		t.Cleanup(func() { tr.CloseIdleConnections() })
 

@@ -49,7 +49,19 @@ func TestValidLatLon(t *testing.T) {
 	}
 }
 
+func withTestDefaultTransport(t *testing.T) {
+	t.Helper()
+	orig := defaultHTTPClient.Transport
+	tr := newTransportForTest(nil)
+	defaultHTTPClient.Transport = tr
+	t.Cleanup(func() {
+		defaultHTTPClient.Transport = orig
+		tr.CloseIdleConnections()
+	})
+}
+
 func TestPedestrianRouterORSPayloadAndConversion(t *testing.T) {
+	withTestDefaultTransport(t)
 	var gotPath, gotMethod, gotAuth string
 	var gotCoords [][]float64
 	var hits atomic.Int32
@@ -137,6 +149,7 @@ func TestPedestrianRouterORSPayloadAndConversion(t *testing.T) {
 }
 
 func TestPedestrianRouterFallbacksAndZeroCoords(t *testing.T) {
+	withTestDefaultTransport(t)
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -269,6 +282,7 @@ func resetStreetGeocoder(t *testing.T, g *streetGeocoderT) {
 }
 
 func TestPedestrianRouterFetchRouteValidationAndErrors(t *testing.T) {
+	withTestDefaultTransport(t)
 	from := []float64{41.5400, 2.4400}
 	to := []float64{41.5430, 2.4440}
 
@@ -366,6 +380,7 @@ func TestPedestrianRouterFetchRouteValidationAndErrors(t *testing.T) {
 }
 
 func TestPedestrianRouterContextCancelAndInFlightDedup(t *testing.T) {
+	withTestDefaultTransport(t)
 	from := []float64{41.5400, 2.4400}
 	to := []float64{41.5430, 2.4440}
 
@@ -462,6 +477,94 @@ func TestPedestrianRouterContextCancelAndInFlightDedup(t *testing.T) {
 	}
 	if _, err := prCancel.route(cancelFetchCtx, from, to, 75, &walkBudget{remaining: 1}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled in-flight fetch err = %v, want context.Canceled", err)
+	}
+}
+
+func TestPedestrianRouterPrivateHostOptIn(t *testing.T) {
+	from := []float64{41.5400, 2.4400}
+	to := []float64{41.5420, 2.4440}
+
+	var otherHits atomic.Int32
+	otherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer otherSrv.Close()
+
+	var orsHits atomic.Int32
+	var redirectToOther atomic.Bool
+	orsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		orsHits.Add(1)
+		if redirectToOther.Load() {
+			http.Redirect(w, r, otherSrv.URL+"/v2/directions/foot-walking/geojson", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"features": [{
+				"properties": {"summary": {"distance": 250, "duration": 180}},
+				"geometry": {
+					"type": "LineString",
+					"coordinates": [[2.4400, 41.5400], [2.4440, 41.5420]]
+				}
+			}]
+		}`))
+	}))
+	defer orsSrv.Close()
+	t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(orsSrv.URL)) })
+
+	// 1. Default (allowPrivate=false) rejects loopback ORS_BASE_URL before dialing.
+	prDefault := &pedestrianRouter{
+		url:      orsSrv.URL,
+		timeout:  2 * time.Second,
+		maxEntry: 16,
+		cache:    map[string]*walkCacheEntry{},
+		pending:  map[string]*walkFlight{},
+	}
+	if _, err := prDefault.fetchRoute(context.Background(), from, to); !errors.Is(err, errBlockedOutboundAddress) {
+		t.Fatalf("default pedestrianRouter err = %v, want errBlockedOutboundAddress", err)
+	}
+	if orsHits.Load() != 0 {
+		t.Fatalf("default pedestrianRouter hit loopback ORS %d times, want 0", orsHits.Load())
+	}
+
+	// 2. Explicit opt-in (allowPrivate=true) allows dialing the exact configured ORS host:port.
+	prOptIn := &pedestrianRouter{
+		url:          orsSrv.URL,
+		allowPrivate: true,
+		timeout:      2 * time.Second,
+		maxEntry:     16,
+		cache:        map[string]*walkCacheEntry{},
+		pending:      map[string]*walkFlight{},
+	}
+	res, err := prOptIn.fetchRoute(context.Background(), from, to)
+	if err != nil {
+		t.Fatalf("opt-in pedestrianRouter fetchRoute failed: %v", err)
+	}
+	if res.distanceMeters != 250 || orsHits.Load() != 1 {
+		t.Fatalf("opt-in result unexpected: res=%+v hits=%d", res, orsHits.Load())
+	}
+
+	// 3. Even with allowPrivate=true, a redirect to a different loopback port is blocked.
+	redirectToOther.Store(true)
+	if _, err := prOptIn.fetchRoute(context.Background(), from, to); !errors.Is(err, errBlockedOutboundAddress) {
+		t.Fatalf("opt-in redirect to other loopback port err = %v, want errBlockedOutboundAddress", err)
+	}
+	if otherHits.Load() != 0 {
+		t.Fatalf("redirect target received %d hits, want 0", otherHits.Load())
+	}
+
+	// 4. Even with allowPrivate=true, link-local metadata IP 169.254.169.254 is always blocked.
+	prMetadata := &pedestrianRouter{
+		url:          "http://169.254.169.254",
+		allowPrivate: true,
+		timeout:      2 * time.Second,
+		maxEntry:     16,
+		cache:        map[string]*walkCacheEntry{},
+		pending:      map[string]*walkFlight{},
+	}
+	if _, err := prMetadata.fetchRoute(context.Background(), from, to); !errors.Is(err, errBlockedOutboundAddress) {
+		t.Fatalf("opt-in metadata IP err = %v, want errBlockedOutboundAddress", err)
 	}
 }
 

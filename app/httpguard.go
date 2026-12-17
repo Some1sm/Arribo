@@ -380,11 +380,128 @@ var (
 	repairClient *http.Client
 )
 
+var (
+	errBlockedOutboundAddress = errors.New("refused connection to non-public address")
+	cgnatPrefix               = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetPrefix             = netip.MustParsePrefix("0.0.0.0/8")
+)
+
+// isBlockedOutboundIP reports whether ip is non-public (loopback, private,
+// link-local, multicast, unspecified, CGNAT, or scoped) and must not be dialed
+// by outbound HTTP clients.
+func isBlockedOutboundIP(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return true
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || !ip.IsGlobalUnicast() {
+		return true
+	}
+	return cgnatPrefix.Contains(ip) || thisNetPrefix.Contains(ip)
+}
+
+// isBlockedOutboundIPAllowPrivate permits loopback and RFC1918/ULA private IPs
+// for an explicitly allowlisted host while still blocking link-local (including
+// cloud metadata 169.254.169.254), multicast, unspecified, CGNAT, and scoped IPs.
+func isBlockedOutboundIPAllowPrivate(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return true
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() {
+		return false
+	}
+	return isBlockedOutboundIP(ip)
+}
+
+// newSafeDialContext wraps dialer so every outbound TCP dial resolves the host
+// once, refuses any non-public IP, and dials the validated IP directly (which
+// also prevents DNS rebinding between resolution and connect).
+func newSafeDialContext(dialer *net.Dialer, lookup func(context.Context, string, string) ([]netip.Addr, error)) func(context.Context, string, string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	return newSafeDialContextWithDial(dialer.DialContext, lookup)
+}
+
+func newSafeDialContextWithDial(dialFn func(context.Context, string, string) (net.Conn, error), lookup func(context.Context, string, string) ([]netip.Addr, error)) func(context.Context, string, string) (net.Conn, error) {
+	return newSafeDialContextWithPolicy(dialFn, lookup, func(host, port string, ip netip.Addr) bool {
+		return isBlockedOutboundIP(ip)
+	})
+}
+
+// newSafeDialContextForPrivateHost behaves like newSafeDialContext, except dials
+// matching the exact allowedHost and allowedPort may resolve to loopback or
+// RFC1918/ULA private IPs (link-local/metadata and all other hosts/ports remain blocked).
+func newSafeDialContextForPrivateHost(dialer *net.Dialer, lookup func(context.Context, string, string) ([]netip.Addr, error), allowedHost, allowedPort string) func(context.Context, string, string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	return newSafeDialContextWithPolicy(dialer.DialContext, lookup, func(host, port string, ip netip.Addr) bool {
+		if allowedHost != "" && strings.EqualFold(host, allowedHost) && (allowedPort == "" || port == allowedPort) {
+			return isBlockedOutboundIPAllowPrivate(ip)
+		}
+		return isBlockedOutboundIP(ip)
+	})
+}
+
+func newSafeDialContextWithPolicy(dialFn func(context.Context, string, string) (net.Conn, error), lookup func(context.Context, string, string) ([]netip.Addr, error), isBlocked func(host, port string, ip netip.Addr) bool) func(context.Context, string, string) (net.Conn, error) {
+	if dialFn == nil {
+		dialFn = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if isBlocked(host, port, ip) {
+				return nil, errBlockedOutboundAddress
+			}
+			return dialFn(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		}
+		lookupNet := "ip"
+		switch network {
+		case "tcp4", "udp4":
+			lookupNet = "ip4"
+		case "tcp6", "udp6":
+			lookupNet = "ip6"
+		}
+		ips, err := lookup(ctx, lookupNet, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, errors.New("no addresses resolved")
+		}
+		for _, ip := range ips {
+			if isBlocked(host, port, ip) {
+				return nil, errBlockedOutboundAddress
+			}
+		}
+		var lastErr error
+		for _, ip := range ips {
+			conn, dialErr := dialFn(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
 // newTransport builds an HTTP transport with bounded keep-alive connection pooling,
-// verifying with the given roots (nil = system).
+// DNS-pinning private-IP dial blocking, and TLS verification using the given roots (nil = system).
 func newTransport(roots *x509.CertPool) *http.Transport {
 	return &http.Transport{
 		Proxy:                 nil,
+		DialContext:           newSafeDialContext(&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}, nil),
 		DisableKeepAlives:     false,
 		MaxIdleConns:          32,
 		MaxIdleConnsPerHost:   8,
@@ -600,8 +717,9 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 	}
 	tr.TLSHandshakeTimeout = hsTimeout
 	tr.ResponseHeaderTimeout = 0 // idleConn deadline governs response timing
+	safeDial := newSafeDialContext(dialer, nil)
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := dialer.DialContext(ctx, network, addr)
+		c, err := safeDial(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}

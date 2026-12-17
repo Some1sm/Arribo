@@ -17,7 +17,20 @@ import (
 	"time"
 )
 
+func withTestGTFSDownloadTransport(t *testing.T, roots *x509.CertPool) {
+	t.Helper()
+	origTransport := gtfsDownloadTransport
+	tr := newTransportForTest(roots)
+	tr.ResponseHeaderTimeout = gtfsResponseHeaderTime
+	gtfsDownloadTransport = tr
+	t.Cleanup(func() {
+		gtfsDownloadTransport = origTransport
+		tr.CloseIdleConnections()
+	})
+}
+
 func TestDownloadFileHeadersStripsCrossHostRedirect(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	const apiKey = "arribo-test-key-marker"
 	const customSecret = "custom-token-value"
 	const payload = "PK-test-gtfs-zip-content"
@@ -77,6 +90,7 @@ func TestDownloadFileHeadersStripsCrossHostRedirect(t *testing.T) {
 }
 
 func TestDownloadFileHeadersPreservesSameOriginRedirect(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	const apiKey = "arribo-same-origin-key"
 	const payload = "PK-same-origin-zip"
 
@@ -125,18 +139,11 @@ func TestDownloadFileHeadersRejectsHTTPSDowngrade(t *testing.T) {
 	}))
 	defer httpsOrigin.Close()
 
-	// Trust only the test server's certificate via newTransport(pool) so TLS
+	// Trust only the test server's certificate via newTransportForTest(pool) so TLS
 	// verification remains enabled while testing the HTTPS -> HTTP redirect.
 	pool := x509.NewCertPool()
 	pool.AddCert(httpsOrigin.Certificate())
-	origTransport := gtfsDownloadTransport
-	tr := newTransport(pool)
-	tr.ResponseHeaderTimeout = gtfsResponseHeaderTime
-	gtfsDownloadTransport = tr
-	t.Cleanup(func() {
-		gtfsDownloadTransport = origTransport
-		tr.CloseIdleConnections()
-	})
+	withTestGTFSDownloadTransport(t, pool)
 
 	outPath := filepath.Join(t.TempDir(), "feed.zip")
 	err := downloadFileHeaders(context.Background(), httpsOrigin.URL+"/start", outPath, map[string]string{
@@ -287,6 +294,7 @@ func TestDownloadFileAndHeadersRetry404AndOverflow(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
+	withTestGTFSDownloadTransport(t, nil)
 
 	// 1. downloadFileHeaders happy path.
 	okPath := filepath.Join(dir, "ok.zip")
@@ -340,6 +348,7 @@ func TestDownloadFileAndHeadersRetry404AndOverflow(t *testing.T) {
 }
 
 func TestRefreshTimetableAndWithZip(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	gtfsTmpDir := t.TempDir()
 	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
 
@@ -410,6 +419,7 @@ func TestRefreshTimetableAndWithZip(t *testing.T) {
 }
 
 func TestRunTimetableRefresherSharedZipAndFreshSkip(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	gtfsTmpDir := t.TempDir()
 	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
 
@@ -549,6 +559,7 @@ func runSingleRefresherPass(t *testing.T, srcs []rtSource) {
 }
 
 func TestConditionalRefreshNotModifiedAndImmediateUpdate(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	gtfsTmpDir := t.TempDir()
 	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
 	origNow := gtfsRefreshNow
@@ -679,6 +690,7 @@ func TestConditionalRefreshNotModifiedAndImmediateUpdate(t *testing.T) {
 }
 
 func TestConditionalRefreshFallbackWithoutValidators(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	gtfsTmpDir := t.TempDir()
 	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
 	origNow := gtfsRefreshNow
@@ -729,6 +741,7 @@ func TestConditionalRefreshFallbackWithoutValidators(t *testing.T) {
 }
 
 func TestConditionalRefreshSharedZipDeduplication(t *testing.T) {
+	withTestGTFSDownloadTransport(t, nil)
 	gtfsTmpDir := t.TempDir()
 	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
 	origNow := gtfsRefreshNow
