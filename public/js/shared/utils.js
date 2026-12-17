@@ -37,6 +37,10 @@
     syncStickyHeaderOffset: s.syncStickyHeaderOffset,
     OverlayCoordinator: s.OverlayCoordinator,
     ModalFocusManager: s.ModalFocusManager,
+    syncDisclosureButton: s.syncDisclosureButton,
+    disclosureAttrs: s.disclosureAttrs,
+    refreshMarkerPopup: s.refreshMarkerPopup,
+    clearMarkerPopupState: s.clearMarkerPopupState,
 
     // Combobox
     attachCombobox: s.attachCombobox,

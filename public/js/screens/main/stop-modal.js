@@ -339,28 +339,44 @@
       heading.textContent = `⇄ ${t('modal.hubConnections')} (${conns.length})`;
       header.appendChild(heading);
 
+      const pillsId = 'modal-hub-pills';
+
       if (hasOverflow) {
         const extraCount = visible.length - COLLAPSED_LIMIT;
+        const expandLabel = t('modal.hubToggleExpand', { count: extraCount });
+        const collapseLabel = t('modal.hubToggleCollapse');
+        const syncDisclosure = (btn, expanded) => {
+          if (window.__ArriboShared?.syncDisclosureButton) {
+            window.__ArriboShared.syncDisclosureButton(btn, {
+              expanded,
+              expandLabel,
+              collapseLabel,
+              controlsId: pillsId
+            });
+          } else {
+            const label = expanded ? collapseLabel : expandLabel;
+            btn.setAttribute('aria-expanded', String(expanded));
+            btn.setAttribute('aria-label', label);
+            btn.setAttribute('title', label);
+            btn.setAttribute('aria-controls', pillsId);
+          }
+        };
         const toggleBtn = document.createElement('button');
         toggleBtn.type = 'button';
         toggleBtn.className = 'modal-hub-toggle';
-        toggleBtn.setAttribute('aria-expanded', 'false');
-        toggleBtn.setAttribute('aria-label', t('modal.hubShowMore', { count: extraCount }));
-        const countSpan = document.createElement('span');
-        countSpan.className = 'modal-hub-toggle-count';
-        countSpan.textContent = `+${extraCount}`;
-        toggleBtn.appendChild(countSpan);
-        toggleBtn.insertAdjacentHTML('beforeend', '<svg class="modal-hub-toggle-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>');
+        syncDisclosure(toggleBtn, false);
+        toggleBtn.innerHTML = `<span class="modal-hub-toggle-count">+${extraCount}</span><svg class="modal-hub-toggle-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
         toggleBtn.addEventListener('click', () => {
           const expanded = box.classList.toggle('is-expanded');
-          toggleBtn.setAttribute('aria-expanded', String(expanded));
-          toggleBtn.setAttribute('aria-label', expanded ? t('modal.hubShowLess') : t('modal.hubShowMore', { count: extraCount }));
-          countSpan.hidden = expanded;
+          syncDisclosure(toggleBtn, expanded);
+          const countSpan = toggleBtn.querySelector('.modal-hub-toggle-count');
+          if (countSpan) countSpan.hidden = expanded;
         });
         header.appendChild(toggleBtn);
       }
 
       const pills = document.createElement('div');
+      pills.id = pillsId;
       pills.className = 'modal-hub-pills';
 
       visible.forEach((c, idx) => {

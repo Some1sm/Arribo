@@ -98,11 +98,29 @@ class TransitMap {
     }
     for (const [, obj] of this.busMarkersMap.entries()) {
       if (obj.marker && obj.busData && obj.popupCtx) {
-        obj.marker.setPopupContent(this.buildBusPopupHtml(obj.busData, obj.popupCtx));
+        this.refreshBusPopup(obj.marker, obj.busData, obj.popupCtx, { onlyIfOpen: false });
         const vehicleLabel = this.buildVehicleAriaLabel(obj.busData, obj.popupCtx);
         this.applyMarkerAccessibleName(obj.marker, vehicleLabel);
       }
     }
+  }
+
+  refreshBusPopup(marker, bus, popupCtx, options = {}) {
+    if (!marker || !bus) return false;
+    const refresh = typeof window !== 'undefined' ? window.__ArriboShared?.refreshMarkerPopup : null;
+    if (typeof refresh === 'function') {
+      return refresh(
+        marker,
+        ({ ghostNoticeOpen }) => this.buildBusPopupHtml(bus, { ...(popupCtx || {}), ghostNoticeOpen }),
+        options
+      );
+    }
+    if (options.onlyIfOpen !== false && !marker.isPopupOpen?.()) return false;
+    if (typeof marker.setPopupContent === 'function') {
+      marker.setPopupContent(this.buildBusPopupHtml(bus, popupCtx || {}));
+      return true;
+    }
+    return false;
   }
 
   applyMarkerAccessibleName(marker, label) {
