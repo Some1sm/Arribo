@@ -200,6 +200,7 @@ class NetworkMap extends TransitMap {
 
     this.map.on('popupopen', (e) => {
       this._lastPopupAt = Date.now();
+      this.panPopupIntoView(e.popup);
       const root = e.popup.getElement();
       if (!root || root._arriboPopupBound) return;
       root._arriboPopupBound = true;
@@ -1082,6 +1083,77 @@ class NetworkMap extends TransitMap {
     const fitOpts = { padding: [30, 30], maxZoom: 15 };
     if (options && typeof options.animate === 'boolean') fitOpts.animate = options.animate;
     this.map.fitBounds(bounds, fitOpts);
+  }
+
+  /**
+   * Pans the map when an opened popup would be obscured by the desktop landing
+   * hero card or bottom discovery sheet so the full popup card fits cleanly on screen.
+   */
+  panPopupIntoView(popup) {
+    if (!this.map || !popup || typeof this.map.panBy !== 'function') return;
+    if (!document.body?.classList?.contains('is-landing-view')) return;
+    if (document.body.classList.contains('is-map-explore')) return;
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 960px)').matches) return;
+
+    const adjust = () => {
+      const el = popup.getElement?.();
+      const container = this.map?.getContainer?.();
+      if (!el || !container || typeof el.getBoundingClientRect !== 'function' || typeof container.getBoundingClientRect !== 'function') return;
+      const pop = el.getBoundingClientRect();
+      const mapRect = container.getBoundingClientRect();
+      if (!pop.width || !pop.height || !mapRect.width || !mapRect.height) return;
+
+      const pad = 16;
+      let safeTop = mapRect.top + pad;
+      let safeBottom = mapRect.bottom - pad;
+      const safeLeft = mapRect.left + pad;
+      const safeRight = mapRect.right - pad;
+
+      const hero = document.querySelector('#view-landing .landing-hero-card');
+      if (hero && typeof hero.getBoundingClientRect === 'function') {
+        const hr = hero.getBoundingClientRect();
+        const overlapsHeroX = pop.right > hr.left && pop.left < hr.right;
+        if (overlapsHeroX && hr.bottom > safeTop && hr.top < mapRect.bottom) {
+          safeTop = Math.max(safeTop, hr.bottom + 14);
+        }
+      }
+
+      const sheet = document.getElementById('landing-discovery-sheet');
+      if (sheet && typeof sheet.getBoundingClientRect === 'function') {
+        const sr = sheet.getBoundingClientRect();
+        const overlapsSheetX = pop.right > sr.left && pop.left < sr.right;
+        if (overlapsSheetX && sr.top < safeBottom && sr.top > mapRect.top) {
+          safeBottom = Math.min(safeBottom, sr.top - 14);
+        }
+      }
+
+      let dx = 0;
+      let dy = 0;
+      if (pop.left < safeLeft) dx = pop.left - safeLeft;
+      else if (pop.right > safeRight) dx = pop.right - safeRight;
+
+      if (pop.top < safeTop) {
+        dy = pop.top - safeTop;
+      } else if (pop.bottom > safeBottom) {
+        const upNeeded = pop.bottom - safeBottom;
+        const maxUp = Math.max(0, pop.top - safeTop);
+        dy = Math.min(upNeeded, maxUp);
+      }
+
+      if (Math.abs(dx) >= 2 || Math.abs(dy) >= 2) {
+        const reduceMotion = Boolean(window.TransitUtils?.prefersReducedMotion?.());
+        this.map.panBy([Math.round(dx), Math.round(dy)], {
+          animate: !reduceMotion,
+          duration: 0.25
+        });
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(adjust);
+    } else {
+      adjust();
+    }
   }
 
   // ----------------------------------------------------------------- buses
