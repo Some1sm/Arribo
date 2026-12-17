@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newOperatorTestDB(tb testing.TB) *HistoryDB {
@@ -262,6 +263,324 @@ func TestGetOperatorReportParity(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("rollup parity across folded, partial-hour, partial-day, and unfolded rows", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		hours := 72.0
+		cutoff := now - hours*3600000
+		_, hourEnd := railHourCutoff(cutoff)
+		_, dayEnd := railDayCutoff(cutoff)
+
+		insertVisit := func(agency, veh, line, stop string, delay, ts float64) {
+			h.writeMu.Lock()
+			defer h.writeMu.Unlock()
+			if _, err := h.run(`
+				INSERT INTO stop_visits
+				  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+				VALUES (?, ?, '', ?, ?, ?, ?, 1, ?, 'rail')`,
+				veh, line, stop, ts, ts, delay, agency); err != nil {
+				t.Fatalf("insert stop_visit: %v", err)
+			}
+		}
+
+		// 1. Pre-cutoff rows (must be excluded even after folding).
+		insertVisit("renfe_rodalies", "v_pre1", "R1", "Sants", 40, cutoff-60000)
+		insertVisit("renfe_rodalies", "v_pre2", "R1", "Sants", 30, cutoff-3600000)
+		insertVisit("fgc", "f_pre1", "S1", "Sarria", 25, cutoff-120000)
+
+		// 2. Partial cutoff hour rows: [cutoff, hourEnd).
+		partialHourTs := cutoff + 5000
+		if partialHourTs >= hourEnd {
+			partialHourTs = cutoff + (hourEnd-cutoff)/2
+		}
+		insertVisit("renfe_rodalies", "v_ph1", "R1", "Sants", -2, partialHourTs)
+		insertVisit("renfe_rodalies", "v_ph2", "R2", "Clot", 8, partialHourTs+1000)
+		insertVisit("fgc", "f_ph1", "S1", "Sarria", -4, partialHourTs+500)
+
+		// 3. Partial cutoff day rows after hourEnd (folded in rail_hourly_stats,
+		//    still partial for rail_daily_station_stats): [hourEnd, dayEnd).
+		if dayEnd-hourEnd > 60000 {
+			partialDayTs := hourEnd + 30000
+			insertVisit("renfe_rodalies", "v_pd1", "R1", "Sants", 5, partialDayTs)
+			insertVisit("renfe_rodalies", "v_pd2", "R2", "Clot", 18, partialDayTs+1000)
+			insertVisit("fgc", "f_pd1", "S1", "Sarria", -2, partialDayTs+2000)
+		}
+
+		// 4. Folded full-day / full-hour rows: >= dayEnd.
+		fullDayTs := dayEnd + 3600000
+		insertVisit("renfe_rodalies", "v_fd1", "R1", "Sants", 0, fullDayTs)
+		insertVisit("renfe_rodalies", "v_fd1", "R2", "Clot", 35, fullDayTs+3600000)
+		insertVisit("renfe_rodalies", "v_fd2", "R3", "Vic", 70, fullDayTs+7200000)
+		insertVisit("renfe_rodalies", "v_fd3", "R3", "Vic", 45, fullDayTs+7201000)
+		insertVisit("renfe_rodalies", "v_fd4", "R3", "Vic", 10, fullDayTs+7202000)
+		// Negative-only line/station to ensure maxDelay is not clobbered by 0.
+		insertVisit("fgc", "f_neg1", "L6", "Gracia", -3, fullDayTs+1000)
+		insertVisit("fgc", "f_neg2", "L6", "Gracia", -2, fullDayTs+2000)
+		insertVisit("fgc", "f_neg3", "L6", "Gracia", -5, fullDayTs+3000)
+
+		// 5. Sentinel delays & non-rail agency (must be excluded).
+		insertVisit("renfe_rodalies", "v_sent", "R1", "Sants", -15, fullDayTs+5000)
+		insertVisit("mataro", "m1", "L1", "Rambla", 20, fullDayTs+6000)
+
+		normalize := func(rep *Obj) string {
+			rep.Set("generatedAt", 0.0)
+			return string(toJSON(rep))
+		}
+
+		// Baseline before folding (last_id == 0).
+		rawBefore, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("raw getOperatorReport: %v", err)
+		}
+		wantBefore := normalize(rawBefore)
+
+		// Fold all rows and verify exact JSON parity.
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+		foldedRep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("folded getOperatorReport: %v", err)
+		}
+		if got := normalize(foldedRep); got != wantBefore {
+			t.Fatalf("folded report mismatch:\ngot:  %s\nwant: %s", got, wantBefore)
+		}
+
+		// Insert unfolded tail rows (id > last_id) and compare folded+tail vs raw.
+		tailTs := now - 5*60000
+		insertVisit("renfe_rodalies", "v_tail1", "R1", "Sants", 12, tailTs)
+		insertVisit("renfe_rodalies", "v_tail2", "R4", "Terrassa", 22, tailTs+1000)
+		insertVisit("fgc", "f_tail1", "L6", "Gracia", -1, tailTs+2000)
+		insertVisit("renfe_rodalies", "v_tail_sent", "R1", "Sants", -99, tailTs+3000)
+
+		foldedWithTail, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("folded+tail getOperatorReport: %v", err)
+		}
+		gotWithTail := normalize(foldedWithTail)
+
+		// Clear rollup progress to force raw fallback on the exact same stop_visits rows.
+		h.writeMu.Lock()
+		_, err = h.run("DELETE FROM rail_rollup_progress")
+		h.writeMu.Unlock()
+		if err != nil {
+			t.Fatalf("clear rail_rollup_progress: %v", err)
+		}
+		rawWithTail, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("raw+tail getOperatorReport: %v", err)
+		}
+		if wantWithTail := normalize(rawWithTail); gotWithTail != wantWithTail {
+			t.Fatalf("folded+tail report mismatch:\ngot:  %s\nwant: %s", gotWithTail, wantWithTail)
+		}
+
+		// Empty window when rollups exist must still return nil aggregates and 0 counts.
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("re-fold: %v", err)
+		}
+		emptyRep, err := h.getOperatorReport(0.001, nil)
+		if err != nil {
+			t.Fatalf("empty folded getOperatorReport: %v", err)
+		}
+		for _, spec := range reportOperators {
+			op := findOperatorBlock(t, emptyRep, spec.ID)
+			if op.Get("visits") != 0.0 || op.Get("trips") != 0.0 || op.Get("firstTs") != nil || op.Get("lastTs") != nil {
+				t.Errorf("%s empty folded window = %s", spec.ID, toJSON(op))
+			}
+		}
+	})
+
+	t.Run("DST repeated 02:00 hour boundary excludes pre-cutoff visits", func(t *testing.T) {
+		// 2026-10-25 is Europe/Madrid fall-back DST: 02:00 CEST (UTC+2) repeats as 02:00 CET (UTC+1).
+		first0230 := time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC)  // 02:30 CEST
+		second0230 := time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC) // 02:30 CET
+		third0300 := time.Date(2026, 10, 25, 2, 0, 0, 0, time.UTC)   // 03:00 CET
+
+		ch1, end1 := railHourCutoff(float64(first0230.UnixMilli()))
+		if ch1 != "2026-10-25 02:00" || end1 != float64(third0300.UnixMilli()) {
+			t.Fatalf("first 02:30 CEST cutoff = (%q, %v), want (%q, %v)", ch1, end1, "2026-10-25 02:00", float64(third0300.UnixMilli()))
+		}
+		ch2, end2 := railHourCutoff(float64(second0230.UnixMilli()))
+		if ch2 != "2026-10-25 02:00" || end2 != float64(third0300.UnixMilli()) {
+			t.Fatalf("second 02:30 CET cutoff = (%q, %v), want (%q, %v)", ch2, end2, "2026-10-25 02:00", float64(third0300.UnixMilli()))
+		}
+
+		// 2026-03-29 is Europe/Madrid spring-forward DST: 01:59 CET jumps to 03:00 CEST.
+		spring0130 := time.Date(2026, 3, 29, 0, 30, 0, 0, time.UTC) // 01:30 CET
+		spring0300 := time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC)  // 03:00 CEST
+		chs, ends := railHourCutoff(float64(spring0130.UnixMilli()))
+		if chs != "2026-03-29 01:00" || ends != float64(spring0300.UnixMilli()) {
+			t.Fatalf("spring 01:30 CET cutoff = (%q, %v), want (%q, %v)", chs, ends, "2026-03-29 01:00", float64(spring0300.UnixMilli()))
+		}
+
+		// End-to-end folded parity when cutoff falls inside the repeated 02:00 CEST hour.
+		h := newOperatorTestDB(t)
+		insertVisit := func(veh string, delay float64, ts time.Time) {
+			ms := float64(ts.UnixMilli())
+			h.writeMu.Lock()
+			defer h.writeMu.Unlock()
+			if _, err := h.run(`
+				INSERT INTO stop_visits
+				  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+				VALUES (?, 'R1', '', 'Sants', ?, ?, ?, 1, 'renfe_rodalies', 'rail')`,
+				veh, ms, ms, delay); err != nil {
+				t.Fatalf("insert dst visit: %v", err)
+			}
+		}
+		// Before cutoff (02:10 CEST) — same date_hour "2026-10-25 02:00", must NOT be counted.
+		insertVisit("v_before", 99, time.Date(2026, 10, 25, 0, 10, 0, 0, time.UTC))
+		// After cutoff in first pass (02:45 CEST) — must be counted once.
+		insertVisit("v_pass1", 4, time.Date(2026, 10, 25, 0, 45, 0, 0, time.UTC))
+		// After cutoff in second pass (02:15 CET) — must be counted once.
+		insertVisit("v_pass2", 10, time.Date(2026, 10, 25, 1, 15, 0, 0, time.UTC))
+		// After repeated hour (03:15 CET) — folded in rail_hourly_stats, must be counted once.
+		insertVisit("v_after", 20, time.Date(2026, 10, 25, 2, 15, 0, 0, time.UTC))
+
+		hours := (float64(nowMs()) - float64(first0230.UnixMilli())) / 3600000.0
+		rawRep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("raw dst report: %v", err)
+		}
+		rawRep.Set("generatedAt", 0.0)
+		want := string(toJSON(rawRep))
+
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+		foldedRep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("folded dst report: %v", err)
+		}
+		foldedRep.Set("generatedAt", 0.0)
+		if got := string(toJSON(foldedRep)); got != want {
+			t.Fatalf("DST folded report mismatch:\ngot:  %s\nwant: %s", got, want)
+		}
+		if renfe := findOperatorBlock(t, foldedRep, "renfe_rodalies"); renfe.Get("visits") != 3.0 {
+			t.Fatalf("DST renfe.visits = %v, want 3 (pre-cutoff 02:10 CEST must be excluded)", renfe.Get("visits"))
+		}
+	})
+}
+
+func TestGetOperatorLineReportParity(t *testing.T) {
+	t.Run("empty window preserves zero visits and empty slices", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		rawRep, err := h.getOperatorLineReport("renfe_rodalies", "R1", 24)
+		if err != nil {
+			t.Fatalf("raw getOperatorLineReport: %v", err)
+		}
+		if rawRep.Get("visits") != 0.0 || len(rawRep.Arr("stations")) != 0 || len(rawRep.Arr("byHour")) != 0 {
+			t.Fatalf("unexpected empty report: %s", toJSON(rawRep))
+		}
+		// Seed a row on another line and fold so rail_rollup_progress.last_id > 0.
+		now := float64(nowMs())
+		h.recordStopVisit(O("vehicleId", "v_other", "lineCode", "R2", "stopName", "Sants",
+			"delayMins", 3.0, "firstTs", now-60000, "lastTs", now-60000, "agencyId", "renfe_rodalies", "mode", "rail"))
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+		foldedRep, err := h.getOperatorLineReport("renfe_rodalies", "R1", 24)
+		if err != nil {
+			t.Fatalf("folded getOperatorLineReport: %v", err)
+		}
+		if string(toJSON(foldedRep)) != string(toJSON(rawRep)) {
+			t.Fatalf("empty folded mismatch:\ngot:  %s\nwant: %s", toJSON(foldedRep), toJSON(rawRep))
+		}
+	})
+
+	t.Run("rollup parity across folded, partial-hour, partial-day, and unfolded rows", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		hours := 72.0
+		cutoff := now - hours*3600000
+		_, hourEnd := railHourCutoff(cutoff)
+		_, dayEnd := railDayCutoff(cutoff)
+
+		insertVisit := func(agency, veh, line, stop string, delay, ts float64) {
+			h.writeMu.Lock()
+			defer h.writeMu.Unlock()
+			if _, err := h.run(`
+				INSERT INTO stop_visits
+				  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+				VALUES (?, ?, '', ?, ?, ?, ?, 1, ?, 'rail')`,
+				veh, line, stop, ts, ts, delay, agency); err != nil {
+				t.Fatalf("insert stop_visit: %v", err)
+			}
+		}
+
+		// Pre-cutoff row (must be excluded).
+		insertVisit("renfe_rodalies", "v_pre", "R1", "Sants", 50, cutoff-60000)
+
+		// Partial cutoff hour: [cutoff, hourEnd).
+		partialHourTs := cutoff + 5000
+		if partialHourTs >= hourEnd {
+			partialHourTs = cutoff + (hourEnd-cutoff)/2
+		}
+		insertVisit("renfe_rodalies", "v_ph1", "R1", "Sants", -2, partialHourTs)
+		insertVisit("renfe_rodalies", "v_ph2", "R1", "Mataro", 4, partialHourTs+1000)
+
+		// Partial cutoff day after hourEnd: [hourEnd, dayEnd).
+		if dayEnd-hourEnd > 60000 {
+			partialDayTs := hourEnd + 30000
+			insertVisit("renfe_rodalies", "v_pd1", "R1", "Sants", 8, partialDayTs)
+			insertVisit("renfe_rodalies", "v_pd2", "R1", "Clot", 0, partialDayTs+2000)
+		}
+
+		// Full folded days: >= dayEnd across multiple hours of the day.
+		fullDayTs := dayEnd + 3600000
+		insertVisit("renfe_rodalies", "v_fd1", "R1", "Sants", 5, fullDayTs)
+		insertVisit("renfe_rodalies", "v_fd2", "R1", "Mataro", 12, fullDayTs+2*3600000)
+		insertVisit("renfe_rodalies", "v_fd3", "R1", "Badalona", -3, fullDayTs+5*3600000)
+		insertVisit("renfe_rodalies", "v_fd4", "R1", "Badalona", -2, fullDayTs+5*3600000+1000)
+
+		// Sentinel, other line, and other agency (must be excluded).
+		insertVisit("renfe_rodalies", "v_sent", "R1", "Sants", -15, fullDayTs+3000)
+		insertVisit("renfe_rodalies", "v_other_line", "R2", "Sants", 20, fullDayTs+4000)
+		insertVisit("fgc", "v_other_op", "R1", "Sants", 20, fullDayTs+5000)
+
+		rawBefore, err := h.getOperatorLineReport("renfe_rodalies", "R1", hours)
+		if err != nil {
+			t.Fatalf("raw getOperatorLineReport: %v", err)
+		}
+		wantBefore := string(toJSON(rawBefore))
+
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+		foldedRep, err := h.getOperatorLineReport("renfe_rodalies", "R1", hours)
+		if err != nil {
+			t.Fatalf("folded getOperatorLineReport: %v", err)
+		}
+		if got := string(toJSON(foldedRep)); got != wantBefore {
+			t.Fatalf("folded line report mismatch:\ngot:  %s\nwant: %s", got, wantBefore)
+		}
+
+		// Add unfolded tail rows (id > last_id) and compare folded+tail vs raw.
+		tailTs := now - 2*60000
+		insertVisit("renfe_rodalies", "v_tail1", "R1", "Sants", 15, tailTs)
+		insertVisit("renfe_rodalies", "v_tail2", "R1", "Premia", 2, tailTs+1000)
+		insertVisit("renfe_rodalies", "v_tail_sent", "R1", "Premia", -40, tailTs+2000)
+
+		foldedWithTail, err := h.getOperatorLineReport("renfe_rodalies", "R1", hours)
+		if err != nil {
+			t.Fatalf("folded+tail getOperatorLineReport: %v", err)
+		}
+		gotWithTail := string(toJSON(foldedWithTail))
+
+		h.writeMu.Lock()
+		_, err = h.run("DELETE FROM rail_rollup_progress")
+		h.writeMu.Unlock()
+		if err != nil {
+			t.Fatalf("clear rail_rollup_progress: %v", err)
+		}
+		rawWithTail, err := h.getOperatorLineReport("renfe_rodalies", "R1", hours)
+		if err != nil {
+			t.Fatalf("raw+tail getOperatorLineReport: %v", err)
+		}
+		if wantWithTail := string(toJSON(rawWithTail)); gotWithTail != wantWithTail {
+			t.Fatalf("folded+tail line report mismatch:\ngot:  %s\nwant: %s", gotWithTail, wantWithTail)
+		}
+	})
 }
 
 func seedOperatorReportFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
@@ -308,50 +627,213 @@ func seedOperatorReportFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
 }
 
 func TestGetOperatorReportQueryCountRegression(t *testing.T) {
-	h := newOperatorTestDB(t)
-	seedOperatorReportFixture(t, h, 200)
+	t.Run("unfolded uses single stop_visits scan per operator with no temp B-tree", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		seedOperatorReportFixture(t, h, 200)
 
-	var stopVisitsQueries []string
-	h.onQuery = func(q string) {
-		if strings.Contains(q, "FROM stop_visits") {
-			stopVisitsQueries = append(stopVisitsQueries, q)
+		var stopVisitsQueries []string
+		h.onQuery = func(q string) {
+			if strings.Contains(q, "FROM stop_visits") {
+				stopVisitsQueries = append(stopVisitsQueries, q)
+			}
 		}
-	}
-	rep, err := h.getOperatorReport(168, nil)
-	h.onQuery = nil
-	if err != nil {
-		t.Fatalf("getOperatorReport: %v", err)
-	}
-	if renfe := findOperatorBlock(t, rep, "renfe_rodalies"); renfe.Get("visits") != 200.0 {
-		t.Fatalf("renfe.visits = %v, want 200", renfe.Get("visits"))
-	}
-	if fgc := findOperatorBlock(t, rep, "fgc"); fgc.Get("visits") != 200.0 {
-		t.Fatalf("fgc.visits = %v, want 200", fgc.Get("visits"))
-	}
-
-	// Must run at most one stop_visits query per operator in reportOperators (2 total, down from 6).
-	if len(stopVisitsQueries) > len(reportOperators) {
-		t.Fatalf("stop_visits query count regression: got %d queries, want <= %d", len(stopVisitsQueries), len(reportOperators))
-	}
-
-	// Verify the streaming query plan creates no temporary B-trees.
-	for i, q := range stopVisitsQueries {
-		planRows, err := h.all("EXPLAIN QUERY PLAN "+q, "renfe_rodalies", float64(nowMs())-168*3600000)
+		rep, err := h.getOperatorReport(168, nil)
+		h.onQuery = nil
 		if err != nil {
-			t.Fatalf("EXPLAIN QUERY PLAN [%d]: %v", i, err)
+			t.Fatalf("getOperatorReport: %v", err)
+		}
+		if renfe := findOperatorBlock(t, rep, "renfe_rodalies"); renfe.Get("visits") != 200.0 {
+			t.Fatalf("renfe.visits = %v, want 200", renfe.Get("visits"))
+		}
+		if fgc := findOperatorBlock(t, rep, "fgc"); fgc.Get("visits") != 200.0 {
+			t.Fatalf("fgc.visits = %v, want 200", fgc.Get("visits"))
+		}
+
+		// Must run at most one stop_visits query per operator in reportOperators (2 total, down from 6).
+		if len(stopVisitsQueries) > len(reportOperators) {
+			t.Fatalf("stop_visits query count regression: got %d queries, want <= %d", len(stopVisitsQueries), len(reportOperators))
+		}
+
+		// Verify the streaming query plan creates no temporary B-trees.
+		for i, q := range stopVisitsQueries {
+			planRows, err := h.all("EXPLAIN QUERY PLAN "+q, "renfe_rodalies", float64(nowMs())-168*3600000)
+			if err != nil {
+				t.Fatalf("EXPLAIN QUERY PLAN [%d]: %v", i, err)
+			}
+			for _, pr := range planRows {
+				detail := jsString(pr.Get("detail"))
+				if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
+					t.Errorf("query [%d] built a temporary B-tree: %s", i, detail)
+				}
+			}
+		}
+	})
+
+	t.Run("folded reads rail rollups and bounds stop_visits queries", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		seedOperatorReportFixture(t, h, 200)
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+
+		var hourlyQueries, dailyQueries, stopVisitsQueries []string
+		h.onQuery = func(q string) {
+			switch {
+			case strings.Contains(q, "FROM rail_hourly_stats"):
+				hourlyQueries = append(hourlyQueries, q)
+			case strings.Contains(q, "FROM rail_daily_station_stats"):
+				dailyQueries = append(dailyQueries, q)
+			case strings.Contains(q, "FROM stop_visits"):
+				stopVisitsQueries = append(stopVisitsQueries, q)
+			}
+		}
+		rep, err := h.getOperatorReport(168, nil)
+		h.onQuery = nil
+		if err != nil {
+			t.Fatalf("getOperatorReport: %v", err)
+		}
+		if renfe := findOperatorBlock(t, rep, "renfe_rodalies"); renfe.Get("visits") != 200.0 {
+			t.Fatalf("renfe.visits = %v, want 200", renfe.Get("visits"))
+		}
+		if fgc := findOperatorBlock(t, rep, "fgc"); fgc.Get("visits") != 200.0 {
+			t.Fatalf("fgc.visits = %v, want 200", fgc.Get("visits"))
+		}
+		if len(hourlyQueries) != len(reportOperators) {
+			t.Errorf("rail_hourly_stats queries = %d, want %d", len(hourlyQueries), len(reportOperators))
+		}
+		if len(dailyQueries) != len(reportOperators) {
+			t.Errorf("rail_daily_station_stats queries = %d, want %d", len(dailyQueries), len(reportOperators))
+		}
+		for _, q := range stopVisitsQueries {
+			if strings.Contains(q, "SELECT line_code, stop_name, vehicle_id") {
+				t.Errorf("folded getOperatorReport fell back to raw row streaming: %s", q)
+			}
+			isMaxID := strings.Contains(q, "MAX(id)")
+			isMeta := strings.Contains(q, "COUNT(DISTINCT vehicle_id)")
+			isBounded := strings.Contains(q, "last_ts < ?") || strings.Contains(q, "id > ?")
+			if !isMaxID && !isMeta && !isBounded {
+				t.Errorf("unbounded stop_visits query in folded mode: %s", q)
+			}
+		}
+	})
+}
+
+func TestGetOperatorLineReportQueryRegression(t *testing.T) {
+	t.Run("unfolded runs single stop_visits scan without madrid_hour or temp B-tree", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		seedOperatorReportFixture(t, h, 200)
+
+		var allQueries, stopVisitsQueries []string
+		h.onQuery = func(q string) {
+			allQueries = append(allQueries, q)
+			if strings.Contains(q, "FROM stop_visits") {
+				stopVisitsQueries = append(stopVisitsQueries, q)
+			}
+		}
+		rep, err := h.getOperatorLineReport("renfe_rodalies", "R1", 168)
+		h.onQuery = nil
+		if err != nil {
+			t.Fatalf("getOperatorLineReport: %v", err)
+		}
+		if rep.Get("visits") != 25.0 {
+			t.Fatalf("R1 visits = %v, want 25", rep.Get("visits"))
+		}
+		for _, q := range allQueries {
+			if strings.Contains(q, "madrid_hour") {
+				t.Fatalf("getOperatorLineReport called madrid_hour UDF: %s", q)
+			}
+		}
+		if len(stopVisitsQueries) != 1 {
+			t.Fatalf("unfolded stop_visits queries = %d, want 1", len(stopVisitsQueries))
+		}
+		planRows, err := h.all("EXPLAIN QUERY PLAN "+stopVisitsQueries[0], "renfe_rodalies", "R1", float64(nowMs())-168*3600000)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
 		}
 		for _, pr := range planRows {
 			detail := jsString(pr.Get("detail"))
 			if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
-				t.Errorf("query [%d] built a temporary B-tree: %s", i, detail)
+				t.Errorf("unfolded line query built a temporary B-tree: %s", detail)
 			}
 		}
-	}
+	})
+
+	t.Run("folded reads rail rollups without madrid_hour or temp B-trees on stop_visits", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		seedOperatorReportFixture(t, h, 200)
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+		// Add one unfolded row to also exercise and verify the id > last_id tail query plan.
+		now := float64(nowMs())
+		h.recordStopVisit(O("vehicleId", "tail_v", "lineCode", "R1", "stopName", "Estacio_00",
+			"delayMins", 3.0, "firstTs", now-1000, "lastTs", now-1000, "agencyId", "renfe_rodalies", "mode", "rail"))
+
+		var allQueries, hourlyQueries, dailyQueries, stopVisitsQueries []string
+		h.onQuery = func(q string) {
+			allQueries = append(allQueries, q)
+			switch {
+			case strings.Contains(q, "FROM rail_hourly_stats"):
+				hourlyQueries = append(hourlyQueries, q)
+			case strings.Contains(q, "FROM rail_daily_station_stats"):
+				dailyQueries = append(dailyQueries, q)
+			case strings.Contains(q, "FROM stop_visits"):
+				stopVisitsQueries = append(stopVisitsQueries, q)
+			}
+		}
+		rep, err := h.getOperatorLineReport("renfe_rodalies", "R1", 168)
+		h.onQuery = nil
+		if err != nil {
+			t.Fatalf("getOperatorLineReport: %v", err)
+		}
+		if rep.Get("visits") != 26.0 {
+			t.Fatalf("R1 visits = %v, want 26", rep.Get("visits"))
+		}
+		for _, q := range allQueries {
+			if strings.Contains(q, "madrid_hour") {
+				t.Fatalf("folded getOperatorLineReport called madrid_hour UDF: %s", q)
+			}
+		}
+		if len(hourlyQueries) != 1 {
+			t.Errorf("rail_hourly_stats queries = %d, want 1", len(hourlyQueries))
+		}
+		if len(dailyQueries) != 1 {
+			t.Errorf("rail_daily_station_stats queries = %d, want 1", len(dailyQueries))
+		}
+		cutoff := now - 168*3600000
+		_, dayEnd := railDayCutoff(cutoff)
+		lastID, _ := h.railRollupLastID()
+		for _, q := range stopVisitsQueries {
+			if strings.Contains(q, "MAX(id)") {
+				continue
+			}
+			var planRows []*Obj
+			if strings.Contains(q, "last_ts < ?") {
+				planRows, err = h.all("EXPLAIN QUERY PLAN "+q, "renfe_rodalies", "R1", cutoff, dayEnd, lastID)
+			} else if strings.Contains(q, "id > ?") {
+				planRows, err = h.all("EXPLAIN QUERY PLAN "+q, lastID, "renfe_rodalies", "R1", cutoff)
+			} else {
+				t.Fatalf("unbounded stop_visits query in folded line report: %s", q)
+			}
+			if err != nil {
+				t.Fatalf("EXPLAIN QUERY PLAN: %v (%s)", err, q)
+			}
+			for _, pr := range planRows {
+				detail := jsString(pr.Get("detail"))
+				if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
+					t.Errorf("stop_visits query built a temporary B-tree: %s (%s)", detail, q)
+				}
+			}
+		}
+	})
 }
 
 func BenchmarkGetOperatorReport(b *testing.B) {
 	h := newOperatorTestDB(b)
 	seedOperatorReportFixture(b, h, 5000)
+	if _, err := h.aggregateRailHistory(); err != nil {
+		b.Fatalf("aggregateRailHistory: %v", err)
+	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -359,6 +841,26 @@ func BenchmarkGetOperatorReport(b *testing.B) {
 		rep, err := h.getOperatorReport(168, nil)
 		if err != nil {
 			b.Fatalf("getOperatorReport: %v", err)
+		}
+		if rep == nil {
+			b.Fatal("nil report")
+		}
+	}
+}
+
+func BenchmarkGetOperatorLineReport(b *testing.B) {
+	h := newOperatorTestDB(b)
+	seedOperatorReportFixture(b, h, 5000)
+	if _, err := h.aggregateRailHistory(); err != nil {
+		b.Fatalf("aggregateRailHistory: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rep, err := h.getOperatorLineReport("renfe_rodalies", "R1", 168)
+		if err != nil {
+			b.Fatalf("getOperatorLineReport: %v", err)
 		}
 		if rep == nil {
 			b.Fatal("nil report")

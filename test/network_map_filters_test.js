@@ -346,19 +346,76 @@ function createLeafletHarness() {
   return { L };
 }
 
+function parseFilterCheckboxRows(html, container, onFocus) {
+  const rows = [];
+  const labelRe = /<label\s+class="([^"]+)">\s*<input\s+type="checkbox"\s+data-filter-kind="([^"]+)"\s+data-filter-val="([^"]+)"(\s+checked)?>/g;
+  let m;
+  while ((m = labelRe.exec(String(html || '')))) {
+    const [, classAttr, kind, val, checkedAttr] = m;
+    const labelClasses = new Set(classAttr.split(/\s+/).filter(Boolean));
+    const row = {
+      parentElement: container,
+      removed: false,
+      classList: {
+        add(c) { labelClasses.add(c); },
+        remove(c) { labelClasses.delete(c); },
+        toggle(c, force) {
+          const next = force === undefined ? !labelClasses.has(c) : Boolean(force);
+          if (next) labelClasses.add(c);
+          else labelClasses.delete(c);
+          return next;
+        },
+        contains(c) { return labelClasses.has(c); }
+      },
+      remove() {
+        row.removed = true;
+        const idx = container._parsedRows.indexOf(row);
+        if (idx >= 0) container._parsedRows.splice(idx, 1);
+      }
+    };
+    const input = {
+      dataset: { filterKind: kind, filterVal: val },
+      checked: Boolean(checkedAttr),
+      parentElement: row,
+      focus() {
+        if (typeof onFocus === 'function') onFocus(input);
+      },
+      closest(sel) {
+        if (sel === 'input[data-filter-kind]') return input;
+        if (sel === '.network-map-filter-chip' && row.classList.contains('network-map-filter-chip')) return row;
+        if (sel === '.network-map-filter-row' && row.classList.contains('network-map-filter-row')) return row;
+        return null;
+      }
+    };
+    row.input = input;
+    rows.push(row);
+  }
+  return rows;
+}
+
 function makeEl(id = '', onFocus = null) {
   const attrs = new Map();
   const classes = new Set();
   const listeners = new Map();
   const descendants = new Set();
+  let htmlValue = '';
   const el = {
     id,
     hidden: false,
     value: '',
     style: {},
     dataset: {},
-    innerHTML: '',
     textContent: '',
+    innerHTMLSetCount: 0,
+    _parsedRows: [],
+    get innerHTML() {
+      return htmlValue;
+    },
+    set innerHTML(next) {
+      htmlValue = String(next ?? '');
+      el.innerHTMLSetCount++;
+      el._parsedRows = parseFilterCheckboxRows(htmlValue, el, onFocus);
+    },
     classList: {
       add(c) { classes.add(c); },
       remove(c) { classes.delete(c); },
@@ -410,13 +467,18 @@ function makeEl(id = '', onFocus = null) {
       return node === el || descendants.has(node);
     },
     hasChildNodes() {
-      return Boolean(el.innerHTML);
+      return el._parsedRows.length > 0 || Boolean(htmlValue);
     },
     focus() {
       if (typeof onFocus === 'function') onFocus(el);
     },
     querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelectorAll(sel) {
+      const m = /^input\[data-filter-kind="([^"]+)"\]$/.exec(String(sel || ''));
+      if (!m) return [];
+      const kind = m[1];
+      return el._parsedRows.filter(r => r.input.dataset.filterKind === kind).map(r => r.input);
+    },
     appendChild(child) {
       if (child) descendants.add(child);
     }
@@ -523,6 +585,7 @@ function loadSandbox() {
   const documentMock = {
     hidden: false,
     readyState: 'complete',
+    head: makeEl('head', setActive),
     body: makeEl('body', setActive),
     get activeElement() { return activeElement; },
     documentElement: {
@@ -554,6 +617,25 @@ function loadSandbox() {
     set: (v) => cookies.set(v)
   });
 
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms = 0) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms: Number(ms) || 0 });
+    return id;
+  };
+  const fakeClearTimeout = (id) => {
+    timers.delete(id);
+  };
+  const flushTimers = () => {
+    const pending = Array.from(timers.entries());
+    timers.clear();
+    for (const [, entry] of pending) {
+      if (typeof entry.fn === 'function') entry.fn();
+    }
+    return pending.length;
+  };
+
   const sandbox = {
     console,
     Math,
@@ -577,8 +659,8 @@ function loadSandbox() {
     parseFloat,
     isNaN,
     isFinite,
-    setTimeout: () => 0,
-    clearTimeout: () => {},
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
     setInterval: () => 0,
     clearInterval: () => {},
     performance: { now: () => Date.now() },
@@ -609,7 +691,17 @@ function loadSandbox() {
   }
 
   const exports = vm.runInContext('({ NetworkMap, TransitApp, TransitCookies, TransitUtils })', ctx);
-  return { ...exports, domElements, documentMock, cookies, localStorageMock };
+  return {
+    ...exports,
+    domElements,
+    documentMock,
+    cookies,
+    localStorageMock,
+    timers,
+    flushTimers,
+    pendingTimerCount: () => timers.size,
+    sandbox
+  };
 }
 
 function buildPopulatedNetworkMap(NetworkMap) {
@@ -1137,9 +1229,10 @@ function runTests() {
     // Reopen and test search filtering: modes, operators, deduplicated lines, 30-line cap, empty state
     btn.dispatchClick();
 
-    // Mode + operator search
+    // Mode + operator search (debounced)
     searchInput.value = 'tram';
     searchInput.dispatchInput();
+    fresh.flushTimers();
     assert.equal(modesSec.hidden, false);
     assert.ok(modesEl.innerHTML.includes('data-filter-val="tram"'));
     assert.ok(!modesEl.innerHTML.includes('data-filter-val="bus"'));
@@ -1152,6 +1245,7 @@ function runTests() {
     // Deduplicated line search: mataro:L1 appears only once despite being in availableLines & catalogAllLines
     searchInput.value = 'mataro:l1';
     searchInput.dispatchInput();
+    fresh.flushTimers();
     const l1Matches = linesEl.innerHTML.match(/data-filter-val="mataro:L1"/g) || [];
     assert.equal(l1Matches.length, 1, 'duplicate mataro:L1 across availableLines and catalogAllLines is deduplicated');
 
@@ -1159,6 +1253,7 @@ function runTests() {
     app.networkMapUserFilter.onlyLines.add('moventis:M35');
     searchInput.value = 'moventis';
     searchInput.dispatchInput();
+    fresh.flushTimers();
     const moventisVals = Array.from(linesEl.innerHTML.matchAll(/data-filter-val="([^"]+)"/g), m => m[1]);
     assert.equal(moventisVals.length, 30, 'visible lines capped at 30');
     assert.equal(moventisVals[0], 'moventis:M35', 'selected line sorted first ahead of M1..M29');
@@ -1167,6 +1262,7 @@ function runTests() {
     // Selected line remains visible even on an unmatched query, so emptyEl stays hidden
     searchInput.value = 'zzzz-unmatched-query';
     searchInput.dispatchInput();
+    fresh.flushTimers();
     assert.equal(modesSec.hidden, true);
     assert.equal(opsSec.hidden, true);
     assert.equal(linesSec.hidden, false, 'selected onlyLines item stays visible during search');
@@ -1175,6 +1271,7 @@ function runTests() {
     // Empty state visibility when nothing matches and no lines are pinned
     app.networkMapUserFilter.onlyLines.clear();
     searchInput.dispatchInput();
+    fresh.flushTimers();
     assert.equal(modesSec.hidden, true);
     assert.equal(opsSec.hidden, true);
     assert.equal(linesSec.hidden, true);
@@ -1225,6 +1322,235 @@ function runTests() {
 
     nm.destroy();
     ok('unstubbed renderNetworkMapFilter & renderNetworkMapFilterBody verify modal lifecycle, search, cap, sorting, and checkbox propagation');
+  }
+
+  // 7. Cached filter catalog index, zero per-keystroke localeCompare, debounce/cancellation, cache invalidation, and in-place checkbox updates
+  {
+    const fresh = loadSandbox();
+    const nm = buildPopulatedNetworkMap(fresh.NetworkMap);
+    const app = Object.create(fresh.TransitApp.prototype);
+    app.networkMap = nm;
+    app.networkMapUserFilter = null;
+    app.updateNetworkMapBadge = () => {};
+    app.renderLandingHeader = () => {};
+    app.renderLandingFilterTabs = () => {};
+    app.renderPickerFilterTabs = () => {};
+    app.loadNetworkRailRoutes = () => {};
+
+    app.availableOperators = [
+      { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró' },
+      { id: 'moventis', name: 'Moventis', shortName: 'Moventis' },
+      { id: 'fgc', name: 'FGC', shortName: 'FGC' }
+    ];
+    app.availableLines = [
+      { id: '1', code: 'L1', name: 'Circular Mataró', agencyId: 'mataro', agency: 'Mataró Bus' },
+      { id: '2', code: 'L2', name: 'Rocafonda', agencyId: 'mataro', agency: 'Mataró Bus' }
+    ];
+    const largeCatalog = [
+      { id: 'dup1', lineRef: 'mataro:L1', code: 'L1', name: 'Duplicate L1', agencyId: 'mataro', agency: 'Mataró Bus' },
+      { id: 'fgc1', lineRef: 'fgc:S1', code: 'S1', name: 'Terrassa', agencyId: 'fgc', agency: 'FGC' }
+    ];
+    for (let i = 1; i <= 250; i++) {
+      largeCatalog.push({
+        id: `m${i}`,
+        lineRef: `moventis:M${i}`,
+        code: `M${i}`,
+        name: `Moventis Route ${i}`,
+        agencyId: 'moventis',
+        agency: 'Moventis'
+      });
+    }
+    app.catalogAllLines = largeCatalog;
+
+    const dom = fresh.domElements;
+    const doc = fresh.documentMock;
+    const btn = dom.get('network-map-filter-btn');
+    const menu = dom.get('network-map-filter-menu');
+    const backdrop = dom.get('network-map-filter-backdrop');
+    const closeBtn = dom.get('network-map-filter-close');
+    const resetBtn = dom.get('network-map-filter-reset');
+    const searchInput = dom.get('network-map-filter-search');
+    const modesEl = dom.get('network-map-filter-modes');
+    const opsEl = dom.get('network-map-filter-ops');
+    const linesEl = dom.get('network-map-filter-lines');
+    const linesSec = dom.get('network-map-filter-lines-section');
+
+    menu.hidden = true;
+    backdrop.hidden = true;
+    menu.addDescendant(searchInput);
+    menu.addDescendant(closeBtn);
+    menu.addDescendant(resetBtn);
+
+    app.renderNetworkMapFilter();
+    btn.dispatchClick();
+    assert.equal(menu.hidden, false, 'modal opened');
+
+    // 7a. Cached index reuse & zero localeCompare calls during search
+    const firstCatalog = app.getNetworkMapFilterCatalog();
+    assert.equal(app.getNetworkMapFilterCatalog(), firstCatalog, 'catalog index is cached across calls');
+
+    let localeCompareCalls = 0;
+    const origLocaleCompare = fresh.sandbox.String.prototype.localeCompare;
+    fresh.sandbox.String.prototype.localeCompare = function trackedLocaleCompare(...args) {
+      localeCompareCalls++;
+      return origLocaleCompare.apply(this, args);
+    };
+
+    try {
+      app.networkMapUserFilter.onlyLines.add('moventis:M200');
+      app.networkMapUserFilter.onlyLines.add('moventis:M50');
+      searchInput.value = 'm';
+      searchInput.dispatchInput();
+      assert.equal(fresh.pendingTimerCount(), 1, 'search input schedules a single debounce timer');
+      const [scheduled] = Array.from(fresh.timers.values());
+      assert.equal(scheduled.ms, 120, 'search input debounce delay is 120 ms');
+
+      // Rapid typing coalesces into a single pending timer and does not rebuild yet
+      const beforeDebounceSets = linesEl.innerHTMLSetCount;
+      searchInput.value = 'mo';
+      searchInput.dispatchInput();
+      searchInput.value = 'moventis';
+      searchInput.dispatchInput();
+      assert.equal(fresh.pendingTimerCount(), 1, 'rapid keystrokes coalesce into one pending timer');
+      assert.equal(linesEl.innerHTMLSetCount, beforeDebounceSets, 'body is not rebuilt before debounce fires');
+
+      fresh.flushTimers();
+      assert.equal(localeCompareCalls, 0, 'search performs zero localeCompare calls');
+      const shownVals = Array.from(linesEl.innerHTML.matchAll(/data-filter-val="([^"]+)"/g), m => m[1]);
+      assert.equal(shownVals.length, 30, 'cached search caps output at 30 lines');
+      assert.equal(shownVals[0], 'moventis:M50', 'selected lines sorted numerically first (M50 before M200)');
+      assert.equal(shownVals[1], 'moventis:M200', 'second selected line follows in numeric order');
+      assert.equal(shownVals[2], 'moventis:M1', 'unselected matches follow in numeric collator order');
+      assert.equal(shownVals[29], 'moventis:M28', '30th visible line is M28');
+    } finally {
+      fresh.sandbox.String.prototype.localeCompare = origLocaleCompare;
+    }
+
+    // 7b. Timer cancellation on reset and modal close
+    searchInput.value = 'fgc';
+    searchInput.dispatchInput();
+    assert.equal(fresh.pendingTimerCount(), 1, 'pending timer scheduled before reset');
+    resetBtn.dispatchClick();
+    assert.equal(fresh.pendingTimerCount(), 0, 'reset cancels pending search timer');
+    assert.equal(searchInput.value, '', 'reset clears search input');
+    assert.equal(fresh.flushTimers(), 0, 'no stale timer fires after reset');
+
+    searchInput.value = 'mataro';
+    searchInput.dispatchInput();
+    assert.equal(fresh.pendingTimerCount(), 1, 'pending timer scheduled before close');
+    closeBtn.dispatchClick();
+    assert.equal(menu.hidden, true, 'close button hides modal');
+    assert.equal(fresh.pendingTimerCount(), 0, 'closing modal cancels pending search timer');
+    assert.equal(fresh.flushTimers(), 0, 'no stale timer fires after close');
+
+    // 7c. Cache invalidation on applyCatalog() and reference changes, plus live re-render while open
+    btn.dispatchClick();
+    searchInput.value = 'sagales';
+    searchInput.dispatchInput();
+    fresh.flushTimers();
+    assert.equal(opsEl.innerHTML.includes('data-filter-val="sagales"'), false, 'new operator not present before catalog update');
+
+    app.availableOperators = [
+      ...app.availableOperators,
+      { id: 'sagales', name: 'Sagalés', shortName: 'Sagalés' }
+    ];
+    app.catalogAllLines = [
+      ...app.catalogAllLines,
+      { id: 'sag1', lineRef: 'sagales:E1', code: 'E1', name: 'Sagalés Exprés', agencyId: 'sagales', agency: 'Sagalés' }
+    ];
+    app.applyCatalog();
+    const updatedCatalog = app.getNetworkMapFilterCatalog();
+    assert.notEqual(updatedCatalog, firstCatalog, 'applyCatalog invalidates cached index');
+    assert.ok(updatedCatalog.version > firstCatalog.version, 'catalog version increments on rebuild');
+    assert.equal(opsEl.innerHTML.includes('data-filter-val="sagales"'), true, 'open modal re-renders with new operator after applyCatalog');
+    assert.equal(linesEl.innerHTML.includes('data-filter-val="sagales:E1"'), true, 'open modal re-renders with new line after applyCatalog');
+
+    // Reference change without calling applyCatalog() also invalidates cache automatically
+    app.catalogAllLines = [...app.catalogAllLines];
+    const refUpdatedCatalog = app.getNetworkMapFilterCatalog();
+    assert.notEqual(refUpdatedCatalog, updatedCatalog, 'changing catalogAllLines reference invalidates cache');
+
+    // 7d. In-place checkbox updates keep DOM nodes & focus intact across clicks and background refreshes
+    searchInput.value = 'm';
+    searchInput.dispatchInput();
+    fresh.flushTimers();
+
+    const modeInputs = modesEl.querySelectorAll('input[data-filter-kind="mode"]');
+    const opInputs = opsEl.querySelectorAll('input[data-filter-kind="op"]');
+    const lineInputs = linesEl.querySelectorAll('input[data-filter-kind="line"]');
+    const metroInput = modeInputs.find(i => i.dataset.filterVal === 'metro');
+    const metroChip = metroInput.closest('.network-map-filter-chip');
+    const movOpInput = opInputs.find(i => i.dataset.filterVal === 'moventis');
+    const m1Input = lineInputs.find(i => i.dataset.filterVal === 'moventis:M1');
+    const m2Input = lineInputs.find(i => i.dataset.filterVal === 'moventis:M2');
+    assert.ok(metroInput && metroChip && movOpInput && m1Input && m2Input, 'parsed checkbox nodes exist');
+
+    const modesSetsBefore = modesEl.innerHTMLSetCount;
+    const opsSetsBefore = opsEl.innerHTMLSetCount;
+    const linesSetsBefore = linesEl.innerHTMLSetCount;
+
+    // Focus and toggle mode checkbox in place
+    metroInput.focus();
+    metroInput.checked = false;
+    modesEl.dispatchChange({ target: metroInput });
+    assert.equal(modesEl.innerHTMLSetCount, modesSetsBefore, 'mode click does not rewrite modesEl innerHTML');
+    assert.equal(opsEl.innerHTMLSetCount, opsSetsBefore, 'mode click does not rewrite opsEl innerHTML');
+    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'mode click does not rewrite linesEl innerHTML');
+    assert.equal(metroChip.classList.contains('is-checked'), false, 'mode chip .is-checked synced in place');
+    assert.equal(doc.activeElement, metroInput, 'keyboard focus stays on mode checkbox');
+    assert.equal(modesEl.querySelectorAll('input[data-filter-kind="mode"]').find(i => i.dataset.filterVal === 'metro'), metroInput, 'DOM node identity preserved');
+
+    // Focus and toggle operator checkbox in place
+    movOpInput.focus();
+    movOpInput.checked = false;
+    opsEl.dispatchChange({ target: movOpInput });
+    assert.equal(opsEl.innerHTMLSetCount, opsSetsBefore, 'op click does not rewrite opsEl innerHTML');
+    assert.equal(movOpInput.checked, false, 'op checkbox stays unchecked');
+    assert.equal(doc.activeElement, movOpInput, 'keyboard focus stays on op checkbox');
+
+    // Focus and check two line checkboxes in place
+    m1Input.focus();
+    m1Input.checked = true;
+    linesEl.dispatchChange({ target: m1Input });
+    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'line click does not rewrite linesEl innerHTML');
+    assert.equal(doc.activeElement, m1Input, 'keyboard focus stays on line checkbox');
+
+    m2Input.checked = true;
+    linesEl.dispatchChange({ target: m2Input });
+    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'second line click does not rewrite linesEl innerHTML');
+
+    // Background renderNetworkMapFilter() while modal is open syncs in place without wiping DOM or focus
+    app.renderNetworkMapFilter();
+    assert.equal(modesEl.innerHTMLSetCount, modesSetsBefore, 'background refresh does not rewrite modesEl');
+    assert.equal(opsEl.innerHTMLSetCount, opsSetsBefore, 'background refresh does not rewrite opsEl');
+    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'background refresh does not rewrite linesEl');
+    assert.equal(doc.activeElement, m1Input, 'background refresh preserves keyboard focus');
+
+    // Edge case: when search is empty, unchecking a selected line removes its row and hides linesSec when empty
+    searchInput.value = '';
+    searchInput.dispatchInput();
+    fresh.flushTimers();
+    assert.equal(linesSec.hidden, false, 'lines section visible with 2 selected lines when search is empty');
+    const emptySearchLines = linesEl.querySelectorAll('input[data-filter-kind="line"]');
+    assert.equal(emptySearchLines.length, 2, 'two selected line rows rendered');
+    const emptyM1 = emptySearchLines.find(i => i.dataset.filterVal === 'moventis:M1');
+    const emptyM2 = emptySearchLines.find(i => i.dataset.filterVal === 'moventis:M2');
+    const linesSetsEmpty = linesEl.innerHTMLSetCount;
+
+    emptyM1.checked = false;
+    linesEl.dispatchChange({ target: emptyM1 });
+    assert.equal(linesEl.innerHTMLSetCount, linesSetsEmpty, 'unchecking selected line with empty search removes row in place without innerHTML rewrite');
+    assert.equal(linesEl.querySelectorAll('input[data-filter-kind="line"]').length, 1, 'unchecked line row removed from linesEl');
+    assert.equal(linesEl.querySelectorAll('input[data-filter-kind="line"]')[0], emptyM2, 'remaining selected line node kept intact');
+    assert.equal(linesSec.hidden, false, 'linesSec remains visible while one selected line remains');
+
+    emptyM2.checked = false;
+    linesEl.dispatchChange({ target: emptyM2 });
+    assert.equal(app.networkMapUserFilter.onlyLines.size, 0, 'onlyLines is now empty');
+    assert.equal(linesSec.hidden, true, 'linesSec hidden when last selected line is unchecked under empty search');
+
+    nm.destroy();
+    ok('cached filter catalog, debounce/cancellation, cache invalidation, and in-place checkbox updates verified');
   }
 
   console.log('🎉 ALL NETWORK MAP FILTER TESTS PASSED!');

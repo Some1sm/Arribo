@@ -17,6 +17,10 @@ const MATARO_ZONES = [
 ];
 
 const CANONICAL_BUS_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; margin-right:3px; display:inline-block;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
+const NETWORK_MAP_FILTER_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+  ? new Intl.Collator(undefined, { numeric: true })
+  : null;
+const NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS = 120;
 
 class TransitApp {
   constructor() {
@@ -68,6 +72,8 @@ class TransitApp {
     this.landingSearch = '';
     this.LANDING_SEARCH_CAP = 60; // max cards rendered per group during active search
     this.expandedGroups = new Set(); // Group IDs expanded by user on landing page
+    this.linePickerExpandedGroups = new Set(); // Group IDs expanded by user in line picker modal
+    this._lineSearchIndex = new WeakMap(); // Pre-folded search keys per catalog line
 
     this.pollInterval = 20;
     // REST refresh cadence while the SSE fleet stream is healthy. Vehicle
@@ -82,6 +88,7 @@ class TransitApp {
     this.searchDebounceTimer = null;
     this.landingSearchDebounceTimer = null;
     this.landingCatalogDebounceTimer = null;
+    this.linePickerDebounceTimer = null;
     this.landingFavRefreshSec = 60;
     this._landingFavRefreshElapsed = 0;
     
@@ -1387,31 +1394,229 @@ class TransitApp {
   // CATALOG: OPERATORS, LINE COLOURS, FILTERS
   // ==========================================
 
+  /** Normalize and lowercase text for accent-insensitive search matching. */
+  _foldSearchText(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  /** Compute folded search fields for a single line object. */
+  _computeLineSearchKeys(l) {
+    const code = this._foldSearchText(l.code || String(l.id));
+    return {
+      code,
+      codeCompact: code.replace(/[^a-z0-9]/g, ''),
+      name: this._foldSearchText(l.name),
+      agency: this._foldSearchText(l.agency)
+    };
+  }
+
+  /** Rebuild cached operator list, picker lines, and pre-folded search keys for the current catalog. */
+  _rebuildCatalogCaches() {
+    const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
+
+    const ops = availOps
+      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
+      : [];
+    const seenOpIds = new Set(ops.map(o => o.id));
+    for (const l of availLines || []) {
+      const id = l.agencyId || 'mataro';
+      if (!seenOpIds.has(id)) {
+        seenOpIds.add(id);
+        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      }
+    }
+    this._cachedCatalogOperators = ops;
+    this._cachedOpsAvailRef = availOps;
+    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
+    this._cachedOpsLinesRef = availLines;
+    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
+
+    const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
+    const picker = [...(availLines || []), ...rail];
+    this._cachedPickerLines = picker;
+    this._cachedPickerAvailRef = availLines;
+    this._cachedPickerAvailLen = availLines ? availLines.length : -1;
+    this._cachedPickerCatalogRef = catalogAll;
+    this._cachedPickerCatalogLen = catalogAll ? catalogAll.length : -1;
+
+    const searchIndex = new WeakMap();
+    for (const l of picker) {
+      if (l && typeof l === 'object' && !searchIndex.has(l)) {
+        searchIndex.set(l, this._computeLineSearchKeys(l));
+      }
+    }
+    this._lineSearchIndex = searchIndex;
+  }
+
   /** The catalog's operators in order: the server's list (/api/lines
    *  "operators"), plus any operator a line names that the list lacks. */
   catalogOperators() {
-    const ops = Array.isArray(this.availableOperators)
-      ? this.availableOperators.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
-      : [];
-    for (const l of this.availableLines || []) {
-      const id = l.agencyId || 'mataro';
-      if (!ops.some(o => o.id === id)) ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+    const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    if (
+      this._cachedCatalogOperators &&
+      this._cachedOpsAvailRef === availOps &&
+      this._cachedOpsAvailLen === (availOps ? availOps.length : -1) &&
+      this._cachedOpsLinesRef === availLines &&
+      this._cachedOpsLinesLen === (availLines ? availLines.length : -1)
+    ) {
+      return this._cachedCatalogOperators;
     }
+    const ops = availOps
+      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
+      : [];
+    const seenOpIds = new Set(ops.map(o => o.id));
+    for (const l of availLines || []) {
+      const id = l.agencyId || 'mataro';
+      if (!seenOpIds.has(id)) {
+        seenOpIds.add(id);
+        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      }
+    }
+    this._cachedCatalogOperators = ops;
+    this._cachedOpsAvailRef = availOps;
+    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
+    this._cachedOpsLinesRef = availLines;
+    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
     return ops;
   }
 
+  /** Invalidates the cached network-map filter modal catalog index. */
+  invalidateNetworkMapFilterCatalog() {
+    this._networkMapFilterCatalog = null;
+  }
+
+  /**
+   * Returns a cached, deduplicated, and pre-sorted catalog index for the
+   * network-map filter modal. Rebuilds automatically when catalog array
+   * references change or after invalidateNetworkMapFilterCatalog().
+   */
+  getNetworkMapFilterCatalog() {
+    const availableLines = this.availableLines;
+    const catalogAllLines = this.catalogAllLines;
+    const availableOperators = this.availableOperators;
+    const cached = this._networkMapFilterCatalog;
+    if (
+      cached
+      && cached.availableLines === availableLines
+      && cached.catalogAllLines === catalogAllLines
+      && cached.availableOperators === availableOperators
+    ) {
+      return cached;
+    }
+
+    const opMap = new Map();
+    for (const o of this.catalogOperators()) {
+      if (o?.id && !opMap.has(o.id)) opMap.set(o.id, o.shortName || o.name || o.id);
+    }
+
+    const lines = [];
+    const seenKeys = new Set();
+    const sources = [availableLines, catalogAllLines];
+    for (let s = 0; s < sources.length; s++) {
+      const list = sources[s];
+      if (!Array.isArray(list)) continue;
+      for (let i = 0; i < list.length; i++) {
+        const l = list[i];
+        if (!l) continue;
+        const agencyId = String(l.agencyId || 'mataro');
+        if (!opMap.has(agencyId)) opMap.set(agencyId, String(l.agency || agencyId));
+        const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
+        if (!code) continue;
+        const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const name = String(l.name || '');
+        const agency = String(l.agency || opMap.get(agencyId) || agencyId);
+        lines.push({
+          key,
+          code,
+          name,
+          agency,
+          codeLower: code.toLowerCase(),
+          nameLower: name.toLowerCase(),
+          agencyLower: agency.toLowerCase(),
+          keyLower: key.toLowerCase()
+        });
+      }
+    }
+
+    const ops = Array.from(opMap.entries(), ([id, name]) => ({
+      id,
+      name,
+      idLower: id.toLowerCase(),
+      nameLower: name.toLowerCase()
+    }));
+
+    if (NETWORK_MAP_FILTER_COLLATOR) {
+      lines.sort((a, b) => NETWORK_MAP_FILTER_COLLATOR.compare(a.code, b.code));
+    } else {
+      lines.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+    }
+
+    const version = (this._networkMapFilterCatalogVersion || 0) + 1;
+    this._networkMapFilterCatalogVersion = version;
+    const index = {
+      version,
+      availableLines,
+      catalogAllLines,
+      availableOperators,
+      ops,
+      lines,
+      lineKeys: seenKeys
+    };
+    this._networkMapFilterCatalog = index;
+    return index;
+  }
+
   /** Lines grouped under their operator, operators in catalog order, empty groups dropped. */
-  linesByOperator(lines) {
-    return this.catalogOperators()
-      .map(op => ({ op, lines: lines.filter(l => (l.agencyId || 'mataro') === op.id) }))
-      .filter(g => g.lines.length > 0);
+  linesByOperator(lines, ops = null) {
+    const operators = Array.isArray(ops) ? ops : this.catalogOperators();
+    if (!Array.isArray(lines) || lines.length === 0 || operators.length === 0) return [];
+    const buckets = new Map();
+    for (const l of lines) {
+      const id = l.agencyId || 'mataro';
+      let bucket = buckets.get(id);
+      if (!bucket) {
+        bucket = [];
+        buckets.set(id, bucket);
+      }
+      bucket.push(l);
+    }
+    const groups = [];
+    for (const op of operators) {
+      const bucket = buckets.get(op.id);
+      if (bucket && bucket.length > 0) {
+        groups.push({ op, lines: bucket });
+      }
+    }
+    return groups;
   }
 
   /** Lines the line picker lists: the trackable lines plus every rail line
    *  the line view can open (catalog `openable`), which open by lineRef. */
   pickerLines() {
-    const rail = (this.catalogAllLines || []).filter(l => l && l.lineRef && l.openable);
-    return [...(this.availableLines || []), ...rail];
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
+    if (
+      this._cachedPickerLines &&
+      this._cachedPickerAvailRef === availLines &&
+      this._cachedPickerAvailLen === (availLines ? availLines.length : -1) &&
+      this._cachedPickerCatalogRef === catalogAll &&
+      this._cachedPickerCatalogLen === (catalogAll ? catalogAll.length : -1)
+    ) {
+      return this._cachedPickerLines;
+    }
+    const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
+    const picker = [...(availLines || []), ...rail];
+    this._cachedPickerLines = picker;
+    this._cachedPickerAvailRef = availLines;
+    this._cachedPickerAvailLen = availLines ? availLines.length : -1;
+    this._cachedPickerCatalogRef = catalogAll;
+    this._cachedPickerCatalogLen = catalogAll ? catalogAll.length : -1;
+    return picker;
   }
 
   /** The catalog entry of a rail line ("fgc:L6", any case), or undefined. */
@@ -1514,12 +1719,18 @@ class TransitApp {
 
   /** Runs whenever the catalog changes: line colours and the landing filter dock. */
   applyCatalog() {
+    this._rebuildCatalogCaches();
+    this.invalidateNetworkMapFilterCatalog();
     this.renderLandingHeader();
     window.TransitUtils?.applyLineColors?.(this.catalogAllLines || this.availableLines || []);
     this.networkMap?.setTrainCatalog?.(this.catalogAllLines || []);
     this.renderLandingFilterTabs();
     this.renderPickerFilterTabs();
     this.loadNetworkRailRoutes();
+    const filterMenu = typeof document !== 'undefined' ? document.getElementById('network-map-filter-menu') : null;
+    if (filterMenu && !filterMenu.hidden) {
+      this.renderNetworkMapFilterBody();
+    }
   }
 
   /**
@@ -1847,16 +2058,20 @@ class TransitApp {
   }
 
   _buildLineSearchMatcher(rawQuery) {
-    const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const q = fold((rawQuery || '').trim());
+    const q = this._foldSearchText((rawQuery || '').trim());
     const qCompact = q.replace(/[^a-z0-9]/g, '');
+    const index = this._lineSearchIndex;
     const matches = (l) => {
       if (!q) return true;
-      const code = fold(l.code || String(l.id));
-      const codeCompact = code.replace(/[^a-z0-9]/g, '');
-      const name = fold(l.name);
-      const agency = fold(l.agency);
-      return code.includes(q) || (qCompact && codeCompact.includes(qCompact)) || name.includes(q) || agency.includes(q) || ('linia ' + code).includes(q);
+      let keys = index && l && typeof l === 'object' ? index.get(l) : null;
+      if (!keys) {
+        keys = this._computeLineSearchKeys(l);
+      }
+      return keys.code.includes(q)
+        || (qCompact && keys.codeCompact.includes(qCompact))
+        || keys.name.includes(q)
+        || keys.agency.includes(q)
+        || ('linia ' + keys.code).includes(q);
     };
     return { q, matches };
   }
@@ -5191,7 +5406,137 @@ class TransitApp {
     }
   }
 
-  renderSingleSchematicTrack({ stops, dirName, dirId, lineColor, lineCode, activeVehicles, currentTargetId, isHubStop, isBoth, dirIndex }) {
+  _buildSchematicStopCoords(stops) {
+    const coords = [];
+    if (!Array.isArray(stops)) return coords;
+    for (let i = 0; i < stops.length; i++) {
+      const s = stops[i];
+      if (!s) continue;
+      const lat = parseFloat(s.latitude ?? s.lat ?? (s.coords && s.coords.lat));
+      const lon = parseFloat(s.longitude ?? s.lon ?? (s.coords && s.coords.lon));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      coords.push({ idx: i, lat, lon, cosLat: Math.cos(lat * Math.PI / 180) });
+    }
+    return coords;
+  }
+
+  _findClosestSchematicStop(bLat, bLon, stopCoords) {
+    let closestIdx = -1;
+    let minDistSq = Infinity;
+    for (let i = 0; i < stopCoords.length; i++) {
+      const entry = stopCoords[i];
+      const dLat = (bLat - entry.lat) * 111320;
+      const dLon = (bLon - entry.lon) * 111320 * entry.cosLat;
+      const distSq = dLat * dLat + dLon * dLon;
+      if (distSq < minDistSq) {
+        minDistSq = distSq;
+        closestIdx = entry.idx;
+      }
+    }
+    return { closestIdx, minDistSq };
+  }
+
+  _placeSchematicVehicles(stopCount, activeVehicles, stopCoords, precomputedMatches) {
+    const dockedBusesByStop = new Map();
+    const transitBusesBySegment = new Map();
+    if (!stopCount || !Array.isArray(activeVehicles) || activeVehicles.length === 0) {
+      return { dockedBusesByStop, transitBusesBySegment };
+    }
+    const DOCKED_RADIUS_SQ = 70 * 70;
+
+    for (let i = 0; i < activeVehicles.length; i++) {
+      const b = activeVehicles[i];
+      let match = precomputedMatches ? precomputedMatches.get(b) : null;
+      if (!match) {
+        const bLat = parseFloat(b.latitude ?? b.lat);
+        const bLon = parseFloat(b.longitude ?? b.lon);
+        if (!Number.isFinite(bLat) || !Number.isFinite(bLon)) continue;
+        match = this._findClosestSchematicStop(bLat, bLon, stopCoords);
+      }
+      const { closestIdx, minDistSq } = match;
+      if (closestIdx === -1) continue;
+
+      if (minDistSq <= DOCKED_RADIUS_SQ) {
+        if (!dockedBusesByStop.has(closestIdx)) dockedBusesByStop.set(closestIdx, []);
+        dockedBusesByStop.get(closestIdx).push(b);
+      } else {
+        const segIdx = (closestIdx < stopCount - 1) ? closestIdx : Math.max(0, closestIdx - 1);
+        if (!transitBusesBySegment.has(segIdx)) transitBusesBySegment.set(segIdx, []);
+        transitBusesBySegment.get(segIdx).push(b);
+      }
+    }
+
+    return { dockedBusesByStop, transitBusesBySegment };
+  }
+
+  _assignSchematicVehiclesToDirs(dirDescs, allActiveVehicles) {
+    const busesByDir = new Map();
+    const precomputedMatches = new Map();
+    for (let i = 0; i < dirDescs.length; i++) {
+      busesByDir.set(dirDescs[i].dirId, []);
+    }
+    if (dirDescs.length === 0 || !Array.isArray(allActiveVehicles) || allActiveVehicles.length === 0) {
+      return { busesByDir, precomputedMatches };
+    }
+
+    const firstDirId = dirDescs[0].dirId;
+    for (let i = 0; i < allActiveVehicles.length; i++) {
+      const b = allActiveVehicles[i];
+
+      // 1. Direct direction ID match
+      if (b.direction !== undefined && b.direction !== null && String(b.direction).trim() !== '') {
+        const strDir = String(b.direction).trim();
+        const matchDir = dirDescs.find(d => d.dirIdTrimmed === strDir);
+        if (matchDir) {
+          busesByDir.get(matchDir.dirId)?.push(b);
+          continue;
+        }
+      }
+
+      // 2. Destination matching
+      if (b.destination) {
+        const dest = b.destination.toLowerCase().trim();
+        const matchDir = dirDescs.find(d => d.nameLower && (d.nameLower.includes(dest) || dest.includes(d.namePrefix)));
+        if (matchDir) {
+          busesByDir.get(matchDir.dirId)?.push(b);
+          continue;
+        }
+      }
+
+      // 3. Proximity fallback (squared meter distance; reuses closest stop index)
+      const bLat = parseFloat(b.latitude ?? b.lat);
+      const bLon = parseFloat(b.longitude ?? b.lon);
+      if (Number.isFinite(bLat) && Number.isFinite(bLon)) {
+        let bestDirId = firstDirId;
+        let bestDistSq = Infinity;
+        let bestStopIdx = -1;
+        for (let dIdx = 0; dIdx < dirDescs.length; dIdx++) {
+          const d = dirDescs[dIdx];
+          if (d.stopCoords.length === 0) continue;
+          const match = this._findClosestSchematicStop(bLat, bLon, d.stopCoords);
+          if (match.minDistSq < bestDistSq) {
+            bestDistSq = match.minDistSq;
+            bestDirId = d.dirId;
+            bestStopIdx = match.closestIdx;
+          }
+        }
+        busesByDir.get(bestDirId)?.push(b);
+        if (bestStopIdx !== -1) {
+          precomputedMatches.set(b, { closestIdx: bestStopIdx, minDistSq: bestDistSq });
+        }
+      } else {
+        busesByDir.get(firstDirId)?.push(b);
+      }
+    }
+
+    return { busesByDir, precomputedMatches };
+  }
+
+  _renderSchematicActiveCountHtml(count, t) {
+    return `${CANONICAL_BUS_ICON_SVG} ${this.esc(t(count === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: count }))}`;
+  }
+
+  renderSingleSchematicTrack({ stops, dirName, dirId, lineColor, lineCode, activeVehicles, currentTargetId, isHubStop, isBoth, dirIndex, stopCoords, precomputedMatches, placementOut }) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (!stops || stops.length === 0) {
       return `
@@ -5204,49 +5549,20 @@ class TransitApp {
       `;
     }
 
-    // Map each vehicle to its nearest stop or segment along this direction
-    const dockedBusesByStop = new Map();
-    const transitBusesBySegment = new Map();
-
-    activeVehicles.forEach(b => {
-      const bLat = parseFloat(b.latitude ?? b.lat);
-      const bLon = parseFloat(b.longitude ?? b.lon);
-      if (!Number.isFinite(bLat) || !Number.isFinite(bLon)) return;
-
-      let closestIdx = -1;
-      let minDistance = Infinity;
-
-      for (let i = 0; i < stops.length; i++) {
-        const s = stops[i];
-        const sLat = parseFloat(s.latitude ?? s.lat ?? (s.coords && s.coords.lat));
-        const sLon = parseFloat(s.longitude ?? s.lon ?? (s.coords && s.coords.lon));
-        if (!Number.isFinite(sLat) || !Number.isFinite(sLon)) continue;
-
-        const dLat = (bLat - sLat) * 111320;
-        const dLon = (bLon - sLon) * 111320 * Math.cos(bLat * Math.PI / 180);
-        const dist = Math.sqrt(dLat * dLat + dLon * dLon);
-
-        if (dist < minDistance) {
-          minDistance = dist;
-          closestIdx = i;
-        }
-      }
-
-      if (closestIdx !== -1) {
-        if (minDistance <= 70) {
-          // Bus is docked at stop
-          if (!dockedBusesByStop.has(closestIdx)) dockedBusesByStop.set(closestIdx, []);
-          dockedBusesByStop.get(closestIdx).push({ ...b, dist: minDistance });
-        } else {
-          // Bus is progressing along segment between stops
-          const segIdx = (closestIdx < stops.length - 1) ? closestIdx : Math.max(0, closestIdx - 1);
-          if (!transitBusesBySegment.has(segIdx)) transitBusesBySegment.set(segIdx, []);
-          transitBusesBySegment.get(segIdx).push({ ...b, dist: minDistance });
-        }
-      }
-    });
+    const coords = stopCoords || this._buildSchematicStopCoords(stops);
+    const { dockedBusesByStop, transitBusesBySegment } = this._placeSchematicVehicles(
+      stops.length,
+      activeVehicles,
+      coords,
+      precomputedMatches
+    );
 
     const dirIcon = dirIndex === 0 ? '➔' : (dirIndex === 1 ? '⬅' : '⇄');
+    const escapedDirId = this.esc(dirId);
+    const activeCountHtml = this._renderSchematicActiveCountHtml(activeVehicles.length, t);
+    if (placementOut) {
+      placementOut.activeCountHtml = activeCountHtml;
+    }
 
     let html = `
       <div class="schematic-dir-section" id="schematic-group-${dirId}">
@@ -5256,9 +5572,7 @@ class TransitApp {
               <span class="stops-dir-icon">${dirIcon}</span>
               <strong class="stops-dir-name">${this.esc(dirName)}</strong>
               <span class="stops-dir-count-pill">${this.esc(t('stops.count', { n: stops.length }))}</span>
-              <span class="schematic-bus-active-count">
-                ${CANONICAL_BUS_ICON_SVG} ${this.esc(t(activeVehicles.length === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: activeVehicles.length }))}
-              </span>
+              <span class="schematic-bus-active-count" data-dir-id="${escapedDirId}">${activeCountHtml}</span>
             </div>
           </div>
           ${isBoth ? `
@@ -5284,6 +5598,16 @@ class TransitApp {
 
       const dockedBuses = dockedBusesByStop.get(idx) || [];
       const transitBuses = transitBusesBySegment.get(idx) || [];
+      const dockedHtml = dockedBuses.length > 0
+        ? dockedBuses.map(b => this._renderSchematicBusChip(b, 'docked', t)).join('')
+        : '';
+      const transitHtml = transitBuses.length > 0
+        ? transitBuses.map(b => this._renderSchematicBusChip(b, 'in-transit', t)).join('')
+        : '';
+      if (placementOut) {
+        if (dockedHtml) placementOut.lastDockedHtml.set(idx, dockedHtml);
+        if (!isLast && transitHtml) placementOut.lastSegmentHtml.set(idx, transitHtml);
+      }
 
       html += `
         <div class="schematic-stop-block">
@@ -5315,20 +5639,14 @@ class TransitApp {
                 </span>
               </button>
 
-              ${dockedBuses.length > 0 ? `
-                <div class="schematic-docked-buses-container">
-                  ${dockedBuses.map(b => this._renderSchematicBusChip(b, 'docked', t)).join('')}
-                </div>
-              ` : ''}
+              <div class="schematic-docked-buses-container" data-dir-id="${escapedDirId}" data-stop-idx="${idx}">${dockedHtml}</div>
             </div>
           </div>
 
           ${!isLast ? `
             <div class="schematic-segment-row">
               <div class="schematic-segment-line" style="background:${this.esc(lineColor)};"></div>
-              <div class="schematic-segment-buses">
-                ${transitBuses.map(b => this._renderSchematicBusChip(b, 'in-transit', t)).join('')}
-              </div>
+              <div class="schematic-segment-buses" data-dir-id="${escapedDirId}" data-stop-idx="${idx}">${transitHtml}</div>
             </div>
           ` : ''}
         </div>
@@ -5389,9 +5707,7 @@ class TransitApp {
           </span>
           <span class="schematic-dir-title">${this.esc(titleText)}</span>
         </div>
-        <span class="schematic-bus-active-count">
-          ${CANONICAL_BUS_ICON_SVG} ${this.esc(t(activeCount === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: activeCount }))}
-        </span>
+        <span class="schematic-bus-active-count" data-dir-id="__header__">${this._renderSchematicActiveCountHtml(activeCount, t)}</span>
       </div>
     `;
   }
@@ -5423,7 +5739,7 @@ class TransitApp {
     `;
   }
 
-  _buildSchematicFingerprint({ lang, lineKey, lineData, isBoth, currentTargetId, lineColor, secondaryColor, allDirs, stops, allActiveVehicles }) {
+  _buildSchematicTopologyFingerprint({ lang, lineKey, lineData, isBoth, currentTargetId, lineColor, secondaryColor, allDirs, stops }) {
     const lineCode = lineData?.code || '';
     const textColor = lineData?.textColor || '';
     const stopKey = (s) => {
@@ -5440,13 +5756,186 @@ class TransitApp {
         }).join('\x1d')}`
       : `single:${String(lineData?.direction !== undefined ? lineData.direction : (this.activeDirection || '1'))}\x1f${lineData?.directionName || ''}\x1f${stops.length}\x1f${stops.map(stopKey).join('\x1e')}`;
 
-    const vehiclesPart = allActiveVehicles.map(b => {
+    return `${lang}|${lineKey ?? ''}|${lineCode}|${isBoth ? 1 : 0}|${currentTargetId}|${lineColor}|${secondaryColor}|${textColor}|${dirsPart}`;
+  }
+
+  _buildSchematicVehiclesFingerprint(allActiveVehicles) {
+    const list = Array.isArray(allActiveVehicles) ? allActiveVehicles : [];
+    const vehiclesPart = list.map(b => {
       const lat = b.latitude ?? b.lat ?? '';
       const lon = b.longitude ?? b.lon ?? '';
       return `${b.vehicleId ?? ''}\x1f${b.vehicleRef ?? ''}\x1f${lat}\x1f${lon}\x1f${b.direction ?? ''}\x1f${b.destination ?? ''}\x1f${b.delayMins ?? ''}\x1f${b.delayBadgeText ?? ''}\x1f${b.isRealTime ? 1 : 0}\x1f${b.speedKmh ?? ''}\x1f${b.isHybrid ? 1 : 0}\x1f${b.propulsion ?? ''}\x1f${b.propulsionBadge ?? ''}`;
     }).join('\x1e');
 
-    return `${lang}|${lineKey ?? ''}|${lineCode}|${isBoth ? 1 : 0}|${currentTargetId}|${lineColor}|${secondaryColor}|${textColor}|${dirsPart}|v:${allActiveVehicles.length}:${vehiclesPart}`;
+    return `v:${list.length}:${vehiclesPart}`;
+  }
+
+  _buildSchematicFingerprint(args) {
+    return `${this._buildSchematicTopologyFingerprint(args)}|${this._buildSchematicVehiclesFingerprint(args.allActiveVehicles)}`;
+  }
+
+  _captureSchematicPatchState(container, { isBothDirs, dirs, lastHeaderCountHtml }) {
+    if (!container || typeof container.querySelectorAll !== 'function') return null;
+
+    let headerCountEl = null;
+    const dirCountEls = new Map();
+    const countNodes = container.querySelectorAll('.schematic-bus-active-count[data-dir-id]');
+    for (let i = 0; i < countNodes.length; i++) {
+      const el = countNodes[i];
+      const dId = el.getAttribute?.('data-dir-id');
+      if (dId === '__header__') {
+        headerCountEl = el;
+      } else if (dId !== null && dId !== undefined) {
+        dirCountEls.set(dId, el);
+      }
+    }
+
+    const dockedSlotEls = new Map();
+    const dockedNodes = container.querySelectorAll('.schematic-docked-buses-container[data-dir-id][data-stop-idx]');
+    for (let i = 0; i < dockedNodes.length; i++) {
+      const el = dockedNodes[i];
+      const dId = el.getAttribute?.('data-dir-id');
+      const idx = el.getAttribute?.('data-stop-idx');
+      if (dId !== null && idx !== null) {
+        dockedSlotEls.set(`${dId}\x1f${idx}`, el);
+      }
+    }
+
+    const segmentSlotEls = new Map();
+    const segNodes = container.querySelectorAll('.schematic-segment-buses[data-dir-id][data-stop-idx]');
+    for (let i = 0; i < segNodes.length; i++) {
+      const el = segNodes[i];
+      const dId = el.getAttribute?.('data-dir-id');
+      const idx = el.getAttribute?.('data-stop-idx');
+      if (dId !== null && idx !== null) {
+        segmentSlotEls.set(`${dId}\x1f${idx}`, el);
+      }
+    }
+
+    let expectedDocked = 0;
+    let expectedSegments = 0;
+    for (let i = 0; i < dirs.length; i++) {
+      const d = dirs[i];
+      if (d.stopCount > 0) {
+        if (!dirCountEls.has(d.dirId)) return null;
+        expectedDocked += d.stopCount;
+        expectedSegments += Math.max(0, d.stopCount - 1);
+      }
+    }
+
+    if (!headerCountEl || dockedSlotEls.size !== expectedDocked || segmentSlotEls.size !== expectedSegments) {
+      return null;
+    }
+
+    return {
+      isBothDirs,
+      dirs,
+      headerCountEl,
+      dirCountEls,
+      dockedSlotEls,
+      segmentSlotEls,
+      lastHeaderCountHtml
+    };
+  }
+
+  _isSchematicPatchStateValid(container, state) {
+    if (!state || !container || !container.innerHTML) return false;
+    const isNodeAttached = (el) => {
+      if (!el || el.isConnected === false) return false;
+      if (typeof container.contains === 'function') return container.contains(el);
+      return true;
+    };
+    if (!isNodeAttached(state.headerCountEl)) return false;
+    for (let i = 0; i < state.dirs.length; i++) {
+      const d = state.dirs[i];
+      if (d.stopCount > 0 && !isNodeAttached(state.dirCountEls.get(d.dirId))) return false;
+    }
+    return true;
+  }
+
+  _patchSchematicVehiclesInPlace(container, state, allActiveVehicles, t) {
+    let busesByDir;
+    let precomputedMatches = null;
+    if (state.isBothDirs) {
+      const assigned = this._assignSchematicVehiclesToDirs(state.dirs, allActiveVehicles);
+      busesByDir = assigned.busesByDir;
+      precomputedMatches = assigned.precomputedMatches;
+    } else {
+      busesByDir = new Map();
+      if (state.dirs.length > 0) {
+        busesByDir.set(state.dirs[0].dirId, allActiveVehicles);
+      }
+    }
+
+    const nextHeaderHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t);
+    if (nextHeaderHtml !== state.lastHeaderCountHtml) {
+      state.headerCountEl.innerHTML = nextHeaderHtml;
+      state.lastHeaderCountHtml = nextHeaderHtml;
+    }
+
+    for (let dIdx = 0; dIdx < state.dirs.length; dIdx++) {
+      const d = state.dirs[dIdx];
+      if (d.stopCount === 0) continue;
+
+      const dirBuses = busesByDir.get(d.dirId) || [];
+      const nextDirCountHtml = this._renderSchematicActiveCountHtml(dirBuses.length, t);
+      if (nextDirCountHtml !== d.lastActiveCountHtml) {
+        const countEl = state.dirCountEls.get(d.dirId);
+        if (!countEl || countEl.isConnected === false) return false;
+        countEl.innerHTML = nextDirCountHtml;
+        d.lastActiveCountHtml = nextDirCountHtml;
+      }
+
+      const { dockedBusesByStop, transitBusesBySegment } = this._placeSchematicVehicles(
+        d.stopCount,
+        dirBuses,
+        d.stopCoords,
+        precomputedMatches
+      );
+
+      // Clear docked slots that are no longer occupied
+      for (const prevIdx of d.lastDockedHtml.keys()) {
+        if (!dockedBusesByStop.has(prevIdx)) {
+          const slotEl = state.dockedSlotEls.get(`${d.dirId}\x1f${prevIdx}`);
+          if (!slotEl || slotEl.isConnected === false) return false;
+          slotEl.innerHTML = '';
+          d.lastDockedHtml.delete(prevIdx);
+        }
+      }
+      // Update newly occupied or changed docked slots
+      for (const [stopIdx, buses] of dockedBusesByStop.entries()) {
+        const nextHtml = buses.map(b => this._renderSchematicBusChip(b, 'docked', t)).join('');
+        if (d.lastDockedHtml.get(stopIdx) !== nextHtml) {
+          const slotEl = state.dockedSlotEls.get(`${d.dirId}\x1f${stopIdx}`);
+          if (!slotEl || slotEl.isConnected === false) return false;
+          slotEl.innerHTML = nextHtml;
+          d.lastDockedHtml.set(stopIdx, nextHtml);
+        }
+      }
+
+      // Clear segment slots that are no longer occupied
+      for (const prevIdx of d.lastSegmentHtml.keys()) {
+        if (!transitBusesBySegment.has(prevIdx)) {
+          const slotEl = state.segmentSlotEls.get(`${d.dirId}\x1f${prevIdx}`);
+          if (!slotEl || slotEl.isConnected === false) return false;
+          slotEl.innerHTML = '';
+          d.lastSegmentHtml.delete(prevIdx);
+        }
+      }
+      // Update newly occupied or changed segment slots
+      for (const [segIdx, buses] of transitBusesBySegment.entries()) {
+        if (segIdx >= d.stopCount - 1) continue;
+        const nextHtml = buses.map(b => this._renderSchematicBusChip(b, 'in-transit', t)).join('');
+        if (d.lastSegmentHtml.get(segIdx) !== nextHtml) {
+          const slotEl = state.segmentSlotEls.get(`${d.dirId}\x1f${segIdx}`);
+          if (!slotEl || slotEl.isConnected === false) return false;
+          slotEl.innerHTML = nextHtml;
+          d.lastSegmentHtml.set(segIdx, nextHtml);
+        }
+      }
+    }
+
+    return true;
   }
 
   _buildStopsListFingerprint({ lang, lineKey, isBoth, currentTargetId, allDirs, stops }) {
@@ -5503,7 +5992,7 @@ class TransitApp {
 
     const isBothDirs = Boolean(isBoth && allDirs && allDirs.length > 1);
     const singleStops = isBothDirs ? [] : (Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || this.allStops || []));
-    const schematicFp = this._buildSchematicFingerprint({
+    const topoFp = this._buildSchematicTopologyFingerprint({
       lang,
       lineKey,
       lineData,
@@ -5512,76 +6001,62 @@ class TransitApp {
       lineColor,
       secondaryColor,
       allDirs,
-      stops: singleStops,
-      allActiveVehicles
+      stops: singleStops
     });
-    if (container._lastSchematicFp === schematicFp && container.innerHTML) {
+    const vehiclesFp = this._buildSchematicVehiclesFingerprint(allActiveVehicles);
+    const schematicFp = `${topoFp}|${vehiclesFp}`;
+
+    if (
+      container._lastSchematicTopoFp === topoFp &&
+      container._lastSchematicVehiclesFp === vehiclesFp &&
+      container.innerHTML
+    ) {
       return;
     }
+
+    if (container._lastSchematicTopoFp === topoFp && container.innerHTML) {
+      if (!isBothDirs && (!singleStops || singleStops.length === 0)) {
+        container._lastSchematicVehiclesFp = vehiclesFp;
+        container._lastSchematicFp = schematicFp;
+        return;
+      }
+      const patchState = container._schematicState;
+      if (
+        this._isSchematicPatchStateValid(container, patchState) &&
+        this._patchSchematicVehiclesInPlace(container, patchState, allActiveVehicles, t)
+      ) {
+        container._lastSchematicVehiclesFp = vehiclesFp;
+        container._lastSchematicFp = schematicFp;
+        return;
+      }
+    }
+
+    container._lastSchematicTopoFp = topoFp;
+    container._lastSchematicVehiclesFp = vehiclesFp;
     container._lastSchematicFp = schematicFp;
+    container._schematicState = null;
 
     if (isBothDirs) {
-      // Split vehicles accurately across directions
-      const busesByDir = new Map();
-      allDirs.forEach(d => busesByDir.set(String(d.dirId !== undefined ? d.dirId : (d.id !== undefined ? d.id : '0')), []));
-
-      allActiveVehicles.forEach(b => {
-        const bLat = parseFloat(b.latitude ?? b.lat);
-        const bLon = parseFloat(b.longitude ?? b.lon);
-
-        // 1. Direct direction ID match
-        if (b.direction !== undefined && b.direction !== null && String(b.direction).trim() !== '') {
-          const strDir = String(b.direction).trim();
-          const matchDir = allDirs.find(d => String(d.dirId !== undefined ? d.dirId : d.id).trim() === strDir);
-          if (matchDir) {
-            const mId = String(matchDir.dirId !== undefined ? matchDir.dirId : matchDir.id);
-            busesByDir.get(mId)?.push(b);
-            return;
-          }
-        }
-
-        // 2. Destination matching
-        if (b.destination) {
-          const dest = b.destination.toLowerCase().trim();
-          const matchDir = allDirs.find(d => {
-            if (!d.name) return false;
-            const dName = d.name.toLowerCase().trim();
-            return dName.includes(dest) || dest.includes(dName.substring(0, 8));
-          });
-          if (matchDir) {
-            const mId = String(matchDir.dirId !== undefined ? matchDir.dirId : matchDir.id);
-            busesByDir.get(mId)?.push(b);
-            return;
-          }
-        }
-
-        // 3. Proximity fallback
-        if (Number.isFinite(bLat) && Number.isFinite(bLon)) {
-          let bestDirId = String(allDirs[0].dirId !== undefined ? allDirs[0].dirId : allDirs[0].id);
-          let bestDist = Infinity;
-          allDirs.forEach(d => {
-            const currentDirId = String(d.dirId !== undefined ? d.dirId : d.id);
-            (d.stops || []).forEach(s => {
-              const sLat = parseFloat(s.latitude ?? s.lat ?? (s.coords && s.coords.lat));
-              const sLon = parseFloat(s.longitude ?? s.lon ?? (s.coords && s.coords.lon));
-              if (!Number.isFinite(sLat) || !Number.isFinite(sLon)) return;
-              const dLat = (bLat - sLat) * 111320;
-              const dLon = (bLon - sLon) * 111320 * Math.cos(bLat * Math.PI / 180);
-              const dist = Math.sqrt(dLat * dLat + dLon * dLon);
-              if (dist < bestDist) {
-                bestDist = dist;
-                bestDirId = currentDirId;
-              }
-            });
-          });
-          busesByDir.get(bestDirId)?.push(b);
-        } else {
-          const firstDirId = String(allDirs[0].dirId !== undefined ? allDirs[0].dirId : allDirs[0].id);
-          busesByDir.get(firstDirId)?.push(b);
-        }
+      const dirDescs = allDirs.map((d, idx) => {
+        const dirId = String(d.dirId !== undefined ? d.dirId : (d.id !== undefined ? d.id : idx));
+        const dStops = d.stops || [];
+        const nameLower = (d.name || '').toLowerCase().trim();
+        return {
+          dirId,
+          dirIdTrimmed: dirId.trim(),
+          nameLower,
+          namePrefix: nameLower.substring(0, 8),
+          stopCount: dStops.length,
+          stopCoords: this._buildSchematicStopCoords(dStops),
+          lastActiveCountHtml: '',
+          lastDockedHtml: new Map(),
+          lastSegmentHtml: new Map()
+        };
       });
 
+      const { busesByDir, precomputedMatches } = this._assignSchematicVehiclesToDirs(dirDescs, allActiveVehicles);
       const totalStops = allDirs.reduce((acc, d) => acc + (d.stops?.length || 0), 0);
+      const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t);
 
       let html = `
         <div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">
@@ -5599,7 +6074,7 @@ class TransitApp {
             <span class="stops-nav-label">${this.esc(t('timeline.goTo'))}</span>
             <div class="stops-nav-buttons">
               ${allDirs.map((d, idx) => {
-                const dirId = String(d.dirId !== undefined ? d.dirId : (d.id !== undefined ? d.id : idx));
+                const dirId = dirDescs[idx].dirId;
                 const dirIcon = idx === 0 ? '➔' : '⬅';
                 return `
                   <button type="button" class="btn-dir-jump" data-dir-target="schematic-group-${dirId}" title="${this.esc(t('timeline.jumpTitle', { name: d.name }))}">
@@ -5613,25 +6088,39 @@ class TransitApp {
       `;
 
       allDirs.forEach((d, dIdx) => {
-        const dirId = String(d.dirId !== undefined ? d.dirId : (d.id !== undefined ? d.id : dIdx));
-        const dirBuses = busesByDir.get(dirId) || [];
+        const desc = dirDescs[dIdx];
+        const dirBuses = busesByDir.get(desc.dirId) || [];
         const dirColor = (dIdx === 0) ? lineColor : secondaryColor;
+        const placementOut = {
+          activeCountHtml: '',
+          lastDockedHtml: desc.lastDockedHtml,
+          lastSegmentHtml: desc.lastSegmentHtml
+        };
         html += this.renderSingleSchematicTrack({
           stops: d.stops || [],
           dirName: d.name,
-          dirId,
+          dirId: desc.dirId,
           lineColor: dirColor,
           lineCode: lineData?.code || lineKey,
           activeVehicles: dirBuses,
           currentTargetId,
           isHubStop,
           isBoth: true,
-          dirIndex: dIdx
+          dirIndex: dIdx,
+          stopCoords: desc.stopCoords,
+          precomputedMatches,
+          placementOut
         });
+        desc.lastActiveCountHtml = placementOut.activeCountHtml;
       });
 
       html += `</div>`;
       container.innerHTML = html;
+      container._schematicState = this._captureSchematicPatchState(container, {
+        isBothDirs: true,
+        dirs: dirDescs,
+        lastHeaderCountHtml
+      });
       const searchVal = document.getElementById('stop-search-input')?.value?.trim();
       if (searchVal) this.filterSchematicStops(searchVal);
       return;
@@ -5646,6 +6135,23 @@ class TransitApp {
 
     const dirName = lineData?.directionName || t('timeline.routeFallback');
     const dirId = String(lineData?.direction !== undefined ? lineData.direction : (this.activeDirection || '1'));
+    const singleDesc = {
+      dirId,
+      dirIdTrimmed: dirId.trim(),
+      nameLower: dirName.toLowerCase().trim(),
+      namePrefix: dirName.toLowerCase().trim().substring(0, 8),
+      stopCount: stops.length,
+      stopCoords: this._buildSchematicStopCoords(stops),
+      lastActiveCountHtml: '',
+      lastDockedHtml: new Map(),
+      lastSegmentHtml: new Map()
+    };
+    const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t);
+    const placementOut = {
+      activeCountHtml: '',
+      lastDockedHtml: singleDesc.lastDockedHtml,
+      lastSegmentHtml: singleDesc.lastSegmentHtml
+    };
 
     let html = `
       <div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">
@@ -5669,11 +6175,19 @@ class TransitApp {
       currentTargetId,
       isHubStop,
       isBoth: false,
-      dirIndex: 0
+      dirIndex: 0,
+      stopCoords: singleDesc.stopCoords,
+      placementOut
     });
+    singleDesc.lastActiveCountHtml = placementOut.activeCountHtml;
 
     html += `</div>`;
     container.innerHTML = html;
+    container._schematicState = this._captureSchematicPatchState(container, {
+      isBothDirs: false,
+      dirs: [singleDesc],
+      lastHeaderCountHtml
+    });
 
     const searchInput = document.getElementById('stop-search-input');
     if (searchInput && searchInput.value) {
@@ -6127,14 +6641,27 @@ class TransitApp {
   // 8. LINE EXPLORER MODAL & GLOBAL SEARCH
   // ==========================================
 
+  cancelLinePickerDebounce() {
+    if (this.linePickerDebounceTimer) {
+      clearTimeout(this.linePickerDebounceTimer);
+      this.linePickerDebounceTimer = null;
+    }
+  }
+
   openLinePicker() {
     const backdrop = document.getElementById('line-picker-modal-backdrop');
     const input = document.getElementById('line-picker-search-input');
     if (!backdrop) return;
+    this.cancelLinePickerDebounce();
     this.linePickerSearch = '';
+    if (!this.linePickerExpandedGroups) this.linePickerExpandedGroups = new Set();
+    else this.linePickerExpandedGroups.clear();
     if (input) input.value = '';
-    this.renderLinePickerHeader();
-    this.renderLinePicker();
+    const lines = this.pickerLines();
+    const ops = this.catalogOperators();
+    const groups = this.linesByOperator(lines, ops);
+    this.renderLinePickerHeader({ lines, groups });
+    this.renderLinePicker({ lines, ops, groups: (this.linePickerFilter || 'all') === 'all' ? groups : null });
     this._openModalBackdrop(backdrop, input, { onClose: () => this.closeLinePicker() });
   }
 
@@ -6144,9 +6671,10 @@ class TransitApp {
    * listed it names them and counts every line, rather than claiming "the
    * 8 lines of Mataró".
    */
-  renderLinePickerHeader() {
-    const lines = this.pickerLines();
-    const ops = this.linesByOperator(lines).map(g => g.op);
+  renderLinePickerHeader(precomputed = null) {
+    const lines = precomputed?.lines || this.pickerLines();
+    const groups = precomputed?.groups || this.linesByOperator(lines);
+    const ops = groups.map(g => g.op);
     if (ops.length <= 1) return;
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -6158,31 +6686,52 @@ class TransitApp {
   }
 
   closeLinePicker() {
+    this.cancelLinePickerDebounce();
     this._closeModalBackdrop(document.getElementById('line-picker-modal-backdrop'));
   }
 
-  renderLinePicker() {
+  renderLinePicker(precomputed = null) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('line-picker-container');
     if (!container) return;
 
-    const { matches: matchesQuery } = this._buildLineSearchMatcher(this.linePickerSearch);
+    const { q, matches: matchesQuery } = this._buildLineSearchMatcher(this.linePickerSearch);
     const cityFilter = this.linePickerFilter || 'all';
+    const GROUP_PREVIEW = 8;
+    const expandedGroups = this.linePickerExpandedGroups || (this.linePickerExpandedGroups = new Set());
 
-    const filterFn = (l) => {
-      if (cityFilter.startsWith('op:')) {
-        if ((l.agencyId || 'mataro') !== cityFilter.slice(3)) return false;
-      } else if (cityFilter !== 'all') {
-        const matchId = String(l.id).toLowerCase() === cityFilter.toLowerCase() ||
-                        String(l.code).toLowerCase() === `l${cityFilter}`.toLowerCase();
-        if (!matchId) return false;
+    let groups;
+    if (precomputed?.groups && !q && cityFilter === 'all') {
+      groups = precomputed.groups;
+    } else {
+      const filterFn = (l) => {
+        if (cityFilter.startsWith('op:')) {
+          if ((l.agencyId || 'mataro') !== cityFilter.slice(3)) return false;
+        } else if (cityFilter !== 'all') {
+          const matchId = String(l.id).toLowerCase() === cityFilter.toLowerCase() ||
+                          String(l.code).toLowerCase() === `l${cityFilter}`.toLowerCase();
+          if (!matchId) return false;
+        }
+        return matchesQuery(l);
+      };
+
+      const sourceLines = precomputed?.lines || this.pickerLines();
+      const linesToRender = sourceLines.filter(filterFn);
+
+      if (linesToRender.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-title">${this.esc(t('picker.noLines'))}</div>
+            <div class="empty-state-text">${this.esc(t('picker.noLinesHint'))}</div>
+          </div>
+        `;
+        return;
       }
-      return matchesQuery(l);
-    };
 
-    const linesToRender = this.pickerLines().filter(filterFn);
+      groups = this.linesByOperator(linesToRender, precomputed?.ops || null);
+    }
 
-    if (linesToRender.length === 0) {
+    if (groups.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-title">${this.esc(t('picker.noLines'))}</div>
@@ -6193,13 +6742,17 @@ class TransitApp {
     }
 
     // One group per operator, in catalog order; scales to any number of lines.
-    container.innerHTML = this.linesByOperator(linesToRender).map(({ op, lines }) => `
+    container.innerHTML = groups.map(({ op, lines }) => {
+      const groupId = `op:${op.id}`;
+      const collapsed = cityFilter === 'all' && q.length < 2 && lines.length > GROUP_PREVIEW && !expandedGroups.has(groupId);
+      const shown = collapsed ? lines.slice(0, GROUP_PREVIEW) : lines;
+      return `
       <div class="line-category-group">
         <div class="line-category-title">
           <span>${this.esc(op.name)} (${lines.length})</span>
         </div>
         <div class="line-grid">
-          ${lines.map(l => {
+          ${shown.map(l => {
             const openId = l.lineRef || l.id;
             const isActive = String(openId).toLowerCase() === String(this.activeLineId).toLowerCase();
             return `
@@ -6220,13 +6773,26 @@ class TransitApp {
             `;
           }).join('')}
         </div>
+        ${collapsed ? `<button type="button" class="btn btn-secondary btn-sm btn-expand-picker-group" data-group-id="${this.esc(groupId)}">${this.esc(t('landing.showAllLines', { n: lines.length }))}</button>` : ''}
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   setupLinePicker() {
     const pickerContainer = document.getElementById('line-picker-container');
     pickerContainer?.addEventListener('click', (e) => {
+      const expandBtn = e.target.closest('.btn-expand-picker-group');
+      if (expandBtn) {
+        e.preventDefault();
+        const gId = expandBtn.getAttribute('data-group-id');
+        if (gId) {
+          if (!this.linePickerExpandedGroups) this.linePickerExpandedGroups = new Set();
+          this.linePickerExpandedGroups.add(gId);
+          this.renderLinePicker();
+        }
+        return;
+      }
       const card = e.target.closest('.line-grid-card');
       if (card) {
         e.preventDefault();
@@ -6266,7 +6832,15 @@ class TransitApp {
     if (input) {
       input.addEventListener('input', () => {
         this.linePickerSearch = input.value;
-        this.renderLinePicker();
+        this.cancelLinePickerDebounce();
+        if (!input.value.trim()) {
+          this.renderLinePicker();
+          return;
+        }
+        this.linePickerDebounceTimer = setTimeout(() => {
+          this.linePickerDebounceTimer = null;
+          this.renderLinePicker();
+        }, 120);
       });
     }
 
@@ -6285,6 +6859,7 @@ class TransitApp {
       const tab = e.target.closest('[data-city]');
       if (!tab) return;
       e.preventDefault();
+      this.cancelLinePickerDebounce();
       this.linePickerFilter = tab.getAttribute('data-city') || 'all';
       filterTabsContainer.querySelectorAll('[data-city]').forEach(t => {
         const on = t === tab;
@@ -8244,6 +8819,111 @@ class TransitApp {
     }
   }
 
+  _cancelNetworkMapFilterSearchTimer() {
+    if (this._networkMapFilterSearchTimer) {
+      clearTimeout(this._networkMapFilterSearchTimer);
+      this._networkMapFilterSearchTimer = null;
+    }
+  }
+
+  _scheduleNetworkMapFilterSearch() {
+    this._cancelNetworkMapFilterSearchTimer();
+    this._networkMapFilterSearchTimer = setTimeout(() => {
+      this._networkMapFilterSearchTimer = null;
+      const menu = document.getElementById('network-map-filter-menu');
+      if (menu && menu.hidden) return;
+      this.renderNetworkMapFilterBody();
+    }, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS);
+  }
+
+  updateNetworkMapFilterHeader(stateArg, btnArg, countArg, resetArg) {
+    const state = stateArg || this.networkMapUserFilter || this.readNetworkMapFilter();
+    const btn = btnArg || document.getElementById('network-map-filter-btn');
+    const countEl = countArg || document.getElementById('network-map-filter-count');
+    const resetBtn = resetArg || document.getElementById('network-map-filter-reset');
+    const activeCount = state.hiddenModes.size + state.hiddenOps.size + state.onlyLines.size;
+    btn?.classList?.toggle('active', activeCount > 0);
+    if (countEl) {
+      countEl.textContent = String(activeCount);
+      countEl.hidden = activeCount === 0;
+    }
+    if (resetBtn) resetBtn.hidden = activeCount === 0;
+  }
+
+  /**
+   * Syncs existing filter modal checkboxes and chip classes in place when the
+   * search query, catalog version, and language are unchanged. Returns true if
+   * synced in place, or false when a full body rebuild is required.
+   */
+  syncNetworkMapFilterCheckboxes(stateArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
+    const modesEl = modesArg || document.getElementById('network-map-filter-modes');
+    const opsEl = opsArg || document.getElementById('network-map-filter-ops');
+    const linesEl = linesArg || document.getElementById('network-map-filter-lines');
+    const modesSec = modesSecArg || document.getElementById('network-map-filter-modes-section');
+    const opsSec = opsSecArg || document.getElementById('network-map-filter-ops-section');
+    const linesSec = linesSecArg || document.getElementById('network-map-filter-lines-section');
+    const emptyEl = emptyArg || document.getElementById('network-map-filter-empty');
+    const searchInput = searchArg || document.getElementById('network-map-filter-search');
+    if (!modesEl || !opsEl || !linesEl) return false;
+
+    const rendered = this._networkMapFilterRendered;
+    if (!rendered) return false;
+
+    const catalog = this.getNetworkMapFilterCatalog();
+    const q = String(searchInput?.value || '').trim().toLowerCase();
+    const lang = window.ArriboI18n?.lang || '';
+    if (rendered.query !== q || rendered.catalogVersion !== catalog.version || rendered.lang !== lang) {
+      return false;
+    }
+    if (!modesEl.hasChildNodes() && !modesSec?.hidden) return false;
+
+    const state = stateArg || this.networkMapUserFilter || this.readNetworkMapFilter();
+    for (const key of state.onlyLines) {
+      if (catalog.lineKeys.has(key) && !rendered.lineKeys.has(key) && rendered.lineKeys.size < 30) {
+        return false;
+      }
+    }
+
+    const modeInputs = modesEl.querySelectorAll?.('input[data-filter-kind="mode"]') || [];
+    for (let i = 0; i < modeInputs.length; i++) {
+      const input = modeInputs[i];
+      const checked = !state.hiddenModes.has(input.dataset?.filterVal);
+      input.checked = checked;
+      input.closest?.('.network-map-filter-chip')?.classList?.toggle('is-checked', checked);
+    }
+
+    const opInputs = opsEl.querySelectorAll?.('input[data-filter-kind="op"]') || [];
+    for (let i = 0; i < opInputs.length; i++) {
+      const input = opInputs[i];
+      input.checked = !state.hiddenOps.has(input.dataset?.filterVal);
+    }
+
+    const lineInputs = linesEl.querySelectorAll?.('input[data-filter-kind="line"]') || [];
+    for (let i = 0; i < lineInputs.length; i++) {
+      const input = lineInputs[i];
+      const val = input.dataset?.filterVal;
+      const checked = state.onlyLines.has(val);
+      if (!q && !checked) {
+        const row = input.closest?.('.network-map-filter-row') || input.parentElement;
+        row?.remove?.();
+        rendered.lineKeys.delete(val);
+      } else {
+        input.checked = checked;
+      }
+    }
+
+    if (!q && state.onlyLines.size === 0) {
+      rendered.lineKeys.clear();
+      if (linesEl.hasChildNodes?.()) linesEl.innerHTML = '';
+      if (linesSec) linesSec.hidden = true;
+    }
+
+    if (emptyEl && modesSec && opsSec && linesSec) {
+      emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);
+    }
+    return true;
+  }
+
   renderNetworkMapFilter() {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const wrap = document.getElementById('network-map-filter-wrap');
@@ -8267,13 +8947,7 @@ class TransitApp {
       this.networkMapUserFilter = this.readNetworkMapFilter();
     }
     const state = this.networkMapUserFilter;
-    const activeCount = state.hiddenModes.size + state.hiddenOps.size + state.onlyLines.size;
-    btn.classList.toggle('active', activeCount > 0);
-    if (countEl) {
-      countEl.textContent = String(activeCount);
-      countEl.hidden = activeCount === 0;
-    }
-    if (resetBtn) resetBtn.hidden = activeCount === 0;
+    this.updateNetworkMapFilterHeader(state, btn, countEl, resetBtn);
 
     if (!wrap.dataset.bound) {
       wrap.dataset.bound = '1';
@@ -8285,17 +8959,19 @@ class TransitApp {
       closeBtn?.addEventListener('click', () => this.closeNetworkMapFilter());
       backdrop?.addEventListener('click', () => this.closeNetworkMapFilter());
       resetBtn?.addEventListener('click', () => {
-        state.hiddenModes.clear();
-        state.hiddenOps.clear();
-        state.onlyLines.clear();
+        const currentState = this.networkMapUserFilter || state;
+        this._cancelNetworkMapFilterSearchTimer();
+        currentState.hiddenModes.clear();
+        currentState.hiddenOps.clear();
+        currentState.onlyLines.clear();
         if (searchInput) searchInput.value = '';
-        this.saveNetworkMapFilter(state);
-        this.networkMap?.setUserFilter?.(state);
+        this.saveNetworkMapFilter(currentState);
+        this.networkMap?.setUserFilter?.(currentState);
         this.updateNetworkMapBadge();
         this.renderNetworkMapFilter();
       });
       searchInput?.addEventListener('input', () => {
-        this.renderNetworkMapFilterBody();
+        this._scheduleNetworkMapFilterSearch();
       });
       menu.addEventListener('click', (e) => e.stopPropagation());
       const handleFilterChange = (e) => {
@@ -8304,27 +8980,35 @@ class TransitApp {
         const kind = input.dataset.filterKind;
         const val = input.dataset.filterVal;
         if (!val) return;
+        const currentState = this.networkMapUserFilter || state;
         if (kind === 'mode') {
-          if (input.checked) state.hiddenModes.delete(val);
-          else state.hiddenModes.add(val);
+          if (input.checked) currentState.hiddenModes.delete(val);
+          else currentState.hiddenModes.add(val);
         } else if (kind === 'op') {
-          if (input.checked) state.hiddenOps.delete(val);
-          else state.hiddenOps.add(val);
+          if (input.checked) currentState.hiddenOps.delete(val);
+          else currentState.hiddenOps.add(val);
         } else if (kind === 'line') {
-          if (input.checked) state.onlyLines.add(val);
-          else state.onlyLines.delete(val);
+          if (input.checked) currentState.onlyLines.add(val);
+          else currentState.onlyLines.delete(val);
         }
-        this.saveNetworkMapFilter(state);
-        this.networkMap?.setUserFilter?.(state);
+        this.saveNetworkMapFilter(currentState);
+        this.networkMap?.setUserFilter?.(currentState);
         this.updateNetworkMapBadge();
-        this.renderNetworkMapFilter();
+        this.updateNetworkMapFilterHeader(currentState, btn, countEl, resetBtn);
+        if (!this.syncNetworkMapFilterCheckboxes(currentState, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput)) {
+          this.renderNetworkMapFilterBody(undefined, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+        }
       };
       modesEl.addEventListener('change', handleFilterChange);
       opsEl.addEventListener('change', handleFilterChange);
       linesEl.addEventListener('change', handleFilterChange);
     }
 
-    if (!menu.hidden || !modesEl.hasChildNodes()) {
+    if (!menu.hidden) {
+      if (!this.syncNetworkMapFilterCheckboxes(state, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput)) {
+        this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+      }
+    } else if (!modesEl.hasChildNodes()) {
       this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
     }
   }
@@ -8343,6 +9027,7 @@ class TransitApp {
     if (backdrop) backdrop.hidden = false;
     document.body?.classList?.add('network-map-filter-open');
     btn?.setAttribute?.('aria-expanded', 'true');
+    this._cancelNetworkMapFilterSearchTimer();
     this.renderNetworkMapFilterBody();
     this._openModalBackdrop(modalTarget, searchInput, {
       onClose: () => this.closeNetworkMapFilter(),
@@ -8352,6 +9037,7 @@ class TransitApp {
   }
 
   closeNetworkMapFilter(opts = {}) {
+    this._cancelNetworkMapFilterSearchTimer();
     const modal = document.getElementById('network-map-filter-modal');
     const menu = document.getElementById('network-map-filter-menu');
     const backdrop = document.getElementById('network-map-filter-backdrop');
@@ -8377,6 +9063,7 @@ class TransitApp {
   }
 
   renderNetworkMapFilterBody(tArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
+    this._cancelNetworkMapFilterSearchTimer();
     const t = tArg || ((k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k));
     const modesEl = modesArg || document.getElementById('network-map-filter-modes');
     const opsEl = opsArg || document.getElementById('network-map-filter-ops');
@@ -8390,6 +9077,7 @@ class TransitApp {
 
     const state = this.networkMapUserFilter || this.readNetworkMapFilter();
     const q = String(searchInput?.value || '').trim().toLowerCase();
+    const catalog = this.getNetworkMapFilterCatalog();
 
     const modeDefs = [
       { id: 'bus', label: t('netMap.modeBus', null, 'Bus') },
@@ -8405,17 +9093,9 @@ class TransitApp {
         `<span>${this.esc(m.label)}</span></label>`;
     }).join('');
 
-    const opMap = new Map();
-    for (const o of this.catalogOperators()) {
-      if (o?.id && !opMap.has(o.id)) opMap.set(o.id, o.shortName || o.name || o.id);
-    }
-    for (const l of [...(this.availableLines || []), ...(this.catalogAllLines || [])]) {
-      const id = String(l?.agencyId || 'mataro');
-      if (!opMap.has(id)) opMap.set(id, String(l?.agency || id));
-    }
-    const opsList = Array.from(opMap.entries())
-      .map(([id, name]) => ({ id, name }))
-      .filter(o => !q || o.name.toLowerCase().includes(q) || o.id.toLowerCase().includes(q));
+    const opsList = q
+      ? catalog.ops.filter(o => o.nameLower.includes(q) || o.idLower.includes(q))
+      : catalog.ops;
     opsSec.hidden = opsList.length === 0;
     opsEl.innerHTML = opsList.map(o => {
       const checked = !state.hiddenOps.has(o.id);
@@ -8424,41 +9104,41 @@ class TransitApp {
         `<span class="network-map-filter-row-name">${this.esc(o.name)}</span></label>`;
     }).join('');
 
-    const allLines = [];
-    const seenKeys = new Set();
-    for (const l of [...(this.availableLines || []), ...(this.catalogAllLines || [])]) {
-      if (!l) continue;
-      const agencyId = String(l.agencyId || 'mataro');
-      const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
-      if (!code) continue;
-      const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      allLines.push({
-        key,
-        code,
-        name: String(l.name || ''),
-        agency: String(l.agency || opMap.get(agencyId) || agencyId)
-      });
-    }
     const showLines = Boolean(q) || state.onlyLines.size > 0;
-    const matchedLines = showLines
-      ? allLines.filter(l => {
-          if (state.onlyLines.has(l.key)) return true;
-          if (!q) return false;
-          return l.code.toLowerCase().includes(q) ||
-            l.name.toLowerCase().includes(q) ||
-            l.agency.toLowerCase().includes(q) ||
-            l.key.toLowerCase().includes(q);
-        })
-      : [];
-    matchedLines.sort((a, b) => {
-      const aSel = state.onlyLines.has(a.key) ? 0 : 1;
-      const bSel = state.onlyLines.has(b.key) ? 0 : 1;
-      if (aSel !== bSel) return aSel - bSel;
-      return a.code.localeCompare(b.code, undefined, { numeric: true });
-    });
-    const visibleLines = matchedLines.slice(0, 30);
+    const selectedLines = [];
+    const matchedUnselected = [];
+    if (showLines) {
+      const hasOnlyLines = state.onlyLines.size > 0;
+      const needUnselected = Boolean(q);
+      const onlyLinesTarget = Math.min(state.onlyLines.size, 30);
+      for (let i = 0; i < catalog.lines.length; i++) {
+        const l = catalog.lines[i];
+        if (hasOnlyLines && state.onlyLines.has(l.key)) {
+          if (selectedLines.length < 30) {
+            selectedLines.push(l);
+            if (selectedLines.length === 30) break;
+            if (!needUnselected && selectedLines.length === onlyLinesTarget) break;
+          }
+          continue;
+        }
+        if (needUnselected && selectedLines.length + matchedUnselected.length < 30) {
+          if (
+            l.codeLower.includes(q)
+            || l.nameLower.includes(q)
+            || l.agencyLower.includes(q)
+            || l.keyLower.includes(q)
+          ) {
+            matchedUnselected.push(l);
+            if (!hasOnlyLines && matchedUnselected.length === 30) break;
+          }
+        } else if (!hasOnlyLines || selectedLines.length >= onlyLinesTarget) {
+          if (!needUnselected || selectedLines.length + matchedUnselected.length >= 30) break;
+        }
+      }
+    }
+    const visibleLines = selectedLines.length >= 30
+      ? selectedLines
+      : selectedLines.concat(matchedUnselected.slice(0, 30 - selectedLines.length));
     linesSec.hidden = !showLines || visibleLines.length === 0;
     linesEl.innerHTML = visibleLines.map(l => {
       const checked = state.onlyLines.has(l.key);
@@ -8467,6 +9147,13 @@ class TransitApp {
         `<span class="network-map-filter-line-code">${this.esc(l.code)}</span>` +
         `<span class="network-map-filter-row-name">${this.esc(l.name || l.agency)}</span></label>`;
     }).join('');
+
+    this._networkMapFilterRendered = {
+      query: q,
+      catalogVersion: catalog.version,
+      lang: window.ArriboI18n?.lang || '',
+      lineKeys: new Set(visibleLines.map(l => l.key))
+    };
 
     if (emptyEl) {
       emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);

@@ -2677,11 +2677,18 @@ func TestRailEndsForNamedAndSpatialHubCaps(t *testing.T) {
 	// named 5-agency cap, duplicate-agency skip, bus perOp=2 + hub inclusion, and tie-breaks are all exercised.
 	ops := []string{"renfe_rodalies", "fgc", tmbAgencyID, tramTbxAgencyID, tramTbsAgencyID, ambAgencyID, gencatBusAgencyID}
 	for idx, ag := range ops {
+		latOffset := 0.0
+		if ag == gencatBusAgencyID {
+			// Give gencat_bus a strictly larger minWalk than amb so the 6-operator cap
+			// deterministically keeps amb (rank 3, minWalk=0) and drops gencat_bus
+			// regardless of map iteration order in railEndsFor.
+			latOffset = 0.0004
+		}
 		stops := []rtLineStop{
-			{ID: ag + "_S1", Name: "Hub Sintètic", Lat: 41.5500, Lon: 2.4500},
-			{ID: ag + "_S2", Name: "Hub Sintètic Nord", Lat: 41.5500, Lon: 2.4500}, // exact same coord -> tie-break
-			{ID: ag + "_S3", Name: "Parada Petita", Lat: 41.5508, Lon: 2.4500},
-			{ID: ag + "_HUB", Name: "Estació Central Bus", Lat: 41.5520, Lon: 2.4500}, // further, served by 3 lines -> bestHubIdx
+			{ID: ag + "_S1", Name: "Hub Sintètic", Lat: 41.5500 + latOffset, Lon: 2.4500},
+			{ID: ag + "_S2", Name: "Hub Sintètic Nord", Lat: 41.5500 + latOffset, Lon: 2.4500}, // exact same coord -> tie-break
+			{ID: ag + "_S3", Name: "Parada Petita", Lat: 41.5508 + latOffset, Lon: 2.4500},
+			{ID: ag + "_HUB", Name: "Estació Central Bus", Lat: 41.5520 + latOffset, Lon: 2.4500}, // further, served by 3 lines -> bestHubIdx
 		}
 		lines := []rtRoute{
 			{Code: fmt.Sprintf("L%dA", idx), Name: "Line A"},

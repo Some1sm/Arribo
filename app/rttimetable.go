@@ -429,6 +429,9 @@ type rtLineProfile struct {
 // n-th point plus the last, which is far finer than a phone map shows.
 const rtMaxShapePoints = 600
 
+// rtBatchChunkSize bounds SQLite IN (...) lists well below SQLITE_MAX_VARIABLE_NUMBER.
+const rtBatchChunkSize = 500
+
 // lineProfiles builds every line's profile from the timetable. Run on the
 // poller goroutine when a timetable opens; the result is immutable.
 //
@@ -437,24 +440,6 @@ const rtMaxShapePoints = 600
 // workings are therefore not listed separately: this is a map of the
 // line, not its timetable.
 func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error) {
-	rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, COALESCE(r.agency_id, ''),
-	    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
-	  FROM trips tr
-	  JOIN routes r ON r.route_id = tr.route_id
-	  JOIN (SELECT trip_id, COUNT(*) AS n FROM stop_times GROUP BY trip_id) sc ON sc.trip_id = tr.trip_id
-	  ORDER BY tr.rowid`)
-	if err != nil {
-		// Fallback for minimal test schemas without routes.agency_id.
-		rows, err = t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, '',
-		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
-		  FROM trips tr
-		  JOIN routes r ON r.route_id = tr.route_id
-		  JOIN (SELECT trip_id, COUNT(*) AS n FROM stop_times GROUP BY trip_id) sc ON sc.trip_id = tr.trip_id
-		  ORDER BY tr.rowid`)
-		if err != nil {
-			return nil, err
-		}
-	}
 	type pick struct {
 		tripID, headsign, shapeID string
 		n, trips                  int
@@ -463,49 +448,100 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 		code string
 		dir  int
 	}
-	best := map[key]*pick{}
-	var order []string
-	seenCode := map[string]bool{}
-	gencatCodeOwner := map[string]string{} // short_name -> first route_id for gencat_bus
-	for rows.Next() {
-		var k key
-		var rid, agencyID string
-		var p pick
-		if err := rows.Scan(&k.code, &rid, &agencyID, &k.dir, &p.tripID, &p.headsign, &p.shapeID, &p.n); err != nil {
-			rows.Close()
-			return nil, err
+
+	scan := func(withMaxSeq bool) (map[key]*pick, []string, error) {
+		rows, err := t.queryLineProfileTrips(ctx, withMaxSeq)
+		if err != nil {
+			return nil, nil, err
 		}
-		if k.code == "" || p.n < 2 {
-			continue
-		}
-		if agencyID == gencatBusAgencyID && rid != "" {
-			if owner, exists := gencatCodeOwner[k.code]; exists && owner != rid {
-				k.code = rid
-			} else if !exists {
-				gencatCodeOwner[k.code] = rid
+		defer rows.Close()
+		best := map[key]*pick{}
+		var order []string
+		seenCode := map[string]bool{}
+		gencatCodeOwner := map[string]string{} // short_name -> first route_id for gencat_bus
+		for rows.Next() {
+			var k key
+			var rid, agencyID string
+			var p pick
+			if err := rows.Scan(&k.code, &rid, &agencyID, &k.dir, &p.tripID, &p.headsign, &p.shapeID, &p.n); err != nil {
+				return nil, nil, err
+			}
+			if k.code == "" || p.n < 2 {
+				continue
+			}
+			if agencyID == gencatBusAgencyID && rid != "" {
+				if owner, exists := gencatCodeOwner[k.code]; exists && owner != rid {
+					k.code = rid
+				} else if !exists {
+					gencatCodeOwner[k.code] = rid
+				}
+			}
+			if !seenCode[k.code] {
+				seenCode[k.code] = true
+				order = append(order, k.code)
+			}
+			cur := best[k]
+			if cur == nil {
+				p.trips = 1
+				best[k] = &p
+				continue
+			}
+			cur.trips++
+			if p.n > cur.n {
+				p.trips = cur.trips
+				best[k] = &p
 			}
 		}
-		if !seenCode[k.code] {
-			seenCode[k.code] = true
-			order = append(order, k.code)
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
 		}
-		cur := best[k]
-		if cur == nil {
-			p.trips = 1
-			best[k] = &p
-			continue
-		}
-		cur.trips++
-		if p.n > cur.n {
-			p.trips = cur.trips
-			best[k] = &p
-		}
+		return best, order, nil
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+
+	useMaxSeq := t.hasMaxStopSeq(ctx)
+	best, order, err := scan(useMaxSeq)
+	if err != nil {
 		return nil, err
 	}
-	rows.Close()
+	if useMaxSeq && len(best) == 0 {
+		// Fall back to stop_times aggregation when trips.max_stop_sequence is unpopulated/zeroed.
+		best, order, err = scan(false)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	tripIDs := make([]string, 0, len(best))
+	seenTrip := make(map[string]struct{}, len(best))
+	var shapeIDs []string
+	seenShape := map[string]struct{}{}
+	for _, code := range order {
+		for dir := 0; dir <= 1; dir++ {
+			p := best[key{code, dir}]
+			if p == nil {
+				continue
+			}
+			if _, ok := seenTrip[p.tripID]; !ok {
+				seenTrip[p.tripID] = struct{}{}
+				tripIDs = append(tripIDs, p.tripID)
+			}
+			if p.shapeID != "" {
+				if _, ok := seenShape[p.shapeID]; !ok {
+					seenShape[p.shapeID] = struct{}{}
+					shapeIDs = append(shapeIDs, p.shapeID)
+				}
+			}
+		}
+	}
+
+	stopsByTrip, err := t.tripStopsBatch(ctx, tripIDs)
+	if err != nil {
+		return nil, err
+	}
+	shapesByID, err := t.shapePointsBatch(ctx, shapeIDs)
+	if err != nil {
+		return nil, err
+	}
 
 	out := make([]rtLineProfile, 0, len(order))
 	for _, code := range order {
@@ -515,14 +551,14 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 			if p == nil {
 				continue
 			}
-			d := rtLineDirection{DirectionID: dir, Headsign: strings.Join(strings.Fields(p.headsign), " "), Trips: p.trips}
-			if d.Stops, err = t.tripStops(ctx, p.tripID); err != nil {
-				return nil, err
+			d := rtLineDirection{
+				DirectionID: dir,
+				Headsign:    strings.Join(strings.Fields(p.headsign), " "),
+				Trips:       p.trips,
+				Stops:       stopsByTrip[p.tripID],
 			}
 			if p.shapeID != "" {
-				if d.Geometry, err = t.shapePoints(ctx, p.shapeID); err != nil {
-					return nil, err
-				}
+				d.Geometry = shapesByID[p.shapeID]
 				if len(d.Geometry) > 40 {
 					d.Geometry = simplifyPath(d.Geometry, 0.0001)
 				}
@@ -543,6 +579,41 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 		}
 	}
 	return out, nil
+}
+
+func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useMaxSeq bool) (*sql.Rows, error) {
+	if useMaxSeq {
+		rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, COALESCE(r.agency_id, ''),
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.max_stop_sequence, 0)
+		  FROM trips tr
+		  JOIN routes r ON r.route_id = tr.route_id
+		  ORDER BY tr.rowid`)
+		if err == nil {
+			return rows, nil
+		}
+		// Fallback for minimal test schemas without routes.agency_id.
+		return t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, '',
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.max_stop_sequence, 0)
+		  FROM trips tr
+		  JOIN routes r ON r.route_id = tr.route_id
+		  ORDER BY tr.rowid`)
+	}
+	rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, COALESCE(r.agency_id, ''),
+	    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
+	  FROM trips tr
+	  JOIN routes r ON r.route_id = tr.route_id
+	  JOIN (SELECT trip_id, COUNT(*) AS n FROM stop_times GROUP BY trip_id) sc ON sc.trip_id = tr.trip_id
+	  ORDER BY tr.rowid`)
+	if err == nil {
+		return rows, nil
+	}
+	// Fallback for minimal test schemas without routes.agency_id.
+	return t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, '',
+	    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), sc.n
+	  FROM trips tr
+	  JOIN routes r ON r.route_id = tr.route_id
+	  JOIN (SELECT trip_id, COUNT(*) AS n FROM stop_times GROUP BY trip_id) sc ON sc.trip_id = tr.trip_id
+	  ORDER BY tr.rowid`)
 }
 
 // tripStops is a trip's stations in stop_sequence order.
@@ -576,6 +647,57 @@ func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]rtLineSto
 	return out, rows.Err()
 }
 
+// tripStopsBatch loads stations in stop_sequence order for all tripIDs in 500-ID chunks.
+func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map[string][]rtLineStop, error) {
+	out := make(map[string][]rtLineStop, len(tripIDs))
+	if len(tripIDs) == 0 {
+		return out, nil
+	}
+	stopCodeExpr := "''"
+	if t.hasStopCodes(ctx) {
+		stopCodeExpr = "COALESCE(s.stop_code, '')"
+	}
+	for start := 0; start < len(tripIDs); start += rtBatchChunkSize {
+		end := start + rtBatchChunkSize
+		if end > len(tripIDs) {
+			end = len(tripIDs)
+		}
+		chunk := tripIDs[start:end]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := t.db.QueryContext(ctx, `SELECT st.trip_id, st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, `+stopCodeExpr+`
+		  FROM stop_times st LEFT JOIN stops s ON s.stop_id = st.stop_id
+		  WHERE st.trip_id IN (`+sqlPlaceholders(len(chunk))+`) ORDER BY st.trip_id, st.stop_sequence`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var tripID string
+			var s rtLineStop
+			var lat, lon sql.NullFloat64
+			if err := rows.Scan(&tripID, &s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !lat.Valid || !lon.Valid { // a station without coordinates cannot be drawn
+				continue
+			}
+			s.Name = strings.Join(strings.Fields(s.Name), " ")
+			s.StopCode = strings.TrimSpace(s.StopCode)
+			s.Lat, s.Lon = lat.Float64, lon.Float64
+			out[tripID] = append(out[tripID], s)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 // shapePoints is a shape's points in order, thinned to rtMaxShapePoints.
 func (t *rtTimetable) shapePoints(ctx context.Context, shapeID string) ([][2]float64, error) {
 	rows, err := t.db.QueryContext(ctx, `SELECT lat, lon FROM shapes WHERE shape_id = ? ORDER BY seq`, shapeID)
@@ -594,18 +716,65 @@ func (t *rtTimetable) shapePoints(ctx context.Context, shapeID string) ([][2]flo
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(pts) > rtMaxShapePoints {
-		step := (len(pts) + rtMaxShapePoints - 1) / rtMaxShapePoints
-		thin := make([][2]float64, 0, rtMaxShapePoints+1)
-		for i := 0; i < len(pts); i += step {
-			thin = append(thin, pts[i])
-		}
-		if last := pts[len(pts)-1]; thin[len(thin)-1] != last {
-			thin = append(thin, last)
-		}
-		pts = thin
+	return thinShapePoints(pts), nil
+}
+
+// shapePointsBatch loads points in seq order for all shapeIDs in 500-ID chunks,
+// thinning each shape to rtMaxShapePoints.
+func (t *rtTimetable) shapePointsBatch(ctx context.Context, shapeIDs []string) (map[string][][2]float64, error) {
+	out := make(map[string][][2]float64, len(shapeIDs))
+	if len(shapeIDs) == 0 {
+		return out, nil
 	}
-	return pts, nil
+	for start := 0; start < len(shapeIDs); start += rtBatchChunkSize {
+		end := start + rtBatchChunkSize
+		if end > len(shapeIDs) {
+			end = len(shapeIDs)
+		}
+		chunk := shapeIDs[start:end]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := t.db.QueryContext(ctx, `SELECT shape_id, lat, lon FROM shapes
+		  WHERE shape_id IN (`+sqlPlaceholders(len(chunk))+`) ORDER BY shape_id, seq`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var shapeID string
+			var p [2]float64
+			if err := rows.Scan(&shapeID, &p[0], &p[1]); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[shapeID] = append(out[shapeID], p)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	for id, pts := range out {
+		out[id] = thinShapePoints(pts)
+	}
+	return out, nil
+}
+
+func thinShapePoints(pts [][2]float64) [][2]float64 {
+	if len(pts) <= rtMaxShapePoints {
+		return pts
+	}
+	step := (len(pts) + rtMaxShapePoints - 1) / rtMaxShapePoints
+	thin := make([][2]float64, 0, rtMaxShapePoints+1)
+	for i := 0; i < len(pts); i += step {
+		thin = append(thin, pts[i])
+	}
+	if last := pts[len(pts)-1]; thin[len(thin)-1] != last {
+		thin = append(thin, last)
+	}
+	return thin
 }
 
 // hasPlatformCodes reports whether this timetable has stops.platform_code

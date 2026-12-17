@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1376,5 +1380,264 @@ func TestRailLineTrainsRenfeMapEnrichmentAndFindNearestProfileStop(t *testing.T)
 	}
 	if _, ok := findNearestProfileStop(prof, rtLineStop{Lat: 41.54, Lon: 2.44}, 0.5); ok {
 		t.Errorf("findNearestProfileStop(far) = true, want false")
+	}
+}
+
+func buildMultiRouteLineProfileFeed(numRoutes, tripsPerDir, stopsPerTrip int) map[string]string {
+	var routes, trips, stops, stopTimes, shapes strings.Builder
+	routes.WriteString("route_id,agency_id,route_short_name,route_long_name,route_type\n")
+	trips.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n")
+	stops.WriteString("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,stop_code\n")
+	stopTimes.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	shapes.WriteString("shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\n")
+
+	for s := 0; s < stopsPerTrip; s++ {
+		fmt.Fprintf(&stops, "ST_%03d,Stop %03d,%.5f,%.5f,0,,SC%03d\n",
+			s, s, 41.35+float64(s)*0.005, 2.10+float64(s)*0.005, s)
+	}
+	// Shared shape (>40 points to exercise simplifyPath) and a long shape (>600 points to exercise thinning).
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&shapes, "SH_SHARED,%d,%.6f,%.6f\n", i+1, 41.35+float64(i)*0.001, 2.10+float64(i)*0.001)
+	}
+	for i := 0; i < rtMaxShapePoints+40; i++ {
+		fmt.Fprintf(&shapes, "SH_THIN,%d,%.6f,%.6f\n", i+1, 41.35+float64(i)*0.0001, 2.10+float64(i)*0.0001)
+	}
+
+	for r := 0; r < numRoutes; r++ {
+		rid := fmt.Sprintf("R%04d", r)
+		code := fmt.Sprintf("L%04d", r)
+		fmt.Fprintf(&routes, "%s,OP,%s,Line %04d,3\n", rid, code, r)
+		for dir := 0; dir <= 1; dir++ {
+			shapeID := ""
+			switch {
+			case r == 0 && dir == 0:
+				shapeID = "SH_THIN"
+			case r%3 == 0:
+				shapeID = "SH_SHARED"
+			case r%3 == 1:
+				shapeID = fmt.Sprintf("SH_%04d_%d", r, dir)
+				for pt := 0; pt < 6; pt++ {
+					fmt.Fprintf(&shapes, "%s,%d,%.5f,%.5f\n",
+						shapeID, pt+1, 41.35+float64(pt)*0.004, 2.10+float64(pt)*0.004)
+				}
+			}
+			for tr := 0; tr < tripsPerDir; tr++ {
+				tid := fmt.Sprintf("T_%04d_%d_%d", r, dir, tr)
+				headsign := fmt.Sprintf("Dest %04d %d", r, dir)
+				if r%5 == 0 && dir == 1 {
+					headsign = "" // exercise last-stop headsign fallback
+				}
+				fmt.Fprintf(&trips, "%s,S,%s,%s,%d,%s\n", rid, tid, headsign, dir, shapeID)
+				nStops := stopsPerTrip
+				if tr == 0 && stopsPerTrip > 3 {
+					nStops = stopsPerTrip - 2 // shorter trip first; later trip should win
+				}
+				for sq := 0; sq < nStops; sq++ {
+					stIdx := sq
+					if dir == 1 {
+						stIdx = stopsPerTrip - 1 - sq
+					}
+					mins := 8*60 + tr*15 + sq
+					ts := fmt.Sprintf("%02d:%02d:00", mins/60, mins%60)
+					fmt.Fprintf(&stopTimes, "%s,%s,%s,ST_%03d,%d\n", tid, ts, ts, stIdx, sq+1)
+				}
+			}
+		}
+	}
+
+	return map[string]string{
+		"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nOP,Test Op,http://example.com,Europe/Madrid\n",
+		"routes.txt":     routes.String(),
+		"trips.txt":      trips.String(),
+		"stops.txt":      stops.String(),
+		"stop_times.txt": stopTimes.String(),
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"S,1,1,1,1,1,1,1,20260101,20271231\n",
+		"shapes.txt": shapes.String(),
+	}
+}
+
+func TestLineProfilesParityAcrossFormats(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "feed.zip")
+	baseDB := filepath.Join(dir, "format5.db")
+	writeTestZip(t, zipPath, buildMultiRouteLineProfileFeed(12, 3, 6))
+	if err := importGTFS("test_op", zipPath, baseDB, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+
+	raw, err := os.ReadFile(baseDB)
+	if err != nil {
+		t.Fatalf("read baseDB: %v", err)
+	}
+
+	// Legacy format-3 DB: drop trips.max_stop_sequence so hasMaxStopSeq is false.
+	legacyDB := filepath.Join(dir, "format3.db")
+	if err := os.WriteFile(legacyDB, raw, 0600); err != nil {
+		t.Fatalf("write legacyDB: %v", err)
+	}
+	wdb, err := sql.Open("sqlite", legacyDB)
+	if err != nil {
+		t.Fatalf("open legacyDB: %v", err)
+	}
+	if _, err := wdb.Exec(`ALTER TABLE trips DROP COLUMN max_stop_sequence`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop max_stop_sequence: %v", err)
+	}
+	wdb.Close()
+
+	// Zeroed max_stop_sequence DB: column exists, all values are 0 -> triggers fallback.
+	zeroDB := filepath.Join(dir, "zero_maxseq.db")
+	if err := os.WriteFile(zeroDB, raw, 0600); err != nil {
+		t.Fatalf("write zeroDB: %v", err)
+	}
+	zdb, err := sql.Open("sqlite", zeroDB)
+	if err != nil {
+		t.Fatalf("open zeroDB: %v", err)
+	}
+	if _, err := zdb.Exec(`UPDATE trips SET max_stop_sequence = 0`); err != nil {
+		zdb.Close()
+		t.Fatalf("zero max_stop_sequence: %v", err)
+	}
+	zdb.Close()
+
+	openTT := func(p string) *rtTimetable {
+		tt, err := openRtTimetable(p)
+		if err != nil || tt == nil {
+			t.Fatalf("openRtTimetable(%s): %v", p, err)
+		}
+		t.Cleanup(func() { _ = tt.db.Close() })
+		return tt
+	}
+
+	ttFormat5 := openTT(baseDB)
+	ttLegacy := openTT(legacyDB)
+	ttZero := openTT(zeroDB)
+
+	if !ttFormat5.hasMaxStopSeq(ctx) {
+		t.Fatal("expected format-5 DB to have hasMaxStopSeq=true")
+	}
+	if ttLegacy.hasMaxStopSeq(ctx) {
+		t.Fatal("expected legacy format-3 DB to have hasMaxStopSeq=false")
+	}
+	if !ttZero.hasMaxStopSeq(ctx) {
+		t.Fatal("expected zeroed DB to have hasMaxStopSeq=true")
+	}
+
+	gotFormat5, err := ttFormat5.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("format-5 lineProfiles: %v", err)
+	}
+	if len(gotFormat5) != 12 {
+		t.Fatalf("format-5 profiles = %d, want 12", len(gotFormat5))
+	}
+
+	gotLegacy, err := ttLegacy.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("legacy lineProfiles: %v", err)
+	}
+	if !reflect.DeepEqual(gotFormat5, gotLegacy) {
+		t.Fatalf("format-5 vs legacy format-3 lineProfiles mismatch")
+	}
+
+	gotZero, err := ttZero.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("zeroed max_stop_sequence lineProfiles: %v", err)
+	}
+	if !reflect.DeepEqual(gotFormat5, gotZero) {
+		t.Fatalf("format-5 vs zeroed max_stop_sequence lineProfiles mismatch")
+	}
+}
+
+func TestLineProfilesQueryCount(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(dir, "multi.db")
+	// 30 routes x 2 directions = 60 winning trips; unbatched would run 2*60+1 = 121+ queries.
+	writeTestZip(t, zipPath, buildMultiRouteLineProfileFeed(30, 3, 5))
+	if err := importGTFS("test_op", zipPath, dbPath, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+
+	tt, qCount := wrapCountingTimetable(t, dbPath)
+
+	// Cold call: 2 PRAGMAs (hasMaxStopSeq, hasStopCodes) + 1 trips query + 1 tripStopsBatch + 1 shapePointsBatch = 5.
+	profs, err := tt.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles (cold): %v", err)
+	}
+	if len(profs) != 30 {
+		t.Fatalf("profiles = %d, want 30", len(profs))
+	}
+	if got := qCount.Load(); got > 5 {
+		t.Errorf("cold lineProfiles ran %d SQLite queries, want <= 5", got)
+	}
+
+	// Warm call (PRAGMAs cached): 1 trips query + 1 tripStopsBatch + 1 shapePointsBatch = 3.
+	qCount.Store(0)
+	profsWarm, err := tt.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles (warm): %v", err)
+	}
+	if !reflect.DeepEqual(profs, profsWarm) {
+		t.Fatalf("cold vs warm lineProfiles mismatch")
+	}
+	if got := qCount.Load(); got > 3 {
+		t.Errorf("warm lineProfiles ran %d SQLite queries, want <= 3", got)
+	}
+
+	// Verify chunking across the 500-ID boundary: 260 routes x 2 directions = 520 trips (> 500).
+	zipBig := filepath.Join(dir, "big.zip")
+	dbBig := filepath.Join(dir, "big.db")
+	writeTestZip(t, zipBig, buildMultiRouteLineProfileFeed(260, 1, 3))
+	if err := importGTFS("test_op", zipBig, dbBig, nil, ""); err != nil {
+		t.Fatalf("importGTFS big: %v", err)
+	}
+	ttBig, qBig := wrapCountingTimetable(t, dbBig)
+	_ = ttBig.hasMaxStopSeq(ctx)
+	_ = ttBig.hasStopCodes(ctx)
+	qBig.Store(0)
+	bigProfs, err := ttBig.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles (520 trips): %v", err)
+	}
+	if len(bigProfs) != 260 {
+		t.Fatalf("big profiles = %d, want 260", len(bigProfs))
+	}
+	// 1 trips query + 2 tripStopsBatch chunks (520 > 500) + 1 shapePointsBatch chunk = 4 queries.
+	if got := qBig.Load(); got > 5 {
+		t.Errorf("520-trip lineProfiles ran %d SQLite queries, want <= 5", got)
+	}
+}
+
+func BenchmarkLineProfiles(b *testing.B) {
+	ctx := context.Background()
+	dir := b.TempDir()
+	zipPath := filepath.Join(dir, "bench.zip")
+	dbPath := filepath.Join(dir, "bench.db")
+	writeTestZip(b, zipPath, buildMultiRouteLineProfileFeed(150, 4, 15))
+	if err := importGTFS("bench_op", zipPath, dbPath, nil, ""); err != nil {
+		b.Fatalf("importGTFS: %v", err)
+	}
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		b.Fatalf("openRtTimetable: %v", err)
+	}
+	b.Cleanup(func() { _ = tt.db.Close() })
+	// Warm PRAGMA caches outside the timed loop.
+	_ = tt.hasMaxStopSeq(ctx)
+	_ = tt.hasStopCodes(ctx)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		profs, err := tt.lineProfiles(ctx)
+		if err != nil {
+			b.Fatalf("lineProfiles: %v", err)
+		}
+		if len(profs) != 150 {
+			b.Fatalf("profiles = %d, want 150", len(profs))
+		}
 	}
 }
