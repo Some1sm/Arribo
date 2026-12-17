@@ -586,6 +586,47 @@ class NetworkMap extends TransitMap {
     return this._themeTokens;
   }
 
+  /** Re-syncs Canvas vehicle marker rings and status dots whenever dark/light
+   *  theme toggles so markers never stay stuck with the previous theme's ring. */
+  setTheme(theme) {
+    super.setTheme(theme);
+    this._themeTokens = null;
+    if (!this.map) return;
+    const { ring, liveDot, estDot, neutral } = this.themeTokens();
+    for (const entry of this.busMarkersMap.values()) {
+      const dotColor = (entry.isGhost || entry.isEst) ? estDot : liveDot;
+      entry.marker?.setStyle?.({
+        color: ring,
+        _ringColor: ring,
+        _dotColor: dotColor
+      });
+      entry.ring = ring;
+    }
+    for (const entry of this.movMarkers.values()) {
+      const dotColor = entry.isLiveGps ? liveDot : estDot;
+      entry.marker?.setStyle?.({
+        color: ring,
+        _ringColor: ring,
+        _dotColor: dotColor
+      });
+      entry.ring = ring;
+    }
+    for (const entry of this.trainMarkers.values()) {
+      const stale = Boolean(entry.stale);
+      const pinBg = stale ? ring : (entry.lineColor || neutral);
+      const dotColor = stale ? neutral : (entry.data?.isEstimated ? estDot : liveDot);
+      entry.marker?.setStyle?.({
+        color: stale ? neutral : ring,
+        fillColor: pinBg,
+        _ringColor: ring,
+        _dotColor: dotColor
+      });
+      entry.ring = ring;
+    }
+    if (this.vehicleCanvas?._ctx && typeof this.vehicleCanvas._redraw === 'function') this.vehicleCanvas._redraw();
+    if (this.busCanvas?._ctx && typeof this.busCanvas._redraw === 'function') this.busCanvas._redraw();
+  }
+
   renderTrains() {
     if (!this.map || !this.trainLayer) return;
     const trains = this.trainFeed ? this.trainFeed.trains.slice(0, MAX_TRAIN_MARKERS) : [];
@@ -1186,10 +1227,8 @@ class NetworkMap extends TransitMap {
       const bearingAngle = Math.round(reportedBearing !== null ? reportedBearing : (roadBearing !== null ? roadBearing : 0));
       const isHeadingWest = bearingAngle > 180 && bearingAngle < 360;
 
-      const pinBg = isGhost ? ring : (geom.color || neutral);
-      const pinInk = isGhost
-        ? estDot
-        : (window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pinBg) : ring);
+      const pinBg = geom.color || neutral;
+      const pinInk = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pinBg) : ring;
       const dotColor = (isGhost || isEst) ? estDot : liveDot;
       const popupOpts = {
         isGhost,
@@ -1215,21 +1254,22 @@ class NetworkMap extends TransitMap {
         if (bus.isTerminalLayover) {
           existing.marker.setLatLng([snapped.lat, snapped.lon]);
         }
-        if (existing.isGhost !== isGhost || existing.isEst !== isEst || existing.pinBg !== pinBg) {
+        if (existing.isGhost !== isGhost || existing.isEst !== isEst || existing.pinBg !== pinBg || existing.ring !== ring) {
           existing.marker.setStyle({
-            color: isGhost ? estDot : ring,
+            color: ring,
             fillColor: pinBg,
-            fillOpacity: isGhost ? 0.85 : 0.96,
-            dashArray: isGhost ? '3 3' : null,
+            fillOpacity: isGhost ? 0.82 : 0.96,
+            dashArray: null,
             _ink: pinInk,
             _dotColor: dotColor,
             _ringColor: ring,
-            _stale: isGhost,
+            _stale: false,
             _label: code
           });
           existing.isGhost = isGhost;
           existing.isEst = isEst;
           existing.pinBg = pinBg;
+          existing.ring = ring;
         }
         if (existing.marker.isPopupOpen()) {
           existing.marker.setPopupContent(this.buildBusPopupHtml(bus, popupOpts));
@@ -1245,6 +1285,7 @@ class NetworkMap extends TransitMap {
         isGhost,
         isEst,
         pinBg,
+        ring,
         targetLat: snapped.lat,
         targetLon: snapped.lon,
         _segIdx: followRoute ? (snapped.index ?? -1) : -1,
@@ -1266,17 +1307,17 @@ class NetworkMap extends TransitMap {
       const marker = L.circleMarker([snapped.lat, snapped.lon], {
         renderer: this.busCanvas,
         radius,
-        color: isGhost ? estDot : ring,
+        color: ring,
         weight: 2,
         opacity: 0.95,
         fillColor: pinBg,
-        fillOpacity: isGhost ? 0.85 : 0.96,
-        dashArray: isGhost ? '3 3' : null,
+        fillOpacity: isGhost ? 0.82 : 0.96,
+        dashArray: null,
         _shape: 'bus',
         _ink: pinInk,
         _dotColor: dotColor,
         _ringColor: ring,
-        _stale: isGhost,
+        _stale: false,
         _label: code
       });
       // A filtered-out line keeps its buses in busMarkersMap — they are still
