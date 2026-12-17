@@ -617,6 +617,7 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.remove('is-landing-view', 'is-map-explore');
+    this.setLandingForegroundInert(false);
 
     // The landing map is now off-screen; stop its poll and drop it out of the
     // animation loop so only the single-line map is doing per-frame work.
@@ -7440,6 +7441,26 @@ class TransitApp {
    * (.is-pseudo-fullscreen). Esc leaves either. Leaflet is told the size
    * changed after every switch.
    */
+  setLandingForegroundInert(isInert, focusTarget = null) {
+    const inert = Boolean(isInert);
+    const containers = [
+      document.querySelector('#view-landing .landing-hero-card') || document.querySelector('.landing-hero-card'),
+      document.getElementById('landing-discovery-sheet') || document.querySelector('.landing-discovery-sheet'),
+      document.querySelector('.app-footer'),
+    ].filter(Boolean);
+    const activeEl = document.activeElement;
+    let focusTrapped = false;
+    for (const el of containers) {
+      if (inert && activeEl && typeof el.contains === 'function' && el.contains(activeEl)) {
+        focusTrapped = true;
+      }
+      el.inert = inert;
+    }
+    if (inert && focusTrapped && focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus();
+    }
+  }
+
   setupNetworkMapFullscreen() {
     const btn = document.getElementById('network-map-fullscreen');
     const frame = btn?.closest('.network-map-frame');
@@ -7476,6 +7497,7 @@ class TransitApp {
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
       document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
+      this.setLandingForegroundInert(isDesktopBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
       syncWheelZoom();
       requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
     };
@@ -7491,6 +7513,7 @@ class TransitApp {
           try { await document.exitFullscreen(); } catch { /* already left */ }
         }
         leavePseudo();
+        document.body?.classList?.remove('is-map-explore');
       } else if (native) {
         // Some browsers refuse, or never settle the request (embedded views
         // without fullscreen permission): if the frame is not full screen
@@ -7522,7 +7545,17 @@ class TransitApp {
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(min-width: 960px)');
       if (typeof mq?.addEventListener === 'function') {
-        mq.addEventListener('change', sync);
+        mq.addEventListener('change', () => {
+          if (!isDesktopBg()) {
+            document.body?.classList?.remove('is-map-explore');
+          } else {
+            if (document.fullscreenElement === frame && typeof document.exitFullscreen === 'function') {
+              document.exitFullscreen().catch(() => {});
+            }
+            leavePseudo();
+          }
+          sync();
+        });
       }
     }
     sync();
