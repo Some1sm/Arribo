@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -1503,6 +1504,590 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 		resDrop := movStopDepartures(context.Background(), rtLineStop{ID: "7102", Name: "Barcelona Nord"}, "C-10", "0", now)
 		if len(resDrop.Arr("departures")) != 0 {
 			t.Fatalf("expected 0 departures at drop-off-only terminus, got %s", toJSON(resDrop))
+		}
+	})
+}
+
+func makeSyntheticMovGencat(lineCode string, movLineID, movStopA, movStopB int, depHHMMSS []string) *gcData {
+	g := &gcData{
+		Lines: []gcLine{{
+			Code:     lineCode,
+			GtfsCode: lineCode,
+			Name:     "Synthetic " + lineCode,
+			Directions: []gcDir{{
+				DirectionID: 0,
+				Headsign:    "Barcelona",
+				Stops: []gcStop{
+					{ID: "GTFS_A", Code: fmt.Sprintf("%d", movStopA), Name: "Origin A", Lat: 41.5400, Lon: 2.4400},
+					{ID: "GTFS_B", Code: fmt.Sprintf("%d", movStopB), Name: "Mid B", Lat: 41.5300, Lon: 2.4300},
+					{ID: "GTFS_C", Code: "9990", Name: "Terminus C", Lat: 41.5100, Lon: 2.4100},
+				},
+				Patterns: []gcPattern{{Trips: len(depHHMMSS), Stops: []int{0, 1, 2}}},
+				Trips:    make([]gcTrip, 0, len(depHHMMSS)),
+			}},
+		}},
+		Services: map[string]gcService{
+			"1": {Days: [7]int{1, 1, 1, 1, 1, 1, 1}, Start: "20260101", End: "20271231"},
+		},
+	}
+	g.Crosswalk.LineIds = map[string]int{lineCode: movLineID}
+	g.Crosswalk.Stops = map[string]struct {
+		Gtfs string `json:"gtfs"`
+		Code string `json:"code"`
+	}{
+		fmt.Sprintf("%d", movStopA): {Gtfs: "GTFS_A", Code: fmt.Sprintf("%d", movStopA)},
+		fmt.Sprintf("%d", movStopB): {Gtfs: "GTFS_B", Code: fmt.Sprintf("%d", movStopB)},
+	}
+	for _, ts := range depHHMMSS {
+		g.Lines[0].Directions[0].Trips = append(g.Lines[0].Directions[0].Trips, gcTrip{
+			Service: json.Number("1"),
+			Pattern: 0,
+			Times:   []string{ts, ts, "23:59:00"},
+		})
+	}
+	g.index()
+	return g
+}
+
+func TestMovLineBusesAttributionAndFormatting(t *testing.T) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+		gcLoaded = prevGC
+	})
+	gcLoaded = nil
+
+	now := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+
+	// Nil movLive -> empty slice.
+	movLive.Store(nil)
+	if got := movLineBuses("C-10", "both", now); len(got) != 0 {
+		t.Fatalf("nil movLive: got %d buses, want 0", len(got))
+	}
+
+	// Non-nil poller with nil snap -> empty slice.
+	pEmpty := &movPoller{}
+	movLive.Store(pEmpty)
+	if got := movLineBuses("C-10", "both", now); len(got) != 0 {
+		t.Fatalf("nil snap: got %d buses, want 0", len(got))
+	}
+
+	rtC10Dir0 := movRoute{
+		LineID: 53, Trayecto: 1, Dest: "BARCELONA",
+		Stops: []movStop{
+			{ID: 7100, Name: "Mataró", Lat: 41.5400, Lon: 2.4400, Km: 0.0},
+			{ID: 7101, Name: "Premià", Lat: 41.4900, Lon: 2.3600, Km: 10.0},
+			{ID: 7102, Name: "Barcelona", Lat: 41.4400, Lon: 2.2500, Km: 20.0},
+		},
+	}
+	rtC10Dir1 := movRoute{
+		LineID: 53, Trayecto: 2, Dest: "MATARÓ",
+		Stops: []movStop{
+			{ID: 7102, Name: "Barcelona", Lat: 41.4400, Lon: 2.2500, Km: 0.0},
+			{ID: 7101, Name: "Premià", Lat: 41.4900, Lon: 2.3600, Km: 10.0},
+			{ID: 7100, Name: "Mataró", Lat: 41.5400, Lon: 2.4400, Km: 20.0},
+		},
+	}
+	rtC30Dir0 := movRoute{
+		LineID: 59, Trayecto: 1, Dest: "VILASSAR",
+		Stops: []movStop{
+			{ID: 8100, Name: "Mataró", Lat: 41.5400, Lon: 2.4400, Km: 0.0},
+			{ID: 8101, Name: "Vilassar", Lat: 41.5000, Lon: 2.3900, Km: 6.0},
+		},
+	}
+	static := &movStatic{
+		FetchedAt: now,
+		Lines: map[int]movLine{
+			53: {ID: 53, Code: "C-10"},
+			59: {ID: 59, Code: "C-30"},
+		},
+		Routes: map[int][]movRoute{
+			53: {rtC10Dir0, rtC10Dir1},
+			59: {rtC30Dir0},
+		},
+	}
+
+	// Set up poller with predictions for C-10 dir1 (estimated moventis.es bus) and C-30 (to test lineCode skip).
+	p := &movPoller{
+		lineIDs: []int{53, 59},
+		preds: map[[3]int]movPrediction{
+			{53, 2, 7100}: {LineID: 53, Trayecto: 2, StopID: 7100, EtaSec: []float64{300}, At: now},
+			{59, 1, 8101}: {LineID: 59, Trayecto: 1, StopID: 8101, EtaSec: []float64{180}, At: now},
+		},
+	}
+	p.snap.Store(&movSnapshot{Lines: []int{53, 59}, Static: static, Preds: p.preds})
+	movLive.Store(p)
+
+	latLive, lonLive, _ := movAt(rtC10Dir0, 4.0)
+	latExtrap, lonExtrap, _ := movAt(rtC10Dir0, 14.0)
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			"c10": {
+				// Measured GPS bus whose VehID has trailing line code " C-10" to verify suffix stripping.
+				{Line: "C-10", Dir: 1, Lat: latLive, Lon: lonLive, VehID: "1102 C-10", ObservedAt: now, SpeedKmh: 30},
+				// Extrapolated GPS bus (observed 3m ago, > ambVehMaxAge but <= ambVehCarryMax).
+				{Line: "C-10", Dir: 1, Lat: latExtrap, Lon: lonExtrap, VehID: "1103c-10", ObservedAt: now.Add(-3 * time.Minute), MoveAt: now.Add(-3 * time.Minute), SpeedKmh: 28},
+			},
+		},
+	})
+	ambVehLive.Store(ap)
+
+	// Query both directions of C-10: should return 3 buses (1 measured GPS, 1 extrapolated GPS, 1 moventis.es estimated) and skip C-30.
+	allBuses := movLineBuses("C-10", "both", now)
+	if len(allBuses) != 3 {
+		t.Fatalf("movLineBuses(C-10, both): want 3 buses, got %d: %s", len(allBuses), toJSON(allBuses))
+	}
+
+	bySource := map[string]*Obj{}
+	for _, raw := range allBuses {
+		o := raw.(*Obj)
+		if jsString(o.Get("lineId")) != movAgencyID+":C-10" {
+			t.Fatalf("unexpected lineId: %v", o.Get("lineId"))
+		}
+		if truthy(o.Get("isGhostVehicle")) {
+			t.Fatalf("isGhostVehicle must be false: %s", toJSON(o))
+		}
+		bySource[jsString(o.Get("positionSource"))] = o
+	}
+
+	// Table-driven verification of all three attribution/badge/formatting branches.
+	cases := []struct {
+		src           string
+		wantRef       string
+		wantDir       string
+		wantBadge     string
+		wantFormatted string
+		wantAgency    string
+		wantAttr      string
+	}{
+		{
+			src:           "operator_gps",
+			wantRef:       "1102",
+			wantDir:       "0",
+			wantBadge:     "Posició GPS",
+			wantFormatted: "Posició en temps real",
+			wantAgency:    ambOperator.Name,
+			wantAttr:      ambAttribution,
+		},
+		{
+			src:           "gps_extrapolated",
+			wantRef:       "1103",
+			wantDir:       "0",
+			wantBadge:     "Posició estimada (GPS)",
+			wantFormatted: "Posició estimada (últim GPS)",
+			wantAgency:    movOperator.Name,
+			wantAttr:      movAttributionText(),
+		},
+		{
+			src:           "stop_predictions",
+			wantRef:       "",
+			wantDir:       "1",
+			wantBadge:     "Posició estimada",
+			wantFormatted: "Posició estimada",
+			wantAgency:    movOperator.Name,
+			wantAttr:      movAttributionText(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.src, func(t *testing.T) {
+			o := bySource[tc.src]
+			if o == nil {
+				t.Fatalf("missing bus for positionSource=%q in %s", tc.src, toJSON(allBuses))
+			}
+			if tc.wantRef == "" {
+				if o.Has("vehicleRef") && o.Get("vehicleRef") != nil {
+					t.Errorf("vehicleRef = %v, want absent/nil", o.Get("vehicleRef"))
+				}
+			} else if got := jsString(o.Get("vehicleRef")); got != tc.wantRef {
+				t.Errorf("vehicleRef = %q, want %q", got, tc.wantRef)
+			}
+			if got := jsString(o.Get("direction")); got != tc.wantDir {
+				t.Errorf("direction = %q, want %q", got, tc.wantDir)
+			}
+			if got := jsString(o.Get("delayStatus")); got != "unknown" {
+				t.Errorf("delayStatus = %q, want unknown", got)
+			}
+			if o.Get("delayMinutes") != nil {
+				t.Errorf("delayMinutes = %v, want nil", o.Get("delayMinutes"))
+			}
+			if got := jsString(o.Get("delayBadgeText")); got != tc.wantBadge {
+				t.Errorf("delayBadgeText = %q, want %q", got, tc.wantBadge)
+			}
+			if got := jsString(o.Get("delayFormatted")); got != tc.wantFormatted {
+				t.Errorf("delayFormatted = %q, want %q", got, tc.wantFormatted)
+			}
+			if got := jsString(o.Get("agency")); got != tc.wantAgency {
+				t.Errorf("agency = %q, want %q", got, tc.wantAgency)
+			}
+			if got := jsString(o.Get("attribution")); got != tc.wantAttr {
+				t.Errorf("attribution = %q, want %q", got, tc.wantAttr)
+			}
+		})
+	}
+
+	// Direction filter: direction="1" returns only the dir 1 moventis.es estimated bus (filters out dir 0 buses).
+	dir1Only := movLineBuses("C-10", "1", now)
+	if len(dir1Only) != 1 || jsString(dir1Only[0].(*Obj).Get("direction")) != "1" {
+		t.Fatalf("movLineBuses(C-10, 1): want 1 dir-1 bus, got %s", toJSON(dir1Only))
+	}
+
+	// Verify cloneMovStopETAs empty slice and non-nil Accessible deep copy.
+	if got := cloneMovStopETAs(nil); got != nil {
+		t.Fatalf("cloneMovStopETAs(nil) = %v, want nil", got)
+	}
+	accTrue := true
+	cloned := cloneMovStopETAs([]movStopETA{{LineID: 53, EtaSec: []float64{60}, Accessible: []*bool{&accTrue, nil}}})
+	accTrue = false
+	if len(cloned) != 1 || len(cloned[0].Accessible) != 2 || cloned[0].Accessible[0] == nil || !*cloned[0].Accessible[0] || cloned[0].Accessible[1] != nil {
+		t.Fatalf("cloneMovStopETAs did not deep-copy Accessible: %+v", cloned)
+	}
+}
+
+func TestMovMatchRouteSchedTimeInferAndDelayEdgeCases(t *testing.T) {
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	t.Cleanup(func() { gcLoaded = prevGC })
+
+	t.Run("movMatchRoute_edge_cases", func(t *testing.T) {
+		routes := []movRoute{
+			{LineID: 53, Trayecto: 1, Dest: ""},
+			{LineID: 53, Trayecto: 2, Dest: "BCN"},
+			{LineID: 53, Trayecto: 3, Dest: "MATARÓ"},
+		}
+		// Empty destination -> default "0".
+		if dir, label := movMatchRoute(routes, ""); dir != "0" || label != "" {
+			t.Errorf("empty dest: got (%q, %q), want (0, \"\")", dir, label)
+		}
+		// "ORIGIN - DEST" where destSide ("DESCONEGUT") misses but full string contains "BCN" -> fallback hits full dest.
+		if dir, _ := movMatchRoute(routes, "BCN - DESCONEGUT"); dir != "1" {
+			t.Errorf("full-string fallback: got dir=%q, want 1", dir)
+		}
+		// Completely unmatched destination -> returns ("0", movCleanDest(dest, nil)).
+		if dir, label := movMatchRoute(routes, "SABADELL"); dir != "0" || label != "Sabadell" {
+			t.Errorf("unmatched dest: got (%q, %q), want (0, Sabadell)", dir, label)
+		}
+	})
+
+	t.Run("movSchedTime_rollover_and_window", func(t *testing.T) {
+		lateNight := time.Date(2026, 12, 16, 23, 50, 0, 0, madrid)
+		// Invalid HH:MM format.
+		if _, ok := movSchedTime("invalid", lateNight); ok {
+			t.Errorf("expected invalid string to fail")
+		}
+		// Midnight rollover: 00:15 is 25m after 23:50 on the next day.
+		got, ok := movSchedTime("00:15", lateNight)
+		want := time.Date(2026, 12, 17, 0, 15, 0, 0, madrid)
+		if !ok || !got.Equal(want) {
+			t.Errorf("midnight rollover: got (%v, %v), want (%v, true)", got, ok, want)
+		}
+		// Out of window (> 180m ahead and < -2m behind).
+		if _, ok := movSchedTime("03:30", lateNight); ok {
+			t.Errorf("expected >180m ahead to return false")
+		}
+		if _, ok := movSchedTime("23:40", lateNight); ok {
+			t.Errorf("expected <-2m behind to return false")
+		}
+	})
+
+	t.Run("movInferPriorSched_guards", func(t *testing.T) {
+		now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+		// Unparseable + out-of-window (< -2m and > 6h) leaves < 2 valid times -> false.
+		if _, ok := movInferPriorSched([]string{"bad", "11:50", "19:00", "12:30"}, now.Add(5*time.Minute), now); ok {
+			t.Errorf("expected <2 valid times to fail")
+		}
+		// Duplicate times collapse to < 2 unique -> false.
+		if _, ok := movInferPriorSched([]string{"12:30", "12:30"}, now.Add(5*time.Minute), now); ok {
+			t.Errorf("expected duplicate times to fail")
+		}
+		// Headway < 10m -> false; headway > 185m -> false.
+		if _, ok := movInferPriorSched([]string{"12:30", "12:35"}, now.Add(5*time.Minute), now); ok {
+			t.Errorf("expected headway < 10m to fail")
+		}
+		if _, ok := movInferPriorSched([]string{"12:30", "15:40"}, now.Add(5*time.Minute), now); ok {
+			t.Errorf("expected headway > 185m to fail")
+		}
+		// expected not before t0 - movDelayMaxEarly -> false.
+		if _, ok := movInferPriorSched([]string{"12:30", "13:00"}, time.Date(2026, 12, 16, 12, 28, 0, 0, madrid), now); ok {
+			t.Errorf("expected expected >= t0-movDelayMaxEarly to fail")
+		}
+		// prev after now (t0=12:40, t1=13:00 -> h=20m, prev=12:20 > 12:00) -> false.
+		if _, ok := movInferPriorSched([]string{"12:40", "13:00"}, now.Add(5*time.Minute), now); ok {
+			t.Errorf("expected prev > now to fail")
+		}
+		// delay < 1m (t0=12:20, t1=12:50 -> prev=11:50, expected=11:50:30 -> delay=30s < 1m) -> false.
+		if _, ok := movInferPriorSched([]string{"12:20", "12:50"}, time.Date(2026, 12, 16, 11, 50, 30, 0, madrid), now); ok {
+			t.Errorf("expected delay < 1m to fail")
+		}
+		// delay > movStopMatchLate (t0=12:10, t1=13:10 -> prev=11:10, expected=12:00 -> delay=50m > 45m) -> false.
+		if _, ok := movInferPriorSched([]string{"12:10", "13:10"}, now, now); ok {
+			t.Errorf("expected delay > movStopMatchLate to fail")
+		}
+		// Midnight rollover in movInferPriorSched: now=23:50, sched=["00:10", "00:40"] -> prev=23:40, expected=23:55 -> +15m.
+		lateNow := time.Date(2026, 12, 16, 23, 50, 0, 0, madrid)
+		prev, ok := movInferPriorSched([]string{"00:10", "00:40"}, lateNow.Add(5*time.Minute), lateNow)
+		wantPrev := time.Date(2026, 12, 16, 23, 40, 0, 0, madrid)
+		if !ok || !prev.Equal(wantPrev) {
+			t.Errorf("midnight rollover infer: got (%v, %v), want (%v, true)", prev, ok, wantPrev)
+		}
+	})
+
+	t.Run("movEstimateDelay_gencat_gtfs_lookup", func(t *testing.T) {
+		now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+		routes := []movRoute{{
+			LineID: 53, Trayecto: 1, Dest: "BARCELONA",
+			Stops: []movStop{
+				{ID: 7100, Name: "Origin A", Lat: 41.5400, Lon: 2.4400, Km: 0},
+				{ID: 7101, Name: "Mid B", Lat: 41.5300, Lon: 2.4300, Km: 2},
+			},
+		}}
+		gcLoaded = makeSyntheticMovGencat("C-10", 53, 7100, 7101, []string{"10:05:00", "10:50:00"})
+		expected := time.Date(2026, 12, 16, 10, 12, 0, 0, madrid) // +7 min late vs 10:05
+		matched, hasMatch, schedTime, aimedIso, delayMins, delayStatus, _, delaySource := movEstimateDelay(nil, 53, 7101, "0", routes, expected, now, nil)
+		if !hasMatch || matched.IsZero() {
+			t.Fatalf("expected gencat GTFS delay match, got hasMatch=%v", hasMatch)
+		}
+		if schedTime != "10:05" || aimedIso == nil || jsNumber(delayMins) != 7 || delayStatus != "delayed" || delaySource != "timetable" {
+			t.Fatalf("unexpected gencat delay result: sched=%v aimed=%v mins=%v status=%s src=%s", schedTime, aimedIso, delayMins, delayStatus, delaySource)
+		}
+	})
+
+	t.Run("movSnapshotPreds_fallback", func(t *testing.T) {
+		snapPreds := map[[3]int]movPrediction{
+			{53, 1, 7100}: {LineID: 53, Trayecto: 1, StopID: 7100, EtaSec: []float64{120}},
+		}
+		if got := movSnapshotPreds(nil, &movSnapshot{Preds: snapPreds}); len(got) != 1 || got[[3]int{53, 1, 7100}].EtaSec[0] != 120 {
+			t.Fatalf("nil poller with snap: got %+v", got)
+		}
+		if got := movSnapshotPreds(nil, nil); got != nil {
+			t.Fatalf("nil poller and nil snap: got %+v, want nil", got)
+		}
+	})
+}
+
+func TestMovStopDeparturesFallbacksAndAmbGpsEdgeCases(t *testing.T) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+		gcLoaded = prevGC
+	})
+	resetMovOnDemandCache(t)
+
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	rtDir0 := movRoute{
+		LineID: 53, Trayecto: 1, Dest: "BARCELONA",
+		Stops: []movStop{
+			{ID: 7100, Name: "Origin A", Lat: 41.5400, Lon: 2.4400, Km: 0.0},
+			{ID: 7101, Name: "Mid B", Lat: 41.5300, Lon: 2.4300, Km: 2.0},
+			{ID: 7102, Name: "Terminus C", Lat: 41.5100, Lon: 2.4100, Km: 5.0, SubeBaja: movSubeBajaAlightOnly},
+		},
+	}
+	rtDir1 := movRoute{
+		LineID: 53, Trayecto: 2, Dest: "MATARÓ",
+		Stops: []movStop{
+			{ID: 7102, Name: "Terminus C", Lat: 41.5100, Lon: 2.4100, Km: 0.0},
+			{ID: 7101, Name: "Mid B", Lat: 41.5300, Lon: 2.4300, Km: 3.0},
+			{ID: 7100, Name: "Origin A", Lat: 41.5400, Lon: 2.4400, Km: 5.0},
+		},
+	}
+	routes := []movRoute{rtDir0, rtDir1}
+
+	newOfflinePoller := func(static *movStatic, preds map[[3]int]movPrediction) *movPoller {
+		p := &movPoller{
+			lineIDs: []int{59, 53},
+			dir:     t.TempDir(),
+			baseURL: "http://127.0.0.1:1",
+			client: &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return movResp(http.StatusInternalServerError, "", nil), nil
+			})},
+			guard:          newUpstreamBackoff(),
+			sched:          newMovSchedStore(t.TempDir()),
+			preds:          preds,
+			throttledUntil: time.Now().Add(time.Minute),
+		}
+		p.snap.Store(&movSnapshot{Lines: []int{59, 53}, Static: static, Preds: preds})
+		return p
+	}
+
+	static := &movStatic{
+		FetchedAt: now,
+		Lines: map[int]movLine{
+			59: {ID: 59, Code: "C-30"},
+			53: {ID: 53, Code: "C-10"},
+		},
+		Routes: map[int][]movRoute{
+			59: {{LineID: 59, Trayecto: 1, Dest: "OTHER", Stops: []movStop{{ID: 8888, Name: "Other", Km: 0}}}},
+			53: routes,
+		},
+	}
+
+	t.Run("gencat_timetable_fallback_boardable_vs_drop_only", func(t *testing.T) {
+		ambVehLive.Store(nil)
+		gcLoaded = makeSyntheticMovGencat("C-10", 53, 7100, 7101, []string{"10:15:00", "11:00:00"})
+		p := newOfflinePoller(static, map[[3]int]movPrediction{})
+		movLive.Store(p)
+
+		// Unknown stop ID on C-10 -> empty departures.
+		resUnknown := movStopDepartures(context.Background(), rtLineStop{ID: "999999", Name: "Unknown"}, "C-10", "0", now)
+		if len(resUnknown.Arr("departures")) != 0 {
+			t.Fatalf("expected 0 departures for unknown stop, got %s", toJSON(resUnknown))
+		}
+
+		// Boardable stop 7101 in dir "0" gets Generalitat theoretical departures and clears note.
+		resBoard := movStopDepartures(context.Background(), rtLineStop{ID: "7101", Name: "Mid B"}, "C-10", "0", now)
+		deps := resBoard.Arr("departures")
+		if len(deps) != 2 {
+			t.Fatalf("expected 2 gencat fallback departures at boardable stop 7101, got %d: %s", len(deps), toJSON(resBoard))
+		}
+		if resBoard.Get("note") != nil {
+			t.Fatalf("expected note=nil when gencat fallback supplies departures, got %v", resBoard.Get("note"))
+		}
+		if !truthy(deps[0].(*Obj).Get("isTheoretical")) || jsString(deps[0].(*Obj).Get("departureTime")) != "10:15" {
+			t.Fatalf("unexpected first gencat dep: %s", toJSON(deps[0]))
+		}
+
+		// Drop-off-only terminus 7102 in dir "0" suppresses Generalitat fallback.
+		resDrop := movStopDepartures(context.Background(), rtLineStop{ID: "7102", Name: "Terminus C"}, "C-10", "0", now)
+		if len(resDrop.Arr("departures")) != 0 {
+			t.Fatalf("expected 0 departures at drop-off-only terminus 7102, got %s", toJSON(resDrop))
+		}
+	})
+
+	t.Run("amb_gps_fallback_and_turnaround_delay_annotation", func(t *testing.T) {
+		gcLoaded = nil
+		p := newOfflinePoller(static, map[[3]int]movPrediction{})
+		// Record scheduled return departure at 10:05 on dir "1" (from Terminus C 7102 -> Mataró).
+		p.sched.record(7102, []movStopETA{{LineID: 53, Dest: "MATARÓ", Sched: []string{"10:05"}}}, now)
+		movLive.Store(p)
+
+		// Place an AMB GPS bus on dir 0 (Trayecto 1) at km 1.0 heading to Terminus C (km 5.0).
+		// At 30 km/h (default speed), remaining 4.0 km -> ~8 min to terminus (10:08) + 2 min dwell = 10:10 -> +5 min turnaround delay on 10:05!
+		latBus, lonBus, _ := movAt(rtDir0, 1.0)
+		ap := &ambVehPoller{}
+		ap.snap.Store(&ambVehSnapshot{
+			At: now,
+			ByLine: map[string][]ambVeh{
+				"c10": {{Line: "C-10", Dir: 1, Lat: latBus, Lon: lonBus, VehID: "1108", ObservedAt: now, SpeedKmh: 30}},
+			},
+		})
+		ambVehLive.Store(ap)
+
+		// 1. At Mid B (7101) in dir "0": AMB GPS fallback injects a live amb_gps departure.
+		resGps := movStopDepartures(context.Background(), rtLineStop{ID: "7101", Name: "Mid B"}, "C-10", "0", now)
+		gpsDeps := resGps.Arr("departures")
+		if len(gpsDeps) != 1 || jsString(gpsDeps[0].(*Obj).Get("etaSource")) != "amb_gps" || resGps.Get("note") != nil {
+			t.Fatalf("expected 1 amb_gps departure with cleared note, got %s", toJSON(resGps))
+		}
+
+		// 2. At Terminus C (7102) in dir "1": no dir-1 bus, incoming dir-0 bus annotates 10:05 with turnaroundDelayMins.
+		resTurn := movStopDepartures(context.Background(), rtLineStop{ID: "7102", Name: "Terminus C"}, "C-10", "1", now)
+		turnDeps := resTurn.Arr("departures")
+		if len(turnDeps) != 1 {
+			t.Fatalf("expected 1 theoretical dep at 7102 dir 1, got %s", toJSON(resTurn))
+		}
+		d0 := turnDeps[0].(*Obj)
+		if !truthy(d0.Get("isTheoretical")) || jsString(d0.Get("turnaroundSource")) != "opposite_direction_gps" || d0.Num("turnaroundDelayMins") < 2 {
+			t.Fatalf("expected turnaround delay annotation on theoretical dep, got %s", toJSON(d0))
+		}
+	})
+
+	t.Run("movAmbGpsStopDeps_zero_obs_speed_clamp_and_skips", func(t *testing.T) {
+		gcLoaded = nil
+		ap := &ambVehPoller{}
+		// Empty line lookup -> nil.
+		ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{"c30": {{Line: "C-30", Dir: 1}}}})
+		ambVehLive.Store(ap)
+		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7102, routes, nil, now); len(deps) != 0 {
+			t.Fatalf("expected nil when line absent from ByLine")
+		}
+
+		// Route with < 2 stops and stop not on route.
+		shortRoute := movRoute{LineID: 53, Trayecto: 3, Dest: "SHORT", Stops: []movStop{{ID: 7102, Lat: 41.51, Lon: 2.41, Km: 0}}}
+		noStopRoute := movRoute{LineID: 53, Trayecto: 4, Dest: "NOSTOP", Stops: []movStop{
+			{ID: 9001, Lat: 41.60, Lon: 2.50, Km: 0},
+			{ID: 9002, Lat: 41.61, Lon: 2.51, Km: 2},
+		}}
+		longRoute := movRoute{LineID: 53, Trayecto: 5, Dest: "LONG", Stops: []movStop{
+			{ID: 7100, Lat: 41.5400, Lon: 2.4400, Km: 0},
+			{ID: 7101, Lat: 41.5300, Lon: 2.4300, Km: 2},
+			{ID: 7102, Lat: 41.5100, Lon: 2.4100, Km: 60}, // > 90 min at 18 km/h
+		}}
+		allRoutes := []movRoute{rtDir0, shortRoute, noStopRoute, longRoute}
+
+		latMid, lonMid, _ := movAt(rtDir0, 0.5)
+		latAtStop, lonAtStop, _ := movAt(rtDir0, 5.0)
+		ap.snap.Store(&ambVehSnapshot{
+			At: now.Add(-15 * time.Second),
+			ByLine: map[string][]ambVeh{
+				"c10": {
+					// Short route (< 2 stops) -> skipped.
+					{Line: "C-10", Dir: 3, Lat: 41.51, Lon: 2.41, VehID: "V_SHORT", ObservedAt: now},
+					// Route without target stop 7102 -> skipped.
+					{Line: "C-10", Dir: 4, Lat: 41.60, Lon: 2.50, VehID: "V_NOSTOP", ObservedAt: now},
+					// Off-route (> 2 km from rtDir0) -> movKmNear fails -> skipped.
+					{Line: "C-10", Dir: 1, Lat: 42.10, Lon: 3.10, VehID: "V_OFF", ObservedAt: now},
+					// Long route: remKm=59.5 km at 18 km/h -> etaSec > 90*60 -> skipped.
+					{Line: "C-10", Dir: 5, Lat: 41.5400, Lon: 2.4400, VehID: "V_FAR_ETA", SpeedKmh: 15, ObservedAt: now},
+					// Zero ObservedAt (falls back to asnap.At), stopsBetween > 0 (passes 7101), speed 60 clamped to 50.
+					{Line: "C-10", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V_ZERO_OBS", SpeedKmh: 60},
+					// At stop with age=15s -> raw etaSec < 0 clamped to 0.
+					{Line: "C-10", Dir: 1, Lat: latAtStop, Lon: lonAtStop, VehID: "V_CLAMP0", SpeedKmh: 25},
+				},
+			},
+		})
+		deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7102, allRoutes, nil, now)
+		if len(deps) != 2 {
+			t.Fatalf("expected 2 valid AMB GPS deps (V_ZERO_OBS + V_CLAMP0), got %d: %s", len(deps), toJSON(deps))
+		}
+		var sawZeroObs, sawClamp0 bool
+		for _, raw := range deps {
+			o := raw.(*Obj)
+			switch jsString(o.Get("vehicleId")) {
+			case "V_ZERO_OBS":
+				sawZeroObs = true
+				if o.Num("predictionAgeSec") != 15 {
+					t.Errorf("V_ZERO_OBS predictionAgeSec = %v, want 15 (from asnap.At)", o.Get("predictionAgeSec"))
+				}
+			case "V_CLAMP0":
+				sawClamp0 = true
+				if o.Num("minutesAway") != 0 {
+					t.Errorf("V_CLAMP0 minutesAway = %v, want 0", o.Get("minutesAway"))
+				}
+			}
+		}
+		if !sawZeroObs || !sawClamp0 {
+			t.Fatalf("expected both V_ZERO_OBS and V_CLAMP0 in %s", toJSON(deps))
+		}
+	})
+
+	t.Run("movDropOnlyDirs_and_accessible_live_dep", func(t *testing.T) {
+		dropRoutes := []movRoute{
+			{LineID: 53, Trayecto: 1, Dest: "SHORT", Stops: []movStop{{ID: 7101}}},
+			{LineID: 53, Trayecto: 2, Dest: "BCN", Stops: []movStop{
+				{ID: 7100, SubeBaja: 1},
+				{ID: 7101, SubeBaja: movSubeBajaAlightOnly},
+				{ID: 7102, SubeBaja: 1},
+			}},
+		}
+		dropDirs, hasBoard := movDropOnlyDirs(dropRoutes, 7101)
+		if !dropDirs["1"] || hasBoard {
+			t.Fatalf("expected dir 1 alight-only at mid-route stop 7101, got dropDirs=%v hasBoard=%v", dropDirs, hasBoard)
+		}
+
+		acc := true
+		etas := []movStopETA{{LineID: 53, Dest: "BCN", EtaSec: []float64{120}, Accessible: []*bool{&acc}}}
+		deps, _ := movBuildLiveAndSchedDeps(nil, 53, 7100, dropRoutes, etas, 0, now)
+		if len(deps) != 1 || !truthy(deps[0].(*Obj).Get("accessible")) {
+			t.Fatalf("expected accessible=true on movLiveDep, got %s", toJSON(deps))
 		}
 	})
 }
