@@ -1,7 +1,9 @@
 package main
 
 import (
+	"math"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -743,5 +745,353 @@ func TestMataroFlightRecorderVehiclesFiltering(t *testing.T) {
 	if !found2670 || !found2671 || found9999 {
 		t.Fatalf("computeFleetSummary FlightRecorder fallback mismatch: 2670=%v 2671=%v 9999=%v",
 			found2670, found2671, found9999)
+	}
+}
+
+func TestRecordVehicleStateFilteringAndFields(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowF := float64(baseMs)
+	w, _, _ := newSyntheticLine1World(t, baseMs, []string{"12:10"}, []string{}, 40*60, 40*60, 0.01)
+	tr := w.tracker
+
+	// Filtered-out inputs must never populate vehicleHistory.
+	ignored := []*Obj{
+		nil,
+		O("lineId", "1"), // missing vehicleId
+		O("vehicleId", "EST_1_0_1210", "lineId", "1"), // EST_ prefix
+		O("vehicleId", "2601", "lineId", "1", "isGhostVehicle", true),
+		O("vehicleId", "2602", "lineId", "1", "isTheoretical", true),
+		O("vehicleId", "2603", "lineId", ""), // empty normalized lineId
+	}
+	for _, v := range ignored {
+		tr.recordVehicleState(v)
+	}
+	if tr.vehicleHistory.Len() != 0 {
+		t.Fatalf("expected 0 history entries for filtered vehicles, got %d", tr.vehicleHistory.Len())
+	}
+
+	// Valid vehicle with explicit hasSpeed/hasDelay and direct observedAt.
+	tr.recordVehicleState(O(
+		"vehicleId", "2670",
+		"lineCode", "L1",
+		"lat", 41.5400, "lon", 2.4500,
+		"speedKmh", 28.0, "hasSpeed", false,
+		"delayMins", 3.0, "hasDelay", false,
+		"observedAt", nowF-4000,
+	))
+	h1v, ok := tr.vehicleHistory.Get("2670")
+	if !ok {
+		t.Fatal("expected 2670 in vehicleHistory")
+	}
+	h1 := h1v.(*Obj)
+	if h1.Str("lineId") != "1" || h1.Str("direction") != "0" {
+		t.Fatalf("2670 lineId=%q dir=%q, want 1/0", h1.Str("lineId"), h1.Str("direction"))
+	}
+	if h1.Num("speedKmh") != 28.0 || truthy(h1.Get("hasSpeed")) {
+		t.Fatalf("2670 speedKmh=%v hasSpeed=%v, want 28/false", h1.Get("speedKmh"), h1.Get("hasSpeed"))
+	}
+	if h1.Num("delayMins") != 3.0 || truthy(h1.Get("hasDelay")) {
+		t.Fatalf("2670 delayMins=%v hasDelay=%v, want 3/false", h1.Get("delayMins"), h1.Get("hasDelay"))
+	}
+	if h1.Num("observedAt") != nowF-4000 {
+		t.Fatalf("2670 observedAt=%v, want %v", h1.Get("observedAt"), nowF-4000)
+	}
+
+	// Valid vehicle falling back to freshness.observedAt when top-level observedAt is absent.
+	tr.recordVehicleState(O(
+		"vehicleId", "2671",
+		"lineId", "1", "direction", "1",
+		"latitude", 41.5500, "longitude", 2.4600,
+		"freshness", O("observedAt", nowF-7000),
+	))
+	h2v, ok := tr.vehicleHistory.Get("2671")
+	if !ok {
+		t.Fatal("expected 2671 in vehicleHistory")
+	}
+	h2 := h2v.(*Obj)
+	if h2.Num("observedAt") != nowF-7000 {
+		t.Fatalf("2671 observedAt=%v, want freshness fallback %v", h2.Get("observedAt"), nowF-7000)
+	}
+}
+
+func TestSyncFleetVehiclesFilteringAndInvalidation(t *testing.T) {
+	w := setupMataroBenchWorld(t, mataroBenchFixedMs)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	tr := w.tracker
+	// Warm caches so we can verify syncFleetVehicles invalidates them.
+	_ = tr.getFleetSummary("1", "both", nil)
+	_ = tr.getLineDetails("1", "both", nil)
+	genBefore := tr.lineCacheGen
+	if tr.fleetSummaryCache.Len() == 0 || tr.lineDetailsCache.Len() == 0 {
+		t.Fatal("expected warmed caches before syncFleetVehicles")
+	}
+
+	// Non-slice input is a no-op and must not invalidate caches.
+	tr.syncFleetVehicles("not-a-slice")
+	if tr.lineCacheGen != genBefore {
+		t.Fatalf("non-slice syncFleetVehicles changed lineCacheGen from %d to %d", genBefore, tr.lineCacheGen)
+	}
+
+	batch := []any{
+		nil,
+		O("lineCode", "L1", "agency", "Mataró Bus"),                                                // missing vehicleId
+		O("vehicleId", "EST_1_0_1210", "lineCode", "L1", "agency", "Mataró Bus"),                   // synthetic EST_
+		O("vehicleId", "2610", "lineCode", "L1", "agency", "Mataró Bus", "isGhostVehicle", true),   // ghost
+		O("vehicleId", "2611", "lineCode", "L1", "agency", "Mataró Bus", "isTheoretical", true),    // theoretical
+		O("vehicleId", "2612", "lineCode", "L1", "agency", "Mataró Bus", "isSpecialService", true), // special service
+		O("vehicleId", "9901", "lineCode", "H10", "agency", "TMB", "lat", 41.4, "lon", 2.1),        // non-Mataró
+		O("vehicleId", "2688", "lineId", "1", "agency", "Mataró Bus", "lat", 41.54, "lon", 2.45),   // accepted via agency
+		O("vehicleId", "2689", "lineCode", "L2", "agency", "Other", "lat", 41.54, "lon", 2.46),     // accepted via L-prefix
+	}
+	tr.vehicleHistory.Clear()
+	tr.syncFleetVehicles(batch)
+
+	if tr.vehicleHistory.Len() != 2 {
+		t.Fatalf("vehicleHistory len = %d, want 2 (2688, 2689)", tr.vehicleHistory.Len())
+	}
+	for _, wantID := range []string{"2688", "2689"} {
+		hv, ok := tr.vehicleHistory.Get(wantID)
+		if !ok {
+			t.Fatalf("expected %s in vehicleHistory", wantID)
+		}
+		if hv.(*Obj).Num("lastSeen") != float64(mataroBenchFixedMs) {
+			t.Fatalf("%s lastSeen = %v, want %v", wantID, hv.(*Obj).Get("lastSeen"), mataroBenchFixedMs)
+		}
+	}
+	if tr.lineCacheGen != genBefore+1 {
+		t.Fatalf("lineCacheGen = %d, want %d", tr.lineCacheGen, genBefore+1)
+	}
+	if tr.fleetSummaryCache.Len() != 0 || tr.lineDetailsCache.Len() != 0 {
+		t.Fatalf("expected caches cleared after syncFleetVehicles, got fleet=%d details=%d",
+			tr.fleetSummaryCache.Len(), tr.lineDetailsCache.Len())
+	}
+}
+
+func TestStitchAnonymousVehiclesEdgeCases(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	nowF := float64(baseMs)
+	w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:10"}, []string{"12:10"}, 40*60, 40*60, 0.01)
+	tr := w.tracker
+
+	// 1. Empty slice and no-anonymous slice return unchanged.
+	if got := tr.stitchAnonymousVehicles([]any{}, "1", routes, nowF); len(got) != 0 {
+		t.Fatalf("expected empty slice, got %d", len(got))
+	}
+	knownOnly := []any{makeSyntheticVehicle("2670", "1", "0", 41.5400, 2.4500, 20, 0, nowF, nowF)}
+	if got := tr.stitchAnonymousVehicles(knownOnly, "1", routes, nowF); len(got) != 1 || got[0].(*Obj).Str("vehicleId") != "2670" {
+		t.Fatalf("expected known-only slice unchanged, got %s", toJSON(got))
+	}
+
+	// 2. Populate history with entries that must be skipped (blank, anonymous, EST_, ghost,
+	//    activeKnown, invalid coords) plus one valid candidate (2678).
+	tr.vehicleHistory.Set(" ", O("vehicleId", " ", "lineId", "1", "lastSeen", nowF-10000))
+	tr.vehicleHistory.Set("Bus", O("vehicleId", "Bus", "lineId", "1", "lat", 41.5400, "lon", 2.4600, "lastSeen", nowF-10000))
+	tr.vehicleHistory.Set("bus", O("vehicleId", "bus", "lineId", "1", "lat", 41.5400, "lon", 2.4600, "lastSeen", nowF-10000))
+	tr.vehicleHistory.Set("EST_1_0_1210", O("vehicleId", "EST_1_0_1210", "lineId", "1", "lat", 41.5400, "lon", 2.4600, "lastSeen", nowF-10000))
+	tr.vehicleHistory.Set("2670", O("vehicleId", "2670", "lineId", "1", "lat", 41.5400, "lon", 2.4600, "lastSeen", nowF-10000)) // activeKnown
+	tr.vehicleHistory.Set("2677", O("vehicleId", "2677", "lineId", "1", "lat", math.NaN(), "lon", math.NaN(), "lastSeen", nowF-10000))
+	tr.vehicleHistory.Set("2678", O(
+		"vehicleId", "2678", "lineId", "1", "direction", "0",
+		"lat", 41.5400, "lon", 2.4600, "bearing", 90.0, "speedKmh", 22.0, "delayMins", 1.0,
+		"lineName", "Línia 1 Test", "directionName", "Anada", "origin", "Origin 0", "destination", "Terminal 0",
+		"lastSeen", nowF-15000,
+	))
+
+	anonValid := O("vehicleId", "Bus", "lineId", "1", "lat", 41.5400, "lon", 2.4610, "bearing", 90.0)
+	anonNoCoords := O("vehicleId", "Bus", "lineId", "1", "lat", math.NaN(), "lon", math.NaN())
+	live := []any{knownOnly[0], anonNoCoords, anonValid}
+
+	out := tr.stitchAnonymousVehicles(live, "1", routes, nowF)
+	if len(out) != 3 {
+		t.Fatalf("expected 3 items returned, got %d", len(out))
+	}
+	if anonValid.Str("vehicleId") != "2678" || !truthy(anonValid.Get("stitchedFromHistory")) {
+		t.Fatalf("expected anonValid stitched to 2678, got %s", toJSON(anonValid))
+	}
+	if anonValid.Str("lineName") != "Línia 1 Test" || anonValid.Str("destination") != "Terminal 0" {
+		t.Fatalf("expected inherited metadata on stitched bus, got %s", toJSON(anonValid))
+	}
+	if anonNoCoords.Str("vehicleId") != "Bus" {
+		t.Fatalf("expected anonNoCoords to remain unstitched, got %q", anonNoCoords.Str("vehicleId"))
+	}
+	if tr.vehicleHistory.Has("Bus") || tr.vehicleHistory.Has("bus") {
+		t.Fatal("expected anonymous Bus/bus keys deleted from vehicleHistory after stitching")
+	}
+}
+
+func TestGetFleetSummaryAndLineDetailsCoalescingAndEviction(t *testing.T) {
+	// 1. Default line/direction, directionAsOptions bypasses, and lazy nil cache/inflight init.
+	t.Run("defaults bypasses and lazy cache init", func(t *testing.T) {
+		w := setupMataroBenchWorld(t, mataroBenchFixedMs)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		tr := w.tracker
+		tr.fleetSummaryCache = nil
+		tr.fleetSummaryInflight = nil
+
+		// Undefined direction -> "0", empty lineID -> "1", lazy init populates fleetSummaryCache.
+		sum := tr.getFleetSummary("", Undefined, nil)
+		if sum == nil || tr.fleetSummaryCache == nil || !tr.fleetSummaryCache.Has("1_0") {
+			t.Fatalf("expected lazy init and cache key 1_0, got sum=%v", sum)
+		}
+		det := tr.getLineDetails("", Undefined, nil)
+		if det == nil || !tr.lineDetailsCache.Has("1_0") {
+			t.Fatalf("expected getLineDetails default key 1_0")
+		}
+
+		// Non-plain []any direction bypasses cache via directionAsOptions.
+		tr.invalidateLineDetailsCache()
+		sumBypass := tr.getFleetSummary("1", []any{"0"}, nil)
+		detBypass := tr.getLineDetails("1", []any{"0"}, nil)
+		if sumBypass == nil || detBypass == nil {
+			t.Fatal("expected non-nil results on directionAsOptions bypass")
+		}
+		if tr.fleetSummaryCache.Len() != 0 || tr.lineDetailsCache.Len() != 0 {
+			t.Fatalf("expected []any bypass not to populate caches, got fleet=%d details=%d",
+				tr.fleetSummaryCache.Len(), tr.lineDetailsCache.Len())
+		}
+	})
+
+	// 2. Concurrent inflight coalescing via channel-synchronized w.siri.soap stub.
+	t.Run("concurrent inflight coalescing", func(t *testing.T) {
+		recISO := isoString(mataroBenchFixedMs - 5000)
+		runCoalesce := func(t *testing.T, mode string) {
+			t.Helper()
+			var soapCalls atomic.Int32
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+
+			w := newBenchWorldWithSoap(t, mataroBenchFixedMs, true, func(action, body string) (int, string, error) {
+				if action == "GetVehicleMonitoring" {
+					soapCalls.Add(1)
+					once.Do(func() { close(started) })
+					<-release
+					return 200, makeVehicleMonitoringXML(
+						makeVehicleActivityXML("1", "Anada", "2670", 41.5400, 2.4500, recISO, "PT1M"),
+					), nil
+				}
+				return 200, makeStopMonitoringXML(), nil
+			})
+
+			var res1, res2 any
+			var wg sync.WaitGroup
+			wg.Add(2)
+
+			go func() {
+				defer wg.Done()
+				w.mu.Lock()
+				if mode == "summary" {
+					res1 = w.tracker.getFleetSummary("1", "both", nil)
+				} else {
+					res1 = w.tracker.getLineDetails("1", "both", nil)
+				}
+				w.mu.Unlock()
+			}()
+
+			// Wait until goroutine 1 is blocked inside SOAP (w.mu is released).
+			<-started
+
+			g2Locked := make(chan struct{})
+			go func() {
+				defer wg.Done()
+				w.mu.Lock()
+				close(g2Locked)
+				if mode == "summary" {
+					res2 = w.tracker.getFleetSummary("1", "both", nil)
+				} else {
+					res2 = w.tracker.getLineDetails("1", "both", nil)
+				}
+				w.mu.Unlock()
+			}()
+
+			// Wait until goroutine 2 acquires w.mu, then acquire/release w.mu to prove
+			// goroutine 2 has entered t.w.await(<-p.done) before unblocking SOAP.
+			<-g2Locked
+			w.mu.Lock()
+			w.mu.Unlock()
+			close(release)
+			wg.Wait()
+
+			if got := soapCalls.Load(); got != 1 {
+				t.Fatalf("%s: expected 1 coalesced SOAP call, got %d", mode, got)
+			}
+			if res1 == nil || res2 == nil {
+				t.Fatalf("%s: expected non-nil coalesced results, got res1=%v res2=%v", mode, res1, res2)
+			}
+		}
+
+		runCoalesce(t, "summary")
+		runCoalesce(t, "details")
+	})
+
+	// 3. 24-entry cache eviction for both fleetSummaryCache and lineDetailsCache.
+	t.Run("24-entry cache eviction", func(t *testing.T) {
+		w := setupMataroBenchWorld(t, mataroBenchFixedMs)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		tr := w.tracker
+		tr.invalidateLineDetailsCache()
+		// Pre-seed one sentinel oldest entry, then populate all 24 real keys (8 lines x 3 dirs).
+		tr.fleetSummaryCache.Set("oldest_sentinel", &lineDetailsEntry{})
+		tr.lineDetailsCache.Set("oldest_sentinel", &lineDetailsEntry{})
+
+		for _, lID := range mataroAgency.LineIDs {
+			for _, dir := range []string{"both", "0", "1"} {
+				if sum := tr.getFleetSummary(lID, dir, nil); sum == nil {
+					t.Fatalf("nil summary for %s/%s", lID, dir)
+				}
+				if det := tr.getLineDetails(lID, dir, nil); det == nil {
+					t.Fatalf("nil details for %s/%s", lID, dir)
+				}
+			}
+		}
+
+		if tr.fleetSummaryCache.Len() != 24 {
+			t.Fatalf("fleetSummaryCache len = %d, want 24", tr.fleetSummaryCache.Len())
+		}
+		if tr.lineDetailsCache.Len() != 24 {
+			t.Fatalf("lineDetailsCache len = %d, want 24", tr.lineDetailsCache.Len())
+		}
+		if tr.fleetSummaryCache.Has("oldest_sentinel") || tr.lineDetailsCache.Has("oldest_sentinel") {
+			t.Fatal("expected oldest_sentinel to be evicted at 24-entry cap")
+		}
+	})
+}
+
+func TestFetchStopArrivals(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	expISO := isoString(baseMs + 5*60*1000)
+
+	w, _, _ := newSyntheticLine1World(t, baseMs, []string{"12:40"}, []string{}, 20*60, 20*60, 0.01)
+	w.siri.soap = func(action, body string) (int, string, error) {
+		if action == "GetStopMonitoring" {
+			return 200, makeStopMonitoringXML(
+				makeStopVisitXML("1", "L1", "Anada", "A End", "2675", expISO, expISO),
+			), nil
+		}
+		return 200, makeVehicleMonitoringXML(), nil
+	}
+
+	w.mu.Lock()
+	arrivals := w.tracker.fetchStopArrivals("A2", "1", "0")
+	w.mu.Unlock()
+
+	if len(arrivals) == 0 {
+		t.Fatal("expected non-empty arrivals from fetchStopArrivals")
+	}
+	found2675 := false
+	for _, raw := range arrivals {
+		if raw.(*Obj).Str("vehicleId") == "2675" {
+			found2675 = true
+			break
+		}
+	}
+	if !found2675 {
+		t.Fatalf("expected vehicle 2675 in fetchStopArrivals output, got %s", toJSON(arrivals))
 	}
 }
