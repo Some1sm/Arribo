@@ -1313,14 +1313,14 @@ body {
 }
 
 .maps-link {
-  color: #38bdf8;
+  color: var(--status-scheduled);
   text-decoration: none;
   font-size: 0.78rem;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   padding: 0.35rem 0.65rem;
-  background: rgba(56, 189, 248, 0.1);
+  background: var(--status-scheduled-tint);
   border-radius: var(--radius-xs);
   transition: all var(--transition-fast);
   font-weight: 600;
@@ -1328,8 +1328,9 @@ body {
 }
 
 .maps-link:hover {
-  background: rgba(56, 189, 248, 0.2);
-  color: #0284c7;
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  text-decoration: underline;
 }
 
 /* Target Stop Selector */
@@ -1708,9 +1709,9 @@ body {
   gap: 0.3rem;
   font-size: 0.68rem;
   font-weight: 700;
-  color: var(--c10-primary-light);
-  background: rgba(0, 148, 133, 0.12);
-  border: 1px solid rgba(0, 148, 133, 0.3);
+  color: var(--brand);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
   padding: 1px 6px;
   border-radius: 4px;
   margin-top: 0;
@@ -1754,9 +1755,9 @@ body {
   font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
-  color: var(--c10-primary-light);
+  color: var(--brand);
   padding: 1px 6px;
-  background: rgba(0, 148, 133, 0.12);
+  background: var(--brand-tint);
   border-radius: 4px;
   white-space: nowrap;
   overflow: hidden;
@@ -1766,8 +1767,8 @@ body {
 }
 
 .dep-tag-sub.first-service {
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.15);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
 }
 
 .dep-sched-pill {
@@ -2593,10 +2594,10 @@ body {
 }
 
 .step-node.target {
-  background: var(--bg-surface-elevated, #1a2337);
-  border-color: #fbbf24;
-  color: #fbbf24;
-  box-shadow: 0 0 0 4px var(--bg-surface-elevated, #1a2337), 0 0 14px rgba(245, 158, 11, 0.4);
+  background: var(--bg-surface-elevated);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  box-shadow: 0 0 0 4px var(--bg-surface-elevated), 0 0 14px var(--status-estimated-tint);
   z-index: 4;
 }
 
@@ -2821,7 +2822,7 @@ body {
   vertical-align: middle;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
-  color: #38bdf8;
+  color: var(--status-scheduled);
   gap: 0.3rem;
 }
 
@@ -4004,10 +4005,10 @@ body {
 }
 
 .btn-toggle-favorite-action:hover {
-  border-color: #fbbf24;
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.1);
-  box-shadow: 0 4px 14px rgba(251, 191, 36, 0.2);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
+  box-shadow: var(--shadow-md);
   transform: translateY(-1px);
 }
 
@@ -4016,10 +4017,10 @@ body {
 }
 
 .btn-toggle-favorite-action.is-favorite {
-  background: rgba(251, 191, 36, 0.18);
-  border-color: #fbbf24;
-  color: #fbbf24;
-  box-shadow: 0 2px 10px rgba(251, 191, 36, 0.25);
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-toggle-favorite-action.is-favorite .fav-action-icon {
@@ -4407,7 +4408,7 @@ body {
 }
 
 .map-popup-metric-val.early {
-  color: #38bdf8;
+  color: var(--status-scheduled);
 }
 
 .map-popup-metric-val.layover {
@@ -4415,7 +4416,7 @@ body {
 }
 
 .map-popup-metric-val.ghost {
-  color: #fbbf24;
+  color: var(--status-estimated);
 }
 
 .map-popup-compass-val {
@@ -4489,9 +4490,9 @@ body {
 }
 
 .map-popup-chip.pmr {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.1);
-  border-color: rgba(56, 189, 248, 0.25);
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
 }
 
 .map-popup-chip.electric {
@@ -4501,9 +4502,9 @@ body {
 }
 
 .map-popup-chip.hybrid {
-  color: #34d399;
-  background: rgba(52, 211, 153, 0.1);
-  border-color: rgba(52, 211, 153, 0.25);
+  color: var(--status-live);
+  background: var(--status-live-tint);
+  border-color: var(--status-live);
 }
 
 .map-popup-chip.propulsion {
@@ -4566,24 +4567,24 @@ body {
   gap: 7px;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(14, 165, 233, 0.1);
-  border: 1px solid rgba(14, 165, 233, 0.25);
-  color: #38bdf8;
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
+  font-family: var(--font-sans);
   font-size: 0.77rem;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all var(--transition-fast);
   margin-top: 2px;
   box-sizing: border-box;
 }
 
 .map-popup-btn-share:hover {
-  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
-  border-color: #0ea5e9;
-  color: #ffffff;
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.4);
+  box-shadow: var(--shadow-sm);
 }
 
 .map-popup-btn-share:active {
@@ -4632,17 +4633,6 @@ body {
 
 [data-theme="light"] .map-popup-progress-track {
   background: rgba(15, 23, 42, 0.08);
-}
-
-[data-theme="light"] .map-popup-btn-share {
-  background: rgba(14, 165, 233, 0.08);
-  border-color: rgba(14, 165, 233, 0.25);
-  color: #0284c7;
-}
-
-[data-theme="light"] .map-popup-btn-share:hover {
-  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
-  color: #ffffff;
 }
 
 /* Custom Live Bus Marker Pin */
@@ -4761,22 +4751,22 @@ body {
 }
 
 .map-popup-status-badge.ghost {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px dashed rgba(245, 158, 11, 0.5);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px dashed currentColor;
 }
 
 .map-popup-ghost-notice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px dashed rgba(245, 158, 11, 0.35);
+  background: var(--status-estimated-tint);
+  border: 1px dashed currentColor;
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 0.72rem;
   line-height: 1.35;
-  color: #fbbf24;
+  color: var(--status-estimated);
 }
 
 /* A live bus the GPS puts away from its line's route (detour, shortcut). */
@@ -7570,9 +7560,9 @@ body {
 
 .btn-planner-geo,
 .btn-planner-gps {
-  background: rgba(14, 165, 233, 0.12);
-  border: 1px solid rgba(14, 165, 233, 0.3);
-  color: #38bdf8;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
   font-size: 0.78rem;
   font-weight: 700;
   padding: 0.32rem 0.65rem;
@@ -7590,17 +7580,17 @@ body {
 
 .btn-planner-geo:hover,
 .btn-planner-gps:hover {
-  background: rgba(14, 165, 233, 0.25);
-  border-color: #38bdf8;
-  color: #ffffff;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+  box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 
 .btn-planner-geo:active,
 .btn-planner-gps:active {
   transform: translateY(0);
-  background: rgba(14, 165, 233, 0.35);
+  background: var(--action-hover);
 }
 
 .btn-planner-swap {
@@ -8633,8 +8623,8 @@ body {
   white-space: nowrap;
   flex-shrink: 0;
   font-size: 0.72rem;
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.1);
+  color: var(--status-live);
+  background: var(--status-live-tint);
   padding: 4px 10px;
   border-radius: 999px;
   font-weight: 700;
@@ -8781,8 +8771,8 @@ body {
   gap: 4px;
   font-size: 0.72rem;
   font-weight: 700;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.1);
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
   padding: 1px 6px;
   border-radius: 4px;
   margin-top: 2px;
@@ -8985,31 +8975,6 @@ body {
   border-color: #38bdf8;
   color: #38bdf8;
   transform: scale(1.08);
-}
-
-/* Map Popup Share Button */
-.map-popup-btn-share {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  margin-top: 10px;
-  padding: 7px 12px;
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 8px;
-  color: #38bdf8;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.map-popup-btn-share:hover {
-  background: rgba(56, 189, 248, 0.24);
-  border-color: #38bdf8;
-  transform: translateY(-1px);
 }
 
 /* Spotlight Focus Pulse for Shared Bus */
