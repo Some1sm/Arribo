@@ -3,7 +3,7 @@
 /**
  * test/network_map_vehicles_popups_test.js
  *
- * Offline Node VM test suite for public/js/networkMap.js covering:
+ * Offline Node VM test suite for public/js/features/map/network-vehicles.js covering:
  *   1. Live vehicle updates & themeTokens caching/invalidation (renderTrains, renderMoventis, trainsVisible, themeTokens)
  *   2. Route polyline click hit-testing (handleRouteClick, minDistToPath)
  *   3. Popup HTML builders & age formatting (formatAge, buildTrainPopupHtml, buildMoventisPopupHtml)

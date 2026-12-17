@@ -3,7 +3,7 @@
  *
  * Verifies:
  *  1. TransitUtils.announceStatus and persistent .sr-only polite/assertive live regions.
- *  2. All five HTML pages load shared/utils.js (or legacy utils.js during
+ *  2. All five HTML pages load public/js/shared/utils.js (via modular shared slices)
  *     migration), avoid duplicate aria-live on visual containers, and preserve
  *     #plan-map-pick-banner.
  *  3. Inline planner validation (runSearch + JourneyControls save), aria-invalid,

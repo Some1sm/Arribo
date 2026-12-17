@@ -2,7 +2,7 @@
  * test/departure_renderer_test.js
  *
  * Verifies the shared departure row renderer (TransitApp.prototype.buildDepartureRowsHtml)
- * and its callers (renderDeparturesInto and renderModalDepartures) in public/js/app.js:
+ * and its callers (renderDeparturesInto and renderModalDepartures) in public/js/screens/main/departures.js:
  *  - Shared field parity between the main board and stop modal
  *  - Explicit view differences (cancelledBanner, line-badge-sm, linePrefix fallback,
  *    empty states, mapsLink, scroll footer, proximity alarm handler)
@@ -112,7 +112,7 @@ function loadTransitApp() {
   vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const TransitApp = sandbox.__TransitApp;
-  assert.equal(typeof TransitApp, 'function', 'TransitApp class loaded from public/js/app.js');
+  assert.equal(typeof TransitApp, 'function', 'TransitApp class loaded from public/js/screens/main/');
 
   function makeApp(overrides = {}) {
     const app = Object.create(TransitApp.prototype);

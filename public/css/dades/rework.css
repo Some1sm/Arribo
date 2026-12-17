@@ -221,7 +221,7 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
   margin-left: 0.35rem;
 }
 
-/* Dades: exact line filter under the report search (observatori.js renderLineFilter) */
+/* Dades: exact line filter under the report search (public/js/screens/observatori/obs-report.js renderLineFilter) */
 .journalism-line-filter { margin: 0 0 var(--space-5); }
 .journalism-line-filter[hidden] { display: none; }
 

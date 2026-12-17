@@ -1,6 +1,6 @@
 /**
  * Arribo! i18n dictionary: ES.
- * Loaded on demand by public/js/i18n.js.
+ * Loaded on demand by public/js/i18n/i18n.js.
  */
 (function (global) {
   'use strict';
@@ -1789,7 +1789,7 @@
   'plan.guideStepCounter': 'Paso {cur} de {total}',
   'plan.guideFinish': 'Completar viaje 🎉',
   'plan.guideNext': 'Siguiente paso ➔',
-  // Season source tooltips (utils.js)
+  // Season source tooltips (public/js/shared/utils.js)
   'util.season.srcDefaultNoSummer': 'por defecto (ningún periodo de verano cubre hoy)',
   'util.season.srcDefaultReason': 'por defecto ({reason})',
   'util.season.srcNotice': 'aviso del operador',
@@ -1864,7 +1864,7 @@
   'alarm.destFallback': 'Parada de destino',
   'alarm.subtext': 'Prepárate para bajar del autobús.',
   'alarm.dismiss': '✓ De acuerdo, he llegado',
-  // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
+  // Main page JS messages, share toasts, disruptions, search, network map & alarms (public/js/screens/main/ & public/js/features/map/)
   'app.dirN': 'Sentido {id}',
   'app.lineNotFoundTitle': 'Línea no encontrada',
   'app.lineNotFoundBody': 'La línea «{lineId}» no existe o ya no está disponible.',

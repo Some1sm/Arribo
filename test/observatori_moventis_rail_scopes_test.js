@@ -2,7 +2,7 @@
  * test/observatori_moventis_rail_scopes_test.js
  *
  * Standalone offline Node VM test suite for Moventis & Rail scope logic and
- * GPS gap cell focusing in public/js/observatori.js:
+ * GPS gap cell focusing in public/js/screens/observatori/:
  *  1. moventisReportFor: 24h hourlyDelays normalization, bottleneck flags,
  *     dynamic Math.max(5, totalHourly * 0.02) peak-hour threshold,
  *     worstStopsDuringHour cross-indexing, rankingMostDelayed fallback names,
@@ -557,7 +557,7 @@ function makeSyntheticRailOp({
 }
 
 (() => {
-  console.log('🧪 Testing Moventis & Rail scope logic and GPS gap focus in public/js/observatori.js...');
+  console.log('🧪 Testing Moventis & Rail scope logic and GPS gap focus in public/js/screens/observatori/...');
 
   // ── 1. moventisReportFor ──
   {

@@ -558,7 +558,7 @@ function main() {
   testUserLocationAndPermissionHints();
   testCongestionHeatmap();
   testOnLangChange();
-  console.log('PASS map_location_heatmap_i18n_test (all 8 audited map.js functions verified)');
+  console.log('PASS map_location_heatmap_i18n_test (all 8 audited public/js/features/map/ functions verified)');
 }
 
 main();

@@ -3,7 +3,7 @@
 /**
  * test/map_itinerary_popups_test.js
  *
- * Offline vm.runInContext tests for TransitMap in public/js/map.js:
+ * Offline vm.runInContext tests for TransitMap in public/js/features/map/:
  *  - renderItinerary (polylines, arrows, intermediate dots, walking legs, safe colors, fitBounds)
  *  - openItineraryStopPopup (board/transfer/alight/pass roles, async departures, error/empty fallbacks, stale seq cancellation)
  *  - layoutItineraryBadges (compact zoom <= 10 toggling, non-overlapping --badge-dx / --badge-dy collision offsets)

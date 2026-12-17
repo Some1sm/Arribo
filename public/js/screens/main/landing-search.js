@@ -6,7 +6,7 @@
     const heroInput = document.getElementById('landing-hero-search-input');
     const clearBtn = document.getElementById('btn-landing-search-clear');
     const filterDock = document.getElementById('landing-filter-tabs');
-    // Language change (i18n.js): redraw the texts built from the catalog.
+    // Language change (public/js/i18n/i18n.js): redraw the texts built from the catalog.
     document.addEventListener('arribo:lang', () => {
       const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       this.updateThemeButton();

@@ -1,7 +1,7 @@
 /**
  * test/operators_panel_state_test.js
  *
- * Offline Node VM behavioral test suite for public/js/operators.js:
+ * Offline Node VM behavioral test suite for public/js/screens/observatori/operators.js:
  *  1. Scope synchronization (applyScope, setScope, popstate, arribo:set-scope,
  *     unknown scope fallback to 'all', Moventis scope, focus preservation, arribo:scope events)
  *  2. Tier grouping & card rendering (tierBadge, methodLine, renderTierGroup,
@@ -138,7 +138,7 @@ function createOperatorsEnv({
   intro.setAttribute('data-i18n', 'dades.intro');
 
   // Helper to ensure dynamic hosts (op-trend-*, op-trend-line-*, op-line-detail-*)
-  // exist when operators.js looks them up after setting body.innerHTML.
+  // exist when public/js/screens/observatori/operators.js looks them up after setting body.innerHTML.
   const ensureDynamicEl = (id) => {
     if (elements.has(id)) return elements.get(id);
     if (id.startsWith('op-trend-line-') || id.startsWith('op-trend-') || id.startsWith('op-line-detail-')) {
@@ -320,7 +320,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
 }
 
 (async () => {
-  console.log('🧪 Testing public/js/operators.js offline VM behavioral suite...');
+  console.log('🧪 Testing public/js/screens/observatori/operators.js offline VM behavioral suite...');
 
   // ── 1. Scope synchronization: applyScope, setScope, popstate, arribo:set-scope ──
   {

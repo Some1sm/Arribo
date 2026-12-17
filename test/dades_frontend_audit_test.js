@@ -420,7 +420,7 @@ function makeEl(extra = {}) {
     assert.ok(obsSrc.includes('this._moventisAbort = new AbortController()'), 'Moventis poller uses AbortController');
     assert.ok(obsSrc.includes('this._moventisAbort?.abort()'), 'Moventis poller aborts on scope change / teardown');
     assert.ok(!dadesHtml.includes('unpkg.com/leaflet'), 'dades.html does not eagerly load Leaflet');
-    assert.ok(obsSrc.includes('ensureLeafletLoaded()') && obsSrc.includes('sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='), 'Leaflet is lazy-loaded with SRI in observatori.js');
+    assert.ok(obsSrc.includes('ensureLeafletLoaded()') && obsSrc.includes('sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='), 'Leaflet is lazy-loaded with SRI in public/js/screens/observatori/');
     ok('#18: sanitizeColor, hotspot passes seq guard, Moventis AbortController, and lazy Leaflet work');
   }
 

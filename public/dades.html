@@ -136,7 +136,7 @@
     </div>
 
     <!-- Network scope (all / Mataró's buses / one train operator): built by
-         public/js/operators.js from the operators that have data; hidden
+         public/js/screens/observatori/operators.js from the operators that have data; hidden
          while there is no train data, so a Mataró-only Dades is unchanged. -->
     <div class="dades-scope" id="dades-scope-wrap" hidden>
       <span class="dades-scope-label" id="dades-scope-label" data-i18n="dades.scopeLabel">Xarxa</span>
@@ -257,7 +257,7 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <input type="text" id="journalism-search-input" class="line-picker-search-input" placeholder="Cerca per línia, parada o operadora..." data-i18n-placeholder="dades.searchPlaceholder" aria-label="Cercar incidències" data-i18n-aria-label="dades.searchAriaLabel" autocomplete="off">
     </div>
-    <!-- Exact line filter for Mataró's report, built from the catalog (observatori.js renderLineFilter) -->
+    <!-- Exact line filter for Mataró's report, built from the catalog (public/js/screens/observatori/obs-report.js renderLineFilter) -->
     <div class="pill-group journalism-line-filter dades-bus-only dades-bus-scope-only" id="journalism-line-filter" role="group" aria-label="Línia" data-i18n-aria-label="dades.lineFilterAria" hidden></div>
 
     <!-- Collapsible Methodology Section (Plan 6.7) -->
@@ -341,7 +341,7 @@
       </div>
     </div>
 
-    <!-- Real-time operators: per-operator punctuality scorecards & drill-down (public/js/operators.js). -->
+    <!-- Real-time operators: per-operator punctuality scorecards & drill-down (public/js/screens/observatori/operators.js). -->
     <section class="card" id="operators-section" aria-labelledby="operators-title" hidden>
       <div class="card-header">
         <div>

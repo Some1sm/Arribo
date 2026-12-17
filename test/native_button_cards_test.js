@@ -70,7 +70,7 @@ for (const sel of [
   '.user-location-badge-retry:focus-visible',
   '.user-location-badge-close:focus-visible'
 ]) {
-  assert.ok(css.includes(sel), `style.css defines :focus-visible rule for ${sel}`);
+  assert.ok(css.includes(sel), `public/css/base.css defines :focus-visible rule for ${sel}`);
 }
 ok('all refactored controls define :focus-visible rules with var(--focus-ring)');
 

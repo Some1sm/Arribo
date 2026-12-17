@@ -77,7 +77,7 @@
         const originInput = document.getElementById('page-planner-origin');
         const destInput = document.getElementById('page-planner-dest');
         const hasEndpoints = Boolean(originInput?.value.trim() && destInput?.value.trim());
-        // plan.js's tab click handler already calls runSearch() when origin and dest are filled.
+        // public/js/screens/planner/planner-bindings.js tab click handler already calls runSearch() when origin and dest are filled.
         document.getElementById(item.departureDate || item.departureTime ? 'btn-time-future' : 'btn-time-now')?.click();
         if (!hasEndpoints) this.app.runSearch();
       }

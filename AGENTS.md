@@ -583,7 +583,7 @@ git config core.hooksPath .githooks
 `.githooks/pre-commit` inspects staged files only (`git diff --cached --name-only --diff-filter=ACMR`):
 - Staged `.go` files under `app/`: runs `gofmt -l` and blocks commit if any file needs formatting.
 - Staged `.js` and `.cjs` files: runs `npm run test:syntax` when `.js` files are staged, and runs ESLint with `--max-warnings 0` on staged `.js` and `.cjs` files matching `eslint.config.js` (including `eslint.config.js` and `test/**/*.cjs`).
-- Staged changes touching `README.md`, `AGENTS.md`, `OPERATIONS.md`, `CLAUDE.md`, `package.json`, or `scripts/`: runs `node scripts/docs_check.js`.
+- Staged or deleted changes touching `README.md`, `AGENTS.md`, `OPERATIONS.md`, `CLAUDE.md`, `UI_GUIDE.md`, `app/README.md`, `package.json`, `eslint.config.js`, `scripts/`, `public/`, or `test/`: runs `node scripts/docs_check.js`.
 
 Toolchain resolution tries host `gofmt` / `node` on `PATH` first, falls back to Docker
 (`golang:1.26-alpine` / `node:22-alpine`), and exits non-zero with a clear error if neither is

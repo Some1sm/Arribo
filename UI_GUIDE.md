@@ -259,7 +259,6 @@ Used for in-table geographic stop locator and report exports with semantic color
 - **Investigation / Critical**: Dark: `#fb7185` on `rgba(244, 63, 94, 0.12)`; Light: `#be123c` on `rgba(225, 29, 72, 0.08)`. Solid hover: `#e11d48` with `#ffffff` text.
 - **Anomalies / Warning**: Dark: `#f59e0b` on `rgba(245, 158, 11, 0.12)`; Light: `#b45309` on `rgba(217, 119, 6, 0.08)`. Solid hover: `#d97706` with `#ffffff` text.
 - **Stop Locator**: Dark: `#38bdf8` on `var(--bg-surface-elevated)`; Light: `#0284c7` on `var(--bg-surface)`. Solid hover: `#0284c7` with `#ffffff` text.
-```
 
 ---
 

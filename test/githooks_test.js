@@ -311,6 +311,52 @@ try {
     assert.equal(goodDocs.status, 0, `valid AGENTS.md should pass: ${goodDocs.stdout}${goodDocs.stderr}`);
   }
 
+  // 2h. Expanded docs triggers: UI_GUIDE.md, app/README.md, and deleted public/* files trigger docs_check.js.
+  {
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI Guide\n```css\nbody { color: red; }\n');
+    run('git', ['add', 'UI_GUIDE.md'], { cwd: repoDir });
+    const badUiGuide = run('git', ['commit', '-m', 'unclosed fence in UI_GUIDE.md'], { cwd: repoDir });
+    assert.notEqual(badUiGuide.status, 0, 'unclosed fence in UI_GUIDE.md should trigger docs_check and block commit');
+    assert.ok(
+      (badUiGuide.stdout + badUiGuide.stderr).includes('Unclosed code fence'),
+      `expected unclosed code fence output: ${badUiGuide.stdout}${badUiGuide.stderr}`
+    );
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI Guide\n```css\nbody { color: red; }\n```\n');
+    run('git', ['add', 'UI_GUIDE.md'], { cwd: repoDir });
+    const goodUiGuide = run('git', ['commit', '-m', 'valid UI_GUIDE.md'], { cwd: repoDir });
+    assert.equal(goodUiGuide.status, 0, `valid UI_GUIDE.md should pass: ${goodUiGuide.stdout}${goodUiGuide.stderr}`);
+
+    writeFile(path.join(repoDir, 'app', 'README.md'), '# App\nMissing `public/js/missing_app_ref.js`.\n');
+    run('git', ['add', 'app/README.md'], { cwd: repoDir });
+    const badAppReadme = run('git', ['commit', '-m', 'broken path in app/README.md'], { cwd: repoDir });
+    assert.notEqual(badAppReadme.status, 0, 'broken backticked path in app/README.md should block commit');
+    assert.ok(
+      (badAppReadme.stdout + badAppReadme.stderr).includes('Missing backticked path'),
+      `expected missing backticked path output: ${badAppReadme.stdout}${badAppReadme.stderr}`
+    );
+    writeFile(path.join(repoDir, 'app', 'README.md'), '# App\n');
+    run('git', ['add', 'app/README.md'], { cwd: repoDir });
+    const goodAppReadme = run('git', ['commit', '-m', 'valid app/README.md'], { cwd: repoDir });
+    assert.equal(goodAppReadme.status, 0, `valid app/README.md should pass: ${goodAppReadme.stdout}${goodAppReadme.stderr}`);
+
+    // Deleting a public/* file referenced in README.md must trigger docs_check.js and block commit.
+    writeFile(path.join(repoDir, 'public', 'js', 'ephemeral.js'), 'window.__ephemeral = 1;\n');
+    writeFile(path.join(repoDir, 'README.md'), '# README\nUses `public/js/ephemeral.js`.\n');
+    run('git', ['add', 'public/js/ephemeral.js', 'README.md'], { cwd: repoDir });
+    const addPublic = run('git', ['commit', '-m', 'add public file referenced in README'], { cwd: repoDir });
+    assert.equal(addPublic.status, 0, `adding referenced public file should pass: ${addPublic.stdout}${addPublic.stderr}`);
+
+    run('git', ['rm', 'public/js/ephemeral.js'], { cwd: repoDir });
+    const delPublic = run('git', ['commit', '-m', 'delete referenced public file'], { cwd: repoDir });
+    assert.notEqual(delPublic.status, 0, 'deleting referenced public/* file should trigger docs_check and block commit');
+    assert.ok(
+      (delPublic.stdout + delPublic.stderr).includes('public/js/ephemeral.js'),
+      `expected missing backticked path for deleted public file: ${delPublic.stdout}${delPublic.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'public/js/ephemeral.js'], { cwd: repoDir });
+    run('git', ['checkout', '--', 'public/js/ephemeral.js'], { cwd: repoDir });
+  }
+
   console.log('githooks_test: all checks passed.');
 } finally {
   for (const d of cleanupDirs) {

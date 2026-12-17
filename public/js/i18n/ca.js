@@ -1,6 +1,6 @@
 /**
  * Arribo! i18n dictionary: CA.
- * Loaded on demand by public/js/i18n.js.
+ * Loaded on demand by public/js/i18n/i18n.js.
  */
 (function (global) {
   'use strict';
@@ -1551,7 +1551,7 @@
   'plan.guideStepCounter': 'Pas {cur} de {total}',
   'plan.guideFinish': 'Completar viatge 🎉',
   'plan.guideNext': 'Següent pas ➔',
-  // Season source tooltips (utils.js)
+  // Season source tooltips (public/js/shared/utils.js)
   'util.season.srcDefaultNoSummer': "per defecte (cap període d'estiu cobreix avui)",
   'util.season.srcDefaultReason': 'per defecte ({reason})',
   'util.season.srcNotice': "avís de l'operador",
@@ -1564,7 +1564,7 @@
   'util.combobox.suggestionsLabel': 'Suggeriments',
   'index.globalSearchAria': 'Cercar línia o parada',
   'index.heroSearchAria': 'Cercar per línia o parada',
-  // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
+  // Main page JS messages, share toasts, disruptions, search, network map & alarms (public/js/screens/main/ & public/js/features/map/)
   'modal.hubConnections': 'Connexions en aquest intercanviador',
   'app.dirN': 'Sentit {id}',
   'app.lineNotFoundTitle': 'Línia no trobada',

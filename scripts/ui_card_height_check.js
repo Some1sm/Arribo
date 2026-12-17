@@ -76,7 +76,7 @@ async function run() {
     await send('Runtime.enable');
     await send('Page.enable');
 
-    // HTML test template with current app.js logic representation
+    // HTML test template with current public/js/screens/main/app-core.js logic representation
     // Let's test the 3 cards across viewports
     const viewports = [320, 360, 390, 768, 1200];
 

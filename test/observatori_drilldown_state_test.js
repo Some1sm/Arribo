@@ -1,7 +1,7 @@
 /**
  * test/observatori_drilldown_state_test.js
  *
- * Offline Node VM behavioral test suite for public/js/observatori.js:
+ * Offline Node VM behavioral test suite for public/js/screens/observatori/:
  *  1. URL hydration & serialization (initUrlState, updateUrl) across h, tab, view,
  *     month, linia, q, grouped, stops, and xarxa
  *  2. GPS Gaps flows (syncGpsGapScope, loadGpsGaps, syncGpsGapControls, renderGpsGaps,
@@ -441,7 +441,7 @@ function jsonRes(payload, { ok: isOk = true, status = 200, headers = {} } = {}) 
 }
 
 (async () => {
-  console.log('🧪 Testing public/js/observatori.js offline VM behavioral suite...');
+  console.log('🧪 Testing public/js/screens/observatori/ offline VM behavioral suite...');
 
   // ── 1. URL hydration & serialization: initUrlState and updateUrl ──
   {

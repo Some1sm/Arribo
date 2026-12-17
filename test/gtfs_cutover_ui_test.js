@@ -3,7 +3,7 @@
 /**
  * test/gtfs_cutover_ui_test.js
  *
- * Verifies that renderLineSchedule() in public/js/app.js renders localized
+ * Verifies that renderLineSchedule() in public/js/screens/main/departures.js renders localized
  * cutover staleness notices in Catalan, Spanish, and English inside .sched-note,
  * links safely to the official operator reference URL, and preserves the existing
  * calendarExpired fallback when no cutoverWarning is present.
@@ -15,7 +15,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 function extractMethod(src, name) {
   const start = src.indexOf(`  ${name}(`);
-  assert.ok(start >= 0, `Could not find method ${name} in public/js/app.js`);
+  assert.ok(start >= 0, `Could not find method ${name} in public/js/screens/main/`);
   let i = src.indexOf('{', start);
   let depth = 0;
   for (; i < src.length; i++) {
