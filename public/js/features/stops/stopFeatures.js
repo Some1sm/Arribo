@@ -1,5 +1,33 @@
 (function (global) {
   'use strict';
+
+  function getFavoriteLineIdSet(ctx) {
+    const favs = ctx.favoriteLines;
+    if (!Array.isArray(favs) || favs.length === 0) {
+      ctx._favLineIdSet = null;
+      ctx._favLineIdSetRef = favs || null;
+      ctx._favLineIdSetLen = 0;
+      return null;
+    }
+    if (
+      ctx._favLineIdSet
+      && ctx._favLineIdSetRef === favs
+      && ctx._favLineIdSetLen === favs.length
+    ) {
+      return ctx._favLineIdSet;
+    }
+    const set = new Set();
+    for (let i = 0; i < favs.length; i++) {
+      const l = favs[i];
+      if (!l) continue;
+      set.add(String(l.id || '').trim().toLowerCase());
+    }
+    ctx._favLineIdSet = set;
+    ctx._favLineIdSetRef = favs;
+    ctx._favLineIdSetLen = favs.length;
+    return set;
+  }
+
   global.TransitStopFeatures = {
   loadFavoriteStops() {
     try {
@@ -71,6 +99,7 @@
   },
 
   saveFavoriteLines() {
+    this._favLineIdSet = null;
     try {
       localStorage.setItem('arribo_mataro_fav_lines', JSON.stringify(this.favoriteLines || []));
     } catch {}
@@ -88,13 +117,13 @@
   },
 
   isFavoriteLine(lineId) {
-    if (!lineId || !Array.isArray(this.favoriteLines)) return false;
-    const key = this.resolveFavoriteLineKey(lineId).toLowerCase();
+    if (!lineId || !Array.isArray(this.favoriteLines) || this.favoriteLines.length === 0) return false;
+    const favSet = getFavoriteLineIdSet(this);
+    if (!favSet || favSet.size === 0) return false;
     const raw = String(lineId).trim().toLowerCase();
-    return this.favoriteLines.some(l => {
-      const lid = String(l.id || '').trim().toLowerCase();
-      return lid === key || lid === raw;
-    });
+    if (favSet.has(raw)) return true;
+    const key = this.resolveFavoriteLineKey(lineId).toLowerCase();
+    return favSet.has(key);
   },
 
   toggleFavoriteLine(lineId, meta = null) {

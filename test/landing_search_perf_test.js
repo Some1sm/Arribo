@@ -667,6 +667,141 @@ async function run() {
   }
   console.log('  ✓ batch scaling verified for 10 (1 req) and 60 (2 reqs) favorite stops across boot, toggle, and 60s refresh');
 
+  // 8. O(1) catalog lookup maps: exact match, gencat_bus legacy unique vs ambiguous fallback, first-match precedence, and lazy rebuild
+  {
+    const avail = [
+      { id: '1', code: 'L1', name: 'First L1', agencyId: 'mataro' },
+      { id: '2', code: 'L1', name: 'Duplicate code L1', agencyId: 'mataro' },
+      { id: '3', code: 'C3', name: 'Line 3', agencyId: 'mataro' }
+    ];
+    const catalog = [
+      { id: 'r1', lineRef: 'renfe_rodalies:R1', code: 'R1', name: 'First R1', agencyId: 'renfe_rodalies', openable: true },
+      { id: 'r1-dup', lineRef: 'renfe_rodalies:R1', code: 'R1', name: 'Second R1', agencyId: 'renfe_rodalies', openable: true },
+      { id: 'gb-e11', lineRef: 'gencat_bus:1234', code: 'e11.1', name: 'Unique Gencat Bus', agencyId: 'gencat_bus', openable: true },
+      { id: 'gb-amb1', lineRef: 'gencat_bus:2001', code: 'C10', name: 'Ambiguous 1', agencyId: 'gencat_bus', openable: true },
+      { id: 'gb-amb2', lineRef: 'gencat_bus:2002', code: 'c10', name: 'Ambiguous 2', agencyId: 'gencat_bus', openable: true }
+    ];
+    const h = createHarness({
+      lines: avail,
+      operators: [
+        { id: 'mataro', name: 'Mataró Bus' },
+        { id: 'renfe_rodalies', name: 'Rodalies' },
+        { id: 'gencat_bus', name: 'Bus Interurbà' }
+      ]
+    });
+    h.app.catalogAllLines = catalog;
+    h.app._rebuildCatalogCaches();
+
+    // Exact match + case-insensitive + first-match precedence
+    assert.equal(h.app.railCatalogLine('RENFE_RODALIES:r1')?.name, 'First R1', 'railCatalogLine must preserve first-match precedence');
+    assert.equal(h.app.catalogLine('renfe_rodalies:R1')?.name, 'First R1');
+    assert.equal(h.app.catalogLine('L1')?.name, 'First L1', 'catalogLine must preserve first-match precedence');
+    assert.equal(h.app.catalogLine('3')?.name, 'Line 3');
+    assert.equal(h.app.catalogLine('c3')?.name, 'Line 3');
+
+    // gencat_bus legacy code fallback: unique returns match, 2+ returns undefined
+    assert.equal(h.app.railCatalogLine('gencat_bus:E11.1')?.name, 'Unique Gencat Bus');
+    assert.equal(h.app.railCatalogLine('gencat_bus:C10'), undefined, 'ambiguous gencat_bus legacy code must return undefined');
+
+    // Lazy rebuild on direct length mutation outside _rebuildCatalogCaches
+    h.app.catalogAllLines.push({ id: 's1', lineRef: 'fgc:S1', code: 'S1', name: 'FGC S1', agencyId: 'fgc', openable: true });
+    assert.equal(h.app.railCatalogLine('fgc:s1')?.name, 'FGC S1', 'length mutation must trigger lazy catalog map rebuild');
+    h.app.availableLines.push({ id: '9', code: 'L9', name: 'Line 9', agencyId: 'mataro' });
+    assert.equal(h.app.catalogLine('L9')?.name, 'Line 9', 'length mutation must trigger lazy availableLines map rebuild');
+
+    // Lazy rebuild on direct array reassignment outside _rebuildCatalogCaches
+    h.app.catalogAllLines = [
+      { id: 'r2', lineRef: 'renfe_rodalies:R2', code: 'R2', name: 'New R2', agencyId: 'renfe_rodalies', openable: true }
+    ];
+    assert.equal(h.app.railCatalogLine('renfe_rodalies:R1'), undefined, 'reassignment must evict stale catalog entries');
+    assert.equal(h.app.railCatalogLine('renfe_rodalies:R2')?.name, 'New R2');
+
+    h.app.availableLines = [{ id: '8', code: 'L8', name: 'Only L8', agencyId: 'mataro' }];
+    assert.equal(h.app.catalogLine('L1'), undefined, 'reassignment must evict stale availableLines entries');
+    assert.equal(h.app.catalogLine('8')?.name, 'Only L8');
+    console.log('  ✓ O(1) catalog lookup maps preserve precedence, gencat_bus ambiguity, and lazy cache invalidation');
+  }
+
+  // 9. Progressive "Show more" pagination caps expanded and 2+ char search groups at 40 cards per batch and resets on query change
+  {
+    const manyLines = Array.from({ length: 105 }, (_, i) => ({
+      id: `gb${i + 1}`,
+      lineRef: `gencat_bus:${i + 1}`,
+      code: `B${i + 1}`,
+      name: `Bus Route ${i + 1}`,
+      agency: 'Bus Interurbà',
+      agencyId: 'gencat_bus',
+      openable: true
+    }));
+    const h = createHarness({
+      lines: [],
+      operators: [{ id: 'gencat_bus', name: 'Bus Interurbà' }],
+      i18n: {
+        t(k, v) {
+          if (k === 'landing.showMoreLines') return `Show more (${v.n} remaining)`;
+          if (k === 'landing.showAllLines') return `Show all ${v.n} lines`;
+          return k;
+        }
+      }
+    });
+    h.app.catalogAllLines = manyLines;
+    h.app._rebuildCatalogCaches();
+    const container = h.document.getElementById('landing-lines-container');
+    const clickExpand = () => container.dispatchEvent({
+      type: 'click',
+      preventDefault() {},
+      target: {
+        closest(sel) {
+          if (sel === '.btn-expand-landing-group') {
+            return { getAttribute: (k) => (k === 'data-group-id' ? 'op:gencat_bus' : null) };
+          }
+          return null;
+        }
+      }
+    });
+    const countCards = () => (container.innerHTML.match(/class="landing-line-card"/g) || []).length;
+
+    // Collapsed starts at 8
+    h.app.landingSearch = '';
+    h.app.renderLandingLines();
+    assert.equal(countCards(), 8, 'large unexpanded group starts at GROUP_PREVIEW (8)');
+    assert.ok(container.innerHTML.includes('Show more (97 remaining)'));
+
+    // Progressive clicks: 8 -> 40 -> 80 -> 105 (no button left)
+    clickExpand();
+    assert.equal(countCards(), 40, 'first expand reveals first batch of 40');
+    assert.ok(container.innerHTML.includes('Show more (65 remaining)'));
+
+    clickExpand();
+    assert.equal(countCards(), 80, 'second click reveals 80 cards');
+    assert.ok(container.innerHTML.includes('Show more (25 remaining)'));
+
+    clickExpand();
+    assert.equal(countCards(), 105, 'third click reveals all 105 cards');
+    assert.ok(!container.innerHTML.includes('btn-expand-landing-group'), 'button disappears when all cards are visible');
+
+    // Broad 2+ char search resets pagination and caps initial batch at 40
+    h.app.expandedGroups.clear();
+    h.app.landingSearch = 'bu';
+    h.app.renderLandingLines();
+    assert.equal(countCards(), 40, '2+ char search must cap initial batch at 40');
+    assert.ok(container.innerHTML.includes('Show more (65 remaining)'));
+
+    clickExpand();
+    assert.equal(countCards(), 80, 'Show more during search advances to 80');
+
+    // Changing search query resets pagination back to 40
+    h.app.landingSearch = 'bus';
+    h.app.renderLandingLines();
+    assert.equal(countCards(), 40, 'changing search query must reset pagination limit to 40');
+
+    // Clearing search query resets back to collapsed 8 (since expandedGroups was cleared)
+    h.app.landingSearch = '';
+    h.app.renderLandingLines();
+    assert.equal(countCards(), 8, 'clearing search query returns unexpanded group to 8-card preview');
+    console.log('  ✓ progressive Show more pagination caps expanded/search groups at 40 and resets on query change');
+  }
+
   console.log('🎉 ALL LANDING SEARCH PERFORMANCE & ABORT TESTS PASSED!');
 }
 

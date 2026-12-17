@@ -120,10 +120,14 @@
         }
         this.landingSearch = '';
         this.landingSearchResults = null;
+        this.landingGroupLimits?.clear();
         this.renderLandingLines();
         return;
       }
 
+      if (this.landingSearch !== q) {
+        this.landingGroupLimits?.clear();
+      }
       this.landingSearch = q;
       this.landingCatalogDebounceTimer = setTimeout(() => {
         this.landingCatalogDebounceTimer = null;
@@ -183,6 +187,7 @@
       clearBtn.style.display = 'none';
       this.landingSearch = '';
       this.landingSearchResults = null;
+      this.landingGroupLimits?.clear();
       this.renderLandingLines();
     });
 
@@ -226,7 +231,6 @@
       // Rebuilt rather than toggled: picking an operator adds its line pills.
       this.renderLandingFilterTabs();
       this.applyLandingFilterToNetworkMap();
-      this.renderLandingLines();
     });
 
     filterDock?.addEventListener('input', (e) => {
@@ -425,7 +429,19 @@
         e.preventDefault();
         const gId = expandBtn.getAttribute('data-group-id');
         if (gId) {
-          this.expandedGroups.add(gId);
+          const GROUP_BATCH_SIZE = 40;
+          const expandedGroups = this.expandedGroups || (this.expandedGroups = new Set());
+          const groupLimits = this.landingGroupLimits || (this.landingGroupLimits = new Map());
+          const q = this._foldSearchText
+            ? this._foldSearchText((this.landingSearch || '').trim())
+            : (this.landingSearch || '').trim();
+          if (q.length < 2 && !expandedGroups.has(gId)) {
+            expandedGroups.add(gId);
+            groupLimits.set(gId, Math.max(groupLimits.get(gId) || 0, GROUP_BATCH_SIZE));
+          } else {
+            const current = groupLimits.get(gId) || GROUP_BATCH_SIZE;
+            groupLimits.set(gId, current + GROUP_BATCH_SIZE);
+          }
           this.renderLandingLines();
         }
       }
@@ -560,6 +576,7 @@
     else document.getElementById('search-results-dropdown')?.classList.remove('active');
     this.landingSearch = '';
     this.landingSearchResults = null;
+    this.landingGroupLimits?.clear();
 
     if (type === 'line') {
       this.switchLine(lineId);

@@ -396,7 +396,7 @@ function runTests() {
     assert.equal(h.dock.classList.contains('is-op-expanded'), true);
     assert.equal(h.heroCard.classList.contains('is-op-expanded'), true);
 
-    // 3b. [data-filter] click auto-collapses open operator row, selects operator, and calls map/lines refresh
+    // 3b. [data-filter] click auto-collapses open operator row, selects operator, and refreshes map without rebuilding grid
     const pickTmbEv = h.dock.dispatch('click', {
       target: makeDelegatedTarget('[data-filter]', { attrs: { 'data-filter': 'op:tmb' } })
     });
@@ -404,7 +404,7 @@ function runTests() {
     assert.equal(h.app.landingOpRowExpanded, false, 'selecting a filter auto-collapses operator row');
     assert.equal(h.app.landingFilter, 'op:tmb');
     assert.equal(h.app.applyCalls, 1);
-    assert.equal(h.app.renderLandingLinesCalls, 1);
+    assert.equal(h.app.renderLandingLinesCalls, 0, 'filter-tab click must not rebuild #landing-lines-container');
     assert.ok(h.dock.innerHTML.includes('data-op-line-filter="1"'), 'sub-dock search input renders for >24 lines');
     assert.ok(h.dock.innerHTML.includes('data-op-lines-toggle="1"'), 'sub-dock expand toggle renders for >24 lines');
 
