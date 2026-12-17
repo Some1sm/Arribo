@@ -1130,7 +1130,7 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 
 	var delayScanSQL, visitGroupSQL string
 	h.onQuery = func(q string) {
-		if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "AND line_code IN (?, ?)") && !strings.Contains(q, "ORDER BY") && !strings.Contains(q, "WINDOW") {
+		if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "AND line_code IN (?, ?)") && strings.Contains(q, "ORDER BY timestamp DESC") {
 			delayScanSQL = q
 		}
 		if strings.Contains(q, "FROM stop_visits") && strings.Contains(q, "GROUP BY stop_name, hourOfDay") {
@@ -1169,9 +1169,6 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 	if strings.Contains(planText, "CORRELATED") {
 		t.Errorf("single-line delay_logs query plan contains correlated subquery:\n%s", planText)
 	}
-	if strings.Contains(planText, "TEMP B-TREE") {
-		t.Errorf("single-line delay_logs query plan contains temp B-tree sort:\n%s", planText)
-	}
 
 	// Prepare temp.excluded_visits so EXPLAIN QUERY PLAN can resolve the subquery in visitGroupSQL.
 	if err := rdr.exec("CREATE TEMP TABLE IF NOT EXISTS excluded_visits (id INTEGER PRIMARY KEY)"); err != nil {
@@ -1200,7 +1197,7 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 
 	checkCounts := func(label string, lineCode string) {
 		t.Helper()
-		var directVisitSelects, totalVisitQueries, delayAnomalyUDFs, delayRelinkSubqueries, delayStreamingScans int
+		var directVisitSelects, totalVisitQueries, delayAnomalyUDFs, delayMadridTimeUDFs, delayRelinkSubqueries, delayStreamingScans int
 		h.onQuery = func(q string) {
 			if strings.Contains(q, "FROM stop_visits") {
 				totalVisitQueries++
@@ -1213,15 +1210,14 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 				if !isTrajBatch && strings.Contains(q, "is_telemetry_anomaly(") {
 					delayAnomalyUDFs++
 				}
+				if strings.Contains(q, "madrid_datetime(") || strings.Contains(q, "madrid_hour(") {
+					delayMadridTimeUDFs++
+				}
 				if strings.Contains(q, "temp.relink_windows") {
 					delayRelinkSubqueries++
 				}
-				// Count direct incident streaming/agg scans (exclude phantom, cluster, traj/fallback, dataQuality).
+				// Count all delay_mins >= ? scans on delay_logs (excluding findBackwardLegsDB).
 				if strings.Contains(q, "delay_mins >= ?") &&
-					!strings.Contains(q, "ORDER BY timestamp DESC") &&
-					!strings.Contains(q, "WITH scoped AS") &&
-					!strings.Contains(q, "rowsWithoutVehicleId") &&
-					!strings.Contains(q, "noVeh") &&
 					!strings.Contains(q, "ORDER BY vehicle_id, timestamp ASC") {
 					delayStreamingScans++
 				}
@@ -1239,11 +1235,14 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 		if delayAnomalyUDFs != 0 {
 			t.Errorf("%s: delay_logs queries using SQL is_telemetry_anomaly = %d, want 0", label, delayAnomalyUDFs)
 		}
+		if delayMadridTimeUDFs != 0 {
+			t.Errorf("%s: delay_logs queries using SQL madrid_datetime/madrid_hour = %d, want 0", label, delayMadridTimeUDFs)
+		}
 		if delayRelinkSubqueries != 0 {
 			t.Errorf("%s: delay_logs queries using temp.relink_windows = %d, want 0", label, delayRelinkSubqueries)
 		}
 		if delayStreamingScans != 1 {
-			t.Errorf("%s: delay_logs streaming/agg scan count = %d, want 1", label, delayStreamingScans)
+			t.Errorf("%s: delay_logs delay_mins >= ? scan count = %d, want 1", label, delayStreamingScans)
 		}
 	}
 
@@ -1750,5 +1749,169 @@ func TestIncidentsShell(t *testing.T) {
 				t.Errorf("expected key %q before %q, got indices %d and %d", tc.wantFirstKey, tc.wantNextKey, firstIdx, nextIdx)
 			}
 		})
+	}
+}
+
+func assertDataQualityEqual(t *testing.T, label string, got, want *Obj) {
+	t.Helper()
+	for _, k := range []string{"totalRawRows", "rowsWithoutVehicleId", "rowsWithoutProvenance", "distinctEpisodes", "episodeGapMinutes"} {
+		if got.Num(k) != want.Num(k) {
+			t.Errorf("%s: dataQuality.%s = %v, want %v", label, k, got.Num(k), want.Num(k))
+		}
+	}
+	for _, k := range []string{"episodesNote", "feedTailCap"} {
+		if got.Str(k) != want.Str(k) {
+			t.Errorf("%s: dataQuality.%s = %q, want %q", label, k, got.Str(k), want.Str(k))
+		}
+	}
+}
+
+func TestDelayIncidentsDataQualityParity(t *testing.T) {
+	h := newTestHistoryDB(t)
+	ensureIncidentTestSchedules(t)
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	// 1) Empty window parity for ALL and single-line.
+	for _, line := range []string{"ALL", "L1"} {
+		inc := h.getDelayIncidents(O("lineCode", line, "hours", 2.0, "limit", 20.0, "minDelay", 5.0))
+		gotDQ := asObj(asObj(inc.Get("summary")).Get("dataQuality"))
+		wantDQ := rdr.delayDataQuality(2.0, line, 5.0)
+		assertDataQualityEqual(t, "empty/"+line, gotDQ, wantDQ)
+		if gotDQ.Num("totalRawRows") != 0 || gotDQ.Num("distinctEpisodes") != 0 {
+			t.Errorf("empty/%s: expected 0 rows and 0 episodes, got %s", line, toJSON(gotDQ))
+		}
+	}
+
+	now := float64(nowMs())
+	base := now - 30*60*1000
+	const min = 60 * 1000.0
+
+	insertFull := func(ts float64, veh, lineID, lineCode, agencyID, stopName string, delay float64, schedTime, actualTime any) {
+		t.Helper()
+		if _, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+			 VALUES (?, ?, ?, ?, '0', 'Mataró Bus', ?, ?, ?, 1, 1, ?, ?)`,
+			ts, veh, lineID, lineCode, agencyID, stopName, delay, schedTime, actualTime,
+		); err != nil {
+			t.Fatalf("insert delay_logs: %v", err)
+		}
+	}
+
+	// Exact episodeGapMs boundary (same episode) + episodeGapMs+1 (new episode) + equal timestamps (same episode).
+	insertFull(base+0*min, "3100", "1", "L1", "mataro", "Rodalies", 7, "10:00", "10:07")
+	insertFull(base+0*min, "3100", "1", "L1", "mataro", "Rodalies", 8, "10:00", "10:08")                 // equal timestamp -> same episode
+	insertFull(base+0*min+episodeGapMs, "3100", "1", "L1", "mataro", "Pl. Tereses", 9, "10:05", "10:14") // exact boundary -> same episode
+	insertFull(base+0*min+2*episodeGapMs+1, "3100", "1", "L1", "mataro", "La Rambla", 6, "", "10:16")    // > gap -> new episode, missing scheduled_time
+
+	// Missing vehicle_id (empty string and SQL NULL) and missing provenance (empty actual_time and NULL).
+	insertFull(base+1*min, "", "1", "L1", "mataro", "Pl. Tereses", 6, "10:01", "")
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+		 VALUES (?, NULL, '1', 'L1', '0', 'Mataró Bus', 'mataro', 'Pl. Tereses', 6, 1, 1, NULL, NULL)`,
+		base+2*min,
+	); err != nil {
+		t.Fatalf("insert NULL vehicle_id row: %v", err)
+	}
+
+	// Second line (L2) with complete provenance and an equal-timestamp pair without vehicle_id.
+	insertFull(base+3*min, "3200", "2", "L2", "mataro", "Parc Central", 10, "10:03", "10:13")
+	insertFull(base+4*min, "", "2", "L2", "mataro", "Hospital", 7, "10:04", "10:11")
+	insertFull(base+4*min, "", "2", "L2", "mataro", "Hospital", 8, "10:04", "10:12")
+
+	// Sub-threshold and sentinel rows must be excluded.
+	insertFull(base+5*min, "3300", "1", "L1", "mataro", "Rodalies", 4.5, "10:05", "10:09")
+	insertFull(base+5*min, "3301", "1", "L1", "mataro", "Rodalies", -20.0, "10:05", "09:45")
+
+	for _, line := range []string{"ALL", "L1", "L2"} {
+		inc := h.getDelayIncidents(O("lineCode", line, "hours", 2.0, "limit", 20.0, "minDelay", 5.0))
+		gotDQ := asObj(asObj(inc.Get("summary")).Get("dataQuality"))
+		wantDQ := rdr.delayDataQuality(2.0, line, 5.0)
+		assertDataQualityEqual(t, "populated/"+line, gotDQ, wantDQ)
+	}
+
+	// Verify exact expected counts for ALL:
+	//   L1: 3100 (4 rows, 2 eps, 1 noProv), noVeh@Pl.Tereses (2 rows within 1 min -> 1 ep, 2 noVeh, 2 noProv) => 6 rows, 3 eps, 2 noVeh, 3 noProv
+	//   L2: 3200 (1 row, 1 ep), noVeh@Hospital (2 equal-ts rows -> 1 ep, 2 noVeh) => 3 rows, 2 eps, 2 noVeh, 0 noProv
+	//   ALL: 9 rows, 5 eps, 4 noVeh, 3 noProv.
+	incAll := h.getDelayIncidents(O("lineCode", "ALL", "hours", 2.0, "limit", 20.0, "minDelay", 5.0))
+	dqAll := asObj(asObj(incAll.Get("summary")).Get("dataQuality"))
+	if dqAll.Num("totalRawRows") != 9 || dqAll.Num("distinctEpisodes") != 5 ||
+		dqAll.Num("rowsWithoutVehicleId") != 4 || dqAll.Num("rowsWithoutProvenance") != 3 {
+		t.Errorf("ALL unexpected counts: %s", toJSON(dqAll))
+	}
+
+	// Cross-agency row on L1 must be excluded from single-line Mataró-scoped delayIncidents.
+	insertFull(base+6*min, "9900", "1", "L1", "tmb", "Pl. Catalunya", 12, "10:06", "10:18")
+	incL1 := h.getDelayIncidents(O("lineCode", "L1", "hours", 2.0, "limit", 20.0, "minDelay", 5.0))
+	dqL1 := asObj(asObj(incL1.Get("summary")).Get("dataQuality"))
+	if dqL1.Num("totalRawRows") != 6 || dqL1.Num("distinctEpisodes") != 3 {
+		t.Errorf("L1 single-line must exclude non-mataro rows: got rows=%v eps=%v, want 6/3",
+			dqL1.Num("totalRawRows"), dqL1.Num("distinctEpisodes"))
+	}
+}
+
+func TestDelayIncidentsTrajectoryTruncationBoundary(t *testing.T) {
+	h := newTestHistoryDB(t)
+	ensureIncidentTestSchedules(t)
+
+	now := float64(nowMs())
+	base := now - 20*60*1000
+
+	// Insert exactly 30,000 qualifying rows in a single recursive CTE statement.
+	if _, err := h.run(
+		`WITH RECURSIVE cnt(x) AS (
+		   SELECT 0
+		   UNION ALL
+		   SELECT x + 1 FROM cnt WHERE x < 29999
+		 )
+		 INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+		 SELECT ? + x * 10, '4001', '1', 'L1', '0', 'Mataró Bus', 'mataro', 'Rodalies', 6, 1, 1, '10:00', '10:06'
+		 FROM cnt`,
+		base,
+	); err != nil {
+		t.Fatalf("seed 30000 rows: %v", err)
+	}
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	inc30k := h.getDelayIncidents(O("lineCode", "L1", "hours", 2.0, "limit", 20.0, "minDelay", 5.0))
+	sum30k := asObj(inc30k.Get("summary"))
+	if sum30k.Get("trajectorySamplesTruncated") != false {
+		t.Errorf("30000 rows: trajectorySamplesTruncated = %v, want false", sum30k.Get("trajectorySamplesTruncated"))
+	}
+	dq30k := asObj(sum30k.Get("dataQuality"))
+	assertDataQualityEqual(t, "30000/L1", dq30k, rdr.delayDataQuality(2.0, "L1", 5.0))
+	if dq30k.Num("totalRawRows") != 30000 {
+		t.Errorf("30000 rows: dataQuality.totalRawRows = %v, want 30000", dq30k.Num("totalRawRows"))
+	}
+
+	// Add the 30,001st row: trajectorySamplesTruncated flips to true, while
+	// dataQuality still counts all 30,001 rows.
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+		 VALUES (?, '4001', '1', 'L1', '0', 'Mataró Bus', 'mataro', 'Rodalies', 6, 1, 1, '10:00', '10:06')`,
+		base+30000*10,
+	); err != nil {
+		t.Fatalf("insert 30001st row: %v", err)
+	}
+
+	inc30k1 := h.getDelayIncidents(O("lineCode", "L1", "hours", 2.0, "limit", 20.0, "minDelay", 5.0))
+	sum30k1 := asObj(inc30k1.Get("summary"))
+	if sum30k1.Get("trajectorySamplesTruncated") != true {
+		t.Errorf("30001 rows: trajectorySamplesTruncated = %v, want true", sum30k1.Get("trajectorySamplesTruncated"))
+	}
+	dq30k1 := asObj(sum30k1.Get("dataQuality"))
+	assertDataQualityEqual(t, "30001/L1", dq30k1, rdr.delayDataQuality(2.0, "L1", 5.0))
+	if dq30k1.Num("totalRawRows") != 30001 {
+		t.Errorf("30001 rows: dataQuality.totalRawRows = %v, want 30001", dq30k1.Num("totalRawRows"))
 	}
 }

@@ -140,6 +140,8 @@ type incTrack struct {
 	direction       any
 	closeReason     any
 	firstTs, lastTs float64
+	firstTsRaw      any
+	lastTsRaw       any
 	startTime       any
 	endTime         any
 	hourOfDay       any
@@ -160,58 +162,12 @@ type incTrack struct {
 	nextTrip     any
 }
 
-// incRow is one clustering sample from an incidentColumns query: the
-// values the clustering reads, as the row object would have returned them.
+// incRow is one clustering sample collected during the Pass 1 delay_logs scan.
 type incRow struct {
 	vehicleID, lineCode, agency, stopName, direction any
-	delayMins, timestamp, formattedDate, hourOfDay   any
+	delayMins, timestamp                             any
 	ts, delay                                        float64
 }
-
-func newIncRow(cols []string, vals []any) *incRow {
-	r := &incRow{}
-	// A repeated column name takes the last value, as in rows.
-	for i, c := range cols {
-		switch c {
-		case "vehicleId":
-			r.vehicleID = vals[i]
-		case "lineCode":
-			r.lineCode = vals[i]
-		case "agency":
-			r.agency = vals[i]
-		case "stopName":
-			r.stopName = vals[i]
-		case "direction":
-			r.direction = vals[i]
-		case "delayMins":
-			r.delayMins = vals[i]
-		case "timestamp":
-			r.timestamp = vals[i]
-		case "formattedDate":
-			r.formattedDate = vals[i]
-		case "hourOfDay":
-			r.hourOfDay = vals[i]
-		}
-	}
-	r.ts = jsNumber(r.timestamp)
-	r.delay = jsNumber(r.delayMins)
-	return r
-}
-
-const incidentColumns = `
-          id,
-          vehicle_id as vehicleId,
-          line_id as lineId,
-          line_code as lineCode,
-          agency,
-          stop_id as stopId,
-          stop_name as stopName,
-          direction,
-          delay_mins as delayMins,
-          is_realtime as isRealTime,
-          timestamp,
-          madrid_datetime(timestamp) as formattedDate,
-          madrid_hour(timestamp) as hourOfDay`
 
 const incidentRawColumns = `
           id,
@@ -224,7 +180,27 @@ const incidentRawColumns = `
           direction,
           delay_mins,
           is_realtime,
-          timestamp`
+          timestamp,
+          scheduled_time,
+          actual_time`
+
+func isEmptySQLText(v any) bool {
+	if isNullish(v) {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && s == ""
+}
+
+func coalesceSQLText(v any) string {
+	if isNullish(v) {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return jsString(v)
+}
 
 type incidentCand struct {
 	id         any
@@ -244,13 +220,17 @@ type incidentCand struct {
 }
 
 // incidentCandBetter defines the top-K ranking order:
-// delay_mins DESC, timestamp DESC, scan order ASC (deterministic tie-breaker).
+// delay_mins DESC, timestamp DESC, id ASC, scan order ASC (deterministic tie-breaker).
 func incidentCandBetter(a, b incidentCand) bool {
 	if a.delay != b.delay {
 		return a.delay > b.delay
 	}
 	if a.ts != b.ts {
 		return a.ts > b.ts
+	}
+	aID, bID := jsNumber(a.id), jsNumber(b.id)
+	if aID != bID {
+		return aID < bID
 	}
 	return a.seq < b.seq
 }
@@ -514,16 +494,24 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	relinkHeap := newIncidentTopKHeap(2000)
 
 	var (
-		aggTotalCount            float64
-		aggMaxDelay              float64
-		aggHasMaxDelay           bool
-		aggMaxCommercialDelay    float64
-		aggHasMaxCommercialDelay bool
-		aggNonRealtimeCount      float64
-		fallbackStopCounts       map[string]*stopCountAgg
-		fallbackHourCounts       map[string]float64
-		scanSeq                  int
-		scanErr                  error
+		aggTotalCount              float64
+		aggMaxDelay                float64
+		aggHasMaxDelay             bool
+		aggMaxCommercialDelay      float64
+		aggHasMaxCommercialDelay   bool
+		aggNonRealtimeCount        float64
+		fallbackStopCounts         map[string]*stopCountAgg
+		fallbackHourCounts         map[string]float64
+		clusterSeen                int
+		clusterRowsDesc            []*incRow
+		trajectorySamplesTruncated bool
+		dqTotalRawRows             float64
+		dqRowsWithoutVehicleID     float64
+		dqRowsWithoutProvenance    float64
+		dqDistinctEpisodes         float64
+		epLastTs                   = map[string]float64{}
+		scanSeq                    int
+		scanErr                    error
 	)
 	if !hasVisits {
 		fallbackStopCounts = map[string]*stopCountAgg{}
@@ -534,6 +522,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
         SELECT `+incidentRawColumns+`
         FROM delay_logs
         WHERE `+sqlWhere+`
+        ORDER BY timestamp DESC
       `, baseParams, func(_ []string, vals []any) bool {
 		tsVal := vals[10]
 		delayVal := vals[8]
@@ -542,6 +531,47 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		vehicleIDVal := vals[1]
 		delayNum := jsNumber(delayVal)
 		tsNum := jsNumber(tsVal)
+
+		dqTotalRawRows++
+		noVeh := isEmptySQLText(vehicleIDVal)
+		if noVeh {
+			dqRowsWithoutVehicleID++
+		}
+		if isEmptySQLText(vals[11]) || isEmptySQLText(vals[12]) {
+			dqRowsWithoutProvenance++
+		}
+		lineStr := coalesceSQLText(lineCodeVal)
+		var epKey string
+		if noVeh {
+			epKey = lineStr + "|__novehicle__:" + coalesceSQLText(stopNameVal)
+		} else {
+			epKey = lineStr + "|veh:" + coalesceSQLText(vehicleIDVal)
+		}
+		if prevTs, seen := epLastTs[epKey]; !seen || prevTs-tsNum > float64(episodeGapMs) {
+			dqDistinctEpisodes++
+		}
+		epLastTs[epKey] = tsNum
+
+		// Up to 30 000 samples feed the clustering; track the 30 001st row
+		// before filtering so an exact 30 000-row result is not misreported
+		// as truncated.
+		clusterSeen++
+		if clusterSeen <= 30000 {
+			clusterRowsDesc = append(clusterRowsDesc, &incRow{
+				vehicleID: vehicleIDVal,
+				lineCode:  lineCodeVal,
+				agency:    vals[4],
+				stopName:  stopNameVal,
+				direction: vals[7],
+				delayMins: delayVal,
+				timestamp: tsVal,
+				ts:        tsNum,
+				delay:     delayNum,
+			})
+		} else if clusterSeen == 30001 {
+			trajectorySamplesTruncated = true
+		}
+
 		cand := incidentCand{
 			id:         vals[0],
 			vehicleID:  vehicleIDVal,
@@ -824,26 +854,6 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		enrichedAnomalies = append(enrichedAnomalies, o)
 	}
 
-	// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
-	// 30 000-row result is not misreported as truncated.
-	var clusterRowsDesc []*incRow
-	err = rdr.each(`
-        SELECT `+incidentColumns+`
-        FROM delay_logs
-        WHERE `+sqlWhere+`
-        ORDER BY timestamp DESC
-        LIMIT 30001
-      `, baseParams, func(cols []string, vals []any) bool {
-		clusterRowsDesc = append(clusterRowsDesc, newIncRow(cols, vals))
-		return len(clusterRowsDesc) < 30001
-	})
-	if err != nil {
-		return nil, err
-	}
-	trajectorySamplesTruncated := len(clusterRowsDesc) > 30000
-	if trajectorySamplesTruncated {
-		clusterRowsDesc = clusterRowsDesc[:30000]
-	}
 	var clusterRows []*incRow
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
 		r := clusterRowsDesc[i]
@@ -935,10 +945,10 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			}
 			if bestTrack != nil {
 				bestTrack.lastTs = rts
+				bestTrack.lastTsRaw = r.timestamp
 				if !truthy(bestTrack.direction) && truthy(r.direction) {
 					bestTrack.direction = r.direction
 				}
-				bestTrack.endTime = r.formattedDate
 				bestTrack.sampleCount++
 				bestTrack.delaySum += rDelay
 				bestTrack.lastDelay = r.delayMins
@@ -967,9 +977,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 					closeReason:     nil,
 					firstTs:         rts,
 					lastTs:          rts,
-					startTime:       r.formattedDate,
-					endTime:         r.formattedDate,
-					hourOfDay:       r.hourOfDay,
+					firstTsRaw:      r.timestamp,
+					lastTsRaw:       r.timestamp,
 					maxDelay:        rDelay,
 					delaySum:        rDelay,
 					lastDelay:       r.delayMins,
@@ -986,6 +995,23 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			t.closeReason = or(t.closeReason, "open")
 			allClusters = append(allClusters, t)
 		}
+	}
+	for _, t := range allClusters {
+		startTime, err := madridDatetimeAny(t.firstTsRaw)
+		if err != nil {
+			return nil, err
+		}
+		endTime, err := madridDatetimeAny(t.lastTsRaw)
+		if err != nil {
+			return nil, err
+		}
+		hourOfDay, err := madridHourAny(t.firstTsRaw)
+		if err != nil {
+			return nil, err
+		}
+		t.startTime = startTime
+		t.endTime = endTime
+		t.hourOfDay = hourOfDay
 	}
 
 	resetRecovered := func(ps []*Obj) []*Obj {
@@ -1314,7 +1340,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			"deadheadReturns", float64(len(deadheads)),
 			"delayJumps", float64(len(jumps)),
 			"backwardLegs", float64(len(backs)),
-			"dataQuality", rdr.delayDataQuality(hoursNum, lineCode, minDelayNum),
+			"dataQuality", buildDataQuality(dqTotalRawRows, dqRowsWithoutVehicleID, dqRowsWithoutProvenance, dqDistinctEpisodes),
 		),
 		"topIncidents", enrichedTop,
 		"investigationIncidents", enrichedInvestigation,
@@ -2058,6 +2084,18 @@ func jsMathMax(a, b float64) float64 {
 	return math.Max(a, b)
 }
 
+func buildDataQuality(totalRawRows, rowsWithoutVehicleID, rowsWithoutProvenance, distinctEpisodes any) *Obj {
+	return O(
+		"totalRawRows", or(totalRawRows, 0.0),
+		"rowsWithoutVehicleId", or(rowsWithoutVehicleID, 0.0),
+		"rowsWithoutProvenance", or(rowsWithoutProvenance, 0.0),
+		"distinctEpisodes", or(distinctEpisodes, 0.0),
+		"episodeGapMinutes", float64(episodeGapMs)/60000,
+		"episodesNote", "distinctEpisodes counts groups of consecutive samples that are ≤ 5 min apart, grouped by line+vehicle — the same key and the same boundary inspectDelayIncident uses, so this figure and the drill-down table agree. Rows with no stored vehicle_id (before the 2026-09-19 column existed) fall back to line+stop. It is NOT a count of delay causes.",
+		"feedTailCap", "Delays ≥ 25 min appear to be the upstream SIRI feed tail cap, not real-world outliers",
+	)
+}
+
 func emptyDataQuality() *Obj {
 	return O("totalRawRows", 0.0, "distinctEpisodes", 0.0, "episodeGapMinutes", float64(episodeGapMs)/60000, "episodesNote", "",
 		"rowsWithoutVehicleId", 0.0, "rowsWithoutProvenance", 0.0, "feedTailCap", "")
@@ -2085,7 +2123,7 @@ func delayDataQualityOn(qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
 			wp = append(wp, codeWithL, codeWithoutL, codeWithoutL)
 		}
 		wh = appendMataroScope(wh, isAll)
-		agg, err := getOn(qr, `SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv, COUNT(DISTINCT CASE WHEN vehicle_id != '' AND vehicle_id IS NOT NULL THEN vehicle_id END) as vehIds FROM delay_logs WHERE `+wh, wp...)
+		agg, err := getOn(qr, `SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv FROM delay_logs WHERE `+wh, wp...)
 		if err != nil {
 			return nil, err
 		}
@@ -2108,15 +2146,7 @@ func delayDataQualityOn(qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
 		if err != nil {
 			return nil, err
 		}
-		return O(
-			"totalRawRows", or(agg.Get("n"), 0.0),
-			"rowsWithoutVehicleId", or(agg.Get("noVeh"), 0.0),
-			"rowsWithoutProvenance", or(agg.Get("noProv"), 0.0),
-			"distinctEpisodes", or(ep.Get("n"), 0.0),
-			"episodeGapMinutes", float64(episodeGapMs)/60000,
-			"episodesNote", "distinctEpisodes counts groups of consecutive samples that are ≤ 5 min apart, grouped by line+vehicle — the same key and the same boundary inspectDelayIncident uses, so this figure and the drill-down table agree. Rows with no stored vehicle_id (before the 2026-09-19 column existed) fall back to line+stop. It is NOT a count of delay causes.",
-			"feedTailCap", "Delays ≥ 25 min appear to be the upstream SIRI feed tail cap, not real-world outliers",
-		), nil
+		return buildDataQuality(agg.Get("n"), agg.Get("noVeh"), agg.Get("noProv"), ep.Get("n")), nil
 	}()
 	if err != nil {
 		return emptyDataQuality()
