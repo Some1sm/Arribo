@@ -13,7 +13,6 @@ package main
 
 import (
 	"encoding/json"
-	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -112,32 +111,11 @@ func (t *movDelayTracker) save(force bool) {
 	t.saveMu.Lock()
 	defer t.saveMu.Unlock()
 
-	markRetry := func(op string, err error) {
-		log.Printf("[MovDelays] %s %s: %v", op, t.path(), err)
-		t.mu.Lock()
+	sort.Slice(list, func(i, j int) bool { return list[i].ObservedAt < list[j].ObservedAt })
+	writeJSONAtomicWithRetry(t.path(), list, "[MovDelays]", &t.mu, func() {
 		t.dirty = true
 		t.lastSave = time.Time{}
-		t.mu.Unlock()
-	}
-
-	sort.Slice(list, func(i, j int) bool { return list[i].ObservedAt < list[j].ObservedAt })
-	b, err := json.Marshal(list)
-	if err != nil {
-		markRetry("marshal", err)
-		return
-	}
-	if err := os.MkdirAll(t.dir, 0o755); err != nil {
-		markRetry("mkdir", err)
-		return
-	}
-	tmp := t.path() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		markRetry("write", err)
-		return
-	}
-	if err := os.Rename(tmp, t.path()); err != nil {
-		markRetry("rename", err)
-	}
+	})
 }
 
 // matchMovSched finds the nearest scheduled time to expected from a stop's

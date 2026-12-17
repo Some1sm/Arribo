@@ -1,8 +1,17 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1173,4 +1182,579 @@ func BenchmarkAmbCatalogVehicles(b *testing.B) {
 			}
 		}
 	})
+}
+
+type rewriteHostTransport struct {
+	target *url.URL
+	base   http.RoundTripper
+}
+
+func (rt *rewriteHostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	u := *clone.URL
+	u.Scheme = rt.target.Scheme
+	u.Host = rt.target.Host
+	clone.URL = &u
+	clone.Host = rt.target.Host
+	return rt.base.RoundTrip(clone)
+}
+
+func swapAmbVehHTTPToServer(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("parse test server URL: %v", err)
+	}
+	orig := ambVehHTTP
+	ambVehHTTP = &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &rewriteHostTransport{
+			target: target,
+			base:   srv.Client().Transport,
+		},
+	}
+	t.Cleanup(func() {
+		ambVehHTTP = orig
+	})
+}
+
+func TestAmbFetchSuccessRetryAfterAndSizeLimit(t *testing.T) {
+	var mode atomic.Int32 // 0=200, 1=429, 2=503, 3=oversize
+	var gotKey, gotAccept, gotUA string
+	var mu sync.Mutex
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotKey = r.Header.Get("x-api-key")
+		gotAccept = r.Header.Get("Accept")
+		gotUA = r.Header.Get("User-Agent")
+		mu.Unlock()
+
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"line":"C-10","routeId":"11940001","latitude":"41.5000","longitude":"2.4000","id":"1101"}]`))
+		case 1:
+			w.Header().Set("Retry-After", "45")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 2:
+			w.Header().Set("Retry-After", "12")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 3:
+			w.WriteHeader(http.StatusOK)
+			chunk := make([]byte, 1<<20)
+			for i := 0; i < 9; i++ {
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+	swapAmbVehHTTPToServer(t, srv)
+
+	p := &ambVehPoller{key: "synthetic-test-key"}
+
+	// 1. HTTP 200 JSON.
+	body, err := p.fetch(context.Background())
+	if err != nil {
+		t.Fatalf("fetch 200 failed: %v", err)
+	}
+	if !strings.Contains(string(body), `"1101"`) {
+		t.Fatalf("unexpected 200 body: %s", string(body))
+	}
+	mu.Lock()
+	if gotKey != "synthetic-test-key" || gotAccept != "application/json" || gotUA != movUserAgent {
+		t.Fatalf("unexpected headers: key=%q accept=%q ua=%q", gotKey, gotAccept, gotUA)
+	}
+	mu.Unlock()
+
+	// 2. HTTP 429 with Retry-After -> *upstreamHTTPError.
+	mode.Store(1)
+	_, err = p.fetch(context.Background())
+	var httpErr *upstreamHTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusTooManyRequests || !httpErr.HasRetry || httpErr.RetryAfter != 45*time.Second {
+		t.Fatalf("429 fetch err = %#v, want upstreamHTTPError(429, 45s)", err)
+	}
+
+	// 3. HTTP 503 with Retry-After -> *upstreamHTTPError.
+	mode.Store(2)
+	_, err = p.fetch(context.Background())
+	httpErr = nil
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusServiceUnavailable || !httpErr.HasRetry || httpErr.RetryAfter != 12*time.Second {
+		t.Fatalf("503 fetch err = %#v, want upstreamHTTPError(503, 12s)", err)
+	}
+
+	// 4. Response exceeding 8 MiB limit.
+	mode.Store(3)
+	_, err = p.fetch(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatalf("oversize fetch err = %v, want 8 MiB limit error", err)
+	}
+}
+
+func TestAmbPollSuccessMalformedJSONRecoveryAndAnonymousKey(t *testing.T) {
+	var mode atomic.Int32 // 0=valid, 1=malformed, 2=http500
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				null,
+				{"line":"","latitude":"41.50","longitude":"2.40","id":"skip1"},
+				{"line":"C-10","latitude":"bad","longitude":"2.40","id":"skip2"},
+				{"line":"C-10","latitude":"0","longitude":"0","id":"skip3"},
+				{"line":"C-10","routeId":"11940001","latitude":"41.5012","longitude":"2.4034","id":"1101"},
+				{"line":"C-10","routeId":"11940002","latitude":"41.51234","longitude":"2.41567","id":""}
+			]`))
+		case 1:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{not-valid-json`))
+		case 2:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	swapAmbVehHTTPToServer(t, srv)
+
+	// Verify fmtCoordKey directly.
+	if got := fmtCoordKey(41.51234, 2.41567); got != "41.5123,2.4157" {
+		t.Fatalf("fmtCoordKey = %q, want %q", got, "41.5123,2.4157")
+	}
+
+	p := &ambVehPoller{key: "synthetic-test-key", cachePath: filepath.Join(t.TempDir(), "amb_tracked.json")}
+
+	// 1. Valid snapshot including anonymous coordinate-keyed vehicle.
+	if err := p.poll(context.Background()); err != nil {
+		t.Fatalf("poll valid failed: %v", err)
+	}
+	snap := p.snap.Load()
+	if snap == nil || len(snap.ByLine["c10"]) != 2 {
+		t.Fatalf("expected 2 c10 vehicles in snapshot, got %+v", snap)
+	}
+	p.mu.Lock()
+	_, hasAnonKey := p.tracked["c10\x0041.5123,2.4157"]
+	countAfterOK := p.count
+	lastErrAfterOK := p.lastErr
+	p.mu.Unlock()
+	if !hasAnonKey {
+		t.Fatal("expected anonymous vehicle to be keyed via fmtCoordKey")
+	}
+	if countAfterOK != 2 || lastErrAfterOK != "" {
+		t.Fatalf("unexpected poller state after valid poll: count=%d lastErr=%q", countAfterOK, lastErrAfterOK)
+	}
+
+	// 2. Malformed JSON records "bad JSON".
+	mode.Store(1)
+	if err := p.poll(context.Background()); err == nil {
+		t.Fatal("expected error for malformed JSON")
+	}
+	p.mu.Lock()
+	badJSONErr := p.lastErr
+	p.mu.Unlock()
+	if badJSONErr != "bad JSON" {
+		t.Fatalf("lastErr after malformed JSON = %q, want %q", badJSONErr, "bad JSON")
+	}
+
+	// 3. HTTP failure records error, then subsequent HTTP 200 recovers cleanly.
+	mode.Store(2)
+	if err := p.poll(context.Background()); err == nil {
+		t.Fatal("expected error for HTTP 500")
+	}
+	p.mu.Lock()
+	http500Err := p.lastErr
+	p.mu.Unlock()
+	if http500Err == "" || http500Err == "bad JSON" {
+		t.Fatalf("expected HTTP failure message in lastErr, got %q", http500Err)
+	}
+
+	mode.Store(0)
+	if err := p.poll(context.Background()); err != nil {
+		t.Fatalf("recovery poll failed: %v", err)
+	}
+	p.mu.Lock()
+	recoveredErr := p.lastErr
+	recoveredOK := p.lastOK
+	p.mu.Unlock()
+	if recoveredErr != "" || recoveredOK.IsZero() {
+		t.Fatalf("expected clean recovery, got lastErr=%q lastOK=%v", recoveredErr, recoveredOK)
+	}
+}
+
+func TestStartAmbVehiclesPollerAndRunLifecycle(t *testing.T) {
+	prevLive := ambVehLive.Swap(nil)
+	t.Cleanup(func() { ambVehLive.Store(prevLive) })
+
+	prevGap := ambVehGap
+	ambVehGap = 15 * time.Millisecond
+	t.Cleanup(func() { ambVehGap = prevGap })
+
+	upstreamGuard.resetAll()
+	t.Cleanup(func() { upstreamGuard.resetAll() })
+
+	// 1. Disabled env flag -> no-op.
+	t.Setenv("ARRIBO_AMB_VEHICLES", "0")
+	t.Setenv("AMB_API_KEY", "synthetic-test-key")
+	stopDisabled := startAmbVehiclesPoller()
+	if ambVehLive.Load() != nil {
+		t.Fatal("expected ambVehLive to remain nil when ARRIBO_AMB_VEHICLES != 1")
+	}
+	stopDisabled()
+
+	// 2. Enabled env flag but missing AMB_API_KEY -> no-op.
+	t.Setenv("ARRIBO_AMB_VEHICLES", "1")
+	t.Setenv("AMB_API_KEY", "   ")
+	stopNoKey := startAmbVehiclesPoller()
+	if ambVehLive.Load() != nil {
+		t.Fatal("expected ambVehLive to remain nil when AMB_API_KEY is empty")
+	}
+	stopNoKey()
+
+	// 3. Enabled with pre-seeded tracked file, transient 503 then 200, and clean shutdown.
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	t.Setenv("ARRIBO_AMB_VEHICLES", "1")
+	t.Setenv("AMB_API_KEY", "synthetic-test-key")
+
+	movDir := filepath.Join(dataDir, "moventis")
+	if err := os.MkdirAll(movDir, 0o755); err != nil {
+		t.Fatalf("mkdir moventis: %v", err)
+	}
+	seedPath := filepath.Join(movDir, "amb_tracked.json")
+	now := time.Now()
+	seedRaw, err := json.Marshal(ambTrackedFile{
+		SavedAt: now,
+		Tracked: map[string]*ambTrackedVeh{
+			"c10\x00seed1": {
+				Veh:     ambVeh{Line: "C-10", Dir: 1, Lat: 41.500, Lon: 2.400, VehID: "seed1", ObservedAt: now.Add(-1 * time.Minute)},
+				MoveAt:  now.Add(-1 * time.Minute),
+				MoveLat: 41.500,
+				MoveLon: 2.400,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal seed: %v", err)
+	}
+	if err := os.WriteFile(seedPath, seedRaw, 0o644); err != nil {
+		t.Fatalf("write seed: %v", err)
+	}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"line":"C-10","routeId":"11940001","latitude":"41.5050","longitude":"2.4050","id":"live1"}]`))
+	}))
+	defer srv.Close()
+	swapAmbVehHTTPToServer(t, srv)
+
+	stop := startAmbVehiclesPoller()
+	p := ambVehLive.Load()
+	if p == nil {
+		t.Fatal("expected ambVehLive to be populated when poller starts")
+	}
+
+	// Wait until the poller completes the 503 retry and records live1.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap := p.snap.Load(); snap != nil {
+			foundLive := false
+			for _, v := range snap.ByLine["c10"] {
+				if v.VehID == "live1" {
+					foundLive = true
+					break
+				}
+			}
+			if foundLive {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if hits.Load() < 2 {
+		t.Fatalf("expected poller run loop to retry after 503, got %d hits", hits.Load())
+	}
+
+	stop()
+	if ambVehLive.Load() != nil {
+		t.Fatal("expected stop() to clear ambVehLive")
+	}
+	// stop() performs a forced saveTracked; verify live1 was persisted.
+	savedRaw, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatalf("read persisted amb_tracked.json: %v", err)
+	}
+	if !strings.Contains(string(savedRaw), `"live1"`) {
+		t.Fatalf("expected stop() to flush live1 to disk, got %s", string(savedRaw))
+	}
+}
+
+func TestAmbSaveTrackedThrottleForceFilterAndWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "amb_tracked.json")
+	t0 := time.Now().Truncate(time.Second)
+
+	p := &ambVehPoller{cachePath: cachePath}
+	p.mergeAndSnapshot([]ambVeh{
+		{Line: "C-10", Dir: 1, Lat: 41.50, Lon: 2.40, VehID: "fresh1", ObservedAt: t0},
+	}, t0)
+
+	// 1. Initial non-forced save succeeds because lastSave is zero and dirty is true.
+	p.saveTracked(t0, false)
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("expected initial saveTracked to write file: %v", err)
+	}
+
+	// 2. Throttled within ambVehSaveGap when force=false.
+	p.mu.Lock()
+	p.tracked["c10\x00fresh2"] = &ambTrackedVeh{
+		Veh: ambVeh{Line: "C-10", Dir: 1, Lat: 41.51, Lon: 2.41, VehID: "fresh2", ObservedAt: t0.Add(10 * time.Second)},
+	}
+	p.tracked["c10\x00expired1"] = &ambTrackedVeh{
+		Veh: ambVeh{Line: "C-10", Dir: 1, Lat: 41.49, Lon: 2.39, VehID: "expired1", ObservedAt: t0.Add(-ambVehCarryMax - time.Minute)},
+	}
+	p.dirty = true
+	p.mu.Unlock()
+
+	p.saveTracked(t0.Add(10*time.Second), false)
+	rawThrottled, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatalf("read throttled file: %v", err)
+	}
+	if strings.Contains(string(rawThrottled), `"fresh2"`) {
+		t.Fatal("saveTracked should have been throttled within ambVehSaveGap")
+	}
+
+	// 3. Forced flush writes immediately and filters expired entries.
+	p.saveTracked(t0.Add(10*time.Second), true)
+	rawForced, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatalf("read forced file: %v", err)
+	}
+	if !strings.Contains(string(rawForced), `"fresh2"`) {
+		t.Fatal("forced saveTracked should write fresh2")
+	}
+	if strings.Contains(string(rawForced), `"expired1"`) {
+		t.Fatal("saveTracked should filter out expired1")
+	}
+
+	// 4. Not dirty after ambVehSaveGap skips write.
+	p.mu.Lock()
+	beforeSave := p.lastSave
+	p.mu.Unlock()
+	p.saveTracked(t0.Add(2*ambVehSaveGap), false)
+	p.mu.Lock()
+	afterSave := p.lastSave
+	p.mu.Unlock()
+	if !afterSave.Equal(beforeSave) {
+		t.Fatal("non-dirty saveTracked should not update lastSave")
+	}
+
+	// 5. Write failure restores dirty=true and previous lastSave.
+	blocker := filepath.Join(dir, "not_a_dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatalf("create blocker file: %v", err)
+	}
+	pFail := &ambVehPoller{
+		cachePath: filepath.Join(blocker, "nested", "amb_tracked.json"),
+		dirty:     true,
+		lastSave:  t0,
+		tracked: map[string]*ambTrackedVeh{
+			"c10\x00v1": {Veh: ambVeh{Line: "C-10", VehID: "v1", ObservedAt: t0}},
+		},
+	}
+	pFail.saveTracked(t0.Add(time.Minute), true)
+	pFail.mu.Lock()
+	dirtyAfterFail := pFail.dirty
+	lastSaveAfterFail := pFail.lastSave
+	pFail.mu.Unlock()
+	if !dirtyAfterFail || !lastSaveAfterFail.Equal(t0) {
+		t.Fatalf("expected dirty=true and lastSave restored on write failure, got dirty=%v lastSave=%v", dirtyAfterFail, lastSaveAfterFail)
+	}
+}
+
+func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
+	// 1. httpStatusError.Error
+	if got := (&httpStatusError{code: 503}).Error(); got != "HTTP 503" {
+		t.Fatalf("httpStatusError.Error = %q, want %q", got, "HTTP 503")
+	}
+
+	// 2. movFormatDelayText all branches
+	delayCases := []struct {
+		status string
+		dMins  any
+		want   string
+	}{
+		{"regulating", nil, "Regulant"},
+		{"unknown", 2.0, "Sense dada de retard"},
+		{"on_time", nil, "Sense dada de retard"},
+		{"delayed", 5.0, "+5 min retard"},
+		{"early", -2.0, "-2 min avançat"},
+		{"on_time", 0.0, "Puntual"},
+		{"on_time", 2.0, "+2 min"},
+		{"on_time", -1.0, "-1 min"},
+	}
+	for _, tc := range delayCases {
+		if got := movFormatDelayText(tc.status, tc.dMins); got != tc.want {
+			t.Errorf("movFormatDelayText(%q, %v) = %q, want %q", tc.status, tc.dMins, got, tc.want)
+		}
+	}
+
+	// 3. anyMeasured
+	if anyMeasured(nil) {
+		t.Error("anyMeasured(nil) = true, want false")
+	}
+	if anyMeasured([]any{"non-obj", O("isRealTime", false)}) {
+		t.Error("anyMeasured(estimated only) = true, want false")
+	}
+	if !anyMeasured([]any{O("isRealTime", false), O("isRealTime", true)}) {
+		t.Error("anyMeasured(with realTime) = false, want true")
+	}
+
+	// 4. ambBearingNearProfile (nil, geometry mid/end, stops mid/end, <2 points)
+	if got := ambBearingNearProfile(nil, 41.40, 2.17); got != 0 {
+		t.Errorf("ambBearingNearProfile(nil) = %v, want 0", got)
+	}
+	geomDir := &rtLineDirection{
+		Geometry: [][2]float64{{41.40, 2.17}, {41.41, 2.17}, {41.42, 2.17}},
+	}
+	if got := ambBearingNearProfile(geomDir, 41.40, 2.17); got > 5 && got < 355 {
+		t.Errorf("ambBearingNearProfile(geom start) = %v, want ~0 (North)", got)
+	}
+	if got := ambBearingNearProfile(geomDir, 41.42, 2.17); got > 5 && got < 355 {
+		t.Errorf("ambBearingNearProfile(geom end) = %v, want ~0 (North)", got)
+	}
+	stopsDir := &rtLineDirection{
+		Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}, {Lat: 41.40, Lon: 2.18}},
+	}
+	if got := ambBearingNearProfile(stopsDir, 41.40, 2.18); got < 80 || got > 100 {
+		t.Errorf("ambBearingNearProfile(stops end) = %v, want ~90 (East)", got)
+	}
+	if got := ambBearingNearProfile(&rtLineDirection{Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}}}, 41.40, 2.17); got != 0 {
+		t.Errorf("ambBearingNearProfile(<2 stops) = %v, want 0", got)
+	}
+
+	// 5. cachedAmbRouteIndex nil, cache hit, and eviction above 32 entries
+	if cachedAmbRouteIndex(nil) != nil {
+		t.Fatal("cachedAmbRouteIndex(nil) != nil")
+	}
+	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
+	t.Cleanup(func() {
+		if hadAmb {
+			rtCatalog.Store(ambAgencyID, prevAmb)
+		} else {
+			rtCatalog.Delete(ambAgencyID)
+		}
+		ambRouteIdxMu.Lock()
+		ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+		ambRouteIdxMu.Unlock()
+	})
+
+	liveOp := &rtCatalogOp{
+		Lines: []rtRoute{{Code: "B25", Name: "Badalona - BCN", Color: "#FFE600"}},
+		Profiles: map[string]*rtLineProfile{
+			"B25": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "BCN", Stops: []rtLineStop{
+				{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25},
+				{ID: "S2", Name: "Urquinaona", Lat: 41.39, Lon: 2.17},
+			}}}},
+		},
+	}
+	rtCatalog.Store(ambAgencyID, liveOp)
+	_ = cachedAmbRouteIndex(liveOp)
+	for i := 0; i < 35; i++ {
+		staleOp := &rtCatalogOp{Lines: []rtRoute{{Code: "X1"}}}
+		_ = cachedAmbRouteIndex(staleOp)
+	}
+	ambRouteIdxMu.RLock()
+	_, liveStillCached := ambRouteIdxCache[liveOp]
+	cacheLen := len(ambRouteIdxCache)
+	ambRouteIdxMu.RUnlock()
+	if !liveStillCached {
+		t.Fatal("expected live rtCatalog op to survive cachedAmbRouteIndex eviction")
+	}
+	if cacheLen > 33 {
+		t.Fatalf("expected stale ops evicted when cache exceeded 32 entries, got len=%d", cacheLen)
+	}
+
+	// 6. ambBusCatalogEntries
+	entries := ambBusCatalogEntries()
+	foundAmb := false
+	for _, e := range entries {
+		if e.info.ID == ambAgencyID && e.op == liveOp {
+			foundAmb = true
+		}
+	}
+	if !foundAmb {
+		t.Fatalf("ambBusCatalogEntries did not include loaded amb catalog: %+v", entries)
+	}
+
+	// 7. ambLiveTripForVehicle & ambCatalogVehicleJSON
+	if _, ok := ambLiveTripForVehicle(""); ok {
+		t.Error("ambLiveTripForVehicle(\"\") should return false")
+	}
+	rtp := &rtPoller{src: rtSource{AgencyID: ambAgencyID}}
+	rtp.snap.Store(&rtSnapshot{
+		TripVehicles: map[string]string{"T99": "4501"},
+		TripDelays:   map[string]int32{"T99": 240}, // +4 min
+		TripStops:    map[string][]string{"T99": {"S1"}},
+	})
+	pollers := []*rtPoller{rtp}
+	prevRT := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prevRT) })
+
+	lt, ok := ambLiveTripForVehicle("4501")
+	if !ok || !lt.hasDelay || lt.delayMins != 4 || lt.stopID != "S1" {
+		t.Fatalf("ambLiveTripForVehicle(4501) = (%+v, %v), want delay=4 stop=S1", lt, ok)
+	}
+	if _, ok := ambLiveTripForVehicle("unknown-veh"); ok {
+		t.Error("ambLiveTripForVehicle(unknown-veh) should return false")
+	}
+
+	now := time.Now().Truncate(time.Second)
+	freshObj := ambCatalogVehicleJSON(
+		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now},
+		now, now, ambOperator, liveOp, liveOp.Lines[0], true,
+	)
+	if freshObj == nil || freshObj.Num("delayMins") != 4 || freshObj.Str("stopName") != "Pomar" {
+		t.Fatalf("ambCatalogVehicleJSON fresh = %s, want delayMins=4 stopName=Pomar", toJSON(freshObj))
+	}
+	staleObj := ambCatalogVehicleJSON(
+		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now.Add(-5 * time.Minute)},
+		now, now, ambOperator, liveOp, liveOp.Lines[0], true,
+	)
+	if staleObj != nil {
+		t.Fatalf("ambCatalogVehicleJSON stale = %s, want nil", toJSON(staleObj))
+	}
+
+	// 8. movSelectRouteForAmb: empty routes, bearing override, and off-route fallback
+	if movSelectRouteForAmb(nil, ambVeh{}) != nil {
+		t.Fatal("movSelectRouteForAmb(nil) != nil")
+	}
+	rtSouth := movRoute{Trayecto: 1, Stops: []movStop{
+		{Lat: 41.55, Lon: 2.40, Km: 0},
+		{Lat: 41.45, Lon: 2.40, Km: 11},
+	}}
+	rtNorth := movRoute{Trayecto: 2, Stops: []movStop{
+		{Lat: 41.45, Lon: 2.40, Km: 0},
+		{Lat: 41.55, Lon: 2.40, Km: 11},
+	}}
+	// Bus tagged Dir=1 (South) but heading due North (bearing 0) on corridor -> overrides to Trayecto 2.
+	sel := movSelectRouteForAmb([]movRoute{rtSouth, rtNorth}, ambVeh{
+		Dir: 1, Lat: 41.50, Lon: 2.40, Bearing: 0, HasBearing: true,
+	})
+	if sel == nil || sel.Trayecto != 2 {
+		t.Fatalf("movSelectRouteForAmb bearing override got %+v, want Trayecto 2", sel)
+	}
+	// Far off-route (>2 km) falls back to nearest-stop scoring.
+	offSel := movSelectRouteForAmb([]movRoute{rtSouth, rtNorth}, ambVeh{
+		Dir: 0, Lat: 41.70, Lon: 2.60,
+	})
+	if offSel == nil {
+		t.Fatal("movSelectRouteForAmb off-route returned nil")
+	}
 }

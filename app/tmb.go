@@ -670,58 +670,12 @@ func tmbMetroTrainFeed(now time.Time) (trainFeed, bool) {
 		if c.dir == "1" {
 			wantDir = 1
 		}
-		var dirObj *rtLineDirection
-		stopIdx := -1
-		for i := range prof.Directions {
-			d := &prof.Directions[i]
-			if d.DirectionID != wantDir {
-				continue
-			}
-			for j, st := range d.Stops {
-				if tmbMetroStationCode(st.ID) == c.stCode {
-					dirObj = d
-					stopIdx = j
-					break
-				}
-			}
-			if stopIdx >= 0 {
-				break
-			}
-		}
-		if stopIdx < 0 {
-			for i := range prof.Directions {
-				d := &prof.Directions[i]
-				for j, st := range d.Stops {
-					if tmbMetroStationCode(st.ID) == c.stCode {
-						dirObj = d
-						stopIdx = j
-						break
-					}
-				}
-				if stopIdx >= 0 {
-					break
-				}
-			}
-		}
-		if dirObj == nil || stopIdx < 0 {
+		// Typical Barcelona Metro inter-station run time is ~90s.
+		p, ok := placeVehicleOnProfile(prof, wantDir, func(st rtLineStop) bool {
+			return tmbMetroStationCode(st.ID) == c.stCode
+		}, c.etaSec, 90.0)
+		if !ok {
 			continue
-		}
-		nextSt := dirObj.Stops[stopIdx]
-		lat, lon := nextSt.Lat, nextSt.Lon
-		status := "STOPPED_AT"
-		if c.etaSec > 15 && stopIdx > 0 {
-			prevSt := dirObj.Stops[stopIdx-1]
-			// Typical Barcelona Metro inter-station run time is ~90s.
-			frac := 1.0 - c.etaSec/90.0
-			if frac < 0.05 {
-				frac = 0.05
-			}
-			if frac > 0.95 {
-				frac = 0.95
-			}
-			lat = prevSt.Lat + (nextSt.Lat-prevSt.Lat)*frac
-			lon = prevSt.Lon + (nextSt.Lon-prevSt.Lon)*frac
-			status = "IN_TRANSIT_TO"
 		}
 		vehicles = append(vehicles, rtVehicle{
 			AgencyID:      tmbAgencyID,
@@ -729,12 +683,12 @@ func tmbMetroTrainFeed(now time.Time) (trainFeed, bool) {
 			VehicleID:     "TMB_M_" + c.line + "_" + c.vehID,
 			Label:         c.line + " · " + c.vehID,
 			LineCode:      c.line,
-			DirectionID:   dirObj.DirectionID,
-			StopID:        nextSt.ID,
-			StopName:      nextSt.Name,
-			CurrentStatus: status,
-			Lat:           lat,
-			Lon:           lon,
+			DirectionID:   p.DirectionID,
+			StopID:        p.Stop.ID,
+			StopName:      p.Stop.Name,
+			CurrentStatus: p.Status,
+			Lat:           p.Lat,
+			Lon:           p.Lon,
 			ObservedAt:    snap.At.Unix(),
 		})
 	}

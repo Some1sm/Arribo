@@ -1,0 +1,408 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func openPhantomTestDB(t *testing.T) *HistoryDB {
+	t.Helper()
+	ensureIncidentTestSchedules(t)
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "phantom.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("HistoryDB.init failed")
+	}
+	t.Cleanup(func() { h.close() })
+	return h
+}
+
+func insertPhantomDelayLog(t *testing.T, h *HistoryDB, vehicleID, lineCode, direction, stopName string, delayMins, ts float64, schedTime string) {
+	t.Helper()
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	_, err := h.run(`
+		INSERT INTO delay_logs
+		  (vehicle_id, line_id, line_code, agency, direction, stop_id, stop_name, delay_mins, timestamp, scheduled_time, agency_id, mode)
+		VALUES (?, ?, ?, 'Mataró Bus', ?, 's1', ?, ?, ?, ?, 'mataro', 'bus')`,
+		vehicleID, lineIDFromCode(lineCode), lineCode, direction, stopName, delayMins, ts, schedTime)
+	if err != nil {
+		t.Fatalf("insert delay_logs: %v", err)
+	}
+}
+
+func insertPhantomStopVisit(t *testing.T, h *HistoryDB, vehicleID, lineCode, direction, stopName string, firstTs, lastTs, delayMins float64) {
+	t.Helper()
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	_, err := h.run(`
+		INSERT INTO stop_visits
+		  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'mataro', 'bus')`,
+		vehicleID, lineCode, direction, stopName, firstTs, lastTs, delayMins)
+	if err != nil {
+		t.Fatalf("insert stop_visits: %v", err)
+	}
+}
+
+func TestPhantomTimeHelpers(t *testing.T) {
+	if got := hhmm(nil); got != "--:--" {
+		t.Fatalf("hhmm(nil) = %q, want --:--", got)
+	}
+	if got := hhmm(0.0); got != "--:--" {
+		t.Fatalf("hhmm(0) = %q, want --:--", got)
+	}
+	if got := hhmm(""); got != "--:--" {
+		t.Fatalf("hhmm(\"\") = %q, want --:--", got)
+	}
+	winterTs := float64(time.Date(2026, 11, 10, 9, 5, 0, 0, madrid).UnixMilli())
+	if got := hhmm(winterTs); got != "09:05" {
+		t.Fatalf("hhmm(winter) = %q, want 09:05", got)
+	}
+	summerTs := float64(time.Date(2026, 7, 15, 16, 42, 0, 0, madrid).UnixMilli())
+	if got := hhmm(summerTs); got != "16:42" {
+		t.Fatalf("hhmm(summer) = %q, want 16:42", got)
+	}
+
+	cases := []struct {
+		in, want float64
+	}{
+		{0, 0},
+		{3600, 3600},
+		{86400, 0},
+		{90061, 3661},
+		{-60, 86340},
+		{-86400, 0},
+	}
+	for _, tc := range cases {
+		if got := daySecJS(tc.in); got != tc.want {
+			t.Errorf("daySecJS(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestFindTripRelinksDBAndCacheFallback(t *testing.T) {
+	h := openPhantomTestDB(t)
+	ds := getDirectionSchedule("1", "0", "weekday", "")
+	if ds == nil || len(ds.Stops) < 8 {
+		t.Fatalf("unexpected L1 dir 0 schedule: %v", ds)
+	}
+	stopA := strOr(ds.Stops[2].Raw.Get("name"), "")
+	stopB := strOr(ds.Stops[3].Raw.Get("name"), "")
+	stopC := strOr(ds.Stops[4].Raw.Get("name"), "")
+	stopOrigin := strOr(ds.Stops[0].Raw.Get("name"), "")
+
+	base := float64(time.Date(2026, 11, 10, 10, 0, 0, 0, madrid).UnixMilli())
+	// Bus 2675: mid-route stale stretch (+22, +21) then collapses to +1 at stopC within 4 min -> relink.
+	insertPhantomDelayLog(t, h, "2675", "L1", "0", stopA, 22, base, "")
+	insertPhantomDelayLog(t, h, "2675", "L1", "0", stopB, 21, base+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "2675", "L1", "0", stopC, 1, base+6*60*1000, "")
+
+	// Bus 2676: drop happens from origin stop -> excluded as trip boundary, not a relink.
+	insertPhantomDelayLog(t, h, "2676", "L1", "0", stopOrigin, 20, base, "")
+	insertPhantomDelayLog(t, h, "2676", "L1", "0", stopA, 1, base+3*60*1000, "")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	sc := lineScope{since: base - 60*1000, until: base + 30*60*1000, lineWhereSQL: mataroScopeSQL}
+	relinks, err := r.findTripRelinksDB(sc, nil)
+	if err != nil {
+		t.Fatalf("findTripRelinksDB: %v", err)
+	}
+	if len(relinks) != 1 {
+		t.Fatalf("expected 1 relink, got %d: %s", len(relinks), toJSON(relinks))
+	}
+	rl := relinks[0]
+	if rl.Str("vehicleId") != "2675" || rl.Str("lineCode") != "L1" || rl.Num("relinkTs") != base+6*60*1000 {
+		t.Fatalf("unexpected relink: %s", toJSON(rl))
+	}
+	if rl.Num("staleFromTs") != base || rl.Num("staleToTs") != base+2*60*1000 {
+		t.Fatalf("unexpected stale window: %s", toJSON(rl))
+	}
+
+	// Explicit empty candidates short-circuits cleanly.
+	empty, err := r.findTripRelinksDB(sc, []*Obj{})
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty relinks, got len=%d err=%v", len(empty), err)
+	}
+
+	// Direct slice fallback on nil cache and truncated cache.
+	var nilCache *vehicleSampleCache
+	rows, err := nilCache.slice(r, "2675", base, base+10*60*1000, true)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("nil cache slice: len=%d err=%v", len(rows), err)
+	}
+	truncCache := &vehicleSampleCache{
+		byVehicle: map[string][]mergedVehicleRange{
+			"2675": {{vehicleID: "2675", fromTs: base - 1000, toTs: base + 10*60*1000, truncated: true}},
+		},
+	}
+	rows, err = truncCache.slice(r, "2675", base, base+10*60*1000, false)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("truncated cache slice fallback: len=%d err=%v", len(rows), err)
+	}
+}
+
+func TestFindDeadheadReturnsDBDescribeAndSkippedTrip(t *testing.T) {
+	h := openPhantomTestDB(t)
+	// Use L8 weekday schedule (short, predictable directions 0 and 1).
+	ds0 := getDirectionSchedule("8", "0", "weekday", "")
+	ds1 := getDirectionSchedule("8", "1", "weekday", "")
+	if ds0 == nil || ds1 == nil || len(ds0.Stops) < 8 || len(ds1.Stops) < 3 || len(ds1.Trips) < 3 {
+		t.Fatalf("unexpected L8 schedules: ds0=%v ds1=%v", ds0, ds1)
+	}
+
+	// Pick a middle trip in direction 1 so both prevDue and nextDue exist for plannedHeadwayMinutes.
+	tripIdx := 2
+	if tripIdx >= len(ds1.Trips)-1 {
+		tripIdx = 1
+	}
+	trip := ds1.Trips[tripIdx]
+	oppStopIdx := 1
+	oppStopName := strOr(ds1.Stops[oppStopIdx].Raw.Get("name"), "")
+	oppSchedStr := jsSlice(secondsToTimeString(daySecJS(trip.S[oppStopIdx])), 0, 5)
+	wantDep := jsSlice(secondsToTimeString(daySecJS(trip.S[0])), 0, 5)
+
+	// Anchor date: weekday 2026-11-10 in Europe/Madrid.
+	s := daySecJS(trip.S[oppStopIdx])
+	dueTs := float64(time.Date(2026, 11, 10, int(s/3600), int(s)%3600/60, int(s)%60, 0, madrid).UnixMilli())
+
+	// Direction 0 served run: 3 stops reaching well past half the route.
+	farIdx := len(ds0.Stops) - 2
+	midIdx1 := farIdx - 2
+	midIdx2 := farIdx - 1
+	t0 := dueTs - 12*60*1000
+	insertPhantomDelayLog(t, h, "2669", "L8", "0", strOr(ds0.Stops[midIdx1].Raw.Get("name"), ""), 18, t0, "")
+	insertPhantomDelayLog(t, h, "2669", "L8", "0", strOr(ds0.Stops[midIdx2].Raw.Get("name"), ""), 20, t0+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "2669", "L8", "0", strOr(ds0.Stops[farIdx].Raw.Get("name"), ""), 24, t0+4*60*1000, "")
+
+	// Phantom opposite-direction record at oppStopName with published scheduled_time (single opposite stop).
+	phantomTs := dueTs - 3*60*1000
+	insertPhantomDelayLog(t, h, "2669", "L8", "1", oppStopName, 35, phantomTs, oppSchedStr)
+
+	// Bus resumes direction 0 near the start (indices 0, 1, 2) quickly (< 0.6 * oppTripMinutes).
+	resumeTs := dueTs + 1*60*1000
+	insertPhantomDelayLog(t, h, "2669", "L8", "0", strOr(ds0.Stops[0].Raw.Get("name"), ""), 2, resumeTs, "")
+	insertPhantomDelayLog(t, h, "2669", "L8", "0", strOr(ds0.Stops[1].Raw.Get("name"), ""), 2, resumeTs+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "2669", "L8", "0", strOr(ds0.Stops[2].Raw.Get("name"), ""), 1, resumeTs+4*60*1000, "")
+
+	// Other buses passing probe stop (index 1 of direction 1) before and after dueTs to form unservedGap.
+	beforePassTs := dueTs - 18*60*1000
+	afterPassTs := dueTs + 22*60*1000
+	insertPhantomDelayLog(t, h, "2670", "L8", "1", oppStopName, 1, beforePassTs, "")
+	// Second sample from 2670 within 10 min should be deduplicated.
+	insertPhantomDelayLog(t, h, "2670", "L8", "1", oppStopName, 1, beforePassTs+2*60*1000, "")
+	// Different stop should be ignored by skippedTrip.
+	insertPhantomDelayLog(t, h, "2670", "L8", "1", strOr(ds1.Stops[0].Raw.Get("name"), ""), 1, dueTs-5*60*1000, "")
+	insertPhantomDelayLog(t, h, "2671", "L8", "1", oppStopName, 2, afterPassTs, "")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	sc := lineScope{since: dueTs - 60*60*1000, until: dueTs + 60*60*1000, lineWhereSQL: mataroScopeSQL}
+	dhs, err := r.findDeadheadReturnsDB(sc, nil)
+	if err != nil {
+		t.Fatalf("findDeadheadReturnsDB: %v", err)
+	}
+	if len(dhs) != 1 {
+		t.Fatalf("expected 1 deadhead return, got %d: %s", len(dhs), toJSON(dhs))
+	}
+
+	desc, err := h.describeDeadhead(dhs[0])
+	if err != nil {
+		t.Fatalf("describeDeadhead: %v", err)
+	}
+	if desc.Str("vehicleId") != "2669" || desc.Str("lineCode") != "L8" {
+		t.Fatalf("unexpected deadhead description identity: %s", toJSON(desc))
+	}
+	if desc.Str("skippedDeparture") != wantDep {
+		t.Fatalf("skippedDeparture = %q, want %q", desc.Str("skippedDeparture"), wantDep)
+	}
+	if desc.Str("skippedFrom") == "" || desc.Str("skippedTo") == "" || desc.Str("towards") == "" {
+		t.Fatalf("expected non-empty route endpoints in describeDeadhead: %s", toJSON(desc))
+	}
+	phantoms := listOf(desc.Get("phantoms"))
+	if len(phantoms) != 1 {
+		t.Fatalf("expected 1 phantom entry, got %d", len(phantoms))
+	}
+	gapObj, ok := desc.Get("unservedGap").(*Obj)
+	if !ok || gapObj == nil {
+		t.Fatalf("expected unservedGap object, got %v", desc.Get("unservedGap"))
+	}
+	if gapObj.Num("minutes") != 40 {
+		t.Fatalf("unservedGap.minutes = %v, want 40", gapObj.Num("minutes"))
+	}
+	if gapObj.Get("plannedHeadwayMinutes") == nil {
+		t.Fatalf("expected plannedHeadwayMinutes to be populated: %s", toJSON(gapObj))
+	}
+
+	// skippedTrip edge cases: nil closedTrip, invalid time, unknown line, unmatched time.
+	for _, bad := range []*Obj{
+		O("lineCode", "L8"),
+		O("lineCode", "L8", "closedTrip", O("scheduledTime", "not-a-time", "timestamp", dueTs, "direction", "1", "stopName", oppStopName)),
+		O("lineCode", "L99", "closedTrip", O("scheduledTime", oppSchedStr, "timestamp", dueTs, "direction", "1", "stopName", oppStopName)),
+		O("lineCode", "L8", "closedTrip", O("scheduledTime", "03:33", "timestamp", dueTs, "direction", "1", "stopName", oppStopName)),
+	} {
+		got, err := h.skippedTrip(bad)
+		if err != nil || got != nil {
+			t.Errorf("skippedTrip(%s) = (%v, %v), want (nil, nil)", toJSON(bad), got, err)
+		}
+	}
+}
+
+func TestFindDelayJumpsDBAndBackwardLegsDB(t *testing.T) {
+	h := openPhantomTestDB(t)
+	ds := getDirectionSchedule("8", "0", "weekday", "")
+	if ds == nil || len(ds.Stops) < 10 {
+		t.Fatalf("unexpected L8 dir 0 schedule: %v", ds)
+	}
+
+	base := float64(time.Date(2026, 11, 10, 12, 0, 0, 0, madrid).UnixMilli())
+
+	// Delay jump on bus 2653 (and a second vehicle 2652 to exercise sorting).
+	insertPhantomDelayLog(t, h, "2653", "L8", "0", strOr(ds.Stops[2].Raw.Get("name"), ""), 1, base, "")
+	insertPhantomDelayLog(t, h, "2653", "L8", "0", strOr(ds.Stops[3].Raw.Get("name"), ""), 24, base+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "2653", "L8", "0", strOr(ds.Stops[4].Raw.Get("name"), ""), 25, base+5*60*1000, "")
+
+	insertPhantomDelayLog(t, h, "2652", "L8", "0", strOr(ds.Stops[2].Raw.Get("name"), ""), 0, base+10*60*1000, "")
+	insertPhantomDelayLog(t, h, "2652", "L8", "0", strOr(ds.Stops[3].Raw.Get("name"), ""), 18, base+12*60*1000, "")
+
+	// Backward leg on bus 2679: reaches stop index 9 at +22, then steps back to indices 4, 3, 2 at +22/+21/+22.
+	bBase := base + 30*60*1000
+	insertPhantomDelayLog(t, h, "2679", "L8", "0", strOr(ds.Stops[9].Raw.Get("name"), ""), 22, bBase, "")
+	insertPhantomDelayLog(t, h, "2679", "L8", "0", strOr(ds.Stops[4].Raw.Get("name"), ""), 22, bBase+3*60*1000, "")
+	insertPhantomDelayLog(t, h, "2679", "L8", "0", strOr(ds.Stops[3].Raw.Get("name"), ""), 21, bBase+6*60*1000, "")
+	insertPhantomDelayLog(t, h, "2679", "L8", "0", strOr(ds.Stops[2].Raw.Get("name"), ""), 22, bBase+9*60*1000, "")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	sc := lineScope{since: base - 60*1000, until: bBase + 30*60*1000, lineWhereSQL: mataroScopeSQL}
+	jumps, err := r.findDelayJumpsDB(sc, nil)
+	if err != nil {
+		t.Fatalf("findDelayJumpsDB: %v", err)
+	}
+	if len(jumps) != 2 {
+		t.Fatalf("expected 2 delay jumps, got %d: %s", len(jumps), toJSON(jumps))
+	}
+	if jumps[0].Str("vehicleId") != "2652" || jumps[1].Str("vehicleId") != "2653" {
+		t.Fatalf("expected jumps sorted by vehicleId, got %s then %s", jumps[0].Str("vehicleId"), jumps[1].Str("vehicleId"))
+	}
+	if jumps[1].Num("staleSampleCount") != 2 {
+		t.Fatalf("expected staleSampleCount=2 for 2653, got %v", jumps[1].Num("staleSampleCount"))
+	}
+
+	backs, err := r.findBackwardLegsDB(sc)
+	if err != nil {
+		t.Fatalf("findBackwardLegsDB: %v", err)
+	}
+	if len(backs) != 1 {
+		t.Fatalf("expected 1 backward leg, got %d: %s", len(backs), toJSON(backs))
+	}
+	bDesc := h.describeBackwardLeg(backs[0])
+	if bDesc.Str("vehicleId") != "2679" || bDesc.Str("lineCode") != "L8" {
+		t.Fatalf("unexpected backward leg description: %s", toJSON(bDesc))
+	}
+	if bDesc.Num("visitCount") != 3 || bDesc.Num("stepsBack") != 7 {
+		t.Fatalf("unexpected backward leg counts: %s", toJSON(bDesc))
+	}
+	if bDesc.Str("lastServedTime") != "12:30" || bDesc.Str("fromTime") != "12:33" || bDesc.Str("toTime") != "12:39" {
+		t.Fatalf("unexpected backward leg hhmm times: %s", toJSON(bDesc))
+	}
+}
+
+func TestSetRelinkWindowsAndServiceFilter(t *testing.T) {
+	h := openPhantomTestDB(t)
+	ds := getDirectionSchedule("1", "0", "weekday", "")
+	if ds == nil || len(ds.Stops) < 6 {
+		t.Fatalf("unexpected L1 dir 0 schedule: %v", ds)
+	}
+	stopA := strOr(ds.Stops[2].Raw.Get("name"), "")
+	stopB := strOr(ds.Stops[3].Raw.Get("name"), "")
+	stopC := strOr(ds.Stops[4].Raw.Get("name"), "")
+
+	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
+	// Stale relink stretch for bus 2675 on L1.
+	insertPhantomDelayLog(t, h, "2675", "L1", "0", stopA, 25, base, "")
+	insertPhantomDelayLog(t, h, "2675", "L1", "0", stopB, 24, base+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "2675", "L1", "0", stopC, 1, base+5*60*1000, "")
+	// Normal visit on L1 and stale visit inside relink window.
+	insertPhantomStopVisit(t, h, "2675", "L1", "0", stopA, base, base+1000, 25)
+	insertPhantomStopVisit(t, h, "2675", "L1", "0", stopC, base+5*60*1000, base+5*60*1000+1000, 1)
+	// Outside-service-hours log (03:00 Madrid) -> telemetry anomaly.
+	nightTs := float64(time.Date(2026, 11, 10, 3, 0, 0, 0, madrid).UnixMilli())
+	insertPhantomDelayLog(t, h, "2680", "L1", "0", stopA, 15, nightTs, "")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	// Empty setRelinkWindows creates and clears the temp table.
+	if err := r.setRelinkWindows(nil); err != nil {
+		t.Fatalf("setRelinkWindows(nil): %v", err)
+	}
+	// Non-empty setRelinkWindows populates temp.relink_windows.
+	if err := r.setRelinkWindows([]*Obj{
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", base+2*60*1000),
+	}); err != nil {
+		t.Fatalf("setRelinkWindows(1): %v", err)
+	}
+	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
+	if err != nil || cnt.Num("n") != 1 {
+		t.Fatalf("expected 1 relink_window row, got %v err=%v", cnt, err)
+	}
+
+	// serviceFilter with lineCode without "L" prefix ("1") and windowsReady=false.
+	sqlClause, err := r.serviceFilter(serviceFilterOpts{
+		since:    nightTs - 60*1000,
+		until:    base + 10*60*1000,
+		lineCode: "1",
+	})
+	if err != nil {
+		t.Fatalf("serviceFilter(lineCode=1): %v", err)
+	}
+	if sqlClause.visits == "" || sqlClause.logs == "" {
+		t.Fatalf("expected both visits and logs SQL clauses, got %+v", sqlClause)
+	}
+	visRows, err := r.all("SELECT stop_name FROM stop_visits WHERE 1=1" + sqlClause.visits)
+	if err != nil {
+		t.Fatalf("query filtered visits: %v", err)
+	}
+	if len(visRows) != 1 || visRows[0].Str("stop_name") != stopC {
+		t.Fatalf("expected only clean stopC visit to survive filter, got %s", toJSON(visRows))
+	}
+	logRows, err := r.all("SELECT stop_name, timestamp FROM delay_logs WHERE 1=1" + sqlClause.logs)
+	if err != nil {
+		t.Fatalf("query filtered logs: %v", err)
+	}
+	if len(logRows) != 1 || logRows[0].Str("stop_name") != stopC {
+		t.Fatalf("expected only clean stopC log to survive filter (stale relink & night anomaly excluded), got %s", toJSON(logRows))
+	}
+
+	// serviceFilter with all lines (lineCode=nil) and single table + windowsReady=true.
+	onlyVisits, err := r.serviceFilter(serviceFilterOpts{
+		since:        base - 60*1000,
+		until:        base + 10*60*1000,
+		tables:       []string{"visits"},
+		windowsReady: true,
+	})
+	if err != nil {
+		t.Fatalf("serviceFilter(visits only): %v", err)
+	}
+	if onlyVisits.visits == "" || onlyVisits.logs != "" {
+		t.Fatalf("expected only visits clause, got %+v", onlyVisits)
+	}
+}

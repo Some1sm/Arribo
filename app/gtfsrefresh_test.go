@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDownloadFileHeadersStripsCrossHostRedirect(t *testing.T) {
@@ -206,5 +208,294 @@ func TestGTFSDownloadTransportHardening(t *testing.T) {
 	}
 	if tr.ResponseHeaderTimeout != gtfsResponseHeaderTime {
 		t.Fatalf("ResponseHeaderTimeout = %v, want %v", tr.ResponseHeaderTimeout, gtfsResponseHeaderTime)
+	}
+}
+
+func TestGtfsStale(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Missing file is stale.
+	missing := filepath.Join(dir, "missing.db")
+	if !gtfsStale(missing, time.Hour) {
+		t.Fatal("expected missing file to be stale")
+	}
+
+	// 2. Freshly created file is not stale.
+	fresh := filepath.Join(dir, "fresh.db")
+	if err := os.WriteFile(fresh, []byte("ok"), 0o644); err != nil {
+		t.Fatalf("write fresh file: %v", err)
+	}
+	if gtfsStale(fresh, time.Hour) {
+		t.Fatal("expected freshly created file not to be stale")
+	}
+
+	// 3. File older than maxAge via os.Chtimes is stale.
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(fresh, oldTime, oldTime); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	if !gtfsStale(fresh, time.Hour) {
+		t.Fatal("expected aged file to be stale")
+	}
+}
+
+func TestDownloadFileAndHeadersRetry404AndOverflow(t *testing.T) {
+	origRand := upstreamGuard.randFn
+	upstreamGuard.randFn = func() float64 { return 0 }
+	upstreamGuard.resetAll()
+	t.Cleanup(func() {
+		upstreamGuard.randFn = origRand
+		upstreamGuard.resetAll()
+	})
+
+	var retryHits atomic.Int32
+	var notFoundHits atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok.zip":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("PK-simple-download"))
+		case "/retry.zip":
+			switch retryHits.Add(1) {
+			case 1:
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+			case 2:
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusServiceUnavailable)
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("PK-recovered-after-retry"))
+			}
+		case "/missing.zip":
+			notFoundHits.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		case "/overflow.zip":
+			w.WriteHeader(http.StatusOK)
+			chunk := make([]byte, 1<<20) // 1 MiB
+			// Stream gtfsMaxZipBytes + 1 byte (128 MiB + 1).
+			for i := 0; i < (gtfsMaxZipBytes>>20)+1; i++ {
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+
+	// 1. downloadFile happy path.
+	okPath := filepath.Join(dir, "ok.zip")
+	if err := downloadFile(context.Background(), srv.URL+"/ok.zip", okPath); err != nil {
+		t.Fatalf("downloadFile failed: %v", err)
+	}
+	got, err := os.ReadFile(okPath)
+	if err != nil || string(got) != "PK-simple-download" {
+		t.Fatalf("downloadFile content = %q (err=%v)", string(got), err)
+	}
+	if _, err := os.Stat(okPath + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("expected no .tmp leftover after downloadFile, stat err=%v", err)
+	}
+
+	// 2. HTTP 429 -> 503 with Retry-After -> 200 succeeds on 3rd attempt.
+	retryPath := filepath.Join(dir, "retry.zip")
+	if err := downloadFileHeaders(context.Background(), srv.URL+"/retry.zip", retryPath, nil); err != nil {
+		t.Fatalf("downloadFileHeaders retry failed: %v", err)
+	}
+	if retryHits.Load() != 3 {
+		t.Fatalf("retryHits = %d, want 3", retryHits.Load())
+	}
+	gotRetry, err := os.ReadFile(retryPath)
+	if err != nil || string(gotRetry) != "PK-recovered-after-retry" {
+		t.Fatalf("retry content = %q (err=%v)", string(gotRetry), err)
+	}
+
+	// 3. Non-retryable HTTP 404 fails on 1st attempt without retrying.
+	missingPath := filepath.Join(dir, "missing.zip")
+	err = downloadFileHeaders(context.Background(), srv.URL+"/missing.zip", missingPath, nil)
+	var httpErr *upstreamHTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("404 err = %#v, want upstreamHTTPError(404)", err)
+	}
+	if notFoundHits.Load() != 1 {
+		t.Fatalf("notFoundHits = %d, want 1 (no retries on 404)", notFoundHits.Load())
+	}
+
+	// 4. Streamed gtfsMaxZipBytes + 1 overflow removes .tmp and destination file.
+	overflowPath := filepath.Join(dir, "overflow.zip")
+	err = downloadFileHeaders(context.Background(), srv.URL+"/overflow.zip", overflowPath, nil)
+	if err == nil || !strings.Contains(err.Error(), "zip too large") {
+		t.Fatalf("overflow err = %v, want zip too large", err)
+	}
+	if _, err := os.Stat(overflowPath); !os.IsNotExist(err) {
+		t.Fatalf("overflow destination file should not exist, stat err=%v", err)
+	}
+	if _, err := os.Stat(overflowPath + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("overflow .tmp file should be removed, stat err=%v", err)
+	}
+}
+
+func TestRefreshTimetableAndWithZip(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+
+	fixtureDir := t.TempDir()
+	zipFixture := filepath.Join(fixtureDir, "feed.zip")
+	writeTestZip(t, zipFixture, baseValidFeed())
+	zipBytes, err := os.ReadFile(zipFixture)
+	if err != nil {
+		t.Fatalf("read zip fixture: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed.zip" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(zipBytes)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	// 1. refreshTimetable downloads and imports synthetic GTFS ZIP.
+	src := rtSource{
+		AgencyID:  "test_refresh_ok",
+		staticURL: srv.URL + "/feed.zip",
+	}
+	if err := refreshTimetable(context.Background(), src); err != nil {
+		t.Fatalf("refreshTimetable failed: %v", err)
+	}
+	dbPath := gtfsTimetablePath(src.AgencyID)
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("expected imported db at %s: %v", dbPath, err)
+	}
+	if _, err := os.Stat(dbPath + ".zip"); !os.IsNotExist(err) {
+		t.Fatalf("expected downloaded .zip removed after import, stat err=%v", err)
+	}
+
+	// 2. Invalid staticBBox fails before download.
+	err = refreshTimetableWithZip(context.Background(), rtSource{
+		AgencyID:   "test_bad_bbox",
+		staticURL:  srv.URL + "/feed.zip",
+		staticBBox: "invalid-bbox",
+	}, "")
+	if err == nil {
+		t.Fatal("expected invalid staticBBox to return error")
+	}
+
+	// 3. Download error wraps "download:".
+	err = refreshTimetableWithZip(context.Background(), rtSource{
+		AgencyID:  "test_dl_err",
+		staticURL: srv.URL + "/404.zip",
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "download:") {
+		t.Fatalf("expected download error, got %v", err)
+	}
+
+	// 4. Pre-downloaded sharedZip with valid bbox imports without HTTP download.
+	err = refreshTimetableWithZip(context.Background(), rtSource{
+		AgencyID:   "test_shared_bbox",
+		staticBBox: "41.50,41.60,2.40,2.50",
+	}, zipFixture)
+	if err != nil {
+		t.Fatalf("refreshTimetableWithZip with sharedZip + bbox failed: %v", err)
+	}
+	if _, err := os.Stat(gtfsTimetablePath("test_shared_bbox")); err != nil {
+		t.Fatalf("expected shared bbox db imported: %v", err)
+	}
+}
+
+func TestRunTimetableRefresherSharedZipAndFreshSkip(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+
+	fixtureDir := t.TempDir()
+	zipFixture := filepath.Join(fixtureDir, "shared.zip")
+	writeTestZip(t, zipFixture, baseValidFeed())
+	zipBytes, err := os.ReadFile(zipFixture)
+	if err != nil {
+		t.Fatalf("read zip fixture: %v", err)
+	}
+
+	// Pre-import one fresh agency so runTimetableRefresher skips it.
+	if err := refreshTimetableWithZip(context.Background(), rtSource{AgencyID: "agency_fresh"}, zipFixture); err != nil {
+		t.Fatalf("seed fresh agency db: %v", err)
+	}
+
+	var sharedHits atomic.Int32
+	var freshHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/shared.zip":
+			sharedHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(zipBytes)
+		case "/fresh.zip":
+			freshHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(zipBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	sharedURL := srv.URL + "/shared.zip"
+	srcs := []rtSource{
+		{AgencyID: "agency_empty_url", staticURL: ""},
+		{AgencyID: "agency_fresh", staticURL: srv.URL + "/fresh.zip"},
+		{AgencyID: "agency_shared_1", staticURL: sharedURL},
+		{AgencyID: "agency_shared_2", staticURL: sharedURL},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runTimetableRefresher(ctx, srcs)
+	}()
+
+	db1 := gtfsTimetablePath("agency_shared_1")
+	db2 := gtfsTimetablePath("agency_shared_2")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		_, err1 := os.Stat(db1)
+		_, err2 := os.Stat(db2)
+		if err1 == nil && err2 == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runTimetableRefresher did not exit after context cancellation")
+	}
+
+	if sharedHits.Load() != 1 {
+		t.Fatalf("shared staticURL downloaded %d times, want 1", sharedHits.Load())
+	}
+	if freshHits.Load() != 0 {
+		t.Fatalf("fresh agency staticURL downloaded %d times, want 0", freshHits.Load())
+	}
+	for _, p := range []string{db1, db2} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected SQLite timetable at %s: %v", p, err)
+		}
+	}
+	// Verify no .shared.zip files remain in gtfsDir.
+	entries, err := os.ReadDir(gtfsTmpDir)
+	if err != nil {
+		t.Fatalf("readdir gtfsDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".shared.zip") || strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("leftover temporary artifact found in gtfsDir: %s", e.Name())
+		}
 	}
 }

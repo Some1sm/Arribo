@@ -430,30 +430,10 @@ func (p *ambVehPoller) saveTracked(now time.Time, force bool) {
 		return
 	}
 
-	restoreDirty := func(err error) {
-		log.Printf("[AMB] saveTracked failed: %v", err)
-		p.mu.Lock()
-		defer p.mu.Unlock()
+	writeJSONAtomicWithRetry(p.cachePath, ambTrackedFile{SavedAt: now, Tracked: cp}, "[AMB] saveTracked", &p.mu, func() {
 		p.dirty = true
 		p.lastSave = prevSave
-	}
-	if err := os.MkdirAll(filepath.Dir(p.cachePath), 0o755); err != nil {
-		restoreDirty(err)
-		return
-	}
-	raw, err := json.Marshal(ambTrackedFile{SavedAt: now, Tracked: cp})
-	if err != nil {
-		restoreDirty(err)
-		return
-	}
-	tmp := p.cachePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		restoreDirty(err)
-		return
-	}
-	if err := os.Rename(tmp, p.cachePath); err != nil {
-		restoreDirty(err)
-	}
+	})
 }
 
 func fmtCoordKey(lat, lon float64) string {

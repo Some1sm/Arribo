@@ -657,6 +657,8 @@ func describeChainFailure(err error) string {
 		if inv.Cert != nil && time.Now().Before(inv.Cert.NotBefore) {
 			code = "CERT_NOT_YET_VALID"
 		}
+	case errors.Is(err, syscall.ETIMEDOUT):
+		code = "ETIMEDOUT"
 	case errors.As(err, &ne) && ne.Timeout(), errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ECONNRESET):
 		code = "ECONNRESET"
 	case errors.Is(err, syscall.ECONNREFUSED):
@@ -665,8 +667,6 @@ func describeChainFailure(err error) string {
 		code = "ENETUNREACH"
 	case errors.Is(err, syscall.EHOSTUNREACH):
 		code = "EHOSTUNREACH"
-	case errors.Is(err, syscall.ETIMEDOUT):
-		code = "ETIMEDOUT"
 	case errors.Is(err, syscall.EPIPE):
 		code = "EPIPE"
 	}

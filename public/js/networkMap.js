@@ -142,7 +142,6 @@ class NetworkMap extends TransitMap {
     this.trainColors = new Map();      // "<agencyId>:<line code>" -> line colour (from the catalog)
     this.trainLineRefs = new Map();    // "<agencyId>:<line code>" -> lineRef, for lines the line view can open
     this.trainFeed = null;             // last /api/trains body with enabled:true, else null
-    this.trainsShown = true;
     this.userFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
 
     this.lineGeometries = new Map();   // code -> { color, name, primary, secondary }
@@ -543,15 +542,6 @@ class NetworkMap extends TransitMap {
     this.renderTrains();
   }
 
-  setTrainsShown(shown) {
-    this.trainsShown = Boolean(shown);
-    if (!this.userFilter) this.userFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
-    if (this.trainsShown) this.userFilter.hiddenModes.delete('rail');
-    else this.userFilter.hiddenModes.add('rail');
-    this.renderTrains();
-    this.renderRailRoutes();
-  }
-
   /** Applies user-selected map filter checkboxes (modes, operators, lines) persisted in cookies. */
   setUserFilter(cfg) {
     this.userFilter = {
@@ -559,7 +549,6 @@ class NetworkMap extends TransitMap {
       hiddenOps: new Set(cfg?.hiddenOps || []),
       onlyLines: new Set(cfg?.onlyLines || [])
     };
-    this.trainsShown = !this.userFilter.hiddenModes.has('rail');
     this.applyLineVisibility();
     this.renderTrains();
     this.renderMoventis();

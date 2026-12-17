@@ -18,7 +18,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -160,31 +159,10 @@ func (s *busGapStore) save(force bool) {
 	s.lastSave = time.Now()
 	s.mu.Unlock()
 
-	markRetry := func(op string, err error) {
-		log.Printf("[BusGaps] %s %s: %v", op, s.path, err)
-		s.mu.Lock()
+	writeJSONAtomicWithRetry(s.path, cp, "[BusGaps]", &s.mu, func() {
 		s.dirty = true
 		s.lastSave = time.Time{}
-		s.mu.Unlock()
-	}
-
-	b, err := json.Marshal(cp)
-	if err != nil {
-		markRetry("marshal", err)
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		markRetry("mkdir", err)
-		return
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		markRetry("write", err)
-		return
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		markRetry("rename", err)
-	}
+	})
 }
 
 func (s *busGapStore) detectorFor(agencyID string) *GpsGapDetector {

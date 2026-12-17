@@ -187,6 +187,13 @@ func newSafeDialContext(dialer *net.Dialer, lookup func(context.Context, string,
 	if dialer == nil {
 		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	}
+	return newSafeDialContextWithDial(dialer.DialContext, lookup)
+}
+
+func newSafeDialContextWithDial(dialFn func(context.Context, string, string) (net.Conn, error), lookup func(context.Context, string, string) ([]netip.Addr, error)) func(context.Context, string, string) (net.Conn, error) {
+	if dialFn == nil {
+		dialFn = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupNetIP
 	}
@@ -199,7 +206,7 @@ func newSafeDialContext(dialer *net.Dialer, lookup func(context.Context, string,
 			if isBlockedOutboundIP(ip) {
 				return nil, errBlockedOutboundAddress
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			return dialFn(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 		}
 		lookupNet := "ip"
 		switch network {
@@ -222,7 +229,7 @@ func newSafeDialContext(dialer *net.Dialer, lookup func(context.Context, string,
 		}
 		var lastErr error
 		for _, ip := range ips {
-			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			conn, dialErr := dialFn(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 			if dialErr == nil {
 				return conn, nil
 			}

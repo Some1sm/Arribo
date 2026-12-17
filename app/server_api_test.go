@@ -1,0 +1,699 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func newOfflineAPITestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
+	t.Helper()
+	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+		lineRef := jsString(args.Get("lineRef"))
+		if lineRef == "" {
+			lineRef = "1"
+		}
+		return []any{mockLiveVehicleForLine(lineRef, 1)}, nil
+	})
+	if queryFn != nil {
+		s.historyQueryFn = func(_ context.Context, op string, args any, timeoutMs float64) (any, error) {
+			return queryFn(op, args, timeoutMs)
+		}
+	}
+	return s
+}
+
+func firstMataroStopID(t *testing.T, s *Server, lineID string) string {
+	t.Helper()
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	st := s.w.tracker.staticTemplate(lineID + "_0")
+	if st == nil {
+		t.Fatalf("staticTemplate(%q) returned nil", lineID+"_0")
+	}
+	stops, _ := st.Get("stops").([]any)
+	if len(stops) == 0 {
+		t.Fatalf("no static stops for line %q", lineID)
+	}
+	return jsString(stops[0].(*Obj).Get("id"))
+}
+
+func decodeObj(t *testing.T, body []byte) *Obj {
+	t.Helper()
+	v, err := parseJSON(body)
+	if err != nil {
+		t.Fatalf("parseJSON(%q): %v", string(body), err)
+	}
+	o, ok := v.(*Obj)
+	if !ok || o == nil {
+		t.Fatalf("expected JSON object, got %T (%s)", v, string(body))
+	}
+	return o
+}
+
+// ---------------------------------------------------------------- Requirement 1: Harmonization helpers
+
+func TestHarmonizeDepartureAndMapHarmonize(t *testing.T) {
+	// Legacy delayMins & isRealtime aliasing + rounding + delayStatus & formattedStatus fallback.
+	dep := harmonizeDeparture(O(
+		"delayMins", 2.6,
+		"isRealtime", true,
+		"scheduledTime", "09:15",
+		"minutesAway", 4.0,
+	))
+	if dep.Get("delayMinutes") != 3.0 || dep.Get("delayMins") != 3.0 {
+		t.Errorf("delay aliasing failed: delayMinutes=%v delayMins=%v", dep.Get("delayMinutes"), dep.Get("delayMins"))
+	}
+	if dep.Get("isRealTime") != true || dep.Get("isRealtime") != true {
+		t.Errorf("realtime aliasing failed: isRealTime=%v isRealtime=%v", dep.Get("isRealTime"), dep.Get("isRealtime"))
+	}
+	if !truthy(dep.Get("delayStatus")) || !truthy(dep.Get("delayBadgeText")) || !truthy(dep.Get("delayFormatted")) {
+		t.Errorf("expected computed delayStatus fields, got %s", string(toJSON(dep)))
+	}
+	if !truthy(dep.Get("formattedStatus")) {
+		t.Errorf("expected computed formattedStatus, got %v", dep.Get("formattedStatus"))
+	}
+
+	// Explicit delayMinutes/isRealTime/delayStatus/formattedStatus must be preserved, non-finite delay -> 0.
+	preserved := harmonizeDeparture(O(
+		"delayMinutes", "not-a-number",
+		"delayMins", 9.0,
+		"isRealTime", false,
+		"isRealtime", true,
+		"delayStatus", "custom_status",
+		"formattedStatus", "Ara mateix",
+	))
+	if preserved.Get("delayMinutes") != 0.0 || preserved.Get("delayMins") != 0.0 {
+		t.Errorf("non-finite delayMinutes should become 0, got %v", preserved.Get("delayMinutes"))
+	}
+	if preserved.Get("isRealTime") != false || preserved.Get("isRealtime") != false {
+		t.Errorf("isRealTime=false should take precedence over isRealtime=true")
+	}
+	if preserved.Get("delayStatus") != "custom_status" || preserved.Get("formattedStatus") != "Ara mateix" {
+		t.Errorf("existing status fields should be preserved: %s", string(toJSON(preserved)))
+	}
+
+	// mapHarmonize transforms every item in slice.
+	mapped := mapHarmonize([]any{
+		O("delayMins", 1.0, "isRealtime", true, "minutesAway", 2.0),
+		O("delayMins", -1.0, "isRealtime", false, "minutesAway", 10.0),
+	})
+	if len(mapped) != 2 {
+		t.Fatalf("mapHarmonize len = %d, want 2", len(mapped))
+	}
+	if mapped[0].(*Obj).Get("delayMinutes") != 1.0 || mapped[1].(*Obj).Get("delayMinutes") != -1.0 {
+		t.Errorf("mapHarmonize items not harmonized: %s", string(toJSON(mapped)))
+	}
+}
+
+func TestHarmonizeDeparturesEnvelope(t *testing.T) {
+	s := newOfflineAPITestServer(t, nil)
+
+	// Nil and non-*Obj passthrough.
+	if got := s.harmonizeDeparturesEnvelope(nil, "1"); got != nil {
+		t.Errorf("expected nil passthrough, got %v", got)
+	}
+	if got := s.harmonizeDeparturesEnvelope("raw", "1"); got != "raw" {
+		t.Errorf("expected non-*Obj passthrough, got %v", got)
+	}
+
+	// Normalization from latitude/longitude, default totalDepartures, default calendarInfo & lineId.
+	s.w.mu.Lock()
+	raw := O(
+		"stop", O("id", "101", "name", "Plaça Santa Anna", "latitude", 41.5390, "longitude", 2.4445),
+		"departures", []any{
+			O("delayMins", 2.0, "isRealtime", true, "minutesAway", 3.0),
+			O("delayMins", 0.0, "isRealtime", false, "minutesAway", 12.0),
+		},
+	)
+	out := s.harmonizeDeparturesEnvelope(raw, "1").(*Obj)
+	s.w.mu.Unlock()
+
+	if out.Get("lineId") != "1" || out.Get("stopId") != "101" || out.Get("stopName") != "Plaça Santa Anna" {
+		t.Errorf("envelope top-level fields mismatch: %s", string(toJSON(out)))
+	}
+	stop := out.Get("stop").(*Obj)
+	if stop.Get("lat") != 41.5390 || stop.Get("lon") != 2.4445 || stop.Get("zone") != "Mataró Urbà" {
+		t.Errorf("stop normalization failed: %s", string(toJSON(stop)))
+	}
+	if out.Get("totalDepartures") != 2.0 {
+		t.Errorf("totalDepartures = %v, want 2", out.Get("totalDepartures"))
+	}
+	if !truthy(out.Get("calendarInfo")) || !truthy(out.Get("lastUpdated")) {
+		t.Errorf("expected default calendarInfo and lastUpdated")
+	}
+	deps := out.Get("departures").([]any)
+	if deps[0].(*Obj).Get("delayMinutes") != 2.0 || deps[0].(*Obj).Get("isRealTime") != true {
+		t.Errorf("departures not harmonized: %s", string(toJSON(deps)))
+	}
+
+	// Explicit lat/lon, totalDepartures, and calendarInfo are preserved.
+	customCal := O("dayType", "weekday")
+	s.w.mu.Lock()
+	out2 := s.harmonizeDeparturesEnvelope(O(
+		"lineId", "2",
+		"stopId", "202",
+		"stopName", "Hospital",
+		"stop", O("lat", 41.5525, "lon", 2.4310, "zone", "Custom Zone"),
+		"departures", []any{},
+		"totalDepartures", 7.0,
+		"calendarInfo", customCal,
+		"lastUpdated", "2026-10-01T10:00:00Z",
+	), "1").(*Obj)
+	s.w.mu.Unlock()
+
+	if out2.Get("lineId") != "2" || out2.Get("totalDepartures") != 7.0 || out2.Get("calendarInfo") != customCal || out2.Get("lastUpdated") != "2026-10-01T10:00:00Z" {
+		t.Errorf("explicit fields not preserved: %s", string(toJSON(out2)))
+	}
+	if out2.Get("stop").(*Obj).Get("lat") != 41.5525 || out2.Get("stop").(*Obj).Get("lon") != 2.4310 {
+		t.Errorf("explicit lat/lon not preserved: %s", string(toJSON(out2.Get("stop"))))
+	}
+}
+
+func TestHarmonizeTargetEta(t *testing.T) {
+	s := newOfflineAPITestServer(t, nil)
+
+	if got := s.harmonizeTargetEta(nil, "0"); got != nil {
+		t.Errorf("expected nil passthrough, got %v", got)
+	}
+
+	// Coordinates supplied inside targetStop.coords should populate top-level lat/lon and preserve coords.
+	s.w.mu.Lock()
+	out := s.harmonizeTargetEta(O(
+		"targetStop", O("id", "101", "name", "Plaça Santa Anna", "coords", O("lat", 41.5390, "lon", 2.4445)),
+		"nextBus", O("delayMins", 4.0, "isRealtime", true, "minutesAway", 5.0),
+		"allDepartures", []any{
+			O("delayMins", 4.0, "isRealtime", true, "minutesAway", 5.0),
+		},
+	), "1").(*Obj)
+	s.w.mu.Unlock()
+
+	ts := out.Get("targetStop").(*Obj)
+	if ts.Get("lat") != 41.5390 || ts.Get("lon") != 2.4445 {
+		t.Errorf("targetStop lat/lon not extracted from coords: %s", string(toJSON(ts)))
+	}
+	coords := ts.Get("coords").(*Obj)
+	if coords.Get("lat") != 41.5390 || coords.Get("lon") != 2.4445 {
+		t.Errorf("targetStop coords mismatch: %s", string(toJSON(coords)))
+	}
+	if out.Get("direction") != "1" {
+		t.Errorf("direction = %v, want '1'", out.Get("direction"))
+	}
+	if out.Get("nextBus").(*Obj).Get("delayMinutes") != 4.0 || out.Get("nextBus").(*Obj).Get("isRealTime") != true {
+		t.Errorf("nextBus not harmonized: %s", string(toJSON(out.Get("nextBus"))))
+	}
+	if len(out.Get("upcomingDepartures").([]any)) != 1 || len(out.Get("allDepartures").([]any)) != 1 {
+		t.Errorf("upcomingDepartures/allDepartures fallback failed")
+	}
+	if !truthy(out.Get("calendarInfo")) || !truthy(out.Get("lastUpdated")) {
+		t.Errorf("expected default calendarInfo and lastUpdated")
+	}
+
+	// Top-level lat/lon populates coords; missing nextBus -> nil; explicit direction preserved.
+	s.w.mu.Lock()
+	out2 := s.harmonizeTargetEta(O(
+		"direction", 0.0,
+		"targetStop", O("id", "202", "lat", 41.5525, "lon", 2.4310),
+		"upcomingDepartures", []any{O("delayMins", 1.0, "isRealtime", false, "minutesAway", 8.0)},
+	), "1").(*Obj)
+	s.w.mu.Unlock()
+
+	if out2.Get("direction") != "0" || out2.Get("nextBus") != nil {
+		t.Errorf("expected direction='0' and nextBus=nil, got dir=%v nextBus=%v", out2.Get("direction"), out2.Get("nextBus"))
+	}
+	ts2 := out2.Get("targetStop").(*Obj)
+	if ts2.Get("coords").(*Obj).Get("lat") != 41.5525 || ts2.Get("coords").(*Obj).Get("lon") != 2.4310 {
+		t.Errorf("coords not populated from top-level lat/lon: %s", string(toJSON(ts2)))
+	}
+	if len(out2.Get("allDepartures").([]any)) != 1 {
+		t.Errorf("allDepartures should mirror upcomingDepartures when omitted")
+	}
+}
+
+// ---------------------------------------------------------------- Requirement 2: Error & probe handlers
+
+func TestErrorHandlerHandleRouteErrorAndResolveTracker(t *testing.T) {
+	s := newOfflineAPITestServer(t, nil)
+
+	newReqRes := func(target string) (*xreq, *xres) {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		q := &xreq{r: req, method: http.MethodGet, url: target, pathname: target, query: O(), params: O(), requestID: "req-1", routePath: target}
+		return q, newXres(httptest.NewRecorder(), q)
+	}
+
+	// errorHandler: 4xx
+	q, res := newReqRes("/api/test")
+	s.errorHandler(q, res, &httpErr{status: 400, msg: "bad"})
+	if res.status != 400 || decodeObj(t, res.body).Get("error") != "Bad request" {
+		t.Errorf("4xx errorHandler: status=%d body=%s", res.status, string(res.body))
+	}
+
+	// errorHandler: 5xx httpErr
+	q, res = newReqRes("/api/test")
+	s.errorHandler(q, res, &httpErr{status: 503, msg: "down"})
+	if res.status != 503 || decodeObj(t, res.body).Get("error") != "Service unavailable" {
+		t.Errorf("5xx errorHandler: status=%d body=%s", res.status, string(res.body))
+	}
+
+	// errorHandler: generic error -> 500
+	q, res = newReqRes("/api/test")
+	s.errorHandler(q, res, errors.New("boom"))
+	if res.status != 500 || decodeObj(t, res.body).Get("error") != "Internal server error" {
+		t.Errorf("generic errorHandler: status=%d body=%s", res.status, string(res.body))
+	}
+
+	// errorHandler: already-sent response must be a no-op
+	q, res = newReqRes("/api/test")
+	res.status = 200
+	res.json(O("ok", true))
+	s.errorHandler(q, res, &httpErr{status: 500, msg: "late"})
+	if res.status != 200 || !truthy(decodeObj(t, res.body).Get("ok")) {
+		t.Errorf("already-sent errorHandler overwrote response: status=%d body=%s", res.status, string(res.body))
+	}
+
+	// handleRouteError: "not found" -> 404, other -> 500
+	q, res = newReqRes("/api/line/1")
+	s.handleRouteError(q, res, errors.New("Stop NOT FOUND in schedule"))
+	if res.status != 404 || decodeObj(t, res.body).Get("error") != "Unknown line or stop" {
+		t.Errorf("handleRouteError 404: status=%d body=%s", res.status, string(res.body))
+	}
+
+	q, res = newReqRes("/api/line/1")
+	s.handleRouteError(q, res, errors.New("unexpected failure"))
+	if res.status != 500 || decodeObj(t, res.body).Get("error") != "Internal server error" {
+		t.Errorf("handleRouteError 500: status=%d body=%s", res.status, string(res.body))
+	}
+
+	// resolveTrackerOr404: valid Mataró line vs unknown line
+	_, resOK := newReqRes("/api/line/1")
+	r := s.resolveTrackerOr404(resOK, "L1")
+	if r == nil || r.LineID != "1" || r.Tracker == nil {
+		t.Fatalf("resolveTrackerOr404('L1') failed: %+v", r)
+	}
+	_, res404 := newReqRes("/api/line/Z99")
+	if r2 := s.resolveTrackerOr404(res404, "Z99"); r2 != nil || res404.status != 404 {
+		t.Errorf("resolveTrackerOr404('Z99'): r=%v status=%d, want nil/404", r2, res404.status)
+	}
+}
+
+func TestProbeHandlersReadyAndHealth(t *testing.T) {
+	s := newOfflineAPITestServer(t, nil)
+
+	// Not ready (shutting down) -> 503 on hReady.
+	s.probeSnap.Store(&probeSnapshot{
+		workerHealthy: true,
+		workerRunning: true,
+		catalogReady:  true,
+		shuttingDown:  true,
+	})
+	rReadyDown := runHandlerReq(t, s, http.MethodGet, "/api/ready", nil, s.hReady)
+	if rReadyDown.status != 503 {
+		t.Fatalf("hReady while shutting down: status=%d, want 503", rReadyDown.status)
+	}
+
+	// Ready and healthy -> 200 on hReady and hHealth.
+	now := float64(nowMs())
+	s.probeSnap.Store(&probeSnapshot{
+		workerHealthy:       true,
+		workerRunning:       true,
+		workerLastHeartbeat: now,
+		catalogReady:        true,
+		hasBeenReady:        true,
+	})
+	rReadyOK := runHandlerReq(t, s, http.MethodGet, "/api/ready", nil, s.hReady)
+	if rReadyOK.status != 200 || !truthy(decodeObj(t, rReadyOK.body).Get("ready")) {
+		t.Fatalf("hReady ready: status=%d body=%s", rReadyOK.status, string(rReadyOK.body))
+	}
+	rHealthOK := runHandlerReq(t, s, http.MethodGet, "/api/health", nil, s.hHealth)
+	if rHealthOK.status != 200 || decodeObj(t, rHealthOK.body).Get("status") != "ok" {
+		t.Fatalf("hHealth ok: status=%d body=%s", rHealthOK.status, string(rHealthOK.body))
+	}
+
+	// Wedged worker -> 503 unhealthy on hHealth.
+	s.probeSnap.Store(&probeSnapshot{
+		workerHealthy: false,
+		workerRunning: true,
+		workerWedged:  true,
+	})
+	rHealthWedged := runHandlerReq(t, s, http.MethodGet, "/api/health", nil, s.hHealth)
+	if rHealthWedged.status != 503 || decodeObj(t, rHealthWedged.body).Get("status") != "unhealthy" {
+		t.Fatalf("hHealth wedged: status=%d body=%s", rHealthWedged.status, string(rHealthWedged.body))
+	}
+}
+
+// ---------------------------------------------------------------- Requirement 3: Core HTTP handlers
+
+func TestHSearchStopsOffline(t *testing.T) {
+	// Stub Nominatim so 3+ char street fallback never touches the network.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"lat":"41.5390","lon":"2.4445","name":"La Riera, 1","display_name":"La Riera, 1, Mataró","address":{"road":"La Riera","house_number":"1","city":"Mataró"}}]`))
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+
+	// Pre-seed streetGeocoder cache and restore on cleanup.
+	streetGeocoder.mu.Lock()
+	origCache := streetGeocoder.cache
+	origOrder := streetGeocoder.order
+	origCatalog := streetGeocoder.stopsCatalog
+	origCatalogSet := streetGeocoder.catalogSet
+	streetGeocoder.cache = map[string]*geocodeEntry{
+		"santa anna": {
+			ts: float64(nowMs()),
+			results: []*Obj{
+				O("name", "Plaça de Santa Anna", "cityName", "Mataró", "lat", 41.5391, "lon", 2.4446),
+			},
+		},
+	}
+	streetGeocoder.order = []string{"santa anna"}
+	streetGeocoder.catalogSet = true
+	streetGeocoder.mu.Unlock()
+	t.Cleanup(func() {
+		streetGeocoder.mu.Lock()
+		streetGeocoder.cache = origCache
+		streetGeocoder.order = origOrder
+		streetGeocoder.stopsCatalog = origCatalog
+		streetGeocoder.catalogSet = origCatalogSet
+		streetGeocoder.mu.Unlock()
+	})
+
+	s := newOfflineAPITestServer(t, nil)
+
+	// Empty query -> empty results, stops, streets.
+	recEmpty := serveReq(s, http.MethodGet, "/api/search/stops?q=%20%20", nil)
+	if recEmpty.Code != 200 {
+		t.Fatalf("empty search status = %d, want 200", recEmpty.Code)
+	}
+	emptyObj := decodeObj(t, recEmpty.Body.Bytes())
+	if len(emptyObj.Get("results").([]any)) != 0 || len(emptyObj.Get("stops").([]any)) != 0 || len(emptyObj.Get("streets").([]any)) != 0 {
+		t.Errorf("empty search should return empty arrays: %s", recEmpty.Body.String())
+	}
+
+	// Non-empty 3+ char query -> matches Mataró stops + cached street + Catalonia geocode supplement.
+	rec := serveReq(s, http.MethodGet, "/api/search/stops?q=santa+anna", nil)
+	if rec.Code != 200 {
+		t.Fatalf("search status = %d, want 200", rec.Code)
+	}
+	obj := decodeObj(t, rec.Body.Bytes())
+	if !truthy(obj.Get("success")) {
+		t.Fatalf("expected success=true: %s", rec.Body.String())
+	}
+	if len(obj.Get("stops").([]any)) == 0 {
+		t.Errorf("expected matching Mataró stops for 'santa anna', got none")
+	}
+	if len(obj.Get("streets").([]any)) < 2 {
+		t.Errorf("expected cached street + Catalonia geocode supplement (>=2), got %d", len(obj.Get("streets").([]any)))
+	}
+}
+
+func TestHLineAndMataroLineEndpoints(t *testing.T) {
+	s := newOfflineAPITestServer(t, nil)
+	stopID := firstMataroStopID(t, s, "1")
+
+	// hLine: full payload (with delayStats) and lite=1 (without delayStats), plus 404.
+	recFull := serveReq(s, http.MethodGet, "/api/line/1?direction=0", nil)
+	if recFull.Code != 200 {
+		t.Fatalf("/api/line/1 status = %d, want 200", recFull.Code)
+	}
+	fullData := decodeObj(t, recFull.Body.Bytes()).Get("data").(*Obj)
+	if !truthy(fullData.Get("delayStats")) || isUndef(fullData.Get("activeBuses")) {
+		t.Errorf("full /api/line/1 missing delayStats or activeBuses")
+	}
+
+	recLite := serveReq(s, http.MethodGet, "/api/line/1?direction=0&lite=1", nil)
+	if recLite.Code != 200 {
+		t.Fatalf("/api/line/1?lite=1 status = %d, want 200", recLite.Code)
+	}
+	liteData := decodeObj(t, recLite.Body.Bytes()).Get("data").(*Obj)
+	if !liteData.IsUndef("delayStats") || isUndef(liteData.Get("coords")) {
+		t.Errorf("lite /api/line/1 should omit delayStats and keep coords")
+	}
+
+	if rec404 := serveReq(s, http.MethodGet, "/api/line/NOPE", nil); rec404.Code != 404 {
+		t.Errorf("/api/line/NOPE status = %d, want 404", rec404.Code)
+	}
+
+	// hLineTargetEta: valid & 404.
+	recEta := serveReq(s, http.MethodGet, "/api/line/1/target-eta?direction=0&stopId="+stopID, nil)
+	if recEta.Code != 200 {
+		t.Fatalf("/api/line/1/target-eta status = %d, want 200", recEta.Code)
+	}
+	etaData := decodeObj(t, recEta.Body.Bytes()).Get("data").(*Obj)
+	if etaData.Get("direction") != "0" || !truthy(etaData.Get("calendarInfo")) {
+		t.Errorf("harmonized target-eta missing direction or calendarInfo: %s", recEta.Body.String())
+	}
+	if recEta404 := serveReq(s, http.MethodGet, "/api/line/NOPE/target-eta", nil); recEta404.Code != 404 {
+		t.Errorf("/api/line/NOPE/target-eta status = %d, want 404", recEta404.Code)
+	}
+
+	// hLineVehicles: first via getLineDetails fallback (empty flight recorder), then via flight recorder filtered by direction.
+	recVehFallback := serveReq(s, http.MethodGet, "/api/line/1/vehicles?direction=0", nil)
+	if recVehFallback.Code != 200 {
+		t.Fatalf("/api/line/1/vehicles fallback status = %d, want 200", recVehFallback.Code)
+	}
+	if decodeObj(t, recVehFallback.Body.Bytes()).Get("code") != "L1" {
+		t.Errorf("expected code=L1, got %s", recVehFallback.Body.String())
+	}
+
+	now := float64(nowMs())
+	s.w.mu.Lock()
+	s.w.fr.ingestVehicle(O(
+		"vehicleId", "2670", "lineId", "1", "lineCode", "L1", "direction", "0",
+		"lat", 41.5390, "lon", 2.4445, "delayMins", 1.0, "timestamp", now, "observedAt", now,
+	))
+	s.w.fr.ingestVehicle(O(
+		"vehicleId", "2671", "lineId", "1", "lineCode", "L1", "direction", "1",
+		"lat", 41.5410, "lon", 2.4455, "delayMins", 2.0, "timestamp", now, "observedAt", now,
+	))
+	s.w.mu.Unlock()
+
+	recVehFR := serveReq(s, http.MethodGet, "/api/line/1/vehicles?direction=1", nil)
+	if recVehFR.Code != 200 {
+		t.Fatalf("/api/line/1/vehicles FR status = %d, want 200", recVehFR.Code)
+	}
+	vehObj := decodeObj(t, recVehFR.Body.Bytes())
+	if vehObj.Get("totalVehicles") != 1.0 {
+		t.Errorf("expected 1 vehicle in direction=1, got %v (%s)", vehObj.Get("totalVehicles"), recVehFR.Body.String())
+	}
+	if recVeh404 := serveReq(s, http.MethodGet, "/api/line/NOPE/vehicles", nil); recVeh404.Code != 404 {
+		t.Errorf("/api/line/NOPE/vehicles status = %d, want 404", recVeh404.Code)
+	}
+
+	// hLineStopDepartures: valid, unknown line 404, unknown stop 404.
+	recDep := serveReq(s, http.MethodGet, "/api/line/1/stop/"+stopID+"/departures?direction=0", nil)
+	if recDep.Code != 200 {
+		t.Fatalf("/api/line/1/stop/%s/departures status = %d, want 200", stopID, recDep.Code)
+	}
+	depData := decodeObj(t, recDep.Body.Bytes()).Get("data").(*Obj)
+	if depData.Get("lineId") != "1" || !truthy(depData.Get("calendarInfo")) {
+		t.Errorf("harmonized departures missing lineId/calendarInfo: %s", recDep.Body.String())
+	}
+	if recDep404 := serveReq(s, http.MethodGet, "/api/line/NOPE/stop/"+stopID+"/departures", nil); recDep404.Code != 404 {
+		t.Errorf("unknown line departures status = %d, want 404", recDep404.Code)
+	}
+	if recStopEmpty := serveReq(s, http.MethodGet, "/api/line/1/stop/NONEXISTENT_STOP_999/departures", nil); recStopEmpty.Code != 200 {
+		t.Errorf("unknown stop departures status = %d, want 200", recStopEmpty.Code)
+	} else {
+		emptyDep := decodeObj(t, recStopEmpty.Body.Bytes()).Get("data").(*Obj)
+		if emptyDep.Get("totalDepartures") != 0.0 {
+			t.Errorf("unknown stop expected totalDepartures=0, got %v", emptyDep.Get("totalDepartures"))
+		}
+	}
+
+	// hMataroLine: direction=0, direction=1, direction=both.
+	for _, dir := range []string{"0", "1", "both"} {
+		recM := serveReq(s, http.MethodGet, "/api/mataro/line/1?direction="+dir, nil)
+		if recM.Code != 200 || !truthy(decodeObj(t, recM.Body.Bytes()).Get("success")) {
+			t.Errorf("/api/mataro/line/1?direction=%s failed: status=%d", dir, recM.Code)
+		}
+	}
+
+	// hMataroTargetEta: default lineId=1, direction=1.
+	recMEta := serveReq(s, http.MethodGet, "/api/mataro/target-eta?lineId=1&direction=1&stopId="+stopID, nil)
+	if recMEta.Code != 200 || !truthy(decodeObj(t, recMEta.Body.Bytes()).Get("success")) {
+		t.Errorf("/api/mataro/target-eta failed: status=%d body=%s", recMEta.Code, recMEta.Body.String())
+	}
+
+	// hMataroStopDepartures: valid stop and unknown stop (returns 200 with 0 departures).
+	recMDep := serveReq(s, http.MethodGet, "/api/mataro/stop/"+stopID+"/departures?lineId=1", nil)
+	if recMDep.Code != 200 || !truthy(decodeObj(t, recMDep.Body.Bytes()).Get("success")) {
+		t.Errorf("/api/mataro/stop/%s/departures failed: status=%d", stopID, recMDep.Code)
+	}
+	recMDepEmpty := serveReq(s, http.MethodGet, "/api/mataro/stop/NONEXISTENT_STOP_999/departures", nil)
+	if recMDepEmpty.Code != 200 || !truthy(decodeObj(t, recMDepEmpty.Body.Bytes()).Get("success")) {
+		t.Errorf("unknown stop /api/mataro/stop/.../departures status = %d, want 200", recMDepEmpty.Code)
+	}
+}
+
+func TestHNearbyOffline(t *testing.T) {
+	s := newOfflineAPITestServer(t, nil)
+
+	// Missing lat/lon -> 400.
+	if rec := serveReq(s, http.MethodGet, "/api/stops/nearby", nil); rec.Code != 400 {
+		t.Fatalf("missing coords status = %d, want 400", rec.Code)
+	}
+	// Out-of-range lat -> 400.
+	if rec := serveReq(s, http.MethodGet, "/api/stops/nearby?lat=999&lon=2.4445", nil); rec.Code != 400 {
+		t.Fatalf("invalid coords status = %d, want 400", rec.Code)
+	}
+
+	// Seed a synthetic catalog stop near Plaça Santa Anna, Mataró to test cross-agency merge.
+	setTestRTCatalogOp(t, "rodalies", &rtCatalogOp{
+		Lines: []rtRoute{{Code: "R1", Name: "L'Hospitalet - Maçanet"}},
+		Profiles: map[string]*rtLineProfile{
+			"R1": {
+				Code: "R1",
+				Directions: []rtLineDirection{
+					{Stops: []rtLineStop{{ID: "RENFE_MATARO", Name: "Mataró", Lat: 41.5345, Lon: 2.4445}}},
+				},
+			},
+		},
+	})
+
+	// Valid Mataró coordinates with departures=false and limit=5.
+	recNoDep := serveReq(s, http.MethodGet, "/api/stops/nearby?lat=41.5390&lon=2.4445&radius=1200&limit=5&departures=false", nil)
+	if recNoDep.Code != 200 {
+		t.Fatalf("/api/stops/nearby?departures=false status = %d, want 200", recNoDep.Code)
+	}
+	objNoDep := decodeObj(t, recNoDep.Body.Bytes())
+	stopsNoDep := objNoDep.Get("stops").([]any)
+	if len(stopsNoDep) == 0 || len(stopsNoDep) > 5 {
+		t.Fatalf("expected 1..5 nearby stops, got %d", len(stopsNoDep))
+	}
+
+	// Valid Mataró coordinates with departures=true (default).
+	recWithDep := serveReq(s, http.MethodGet, "/api/stops/nearby?lat=41.5390&lon=2.4445&radius=600&limit=3", nil)
+	if recWithDep.Code != 200 {
+		t.Fatalf("/api/stops/nearby status = %d, want 200", recWithDep.Code)
+	}
+	objWithDep := decodeObj(t, recWithDep.Body.Bytes())
+	if !truthy(objWithDep.Get("success")) || objWithDep.Get("radiusMeters") != 600.0 {
+		t.Errorf("unexpected nearby response: %s", recWithDep.Body.String())
+	}
+}
+
+func TestHTrafficDisruptionsVehiclesTrailStatsAndTermometre(t *testing.T) {
+	var termometreReport any
+	var termometreErr error
+	s := newOfflineAPITestServer(t, func(op string, args any, _ float64) (any, error) {
+		if op == "generateReport" {
+			return termometreReport, termometreErr
+		}
+		return nil, nil
+	})
+
+	// Seed flight recorder with two buses on L1 and L2.
+	now := float64(nowMs())
+	s.w.mu.Lock()
+	s.w.fr.ingestVehicle(O(
+		"vehicleId", "2672", "lineId", "1", "lineCode", "L1", "direction", "0",
+		"lat", 41.5390, "lon", 2.4445, "delayMins", 2.0, "timestamp", now, "observedAt", now,
+	))
+	s.w.fr.ingestVehicle(O(
+		"vehicleId", "2673", "lineId", "2", "lineCode", "L2", "direction", "0",
+		"lat", 41.5450, "lon", 2.4390, "delayMins", 0.0, "timestamp", now, "observedAt", now,
+	))
+	s.w.mu.Unlock()
+
+	// hTraffic
+	recTraffic := serveReq(s, http.MethodGet, "/api/mataro/line/1/traffic?direction=0", nil)
+	if recTraffic.Code != 200 || !truthy(decodeObj(t, recTraffic.Body.Bytes()).Get("success")) {
+		t.Errorf("/api/mataro/line/1/traffic failed: status=%d body=%s", recTraffic.Code, recTraffic.Body.String())
+	}
+
+	// hDisruptions (unfiltered and filtered by line)
+	recDisAll := serveReq(s, http.MethodGet, "/api/disruptions", nil)
+	if recDisAll.Code != 200 || !truthy(decodeObj(t, recDisAll.Body.Bytes()).Get("success")) {
+		t.Errorf("/api/disruptions failed: status=%d", recDisAll.Code)
+	}
+	recDisLine := serveReq(s, http.MethodGet, "/api/disruptions?line=1", nil)
+	if recDisLine.Code != 200 || !truthy(decodeObj(t, recDisLine.Body.Bytes()).Get("success")) {
+		t.Errorf("/api/disruptions?line=1 failed: status=%d", recDisLine.Code)
+	}
+
+	// hVehicles (unfiltered and filtered by line=1 / line=L2)
+	recVehAll := serveReq(s, http.MethodGet, "/api/vehicles", nil)
+	if recVehAll.Code != 200 || decodeObj(t, recVehAll.Body.Bytes()).Get("count") != 2.0 {
+		t.Errorf("/api/vehicles expected count=2, got status=%d body=%s", recVehAll.Code, recVehAll.Body.String())
+	}
+	recVehL1 := serveReq(s, http.MethodGet, "/api/vehicles?line=1", nil)
+	if recVehL1.Code != 200 || decodeObj(t, recVehL1.Body.Bytes()).Get("count") != 1.0 {
+		t.Errorf("/api/vehicles?line=1 expected count=1, got status=%d body=%s", recVehL1.Code, recVehL1.Body.String())
+	}
+
+	// hTrail: existing vehicle with history breadcrumb, and gateway error path.
+	recTrail := serveReq(s, http.MethodGet, "/api/vehicle/2672/trail", nil)
+	if recTrail.Code != 200 {
+		t.Fatalf("/api/vehicle/2672/trail status = %d, want 200", recTrail.Code)
+	}
+	trailObj := decodeObj(t, recTrail.Body.Bytes())
+	if trailObj.Get("vehicleId") != "2672" || jsNumber(trailObj.Get("pointsCount")) < 1 {
+		t.Errorf("unexpected trail response: %s", recTrail.Body.String())
+	}
+
+	s.w.mu.Lock()
+	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+		if op == "getVehicleTrail" {
+			return nil, errors.New("trail not found")
+		}
+		if op == "getLineDelayStats" {
+			return O("totalVisits", 10.0, "avgDelayMins", 1.5, "onTimePct", 90.0), nil
+		}
+		return nil, nil
+	})
+	s.w.mu.Unlock()
+	if recTrail404 := serveReq(s, http.MethodGet, "/api/vehicle/UNKNOWN_BUS/trail", nil); recTrail404.Code != 404 {
+		t.Errorf("missing vehicle trail error status = %d, want 404", recTrail404.Code)
+	}
+
+	// hLineStats
+	recStats := serveReq(s, http.MethodGet, "/api/line/1/stats", nil)
+	if recStats.Code != 200 {
+		t.Fatalf("/api/line/1/stats status = %d, want 200", recStats.Code)
+	}
+	statsObj := decodeObj(t, recStats.Body.Bytes())
+	if statsObj.Get("code") != "L1" || statsObj.Get("hoursMonitored") != 24.0 || statsObj.Get("stats").(*Obj).Get("totalVisits") != 10.0 {
+		t.Errorf("unexpected /api/line/1/stats body: %s", recStats.Body.String())
+	}
+
+	// hTermometre: noData fallback when worker returns nil/error.
+	termometreReport = nil
+	termometreErr = errors.New("warming up")
+	recTermNoData := serveReq(s, http.MethodGet, "/api/analytics/termometre?hours=24", nil)
+	if recTermNoData.Code != 200 {
+		t.Fatalf("/api/analytics/termometre noData status = %d, want 200", recTermNoData.Code)
+	}
+	var noDataResp struct {
+		Success    bool `json:"success"`
+		Termometre struct {
+			NoData         bool    `json:"noData"`
+			TimeframeHours float64 `json:"timeframeHours"`
+			Grade          any     `json:"grade"`
+		} `json:"termometre"`
+	}
+	if err := json.Unmarshal(recTermNoData.Body.Bytes(), &noDataResp); err != nil {
+		t.Fatalf("unmarshal noData termometre: %v", err)
+	}
+	if !noDataResp.Success || !noDataResp.Termometre.NoData || noDataResp.Termometre.TimeframeHours != 24 || noDataResp.Termometre.Grade != nil {
+		t.Errorf("unexpected noData termometre payload: %s", recTermNoData.Body.String())
+	}
+
+	// hTermometre: real scorecard returned by worker.
+	termometreErr = nil
+	termometreReport = O(
+		"summary", O("totalVisits", 42.0),
+		"termometre", O("grade", "B", "punctualityPct", 84.5, "noData", false),
+	)
+	recTermReal := serveReq(s, http.MethodGet, "/api/analytics/termometre?hours=48", nil)
+	if recTermReal.Code != 200 {
+		t.Fatalf("/api/analytics/termometre real status = %d, want 200", recTermReal.Code)
+	}
+	termRealObj := decodeObj(t, recTermReal.Body.Bytes())
+	if termRealObj.Get("termometre").(*Obj).Get("grade") != "B" || termRealObj.Get("summary").(*Obj).Get("totalVisits") != 42.0 {
+		t.Errorf("unexpected real termometre payload: %s", recTermReal.Body.String())
+	}
+}

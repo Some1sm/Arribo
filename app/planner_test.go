@@ -1710,3 +1710,165 @@ func TestEvaluateJourneysStopCancellationsAndNotices(t *testing.T) {
 		})
 	}
 }
+
+func TestFindNearestStop(t *testing.T) {
+	// Guard exits: nil tracker, nil allStopsMap, non-finite coordinates.
+	if s, err := (&TransitRouter{}).findNearestStop(41.54, 2.44, 500); s != nil || err != nil {
+		t.Fatalf("nil tracker: got (%v, %v), want (nil, nil)", s, err)
+	}
+	emptyRouter := &TransitRouter{t: &MataroTracker{}}
+	if s, err := emptyRouter.findNearestStop(41.54, 2.44, 500); s != nil || err != nil {
+		t.Fatalf("nil allStopsMap: got (%v, %v), want (nil, nil)", s, err)
+	}
+	stops := newJSMap()
+	r := &TransitRouter{t: &MataroTracker{allStopsMap: stops}}
+	if s, err := r.findNearestStop(math.NaN(), 2.44, 500); s != nil || err != nil {
+		t.Fatalf("NaN lat: got (%v, %v), want (nil, nil)", s, err)
+	}
+	if s, err := r.findNearestStop(41.54, math.Inf(1), 500); s != nil || err != nil {
+		t.Fatalf("+Inf lon: got (%v, %v), want (nil, nil)", s, err)
+	}
+
+	// Populate map with nil entry, non-finite stop coords, out-of-range stop, and two in-range stops.
+	stops.Set("nil-entry", nil)
+	stops.Set("bad-coords", O("id", "bad-coords", "name", "Bad Coords", "latitude", math.NaN(), "longitude", 2.44))
+	stops.Set("10099", O("id", "10099", "name", "Far Stop - 99", "latitude", 41.5600, "longitude", 2.4600))
+	stops.Set("10042", O("id", "10042", "name", "Plaça Tereses - 42", "latitude", 41.5405, "longitude", 2.4405))
+	stops.Set("10007", O("id", "10007", "name", "Parc Central - 7", "latitude", 41.5415, "longitude", 2.4415))
+
+	// Strict maxD excludes all stops.
+	if s, err := r.findNearestStop(41.5400, 2.4400, 10); s != nil || err != nil {
+		t.Fatalf("maxD=10: got (%v, %v), want (nil, nil)", s, err)
+	}
+
+	// Reasonable maxD picks nearest stop (10042), strips " - 42" suffix, and normalizes shorthandId.
+	got, err := r.findNearestStop(41.5400, 2.4400, 500)
+	if err != nil {
+		t.Fatalf("findNearestStop failed: %v", err)
+	}
+	if got == nil || got.id != "10042" {
+		t.Fatalf("got = %v, want stop 10042", got)
+	}
+	if got.obj.Str("shorthandId") != "42" {
+		t.Fatalf("shorthandId = %q, want 42", got.obj.Str("shorthandId"))
+	}
+	if got.obj.Str("name") != "Plaça Tereses" {
+		t.Fatalf("name = %q, want %q", got.obj.Str("name"), "Plaça Tereses")
+	}
+	if got.obj.Num("distanceMeters") <= 0 || got.obj.Num("walkingMinutes") < 1 {
+		t.Fatalf("unexpected distance/walk: %s", toJSON(got.obj))
+	}
+
+	// Non-string name on a matching candidate returns errTypeError.
+	badNameStops := newJSMap()
+	badNameStops.Set("10001", O("id", "10001", "name", 12345.0, "latitude", 41.5400, "longitude", 2.4400))
+	rBad := &TransitRouter{t: &MataroTracker{allStopsMap: badNameStops}}
+	if _, err := rBad.findNearestStop(41.5400, 2.4400, 100); err != errTypeError {
+		t.Fatalf("non-string name err = %v, want %v", err, errTypeError)
+	}
+}
+
+func TestWalkToAndWalkFromRequestedStop(t *testing.T) {
+	reqStop := O("id", "10001", "name", "Plaça Gran", "lat", 41.5400, "lon", 2.4400)
+	boardStopObj := O("id", "10002", "name", "La Riera", "lat", 41.5418, "lon", 2.4410)
+	boardStop := &graphStop{id: "10002", sh: "2", name: "La Riera", lat: 41.5418, lon: 2.4410, obj: boardStopObj}
+
+	t.Run("walkTo requestedStop with finite distanceMeters", func(t *testing.T) {
+		cand := &stopCand{
+			id:  "10002",
+			obj: O("id", "10002", "requestedStop", reqStop, "distanceMeters", 240.0),
+		}
+		got, err := walkTo(cand, boardStop, planOptions{}, nil)
+		if err != nil {
+			t.Fatalf("walkTo failed: %v", err)
+		}
+		w, ok := got.(*Obj)
+		if !ok || w == nil {
+			t.Fatalf("expected *Obj walk, got %#v", got)
+		}
+		if w.Str("fromName") != "Plaça Gran" || w.Str("toName") != "La Riera" {
+			t.Fatalf("unexpected names: %s", toJSON(w))
+		}
+		if w.Num("distanceMeters") != 240 || w.Num("walkingMinutes") != walkMinutesFor(240) {
+			t.Fatalf("unexpected distance/mins: %s", toJSON(w))
+		}
+		if w.Get("fromStop") != reqStop || w.Get("toStop") != boardStopObj {
+			t.Fatalf("unexpected fromStop/toStop refs")
+		}
+	})
+
+	t.Run("walkTo requestedStop computes distance when distanceMeters missing or non-finite", func(t *testing.T) {
+		cand := &stopCand{
+			id:  "10002",
+			obj: O("id", "10002", "requestedStop", reqStop, "distanceMeters", math.NaN()),
+		}
+		got, err := walkTo(cand, boardStop, planOptions{}, nil)
+		if err != nil {
+			t.Fatalf("walkTo failed: %v", err)
+		}
+		w := got.(*Obj)
+		wantDist := jsRound(distM(41.5400, 2.4400, 41.5418, 2.4410))
+		if w.Num("distanceMeters") != wantDist || w.Num("walkingMinutes") != walkMinutesFor(wantDist) {
+			t.Fatalf("got dist=%v mins=%v, want dist=%v mins=%v", w.Num("distanceMeters"), w.Num("walkingMinutes"), wantDist, walkMinutesFor(wantDist))
+		}
+	})
+
+	t.Run("walkTo returns nil when requestedStop matches candidate id or absent", func(t *testing.T) {
+		same := &stopCand{id: "10001", obj: O("id", "10001", "requestedStop", reqStop)}
+		if got, err := walkTo(same, boardStop, planOptions{}, nil); got != nil || err != nil {
+			t.Fatalf("same id: got (%v, %v), want (nil, nil)", got, err)
+		}
+		plain := &stopCand{id: "10002", obj: O("id", "10002")}
+		if got, err := walkTo(plain, boardStop, planOptions{}, nil); got != nil || err != nil {
+			t.Fatalf("no requestedStop: got (%v, %v), want (nil, nil)", got, err)
+		}
+	})
+
+	t.Run("walkFrom requestedStop with finite distanceMeters", func(t *testing.T) {
+		cand := &stopCand{
+			id:  "10002",
+			obj: O("id", "10002", "requestedStop", reqStop, "distanceMeters", 320.0),
+		}
+		got, err := walkFrom(cand, boardStop, planOptions{}, nil)
+		if err != nil {
+			t.Fatalf("walkFrom failed: %v", err)
+		}
+		w := got.(*Obj)
+		if w.Str("fromName") != "La Riera" || w.Str("toName") != "Plaça Gran" {
+			t.Fatalf("unexpected names: %s", toJSON(w))
+		}
+		if w.Num("distanceMeters") != 320 || w.Num("walkingMinutes") != walkMinutesFor(320) {
+			t.Fatalf("unexpected distance/mins: %s", toJSON(w))
+		}
+		if w.Get("fromStop") != boardStopObj || w.Get("toStop") != reqStop {
+			t.Fatalf("unexpected fromStop/toStop refs")
+		}
+	})
+
+	t.Run("walkFrom requestedStop computes distance when distanceMeters missing", func(t *testing.T) {
+		cand := &stopCand{
+			id:  "10002",
+			obj: O("id", "10002", "requestedStop", reqStop),
+		}
+		got, err := walkFrom(cand, boardStop, planOptions{}, nil)
+		if err != nil {
+			t.Fatalf("walkFrom failed: %v", err)
+		}
+		w := got.(*Obj)
+		wantDist := jsRound(distM(41.5418, 2.4410, 41.5400, 2.4400))
+		if w.Num("distanceMeters") != wantDist || w.Num("walkingMinutes") != walkMinutesFor(wantDist) {
+			t.Fatalf("got dist=%v mins=%v, want dist=%v mins=%v", w.Num("distanceMeters"), w.Num("walkingMinutes"), wantDist, walkMinutesFor(wantDist))
+		}
+	})
+
+	t.Run("walkFrom returns nil when requestedStop matches candidate id or absent", func(t *testing.T) {
+		same := &stopCand{id: "10001", obj: O("id", "10001", "requestedStop", reqStop)}
+		if got, err := walkFrom(same, boardStop, planOptions{}, nil); got != nil || err != nil {
+			t.Fatalf("same id: got (%v, %v), want (nil, nil)", got, err)
+		}
+		plain := &stopCand{id: "10002", obj: O("id", "10002")}
+		if got, err := walkFrom(plain, boardStop, planOptions{}, nil); got != nil || err != nil {
+			t.Fatalf("no requestedStop: got (%v, %v), want (nil, nil)", got, err)
+		}
+	})
+}

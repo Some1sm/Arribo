@@ -525,35 +525,6 @@ class TransitMap {
     return scanRange(0, maxSeg);
   }
 
-  // Extract the exact sequence of road vertices between point A and point B along the polyline
-  extractSubpath(polyline, startLat, startLon, endLat, endLon) {
-    if (!polyline || polyline.length < 2) return [[startLat, startLon], [endLat, endLon]];
-
-    const snapStart = this.snapToPolyline(startLat, startLon, polyline);
-    const snapEnd = this.snapToPolyline(endLat, endLon, polyline);
-
-    const subpath = [];
-    subpath.push([snapStart.lat, snapStart.lon]);
-
-    const fromIdx = snapStart.index;
-    const toIdx = snapEnd.index;
-
-    if (fromIdx <= toIdx) {
-      for (let i = fromIdx + 1; i <= toIdx; i++) {
-        subpath.push(polyline[i]);
-      }
-    } else {
-      for (let i = fromIdx; i >= toIdx + 1; i--) {
-        subpath.push(polyline[i]);
-      }
-    }
-
-    subpath.push([snapEnd.lat, snapEnd.lon]);
-    return subpath;
-  }
-
-
-
   // Create directional arrows along a polyline
   createDirectionalArrows(polylineCoords, color, spacingM = 800) {
     if (!polylineCoords || polylineCoords.length < 2) return [];

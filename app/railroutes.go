@@ -40,6 +40,46 @@ type precompressedCache struct {
 	etagGz  string
 }
 
+func (c *precompressedCache) serve(s *Server, q *xreq, res *xres, key string, ttl time.Duration, maxAgeSec int, buildRaw func() []byte) {
+	now := time.Now()
+	c.mu.RLock()
+	if (c.gz != nil || c.raw != nil) && c.key == key && now.Sub(c.at) <= ttl {
+		raw, gz, eRaw, eGz := c.raw, c.gz, c.etagRaw, c.etagGz
+		c.mu.RUnlock()
+		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, maxAgeSec)
+		return
+	}
+	c.mu.RUnlock()
+
+	var raw, gz []byte
+	var eRaw, eGz string
+	build := func() {
+		raw = buildRaw()
+		gz = gzipBytes(raw)
+		eRaw = weakETagBytes(raw)
+		eGz = weakETagBytes(gz)
+	}
+	if s != nil && s.w != nil {
+		s.w.await(build)
+	} else {
+		build()
+	}
+	storedRaw := raw
+	if len(gz) > 0 {
+		storedRaw = nil // keep only gzipped bytes in RAM; rare non-gzip clients decompress on the fly
+	}
+	c.mu.Lock()
+	c.key = key
+	c.at = now
+	c.raw = storedRaw
+	c.gz = gz
+	c.etagRaw = eRaw
+	c.etagGz = eGz
+	c.mu.Unlock()
+
+	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, maxAgeSec)
+}
+
 func weakETagBytes(b []byte) string {
 	if len(b) == 0 {
 		return ""
@@ -227,49 +267,14 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 func (s *Server) hRailRoutes(q *xreq, res *xres) error {
 	ops := lineOperators()
 	key, loaded := railRoutesCatalogKey(ops)
-	now := time.Now()
 	encoded := qv(q, "enc") == "1"
 	cache := &railRoutesCache
 	if encoded {
 		cache = &railRoutesEncCache
 	}
-
-	cache.mu.RLock()
-	if (cache.gz != nil || cache.raw != nil) && cache.key == key && now.Sub(cache.at) <= railRouteCacheTTL {
-		raw, gz, eRaw, eGz := cache.raw, cache.gz, cache.etagRaw, cache.etagGz
-		cache.mu.RUnlock()
-		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
-		return nil
-	}
-	cache.mu.RUnlock()
-
-	var raw, gz []byte
-	var eRaw, eGz string
-	build := func() {
-		raw = buildRailRoutesJSONMode(ops, loaded, encoded)
-		gz = gzipBytes(raw)
-		eRaw = weakETagBytes(raw)
-		eGz = weakETagBytes(gz)
-	}
-	if s != nil && s.w != nil {
-		s.w.await(build)
-	} else {
-		build()
-	}
-	storedRaw := raw
-	if len(gz) > 0 {
-		storedRaw = nil // keep only gzipped bytes in RAM; rare non-gzip clients decompress on the fly
-	}
-	cache.mu.Lock()
-	cache.key = key
-	cache.at = now
-	cache.raw = storedRaw
-	cache.gz = gz
-	cache.etagRaw = eRaw
-	cache.etagGz = eGz
-	cache.mu.Unlock()
-
-	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
+	cache.serve(s, q, res, key, railRouteCacheTTL, 120, func() []byte {
+		return buildRailRoutesJSONMode(ops, loaded, encoded)
+	})
 	return nil
 }
 
@@ -476,49 +481,14 @@ func (s *Server) hBusRoutes(q *xreq, res *xres) error {
 	}
 
 	key := keyBuf.String()
-	now := time.Now()
 	encoded := qv(q, "enc") == "1"
 	cache := &busRoutesCache
 	if encoded {
 		cache = &busRoutesEncCache
 	}
-
-	cache.mu.RLock()
-	if (cache.gz != nil || cache.raw != nil) && cache.key == key && now.Sub(cache.at) <= railRouteCacheTTL {
-		raw, gz, eRaw, eGz := cache.raw, cache.gz, cache.etagRaw, cache.etagGz
-		cache.mu.RUnlock()
-		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
-		return nil
-	}
-	cache.mu.RUnlock()
-
-	var raw, gz []byte
-	var eRaw, eGz string
-	build := func() {
-		raw = buildBusRoutesJSONMode(entries, encoded)
-		gz = gzipBytes(raw)
-		eRaw = weakETagBytes(raw)
-		eGz = weakETagBytes(gz)
-	}
-	if s != nil && s.w != nil {
-		s.w.await(build)
-	} else {
-		build()
-	}
-	storedRaw := raw
-	if len(gz) > 0 {
-		storedRaw = nil
-	}
-	cache.mu.Lock()
-	cache.key = key
-	cache.at = now
-	cache.raw = storedRaw
-	cache.gz = gz
-	cache.etagRaw = eRaw
-	cache.etagGz = eGz
-	cache.mu.Unlock()
-
-	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, 120)
+	cache.serve(s, q, res, key, railRouteCacheTTL, 120, func() []byte {
+		return buildBusRoutesJSONMode(entries, encoded)
+	})
 	return nil
 }
 

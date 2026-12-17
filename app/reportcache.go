@@ -402,13 +402,7 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 	var writeErr error
 	c.w.await(func() {
 		compact := toJSON(full)
-		tmp := targetPath + ".tmp"
-		if err := os.WriteFile(tmp, compact, 0o644); err != nil {
-			writeErr = err
-			return
-		}
-		if err := os.Rename(tmp, targetPath); err != nil {
-			_ = os.Remove(tmp)
+		if _, err := writeFileAtomic(targetPath, compact); err != nil {
 			writeErr = err
 			return
 		}

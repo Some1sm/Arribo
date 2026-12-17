@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -208,6 +209,92 @@ func TestTmbMetroTrainFeed(t *testing.T) {
 	// 45s out of 90s -> halfway between 41.344 and 41.351 (~41.3475).
 	if v.Lat < 41.346 || v.Lat > 41.349 {
 		t.Errorf("expected interpolated lat near 41.3475, got %v", v.Lat)
+	}
+}
+
+func TestTmbMetroTrainFeedPlacementBranches(t *testing.T) {
+	now := time.UnixMilli(1795554000000)
+	snap := &tmbMetroSnapshot{
+		At:       now,
+		ServerMs: now.UnixMilli(),
+		ByLineStation: map[string][]tmbArrival{
+			// STOPPED_AT because etaSec (10s) <= 15.
+			"L1\x00112": {
+				{Line: "L1", Direction: "0", Dest: "Fondo", ArriveMs: now.Add(10 * time.Second).UnixMilli(), VehicleID: "stop_eta"},
+				// Lower clamp: etaSec (200s) -> 1 - 200/90 < 0.05 -> clamped to 0.05.
+				{Line: "L1", Direction: "0", Dest: "Fondo", ArriveMs: now.Add(200 * time.Second).UnixMilli(), VehicleID: "clamp_low"},
+			},
+			// STOPPED_AT because stopIdx == 0 even though etaSec (60s) > 15.
+			"L1\x00111": {
+				{Line: "L1", Direction: "0", Dest: "Fondo", ArriveMs: now.Add(60 * time.Second).UnixMilli(), VehicleID: "stop_first"},
+			},
+			// Pass 2 fallback: station 202 exists only in direction 1, feed reports direction "0".
+			"L1\x00202": {
+				{Line: "L1", Direction: "0", Dest: "Bellvitge", ArriveMs: now.Add(45 * time.Second).UnixMilli(), VehicleID: "fallback_dir"},
+			},
+			// Unmatched station: skipped.
+			"L1\x00999": {
+				{Line: "L1", Direction: "0", Dest: "Unknown", ArriveMs: now.Add(30 * time.Second).UnixMilli(), VehicleID: "unmatched"},
+			},
+		},
+	}
+	oldSnap := tmbMetroLive.Swap(snap)
+	t.Cleanup(func() { tmbMetroLive.Store(oldSnap) })
+
+	rtCatalog.Store(tmbAgencyID, &rtCatalogOp{
+		AgencyID: tmbAgencyID,
+		Mode:     "metro",
+		Lines:    []rtRoute{{Code: "L1", Name: "Hospital de Bellvitge - Fondo", Color: "#E2001A"}},
+		Profiles: map[string]*rtLineProfile{
+			"L1": {
+				Code: "L1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "1.111", Name: "Hospital de Bellvitge", Lat: 41.344, Lon: 2.107},
+							{ID: "1.112", Name: "Bellvitge", Lat: 41.351, Lon: 2.111},
+						},
+					},
+					{
+						DirectionID: 1,
+						Stops: []rtLineStop{
+							{ID: "1.201", Name: "Fondo", Lat: 41.450, Lon: 2.220},
+							{ID: "1.202", Name: "Santa Coloma", Lat: 41.440, Lon: 2.210},
+						},
+					},
+				},
+			},
+		},
+	})
+	t.Cleanup(func() { rtCatalog.Delete(tmbAgencyID) })
+
+	feed, ok := tmbMetroTrainFeed(now)
+	if !ok || feed.snap == nil {
+		t.Fatalf("expected valid metro feed, got ok=%v snap=%+v", ok, feed.snap)
+	}
+	byID := map[string]rtVehicle{}
+	for _, v := range feed.snap.Vehicles {
+		byID[v.VehicleID] = v
+	}
+	if len(byID) != 4 {
+		t.Fatalf("expected 4 placed vehicles (unmatched skipped), got %d: %+v", len(byID), byID)
+	}
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
+	if v := byID["TMB_M_L1_stop_eta"]; v.CurrentStatus != "STOPPED_AT" || !near(v.Lat, 41.351) || !near(v.Lon, 2.111) {
+		t.Errorf("stop_eta: unexpected %+v", v)
+	}
+	if v := byID["TMB_M_L1_stop_first"]; v.CurrentStatus != "STOPPED_AT" || !near(v.Lat, 41.344) || !near(v.Lon, 2.107) {
+		t.Errorf("stop_first: unexpected %+v", v)
+	}
+	wantClampLat := 41.344 + (41.351-41.344)*0.05
+	wantClampLon := 2.107 + (2.111-2.107)*0.05
+	if v := byID["TMB_M_L1_clamp_low"]; v.CurrentStatus != "IN_TRANSIT_TO" || !near(v.Lat, wantClampLat) || !near(v.Lon, wantClampLon) {
+		t.Errorf("clamp_low: got (%v,%v) %s, want (%v,%v) IN_TRANSIT_TO", v.Lat, v.Lon, v.CurrentStatus, wantClampLat, wantClampLon)
+	}
+	if v := byID["TMB_M_L1_fallback_dir"]; v.DirectionID != 1 || v.CurrentStatus != "IN_TRANSIT_TO" || v.StopID != "1.202" || !near(v.Lat, 41.445) || !near(v.Lon, 2.215) {
+		t.Errorf("fallback_dir: unexpected %+v", v)
 	}
 }
 

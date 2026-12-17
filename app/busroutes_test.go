@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBusRoutesEncodedAndRaw(t *testing.T) {
@@ -204,4 +206,140 @@ func TestBusRoutesPartialLineHandling(t *testing.T) {
 			t.Fatalf("expected non-empty enc for line %s", l.Code)
 		}
 	}
+}
+
+func TestPrecompressedCacheServe(t *testing.T) {
+	newReqRes := func(headers map[string]string) (*xreq, *xres) {
+		r := httptest.NewRequest(http.MethodGet, "/test", nil)
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		q := &xreq{r: r, method: r.Method}
+		rec := httptest.NewRecorder()
+		return q, newXres(rec, q)
+	}
+
+	t.Run("miss_hit_and_ttl_expiry", func(t *testing.T) {
+		var c precompressedCache
+		largeV1 := []byte(`{"v":1,"pad":"` + strings.Repeat("a", 2048) + `"}`)
+		largeV2 := []byte(`{"v":2,"pad":"` + strings.Repeat("b", 2048) + `"}`)
+		current := largeV1
+		builds := 0
+		buildRaw := func() []byte {
+			builds++
+			return current
+		}
+
+		// 1. Cold miss with Accept-Encoding: gzip.
+		q1, res1 := newReqRes(map[string]string{"Accept-Encoding": "gzip"})
+		c.serve(nil, q1, res1, "k1", time.Minute, 90, buildRaw)
+		if builds != 1 {
+			t.Fatalf("builds after miss = %d, want 1", builds)
+		}
+		if res1.status != http.StatusOK {
+			t.Fatalf("miss status = %d, want 200", res1.status)
+		}
+		if got := res1.h.Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("Content-Encoding = %q, want gzip", got)
+		}
+		if got := res1.h.Get("Cache-Control"); got != "public, max-age=90" {
+			t.Fatalf("Cache-Control = %q, want public, max-age=90", got)
+		}
+		if got := gunzipBytes(res1.body); !bytes.Equal(got, largeV1) {
+			t.Fatalf("gunzipped body mismatch on miss")
+		}
+		etagGz := res1.h.Get("ETag")
+		if etagGz == "" {
+			t.Fatal("expected non-empty gzip ETag")
+		}
+		if c.raw != nil || len(c.gz) == 0 {
+			t.Fatalf("expected raw evicted and gz stored; raw=%d gz=%d", len(c.raw), len(c.gz))
+		}
+		firstAt := c.at
+
+		// 2. Warm hit (plain client -> gunzip fallback, no rebuild).
+		q2, res2 := newReqRes(nil)
+		c.serve(nil, q2, res2, "k1", time.Minute, 90, buildRaw)
+		if builds != 1 {
+			t.Fatalf("builds after warm hit = %d, want 1", builds)
+		}
+		if got := res2.h.Get("Content-Encoding"); got != "" {
+			t.Fatalf("warm plain Content-Encoding = %q, want empty", got)
+		}
+		if !bytes.Equal(res2.body, largeV1) {
+			t.Fatalf("warm plain body mismatch")
+		}
+		if !c.at.Equal(firstAt) {
+			t.Fatalf("expected cache timestamp preserved on hit")
+		}
+
+		// 3. Warm hit with matching If-None-Match -> 304 Not Modified.
+		q3, res3 := newReqRes(map[string]string{
+			"Accept-Encoding": "gzip",
+			"If-None-Match":   etagGz,
+		})
+		c.serve(nil, q3, res3, "k1", time.Minute, 90, buildRaw)
+		if builds != 1 {
+			t.Fatalf("builds after 304 hit = %d, want 1", builds)
+		}
+		if res3.status != http.StatusNotModified {
+			t.Fatalf("If-None-Match status = %d, want 304", res3.status)
+		}
+
+		// 4. TTL expiry triggers rebuild with new payload.
+		c.mu.Lock()
+		c.at = time.Now().Add(-2 * time.Minute)
+		c.mu.Unlock()
+		current = largeV2
+
+		q4, res4 := newReqRes(map[string]string{"Accept-Encoding": "gzip"})
+		c.serve(nil, q4, res4, "k1", time.Minute, 90, buildRaw)
+		if builds != 2 {
+			t.Fatalf("builds after TTL expiry = %d, want 2", builds)
+		}
+		if got := gunzipBytes(res4.body); !bytes.Equal(got, largeV2) {
+			t.Fatalf("gunzipped body mismatch after TTL expiry")
+		}
+		if res4.h.Get("ETag") == etagGz {
+			t.Fatalf("expected new ETag after TTL rebuild")
+		}
+	})
+
+	t.Run("small_uncompressed_payload", func(t *testing.T) {
+		var c precompressedCache
+		small := []byte(`{"success":true,"lines":[]}`)
+		builds := 0
+		buildRaw := func() []byte {
+			builds++
+			return small
+		}
+
+		q1, res1 := newReqRes(map[string]string{"Accept-Encoding": "gzip"})
+		c.serve(nil, q1, res1, "small", time.Minute, 60, buildRaw)
+		if builds != 1 {
+			t.Fatalf("builds = %d, want 1", builds)
+		}
+		if res1.status != http.StatusOK {
+			t.Fatalf("status = %d, want 200", res1.status)
+		}
+		if got := res1.h.Get("Content-Encoding"); got != "" {
+			t.Fatalf("Content-Encoding = %q, want empty for <1024B payload", got)
+		}
+		if !bytes.Equal(res1.body, small) {
+			t.Fatalf("body = %q, want %q", res1.body, small)
+		}
+		if len(c.gz) != 0 || !bytes.Equal(c.raw, small) {
+			t.Fatalf("expected raw retained and gz nil; raw=%d gz=%d", len(c.raw), len(c.gz))
+		}
+
+		// Warm hit serves cached raw payload without rebuilding.
+		q2, res2 := newReqRes(map[string]string{"Accept-Encoding": "gzip"})
+		c.serve(nil, q2, res2, "small", time.Minute, 60, buildRaw)
+		if builds != 1 {
+			t.Fatalf("builds after warm small hit = %d, want 1", builds)
+		}
+		if !bytes.Equal(res2.body, small) {
+			t.Fatalf("warm small body = %q, want %q", res2.body, small)
+		}
+	})
 }

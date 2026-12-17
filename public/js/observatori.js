@@ -1258,6 +1258,40 @@ class ObservatoriApp {
     this.selectGpsGapCell(i);
   }
 
+  buildHealthItem(title, badgeClass, badgeText, description) {
+    const TONE = { 'status-success': 'ok', 'status-warning': 'warn', 'status-danger': 'bad', 'status-neutral': 'none' };
+    const tone = TONE[badgeClass] || 'none';
+    return {
+      tone,
+      html: `<div class="data-health-item dh-${tone}"><div class="data-health-header"><span class="data-health-title"><span class="dh-dot" aria-hidden="true"></span><span>${this.esc(title)}</span></span><span class="data-health-badge ${this.esc(badgeClass)}">${this.esc(badgeText)}</span></div><p class="data-health-desc">${this.esc(description)}</p></div>`
+    };
+  }
+
+  renderHealthPanel(items, { includeUnknownSummary = false, threeColWhenDivisible = false, extraHtml = '' } = {}) {
+    const grid = document.getElementById('data-health-grid');
+    if (!grid) return;
+    const timeEl = document.getElementById('data-health-timestamp');
+    if (timeEl) {
+      timeEl.textContent = new Date().toLocaleTimeString(this.locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+    const count = tone => items.filter(i => i.tone === tone).length;
+    const problems = count('warn') + count('bad');
+    const unknown = count('none');
+    const summaryTone = count('bad')
+      ? 'bad'
+      : (problems ? 'warn' : (includeUnknownSummary && unknown === items.length ? 'none' : 'ok'));
+    const summaryText = summaryTone === 'none'
+      ? this.t('dades.dhSummaryNone')
+      : problems
+        ? this.t(problems === 1 ? 'dades.dhSummaryWarnOne' : 'dades.dhSummaryWarnMany', { n: problems })
+        : this.t('dades.dhSummaryOk');
+    const unknownText = includeUnknownSummary && unknown && summaryTone !== 'none'
+      ? this.t('dades.dhSummaryUnknown', { n: unknown })
+      : '';
+    const listClass = threeColWhenDivisible && items.length > 0 && items.length % 3 === 0 ? 'dh-list dh-cols-3' : 'dh-list';
+    grid.innerHTML = `<p class="dh-summary dh-${summaryTone}"><span class="dh-dot" aria-hidden="true"></span>${this.esc(summaryText + unknownText)}</p><div class="${listClass}">${items.map(i => i.html).join('')}</div>${extraHtml}`;
+  }
+
   renderDataHealth(data) {
     this._lastDataHealth = data;
     if (document.body.dataset.dadesScope === 'est') {
@@ -1269,42 +1303,24 @@ class ObservatoriApp {
       this.renderRailHealth(railOp);
       return;
     }
-    const grid = document.getElementById('data-health-grid');
-    if (!grid) return;
-    const timeEl = document.getElementById('data-health-timestamp');
-    if (timeEl) {
-      timeEl.textContent = new Date().toLocaleTimeString(this.locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    }
 
     const items = [];
     let fleetHtml = '';
 
     // One compact row per check: status dot, title, badge, one-line detail.
     // The tone travels with the item so the summary line can count it.
-    const TONE = { 'status-success': 'ok', 'status-warning': 'warn', 'status-danger': 'bad', 'status-neutral': 'none' };
-    const makeItem = (title, badgeClass, badgeText, description) => ({
-      tone: TONE[badgeClass] || 'none',
-      html: `
-      <div class="data-health-item dh-${TONE[badgeClass] || 'none'}">
-        <div class="data-health-header">
-          <span class="data-health-title"><span class="dh-dot" aria-hidden="true"></span><span>${this.esc(title)}</span></span>
-          <span class="data-health-badge ${badgeClass}">${this.esc(badgeText)}</span>
-        </div>
-        <p class="data-health-desc">${description}</p>
-      </div>`
-    });
     const noData = this.t('dades.dhNoData');
 
     // 1. Canari SIRI (upstreamCanary)
     const canaryTitle = this.t('dades.dhCanaryTitle');
     if (!data || data.upstreamCanary === null || data.upstreamCanary === undefined) {
-      items.push(makeItem(canaryTitle, 'status-neutral', noData, this.esc(this.t('dades.dhCanaryNoData'))));
+      items.push(this.buildHealthItem(canaryTitle, 'status-neutral', noData, this.t('dades.dhCanaryNoData')));
     } else if (data.upstreamCanary.ok === true) {
       const checkedMs = this.parseEpochMs(data.upstreamCanary.checkedAt);
       const ageStr = checkedMs !== null ? this.t('dades.dhAgoSec', { n: Math.round(Math.max(0, Date.now() - checkedMs) / 1000) }) : this.t('dades.dhRecently');
-      items.push(makeItem(canaryTitle, 'status-success', this.t('dades.dhCanaryOk'), this.esc(this.t('dades.dhCanaryOkDesc', { age: ageStr }))));
+      items.push(this.buildHealthItem(canaryTitle, 'status-success', this.t('dades.dhCanaryOk'), this.t('dades.dhCanaryOkDesc', { age: ageStr })));
     } else {
-      items.push(makeItem(canaryTitle, 'status-danger', this.t('dades.dhCanaryFail'), this.esc(this.t('dades.dhCanaryFailDesc', { err: data.upstreamCanary.error || this.t('dades.dhNoResponse') }))));
+      items.push(this.buildHealthItem(canaryTitle, 'status-danger', this.t('dades.dhCanaryFail'), this.t('dades.dhCanaryFailDesc', { err: data.upstreamCanary.error || this.t('dades.dhNoResponse') })));
     }
 
     // 2. Connexió operador (lastError)
@@ -1319,37 +1335,37 @@ class ObservatoriApp {
     };
     const describeError = (code) => ERROR_TEXT[code] || (/^http_\d+$/.test(String(code)) ? this.t('dades.dhErrHttp', { code: String(code).slice(5) }) : String(code));
     if (!data || !data.upstreamKnown) {
-      items.push(makeItem(connTitle, 'status-neutral', noData, this.esc(this.t('dades.dhConnNoData'))));
+      items.push(this.buildHealthItem(connTitle, 'status-neutral', noData, this.t('dades.dhConnNoData')));
     } else if (data.lastError === null || data.lastError === undefined) {
-      items.push(makeItem(connTitle, 'status-success', this.t('dades.dhConnOk'), this.esc(this.t('dades.dhConnOkDesc'))));
+      items.push(this.buildHealthItem(connTitle, 'status-success', this.t('dades.dhConnOk'), this.t('dades.dhConnOkDesc')));
     } else {
       const errMs = this.parseEpochMs(data.lastErrorAt);
       const ageMin = errMs !== null ? Math.max(1, Math.round((Date.now() - errMs) / 60000)) : null;
       const when = ageMin === null ? '' : this.t('dades.dhAgoMinPrefix', { n: ageMin });
       const what = describeError(data.lastError);
       if (data.circuitOpen) {
-        items.push(makeItem(connTitle, 'status-danger', this.t('dades.dhConnCircuitBadge'), this.esc(this.t('dades.dhConnCircuitDesc', { when, what }))));
+        items.push(this.buildHealthItem(connTitle, 'status-danger', this.t('dades.dhConnCircuitBadge'), this.t('dades.dhConnCircuitDesc', { when, what })));
       } else if (ageMin !== null && ageMin >= 10) {
-        items.push(makeItem(connTitle, 'status-neutral', this.t('dades.dhConnRecoveredBadge'), this.esc(this.t('dades.dhConnRecoveredDesc', { when, what }))));
+        items.push(this.buildHealthItem(connTitle, 'status-neutral', this.t('dades.dhConnRecoveredBadge'), this.t('dades.dhConnRecoveredDesc', { when, what })));
       } else {
-        items.push(makeItem(connTitle, 'status-warning', this.t('dades.dhConnRecentBadge'), this.esc(this.t('dades.dhConnRecentDesc', { when, what }))));
+        items.push(this.buildHealthItem(connTitle, 'status-warning', this.t('dades.dhConnRecentBadge'), this.t('dades.dhConnRecentDesc', { when, what })));
       }
     }
 
     // 3. Anomalia de flota (fleetAnomaly)
     const anomTitle = this.t('dades.dhAnomalyTitle');
     if (!data || data.fleetAnomaly === null || data.fleetAnomaly === undefined) {
-      items.push(makeItem(anomTitle, 'status-neutral', noData, this.esc(this.t('dades.dhAnomalyNoData'))));
+      items.push(this.buildHealthItem(anomTitle, 'status-neutral', noData, this.t('dades.dhAnomalyNoData')));
     } else if (data.fleetAnomaly.detected === true) {
-      items.push(makeItem(anomTitle, 'status-warning', this.t('dades.dhAnomalyBadge'), this.esc(data.fleetAnomaly.message || this.t('dades.dhAnomalyDefault'))));
+      items.push(this.buildHealthItem(anomTitle, 'status-warning', this.t('dades.dhAnomalyBadge'), data.fleetAnomaly.message || this.t('dades.dhAnomalyDefault')));
     } else {
-      items.push(makeItem(anomTitle, 'status-success', this.t('dades.dhNormalBadge'), this.esc(this.t('dades.dhAnomalyOkDesc'))));
+      items.push(this.buildHealthItem(anomTitle, 'status-success', this.t('dades.dhNormalBadge'), this.t('dades.dhAnomalyOkDesc')));
     }
 
     // 4. Flota en servei (fleet): its own full-width row with one chip per line.
     const fleetTitle = this.t('dades.dhFleetTitle');
     if (!data || data.fleet === null || data.fleet === undefined) {
-      const empty = makeItem(fleetTitle, 'status-neutral', noData, this.esc(this.t('dades.dhFleetNoData')));
+      const empty = this.buildHealthItem(fleetTitle, 'status-neutral', noData, this.t('dades.dhFleetNoData'));
       items.push({ tone: empty.tone, html: '' });
       fleetHtml = `<div class="dh-fleet">${empty.html}</div>`;
     } else {
@@ -1382,8 +1398,8 @@ class ObservatoriApp {
         return `<div class="dh-line${gap > 0 ? ' has-gap' : ''}">${code}<span class="dh-line-count">${l.liveGpsVehicles}+${l.estimatedVehicles ?? 0}/${buses}</span>${note}</div>`;
       }).join('');
       const note = complete ? '' : this.t('dades.dhFleetIncomplete');
-      const fleetItem = makeItem(fleetTitle, badgeClass, badgeText,
-        this.esc(this.t('dades.dhFleetDesc', { shown: totalLiveGps + totalEstimated, need: totalBuses, note })));
+      const fleetItem = this.buildHealthItem(fleetTitle, badgeClass, badgeText,
+        this.t('dades.dhFleetDesc', { shown: totalLiveGps + totalEstimated, need: totalBuses, note }));
       items.push({ tone: fleetItem.tone, html: '' });
       fleetHtml = `<div class="dh-fleet">${fleetItem.html}${chips ? `<div class="dh-lines">${chips}</div>` : ''}</div>`;
     }
@@ -1391,19 +1407,19 @@ class ObservatoriApp {
     // 5. Deriva horària (scheduleDrift)
     const driftTitle = this.t('dades.dhDriftTitle');
     if (!data || data.scheduleDrift === null || data.scheduleDrift === undefined) {
-      items.push(makeItem(driftTitle, 'status-neutral', noData, this.esc(this.t('dades.dhDriftNoData'))));
+      items.push(this.buildHealthItem(driftTitle, 'status-neutral', noData, this.t('dades.dhDriftNoData')));
     } else if (data.scheduleDrift.drift === true && data.scheduleDrift.layoutError) {
-      items.push(makeItem(driftTitle, 'status-warning', this.t('dades.dhDriftLayoutBadge'), this.esc(this.t('dades.dhDriftLayoutDesc', { err: data.scheduleDrift.layoutError }))));
+      items.push(this.buildHealthItem(driftTitle, 'status-warning', this.t('dades.dhDriftLayoutBadge'), this.t('dades.dhDriftLayoutDesc', { err: data.scheduleDrift.layoutError })));
     } else if (data.scheduleDrift.drift === true) {
-      items.push(makeItem(driftTitle, 'status-warning', this.t('dades.dhDriftWarnBadge'), this.esc(this.t('dades.dhDriftWarnDesc', { n: data.scheduleDrift.differencesCount || 1 }))));
+      items.push(this.buildHealthItem(driftTitle, 'status-warning', this.t('dades.dhDriftWarnBadge'), this.t('dades.dhDriftWarnDesc', { n: data.scheduleDrift.differencesCount || 1 })));
     } else {
-      items.push(makeItem(driftTitle, 'status-success', this.t('dades.dhDriftOkBadge'), this.esc(this.t('dades.dhDriftOkDesc'))));
+      items.push(this.buildHealthItem(driftTitle, 'status-success', this.t('dades.dhDriftOkBadge'), this.t('dades.dhDriftOkDesc')));
     }
 
     // 6. Temporada de servei (season)
     const seasonTitle = this.t('dades.dhSeasonTitle');
     if (!data || data.season === null || data.season === undefined) {
-      items.push(makeItem(seasonTitle, 'status-neutral', noData, this.esc(this.t('dades.dhSeasonNoData'))));
+      items.push(this.buildHealthItem(seasonTitle, 'status-neutral', noData, this.t('dades.dhSeasonNoData')));
     } else if (data.season.seasonKnown) {
       const label = data.season.season === 'summer' ? this.t('dades.dhSeasonSummer') : this.t('dades.dhSeasonWinter');
       const src = String(data.season.seasonSource || '');
@@ -1413,61 +1429,51 @@ class ObservatoriApp {
         : (src.startsWith('notice')
           ? this.t('dades.dhSeasonNotice', { src: src.replace(/^notice\s*/, '') })
           : this.t('dades.dhSeasonConfig', { src: localizedSrc || this.t('dades.dhSeasonConfigFallback') }));
-      items.push(makeItem(seasonTitle, 'status-success', label, this.esc(srcText)));
+      items.push(this.buildHealthItem(seasonTitle, 'status-success', label, srcText));
     } else {
-      items.push(makeItem(seasonTitle, 'status-warning', this.t('dades.dhSeasonUnverifiedBadge'), this.esc(this.t('dades.dhSeasonUnverifiedDesc', { season: data.season.season }))));
+      items.push(this.buildHealthItem(seasonTitle, 'status-warning', this.t('dades.dhSeasonUnverifiedBadge'), this.t('dades.dhSeasonUnverifiedDesc', { season: data.season.season })));
     }
 
     // 7. Previsió de temporada (seasonOutlook)
     const outlookTitle = this.t('dades.dhOutlookTitle');
     if (!data || data.seasonOutlook === null || data.seasonOutlook === undefined) {
-      items.push(makeItem(outlookTitle, 'status-neutral', noData, this.esc(this.t('dades.dhOutlookNoData'))));
+      items.push(this.buildHealthItem(outlookTitle, 'status-neutral', noData, this.t('dades.dhOutlookNoData')));
     } else if (!data.seasonOutlook.warning) {
-      items.push(makeItem(outlookTitle, 'status-success', this.t('dades.dhOutlookOkBadge'), this.esc(this.t('dades.dhOutlookOkDesc'))));
+      items.push(this.buildHealthItem(outlookTitle, 'status-success', this.t('dades.dhOutlookOkBadge'), this.t('dades.dhOutlookOkDesc')));
     } else {
-      items.push(makeItem(outlookTitle, 'status-warning', this.t('dades.dhAttentionBadge'), this.esc(data.seasonOutlook.warning)));
+      items.push(this.buildHealthItem(outlookTitle, 'status-warning', this.t('dades.dhAttentionBadge'), data.seasonOutlook.warning));
     }
 
     // 8. Festius oficials (holidaysKnownForYear)
     const holTitle = this.t('dades.dhHolidaysTitle');
     if (!data || data.holidaysKnownForYear === null || data.holidaysKnownForYear === undefined) {
-      items.push(makeItem(holTitle, 'status-neutral', noData, this.esc(this.t('dades.dhHolidaysNoData'))));
+      items.push(this.buildHealthItem(holTitle, 'status-neutral', noData, this.t('dades.dhHolidaysNoData')));
     } else if (data.holidaysKnownForYear === true) {
       if (data.holidayCoverage && data.holidayCoverage.warning) {
-        items.push(makeItem(holTitle, 'status-warning', this.t('dades.dhAttentionBadge'), this.esc(data.holidayCoverage.warning)));
+        items.push(this.buildHealthItem(holTitle, 'status-warning', this.t('dades.dhAttentionBadge'), data.holidayCoverage.warning));
       } else {
-        items.push(makeItem(holTitle, 'status-success', this.t('dades.dhVerifiedBadge'), this.esc(this.t('dades.dhHolidaysOkDesc'))));
+        items.push(this.buildHealthItem(holTitle, 'status-success', this.t('dades.dhVerifiedBadge'), this.t('dades.dhHolidaysOkDesc')));
       }
     } else {
       const warn = (data.holidayCoverage && data.holidayCoverage.warning) || this.t('dades.dhHolidaysIncompleteDefault');
-      items.push(makeItem(holTitle, 'status-warning', this.t('dades.dhIncompleteBadge'), this.esc(warn + this.t('dades.dhHolidaysIncompleteSuffix'))));
+      items.push(this.buildHealthItem(holTitle, 'status-warning', this.t('dades.dhIncompleteBadge'), warn + this.t('dades.dhHolidaysIncompleteSuffix')));
     }
 
     // 9. Frescor dels informes (reportFreshness)
     const freshTitle = this.t('dades.dhFreshTitle');
     if (!data || data.reportFreshness === null || data.reportFreshness === undefined || !Array.isArray(data.reportFreshness)) {
-      items.push(makeItem(freshTitle, 'status-neutral', noData, this.esc(this.t('dades.dhFreshNoData'))));
+      items.push(this.buildHealthItem(freshTitle, 'status-neutral', noData, this.t('dades.dhFreshNoData')));
     } else if (data.reportFreshness.length > 0 && data.reportFreshness.every(r => r.fresh)) {
-      items.push(makeItem(freshTitle, 'status-success', this.t('dades.dhFreshOkBadge'), this.esc(this.t('dades.dhFreshOkDesc'))));
+      items.push(this.buildHealthItem(freshTitle, 'status-success', this.t('dades.dhFreshOkBadge'), this.t('dades.dhFreshOkDesc')));
     } else {
-      items.push(makeItem(freshTitle, 'status-warning', this.t('dades.dhFreshWarnBadge'), this.esc(this.t('dades.dhFreshWarnDesc'))));
+      items.push(this.buildHealthItem(freshTitle, 'status-warning', this.t('dades.dhFreshWarnBadge'), this.t('dades.dhFreshWarnDesc')));
     }
 
-    // Summary line: the one thing to read first.
-    const count = tone => items.filter(i => i.tone === tone).length;
-    const problems = count('warn') + count('bad');
-    const unknown = count('none');
-    const summaryTone = count('bad') ? 'bad' : (problems ? 'warn' : (unknown === items.length ? 'none' : 'ok'));
-    const summaryText = summaryTone === 'none'
-      ? this.t('dades.dhSummaryNone')
-      : problems
-        ? this.t(problems === 1 ? 'dades.dhSummaryWarnOne' : 'dades.dhSummaryWarnMany', { n: problems })
-        : this.t('dades.dhSummaryOk');
-    const unknownText = unknown && summaryTone !== 'none' ? this.t('dades.dhSummaryUnknown', { n: unknown }) : '';
-    grid.innerHTML = `
-      <p class="dh-summary dh-${summaryTone}"><span class="dh-dot" aria-hidden="true"></span>${this.esc(summaryText + unknownText)}</p>
-      <div class="dh-list">${items.map(i => i.html).join('')}</div>
-      ${fleetHtml}`;
+    this.renderHealthPanel(items, {
+      includeUnknownSummary: true,
+      threeColWhenDivisible: false,
+      extraHtml: fleetHtml
+    });
   }
 
   onLangChange() {
@@ -2391,53 +2397,41 @@ class ObservatoriApp {
 
   // The data-status panel for Moventis: the scraper's own checks.
   renderMovHealth(m) {
-    const grid = document.getElementById('data-health-grid');
-    if (!grid) return;
-    const timeEl = document.getElementById('data-health-timestamp');
-    if (timeEl) timeEl.textContent = new Date().toLocaleTimeString(this.locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const TONE = { 'status-success': 'ok', 'status-warning': 'warn', 'status-danger': 'bad', 'status-neutral': 'none' };
-    const item = (title, badgeClass, badge, desc) => ({
-      tone: TONE[badgeClass],
-      html: `<div class="data-health-item dh-${TONE[badgeClass]}"><div class="data-health-header"><span class="data-health-title"><span class="dh-dot" aria-hidden="true"></span><span>${this.esc(title)}</span></span><span class="data-health-badge ${badgeClass}">${this.esc(badge)}</span></div><p class="data-health-desc">${this.esc(desc)}</p></div>`
-    });
     const items = [];
     if (!m || !m.enabled) {
-      items.push(item(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.rhFeedOff'), this.t('dades.mhOffDesc')));
+      items.push(this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.rhFeedOff'), this.t('dades.mhOffDesc')));
     } else {
       const st = m.status || {};
       const okMs = this.parseEpochMs(st.lastOkAt);
       const age = okMs !== null ? Math.round(Math.max(0, Date.now() - okMs) / 1000) : null;
       items.push(age === null
-        ? item(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhConnNone'))
+        ? this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhConnNone'))
         : (st.lastError && age > 300
-          ? item(this.t('dades.mhConnTitle'), 'status-danger', this.t('dades.rhFeedErr'), this.t('dades.mhConnErr', { err: st.lastError }))
-          : item(this.t('dades.mhConnTitle'), age <= 300 ? 'status-success' : 'status-warning', age <= 300 ? this.t('dades.rhFeedOk') : this.t('dades.rhFreshLate'), this.t('dades.mhConnDesc', { n: age }))));
+          ? this.buildHealthItem(this.t('dades.mhConnTitle'), 'status-danger', this.t('dades.rhFeedErr'), this.t('dades.mhConnErr', { err: st.lastError }))
+          : this.buildHealthItem(this.t('dades.mhConnTitle'), age <= 300 ? 'status-success' : 'status-warning', age <= 300 ? this.t('dades.rhFeedOk') : this.t('dades.rhFreshLate'), this.t('dades.mhConnDesc', { n: age }))));
       const backoff = Number(st.backoffSec) || 0;
       items.push(backoff > 0
-        ? item(this.t('dades.mhLimitTitle'), 'status-warning', this.t('dades.mhLimitWait'), this.t('dades.mhLimitWaitDesc', { n: backoff, t: st.throttled || 0 }))
-        : item(this.t('dades.mhLimitTitle'), 'status-success', this.t('dades.mhLimitOk'), this.t('dades.mhLimitOkDesc', { gap: st.requestGapSec || 11, t: st.throttled || 0 })));
+        ? this.buildHealthItem(this.t('dades.mhLimitTitle'), 'status-warning', this.t('dades.mhLimitWait'), this.t('dades.mhLimitWaitDesc', { n: backoff, t: st.throttled || 0 }))
+        : this.buildHealthItem(this.t('dades.mhLimitTitle'), 'status-success', this.t('dades.mhLimitOk'), this.t('dades.mhLimitOkDesc', { gap: st.requestGapSec || 11, t: st.throttled || 0 })));
       const stops = Number(st.sampledStops) || 0;
       const cycleMin = Math.max(1, Math.round(((st.lastCycleSec || stops * (st.requestGapSec || 11)) / 60)));
       items.push(stops > 0
-        ? item(this.t('dades.mhStopsTitle'), 'status-success', String(stops), this.t('dades.mhStopsDesc', { min: cycleMin }))
-        : item(this.t('dades.mhStopsTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhLoading')));
+        ? this.buildHealthItem(this.t('dades.mhStopsTitle'), 'status-success', String(stops), this.t('dades.mhStopsDesc', { min: cycleMin }))
+        : this.buildHealthItem(this.t('dades.mhStopsTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhLoading')));
       const lines = m.lines || [];
       const missing = lines.filter(l => !(l.routes || []).length);
       items.push(!lines.length
-        ? item(this.t('dades.mhRoutesTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhLoading'))
+        ? this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.mhLoading'))
         : missing.length
-        ? item(this.t('dades.mhRoutesTitle'), 'status-warning', `${lines.length - missing.length}/${lines.length}`, this.t('dades.mhRoutesMissing', { lines: missing.map(l => l.code).join(', ') }))
-        : item(this.t('dades.mhRoutesTitle'), 'status-success', `${lines.length}/${lines.length}`, this.t('dades.mhRoutesOk')));
+        ? this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-warning', `${lines.length - missing.length}/${lines.length}`, this.t('dades.mhRoutesMissing', { lines: missing.map(l => l.code).join(', ') }))
+        : this.buildHealthItem(this.t('dades.mhRoutesTitle'), 'status-success', `${lines.length}/${lines.length}`, this.t('dades.mhRoutesOk')));
       const n = (typeof m.vehicleCount === 'number' && Number.isFinite(m.vehicleCount))
         ? m.vehicleCount
         : (m.vehicles || []).length;
-      items.push(item(this.t('dades.mhBusesTitle'), n > 0 ? 'status-success' : 'status-neutral', String(n), this.t(n > 0 ? 'dades.mhBusesDesc' : 'dades.mhBusesNone')));
-      items.push(item(this.t('dades.rhTierTitle'), 'status-neutral', this.t('tier.predicted'), this.t('tier.method.stop_predictions')));
+      items.push(this.buildHealthItem(this.t('dades.mhBusesTitle'), n > 0 ? 'status-success' : 'status-neutral', String(n), this.t(n > 0 ? 'dades.mhBusesDesc' : 'dades.mhBusesNone')));
+      items.push(this.buildHealthItem(this.t('dades.rhTierTitle'), 'status-neutral', this.t('tier.predicted'), this.t('tier.method.stop_predictions')));
     }
-    const problems = items.filter(i => i.tone === 'warn' || i.tone === 'bad').length;
-    const tone = items.some(i => i.tone === 'bad') ? 'bad' : (problems ? 'warn' : 'ok');
-    const summary = problems ? this.t(problems === 1 ? 'dades.dhSummaryWarnOne' : 'dades.dhSummaryWarnMany', { n: problems }) : this.t('dades.dhSummaryOk');
-    grid.innerHTML = `<p class="dh-summary dh-${tone}"><span class="dh-dot" aria-hidden="true"></span>${this.esc(summary)}</p><div class="dh-list${items.length % 3 === 0 ? ' dh-cols-3' : ''}">${items.map(i => i.html).join('')}</div>`;
+    this.renderHealthPanel(items, { includeUnknownSummary: false, threeColWhenDivisible: true });
   }
 
   // Moventis figures (/api/moventis?hours=H) shaped like Mataró's & Rodalies's
@@ -2684,48 +2678,36 @@ class ObservatoriApp {
   // The data-status panel for a train operator, from its live feed: the
   // same rows as Mataró's (dot, title, badge, one line), its own checks.
   renderRailHealth(op) {
-    const grid = document.getElementById('data-health-grid');
-    if (!grid) return;
-    const timeEl = document.getElementById('data-health-timestamp');
-    if (timeEl) timeEl.textContent = new Date().toLocaleTimeString(this.locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const TONE = { 'status-success': 'ok', 'status-warning': 'warn', 'status-danger': 'bad', 'status-neutral': 'none' };
-    const item = (title, badgeClass, badge, desc) => ({
-      tone: TONE[badgeClass],
-      html: `<div class="data-health-item dh-${TONE[badgeClass]}"><div class="data-health-header"><span class="data-health-title"><span class="dh-dot" aria-hidden="true"></span><span>${this.esc(title)}</span></span><span class="data-health-badge ${badgeClass}">${this.esc(badge)}</span></div><p class="data-health-desc">${this.esc(desc)}</p></div>`
-    });
     const f = op.feed;
     const items = [];
     if (!f) {
-      items.push(item(this.t('dades.rhFeedTitle'), 'status-neutral', this.t('dades.rhFeedOff'), this.t('dades.rhFeedOffDesc')));
+      items.push(this.buildHealthItem(this.t('dades.rhFeedTitle'), 'status-neutral', this.t('dades.rhFeedOff'), this.t('dades.rhFeedOffDesc')));
     } else {
       const err = f.vehiclesError || f.tripUpdatesError;
       items.push(err
-        ? item(this.t('dades.rhFeedTitle'), 'status-danger', this.t('dades.rhFeedErr'), this.t('dades.rhFeedErrDesc', { err }))
-        : item(this.t('dades.rhFeedTitle'), 'status-success', this.t('dades.rhFeedOk'), this.t('dades.rhFeedOkDesc')));
+        ? this.buildHealthItem(this.t('dades.rhFeedTitle'), 'status-danger', this.t('dades.rhFeedErr'), this.t('dades.rhFeedErrDesc', { err }))
+        : this.buildHealthItem(this.t('dades.rhFeedTitle'), 'status-success', this.t('dades.rhFeedOk'), this.t('dades.rhFeedOkDesc')));
       const age = Number(f.fetchAgeSec);
       const bound = Number(op.staleAfterSec) || 180;
       items.push(Number.isFinite(age)
         ? (age <= bound
-          ? item(this.t('dades.rhFreshTitle'), 'status-success', this.t('dades.rhFreshOk'), this.t('dades.rhFreshDesc', { n: age, max: bound }))
-          : item(this.t('dades.rhFreshTitle'), 'status-warning', this.t('dades.rhFreshLate'), this.t('dades.rhFreshDesc', { n: age, max: bound })))
-        : item(this.t('dades.rhFreshTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.rhFreshNone')));
+          ? this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-success', this.t('dades.rhFreshOk'), this.t('dades.rhFreshDesc', { n: age, max: bound }))
+          : this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-warning', this.t('dades.rhFreshLate'), this.t('dades.rhFreshDesc', { n: age, max: bound })))
+        : this.buildHealthItem(this.t('dades.rhFreshTitle'), 'status-neutral', this.t('dades.dhNoData'), this.t('dades.rhFreshNone')));
       const n = Number(f.vehiclesNow) || 0;
       items.push(n > 0
-        ? item(this.t('dades.rhTrainsTitle'), 'status-success', String(n), this.t('dades.rhTrainsDesc', { n }))
-        : item(this.t('dades.rhTrainsTitle'), 'status-neutral', '0', this.t('dades.rhTrainsNone')));
+        ? this.buildHealthItem(this.t('dades.rhTrainsTitle'), 'status-success', String(n), this.t('dades.rhTrainsDesc', { n }))
+        : this.buildHealthItem(this.t('dades.rhTrainsTitle'), 'status-neutral', '0', this.t('dades.rhTrainsNone')));
       const dropped = Number(f.implausibleDropped) || 0;
-      items.push(item(this.t('dades.rhDroppedTitle'), dropped > 0 ? 'status-warning' : 'status-success', String(dropped), this.t('dades.rhDroppedDesc')));
+      items.push(this.buildHealthItem(this.t('dades.rhDroppedTitle'), dropped > 0 ? 'status-warning' : 'status-success', String(dropped), this.t('dades.rhDroppedDesc')));
     }
     const cancelled = op.agencyStats?.cancelled;
     if (typeof cancelled === 'number') {
       // Cancellations describe the service, not our data: shown, not counted as a fault.
-      items.push(item(this.t('dades.rhCancelTitle'), 'status-neutral', String(cancelled), this.t('dades.rhCancelDesc', { h: this.currentHours })));
+      items.push(this.buildHealthItem(this.t('dades.rhCancelTitle'), 'status-neutral', String(cancelled), this.t('dades.rhCancelDesc', { h: this.currentHours })));
     }
-    items.push(item(this.t('dades.rhTierTitle'), 'status-success', this.t(`tier.${op.tier || 'measured'}`), this.t(`tier.method.${op.method}`)));
-    const problems = items.filter(i => i.tone === 'warn' || i.tone === 'bad').length;
-    const tone = items.some(i => i.tone === 'bad') ? 'bad' : (problems ? 'warn' : 'ok');
-    const summary = problems ? this.t(problems === 1 ? 'dades.dhSummaryWarnOne' : 'dades.dhSummaryWarnMany', { n: problems }) : this.t('dades.dhSummaryOk');
-    grid.innerHTML = `<p class="dh-summary dh-${tone}"><span class="dh-dot" aria-hidden="true"></span>${this.esc(summary)}</p><div class="dh-list${items.length % 3 === 0 ? ' dh-cols-3' : ''}">${items.map(i => i.html).join('')}</div>`;
+    items.push(this.buildHealthItem(this.t('dades.rhTierTitle'), 'status-success', this.t(`tier.${op.tier || 'measured'}`), this.t(`tier.method.${op.method}`)));
+    this.renderHealthPanel(items, { includeUnknownSummary: false, threeColWhenDivisible: true });
   }
 
   clearOperatorComparison() {

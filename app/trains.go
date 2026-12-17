@@ -372,3 +372,77 @@ func labelPlatform(label string) (string, string) {
 	}
 	return label, ""
 }
+
+// rtStopPlacement is a vehicle's resolved direction, next stop, status, and
+// coordinates on a line profile.
+type rtStopPlacement struct {
+	DirectionID int
+	Stop        rtLineStop
+	Lat, Lon    float64
+	Status      string
+}
+
+// placeVehicleOnProfile locates a vehicle's next stop in prof and computes its
+// coordinates and status ("STOPPED_AT" or "IN_TRANSIT_TO"). When wantDir >= 0,
+// directions matching wantDir are searched first before falling back to other
+// directions; when wantDir < 0, all directions are scanned in a single pass.
+// When etaSec <= 15 or the matched stop is the first stop in its direction,
+// the vehicle is placed at the stop with status "STOPPED_AT"; otherwise its
+// coordinates are linearly interpolated from the previous stop using
+// 1.0 - etaSec/nominalRunSec clamped to [0.05, 0.95].
+func placeVehicleOnProfile(prof *rtLineProfile, wantDir int, match func(rtLineStop) bool, etaSec, nominalRunSec float64) (rtStopPlacement, bool) {
+	if prof == nil || match == nil {
+		return rtStopPlacement{}, false
+	}
+	var dirObj *rtLineDirection
+	stopIdx := -1
+	findStop := func(matchDir func(int) bool) {
+		for i := range prof.Directions {
+			d := &prof.Directions[i]
+			if !matchDir(d.DirectionID) {
+				continue
+			}
+			for j, st := range d.Stops {
+				if match(st) {
+					dirObj = d
+					stopIdx = j
+					return
+				}
+			}
+		}
+	}
+	if wantDir >= 0 {
+		findStop(func(id int) bool { return id == wantDir })
+		if stopIdx < 0 {
+			findStop(func(id int) bool { return id != wantDir })
+		}
+	} else {
+		findStop(func(int) bool { return true })
+	}
+	if dirObj == nil || stopIdx < 0 {
+		return rtStopPlacement{}, false
+	}
+	nextSt := dirObj.Stops[stopIdx]
+	lat, lon := nextSt.Lat, nextSt.Lon
+	status := "STOPPED_AT"
+	if etaSec > 15 && stopIdx > 0 && nominalRunSec > 0 {
+		prevSt := dirObj.Stops[stopIdx-1]
+		frac := 1.0 - etaSec/nominalRunSec
+		if frac < 0.05 {
+			frac = 0.05
+		}
+		if frac > 0.95 {
+			frac = 0.95
+		}
+		lat = prevSt.Lat + (nextSt.Lat-prevSt.Lat)*frac
+		lon = prevSt.Lon + (nextSt.Lon-prevSt.Lon)*frac
+		status = "IN_TRANSIT_TO"
+	}
+	return rtStopPlacement{
+		DirectionID: dirObj.DirectionID,
+		Stop:        nextSt,
+		Lat:         lat,
+		Lon:         lon,
+		Status:      status,
+	}, true
+}

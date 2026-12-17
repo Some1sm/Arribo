@@ -1007,17 +1007,10 @@ func (p *movPoller) loadCache() *movStatic {
 }
 
 func (p *movPoller) saveCache(s *movStatic) {
-	if err := os.MkdirAll(p.dir, 0o755); err != nil {
+	if p.dir == "" {
 		return
 	}
-	b, err := json.Marshal(s)
-	if err != nil {
-		return
-	}
-	tmp := p.cachePath() + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, p.cachePath())
-	}
+	_, _ = writeJSONAtomic(p.cachePath(), s)
 }
 
 // refreshStatic fetches the lines list and the followed lines' routes. A

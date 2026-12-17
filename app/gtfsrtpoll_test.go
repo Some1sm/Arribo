@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -1339,4 +1340,202 @@ func TestPollSyncTimetable(t *testing.T) {
 	if p.logNext {
 		t.Fatalf("expected unchanged mtime to skip reopen")
 	}
+}
+
+func TestNewSafeDialContextOfflineEdgeCases(t *testing.T) {
+	t.Run("invalid addr returns split error", func(t *testing.T) {
+		dial := newSafeDialContextWithDial(
+			func(context.Context, string, string) (net.Conn, error) {
+				t.Fatal("dialFn should not be called for invalid addr")
+				return nil, nil
+			},
+			func(context.Context, string, string) ([]netip.Addr, error) {
+				t.Fatal("lookup should not be called for invalid addr")
+				return nil, nil
+			},
+		)
+		if _, err := dial(context.Background(), "tcp", "missing-port"); err == nil {
+			t.Fatal("expected error for addr without port, got nil")
+		}
+	})
+
+	t.Run("literal public IP dials directly without DNS lookup", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			input    string
+			wantAddr string
+		}{
+			{"ipv4", "1.1.1.1:443", "1.1.1.1:443"},
+			{"ipv4-mapped ipv6", "[::ffff:8.8.8.8]:8443", "8.8.8.8:8443"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotNet, gotAddr string
+				dial := newSafeDialContextWithDial(
+					func(_ context.Context, network, addr string) (net.Conn, error) {
+						gotNet, gotAddr = network, addr
+						c1, c2 := net.Pipe()
+						t.Cleanup(func() {
+							_ = c1.Close()
+							_ = c2.Close()
+						})
+						return c1, nil
+					},
+					func(context.Context, string, string) ([]netip.Addr, error) {
+						t.Fatal("lookup must not be called for literal IP")
+						return nil, nil
+					},
+				)
+				conn, err := dial(context.Background(), "tcp", tc.input)
+				if err != nil {
+					t.Fatalf("dial(%q) failed: %v", tc.input, err)
+				}
+				if conn == nil {
+					t.Fatal("expected non-nil conn")
+				}
+				if gotNet != "tcp" || gotAddr != tc.wantAddr {
+					t.Fatalf("dialFn got (%q, %q), want (%q, %q)", gotNet, gotAddr, "tcp", tc.wantAddr)
+				}
+			})
+		}
+	})
+
+	t.Run("network family maps to lookupNet", func(t *testing.T) {
+		cases := []struct {
+			network   string
+			wantQuery string
+			ip        netip.Addr
+		}{
+			{"tcp", "ip", netip.MustParseAddr("1.1.1.1")},
+			{"tcp4", "ip4", netip.MustParseAddr("1.1.1.1")},
+			{"udp4", "ip4", netip.MustParseAddr("8.8.8.8")},
+			{"tcp6", "ip6", netip.MustParseAddr("2606:4700:4700::1111")},
+			{"udp6", "ip6", netip.MustParseAddr("2001:4860:4860::8888")},
+		}
+		for _, tc := range cases {
+			t.Run(tc.network, func(t *testing.T) {
+				var gotLookupNet, gotHost string
+				dial := newSafeDialContextWithDial(
+					func(context.Context, string, string) (net.Conn, error) {
+						c1, c2 := net.Pipe()
+						t.Cleanup(func() {
+							_ = c1.Close()
+							_ = c2.Close()
+						})
+						return c1, nil
+					},
+					func(_ context.Context, network, host string) ([]netip.Addr, error) {
+						gotLookupNet, gotHost = network, host
+						return []netip.Addr{tc.ip}, nil
+					},
+				)
+				conn, err := dial(context.Background(), tc.network, "feed.example.test:443")
+				if err != nil {
+					t.Fatalf("dial(%q) failed: %v", tc.network, err)
+				}
+				if conn == nil {
+					t.Fatal("expected non-nil conn")
+				}
+				if gotLookupNet != tc.wantQuery || gotHost != "feed.example.test" {
+					t.Fatalf("lookup got (%q, %q), want (%q, %q)", gotLookupNet, gotHost, tc.wantQuery, "feed.example.test")
+				}
+			})
+		}
+	})
+
+	t.Run("DNS errors and empty results fail without dialing", func(t *testing.T) {
+		dnsErr := errors.New("synthetic dns timeout")
+		dialErrCase := newSafeDialContextWithDial(
+			func(context.Context, string, string) (net.Conn, error) {
+				t.Fatal("dialFn should not be called on DNS error")
+				return nil, nil
+			},
+			func(context.Context, string, string) ([]netip.Addr, error) {
+				return nil, dnsErr
+			},
+		)
+		if _, err := dialErrCase(context.Background(), "tcp", "broken.example.test:443"); !errors.Is(err, dnsErr) {
+			t.Fatalf("err = %v, want %v", err, dnsErr)
+		}
+
+		dialEmptyCase := newSafeDialContextWithDial(
+			func(context.Context, string, string) (net.Conn, error) {
+				t.Fatal("dialFn should not be called on empty DNS answer")
+				return nil, nil
+			},
+			func(context.Context, string, string) ([]netip.Addr, error) {
+				return nil, nil
+			},
+		)
+		if _, err := dialEmptyCase(context.Background(), "tcp", "empty.example.test:443"); err == nil || !strings.Contains(err.Error(), "no addresses resolved") {
+			t.Fatalf("err = %v, want 'no addresses resolved'", err)
+		}
+	})
+
+	t.Run("multi-IP failover succeeds on second IP", func(t *testing.T) {
+		firstErr := errors.New("connection refused on first IP")
+		var tried []string
+		dial := newSafeDialContextWithDial(
+			func(_ context.Context, _ string, addr string) (net.Conn, error) {
+				tried = append(tried, addr)
+				if len(tried) == 1 {
+					return nil, firstErr
+				}
+				c1, c2 := net.Pipe()
+				t.Cleanup(func() {
+					_ = c1.Close()
+					_ = c2.Close()
+				})
+				return c1, nil
+			},
+			func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{
+					netip.MustParseAddr("1.1.1.1"),
+					netip.MustParseAddr("8.8.8.8"),
+				}, nil
+			},
+		)
+		conn, err := dial(context.Background(), "tcp", "multi.example.test:443")
+		if err != nil {
+			t.Fatalf("expected failover to succeed, got %v", err)
+		}
+		if conn == nil {
+			t.Fatal("expected non-nil conn")
+		}
+		if len(tried) != 2 || tried[0] != "1.1.1.1:443" || tried[1] != "8.8.8.8:443" {
+			t.Fatalf("tried = %v, want [1.1.1.1:443 8.8.8.8:443]", tried)
+		}
+	})
+
+	t.Run("multi-IP failover returns last error when all fail", func(t *testing.T) {
+		err1 := errors.New("first dial failed")
+		err2 := errors.New("second dial failed")
+		attempt := 0
+		dial := newSafeDialContextWithDial(
+			func(context.Context, string, string) (net.Conn, error) {
+				attempt++
+				if attempt == 1 {
+					return nil, err1
+				}
+				return nil, err2
+			},
+			func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{
+					netip.MustParseAddr("1.1.1.1"),
+					netip.MustParseAddr("8.8.8.8"),
+				}, nil
+			},
+		)
+		conn, err := dial(context.Background(), "tcp", "allfail.example.test:443")
+		if conn != nil {
+			_ = conn.Close()
+			t.Fatal("expected nil conn when all dials fail")
+		}
+		if !errors.Is(err, err2) {
+			t.Fatalf("err = %v, want last error %v", err, err2)
+		}
+		if attempt != 2 {
+			t.Fatalf("attempt = %d, want 2", attempt)
+		}
+	})
 }

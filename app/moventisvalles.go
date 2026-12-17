@@ -281,17 +281,7 @@ func saveMovVallesStaticCache(path string, s *movStatic) {
 		return
 	}
 	movVallesSaveCalls.Add(1)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	b, err := json.Marshal(s)
-	if err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, path)
-	}
+	_, _ = writeJSONAtomic(path, s)
 }
 
 func movVallesStaticHasAllSeeds(s *movStatic, seeds []movLine) bool {
