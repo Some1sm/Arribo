@@ -411,7 +411,9 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
     }
   });
   ok(`source-wide audit passed across all ${tableBlocks.length} <table> templates and ${helperCalls.length} renderAccessibleTable call sites`);
-// 7. Operator comparison table rows expose a native jump button via renderCellButton()
+}
+
+// 10. Operator comparison table rows expose a native jump button via renderCellButton()
 {
   assert.match(
     obsSrc,
