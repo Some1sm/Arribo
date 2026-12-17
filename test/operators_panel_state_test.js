@@ -470,7 +470,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
 
     const dockHtml = env.scopeDock.innerHTML;
     const toggleIdx = dockHtml.indexOf('data-dades-scope-toggle="1"');
-    const extraMatch = /<span class="dades-scope-extra([^"]*)" aria-hidden="([^"]+)">([\s\S]*?)<\/span>/.exec(dockHtml);
+    const extraMatch = /<span id="dades-scope-extra" class="dades-scope-extra([^"]*)" aria-hidden="([^"]+)"(?:\s+inert)?>([\s\S]*?)<\/span>/.exec(dockHtml);
     assert.ok(toggleIdx > 0, 'renders [data-dades-scope-toggle] when items exceed MAX_PRIMARY = 3');
     assert.ok(extraMatch, 'renders .dades-scope-extra wrapper for overflow scope pills');
 
@@ -531,7 +531,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
       'activeInExtra sets scopeExpanded=true and renders open toggle with aria-expanded="true"'
     );
     assert.ok(
-      extraDockHtml.includes('<span class="dades-scope-extra is-open" aria-hidden="false">'),
+      extraDockHtml.includes('<span id="dades-scope-extra" class="dades-scope-extra is-open" aria-hidden="false">'),
       'activeInExtra renders .dades-scope-extra.is-open with aria-hidden="false"'
     );
     assert.ok(
@@ -559,6 +559,146 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     assert.equal(envSmall.scopeDock.innerHTML.includes('dades-scope-extra'), false, 'omits .dades-scope-extra when scope items <= MAX_PRIMARY');
 
     ok('collapsible scope ranking (opWeight, Mataró Bus/Moventis pinning, MAX_PRIMARY=3), activeInExtra auto-expansion, and scopeDock toggle verified');
+  }
+
+  // ── 1j. Scope toggle accessibility: aria-label/title, aria-controls, inert/tabindex, click sync, and focus restoration ──
+  {
+    let currentLang = 'ca';
+    const dict = {
+      ca: { 'ops.scopeMore': 'Mostrar més xarxes', 'ops.scopeLess': 'Amagar xarxes', 'ops.scopeAll': 'Tot' },
+      en: { 'ops.scopeMore': 'Show more networks', 'ops.scopeLess': 'Hide networks', 'ops.scopeAll': 'All' }
+    };
+    const i18nMock = {
+      get lang() { return currentLang; },
+      t: (k) => dict[currentLang][k] || k,
+      list: xs => xs.join(', ')
+    };
+    const fetchImpl = (url) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: true, lines: [], vehicles: [] });
+      if (u === '/api/lines') return jsonResponse({ success: true, lines: [], operators: [] });
+      if (u.startsWith('/api/analytics/operators?')) {
+        return jsonResponse({
+          success: true,
+          generatedAt: Date.UTC(2026, 9, 15, 10, 0, 0),
+          operators: [
+            { id: 'rodalies', name: 'Rodalies', shortName: 'Rodalies', mode: 'rail', tier: 'measured', visits: 120, observations: 200, onTimeMaxMins: 5, hasHistory: false },
+            { id: 'fgc', name: 'FGC', shortName: 'FGC', mode: 'rail', tier: 'measured', visits: 80, observations: 100, onTimeMaxMins: 3, hasHistory: false },
+            { id: 'tram', name: 'TRAM', shortName: 'TRAM', mode: 'tram', tier: 'predicted', visits: 40, observations: 50, onTimeMaxMins: 5, hasHistory: false }
+          ]
+        });
+      }
+      return jsonResponse({ success: true });
+    };
+
+    const env = createOperatorsEnv({ search: '', fetchImpl, i18n: i18nMock });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(20);
+
+    // Initial collapsed markup
+    const html = env.scopeDock.innerHTML;
+    assert.ok(html.includes('data-dades-scope-toggle="1"'), 'renders scope toggle when overflow operators exist');
+    assert.ok(html.includes('aria-expanded="false"'), 'collapsed toggle sets aria-expanded="false"');
+    assert.ok(html.includes('aria-controls="dades-scope-extra"'), 'toggle sets aria-controls="dades-scope-extra"');
+    assert.ok(html.includes('aria-label="Mostrar més xarxes"'), 'collapsed toggle sets localized aria-label');
+    assert.ok(html.includes('title="Mostrar més xarxes"'), 'collapsed toggle sets localized title');
+    assert.ok(
+      /<span id="dades-scope-extra" class="dades-scope-extra" aria-hidden="true" inert>/.test(html),
+      'collapsed extra wrapper has id, aria-hidden="true", and inert'
+    );
+    const extraStart = html.indexOf('<span id="dades-scope-extra"');
+    const primaryHtml = html.slice(0, extraStart);
+    const extraHtml = html.slice(extraStart);
+    assert.ok(!primaryHtml.includes('tabindex="-1"'), 'primary pills remain keyboard-focusable');
+    const extraBtnsHtml = extraHtml.match(/<button\b[^>]*data-dades-scope="[^"]+"[^>]*>/g) || [];
+    assert.ok(extraBtnsHtml.length >= 2, 'overflow wrapper contains extra network pills');
+    for (const btnTag of extraBtnsHtml) {
+      assert.ok(btnTag.includes('tabindex="-1"'), `collapsed overflow pill has tabindex="-1": ${btnTag}`);
+    }
+
+    // Wire synthetic DOM nodes to test click expand/collapse state sync and focus relocation
+    const toggleBtn = makeEl('', { dataset: { dadesScopeToggle: '1' } });
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.setAttribute('aria-label', 'Mostrar més xarxes');
+    toggleBtn.setAttribute('title', 'Mostrar més xarxes');
+    toggleBtn.closest = sel => (sel === '[data-dades-scope-toggle]' ? toggleBtn : null);
+
+    const overflowPill1 = makeEl('', { dataset: { dadesScope: 'fgc' } });
+    overflowPill1.setAttribute('tabindex', '-1');
+    const overflowPill2 = makeEl('', { dataset: { dadesScope: 'tram' } });
+    overflowPill2.setAttribute('tabindex', '-1');
+    const extraEl = makeEl('dades-scope-extra', {
+      inert: true,
+      querySelectorAll: sel => (sel === '[data-dades-scope]' ? [overflowPill1, overflowPill2] : []),
+      contains: node => node === overflowPill1 || node === overflowPill2
+    });
+    extraEl.setAttribute('aria-hidden', 'true');
+    extraEl.setAttribute('inert', '');
+    overflowPill1.closest = sel => (sel === '.dades-scope-extra' ? extraEl : (sel === '[data-dades-scope]' ? overflowPill1 : null));
+    overflowPill2.closest = sel => (sel === '.dades-scope-extra' ? extraEl : (sel === '[data-dades-scope]' ? overflowPill2 : null));
+
+    const reRenderedToggle = makeEl('', { dataset: { dadesScopeToggle: '1' } });
+    env.scopeDock.querySelector = sel => {
+      if (sel === '.dades-scope-extra') return extraEl;
+      if (sel === '[data-dades-scope-toggle]') return reRenderedToggle;
+      if (sel === '[data-dades-scope="fgc"]') return overflowPill1;
+      return null;
+    };
+
+    // Click to expand
+    env.scopeDock.dispatchEvent({ type: 'click', target: toggleBtn });
+    assert.equal(toggleBtn.classList.contains('is-open'), true, 'expand adds is-open to toggle');
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true', 'expand sets aria-expanded="true"');
+    assert.equal(toggleBtn.getAttribute('aria-label'), 'Amagar xarxes', 'expand updates aria-label to ops.scopeLess');
+    assert.equal(toggleBtn.getAttribute('title'), 'Amagar xarxes', 'expand updates title to ops.scopeLess');
+    assert.equal(extraEl.classList.contains('is-open'), true, 'expand adds is-open to extra wrapper');
+    assert.equal(extraEl.getAttribute('aria-hidden'), 'false', 'expand sets aria-hidden="false"');
+    assert.equal(extraEl.inert, false, 'expand clears inert property');
+    assert.equal(extraEl.hasAttribute('inert'), false, 'expand removes inert attribute');
+    assert.equal(overflowPill1.getAttribute('tabindex'), null, 'expand removes tabindex="-1" on overflow pill 1');
+    assert.equal(overflowPill2.getAttribute('tabindex'), null, 'expand removes tabindex="-1" on overflow pill 2');
+
+    // Language change while expanded and toggle focused preserves expanded state, updates localized labels, and restores toggle focus
+    env.documentObj.activeElement = toggleBtn;
+    currentLang = 'en';
+    env.documentObj.dispatchEvent({ type: 'arribo:lang' });
+    assert.ok(env.scopeDock.innerHTML.includes('aria-expanded="true"'), 'arribo:lang preserves expanded toggle state');
+    assert.ok(env.scopeDock.innerHTML.includes('aria-label="Hide networks"'), 'arribo:lang updates toggle aria-label');
+    assert.ok(env.scopeDock.innerHTML.includes('title="Hide networks"'), 'arribo:lang updates toggle title');
+    assert.ok(!env.scopeDock.innerHTML.includes(' inert>'), 'expanded extra wrapper omits inert on re-render');
+    assert.equal(reRenderedToggle.focused, 1, 'applyScope restores focus to [data-dades-scope-toggle] on re-render');
+
+    // Click to collapse while an overflow pill has focus -> re-applies inert/tabindex and returns focus to toggle
+    env.documentObj.activeElement = overflowPill1;
+    env.scopeDock.dispatchEvent({ type: 'click', target: toggleBtn });
+    assert.equal(toggleBtn.classList.contains('is-open'), false, 'collapse removes is-open from toggle');
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'collapse sets aria-expanded="false"');
+    assert.equal(toggleBtn.getAttribute('aria-label'), 'Show more networks', 'collapse updates aria-label to ops.scopeMore');
+    assert.equal(toggleBtn.getAttribute('title'), 'Show more networks', 'collapse updates title to ops.scopeMore');
+    assert.equal(extraEl.getAttribute('aria-hidden'), 'true', 'collapse sets aria-hidden="true"');
+    assert.equal(extraEl.inert, true, 'collapse sets inert property');
+    assert.equal(extraEl.hasAttribute('inert'), true, 'collapse sets inert attribute');
+    assert.equal(overflowPill1.getAttribute('tabindex'), '-1', 'collapse restores tabindex="-1" on overflow pill 1');
+    assert.equal(overflowPill2.getAttribute('tabindex'), '-1', 'collapse restores tabindex="-1" on overflow pill 2');
+    assert.equal(toggleBtn.focused, 1, 'collapsing while focus is inside extra wrapper moves focus to toggle');
+
+    // Re-render while focus was on a collapsed overflow pill falls back to [data-dades-scope-toggle]
+    env.documentObj.activeElement = overflowPill1;
+    const prevToggleFocus = reRenderedToggle.focused;
+    env.documentObj.dispatchEvent({ type: 'arribo:lang' });
+    assert.equal(reRenderedToggle.focused, prevToggleFocus + 1, 're-render falls back to toggle when focused overflow pill is collapsed');
+    assert.equal(overflowPill1.focused, 0, 'collapsed overflow pill does not receive focus on re-render');
+
+    // Deep-link ?xarxa=<overflow_op> renders expanded without inert or tabindex="-1"
+    const deepEnv = createOperatorsEnv({ search: '?xarxa=fgc', fetchImpl, i18n: i18nMock });
+    fl.runFilesInContext([fl.OPERATORS_FILE], deepEnv.sandbox);
+    await flushMicrotasks(20);
+    const deepHtml = deepEnv.scopeDock.innerHTML;
+    assert.ok(deepHtml.includes('aria-expanded="true"'), 'deep-link to overflow operator expands scope bar');
+    assert.ok(deepHtml.includes('aria-label="Hide networks"'), 'deep-link uses ops.scopeLess aria-label');
+    assert.ok(deepHtml.includes('<span id="dades-scope-extra" class="dades-scope-extra is-open" aria-hidden="false">'), 'deep-link renders extra wrapper open without inert');
+    assert.ok(!deepHtml.includes('tabindex="-1"'), 'deep-link overflow pills are keyboard-focusable');
+    ok('scope toggle labeling, inert/tabindex exclusion, click sync, deep-link, and focus restoration verified');
   }
 
   // ── 2. Tier grouping, card rendering, bucketBar, feedLine, linesTable, stationsList, wordHeader ──

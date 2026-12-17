@@ -43,7 +43,20 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
 .dades-scope[hidden] { display: none; }
 .dades-scope-label { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); }
 .dades-scope .pill-group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.dades-scope-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 0.35rem 0.55rem; }
+.dades-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0.35rem 0.55rem;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.dades-scope-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .dades-scope-chevron { transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1); }
 .dades-scope-toggle.is-open .dades-scope-chevron { transform: rotate(180deg); }
 .dades-scope-extra {
@@ -53,15 +66,22 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
   gap: 4px;
   white-space: nowrap;
   max-width: 0;
+  max-height: 0;
   opacity: 0;
   overflow: hidden;
+  visibility: hidden;
   transform: translateX(-6px);
   pointer-events: none;
   transition: max-width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .dades-scope-extra.is-open {
-  max-width: 1100px;
+  flex-wrap: wrap;
+  white-space: normal;
+  max-width: 100%;
+  max-height: none;
   opacity: 1;
+  overflow: visible;
+  visibility: visible;
   transform: translateX(0);
   pointer-events: auto;
 }
@@ -88,6 +108,8 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
   }
   .dades-scope-toggle {
     flex: 0 0 auto;
+    min-width: 40px;
+    min-height: 40px;
   }
   /* Unwrap extra pills directly into .pill-group on mobile so providers flow
      immediately after the chevron toggle with no empty gap on the first row. */
@@ -96,6 +118,9 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
   }
   .dades-scope-extra.is-open {
     display: contents;
+    max-height: none;
+    overflow: visible;
+    visibility: visible;
   }
 }
 body[data-dades-scope="rail"] .dades-bus-only { display: none !important; }
