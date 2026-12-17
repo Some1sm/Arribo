@@ -1391,4 +1391,397 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('Observatori scope toggle CSS visibility, unclipped wrapping, focus ring, and desktop/mobile hit targets verified');
 }
 
+// ── 9. Workspace card reorder DOM sync, focus management, labels & live announcements ──
+{
+  const workspaceCss = read('public/css/screens/line-workspace.css');
+  // Static mobile CSS order: 1..6 rules must be removed; #view-explorer-grid scoping and expanded-width layout preserved
+  assert.ok(!/\[data-workspace-card="target"\]\s*\{\s*order:\s*1/.test(workspaceCss), 'line-workspace.css removes static mobile order: 1..6 rules');
+  assert.ok(/#view-explorer-grid\s+#map-container\b/.test(workspaceCss), 'line-workspace.css scopes #map-container to #view-explorer-grid');
+  assert.ok(/#view-explorer-grid\s+\.corridor-section\b/.test(workspaceCss), 'line-workspace.css scopes .corridor-section to #view-explorer-grid');
+  assert.ok(/\.explorer-grid\.expanded-width\s+\.line-workspace-panel\s*\{[\s\S]*?display:\s*grid/.test(workspaceCss), 'line-workspace.css styles expanded-width .line-workspace-panel as a grid');
+  assert.ok(/\.explorer-grid\.expanded-width\s+\.line-workspace-panel\s+\.stops-browser-card\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1/.test(workspaceCss), 'line-workspace.css spans .stops-browser-card across both columns in expanded-width');
+
+  // Verify all 3 locale files define the new parameterized card reorder keys
+  for (const lang of ['ca', 'es', 'en']) {
+    const src = read(fl.I18N_LOCALE_FILE(lang));
+    for (const key of [
+      'line.moveUpCard',
+      'line.moveDownCard',
+      'line.reorderResetCard',
+      'line.reorderEntered',
+      'line.reorderMoved',
+      'line.reorderResetDone',
+      'line.reorderExited'
+    ]) {
+      assert.ok(src.includes(`'${key}':`), `${lang}.js defines ${key}`);
+    }
+  }
+
+  // Behavioral DOM + focus + labels + #arribo-live-polite test
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...c) => c.forEach(x => set.add(x)),
+      remove: (...c) => c.forEach(x => set.delete(x)),
+      contains: c => set.has(c),
+      toggle: (c, force) => {
+        const next = force === undefined ? !set.has(c) : Boolean(force);
+        if (next) set.add(c); else set.delete(c);
+        return next;
+      }
+    };
+  };
+
+  let activeEl = null;
+  let singleCol = false;
+  const mqListeners = [];
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const elsById = new Map();
+  const moveOps = [];
+
+  const makeEl = (tag, id = '', classes = []) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    let text = '';
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      className: classes.join(' '),
+      classList: makeClassList(classes),
+      style: {},
+      hidden: false,
+      disabled: false,
+      children,
+      parentNode: null,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        const eventObj = { target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+        for (const fn of listeners.get(eventObj.type) || []) fn(eventObj);
+        return eventObj;
+      },
+      appendChild(child) {
+        if (child.parentNode && Array.isArray(child.parentNode.children)) {
+          const i = child.parentNode.children.indexOf(child);
+          if (i >= 0) child.parentNode.children.splice(i, 1);
+        }
+        child.parentNode = this;
+        children.push(child);
+        return child;
+      },
+      prepend(child) {
+        if (child.parentNode && Array.isArray(child.parentNode.children)) {
+          const i = child.parentNode.children.indexOf(child);
+          if (i >= 0) child.parentNode.children.splice(i, 1);
+        }
+        child.parentNode = this;
+        children.unshift(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        moveOps.push({ op: 'insertBefore', parent: this.id || this.className, card: child.getAttribute('data-workspace-card') });
+        if (child.parentNode && Array.isArray(child.parentNode.children)) {
+          const i = child.parentNode.children.indexOf(child);
+          if (i >= 0) child.parentNode.children.splice(i, 1);
+        }
+        child.parentNode = this;
+        const idx = children.indexOf(ref);
+        if (idx >= 0) children.splice(idx, 0, child);
+        else children.push(child);
+        return child;
+      },
+      matches(sel) {
+        if (sel === '*') return true;
+        if (sel.includes(',')) return sel.split(',').some(p => this.matches(p.trim()));
+        if (sel.startsWith('.')) {
+          const cls = sel.slice(1);
+          return this.classList.contains(cls) || this.className.split(/\s+/).includes(cls);
+        }
+        const mVal = sel.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+        if (mVal) return this.getAttribute(mVal[1]) === mVal[2];
+        const mAttr = sel.match(/^\[([^\]]+)\]$/);
+        if (mAttr) return this.getAttribute(mAttr[1]) !== null;
+        return this.tagName === sel.toUpperCase();
+      },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (cur.matches(sel)) return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = node => {
+          for (const ch of node.children) {
+            if (ch.matches(sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      focus() {
+        if (!this.disabled && !this.hidden) activeEl = this;
+      }
+    };
+    Object.defineProperty(el, 'textContent', {
+      get() { return text; },
+      set(v) { text = String(v ?? ''); },
+      enumerable: true
+    });
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return ''; },
+      set(v) {
+        if (el.className === 'card-reorder-bar') {
+          children.length = 0;
+          const lblMatch = String(v).match(/<span class="card-reorder-label">([\s\S]*?)<\/span>/);
+          const lbl = makeEl('span', '', ['card-reorder-label']);
+          lbl.textContent = lblMatch ? lblMatch[1] : '';
+          el.appendChild(lbl);
+          const wrap = makeEl('div', '', ['card-reorder-btns']);
+          for (const dir of ['up', 'down', 'reset']) {
+            const btn = makeEl('button', '', ['card-reorder-btn']);
+            btn.setAttribute('data-reorder-dir', dir);
+            const re = new RegExp(`data-reorder-dir="${dir}"[^>]*title="([^"]*)"[^>]*aria-label="([^"]*)"`);
+            const m = String(v).match(re);
+            if (m) {
+              btn.setAttribute('title', m[1]);
+              btn.setAttribute('aria-label', m[2]);
+            }
+            wrap.appendChild(btn);
+          }
+          el.appendChild(wrap);
+        }
+      },
+      enumerable: true
+    });
+    if (id) elsById.set(id, el);
+    return el;
+  };
+
+  const body = makeEl('body');
+  activeEl = body;
+  const grid = makeEl('section', 'view-explorer-grid', ['explorer-grid', 'line-workspace-grid']);
+  const leftPanel = makeEl('div', '', ['line-workspace-panel']);
+  const heroEtaGrid = makeEl('section', '', ['hero-eta-grid']);
+  const rightPanel = makeEl('div', '', ['line-workspace-map']);
+  leftPanel.appendChild(heroEtaGrid);
+  grid.appendChild(leftPanel);
+  grid.appendChild(rightPanel);
+  body.appendChild(grid);
+
+  const cardTitles = {
+    target: 'Pl. Tereses',
+    departures: 'Properes sortides',
+    stops: 'Parades (24)',
+    map: 'Mapa en temps real',
+    schedule: 'Horari complet',
+    telemetry: 'Recorregut de la línia'
+  };
+  const cards = {};
+  for (const id of ['target', 'departures', 'stops', 'map', 'schedule', 'telemetry']) {
+    const c = makeEl('div', `card-${id}`);
+    c.setAttribute('data-workspace-card', id);
+    const h = makeEl(id === 'target' ? 'h2' : 'h3');
+    h.textContent = cardTitles[id];
+    c.appendChild(h);
+    cards[id] = c;
+  }
+  heroEtaGrid.appendChild(cards.target);
+  heroEtaGrid.appendChild(cards.departures);
+  leftPanel.appendChild(cards.stops);
+  rightPanel.appendChild(cards.map);
+  rightPanel.appendChild(cards.schedule);
+  rightPanel.appendChild(cards.telemetry);
+
+  const settingsBtn = makeEl('button', 'btn-header-settings');
+  const settingsMenu = makeEl('div', 'header-settings-menu');
+  const toggleBtn = makeEl('button', 'btn-reorder-cards');
+  toggleBtn.appendChild(makeEl('span'));
+  settingsMenu.appendChild(toggleBtn);
+  const banner = makeEl('div', 'reorder-mode-banner');
+  banner.hidden = true;
+  const resetBtn = makeEl('button', 'btn-reorder-reset');
+  const doneBtn = makeEl('button', 'btn-reorder-done');
+  banner.appendChild(resetBtn);
+  banner.appendChild(doneBtn);
+  const outsideBtn = makeEl('button', 'unrelated-control');
+  body.appendChild(settingsBtn);
+  body.appendChild(settingsMenu);
+  body.appendChild(banner);
+  body.appendChild(outsideBtn);
+
+  const storage = new Map();
+  const docObj = {
+    body,
+    documentElement: { lang: 'ca', setAttribute() {} },
+    get activeElement() { return activeEl; },
+    getElementById(id) { return elsById.get(id) || body.querySelectorAll('*').find(e => e.id === id) || null; },
+    querySelector(sel) { return body.querySelector(sel); },
+    querySelectorAll(sel) { return body.querySelectorAll(sel); },
+    createElement(tag) { return makeEl(tag); },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    }
+  };
+  const winObj = {
+    document: docObj,
+    localStorage: {
+      getItem: k => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v))
+    },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    matchMedia(q) {
+      return {
+        get matches() { return q.includes('1080px') ? singleCol : false; },
+        addEventListener(type, fn) { if (type === 'change') mqListeners.push(fn); }
+      };
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame: () => {}
+  };
+
+  const sandbox = {
+    window: winObj,
+    document: docObj,
+    localStorage: winObj.localStorage,
+    requestAnimationFrame: winObj.requestAnimationFrame,
+    cancelAnimationFrame: winObj.cancelAnimationFrame,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat, setTimeout, clearTimeout
+  };
+  sandbox.globalThis = sandbox;
+  fl.loadSharedUtils(sandbox);
+  fl.runFilesInContext([fl.I18N_LOCALE_FILE('ca'), fl.I18N_ENGINE_FILE], sandbox);
+  fl.loadMainApp(sandbox);
+  winObj.TransitUtils = winObj.TransitUtils || sandbox.TransitUtils;
+  winObj.ArriboI18n = winObj.ArriboI18n || sandbox.ArriboI18n;
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'main-app-reorder-export.js' });
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.esc = s => String(s ?? '');
+  app.mapController = { invalidateSize() {} };
+  app.setupWorkspaceCardOrder();
+
+  const cardIdsOf = parent => parent.children.map(c => c.getAttribute('data-workspace-card')).filter(Boolean);
+
+  // Desktop DOM order: LEFT_IDS directly inside .line-workspace-panel, RIGHT_IDS directly inside .line-workspace-map
+  assert.deepEqual(cardIdsOf(leftPanel), ['target', 'departures', 'stops'], 'desktop left panel DOM order matches visual order');
+  assert.deepEqual(cardIdsOf(rightPanel), ['map', 'schedule', 'telemetry'], 'desktop right panel DOM order matches visual order');
+  for (const c of Object.values(cards)) {
+    assert.equal(c.style.order, '', 'inline style.order is cleared');
+  }
+
+  // All 18 card reorder buttons have distinct card-specific localized aria-label & title
+  const allReorderBtns = grid.querySelectorAll('.card-reorder-btn');
+  assert.equal(allReorderBtns.length, 18, '6 cards x 3 buttons = 18 reorder buttons');
+  const uniqueLabels = new Set(allReorderBtns.map(b => b.getAttribute('aria-label')));
+  assert.equal(uniqueLabels.size, 18, 'all 18 card reorder buttons have distinct aria-label values');
+  assert.equal(cards.target.querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'Pujar Pl. Tereses');
+  assert.equal(cards.map.querySelector('[data-reorder-dir="down"]').getAttribute('aria-label'), 'Baixar Mapa en temps real');
+
+  // Transition 1: Enter reorder mode -> focus moves to #btn-reorder-done, #arribo-live-polite announces
+  toggleBtn.focus();
+  toggleBtn.dispatchEvent({ type: 'click' });
+  assert.equal(docObj.activeElement, doneBtn, 'entering reorder mode moves focus to #btn-reorder-done');
+  const livePolite = body.querySelectorAll('div').find(el => el.id === 'arribo-live-polite');
+  assert.ok(livePolite, '#arribo-live-polite live region is created');
+  assert.ok(livePolite.textContent.includes('ordenació'), 'entering reorder mode announces via #arribo-live-polite');
+
+  // Transition 2a: Move target down (not at boundary) -> DOM order updates, focus stays on down button, live region announces
+  const targetBar = cards.target.querySelector('.card-reorder-bar');
+  const targetDown = cards.target.querySelector('[data-reorder-dir="down"]');
+  const targetUp = cards.target.querySelector('[data-reorder-dir="up"]');
+  targetDown.focus();
+  targetBar.dispatchEvent({ type: 'click', target: targetDown });
+  assert.deepEqual(cardIdsOf(leftPanel), ['departures', 'target', 'stops'], 'moving target down updates DOM order');
+  assert.equal(docObj.activeElement, targetDown, 'focus stays on clicked move button when still enabled');
+  assert.equal(livePolite.textContent, 'Pl. Tereses mogut a la posició 2 de 3');
+
+  // Transition 2b: Move target down again to bottom boundary -> down becomes disabled, focus moves to opposite up button (never BODY)
+  targetBar.dispatchEvent({ type: 'click', target: targetDown });
+  assert.deepEqual(cardIdsOf(leftPanel), ['departures', 'stops', 'target'], 'moving target to bottom updates DOM order');
+  assert.equal(targetDown.disabled, true, 'down button disables at bottom boundary');
+  assert.equal(docObj.activeElement, targetUp, 'boundary disable shifts focus to opposite sibling button instead of BODY');
+  assert.equal(livePolite.textContent, 'Pl. Tereses mogut a la posició 3 de 3');
+
+  // Transition 3: Card reset button -> DOM order resets, focus returns to clicked reset button, live region announces
+  const targetReset = cards.target.querySelector('[data-reorder-dir="reset"]');
+  targetReset.focus();
+  targetBar.dispatchEvent({ type: 'click', target: targetReset });
+  assert.deepEqual(cardIdsOf(leftPanel), ['target', 'departures', 'stops'], 'card reset restores DOM order');
+  assert.equal(docObj.activeElement, targetReset, 'card reset restores focus to the card reset button');
+  assert.equal(livePolite.textContent, 'Ordre de seccions restablert');
+
+  // Transition 4a: Exit via Done button -> focus restores to #btn-header-settings, live region announces
+  doneBtn.focus();
+  doneBtn.dispatchEvent({ type: 'click' });
+  assert.equal(docObj.activeElement, settingsBtn, 'Done button restores focus to #btn-header-settings');
+  assert.equal(livePolite.textContent, 'Mode d\'ordenació finalitzat');
+
+  // Transition 4b: Re-enter and exit via Escape from a card button -> focus restores to #btn-header-settings
+  toggleBtn.dispatchEvent({ type: 'click' });
+  targetDown.focus();
+  for (const fn of docListeners.get('keydown') || []) {
+    fn({ key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  }
+  assert.equal(docObj.activeElement, settingsBtn, 'Escape from card button restores focus to #btn-header-settings');
+
+  // Programmatic teardown outside reorder UI must not steal unrelated focus
+  toggleBtn.dispatchEvent({ type: 'click' });
+  outsideBtn.focus();
+  app._setWorkspaceReordering(false);
+  assert.equal(docObj.activeElement, outsideBtn, 'programmatic teardown does not steal unrelated focus');
+
+  // Viewport switch to mobile (<= 1080px) outside reorder mode syncs all 6 cards directly into #view-explorer-grid
+  singleCol = true;
+  for (const fn of mqListeners) fn({ matches: true });
+  assert.deepEqual(
+    cardIdsOf(grid),
+    ['target', 'departures', 'map', 'schedule', 'telemetry', 'stops'],
+    'mobile viewport switch orders all 6 cards directly inside #view-explorer-grid'
+  );
+
+  // Switch back to desktop (> 1080px) restores two-column DOM placement
+  singleCol = false;
+  for (const fn of mqListeners) fn({ matches: false });
+  assert.deepEqual(cardIdsOf(leftPanel), ['target', 'departures', 'stops'], 'returning to desktop restores left panel DOM order');
+  assert.deepEqual(cardIdsOf(rightPanel), ['map', 'schedule', 'telemetry'], 'returning to desktop restores right panel DOM order');
+
+  // Hidden card edge case: when schedule is hidden and map moves down past telemetry, if only 1 card is visible, focus falls back to #btn-reorder-done
+  cards.schedule.hidden = true;
+  toggleBtn.dispatchEvent({ type: 'click' });
+  const mapBar = cards.map.querySelector('.card-reorder-bar');
+  const mapDown = cards.map.querySelector('[data-reorder-dir="down"]');
+  const mapUp = cards.map.querySelector('[data-reorder-dir="up"]');
+  mapDown.focus();
+  mapBar.dispatchEvent({ type: 'click', target: mapDown });
+  assert.equal(mapDown.disabled, true, 'map down button disables when schedule is hidden and map reaches bottom');
+  assert.equal(docObj.activeElement, mapUp, 'focus moves to opposite sibling when hidden card is skipped');
+
+  ok('workspace card reorder DOM sync, 4 focus transitions, 18 card-specific labels, and #arribo-live-polite announcements verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');

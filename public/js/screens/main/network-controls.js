@@ -518,6 +518,13 @@
     let order = loadOrder();
     const cards = Array.from(grid.querySelectorAll('[data-workspace-card]'));
     const cardMap = new Map(cards.map(c => [c.getAttribute('data-workspace-card'), c]));
+    const leftPanel = grid.querySelector('.line-workspace-panel');
+    const rightPanel = grid.querySelector('.line-workspace-map');
+    const mobileMq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 1080px)') : null;
+
+    const isSingleCol = () => Boolean(
+      typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 1080px)').matches : mobileMq?.matches
+    );
 
     const isCardVisible = (id) => {
       const el = cardMap.get(id);
@@ -527,17 +534,50 @@
     };
 
     const getGroupFor = (id) => {
-      const singleCol = window.matchMedia('(max-width: 1080px)').matches;
+      const singleCol = isSingleCol();
       const pool = singleCol ? order : order.filter(x => (LEFT_IDS.has(id) ? LEFT_IDS.has(x) : RIGHT_IDS.has(x)));
       return pool.filter(isCardVisible);
     };
 
+    const moveCard = (parent, card, refNode) => {
+      if (typeof parent.moveBefore === 'function') {
+        try {
+          parent.moveBefore(card, refNode);
+          return;
+        } catch {}
+      }
+      parent.insertBefore(card, refNode);
+    };
+
+    const syncParentOrder = (parent, orderedIds) => {
+      if (!parent) return;
+      let cursorIdx = 0;
+      for (const id of orderedIds) {
+        const card = cardMap.get(id);
+        if (!card) continue;
+        const currentAtCursor = parent.children?.[cursorIdx] || null;
+        if (card.parentNode === parent && currentAtCursor === card) {
+          cursorIdx += 1;
+          continue;
+        }
+        moveCard(parent, card, currentAtCursor);
+        cursorIdx += 1;
+      }
+    };
+
     const applyOrder = () => {
+      const singleCol = isSingleCol();
+      if (singleCol || !leftPanel || !rightPanel) {
+        syncParentOrder(grid, order);
+      } else {
+        syncParentOrder(leftPanel, order.filter(id => LEFT_IDS.has(id)));
+        syncParentOrder(rightPanel, order.filter(id => RIGHT_IDS.has(id)));
+      }
       cards.forEach(card => {
         const id = card.getAttribute('data-workspace-card');
+        if (card.style) card.style.order = '';
         const idx = order.indexOf(id);
         if (idx >= 0) {
-          card.style.order = String(idx + 1);
           const group = getGroupFor(id);
           const gIdx = group.indexOf(id);
           const upBtn = card.querySelector('[data-reorder-dir="up"]');
@@ -553,15 +593,20 @@
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(order)); } catch {}
     };
 
+    const announce = (msg) => {
+      window.TransitUtils?.announceStatus?.(msg, 'polite');
+    };
+
     const resetOrder = () => {
       order = [...DEFAULT_ORDER];
       saveOrder();
       applyOrder();
+      announce(t('line.reorderResetDone'));
     };
 
     const labelFor = (id) => {
       const el = cardMap.get(id);
-      const heading = el?.querySelector('h2, h3, strong')?.textContent?.trim();
+      const heading = el?.querySelector('h2, h3, strong')?.textContent?.replace(/\s+/g, ' ').trim();
       return heading || id;
     };
 
@@ -571,12 +616,14 @@
         const label = toggleBtn.querySelector('span');
         if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
       }
-      const upLabel = t('line.moveUp');
-      const downLabel = t('line.moveDown');
-      const resetLabel = t('line.reorderReset');
       cards.forEach(c => {
+        const id = c.getAttribute('data-workspace-card');
+        const cardLabel = labelFor(id);
         const lbl = c.querySelector('.card-reorder-label');
-        if (lbl) lbl.textContent = labelFor(c.getAttribute('data-workspace-card'));
+        if (lbl) lbl.textContent = cardLabel;
+        const upLabel = t('line.moveUpCard', { card: cardLabel });
+        const downLabel = t('line.moveDownCard', { card: cardLabel });
+        const resetLabel = t('line.reorderResetCard', { card: cardLabel });
         const upBtn = c.querySelector('[data-reorder-dir="up"]');
         if (upBtn) {
           upBtn.setAttribute('title', upLabel);
@@ -595,14 +642,37 @@
       });
     };
 
+    const focusDoneOrFirstCardBtn = () => {
+      if (doneBtn && !doneBtn.hidden && !doneBtn.disabled && typeof doneBtn.focus === 'function') {
+        doneBtn.focus();
+        return;
+      }
+      const firstEnabled = Array.from(grid.querySelectorAll('.card-reorder-btn')).find(btn => {
+        if (btn.disabled) return false;
+        const cardEl = btn.closest?.('[data-workspace-card]');
+        const cid = cardEl?.getAttribute?.('data-workspace-card');
+        return cid ? isCardVisible(cid) : true;
+      });
+      firstEnabled?.focus?.();
+    };
+
     const setWorkspaceReordering = (active) => {
+      const wasActive = grid.classList.contains('is-reordering');
       const isActive = Boolean(active);
       const settingsMenu = document.getElementById('header-settings-menu');
       const settingsBtn = document.getElementById('btn-header-settings');
       const reorderBars = Array.from(grid.querySelectorAll?.('.card-reorder-bar') || []);
+      const activeEl = document.activeElement;
+      const focusInReorderUi = Boolean(
+        !isActive && activeEl && (
+          (banner && banner.contains?.(activeEl)) ||
+          (toggleBtn && (activeEl === toggleBtn || toggleBtn.contains?.(activeEl))) ||
+          activeEl.closest?.('.card-reorder-bar')
+        )
+      );
       const focusContainer = isActive
         ? settingsMenu
-        : [banner, ...reorderBars].filter(Boolean);
+        : [banner, toggleBtn, ...reorderBars].filter(Boolean);
       const fallbackTarget = isActive
         ? () => doneBtn || document.getElementById('btn-reorder-done')
         : () => settingsBtn || document.getElementById('btn-header-settings');
@@ -630,6 +700,17 @@
         mfm.preserveFocus(focusContainer, mutate, fallbackTarget);
       } else {
         mutate();
+        if (!isActive && wasActive && focusInReorderUi) {
+          (settingsBtn || document.getElementById('btn-header-settings'))?.focus?.();
+        }
+      }
+      if (isActive) {
+        focusDoneOrFirstCardBtn();
+        if (!wasActive) {
+          announce(t('line.reorderEntered'));
+        }
+      } else if (wasActive) {
+        announce(t('line.reorderExited'));
       }
     };
 
@@ -639,15 +720,19 @@
     cards.forEach(card => {
       const id = card.getAttribute('data-workspace-card');
       if (!id || card.querySelector('.card-reorder-bar')) return;
+      const cardLabel = labelFor(id);
+      const upLabel = t('line.moveUpCard', { card: cardLabel });
+      const downLabel = t('line.moveDownCard', { card: cardLabel });
+      const resetLabel = t('line.reorderResetCard', { card: cardLabel });
       const bar = document.createElement('div');
       bar.className = 'card-reorder-bar';
       bar.hidden = !grid.classList.contains('is-reordering');
       bar.innerHTML = `
-        <span class="card-reorder-label">${this.esc(labelFor(id))}</span>
+        <span class="card-reorder-label">${this.esc(cardLabel)}</span>
         <div class="card-reorder-btns">
-          <button type="button" class="card-reorder-btn" data-reorder-dir="up" title="${this.esc(t('line.moveUp'))}" aria-label="${this.esc(t('line.moveUp'))}">↑</button>
-          <button type="button" class="card-reorder-btn" data-reorder-dir="down" title="${this.esc(t('line.moveDown'))}" aria-label="${this.esc(t('line.moveDown'))}">↓</button>
-          <button type="button" class="card-reorder-btn" data-reorder-dir="reset" title="${this.esc(t('line.reorderReset'))}" aria-label="${this.esc(t('line.reorderReset'))}">↺</button>
+          <button type="button" class="card-reorder-btn" data-reorder-dir="up" title="${this.esc(upLabel)}" aria-label="${this.esc(upLabel)}">↑</button>
+          <button type="button" class="card-reorder-btn" data-reorder-dir="down" title="${this.esc(downLabel)}" aria-label="${this.esc(downLabel)}">↓</button>
+          <button type="button" class="card-reorder-btn" data-reorder-dir="reset" title="${this.esc(resetLabel)}" aria-label="${this.esc(resetLabel)}">↺</button>
         </div>
       `;
       bar.addEventListener('click', (e) => {
@@ -656,6 +741,11 @@
         const dir = btn.getAttribute('data-reorder-dir');
         if (dir === 'reset') {
           resetOrder();
+          if (!btn.disabled && typeof btn.focus === 'function') {
+            btn.focus();
+          } else {
+            focusDoneOrFirstCardBtn();
+          }
           return;
         }
         const group = getGroupFor(id);
@@ -668,6 +758,22 @@
         [order[a], order[b]] = [order[b], order[a]];
         saveOrder();
         applyOrder();
+        if (!btn.disabled && typeof btn.focus === 'function') {
+          btn.focus();
+        } else {
+          const oppositeDir = dir === 'up' ? 'down' : 'up';
+          const oppositeBtn = bar.querySelector(`[data-reorder-dir="${oppositeDir}"]`);
+          if (oppositeBtn && !oppositeBtn.disabled && typeof oppositeBtn.focus === 'function') {
+            oppositeBtn.focus();
+          } else {
+            focusDoneOrFirstCardBtn();
+          }
+        }
+        const nextGroup = getGroupFor(id);
+        const newPos = nextGroup.indexOf(id) + 1;
+        if (newPos > 0) {
+          announce(t('line.reorderMoved', { card: labelFor(id), pos: newPos, total: nextGroup.length }));
+        }
       });
       card.prepend(bar);
     });
@@ -702,6 +808,15 @@
 
     if (banner) {
       banner.hidden = !grid.classList.contains('is-reordering');
+    }
+
+    const handleViewportChange = () => {
+      applyOrder();
+    };
+    if (mobileMq?.addEventListener) {
+      mobileMq.addEventListener('change', handleViewportChange);
+    } else if (mobileMq?.addListener) {
+      mobileMq.addListener(handleViewportChange);
     }
 
     window.addEventListener('resize', () => {
