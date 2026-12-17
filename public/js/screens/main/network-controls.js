@@ -597,21 +597,39 @@
 
     const setWorkspaceReordering = (active) => {
       const isActive = Boolean(active);
-      grid.classList.toggle('is-reordering', isActive);
-      if (toggleBtn) {
-        toggleBtn.classList.toggle('active', isActive);
-        toggleBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-      }
-      if (banner) {
-        banner.hidden = !isActive;
-      }
-      syncReorderI18n();
-      if (isActive) {
-        const settingsMenu = document.getElementById('header-settings-menu');
-        const settingsBtn = document.getElementById('btn-header-settings');
-        if (settingsMenu) settingsMenu.hidden = true;
-        settingsBtn?.setAttribute?.('aria-expanded', 'false');
-        applyOrder();
+      const settingsMenu = document.getElementById('header-settings-menu');
+      const settingsBtn = document.getElementById('btn-header-settings');
+      const reorderBars = Array.from(grid.querySelectorAll?.('.card-reorder-bar') || []);
+      const focusContainer = isActive
+        ? settingsMenu
+        : [banner, ...reorderBars].filter(Boolean);
+      const fallbackTarget = isActive
+        ? () => doneBtn || document.getElementById('btn-reorder-done')
+        : () => settingsBtn || document.getElementById('btn-header-settings');
+      const mutate = () => {
+        grid.classList.toggle('is-reordering', isActive);
+        if (toggleBtn) {
+          toggleBtn.classList.toggle('active', isActive);
+          toggleBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        }
+        if (banner) {
+          banner.hidden = !isActive;
+        }
+        reorderBars.forEach(bar => {
+          bar.hidden = !isActive;
+        });
+        syncReorderI18n();
+        if (isActive) {
+          if (settingsMenu) settingsMenu.hidden = true;
+          settingsBtn?.setAttribute?.('aria-expanded', 'false');
+          applyOrder();
+        }
+      };
+      const mfm = window.TransitUtils?.ModalFocusManager;
+      if (typeof mfm?.preserveFocus === 'function') {
+        mfm.preserveFocus(focusContainer, mutate, fallbackTarget);
+      } else {
+        mutate();
       }
     };
 
@@ -623,6 +641,7 @@
       if (!id || card.querySelector('.card-reorder-bar')) return;
       const bar = document.createElement('div');
       bar.className = 'card-reorder-bar';
+      bar.hidden = !grid.classList.contains('is-reordering');
       bar.innerHTML = `
         <span class="card-reorder-label">${this.esc(labelFor(id))}</span>
         <div class="card-reorder-btns">

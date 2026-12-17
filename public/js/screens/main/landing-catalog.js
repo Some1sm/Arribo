@@ -561,7 +561,7 @@
       });
       document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape' && this.landingOpRowExpanded) {
-          if (ev.defaultPrevented || window.TransitUtils?.ModalFocus?.isOpen?.()) return;
+          if (ev.defaultPrevented || window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
           ev.preventDefault?.();
           if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
           this.landingOpRowExpanded = false;
@@ -785,7 +785,7 @@
       const collapsed = cityFilter === 'all' && q.length < 2 && lines.length > GROUP_PREVIEW && !expandedGroups.has(groupId);
       const shown = collapsed ? lines.slice(0, GROUP_PREVIEW) : lines;
       return `
-      <div class="line-category-group">
+      <div class="line-category-group" data-group-id="${this.esc(groupId)}">
         <div class="line-category-title">
           <span>${this.esc(op.name)} (${lines.length})</span>
         </div>
@@ -827,7 +827,23 @@
         if (gId) {
           if (!this.linePickerExpandedGroups) this.linePickerExpandedGroups = new Set();
           this.linePickerExpandedGroups.add(gId);
-          this.renderLinePicker();
+          const GROUP_PREVIEW = 8;
+          const mutate = () => this.renderLinePicker();
+          const fallbackTarget = () => {
+            const groupEl = Array.from(pickerContainer.querySelectorAll?.('.line-category-group') || [])
+              .find(el => el.getAttribute?.('data-group-id') === gId);
+            const groupCards = groupEl ? Array.from(groupEl.querySelectorAll?.('.line-grid-card') || []) : [];
+            return groupCards[GROUP_PREVIEW]
+              || groupCards[0]
+              || pickerContainer.querySelector?.('.line-grid-card')
+              || document.getElementById('line-picker-search-input');
+          };
+          const mfm = window.TransitUtils?.ModalFocusManager;
+          if (typeof mfm?.preserveFocus === 'function') {
+            mfm.preserveFocus(pickerContainer, mutate, fallbackTarget);
+          } else {
+            mutate();
+          }
         }
         return;
       }

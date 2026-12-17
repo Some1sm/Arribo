@@ -949,4 +949,190 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   ok('Filter modal ModalFocusManager lifecycle, capture-phase Escape, combobox coexistence, and OverlayCoordinator mutual dismissal verified');
 }
 
+// 7. ModalFocusManager.preserveFocus() unit tests (disconnected, hidden, body reset, modal fallback, no-steal, lightweight mocks)
+{
+  const dom = createMockDOM();
+  const modal = dom.makeNode('DIV', 'pf-modal');
+  const modalSearch = dom.makeNode('INPUT', 'pf-search');
+  const container = dom.makeNode('DIV', 'pf-container');
+  const btnA = dom.makeNode('BUTTON', 'pf-a');
+  const btnB = dom.makeNode('BUTTON', 'pf-b');
+  const outsideBtn = dom.makeNode('BUTTON', 'pf-outside');
+  container.appendChild(btnA);
+  container.appendChild(btnB);
+  modal.appendChild(modalSearch);
+  modal.appendChild(container);
+  dom.body.appendChild(outsideBtn);
+  dom.body.appendChild(modal);
+
+  const { ModalFocusManager, flushFrames } = loadUtils(dom);
+  assert.equal(typeof ModalFocusManager.preserveFocus, 'function', 'ModalFocusManager exposes preserveFocus');
+
+  ModalFocusManager.open(modal, { initialFocus: btnA });
+  flushFrames();
+  assert.equal(dom.document.activeElement, btnA, 'initial focus placed on btnA');
+
+  // 7a. Focus lost to document.body after node removal -> moves to function fallbackTarget
+  const ret = ModalFocusManager.preserveFocus(
+    container,
+    () => {
+      container.children.splice(container.children.indexOf(btnA), 1);
+      btnA.isConnected = false;
+      dom.document.activeElement = dom.body;
+      return 'mutated';
+    },
+    () => btnB
+  );
+  assert.equal(ret, 'mutated', 'preserveFocus returns mutateFn result');
+  assert.equal(dom.document.activeElement, btnB, 'preserveFocus moves focus to resolved fallbackTarget');
+
+  // 7b. Focus stays intact when active element remains connected and visible inside container
+  const focusCountBefore = btnB.focusCount;
+  ModalFocusManager.preserveFocus(container, () => {}, () => modalSearch);
+  assert.equal(dom.document.activeElement, btnB, 'preserveFocus leaves intact focus untouched');
+  assert.equal(btnB.focusCount, focusCountBefore, 'preserveFocus does not redundantly refocus intact element');
+
+  // 7c. Focus hidden via ancestor .hidden = true -> falls back to active modal's first visible focusable when fallbackTarget is omitted
+  ModalFocusManager.preserveFocus(container, () => {
+    container.hidden = true;
+  });
+  assert.equal(dom.document.activeElement, modalSearch, 'preserveFocus falls back to first visible focusable in active modal');
+
+  // 7d. When active modal has no visible focusables, falls back to focusBackdropFallback(activeModal)
+  container.hidden = false;
+  btnB.focus();
+  ModalFocusManager.preserveFocus(container, () => {
+    container.hidden = true;
+    modalSearch.hidden = true;
+  });
+  assert.equal(dom.document.activeElement, modal, 'preserveFocus uses focusBackdropFallback when modal has no focusable controls');
+  assert.equal(modal.getAttribute('tabindex'), '-1', 'focusBackdropFallback sets tabindex="-1" on backdrop');
+
+  // 7e. Does not steal focus when activeElement was outside container
+  modalSearch.hidden = false;
+  container.hidden = false;
+  modalSearch.focus();
+  ModalFocusManager.preserveFocus(container, () => {
+    container.hidden = true;
+  }, () => btnB);
+  assert.equal(dom.document.activeElement, modalSearch, 'preserveFocus does not steal focus when activeElement was outside container');
+
+  ModalFocusManager.close(modal);
+
+  // 7f. Lightweight mock DOM without isConnected, contains, or getComputedStyle + array of containers
+  const lightDoc = {
+    body: { tagName: 'BODY' },
+    documentElement: { tagName: 'HTML' },
+    activeElement: null
+  };
+  const lightGroup1 = { tagName: 'DIV', hidden: false };
+  const lightGroup2 = { tagName: 'DIV', hidden: false };
+  const lightChild = {
+    tagName: 'BUTTON',
+    parentElement: lightGroup2,
+    focus() { lightDoc.activeElement = this; }
+  };
+  const lightFallback = {
+    tagName: 'BUTTON',
+    focus() { lightDoc.activeElement = this; }
+  };
+  lightChild.focus();
+  const lightSandbox = {
+    window: null,
+    document: lightDoc,
+    navigator: { onLine: true },
+    setTimeout, clearTimeout,
+    console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error
+  };
+  lightSandbox.window = lightSandbox;
+  lightSandbox.globalThis = lightSandbox;
+  vm.createContext(lightSandbox);
+  fl.loadSharedUtils(lightSandbox);
+  lightSandbox.TransitUtils.ModalFocusManager.preserveFocus(
+    [lightGroup1, lightGroup2],
+    () => { lightGroup2.hidden = true; },
+    lightFallback
+  );
+  assert.equal(lightDoc.activeElement, lightFallback, 'preserveFocus works with lightweight mocks and container arrays');
+  ok('ModalFocusManager.preserveFocus verified across removal, hiding, modal fallback, no-steal, and lightweight mocks');
+}
+
+// 8. Pressing Escape on an expanded role="combobox" inside an open modal leaves landing operator row expanded
+{
+  const dom = createMockDOM();
+  const docListeners = new Map();
+  dom.document.addEventListener = (type, fn, capture = false) => {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push({ fn, capture: Boolean(capture) });
+  };
+  dom.document.removeEventListener = (type, fn, capture = false) => {
+    const arr = docListeners.get(type);
+    if (!arr) return;
+    const idx = arr.findIndex(item => item.fn === fn && item.capture === Boolean(capture));
+    if (idx !== -1) arr.splice(idx, 1);
+  };
+  dom.document.dispatchEvent = (type, event) => {
+    const arr = [...(docListeners.get(type) || [])];
+    for (const item of arr.filter(x => x.capture)) item.fn(event);
+    for (const item of arr.filter(x => !x.capture)) item.fn(event);
+  };
+
+  const dock = dom.makeNode('DIV', 'landing-filter-tabs');
+  const modal = dom.makeNode('DIV', 'combo-modal');
+  const combo = dom.makeNode('INPUT', 'modal-combobox');
+  combo.setAttribute('role', 'combobox');
+  combo.setAttribute('aria-expanded', 'true');
+  modal.appendChild(combo);
+  dom.body.appendChild(dock);
+  dom.body.appendChild(modal);
+
+  const sandbox = {
+    window: null,
+    document: dom.document,
+    navigator: { onLine: true },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) { fn(); return 1; },
+    cancelAnimationFrame() {},
+    setTimeout, clearTimeout, encodeURIComponent,
+    console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.landingFilter = 'all';
+  app.landingOpRowExpanded = true;
+  app.landingOpLinesExpanded = false;
+  app.landingOpLineQuery = '';
+  app.esc = s => String(s ?? '');
+  app.renderLandingOpLinePillsHtml = () => '';
+  app.syncLandingOpRowOverflow = () => {};
+  const ops = ['mataro', 'renfe_rodalies', 'fgc', 'moventis', 'amb', 'tram', 'tmb'];
+  app.catalogOperators = () => ops.map(id => ({ id, name: id, shortName: id }));
+  app.pickerLines = () => ops.map((id, i) => ({ id: `L${i}`, lineRef: `${id}:L${i}`, code: `L${i}`, agencyId: id, mode: 'bus' }));
+
+  app.renderLandingFilterTabs();
+  assert.equal(app.landingOpRowExpanded, true, 'landing operator row starts expanded');
+
+  sandbox.TransitUtils.ModalFocusManager.open(modal, { initialFocus: combo });
+  assert.equal(sandbox.TransitUtils.ModalFocusManager.isOpen(), true, 'modal is open via ModalFocusManager');
+  // Re-expand landing op row (OverlayCoordinator dismissed it on modal open; simulate expanded state behind modal)
+  app.landingOpRowExpanded = true;
+
+  const comboEsc = keyEvent('Escape', { target: combo });
+  dom.document.dispatchEvent('keydown', comboEsc);
+  assert.equal(comboEsc.defaultPrevented, false, 'ModalFocusManager yields Escape to expanded combobox');
+  assert.equal(sandbox.TransitUtils.ModalFocusManager.isOpen(modal), true, 'modal remains open');
+  assert.equal(app.landingOpRowExpanded, true, 'landing filter Escape guard checks ModalFocusManager.isOpen() and leaves op row expanded');
+
+  sandbox.TransitUtils.ModalFocusManager.close(modal);
+  ok('Escape on expanded combobox inside open modal does not collapse landing operator row');
+}
+
 console.log('🎉 ALL MODAL FOCUS MANAGER ASSERTIONS PASSED!');

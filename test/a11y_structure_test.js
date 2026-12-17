@@ -1247,7 +1247,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
       for (const fn of winListeners.get(type) || []) fn(ev);
     },
     TransitUtils: {
-      ModalFocus: {
+      ModalFocusManager: {
         isOpen: () => modalOpen
       }
     }
@@ -1327,7 +1327,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     assert.equal(currentPills[i].classList.contains('is-clipped'), false, `expanded pill ${i} has no is-clipped`);
   }
 
-  // 5) Escape respects ev.defaultPrevented and ModalFocus.isOpen()
+  // 5) Escape respects ev.defaultPrevented and ModalFocusManager.isOpen()
   doc.dispatch('keydown', { key: 'Escape', defaultPrevented: true });
   assert.equal(app.landingOpRowExpanded, true, 'defaultPrevented Escape does not collapse op row');
   modalOpen = true;

@@ -347,24 +347,41 @@
       input.checked = !state.hiddenOps.has(input.dataset?.filterVal);
     }
 
-    const lineInputs = linesEl.querySelectorAll?.('input[data-filter-kind="line"]') || [];
-    for (let i = 0; i < lineInputs.length; i++) {
-      const input = lineInputs[i];
-      const val = input.dataset?.filterVal;
-      const checked = state.onlyLines.has(val);
-      if (!q && !checked) {
-        const row = input.closest?.('.network-map-filter-row') || input.parentElement;
-        row?.remove?.();
-        rendered.lineKeys.delete(val);
-      } else {
-        input.checked = checked;
+    const lineInputs = Array.from(linesEl.querySelectorAll?.('input[data-filter-kind="line"]') || []);
+    const focusedLineIndex = lineInputs.indexOf(document.activeElement);
+    const mutateLines = () => {
+      for (let i = 0; i < lineInputs.length; i++) {
+        const input = lineInputs[i];
+        const val = input.dataset?.filterVal;
+        const checked = state.onlyLines.has(val);
+        if (!q && !checked) {
+          const row = input.closest?.('.network-map-filter-row') || input.parentElement;
+          row?.remove?.();
+          rendered.lineKeys.delete(val);
+        } else {
+          input.checked = checked;
+        }
       }
-    }
 
-    if (!q && state.onlyLines.size === 0) {
-      rendered.lineKeys.clear();
-      if (linesEl.hasChildNodes?.()) linesEl.innerHTML = '';
-      if (linesSec) linesSec.hidden = true;
+      if (!q && state.onlyLines.size === 0) {
+        rendered.lineKeys.clear();
+        if (linesEl.hasChildNodes?.()) linesEl.innerHTML = '';
+        if (linesSec) linesSec.hidden = true;
+      }
+    };
+    const lineFallbackTarget = () => {
+      const remaining = Array.from(linesEl.querySelectorAll?.('input[data-filter-kind="line"]') || []);
+      if (remaining.length > 0) {
+        const idx = focusedLineIndex >= 0 ? Math.min(focusedLineIndex, remaining.length - 1) : 0;
+        return remaining[idx];
+      }
+      return searchInput || document.getElementById('network-map-filter-search');
+    };
+    const mfm = window.TransitUtils?.ModalFocusManager;
+    if (typeof mfm?.preserveFocus === 'function') {
+      mfm.preserveFocus(linesEl, mutateLines, lineFallbackTarget);
+    } else {
+      mutateLines();
     }
 
     if (emptyEl && modesSec && opsSec && linesSec) {

@@ -79,7 +79,7 @@ function createFakeTimers() {
   };
 }
 
-function createElement(tagName, id = '') {
+function createElement(tagName, id = '', onFocus = null) {
   const listeners = new Map();
   const attrs = new Map();
   const children = [];
@@ -183,7 +183,9 @@ function createElement(tagName, id = '') {
       }
       return false;
     },
-    focus() {}
+    focus() {
+      if (typeof onFocus === 'function') onFocus(this);
+    }
   };
 
   Object.defineProperty(el, 'textContent', {
@@ -206,10 +208,10 @@ function createElement(tagName, id = '') {
         lbl.textContent = lblMatch ? lblMatch[1] : '';
         el.appendChild(lbl);
 
-        const btnsWrap = createElement('div');
+        const btnsWrap = createElement('div', '', onFocus);
         btnsWrap.className = 'card-reorder-btns';
         for (const dir of ['up', 'down', 'reset']) {
-          const btn = createElement('button');
+          const btn = createElement('button', '', onFocus);
           btn.className = 'card-reorder-btn';
           btn.setAttribute('data-reorder-dir', dir);
           btnsWrap.appendChild(btn);
@@ -234,10 +236,17 @@ function createHarness(opts = {}) {
   let currentLang = opts.lang || 'ca';
   let singleColumn = Boolean(opts.singleColumn);
 
+  let activeElement = null;
+  const setActive = (el) => { activeElement = el; };
+  const bodyEl = createElement('body', '', setActive);
+  activeElement = bodyEl;
+
   const documentObj = {
     title: '',
     hidden: false,
-    body: createElement('body'),
+    body: bodyEl,
+    get activeElement() { return activeElement; },
+    set activeElement(el) { activeElement = el; },
     documentElement: { setAttribute() {} },
     getElementById(id) {
       return elements.get(id) || null;
@@ -257,7 +266,7 @@ function createHarness(opts = {}) {
       documentListeners.get(type).push(fn);
     },
     createElement(tag) {
-      return createElement(tag);
+      return createElement(tag, '', setActive);
     }
   };
 
@@ -354,7 +363,7 @@ function createHarness(opts = {}) {
     storageMap,
     i18n,
     registerEl(id, tag = 'div') {
-      const el = createElement(tag, id);
+      const el = createElement(tag, id, setActive);
       elements.set(id, el);
       return el;
     },
@@ -1053,6 +1062,56 @@ function testSetupWorkspaceCardOrder() {
     assert.equal(h.toggleBtn.classList.contains('active'), false);
     assert.equal(h.toggleBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(h.toggleLabel.textContent, 'ca:line.reorderBtn');
+  }
+
+  // 4. Keyboard focus transfer when entering and exiting section reorder mode
+  {
+    const h = setupGridHarness();
+    // Mount #btn-reorder-cards inside #header-settings-menu as in public/index.html
+    h.settingsMenu.appendChild(h.toggleBtn);
+    const unrelatedBtn = h.registerEl('unrelated-control', 'button');
+    h.app.setupWorkspaceCardOrder();
+
+    // Entering reorder mode from focused #btn-reorder-cards moves focus to #btn-reorder-done
+    h.settingsMenu.hidden = false;
+    h.toggleBtn.focus();
+    assert.equal(h.sandbox.document.activeElement, h.toggleBtn);
+    h.toggleBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.settingsMenu.hidden, true, 'settings menu hides on enter');
+    assert.equal(h.banner.hidden, false, 'reorder banner shows on enter');
+    assert.equal(h.sandbox.document.activeElement, h.doneBtn, 'entering reorder mode moves focus to #btn-reorder-done');
+
+    // Exiting via #btn-reorder-done restores focus to #btn-header-settings
+    h.doneBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.banner.hidden, true, 'reorder banner hides on Done');
+    assert.equal(h.sandbox.document.activeElement, h.settingsBtn, 'exiting via #btn-reorder-done restores focus to #btn-header-settings');
+
+    // Re-enter and exit via Escape while focused on a .card-reorder-btn inside .card-reorder-bar
+    h.settingsMenu.hidden = false;
+    h.toggleBtn.focus();
+    h.toggleBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.sandbox.document.activeElement, h.doneBtn);
+    const targetDownBtn = h.cardsById.get('target').querySelector('[data-reorder-dir="down"]');
+    targetDownBtn.focus();
+    assert.equal(h.sandbox.document.activeElement, targetDownBtn);
+    const escEv = h.dispatchDocumentEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(escEv.defaultPrevented, true);
+    assert.equal(h.grid.classList.contains('is-reordering'), false);
+    assert.equal(h.sandbox.document.activeElement, h.settingsBtn, 'exiting via Escape from .card-reorder-bar restores focus to #btn-header-settings');
+
+    // Re-enter and exit programmatically via showLandingView() while focus is on an unrelated control -> does not steal focus
+    h.settingsMenu.hidden = false;
+    h.toggleBtn.focus();
+    h.toggleBtn.dispatchEvent({ type: 'click' });
+    unrelatedBtn.focus();
+    h.app._cancelRailStationRequest = () => {};
+    h.app.renderLandingHeader = () => {};
+    h.app.renderLandingFavoriteLines = () => {};
+    h.app.renderLandingFavorites = () => {};
+    h.app.updateHeaderFavoritesBadge = () => {};
+    h.app.resumeNetworkMap = () => {};
+    h.app.showLandingView();
+    assert.equal(h.sandbox.document.activeElement, unrelatedBtn, 'programmatic exit does not steal focus from unrelated control');
   }
 }
 

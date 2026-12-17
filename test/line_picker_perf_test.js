@@ -432,6 +432,136 @@ function run() {
     console.log(`  ✓ 1,000-line / 22-operator open + 5-char typing used only ${nfdCalls} NFD normalize() calls (bound <= 10)`);
   }
 
+  // 6. Expanding a collapsed operator group preserves focus on the first newly revealed .line-grid-card (index GROUP_PREVIEW=8)
+  {
+    const { operators, lines } = buildSyntheticCatalog(36, 3); // 12 lines per operator
+    const h = createHarness({ catalogAllLines: lines, operators });
+    const container = h.document.getElementById('line-picker-container');
+    const searchInput = h.document.getElementById('line-picker-search-input');
+
+    // Wire lightweight parsed DOM for .line-category-group, .line-grid-card, .btn-expand-picker-group, and document.activeElement
+    h.document.body = { tagName: 'BODY' };
+    h.document.activeElement = h.document.body;
+    searchInput.focus = () => { h.document.activeElement = searchInput; };
+
+    let rawHtml = '';
+    let parsedGroups = [];
+    let parsedExpandBtns = [];
+    const parsePickerHtml = (html) => {
+      // Mark old nodes disconnected and reset focus to body like a real browser innerHTML wipe
+      for (const g of parsedGroups) {
+        for (const card of g._cards) {
+          card.isConnected = false;
+          if (h.document.activeElement === card) h.document.activeElement = h.document.body;
+        }
+      }
+      for (const b of parsedExpandBtns) {
+        b.isConnected = false;
+        if (h.document.activeElement === b) h.document.activeElement = h.document.body;
+      }
+      parsedGroups = [];
+      parsedExpandBtns = [];
+
+      const groupParts = String(html || '').split('<div class="line-category-group"').slice(1);
+      for (const part of groupParts) {
+        const gidMatch = part.match(/data-group-id="([^"]+)"/);
+        const groupId = gidMatch ? gidMatch[1] : null;
+        const cards = [];
+        const cardRe = /class="line-grid-card[^"]*"\s+data-line-id="([^"]+)"/g;
+        let m;
+        while ((m = cardRe.exec(part))) {
+          const lineId = m[1];
+          const card = {
+            tagName: 'BUTTON',
+            isConnected: true,
+            parentElement: null,
+            getAttribute(k) { return k === 'data-line-id' ? lineId : null; },
+            focus() { h.document.activeElement = card; }
+          };
+          cards.push(card);
+        }
+        const groupNode = {
+          tagName: 'DIV',
+          isConnected: true,
+          parentElement: container,
+          _cards: cards,
+          getAttribute(k) { return k === 'data-group-id' ? groupId : null; },
+          querySelectorAll(sel) { return sel === '.line-grid-card' ? cards : []; },
+          querySelector(sel) { return sel === '.line-grid-card' ? (cards[0] || null) : null; }
+        };
+        for (const c of cards) c.parentElement = groupNode;
+        parsedGroups.push(groupNode);
+
+        const expandMatch = part.match(/btn-expand-picker-group"[^>]*data-group-id="([^"]+)"/);
+        if (expandMatch) {
+          const expandGroupId = expandMatch[1];
+          const expandBtn = {
+            tagName: 'BUTTON',
+            isConnected: true,
+            parentElement: groupNode,
+            getAttribute(k) { return k === 'data-group-id' ? expandGroupId : null; },
+            closest(sel) { return sel === '.btn-expand-picker-group' ? expandBtn : null; },
+            focus() { h.document.activeElement = expandBtn; }
+          };
+          parsedExpandBtns.push(expandBtn);
+        }
+      }
+    };
+
+    Object.defineProperty(container, 'innerHTML', {
+      get() { return rawHtml; },
+      set(val) {
+        rawHtml = String(val ?? '');
+        parsePickerHtml(rawHtml);
+      },
+      configurable: true
+    });
+    container.contains = (node) => (
+      node === container
+      || parsedGroups.some(g => g === node || g._cards.includes(node))
+      || parsedExpandBtns.includes(node)
+    );
+    container.querySelectorAll = (sel) => {
+      if (sel === '.line-category-group') return parsedGroups;
+      if (sel === '.line-grid-card') return parsedGroups.flatMap(g => g._cards);
+      return [];
+    };
+    container.querySelector = (sel) => container.querySelectorAll(sel)[0] || null;
+
+    h.app.openLinePicker();
+    const op2ExpandBtn = parsedExpandBtns.find(b => b.getAttribute('data-group-id') === 'op:op2');
+    assert.ok(op2ExpandBtn, 'op2 expand button exists before expansion');
+
+    // Keyboard activation: focus is on op2's expand button before click
+    op2ExpandBtn.focus();
+    assert.equal(h.document.activeElement, op2ExpandBtn);
+    container.dispatchEvent({
+      type: 'click',
+      preventDefault() {},
+      target: op2ExpandBtn
+    });
+
+    const op2GroupAfter = parsedGroups.find(g => g.getAttribute('data-group-id') === 'op:op2');
+    assert.equal(op2GroupAfter._cards.length, 12, 'op2 expanded to 12 cards');
+    assert.equal(
+      h.document.activeElement,
+      op2GroupAfter._cards[8],
+      'expanding op2 moves focus to first newly revealed .line-grid-card at index GROUP_PREVIEW=8'
+    );
+
+    // Expanding op3 while focus is outside #line-picker-container must not steal focus from searchInput
+    searchInput.focus();
+    const op3ExpandBtn = parsedExpandBtns.find(b => b.getAttribute('data-group-id') === 'op:op3');
+    assert.ok(op3ExpandBtn, 'op3 expand button exists');
+    container.dispatchEvent({
+      type: 'click',
+      preventDefault() {},
+      target: op3ExpandBtn
+    });
+    assert.equal(h.document.activeElement, searchInput, 'expanding a group does not steal focus when activeElement was outside container');
+    console.log('  ✓ expanding operator group focuses first newly revealed .line-grid-card (index 8) without stealing external focus');
+  }
+
   console.log('🎉 ALL LINE PICKER PERFORMANCE TESTS PASSED!');
 }
 
