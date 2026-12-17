@@ -72,6 +72,8 @@ type IngestionDaemon struct {
 	fetchPage func(url string) (string, error)
 	// nowFn overrides the wall clock in tests when non-nil.
 	nowFn func() float64
+	// afterFunc overrides deferred timer scheduling in tests when non-nil.
+	afterFunc func(stop chan struct{}, delay time.Duration, fn func())
 }
 
 func newIngestionDaemon(w *World, db *HistoryDB, reports *ReportCache) *IngestionDaemon {
@@ -115,7 +117,7 @@ func (d *IngestionDaemon) emitIpc(typ string, payload any) {
 }
 
 func (d *IngestionDaemon) emitFleetUpdate() {
-	now := float64(nowMs())
+	now := d.nowMsF()
 	if d.lastFleetEmit != 0 && now-d.lastFleetEmit < 500 {
 		if !d.fleetEmitPending {
 			d.fleetEmitPending = true
@@ -130,7 +132,11 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 				d.fleetEmitPending = false
 				return
 			}
-			d.after(stop, delay, func() {
+			schedule := d.after
+			if d.afterFunc != nil {
+				schedule = d.afterFunc
+			}
+			schedule(stop, delay, func() {
 				d.fleetEmitPending = false
 				d.emitFleetUpdate()
 			})
@@ -150,7 +156,7 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 }
 
 func (d *IngestionDaemon) warnThrottled(key, message string) {
-	now := float64(nowMs())
+	now := d.nowMsF()
 	if now-d.lastWarnAt[key] < 5*60*1000 {
 		return
 	}

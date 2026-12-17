@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newTestBridgeWithWorker(t *testing.T) (*WorkerBridge, *Worker) {
@@ -446,6 +450,512 @@ func TestBridgeHistoryQueryFailureAndSuccessModes(t *testing.T) {
 		_, err = b.historyQuery(context.Background(), "failOp", O(), 1000)
 		if err == nil || err.Error() != "DB request failed" {
 			t.Fatalf("expected 'DB request failed', got %v", err)
+		}
+	})
+}
+
+func newStoppedTimer() *time.Timer {
+	tm := time.NewTimer(time.Hour)
+	tm.Stop()
+	return tm
+}
+
+func newLifecycleTestBridge(t *testing.T) *WorkerBridge {
+	t.Helper()
+	t.Setenv("REPORTS_DIR", t.TempDir())
+	srvWorld := newWorld("test-server-lifecycle")
+	reports := newReportCache(srvWorld)
+	b := newWorkerBridge(srvWorld, reports)
+	t.Cleanup(func() {
+		srvWorld.mu.Lock()
+		b.isShuttingDown = true
+		if b.restartTimer != nil {
+			b.restartTimer.Stop()
+			b.restartTimer = nil
+		}
+		if b.stabilityTimer != nil {
+			b.stabilityTimer.Stop()
+			b.stabilityTimer = nil
+		}
+		b.stopHeartbeat()
+		b.mu.Lock()
+		w := b.worker
+		b.worker = nil
+		b.mu.Unlock()
+		srvWorld.mu.Unlock()
+		if w != nil {
+			w.exit()
+		}
+		b.outbox.close()
+		<-b.consumeDone
+	})
+	return b
+}
+
+func TestBridgeRestartBackoffAndScheduleRestart(t *testing.T) {
+	t.Run("restartBackoffMs computes exact exponential progression and 15000ms cap", func(t *testing.T) {
+		cases := []struct {
+			consecutive float64
+			wantMs      float64
+		}{
+			{0, 1000},
+			{1, 1000},
+			{2, 2000},
+			{3, 4000},
+			{4, 8000},
+			{5, 15000},
+			{6, 15000},
+		}
+		for _, tc := range cases {
+			if got := restartBackoffMs(tc.consecutive); got != tc.wantMs {
+				t.Fatalf("restartBackoffMs(%v) = %v, want %v", tc.consecutive, got, tc.wantMs)
+			}
+		}
+	})
+
+	t.Run("scheduleRestart guards, deduplicates, tracks backoff, and spawns worker", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		var mu sync.Mutex
+		var delays []time.Duration
+		var callbacks []func()
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			mu.Lock()
+			delays = append(delays, d)
+			callbacks = append(callbacks, fn)
+			mu.Unlock()
+			return newStoppedTimer()
+		}
+		var booted []*Worker
+		b.bootWorkerFn = func(k *Worker) {
+			mu.Lock()
+			booted = append(booted, k)
+			mu.Unlock()
+		}
+
+		// Shutdown guard suppresses scheduling.
+		b.s.mu.Lock()
+		b.isShuttingDown = true
+		b.scheduleRestart("shutting down")
+		b.isShuttingDown = false
+		b.s.mu.Unlock()
+		if len(delays) != 0 {
+			t.Fatalf("expected 0 scheduled restarts during shutdown, got %d", len(delays))
+		}
+
+		// Consecutive restarts 1..6 produce 1000ms, 2000ms, 4000ms, 8000ms, 15000ms, 15000ms.
+		want := []time.Duration{
+			1000 * time.Millisecond,
+			2000 * time.Millisecond,
+			4000 * time.Millisecond,
+			8000 * time.Millisecond,
+			15000 * time.Millisecond,
+			15000 * time.Millisecond,
+		}
+		for i, wantDelay := range want {
+			b.s.mu.Lock()
+			b.consecutiveRestarts = float64(i + 1)
+			b.restarts = float64(i + 1)
+			b.scheduleRestart("crash")
+			// Duplicate call while timer is armed must be suppressed.
+			b.scheduleRestart("duplicate")
+			b.restartTimer = nil
+			b.s.mu.Unlock()
+			if delays[i] != wantDelay {
+				t.Fatalf("attempt %d: got delay %v, want %v", i+1, delays[i], wantDelay)
+			}
+		}
+		if len(delays) != len(want) {
+			t.Fatalf("expected %d scheduled timers (duplicates suppressed), got %d", len(want), len(delays))
+		}
+
+		// Invoking the restart callback spawns a new worker via bootWorkerFn.
+		b.s.mu.Lock()
+		b.consecutiveRestarts = 1
+		b.scheduleRestart("respawn")
+		b.s.mu.Unlock()
+		mu.Lock()
+		cb := callbacks[len(callbacks)-1]
+		mu.Unlock()
+		cb()
+
+		if !b.isRunning() {
+			t.Fatal("expected restart callback to spawn a worker")
+		}
+		mu.Lock()
+		bootCount := len(booted)
+		var spawned *Worker
+		if bootCount > 0 {
+			spawned = booted[bootCount-1]
+		}
+		mu.Unlock()
+		if bootCount != 1 || spawned == nil {
+			t.Fatalf("expected 1 booted worker, got %d", bootCount)
+		}
+		if b.restartTimer != nil {
+			t.Fatal("expected restartTimer cleared when callback ran")
+		}
+
+		// If shutting down when callback fires, spawnWorker is skipped.
+		b.s.mu.Lock()
+		b.mu.Lock()
+		b.worker = nil
+		b.mu.Unlock()
+		b.scheduleRestart("pre-shutdown")
+		b.isShuttingDown = true
+		b.s.mu.Unlock()
+		mu.Lock()
+		cb2 := callbacks[len(callbacks)-1]
+		mu.Unlock()
+		cb2()
+		if b.isRunning() {
+			t.Fatal("expected restart callback to skip spawnWorker when shutting down")
+		}
+		spawned.exit()
+	})
+}
+
+func TestBridgeHandleWorkerExit(t *testing.T) {
+	t.Run("stale worker exit is ignored without failing active pending queries", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		active := newWorker(nil)
+		stale := newWorker(nil)
+		b.mu.Lock()
+		b.worker = active
+		pendingCh := make(chan dbResult, 1)
+		b.pending[1] = pendingCh
+		b.mu.Unlock()
+		b.isHealthy = true
+
+		b.s.mu.Lock()
+		b.handleWorkerExit(stale)
+		b.s.mu.Unlock()
+
+		if !b.isRunning() || !b.isHealthy || b.restarts != 0 {
+			t.Fatalf("expected stale worker exit ignored, got running=%v healthy=%v restarts=%v",
+				b.isRunning(), b.isHealthy, b.restarts)
+		}
+		select {
+		case r := <-pendingCh:
+			t.Fatalf("did not expect pending query failed on stale worker exit, got %+v", r)
+		default:
+		}
+	})
+
+	t.Run("unexpected exit fails pending queries, stops stabilityTimer, and schedules restart", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		k := newWorker(nil)
+		b.mu.Lock()
+		b.worker = k
+		pendingCh := make(chan dbResult, 1)
+		b.pending[7] = pendingCh
+		b.mu.Unlock()
+		b.isHealthy = true
+		b.workerPid = 1234.0
+		b.pendingReplacement = true
+		b.pendingReplacementSince = 999.0
+		b.stabilityTimer = newStoppedTimer()
+
+		var scheduledDelay time.Duration
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			scheduledDelay = d
+			return newStoppedTimer()
+		}
+		statusCalls := 0
+		b.onStatusChange(func() { statusCalls++ })
+
+		b.s.mu.Lock()
+		b.handleWorkerExit(k)
+		b.s.mu.Unlock()
+
+		if b.isRunning() || b.isHealthy || b.workerPid != nil || b.pendingReplacement || b.pendingReplacementSince != 0 {
+			t.Fatalf("unexpected bridge state after exit: running=%v healthy=%v pid=%v pendingRepl=%v",
+				b.isRunning(), b.isHealthy, b.workerPid, b.pendingReplacement)
+		}
+		if b.stabilityTimer != nil {
+			t.Fatal("expected stabilityTimer cleared on worker exit")
+		}
+		if b.restarts != 1 || b.consecutiveRestarts != 1 || statusCalls != 1 {
+			t.Fatalf("expected restarts=1 consecutive=1 statusCalls=1, got %v %v %d",
+				b.restarts, b.consecutiveRestarts, statusCalls)
+		}
+		if scheduledDelay != 1000*time.Millisecond {
+			t.Fatalf("expected 1000ms restart backoff, got %v", scheduledDelay)
+		}
+		select {
+		case r := <-pendingCh:
+			if r.err == nil || !strings.Contains(r.err.Error(), "Worker exited before DB response") {
+				t.Fatalf("unexpected pending error: %v", r.err)
+			}
+		default:
+			t.Fatal("expected pending DB query failed on worker exit")
+		}
+	})
+
+	t.Run("clean shutdown exit does not increment restarts or schedule restart", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		k := newWorker(nil)
+		b.mu.Lock()
+		b.worker = k
+		b.mu.Unlock()
+		b.isShuttingDown = true
+		scheduled := false
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			scheduled = true
+			return newStoppedTimer()
+		}
+		statusCalls := 0
+		b.onStatusChange(func() { statusCalls++ })
+
+		b.s.mu.Lock()
+		b.handleWorkerExit(k)
+		b.s.mu.Unlock()
+
+		if b.restarts != 0 || b.consecutiveRestarts != 0 || scheduled || statusCalls != 1 {
+			t.Fatalf("unexpected clean shutdown exit state: restarts=%v consecutive=%v scheduled=%v statusCalls=%d",
+				b.restarts, b.consecutiveRestarts, scheduled, statusCalls)
+		}
+	})
+}
+
+func TestBridgeStartAndSpawnWorkerLifecycle(t *testing.T) {
+	b := newLifecycleTestBridge(t)
+	var mu sync.Mutex
+	var stabilityDelay time.Duration
+	var stabilityCB func()
+	b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+		mu.Lock()
+		stabilityDelay = d
+		stabilityCB = fn
+		mu.Unlock()
+		return newStoppedTimer()
+	}
+	var bootedWorker *Worker
+	bootCalls := 0
+	b.bootWorkerFn = func(k *Worker) {
+		mu.Lock()
+		bootedWorker = k
+		bootCalls++
+		mu.Unlock()
+	}
+
+	// Start spawns worker and starts heartbeat.
+	b.s.mu.Lock()
+	b.consecutiveRestarts = 3
+	b.stabilityTimer = newStoppedTimer()
+	b.start()
+	// Second start while running is a no-op.
+	b.start()
+	// spawnWorker while running is also a no-op.
+	b.spawnWorker()
+	b.s.mu.Unlock()
+
+	if !b.isRunning() || bootCalls != 1 || bootedWorker == nil {
+		t.Fatalf("expected 1 spawned worker, got running=%v bootCalls=%d", b.isRunning(), bootCalls)
+	}
+	if stabilityDelay != 30*time.Second || stabilityCB == nil {
+		t.Fatalf("expected 30s stabilityTimer, got delay=%v cb=%v", stabilityDelay, stabilityCB != nil)
+	}
+
+	// Worker out callback tags sender and delivers WORKER_READY through consume().
+	readyCh := make(chan struct{}, 1)
+	b.onStatusChange(func() {
+		if b.receivedReady && b.isHealthy {
+			select {
+			case readyCh <- struct{}{}:
+			default:
+			}
+		}
+	})
+	bootedWorker.sendToMaster("WORKER_READY", O("pid", 5150.0))
+	select {
+	case <-readyCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for WORKER_READY via spawned worker out callback")
+	}
+
+	// stabilityTimer callback resets consecutiveRestarts when healthy and alive.
+	stabilityCB()
+	b.s.mu.Lock()
+	gotConsecutive := b.consecutiveRestarts
+	b.s.mu.Unlock()
+	if gotConsecutive != 0 {
+		t.Fatalf("expected stabilityTimer to reset consecutiveRestarts to 0, got %v", gotConsecutive)
+	}
+
+	// Exiting the worker triggers the exit watcher goroutine -> handleWorkerExit.
+	exitedCh := make(chan struct{}, 1)
+	b.onStatusChange(func() {
+		if !b.isRunning() {
+			select {
+			case exitedCh <- struct{}{}:
+			default:
+			}
+		}
+	})
+	b.s.mu.Lock()
+	b.isShuttingDown = true
+	b.s.mu.Unlock()
+	bootedWorker.exit()
+	select {
+	case <-exitedCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for spawned worker exit watcher")
+	}
+}
+
+func TestBridgeLifecycleEdgeCases(t *testing.T) {
+	t.Run("startHeartbeat default intervals, watchdog nil guard, send nil guard, resolve unknown ID", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		b.pingInterval = 0
+		b.watchdogInterval = 0
+
+		b.s.mu.Lock()
+		b.startHeartbeat()
+		b.watchdog() // nil worker guard
+		b.s.mu.Unlock()
+
+		if b.send("PING") {
+			t.Fatal("expected send to return false when worker is nil")
+		}
+		// Unknown request ID is a no-op.
+		b.resolve(serverMsg{requestID: 99999, ok: true, result: O()})
+
+		b.s.mu.Lock()
+		b.stopHeartbeat()
+		b.s.mu.Unlock()
+	})
+
+	t.Run("historyQuery nil context and cancellation/timeout race branches", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		k := newWorker(nil)
+		b.mu.Lock()
+		b.worker = k
+		b.mu.Unlock()
+
+		// Nil context falls back to context.Background().
+		go func() {
+			if msg, ok := k.inbox.pop(); ok {
+				b.resolve(serverMsg{requestID: msg.requestID, ok: true, result: O("nilCtx", true)})
+			}
+		}()
+		res, err := b.historyQuery(nil, "nilCtxOp", O(), 1000)
+		if err != nil {
+			t.Fatalf("historyQuery(nil, ...) error: %v", err)
+		}
+		if o, _ := res.(*Obj); o == nil || !o.Bool("nilCtx") {
+			t.Fatalf("unexpected nilCtx result: %#v", res)
+		}
+
+		// Cancel race: pending entry already claimed before ctx.Done() acquires b.mu.
+		ctx, cancel := context.WithCancel(context.Background())
+		var claimedCh chan dbResult
+		claimed := make(chan struct{})
+		go func() {
+			msg, ok := k.inbox.pop()
+			if !ok {
+				return
+			}
+			b.mu.Lock()
+			claimedCh = b.pending[msg.requestID]
+			delete(b.pending, msg.requestID)
+			b.mu.Unlock()
+			cancel()
+			close(claimed)
+			// Deliver the result after cancel triggered the race branch.
+			claimedCh <- dbResult{val: O("racedCancel", true)}
+		}()
+		res, err = b.historyQuery(ctx, "raceCancelOp", O(), 1000)
+		<-claimed
+		if err != nil {
+			t.Fatalf("expected raced cancel response to succeed, got err=%v", err)
+		}
+		if o, _ := res.(*Obj); o == nil || !o.Bool("racedCancel") {
+			t.Fatalf("unexpected racedCancel result: %#v", res)
+		}
+
+		// Timeout race: pending entry already claimed before timer fires.
+		claimed2 := make(chan struct{})
+		go func() {
+			msg, ok := k.inbox.pop()
+			if !ok {
+				return
+			}
+			b.mu.Lock()
+			ch := b.pending[msg.requestID]
+			delete(b.pending, msg.requestID)
+			b.mu.Unlock()
+			time.Sleep(8 * time.Millisecond)
+			ch <- dbResult{val: O("racedTimeout", true)}
+			close(claimed2)
+		}()
+		res, err = b.historyQuery(context.Background(), "raceTimeoutOp", O(), 2)
+		<-claimed2
+		if err != nil {
+			t.Fatalf("expected raced timeout response to succeed, got err=%v", err)
+		}
+		if o, _ := res.(*Obj); o == nil || !o.Bool("racedTimeout") {
+			t.Fatalf("unexpected racedTimeout result: %#v", res)
+		}
+	})
+
+	t.Run("shutdown idempotency, stabilityTimer stop, timeout inbox close, and pending query failure", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		k := newWorker(nil)
+		pendingCh := make(chan dbResult, 1)
+		b.mu.Lock()
+		b.worker = k
+		b.pending[42] = pendingCh
+		b.mu.Unlock()
+		b.stabilityTimer = newStoppedTimer()
+		b.restartTimer = newStoppedTimer()
+
+		var statusCalls atomic.Int32
+		b.onStatusChange(func() { statusCalls.Add(1) })
+
+		b.s.mu.Lock()
+		b.shutdown(5 * time.Millisecond)
+		afterFirst := statusCalls.Load()
+		// Second shutdown is idempotent.
+		b.shutdown(5 * time.Millisecond)
+		b.s.mu.Unlock()
+
+		if statusCalls.Load() != afterFirst {
+			t.Fatalf("expected second shutdown to be a no-op, statusCalls went %d -> %d", afterFirst, statusCalls.Load())
+		}
+		if b.stabilityTimer != nil || b.restartTimer != nil {
+			t.Fatal("expected stabilityTimer and restartTimer cleared on shutdown")
+		}
+		if k.inbox.push(workerMsg{typ: "PING"}) {
+			t.Fatal("expected worker inbox closed after shutdown timeout")
+		}
+		select {
+		case r := <-pendingCh:
+			if r.err == nil || r.err.Error() != "Server shutting down" {
+				t.Fatalf("expected 'Server shutting down', got %v", r.err)
+			}
+		default:
+			t.Fatal("expected pending DB query failed during shutdown")
+		}
+		<-b.consumeDone
+	})
+
+	t.Run("getStatus uptime and pid fallbacks", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		b.startedAt = float64(nowMs()) - 5_000
+
+		stStopped := b.getStatus()
+		if stStopped.Get("pid") != nil || stStopped.Bool("isRunning") || stStopped.Num("uptime") < 4 {
+			t.Fatalf("unexpected stopped getStatus: %s", toJSON(stStopped))
+		}
+
+		k := newWorker(nil)
+		b.mu.Lock()
+		b.worker = k
+		b.mu.Unlock()
+		b.workerPid = nil
+		stRunning := b.getStatus()
+		if stRunning.Num("pid") != float64(os.Getpid()) || !stRunning.Bool("isRunning") {
+			t.Fatalf("unexpected running getStatus: %s", toJSON(stRunning))
 		}
 	})
 }

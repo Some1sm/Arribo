@@ -191,30 +191,32 @@ type serverMsg struct {
 }
 
 type Worker struct {
-	w           *World
-	db          *HistoryDB
-	reports     *ReportCache
-	registry    *TrackerRegistry
-	daemon      *IngestionDaemon
-	stopRt      func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
-	stopMov     func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
-	stopSag     func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
-	stopAmbV    func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
-	stopGir     func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
-	stopLleida  func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopMovNap  func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopReus    func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
-	stopFgcMeta func()          // stops the FGC Open Data station ridership sync
-	stopBusG    func()          // flushes and stops the multi-operator bus gap store
-	stopLiveD   func()          // flushes persisted non-SQLite live delay samples
-	pollersMu   sync.Mutex      // guards poller stop handles for safe teardown/replacement
-	railTT      *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
-	inbox       *msgQueue[workerMsg]
-	out         func(serverMsg)
-	born        time.Time
-	exited      chan struct{}
-	exitOnce    sync.Once
-	handlerWG   sync.WaitGroup
+	w                   *World
+	db                  *HistoryDB
+	reports             *ReportCache
+	registry            *TrackerRegistry
+	daemon              *IngestionDaemon
+	stopRt              func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
+	stopMov             func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
+	stopSag             func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
+	stopAmbV            func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
+	stopGir             func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
+	stopLleida          func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
+	stopMovNap          func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
+	stopReus            func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
+	stopFgcMeta         func()          // stops the FGC Open Data station ridership sync
+	stopBusG            func()          // flushes and stops the multi-operator bus gap store
+	stopLiveD           func()          // flushes persisted non-SQLite live delay samples
+	pollersMu           sync.Mutex      // guards poller stop handles for safe teardown/replacement
+	railTT              *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
+	inbox               *msgQueue[workerMsg]
+	out                 func(serverMsg)
+	born                time.Time
+	exited              chan struct{}
+	exitOnce            sync.Once
+	handlerWG           sync.WaitGroup
+	pollerStopTimeout   time.Duration
+	handlerDrainTimeout time.Duration
 }
 
 func newWorker(out func(serverMsg)) *Worker {
@@ -467,8 +469,14 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		k.inbox.close()
-		const pollerStopTimeout = 5 * time.Second
-		const handlerDrainTimeout = 4 * time.Second
+		pollerStopTimeout := k.pollerStopTimeout
+		if pollerStopTimeout <= 0 {
+			pollerStopTimeout = 5 * time.Second
+		}
+		handlerDrainTimeout := k.handlerDrainTimeout
+		if handlerDrainTimeout <= 0 {
+			handlerDrainTimeout = 4 * time.Second
+		}
 		stopDone := k.stopPollers()
 		k.w.await(func() {
 			t := time.NewTimer(pollerStopTimeout)
