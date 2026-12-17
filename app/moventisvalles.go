@@ -3,7 +3,7 @@ package main
 // Vallès Occidental Sarbus (moventis_valles) and Lleida interurban (120, 121,
 // 122, 401 merged into moventis_lleida) via moventis.es GetTrayectos (20-hour
 // disk cache) + GetTiemposParada on-demand stop boards (60 s cache) + bounded
-// greedy set-cover hub polling (<= 8 interchange hubs combined, interleaved
+// greedy set-cover hub polling (<= 12 interchange hubs combined, interleaved
 // into startMovNapLivePoller).
 //
 // Opt-in with ARRIBO_MOVENTIS_VALLES=1. All moventis.es requests go through
@@ -33,8 +33,8 @@ import (
 
 const (
 	movVallesAgencyID         = "moventis_valles"
-	movVallesAttribution      = "Moventis Sarbus (Vallès Occidental i Sant Cugat) · Previsions en temps real (font no oficial)"
-	movVallesMaxHubs          = 10
+	movVallesAttribution      = "Moventis Sarbus (Vallès Occidental, Sant Cugat i Cerdanyola) · Previsions en temps real (font no oficial)"
+	movVallesMaxHubs          = 12
 	movLleidaInterurbanMaxHub = 2
 )
 
@@ -45,9 +45,11 @@ var movVallesOperator = operatorInfo{
 }
 
 // movVallesSeedLines lists the Vallès Occidental Sarbus interurban routes
-// (Moventis Zones 7/8 and 8/5 plus Barberà LB1 and Polígon Sant Joan SJ) and
+// (Moventis Zones 7/8 and 8/5 plus Barberà LB1 and Polígon Sant Joan SJ),
 // the 15 regular Sant Cugat del Vallès urban bus lines (Zone 8/3, verified
-// live real:"S" predictions via GetTiemposParada). Valldoreix (Zone 8/8,
+// live real:"S" predictions via GetTiemposParada), and the 5 Cerdanyola del
+// Vallès urban bus lines (Zone 8/1, CV1-CV5, IDs 718-722, verified live
+// real:"S" predictions via GetTiemposParada). Valldoreix (Zone 8/8,
 // verified idLinea:"N" / no live SAE) and Sant Cugat TAD demand-responsive
 // services are excluded.
 var movVallesSeedLines = []movLine{
@@ -106,6 +108,12 @@ var movVallesSeedLines = []movLine{
 	{ID: 296, Code: "L11", Name: "SANT CUGAT: MIRA-SOL - TURÓ DE CAN MATES", Color: "#088C00", TextColor: "#FFFFFF"},
 	{ID: 362, Code: "R9", Name: "SANT CUGAT: RBLA. CELLER - LA GUINARDERA", Color: "#0BA5BA", TextColor: "#FFFFFF"},
 	{ID: 375, Code: "PR", Name: "SANT CUGAT: LLANÇADORA ROQUETES CENTRE", Color: "#FF0E23", TextColor: "#FFFFFF"},
+	// Cerdanyola del Vallès urban bus (Zone 8/1, live real:"S" via GetTiemposParada)
+	{ID: 719, Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL", Color: "#107E00", TextColor: "#FFFFFF"},
+	{ID: 720, Code: "CV2", Name: "CERDANYOLA: FARIGOLA - BELLATERRA (PL. GRECO)", Color: "#F7000C", TextColor: "#FFFFFF"},
+	{ID: 722, Code: "CV3", Name: "CERDANYOLA: CAP CANALETES - RENFE CERDANYOLA UNIVERSITAT", Color: "#9A008D", TextColor: "#FFFFFF"},
+	{ID: 721, Code: "CV4", Name: "CERDANYOLA: FARIGOLA - CAN CERDÀ", Color: "#FF8D0C", TextColor: "#000000"},
+	{ID: 718, Code: "CV5", Name: "CERDANYOLA: FGC BELLATERRA - PARC DE L'ALBA - PARC TECNOLÒGIC", Color: "#FF5EFF", TextColor: "#000000"},
 }
 
 // movLleidaInterurbanSeedLines lists the 4 Lleida interurban lines served by
@@ -724,7 +732,7 @@ func runMovVallesStaticSync(ctx context.Context) {
 }
 
 // movPickVallesLleidaHubs selects a bounded greedy set-cover of at most
-// maxHubs (8) interchange hubs across Vallès Sarbus and the 4 Lleida
+// maxHubs (12) interchange hubs across Vallès Sarbus and the 4 Lleida
 // interurban lines combined. Up to movLleidaInterurbanMaxHub (2) hubs are
 // allocated to Lleida interurban so its 4 lines are not starved by Vallès,
 // and the remaining budget goes to Vallès Sarbus.

@@ -304,9 +304,20 @@ func TestMoventisVallesAndLleidaCatalogCacheAndDedup(t *testing.T) {
 	if len(movLleidaInterurbanSeedLines) != 4 {
 		t.Fatalf("expected 4 Lleida interurban seed lines, got %d", len(movLleidaInterurbanSeedLines))
 	}
-	// Verify Sant Cugat live urban lines (Zone 8/3) are included, while
+	// Verify Sant Cugat live urban lines (Zone 8/3) and Cerdanyola del Vallès
+	// urban lines (Zone 8/1, CV1-CV5, IDs 718-722) are included, while
 	// Valldoreix (Zone 8/8, no live SAE) and Sant Cugat TAD remain excluded.
 	var hasSantCugatL1, hasSantCugatL8 bool
+	wantCerdanyola := map[int]struct {
+		code, color, textColor string
+	}{
+		719: {"CV1", "#107E00", "#FFFFFF"},
+		720: {"CV2", "#F7000C", "#FFFFFF"},
+		722: {"CV3", "#9A008D", "#FFFFFF"},
+		721: {"CV4", "#FF8D0C", "#000000"},
+		718: {"CV5", "#FF5EFF", "#000000"},
+	}
+	seenCerdanyola := map[int]bool{}
 	for _, l := range movVallesSeedLines {
 		if l.ID == 24 && l.Code == "L1" {
 			hasSantCugatL1 = true
@@ -314,12 +325,30 @@ func TestMoventisVallesAndLleidaCatalogCacheAndDedup(t *testing.T) {
 		if l.ID == 183 && l.Code == "L8" {
 			hasSantCugatL8 = true
 		}
+		if want, ok := wantCerdanyola[l.ID]; ok {
+			seenCerdanyola[l.ID] = true
+			if l.Code != want.code || l.Color != want.color || l.TextColor != want.textColor {
+				t.Fatalf("unexpected Cerdanyola seed line %d: got %+v want %+v", l.ID, l, want)
+			}
+			if !strings.HasPrefix(l.Name, "CERDANYOLA: ") {
+				t.Fatalf("expected CERDANYOLA: prefix on %s (%d), got %q", l.Code, l.ID, l.Name)
+			}
+			if l.Name != strings.TrimSpace(l.Name) || strings.Contains(l.Name, "\t") {
+				t.Fatalf("expected trimmed name without tabs on %s (%d), got %q", l.Code, l.ID, l.Name)
+			}
+		}
 		if strings.HasPrefix(l.Code, "Línia V") || strings.HasPrefix(l.Code, "TAD ") {
 			t.Fatalf("unexpected non-live/TAD line in movVallesSeedLines: %+v", l)
 		}
 	}
 	if !hasSantCugatL1 || !hasSantCugatL8 {
 		t.Fatalf("expected Sant Cugat urban lines L1 (24) and L8 (183) in movVallesSeedLines")
+	}
+	if len(seenCerdanyola) != len(wantCerdanyola) {
+		t.Fatalf("expected all %d Cerdanyola urban lines (718-722) in movVallesSeedLines, got %d", len(wantCerdanyola), len(seenCerdanyola))
+	}
+	if !strings.Contains(movVallesAttribution, "Cerdanyola") || !strings.Contains(movVallesAttribution, "font no oficial") {
+		t.Fatalf("expected movVallesAttribution to mention Cerdanyola and font no oficial, got %q", movVallesAttribution)
 	}
 
 	now := time.Now()
@@ -574,6 +603,9 @@ func TestMovPickVallesLleidaHubsBounded(t *testing.T) {
 		t.Fatalf("expected lleidaPickHubStops to select only urban hub LU2, got %+v", urbanHubs)
 	}
 
+	if movVallesMaxHubs != 12 {
+		t.Fatalf("expected movVallesMaxHubs=12, got %d", movVallesMaxHubs)
+	}
 	hubs := movPickVallesLleidaHubs(vallesOp, lleidaOp, movVallesMaxHubs)
 	if len(hubs) == 0 || len(hubs) > movVallesMaxHubs {
 		t.Fatalf("expected 1..%d combined Vallès+Lleida hubs, got %d", movVallesMaxHubs, len(hubs))
@@ -1450,10 +1482,12 @@ func TestBuildRailLineScheduleMoventisVallesAndLleidaDelegation(t *testing.T) {
 		Lines: []rtRoute{
 			{Code: "e1", Name: "BARCELONA - SABADELL"},
 			{Code: "L1", Name: "SANT CUGAT L1"},
+			{Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1": {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12839", Lat: 41.430, Lon: 2.183}, {ID: "12840", Lat: 41.546, Lon: 2.108}}}}},
-			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Lat: 41.473, Lon: 2.086}}}}},
+			"e1":  {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12839", Lat: 41.430, Lon: 2.183}, {ID: "12840", Lat: 41.546, Lon: 2.108}}}}},
+			"L1":  {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Lat: 41.473, Lon: 2.086}}}}},
+			"CV1": {Code: "CV1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "27358", Lat: 41.491, Lon: 2.141}}}}},
 		},
 	}
 
@@ -1481,6 +1515,10 @@ func TestBuildRailLineScheduleMoventisVallesAndLleidaDelegation(t *testing.T) {
 	// Sant Cugat urban line without gencat_bus counterpart must return nil (HTTP 404).
 	if l1Sched := buildRailLineSchedule(context.Background(), movVallesOperator, vallesOp, "L1", "", wed); l1Sched != nil {
 		t.Fatalf("expected nil schedule for unmatched Sant Cugat L1, got %s", toJSON(l1Sched))
+	}
+	// Cerdanyola urban line without gencat_bus counterpart must return nil (HTTP 404).
+	if cv1Sched := buildRailLineSchedule(context.Background(), movVallesOperator, vallesOp, "CV1", "", wed); cv1Sched != nil {
+		t.Fatalf("expected nil schedule for unmatched Cerdanyola CV1, got %s", toJSON(cv1Sched))
 	}
 
 	lleidaOp := &rtCatalogOp{
@@ -1640,10 +1678,12 @@ func TestRailDeparturesMoventisVallesAndLleidaNever500(t *testing.T) {
 		Lines: []rtRoute{
 			{RouteIDs: []string{"297"}, Code: "e1", Name: "BARCELONA - SABADELL"},
 			{RouteIDs: []string{"24"}, Code: "L1", Name: "SANT CUGAT L1"},
+			{RouteIDs: []string{"719"}, Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1": {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12964", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080}}}}},
-			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860}}}}},
+			"e1":  {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12964", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080}}}}},
+			"L1":  {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860}}}}},
+			"CV1": {Code: "CV1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "27358", Name: "Pl. Marconi", Lat: 41.4912, Lon: 2.1407}}}}},
 		},
 	}
 	lleidaOp := &rtCatalogOp{
@@ -1728,6 +1768,14 @@ func TestRailDeparturesMoventisVallesAndLleidaNever500(t *testing.T) {
 		}
 		if !strings.Contains(string(resSantCugat.body), `"departures":[]`) {
 			t.Fatalf("expected empty departures for Sant Cugat L1, got %s", string(resSantCugat.body))
+		}
+
+		resCerdanyola := callDepartures(s, movVallesOperator, vallesOp, "CV1", "27358")
+		if resCerdanyola.status != 0 && resCerdanyola.status != 200 {
+			t.Fatalf("expected HTTP 200 for unmatched Cerdanyola CV1, got %d (%s)", resCerdanyola.status, string(resCerdanyola.body))
+		}
+		if !strings.Contains(string(resCerdanyola.body), `"departures":[]`) || !strings.Contains(string(resCerdanyola.body), movVallesAttribution) {
+			t.Fatalf("expected empty departures with movVallesAttribution for Cerdanyola CV1, got %s", string(resCerdanyola.body))
 		}
 
 		res120 := callDepartures(s, lleidaOperator, lleidaOp, "120", "55001")
@@ -2429,5 +2477,158 @@ func BenchmarkGcFitWithSlack(b *testing.B) {
 		if len(along) != len(stops) || len(off) != len(stops) || len(cum) != len(shape) {
 			b.Fatalf("unexpected fit lengths")
 		}
+	}
+}
+
+func TestMoventisVallesCerdanyolaHubsProvenanceAndRealN(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "1")
+	now := time.Now()
+
+	// Build a Vallès catalog with 8 interurban/Sant Cugat hubs (1..8) plus the
+	// 5 Cerdanyola urban lines sharing 27358 (Pl. Marconi: CV1-CV4) and 27391
+	// (Pl. Europa: CV1, CV5). With 10 Vallès slots (movVallesMaxHubs=12 minus
+	// 2 Lleida interurban hubs), movNapPickHubStops must select both Cerdanyola
+	// hubs without starving the 8 existing Vallès/Sant Cugat hubs.
+	vallesOp := &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Mode:     "bus",
+		Profiles: map[string]*rtLineProfile{},
+	}
+	addLine := func(movID int, code, name string, stops []rtLineStop) {
+		vallesOp.Lines = append(vallesOp.Lines, rtRoute{
+			RouteIDs: []string{strconv.Itoa(movID)},
+			Code:     code,
+			Name:     name,
+		})
+		vallesOp.Profiles[code] = &rtLineProfile{
+			Code:       code,
+			Directions: []rtLineDirection{{DirectionID: 0, Headsign: name, Stops: stops}},
+		}
+	}
+	// 8 Vallès interurban + Sant Cugat hubs (each covering 3 lines -> 24 lines).
+	for h := 0; h < 8; h++ {
+		hubID := fmt.Sprintf("VH_%d", h)
+		for j := 0; j < 3; j++ {
+			idx := h*3 + j
+			code := fmt.Sprintf("V%d", idx+1)
+			addLine(2000+idx, code, "Vallès "+code, []rtLineStop{
+				{ID: "S_" + code, Lat: 41.50, Lon: 2.10},
+				{ID: hubID, Name: "Hub " + hubID, Lat: 41.52, Lon: 2.11},
+				{ID: "E_" + code, Lat: 41.54, Lon: 2.12},
+			})
+		}
+	}
+	// 5 Cerdanyola urban lines: CV1-CV4 share 27358 (Pl. Marconi), CV1 & CV5 share 27391 (Pl. Europa).
+	addLine(719, "CV1", "CERDANYOLA: CAP CANALETES - CAN COLL", []rtLineStop{
+		{ID: "27301", Name: "CAP Canaletes", Lat: 41.486, Lon: 2.144},
+		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
+		{ID: "27391", Name: "Pl. Europa", Lat: 41.495, Lon: 2.135},
+		{ID: "27399", Name: "Can Coll", Lat: 41.471, Lon: 2.129},
+	})
+	addLine(720, "CV2", "CERDANYOLA: FARIGOLA - BELLATERRA (PL. GRECO)", []rtLineStop{
+		{ID: "27302", Name: "La Farigola", Lat: 41.490, Lon: 2.149},
+		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
+		{ID: "27398", Name: "Bellaterra", Lat: 41.501, Lon: 2.091},
+	})
+	addLine(722, "CV3", "CERDANYOLA: CAP CANALETES - RENFE CERDANYOLA UNIVERSITAT", []rtLineStop{
+		{ID: "27301", Name: "CAP Canaletes", Lat: 41.486, Lon: 2.144},
+		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
+		{ID: "27397", Name: "Renfe Cerdanyola Universitat", Lat: 41.496, Lon: 2.114},
+	})
+	addLine(721, "CV4", "CERDANYOLA: FARIGOLA - CAN CERDÀ", []rtLineStop{
+		{ID: "27302", Name: "La Farigola", Lat: 41.490, Lon: 2.149},
+		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
+		{ID: "27396", Name: "Can Cerdà", Lat: 41.479, Lon: 2.132},
+	})
+	addLine(718, "CV5", "CERDANYOLA: FGC BELLATERRA - PARC DE L'ALBA - PARC TECNOLÒGIC", []rtLineStop{
+		{ID: "27305", Name: "FGC Bellaterra", Lat: 41.501, Lon: 2.091},
+		{ID: "27391", Name: "Pl. Europa", Lat: 41.495, Lon: 2.135},
+		{ID: "27395", Name: "Parc Tecnològic", Lat: 41.489, Lon: 2.126},
+	})
+
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{RouteIDs: []string{"178"}, Code: "120"},
+			{RouteIDs: []string{"181"}, Code: "401"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"120": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L2"}}}}},
+			"401": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L3"}, {ID: "LH_ALCARRAS"}, {ID: "L4"}}}}},
+		},
+	}
+
+	hubs := movPickVallesLleidaHubs(vallesOp, lleidaOp, movVallesMaxHubs)
+	if len(hubs) != 12 {
+		t.Fatalf("expected 12 combined hubs, got %d", len(hubs))
+	}
+	picked := map[string]bool{}
+	for _, h := range hubs {
+		picked[h.stopID] = true
+	}
+	if !picked["27358"] || !picked["27391"] {
+		t.Fatalf("expected both Cerdanyola hubs 27358 and 27391 to be selected, got %+v", hubs)
+	}
+	for h := 0; h < 8; h++ {
+		if !picked[fmt.Sprintf("VH_%d", h)] {
+			t.Fatalf("existing Vallès/Sant Cugat hub VH_%d was starved: %+v", h, hubs)
+		}
+	}
+
+	// Verify estimated CV1 vehicle provenance: isEstimated=true, isRealTime=false,
+	// unofficial=true, font no oficial attribution.
+	var cv1Route rtRoute
+	for _, r := range vallesOp.Lines {
+		if r.Code == "CV1" {
+			cv1Route = r
+			break
+		}
+	}
+	obs := map[string]movNapHubObs{
+		"27391": {stopID: "27391", at: now.Add(-10 * time.Second), arrivals: []movNapArrival{{MovLineID: 719, Headsign: "CAN COLL", EtaSec: 180, RealTime: true}}},
+	}
+	buses := movNapEstimateLineBuses(movNapLiveCfgs[movVallesAgencyID], cv1Route, 719, vallesOp.Profiles["CV1"], "both", obs, now)
+	if len(buses) != 1 {
+		t.Fatalf("expected 1 estimated CV1 bus, got %d", len(buses))
+	}
+	b := buses[0]
+	if b.Get("isEstimated") != true || b.Get("isRealTime") != false || b.Get("unofficial") != true || !strings.Contains(b.Str("attribution"), "font no oficial") {
+		t.Fatalf("unexpected CV1 estimated bus provenance: %s", toJSON(b))
+	}
+
+	// Verify real:"N" stop board on CV1 is retained as timetable / Horari.
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	rtCatalog.Store(movVallesAgencyID, vallesOp)
+	t.Cleanup(func() {
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+	})
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries["27358"] = movNapStopCacheEntry{
+		at:       now,
+		arrivals: []movNapArrival{{MovLineID: 719, Headsign: "CAN COLL", EtaSec: 480, RealTime: false}},
+	}
+	movNapStopCache.mu.Unlock()
+	t.Cleanup(func() {
+		movNapStopCache.mu.Lock()
+		delete(movNapStopCache.entries, "27358")
+		movNapStopCache.mu.Unlock()
+	})
+
+	out := movNapLiveDepartures(context.Background(), movVallesAgencyID, rtLineStop{ID: "27358", Name: "Pl. Marconi"}, "CV1", "0", now)
+	if out == nil {
+		t.Fatalf("expected non-nil real:N timetable response for CV1")
+	}
+	deps, _ := out.Get("departures").([]any)
+	if len(deps) != 1 {
+		t.Fatalf("expected 1 CV1 real:N departure, got %d", len(deps))
+	}
+	dep := deps[0].(*Obj)
+	if dep.Get("isRealTime") != false || dep.Get("isTheoretical") != true || dep.Str("delayBadgeText") != "Horari" {
+		t.Fatalf("unexpected CV1 real:N departure: %s", toJSON(dep))
 	}
 }
