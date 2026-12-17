@@ -7968,6 +7968,12 @@ class TransitApp {
       if (backdrop) backdrop.hidden = true;
       document.body?.classList?.remove('network-map-filter-open');
       btn.setAttribute('aria-expanded', 'false');
+      const mgr = window.TransitUtils?.ModalFocusManager;
+      if (mgr) {
+        mgr.close(menu, { fallbackFocus: btn });
+      } else {
+        btn.focus?.();
+      }
     };
     const openMenu = () => {
       menu.hidden = false;
@@ -7975,7 +7981,16 @@ class TransitApp {
       document.body?.classList?.add('network-map-filter-open');
       btn.setAttribute('aria-expanded', 'true');
       this.renderNetworkMapFilterBody();
-      searchInput?.focus();
+      const mgr = window.TransitUtils?.ModalFocusManager;
+      if (mgr) {
+        mgr.open(menu, {
+          initialFocus: searchInput,
+          fallbackFocus: btn,
+          onClose: closeMenu
+        });
+      } else {
+        searchInput?.focus();
+      }
     };
 
     if (!wrap.dataset.bound) {
@@ -8001,15 +8016,6 @@ class TransitApp {
         this.renderNetworkMapFilterBody();
       });
       menu.addEventListener('click', (e) => e.stopPropagation());
-      document.addEventListener('click', (e) => {
-        if (!menu.hidden && !wrap.contains(e.target)) closeMenu();
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !menu.hidden) {
-          closeMenu();
-          btn.focus();
-        }
-      });
       const handleFilterChange = (e) => {
         const input = e.target.closest('input[data-filter-kind]');
         if (!input) return;

@@ -283,37 +283,6 @@
                 <span data-i18n="netMap.filterBtn">Filtre</span>
                 <span class="network-map-filter-count" id="network-map-filter-count" hidden></span>
               </button>
-              <div class="network-map-filter-backdrop" id="network-map-filter-backdrop" hidden></div>
-              <div class="network-map-filter-menu" id="network-map-filter-menu" role="dialog" aria-modal="true" data-i18n-aria-label="netMap.filterTitle" aria-label="Filtres del mapa" hidden>
-                <div class="network-map-filter-head">
-                  <span class="network-map-filter-title" data-i18n="netMap.filterTitle">Filtres del mapa</span>
-                  <div class="network-map-filter-head-actions">
-                    <button type="button" class="btn btn-ghost btn-sm network-map-filter-reset" id="network-map-filter-reset" data-i18n="netMap.filterReset" hidden>Restablir</button>
-                    <button type="button" class="network-map-filter-close" id="network-map-filter-close" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
-                  </div>
-                </div>
-                <div class="network-map-filter-search-wrap">
-                  <input type="search" class="network-map-filter-search" id="network-map-filter-search" data-i18n-placeholder="netMap.filterSearchPlaceholder" placeholder="Cerca operadora o línia (ex. C-10, R1, FGC)..." autocomplete="off">
-                </div>
-                <div class="network-map-filter-body" id="network-map-filter-body">
-                  <div class="network-map-filter-section" id="network-map-filter-modes-section">
-                    <div class="network-map-filter-label" data-i18n="netMap.filterModes">Tipus de transport</div>
-                    <div class="network-map-filter-chips" id="network-map-filter-modes"></div>
-                  </div>
-                  <div class="network-map-filter-section" id="network-map-filter-ops-section">
-                    <div class="network-map-filter-label" data-i18n="netMap.filterOperators">Operadores</div>
-                    <div class="network-map-filter-list" id="network-map-filter-ops"></div>
-                  </div>
-                  <div class="network-map-filter-section" id="network-map-filter-lines-section" hidden>
-                    <div class="network-map-filter-label" data-i18n="netMap.filterLines">Línies</div>
-                    <div class="network-map-filter-list" id="network-map-filter-lines"></div>
-                  </div>
-                  <div class="network-map-filter-empty" id="network-map-filter-empty" data-i18n="netMap.filterEmpty" hidden>Cap coincidència</div>
-                </div>
-                <div class="network-map-filter-foot">
-                  <span class="network-map-filter-saved" data-i18n="netMap.filterSaved">Es desa en aquest dispositiu (cookies)</span>
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -1051,6 +1020,41 @@
       <button type="button" class="btn-primary btn-alarm-dismiss" id="btn-alarm-dismiss">
         <span data-i18n="alarm.dismiss">✓ D'acord, he arribat</span>
       </button>
+    </div>
+  </div>
+
+  <!-- Network Map Filter Modal -->
+  <div class="network-map-filter-modal" id="network-map-filter-modal">
+    <div class="network-map-filter-backdrop" id="network-map-filter-backdrop" hidden></div>
+    <div class="network-map-filter-menu" id="network-map-filter-menu" role="dialog" aria-modal="true" data-i18n-aria-label="netMap.filterTitle" aria-label="Filtres del mapa" hidden>
+      <div class="network-map-filter-head">
+        <span class="network-map-filter-title" data-i18n="netMap.filterTitle">Filtres del mapa</span>
+        <div class="network-map-filter-head-actions">
+          <button type="button" class="btn btn-ghost btn-sm network-map-filter-reset" id="network-map-filter-reset" data-i18n="netMap.filterReset" hidden>Restablir</button>
+          <button type="button" class="network-map-filter-close" id="network-map-filter-close" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
+        </div>
+      </div>
+      <div class="network-map-filter-search-wrap">
+        <input type="search" class="network-map-filter-search" id="network-map-filter-search" data-i18n-placeholder="netMap.filterSearchPlaceholder" placeholder="Cerca operadora o línia (ex. C-10, R1, FGC)..." autocomplete="off">
+      </div>
+      <div class="network-map-filter-body" id="network-map-filter-body">
+        <div class="network-map-filter-section" id="network-map-filter-modes-section">
+          <div class="network-map-filter-label" data-i18n="netMap.filterModes">Tipus de transport</div>
+          <div class="network-map-filter-chips" id="network-map-filter-modes"></div>
+        </div>
+        <div class="network-map-filter-section" id="network-map-filter-ops-section">
+          <div class="network-map-filter-label" data-i18n="netMap.filterOperators">Operadores</div>
+          <div class="network-map-filter-list" id="network-map-filter-ops"></div>
+        </div>
+        <div class="network-map-filter-section" id="network-map-filter-lines-section" hidden>
+          <div class="network-map-filter-label" data-i18n="netMap.filterLines">Línies</div>
+          <div class="network-map-filter-list" id="network-map-filter-lines"></div>
+        </div>
+        <div class="network-map-filter-empty" id="network-map-filter-empty" data-i18n="netMap.filterEmpty" hidden>Cap coincidència</div>
+      </div>
+      <div class="network-map-filter-foot">
+        <span class="network-map-filter-saved" data-i18n="netMap.filterSaved">Es desa en aquest dispositiu (cookies)</span>
+      </div>
     </div>
   </div>
 

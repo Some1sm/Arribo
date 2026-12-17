@@ -11949,12 +11949,6 @@ button.trip-summary-content:focus-visible,
   }
 }
 
-/* Keep the Filter modal and its backdrop above .app-header (z=1000) and map HUD (z=520) */
-body.network-map-filter-open .landing-network-map-section .landing-group-header,
-body.is-landing-view.network-map-filter-open .landing-network-map-section .landing-group-header {
-  z-index: 2500;
-}
-
 /* Float expanded operator-filter dropdown above the map HUD without shifting layout below */
 body.is-landing-view .landing-hero-card.is-op-expanded {
   z-index: 600;

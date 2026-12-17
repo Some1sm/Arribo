@@ -914,4 +914,198 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('Explore Map CSS visibility transitions, inert/aria-hidden sync, and Escape/overlay focus management verified');
 }
 
-console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
+// ── 7. Map Filter modal top-level placement & Header Settings focusout auto-close (WCAG 2.2 SC 2.4.3 / 2.4.11) ─
+async function verifyMapFilterAndHeaderSettings() {
+  const indexHtml = read('public/index.html');
+  const baseCss = read('public/css/base.css');
+  const appJs = read('public/js/app.js');
+  const utilsJs = read('public/js/utils.js');
+
+  // 7a. #network-map-filter-backdrop and #network-map-filter-menu live outside <main> under <body>
+  const mainCloseIdx = indexHtml.indexOf('</main>');
+  assert.ok(mainCloseIdx > 0, 'index.html has </main>');
+  const filterModalIdx = indexHtml.indexOf('id="network-map-filter-modal"');
+  const filterBackdropIdx = indexHtml.indexOf('id="network-map-filter-backdrop"');
+  const filterMenuIdx = indexHtml.indexOf('id="network-map-filter-menu"');
+  assert.ok(filterModalIdx > mainCloseIdx, '#network-map-filter-modal is placed outside <main> under <body>');
+  assert.ok(filterBackdropIdx > filterModalIdx, '#network-map-filter-backdrop is inside #network-map-filter-modal');
+  assert.ok(filterMenuIdx > filterBackdropIdx, '#network-map-filter-menu is inside #network-map-filter-modal');
+
+  // Obsolete .landing-group-header z-index workaround removed from base.css
+  assert.doesNotMatch(
+    baseCss,
+    /network-map-filter-open\s+\.landing-network-map-section\s+\.landing-group-header/,
+    'base.css no longer carries .landing-group-header z-index workaround for filter modal'
+  );
+
+  // app.js renderNetworkMapFilter delegates to ModalFocusManager without duplicate Escape / wrap outside-click listeners
+  const filterFnStart = appJs.indexOf('renderNetworkMapFilter() {');
+  const filterFnEnd = appJs.indexOf('\n  renderNetworkMapFilterBody(', filterFnStart);
+  assert.ok(filterFnStart > 0 && filterFnEnd > filterFnStart, 'located renderNetworkMapFilter in app.js');
+  const filterFnSrc = appJs.slice(filterFnStart, filterFnEnd);
+  assert.match(filterFnSrc, /ModalFocusManager[\s\S]*?\.open\(\s*menu\s*,/, 'renderNetworkMapFilter opens via ModalFocusManager');
+  assert.match(filterFnSrc, /ModalFocusManager[\s\S]*?\.close\(\s*menu\s*,/, 'renderNetworkMapFilter closes via ModalFocusManager');
+  assert.doesNotMatch(filterFnSrc, /document\.addEventListener\(\s*'keydown'/, 'renderNetworkMapFilter has no duplicate Escape keydown listener');
+  assert.doesNotMatch(filterFnSrc, /!wrap\.contains\(e\.target\)/, 'renderNetworkMapFilter has no duplicate wrap outside-click listener');
+
+  // 7b. All four entry pages expose #header-settings-wrap -> #btn-header-settings -> #header-settings-menu in DOM order
+  for (const file of htmlFiles) {
+    const html = read(file);
+    const wrapIdx = html.indexOf('id="header-settings-wrap"');
+    const btnIdx = html.indexOf('id="btn-header-settings"');
+    const menuIdx = html.indexOf('id="header-settings-menu"');
+    assert.ok(wrapIdx > 0 && btnIdx > wrapIdx && menuIdx > btnIdx, `${file}: #btn-header-settings precedes #header-settings-menu inside #header-settings-wrap`);
+    assert.match(html, /id="header-settings-menu"[^>]*role="dialog"/, `${file}: #header-settings-menu declares role="dialog"`);
+  }
+
+  // 7c. Behavioral VM checks for initHeaderSettingsMenu() focusout auto-close & transient null relatedTarget guards
+  let activeElement = null;
+  const makeNode = (id, children = []) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const node = {
+      id,
+      hidden: false,
+      dataset: {},
+      focusCount: 0,
+      focus() {
+        this.focusCount++;
+        activeElement = node;
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+      contains: el => el === node || children.some(c => c.contains(el)),
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        const event = { type, stopPropagation() {}, preventDefault() {}, ...ev };
+        for (const fn of listeners.get(type) || []) fn(event);
+        return event;
+      }
+    };
+    return node;
+  };
+
+  const langSelect = makeNode('lang-select');
+  const nerdBtn = makeNode('btn-nerd-toggle');
+  const labelSpan = makeNode('settings-label');
+  const settingsMenu = makeNode('header-settings-menu', [langSelect, nerdBtn, labelSpan]);
+  settingsMenu.hidden = true;
+  const settingsBtn = makeNode('btn-header-settings');
+  settingsBtn.setAttribute('aria-expanded', 'false');
+  const settingsWrap = makeNode('header-settings-wrap', [settingsBtn, settingsMenu]);
+  const outsidePrev = makeNode('btn-open-incidents');
+  const outsideNext = makeNode('main-first-link');
+  const bodyNode = makeNode('body', [outsidePrev, settingsWrap, outsideNext]);
+
+  const docListeners = new Map();
+  const doc = {
+    body: bodyNode,
+    documentElement: { getAttribute: () => null, setAttribute() {}, style: { setProperty() {} } },
+    get activeElement() { return activeElement; },
+    set activeElement(v) { activeElement = v; },
+    getElementById(id) {
+      if (id === 'header-settings-wrap') return settingsWrap;
+      if (id === 'btn-header-settings') return settingsBtn;
+      if (id === 'header-settings-menu') return settingsMenu;
+      return null;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatch(type, ev = {}) {
+      const event = { type, ...ev };
+      for (const fn of docListeners.get(type) || []) fn(event);
+      return event;
+    }
+  };
+
+  const frames = [];
+  const sandbox = {
+    window: null,
+    document: doc,
+    requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {},
+    setTimeout, clearTimeout,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(utilsJs, sandbox, { filename: 'public/js/utils.js' });
+  doc.dispatch('DOMContentLoaded');
+
+  const flushMicrotasks = () => new Promise(resolve => setImmediate(resolve));
+  const flushFrames = () => { while (frames.length) frames.shift()(); };
+
+  // Open settings popover
+  settingsBtn.focus();
+  settingsBtn.dispatch('click');
+  assert.equal(settingsMenu.hidden, false, 'clicking #btn-header-settings opens #header-settings-menu');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'true', 'opening sets aria-expanded="true"');
+
+  // Moving focus between internal controls keeps popover open
+  settingsWrap.dispatch('focusout', { relatedTarget: langSelect });
+  assert.equal(settingsMenu.hidden, false, 'Tab into <select data-lang-picker> keeps popover open');
+
+  // Transient null relatedTarget while activeElement remains on <select> keeps popover open
+  langSelect.focus();
+  settingsWrap.dispatch('focusout', { relatedTarget: null });
+  await flushMicrotasks();
+  assert.equal(settingsMenu.hidden, false, 'transient null relatedTarget with activeElement on <select> keeps popover open');
+
+  // Clicking a non-focusable label inside menu (pointerdown + focusout with relatedTarget=null & activeElement=body) keeps popover open
+  settingsMenu.dispatch('pointerdown', { target: labelSpan });
+  activeElement = bodyNode;
+  settingsWrap.dispatch('focusout', { relatedTarget: null });
+  await flushMicrotasks();
+  assert.equal(settingsMenu.hidden, false, 'clicking non-focusable row inside menu does not falsely close popover');
+  flushFrames();
+
+  // Tabbing past last control to an outside element closes popover
+  settingsWrap.dispatch('focusout', { relatedTarget: outsideNext });
+  assert.equal(settingsMenu.hidden, true, 'Tab past last control closes #header-settings-menu');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false', 'Tab-out sets aria-expanded="false"');
+
+  // Re-open and Shift+Tab before #btn-header-settings closes popover
+  settingsBtn.focus();
+  settingsBtn.dispatch('click');
+  assert.equal(settingsMenu.hidden, false, 're-opening #header-settings-menu succeeds');
+  settingsWrap.dispatch('focusout', { relatedTarget: outsidePrev });
+  assert.equal(settingsMenu.hidden, true, 'Shift+Tab before trigger closes #header-settings-menu');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false', 'Shift+Tab sets aria-expanded="false"');
+
+  // Re-open and blur to body without pointerdown inside closes popover on microtask check
+  settingsBtn.focus();
+  settingsBtn.dispatch('click');
+  activeElement = bodyNode;
+  settingsWrap.dispatch('focusout', { relatedTarget: null });
+  await flushMicrotasks();
+  assert.equal(settingsMenu.hidden, true, 'null relatedTarget with external activeElement closes #header-settings-menu');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false', 'null relatedTarget close sets aria-expanded="false"');
+
+  // Escape closes popover and restores focus to #btn-header-settings
+  settingsBtn.focus();
+  settingsBtn.dispatch('click');
+  nerdBtn.focus();
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(settingsMenu.hidden, true, 'Escape closes #header-settings-menu');
+  assert.equal(settingsBtn.getAttribute('aria-expanded'), 'false', 'Escape sets aria-expanded="false"');
+  assert.equal(doc.activeElement, settingsBtn, 'Escape restores focus to #btn-header-settings');
+
+  ok('#network-map-filter-menu top-level placement and #header-settings-menu focusout auto-close verified across all 4 entry pages');
+}
+
+verifyMapFilterAndHeaderSettings()
+  .then(() => {
+    console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

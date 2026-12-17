@@ -331,12 +331,40 @@
       btn.setAttribute('aria-expanded', 'true');
     };
 
+    let pointerInside = false;
+    const markPointerInside = () => {
+      pointerInside = true;
+      const clear = () => { pointerInside = false; };
+      if (typeof global.requestAnimationFrame === 'function') {
+        global.requestAnimationFrame(clear);
+      } else {
+        setTimeout(clear, 0);
+      }
+    };
+
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (menu.hidden) open();
       else close();
     });
+    menu.addEventListener('pointerdown', markPointerInside);
+    menu.addEventListener('mousedown', markPointerInside);
     menu.addEventListener('click', (e) => e.stopPropagation());
+    wrap.addEventListener?.('focusout', (e) => {
+      if (menu.hidden) return;
+      const next = e?.relatedTarget;
+      if (next && typeof wrap.contains === 'function') {
+        if (!wrap.contains(next)) close();
+        return;
+      }
+      Promise.resolve().then(() => {
+        if (menu.hidden || pointerInside) return;
+        const active = doc.activeElement;
+        if (!active || (typeof wrap.contains === 'function' && !wrap.contains(active))) {
+          close();
+        }
+      });
+    });
     doc.addEventListener('click', (e) => {
       if (!menu.hidden && typeof wrap.contains === 'function' && !wrap.contains(e.target)) {
         close();
