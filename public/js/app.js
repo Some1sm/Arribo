@@ -4050,6 +4050,96 @@ class TransitApp {
   // 5. ROUTE PROGRESSION TIMELINE (UNIVERSAL)
   // ==========================================
 
+  _computeTimelineStopState(stop, idx, activeTargetId, buses, primaryBus) {
+    const sId = String(stop.id || stop.mouteStopId || stop.code);
+    const isTarget = sId === String(activeTargetId);
+    const busOnStop = buses.find(b => b.fromSeq === stop.seq || b.toSeq === stop.seq);
+    const isPassed = Boolean(primaryBus && stop.seq < (primaryBus.fromSeq || 0));
+
+    let nodeClass = 'step-node';
+    let iconContent = `${stop.seq || idx + 1}`;
+
+    if (busOnStop) {
+      nodeClass += ' has-bus';
+      iconContent = '🚌';
+    } else if (isPassed) {
+      nodeClass += ' passed';
+      iconContent = '✓';
+    } else if (isTarget) {
+      nodeClass += ' target';
+      iconContent = '⭐';
+    }
+
+    return { sId, isPassed, nodeClass, iconContent };
+  }
+
+  _filterTimelineBusesForDirection(activeBuses, dir) {
+    const dirNamePrefix = (dir.name || '').toLowerCase().substring(0, 8);
+    return activeBuses.filter(
+      b => String(b.direction) === String(dir.dirId)
+        || (b.destination && dirNamePrefix && b.destination.toLowerCase().includes(dirNamePrefix))
+    );
+  }
+
+  _patchTimelineTrack(track, stops, activeTargetId, buses, existingSteps = null) {
+    const stepEls = existingSteps || track.querySelectorAll('.corridor-step');
+    const primaryBus = buses[0] || null;
+
+    stops.forEach((s, idx) => {
+      const stepEl = stepEls[idx];
+      if (!stepEl) return;
+      const { isPassed, nodeClass, iconContent } = this._computeTimelineStopState(
+        s, idx, activeTargetId, buses, primaryBus
+      );
+
+      const expectedClass = `corridor-step ${isPassed ? 'passed' : ''}`;
+      if (stepEl.className !== expectedClass) stepEl.className = expectedClass;
+
+      const nodeEl = stepEl.querySelector('.step-node');
+      if (nodeEl) {
+        if (nodeEl.className !== nodeClass) nodeEl.className = nodeClass;
+        const span = nodeEl.querySelector('span');
+        if (span && span.textContent !== iconContent) span.textContent = iconContent;
+      }
+    });
+    this.updateTimelineScrollButtons(track);
+  }
+
+  _buildTimelineTrackWrapperHtml(stops, activeTargetId, buses, t) {
+    const primaryBus = buses[0] || null;
+    const stepsHtml = stops.map((s, idx) => {
+      const { sId, isPassed, nodeClass, iconContent } = this._computeTimelineStopState(
+        s, idx, activeTargetId, buses, primaryBus
+      );
+
+      return `
+        <div class="corridor-step ${isPassed ? 'passed' : ''}" data-target-id="${this.esc(sId)}" style="cursor:pointer;" title="${this.esc(t('timeline.pinStop', { name: s.name }))}">
+          <div class="${nodeClass}">
+            <span>${this.esc(iconContent)}</span>
+          </div>
+          <div class="step-info">
+            <span class="step-name">${this.esc(s.name)}</span>
+            <span class="step-zone">#${this.esc(s.seq || idx + 1)} • ${this.esc(s.zone || t('stop.fallbackName'))}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="corridor-timeline-wrapper">
+        <button type="button" class="btn-timeline-scroll btn-timeline-scroll-left" title="${this.esc(t('timeline.scrollLeft'))}" aria-label="${this.esc(t('timeline.scrollLeft'))}">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div class="corridor-timeline-track">
+          ${stepsHtml}
+        </div>
+        <button type="button" class="btn-timeline-scroll btn-timeline-scroll-right" title="${this.esc(t('timeline.scrollRight'))}" aria-label="${this.esc(t('timeline.scrollRight'))}">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+    `;
+  }
+
   renderRouteTimeline(lineData, activeTargetId) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('corridor-timeline-container');
@@ -4077,52 +4167,24 @@ class TransitApp {
       container.classList.add('multi-dir-grid');
       const activeBuses = lineData.activeBuses || [];
       const existingTracks = container.querySelectorAll('.corridor-timeline-track');
-      const savedScrolls = Array.from(existingTracks).map(t => t.scrollLeft);
+      const savedScrolls = Array.from(existingTracks).map(tr => tr.scrollLeft);
+
+      const existingTrackSteps = existingTracks.length === allDirs.length && container.dataset.routeKey === routeKey
+        ? allDirs.map((d, dIdx) => {
+            const track = existingTracks[dIdx];
+            const dirStops = d.stops || [];
+            if (!track) return null;
+            const stepEls = track.querySelectorAll('.corridor-step');
+            return stepEls.length === dirStops.length ? stepEls : null;
+          })
+        : null;
 
       // In-place DOM update when tracking the same multi-direction route
-      if (existingTracks.length === allDirs.length && container.dataset.routeKey === routeKey) {
+      if (existingTrackSteps && existingTrackSteps.every(Boolean)) {
         allDirs.forEach((d, dIdx) => {
-          const track = existingTracks[dIdx];
-          if (!track) return;
           const dirStops = d.stops || [];
-          const dirBuses = activeBuses.filter(b => String(b.direction) === String(d.dirId) || (b.destination && b.destination.toLowerCase().includes(d.name.toLowerCase().substring(0, 8))));
-          const primaryBus = dirBuses[0] || null;
-          const stepEls = track.querySelectorAll('.corridor-step');
-          if (stepEls.length !== dirStops.length) return;
-
-          dirStops.forEach((s, idx) => {
-            const stepEl = stepEls[idx];
-            if (!stepEl) return;
-            const sId = String(s.id || s.mouteStopId || s.code);
-            const isTarget = sId === String(activeTargetId);
-            const busOnStop = dirBuses.find(b => b.fromSeq === s.seq || b.toSeq === s.seq);
-            const isPassed = primaryBus && s.seq < (primaryBus.fromSeq || 0);
-
-            let nodeClass = 'step-node';
-            let iconContent = `${s.seq || idx + 1}`;
-
-            if (busOnStop) {
-              nodeClass += ' has-bus';
-              iconContent = '🚌';
-            } else if (isPassed) {
-              nodeClass += ' passed';
-              iconContent = '✓';
-            } else if (isTarget) {
-              nodeClass += ' target';
-              iconContent = '⭐';
-            }
-
-            const expectedClass = `corridor-step ${isPassed ? 'passed' : ''}`;
-            if (stepEl.className !== expectedClass) stepEl.className = expectedClass;
-
-            const nodeEl = stepEl.querySelector('.step-node');
-            if (nodeEl) {
-              if (nodeEl.className !== nodeClass) nodeEl.className = nodeClass;
-              const span = nodeEl.querySelector('span');
-              if (span && span.textContent !== iconContent) span.textContent = iconContent;
-            }
-          });
-          this.updateTimelineScrollButtons(track);
+          const dirBuses = this._filterTimelineBusesForDirection(activeBuses, d);
+          this._patchTimelineTrack(existingTracks[dIdx], dirStops, activeTargetId, dirBuses, existingTrackSteps[dIdx]);
         });
         return;
       }
@@ -4130,8 +4192,7 @@ class TransitApp {
       container.dataset.routeKey = routeKey;
       container.innerHTML = allDirs.map((d, dIdx) => {
         const dirStops = d.stops || [];
-        const dirBuses = activeBuses.filter(b => String(b.direction) === String(d.dirId) || (b.destination && b.destination.toLowerCase().includes(d.name.toLowerCase().substring(0, 8))));
-        const primaryBus = dirBuses[0] || null;
+        const dirBuses = this._filterTimelineBusesForDirection(activeBuses, d);
 
         return `
           <div class="timeline-dir-section">
@@ -4146,56 +4207,15 @@ class TransitApp {
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
               </button>
             </div>
-            <div class="corridor-timeline-wrapper">
-              <button type="button" class="btn-timeline-scroll btn-timeline-scroll-left" title="${this.esc(t('timeline.scrollLeft'))}" aria-label="${this.esc(t('timeline.scrollLeft'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
-              </button>
-              <div class="corridor-timeline-track">
-                ${dirStops.map((s, idx) => {
-                  const sId = String(s.id || s.mouteStopId || s.code);
-                  const isTarget = sId === String(activeTargetId);
-                  const busOnStop = dirBuses.find(b => b.fromSeq === s.seq || b.toSeq === s.seq);
-                  const isPassed = primaryBus && s.seq < (primaryBus.fromSeq || 0);
-
-                  let nodeClass = 'step-node';
-                  let iconContent = `${s.seq || idx + 1}`;
-
-                  if (busOnStop) {
-                    nodeClass += ' has-bus';
-                    iconContent = '🚌';
-                  } else if (isPassed) {
-                    nodeClass += ' passed';
-                    iconContent = '✓';
-                  } else if (isTarget) {
-                    nodeClass += ' target';
-                    iconContent = '⭐';
-                  }
-
-                  return `
-                    <div class="corridor-step ${isPassed ? 'passed' : ''}" data-target-id="${sId}" style="cursor:pointer;" title="${this.esc(t('timeline.pinStop', { name: s.name }))}">
-                      <div class="${nodeClass}">
-                        <span>${iconContent}</span>
-                      </div>
-                      <div class="step-info">
-                        <span class="step-name">${this.esc(s.name)}</span>
-                        <span class="step-zone">#${s.seq || idx + 1} • ${this.esc(s.zone || t('stop.fallbackName'))}</span>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-              <button type="button" class="btn-timeline-scroll btn-timeline-scroll-right" title="${this.esc(t('timeline.scrollRight'))}" aria-label="${this.esc(t('timeline.scrollRight'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-            </div>
+            ${this._buildTimelineTrackWrapperHtml(dirStops, activeTargetId, dirBuses, t)}
           </div>
         `;
       }).join('');
 
       const newTracks = container.querySelectorAll('.corridor-timeline-track');
-      newTracks.forEach((t, idx) => {
-        if (savedScrolls[idx]) t.scrollLeft = savedScrolls[idx];
-        this.updateTimelineScrollButtons(t);
+      newTracks.forEach((tr, idx) => {
+        if (savedScrolls[idx]) tr.scrollLeft = savedScrolls[idx];
+        this.updateTimelineScrollButtons(tr);
       });
     } else {
       container.classList.remove('multi-dir-grid');
@@ -4203,96 +4223,19 @@ class TransitApp {
       if (stops.length === 0) return;
 
       const activeBuses = lineData.activeBuses || [];
-      const primaryBus = activeBuses[0] || null;
-
       const existingTrack = container.querySelector('.corridor-timeline-track');
       const existingSteps = existingTrack ? existingTrack.querySelectorAll('.corridor-step') : [];
 
       // In-place DOM update when tracking the same line & direction (zero DOM destruction, preserves scrollLeft completely)
       if (existingTrack && existingSteps.length === stops.length && container.dataset.routeKey === routeKey) {
-        stops.forEach((s, idx) => {
-          const stepEl = existingSteps[idx];
-          if (!stepEl) return;
-          const sId = String(s.id || s.mouteStopId || s.code);
-          const isTarget = sId === String(activeTargetId);
-          const busOnStop = activeBuses.find(b => b.fromSeq === s.seq || b.toSeq === s.seq);
-          const isPassed = primaryBus && s.seq < (primaryBus.fromSeq || 0);
-
-          let nodeClass = 'step-node';
-          let iconContent = `${s.seq || idx + 1}`;
-
-          if (busOnStop) {
-            nodeClass += ' has-bus';
-            iconContent = '🚌';
-          } else if (isPassed) {
-            nodeClass += ' passed';
-            iconContent = '✓';
-          } else if (isTarget) {
-            nodeClass += ' target';
-            iconContent = '⭐';
-          }
-
-          const expectedClass = `corridor-step ${isPassed ? 'passed' : ''}`;
-          if (stepEl.className !== expectedClass) stepEl.className = expectedClass;
-
-          const nodeEl = stepEl.querySelector('.step-node');
-          if (nodeEl) {
-            if (nodeEl.className !== nodeClass) nodeEl.className = nodeClass;
-            const span = nodeEl.querySelector('span');
-            if (span && span.textContent !== iconContent) span.textContent = iconContent;
-          }
-        });
-        this.updateTimelineScrollButtons(existingTrack);
+        this._patchTimelineTrack(existingTrack, stops, activeTargetId, activeBuses, existingSteps);
         return;
       }
 
       // Initial or route-change render: preserve prior scroll position if any
       const savedScroll = existingTrack ? existingTrack.scrollLeft : 0;
       container.dataset.routeKey = routeKey;
-      container.innerHTML = `
-        <div class="corridor-timeline-wrapper">
-          <button type="button" class="btn-timeline-scroll btn-timeline-scroll-left" title="${this.esc(t('timeline.scrollLeft'))}" aria-label="${this.esc(t('timeline.scrollLeft'))}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
-          <div class="corridor-timeline-track">
-            ${stops.map((s, idx) => {
-              const sId = String(s.id || s.mouteStopId || s.code);
-              const isTarget = sId === String(activeTargetId);
-              const busOnStop = activeBuses.find(b => b.fromSeq === s.seq || b.toSeq === s.seq);
-              const isPassed = primaryBus && s.seq < (primaryBus.fromSeq || 0);
-
-              let nodeClass = 'step-node';
-              let iconContent = `${s.seq || idx + 1}`;
-
-              if (busOnStop) {
-                nodeClass += ' has-bus';
-                iconContent = '🚌';
-              } else if (isPassed) {
-                nodeClass += ' passed';
-                iconContent = '✓';
-              } else if (isTarget) {
-                nodeClass += ' target';
-                iconContent = '⭐';
-              }
-
-              return `
-                <div class="corridor-step ${isPassed ? 'passed' : ''}" data-target-id="${sId}" style="cursor:pointer;" title="${this.esc(t('timeline.pinStop', { name: s.name }))}">
-                  <div class="${nodeClass}">
-                    <span>${iconContent}</span>
-                  </div>
-                  <div class="step-info">
-                    <span class="step-name">${this.esc(s.name)}</span>
-                    <span class="step-zone">#${s.seq || idx + 1} • ${this.esc(s.zone || t('stop.fallbackName'))}</span>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-          <button type="button" class="btn-timeline-scroll btn-timeline-scroll-right" title="${this.esc(t('timeline.scrollRight'))}" aria-label="${this.esc(t('timeline.scrollRight'))}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
-      `;
+      container.innerHTML = this._buildTimelineTrackWrapperHtml(stops, activeTargetId, activeBuses, t);
 
       const newTrack = container.querySelector('.corridor-timeline-track');
       if (newTrack) {
