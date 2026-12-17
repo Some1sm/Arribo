@@ -16,7 +16,63 @@ function createHarness(opts = {}) {
     'stops-schematic-scroll': 0,
     'target-stop-select': 0
   };
+  const slotWriteCounts = {
+    count: 0,
+    docked: 0,
+    segment: 0,
+    bytes: 0
+  };
   let currentLang = opts.lang || 'ca';
+
+  function extractSlotElements(html, tagName, className, kind) {
+    const results = [];
+    const openRe = new RegExp(`<${tagName}\\b[^>]*class="[^"]*\\b${className}\\b[^"]*"[^>]*>`, 'g');
+    const tagTokenRe = new RegExp(`<(\\/?)${tagName}\\b[^>]*>`, 'g');
+    let match;
+    while ((match = openRe.exec(html)) !== null) {
+      const openTag = match[0];
+      const contentStart = match.index + openTag.length;
+      let depth = 1;
+      tagTokenRe.lastIndex = contentStart;
+      let endIdx = contentStart;
+      let token;
+      while ((token = tagTokenRe.exec(html)) !== null) {
+        if (token[1] === '/') {
+          depth -= 1;
+          if (depth === 0) {
+            endIdx = token.index;
+            break;
+          }
+        } else {
+          depth += 1;
+        }
+      }
+      const attrs = new Map();
+      const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+      let aMatch;
+      while ((aMatch = attrRe.exec(openTag)) !== null) {
+        attrs.set(aMatch[1], aMatch[2]);
+      }
+      let slotHtml = html.slice(contentStart, endIdx);
+      const node = {
+        isConnected: true,
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); }
+      };
+      Object.defineProperty(node, 'innerHTML', {
+        get() { return slotHtml; },
+        set(val) {
+          slotHtml = String(val);
+          slotWriteCounts[kind] += 1;
+          slotWriteCounts.bytes += slotHtml.length;
+        },
+        enumerable: true,
+        configurable: true
+      });
+      results.push(node);
+    }
+    return results;
+  }
 
   function makeClassList() {
     const set = new Set();
@@ -41,6 +97,12 @@ function createHarness(opts = {}) {
     const listeners = new Map();
     const attrs = new Map();
     let html = '';
+    let schematicSlots = {
+      counts: [],
+      docked: [],
+      segments: [],
+      allNodes: new Set()
+    };
     const el = {
       id,
       value: '',
@@ -59,12 +121,23 @@ function createHarness(opts = {}) {
       setAttribute(k, v) { attrs.set(k, String(v)); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       removeAttribute(k) { attrs.delete(k); },
-      querySelector() { return null; },
-      querySelectorAll() { return []; },
+      querySelector(sel) {
+        const list = el.querySelectorAll(sel);
+        return list.length > 0 ? list[0] : null;
+      },
+      querySelectorAll(sel) {
+        if (id !== 'stops-schematic-scroll') return [];
+        if (sel === '.schematic-bus-active-count[data-dir-id]') return schematicSlots.counts;
+        if (sel === '.schematic-docked-buses-container[data-dir-id][data-stop-idx]') return schematicSlots.docked;
+        if (sel === '.schematic-segment-buses[data-dir-id][data-stop-idx]') return schematicSlots.segments;
+        return [];
+      },
       appendChild() {},
       insertBefore() {},
       focus() {},
-      contains() { return false; }
+      contains(node) {
+        return Boolean(node && node.isConnected && schematicSlots.allNodes.has(node));
+      }
     };
     Object.defineProperty(el, 'innerHTML', {
       get() { return html; },
@@ -72,6 +145,20 @@ function createHarness(opts = {}) {
         html = String(val);
         if (Object.prototype.hasOwnProperty.call(writeCounts, id)) {
           writeCounts[id] += 1;
+        }
+        if (id === 'stops-schematic-scroll') {
+          for (const oldNode of schematicSlots.allNodes) {
+            oldNode.isConnected = false;
+          }
+          const counts = extractSlotElements(html, 'span', 'schematic-bus-active-count', 'count');
+          const docked = extractSlotElements(html, 'div', 'schematic-docked-buses-container', 'docked');
+          const segments = extractSlotElements(html, 'div', 'schematic-segment-buses', 'segment');
+          schematicSlots = {
+            counts,
+            docked,
+            segments,
+            allNodes: new Set([...counts, ...docked, ...segments])
+          };
         }
       },
       enumerable: true,
@@ -174,9 +261,26 @@ function createHarness(opts = {}) {
   return {
     app,
     document: documentObj,
+    sandbox,
     writeCounts,
+    slotWriteCounts,
     i18n,
-    getEl(id) { return documentObj.getElementById(id); }
+    getEl(id) { return documentObj.getElementById(id); },
+    getSchematicCountEl(dirId) {
+      return documentObj.getElementById('stops-schematic-scroll')
+        .querySelectorAll('.schematic-bus-active-count[data-dir-id]')
+        .find(n => n.getAttribute('data-dir-id') === String(dirId)) || null;
+    },
+    getSchematicDockedSlot(dirId, stopIdx) {
+      return documentObj.getElementById('stops-schematic-scroll')
+        .querySelectorAll('.schematic-docked-buses-container[data-dir-id][data-stop-idx]')
+        .find(n => n.getAttribute('data-dir-id') === String(dirId) && n.getAttribute('data-stop-idx') === String(stopIdx)) || null;
+    },
+    getSchematicSegmentSlot(dirId, stopIdx) {
+      return documentObj.getElementById('stops-schematic-scroll')
+        .querySelectorAll('.schematic-segment-buses[data-dir-id][data-stop-idx]')
+        .find(n => n.getAttribute('data-dir-id') === String(dirId) && n.getAttribute('data-stop-idx') === String(stopIdx)) || null;
+    }
   };
 }
 
@@ -337,30 +441,66 @@ function makeTwoDirectionLineData(stopsPerDir = 50) {
   h.app.renderStopsBrowser(lineData, 'L1');
   assert.equal(h.writeCounts['stops-schematic-scroll'], 1);
 
-  // Moving vehicle coordinates triggers fresh schematic render
+  // Moving vehicle coordinates patches vehicle slots in place (zero #stops-schematic-scroll.innerHTML writes)
+  const dockedWritesBeforeMove = h.slotWriteCounts.docked;
+  const segWritesBeforeMove = h.slotWriteCounts.segment;
   h.app.activeBuses[0].latitude = 41.5425;
+  h.app.activeBuses[0].longitude = 2.4470;
   h.app.renderStopsBrowser(lineData, 'L1');
-  assert.equal(h.writeCounts['stops-schematic-scroll'], 2, 'changing vehicle coordinates should invalidate schematic fingerprint');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 1, 'moving vehicle coordinates must patch in place without rewriting #stops-schematic-scroll');
+  assert.ok(
+    (h.slotWriteCounts.docked - dockedWritesBeforeMove) + (h.slotWriteCounts.segment - segWritesBeforeMove) > 0,
+    'moving vehicle coordinates must update affected bus slots in place'
+  );
+  assert.equal(h.getSchematicDockedSlot('0', 1).innerHTML, '', 'vacated docked slot must be cleared');
+  assert.ok(h.getSchematicDockedSlot('0', 5).innerHTML.includes('data-vehicle-id="2670"'), 'moved bus must appear in new docked slot');
 
-  // Changing vehicle delay triggers fresh schematic render
+  // Changing vehicle speed (in-transit, ~120m perpendicular from stop 6) patches slot in place with zero container rebuilds
+  h.app.activeBuses[0].latitude = 41.5424;
+  h.app.activeBuses[0].longitude = 2.4486;
+  h.app.activeBuses[0].speedKmh = 34;
+  h.app.renderStopsBrowser(lineData, 'L1');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 1, 'changing vehicle speed must patch in place without rewriting #stops-schematic-scroll');
+  assert.equal(h.getSchematicDockedSlot('0', 5).innerHTML, '', 'bus moving into segment must clear previous docked slot');
+  assert.ok(h.getSchematicSegmentSlot('0', 6).innerHTML.includes('34 km/h'), 'in-transit slot must reflect updated speed');
+
+  // Changing vehicle delay patches slot in place with zero container rebuilds
   h.app.activeBuses[0].delayMins = 6;
   h.app.renderStopsBrowser(lineData, 'L1');
-  assert.equal(h.writeCounts['stops-schematic-scroll'], 3, 'changing vehicle delay should invalidate schematic fingerprint');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 1, 'changing vehicle delay must patch in place without rewriting #stops-schematic-scroll');
+  assert.ok(h.getSchematicSegmentSlot('0', 6).innerHTML.includes('+6 min'), 'bus chip must reflect updated delay');
+  assert.ok(h.getSchematicSegmentSlot('0', 6).innerHTML.includes('delay-late'), 'bus chip must reflect updated delay class');
 
-  // Changing target stop in schematic mode triggers fresh render
+  // Changing active bus count updates header and direction active counts in place
+  h.app.activeBuses.push({
+    vehicleId: '2672',
+    vehicleRef: '2672',
+    latitude: 41.5400,
+    longitude: 2.4450,
+    direction: '0',
+    delayMins: 0,
+    isRealTime: true,
+    speedKmh: 0
+  });
+  h.app.renderStopsBrowser(lineData, 'L1');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 1, 'adding a bus must patch counts and slots in place');
+  assert.ok(h.getSchematicCountEl('__header__').innerHTML.includes('&quot;n&quot;:3'), 'header active count must update in place to 3');
+  assert.ok(h.getSchematicCountEl('0').innerHTML.includes('&quot;n&quot;:2'), 'dir 0 active count must update in place to 2');
+
+  // Changing target stop in schematic mode triggers full topology rebuild
   h.app.targetStopsByLine.L1 = 'B1';
   h.app.renderStopsBrowser(lineData, 'L1');
-  assert.equal(h.writeCounts['stops-schematic-scroll'], 4, 'changing target stop should invalidate schematic fingerprint');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 2, 'changing target stop should invalidate schematic topology fingerprint');
 
-  // Changing i18n language in schematic mode triggers fresh render and updates localized labels
+  // Changing i18n language in schematic mode triggers full topology rebuild and updates localized labels
   assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('es:timeline.goTo'));
   h.i18n.setLang('en');
   h.app.renderStopsBrowser(lineData, 'L1');
-  assert.equal(h.writeCounts['stops-schematic-scroll'], 5, 'changing language should invalidate schematic fingerprint');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 3, 'changing language should invalidate schematic topology fingerprint');
   assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('en:timeline.goTo'), 'schematic view should render English labels after language switch');
   assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('en:timeline.bothSummary'), 'schematic header summary should update after language switch');
 
-  console.log('PASS 5: all list and schematic invalidation triggers cause fresh renders');
+  console.log('PASS 5: list invalidation, schematic in-place vehicle patching, and topology rebuild triggers verified');
 }
 
 // 6. Empty stop array transitions clear stale rows and update #stops-total-count
@@ -432,6 +572,134 @@ function makeTwoDirectionLineData(stopsPerDir = 50) {
   assert.ok(h.getEl('target-stop-select').innerHTML.includes('en:timeline.dir2'), 'English optgroup should use en:timeline.dir2');
 
   console.log('PASS 7: populateSelect deduplicates unchanged ticks and updates localized labels on language switch');
+}
+
+// 8. 30-tick moving-bus schematic regression test & poll benchmark (80 stops, 10 buses, active search)
+{
+  const h = createHarness();
+  h.app.stopsViewMode = 'schematic';
+  h.app.activeDirection = 'both';
+  const lineData = makeTwoDirectionLineData(40); // 80 stops total (40 + 40)
+  h.app.activeLineData = lineData;
+  h.getEl('stop-search-input').value = 'Parada A 10';
+
+  const filterCalls = [];
+  h.app.filterSchematicStops = (q) => { filterCalls.push(q); };
+
+  // Build 10 buses: 5 in dir 0 (explicit dir), 3 in dir 1 (explicit dir), 2 using proximity fallback (no direction)
+  const buildTickBuses = (tick) => {
+    const buses = [];
+    for (let i = 0; i < 10; i++) {
+      const isDir0 = i < 5 || i === 8;
+      const dirStops = lineData.allDirections[isDir0 ? 0 : 1].stops;
+      const stopIdx = (i * 3 + Math.floor(tick / 2)) % (dirStops.length - 1);
+      const docked = (tick % 2) === 0;
+      const baseStop = dirStops[stopIdx];
+      // Offset ~6m when docked, ~120m perpendicular (-0.0006 lat, +0.0012 lon) when in-transit (>70m from all stops)
+      const lat = baseStop.latitude + (docked ? 0.00005 : -0.0006);
+      const lon = baseStop.longitude + (docked ? 0.00005 : 0.0012);
+      const bus = {
+        vehicleId: `V${i + 1}`,
+        vehicleRef: `26${70 + i}`,
+        latitude: lat,
+        longitude: lon,
+        delayMins: (tick + i) % 6,
+        isRealTime: true,
+        speedKmh: docked ? 0 : 18 + ((tick + i) % 15)
+      };
+      if (i < 8) {
+        bus.direction = isDir0 ? '0' : '1';
+      }
+      buses.push(bus);
+    }
+    return buses;
+  };
+
+  // Track Math.sqrt calls inside sandbox during patch ticks
+  let sqrtCalls = 0;
+  const origSqrt = h.sandbox.Math.sqrt;
+  h.sandbox.Math.sqrt = (...args) => {
+    sqrtCalls += 1;
+    return origSqrt(...args);
+  };
+
+  // Tick 0: initial topology build
+  h.app.activeBuses = buildTickBuses(0);
+  const t0 = performance.now();
+  h.app.renderStopsBrowser(lineData, 'L1');
+  const fullBuildHtmlBytes = h.getEl('stops-schematic-scroll').innerHTML.length;
+
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 1, 'initial tick should perform 1 full schematic build');
+  assert.equal(filterCalls.length, 1, 'initial build should run filterSchematicStops once');
+  sqrtCalls = 0;
+  const slotBytesBeforePatches = h.slotWriteCounts.bytes;
+
+  // Ticks 1..29: 29 live poll updates with moving buses
+  for (let tick = 1; tick < 30; tick++) {
+    h.app.activeBuses = buildTickBuses(tick);
+    h.app.renderStopsBrowser(lineData, 'L1');
+  }
+  const elapsedMs = (performance.now() - t0).toFixed(2);
+  const patchBytesTotal = h.slotWriteCounts.bytes - slotBytesBeforePatches;
+  const fullRebuildBaselineBytes = fullBuildHtmlBytes * 29;
+  h.sandbox.Math.sqrt = origSqrt;
+
+  assert.equal(h.writeCounts['stops-schematic-scroll'], 1, '29 moving-bus poll ticks must perform 0 full #stops-schematic-scroll.innerHTML writes');
+  assert.equal(filterCalls.length, 1, '29 moving-bus poll ticks must not re-run filterSchematicStops/scrollIntoView');
+  assert.equal(sqrtCalls, 0, 'squared-distance snapping must perform 0 Math.sqrt calls on patch ticks');
+  assert.ok(patchBytesTotal > 0, 'moving buses must patch slot innerHTML');
+  assert.ok(patchBytesTotal < fullRebuildBaselineBytes * 0.25, 'in-place slot patching must write a small fraction of full-rebuild HTML bytes');
+
+  // Verify final tick bus V1 is placed in-transit (tick 29 is odd) and previous docked slot is empty
+  const finalStopIdx = Math.floor(29 / 2) % 39;
+  assert.equal(h.getSchematicDockedSlot('0', finalStopIdx).innerHTML, '', 'V1 previous docked slot must be cleared on in-transit tick');
+  assert.ok(
+    h.getSchematicSegmentSlot('0', finalStopIdx).innerHTML.includes('data-vehicle-id="V1"') ||
+    h.getSchematicSegmentSlot('0', Math.min(38, finalStopIdx + 1)).innerHTML.includes('data-vehicle-id="V1"'),
+    'V1 must be rendered in its updated in-transit segment slot'
+  );
+
+  // Edge case: external DOM clear falls back cleanly to a full rebuild
+  h.getEl('stops-schematic-scroll').innerHTML = '';
+  const writesAfterClear = h.writeCounts['stops-schematic-scroll'];
+  h.app.renderStopsBrowser(lineData, 'L1');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], writesAfterClear + 1, 'external DOM clear must fall back to full rebuild');
+  assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('Parada A 1'), 'fallback rebuild must restore full schematic DOM');
+
+  // Edge case: secondaryStops fallback + zero-coordinate bus patching
+  const secondaryLineData = {
+    id: 'L2',
+    code: 'L2',
+    direction: 'both',
+    lineColor: '#009485',
+    secondaryColor: '#38bdf8',
+    directionName: 'Anada',
+    stops: [
+      { id: 'Z1', code: 'Z1', name: 'Zero Origin', latitude: 0, longitude: 0 },
+      { id: 'Z2', code: 'Z2', name: 'Stop Two', latitude: 0.005, longitude: 0 }
+    ],
+    secondaryStops: [
+      { id: 'Z3', code: 'Z3', name: 'Return One', latitude: 0.01, longitude: 0 },
+      { id: 'Z4', code: 'Z4', name: 'Return Two', latitude: 0.015, longitude: 0 }
+    ]
+  };
+  h.app.activeLineData = secondaryLineData;
+  h.app.activeBuses = [{ vehicleId: 'ZERO_BUS', latitude: 0, longitude: 0, direction: '0', delayMins: 0, isRealTime: true }];
+  const writesBeforeSecondary = h.writeCounts['stops-schematic-scroll'];
+  h.app.renderStopsBrowser(secondaryLineData, 'L2');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], writesBeforeSecondary + 1, 'switching to secondaryStops line triggers 1 full build');
+  assert.ok(h.getSchematicDockedSlot('0', 0).innerHTML.includes('data-lat="0" data-lon="0"'), 'zero-coordinate bus must preserve 0,0 attrs');
+
+  h.app.activeBuses = [{ vehicleId: 'ZERO_BUS', latitude: 0.0025, longitude: 0, direction: '0', delayMins: 4, speedKmh: 25, isRealTime: true }];
+  h.app.renderStopsBrowser(secondaryLineData, 'L2');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], writesBeforeSecondary + 1, 'secondaryStops vehicle move must patch in place');
+  assert.equal(h.getSchematicDockedSlot('0', 0).innerHTML, '', 'zero-coordinate bus must vacate docked slot when moving');
+  assert.ok(h.getSchematicSegmentSlot('0', 0).innerHTML.includes('+4 min'), 'secondaryStops segment slot must update in place');
+
+  console.log(
+    `PASS 8: 30-tick moving-bus benchmark (80 stops, 10 buses) -> fullWrites=1, filterCalls=1, sqrtCalls=0, ` +
+    `patchKB=${(patchBytesTotal / 1024).toFixed(1)}KB vs fullBaselineKB=${(fullRebuildBaselineBytes / 1024).toFixed(1)}KB (${elapsedMs}ms)`
+  );
 }
 
 console.log('ALL STOPS BROWSER RENDER GUARD TESTS PASSED');

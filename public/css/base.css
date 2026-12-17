@@ -8940,6 +8940,10 @@ body.network-map-filter-open {
   margin-top: 6px;
 }
 
+.schematic-docked-buses-container:empty {
+  display: none;
+}
+
 .schematic-bus-chip {
   display: inline-flex;
   align-items: center;
