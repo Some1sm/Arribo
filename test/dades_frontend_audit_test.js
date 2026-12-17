@@ -188,17 +188,41 @@ function makeEl(extra = {}) {
 
   // ── #14: Stop-hour drilldown modal focus management & Tab trap ────────
   {
-    const triggerBtn = makeEl({ isConnected: true });
-    const closeBtn = makeEl();
-    const lastRow = makeEl();
-    const backdrop = makeEl({ style: { display: 'none' } });
+    const docListeners = new Map();
+    const triggerBtn = makeEl({ isConnected: true, tagName: 'BUTTON', id: 'trigger-btn' });
+    const closeBtn = makeEl({ tagName: 'BUTTON', id: 'stop-drilldown-close-btn' });
+    const lastRow = makeEl({ tagName: 'BUTTON', id: 'last-row-btn' });
     const modalContent = makeEl({
+      tagName: 'DIV',
+      id: 'stop-drilldown-modal-content',
       querySelectorAll: () => [closeBtn, lastRow],
+      querySelector: sel => (sel === '#stop-drilldown-close-btn' ? closeBtn : null),
       contains: el => el === closeBtn || el === lastRow
     });
+    const backdrop = makeEl({
+      tagName: 'DIV',
+      id: 'stop-drilldown-modal-backdrop',
+      querySelectorAll: () => [closeBtn, lastRow],
+      querySelector: sel => (sel === '#stop-drilldown-close-btn' ? closeBtn : null),
+      contains: el => el === backdrop || el === modalContent || el === closeBtn || el === lastRow
+    });
+    let activeEl = triggerBtn;
+    const trackFocus = (el) => {
+      const orig = el.focus.bind(el);
+      el.focus = () => { orig(); activeEl = el; };
+    };
     const doc = {
-      activeElement: triggerBtn,
-      body: { dataset: {}, style: {} },
+      get activeElement() { return activeEl; },
+      set activeElement(v) { activeEl = v; },
+      body: { dataset: {}, style: {}, children: [backdrop] },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { docListeners.get(type)?.delete(fn); },
+      dispatchKey(ev) {
+        for (const fn of [...(docListeners.get('keydown') || [])]) fn(ev);
+      },
       getElementById: id => ({
         'stop-drilldown-modal-backdrop': backdrop,
         'stop-drilldown-modal-content': modalContent,
@@ -207,7 +231,13 @@ function makeEl(extra = {}) {
       querySelector: sel => (sel === '.stop-drilldown-modal' ? modalContent : null),
       querySelectorAll: () => []
     };
-    const { ObservatoriApp } = loadObservatori({ document: doc });
+    trackFocus(triggerBtn);
+    trackFocus(closeBtn);
+    trackFocus(lastRow);
+
+    const win = { addEventListener() {}, location: { search: '' }, document: doc, requestAnimationFrame: fn => fn() };
+    const { ObservatoriApp, sandbox } = loadObservatori({ window: win, document: doc });
+    const mfm = sandbox.window.TransitUtils.ModalFocusManager;
     const app = Object.create(ObservatoriApp.prototype);
     app._heatmapStops = [{
       stopName: 'Pl. Tereses', lineCode: 'L1', agencyId: 'mataro', arrivalCount: 10, avgDelay: 4, maxDelay: 8,
@@ -217,47 +247,49 @@ function makeEl(extra = {}) {
     app.availableLines = [];
 
     app.openStopHourlyDrilldown(0, 8);
-    assert.equal(app._modalTriggerEl, triggerBtn, 'trigger element saved before opening modal');
+    assert.equal(mfm.isOpen(backdrop), true, 'ModalFocusManager opens drilldown modal');
     assert.equal(closeBtn.focused, 1, 'focus moves to #stop-drilldown-close-btn on open');
 
     // Tab on last element wraps to first (closeBtn)
     doc.activeElement = lastRow;
     let prevented = false;
-    app._handleModalTabTrap({ key: 'Tab', shiftKey: false, preventDefault() { prevented = true; } });
+    doc.dispatchKey({ key: 'Tab', shiftKey: false, preventDefault() { prevented = true; } });
     assert.equal(prevented, true);
     assert.equal(closeBtn.focused, 2, 'Tab on last focusable wraps to first');
 
     // Shift+Tab on first element wraps to last
     doc.activeElement = closeBtn;
     prevented = false;
-    app._handleModalTabTrap({ key: 'Tab', shiftKey: true, preventDefault() { prevented = true; } });
+    doc.dispatchKey({ key: 'Tab', shiftKey: true, preventDefault() { prevented = true; } });
     assert.equal(prevented, true);
     assert.equal(lastRow.focused, 1, 'Shift+Tab on first focusable wraps to last');
 
     // Closing modal restores focus to trigger
     app.closeStopHourlyDrilldown();
     assert.equal(triggerBtn.focused, 1, 'closing modal restores focus to trigger element');
-    assert.equal(app._modalTriggerEl, null, 'trigger reference cleared after close');
+    assert.equal(mfm.isOpen(backdrop), false, 'ModalFocusManager closes drilldown modal');
 
-    // Missing stop index returns early without capturing trigger or opening modal
-    const missingTrigger = makeEl({ isConnected: true });
+    // Missing stop index returns early without opening modal
+    const missingTrigger = makeEl({ isConnected: true, tagName: 'BUTTON', id: 'missing-trigger' });
+    trackFocus(missingTrigger);
     doc.activeElement = missingTrigger;
     app.openStopHourlyDrilldown(99, 8);
     assert.equal(app._activeModal, null, 'missing stop leaves _activeModal null');
-    assert.equal(app._modalTriggerEl, null, 'missing stop does not capture _modalTriggerEl');
+    assert.equal(mfm.isOpen(backdrop), false, 'missing stop does not open ModalFocusManager');
 
     // Switching from hour summary modal to stop drilldown modal preserves original trigger
-    const hourTriggerBtn = makeEl({ isConnected: true });
-    const innerStopBtn = makeEl({ isConnected: true });
+    const hourTriggerBtn = makeEl({ isConnected: true, tagName: 'BUTTON', id: 'hour-trigger' });
+    const innerStopBtn = makeEl({ isConnected: true, tagName: 'BUTTON', id: 'inner-stop' });
+    trackFocus(hourTriggerBtn);
+    trackFocus(innerStopBtn);
     doc.activeElement = hourTriggerBtn;
     app.openHourSummaryDrilldown(8);
-    assert.equal(app._modalTriggerEl, hourTriggerBtn, 'hour summary captures original trigger');
+    assert.equal(mfm.isOpen(backdrop), true, 'hour summary opens ModalFocusManager');
     assert.equal(app._activeModal.type, 'hour');
 
     doc.activeElement = innerStopBtn;
     app.openStopHourlyDrilldown(0, 8);
     assert.equal(app._activeModal.type, 'stop');
-    assert.equal(app._modalTriggerEl, hourTriggerBtn, 'switching modals preserves original trigger element');
 
     app.closeStopHourlyDrilldown();
     assert.equal(hourTriggerBtn.focused, 1, 'closing after modal switch restores focus to original trigger');

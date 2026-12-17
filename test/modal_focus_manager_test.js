@@ -949,4 +949,271 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   ok('Filter modal ModalFocusManager lifecycle, capture-phase Escape, combobox coexistence, and OverlayCoordinator mutual dismissal verified');
 }
 
+// 7. Hoisted Observatori drilldown modal (#stop-drilldown-modal-backdrop) on /dades.html
+{
+  const dadesHtml = read('public/dades.html');
+  const obsHeatmapJs = read('public/js/screens/observatori/obs-heatmap.js');
+  const obsBootJs = read('public/js/screens/observatori/obs-boot.js');
+
+  // Structural assertions: hoisted directly under <body> between </main> and <footer class="app-footer">
+  const mainClose = dadesHtml.indexOf('</main>');
+  const modalIdx = dadesHtml.indexOf('id="stop-drilldown-modal-backdrop"');
+  const footerIdx = dadesHtml.indexOf('<footer class="app-footer">');
+  assert.ok(mainClose > 0 && modalIdx > mainClose && modalIdx < footerIdx, '#stop-drilldown-modal-backdrop is a top-level body sibling between </main> and <footer>');
+
+  const modalRegion = dadesHtml.slice(mainClose, footerIdx);
+  assert.match(
+    modalRegion,
+    /<div class="modal-backdrop" id="stop-drilldown-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-drilldown-modal-title">/,
+    '#stop-drilldown-modal-backdrop carries dialog ARIA attributes without inline style="display:none;"'
+  );
+  assert.doesNotMatch(modalRegion, /style="display:\s*none;?"/, 'hoisted #stop-drilldown-modal-backdrop omits inline style="display:none;"');
+  assert.match(modalRegion, /<div class="modal-card stop-drilldown-modal" id="stop-drilldown-modal-content"><\/div>/, '#stop-drilldown-modal-content sits inside the hoisted backdrop');
+
+  // obs-heatmap.js delegates to ModalFocusManager and drops inline modal markup + custom tab trap
+  assert.doesNotMatch(obsHeatmapJs, /<div class="modal-backdrop" id="stop-drilldown-modal-backdrop"/, 'obs-heatmap.js no longer renders #stop-drilldown-modal-backdrop inside <main>');
+  assert.doesNotMatch(obsHeatmapJs, /_handleModalTabTrap/, 'obs-heatmap.js removes custom _handleModalTabTrap');
+  assert.doesNotMatch(obsHeatmapJs, /_modalTriggerEl/, 'obs-heatmap.js removes manual _modalTriggerEl tracking');
+  assert.doesNotMatch(obsHeatmapJs, /backdrop\.style\.display\s*=/, 'obs-heatmap.js does not toggle inline display on #stop-drilldown-modal-backdrop');
+  assert.match(obsHeatmapJs, /ModalFocusManager/, 'obs-heatmap.js delegates drilldown modal lifecycle to ModalFocusManager');
+
+  // obs-boot.js delegates modal clicks on #stop-drilldown-modal-backdrop and removes custom Tab/modal-Escape
+  assert.doesNotMatch(obsBootJs, /_handleModalTabTrap/, 'obs-boot.js removes custom Tab trap dispatch');
+  assert.match(obsBootJs, /getElementById\('stop-drilldown-modal-backdrop'\)[\s\S]*?addEventListener\('click'/, 'obs-boot.js binds click delegation directly on #stop-drilldown-modal-backdrop');
+  assert.match(obsBootJs, /incident-drilldown-panel[\s\S]*?closeIncidentDrilldown/, 'obs-boot.js keeps inline #incident-drilldown-panel Escape handling intact');
+  ok('hoisted #stop-drilldown-modal-backdrop markup, obs-heatmap.js delegation, and obs-boot.js click/keydown wiring verified');
+
+  // Runtime assertions: stop & hour drilldown open, inert landmarks, initial focus, Tab wrap,
+  // in-modal switching preserving original trigger, Escape/close restoration, and fallbackFocus
+  const dom = createMockDOM();
+  const docListeners = new Map();
+  dom.document.addEventListener = (type, fn, capture = false) => {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push({ fn, capture: Boolean(capture) });
+  };
+  dom.document.removeEventListener = (type, fn, capture = false) => {
+    const arr = docListeners.get(type);
+    if (!arr) return;
+    const idx = arr.findIndex(item => item.fn === fn && item.capture === Boolean(capture));
+    if (idx !== -1) arr.splice(idx, 1);
+  };
+  dom.document.dispatchEvent = (type, event) => {
+    const arr = [...(docListeners.get(type) || [])];
+    for (const item of arr.filter(x => x.capture)) item.fn(event);
+    for (const item of arr.filter(x => !x.capture)) item.fn(event);
+  };
+  dom.document.querySelectorAll = (sel) => {
+    if (sel === '#dades-view-tabs button') return [activeTabBtn];
+    return [];
+  };
+
+  function makeInteractive(tag, id = '', extra = {}) {
+    const node = dom.makeNode(tag, id, extra);
+    const nodeListeners = new Map();
+    node.dataset = {};
+    node.style = {};
+    node.addEventListener = (type, fn) => {
+      if (!nodeListeners.has(type)) nodeListeners.set(type, []);
+      nodeListeners.get(type).push(fn);
+    };
+    node.dispatch = (type, ev = {}) => {
+      const event = {
+        type,
+        target: node,
+        defaultPrevented: false,
+        stopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.stopped = true; },
+        ...ev
+      };
+      for (const fn of [...(nodeListeners.get(type) || [])]) fn(event);
+      return event;
+    };
+    return node;
+  }
+
+  dom.body.style = {};
+  dom.body.dataset = {};
+  const header = makeInteractive('HEADER');
+  const main = makeInteractive('MAIN', 'main-content');
+  main.className = 'observatori-page-container';
+  const tabsWrap = makeInteractive('DIV', 'dades-view-tabs');
+  const activeTabBtn = makeInteractive('BUTTON', 'tab-dades-overview');
+  activeTabBtn.setAttribute('role', 'tab');
+  activeTabBtn.setAttribute('aria-selected', 'true');
+  tabsWrap.appendChild(activeTabBtn);
+  const heatTrigger = makeInteractive('BUTTON', 'heat-cell-trigger');
+  const hourTrigger = makeInteractive('BUTTON', 'heat-hour-trigger');
+  main.appendChild(tabsWrap);
+  main.appendChild(heatTrigger);
+  main.appendChild(hourTrigger);
+
+  const drilldownBackdrop = makeInteractive('DIV', 'stop-drilldown-modal-backdrop');
+  const drilldownContent = makeInteractive('DIV', 'stop-drilldown-modal-content');
+  drilldownBackdrop.appendChild(drilldownContent);
+  const footer = makeInteractive('FOOTER');
+
+  for (const el of [header, main, drilldownBackdrop, footer]) {
+    dom.body.appendChild(el);
+  }
+
+  // Intercept innerHTML updates on #stop-drilldown-modal-content to materialize real mock buttons
+  let closeBtn = null;
+  let innerHourBtn = null;
+  let innerStopBtn = null;
+  let modalHtml = '';
+  Object.defineProperty(drilldownContent, 'innerHTML', {
+    get() { return modalHtml; },
+    set(val) {
+      modalHtml = String(val);
+      drilldownContent.children.length = 0;
+      closeBtn = makeInteractive('BUTTON', 'stop-drilldown-close-btn');
+      closeBtn.closest = (sel) => (sel === '#stop-drilldown-close-btn' ? closeBtn : null);
+      drilldownContent.appendChild(closeBtn);
+      const hourMatch = modalHtml.match(/data-select-drilldown-hour="(\d+)"/);
+      if (hourMatch) {
+        innerHourBtn = makeInteractive('BUTTON', 'inner-hour-btn');
+        innerHourBtn.dataset.selectDrilldownHour = hourMatch[1];
+        innerHourBtn.closest = (sel) => (sel === 'button[data-select-drilldown-hour]' ? innerHourBtn : null);
+        drilldownContent.appendChild(innerHourBtn);
+      } else {
+        innerHourBtn = null;
+      }
+      const stopMatch = modalHtml.match(/data-switch-stop-idx="(\d+)" data-switch-hour="(\d+)"/);
+      if (stopMatch) {
+        innerStopBtn = makeInteractive('BUTTON', 'inner-stop-btn');
+        innerStopBtn.dataset.switchStopIdx = stopMatch[1];
+        innerStopBtn.dataset.switchHour = stopMatch[2];
+        innerStopBtn.closest = (sel) => (sel === 'button[data-switch-stop-idx]' ? innerStopBtn : null);
+        drilldownContent.appendChild(innerStopBtn);
+      } else {
+        innerStopBtn = null;
+      }
+    }
+  });
+
+  // Support document.querySelector for .observatori-page-container and active tab fallback
+  const baseQuerySelector = dom.document.querySelector.bind(dom.document);
+  dom.document.querySelector = (sel) => {
+    if (sel === '.observatori-page-container') return main;
+    if (sel === '#dades-view-tabs [role="tab"][aria-selected="true"]') return activeTabBtn;
+    return baseQuerySelector(sel);
+  };
+
+  const frames = [];
+  const sandbox = {
+    window: null,
+    document: dom.document,
+    navigator: { onLine: true },
+    location: { search: '' },
+    AbortController,
+    URLSearchParams,
+    CustomEvent: function CustomEvent(type, opts) { this.type = type; this.detail = opts?.detail; },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    scrollTo() {},
+    fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve(null) }),
+    requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {},
+    setTimeout, clearTimeout,
+    setInterval: () => 0, clearInterval() {},
+    encodeURIComponent,
+    console, Intl, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  fl.loadSharedUtils(sandbox);
+  fl.loadObservatori(sandbox, { includeBoot: true });
+
+  const flush = () => {
+    while (frames.length) frames.shift()();
+  };
+
+  const { ModalFocusManager } = sandbox.TransitUtils;
+  const app = Object.create(sandbox.ObservatoriApp.prototype);
+  app.availableLines = [];
+  app.initObservatoriTableScrolls = () => {};
+  app._heatmapStops = [{
+    stopName: 'Pl. Tereses', lineCode: 'L1', agencyId: 'mataro', arrivalCount: 10, avgDelay: 4, maxDelay: 8,
+    hourly: Array.from({ length: 24 }, (_, h) => ({ hour: String(h).padStart(2, '0'), sampleCount: 5, avgDelay: 4, maxDelay: 8, severeLatePct: 10 }))
+  }];
+  app._heatmapVisibleHours = [8, 9];
+  app.bindEvents();
+
+  // 7a. Open stop drilldown: synchronous .active, inert landmarks, rAF focus on #stop-drilldown-close-btn
+  heatTrigger.focus();
+  app.openStopHourlyDrilldown(0, 8);
+  assert.equal(drilldownBackdrop.classList.contains('active'), true, 'stop drilldown adds .active synchronously');
+  assert.equal(ModalFocusManager.isOpen(drilldownBackdrop), true, 'ModalFocusManager tracks #stop-drilldown-modal-backdrop');
+  assert.equal(dom.body.style.overflow, 'hidden', 'body overflow locked while drilldown modal is open');
+  assert.equal(header.inert, true, '<header> is inert while drilldown modal is open');
+  assert.equal(main.inert, true, '<main> is inert while drilldown modal is open');
+  assert.equal(footer.inert, true, '<footer> is inert while drilldown modal is open');
+  assert.equal(drilldownBackdrop.inert, false, '#stop-drilldown-modal-backdrop remains interactive');
+
+  flush();
+  assert.equal(dom.document.activeElement, closeBtn, 'initial focus moves to #stop-drilldown-close-btn');
+
+  // 7b. Tab and Shift+Tab wrap inside drilldown modal
+  const stEv = keyEvent('Tab', { shiftKey: true });
+  dom.document.dispatchEvent('keydown', stEv);
+  assert.equal(stEv.defaultPrevented, true, 'Shift+Tab at close button prevents default');
+  assert.equal(dom.document.activeElement, innerHourBtn, 'Shift+Tab wraps to last focusable inside drilldown modal');
+
+  const tabEv = keyEvent('Tab');
+  dom.document.dispatchEvent('keydown', tabEv);
+  assert.equal(tabEv.defaultPrevented, true, 'Tab at last focusable prevents default');
+  assert.equal(dom.document.activeElement, closeBtn, 'Tab wraps back to #stop-drilldown-close-btn');
+
+  // 7c. Clicking an hour button inside the hoisted modal switches hour while preserving original trigger
+  innerHourBtn.focus();
+  drilldownBackdrop.dispatch('click', { target: innerHourBtn });
+  flush();
+  assert.equal(app._activeModal.type, 'stop', 'modal remains stop drilldown after in-modal hour click');
+  assert.equal(dom.document.activeElement, closeBtn, 'focus moves to new #stop-drilldown-close-btn after hour switch');
+
+  // 7d. Escape closes modal, clears inert/overflow, and restores focus to original heatmap trigger
+  const escEv = keyEvent('Escape');
+  dom.document.dispatchEvent('keydown', escEv);
+  assert.equal(escEv.defaultPrevented, true, 'Escape prevents default');
+  assert.equal(app._activeModal, null, 'Escape clears _activeModal');
+  assert.equal(ModalFocusManager.isOpen(drilldownBackdrop), false, 'ModalFocusManager closes drilldown modal on Escape');
+  assert.equal(drilldownBackdrop.classList.contains('active'), false, '.active removed on Escape');
+  assert.equal(dom.body.style.overflow, '', 'body overflow restored on Escape');
+  assert.equal(header.inert, false, '<header> inert cleared on Escape');
+  assert.equal(main.inert, false, '<main> inert cleared on Escape');
+  assert.equal(footer.inert, false, '<footer> inert cleared on Escape');
+  assert.equal(dom.document.activeElement, heatTrigger, 'Escape restores focus to original heatmap trigger');
+
+  // 7e. Open hour summary -> click stop button inside hoisted backdrop -> close via close button restores hourTrigger
+  hourTrigger.focus();
+  app.openHourSummaryDrilldown(8);
+  flush();
+  assert.equal(app._activeModal.type, 'hour', 'hour summary drilldown opens');
+  assert.equal(dom.document.activeElement, closeBtn, 'hour summary focuses #stop-drilldown-close-btn');
+
+  innerStopBtn.focus();
+  drilldownBackdrop.dispatch('click', { target: innerStopBtn });
+  flush();
+  assert.equal(app._activeModal.type, 'stop', 'clicking stop in hour summary switches to stop drilldown via hoisted backdrop listener');
+  assert.equal(dom.document.activeElement, closeBtn, 'switching to stop drilldown re-focuses #stop-drilldown-close-btn');
+
+  drilldownBackdrop.dispatch('click', { target: closeBtn });
+  assert.equal(ModalFocusManager.isOpen(drilldownBackdrop), false, 'close button click closes drilldown modal');
+  assert.equal(dom.document.activeElement, hourTrigger, 'close button restores focus to original hour summary trigger');
+
+  // 7f. Disconnected trigger (e.g. language switch re-rendering <main>) uses fallbackFocus to active Observatory tab
+  const detachedTrigger = makeInteractive('BUTTON', 'detached-heat-btn');
+  detachedTrigger.focus();
+  app.openStopHourlyDrilldown(0, 8);
+  flush();
+  detachedTrigger.isConnected = false;
+  drilldownBackdrop.dispatch('click', { target: drilldownBackdrop });
+  assert.equal(ModalFocusManager.isOpen(drilldownBackdrop), false, 'backdrop click closes drilldown modal');
+  assert.equal(dom.document.activeElement, activeTabBtn, 'disconnected trigger falls back to active Observatory tab via fallbackFocus');
+  ok('Observatori drilldown modal runtime inert isolation, rAF focus, Tab wrap, in-modal switching, Escape/close restore, and fallbackFocus verified');
+}
+
 console.log('🎉 ALL MODAL FOCUS MANAGER ASSERTIONS PASSED!');
