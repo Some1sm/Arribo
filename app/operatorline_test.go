@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
+	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOperatorLineReport(t *testing.T) {
@@ -74,5 +77,251 @@ func TestOrderStationsAlongLine(t *testing.T) {
 		if onp := o.Get("onProfile"); onp != (i < 4) {
 			t.Errorf("%s onProfile = %v", w, onp)
 		}
+	}
+}
+
+func setTestRTCatalogOp(t *testing.T, agency string, op *rtCatalogOp) {
+	t.Helper()
+	prev, hadPrev := rtCatalog.Load(agency)
+	if op == nil {
+		rtCatalog.Delete(agency)
+	} else {
+		rtCatalog.Store(agency, op)
+	}
+	catSearchMu.Lock()
+	catSearchCache = nil
+	catSearchMu.Unlock()
+	t.Cleanup(func() {
+		if hadPrev {
+			rtCatalog.Store(agency, prev)
+		} else {
+			rtCatalog.Delete(agency)
+		}
+		catSearchMu.Lock()
+		catSearchCache = nil
+		catSearchMu.Unlock()
+	})
+}
+
+func TestHOperatorLineValidationCacheAndRouting(t *testing.T) {
+	calls := 0
+	var lastOp string
+	var lastArgs *Obj
+	var nextErr error
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		calls++
+		lastOp = op
+		lastArgs, _ = args.(*Obj)
+		if nextErr != nil {
+			return nil, nextErr
+		}
+		return O(
+			"visits", 12.0,
+			"stations", []any{
+				O("station", "Pl. Catalunya", "avgDelay", 1.0),
+				O("station", "Sarrià", "avgDelay", 3.0),
+				O("station", "Gràcia", "avgDelay", 2.0),
+			},
+		), nil
+	})
+
+	// 1. Unknown operator -> 400.
+	res := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=unknown&line=L6", nil, s.hOperatorLine)
+	if res.status != 400 {
+		t.Fatalf("unknown agency status = %d, want 400", res.status)
+	}
+
+	// 2. Invalid line codes rejected by reRailLineCode -> 400.
+	for _, bad := range []string{"", "../L6", "L6/extra", "ABCDEFGHIJKLMNOPQ"} {
+		res = runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=fgc&line="+bad, nil, s.hOperatorLine)
+		if res.status != 400 {
+			t.Errorf("bad line %q: status = %d, want 400", bad, res.status)
+		}
+	}
+
+	// 3. With rtCatalog loaded for fgc, unknown line -> 404.
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		Lines: []rtRoute{{Code: "L6", Name: "Sarrià - Pl. Catalunya"}, {Code: "S1", Name: "Terrassa"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{
+					{Stops: []rtLineStop{{Name: "Sarrià"}, {Name: "Gràcia"}, {Name: "Pl. Catalunya"}}},
+				},
+			},
+		},
+	})
+	res = runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=fgc&line=R99", nil, s.hOperatorLine)
+	if res.status != 404 {
+		t.Fatalf("unknown catalog line status = %d, want 404", res.status)
+	}
+
+	// 4. Known line with profile -> worker singleflightQuery, stationOrder="line", X-Cache: MISS then HIT.
+	res1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=fgc&line=L6&hours=48", nil, s.hOperatorLine)
+	if res1.status != 200 || res1.h.Get("X-Cache") != "MISS" {
+		t.Fatalf("first L6 call: status=%d X-Cache=%q", res1.status, res1.h.Get("X-Cache"))
+	}
+	if calls != 1 || lastOp != "getOperatorLineReport" || lastArgs.Get("line") != "L6" || lastArgs.Get("hours") != 48.0 {
+		t.Fatalf("unexpected worker call: calls=%d op=%q args=%s", calls, lastOp, string(toJSON(lastArgs)))
+	}
+	p1, err := parseJSON(res1.body)
+	if err != nil {
+		t.Fatalf("parse L6 response: %v", err)
+	}
+	o1 := p1.(*Obj)
+	if o1.Get("stationOrder") != "line" || !truthy(o1.Get("name")) || !truthy(o1.Get("shortName")) {
+		t.Fatalf("unexpected metadata: %s", string(res1.body))
+	}
+	stations := o1.Get("stations").([]any)
+	if stations[0].(*Obj).Get("station") != "Sarrià" || stations[1].(*Obj).Get("station") != "Gràcia" || stations[2].(*Obj).Get("station") != "Pl. Catalunya" {
+		t.Errorf("stations not ordered along profile: %s", string(toJSON(stations)))
+	}
+
+	res2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=fgc&line=L6&hours=48", nil, s.hOperatorLine)
+	if res2.status != 200 || res2.h.Get("X-Cache") != "HIT" || calls != 1 {
+		t.Fatalf("second L6 call should hit cache: status=%d X-Cache=%q calls=%d", res2.status, res2.h.Get("X-Cache"), calls)
+	}
+
+	// 5. Known line without profile -> stationOrder="worst_first".
+	resS1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=fgc&line=S1&hours=24", nil, s.hOperatorLine)
+	if resS1.status != 200 || resS1.h.Get("X-Cache") != "MISS" {
+		t.Fatalf("S1 call: status=%d X-Cache=%q", resS1.status, resS1.h.Get("X-Cache"))
+	}
+	pS1, _ := parseJSON(resS1.body)
+	if pS1.(*Obj).Get("stationOrder") != "worst_first" {
+		t.Errorf("expected stationOrder=worst_first for line without profile, got %v", pS1.(*Obj).Get("stationOrder"))
+	}
+
+	// 6. Live-only operator (amb) routes through liveDelaysLive without calling worker.
+	setTestRTCatalogOp(t, "amb", nil)
+	liveDelaysLive.mu.Lock()
+	origAmbBucket := liveDelaysLive.byAgency["amb"]
+	delete(liveDelaysLive.byAgency, "amb")
+	liveDelaysLive.mu.Unlock()
+	t.Cleanup(func() {
+		liveDelaysLive.mu.Lock()
+		if origAmbBucket != nil {
+			liveDelaysLive.byAgency["amb"] = origAmbBucket
+		} else {
+			delete(liveDelaysLive.byAgency, "amb")
+		}
+		liveDelaysLive.mu.Unlock()
+	})
+	liveDelaysLive.record("amb", "B25", "Pl. Urquinaona", "trip-1", 120, time.Now())
+
+	callsBeforeLive := calls
+	resLive := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=amb&line=B25&hours=24", nil, s.hOperatorLine)
+	if resLive.status != 200 || resLive.h.Get("X-Cache") != "MISS" {
+		t.Fatalf("live-only amb call: status=%d X-Cache=%q", resLive.status, resLive.h.Get("X-Cache"))
+	}
+	if calls != callsBeforeLive {
+		t.Errorf("live-only operator should not call worker query (calls %d -> %d)", callsBeforeLive, calls)
+	}
+	pLive, _ := parseJSON(resLive.body)
+	if !truthy(pLive.(*Obj).Get("success")) || pLive.(*Obj).Get("stationOrder") != "worst_first" {
+		t.Errorf("unexpected live-only response: %s", string(resLive.body))
+	}
+
+	// 7. Worker query error -> 500.
+	nextErr = errors.New("worker down")
+	resErr := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=fgc&line=S1&hours=72", nil, s.hOperatorLine)
+	if resErr.status != 500 {
+		t.Fatalf("worker error status = %d, want 500", resErr.status)
+	}
+}
+
+func TestHOperatorHistoryValidationCacheAndDaysClamping(t *testing.T) {
+	calls := 0
+	var gotDays []float64
+	var nextErr error
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		calls++
+		if op != "getRailHistory" {
+			t.Errorf("unexpected op %q, want getRailHistory", op)
+		}
+		o := args.(*Obj)
+		gotDays = append(gotDays, jsNumber(o.Get("days")))
+		if nextErr != nil {
+			return nil, nextErr
+		}
+		return O("agencyId", o.Get("agencyId"), "line", strOrNil(jsString(o.Get("line"))), "days", []any{}), nil
+	})
+
+	// 1. Unknown operator or invalid line -> 400.
+	res := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=nope", nil, s.hOperatorHistory)
+	if res.status != 400 {
+		t.Fatalf("unknown agency status = %d, want 400", res.status)
+	}
+	res = runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=fgc&line=../bad", nil, s.hOperatorHistory)
+	if res.status != 400 {
+		t.Fatalf("invalid line status = %d, want 400", res.status)
+	}
+
+	// 2. Live-only operator -> 200 with empty days, no worker call.
+	resLive := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=amb&line=B25", nil, s.hOperatorHistory)
+	if resLive.status != 200 || calls != 0 {
+		t.Fatalf("live-only history: status=%d calls=%d", resLive.status, calls)
+	}
+	pLive, _ := parseJSON(resLive.body)
+	if pLive.(*Obj).Get("agencyId") != "amb" || pLive.(*Obj).Get("line") != "B25" || len(pLive.(*Obj).Get("days").([]any)) != 0 {
+		t.Errorf("unexpected live-only history body: %s", string(resLive.body))
+	}
+
+	// 3. Unknown line gated by rtCatalog -> 404.
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		Lines: []rtRoute{{Code: "L6", Name: "Sarrià"}},
+	})
+	res404 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=fgc&line=NOPE", nil, s.hOperatorHistory)
+	if res404.status != 404 {
+		t.Fatalf("unknown catalog line status = %d, want 404", res404.status)
+	}
+
+	// 4. Days clamping: 7, 30, 90, 365 accepted; invalid values fall back to 30.
+	cases := []struct {
+		queryDays string
+		wantDays  float64
+		wantCache string
+	}{
+		{"7", 7, "MISS"},
+		{"7", 7, "HIT"},
+		{"30", 30, "MISS"},
+		{"90", 90, "MISS"},
+		{"365", 365, "MISS"},
+		{"15", 30, "HIT"},  // invalid -> falls back to 30 (already cached)
+		{"abc", 30, "HIT"}, // invalid -> falls back to 30 (already cached)
+		{"", 30, "HIT"},    // omitted -> falls back to 30 (already cached)
+	}
+	for _, tc := range cases {
+		target := "/api/analytics/operators/history?agency=fgc&line=L6"
+		if tc.queryDays != "" {
+			target += "&days=" + tc.queryDays
+		}
+		r := runHandlerReq(t, s, http.MethodGet, target, nil, s.hOperatorHistory)
+		if r.status != 200 || r.h.Get("X-Cache") != tc.wantCache {
+			t.Errorf("days=%q: status=%d X-Cache=%q, want 200/%s", tc.queryDays, r.status, r.h.Get("X-Cache"), tc.wantCache)
+		}
+	}
+	wantWorkerDays := []float64{7, 30, 90, 365}
+	if len(gotDays) != len(wantWorkerDays) {
+		t.Fatalf("worker days calls = %v, want %v", gotDays, wantWorkerDays)
+	}
+	for i, wd := range wantWorkerDays {
+		if gotDays[i] != wd {
+			t.Errorf("worker call %d days = %v, want %v", i, gotDays[i], wd)
+		}
+	}
+
+	// 5. Agency-wide history (line="") is cached and sets name/shortName.
+	rAll1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=fgc&days=7", nil, s.hOperatorHistory)
+	rAll2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=fgc&days=7", nil, s.hOperatorHistory)
+	if rAll1.status != 200 || rAll1.h.Get("X-Cache") != "MISS" || rAll2.h.Get("X-Cache") != "HIT" {
+		t.Fatalf("agency-wide cache mismatch: %s / %s", rAll1.h.Get("X-Cache"), rAll2.h.Get("X-Cache"))
+	}
+
+	// 6. Worker error -> 500.
+	nextErr = errors.New("db unavailable")
+	rErr := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=fgc&days=90", nil, s.hOperatorHistory)
+	if rErr.status != 500 {
+		t.Fatalf("worker error status = %d, want 500", rErr.status)
 	}
 }

@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func resetGeocodeState(t *testing.T, baseURL string) {
@@ -299,5 +302,163 @@ func TestGeocodeRateLimiterBucket(t *testing.T) {
 	// General API endpoints remain available for the same IP up to l.limit.
 	if retry := l.allow("GET", "/api/lines", "198.51.100.7"); retry != 0 {
 		t.Fatalf("expected /api/lines to remain allowed after geocode bucket exhaustion, got retry=%d", retry)
+	}
+}
+
+func TestHasNearbyGeocodeHit(t *testing.T) {
+	// Plaça Catalunya, Barcelona (public landmark coordinates).
+	hits := []geocodeHit{
+		{Name: "Plaça Catalunya", Lat: 41.3870, Lon: 2.1700, Type: "address"},
+	}
+	if hasNearbyGeocodeHit(nil, 41.3870, 2.1700, 120) {
+		t.Error("expected false for empty hits slice")
+	}
+	// ~55 m north of Plaça Catalunya -> within 120 m.
+	if !hasNearbyGeocodeHit(hits, 41.3875, 2.1700, 120) {
+		t.Error("expected true for point ~55 m away with radius 120 m")
+	}
+	// ~220 m north of Plaça Catalunya -> outside 120 m.
+	if hasNearbyGeocodeHit(hits, 41.3890, 2.1700, 120) {
+		t.Error("expected false for point ~220 m away with radius 120 m")
+	}
+}
+
+func TestHGeocodeShortQueryAndUTF8Truncation(t *testing.T) {
+	var seenQueries []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenQueries = append(seenQueries, r.URL.Query().Get("q"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"lat":"41.3870","lon":"2.1700","name":"Plaça Catalunya","display_name":"Plaça Catalunya, Barcelona","address":{"city":"Barcelona"}}]`))
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+
+	s := newTestServer(t, nil)
+
+	// Short queries (<2 bytes) return empty results immediately without hitting Nominatim.
+	for _, q := range []string{"", "a", "%20"} {
+		res := runHandlerReq(t, s, http.MethodGet, "/api/geocode?q="+q, nil, s.hGeocode)
+		if res.status != 200 {
+			t.Fatalf("short query %q: status = %d, want 200", q, res.status)
+		}
+		var payload struct {
+			Success bool  `json:"success"`
+			Results []any `json:"results"`
+		}
+		if err := json.Unmarshal(res.body, &payload); err != nil {
+			t.Fatalf("unmarshal short query %q: %v", q, err)
+		}
+		if !payload.Success || len(payload.Results) != 0 {
+			t.Errorf("short query %q: unexpected payload %s", q, string(res.body))
+		}
+	}
+	if len(seenQueries) != 0 {
+		t.Fatalf("short queries should not call Nominatim, got %d calls", len(seenQueries))
+	}
+
+	// >160-byte UTF-8 query with 2-byte rune 'ç' (0xC3 0xA7) straddling byte 160.
+	// 159 ASCII 'a' + "ç" + "bbb" = 164 bytes; byte 160 is the continuation byte 0xA7.
+	longQ := strings.Repeat("a", 159) + "çbbb"
+	res := runHandlerReq(t, s, http.MethodGet, "/api/geocode?q="+longQ, nil, s.hGeocode)
+	if res.status != 200 {
+		t.Fatalf("long query status = %d, want 200", res.status)
+	}
+	var longPayload struct {
+		Success bool         `json:"success"`
+		Query   string       `json:"query"`
+		Results []geocodeHit `json:"results"`
+	}
+	if err := json.Unmarshal(res.body, &longPayload); err != nil {
+		t.Fatalf("unmarshal long query: %v", err)
+	}
+	if !longPayload.Success {
+		t.Fatalf("expected success=true, got %s", string(res.body))
+	}
+	if len(longPayload.Query) > 160 || !utf8.ValidString(longPayload.Query) || len(longPayload.Query) != 159 {
+		t.Errorf("UTF-8 safe truncation failed: len=%d valid=%v", len(longPayload.Query), utf8.ValidString(longPayload.Query))
+	}
+	if len(longPayload.Results) != 1 || longPayload.Results[0].Name != "Plaça Catalunya" || longPayload.Results[0].Type != "address" {
+		t.Errorf("unexpected results: %+v", longPayload.Results)
+	}
+}
+
+func TestGeocodeCataloniaLocalStreetAndCatalogFallbackAndDedup(t *testing.T) {
+	// Nominatim returns only 1 hit (< 3), triggering local street fallback and catalog stop supplementation.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"lat":"41.5390","lon":"2.4445","name":"La Riera","display_name":"La Riera, Mataró","address":{"city":"Mataró"}}]`))
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+
+	// Pre-seed streetGeocoder cache (offline, no Photon call) and restore on cleanup.
+	streetGeocoder.mu.Lock()
+	origCache := streetGeocoder.cache
+	origOrder := streetGeocoder.order
+	origCatalog := streetGeocoder.stopsCatalog
+	origCatalogSet := streetGeocoder.catalogSet
+	streetGeocoder.cache = map[string]*geocodeEntry{
+		"la riera": {
+			ts: float64(nowMs()),
+			results: []*Obj{
+				O("name", "La Riera (dup <120m)", "cityName", "Mataró", "lat", 41.5392, "lon", 2.4445),    // ~22 m away -> deduped
+				O("name", "Zero Coord Street", "cityName", "Mataró", "lat", 0.0, "lon", 0.0),              // skipped
+				O("name", "   ", "cityName", "Mataró", "lat", 41.5450, "lon", 2.4500),                     // empty name -> skipped
+				O("name", "Carrer de la Riera Nord", "cityName", "Mataró", "lat", 41.5440, "lon", 2.4445), // ~556 m away -> kept
+			},
+		},
+	}
+	streetGeocoder.order = []string{"la riera"}
+	streetGeocoder.catalogSet = true
+	streetGeocoder.mu.Unlock()
+	t.Cleanup(func() {
+		streetGeocoder.mu.Lock()
+		streetGeocoder.cache = origCache
+		streetGeocoder.order = origOrder
+		streetGeocoder.stopsCatalog = origCatalog
+		streetGeocoder.catalogSet = origCatalogSet
+		streetGeocoder.mu.Unlock()
+	})
+
+	// Seed rtCatalog with two matching stops: one within 120m of Nominatim hit (deduped), one far away (included).
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		Lines: []rtRoute{{Code: "L6", Name: "La Riera Line"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{
+					{
+						Stops: []rtLineStop{
+							{ID: "ST_NEAR", Name: "La Riera Estació", Lat: 41.5391, Lon: 2.4445}, // ~11 m -> deduped
+							{ID: "ST_FAR", Name: "La Riera Sud", Lat: 41.5320, Lon: 2.4445},      // ~778 m -> kept
+						},
+					},
+				},
+			},
+		},
+	})
+
+	s := newTestServer(t, nil)
+	s.w.mu.Lock()
+	hits := s.geocodeCataloniaWithAwait(context.Background(), "La Riera", 5, s.w.await)
+	s.w.mu.Unlock()
+
+	if len(hits) != 3 {
+		t.Fatalf("expected 3 deduplicated hits (1 Nominatim + 1 local street + 1 catalog stop), got %d: %+v", len(hits), hits)
+	}
+	if hits[0].Name != "La Riera" || hits[0].Type != "address" {
+		t.Errorf("hit[0] = %+v, want Nominatim La Riera", hits[0])
+	}
+	if hits[1].Name != "Carrer de la Riera Nord" || hits[1].Subtitle != "Mataró" || hits[1].Type != "address" {
+		t.Errorf("hit[1] = %+v, want local street Carrer de la Riera Nord", hits[1])
+	}
+	if hits[2].Name != "La Riera Sud" || hits[2].Type != "stop" {
+		t.Errorf("hit[2] = %+v, want catalog stop La Riera Sud", hits[2])
+	}
+
+	// Verify cached result respects a tighter limit.
+	cachedLimited := s.geocodeCatalonia(context.Background(), "la riera", 2)
+	if len(cachedLimited) != 2 {
+		t.Fatalf("expected cached limit=2 to return 2 hits, got %d", len(cachedLimited))
 	}
 }
