@@ -295,3 +295,352 @@ func TestNewGapSpatialGrid(t *testing.T) {
 		t.Errorf("cellOf negative lon x=%d out of [0, %d)", c.x, g.nLon)
 	}
 }
+
+func TestGpsGapDetectorObserveAndEvict(t *testing.T) {
+	t.Run("observe non-finite and invalid inputs", func(t *testing.T) {
+		det := newGpsGapDetector()
+		cases := []struct {
+			name string
+			bus  *Obj
+		}{
+			{name: "NaN observedAt", bus: O("vehicleId", "2601", "observedAt", math.NaN(), "lat", 41.0, "lon", 2.0, "lineCode", "L1")},
+			{name: "zero observedAt", bus: O("vehicleId", "2601", "observedAt", 0.0, "lat", 41.0, "lon", 2.0, "lineCode", "L1")},
+			{name: "negative observedAt", bus: O("vehicleId", "2601", "observedAt", -1000.0, "lat", 41.0, "lon", 2.0, "lineCode", "L1")},
+			{name: "NaN lat", bus: O("vehicleId", "2601", "observedAt", 100000.0, "lat", math.NaN(), "lon", 2.0, "lineCode", "L1")},
+			{name: "Inf lon", bus: O("vehicleId", "2601", "observedAt", 100000.0, "lat", 41.0, "lon", math.Inf(1), "lineCode", "L1")},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := det.observe(tc.bus); got != nil {
+					t.Errorf("observe(%s) = %v, want nil", tc.name, got)
+				}
+			})
+		}
+		if len(det.last) != 0 || len(det.fixTimes) != 0 {
+			t.Errorf("invalid inputs should not mutate detector state: last=%d fixTimes=%d", len(det.last), len(det.fixTimes))
+		}
+	})
+
+	t.Run("observe cross-line suppression and empty previous lineCode fallback", func(t *testing.T) {
+		det := newGpsGapDetector()
+		t0 := 1_000_000.0
+		// Cross-line gap (L1 -> L2) must be suppressed.
+		if got := det.observe(O("vehicleId", "2602", "observedAt", t0, "lat", 41.0, "lon", 2.0, "lineCode", "L1")); got != nil {
+			t.Fatalf("first fix returned unexpected gap: %v", got)
+		}
+		if got := det.observe(O("vehicleId", "2602", "observedAt", t0+120_000, "lat", 41.001, "lon", 2.001, "lineCode", "L2")); got != nil {
+			t.Errorf("cross-line gap should be nil, got %v", got)
+		}
+
+		// Empty previous lineCode falls back to current fix lineCode.
+		if got := det.observe(O("vehicleId", "2603", "observedAt", t0, "lat", 41.0, "lon", 2.0, "lineCode", "")); got != nil {
+			t.Fatalf("first fix returned unexpected gap: %v", got)
+		}
+		gap := det.observe(O("vehicleId", "2603", "observedAt", t0+180_000, "lat", 41.002, "lon", 2.002, "lineCode", "L3"))
+		if gap == nil {
+			t.Fatalf("expected gap with fallback lineCode, got nil")
+		}
+		if gap.Str("lineCode") != "L3" || gap.Num("gapSec") != 180 {
+			t.Errorf("gap = (lineCode=%q, gapSec=%v), want (L3, 180)", gap.Str("lineCode"), gap.Get("gapSec"))
+		}
+	})
+
+	t.Run("evict prunes stale fixTimes and last map entries", func(t *testing.T) {
+		cases := []struct {
+			name         string
+			minMs, maxMs float64
+			staleT       float64
+			freshT       float64
+			wantKept     []string
+		}{
+			{
+				name:     "default bounds evict beyond 20m",
+				minMs:    gapMinMs,
+				maxMs:    gapMaxMs,
+				staleT:   1_000_000,
+				freshT:   1_000_000 + 25*60*1000,
+				wantKept: []string{"2611"},
+			},
+			{
+				name:     "custom bounds evict beyond maxMs+5m",
+				minMs:    60_000,
+				maxMs:    120_000,
+				staleT:   500_000,
+				freshT:   500_000 + 8*60*1000,
+				wantKept: []string{"2611"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				det := newGpsGapDetectorFor(tc.minMs, tc.maxMs)
+				det.observe(O("vehicleId", "2610", "observedAt", tc.staleT, "lat", 41.0, "lon", 2.0, "lineCode", "L1"))
+				det.observe(O("vehicleId", "2611", "observedAt", tc.freshT, "lat", 41.001, "lon", 2.001, "lineCode", "L1"))
+
+				if _, exists := det.last["2610"]; exists {
+					t.Errorf("stale vehicle 2610 was not evicted from last")
+				}
+				if _, exists := det.last["2611"]; !exists {
+					t.Errorf("fresh vehicle 2611 should remain in last")
+				}
+				if !reflect.DeepEqual(det.order, tc.wantKept) {
+					t.Errorf("order = %v, want %v", det.order, tc.wantKept)
+				}
+				if len(det.fixTimes) != 1 || det.fixTimes[0].v != "2611" {
+					t.Errorf("fixTimes = %+v, want single entry for 2611", det.fixTimes)
+				}
+			})
+		}
+	})
+}
+
+func TestGapCandidatesAndPathCompute(t *testing.T) {
+	t.Run("gapCandidates collapses consecutive matching segments to closest", func(t *testing.T) {
+		coords := []LatLon{
+			{41.0000, 2.0000},
+			{41.0000, 2.0005},
+			{41.0004, 2.0005},
+		}
+		cum := buildPolylineDistanceTable(coords).Cum
+		// Point is ~22 m from segment 0 endpoint and ~1.7 m from segment 1 midpoint.
+		p := LatLon{41.0002, 2.00052}
+		cands := gapCandidates(p, coords, cum)
+		if len(cands) != 1 {
+			t.Fatalf("len(cands) = %d, want 1 (%+v)", len(cands), cands)
+		}
+		if cands[0].i != 1 {
+			t.Errorf("cands[0].i = %d, want 1", cands[0].i)
+		}
+		if cands[0].d >= 5.0 {
+			t.Errorf("cands[0].d = %v, want < 5m", cands[0].d)
+		}
+	})
+
+	t.Run("gapPathCompute short route and closed-loop wrap-around", func(t *testing.T) {
+		// Short route (< 2 finite points) returns ok=false.
+		pts, length, ok := gapPathCompute(
+			[]LatLon{{41.0, 2.0}, {math.NaN(), 2.001}},
+			LatLon{41.0, 2.0},
+			LatLon{41.0, 2.001},
+			120,
+		)
+		if ok || pts != nil || length != 0 {
+			t.Errorf("short route got (%v, %v, %v), want (nil, 0, false)", pts, length, ok)
+		}
+
+		// Closed loop (~880 m perimeter) where lost is near end (seg 3) and regained near start (seg 1).
+		loop := []LatLon{
+			{41.000, 2.0000},
+			{41.000, 2.0025},
+			{41.002, 2.0025},
+			{41.002, 2.0000},
+			{41.000, 2.0000},
+		}
+		lost := LatLon{41.001, 2.0000}     // midpoint of seg 3
+		regained := LatLon{41.001, 2.0025} // midpoint of seg 1
+		pts, length, ok = gapPathCompute(loop, lost, regained, 60)
+		if !ok {
+			t.Fatalf("expected closed-loop wrap path, got ok=false")
+		}
+		// Expect: lost projection -> loop[4] (seam) -> loop[1] -> regained projection.
+		if len(pts) != 4 {
+			t.Fatalf("len(pts) = %d, want 4: %v", len(pts), pts)
+		}
+		if length < 400 || length > 500 {
+			t.Errorf("wrapped length = %v, want in [400, 500]", length)
+		}
+	})
+}
+
+func TestGeoPolylineHelpers(t *testing.T) {
+	t.Run("bearing identical points", func(t *testing.T) {
+		if got := bearing(41.0, 2.0, 41.0, 2.0); got != 0 {
+			t.Errorf("bearing identical points = %v, want 0", got)
+		}
+		if got := bearing(41.0, 2.0, 41.0, 2.01); math.Abs(got-90) > 0.5 {
+			t.Errorf("bearing due east = %v, want ~90", got)
+		}
+	})
+
+	t.Run("snapPointToPolylineWithBearing single point and 60-to-100 degree penalty", func(t *testing.T) {
+		single := snapPointToPolylineWithBearing(LatLon{41.0, 2.001}, 0, false, []LatLon{{41.0, 2.0}})
+		if single.Lat != 41.0 || single.Lon != 2.0 || single.Dist <= 0 {
+			t.Errorf("single-point snap = %+v, want snapped to (41, 2) with positive dist", single)
+		}
+
+		// Corner polyline: seg 0 heads East (~90 deg), seg 1 heads North (~0 deg).
+		// Point is slightly closer to seg 0 (~5.5 m) than seg 1 (~8.4 m).
+		// With bearing 15 deg, seg 0 has angle diff ~75 deg (60 < ad <= 100 -> +80 m penalty),
+		// so snapping selects seg 1.
+		corner := []LatLon{
+			{41.0000, 2.0000},
+			{41.0000, 2.0010},
+			{41.0010, 2.0010},
+		}
+		p := LatLon{41.00005, 2.0009}
+		got := snapPointToPolylineWithBearing(p, 15, true, corner)
+		if got.Index != 1 {
+			t.Errorf("60-100 deg penalty snap Index = %d, want 1 (%+v)", got.Index, got)
+		}
+	})
+
+	t.Run("calculatePolylineDistanceBetweenSnaps short and reversed", func(t *testing.T) {
+		sA := SnapResult{Lat: 41.0, Lon: 2.0, Index: 0}
+		sB := SnapResult{Lat: 41.0, Lon: 2.002, Index: 1}
+		shortDist := calculatePolylineDistanceBetweenSnaps([]LatLon{{41.0, 2.0}}, sA, sB)
+		wantDirect := distM(sA.Lat, sA.Lon, sB.Lat, sB.Lon)
+		if math.Abs(shortDist-wantDirect) > 1e-6 {
+			t.Errorf("short polyline dist = %v, want %v", shortDist, wantDirect)
+		}
+
+		line := []LatLon{
+			{41.0, 2.000},
+			{41.0, 2.001},
+			{41.0, 2.002},
+			{41.0, 2.003},
+		}
+		snapEarly := SnapResult{Lat: 41.0, Lon: 2.0005, Index: 0}
+		snapLate := SnapResult{Lat: 41.0, Lon: 2.0025, Index: 2}
+		fwd := calculatePolylineDistanceBetweenSnaps(line, snapEarly, snapLate)
+		rev := calculatePolylineDistanceBetweenSnaps(line, snapLate, snapEarly)
+		if fwd <= 0 || fwd != rev {
+			t.Errorf("forward=%v reversed=%v, want equal positive distances", fwd, rev)
+		}
+	})
+
+	t.Run("extrapolatePolylinePosition guards", func(t *testing.T) {
+		if _, ok := extrapolatePolylinePosition(LatLon{41.0, 2.0}, 0, 10, 30, []LatLon{{41.0, 2.0}}); ok {
+			t.Errorf("expected ok=false for < 2 coords")
+		}
+		line := []LatLon{{41.0, 2.0}, {41.0, 2.01}}
+		rZero, okZero := extrapolatePolylinePosition(LatLon{41.0, 2.0}, 90.0, 12, 0, line)
+		rNaN, okNaN := extrapolatePolylinePosition(LatLon{41.0, 2.0}, 90.0, 12, math.NaN(), line)
+		rDef, okDef := extrapolatePolylinePosition(LatLon{41.0, 2.0}, 90.0, 12, 30, line)
+		if !okZero || !okNaN || !okDef {
+			t.Fatalf("expected ok=true for valid line extrapolations")
+		}
+		if rZero != rDef || rNaN != rDef {
+			t.Errorf("zero/NaN speed should default to 30 km/h: zero=%+v nan=%+v def=%+v", rZero, rNaN, rDef)
+		}
+	})
+
+	t.Run("decodePolyline truncated EOF", func(t *testing.T) {
+		// "?" terminates lat=0, leaving EOF for lng; "_" has continuation bit set at EOF.
+		cases := []struct {
+			name string
+			enc  string
+			want []LatLon
+		}{
+			{name: "missing lng chunk", enc: "?", want: []LatLon{{0, 0}}},
+			{name: "truncated varint mid-lat", enc: "_", want: []LatLon{{0, 0}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := decodePolyline(tc.enc)
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("decodePolyline(%q) = %+v, want %+v", tc.enc, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("pointAtDistance invalid-input guards", func(t *testing.T) {
+		line := []LatLon{{41.0, 2.0}, {41.0, 2.01}}
+		tbl := buildPolylineDistanceTable(line)
+		badTbl := PolyTable{Cum: []float64{0}, Total: 0}
+
+		if pt, brg, ok := pointAtDistance(nil, &tbl, 10); ok || pt != (LatLon{}) || brg != 0 {
+			t.Errorf("empty coords = (%+v, %v, %v), want (zero, 0, false)", pt, brg, ok)
+		}
+		cases := []struct {
+			name   string
+			coords []LatLon
+			table  *PolyTable
+			d      float64
+		}{
+			{name: "single coord", coords: line[:1], table: &tbl, d: 10},
+			{name: "nil table", coords: line, table: nil, d: 10},
+			{name: "mismatched table", coords: line, table: &badTbl, d: 10},
+			{name: "NaN distance", coords: line, table: &tbl, d: math.NaN()},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				pt, brg, ok := pointAtDistance(tc.coords, tc.table, tc.d)
+				if !ok || pt != tc.coords[0] || brg != 0 {
+					t.Errorf("pointAtDistance(%s) = (%+v, %v, %v), want (%+v, 0, true)", tc.name, pt, brg, ok, tc.coords[0])
+				}
+			})
+		}
+	})
+}
+
+func TestGapSpatialGridWrapAndClusterPoints(t *testing.T) {
+	t.Run("grid NaN radius fallback and longitude wrap boundaries", func(t *testing.T) {
+		gNaN := newGapSpatialGrid(math.NaN(), 41.5)
+		if !gNaN.singleLonCell {
+			t.Errorf("newGapSpatialGrid(NaN, 41.5).singleLonCell = false, want true")
+		}
+
+		g := newGapSpatialGrid(100, 41.5)
+		// Tiny negative lon rounds normLon + 360 to 360.0 -> cx == nLon clamped to nLon-1.
+		c := g.cellOf(41.5, -1e-20)
+		if c.x != g.nLon-1 {
+			t.Errorf("cellOf(-1e-20).x = %d, want %d", c.x, g.nLon-1)
+		}
+
+		// Rightmost cell (x = nLon-1) must wrap nx == nLon to 0 in forEachNeighbor.
+		g.add(gapGridCell{x: 0, y: c.y}, 42)
+		var seen []int
+		g.forEachNeighbor(gapGridCell{x: g.nLon - 1, y: c.y}, func(idx int) {
+			seen = append(seen, idx)
+		})
+		if !reflect.DeepEqual(seen, []int{42}) {
+			t.Errorf("forEachNeighbor wrap seen = %v, want [42]", seen)
+		}
+	})
+
+	t.Run("clusterPoints invalid coordinates", func(t *testing.T) {
+		badPt := O("lat", math.NaN(), "lon", 2.0)
+		goodPt := O("lat", 41.0, "lon", 2.0)
+
+		// Negative radius skips non-finite points and keeps finite ones as singletons.
+		negClusters := clusterPoints([]*Obj{badPt, goodPt}, -10)
+		if len(negClusters) != 1 || negClusters[0].Lat != 41.0 || negClusters[0].Lon != 2.0 {
+			t.Errorf("negative radius clusters = %+v, want 1 finite cluster", negClusters)
+		}
+
+		// Positive radius with only non-finite points returns nil.
+		if got := clusterPoints([]*Obj{badPt, O("lat", 41.0, "lon", math.Inf(1))}, 100); got != nil {
+			t.Errorf("all-invalid clusterPoints = %+v, want nil", got)
+		}
+	})
+}
+
+func TestRankBusesRatioTieBreak(t *testing.T) {
+	// Two "normal" buses with identical gap counts (3 each) but different ratios:
+	// Total gaps = 6, total visits = 400 -> lineRate = 0.015.
+	// Bus 2001: 3 gaps / 180 visits -> expected=2.7, ratio=1.1 ("normal", ranks first)
+	// Bus 2002: 3 gaps / 220 visits -> expected=3.3, ratio=0.9 ("normal", ranks second)
+	var gaps []GapRow
+	for i := 0; i < 3; i++ {
+		gaps = append(gaps,
+			GapRow{VehicleID: "2002", LineCode: "L1", GapSec: 120},
+			GapRow{VehicleID: "2001", LineCode: "L1", GapSec: 120},
+		)
+	}
+	visits := []VisitRow{
+		{VehicleID: "2001", LineCode: "L1", N: 180},
+		{VehicleID: "2002", LineCode: "L1", N: 220},
+	}
+	res := rankBuses(gaps, visits)
+	buses := res.Arr("buses")
+	if len(buses) != 2 {
+		t.Fatalf("len(buses) = %d, want 2", len(buses))
+	}
+	b0, b1 := buses[0].(*Obj), buses[1].(*Obj)
+	if b0.Str("verdict") != "normal" || b1.Str("verdict") != "normal" {
+		t.Fatalf("expected both normal, got (%s, %s)", b0.Str("verdict"), b1.Str("verdict"))
+	}
+	if b0.Str("vehicleId") != "2001" || b1.Str("vehicleId") != "2002" {
+		t.Errorf("tie-break order = (%s, %s), want (2001, 2002)", b0.Str("vehicleId"), b1.Str("vehicleId"))
+	}
+}
