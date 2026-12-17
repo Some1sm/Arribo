@@ -3333,3 +3333,83 @@ func TestHLineScheduleCacheEviction(t *testing.T) {
 		}
 	})
 }
+
+func TestMovSarbusCatalogTADClassificationAndZeroStopOmission(t *testing.T) {
+	prevSarbus, hadSarbus := rtCatalog.Load(movSarbusAgencyID)
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	t.Cleanup(func() {
+		if hadSarbus {
+			rtCatalog.Store(movSarbusAgencyID, prevSarbus)
+		} else {
+			rtCatalog.Delete(movSarbusAgencyID)
+		}
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+	})
+
+	op := &rtCatalogOp{
+		AgencyID: movSarbusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L1", Name: "SANT CUGAT: MIRA-SOL - NUCLI", RouteIDs: []string{"24"}},
+			{Code: "TAD LP", Name: "TRANSPORT A DEMANDA LES PLANES", RouteIDs: []string{"701"}},
+			{Code: "TAD CT", Name: "TRANSPORT A DEMANDA CAN TRABAL", RouteIDs: []string{"702"}},
+			{Code: "TAD CB", Name: "TRANSPORT A DEMANDA CAN BARATA", RouteIDs: []string{"703"}},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L1":     {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Name: "Mira-sol", Lat: 41.47, Lon: 2.06}}}}},
+			"TAD LP": {Code: "TAD LP", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9101", Name: "Les Planes", Lat: 41.43, Lon: 2.09}}}}},
+			"TAD CT": {Code: "TAD CT", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9102", Name: "Can Trabal", Lat: 41.46, Lon: 2.08}}}}},
+			// TAD CB intentionally has no stop profile (totalStops == 0).
+		},
+	}
+
+	op = normalizeMovSarbusCatalog(op)
+	if !op.Profiles["TAD LP"].IsOnDemandService || !op.Profiles["TAD CT"].IsOnDemandService {
+		t.Fatalf("expected TAD LP and TAD CT to be marked IsOnDemandService=true")
+	}
+	if op.Profiles["L1"].IsOnDemandService {
+		t.Fatalf("expected regular line L1 to keep IsOnDemandService=false")
+	}
+
+	rtCatalog.Store(movSarbusAgencyID, op)
+	rtCatalog.Delete(movVallesAgencyID)
+
+	catLines, catOps := railCatalog()
+	seenRefs := map[string]bool{}
+	for _, raw := range catLines {
+		l := raw.(*Obj)
+		if l.Str("agencyId") == movSarbusAgencyID {
+			if l.Get("openable") != true {
+				t.Fatalf("expected zero openable=false entries for moventis_sarbus, got %s", toJSON(l))
+			}
+			seenRefs[l.Str("lineRef")] = true
+		}
+	}
+	if !seenRefs["moventis_sarbus:L1"] || !seenRefs["moventis_sarbus:TAD LP"] || !seenRefs["moventis_sarbus:TAD CT"] {
+		t.Fatalf("missing expected moventis_sarbus routes in railCatalog: %+v", seenRefs)
+	}
+	if seenRefs["moventis_sarbus:TAD CB"] {
+		t.Fatalf("expected zero-stop TAD CB to be omitted from /api/lines")
+	}
+
+	var sawOp bool
+	for _, raw := range catOps {
+		o := raw.(*Obj)
+		if o.Str("id") == movSarbusAgencyID {
+			sawOp = true
+			if o.Str("realtime") != "predicted" || o.Str("positions") != "estimated" {
+				t.Fatalf("unexpected moventis_sarbus operator telemetry: realtime=%q positions=%q", o.Str("realtime"), o.Str("positions"))
+			}
+			if !strings.Contains(o.Str("attribution"), "Vallès Occidental i Sant Cugat") || !strings.Contains(o.Str("attribution"), "font no oficial") {
+				t.Fatalf("unexpected moventis_sarbus attribution: %q", o.Str("attribution"))
+			}
+		}
+	}
+	if !sawOp {
+		t.Fatalf("expected moventis_sarbus operator in railCatalog")
+	}
+}

@@ -1189,7 +1189,8 @@ func TestStartMovNapLivePollerOffline(t *testing.T) {
 		rtCatalog.Store(movSarfaAgencyID, mkOp(movSarfaAgencyID, "1", "73", "1001", "Sarfa Hub", 41.970, 2.820))
 		rtCatalog.Store(movCostaAgencyID, mkOp(movCostaAgencyID, "601", "431", "2001", "Costa Hub", 41.674, 2.790))
 		rtCatalog.Store(movTccAgencyID, mkOp(movTccAgencyID, "e16", "501", "3001", "TCC Hub", 41.237, 1.805))
-		rtCatalog.Store(movVallesAgencyID, mkOp(movVallesAgencyID, "B1", "14", "4001", "Vallès Hub", 41.548, 2.110))
+		rtCatalog.Store(movSarbusAgencyID, mkOp(movSarbusAgencyID, "L1", "24", "4001", "Sarbus Hub", 41.473, 2.086))
+		rtCatalog.Store(movVallesAgencyID, mkOp(movVallesAgencyID, "B1", "14", "9999", "Shadowed Vallès Hub", 41.548, 2.110))
 		rtCatalog.Store(movLleidaAgencyID, mkOp(movLleidaAgencyID, "120", "178", "5001", "Lleida Hub", 41.617, 0.620))
 
 		baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
@@ -1301,14 +1302,84 @@ func TestStartMovNapLivePollerOffline(t *testing.T) {
 		}
 
 		reqMu.Lock()
+		allPolled := append([]string(nil), polledStops...)
 		first5 := append([]string(nil), polledStops[:5]...)
 		reqMu.Unlock()
+		for _, s := range allPolled {
+			if s == "9999" {
+				t.Fatalf("expected zero polls for retired moventis_valles hub 9999, got %v", allPolled)
+			}
+		}
 		seen := map[string]bool{}
 		for _, s := range first5 {
 			seen[s] = true
 		}
-		if len(seen) < 4 {
-			t.Fatalf("expected interleaved polling across distinct agency hubs in first 5 polls, got %v", first5)
+		if len(seen) < 5 || !seen["4001"] || !seen["5001"] {
+			t.Fatalf("expected interleaved polling across Sarfa, Costa, TCC, Sarbus (4001), and Lleida (5001) in first 5 polls, got %v", first5)
 		}
 	})
+}
+
+func TestMovSarbusHubSelectionExcludesTADAndValldoreix(t *testing.T) {
+	op := &rtCatalogOp{
+		AgencyID: movSarbusAgencyID,
+		Mode:     "bus",
+		Profiles: map[string]*rtLineProfile{},
+	}
+	// Add 10 regular Vallès/Sant Cugat routes on distinct stops to verify maxHubs=8 cap.
+	for i := 1; i <= 10; i++ {
+		code := fmt.Sprintf("B%d", i)
+		op.Lines = append(op.Lines, rtRoute{Code: code, Name: "Vallès " + code, RouteIDs: []string{fmt.Sprintf("%d", 100+i)}})
+		op.Profiles[code] = &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops: []rtLineStop{
+					{ID: fmt.Sprintf("REG_%02d_A", i), Name: "Orig"},
+					{ID: fmt.Sprintf("REG_%02d_M", i), Name: "Mid"},
+					{ID: fmt.Sprintf("REG_%02d_Z", i), Name: "Dest"},
+				},
+			}},
+		}
+	}
+	// Add TAD on-demand and Valldoreix non-live routes that share a single high-degree stop
+	// to prove they are excluded even if they would otherwise win greedy set-cover.
+	excluded := []struct {
+		code     string
+		name     string
+		routeID  string
+		onDemand bool
+	}{
+		{"TAD LP", "TRANSPORT A DEMANDA LES PLANES", "701", true},
+		{"TAD CT", "TRANSPORT A DEMANDA CAN TRABAL", "702", true},
+		{"Línia V1", "VALLDOREIX V1", "711", false},
+		{"Línia V2", "VALLDOREIX V2", "712", false},
+		{"Línia V3", "VALLDOREIX V3", "713", false},
+		{"Línia V4.2", "VALLDOREIX V4.2", "714", false},
+	}
+	for _, ex := range excluded {
+		op.Lines = append(op.Lines, rtRoute{Code: ex.code, Name: ex.name, RouteIDs: []string{ex.routeID}})
+		op.Profiles[ex.code] = &rtLineProfile{
+			Code:              ex.code,
+			IsOnDemandService: ex.onDemand,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops: []rtLineStop{
+					{ID: "EX_START", Name: "Ex Start"},
+					{ID: "EX_HUB_HIGH_DEGREE", Name: "Excluded Hub"},
+					{ID: "EX_END", Name: "Ex End"},
+				},
+			}},
+		}
+	}
+
+	hubs := movNapPickHubStops(movSarbusAgencyID, op, movNapLiveCfgs[movSarbusAgencyID].maxHubs)
+	if len(hubs) != 8 {
+		t.Fatalf("expected exactly 8 moventis_sarbus hubs, got %d (%+v)", len(hubs), hubs)
+	}
+	for _, h := range hubs {
+		if h.stopID == "EX_HUB_HIGH_DEGREE" || strings.HasPrefix(h.stopID, "EX_") {
+			t.Fatalf("expected TAD and Valldoreix routes to be excluded from hub selection, got %+v", h)
+		}
+	}
 }

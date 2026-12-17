@@ -6,7 +6,7 @@ package main
 //   - NAP 1577: Moventis Costa / Pujol (10 routes — Blanes, Lloret, Tossa, Malgrat)
 //   - NAP 1579: Moventis Autobusos de Lleida (14 routes — Lleida urban)
 //   - NAP 1580: Moventis TCC (8 routes — Sitges, Sant Sadurní, Garraf)
-//   - NAP 1581: Moventis Sarbus (12 routes — AMB Sud: L16, L20, L21, L22, LH1, LH2, M12, M14, M15, PR1, PR2, X30)
+//   - NAP 1581: Moventis Sarbus (58 routes — Vallès Occidental, Sant Cugat, Valldoreix)
 //
 // Empresa Casas (NAP 1578, Maresme C-10..C-22) stays on the live moventis.es
 // poller (app/moventis.go) so Mataró/Maresme lines are not duplicated.
@@ -53,7 +53,7 @@ var movTccOperator = operatorInfo{
 var movSarbusOperator = operatorInfo{
 	ID: movSarbusAgencyID, Name: "Moventis Sarbus", ShortName: "Sarbus",
 	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
-	Source: "Previsions en temps real de Moventis Sarbus (AMB Sud, moventis.es, font no oficial), GPS AMB (font no oficial) quan és actiu i horaris oficials GTFS via NAP 1581.",
+	Source: "Previsions en temps real de Moventis Sarbus (Vallès Occidental i Sant Cugat, moventis.es, font no oficial), GPS AMB (font no oficial) quan és actiu i horaris oficials GTFS via NAP 1581.",
 }
 
 var moventisNapOperators = []operatorInfo{
@@ -98,4 +98,73 @@ func moventisNapSources() []rtSource {
 		})
 	}
 	return out
+}
+
+// movSarbusNapActive reports whether NAP 1581 (moventis_sarbus) is enabled via
+// ARRIBO_MOVENTIS_ALL=1 + NAP_API_KEY or already loaded in rtCatalog.
+func movSarbusNapActive() bool {
+	if os.Getenv("ARRIBO_MOVENTIS_ALL") == "1" && strings.TrimSpace(os.Getenv("NAP_API_KEY")) != "" {
+		return true
+	}
+	_, ok := rtCatalog.Load(movSarbusAgencyID)
+	return ok
+}
+
+func isMovSarbusOnDemandRoute(r rtRoute) bool {
+	code := strings.ToUpper(strings.TrimSpace(r.Code))
+	name := strings.ToUpper(strings.TrimSpace(r.Name))
+	return strings.HasPrefix(code, "TAD") || strings.Contains(name, "TRANSPORT A DEMANDA")
+}
+
+func isMovSarbusValldoreixCode(code string) bool {
+	c := strings.ToUpper(strings.TrimSpace(code))
+	if strings.HasPrefix(c, "LÍNIA V") || strings.HasPrefix(c, "LINIA V") {
+		return true
+	}
+	switch c {
+	case "V1", "V2", "V3", "V4", "V4.1", "V4.2":
+		return true
+	}
+	return false
+}
+
+func isMovSarbusNonLiveRoute(code string, prof *rtLineProfile) bool {
+	if prof != nil && prof.IsOnDemandService {
+		return true
+	}
+	c := strings.ToUpper(strings.TrimSpace(code))
+	return strings.HasPrefix(c, "TAD") || isMovSarbusValldoreixCode(c)
+}
+
+func profileTotalStops(prof *rtLineProfile) int {
+	if prof == nil {
+		return 0
+	}
+	total := 0
+	for _, d := range prof.Directions {
+		total += len(d.Stops)
+	}
+	return total
+}
+
+// normalizeMovSarbusCatalog classifies TAD routes as on-demand services and
+// omits NAP 1581 routes without stop profiles (totalStops == 0, such as TAD CB).
+func normalizeMovSarbusCatalog(op *rtCatalogOp) *rtCatalogOp {
+	if op == nil || op.Profiles == nil {
+		return op
+	}
+	kept := make([]rtRoute, 0, len(op.Lines))
+	for _, r := range op.Lines {
+		prof := op.Profiles[r.Code]
+		if profileTotalStops(prof) == 0 {
+			delete(op.Profiles, r.Code)
+			continue
+		}
+		if isMovSarbusOnDemandRoute(r) {
+			prof.IsOnDemandService = true
+		}
+		kept = append(kept, r)
+	}
+	op.Lines = kept
+	return op
 }

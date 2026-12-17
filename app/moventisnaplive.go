@@ -49,7 +49,7 @@ const (
 	movSarfaAttribution  = "Moventis Sarfa · Previsions en temps real (font no oficial)"
 	movCostaAttribution  = "Moventis Costa · Previsions en temps real (font no oficial)"
 	movTccAttribution    = "Moventis TCC · Previsions en temps real (font no oficial)"
-	movSarbusAttribution = "Moventis Sarbus (AMB Sud) · Previsions en temps real (font no oficial)"
+	movSarbusAttribution = "Moventis Sarbus (Vallès Occidental i Sant Cugat) · Previsions en temps real (font no oficial)"
 
 	movNapCacheTTL = 60 * time.Second
 	movNapCacheMax = 512
@@ -112,7 +112,7 @@ var movNapLiveCfgs = map[string]movNapLiveCfg{
 		dedupKm:       0.5,
 		obsMaxAge:     14 * time.Minute,
 		maxEtaSec:     30 * 60,
-		maxHubs:       0, // interactive stop boards only; vehicles come from amb_gps_unofficial
+		maxHubs:       8,
 		defaultColor:  "#FF6B00",
 	},
 	movVallesAgencyID: {
@@ -130,7 +130,7 @@ var movNapLiveCfgs = map[string]movNapLiveCfg{
 	},
 }
 
-var movNapLiveOrder = []string{movSarfaAgencyID, movCostaAgencyID, movTccAgencyID}
+var movNapLiveOrder = []string{movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID}
 
 func isMovNapLiveAgency(id string) bool {
 	_, ok := movNapLiveCfgs[id]
@@ -445,6 +445,9 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		return nil
 	}
 	op := v.(*rtCatalogOp)
+	if agencyID == movSarbusAgencyID && isMovSarbusNonLiveRoute(lineCode, op.Profiles[lineCode]) {
+		return nil
+	}
 	_, byCode := movNapLineMaps(op)
 	movID, ok := byCode[strings.ToUpper(strings.TrimSpace(lineCode))]
 	if !ok || movID <= 0 {
@@ -729,7 +732,10 @@ func movNapPickHubStops(agencyID string, op *rtCatalogOp, maxHubs int) []movNapH
 			continue
 		}
 		prof := op.Profiles[r.Code]
-		if prof == nil {
+		if prof == nil || prof.IsOnDemandService {
+			continue
+		}
+		if agencyID == movSarbusAgencyID && isMovSarbusNonLiveRoute(r.Code, prof) {
 			continue
 		}
 		uncovered[code] = true
@@ -812,8 +818,8 @@ func startMovNapLivePoller() (stop func()) {
 		case <-time.After(movNapStartupDelay):
 		}
 		hubsByAgency := map[string][]movNapHubStop{}
-		var vallesLleidaHubs []movNapHubStop
-		var vallesLineCount, lleidaLineCount int
+		var lleidaInterHubs []movNapHubStop
+		var lleidaLineCount int
 		var flatHubs []movNapHubStop
 		idx := 0
 		errStreak := 0
@@ -837,23 +843,17 @@ func startMovNapLivePoller() (stop func()) {
 					}
 				}
 				if vallesOn {
-					var vallesOp, lleidaOp *rtCatalogOp
-					if v, ok := rtCatalog.Load(movVallesAgencyID); ok {
-						vallesOp = v.(*rtCatalogOp)
-					}
+					var lleidaOp *rtCatalogOp
 					if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
 						lleidaOp = v.(*rtCatalogOp)
 					}
-					vc, lc := 0, 0
-					if vallesOp != nil {
-						vc = len(vallesOp.Lines)
-					}
+					lc := 0
 					if lleidaOp != nil {
 						lc = len(lleidaOp.Lines)
 					}
-					if vc != vallesLineCount || lc != lleidaLineCount {
-						vallesLineCount, lleidaLineCount = vc, lc
-						vallesLleidaHubs = movPickVallesLleidaHubs(vallesOp, lleidaOp, movVallesMaxHubs)
+					if lc != lleidaLineCount {
+						lleidaLineCount = lc
+						lleidaInterHubs = movPickVallesLleidaHubs(nil, lleidaOp, movLleidaInterurbanMaxHub)
 						rebuilt = true
 					}
 				}
@@ -867,8 +867,8 @@ func startMovNapLivePoller() (stop func()) {
 							}
 						}
 					}
-					if vallesOn && len(vallesLleidaHubs) > 0 {
-						groups = append(groups, vallesLleidaHubs)
+					if vallesOn && len(lleidaInterHubs) > 0 {
+						groups = append(groups, lleidaInterHubs)
 					}
 					maxLen := 0
 					for _, g := range groups {
@@ -876,7 +876,7 @@ func startMovNapLivePoller() (stop func()) {
 							maxLen = len(g)
 						}
 					}
-					// Interleave agencies so Sarfa, Costa, TCC, and Vallès/Lleida all get early coverage.
+					// Interleave agencies so Sarfa, Costa, TCC, Sarbus, and Lleida interurban all get early coverage.
 					for i := 0; i < maxLen; i++ {
 						for _, g := range groups {
 							if i < len(g) {
@@ -935,13 +935,10 @@ func startMovNapLivePoller() (stop func()) {
 							}
 						}
 
-						// Rebuild estimated fleet across active Moventis NAP + Vallès agencies.
+						// Rebuild estimated fleet across active Moventis NAP agencies.
 						var fleetAgencies []string
 						if napOn {
 							fleetAgencies = append(fleetAgencies, movNapLiveOrder...)
-						}
-						if vallesOn {
-							fleetAgencies = append(fleetAgencies, movVallesAgencyID)
 						}
 						byAgency := map[string][]*Obj{}
 						var all []*Obj
@@ -956,9 +953,14 @@ func startMovNapLivePoller() (stop func()) {
 							var agVeh []*Obj
 							for _, r := range op.Lines {
 								movID := byCode[strings.ToUpper(strings.TrimSpace(r.Code))]
-								if prof := op.Profiles[r.Code]; prof != nil && movID > 0 {
-									agVeh = append(agVeh, movNapEstimateLineBuses(cfg, r, movID, prof, "both", obsCopy, now)...)
+								prof := op.Profiles[r.Code]
+								if prof == nil || movID <= 0 || prof.IsOnDemandService {
+									continue
 								}
+								if agID == movSarbusAgencyID && isMovSarbusNonLiveRoute(r.Code, prof) {
+									continue
+								}
+								agVeh = append(agVeh, movNapEstimateLineBuses(cfg, r, movID, prof, "both", obsCopy, now)...)
 							}
 							byAgency[agID] = agVeh
 							all = append(all, agVeh...)
@@ -1044,7 +1046,10 @@ func movNapBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 		return []any{}
 	}
 	prof := op.Profiles[code]
-	if prof == nil || len(prof.Directions) == 0 {
+	if prof == nil || len(prof.Directions) == 0 || prof.IsOnDemandService {
+		return []any{}
+	}
+	if agencyID == movSarbusAgencyID && isMovSarbusNonLiveRoute(code, prof) {
 		return []any{}
 	}
 	var route rtRoute

@@ -21,20 +21,21 @@ func TestMoventisSarbusMetadataAndCatalogRealtime(t *testing.T) {
 	if movSarbusOperator.Tier != "predicted" || movSarbusOperator.Method != "operator_prediction" {
 		t.Fatalf("expected moventis_sarbus predicted tier, got tier=%q method=%q", movSarbusOperator.Tier, movSarbusOperator.Method)
 	}
-	if !strings.Contains(movSarbusOperator.Source, "AMB Sud") || !strings.Contains(movSarbusOperator.Source, "font no oficial") {
+	if !strings.Contains(movSarbusOperator.Source, "Vallès Occidental i Sant Cugat") || !strings.Contains(movSarbusOperator.Source, "font no oficial") {
 		t.Fatalf("unexpected movSarbusOperator.Source: %q", movSarbusOperator.Source)
 	}
-	if strings.Contains(movSarbusOperator.Source, "Vallès") {
-		t.Fatalf("movSarbusOperator.Source should not claim Vallès Occidental: %q", movSarbusOperator.Source)
+	if strings.Contains(movSarbusOperator.Source, "AMB Sud") {
+		t.Fatalf("movSarbusOperator.Source should not claim AMB Sud: %q", movSarbusOperator.Source)
 	}
-	if attr := trainAttribution[movSarbusAgencyID]; !strings.Contains(attr, "AMB Sud") || !strings.Contains(attr, "font no oficial") {
-		t.Fatalf("unexpected trainAttribution[moventis_sarbus]: %q", attr)
+	wantAttr := "Moventis Sarbus (Vallès Occidental i Sant Cugat) · Previsions en temps real (font no oficial)"
+	if attr := trainAttribution[movSarbusAgencyID]; attr != wantAttr {
+		t.Fatalf("trainAttribution[moventis_sarbus] = %q, want %q", attr, wantAttr)
 	}
 	if !isMovNapLiveAgency(movSarbusAgencyID) {
 		t.Fatalf("expected moventis_sarbus to be registered in movNapLiveCfgs")
 	}
-	if cfg := movNapLiveCfgs[movSarbusAgencyID]; cfg.maxHubs != 0 {
-		t.Fatalf("expected moventis_sarbus maxHubs=0 (interactive stop boards only), got %d", cfg.maxHubs)
+	if cfg := movNapLiveCfgs[movSarbusAgencyID]; cfg.maxHubs != 8 {
+		t.Fatalf("expected moventis_sarbus maxHubs=8, got %d", cfg.maxHubs)
 	}
 
 	prevAmb := ambVehLive.Swap(nil)
@@ -44,8 +45,82 @@ func TestMoventisSarbusMetadataAndCatalogRealtime(t *testing.T) {
 		t.Fatalf("expected catalogRealtime=predicted when ambVehLive is nil, got %q", got)
 	}
 	ambVehLive.Store(&ambVehPoller{})
-	if got := catalogRealtime(movSarbusOperator); got != "gps" {
-		t.Fatalf("expected catalogRealtime=gps when ambVehLive is active, got %q", got)
+	if got := catalogRealtime(movSarbusOperator); got != "predicted" {
+		t.Fatalf("expected catalogRealtime=predicted even when ambVehLive is active, got %q", got)
+	}
+}
+
+func TestMoventisSarbusNap1581RetiresMoventisVallesAndPreservesLleidaInterurban(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	t.Setenv("NAP_API_KEY", "test-nap-key")
+
+	seeds := movVallesAllSeedLines()
+	if len(seeds) != len(movLleidaInterurbanSeedLines) {
+		t.Fatalf("movVallesAllSeedLines() with NAP 1581 active = %d, want %d (Lleida interurban only)", len(seeds), len(movLleidaInterurbanSeedLines))
+	}
+	for _, s := range seeds {
+		if !isLleidaInterurbanCode(s.Code) {
+			t.Fatalf("unexpected non-Lleida seed line when NAP 1581 active: %+v", s)
+		}
+	}
+
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevInter := movLleidaInterurbanStatic.Load()
+	t.Cleanup(func() {
+		movLleidaInterurbanStatic.Store(prevInter)
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+	})
+
+	rtCatalog.Store(movVallesAgencyID, &rtCatalogOp{AgencyID: movVallesAgencyID, Mode: "bus", Lines: []rtRoute{{Code: "e1"}}})
+	rtCatalog.Store(movLleidaAgencyID, &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "INTERIOR"}},
+		Profiles: map[string]*rtLineProfile{"1": {Code: "1"}},
+	})
+
+	st := &movStatic{
+		FetchedAt: time.Now(),
+		Lines: map[int]movLine{
+			297: {ID: 297, Code: "e1", Name: "BARCELONA - SABADELL"},
+			178: {ID: 178, Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
+		},
+		Routes: map[int][]movRoute{
+			297: {{LineID: 297, Trayecto: 1, Dest: "SABADELL", Stops: []movStop{{ID: 12839, Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183}}}},
+			178: {{LineID: 178, Trayecto: 1, Dest: "L'ALBAGÉS", Stops: []movStop{{ID: 55001, Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}}}},
+		},
+	}
+	publishMovVallesAndLleidaStatic(st)
+
+	if _, ok := rtCatalog.Load(movVallesAgencyID); ok {
+		t.Fatalf("expected moventis_valles to be absent from rtCatalog when NAP 1581 is active")
+	}
+	v, ok := rtCatalog.Load(movLleidaAgencyID)
+	if !ok {
+		t.Fatalf("expected moventis_lleida to remain in rtCatalog")
+	}
+	lleidaOp := v.(*rtCatalogOp)
+	var hasUrban1, hasInter120 bool
+	for _, r := range lleidaOp.Lines {
+		if r.Code == "1" {
+			hasUrban1 = true
+		}
+		if r.Code == "120" {
+			hasInter120 = true
+		}
+	}
+	if !hasUrban1 || !hasInter120 {
+		t.Fatalf("expected moventis_lleida to keep urban 1 and interurban 120, got hasUrban1=%v hasInter120=%v", hasUrban1, hasInter120)
 	}
 }
 

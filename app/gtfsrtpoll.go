@@ -572,7 +572,13 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 		if p.src.AgencyID == movLleidaAgencyID {
 			op = mergeLleidaInterurbanCatalog(op)
 		}
+		if p.src.AgencyID == movSarbusAgencyID {
+			op = normalizeMovSarbusCatalog(op)
+		}
 		rtCatalog.Store(p.src.AgencyID, op)
+		if p.src.AgencyID == movSarbusAgencyID {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
 		if p.src.AgencyID == gencatBusAgencyID {
 			if st := movLleidaInterurbanStatic.Load(); st != nil {
 				publishMovVallesAndLleidaStatic(st)
