@@ -889,6 +889,94 @@ func newDeadheadIndex(list []*Obj) *anomalyIndex {
 	return idx
 }
 
+func upperStringFast(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 0x80 {
+			return strings.ToUpper(s)
+		}
+	}
+	return s
+}
+
+func newRelinkWindowIndex(n int, get func(i int) (vehicleID, lineCode string, from, to float64)) *anomalyIndex {
+	if n == 0 {
+		return &anomalyIndex{}
+	}
+	byKey := make(map[anomalyKey][]anomalyEntry, n)
+	for i := range n {
+		vid, lc, from, to := get(i)
+		if math.IsNaN(from) || math.IsNaN(to) {
+			continue
+		}
+		k := anomalyKey{vehicleID: vid, lineCode: lc}
+		byKey[k] = append(byKey[k], anomalyEntry{
+			from:    from,
+			to:      to,
+			origIdx: i,
+		})
+	}
+	for k, bucket := range byKey {
+		sort.Slice(bucket, func(i, j int) bool {
+			if bucket[i].from != bucket[j].from {
+				return bucket[i].from < bucket[j].from
+			}
+			return bucket[i].origIdx < bucket[j].origIdx
+		})
+		maxTo := bucket[0].to
+		for i := range bucket {
+			if bucket[i].to > maxTo {
+				maxTo = bucket[i].to
+			}
+			bucket[i].maxTo = maxTo
+		}
+		byKey[k] = bucket
+	}
+	return &anomalyIndex{byKey: byKey}
+}
+
+func (idx *anomalyIndex) hasCovering(vehicleID, lineCode string, ts float64) bool {
+	if idx == nil || len(idx.byKey) == 0 || math.IsNaN(ts) {
+		return false
+	}
+	bucket := idx.byKey[anomalyKey{vehicleID: vehicleID, lineCode: upperStringFast(lineCode)}]
+	if len(bucket) == 0 {
+		return false
+	}
+	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > ts })
+	if hi == 0 || bucket[hi-1].maxTo < ts {
+		return false
+	}
+	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= ts })
+	for i := lo; i < hi; i++ {
+		if ts >= bucket[i].from && ts <= bucket[i].to {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *anomalyIndex) hasOverlapping(vehicleID, lineCode string, fromTs, toTs float64) bool {
+	if idx == nil || len(idx.byKey) == 0 || math.IsNaN(fromTs) || math.IsNaN(toTs) {
+		return false
+	}
+	bucket := idx.byKey[anomalyKey{vehicleID: vehicleID, lineCode: upperStringFast(lineCode)}]
+	if len(bucket) == 0 {
+		return false
+	}
+	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > toTs })
+	if hi == 0 || bucket[hi-1].maxTo < fromTs {
+		return false
+	}
+	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= fromTs })
+	for i := lo; i < hi; i++ {
+		if bucket[i].from <= toTs && bucket[i].to >= fromTs {
+			return true
+		}
+	}
+	return false
+}
+
 func (idx *anomalyIndex) covering(vehicleID, lineCode, ts any) *Obj {
 	if idx == nil || len(idx.byKey) == 0 || !truthy(vehicleID) {
 		return nil

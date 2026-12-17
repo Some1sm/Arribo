@@ -790,7 +790,8 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 			return nil, err
 		}
 		defer r.close()
-		service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: cand.codeWithL})
+		until := float64(nowMs())
+		service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL, tables: []string{"visits"}})
 		if err != nil {
 			return nil, err
 		}
@@ -802,18 +803,24 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 				return nil, err
 			}
 		}
-		if row == nil && len(cand.logLineCodes) > 0 {
-			q, args := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, service.logs)
-			row, err = r.get(q, args...)
+		if row == nil && (len(cand.logLineCodes) > 0 || len(cand.logLineIDs) > 0) {
+			serviceLogs, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL, tables: []string{"logs"}, windowsReady: true})
 			if err != nil {
 				return nil, err
 			}
-		}
-		if row == nil && len(cand.logLineIDs) > 0 {
-			q, args := lineDelayStatsDelayLogsByIDQuery(cand.logLineIDs, cutoff, service.logs)
-			row, err = r.get(q, args...)
-			if err != nil {
-				return nil, err
+			if len(cand.logLineCodes) > 0 {
+				q, args := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, serviceLogs.logs)
+				row, err = r.get(q, args...)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if row == nil && len(cand.logLineIDs) > 0 {
+				q, args := lineDelayStatsDelayLogsByIDQuery(cand.logLineIDs, cutoff, serviceLogs.logs)
+				row, err = r.get(q, args...)
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 		if row == nil && len(cand.hourlyLineCodes) > 0 {

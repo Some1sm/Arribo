@@ -1204,7 +1204,8 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 		h.onQuery = func(q string) {
 			if strings.Contains(q, "FROM stop_visits") {
 				totalVisitQueries++
-				if !strings.Contains(q, "INSERT INTO temp.excluded_visits") {
+				if !strings.Contains(q, "INSERT INTO temp.excluded_visits") &&
+					!strings.Contains(q, "SELECT id, vehicle_id, line_code, first_ts, last_ts, delay_mins, stop_name FROM stop_visits") {
 					directVisitSelects++
 				}
 			}

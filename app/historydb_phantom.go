@@ -599,45 +599,116 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 	return res, nil
 }
 
+const backwardLegRowCap = 200000
+
 type phantomCands struct{ drops, changes, rises []*Obj }
 
-func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
-	rows, err := r.all(`
-      SELECT vehicleId, lineCode, direction, timestamp, delayMins, prevTs, prevDelay, prevDirection FROM (`+delayLogsLagSubquerySQL(sc.lineWhereSQL)+`
-      )
-      WHERE lineCode = prevLine AND (
-        (direction <> '' AND prevDirection <> '' AND direction <> prevDirection)
-        OR (prevDelay - delayMins >= ? AND timestamp - prevTs <= ? AND direction <> '' AND direction = prevDirection)
-        OR (prevDelay >= ? AND delayMins - prevDelay >= ? AND timestamp - prevTs <= ? AND (delayMins - prevDelay) * 60000 > (timestamp - prevTs) + ?)
-      )
-      ORDER BY vehicleId, timestamp
-    `, sc.args(relinkDropMins, relinkWindowMs, jumpFromMinMins, jumpMinMins, jumpMaxGapMs, jumpSlackMins*60000)...)
+func sqlStr(v any) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return jsString(v)
+}
+
+func phantomScanQuerySQL(lineWhereSQL string) string {
+	return `
+      SELECT vehicle_id, line_code, direction, timestamp, delay_mins, stop_name
+      FROM delay_logs INDEXED BY idx_delay_veh_cover
+      WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?` + lineWhereSQL + ` AND ` + validDelaySQL + `
+      ORDER BY vehicle_id, timestamp, id
+    `
+}
+
+func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phantomCands, []*Obj, error) {
+	pc := phantomCands{drops: []*Obj{}, changes: []*Obj{}, rises: []*Obj{}}
+	var backRows []*Obj
+
+	var (
+		hasPrev       bool
+		prevVehID     string
+		prevHasLine   bool
+		prevLineUpper string
+		prevDir       string
+		prevDirRaw    any
+		prevTs        float64
+		prevDelay     float64
+	)
+
+	err := r.each(phantomScanQuerySQL(sc.lineWhereSQL), sc.args(), func(_ []string, vals []any) bool {
+		vehID := sqlStr(vals[0])
+		hasLine := vals[1] != nil
+		lineUpper := ""
+		if hasLine {
+			lineUpper = upperStringFast(sqlStr(vals[1]))
+		}
+		dirRaw := vals[2]
+		dirStr := sqlStr(dirRaw)
+		ts := jsNumber(vals[3])
+		delay := jsNumber(vals[4])
+
+		if hasPrev && vehID == prevVehID && hasLine && prevHasLine && lineUpper == prevLineUpper {
+			isDrop := prevDelay-delay >= relinkDropMins && ts-prevTs <= relinkWindowMs && dirStr != "" && dirStr == prevDir
+			isChange := dirStr != "" && prevDir != "" && dirStr != prevDir
+			isRise := prevDelay >= jumpFromMinMins && delay-prevDelay >= jumpMinMins && ts-prevTs <= jumpMaxGapMs && (delay-prevDelay)*60000 > (ts-prevTs)+jumpSlackMins*60000
+			if isDrop || isChange || isRise {
+				row := O(
+					"vehicleId", vehID,
+					"lineCode", lineUpper,
+					"direction", dirRaw,
+					"timestamp", ts,
+					"delayMins", delay,
+					"prevTs", prevTs,
+					"prevDelay", prevDelay,
+					"prevDirection", prevDirRaw,
+				)
+				if isDrop {
+					pc.drops = append(pc.drops, row)
+				}
+				if isChange {
+					pc.changes = append(pc.changes, row)
+				}
+				if isRise {
+					pc.rises = append(pc.rises, row)
+				}
+			}
+		}
+
+		prevVehID = vehID
+		prevHasLine = hasLine
+		prevLineUpper = lineUpper
+		prevDir = dirStr
+		prevDirRaw = dirRaw
+		prevTs = ts
+		prevDelay = delay
+		hasPrev = true
+
+		if collectBacks && delay >= backMinDelayMins && len(backRows) < backwardLegRowCap {
+			backRows = append(backRows, O(
+				"vehicleId", vehID,
+				"lineCode", vals[1],
+				"direction", dirRaw,
+				"delayMins", delay,
+				"timestamp", ts,
+				"stopName", vals[5],
+			))
+		}
+		return true
+	})
 	if err != nil {
-		return phantomCands{}, err
+		return phantomCands{}, nil, err
 	}
-	dir := func(v any) string {
-		if isNullish(v) {
-			return ""
-		}
-		return jsString(v)
+	if collectBacks && len(backRows) == backwardLegRowCap {
+		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
 	}
-	var pc phantomCands
-	pc.drops, pc.changes, pc.rises = []*Obj{}, []*Obj{}, []*Obj{}
-	for _, r := range rows {
-		pd, d := jsNumber(r.Get("prevDelay")), jsNumber(r.Get("delayMins"))
-		ts, pts := jsNumber(r.Get("timestamp")), jsNumber(r.Get("prevTs"))
-		cd, pdir := dir(r.Get("direction")), dir(r.Get("prevDirection"))
-		if pd-d >= relinkDropMins && ts-pts <= relinkWindowMs && cd != "" && cd == pdir {
-			pc.drops = append(pc.drops, r)
-		}
-		if cd != "" && pdir != "" && cd != pdir {
-			pc.changes = append(pc.changes, r)
-		}
-		if pd >= jumpFromMinMins && d-pd >= jumpMinMins && ts-pts <= jumpMaxGapMs && (d-pd)*60000 > (ts-pts)+jumpSlackMins*60000 {
-			pc.rises = append(pc.rises, r)
-		}
-	}
-	return pc, nil
+	return pc, backRows, nil
+}
+
+func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
+	pc, _, err := r.scanPhantomCandidates(sc, false)
+	return pc, err
 }
 
 func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
@@ -645,16 +716,16 @@ func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
 	args = append(args, sc.lineParams...)
 	rows, err := r.all(`
       SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName
-      FROM delay_logs
+      FROM delay_logs INDEXED BY idx_delay_veh_cover
       WHERE vehicle_id <> '' AND delay_mins >= ? AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
-      ORDER BY vehicle_id, timestamp ASC
+      ORDER BY vehicle_id, timestamp, id
       LIMIT 200000
     `, args...)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 200000 {
-		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", 200000)
+	if len(rows) == backwardLegRowCap {
+		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
 	}
 	return findBackwardLegs(rows, scheduleStopIndex()), nil
 }
@@ -664,7 +735,7 @@ type phantomStretches struct {
 }
 
 func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error) {
-	c, err := r.phantomCandidates(sc)
+	c, backRows, err := r.scanPhantomCandidates(sc, true)
 	if err != nil {
 		return nil, err
 	}
@@ -696,9 +767,7 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 	if p.jumps, err = r.findDelayJumpsDBWithCache(sc, c.rises, cache); err != nil {
 		return nil, err
 	}
-	if p.backs, err = r.findBackwardLegsDB(sc); err != nil {
-		return nil, err
-	}
+	p.backs = findBackwardLegs(backRows, scheduleStopIndex())
 	p.windows = append(p.windows, p.relinks...)
 	for _, d := range p.deadheads {
 		p.windows = append(p.windows, O("vehicleId", d.Get("vehicleId"), "lineCode", d.Get("lineCode"), "staleFromTs", d.Get("phantomFromTs"), "staleToTs", d.Get("phantomToTs")))
@@ -718,6 +787,122 @@ type serviceFilterOpts struct {
 }
 
 type serviceSQL struct{ visits, logs string }
+
+func (r *dbReader) insertExcludedIDs(tempName string, ids []int64) error {
+	r.clearExcludedGen(tempName)
+	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
+		return err
+	}
+	if err := r.exec("DELETE FROM temp." + tempName); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.withDeferredTx(func() error {
+		for start := 0; start < len(ids); start += csvFilterInsertBatchSize {
+			end := start + csvFilterInsertBatchSize
+			if end > len(ids) {
+				end = len(ids)
+			}
+			chunk := ids[start:end]
+			var qb strings.Builder
+			qb.WriteString("INSERT INTO temp.")
+			qb.WriteString(tempName)
+			qb.WriteString(" (id) VALUES ")
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				if i > 0 {
+					qb.WriteByte(',')
+				}
+				qb.WriteString("(?)")
+				args[i] = id
+			}
+			if err := r.exec(qb.String(), args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *dbReader) relinkIndex() (*anomalyIndex, error) {
+	if r.relinkIdxValid {
+		return r.relinkIdx, nil
+	}
+	var wins []relinkWindow
+	err := r.each("SELECT vehicle_id, line_code, from_ts, to_ts FROM temp.relink_windows", nil, func(_ []string, vals []any) bool {
+		if vals[0] == nil || vals[1] == nil || vals[2] == nil || vals[3] == nil {
+			return true
+		}
+		wins = append(wins, relinkWindow{
+			vehicleID:   sqlStr(vals[0]),
+			lineCode:    sqlStr(vals[1]),
+			staleFromTs: jsNumber(vals[2]),
+			staleToTs:   jsNumber(vals[3]),
+		})
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	idx := newRelinkWindowIndex(len(wins), func(i int) (string, string, float64, float64) {
+		w := wins[i]
+		return w.vehicleID, w.lineCode, w.staleFromTs, w.staleToTs
+	})
+	r.relinkIdx = idx
+	r.relinkIdxValid = true
+	return idx, nil
+}
+
+func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL string, args []any, isVisits bool, idx *anomalyIndex) ([]int64, error) {
+	var q string
+	if isVisits {
+		q = `SELECT id, vehicle_id, line_code, first_ts, last_ts, delay_mins, stop_name FROM ` + table +
+			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
+	} else {
+		q = `SELECT id, vehicle_id, line_code, timestamp, delay_mins, stop_name FROM ` + table +
+			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
+	}
+	var excludedIDs []int64
+	err := r.each(q, args, func(_ []string, vals []any) bool {
+		if isVisits {
+			lastTsTruthy := truthy(vals[4])
+			lastTs := jsNumber(vals[4])
+			excluded := false
+			if vals[1] != nil && vals[2] != nil && vals[3] != nil {
+				excluded = idx.hasOverlapping(sqlStr(vals[1]), sqlStr(vals[2]), jsNumber(vals[3]), lastTs)
+			}
+			if !excluded {
+				excluded = isTelemetryAnomalyValues(lastTsTruthy, lastTs, jsNumber(vals[5]), sqlStr(vals[6]), vals[2])
+			}
+			if excluded {
+				excludedIDs = append(excludedIDs, int64(jsNumber(vals[0])))
+			}
+		} else {
+			tsTruthy := truthy(vals[3])
+			ts := jsNumber(vals[3])
+			excluded := false
+			if vals[1] != nil && vals[2] != nil {
+				excluded = idx.hasCovering(sqlStr(vals[1]), sqlStr(vals[2]), ts)
+			}
+			if !excluded {
+				excluded = isTelemetryAnomalyValues(tsTruthy, ts, jsNumber(vals[4]), sqlStr(vals[5]), vals[2])
+			}
+			if excluded {
+				excludedIDs = append(excludedIDs, int64(jsNumber(vals[0])))
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := r.insertExcludedIDs(tempName, excludedIDs); err != nil {
+		return nil, err
+	}
+	return excludedIDs, nil
+}
 
 func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	code := ""
@@ -751,42 +936,33 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 			return serviceSQL{}, err
 		}
 	}
-	exclude := func(name, table, tsCol, inRelink, scopeSQL string) (string, error) {
-		r.clearExcludedGen(name)
-		if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + name + " (id INTEGER PRIMARY KEY)"); err != nil {
-			return "", err
-		}
-		if err := r.exec("DELETE FROM temp." + name); err != nil {
-			return "", err
-		}
+	idx, err := r.relinkIndex()
+	if err != nil {
+		return serviceSQL{}, err
+	}
+	exclude := func(name, table, tsCol, scopeSQL string, isVisits bool) (string, error) {
 		filter := scopeSQL
 		args := []any{o.since, o.until}
 		if code != "" {
 			filter = mataroAgencySQL + " AND (line_code = ? OR line_code = ?)"
 			args = append(args, codeWithL, codeWithoutL)
 		}
-		if _, err := r.run(`
-        INSERT INTO temp.`+name+` (id)
-        SELECT id FROM `+table+`
-        WHERE `+tsCol+` >= ? AND `+tsCol+` <= ?`+filter+`
-          AND (`+inRelink+` OR is_telemetry_anomaly(`+tsCol+`, delay_mins, stop_name, line_code) = 1)
-      `, args...); err != nil {
+		if _, err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx); err != nil {
 			return "", err
 		}
 		return " AND id NOT IN (SELECT id FROM temp." + name + ")", nil
 	}
 	var out serviceSQL
-	var err error
 	for _, t := range o.tables {
 		if t == "visits" {
-			if out.visits, err = exclude("excluded_visits", "stop_visits", "last_ts", visitInRelinkSQL, mataroVisitsScopeSQL); err != nil {
+			if out.visits, err = exclude("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, true); err != nil {
 				return out, err
 			}
 		}
 	}
 	for _, t := range o.tables {
 		if t == "logs" {
-			if out.logs, err = exclude("excluded_logs", "delay_logs", "timestamp", inRelinkSQL, mataroScopeSQL); err != nil {
+			if out.logs, err = exclude("excluded_logs", "delay_logs", "timestamp", mataroScopeSQL, false); err != nil {
 				return out, err
 			}
 		}
@@ -795,6 +971,8 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 }
 
 func (r *dbReader) writeRelinkWindows(n int, rowArgs func(i int) (vehicleID, lineCode, fromTs, toTs any)) error {
+	r.relinkIdx = nil
+	r.relinkIdxValid = false
 	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
 		return err
 	}
@@ -805,18 +983,37 @@ func (r *dbReader) writeRelinkWindows(n int, rowArgs func(i int) (vehicleID, lin
 		return err
 	}
 	if n == 0 {
+		r.relinkIdx = &anomalyIndex{}
+		r.relinkIdxValid = true
 		return nil
 	}
-	return r.withDeferredTx(func() error {
+	wins := make([]relinkWindow, 0, n)
+	if err := r.withDeferredTx(func() error {
 		for i := range n {
 			vehicleID, lineCode, fromTs, toTs := rowArgs(i)
 			if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
 				vehicleID, lineCode, fromTs, toTs); err != nil {
 				return err
 			}
+			if vehicleID != nil && lineCode != nil && fromTs != nil && toTs != nil {
+				wins = append(wins, relinkWindow{
+					vehicleID:   sqlStr(vehicleID),
+					lineCode:    sqlStr(lineCode),
+					staleFromTs: jsNumber(fromTs),
+					staleToTs:   jsNumber(toTs),
+				})
+			}
 		}
 		return nil
+	}); err != nil {
+		return err
+	}
+	r.relinkIdx = newRelinkWindowIndex(len(wins), func(i int) (string, string, float64, float64) {
+		w := wins[i]
+		return w.vehicleID, w.lineCode, w.staleFromTs, w.staleToTs
 	})
+	r.relinkIdxValid = true
+	return nil
 }
 
 func (r *dbReader) setRelinkWindows(rs []*Obj) error {
@@ -1072,13 +1269,19 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 		outErr = err
 		return nil, nil, nil, false, err
 	}
+	idx, err := rdr.relinkIndex()
+	if err != nil {
+		rdr.close()
+		outErr = err
+		return nil, nil, nil, false, err
+	}
 
-	var tempName, srcTable, tsCol, inRelink, scopeSQL, countSQL string
+	var tempName, srcTable, tsCol, scopeSQL, countSQL string
+	isVisits := table != "logs"
 	if table == "logs" {
 		tempName = "excluded_logs"
 		srcTable = "delay_logs"
 		tsCol = "timestamp"
-		inRelink = inRelinkSQL
 		scopeSQL = mataroScopeSQL
 		countSQL = `
         SELECT COUNT(*) as total
@@ -1089,7 +1292,6 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 		tempName = "excluded_visits"
 		srcTable = "stop_visits"
 		tsCol = "last_ts"
-		inRelink = visitInRelinkSQL
 		scopeSQL = mataroVisitsScopeSQL
 		countSQL = `
         SELECT COUNT(*) as total
@@ -1098,23 +1300,7 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
       `
 	}
 
-	rdr.clearExcludedGen(tempName)
-	if err := rdr.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
-		rdr.close()
-		outErr = err
-		return nil, nil, nil, false, err
-	}
-	if err := rdr.exec("DELETE FROM temp." + tempName); err != nil {
-		rdr.close()
-		outErr = err
-		return nil, nil, nil, false, err
-	}
-	insRes, err := rdr.run(`
-        INSERT INTO temp.`+tempName+` (id)
-        SELECT id FROM `+srcTable+`
-        WHERE `+tsCol+` >= ? AND `+tsCol+` <= ?`+scopeSQL+`
-          AND (`+inRelink+` OR is_telemetry_anomaly(`+tsCol+`, delay_mins, stop_name, line_code) = 1)
-      `, snap.cutoff, snap.until)
+	excludedIDs, err := rdr.populateExcludedTable(tempName, srcTable, tsCol, scopeSQL, []any{snap.cutoff, snap.until}, isVisits, idx)
 	if err != nil {
 		rdr.close()
 		outErr = err
@@ -1133,18 +1319,9 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 	}
 
 	tSnap := &csvTableSnapshot{total: total}
-	if int(insRes.changes) <= h.csvFilterMaxIDs() {
-		var ids []int64
-		if insRes.changes > 0 {
-			ids, err = rdr.queryInt64s("SELECT id FROM temp." + tempName)
-			if err != nil {
-				rdr.close()
-				outErr = err
-				return nil, nil, nil, false, err
-			}
-		}
+	if len(excludedIDs) <= h.csvFilterMaxIDs() {
 		gen := h.nextCsvSnapGen()
-		tSnap.excludedIDs = ids
+		tSnap.excludedIDs = excludedIDs
 		tSnap.hasIDs = true
 		tSnap.gen = gen
 		rdr.setExcludedGen(table, gen)
@@ -1195,40 +1372,7 @@ func (h *HistoryDB) applyCsvTableFilter(r *dbReader, snap *csvPhantomSnapshot, t
 	if r.hasExcludedGen(table, tbl.gen) {
 		return clause, nil
 	}
-	r.clearExcludedGen(tempName)
-	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
-		return "", err
-	}
-	if err := r.exec("DELETE FROM temp." + tempName); err != nil {
-		return "", err
-	}
-	ids := tbl.excludedIDs
-	err := r.withDeferredTx(func() error {
-		for start := 0; start < len(ids); start += csvFilterInsertBatchSize {
-			end := start + csvFilterInsertBatchSize
-			if end > len(ids) {
-				end = len(ids)
-			}
-			chunk := ids[start:end]
-			var qb strings.Builder
-			qb.WriteString("INSERT INTO temp.")
-			qb.WriteString(tempName)
-			qb.WriteString(" (id) VALUES ")
-			args := make([]any, len(chunk))
-			for i, id := range chunk {
-				if i > 0 {
-					qb.WriteByte(',')
-				}
-				qb.WriteString("(?)")
-				args[i] = id
-			}
-			if err := r.exec(qb.String(), args...); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	if err := r.insertExcludedIDs(tempName, tbl.excludedIDs); err != nil {
 		return "", err
 	}
 	r.setExcludedGen(table, tbl.gen)

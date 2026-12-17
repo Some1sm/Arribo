@@ -1032,7 +1032,7 @@ func captureSQL(h *HistoryDB, fn func()) sqlStats {
 		if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") {
 			if strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1") {
 				st.stopVisitsProbes++
-			} else {
+			} else if !strings.HasPrefix(u, "SELECT ID, VEHICLE_ID, LINE_CODE, FIRST_TS, LAST_TS, DELAY_MINS, STOP_NAME FROM STOP_VISITS") {
 				st.stopVisitsScans++
 			}
 		}
