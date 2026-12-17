@@ -42,7 +42,7 @@ jobs:
             echo "gofmt would change:"; echo "$unformatted"; exit 1
           fi
           go vet ./...
-          go test -count=1 ./...
+          go test -v -count=1
 
   go-race:
     runs-on: docker
@@ -67,7 +67,7 @@ jobs:
             mkdir -p "$GOMODCACHE" "$GOCACHE"
           fi
           cd app
-          go test -race -count=1 ./...
+          go test -race -v -count=1
 
   node:
     runs-on: docker
