@@ -90,11 +90,6 @@
     if (!this.favoriteStops || this.favoriteStops.length === 0) {
       if (this._favArrivalsCache) this._favArrivalsCache.clear();
       this.cancelFavArrivalBatchRequests();
-      if (this._favArrivalReqs) {
-        for (const req of this._favArrivalReqs.values()) req.cancel();
-        this._favArrivalReqs.clear();
-      }
-      if (this._favArrivalSeqs) this._favArrivalSeqs.clear();
       section.style.display = 'none';
       return;
     }
@@ -103,15 +98,6 @@
     if (this._favArrivalsCache) {
       for (const cachedId of this._favArrivalsCache.keys()) {
         if (!activeFavIds.has(cachedId)) this._favArrivalsCache.delete(cachedId);
-      }
-    }
-    if (this._favArrivalReqs) {
-      for (const [stopKey, req] of this._favArrivalReqs.entries()) {
-        if (!activeFavIds.has(stopKey)) {
-          req.cancel();
-          this._favArrivalReqs.delete(stopKey);
-          this._favArrivalSeqs?.delete(stopKey);
-        }
       }
     }
 
@@ -300,37 +286,6 @@
         }
       }
     }));
-  },
-
-  async fetchAndRenderFavArrivals(stopId) {
-    const key = String(stopId);
-    if (!document.getElementById(`fav-arrivals-${key}`)) return;
-    if (!this._favArrivalsCache) this._favArrivalsCache = new Map();
-
-    this._favArrivalReqs ||= new Map();
-    this._favArrivalSeqs ||= new Map();
-    let req = this._favArrivalReqs.get(key);
-    if (!req) {
-      req = this._createRequest();
-      this._favArrivalReqs.set(key, req);
-    }
-    const reqSeq = (this._favArrivalSeqs.get(key) || 0) + 1;
-    this._favArrivalSeqs.set(key, reqSeq);
-
-    try {
-      const res = await req.json(`/api/mataro/stop/${encodeURIComponent(stopId)}/departures`);
-      if (this._favArrivalSeqs.get(key) !== reqSeq) return;
-      const deps = res?.data?.departures || [];
-      const entry = { status: 'ok', departures: deps };
-      this._favArrivalsCache.set(key, entry);
-      this.renderFavArrivals(stopId, entry);
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-      if (this._favArrivalSeqs.get(key) !== reqSeq) return;
-      const entry = { status: 'error', departures: [] };
-      this._favArrivalsCache.set(key, entry);
-      this.renderFavArrivals(stopId, entry);
-    }
   }
   });
 })();

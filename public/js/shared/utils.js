@@ -58,7 +58,6 @@
     timeStringToSeconds: s.timeStringToSeconds,
     formatTimeHHMM: s.formatTimeHHMM,
     formatSignedDelay: s.formatSignedDelay,
-    formatPct: s.formatPct,
 
     // Fetch cache, service area, season provenance, tiles & lazy Leaflet
     fetchSharedJson: s.fetchSharedJson,
@@ -70,10 +69,8 @@
     getTileLayerUrl: s.getTileLayerUrl,
     ensureLeafletLoaded: s.ensureLeafletLoaded,
 
-    // Clipboard & status view builders
-    copyTextWithFeedback: s.copyTextWithFeedback,
-    renderLoadingState: s.renderLoadingState,
-    renderErrorState: s.renderErrorState
+    // Clipboard
+    copyTextWithFeedback: s.copyTextWithFeedback
   };
 
   global.TransitUtils = Object.freeze(TransitUtils);
