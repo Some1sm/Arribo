@@ -1781,3 +1781,141 @@ func TestMoventisLleida401DelegatesToZeroBasedTwoStopGencatL0755(t *testing.T) {
 		t.Fatalf("moventis_lleida:401 first weekday departure = %q, want %q", got, "11:20")
 	}
 }
+
+func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+
+	origAmb := ambVehLive.Load()
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine("A1"): {{VehID: "AMB_A1_1", Line: "A1", Lat: 41.541, Lon: 2.108, ObservedAt: now}},
+		},
+	})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(origAmb) })
+
+	op := &rtCatalogOp{
+		AgencyID: movSarbusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "A1", Name: "SABADELL - BARCELONA", RouteIDs: []string{"19"}},
+			{Code: "L1", Name: "SANT CUGAT L1", RouteIDs: []string{"24"}},
+			{Code: "TAD LP", Name: "TRANSPORT A DEMANDA LES PLANES", RouteIDs: []string{"701"}},
+			{Code: "Línia V1", Name: "VALLDOREIX V1", RouteIDs: []string{"711"}},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"A1": {
+				Code: "A1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Barcelona",
+					Stops: []rtLineStop{
+						{ID: "12001", Name: "Sabadell", Lat: 41.546, Lon: 2.108},
+						{ID: "12002", Name: "Barcelona", Lat: 41.430, Lon: 2.183},
+					},
+					Geometry: [][2]float64{{41.546, 2.108}, {41.430, 2.183}},
+				}},
+			},
+			"L1": {
+				Code: "L1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Nucli",
+					Stops: []rtLineStop{
+						{ID: "9071", Name: "Mira-sol", Lat: 41.470, Lon: 2.060},
+						{ID: "9072", Name: "Sant Cugat Centre", Lat: 41.474, Lon: 2.086},
+					},
+					Geometry: [][2]float64{{41.470, 2.060}, {41.474, 2.086}},
+				}},
+			},
+			"TAD LP": {
+				Code:              "TAD LP",
+				IsOnDemandService: true,
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Les Planes",
+					Stops: []rtLineStop{
+						{ID: "9101", Name: "Les Planes", Lat: 41.430, Lon: 2.090},
+						{ID: "9102", Name: "FGC Les Planes", Lat: 41.428, Lon: 2.092},
+					},
+					Geometry: [][2]float64{{41.430, 2.090}, {41.428, 2.092}},
+				}},
+			},
+			"Línia V1": {
+				Code: "Línia V1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Valldoreix",
+					Stops: []rtLineStop{
+						{ID: "9201", Name: "Estació Valldoreix", Lat: 41.459, Lon: 2.068},
+						{ID: "9202", Name: "Can Cadena", Lat: 41.462, Lon: 2.060},
+					},
+					Geometry: [][2]float64{{41.459, 2.068}, {41.462, 2.060}},
+				}},
+			},
+		},
+	}
+	setTestRTCatalogOp(t, movSarbusAgencyID, op)
+
+	movNapObsState.mu.Lock()
+	origObs := movNapObsState.byStp
+	movNapObsState.byStp = map[string]movNapHubObs{
+		"12002": {stopID: "12002", at: now, arrivals: []movNapArrival{{MovLineID: 19, EtaSec: 240, RealTime: true}}},
+		"9072":  {stopID: "9072", at: now, arrivals: []movNapArrival{{MovLineID: 24, EtaSec: 180, RealTime: true}}},
+		"9102":  {stopID: "9102", at: now, arrivals: []movNapArrival{{MovLineID: 701, EtaSec: 180, RealTime: true}}},
+		"9202":  {stopID: "9202", at: now, arrivals: []movNapArrival{{MovLineID: 711, EtaSec: 180, RealTime: true}}},
+	}
+	movNapObsState.mu.Unlock()
+	t.Cleanup(func() {
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = origObs
+		movNapObsState.mu.Unlock()
+	})
+
+	// 1. AMB GPS active on A1 -> measured GPS only, positionsEstimated=false, no synthetic mix.
+	resA1 := railLineDetails(movSarbusOperator, op, "A1", "0", nil, now)
+	if got := resA1.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
+		t.Fatalf("A1 source = %q, want amb_gps_unofficial", got)
+	}
+	if resA1.ObjAt("railData").Get("positionsEstimated") != false {
+		t.Fatalf("A1 positionsEstimated = %v, want false", resA1.ObjAt("railData").Get("positionsEstimated"))
+	}
+	a1Buses := resA1.Arr("activeBuses")
+	if len(a1Buses) != 1 || a1Buses[0].(*Obj).Get("isRealTime") != true {
+		t.Fatalf("expected 1 measured AMB GPS vehicle on A1 without synthetic mix, got %s", toJSON(a1Buses))
+	}
+
+	// 2. Non-AMB route L1 -> falls back to moventis_sarbus_predictions with positionsEstimated=true.
+	resL1 := railLineDetails(movSarbusOperator, op, "L1", "0", nil, now)
+	if got := resL1.ObjAt("railData").Str("source"); got != "moventis_sarbus_predictions" {
+		t.Fatalf("L1 source = %q, want moventis_sarbus_predictions", got)
+	}
+	if resL1.ObjAt("railData").Get("positionsEstimated") != true {
+		t.Fatalf("L1 positionsEstimated = %v, want true", resL1.ObjAt("railData").Get("positionsEstimated"))
+	}
+	l1Buses := resL1.Arr("activeBuses")
+	if len(l1Buses) != 1 {
+		t.Fatalf("expected 1 predicted vehicle on L1, got %d", len(l1Buses))
+	}
+	if l1Buses[0].(*Obj).Get("isEstimated") != true || l1Buses[0].(*Obj).Get("isRealTime") != false {
+		t.Fatalf("expected estimated non-realtime vehicle on L1, got %s", toJSON(l1Buses[0]))
+	}
+
+	// 3. TAD LP reports isOnDemandService=true and never emits synthetic vehicles.
+	resTad := railLineDetails(movSarbusOperator, op, "TAD LP", "0", nil, now)
+	if resTad.Get("isOnDemandService") != true {
+		t.Fatalf("expected isOnDemandService=true on TAD LP")
+	}
+	if len(resTad.Arr("activeBuses")) != 0 {
+		t.Fatalf("expected 0 vehicles on TAD LP, got %d", len(resTad.Arr("activeBuses")))
+	}
+
+	// 4. Valldoreix Línia V1 never emits synthetic vehicles.
+	resV1 := railLineDetails(movSarbusOperator, op, "Línia V1", "0", nil, now)
+	if len(resV1.Arr("activeBuses")) != 0 {
+		t.Fatalf("expected 0 vehicles on Valldoreix Línia V1, got %d", len(resV1.Arr("activeBuses")))
+	}
+}

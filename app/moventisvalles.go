@@ -260,6 +260,11 @@ func movVallesCachePath() string {
 }
 
 func movVallesAllSeedLines() []movLine {
+	if movSarbusNapActive() {
+		out := make([]movLine, len(movLleidaInterurbanSeedLines))
+		copy(out, movLleidaInterurbanSeedLines)
+		return out
+	}
 	out := make([]movLine, 0, len(movVallesSeedLines)+len(movLleidaInterurbanSeedLines))
 	out = append(out, movVallesSeedLines...)
 	out = append(out, movLleidaInterurbanSeedLines...)
@@ -483,9 +488,13 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	movVallesPublishCalls.Add(1)
 	snap := cloneMovStaticShallow(s)
 	movLleidaInterurbanStatic.Store(snap)
-	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, snap)
-	if len(vallesOp.Lines) > 0 {
-		rtCatalog.Store(movVallesAgencyID, vallesOp)
+	if movSarbusNapActive() {
+		rtCatalog.Delete(movVallesAgencyID)
+	} else {
+		vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, snap)
+		if len(vallesOp.Lines) > 0 {
+			rtCatalog.Store(movVallesAgencyID, vallesOp)
+		}
 	}
 	var baseLleida *rtCatalogOp
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {

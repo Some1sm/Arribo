@@ -568,6 +568,9 @@ func railCatalog() (lines []any, ops []any) {
 		emitted := 0
 		for _, r := range op.Lines {
 			prof, hasProfile := op.Profiles[r.Code]
+			if info.ID == movSarbusAgencyID && op.Profiles != nil && profileTotalStops(prof) == 0 {
+				continue
+			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
 			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
@@ -604,7 +607,7 @@ func railCatalog() (lines []any, ops []any) {
 		)
 		// Additive, for operators without GPS: what their map shows.
 		switch info.ID {
-		case movAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movVallesAgencyID, reusAgencyID:
+		case movAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID, reusAgencyID:
 			o.Set("positions", "estimated") // estimated from stop predictions
 		case tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID,
 			emtTarragonaAgencyID, tusSabadellAgencyID, tmesaTerrassaAgencyID,
@@ -628,12 +631,6 @@ const mataroAttribution = "Mataró Bus Urbà (Avanza / Ajuntament de Mataró)"
 // predictions: Moventis), "predicted" (predicted times at stops, no positions)
 // or "timetable" (no live data).
 func catalogRealtime(info operatorInfo) string {
-	if info.ID == movSarbusAgencyID {
-		if ambVehLive.Load() != nil {
-			return "gps"
-		}
-		return "predicted"
-	}
 	switch {
 	case info.Tier == "timetable":
 		return "timetable"

@@ -388,7 +388,7 @@ type rtLineDirection struct {
 type rtLineProfile struct {
 	Code              string
 	Directions        []rtLineDirection // ordered by direction id
-	IsOnDemandService bool              // e.g. Sagalés Clic.cat on-demand line
+	IsOnDemandService bool              // e.g. Sagalés Clic.cat or Moventis Sarbus TAD on-demand line
 }
 
 // rtMaxShapePoints bounds a direction's geometry; longer shapes keep every
