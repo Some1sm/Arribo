@@ -342,12 +342,13 @@ async function run() {
   // 1. AUTO_DETECT must now be enabled
   assert.equal(AUTO_DETECT, true, 'AUTO_DETECT must be true');
 
-  // 2. Static keys across index.html, dades.html, plan.html, and fonts.html must exist in es and en
+  // 2. Static keys across index.html, dades.html, plan.html, fonts.html, and sobre.html must exist in es and en
   const htmlFiles = [
     { rel: 'public/index.html', minKeys: 90 },
     { rel: 'public/dades.html', minKeys: 30 },
     { rel: 'public/plan.html', minKeys: 40 },
-    { rel: 'public/fonts.html', minKeys: 25 }
+    { rel: 'public/fonts.html', minKeys: 25 },
+    { rel: 'public/sobre.html', minKeys: 45 }
   ];
   const allStaticKeys = new Set();
   const missingStatic = [];

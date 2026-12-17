@@ -21,7 +21,7 @@ const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'];
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
-const sources = ['public/index.html', 'public/plan.html', 'public/dades.html', ...fl.listJsFiles()];
+const sources = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html', ...fl.listJsFiles()];
 
 const CEILING = { hex: 231, rgba: 296, lightRules: 19, inlineStyles: 544 };
 

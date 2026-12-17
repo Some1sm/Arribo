@@ -19,7 +19,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const files = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/manifest.webmanifest',
+const files = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html', 'public/manifest.webmanifest',
   ...fl.listJsFiles()];
 const appSrc = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
 const mapSrc = fl.readConcat(fl.MAP_FILES).replace(/\r\n/g, '\n');
