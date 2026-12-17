@@ -1596,6 +1596,21 @@ func (r *dbReader) get(q string, args ...any) (*Obj, error) {
 	return getOn(r.conn, q, args...)
 }
 
+func (r *dbReader) queryRows(q string, args ...any) (*sql.Rows, context.CancelFunc, error) {
+	r.h.fireQueryHooks(q)
+	b, err := bindArgs(args)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	rows, err := r.conn.QueryContext(ctx, q, b...)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return rows, cancel, nil
+}
+
 func (r *dbReader) queryInt64s(q string, args ...any) ([]int64, error) {
 	r.h.fireQueryHooks(q)
 	b, err := bindArgs(args)

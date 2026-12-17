@@ -4,11 +4,13 @@ package main
 // getAnomalyContext.
 
 import (
+	"database/sql"
 	"errors"
 	"log"
 	"math"
 	"regexp"
 	"sort"
+	"time"
 )
 
 // orF is JS `a || b` for numbers (0 and NaN are falsy).
@@ -205,6 +207,119 @@ func sqlRound1(x float64) float64 {
 
 func isNightHour(h string) bool {
 	return h == "00" || h == "01" || h == "02" || h == "03" || h == "04"
+}
+
+// madridHourCache caches the Europe/Madrid date-hour ("YYYY-MM-DD HH") and
+// hour-of-day ("HH") for the current UTC whole-hour epoch [startMs, endMs).
+// Because Europe/Madrid offsets are always whole hours and DST transitions
+// occur on UTC whole-hour boundaries, every instant in [startMs, endMs) maps
+// to the same Madrid hour without misbucketing spring-forward or repeated
+// fall-back hours.
+type madridHourCache struct {
+	valid   bool
+	startMs int64
+	endMs   int64
+	hourKey string
+	hourStr string
+	hour    int
+}
+
+func (c *madridHourCache) lookupFloat(ts float64, valid bool) (hourKey, hourStr string, hour int, err error) {
+	if !valid || !truthyNum(ts) {
+		return "", "00", 0, nil
+	}
+	ms, ok := jsDateMs(ts)
+	if !ok {
+		return "", "", 0, errInvalidTime
+	}
+	if c.valid && ms >= c.startMs && ms < c.endMs {
+		return c.hourKey, c.hourStr, c.hour, nil
+	}
+	start := time.UnixMilli(ms).UTC().Truncate(time.Hour)
+	startMs := start.UnixMilli()
+	endMs := startMs + 3600*1000
+	mt := madridTime(ms)
+	hk := mt.Format("2006-01-02 15")
+	hs := hk[11:13]
+	hr := mt.Hour()
+	if ms >= startMs && ms < endMs {
+		c.startMs = startMs
+		c.endMs = endMs
+		c.hourKey = hk
+		c.hourStr = hs
+		c.hour = hr
+		c.valid = true
+	}
+	return hk, hs, hr, nil
+}
+
+func (c *madridHourCache) lookup(v any) (hourKey, hourStr string, err error) {
+	if !truthy(v) {
+		return "", "00", nil
+	}
+	var f float64
+	switch x := v.(type) {
+	case float64:
+		f = x
+	case int64:
+		f = float64(x)
+	default:
+		f = jsNumber(v)
+	}
+	hk, hs, _, err := c.lookupFloat(f, true)
+	return hk, hs, err
+}
+
+func nullStrToAny(s sql.NullString) any {
+	if s.Valid {
+		return s.String
+	}
+	return nil
+}
+
+func nullStrMax(cur, next sql.NullString) sql.NullString {
+	if !next.Valid {
+		return cur
+	}
+	if !cur.Valid || next.String > cur.String {
+		return next
+	}
+	return cur
+}
+
+// numScan implements sql.Scanner for numeric SQLite columns without
+// database/sql's int64 -> string -> ParseFloat conversion overhead.
+type numScan struct {
+	f     float64
+	valid bool
+}
+
+func (n *numScan) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		n.f, n.valid = 0, false
+	case int64:
+		n.f, n.valid = float64(v), true
+	case float64:
+		n.f, n.valid = v, true
+	default:
+		n.f, n.valid = jsNumber(sqlValueToJS(v)), true
+	}
+	return nil
+}
+
+func classifyPunctuality(delay float64) (onTime, early, late, severe float64) {
+	if delay >= earlyLimitMin && delay <= lateLimitMin {
+		onTime = 1
+	} else if delay < earlyLimitMin && delay > validDelayMin {
+		early = 1
+	} else if delay > lateLimitMin {
+		late = 1
+		if delay >= severeLateMin {
+			severe = 1
+		}
+	}
+	return
 }
 
 func sqlStrMax(cur, next any) any {
@@ -411,11 +526,24 @@ type journalismAgencyAgg struct {
 	late           float64
 }
 
+type journalismStopKey struct {
+	agency    sql.NullString
+	recLineID sql.NullString
+	stopID    sql.NullString
+}
+
+type journalismStopHourKey struct {
+	hour uint8
+	stop journalismStopKey
+}
+
 type journalismStopAgg struct {
 	stopId         any
 	recordedLineId any
 	stopName       any
+	stopNameNS     sql.NullString
 	lineCode       any
+	lineCodeNS     sql.NullString
 	agency         any
 	cnt            float64
 	rawSampleCount float64
@@ -430,7 +558,9 @@ type journalismStopHourAgg struct {
 	stopId         any
 	recordedLineId any
 	stopName       any
+	stopNameNS     sql.NullString
 	lineCode       any
+	lineCodeNS     sql.NullString
 	agency         any
 	cnt            float64
 	delaySum       float64
@@ -464,35 +594,36 @@ type journalismScan struct {
 	totalSevere        float64
 	nonRealtimeSamples float64
 	rawSampleCount     float64
-	lines              map[string]*journalismLineAgg
-	agencies           map[string]*journalismAgencyAgg
-	stopHours          map[string]*journalismStopHourAgg
-	allStops           map[string]*journalismStopAgg
-	hours              map[string]*journalismHourAgg
+	lines              map[sql.NullString]*journalismLineAgg
+	agencies           map[sql.NullString]*journalismAgencyAgg
+	stopHours          map[journalismStopHourKey]*journalismStopHourAgg
+	allStops           map[journalismStopKey]*journalismStopAgg
+	hours              [24]*journalismHourAgg
 	comp               *compAccumulator
 }
 
 func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceSQL string) (*journalismScan, error) {
 	sc := &journalismScan{
 		monitoredLines: map[string]struct{}{},
-		lines:          map[string]*journalismLineAgg{},
-		agencies:       map[string]*journalismAgencyAgg{},
-		stopHours:      map[string]*journalismStopHourAgg{},
-		allStops:       map[string]*journalismStopAgg{},
-		hours:          map[string]*journalismHourAgg{},
+		lines:          map[sql.NullString]*journalismLineAgg{},
+		agencies:       map[sql.NullString]*journalismAgencyAgg{},
+		stopHours:      map[journalismStopHourKey]*journalismStopHourAgg{},
+		allStops:       map[journalismStopKey]*journalismStopAgg{},
 		comp:           newCompAccumulator(),
 	}
 
-	ingest := func(agency, lineCode, recLineID, stopID, stopName any, hourOfDay string,
-		cnt, delaySum, maxDelay, onTime, early, late, severe, rawSampleCount, nonRt float64,
+	var lastLineKey sql.NullString
+	var lastLineAgg *journalismLineAgg
+	var lastAgencyKey sql.NullString
+	var lastAgencyAgg *journalismAgencyAgg
+
+	ingestRow := func(agency, lineCode, recLineID, stopID, stopName sql.NullString, hourOfDay string, hourIdx int,
+		delay, onTime, early, late, severe, rawSampleCount, nonRt float64,
 		hasMax bool) {
-		if cnt <= 0 {
-			return
-		}
-		sc.totalArrivals += cnt
-		sc.delaySum += delaySum
-		if hasMax && (!sc.hasMax || maxDelay > sc.maxDelay) {
-			sc.maxDelay = maxDelay
+		sc.totalArrivals++
+		sc.delaySum += delay
+		if hasMax && (!sc.hasMax || delay > sc.maxDelay) {
+			sc.maxDelay = delay
 			sc.hasMax = true
 		}
 		sc.totalOnTime += onTime
@@ -501,22 +632,26 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 		sc.totalSevere += severe
 		sc.nonRealtimeSamples += nonRt
 		sc.rawSampleCount += rawSampleCount
-		if !isNullish(lineCode) {
-			sc.monitoredLines[valueKey(lineCode)] = struct{}{}
-		}
 
 		// Per-line rollup (all hours)
-		lk := valueKey(lineCode)
-		la := sc.lines[lk]
-		if la == nil {
-			la = &journalismLineAgg{lineCode: lineCode, agency: agency}
-			sc.lines[lk] = la
+		la := lastLineAgg
+		if la == nil || lineCode != lastLineKey {
+			if lineCode.Valid {
+				sc.monitoredLines[lineCode.String] = struct{}{}
+			}
+			la = sc.lines[lineCode]
+			if la == nil {
+				la = &journalismLineAgg{lineCode: nullStrToAny(lineCode), agency: nullStrToAny(agency)}
+				sc.lines[lineCode] = la
+			}
+			lastLineKey = lineCode
+			lastLineAgg = la
 		}
-		la.cnt += cnt
+		la.cnt++
 		la.rawSampleCount += rawSampleCount
-		la.delaySum += delaySum
-		if hasMax && (!la.hasMax || maxDelay > la.maxDelay) {
-			la.maxDelay = maxDelay
+		la.delaySum += delay
+		if hasMax && (!la.hasMax || delay > la.maxDelay) {
+			la.maxDelay = delay
 			la.hasMax = true
 		}
 		la.onTime += onTime
@@ -524,48 +659,60 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 		la.late += late
 
 		// Per-agency rollup (all hours)
-		ak := valueKey(agency)
-		aa := sc.agencies[ak]
-		if aa == nil {
-			aa = &journalismAgencyAgg{agency: agency, lines: map[string]struct{}{}}
-			sc.agencies[ak] = aa
+		aa := lastAgencyAgg
+		if aa == nil || agency != lastAgencyKey {
+			aa = sc.agencies[agency]
+			if aa == nil {
+				aa = &journalismAgencyAgg{agency: nullStrToAny(agency), lines: map[string]struct{}{}}
+				sc.agencies[agency] = aa
+			}
+			lastAgencyKey = agency
+			lastAgencyAgg = aa
 		}
-		aa.cnt += cnt
+		aa.cnt++
 		aa.rawSampleCount += rawSampleCount
-		aa.delaySum += delaySum
+		aa.delaySum += delay
 		aa.onTime += onTime
 		aa.early += early
 		aa.late += late
-		if !isNullish(lineCode) {
-			aa.lines[valueKey(lineCode)] = struct{}{}
+		if lineCode.Valid {
+			aa.lines[lineCode.String] = struct{}{}
 		}
 
-		if isNightHour(hourOfDay) {
+		if hourIdx < 5 {
 			return
 		}
 
 		// Per-stop-hour rollup (non-night)
-		sk := ak + "\x00" + valueKey(recLineID) + "\x00" + valueKey(stopID)
-		shk := hourOfDay + "\x00" + sk
+		sk := journalismStopKey{agency: agency, recLineID: recLineID, stopID: stopID}
+		shk := journalismStopHourKey{hour: uint8(hourIdx), stop: sk}
 		sha := sc.stopHours[shk]
 		if sha == nil {
 			sha = &journalismStopHourAgg{
 				hourOfDay:      hourOfDay,
-				stopId:         stopID,
-				recordedLineId: recLineID,
-				stopName:       stopName,
-				lineCode:       lineCode,
-				agency:         agency,
+				stopId:         nullStrToAny(stopID),
+				recordedLineId: nullStrToAny(recLineID),
+				stopName:       nullStrToAny(stopName),
+				stopNameNS:     stopName,
+				lineCode:       nullStrToAny(lineCode),
+				lineCodeNS:     lineCode,
+				agency:         nullStrToAny(agency),
 			}
 			sc.stopHours[shk] = sha
 		} else {
-			sha.stopName = sqlStrMax(sha.stopName, stopName)
-			sha.lineCode = sqlStrMax(sha.lineCode, lineCode)
+			if next := nullStrMax(sha.stopNameNS, stopName); next != sha.stopNameNS {
+				sha.stopNameNS = next
+				sha.stopName = nullStrToAny(next)
+			}
+			if next := nullStrMax(sha.lineCodeNS, lineCode); next != sha.lineCodeNS {
+				sha.lineCodeNS = next
+				sha.lineCode = nullStrToAny(next)
+			}
 		}
-		sha.cnt += cnt
-		sha.delaySum += delaySum
-		if hasMax && (!sha.hasMax || maxDelay > sha.maxDelay) {
-			sha.maxDelay = maxDelay
+		sha.cnt++
+		sha.delaySum += delay
+		if hasMax && (!sha.hasMax || delay > sha.maxDelay) {
+			sha.maxDelay = delay
 			sha.hasMax = true
 		}
 		sha.severe += severe
@@ -574,37 +721,45 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 		sa := sc.allStops[sk]
 		if sa == nil {
 			sa = &journalismStopAgg{
-				stopId:         stopID,
-				recordedLineId: recLineID,
-				stopName:       stopName,
-				lineCode:       lineCode,
-				agency:         agency,
+				stopId:         nullStrToAny(stopID),
+				recordedLineId: nullStrToAny(recLineID),
+				stopName:       nullStrToAny(stopName),
+				stopNameNS:     stopName,
+				lineCode:       nullStrToAny(lineCode),
+				lineCodeNS:     lineCode,
+				agency:         nullStrToAny(agency),
 			}
 			sc.allStops[sk] = sa
 		} else {
-			sa.stopName = sqlStrMax(sa.stopName, stopName)
-			sa.lineCode = sqlStrMax(sa.lineCode, lineCode)
+			if next := nullStrMax(sa.stopNameNS, stopName); next != sa.stopNameNS {
+				sa.stopNameNS = next
+				sa.stopName = nullStrToAny(next)
+			}
+			if next := nullStrMax(sa.lineCodeNS, lineCode); next != sa.lineCodeNS {
+				sa.lineCodeNS = next
+				sa.lineCode = nullStrToAny(next)
+			}
 		}
-		sa.cnt += cnt
+		sa.cnt++
 		sa.rawSampleCount += rawSampleCount
-		sa.delaySum += delaySum
-		if hasMax && (!sa.hasMax || maxDelay > sa.maxDelay) {
-			sa.maxDelay = maxDelay
+		sa.delaySum += delay
+		if hasMax && (!sa.hasMax || delay > sa.maxDelay) {
+			sa.maxDelay = delay
 			sa.hasMax = true
 		}
 		sa.severe += severe
 
 		// Per-hour rollup (non-night)
-		ha := sc.hours[hourOfDay]
+		ha := sc.hours[hourIdx]
 		if ha == nil {
 			ha = &journalismHourAgg{hourOfDay: hourOfDay}
-			sc.hours[hourOfDay] = ha
+			sc.hours[hourIdx] = ha
 		}
-		ha.cnt += cnt
+		ha.cnt++
 		ha.rawSampleCount += rawSampleCount
-		ha.delaySum += delaySum
-		if hasMax && (!ha.hasMax || maxDelay > ha.maxDelay) {
-			ha.maxDelay = maxDelay
+		ha.delaySum += delay
+		if hasMax && (!ha.hasMax || delay > ha.maxDelay) {
+			ha.maxDelay = delay
 			ha.hasMax = true
 		}
 		ha.onTime += onTime
@@ -613,96 +768,138 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 		ha.severe += severe
 	}
 
+	var hourCache madridHourCache
+
 	if useVisits {
 		where := `WHERE last_ts >= ? AND ` + validDelaySQL + mataroVisitsScopeSQL + serviceSQL
-		const mataroVisitAgency = "Mataró Bus (Avanza)"
-		err := r.each(`
+		mataroVisitAgency := sql.NullString{String: "Mataró Bus (Avanza)", Valid: true}
+		rows, cancel, err := r.queryRows(`
         SELECT
-          line_code as lineCode,
-          stop_name as stopName,
-          madrid_hour(last_ts) as hourOfDay,
-          COUNT(*) as cnt,
-          SUM(delay_mins) as delaySum,
-          MAX(delay_mins) as maxDelay,
-          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTime,
-          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as early,
-          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as late,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severe,
-          SUM(sample_count) as rawSampleCount,
-          SUM(CASE WHEN is_realtime = 0 THEN sample_count ELSE 0 END) as nonRealtimeSamples,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL THEN 1 ELSE 0 END) as compVisits,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL THEN delay_mins ELSE 0 END) as compOpSum,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL THEN measured_delay_mins ELSE 0 END) as compMeasSum,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL THEN measured_delay_mins - delay_mins ELSE 0 END) as compBiasSum,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND ABS(delay_mins - measured_delay_mins) <= 1 THEN 1 ELSE 0 END) as compAgreed,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND trip_agrees IS NOT NULL THEN 1 ELSE 0 END) as compChecked,
-          SUM(CASE WHEN measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND trip_agrees = 1 THEN 1 ELSE 0 END) as compConfirmed
+          line_code,
+          stop_name,
+          last_ts,
+          delay_mins,
+          sample_count,
+          is_realtime,
+          measured_delay_mins,
+          measured_method,
+          trip_agrees
         FROM stop_visits
         `+where+`
-        GROUP BY line_code, stop_name, hourOfDay
-      `, []any{cutoff}, func(_ []string, vals []any) bool {
-			lineCode := vals[0]
-			stopName := vals[1]
-			hourOfDay := jsString(vals[2])
-			var recLineID any = lineCode
-			if s, ok := lineCode.(string); ok && len(s) > 0 && (s[0] == 'L' || s[0] == 'l') {
-				recLineID = s[1:]
-			}
-			hasMax := !isNullish(vals[5])
-			ingest(mataroVisitAgency, lineCode, recLineID, stopName, stopName, hourOfDay,
-				jsNumber(or(vals[3], 0.0)), jsNumber(or(vals[4], 0.0)), jsNumber(or(vals[5], 0.0)),
-				jsNumber(or(vals[6], 0.0)), jsNumber(or(vals[7], 0.0)), jsNumber(or(vals[8], 0.0)),
-				jsNumber(or(vals[9], 0.0)), jsNumber(or(vals[10], 0.0)), jsNumber(or(vals[11], 0.0)),
-				hasMax)
-
-			if cv := jsNumber(or(vals[12], 0.0)); cv > 0 {
-				var upperCode any
-				if s, ok := lineCode.(string); ok {
-					upperCode = jsUpper(s)
-				}
-				sc.comp.add(upperCode, vals[2], cv,
-					jsNumber(or(vals[13], 0.0)), jsNumber(or(vals[14], 0.0)), jsNumber(or(vals[15], 0.0)),
-					jsNumber(or(vals[16], 0.0)), jsNumber(or(vals[17], 0.0)), jsNumber(or(vals[18], 0.0)))
-			}
-			return true
-		})
+      `, cutoff)
 		if err != nil {
+			return nil, err
+		}
+		defer cancel()
+		defer rows.Close()
+
+		var (
+			lineCode, stopName, measMethod  sql.NullString
+			ts, delayVal, sampleCount, isRt numScan
+			measDelay, tripAgrees           numScan
+			lastCompLine                    sql.NullString
+			lastCompUpper                   any
+			lastRecLineKey, lastRecLineVal  sql.NullString
+		)
+		for rows.Next() {
+			if err := rows.Scan(&lineCode, &stopName, &ts, &delayVal, &sampleCount, &isRt, &measDelay, &measMethod, &tripAgrees); err != nil {
+				return nil, err
+			}
+			_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(ts.f, ts.valid)
+			if lookupErr != nil {
+				return nil, lookupErr
+			}
+			delay := delayVal.f
+			onTime, early, late, severe := classifyPunctuality(delay)
+			rawSampleCount := sampleCount.f
+			var nonRt float64
+			if isRt.valid && isRt.f == 0 {
+				nonRt = rawSampleCount
+			}
+			recLineID := lastRecLineVal
+			if lineCode != lastRecLineKey || !lastRecLineKey.Valid {
+				recLineID = lineCode
+				if lineCode.Valid && len(lineCode.String) > 0 && (lineCode.String[0] == 'L' || lineCode.String[0] == 'l') {
+					recLineID = sql.NullString{String: lineCode.String[1:], Valid: true}
+				}
+				lastRecLineKey = lineCode
+				lastRecLineVal = recLineID
+			}
+			ingestRow(mataroVisitAgency, lineCode, recLineID, stopName, stopName, hourOfDay, hourIdx,
+				delay, onTime, early, late, severe, rawSampleCount, nonRt, delayVal.valid)
+
+			if measMethod.Valid && measMethod.String == "operator_trip" && measDelay.valid {
+				var agreed, checked, confirmed float64
+				if math.Abs(delay-measDelay.f) <= 1 {
+					agreed = 1
+				}
+				if tripAgrees.valid {
+					checked = 1
+					if tripAgrees.f == 1 {
+						confirmed = 1
+					}
+				}
+				if lineCode != lastCompLine || !lastCompLine.Valid {
+					lastCompLine = lineCode
+					if lineCode.Valid {
+						lastCompUpper = jsUpper(lineCode.String)
+					} else {
+						lastCompUpper = nil
+					}
+				}
+				sc.comp.add(lastCompUpper, float64(hourIdx), 1,
+					delay, measDelay.f, measDelay.f-delay,
+					agreed, checked, confirmed)
+			}
+		}
+		if err := rows.Err(); err != nil {
 			return nil, err
 		}
 		return sc, nil
 	}
 
 	where := `WHERE timestamp >= ? AND ` + validDelaySQL + mataroScopeSQL + serviceSQL
-	err := r.each(`
+	rows, cancel, err := r.queryRows(`
       SELECT
-        agency as agency,
-        line_code as lineCode,
-        line_id as recordedLineId,
-        stop_id as stopId,
-        MAX(stop_name) as stopName,
-        madrid_hour(timestamp) as hourOfDay,
-        COUNT(*) as cnt,
-        SUM(delay_mins) as delaySum,
-        MAX(delay_mins) as maxDelay,
-        SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTime,
-        SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as early,
-        SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as late,
-        SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severe,
-        SUM(CASE WHEN is_realtime = 0 THEN 1 ELSE 0 END) as nonRealtimeSamples
+        agency,
+        line_code,
+        line_id,
+        stop_id,
+        stop_name,
+        timestamp,
+        delay_mins,
+        is_realtime
       FROM delay_logs
       `+where+`
-      GROUP BY agency, line_code, line_id, stop_id, hourOfDay
-    `, []any{cutoff}, func(_ []string, vals []any) bool {
-		cnt := jsNumber(or(vals[6], 0.0))
-		hasMax := !isNullish(vals[8])
-		ingest(vals[0], vals[1], vals[2], vals[3], vals[4], jsString(vals[5]),
-			cnt, jsNumber(or(vals[7], 0.0)), jsNumber(or(vals[8], 0.0)),
-			jsNumber(or(vals[9], 0.0)), jsNumber(or(vals[10], 0.0)), jsNumber(or(vals[11], 0.0)),
-			jsNumber(or(vals[12], 0.0)), cnt, jsNumber(or(vals[13], 0.0)),
-			hasMax)
-		return true
-	})
+    `, cutoff)
 	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer rows.Close()
+
+	var (
+		agency, lineCode, lineID, stopID, stopName sql.NullString
+		ts, delayVal, isRt                         numScan
+	)
+	for rows.Next() {
+		if err := rows.Scan(&agency, &lineCode, &lineID, &stopID, &stopName, &ts, &delayVal, &isRt); err != nil {
+			return nil, err
+		}
+		_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(ts.f, ts.valid)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		delay := delayVal.f
+		onTime, early, late, severe := classifyPunctuality(delay)
+		var nonRt float64
+		if isRt.valid && isRt.f == 0 {
+			nonRt = 1
+		}
+		ingestRow(agency, lineCode, lineID, stopID, stopName, hourOfDay, hourIdx,
+			delay, onTime, early, late, severe, 1, nonRt, delayVal.valid)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return sc, nil
@@ -1092,7 +1289,11 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	}
 
 	hourlyMap := map[string]*Obj{}
-	for hk, ha := range scan.hours {
+	for _, ha := range scan.hours {
+		if ha == nil {
+			continue
+		}
+		hk := ha.hourOfDay
 		var maxD any
 		if ha.hasMax {
 			maxD = ha.maxDelay
