@@ -88,6 +88,7 @@ function loadI18nAndUtils(opts = {}) {
       if (sel === '[data-i18n-placeholder]') return staticEls.filter(el => el.dataset?.i18nPlaceholder !== undefined);
       if (sel === '[data-i18n-title]') return staticEls.filter(el => el.dataset?.i18nTitle !== undefined);
       if (sel === '[data-i18n-aria-label]') return staticEls.filter(el => el.dataset?.i18nAriaLabel !== undefined);
+      if (sel === '[data-i18n-href]') return staticEls.filter(el => el.dataset?.i18nHref !== undefined);
       return [];
     },
     addEventListener(type, fn) {
@@ -342,13 +343,8 @@ async function run() {
   // 1. AUTO_DETECT must now be enabled
   assert.equal(AUTO_DETECT, true, 'AUTO_DETECT must be true');
 
-  // 2. Static keys across index.html, dades.html, plan.html, and fonts.html must exist in es and en
-  const htmlFiles = [
-    { rel: 'public/index.html', minKeys: 90 },
-    { rel: 'public/dades.html', minKeys: 30 },
-    { rel: 'public/plan.html', minKeys: 40 },
-    { rel: 'public/fonts.html', minKeys: 25 }
-  ];
+  // 2. Static keys across all manifest HTML pages must exist in es and en (and data-i18n-href in ca too)
+  const htmlFiles = fl.HTML_PAGE_MANIFEST.map(p => ({ rel: p.file, minKeys: p.minI18nKeys }));
   const allStaticKeys = new Set();
   const missingStatic = [];
   for (const { rel, minKeys } of htmlFiles) {
@@ -360,8 +356,49 @@ async function run() {
       if (!(key in STRINGS.es)) missingStatic.push(`${rel}:es:${key}`);
       if (!(key in STRINGS.en)) missingStatic.push(`${rel}:en:${key}`);
     }
+    const hrefKeys = [...html.matchAll(/data-i18n-href="([^"]+)"/g)].map(m => m[1]);
+    for (const key of new Set(hrefKeys)) {
+      if (!(key in STRINGS.ca)) missingStatic.push(`${rel}:ca:${key}`);
+    }
   }
   assert.deepEqual(missingStatic, [], `Missing static HTML keys: ${missingStatic.join(', ')}`);
+
+  // 2a. Regression check: data-i18n-href localizes /sobre mailto: subjects across ca/es/en and restores Catalan
+  {
+    const supportLink = {
+      dataset: { i18nHref: 'about.supportMailto' },
+      href: 'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!'
+    };
+    const generalLink = {
+      dataset: { i18nHref: 'about.generalMailto' },
+      href: 'mailto:contacte@arribo.cat?subject=Contacte%20Arribo!'
+    };
+    const hrefEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      readyState: 'loading',
+      languages: ['ca-ES'],
+      staticEls: [supportLink, generalLink]
+    });
+    await hrefEnv.sandbox.ArriboI18n.ready;
+    assert.equal(supportLink.href, STRINGS.ca['about.supportMailto']);
+    assert.equal(generalLink.href, STRINGS.ca['about.generalMailto']);
+
+    await hrefEnv.sandbox.ArriboI18n.setLang('es');
+    assert.equal(supportLink.href, STRINGS.es['about.supportMailto']);
+    assert.equal(generalLink.href, STRINGS.es['about.generalMailto']);
+    assert.notEqual(supportLink.href, STRINGS.ca['about.supportMailto']);
+    assert.notEqual(generalLink.href, STRINGS.ca['about.generalMailto']);
+
+    await hrefEnv.sandbox.ArriboI18n.setLang('en');
+    assert.equal(supportLink.href, STRINGS.en['about.supportMailto']);
+    assert.equal(generalLink.href, STRINGS.en['about.generalMailto']);
+    assert.notEqual(supportLink.href, STRINGS.es['about.supportMailto']);
+    assert.notEqual(generalLink.href, STRINGS.es['about.generalMailto']);
+
+    await hrefEnv.sandbox.ArriboI18n.setLang('ca');
+    assert.equal(supportLink.href, 'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!');
+    assert.equal(generalLink.href, 'mailto:contacte@arribo.cat?subject=Contacte%20Arribo!');
+  }
 
   // 2b. Verify index.html stop modal specifically has static data-i18n keys covered
   const indexHtml = fl.read('public/index.html');
@@ -504,7 +541,7 @@ async function run() {
   const swPatch = swVer.split('.')[2];
   const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
   assert.equal(swCacheName, `arribo-mataro-cache-v${swPatch}`, `sw.js CACHE_NAME (${swCacheName}) must match VERSION patch (${swVer})`);
-  for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html', 'public/sobre.html']) {
+  for (const htmlFile of fl.HTML_PAGE_FILES) {
     const html = fl.read(htmlFile);
     const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(versions.length > 0, `No ?v= assets found in ${htmlFile}`);

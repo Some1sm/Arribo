@@ -190,7 +190,7 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
 
 // 2. HTML markup invariants
 {
-  for (const htmlFile of ['public/index.html', 'public/plan.html', 'public/fonts.html', 'public/dades.html', 'public/sobre.html']) {
+  for (const htmlFile of fl.HTML_PAGE_FILES) {
     const html = fl.read(htmlFile);
     assert.match(html, /\/js\/(?:shared\/)?utils\.js\?v=/, `${htmlFile} loads shared/utils.js`);
   }

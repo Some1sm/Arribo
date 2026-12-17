@@ -25,13 +25,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-const htmlFiles = [
-  'public/index.html',
-  'public/plan.html',
-  'public/dades.html',
-  'public/fonts.html',
-  'public/sobre.html'
-];
+const htmlFiles = fl.HTML_PAGE_FILES;
 
 function extractTagBlocks(html, tagName) {
   const re = new RegExp(`<${tagName}\\b([^>]*)>([\\s\\S]*?)<\\/${tagName}>`, 'gi');

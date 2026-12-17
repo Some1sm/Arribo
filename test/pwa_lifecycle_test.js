@@ -15,7 +15,6 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 const swSrc = fl.read('public/sw.js');
 const pwaSrc = fl.read(fl.PWA_FILE);
-const sourcesSrc = fl.read(fl.SOURCES_FILE);
 const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
 const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
 
@@ -531,8 +530,9 @@ async function run() {
     console.log('  ✓ controllerchange hides stale update button in secondary tabs and reloads accepting tab once');
   }
 
-  // 9. /fonts (public/js/screens/sources/sources.js) initializes TransitPwa and persists theme via TransitUtils
-  {
+  // 9. Static info pages (/fonts, /sobre, ...) initialize TransitPwa and persist theme via TransitUtils
+  for (const { route, script } of fl.STATIC_PAGE_INIT_SCRIPTS) {
+    const pageSrc = fl.read(script);
     const storageMap = new Map([['arribo_theme', 'light']]);
     const localStorageStub = {
       getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
@@ -540,7 +540,7 @@ async function run() {
       removeItem(k) { storageMap.delete(k); }
     };
 
-    const runFontsPage = () => {
+    const runStaticPage = () => {
       let pwaInitCalls = 0;
       let currentTheme = 'dark';
       const docListeners = new Map();
@@ -575,7 +575,7 @@ async function run() {
       sandbox.globalThis = sandbox;
       vm.createContext(sandbox);
       fl.loadSharedUtils(sandbox);
-      vm.runInContext(sourcesSrc, sandbox, { filename: fl.SOURCES_FILE });
+      vm.runInContext(pageSrc, sandbox, { filename: script });
 
       for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
       return {
@@ -585,21 +585,21 @@ async function run() {
       };
     };
 
-    const firstLoad = runFontsPage();
-    assert.equal(firstLoad.getPwaInitCalls(), 1, 'sources.js must call window.TransitPwa.init() on DOMContentLoaded');
-    assert.equal(firstLoad.getTheme(), 'light', 'sources.js must restore saved light theme from localStorage[arribo_theme] on DOMContentLoaded');
+    const firstLoad = runStaticPage();
+    assert.equal(firstLoad.getPwaInitCalls(), 1, `${script} must call window.TransitPwa.init() on DOMContentLoaded`);
+    assert.equal(firstLoad.getTheme(), 'light', `${script} must restore saved light theme from localStorage[arribo_theme] on DOMContentLoaded`);
 
     firstLoad.clickToggle();
-    assert.equal(firstLoad.getTheme(), 'dark', 'clicking #btn-page-theme-toggle must switch data-theme from light to dark');
-    assert.equal(storageMap.get('arribo_theme'), 'dark', 'clicking #btn-page-theme-toggle must persist dark theme to localStorage[arribo_theme]');
+    assert.equal(firstLoad.getTheme(), 'dark', `${script}: clicking #btn-page-theme-toggle must switch data-theme from light to dark`);
+    assert.equal(storageMap.get('arribo_theme'), 'dark', `${script}: clicking #btn-page-theme-toggle must persist dark theme to localStorage[arribo_theme]`);
 
     firstLoad.clickToggle();
-    assert.equal(firstLoad.getTheme(), 'light', 'clicking #btn-page-theme-toggle again must switch data-theme back to light');
-    assert.equal(storageMap.get('arribo_theme'), 'light', 'clicking #btn-page-theme-toggle again must persist light theme to localStorage[arribo_theme]');
+    assert.equal(firstLoad.getTheme(), 'light', `${script}: clicking #btn-page-theme-toggle again must switch data-theme back to light`);
+    assert.equal(storageMap.get('arribo_theme'), 'light', `${script}: clicking #btn-page-theme-toggle again must persist light theme to localStorage[arribo_theme]`);
 
-    const reload = runFontsPage();
-    assert.equal(reload.getTheme(), 'light', 'reloading /fonts must preserve the persisted light theme');
-    console.log(`  ✓ ${fl.SOURCES_FILE} calls TransitPwa.init() and restores/persists theme via TransitUtils`);
+    const reload = runStaticPage();
+    assert.equal(reload.getTheme(), 'light', `reloading ${route} must preserve the persisted light theme`);
+    console.log(`  ✓ ${script} calls TransitPwa.init() and restores/persists theme via TransitUtils`);
   }
 
   console.log('🎉 ALL PWA LIFECYCLE TESTS PASSED!');

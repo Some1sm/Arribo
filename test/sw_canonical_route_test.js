@@ -1,12 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const swSrc = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
+const swSrc = fl.read('public/sw.js');
 
 function createSwHarness({ initialCaches = {}, fetchImpl } = {}) {
   const cacheStore = new Map();
@@ -170,25 +168,24 @@ async function run() {
     }
   }
 
-  // 2. Trailing-slash route variants normalize cleanly without breaking root /
+  // 2. Every manifest page's canonical routes & aliases (with and without trailing slashes)
+  //    cache under their canonical .html key, never poison /index.html, and recover offline
   {
     const sw = createSwHarness();
     await sw.install();
     const shell = sw.cacheStore.get(shellCacheName);
 
-    const trailingCases = [
-      ['/sources/', '/fonts.html'],
-      ['/fuentes/', '/fonts.html'],
-      ['/fonts/', '/fonts.html'],
-      ['/plan/', '/plan.html'],
-      ['/com-anar-hi/', '/plan.html'],
-      ['/dades/', '/dades.html'],
-      ['/observatori/', '/dades.html'],
-      ['/index.html/', '/index.html'],
-      ['/', '/index.html']
-    ];
+    const routeCases = [];
+    for (const page of fl.HTML_PAGE_MANIFEST) {
+      for (const alias of page.aliases) {
+        routeCases.push([alias, page.canonicalRoute]);
+        if (alias !== '/') {
+          routeCases.push([`${alias}/`, page.canonicalRoute]);
+        }
+      }
+    }
 
-    for (const [route, expectedKey] of trailingCases) {
+    for (const [route, expectedKey] of routeCases) {
       sw.setOnline(true);
       const res = await sw.swFetch(route, 'navigate');
       assert.equal(res.status, 200);
@@ -197,6 +194,13 @@ async function run() {
         `net:https://arribo.example${route}`,
         `${route} must cache under ${expectedKey}`
       );
+      if (expectedKey !== '/index.html') {
+        assert.notEqual(
+          await shell.get('/index.html').clone().text(),
+          `net:https://arribo.example${route}`,
+          `${route} must not overwrite /index.html`
+        );
+      }
 
       sw.setOnline(false);
       const offlineRes = await sw.swFetch(route, 'navigate');
