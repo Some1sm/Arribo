@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,14 +23,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
-	fgcRidershipCacheTTL  = 7 * 24 * time.Hour
-	fgcAccessCacheTTL     = 24 * time.Hour
-	fgcAccessCacheMax     = 128
-	fgcAccessFetchTimeout = 8 * time.Second
-	fgcMetaBackoffKey     = "fgc:opendata:meta"
+	fgcRidershipCacheTTL    = 7 * 24 * time.Hour
+	fgcAccessCacheTTL       = 24 * time.Hour
+	fgcAccessBadReqCacheTTL = 10 * time.Minute
+	fgcAccessCacheMax       = 128
+	fgcAccessFetchTimeout   = 8 * time.Second
+	fgcStationMaxRunes      = 80
+	fgcMetaBackoffKey       = "fgc:opendata:meta"
 )
 
 var (
@@ -241,9 +246,18 @@ func fgcTopRidership(limit int) []fgcRidership {
 
 type fgcAccessEntry struct {
 	at          time.Time
+	ttl         time.Duration
 	instruction string
 	line        string
 	found       bool
+}
+
+func (e fgcAccessEntry) expired(now time.Time) bool {
+	ttl := e.ttl
+	if ttl <= 0 {
+		ttl = fgcAccessCacheTTL
+	}
+	return now.Sub(e.at) >= ttl
 }
 
 type fgcAccessFlight struct {
@@ -259,13 +273,36 @@ var (
 	fgcAccessMu      sync.Mutex
 	fgcAccessCache   = map[string]fgcAccessEntry{}
 	fgcAccessFlights = map[string]*fgcAccessFlight{}
+	fgcODSQLReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 )
+
+func validateFgcStationName(raw string) (string, bool) {
+	if !utf8.ValidString(raw) {
+		return "", false
+	}
+	s := strings.Trim(raw, " ")
+	if s == "" || utf8.RuneCountInString(s) > fgcStationMaxRunes {
+		return "", false
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			continue
+		}
+		switch r {
+		case ' ', '.', '-', '\'', '\u2019', '\u00b7', '/', '(', ')':
+			continue
+		default:
+			return "", false
+		}
+	}
+	return s, true
+}
 
 func storeFgcAccessCacheLocked(key string, entry fgcAccessEntry) {
 	now := entry.at
 	if len(fgcAccessCache) >= fgcAccessCacheMax {
 		for k, v := range fgcAccessCache {
-			if now.Sub(v.at) >= fgcAccessCacheTTL {
+			if v.expired(now) {
 				delete(fgcAccessCache, k)
 			}
 		}
@@ -286,11 +323,13 @@ func storeFgcAccessCacheLocked(key string, entry fgcAccessEntry) {
 }
 
 func fetchFgcAccessibleItinerary(ctx context.Context, fKey, tKey string) (fgcAccessEntry, bool) {
-	esc := func(s string) string { return strings.ReplaceAll(s, `"`, `\"`) }
-	where := fmt.Sprintf(`origen="%s" AND destino="%s"`, esc(fKey), esc(tKey))
+	where := fmt.Sprintf(`origen="%s" AND destino="%s"`, fgcODSQLReplacer.Replace(fKey), fgcODSQLReplacer.Replace(tKey))
 	u := fgcAccessBaseURL + "&where=" + url.QueryEscape(where)
 	b, err := fgcMetaFetch(ctx, u)
 	if err != nil {
+		if status, _, _ := upstreamErrorMeta(err); status == http.StatusBadRequest {
+			return fgcAccessEntry{at: time.Now(), ttl: fgcAccessBadReqCacheTTL}, true
+		}
 		return fgcAccessEntry{}, false
 	}
 	var doc struct {
@@ -340,10 +379,12 @@ func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	fKey, tKey := strings.ToUpper(strings.TrimSpace(from)), strings.ToUpper(strings.TrimSpace(to))
-	if fKey == "" || tKey == "" {
+	cleanFrom, okFrom := validateFgcStationName(from)
+	cleanTo, okTo := validateFgcStationName(to)
+	if !okFrom || !okTo {
 		return "", "", false
 	}
+	fKey, tKey := strings.ToUpper(cleanFrom), strings.ToUpper(cleanTo)
 	key := fKey + "->" + tKey
 	now := time.Now()
 	var f *fgcAccessFlight
@@ -352,7 +393,7 @@ func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, 
 	func() {
 		fgcAccessMu.Lock()
 		defer fgcAccessMu.Unlock()
-		if e, ok := fgcAccessCache[key]; ok && now.Sub(e.at) < fgcAccessCacheTTL {
+		if e, ok := fgcAccessCache[key]; ok && !e.expired(now) {
 			cached, hit = e, true
 			return
 		}
@@ -433,16 +474,23 @@ func (s *Server) hFgcAccessibility(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "from and to station names required"))
 		return nil
 	}
+	cleanFrom, okFrom := validateFgcStationName(from)
+	cleanTo, okTo := validateFgcStationName(to)
+	if !okFrom || !okTo {
+		res.status = 400
+		res.json(O("success", false, "error", "invalid station name"))
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(reqContext(q), 10*time.Second)
 	defer cancel()
 	var instr, line string
 	var ok bool
 	if s != nil && s.w != nil {
 		s.w.await(func() {
-			instr, line, ok = fgcAccessibleItinerary(ctx, from, to)
+			instr, line, ok = fgcAccessibleItinerary(ctx, cleanFrom, cleanTo)
 		})
 	} else {
-		instr, line, ok = fgcAccessibleItinerary(ctx, from, to)
+		instr, line, ok = fgcAccessibleItinerary(ctx, cleanFrom, cleanTo)
 	}
 	res.h.Set("Cache-Control", "public, max-age=3600")
 	res.json(O("success", true, "found", ok, "line", strOrNil(line), "instructions", strOrNil(instr), "source", "dadesobertes.fgc.cat"))
