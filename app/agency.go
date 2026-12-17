@@ -241,14 +241,19 @@ type dedicatedBusLine struct {
 	bounds GeoBounds
 }
 
+type dedicatedBusCodeEntry struct {
+	agencyID string
+	pts      [][2]float64
+}
+
 type dedicatedBusIndex struct {
-	byCode   map[string][][2]float64
+	byCode   map[string][]dedicatedBusCodeEntry
 	byAgency map[string][]dedicatedBusLine
 }
 
 func newDedicatedBusIndex() *dedicatedBusIndex {
 	return &dedicatedBusIndex{
-		byCode:   map[string][][2]float64{},
+		byCode:   map[string][]dedicatedBusCodeEntry{},
 		byAgency: map[string][]dedicatedBusLine{},
 	}
 }
@@ -392,9 +397,10 @@ func recordDedicatedBus(idx *dedicatedBusIndex, agencyID, code string, prof *rtL
 		return
 	}
 	if norm := ambNormLine(code); norm != "" {
-		idx.byCode[norm] = append(idx.byCode[norm], pts...)
+		entry := dedicatedBusCodeEntry{agencyID: agencyID, pts: pts}
+		idx.byCode[norm] = append(idx.byCode[norm], entry)
 		if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
-			idx.byCode[alias] = append(idx.byCode[alias], pts...)
+			idx.byCode[alias] = append(idx.byCode[alias], entry)
 		}
 	}
 	if agencyID != "" {
@@ -435,6 +441,58 @@ func hasCodeGeographicOverlap(prof *rtLineProfile, candSamples, candStops, dedPt
 	return false
 }
 
+func hasDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSamples, candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
+	if norm == "" {
+		return false
+	}
+	for _, entry := range dedicated.byCode[norm] {
+		if agencyID != "" && entry.agencyID == agencyID {
+			continue
+		}
+		if hasCodeGeographicOverlap(prof, candSamples, candStops, entry.pts) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBusCatalogDuplicate reports whether a bus route duplicates an already
+// emitted higher-precedence bus route in dedicated.
+//
+// For gencat_bus it delegates to isGencatBusDuplicate (checking both
+// displayCode and code when they differ, including multi-token/L-prefix
+// variants and sub-agency stop-overlap deduplication).
+//
+// For dedicated bus operators it requires both exact normalized code equality
+// (ambNormLine) and geographic proximity (hasCodeGeographicOverlap) against a
+// higher-precedence operator (never the same agency), so cross-agency overlaps
+// such as moventis_sarbus vs amb or sagales:808/849 vs moventis:808/849 are
+// suppressed while non-overlapping same-code routes in other towns remain
+// visible.
+func isBusCatalogDuplicate(agencyID, code, displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) bool {
+	if dedicated == nil || prof == nil {
+		return false
+	}
+	if agencyID == gencatBusAgencyID {
+		return isGencatBusDuplicate(displayCode, subAgency, prof, dedicated) ||
+			(code != "" && code != displayCode && isGencatBusDuplicate(code, subAgency, prof, dedicated))
+	}
+	candSamples := profileSamplePoints(prof)
+	if len(candSamples) == 0 {
+		return false
+	}
+	candStops := profileStopPoints(prof)
+	if norm := ambNormLine(displayCode); hasDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated) {
+		return true
+	}
+	if code != "" && code != displayCode {
+		if norm := ambNormLine(code); hasDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated) {
+			return true
+		}
+	}
+	return false
+}
+
 // isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
 // registered dedicated bus line.
 //
@@ -456,16 +514,12 @@ func isGencatBusDuplicate(displayCode, subAgency string, prof *rtLineProfile, de
 	candStops := profileStopPoints(prof)
 	if len(candSamples) > 0 {
 		for _, norm := range gencatNormCodeCandidates(displayCode) {
-			if pts := dedicated.byCode[norm]; len(pts) > 0 {
-				if hasCodeGeographicOverlap(prof, candSamples, candStops, pts) {
-					return true
-				}
+			if hasDedicatedCodeOverlap(gencatBusAgencyID, norm, prof, candSamples, candStops, dedicated) {
+				return true
 			}
 			if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
-				if pts := dedicated.byCode[alias]; len(pts) > 0 {
-					if hasCodeGeographicOverlap(prof, candSamples, candStops, pts) {
-						return true
-					}
+				if hasDedicatedCodeOverlap(gencatBusAgencyID, alias, prof, candSamples, candStops, dedicated) {
+					return true
 				}
 			}
 		}
@@ -516,7 +570,7 @@ func railCatalog() (lines []any, ops []any) {
 			prof, hasProfile := op.Profiles[r.Code]
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if info.ID == gencatBusAgencyID && (isGencatBusDuplicate(disp, r.SubAgency, prof, dedicatedBus) || (r.Code != disp && isGencatBusDuplicate(r.Code, r.SubAgency, prof, dedicatedBus))) {
+			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {
@@ -538,6 +592,9 @@ func railCatalog() (lines []any, ops []any) {
 				"lineRef", info.ID+":"+r.Code, "openable", hasProfile,
 			))
 			emitted++
+		}
+		if emitted == 0 {
+			continue
 		}
 		b := cataloniaBounds
 		o := O(

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -721,5 +722,160 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 	allAlerts := sagalesAlertsFor("", "")
 	if len(allAlerts) != 2 {
 		t.Fatalf("expected 2 deduplicated alerts across all lines, got %d", len(allAlerts))
+	}
+}
+
+func TestCrossAgencyBusDedupMoventisVsSagales(t *testing.T) {
+	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		geom := make([][2]float64, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Maresme %d", i+1), Lat: p[0], Lon: p[1]}
+			geom[i] = p
+		}
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops:       stops,
+				Geometry:    geom,
+			}},
+		}
+	}
+
+	movOp := &rtCatalogOp{
+		AgencyID: movAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "808", Name: "Moventis 808"},
+			{Code: "849", Name: "Moventis 849"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"808": mkProf("808", [2]float64{41.5381, 2.4447}, [2]float64{41.4820, 2.3180}),
+			"849": mkProf("849", [2]float64{41.5400, 2.4460}, [2]float64{41.4950, 2.3550}),
+		},
+	}
+	sagOp := &rtCatalogOp{
+		AgencyID: sagalesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "808", Name: "Sagalés 808"},
+			{Code: "849", Name: "Sagalés 849"},
+			{Code: "N82", Name: "Sagalés N82"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"808": mkProf("808", [2]float64{41.5382, 2.4448}, [2]float64{41.4821, 2.3181}),
+			"849": mkProf("849", [2]float64{41.5401, 2.4461}, [2]float64{41.4951, 2.3551}),
+			"N82": mkProf("N82", [2]float64{41.3900, 2.1700}, [2]float64{41.5400, 2.4400}),
+		},
+	}
+
+	prevMov, hadMov := rtCatalog.Load(movAgencyID)
+	prevSag, hadSag := rtCatalog.Load(sagalesAgencyID)
+	t.Cleanup(func() {
+		if hadMov {
+			rtCatalog.Store(movAgencyID, prevMov)
+		} else {
+			rtCatalog.Delete(movAgencyID)
+		}
+		if hadSag {
+			rtCatalog.Store(sagalesAgencyID, prevSag)
+		} else {
+			rtCatalog.Delete(sagalesAgencyID)
+		}
+	})
+
+	rtCatalog.Store(movAgencyID, movOp)
+	rtCatalog.Store(sagalesAgencyID, sagOp)
+
+	// 1. railCatalog (/api/lines): moventis:808 & 849 kept, sagales:808 & 849 suppressed, sagales:N82 kept.
+	catLines, catOps := railCatalog()
+	seenRefs := map[string]bool{}
+	for _, raw := range catLines {
+		seenRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	for _, want := range []string{"moventis:808", "moventis:849", "sagales:N82"} {
+		if !seenRefs[want] {
+			t.Errorf("railCatalog missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"sagales:808", "sagales:849"} {
+		if seenRefs[forbid] {
+			t.Errorf("railCatalog unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+	var sagLineCount float64 = -1
+	for _, raw := range catOps {
+		o := raw.(*Obj)
+		if o.Str("id") == sagalesAgencyID {
+			sagLineCount = o.Num("lineCount")
+		}
+	}
+	if sagLineCount != 1 {
+		t.Errorf("sagales operator lineCount = %v, want 1", sagLineCount)
+	}
+
+	// 2. buildRailRoutesJSONMode (/api/network/rail-routes?mode=bus&enc=1)
+	ops := lineOperators()
+	_, loaded := railRoutesCatalogKey(ops)
+	rawRoutes := buildRailRoutesJSONMode(ops, loaded, true)
+	var parsedRoutes struct {
+		Lines []struct {
+			LineRef string `json:"lineRef"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(rawRoutes, &parsedRoutes); err != nil {
+		t.Fatalf("unmarshal rail routes: %v", err)
+	}
+	routeRefs := map[string]bool{}
+	for _, l := range parsedRoutes.Lines {
+		routeRefs[l.LineRef] = true
+	}
+	for _, want := range []string{"moventis:808", "moventis:849", "sagales:N82"} {
+		if !routeRefs[want] {
+			t.Errorf("buildRailRoutesJSONMode missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"sagales:808", "sagales:849"} {
+		if routeRefs[forbid] {
+			t.Errorf("buildRailRoutesJSONMode unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+
+	// 3. buildCatalogSearchSnapshot (/api/search/stops)
+	snap := buildCatalogSearchSnapshot("test-mov-sag", ops, loaded)
+	searchRefs := map[string]bool{}
+	for _, l := range snap.lines {
+		searchRefs[l.info.ID+":"+l.r.Code] = true
+	}
+	for _, want := range []string{"moventis:808", "moventis:849", "sagales:N82"} {
+		if !searchRefs[want] {
+			t.Errorf("buildCatalogSearchSnapshot missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"sagales:808", "sagales:849"} {
+		if searchRefs[forbid] {
+			t.Errorf("buildCatalogSearchSnapshot unexpectedly indexed duplicate %s", forbid)
+		}
+	}
+
+	// 4. Direct railLineRef bookmark lookup still resolves hidden sagales:808 and sagales:849.
+	for _, code := range []string{"808", "849"} {
+		if info, _, got, ok := railLineRef("sagales:" + code); !ok || info.ID != sagalesAgencyID || got != code {
+			t.Errorf("railLineRef(sagales:%s) = (%s, %q, %v), want (sagales, %s, true)", code, info.ID, got, ok, code)
+		}
+	}
+
+	// 5. Disabling Moventis (ARRIBO_MOVENTIS_MARESME=0) automatically restores sagales:808 and sagales:849.
+	rtCatalog.Delete(movAgencyID)
+	catLinesFB, _ := railCatalog()
+	fbRefs := map[string]bool{}
+	for _, raw := range catLinesFB {
+		fbRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	for _, want := range []string{"sagales:808", "sagales:849", "sagales:N82"} {
+		if !fbRefs[want] {
+			t.Errorf("expected fallback %s when moventis is absent", want)
+		}
 	}
 }

@@ -94,7 +94,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {

@@ -215,7 +215,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
 			prof := op.Profiles[r.Code]
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
 				continue
 			}
 			if prof == nil || len(prof.Directions) == 0 {

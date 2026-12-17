@@ -2008,3 +2008,194 @@ func TestBuildRailLineScheduleSaturdayOnlyRouteWithPastSundayHoliday(t *testing.
 		t.Fatalf("VAL-L1diss sunday count = %v, want 0 (must not backfill from past Sunday holiday)", days.Get("sunday").(*Obj).Num("count"))
 	}
 }
+
+func TestCrossAgencyBusDedupAmbVsMoventisSarbus(t *testing.T) {
+	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		geom := make([][2]float64, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Stop %d", i+1), Lat: p[0], Lon: p[1]}
+			geom[i] = p
+		}
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops:       stops,
+				Geometry:    geom,
+			}},
+		}
+	}
+
+	ambSudPts := [][2]float64{{41.3260, 2.0940}, {41.3480, 2.1040}, {41.3620, 2.1180}}
+	ambOp := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L16", Name: "AMB L16"},
+			{Code: "L20", Name: "AMB L20"},
+			{Code: "L21", Name: "AMB L21"},
+			{Code: "PR1", Name: "AMB PR1"},
+			{Code: "X30", Name: "AMB X30"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L16": mkProf("L16", ambSudPts...),
+			"L20": mkProf("L20", ambSudPts...),
+			"L21": mkProf("L21", ambSudPts...),
+			"PR1": mkProf("PR1", ambSudPts...),
+			"X30": mkProf("X30", ambSudPts...),
+		},
+	}
+	sarbusOp := &rtCatalogOp{
+		AgencyID: movSarbusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L16", Name: "Sarbus L16"},
+			{Code: "L20", Name: "Sarbus L20"},
+			{Code: "L21", Name: "Sarbus L21"},
+			{Code: "PR1", Name: "Sarbus PR1"},
+			{Code: "X30", Name: "Sarbus X30"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L16": mkProf("L16", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"L20": mkProf("L20", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"L21": mkProf("L21", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"PR1": mkProf("PR1", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"X30": mkProf("X30", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+		},
+	}
+	// Non-overlapping same-code route in Reus (~90 km away) must stay visible.
+	reusOp := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "L20", Name: "Reus L20"}},
+		Profiles: map[string]*rtLineProfile{
+			"L20": mkProf("L20", [2]float64{41.1557, 1.1069}, [2]float64{41.1490, 1.1120}),
+		},
+	}
+	// TMB bus "21" in the same area must NOT be suppressed by AMB "L21".
+	tmbOp := &rtCatalogOp{
+		AgencyID: tmbAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "21", Name: "TMB 21"}},
+		Profiles: map[string]*rtLineProfile{
+			"21": mkProf("21", [2]float64{41.3262, 2.0942}, [2]float64{41.3482, 2.1042}),
+		},
+	}
+
+	agenciesToRestore := []string{ambAgencyID, movSarbusAgencyID, reusAgencyID, tmbAgencyID}
+	prev := map[string]any{}
+	for _, id := range agenciesToRestore {
+		if v, ok := rtCatalog.Load(id); ok {
+			prev[id] = v
+		}
+	}
+	t.Cleanup(func() {
+		for _, id := range agenciesToRestore {
+			if v, ok := prev[id]; ok {
+				rtCatalog.Store(id, v)
+			} else {
+				rtCatalog.Delete(id)
+			}
+		}
+	})
+
+	rtCatalog.Store(ambAgencyID, ambOp)
+	rtCatalog.Store(movSarbusAgencyID, sarbusOp)
+	rtCatalog.Store(reusAgencyID, reusOp)
+	rtCatalog.Store(tmbAgencyID, tmbOp)
+
+	// 1. railCatalog (/api/lines): amb emitted, moventis_sarbus lines & operator omitted, reus:L20 & tmb:21 kept.
+	catLines, catOps := railCatalog()
+	seenRefs := map[string]bool{}
+	for _, raw := range catLines {
+		seenRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	for _, want := range []string{"amb:L16", "amb:L20", "amb:L21", "amb:PR1", "amb:X30", "reus_transport:L20", "tmb:21"} {
+		if !seenRefs[want] {
+			t.Errorf("railCatalog missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"moventis_sarbus:L16", "moventis_sarbus:L20", "moventis_sarbus:L21", "moventis_sarbus:PR1", "moventis_sarbus:X30"} {
+		if seenRefs[forbid] {
+			t.Errorf("railCatalog unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+	for _, raw := range catOps {
+		if raw.(*Obj).Str("id") == movSarbusAgencyID {
+			t.Errorf("railCatalog unexpectedly emitted zero-line operator %s", movSarbusAgencyID)
+		}
+	}
+
+	// 2. buildRailRoutesJSONMode (/api/network/rail-routes?mode=bus&enc=1)
+	ops := lineOperators()
+	_, loaded := railRoutesCatalogKey(ops)
+	rawRoutes := buildRailRoutesJSONMode(ops, loaded, true)
+	var parsedRoutes struct {
+		Lines []struct {
+			LineRef string `json:"lineRef"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(rawRoutes, &parsedRoutes); err != nil {
+		t.Fatalf("unmarshal rail routes: %v", err)
+	}
+	routeRefs := map[string]bool{}
+	for _, l := range parsedRoutes.Lines {
+		routeRefs[l.LineRef] = true
+	}
+	for _, want := range []string{"amb:L16", "amb:L20", "amb:PR1", "amb:X30", "reus_transport:L20", "tmb:21"} {
+		if !routeRefs[want] {
+			t.Errorf("buildRailRoutesJSONMode missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"moventis_sarbus:L16", "moventis_sarbus:L20", "moventis_sarbus:PR1", "moventis_sarbus:X30"} {
+		if routeRefs[forbid] {
+			t.Errorf("buildRailRoutesJSONMode unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+
+	// 3. buildCatalogSearchSnapshot (/api/search/stops)
+	snap := buildCatalogSearchSnapshot("test-amb-sarbus", ops, loaded)
+	searchRefs := map[string]bool{}
+	for _, l := range snap.lines {
+		searchRefs[l.info.ID+":"+l.r.Code] = true
+	}
+	for _, want := range []string{"amb:L16", "amb:L20", "amb:PR1", "amb:X30", "reus_transport:L20", "tmb:21"} {
+		if !searchRefs[want] {
+			t.Errorf("buildCatalogSearchSnapshot missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"moventis_sarbus:L16", "moventis_sarbus:L20", "moventis_sarbus:PR1", "moventis_sarbus:X30"} {
+		if searchRefs[forbid] {
+			t.Errorf("buildCatalogSearchSnapshot unexpectedly indexed duplicate %s", forbid)
+		}
+	}
+	if len(snap.stopsByOp[movSarbusAgencyID]) != 0 {
+		t.Errorf("buildCatalogSearchSnapshot indexed %d stops for fully deduplicated moventis_sarbus, want 0", len(snap.stopsByOp[movSarbusAgencyID]))
+	}
+
+	// 4. Direct railLineRef bookmark lookup for hidden duplicate lineRef must still succeed.
+	if info, _, code, ok := railLineRef("moventis_sarbus:L20"); !ok || info.ID != movSarbusAgencyID || code != "L20" {
+		t.Errorf("railLineRef(moventis_sarbus:L20) = (%s, %q, %v), want (moventis_sarbus, L20, true)", info.ID, code, ok)
+	}
+
+	// 5. Disabling AMB (ARRIBO_AMB=0) automatically restores moventis_sarbus as fallback.
+	rtCatalog.Delete(ambAgencyID)
+	catLinesFB, catOpsFB := railCatalog()
+	fbRefs := map[string]bool{}
+	for _, raw := range catLinesFB {
+		fbRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	if !fbRefs["moventis_sarbus:L20"] || !fbRefs["moventis_sarbus:PR1"] {
+		t.Errorf("expected moventis_sarbus fallback lines when amb is absent")
+	}
+	sawSarbusOp := false
+	for _, raw := range catOpsFB {
+		if raw.(*Obj).Str("id") == movSarbusAgencyID {
+			sawSarbusOp = true
+		}
+	}
+	if !sawSarbusOp {
+		t.Errorf("expected moventis_sarbus operator entry when amb is absent")
+	}
+}
