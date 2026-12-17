@@ -1566,6 +1566,8 @@
   'index.heroSearchAria': 'Cercar per línia o parada',
   // Main page JS messages, share toasts, disruptions, search, network map & alarms (app.js & networkMap.js)
   'modal.hubConnections': 'Connexions en aquest intercanviador',
+  'modal.hubShowMore': 'Mostrar {count} connexions més',
+  'modal.hubShowLess': 'Amagar connexions addicionals',
   'app.dirN': 'Sentit {id}',
   'app.lineNotFoundTitle': 'Línia no trobada',
   'app.lineNotFoundBody': 'La línia «{lineId}» no existeix o ja no està disponible.',

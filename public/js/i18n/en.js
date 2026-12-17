@@ -1844,6 +1844,8 @@
   'modal.favAria': 'Add to favourite stops',
   'modal.arrivalsHeading': 'Arrivals (Real time + Official timetable)',
   'modal.hubConnections': 'Connections at this hub',
+  'modal.hubShowMore': 'Show {count} more connections',
+  'modal.hubShowLess': 'Hide extra connections',
   'modal.setTarget': '📌 Pin as main',
   'modal.setTargetTitle': 'Pin as main stop for tracking this line',
   'modal.alarmTitle': 'Alert me with sound and vibration when the bus approaches this stop',

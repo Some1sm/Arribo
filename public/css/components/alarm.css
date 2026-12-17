@@ -2,9 +2,9 @@
 /* PROXIMITY WAKE-UP ALARM STYLES                           */
 /* ======================================================== */
 .btn-proximity-alarm {
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: #fbbf24;
+  background: var(--status-estimated-tint);
+  border: 1px solid var(--status-estimated);
+  color: var(--status-estimated);
   font-size: 0.78rem;
   font-weight: 700;
   padding: 0.45rem 0.8rem;
@@ -17,7 +17,8 @@
 }
 
 .btn-proximity-alarm:hover {
-  background: rgba(245, 158, 11, 0.25);
+  background: var(--status-estimated-tint);
+  box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 

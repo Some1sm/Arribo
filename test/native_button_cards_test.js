@@ -47,6 +47,8 @@ ok('composite cards separate primary native buttons from sibling secondary actio
 // 3. Focusable labeled regions and itinerary cards
 assert.match(planHtml, /<div class="plan-results-area" id="page-planner-results"[^>]*tabindex="0"[^>]*role="region"[^>]*data-i18n-aria-label="plan\.resultsAria"/, '#page-planner-results is a focusable labeled region');
 assert.match(indexHtml, /<div class="departures-list" id="departures-list-container"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-labelledby="departures-card-title"/, '#departures-list-container is a focusable labeled region');
+assert.match(indexHtml, /<h4 id="modal-arrivals-heading"/, '#modal-arrivals-heading labels the stop modal arrivals list');
+assert.match(indexHtml, /<div class="departures-list" id="modal-departures-list"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-labelledby="modal-arrivals-heading"/, '#modal-departures-list is a focusable labeled region');
 assert.doesNotMatch(appJs, /hasActiveBus \? 'tabindex="0" role="button"' : 'role="listitem"'/, 'departure rows do not emit orphaned role="listitem" inside role="region"');
 assert.match(planJs, /<button type="button" class="planner-itinerary-select-btn"[^>]*aria-pressed=/, 'planner itinerary card exposes native button with aria-pressed');
 assert.match(planJs, /selectBtn\.setAttribute\('aria-pressed',\s*isSelected \? 'true' : 'false'\)/, 'selectItinerary syncs aria-pressed state');
@@ -68,7 +70,9 @@ for (const sel of [
   '.plan-results-area:focus-visible',
   '.departures-list:focus-visible',
   '.user-location-badge-retry:focus-visible',
-  '.user-location-badge-close:focus-visible'
+  '.user-location-badge-close:focus-visible',
+  '.modal-hub-toggle:focus-visible',
+  '.modal-hub-pill:focus-visible'
 ]) {
   assert.ok(css.includes(sel), `style.css defines :focus-visible rule for ${sel}`);
 }

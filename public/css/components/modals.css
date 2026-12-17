@@ -122,7 +122,10 @@
 .modal-hub-toggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.25rem;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--btn-secondary-border);
@@ -138,6 +141,11 @@
 .modal-hub-toggle:hover {
   background: var(--btn-secondary-bg-hover);
   color: var(--btn-secondary-color-hover);
+}
+
+.modal-hub-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .modal-hub-toggle-chevron {
@@ -162,6 +170,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: var(--target-size-min);
   padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
@@ -176,6 +185,11 @@
 .modal-hub-pill:hover {
   transform: translateY(-1px);
   border-color: var(--border-strong);
+}
+
+.modal-hub-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .modal-hub-pill-code {

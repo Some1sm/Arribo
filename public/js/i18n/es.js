@@ -1844,6 +1844,8 @@
   'modal.favAria': 'Añadir a paradas favoritas',
   'modal.arrivalsHeading': 'Llegadas (Tiempo real + Horario teórico)',
   'modal.hubConnections': 'Conexiones en este intercambiador',
+  'modal.hubShowMore': 'Mostrar {count} conexiones más',
+  'modal.hubShowLess': 'Ocultar conexiones adicionales',
   'modal.setTarget': '📌 Fijar principal',
   'modal.setTargetTitle': 'Fijar como parada principal para el seguimiento de esta línea',
   'modal.alarmTitle': 'Avísame con sonido y vibración cuando el bus se acerque a esta parada',

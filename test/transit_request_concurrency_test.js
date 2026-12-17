@@ -38,6 +38,7 @@ function createHarness() {
         } else {
           set.delete(c);
         }
+        return set.has(c);
       },
       contains(c) { return set.has(c); }
     };
@@ -1075,7 +1076,52 @@ async function testFlow7HubConnections() {
   assert.equal(box.hidden, true, 'failed hub connections keeps box hidden');
   assert.equal(h.consoleErrors.length, 0, 'no console errors on hub connection aborts or network errors');
 
-  console.log('  ✓ Flow 7 (loadModalHubConnections): closeStopModal abort, invalid-coords cancel, and latest-only render pass');
+  // 7e. Overflowing hub connections (>3) render accessible toggle with dynamic aria-label and i18n parity
+  const pOverflow = app.loadModalHubConnections({ lat: 41.5381, lon: 2.4447 }, '101');
+  const hubOverflowFetch = h.pendingFetches.at(-1);
+  hubOverflowFetch.resolveJson({
+    connections: [
+      { lineId: 'rodalies:R1', code: 'R1', agency: 'Rodalies', stopName: 'Mataró', distanceMeters: 45 },
+      { lineId: '2', code: 'L2', agency: 'Mataró Bus', stopName: 'Rodalies', distanceMeters: 20 },
+      { lineId: '3', code: 'L3', agency: 'Mataró Bus', stopName: 'Rodalies', distanceMeters: 25 },
+      { lineId: '5', code: 'L5', agency: 'Mataró Bus', stopName: 'Rodalies', distanceMeters: 30 },
+      { lineId: '7', code: 'L7', agency: 'Mataró Bus', stopName: 'Rodalies', distanceMeters: 35 }
+    ]
+  });
+  await pOverflow;
+  await h.flushMicrotasks();
+  assert.equal(box.hidden, false, 'overflowing hub connections box is shown');
+  const headerEl = box.children[0];
+  const toggleBtn = headerEl.children[1];
+  assert.ok(toggleBtn, 'overflowing hub connections render .modal-hub-toggle button');
+  assert.equal(toggleBtn.className, 'modal-hub-toggle');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'hub toggle starts collapsed');
+  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubShowMore', 'hub toggle starts with modal.hubShowMore aria-label');
+  const countSpan = toggleBtn.children[0];
+  assert.ok(countSpan && countSpan.className === 'modal-hub-toggle-count', 'hub toggle contains .modal-hub-toggle-count span');
+  assert.equal(countSpan.textContent, '+2', 'hub toggle count displays +extraCount');
+  assert.equal(countSpan.hidden, false, 'hub toggle count is visible while collapsed');
+
+  toggleBtn.dispatchEvent({ type: 'click' });
+  assert.equal(box.classList.contains('is-expanded'), true, 'clicking hub toggle expands connections');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true', 'hub toggle updates aria-expanded to true');
+  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubShowLess', 'hub toggle updates aria-label to modal.hubShowLess when expanded');
+  assert.equal(countSpan.hidden, true, 'hub toggle hides count span when expanded');
+
+  toggleBtn.dispatchEvent({ type: 'click' });
+  assert.equal(box.classList.contains('is-expanded'), false, 'clicking hub toggle again collapses connections');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'hub toggle restores aria-expanded to false');
+  assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubShowMore', 'hub toggle restores aria-label to modal.hubShowMore when collapsed');
+  assert.equal(countSpan.hidden, false, 'hub toggle shows count span again when collapsed');
+
+  // Verify i18n key parity for modal.hubShowMore and modal.hubShowLess across ca, es, en
+  for (const localeFile of ['public/js/i18n/ca.js', 'public/js/i18n/es.js', 'public/js/i18n/en.js']) {
+    const src = fl.read(localeFile);
+    assert.match(src, /'modal\.hubShowMore'\s*:\s*'[^']*\{count\}[^']*'/, `${localeFile} defines modal.hubShowMore with {count}`);
+    assert.match(src, /'modal\.hubShowLess'\s*:\s*'[^']+'/, `${localeFile} defines non-empty modal.hubShowLess`);
+  }
+
+  console.log('  ✓ Flow 7 (loadModalHubConnections): closeStopModal abort, invalid-coords cancel, latest-only render, and accessible overflow toggle pass');
 }
 
 (async () => {
