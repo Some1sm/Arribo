@@ -117,9 +117,10 @@ services:
       - no-new-privileges:true
     read_only: true
     environment:
-      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN is required}
     depends_on:
-      - arribo
+      arribo:
+        condition: service_healthy
     deploy:
       resources:
         limits:

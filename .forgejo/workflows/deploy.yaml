@@ -128,15 +128,68 @@ jobs:
       - name: Wait for the container to be healthy
         shell: sh
         run: |
+          arribo_healthy=0
           for i in $(seq 1 120); do
             status=$(docker inspect -f '{{.State.Health.Status}}' arribo 2>/dev/null || echo missing)
             if [ "$status" = "healthy" ]; then
               echo ">>> arribo is healthy"
-              exit 0
+              arribo_healthy=1
+              break
             fi
             sleep 1
           done
-          echo ">>> arribo is not healthy after 2 minutes (status: $status). Last log lines:"
-          docker logs --tail 40 arribo 2>&1
-          echo ">>> Roll back: docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d (in the stack folder)"
-          exit 1
+          if [ "$arribo_healthy" -ne 1 ]; then
+            echo ">>> arribo is not healthy after 2 minutes (status: $status). Last log lines:"
+            docker logs --tail 40 arribo 2>&1
+            echo ">>> Roll back: docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d (in the stack folder)"
+            exit 1
+          fi
+
+          inspect_cloudflared() {
+            cf_info=$(docker inspect -f '{{.State.Status}} {{.State.Running}} {{.State.Restarting}} {{.RestartCount}}' arribo-cloudflared 2>/dev/null) || {
+              cf_status=missing
+              cf_running=false
+              cf_restarting=false
+              cf_restarts=unknown
+              return 1
+            }
+            set -- $cf_info
+            cf_status=${1:-missing}
+            cf_running=${2:-false}
+            cf_restarting=${3:-false}
+            cf_restarts=${4:-unknown}
+            return 0
+          }
+
+          cf_fail() {
+            echo ">>> $1"
+            echo ">>> arribo-cloudflared state: status=${cf_status:-missing} running=${cf_running:-false} restarting=${cf_restarting:-false} restarts=${cf_restarts:-unknown}"
+            echo ">>> Last arribo-cloudflared log lines:"
+            docker logs --tail 50 arribo-cloudflared 2>&1 || true
+            echo ">>> Roll back: docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d (in the stack folder)"
+            exit 1
+          }
+
+          cf_ready=0
+          for i in $(seq 1 30); do
+            if inspect_cloudflared && [ "$cf_status" = "running" ] && [ "$cf_running" = "true" ] && [ "$cf_restarting" = "false" ]; then
+              cf_ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$cf_ready" -ne 1 ]; then
+            cf_fail "arribo-cloudflared is not running stably after 30 seconds"
+          fi
+
+          initial_restarts=$cf_restarts
+          echo ">>> arribo-cloudflared is running (restarts: $initial_restarts); waiting 12s to verify stability"
+          sleep 12
+
+          if ! inspect_cloudflared; then
+            cf_fail "arribo-cloudflared disappeared during stability check"
+          fi
+          if [ "$cf_status" != "running" ] || [ "$cf_running" != "true" ] || [ "$cf_restarting" != "false" ] || [ "$cf_restarts" != "$initial_restarts" ]; then
+            cf_fail "arribo-cloudflared failed stability check (initial restarts: $initial_restarts)"
+          fi
+          echo ">>> arribo-cloudflared is running stably (restarts: $cf_restarts)"

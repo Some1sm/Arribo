@@ -123,6 +123,11 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 - New API request logs use generated X-Request-ID, route template, status and duration,
   excluding routine health probes and SSE. Query strings/credentials are omitted.
   This is not an audit of all retained legacy diagnostic logging.
+- `CLOUDFLARE_TUNNEL_TOKEN` is required in `.env` for full-stack Compose startup (Compose
+  fails fast when unset or empty). `arribo-cloudflared` starts only after `arribo` passes
+  its Docker healthcheck (`condition: service_healthy`), and `.forgejo/workflows/deploy.yaml`
+  verifies `arribo-cloudflared` stays `running` with an unchanged restart count after `arribo`
+  is healthy. After deploys, inspect `docker logs arribo-cloudflared` alongside `docker logs arribo`.
 
 CLI SIGINT/SIGTERM marks readiness false, closes SSE, drains HTTP for up to five
 seconds, then awaits worker shutdown for up to five seconds. A 12-second outer

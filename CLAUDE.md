@@ -23,7 +23,8 @@ There is no Go toolchain on the Windows machine; build and vet in a container (o
 
 ```bash
 docker run --rm -v "$PWD/app":/src -w /src -e CGO_ENABLED=0 golang:1.26-alpine sh -c 'go vet ./... && go build -trimpath -ldflags="-s -w" -o arribo .'
-docker compose up -d --build      # the real image from a checkout: container on port 3000, ./data mounted
+docker compose up -d --build      # full stack (requires CLOUDFLARE_TUNNEL_TOKEN in .env; cloudflared waits for arribo service_healthy, ./data mounted)
+CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo   # app only when no tunnel token is configured
 ```
 
 Production does not use this: a push to `main` deploys (see *Deploying*).
@@ -192,8 +193,8 @@ Issues can be closed automatically by referencing `Closes #N` / `Fixes #N` in co
 **Every push to `main` deploys to production** through [.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml) on the server's runner:
 
 1. `go` (gofmt must print nothing, `go vet`, `go test -count=1 ./...`) and `node` (`npm ci`, `test:syntax`, `lint`, `npm test`, `docs_check`) run in parallel. A red check stops the deploy.
-2. `deploy` tags the running image `arribo-arribo:previous`, then `vps-common/forgejo-actions/deploy-compose@v1.1` builds `arribo-arribo:latest` from the repository, copies `compose.yaml` and `data/cities/mataro/` into the stack folder and runs `docker compose up -d`. It never pulls base images, never overwrites `.env`, and refuses to run if a project called `arribo` is running from another folder.
-3. It waits up to 2 minutes for the container's healthcheck; a container that does not get healthy fails the job (and is left running: roll back by hand).
+2. `deploy` tags the running image `arribo-arribo:previous`, then `vps-common/forgejo-actions/deploy-compose@v1.1` builds `arribo-arribo:latest` from the repository, copies `compose.yaml` and `data/cities/mataro/` into the stack folder and runs `docker compose up -d` (`CLOUDFLARE_TUNNEL_TOKEN` is required in `.env` for full-stack Compose startup; `arribo-cloudflared` waits for `arribo` to pass its healthcheck). It never pulls base images, never overwrites `.env`, and refuses to run if a project called `arribo` is running from another folder.
+3. It waits up to 2 minutes for `arribo`'s healthcheck, then verifies `arribo-cloudflared` is `running` and stays stable (not restarting, unchanged restart count) across a short stabilization window; if either check fails, it prints container logs and fails the job (roll back by hand).
 
 A re-run of an old job redeploys that old commit. `workflow_dispatch` redeploys `main` from the Actions tab. Job logs are in the repository's Actions tab, or on the host under `/home/server/containers/infra/services/forgejo/data/gitea/actions_log/Some1sm/arribo/<nn>/<task>.log.zst` (capital S: Forgejo keeps the owner's original spelling; read with `zstd -dc`). A run takes about 1½ minutes from push to healthy container.
 
@@ -203,6 +204,6 @@ A re-run of an old job redeploys that old commit. `workflow_dispatch` redeploys 
 
 **Rolling back**, on the host in the stack folder: `docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d` (the next push replaces it again), or revert the commit and push. Kept by hand: `arribo-arribo:go-1dda103` (first Go deploy) and `arribo-arribo:node-100f254` (the last Node image; it needs the Node-era `docker-compose.yml` and `Dockerfile`, saved with a database copy in `/var/tmp/arribo-backup-20261113`, which may not survive). The deploy action prunes untagged images, so an image is only kept if it has a tag.
 
-**After a deploy** check `docker ps` (healthy), `docker logs arribo` (no `error` / `panic`), and `/api/ready` (`ready`, fleet `fresh`). Memory is ~55–65 MiB in normal service and ~105–120 MiB with every cache full (Node used ~100 MiB in service); see *Memory* in [app/README.md](app/README.md).
+**After a deploy** check `docker ps` (`arribo` healthy, `arribo-cloudflared` running), `docker logs arribo` (no `error` / `panic`), `docker logs arribo-cloudflared` (tunnel connected without restart loops), and `/api/ready` (`ready`, fleet `fresh`). Memory is ~55–65 MiB in normal service and ~105–120 MiB with every cache full (Node used ~100 MiB in service); see *Memory* in [app/README.md](app/README.md).
 
 Base images: the Node pin (digest) is repeated in the Dockerfile and the workflow — change both together. `golang:1.26-alpine` and `docker:latest` float.

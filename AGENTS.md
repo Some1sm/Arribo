@@ -509,8 +509,12 @@ backend was removed on 2026-11-13 after the port was verified against it).
 
 Compose retains 400 MB limit, 80 MB reservation, `GOGC=50` and `GOMEMLIMIT=128MiB`,
 uid 1000 with all capabilities dropped and no-new-privileges, a `scratch` image,
-15-second stop grace and the data volume. DATA_DIR controls history placement, not
-all caches; REPORTS_DIR independently controls reports.
+15-second stop grace and the data volume. `services.cloudflared` (`arribo-cloudflared`)
+requires `CLOUDFLARE_TUNNEL_TOKEN` (Compose fails fast via `:?` interpolation when unset
+or empty) and waits for `arribo` via `depends_on: { arribo: { condition: service_healthy } }`;
+to start only `arribo` locally when no tunnel token is configured, run
+`CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. DATA_DIR controls
+history placement, not all caches; REPORTS_DIR independently controls reports.
 
 /api/health is liveness. /api/ready returns 503 during startup/shutdown and 200 when
 usable (including degraded timetable-only operation). Probes must not query providers
