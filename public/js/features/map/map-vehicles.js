@@ -247,7 +247,15 @@
       const speedLabel = escHtml(mapT('map.popup.speedLabel', null, 'Velocitat'));
       const statusLabel = escHtml(mapT('map.popup.statusLabel', null, 'Estat'));
       const shareBusLabel = escHtml(mapT('map.popup.shareBus', null, "Compartir seguiment d'aquest bus"));
-      const linePill = lineBadge ? `<span class="map-popup-line-pill" style="background:${busColor || (bus.isTerminalLayover ? '#3b82f6' : 'var(--c10-primary)')};">${escHtml(lineBadge)}</span>` : '';
+      const rawPillBg = busColor || (bus.isTerminalLayover ? '#3b82f6' : '');
+      const hasHexPillBg = typeof rawPillBg === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawPillBg.trim());
+      const pillBg = hasHexPillBg ? rawPillBg.trim() : '';
+      const pillInk = pillBg
+        ? (window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pillBg, bus.textColor) : '#ffffff')
+        : '';
+      const linePill = lineBadge
+        ? `<span class="map-popup-line-pill"${pillBg ? ` style="background:${escHtml(pillBg)}; color:${escHtml(pillInk)};"` : ''}>${escHtml(lineBadge)}</span>`
+        : '';
 
       if (bus.isTerminalLayover) {
         const layoverSubtitle = mapT('map.popup.layoverTitle', null, 'Capçalera / Regulació');

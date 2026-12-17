@@ -190,7 +190,10 @@
       const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
       const lineObj = this.availableLines?.find(l => String(l.id) === String(d.lineId) || String(l.code) === lineCode);
       const lineColor = lineObj?.color || d.lineColor || '#0ea5e9';
-      const contrastColor = this.getContrastColor(lineColor);
+      const lineTextColor = lineObj?.textColor || d.lineTextColor || d.textColor || null;
+      const contrastColor = window.TransitUtils?.contrastInk
+        ? window.TransitUtils.contrastInk(lineColor, lineTextColor)
+        : this.getContrastColor(lineColor, lineTextColor);
 
       const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
       const minsText = minsAway !== null
@@ -219,7 +222,7 @@
       return `
         <div class="landing-fav-arrival-pill">
           <div class="fav-arrival-route">
-            <span class="fav-line-chip" style="background:${this.esc(lineColor)}; color:${contrastColor};">${this.esc(lineCode)}</span>
+            <span class="fav-line-chip" style="background:${this.esc(lineColor)}; color:${this.esc(contrastColor)};">${this.esc(lineCode)}</span>
             <span class="fav-dest-text" title="${this.esc(cleanDest)}">${this.esc(cleanDest)}</span>
           </div>
           ${delayBadge}

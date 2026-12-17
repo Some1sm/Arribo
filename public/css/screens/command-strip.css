@@ -277,7 +277,7 @@
 .train-popup-credit { color: var(--text-muted); font-size: 0.7rem; border-top: 1px solid var(--border-subtle); padding-top: 0.35rem; }
 /* The train popup uses the bus popup's card; its line colour comes from
    data-line on the card (applyLineColors), never an inline style. */
-.train-popup-card .map-popup-line-pill { background: var(--line-color, var(--c10-primary)) !important; color: var(--line-ink, var(--text-primary)) !important; }
+.train-popup-card .map-popup-line-pill { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
 .train-popup-card .map-popup-bus-icon.is-train { color: var(--line-color, var(--c10-primary)); border-color: var(--line-color, var(--border-subtle)); }
 .train-popup-card .map-popup-stop-dot.dest { background: var(--line-color, var(--c10-primary)); }
 .train-popup-card .train-popup-note { color: var(--text-muted); font-size: 0.75rem; margin: var(--space-2) 0; }

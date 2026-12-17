@@ -933,15 +933,11 @@ constructor() {
     }
   },
 
-  getContrastColor(hex) {
-    if (!hex) return '#ffffff';
-    let c = hex.replace('#', '');
-    if (c.length === 3) c = c.split('').map(x => x + x).join('');
-    const r = parseInt(c.substring(0, 2), 16) || 0;
-    const g = parseInt(c.substring(2, 4), 16) || 0;
-    const b = parseInt(c.substring(4, 6), 16) || 0;
-    const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-    return yiq >= 160 ? '#0f172a' : '#ffffff';
+  getContrastColor(hex, preferredHex = null) {
+    if (window.TransitUtils && typeof window.TransitUtils.contrastInk === 'function') {
+      return window.TransitUtils.contrastInk(hex, preferredHex);
+    }
+    return '#ffffff';
   }
   });
 })();

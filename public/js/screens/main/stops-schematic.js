@@ -294,7 +294,7 @@
   },
 
   _renderSchematicHeader({ lineColor, lineData, lineKey, titleText, activeCount, t }) {
-    const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || this.getContrastColor?.(lineColor) || '#ffffff';
+    const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || '#ffffff';
     return `
       <div class="schematic-header-summary">
         <div style="display:flex; align-items:center; gap:8px; min-width:0;">

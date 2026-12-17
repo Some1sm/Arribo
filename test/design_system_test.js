@@ -23,7 +23,7 @@ const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dade
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = ['public/index.html', 'public/plan.html', 'public/dades.html', ...fl.listJsFiles()];
 
-const CEILING = { hex: 231, rgba: 296, lightRules: 19, inlineStyles: 544 };
+const CEILING = { hex: 229, rgba: 295, lightRules: 19, inlineStyles: 544 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -156,6 +156,35 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     '.stop-drilldown-line-badge must pair background with var(--line-color, var(--action))');
   assert.match(badgeCss, /color\s*:\s*var\(--line-ink,\s*var\(--on-action\)\)\s*;/,
     '.stop-drilldown-line-badge must pair color with var(--line-ink, var(--on-action))');
+
+  const popupPillBodies = getRuleBodies('.map-popup-line-pill');
+  assert.ok(popupPillBodies.length > 0, 'missing CSS rule for .map-popup-line-pill');
+  const popupPillCss = popupPillBodies.join('\n');
+  assert.ok(!/(?:^|;)\s*color\s*:\s*(?:#[0-9a-fA-F]{3,8}\b|white\b)/i.test(popupPillCss),
+    '.map-popup-line-pill must not hardcode a foreground color (WCAG 1.4.3 / F24)');
+  assert.ok(!/(?:^|;)\s*color\s*:[^;]*!important/i.test(popupPillCss),
+    '.map-popup-line-pill must not force foreground color with !important');
+  assert.ok(!/(?:^|;)\s*text-shadow\s*:/i.test(popupPillCss),
+    '.map-popup-line-pill must not apply a dark text-shadow over dark contrast ink');
+  assert.match(popupPillCss, /background\s*:\s*var\(--line-color,\s*var\(--action\)\)\s*;/,
+    '.map-popup-line-pill must pair background with var(--line-color, var(--action))');
+  assert.match(popupPillCss, /color\s*:\s*var\(--line-ink,\s*var\(--on-action\)\)\s*;/,
+    '.map-popup-line-pill must pair color with var(--line-ink, var(--on-action))');
+
+  const heroBadgeBodies = getRuleBodies('.line-badge-hero');
+  assert.ok(heroBadgeBodies.length > 0, 'missing CSS rule for .line-badge-hero');
+  const heroBadgeCss = heroBadgeBodies.join('\n');
+  assert.ok(!/(?:^|;)\s*color\s*:\s*(?:#[0-9a-fA-F]{3,8}\b|white\b)/i.test(heroBadgeCss),
+    '.line-badge-hero must not hardcode a foreground color (WCAG 1.4.3 / F24)');
+  assert.ok(!/(?:^|;)\s*color\s*:[^;]*!important/i.test(heroBadgeCss),
+    '.line-badge-hero must not force foreground color with !important');
+  assert.match(heroBadgeCss, /color\s*:\s*var\(--line-ink,\s*var\(--on-action\)\)\s*;/,
+    '.line-badge-hero must pair color with var(--line-ink, var(--on-action))');
+
+  const trainPopupPillCss = getRuleBodies('.train-popup-card .map-popup-line-pill').join('\n');
+  assert.ok(trainPopupPillCss.length > 0, 'missing CSS rule for .train-popup-card .map-popup-line-pill');
+  assert.ok(!/!important/i.test(trainPopupPillCss),
+    '.train-popup-card .map-popup-line-pill must not rely on !important overrides');
 
   const lineNotFoundActionCss = getRuleBodies('.line-not-found-action').join('\n');
   assert.ok(lineNotFoundActionCss.length > 0, 'missing CSS rule for .line-not-found-action');

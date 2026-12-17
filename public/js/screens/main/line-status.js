@@ -446,7 +446,9 @@
     if (badge) {
       badge.textContent = code;
       badge.style.background = color;
-      badge.style.color = this.getContrastColor(color);
+      badge.style.color = window.TransitUtils?.contrastInk
+        ? window.TransitUtils.contrastInk(color, lData.textColor)
+        : this.getContrastColor(color, lData.textColor);
     }
 
     if (city) {
