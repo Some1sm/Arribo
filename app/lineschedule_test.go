@@ -40,7 +40,7 @@ func TestTodayScheduleDayTypeAndNextWeekday(t *testing.T) {
 }
 
 func TestGencatBusSpatialDedup(t *testing.T) {
-	idx := map[string][][2]float64{}
+	idx := newDedicatedBusIndex()
 	// Moventis C-10 in Mataró-Barcelona
 	movC10 := &rtLineProfile{
 		Code: "C-10",
@@ -101,7 +101,7 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 			{Lat: 41.3910, Lon: 2.1810},
 		}}},
 	}
-	if !isGencatBusDuplicate("C10", gcC10, idx) {
+	if !isGencatBusDuplicate("C10", "", gcC10, idx) {
 		t.Fatal("expected gencat_bus C10 overlapping Mataró-Barcelona to be deduplicated against moventis:C-10")
 	}
 
@@ -120,10 +120,10 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 			{Lat: 41.1050, Lon: 1.1510},
 		}}},
 	}
-	if isGencatBusDuplicate("L11", vilaSecaL11, idx) {
+	if isGencatBusDuplicate("L11", "", vilaSecaL11, idx) {
 		t.Fatal("expected Vila-seca L11 NOT to be shadowed by Reus Transport L11")
 	}
-	if isGencatBusDuplicate("L33", vilaSecaL33, idx) {
+	if isGencatBusDuplicate("L33", "", vilaSecaL33, idx) {
 		t.Fatal("expected Vila-seca L33 NOT to be shadowed by Reus Transport L33")
 	}
 
@@ -142,11 +142,115 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 			{Lat: 41.2170, Lon: 1.5410},
 		}}},
 	}
-	if isGencatBusDuplicate("L1", gcVendrellL1, idx) {
+	if isGencatBusDuplicate("L1", "", gcVendrellL1, idx) {
 		t.Fatal("expected El Vendrell L1 NOT to be shadowed by Girona L1 or Calafell CAL-L1")
 	}
-	if isGencatBusDuplicate("L2", gcVendrellL2, idx) {
+	if isGencatBusDuplicate("L2", "", gcVendrellL2, idx) {
 		t.Fatal("expected El Vendrell L2 NOT to be shadowed by Calafell CAL-L2")
+	}
+}
+
+func TestGencatBusMultiTokenLPrefixAndSubAgencyOverlap(t *testing.T) {
+	idx := newDedicatedBusIndex()
+	prof := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops}}}
+	}
+
+	// Dedicated lines across Moventis SARFA, Moventis Lleida, Moventis Costa, and Sagalés.
+	recordDedicatedBus(idx, movSarfaAgencyID, "1", prof("1",
+		[2]float64{41.3940, 2.1830}, // Barcelona Nord
+		[2]float64{41.7200, 2.9310}, // Lloret
+		[2]float64{41.8490, 3.1280}, // Palamós
+		[2]float64{41.9170, 3.1630}, // Palafrugell
+	))
+	recordDedicatedBus(idx, movLleidaAgencyID, "120", prof("120",
+		[2]float64{41.6176, 0.6200}, // Lleida
+		[2]float64{41.5640, 0.5250}, // Alcarràs
+		[2]float64{41.5350, 0.5140}, // Torres de Segre
+	))
+	recordDedicatedBus(idx, movCostaAgencyID, "L1361", prof("L1361",
+		[2]float64{41.6360, 2.7140}, // Santa Susanna
+		[2]float64{41.6450, 2.7420}, // Malgrat
+		[2]float64{41.6690, 2.7500}, // Palafolls
+	))
+	recordDedicatedBus(idx, movCostaAgencyID, "L1 LLO/BLA", prof("L1 LLO/BLA",
+		[2]float64{41.6740, 2.7900}, // Blanes
+		[2]float64{41.7000, 2.8460}, // Lloret de Mar
+	))
+	recordDedicatedBus(idx, sagalesAgencyID, "424", prof("424",
+		[2]float64{41.6680, 2.2610}, // L'Ametlla del Vallès
+		[2]float64{41.6850, 2.2860}, // La Garriga
+	))
+	recordDedicatedBus(idx, sagalesAgencyID, "591", prof("591",
+		[2]float64{41.6400, 2.3590}, // Cardedeu Centre
+		[2]float64{41.6460, 2.3650}, // Cardedeu Nord
+	))
+
+	// 1. Multi-token compound codes & L-prefix variants match dedicated lines.
+	if !isGencatBusDuplicate("424 425", "Empresa Sagalés, SA", prof("L0427", [2]float64{41.6681, 2.2611}, [2]float64{41.6851, 2.2861}), idx) {
+		t.Error("expected compound code '424 425' to match sagales:424")
+	}
+	if !isGencatBusDuplicate("591 BUC", "Empresa Sagalés, SA", prof("L1213", [2]float64{41.6401, 2.3591}, [2]float64{41.6461, 2.3651}), idx) {
+		t.Error("expected compound code '591 BUC' to match sagales:591")
+	}
+	if !isGencatBusDuplicate("1361", "Circuitos Ruri SLU", prof("L0684", [2]float64{41.6361, 2.7141}, [2]float64{41.6451, 2.7421}), idx) {
+		t.Error("expected L-prefix variant '1361' to match moventis_costa:L1361")
+	}
+
+	// 2. Sub-agency stop-overlap suppresses raw L#### duplicates across SARFA, Lleida, and Costa.
+	if !isGencatBusDuplicate("L0134", "SARFA SL", prof("L0134",
+		[2]float64{41.3941, 2.1831},
+		[2]float64{41.7201, 2.9311},
+		[2]float64{41.8491, 3.1281},
+		[2]float64{41.9171, 3.1631},
+	), idx) {
+		t.Error("expected SARFA SL L0134 to be suppressed against moventis_sarfa:1")
+	}
+	if !isGencatBusDuplicate("L0755", "Marfina Bus, SA", prof("L0755",
+		[2]float64{41.5641, 0.5251},
+		[2]float64{41.5351, 0.5141},
+	), idx) {
+		t.Error("expected Marfina Bus, SA 2-stop L0755 to be suppressed against moventis_lleida:120")
+	}
+	if !isGencatBusDuplicate("L0168", "Circuitos Ruri SLU", prof("L0168",
+		[2]float64{41.6741, 2.7901},
+		[2]float64{41.7001, 2.8461},
+	), idx) {
+		t.Error("expected Circuitos Ruri SLU 2-stop L0168 to be suppressed against moventis_costa:L1 LLO/BLA")
+	}
+
+	// 3. Uncovered SARFA SL route (L1148 Palafrugell - Tamariu) sharing only Palafrugell hub must NOT be suppressed,
+	// even if the shared hub appears in both directions.
+	tamariuBothDirs := &rtLineProfile{
+		Code: "L1148",
+		Directions: []rtLineDirection{
+			{Stops: []rtLineStop{{Lat: 41.9170, Lon: 3.1630}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9190, Lon: 3.2070}}},
+			{Stops: []rtLineStop{{Lat: 41.9190, Lon: 3.2070}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9171, Lon: 3.1631}}},
+		},
+	}
+	if isGencatBusDuplicate("L1148", "SARFA SL", tamariuBothDirs, idx) {
+		t.Error("expected uncovered SARFA SL L1148 sharing only 1 hub stop (in both dirs) NOT to be suppressed")
+	}
+
+	// 4. Uncovered Marfina Bus, SA route in Vallès (L0151) far from Lleida must NOT be suppressed.
+	if isGencatBusDuplicate("L0151", "Marfina Bus, SA", prof("L0151",
+		[2]float64{41.5000, 2.0920},
+		[2]float64{41.4910, 2.1410},
+	), idx) {
+		t.Error("expected Marfina Bus, SA L0151 outside Lleida NOT to be suppressed")
+	}
+
+	// 5. Unrelated operator (TEISA) sharing stops with SARFA SL must NOT be suppressed when codes differ.
+	if isGencatBusDuplicate("L9001", "TEISA", prof("L9001",
+		[2]float64{41.3941, 2.1831},
+		[2]float64{41.7201, 2.9311},
+		[2]float64{41.8491, 3.1281},
+	), idx) {
+		t.Error("expected unrelated operator TEISA NOT to be suppressed against moventis_sarfa")
 	}
 }
 

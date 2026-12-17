@@ -1,5 +1,10 @@
 package main
 
+import (
+	"strings"
+	"unicode"
+)
+
 // Operators Arribo tracks. Phase 1 of the Catalonia plan
 // (docs/catalonia-review/REPORT.md): line resolution goes through this list
 // instead of hard-coding Mataró, so a second operator (Rodalies, FGC) is a
@@ -222,44 +227,192 @@ func profileStopPoints(prof *rtLineProfile) [][2]float64 {
 	return profileSamplePoints(prof)
 }
 
+const (
+	gencatStopMatchRadiusKm   = 0.5
+	gencatStopDedupRadiusKm   = 0.05
+	gencatMinStopOverlapCount = 2
+	gencatMinStopOverlapRatio = 0.5
+	gencatStopBoundsPadDeg    = 0.006
+)
+
+type dedicatedBusLine struct {
+	code   string
+	stops  [][2]float64
+	bounds GeoBounds
+}
+
+type dedicatedBusIndex struct {
+	byCode   map[string][][2]float64
+	byAgency map[string][]dedicatedBusLine
+}
+
+func newDedicatedBusIndex() *dedicatedBusIndex {
+	return &dedicatedBusIndex{
+		byCode:   map[string][][2]float64{},
+		byAgency: map[string][]dedicatedBusLine{},
+	}
+}
+
+func dedupGeoPoints(pts [][2]float64, minDistKm float64) [][2]float64 {
+	if len(pts) == 0 {
+		return nil
+	}
+	out := make([][2]float64, 0, len(pts))
+	for _, p := range pts {
+		if p[0] == 0 && p[1] == 0 {
+			continue
+		}
+		dup := false
+		for _, q := range out {
+			if haversineKm(p[0], p[1], q[0], q[1]) <= minDistKm {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func geoBoundsForPoints(pts [][2]float64, padDeg float64) GeoBounds {
+	b := GeoBounds{MinLat: pts[0][0], MaxLat: pts[0][0], MinLon: pts[0][1], MaxLon: pts[0][1]}
+	for _, p := range pts[1:] {
+		if p[0] < b.MinLat {
+			b.MinLat = p[0]
+		}
+		if p[0] > b.MaxLat {
+			b.MaxLat = p[0]
+		}
+		if p[1] < b.MinLon {
+			b.MinLon = p[1]
+		}
+		if p[1] > b.MaxLon {
+			b.MaxLon = p[1]
+		}
+	}
+	b.MinLat -= padDeg
+	b.MaxLat += padDeg
+	b.MinLon -= padDeg
+	b.MaxLon += padDeg
+	return b
+}
+
+func hasASCIIEdgeDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// gencatNormCodeCandidates returns normalized lookup keys for a gencat_bus
+// display code, supporting compound multi-token codes (e.g. "424 425",
+// "591 BUC", "L5-L6") and L-prefix variants (e.g. "1361" <-> "L1361").
+func gencatNormCodeCandidates(displayCode string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(norm string) {
+		if norm == "" || seen[norm] {
+			return
+		}
+		seen[norm] = true
+		out = append(out, norm)
+	}
+	addWithLVariant := func(norm string) {
+		if norm == "" {
+			return
+		}
+		add(norm)
+		if len(norm) >= 2 && norm[0] == 'l' && norm[1] >= '0' && norm[1] <= '9' {
+			add(norm[1:])
+		} else if norm[0] >= '0' && norm[0] <= '9' {
+			add("l" + norm)
+		}
+	}
+
+	addWithLVariant(ambNormLine(displayCode))
+
+	tokens := strings.FieldsFunc(displayCode, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '/' || r == ','
+	})
+	for _, tok := range tokens {
+		addWithLVariant(ambNormLine(tok))
+		if strings.Contains(tok, "-") {
+			parts := strings.Split(tok, "-")
+			allHaveDigit := len(parts) > 1
+			for _, p := range parts {
+				if !hasASCIIEdgeDigit(p) {
+					allHaveDigit = false
+					break
+				}
+			}
+			if allHaveDigit {
+				for _, p := range parts {
+					addWithLVariant(ambNormLine(p))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// gencatSubAgencyToDedicatedOperator maps Generalitat GTFS concessionaire names
+// to the dedicated live operator ID that covers their network when loaded.
+func gencatSubAgencyToDedicatedOperator(subAgency string) string {
+	switch strings.ToLower(strings.TrimSpace(subAgency)) {
+	case "sarfa sl":
+		return movSarfaAgencyID
+	case "marfina bus, sa":
+		return movLleidaAgencyID
+	case "circuitos ruri slu":
+		return movCostaAgencyID
+	case "barcelona bus, sl", "barcelona bus sl i sarfa", "eix-bus, sa", "empresa sagalés, sa", "empresa sagales, sa":
+		return sagalesAgencyID
+	default:
+		return ""
+	}
+}
+
 // recordDedicatedBus registers a non-gencat_bus bus line's normalized code and
-// stop coordinates so overlapping Generalitat interurban copies (e.g.
-// gencat_bus C10 duplicating moventis:C-10, or gencat_bus N82 duplicating
-// sagales:N82) are hidden from the rider catalog without shadowing unrelated
-// towns that reuse generic codes like L1, L11, or L33.
-func recordDedicatedBus(idx map[string][][2]float64, agencyID, code string, prof *rtLineProfile) {
+// per-agency stop coordinates so overlapping Generalitat interurban copies
+// (e.g. gencat_bus C10 duplicating moventis:C-10, gencat_bus N82 duplicating
+// sagales:N82, or raw L#### routes duplicating moventis_sarfa / sagales) are
+// hidden from the rider catalog without shadowing unrelated towns or operators.
+func recordDedicatedBus(idx *dedicatedBusIndex, agencyID, code string, prof *rtLineProfile) {
+	if idx == nil {
+		return
+	}
 	pts := profileStopPoints(prof)
 	if len(pts) == 0 {
 		// Never shadow unrelated gencat_bus lines across Catalonia when a
 		// dedicated operator line has no geometry to prove geographic overlap.
 		return
 	}
-	norm := ambNormLine(code)
-	if norm == "" {
-		return
+	if norm := ambNormLine(code); norm != "" {
+		idx.byCode[norm] = append(idx.byCode[norm], pts...)
 	}
-	idx[norm] = append(idx[norm], pts...)
+	if agencyID != "" {
+		deduped := dedupGeoPoints(pts, gencatStopDedupRadiusKm)
+		if len(deduped) > 0 {
+			idx.byAgency[agencyID] = append(idx.byAgency[agencyID], dedicatedBusLine{
+				code:   code,
+				stops:  deduped,
+				bounds: geoBoundsForPoints(deduped, gencatStopBoundsPadDeg),
+			})
+		}
+	}
 }
 
-// isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
-// registered dedicated bus line with the same normalized rider display code.
-// To prevent neighboring-town shadowing (e.g. Vila-seca L11/L33 vs Reus ~6 km
-// away, or El Vendrell L1/L2 vs Calafell), it requires either at least two
-// representative sample points within 2.0 km or a stop-level overlap within
-// 0.5 km.
-func isGencatBusDuplicate(displayCode string, prof *rtLineProfile, dedicated map[string][][2]float64) bool {
-	norm := ambNormLine(displayCode)
-	pts, ok := dedicated[norm]
-	if !ok || len(pts) == 0 {
-		return false
-	}
-	candSamples := profileSamplePoints(prof)
-	if len(candSamples) == 0 {
+func hasCodeGeographicOverlap(prof *rtLineProfile, candSamples, candStops, dedPts [][2]float64) bool {
+	if len(dedPts) == 0 || len(candSamples) == 0 {
 		return false
 	}
 	matchedSamples := 0
 	for _, cp := range candSamples {
-		for _, dp := range pts {
+		for _, dp := range dedPts {
 			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= 2.0 {
 				matchedSamples++
 				break
@@ -269,9 +422,9 @@ func isGencatBusDuplicate(displayCode string, prof *rtLineProfile, dedicated map
 	if matchedSamples >= 2 {
 		return true
 	}
-	for _, cp := range profileStopPoints(prof) {
-		for _, dp := range pts {
-			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= 0.5 {
+	for _, cp := range candStops {
+		for _, dp := range dedPts {
+			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= gencatStopMatchRadiusKm {
 				return true
 			}
 		}
@@ -279,8 +432,69 @@ func isGencatBusDuplicate(displayCode string, prof *rtLineProfile, dedicated map
 	return false
 }
 
+// isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
+// registered dedicated bus line.
+//
+// First, it checks normalized code candidates (including multi-token splits
+// such as "424 425" / "591 BUC" and L-prefix variants such as "1361" vs
+// "L1361") with geographic proximity guards so neighboring towns reusing
+// generic codes (e.g. Vila-seca L11/L33 vs Reus, El Vendrell L1/L2 vs Calafell)
+// are never shadowed.
+//
+// Second, when the route's GTFS sub-agency maps to a loaded dedicated operator,
+// it checks stop-level overlap against each single dedicated line of that
+// operator, requiring both at least 2 distinct matched stops within 0.5 km and
+// at least 50% coverage of the candidate's distinct stops.
+func isGencatBusDuplicate(displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) bool {
+	if dedicated == nil || prof == nil {
+		return false
+	}
+	candSamples := profileSamplePoints(prof)
+	candStops := profileStopPoints(prof)
+	if len(candSamples) > 0 {
+		for _, norm := range gencatNormCodeCandidates(displayCode) {
+			if pts := dedicated.byCode[norm]; len(pts) > 0 {
+				if hasCodeGeographicOverlap(prof, candSamples, candStops, pts) {
+					return true
+				}
+			}
+		}
+	}
+
+	targetAgency := gencatSubAgencyToDedicatedOperator(subAgency)
+	if targetAgency == "" {
+		return false
+	}
+	agencyLines := dedicated.byAgency[targetAgency]
+	if len(agencyLines) == 0 {
+		return false
+	}
+	distinctStops := dedupGeoPoints(candStops, gencatStopDedupRadiusKm)
+	if len(distinctStops) < gencatMinStopOverlapCount {
+		return false
+	}
+	for _, dl := range agencyLines {
+		matched := 0
+		for _, cp := range distinctStops {
+			if !dl.bounds.contains(cp[0], cp[1]) {
+				continue
+			}
+			for _, dp := range dl.stops {
+				if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= gencatStopMatchRadiusKm {
+					matched++
+					break
+				}
+			}
+		}
+		if matched >= gencatMinStopOverlapCount && float64(matched)/float64(len(distinctStops)) >= gencatMinStopOverlapRatio {
+			return true
+		}
+	}
+	return false
+}
+
 func railCatalog() (lines []any, ops []any) {
-	dedicatedBus := map[string][][2]float64{}
+	dedicatedBus := newDedicatedBusIndex()
 	for _, info := range lineOperators() {
 		v, ok := rtCatalog.Load(info.ID)
 		if !ok {
@@ -292,7 +506,7 @@ func railCatalog() (lines []any, ops []any) {
 			prof, hasProfile := op.Profiles[r.Code]
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, prof, dedicatedBus) {
+			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, r.SubAgency, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {

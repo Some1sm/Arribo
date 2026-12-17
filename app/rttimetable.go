@@ -229,9 +229,9 @@ func (t *rtTimetable) stopName(ctx context.Context, stopID string) string {
 
 // rtRoute is one line of an imported timetable, for the line catalog.
 type rtRoute struct {
-	Code, DisplayCode, Name, Color, TextColor string
-	RouteType                                 int
-	RouteIDs                                  []string // underlying GTFS route_id(s) for cross-feed matching
+	Code, DisplayCode, Name, Color, TextColor, SubAgency string
+	RouteType                                            int
+	RouteIDs                                             []string // underlying GTFS route_id(s) for cross-feed matching
 }
 
 // displayCode returns the rider-facing badge code (DisplayCode if set, else Code).
@@ -366,10 +366,11 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 			continue
 		}
 		byCode[r.Code] = len(out)
+		r.SubAgency = strings.TrimSpace(subAgency)
 		r.Name = strings.Join(strings.Fields(r.Name), " ") // Renfe pads its names with runs of spaces
 		r.Color, r.TextColor = hex(r.Color), hex(r.TextColor)
 		if r.Color == "" {
-			r.Color = defaultRouteColor(agencyID, subAgency, r.displayCode(), r.Name)
+			r.Color = defaultRouteColor(agencyID, r.SubAgency, r.displayCode(), r.Name)
 		}
 		if rid != "" {
 			r.RouteIDs = []string{rid}
