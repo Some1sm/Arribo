@@ -27,7 +27,7 @@ jobs:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
 
-      - name: gofmt, go vet, and go test
+      - name: gofmt, go vet, go test, and go build
         shell: sh
         run: |
           set -e
@@ -43,6 +43,7 @@ jobs:
           fi
           go vet ./...
           go test -v -count=1
+          go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
 
   go-race:
     runs-on: docker
