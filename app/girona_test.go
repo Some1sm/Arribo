@@ -518,3 +518,94 @@ func TestGironaAllVehicles(t *testing.T) {
 		t.Fatalf("expected only GIR_1 inside bbox, got %v", got)
 	}
 }
+
+func TestGironaNegCacheBoundedAndPruned(t *testing.T) {
+	resetGironaCachesForTest()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+
+	// Return HTTP 404 (non-retryable) so each failure records negUntil without tripping host cooldown.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("not found"))
+	}))
+	defer srv.Close()
+
+	origURL := gironaAppBusURL
+	origTransport := rtHTTP.Transport
+	rtHTTP.Transport = srv.Client().Transport
+	gironaAppBusURL = srv.URL
+	backoffKey := "girona:" + upstreamHostKey(srv.URL)
+	upstreamGuard.reset(backoffKey)
+	t.Cleanup(func() {
+		rtHTTP.Transport = origTransport
+		gironaAppBusURL = origURL
+		upstreamGuard.reset(backoffKey)
+		resetGironaCachesForTest()
+	})
+
+	// 1. Expired negUntil entry is deleted on read when !now.Before(until).
+	gironaCache.mu.Lock()
+	gironaCache.negUntil["1|anada|EXPIRED"] = now.Add(-time.Second)
+	gironaCache.mu.Unlock()
+	// Activate host cooldown so fetchGironaAppBus returns right after reading negUntil
+	// without writing a new negUntil entry.
+	upstreamGuard.recordFailure(backoffKey, http.StatusServiceUnavailable, "", upstreamBackoffConfig{Base: time.Minute, Min: time.Minute, Max: time.Minute})
+	fetchGironaAppBus(ctx, "1", "anada", "EXPIRED", now)
+	upstreamGuard.reset(backoffKey)
+	gironaCache.mu.Lock()
+	_, expiredStillPresent := gironaCache.negUntil["1|anada|EXPIRED"]
+	gironaCache.mu.Unlock()
+	if expiredStillPresent {
+		t.Fatal("expected expired gironaCache.negUntil entry to be deleted on read")
+	}
+
+	// 2. Full map sweeps expired entries first, then evicts earliest-expiring entry.
+	gironaCache.mu.Lock()
+	gironaCache.negUntil = make(map[string]time.Time, gironaCacheMaxEntries)
+	for i := 0; i < gironaCacheMaxEntries; i++ {
+		exp := now.Add(time.Duration(i+1) * time.Second)
+		if i == 0 {
+			exp = now.Add(-time.Second) // expired
+		}
+		gironaCache.negUntil[fmt.Sprintf("9|anada|%d", i)] = exp
+	}
+	gironaCache.mu.Unlock()
+
+	fetchGironaAppBus(ctx, "1", "anada", "NEW1", now)
+	gironaCache.mu.Lock()
+	_, neg0Present := gironaCache.negUntil["9|anada|0"]
+	_, new1Present := gironaCache.negUntil["1|anada|NEW1"]
+	lenAfterSweep := len(gironaCache.negUntil)
+	gironaCache.mu.Unlock()
+	if neg0Present {
+		t.Error("expected expired 9|anada|0 to be swept")
+	}
+	if !new1Present || lenAfterSweep != gironaCacheMaxEntries {
+		t.Fatalf("expected 1|anada|NEW1 present and len=%d, got present=%v len=%d", gironaCacheMaxEntries, new1Present, lenAfterSweep)
+	}
+
+	// Map is now full of fresh entries; 9|anada|1 has the earliest expiry (now+2s).
+	fetchGironaAppBus(ctx, "1", "anada", "NEW2", now)
+	gironaCache.mu.Lock()
+	_, neg1Present := gironaCache.negUntil["9|anada|1"]
+	lenAfterEvict := len(gironaCache.negUntil)
+	gironaCache.mu.Unlock()
+	if neg1Present {
+		t.Error("expected earliest-expiring 9|anada|1 to be evicted")
+	}
+	if lenAfterEvict > gironaCacheMaxEntries {
+		t.Fatalf("gironaCache.negUntil len %d > %d", lenAfterEvict, gironaCacheMaxEntries)
+	}
+
+	// 3. Burst of > gironaCacheMaxEntries distinct failing stops never exceeds 512 keys.
+	for i := 0; i < gironaCacheMaxEntries+40; i++ {
+		fetchGironaAppBus(ctx, "1", "anada", fmt.Sprintf("BURST_%d", i), now)
+	}
+	gironaCache.mu.Lock()
+	finalLen := len(gironaCache.negUntil)
+	gironaCache.mu.Unlock()
+	if finalLen > gironaCacheMaxEntries {
+		t.Fatalf("gironaCache.negUntil grew to %d, want <= %d", finalLen, gironaCacheMaxEntries)
+	}
+}

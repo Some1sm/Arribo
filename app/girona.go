@@ -250,9 +250,12 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 			gironaCache.mu.Unlock()
 			return arr, at, true
 		}
-		if until, neg := gironaCache.negUntil[key]; neg && now.Before(until) {
-			gironaCache.mu.Unlock()
-			return nil, time.Time{}, false
+		if until, neg := gironaCache.negUntil[key]; neg {
+			if now.Before(until) {
+				gironaCache.mu.Unlock()
+				return nil, time.Time{}, false
+			}
+			delete(gironaCache.negUntil, key)
 		}
 		if ch, busy := gironaCache.inflight[key]; busy {
 			gironaCache.mu.Unlock()
@@ -294,7 +297,7 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	res, err := rtHTTP.Do(req)
 	if err != nil {
 		gironaCache.mu.Lock()
-		gironaCache.negUntil[key] = now.Add(gironaNegTTL)
+		setNegUntil(gironaCache.negUntil, key, now.Add(gironaNegTTL), now, gironaCacheMaxEntries)
 		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
@@ -309,7 +312,7 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 			neg = delay
 		}
 		gironaCache.mu.Lock()
-		gironaCache.negUntil[key] = now.Add(neg)
+		setNegUntil(gironaCache.negUntil, key, now.Add(neg), now, gironaCacheMaxEntries)
 		gironaCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}

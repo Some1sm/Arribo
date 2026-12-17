@@ -302,6 +302,7 @@ func resetTmbStateForTest(t *testing.T) {
 		tmbBusLineCache.mu.Lock()
 		tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
 		tmbBusLineCache.mu.Unlock()
+		upstreamGuard.reset(tmbBusBackoffKey())
 		tmbErrLog.Store(0)
 	}
 	origTransport := rtHTTP.Transport
@@ -493,7 +494,8 @@ func TestFetchTmbBusStopFaultsCacheCoalescingAndAmb(t *testing.T) {
 	if _, _, ok := fetchTmbBusStop(ctx, "201", now.Add(5*time.Second)); ok || calls.Load() != 1 {
 		t.Fatalf("expected negUntil cache to suppress retry (ok=%v calls=%d)", ok, calls.Load())
 	}
-	// After tmbBusNegTTL expires, retry hits server again and succeeds.
+	// After tmbBusNegTTL and host cooldown expire, retry hits server again and succeeds.
+	upstreamGuard.reset(tmbBusBackoffKey())
 	handler = func(r *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -534,6 +536,7 @@ func TestFetchTmbBusStopFaultsCacheCoalescingAndAmb(t *testing.T) {
 	}
 
 	// 6. Concurrent inflight coalescing: 8 goroutines -> 1 upstream HTTP request.
+	upstreamGuard.reset(tmbBusBackoffKey())
 	calls.Store(0)
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -729,5 +732,357 @@ func TestTmbLiveDeparturesBusBranchAndLineBuses(t *testing.T) {
 	tmbBusLineCache.mu.Unlock()
 	if lineCacheLen != 1 {
 		t.Errorf("expected full tmbBusLineCache to reset to 1 entry, got %d", lineCacheLen)
+	}
+}
+
+func withFakeUpstreamGuardClock(t *testing.T, initial time.Time) func(time.Duration) {
+	t.Helper()
+	var mu sync.Mutex
+	cur := initial
+	upstreamGuard.mu.Lock()
+	origNow := upstreamGuard.nowFn
+	upstreamGuard.nowFn = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return cur
+	}
+	upstreamGuard.mu.Unlock()
+	t.Cleanup(func() {
+		upstreamGuard.mu.Lock()
+		upstreamGuard.nowFn = origNow
+		upstreamGuard.mu.Unlock()
+	})
+	return func(d time.Duration) {
+		mu.Lock()
+		cur = cur.Add(d)
+		mu.Unlock()
+	}
+}
+
+func TestFetchTmbBusStopUpstreamGuard(t *testing.T) {
+	resetTmbStateForTest(t)
+	t.Setenv("ARRIBO_TMB", "1")
+	t.Setenv("TMB_APP_ID", "id")
+	t.Setenv("TMB_APP_KEY", "key")
+	t.Setenv("ARRIBO_AMB", "1")
+
+	ctx := context.Background()
+	now := time.UnixMilli(1795554000000)
+	advanceClock := withFakeUpstreamGuardClock(t, now)
+	backoffKey := tmbBusBackoffKey()
+
+	okBody := `{
+		"timestamp": 1795554000000,
+		"parades": [{
+			"codi_parada": "108",
+			"linies_trajectes": [{
+				"transit_namespace": "bus",
+				"nom_linia": "H10",
+				"id_sentit": 1,
+				"desti_trajecte": "Olímpic de Badalona",
+				"propers_busos": [{"temps_arribada": 1795554180000, "id_bus": 1825}]
+			}]
+		}]
+	}`
+
+	var calls atomic.Int32
+	var handler func(*http.Request) (*http.Response, error)
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return handler(r)
+	})
+
+	// 1. HTTP 429 with Retry-After activates host cooldown, blocks other stops,
+	// extends negUntil to at least Retry-After, and clears state on recovery.
+	handler = func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Retry-After", "45")
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader("rate limited")),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "401", now); ok {
+		t.Fatal("expected false on HTTP 429")
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 429")
+	}
+	if rem := upstreamGuard.cooldownRemaining(backoffKey); rem < 45*time.Second {
+		t.Fatalf("expected Retry-After cooldown >= 45s, got %v", rem)
+	}
+	tmbBusCache.mu.Lock()
+	negUntil401 := tmbBusCache.negUntil["401"]
+	tmbBusCache.mu.Unlock()
+	if negUntil401.Sub(now) < 45*time.Second {
+		t.Fatalf("expected negUntil >= 45s from Retry-After, got %v", negUntil401.Sub(now))
+	}
+	// Different stop is suppressed while host is in cooldown.
+	if _, _, ok := fetchTmbBusStop(ctx, "402", now); ok || calls.Load() != 1 {
+		t.Fatalf("expected host cooldown to suppress other stop (ok=%v calls=%d)", ok, calls.Load())
+	}
+	// After cooldown expires, HTTP 200 succeeds and recordSuccess clears failure state.
+	advanceClock(46 * time.Second)
+	now = now.Add(46 * time.Second)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(okBody)),
+		}, nil
+	}
+	if arr, _, ok := fetchTmbBusStop(ctx, "401", now); !ok || len(arr) != 1 || calls.Load() != 2 {
+		t.Fatalf("expected clean recovery after cooldown (ok=%v len=%d calls=%d)", ok, len(arr), calls.Load())
+	}
+	if upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected recordSuccess to clear upstreamGuard state")
+	}
+
+	// 2. HTTP 503 activates host cooldown and suppresses other stops.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("unavailable")),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "403", now); ok {
+		t.Fatal("expected false on HTTP 503")
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 503")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "404", now); ok || calls.Load() != 1 {
+		t.Fatalf("expected HTTP 503 cooldown to suppress other stop (ok=%v calls=%d)", ok, calls.Load())
+	}
+	upstreamGuard.reset(backoffKey)
+
+	// 3. Transport error (status 0) activates host cooldown and suppresses other stops.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("synthetic connection reset")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "405", now); ok {
+		t.Fatal("expected false on transport error")
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after transport error")
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "406", now); ok || calls.Load() != 1 {
+		t.Fatalf("expected transport error cooldown to suppress other stop (ok=%v calls=%d)", ok, calls.Load())
+	}
+	upstreamGuard.reset(backoffKey)
+
+	// 4. Non-retryable HTTP 404 sets per-stop negUntil without host cooldown.
+	calls.Store(0)
+	handler = func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/407") {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("not found")),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(okBody)),
+		}, nil
+	}
+	if _, _, ok := fetchTmbBusStop(ctx, "407", now); ok {
+		t.Fatal("expected false on HTTP 404")
+	}
+	if upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("did not expect host cooldown on non-retryable HTTP 404")
+	}
+	// Another stop still succeeds immediately.
+	if arr, _, ok := fetchTmbBusStop(ctx, "408", now); !ok || len(arr) != 1 || calls.Load() != 2 {
+		t.Fatalf("expected other stop to succeed after HTTP 404 (ok=%v len=%d calls=%d)", ok, len(arr), calls.Load())
+	}
+
+	// 5. Caller context.Canceled does not activate host cooldown or poison negUntil.
+	calls.Store(0)
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	handler = func(r *http.Request) (*http.Response, error) {
+		return nil, r.Context().Err()
+	}
+	if _, _, ok := fetchTmbBusStop(cctx, "409", now); ok {
+		t.Fatal("expected false on cancelled context")
+	}
+	if upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("context.Canceled must not activate upstreamGuard cooldown")
+	}
+	tmbBusCache.mu.Lock()
+	_, poisoned := tmbBusCache.negUntil["409"]
+	tmbBusCache.mu.Unlock()
+	if poisoned {
+		t.Fatal("context.Canceled must not record negUntil for stop")
+	}
+}
+
+func TestTmbBusLineBusesUpstreamGuardFanOut(t *testing.T) {
+	resetTmbStateForTest(t)
+	t.Setenv("ARRIBO_TMB", "1")
+	t.Setenv("TMB_APP_ID", "id")
+	t.Setenv("TMB_APP_KEY", "key")
+	t.Setenv("ARRIBO_AMB", "1")
+
+	ctx := context.Background()
+	now := time.UnixMilli(1795554000000)
+	backoffKey := tmbBusBackoffKey()
+
+	var calls atomic.Int32
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		h := make(http.Header)
+		h.Set("Retry-After", "30")
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader("rate limited")),
+		}, nil
+	})
+
+	makeStops := func(prefix int) []rtLineStop {
+		stops := make([]rtLineStop, 12)
+		for i := range stops {
+			stops[i] = rtLineStop{
+				ID:   fmt.Sprintf("2.%d", prefix+i),
+				Name: fmt.Sprintf("Stop %d", prefix+i),
+				Lat:  41.38 + float64(i)*0.002,
+				Lon:  2.15 + float64(i)*0.002,
+			}
+		}
+		return stops
+	}
+	op := &rtCatalogOp{
+		AgencyID: tmbAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "H10", Name: "Line H10", Color: "#0072CE"},
+			{Code: "V15", Name: "Line V15", Color: "#0072CE"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"H10": {
+				Code: "H10",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Stops: makeStops(1000)},
+					{DirectionID: 1, Stops: makeStops(2000)},
+				},
+			},
+			"V15": {
+				Code: "V15",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Stops: makeStops(3000)},
+					{DirectionID: 1, Stops: makeStops(4000)},
+				},
+			},
+		},
+	}
+
+	if got := tmbBusLineBuses(ctx, op, "H10", "both", now); len(got) != 0 {
+		t.Fatalf("expected 0 buses on HTTP 429, got %d", len(got))
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 429 during fan-out")
+	}
+	firstWaveCalls := calls.Load()
+	if firstWaveCalls < 1 || firstWaveCalls > 4 {
+		t.Fatalf("expected fan-out to stop after initial concurrent wave (1..4 calls), got %d", firstWaveCalls)
+	}
+
+	// Second line fan-out during cooldown must make 0 HTTP calls.
+	if got := tmbBusLineBuses(ctx, op, "V15", "both", now); len(got) != 0 {
+		t.Fatalf("expected 0 buses during cooldown, got %d", len(got))
+	}
+	if calls.Load() != firstWaveCalls {
+		t.Fatalf("expected 0 additional HTTP calls during cooldown, got %d -> %d", firstWaveCalls, calls.Load())
+	}
+}
+
+func TestTmbBusNegCacheBoundedAndPruned(t *testing.T) {
+	resetTmbStateForTest(t)
+	t.Setenv("ARRIBO_TMB", "1")
+	t.Setenv("TMB_APP_ID", "id")
+	t.Setenv("TMB_APP_KEY", "key")
+
+	ctx := context.Background()
+	now := time.UnixMilli(1795554000000)
+
+	// Return HTTP 404 (non-retryable) so each stop records negUntil without tripping host cooldown.
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("not found")),
+		}, nil
+	})
+
+	// 1. Expired negUntil entry is deleted on read when !now.Before(until).
+	tmbBusCache.mu.Lock()
+	tmbBusCache.negUntil["EXPIRED_READ"] = now.Add(-time.Second)
+	tmbBusCache.mu.Unlock()
+	// Make the subsequent fetch cancel so no new negUntil entry is written,
+	// letting us verify the read path deleted the expired key.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	fetchTmbBusStop(cctx, "EXPIRED_READ", now)
+	tmbBusCache.mu.Lock()
+	_, expiredStillPresent := tmbBusCache.negUntil["EXPIRED_READ"]
+	tmbBusCache.mu.Unlock()
+	if expiredStillPresent {
+		t.Fatal("expected expired negUntil entry to be deleted on read")
+	}
+
+	// 2. Full map sweeps expired entries first, then evicts earliest-expiring entry.
+	tmbBusCache.mu.Lock()
+	tmbBusCache.negUntil = make(map[string]time.Time, tmbBusCacheMaxSize)
+	for i := 0; i < tmbBusCacheMaxSize; i++ {
+		exp := now.Add(time.Duration(i+1) * time.Second)
+		if i == 0 {
+			exp = now.Add(-time.Second) // expired
+		}
+		tmbBusCache.negUntil[fmt.Sprintf("NEG%d", i)] = exp
+	}
+	tmbBusCache.mu.Unlock()
+
+	fetchTmbBusStop(ctx, "NEW_NEG_1", now)
+	tmbBusCache.mu.Lock()
+	_, neg0Present := tmbBusCache.negUntil["NEG0"]
+	_, newNeg1Present := tmbBusCache.negUntil["NEW_NEG_1"]
+	lenAfterSweep := len(tmbBusCache.negUntil)
+	tmbBusCache.mu.Unlock()
+	if neg0Present {
+		t.Error("expected expired NEG0 to be swept")
+	}
+	if !newNeg1Present || lenAfterSweep != tmbBusCacheMaxSize {
+		t.Fatalf("expected NEW_NEG_1 present and len=%d, got present=%v len=%d", tmbBusCacheMaxSize, newNeg1Present, lenAfterSweep)
+	}
+
+	// Map is now full of fresh entries; NEG1 has the earliest expiry (now+2s).
+	fetchTmbBusStop(ctx, "NEW_NEG_2", now)
+	tmbBusCache.mu.Lock()
+	_, neg1Present := tmbBusCache.negUntil["NEG1"]
+	lenAfterEvict := len(tmbBusCache.negUntil)
+	tmbBusCache.mu.Unlock()
+	if neg1Present {
+		t.Error("expected earliest-expiring NEG1 to be evicted")
+	}
+	if lenAfterEvict > tmbBusCacheMaxSize {
+		t.Fatalf("tmbBusCache.negUntil len %d > %d", lenAfterEvict, tmbBusCacheMaxSize)
+	}
+
+	// 3. Burst of > tmbBusCacheMaxSize distinct failing stops never exceeds 512 keys.
+	for i := 0; i < tmbBusCacheMaxSize+40; i++ {
+		fetchTmbBusStop(ctx, fmt.Sprintf("BURST_%d", i), now)
+	}
+	tmbBusCache.mu.Lock()
+	finalLen := len(tmbBusCache.negUntil)
+	tmbBusCache.mu.Unlock()
+	if finalLen > tmbBusCacheMaxSize {
+		t.Fatalf("tmbBusCache.negUntil grew to %d, want <= %d", finalLen, tmbBusCacheMaxSize)
 	}
 }

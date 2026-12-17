@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"net/url"
@@ -360,6 +361,16 @@ var tmbBusCache = struct {
 
 const tmbBusNegTTL = 15 * time.Second
 
+var tmbBusBackoffCfg = upstreamBackoffConfig{
+	Base: tmbBusNegTTL,
+	Min:  tmbBusNegTTL / 2,
+	Max:  5 * time.Minute,
+}
+
+func tmbBusBackoffKey() string {
+	return "tmb:bus:" + upstreamHostKey(tmbBaseURL)
+}
+
 func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmbArrival, time.Time, bool) {
 	appID, appKey, ok := tmbCredentials()
 	if !ok || stopCode == "" {
@@ -372,9 +383,12 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 			tmbBusCache.mu.Unlock()
 			return arr, at, true
 		}
-		if until, neg := tmbBusCache.negUntil[stopCode]; neg && now.Before(until) {
-			tmbBusCache.mu.Unlock()
-			return nil, time.Time{}, false
+		if until, neg := tmbBusCache.negUntil[stopCode]; neg {
+			if now.Before(until) {
+				tmbBusCache.mu.Unlock()
+				return nil, time.Time{}, false
+			}
+			delete(tmbBusCache.negUntil, stopCode)
 		}
 		if ch, busy := tmbBusCache.inflight[stopCode]; busy {
 			tmbBusCache.mu.Unlock()
@@ -397,21 +411,37 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 		break
 	}
 
+	backoffKey := tmbBusBackoffKey()
+	if upstreamGuard.inCooldown(backoffKey) {
+		return nil, time.Time{}, false
+	}
+
 	u := tmbAuthedURL(tmbBaseURL, "/itransit/bus/parades/"+url.PathEscape(stopCode), appID, appKey)
 	b, err := rtFetch(ctx, u)
 	if err != nil {
 		logTmbErr("bus stop "+stopCode, err)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, time.Time{}, false
+		}
+		neg := tmbBusNegTTL
+		status, ra, hasRA := upstreamErrorMeta(err)
+		if isRetryableHTTPStatus(status) || status == 0 {
+			if delay := upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, tmbBusBackoffCfg); delay > neg {
+				neg = delay
+			}
+		}
 		tmbBusCache.mu.Lock()
-		tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
+		setNegUntil(tmbBusCache.negUntil, stopCode, now.Add(neg), now, tmbBusCacheMaxSize)
 		tmbBusCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
+	upstreamGuard.recordSuccess(backoffKey)
 	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
 	arr, _, err := parseTmbBusStop(b, skipAmb)
 	if err != nil {
 		logTmbErr("bus parse "+stopCode, err)
 		tmbBusCache.mu.Lock()
-		tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
+		setNegUntil(tmbBusCache.negUntil, stopCode, now.Add(tmbBusNegTTL), now, tmbBusCacheMaxSize)
 		tmbBusCache.mu.Unlock()
 		return nil, time.Time{}, false
 	}
