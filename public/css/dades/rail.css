@@ -71,6 +71,33 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
     white-space: normal;
   }
 }
+@media (max-width: 640px) {
+  .dades-scope {
+    width: 100%;
+    gap: 0.45rem;
+  }
+  .dades-scope .pill-group {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .dades-scope .pill-group .pill:not(.dades-scope-toggle) {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+  .dades-scope-toggle {
+    flex: 0 0 auto;
+  }
+  /* Unwrap extra pills directly into .pill-group on mobile so providers flow
+     immediately after the chevron toggle with no empty gap on the first row. */
+  .dades-scope-extra:not(.is-open) {
+    display: none;
+  }
+  .dades-scope-extra.is-open {
+    display: contents;
+  }
+}
 body[data-dades-scope="rail"] .dades-bus-only { display: none !important; }
 /* Moventis ("est": buses estimated from stop predictions): shares the
    period toolbar and search filter with Rodalies/FGC while hiding Mataró-only

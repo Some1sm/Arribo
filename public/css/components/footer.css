@@ -59,3 +59,22 @@
   color: var(--brand);
 }
 
+@media (max-width: 640px) {
+  .footer-content {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .footer-links {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+
+  .footer-links a {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+}
+

@@ -278,6 +278,18 @@
           return;
         }
 
+        // Stop Heatmap: mobile toggle to expand/collapse the sticky stop-name column horizontally
+        const expandColBtn = e.target.closest('.stop-heatmap button.stop-heat-col-expand');
+        if (expandColBtn) {
+          e.preventDefault();
+          const table = expandColBtn.closest('.stop-heatmap');
+          if (table) {
+            const expanded = table.classList.toggle('is-col-expanded');
+            expandColBtn.setAttribute('aria-expanded', String(expanded));
+          }
+          return;
+        }
+
         // Stop Heatmap: click cell button to open stop drilldown menu with that hour highlighted
         const heatCellBtn = e.target.closest('.stop-heatmap button.stop-heat-cell-btn[data-stop-idx][data-hour]');
         if (heatCellBtn) {

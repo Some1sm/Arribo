@@ -617,7 +617,7 @@
               ${isCancelled ? '<span class="stop-status-badge cancelled">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
               ${this.stopRestrictionChip(s)}
             </span>
-            <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
+            <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))}${s.code ? `<span class="nerd-only"> • ${this.esc(t('stops.code', { code: s.code }))}</span>` : ''}</span>
           </span>
         </button>
         <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${escapedId}" data-stop-name="${this.esc(s.name)}">

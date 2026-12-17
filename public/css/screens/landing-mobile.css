@@ -158,8 +158,8 @@
   }
 
   /* Keep Leaflet zoom controls clear of the top-left "N buses" HUD pill */
-  body.is-landing-view #network-map-canvas .leaflet-top.leaflet-left {
-    top: 56px;
+  body.is-landing-view #network-map-container .leaflet-top.leaflet-left {
+    top: 52px;
   }
 
   /* Compact expandable fleet pill on mobile (shows "810 buses ▾", tap to expand full breakdown) */

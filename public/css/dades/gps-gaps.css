@@ -400,6 +400,8 @@
   margin-top: var(--space-5);
   padding-top: var(--space-5);
   border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gps-bus-block[hidden] {
@@ -428,6 +430,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
+}
+
+.gps-bus-list > li {
+  min-width: 0;
 }
 
 .gps-bus-row {
@@ -436,6 +443,9 @@
   align-items: center;
   gap: var(--space-1) var(--space-3);
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   height: 100%;
   padding: var(--space-3);
   border: 1px solid var(--border-subtle);
@@ -445,6 +455,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: var(--btn-transition);
 }
 
@@ -468,6 +479,11 @@
   font-size: 1rem;
   font-weight: 800;
   color: var(--text-primary);
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gps-bus-head {
@@ -475,12 +491,31 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
+  min-width: 0;
 }
 
 .gps-bus-facts {
   font-size: 0.74rem;
   line-height: 1.4;
   color: var(--text-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .gps-bus-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+
+  .gps-bus-id {
+    grid-row: auto;
+    max-width: 100%;
+    font-size: 0.85rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
 }
 
 .gps-bus-facts strong {

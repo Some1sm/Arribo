@@ -55,13 +55,20 @@
         return `<td class="stop-heat-cell heat-${level}">${btn}</td>`;
       };
 
+      const shortStopLabel = (name) => {
+        const clean = String(name || '').trim();
+        if (!clean) return '—';
+        const firstWord = clean.split(/[\s/\-–]+/).find(Boolean) || clean;
+        return firstWord.length > 10 ? `${firstWord.slice(0, 9)}…` : firstWord;
+      };
+
       return `<section class="stop-hourly-section"><h3>${this.esc(this.t('dades.heatTitle'))}</h3>
         <p>${this.t('dades.heatDesc')}</p>
         <p class="stop-heat-legend"><span class="heat-regular">${this.esc(this.t('dades.heatLegendLow'))}</span> <span class="heat-moderate">${this.esc(this.t('dades.heatLegendMid'))}</span> <span class="heat-late">${this.esc(this.t('dades.heatLegendHigh'))}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
         ${this.renderScrollableTableWrapper({
           label: this.t('dades.heatCaption'),
           className: 'observatori-table-wrapper stop-heatmap-wrapper',
-          content: `<table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>${visibleHours.map(h => {
+          content: `<table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col" class="stop-heat-corner-th"><div class="stop-heat-corner-inner"><span>${this.esc(this.t('dades.heatColStopLine'))}</span><button type="button" class="stop-heat-col-expand" aria-expanded="false" aria-label="${this.esc(this.t('dades.heatColStopLine'))}" title="${this.esc(this.t('dades.heatColStopLine'))}"><svg class="stop-heat-col-expand-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button></div></th>${visibleHours.map(h => {
             const padH = String(h).padStart(2, '0');
             return `<th scope="col">${this.renderCellButton({
               className: 'stop-heat-col-btn',
@@ -75,7 +82,8 @@
           className: 'stop-heat-row-btn',
           attrs: `data-stop-idx="${stopIdx}"`,
           title: this.t('dades.heatRowStopTip', { stop: stop.stopName }),
-          label: `${stop.stopName} / ${stop.lineCode}`
+          ariaLabel: `${stop.stopName} / ${stop.lineCode}`,
+          content: `<span class="stop-heat-name-short">${this.esc(shortStopLabel(stop.stopName))} <span class="stop-heat-line-code">${this.esc(stop.lineCode)}</span></span><span class="stop-heat-name-full">${this.esc(stop.stopName)} / ${this.esc(stop.lineCode)}</span>`
         })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table>`
         })}
         

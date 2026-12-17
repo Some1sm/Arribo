@@ -102,19 +102,60 @@
   display: none;
 }
 
+.modal-hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
 .modal-hub-heading {
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  margin-bottom: 0.45rem;
+  margin-bottom: 0;
+}
+
+.modal-hub-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--btn-secondary-border);
+  background: var(--btn-secondary-bg);
+  color: var(--btn-secondary-color);
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.modal-hub-toggle:hover {
+  background: var(--btn-secondary-bg-hover);
+  color: var(--btn-secondary-color-hover);
+}
+
+.modal-hub-toggle-chevron {
+  transition: transform var(--transition-fast);
+}
+
+.modal-hub-connections.is-expanded .modal-hub-toggle-chevron {
+  transform: rotate(180deg);
 }
 
 .modal-hub-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.modal-hub-connections:not(.is-expanded) .modal-hub-pill--extra {
+  display: none;
 }
 
 .modal-hub-pill {

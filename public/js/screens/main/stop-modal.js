@@ -327,16 +327,41 @@
       if (conns.length === 0) return;
 
       const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+      const visible = conns.slice(0, 12);
+      const COLLAPSED_LIMIT = 3;
+      const hasOverflow = visible.length > COLLAPSED_LIMIT;
+      box.classList.remove('is-expanded');
+
+      const header = document.createElement('div');
+      header.className = 'modal-hub-header';
       const heading = document.createElement('div');
       heading.className = 'modal-hub-heading';
       heading.textContent = `⇄ ${t('modal.hubConnections')} (${conns.length})`;
+      header.appendChild(heading);
+
+      if (hasOverflow) {
+        const extraCount = visible.length - COLLAPSED_LIMIT;
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'modal-hub-toggle';
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.innerHTML = `<span class="modal-hub-toggle-count">+${extraCount}</span><svg class="modal-hub-toggle-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+        toggleBtn.addEventListener('click', () => {
+          const expanded = box.classList.toggle('is-expanded');
+          toggleBtn.setAttribute('aria-expanded', String(expanded));
+          const countSpan = toggleBtn.querySelector('.modal-hub-toggle-count');
+          if (countSpan) countSpan.hidden = expanded;
+        });
+        header.appendChild(toggleBtn);
+      }
+
       const pills = document.createElement('div');
       pills.className = 'modal-hub-pills';
 
-      for (const c of conns.slice(0, 12)) {
+      visible.forEach((c, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'modal-hub-pill';
+        btn.className = idx >= COLLAPSED_LIMIT ? 'modal-hub-pill modal-hub-pill--extra' : 'modal-hub-pill';
         const distTxt = Number.isFinite(Number(c.distanceMeters)) ? ` · ${Math.round(Number(c.distanceMeters))} m` : '';
         btn.title = `${c.agency || ''} — ${c.stopName || ''}${distTxt}`;
 
@@ -360,9 +385,9 @@
           }
         });
         pills.appendChild(btn);
-      }
+      });
 
-      box.appendChild(heading);
+      box.appendChild(header);
       box.appendChild(pills);
       box.hidden = false;
     } catch (err) {

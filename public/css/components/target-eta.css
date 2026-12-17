@@ -102,24 +102,26 @@
 }
 
 .maps-link {
-  color: var(--status-scheduled);
+  color: var(--btn-secondary-color);
   text-decoration: none;
   font-size: 0.78rem;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.35rem 0.65rem;
-  background: var(--status-scheduled-tint);
+  gap: 0.35rem;
+  padding: 0.42rem 0.75rem;
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--btn-secondary-border);
   border-radius: var(--radius-xs);
   transition: all var(--transition-fast);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
 }
 
 .maps-link:hover {
-  background: var(--status-scheduled-tint);
-  color: var(--status-scheduled);
-  text-decoration: underline;
+  background: var(--btn-secondary-bg-hover);
+  border-color: var(--border-strong);
+  color: var(--btn-secondary-color-hover);
+  text-decoration: none;
 }
 
 /* Target Stop Selector */

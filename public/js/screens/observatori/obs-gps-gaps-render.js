@@ -282,7 +282,7 @@
         const on = this.gpsGapVehicle === b.vehicleId;
         const off = (data.hidden || []).includes(b.vehicleId);
         return `<li><button type="button" class="gps-bus-row${on ? ' active' : ''}${off ? ' is-hidden' : ''}" data-gps-bus="${this.esc(b.vehicleId)}" aria-pressed="${on}"${off ? ` title="${this.esc(this.t('dades.gpsBusHiddenTitle'))}"` : ''}>
-          <span class="gps-bus-id">${this.esc(b.vehicleId)}</span>
+          <span class="gps-bus-id" title="${this.esc(b.vehicleId)}">${this.esc(b.vehicleId)}</span>
           <span class="gps-bus-head">${b.lines.map(code => this.lineChip(code)).join('')}<span class="gps-gaps-popup-tag${cls ? ` ${cls}` : ''}">${this.esc(label)}</span></span>
           <span class="gps-bus-facts">${facts}</span>
         </button></li>`;
