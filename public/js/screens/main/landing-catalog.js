@@ -38,19 +38,10 @@
   },
 
   _rebuildCatalogCaches() {
-    const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
-    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
-    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
-
-    buildCatalogOperatorsCache(this, availOps, availLines);
-
-    const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
-    const picker = [...(availLines || []), ...rail];
-    this._cachedPickerLines = picker;
-    this._cachedPickerAvailRef = availLines;
-    this._cachedPickerAvailLen = availLines ? availLines.length : -1;
-    this._cachedPickerCatalogRef = catalogAll;
-    this._cachedPickerCatalogLen = catalogAll ? catalogAll.length : -1;
+    this._cachedCatalogOperators = null;
+    this._cachedPickerLines = null;
+    this.catalogOperators();
+    const picker = this.pickerLines();
     const searchIndex = new WeakMap();
     for (const l of picker) {
       if (l && typeof l === 'object' && !searchIndex.has(l)) {
@@ -104,35 +95,17 @@
   catalogOperators() {
     const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
     const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
-    if (
-      this._cachedCatalogOperators &&
-      this._cachedOpsAvailRef === availOps &&
-      this._cachedOpsAvailLen === (availOps ? availOps.length : -1) &&
-      this._cachedOpsLinesRef === availLines &&
-      this._cachedOpsLinesLen === (availLines ? availLines.length : -1)
-    ) {
+    if (this._cachedCatalogOperators && this._cachedOpsAvailRef === availOps && this._cachedOpsAvailLen === (availOps ? availOps.length : -1) && this._cachedOpsLinesRef === availLines && this._cachedOpsLinesLen === (availLines ? availLines.length : -1)) {
       return this._cachedCatalogOperators;
     }
     return buildCatalogOperatorsCache(this, availOps, availLines);
   },
 
-  invalidateNetworkMapFilterCatalog() {
-    this._networkMapFilterCatalog = null;
-  },
+  invalidateNetworkMapFilterCatalog() { this._networkMapFilterCatalog = null; },
 
   getNetworkMapFilterCatalog() {
-    const availableLines = this.availableLines;
-    const catalogAllLines = this.catalogAllLines;
-    const availableOperators = this.availableOperators;
-    const cached = this._networkMapFilterCatalog;
-    if (
-      cached
-      && cached.availableLines === availableLines
-      && cached.catalogAllLines === catalogAllLines
-      && cached.availableOperators === availableOperators
-    ) {
-      return cached;
-    }
+    const { availableLines, catalogAllLines, availableOperators, _networkMapFilterCatalog: cached } = this;
+    if (cached && cached.availableLines === availableLines && cached.catalogAllLines === catalogAllLines && cached.availableOperators === availableOperators) return cached;
 
     const opMap = new Map();
     for (const o of this.catalogOperators()) {

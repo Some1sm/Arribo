@@ -707,10 +707,10 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
 // 13. Mobile heatmap stop labels (WCAG 2.5.3 G211) and expand button naming (WCAG 4.1.2 ARIA14 & G108)
 {
   // 13a. All three locale dictionaries define non-empty dades.heatColExpand and dades.heatColCollapse
-  for (const file of ['ca', 'es', 'en'].map(fl.I18N_LOCALE_FILE)) {
+  for (const file of ['ca', 'es', 'en'].map(l => fl.I18N_NAMESPACE_FILE('dades', l))) {
     const src = read(file);
-    assert.match(src, /'dades\.heatColExpand':\s*'[^']+'/, `${file} defines non-empty dades.heatColExpand`);
-    assert.match(src, /'dades\.heatColCollapse':\s*'[^']+'/, `${file} defines non-empty dades.heatColCollapse`);
+    assert.match(src, /'dades\.heatColExpand':\s*['"][^'"]+['"]/, `${file} defines non-empty dades.heatColExpand`);
+    assert.match(src, /'dades\.heatColCollapse':\s*['"][^'"]+['"]/, `${file} defines non-empty dades.heatColCollapse`);
   }
 
   // 13b. renderStopHeatmap() emits single .stop-heat-name without dual spans or overriding aria-label,

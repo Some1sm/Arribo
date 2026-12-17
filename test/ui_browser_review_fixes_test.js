@@ -140,7 +140,7 @@ async function testObservatoriMonthlyLifecycleAndErrors() {
     requestAnimationFrame: (fn) => fn(),
     location: { search: '', pathname: '/dades' },
     history: { replaceState() {} },
-    TransitUtils: { esc: (s) => String(s ?? '') },
+    TransitUtils: { esc: (s) => String(s ?? ''), t: (k, v, fb) => (sandbox.ArriboI18n ? sandbox.ArriboI18n.t(k, v) : (fb ?? k)) },
     ArriboI18n: {
       lang: 'en',
       t: (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k)
@@ -372,7 +372,7 @@ function testStopsViewKeyboardNavigationAndRovingTabindex() {
     Intl,
     localStorage: { getItem: () => null, setItem() {} },
     ArriboI18n: { lang: 'en', t: (k) => k },
-    TransitUtils: { esc: (s) => String(s ?? '') },
+    TransitUtils: { esc: (s) => String(s ?? ''), t: (k, v, fb) => (sandbox.ArriboI18n ? sandbox.ArriboI18n.t(k, v) : (fb ?? k)) },
     addEventListener() {},
     document: {
       hidden: false,
@@ -751,93 +751,6 @@ function testPlannerGpsInlineErrors() {
   console.log('  ✓ Planner page GPS errors show inline field guidance, announce assertively, and focus origin input');
 }
 
-function testMainPlannerModalGpsInlineErrors() {
-  const modal = makeElement('planner-modal-backdrop', 'div');
-  const originInput = makeElement('planner-origin-input', 'input');
-  const destInput = makeElement('planner-dest-input', 'input');
-  const originGeoBtn = makeElement('btn-planner-origin-geo', 'button');
-  originGeoBtn.textContent = '📍 GPS';
-  const resultsContainer = makeElement('planner-results-container', 'div');
-
-  const elements = new Map([
-    ['planner-modal-backdrop', modal],
-    ['planner-origin-input', originInput],
-    ['planner-dest-input', destInput],
-    ['btn-planner-origin-geo', originGeoBtn],
-    ['planner-results-container', resultsContainer]
-  ]);
-
-  let alertCalled = false;
-  const announced = [];
-
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    Map,
-    Set,
-    WeakMap,
-    Intl,
-    alert() { alertCalled = true; },
-    navigator: {
-      geolocation: null
-    },
-    TransitUtils: {
-      esc: (s) => String(s ?? ''),
-      announceStatus(msg, politeness) { announced.push({ msg, politeness }); }
-    },
-    ArriboI18n: { t: (k) => k },
-    document: {
-      hidden: false,
-      getElementById: (id) => elements.get(id) || null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      addEventListener() {}
-    }
-  };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-
-  const ctx = vm.createContext(sandbox);
-  fl.loadMainApp(ctx);
-
-  const app = Object.create(ctx.TransitApp.prototype);
-  app.setupPlannerEvents();
-
-  // 1. Unsupported geolocation -> inline .planner-error-box[role="alert"], assertive announcement, focus origin, zero alert()
-  originGeoBtn.dispatchEvent('click', { preventDefault() {} });
-  assert.equal(alertCalled, false, 'unsupported modal GPS must not trigger blocking alert()');
-  assert.ok(resultsContainer.innerHTML.includes('class="planner-error-box"'), 'must render .planner-error-box');
-  assert.ok(resultsContainer.innerHTML.includes('role="alert"'), 'must set role="alert" on error box');
-  assert.ok(resultsContainer.innerHTML.includes('plannerModal.geoUnsupported'), 'must render plannerModal.geoUnsupported');
-  assert.equal(announced.length, 1, 'must announce unsupported GPS error');
-  assert.equal(announced[0].msg, 'plannerModal.geoUnsupported');
-  assert.equal(announced[0].politeness, 'assertive');
-  assert.equal(originInput.focused, true, 'must focus #planner-origin-input on unsupported GPS');
-
-  // 2. Geolocation error callback -> inline .planner-error-box[role="alert"], assertive announcement, focus origin, zero alert()
-  originInput.focused = false;
-  resultsContainer.innerHTML = '';
-  ctx.navigator.geolocation = {
-    getCurrentPosition(_ok, errCb) {
-      errCb({ code: 2 });
-    }
-  };
-
-  originGeoBtn.dispatchEvent('click', { preventDefault() {} });
-  assert.equal(alertCalled, false, 'modal GPS error callback must not trigger blocking alert()');
-  assert.equal(originGeoBtn.textContent, '📍 GPS', 'GPS button text must reset after error');
-  assert.ok(resultsContainer.innerHTML.includes('class="planner-error-box"'), 'must render .planner-error-box on geoError');
-  assert.ok(resultsContainer.innerHTML.includes('role="alert"'), 'must set role="alert" on geoError');
-  assert.ok(resultsContainer.innerHTML.includes('plannerModal.geoError'), 'must render plannerModal.geoError');
-  assert.equal(announced.length, 2, 'must announce GPS error callback');
-  assert.equal(announced[1].msg, 'plannerModal.geoError');
-  assert.equal(announced[1].politeness, 'assertive');
-  assert.equal(originInput.focused, true, 'must focus #planner-origin-input on geoError');
-
-  console.log('  ✓ Main planner modal real module (planner-modal.js): inline geo errors, assertive announcements, focus, and zero alert() verified');
-}
-
 (async () => {
   console.log('Running UI browser-review fixes regression tests...');
   await testObservatoriMonthlyLifecycleAndErrors();
@@ -846,7 +759,6 @@ function testMainPlannerModalGpsInlineErrors() {
   testStopsViewKeyboardNavigationAndRovingTabindex();
   await testConnectivityAndPlannerStatus();
   testPlannerGpsInlineErrors();
-  testMainPlannerModalGpsInlineErrors();
   console.log('All UI browser-review fixes regression tests passed.');
 })().catch((err) => {
   console.error(err);

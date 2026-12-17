@@ -410,7 +410,7 @@ try {
     const badUiGuide = run('git', ['commit', '-m', 'broken css path in UI_GUIDE'], { cwd: repoDir });
     assert.notEqual(badUiGuide.status, 0, 'broken backticked CSS path in UI_GUIDE.md should block commit');
     assert.ok(
-      (badUiGuide.stdout + badUiGuide.stderr).includes('Missing frontend path: public/css/missing-sheet.css'),
+      /Missing (?:frontend|backticked) path.*public\/css\/missing-sheet\.css/.test(badUiGuide.stdout + badUiGuide.stderr),
       `expected missing frontend path error: ${badUiGuide.stdout}${badUiGuide.stderr}`
     );
 
@@ -425,7 +425,7 @@ try {
     const badAppReadme = run('git', ['commit', '-m', 'broken js path in app/README'], { cwd: repoDir });
     assert.notEqual(badAppReadme.status, 0, 'broken backticked JS path in app/README.md should block commit');
     assert.ok(
-      (badAppReadme.stdout + badAppReadme.stderr).includes('Missing frontend path: public/js/missing-script.js'),
+      /Missing (?:frontend|backticked) path.*public\/js\/missing-script\.js/.test(badAppReadme.stdout + badAppReadme.stderr),
       `expected missing frontend path error: ${badAppReadme.stdout}${badAppReadme.stderr}`
     );
 
@@ -439,7 +439,7 @@ try {
     const delPublic = run('git', ['commit', '-m', 'delete documented css'], { cwd: repoDir });
     assert.notEqual(delPublic.status, 0, 'deleting a documented public/* file should trigger docs_check and block commit');
     assert.ok(
-      (delPublic.stdout + delPublic.stderr).includes('Missing frontend path: public/css/present.css'),
+      /Missing (?:frontend|backticked) path.*public\/css\/present\.css/.test(delPublic.stdout + delPublic.stderr),
       `expected missing frontend path error on delete: ${delPublic.stdout}${delPublic.stderr}`
     );
     run('git', ['reset', 'HEAD', '--', 'public/css/present.css'], { cwd: repoDir });
@@ -452,7 +452,7 @@ try {
     const publicEdit = run('git', ['commit', '-m', 'edit public js with broken doc'], { cwd: repoDir });
     assert.notEqual(publicEdit.status, 0, 'staging public/* edit should trigger docs_check.js');
     assert.ok(
-      (publicEdit.stdout + publicEdit.stderr).includes('Missing frontend path: public/js/not-there.js'),
+      /Missing (?:frontend|backticked) path.*public\/js\/not-there\.js/.test(publicEdit.stdout + publicEdit.stderr),
       `expected docs_check failure on public/* edit: ${publicEdit.stdout}${publicEdit.stderr}`
     );
     run('git', ['reset', 'HEAD', '--', 'public/js/screens/main/sample.js'], { cwd: repoDir });

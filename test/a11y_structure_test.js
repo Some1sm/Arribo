@@ -1400,7 +1400,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   // Verify all 3 locale files define the new parameterized card reorder keys
   for (const lang of ['ca', 'es', 'en']) {
-    const src = read(fl.I18N_LOCALE_FILE(lang));
+    const src = fl.readConcat(fl.I18N_LOCALE_FILES(lang));
     for (const key of [
       'line.moveUpCard',
       'line.moveDownCard',
@@ -1671,7 +1671,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   };
   sandbox.globalThis = sandbox;
   fl.loadSharedUtils(sandbox);
-  fl.runFilesInContext([fl.I18N_LOCALE_FILE('ca'), fl.I18N_ENGINE_FILE], sandbox);
+  fl.runFilesInContext([...fl.I18N_LOCALE_FILES('ca'), fl.I18N_ENGINE_FILE], sandbox);
   fl.loadMainApp(sandbox);
   winObj.TransitUtils = winObj.TransitUtils || sandbox.TransitUtils;
   winObj.ArriboI18n = winObj.ArriboI18n || sandbox.ArriboI18n;
@@ -1790,17 +1790,19 @@ console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
 // =========================================================================
 console.log('\n13. Shared disclosure helpers and dynamic disclosure controls (WCAG 2.2 SC 4.1.2)');
 
-function loadLocaleDict(filePath, lang) {
+function loadLocaleDict(lang) {
   const sandbox = { window: {} };
   sandbox.globalThis = sandbox.window;
-  vm.runInNewContext(read(filePath), sandbox, { filename: filePath });
+  for (const filePath of fl.I18N_LOCALE_FILES(lang)) {
+    vm.runInNewContext(read(filePath), sandbox, { filename: filePath });
+  }
   return sandbox.window.__ARRIBO_I18N_DICTS__?.[lang] || {};
 }
 
 const localeDicts = {
-  ca: loadLocaleDict('public/js/i18n/ca.js', 'ca'),
-  es: loadLocaleDict('public/js/i18n/es.js', 'es'),
-  en: loadLocaleDict('public/js/i18n/en.js', 'en')
+  ca: loadLocaleDict('ca'),
+  es: loadLocaleDict('es'),
+  en: loadLocaleDict('en')
 };
 
 const REQUIRED_DISCLOSURE_KEYS = [

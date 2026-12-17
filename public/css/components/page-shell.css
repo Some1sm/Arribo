@@ -99,7 +99,10 @@ body.observatori-page-body {
 .about-inline-link {
   color: var(--brand);
   font-weight: 600;
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+  border-radius: var(--radius-xs);
 }
 .about-inline-link:hover,
 .about-inline-link:focus-visible {

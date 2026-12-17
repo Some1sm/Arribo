@@ -330,7 +330,10 @@
             return;
           }
           if (typeof onLines === 'function') onLines(data);
-          if (data.operators) renderFooterSources(data.operators);
+          if (data.operators) {
+            const renderFooter = global.TransitUtils?.renderFooterSources || renderFooterSources;
+            renderFooter(data.operators);
+          }
         })
         .catch((err) => {
           if (typeof onLinesError === 'function') onLinesError(err);

@@ -487,3 +487,10 @@
   display: flex; align-items: center; justify-content: center;
   font-size: 11px; color: white; font-weight: 900;
 }
+.stop-marker-dot.secondary {
+  width: 12px; height: 12px;
+  background-color: var(--stop-color, var(--brand-primary));
+  border: 1.5px solid white;
+  box-shadow: 0 0 8px var(--stop-color, var(--brand-primary));
+  transition: transform 0.2s ease;
+}

@@ -72,17 +72,17 @@ console.log('🧪 Testing HTML page manifest guard and /sobre accessibility inva
 // 3. /sobre accessibility invariants: underlined inline link, no .btn-sm on social links, 40px mobile touch targets.
 {
   const sobreHtml = fl.read('public/sobre.html');
-  const landingMobileCss = fl.read('public/css/screens/landing-mobile.css');
+  const landingMobileCss = fl.read('public/css/components/page-shell.css');
 
   const inlineRule = /\.about-inline-link\s*\{([^}]*)\}/.exec(landingMobileCss);
-  assert.ok(inlineRule, '.about-inline-link rule must exist in landing-mobile.css');
+  assert.ok(inlineRule, '.about-inline-link rule must exist in page-shell.css');
   assert.match(inlineRule[1], /text-decoration\s*:\s*underline\s*;/, '.about-inline-link must have text-decoration: underline by default');
   assert.doesNotMatch(inlineRule[1], /text-decoration\s*:\s*none\s*;/, '.about-inline-link must not remove default underline');
 
   assert.match(
     landingMobileCss,
     /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.about-mail-btn\s*\{[^}]*min-height\s*:\s*40px\s*;/,
-    'landing-mobile.css must enforce min-height: 40px on .about-mail-btn for mobile viewports'
+    'page-shell.css must enforce min-height: 40px on .about-mail-btn for mobile viewports'
   );
 
   const socialBlock = /<div class="about-social-row">([\s\S]*?)<\/div>/.exec(sobreHtml);

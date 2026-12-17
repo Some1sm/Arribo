@@ -254,8 +254,8 @@ const { __STRINGS: STRINGS, ArriboI18n, TransitMap } = sandbox;
     assert.equal(el.getAttribute('aria-label'), m.options.title, 'aria-label must match localized title');
   }
 
-  // Visual dot sizes preserved via CSS classes in map-popups.css
-  const mapPopupsCss = fl.read('public/css/components/map-popups.css');
+  // Visual dot sizes preserved via CSS classes in map-markers.css
+  const mapPopupsCss = fl.read('public/css/components/map-markers.css');
   assert.ok(map.stopMarkers[0].options.icon.html.includes('class="stop-marker-dot"'), 'regular stop uses .stop-marker-dot class');
   assert.ok(/\.stop-marker-dot\s*\{[^}]*width:\s*14px;/.test(mapPopupsCss), 'regular stop visual dot stays 14px in CSS');
   assert.ok(map.stopMarkers[1].options.icon.html.includes('class="stop-marker-dot target"'), 'target stop uses .stop-marker-dot.target class');

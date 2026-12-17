@@ -1015,11 +1015,11 @@ async function testFlow7HubConnections() {
   assert.equal(toggleBtn.getAttribute('aria-label'), 'modal.hubToggleExpand', 'hub toggle restores aria-label to modal.hubShowMore when collapsed');
   assert.equal(countSpan.hidden, false, 'hub toggle shows count span again when collapsed');
 
-  // Verify i18n key parity for modal.hubShowMore and modal.hubShowLess across ca, es, en
-  for (const localeFile of ['public/js/i18n/ca.js', 'public/js/i18n/es.js', 'public/js/i18n/en.js']) {
+  // Verify i18n key parity for modal.hubToggleExpand and modal.hubToggleCollapse across ca, es, en
+  for (const localeFile of ['ca', 'es', 'en'].map(l => fl.I18N_NAMESPACE_FILE('main', l))) {
     const src = fl.read(localeFile);
-    assert.match(src, /'modal\.hubShowMore'\s*:\s*'[^']*\{count\}[^']*'/, `${localeFile} defines modal.hubShowMore with {count}`);
-    assert.match(src, /'modal\.hubShowLess'\s*:\s*'[^']+'/, `${localeFile} defines non-empty modal.hubShowLess`);
+    assert.match(src, /'modal\.hubToggleExpand'\s*:\s*['"][^'"]*\{count\}[^'"]*['"]/, `${localeFile} defines modal.hubToggleExpand with {count}`);
+    assert.match(src, /'modal\.hubToggleCollapse'\s*:\s*['"][^'"]+['"]/, `${localeFile} defines non-empty modal.hubToggleCollapse`);
   }
 
   console.log('  ✓ Flow 7 (loadModalHubConnections): closeStopModal abort, invalid-coords cancel, latest-only render, and accessible overflow toggle pass');
