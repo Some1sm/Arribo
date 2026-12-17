@@ -17,6 +17,10 @@ const MATARO_ZONES = [
 ];
 
 const CANONICAL_BUS_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; margin-right:3px; display:inline-block;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
+const NETWORK_MAP_FILTER_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+  ? new Intl.Collator(undefined, { numeric: true })
+  : null;
+const NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS = 120;
 
 class TransitApp {
   constructor() {
@@ -1393,11 +1397,103 @@ class TransitApp {
     const ops = Array.isArray(this.availableOperators)
       ? this.availableOperators.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
       : [];
+    const seen = new Set(ops.map(o => o.id));
     for (const l of this.availableLines || []) {
       const id = l.agencyId || 'mataro';
-      if (!ops.some(o => o.id === id)) ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      if (!seen.has(id)) {
+        seen.add(id);
+        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      }
     }
     return ops;
+  }
+
+  /** Invalidates the cached network-map filter modal catalog index. */
+  invalidateNetworkMapFilterCatalog() {
+    this._networkMapFilterCatalog = null;
+  }
+
+  /**
+   * Returns a cached, deduplicated, and pre-sorted catalog index for the
+   * network-map filter modal. Rebuilds automatically when catalog array
+   * references change or after invalidateNetworkMapFilterCatalog().
+   */
+  getNetworkMapFilterCatalog() {
+    const availableLines = this.availableLines;
+    const catalogAllLines = this.catalogAllLines;
+    const availableOperators = this.availableOperators;
+    const cached = this._networkMapFilterCatalog;
+    if (
+      cached
+      && cached.availableLines === availableLines
+      && cached.catalogAllLines === catalogAllLines
+      && cached.availableOperators === availableOperators
+    ) {
+      return cached;
+    }
+
+    const opMap = new Map();
+    for (const o of this.catalogOperators()) {
+      if (o?.id && !opMap.has(o.id)) opMap.set(o.id, o.shortName || o.name || o.id);
+    }
+
+    const lines = [];
+    const seenKeys = new Set();
+    const sources = [availableLines, catalogAllLines];
+    for (let s = 0; s < sources.length; s++) {
+      const list = sources[s];
+      if (!Array.isArray(list)) continue;
+      for (let i = 0; i < list.length; i++) {
+        const l = list[i];
+        if (!l) continue;
+        const agencyId = String(l.agencyId || 'mataro');
+        if (!opMap.has(agencyId)) opMap.set(agencyId, String(l.agency || agencyId));
+        const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
+        if (!code) continue;
+        const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const name = String(l.name || '');
+        const agency = String(l.agency || opMap.get(agencyId) || agencyId);
+        lines.push({
+          key,
+          code,
+          name,
+          agency,
+          codeLower: code.toLowerCase(),
+          nameLower: name.toLowerCase(),
+          agencyLower: agency.toLowerCase(),
+          keyLower: key.toLowerCase()
+        });
+      }
+    }
+
+    const ops = Array.from(opMap.entries(), ([id, name]) => ({
+      id,
+      name,
+      idLower: id.toLowerCase(),
+      nameLower: name.toLowerCase()
+    }));
+
+    if (NETWORK_MAP_FILTER_COLLATOR) {
+      lines.sort((a, b) => NETWORK_MAP_FILTER_COLLATOR.compare(a.code, b.code));
+    } else {
+      lines.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+    }
+
+    const version = (this._networkMapFilterCatalogVersion || 0) + 1;
+    this._networkMapFilterCatalogVersion = version;
+    const index = {
+      version,
+      availableLines,
+      catalogAllLines,
+      availableOperators,
+      ops,
+      lines,
+      lineKeys: seenKeys
+    };
+    this._networkMapFilterCatalog = index;
+    return index;
   }
 
   /** Lines grouped under their operator, operators in catalog order, empty groups dropped. */
@@ -1514,12 +1610,17 @@ class TransitApp {
 
   /** Runs whenever the catalog changes: line colours and the landing filter dock. */
   applyCatalog() {
+    this.invalidateNetworkMapFilterCatalog();
     this.renderLandingHeader();
     window.TransitUtils?.applyLineColors?.(this.catalogAllLines || this.availableLines || []);
     this.networkMap?.setTrainCatalog?.(this.catalogAllLines || []);
     this.renderLandingFilterTabs();
     this.renderPickerFilterTabs();
     this.loadNetworkRailRoutes();
+    const filterMenu = typeof document !== 'undefined' ? document.getElementById('network-map-filter-menu') : null;
+    if (filterMenu && !filterMenu.hidden) {
+      this.renderNetworkMapFilterBody();
+    }
   }
 
   /**
@@ -8244,6 +8345,111 @@ class TransitApp {
     }
   }
 
+  _cancelNetworkMapFilterSearchTimer() {
+    if (this._networkMapFilterSearchTimer) {
+      clearTimeout(this._networkMapFilterSearchTimer);
+      this._networkMapFilterSearchTimer = null;
+    }
+  }
+
+  _scheduleNetworkMapFilterSearch() {
+    this._cancelNetworkMapFilterSearchTimer();
+    this._networkMapFilterSearchTimer = setTimeout(() => {
+      this._networkMapFilterSearchTimer = null;
+      const menu = document.getElementById('network-map-filter-menu');
+      if (menu && menu.hidden) return;
+      this.renderNetworkMapFilterBody();
+    }, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS);
+  }
+
+  updateNetworkMapFilterHeader(stateArg, btnArg, countArg, resetArg) {
+    const state = stateArg || this.networkMapUserFilter || this.readNetworkMapFilter();
+    const btn = btnArg || document.getElementById('network-map-filter-btn');
+    const countEl = countArg || document.getElementById('network-map-filter-count');
+    const resetBtn = resetArg || document.getElementById('network-map-filter-reset');
+    const activeCount = state.hiddenModes.size + state.hiddenOps.size + state.onlyLines.size;
+    btn?.classList?.toggle('active', activeCount > 0);
+    if (countEl) {
+      countEl.textContent = String(activeCount);
+      countEl.hidden = activeCount === 0;
+    }
+    if (resetBtn) resetBtn.hidden = activeCount === 0;
+  }
+
+  /**
+   * Syncs existing filter modal checkboxes and chip classes in place when the
+   * search query, catalog version, and language are unchanged. Returns true if
+   * synced in place, or false when a full body rebuild is required.
+   */
+  syncNetworkMapFilterCheckboxes(stateArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
+    const modesEl = modesArg || document.getElementById('network-map-filter-modes');
+    const opsEl = opsArg || document.getElementById('network-map-filter-ops');
+    const linesEl = linesArg || document.getElementById('network-map-filter-lines');
+    const modesSec = modesSecArg || document.getElementById('network-map-filter-modes-section');
+    const opsSec = opsSecArg || document.getElementById('network-map-filter-ops-section');
+    const linesSec = linesSecArg || document.getElementById('network-map-filter-lines-section');
+    const emptyEl = emptyArg || document.getElementById('network-map-filter-empty');
+    const searchInput = searchArg || document.getElementById('network-map-filter-search');
+    if (!modesEl || !opsEl || !linesEl) return false;
+
+    const rendered = this._networkMapFilterRendered;
+    if (!rendered) return false;
+
+    const catalog = this.getNetworkMapFilterCatalog();
+    const q = String(searchInput?.value || '').trim().toLowerCase();
+    const lang = window.ArriboI18n?.lang || '';
+    if (rendered.query !== q || rendered.catalogVersion !== catalog.version || rendered.lang !== lang) {
+      return false;
+    }
+    if (!modesEl.hasChildNodes() && !modesSec?.hidden) return false;
+
+    const state = stateArg || this.networkMapUserFilter || this.readNetworkMapFilter();
+    for (const key of state.onlyLines) {
+      if (catalog.lineKeys.has(key) && !rendered.lineKeys.has(key) && rendered.lineKeys.size < 30) {
+        return false;
+      }
+    }
+
+    const modeInputs = modesEl.querySelectorAll?.('input[data-filter-kind="mode"]') || [];
+    for (let i = 0; i < modeInputs.length; i++) {
+      const input = modeInputs[i];
+      const checked = !state.hiddenModes.has(input.dataset?.filterVal);
+      input.checked = checked;
+      input.closest?.('.network-map-filter-chip')?.classList?.toggle('is-checked', checked);
+    }
+
+    const opInputs = opsEl.querySelectorAll?.('input[data-filter-kind="op"]') || [];
+    for (let i = 0; i < opInputs.length; i++) {
+      const input = opInputs[i];
+      input.checked = !state.hiddenOps.has(input.dataset?.filterVal);
+    }
+
+    const lineInputs = linesEl.querySelectorAll?.('input[data-filter-kind="line"]') || [];
+    for (let i = 0; i < lineInputs.length; i++) {
+      const input = lineInputs[i];
+      const val = input.dataset?.filterVal;
+      const checked = state.onlyLines.has(val);
+      if (!q && !checked) {
+        const row = input.closest?.('.network-map-filter-row') || input.parentElement;
+        row?.remove?.();
+        rendered.lineKeys.delete(val);
+      } else {
+        input.checked = checked;
+      }
+    }
+
+    if (!q && state.onlyLines.size === 0) {
+      rendered.lineKeys.clear();
+      if (linesEl.hasChildNodes?.()) linesEl.innerHTML = '';
+      if (linesSec) linesSec.hidden = true;
+    }
+
+    if (emptyEl && modesSec && opsSec && linesSec) {
+      emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);
+    }
+    return true;
+  }
+
   renderNetworkMapFilter() {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const wrap = document.getElementById('network-map-filter-wrap');
@@ -8267,13 +8473,7 @@ class TransitApp {
       this.networkMapUserFilter = this.readNetworkMapFilter();
     }
     const state = this.networkMapUserFilter;
-    const activeCount = state.hiddenModes.size + state.hiddenOps.size + state.onlyLines.size;
-    btn.classList.toggle('active', activeCount > 0);
-    if (countEl) {
-      countEl.textContent = String(activeCount);
-      countEl.hidden = activeCount === 0;
-    }
-    if (resetBtn) resetBtn.hidden = activeCount === 0;
+    this.updateNetworkMapFilterHeader(state, btn, countEl, resetBtn);
 
     if (!wrap.dataset.bound) {
       wrap.dataset.bound = '1';
@@ -8285,17 +8485,19 @@ class TransitApp {
       closeBtn?.addEventListener('click', () => this.closeNetworkMapFilter());
       backdrop?.addEventListener('click', () => this.closeNetworkMapFilter());
       resetBtn?.addEventListener('click', () => {
-        state.hiddenModes.clear();
-        state.hiddenOps.clear();
-        state.onlyLines.clear();
+        const currentState = this.networkMapUserFilter || state;
+        this._cancelNetworkMapFilterSearchTimer();
+        currentState.hiddenModes.clear();
+        currentState.hiddenOps.clear();
+        currentState.onlyLines.clear();
         if (searchInput) searchInput.value = '';
-        this.saveNetworkMapFilter(state);
-        this.networkMap?.setUserFilter?.(state);
+        this.saveNetworkMapFilter(currentState);
+        this.networkMap?.setUserFilter?.(currentState);
         this.updateNetworkMapBadge();
         this.renderNetworkMapFilter();
       });
       searchInput?.addEventListener('input', () => {
-        this.renderNetworkMapFilterBody();
+        this._scheduleNetworkMapFilterSearch();
       });
       menu.addEventListener('click', (e) => e.stopPropagation());
       const handleFilterChange = (e) => {
@@ -8304,27 +8506,35 @@ class TransitApp {
         const kind = input.dataset.filterKind;
         const val = input.dataset.filterVal;
         if (!val) return;
+        const currentState = this.networkMapUserFilter || state;
         if (kind === 'mode') {
-          if (input.checked) state.hiddenModes.delete(val);
-          else state.hiddenModes.add(val);
+          if (input.checked) currentState.hiddenModes.delete(val);
+          else currentState.hiddenModes.add(val);
         } else if (kind === 'op') {
-          if (input.checked) state.hiddenOps.delete(val);
-          else state.hiddenOps.add(val);
+          if (input.checked) currentState.hiddenOps.delete(val);
+          else currentState.hiddenOps.add(val);
         } else if (kind === 'line') {
-          if (input.checked) state.onlyLines.add(val);
-          else state.onlyLines.delete(val);
+          if (input.checked) currentState.onlyLines.add(val);
+          else currentState.onlyLines.delete(val);
         }
-        this.saveNetworkMapFilter(state);
-        this.networkMap?.setUserFilter?.(state);
+        this.saveNetworkMapFilter(currentState);
+        this.networkMap?.setUserFilter?.(currentState);
         this.updateNetworkMapBadge();
-        this.renderNetworkMapFilter();
+        this.updateNetworkMapFilterHeader(currentState, btn, countEl, resetBtn);
+        if (!this.syncNetworkMapFilterCheckboxes(currentState, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput)) {
+          this.renderNetworkMapFilterBody(undefined, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+        }
       };
       modesEl.addEventListener('change', handleFilterChange);
       opsEl.addEventListener('change', handleFilterChange);
       linesEl.addEventListener('change', handleFilterChange);
     }
 
-    if (!menu.hidden || !modesEl.hasChildNodes()) {
+    if (!menu.hidden) {
+      if (!this.syncNetworkMapFilterCheckboxes(state, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput)) {
+        this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+      }
+    } else if (!modesEl.hasChildNodes()) {
       this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
     }
   }
@@ -8343,6 +8553,7 @@ class TransitApp {
     if (backdrop) backdrop.hidden = false;
     document.body?.classList?.add('network-map-filter-open');
     btn?.setAttribute?.('aria-expanded', 'true');
+    this._cancelNetworkMapFilterSearchTimer();
     this.renderNetworkMapFilterBody();
     this._openModalBackdrop(modalTarget, searchInput, {
       onClose: () => this.closeNetworkMapFilter(),
@@ -8352,6 +8563,7 @@ class TransitApp {
   }
 
   closeNetworkMapFilter(opts = {}) {
+    this._cancelNetworkMapFilterSearchTimer();
     const modal = document.getElementById('network-map-filter-modal');
     const menu = document.getElementById('network-map-filter-menu');
     const backdrop = document.getElementById('network-map-filter-backdrop');
@@ -8377,6 +8589,7 @@ class TransitApp {
   }
 
   renderNetworkMapFilterBody(tArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
+    this._cancelNetworkMapFilterSearchTimer();
     const t = tArg || ((k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k));
     const modesEl = modesArg || document.getElementById('network-map-filter-modes');
     const opsEl = opsArg || document.getElementById('network-map-filter-ops');
@@ -8390,6 +8603,7 @@ class TransitApp {
 
     const state = this.networkMapUserFilter || this.readNetworkMapFilter();
     const q = String(searchInput?.value || '').trim().toLowerCase();
+    const catalog = this.getNetworkMapFilterCatalog();
 
     const modeDefs = [
       { id: 'bus', label: t('netMap.modeBus', null, 'Bus') },
@@ -8405,17 +8619,9 @@ class TransitApp {
         `<span>${this.esc(m.label)}</span></label>`;
     }).join('');
 
-    const opMap = new Map();
-    for (const o of this.catalogOperators()) {
-      if (o?.id && !opMap.has(o.id)) opMap.set(o.id, o.shortName || o.name || o.id);
-    }
-    for (const l of [...(this.availableLines || []), ...(this.catalogAllLines || [])]) {
-      const id = String(l?.agencyId || 'mataro');
-      if (!opMap.has(id)) opMap.set(id, String(l?.agency || id));
-    }
-    const opsList = Array.from(opMap.entries())
-      .map(([id, name]) => ({ id, name }))
-      .filter(o => !q || o.name.toLowerCase().includes(q) || o.id.toLowerCase().includes(q));
+    const opsList = q
+      ? catalog.ops.filter(o => o.nameLower.includes(q) || o.idLower.includes(q))
+      : catalog.ops;
     opsSec.hidden = opsList.length === 0;
     opsEl.innerHTML = opsList.map(o => {
       const checked = !state.hiddenOps.has(o.id);
@@ -8424,41 +8630,41 @@ class TransitApp {
         `<span class="network-map-filter-row-name">${this.esc(o.name)}</span></label>`;
     }).join('');
 
-    const allLines = [];
-    const seenKeys = new Set();
-    for (const l of [...(this.availableLines || []), ...(this.catalogAllLines || [])]) {
-      if (!l) continue;
-      const agencyId = String(l.agencyId || 'mataro');
-      const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
-      if (!code) continue;
-      const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      allLines.push({
-        key,
-        code,
-        name: String(l.name || ''),
-        agency: String(l.agency || opMap.get(agencyId) || agencyId)
-      });
-    }
     const showLines = Boolean(q) || state.onlyLines.size > 0;
-    const matchedLines = showLines
-      ? allLines.filter(l => {
-          if (state.onlyLines.has(l.key)) return true;
-          if (!q) return false;
-          return l.code.toLowerCase().includes(q) ||
-            l.name.toLowerCase().includes(q) ||
-            l.agency.toLowerCase().includes(q) ||
-            l.key.toLowerCase().includes(q);
-        })
-      : [];
-    matchedLines.sort((a, b) => {
-      const aSel = state.onlyLines.has(a.key) ? 0 : 1;
-      const bSel = state.onlyLines.has(b.key) ? 0 : 1;
-      if (aSel !== bSel) return aSel - bSel;
-      return a.code.localeCompare(b.code, undefined, { numeric: true });
-    });
-    const visibleLines = matchedLines.slice(0, 30);
+    const selectedLines = [];
+    const matchedUnselected = [];
+    if (showLines) {
+      const hasOnlyLines = state.onlyLines.size > 0;
+      const needUnselected = Boolean(q);
+      const onlyLinesTarget = Math.min(state.onlyLines.size, 30);
+      for (let i = 0; i < catalog.lines.length; i++) {
+        const l = catalog.lines[i];
+        if (hasOnlyLines && state.onlyLines.has(l.key)) {
+          if (selectedLines.length < 30) {
+            selectedLines.push(l);
+            if (selectedLines.length === 30) break;
+            if (!needUnselected && selectedLines.length === onlyLinesTarget) break;
+          }
+          continue;
+        }
+        if (needUnselected && selectedLines.length + matchedUnselected.length < 30) {
+          if (
+            l.codeLower.includes(q)
+            || l.nameLower.includes(q)
+            || l.agencyLower.includes(q)
+            || l.keyLower.includes(q)
+          ) {
+            matchedUnselected.push(l);
+            if (!hasOnlyLines && matchedUnselected.length === 30) break;
+          }
+        } else if (!hasOnlyLines || selectedLines.length >= onlyLinesTarget) {
+          if (!needUnselected || selectedLines.length + matchedUnselected.length >= 30) break;
+        }
+      }
+    }
+    const visibleLines = selectedLines.length >= 30
+      ? selectedLines
+      : selectedLines.concat(matchedUnselected.slice(0, 30 - selectedLines.length));
     linesSec.hidden = !showLines || visibleLines.length === 0;
     linesEl.innerHTML = visibleLines.map(l => {
       const checked = state.onlyLines.has(l.key);
@@ -8467,6 +8673,13 @@ class TransitApp {
         `<span class="network-map-filter-line-code">${this.esc(l.code)}</span>` +
         `<span class="network-map-filter-row-name">${this.esc(l.name || l.agency)}</span></label>`;
     }).join('');
+
+    this._networkMapFilterRendered = {
+      query: q,
+      catalogVersion: catalog.version,
+      lang: window.ArriboI18n?.lang || '',
+      lineKeys: new Set(visibleLines.map(l => l.key))
+    };
 
     if (emptyEl) {
       emptyEl.hidden = !(modesSec.hidden && opsSec.hidden && linesSec.hidden);
