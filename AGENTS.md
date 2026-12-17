@@ -599,11 +599,13 @@ Inside the Nix dev shell ([flake.nix](flake.nix) / [.envrc](.envrc) via `nix-dir
 ```bash
 # Go, in app/ (golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):
 #   gofmt -l . (no output), go vet ./..., CGO_ENABLED=0 go test -count=1 ./...,
-#   CGO_ENABLED=1 go test -race -count=1 ./..., go build
+#   CGO_ENABLED=1 go test -race -count=1 ./...,
+#   CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
 npm run test:syntax
 npm run lint
 npm test
 node scripts/docs_check.js
+DOCKER_BUILDKIT=1 docker build --tag arribo:ci .
 ```
 
 The Node runner discovers test/*.js (browser code, scripts, the TLS chain) with isolated

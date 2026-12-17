@@ -49,6 +49,11 @@ jobs:
           CGO_ENABLED: "0"
         run: go test -v -count=1
 
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
+
   go-race:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -100,3 +105,13 @@ jobs:
 
       - name: Docs check
         run: node scripts/docs_check.js
+
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build Docker image
+        run: DOCKER_BUILDKIT=1 docker build --tag arribo:ci .
