@@ -26,11 +26,12 @@ import (
 const (
 	renfeFlotaURL        = "https://tiempo-real.renfe.com/renfe-visor/flota.json"
 	renfeFlotaLDURL      = "https://tiempo-real.largorecorrido.renfe.com/renfe-visor/flotaLD.json"
-	renfeMapEvery        = 30 * time.Second
 	renfeMapMaxAge       = 3 * time.Minute
 	renfeMapSourceTag    = "renfe_visor_unofficial"
 	renfeCataloniaNucleo = "50"
 )
+
+var renfeMapEvery = 30 * time.Second
 
 func renfeMapEnabled() bool {
 	return os.Getenv("ARRIBO_RENFE_MAP") == "1"

@@ -23,9 +23,10 @@ import (
 
 const (
 	fgcGeotrenURL    = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/posicionament-dels-trens/records?limit=100"
-	fgcGeotrenEvery  = 3 * time.Minute
 	fgcGeotrenMaxAge = 7 * time.Minute
 )
+
+var fgcGeotrenEvery = 3 * time.Minute
 
 var reFgcNextStop = regexp.MustCompile(`"parada"\s*:\s*"([^"]+)"`)
 

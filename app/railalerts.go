@@ -17,7 +17,7 @@ import (
 // railAlertEvery is how often the alerts feeds are fetched. FGC allows
 // 5,000 anonymous requests a day; positions and trip updates use 3,840 and
 // this adds 288.
-const railAlertEvery = 5 * time.Minute
+var railAlertEvery = 5 * time.Minute
 
 type railAlertStop struct{ ID, Name string }
 

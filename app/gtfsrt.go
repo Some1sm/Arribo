@@ -1012,16 +1012,18 @@ func jsonAlert(a *Alert) map[string]any {
 	return m
 }
 
+var gtfsRtCLIBackoffCfg = upstreamBackoffConfig{
+	Base: 1 * time.Second,
+	Min:  500 * time.Millisecond,
+	Max:  15 * time.Second,
+}
+
 func readInputBytes(target string) ([]byte, error) {
 	const maxBody = 32 * 1024 * 1024
 	var rc io.ReadCloser
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
 		backoffKey := "gtfsrt_cli:" + upstreamHostKey(target)
-		cfg := upstreamBackoffConfig{
-			Base: 1 * time.Second,
-			Min:  500 * time.Millisecond,
-			Max:  15 * time.Second,
-		}
+		cfg := gtfsRtCLIBackoffCfg
 		const maxAttempts = 3
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			if err := upstreamGuard.waitCooldown(context.Background(), backoffKey); err != nil {

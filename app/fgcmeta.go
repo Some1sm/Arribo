@@ -33,9 +33,10 @@ const (
 )
 
 var (
-	fgcRidershipBaseURL = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/demanda-mensual-per-estacio-2019-2024/records?limit=100"
-	fgcAccessBaseURL    = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/accesibilidad-itinerarios/records?limit=1"
-	fgcMetaBackoffCfg   = upstreamBackoffConfig{
+	fgcRidershipBaseURL      = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/demanda-mensual-per-estacio-2019-2024/records?limit=100"
+	fgcAccessBaseURL         = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/accesibilidad-itinerarios/records?limit=1"
+	fgcRidershipRefreshEvery = 24 * time.Hour
+	fgcMetaBackoffCfg        = upstreamBackoffConfig{
 		Base: 15 * time.Second,
 		Min:  5 * time.Second,
 		Max:  rtMaxBackoff,
@@ -192,7 +193,7 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 			})
 		}
 		safeRefresh()
-		tk := time.NewTicker(24 * time.Hour)
+		tk := time.NewTicker(fgcRidershipRefreshEvery)
 		defer tk.Stop()
 		for {
 			select {
