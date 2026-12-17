@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -695,5 +699,198 @@ func TestHTrafficDisruptionsVehiclesTrailStatsAndTermometre(t *testing.T) {
 	termRealObj := decodeObj(t, recTermReal.Body.Bytes())
 	if termRealObj.Get("termometre").(*Obj).Get("grade") != "B" || termRealObj.Get("summary").(*Obj).Get("totalVisits") != 42.0 {
 		t.Errorf("unexpected real termometre payload: %s", recTermReal.Body.String())
+	}
+}
+
+// ---------------------------------------------------------------- hPlan & geocodeEndpoint offline tests
+
+func TestGeocodeEndpointBranchesOffline(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+	upstreamGuard.recordSuccess(photonKey)
+	resetStreetGeocoder(t, streetGeocoder)
+
+	// Nominatim httptest server for Catalonia-wide fallback.
+	nomHits := 0
+	nomSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nomHits++
+		q := r.URL.Query().Get("q")
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(q, "Girona") {
+			_, _ = w.Write([]byte(`[{"lat":"41.9794","lon":"2.8214","name":"Estació de Girona","display_name":"Estació de Girona, Girona","address":{"city":"Girona"}}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer nomSrv.Close()
+	resetGeocodeState(t, nomSrv.URL)
+
+	// Stub Photon transport for local street search.
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query().Get("q")
+		body := `{"features":[]}`
+		if strings.Contains(q, "La Riera") {
+			body = `{"features":[{"properties":{"name":"La Riera","city":"Mataró","osm_id":777},"geometry":{"coordinates":[2.4445,41.5390]}}]}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewBufferString(body)),
+		}, nil
+	})
+
+	s := newOfflineAPITestServer(t, nil)
+
+	// 1. Non-string and all-digits pass through unchanged.
+	objIn := O("lat", 41.54, "lon", 2.44)
+	if got := s.geocodeEndpoint(context.Background(), objIn); got != objIn {
+		t.Fatalf("non-string geocodeEndpoint = %v, want passthrough", got)
+	}
+	if got := s.geocodeEndpoint(context.Background(), "1042"); got != "1042" {
+		t.Fatalf("all-digits geocodeEndpoint = %v, want \"1042\"", got)
+	}
+
+	// 2. Canonical Mataró stop name resolution via resolveStopName.
+	s.w.mu.Lock()
+	var sampleStopName string
+	for _, st := range s.allStops() {
+		if n := jsString(st.Get("name")); n != "" {
+			sampleStopName = n
+			break
+		}
+	}
+	s.w.mu.Unlock()
+	if sampleStopName == "" {
+		t.Fatal("expected at least one stop name in Mataró tracker")
+	}
+	s.w.mu.Lock()
+	gotCanonical := s.geocodeEndpoint(context.Background(), strings.ToLower(sampleStopName))
+	s.w.mu.Unlock()
+	if gotCanonical != sampleStopName {
+		t.Fatalf("canonical stop resolution = %v, want %q", gotCanonical, sampleStopName)
+	}
+
+	// 3. Local street search hit via stubbed Photon transport.
+	s.w.mu.Lock()
+	gotStreet := s.geocodeEndpoint(context.Background(), "La Riera 55")
+	s.w.mu.Unlock()
+	streetObj, ok := gotStreet.(*Obj)
+	if !ok || streetObj.Str("name") != "La Riera" || streetObj.Num("lat") == 0 {
+		t.Fatalf("street geocodeEndpoint = %v, want *Obj for La Riera", gotStreet)
+	}
+
+	// 4. Catalonia-wide Nominatim fallback (with nil baseCtx to cover nil-ctx guard).
+	s.w.mu.Lock()
+	gotCat := s.geocodeEndpoint(nil, "Estació de Girona")
+	s.w.mu.Unlock()
+	catObj, ok := gotCat.(*Obj)
+	if !ok || catObj.Str("name") != "Estació de Girona" || catObj.Num("lat") != 41.9794 {
+		t.Fatalf("Catalonia fallback = %v, want Estació de Girona *Obj", gotCat)
+	}
+	if nomHits == 0 {
+		t.Fatal("expected Nominatim httptest server to be called")
+	}
+
+	// 5. Unresolved query falls back to returning original string.
+	s.w.mu.Lock()
+	gotUnresolved := s.geocodeEndpoint(context.Background(), "LlocInexistentXYZ")
+	s.w.mu.Unlock()
+	if gotUnresolved != "LlocInexistentXYZ" {
+		t.Fatalf("unresolved geocodeEndpoint = %v, want original string", gotUnresolved)
+	}
+}
+
+func TestHPlanValidationLazyGraphAndRailOnlyFallbackOffline(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+	upstreamGuard.recordSuccess(photonKey)
+	resetStreetGeocoder(t, streetGeocoder)
+
+	// Empty Nominatim + Photon stubs so no live network call can happen.
+	nomSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer nomSrv.Close()
+	resetGeocodeState(t, nomSrv.URL)
+
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"features":[]}`)),
+		}, nil
+	})
+
+	railStubFound := false
+	s := newOfflineAPITestServer(t, func(op string, args any, timeoutMs float64) (any, error) {
+		if op == "planRail" {
+			return O("itineraries", []any{}, "originFound", railStubFound, "destFound", railStubFound), nil
+		}
+		return O("itineraries", []any{}), nil
+	})
+
+	// 1. Validation failures -> HTTP 400.
+	badQueries := []struct {
+		name  string
+		query string
+	}{
+		{"invalid_preference", "from=A&to=B&preference=teleport"},
+		{"empty_walking_speed", "from=A&to=B&walkingSpeed="},
+		{"out_of_range_walking_speed", "from=A&to=B&walkingSpeed=500"},
+		{"mismatched_from_lat_only", "from=A&to=B&fromLat=41.54"},
+		{"mismatched_to_lon_only", "from=A&to=B&toLon=2.44"},
+		{"invalid_departure_date", "from=A&to=B&departureDate=2026-99-99"},
+		{"invalid_departure_time", "from=A&to=B&departureTime=99:99"},
+		{"missing_from", "to=B"},
+		{"missing_to", "from=A"},
+	}
+	for _, tc := range badQueries {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := serveReq(s, http.MethodGet, "/api/plan?"+tc.query, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s: status = %d, want 400; body=%s", tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	// 2. Lazy graph initialization in attachMataroCoords + Mataró stop name resolution.
+	s.w.mu.Lock()
+	if s.router == nil {
+		s.router = newTransitRouter(s.w.tracker)
+	}
+	var stopName string
+	for _, st := range s.allStops() {
+		if n := jsString(st.Get("name")); n != "" {
+			stopName = n
+			break
+		}
+	}
+	s.router.isBuilt = false
+	s.w.mu.Unlock()
+
+	recLazy := serveReq(s, http.MethodGet, "/api/plan?from="+url.QueryEscape(stopName)+"&to=EstacioInexistent&departureDate=2026-10-06&departureTime=10:00", nil)
+	if recLazy.Code != http.StatusOK {
+		t.Fatalf("lazy graph /api/plan status = %d, want 200; body=%s", recLazy.Code, recLazy.Body.String())
+	}
+	s.w.mu.Lock()
+	built := s.router.isBuilt
+	s.w.mu.Unlock()
+	if !built {
+		t.Fatal("expected hPlan attachMataroCoords to lazily build router graph")
+	}
+
+	// 3. Rail-only fallback: Mataró bus planner fails (unknown stops), but rail planner reports railEndsFound=true.
+	railStubFound = true
+	recRailOnly := serveReq(s, http.MethodGet, "/api/plan?from=Girona&to=Tarragona&departureDate=2026-10-06&departureTime=10:00", nil)
+	if recRailOnly.Code != http.StatusOK {
+		t.Fatalf("rail-only fallback status = %d, want 200; body=%s", recRailOnly.Code, recRailOnly.Body.String())
+	}
+	body := decodeObj(t, recRailOnly.Body.Bytes())
+	if !truthy(body.Get("success")) {
+		t.Fatalf("expected rail-only fallback success=true, got %s", recRailOnly.Body.String())
+	}
+	if !body.IsUndef("error") {
+		t.Fatalf("expected rail-only fallback to clear error field, got %v", body.Get("error"))
 	}
 }

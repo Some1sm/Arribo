@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -230,5 +234,422 @@ func TestPedestrianRouterLRUCacheBounds(t *testing.T) {
 	}
 	if _, ok := pr.cache["k-005"]; ok {
 		t.Fatal("expected stale key k-005 to be evicted after k-004 was refreshed")
+	}
+}
+
+func stubDefaultTransport(t *testing.T, fn roundTripFunc) {
+	t.Helper()
+	orig := defaultHTTPClient.Transport
+	defaultHTTPClient.Transport = fn
+	t.Cleanup(func() {
+		defaultHTTPClient.Transport = orig
+	})
+}
+
+func resetStreetGeocoder(t *testing.T, g *streetGeocoderT) {
+	t.Helper()
+	g.mu.Lock()
+	origCache := g.cache
+	origOrder := g.order
+	origCatalog := g.stopsCatalog
+	origCatalogSet := g.catalogSet
+	g.cache = map[string]*geocodeEntry{}
+	g.order = nil
+	g.stopsCatalog = nil
+	g.catalogSet = false
+	g.mu.Unlock()
+	t.Cleanup(func() {
+		g.mu.Lock()
+		g.cache = origCache
+		g.order = origOrder
+		g.stopsCatalog = origCatalog
+		g.catalogSet = origCatalogSet
+		g.mu.Unlock()
+	})
+}
+
+func TestPedestrianRouterFetchRouteValidationAndErrors(t *testing.T) {
+	from := []float64{41.5400, 2.4400}
+	to := []float64{41.5430, 2.4440}
+
+	// 1. Invalid ORS URL scheme (and nil context).
+	prBadURL := &pedestrianRouter{url: "ftp://ors.invalid", timeout: time.Second}
+	if _, err := prBadURL.fetchRoute(nil, from, to); err == nil || !strings.Contains(err.Error(), "Invalid ORS URL") {
+		t.Fatalf("invalid URL err = %v, want Invalid ORS URL", err)
+	}
+
+	// 2. Upstream cooldown guard short-circuits before making any HTTP call.
+	cooldownHost := "ors-cooldown.test"
+	cooldownKey := "ors:" + cooldownHost
+	upstreamGuard.recordResponse(cooldownKey, &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}}, upstreamBackoffConfig{
+		Base: time.Minute, Min: time.Minute, Max: time.Minute,
+	})
+	t.Cleanup(func() { upstreamGuard.recordSuccess(cooldownKey) })
+	prCooldown := &pedestrianRouter{url: "https://" + cooldownHost, timeout: time.Second}
+	if _, err := prCooldown.fetchRoute(context.Background(), from, to); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("cooldown err = %v, want Walking provider unavailable", err)
+	}
+
+	// 3. Invalid GeoJSON / oversized / malformed responses via httptest.NewServer.
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name:    "oversized_body",
+			body:    strings.Repeat("a", 270000),
+			wantErr: "too large",
+		},
+		{
+			name:    "malformed_json",
+			body:    `{not json`,
+			wantErr: "invalid",
+		},
+		{
+			name:    "empty_features",
+			body:    `{"features":[]}`,
+			wantErr: "Invalid walking response",
+		},
+		{
+			name:    "non_linestring_geometry",
+			body:    `{"features":[{"properties":{"summary":{"distance":100,"duration":80}},"geometry":{"type":"Point","coordinates":[[2.44,41.54],[2.444,41.543]]}}]}`,
+			wantErr: "Invalid walking response",
+		},
+		{
+			name:    "single_coord",
+			body:    `{"features":[{"properties":{"summary":{"distance":100,"duration":80}},"geometry":{"type":"LineString","coordinates":[[2.44,41.54]]}}]}`,
+			wantErr: "Invalid walking response",
+		},
+		{
+			name:    "malformed_coord_element",
+			body:    `{"features":[{"properties":{"summary":{"distance":100,"duration":80}},"geometry":{"type":"LineString","coordinates":[["bad",41.54],[2.444,41.543]]}}]}`,
+			wantErr: "Invalid walking response",
+		},
+		{
+			name:    "out_of_range_coord",
+			body:    `{"features":[{"properties":{"summary":{"distance":100,"duration":80}},"geometry":{"type":"LineString","coordinates":[[2.44,95.0],[2.444,41.543]]}}]}`,
+			wantErr: "Invalid walking response",
+		},
+		{
+			name:    "negative_summary_distance",
+			body:    `{"features":[{"properties":{"summary":{"distance":-5,"duration":80}},"geometry":{"type":"LineString","coordinates":[[2.44,41.54],[2.444,41.543]]}}]}`,
+			wantErr: "Invalid walking response",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(srv.URL)) })
+
+			pr := &pedestrianRouter{
+				url:      srv.URL,
+				timeout:  2 * time.Second,
+				maxEntry: 16,
+				cache:    map[string]*walkCacheEntry{},
+				pending:  map[string]*walkFlight{},
+			}
+			_, err := pr.fetchRoute(context.Background(), from, to)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.wantErr)) {
+				t.Fatalf("err = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestPedestrianRouterContextCancelAndInFlightDedup(t *testing.T) {
+	from := []float64{41.5400, 2.4400}
+	to := []float64{41.5430, 2.4440}
+
+	// Pre-canceled context returns ctx.Err() immediately.
+	prIdle := &pedestrianRouter{maxEntry: 16, cache: map[string]*walkCacheEntry{}, pending: map[string]*walkFlight{}}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := prIdle.route(cctx, from, to, 75, &walkBudget{remaining: 1}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-canceled route err = %v, want context.Canceled", err)
+	}
+
+	// In-flight deduplication: second caller waits on pending flight; third caller cancels while waiting.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"features": [{
+				"properties": {"summary": {"distance": 210, "duration": 160}},
+				"geometry": {"type": "LineString", "coordinates": [[2.4400, 41.5400], [2.4440, 41.5430]]}
+			}]
+		}`))
+	}))
+	defer srv.Close()
+	t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(srv.URL)) })
+
+	pr := &pedestrianRouter{
+		url:      srv.URL,
+		timeout:  3 * time.Second,
+		maxEntry: 16,
+		cache:    map[string]*walkCacheEntry{},
+		pending:  map[string]*walkFlight{},
+	}
+
+	var wg sync.WaitGroup
+	var res1, res2 *walkResult
+	var err1, err2 error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res1, err1 = pr.route(context.Background(), from, to, 75, &walkBudget{remaining: 2})
+	}()
+	<-started
+
+	// Joiner that cancels before flight finishes.
+	cancelJoinCtx, cancelJoin := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelJoin()
+	if _, err := pr.route(cancelJoinCtx, from, to, 75, &walkBudget{remaining: 2}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("canceled pending waiter err = %v, want context.DeadlineExceeded", err)
+	}
+
+	// Joiner that waits for the in-flight request to complete.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res2, err2 = pr.route(context.Background(), from, to, 75, &walkBudget{remaining: 2})
+	}()
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if err1 != nil || err2 != nil || res1 == nil || res2 == nil {
+		t.Fatalf("in-flight dedup failed: err1=%v err2=%v res1=%v res2=%v", err1, err2, res1, res2)
+	}
+	if hits.Load() != 1 || res2.approximate || res2.distanceMeters != 210 {
+		t.Fatalf("expected 1 HTTP hit and shared result, hits=%d res2=%+v", hits.Load(), res2)
+	}
+
+	// Context canceled during active HTTP fetch returns context error without caching failure.
+	cancelFetchCtx, cancelFetch := context.WithCancel(context.Background())
+	unblockCancelSrv := make(chan struct{})
+	srvCancel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancelFetch()
+		select {
+		case <-r.Context().Done():
+		case <-unblockCancelSrv:
+		}
+	}))
+	defer func() {
+		close(unblockCancelSrv)
+		srvCancel.Close()
+	}()
+	prCancel := &pedestrianRouter{
+		url:      srvCancel.URL,
+		timeout:  3 * time.Second,
+		maxEntry: 16,
+		cache:    map[string]*walkCacheEntry{},
+		pending:  map[string]*walkFlight{},
+	}
+	if _, err := prCancel.route(cancelFetchCtx, from, to, 75, &walkBudget{remaining: 1}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled in-flight fetch err = %v, want context.Canceled", err)
+	}
+}
+
+func TestStreetGeocoderFindNearestStopAndUTF16Count(t *testing.T) {
+	g := &streetGeocoderT{cache: map[string]*geocodeEntry{}}
+
+	// Empty catalog returns nil.
+	if got := g.findNearestStop(41.5388, 2.4445); got != nil {
+		t.Fatalf("empty catalog findNearestStop = %v, want nil", got)
+	}
+
+	g.setStopsCatalog([]*Obj{
+		O("id", "bad", "name", "Bad Stop", "lat", "not-a-num", "lon", 2.4445),
+		O("id", "far", "name", "Far Stop - 99", "lat", 41.5500, "lon", 2.4550, "directionText", "Nord"),
+		O("id", "near", "name", "Plaça Santa Anna - 104", "latitude", 41.5390, "longitude", 2.4446),
+	})
+
+	nearest := g.findNearestStop(41.5388, 2.4445)
+	if nearest == nil {
+		t.Fatal("expected nearest stop, got nil")
+	}
+	if nearest.Str("id") != "near" || nearest.Str("name") != "Plaça Santa Anna" {
+		t.Fatalf("unexpected nearest stop: %s", string(toJSON(nearest)))
+	}
+	if nearest.Num("walkingMinutes") < 1 {
+		t.Fatalf("walkingMinutes = %v, want >= 1", nearest.Num("walkingMinutes"))
+	}
+
+	// Surrogate pair rune (>= 0x10000) counts as 2 UTF-16 code units.
+	if got := utf16Count("A😀"); got != 3 {
+		t.Fatalf("utf16Count(\"A😀\") = %d, want 3", got)
+	}
+}
+
+func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+
+	g := &streetGeocoderT{cache: map[string]*geocodeEntry{}}
+
+	// 1. Short query guard (< 2 UTF-16 code units) makes no HTTP call.
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("unexpected HTTP call for short query: %s", r.URL.String())
+		return nil, nil
+	})
+	if res := g.searchStreets(" a ", 5, nil); len(res) != 0 {
+		t.Fatalf("short query returned %d results, want 0", len(res))
+	}
+
+	// 2. Cooldown guard returns empty without HTTP call.
+	upstreamGuard.recordResponse(photonKey, &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}, upstreamBackoffConfig{
+		Base: time.Minute, Min: time.Minute, Max: time.Minute,
+	})
+	if res := g.searchStreets("La Riera", 5, nil); len(res) != 0 {
+		t.Fatalf("cooldown query returned %d results, want 0", len(res))
+	}
+	upstreamGuard.recordSuccess(photonKey)
+
+	// 3. Transport error, non-2xx, oversized body, malformed JSON, null root, null feature.
+	errorPayloads := []struct {
+		name   string
+		status int
+		body   string
+		err    error
+	}{
+		{"transport_err", 0, "", errors.New("offline dial blocked")},
+		{"http_502", http.StatusBadGateway, `{"error":"bad gateway"}`, nil},
+		{"oversized", http.StatusOK, strings.Repeat("x", (1<<20)+100), nil},
+		{"malformed_json", http.StatusOK, `{bad`, nil},
+		{"null_root", http.StatusOK, `null`, nil},
+		{"null_feature", http.StatusOK, `{"features":[null]}`, nil},
+	}
+	for _, tc := range errorPayloads {
+		t.Run(tc.name, func(t *testing.T) {
+			upstreamGuard.recordSuccess(photonKey)
+			stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return &http.Response{
+					StatusCode: tc.status,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(tc.body)),
+				}, nil
+			})
+			if res := g.searchStreets("Query "+tc.name, 5, nil); len(res) != 0 {
+				t.Fatalf("%s returned %d results, want 0", tc.name, len(res))
+			}
+		})
+	}
+	upstreamGuard.recordSuccess(photonKey)
+
+	// 4. Full feature parsing, filtering, deduplication, nearest-stop sorting, diacritic cache hit, and limit slicing.
+	var calls atomic.Int32
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		payload := `{
+			"features": [
+				{"geometry": {"coordinates": [2.4445]}},
+				{"properties": {"name": "Too Far Street", "city": "Barcelona"}, "geometry": {"coordinates": [2.1700, 41.3870]}},
+				{"properties": {"name": ""}, "geometry": {"coordinates": [2.4445, 41.5388]}},
+				{"properties": {"name": 12345}, "geometry": {"coordinates": [2.4445, 41.5388]}},
+				{"properties": {"name": "   "}, "geometry": {"coordinates": [2.4445, 41.5388]}},
+				{"properties": {"name": "Carrer Argentona", "city": "Argentona", "osm_id": 101}, "geometry": {"coordinates": [2.4010, 41.5550]}},
+				{"properties": {"street": "Camí de la Geganta", "city": 999}, "geometry": {"coordinates": [2.4490, 41.5440]}},
+				{"properties": {"name": "Camí de la Geganta", "city": "Mataró", "osm_id": 202}, "geometry": {"coordinates": [2.4490, 41.5440]}},
+				{"properties": {"name": "La Riera", "locality": "Mataró", "osm_id": 303}, "geometry": {"coordinates": [2.4446, 41.5390]}},
+				{"properties": {"name": "Extra Beyond Limit", "city": "Mataró", "osm_id": 404}, "geometry": {"coordinates": [2.4447, 41.5391]}}
+			]
+		}`
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewBufferString(payload)),
+		}, nil
+	})
+
+	catalogCalled := 0
+	catalogFn := func() []*Obj {
+		catalogCalled++
+		return []*Obj{
+			O("id", "S1", "name", "Plaça Santa Anna - 1", "lat", 41.5389, "lon", 2.4445),
+		}
+	}
+
+	res := g.searchStreets("La Ríera", 3, catalogFn)
+	if catalogCalled != 1 {
+		t.Fatalf("catalogFn calls = %d, want 1", catalogCalled)
+	}
+	if len(res) != 3 {
+		t.Fatalf("expected 3 results, got %d", len(res))
+	}
+	// Mataró entries sort before Argentona, and within Mataró closer nearestStop sorts first.
+	if res[0].Str("name") != "La Riera" || res[1].Str("name") != "Camí de la Geganta" || res[2].Str("name") != "Carrer Argentona" {
+		t.Fatalf("unexpected sort order: [%s, %s, %s]", res[0].Str("name"), res[1].Str("name"), res[2].Str("name"))
+	}
+	if !strings.Contains(res[0].Str("subtitle"), "Plaça Santa Anna") {
+		t.Fatalf("expected nearestStop subtitle, got %q", res[0].Str("subtitle"))
+	}
+	if res[1].Str("cityName") != "Mataró" || !strings.HasPrefix(res[1].Str("id"), "street_") {
+		t.Fatalf("unexpected fallback city/id on res[1]: %s", string(toJSON(res[1])))
+	}
+
+	// Diacritic-stripped cache hit with tighter limit (2) makes no extra HTTP call.
+	cached := g.searchStreets("la riera", 2, catalogFn)
+	if len(cached) != 2 || calls.Load() != 1 {
+		t.Fatalf("expected cached slice of 2 with 1 HTTP call, got len=%d calls=%d", len(cached), calls.Load())
+	}
+
+	// 5. LRU eviction at geocodeCacheMax (250) and refresh of expired existing key.
+	g.mu.Lock()
+	g.cache = map[string]*geocodeEntry{}
+	g.order = nil
+	for i := 0; i < geocodeCacheMax; i++ {
+		k := fmt.Sprintf("old-%03d", i)
+		g.cache[k] = &geocodeEntry{ts: float64(nowMs()), results: []*Obj{}}
+		g.order = append(g.order, k)
+	}
+	// Mark an existing key as expired so re-querying refreshes its position in g.order.
+	g.cache["old-001"].ts = float64(nowMs()) - geocodeCacheTTLms - 1000
+	g.mu.Unlock()
+
+	_ = g.searchStreets("fresh-entry", 2, nil)
+	g.mu.Lock()
+	_, hasOld0 := g.cache["old-000"]
+	_, hasFresh := g.cache["fresh-entry"]
+	cacheLen := len(g.cache)
+	g.mu.Unlock()
+	if hasOld0 || !hasFresh || cacheLen != geocodeCacheMax {
+		t.Fatalf("LRU eviction failed: hasOld0=%v hasFresh=%v len=%d", hasOld0, hasFresh, cacheLen)
+	}
+
+	// Re-query expired existing key "old-001" to hit the existing-key order refresh branch.
+	_ = g.searchStreets("old-001", 2, nil)
+	g.mu.Lock()
+	lastKey := g.order[len(g.order)-1]
+	g.mu.Unlock()
+	if lastKey != "old-001" {
+		t.Fatalf("expected refreshed key old-001 at tail of order, got %q", lastKey)
+	}
+
+	// 6. Test searchStreets when catalog is empty (nearestStop == nil -> "Carrer • <city>" subtitle).
+	gNoStops := &streetGeocoderT{cache: map[string]*geocodeEntry{}, catalogSet: true}
+	resNoStops := gNoStops.searchStreets("La Riera", 2, nil)
+	if len(resNoStops) != 2 {
+		t.Fatalf("expected 2 results without stops catalog, got %d", len(resNoStops))
+	}
+	if !strings.HasPrefix(resNoStops[0].Str("subtitle"), "Carrer • ") {
+		t.Fatalf("expected fallback street subtitle, got %q", resNoStops[0].Str("subtitle"))
 	}
 }

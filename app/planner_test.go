@@ -1872,3 +1872,253 @@ func TestWalkToAndWalkFromRequestedStop(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveStopCandidatesBranchesOffline(t *testing.T) {
+	// 1. Nil tracker, nil allStopsMap, or nil query returns (nil, nil).
+	rNil := &TransitRouter{candidateCache: newJSMap()}
+	if cands, err := rNil.resolveStopCandidates("any"); cands != nil || err != nil {
+		t.Fatalf("nil tracker = (%v, %v), want (nil, nil)", cands, err)
+	}
+	rNoMap := &TransitRouter{t: &MataroTracker{}, candidateCache: newJSMap()}
+	if cands, err := rNoMap.resolveStopCandidates("any"); cands != nil || err != nil {
+		t.Fatalf("nil allStopsMap = (%v, %v), want (nil, nil)", cands, err)
+	}
+
+	// Build a synthetic in-memory stop catalog covering all resolution branches.
+	all := newJSMap()
+	all.Set("nilEntry", nil)
+	all.Set("badCoord", O("id", "badCoord", "name", "Broken Coord", "lat", "nan", "lon", 2.44))
+	all.Set("1042", O("id", "1042", "name", "Plaça Sintètica - 42", "lat", 41.5400, "lon", 2.4400))
+	all.Set("1043", O("id", "1043", "name", "Plaça Sintètica - 43", "lat", 41.5430, "lon", 2.4400)) // same clean name, >150m
+	all.Set("1044", O("id", "1044", "name", "Parada Veïna - 44", "lat", 41.5407, "lon", 2.4400))    // ~78m from 1042 (<=150m)
+	all.Set("1090", O("id", "1090", "name", "Parada Llunyana - 90", "lat", 41.5460, "lon", 2.4400)) // ~667m from 1042 (500m..800m)
+
+	r := &TransitRouter{
+		t:              &MataroTracker{allStopsMap: all},
+		candidateCache: newJSMap(),
+	}
+
+	if cands, err := r.resolveStopCandidates(nil); cands != nil || err != nil {
+		t.Fatalf("nil query = (%v, %v), want (nil, nil)", cands, err)
+	}
+
+	// 2. Non-finite coordinates return (nil, nil).
+	if cands, err := r.resolveStopCandidates(O("lat", math.NaN(), "lon", 2.44)); cands != nil || err != nil {
+		t.Fatalf("NaN coord = (%v, %v), want (nil, nil)", cands, err)
+	}
+	if cands, err := r.resolveStopCandidates(O("lat", 41.54, "lon", math.Inf(1))); cands != nil || err != nil {
+		t.Fatalf("Inf coord = (%v, %v), want (nil, nil)", cands, err)
+	}
+
+	// 3. 800m findNearestStop fallback: point ~620m north of 1090 (outside default 500m, inside 800m).
+	fbCands, err := r.resolveStopCandidates(O("lat", 41.5516, "lon", 2.4400, "name", "Punt Nord"))
+	if err != nil {
+		t.Fatalf("800m fallback error: %v", err)
+	}
+	if len(fbCands) != 1 || fbCands[0].id != "1090" || fbCands[0].obj.Get("isWalkPoint") != true {
+		t.Fatalf("800m fallback = %+v, want single stop 1090 with isWalkPoint=true", fbCands)
+	}
+
+	// Point >800m from every stop returns (nil, nil).
+	farCands, err := r.resolveStopCandidates(O("lat", 41.6000, "lon", 2.5000))
+	if err != nil || farCands != nil {
+		t.Fatalf("far coord = (%v, %v), want (nil, nil)", farCands, err)
+	}
+
+	// 4. Empty / whitespace string query returns (nil, nil).
+	if cands, err := r.resolveStopCandidates("   "); cands != nil || err != nil {
+		t.Fatalf("whitespace query = (%v, %v), want (nil, nil)", cands, err)
+	}
+
+	// 5. Unknown string query returns (nil, nil).
+	if cands, err := r.resolveStopCandidates("NoExisteixAquestaParada"); cands != nil || err != nil {
+		t.Fatalf("unknown query = (%v, %v), want (nil, nil)", cands, err)
+	}
+
+	// 6. Shorthand ID lookup ("42" -> "1042") + same-clean-name expansion ("1043") + <=150m nearby expansion ("1044").
+	shortCands, err := r.resolveStopCandidates("42")
+	if err != nil {
+		t.Fatalf("shorthand lookup error: %v", err)
+	}
+	gotIDs := map[string]bool{}
+	for _, c := range shortCands {
+		gotIDs[c.id] = true
+	}
+	if !gotIDs["1042"] || !gotIDs["1043"] || !gotIDs["1044"] {
+		t.Fatalf("shorthand lookup IDs = %v, want 1042, 1043, and 1044", gotIDs)
+	}
+
+	// 7. Exact stop ID lookup ("1042") deduplicates against name scan.
+	exactCands, err := r.resolveStopCandidates("1042")
+	if err != nil || len(exactCands) == 0 || exactCands[0].id != "1042" {
+		t.Fatalf("exact ID lookup = (%+v, %v), want 1042 first", exactCands, err)
+	}
+
+	// 8. Querying a key mapped to nil triggers errTypeError on base entry.
+	if _, err := r.resolveStopCandidates("nilEntry"); err != errTypeError {
+		t.Fatalf("nilEntry err = %v, want errTypeError", err)
+	}
+}
+
+func TestPlanJourneyEdgeBranchesOffline(t *testing.T) {
+	r := newMataroTestRouter(t)
+
+	// 1. Lazy graph build: reset isBuilt and verify planJourney rebuilds it.
+	r.isBuilt = false
+	resMissingOrig, err := r.planJourney(nil, "ParadaInexistentOrigen", "ParadaInexistentDesti", planOptions{})
+	if err != nil {
+		t.Fatalf("missing origin returned error: %v", err)
+	}
+	if !r.isBuilt {
+		t.Fatal("expected planJourney to lazily build graph when isBuilt=false")
+	}
+	if truthy(resMissingOrig.Get("success")) || !strings.Contains(resMissingOrig.Str("error"), "origen") {
+		t.Fatalf("missing origin response = %s", string(toJSON(resMissingOrig)))
+	}
+
+	// 2. Missing destination stop error.
+	allKeys := r.t.allStopsMap.Keys()
+	if len(allKeys) < 2 {
+		t.Fatal("expected at least 2 stops in Mataró router")
+	}
+	stopA := allKeys[0]
+	resMissingDest, err := r.planJourney(nil, stopA, "ParadaInexistentDesti", planOptions{})
+	if err != nil {
+		t.Fatalf("missing dest returned error: %v", err)
+	}
+	if truthy(resMissingDest.Get("success")) || !strings.Contains(resMissingDest.Str("error"), "destinació") {
+		t.Fatalf("missing dest response = %s", string(toJSON(resMissingDest)))
+	}
+
+	// 3. Same-stop shortcut.
+	resSame, err := r.planJourney(nil, stopA, stopA, planOptions{})
+	if err != nil {
+		t.Fatalf("same-stop returned error: %v", err)
+	}
+	if !truthy(resSame.Get("success")) || !strings.Contains(resSame.Str("message"), "mateixa parada") {
+		t.Fatalf("same-stop response = %s", string(toJSON(resSame)))
+	}
+
+	// 4. direct_only filtering skips transfer candidates on a pair that has transfer options.
+	// Pick two stops from different lines so transfer candidates exist.
+	var origStop, destStop string
+	for _, k1 := range allKeys {
+		for _, k2 := range allKeys {
+			if k1 == k2 {
+				continue
+			}
+			o, _ := r.resolveStopCandidates(k1)
+			d, _ := r.resolveStopCandidates(k2)
+			cands := r.buildCandidates(o, d)
+			hasTransfer := false
+			for _, c := range cands {
+				if c.itin.Str("type") == "transfer" {
+					hasTransfer = true
+					break
+				}
+			}
+			if hasTransfer {
+				origStop, destStop = k1, k2
+				break
+			}
+		}
+		if origStop != "" {
+			break
+		}
+	}
+	if origStop == "" {
+		t.Fatal("could not find a stop pair with transfer candidates")
+	}
+	resDirectOnly, err := r.planJourney(nil, origStop, destStop, planOptions{
+		preference:    "direct_only",
+		departureDate: "2026-10-06",
+		departureTime: "10:00",
+	})
+	if err != nil {
+		t.Fatalf("direct_only returned error: %v", err)
+	}
+	for _, raw := range resDirectOnly.Arr("itineraries") {
+		it := raw.(*Obj)
+		if it.Str("type") != "direct" {
+			t.Fatalf("direct_only returned non-direct itinerary: %s", it.Str("type"))
+		}
+	}
+
+	// 5. Candidate cache eviction when > 32 entries are stored.
+	r.candidateCache = newJSMap()
+	for i := 0; i < 32; i++ {
+		r.candidateCache.Set(strings.Repeat("k", i+1), []cachedCandidate{})
+	}
+	_, err = r.planJourney(nil, origStop, destStop, planOptions{
+		preference:    "fastest",
+		departureDate: "2026-10-06",
+		departureTime: "10:00",
+	})
+	if err != nil {
+		t.Fatalf("planJourney with full candidateCache failed: %v", err)
+	}
+	if r.candidateCache.Len() > 32 {
+		t.Fatalf("candidateCache len = %d, want <= 32", r.candidateCache.Len())
+	}
+}
+
+func TestPlannerHelperEdgeCases(t *testing.T) {
+	// objectName branches: []any, nil, primitive string.
+	if got := objectName([]any{1, 2}); got != Undefined {
+		t.Errorf("objectName([]any) = %v, want Undefined", got)
+	}
+	if got := objectName(nil); got != Undefined {
+		t.Errorf("objectName(nil) = %v, want Undefined", got)
+	}
+	if got := objectName("plain"); got != "" {
+		t.Errorf("objectName(string) = %v, want empty string", got)
+	}
+
+	// makeLeg fallback when route.destName is empty and last.name is empty.
+	r := &TransitRouter{}
+	leg1 := r.makeLeg(&graphRoute{lineID: "1", lineCode: "L1"}, []*graphStop{
+		{id: "A", name: "Start", obj: O("id", "A")},
+		{id: "B", name: "EndStop", obj: O("id", "B")},
+	}, 5)
+	if leg1.Str("destination") != "EndStop" {
+		t.Errorf("makeLeg empty destName = %q, want EndStop", leg1.Str("destination"))
+	}
+	leg2 := r.makeLeg(&graphRoute{lineID: "1", lineCode: "L1"}, []*graphStop{
+		{id: "A", name: "Start", obj: O("id", "A")},
+		{id: "B", name: "", obj: O("id", "B")},
+	}, 5)
+	if leg2.Str("destination") != "Destinació" {
+		t.Errorf("makeLeg empty destName+last.name = %q, want Destinació", leg2.Str("destination"))
+	}
+
+	// sliceRoutePolyline with <2 coords and reversed indices.
+	sA := &graphStop{lat: 41.5400, lon: 2.4400}
+	sB := &graphStop{lat: 41.5450, lon: 2.4450}
+	if got := r.sliceRoutePolyline(nil, sA, sB); got == nil {
+		t.Error("expected fallback 2-point slice for nil coords")
+	}
+	if got := r.sliceRoutePolyline([][]float64{{41.5450, 2.4450}, {41.5400, 2.4400}}, sA, sB); got == nil {
+		t.Error("expected fallback slice for reversed coords")
+	}
+
+	// safeStopDepartures with nil tracker.
+	if deps := safeStopDepartures(nil, "1", "0", "1001"); deps != nil {
+		t.Errorf("safeStopDepartures(nil) = %v, want nil", deps)
+	}
+
+	// stringIndexOf and includesStrict.
+	if idx := stringIndexOf([]any{"a", "b", "c"}, "b"); idx != 1 {
+		t.Errorf("stringIndexOf found = %d, want 1", idx)
+	}
+	if idx := stringIndexOf([]any{"a", "b"}, "z"); idx != -1 {
+		t.Errorf("stringIndexOf missing = %d, want -1", idx)
+	}
+	if !includesStrict([]any{"x", 1.0}, "x") || includesStrict([]any{"x"}, "y") {
+		t.Errorf("includesStrict returned unexpected results")
+	}
+
+	// andJS falsy first arg returns first arg.
+	if got := andJS("", "second"); got != "" {
+		t.Errorf("andJS(\"\", \"second\") = %v, want \"\"", got)
+	}
+}

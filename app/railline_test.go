@@ -1087,3 +1087,294 @@ func BenchmarkRailLineDetailsJSON(b *testing.B) {
 		})
 	}
 }
+
+func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
+	now := time.Date(2026, 10, 6, 12, 0, 0, 0, madrid)
+
+	// 1. Empty headsign fallback ("Sentit 0"), single-direction fallback ("1" -> "0"),
+	// and empty route Code/Name display fallbacks.
+	singleDirOp := &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "", Name: ""}},
+		Profiles: map[string]*rtLineProfile{
+			"S9": {
+				Code: "S9",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "",
+						Stops: []rtLineStop{
+							{ID: "A", Name: "Stop A", Lat: 41.40, Lon: 2.12},
+							{ID: "B", Name: "Stop B", Lat: 41.41, Lon: 2.13},
+						},
+						Geometry: [][2]float64{{41.40, 2.12}, {41.41, 2.13}},
+					},
+				},
+			},
+		},
+	}
+	resFallback := railLineDetails(operatorInfo{ID: "fgc", Name: "FGC", Mode: "rail"}, singleDirOp, "S9", "1", nil, now)
+	if resFallback.Str("direction") != "0" || resFallback.Str("directionName") != "Sentit 0" {
+		t.Fatalf("single-direction / empty headsign fallback = dir=%q name=%q, want 0 / Sentit 0",
+			resFallback.Str("direction"), resFallback.Str("directionName"))
+	}
+	if resFallback.Str("code") != "S9" || resFallback.Str("name") != "S9" {
+		t.Fatalf("empty route code/name fallback = code=%q name=%q, want S9 / S9",
+			resFallback.Str("code"), resFallback.Str("name"))
+	}
+
+	// Helper to build a minimal 1-direction catalog op for a bus operator.
+	mkBusOp := func(agencyID, code string) *rtCatalogOp {
+		return &rtCatalogOp{
+			AgencyID: agencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: code, Name: "Synthetic " + code}},
+			Profiles: map[string]*rtLineProfile{
+				code: {
+					Code: code,
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Centre",
+						Stops: []rtLineStop{
+							{ID: "101", Name: "Stop 1", Lat: 41.540, Lon: 2.440},
+							{ID: "102", Name: "Stop 2", Lat: 41.545, Lon: 2.445},
+						},
+						Geometry: [][2]float64{{41.540, 2.440}, {41.545, 2.445}},
+					}},
+				},
+			},
+		}
+	}
+
+	// 2. Sagalés live dispatch (seeded sagalesLive snapshot).
+	origSagales := sagalesLive.Load()
+	sp := &sagalesPoller{
+		byCode: map[string][]int{"E13": {13}},
+		buses: map[string][]sagalesBus{
+			"13:0": {{VehicleID: "SAG1", Lat: 41.541, Lon: 2.441, ObservedMs: now.UnixMilli()}},
+		},
+	}
+	sagalesLive.Store(sp)
+	t.Cleanup(func() { sagalesLive.Store(origSagales) })
+	resSag := railLineDetails(operatorInfo{ID: sagalesAgencyID, Name: "Sagalés", Mode: "bus"}, mkBusOp(sagalesAgencyID, "E13"), "E13", "0", nil, now)
+	if got := resSag.ObjAt("railData").Str("source"); got != "sagales_gps_unofficial" {
+		t.Fatalf("sagales source = %q, want sagales_gps_unofficial", got)
+	}
+
+	// 3. AMB GPS dispatch (seeded ambVehLive snapshot) for ambAgencyID and movSarfaAgencyID.
+	origAmb := ambVehLive.Load()
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine("M1"): {{VehID: "AMB1", Line: "M1", Lat: 41.541, Lon: 2.441, ObservedAt: now}},
+		},
+	})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(origAmb) })
+
+	ambOp := mkBusOp(ambAgencyID, "M1")
+	setTestRTCatalogOp(t, ambAgencyID, ambOp)
+	resAmb := railLineDetails(operatorInfo{ID: ambAgencyID, Name: "AMB", Mode: "bus"}, ambOp, "M1", "0", nil, now)
+	if got := resAmb.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
+		t.Fatalf("amb source = %q, want amb_gps_unofficial", got)
+	}
+
+	sarfaOp := mkBusOp(movSarfaAgencyID, "M1")
+	setTestRTCatalogOp(t, movSarfaAgencyID, sarfaOp)
+	resSarfa := railLineDetails(operatorInfo{ID: movSarfaAgencyID, Name: "Sarfa", Mode: "bus"}, sarfaOp, "M1", "0", nil, now)
+	if got := resSarfa.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
+		t.Fatalf("movSarfa AMB GPS source = %q, want amb_gps_unofficial", got)
+	}
+
+	// 4. Moventis Vallès live dispatch (disabled env -> returns empty slice cleanly with zero network calls).
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
+	resValles := railLineDetails(operatorInfo{ID: movVallesAgencyID, Name: "Moventis Vallès", Mode: "bus"}, mkBusOp(movVallesAgencyID, "A1"), "A1", "0", nil, now)
+	if got := resValles.ObjAt("railData").Str("source"); got != "moventis_valles_predictions" {
+		t.Fatalf("movValles source = %q, want moventis_valles_predictions", got)
+	}
+
+	// 5. TMB bus live dispatch (seeded tmbBusLineCache + credentials -> cache hit, zero network calls).
+	t.Setenv("ARRIBO_TMB", "1")
+	t.Setenv("TMB_APP_ID", "test-app-id")
+	t.Setenv("TMB_APP_KEY", "test-app-key")
+	tmbBusLineCache.mu.Lock()
+	origTmbEntries := tmbBusLineCache.entries
+	tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{
+		"H12\x000": {at: now, buses: []any{O("id", "tmb:H12:1", "lat", 41.39, "lon", 2.17)}},
+	}
+	tmbBusLineCache.mu.Unlock()
+	t.Cleanup(func() {
+		tmbBusLineCache.mu.Lock()
+		tmbBusLineCache.entries = origTmbEntries
+		tmbBusLineCache.mu.Unlock()
+	})
+	resTmb := railLineDetails(operatorInfo{ID: tmbAgencyID, Name: "TMB", Mode: "bus"}, mkBusOp(tmbAgencyID, "H12"), "H12", "0", nil, now)
+	if got := resTmb.ObjAt("railData").Str("source"); got != "tmb_bus_predictions" {
+		t.Fatalf("tmb bus source = %q, want tmb_bus_predictions", got)
+	}
+	if len(resTmb.Arr("activeBuses")) != 1 {
+		t.Fatalf("tmb bus activeBuses = %d, want 1", len(resTmb.Arr("activeBuses")))
+	}
+
+	// 6. Girona city bus & Generalitat Girona appbus dispatch (seeded gironaLineCache, zero network calls).
+	t.Setenv("ARRIBO_GIRONA", "1")
+	gironaLineCache.mu.Lock()
+	origGironaEntries := gironaLineCache.entries
+	gironaLineCache.entries = map[string]gironaLineCacheEntry{
+		gironaAgencyID + "\x00L1\x000":    {at: now, buses: []any{O("id", "gir:1", "lat", 41.98, "lon", 2.82)}},
+		gencatBusAgencyID + "\x00L3\x000": {at: now, buses: []any{O("id", "gir:3", "lat", 41.98, "lon", 2.82)}},
+	}
+	gironaLineCache.mu.Unlock()
+	t.Cleanup(func() {
+		gironaLineCache.mu.Lock()
+		gironaLineCache.entries = origGironaEntries
+		gironaLineCache.mu.Unlock()
+	})
+	resGir := railLineDetails(operatorInfo{ID: gironaAgencyID, Name: "TMG Girona", Mode: "bus"}, mkBusOp(gironaAgencyID, "L1"), "L1", "0", nil, now)
+	if got := resGir.ObjAt("railData").Str("source"); got != "girona_bus_predictions" {
+		t.Fatalf("girona source = %q, want girona_bus_predictions", got)
+	}
+	if got := resGir.ObjAt("railData").Str("attribution"); got != gironaAttribution {
+		t.Fatalf("girona attribution = %q, want %q", got, gironaAttribution)
+	}
+
+	// 7. Lleida bus live dispatch (disabled env -> returns empty slice cleanly with zero network calls).
+	resLleida := railLineDetails(operatorInfo{ID: movLleidaAgencyID, Name: "Lleida", Mode: "bus"}, mkBusOp(movLleidaAgencyID, "L1"), "L1", "0", nil, now)
+	if got := resLleida.ObjAt("railData").Str("source"); got != "moventis_lleida_predictions" {
+		t.Fatalf("lleida source = %q, want moventis_lleida_predictions", got)
+	}
+
+	// 8. Reus bus live dispatch (seeded reusLineCache + ARRIBO_REUS=1 -> cache hit, zero network calls).
+	t.Setenv("ARRIBO_REUS", "1")
+	reusLineCache.mu.Lock()
+	origReusEntries := reusLineCache.entries
+	reusLineCache.entries = map[string]reusLineCacheEntry{
+		"L10\x000": {at: now, buses: []any{O("id", "reus:1", "lat", 41.15, "lon", 1.10)}},
+	}
+	reusLineCache.mu.Unlock()
+	t.Cleanup(func() {
+		reusLineCache.mu.Lock()
+		reusLineCache.entries = origReusEntries
+		reusLineCache.mu.Unlock()
+	})
+	resReus := railLineDetails(operatorInfo{ID: reusAgencyID, Name: "Reus", Mode: "bus"}, mkBusOp(reusAgencyID, "L10"), "L10", "0", nil, now)
+	if got := resReus.ObjAt("railData").Str("source"); got != "reus_bus_predictions" {
+		t.Fatalf("reus source = %q, want reus_bus_predictions", got)
+	}
+	if len(resReus.Arr("activeBuses")) != 1 {
+		t.Fatalf("reus activeBuses = %d, want 1", len(resReus.Arr("activeBuses")))
+	}
+
+	// 9. Moventis Casas turnaround hint when direction has 0 buses and opposite direction has an approaching bus.
+	origMov := movLive.Load()
+	mp := &movPoller{}
+	mp.snap.Store(&movSnapshot{
+		Lines: []int{55},
+		Static: &movStatic{
+			Lines: map[int]movLine{55: {ID: 55, Code: "C-10", Name: "Mataró - Barcelona"}},
+			Routes: map[int][]movRoute{
+				55: {
+					{
+						LineID:    55,
+						Trayecto:  1,
+						Desc:      "Mataró -> Barcelona",
+						Dest:      "Barcelona",
+						Principal: true,
+						Stops: []movStop{
+							{ID: 1, Name: "Mataró", Lat: 41.538, Lon: 2.444, Km: 0},
+							{ID: 3, Name: "Premià", Lat: 41.490, Lon: 2.360, Km: 10},
+							{ID: 2, Name: "Barcelona", Lat: 41.390, Lon: 2.180, Km: 20},
+						},
+					},
+					{
+						LineID:    55,
+						Trayecto:  2,
+						Desc:      "Barcelona -> Mataró",
+						Dest:      "Mataró",
+						Principal: true,
+						Stops: []movStop{
+							{ID: 2, Name: "Barcelona", Lat: 41.390, Lon: 2.180, Km: 0},
+							{ID: 3, Name: "Premià", Lat: 41.490, Lon: 2.360, Km: 10},
+							{ID: 1, Name: "Mataró", Lat: 41.538, Lon: 2.444, Km: 20},
+						},
+					},
+				},
+			},
+		},
+		Preds: map[[3]int]movPrediction{
+			{55, 2, 1}: {LineID: 55, Trayecto: 2, StopID: 1, EtaSec: []float64{300}, At: now},
+		},
+	})
+	movLive.Store(mp)
+	t.Cleanup(func() { movLive.Store(origMov) })
+	resMov := railLineDetails(operatorInfo{ID: movAgencyID, Name: "Moventis", Mode: "bus"}, mkBusOp(movAgencyID, "C-10"), "C-10", "0", nil, now)
+	if resMov.Get("turnaround") == nil {
+		t.Fatalf("expected turnaround hint when dir 0 has 0 buses and dir 1 is approaching terminus")
+	}
+}
+
+func TestRailLineTrainsRenfeMapEnrichmentAndFindNearestProfileStop(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	delay := 4.0
+	feeds := []trainFeed{
+		// Different agency and nil snap must be skipped.
+		{info: operatorInfo{ID: "fgc"}, snap: &rtSnapshot{}},
+		{info: operatorInfo{ID: "renfe_rodalies"}, snap: nil},
+		{
+			info: operatorInfo{ID: "renfe_rodalies", Name: "Rodalies"},
+			snap: &rtSnapshot{
+				FetchedAt: now,
+				Vehicles: []rtVehicle{
+					{
+						VehicleID:   "v1",
+						Label:       "25101",
+						TripID:      "3051X25101",
+						LineCode:    "R1",
+						DirectionID: 0,
+						Lat:         41.538,
+						Lon:         2.444,
+						ObservedAt:  now.Add(-10 * time.Second).Unix(),
+						StopName:    "Mataró",
+					},
+				},
+				RenfeMap: &renfeMapSnapshot{
+					CommuterAt: now,
+					Commuter: map[string]renfeFlotaTrain{
+						"25101": {PorAvanc: "E", DelayMins: &delay},
+					},
+				},
+			},
+		},
+	}
+
+	buses, stale := railLineTrains(operatorInfo{ID: "renfe_rodalies", Name: "Rodalies"}, "R1", "renfe_rodalies:R1", "0", map[int]string{0: "Maçanet"}, feeds, now)
+	if stale != 0 || len(buses) != 1 {
+		t.Fatalf("railLineTrains = (len=%d, stale=%d), want (1, 0)", len(buses), stale)
+	}
+	b := buses[0].(*Obj)
+	if b.Str("currentStatus") != "STOPPED_AT" {
+		t.Errorf("currentStatus = %q, want STOPPED_AT from RenfeMap", b.Str("currentStatus"))
+	}
+	if b.Num("delayMins") != 4 || b.Str("delaySource") != renfeMapSourceTag {
+		t.Errorf("delayMins=%v delaySource=%q, want 4 / %q", b.Get("delayMins"), b.Str("delaySource"), renfeMapSourceTag)
+	}
+
+	// findNearestProfileStop edge cases: nil profile, zero-coord stop, and far stop (> maxKm).
+	if _, ok := findNearestProfileStop(nil, rtLineStop{Lat: 41.54, Lon: 2.44}, 0.5); ok {
+		t.Errorf("findNearestProfileStop(nil) = true, want false")
+	}
+	prof := &rtLineProfile{
+		Directions: []rtLineDirection{{
+			Stops: []rtLineStop{
+				{ID: "ZERO", Lat: 0, Lon: 0},
+				{ID: "FAR", Lat: 42.00, Lon: 3.00},
+			},
+		}},
+	}
+	if _, ok := findNearestProfileStop(prof, rtLineStop{Lat: 41.54, Lon: 2.44}, 0.5); ok {
+		t.Errorf("findNearestProfileStop(far) = true, want false")
+	}
+}

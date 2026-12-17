@@ -2238,3 +2238,329 @@ func BenchmarkRailLegsMultiStop(b *testing.B) {
 		}
 	}
 }
+
+func TestCombineRailLegs3GuardsAndEdgeCases(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+	leg := func(agency, trip, line, from, fromKey, to, toKey string, board, alight int64, blat, blon, alat, alon float64) railLeg {
+		return railLeg{
+			Agency: agency, Trip: trip, Line: line, Dir: 0,
+			BoardStop: from, BoardKey: fromKey, BoardName: from,
+			AlightStop: to, AlightKey: toKey, AlightName: to,
+			BoardLat: blat, BoardLon: blon, AlightLat: alat, AlightLon: alon,
+			Board: board, Alight: alight, Stops: 3,
+		}
+	}
+	origins := map[string]railEnd{"renfe\x00A": {Agency: "renfe", StopID: "A", Name: "Stop A", Lat: 41.50, Lon: 2.40}}
+	dests := map[string]railEnd{"renfe\x00D": {Agency: "renfe", StopID: "D", Name: "Stop D", Lat: 41.60, Lon: 2.50}}
+
+	// 1. Empty slice guards.
+	sampleLeg := leg("renfe", "t1", "R1", "A", "renfe:A", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43)
+	if got := combineRailLegs3(nil, []railLeg{sampleLeg}, []railLeg{sampleLeg}, origins, dests, t0, 80); got != nil {
+		t.Fatalf("empty first = %+v, want nil", got)
+	}
+	if got := combineRailLegs3([]railLeg{sampleLeg}, nil, []railLeg{sampleLeg}, origins, dests, t0, 80); got != nil {
+		t.Fatalf("empty middle = %+v, want nil", got)
+	}
+	if got := combineRailLegs3([]railLeg{sampleLeg}, []railLeg{sampleLeg}, nil, origins, dests, t0, 80); got != nil {
+		t.Fatalf("empty second = %+v, want nil", got)
+	}
+
+	// 2. Unmatched second destinations -> len(secGroups) == 0.
+	unmatchedSec := []railLeg{leg("renfe", "s_bad", "R3", "C", "renfe:C", "Z", "renfe:Z", t0+4000, t0+5000, 41.56, 2.46, 41.70, 2.60)}
+	if got := combineRailLegs3([]railLeg{sampleLeg}, []railLeg{sampleLeg}, unmatchedSec, origins, dests, t0, 80); got != nil {
+		t.Fatalf("unmatched second = %+v, want nil", got)
+	}
+
+	// 3. Duplicate trip between middle and second (and unreachable middle) -> len(tailsByKey) == 0.
+	secSameTrip := []railLeg{leg("renfe", "dupTrip", "R3", "C", "renfe:C", "D", "renfe:D", t0+4000, t0+5000, 41.56, 2.46, 41.60, 2.50)}
+	midSameTrip := []railLeg{leg("bus", "dupTrip", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46)}
+	if got := combineRailLegs3([]railLeg{sampleLeg}, midSameTrip, secSameTrip, origins, dests, t0, 80); got != nil {
+		t.Fatalf("duplicate middle/second trip = %+v, want nil", got)
+	}
+
+	// 4. Multiple middle tails with equal boardAt, unknown origin leg, g.key == f.BoardKey, and duplicate first/middle/second trips.
+	first := []railLeg{
+		// Unknown origin (not in origins map) -> skipped.
+		leg("renfe", "f_unk", "R1", "UNKNOWN", "renfe:UNKNOWN", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43),
+		// Valid first leg sharing trip ID with one middle leg and one second leg.
+		leg("renfe", "t_first", "R1", "A", "renfe:A", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43),
+	}
+	middle := []railLeg{
+		// BoardKey == f.BoardKey ("renfe:A") -> skipped in first->middle loop.
+		leg("renfe", "m_loop", "R2", "A", "renfe:A", "C", "renfe:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46),
+		// Same trip as first -> skipped.
+		leg("bus", "t_first", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+2900, 41.53, 2.43, 41.56, 2.46),
+		// Two valid middle legs with identical boardAt (exercises equal-boardAt sort branch).
+		leg("bus", "m_ok1", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3100, 41.53, 2.43, 41.56, 2.46),
+		leg("bus", "m_ok2", "B2", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46),
+	}
+	second := []railLeg{
+		leg("renfe", "s_ok", "R3", "C", "renfe:C", "D", "renfe:D", t0+3600, t0+4600, 41.56, 2.46, 41.60, 2.50),
+	}
+	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80)
+	if len(got) != 1 || got[0].Legs[1].Trip == "t_first" {
+		t.Fatalf("expected 1 valid 3-leg itin not reusing t_first, got %+v", got)
+	}
+}
+
+func TestRailLegsQueryWithPlatformsAndPlatformHelpersEdgeCases(t *testing.T) {
+	tt := buildMultiStopRailTimetable(t, 3, 2, 3)
+	ctx := context.Background()
+	from := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+	to := time.Date(2026, 5, 12, 12, 0, 0, 0, madrid).Unix()
+
+	// Empty inputs return (nil, nil).
+	if ls, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", nil, true, from, to); ls != nil || err != nil {
+		t.Fatalf("empty ids = (%v, %v), want (nil, nil)", ls, err)
+	}
+	if ps, err := tt.stationPlatforms(ctx, nil); ps != nil || err != nil {
+		t.Fatalf("stationPlatforms(nil) = (%v, %v), want (nil, nil)", ps, err)
+	}
+	if gs, err := tt.stationPlatformGroups(ctx, nil); gs != nil || err != nil {
+		t.Fatalf("stationPlatformGroups(nil) = (%v, %v), want (nil, nil)", gs, err)
+	}
+	if flat := flattenPlatformGroups(nil); flat != nil {
+		t.Fatalf("flattenPlatformGroups(nil) = %v, want nil", flat)
+	}
+
+	// Create a writable SQLite timetable with a NULL departure_sec/arrival_sec row to exercise !bsec.Valid || !asec.Valid skip.
+	rwDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open memory sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = rwDB.Close() })
+	schema := `
+		CREATE TABLE routes (route_id TEXT PRIMARY KEY, short_name TEXT, long_name TEXT, route_type INTEGER, color TEXT, text_color TEXT);
+		CREATE TABLE stops (stop_id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, parent_station TEXT, stop_code TEXT, zone_id TEXT);
+		CREATE TABLE calendar (service_id TEXT PRIMARY KEY, monday INT, tuesday INT, wednesday INT, thursday INT, friday INT, saturday INT, sunday INT, start_date TEXT, end_date TEXT);
+		CREATE TABLE calendar_dates (service_id TEXT, date TEXT, exception_type INT);
+		CREATE TABLE trips (trip_id TEXT PRIMARY KEY, route_id TEXT, service_id TEXT, direction_id INT, headsign TEXT, shape_id TEXT);
+		CREATE TABLE stop_times (trip_id TEXT, stop_id TEXT, stop_sequence INT, arrival_sec INT, departure_sec INT);
+		INSERT INTO routes VALUES ('R1', 'R1', 'Line 1', 2, '', '');
+		INSERT INTO stops VALUES ('S0', 'Stop 0', 41.50, 2.40, '', '', ''), ('S1', 'Stop 1', 41.51, 2.41, '', '', '');
+		INSERT INTO calendar VALUES ('S1', 1, 1, 1, 1, 1, 1, 1, '20260101', '20261231');
+		INSERT INTO trips VALUES ('t_null', 'R1', 'S1', 0, 'NullTrip', ''), ('t_ok', 'R1', 'S1', 0, 'OkTrip', '');
+		INSERT INTO stop_times VALUES ('t_null', 'S0', 1, NULL, NULL), ('t_null', 'S1', 2, 30000, 30000);
+		INSERT INTO stop_times VALUES ('t_ok', 'S0', 1, 29000, 29000), ('t_ok', 'S1', 2, 30000, 30000);
+	`
+	if _, err := rwDB.Exec(schema); err != nil {
+		t.Fatalf("init memory sqlite: %v", err)
+	}
+	rwTT := &rtTimetable{db: rwDB}
+	ls, err := rwTT.railLegsQueryWithPlatforms(ctx, "renfe", []string{"S0", "S0"}, true, from, to)
+	if err != nil || len(ls) == 0 {
+		t.Fatalf("railLegsQueryWithPlatforms with null row = (%d, %v), want >0 and nil err", len(ls), err)
+	}
+
+	// Canceled context returns error from QueryContext.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := tt.railLegsQueryWithPlatforms(cctx, "renfe", []string{"S0"}, true, from, to); err == nil {
+		t.Fatal("expected error on canceled context in railLegsQueryWithPlatforms")
+	}
+	if _, err := tt.stationPlatforms(cctx, []string{"S0"}); err == nil {
+		t.Fatal("expected error on canceled context in stationPlatforms")
+	}
+	if _, err := tt.stationPlatformGroups(cctx, []string{"S0"}); err == nil {
+		t.Fatal("expected error on canceled context in stationPlatformGroups")
+	}
+}
+
+func TestRailEndsForNamedAndSpatialHubCaps(t *testing.T) {
+	// Seed >6 operators around a synthetic point (41.5500, 2.4500) so operator cap (>6),
+	// named 5-agency cap, duplicate-agency skip, bus perOp=2 + hub inclusion, and tie-breaks are all exercised.
+	ops := []string{"renfe_rodalies", "fgc", tmbAgencyID, tramTbxAgencyID, tramTbsAgencyID, ambAgencyID, gencatBusAgencyID}
+	for idx, ag := range ops {
+		stops := []rtLineStop{
+			{ID: ag + "_S1", Name: "Hub Sintètic", Lat: 41.5500, Lon: 2.4500},
+			{ID: ag + "_S2", Name: "Hub Sintètic Nord", Lat: 41.5500, Lon: 2.4500}, // exact same coord -> tie-break
+			{ID: ag + "_S3", Name: "Parada Petita", Lat: 41.5508, Lon: 2.4500},
+			{ID: ag + "_HUB", Name: "Estació Central Bus", Lat: 41.5520, Lon: 2.4500}, // further, served by 3 lines -> bestHubIdx
+		}
+		lines := []rtRoute{
+			{Code: fmt.Sprintf("L%dA", idx), Name: "Line A"},
+			{Code: fmt.Sprintf("L%dB", idx), Name: "Line B"},
+			{Code: fmt.Sprintf("L%dC", idx), Name: "Line C"},
+		}
+		profs := map[string]*rtLineProfile{
+			lines[0].Code: {Code: lines[0].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: stops}}},
+			lines[1].Code: {Code: lines[1].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{stops[0], stops[3]}}}},
+			lines[2].Code: {Code: lines[2].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{stops[3]}}}},
+		}
+		setTestRTCatalogOp(t, ag, &rtCatalogOp{AgencyID: ag, Mode: "rail", Lines: lines, Profiles: profs})
+	}
+
+	// 1. Named search caps at 5 distinct agencies and skips duplicate hits per agency.
+	named := railEndsFor("Hub Sintètic", 0, 0, false, 2000)
+	if len(named) != 5 {
+		t.Fatalf("named railEndsFor len = %d, want 5 (capped): %+v", len(named), named)
+	}
+
+	// 2. Coordinate search caps at 6 operators and includes the busiest bus hub stop (bestHubIdx).
+	coordEnds := railEndsFor("Synthetic Point", 41.5500, 2.4500, true, 1500)
+	seenOps := map[string]bool{}
+	for _, e := range coordEnds {
+		seenOps[e.Agency] = true
+	}
+	if len(seenOps) > 6 {
+		t.Fatalf("expected at most 6 operators, got %d: %v", len(seenOps), seenOps)
+	}
+	if _, ok := coordEnds[ambAgencyID+"\x00"+ambAgencyID+"_HUB"]; !ok {
+		t.Fatalf("expected busiest bus hub %s_HUB to be included via bestHubIdx, got %+v", ambAgencyID, coordEnds)
+	}
+
+	// 3. Polar latitude exercises cosLat < 0.1 clamp without panicking.
+	polar := railEndsFor("Pole", 89.5, 0.0, true, 1000)
+	if len(polar) != 0 {
+		t.Fatalf("expected 0 ends near pole, got %d", len(polar))
+	}
+}
+
+func TestRailPlanOpEdgeAndErrorBranches(t *testing.T) {
+	// Seed synthetic catalog with an agency whose SQLite timetable is missing (triggers railTT.get error skip)
+	// and another agency whose DB is closed (triggers queryErr propagation).
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "L6", Name: "Synthetic FGC"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "S0", Name: "Origen Sintètic", Lat: 41.500, Lon: 2.400},
+						{ID: "S1", Name: "Destí Sintètic", Lat: 41.560, Lon: 2.460},
+					},
+				}},
+			},
+		},
+	})
+	setTestRTCatalogOp(t, "renfe_rodalies", &rtCatalogOp{
+		AgencyID: "renfe_rodalies",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "R1", Name: "Missing DB Line"}},
+		Profiles: map[string]*rtLineProfile{
+			"R1": {
+				Code: "R1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "R_O", Name: "Origen Sintètic", Lat: 41.500, Lon: 2.400},
+						{ID: "R_D", Name: "Destí Sintètic", Lat: 41.560, Lon: 2.460},
+					},
+				}},
+			},
+		},
+	})
+
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	tt := buildMultiStopRailTimetable(t, 2, 2, 2)
+	// Place a real placeholder file at gtfsTimetablePath("fgc") so railTimetables.get reuses our open handle.
+	fgcPath := gtfsTimetablePath("fgc")
+	if err := os.MkdirAll(filepath.Dir(fgcPath), 0o755); err != nil {
+		t.Fatalf("mkdir fgc path: %v", err)
+	}
+	if err := os.WriteFile(fgcPath, nil, 0o644); err != nil {
+		t.Fatalf("write fgc placeholder: %v", err)
+	}
+	fi, err := os.Stat(fgcPath)
+	if err != nil {
+		t.Fatalf("stat fgc placeholder: %v", err)
+	}
+	pool := &railTimetables{
+		open: map[string]*rtTimetable{"fgc": tt},
+		mod:  map[string]time.Time{"fgc": fi.ModTime()},
+	}
+	w := &Worker{railTT: pool}
+	depart := float64(time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix())
+
+	// 1. nil ctx, walkingSpeed <= 0 (defaults to 80), direct_only (skips dest railLegsQueryWithPlatforms), missing renfe DB ignored.
+	res, err := w.railPlanOp(nil, O(
+		"from", O("typed", "Origen Sintètic", "name", "Origen Sintètic"),
+		"to", O("typed", "Destí Sintètic", "name", "Destí Sintètic"),
+		"departUnix", depart,
+		"walkingSpeed", -5.0,
+		"preference", "direct_only",
+	))
+	if err != nil {
+		t.Fatalf("railPlanOp direct_only failed: %v", err)
+	}
+	if resObj, ok := res.(*Obj); !ok || len(resObj.Arr("itineraries")) == 0 {
+		t.Fatalf("expected direct_only itineraries, got %v", res)
+	}
+
+	// 2. Closed DB propagates queryErr from origin/dest stationPlatformGroups.
+	_ = tt.db.Close()
+	if _, err := w.railPlanOp(context.Background(), O(
+		"from", O("typed", "Origen Sintètic", "name", "Origen Sintètic"),
+		"to", O("typed", "Destí Sintètic", "name", "Destí Sintètic"),
+		"departUnix", depart,
+		"preference", "fastest",
+	)); err == nil {
+		t.Fatal("expected error from railPlanOp when SQLite DB is closed")
+	}
+}
+
+func TestRailLegGeometryAndStopsFallbacks(t *testing.T) {
+	stopObj := func(id, name string, lat, lon float64) *Obj {
+		return O("id", id, "name", name, "lat", lat, "lon", lon)
+	}
+	pt := func(lat, lon float64) []any { return []any{lat, lon} }
+
+	// 1. Missing agency in rtCatalog -> straight-line fallback.
+	inter, poly, est := railLegGeometryAndStops("nonexistent_agency", "L1", "A", "B", 41.50, 2.40, 41.52, 2.42, stopObj, pt)
+	if len(inter) != 0 || len(poly) != 2 || !est {
+		t.Fatalf("missing agency = (%d, %d, %v), want (0, 2, true)", len(inter), len(poly), est)
+	}
+
+	// 2. Nil Profiles map -> straight-line fallback.
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{AgencyID: "fgc", Profiles: nil})
+	inter, poly, est = railLegGeometryAndStops("fgc", "L6", "A", "B", 41.50, 2.40, 41.52, 2.42, stopObj, pt)
+	if len(inter) != 0 || len(poly) != 2 || !est {
+		t.Fatalf("nil Profiles = (%d, %d, %v), want (0, 2, true)", len(inter), len(poly), est)
+	}
+
+	// 3. Missing lineCode in Profiles -> straight-line fallback.
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		AgencyID: "fgc",
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{
+					{
+						// Non-monotonic (reversed) geometry: gi > gj triggers stop-to-stop fallback.
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "A", Name: "Stop A", Lat: 41.500, Lon: 2.400},
+							{ID: "B", Name: "Stop B", Lat: 41.510, Lon: 2.410},
+							{ID: "C", Name: "Stop C", Lat: 41.520, Lon: 2.420},
+						},
+						Geometry: [][2]float64{
+							{41.520, 2.420}, // closer to C (index 0)
+							{41.510, 2.410},
+							{41.500, 2.400}, // closer to A (index 2) => gi=2 > gj=0
+						},
+					},
+				},
+			},
+		},
+	})
+	inter, poly, est = railLegGeometryAndStops("fgc", "UNKNOWN", "A", "C", 41.500, 2.400, 41.520, 2.420, stopObj, pt)
+	if len(inter) != 0 || len(poly) != 2 || !est {
+		t.Fatalf("missing lineCode = (%d, %d, %v), want (0, 2, true)", len(inter), len(poly), est)
+	}
+
+	// 4. Non-monotonic geometry (gi > gj) falls back to stop-to-stop polyline with intermediate stop B.
+	inter, poly, est = railLegGeometryAndStops("fgc", "L6", "A", "C", 41.500, 2.400, 41.520, 2.420, stopObj, pt)
+	if len(inter) != 1 || len(poly) != 3 || !est {
+		t.Fatalf("non-monotonic fallback = (inter=%d, poly=%d, est=%v), want (1, 3, true)", len(inter), len(poly), est)
+	}
+
+	// 5. Reversed stops (bi >= ai) skips direction and returns straight-line fallback.
+	inter, poly, est = railLegGeometryAndStops("fgc", "L6", "C", "A", 41.520, 2.420, 41.500, 2.400, stopObj, pt)
+	if len(inter) != 0 || len(poly) != 2 || !est {
+		t.Fatalf("reversed stops = (inter=%d, poly=%d, est=%v), want (0, 2, true)", len(inter), len(poly), est)
+	}
+}
