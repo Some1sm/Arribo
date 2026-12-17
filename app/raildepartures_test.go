@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,5 +137,327 @@ func TestRailDeparturesPostMidnightDSTMerge(t *testing.T) {
 				t.Fatalf("DepartUnix = %v, want %v", gotUnix, tc.wantUnix)
 			}
 		})
+	}
+}
+
+func formatGTFSClock(sec int64) string {
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
+}
+
+func writeSynthTimetableToDataDir(t *testing.T, agencyID string, feed map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	gtfsPath := filepath.Join(dir, "gtfs")
+	if err := os.MkdirAll(gtfsPath, 0o755); err != nil {
+		t.Fatalf("mkdir gtfs: %v", err)
+	}
+	zipPath := filepath.Join(dir, agencyID+".zip")
+	dbPath := filepath.Join(gtfsPath, agencyID+".db")
+	writeTestZip(t, zipPath, feed)
+	if code := runGtfsImport([]string{agencyID, zipPath, dbPath}); code != 0 {
+		t.Fatalf("runGtfsImport(%s) exit %d", agencyID, code)
+	}
+	t.Setenv("DATA_DIR", dir)
+	t.Setenv("ARRIBO_GTFS_DIR", "")
+	return dir
+}
+
+func TestRailDeparturesTimetableFallbacksAndErrors(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Pass 2 expired-calendar weekday fallback.
+	expiredFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST_A,Synth A,41.5000,2.4000,0,\n" +
+			"ST_B,Synth B,41.5100,2.4100,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"EXP,1,1,1,1,1,1,1,20240101,20241231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,EXP,exp_1015,Synth B,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"exp_1015,10:15:00,10:15:00,ST_A,1\nexp_1015,10:25:00,10:25:00,ST_B,2\n",
+	}
+	ttExp := openRailTestTimetableWith(t, expiredFeed)
+	now := time.Date(2026, 6, 15, 10, 0, 0, 0, madrid)
+	deps, err := ttExp.departures(ctx, "R1", "ST_A", 0, now)
+	if err != nil {
+		t.Fatalf("expired calendar departures failed: %v", err)
+	}
+	if len(deps) != 1 || deps[0].TripID != "exp_1015" {
+		t.Fatalf("Pass 2 fallback expected [exp_1015], got %+v", deps)
+	}
+
+	// 2. 150-item cap in departures.
+	var tripsBuf, timesBuf strings.Builder
+	tripsBuf.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n")
+	timesBuf.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	baseSec := int64(10 * 3600)
+	for i := 0; i < 160; i++ {
+		tid := fmt.Sprintf("cap_%03d", i)
+		depSec := baseSec + int64(i*40)
+		arrSec := depSec + 600
+		fmt.Fprintf(&tripsBuf, "R1,ALL,%s,Synth B,0,\n", tid)
+		fmt.Fprintf(&timesBuf, "%s,%s,%s,ST_A,1\n", tid, formatGTFSClock(depSec), formatGTFSClock(depSec))
+		fmt.Fprintf(&timesBuf, "%s,%s,%s,ST_B,2\n", tid, formatGTFSClock(arrSec), formatGTFSClock(arrSec))
+	}
+	capFeed := map[string]string{
+		"agency.txt":     expiredFeed["agency.txt"],
+		"routes.txt":     expiredFeed["routes.txt"],
+		"stops.txt":      expiredFeed["stops.txt"],
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt":      tripsBuf.String(),
+		"stop_times.txt": timesBuf.String(),
+	}
+	ttCap := openRailTestTimetableWith(t, capFeed)
+	capped, err := ttCap.departures(ctx, "R1", "ST_A", 0, now)
+	if err != nil {
+		t.Fatalf("150-item cap departures failed: %v", err)
+	}
+	if len(capped) != 150 {
+		t.Fatalf("expected 150 capped departures, got %d", len(capped))
+	}
+
+	// 3. railTimetables.get missing and corrupt database errors.
+	dir := t.TempDir()
+	gtfsPath := filepath.Join(dir, "gtfs")
+	if err := os.MkdirAll(gtfsPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	corruptDB := filepath.Join(gtfsPath, "synth_corrupt.db")
+	if err := os.WriteFile(corruptDB, []byte("not a valid sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATA_DIR", dir)
+	t.Setenv("ARRIBO_GTFS_DIR", "")
+	var rtt railTimetables
+	t.Cleanup(func() { rtt.close() })
+
+	if _, err := rtt.get("synth_missing"); err == nil || !strings.Contains(err.Error(), "no timetable") {
+		t.Errorf("expected missing timetable error, got %v", err)
+	}
+	if ttBad, err := rtt.get("synth_corrupt"); err == nil {
+		if _, qerr := ttBad.departures(ctx, "R1", "ST_A", 0, now); qerr == nil {
+			t.Error("expected corrupt timetable query error, got nil")
+		}
+	}
+
+	// 4. lineStop nil/missing profiles and successful match.
+	if _, ok := lineStop(&rtCatalogOp{}, "R1", "ST_A"); ok {
+		t.Error("expected lineStop false for nil Profiles")
+	}
+	op := &rtCatalogOp{
+		Profiles: map[string]*rtLineProfile{
+			"R1": {
+				Code: "R1",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Stops: []rtLineStop{{ID: "ST_A", Name: "Synth A"}}},
+				},
+			},
+		},
+	}
+	if _, ok := lineStop(op, "R2", "ST_A"); ok {
+		t.Error("expected lineStop false for missing line code")
+	}
+	if _, ok := lineStop(op, "R1", "ST_UNKNOWN"); ok {
+		t.Error("expected lineStop false for missing stop ID")
+	}
+	if st, ok := lineStop(op, "R1", "ST_A"); !ok || st.Name != "Synth A" {
+		t.Errorf("expected lineStop to find ST_A, got (%+v, %v)", st, ok)
+	}
+}
+
+func TestRailDeparturesResponseEdgeCases(t *testing.T) {
+	now := time.Date(2026, 6, 15, 10, 0, 0, 0, madrid)
+	info := operatorInfo{ID: "renfe_rodalies", Name: "Rodalies"}
+	stop := rtLineStop{ID: "79500", Name: "Synth Station", Lat: 41.5, Lon: 2.4}
+
+	lateDelay := 4.0
+	earlyDropDelay := -5.0
+	accessible := true
+
+	snap := &rtSnapshot{
+		Canceled: map[string]bool{
+			"5127M10003R1": true,
+		},
+		RenfeMap: &renfeMapSnapshot{
+			At:         now,
+			CommuterAt: now,
+			Commuter: map[string]renfeFlotaTrain{
+				"10001": {CodTren: "10001", DelayMins: &lateDelay, Accessible: &accessible},
+				"10002": {CodTren: "10002", DelayMins: &earlyDropDelay},
+				"10003": {CodTren: "10003", DelayMins: &lateDelay, Accessible: &accessible},
+			},
+		},
+	}
+
+	sched := []any{
+		"non-object-entry",
+		// Future train with Renfe visor delay (+4 min) and accessibility flag.
+		O("tripId", "5127M10001R1", "headsign", "Dest 1", "directionId", 0.0, "departUnix", float64(now.Add(5*time.Minute).Unix()), "stopId", "79500", "platform", ""),
+		// Scheduled 2 min ahead, but visor reports -5 min -> already departed -> dropped.
+		O("tripId", "5127M10002R1", "headsign", "Dest 2", "directionId", 0.0, "departUnix", float64(now.Add(2*time.Minute).Unix()), "stopId", "79500", "platform", ""),
+		// Cancelled train: visor delay and accessible flag must not apply.
+		O("tripId", "5127M10003R1", "headsign", "Dest 3", "directionId", 0.0, "departUnix", float64(now.Add(8*time.Minute).Unix()), "stopId", "79500", "platform", ""),
+	}
+
+	resp := railDeparturesResponse(info, stop, sched, snap, nil, nil, now)
+	got := resp.Arr("departures")
+	if len(got) != 2 {
+		t.Fatalf("expected 2 departures (dropped non-object and already-departed visor train), got %d", len(got))
+	}
+
+	var visorDep, cancelDep *Obj
+	for _, item := range got {
+		o := item.(*Obj)
+		switch o.Str("tripId") {
+		case "5127M10001R1":
+			visorDep = o
+		case "5127M10003R1":
+			cancelDep = o
+		}
+	}
+	if visorDep == nil {
+		t.Fatal("missing visor-delayed departure 5127M10001R1")
+	}
+	if visorDep.Get("isRealTime") != true || visorDep.Str("delaySource") != renfeMapSourceTag || visorDep.Num("delayMins") != 4 || visorDep.Num("minutesAway") != 9 {
+		t.Errorf("unexpected visor delay fields: %v", visorDep)
+	}
+	if visorDep.Get("accessible") != true {
+		t.Errorf("expected accessible=true from Renfe visor, got %v", visorDep.Get("accessible"))
+	}
+	if cancelDep == nil || cancelDep.Get("isCancelled") != true || cancelDep.Has("accessible") {
+		t.Errorf("cancelled train must not carry visor accessible flag: %v", cancelDep)
+	}
+
+	// 30-item truncation (railDepShown = 30).
+	many := make([]any, 35)
+	for i := 0; i < 35; i++ {
+		many[i] = O(
+			"tripId", fmt.Sprintf("trip_%02d", i),
+			"headsign", "Dest",
+			"directionId", 0.0,
+			"departUnix", float64(now.Add(time.Duration(i+1)*time.Minute).Unix()),
+			"stopId", "79500",
+			"platform", "1",
+		)
+	}
+	truncResp := railDeparturesResponse(info, stop, many, nil, nil, nil, now)
+	if n := len(truncResp.Arr("departures")); n != railDepShown {
+		t.Fatalf("expected %d truncated departures, got %d", railDepShown, n)
+	}
+}
+
+func TestRailDeparturesOpSuccess(t *testing.T) {
+	now := time.Now().In(madrid)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, madrid)
+	ref, err := gtfsServiceDayRef(today.Format("20060102"))
+	if err != nil {
+		t.Fatalf("gtfsServiceDayRef: %v", err)
+	}
+	depSec := now.Unix() - ref.Unix() + 20*60
+	if depSec < 0 {
+		yday := today.AddDate(0, 0, -1)
+		yref, yerr := gtfsServiceDayRef(yday.Format("20060102"))
+		if yerr != nil {
+			t.Fatalf("gtfsServiceDayRef yesterday: %v", yerr)
+		}
+		depSec = now.Unix() - yref.Unix() + 20*60
+	}
+	arrSec := depSec + 600
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code\n" +
+			"ST_HUB,Synth Hub,41.5000,2.4000,1,,\n" +
+			"ST_P1,Synth Hub P1,41.5000,2.4000,0,ST_HUB,1\n" +
+			"ST_P2,Synth Hub P2,41.5000,2.4000,0,ST_HUB,2\n" +
+			"ST_END,Synth End,41.5100,2.4100,0,,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20200101,20351231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,dir0_trip,Northbound,0,\n" +
+			"R1,ALL,dir1_trip,Southbound,1,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			fmt.Sprintf("dir0_trip,%s,%s,ST_P1,1\ndir0_trip,%s,%s,ST_END,2\n", formatGTFSClock(depSec), formatGTFSClock(depSec), formatGTFSClock(arrSec), formatGTFSClock(arrSec)) +
+			fmt.Sprintf("dir1_trip,%s,%s,ST_P2,1\ndir1_trip,%s,%s,ST_END,2\n", formatGTFSClock(depSec), formatGTFSClock(depSec), formatGTFSClock(arrSec), formatGTFSClock(arrSec)),
+	}
+
+	writeSynthTimetableToDataDir(t, "renfe_rodalies", feed)
+
+	k := &Worker{
+		w:      newWorld("worker-rail-dep-op-success"),
+		railTT: &railTimetables{},
+	}
+	t.Cleanup(func() { k.railTT.close() })
+
+	// Pass nil context to exercise default context.Background() and direction "1" filtering.
+	resAny, err := k.railDeparturesOp(nil, O("agencyId", "renfe_rodalies", "code", "R1", "stopId", "ST_P1", "direction", "1"))
+	if err != nil {
+		t.Fatalf("railDeparturesOp failed: %v", err)
+	}
+	res, ok := resAny.(*Obj)
+	if !ok || res == nil {
+		t.Fatalf("expected *Obj response, got %T", resAny)
+	}
+	deps := res.Arr("departures")
+	if len(deps) != 1 {
+		t.Fatalf("expected 1 direction-1 departure, got %d (%v)", len(deps), deps)
+	}
+	dep := deps[0].(*Obj)
+	if dep.Str("tripId") != "dir1_trip" || dep.Num("directionId") != 1 || dep.Str("platform") != "2" {
+		t.Errorf("unexpected departure payload: %v", dep)
+	}
+	platforms := res.ObjAt("platforms")
+	if platforms == nil || platforms.Str("ST_P1") != "1" || platforms.Str("ST_P2") != "2" {
+		t.Errorf("expected platformCodes map for ST_P1/ST_P2, got %v", platforms)
+	}
+	if res.ObjAt("usualPlatforms") == nil {
+		t.Error("expected usualPlatforms object in response")
+	}
+}
+
+func TestRailScheduledHoursSuccess(t *testing.T) {
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST_A,Synth A,41.5000,2.4000,0,\n" +
+			"ST_B,Synth B,41.5100,2.4100,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20200101,20351231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,h03,Synth B,0,\n" +
+			"R1,ALL,h09,Synth B,0,\n" +
+			"R1,ALL,h15,Synth B,0,\n" +
+			"R1,ALL,h21,Synth B,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"h03,03:15:00,03:15:00,ST_A,1\nh03,03:25:00,03:25:00,ST_B,2\n" +
+			"h09,09:15:00,09:15:00,ST_A,1\nh09,09:25:00,09:25:00,ST_B,2\n" +
+			"h15,15:15:00,15:15:00,ST_A,1\nh15,15:25:00,15:25:00,ST_B,2\n" +
+			"h21,21:15:00,21:15:00,ST_A,1\nh21,21:25:00,21:25:00,ST_B,2\n",
+	}
+
+	writeSynthTimetableToDataDir(t, "renfe_rodalies", feed)
+
+	k := &Worker{
+		w:      newWorld("worker-rail-sched-hours-success"),
+		railTT: &railTimetables{},
+	}
+	t.Cleanup(func() { k.railTT.close() })
+
+	// Pass nil context to exercise default context.Background().
+	hours := k.railScheduledHours(nil, 24)
+	want := []int{3, 9, 15, 21}
+	if !reflect.DeepEqual(hours["renfe_rodalies"], want) {
+		t.Fatalf("railScheduledHours[renfe_rodalies] = %v, want %v", hours["renfe_rodalies"], want)
+	}
+	if _, ok := hours["fgc"]; ok {
+		t.Errorf("expected missing fgc timetable to be skipped, got %v", hours["fgc"])
 	}
 }
