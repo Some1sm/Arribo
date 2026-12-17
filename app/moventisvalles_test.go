@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1350,4 +1353,565 @@ func TestRefreshMovVallesStaticAbortsOnThrottleAndRetryableErrors(t *testing.T) 
 			t.Fatalf("expected persisted cache to contain refreshed + prev routes, got %+v", disk)
 		}
 	})
+}
+
+func makeTestMovVallesGencatCatalog(e1Road, l120Road [][2]float64) *rtCatalogOp {
+	return &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L0297", DisplayCode: "e1", Name: "(e1) Barcelona - Sabadell"},
+			{Code: "L0120", DisplayCode: "120", Name: "(120) Lleida - L'Albagés"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0297": {
+				Code: "L0297",
+				Directions: []rtLineDirection{{
+					DirectionID:       0,
+					GeometryFromStops: false,
+					Geometry:          e1Road,
+					Stops: []rtLineStop{
+						{ID: "g1", Lat: 41.4300, Lon: 2.1830},
+						{ID: "g2", Lat: 41.5460, Lon: 2.1080},
+					},
+				}},
+			},
+			"L0120": {
+				Code: "L0120",
+				Directions: []rtLineDirection{{
+					DirectionID:       0,
+					GeometryFromStops: false,
+					Geometry:          l120Road,
+					Stops: []rtLineStop{
+						{ID: "l1", Lat: 41.6170, Lon: 0.6200},
+						{ID: "l2", Lat: 41.4500, Lon: 0.7400},
+					},
+				}},
+			},
+		},
+	}
+}
+
+func makeMovVallesSeedTrayectosJSON(seed movLine) []byte {
+	lat1, lon1 := 41.4300, 2.1830
+	lat2, lon2 := 41.5460, 2.1080
+	if seed.ID == 178 {
+		lat1, lon1 = 41.6170, 0.6200
+		lat2, lon2 = 41.4500, 0.7400
+	}
+	return []byte(fmt.Sprintf(`[{
+		"ID_TRAYECTO": 1,
+		"DESC_TRAYECTO": %q,
+		"TrayectosDet": [
+			{"ID_TRAYECTO":1,"SECUENCIA":10,"NKM_ORIGEN":0,"Parada":{"ID_PARADA":%d,"DESC_PARADA":"Origin","MUNICIPIO":"BARCELONA","LATITUD":%.4f,"LONGITUD":%.4f}},
+			{"ID_TRAYECTO":1,"SECUENCIA":20,"NKM_ORIGEN":14.5,"Parada":{"ID_PARADA":%d,"DESC_PARADA":"Dest","MUNICIPIO":"SABADELL","LATITUD":%.4f,"LONGITUD":%.4f}}
+		]
+	}]`, seed.Name, seed.ID*10+1, lat1, lon1, seed.ID*10+2, lat2, lon2))
+}
+
+func TestRefreshMovVallesStaticColdLoadLinearEnrichmentAndIdenticalCatalog(t *testing.T) {
+	prevLive := movLive.Swap(nil)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	movVallesProfileCache.reset()
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	e1Road := [][2]float64{
+		{41.4300, 2.1830},
+		{41.4600, 2.1650},
+		{41.4950, 2.1400},
+		{41.5250, 2.1200},
+		{41.5460, 2.1080},
+	}
+	l120Road := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5750, 0.6500},
+		{41.5300, 0.6800},
+		{41.4900, 0.7100},
+		{41.4500, 0.7400},
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(e1Road, l120Road))
+	rtCatalog.Delete(movVallesAgencyID)
+	rtCatalog.Delete(movLleidaAgencyID)
+
+	seeds := movVallesAllSeedLines()
+	seedByID := make(map[int]movLine, len(seeds))
+	for _, seed := range seeds {
+		seedByID[seed.ID] = seed
+	}
+
+	enrichBefore := movVallesEnrichCalls.Load()
+	publishBefore := movVallesPublishCalls.Load()
+	saveBefore := movVallesSaveCalls.Load()
+
+	var sawProgressiveCatalog bool
+	fetchedLines := 0
+	cachePath := filepath.Join(t.TempDir(), "valles_cold.json")
+	got := refreshMovVallesStatic(context.Background(), cachePath, nil, func(_ context.Context, path string) ([]byte, error) {
+		if path == "/es/moventis/ca/lines" {
+			return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+		}
+		if fetchedLines == 5 {
+			if v, ok := rtCatalog.Load(movVallesAgencyID); ok {
+				if op := v.(*rtCatalogOp); len(op.Lines) == 5 {
+					sawProgressiveCatalog = true
+				}
+			}
+		}
+		parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+		id, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return nil, err
+		}
+		fetchedLines++
+		return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+	})
+
+	enrichCalls := movVallesEnrichCalls.Load() - enrichBefore
+	publishCalls := movVallesPublishCalls.Load() - publishBefore
+	saveCalls := movVallesSaveCalls.Load() - saveBefore
+
+	if !sawProgressiveCatalog {
+		t.Fatalf("expected progressive 5-line publish to expose first 5 lines in rtCatalog during cold load")
+	}
+	if enrichCalls != int64(len(seeds)) {
+		t.Fatalf("expected exactly %d enrichment calls (O(N)) during cold load, got %d", len(seeds), enrichCalls)
+	}
+	wantFlushes := int64(len(seeds)/5 + 1)
+	if publishCalls != wantFlushes {
+		t.Fatalf("expected %d progressive+final publishes during cold load, got %d", wantFlushes, publishCalls)
+	}
+	if saveCalls != wantFlushes {
+		t.Fatalf("expected %d progressive+final disk saves during cold load, got %d", wantFlushes, saveCalls)
+	}
+
+	// Verify published catalogs match a fresh uncached build identically.
+	pubValles, ok := rtCatalog.Load(movVallesAgencyID)
+	if !ok {
+		t.Fatalf("expected moventis_valles published in rtCatalog")
+	}
+	pubLleida, ok := rtCatalog.Load(movLleidaAgencyID)
+	if !ok {
+		t.Fatalf("expected moventis_lleida published in rtCatalog")
+	}
+	vallesOp := pubValles.(*rtCatalogOp)
+	lleidaOp := pubLleida.(*rtCatalogOp)
+	if vallesOp.Profiles["e1"].Directions[0].GeometryFromStops {
+		t.Fatalf("expected e1 to be enriched with gencat_bus road shape")
+	}
+	if lleidaOp.Profiles["120"].Directions[0].GeometryFromStops {
+		t.Fatalf("expected 120 to be enriched with gencat_bus road shape")
+	}
+
+	movVallesProfileCache.reset()
+	freshValles := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, got)
+	freshLleida := buildMovCatalogFromStatic(movLleidaAgencyID, movLleidaInterurbanSeedLines, got)
+	if !reflect.DeepEqual(vallesOp, freshValles) {
+		t.Fatalf("cached progressive moventis_valles catalog differs from fresh uncached build")
+	}
+	if !reflect.DeepEqual(lleidaOp, freshLleida) {
+		t.Fatalf("cached progressive moventis_lleida catalog differs from fresh uncached build")
+	}
+}
+
+func TestRefreshMovVallesStaticWarmRefreshSinglePublishAndSave(t *testing.T) {
+	prevLive := movLive.Swap(nil)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	seeds := movVallesAllSeedLines()
+	seedByID := make(map[int]movLine, len(seeds))
+	for _, seed := range seeds {
+		seedByID[seed.ID] = seed
+	}
+	makeCompleteStalePrev := func() *movStatic {
+		prev := &movStatic{
+			FetchedAt: time.Now().Add(-25 * time.Hour),
+			Lines:     map[int]movLine{},
+			Routes:    map[int][]movRoute{},
+		}
+		for _, seed := range seeds {
+			prev.Lines[seed.ID] = seed
+			prev.Routes[seed.ID] = []movRoute{{
+				LineID: seed.ID, Trayecto: 1, Desc: "OLD " + seed.Code,
+				Stops: []movStop{
+					{ID: seed.ID*10 + 1, Name: "Old A", Lat: 41.430, Lon: 2.183},
+					{ID: seed.ID*10 + 2, Name: "Old B", Lat: 41.546, Lon: 2.108},
+				},
+			}}
+		}
+		return prev
+	}
+
+	t.Run("completion_publishes_and_saves_once", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		prev := makeCompleteStalePrev()
+		publishMovVallesAndLleidaStatic(prev)
+
+		enrichBefore := movVallesEnrichCalls.Load()
+		publishBefore := movVallesPublishCalls.Load()
+		saveBefore := movVallesSaveCalls.Load()
+
+		cachePath := filepath.Join(t.TempDir(), "valles_warm.json")
+		got := refreshMovVallesStatic(context.Background(), cachePath, prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+			}
+			parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+			id, err := strconv.Atoi(parts[0])
+			if err != nil {
+				return nil, err
+			}
+			return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+		})
+		if got == nil || len(got.Routes) != len(seeds) {
+			t.Fatalf("expected all %d routes refreshed, got %v", len(seeds), got)
+		}
+		if gotPub := movVallesPublishCalls.Load() - publishBefore; gotPub != 1 {
+			t.Fatalf("expected 1 publish on warm refresh completion, got %d", gotPub)
+		}
+		if gotSave := movVallesSaveCalls.Load() - saveBefore; gotSave != 1 {
+			t.Fatalf("expected 1 disk save on warm refresh completion, got %d", gotSave)
+		}
+		if gotEnrich := movVallesEnrichCalls.Load() - enrichBefore; gotEnrich != int64(len(seeds)) {
+			t.Fatalf("expected %d enrichments on warm refresh completion, got %d", len(seeds), gotEnrich)
+		}
+	})
+
+	t.Run("rate_limit_abort_publishes_and_saves_once", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		prev := makeCompleteStalePrev()
+		publishMovVallesAndLleidaStatic(prev)
+
+		enrichBefore := movVallesEnrichCalls.Load()
+		publishBefore := movVallesPublishCalls.Load()
+		saveBefore := movVallesSaveCalls.Load()
+
+		fetched := 0
+		cachePath := filepath.Join(t.TempDir(), "valles_warm_abort.json")
+		got := refreshMovVallesStatic(context.Background(), cachePath, prev, func(_ context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+			}
+			if fetched == 10 {
+				return nil, errMovRateLimited
+			}
+			parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+			id, err := strconv.Atoi(parts[0])
+			if err != nil {
+				return nil, err
+			}
+			fetched++
+			return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+		})
+		if got == nil || len(got.Routes) != len(seeds) {
+			t.Fatalf("expected all %d routes preserved on warm abort, got %d", len(seeds), len(got.Routes))
+		}
+		if gotPub := movVallesPublishCalls.Load() - publishBefore; gotPub != 1 {
+			t.Fatalf("expected 1 publish on warm refresh abort, got %d", gotPub)
+		}
+		if gotSave := movVallesSaveCalls.Load() - saveBefore; gotSave != 1 {
+			t.Fatalf("expected 1 disk save on warm refresh abort, got %d", gotSave)
+		}
+		if gotEnrich := movVallesEnrichCalls.Load() - enrichBefore; gotEnrich != 10 {
+			t.Fatalf("expected 10 enrichments for newly fetched lines (42 cached from prev), got %d", gotEnrich)
+		}
+	})
+
+	t.Run("context_cancel_publishes_and_saves_once", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		prev := makeCompleteStalePrev()
+		publishMovVallesAndLleidaStatic(prev)
+
+		enrichBefore := movVallesEnrichCalls.Load()
+		publishBefore := movVallesPublishCalls.Load()
+		saveBefore := movVallesSaveCalls.Load()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		fetched := 0
+		cachePath := filepath.Join(t.TempDir(), "valles_warm_cancel.json")
+		got := refreshMovVallesStatic(ctx, cachePath, prev, func(ctx context.Context, path string) ([]byte, error) {
+			if path == "/es/moventis/ca/lines" {
+				return []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`), nil
+			}
+			if fetched == 10 {
+				cancel()
+				return nil, ctx.Err()
+			}
+			parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+			id, err := strconv.Atoi(parts[0])
+			if err != nil {
+				return nil, err
+			}
+			fetched++
+			return makeMovVallesSeedTrayectosJSON(seedByID[id]), nil
+		})
+		if got == nil || len(got.Routes) != len(seeds) {
+			t.Fatalf("expected all %d routes preserved on warm cancel, got %d", len(seeds), len(got.Routes))
+		}
+		if gotPub := movVallesPublishCalls.Load() - publishBefore; gotPub != 1 {
+			t.Fatalf("expected 1 publish on warm refresh cancel, got %d", gotPub)
+		}
+		if gotSave := movVallesSaveCalls.Load() - saveBefore; gotSave != 1 {
+			t.Fatalf("expected 1 disk save on warm refresh cancel, got %d", gotSave)
+		}
+		if gotEnrich := movVallesEnrichCalls.Load() - enrichBefore; gotEnrich != 10 {
+			t.Fatalf("expected 10 enrichments for newly fetched lines (42 cached from prev), got %d", gotEnrich)
+		}
+	})
+}
+
+func TestMovVallesGencatReloadInvalidatesProfileCache(t *testing.T) {
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	movVallesProfileCache.reset()
+	t.Cleanup(func() {
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	rtCatalog.Store(movLleidaAgencyID, &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "INTERIOR"}},
+		Profiles: map[string]*rtLineProfile{"1": {Code: "1"}},
+	})
+
+	st := &movStatic{
+		FetchedAt: time.Now(),
+		Lines: map[int]movLine{
+			297: {ID: 297, Code: "e1", Name: "BARCELONA - SABADELL", Color: "#0A8BA0", TextColor: "#FFFFFF"},
+			178: {ID: 178, Code: "120", Name: "LLEIDA - L'ALBAGÉS", Color: "#EF0C00", TextColor: "#FFFFFF"},
+		},
+		Routes: map[int][]movRoute{
+			297: {{
+				LineID: 297, Trayecto: 1, Desc: "(e1) BARCELONA - SABADELL", Dest: "SABADELL",
+				Stops: []movStop{
+					{ID: 12839, Name: "Fabra i Puig", Lat: 41.4300, Lon: 2.1830},
+					{ID: 12840, Name: "Sabadell Centre", Lat: 41.5460, Lon: 2.1080},
+				},
+			}},
+			178: {{
+				LineID: 178, Trayecto: 1, Desc: "LLEIDA - L'ALBAGÉS", Dest: "L'ALBAGÉS",
+				Stops: []movStop{
+					{ID: 55001, Name: "Lleida Estació", Lat: 41.6170, Lon: 0.6200},
+					{ID: 55002, Name: "L'Albagés", Lat: 41.4500, Lon: 0.7400},
+				},
+			}},
+		},
+	}
+
+	roadA := [][2]float64{
+		{41.4300, 2.1830},
+		{41.4800, 2.1500},
+		{41.5460, 2.1080},
+	}
+	l120RoadA := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5300, 0.6800},
+		{41.4500, 0.7400},
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(roadA, l120RoadA))
+
+	enrichBefore := movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(st)
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 2 {
+		t.Fatalf("expected 2 initial enrichments (e1 + 120), got %d", got)
+	}
+
+	// Re-publishing with the same gencat_bus snapshot should reuse cached profiles (0 enrichments).
+	enrichBefore = movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(st)
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 0 {
+		t.Fatalf("expected 0 enrichments on cache hit with unchanged gencat_bus snapshot, got %d", got)
+	}
+
+	// Reload gencat_bus with a new *rtCatalogOp and finer road shapes (as gtfsrtpoll.go does).
+	roadB := [][2]float64{
+		{41.4300, 2.1830},
+		{41.4550, 2.1680},
+		{41.4850, 2.1480},
+		{41.5150, 2.1280},
+		{41.5460, 2.1080},
+	}
+	l120RoadB := [][2]float64{
+		{41.6170, 0.6200},
+		{41.5750, 0.6500},
+		{41.5300, 0.6800},
+		{41.4900, 0.7100},
+		{41.4500, 0.7400},
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(roadB, l120RoadB))
+
+	enrichBefore = movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(movLleidaInterurbanStatic.Load())
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 2 {
+		t.Fatalf("expected 2 enrichments (1 per loaded line) after gencat_bus reload, got %d", got)
+	}
+
+	v, _ := rtCatalog.Load(movVallesAgencyID)
+	vallesOp := v.(*rtCatalogOp)
+	if len(vallesOp.Profiles["e1"].Directions[0].Geometry) != len(roadB) {
+		t.Fatalf("expected e1 geometry updated to roadB (%d pts), got %d pts", len(roadB), len(vallesOp.Profiles["e1"].Directions[0].Geometry))
+	}
+	l, _ := rtCatalog.Load(movLleidaAgencyID)
+	lleidaOp := l.(*rtCatalogOp)
+	if len(lleidaOp.Profiles["120"].Directions[0].Geometry) != len(l120RoadB) {
+		t.Fatalf("expected 120 geometry updated to l120RoadB (%d pts), got %d pts", len(l120RoadB), len(lleidaOp.Profiles["120"].Directions[0].Geometry))
+	}
+
+	// Subsequent publish with the new gencat_bus snapshot hits cache again.
+	enrichBefore = movVallesEnrichCalls.Load()
+	publishMovVallesAndLleidaStatic(movLleidaInterurbanStatic.Load())
+	if got := movVallesEnrichCalls.Load() - enrichBefore; got != 0 {
+		t.Fatalf("expected 0 enrichments after post-reload cache warm, got %d", got)
+	}
+}
+
+func BenchmarkRefreshMovVallesStaticColdLoad(b *testing.B) {
+	prevLogOut := log.Writer()
+	log.SetOutput(io.Discard)
+	prevLive := movLive.Swap(nil)
+	prevInter := movLleidaInterurbanStatic.Load()
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	b.Cleanup(func() {
+		log.SetOutput(prevLogOut)
+		movLive.Store(prevLive)
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		if hadValles {
+			rtCatalog.Store(movVallesAgencyID, prevValles)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		if hadLleida {
+			rtCatalog.Store(movLleidaAgencyID, prevLleida)
+		} else {
+			rtCatalog.Delete(movLleidaAgencyID)
+		}
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	e1Road := make([][2]float64, 120)
+	l120Road := make([][2]float64, 120)
+	for i := range e1Road {
+		t := float64(i) / float64(len(e1Road)-1)
+		e1Road[i] = [2]float64{41.4300 + t*(41.5460-41.4300), 2.1830 + t*(2.1080-2.1830)}
+		l120Road[i] = [2]float64{41.6170 + t*(41.4500-41.6170), 0.6200 + t*(0.7400-0.6200)}
+	}
+	rtCatalog.Store(gencatBusAgencyID, makeTestMovVallesGencatCatalog(e1Road, l120Road))
+
+	seeds := movVallesAllSeedLines()
+	payloadByID := make(map[int][]byte, len(seeds))
+	for _, seed := range seeds {
+		payloadByID[seed.ID] = makeMovVallesSeedTrayectosJSON(seed)
+	}
+	linesJSON := []byte(`[{"id_linea":297,"codigo_linea":"e1","nombre_linea":"BARCELONA - SABADELL - CASTELLAR DEL VALLÈS"}]`)
+	fetch := func(_ context.Context, path string) ([]byte, error) {
+		if path == "/es/moventis/ca/lines" {
+			return linesJSON, nil
+		}
+		parts := strings.Split(strings.TrimPrefix(path, "/api/json/GetTrayectos/"), "/")
+		id, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return nil, err
+		}
+		return payloadByID[id], nil
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		movVallesProfileCache.reset()
+		rtCatalog.Delete(movVallesAgencyID)
+		rtCatalog.Delete(movLleidaAgencyID)
+		refreshMovVallesStatic(context.Background(), "", nil, fetch)
+	}
+}
+
+func BenchmarkGcFitWithSlack(b *testing.B) {
+	shape := make([][2]float64, 300)
+	for i := range shape {
+		t := float64(i) / float64(len(shape)-1)
+		shape[i] = [2]float64{41.4300 + t*0.12, 2.1830 - t*0.08}
+	}
+	stops := make([]movStop, 30)
+	for i := range stops {
+		t := float64(i) / float64(len(stops)-1)
+		stops[i] = movStop{Lat: 41.4300 + t*0.12, Lon: 2.1830 - t*0.08}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		along, off, cum := gcFitWithSlack(shape, stops, 50.0)
+		if len(along) != len(stops) || len(off) != len(stops) || len(cum) != len(shape) {
+			b.Fatalf("unexpected fit lengths")
+		}
+	}
 }

@@ -702,14 +702,15 @@ func gcFitWithSlack(shape [][2]float64, stops []movStop, slackM float64) (along,
 		}
 	}
 	along, off = make([]float64, len(stops)), make([]float64, len(stops))
+	type hit struct {
+		seg  int
+		a, d float64
+	}
+	hits := make([]hit, 0, len(shape)-1)
 	seg, prevAlong := 0, 0.0
 	for k, st := range stops {
 		px, py := gcLocalXY([2]float64{st.Lat, st.Lon}, lat0)
-		type hit struct {
-			seg  int
-			a, d float64
-		}
-		var hits []hit
+		hits = hits[:0]
 		best := math.Inf(1)
 		for i := seg; i < len(shape)-1; i++ {
 			dx, dy := xs[i+1]-xs[i], ys[i+1]-ys[i]
