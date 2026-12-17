@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1759,4 +1760,464 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	if offSel == nil {
 		t.Fatal("movSelectRouteForAmb off-route returned nil")
 	}
+}
+
+func TestAmbMergeLoadTrackedAndPollBusGaps(t *testing.T) {
+	t.Run("mergeAndSnapshot_ema_bearing_and_anon_expiry", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 16, 9, 0, 0, 0, madrid)
+		p := &ambVehPoller{}
+
+		// 1. Zero ObservedAt defaults to now; anonymous vehicle tracked by coord key.
+		by0 := p.mergeAndSnapshot([]ambVeh{
+			{Line: "C-10", Dir: 1, Lat: 41.5000, Lon: 2.4000, VehID: "2001"}, // zero ObservedAt -> t0
+			{Line: "C-10", Dir: 1, Lat: 41.5100, Lon: 2.4100, VehID: ""},     // anonymous
+		}, t0)
+		if len(by0["c10"]) != 2 {
+			t.Fatalf("t0: want 2 vehicles, got %d", len(by0["c10"]))
+		}
+
+		// 2. Move 2001 by ~111 m north in 15s (~26.7 km/h) -> sets initial SpeedKmh and Bearing.
+		t1 := t0.Add(15 * time.Second)
+		by1 := p.mergeAndSnapshot([]ambVeh{
+			{Line: "C-10", Dir: 1, Lat: 41.5010, Lon: 2.4000, VehID: "2001", ObservedAt: t1},
+		}, t1)
+		var v1 ambVeh
+		for _, v := range by1["c10"] {
+			if v.VehID == "2001" {
+				v1 = v
+			}
+		}
+		if !v1.HasBearing || v1.SpeedKmh < 20 || v1.SpeedKmh > 35 {
+			t.Fatalf("t1 initial speed/bearing: got speed=%.2f hasBearing=%v", v1.SpeedKmh, v1.HasBearing)
+		}
+		initialSpeed := v1.SpeedKmh
+		initialBearing := v1.Bearing
+
+		// 3. Move 2001 by ~222 m north in 15s (~53.3 km/h) -> EMA smooths SpeedKmh = 0.5*prev + 0.5*inst.
+		t2 := t1.Add(15 * time.Second)
+		by2 := p.mergeAndSnapshot([]ambVeh{
+			{Line: "C-10", Dir: 1, Lat: 41.5030, Lon: 2.4000, VehID: "2001", ObservedAt: t2},
+		}, t2)
+		var v2 ambVeh
+		for _, v := range by2["c10"] {
+			if v.VehID == "2001" {
+				v2 = v
+			}
+		}
+		if v2.SpeedKmh <= initialSpeed || v2.SpeedKmh >= 50 {
+			t.Fatalf("t2 EMA speed: got %.2f, expected between %.2f and 50", v2.SpeedKmh, initialSpeed)
+		}
+
+		// 4. Micro-movement of ~15 m (between 10 m and 25 m): preserves previous Bearing/HasBearing and advances MoveAt.
+		t3 := t2.Add(10 * time.Second)
+		by3 := p.mergeAndSnapshot([]ambVeh{
+			{Line: "C-10", Dir: 1, Lat: 41.50314, Lon: 2.4000, VehID: "2001", ObservedAt: t3},
+		}, t3)
+		var v3 ambVeh
+		for _, v := range by3["c10"] {
+			if v.VehID == "2001" {
+				v3 = v
+			}
+		}
+		if !v3.HasBearing || math.Abs(v3.Bearing-initialBearing) > 1.0 || !v3.MoveAt.Equal(t3) {
+			t.Fatalf("t3 micro-movement: got bearing=%.1f (want ~%.1f) hasBearing=%v moveAt=%v (want %v)", v3.Bearing, initialBearing, v3.HasBearing, v3.MoveAt, t3)
+		}
+
+		// 5. Advance past 2*ambVehGap without anonymous vehicle -> anonymous vehicle expires while 2001 remains.
+		t4 := t0.Add(2*ambVehGap + 5*time.Second)
+		by4 := p.mergeAndSnapshot(nil, t4)
+		if len(by4["c10"]) != 1 || by4["c10"][0].VehID != "2001" {
+			t.Fatalf("t4 anonymous expiry: want only 2001, got %+v", by4["c10"])
+		}
+	})
+
+	t.Run("loadTracked_missing_corrupt_and_invalid_entries", func(t *testing.T) {
+		now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+		var nilPoller *ambVehPoller
+		if n := nilPoller.loadTracked(now); n != 0 {
+			t.Fatalf("nil poller loadTracked = %d, want 0", n)
+		}
+		if n := (&ambVehPoller{}).loadTracked(now); n != 0 {
+			t.Fatalf("empty cachePath loadTracked = %d, want 0", n)
+		}
+
+		dir := t.TempDir()
+		missing := &ambVehPoller{cachePath: filepath.Join(dir, "does_not_exist.json")}
+		if n := missing.loadTracked(now); n != 0 {
+			t.Fatalf("missing file loadTracked = %d, want 0", n)
+		}
+
+		corruptPath := filepath.Join(dir, "corrupt.json")
+		if err := os.WriteFile(corruptPath, []byte("{not-json"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if n := (&ambVehPoller{cachePath: corruptPath}).loadTracked(now); n != 0 {
+			t.Fatalf("corrupt JSON loadTracked = %d, want 0", n)
+		}
+
+		emptyPath := filepath.Join(dir, "empty.json")
+		if err := os.WriteFile(emptyPath, []byte(`{"tracked":{}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if n := (&ambVehPoller{cachePath: emptyPath}).loadTracked(now); n != 0 {
+			t.Fatalf("empty tracked loadTracked = %d, want 0", n)
+		}
+
+		// File with mixed invalid (nil, empty line, zero obs, future obs, expired obs) and 1 valid entry.
+		mixed := ambTrackedFile{
+			Tracked: map[string]*ambTrackedVeh{
+				"nil":     nil,
+				"noline":  {Veh: ambVeh{Line: "", ObservedAt: now.Add(-time.Minute)}},
+				"zeroobs": {Veh: ambVeh{Line: "C-10"}},
+				"future":  {Veh: ambVeh{Line: "C-10", VehID: "FUT", ObservedAt: now.Add(time.Minute)}},
+				"expired": {Veh: ambVeh{Line: "C-10", VehID: "EXP", ObservedAt: now.Add(-ambVehCarryMax - time.Minute)}},
+				"valid":   {Veh: ambVeh{Line: "C-10", VehID: "OK1", Lat: 41.5, Lon: 2.4, ObservedAt: now.Add(-time.Minute)}},
+			},
+		}
+		raw, err := json.Marshal(mixed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mixedPath := filepath.Join(dir, "mixed.json")
+		if err := os.WriteFile(mixedPath, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p := &ambVehPoller{cachePath: mixedPath}
+		if n := p.loadTracked(now); n != 1 {
+			t.Fatalf("mixed file loadTracked = %d, want 1", n)
+		}
+		snap := p.snap.Load()
+		if snap == nil || len(snap.ByLine["c10"]) != 1 || snap.ByLine["c10"][0].VehID != "OK1" {
+			t.Fatalf("unexpected mixed snapshot: %+v", snap)
+		}
+	})
+
+	t.Run("poll_forwards_identified_gps_to_busGapsLive", func(t *testing.T) {
+		prevTransport := ambVehHTTP.Transport
+		prevBusGaps := busGapsLive.Load()
+		t.Cleanup(func() {
+			ambVehHTTP.Transport = prevTransport
+			busGapsLive.Store(prevBusGaps)
+		})
+
+		ambVehHTTP.Transport = movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			payload := `[
+				{"id":"4101","line":"C-10","routeId":"11940001","latitude":"41.5200","longitude":"2.4200"},
+				{"id":"","line":"C-10","routeId":"11940002","latitude":"41.5100","longitude":"2.4100"}
+			]`
+			return movResp(http.StatusOK, payload, nil), nil
+		})
+		bg := newBusGapStore("")
+		busGapsLive.Store(bg)
+
+		p := &ambVehPoller{key: "test-key"}
+		if err := p.poll(context.Background()); err != nil {
+			t.Fatalf("poll() error: %v", err)
+		}
+		bg.mu.Lock()
+		detCount := len(bg.gpsDet)
+		bg.mu.Unlock()
+		if detCount == 0 {
+			t.Fatalf("expected busGapsLive.observeGPS to register GPS detector for identified vehicle")
+		}
+	})
+}
+
+func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
+	prevMov := movLive.Load()
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		gcLoaded = prevGC
+	})
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	rt := movRoute{
+		LineID: 53, Trayecto: 1, Dest: "BCN",
+		Stops: []movStop{
+			{ID: 7100, Name: "Start", Lat: 41.5500, Lon: 2.4500, Km: 0.0},
+			{ID: 7101, Name: "Mid", Lat: 41.5000, Lon: 2.4000, Km: 7.0},
+			{ID: 7102, Name: "End", Lat: 41.4500, Lon: 2.3500, Km: 14.0},
+		},
+	}
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: ""}},
+		Routes: map[int][]movRoute{53: {rt}},
+	}
+
+	t.Run("ambResolveVeh_carry_over_guards_and_clamping", func(t *testing.T) {
+		staleObs := now.Add(-3 * time.Minute) // > ambVehMaxAge, <= ambVehCarryMax
+
+		// Empty line.Code falls back to numeric line ID string on a live vehicle.
+		latMid, lonMid, _ := movAt(rt, 7.0)
+		resLive, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: ""}, ambVeh{
+			Line: "53", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V0", ObservedAt: now,
+		}, now, now)
+		if !ok || resLive.code != "53" {
+			t.Fatalf("empty line.Code fallback: got ok=%v code=%q, want true/53", ok, resLive.code)
+		}
+
+		// Carry-over rejected when rt == nil (no routes for line 99).
+		if _, ok := ambResolveVeh(s, 99, movLine{ID: 99, Code: "X"}, ambVeh{
+			Line: "X", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V1", ObservedAt: staleObs,
+		}, now, now); ok {
+			t.Errorf("expected carry-over rejected when rt == nil")
+		}
+
+		// Carry-over rejected when stationary before drop > 2m.
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V2",
+			ObservedAt: staleObs, MoveAt: staleObs.Add(-3 * time.Minute),
+		}, now, now); ok {
+			t.Errorf("expected carry-over rejected when stationaryBeforeDrop > 2m")
+		}
+
+		// Carry-over rejected when far off-route (movKmNearDir fails).
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: 42.10, Lon: 3.10, VehID: "V3",
+			ObservedAt: staleObs, MoveAt: staleObs,
+		}, now, now); ok {
+			t.Errorf("expected carry-over rejected when off-route")
+		}
+
+		// Carry-over rejected near origin (km <= 0.15) and near terminus (km >= endKm-0.15).
+		latOrigin, lonOrigin, _ := movAt(rt, 0.05)
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V4",
+			ObservedAt: staleObs, MoveAt: staleObs,
+		}, now, now); ok {
+			t.Errorf("expected carry-over rejected near origin")
+		}
+		latTerm, lonTerm, _ := movAt(rt, 13.95)
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latTerm, Lon: lonTerm, VehID: "V5",
+			ObservedAt: staleObs, MoveAt: staleObs,
+		}, now, now); ok {
+			t.Errorf("expected carry-over rejected near terminus")
+		}
+
+		// Carry-over rejected when projected past endKm + 0.25.
+		// startKm=13.5, speed=30 km/h, age=180s -> advanceSec=160s -> +1.33 km -> projKm=14.83 > 14.25.
+		latPast, lonPast, _ := movAt(rt, 13.5)
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latPast, Lon: lonPast, VehID: "V6",
+			ObservedAt: staleObs, MoveAt: staleObs, SpeedKmh: 30,
+		}, now, now); ok {
+			t.Errorf("expected carry-over rejected when projKm > endKm+0.25")
+		}
+
+		// Carry-over clamped to endKm when endKm < projKm <= endKm+0.25.
+		// age=150s (> 120s ambVehMaxAge), advanceSec=130s, speed=12 km/h -> advance = 0.433 km.
+		// startKm = 13.70 -> projKm = 14.133 (in (14.0, 14.25]) -> clamped to 14.0!
+		latClamp, lonClamp, _ := movAt(rt, 13.70)
+		resClamp, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latClamp, Lon: lonClamp, VehID: "V7",
+			ObservedAt: now.Add(-150 * time.Second), MoveAt: now.Add(-150 * time.Second), SpeedKmh: 12,
+		}, now, now)
+		if !ok || resClamp.posSource != "gps_extrapolated" {
+			t.Fatalf("expected clamped carry-over to succeed, got ok=%v res=%+v", ok, resClamp)
+		}
+		if math.Abs(resClamp.rawLat-rt.Stops[2].Lat) > 1e-4 || math.Abs(resClamp.rawLon-rt.Stops[2].Lon) > 1e-4 {
+			t.Errorf("expected clamped position at terminus (%.4f,%.4f), got (%.4f,%.4f)",
+				rt.Stops[2].Lat, rt.Stops[2].Lon, resClamp.rawLat, resClamp.rawLon)
+		}
+	})
+
+	t.Run("ambEstimateBusDelay_guards_and_gps_only_fallback", func(t *testing.T) {
+		gcLoaded = nil
+		// Guard: nil s, nil rt, invalid idx.
+		if dm, st, _, _, _ := ambEstimateBusDelay(nil, 53, &rt, 0, 0, ambVeh{}, 0, nil, now); dm != nil || st != "unknown" {
+			t.Fatalf("nil s guard: got (%v, %s)", dm, st)
+		}
+		if dm, st, _, _, _ := ambEstimateBusDelay(s, 53, &rt, 14, 2, ambVeh{}, 0, nil, now); dm != nil || st != "unknown" {
+			t.Fatalf("last stop idx guard: got (%v, %s)", dm, st)
+		}
+
+		// Set up movLive with schedule for stop 7101 so GPS-only fallback (no matching pred) resolves delay.
+		sched := newMovSchedStore(t.TempDir())
+		// Bus at km 2.0, stop 7101 at km 7.0 (5 km away), speed 30 km/h -> 10 min ETA (12:10).
+		// Schedule at 7101 is 12:04 -> +6 min late via GPS-only fallback!
+		sched.record(7101, []movStopETA{{LineID: 53, Dest: "BCN", Sched: []string{"12:04"}}}, now)
+		mp := &movPoller{sched: sched}
+		movLive.Store(mp)
+
+		// Include a passed prediction (left < -movPassedTolSec) so it is skipped and GPS-only fallback wins.
+		preds := map[[3]int]movPrediction{
+			{53, 1, 7101}: {LineID: 53, Trayecto: 1, StopID: 7101, EtaSec: []float64{-200}, At: now},
+		}
+		dm, st, _, _, src := ambEstimateBusDelay(s, 53, &rt, 2.0, 0, ambVeh{SpeedKmh: 30}, 0, preds, now)
+		if jsNumber(dm) != 6 || st != "delayed" || src != "timetable" {
+			t.Fatalf("GPS-only fallback delay: got mins=%v status=%s src=%s, want 6/delayed/timetable", dm, st, src)
+		}
+
+		// Large ageSec clamps gpsEtaSec to 0; far stop (>90m) breaks loop.
+		farRt := movRoute{
+			LineID: 53, Trayecto: 1, Dest: "BCN",
+			Stops: []movStop{
+				{ID: 7100, Name: "Start", Km: 0},
+				{ID: 7199, Name: "VeryFar", Km: 100}, // > 90 min at 30 km/h
+			},
+		}
+		if dm, st, _, _, _ := ambEstimateBusDelay(s, 53, &farRt, 0, 0, ambVeh{SpeedKmh: 30}, 0, nil, now); dm != nil || st != "unknown" {
+			t.Fatalf("far stop break: got (%v, %s), want nil/unknown", dm, st)
+		}
+		// Large ageSec at close stop exercises gpsEtaSec < 0 -> 0 clamp.
+		_, _, _, _, _ = ambEstimateBusDelay(s, 53, &rt, 6.99, 0, ambVeh{SpeedKmh: 30}, 60, nil, now)
+	})
+
+	t.Run("movAngleDiff_wraparound", func(t *testing.T) {
+		cases := []struct {
+			a, b, want float64
+		}{
+			{10, 50, 40},
+			{350, 10, 20},
+			{10, 350, 20},
+			{20, 250, 130},
+			{0, 180, 180},
+		}
+		for _, tc := range cases {
+			if got := movAngleDiff(tc.a, tc.b); math.Abs(got-tc.want) > 1e-6 {
+				t.Errorf("movAngleDiff(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
+	prevAmb := ambVehLive.Load()
+	prevCat, hadCat := rtCatalog.Load(ambAgencyID)
+	t.Cleanup(func() {
+		ambVehLive.Store(prevAmb)
+		if hadCat {
+			rtCatalog.Store(ambAgencyID, prevCat)
+		} else {
+			rtCatalog.Delete(ambAgencyID)
+		}
+		ambRouteIdxMu.Lock()
+		ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+		ambRouteIdxMu.Unlock()
+	})
+
+	t.Run("ambCatalogRouteIndex_L_prefix_no_collision", func(t *testing.T) {
+		if got := ambCatalogRouteIndex(nil); got != nil {
+			t.Fatalf("nil op: got %v, want nil", got)
+		}
+		op := &rtCatalogOp{
+			Lines: []rtRoute{
+				{Code: ""}, // skipped
+				{Code: "L0256", Name: "Line 256", RouteIDs: []string{"", "0256"}},
+				{Code: "LB1", Name: "Line LB1"},
+			},
+		}
+		idx := ambCatalogRouteIndex(op)
+		if len(idx["256"]) != 1 || idx["256"][0].Code != "L0256" {
+			t.Fatalf("expected L0256 aliased under 256, got %+v", idx["256"])
+		}
+		if len(idx["lb1"]) != 1 || idx["lb1"][0].Code != "LB1" {
+			t.Fatalf("expected LB1 under lb1, got %+v", idx["lb1"])
+		}
+		if len(idx["b1"]) != 0 {
+			t.Fatalf("LB1 must NOT collide with B1, got %+v", idx["b1"])
+		}
+	})
+
+	t.Run("ambProfileMinDistKm_geometry_fallback", func(t *testing.T) {
+		if d := ambProfileMinDistKm(nil, 41.40, 2.17); !math.IsInf(d, 1) {
+			t.Fatalf("nil profile: got %v, want +Inf", d)
+		}
+		prof := &rtLineProfile{
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops:       nil, // empty stops forces geometry fallback
+				Geometry:    [][2]float64{{41.4000, 2.1700}, {41.4100, 2.1800}},
+			}},
+		}
+		d := ambProfileMinDistKm(prof, 41.4000, 2.1700)
+		if math.IsInf(d, 1) || d > 0.01 {
+			t.Fatalf("geometry fallback distance = %v, want ~0", d)
+		}
+	})
+
+	t.Run("ambStopNameFromProfile_guards", func(t *testing.T) {
+		if got := ambStopNameFromProfile(nil, "B25", "S1"); got != "" {
+			t.Errorf("nil op: got %q, want empty", got)
+		}
+		op := &rtCatalogOp{
+			Profiles: map[string]*rtLineProfile{
+				"B25": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "S1", Name: "Pomar"}}}}},
+			},
+		}
+		if got := ambStopNameFromProfile(op, "B25", ""); got != "" {
+			t.Errorf("empty stopID: got %q, want empty", got)
+		}
+		if got := ambStopNameFromProfile(op, "B25", "MISSING"); got != "" {
+			t.Errorf("unknown stopID: got %q, want empty", got)
+		}
+	})
+
+	t.Run("ambByLineLookup_and_catalogOpsEqual_guards", func(t *testing.T) {
+		if got := ambByLineLookup(nil, "10"); got != nil {
+			t.Errorf("empty map: got %v, want nil", got)
+		}
+		if got := ambByLineLookup(map[string][]ambVeh{"10": {{Line: "10"}}}, "   "); got != nil {
+			t.Errorf("empty norm: got %v, want nil", got)
+		}
+		// Bare digits matching "l" + trimmed variant.
+		byLine := map[string][]ambVeh{"l256": {{Line: "L256", VehID: "V9"}}}
+		if got := ambByLineLookup(byLine, "256"); len(got) != 1 || got[0].VehID != "V9" {
+			t.Errorf("l+trimmed lookup: got %+v", got)
+		}
+		if catalogOpsEqual([]*rtCatalogOp{nil}, []*rtCatalogOp{nil, nil}) {
+			t.Errorf("catalogOpsEqual with mismatched lengths returned true")
+		}
+	})
+
+	t.Run("ambLineBuses_cached_index_anon_dedup_and_zero_obs", func(t *testing.T) {
+		now := time.Date(2026, 12, 16, 13, 0, 0, 0, madrid)
+		ap := &ambVehPoller{}
+		ambVehLive.Store(ap)
+
+		// Nil / stale snapshot -> empty.
+		if buses, stale := ambLineBuses(ambAgencyID, "256", "both", now); len(buses) != 0 || stale != 0 {
+			t.Fatalf("nil snap: got len=%d stale=%d", len(buses), stale)
+		}
+		ap.snap.Store(&ambVehSnapshot{At: now.Add(-ambVehMaxAge - time.Minute)})
+		if buses, stale := ambLineBuses(ambAgencyID, "256", "both", now); len(buses) != 0 || stale != 0 {
+			t.Fatalf("stale snap: got len=%d stale=%d", len(buses), stale)
+		}
+
+		// Catalog has L0256 with RouteIDs ["256", "0256"]; querying code "256" uses cachedAmbRouteIndex fallback!
+		op := &rtCatalogOp{
+			Lines: []rtRoute{{Code: "L0256", Name: "Line 256", RouteIDs: []string{"256", "0256"}}},
+			Profiles: map[string]*rtLineProfile{
+				"L0256": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+					{ID: "S1", Name: "Stop 1", Lat: 41.45, Lon: 2.25},
+					{ID: "S2", Name: "Stop 2", Lat: 41.44, Lon: 2.24},
+				}}}},
+				"UNLISTED": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+					{ID: "U1", Name: "Unlisted 1", Lat: 41.45, Lon: 2.25},
+				}}}},
+			},
+		}
+		rtCatalog.Store(ambAgencyID, op)
+
+		// Same anonymous bus (VehID == "") present under both "256" and "0256" with zero ObservedAt -> deduped to 1 bus!
+		ap.snap.Store(&ambVehSnapshot{
+			At: now,
+			ByLine: map[string][]ambVeh{
+				"256":  {{Line: "256", Dir: 1, Lat: 41.45, Lon: 2.25, VehID: ""}},
+				"0256": {{Line: "0256", Dir: 1, Lat: 41.45, Lon: 2.25, VehID: ""}},
+			},
+		})
+		buses, stale := ambLineBuses(ambAgencyID, "256", "both", now)
+		if len(buses) != 1 || stale != 0 {
+			t.Fatalf("cached index + anon dedup + zero obs: want 1 bus / 0 stale, got %d / %d (%s)", len(buses), stale, toJSON(buses))
+		}
+
+		// Unlisted line with profile in op.Profiles[code] and no matching vehicles -> hits op.Profiles[code] and len(vs)==0.
+		if buses, stale := ambLineBuses(ambAgencyID, "UNLISTED", "both", now); len(buses) != 0 || stale != 0 {
+			t.Fatalf("unlisted empty: want 0/0, got %d/%d", len(buses), stale)
+		}
+	})
 }
