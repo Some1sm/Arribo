@@ -792,6 +792,77 @@ func (t *MataroTracker) getNearbyStopsWithDepartures(lat, lon, radius, limit any
 	return out
 }
 
+const maxBatchStopDepartures = 50
+
+// getMultiStopDepartures fetches departures for multiple stop IDs concurrently
+// with a 6-worker semaphore, reusing stopDeparturesMemoryCache via
+// getStopDepartures and isolating per-stop failures.
+func (t *MataroTracker) getMultiStopDepartures(stopIDs []string, lineID any, opts *Obj) *Obj {
+	seen := make(map[string]struct{}, len(stopIDs))
+	uniqueIDs := make([]string, 0, len(stopIDs))
+	for _, raw := range stopIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		return O()
+	}
+
+	const multiStopDeparturesConcurrency = 6
+	results := make([]*Obj, len(uniqueIDs))
+	sem := make(chan struct{}, multiStopDeparturesConcurrency)
+	var wg sync.WaitGroup
+
+	for idx, id := range uniqueIDs {
+		i := idx
+		stopID := id
+		wg.Add(1)
+		t.w.spawn(func() {
+			defer wg.Done()
+			t.w.await(func() {
+				sem <- struct{}{}
+			})
+			defer func() {
+				<-sem
+			}()
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[getMultiStopDepartures] error for stop %s: %v", stopID, r)
+					results[i] = O(
+						"error", "Failed to load stop departures",
+						"departures", []any{},
+						"totalDepartures", 0.0,
+					)
+				}
+			}()
+			dep := t.getStopDepartures(stopID, lineID, Undefined, opts)
+			if dep == nil {
+				results[i] = O(
+					"error", "Stop departures unavailable",
+					"departures", []any{},
+					"totalDepartures", 0.0,
+				)
+				return
+			}
+			results[i] = dep
+		})
+	}
+	t.w.await(wg.Wait)
+
+	out := O()
+	for i, id := range uniqueIDs {
+		out.Set(id, results[i])
+	}
+	return out
+}
+
 var reNonAlnumLower = regexp.MustCompile(`[^a-z0-9]`)
 
 func cleanAlnum(v any) string {

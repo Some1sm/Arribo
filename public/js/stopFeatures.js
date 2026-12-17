@@ -30,7 +30,8 @@
     const sId = String(stopId).trim();
     const idx = this.favoriteStops.findIndex(s => String(s.id).trim() === sId || String(s.code).trim() === sId);
 
-    if (idx >= 0) {
+    const removed = idx >= 0;
+    if (removed) {
       this.favoriteStops.splice(idx, 1);
     } else {
       this.favoriteStops.push({
@@ -43,7 +44,7 @@
     }
 
     this.saveFavoriteStops();
-    this.renderLandingFavorites();
+    this.renderLandingFavorites(removed ? { reuseCache: true } : { reuseCache: true, fetchMissing: true });
   },
 
   updateHeaderFavoritesBadge() {

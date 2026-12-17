@@ -1402,6 +1402,7 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/mataro/line/:lineId"), s.hMataroLine)
 	s.get(p("/api/mataro/target-eta"), s.hMataroTargetEta)
 	s.get(p("/api/mataro/stop/:stopId/departures"), s.hMataroStopDepartures)
+	s.get(p("/api/mataro/stops/departures"), s.hMataroStopsDepartures)
 	s.get(p("/api/mataro/stops/nearby", "/api/mataro/nearby", "/api/stops/nearby"), s.hNearby)
 	s.get(p("/api/hub/connections"), s.hHubConnections)
 	s.get(p("/api/mataro/plan", "/api/plan"), s.hPlan)
@@ -2270,6 +2271,58 @@ func (s *Server) hMataroStopDepartures(q *xreq, res *xres) error {
 	lineID := or(qv(q, "lineId"), "")
 	err := tryJS(func() {
 		res.json(O("success", true, "data", s.w.tracker.getStopDepartures(stopID, lineID, Undefined, nil)))
+	})
+	if err != nil {
+		s.handleRouteError(q, res, err)
+	}
+	return nil
+}
+
+func parseBatchStopIDs(raw any) []string {
+	var parts []string
+	switch v := raw.(type) {
+	case string:
+		parts = strings.Split(v, ",")
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				parts = append(parts, strings.Split(s, ",")...)
+			}
+		}
+	default:
+		return nil
+	}
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		id := strings.TrimSpace(p)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func (s *Server) hMataroStopsDepartures(q *xreq, res *xres) error {
+	stopIDs := parseBatchStopIDs(qv(q, "stopIds"))
+	if len(stopIDs) == 0 {
+		res.status = 400
+		res.json(O("success", false, "error", `Query parameter "stopIds" must include at least one stop ID.`))
+		return nil
+	}
+	if len(stopIDs) > maxBatchStopDepartures {
+		res.status = 400
+		res.json(O("success", false, "error", `Query parameter "stopIds" cannot exceed 50 unique stop IDs.`))
+		return nil
+	}
+	lineID := or(qv(q, "lineId"), "")
+	err := tryJS(func() {
+		res.json(O("success", true, "data", s.w.tracker.getMultiStopDepartures(stopIDs, lineID, nil)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)

@@ -99,6 +99,8 @@ class TransitApp {
     this._plannerCancelFns = []; // Cancel callbacks for planner autocomplete inputs
     this._favArrivalReqs = new Map(); // Per-stop TransitRequest map for landing favorites
     this._favArrivalSeqs = new Map(); // Per-stop sequence map for landing favorites
+    this._favArrivalBatchReqs = new Map(); // Active chunked TransitRequest map for landing favorites
+    this._favArrivalBatchSeq = 0; // Sequence ID for batched landing favorite fetches
     this._landingSearchSeq = 0; // Sequence ID for landing search debounce
     this._globalSearchSeq = 0; // Sequence ID for global search debounce
     this._landingSearchAbort = null; // Active AbortController for landing hero stop search
@@ -1893,7 +1895,7 @@ class TransitApp {
     }).join('');
   }
 
-  renderLandingFavorites({ reuseCache = false } = {}) {
+  renderLandingFavorites({ reuseCache = false, fetchMissing = false } = {}) {
     const section = document.getElementById('landing-favorites-section');
     const grid = document.getElementById('landing-favorites-grid');
     const badge = document.getElementById('fav-stops-count-badge');
@@ -1902,6 +1904,7 @@ class TransitApp {
 
     if (!this.favoriteStops || this.favoriteStops.length === 0) {
       if (this._favArrivalsCache) this._favArrivalsCache.clear();
+      this.cancelFavArrivalBatchRequests();
       if (this._favArrivalReqs) {
         for (const req of this._favArrivalReqs.values()) req.cancel();
         this._favArrivalReqs.clear();
@@ -1960,13 +1963,24 @@ class TransitApp {
       `;
     }).join('');
 
-    for (const stop of this.favoriteStops) {
-      if (reuseCache) {
-        const cached = this._favArrivalsCache?.get(String(stop.id));
-        if (cached) this.renderFavArrivals(stop.id, cached);
-      } else {
-        this.fetchAndRenderFavArrivals(stop.id);
+    if (reuseCache) {
+      const missingIds = [];
+      for (const stop of this.favoriteStops) {
+        const stopId = String(stop.id);
+        const cached = this._favArrivalsCache?.get(stopId);
+        if (cached) {
+          this.renderFavArrivals(stop.id, cached);
+        } else {
+          missingIds.push(stopId);
+        }
       }
+      if (fetchMissing && missingIds.length > 0) {
+        this.fetchAndRenderFavArrivalsBatch(missingIds);
+      } else if (missingIds.length === 0) {
+        this.cancelFavArrivalBatchRequests();
+      }
+    } else {
+      this.fetchAndRenderFavArrivalsBatch(this.favoriteStops.map(stop => stop.id));
     }
   }
 
@@ -2028,6 +2042,79 @@ class TransitApp {
         </div>
       `;
     }).join('');
+  }
+
+  cancelFavArrivalBatchRequests() {
+    this._favArrivalBatchSeq = (this._favArrivalBatchSeq || 0) + 1;
+    if (this._favArrivalBatchReqs) {
+      for (const req of this._favArrivalBatchReqs.values()) req.cancel();
+      this._favArrivalBatchReqs.clear();
+    }
+  }
+
+  async fetchAndRenderFavArrivalsBatch(stopIds, { cancelExisting = true } = {}) {
+    const uniqueIds = [];
+    const seen = new Set();
+    for (const rawId of stopIds || []) {
+      const id = String(rawId ?? '').trim();
+      if (!id || seen.has(id)) continue;
+      if (!document.getElementById(`fav-arrivals-${id}`)) continue;
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+
+    if (cancelExisting) {
+      this.cancelFavArrivalBatchRequests();
+    } else {
+      this._favArrivalBatchSeq = (this._favArrivalBatchSeq || 0) + 1;
+    }
+
+    if (uniqueIds.length === 0) return;
+
+    if (!this._favArrivalsCache) this._favArrivalsCache = new Map();
+    this._favArrivalBatchReqs ||= new Map();
+
+    const batchSeq = this._favArrivalBatchSeq;
+    const batchSize = 50;
+    const chunks = [];
+    for (let i = 0; i < uniqueIds.length; i += batchSize) {
+      chunks.push(uniqueIds.slice(i, i + batchSize));
+    }
+
+    await Promise.all(chunks.map(async (chunk, chunkIdx) => {
+      const reqKey = `${batchSeq}:${chunkIdx}`;
+      const req = this._createRequest();
+      this._favArrivalBatchReqs.set(reqKey, req);
+      try {
+        const res = await req.json(`/api/mataro/stops/departures?stopIds=${encodeURIComponent(chunk.join(','))}`);
+        if (this._favArrivalBatchSeq !== batchSeq) return;
+        const activeFavIds = new Set((this.favoriteStops || []).map(s => String(s.id)));
+        const batchData = res?.data && typeof res.data === 'object' ? res.data : {};
+        for (const stopId of chunk) {
+          if (!activeFavIds.has(stopId)) continue;
+          const stopData = batchData[stopId];
+          const entry = (!stopData || stopData.error)
+            ? { status: 'error', departures: [] }
+            : { status: 'ok', departures: stopData.departures || [] };
+          this._favArrivalsCache.set(stopId, entry);
+          this.renderFavArrivals(stopId, entry);
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        if (this._favArrivalBatchSeq !== batchSeq) return;
+        const activeFavIds = new Set((this.favoriteStops || []).map(s => String(s.id)));
+        for (const stopId of chunk) {
+          if (!activeFavIds.has(stopId)) continue;
+          const entry = { status: 'error', departures: [] };
+          this._favArrivalsCache.set(stopId, entry);
+          this.renderFavArrivals(stopId, entry);
+        }
+      } finally {
+        if (this._favArrivalBatchReqs?.get(reqKey) === req) {
+          this._favArrivalBatchReqs.delete(reqKey);
+        }
+      }
+    }));
   }
 
   async fetchAndRenderFavArrivals(stopId) {
@@ -8065,9 +8152,7 @@ class TransitApp {
           this._landingFavRefreshElapsed = (this._landingFavRefreshElapsed || 0) + 1;
           if (this._landingFavRefreshElapsed >= (this.landingFavRefreshSec || 60)) {
             this._landingFavRefreshElapsed = 0;
-            for (const stop of this.favoriteStops) {
-              this.fetchAndRenderFavArrivals(stop.id);
-            }
+            this.fetchAndRenderFavArrivalsBatch(this.favoriteStops.map(stop => stop.id));
           }
         }
         return;

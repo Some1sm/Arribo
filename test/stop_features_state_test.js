@@ -470,6 +470,7 @@ function createHarness(opts = {}) {
       updateTargetFavButton: 0,
       updateActiveLineFavButton: 0,
       renderLandingFavorites: 0,
+      renderLandingFavoritesArgs: [],
       renderLandingFavoriteLines: 0,
       syncLandingLineFavButtons: 0
     };
@@ -485,7 +486,10 @@ function createHarness(opts = {}) {
         railCatalogLine: () => null,
         updateTargetFavButton() { calls.updateTargetFavButton++; },
         updateActiveLineFavButton() { calls.updateActiveLineFavButton++; },
-        renderLandingFavorites() { calls.renderLandingFavorites++; },
+        renderLandingFavorites(opts) {
+          calls.renderLandingFavorites++;
+          calls.renderLandingFavoritesArgs.push(opts);
+        },
         renderLandingFavoriteLines() { calls.renderLandingFavoriteLines++; },
         syncLandingLineFavButtons() { calls.syncLandingLineFavButtons++; }
       },
@@ -577,6 +581,11 @@ async function testFavoriteStopsAndHeaderBadge() {
   assert.equal(badge.textContent, 'Preferides (1)');
   assert.equal(host._calls.updateTargetFavButton, 1);
   assert.equal(host._calls.renderLandingFavorites, 1);
+  assert.deepEqual(
+    plain(host._calls.renderLandingFavoritesArgs.at(-1)),
+    { reuseCache: true, fetchMissing: true },
+    'adding a favorite must reuse cached stops and fetch only uncached stops'
+  );
 
   const persisted = JSON.parse(h.storageMap.get('arribo_mataro_fav_stops'));
   assert.equal(persisted.length, 1);
@@ -593,6 +602,11 @@ async function testFavoriteStopsAndHeaderBadge() {
   assert.equal(host.favoriteStops.length, 1);
   assert.equal(host.isFavoriteStop('101'), false);
   assert.equal(badge.textContent, 'Preferides (1)');
+  assert.deepEqual(
+    plain(host._calls.renderLandingFavoritesArgs.at(-1)),
+    { reuseCache: true },
+    'removing a favorite must render remaining stops from cache without refetching'
+  );
   h.setStorageThrowOnSet(false);
 
   // Removing last stop hides header button

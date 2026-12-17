@@ -759,40 +759,88 @@ async function testFlow5FavoriteArrivals() {
     { id: '102', code: '102', name: 'Stop 102', lines: ['2'] }
   ];
 
-  // 5a. Overlapping refreshes for same stop cancel prior request and write to live DOM node
+  // 5a. Batched landing favorites fetch uses /api/mataro/stops/departures and overlapping refresh cancels prior batch
   app.renderLandingFavorites();
-  const fav101First = h.pendingFetches.find(f => f.url.includes('/stop/101/departures'));
-  const fav102First = h.pendingFetches.find(f => f.url.includes('/stop/102/departures'));
-  assert.ok(fav101First && fav102First, 'both favorite stops start fetches');
+  const batchFetches1 = h.pendingFetches.filter(f => f.url.includes('/api/mataro/stops/departures?stopIds='));
+  assert.equal(batchFetches1.length, 1, 'initial render issues 1 batched request for 2 stops');
+  assert.equal(
+    decodeURIComponent(batchFetches1[0].url.split('stopIds=')[1]),
+    '101,102',
+    'batched URL includes both favorite stop IDs'
+  );
 
   // Simulate DOM replacement of fav-arrivals-101 during re-render
   const detachedEl = h.documentObj.getElementById('fav-arrivals-101');
   const liveEl = h.makeEl('fav-arrivals-101');
   h.elements.set('fav-arrivals-101', liveEl);
 
-  app.fetchAndRenderFavArrivals('101');
-  assert.equal(fav101First.aborted, true, 'overlapping refresh for stop 101 cancels prior request');
-  const fav101Second = h.pendingFetches.at(-1);
-  fav101Second.resolveJson({ data: { departures: [{ lineId: '1', minutesAway: 3, destination: 'Hospital', isRealTime: true }] } });
+  app.fetchAndRenderFavArrivalsBatch(['101', '102']);
+  assert.equal(batchFetches1[0].aborted, true, 'overlapping batch refresh cancels prior batch request');
+  const batchSecond = h.pendingFetches.at(-1);
+  batchSecond.resolveJson({
+    success: true,
+    data: {
+      '101': { departures: [{ lineId: '1', minutesAway: 3, destination: 'Hospital', isRealTime: true }] },
+      '102': { departures: [{ lineId: '2', minutesAway: 7, destination: 'Cirera', isRealTime: true }] }
+    }
+  });
   await h.flushMicrotasks();
 
   assert.equal(detachedEl.innerHTML, '', 'detached pre-await DOM element is not written');
   assert.ok(liveEl.innerHTML.includes('3 min'), 'live DOM element receives latest arrival data');
 
-  // 5b. Removing a favorite stop in renderLandingFavorites cancels its in-flight request
-  app.favoriteStops = [{ id: '101', code: '101', name: 'Stop 101', lines: ['1'] }];
+  // 5b. Mid-flight stop removal ignores removed stop when response arrives
   app.renderLandingFavorites();
-  assert.equal(fav102First.aborted, true, 'removing stop 102 cancels its in-flight favorite request');
+  const batchMidFlight = h.pendingFetches.at(-1);
+  app.favoriteStops = [{ id: '101', code: '101', name: 'Stop 101', lines: ['1'] }];
+  batchMidFlight.resolveJson({
+    success: true,
+    data: {
+      '101': { departures: [{ lineId: '1', minutesAway: 2, destination: 'Hospital', isRealTime: true }] },
+      '102': { departures: [{ lineId: '2', minutesAway: 8, destination: 'Cirera', isRealTime: true }] }
+    }
+  });
+  await h.flushMicrotasks();
+  assert.equal(app._favArrivalsCache.has('102'), true, 'cache still holds prior entry until re-render');
+  assert.equal(app._favArrivalsCache.get('102').departures[0].minutesAway, 7, 'removed stop 102 is not overwritten mid-flight');
 
-  // 5c. Removing all favorite stops cancels remaining requests
-  const fav101Third = h.pendingFetches.at(-1);
+  // 5c. Removing all favorite stops cancels remaining active batch requests
+  app.renderLandingFavorites();
+  const batchBeforeClear = h.pendingFetches.at(-1);
   app.favoriteStops = [];
   app.renderLandingFavorites();
-  assert.equal(fav101Third.aborted, true, 'clearing all favorites cancels all remaining requests');
+  assert.equal(batchBeforeClear.aborted, true, 'clearing all favorites cancels active batch requests');
+
+  // 5d. Chunking > 50 stops into ceil(K/50) requests with per-chunk failure isolation
+  app.favoriteStops = Array.from({ length: 60 }, (_, i) => ({
+    id: String(200 + i),
+    code: String(200 + i),
+    name: `Stop ${200 + i}`,
+    lines: ['1']
+  }));
+  const beforeChunkCount = h.pendingFetches.length;
+  app.renderLandingFavorites();
+  const chunkReqs = h.pendingFetches.slice(beforeChunkCount);
+  assert.equal(chunkReqs.length, 2, '60 favorite stops chunk into 2 batch requests (50 + 10)');
+  const chunk1Ids = decodeURIComponent(chunkReqs[0].url.split('stopIds=')[1]).split(',');
+  const chunk2Ids = decodeURIComponent(chunkReqs[1].url.split('stopIds=')[1]).split(',');
+  assert.equal(chunk1Ids.length, 50, 'first chunk has 50 stop IDs');
+  assert.equal(chunk2Ids.length, 10, 'second chunk has 10 stop IDs');
+
+  // Chunk 1 succeeds, chunk 2 fails -> only chunk 2 stops marked error
+  const chunk1Data = {};
+  for (const id of chunk1Ids) {
+    chunk1Data[id] = { departures: [{ lineId: '1', minutesAway: 5, destination: 'Centre', isRealTime: true }] };
+  }
+  chunkReqs[0].resolveJson({ success: true, data: chunk1Data });
+  chunkReqs[1].rejectWith(new Error('HTTP 502'));
   await h.flushMicrotasks();
+
+  assert.equal(app._favArrivalsCache.get('200').status, 'ok', 'successful chunk stop is marked ok');
+  assert.equal(app._favArrivalsCache.get('255').status, 'error', 'failed chunk stop is marked error');
   assert.equal(h.consoleErrors.length, 0, 'no AbortError noise in favorite arrivals');
 
-  console.log('  ✓ Flow 5 (Favorite arrivals): per-stop cancel, removed-stop cancel, and live DOM re-query pass');
+  console.log('  ✓ Flow 5 (Favorite arrivals): batched URLs, cancel, chunking (50+10), isolation, and live DOM re-query pass');
 }
 
 async function testFlow6RailPanelDepartures() {
