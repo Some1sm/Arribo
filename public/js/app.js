@@ -68,6 +68,8 @@ class TransitApp {
     this.landingSearch = '';
     this.LANDING_SEARCH_CAP = 60; // max cards rendered per group during active search
     this.expandedGroups = new Set(); // Group IDs expanded by user on landing page
+    this.linePickerExpandedGroups = new Set(); // Group IDs expanded by user in line picker modal
+    this._lineSearchIndex = new WeakMap(); // Pre-folded search keys per catalog line
 
     this.pollInterval = 20;
     // REST refresh cadence while the SSE fleet stream is healthy. Vehicle
@@ -82,6 +84,7 @@ class TransitApp {
     this.searchDebounceTimer = null;
     this.landingSearchDebounceTimer = null;
     this.landingCatalogDebounceTimer = null;
+    this.linePickerDebounceTimer = null;
     this.landingFavRefreshSec = 60;
     this._landingFavRefreshElapsed = 0;
     
@@ -1387,31 +1390,141 @@ class TransitApp {
   // CATALOG: OPERATORS, LINE COLOURS, FILTERS
   // ==========================================
 
+  /** Normalize and lowercase text for accent-insensitive search matching. */
+  _foldSearchText(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  /** Compute folded search fields for a single line object. */
+  _computeLineSearchKeys(l) {
+    const code = this._foldSearchText(l.code || String(l.id));
+    return {
+      code,
+      codeCompact: code.replace(/[^a-z0-9]/g, ''),
+      name: this._foldSearchText(l.name),
+      agency: this._foldSearchText(l.agency)
+    };
+  }
+
+  /** Rebuild cached operator list, picker lines, and pre-folded search keys for the current catalog. */
+  _rebuildCatalogCaches() {
+    const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
+
+    const ops = availOps
+      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
+      : [];
+    const seenOpIds = new Set(ops.map(o => o.id));
+    for (const l of availLines || []) {
+      const id = l.agencyId || 'mataro';
+      if (!seenOpIds.has(id)) {
+        seenOpIds.add(id);
+        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      }
+    }
+    this._cachedCatalogOperators = ops;
+    this._cachedOpsAvailRef = availOps;
+    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
+    this._cachedOpsLinesRef = availLines;
+    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
+
+    const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
+    const picker = [...(availLines || []), ...rail];
+    this._cachedPickerLines = picker;
+    this._cachedPickerAvailRef = availLines;
+    this._cachedPickerAvailLen = availLines ? availLines.length : -1;
+    this._cachedPickerCatalogRef = catalogAll;
+    this._cachedPickerCatalogLen = catalogAll ? catalogAll.length : -1;
+
+    const searchIndex = new WeakMap();
+    for (const l of picker) {
+      if (l && typeof l === 'object' && !searchIndex.has(l)) {
+        searchIndex.set(l, this._computeLineSearchKeys(l));
+      }
+    }
+    this._lineSearchIndex = searchIndex;
+  }
+
   /** The catalog's operators in order: the server's list (/api/lines
    *  "operators"), plus any operator a line names that the list lacks. */
   catalogOperators() {
-    const ops = Array.isArray(this.availableOperators)
-      ? this.availableOperators.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
-      : [];
-    for (const l of this.availableLines || []) {
-      const id = l.agencyId || 'mataro';
-      if (!ops.some(o => o.id === id)) ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+    const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    if (
+      this._cachedCatalogOperators &&
+      this._cachedOpsAvailRef === availOps &&
+      this._cachedOpsAvailLen === (availOps ? availOps.length : -1) &&
+      this._cachedOpsLinesRef === availLines &&
+      this._cachedOpsLinesLen === (availLines ? availLines.length : -1)
+    ) {
+      return this._cachedCatalogOperators;
     }
+    const ops = availOps
+      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
+      : [];
+    const seenOpIds = new Set(ops.map(o => o.id));
+    for (const l of availLines || []) {
+      const id = l.agencyId || 'mataro';
+      if (!seenOpIds.has(id)) {
+        seenOpIds.add(id);
+        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      }
+    }
+    this._cachedCatalogOperators = ops;
+    this._cachedOpsAvailRef = availOps;
+    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
+    this._cachedOpsLinesRef = availLines;
+    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
     return ops;
   }
 
   /** Lines grouped under their operator, operators in catalog order, empty groups dropped. */
-  linesByOperator(lines) {
-    return this.catalogOperators()
-      .map(op => ({ op, lines: lines.filter(l => (l.agencyId || 'mataro') === op.id) }))
-      .filter(g => g.lines.length > 0);
+  linesByOperator(lines, ops = null) {
+    const operators = Array.isArray(ops) ? ops : this.catalogOperators();
+    if (!Array.isArray(lines) || lines.length === 0 || operators.length === 0) return [];
+    const buckets = new Map();
+    for (const l of lines) {
+      const id = l.agencyId || 'mataro';
+      let bucket = buckets.get(id);
+      if (!bucket) {
+        bucket = [];
+        buckets.set(id, bucket);
+      }
+      bucket.push(l);
+    }
+    const groups = [];
+    for (const op of operators) {
+      const bucket = buckets.get(op.id);
+      if (bucket && bucket.length > 0) {
+        groups.push({ op, lines: bucket });
+      }
+    }
+    return groups;
   }
 
   /** Lines the line picker lists: the trackable lines plus every rail line
    *  the line view can open (catalog `openable`), which open by lineRef. */
   pickerLines() {
-    const rail = (this.catalogAllLines || []).filter(l => l && l.lineRef && l.openable);
-    return [...(this.availableLines || []), ...rail];
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
+    if (
+      this._cachedPickerLines &&
+      this._cachedPickerAvailRef === availLines &&
+      this._cachedPickerAvailLen === (availLines ? availLines.length : -1) &&
+      this._cachedPickerCatalogRef === catalogAll &&
+      this._cachedPickerCatalogLen === (catalogAll ? catalogAll.length : -1)
+    ) {
+      return this._cachedPickerLines;
+    }
+    const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
+    const picker = [...(availLines || []), ...rail];
+    this._cachedPickerLines = picker;
+    this._cachedPickerAvailRef = availLines;
+    this._cachedPickerAvailLen = availLines ? availLines.length : -1;
+    this._cachedPickerCatalogRef = catalogAll;
+    this._cachedPickerCatalogLen = catalogAll ? catalogAll.length : -1;
+    return picker;
   }
 
   /** The catalog entry of a rail line ("fgc:L6", any case), or undefined. */
@@ -1514,6 +1627,7 @@ class TransitApp {
 
   /** Runs whenever the catalog changes: line colours and the landing filter dock. */
   applyCatalog() {
+    this._rebuildCatalogCaches();
     this.renderLandingHeader();
     window.TransitUtils?.applyLineColors?.(this.catalogAllLines || this.availableLines || []);
     this.networkMap?.setTrainCatalog?.(this.catalogAllLines || []);
@@ -1847,16 +1961,20 @@ class TransitApp {
   }
 
   _buildLineSearchMatcher(rawQuery) {
-    const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const q = fold((rawQuery || '').trim());
+    const q = this._foldSearchText((rawQuery || '').trim());
     const qCompact = q.replace(/[^a-z0-9]/g, '');
+    const index = this._lineSearchIndex;
     const matches = (l) => {
       if (!q) return true;
-      const code = fold(l.code || String(l.id));
-      const codeCompact = code.replace(/[^a-z0-9]/g, '');
-      const name = fold(l.name);
-      const agency = fold(l.agency);
-      return code.includes(q) || (qCompact && codeCompact.includes(qCompact)) || name.includes(q) || agency.includes(q) || ('linia ' + code).includes(q);
+      let keys = index && l && typeof l === 'object' ? index.get(l) : null;
+      if (!keys) {
+        keys = this._computeLineSearchKeys(l);
+      }
+      return keys.code.includes(q)
+        || (qCompact && keys.codeCompact.includes(qCompact))
+        || keys.name.includes(q)
+        || keys.agency.includes(q)
+        || ('linia ' + keys.code).includes(q);
     };
     return { q, matches };
   }
@@ -6127,14 +6245,27 @@ class TransitApp {
   // 8. LINE EXPLORER MODAL & GLOBAL SEARCH
   // ==========================================
 
+  cancelLinePickerDebounce() {
+    if (this.linePickerDebounceTimer) {
+      clearTimeout(this.linePickerDebounceTimer);
+      this.linePickerDebounceTimer = null;
+    }
+  }
+
   openLinePicker() {
     const backdrop = document.getElementById('line-picker-modal-backdrop');
     const input = document.getElementById('line-picker-search-input');
     if (!backdrop) return;
+    this.cancelLinePickerDebounce();
     this.linePickerSearch = '';
+    if (!this.linePickerExpandedGroups) this.linePickerExpandedGroups = new Set();
+    else this.linePickerExpandedGroups.clear();
     if (input) input.value = '';
-    this.renderLinePickerHeader();
-    this.renderLinePicker();
+    const lines = this.pickerLines();
+    const ops = this.catalogOperators();
+    const groups = this.linesByOperator(lines, ops);
+    this.renderLinePickerHeader({ lines, groups });
+    this.renderLinePicker({ lines, ops, groups: (this.linePickerFilter || 'all') === 'all' ? groups : null });
     this._openModalBackdrop(backdrop, input, { onClose: () => this.closeLinePicker() });
   }
 
@@ -6144,9 +6275,10 @@ class TransitApp {
    * listed it names them and counts every line, rather than claiming "the
    * 8 lines of Mataró".
    */
-  renderLinePickerHeader() {
-    const lines = this.pickerLines();
-    const ops = this.linesByOperator(lines).map(g => g.op);
+  renderLinePickerHeader(precomputed = null) {
+    const lines = precomputed?.lines || this.pickerLines();
+    const groups = precomputed?.groups || this.linesByOperator(lines);
+    const ops = groups.map(g => g.op);
     if (ops.length <= 1) return;
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -6158,31 +6290,52 @@ class TransitApp {
   }
 
   closeLinePicker() {
+    this.cancelLinePickerDebounce();
     this._closeModalBackdrop(document.getElementById('line-picker-modal-backdrop'));
   }
 
-  renderLinePicker() {
+  renderLinePicker(precomputed = null) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('line-picker-container');
     if (!container) return;
 
-    const { matches: matchesQuery } = this._buildLineSearchMatcher(this.linePickerSearch);
+    const { q, matches: matchesQuery } = this._buildLineSearchMatcher(this.linePickerSearch);
     const cityFilter = this.linePickerFilter || 'all';
+    const GROUP_PREVIEW = 8;
+    const expandedGroups = this.linePickerExpandedGroups || (this.linePickerExpandedGroups = new Set());
 
-    const filterFn = (l) => {
-      if (cityFilter.startsWith('op:')) {
-        if ((l.agencyId || 'mataro') !== cityFilter.slice(3)) return false;
-      } else if (cityFilter !== 'all') {
-        const matchId = String(l.id).toLowerCase() === cityFilter.toLowerCase() ||
-                        String(l.code).toLowerCase() === `l${cityFilter}`.toLowerCase();
-        if (!matchId) return false;
+    let groups;
+    if (precomputed?.groups && !q && cityFilter === 'all') {
+      groups = precomputed.groups;
+    } else {
+      const filterFn = (l) => {
+        if (cityFilter.startsWith('op:')) {
+          if ((l.agencyId || 'mataro') !== cityFilter.slice(3)) return false;
+        } else if (cityFilter !== 'all') {
+          const matchId = String(l.id).toLowerCase() === cityFilter.toLowerCase() ||
+                          String(l.code).toLowerCase() === `l${cityFilter}`.toLowerCase();
+          if (!matchId) return false;
+        }
+        return matchesQuery(l);
+      };
+
+      const sourceLines = precomputed?.lines || this.pickerLines();
+      const linesToRender = sourceLines.filter(filterFn);
+
+      if (linesToRender.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-title">${this.esc(t('picker.noLines'))}</div>
+            <div class="empty-state-text">${this.esc(t('picker.noLinesHint'))}</div>
+          </div>
+        `;
+        return;
       }
-      return matchesQuery(l);
-    };
 
-    const linesToRender = this.pickerLines().filter(filterFn);
+      groups = this.linesByOperator(linesToRender, precomputed?.ops || null);
+    }
 
-    if (linesToRender.length === 0) {
+    if (groups.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-title">${this.esc(t('picker.noLines'))}</div>
@@ -6193,13 +6346,17 @@ class TransitApp {
     }
 
     // One group per operator, in catalog order; scales to any number of lines.
-    container.innerHTML = this.linesByOperator(linesToRender).map(({ op, lines }) => `
+    container.innerHTML = groups.map(({ op, lines }) => {
+      const groupId = `op:${op.id}`;
+      const collapsed = cityFilter === 'all' && q.length < 2 && lines.length > GROUP_PREVIEW && !expandedGroups.has(groupId);
+      const shown = collapsed ? lines.slice(0, GROUP_PREVIEW) : lines;
+      return `
       <div class="line-category-group">
         <div class="line-category-title">
           <span>${this.esc(op.name)} (${lines.length})</span>
         </div>
         <div class="line-grid">
-          ${lines.map(l => {
+          ${shown.map(l => {
             const openId = l.lineRef || l.id;
             const isActive = String(openId).toLowerCase() === String(this.activeLineId).toLowerCase();
             return `
@@ -6220,13 +6377,26 @@ class TransitApp {
             `;
           }).join('')}
         </div>
+        ${collapsed ? `<button type="button" class="btn btn-secondary btn-sm btn-expand-picker-group" data-group-id="${this.esc(groupId)}">${this.esc(t('landing.showAllLines', { n: lines.length }))}</button>` : ''}
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   setupLinePicker() {
     const pickerContainer = document.getElementById('line-picker-container');
     pickerContainer?.addEventListener('click', (e) => {
+      const expandBtn = e.target.closest('.btn-expand-picker-group');
+      if (expandBtn) {
+        e.preventDefault();
+        const gId = expandBtn.getAttribute('data-group-id');
+        if (gId) {
+          if (!this.linePickerExpandedGroups) this.linePickerExpandedGroups = new Set();
+          this.linePickerExpandedGroups.add(gId);
+          this.renderLinePicker();
+        }
+        return;
+      }
       const card = e.target.closest('.line-grid-card');
       if (card) {
         e.preventDefault();
@@ -6266,7 +6436,15 @@ class TransitApp {
     if (input) {
       input.addEventListener('input', () => {
         this.linePickerSearch = input.value;
-        this.renderLinePicker();
+        this.cancelLinePickerDebounce();
+        if (!input.value.trim()) {
+          this.renderLinePicker();
+          return;
+        }
+        this.linePickerDebounceTimer = setTimeout(() => {
+          this.linePickerDebounceTimer = null;
+          this.renderLinePicker();
+        }, 120);
       });
     }
 
@@ -6285,6 +6463,7 @@ class TransitApp {
       const tab = e.target.closest('[data-city]');
       if (!tab) return;
       e.preventDefault();
+      this.cancelLinePickerDebounce();
       this.linePickerFilter = tab.getAttribute('data-city') || 'all';
       filterTabsContainer.querySelectorAll('[data-city]').forEach(t => {
         const on = t === tab;
