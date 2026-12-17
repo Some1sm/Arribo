@@ -898,6 +898,21 @@ func parseMovAdaptada(v any) *bool {
 
 var reMovHora = regexp.MustCompile(`^\s*(\d{1,2}):(\d{2})\s*$`)
 
+// parseMovHora parses a "HH:MM" clock string (allowing surrounding whitespace)
+// and validates 0 <= hh <= 23 and 0 <= mm <= 59.
+func parseMovHora(s string) (int, int, bool) {
+	m := reMovHora.FindStringSubmatch(s)
+	if m == nil {
+		return 0, 0, false
+	}
+	hh, _ := strconv.Atoi(m[1])
+	mm, _ := strconv.Atoi(m[2])
+	if hh > 23 || mm > 59 {
+		return 0, 0, false
+	}
+	return hh, mm, true
+}
+
 // parseMovStopTimes reads a stop's predictions: every line serving the stop,
 // per destination: the tracked buses ("real":"S", "26 min 42.4 s") and the
 // scheduled departure times of the timetable-only entries ("real":"N",
@@ -1456,13 +1471,8 @@ func movNextSched(horas []string, at time.Time) time.Time {
 	var best time.Time
 	c := getDateComponents(at.UnixMilli())
 	for _, h := range horas {
-		m := reMovHora.FindStringSubmatch(h)
-		if m == nil {
-			continue
-		}
-		hh, _ := strconv.Atoi(m[1])
-		mm, _ := strconv.Atoi(m[2])
-		if hh > 23 || mm > 59 {
+		hh, mm, ok := parseMovHora(h)
+		if !ok {
 			continue
 		}
 		t := time.UnixMilli(localTimeToUtcDate(c.Year, c.MonthIndex, c.Day, hh, mm, 0))

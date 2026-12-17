@@ -511,20 +511,13 @@ func (g *gcData) findRepresentativeDate(lineID int, d time.Time) string {
 	return bestDate
 }
 
-// nextDeparture is the first published departure of the line at the stop at
-// or after now (searching the service days from yesterday to tomorrow, for
-// trips past midnight); zero time when none in that span. ok is false when
-// the timetable does not know the line at that stop, or has no trip of the
-// line at all for today's weekday (see effectiveDate).
-func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bool) {
-	sts, ok := g.stopTimes(lineID, stopID)
-	if !ok {
-		return time.Time{}, false
-	}
-	var best time.Time
-	day := now.In(madrid)
+// forEachServiceDeparture iterates published departures in sts across the
+// 3-day Madrid service window [ref-1d, ref+1d]. It returns false without
+// calling fn when the feed has no trip of lineID for ref's weekday.
+func (g *gcData) forEachServiceDeparture(lineID int, sts []gcStopTime, ref time.Time, truncateToMin bool, fn func(time.Time)) bool {
+	day := ref.In(madrid)
 	if _, ok := g.effectiveDate(lineID, day); !ok {
-		return time.Time{}, false // no trip of the line for this weekday in the feed
+		return false
 	}
 	for off := -1; off <= 1; off++ {
 		d := day.AddDate(0, 0, off)
@@ -538,14 +531,36 @@ func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bo
 			if !st.runsOn(g, date) {
 				continue
 			}
-			t := base.Add(time.Duration(st.sec) * time.Second)
-			if t.Before(now) {
-				continue
+			sec := st.sec
+			if truncateToMin {
+				sec = (sec / 60) * 60
 			}
-			if best.IsZero() || t.Before(best) {
-				best = t
-			}
+			fn(base.Add(time.Duration(sec) * time.Second))
 		}
+	}
+	return true
+}
+
+// nextDeparture is the first published departure of the line at the stop at
+// or after now (searching the service days from yesterday to tomorrow, for
+// trips past midnight); zero time when none in that span. ok is false when
+// the timetable does not know the line at that stop, or has no trip of the
+// line at all for today's weekday (see effectiveDate).
+func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bool) {
+	sts, ok := g.stopTimes(lineID, stopID)
+	if !ok {
+		return time.Time{}, false
+	}
+	var best time.Time
+	if !g.forEachServiceDeparture(lineID, sts, now, false, func(t time.Time) {
+		if t.Before(now) {
+			return
+		}
+		if best.IsZero() || t.Before(best) {
+			best = t
+		}
+	}) {
+		return time.Time{}, false // no trip of the line for this weekday in the feed
 	}
 	return best, true
 }
@@ -558,31 +573,16 @@ func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Ti
 	if !ok {
 		return nil
 	}
-	day := now.In(madrid)
-	if _, ok := g.effectiveDate(lineID, day); !ok {
-		return nil
-	}
 	lo := now.Add(-2 * time.Minute)
 	hi := now.Add(horizon)
 	var out []time.Time
-	for off := -1; off <= 1; off++ {
-		d := day.AddDate(0, 0, off)
-		date, ok := g.effectiveDate(lineID, d)
-		if !ok {
-			continue
+	if !g.forEachServiceDeparture(lineID, sts, now, true, func(t time.Time) {
+		if t.Before(lo) || t.After(hi) {
+			return
 		}
-		y, m, dd := d.Date()
-		base := gtfsServiceDayRefDate(y, m, dd)
-		for _, st := range sts {
-			if !st.runsOn(g, date) {
-				continue
-			}
-			t := base.Add(time.Duration((st.sec/60)*60) * time.Second)
-			if t.Before(lo) || t.After(hi) {
-				continue
-			}
-			out = append(out, t)
-		}
+		out = append(out, t)
+	}) {
+		return nil
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
 	return out
@@ -606,38 +606,23 @@ func (g *gcData) nearestDepartureForDir(lineID, stopID, dirID int, expected time
 	if !ok {
 		return time.Time{}, false
 	}
-	day := expected.In(madrid)
-	if _, ok := g.effectiveDate(lineID, day); !ok {
-		return time.Time{}, false
-	}
 	var best time.Time
 	var bestAbs time.Duration
-	for off := -1; off <= 1; off++ {
-		d := day.AddDate(0, 0, off)
-		date, ok := g.effectiveDate(lineID, d)
-		if !ok {
-			continue
+	if !g.forEachServiceDeparture(lineID, sts, expected, true, func(sched time.Time) {
+		delay := expected.Sub(sched)
+		if delay < -maxEarly || delay > maxLate {
+			return
 		}
-		y, m, dd := d.Date()
-		base := gtfsServiceDayRefDate(y, m, dd)
-		for _, st := range sts {
-			if !st.runsOn(g, date) {
-				continue
-			}
-			sched := base.Add(time.Duration((st.sec/60)*60) * time.Second)
-			delay := expected.Sub(sched)
-			if delay < -maxEarly || delay > maxLate {
-				continue
-			}
-			abs := delay
-			if abs < 0 {
-				abs = -abs
-			}
-			if best.IsZero() || abs < bestAbs {
-				best = sched
-				bestAbs = abs
-			}
+		abs := delay
+		if abs < 0 {
+			abs = -abs
 		}
+		if best.IsZero() || abs < bestAbs {
+			best = sched
+			bestAbs = abs
+		}
+	}) {
+		return time.Time{}, false
 	}
 	return best, !best.IsZero()
 }

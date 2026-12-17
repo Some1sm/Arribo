@@ -128,13 +128,8 @@ func matchMovSched(sched []string, expected time.Time, maxEarly, maxLate time.Du
 	var best time.Time
 	var bestAbs time.Duration
 	for _, s := range sched {
-		m := reMovHora.FindStringSubmatch(s)
-		if m == nil {
-			continue
-		}
-		hh, _ := strconv.Atoi(m[1])
-		mm, _ := strconv.Atoi(m[2])
-		if hh > 23 || mm > 59 {
+		hh, mm, ok := parseMovHora(s)
+		if !ok {
 			continue
 		}
 		for off := -1; off <= 1; off++ {
