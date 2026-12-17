@@ -1633,8 +1633,7 @@ func BenchmarkLineSchedule120kStopTimes(b *testing.B) {
 			b.Fatalf("open: %v", err)
 		}
 		defer ttLegacy.db.Close()
-		ttLegacy.maxStopSeqChecked = true
-		ttLegacy.maxStopSeqCol = false
+		ttLegacy.cols = map[string]bool{"trips.max_stop_sequence": false}
 		for b.Loop() {
 			batch, err := ttLegacy.loadStopScheduleBatch(ctx, "R01", "S01", 0)
 			if err != nil {

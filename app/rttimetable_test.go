@@ -530,3 +530,164 @@ func TestDefaultRouteColorRegionalAgencies(t *testing.T) {
 		})
 	}
 }
+
+func TestHasColumnDoesNotCacheCanceledContextError(t *testing.T) {
+	ctx := context.Background()
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code,stop_code\n" +
+			"ST1,Origin,41.4000,2.1700,0,,1,SC1\n" +
+			"ST2,End,41.4200,2.1900,0,,2,SC2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,T1,End,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,ST1,1\n" +
+			"T1,08:15:00,08:15:00,ST2,2\n",
+	}
+
+	tt := openRailTestTimetableWith(t, feed)
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	// Failed probes due to a canceled context must return false without caching.
+	if tt.hasPlatformCodes(canceledCtx) {
+		t.Fatal("hasPlatformCodes(canceledCtx) = true, want false")
+	}
+	if tt.hasStopCodes(canceledCtx) {
+		t.Fatal("hasStopCodes(canceledCtx) = true, want false")
+	}
+	if tt.hasMaxStopSeq(canceledCtx) {
+		t.Fatal("hasMaxStopSeq(canceledCtx) = true, want false")
+	}
+
+	// Subsequent probes with a live context must succeed and cache true.
+	if !tt.hasPlatformCodes(ctx) {
+		t.Fatal("hasPlatformCodes(ctx) = false after canceled probe, want true")
+	}
+	if !tt.hasStopCodes(ctx) {
+		t.Fatal("hasStopCodes(ctx) = false after canceled probe, want true")
+	}
+	if !tt.hasMaxStopSeq(ctx) {
+		t.Fatal("hasMaxStopSeq(ctx) = false after canceled probe, want true")
+	}
+
+	// Unknown table names are rejected without querying.
+	if tt.hasColumn(ctx, "unknown_table", "col") {
+		t.Fatal("hasColumn(unknown_table) = true, want false")
+	}
+}
+
+func TestLookupInt64CacheHitsMissesAndNilMaps(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(dir, "cache.db")
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Origin,41.4000,2.1700,0,\n" +
+			"ST2,End,41.4200,2.1900,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,T1,End,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:05:00,ST1,1\n" +
+			"T1,08:20:00,08:21:00,ST2,2\n",
+	}
+	writeTestZip(t, zipPath, feed)
+	if err := importGTFS("test_op", zipPath, dbPath, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+
+	tt, qCount := wrapCountingTimetable(t, dbPath)
+	// Exercise nil cache and cols maps safely.
+	tt.cache = nil
+	tt.cols = nil
+
+	// scheduledSec hit + cached hit (08:20:00 = 30000s).
+	sec, ok := tt.scheduledSec(ctx, "T1", "ST2")
+	if !ok || sec != 8*3600+20*60 {
+		t.Fatalf("scheduledSec(T1, ST2) = (%d, %v), want (%d, true)", sec, ok, 8*3600+20*60)
+	}
+	if got := qCount.Load(); got != 1 {
+		t.Fatalf("query count after cold scheduledSec hit = %d, want 1", got)
+	}
+	sec2, ok2 := tt.scheduledSec(ctx, "T1", "ST2")
+	if !ok2 || sec2 != sec || qCount.Load() != 1 {
+		t.Fatalf("cached scheduledSec hit = (%d, %v) queries=%d, want (%d, true) queries=1", sec2, ok2, qCount.Load(), sec)
+	}
+
+	// scheduledSec miss + cached miss.
+	if _, ok := tt.scheduledSec(ctx, "T1", "MISSING"); ok {
+		t.Fatal("scheduledSec(T1, MISSING) = true, want false")
+	}
+	if got := qCount.Load(); got != 2 {
+		t.Fatalf("query count after cold scheduledSec miss = %d, want 2", got)
+	}
+	if _, ok := tt.scheduledSec(ctx, "T1", "MISSING"); ok || qCount.Load() != 2 {
+		t.Fatalf("cached scheduledSec miss ok=%v queries=%d, want false, 2", ok, qCount.Load())
+	}
+
+	// originSec hit + cached hit (departure 08:05:00 = 29100s).
+	orig, ok := tt.originSec(ctx, "T1")
+	if !ok || orig != 8*3600+5*60 {
+		t.Fatalf("originSec(T1) = (%d, %v), want (%d, true)", orig, ok, 8*3600+5*60)
+	}
+	if got := qCount.Load(); got != 3 {
+		t.Fatalf("query count after cold originSec hit = %d, want 3", got)
+	}
+	if orig2, ok2 := tt.originSec(ctx, "T1"); !ok2 || orig2 != orig || qCount.Load() != 3 {
+		t.Fatalf("cached originSec hit = (%d, %v) queries=%d, want (%d, true) queries=3", orig2, ok2, qCount.Load(), orig)
+	}
+
+	// originSec miss + cached miss.
+	if _, ok := tt.originSec(ctx, "NO_TRIP"); ok {
+		t.Fatal("originSec(NO_TRIP) = true, want false")
+	}
+	if got := qCount.Load(); got != 4 {
+		t.Fatalf("query count after cold originSec miss = %d, want 4", got)
+	}
+	if _, ok := tt.originSec(ctx, "NO_TRIP"); ok || qCount.Load() != 4 {
+		t.Fatalf("cached originSec miss ok=%v queries=%d, want false, 4", ok, qCount.Load())
+	}
+
+	// hasTrip hit + cached hit.
+	if !tt.hasTrip(ctx, "T1") {
+		t.Fatal("hasTrip(T1) = false, want true")
+	}
+	if got := qCount.Load(); got != 5 {
+		t.Fatalf("query count after cold hasTrip hit = %d, want 5", got)
+	}
+	if !tt.hasTrip(ctx, "T1") || qCount.Load() != 5 {
+		t.Fatalf("cached hasTrip hit queries=%d, want 5", qCount.Load())
+	}
+
+	// hasTrip miss + cached miss.
+	if tt.hasTrip(ctx, "NO_TRIP") {
+		t.Fatal("hasTrip(NO_TRIP) = true, want false")
+	}
+	if got := qCount.Load(); got != 6 {
+		t.Fatalf("query count after cold hasTrip miss = %d, want 6", got)
+	}
+	if tt.hasTrip(ctx, "NO_TRIP") || qCount.Load() != 6 {
+		t.Fatalf("cached hasTrip miss queries=%d, want 6", qCount.Load())
+	}
+
+	// Empty batch ID slices return empty maps with zero queries.
+	qCount.Store(0)
+	if stops, err := tt.tripStopsBatch(ctx, nil); err != nil || len(stops) != 0 {
+		t.Fatalf("tripStopsBatch(nil) = (%v, %v), want empty map, nil", stops, err)
+	}
+	if shapes, err := tt.shapePointsBatch(ctx, []string{}); err != nil || len(shapes) != 0 {
+		t.Fatalf("shapePointsBatch([]) = (%v, %v), want empty map, nil", shapes, err)
+	}
+	if got := qCount.Load(); got != 0 {
+		t.Fatalf("empty batch loaders ran %d queries, want 0", got)
+	}
+}
