@@ -2,6 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -159,5 +165,368 @@ func TestTripUpdateComputedDelayPostMidnightDST(t *testing.T) {
 
 	if got := tripUpdateComputedDelay(ctx, nil, &TripUpdate{Trip: TripDescriptor{TripID: "night_2630", StartDate: "20260328"}}); got != nil {
 		t.Fatalf("nil timetable returned %v, want nil", *got)
+	}
+}
+
+func TestPlatformCodesAndPlatformSQL(t *testing.T) {
+	ctx := context.Background()
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code\n" +
+			"STA_PARENT,Central Station,41.4000,2.1700,1,,\n" +
+			"STA_P1,Central Station,41.4001,2.1701,0,STA_PARENT,1\n" +
+			"STA_P2,Central Station,41.4002,2.1702,0,STA_PARENT,2\n" +
+			"STA_P3,Central Station,41.4003,2.1703,0,STA_PARENT,\n" +
+			"STA_END,Terminus,41.4200,2.1900,0,,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,T1,Terminus,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,STA_P1,1\n" +
+			"T1,08:15:00,08:15:00,STA_END,2\n",
+	}
+
+	tt := openRailTestTimetableWith(t, feed)
+
+	// 1. With stops.platform_code present: returns only sibling platforms with non-empty codes.
+	got, err := tt.platformCodes(ctx, "STA_P1")
+	if err != nil {
+		t.Fatalf("platformCodes: %v", err)
+	}
+	want := [][2]string{{"STA_P1", "1"}, {"STA_P2", "2"}}
+	slices.SortFunc(got, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
+	if !slices.Equal(got, want) {
+		t.Fatalf("platformCodes(STA_P1) = %v, want %v", got, want)
+	}
+	if sqlExpr := tt.platformSQL("st.stop_id"); !strings.Contains(sqlExpr, "platform_code") {
+		t.Fatalf("platformSQL with column = %q, want platform_code expression", sqlExpr)
+	}
+
+	// 2. Without stops.platform_code (legacy DB): platformCodes returns nil, nil and platformSQL returns "''".
+	legacyDir := t.TempDir()
+	zipPath := filepath.Join(legacyDir, "legacy.zip")
+	dbPath := filepath.Join(legacyDir, "legacy.db")
+	writeTestZip(t, zipPath, feed)
+	if err := importGTFS("fgc", zipPath, dbPath, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+	wdb, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open writable db: %v", err)
+	}
+	if _, err := wdb.Exec(`ALTER TABLE stops DROP COLUMN platform_code`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop platform_code: %v", err)
+	}
+	wdb.Close()
+
+	ttLegacy, err := openRtTimetable(dbPath)
+	if err != nil || ttLegacy == nil {
+		t.Fatalf("openRtTimetable legacy: %v", err)
+	}
+	defer ttLegacy.db.Close()
+
+	legacyCodes, err := ttLegacy.platformCodes(ctx, "STA_P1")
+	if err != nil || legacyCodes != nil {
+		t.Fatalf("legacy platformCodes = (%v, %v), want (nil, nil)", legacyCodes, err)
+	}
+	if sqlExpr := ttLegacy.platformSQL("st.stop_id"); sqlExpr != "''" {
+		t.Fatalf("legacy platformSQL = %q, want \"''\"", sqlExpr)
+	}
+}
+
+func TestShapePointsThinning(t *testing.T) {
+	ctx := context.Background()
+
+	buildShapeCSV := func(shapeID string, count int) string {
+		var sb strings.Builder
+		for i := 0; i < count; i++ {
+			sb.WriteString(fmt.Sprintf("%s,%d,%.5f,%.5f\n", shapeID, i+1, 41.30+float64(i)*0.0001, 2.10+float64(i)*0.0001))
+		}
+		return sb.String()
+	}
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Line 1,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Origin,41.30,2.10,0,\n" +
+			"ST2,End,41.40,2.20,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,T1,End,0,SH_SMALL\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,ST1,1\n" +
+			"T1,08:30:00,08:30:00,ST2,2\n",
+		"shapes.txt": "shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\n" +
+			buildShapeCSV("SH_SMALL", 10) +
+			buildShapeCSV("SH_APPEND_LAST", rtMaxShapePoints+50) + // 650 pts -> step 2 -> last idx 649 appended
+			buildShapeCSV("SH_EXACT_LAST", rtMaxShapePoints+51), // 651 pts -> step 2 -> last idx 650 hit by stride
+	}
+
+	tt := openRailTestTimetableWith(t, feed)
+
+	cases := []struct {
+		name      string
+		shapeID   string
+		totalPts  int
+		wantCount int
+	}{
+		{
+			name:      "below rtMaxShapePoints kept untouched",
+			shapeID:   "SH_SMALL",
+			totalPts:  10,
+			wantCount: 10,
+		},
+		{
+			name:      "above rtMaxShapePoints thinned and final point appended",
+			shapeID:   "SH_APPEND_LAST",
+			totalPts:  rtMaxShapePoints + 50,
+			wantCount: (rtMaxShapePoints+50)/2 + 1, // 325 strided + 1 final point = 326
+		},
+		{
+			name:      "above rtMaxShapePoints thinned without duplicating final point",
+			shapeID:   "SH_EXACT_LAST",
+			totalPts:  rtMaxShapePoints + 51,
+			wantCount: (rtMaxShapePoints+51)/2 + 1, // 326 strided (includes index 650)
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pts, err := tt.shapePoints(ctx, tc.shapeID)
+			if err != nil {
+				t.Fatalf("shapePoints(%s): %v", tc.shapeID, err)
+			}
+			if len(pts) != tc.wantCount {
+				t.Fatalf("len(pts) = %d, want %d", len(pts), tc.wantCount)
+			}
+			if len(pts) > rtMaxShapePoints+1 {
+				t.Fatalf("thinned shape exceeded bound: %d", len(pts))
+			}
+			wantFirst := [2]float64{41.30, 2.10}
+			lastIdx := tc.totalPts - 1
+			wantLast := [2]float64{
+				41.30 + float64(lastIdx)*0.0001,
+				2.10 + float64(lastIdx)*0.0001,
+			}
+			if pts[0] != wantFirst {
+				t.Errorf("first point = %v, want %v", pts[0], wantFirst)
+			}
+			// Tolerance check on last point due to %.5f formatting.
+			gotLast := pts[len(pts)-1]
+			if dLat, dLon := gotLast[0]-wantLast[0], gotLast[1]-wantLast[1]; dLat < -1e-6 || dLat > 1e-6 || dLon < -1e-6 || dLon > 1e-6 {
+				t.Errorf("last point = %v, want %v", gotLast, wantLast)
+			}
+		})
+	}
+}
+
+func TestLineProfilesSimplificationGencatAndEmptyHeadsign(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "profiles.zip")
+	dbPath := filepath.Join(tmpDir, "profiles.db")
+
+	// 60 collinear points along a straight segment -> len > 40 triggers simplifyPath.
+	var shapes strings.Builder
+	shapes.WriteString("shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\n")
+	for i := 0; i < 60; i++ {
+		shapes.WriteString(fmt.Sprintf("SH_LONG,%d,%.6f,%.6f\n", i+1, 41.50+float64(i)*0.001, 2.10+float64(i)*0.001))
+	}
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA1,Gencat Op,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"L0101,A1,E1,First E1,3\n" +
+			"L0102,A1,E1_TEMP,Second E1,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"ST1,Origin Stop,41.500,2.100,0,\n" +
+			"ST2,Final Destination,41.559,2.159,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"L0101,ALL,T1,Explicit Headsign,0,SH_LONG\n" +
+			"L0102,ALL,T2,ToBeCleared,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,ST1,1\n" +
+			"T1,08:30:00,08:30:00,ST2,2\n" +
+			"T2,09:00:00,09:00:00,ST1,1\n" +
+			"T2,09:30:00,09:30:00,ST2,2\n",
+		"shapes.txt": shapes.String(),
+	}
+
+	writeTestZip(t, zipPath, feed)
+	if err := importGTFS(gencatBusAgencyID, zipPath, dbPath, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+
+	// Simulate an older DB where two gencat_bus routes share short_name='E1'
+	// and a trip has an empty headsign so lineProfiles's own fallbacks execute.
+	wdb, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open writable db: %v", err)
+	}
+	if _, err := wdb.Exec(`UPDATE routes SET short_name = 'E1' WHERE route_id = 'L0102'`); err != nil {
+		wdb.Close()
+		t.Fatalf("update short_name: %v", err)
+	}
+	if _, err := wdb.Exec(`UPDATE trips SET headsign = '' WHERE trip_id = 'T2'`); err != nil {
+		wdb.Close()
+		t.Fatalf("clear headsign: %v", err)
+	}
+	wdb.Close()
+
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		t.Fatalf("openRtTimetable: %v", err)
+	}
+	defer tt.db.Close()
+
+	profiles, err := tt.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles: %v", err)
+	}
+	byCode := map[string]rtLineProfile{}
+	for _, p := range profiles {
+		byCode[p.Code] = p
+	}
+
+	// 1. First gencat_bus route keeps code "E1" and its 60-point collinear shape is simplified.
+	p1, ok := byCode["E1"]
+	if !ok || len(p1.Directions) != 1 {
+		t.Fatalf("expected profile E1 with 1 direction, got %+v", p1)
+	}
+	if len(p1.Directions[0].Geometry) >= 60 || len(p1.Directions[0].Geometry) < 2 {
+		t.Errorf("expected simplified geometry (<60 pts, >=2 pts), got %d points", len(p1.Directions[0].Geometry))
+	}
+
+	// 2. Second gencat_bus route disambiguated by gencatCodeOwner to route_id "L0102",
+	//    and empty headsign falls back to last stop name "Final Destination".
+	p2, ok := byCode["L0102"]
+	if !ok || len(p2.Directions) != 1 {
+		t.Fatalf("expected disambiguated profile L0102 with 1 direction, got %+v", byCode)
+	}
+	if p2.Directions[0].Headsign != "Final Destination" {
+		t.Errorf("empty headsign fallback = %q, want %q", p2.Directions[0].Headsign, "Final Destination")
+	}
+}
+
+func TestCatalogRoutesDuplicateCodeDisambiguation(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+
+	// 1. Non-gencat_bus (fgc): duplicate short_name merges RouteIDs into one rtRoute.
+	t.Run("non_gencat_merges_route_ids", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,FGC,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n" +
+				"R_S1_A,A,S1,Terrassa Branch A,2,FF6600\n" +
+				"R_S1_B,A,S1,Terrassa Branch B,2,FF6600\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"ST1,Origin,41.40,2.17,0,\nST2,End,41.56,2.01,0,\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id\nR_S1_A,ALL,T1,End,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,ST1,1\nT1,08:30:00,08:30:00,ST2,2\n",
+		}
+		tt := openRailTestTimetableWith(t, feed)
+		routes, err := tt.catalogRoutes(ctx)
+		if err != nil {
+			t.Fatalf("catalogRoutes: %v", err)
+		}
+		if len(routes) != 1 {
+			t.Fatalf("len(routes) = %d, want 1", len(routes))
+		}
+		if !slices.Equal(routes[0].RouteIDs, []string{"R_S1_A", "R_S1_B"}) {
+			t.Errorf("RouteIDs = %v, want [R_S1_A R_S1_B]", routes[0].RouteIDs)
+		}
+	})
+
+	// 2. gencat_bus: duplicate short_name splits into distinct routes using route_id as Code.
+	t.Run("gencat_bus_splits_duplicate_short_name", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "gencat_cat.zip")
+		dbPath := filepath.Join(tmpDir, "gencat_cat.db")
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA1,HIFE,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+				"L0501,A1,L1,Tortosa - Amposta,3\n" +
+				"L0502,A1,L1_TMP,Tarragona - Reus,3\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"ST1,Origin,40.81,0.52,0,\nST2,End,40.71,0.58,0,\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id\nL0501,ALL,T1,End,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,ST1,1\nT1,08:30:00,08:30:00,ST2,2\n",
+		}
+		writeTestZip(t, zipPath, feed)
+		if err := importGTFS(gencatBusAgencyID, zipPath, dbPath, nil, ""); err != nil {
+			t.Fatalf("importGTFS: %v", err)
+		}
+		wdb, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatalf("open writable db: %v", err)
+		}
+		if _, err := wdb.Exec(`UPDATE routes SET short_name = 'L1' WHERE route_id = 'L0502'`); err != nil {
+			wdb.Close()
+			t.Fatalf("update short_name: %v", err)
+		}
+		wdb.Close()
+
+		tt, err := openRtTimetable(dbPath)
+		if err != nil || tt == nil {
+			t.Fatalf("openRtTimetable: %v", err)
+		}
+		defer tt.db.Close()
+
+		routes, err := tt.catalogRoutes(ctx)
+		if err != nil {
+			t.Fatalf("catalogRoutes: %v", err)
+		}
+		if len(routes) != 2 {
+			t.Fatalf("len(routes) = %d, want 2 (%+v)", len(routes), routes)
+		}
+		if routes[0].Code != "L1" || routes[1].Code != "L0502" {
+			t.Errorf("codes = [%q, %q], want [L1, L0502]", routes[0].Code, routes[1].Code)
+		}
+		_ = os.Remove(zipPath)
+	})
+}
+
+func TestDefaultRouteColorRegionalAgencies(t *testing.T) {
+	cases := []struct {
+		name      string
+		agencyID  string
+		subAgency string
+		code      string
+		routeName string
+		want      string
+	}{
+		{name: "HIFE", agencyID: gencatBusAgencyID, subAgency: "HIFE S.A.", code: "L1", want: "#D94E1F"},
+		{name: "Fuente en Segures", agencyID: gencatBusAgencyID, subAgency: "Hispano Fuente en Segures", code: "L2", want: "#D94E1F"},
+		{name: "Soler i Sauret", agencyID: gencatBusAgencyID, subAgency: "Autocars Soler i Sauret", code: "L3", want: "#1E5AA8"},
+		{name: "Olesa", agencyID: gencatBusAgencyID, subAgency: "Transports Generals d'Olesa", code: "M1", want: "#00875A"},
+		{name: "Direxis", agencyID: gencatBusAgencyID, subAgency: "Direxis TGO", code: "M2", want: "#00875A"},
+		{name: "Penedès accented", agencyID: gencatBusAgencyID, subAgency: "Autocars del Penedès", code: "L4", want: "#7C3AED"},
+		{name: "Penedes unaccented", agencyID: gencatBusAgencyID, subAgency: "Autocars del Penedes", code: "L5", want: "#7C3AED"},
+		{name: "Cots Alsina", agencyID: gencatBusAgencyID, subAgency: "Cots Alsina, SL", code: "L6", want: "#B45309"},
+		{name: "Masats", agencyID: gencatBusAgencyID, subAgency: "Masats Transports Generals", code: "L7", want: "#0E7490"},
+		{name: "Hilarienca", agencyID: gencatBusAgencyID, subAgency: "La Hispano Hilarienca", code: "L8", want: "#9D174D"},
+		{name: "Llacunense", agencyID: gencatBusAgencyID, subAgency: "La Hispano Llacunense", code: "L9", want: "#9D174D"},
+		{name: "Cintoi", agencyID: gencatBusAgencyID, subAgency: "Cintoi Bus SL", code: "L10", want: "#4F46E5"},
+		{name: "gencat default slate", agencyID: gencatBusAgencyID, subAgency: "Unknown Regional Op", code: "L11", want: "#475569"},
+		{name: "unknown agency empty fallback", agencyID: "unknown_agency", subAgency: "Any", code: "1", want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := defaultRouteColor(tc.agencyID, tc.subAgency, tc.code, tc.routeName); got != tc.want {
+				t.Fatalf("defaultRouteColor(%q, %q, %q, %q) = %q, want %q",
+					tc.agencyID, tc.subAgency, tc.code, tc.routeName, got, tc.want)
+			}
+		})
 	}
 }
