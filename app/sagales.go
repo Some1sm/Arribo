@@ -1353,6 +1353,43 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 	return out
 }
 
+// sagalesVehicleCounts counts live GPS Sagalés buses across all followed lines
+// without allocating per-vehicle *Obj maps.
+func sagalesVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	p := sagalesLive.Load()
+	if p == nil {
+		return feedVehicleCounts{}
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	nowMs := now.UnixMilli()
+	var c feedVehicleCounts
+	for _, routeID := range p.lineIDs {
+		prefix := strconv.Itoa(routeID) + ":"
+		for d := 0; d < 2; d++ {
+			key := prefix + "0"
+			if d == 1 {
+				key = prefix + "1"
+			}
+			for _, b := range p.buses[key] {
+				if !box.has(b.Lat, b.Lon) {
+					continue
+				}
+				if b.ObservedMs <= 0 {
+					continue
+				}
+				ageSec := math.Max(0, float64(nowMs-b.ObservedMs)/1000)
+				if ageSec > sagalesStaleSec {
+					continue
+				}
+				c.Total++
+				c.LiveGps++
+			}
+		}
+	}
+	return c
+}
+
 // sagalesStopDepartures builds the stop departure board for a Sagalés stop.
 func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Time) *Obj {
 	deps := []any{}

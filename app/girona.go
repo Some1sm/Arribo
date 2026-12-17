@@ -902,3 +902,13 @@ func gironaAllVehicles(now time.Time, box *trainBox) []any {
 	}
 	return out
 }
+
+// gironaVehicleCounts counts active TMG Girona buses directly from the atomic
+// snapshot without allocating an intermediate []any slice.
+func gironaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	snap := gironaFleetLive.Load()
+	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > gironaLineMaxAge {
+		return feedVehicleCounts{}
+	}
+	return countSnapshotVehicles(snap.vehicles, box)
+}

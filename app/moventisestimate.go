@@ -56,20 +56,70 @@ type movPoint struct {
 	age  float64 // seconds since the prediction was observed
 }
 
-// movEstimate is the estimated buses of the followed lines at now.
-func movEstimate(s *movStatic, lineIDs []int, preds map[[3]int]movPrediction, now time.Time) []any {
-	out := []any{}
+type feedVehicleCounts struct {
+	Total     int
+	LiveGps   int
+	Estimated int
+}
+
+// countSnapshotVehicles counts vehicles in a pre-built snapshot slice directly
+// without allocating an intermediate []any copy.
+func countSnapshotVehicles(vehicles []*Obj, box *trainBox) feedVehicleCounts {
+	var c feedVehicleCounts
+	for _, o := range vehicles {
+		if o == nil {
+			if box == nil {
+				c.Total++
+			}
+			continue
+		}
+		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
+			continue
+		}
+		c.Total++
+		if truthy(o.Get("isRealTime")) && !truthy(o.Get("isEstimated")) {
+			c.LiveGps++
+		} else {
+			c.Estimated++
+		}
+	}
+	return c
+}
+
+type movEstCandidate struct {
+	lineID   int
+	line     movLine
+	rt       movRoute
+	pt       movPoint
+	km       float64
+	dirID    int
+	lineCode string
+	lat      float64 // rounded to 1e-6 to match movVehicleJSON
+	lon      float64 // rounded to 1e-6 to match movVehicleJSON
+	bearing  float64
+}
+
+// movEstimateWalk runs the core Moventis stop-prediction estimation and passes
+// each active estimated bus candidate to fn without formatting *Obj JSON or
+// computing schedule delays.
+func movEstimateWalk(s *movStatic, lineIDs []int, preds map[[3]int]movPrediction, now time.Time, fn func(c *movEstCandidate)) {
 	if s == nil {
-		return out
+		return
 	}
 	for _, id := range lineIDs {
 		line := s.Lines[id]
-		for _, rt := range s.Routes[id] {
+		routes := s.Routes[id]
+		for _, rt := range routes {
 			pts := movRoutePoints(rt, preds, now)
 			if len(pts) == 0 {
 				continue
 			}
 			v := movRouteSpeed(pts)
+			dirID := movDirectionOf(routes, rt.Trayecto)
+			code := line.Code
+			if code == "" {
+				code = numToString(float64(rt.LineID))
+			}
 			var prev *movPoint
 			for i := range pts {
 				pt := &pts[i]
@@ -88,14 +138,35 @@ func movEstimate(s *movStatic, lineIDs []int, preds map[[3]int]movPrediction, no
 					} else {
 						km = math.Min(math.Max(km, prev.stop.Km), pt.stop.Km)
 					}
-					b := movVehicleJSON(s, line, rt, pt, km, now)
-					b.Set("directionId", numToString(float64(movDirectionOf(s.Routes[id], rt.Trayecto))))
-					out = append(out, b)
+					lat, lon, bearing := movAt(rt, km)
+					cand := movEstCandidate{
+						lineID:   id,
+						line:     line,
+						rt:       rt,
+						pt:       *pt,
+						km:       km,
+						dirID:    dirID,
+						lineCode: code,
+						lat:      jsRound(lat*1e6) / 1e6,
+						lon:      jsRound(lon*1e6) / 1e6,
+						bearing:  bearing,
+					}
+					fn(&cand)
 				}
 				prev = pt
 			}
 		}
 	}
+}
+
+// movEstimate is the estimated buses of the followed lines at now.
+func movEstimate(s *movStatic, lineIDs []int, preds map[[3]int]movPrediction, now time.Time) []any {
+	out := []any{}
+	movEstimateWalk(s, lineIDs, preds, now, func(c *movEstCandidate) {
+		b := movVehicleJSON(s, c.line, c.rt, &c.pt, c.km, now)
+		b.Set("directionId", numToString(float64(c.dirID)))
+		out = append(out, b)
+	})
 	return out
 }
 
@@ -314,23 +385,17 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	}
 	status := O("requests", 0.0)
 	if snap != nil && snap.Static != nil {
-		for _, v := range movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now) {
-			o, _ := v.(*Obj)
-			if box != nil {
-				if o != nil && !box.has(o.Num("lat"), o.Num("lon")) {
+		if includeVehicles {
+			for _, v := range movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now) {
+				o, _ := v.(*Obj)
+				if box != nil && o != nil && !box.has(o.Num("lat"), o.Num("lon")) {
 					continue
 				}
-			}
-			if includeVehicles {
 				vehicles = append(vehicles, v)
-			} else {
-				vehicleCount++
-				if o != nil {
-					if code := jsString(o.Get("lineCode")); code != "" {
-						countsByLine[code]++
-					}
-				}
 			}
+		} else {
+			summary := movVehiclesWithAMBSummary(snap.Static, snap.Lines, snap.Preds, now, box, countsByLine)
+			vehicleCount = summary.Total
 		}
 	}
 	if includeVehicles {

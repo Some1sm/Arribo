@@ -127,29 +127,49 @@ func parseTrainBox(s string) *trainBox {
 	return b
 }
 
+func trainOperatorMeta(f trainFeed, now time.Time) *Obj {
+	op := O(
+		"id", f.info.ID, "name", f.info.Name, "mode", f.info.Mode,
+		"attribution", trainAttribution[f.info.ID],
+		"vehicles", 0.0, "fetchedAt", nil, "fetchAgeSec", nil, "feedTimestamp", nil,
+		"vehiclesError", nil, "tripUpdatesError", nil, "staleAfterSec", trainStaleAfter(f.info.ID),
+	)
+	if s := f.snap; s != nil {
+		op.Set("vehicles", float64(len(s.Vehicles)))
+		op.Set("fetchedAt", float64(s.FetchedAt.UnixMilli()))
+		op.Set("fetchAgeSec", math.Max(0, math.Round(now.Sub(s.FetchedAt).Seconds())))
+		if s.FeedTimestamp > 0 {
+			op.Set("feedTimestamp", float64(s.FeedTimestamp)*1000)
+		}
+		op.Set("vehiclesError", strOrNil(s.VehiclesErr))
+		op.Set("tripUpdatesError", strOrNil(s.TripsErr))
+	}
+	return op
+}
+
+// trainOperatorsSummary returns rail operator metadata without materializing
+// per-vehicle trainJSON objects.
+func trainOperatorsSummary(feeds []trainFeed, now time.Time, agency string) []any {
+	ops := make([]any, 0, len(feeds))
+	for _, f := range feeds {
+		if agency != "" && f.info.ID != agency {
+			continue
+		}
+		ops = append(ops, trainOperatorMeta(f, now))
+	}
+	return ops
+}
+
 func trainsResponse(feeds []trainFeed, now time.Time, agency, line string, box *trainBox) *Obj {
 	nowMs := float64(now.UnixMilli())
-	ops := []any{}
+	ops := make([]any, 0, len(feeds))
 	trains := []any{}
 	for _, f := range feeds {
 		if agency != "" && f.info.ID != agency {
 			continue
 		}
-		op := O(
-			"id", f.info.ID, "name", f.info.Name, "mode", f.info.Mode,
-			"attribution", trainAttribution[f.info.ID],
-			"vehicles", 0.0, "fetchedAt", nil, "fetchAgeSec", nil, "feedTimestamp", nil,
-			"vehiclesError", nil, "tripUpdatesError", nil, "staleAfterSec", trainStaleAfter(f.info.ID),
-		)
+		ops = append(ops, trainOperatorMeta(f, now))
 		if s := f.snap; s != nil {
-			op.Set("vehicles", float64(len(s.Vehicles)))
-			op.Set("fetchedAt", float64(s.FetchedAt.UnixMilli()))
-			op.Set("fetchAgeSec", math.Max(0, math.Round(now.Sub(s.FetchedAt).Seconds())))
-			if s.FeedTimestamp > 0 {
-				op.Set("feedTimestamp", float64(s.FeedTimestamp)*1000)
-			}
-			op.Set("vehiclesError", strOrNil(s.VehiclesErr))
-			op.Set("tripUpdatesError", strOrNil(s.TripsErr))
 			for i := range s.Vehicles {
 				v := &s.Vehicles[i]
 				if line != "" && !strings.EqualFold(v.LineCode, line) {
@@ -161,7 +181,6 @@ func trainsResponse(feeds []trainFeed, now time.Time, agency, line string, box *
 				trains = append(trains, trainJSON(f.info, s, v, now))
 			}
 		}
-		ops = append(ops, op)
 	}
 	return O(
 		"success", true,

@@ -676,3 +676,13 @@ func reusAllVehicles(now time.Time, box *trainBox) []any {
 	}
 	return out
 }
+
+// reusVehicleCounts counts active Reus Transport vehicles directly from the
+// atomic snapshot without allocating an intermediate []any slice.
+func reusVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	snap := reusFleetLive.Load()
+	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > reusLineMaxAge {
+		return feedVehicleCounts{}
+	}
+	return countSnapshotVehicles(snap.vehicles, box)
+}

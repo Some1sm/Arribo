@@ -955,6 +955,16 @@ func movNapAllVehicles(now time.Time, box *trainBox) []any {
 	return out
 }
 
+// movNapVehicleCounts counts active Moventis Sarfa/Costa/TCC/Sarbus vehicles
+// directly from the atomic snapshot without allocating an intermediate []any slice.
+func movNapVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	snap := movNapFleetLive.Load()
+	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > 20*time.Minute {
+		return feedVehicleCounts{}
+	}
+	return countSnapshotVehicles(snap.vehicles, box)
+}
+
 // movNapBusLineBuses returns estimated bus positions for a single opened
 // Moventis Sarfa/Costa/TCC/Vallès line, reusing hub observations and fetching
 // 1-2 mid-route stops interactively if the line has no recent observation yet.

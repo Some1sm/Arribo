@@ -534,33 +534,22 @@ func (s *Server) mcpBuildMataroFleetStatus() *Obj {
 }
 
 func (s *Server) mcpBuildCataloniaFeedsStatus() *Obj {
-	now := time.Now()
-	tr := trainsResponse(liveTrainFeeds(), now, "", "", nil)
-	railOps := tr.Get("operators")
+	return s.mcpBuildCataloniaFeedsStatusAt(time.Now())
+}
+
+func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
+	railOps := trainOperatorsSummary(liveTrainFeeds(), now, "")
 
 	// Summarize bus pollers from their atomic snapshots (no lock, no DB).
-	busFeeds := []any{}
-	countSnap := func(id, name string, enabled bool, vehicles []any, extra *Obj) {
-		liveCount := 0.0
-		estCount := 0.0
-		for _, item := range vehicles {
-			o, _ := item.(*Obj)
-			if o == nil {
-				continue
-			}
-			if truthy(o.Get("isRealTime")) && !truthy(o.Get("isEstimated")) {
-				liveCount++
-			} else {
-				estCount++
-			}
-		}
+	busFeeds := make([]any, 0, 7)
+	addBusFeed := func(id, name string, enabled bool, counts feedVehicleCounts, extra *Obj) {
 		entry := O(
 			"id", id,
 			"name", name,
 			"enabled", enabled,
-			"totalVehicles", float64(len(vehicles)),
-			"liveGps", liveCount,
-			"estimated", estCount,
+			"totalVehicles", float64(counts.Total),
+			"liveGps", float64(counts.LiveGps),
+			"estimated", float64(counts.Estimated),
 		)
 		if extra != nil {
 			for _, k := range extra.Keys() {
@@ -572,21 +561,21 @@ func (s *Server) mcpBuildCataloniaFeedsStatus() *Obj {
 
 	// Moventis (Mataró + Maresme Casas)
 	movP := movLive.Load()
-	var movVehicles []any
+	var movCounts feedVehicleCounts
 	var movExtra *Obj
 	if movP != nil {
 		if snap := movP.snap.Load(); snap != nil && snap.Static != nil {
-			movVehicles = movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now)
+			movCounts = movVehiclesWithAMBSummary(snap.Static, snap.Lines, snap.Preds, now, nil, nil)
 			movExtra = O("configuredLines", float64(len(snap.Lines)))
 		}
 	}
-	countSnap("moventis_mataro", "Moventis Mataró & Maresme", movP != nil, movVehicles, movExtra)
-	countSnap("amb_vehicles", "AMB Bus GPS (app API)", ambVehLive.Load() != nil, ambCatalogVehicles(now, nil), nil)
-	countSnap("sagales", "Sagalés Live GPS", sagalesLive.Load() != nil, sagalesAllVehicles(now, nil), nil)
-	countSnap("girona", "TMG Girona", gironaFleetLive.Load() != nil, gironaAllVehicles(now, nil), nil)
-	countSnap("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaAllVehicles(now, nil), nil)
-	countSnap("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapAllVehicles(now, nil), nil)
-	countSnap("reus", "Reus Transport", reusFleetLive.Load() != nil, reusAllVehicles(now, nil), nil)
+	addBusFeed("moventis_mataro", "Moventis Mataró & Maresme", movP != nil, movCounts, movExtra)
+	addBusFeed("amb_vehicles", "AMB Bus GPS (app API)", ambVehLive.Load() != nil, ambCatalogVehicleCounts(now, nil), nil)
+	addBusFeed("sagales", "Sagalés Live GPS", sagalesLive.Load() != nil, sagalesVehicleCounts(now, nil), nil)
+	addBusFeed("girona", "TMG Girona", gironaFleetLive.Load() != nil, gironaVehicleCounts(now, nil), nil)
+	addBusFeed("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaVehicleCounts(now, nil), nil)
+	addBusFeed("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapVehicleCounts(now, nil), nil)
+	addBusFeed("reus", "Reus Transport", reusFleetLive.Load() != nil, reusVehicleCounts(now, nil), nil)
 
 	return O(
 		"timestamp", float64(now.UnixMilli()),

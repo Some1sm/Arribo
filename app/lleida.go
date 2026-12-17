@@ -862,6 +862,16 @@ func lleidaAllVehicles(now time.Time, box *trainBox) []any {
 	return out
 }
 
+// lleidaVehicleCounts counts active Autobusos de Lleida vehicles directly from
+// the atomic snapshot without allocating an intermediate []any slice.
+func lleidaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
+	snap := lleidaFleetLive.Load()
+	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > lleidaObsMaxAge {
+		return feedVehicleCounts{}
+	}
+	return countSnapshotVehicles(snap.vehicles, box)
+}
+
 // lleidaIngestExternalHubObs records a Lleida interurban hub observation
 // polled by startMovNapLivePoller into lleidaObsState and refreshes
 // lleidaFleetLive so interurban buses appear on the map without duplication.
