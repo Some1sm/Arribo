@@ -2,11 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newTestHistoryDB(t *testing.T) *HistoryDB {
@@ -560,5 +566,140 @@ func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
 	s1Split := h.getLineDelayStats("L1", windowHours, nil)
 	if s1Split.Num("totalVisits") != 3 || s1Split.Num("moderateLatePct") != 33 || s1Split.Num("severeLatePct") != 33 {
 		t.Fatalf("stop_visits moderate/severe partition mismatch: %s", toJSON(s1Split))
+	}
+}
+
+func TestHMonthlyStaleRefreshErrorsAndEviction(t *testing.T) {
+	// 1. X-Cache: STALE background refresh + concurrent monthlyRefresh deduplication.
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+
+	var s *Server
+	s = newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		if op != "getMonthlyReport" {
+			t.Fatalf("unexpected op %q", op)
+		}
+		calls.Add(1)
+		s.w.await(func() {
+			started <- struct{}{}
+			<-release
+		})
+		return O("month", "2026-10", "summary", O("totalVisits", 42.0)), nil
+	})
+
+	const monthKey = "2026-10"
+	staleTs := float64(nowMs()) - (monthlyFreshMs + 60_000)
+	s.monthlyCache.Set(monthKey, &cachedData{
+		data:      O("month", monthKey, "summary", O("totalVisits", 7.0)),
+		timestamp: staleTs,
+	})
+
+	// First request serves stale payload immediately and triggers background refresh.
+	r1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/report/monthly?month=2026-10", nil, s.hMonthly)
+	if r1.status != http.StatusOK || r1.h.Get("X-Cache") != "STALE" || r1.h.Get("Cache-Control") != "public, max-age=60" {
+		t.Fatalf("first stale req: status=%d X-Cache=%q CC=%q", r1.status, r1.h.Get("X-Cache"), r1.h.Get("Cache-Control"))
+	}
+	var b1 map[string]any
+	if err := json.Unmarshal(r1.body, &b1); err != nil {
+		t.Fatalf("unmarshal stale body: %v", err)
+	}
+	if sum := b1["summary"].(map[string]any); sum["totalVisits"] != 7.0 {
+		t.Fatalf("expected stale totalVisits=7, got %v", sum["totalVisits"])
+	}
+
+	// Wait until background refresh goroutine is in flight.
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for background refresh to start")
+	}
+
+	// Second request while refresh is in flight must also return STALE and NOT spawn a second query.
+	r2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/report/monthly?month=2026-10", nil, s.hMonthly)
+	if r2.status != http.StatusOK || r2.h.Get("X-Cache") != "STALE" {
+		t.Fatalf("second stale req: status=%d X-Cache=%q", r2.status, r2.h.Get("X-Cache"))
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected deduplicated refresh calls=1, got %d", got)
+	}
+
+	// Release background refresh and wait for monthlyRefresh flag to clear.
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.refreshMu.Lock()
+		busy := s.monthlyRefresh[monthKey]
+		s.refreshMu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for monthlyRefresh to clear")
+		}
+		runtime.Gosched()
+	}
+
+	// Third request should now be a fresh HIT with the updated totalVisits=42.
+	r3 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/report/monthly?month=2026-10", nil, s.hMonthly)
+	if r3.status != http.StatusOK || r3.h.Get("X-Cache") != "HIT" {
+		t.Fatalf("post-refresh req: status=%d X-Cache=%q", r3.status, r3.h.Get("X-Cache"))
+	}
+	var b3 map[string]any
+	if err := json.Unmarshal(r3.body, &b3); err != nil {
+		t.Fatalf("unmarshal refreshed body: %v", err)
+	}
+	if sum := b3["summary"].(map[string]any); sum["totalVisits"] != 42.0 {
+		t.Fatalf("expected refreshed totalVisits=42, got %v", sum["totalVisits"])
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("total refresh calls = %d, want 1", got)
+	}
+
+	// 2. historyQuery error -> 500 via sendInternalError, no Cache-Control.
+	errSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return nil, errors.New("sqlite unavailable")
+	})
+	rErr := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/report/monthly?month=2026-09", nil, errSrv.hMonthly)
+	if rErr.status != http.StatusInternalServerError || rErr.h.Get("Cache-Control") != "" {
+		t.Fatalf("query error: status=%d CC=%q, want 500 and empty CC", rErr.status, rErr.h.Get("Cache-Control"))
+	}
+
+	// 3. Empty/falsy report -> 503 service unavailable.
+	emptySrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return nil, nil
+	})
+	r503 := runHandlerReq(t, emptySrv, http.MethodGet, "/api/analytics/report/monthly?month=2026-08", nil, emptySrv.hMonthly)
+	if r503.status != http.StatusServiceUnavailable {
+		t.Fatalf("empty report status = %d, want 503", r503.status)
+	}
+	var b503 map[string]any
+	if err := json.Unmarshal(r503.body, &b503); err != nil {
+		t.Fatalf("unmarshal 503 body: %v", err)
+	}
+	if b503["success"] != false || b503["error"] != "Monthly report service unavailable." {
+		t.Fatalf("unexpected 503 body: %v", b503)
+	}
+
+	// 4. storeMonthly evicts oldest entries past 24 entries.
+	evSrv := newTestServer(t, nil)
+	for i := 0; i < 26; i++ {
+		k := fmt.Sprintf("2024-%02d", i+1)
+		evSrv.storeMonthly(k, O("month", k), float64(1000+i))
+	}
+	if evSrv.monthlyCache.Len() != 24 {
+		t.Fatalf("monthlyCache.Len() = %d, want 24", evSrv.monthlyCache.Len())
+	}
+	if _, ok := evSrv.monthlyCache.Get("2024-01"); ok {
+		t.Errorf("expected oldest key 2024-01 to be evicted")
+	}
+	if _, ok := evSrv.monthlyCache.Get("2024-02"); ok {
+		t.Errorf("expected second oldest key 2024-02 to be evicted")
+	}
+	if _, ok := evSrv.monthlyCache.Get("2024-03"); !ok {
+		t.Errorf("expected 2024-03 to remain in monthlyCache")
+	}
+	if _, ok := evSrv.monthlyCache.Get("2024-26"); !ok {
+		t.Errorf("expected newest key 2024-26 to remain in monthlyCache")
 	}
 }

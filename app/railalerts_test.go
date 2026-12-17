@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestBuildRailAlerts(t *testing.T) {
@@ -21,9 +23,11 @@ func TestBuildRailAlerts(t *testing.T) {
 		return s
 	}
 	fm := &FeedMessage{Entities: []Entity{
+		{ID: "deleted", IsDeleted: true, Alert: &Alert{HeaderText: tr("ca", "Esborrat"), InformedEntities: []EntitySelector{{RouteID: "RL6"}}}},
+		{ID: "nil-alert", Alert: nil},
 		{ID: "route", Alert: &Alert{HeaderText: tr("es", "Obras", "ca", "Obres"), InformedEntities: []EntitySelector{{RouteID: "RL6"}}}},
 		{ID: "trip", Alert: &Alert{DescriptionText: tr("es", "Retraso"), InformedEntities: []EntitySelector{{Trip: &TripDescriptor{TripID: "long"}}}}},
-		{ID: "station", Alert: &Alert{HeaderText: tr("ca", "Ascensor fora de servei"), InformedEntities: []EntitySelector{{StopID: "B"}}}},
+		{ID: "station", Alert: &Alert{HeaderText: tr("ca", "Ascensor fora de servei"), InformedEntities: []EntitySelector{{StopID: "C"}, {StopID: "A"}, {StopID: "B"}}}},
 		{ID: "elsewhere", Alert: &Alert{HeaderText: tr("es", "Sevilla"), InformedEntities: []EntitySelector{{StopID: "51051"}, {RouteID: "60T0020C5"}}}},
 		{ID: "empty", Alert: &Alert{InformedEntities: []EntitySelector{{RouteID: "RL6"}}}},
 	}}
@@ -41,9 +45,27 @@ func TestBuildRailAlerts(t *testing.T) {
 	if a := byID["trip"]; a.Description != "Retraso" || len(a.Lines) != 1 || a.Lines[0] != "L6" {
 		t.Errorf("trip alert: %+v", a)
 	}
-	if a := byID["station"]; len(a.Lines) != 0 || len(a.Stops) != 1 || a.Stops[0].Name != "Gràcia" {
-		t.Errorf("station alert: %+v", a)
+	if a := byID["station"]; len(a.Lines) != 0 || len(a.Stops) != 3 ||
+		a.Stops[0].Name != "Gràcia" || a.Stops[1].Name != "Pl. Catalunya" || a.Stops[2].Name != "Sarrià" {
+		t.Errorf("station alert sorted stops: %+v", a)
 	}
+
+	// AMB agency sanitizes HTML tags and entities in header and description.
+	ambFM := &FeedMessage{Entities: []Entity{
+		{ID: "amb-html", Alert: &Alert{
+			HeaderText:       tr("ca", "<p>Tall&nbsp;a <b>Pl. Espanya</b></p>"),
+			DescriptionText:  tr("ca", "Afectaci&oacute; &agrave;rea&#39;s<br/>L6"),
+			InformedEntities: []EntitySelector{{RouteID: "RL6"}},
+		}},
+	}}
+	ambGot := buildRailAlerts(ctx, ambAgencyID, tt, ambFM)
+	if len(ambGot) != 1 {
+		t.Fatalf("amb alerts len = %d, want 1", len(ambGot))
+	}
+	if ambGot[0].Header != "Tall a Pl. Espanya" || ambGot[0].Description != "Afectació àrea's L6" {
+		t.Errorf("amb HTML sanitization = header:%q desc:%q", ambGot[0].Header, ambGot[0].Description)
+	}
+
 	if buildRailAlerts(ctx, "fgc", nil, fm) != nil {
 		t.Error("no timetable: nothing can be checked, nothing kept")
 	}
@@ -71,13 +93,22 @@ func TestRailAlertsDuplicateIDs(t *testing.T) {
 	feed["routes.txt"] += "RS1,FGC,S1,Terrassa - Pl. Catalunya,2,F4802E,FFFFFF\n"
 	tt := openRailTestTimetableWith(t, feed)
 	h := TranslatedString{{Language: "es", Text: "Obras en L6"}}
+	// Broader entry first (2 lines + stop A), specific entry second (1 line + stops A & B):
+	// duplicate merging must replace lines with the more specific 1-line slice and merge stops without duplicating A.
 	fm := &FeedMessage{Entities: []Entity{
-		{ID: "dup", Alert: &Alert{HeaderText: h, InformedEntities: []EntitySelector{{RouteID: "RL6"}}}},
-		{ID: "dup", Alert: &Alert{HeaderText: h, InformedEntities: []EntitySelector{{RouteID: "RL6"}, {RouteID: "RS1"}}}},
+		{ID: "dup", Alert: &Alert{HeaderText: h, InformedEntities: []EntitySelector{{RouteID: "RL6"}, {RouteID: "RS1"}, {StopID: "A"}}}},
+		{ID: "dup", Alert: &Alert{HeaderText: h, InformedEntities: []EntitySelector{{RouteID: "RL6"}, {StopID: "A"}, {StopID: "B"}}}},
 	}}
 	got := buildRailAlerts(context.Background(), "fgc", tt, fm)
 	if len(got) != 1 || len(got[0].Lines) != 1 || got[0].Lines[0] != "L6" {
 		t.Fatalf("got %+v", got)
+	}
+	if len(got[0].Stops) != 2 {
+		t.Fatalf("expected 2 deduplicated stops, got %+v", got[0].Stops)
+	}
+	stopIDs := map[string]bool{got[0].Stops[0].ID: true, got[0].Stops[1].ID: true}
+	if !stopIDs["A"] || !stopIDs["B"] {
+		t.Fatalf("unexpected merged stops: %+v", got[0].Stops)
 	}
 }
 
@@ -382,5 +413,221 @@ func TestHRailAlerts(t *testing.T) {
 	empty := call(O("agency", "fgc", "line", "S2"))
 	if empty["success"] != true || empty["count"] != 0.0 {
 		t.Fatalf("empty hRailAlerts = %#v", empty)
+	}
+}
+
+func TestDisruptionAlerts(t *testing.T) {
+	prevPollers := rtLivePollers.Load()
+	prevMov := movAlertsLive.Load()
+	prevSag := sagalesLive.Load()
+	t.Cleanup(func() {
+		rtLivePollers.Store(prevPollers)
+		movAlertsLive.Store(prevMov)
+		sagalesLive.Store(prevSag)
+	})
+
+	now := time.Unix(1_800_000_000, 0)
+
+	// Empty live pollers return nil.
+	rtLivePollers.Store(nil)
+	movAlertsLive.Store(nil)
+	sagalesLive.Store(nil)
+	if got := disruptionAlerts(now); got != nil {
+		t.Fatalf("expected nil on empty pollers, got %+v", got)
+	}
+
+	// Build a Catalan multi-byte first sentence whose byte length before '.' exceeds 140
+	// while its rune count stays <= 140 (135 runes, > 150 bytes).
+	catalanFirst := "Afectació a l'estació d'Òdena per obres d'electrificació i senyalització ferroviària amb circulació en via única cap a Plaça d'Espanya."
+	if rc := utf8.RuneCountInString(catalanFirst); rc > 140 || len(catalanFirst) <= 141 {
+		t.Fatalf("test fixture invariant broken: runes=%d bytes=%d", rc, len(catalanFirst))
+	}
+	catalanDesc := catalanFirst + " Servei alternatiu per carretera cada 20 minuts."
+
+	// Build a Catalan multi-byte short prefix whose byte index before '.' is >= 20
+	// while its rune count is < 20 (16 runes, 21 bytes before '.').
+	shortCatalanPrefix := "Àèéíòóúçàèéíòóúç."
+	if rc := utf8.RuneCountInString(shortCatalanPrefix[:len(shortCatalanPrefix)-1]); rc >= 20 || len(shortCatalanPrefix)-1 < 20 {
+		t.Fatalf("short catalan fixture invariant broken: runes=%d bytes=%d", rc, len(shortCatalanPrefix)-1)
+	}
+	shortCatalanLongDesc := shortCatalanPrefix + " " + strings.Repeat("servei modificat ", 10)
+
+	longNoPunctDesc := strings.Repeat("circulació ", 16) // 176 runes, no sentence punctuation
+
+	cases := []struct {
+		name      string
+		agencyID  string
+		alerts    []railAlert
+		wantCount int
+		check     func(t *testing.T, cards []*Obj)
+	}{
+		{
+			name:     "known operator label, <=12 lines, stop id fallback, and blank alert skipped",
+			agencyID: "fgc",
+			alerts: []railAlert{
+				{ID: "blank", AgencyID: "fgc", Header: "   ", Description: "\t"},
+				{
+					ID:          "fgc-1",
+					AgencyID:    "fgc",
+					Header:      "Obres a L6",
+					Description: "Alteració puntual",
+					URL:         "https://example.invalid/fgc",
+					Lines:       []string{"L6", "S1"},
+					Stops:       []railAlertStop{{ID: "ST1", Name: "Gràcia"}, {ID: "ST2", Name: ""}},
+				},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				c := cards[0]
+				if c.Str("affectedCities") != "Ferrocarrils de la Generalitat (FGC)" {
+					t.Errorf("affectedCities = %q, want Ferrocarrils de la Generalitat (FGC)", c.Str("affectedCities"))
+				}
+				if c.Str("affectedLines") != "L6, S1" {
+					t.Errorf("affectedLines = %q, want %q", c.Str("affectedLines"), "L6, S1")
+				}
+				if c.Str("affectedStops") != "Gràcia, ST2" {
+					t.Errorf("affectedStops = %q, want %q", c.Str("affectedStops"), "Gràcia, ST2")
+				}
+				if c.Str("url") != "https://example.invalid/fgc" || c.Get("active") != true {
+					t.Errorf("unexpected url/active: %s", toJSON(c))
+				}
+			},
+		},
+		{
+			name:     "unknown operator fallback, line truncation >12, stop truncation >6",
+			agencyID: "custom_agency",
+			alerts: []railAlert{
+				{
+					ID:          "trunc-1",
+					AgencyID:    "custom_agency",
+					Header:      "Incidència general",
+					Description: "Tota la xarxa",
+					Lines:       []string{"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12", "L13", "L14"},
+					Stops: []railAlertStop{
+						{ID: "1", Name: "S1"}, {ID: "2", Name: "S2"}, {ID: "3", Name: "S3"},
+						{ID: "4", Name: "S4"}, {ID: "5", Name: "S5"}, {ID: "6", Name: "S6"},
+						{ID: "7", Name: "S7"}, {ID: "8", Name: "S8"},
+					},
+				},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				c := cards[0]
+				if c.Str("affectedCities") != "custom_agency" {
+					t.Errorf("affectedCities = %q, want custom_agency", c.Str("affectedCities"))
+				}
+				wantLines := "L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12…"
+				if c.Str("affectedLines") != wantLines {
+					t.Errorf("affectedLines = %q, want %q", c.Str("affectedLines"), wantLines)
+				}
+				wantStops := "S1, S2, S3, S4, S5, S6…"
+				if c.Str("affectedStops") != wantStops {
+					t.Errorf("affectedStops = %q, want %q", c.Str("affectedStops"), wantStops)
+				}
+			},
+		},
+		{
+			name:     "deduplication removes identical agency+title+body+lines",
+			agencyID: "renfe_rodalies",
+			alerts: []railAlert{
+				{ID: "r1-a", AgencyID: "renfe_rodalies", Header: "Retard R1", Description: "Demora 15 min", Lines: []string{"R1"}},
+				{ID: "r1-b", AgencyID: "renfe_rodalies", Header: "Retard R1", Description: "Demora 15 min", Lines: []string{"R1"}},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				if cards[0].Str("id") != "r1-a" || cards[0].Str("affectedCities") != "Rodalies de Catalunya (Renfe)" {
+					t.Errorf("unexpected dedup card: %s", toJSON(cards[0]))
+				}
+			},
+		},
+		{
+			name:     "headerless Catalan multi-byte first sentence preserved up to 140 runes",
+			agencyID: "fgc",
+			alerts: []railAlert{
+				{ID: "cat-1", AgencyID: "fgc", Description: catalanDesc, Lines: []string{"L8"}},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				c := cards[0]
+				if c.Str("title") != catalanFirst {
+					t.Errorf("title = %q (runes=%d), want full first sentence %q", c.Str("title"), utf8.RuneCountInString(c.Str("title")), catalanFirst)
+				}
+				if c.Str("description") != catalanDesc {
+					t.Errorf("description should retain full body when title is first sentence, got %q", c.Str("description"))
+				}
+			},
+		},
+		{
+			name:     "headerless Catalan short multi-byte prefix (<20 runes, >=20 bytes) not split early",
+			agencyID: "fgc",
+			alerts: []railAlert{
+				{ID: "cat-short", AgencyID: "fgc", Description: shortCatalanLongDesc},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				title := cards[0].Str("title")
+				if title == shortCatalanPrefix {
+					t.Fatalf("wrongly split on <20 rune prefix: %q", title)
+				}
+				if !strings.HasSuffix(title, "…") || utf8.RuneCountInString(title) > 140 {
+					t.Errorf("expected <=140 rune ellipsis truncation, got %q (runes=%d)", title, utf8.RuneCountInString(title))
+				}
+			},
+		},
+		{
+			name:     "headerless long text without punctuation truncated to 139 runes + ellipsis",
+			agencyID: "fgc",
+			alerts: []railAlert{
+				{ID: "long-1", AgencyID: "fgc", Description: longNoPunctDesc},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				title := cards[0].Str("title")
+				if !strings.HasSuffix(title, "…") || utf8.RuneCountInString(title) > 140 {
+					t.Errorf("expected truncated title <=140 runes ending with ellipsis, got %q (runes=%d)", title, utf8.RuneCountInString(title))
+				}
+				if cards[0].Str("description") != strings.TrimSpace(longNoPunctDesc) {
+					t.Errorf("expected full description preserved")
+				}
+			},
+		},
+		{
+			name:     "headerless single short sentence clears redundant description",
+			agencyID: "fgc",
+			alerts: []railAlert{
+				{ID: "single-1", AgencyID: "fgc", Description: "Circulació normalitzada a tota la línia."},
+			},
+			wantCount: 1,
+			check: func(t *testing.T, cards []*Obj) {
+				if cards[0].Str("title") != "Circulació normalitzada a tota la línia." {
+					t.Errorf("title = %q", cards[0].Str("title"))
+				}
+				if cards[0].Str("description") != "" {
+					t.Errorf("expected empty description when title == body, got %q", cards[0].Str("description"))
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &rtPoller{src: rtSource{AgencyID: tc.agencyID}}
+			alertsCopy := append([]railAlert(nil), tc.alerts...)
+			p.alerts.Store(&alertsCopy)
+			pollers := []*rtPoller{p}
+			rtLivePollers.Store(&pollers)
+			movAlertsLive.Store(nil)
+			sagalesLive.Store(nil)
+
+			got := disruptionAlerts(now)
+			if len(got) != tc.wantCount {
+				t.Fatalf("disruptionAlerts len = %d, want %d (%s)", len(got), tc.wantCount, toJSON(got))
+			}
+			cards := make([]*Obj, len(got))
+			for i, raw := range got {
+				cards[i] = raw.(*Obj)
+			}
+			tc.check(t, cards)
+		})
 	}
 }

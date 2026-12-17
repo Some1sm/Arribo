@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -405,4 +407,247 @@ func TestSetRelinkWindowsAndServiceFilter(t *testing.T) {
 	if onlyVisits.visits == "" || onlyVisits.logs != "" {
 		t.Fatalf("expected only visits clause, got %+v", onlyVisits)
 	}
+}
+
+func TestCsvPhantomSnapshotSingleflightAndApplyFilter(t *testing.T) {
+	t.Run("getOrComputeCsvPhantomSnapshot_singleflight_and_eviction", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+
+		// 1. Injected csvSnapFlight: waiting caller receives flight.snap with nil reader.
+		wantSnap := &csvPhantomSnapshot{hoursBack: 12, createdAt: time.Now()}
+		flight := &csvSnapFlight{done: make(chan struct{})}
+		h.csvSnapMu.Lock()
+		h.csvSnapFlights = map[float64]*csvSnapFlight{12: flight}
+		h.csvSnapMu.Unlock()
+
+		type res struct {
+			snap *csvPhantomSnapshot
+			rdr  *dbReader
+			err  error
+		}
+		ch := make(chan res, 1)
+		go func() {
+			s, r, err := h.getOrComputeCsvPhantomSnapshot(12)
+			ch <- res{s, r, err}
+		}()
+
+		flight.snap = wantSnap
+		close(flight.done)
+
+		got := <-ch
+		if got.err != nil || got.snap != wantSnap || got.rdr != nil {
+			t.Fatalf("singleflight success: got (%v, %v, %v), want (%v, nil, nil)", got.snap, got.rdr, got.err, wantSnap)
+		}
+
+		// 2. Injected csvSnapFlight error propagation.
+		wantErr := errors.New("injected phantom snap failure")
+		errFlight := &csvSnapFlight{done: make(chan struct{}), err: wantErr}
+		close(errFlight.done)
+		h.csvSnapMu.Lock()
+		h.csvSnapFlights = map[float64]*csvSnapFlight{13: errFlight}
+		h.csvSnapMu.Unlock()
+		if s, r, err := h.getOrComputeCsvPhantomSnapshot(13); err != wantErr || s != nil || r != nil {
+			t.Fatalf("singleflight err: got (%v, %v, %v), want (nil, nil, %v)", s, r, err, wantErr)
+		}
+
+		// 3. Cache eviction past csvFilterCacheMaxEntries evicts oldest entry.
+		h.csvSnapMu.Lock()
+		h.csvSnapFlights = map[float64]*csvSnapFlight{}
+		h.csvSnaps = map[float64]*csvPhantomSnapshot{}
+		baseTime := time.Now()
+		for i := 0; i < csvFilterCacheMaxEntries; i++ {
+			k := float64(100 + i)
+			h.csvSnaps[k] = &csvPhantomSnapshot{
+				hoursBack: k,
+				createdAt: baseTime.Add(time.Duration(i-csvFilterCacheMaxEntries) * time.Second),
+			}
+		}
+		h.csvSnapMu.Unlock()
+
+		snapNew, rdr, err := h.getOrComputeCsvPhantomSnapshot(200)
+		if err != nil {
+			t.Fatalf("getOrComputeCsvPhantomSnapshot(200): %v", err)
+		}
+		if rdr != nil {
+			rdr.close()
+		}
+		if snapNew == nil {
+			t.Fatal("expected non-nil snapshot for hoursBack=200")
+		}
+		h.csvSnapMu.Lock()
+		nSnaps := len(h.csvSnaps)
+		_, oldestStillThere := h.csvSnaps[100]
+		_, newestThere := h.csvSnaps[200]
+		h.csvSnapMu.Unlock()
+		if nSnaps != csvFilterCacheMaxEntries {
+			t.Errorf("csvSnaps len = %d, want %d", nSnaps, csvFilterCacheMaxEntries)
+		}
+		if oldestStillThere {
+			t.Errorf("expected oldest key 100 to be evicted")
+		}
+		if !newestThere {
+			t.Errorf("expected newest key 200 to be cached")
+		}
+
+		// 4. Non-finite hoursBack bypasses cache cleanly.
+		snapNaN, rdrNaN, err := h.getOrComputeCsvPhantomSnapshot(math.NaN())
+		if err != nil || snapNaN == nil {
+			t.Fatalf("getOrComputeCsvPhantomSnapshot(NaN): snap=%v err=%v", snapNaN, err)
+		}
+		if rdrNaN != nil {
+			rdrNaN.close()
+		}
+	})
+
+	t.Run("getCsvFilterSnapshot_table_flights_and_maxIDs_fallback", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+
+		// 1. Injected logsFlight (success) and visitsFlight (error) on a cached snapshot.
+		wantLogsTbl := &csvTableSnapshot{total: 11, hasIDs: true, gen: 7}
+		logsFlight := &csvTableFlight{done: make(chan struct{}), snap: wantLogsTbl}
+		close(logsFlight.done)
+
+		wantVisitsErr := errors.New("injected visits flight error")
+		visitsFlight := &csvTableFlight{done: make(chan struct{}), err: wantVisitsErr}
+		close(visitsFlight.done)
+
+		cachedSnap := &csvPhantomSnapshot{
+			hoursBack:    24,
+			createdAt:    time.Now(),
+			logsFlight:   logsFlight,
+			visitsFlight: visitsFlight,
+		}
+		h.csvSnapMu.Lock()
+		h.csvSnaps = map[float64]*csvPhantomSnapshot{24: cachedSnap}
+		h.csvSnapMu.Unlock()
+
+		s1, tbl1, r1, applied1, err := h.getCsvFilterSnapshot(24, "logs")
+		if err != nil || s1 != cachedSnap || tbl1 != wantLogsTbl || r1 != nil || applied1 {
+			t.Fatalf("logsFlight wait: got (%v, %v, %v, %v, %v)", s1, tbl1, r1, applied1, err)
+		}
+
+		s2, tbl2, r2, applied2, err := h.getCsvFilterSnapshot(24, "visits")
+		if err != wantVisitsErr || s2 != nil || tbl2 != nil || r2 != nil || applied2 {
+			t.Fatalf("visitsFlight err: got (%v, %v, %v, %v, %v), want err %v", s2, tbl2, r2, applied2, err, wantVisitsErr)
+		}
+
+		// 2. Existing cached table snapshot returns immediately without recomputing.
+		cachedSnap.mu.Lock()
+		cachedSnap.logsFlight = nil
+		cachedSnap.logs = wantLogsTbl
+		cachedSnap.mu.Unlock()
+		s3, tbl3, r3, applied3, err := h.getCsvFilterSnapshot(24, "logs")
+		if err != nil || s3 != cachedSnap || tbl3 != wantLogsTbl || r3 != nil || applied3 {
+			t.Fatalf("existing logs snapshot: got (%v, %v, %v, %v, %v)", s3, tbl3, r3, applied3, err)
+		}
+
+		// 3. Exceeding csvFilterMaxIDs produces hasIDs=false (fallback path).
+		h.csvSnapMu.Lock()
+		h.csvSnaps = nil
+		h.csvSnapMu.Unlock()
+		h.csvSnapMaxIDs = 1
+
+		// Seed 2 outside-service-hours (03:00 Madrid) delay logs within last 24h so both are excluded.
+		night := madridTime(nowMs())
+		nightTs := float64(time.Date(night.Year(), night.Month(), night.Day(), 3, 0, 0, 0, madrid).UnixMilli())
+		if nightTs > float64(nowMs()) {
+			nightTs -= 24 * 3600 * 1000
+		}
+		insertPhantomDelayLog(t, h, "2680", "L1", "0", "Rodalies", 20, nightTs, "")
+		insertPhantomDelayLog(t, h, "2681", "L1", "0", "Rodalies", 22, nightTs+60_000, "")
+
+		snapCap, tblCap, rCap, appliedCap, err := h.getCsvFilterSnapshot(48, "logs")
+		if err != nil {
+			t.Fatalf("getCsvFilterSnapshot(maxIDs=1): %v", err)
+		}
+		if rCap != nil {
+			rCap.close()
+		}
+		if snapCap == nil || tblCap == nil || !appliedCap {
+			t.Fatalf("expected fresh applied snapshot, got snap=%v tbl=%v applied=%v", snapCap, tblCap, appliedCap)
+		}
+		if tblCap.hasIDs {
+			t.Errorf("expected hasIDs=false when excluded rows exceed csvSnapMaxIDs=1")
+		}
+
+		// 4. Closed DB with cached snap (rdr==nil) returns acquireReader error; uncached returns getOrCompute error.
+		h.csvSnapMu.Lock()
+		h.csvSnaps = map[float64]*csvPhantomSnapshot{
+			72: {hoursBack: 72, createdAt: time.Now()},
+		}
+		h.csvSnapMu.Unlock()
+		h.close()
+
+		if _, _, _, _, err := h.getCsvFilterSnapshot(72, "logs"); err == nil {
+			t.Errorf("expected acquireReader error on closed DB with cached snap")
+		}
+		if _, _, _, _, err := h.getCsvFilterSnapshot(96, "logs"); err == nil {
+			t.Errorf("expected getOrComputeCsvPhantomSnapshot error on closed DB")
+		}
+	})
+
+	t.Run("applyCsvTableFilter_branches_and_batch_insert", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		r, err := h.acquireReader()
+		if err != nil {
+			t.Fatalf("acquireReader: %v", err)
+		}
+		defer r.close()
+
+		now := float64(nowMs())
+		snap := &csvPhantomSnapshot{
+			hoursBack: 24,
+			cutoff:    now - 24*3600*1000,
+			until:     now,
+			createdAt: time.Now(),
+		}
+
+		// 1. Empty excludedIDs with hasIDs=true -> empty SQL clause.
+		clause, err := h.applyCsvTableFilter(r, snap, &csvTableSnapshot{hasIDs: true}, "logs", false)
+		if err != nil || clause != "" {
+			t.Fatalf("empty excludedIDs: got (%q, %v), want (\"\", nil)", clause, err)
+		}
+
+		// 2. alreadyApplied=true -> returns NOT IN clause directly.
+		clause, err = h.applyCsvTableFilter(r, snap, &csvTableSnapshot{hasIDs: true, excludedIDs: []int64{1}}, "visits", true)
+		if err != nil || clause != " AND id NOT IN (SELECT id FROM temp.excluded_visits)" {
+			t.Fatalf("alreadyApplied: got (%q, %v)", clause, err)
+		}
+
+		// 3. !tbl.hasIDs fallback for both logs and visits.
+		noIDs := &csvTableSnapshot{hasIDs: false}
+		logsClause, err := h.applyCsvTableFilter(r, snap, noIDs, "logs", false)
+		if err != nil || logsClause == "" {
+			t.Fatalf("!hasIDs logs fallback: got (%q, %v)", logsClause, err)
+		}
+		visitsClause, err := h.applyCsvTableFilter(r, snap, noIDs, "visits", false)
+		if err != nil || visitsClause == "" {
+			t.Fatalf("!hasIDs visits fallback: got (%q, %v)", visitsClause, err)
+		}
+
+		// 4. Multi-batch insert (> csvFilterInsertBatchSize=500) + hasExcludedGen fast path.
+		totalIDs := csvFilterInsertBatchSize + 5
+		ids := make([]int64, totalIDs)
+		for i := range ids {
+			ids[i] = int64(i + 1)
+		}
+		batchTbl := &csvTableSnapshot{
+			hasIDs:      true,
+			excludedIDs: ids,
+			gen:         h.nextCsvSnapGen(),
+		}
+		clause, err = h.applyCsvTableFilter(r, snap, batchTbl, "logs", false)
+		if err != nil || clause != " AND id NOT IN (SELECT id FROM temp.excluded_logs)" {
+			t.Fatalf("multi-batch applyCsvTableFilter: got (%q, %v)", clause, err)
+		}
+		cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.excluded_logs")
+		if err != nil || cnt.Num("n") != float64(totalIDs) {
+			t.Fatalf("temp.excluded_logs count = %v (err=%v), want %d", cnt, err, totalIDs)
+		}
+		// Second call with same gen hits r.hasExcludedGen fast path.
+		clause2, err := h.applyCsvTableFilter(r, snap, batchTbl, "logs", false)
+		if err != nil || clause2 != clause {
+			t.Fatalf("hasExcludedGen fast path: got (%q, %v), want %q", clause2, err, clause)
+		}
+	})
 }

@@ -651,29 +651,52 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   const { ObservatoriApp } = loadObservatori();
   const app = Object.create(ObservatoriApp.prototype);
 
-  // 12a. _renderDrilldownMetricCells: low-sample '*', severity colors, avgFontWeight, and null severeLatePct fallback
+  // 12a. _renderDrilldownMetricCells: low-sample '*', delayColor thresholds (bus & rail), avgFontWeight, and null fallbacks
   const lowSample = app._renderDrilldownMetricCells(
     { sampleCount: 3, avgDelay: 5.4, maxDelay: 9.2, severeLatePct: null },
     { avgFontWeight: '800' }
   );
   assert.ok(lowSample.includes('<td>3 *</td>'), 'low sample count (1-4) appends * marker');
-  assert.ok(lowSample.includes('style="font-weight:800; color:var(--accent-danger);"'), 'avgDelay >= 5 uses --accent-danger and custom font-weight');
+  assert.ok(lowSample.includes('style="font-weight:800; color:var(--accent-danger);"'), 'avgDelay > 3 uses --accent-danger and custom font-weight');
   assert.ok(lowSample.includes('<td>—</td>'), 'null severeLatePct falls back to em-dash');
 
-  const warnSample = app._renderDrilldownMetricCells(
+  const lateBusSample = app._renderDrilldownMetricCells(
     { sampleCount: 5, avgDelay: 3.1, maxDelay: 6.0, severeLatePct: 20 },
     { avgFontWeight: '700' }
   );
-  assert.ok(warnSample.includes('<td>5</td>'), 'sampleCount >= 5 omits * marker');
-  assert.ok(warnSample.includes('style="font-weight:700; color:var(--accent-warning);"'), '3 <= avgDelay < 5 uses --accent-warning and font-weight 700');
-  assert.ok(warnSample.includes('<td>20%</td>'), 'numeric severeLatePct renders percentage');
+  assert.ok(lateBusSample.includes('<td>5</td>'), 'sampleCount >= 5 omits * marker');
+  assert.ok(lateBusSample.includes('style="font-weight:700; color:var(--accent-danger);"'), 'avgDelay > default onTimeMaxMins (3) uses --accent-danger and font-weight 700');
+  assert.ok(lateBusSample.includes('<td>20%</td>'), 'numeric severeLatePct renders percentage');
 
   const normalSample = app._renderDrilldownMetricCells(
     { sampleCount: 0, avgDelay: 0.5, maxDelay: 1.0, severeLatePct: 0 }
   );
   assert.ok(normalSample.includes('<td>0</td>'), 'sampleCount === 0 omits * marker');
-  assert.ok(normalSample.includes('style="font-weight:600; color:var(--text-primary);"'), 'avgDelay < 3 uses --text-primary and default font-weight 600');
+  assert.ok(normalSample.includes('style="font-weight:600; color:var(--accent-live);"'), 'on-time avgDelay (-1..3) uses --accent-live and default font-weight 600');
   assert.ok(normalSample.includes('<td>0%</td>'), 'zero severeLatePct renders 0% rather than em-dash');
+
+  const earlySample = app._renderDrilldownMetricCells(
+    { sampleCount: 8, avgDelay: -1.5, maxDelay: -0.5, severeLatePct: 0 }
+  );
+  assert.ok(earlySample.includes('style="font-weight:600; color:var(--punct-early);"'), 'early avgDelay (< -1) uses --punct-early');
+  assert.ok(earlySample.includes('-1.5 min'), 'early avgDelay renders without leading plus');
+
+  const nullSample = app._renderDrilldownMetricCells(
+    { sampleCount: 0, avgDelay: null, maxDelay: null, severeLatePct: null }
+  );
+  assert.ok(nullSample.includes('style="font-weight:600; color:var(--text-muted);"'), 'null avgDelay uses --text-muted');
+
+  const railOnTimeSample = app._renderDrilldownMetricCells(
+    { sampleCount: 10, avgDelay: 5.0, maxDelay: 7.0, severeLatePct: 10 },
+    { onTimeMaxMins: 5 }
+  );
+  assert.ok(railOnTimeSample.includes('style="font-weight:600; color:var(--accent-live);"'), 'rail avgDelay <= 5 uses --accent-live when onTimeMaxMins is 5');
+
+  const railLateSample = app._renderDrilldownMetricCells(
+    { sampleCount: 10, avgDelay: 5.1, maxDelay: 8.0, severeLatePct: 15 },
+    { onTimeMaxMins: 5 }
+  );
+  assert.ok(railLateSample.includes('style="font-weight:600; color:var(--accent-danger);"'), 'rail avgDelay > 5 uses --accent-danger when onTimeMaxMins is 5');
 
   // 12b. renderTableScrollHint: aria-hidden markup and single source of truth across the 3 ranking tables
   const hintHtml = app.renderTableScrollHint();

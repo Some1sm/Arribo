@@ -860,6 +860,151 @@ function makeEl(extra = {}) {
     ok('#20: Mataró hourly chart renders data-driven service-day hours (05h..00h) and falls back to 06h..23h when empty');
   }
 
+  // ── #21: Tooltip & drilldown signed delay formatting and per-operator onTimeMaxMins ──
+  {
+    const i18nSrc = read('public/js/i18n.js');
+    const locales = [
+      ['ca', read('public/js/i18n-ca.js')],
+      ['es', read('public/js/i18n-es.js')],
+      ['en', read('public/js/i18n-en.js')]
+    ];
+
+    for (const [lang, localeSrc] of locales) {
+      const backdrop = makeEl({ style: { display: 'none' } });
+      const modalContent = makeEl();
+      const closeBtn = makeEl();
+      const doc = {
+        activeElement: null,
+        body: { dataset: {}, style: {} },
+        documentElement: { lang },
+        dispatchEvent() {},
+        getElementById: id => ({
+          'stop-drilldown-modal-backdrop': backdrop,
+          'stop-drilldown-modal-content': modalContent,
+          'stop-drilldown-close-btn': closeBtn
+        }[id] || null),
+        querySelector: sel => (sel === '.stop-drilldown-modal' ? modalContent : null),
+        querySelectorAll: () => []
+      };
+      const win = { addEventListener() {}, dispatchEvent() {}, location: { search: '' }, document: doc };
+      const { ObservatoriApp, sandbox } = loadObservatori({ window: win, document: doc, CustomEvent });
+      sandbox.localStorage = { getItem: () => lang, setItem() {} };
+      vm.runInContext(localeSrc, sandbox, { filename: `public/js/i18n-${lang}.js` });
+      vm.runInContext(i18nSrc, sandbox, { filename: 'public/js/i18n.js' });
+      sandbox.window.ArriboI18n.setLang(lang);
+
+      const app = Object.create(ObservatoriApp.prototype);
+      app.availableLines = [];
+      app.initObservatoriTableScrolls = () => {};
+
+      // Hourly congestion chart: early (-4.5), zero (0), late (+2.5), and empty (sampleCount 0)
+      const chartHtml = app.renderHourlyCongestionChart([
+        { hour: '08', timeWindow: '08:00 - 09:00', sampleCount: 12, avgDelay: -4.5, latePercentage: 0 },
+        { hour: '09', timeWindow: '09:00 - 10:00', sampleCount: 10, avgDelay: 0, latePercentage: 0 },
+        { hour: '10', timeWindow: '10:00 - 11:00', sampleCount: 15, avgDelay: 2.5, latePercentage: 10 },
+        { hour: '11', timeWindow: '11:00 - 12:00', sampleCount: 0, avgDelay: null, latePercentage: 0 }
+      ], 5, app.locale());
+      assert.ok(!chartHtml.includes('+-'), `${lang}: hourly chart tooltip never renders +-`);
+      assert.ok(!chartHtml.includes('+0 min'), `${lang}: hourly chart tooltip never renders +0 min`);
+      assert.ok(chartHtml.includes('-4.5 min'), `${lang}: negative hourly delay renders -4.5 min`);
+      assert.ok(chartHtml.includes('0 min'), `${lang}: zero hourly delay renders 0 min`);
+      assert.ok(chartHtml.includes('+2.5 min'), `${lang}: positive hourly delay renders +2.5 min`);
+      assert.match(chartHtml, /11:00 - 12:00[^"]*—/, `${lang}: empty hour tooltip renders em-dash`);
+
+      // Rail hourly chart: negative (-1.2), zero (0), positive (+4.5)
+      const railHtml = app.renderRailHourly({
+        agency: 'Rodalies',
+        shortName: 'Rodalies',
+        onTimeMaxMins: 5,
+        hourlyDelays: [
+          { hour: '08', timeWindow: '08:00 - 09:00', visitCount: 20, avgDelay: -1.2, latePercentage: 0 },
+          { hour: '09', timeWindow: '09:00 - 10:00', visitCount: 20, avgDelay: 0, latePercentage: 0 },
+          { hour: '10', timeWindow: '10:00 - 11:00', visitCount: 20, avgDelay: 4.5, latePercentage: 10 }
+        ]
+      }, true);
+      assert.ok(!railHtml.includes('+-'), `${lang}: rail hourly tooltip never renders +-`);
+      assert.ok(!railHtml.includes('+0 min'), `${lang}: rail hourly tooltip never renders +0 min`);
+      assert.ok(railHtml.includes('-1.2 min'), `${lang}: negative rail hour tooltip renders -1.2 min`);
+      assert.ok(railHtml.includes('0 min'), `${lang}: zero rail hour tooltip renders 0 min`);
+      assert.ok(railHtml.includes('+4.5 min'), `${lang}: positive rail hour tooltip renders +4.5 min`);
+
+      // Stop drilldown modal subtitle: negative delays and null metrics
+      const makeHourly = overrides => Array.from({ length: 24 }, (_, h) => ({
+        hour: String(h).padStart(2, '0'),
+        sampleCount: 0,
+        avgDelay: null,
+        maxDelay: null,
+        severeLatePct: null,
+        ...(overrides[h] || {})
+      }));
+
+      app._heatmapStops = [
+        {
+          stopName: 'Estació Early',
+          lineCode: 'R1',
+          agencyId: 'rodalies',
+          onTimeMaxMins: 5,
+          arrivalCount: 25,
+          avgDelay: -1.2,
+          maxDelay: -0.5,
+          hourly: makeHourly({
+            8: { sampleCount: 10, avgDelay: 4.5, maxDelay: 6, severeLatePct: 10 },
+            9: { sampleCount: 10, avgDelay: 5.0, maxDelay: 7, severeLatePct: 15 },
+            10: { sampleCount: 10, avgDelay: 5.5, maxDelay: 9, severeLatePct: 25 },
+            11: { sampleCount: 10, avgDelay: -1.5, maxDelay: -0.5, severeLatePct: 0 },
+            12: { sampleCount: 0, avgDelay: null, maxDelay: null, severeLatePct: null }
+          })
+        },
+        {
+          stopName: 'Estació Null',
+          lineCode: 'R2',
+          agencyId: 'rodalies',
+          arrivalCount: 0,
+          avgDelay: null,
+          maxDelay: null,
+          hourly: makeHourly({
+            8: { sampleCount: 6, avgDelay: 4.5, maxDelay: 6, severeLatePct: 0 }
+          })
+        }
+      ];
+      app._heatmapVisibleHours = [8, 9, 10, 11, 12];
+
+      // Rail stop with onTimeMaxMins=5: +4.5 and +5.0 are on-time (--accent-live), +5.5 is late (--accent-danger), -1.5 is early (--punct-early)
+      app.openStopHourlyDrilldown(0, 8);
+      assert.ok(!modalContent.innerHTML.includes('+-'), `${lang}: modal subtitle never renders +-`);
+      assert.ok(modalContent.innerHTML.includes('<strong>-1.2 min</strong>'), `${lang}: negative stop avgDelay renders -1.2 min`);
+      assert.ok(modalContent.innerHTML.includes('<strong>-0.5 min</strong>'), `${lang}: negative stop maxDelay renders -0.5 min`);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val" style="color:var\(--accent-live\);">\s*\+4\.5 min/, `${lang}: rail highlight KPI uses --accent-live at +4.5 min with onTimeMaxMins=5`);
+      assert.match(modalContent.innerHTML, /style="font-weight:600; color:var\(--accent-live\);">\s*\+5 min/, `${lang}: rail drilldown cell uses --accent-live at +5 min`);
+      assert.match(modalContent.innerHTML, /style="font-weight:600; color:var\(--accent-danger\);">\s*\+5\.5 min/, `${lang}: rail drilldown cell uses --accent-danger at +5.5 min`);
+      assert.match(modalContent.innerHTML, /style="font-weight:600; color:var\(--punct-early\);">\s*-1\.5 min/, `${lang}: rail drilldown cell uses --punct-early at -1.5 min`);
+      assert.match(modalContent.innerHTML, /style="font-weight:600; color:var\(--text-muted\);">\s*—/, `${lang}: empty drilldown cell uses --text-muted`);
+
+      // Empty selected hour highlight KPI uses --text-muted
+      app.openStopHourlyDrilldown(0, 12);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val" style="color:var\(--text-muted\);">/, `${lang}: empty selected hour KPI uses --text-muted`);
+
+      // Null stop metrics render em-dash without + or 0 coercion; fallback onTimeMaxMins=3 marks +4.5 as danger
+      app.openStopHourlyDrilldown(1, 8);
+      assert.ok(!modalContent.innerHTML.includes('+0 min'), `${lang}: null maxDelay never coerces to +0 min`);
+      assert.ok(!modalContent.innerHTML.includes('+ min'), `${lang}: null avgDelay never renders + min`);
+      assert.equal((modalContent.innerHTML.match(/<strong>—<\/strong>/g) || []).length, 2, `${lang}: null avgDelay and maxDelay both render <strong>—</strong>`);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val" style="color:var\(--accent-danger\);">\s*\+4\.5 min/, `${lang}: stop without onTimeMaxMins or rail scope falls back to 3 min threshold`);
+
+      // Hour summary drilldown applies per-stop onTimeMaxMins (stop 0: 5 -> live, stop 1 without prop: falls back to railOpInScope=5 when in rail scope, else 3)
+      app.openHourSummaryDrilldown(8);
+      assert.match(modalContent.innerHTML, /Estació Early[\s\S]*?style="font-weight:700; color:var\(--accent-live\);">\s*\+4\.5 min/, `${lang}: hour summary uses stop.onTimeMaxMins=5 for Estació Early`);
+      assert.match(modalContent.innerHTML, /Estació Null[\s\S]*?style="font-weight:700; color:var\(--accent-danger\);">\s*\+4\.5 min/, `${lang}: hour summary falls back to 3 min when stop.onTimeMaxMins and rail scope are absent`);
+
+      doc.body.dataset.dadesScope = 'rail';
+      win.location.search = '?xarxa=rodalies';
+      app.networkReport = { operators: [{ agencyId: 'rodalies', onTimeMaxMins: 5 }] };
+      app.openHourSummaryDrilldown(8);
+      assert.match(modalContent.innerHTML, /Estació Null[\s\S]*?style="font-weight:700; color:var\(--accent-live\);">\s*\+4\.5 min/, `${lang}: hour summary falls back to railOpInScope().onTimeMaxMins=5 in rail scope`);
+    }
+    ok('#21: tooltips, drilldown subtitles, and highlight/cell delayColor handle negative, zero, null, and rail onTimeMaxMins=5 across ca/es/en');
+  }
+
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

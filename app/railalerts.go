@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // railAlertEvery is how often the alerts feeds are fetched. FGC allows
@@ -284,8 +285,14 @@ func disruptionAlerts(now time.Time) []any {
 			continue
 		}
 		agencyID := strings.TrimSpace(o.Str("agencyId"))
-		header := strings.TrimSpace(o.Str("header"))
-		desc := strings.TrimSpace(o.Str("description"))
+		header := ""
+		if s, ok := o.Get("header").(string); ok {
+			header = strings.TrimSpace(s)
+		}
+		desc := ""
+		if s, ok := o.Get("description").(string); ok {
+			desc = strings.TrimSpace(s)
+		}
 		if header == "" && desc == "" {
 			continue
 		}
@@ -325,7 +332,12 @@ func disruptionAlerts(now time.Time) []any {
 		if title == "" {
 			// Use first sentence (up to 140 runes) when the feed omits a header.
 			title = desc
-			if idx := strings.IndexAny(title, ".!?\n"); idx >= 20 && idx <= 140 {
+			idx := strings.IndexAny(title, ".!?\n")
+			rc := -1
+			if idx >= 0 {
+				rc = utf8.RuneCountInString(title[:idx])
+			}
+			if rc >= 20 && rc <= 140 {
 				title = strings.TrimSpace(title[:idx+1])
 			} else if r := []rune(title); len(r) > 140 {
 				title = strings.TrimSpace(string(r[:139])) + "…"

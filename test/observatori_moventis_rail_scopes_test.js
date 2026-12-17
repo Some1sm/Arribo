@@ -772,8 +772,10 @@ function makeSyntheticRailOp({
       { stopName: 'Estació Delta', lineCode: 'R2', agencyId: 'rodalies', avgDelay: 5.1, arrivalCount: 4 }
     ]);
 
-    // Bottleneck extraction & agencyStats mapping
+    // Bottleneck extraction, onTimeMaxMins propagation & agencyStats mapping
     assert.deepEqual(plain(rodReport.rankingWorstStops.map(s => s.stopId)), ['R101', 'R102']);
+    assert.ok(rodReport.allStopDelays.every(s => s.onTimeMaxMins === 5), 'railReportFor attaches Rodalies onTimeMaxMins=5 to stops');
+    assert.ok(rodReport.rankingWorstStops.every(s => s.onTimeMaxMins === 5), 'railReportFor preserves onTimeMaxMins=5 on bottlenecks');
     assert.equal(rodReport.rankingMostDelayed.length, 1);
     assert.equal(rodReport.agencyStats[0].onTimeMaxMins, 5);
     assert.equal(rodReport.agencyStats[0].tier, 'measured');
@@ -811,6 +813,7 @@ function makeSyntheticRailOp({
       { stopName: 'Estació Vallès', lineCode: 'S2', agencyId: 'fgc', avgDelay: 2.6, arrivalCount: 3 }
     ]);
     assert.deepEqual(plain(fgcReport.rankingWorstStops), []);
+    assert.equal(fgcReport.allStopDelays[0].onTimeMaxMins, 3);
     assert.equal(fgcReport.agencyStats[0].onTimeMaxMins, 3);
     ok('railReportFor handles Rodalies/FGC peak thresholds, sampleCount >= 2 filtering, bottlenecks, and summary mapping');
   }
@@ -847,11 +850,25 @@ function makeSyntheticRailOp({
 
     // Gap bar for 07h
     assert.match(standaloneHtml, /title="ops\.hourNoData\[hour=7\]".*?<span class="hourly-bar-val">—<\/span><div class="hourly-bar-fill op-fill-none" data-bar-h="4"><\/div>/);
-    // Delay band tones & data-bar-h scaling (max = 10)
+    // Delay band tones, formatted tooltips & data-bar-h scaling (max = 10)
+    assert.match(standaloneHtml, /title="dades\.railHourTip\[d=\+0\.2 min,n=12,pct=0,win=04:00 - 05:00\]"/);
+    assert.match(standaloneHtml, /title="dades\.railHourTip\[d=\+4 min,n=50,pct=20,win=08:00 - 09:00\]"/);
+    assert.match(standaloneHtml, /title="dades\.railHourTip\[d=-1 min,n=15,pct=0,win=23:00 - 00:00\]"/);
+    assert.match(standaloneHtml, /title="dades\.railHourTip\[d=\+10 min,n=10,pct=60,win=01:00 - 02:00\]"/);
     assert.match(standaloneHtml, /<span class="hourly-bar-val">\+0\.2m<\/span><div class="hourly-bar-fill op-fill-good" data-bar-h="6"><\/div>/);
     assert.match(standaloneHtml, /<span class="hourly-bar-val">\+4m<\/span><div class="hourly-bar-fill op-fill-mid" data-bar-h="40"><\/div>/);
     assert.match(standaloneHtml, /<span class="hourly-bar-val">-1m<\/span><div class="hourly-bar-fill op-fill-good" data-bar-h="10"><\/div>/);
     assert.match(standaloneHtml, /<span class="hourly-bar-val">\+10m<\/span><div class="hourly-bar-fill op-fill-bad" data-bar-h="100"><\/div>/);
+
+    // Zero-delay hour formats as 0 min in tooltip and 0m in bar label without a sign
+    const zeroHtml = app.renderRailHourly({
+      agency: 'FGC',
+      shortName: 'FGC',
+      onTimeMaxMins: 5,
+      hourlyDelays: [{ hour: '09', timeWindow: '09:00 - 10:00', visitCount: 25, avgDelay: 0, latePercentage: 0 }]
+    }, true);
+    assert.match(zeroHtml, /title="dades\.railHourTip\[d=0 min,n=25,pct=0,win=09:00 - 10:00\]"/);
+    assert.match(zeroHtml, /<span class="hourly-bar-val">0m<\/span>/);
 
     // inner = true omits standalone wrapper and uses dades.hourlyTitle
     const innerHtml = app.renderRailHourly(opWithSchedule, true);

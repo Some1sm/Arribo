@@ -520,7 +520,9 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.add('is-landing-view');
+    this._setWorkspaceReordering?.(false);
     this._syncNetworkMapFullscreen?.();
+    this.syncLandingOpRowOverflow?.();
 
     // Reset Header to Arribo! Brand State
     const badge = document.getElementById('header-line-badge');
@@ -573,6 +575,9 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
+    this._scrollingToLandingTop = false;
+    this.closeNetworkMapFilter?.({ restoreFocus: false });
+    window.TransitUtils?.OverlayCoordinator?.dismissAll?.();
     this._syncNetworkMapFullscreen?.();
     this.setLandingForegroundInert(false);
 
@@ -593,6 +598,26 @@ class TransitApp {
     }
   }
 
+  _preferredScrollBehavior() {
+    return window.TransitUtils?.prefersReducedMotion?.() ? 'auto' : 'smooth';
+  }
+
+  scrollToLandingTop() {
+    document.body?.classList?.remove('is-map-collapsed');
+    const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    const behavior = this._preferredScrollBehavior();
+    this._lastLandingScrollY = y;
+    this._scrollingToLandingTop = behavior === 'smooth' && y > 0;
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior });
+    }
+    const afterY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    if (behavior !== 'smooth' || afterY <= 0) {
+      this._scrollingToLandingTop = false;
+      this._lastLandingScrollY = 0;
+    }
+  }
+
   navigateToLanding() {
     this.activeLineId = null;
     if (window.location.hash) {
@@ -600,7 +625,7 @@ class TransitApp {
     }
     this.showLandingView();
     this.renderLandingLines();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    this.scrollToLandingTop();
   }
 
   // ==========================================
@@ -756,7 +781,9 @@ class TransitApp {
     // Restart the glider animation loop: it self-suspends on the Landing view,
     // so navigating Landing -> Line needs an idempotent kick (cancels any prior rAF).
     this.startAnimationLoop();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: this._preferredScrollBehavior() });
+    }
   }
 
   switchDirection(dirId, opts = {}) {
@@ -1006,6 +1033,7 @@ class TransitApp {
           this.renderMapDirectionLegend(lData, String(this.activeDirection) === 'both', lData.color, lData.secondaryColor);
         }
       }
+      this._syncWorkspaceReorderI18n?.();
       // An open stop window is redrawn from the departures cache (works from both line view and landing).
       const stopModal = document.getElementById('stop-modal-backdrop');
       if (stopModal?.classList.contains('active') && this._inspectArgs) this.inspectStop(...this._inspectArgs);
@@ -1117,8 +1145,12 @@ class TransitApp {
       if (rowToggleBtn) {
         e.preventDefault();
         e.stopPropagation();
-        this.landingOpRowExpanded = !this.landingOpRowExpanded;
-        this.renderLandingFilterTabs();
+        const nextExpanded = !this.landingOpRowExpanded;
+        if (nextExpanded) {
+          window.TransitUtils?.OverlayCoordinator?.dismissAll?.('landing-op-row');
+        }
+        this.landingOpRowExpanded = nextExpanded;
+        this.renderLandingFilterTabs({ focusToggle: true });
         return;
       }
       const toggleBtn = e.target.closest('[data-op-lines-toggle]');
@@ -1561,9 +1593,88 @@ class TransitApp {
    * then one pill per operator when there are several, or one per line while
    * there is a single operator. It filters the network map.
    */
-  renderLandingFilterTabs() {
+  syncLandingOpRowOverflow(dock = document.getElementById('landing-filter-tabs')) {
+    if (!dock) return;
+    const wrap = dock.querySelector?.('.landing-op-row-wrap');
+    const row = wrap?.querySelector?.('.landing-op-row');
+    if (!wrap || !row) return;
+    const pills = typeof row.querySelectorAll === 'function' ? Array.from(row.querySelectorAll('.pill')) : [];
+    if (!pills.length) return;
+
+    const clearPill = (pill) => {
+      pill.inert = false;
+      pill.removeAttribute?.('tabindex');
+      pill.removeAttribute?.('aria-hidden');
+      pill.classList?.remove?.('is-clipped');
+    };
+
+    const isCollapsedWithToggle = Boolean(
+      wrap.classList?.contains?.('has-toggle') && !wrap.classList?.contains?.('is-expanded')
+    );
+    if (!isCollapsedWithToggle || typeof row.getBoundingClientRect !== 'function') {
+      pills.forEach(clearPill);
+      return;
+    }
+
+    const rowRect = row.getBoundingClientRect();
+    if (!rowRect || !(rowRect.width > 0)) {
+      pills.forEach(clearPill);
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    let clippedActivePill = false;
+    for (const pill of pills) {
+      const rect = typeof pill.getBoundingClientRect === 'function' ? pill.getBoundingClientRect() : null;
+      const isOverflowing = Boolean(rect && rect.width > 0 && rect.right > rowRect.right + 1);
+      if (isOverflowing) {
+        if (activeEl && (activeEl === pill || pill.contains?.(activeEl))) {
+          clippedActivePill = true;
+        }
+        pill.inert = true;
+        pill.setAttribute?.('tabindex', '-1');
+        pill.setAttribute?.('aria-hidden', 'true');
+        pill.classList?.add?.('is-clipped');
+      } else {
+        clearPill(pill);
+      }
+    }
+
+    if (clippedActivePill) {
+      const toggleBtn = dock.querySelector?.('[data-op-row-toggle]');
+      if (toggleBtn && typeof toggleBtn.focus === 'function') {
+        try {
+          toggleBtn.focus({ preventScroll: true });
+        } catch {
+          try { toggleBtn.focus(); } catch { /* ignore focus errors */ }
+        }
+      }
+    }
+  }
+
+  renderLandingFilterTabs({ focusToggle = false } = {}) {
     const dock = document.getElementById('landing-filter-tabs');
     if (!dock) return;
+    const activeEl = document.activeElement;
+    const activeInsideDock = Boolean(
+      activeEl && typeof dock.contains === 'function' && dock.contains(activeEl)
+    );
+    const hadRowToggleFocus = Boolean(
+      activeInsideDock && (
+        activeEl.getAttribute?.('data-op-row-toggle') !== null
+        || activeEl.closest?.('[data-op-row-toggle]')
+      )
+    );
+    const hadLinesToggleFocus = Boolean(
+      activeInsideDock && !hadRowToggleFocus && (
+        activeEl.getAttribute?.('data-op-lines-toggle') !== null
+        || activeEl.closest?.('[data-op-lines-toggle]')
+      )
+    );
+    const activeFilterEl = activeInsideDock && !hadRowToggleFocus && !hadLinesToggleFocus
+      ? (activeEl.getAttribute?.('data-filter') !== null ? activeEl : activeEl.closest?.('[data-filter]'))
+      : null;
+    const prevFilterValue = activeFilterEl?.getAttribute?.('data-filter') ?? null;
     const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : fb);
     const lines = this.pickerLines();
     const ops = this.catalogOperators().filter(o => lines.some(l => (l.agencyId || 'mataro') === o.id));
@@ -1628,8 +1739,40 @@ class TransitApp {
     const overlayOpen = Boolean(hasRowToggle && opRowExpanded);
     dock.classList?.toggle?.('is-op-expanded', overlayOpen);
     document.querySelector?.('.landing-hero-card')?.classList?.toggle?.('is-op-expanded', overlayOpen);
+    this.syncLandingOpRowOverflow(dock);
+
+    const focusEl = (el) => {
+      if (!el || typeof el.focus !== 'function') return;
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        try { el.focus(); } catch { /* ignore focus errors */ }
+      }
+    };
+    if (focusToggle || hadRowToggleFocus) {
+      focusEl(dock.querySelector?.('[data-op-row-toggle]'));
+    } else if (hadLinesToggleFocus) {
+      focusEl(dock.querySelector?.('[data-op-lines-toggle]'));
+    } else if (prevFilterValue !== null) {
+      const pills = typeof dock.querySelectorAll === 'function' ? Array.from(dock.querySelectorAll('[data-filter]')) : [];
+      const matchingPill = pills.find((el) => el.getAttribute?.('data-filter') === prevFilterValue);
+      if (matchingPill && !matchingPill.inert && !matchingPill.classList?.contains?.('is-clipped')) {
+        focusEl(matchingPill);
+      } else {
+        focusEl(dock.querySelector?.('[data-op-row-toggle]'));
+      }
+    }
+
     if (!this._opRowOutsideBound && typeof document.addEventListener === 'function') {
       this._opRowOutsideBound = true;
+      window.TransitUtils?.OverlayCoordinator?.register?.('landing-op-row', {
+        isOpen: () => Boolean(this.landingOpRowExpanded),
+        close: () => {
+          if (!this.landingOpRowExpanded) return;
+          this.landingOpRowExpanded = false;
+          this.renderLandingFilterTabs();
+        }
+      });
       document.addEventListener('click', (ev) => {
         if (!this.landingOpRowExpanded) return;
         const filterEl = document.getElementById('landing-filter-tabs');
@@ -1640,9 +1783,18 @@ class TransitApp {
       });
       document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape' && this.landingOpRowExpanded) {
+          if (ev.defaultPrevented || window.TransitUtils?.ModalFocus?.isOpen?.()) return;
+          ev.preventDefault?.();
+          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
           this.landingOpRowExpanded = false;
-          this.renderLandingFilterTabs();
+          this.renderLandingFilterTabs({ focusToggle: true });
         }
+      });
+    }
+    if (!this._opRowResizeBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this._opRowResizeBound = true;
+      window.addEventListener('resize', () => {
+        this.syncLandingOpRowOverflow();
       });
     }
   }
@@ -3236,14 +3388,19 @@ class TransitApp {
       mgr.open(backdrop, {
         initialFocus: focusEl || undefined,
         onClose: opts.onClose || (() => this._closeModalBackdrop(backdrop)),
-        fallbackFocus: opts.fallbackFocus
+        fallbackFocus: opts.fallbackFocus,
+        trigger: opts.trigger
       });
       return;
     }
     backdrop.classList.add('active');
     const target = focusEl || backdrop.querySelector('.modal-close-btn, [tabindex], button, input, a');
     if (target && typeof target.focus === 'function') {
-      requestAnimationFrame(() => target.focus());
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => target.focus());
+      } else {
+        target.focus();
+      }
     }
   }
 
@@ -6869,6 +7026,9 @@ class TransitApp {
   setupWorkspaceCardOrder() {
     const grid = document.getElementById('view-explorer-grid');
     const toggleBtn = document.getElementById('btn-reorder-cards');
+    const banner = document.getElementById('reorder-mode-banner');
+    const doneBtn = document.getElementById('btn-reorder-done');
+    const resetBtn = document.getElementById('btn-reorder-reset');
     if (!grid) return;
 
     const STORAGE_KEY = 'arribo_line_card_order_v2';
@@ -6925,11 +7085,70 @@ class TransitApp {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(order)); } catch {}
     };
 
+    const resetOrder = () => {
+      order = [...DEFAULT_ORDER];
+      saveOrder();
+      applyOrder();
+    };
+
     const labelFor = (id) => {
       const el = cardMap.get(id);
       const heading = el?.querySelector('h2, h3, strong')?.textContent?.trim();
       return heading || id;
     };
+
+    const syncReorderI18n = () => {
+      const active = grid.classList.contains('is-reordering');
+      if (toggleBtn) {
+        const label = toggleBtn.querySelector('span');
+        if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
+      }
+      const upLabel = t('line.moveUp');
+      const downLabel = t('line.moveDown');
+      const resetLabel = t('line.reorderReset');
+      cards.forEach(c => {
+        const lbl = c.querySelector('.card-reorder-label');
+        if (lbl) lbl.textContent = labelFor(c.getAttribute('data-workspace-card'));
+        const upBtn = c.querySelector('[data-reorder-dir="up"]');
+        if (upBtn) {
+          upBtn.setAttribute('title', upLabel);
+          upBtn.setAttribute('aria-label', upLabel);
+        }
+        const downBtn = c.querySelector('[data-reorder-dir="down"]');
+        if (downBtn) {
+          downBtn.setAttribute('title', downLabel);
+          downBtn.setAttribute('aria-label', downLabel);
+        }
+        const cardResetBtn = c.querySelector('[data-reorder-dir="reset"]');
+        if (cardResetBtn) {
+          cardResetBtn.setAttribute('title', resetLabel);
+          cardResetBtn.setAttribute('aria-label', resetLabel);
+        }
+      });
+    };
+
+    const setWorkspaceReordering = (active) => {
+      const isActive = Boolean(active);
+      grid.classList.toggle('is-reordering', isActive);
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('active', isActive);
+        toggleBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      }
+      if (banner) {
+        banner.hidden = !isActive;
+      }
+      syncReorderI18n();
+      if (isActive) {
+        const settingsMenu = document.getElementById('header-settings-menu');
+        const settingsBtn = document.getElementById('btn-header-settings');
+        if (settingsMenu) settingsMenu.hidden = true;
+        settingsBtn?.setAttribute?.('aria-expanded', 'false');
+        applyOrder();
+      }
+    };
+
+    this._syncWorkspaceReorderI18n = syncReorderI18n;
+    this._setWorkspaceReordering = setWorkspaceReordering;
 
     cards.forEach(card => {
       const id = card.getAttribute('data-workspace-card');
@@ -6949,17 +7168,17 @@ class TransitApp {
         if (!btn) return;
         const dir = btn.getAttribute('data-reorder-dir');
         if (dir === 'reset') {
-          order = [...DEFAULT_ORDER];
-        } else {
-          const group = getGroupFor(id);
-          const gIdx = group.indexOf(id);
-          const neighborId = dir === 'up' ? group[gIdx - 1] : (dir === 'down' ? group[gIdx + 1] : null);
-          if (!neighborId) return;
-          const a = order.indexOf(id);
-          const b = order.indexOf(neighborId);
-          if (a < 0 || b < 0) return;
-          [order[a], order[b]] = [order[b], order[a]];
+          resetOrder();
+          return;
         }
+        const group = getGroupFor(id);
+        const gIdx = group.indexOf(id);
+        const neighborId = dir === 'up' ? group[gIdx - 1] : (dir === 'down' ? group[gIdx + 1] : null);
+        if (!neighborId) return;
+        const a = order.indexOf(id);
+        const b = order.indexOf(neighborId);
+        if (a < 0 || b < 0) return;
+        [order[a], order[b]] = [order[b], order[a]];
         saveOrder();
         applyOrder();
       });
@@ -6968,23 +7187,34 @@ class TransitApp {
 
     if (toggleBtn) {
       toggleBtn.addEventListener('click', () => {
-        const active = grid.classList.toggle('is-reordering');
-        toggleBtn.classList.toggle('active', active);
-        toggleBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        const label = toggleBtn.querySelector('span');
-        if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
-        if (active) {
-          const settingsMenu = document.getElementById('header-settings-menu');
-          const settingsBtn = document.getElementById('btn-header-settings');
-          if (settingsMenu) settingsMenu.hidden = true;
-          settingsBtn?.setAttribute?.('aria-expanded', 'false');
-          cards.forEach(c => {
-            const lbl = c.querySelector('.card-reorder-label');
-            if (lbl) lbl.textContent = labelFor(c.getAttribute('data-workspace-card'));
-          });
-          applyOrder();
-        }
+        setWorkspaceReordering(!grid.classList.contains('is-reordering'));
       });
+    }
+
+    if (doneBtn) {
+      doneBtn.addEventListener('click', () => {
+        setWorkspaceReordering(false);
+      });
+    }
+
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        resetOrder();
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!grid.classList.contains('is-reordering')) return;
+      const settingsMenu = document.getElementById('header-settings-menu');
+      if (settingsMenu && !settingsMenu.hidden) return;
+      if (window.TransitUtils?.ModalFocusManager?.isOpen?.() || document.querySelector?.('.modal-backdrop.active')) return;
+      e.preventDefault();
+      setWorkspaceReordering(false);
+    });
+
+    if (banner) {
+      banner.hidden = !grid.classList.contains('is-reordering');
     }
 
     window.addEventListener('resize', () => {
@@ -7558,7 +7788,9 @@ class TransitApp {
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (e.defaultPrevented || window.TransitUtils?.ModalFocus?.isOpen?.()) return;
+        if (e.defaultPrevented
+            || window.TransitUtils?.ModalFocusManager?.isOpen?.()
+            || window.TransitUtils?.OverlayCoordinator?.hasOpen?.()) return;
         if (document.body?.classList?.contains('is-map-explore')) {
           document.body.classList.remove('is-map-explore');
           sync();
@@ -7601,29 +7833,84 @@ class TransitApp {
   setupLandingMapCollapse() {
     if (this._landingMapCollapseBound) return;
     this._landingMapCollapseBound = true;
-    this._suppressMapCollapseUntil = 0;
+    this._scrollingToLandingTop = false;
+    this._lastLandingScrollY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
 
     const onScroll = () => {
-      const body = document.body;
-      if (!body || !body.classList?.contains('is-landing-view')) return;
-      if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
-      if (Date.now() < (this._suppressMapCollapseUntil || 0)) return;
       const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
-      if (y > 40) {
+      const prevY = typeof this._lastLandingScrollY === 'number' ? this._lastLandingScrollY : y;
+      this._lastLandingScrollY = y;
+
+      const body = document.body;
+      if (!body || !body.classList?.contains('is-landing-view')) {
+        this._scrollingToLandingTop = false;
+        return;
+      }
+
+      if (y <= 0) {
+        this._scrollingToLandingTop = false;
+      }
+
+      const scrollingDown = y > prevY;
+      if (this._scrollingToLandingTop) {
+        if (!scrollingDown) return;
+        this._scrollingToLandingTop = false;
+      }
+
+      if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
+      if (scrollingDown && y > 40) {
         body.classList.add('is-map-collapsed');
       }
     };
+    const onScrollEnd = () => {
+      this._scrollingToLandingTop = false;
+      this._lastLandingScrollY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    };
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('scroll', onScroll, { passive: true });
+      window.addEventListener('scrollend', onScrollEnd, { passive: true });
     }
 
     const expandBtn = document.getElementById('btn-landing-expand-map');
     if (expandBtn) {
+      const isFocusableTarget = (el) => {
+        if (!el || typeof el.focus !== 'function') return false;
+        if (el.disabled || el.hidden || el.inert) return false;
+        if (el.getAttribute?.('aria-hidden') === 'true') return false;
+        if (typeof window.getComputedStyle === 'function' && typeof Element === 'function' && el instanceof Element) {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+        }
+        return true;
+      };
+      const focusNoScroll = (el) => {
+        if (!isFocusableTarget(el)) return false;
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          try {
+            el.focus();
+          } catch {
+            return false;
+          }
+        }
+        return document.activeElement === el;
+      };
       expandBtn.addEventListener('click', () => {
-        this._suppressMapCollapseUntil = Date.now() + 700;
-        document.body?.classList?.remove('is-map-collapsed');
-        if (typeof window.scrollTo === 'function') {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+        const activeEl = document.activeElement;
+        const hadFocus = Boolean(
+          activeEl && (
+            activeEl === expandBtn
+            || (typeof expandBtn.contains === 'function' && expandBtn.contains(activeEl))
+          )
+        );
+        this.scrollToLandingTop();
+        if (hadFocus) {
+          const fsBtn = document.getElementById('network-map-fullscreen');
+          if (!focusNoScroll(fsBtn)) {
+            const heroInput = document.getElementById('landing-hero-search-input');
+            focusNoScroll(heroInput);
+          }
         }
       });
     }
@@ -7631,10 +7918,28 @@ class TransitApp {
     const fleetPill = document.getElementById('network-map-fleet-pill');
     if (fleetPill && !fleetPill.dataset.ready) {
       fleetPill.dataset.ready = '1';
+      const isDesktopViewport = () => (
+        typeof window.matchMedia === 'function'
+          ? Boolean(window.matchMedia('(min-width: 960px)')?.matches)
+          : false
+      );
       fleetPill.addEventListener('click', () => {
+        if (isDesktopViewport()) return;
         const expanded = fleetPill.classList.toggle('is-expanded');
         fleetPill.setAttribute('aria-expanded', String(expanded));
       });
+      if (typeof window.matchMedia === 'function') {
+        const desktopMq = window.matchMedia('(min-width: 960px)');
+        if (typeof desktopMq?.addEventListener === 'function') {
+          desktopMq.addEventListener('change', (e) => {
+            const isDesktop = e && typeof e.matches === 'boolean' ? e.matches : Boolean(desktopMq.matches);
+            if (isDesktop) {
+              fleetPill.classList.remove('is-expanded');
+              fleetPill.setAttribute('aria-expanded', 'false');
+            }
+          });
+        }
+      }
     }
   }
 
@@ -7854,21 +8159,28 @@ class TransitApp {
     const trainText = trains.total > 0
       ? ` · ${t(trains.total === 1 ? 'netMap.trainOne' : 'netMap.trainMany', { n: trains.total })}${trains.inView ? t('netMap.inView') : ''}${trains.stale > 0 ? t('netMap.staleCount', { n: trains.stale }) : ''}`
       : '';
+    const fullEl = document.getElementById('network-map-fleet-full');
     const compact = document.getElementById('network-map-fleet-compact');
+    const pill = document.getElementById('network-map-fleet-pill');
     if (total === 0) {
       const full = `${scope}${t('netMap.noBusesNow')}${trainText}`;
       badge.textContent = full;
+      if (fullEl) fullEl.textContent = full;
       if (compact) compact.textContent = `${scope}${t('netMap.noBusesNow')}`;
+      if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
       return;
     }
     const busText = estimated > 0
       ? t('netMap.busesSplit', { total, live, estimated })
       : t('netMap.busesLive', { total, live });
-    badge.textContent = scope + busText + trainText;
+    const full = scope + busText + trainText;
+    badge.textContent = full;
+    if (fullEl) fullEl.textContent = full;
     if (compact) {
       const shortBus = String(busText).split(/\s*[·•]\s*/)[0].trim();
       compact.textContent = scope + shortBus;
     }
+    if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
   }
 
   readNetworkMapFilter() {
@@ -7963,30 +8275,15 @@ class TransitApp {
     }
     if (resetBtn) resetBtn.hidden = activeCount === 0;
 
-    const closeMenu = () => {
-      menu.hidden = true;
-      if (backdrop) backdrop.hidden = true;
-      document.body?.classList?.remove('network-map-filter-open');
-      btn.setAttribute('aria-expanded', 'false');
-    };
-    const openMenu = () => {
-      menu.hidden = false;
-      if (backdrop) backdrop.hidden = false;
-      document.body?.classList?.add('network-map-filter-open');
-      btn.setAttribute('aria-expanded', 'true');
-      this.renderNetworkMapFilterBody();
-      searchInput?.focus();
-    };
-
     if (!wrap.dataset.bound) {
       wrap.dataset.bound = '1';
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (menu.hidden) openMenu();
-        else closeMenu();
+        if (menu.hidden) this.openNetworkMapFilter();
+        else this.closeNetworkMapFilter();
       });
-      closeBtn?.addEventListener('click', closeMenu);
-      backdrop?.addEventListener('click', closeMenu);
+      closeBtn?.addEventListener('click', () => this.closeNetworkMapFilter());
+      backdrop?.addEventListener('click', () => this.closeNetworkMapFilter());
       resetBtn?.addEventListener('click', () => {
         state.hiddenModes.clear();
         state.hiddenOps.clear();
@@ -8001,15 +8298,6 @@ class TransitApp {
         this.renderNetworkMapFilterBody();
       });
       menu.addEventListener('click', (e) => e.stopPropagation());
-      document.addEventListener('click', (e) => {
-        if (!menu.hidden && !wrap.contains(e.target)) closeMenu();
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !menu.hidden) {
-          closeMenu();
-          btn.focus();
-        }
-      });
       const handleFilterChange = (e) => {
         const input = e.target.closest('input[data-filter-kind]');
         if (!input) return;
@@ -8038,6 +8326,53 @@ class TransitApp {
 
     if (!menu.hidden || !modesEl.hasChildNodes()) {
       this.renderNetworkMapFilterBody(t, modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput);
+    }
+  }
+
+  openNetworkMapFilter() {
+    const modal = document.getElementById('network-map-filter-modal');
+    const menu = document.getElementById('network-map-filter-menu');
+    const backdrop = document.getElementById('network-map-filter-backdrop');
+    const btn = document.getElementById('network-map-filter-btn');
+    const searchInput = document.getElementById('network-map-filter-search');
+    if (!menu) return;
+    const modalTarget = modal || menu;
+    window.TransitUtils?.OverlayCoordinator?.dismissAll?.('network-map-filter');
+    if (modal) modal.hidden = false;
+    menu.hidden = false;
+    if (backdrop) backdrop.hidden = false;
+    document.body?.classList?.add('network-map-filter-open');
+    btn?.setAttribute?.('aria-expanded', 'true');
+    this.renderNetworkMapFilterBody();
+    this._openModalBackdrop(modalTarget, searchInput, {
+      onClose: () => this.closeNetworkMapFilter(),
+      fallbackFocus: btn || undefined,
+      trigger: btn || undefined
+    });
+  }
+
+  closeNetworkMapFilter(opts = {}) {
+    const modal = document.getElementById('network-map-filter-modal');
+    const menu = document.getElementById('network-map-filter-menu');
+    const backdrop = document.getElementById('network-map-filter-backdrop');
+    const btn = document.getElementById('network-map-filter-btn');
+    const modalTarget = modal || menu;
+    const wasOpen = Boolean(
+      (menu && !menu.hidden)
+      || (modal && !modal.hidden)
+      || document.body?.classList?.contains?.('network-map-filter-open')
+      || window.TransitUtils?.ModalFocusManager?.isOpen?.(modalTarget)
+    );
+    if (menu) menu.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    if (modal) modal.hidden = true;
+    document.body?.classList?.remove('network-map-filter-open');
+    btn?.setAttribute?.('aria-expanded', 'false');
+    if (modalTarget && wasOpen) {
+      this._closeModalBackdrop(modalTarget, {
+        fallbackFocus: btn || undefined,
+        restoreFocus: opts.restoreFocus
+      });
     }
   }
 

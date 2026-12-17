@@ -1,9 +1,15 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -718,5 +724,411 @@ func TestTokenOverlapRatio(t *testing.T) {
 				t.Fatalf("tokenOverlapRatio(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 			}
 		})
+	}
+}
+
+type avisosRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f avisosRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type errReadCloser struct{ err error }
+
+func (e errReadCloser) Read([]byte) (int, error) { return 0, e.err }
+func (e errReadCloser) Close() error             { return nil }
+
+type timeoutTestErr struct{}
+
+func (timeoutTestErr) Error() string   { return "i/o timeout" }
+func (timeoutTestErr) Timeout() bool   { return true }
+func (timeoutTestErr) Temporary() bool { return true }
+
+func TestFetchAvisosOnline(t *testing.T) {
+	saveAndRestoreAvisosGlobals(t)
+	origURL := avisosURL
+	origClient := avisosHTTPClient
+	origGuard := upstreamGuard
+	t.Cleanup(func() {
+		avisosURL = origURL
+		avisosHTTPClient = origClient
+		upstreamGuard = origGuard
+	})
+
+	const backoffKey = "avisos:mataro.avanzagrupo.com"
+
+	var hits atomic.Int32
+	var gotCookie atomic.Value
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+
+	sampleHTML := `<div class="tab-pane active"><h2 class="warning-title">Tall Línia 1</h2><div class="warning-detail">Desviament per obres fins a nou avís</div></div>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotCookie.Store(r.Header.Get("Cookie"))
+		code := int(status.Load())
+		w.WriteHeader(code)
+		if code == http.StatusOK {
+			_, _ = w.Write([]byte(sampleHTML))
+		}
+	}))
+	defer srv.Close()
+
+	// 1. HTTP 200 HTML parsing and request cookie header.
+	upstreamGuard = newUpstreamBackoff()
+	avisosURL = srv.URL
+	avisosHTTPClient = srv.Client()
+	got := fetchAvisosOnline()
+	if len(got) != 1 {
+		t.Fatalf("HTTP 200 parsed %d avisos, want 1", len(got))
+	}
+	if a := got[0].(*Obj); a.Str("title") != "Tall Línia 1" || a.Str("severity") != "warning" {
+		t.Errorf("unexpected parsed aviso: %s", toJSON(a))
+	}
+	if c, _ := gotCookie.Load().(string); c != "GUEST_LANGUAGE_ID=ca_ES" {
+		t.Errorf("Cookie header = %q, want GUEST_LANGUAGE_ID=ca_ES", c)
+	}
+
+	// 2. Non-200 HTTP response records backoff cooldown and returns nil.
+	upstreamGuard = newUpstreamBackoff()
+	status.Store(http.StatusServiceUnavailable)
+	if res := fetchAvisosOnline(); res != nil {
+		t.Fatalf("expected nil on HTTP 503, got %v", res)
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatalf("expected upstreamGuard to enter cooldown after HTTP 503")
+	}
+
+	// 3. Cooldown short-circuit skips HTTP request entirely.
+	hitsBefore := hits.Load()
+	if res := fetchAvisosOnline(); res != nil {
+		t.Fatalf("expected nil during cooldown, got %v", res)
+	}
+	if hits.Load() != hitsBefore {
+		t.Errorf("cooldown did not short-circuit: hits before=%d after=%d", hitsBefore, hits.Load())
+	}
+
+	// 4. Invalid URL triggers http.NewRequest error and returns nil.
+	upstreamGuard = newUpstreamBackoff()
+	avisosURL = "://bad-url"
+	if res := fetchAvisosOnline(); res != nil {
+		t.Fatalf("expected nil on invalid URL, got %v", res)
+	}
+
+	// 5. Transport error returns nil.
+	upstreamGuard = newUpstreamBackoff()
+	avisosURL = srv.URL
+	avisosHTTPClient = &http.Client{
+		Transport: avisosRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		}),
+	}
+	if res := fetchAvisosOnline(); res != nil {
+		t.Fatalf("expected nil on transport error, got %v", res)
+	}
+
+	// 6. Body-read timeout error returns nil cleanly.
+	upstreamGuard = newUpstreamBackoff()
+	avisosHTTPClient = &http.Client{
+		Transport: avisosRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       errReadCloser{err: timeoutTestErr{}},
+			}, nil
+		}),
+	}
+	if res := fetchAvisosOnline(); res != nil {
+		t.Fatalf("expected nil on body-read timeout, got %v", res)
+	}
+
+	// 7. Non-timeout body-read error returns nil cleanly.
+	upstreamGuard = newUpstreamBackoff()
+	avisosHTTPClient = &http.Client{
+		Transport: avisosRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       errReadCloser{err: io.ErrUnexpectedEOF},
+			}, nil
+		}),
+	}
+	if res := fetchAvisosOnline(); res != nil {
+		t.Fatalf("expected nil on body-read EOF error, got %v", res)
+	}
+}
+
+func TestFetchAvisos(t *testing.T) {
+	saveAndRestoreAvisosGlobals(t)
+	now := time.Date(2026, 9, 14, 15, 0, 0, 0, madrid).UnixMilli()
+	freezeTestClock(t, now)
+
+	// 1. Cache hit returns cached avisos without invoking RPC backend.
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+	cached := []any{O("id", "cached_1", "title", "Cached")}
+	tr.setAvisosCache(cached, float64(now))
+	var rpcCalls atomic.Int32
+	tr.setAvisosRpcBackend(func() (*Obj, error) {
+		rpcCalls.Add(1)
+		return O("avisos", []any{}, "timestamp", float64(now)), nil
+	})
+	w.mu.Lock()
+	gotCached := tr.fetchAvisos()
+	w.mu.Unlock()
+	if len(gotCached) != 1 || gotCached[0].(*Obj).Str("id") != "cached_1" || rpcCalls.Load() != 0 {
+		t.Fatalf("cache hit failed: got=%s calls=%d", toJSON(gotCached), rpcCalls.Load())
+	}
+
+	// 2. RPC backend refresh happy path updates cache when stale.
+	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
+	tr.setAvisosRpcBackend(func() (*Obj, error) {
+		rpcCalls.Add(1)
+		return O("avisos", []any{O("id", "rpc_1", "title", "From RPC")}, "timestamp", float64(now)), nil
+	})
+	w.mu.Lock()
+	gotRPC := tr.fetchAvisos()
+	w.mu.Unlock()
+	if len(gotRPC) != 1 || gotRPC[0].(*Obj).Str("id") != "rpc_1" || rpcCalls.Load() != 1 {
+		t.Fatalf("RPC refresh failed: got=%s calls=%d", toJSON(gotRPC), rpcCalls.Load())
+	}
+
+	// 3. RPC backend error preserves previous cached avisos.
+	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
+	tr.setAvisosRpcBackend(func() (*Obj, error) {
+		return nil, errors.New("rpc timeout")
+	})
+	w.mu.Lock()
+	gotAfterErr := tr.fetchAvisos()
+	w.mu.Unlock()
+	if len(gotAfterErr) != 1 || gotAfterErr[0].(*Obj).Str("id") != "rpc_1" {
+		t.Fatalf("RPC error should preserve prior cache, got %s", toJSON(gotAfterErr))
+	}
+
+	// 4. Generation-mismatch guard: concurrent syncAvisos while RPC is in flight wins over stale RPC result.
+	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
+	tr.setAvisosRpcBackend(func() (*Obj, error) {
+		w.mu.Lock()
+		tr.syncAvisos([]any{O("id", "newer_push", "title", "Newer Push")}, float64(now))
+		w.mu.Unlock()
+		return O("avisos", []any{O("id", "stale_rpc", "title", "Stale RPC")}, "timestamp", float64(now-5000)), nil
+	})
+	w.mu.Lock()
+	gotGen := tr.fetchAvisos()
+	w.mu.Unlock()
+	if len(gotGen) != 1 || gotGen[0].(*Obj).Str("id") != "newer_push" {
+		t.Fatalf("generation mismatch guard failed: got %s", toJSON(gotGen))
+	}
+
+	// 5. Inflight deduplication: concurrent callers share a single RPC backend call.
+	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var inflightCalls atomic.Int32
+	tr.setAvisosRpcBackend(func() (*Obj, error) {
+		if inflightCalls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return O("avisos", []any{O("id", "dedup_1", "title", "Deduped")}, "timestamp", float64(now)), nil
+	})
+
+	var wg sync.WaitGroup
+	results := make([][]any, 2)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		w.mu.Lock()
+		results[0] = tr.fetchAvisos()
+		w.mu.Unlock()
+	}()
+	<-started
+
+	secondLocked := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		w.mu.Lock()
+		close(secondLocked)
+		results[1] = tr.fetchAvisos()
+		w.mu.Unlock()
+	}()
+
+	// Wait until goroutine 2 has acquired w.mu, then acquire/release w.mu to prove
+	// goroutine 2 has entered t.w.await(<-inf.done) and released w.mu before we release RPC.
+	<-secondLocked
+	w.mu.Lock()
+	w.mu.Unlock()
+	close(release)
+	wg.Wait()
+
+	if inflightCalls.Load() != 1 {
+		t.Errorf("expected 1 RPC call for inflight deduplication, got %d", inflightCalls.Load())
+	}
+	for i, res := range results {
+		if len(res) != 1 || res[0].(*Obj).Str("id") != "dedup_1" {
+			t.Errorf("caller %d got unexpected result: %s", i, toJSON(res))
+		}
+	}
+}
+
+func TestGetStopCancellationsAndCancelledStopsForLine(t *testing.T) {
+	saveAndRestoreAvisosGlobals(t)
+	ensureTestSchedules(t)
+
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, madrid).UnixMilli()
+	nowF := float64(now)
+
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+
+	// 1. Unknown line returns empty slices.
+	unk := tr.getStopCancellations("99", nil, nowF)
+	if len(unk.Arr("cancellations")) != 0 || len(unk.Arr("provisional")) != 0 || len(unk.Arr("unmatchedStops")) != 0 {
+		t.Fatalf("unknown line should return empty result: %s", toJSON(unk))
+	}
+
+	// 2. NaN timestamp guard returns empty slices.
+	nanRes := tr.getStopCancellations("1", []any{
+		O("id", "nan", "title", "Tall", "severity", "warning", "active", true,
+			"description", "Línia 1\nParades anul·lades: President Macià"),
+	}, math.NaN())
+	if len(nanRes.Arr("cancellations")) != 0 {
+		t.Fatalf("NaN timestamp should return empty cancellations: %s", toJSON(nanRes))
+	}
+
+	// 3. Comprehensive fixture covering filtering, direction scoping, fuzzy stop matching,
+	//    provisional notes, unmatched directions, and unmatched stops.
+	avisos := []any{
+		nil,
+		// Ignored: non-warning severity
+		O("id", "info_1", "title", "Info", "severity", "info", "active", true,
+			"description", "Línia 1\nParades anul·lades: President Macià"),
+		// Ignored: inactive
+		O("id", "inact_1", "title", "Inactiu", "severity", "warning", "active", false,
+			"description", "Línia 1\nParades anul·lades: President Macià"),
+		// Ignored: expired by expiresAt
+		O("id", "exp_iso", "title", "Caducat ISO", "severity", "warning", "active", true,
+			"expiresAt", isoString(now-60*1000),
+			"description", "Línia 1\nParades anul·lades: President Macià"),
+		// Ignored: expired by text date
+		O("id", "exp_txt", "title", "Caducat Text", "severity", "warning", "active", true,
+			"description", "Del 01/09/2026 al 02/09/2026\nLínia 1\nParades anul·lades: President Macià"),
+		// Ignored: future notice (not effective now)
+		O("id", "future_1", "title", "Futur", "severity", "warning", "active", true,
+			"description", "El 20/09/2026\nLínia 1\nParades anul·lades: President Macià"),
+		// Active notice with:
+		//  - Other line block (Línia 2) skipped
+		//  - Línia 1 scoped to dir 11 via tokenOverlapRatio ("Adreça Mataró Hospital")
+		//    with provisional stop (with & without note) and exact + substring + token-overlap + unmatched stops
+		//  - Línia 1 with unmatched direction ("Adreça Destí Inexistent") falling back to all directions
+		O("id", "active_1", "title", "Obres L1", "severity", "warning", "active", true,
+			"description", strings.Join([]string{
+				"Fins a nou avís",
+				"Línia 2",
+				"Parades anul·lades: Sant Oleguer",
+				"Línia 1",
+				"Adreça Mataró Hospital",
+				"Parada provisional: Pl. Granollers (davant la farmàcia)",
+				"Parada provisional: Ronda O'Donnell",
+				"Parades anul·lades: President Macià, Macià, Macià President, Parada Inexistent XYZ",
+			}, "\n")),
+		O("id", "active_2", "title", "Tall direcció desconeguda", "severity", "warning", "active", true,
+			"description", strings.Join([]string{
+				"Fins a nou avís",
+				"Línia 1",
+				"Adreça Destí Inexistent",
+				"Parades anul·lades: Sant Oleguer",
+			}, "\n")),
+		O("id", "active_3", "title", "Tall sense adreça", "severity", "warning", "active", true,
+			"description", "Fins a nou avís\nLínia 1\nParades anul·lades: Rodalies"),
+	}
+
+	res := tr.getStopCancellations("L1", avisos, nowF)
+	cancs := res.Arr("cancellations")
+	provs := res.Arr("provisional")
+	unmatched := res.Arr("unmatchedStops")
+
+	// Provisional stops: 2 entries, first with parenthesized note stripped from name.
+	if len(provs) != 2 {
+		t.Fatalf("provisional len = %d, want 2: %s", len(provs), toJSON(provs))
+	}
+	if p0 := provs[0].(*Obj); p0.Str("name") != "Pl. Granollers" || p0.Str("note") != "davant la farmàcia" || p0.Str("lineId") != "1" {
+		t.Errorf("provisional[0] = %s", toJSON(p0))
+	}
+	if p1 := provs[1].(*Obj); p1.Str("name") != "Ronda O'Donnell" || p1.Str("note") != "" {
+		t.Errorf("provisional[1] = %s", toJSON(p1))
+	}
+
+	// Unmatched entries: 1 unmatched stop ("Parada Inexistent XYZ") + 1 unmatched direction ("Destí Inexistent").
+	if len(unmatched) != 2 {
+		t.Fatalf("unmatchedStops len = %d, want 2: %s", len(unmatched), toJSON(unmatched))
+	}
+	hasUnmatchedStop := false
+	hasUnmatchedAddr := false
+	for _, u := range unmatched {
+		uo := u.(*Obj)
+		if uo.Str("name") == "Parada Inexistent XYZ" && uo.Str("lineId") == "1" {
+			hasUnmatchedStop = true
+		}
+		if uo.Str("address") == "Destí Inexistent" {
+			hasUnmatchedAddr = true
+		}
+	}
+	if !hasUnmatchedStop || !hasUnmatchedAddr {
+		t.Errorf("expected both unmatched stop and unmatched address, got %s", toJSON(unmatched))
+	}
+
+	// Cancellations:
+	// - active_1 dir 11: 3 matches on 1019 (exact, substring, tokenOverlap)
+	// - active_2 all dirs: 1005 (Sant Oleguer) on dir 12
+	// - active_3 all dirs: 1016 (Rodalies) on both dir 11 and dir 12
+	dir11Count := 0
+	dir12Count := 0
+	for _, c := range cancs {
+		co := c.(*Obj)
+		switch co.Str("dirKey") {
+		case "11":
+			dir11Count++
+		case "12":
+			dir12Count++
+		}
+	}
+	if dir11Count < 4 || dir12Count < 2 {
+		t.Errorf("unexpected cancellation counts dir11=%d dir12=%d: %s", dir11Count, dir12Count, toJSON(cancs))
+	}
+
+	// 4. getCancelledStopsForLine without direction returns stops from both directions.
+	allCancelled := tr.getCancelledStopsForLine("L1", avisos, nowF, nil)
+	if v, ok := allCancelled.Get("1019"); !ok || v != "Obres L1" {
+		t.Errorf("expected stop 1019 mapped to 'Obres L1', got %v (ok=%v)", v, ok)
+	}
+	if v, ok := allCancelled.Get("1005"); !ok || v != "Tall direcció desconeguda" {
+		t.Errorf("expected stop 1005 mapped to 'Tall direcció desconeguda', got %v (ok=%v)", v, ok)
+	}
+	if v, ok := allCancelled.Get("1016"); !ok || v != "Tall sense adreça" {
+		t.Errorf("expected stop 1016 mapped to 'Tall sense adreça', got %v (ok=%v)", v, ok)
+	}
+
+	// 5. getCancelledStopsForLine with direction "1" (dirKey "11") excludes dirKey "12"-only stop 1005.
+	dir11Cancelled := tr.getCancelledStopsForLine("1", avisos, nowF, "1")
+	if v1019, ok1 := dir11Cancelled.Get("1019"); !ok1 || v1019 != "Obres L1" {
+		t.Errorf("dir 1 (dirKey 11) missing expected stop 1019: %v (ok=%v)", v1019, ok1)
+	}
+	if v1016, ok2 := dir11Cancelled.Get("1016"); !ok2 || v1016 != "Tall sense adreça" {
+		t.Errorf("dir 1 (dirKey 11) missing expected stop 1016: %v (ok=%v)", v1016, ok2)
+	}
+	if dir11Cancelled.Has("1005") {
+		t.Errorf("dir 1 (dirKey 11) should exclude dir 12 stop 1005")
+	}
+
+	// 6. getCancelledStopsForLine with direction "0" (dirKey "12") excludes dirKey "11"-only stop 1019.
+	dir12Cancelled := tr.getCancelledStopsForLine("1", avisos, nowF, "0")
+	if v1005, ok1 := dir12Cancelled.Get("1005"); !ok1 || v1005 != "Tall direcció desconeguda" {
+		t.Errorf("dir 0 (dirKey 12) missing expected stop 1005: %v (ok=%v)", v1005, ok1)
+	}
+	if v1016, ok2 := dir12Cancelled.Get("1016"); !ok2 || v1016 != "Tall sense adreça" {
+		t.Errorf("dir 0 (dirKey 12) missing expected stop 1016: %v (ok=%v)", v1016, ok2)
+	}
+	if dir12Cancelled.Has("1019") {
+		t.Errorf("dir 0 (dirKey 12) should exclude dir 11 stop 1019")
 	}
 }

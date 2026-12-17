@@ -674,6 +674,57 @@ async function testOpenDisruptionsModalAndRenderList() {
   h.pendingFetches[2].rejectWith(new Error('502 Bad Gateway'));
   await pErr;
   assert.ok(container.innerHTML.includes('app.disruptionsError(err=502 Bad Gateway)'));
+
+  // Cross-source & within-feed seenKeys deduplication (title|description) and empty field edge cases
+  const dedupApp = h.createApp({
+    activeLineId: 'rodalies:R1',
+    activeLineData: {
+      code: 'R1',
+      agency: 'Rodalies',
+      railAlerts: [
+        { header: 'Tall R1', description: 'Obres entre Mataró i Arenys', lines: ['R1'] },
+        { header: '', description: 'Només descripció', lines: ['R1'] },
+        { header: 'Només títol', description: '', lines: ['R1'] },
+        { header: '', description: '', lines: ['R1'] }
+      ]
+    }
+  });
+  searchInput.value = '';
+  const pDedup = dedupApp.openDisruptionsModal();
+  h.pendingFetches[3].resolveJson({
+    disruptions: [
+      // Exact duplicate of railAlert -> suppressed
+      { title: 'Tall R1', description: 'Obres entre Mataró i Arenys', affectedLines: 'R1', affectedCities: 'Mataró', active: true },
+      // Same title, different description -> kept
+      { title: 'Tall R1', description: 'Servei alternatiu per carretera', affectedLines: 'R1', affectedCities: 'Mataró', active: true },
+      // Duplicate pair within /api/disruptions feed -> only first kept
+      { title: 'Afectació L2', description: 'Desviament per obres', affectedLines: 'L2', affectedCities: 'Mataró', active: true },
+      { title: 'Afectació L2', description: 'Desviament per obres', affectedLines: 'L2', affectedCities: 'Mataró', active: true },
+      // Empty title / empty description duplicates of railAlerts -> suppressed
+      { title: '', description: 'Només descripció', affectedLines: 'L1', active: true },
+      { title: 'Només títol', description: '', affectedLines: 'L1', active: true },
+      { title: '', description: '', affectedLines: 'L1', active: true },
+      // Distinct empty-title with different description -> kept
+      { title: '', description: 'Altra descripció sense títol', affectedLines: 'L4', active: true }
+    ]
+  });
+  await pDedup;
+
+  const mergedKeys = Array.from(dedupApp._lastDisruptions, d => `${d.title || ''}|${d.description || ''}`);
+  assert.deepEqual(mergedKeys, [
+    'Tall R1|Obres entre Mataró i Arenys',
+    '|Només descripció',
+    'Només títol|',
+    '|',
+    'Tall R1|Servei alternatiu per carretera',
+    'Afectació L2|Desviament per obres',
+    '|Altra descripció sense títol'
+  ], 'seenKeys suppresses exact cross-source, within-feed, and empty-field duplicates while keeping distinct descriptions');
+  assert.equal(dedupApp._lastDisruptions[0].affectedCities, 'Rodalies', 'railAlert entry wins over duplicate /api/disruptions item');
+  assert.equal((container.innerHTML.match(/Obres entre Mataró i Arenys/g) || []).length, 1);
+  assert.equal((container.innerHTML.match(/Desviament per obres/g) || []).length, 1);
+  assert.ok(container.innerHTML.includes('Servei alternatiu per carretera'));
+  assert.ok(container.innerHTML.includes('Altra descripció sense títol'));
 }
 
 // ============================================================================

@@ -2294,7 +2294,7 @@ class ObservatoriApp {
       const pctHeight = hasSamples ? Math.max(6, Math.min(100, Math.round((Math.abs(dVal) / safeMax) * 100))) : 6;
       const tone = !hasSamples ? 'none' : (dVal >= 3.5 ? 'bad' : (dVal >= 1.5 ? 'mid' : 'good'));
       const delayLabel = hasSamples ? this.formatSignedDelay(dVal, 'm') : '-';
-      const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: dVal ?? 0, pct: h.latePercentage, n: h.sampleCount });
+      const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: this.formatSignedDelay(dVal), pct: h.latePercentage, n: h.sampleCount });
       return `
         <div class="hourly-bar-col" title="${this.esc(tooltip)}">
           <div class="hourly-bar-track">
@@ -2431,8 +2431,8 @@ class ObservatoriApp {
       }
       const d = Number(h.avgDelay) || 0;
       const tone = d > on ? 'bad' : d > 2 ? 'mid' : 'good';
-      const tip = this.t('dades.railHourTip', { win: h.timeWindow, d, pct: h.latePercentage ?? 0, n: h.visitCount });
-      cols.push(`<div class="hourly-bar-col" title="${this.esc(tip)}"><div class="hourly-bar-track"><span class="hourly-bar-val">${d > 0 ? '+' : ''}${d}m</span><div class="hourly-bar-fill op-fill-${tone}" data-bar-h="${Math.round(Math.max(6, (Math.abs(d) / max) * 100))}"></div></div><span class="hourly-bar-label">${label}</span></div>`);
+      const tip = this.t('dades.railHourTip', { win: h.timeWindow, d: this.formatSignedDelay(d), pct: h.latePercentage ?? 0, n: h.visitCount });
+      cols.push(`<div class="hourly-bar-col" title="${this.esc(tip)}"><div class="hourly-bar-track"><span class="hourly-bar-val">${this.formatSignedDelay(d, 'm')}</span><div class="hourly-bar-fill op-fill-${tone}" data-bar-h="${Math.round(Math.max(6, (Math.abs(d) / max) * 100))}"></div></div><span class="hourly-bar-label">${label}</span></div>`);
     }
     const legend = [['good', this.t('ops.hourBandGood')], ['mid', this.t('ops.hourBandMid', { max: on })], ['bad', this.t('ops.hourBandBad', { max: on })]]
       .map(([tone, text]) => `<div class="hourly-legend-item"><span class="hourly-legend-dot op-fill-${tone}" aria-hidden="true"></span><span>${this.esc(text)}</span></div>`).join('');
@@ -2457,7 +2457,8 @@ class ObservatoriApp {
   // with their worst stations from the per-hour cells.
   railReportFor(op) {
     const st = op.agencyStats || {};
-    const stops = op.allStopDelays || [];
+    const onTimeMaxMins = op.onTimeMaxMins ?? 5;
+    const stops = (op.allStopDelays || []).map(x => ({ ...x, onTimeMaxMins: x.onTimeMaxMins ?? onTimeMaxMins }));
     const hourly = op.hourlyDelays || [];
     const total = hourly.reduce((n, h) => n + (h.visitCount || 0), 0);
     const minVisits = Math.max(20, total * 0.02);
@@ -2898,14 +2899,14 @@ class ObservatoriApp {
     const byDelay = (a, b) => (Number(b.avgDelay) || 0) - (Number(a.avgDelay) || 0);
     const tierByAgency = new Map([['mataro', 'measured']]);
     netOps.forEach(o => tierByAgency.set(o.agencyId, o.tier || 'measured'));
-    const railStops = netOps.flatMap(o => (o.allStopDelays || []).map(st => ({ ...st, tier: o.tier || 'measured' })));
+    const railStops = netOps.flatMap(o => (o.allStopDelays || []).map(st => ({ ...st, tier: o.tier || 'measured', onTimeMaxMins: st.onTimeMaxMins ?? o.onTimeMaxMins ?? 3 })));
     const busAllStops = ((report.allStopDelays && report.allStopDelays.length > 0)
       ? report.allStopDelays
-      : (report.rankingWorstStops || [])).map(st => ({ ...st, agencyId: st.agencyId || 'mataro', tier: 'measured' }));
+      : (report.rankingWorstStops || [])).map(st => ({ ...st, agencyId: st.agencyId || 'mataro', tier: 'measured', onTimeMaxMins: st.onTimeMaxMins ?? report.railOp?.onTimeMaxMins ?? 3 }));
     const allStopsSource = netOps.length ? [...busAllStops, ...railStops].sort(byDelay) : busAllStops;
     const busBottlenecks = ((report.rankingWorstStops && report.rankingWorstStops.length > 0)
       ? report.rankingWorstStops
-      : busAllStops.filter(st => st.isBottleneck)).map(st => ({ ...st, agencyId: st.agencyId || 'mataro', tier: 'measured' }));
+      : busAllStops.filter(st => st.isBottleneck)).map(st => ({ ...st, agencyId: st.agencyId || 'mataro', tier: 'measured', onTimeMaxMins: st.onTimeMaxMins ?? report.railOp?.onTimeMaxMins ?? 3 }));
     const bottlenecksSource = netOps.length ? [...busBottlenecks, ...railStops.filter(st => st.isBottleneck)].sort(byDelay) : busBottlenecks;
 
     const minVisitThreshold = this.currentHours >= 168 ? 25 : 10;
@@ -3788,12 +3789,8 @@ class ObservatoriApp {
     </section>`;
   }
 
-  _renderDrilldownMetricCells(bucket, { avgFontWeight = '600' } = {}) {
-    const avgColor = bucket.avgDelay >= 5
-      ? 'var(--accent-danger)'
-      : bucket.avgDelay >= 3
-        ? 'var(--accent-warning)'
-        : 'var(--text-primary)';
+  _renderDrilldownMetricCells(bucket, { avgFontWeight = '600', onTimeMaxMins = 3 } = {}) {
+    const avgColor = this.delayColor(bucket.avgDelay, onTimeMaxMins);
     return `
       <td>${bucket.sampleCount}${bucket.sampleCount > 0 && bucket.sampleCount < 5 ? ' *' : ''}</td>
       <td style="font-weight:${avgFontWeight}; color:${avgColor};">
@@ -3849,6 +3846,7 @@ class ObservatoriApp {
     const visibleHours = this._heatmapVisibleHours || Array.from({ length: 24 }, (_, i) => i);
     const selH = this._activeDrilldownHour;
     const selectedBucket = selH !== null ? stop.hourly?.[selH] : null;
+    const onTimeMaxMins = stop.onTimeMaxMins ?? this.railOpInScope()?.onTimeMaxMins ?? 3;
     const agency = stop.agencyId || 'mataro';
     const rawCode = String(stop.lineCode || '').trim();
     const mataroMatch = agency === 'mataro' ? /^L([1-8])$/i.exec(rawCode) : null;
@@ -3880,7 +3878,7 @@ class ObservatoriApp {
           </div>
           <div class="drilldown-kpi">
             <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalAvgDelay'))}</span>
-            <strong class="drilldown-kpi-val ${selectedBucket.avgDelay >= 5 ? 'severe' : selectedBucket.avgDelay >= 3 ? 'warning' : 'ok'}">
+            <strong class="drilldown-kpi-val" style="color:${this.delayColor(selectedBucket.sampleCount ? selectedBucket.avgDelay : null, onTimeMaxMins)};">
               ${selectedBucket.sampleCount ? this.formatSignedDelay(selectedBucket.avgDelay) : this.esc(this.t('dades.dhNoData'))}
             </strong>
           </div>
@@ -3934,7 +3932,7 @@ class ObservatoriApp {
                     ariaPressed: isSelected,
                     label: `${b.hour}:00${isSelected ? ' •' : ''}`
                   })}</th>
-                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: isSelected ? '800' : '600' })}
+                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: isSelected ? '800' : '600', onTimeMaxMins })}
                 </tr>
               `;
             }).join('')}
@@ -3949,8 +3947,8 @@ class ObservatoriApp {
       title: stop.stopName,
       subtitleHtml: this.t('dades.modalStopSub', {
         count: this.esc(stop.arrivalCount),
-        avg: this.esc(stop.avgDelay),
-        max: this.esc(stop.maxDelay || 0)
+        avg: this.esc(this.formatSignedDelay(stop.avgDelay)),
+        max: this.esc(this.formatSignedDelay(stop.maxDelay))
       }),
       bodyHtml
     });
@@ -3964,6 +3962,7 @@ class ObservatoriApp {
       .sort((a, b) => (b.bucket.avgDelay || 0) - (a.bucket.avgDelay || 0));
 
     const padH = String(h).padStart(2, '0');
+    const scopeOnTimeMaxMins = this.railOpInScope()?.onTimeMaxMins ?? 3;
     const bodyHtml = `
       <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.4rem;">
         ${this.esc(this.t('dades.modalClickStopHint'))}
@@ -4001,7 +4000,7 @@ class ObservatoriApp {
                 <tr>
                   <td style="font-weight:700; color:var(--text-muted); text-align:center;">${idx + 1}</td>
                   <th scope="row">${stopBtn}</th>
-                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: '700' })}
+                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: '700', onTimeMaxMins: s.onTimeMaxMins ?? scopeOnTimeMaxMins })}
                 </tr>
               `;
             }).join('')}

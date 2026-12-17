@@ -313,6 +313,48 @@
     applyNerdMode('on');
   }
 
+  function createOverlayCoordinator() {
+    const overlays = new Map();
+
+    return Object.freeze({
+      register(id, controller) {
+        if (!id || !controller || typeof controller.isOpen !== 'function' || typeof controller.close !== 'function') {
+          return () => {};
+        }
+        overlays.set(id, controller);
+        return () => {
+          if (overlays.get(id) === controller) overlays.delete(id);
+        };
+      },
+
+      unregister(id) {
+        if (!id) return;
+        overlays.delete(id);
+      },
+
+      dismissAll(exceptId = null) {
+        for (const [id, ctrl] of overlays.entries()) {
+          if (exceptId && id === exceptId) continue;
+          try {
+            if (ctrl.isOpen()) ctrl.close();
+          } catch { /* ignore overlay close errors */ }
+        }
+      },
+
+      hasOpen(exceptId = null) {
+        for (const [id, ctrl] of overlays.entries()) {
+          if (exceptId && id === exceptId) continue;
+          try {
+            if (ctrl.isOpen()) return true;
+          } catch { /* ignore */ }
+        }
+        return false;
+      }
+    });
+  }
+
+  const OverlayCoordinator = createOverlayCoordinator();
+
   function initHeaderSettingsMenu() {
     const doc = global.document;
     if (!doc || typeof doc.getElementById !== 'function') return;
@@ -327,8 +369,25 @@
       btn.setAttribute('aria-expanded', 'false');
     };
     const open = () => {
+      OverlayCoordinator.dismissAll('header-settings');
       menu.hidden = false;
       btn.setAttribute('aria-expanded', 'true');
+    };
+
+    OverlayCoordinator.register('header-settings', {
+      isOpen: () => !menu.hidden,
+      close
+    });
+
+    let pointerInside = false;
+    const markPointerInside = () => {
+      pointerInside = true;
+      const clear = () => { pointerInside = false; };
+      if (typeof global.requestAnimationFrame === 'function') {
+        global.requestAnimationFrame(clear);
+      } else {
+        setTimeout(clear, 0);
+      }
     };
 
     btn.addEventListener('click', (e) => {
@@ -336,7 +395,24 @@
       if (menu.hidden) open();
       else close();
     });
+    menu.addEventListener('pointerdown', markPointerInside);
+    menu.addEventListener('mousedown', markPointerInside);
     menu.addEventListener('click', (e) => e.stopPropagation());
+    wrap.addEventListener?.('focusout', (e) => {
+      if (menu.hidden) return;
+      const next = e?.relatedTarget;
+      if (next && typeof wrap.contains === 'function') {
+        if (!wrap.contains(next)) close();
+        return;
+      }
+      Promise.resolve().then(() => {
+        if (menu.hidden || pointerInside) return;
+        const active = doc.activeElement;
+        if (!active || (typeof wrap.contains === 'function' && !wrap.contains(active))) {
+          close();
+        }
+      });
+    });
     doc.addEventListener('click', (e) => {
       if (!menu.hidden && typeof wrap.contains === 'function' && !wrap.contains(e.target)) {
         close();
@@ -344,6 +420,9 @@
     });
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !menu.hidden) {
+        if (e.defaultPrevented) return;
+        e.preventDefault?.();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
         close();
         btn.focus?.();
       }
@@ -737,6 +816,12 @@
 
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
+        const target = e.target;
+        if (target && typeof target.getAttribute === 'function'
+            && target.getAttribute('role') === 'combobox'
+            && target.getAttribute('aria-expanded') === 'true') {
+          return;
+        }
         e.preventDefault();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
         if (typeof top.onClose === 'function') {
@@ -777,10 +862,10 @@
       const doc = getDoc();
       if (!doc || typeof doc.addEventListener !== 'function') return;
       if (stack.length > 0 && !keydownAttached) {
-        doc.addEventListener('keydown', onKeyDown);
+        doc.addEventListener('keydown', onKeyDown, true);
         keydownAttached = true;
       } else if (stack.length === 0 && keydownAttached) {
-        doc.removeEventListener('keydown', onKeyDown);
+        doc.removeEventListener?.('keydown', onKeyDown, true);
         keydownAttached = false;
       }
     };
@@ -796,6 +881,7 @@
     const api = {
       open(backdrop, options = {}) {
         if (!backdrop) return;
+        OverlayCoordinator.dismissAll();
         const doc = getDoc();
         const activeClass = options.activeClass || 'active';
         const existingIdx = stack.findIndex(item => item.backdrop === backdrop);
@@ -811,9 +897,11 @@
           entry.seq = seq;
         } else {
           const activeEl = doc?.activeElement || null;
+          const triggerEl = options.trigger
+            || ((activeEl && activeEl !== doc?.body && activeEl !== doc?.documentElement) ? activeEl : null);
           entry = {
             backdrop,
-            trigger: (activeEl && activeEl !== doc?.body && activeEl !== doc?.documentElement) ? activeEl : null,
+            trigger: triggerEl,
             initialFocus: options.initialFocus || null,
             onClose: typeof options.onClose === 'function' ? options.onClose : null,
             fallbackFocus: options.fallbackFocus || null,
@@ -955,7 +1043,9 @@
     syncMotionToggleButtons,
     announceStatus,
     syncStickyHeaderOffset,
+    OverlayCoordinator,
     ModalFocusManager,
+    initHeaderSettingsMenu,
     parseCoord,
     pickCoord,
     parseCoordPair,

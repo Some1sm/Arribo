@@ -169,8 +169,9 @@ function createHarness({ desktop = true } = {}) {
           await fn(evt);
         }
       },
-      focus() {
+      focus(opts) {
         this.focusCount++;
+        this.lastFocusOpts = opts || null;
         activeElement = this;
       },
       contains(target) {
@@ -193,6 +194,8 @@ function createHarness({ desktop = true } = {}) {
   const heroInput = makeEl('landing-hero-search-input');
   heroCard.append(heroInput);
   const discoverySheet = makeEl('landing-discovery-sheet', ['landing-discovery-sheet']);
+  const expandMapBtn = makeEl('btn-landing-expand-map', ['landing-sheet-expand-map-btn']);
+  discoverySheet.append(expandMapBtn);
   const sheetBtn = makeEl('sheet-btn');
   discoverySheet.append(sheetBtn);
   const footer = makeEl('', ['app-footer']);
@@ -206,6 +209,8 @@ function createHarness({ desktop = true } = {}) {
     ['view-landing', landingView],
     ['view-active-line', activeLineView],
     ['landing-discovery-sheet', discoverySheet],
+    ['btn-landing-expand-map', expandMapBtn],
+    ['landing-hero-search-input', heroInput],
     ['network-map-fullscreen', fullscreenBtn],
   ]);
   const bySelector = new Map([
@@ -232,8 +237,11 @@ function createHarness({ desktop = true } = {}) {
     },
   };
 
+  const scrollCalls = [];
   const win = {
     ArriboI18n: { t: (k) => k },
+    addEventListener() {},
+    scrollTo(opts) { scrollCalls.push(opts); },
     matchMedia(query) {
       assert.equal(query, '(min-width: 960px)');
       return {
@@ -262,7 +270,10 @@ function createHarness({ desktop = true } = {}) {
       pauseNetworkMap() {}
       ${extractMethod(appJs, '\n  showActiveLineView() {')}
       ${extractMethod(appJs, '\n  setLandingForegroundInert(')}
+      ${extractMethod(appJs, '\n  _preferredScrollBehavior(')}
+      ${extractMethod(appJs, '\n  scrollToLandingTop(')}
       ${extractMethod(appJs, '\n  setupNetworkMapFullscreen() {')}
+      ${extractMethod(appJs, '\n  setupLandingMapCollapse() {')}
     }
     new HarnessApp();
   `;
@@ -283,12 +294,15 @@ function createHarness({ desktop = true } = {}) {
     app,
     body,
     doc,
+    byId,
     heroCard,
     heroInput,
     discoverySheet,
+    expandMapBtn,
     footer,
     frame,
     fullscreenBtn,
+    scrollCalls,
     setDesktop(next) {
       isDesktop = next;
       for (const fn of mqListeners) fn({ matches: next });
@@ -436,6 +450,335 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   assert.ok(/height:\s*clamp\(/.test(rule(mobile, 'body.is-landing-view .landing-map-window') || ''), 'mobile .landing-map-window defines open map window');
   assert.ok(/repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(rule(mobile, 'body.is-landing-view .landing-lines-grid') || ''), 'mobile .landing-lines-grid uses 2-column grid');
   ok('mobile CSS (< 960px) defines floating map, open map window, and 2-column line grid');
+
+  // Verify #btn-landing-expand-map relocates focus before hiding when removing is-map-collapsed
+  h.body.classList.add('is-landing-view', 'is-map-collapsed');
+  h.expandMapBtn.focus();
+  assert.equal(h.doc.activeElement, h.expandMapBtn, 'precondition: #btn-landing-expand-map holds focus');
+  await h.expandMapBtn.dispatch('click');
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'clicking #btn-landing-expand-map removes is-map-collapsed');
+  assert.equal(h.doc.activeElement, h.fullscreenBtn, 'focused #btn-landing-expand-map relocates focus to #network-map-fullscreen');
+  assert.equal(h.fullscreenBtn.lastFocusOpts?.preventScroll, true, 'focus relocation uses preventScroll: true');
+  assert.equal(h.scrollCalls[h.scrollCalls.length - 1]?.top, 0, 'smooth scrollTo top stays intact');
+  assert.equal(h.scrollCalls[h.scrollCalls.length - 1]?.behavior, 'smooth', 'smooth scrollTo behavior stays intact');
+
+  // Fallback to #landing-hero-search-input when #network-map-fullscreen is missing or not focusable
+  h.body.classList.add('is-map-collapsed');
+  h.fullscreenBtn.disabled = true;
+  h.expandMapBtn.focus();
+  await h.expandMapBtn.dispatch('click');
+  assert.equal(h.doc.activeElement, h.heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is disabled');
+  h.fullscreenBtn.disabled = false;
+
+  h.body.classList.add('is-map-collapsed');
+  h.byId.delete('network-map-fullscreen');
+  h.expandMapBtn.focus();
+  await h.expandMapBtn.dispatch('click');
+  assert.equal(h.doc.activeElement, h.heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is missing');
+  h.byId.set('network-map-fullscreen', h.fullscreenBtn);
+
+  // Do not steal focus when #btn-landing-expand-map did not hold focus
+  h.body.classList.add('is-map-collapsed');
+  h.doc.activeElement = h.footer;
+  await h.expandMapBtn.dispatch('click');
+  assert.equal(h.doc.activeElement, h.footer, 'clicking #btn-landing-expand-map without focus does not steal focus');
+  ok('#btn-landing-expand-map relocates focus to #network-map-fullscreen with #landing-hero-search-input fallback');
+
+
+  // 4. Explore Map Escape ordering (Filter modal & Settings popover) and showActiveLineView Filter cleanup
+  {
+    const utilsJs = read('public/js/utils.js');
+    let activeEl = null;
+    const docListeners = new Map();
+
+    function makeNode(tag, id = '', classes = []) {
+      const attrs = new Map();
+      const nodeListeners = new Map();
+      const children = [];
+      const node = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: classes.join(' '),
+        classList: makeClassList(classes),
+        dataset: {},
+        title: '',
+        inert: false,
+        hidden: false,
+        disabled: false,
+        isConnected: true,
+        parentElement: null,
+        children,
+        focusCount: 0,
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        hasAttribute(k) { return attrs.has(k); },
+        removeAttribute(k) { attrs.delete(k); },
+        addEventListener(type, fn) {
+          if (!nodeListeners.has(type)) nodeListeners.set(type, []);
+          nodeListeners.get(type).push(fn);
+        },
+        async dispatch(type, evt = {}) {
+          const event = {
+            type,
+            target: node,
+            defaultPrevented: false,
+            stopped: false,
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() { this.stopped = true; },
+            ...evt,
+          };
+          for (const fn of [...(nodeListeners.get(type) || [])]) {
+            await fn(event);
+          }
+          return event;
+        },
+        focus() {
+          this.focusCount++;
+          activeEl = this;
+        },
+        contains(target) {
+          if (target === this) return true;
+          return children.some((c) => c.contains(target));
+        },
+        appendChild(child) {
+          child.parentElement = this;
+          children.push(child);
+          return child;
+        },
+        hasChildNodes() { return children.length > 0; },
+        querySelectorAll() {
+          const out = [];
+          const walk = (n) => {
+            for (const c of n.children) {
+              if (!c.disabled && !c.hidden && (c.tagName === 'BUTTON' || c.tagName === 'INPUT')) out.push(c);
+              walk(c);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        querySelector(sel) {
+          if (sel.startsWith('#')) {
+            const targetId = sel.slice(1);
+            const find = (n) => {
+              for (const c of n.children) {
+                if (c.id === targetId) return c;
+                const hit = find(c);
+                if (hit) return hit;
+              }
+              return null;
+            };
+            return find(this);
+          }
+          return this.querySelectorAll(sel)[0] || null;
+        },
+        closest() { return null; },
+      };
+      return node;
+    }
+
+    const body = makeNode('BODY', 'body', ['is-landing-view']);
+    const header = makeNode('HEADER');
+    const settingsWrap = makeNode('DIV', 'header-settings-wrap');
+    const settingsBtn = makeNode('BUTTON', 'btn-header-settings');
+    settingsBtn.setAttribute('aria-expanded', 'false');
+    const settingsMenu = makeNode('DIV', 'header-settings-menu');
+    settingsMenu.hidden = true;
+    settingsWrap.appendChild(settingsBtn);
+    settingsWrap.appendChild(settingsMenu);
+    header.appendChild(settingsWrap);
+
+    const main = makeNode('MAIN', 'main-content', ['app-main']);
+    const landingView = makeNode('DIV', 'view-landing', ['page-view', 'active']);
+    const activeLineView = makeNode('DIV', 'view-active-line', ['page-view']);
+    const heroCard = makeNode('DIV', '', ['landing-hero-card']);
+    const discoverySheet = makeNode('DIV', 'landing-discovery-sheet', ['landing-discovery-sheet']);
+    const frame = makeNode('DIV', '', ['network-map-frame']);
+    const fullscreenBtn = makeNode('BUTTON', 'network-map-fullscreen', ['network-map-fullscreen-btn']);
+    fullscreenBtn.closest = (sel) => (sel === '.network-map-frame' ? frame : null);
+
+    const filterWrap = makeNode('DIV', 'network-map-filter-wrap');
+    const filterBtn = makeNode('BUTTON', 'network-map-filter-btn');
+    filterBtn.setAttribute('aria-expanded', 'false');
+    const filterCount = makeNode('SPAN', 'network-map-filter-count');
+    filterWrap.appendChild(filterBtn);
+    filterWrap.appendChild(filterCount);
+
+    landingView.appendChild(heroCard);
+    landingView.appendChild(discoverySheet);
+    landingView.appendChild(filterWrap);
+    landingView.appendChild(frame);
+    frame.appendChild(fullscreenBtn);
+    main.appendChild(landingView);
+    main.appendChild(activeLineView);
+
+    const filterModal = makeNode('DIV', 'network-map-filter-modal');
+    filterModal.hidden = true;
+    const filterBackdrop = makeNode('DIV', 'network-map-filter-backdrop');
+    filterBackdrop.hidden = true;
+    const filterMenu = makeNode('DIV', 'network-map-filter-menu');
+    filterMenu.hidden = true;
+    const filterReset = makeNode('BUTTON', 'network-map-filter-reset');
+    filterReset.hidden = true;
+    const filterClose = makeNode('BUTTON', 'network-map-filter-close');
+    const filterSearch = makeNode('INPUT', 'network-map-filter-search');
+    const modesEl = makeNode('DIV', 'network-map-filter-modes');
+    const opsEl = makeNode('DIV', 'network-map-filter-ops');
+    const linesEl = makeNode('DIV', 'network-map-filter-lines');
+    const modesSec = makeNode('DIV', 'network-map-filter-modes-section');
+    const opsSec = makeNode('DIV', 'network-map-filter-ops-section');
+    const linesSec = makeNode('DIV', 'network-map-filter-lines-section');
+    const emptyEl = makeNode('DIV', 'network-map-filter-empty');
+    filterMenu.appendChild(filterReset);
+    filterMenu.appendChild(filterClose);
+    filterMenu.appendChild(filterSearch);
+    modesSec.appendChild(modesEl);
+    opsSec.appendChild(opsEl);
+    linesSec.appendChild(linesEl);
+    filterMenu.appendChild(modesSec);
+    filterMenu.appendChild(opsSec);
+    filterMenu.appendChild(linesSec);
+    filterMenu.appendChild(emptyEl);
+    filterModal.appendChild(filterBackdrop);
+    filterModal.appendChild(filterMenu);
+
+    const footer = makeNode('FOOTER', '', ['app-footer']);
+    for (const el of [header, main, filterModal, footer]) {
+      body.appendChild(el);
+    }
+
+    const bySelector = new Map([
+      ['#view-landing .landing-hero-card', heroCard],
+      ['.landing-hero-card', heroCard],
+      ['.landing-discovery-sheet', discoverySheet],
+      ['.app-footer', footer],
+    ]);
+
+    const doc = {
+      body,
+      documentElement: makeNode('HTML'),
+      fullscreenEnabled: false,
+      fullscreenElement: null,
+      get activeElement() { return activeEl; },
+      set activeElement(v) { activeEl = v; },
+      createElement(tag) { return makeNode(tag); },
+      getElementById(id) { return body.querySelector(`#${id}`); },
+      querySelector(sel) { return bySelector.get(sel) || body.querySelector(sel); },
+      addEventListener(type, fn, capture = false) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push({ fn, capture: Boolean(capture) });
+      },
+      removeEventListener(type, fn, capture = false) {
+        const arr = docListeners.get(type);
+        if (!arr) return;
+        const idx = arr.findIndex((item) => item.fn === fn && item.capture === Boolean(capture));
+        if (idx !== -1) arr.splice(idx, 1);
+      },
+      dispatch(type, evt = {}) {
+        const event = {
+          type,
+          defaultPrevented: false,
+          stopped: false,
+          preventDefault() { this.defaultPrevented = true; },
+          stopPropagation() { this.stopped = true; },
+          ...evt,
+        };
+        const arr = [...(docListeners.get(type) || [])];
+        for (const item of arr.filter((x) => x.capture)) item.fn(event);
+        for (const item of arr.filter((x) => !x.capture)) item.fn(event);
+        return event;
+      },
+    };
+
+    const sandbox = {
+      window: null,
+      document: doc,
+      navigator: { onLine: true },
+      ArriboI18n: { t: (k) => k },
+      AbortController,
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+      requestAnimationFrame: (fn) => fn(),
+      cancelAnimationFrame() {},
+      setTimeout, clearTimeout, encodeURIComponent,
+      console, Map, Set, Array, Object, String, Number, Boolean, RegExp, Math, Date, JSON, Promise, Error, isNaN, parseInt, parseFloat,
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(utilsJs, sandbox, { filename: 'public/js/utils.js' });
+    vm.runInContext(`${appJs}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+
+    sandbox.TransitUtils.initHeaderSettingsMenu();
+    const app = Object.create(sandbox.__TransitApp.prototype);
+    app.networkMap = { map: { scrollWheelZoom: { enable() {}, disable() {} }, invalidateSize() {} } };
+    app.networkMapUserFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
+    app.ensureViewModeControlsExist = () => {};
+    app.pauseNetworkMap = () => {};
+    app.renderNetworkMapFilterBody = () => {};
+    app.saveNetworkMapFilter = () => {};
+    app.updateNetworkMapBadge = () => {};
+    app.setupNetworkMapFullscreen();
+    app.renderNetworkMapFilter();
+
+    // 4a. Enter Explore Map -> open Filter modal -> first Escape closes Filter only; second Escape exits Explore Map
+    await fullscreenBtn.dispatch('click');
+    assert.equal(body.classList.contains('is-map-explore'), true, 'entered Explore Map');
+
+    filterBtn.focus();
+    await filterBtn.dispatch('click');
+    assert.equal(filterMenu.hidden, false, 'Filter opens inside Explore Map');
+    assert.equal(doc.activeElement, filterSearch, 'focus moves into Filter search');
+
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(filterMenu.hidden, true, 'first Escape closes Filter modal');
+    assert.equal(body.classList.contains('network-map-filter-open'), false, 'first Escape removes body.network-map-filter-open');
+    assert.equal(body.classList.contains('is-map-explore'), true, 'first Escape keeps Explore Map active');
+    assert.equal(doc.activeElement, filterBtn, 'first Escape restores focus to #network-map-filter-btn, not #network-map-fullscreen');
+
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(body.classList.contains('is-map-explore'), false, 'second Escape exits Explore Map');
+    assert.equal(doc.activeElement, fullscreenBtn, 'second Escape restores focus to #network-map-fullscreen');
+
+    // 4b. Enter Explore Map -> open Settings -> first Escape closes Settings only; second Escape exits Explore Map
+    await fullscreenBtn.dispatch('click');
+    assert.equal(body.classList.contains('is-map-explore'), true, 're-entered Explore Map');
+
+    settingsBtn.focus();
+    await settingsBtn.dispatch('click');
+    assert.equal(settingsMenu.hidden, false, 'Settings opens inside Explore Map');
+
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(settingsMenu.hidden, true, 'first Escape closes Settings popover');
+    assert.equal(body.classList.contains('is-map-explore'), true, 'first Escape keeps Explore Map active when Settings closes');
+    assert.equal(doc.activeElement, settingsBtn, 'first Escape restores focus to #btn-header-settings');
+
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(body.classList.contains('is-map-explore'), false, 'second Escape exits Explore Map after Settings closed');
+    assert.equal(doc.activeElement, fullscreenBtn, 'second Escape restores focus to #network-map-fullscreen');
+
+    // 4c. showActiveLineView() while Filter modal is open (even inside Explore Map) closes Filter, clears scroll-lock & inert
+    await fullscreenBtn.dispatch('click');
+    await filterBtn.dispatch('click');
+    assert.equal(body.classList.contains('network-map-filter-open'), true, 'precondition: Filter scroll-lock active');
+    assert.equal(sandbox.TransitUtils.ModalFocusManager.isOpen(), true, 'precondition: ModalFocusManager open');
+
+    app.showActiveLineView();
+    assert.equal(filterModal.hidden, true, 'showActiveLineView hides #network-map-filter-modal');
+    assert.equal(filterMenu.hidden, true, 'showActiveLineView hides #network-map-filter-menu');
+    assert.equal(filterBackdrop.hidden, true, 'showActiveLineView hides #network-map-filter-backdrop');
+    assert.equal(body.classList.contains('network-map-filter-open'), false, 'showActiveLineView removes body.network-map-filter-open');
+    assert.equal(filterBtn.getAttribute('aria-expanded'), 'false', 'showActiveLineView resets filter aria-expanded');
+    assert.equal(sandbox.TransitUtils.ModalFocusManager.isOpen(), false, 'showActiveLineView releases ModalFocusManager');
+    assert.equal(header.inert, false, 'showActiveLineView restores header inert');
+    assert.equal(main.inert, false, 'showActiveLineView restores main inert');
+    assert.equal(footer.inert, false, 'showActiveLineView restores footer inert even when leaving Explore Map + Filter');
+    assert.equal(heroCard.inert, false, 'showActiveLineView restores heroCard inert');
+    assert.equal(discoverySheet.inert, false, 'showActiveLineView restores discoverySheet inert');
+    ok('Explore Map Escape ordering (Filter & Settings) and showActiveLineView Filter cleanup verified');
+  }
 
   console.log('🎉 ALL DESKTOP & MOBILE LANDING MAP OVERLAY ASSERTIONS PASSED!');
 })().catch((err) => {
