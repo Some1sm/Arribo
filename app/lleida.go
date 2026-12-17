@@ -425,20 +425,22 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 			hasLive = true
 		}
 	}
-	if !hasLive {
+	if len(matching) == 0 || (!hasLive && !interurban) {
 		return nil
 	}
 	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
 	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(movLleidaAgencyID); err == nil && tt != nil {
-		dirInt := -1
-		if direction == "0" {
-			dirInt = 0
-		} else if direction == "1" {
-			dirInt = 1
-		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
-			gtfsDeps = list
+	if hasLive && !interurban {
+		if tt, err := sharedRailTT.get(movLleidaAgencyID); err == nil && tt != nil {
+			dirInt := -1
+			if direction == "0" {
+				dirInt = 0
+			} else if direction == "1" {
+				dirInt = 1
+			}
+			if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
+				gtfsDeps = list
+			}
 		}
 	}
 	deps := make([]any, 0, len(matching))

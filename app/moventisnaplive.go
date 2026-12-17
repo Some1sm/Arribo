@@ -407,20 +407,22 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			hasLive = true
 		}
 	}
-	if !hasLive {
+	if len(matching) == 0 || (!hasLive && agencyID != movVallesAgencyID) {
 		return nil
 	}
 	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
 	var gtfsDeps []railDeparture
-	if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
-		dirInt := -1
-		if direction == "0" {
-			dirInt = 0
-		} else if direction == "1" {
-			dirInt = 1
-		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
-			gtfsDeps = list
+	if hasLive && agencyID != movVallesAgencyID {
+		if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
+			dirInt := -1
+			if direction == "0" {
+				dirInt = 0
+			} else if direction == "1" {
+				dirInt = 1
+			}
+			if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
+				gtfsDeps = list
+			}
 		}
 	}
 	deps := make([]any, 0, len(matching))

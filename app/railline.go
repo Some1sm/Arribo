@@ -456,6 +456,31 @@ func busDelayLabelAny(delayMins any) (status, badge string) {
 	return busDelayLabel(jsNumber(delayMins))
 }
 
+// findNearestProfileStop returns the stop in prof closest to stop within maxKm.
+func findNearestProfileStop(prof *rtLineProfile, stop rtLineStop, maxKm float64) (rtLineStop, bool) {
+	if prof == nil || (stop.Lat == 0 && stop.Lon == 0) {
+		return rtLineStop{}, false
+	}
+	var best rtLineStop
+	bestDist := maxKm + 1
+	for _, d := range prof.Directions {
+		for _, st := range d.Stops {
+			if st.ID == "" || (st.Lat == 0 && st.Lon == 0) {
+				continue
+			}
+			dist := haversineKm(stop.Lat, stop.Lon, st.Lat, st.Lon)
+			if dist <= maxKm && dist < bestDist {
+				bestDist = dist
+				best = st
+			}
+		}
+	}
+	if best.ID == "" {
+		return rtLineStop{}, false
+	}
+	return best, true
+}
+
 // railDepartures serves /api/line/<agency>:<code>/stop/:stopId/departures:
 // the timetable's next departures from the worker, with live delays added
 // here from the pollers' snapshot.
@@ -562,6 +587,31 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			res.json(O("success", true, "data", live))
 			return
 		}
+	}
+	if info.ID == movVallesAgencyID || (info.ID == movLleidaAgencyID && isLleidaInterurbanCode(code)) {
+		// No local SQLite timetable exists for moventis_valles or Lleida interurban
+		// lines (NAP 1579 only covers urban Lleida). Fall back to a matched
+		// gencat_bus stop departure query when available, or return an empty HTTP
+		// 200 payload with operator attribution instead of failing with HTTP 500.
+		if prof := op.Profiles[code]; prof != nil && (s.historyQueryFn != nil || s.bridge != nil) {
+			if gbCode, gbProf, found := findGencatBusScheduleMatch(code, prof); found {
+				if gbStop, ok := findNearestProfileStop(gbProf, stop, 0.5); ok {
+					if data, err := s.historyQuery(reqCtx, "getRailDepartures", O("agencyId", gencatBusAgencyID, "code", gbCode, "stopId", gbStop.ID, "direction", ""), 8000); err == nil {
+						sched, _ := field(data, "departures").([]any)
+						platforms, _ := field(data, "platforms").(*Obj)
+						usual, _ := field(data, "usualPlatforms").(*Obj)
+						out := railDeparturesResponse(info, stop, sched, nil, platforms, usual, now)
+						if deps, _ := out.Get("departures").([]any); len(deps) > 0 {
+							out.Set("attribution", gencatBusAttribution)
+						}
+						res.json(O("success", true, "data", out))
+						return
+					}
+				}
+			}
+		}
+		res.json(O("success", true, "data", railDeparturesResponse(info, stop, nil, nil, nil, nil, now)))
+		return
 	}
 	data, err := s.historyQuery(reqCtx, "getRailDepartures", O("agencyId", info.ID, "code", code, "stopId", stopID, "direction", direction), 8000)
 	if err != nil {

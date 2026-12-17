@@ -239,18 +239,33 @@ func recordDedicatedBus(idx map[string][][2]float64, agencyID, code string, prof
 		return
 	}
 	idx[norm] = append(idx[norm], pts...)
+	if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
+		idx[alias] = append(idx[alias], pts...)
+	}
 }
 
 // isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
-// registered dedicated bus line with the same normalized rider display code.
+// registered dedicated bus line with the same normalized rider display code
+// (or a mapped alias in gencatBusScheduleAliases).
 // To prevent neighboring-town shadowing (e.g. Vila-seca L11/L33 vs Reus ~6 km
 // away, or El Vendrell L1/L2 vs Calafell), it requires either at least two
 // representative sample points within 2.0 km or a stop-level overlap within
 // 0.5 km.
 func isGencatBusDuplicate(displayCode string, prof *rtLineProfile, dedicated map[string][][2]float64) bool {
 	norm := ambNormLine(displayCode)
-	pts, ok := dedicated[norm]
-	if !ok || len(pts) == 0 {
+	if norm == "" {
+		return false
+	}
+	var pts [][2]float64
+	if p := dedicated[norm]; len(p) > 0 {
+		pts = append(pts, p...)
+	}
+	if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
+		if p := dedicated[alias]; len(p) > 0 {
+			pts = append(pts, p...)
+		}
+	}
+	if len(pts) == 0 {
 		return false
 	}
 	candSamples := profileSamplePoints(prof)
@@ -292,7 +307,7 @@ func railCatalog() (lines []any, ops []any) {
 			prof, hasProfile := op.Profiles[r.Code]
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, prof, dedicatedBus) {
+			if info.ID == gencatBusAgencyID && (isGencatBusDuplicate(disp, prof, dedicatedBus) || (r.Code != disp && isGencatBusDuplicate(r.Code, prof, dedicatedBus))) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {

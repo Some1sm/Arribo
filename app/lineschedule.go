@@ -346,16 +346,21 @@ func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time
 	)
 }
 
-// gencatBusScheduleAliases maps normalized Moventis Maresme line codes to the
-// normalized route code published in the Generalitat interurban GTFS feed when
-// the two differ (e.g. C-15 -> 845, C-17 -> 847, C-19 -> 848, 805 -> "803 804 805",
-// 807 -> "807 c9").
+// gencatBusScheduleAliases maps normalized Moventis line codes (Maresme and
+// Lleida interurban) to the normalized route code published in the Generalitat
+// interurban GTFS feed when the two differ (e.g. C-15 -> 845, C-17 -> 847,
+// C-19 -> 848, 805 -> "803 804 805", 807 -> "807 c9", 120 -> l0425,
+// 121 -> l0271, 122 -> l0756, 401 -> l0755).
 var gencatBusScheduleAliases = map[string]string{
 	"c15": "845",
 	"c17": "847",
 	"c19": "848",
 	"805": "803 804 805",
 	"807": "807 c9",
+	"120": "l0425",
+	"121": "l0271",
+	"122": "l0756",
+	"401": "l0755",
 }
 
 // findGencatBusScheduleMatch locates the matching route & profile in gencat_bus
@@ -676,7 +681,9 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	ttAgency := info.ID
 	queryCode := route.Code
 	schedProf := prof
-	if ttAgency == movAgencyID || ttAgency == sagalesAgencyID {
+	if ttAgency == movAgencyID || ttAgency == sagalesAgencyID ||
+		ttAgency == movVallesAgencyID ||
+		(ttAgency == movLleidaAgencyID && isLleidaInterurbanCode(route.Code)) {
 		if gbCode, gbProf, found := findGencatBusScheduleMatch(route.Code, prof); found {
 			ttAgency = gencatBusAgencyID
 			queryCode = gbCode
