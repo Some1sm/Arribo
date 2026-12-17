@@ -519,30 +519,75 @@ async function run() {
     console.log('  ✓ controllerchange hides stale update button in secondary tabs and reloads accepting tab once');
   }
 
-  // 9. /fonts (public/js/sources.js) initializes TransitPwa on DOMContentLoaded
+  // 9. /fonts (public/js/sources.js) initializes TransitPwa and persists theme via TransitUtils
   {
-    let pwaInitCalls = 0;
-    const docListeners = new Map();
-    const sandbox = {
-      document: {
-        documentElement: { setAttribute() {}, getAttribute() { return 'dark'; } },
-        getElementById() { return null; },
-        addEventListener(type, fn) {
-          if (!docListeners.has(type)) docListeners.set(type, []);
-          docListeners.get(type).push(fn);
-        }
-      },
-      fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ operators: [], lines: [] }) }),
-      TransitPwa: { init() { pwaInitCalls++; } },
-      TransitUtils: { getSavedTheme: () => 'dark', esc: v => String(v ?? '') }
+    const utilsSrc = read('public/js/utils.js');
+    const storageMap = new Map([['arribo_theme', 'light']]);
+    const localStorageStub = {
+      getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+      setItem(k, v) { storageMap.set(k, String(v)); },
+      removeItem(k) { storageMap.delete(k); }
     };
-    sandbox.window = sandbox;
-    vm.createContext(sandbox);
-    vm.runInContext(sourcesSrc, sandbox, { filename: 'public/js/sources.js' });
 
-    for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
-    assert.equal(pwaInitCalls, 1, 'sources.js must call window.TransitPwa.init() on DOMContentLoaded');
-    console.log('  ✓ public/js/sources.js calls TransitPwa.init() on DOMContentLoaded');
+    const runFontsPage = () => {
+      let pwaInitCalls = 0;
+      let currentTheme = 'dark';
+      const docListeners = new Map();
+      const toggleListeners = [];
+      const toggleBtn = {
+        addEventListener(type, fn) {
+          if (type === 'click') toggleListeners.push(fn);
+        },
+        click() {
+          for (const fn of toggleListeners) fn();
+        }
+      };
+      const sandbox = {
+        console,
+        localStorage: localStorageStub,
+        matchMedia: () => ({ matches: false, addEventListener() {} }),
+        document: {
+          documentElement: {
+            setAttribute(name, value) { if (name === 'data-theme') currentTheme = value; },
+            getAttribute(name) { return name === 'data-theme' ? currentTheme : null; }
+          },
+          getElementById(id) { return id === 'btn-page-theme-toggle' ? toggleBtn : null; },
+          addEventListener(type, fn) {
+            if (!docListeners.has(type)) docListeners.set(type, []);
+            docListeners.get(type).push(fn);
+          }
+        },
+        fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ operators: [], lines: [] }) }),
+        TransitPwa: { init() { pwaInitCalls++; } }
+      };
+      sandbox.window = sandbox;
+      vm.createContext(sandbox);
+      vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+      vm.runInContext(sourcesSrc, sandbox, { filename: 'public/js/sources.js' });
+
+      for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
+      return {
+        getTheme: () => currentTheme,
+        getPwaInitCalls: () => pwaInitCalls,
+        clickToggle: () => toggleBtn.click()
+      };
+    };
+
+    const firstLoad = runFontsPage();
+    assert.equal(firstLoad.getPwaInitCalls(), 1, 'sources.js must call window.TransitPwa.init() on DOMContentLoaded');
+    assert.equal(firstLoad.getTheme(), 'light', 'sources.js must restore saved light theme from localStorage[arribo_theme] on DOMContentLoaded');
+
+    firstLoad.clickToggle();
+    assert.equal(firstLoad.getTheme(), 'dark', 'clicking #btn-page-theme-toggle must switch data-theme from light to dark');
+    assert.equal(storageMap.get('arribo_theme'), 'dark', 'clicking #btn-page-theme-toggle must persist dark theme to localStorage[arribo_theme]');
+
+    firstLoad.clickToggle();
+    assert.equal(firstLoad.getTheme(), 'light', 'clicking #btn-page-theme-toggle again must switch data-theme back to light');
+    assert.equal(storageMap.get('arribo_theme'), 'light', 'clicking #btn-page-theme-toggle again must persist light theme to localStorage[arribo_theme]');
+
+    const reload = runFontsPage();
+    assert.equal(reload.getTheme(), 'light', 'reloading /fonts must preserve the persisted light theme');
+    console.log('  ✓ public/js/sources.js calls TransitPwa.init() and restores/persists theme via TransitUtils');
   }
 
   console.log('🎉 ALL PWA LIFECYCLE TESTS PASSED!');
