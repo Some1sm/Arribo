@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -384,4 +387,333 @@ func TestWorkerExecuteDbOperationBranches(t *testing.T) {
 	if derefList(nil) != nil {
 		t.Fatalf("expected derefList(nil) == nil")
 	}
+}
+
+func TestMsgQueuePushLatestAndPopLocked(t *testing.T) {
+	t.Run("pushLatest rejects closed queue and drops superseded frames at max", func(t *testing.T) {
+		q := newMsgQueue[int]()
+		if !q.pushLatest(1, 2) || !q.pushLatest(2, 2) {
+			t.Fatal("expected first two pushLatest calls to succeed")
+		}
+		// Queue now has 2 items (== max); pushing 3 drops 1 and 2, keeping only 3.
+		if !q.pushLatest(3, 2) {
+			t.Fatal("expected third pushLatest to succeed after dropping older frames")
+		}
+		v, ok := q.pop()
+		if !ok || v != 3 {
+			t.Fatalf("expected latest frame 3, got ok=%v v=%d", ok, v)
+		}
+		q.close()
+		if q.pushLatest(4, 2) {
+			t.Fatal("expected pushLatest on closed queue to return false")
+		}
+		if _, ok := q.pop(); ok {
+			t.Fatal("expected closed empty queue pop to return false")
+		}
+	})
+
+	t.Run("popLocked releases large backing buffer when cap > 1024", func(t *testing.T) {
+		q := newMsgQueue[int]()
+		const n = 1100
+		for i := 0; i < n; i++ {
+			q.push(i)
+		}
+		for i := 0; i < n; i++ {
+			v, ok := q.pop()
+			if !ok || v != i {
+				t.Fatalf("pop %d: got ok=%v v=%d", i, ok, v)
+			}
+		}
+		q.mu.Lock()
+		itemsNil := q.items == nil
+		itemsCap := cap(q.items)
+		head := q.head
+		q.mu.Unlock()
+		if !itemsNil || itemsCap != 0 || head != 0 {
+			t.Fatalf("expected backing slice released (nil, cap=0, head=0), got nil=%v cap=%d head=%d", itemsNil, itemsCap, head)
+		}
+	})
+
+	t.Run("popLocked compacts slice when head >= 64 while preserving FIFO order", func(t *testing.T) {
+		q := newMsgQueue[int]()
+		const total = 100
+		for i := 0; i < total; i++ {
+			q.push(i)
+		}
+		// Popping 64 items makes head==64 and head*2 (128) >= len (100), triggering compaction.
+		for i := 0; i < 64; i++ {
+			v, ok := q.pop()
+			if !ok || v != i {
+				t.Fatalf("pop %d: got ok=%v v=%d", i, ok, v)
+			}
+		}
+		q.mu.Lock()
+		headAfterCompact := q.head
+		lenAfterCompact := len(q.items)
+		q.mu.Unlock()
+		if headAfterCompact != 0 || lenAfterCompact != total-64 {
+			t.Fatalf("expected compacted head=0 len=%d, got head=%d len=%d", total-64, headAfterCompact, lenAfterCompact)
+		}
+		for i := 64; i < total; i++ {
+			v, ok := q.pop()
+			if !ok || v != i {
+				t.Fatalf("post-compact pop %d: got ok=%v v=%d", i, ok, v)
+			}
+		}
+	})
+}
+
+func TestWorkerSendToMasterReportCacheUpdate(t *testing.T) {
+	var sent []serverMsg
+	k := newWorker(func(m serverMsg) { sent = append(sent, m) })
+	entry := newReportEntry(O("summary", O("totalVisits", 12.0)))
+	orig := O("timeframeHours", 24.0, "report", entry, "meta", O("tag", "v1"))
+
+	k.sendToMaster("REPORT_CACHE_UPDATE", orig)
+	if len(sent) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(sent))
+	}
+	m := sent[0]
+	if m.typ != "REPORT_CACHE_UPDATE" || m.report != entry {
+		t.Fatalf("expected report extracted into serverMsg.report, got typ=%q report=%v", m.typ, m.report)
+	}
+	payload, _ := m.payload.(*Obj)
+	if payload == nil || !payload.IsUndef("report") || payload.Num("timeframeHours") != 24.0 {
+		t.Fatalf("expected report stripped and timeframeHours preserved, got %s", toJSON(payload))
+	}
+	// Original object must remain untouched and cloned fields isolated.
+	if orig.Get("report") != entry {
+		t.Fatal("expected original payload report field untouched")
+	}
+	orig.ObjAt("meta").Set("tag", "mutated")
+	if payload.ObjAt("meta").Str("tag") != "v1" {
+		t.Fatalf("expected cloned meta.tag='v1', got %q", payload.ObjAt("meta").Str("tag"))
+	}
+}
+
+func TestWorkerPongPayloadObservationFallbacks(t *testing.T) {
+	k := newWorker(func(serverMsg) {})
+	now := float64(nowMs())
+
+	// Empty fleet -> lastObservationAt is nil.
+	k.w.mu.Lock()
+	emptyPong := k.pongPayload()
+	k.w.mu.Unlock()
+	if emptyPong.Get("lastObservationAt") != nil || emptyPong.Num("activeVehicles") != 0 {
+		t.Fatalf("expected nil lastObservationAt for empty fleet, got %s", toJSON(emptyPong))
+	}
+
+	// Inject vehicles directly into flight recorder cache to exercise all fallback branches:
+	// 1. observedAt, 2. timestamp fallback, 3. ISO recordedAt fallback, 4. invalid recordedAt.
+	isoTime := time.UnixMilli(int64(now) - 5_000).UTC().Format(time.RFC3339)
+	isoMs, ok := parseDateJS(isoTime)
+	if !ok {
+		t.Fatalf("failed to parse isoTime %q", isoTime)
+	}
+
+	k.w.mu.Lock()
+	k.w.fr.vehicles.Set("v-invalid", O("recordedAt", "not-a-date", "lastSeen", now))
+	pInvalid := k.pongPayload()
+	k.w.fr.vehicles.Clear()
+
+	k.w.fr.vehicles.Set("v-iso", O("recordedAt", isoTime, "lastSeen", now))
+	pISO := k.pongPayload()
+
+	tsVal := now - 2_000
+	k.w.fr.vehicles.Set("v-ts", O("timestamp", tsVal, "lastSeen", now))
+	pTS := k.pongPayload()
+
+	obsVal := now - 1_000
+	k.w.fr.vehicles.Set("v-obs", O("observedAt", obsVal, "timestamp", tsVal, "lastSeen", now))
+	pObs := k.pongPayload()
+	k.w.mu.Unlock()
+
+	if pInvalid.Get("lastObservationAt") != nil {
+		t.Fatalf("expected nil lastObservationAt for invalid recordedAt, got %v", pInvalid.Get("lastObservationAt"))
+	}
+	if pISO.Num("lastObservationAt") != float64(isoMs) {
+		t.Fatalf("expected ISO recordedAt %v, got %v", float64(isoMs), pISO.Get("lastObservationAt"))
+	}
+	if pTS.Num("lastObservationAt") != tsVal {
+		t.Fatalf("expected timestamp fallback %v, got %v", tsVal, pTS.Get("lastObservationAt"))
+	}
+	if pObs.Num("lastObservationAt") != obsVal || pObs.Num("activeVehicles") != 3 {
+		t.Fatalf("expected observedAt %v with 3 activeVehicles, got %v (%v)", obsVal, pObs.Get("lastObservationAt"), pObs.Get("activeVehicles"))
+	}
+}
+
+func TestWorkerHandleMasterMessageBranches(t *testing.T) {
+	t.Run("TRIGGER_POLL, GENERATE_REPORT, DB_REQUEST errors/cancel, and unknown type", func(t *testing.T) {
+		t.Setenv("REPORTS_DIR", t.TempDir())
+		loadTestMataroSchedules(t)
+		var outMsgs []serverMsg
+		k := newWorker(func(m serverMsg) { outMsgs = append(outMsgs, m) })
+		k.db = nil
+		k.daemon.db = nil
+
+		// Stub SIRI SOAP offline and prevent special-service probe from mutating globals.
+		prevProbe, prevSeen := specialLastProbe, specialLastSeen
+		specialLastProbe = float64(nowMs())
+		t.Cleanup(func() {
+			specialLastProbe = prevProbe
+			specialLastSeen = prevSeen
+		})
+		k.w.siri.soap = func(action, body string) (int, string, error) {
+			return 200, `<VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery>`, nil
+		}
+
+		// TRIGGER_POLL runs offline and emits FLEET_UPDATE.
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "TRIGGER_POLL"}, nil)
+		k.w.mu.Unlock()
+		foundFleet := false
+		for _, m := range outMsgs {
+			if m.typ == "FLEET_UPDATE" {
+				foundFleet = true
+			}
+		}
+		if !foundFleet {
+			t.Fatalf("expected FLEET_UPDATE from TRIGGER_POLL, got %+v", outMsgs)
+		}
+
+		// GENERATE_REPORT emits REPORT_GENERATED.
+		outMsgs = nil
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "GENERATE_REPORT"}, nil)
+		k.w.mu.Unlock()
+		foundReportGen := false
+		for _, m := range outMsgs {
+			if m.typ == "REPORT_GENERATED" {
+				foundReportGen = true
+			}
+		}
+		if !foundReportGen {
+			t.Fatalf("expected REPORT_GENERATED from GENERATE_REPORT, got %+v", outMsgs)
+		}
+
+		// DB_REQUEST with canceled context returns error response.
+		outMsgs = nil
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		replied := false
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "DB_REQUEST", requestID: 10, op: "getLineDelayStats", ctx: ctx}, &replied)
+		k.w.mu.Unlock()
+		if !replied || len(outMsgs) != 1 || outMsgs[0].ok || !strings.Contains(outMsgs[0].errMsg, "canceled") {
+			t.Fatalf("unexpected canceled DB_REQUEST response: replied=%v msgs=%+v", replied, outMsgs)
+		}
+
+		// DB_REQUEST with already-replied flag suppresses duplicate send.
+		outMsgs = nil
+		alreadyReplied := true
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "DB_REQUEST", requestID: 11, op: ""}, &alreadyReplied)
+		k.w.mu.Unlock()
+		if len(outMsgs) != 0 {
+			t.Fatalf("expected 0 messages when already replied, got %+v", outMsgs)
+		}
+
+		// DB_REQUEST executing unknown op returns error response.
+		outMsgs = nil
+		replied = false
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "DB_REQUEST", requestID: 12, op: "unknownOp"}, &replied)
+		k.w.mu.Unlock()
+		if !replied || len(outMsgs) != 1 || outMsgs[0].ok || !strings.Contains(outMsgs[0].errMsg, "Unknown DB operation") {
+			t.Fatalf("unexpected unknownOp DB_REQUEST response: %+v", outMsgs)
+		}
+
+		// DB_REQUEST whose error message is empty falls back to "Error".
+		outMsgs = nil
+		replied = false
+		k.w.siri.soap = func(action, body string) (int, string, error) {
+			return 200, "", errors.New("")
+		}
+		k.w.siri.lastError = nil
+		k.w.mu.Lock()
+		// Panic with empty string inside executeDbOperation -> err = errors.New("") -> fallback "Error".
+		prevDB := k.db
+		k.db = nil
+		k.w.mu.Unlock()
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "DB_REQUEST", requestID: 13, op: "getVehicleTrail", args: O("vehicleId", "2670")}, &replied)
+		k.db = prevDB
+		k.w.mu.Unlock()
+		if !replied || len(outMsgs) != 1 || outMsgs[0].ok {
+			t.Fatalf("expected error DB_RESPONSE on nil DB panic, got %+v", outMsgs)
+		}
+
+		// Unknown message type is handled safely without output.
+		outMsgs = nil
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "UNKNOWN_TYPE"}, nil)
+		k.w.mu.Unlock()
+		if len(outMsgs) != 0 {
+			t.Fatalf("expected 0 messages for unknown type, got %+v", outMsgs)
+		}
+	})
+
+	t.Run("SHUTDOWN runs store flush hooks and respects short handlerDrainTimeout", func(t *testing.T) {
+		k := newWorker(func(serverMsg) {})
+		k.db = nil
+		k.daemon.db = nil
+		k.railTT = &railTimetables{open: map[string]*rtTimetable{}, mod: map[string]time.Time{}}
+		var liveFlushed, busGapsFlushed atomic.Bool
+		k.stopLiveD = func() { liveFlushed.Store(true) }
+		k.stopBusG = func() { busGapsFlushed.Store(true) }
+		k.pollerStopTimeout = 10 * time.Millisecond
+		k.handlerDrainTimeout = 5 * time.Millisecond
+
+		// Simulate a stuck in-flight handler so handlerDrainTimeout fires deterministically.
+		k.handlerWG.Add(1)
+		t.Cleanup(func() { k.handlerWG.Done() })
+
+		start := time.Now()
+		k.w.mu.Lock()
+		k.handleMasterMessage(workerMsg{typ: "SHUTDOWN"}, nil)
+		k.w.mu.Unlock()
+		elapsed := time.Since(start)
+
+		if !liveFlushed.Load() || !busGapsFlushed.Load() {
+			t.Fatalf("expected stopLiveD=%v and stopBusG=%v both invoked", liveFlushed.Load(), busGapsFlushed.Load())
+		}
+		if elapsed > 200*time.Millisecond {
+			t.Fatalf("expected short handlerDrainTimeout (~5ms), took %v", elapsed)
+		}
+		select {
+		case <-k.exited:
+		default:
+			t.Fatal("expected k.exited closed after SHUTDOWN")
+		}
+	})
+}
+
+func TestWorkerBootFailureAndDbEdgeCases(t *testing.T) {
+	t.Run("boot exits cleanly when SQLite initialization fails", func(t *testing.T) {
+		tmp := t.TempDir()
+		blocker := filepath.Join(tmp, "not-a-dir")
+		if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		k := newWorker(func(serverMsg) {})
+		k.db.dbPath = filepath.Join(blocker, "history.db")
+
+		k.boot()
+
+		select {
+		case <-k.exited:
+		default:
+			t.Fatal("expected worker exited when db.init fails during boot")
+		}
+	})
+
+	t.Run("getGtfsFeedHealth with nil railTT and canceled context", func(t *testing.T) {
+		k := newWorker(func(serverMsg) {})
+		k.railTT = nil
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := execOpLocked(k, ctx, "getGtfsFeedHealth", O()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from getGtfsFeedHealth, got %v", err)
+		}
+	})
 }

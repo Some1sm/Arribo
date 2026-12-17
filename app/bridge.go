@@ -59,6 +59,22 @@ type WorkerBridge struct {
 	statusListeners []func()
 	outbox          *msgQueue[serverMsg]
 	consumeDone     chan struct{}
+
+	// Optional testability seams; nil preserves production defaults.
+	afterFunc    func(time.Duration, func()) *time.Timer
+	bootWorkerFn func(*Worker)
+}
+
+func (b *WorkerBridge) scheduleAfter(d time.Duration, fn func()) *time.Timer {
+	if b.afterFunc != nil {
+		return b.afterFunc(d, fn)
+	}
+	return time.AfterFunc(d, fn)
+}
+
+func restartBackoffMs(consecutiveRestarts float64) float64 {
+	exp := math.Max(0, consecutiveRestarts-1)
+	return math.Min(1000*math.Pow(2, exp), 15000)
 }
 
 func newWorkerBridge(s *World, reports *ReportCache) *WorkerBridge {
@@ -137,7 +153,11 @@ func (b *WorkerBridge) spawnWorker() {
 	b.lastHeartbeatAck = now
 	b.notifyStatusChange()
 	log.Printf("[WorkerBridge] 🚀 Spawned ingestion worker (PID: %d)", os.Getpid())
-	go k.boot()
+	if b.bootWorkerFn != nil {
+		b.bootWorkerFn(k)
+	} else {
+		go k.boot()
+	}
 	go func() {
 		<-k.exited
 		b.s.mu.Lock()
@@ -147,7 +167,7 @@ func (b *WorkerBridge) spawnWorker() {
 	if b.stabilityTimer != nil {
 		b.stabilityTimer.Stop()
 	}
-	b.stabilityTimer = time.AfterFunc(30*time.Second, func() {
+	b.stabilityTimer = b.scheduleAfter(30*time.Second, func() {
 		b.s.mu.Lock()
 		defer b.s.mu.Unlock()
 		b.mu.Lock()
@@ -340,10 +360,9 @@ func (b *WorkerBridge) scheduleRestart(reason string) {
 	if b.isShuttingDown || b.restartTimer != nil {
 		return
 	}
-	exp := math.Max(0, b.consecutiveRestarts-1)
-	delay := math.Min(1000*math.Pow(2, exp), 15000)
+	delay := restartBackoffMs(b.consecutiveRestarts)
 	log.Printf("[WorkerBridge] 🔄 Auto-restarting worker in %sms (attempt #%s, reason: %s)...", numToString(delay), numToString(b.restarts), reason)
-	b.restartTimer = time.AfterFunc(time.Duration(delay)*time.Millisecond, func() {
+	b.restartTimer = b.scheduleAfter(time.Duration(delay)*time.Millisecond, func() {
 		b.s.mu.Lock()
 		defer b.s.mu.Unlock()
 		b.restartTimer = nil
