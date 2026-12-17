@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v213';
+const CACHE_NAME = 'arribo-mataro-cache-v214';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.213';
+const VERSION = '9.4.214';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
