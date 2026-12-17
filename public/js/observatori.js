@@ -562,15 +562,35 @@ class ObservatoriApp {
       }
     });
     // Minimum losses at one spot: filters the loaded answer, no new request.
-    // Dragging redraws; letting go also refits the map to what is left.
+    // Dragging coalesces onto animation frames; letting go refits without a full redraw.
     const minInput = document.getElementById('gps-gaps-min');
     if (minInput) {
       minInput.addEventListener('input', () => {
         this.gpsGapMin = Number(minInput.value) || 1;
-        if (this._gpsGapData) this.renderGpsGaps(this._gpsGapData, { fit: false });
+        if (this._gpsGapMinRaf !== null && this._gpsGapMinRaf !== undefined) {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._gpsGapMinRaf);
+          this._gpsGapMinRaf = null;
+        }
+        if (!this._gpsGapData) return;
+        const run = () => {
+          this._gpsGapMinRaf = null;
+          if (this._gpsGapData) this.renderGpsGaps(this._gpsGapData, { fit: false });
+        };
+        this._gpsGapMinRaf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : (run(), null);
       });
       minInput.addEventListener('change', () => {
-        if (this._gpsGapData) this.renderGpsGaps(this._gpsGapData);
+        if (this._gpsGapMinRaf !== null && this._gpsGapMinRaf !== undefined) {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._gpsGapMinRaf);
+          this._gpsGapMinRaf = null;
+        }
+        this.gpsGapMin = Number(minInput.value) || 1;
+        if (!this._gpsGapData) return;
+        if (this._gpsGapAppliedMin !== this.gpsGapMin) {
+          this.renderGpsGaps(this._gpsGapData, { fit: false });
+        }
+        if (this.gpsGapMap && this.gpsGapCells && this.gpsGapCells.length) {
+          this.gpsGapMap.fitBounds(this.gpsGapCells.map(c => [c.lat, c.lon]), { padding: [30, 30], maxZoom: 16 });
+        }
       });
     }
     // The map and its tiles load only once the section is about to be seen.
@@ -712,7 +732,14 @@ class ObservatoriApp {
     // A click on the map background clears the selected hotspot.
     map.on('click', () => this.clearGpsGapSelection());
     this._gpsGapThemeObserver?.disconnect();
-    this._gpsGapThemeObserver = new MutationObserver(() => this.gpsGapTiles.setUrl(this.gpsGapTileUrl()));
+    this._gpsGapThemeObserver = new MutationObserver(() => {
+      this._gpsGapRingCache = null;
+      this.gpsGapTiles.setUrl(this.gpsGapTileUrl());
+      const sel = this.gpsGapSelected;
+      if (sel !== null && sel !== undefined && this.gpsGapMarkers?.[sel] && this.gpsGapCells?.[sel]) {
+        this.gpsGapMarkers[sel].setStyle(this.gpsGapMarkerStyle(this.gpsGapCells[sel], true));
+      }
+    });
     this._gpsGapThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.gpsGapMap = map;
     return map;
@@ -798,12 +825,24 @@ class ObservatoriApp {
    * from each line's route by the server). A click on the map background or
    * the detail's close button clears both.
    */
+  gpsGapRingColor() {
+    const key = document.documentElement.getAttribute('data-theme') || '';
+    if (!this._gpsGapRingCache || this._gpsGapRingCache.key !== key) {
+      this._gpsGapRingCache = {
+        key,
+        color: getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim()
+      };
+    }
+    return this._gpsGapRingCache.color;
+  }
+
   gpsGapMarkerStyle(c, selected) {
     const colour = c.recurrent ? '#f43f5e' : '#f59e0b';
-    const ring = getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim() || colour;
-    return selected
-      ? { color: ring, weight: 3, fillColor: colour, fillOpacity: 0.75 }
-      : { color: colour, weight: 2, fillColor: colour, fillOpacity: c.recurrent ? 0.5 : 0.28 };
+    if (!selected) {
+      return { color: colour, weight: 2, fillColor: colour, fillOpacity: c.recurrent ? 0.5 : 0.28 };
+    }
+    const ring = this.gpsGapRingColor() || colour;
+    return { color: ring, weight: 3, fillColor: colour, fillOpacity: 0.75 };
   }
 
   clearGpsGapSelection() {
@@ -1127,18 +1166,36 @@ class ObservatoriApp {
     const list = document.getElementById('gps-gaps-list');
     const empty = document.getElementById('gps-gaps-empty');
     const map = this.ensureGpsGapMap();
-    if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
-    this.gpsGapMarkers = [];
+    const isNewData = data !== this._gpsGapData;
+    if (isNewData && this._gpsGapMinRaf !== null && this._gpsGapMinRaf !== undefined) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._gpsGapMinRaf);
+      this._gpsGapMinRaf = null;
+    }
     this.clearGpsGapSelection();
-    this.gpsGapCells = [];
-    if (!summary || !list || !empty) return;
-    // The slider only refilters: the bus ranking does not depend on it.
-    if (forceBuses || data !== this._gpsGapData) this.renderGpsGapBuses(data);
+    if (!summary || !list || !empty) {
+      if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
+      this._gpsGapPool = null;
+      this._gpsGapAppliedMin = null;
+      this._gpsGapListCount = 0;
+      this.gpsGapMarkers = [];
+      this.gpsGapCells = [];
+      return;
+    }
+    // The slider only refilters: the bus ranking and controls do not depend on it.
+    if (forceBuses || isNewData) {
+      this.renderGpsGapBuses(data);
+      this.syncGpsGapControls(data);
+    }
     this._gpsGapData = data;
-    this.syncGpsGapControls(data);
     this.syncGpsGapMin(data && Array.isArray(data.cells) ? data.cells : []);
 
     if (!data) {
+      if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
+      this._gpsGapPool = null;
+      this._gpsGapAppliedMin = null;
+      this._gpsGapListCount = 0;
+      this.gpsGapMarkers = [];
+      this.gpsGapCells = [];
       summary.textContent = this.t('dades.gpsLoadError', { kept: '' });
       list.innerHTML = '';
       empty.textContent = this.t('dades.gpsNoDataShort');
@@ -1165,6 +1222,12 @@ class ObservatoriApp {
       ? `<button type="button" class="observatori-pill-btn active gps-bus-clear" data-gps-bus-clear aria-label="${this.esc(this.t('dades.gpsShowAllBusesAria'))}">${this.esc(this.t('dades.gpsBusChip', { id: data.vehicleId }))}</button> `
       : '';
     if (!t.mapped) {
+      if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
+      this._gpsGapPool = null;
+      this._gpsGapAppliedMin = null;
+      this._gpsGapListCount = 0;
+      this.gpsGapMarkers = [];
+      this.gpsGapCells = [];
       const onLineRaw = data.lineCode ? this.t('dades.gpsOnLine', { line: data.lineCode }) : '';
       summary.innerHTML = busChip + this.esc(this.t(isStopMode ? 'dades.gpsStopEmpty' : 'dades.gpsEmptySummary', { onLine: onLineRaw, period, left: leftTxt }));
       list.innerHTML = '';
@@ -1175,6 +1238,7 @@ class ObservatoriApp {
     empty.hidden = true;
 
     this.gpsGapCells = cells;
+    this._gpsGapAppliedMin = min;
     const recurrent = allCells.filter(c => c.recurrent).length;
     // One bus: "recurrent" needs two buses, so say where instead.
     const picked = (data.buses || []).find(b => b.vehicleId === data.vehicleId);
@@ -1217,35 +1281,93 @@ class ObservatoriApp {
         </button>
       </li>`).join('');
 
-    if (map) {
-      // Straight from where the signal went to where it came back: the bus
-      // drove the street in between with no GPS (skipped in per-stop mode).
-      const allIdx = new Map();
-      allCells.forEach((c, idx) => allIdx.set(c, idx));
-      const shown = new Set(cells.map(c => allIdx.get(c)));
-      if (!isStopMode) {
-        for (const g of (data.gaps || [])) {
-          if (min > 1 && !shown.has(g.cell)) continue;
-          if (g.lostLat === g.regainedLat && g.lostLon === g.regainedLon) continue;
-          L.polyline([[g.lostLat, g.lostLon], [g.regainedLat, g.regainedLon]], {
-            color: '#fbbf24', weight: 2.5, opacity: 0.7, dashArray: '4 6', interactive: false
-          }).addTo(this.gpsGapLayer);
+    const listCount = Math.min(cells.length, 8);
+    const listCountChanged = listCount !== this._gpsGapListCount;
+    this._gpsGapListCount = listCount;
+
+    if (map && this.gpsGapLayer) {
+      const isNewPool = !this._gpsGapPool || this._gpsGapPool.data !== data || this._gpsGapPool.map !== map || this._gpsGapPool.layer !== this.gpsGapLayer;
+      if (isNewPool) {
+        this.gpsGapLayer.clearLayers();
+        const entries = allCells.map((c) => {
+          const marker = L.circleMarker([c.lat, c.lon], {
+            radius: Math.min(26, 6 + 4 * Math.sqrt(c.count)),
+            ...this.gpsGapMarkerStyle(c, false)
+          });
+          marker.on('click', (e) => {
+            L.DomEvent.stopPropagation(e);
+            const idx = this.gpsGapCells ? this.gpsGapCells.indexOf(c) : -1;
+            if (idx >= 0) this.selectGpsGapCell(idx);
+          });
+          return { cell: c, marker, lines: [], visible: false };
+        });
+        const orphanLines = [];
+        // Straight from where the signal went to where it came back: the bus
+        // drove the street in between with no GPS (skipped in per-stop mode).
+        if (!isStopMode) {
+          for (const g of (data.gaps || [])) {
+            if (g.lostLat === g.regainedLat && g.lostLon === g.regainedLon) continue;
+            const line = L.polyline([[g.lostLat, g.lostLon], [g.regainedLat, g.regainedLon]], {
+              color: '#fbbf24', weight: 2.5, opacity: 0.7, dashArray: '4 6', interactive: false
+            });
+            if (Number.isInteger(g.cell) && g.cell >= 0 && g.cell < entries.length) {
+              entries[g.cell].lines.push(line);
+            } else {
+              orphanLines.push(line);
+            }
+          }
+        }
+        this._gpsGapPool = { data, map, layer: this.gpsGapLayer, entries, orphanLines, orphanVisible: false };
+      }
+
+      const pool = this._gpsGapPool;
+      let anyShown = false;
+      const showOrphans = min <= 1;
+      if (showOrphans !== pool.orphanVisible) {
+        for (const line of pool.orphanLines) {
+          if (showOrphans) this.gpsGapLayer.addLayer(line);
+          else this.gpsGapLayer.removeLayer(line);
+        }
+        if (showOrphans && pool.orphanLines.length) anyShown = true;
+        pool.orphanVisible = showOrphans;
+      }
+
+      const visibleEntries = [];
+      for (const entry of pool.entries) {
+        const shouldShow = min <= 1 || entry.cell.count >= min;
+        if (shouldShow) {
+          visibleEntries.push(entry);
+          if (!entry.visible) {
+            for (const line of entry.lines) this.gpsGapLayer.addLayer(line);
+            anyShown = true;
+          }
+        } else if (entry.visible) {
+          for (const line of entry.lines) this.gpsGapLayer.removeLayer(line);
+          this.gpsGapLayer.removeLayer(entry.marker);
+          entry.visible = false;
         }
       }
+
+      this.gpsGapMarkers = new Array(visibleEntries.length);
       // Smallest first, so the busiest points are drawn on top.
-      for (let i = cells.length - 1; i >= 0; i--) {
-        const c = cells[i];
-        this.gpsGapMarkers[i] = L.circleMarker([c.lat, c.lon], {
-          radius: Math.min(26, 6 + 4 * Math.sqrt(c.count)),
-          ...this.gpsGapMarkerStyle(c, false)
-        }).addTo(this.gpsGapLayer);
-        this.gpsGapMarkers[i].on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          this.selectGpsGapCell(i);
-        });
+      for (let i = visibleEntries.length - 1; i >= 0; i--) {
+        const entry = visibleEntries[i];
+        this.gpsGapMarkers[i] = entry.marker;
+        if (!entry.visible) {
+          this.gpsGapLayer.addLayer(entry.marker);
+          entry.visible = true;
+        }
       }
-      map.invalidateSize();
+      if (!isNewPool && anyShown) {
+        for (let i = visibleEntries.length - 1; i >= 0; i--) {
+          visibleEntries[i].marker.bringToFront();
+        }
+      }
+
+      if (isNewPool || fit || listCountChanged) map.invalidateSize();
       if (fit && cells.length) map.fitBounds(cells.map(c => [c.lat, c.lon]), { padding: [30, 30], maxZoom: 16 });
+    } else {
+      this.gpsGapMarkers = [];
     }
 
   }
