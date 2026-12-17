@@ -1,0 +1,267 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestTimesProvenanceHelpers(t *testing.T) {
+	// hasStoredTimes & classifyTimes
+	cases := []struct {
+		name string
+		row  *Obj
+		want string
+	}{
+		{"nil row", nil, provNone},
+		{"missing scheduledTime", O("actualTime", "10:05"), provNone},
+		{"empty actualTime", O("scheduledTime", "10:00", "actualTime", ""), provNone},
+		{"observed default", O("scheduledTime", "10:00", "actualTime", "10:02"), provObserved},
+		{"observed unknown source", O("scheduledTime", "10:00", "actualTime", "10:02", "timesSource", "siri"), provObserved},
+		{"derived live", O("scheduledTime", "10:00", "actualTime", "10:02", "timesSource", timesSourceDerivedLive), timesSourceDerivedLive},
+		{"derived backfill", O("scheduledTime", "10:00", "actualTime", "10:02", "timesSource", timesSourceDerivedBackfill), timesSourceDerivedBackfill},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyTimes(tc.row); got != tc.want {
+				t.Errorf("classifyTimes = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// countTimesProvenance & provCounts.toObj()
+	rows := []*Obj{
+		nil,
+		O("scheduledTime", "10:00", "actualTime", "10:01"),
+		O("scheduledTime", "10:00", "actualTime", "10:02", "timesSource", timesSourceDerivedLive),
+		O("scheduledTime", "10:00", "actualTime", "10:03", "timesSource", timesSourceDerivedBackfill),
+		O("scheduledTime", "10:00", "actualTime", "10:04", "timesSource", timesSourceDerivedBackfill),
+	}
+	counts := countTimesProvenance(rows)
+	obj := counts.toObj()
+	if obj.Num("observed") != 1 || obj.Num("derived") != 1 || obj.Num("backfill") != 2 || obj.Num("none") != 1 {
+		t.Fatalf("unexpected provCounts.toObj(): %s", toJSON(obj))
+	}
+
+	// summariseTimesProvenance — all branches
+	sumCases := []struct {
+		name string
+		c    provCounts
+		want string
+	}{
+		{"none", provCounts{none: 3}, provNone},
+		{"observed only", provCounts{observed: 2, none: 1}, provObserved},
+		{"derived only", provCounts{derived: 1}, timesSourceDerivedLive},
+		{"backfill only", provCounts{backfill: 4}, timesSourceDerivedBackfill},
+		{"mixed observed+derived", provCounts{observed: 1, derived: 1}, provMixed},
+		{"mixed derived+backfill", provCounts{derived: 1, backfill: 1}, provMixed},
+		{"mixed all three", provCounts{observed: 1, derived: 1, backfill: 1}, provMixed},
+	}
+	for _, tc := range sumCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := summariseTimesProvenance(tc.c); got != tc.want {
+				t.Errorf("summariseTimesProvenance(%+v) = %q, want %q", tc.c, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStopCoordsMapAndDistance(t *testing.T) {
+	origRoot := appRoot
+	tmpRoot := t.TempDir()
+	appRoot = tmpRoot
+	t.Cleanup(func() { appRoot = origRoot })
+
+	h := &HistoryDB{}
+	// 1. Missing file returns empty map and does NOT set stopCoordsLoaded.
+	if m := h.stopCoordsMap(); len(m) != 0 || h.stopCoordsLoaded {
+		t.Fatalf("expected empty map and stopCoordsLoaded=false when file missing, got len=%d loaded=%v", len(m), h.stopCoordsLoaded)
+	}
+
+	// 2. Write synthetic mataro_paradas.json in { "message": [...] } format.
+	paradasDir := filepath.Join(tmpRoot, "data", "cities", "mataro")
+	if err := os.MkdirAll(paradasDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	paradasPath := filepath.Join(paradasDir, "mataro_paradas.json")
+	payload := `{"message":[
+		{"name":"Stop Alpha - Platform 1","latitude":41.5400,"longitude":2.4400},
+		{"name":"Stop Beta","latitude":41.5450,"longitude":2.4450},
+		{"name":"","latitude":41.5400,"longitude":2.4400},
+		{"name":"Bad Coords","latitude":"nope","longitude":2.4400},
+		null
+	]}`
+	if err := os.WriteFile(paradasPath, []byte(payload), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := h.stopCoordsMap()
+	if len(m) != 2 || !h.stopCoordsLoaded {
+		t.Fatalf("expected 2 parsed stops and stopCoordsLoaded=true, got len=%d loaded=%v", len(m), h.stopCoordsLoaded)
+	}
+	// Cached read returns immediately even if file is deleted.
+	_ = os.Remove(paradasPath)
+	if m2 := h.stopCoordsMap(); len(m2) != 2 {
+		t.Fatalf("expected cached stopCoordsMap of len 2, got %d", len(m2))
+	}
+
+	// stopDistance checks.
+	if got := h.stopDistance("", "Stop Beta"); got != nil {
+		t.Errorf("stopDistance empty = %v, want nil", got)
+	}
+	if got := h.stopDistance("Stop Alpha", "stop alpha"); got != 0.0 {
+		t.Errorf("stopDistance same = %v, want 0", got)
+	}
+	if got := h.stopDistance("Stop Alpha", "Unknown Stop"); got != nil {
+		t.Errorf("stopDistance unknown = %v, want nil", got)
+	}
+	d, ok := h.stopDistance("Stop Alpha - Extra", "Stop Beta").(float64)
+	if !ok || d <= 0 {
+		t.Fatalf("expected positive float64 distance, got %v", d)
+	}
+
+	// 3. Array top-level JSON format on a fresh HistoryDB.
+	if err := os.WriteFile(paradasPath, []byte(`[{"name":"Stop Gamma","latitude":41.55,"longitude":2.45}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h2 := &HistoryDB{}
+	if m3 := h2.stopCoordsMap(); len(m3) != 1 {
+		t.Fatalf("expected array-format stopCoordsMap len=1, got %d", len(m3))
+	}
+}
+
+func TestGetVehicleTrailCutoffAndOrdering(t *testing.T) {
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "trail.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("init failed")
+	}
+	defer h.close()
+
+	now := float64(nowMs())
+	insertSnap := func(vid string, lat, lon, speed, bearing, delay, ts float64) {
+		h.writeMu.Lock()
+		defer h.writeMu.Unlock()
+		if _, err := h.run(`
+			INSERT INTO vehicle_snapshots
+			  (vehicle_id, line_id, line_code, agency, lat, lon, speed_kmh, bearing, delay_mins, timestamp, agency_id, mode)
+			VALUES (?, '1', 'L1', 'Mataró Bus', ?, ?, ?, ?, ?, ?, 'mataro', 'bus')`,
+			vid, lat, lon, speed, bearing, delay, ts); err != nil {
+			t.Fatalf("insert vehicle_snapshots: %v", err)
+		}
+	}
+
+	// Outside 30-min cutoff (90 min ago) -> excluded.
+	insertSnap("2675", 41.53, 2.43, 18, 90, 2, now-90*60*1000)
+	// Inside 30-min cutoff (inserted out of chronological order to verify ORDER BY timestamp ASC).
+	insertSnap("2675", 41.542, 2.442, 24, 110, 4, now-5*60*1000)
+	insertSnap("2675", 41.540, 2.440, 20, 100, 3, now-15*60*1000)
+	// Different vehicle -> excluded.
+	insertSnap("2676", 41.55, 2.45, 15, 45, 1, now-5*60*1000)
+
+	trail := h.getVehicleTrail("2675", 30)
+	if len(trail) != 2 {
+		t.Fatalf("expected 2 trail points within 30m for 2675, got %d: %s", len(trail), toJSON(trail))
+	}
+	p0, p1 := asObj(trail[0]), asObj(trail[1])
+	if p0.Num("timestamp") >= p1.Num("timestamp") {
+		t.Errorf("expected ascending timestamp order: p0=%v p1=%v", p0.Num("timestamp"), p1.Num("timestamp"))
+	}
+	if p0.Num("speedKmh") != 20 || p1.Num("delayMins") != 4 {
+		t.Errorf("unexpected trail fields: p0=%s p1=%s", toJSON(p0), toJSON(p1))
+	}
+
+	// Closed DB returns empty slice.
+	h.close()
+	if got := h.getVehicleTrail("2675", 30); len(got) != 0 {
+		t.Fatalf("expected empty trail on closed DB, got %d", len(got))
+	}
+}
+
+func TestRepairSentinelRollupsAndHourlyEdgeCases(t *testing.T) {
+	// 1. Nil connection returns error.
+	unopened := &HistoryDB{}
+	if err := unopened.repairSentinelRollups(); err == nil {
+		t.Fatalf("expected error on nil conn repairSentinelRollups")
+	}
+
+	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "repair.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("init failed")
+	}
+	defer h.close()
+
+	// 2. Idempotent no-op when migration marker already exists.
+	if err := h.repairSentinelRollups(); err != nil {
+		t.Fatalf("idempotent repairSentinelRollups: %v", err)
+	}
+
+	// 3. Empty hourly_line_stats -> repairHourlyLineStatsLocked returns nil immediately.
+	h.writeMu.Lock()
+	if err := h.repairHourlyLineStatsLocked(); err != nil {
+		h.writeMu.Unlock()
+		t.Fatalf("empty stats repairHourlyLineStatsLocked: %v", err)
+	}
+
+	// 4. Existing hourly_line_stats with empty delay_logs (maxID == 0) -> preserves stats and returns nil.
+	if _, err := h.run(`
+		INSERT INTO hourly_line_stats
+		  (agency_id, line_code, agency, date_hour, sample_count, delay_sum, avg_delay_mins, max_delay_mins, on_time_count, early_count, late_count, timestamp)
+		VALUES ('mataro', 'L1', 'Mataró Bus', '2025-01-01 08:00', 5, 10, 2.0, 4, 4, 0, 1, 1735714800000)`); err != nil {
+		h.writeMu.Unlock()
+		t.Fatal(err)
+	}
+	if err := h.repairHourlyLineStatsLocked(); err != nil {
+		h.writeMu.Unlock()
+		t.Fatalf("maxID==0 repairHourlyLineStatsLocked: %v", err)
+	}
+	h.writeMu.Unlock()
+
+	// 5. Missing hourly_rollup_progress row -> falls back to MAX(id) from delay_logs,
+	//    repairs bucket-sum mismatch, and handles non-standard date_hour fallback query safely.
+	ts := float64(time.Date(2026, 11, 10, 10, 15, 0, 0, madrid).UnixMilli())
+	h.writeMu.Lock()
+	if _, err := h.run(`DELETE FROM schema_migrations WHERE name = ?`, validDelayRollupRepairMigration); err != nil {
+		h.writeMu.Unlock()
+		t.Fatal(err)
+	}
+	if _, err := h.run(`DELETE FROM hourly_rollup_progress`); err != nil {
+		h.writeMu.Unlock()
+		t.Fatal(err)
+	}
+	// Seed valid-only raw rows for 2026-11-10 10:00 (on_time=1, late=1, sample_count=2).
+	for _, d := range []float64{1, 6} {
+		if _, err := h.run(`
+			INSERT INTO delay_logs
+			  (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, timestamp, agency_id, mode)
+			VALUES ('v1', '1', 'L1', 'Mataró Bus', 's1', 'Stop', ?, ?, 'mataro', 'bus')`, d, ts); err != nil {
+			h.writeMu.Unlock()
+			t.Fatal(err)
+		}
+	}
+	// Tainted bucket-sum mismatch row (sample_count=5 != 1+0+1=2) plus unparseable date_hour row.
+	if _, err := h.run(`
+		INSERT INTO hourly_line_stats
+		  (agency_id, line_code, agency, date_hour, sample_count, delay_sum, avg_delay_mins, max_delay_mins, on_time_count, early_count, late_count, timestamp)
+		VALUES
+		  ('mataro', 'L1', 'Mataró Bus', '2026-11-10 10:00', 5, 7, 1.4, 6, 1, 0, 1, ?),
+		  ('mataro', 'L1', 'Mataró Bus', 'bad-date-hour', 3, 6, 2.0, 2, 1, 0, 0, ?)`, ts, ts); err != nil {
+		h.writeMu.Unlock()
+		t.Fatal(err)
+	}
+	h.writeMu.Unlock()
+
+	if err := h.repairSentinelRollups(); err != nil {
+		t.Fatalf("repairSentinelRollups (no progress row): %v", err)
+	}
+
+	row, err := h.get(`SELECT sample_count, delay_sum, on_time_count, early_count, late_count FROM hourly_line_stats WHERE date_hour = '2026-11-10 10:00'`)
+	if err != nil || row == nil {
+		t.Fatalf("query repaired row: row=%v err=%v", row, err)
+	}
+	if row.Num("sample_count") != 2 || row.Num("delay_sum") != 7 || row.Num("on_time_count") != 1 || row.Num("early_count") != 0 || row.Num("late_count") != 1 {
+		t.Fatalf("unexpected repaired row: %s", toJSON(row))
+	}
+}
