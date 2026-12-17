@@ -170,14 +170,14 @@
   justify-content: center !important;
   font-size: 0.74rem !important;
   font-weight: 800 !important;
-  color: #ffffff !important;
+  background: var(--line-color, var(--action));
+  color: var(--line-ink, var(--on-action));
   min-width: 24px;
   height: 20px;
   padding: 0 6px !important;
   border-radius: 6px !important;
   line-height: 1 !important;
   letter-spacing: 0.02em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
   flex-shrink: 0 !important;
   box-sizing: border-box !important;

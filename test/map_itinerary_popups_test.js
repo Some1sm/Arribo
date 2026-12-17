@@ -959,8 +959,39 @@ async function testBuildBusPopupHtml() {
   assert.ok(specialHtml.includes('Servei especial'));
   assert.ok(specialHtml.includes('Concert Venue'));
   assert.ok(!specialHtml.includes('map-popup-progress-track'), 'special service should not show progress bar');
+  assert.ok(specialHtml.includes('<span class="map-popup-line-pill">S1</span>'), 'popup without hex busColor falls back to semantic CSS tokens');
 
-  ok('buildBusPopupHtml covers live GPS, estimated, ghost, terminal layover, special service, and GTFS-RT train delegation');
+  // 8. All 8 Mataró line colors pair background + contrastInk foreground on .map-popup-line-pill
+  const mataroPillCases = [
+    ['L1', '#ff00ff', '#111315'],
+    ['L2', '#804000', '#ffffff'],
+    ['L3', '#808080', '#111315'],
+    ['L4', '#ff0000', '#111315'],
+    ['L5', '#00ea00', '#111315'],
+    ['L6', '#febf01', '#111315'],
+    ['L7', '#80ffff', '#111315'],
+    ['L8', '#008040', '#ffffff']
+  ];
+  for (const [code, bg, expectedInk] of mataroPillCases) {
+    const html = mapInst.buildBusPopupHtml(
+      { vehicleId: `V-${code}`, lineCode: code, lat: 41.54, lon: 2.45 },
+      { busColor: bg }
+    );
+    assert.ok(
+      html.includes(`<span class="map-popup-line-pill" style="background:${bg}; color:${expectedInk};">${code}</span>`),
+      `buildBusPopupHtml must pair ${bg} with ${expectedInk} for ${code}`
+    );
+  }
+  const preferredInkHtml = mapInst.buildBusPopupHtml(
+    { vehicleId: 'V-PREF', lineCode: 'L5', textColor: '#000000', lat: 41.54, lon: 2.45 },
+    { busColor: '#00ea00' }
+  );
+  assert.ok(
+    preferredInkHtml.includes('<span class="map-popup-line-pill" style="background:#00ea00; color:#000000;">L5</span>'),
+    'buildBusPopupHtml must honor passing bus.textColor'
+  );
+
+  ok('buildBusPopupHtml covers live GPS, estimated, ghost, terminal layover, special service, GTFS-RT train delegation, and contrastInk pills');
 }
 
 async function testRenderVehicleTrail() {

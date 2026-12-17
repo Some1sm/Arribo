@@ -356,4 +356,78 @@ function createHarness() {
   console.log('PASS 5: shared line search matcher works across renderLandingLines and renderLinePicker with cityFilter precedence');
 }
 
+// 6. Contrast ink consolidation across all 8 Mataró line colors (getContrastColor, #active-line-badge, .fav-line-chip)
+{
+  const h = createHarness();
+  const contrastRatio = (hexA, hexB) => {
+    const parse = (hex) => {
+      const clean = hex.replace('#', '');
+      const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+      return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16) / 255);
+    };
+    const lum = (rgb) => {
+      const [r, g, b] = rgb.map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const la = lum(parse(hexA));
+    const lb = lum(parse(hexB));
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+
+  const mataroLines = [
+    { id: '1', code: 'L1', color: '#ff00ff', expectedInk: '#111315' },
+    { id: '2', code: 'L2', color: '#804000', expectedInk: '#ffffff' },
+    { id: '3', code: 'L3', color: '#808080', expectedInk: '#111315' },
+    { id: '4', code: 'L4', color: '#ff0000', expectedInk: '#111315' },
+    { id: '5', code: 'L5', color: '#00ea00', expectedInk: '#111315' },
+    { id: '6', code: 'L6', color: '#febf01', expectedInk: '#111315' },
+    { id: '7', code: 'L7', color: '#80ffff', expectedInk: '#111315' },
+    { id: '8', code: 'L8', color: '#008040', expectedInk: '#ffffff' }
+  ];
+
+  h.app.availableLines = mataroLines;
+
+  for (const line of mataroLines) {
+    const viaHelper = h.app.getContrastColor(line.color);
+    const viaUtils = h.sandbox.window.TransitUtils.contrastInk(line.color);
+    assert.equal(viaHelper, viaUtils, `getContrastColor(${line.color}) must delegate to TransitUtils.contrastInk`);
+    assert.equal(viaHelper, line.expectedInk, `${line.code} (${line.color}) must resolve to ${line.expectedInk}`);
+    assert.ok(contrastRatio(line.color, viaHelper) >= 4.5, `${line.code} (${line.color}) with ${viaHelper} must meet 4.5:1`);
+
+    h.app.renderLineBanner({ id: line.id, code: line.code, color: line.color, name: `Line ${line.code}` });
+    const badge = h.getEl('active-line-badge');
+    assert.equal(badge.style.background, line.color, `#active-line-badge background for ${line.code}`);
+    assert.equal(badge.style.color, line.expectedInk, `#active-line-badge ink for ${line.code}`);
+
+    h.app.renderFavArrivals('S1', {
+      status: 'ok',
+      departures: [{ lineId: line.id, lineColor: line.color, destination: 'Centre', minutesAway: 3, isRealTime: true }]
+    });
+    const favHtml = h.getEl('fav-arrivals-S1').innerHTML;
+    assert.ok(
+      favHtml.includes(`style="background:${line.color}; color:${line.expectedInk};"`),
+      `.fav-line-chip for ${line.code} must pair ${line.color} with ${line.expectedInk}`
+    );
+  }
+
+  // Respects operator textColor when >= 4.5:1, rejects it when < 4.5:1
+  assert.equal(h.app.getContrastColor('#00ea00', '#000000'), '#000000', 'getContrastColor must honor passing preferredHex');
+  assert.equal(h.app.getContrastColor('#00ea00', '#ffffff'), '#111315', 'getContrastColor must reject failing preferredHex');
+
+  h.app.renderLineBanner({ id: '5', code: 'L5', color: '#00ea00', textColor: '#000000', name: 'L5' });
+  assert.equal(h.getEl('active-line-badge').style.color, '#000000', '#active-line-badge must honor passing operator textColor');
+
+  h.app.availableLines = [{ id: '5', code: 'L5', color: '#00ea00', textColor: '#000000' }];
+  h.app.renderFavArrivals('S2', {
+    status: 'ok',
+    departures: [{ lineId: '5', destination: 'Centre', minutesAway: 2, isRealTime: true }]
+  });
+  assert.ok(
+    h.getEl('fav-arrivals-S2').innerHTML.includes('style="background:#00ea00; color:#000000;"'),
+    '.fav-line-chip must honor passing operator textColor'
+  );
+
+  console.log('PASS 6: all 8 Mataró line colors meet >= 4.5:1 across getContrastColor, #active-line-badge, and .fav-line-chip');
+}
+
 console.log('ALL TRANSITAPP SHARED HELPERS TESTS PASSED');
