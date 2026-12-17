@@ -7926,7 +7926,7 @@ class TransitApp {
     }
     if (helpBtn) {
       const tip = t('netMap.busRoutesHelp');
-      helpBtn.setAttribute('title', tip);
+      helpBtn.removeAttribute('title');
       helpBtn.setAttribute('aria-label', tip);
       helpBtn.setAttribute('data-tooltip', tip);
     }
