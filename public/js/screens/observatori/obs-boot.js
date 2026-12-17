@@ -318,6 +318,23 @@
           return;
         }
 
+        // Close incident forensic drill-down panel
+        if (e.target.closest('#btn-close-incident-drilldown')) {
+          e.preventDefault();
+          this.closeIncidentDrilldown();
+          return;
+        }
+      });
+
+      // Delegated clicks inside the hoisted stop/hour drilldown modal
+      const drilldownBackdrop = document.getElementById('stop-drilldown-modal-backdrop');
+      drilldownBackdrop?.addEventListener('click', (e) => {
+        if (e.target === drilldownBackdrop || e.target.closest('#stop-drilldown-close-btn')) {
+          e.preventDefault();
+          this.closeStopHourlyDrilldown();
+          return;
+        }
+
         // Inside drilldown modal: click another hour button to switch highlight
         const selectHourBtn = e.target.closest('button[data-select-drilldown-hour]');
         if (selectHourBtn) {
@@ -336,21 +353,6 @@
           const stopIdx = parseInt(switchStopBtn.dataset.switchStopIdx, 10);
           const h = parseInt(switchStopBtn.dataset.switchHour, 10);
           this.openStopHourlyDrilldown(stopIdx, h);
-          return;
-        }
-
-        // Close incident forensic drill-down panel
-        if (e.target.closest('#btn-close-incident-drilldown')) {
-          e.preventDefault();
-          this.closeIncidentDrilldown();
-          return;
-        }
-
-        // Close drilldown modal
-        if (e.target.closest('#stop-drilldown-close-btn') || e.target.id === 'stop-drilldown-modal-backdrop') {
-          e.preventDefault();
-          this.closeStopHourlyDrilldown();
-          return;
         }
       });
 
@@ -371,28 +373,13 @@
         }
       });
 
-      // Global backdrop click, Escape key, and modal focus trap listeners
+      // Close inline incident forensic drill-down panel on Escape
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Tab' && this._activeModal) {
-          this._handleModalTabTrap(e);
-          return;
-        }
         if (e.key === 'Escape') {
-          if (this._activeModal) {
-            this.closeStopHourlyDrilldown();
-            return;
-          }
           const incPanel = document.getElementById('incident-drilldown-panel');
           if (incPanel && incPanel.style.display !== 'none') {
             this.closeIncidentDrilldown();
           }
-        }
-      });
-
-      document.addEventListener('click', (e) => {
-        if (e.target.id === 'stop-drilldown-modal-backdrop') {
-          e.preventDefault();
-          this.closeStopHourlyDrilldown();
         }
       });
 

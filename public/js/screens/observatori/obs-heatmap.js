@@ -86,11 +86,6 @@
           content: `<span class="stop-heat-name-short">${this.esc(shortStopLabel(stop.stopName))} <span class="stop-heat-line-code">${this.esc(stop.lineCode)}</span></span><span class="stop-heat-name-full">${this.esc(stop.stopName)} / ${this.esc(stop.lineCode)}</span>`
         })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table>`
         })}
-        
-        <!-- Single Drilldown Modal Menu -->
-        <div class="modal-backdrop" id="stop-drilldown-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-drilldown-modal-title" style="display:none;">
-          <div class="modal-card stop-drilldown-modal" id="stop-drilldown-modal-content"></div>
-        </div>
       </section>`;
     },
 
@@ -107,9 +102,6 @@
     },
 
     _openDrilldownModal({ activeModal, badgeHtml, title, subtitleHtml, bodyHtml }) {
-      if (!this._activeModal) {
-        this._modalTriggerEl = document.activeElement || null;
-      }
       this._activeModal = activeModal;
 
       const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
@@ -132,12 +124,21 @@
       `;
 
       this.initObservatoriTableScrolls();
-      backdrop.style.display = 'flex';
-      requestAnimationFrame(() => {
-        backdrop.classList.add('active');
-      });
       document.body.style.overflow = 'hidden';
-      document.getElementById('stop-drilldown-close-btn')?.focus();
+
+      const fallbackFocus = () => document.querySelector('#dades-view-tabs [role="tab"][aria-selected="true"]')
+        || document.getElementById('main-content');
+      const mfm = window.TransitUtils?.ModalFocusManager;
+      if (mfm) {
+        mfm.open(backdrop, {
+          initialFocus: '#stop-drilldown-close-btn',
+          onClose: () => this.closeStopHourlyDrilldown(),
+          fallbackFocus
+        });
+      } else {
+        backdrop.classList.add('active');
+        document.getElementById('stop-drilldown-close-btn')?.focus();
+      }
     },
 
     openStopHourlyDrilldown(stopIdx, selectedHour = null) {
@@ -323,30 +324,6 @@
       });
     },
 
-    _handleModalTabTrap(e) {
-      const modal = document.querySelector('.stop-drilldown-modal');
-      if (!modal) return;
-      const focusables = [...modal.querySelectorAll(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )];
-      if (!focusables.length) {
-        e.preventDefault();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey) {
-        if (active === first || !modal.contains(active)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (active === last || !modal.contains(active)) {
-        e.preventDefault();
-        first.focus();
-      }
-    },
-
     _handleTablistKeydown(e) {
       const tab = e.target?.closest?.('[role="tablist"] [role="tab"]');
       if (!tab) return false;
@@ -372,18 +349,15 @@
 
     closeStopHourlyDrilldown() {
       this._activeModal = null;
+      document.body.style.overflow = '';
       const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
       if (backdrop) {
-        backdrop.classList.remove('active');
-        setTimeout(() => {
-          backdrop.style.display = 'none';
-        }, 200);
-      }
-      document.body.style.overflow = '';
-      const trigger = this._modalTriggerEl;
-      this._modalTriggerEl = null;
-      if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
-        trigger.focus();
+        const mfm = window.TransitUtils?.ModalFocusManager;
+        if (mfm) {
+          mfm.close(backdrop);
+        } else {
+          backdrop.classList.remove('active');
+        }
       }
     },
 
