@@ -319,3 +319,148 @@ func TestLiveDelaysLineStats24h(t *testing.T) {
 		t.Fatalf("unexpected lineStats24h: %s", toJSON(stats))
 	}
 }
+
+func TestLiveDelaysNegativeOnlyMaxDelay(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+
+	// Negative-only delays (-3.0m and -1.5m): maxDelay must be -1.5, not 0.0.
+	s.record(ambAgencyID, "B25", "Pomar", "t1", -180, t0)
+	s.record(ambAgencyID, "B25", "Pomar", "t2", -90, t0.Add(30*time.Second))
+
+	opReps := s.operatorReports(24, nil, t0.Add(5*time.Minute))
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 operator report, got %d", len(opReps))
+	}
+	op := opReps[0].(*Obj)
+	if op.Num("avgDelay") != -2.3 || op.Num("maxDelay") != -1.5 || op.Num("earlyPct") != 100 || op.Num("onTimePct") != 0 {
+		t.Fatalf("unexpected negative-only operatorReport: %s", toJSON(op))
+	}
+	opLines := op.Arr("lines")
+	if len(opLines) != 1 || opLines[0].(*Obj).Num("maxDelay") != -1.5 {
+		t.Fatalf("unexpected negative-only operator line row: %s", toJSON(op))
+	}
+	opStops := op.Arr("worstStations")
+	if len(opStops) != 1 || opStops[0].(*Obj).Num("maxDelay") != -1.5 {
+		t.Fatalf("unexpected negative-only operator stop row: %s", toJSON(op))
+	}
+
+	lr := s.lineReport(ambAgencyID, "b25", 24, t0.Add(5*time.Minute))
+	lrStops := lr.Arr("stations")
+	if len(lrStops) != 1 || lrStops[0].(*Obj).Num("maxDelay") != -1.5 {
+		t.Fatalf("unexpected negative-only lineReport station: %s", toJSON(lr))
+	}
+
+	netReps := s.networkReports(24, nil, t0.Add(5*time.Minute))
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 network report, got %d", len(netReps))
+	}
+	net := netReps[0].(*Obj)
+	netStats := net.ObjAt("agencyStats")
+	if netStats.Num("maxDelay") != -1.5 || netStats.Num("earlyPct") != 100 {
+		t.Fatalf("unexpected negative-only network stats: %s", toJSON(netStats))
+	}
+	netLines := net.Arr("rankingMostDelayed")
+	if len(netLines) != 1 || netLines[0].(*Obj).Num("maxDelay") != -1.5 {
+		t.Fatalf("unexpected negative-only network line row: %s", toJSON(net))
+	}
+	netStops := net.Arr("allStopDelays")
+	if len(netStops) != 1 || netStops[0].(*Obj).Num("maxDelay") != -1.5 {
+		t.Fatalf("unexpected negative-only network stop row: %s", toJSON(net))
+	}
+}
+
+func TestLiveDelaysSortingTieBreakingAndMinStopFilter(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+
+	// Lines: L9 (avg +6m), L2 (avg +4m), L1 (avg +4m) -> expect L9, L1, L2.
+	// Stops:
+	//   - "SingleVisit": 1 visit (+20m) -> excluded (< 2 visits)
+	//   - "Zebra": 2 visits (avg +4m)
+	//   - "Alpha": 2 visits (avg +4m)
+	//   - "Worst": 2 visits (avg +6m)
+	//   Expect worstStations order: Worst, Alpha, Zebra.
+	s.record(ambAgencyID, "L9", "Worst", "t1", 360, t0)
+	s.record(ambAgencyID, "L9", "Worst", "t2", 360, t0.Add(10*time.Second))
+	s.record(ambAgencyID, "L2", "Zebra", "t3", 240, t0.Add(20*time.Second))
+	s.record(ambAgencyID, "L2", "Zebra", "t4", 240, t0.Add(30*time.Second))
+	s.record(ambAgencyID, "L1", "Alpha", "t5", 240, t0.Add(40*time.Second))
+	s.record(ambAgencyID, "L1", "Alpha", "t6", 240, t0.Add(50*time.Second))
+	s.record(ambAgencyID, "L0", "SingleVisit", "t7", 1200, t0.Add(60*time.Second))
+
+	opReps := s.operatorReports(24, nil, t0.Add(5*time.Minute))
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 operator report, got %d", len(opReps))
+	}
+	op := opReps[0].(*Obj)
+
+	lines := op.Arr("lines")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 lines, got %d", len(lines))
+	}
+	wantLines := []string{"L0", "L9", "L1", "L2"}
+	for i, want := range wantLines {
+		if got := lines[i].(*Obj).Str("line"); got != want {
+			t.Fatalf("lines[%d] = %q, want %q (all: %s)", i, got, want, toJSON(op))
+		}
+	}
+
+	stops := op.Arr("worstStations")
+	if len(stops) != 3 {
+		t.Fatalf("expected 3 stops (>=2 visits, excluding SingleVisit), got %d: %s", len(stops), toJSON(op))
+	}
+	wantStops := []string{"Worst", "Alpha", "Zebra"}
+	for i, want := range wantStops {
+		if got := stops[i].(*Obj).Str("station"); got != want {
+			t.Fatalf("worstStations[%d] = %q, want %q (all: %s)", i, got, want, toJSON(op))
+		}
+	}
+
+	netReps := s.networkReports(24, nil, t0.Add(5*time.Minute))
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 network report, got %d", len(netReps))
+	}
+	netStops := netReps[0].(*Obj).Arr("allStopDelays")
+	if len(netStops) != 3 {
+		t.Fatalf("expected 3 network stops (>=2 visits), got %d", len(netStops))
+	}
+	if netStops[0].(*Obj).Str("stopName") != "Worst" {
+		t.Fatalf("expected Worst first in network allStopDelays, got %s", netStops[0].(*Obj).Str("stopName"))
+	}
+}
+
+func TestLiveDelaysZeroVisitsNilPercentages(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+	// Active via feeds entry, but zero samples in window.
+	feeds := map[string]*Obj{ambAgencyID: O("live", true)}
+
+	opReps := s.operatorReports(24, feeds, t0)
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 active operator report with feed, got %d", len(opReps))
+	}
+	op := opReps[0].(*Obj)
+	for _, k := range []string{"avgDelay", "maxDelay", "onTimePct", "earlyPct", "firstTs", "lastTs"} {
+		if v := op.Get(k); v != nil {
+			t.Fatalf("operatorReports[%q] = %#v, want nil for 0 visits", k, v)
+		}
+	}
+
+	netReps := s.networkReports(24, feeds, t0)
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 active network report with feed, got %d", len(netReps))
+	}
+	stats := netReps[0].(*Obj).ObjAt("agencyStats")
+	for _, k := range []string{"avgDelay", "maxDelay", "onTimePct", "earlyPct", "latePct", "severeLatePct"} {
+		if v := stats.Get(k); v != nil {
+			t.Fatalf("networkReports.agencyStats[%q] = %#v, want nil for 0 visits", k, v)
+		}
+	}
+	if got := liveDelayPct(5, 0); got != nil {
+		t.Fatalf("liveDelayPct(5, 0) = %#v, want nil", got)
+	}
+	if got := liveDelayPct(5, -1); got != nil {
+		t.Fatalf("liveDelayPct(5, -1) = %#v, want nil", got)
+	}
+}
