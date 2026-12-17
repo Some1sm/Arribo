@@ -571,13 +571,108 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 	return t.railLegsQueryWithPlatforms(ctx, agency, ids, leaving, from, to)
 }
 
+const railLegsUnionMaxStops = 64
+
+// buildRailLegsSQL builds the per-service-day rail legs SQL query and bind
+// arguments. For 1 stop it uses an equality predicate; for 2..64 stops it
+// joins per-stop SELECT arms with UNION ALL and orders by the raw indexed time
+// column so SQLite merges arms in index order (MERGE (UNION ALL)) without a
+// temporary B-tree sort. Above railLegsUnionMaxStops it falls back to IN (...).
+func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving bool, lo, hi int64) (string, []any) {
+	anchor, other, timeCol, cmp := "a", "b", "a.departure_sec", "b.stop_sequence > a.stop_sequence"
+	boardTimeExpr, alightTimeExpr, orderPos := "a.departure_sec", "COALESCE(b.arrival_sec, b.departure_sec)", "10"
+	if !leaving {
+		anchor, other, timeCol, cmp = "b", "a", "b.arrival_sec", "a.stop_sequence < b.stop_sequence"
+		boardTimeExpr, alightTimeExpr, orderPos = "COALESCE(a.departure_sec, a.arrival_sec)", "b.arrival_sec", "16"
+	}
+
+	selectPrefix := `SELECT ` + anchor + `.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
+		      a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
+		      ` + boardTimeExpr + `,
+		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
+		      ` + alightTimeExpr + `,
+		      b.stop_sequence - a.stop_sequence
+		    FROM stop_times ` + anchor + `
+		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
+		    JOIN routes r ON r.route_id = tr.route_id
+		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp + `
+		    LEFT JOIN stops sa ON sa.stop_id = a.stop_id
+		    LEFT JOIN stops sb ON sb.stop_id = b.stop_id`
+
+	var qb strings.Builder
+	qb.WriteString("WITH active(service_id) AS (\n\t\t    ")
+	qb.WriteString(activeCTE)
+	qb.WriteString("\n\t\t  )\n\t\t  ")
+
+	if len(ids) == 1 {
+		args := make([]any, 0, len(activeArgs)+3)
+		args = append(args, activeArgs...)
+		args = append(args, ids[0], lo, hi)
+		qb.WriteString(selectPrefix)
+		qb.WriteString("\n\t\t   WHERE ")
+		qb.WriteString(anchor)
+		qb.WriteString(".stop_id = ?\n\t\t     AND tr.service_id IN (SELECT service_id FROM active)\n\t\t     AND ")
+		qb.WriteString(timeCol)
+		qb.WriteString(" BETWEEN ? AND ?\n\t\t   ORDER BY ")
+		qb.WriteString(timeCol)
+		qb.WriteString(" ASC\n\t\t   LIMIT 20000")
+		return qb.String(), args
+	}
+
+	if len(ids) <= railLegsUnionMaxStops {
+		args := make([]any, 0, len(activeArgs)+len(ids)*3)
+		args = append(args, activeArgs...)
+		armSuffix := "\n\t\t   WHERE " + anchor + ".stop_id = ?\n\t\t     AND tr.service_id IN (SELECT service_id FROM active)\n\t\t     AND " + timeCol + " BETWEEN ? AND ?"
+		for i, id := range ids {
+			if i > 0 {
+				qb.WriteString("\n\t\t  UNION ALL\n\t\t  ")
+			}
+			qb.WriteString(selectPrefix)
+			qb.WriteString(armSuffix)
+			args = append(args, id, lo, hi)
+		}
+		qb.WriteString("\n\t\t   ORDER BY ")
+		qb.WriteString(orderPos)
+		qb.WriteString(" ASC\n\t\t   LIMIT 20000")
+		return qb.String(), args
+	}
+
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(activeArgs)+len(ids)+2)
+	args = append(args, activeArgs...)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, lo, hi)
+	qb.WriteString(selectPrefix)
+	qb.WriteString("\n\t\t   WHERE ")
+	qb.WriteString(anchor)
+	qb.WriteString(".stop_id IN (")
+	qb.WriteString(marks)
+	qb.WriteString(")\n\t\t     AND tr.service_id IN (SELECT service_id FROM active)\n\t\t     AND ")
+	qb.WriteString(timeCol)
+	qb.WriteString(" BETWEEN ? AND ?\n\t\t   ORDER BY ")
+	qb.WriteString(timeCol)
+	qb.WriteString(" ASC\n\t\t   LIMIT 20000")
+	return qb.String(), args
+}
+
 // railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
 // stop IDs so callers that already expanded platforms do not query stops twice.
 func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	seen := make(map[string]struct{}, len(ids))
+	uniq := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	ids = uniq
 	runPass := func(ignoreDateBounds bool) ([]railLeg, error) {
 		var out []railLeg
 		start := time.Unix(from, 0).In(madrid)
@@ -595,43 +690,16 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			}
 			lo, hi := from-ref.Unix(), to-ref.Unix()
 			col := gtfsWeekdayColumn[day.Weekday()]
-			anchor, other, timeCol, cmp := "a", "b", "a.departure_sec", "b.stop_sequence > a.stop_sequence"
-			if !leaving {
-				anchor, other, timeCol, cmp = "b", "a", "b.arrival_sec", "a.stop_sequence < b.stop_sequence"
-			}
 			activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND ` + col + ` = 1
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
-			var args []any
+			var activeArgs []any
 			if ignoreDateBounds {
 				activeCTE = `SELECT service_id FROM calendar WHERE ` + col + ` = 1`
 			} else {
-				args = append(args, date, date, date, date)
+				activeArgs = []any{date, date, date, date}
 			}
-			for _, id := range ids {
-				args = append(args, id)
-			}
-			args = append(args, lo, hi)
-			q := `WITH active(service_id) AS (
-		    ` + activeCTE + `
-		  )
-		  SELECT ` + anchor + `.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
-		      a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
-		      COALESCE(a.departure_sec, a.arrival_sec),
-		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
-		      COALESCE(b.arrival_sec, b.departure_sec),
-		      b.stop_sequence - a.stop_sequence
-		    FROM stop_times ` + anchor + `
-		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
-		    JOIN routes r ON r.route_id = tr.route_id
-		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp + `
-		    LEFT JOIN stops sa ON sa.stop_id = a.stop_id
-		    LEFT JOIN stops sb ON sb.stop_id = b.stop_id
-		   WHERE ` + anchor + `.stop_id IN (` + marks + `)
-		     AND tr.service_id IN (SELECT service_id FROM active)
-		     AND ` + timeCol + ` BETWEEN ? AND ?
-		   ORDER BY ` + timeCol + ` ASC
-		   LIMIT 20000`
+			q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
 			railLegsSQLQueryCount.Add(1)
 			rows, err := t.db.QueryContext(ctx, q, args...)
 			if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"math/rand"
@@ -1760,4 +1761,386 @@ func TestRailPlanOpMultiAgency(t *testing.T) {
 			t.Fatal("expected error for canceled context, got nil")
 		}
 	})
+}
+
+// railLegsQueryBaselineIN executes the pre-UNION-ALL single-SELECT IN (...)
+// query with COALESCE projections for equivalence testing and benchmarking.
+func railLegsQueryBaselineIN(ctx context.Context, tt *rtTimetable, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	runPass := func(ignoreDateBounds bool) ([]railLeg, error) {
+		var out []railLeg
+		start := time.Unix(from, 0).In(madrid)
+		endT := time.Unix(to, 0).In(madrid)
+		days := []int{1, 0}
+		if endT.Year() != start.Year() || endT.Month() != start.Month() || endT.Day() != start.Day() {
+			days = append(days, -1)
+		}
+		for _, back := range days {
+			day := time.Date(start.Year(), start.Month(), start.Day()-back, 12, 0, 0, 0, madrid)
+			date := day.Format("20060102")
+			ref, err := gtfsServiceDayRef(date)
+			if err != nil {
+				return nil, err
+			}
+			lo, hi := from-ref.Unix(), to-ref.Unix()
+			col := gtfsWeekdayColumn[day.Weekday()]
+			anchor, other, timeCol, cmp := "a", "b", "a.departure_sec", "b.stop_sequence > a.stop_sequence"
+			if !leaving {
+				anchor, other, timeCol, cmp = "b", "a", "b.arrival_sec", "a.stop_sequence < b.stop_sequence"
+			}
+			activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND ` + col + ` = 1
+		    UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
+		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
+			var args []any
+			if ignoreDateBounds {
+				activeCTE = `SELECT service_id FROM calendar WHERE ` + col + ` = 1`
+			} else {
+				args = append(args, date, date, date, date)
+			}
+			for _, id := range ids {
+				args = append(args, id)
+			}
+			args = append(args, lo, hi)
+			q := `WITH active(service_id) AS (
+		    ` + activeCTE + `
+		  )
+		  SELECT ` + anchor + `.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
+		      a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
+		      COALESCE(a.departure_sec, a.arrival_sec),
+		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
+		      COALESCE(b.arrival_sec, b.departure_sec),
+		      b.stop_sequence - a.stop_sequence
+		    FROM stop_times ` + anchor + `
+		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
+		    JOIN routes r ON r.route_id = tr.route_id
+		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp + `
+		    LEFT JOIN stops sa ON sa.stop_id = a.stop_id
+		    LEFT JOIN stops sb ON sb.stop_id = b.stop_id
+		   WHERE ` + anchor + `.stop_id IN (` + marks + `)
+		     AND tr.service_id IN (SELECT service_id FROM active)
+		     AND ` + timeCol + ` BETWEEN ? AND ?
+		   ORDER BY ` + timeCol + ` ASC
+		   LIMIT 20000`
+			rows, err := tt.db.QueryContext(ctx, q, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var l railLeg
+				var bsec, asec sql.NullInt64
+				if err := rows.Scan(&l.Trip, &l.Line, &l.Headsign, &l.Dir,
+					&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
+					&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if !bsec.Valid || !asec.Valid {
+					continue
+				}
+				l.Agency = agency
+				l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
+				l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64
+				out = append(out, l)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	out, err := runPass(false)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		fb, ferr := runPass(true)
+		if ferr == nil && len(fb) > 0 {
+			out = fb
+		}
+	}
+	return out, nil
+}
+
+func sortRailLegsCanonical(legs []railLeg) []railLeg {
+	cp := append([]railLeg(nil), legs...)
+	sort.Slice(cp, func(i, j int) bool {
+		if cp[i].Board != cp[j].Board {
+			return cp[i].Board < cp[j].Board
+		}
+		if cp[i].Alight != cp[j].Alight {
+			return cp[i].Alight < cp[j].Alight
+		}
+		if cp[i].Trip != cp[j].Trip {
+			return cp[i].Trip < cp[j].Trip
+		}
+		if cp[i].BoardStop != cp[j].BoardStop {
+			return cp[i].BoardStop < cp[j].BoardStop
+		}
+		return cp[i].AlightStop < cp[j].AlightStop
+	})
+	return cp
+}
+
+// buildMultiStopRailTimetable creates a GTFS SQLite timetable directly with
+// numStops anchor stops, tripsPerStop trips touching each anchor stop, and
+// stopsPerTrip stops per trip.
+func buildMultiStopRailTimetable(tb testing.TB, numStops, tripsPerStop, stopsPerTrip int) *rtTimetable {
+	tb.Helper()
+	dbPath := filepath.Join(tb.TempDir(), "multistop.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		tb.Fatalf("open sqlite: %v", err)
+	}
+	if _, err := db.Exec(gtfsSchema); err != nil {
+		db.Close()
+		tb.Fatalf("exec schema: %v", err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		db.Close()
+		tb.Fatalf("begin tx: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO agencies VALUES ('ag','ag','Test','http://example.com','Europe/Madrid')`); err != nil {
+		tb.Fatalf("insert agency: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO routes VALUES ('ag','R1','ag','R1','Line 1',2,'0055AA','FFFFFF')`); err != nil {
+		tb.Fatalf("insert route: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO calendar VALUES ('ag','ALL',1,1,1,1,1,1,1,'20260101','20261231')`); err != nil {
+		tb.Fatalf("insert calendar: %v", err)
+	}
+
+	stopStmt, err := tx.Prepare(`INSERT INTO stops VALUES ('ag',?,?,?, ?,0,'','','')`)
+	if err != nil {
+		tb.Fatalf("prepare stops: %v", err)
+	}
+	for s := 0; s < numStops; s++ {
+		if _, err := stopStmt.Exec(fmt.Sprintf("S%d", s), fmt.Sprintf("Stop %d", s), 41.38+float64(s)*0.001, 2.17); err != nil {
+			tb.Fatalf("insert stop: %v", err)
+		}
+	}
+	for k := 0; k < stopsPerTrip; k++ {
+		if _, err := stopStmt.Exec(fmt.Sprintf("D%d", k), fmt.Sprintf("Down %d", k), 41.45+float64(k)*0.001, 2.20); err != nil {
+			tb.Fatalf("insert down stop: %v", err)
+		}
+	}
+	stopStmt.Close()
+
+	tripStmt, err := tx.Prepare(`INSERT INTO trips VALUES ('ag',?,'R1','ALL','Dest',0,'',?)`)
+	if err != nil {
+		tb.Fatalf("prepare trips: %v", err)
+	}
+	stStmt, err := tx.Prepare(`INSERT INTO stop_times VALUES ('ag',?,?,?,?,?)`)
+	if err != nil {
+		tb.Fatalf("prepare stop_times: %v", err)
+	}
+
+	// Interleave departure/arrival times across stops so multi-stop merging is exercised.
+	for s := 0; s < numStops; s++ {
+		for ti := 0; ti < tripsPerStop; ti++ {
+			tid := fmt.Sprintf("T_%d_%d", s, ti)
+			if _, err := tripStmt.Exec(tid, stopsPerTrip); err != nil {
+				tb.Fatalf("insert trip: %v", err)
+			}
+			// Spread trips across 08:00..18:00 (36000s), offset by stop index.
+			// Place S<s> at seq 1 (anchor for leaving=true) and S<(s+1)%numStops> at
+			// seq stopsPerTrip (anchor for leaving=false).
+			base := 8*3600 + ti*(36000/max(tripsPerStop, 1)) + (s%17)*7
+			for seq := 1; seq <= stopsPerTrip; seq++ {
+				sec := base + (seq-1)*120
+				var sid string
+				switch seq {
+				case 1:
+					sid = fmt.Sprintf("S%d", s)
+				case stopsPerTrip:
+					sid = fmt.Sprintf("S%d", (s+1)%numStops)
+				default:
+					sid = fmt.Sprintf("D%d", seq-2)
+				}
+				if _, err := stStmt.Exec(tid, seq, sid, sec, sec); err != nil {
+					tb.Fatalf("insert stop_time: %v", err)
+				}
+			}
+		}
+	}
+	tripStmt.Close()
+	stStmt.Close()
+
+	if err := tx.Commit(); err != nil {
+		db.Close()
+		tb.Fatalf("commit: %v", err)
+	}
+	if _, err := db.Exec(gtfsIndexes); err != nil {
+		db.Close()
+		tb.Fatalf("exec indexes: %v", err)
+	}
+	if _, err := db.Exec(`ANALYZE`); err != nil {
+		db.Close()
+		tb.Fatalf("analyze: %v", err)
+	}
+	db.Close()
+
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		tb.Fatalf("openRtTimetable: %v", err)
+	}
+	tb.Cleanup(func() { tt.db.Close() })
+	return tt
+}
+
+func TestRailLegsQueryWithPlatformsUnionAll(t *testing.T) {
+	ctx := context.Background()
+	from := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+	to := time.Date(2026, 5, 12, 18, 0, 0, 0, madrid).Unix()
+
+	t.Run("matches_baseline_across_stop_counts_and_duplicates", func(t *testing.T) {
+		tt := buildMultiStopRailTimetable(t, 68, 4, 5)
+		manyStops := make([]string, 66)
+		for i := range manyStops {
+			manyStops[i] = fmt.Sprintf("S%d", i)
+		}
+		cases := []struct {
+			name string
+			ids  []string
+		}{
+			{"single_stop", []string{"S0"}},
+			{"five_stops_union_all", []string{"S0", "S1", "S2", "S3", "S4"}},
+			{"duplicate_stops_deduped", []string{"S0", "S2", "S0", "S1", "S2", "S1"}},
+			{"above_64_fallback_in", manyStops},
+		}
+		for _, tc := range cases {
+			for _, leaving := range []bool{true, false} {
+				name := fmt.Sprintf("%s/leaving=%v", tc.name, leaving)
+				t.Run(name, func(t *testing.T) {
+					beforeQ := railLegsSQLQueryCount.Load()
+					got, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", tc.ids, leaving, from, to)
+					if err != nil {
+						t.Fatalf("railLegsQueryWithPlatforms: %v", err)
+					}
+					sqlQueries := railLegsSQLQueryCount.Load() - beforeQ
+					// Same-day window queries 2 service days (yesterday + today): 1 SQL query per service day.
+					if sqlQueries != 2 {
+						t.Fatalf("expected 2 SQL queries (1 per service day), got %d", sqlQueries)
+					}
+					want, err := railLegsQueryBaselineIN(ctx, tt, "renfe", tc.ids, leaving, from, to)
+					if err != nil {
+						t.Fatalf("railLegsQueryBaselineIN: %v", err)
+					}
+					if len(got) == 0 {
+						t.Fatal("expected non-empty legs")
+					}
+					gotSorted := sortRailLegsCanonical(got)
+					wantSorted := sortRailLegsCanonical(want)
+					if !reflect.DeepEqual(gotSorted, wantSorted) {
+						t.Fatalf("legs mismatch: got %d, want %d", len(gotSorted), len(wantSorted))
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("chronological_order_under_limit_20000", func(t *testing.T) {
+		// 5 stops * 250 trips * 19 leg pairs per trip = 23,750 legs > LIMIT 20000.
+		tt := buildMultiStopRailTimetable(t, 5, 250, 20)
+		ids := []string{"S0", "S1", "S2", "S3", "S4"}
+		for _, leaving := range []bool{true, false} {
+			leaving := leaving
+			t.Run(fmt.Sprintf("leaving=%v", leaving), func(t *testing.T) {
+				t.Parallel()
+				got, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", ids, leaving, from, to)
+				if err != nil {
+					t.Fatalf("railLegsQueryWithPlatforms: %v", err)
+				}
+				if len(got) != 20000 {
+					t.Fatalf("expected LIMIT 20000 legs, got %d", len(got))
+				}
+				want, err := railLegsQueryBaselineIN(ctx, tt, "renfe", ids, leaving, from, to)
+				if err != nil {
+					t.Fatalf("railLegsQueryBaselineIN: %v", err)
+				}
+				if len(want) != 20000 {
+					t.Fatalf("expected baseline LIMIT 20000 legs, got %d", len(want))
+				}
+
+				legTime := func(l railLeg) int64 {
+					if leaving {
+						return l.Board
+					}
+					return l.Alight
+				}
+				for i := 1; i < len(got); i++ {
+					if legTime(got[i-1]) > legTime(got[i]) {
+						t.Fatalf("out-of-order leg at index %d: %d > %d", i, legTime(got[i-1]), legTime(got[i]))
+					}
+				}
+				cutoffGot := legTime(got[len(got)-1])
+				cutoffWant := legTime(want[len(want)-1])
+				if cutoffGot != cutoffWant {
+					t.Fatalf("cutoff timestamp mismatch: got %d, want %d", cutoffGot, cutoffWant)
+				}
+				// Every leg strictly before the cutoff timestamp must match identically.
+				var gotBefore, wantBefore []railLeg
+				for _, l := range got {
+					if legTime(l) < cutoffGot {
+						gotBefore = append(gotBefore, l)
+					}
+				}
+				for _, l := range want {
+					if legTime(l) < cutoffWant {
+						wantBefore = append(wantBefore, l)
+					}
+				}
+				if !reflect.DeepEqual(sortRailLegsCanonical(gotBefore), sortRailLegsCanonical(wantBefore)) {
+					t.Fatalf("legs before cutoff %d mismatch: got %d, want %d", cutoffGot, len(gotBefore), len(wantBefore))
+				}
+			})
+		}
+	})
+}
+
+func BenchmarkRailLegsMultiStop(b *testing.B) {
+	// 20 stops * 150 trips * 20 stops/trip = 60,000 stop_times rows;
+	// 20 stops * 150 trips * 19 pairs = 57,000 candidate legs (> LIMIT 20000).
+	tt := buildMultiStopRailTimetable(b, 20, 150, 20)
+	ctx := context.Background()
+	from := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+	to := time.Date(2026, 5, 12, 18, 0, 0, 0, madrid).Unix()
+
+	for _, nStops := range []int{1, 5, 20} {
+		ids := make([]string, nStops)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("S%d", i)
+		}
+		for _, leaving := range []bool{true, false} {
+			b.Run(fmt.Sprintf("stops=%d/leaving=%v/union_all", nStops, leaving), func(b *testing.B) {
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					ls, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", ids, leaving, from, to)
+					if err != nil {
+						b.Fatalf("railLegsQueryWithPlatforms: %v", err)
+					}
+					if len(ls) == 0 {
+						b.Fatal("expected non-empty legs")
+					}
+				}
+			})
+			b.Run(fmt.Sprintf("stops=%d/leaving=%v/baseline_in", nStops, leaving), func(b *testing.B) {
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					ls, err := railLegsQueryBaselineIN(ctx, tt, "renfe", ids, leaving, from, to)
+					if err != nil {
+						b.Fatalf("railLegsQueryBaselineIN: %v", err)
+					}
+					if len(ls) == 0 {
+						b.Fatal("expected non-empty legs")
+					}
+				}
+			})
+		}
+	}
 }
