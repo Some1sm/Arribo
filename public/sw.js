@@ -16,7 +16,6 @@ const STATIC_SHELL_ASSETS = [
     'shared/fetchCache',
     'shared/theme',
     'shared/clipboard',
-    'shared/statusViews',
     'shared/a11y',
     'shared/combobox',
     'shared/utils',

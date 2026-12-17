@@ -764,12 +764,14 @@ async function testFavArrivalsWorkflow() {
   assert.equal(cancelCount, 2);
   assert.equal(app._favArrivalBatchReqs.size, 0);
 
-  // 7. fetchAndRenderFavArrivals: missing DOM element returns early without creating request
+  // 7. fetchAndRenderFavArrivalsBatch: missing DOM element returns early without creating request
+  app.favoriteStops = [{ id: '101', code: '101', name: 'Stop 101', lines: ['1'] }];
   let createdReqs = 0;
   const deferreds = [];
   app._createRequest = () => {
     createdReqs += 1;
     return {
+      cancel() {},
       json(url) {
         return new Promise((resolve, reject) => {
           deferreds.push({ url, resolve, reject });
@@ -778,30 +780,30 @@ async function testFavArrivalsWorkflow() {
     };
   };
 
-  await app.fetchAndRenderFavArrivals('missing-stop');
+  await app.fetchAndRenderFavArrivalsBatch(['missing-stop']);
   assert.equal(createdReqs, 0);
 
   // 8. Stale sequence drop: req1 starts, req2 starts & finishes first, req1 resolves later and is ignored
-  const p1 = app.fetchAndRenderFavArrivals('101');
-  const p2 = app.fetchAndRenderFavArrivals('101');
+  const p1 = app.fetchAndRenderFavArrivalsBatch(['101']);
+  const p2 = app.fetchAndRenderFavArrivalsBatch(['101']);
   assert.equal(deferreds.length, 2);
-  assert.equal(deferreds[0].url, '/api/mataro/stop/101/departures');
+  assert.equal(deferreds[0].url, '/api/mataro/stops/departures?stopIds=101');
 
   deferreds[1].resolve({
-    data: { departures: [{ lineId: '1', destination: 'Fresh Result', minutesAway: 3, isRealTime: true }] }
+    data: { '101': { departures: [{ lineId: '1', destination: 'Fresh Result', minutesAway: 3, isRealTime: true }] } }
   });
   await p2;
   assert.match(favEl.innerHTML, /Fresh Result/);
 
   deferreds[0].resolve({
-    data: { departures: [{ lineId: '1', destination: 'Stale Result', minutesAway: 9, isRealTime: true }] }
+    data: { '101': { departures: [{ lineId: '1', destination: 'Stale Result', minutesAway: 9, isRealTime: true }] } }
   });
   await p1;
   assert.match(favEl.innerHTML, /Fresh Result/, 'stale response must not overwrite newer cache/DOM');
   assert.doesNotMatch(favEl.innerHTML, /Stale Result/);
 
   // 9. AbortError is suppressed without overwriting cache or DOM
-  const pAbort = app.fetchAndRenderFavArrivals('101');
+  const pAbort = app.fetchAndRenderFavArrivalsBatch(['101']);
   const abortErr = new Error('aborted');
   abortErr.name = 'AbortError';
   deferreds[2].reject(abortErr);
@@ -810,7 +812,7 @@ async function testFavArrivalsWorkflow() {
   assert.match(favEl.innerHTML, /Fresh Result/);
 
   // 10. Real network error caches error state and renders fallback
-  const pErr = app.fetchAndRenderFavArrivals('101');
+  const pErr = app.fetchAndRenderFavArrivalsBatch(['101']);
   deferreds[3].reject(new Error('network down'));
   await pErr;
   assert.equal(app._favArrivalsCache.get('101').status, 'error');

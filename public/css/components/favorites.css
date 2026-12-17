@@ -580,55 +580,6 @@
   font-weight: 600;
 }
 
-.zone-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 0.75rem;
-  padding: 0.5rem 0;
-}
-
-.zone-card {
-  background: var(--bg-surface-elevated);
-  border: 1.5px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 0.9rem;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  cursor: pointer;
-  transition: all 0.18s ease;
-  text-align: left;
-}
-
-.zone-card:hover {
-  background: rgba(14, 165, 233, 0.1);
-  border-color: var(--c10-primary);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
-}
-
-.zone-card-icon {
-  font-size: 1.6rem;
-  flex-shrink: 0;
-}
-
-.zone-card-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.zone-card-title {
-  font-size: 0.88rem;
-  font-weight: 800;
-  color: var(--text-primary);
-}
-
-.zone-card-desc {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
 /* Modal Star Button */
 .btn-star-fav {
   display: inline-flex;

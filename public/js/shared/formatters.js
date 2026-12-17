@@ -199,20 +199,6 @@
     return `${sign}${formatted}${unit}`;
   }
 
-  function formatPct(val, opts = {}) {
-    if (val === null || val === undefined || val === '') return opts.empty ?? '—';
-    const raw = Number(val);
-    if (!Number.isFinite(raw)) return opts.empty ?? '—';
-    const fixed = typeof opts.fixed === 'number' ? opts.fixed : null;
-    const rounded = fixed !== null ? Number(raw.toFixed(fixed)) : raw;
-    const n = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
-    const numText = fixed !== null ? n.toFixed(fixed) : String(n);
-    const lang = opts.lang || global.ArriboI18n?.lang || 'ca';
-    const formatted = opts.dec && lang !== 'en' ? numText.replace('.', ',') : numText;
-    const suffix = opts.suffix ?? '%';
-    return `${formatted}${suffix}`;
-  }
-
   Object.assign(shared, {
     esc,
     safeUrl,
@@ -229,7 +215,6 @@
     freshness,
     timeStringToSeconds,
     formatTimeHHMM,
-    formatSignedDelay,
-    formatPct
+    formatSignedDelay
   });
 })(typeof window !== 'undefined' ? window : globalThis);

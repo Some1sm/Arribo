@@ -19,7 +19,6 @@ const SHARED_UTILS_FILES = [
   'public/js/shared/fetchCache.js',
   'public/js/shared/theme.js',
   'public/js/shared/clipboard.js',
-  'public/js/shared/statusViews.js',
   'public/js/shared/a11y.js',
   'public/js/shared/combobox.js',
   'public/js/shared/utils.js'

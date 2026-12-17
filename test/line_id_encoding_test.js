@@ -72,6 +72,6 @@ for (const relPath of FILES) {
 }
 
 assert.ok(totalLineMatches >= 8, `expected at least 8 /api/line/ template literals, found ${totalLineMatches}`);
-assert.ok(totalStopMatches >= 6, `expected at least 6 stopId template literals, found ${totalStopMatches}`);
+assert.ok(totalStopMatches >= 5, `expected at least 5 stopId template literals, found ${totalStopMatches}`);
 
 console.log(`line_id_encoding_test: OK (${totalLineMatches} /api/line/ and ${totalStopMatches} stopId interpolations verified)`);

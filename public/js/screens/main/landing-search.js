@@ -91,7 +91,6 @@
     const favLinesGrid = document.getElementById('landing-favorite-lines-grid');
     const favGrid = document.getElementById('landing-favorites-grid');
     const nearbyGrid = document.getElementById('landing-nearby-grid');
-    const zoneGrid = document.getElementById('zone-picker-grid');
     const dropdown = document.getElementById('landing-search-results-dropdown');
     this._landingSearchCombobox = (heroInput && dropdown && window.TransitUtils?.attachCombobox)
       ? window.TransitUtils.attachCombobox({
@@ -364,21 +363,6 @@
         }
         if (stopId) {
           this.inspectStop(stopId, stopName);
-        }
-      }
-    });
-
-    // Zone Picker Grid Event Delegation
-    zoneGrid?.addEventListener('click', (e) => {
-      const card = e.target.closest('.zone-card');
-      if (card) {
-        e.preventDefault();
-        const lat = parseFloat(card.getAttribute('data-lat'));
-        const lon = parseFloat(card.getAttribute('data-lon'));
-        const name = card.getAttribute('data-name');
-        if (!isNaN(lat) && !isNaN(lon)) {
-          this.closeZonePicker();
-          this.loadNearbyStops(lat, lon, name);
         }
       }
     });
