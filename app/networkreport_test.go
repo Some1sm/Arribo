@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -205,5 +208,119 @@ func TestNetworkReportExcludesSentinelDelays(t *testing.T) {
 				t.Errorf("sentinel-only line R9 leaked into rankingMostDelayed: %s", toJSON(lines))
 			}
 		}
+	}
+}
+
+func TestHNetworkHandler(t *testing.T) {
+	const testAgency = "test_rail_net_handler"
+	rtCatalog.Store(testAgency, &rtCatalogOp{
+		AgencyID: testAgency,
+		Mode:     "rail",
+		Lines: []rtRoute{
+			{Code: "R1", Color: "#0066CC"},
+			{Code: "R2", Color: ""},
+		},
+	})
+	t.Cleanup(func() { rtCatalog.Delete(testAgency) })
+
+	queries := 0
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		if op != "getNetworkReport" {
+			t.Fatalf("unexpected op %q", op)
+		}
+		queries++
+		return O(
+			"hours", field(args, "hours"),
+			"generatedAt", float64(nowMs()),
+			"operators", []any{
+				O(
+					"agencyId", testAgency,
+					"rankingMostDelayed", []any{
+						O("lineCode", "R1", "avgDelay", 4.5),
+						O("lineCode", "R2", "avgDelay", 2.0),
+						O("lineCode", "R9", "avgDelay", 1.0),
+					},
+				),
+				O(
+					"agencyId", "uncataloged_agency",
+					"rankingMostDelayed", []any{
+						O("lineCode", "U1", "avgDelay", 3.0),
+					},
+				),
+			},
+		), nil
+	})
+
+	// 1. Cache MISS with rtCatalogOp lineId and color enrichment.
+	r1 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/network?hours=24", nil, s.hNetwork)
+	if r1.status != http.StatusOK {
+		t.Fatalf("MISS status = %d, want 200", r1.status)
+	}
+	if got := r1.h.Get("X-Cache"); got != "MISS" {
+		t.Fatalf("X-Cache = %q, want MISS", got)
+	}
+	if queries != 1 {
+		t.Fatalf("query count = %d, want 1", queries)
+	}
+	var body1 map[string]any
+	if err := json.Unmarshal(r1.body, &body1); err != nil {
+		t.Fatalf("unmarshal MISS body: %v", err)
+	}
+	if body1["success"] != true {
+		t.Fatalf("expected success=true, got %v", body1["success"])
+	}
+	ops, _ := body1["operators"].([]any)
+	if len(ops) != 2 {
+		t.Fatalf("expected 2 operators, got %d", len(ops))
+	}
+	op0 := ops[0].(map[string]any)
+	ranking := op0["rankingMostDelayed"].([]any)
+	l0 := ranking[0].(map[string]any)
+	if l0["lineId"] != testAgency+":R1" || l0["color"] != "#0066CC" {
+		t.Errorf("R1 enrichment mismatch: %v", l0)
+	}
+	l1 := ranking[1].(map[string]any)
+	if l1["lineId"] != testAgency+":R2" || l1["color"] != nil {
+		t.Errorf("R2 empty color should be nil: %v", l1)
+	}
+	l2 := ranking[2].(map[string]any)
+	if l2["lineId"] != testAgency+":R9" || l2["color"] != nil {
+		t.Errorf("R9 unknown line color should be nil: %v", l2)
+	}
+	op1 := ops[1].(map[string]any)
+	u0 := op1["rankingMostDelayed"].([]any)[0].(map[string]any)
+	if _, hasLineID := u0["lineId"]; hasLineID {
+		t.Errorf("uncataloged agency should not have lineId enriched: %v", u0)
+	}
+
+	// 2. Cache HIT: does not invoke historyQuery again.
+	r2 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/network?hours=24", nil, s.hNetwork)
+	if r2.status != http.StatusOK {
+		t.Fatalf("HIT status = %d, want 200", r2.status)
+	}
+	if got := r2.h.Get("X-Cache"); got != "HIT" {
+		t.Fatalf("X-Cache = %q, want HIT", got)
+	}
+	if queries != 1 {
+		t.Fatalf("query count after HIT = %d, want 1", queries)
+	}
+
+	// 3. Error fallback via sendInternalError returns 500 JSON with success=false and empty operators.
+	errSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return nil, errors.New("network report query failed")
+	})
+	rErr := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/network?hours=48", nil, errSrv.hNetwork)
+	if rErr.status != http.StatusInternalServerError {
+		t.Fatalf("error status = %d, want 500", rErr.status)
+	}
+	var errBody map[string]any
+	if err := json.Unmarshal(rErr.body, &errBody); err != nil {
+		t.Fatalf("unmarshal error body: %v", err)
+	}
+	if errBody["success"] != false {
+		t.Errorf("error body success = %v, want false", errBody["success"])
+	}
+	if errOps, ok := errBody["operators"].([]any); !ok || len(errOps) != 0 {
+		t.Errorf("error body operators = %#v, want empty slice", errBody["operators"])
 	}
 }

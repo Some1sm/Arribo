@@ -1619,3 +1619,136 @@ func BenchmarkDelayIncidents_AllLines7d(b *testing.B) {
 		_ = h.getDelayIncidents(O("lineCode", "ALL", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
 	}
 }
+
+func TestIncidentsShell(t *testing.T) {
+	fullOnlySummaryKeys := []string{
+		"trajectorySamplesTruncated",
+		"maintenanceCount",
+		"investigationCount",
+		"tripRelinkEpisodes",
+		"deadheadReturns",
+		"delayJumps",
+		"backwardLegs",
+	}
+
+	cases := []struct {
+		name         string
+		lineCode     any
+		hours        any
+		minDelay     any
+		full         bool
+		wantLine     string
+		wantHours    float64
+		wantMinDelay float64
+		wantFirstKey string
+		wantNextKey  string
+	}{
+		{
+			name:         "full_true_nil_defaults",
+			lineCode:     nil,
+			hours:        nil,
+			minDelay:     nil,
+			full:         true,
+			wantLine:     "ALL",
+			wantHours:    168,
+			wantMinDelay: 5,
+			wantFirstKey: "topIncidents",
+			wantNextKey:  "investigationIncidents",
+		},
+		{
+			name:         "full_false_explicit_values",
+			lineCode:     "l3",
+			hours:        48.0,
+			minDelay:     10.0,
+			full:         false,
+			wantLine:     "L3",
+			wantHours:    48,
+			wantMinDelay: 10,
+			wantFirstKey: "investigationIncidents",
+			wantNextKey:  "topIncidents",
+		},
+		{
+			name:         "full_true_zero_and_nan_fallbacks",
+			lineCode:     "",
+			hours:        0.0,
+			minDelay:     math.NaN(),
+			full:         true,
+			wantLine:     "ALL",
+			wantHours:    168,
+			wantMinDelay: 5,
+			wantFirstKey: "topIncidents",
+			wantNextKey:  "investigationIncidents",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := incidentsShell(tc.lineCode, tc.hours, tc.minDelay, tc.full)
+			if got.Str("lineCode") != tc.wantLine {
+				t.Errorf("lineCode = %q, want %q", got.Str("lineCode"), tc.wantLine)
+			}
+			if got.Num("hoursAnalyzed") != tc.wantHours {
+				t.Errorf("hoursAnalyzed = %v, want %v", got.Num("hoursAnalyzed"), tc.wantHours)
+			}
+			if got.Num("minDelayThreshold") != tc.wantMinDelay {
+				t.Errorf("minDelayThreshold = %v, want %v", got.Num("minDelayThreshold"), tc.wantMinDelay)
+			}
+
+			summary := asObj(got.Get("summary"))
+			if summary == nil {
+				t.Fatal("summary is nil")
+			}
+			if summary.Get("maxDelayMins") != nil || summary.Get("maxCommercialDelayMins") != nil {
+				t.Errorf("expected nil maxDelay fields, got %v / %v", summary.Get("maxDelayMins"), summary.Get("maxCommercialDelayMins"))
+			}
+			if summary.Get("maxDelayIsFromInvestigationTier") != false {
+				t.Errorf("maxDelayIsFromInvestigationTier = %v, want false", summary.Get("maxDelayIsFromInvestigationTier"))
+			}
+			if summary.Str("worstStop") != "Cap" || summary.Str("worstHour") != "--:00" || summary.Str("worstHourTag") != "" {
+				t.Errorf("unexpected worst stop/hour defaults: %s", toJSON(summary))
+			}
+			for _, k := range []string{"totalRecordedIncidents", "rawSamplesOverThreshold", "listedCommercialEpisodes", "commercialEpisodeLimit", "worstStopCount", "movingCount", "stationaryCount", "movingPct"} {
+				if summary.Num(k) != 0 {
+					t.Errorf("summary[%q] = %v, want 0", k, summary.Num(k))
+				}
+			}
+
+			for _, k := range fullOnlySummaryKeys {
+				v := summary.Get(k)
+				if tc.full {
+					if isUndef(v) {
+						t.Errorf("full=true missing summary key %q", k)
+					}
+					if k == "trajectorySamplesTruncated" && v != false {
+						t.Errorf("trajectorySamplesTruncated = %v, want false", v)
+					} else if k != "trajectorySamplesTruncated" && v != 0.0 {
+						t.Errorf("summary[%q] = %v, want 0", k, v)
+					}
+				} else if !isUndef(v) {
+					t.Errorf("full=false should omit summary key %q, got %v", k, v)
+				}
+			}
+
+			for _, arrKey := range []string{"topIncidents", "investigationIncidents", "telemetryAnomalies", "incidentTrips"} {
+				arr, ok := got.Get(arrKey).([]any)
+				if !ok || len(arr) != 0 {
+					t.Errorf("got[%q] = %#v, want empty []any", arrKey, got.Get(arrKey))
+				}
+			}
+
+			// Verify key order between topIncidents and investigationIncidents.
+			firstIdx, nextIdx := -1, -1
+			for i, kv := range got.kvs {
+				if kv.k == tc.wantFirstKey {
+					firstIdx = i
+				}
+				if kv.k == tc.wantNextKey {
+					nextIdx = i
+				}
+			}
+			if firstIdx < 0 || nextIdx < 0 || firstIdx >= nextIdx {
+				t.Errorf("expected key %q before %q, got indices %d and %d", tc.wantFirstKey, tc.wantNextKey, firstIdx, nextIdx)
+			}
+		})
+	}
+}

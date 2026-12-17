@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql/driver"
 	"os"
 	"path/filepath"
 	"testing"
@@ -262,5 +263,112 @@ func TestRepairSentinelRollupsAndHourlyEdgeCases(t *testing.T) {
 	}
 	if row.Num("sample_count") != 2 || row.Num("delay_sum") != 7 || row.Num("on_time_count") != 1 || row.Num("early_count") != 0 || row.Num("late_count") != 1 {
 		t.Fatalf("unexpected repaired row: %s", toJSON(row))
+	}
+}
+
+func TestSQLValueConversionsAndFunctions(t *testing.T) {
+	fixedTime := time.Date(2026, 11, 10, 12, 30, 45, 123000000, time.UTC)
+
+	type customVal struct{ id int }
+	cv := customVal{id: 9}
+
+	// 1. sqlArgToJS covers every driver.Value type plus default fallback.
+	argCases := []struct {
+		name string
+		in   driver.Value
+		want any
+	}{
+		{"nil", nil, nil},
+		{"int64", int64(42), 42.0},
+		{"float64", 3.5, 3.5},
+		{"string", "L1", "L1"},
+		{"bytes", []byte("Mataro"), "Mataro"},
+		{"bool_true", true, 1.0},
+		{"bool_false", false, 0.0},
+		{"time", fixedTime, float64(fixedTime.UnixMilli())},
+		{"default", cv, cv},
+	}
+	for _, tc := range argCases {
+		t.Run("sqlArgToJS_"+tc.name, func(t *testing.T) {
+			if got := sqlArgToJS(tc.in); got != tc.want {
+				t.Errorf("sqlArgToJS(%#v) = %#v, want %#v", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	// 2. sqlValueToJS covers every Go/SQLite scan type plus default fallback.
+	valCases := []struct {
+		name string
+		in   any
+		want any
+	}{
+		{"nil", nil, nil},
+		{"int64", int64(-7), -7.0},
+		{"float64", 12.25, 12.25},
+		{"string", "Rodalies", "Rodalies"},
+		{"bytes", []byte("stop"), "stop"},
+		{"bool_true", true, 1.0},
+		{"bool_false", false, 0.0},
+		{"time", fixedTime, fixedTime.Format(time.RFC3339Nano)},
+		{"default", cv, cv},
+	}
+	for _, tc := range valCases {
+		t.Run("sqlValueToJS_"+tc.name, func(t *testing.T) {
+			if got := sqlValueToJS(tc.in); got != tc.want {
+				t.Errorf("sqlValueToJS(%#v) = %#v, want %#v", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	// 3. registerSQLFunctions falsy, non-string, and invalid-timestamp branches via SQLite.
+	h := newTestHistoryDB(t)
+
+	// madrid_hour falsy inputs -> "00"
+	for _, expr := range []string{"NULL", "0", "''"} {
+		r, err := h.get("SELECT madrid_hour(" + expr + ") AS v")
+		if err != nil {
+			t.Fatalf("madrid_hour(%s): %v", expr, err)
+		}
+		if r.Str("v") != "00" {
+			t.Errorf("madrid_hour(%s) = %q, want \"00\"", expr, r.Str("v"))
+		}
+	}
+	// madrid_hour out-of-range timestamp -> errInvalidTime
+	if _, err := h.get("SELECT madrid_hour(1e20) AS v"); err == nil {
+		t.Errorf("madrid_hour(1e20) expected error, got nil")
+	}
+
+	// madrid_datetime falsy inputs -> ""
+	for _, expr := range []string{"NULL", "0", "''"} {
+		r, err := h.get("SELECT madrid_datetime(" + expr + ") AS v")
+		if err != nil {
+			t.Fatalf("madrid_datetime(%s): %v", expr, err)
+		}
+		if r.Str("v") != "" {
+			t.Errorf("madrid_datetime(%s) = %q, want \"\"", expr, r.Str("v"))
+		}
+	}
+	// madrid_datetime out-of-range timestamp -> errInvalidTime
+	if _, err := h.get("SELECT madrid_datetime(1e20) AS v"); err == nil {
+		t.Errorf("madrid_datetime(1e20) expected error, got nil")
+	}
+
+	// is_telemetry_anomaly falsy ts -> 0
+	rZero, err := h.get("SELECT is_telemetry_anomaly(0, 25, 'Stop', 'L1') AS v")
+	if err != nil {
+		t.Fatalf("is_telemetry_anomaly(0, ...): %v", err)
+	}
+	if rZero.Num("v") != 0 {
+		t.Errorf("is_telemetry_anomaly(0, ...) = %v, want 0", rZero.Num("v"))
+	}
+
+	// is_telemetry_anomaly with NULL (non-string) stop_name exercises sqlArgToJS(args[2]).
+	nightTs := float64(time.Date(2026, 11, 10, 3, 0, 0, 0, madrid).UnixMilli())
+	rNullStop, err := h.get("SELECT is_telemetry_anomaly(?, 25, NULL, 'L1') AS v", nightTs)
+	if err != nil {
+		t.Fatalf("is_telemetry_anomaly(nightTs, NULL stop): %v", err)
+	}
+	if rNullStop.Num("v") != 1 {
+		t.Errorf("is_telemetry_anomaly(nightTs, 25, NULL, 'L1') = %v, want 1", rNullStop.Num("v"))
 	}
 }

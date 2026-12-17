@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -263,5 +264,137 @@ func TestMigrateRepairsSentinelTaintedRollups(t *testing.T) {
 	m2, _ := h2.get(`SELECT applied_at FROM schema_migrations WHERE name = ?`, validDelayRollupRepairMigration)
 	if m2 == nil || m2.Num("applied_at") != m1.Num("applied_at") {
 		t.Errorf("second migrate re-ran repair: before=%s after=%s", toJSON(m1), toJSON(m2))
+	}
+}
+
+func TestMigrateLegacyStopVisitsAndRepairRailRollupsEdgeCases(t *testing.T) {
+	// 1. Pre-seed a legacy SQLite DB missing stop_visits.measured_method,
+	//    stop_visits.trip_agrees, and several legacy columns added by migrate().
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open legacy: %v", err)
+	}
+	legacyDDL := `
+		CREATE TABLE stop_visits (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			vehicle_id TEXT NOT NULL,
+			line_code TEXT NOT NULL,
+			direction TEXT DEFAULT '',
+			stop_name TEXT NOT NULL,
+			first_ts INTEGER NOT NULL,
+			last_ts INTEGER NOT NULL,
+			delay_mins INTEGER NOT NULL,
+			sample_count INTEGER NOT NULL,
+			scheduled_time TEXT DEFAULT '',
+			actual_time TEXT DEFAULT '',
+			times_source TEXT DEFAULT '',
+			is_realtime INTEGER DEFAULT 1,
+			measured_delay_mins INTEGER,
+			source TEXT DEFAULT 'live'
+		);
+		INSERT INTO stop_visits (vehicle_id, line_code, stop_name, first_ts, last_ts, delay_mins, sample_count)
+		VALUES ('2675', 'L1', 'Rodalies', 1763546400000, 1763546400000, 2, 1);
+	`
+	if _, err := rawDB.Exec(legacyDDL); err != nil {
+		rawDB.Close()
+		t.Fatalf("exec legacy DDL: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close legacy DB: %v", err)
+	}
+
+	t.Setenv("DB_PATH", dbPath)
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatal("HistoryDB.init on legacy DB failed")
+	}
+	defer h.close()
+
+	for _, col := range []string{"measured_method", "trip_agrees", "agency_id", "mode"} {
+		ok, err := h.hasColumn("stop_visits", col)
+		if err != nil || !ok {
+			t.Fatalf("expected migrated stop_visits column %q: ok=%v err=%v", col, ok, err)
+		}
+	}
+	row, err := h.get(`SELECT vehicle_id, measured_method, trip_agrees, agency_id, mode FROM stop_visits WHERE vehicle_id = '2675'`)
+	if err != nil || row == nil {
+		t.Fatalf("migrated stop_visits row missing: row=%v err=%v", row, err)
+	}
+	if row.Str("measured_method") != "" || row.Get("trip_agrees") != nil || row.Str("agency_id") != "mataro" || row.Str("mode") != "bus" {
+		t.Errorf("unexpected migrated stop_visits defaults: %s", toJSON(row))
+	}
+
+	// 2. repairRailRollupsLocked early exits and fallback branches on a clean DB.
+	h2 := newTestHistoryDB(t)
+
+	// 2a. Empty rail_hourly_stats & rail_daily_station_stats -> returns nil immediately.
+	h2.writeMu.Lock()
+	if err := h2.repairRailRollupsLocked(); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("empty rail rollups repairRailRollupsLocked: %v", err)
+	}
+
+	// 2b. Populated rail_hourly_stats, no rail_rollup_progress, empty stop_visits -> maxID <= 0 early exit.
+	if _, err := h2.run(`
+		INSERT INTO rail_hourly_stats
+		  (agency_id, line_code, date_hour, visits, delay_sum, max_delay, early, on_time, late15, late30, late60, late_over60, first_ts)
+		VALUES ('renfe_rodalies', 'R1', '2025-01-01 08:00', 5, 10, 4, 0, 5, 0, 0, 0, 0, 1735714800000)`); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("seed rail_hourly_stats: %v", err)
+	}
+	if err := h2.repairRailRollupsLocked(); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("maxID==0 repairRailRollupsLocked: %v", err)
+	}
+
+	// 2c. Valid-only stop_visits with no rail_rollup_progress -> fallback MAX(id) > 0, zero sentinels early return.
+	validTs := float64(time.Date(2026, 11, 10, 10, 15, 0, 0, madrid).UnixMilli())
+	if _, err := h2.run(`
+		INSERT INTO stop_visits
+		  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+		VALUES ('t1', 'R1', '', 'Mataró', ?, ?, 2, 1, 'renfe_rodalies', 'rail')`, validTs, validTs); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("seed valid rail stop_visit: %v", err)
+	}
+	if err := h2.repairRailRollupsLocked(); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("zero-sentinel repairRailRollupsLocked: %v", err)
+	}
+
+	// 2d. Sentinel row with last_ts=0 (madrid_datetime(0) == "" -> unparseable date_hour=":00" & service_date="")
+	//     exercises the non-window fallback queries for both rail_hourly_stats and rail_daily_station_stats.
+	if _, err := h2.run(`
+		INSERT INTO rail_daily_station_stats
+		  (agency_id, line_code, stop_name, service_date, visits, delay_sum, max_delay, early, on_time, late15, late30, late60, late_over60, first_ts)
+		VALUES ('renfe_rodalies', 'R1', 'Mataró', '', 1, -99, -99, 1, 0, 0, 0, 0, 0, 0)`); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("seed rail_daily_station_stats fallback row: %v", err)
+	}
+	if _, err := h2.run(`
+		INSERT INTO rail_hourly_stats
+		  (agency_id, line_code, date_hour, visits, delay_sum, max_delay, early, on_time, late15, late30, late60, late_over60, first_ts)
+		VALUES ('renfe_rodalies', 'R1', ':00', 1, -99, -99, 1, 0, 0, 0, 0, 0, 0)`); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("seed rail_hourly_stats fallback row: %v", err)
+	}
+	if _, err := h2.run(`
+		INSERT INTO stop_visits
+		  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+		VALUES ('t0', 'R1', '', 'Mataró', 0, 0, -99, 1, 'renfe_rodalies', 'rail')`); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("seed zero-ts sentinel stop_visit: %v", err)
+	}
+	if err := h2.repairRailRollupsLocked(); err != nil {
+		h2.writeMu.Unlock()
+		t.Fatalf("fallback date_hour/service_date repairRailRollupsLocked: %v", err)
+	}
+	h2.writeMu.Unlock()
+
+	if r, _ := h2.get(`SELECT * FROM rail_hourly_stats WHERE date_hour = ':00'`); r != nil {
+		t.Errorf("expected sentinel-only fallback rail_hourly_stats row to be deleted, got %s", toJSON(r))
+	}
+	if r, _ := h2.get(`SELECT * FROM rail_daily_station_stats WHERE service_date = ''`); r != nil {
+		t.Errorf("expected sentinel-only fallback rail_daily_station_stats row to be deleted, got %s", toJSON(r))
 	}
 }
