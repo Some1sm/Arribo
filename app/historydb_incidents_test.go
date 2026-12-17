@@ -695,6 +695,134 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	}
 }
 
+func TestEachChunkedIn(t *testing.T) {
+	h := newTestHistoryDB(t)
+	baseTs := testDayBaseMs(1, 12)
+
+	// Seed rows spanning three sqlInChunkSize chunks (chunk 0, chunk 1, chunk 2).
+	totalIDs := sqlInChunkSize*2 + 5
+	allIDs := make([]string, totalIDs)
+	for i := 0; i < totalIDs; i++ {
+		allIDs[i] = fmt.Sprintf("veh-%04d", i)
+	}
+	seededIdx := []int{0, sqlInChunkSize - 1, sqlInChunkSize, sqlInChunkSize*2 - 1, sqlInChunkSize * 2, totalIDs - 1}
+	for _, idx := range seededIdx {
+		insertSnapRow(t, h, baseTs+float64(idx)*1000, allIDs[idx], "1", "L1", 1)
+	}
+	// Out-of-window row that must be excluded by extraArgs.
+	insertSnapRow(t, h, baseTs-60000, allIDs[0], "1", "L1", 1)
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	t.Run("empty_ids_runs_zero_queries", func(t *testing.T) {
+		calls := 0
+		err := r.eachChunkedIn(
+			nil,
+			func(placeholders string) string {
+				calls++
+				return "SELECT vehicle_id FROM vehicle_snapshots WHERE vehicle_id IN (" + placeholders + ")"
+			},
+			nil,
+			func(_ []string, _ []any) bool {
+				t.Fatal("unexpected callback invocation on empty ids")
+				return true
+			},
+		)
+		if err != nil {
+			t.Fatalf("eachChunkedIn(nil) error = %v", err)
+		}
+		if calls != 0 {
+			t.Fatalf("buildQuery calls = %d, want 0", calls)
+		}
+	})
+
+	t.Run("multi_chunk_preserves_order_and_extra_args", func(t *testing.T) {
+		var chunkSizes []int
+		var gotIDs []string
+		err := r.eachChunkedIn(
+			allIDs,
+			func(placeholders string) string {
+				chunkSizes = append(chunkSizes, strings.Count(placeholders, "?"))
+				return "SELECT vehicle_id FROM vehicle_snapshots WHERE vehicle_id IN (" + placeholders + ") AND timestamp >= ? AND timestamp <= ? ORDER BY vehicle_id ASC"
+			},
+			[]any{baseTs, baseTs + float64(totalIDs)*1000},
+			func(_ []string, vals []any) bool {
+				gotIDs = append(gotIDs, jsString(vals[0]))
+				return true
+			},
+		)
+		if err != nil {
+			t.Fatalf("eachChunkedIn multi-chunk error = %v", err)
+		}
+		wantChunks := []int{sqlInChunkSize, sqlInChunkSize, 5}
+		if len(chunkSizes) != len(wantChunks) {
+			t.Fatalf("chunk count = %d (%v), want %d (%v)", len(chunkSizes), chunkSizes, len(wantChunks), wantChunks)
+		}
+		for i := range wantChunks {
+			if chunkSizes[i] != wantChunks[i] {
+				t.Fatalf("chunk[%d] placeholders = %d, want %d", i, chunkSizes[i], wantChunks[i])
+			}
+		}
+		if len(gotIDs) != len(seededIdx) {
+			t.Fatalf("got %d rows (%v), want %d", len(gotIDs), gotIDs, len(seededIdx))
+		}
+		for i, idx := range seededIdx {
+			if gotIDs[i] != allIDs[idx] {
+				t.Fatalf("row[%d] = %q, want %q", i, gotIDs[i], allIDs[idx])
+			}
+		}
+	})
+
+	t.Run("stops_immediately_on_error", func(t *testing.T) {
+		calls := 0
+		err := r.eachChunkedIn(
+			allIDs,
+			func(placeholders string) string {
+				calls++
+				if calls == 2 {
+					return "SELECT * FROM nonexistent_table_for_test WHERE id IN (" + placeholders + ")"
+				}
+				return "SELECT vehicle_id FROM vehicle_snapshots WHERE vehicle_id IN (" + placeholders + ") AND timestamp >= ?"
+			},
+			[]any{baseTs},
+			func(_ []string, _ []any) bool { return true },
+		)
+		if err == nil {
+			t.Fatal("expected error from failing chunk, got nil")
+		}
+		if calls != 2 {
+			t.Fatalf("buildQuery calls = %d, want 2 (must stop after first failing chunk)", calls)
+		}
+	})
+
+	t.Run("stops_remaining_chunks_when_callback_returns_false", func(t *testing.T) {
+		calls := 0
+		rowsSeen := 0
+		err := r.eachChunkedIn(
+			allIDs,
+			func(placeholders string) string {
+				calls++
+				return "SELECT vehicle_id FROM vehicle_snapshots WHERE vehicle_id IN (" + placeholders + ") AND timestamp >= ? ORDER BY vehicle_id ASC"
+			},
+			[]any{baseTs},
+			func(_ []string, _ []any) bool {
+				rowsSeen++
+				return false
+			},
+		)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 1 || rowsSeen != 1 {
+			t.Fatalf("got calls=%d rowsSeen=%d, want 1 and 1", calls, rowsSeen)
+		}
+	})
+}
+
 func BenchmarkAnomalyLookup_Linear(b *testing.B) {
 	list := make([]*Obj, 200)
 	for i := range list {

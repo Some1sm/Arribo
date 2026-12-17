@@ -440,7 +440,7 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 			d = 7
 		}
 		since := now - d*86400*1000
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(stops)), ",")
+		marks := sqlPlaceholders(len(stops))
 		isFleet := func(v any) bool { return reAnyDigit.MatchString(jsString(or(v, ""))) }
 		args := stringsToAny(stops)
 		visitRows, err := h.all(`
@@ -572,7 +572,7 @@ func (h *HistoryDB) getGpsGapsByIdsE(ids any) ([]*Obj, error) {
 	if len(clean) == 0 {
 		return []*Obj{}, nil
 	}
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(clean)), ",")
+	marks := sqlPlaceholders(len(clean))
 	return h.all(`
         SELECT id, vehicle_id AS vehicleId, line_code AS lineCode, direction, lost_ts AS lostTs, gap_sec AS gapSec, stop_name AS stopName,
                lost_lat AS lostLat, lost_lon AS lostLon, regained_lat AS regainedLat, regained_lon AS regainedLon
@@ -623,10 +623,6 @@ func uniqueNonEmptyStrings(vals ...string) []string {
 	return out
 }
 
-func inPlaceholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
-}
-
 func buildLineStatsCandidates(lineCode, lineID any) lineStatsCandidates {
 	raw := jsTrim(jsString(or(lineCode, "")))
 	codeUpper := jsUpper(raw)
@@ -663,12 +659,21 @@ func buildLineStatsCandidates(lineCode, lineID any) lineStatsCandidates {
 	}
 }
 
-func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits string) (string, []any) {
+type lineDelayStatsRawSpec struct {
+	src              string
+	totalSamplesExpr string
+	table            string
+	filterCol        string
+	tsCol            string
+	extraFilter      string
+}
+
+func lineDelayStatsRawQuery(spec lineDelayStatsRawSpec, values []string, cutoff float64) (string, []any) {
 	sql := `
         SELECT
-          'stop_visits' as src,
+          '` + spec.src + `' as src,
           COUNT(*) as totalVisits,
-          SUM(sample_count) as totalSamples,
+          ` + spec.totalSamplesExpr + ` as totalSamples,
           AVG(delay_mins) as avgDelayMins,
           MAX(delay_mins) as maxDelayMins,
           SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
@@ -677,53 +682,44 @@ func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits
           SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
-        FROM stop_visits
-        WHERE line_code IN (` + inPlaceholders(len(codes)) + `) AND last_ts >= ? AND ` + validDelaySQL + mataroAgencySQL + serviceVisits + `
+        FROM ` + spec.table + `
+        WHERE ` + spec.filterCol + ` IN (` + sqlPlaceholders(len(values)) + `) AND ` + spec.tsCol + ` >= ? AND ` + validDelaySQL + spec.extraFilter + `
         HAVING COUNT(*) > 0`
-	args := append(stringsToAny(codes), cutoff)
+	args := append(stringsToAny(values), cutoff)
 	return sql, args
+}
+
+func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits string) (string, []any) {
+	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
+		src:              "stop_visits",
+		totalSamplesExpr: "SUM(sample_count)",
+		table:            "stop_visits",
+		filterCol:        "line_code",
+		tsCol:            "last_ts",
+		extraFilter:      mataroAgencySQL + serviceVisits,
+	}, codes, cutoff)
 }
 
 func lineDelayStatsDelayLogsByCodeQuery(codes []string, cutoff float64, serviceLogs string) (string, []any) {
-	sql := `
-        SELECT
-          'delay_logs' as src,
-          COUNT(*) as totalVisits,
-          COUNT(*) as totalSamples,
-          AVG(delay_mins) as avgDelayMins,
-          MAX(delay_mins) as maxDelayMins,
-          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
-          0 as legacyHours
-        FROM delay_logs
-        WHERE line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
-        HAVING COUNT(*) > 0`
-	args := append(stringsToAny(codes), cutoff)
-	return sql, args
+	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
+		src:              "delay_logs",
+		totalSamplesExpr: "COUNT(*)",
+		table:            "delay_logs",
+		filterCol:        "line_code",
+		tsCol:            "timestamp",
+		extraFilter:      serviceLogs,
+	}, codes, cutoff)
 }
 
 func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff float64, serviceLogs string) (string, []any) {
-	sql := `
-        SELECT
-          'delay_logs' as src,
-          COUNT(*) as totalVisits,
-          COUNT(*) as totalSamples,
-          AVG(delay_mins) as avgDelayMins,
-          MAX(delay_mins) as maxDelayMins,
-          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
-          0 as legacyHours
-        FROM delay_logs
-        WHERE line_id IN (` + inPlaceholders(len(ids)) + `) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
-        HAVING COUNT(*) > 0`
-	args := append(stringsToAny(ids), cutoff)
-	return sql, args
+	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
+		src:              "delay_logs",
+		totalSamplesExpr: "COUNT(*)",
+		table:            "delay_logs",
+		filterCol:        "line_id",
+		tsCol:            "timestamp",
+		extraFilter:      serviceLogs,
+	}, ids, cutoff)
 }
 
 func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []any) {
@@ -743,7 +739,7 @@ func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []
           NULL as severeLateCount,
           0 as legacyHours
         FROM hourly_line_visit_stats
-        WHERE agency_id = ? AND line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ?
+        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND timestamp >= ?
         HAVING SUM(visit_count) > 0`
 	args := make([]any, 0, len(codes)+2)
 	args = append(args, mataroAgency.ID)
@@ -767,7 +763,7 @@ func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []an
           NULL as severeLateCount,
           SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours
         FROM hourly_line_stats
-        WHERE agency_id = ? AND line_code IN (` + inPlaceholders(len(codes)) + `) AND timestamp >= ?
+        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND timestamp >= ?
         HAVING SUM(sample_count) > 0`
 	args := make([]any, 0, len(codes)+2)
 	args = append(args, mataroAgency.ID)

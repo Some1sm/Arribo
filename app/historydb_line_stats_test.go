@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -177,6 +178,112 @@ func TestGetLineDelayStatsLineVariantsAndNormalization(t *testing.T) {
 	stLegacy := h.getLineDelayStats("L3", 48.0, "cat_gen_3")
 	if stLegacy.Num("totalSamples") != 1 || stLegacy.Num("onTimePct") != 100 {
 		t.Fatalf("line_id fallback mismatch: %s", toJSON(stLegacy))
+	}
+}
+
+func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
+	codes := []string{"L1", "1"}
+	ids := []string{"CAT_GEN_1", "L1", "1"}
+	cutoff := 1700000000000.0
+	serviceVisits := " AND last_ts < 1800000000000"
+	serviceLogs := " AND timestamp < 1800000000000"
+
+	t.Run("stop_visits", func(t *testing.T) {
+		gotSQL, gotArgs := lineDelayStatsStopVisitsQuery(codes, cutoff, serviceVisits)
+		wantSQL := `
+        SELECT
+          'stop_visits' as src,
+          COUNT(*) as totalVisits,
+          SUM(sample_count) as totalSamples,
+          AVG(delay_mins) as avgDelayMins,
+          MAX(delay_mins) as maxDelayMins,
+          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
+          0 as legacyHours
+        FROM stop_visits
+        WHERE line_code IN (?,?) AND last_ts >= ? AND ` + validDelaySQL + mataroAgencySQL + serviceVisits + `
+        HAVING COUNT(*) > 0`
+		wantArgs := []any{"L1", "1", cutoff}
+		if gotSQL != wantSQL {
+			t.Fatalf("stop_visits SQL mismatch:\ngot:\n%s\nwant:\n%s", gotSQL, wantSQL)
+		}
+		if !reflect.DeepEqual(gotArgs, wantArgs) {
+			t.Fatalf("stop_visits args = %#v, want %#v", gotArgs, wantArgs)
+		}
+	})
+
+	t.Run("delay_logs_by_code", func(t *testing.T) {
+		gotSQL, gotArgs := lineDelayStatsDelayLogsByCodeQuery(codes, cutoff, serviceLogs)
+		wantSQL := `
+        SELECT
+          'delay_logs' as src,
+          COUNT(*) as totalVisits,
+          COUNT(*) as totalSamples,
+          AVG(delay_mins) as avgDelayMins,
+          MAX(delay_mins) as maxDelayMins,
+          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
+          0 as legacyHours
+        FROM delay_logs
+        WHERE line_code IN (?,?) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
+        HAVING COUNT(*) > 0`
+		wantArgs := []any{"L1", "1", cutoff}
+		if gotSQL != wantSQL {
+			t.Fatalf("delay_logs_by_code SQL mismatch:\ngot:\n%s\nwant:\n%s", gotSQL, wantSQL)
+		}
+		if !reflect.DeepEqual(gotArgs, wantArgs) {
+			t.Fatalf("delay_logs_by_code args = %#v, want %#v", gotArgs, wantArgs)
+		}
+	})
+
+	t.Run("delay_logs_by_id", func(t *testing.T) {
+		gotSQL, gotArgs := lineDelayStatsDelayLogsByIDQuery(ids, cutoff, serviceLogs)
+		wantSQL := `
+        SELECT
+          'delay_logs' as src,
+          COUNT(*) as totalVisits,
+          COUNT(*) as totalSamples,
+          AVG(delay_mins) as avgDelayMins,
+          MAX(delay_mins) as maxDelayMins,
+          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
+          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
+          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
+          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
+          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
+          0 as legacyHours
+        FROM delay_logs
+        WHERE line_id IN (?,?,?) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
+        HAVING COUNT(*) > 0`
+		wantArgs := []any{"CAT_GEN_1", "L1", "1", cutoff}
+		if gotSQL != wantSQL {
+			t.Fatalf("delay_logs_by_id SQL mismatch:\ngot:\n%s\nwant:\n%s", gotSQL, wantSQL)
+		}
+		if !reflect.DeepEqual(gotArgs, wantArgs) {
+			t.Fatalf("delay_logs_by_id args = %#v, want %#v", gotArgs, wantArgs)
+		}
+	})
+}
+
+func TestSQLPlaceholders(t *testing.T) {
+	cases := []struct {
+		n    int
+		want string
+	}{
+		{-5, ""},
+		{0, ""},
+		{1, "?"},
+		{3, "?,?,?"},
+	}
+	for _, tc := range cases {
+		if got := sqlPlaceholders(tc.n); got != tc.want {
+			t.Errorf("sqlPlaceholders(%d) = %q, want %q", tc.n, got, tc.want)
+		}
 	}
 }
 

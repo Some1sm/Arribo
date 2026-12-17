@@ -1115,6 +1115,38 @@ func sqlPlaceholders(n int) string {
 	return strings.Repeat("?,", n-1) + "?"
 }
 
+func (r *dbReader) eachChunkedIn(
+	ids []string,
+	buildQuery func(placeholders string) string,
+	extraArgs []any,
+	fn func(cols []string, vals []any) bool,
+) error {
+	stopped := false
+	for start := 0; start < len(ids) && !stopped; start += sqlInChunkSize {
+		end := start + sqlInChunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		args := make([]any, 0, len(chunk)+len(extraArgs))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, extraArgs...)
+		err := r.each(buildQuery(sqlPlaceholders(len(chunk))), args, func(cols []string, vals []any) bool {
+			if !fn(cols, vals) {
+				stopped = true
+				return false
+			}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type trajRow struct {
 	lineCode  string
 	stopName  any
@@ -1152,26 +1184,20 @@ func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) (map[string][]
 		return nil, nil
 	}
 	byVeh := make(map[string][]trajRow, len(vehIDs))
-	for start := 0; start < len(vehIDs); start += sqlInChunkSize {
-		end := start + sqlInChunkSize
-		if end > len(vehIDs) {
-			end = len(vehIDs)
-		}
-		chunk := vehIDs[start:end]
-		args := make([]any, 0, len(chunk)+2)
-		for _, v := range chunk {
-			args = append(args, v)
-		}
-		args = append(args, minTs, maxTs)
-		q := `
+	err := r.eachChunkedIn(
+		vehIDs,
+		func(placeholders string) string {
+			return `
         SELECT vehicle_id, line_code, stop_name, delay_mins, direction, timestamp
         FROM delay_logs
-        WHERE vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `)
+        WHERE vehicle_id IN (` + placeholders + `)
           AND timestamp >= ? AND timestamp <= ?
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
         ORDER BY vehicle_id ASC, timestamp ASC, id ASC
       `
-		err := r.each(q, args, func(_ []string, vals []any) bool {
+		},
+		[]any{minTs, maxTs},
+		func(_ []string, vals []any) bool {
 			vid := jsString(vals[0])
 			byVeh[vid] = append(byVeh[vid], trajRow{
 				lineCode:  jsString(vals[1]),
@@ -1182,10 +1208,10 @@ func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) (map[string][]
 				ts:        jsNumber(vals[5]),
 			})
 			return true
-		})
-		if err != nil {
-			return nil, err
-		}
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
 	return byVeh, nil
 }
@@ -1259,28 +1285,22 @@ func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64
 	}
 	byLine := make(map[string][]fallbackRow, len(lines))
 	seq := 0
-	for start := 0; start < len(lines); start += sqlInChunkSize {
-		end := start + sqlInChunkSize
-		if end > len(lines) {
-			end = len(lines)
-		}
-		chunk := lines[start:end]
-		args := make([]any, 0, len(chunk)+3)
-		for _, l := range chunk {
-			args = append(args, l)
-		}
-		args = append(args, minTs, maxTs, minDelay)
-		q := `
+	err := r.eachChunkedIn(
+		lines,
+		func(placeholders string) string {
+			return `
         SELECT line_code, vehicle_id, stop_name, delay_mins, timestamp
         FROM delay_logs
-        WHERE line_code IN (` + sqlPlaceholders(len(chunk)) + `)
+        WHERE line_code IN (` + placeholders + `)
           AND timestamp > ?
           AND timestamp <= ?
           AND delay_mins < ?
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
         ORDER BY timestamp ASC, id ASC
       `
-		err := r.each(q, args, func(_ []string, vals []any) bool {
+		},
+		[]any{minTs, maxTs, minDelay},
+		func(_ []string, vals []any) bool {
 			lc := jsString(vals[0])
 			seq++
 			byLine[lc] = append(byLine[lc], fallbackRow{
@@ -1292,10 +1312,10 @@ func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64
 				seq:       seq,
 			})
 			return true
-		})
-		if err != nil {
-			return nil, err
-		}
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
 	return byLine, nil
 }
@@ -1690,29 +1710,22 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 				minSnapTs = minRetainedTs
 			}
 			snapsByVeh = make(map[string][]snapPoint, len(vehIDs))
-			for start := 0; start < len(vehIDs); start += sqlInChunkSize {
-				end := start + sqlInChunkSize
-				if end > len(vehIDs) {
-					end = len(vehIDs)
-				}
-				chunk := vehIDs[start:end]
-				args := make([]any, 0, len(chunk)+2)
-				for _, v := range chunk {
-					args = append(args, v)
-				}
-				args = append(args, minSnapTs, maxSnapTs)
-				q := `SELECT vehicle_id, timestamp, is_realtime FROM vehicle_snapshots WHERE vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `) AND timestamp >= ? AND timestamp <= ? ORDER BY vehicle_id ASC, timestamp ASC`
-				if err := r.each(q, args, func(_ []string, vals []any) bool {
+			if err := r.eachChunkedIn(
+				vehIDs,
+				func(placeholders string) string {
+					return `SELECT vehicle_id, timestamp, is_realtime FROM vehicle_snapshots WHERE vehicle_id IN (` + placeholders + `) AND timestamp >= ? AND timestamp <= ? ORDER BY vehicle_id ASC, timestamp ASC`
+				},
+				[]any{minSnapTs, maxSnapTs},
+				func(_ []string, vals []any) bool {
 					vid := jsString(vals[0])
 					snapsByVeh[vid] = append(snapsByVeh[vid], snapPoint{
 						ts:         jsNumber(vals[1]),
 						isRealtime: truthy(vals[2]),
 					})
 					return true
-				}); err != nil {
-					snapsByVeh = nil
-					break
-				}
+				},
+			); err != nil {
+				snapsByVeh = nil
 			}
 		}
 	}
@@ -1744,19 +1757,13 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 		}
 		if len(vehIDs) > 0 && isFinite(minGapFrom) && isFinite(maxGapTo) {
 			gapsByVeh = make(map[string][]gpsGapRow, len(vehIDs))
-			for start := 0; start < len(vehIDs); start += sqlInChunkSize {
-				end := start + sqlInChunkSize
-				if end > len(vehIDs) {
-					end = len(vehIDs)
-				}
-				chunk := vehIDs[start:end]
-				args := make([]any, 0, len(chunk)+2)
-				for _, v := range chunk {
-					args = append(args, v)
-				}
-				args = append(args, maxGapTo, minGapFrom)
-				q := `SELECT vehicle_id, lost_ts, regained_ts, gap_sec, at_terminal, feed_wide FROM gps_gaps WHERE agency_id = '` + mataroAgency.ID + `' AND vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `) AND lost_ts <= ? AND regained_ts >= ? ORDER BY vehicle_id ASC, lost_ts ASC`
-				if err := r.each(q, args, func(_ []string, vals []any) bool {
+			if err := r.eachChunkedIn(
+				vehIDs,
+				func(placeholders string) string {
+					return `SELECT vehicle_id, lost_ts, regained_ts, gap_sec, at_terminal, feed_wide FROM gps_gaps WHERE agency_id = '` + mataroAgency.ID + `' AND vehicle_id IN (` + placeholders + `) AND lost_ts <= ? AND regained_ts >= ? ORDER BY vehicle_id ASC, lost_ts ASC`
+				},
+				[]any{maxGapTo, minGapFrom},
+				func(_ []string, vals []any) bool {
 					vid := jsString(vals[0])
 					gapsByVeh[vid] = append(gapsByVeh[vid], gpsGapRow{
 						lostTs:     jsNumber(vals[1]),
@@ -1766,10 +1773,9 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 						feedWide:   truthy(vals[5]),
 					})
 					return true
-				}); err != nil {
-					gapsByVeh = nil
-					break
-				}
+				},
+			); err != nil {
+				gapsByVeh = nil
 			}
 		}
 	}
