@@ -311,7 +311,7 @@ func (t *rtTimetable) dayScheduleSecsForHorizon(ctx context.Context, code, stopI
 // agency feed horizon.
 func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) ([]int, bool, error) {
 	h := t.feedHorizon(ctx)
-	_, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, sampleDay)
+	_, status := classifyGtfsFeedHorizon(h.scheduleEndDate(), sampleDay, gtfsExpiringSoonDays)
 	return t.dayScheduleSecsForHorizon(ctx, code, stopID, dir, sampleDay, status == "expired")
 }
 
@@ -605,7 +605,7 @@ func (t *rtTimetable) loadStopScheduleBatch(ctx context.Context, code, stopID st
 		}
 	}
 
-	batch.horizonEnd = t.feedHorizon(ctx).EffectiveEndDate
+	batch.horizonEnd = t.feedHorizon(ctx).scheduleEndDate()
 	return batch, nil
 }
 
@@ -738,7 +738,7 @@ func (b *stopScheduleBatch) daySecs(sampleDay time.Time) ([]int, bool) {
 	if b == nil || len(b.byService) == 0 {
 		return nil, false
 	}
-	_, status := classifyGtfsFeedHorizon(b.horizonEnd, sampleDay)
+	_, status := classifyGtfsFeedHorizon(b.horizonEnd, sampleDay, gtfsExpiringSoonDays)
 	return b.daySecsForHorizon(sampleDay, status == "expired")
 }
 
@@ -1188,13 +1188,14 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	}
 
 	horizon := tt.feedHorizon(ctx)
-	_, horizonStatus := classifyGtfsFeedHorizon(horizon.EffectiveEndDate, now)
+	scheduleEnd := horizon.scheduleEndDate()
+	_, horizonStatus := classifyGtfsFeedHorizon(scheduleEnd, now, gtfsExpiringSoonDays)
 	feedExpired := horizonStatus == "expired"
 	feedActive := horizonStatus == "ok" || horizonStatus == "expiring_soon"
 
-	weekdayDates := resolveWeekdayProbeDates(now, feedActive, horizon.EffectiveEndDate)
-	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, horizon.EffectiveEndDate)
-	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, horizon.EffectiveEndDate)
+	weekdayDates := resolveWeekdayProbeDates(now, feedActive, scheduleEnd)
+	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, scheduleEnd)
+	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, scheduleEnd)
 
 	calExpired := false
 	dirs := make([]any, 0, len(schedProf.Directions))

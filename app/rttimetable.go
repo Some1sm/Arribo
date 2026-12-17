@@ -810,10 +810,21 @@ const gtfsExpiringSoonDays = 14
 type gtfsFeedHorizon struct {
 	FeedVersion      string
 	ImportedAt       string
+	FeedStartDate    string // YYYYMMDD or ""
 	FeedEndDate      string // YYYYMMDD or ""
 	CalendarEndDate  string // YYYYMMDD or ""
 	CalDatesEndDate  string // YYYYMMDD or ""
+	ServiceEndDate   string // YYYYMMDD or ""
 	EffectiveEndDate string // YYYYMMDD or ""
+}
+
+// scheduleEndDate returns the calendar/calendar_dates service end date when
+// present, falling back to EffectiveEndDate when service end metadata is empty.
+func (h gtfsFeedHorizon) scheduleEndDate() string {
+	if isValidGtfsDate(h.ServiceEndDate) {
+		return h.ServiceEndDate
+	}
+	return h.EffectiveEndDate
 }
 
 func isValidGtfsDate(s string) bool {
@@ -831,12 +842,9 @@ func formatGtfsDateISO(s string) any {
 	return s[:4] + "-" + s[4:6] + "-" + s[6:8]
 }
 
-// computeEffectiveEndDate determines the effective end date (YYYYMMDD) from
-// gtfs_meta.feed_end_date, MAX(calendar.end_date), and MAX(calendar_dates.date).
-func computeEffectiveEndDate(feedEnd, calEnd, calDatesEnd string) string {
-	if !isValidGtfsDate(feedEnd) {
-		feedEnd = ""
-	}
+// computeServiceEndDate returns max(calendar.end_date, calendar_dates.date)
+// across valid YYYYMMDD dates.
+func computeServiceEndDate(calEnd, calDatesEnd string) string {
 	if !isValidGtfsDate(calEnd) {
 		calEnd = ""
 	}
@@ -847,6 +855,16 @@ func computeEffectiveEndDate(feedEnd, calEnd, calDatesEnd string) string {
 	if calDatesEnd != "" && (serviceEnd == "" || calDatesEnd > serviceEnd) {
 		serviceEnd = calDatesEnd
 	}
+	return serviceEnd
+}
+
+// computeEffectiveEndDate determines the effective end date (YYYYMMDD) from
+// gtfs_meta.feed_end_date, MAX(calendar.end_date), and MAX(calendar_dates.date).
+func computeEffectiveEndDate(feedEnd, calEnd, calDatesEnd string) string {
+	if !isValidGtfsDate(feedEnd) {
+		feedEnd = ""
+	}
+	serviceEnd := computeServiceEndDate(calEnd, calDatesEnd)
 	if serviceEnd == "" {
 		return feedEnd
 	}
@@ -871,7 +889,7 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 	t.mu.Unlock()
 
 	var h gtfsFeedHorizon
-	if rows, err := t.db.QueryContext(ctx, `SELECT key, value FROM gtfs_meta WHERE key IN ('feed_version', 'imported_at', 'feed_end_date')`); err == nil {
+	if rows, err := t.db.QueryContext(ctx, `SELECT key, value FROM gtfs_meta WHERE key IN ('feed_version', 'imported_at', 'feed_start_date', 'feed_end_date')`); err == nil {
 		for rows.Next() {
 			var k, v string
 			if rows.Scan(&k, &v) == nil {
@@ -881,6 +899,10 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 					h.FeedVersion = v
 				case "imported_at":
 					h.ImportedAt = v
+				case "feed_start_date":
+					if isValidGtfsDate(v) {
+						h.FeedStartDate = v
+					}
 				case "feed_end_date":
 					if isValidGtfsDate(v) {
 						h.FeedEndDate = v
@@ -912,6 +934,7 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 		}
 	}
 
+	h.ServiceEndDate = computeServiceEndDate(h.CalendarEndDate, h.CalDatesEndDate)
 	h.EffectiveEndDate = computeEffectiveEndDate(h.FeedEndDate, h.CalendarEndDate, h.CalDatesEndDate)
 
 	if ctx.Err() == nil {
@@ -933,13 +956,59 @@ func allGTFSFeedOperators() []operatorInfo {
 	return ops
 }
 
-func classifyGtfsFeedHorizon(effectiveEndDate string, now time.Time) (daysRemaining any, status string) {
+// gtfsExpiringSoonThreshold returns the expiring_soon warning threshold in days.
+// For rolling feeds whose feed_end_date ends earlier than the underlying service
+// calendar and whose window span is at most gtfsExpiringSoonDays (14 days), the
+// threshold scales to max(1, spanDays/2) so healthy daily rolling exports stay
+// "ok" while stalled imports still warn and expire.
+func gtfsExpiringSoonThreshold(h gtfsFeedHorizon) int {
+	if !isValidGtfsDate(h.FeedEndDate) || !isValidGtfsDate(h.ServiceEndDate) || h.FeedEndDate >= h.ServiceEndDate {
+		return gtfsExpiringSoonDays
+	}
+	var startUTC time.Time
+	if isValidGtfsDate(h.FeedStartDate) {
+		startParsed, err := time.Parse("20060102", h.FeedStartDate)
+		if err != nil {
+			return gtfsExpiringSoonDays
+		}
+		startUTC = time.Date(startParsed.Year(), startParsed.Month(), startParsed.Day(), 0, 0, 0, 0, time.UTC)
+	} else if h.ImportedAt != "" {
+		imp, err := time.Parse(time.RFC3339, h.ImportedAt)
+		if err != nil {
+			return gtfsExpiringSoonDays
+		}
+		impLocal := imp.In(madrid)
+		startUTC = time.Date(impLocal.Year(), impLocal.Month(), impLocal.Day(), 0, 0, 0, 0, time.UTC)
+	} else {
+		return gtfsExpiringSoonDays
+	}
+
+	endParsed, err := time.Parse("20060102", h.FeedEndDate)
+	if err != nil {
+		return gtfsExpiringSoonDays
+	}
+	endUTC := time.Date(endParsed.Year(), endParsed.Month(), endParsed.Day(), 0, 0, 0, 0, time.UTC)
+	spanDays := int(endUTC.Sub(startUTC) / (24 * time.Hour))
+	if spanDays < 0 || spanDays > gtfsExpiringSoonDays {
+		return gtfsExpiringSoonDays
+	}
+	threshold := spanDays / 2
+	if threshold < 1 {
+		threshold = 1
+	}
+	return threshold
+}
+
+func classifyGtfsFeedHorizon(effectiveEndDate string, now time.Time, expiringSoonDays int) (daysRemaining any, status string) {
 	if !isValidGtfsDate(effectiveEndDate) {
 		return nil, "unknown"
 	}
 	endParsed, err := time.Parse("20060102", effectiveEndDate)
 	if err != nil {
 		return nil, "unknown"
+	}
+	if expiringSoonDays <= 0 {
+		expiringSoonDays = gtfsExpiringSoonDays
 	}
 	nowLocal := now.In(madrid)
 	todayUTC := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.UTC)
@@ -948,7 +1017,7 @@ func classifyGtfsFeedHorizon(effectiveEndDate string, now time.Time) (daysRemain
 	switch {
 	case days < 0:
 		return float64(days), "expired"
-	case days <= gtfsExpiringSoonDays:
+	case days <= expiringSoonDays:
 		return float64(days), "expiring_soon"
 	default:
 		return float64(days), "ok"
@@ -979,7 +1048,7 @@ func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now tim
 		if ctx.Err() != nil {
 			break
 		}
-		daysRem, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now)
+		daysRem, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now, gtfsExpiringSoonThreshold(h))
 		var feedVer any
 		if h.FeedVersion != "" {
 			feedVer = h.FeedVersion

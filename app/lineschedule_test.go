@@ -2008,3 +2008,257 @@ func TestBuildRailLineScheduleSaturdayOnlyRouteWithPastSundayHoliday(t *testing.
 		t.Fatalf("VAL-L1diss sunday count = %v, want 0 (must not backfill from past Sunday holiday)", days.Get("sunday").(*Obj).Num("count"))
 	}
 }
+
+func TestGTFSRollingFeedThresholdAndClassification(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	// 1. AMB 6-day rolling ZIP (2026-12-16..2026-12-21) with valid calendar through 2028-12-31.
+	ambFeed := baseValidFeed()
+	ambFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260101,20281231\n"
+	ambFeed["calendar_dates.txt"] = "service_id,date,exception_type\nS1,20270912,1\n"
+	ambFeed["feed_info.txt"] = "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+		"AMB,https://www.ambmobilitat.cat,ca,20261216,20261221,20261216\n"
+	importTestTimetableInDir(t, tmpDir, ambAgencyID, ambFeed)
+
+	// 2. Standard expiring NAP feed (Reus Transport ending 2026-12-21, 4 days out on 2026-12-17).
+	reusFeed := baseValidFeed()
+	reusFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260701,20261221\n"
+	reusFeed["feed_info.txt"] = "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+		"Reus,http://example.com,ca,20260701,20261221,reus-2026\n"
+	importTestTimetableInDir(t, tmpDir, reusAgencyID, reusFeed)
+
+	// 3. Standard expiring NAP feed (EMT Tarragona ending 2026-12-31, 14 days out on 2026-12-17).
+	emtFeed := baseValidFeed()
+	emtFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260622,20261231\n"
+	emtFeed["feed_info.txt"] = "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+		"EMT,http://example.com,ca,20260622,20261231,emt-2026\n"
+	importTestTimetableInDir(t, tmpDir, emtTarragonaAgencyID, emtFeed)
+
+	healthByID := func(now time.Time) map[string]*Obj {
+		list := gtfsFeedHealthList(context.Background(), now)
+		m := map[string]*Obj{}
+		for _, raw := range list {
+			o := raw.(*Obj)
+			m[o.Str("agencyId")] = o
+		}
+		return m
+	}
+
+	// On 2026-12-17 (4 days remaining): AMB rolling feed is "ok", while standard NAP feeds warn.
+	d17 := healthByID(time.Date(2026, 12, 17, 12, 0, 0, 0, madrid))
+	if got := d17[ambAgencyID]; got.Str("status") != "ok" || got.Num("daysRemaining") != 4 || got.Str("effectiveEndDate") != "2026-12-21" {
+		t.Fatalf("amb on 2026-12-17 = %v, want status=ok, daysRemaining=4, effectiveEndDate=2026-12-21", got)
+	}
+	if got := d17[reusAgencyID]; got.Str("status") != "expiring_soon" || got.Num("daysRemaining") != 4 {
+		t.Fatalf("reus on 2026-12-17 = %v, want status=expiring_soon, daysRemaining=4", got)
+	}
+	if got := d17[emtTarragonaAgencyID]; got.Str("status") != "expiring_soon" || got.Num("daysRemaining") != 14 {
+		t.Fatalf("emt on 2026-12-17 = %v, want status=expiring_soon, daysRemaining=14", got)
+	}
+
+	// On 2026-12-18 (3 days remaining): AMB is still "ok" (span=5, threshold=2).
+	d18 := healthByID(time.Date(2026, 12, 18, 12, 0, 0, 0, madrid))
+	if got := d18[ambAgencyID]; got.Str("status") != "ok" || got.Num("daysRemaining") != 3 {
+		t.Fatalf("amb on 2026-12-18 = %v, want status=ok, daysRemaining=3", got)
+	}
+
+	// On 2026-12-19 (2 days remaining): stalled AMB import triggers "expiring_soon".
+	d19 := healthByID(time.Date(2026, 12, 19, 12, 0, 0, 0, madrid))
+	if got := d19[ambAgencyID]; got.Str("status") != "expiring_soon" || got.Num("daysRemaining") != 2 {
+		t.Fatalf("amb on 2026-12-19 = %v, want status=expiring_soon, daysRemaining=2", got)
+	}
+
+	// On 2026-12-22 (-1 days remaining): stalled AMB import triggers "expired".
+	d22 := healthByID(time.Date(2026, 12, 22, 12, 0, 0, 0, madrid))
+	if got := d22[ambAgencyID]; got.Str("status") != "expired" || got.Num("daysRemaining") != -1 {
+		t.Fatalf("amb on 2026-12-22 = %v, want status=expired, daysRemaining=-1", got)
+	}
+
+	// Direct threshold checks for ImportedAt fallback and boundary conditions.
+	cases := []struct {
+		name string
+		h    gtfsFeedHorizon
+		want int
+	}{
+		{
+			name: "rolling feed with feed_start_date (5-day span -> 2)",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261216", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: 2,
+		},
+		{
+			name: "rolling feed without feed_start_date falls back to ImportedAt in Europe/Madrid",
+			// 2026-12-16T23:30:00Z is 2026-12-17 00:30 CET in Europe/Madrid -> span 4 days -> threshold 2.
+			h:    gtfsFeedHorizon{ImportedAt: "2026-12-16T23:30:00Z", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: 2,
+		},
+		{
+			name: "1-day rolling window clamps threshold to 1",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261220", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: 1,
+		},
+		{
+			name: "span longer than 14 days keeps standard 14-day threshold",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261201", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: gtfsExpiringSoonDays,
+		},
+		{
+			name: "standard feed where feed_end_date == service_end_date keeps 14-day threshold",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261216", FeedEndDate: "20261221", ServiceEndDate: "20261221"},
+			want: gtfsExpiringSoonDays,
+		},
+		{
+			name: "missing both feed_start_date and imported_at keeps 14-day threshold",
+			h:    gtfsFeedHorizon{FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: gtfsExpiringSoonDays,
+		},
+	}
+	for _, tc := range cases {
+		if got := gtfsExpiringSoonThreshold(tc.h); got != tc.want {
+			t.Errorf("%s: gtfsExpiringSoonThreshold() = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	// Verify ImportedAt fallback ages into expiring_soon and expired as time advances.
+	noStartHorizon := gtfsFeedHorizon{
+		ImportedAt:       "2026-12-16T10:00:00Z",
+		FeedEndDate:      "20261221",
+		ServiceEndDate:   "20281231",
+		EffectiveEndDate: "20261221",
+	}
+	thr := gtfsExpiringSoonThreshold(noStartHorizon)
+	if thr != 2 {
+		t.Fatalf("noStartHorizon threshold = %d, want 2", thr)
+	}
+	if _, st := classifyGtfsFeedHorizon(noStartHorizon.EffectiveEndDate, time.Date(2026, 12, 17, 12, 0, 0, 0, madrid), thr); st != "ok" {
+		t.Fatalf("noStartHorizon on 2026-12-17 status = %q, want ok", st)
+	}
+	if _, st := classifyGtfsFeedHorizon(noStartHorizon.EffectiveEndDate, time.Date(2026, 12, 19, 12, 0, 0, 0, madrid), thr); st != "expiring_soon" {
+		t.Fatalf("noStartHorizon on 2026-12-19 status = %q, want expiring_soon", st)
+	}
+	if _, st := classifyGtfsFeedHorizon(noStartHorizon.EffectiveEndDate, time.Date(2026, 12, 22, 12, 0, 0, 0, madrid), thr); st != "expired" {
+		t.Fatalf("noStartHorizon on 2026-12-22 status = %q, want expired", st)
+	}
+}
+
+func TestRollingFeedScheduleProbeUsesServiceEndDate(t *testing.T) {
+	// 1. Direct probe date assertions: on Thu 2026-12-17 with ServiceEndDate 2028-12-31,
+	// upcoming Tue 2026-12-22 and Wed 2026-12-23 must remain unshifted.
+	thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+	wkDates := resolveWeekdayProbeDates(thu, true, "20281231")
+	wantWk := []string{"20261217", "20261218", "20261221", "20261222", "20261223"}
+	if len(wkDates) != len(wantWk) {
+		t.Fatalf("len(wkDates) = %d, want %d", len(wkDates), len(wantWk))
+	}
+	for i, w := range wantWk {
+		if got := wkDates[i].Format("20060102"); got != w {
+			t.Fatalf("wkDates[%d] = %s, want %s", i, got, w)
+		}
+	}
+
+	// On Mon 2026-12-14 with ServiceEndDate 2028-12-31, upcoming Sat 2026-12-19 and
+	// Sun 2026-12-20 must remain unshifted (unlike clamping at feed_end_date 20261218).
+	mon := time.Date(2026, 12, 14, 12, 0, 0, 0, madrid)
+	if got := resolveWeekendProbeDate(mon, time.Saturday, true, "20281231").Format("20060102"); got != "20261219" {
+		t.Fatalf("saturday probe on Mon 2026-12-14 = %s, want 20261219", got)
+	}
+	if got := resolveWeekendProbeDate(mon, time.Sunday, true, "20281231").Format("20060102"); got != "20261220" {
+		t.Fatalf("sunday probe on Mon 2026-12-14 = %s, want 20261220", got)
+	}
+
+	// 2. End-to-end buildRailLineSchedule + dayScheduleSecs + stopScheduleBatch with AMB rolling feed.
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	// Rolling feed ends 2026-12-21, while calendar.txt is valid through 2028-12-31.
+	// Service SVC_TUE starts on upcoming Tuesday 2026-12-22 (past feed_end_date 2026-12-21)
+	// and has no trips on past Tuesday 2026-12-15; SVC_SAT runs Saturdays starting 2026-12-19.
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"AMB,AMB Bus Metropolità,https://www.ambmobilitat.cat,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"AMB_M1,AMB,M1,Rolling Test Line,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Origin,41.38,2.17,0,\n" +
+			"S2,Terminus,41.39,2.18,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"AMB_M1,SVC_TUE,T_TUE,Terminus,0\n" +
+			"AMB_M1,SVC_SAT,T_SAT,Terminus,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_TUE,08:15:00,08:15:00,S1,1\n" +
+			"T_TUE,08:30:00,08:30:00,S2,2\n" +
+			"T_SAT,09:45:00,09:45:00,S1,1\n" +
+			"T_SAT,10:00:00,10:00:00,S2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_TUE,0,1,0,0,0,0,0,20261222,20281231\n" +
+			"SVC_SAT,0,0,0,0,0,1,0,20261219,20281231\n",
+		"feed_info.txt": "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+			"AMB,https://www.ambmobilitat.cat,ca,20261216,20261221,20261216\n",
+	}
+	importTestTimetableInDir(t, tmpDir, ambAgencyID, feed)
+
+	op := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "M1", Name: "Rolling Test Line"}},
+		Profiles: map[string]*rtLineProfile{
+			"M1": {
+				Code: "M1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Terminus",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Origin"}, {ID: "S2", Name: "Terminus"}},
+				}},
+			},
+		},
+	}
+
+	out := buildRailLineSchedule(context.Background(), ambOperator, op, "M1", "", thu)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule(M1) returned nil")
+	}
+	if out.Get("calendarExpired") != false {
+		t.Fatalf("M1 calendarExpired = %v, want false", out.Get("calendarExpired"))
+	}
+	days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+	// Must find upcoming Tuesday 2026-12-22 (08:15) rather than shifting back to 2026-12-15.
+	if wk := days.Get("weekday").(*Obj); wk.Num("count") != 1 || wk.Str("first") != "08:15" {
+		t.Fatalf("M1 weekday = %v, want 1 trip at 08:15 (from unshifted 2026-12-22)", wk)
+	}
+	if sat := days.Get("saturday").(*Obj); sat.Num("count") != 1 || sat.Str("first") != "09:45" {
+		t.Fatalf("M1 saturday = %v, want 1 trip at 09:45", sat)
+	}
+	if sun := days.Get("sunday").(*Obj); sun.Num("count") != 0 {
+		t.Fatalf("M1 sunday count = %v, want 0", sun.Num("count"))
+	}
+
+	// Past feed_end_date (2026-12-21) but within ServiceEndDate (2028-12-31):
+	// dayScheduleSecs and stopScheduleBatch.daySecs must not treat the calendar as expired.
+	tt, err := sharedRailTT.get(ambAgencyID)
+	if err != nil || tt == nil {
+		t.Fatalf("sharedRailTT.get(%s): %v", ambAgencyID, err)
+	}
+	sunPastFeedEnd := time.Date(2026, 12, 27, 12, 0, 0, 0, madrid)
+	secs, expired, err := tt.dayScheduleSecs(context.Background(), "M1", "S1", 0, sunPastFeedEnd)
+	if err != nil {
+		t.Fatalf("dayScheduleSecs: %v", err)
+	}
+	if len(secs) != 0 || expired {
+		t.Fatalf("dayScheduleSecs(Sun 2026-12-27) = (%v, %v), want (empty, false)", secs, expired)
+	}
+	batch, err := tt.loadStopScheduleBatch(context.Background(), "M1", "S1", 0)
+	if err != nil {
+		t.Fatalf("loadStopScheduleBatch: %v", err)
+	}
+	bSecs, bExpired := batch.daySecs(sunPastFeedEnd)
+	if len(bSecs) != 0 || bExpired {
+		t.Fatalf("batch.daySecs(Sun 2026-12-27) = (%v, %v), want (empty, false)", bSecs, bExpired)
+	}
+}
