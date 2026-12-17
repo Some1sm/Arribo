@@ -1,0 +1,431 @@
+/* ===================================================================
+   SHARED UTILITY & SEMANTIC HELPER CLASSES
+   =================================================================== */
+
+body .u-hidden {
+  display: none;
+}
+
+.u-link-plain {
+  text-decoration: none;
+}
+
+.u-flex-center {
+  display: flex;
+  align-items: center;
+}
+
+.u-flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.u-flex-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.u-flex-wrap {
+  flex-wrap: wrap;
+}
+
+.u-gap-xs {
+  gap: 0.25rem;
+}
+
+.u-gap-sm {
+  gap: 0.5rem;
+}
+
+.u-gap-md {
+  gap: 0.75rem;
+}
+
+.u-text-primary {
+  color: var(--text-primary);
+}
+
+.u-text-secondary {
+  color: var(--text-secondary);
+}
+
+.u-text-muted {
+  color: var(--text-muted);
+}
+
+.u-text-brand {
+  color: var(--brand-primary);
+}
+
+.u-text-live {
+  color: var(--accent-live);
+}
+
+.u-text-warning {
+  color: var(--accent-warning);
+}
+
+.u-text-danger {
+  color: var(--accent-danger);
+}
+
+.u-text-scheduled {
+  color: var(--accent-scheduled);
+}
+
+.u-text-center {
+  text-align: center;
+}
+
+.u-text-right {
+  text-align: right;
+}
+
+.u-nowrap {
+  white-space: nowrap;
+}
+
+.u-fw-500 {
+  font-weight: 500;
+}
+
+.u-fw-600 {
+  font-weight: 600;
+}
+
+.u-fw-700 {
+  font-weight: 700;
+}
+
+.u-fw-800 {
+  font-weight: 800;
+}
+
+.u-mono {
+  font-family: var(--font-mono, monospace);
+}
+
+.u-m-0 {
+  margin: 0;
+}
+
+.u-mt-xs {
+  margin-top: 0.25rem;
+}
+
+.u-mt-sm {
+  margin-top: 0.5rem;
+}
+
+.u-mt-md {
+  margin-top: 0.75rem;
+}
+
+.u-mb-xs {
+  margin-bottom: 0.35rem;
+}
+
+.u-mb-sm {
+  margin-bottom: 0.5rem;
+}
+
+.u-mb-md {
+  margin-bottom: 0.75rem;
+}
+
+.u-mb-lg {
+  margin-bottom: 1rem;
+}
+
+.u-mb-xl {
+  margin-bottom: 1.5rem;
+}
+
+.u-state-box {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 2rem;
+}
+
+.u-state-box-lg {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 3rem;
+}
+
+.u-state-box-sm {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 1.5rem;
+}
+
+.u-state-box-error {
+  color: var(--danger);
+}
+
+.u-grid-span-full {
+  grid-column: 1 / -1;
+}
+
+.u-icon-inline {
+  vertical-align: -1px;
+  margin-right: 3px;
+}
+
+.u-icon-mb-sm {
+  margin-bottom: 0.5rem;
+}
+
+.u-icon-mb-md {
+  margin-bottom: 0.75rem;
+}
+
+.u-text-xs {
+  font-size: 0.75rem;
+}
+
+.u-text-sm {
+  font-size: 0.85rem;
+}
+
+.u-cursor-pointer {
+  cursor: pointer;
+}
+
+.u-text-regulating {
+  color: var(--accent-regulating);
+  font-weight: 700;
+  margin-left: 6px;
+}
+
+.loading-spinner-inline--xs {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+}
+
+.loading-spinner-inline--gap-xs {
+  margin-right: 4px;
+}
+
+.loading-spinner-inline--md {
+  width: 16px;
+  height: 16px;
+  margin-bottom: 0.5rem;
+}
+
+.loading-spinner-inline--lg {
+  width: 22px;
+  height: 22px;
+  border-width: 3px;
+}
+
+.loading-spinner-inline--gap-sm {
+  margin-right: 6px;
+}
+
+.canonical-bus-icon {
+  display: inline-block;
+  vertical-align: -1.5px;
+  margin-right: 3px;
+}
+
+.canonical-bus-icon--mid {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* Shared status views (statusViews.js) */
+.status-view-loading {
+  text-align: center;
+  padding: 2rem 1.5rem;
+  color: var(--text-muted);
+}
+
+.status-view-error {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  color: var(--text-muted);
+  max-width: 540px;
+  margin: 1.5rem auto;
+}
+
+.status-view-icon {
+  font-size: 2rem;
+  margin-bottom: 0.6rem;
+}
+
+.status-view-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.status-view-title--lg {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text-primary);
+  margin-bottom: 0.4rem;
+}
+
+.status-view-detail {
+  font-size: 0.82rem;
+  margin: 0 0 1.25rem 0;
+  line-height: 1.45;
+}
+
+.status-view-actions {
+  margin-top: 0.85rem;
+}
+
+/* Nearby stops, departures, schematic, alerts & modals */
+.nearby-empty-card {
+  grid-column: 1 / -1;
+  padding: 2rem;
+  text-align: center;
+  color: var(--text-muted);
+  background: var(--bg-surface-elevated);
+  border-radius: var(--radius-sm);
+}
+
+.nearby-empty-icon {
+  font-size: 1.6rem;
+  margin-bottom: 0.4rem;
+}
+
+.nearby-empty-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 0.25rem;
+}
+
+.nearby-empty-hint {
+  font-size: 0.82rem;
+}
+
+.nearby-error-msg {
+  color: var(--danger);
+  padding: 1rem;
+  text-align: center;
+}
+
+.line-badge-sm--default {
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.dep-scroll-footer {
+  text-align: center;
+  padding: 0.6rem 0.5rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  border-top: 1px dashed var(--border-subtle);
+  margin-top: 0.25rem;
+}
+
+.departure-item--empty {
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  padding: 1.25rem;
+}
+
+.schematic-empty-dir {
+  text-align: center;
+  padding: 1.5rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.schematic-header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stops-directions-nav--spaced {
+  margin-bottom: 0.85rem;
+}
+
+.disruption-affected-stops {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-bottom: 0.4rem;
+}
+
+.modal-departures-error {
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.modal-departures-empty {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  padding: 0.5rem;
+}
+
+.telemetry-chip-dest {
+  font-size: 0.68rem;
+  opacity: 0.8;
+}
+
+.line-website-link {
+  color: var(--brand-primary);
+  text-decoration: underline;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-inspect-stop--sm {
+  width: 34px;
+  height: 34px;
+}
+
+.corridor-step {
+  cursor: pointer;
+}
+
+.stop-tooltip-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stop-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stop-tooltip-badge {
+  color: white;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.stop-tooltip-badge--cancelled {
+  background: var(--danger);
+}
+
+.stop-tooltip-name-cancelled {
+  text-decoration: line-through;
+  color: var(--accent-danger);
+  font-weight: 700;
+}
+
+.stop-tooltip-desc {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.stop-tooltip-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+

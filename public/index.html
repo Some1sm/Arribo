@@ -73,13 +73,13 @@
       <div class="header-actions">
         <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
           <!-- Journey Planner Navigation Button -->
-          <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" data-i18n-title="index.headerPlannerTitle" title="Com anar-hi: Planificador de viatges A a B" style="text-decoration:none;">
+          <a href="/plan" class="btn-header-nav planner-btn u-link-plain" id="btn-header-planner" data-i18n-title="index.headerPlannerTitle" title="Com anar-hi: Planificador de viatges A a B">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <span data-i18n="hero.planner">Com anar-hi</span>
           </a>
 
           <!-- Journalism & Delay Analytics Link -->
-          <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" data-i18n-title="index.headerDadesTitle" title="Veure anàlisi de retards històrics, puntualitat i dades" style="text-decoration:none;">
+          <a href="/dades" class="btn-header-nav journalism-btn u-link-plain" id="btn-open-journalism" data-i18n-title="index.headerDadesTitle" title="Veure anàlisi de retards històrics, puntualitat i dades">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
             <span data-i18n="index.headerDades">Dades</span>
           </a>
@@ -155,7 +155,7 @@
                   <line x1="23" y1="9" x2="17" y2="15"></line>
                   <line x1="17" y1="9" x2="23" y2="15"></line>
                 </svg>
-                <svg id="sound-icon-on" style="display:none;" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <svg id="sound-icon-on" class="u-hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
                   <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
                 </svg>
@@ -222,9 +222,9 @@
           <circle cx="226" cy="88" r="6" fill="var(--bus-hub)"/>
         </svg>
         <div class="landing-hero-badge">
-          <span class="beacon-pulse" style="display:inline-flex; width:6px; height:6px; margin-right:4px;">
-            <span class="beacon-pulse-ring" style="width:6px; height:6px;"></span>
-            <span class="beacon-pulse-dot" style="width:6px; height:6px;"></span>
+          <span class="beacon-pulse beacon-pulse-sm">
+            <span class="beacon-pulse-ring"></span>
+            <span class="beacon-pulse-dot"></span>
           </span>
           <span id="landing-hero-eyebrow" data-i18n="hero.eyebrow.single">Xarxa Urbana • Mataró Bus • Telemetria en Temps Real</span>
         </div>
@@ -235,13 +235,13 @@
         <div class="landing-hero-search-wrapper">
           <svg class="landing-search-icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input type="text" id="landing-hero-search-input" class="landing-hero-search-input" data-i18n-placeholder="hero.search" data-i18n-aria-label="index.heroSearchAria" aria-label="Cercar per línia o parada" placeholder="Cerca per línia o parada" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="landing-search-results-dropdown">
-          <button type="button" class="landing-search-clear-btn" id="btn-landing-search-clear" data-i18n-aria-label="landing.searchClear" aria-label="Netejar cerca" style="display:none;">&times;</button>
+          <button type="button" class="landing-search-clear-btn u-hidden" id="btn-landing-search-clear" data-i18n-aria-label="landing.searchClear" aria-label="Netejar cerca">&times;</button>
           <div class="search-results-dropdown landing-search-results-dropdown" id="landing-search-results-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
         </div>
 
         <!-- Quick GPS, Journey Planner & Mataró Zone Actions -->
         <div class="landing-hero-actions-row">
-          <a href="/plan" class="btn-hero-action btn-hero-planner" id="btn-hero-planner" data-i18n-title="hero.plannerTitle" title="Com anar-hi: Planifica la teva ruta entre dues parades" style="text-decoration:none;">
+          <a href="/plan" class="btn-hero-action btn-hero-planner u-link-plain" id="btn-hero-planner" data-i18n-title="hero.plannerTitle" title="Com anar-hi: Planifica la teva ruta entre dues parades">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <span data-i18n="hero.planner">Com anar-hi</span>
           </a>
@@ -322,7 +322,7 @@
       </section>
 
       <!-- Favorite Stops Dynamic Section -->
-      <section class="landing-favorites-section" id="landing-favorites-section" style="display:none;" data-i18n-aria-label="index.favsSectionAria" aria-label="Parades preferides">
+      <section class="landing-favorites-section u-hidden" id="landing-favorites-section" data-i18n-aria-label="index.favsSectionAria" aria-label="Parades preferides">
         <div class="landing-group-header">
           <h2>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -334,13 +334,13 @@
       </section>
 
       <!-- Nearby Stops Dynamic Section -->
-      <section class="landing-nearby-section" id="landing-nearby-section" style="display:none;" data-i18n-aria-label="index.nearbySectionAria" aria-label="Parades a prop">
+      <section class="landing-nearby-section u-hidden" id="landing-nearby-section" data-i18n-aria-label="index.nearbySectionAria" aria-label="Parades a prop">
         <div class="landing-group-header">
           <h2>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
             <span><span data-i18n="landing.nearbyHeading">Parades a Prop</span> (<span id="nearby-zone-title">La teva ubicació</span>)</span>
           </h2>
-          <div style="display:flex; align-items:center; gap:0.5rem;">
+          <div class="u-flex-center u-gap-sm">
             <button type="button" class="btn-nearby-change-zone" id="btn-nearby-change-zone" data-i18n="landing.changeZone">Canviar zona</button>
             <button type="button" class="btn-nearby-close" id="btn-nearby-close" data-i18n-title="landing.nearbyClose" title="Tancar parades properes">&times;</button>
           </div>
@@ -351,8 +351,8 @@
       <!-- Dynamic Categorized Lines Grid -->
       <section class="landing-lines-section" data-i18n-aria-label="index.linesSectionAria" aria-label="Llistat de línies disponibles">
         <div id="landing-lines-container" class="landing-lines-container">
-          <div style="padding:2.5rem 1rem; text-align:center; color:var(--text-muted);">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:0.5rem;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>
+          <div class="landing-lines-loading">
+            <svg class="u-icon-mb-sm" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>
             <div data-i18n="index.loadingLines">Carregant línies de Mataró Bus...</div>
           </div>
         </div>
@@ -414,14 +414,14 @@
     <!-- ======================================================== -->
     <!-- 1. DYNAMIC UNIVERSAL ACTIVE LINE VIEW                    -->
     <!-- ======================================================== -->
-    <div class="page-view" id="view-active-line" style="display:none;">
+    <div class="page-view" id="view-active-line">
       
       <!-- Multi-City Line Selector Bar & Return to Hub -->
       <section class="line-selector-section" data-i18n-aria-label="line.selectorAria" aria-label="Selector de línia i ciutat">
         <div class="line-selector-card">
           <h1 class="line-selector-heading">
             <button type="button" class="line-selector-current" id="line-selector-current-info" data-i18n-title="line.changeLineHint" title="Fes clic per canviar de línia">
-              <span class="line-badge-hero" id="active-line-badge" style="background:var(--c10-primary);">--</span>
+              <span class="line-badge-hero line-badge-hero-default" id="active-line-badge">--</span>
               <span class="line-selector-info">
                 <span class="line-selector-city-tag">
                   <span class="city-dot"></span>
@@ -458,7 +458,7 @@
       </section>
 
       <!-- Upstream Real-Time Outage Alert Banner -->
-      <div id="upstream-outage-banner" class="disruption-banner-card" style="display:none;">
+      <div id="upstream-outage-banner" class="disruption-banner-card u-hidden">
         <div class="disruption-banner-icon">ℹ️</div>
         <div class="disruption-banner-content">
           <strong id="upstream-outage-banner-title" data-i18n="line.outageTitle">Estat del servei en temps real</strong>
@@ -467,7 +467,7 @@
       </div>
 
       <!-- Live Route Disruption Alert Banner -->
-      <div id="route-disruption-banner" class="disruption-banner-card" style="display:none;">
+      <div id="route-disruption-banner" class="disruption-banner-card u-hidden">
         <div class="disruption-banner-icon">⚠️</div>
         <div class="disruption-banner-content">
           <strong id="disruption-banner-title">Avís de servei a la línia</strong>
@@ -512,7 +512,7 @@
                 <div class="target-header-top">
                   <div class="target-badge" id="target-header-badge" data-i18n="stop.mainBadge">⭐ Parada Principal</div>
                   <div class="target-select-wrapper">
-                    <label for="target-stop-select" data-i18n="stop.change" style="font-size:0.75rem; color:var(--text-muted); margin-right:0.3rem;">Canviar:</label>
+                    <label for="target-stop-select" data-i18n="stop.change" class="target-stop-change-label">Canviar:</label>
                     <select id="target-stop-select" class="target-stop-select" data-i18n-aria-label="stop.selectAria" aria-label="Selecciona la teva parada principal">
                       <option value="">Carregant parades...</option>
                     </select>
@@ -530,14 +530,14 @@
                   <div class="eta-details">
                     <div class="eta-exact-time" id="eta-clock-display">Hora estimada: --:--</div>
                     <div class="eta-status-pill scheduled" id="eta-status-pill">
-                      <span class="live-dot" style="width:6px; height:6px;"></span>
+                      <span class="live-dot live-dot-sm"></span>
                       <span id="eta-status-text">Calculant temps...</span>
                     </div>
                   </div>
                 </div>
 
                 <div class="target-meta">
-                  <div><span><span data-i18n="stop.lineLabel">Línia:</span> <strong id="target-line-tag" style="color:var(--c10-primary);">--</strong></span></div>
+                  <div><span><span data-i18n="stop.lineLabel">Línia:</span> <strong id="target-line-tag" class="target-line-tag-accent">--</strong></span></div>
                   <div><span><span data-i18n="stop.destLabel">Destí:</span> <strong id="next-bus-dest">Destí</strong></span></div>
                   <div class="nerd-only"><span><span data-i18n="stop.operatorLabel">Operador:</span> <strong id="target-operator-name">Operador</strong></span></div>
                 </div>
@@ -602,11 +602,11 @@
             <!-- Search & Filter bar (integrated for both Thermometer and List modes) -->
             <div class="stops-search-wrapper">
               <input type="text" id="stop-search-input" class="stops-search-input" data-i18n-placeholder="stops.searchSchematic" placeholder="Cerca una parada" data-i18n-aria-label="line.stopSearchAria" aria-label="Cercar parada">
-              <button type="button" id="btn-clear-stop-search" class="btn-clear-search" style="display:none;" data-i18n-title="line.clearSearch" title="Netejar cerca">✕</button>
+              <button type="button" id="btn-clear-stop-search" class="btn-clear-search u-hidden" data-i18n-title="line.clearSearch" title="Netejar cerca">✕</button>
             </div>
 
             <div class="stops-schematic-scroll" id="stops-schematic-scroll"></div>
-            <div class="stops-list-scroll" id="stops-list-scroll" style="display:none;"></div>
+            <div class="stops-list-scroll u-hidden" id="stops-list-scroll"></div>
             <div class="stops-schedule-scroll" id="stops-schedule-scroll" hidden></div>
           </div>
 
@@ -628,9 +628,9 @@
 
               <!-- Map Resize & View Controls -->
               <div class="map-controls-group">
-                <span class="map-bus-counter-tag" id="map-bus-counter-tag"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin-right:3px;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>0 actius</span>
+                <span class="map-bus-counter-tag" id="map-bus-counter-tag"><svg class="u-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>0 actius</span>
                 <button type="button" class="btn-map-control btn-traffic-toggle" id="btn-map-toggle-traffic" data-i18n-title="line.trafficTitle" title="Activar / desactivar mapa de trànsit i retards">
-                  <span class="traffic-dot" style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#10b981; margin-right:3px;"></span>
+                  <span class="traffic-dot traffic-dot-live"></span>
                   <span data-i18n="line.traffic">Trànsit</span>
                 </button>
                 <button type="button" class="btn-map-control" id="btn-map-expand-width" title="Ampliar mapa a tota l'amplada">
@@ -695,7 +695,7 @@
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17.657 16.657L13.414 20.9a1.998 1.998 0 0 1-2.827 0l-4.244-4.243a8 8 0 1 1 11.314 0z"/><path d="M15 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>
                   <span id="corridor-title-text">Recorregut de la línia</span>
                 </h3>
-                <p class="nerd-only" style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;" id="corridor-subtitle-text">
+                <p class="nerd-only corridor-subtitle-text" id="corridor-subtitle-text">
                   Telemetria oficial en temps real amb estimació automàtica en zones d'ombra
                 </p>
               </div>
@@ -720,14 +720,14 @@
               <div class="telemetry-body" id="telemetry-body" hidden>
 
                 <!-- Active Vehicles Selection Bar -->
-                <div class="telemetry-vehicles-bar" id="telemetry-vehicles-bar" style="display:none;">
+                <div class="telemetry-vehicles-bar u-hidden" id="telemetry-vehicles-bar">
                   <span class="telemetry-vehicles-label" data-i18n="veh.detected">Vehicles detectats:</span>
                   <div class="telemetry-vehicles-chips" id="telemetry-vehicles-chips"></div>
                 </div>
 
                 <!-- Ghost Bus Advisory Notice -->
-                <div class="telemetry-ghost-notice" id="telemetry-ghost-notice" style="display:none;">
-                  <span style="font-size:1.1rem; line-height:1;">⚡</span>
+                <div class="telemetry-ghost-notice u-hidden" id="telemetry-ghost-notice">
+                  <span class="telemetry-ghost-icon">⚡</span>
                   <span><strong data-i18n="veh.ghostTitle">Vehicle estimat segons horari oficial:</strong> <span data-i18n="veh.ghostText">Aquest autobús està programat en servei actiu però no transmet dades GPS a la xarxa SAE. La seva posició al mapa es calcula teòricament segons la sortida oficial.</span></span>
                 </div>
 
@@ -758,8 +758,8 @@
                   </div>
                   <div class="telemetry-item">
                     <span class="telemetry-label" data-i18n="veh.lblProgress">📊 Progrés Trajecte</span>
-                    <div style="display:flex; align-items:center; gap:0.5rem; width:100%; margin-top:2px;">
-                      <div class="telemetry-progress-track"><div class="telemetry-progress-fill" id="telemetry-progress-bar" style="width: 0%;"></div></div>
+                    <div class="telemetry-progress-row">
+                      <div class="telemetry-progress-track"><div class="telemetry-progress-fill telemetry-progress-fill-init" id="telemetry-progress-bar"></div></div>
                       <span id="telemetry-progress-text" class="telemetry-progress-text">0%</span>
                     </div>
                   </div>
@@ -831,27 +831,27 @@
       </div>
 
       <div class="target-badge" id="modal-stop-badge" data-i18n="modal.stopBadge">Detalls de parada</div>
-      <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:0.5rem; margin-top:0.3rem;">
+      <div class="stop-modal-head-row">
         <div>
-          <h3 class="target-name" id="modal-stop-title" style="font-size:1.3rem; margin-top:0;">Nom de la parada</h3>
-          <p class="target-subname nerd-only" id="modal-stop-subtitle" style="margin-bottom:0.75rem;">Codi parada: --</p>
+          <h3 class="target-name stop-modal-title" id="modal-stop-title">Nom de la parada</h3>
+          <p class="target-subname nerd-only stop-modal-subtitle" id="modal-stop-subtitle">Codi parada: --</p>
         </div>
       </div>
 
-      <div style="margin-bottom:1rem;">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
-          <h4 data-i18n="modal.arrivalsHeading" style="font-size:0.82rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase;">
+      <div class="stop-modal-arrivals-wrap">
+        <div class="stop-modal-arrivals-head">
+          <h4 data-i18n="modal.arrivalsHeading" class="stop-modal-arrivals-heading">
             Arribades (Temps Real + Horari Teòric)
           </h4>
           <span class="dep-type-badge" id="modal-departures-count-badge">Carregant...</span>
         </div>
-        <div class="departures-list" id="modal-departures-list" style="max-height:280px; overflow-y:auto;"></div>
+        <div class="departures-list stop-modal-departures-list" id="modal-departures-list"></div>
       </div>
 
       <div id="modal-hub-connections" class="modal-hub-connections" hidden></div>
 
-      <div class="modal-actions-footer" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin-top:1rem; padding-top:0.85rem; border-top:1px solid var(--border-subtle); flex-wrap:wrap;">
-        <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+      <div class="modal-actions-footer modal-actions-footer-bar">
+        <div class="modal-actions-footer-group">
           <button type="button" class="btn-set-favorite-target" id="modal-set-target-btn" data-i18n="modal.setTarget" data-i18n-title="modal.setTargetTitle" title="Fixar com a parada principal per al seguiment d'aquesta línia">
             📌 Fixar Principal
           </button>
@@ -874,24 +874,24 @@
 
   <!-- Disruptions & Incidents Modal Drawer -->
   <div class="modal-backdrop" id="disruptions-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="disruptions-modal-title">
-    <div class="modal-card" style="max-width: 720px; max-height: 85vh;">
+    <div class="modal-card modal-card-disruptions">
       <button type="button" class="modal-close-btn" id="disruptions-modal-close-btn" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
 
-      <div class="line-picker-header" style="margin-bottom:0.75rem;">
-        <div class="target-badge" style="background:rgba(245, 158, 11, 0.15); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.35);" data-i18n="disruptions.badge">⚠️ Incidències en Directe</div>
+      <div class="line-picker-header modal-header-compact">
+        <div class="target-badge target-badge-disruptions" data-i18n="disruptions.badge">⚠️ Incidències en Directe</div>
         <h3 class="line-picker-title" id="disruptions-modal-title" data-i18n="disruptions.title">Avisos de Servei i Desviaments</h3>
         <p class="line-picker-subtitle" data-i18n="disruptions.subtitle">Talls de trànsit, obres i afectacions oficials a la xarxa d'autobusos</p>
       </div>
 
       <!-- Quick Search Bar -->
-      <div class="line-picker-search-bar" style="margin-bottom: 0.85rem;">
+      <div class="line-picker-search-bar modal-search-bar-spaced">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input type="text" id="disruptions-search-input" class="line-picker-search-input" data-i18n-placeholder="disruptions.searchPlaceholder" placeholder="🔍 Cerca per línia (ex: L1, L2, L3) o zona (ex: Hospital, Centre, Rodalies)..." autocomplete="off">
       </div>
 
       <!-- Scrollable Disruptions List -->
-      <div class="modal-body" id="disruptions-list-container" style="overflow-y:auto; padding-right:0.25rem; flex:1; min-height:200px;">
-        <div style="text-align:center; padding:2rem; color:var(--text-muted);" data-i18n="disruptions.loading">Carregant incidències en temps real...</div>
+      <div class="modal-body modal-body-scroll" id="disruptions-list-container">
+        <div class="u-state-box" data-i18n="disruptions.loading">Carregant incidències en temps real...</div>
       </div>
     </div>
   </div>
@@ -912,7 +912,7 @@
         <div class="zone-address-input-wrap">
           <svg class="zone-address-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input type="text" id="zone-address-input" class="zone-address-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="zone-address-dropdown" data-i18n-placeholder="zones.addressPlaceholder" placeholder="Cerca una adreça, carrer o lloc (ex: Balmes 120, Barcelona)..." data-i18n-aria-label="zones.addressAria" aria-label="Cerca una adreça">
-          <button type="button" id="btn-zone-address-clear" class="zone-address-clear" style="display:none;" data-i18n-aria-label="line.clearSearch" aria-label="Netejar cerca">✕</button>
+          <button type="button" id="btn-zone-address-clear" class="zone-address-clear u-hidden" data-i18n-aria-label="line.clearSearch" aria-label="Netejar cerca">✕</button>
         </div>
         <div class="zone-address-dropdown" id="zone-address-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
       </div>
@@ -962,16 +962,16 @@
 
   <!-- Journey Planner ("Com anar-hi") Modal Drawer -->
   <div class="modal-backdrop" id="planner-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="planner-modal-title">
-    <div class="modal-card" style="max-width: 760px; max-height: 88vh;">
+    <div class="modal-card modal-card-planner">
       <button type="button" class="modal-close-btn" id="planner-modal-close-btn" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
       
-      <div class="line-picker-header" style="margin-bottom:0.75rem; display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
+      <div class="line-picker-header modal-header-planner">
         <div>
-          <div class="target-badge" style="background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid rgba(16, 185, 129, 0.35);" data-i18n="planner.modalBadge">🧭 Planificador de Rutes</div>
+          <div class="target-badge target-badge-planner" data-i18n="planner.modalBadge">🧭 Planificador de Rutes</div>
           <h3 class="line-picker-title" id="planner-modal-title" data-i18n="planner.modalTitle">Com anar-hi a Mataró</h3>
           <p class="line-picker-subtitle" data-i18n="planner.modalSubtitle">Cerca el millor trajecte directe o amb transbordament entre dues parades</p>
         </div>
-        <a href="/plan" class="btn-itinerary-back" style="text-decoration:none; padding:0.4rem 0.8rem; font-size:0.8rem; margin-right:2rem;" data-i18n-title="planner.modalFullPageTitle" title="Obrir planificador en pàgina completa">
+        <a href="/plan" class="btn-itinerary-back planner-modal-fullpage-link" data-i18n-title="planner.modalFullPageTitle" title="Obrir planificador en pàgina completa">
           <span data-i18n="planner.modalFullPage">↗️ Pàgina completa</span>
         </a>
       </div>
@@ -1003,9 +1003,9 @@
       </div>
 
       <!-- Planner Results List -->
-      <div class="modal-body" id="planner-results-container" style="overflow-y:auto; padding-right:0.25rem; flex:1; min-height:220px; margin-top:0.75rem;">
-        <div style="text-align:center; padding:2rem; color:var(--text-muted);">
-          <div style="font-size:1.8rem; margin-bottom:0.5rem;">🧭</div>
+      <div class="modal-body modal-body-planner" id="planner-results-container">
+        <div class="u-state-box">
+          <div class="planner-modal-empty-icon">🧭</div>
           <div data-i18n="planner.modalEmpty">Tria l'origen i la destinació per veure les línies recomanades, temps d'espera i transbordaments.</div>
         </div>
       </div>

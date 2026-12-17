@@ -7,7 +7,7 @@
   Object.assign(globalThis.ObservatoriApp.prototype, {
     _setStatusMessage(el, msg, isError = false) {
       if (!el) return;
-      el.innerHTML = `<div style="text-align:center; padding:3rem; color:${isError ? 'var(--danger)' : 'var(--text-muted)'};">${this.esc(msg)}</div>`;
+      el.innerHTML = `<div class="u-state-box-lg${isError ? ' u-state-box-error' : ''}">${this.esc(msg)}</div>`;
     },
 
     async loadJournalismReport(hours = 24, force = false) {
@@ -52,7 +52,7 @@
       if (!this.currentReport || force) {
         if (contentContainer) {
           this._renderedJournalism = null;
-          contentContainer.innerHTML = `<div style="text-align:center; padding:3rem; color:var(--text-muted);"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.loadingServerReport'))}</div>`;
+          contentContainer.innerHTML = `<div class="u-state-box-lg"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.loadingServerReport'))}</div>`;
         }
       }
 
@@ -311,7 +311,7 @@
       const displayedLines = mostDelayed.slice(0, linesLimit);
       const hasMoreLines = totalLines > linesLimit;
       return `
-    <div class="observatori-table-container" style="margin-bottom:1.5rem;">
+    <div class="observatori-table-container">
       <div class="observatori-table-header-row">
         <h3 class="observatori-table-title">
           <span>${this.esc(this.t('dades.linesTitle'))}</span>
@@ -327,7 +327,7 @@
           <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
         </div>
       </div>
-      ${totalLines === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.linesEmpty'))}</div>` : `
+      ${totalLines === 0 ? `<div class="observatori-empty-box">${this.esc(this.t('dades.linesEmpty'))}</div>` : `
         ${this.renderTableScrollHint()}
         ${this.renderScrollableTableWrapper({
           label: this.t('dades.linesTitle'),
@@ -354,34 +354,34 @@
                 const isL95 = (l.lineCode || '').toUpperCase() === 'L95';
                 return `
                 <tr>
-                  <td class="sticky-col" style="font-weight:700; color:var(--text-primary);">
+                  <td class="sticky-col observatori-cell-primary-bold">
                     <div class="observatori-line-cell">
                       <span class="observatori-rank-num">#${i + 1}</span>
                       <span class="observatori-line-badge"${l.agencyId && l.agencyId !== 'mataro' ? ` data-line="${this.esc(`${l.agencyId}:${l.lineCode}`)}"` : ''}>${this.esc(l.lineCode)}</span>
                       <span class="observatori-line-name" title="${this.esc(l.name)}">${this.esc(l.name)}</span>
                     </div>
                   </td>
-                  <td style="font-weight:700; color:${this.delayColor(l.avgDelay, l.onTimeMaxMins ?? 3)}; white-space:nowrap;">
+                  <td class="observatori-cell-delay" style="color:${this.delayColor(l.avgDelay, l.onTimeMaxMins ?? 3)};">
                     ${avgStr}
                   </td>
-                  <td style="white-space:nowrap;${onTime === null ? ' color:var(--text-muted); font-weight:600;' : ''}">
-                    ${onTime === null ? '—' : `<div style="display:flex; flex-direction:column; gap:0.2rem;">
-                      <div style="display:flex; align-items:center; gap:0.4rem;">
-                        <span style="font-weight:600; color:${onTime >= 85 ? 'var(--accent-live)' : 'var(--accent-warning)'}; min-width:34px;">${onTime.toLocaleString(loc)}%</span>
-                        <div style="flex:1; max-width:60px; height:5px; background:var(--bg-main); border-radius:3px; overflow:hidden;">
-                          <div style="width:${onTime}%; height:100%; background:${onTime >= 85 ? 'var(--accent-live)' : 'var(--accent-warning)'};"></div>
+                  <td class="u-nowrap${onTime === null ? ' observatori-cell-null' : ''}">
+                    ${onTime === null ? '—' : `<div class="observatori-punct-cell">
+                      <div class="observatori-punct-row">
+                        <span class="observatori-punct-val ${onTime >= 85 ? 'u-text-live' : 'u-text-warning'}">${onTime.toLocaleString(loc)}%</span>
+                        <div class="observatori-punct-track">
+                          <div class="observatori-punct-fill ${onTime >= 85 ? 'is-good' : 'is-warn'}" style="width:${onTime}%;"></div>
                         </div>
                       </div>
-                      <div style="font-size:0.68rem; color:var(--text-muted);">
+                      <div class="observatori-punct-sub">
                         ${this.esc(this.t('dades.kpiPunctBreakdown', { onTime: onTime.toLocaleString(loc), early: (Number(l.earlyPercentage) || 0).toLocaleString(loc), late: (Number(l.latePercentage) || 0).toLocaleString(loc) }))}
                       </div>
                     </div>`}
                   </td>
-                  <td class="observatori-col-desktop" style="color:var(--text-muted); white-space:nowrap;">${maxStr}</td>
-                  <td class="observatori-col-desktop" style="color:var(--text-muted);">${(l.sampleCount || 0).toLocaleString(loc)}</td>
-                  <td class="observatori-col-desktop" style="color:var(--text-muted); font-size:0.75rem;">
+                  <td class="observatori-col-desktop observatori-cell-muted-nowrap">${maxStr}</td>
+                  <td class="observatori-col-desktop observatori-cell-muted">${(l.sampleCount || 0).toLocaleString(loc)}</td>
+                  <td class="observatori-col-desktop observatori-cell-operator">
                     ${this.esc(l.agency || 'Mataró Bus')}
-                    ${isL95 ? `<span style="color:var(--accent-scheduled); font-size:0.7rem; display:block;">${this.esc(this.t('dades.l95Note'))}</span>` : ''}
+                    ${isL95 ? `<span class="observatori-l95-note">${this.esc(this.t('dades.l95Note'))}</span>` : ''}
                   </td>
                 </tr>
               `;}).join('')}
@@ -408,11 +408,11 @@
       if (!isAllStopsMode && matchingPunctualCount > 0) {
         const lineNotice = (filterText || lineFilter) ? this.t('dades.stopsNoticeLine') : this.t('dades.stopsNoticeNet');
         stopNoticeHtml = `
-          <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(0,148,133,0.08); border:1px solid rgba(0,148,133,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
-            <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
+          <div class="observatori-filter-notice">
+            <div class="observatori-filter-notice-body">
               <div>
                 ${this.t('dades.stopsNoticeBottlenecks')}
-                <span style="color:var(--text-muted); margin-left:0.25rem;">${this.t('dades.stopsNoticePunctual', { n: matchingPunctualCount, scope: this.esc(lineNotice) })}</span>
+                <span class="observatori-filter-notice-sub">${this.t('dades.stopsNoticePunctual', { n: matchingPunctualCount, scope: this.esc(lineNotice) })}</span>
               </div>
             </div>
             <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="all">
@@ -422,11 +422,11 @@
         `;
       } else if (isAllStopsMode) {
         stopNoticeHtml = `
-          <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(2,132,199,0.08); border:1px solid rgba(56,189,248,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
-            <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
+          <div class="observatori-filter-notice is-all">
+            <div class="observatori-filter-notice-body">
               <div>
                 ${this.t('dades.stopsNoticeAll', { n: worstStops.length })}
-                <span style="color:var(--text-muted); margin-left:0.25rem;">${this.esc(this.t('dades.stopsNoticeAllCount', { n: matchingBottleneckCount }))}</span>
+                <span class="observatori-filter-notice-sub">${this.esc(this.t('dades.stopsNoticeAllCount', { n: matchingBottleneckCount }))}</span>
               </div>
             </div>
             <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="bottlenecks">
@@ -443,35 +443,35 @@
         const lColor = this.getLineColor(st.lineCode, st.agencyId);
         const badgeTextColor = this.chipInk(lColor);
         const isSevereStop = sAvg >= 1.5 || (st.severeLatePct || 0) >= 20;
-        const avgDelayColor = sAvg >= 1.5 ? 'var(--accent-danger)' : (sAvg >= 0.8 ? 'var(--accent-warning)' : 'var(--accent-live)');
+        const avgDelayClass = sAvg >= 1.5 ? 'u-text-danger' : (sAvg >= 0.8 ? 'u-text-warning' : 'u-text-live');
         return `
         <tr>
-          <td class="sticky-col" style="font-weight:600; color:var(--text-primary);">
+          <td class="sticky-col observatori-cell-primary">
             <div class="observatori-stop-cell">
               <span class="observatori-rank-num ${isSevereStop && st.overallRank <= 3 ? 'rank-' + st.overallRank : ''}" title="${this.esc(this.t('dades.rankTitle', { n: st.overallRank }))}">#${st.overallRank}</span>
               <span class="observatori-stop-name" title="${this.esc(st.stopName)}">${this.esc(st.stopName)}</span>
-              <span class="observatori-mobile-only" style="background:${lColor}; color:${badgeTextColor}; padding:0.1rem 0.35rem; border-radius:4px; font-size:0.7rem; font-weight:800; margin-left:0.25rem;">${this.esc(st.lineCode)}</span>
+              <span class="observatori-mobile-only observatori-mobile-line-badge" style="background:${lColor}; color:${badgeTextColor};">${this.esc(st.lineCode)}</span>
             </div>
           </td>
-          <td class="observatori-col-desktop" style="font-weight:700; white-space:nowrap; text-align:center;">
-            <span class="observatori-line-badge" style="background:${lColor}; color:${badgeTextColor}; font-size:0.72rem; padding:0.12rem 0.45rem; border-radius:4px;">${this.esc(st.lineCode)}</span>
+          <td class="observatori-col-desktop observatori-cell-center-bold">
+            <span class="observatori-line-badge observatori-line-badge-compact" style="background:${lColor}; color:${badgeTextColor};">${this.esc(st.lineCode)}</span>
           </td>
-          <td class="observatori-col-desktop" style="color:var(--text-muted); white-space:nowrap;">${this.esc(st.agency)}</td>
-          <td style="font-weight:700; color:${avgDelayColor}; white-space:nowrap;">${sAvgStr}</td>
-          <td style="white-space:nowrap; text-align:center;">
+          <td class="observatori-col-desktop observatori-cell-muted-nowrap">${this.esc(st.agency)}</td>
+          <td class="observatori-cell-delay ${avgDelayClass}">${sAvgStr}</td>
+          <td class="observatori-cell-center-nowrap">
             ${st.severeLatePct > 0 ? `
               <span class="observatori-rate-pill ${st.severeLatePct >= 30 ? 'is-severe' : (st.severeLatePct >= 20 ? 'is-warn' : 'is-mild')}">${st.severeLatePct}%</span>
-            ` : '<span style="color:var(--accent-live); font-weight:600; font-size:0.75rem;">0%</span>'}
+            ` : '<span class="observatori-rate-zero">0%</span>'}
           </td>
-          <td style="white-space:nowrap;">
+          <td class="u-nowrap">
             ${st.criticalHour && st.criticalHour !== '--' && Number(st.criticalHourAvgDelay) >= 1.5 ? `
               <div class="bottleneck-hour-badge" title="${this.esc(this.t('dades.criticalHourTip', { d: st.criticalHourAvgDelay }))}">
                 <span class="badge-time">${this.esc(st.criticalHour)}</span>
                 <span class="badge-delay">(${this.formatSignedDelay(st.criticalHourAvgDelay, 'm')})</span>
               </div>
-            ` : (isSevereStop ? `<span style="color:var(--text-muted); font-size:0.75rem;">${this.esc(this.t('dades.stopsUniform'))}</span>` : `<span style="color:var(--accent-live); font-size:0.75rem; font-weight:600;">${this.esc(this.t('dades.stopsPunctual'))}</span>`)}
+            ` : (isSevereStop ? `<span class="observatori-stop-uniform">${this.esc(this.t('dades.stopsUniform'))}</span>` : `<span class="observatori-stop-punctual">${this.esc(this.t('dades.stopsPunctual'))}</span>`)}
           </td>
-          <td class="observatori-col-desktop" style="color:var(--text-muted); white-space:nowrap;">${sMaxStr}</td>
+          <td class="observatori-col-desktop observatori-cell-muted-nowrap">${sMaxStr}</td>
         </tr>
       `;};
 
@@ -515,13 +515,13 @@
               <td colspan="7">
                 <div class="observatori-group-header-content">
                   <div class="observatori-group-header-left">
-                    <span class="observatori-line-badge" style="background:${lColor}; color:${badgeTextColor}; font-weight:800; font-size:0.75rem; padding:0.15rem 0.45rem; border-radius:4px;">${this.esc(lineCode)}</span>
-                    <span style="font-weight:700; color:var(--text-primary); font-size:0.83rem;">${this.esc(lineTitle)}</span>
-                    <span style="font-size:0.72rem; color:var(--text-muted); font-weight:500;">(${lineStops.length} ${this.esc(this.t(lineStops.length === 1 ? 'dades.stopOne' : 'dades.stopMany'))})</span>
+                    <span class="observatori-line-badge" style="background:${lColor}; color:${badgeTextColor};">${this.esc(lineCode)}</span>
+                    <span class="observatori-group-title">${this.esc(lineTitle)}</span>
+                    <span class="observatori-group-count">(${lineStops.length} ${this.esc(this.t(lineStops.length === 1 ? 'dades.stopOne' : 'dades.stopMany'))})</span>
                   </div>
                   <div class="observatori-group-header-right">
-                    <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong style="color:${Number(lineAvg) >= 3 ? 'var(--accent-danger)' : 'var(--accent-warning)'};">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1 })}</strong></span>
-                    <span style="border-left:1px solid var(--border-subtle); padding-left:0.6rem;">${this.esc(this.t('dades.groupSlowest'))} <strong style="color:var(--brand-primary);">#${slowestStop.overallRank}</strong> (${this.esc(slowestStop.stopName)})</span>
+                    <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong class="${Number(lineAvg) >= 3 ? 'u-text-danger' : 'u-text-warning'}">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1 })}</strong></span>
+                    <span class="observatori-group-slowest">${this.esc(this.t('dades.groupSlowest'))} <strong class="u-text-brand">#${slowestStop.overallRank}</strong> (${this.esc(slowestStop.stopName)})</span>
                   </div>
                 </div>
               </td>
@@ -532,7 +532,7 @@
       }
 
       return `
-      <div class="observatori-table-container" style="margin-bottom:1.5rem;">
+      <div class="observatori-table-container">
         ${stopNoticeHtml}
         <div class="observatori-table-header-row">
           <h3 class="observatori-table-title">
@@ -556,7 +556,7 @@
             </div>
           </div>
         </div>
-        ${totalWorst === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t(isAllStopsMode ? 'dades.stopsEmptyAll' : 'dades.stopsEmptyBottlenecks'))}</div>` : `
+        ${totalWorst === 0 ? `<div class="observatori-empty-box">${this.esc(this.t(isAllStopsMode ? 'dades.stopsEmptyAll' : 'dades.stopsEmptyBottlenecks'))}</div>` : `
           ${this.renderTableScrollHint()}
           ${this.renderScrollableTableWrapper({
             label: this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'),
@@ -580,7 +580,7 @@
             </table>`
           })}
           ${hasMoreWorst ? `
-            <div style="display:flex; justify-content:center; align-items:center; gap:0.6rem; padding:0.75rem; background:var(--bg-elevated); border-top:1px solid var(--border-subtle); border-radius:0 0 10px 10px;">
+            <div class="dades-table-more-bar-attached">
               <button type="button" class="btn-primary observatori-action-btn" data-worst-limit="${worstLimit + 15}">
                 ${this.esc(this.t('dades.showMore15', { shown: displayedWorstStops.length, total: totalWorst }))}
               </button>

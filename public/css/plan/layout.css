@@ -389,3 +389,59 @@
       }
     }
 
+    .plan-form-bare {
+      padding: 0;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+    }
+
+    .plan-origin-group {
+      margin-bottom: 0.6rem;
+    }
+
+    .plan-dest-group {
+      margin-bottom: 0.75rem;
+    }
+
+    .plan-swap-row {
+      display: flex;
+      justify-content: center;
+      margin: -6px 0 2px 0;
+    }
+
+    .plan-search-submit-btn {
+      padding: 0.75rem;
+      font-size: 0.92rem;
+      margin-top: 0.6rem;
+    }
+
+    .plan-options-toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .plan-empty-state {
+      text-align: center;
+      padding: 3rem 1rem;
+      color: var(--text-secondary);
+    }
+
+    .plan-empty-title {
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--text-primary);
+      margin-bottom: 0.35rem;
+    }
+
+    .plan-empty-desc {
+      font-size: 0.85rem;
+      line-height: 1.4;
+    }
+
+    .nav-guide-progress-fill-init {
+      width: 33%;
+    }
+
+

@@ -30,7 +30,7 @@
   function renderLoadingState(message, opts = {}) {
     const text = message || t('common.loading', null, 'Carregant...');
     const extraClass = opts?.className ? ` ${escapeHtml(opts.className)}` : '';
-    return `<div class="status-view status-view-loading${extraClass}" role="status" aria-live="polite" style="text-align:center; padding:2rem 1.5rem; color:var(--text-muted);"><span class="loading-spinner-inline" aria-hidden="true"></span> <span>${escapeHtml(text)}</span></div>`;
+    return `<div class="status-view status-view-loading${extraClass}" role="status" aria-live="polite"><span class="loading-spinner-inline" aria-hidden="true"></span> <span>${escapeHtml(text)}</span></div>`;
   }
 
   function buildRetryButton(retryAttrs) {
@@ -62,15 +62,13 @@
   function renderErrorState(message, retryAttrs = null) {
     const isObj = message && typeof message === 'object';
     const title = isObj ? (message.title || '') : (message || t('common.error', null, 'No s’han pogut carregar les dades.'));
-    const detail = isObj && message.detail ? `<p style="font-size:0.82rem; margin:0 0 1.25rem 0; line-height:1.45;">${escapeHtml(message.detail)}</p>` : '';
-    const icon = isObj && message.icon ? `<div style="font-size:2rem; margin-bottom:0.6rem;" aria-hidden="true">${escapeHtml(message.icon)}</div>` : '';
+    const detail = isObj && message.detail ? `<p class="status-view-detail">${escapeHtml(message.detail)}</p>` : '';
+    const icon = isObj && message.icon ? `<div class="status-view-icon" aria-hidden="true">${escapeHtml(message.icon)}</div>` : '';
     const retryBtn = buildRetryButton(retryAttrs);
-    const titleStyle = detail || retryBtn
-      ? 'font-weight:700; font-size:1.05rem; color:var(--text-primary); margin-bottom:0.4rem;'
-      : 'font-weight:600; color:var(--text-primary);';
-    const btnWrap = retryBtn ? `<div style="margin-top:0.85rem;">${retryBtn}</div>` : '';
+    const titleClass = detail || retryBtn ? 'status-view-title--lg' : 'status-view-title';
+    const btnWrap = retryBtn ? `<div class="status-view-actions">${retryBtn}</div>` : '';
 
-    return `<div class="status-view status-view-error" role="alert" style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:12px; padding:2rem 1.5rem; text-align:center; color:var(--text-muted); max-width:540px; margin:1.5rem auto;">${icon}<div style="${titleStyle}">${escapeHtml(title)}</div>${detail}${btnWrap}</div>`;
+    return `<div class="status-view status-view-error" role="alert">${icon}<div class="${titleClass}">${escapeHtml(title)}</div>${detail}${btnWrap}</div>`;
   }
 
   Object.assign(shared, {

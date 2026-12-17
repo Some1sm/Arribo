@@ -708,17 +708,17 @@ function makeEl(extra = {}) {
     assert.ok(!contentEl.innerHTML.includes('+-'), 'rendered report has zero +- delay strings');
     assert.ok(!operatorsEl.innerHTML.includes('+-'), 'rendered operators table has zero +- delay strings');
 
-    // mostDelayed: null punctuality renders — in var(--text-muted), while genuine 0% still renders 0%
-    assert.match(contentEl.innerHTML, /color:var\(--text-muted\); font-weight:600;">\s*—/, 'mostDelayed renders null punctuality as — in var(--text-muted)');
+    // mostDelayed: null punctuality renders — with observatori-cell-null, while genuine 0% still renders 0%
+    assert.match(contentEl.innerHTML, /class="u-nowrap observatori-cell-null">\s*—/, 'mostDelayed renders null punctuality as — with observatori-cell-null');
     assert.ok(contentEl.innerHTML.includes('>0%</span>'), 'mostDelayed preserves genuine 0% punctuality');
 
     // Band coloring in mostDelayed and operators tables:
     // Early (-8) -> var(--punct-early), On-time (+4 with onTimeMaxMins=5, +1 with onTimeMaxMins=3) -> var(--accent-live), Null -> var(--text-muted)
-    assert.match(contentEl.innerHTML, /color:var\(--punct-early\); white-space:nowrap;">\s*-8 min/, 'mostDelayed colors early -8 min with var(--punct-early)');
-    assert.match(contentEl.innerHTML, /color:var\(--accent-live\); white-space:nowrap;">\s*\+4 min/, 'mostDelayed colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
-    assert.ok(operatorsEl.innerHTML.includes('color:var(--punct-early); white-space:nowrap;">-8 min</td>'), 'operators table colors early -8 min with var(--punct-early)');
-    assert.ok(operatorsEl.innerHTML.includes('color:var(--accent-live); white-space:nowrap;">+4 min</td>'), 'operators table colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
-    assert.ok(operatorsEl.innerHTML.includes('color:var(--text-muted); white-space:nowrap;">—</td>'), 'operators table colors null avgDelay with var(--text-muted)');
+    assert.match(contentEl.innerHTML, /class="observatori-cell-delay" style="color:var\(--punct-early\);">\s*-8 min/, 'mostDelayed colors early -8 min with var(--punct-early)');
+    assert.match(contentEl.innerHTML, /class="observatori-cell-delay" style="color:var\(--accent-live\);">\s*\+4 min/, 'mostDelayed colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
+    assert.ok(operatorsEl.innerHTML.includes('class="observatori-cell-delay" style="color:var(--punct-early);">-8 min</td>'), 'operators table colors early -8 min with var(--punct-early)');
+    assert.ok(operatorsEl.innerHTML.includes('class="observatori-cell-delay" style="color:var(--accent-live);">+4 min</td>'), 'operators table colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
+    assert.ok(operatorsEl.innerHTML.includes('class="observatori-cell-delay" style="color:var(--text-muted);">—</td>'), 'operators table colors null avgDelay with var(--text-muted)');
 
     // All-null agencies produce — instead of 0% / 0 min in kpiSummary
     appRep.networkReport = {

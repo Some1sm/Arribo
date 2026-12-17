@@ -9,6 +9,7 @@
 @import './dades/tables.css';
 @import './dades/charts.css';
 @import './dades/incidents.css';
+@import './dades/incidents-views.css';
 @import './dades/health.css';
 @import './dades/gps-gaps.css';
 @import './dades/monthly.css';

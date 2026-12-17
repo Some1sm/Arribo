@@ -127,7 +127,7 @@
       }
 
       if (resultsContainer) {
-        resultsContainer.innerHTML = `<div style="text-align:center; padding:2rem;"><span class="loading-spinner-inline"></span> ${this.esc(t('plannerModal.calculating'))}</div>`;
+        resultsContainer.innerHTML = `<div class="u-state-box"><span class="loading-spinner-inline"></span> ${this.esc(t('plannerModal.calculating'))}</div>`;
       }
 
       const fromQuery = originInput?.dataset?.stopId || origin.replace(/\s*\([^)]*\)$/, '').trim();
@@ -154,11 +154,11 @@
         if (!res.success || !res.itineraries || res.itineraries.length === 0) {
           if (resultsContainer) {
             resultsContainer.innerHTML = `
-              <div style="text-align:center; padding:2rem; color:var(--text-secondary);">
-                <div style="font-size:1.8rem; margin-bottom:0.4rem;">🔍</div>
-                <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">${this.esc(t('plannerModal.noRouteTitle'))}</div>
-                <div style="font-size:0.85rem; max-width:340px; margin:0 auto;">${this.esc(res.message || res.error || t('plannerModal.noRouteDefault'))}</div>
-                <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.4rem;">${this.esc(t('plannerModal.noRouteTip'))}</div>
+              <div class="planner-state-card--compact">
+                <div class="planner-state-emoji">🔍</div>
+                <div class="planner-state-title--sm">${this.esc(t('plannerModal.noRouteTitle'))}</div>
+                <div class="planner-state-desc--tight">${this.esc(res.message || res.error || t('plannerModal.noRouteDefault'))}</div>
+                <div class="planner-state-tip">${this.esc(t('plannerModal.noRouteTip'))}</div>
               </div>
             `;
           }
@@ -405,7 +405,7 @@
     this._lastPlannerDest = destStop;
 
     if (!Array.isArray(itineraries) || itineraries.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('plannerModal.noCombo'))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(t('plannerModal.noCombo'))}</div>`;
       return;
     }
 
@@ -413,9 +413,9 @@
     const destName = destStop ? destStop.name : '';
 
     container.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; padding:0 4px;">
-        <span style="font-size:0.8rem; font-weight:700; color:var(--text-muted);">${this.esc(t(itineraries.length === 1 ? 'plannerModal.optionOne' : 'plannerModal.optionMany', { n: itineraries.length }))}</span>
-        <a href="/plan?from=${encodeURIComponent(origName)}&to=${encodeURIComponent(destName)}" target="_blank" rel="noopener noreferrer" class="maps-link" style="font-size:0.75rem; text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="${this.esc(t('plannerModal.fullPageTitle'))}">
+      <div class="planner-modal-results-header">
+        <span class="planner-modal-results-count">${this.esc(t(itineraries.length === 1 ? 'plannerModal.optionOne' : 'plannerModal.optionMany', { n: itineraries.length }))}</span>
+        <a href="/plan?from=${encodeURIComponent(origName)}&to=${encodeURIComponent(destName)}" target="_blank" rel="noopener noreferrer" class="maps-link planner-modal-fullpage-link" title="${this.esc(t('plannerModal.fullPageTitle'))}">
           <span>${this.esc(t('plannerModal.fullPage'))}</span>
         </a>
       </div>
@@ -437,7 +437,7 @@
             <span class="planner-card-header">
               <span class="planner-total-duration">
                 <span>⏱️ ~${it.totalDurationMins} min</span>
-                <span style="font-size:0.85rem; font-weight:600; color:var(--text-secondary);">${this.esc(waitText)}</span>
+                <span class="planner-wait-sub">${this.esc(waitText)}</span>
               </span>
               <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
                 ${this.esc(isDirect ? t('plannerModal.directRoute') : t('plannerModal.oneTransfer'))}
@@ -447,11 +447,11 @@
 
           <div class="planner-legs-flow">
             ${it.walkToFirstStop && it.walkToFirstStop.distanceMeters > 15 ? `
-              <div style="display:flex; align-items:center; gap:8px; padding:3px 0 5px 0; color:var(--text-secondary); font-size:0.8rem; border-bottom:1px dashed var(--border-subtle); margin-bottom:5px;">
-                <span style="font-size:1rem; line-height:1;">🚶</span>
+              <div class="planner-walk-row planner-walk-row--modal-start">
+                <span class="planner-walk-icon">🚶</span>
                 <div>
                   <span>${this.esc(t('plan.walkFrom', { name: (it.walkToFirstStop.fromName && !/^\d+$/.test(it.walkToFirstStop.fromName.trim())) ? it.walkToFirstStop.fromName : (origName || t('plan.originFallback')) }))}</span>
-                  <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(t(isWalkApprox(it.walkToFirstStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkToFirstStop.walkingMinutes, dist: `${it.walkToFirstStop.distanceMeters} m` }))}</span>
+                  <span class="planner-walk-meta">${this.esc(t(isWalkApprox(it.walkToFirstStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkToFirstStop.walkingMinutes, dist: `${it.walkToFirstStop.distanceMeters} m` }))}</span>
                 </div>
               </div>
             ` : ''}
@@ -462,19 +462,19 @@
               const legMins = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
               return `
               ${lIdx > 0 && it.transferWalk && it.transferWalk.distanceMeters > 15 ? `
-                <div style="display:flex; align-items:center; gap:8px; padding:3px 0 5px 0; color:var(--text-muted); font-size:0.78rem; margin-bottom:4px;">
+                <div class="planner-transfer-walk planner-transfer-walk--modal">
                   <span>🔄🚶</span>
                   <span>${this.esc(t(isWalkApprox(it.transferWalk) ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', { stop: leg.fromStop.name, min: it.transferWalk.walkingMinutes, dist: `${it.transferWalk.distanceMeters} m` }))}</span>
                 </div>
               ` : ''}
               <div class="planner-leg-item">
                 <div>
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:2px;">
-                    <div style="display:flex; align-items:center; gap:6px;">
+                  <div class="planner-leg-header planner-leg-header--modal">
+                    <div class="planner-leg-title-group">
                       <span class="planner-leg-badge" style="background:${window.TransitUtils.safeCssColor(leg.lineColor, '#009485')};">
                         ${this.esc(leg.lineCode)}
                       </span>
-                      <span style="font-size:0.82rem; font-weight:700; color:var(--text-primary);">
+                      <span class="planner-leg-dest planner-leg-dest--modal">
                         ${destText ? this.esc(t('plan.towards', { dest: destText })) : ''}
                       </span>
                     </div>
@@ -484,10 +484,10 @@
                       </span>
                     ` : ''}
                   </div>
-                  <div style="font-size:0.82rem; color:var(--text-secondary); margin-top:2px;">
+                  <div class="planner-leg-stop planner-leg-stop--modal-board">
                     🟢 ${this.esc(t('plan.boardAt', { stop: leg.fromStop.name }))}
                   </div>
-                  <div style="font-size:0.82rem; color:var(--text-secondary);">
+                  <div class="planner-leg-stop">
                     ${lIdx === it.legs.length - 1 ? '🏁' : '🔄'} ${this.esc(t(stopsN === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: leg.toStop.name, n: stopsN, min: legMins }))}
                   </div>
                 </div>
@@ -496,19 +496,19 @@
             }).join('')}
 
             ${it.walkFromLastStop && it.walkFromLastStop.distanceMeters > 15 ? `
-              <div style="display:flex; align-items:center; gap:8px; padding:5px 0 2px 0; color:var(--text-secondary); font-size:0.8rem; border-top:1px dashed var(--border-subtle); margin-top:5px;">
-                <span style="font-size:1rem; line-height:1;">🚶</span>
+              <div class="planner-walk-row planner-walk-row--modal-end">
+                <span class="planner-walk-icon">🚶</span>
                 <div>
                   <span>${this.esc(t('plan.walkTo', { name: (it.walkFromLastStop.toName && !/^\d+$/.test(it.walkFromLastStop.toName.trim())) ? it.walkFromLastStop.toName : (destName || t('plan.destFallback')) }))}</span>
-                  <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(t(isWalkApprox(it.walkFromLastStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkFromLastStop.walkingMinutes, dist: `${it.walkFromLastStop.distanceMeters} m` }))}</span>
+                  <span class="planner-walk-meta">${this.esc(t(isWalkApprox(it.walkFromLastStop) ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkFromLastStop.walkingMinutes, dist: `${it.walkFromLastStop.distanceMeters} m` }))}</span>
                 </div>
               </div>
             ` : ''}
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem; border-top:1px solid var(--border-subtle); padding-top:0.6rem;">
-            <span style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">${this.esc(t('plannerModal.clickMap'))}</span>
-            <button type="button" class="btn-primary btn-view-itinerary-map" data-itinerary-idx="${idx}" style="padding:0.35rem 0.8rem; font-size:0.82rem;">
+          <div class="planner-card-footer">
+            <span class="planner-modal-footer-hint">${this.esc(t('plannerModal.clickMap'))}</span>
+            <button type="button" class="btn-primary btn-view-itinerary-map" data-itinerary-idx="${idx}">
               <span>${this.esc(t('plannerModal.viewMapBtn'))}</span>
             </button>
           </div>

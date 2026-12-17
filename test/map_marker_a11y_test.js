@@ -254,12 +254,17 @@ const { __STRINGS: STRINGS, ArriboI18n, TransitMap } = sandbox;
     assert.equal(el.getAttribute('aria-label'), m.options.title, 'aria-label must match localized title');
   }
 
-  // Visual dot sizes preserved
-  assert.ok(map.stopMarkers[0].options.icon.html.includes('width: 14px;'), 'regular stop visual dot stays 14px');
-  assert.ok(map.stopMarkers[1].options.icon.html.includes('width: 22px;'), 'target stop visual dot stays 22px');
-  assert.ok(map.stopMarkers[2].options.icon.html.includes('width: 20px;'), 'cancelled stop visual dot stays 20px');
+  // Visual dot sizes preserved via CSS classes in map-popups.css
+  const mapPopupsCss = fl.read('public/css/components/map-popups.css');
+  assert.ok(map.stopMarkers[0].options.icon.html.includes('class="stop-marker-dot"'), 'regular stop uses .stop-marker-dot class');
+  assert.ok(/\.stop-marker-dot\s*\{[^}]*width:\s*14px;/.test(mapPopupsCss), 'regular stop visual dot stays 14px in CSS');
+  assert.ok(map.stopMarkers[1].options.icon.html.includes('class="stop-marker-dot target"'), 'target stop uses .stop-marker-dot.target class');
+  assert.ok(/\.stop-marker-dot\.target\s*\{[^}]*width:\s*22px;/.test(mapPopupsCss), 'target stop visual dot stays 22px in CSS');
+  assert.ok(map.stopMarkers[2].options.icon.html.includes('class="stop-marker-dot cancelled"'), 'cancelled stop uses .stop-marker-dot.cancelled class');
+  assert.ok(/\.stop-marker-dot\.cancelled\s*\{[^}]*width:\s*20px;/.test(mapPopupsCss), 'cancelled stop visual dot stays 20px in CSS');
   assert.ok(map.stopMarkers[2].options.icon.html.includes('aria-hidden="true">✕</span>'), 'cancelled glyph ✕ is aria-hidden');
-  assert.ok(map.secondaryStopMarkers[0].options.icon.html.includes('width: 12px;'), 'secondary stop visual dot stays 12px');
+  assert.ok(map.secondaryStopMarkers[0].options.icon.html.includes('class="stop-marker-dot secondary"'), 'secondary stop uses .stop-marker-dot.secondary class');
+  assert.ok(/\.stop-marker-dot\.secondary\s*\{[^}]*width:\s*12px;/.test(mapPopupsCss), 'secondary stop visual dot stays 12px in CSS');
 
   // Localized stop labels in Catalan
   assert.equal(map.stopMarkers[0].getElement().getAttribute('aria-label'), 'Parada 1: Estació Rodalies');

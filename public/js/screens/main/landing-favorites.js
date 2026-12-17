@@ -140,8 +140,8 @@
           </div>
           <div class="landing-fav-lines">${linePills}</div>
           <div class="landing-fav-arrivals" id="fav-arrivals-${this.esc(stop.id)}">
-            <div style="font-size:0.75rem; color:var(--text-muted); display:flex; align-items:center; gap:4px;">
-              <span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;"></span> ${this.esc(t('landing.favLoading'))}
+            <div class="u-text-xs u-text-muted u-flex-center u-gap-xs">
+              <span class="loading-spinner-inline loading-spinner-inline--xs"></span> ${this.esc(t('landing.favLoading'))}
             </div>
           </div>
         </div>
@@ -175,13 +175,13 @@
     if (!el || !cached) return;
 
     if (cached.status === 'error') {
-      el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.fallback'))}</div>`;
+      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(t('fav.fallback'))}</div>`;
       return;
     }
 
     const deps = cached.departures || [];
     if (deps.length === 0) {
-      el.innerHTML = `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(t('fav.none'))}</div>`;
+      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(t('fav.none'))}</div>`;
       return;
     }
 

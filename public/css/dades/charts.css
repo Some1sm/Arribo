@@ -308,3 +308,20 @@
   color: var(--danger);
 }
 
+.peak-hours-heading {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-top: 0.75rem;
+}
+
+.peak-hours-grid-tight {
+  margin-top: 0.5rem;
+}
+
+.peak-hour-rank {
+  font-size: 0.7rem;
+  color: var(--brand-primary);
+  font-weight: 700;
+}
+

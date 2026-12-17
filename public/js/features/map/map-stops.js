@@ -25,8 +25,8 @@
 
   function buildPrimaryStopIcon(isCancelled, isTarget, safeLineColor) {
     const html = isCancelled
-      ? `<div class="stop-marker-dot cancelled" aria-hidden="true" style="width: 20px;height:20px;background:linear-gradient(135deg,#ef4444 0%,#b91c1c 100%);border:2px solid #ffffff;border-radius:50%;box-shadow:0 0 0 3px rgba(220,38,38,0.45),0 0 14px rgba(239,68,68,0.9);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:11px;color:#ffffff;font-weight:900;"><span aria-hidden="true">✕</span></div>`
-      : `<div class="stop-marker-dot" aria-hidden="true" style="width: ${isTarget ? '22px' : '14px'};height:${isTarget ? '22px' : '14px'};background-color:${isTarget ? safeLineColor : '#06b6d4'};border:2px solid #ffffff;border-radius:50%;box-shadow:0 0 10px ${isTarget ? safeLineColor : 'rgba(0,0,0,0.5)'};cursor:pointer;transition:transform 0.2s cubic-bezier(0.34,1.56,0.64,1),filter 0.2s ease;${isTarget ? 'animation:pulse-dot 1.5s infinite;' : ''}"></div>`;
+      ? `<div class="stop-marker-dot cancelled" aria-hidden="true"><span aria-hidden="true">✕</span></div>`
+      : `<div class="stop-marker-dot${isTarget ? ' target' : ''}" aria-hidden="true"${isTarget ? ` style="--stop-color:${safeLineColor};"` : ''}></div>`;
     return L.divIcon({
       html,
       className: `c10-stop-marker ${isCancelled ? 'cancelled' : ''}`,
@@ -37,9 +37,9 @@
 
   function buildPrimaryStopTooltip(stop, stopSeq, safeLineColor, isCancelled) {
     if (isCancelled) {
-      return `<div style="display:flex;flex-direction:column;gap:2px;"><div style="display:flex;align-items:center;gap:6px;"><span style="background:#ef4444;color:#fff;font-size:10px;font-weight:800;padding:1px 5px;border-radius:3px;">${escHtml(mapT('map.stop.outOfService', null, '❌ FORA DE SERVEI'))}</span><span style="text-decoration:line-through;color:#f87171;font-weight:700;">${escHtml(stop.name)}</span></div><div style="font-size:10px;color:#cbd5e1;">${escHtml(mapT('map.stop.cancelledDesc', null, 'Parada anul·lada temporalment per obres/tall'))}</div></div>`;
+      return `<div class="stop-tooltip-col"><div class="stop-tooltip-row"><span class="stop-tooltip-badge stop-tooltip-badge--cancelled">${escHtml(mapT('map.stop.outOfService', null, '❌ FORA DE SERVEI'))}</span><span class="stop-tooltip-name-cancelled">${escHtml(stop.name)}</span></div><div class="stop-tooltip-desc">${escHtml(mapT('map.stop.cancelledDesc', null, 'Parada anul·lada temporalment per obres/tall'))}</div></div>`;
     }
-    return `<div style="display:flex;align-items:center;gap:6px;"><span style="background:${safeLineColor};color:#fff;font-size:10px;font-weight:800;padding:1px 5px;border-radius:3px;">#${escHtml(stopSeq)}</span><span>${escHtml(stop.name)}</span></div>`;
+    return `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${safeLineColor};">#${escHtml(stopSeq)}</span><span>${escHtml(stop.name)}</span></div>`;
   }
 
   function addItineraryWalkSegment(mapInstance, walk, allPoints, opts) {
@@ -72,14 +72,14 @@
     const pinCoord = opts.pin.useTo ? walkTo : walkFrom;
     const pinIcon = L.divIcon({
       className: 'custom-itinerary-pin',
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:${opts.pin.bg};border:2.5px solid #ffffff;box-shadow:0 3px 12px rgba(0,0,0,0.55);cursor:pointer;"><span style="font-size:14px;line-height:1;">${opts.pin.emoji}</span></div>`,
+      html: `<div class="itinerary-walk-pin" style="--pin-bg:${opts.pin.bg};"><span class="itinerary-walk-pin-emoji">${opts.pin.emoji}</span></div>`,
       iconSize: [28, 28],
       iconAnchor: [14, 14]
     });
     const pinMarker = L.marker(pinCoord, { icon: pinIcon, zIndexOffset: 2500 });
     const pinHeader = mapT(opts.pin.headerKey, { name: escHtml(opts.pin.rawName || mapT(opts.pin.fallbackKey, null, opts.pin.fallbackText)) });
     const pinMeta = mapT(approx ? 'map.itin.walkPinMetaApprox' : 'map.itin.walkPinMeta', { dist, min });
-    pinMarker.bindTooltip(`${pinHeader}<br><span style="color:#94a3b8; font-size:11px;">${escHtml(pinMeta)}</span>`, {
+    pinMarker.bindTooltip(`${pinHeader}<br><span class="stop-tooltip-meta">${escHtml(pinMeta)}</span>`, {
       direction: 'top',
       offset: [0, -12],
       className: 'stop-hover-tooltip'
@@ -96,15 +96,15 @@
 
     let html;
     if (cfg.role === 'alight') {
-      html = `<div class="itinerary-node-badge node-destination" style="--node-color:#ef4444"><span class="node-icon">🏁</span><div class="node-label"><div class="node-action">${escHtml(mapT('map.itin.alightLine', { line: cfg.leg.lineCode }, `Baixar de ${cfg.leg.lineCode}`))}</div><div class="node-name">${escHtml(cfg.stop.name)}</div></div></div>`;
+      html = `<div class="itinerary-node-badge node-destination"><span class="node-icon">🏁</span><div class="node-label"><div class="node-action">${escHtml(mapT('map.itin.alightLine', { line: cfg.leg.lineCode }, `Baixar de ${cfg.leg.lineCode}`))}</div><div class="node-name">${escHtml(cfg.stop.name)}</div></div></div>`;
     } else {
       const depTimeHtml = cfg.leg.departureTime && cfg.leg.departureTime !== 'En breu'
-        ? `<span style="font-size:11px;font-weight:800;color:${cfg.timeColor};background:${cfg.timeBg};padding:1px 5px;border-radius:4px;margin-left:auto;">🕐 ${escHtml(cfg.leg.departureTime)}</span>`
+        ? `<span class="itinerary-node-time" style="--time-color:${cfg.timeColor};--time-bg:${cfg.timeBg};">🕐 ${escHtml(cfg.leg.departureTime)}</span>`
         : '';
       const rtBadge = cfg.leg.isRealTime
-        ? `<span style="font-size:10px;color:#10b981;font-weight:700;">${cfg.liveLabel}</span>`
-        : `<span style="font-size:10px;color:#94a3b8;">${cfg.schedLabel}</span>`;
-      html = `<div class="itinerary-node-badge ${cfg.nodeClass}" style="--node-color:${cfg.nodeColor};min-width:${cfg.iconSize[0]}px;"><span class="node-icon">${cfg.emoji}</span><div class="node-label"><div class="node-action" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>${escHtml(mapT('map.itin.boardLine', { line: cfg.leg.lineCode }, `Pujar a ${cfg.leg.lineCode}`))}</span>${depTimeHtml}</div><div class="node-name" style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span>${escHtml(cfg.stop.name)}</span>${rtBadge}</div></div></div>`;
+        ? `<span class="itinerary-node-rt itinerary-node-rt--live">${cfg.liveLabel}</span>`
+        : `<span class="itinerary-node-rt itinerary-node-rt--sched">${cfg.schedLabel}</span>`;
+      html = `<div class="itinerary-node-badge ${cfg.nodeClass}" style="--node-color:${cfg.nodeColor};min-width:${cfg.iconSize[0]}px;"><span class="node-icon">${cfg.emoji}</span><div class="node-label"><div class="node-action node-action--row"><span>${escHtml(mapT('map.itin.boardLine', { line: cfg.leg.lineCode }, `Pujar a ${cfg.leg.lineCode}`))}</span>${depTimeHtml}</div><div class="node-name node-name--row"><span>${escHtml(cfg.stop.name)}</span>${rtBadge}</div></div></div>`;
     }
 
     const icon = L.divIcon({ className: 'custom-itinerary-marker', html, iconSize: cfg.iconSize, iconAnchor: cfg.iconAnchor });
@@ -191,12 +191,12 @@
               stopIdentifier,
               stopSeq,
               icon: L.divIcon({
-                html: `<div class="stop-marker-dot secondary" aria-hidden="true" style="width: 12px;height:12px;background-color:${secondaryColor};border:1.5px solid #ffffff;border-radius:50%;box-shadow:0 0 8px ${secondaryColor};cursor:pointer;transition:transform 0.2s ease;"></div>`,
+                html: `<div class="stop-marker-dot secondary" aria-hidden="true" style="--stop-color:${secondaryColor};"></div>`,
                 className: 'c10-stop-marker secondary',
                 iconSize: [24, 24],
                 iconAnchor: [12, 12]
               }),
-              tooltipHtml: `<div style="display:flex;align-items:center;gap:6px;"><span style="background:${secondaryColor};color:#fff;font-size:10px;font-weight:800;padding:1px 5px;border-radius:3px;">${escHtml(mapT('map.stop.dir2', null, 'Sentit 2'))}</span><span>${escHtml(stop.name)}</span></div>`,
+              tooltipHtml: `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${secondaryColor};">${escHtml(mapT('map.stop.dir2', null, 'Sentit 2'))}</span><span>${escHtml(stop.name)}</span></div>`,
               tooltipOffset: [0, -6],
               meta: { id: stopIdentifier, seq: stopSeq, name: stop.name || '', isCancelled: false, isSecondary: true },
               onStopClick

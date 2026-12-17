@@ -108,3 +108,114 @@
   }
 }
 
+.observatori-methodology-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  margin-bottom: 1.5rem;
+  overflow: hidden;
+}
+
+.observatori-methodology-summary {
+  padding: 0.85rem 1.2rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+}
+
+.observatori-methodology-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.methodology-arrow {
+  font-size: 0.8rem;
+  color: var(--brand-primary);
+  font-weight: 500;
+}
+
+.observatori-methodology-body {
+  padding: 0.25rem 1.2rem 1.2rem;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.observatori-methodology-body h3 {
+  color: var(--text-primary);
+  margin-bottom: 0.35rem;
+  font-size: 0.86rem;
+}
+
+.observatori-methodology-body p {
+  margin: 0;
+}
+
+.observatori-methodology-body ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.observatori-methodology-footnote {
+  margin-top: 1.1rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--bg-hover);
+  border-radius: 8px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.data-health-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.data-health-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.data-health-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.data-health-subtitle {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.data-health-timestamp {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+}
+
+.dades-content-panel {
+  min-height: 320px;
+}
+
+.dades-tab-panel {
+  margin-bottom: 1.5rem;
+}
+
+.dades-beacon-row {
+  margin-bottom: 0.75rem;
+}
+
+

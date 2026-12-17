@@ -55,10 +55,10 @@
       const retryMsg = retryCount > 0 ? this.t('dades.incRetrying') : '';
       container.setAttribute('aria-busy', 'true');
       container.innerHTML = `
-        <div style="text-align:center; padding:3rem 1rem; color:var(--text-muted);">
-          <span class="loading-spinner-inline" style="width:24px; height:24px; border-width:3px; margin-bottom:0.75rem;"></span>
-          <div style="font-weight:700; font-size:0.95rem; color:var(--text-primary); margin-top:0.5rem;">${this.esc(this.t('dades.incLoadingTitle'))}</div>
-          <div style="font-size:0.8rem; margin-top:0.25rem;">${this.esc(this.t('dades.incLoadingSub', { target: cleanLabel, retry: retryMsg }))}</div>
+        <div class="inc-loading-box">
+          <span class="loading-spinner-inline inc-loading-spinner"></span>
+          <div class="inc-loading-title">${this.esc(this.t('dades.incLoadingTitle'))}</div>
+          <div class="inc-loading-sub">${this.esc(this.t('dades.incLoadingSub', { target: cleanLabel, retry: retryMsg }))}</div>
         </div>
       `;
 
@@ -110,27 +110,27 @@
       const q = s.dataQuality || {};
       if (!q.totalRawRows && !q.rowsWithoutVehicleId) return '';
       return `
-        <div style="background:rgba(251,191,36,0.07); border:1px solid rgba(251,191,36,0.25); border-radius:12px; padding:0.85rem 1rem; margin-bottom:1.25rem;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem; flex-wrap:wrap;">
+        <div class="inc-dq-banner">
+          <div class="inc-dq-layout">
             <div>
-              <div style="font-size:0.78rem; font-weight:800; color:var(--accent-warning);">${this.esc(this.t('dades.dqTitle'))}</div>
-              <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:0.2rem; line-height:1.5;">
+              <div class="inc-dq-title">${this.esc(this.t('dades.dqTitle'))}</div>
+              <div class="inc-dq-body">
                 ${this.t('dades.dqBody', {
                   raw: this.esc(this._fmtCount(s.rawSamplesOverThreshold ?? s.totalRecordedIncidents)),
                   worst: s.worstBasis === 'visits' ? this.t('dades.dqWorstVisits') : '',
                   listed: s.listedCommercialEpisodes !== undefined ? this.esc(this.t('dades.dqListed', { n: this._fmtCount(s.listedCommercialEpisodes), limit: s.commercialEpisodeLimit })) : ''
                 })}
               </div>
-              <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:0.35rem; line-height:1.5;">
+              <div class="inc-dq-note">
                 ${q.episodesNote ? this.esc(q.episodesNote) : ''}
               </div>
               ${(s.nonRealtimeSampleCount || 0) > 0 ? `
-                <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:0.35rem; line-height:1.5;">
+                <div class="inc-dq-note">
                   ${this.t('dades.dqNonRt', { n: this.esc(this._fmtCount(s.nonRealtimeSampleCount)), pct: this.esc(s.nonRealtimeSamplePct) })}
                 </div>
               ` : ''}
             </div>
-            <div style="font-size:0.74rem; color:var(--text-muted); text-align:right;">
+            <div class="inc-dq-meta">
               ${this.esc(this.t('dades.dqRawCount', { n: this._fmtCount(q.totalRawRows) }))}<br>
               ${this.esc(this.t('dades.dqNoVeh', { n: this._fmtCount(q.rowsWithoutVehicleId) }))}<br>
               ${this.esc(this.t('dades.dqNoProv', { n: this._fmtCount(q.rowsWithoutProvenance) }))}<br>
@@ -147,10 +147,10 @@
 
     renderIncidentErrorState(container, lineCode, hours, viewMode) {
       container.innerHTML = `
-        <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:12px; padding:2.5rem 1.5rem; text-align:center; color:var(--text-muted); max-width:540px; margin:2rem auto;">
-          <div style="font-size:2rem; margin-bottom:0.6rem;">⏱️</div>
-          <div style="font-weight:700; font-size:1.05rem; color:var(--text-primary); margin-bottom:0.4rem;">${this.esc(this.t('dades.incErrTitle', { h: hours }))}</div>
-          <p style="font-size:0.82rem; margin:0 0 1.25rem 0; line-height:1.45;">
+        <div class="inc-error-card">
+          <div class="inc-error-icon">⏱️</div>
+          <div class="inc-error-title">${this.esc(this.t('dades.incErrTitle', { h: hours }))}</div>
+          <p class="inc-error-text">
             ${this.esc(this.t('dades.incErrText'))}
           </p>
           <button type="button" class="btn-primary" id="btn-retry-incidents-tab">
@@ -187,7 +187,7 @@
       const stopHtml = options.stopHtml !== undefined ? options.stopHtml : this.esc(inc.stopName);
       const contextHtml = options.contextHtml !== undefined
         ? options.contextHtml
-        : `<span style="color:var(--text-muted);">${this.esc(inc.trafficTag || '')}</span>`;
+        : `<span class="u-text-muted">${this.esc(inc.trafficTag || '')}</span>`;
       const showActions = options.showActions !== false;
       const actionsHtml = showActions ? `
         <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
@@ -202,30 +202,30 @@
 
       return `
         <tr>
-          <td style="font-weight:700; color:var(--text-muted); text-align:center;">${inc.rank || (index + 1)}</td>
-          <td style="font-weight:800; color:${delayColor}; white-space:nowrap;">+${inc.delayMins} min</td>
+          <td class="inc-cell-rank">${inc.rank || (index + 1)}</td>
+          <td class="inc-cell-delay" style="color:${delayColor};">+${inc.delayMins} min</td>
           <td>
-            <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
-              <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.15rem 0.45rem; border-radius:5px; font-weight:800; font-size:0.75rem;">${this.esc(inc.lineCode)}</span>
+            <div class="inc-line-wrap">
+              <span class="inc-line-badge" style="background:${lColor}; color:${this.chipInk(lColor)};">${this.esc(inc.lineCode)}</span>
               ${this._formatIncidentBusBadge(inc.vehicleId)}
             </div>
           </td>
-          <td style="font-weight:600; color:var(--text-primary);">
+          <td class="inc-cell-stop">
             ${stopHtml}
           </td>
-          <td style="color:var(--text-secondary); white-space:nowrap; font-size:0.8rem;">
+          <td class="inc-cell-date">
             ${this.esc(inc.formattedDate || '')}
           </td>
-          <td style="white-space:nowrap; font-size:0.78rem;">
+          <td class="inc-cell-context">
             ${contextHtml}
           </td>
-          <td style="text-align:center; white-space:nowrap;">
+          <td class="inc-cell-center">
             <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
               <span class="dot"></span>
               <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
             </span>
           </td>
-          <td style="text-align:center; white-space:nowrap;">
+          <td class="inc-cell-center">
             ${actionsHtml}
           </td>
         </tr>
@@ -233,21 +233,21 @@
     },
 
     _renderInvestigationSection(investigationList, selectedHours, options = {}) {
-      const wrapperStyle = options.standalone ? ' style="margin-bottom:1.5rem;"' : '';
+      const wrapperClass = options.standalone ? 'inc-investigation-section inc-investigation-section--standalone' : 'inc-investigation-section';
       const statusBadgeHtml = `
-        <span style="background:rgba(244,63,94,0.15); color:var(--accent-danger); padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
+        <span class="inc-status-pending">
           ${this.esc(this.t('dades.incStatusPending'))}
         </span>
       `;
       return `
-        <div class="inc-investigation-section" id="section-investigation-incidents"${wrapperStyle}>
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
+        <div class="${wrapperClass}" id="section-investigation-incidents">
+          <div class="inc-section-head">
             <div>
               <span class="chip chip-plain chip-danger">${this.esc(this.t('dades.incInvBadge'))}</span>
-              <h4 style="font-size:1.15rem; font-weight:800; color:var(--text-primary); margin:0.35rem 0 0.2rem 0;">
+              <h4 class="inc-section-title">
                 ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
               </h4>
-              <p style="font-size:0.78rem; color:var(--text-muted); margin:0; max-width:760px; line-height:1.45;">
+              <p class="inc-section-desc">
                 ${this.t('dades.incInvDesc')}
               </p>
             </div>
@@ -260,7 +260,7 @@
           </div>
 
           ${investigationList.length === 0 ? `
-            <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:1.5rem; text-align:center; color:var(--text-muted); font-size:0.85rem;">
+            <div class="inc-empty-box">
               ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
             </div>
           ` : `
@@ -268,14 +268,14 @@
               className: 'observatori-table',
               caption: this.t('dades.incInvTitle', { n: investigationList.length }),
               columns: [
-                { label: '#', style: 'width:45px; text-align:center;' },
+                { label: '#', className: 'inc-col-rank' },
                 this.t('dades.incColDelaySent'),
                 this.t('dades.colLine'),
                 this.t('dades.incColStop'),
                 this.t('dades.incColDateTime'),
                 this.t('dades.incColStatus'),
-                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
-                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+                { label: this.t('dades.incColSignal'), className: 'inc-col-signal', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.incColMap'), className: 'inc-col-center' }
               ],
               rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
                 delayColor: 'var(--accent-danger)',
@@ -292,7 +292,7 @@
 
     _renderIncidentDrilldownPanel() {
       return `
-        <div id="incident-drilldown-panel" class="drilldown-panel" style="display:none;">
+        <div id="incident-drilldown-panel" class="drilldown-panel u-hidden">
           <div class="drilldown-layout">
             <div class="drilldown-main">
               <div class="drilldown-header">
@@ -356,12 +356,12 @@
       const worstStopLabel = s.worstStop || this.t('dades.incNone');
 
       container.innerHTML = `
-        <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:1.1rem; margin-bottom:1.25rem;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem;">
+        <div class="inc-header-card">
+          <div class="inc-header-top">
             <div>
               <span class="inc-eyebrow">${this.esc(this.t('dades.incEyebrow'))}</span>
-              <h3 style="font-size:1.35rem; font-weight:800; color:var(--text-primary); margin:0.2rem 0;">${this.esc(this.t('dades.incTitle'))}</h3>
-              <p style="font-size:0.78rem; color:var(--text-muted); margin:0; max-width:740px; line-height:1.45;">
+              <h3 class="inc-header-title">${this.esc(this.t('dades.incTitle'))}</h3>
+              <p class="inc-header-intro">
                 ${this.esc(this.t('dades.incIntro', { min: minThr }))}
               </p>
             </div>
@@ -450,19 +450,19 @@
         <div id="incident-tab-panel" role="tabpanel">
         ${activeTab === 'top' ? `
           <!-- Table 1: Top Delays Table (Peak per Trip 0-24m) -->
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:0.6rem;">
-            <div style="font-size:0.78rem; color:var(--text-muted); display:flex; align-items:center; gap:6px;">
+          <div class="inc-top-bar">
+            <div class="inc-top-note">
               <span>${this.esc(this.t('dades.incTopNote', { min: minThr }))}</span>
             </div>
             ${investigationList.length > 0 ? `
-              <div style="font-size:0.75rem; color:var(--accent-danger); font-weight:700;">
+              <div class="inc-top-moved">
                 ${this.esc(this.t('dades.incTopMoved', { n: investigationList.length }))}
               </div>
             ` : ''}
           </div>
 
           ${topList.length === 0 ? `
-            <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:2rem; text-align:center; color:var(--text-muted);">
+            <div class="inc-empty-box-lg">
               ${this.esc(this.t('dades.incTopEmpty', { min: minThr, h: selectedHours }))}
             </div>
           ` : `
@@ -470,14 +470,14 @@
               className: 'observatori-table',
               caption: this.t('dades.incTabTop'),
               columns: [
-                { label: '#', style: 'width:45px; text-align:center;' },
+                { label: '#', className: 'inc-col-rank' },
                 this.t('dades.incColDelay'),
                 this.t('dades.colLine'),
                 this.t('dades.incColStop'),
                 this.t('dades.incColDateTime'),
                 this.t('dades.incColContext'),
-                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
-                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+                { label: this.t('dades.incColSignal'), className: 'inc-col-signal', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.incColMap'), className: 'inc-col-center' }
               ],
               rowsHtml: topList.map((inc, i) => this._renderIncidentRow(inc, i, {
                 delayColor: inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)'),
@@ -498,16 +498,16 @@
           ${this._renderInvestigationSection(investigationList, selectedHours)}
 
           <!-- Table 3: Anomaly & SAE Desync Audit Table for Operator/Municipality -->
-          <div style="margin-top:2.5rem; border-top:2px dashed var(--border-subtle); padding-top:1.5rem;">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
+          <div class="inc-anomalies-section">
+            <div class="inc-section-head">
               <div>
-                <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(245, 158, 11, 0.15); color:var(--accent-warning); padding:3px 8px; border-radius:6px; font-size:0.72rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px;">
+                <div class="inc-anomalies-badge">
                   <span>${this.esc(this.t('dades.incAnomBadge'))}</span>
                 </div>
-                <h4 style="font-size:1.15rem; font-weight:800; color:var(--text-primary); margin:0.35rem 0 0.2rem 0;">
+                <h4 class="inc-section-title">
                   ${this.esc(this.t('dades.incAnomTitle', { n: anomaliesList.length }))}
                 </h4>
-                <p style="font-size:0.78rem; color:var(--text-muted); margin:0; max-width:740px; line-height:1.45;">
+                <p class="inc-header-intro">
                   ${this.t('dades.incAnomDesc')}
                 </p>
               </div>
@@ -520,7 +520,7 @@
             </div>
 
             ${anomaliesList.length === 0 ? `
-              <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:1.5rem; text-align:center; color:var(--text-muted); font-size:0.85rem;">
+              <div class="inc-empty-box">
                 ${this.esc(this.t('dades.incAnomEmpty', { h: selectedHours }))}
               </div>
             ` : `
@@ -528,35 +528,34 @@
                 className: 'observatori-table',
                 caption: this.t('dades.incAnomTitle', { n: anomaliesList.length }),
                 columns: [
-                  { label: '#', style: 'width:45px; text-align:center;' },
+                  { label: '#', className: 'inc-col-rank' },
                   this.t('dades.incColDelaySent'),
                   this.t('dades.colLine'),
                   this.t('dades.incColStopPoint'),
                   this.t('dades.incColDateTime'),
                   this.t('dades.incColDiag'),
-                  { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
-                  { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+                  { label: this.t('dades.incColSignal'), className: 'inc-col-signal', title: this.t('dades.incColSignalTip') },
+                  { label: this.t('dades.incColMap'), className: 'inc-col-center' }
                 ],
                 rowsHtml: anomaliesList.map((inc, i) => {
                   const isStartup = inc.anomalyType === 'startup_sae';
                   const isRelink = inc.anomalyType === 'trip_relink' || inc.anomalyType === 'deadhead_return' || inc.anomalyType === 'delay_jump' || inc.anomalyType === 'backward_leg';
                   const isMaintenance = inc.anomalyType === 'maintenance' || (!isStartup && !isRelink);
-                  const badgeBg = (isStartup || isRelink) ? 'rgba(245, 158, 11, 0.15)' : 'rgba(147, 51, 234, 0.15)';
-                  const badgeColor = (isStartup || isRelink) ? 'var(--accent-warning)' : 'var(--accent-regulating)';
+                  const diagBadgeMod = (isStartup || isRelink) ? 'inc-diag-badge--warn' : 'inc-diag-badge--reg';
                   return this._renderIncidentRow(inc, i, {
                     delayColor: 'var(--accent-warning)',
                     stopHtml: isMaintenance
-                      ? `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
+                      ? `<span class="inc-maint-dash" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
                       : this.esc(inc.stopName),
                     contextHtml: `
-                        <span style="background:${badgeBg}; color:${badgeColor}; padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
+                        <span class="inc-diag-badge ${diagBadgeMod}">
                           ${this.esc(inc.diagnosticBadge || inc.trafficTag || this.t('dades.incAnomFallback'))}
                         </span>
                       `,
                     gpsTooltipKey: 'dades.incSigTipGpsShort',
                     estTooltipKey: 'dades.incSigTipEstShort',
                     showActions: !isMaintenance,
-                    actionsFallbackHtml: `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
+                    actionsFallbackHtml: `<span class="inc-maint-dash" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
                   });
                 }).join(''),
                 scrollable: true
@@ -571,26 +570,26 @@
           ${this._renderIncidentDrilldownPanel()}
         ` : `
           <!-- Mode 2: Clustered Trips & Trajectories -->
-          <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:10px; padding:0.85rem 1rem; margin-bottom:1rem; font-size:0.8rem; line-height:1.5;">
-            <div style="display:flex; align-items:flex-start; gap:0.65rem;">
-              <div style="flex:1;">
-                <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">
+          <div class="inc-trips-explainer">
+            <div class="inc-trips-explainer-row">
+              <div class="inc-trips-explainer-body">
+                <div class="inc-trips-explainer-title">
                   ${this.esc(this.t('dades.incTripsHowTitle'))}
                 </div>
-                <div style="color:var(--text-secondary); margin-bottom:0.6rem;">
+                <div class="inc-trips-explainer-intro">
                   ${this.t('dades.incTripsHowIntro')}
                 </div>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:0.6rem; font-size:0.76rem; color:var(--text-muted);">
-                  <div style="background:var(--bg-surface); padding:0.55rem 0.75rem; border-radius:6px; border:1px solid var(--border-subtle);">
-                    <strong style="color:var(--text-primary); display:block; margin-bottom:2px;">${this.esc(this.t('dades.incTripsCard1Title'))}</strong>
+                <div class="inc-trips-cards-grid">
+                  <div class="inc-trips-card">
+                    <strong class="inc-trips-card-title">${this.esc(this.t('dades.incTripsCard1Title'))}</strong>
                     ${this.esc(this.t('dades.incTripsCard1Text'))}
                   </div>
-                  <div style="background:var(--bg-surface); padding:0.55rem 0.75rem; border-radius:6px; border:1px solid var(--border-subtle);">
-                    <strong style="color:var(--text-primary); display:block; margin-bottom:2px;">${this.esc(this.t('dades.incTripsCard2Title'))}</strong>
+                  <div class="inc-trips-card">
+                    <strong class="inc-trips-card-title">${this.esc(this.t('dades.incTripsCard2Title'))}</strong>
                     ${this.esc(this.t('dades.incTripsCard2Text'))}
                   </div>
-                  <div style="background:var(--bg-surface); padding:0.55rem 0.75rem; border-radius:6px; border:1px solid var(--border-subtle);">
-                    <strong style="color:var(--text-primary); display:block; margin-bottom:2px;">${this.esc(this.t('dades.incTripsCard3Title'))}</strong>
+                  <div class="inc-trips-card">
+                    <strong class="inc-trips-card-title">${this.esc(this.t('dades.incTripsCard3Title'))}</strong>
                     ${this.esc(this.t('dades.incTripsCard3Text'))}
                   </div>
                 </div>
@@ -599,11 +598,11 @@
           </div>
 
           ${tripsList.length === 0 ? `
-            <div style="background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:10px; padding:2rem; text-align:center; color:var(--text-muted);">
+            <div class="inc-empty-box-lg">
               ${this.esc(this.t('dades.incTripsEmpty'))}
             </div>
           ` : `
-            <div style="display:flex; flex-direction:column; gap:0.75rem;">
+            <div class="inc-trips-list">
               ${tripsList.map(trip => {
                 const lColor = this.getLineColor(trip.lineCode);
                 const typeBadgeClass = (trip.incidentType === 'maintenance' || trip.incidentType === 'trip_relink')
@@ -624,18 +623,18 @@
                 };
                 return `
                   <div class="trip-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
-                      <div style="display:flex; align-items:center; gap:0.5rem;">
-                        <span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.2rem 0.55rem; border-radius:6px; font-weight:800; font-size:0.8rem;">${this.esc(trip.lineCode)}</span>
-                        <strong style="color:var(--text-primary); font-size:0.9rem;">${this.esc(this.t('dades.incTripHead', { start: trip.startTime }))}</strong>
+                    <div class="inc-trip-header">
+                      <div class="inc-trip-header-group">
+                        <span class="inc-trip-line-badge" style="background:${lColor}; color:${this.chipInk(lColor)};">${this.esc(trip.lineCode)}</span>
+                        <strong class="inc-trip-head-title">${this.esc(this.t('dades.incTripHead', { start: trip.startTime }))}</strong>
                         ${this._formatIncidentBusBadge(trip.vehicleId)}
-                        <span style="color:var(--text-muted); font-size:0.78rem;">${this.esc(this.t('dades.incTripDur', { min: trip.durationMinutes || 1 }))}</span>
+                        <span class="inc-trip-dur">${this.esc(this.t('dades.incTripDur', { min: trip.durationMinutes || 1 }))}</span>
                       </div>
-                      <div style="display:flex; align-items:center; gap:0.5rem;">
-                        <span class="${typeBadgeClass}" style="padding:0.2rem 0.5rem; border-radius:6px; font-size:0.74rem; font-weight:700;">
+                      <div class="inc-trip-header-group">
+                        <span class="${typeBadgeClass} inc-trip-type-badge">
                           ${this.esc(trip.incidentTypeLabel)}
                         </span>
-                        <span style="background:rgba(239,68,68,0.15); color:var(--accent-danger); padding:0.2rem 0.55rem; border-radius:6px; font-size:0.78rem; font-weight:800;">
+                        <span class="inc-trip-max-badge">
                           ${this.esc(this.t('dades.incTripMax', { d: trip.maxDelayMins }))}
                         </span>
                       </div>
@@ -643,7 +642,7 @@
 
                     <!-- Trajectory flow -->
                     <div class="trip-trajectory-flow">
-                      <span style="font-weight:700; color:var(--text-muted); margin-right:0.25rem;">${this.esc(this.t('dades.incTripTraj'))}</span>
+                      <span class="inc-trip-traj-label">${this.esc(this.t('dades.incTripTraj'))}</span>
                       ${(trip.stopProgression && trip.stopProgression.length > 0
                         ? trip.stopProgression
                         : (trip.stopsTraversed || []).map(stName => ({ stopName: stName, delayMins: null, isRecovered: false }))
@@ -672,7 +671,7 @@
                     </div>
 
                     ${trip.relink ? `
-                    <div style="margin-top:0.5rem; font-size:0.76rem; color:var(--accent-warning); line-height:1.45;">
+                    <div class="inc-trip-warn-note">
                       ${this.esc(this.t('dades.incTripRelinkNote', { stop: trip.relink.stopName, before: trip.relink.delayBefore, after: trip.relink.delayAfter }))}
                     </div>` : ''}
 
@@ -682,12 +681,12 @@
                     </div>` : ''}
 
                     ${trip.deadhead ? `
-                    <div style="margin-top:0.5rem; font-size:0.76rem; color:var(--accent-warning); line-height:1.45;">
+                    <div class="inc-trip-warn-note">
                       ${this.esc(this.t('dades.incTripDeadheadNote', { after: this._afterStop(trip.deadhead.lastServedStop), resume: trip.deadhead.resumeStop, ret: trip.deadhead.returnMinutes, towards: trip.deadhead.towards, opp: trip.deadhead.oppositeTripMinutes }))}
                     </div>` : ''}
 
                     <!-- Context and action footer -->
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.6rem; font-size:0.75rem; color:var(--text-muted); flex-wrap:wrap; gap:0.4rem;">
+                    <div class="inc-trip-footer">
                       <div>
                         <span>${this.esc(this.t('dades.incTripFooter', { tag: trip.trafficTag || '', n: trip.sampleCount, kind: tripKind }))}</span>
                       </div>

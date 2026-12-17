@@ -287,3 +287,112 @@
   background: rgba(0, 0, 0, 0.04) !important;
 }
 
+.termometre-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--accent-scheduled);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.termometre-title {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin: 0.2rem 0;
+}
+
+.termometre-subtitle {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.termometre-grade-label {
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.termometre-grade-badge--empty {
+  border-color: var(--border-subtle);
+  background: var(--bg-hover-strong);
+}
+
+.termometre-grade-letter--empty {
+  color: var(--text-muted);
+}
+
+.termometre-metric-tile--live {
+  border-left: 3px solid var(--accent-live);
+}
+
+.termometre-metric-tile--danger {
+  border-left: 3px solid var(--accent-danger);
+}
+
+.termometre-metric-tile--warning {
+  border-left: 3px solid var(--accent-warning);
+}
+
+.termometre-metric-tile--scheduled {
+  border-left: 3px solid var(--accent-scheduled);
+}
+
+.termometre-metric-tile--muted {
+  border-left: 3px solid var(--border-subtle);
+}
+
+.termometre-metric-val--live {
+  color: var(--accent-live);
+}
+
+.termometre-metric-val--danger {
+  color: var(--accent-danger);
+  font-size: 1rem;
+}
+
+.termometre-metric-val--warning {
+  color: var(--accent-warning);
+}
+
+.termometre-metric-val--scheduled {
+  color: var(--accent-scheduled);
+}
+
+.termometre-metric-val--muted {
+  color: var(--text-muted);
+}
+
+.termometre-metric-val--sm {
+  font-size: 1rem;
+}
+
+.termometre-metric-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.termometre-window-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.termometre-actions-group {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.termometre-nodata-banner {
+  margin: 1.25rem 0;
+  padding: 1rem 1.1rem;
+  background: var(--status-estimated-tint);
+  border: 1px solid var(--alert-border);
+  border-radius: 10px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+

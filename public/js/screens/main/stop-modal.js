@@ -68,7 +68,7 @@
       // 0ms Instant Optimistic Render from memory cache
       this.renderModalDepartures(cachedEntry.data, stopId, currIndex, stopsList);
     } else {
-      if (countBadge) countBadge.innerHTML = '<span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;"></span>';
+      if (countBadge) countBadge.innerHTML = '<span class="loading-spinner-inline loading-spinner-inline--xs"></span>';
       if (listEl) listEl.innerHTML = `<div class="departures-loading-placeholder"><span class="loading-spinner-inline"></span> ${this.esc(t('stop.loadDepartures'))}</div>`;
     }
 
@@ -237,7 +237,7 @@
       if (!isCurrentInspect()) return;
       console.error('Stop departures fetch error:', e);
       if (!cachedEntry && listEl) {
-        listEl.innerHTML = `<div style="color:var(--danger); font-size:0.85rem;">${this.esc(t('inspect.fetchError'))}</div>`;
+        listEl.innerHTML = `<div class="modal-departures-error">${this.esc(t('inspect.fetchError'))}</div>`;
       }
     }
   },
@@ -259,7 +259,7 @@
     }
 
     if (deps.length === 0) {
-      listEl.innerHTML = `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.5rem;">${this.esc(t('modal.none'))}</div>`;
+      listEl.innerHTML = `<div class="modal-departures-empty">${this.esc(t('modal.none'))}</div>`;
       return;
     }
 

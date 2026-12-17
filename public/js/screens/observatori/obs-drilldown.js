@@ -30,7 +30,7 @@
       this._inspectAbort = new AbortController();
       this._lastIncidentInspect = null;
       panel.style.display = 'block';
-      content.innerHTML = `<span style="color:var(--text-muted);">${this.esc(this.t('dades.invLoading'))}</span>`;
+      content.innerHTML = `<span class="u-text-muted">${this.esc(this.t('dades.invLoading'))}</span>`;
       summary.innerHTML = '';
       panel.scrollIntoView({ behavior: 'smooth' });
       document.getElementById('incident-drilldown-title')?.focus?.({ preventScroll: true });
@@ -45,15 +45,15 @@
         const data = await res.json();
         if (seq !== this._inspectSeq) return;
         if (!data || data.found === false) {
-          content.innerHTML = `<span style="color:var(--accent-danger);">${this.esc(this.t('dades.invLoadError', { err: data?.error || '' }))}</span>`;
-          summary.innerHTML = `<p style="color:var(--text-muted); font-size:0.82rem;">${this.esc(this.t('dades.invNoSamples60', { line: lineCode, stop: stopName }))}</p>`;
+          content.innerHTML = `<span class="u-text-danger">${this.esc(this.t('dades.invLoadError', { err: data?.error || '' }))}</span>`;
+          summary.innerHTML = `<p class="drilldown-no-samples">${this.esc(this.t('dades.invNoSamples60', { line: lineCode, stop: stopName }))}</p>`;
           return;
         }
         this._lastIncidentInspect = { data, lineCode, stopName };
         this._renderIncidentDrilldown(data, lineCode, stopName, false);
       } catch (e) {
         if (e?.name === 'AbortError' || seq !== this._inspectSeq) return;
-        content.innerHTML = `<span style="color:var(--accent-danger);">${this.esc(this.t('dades.invError', { err: e.message }))}</span>`;
+        content.innerHTML = `<span class="u-text-danger">${this.esc(this.t('dades.invError', { err: e.message }))}</span>`;
       }
     },
 
@@ -236,20 +236,20 @@
         ? ep.distinctVehicles.map(v => `<span class="drilldown-bus-chip">${this.esc(v)}</span>`).join(' ')
         : ev.vehicleIdGapExplained
           ? `<span class="drilldown-fact-note">${this.esc(this.t('dades.invBusGapPre'))}</span>`
-          : `<span style="color:var(--accent-danger);">${this.esc(this.t('dades.invBusNoId'))}</span>`;
+          : `<span class="u-text-danger">${this.esc(this.t('dades.invBusNoId'))}</span>`;
       const keptHours = Number(ev.snapshotRetentionHours) || 2;
       const endTs = ep.tripKey && Number.isFinite(Number(ep.tripKey.endTs)) ? Number(ep.tripKey.endTs) : null;
       const olderThanKept = endTs !== null && (Date.now() - endTs) > keptHours * 3600 * 1000;
       const gpsCell = ev.snapshotTrailPoints >= 2
-        ? `<span style="color:var(--accent-live);">${this.esc(this.t('dades.invGpsPoints', { n: ev.snapshotTrailPoints }))}</span>`
+        ? `<span class="u-text-live">${this.esc(this.t('dades.invGpsPoints', { n: ev.snapshotTrailPoints }))}</span>`
         : olderThanKept
           ? `<span>${this.esc(this.t('dades.invGpsExpired'))}</span><span class="drilldown-fact-note">${this.esc(this.t('dades.invGpsKept', { h: keptHours }))}</span>`
-          : `<span style="color:var(--accent-warning);">${this.esc(this.t('dades.invGpsNone'))}</span>`;
+          : `<span class="u-text-warning">${this.esc(this.t('dades.invGpsNone'))}</span>`;
       summary.innerHTML = `
         <dl class="drilldown-facts">
           <div class="drilldown-fact"><dt>${this.esc(this.t('dades.invDtVerdict'))}</dt><dd><strong style="color:${vTone};">${this.esc(vTitle)}</strong><span class="drilldown-fact-note">${this.esc(vText)}</span></dd></div>
           <div class="drilldown-fact"><dt>${this.esc(this.t('dades.invDtBus'))}</dt><dd>${busCell}</dd></div>
-          ${ep.vehicleAmbiguous ? `<div class="drilldown-fact"><dt>${this.esc(this.t('dades.invDtWarn'))}</dt><dd style="color:var(--accent-warning);">${this.esc(this.t('dades.invAmbiguous'))}</dd></div>` : ''}
+          ${ep.vehicleAmbiguous ? `<div class="drilldown-fact"><dt>${this.esc(this.t('dades.invDtWarn'))}</dt><dd class="u-text-warning">${this.esc(this.t('dades.invAmbiguous'))}</dd></div>` : ''}
           <div class="drilldown-fact"><dt>${this.esc(this.t('dades.invDtSchedTime'))}</dt><dd>${this._timesProvenanceLabel(ep.timesProvenance || ev.timesProvenance)}</dd></div>
           <div class="drilldown-fact"><dt>${this.esc(this.t('dades.invDtGps'))}</dt><dd>${gpsCell}</dd></div>
         </dl>
@@ -340,7 +340,7 @@
           className: 'drilldown-samples-table',
           caption: this.t('dades.invPanelTitle'),
           columns: ['Pas', 'Retard', 'Parada', 'Teòric → Real', 'Senyal'],
-          rowsHtml: rowsHtml || `<tr><td colspan="5" style="color:var(--text-muted);">${this.esc(this.t('dades.invNoRows'))}</td></tr>`,
+          rowsHtml: rowsHtml || `<tr><td colspan="5" class="u-text-muted">${this.esc(this.t('dades.invNoRows'))}</td></tr>`,
           scrollable: true,
           wrapperClass: 'drilldown-table-scroll'
         })}
@@ -433,7 +433,7 @@
             <span class="drilldown-trip-label">${this.esc(this.t('dades.matchTripLabel'))}</span>
             <span class="drilldown-trip-meta">${this.esc(metaText)}</span>
           </div>
-          <div class="drilldown-trip-flow">${flow || `<span style="color:var(--text-muted);">${this.esc(this.t('dades.matchTripNoStops'))}</span>`}</div>
+          <div class="drilldown-trip-flow">${flow || `<span class="u-text-muted">${this.esc(this.t('dades.matchTripNoStops'))}</span>`}</div>
           ${this._trajectoryOutcome(match) ? `<p class="drilldown-trip-outcome">${this._trajectoryOutcome(match)}</p>` : ''}
           <button type="button" class="btn-locate-incident-stop" data-incident-tab="trips" title="${this.esc(this.t('dades.matchTripBtnTitle'))}">
             <span>${this.esc(this.t('dades.matchTripBtn'))}</span>
@@ -547,11 +547,11 @@
     /** Localized label for the server-side times_provenance classification. */
     _timesProvenanceLabel(provenance) {
       switch (provenance) {
-        case 'observed': return `<span style="color:var(--accent-live);">${this.esc(this.t('dades.provObserved'))}</span>`;
-        case 'derived_timetable': return `<span style="color:var(--text-secondary);">${this.esc(this.t('dades.provDerived'))}</span>`;
-        case 'derived_timetable_backfill': return `<span style="color:var(--accent-warning);">${this.esc(this.t('dades.provBackfill'))}</span>`;
-        case 'mixed': return `<span style="color:var(--text-secondary);">${this.esc(this.t('dades.provMixed'))}</span>`;
-        default: return `<span style="color:var(--text-muted);">${this.esc(this.t('dades.provNone'))}</span>`;
+        case 'observed': return `<span class="u-text-live">${this.esc(this.t('dades.provObserved'))}</span>`;
+        case 'derived_timetable': return `<span class="u-text-secondary">${this.esc(this.t('dades.provDerived'))}</span>`;
+        case 'derived_timetable_backfill': return `<span class="u-text-warning">${this.esc(this.t('dades.provBackfill'))}</span>`;
+        case 'mixed': return `<span class="u-text-secondary">${this.esc(this.t('dades.provMixed'))}</span>`;
+        default: return `<span class="u-text-muted">${this.esc(this.t('dades.provNone'))}</span>`;
       }
     }
   });

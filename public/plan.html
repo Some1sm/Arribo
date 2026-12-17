@@ -45,13 +45,13 @@
       <div class="header-actions">
         <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
           <!-- Back to Main Map -->
-          <a href="/" class="btn-header-nav map-btn" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="plan.navMapTitle" style="text-decoration:none;">
+          <a href="/" class="btn-header-nav map-btn u-link-plain" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="plan.navMapTitle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
             <span data-i18n="plan.navMap">Mapa general</span>
           </a>
 
           <!-- Journalism & Delay Analytics Link -->
-          <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" title="Veure anàlisi de retards històrics, puntualitat i dades" data-i18n-title="plan.navDadesTitle" style="text-decoration:none;">
+          <a href="/dades" class="btn-header-nav journalism-btn u-link-plain" id="btn-open-journalism" title="Veure anàlisi de retards històrics, puntualitat i dades" data-i18n-title="plan.navDadesTitle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
             <span data-i18n="plan.navDades">Dades</span>
           </a>
@@ -142,7 +142,7 @@
 
       <div class="plan-search-box" id="plan-search-box">
         <!-- Compact Summary Header (displayed after search on mobile) -->
-        <div class="plan-trip-summary" id="plan-trip-summary" style="display:none;">
+        <div class="plan-trip-summary u-hidden" id="plan-trip-summary">
           <button type="button" class="trip-summary-content" id="btn-expand-search" title="Prem per modificar origen o destinació" data-i18n-title="plan.summaryExpandTitle">
             <span class="trip-summary-line">
               <span class="trip-summary-dot dot-origin"></span>
@@ -161,9 +161,9 @@
 
         <!-- Full Search Form -->
         <div class="plan-search-form" id="plan-search-form">
-          <div class="planner-form-container" style="padding:0; background:transparent; border:none; box-shadow:none;">
+          <div class="planner-form-container plan-form-bare">
             <!-- Origin Input -->
-            <div class="planner-input-group" style="margin-bottom:0.6rem;">
+            <div class="planner-input-group plan-origin-group">
               <label class="planner-label" for="page-planner-origin">
                 <span class="planner-dot dot-origin"></span>
                 <span data-i18n="plan.originLabel">ORIGEN:</span>
@@ -178,19 +178,19 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
                 </button>
               </div>
-              <div id="page-planner-origin-dropdown" class="planner-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel" style="display:none;"></div>
+              <div id="page-planner-origin-dropdown" class="planner-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
               <p id="page-planner-origin-error" class="planner-field-error" hidden></p>
             </div>
 
             <!-- Swap Button -->
-            <div style="display:flex; justify-content:center; margin:-6px 0 2px 0;">
+            <div class="plan-swap-row">
               <button type="button" class="btn-planner-swap" id="btn-page-planner-swap" title="Intercanviar origen i destinació" data-i18n-title="plan.swapTitle" aria-label="Intercanviar origen i destinació" data-i18n-aria-label="plan.swapTitle">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
               </button>
             </div>
 
             <!-- Destination Input -->
-            <div class="planner-input-group" style="margin-bottom:0.75rem;">
+            <div class="planner-input-group plan-dest-group">
               <label class="planner-label" for="page-planner-dest">
                 <span class="planner-dot dot-dest"></span>
                 <span data-i18n="plan.destLabel">DESTINACIÓ:</span>
@@ -201,7 +201,7 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
                 </button>
               </div>
-              <div id="page-planner-dest-dropdown" class="planner-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel" style="display:none;"></div>
+              <div id="page-planner-dest-dropdown" class="planner-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
               <p id="page-planner-dest-error" class="planner-field-error" hidden></p>
             </div>
 
@@ -225,7 +225,7 @@
             </div>
 
             <!-- Search Button -->
-            <button type="button" class="btn-planner-search" id="btn-page-planner-search" style="padding:0.75rem; font-size:0.92rem; margin-top:0.6rem;">
+            <button type="button" class="btn-planner-search plan-search-submit-btn" id="btn-page-planner-search">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               <span data-i18n="plan.searchBtn">Cercar la millor ruta</span>
             </button>
@@ -233,7 +233,7 @@
             <!-- Collapsible Secondary Options Toggle Bar -->
             <div class="planner-options-toggle-bar" id="planner-options-toggle-bar">
               <button type="button" class="btn-toggle-secondary-options" id="btn-toggle-secondary-options" aria-expanded="false" title="Canviar horari de sortida, ritme a peu o consultar trajectes desats" data-i18n-title="plan.moreOptionsTitle">
-                <span style="display:flex; align-items:center; gap:6px;">
+                <span class="plan-options-toggle-label">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                   <span id="label-secondary-toggle" data-i18n="plan.moreOptions">Més opcions (Horari, a peu, trajectes)</span>
                 </span>
@@ -258,7 +258,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="planner-time-inputs" id="planner-time-inputs" style="display:none;">
+                <div class="planner-time-inputs u-hidden" id="planner-time-inputs">
                   <div class="planner-time-inputs-grid">
                     <div class="time-field-wrapper">
                       <label for="plan-time-val" class="time-field-label" data-i18n="plan.hourLabel">Hora:</label>
@@ -310,10 +310,10 @@
       <!-- Results List Wrapper -->
       <div class="plan-results-wrapper">
         <div class="plan-results-area" id="page-planner-results" tabindex="0" role="region" aria-label="Resultats d'itineraris" data-i18n-aria-label="plan.resultsAria">
-          <div style="text-align:center; padding:3rem 1rem; color:var(--text-secondary);">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" style="margin-bottom:0.75rem;"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-            <div style="font-weight:700; font-size:1rem; color:var(--text-primary); margin-bottom:0.35rem;" data-i18n="plan.emptyTitle">On vols anar?</div>
-            <div style="font-size:0.85rem; line-height:1.4;" data-i18n="plan.emptyDesc">Introdueix un origen i una destinació a Catalunya per calcular la ruta més ràpida en bus, tren, metro o tramvia.</div>
+          <div class="plan-empty-state">
+            <svg class="u-icon-mb-md" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <div class="plan-empty-title" data-i18n="plan.emptyTitle">On vols anar?</div>
+            <div class="plan-empty-desc" data-i18n="plan.emptyDesc">Introdueix un origen i una destinació a Catalunya per calcular la ruta més ràpida en bus, tren, metro o tramvia.</div>
           </div>
         </div>
         <div class="plan-scroll-hint" id="plan-scroll-hint">
@@ -354,7 +354,7 @@
 
       <!-- Progress Bar -->
       <div class="nav-guide-progress-bar">
-        <div class="nav-guide-progress-fill" id="nav-guide-progress-fill" style="width: 33%;"></div>
+        <div class="nav-guide-progress-fill nav-guide-progress-fill-init" id="nav-guide-progress-fill"></div>
       </div>
 
       <!-- Active Step Card -->

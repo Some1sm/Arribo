@@ -620,7 +620,7 @@
             <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))}${s.code ? `<span class="nerd-only"> • ${this.esc(t('stops.code', { code: s.code }))}</span>` : ''}</span>
           </span>
         </button>
-        <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${escapedId}" data-stop-name="${this.esc(s.name)}">
+        <button type="button" class="btn-icon btn-inspect-stop btn-inspect-stop--sm" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${escapedId}" data-stop-name="${this.esc(s.name)}">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
       </div>

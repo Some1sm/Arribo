@@ -518,7 +518,7 @@
     this._disruptionsAbort?.abort();
     this._disruptionsAbort = new AbortController();
     try {
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('app.disruptionsLoading'))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(t('app.disruptionsLoading'))}</div>`;
       const res = await fetch('/api/disruptions', { signal: this._disruptionsAbort.signal }).then(r => r.json());
       if (reqId !== this._disruptionsReq) return;
       const mataroDisruptions = (res.disruptions || []).filter(d => this.isDisruptionActive(d));
@@ -552,7 +552,7 @@
       }
     } catch(err) {
       if (err?.name === 'AbortError' || reqId !== this._disruptionsReq) return;
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('app.disruptionsError', { err: err.message }))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(t('app.disruptionsError', { err: err.message }))}</div>`;
     }
   },
 
@@ -572,7 +572,7 @@
     });
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('app.disruptionsEmpty'))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(t('app.disruptionsEmpty'))}</div>`;
       return;
     }
 
@@ -583,7 +583,7 @@
           ${d.affectedCities ? `<span class="disruption-tag">📍 ${this.esc(this.decodeHtml(d.affectedCities.trim()))}</span>` : ''}
         </div>
         ${d.affectedLines ? `<div class="disruption-lines-badge">${CANONICAL_BUS_ICON_SVG} ${this.esc(this.decodeHtml(d.affectedLines))}</div>` : ''}
-        ${d.affectedStops ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:0.4rem;">🚏 ${this.esc(this.decodeHtml(d.affectedStops))}</div>` : ''}
+        ${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(this.decodeHtml(d.affectedStops))}</div>` : ''}
         <div class="disruption-body-text">${this.esc(this.decodeHtml(d.description))}</div>
       </div>
     `).join('');
