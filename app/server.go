@@ -1666,25 +1666,25 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 	holidayCoverage := getHolidayCoverage(nowI)
 
 	ids := mataroAgency.LineIDs
-	chans := make([]chan *Obj, len(ids))
+	chans := make([]chan *fleetSummaryResult, len(ids))
 	deadline := time.Now().Add(3 * time.Second)
 	for i, id := range ids {
-		ch := make(chan *Obj, 1)
+		ch := make(chan *fleetSummaryResult, 1)
 		chans[i] = ch
 		id := id
 		s.w.spawn(func() {
-			var d *Obj
-			_ = tryJS(func() { d = s.w.tracker.getLineDetails(id, "both", nil) })
-			ch <- d
+			var sum *fleetSummaryResult
+			_ = tryJS(func() { sum = s.w.tracker.getFleetSummary(id, "both", nil) })
+			ch <- sum
 		})
 	}
-	details := make([]*Obj, len(ids))
+	summaries := make([]*fleetSummaryResult, len(ids))
 	s.w.await(func() {
 		for i, ch := range chans {
 			t := time.NewTimer(time.Until(deadline))
 			select {
-			case d := <-ch:
-				details[i] = d
+			case sum := <-ch:
+				summaries[i] = sum
 			case <-t.C:
 			}
 			t.Stop()
@@ -1696,8 +1696,8 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 	complete := true
 	for i, id := range ids {
 		var fs any = Undefined
-		if details[i] != nil {
-			fs = details[i].Get("fleetStatus")
+		if summaries[i] != nil && summaries[i].fleetStatus != nil {
+			fs = summaries[i].fleetStatus
 		}
 		if !truthy(fs) {
 			complete = false
@@ -2016,10 +2016,8 @@ func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
 				defer wg.Done()
 				slotErrs[i] = tryJS(func() {
 					buses := []any{}
-					if data := target.res.Tracker.getLineDetails(target.res.LineID, "both", nil); data != nil {
-						if arr, ok := data.Get("activeBuses").([]any); ok {
-							buses = mapStandardize(arr)
-						}
+					if summary := target.res.Tracker.getFleetSummary(target.res.LineID, "both", nil); summary != nil && summary.activeBuses != nil {
+						buses = mapStandardize(summary.activeBuses)
 					}
 					slots[i] = O("id", target.id, "code", target.code, "activeBuses", buses)
 				})

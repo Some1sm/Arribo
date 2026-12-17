@@ -481,11 +481,11 @@ func (s *Server) mcpBuildMataroFleetStatus() *Obj {
 	var totalLive, totalEst, totalDead, totalSched float64
 
 	for _, id := range ids {
-		var d *Obj
-		_ = tryJS(func() { d = s.w.tracker.getLineDetails(id, "both", nil) })
+		var summary *fleetSummaryResult
+		_ = tryJS(func() { summary = s.w.tracker.getFleetSummary(id, "both", nil) })
 		var fs any = Undefined
-		if d != nil {
-			fs = d.Get("fleetStatus")
+		if summary != nil && summary.fleetStatus != nil {
+			fs = summary.fleetStatus
 		}
 		if !truthy(fs) {
 			lines = append(lines, O("lineId", id, "lineCode", "L"+id, "available", false))
