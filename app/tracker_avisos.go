@@ -265,7 +265,10 @@ func (t *MataroTracker) fetchAvisos() []any {
 	return result
 }
 
-const avisosURL = "https://mataro.avanzagrupo.com/ca/avisos"
+var (
+	avisosURL        = "https://mataro.avanzagrupo.com/ca/avisos"
+	avisosHTTPClient *http.Client
+)
 
 var (
 	reTabPane      = regexp.MustCompile(`(?i)<div class="tab-pane`)
@@ -414,7 +417,10 @@ func fetchAvisosOnline() []any {
 	if upstreamGuard.inCooldown(backoffKey) {
 		return nil
 	}
-	client := nodeRequestClient("mataro.avanzagrupo.com", srcDataDir(), 6000*time.Millisecond)
+	client := avisosHTTPClient
+	if client == nil {
+		client = nodeRequestClient("mataro.avanzagrupo.com", srcDataDir(), 6000*time.Millisecond)
+	}
 	req, err := http.NewRequest("GET", avisosURL, nil)
 	if err != nil {
 		return nil

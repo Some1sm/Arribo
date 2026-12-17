@@ -605,14 +605,99 @@ func TestHTrafficDisruptionsVehiclesTrailStatsAndTermometre(t *testing.T) {
 		t.Errorf("/api/mataro/line/1/traffic failed: status=%d body=%s", recTraffic.Code, recTraffic.Body.String())
 	}
 
-	// hDisruptions (unfiltered and filtered by line)
-	recDisAll := serveReq(s, http.MethodGet, "/api/disruptions", nil)
-	if recDisAll.Code != 200 || !truthy(decodeObj(t, recDisAll.Body.Bytes()).Get("success")) {
-		t.Errorf("/api/disruptions failed: status=%d", recDisAll.Code)
+	// hDisruptions (unfiltered multi-operator cards and line-filtered exclusion)
+	prevPollers := rtLivePollers.Load()
+	prevMov := movAlertsLive.Load()
+	prevSag := sagalesLive.Load()
+	t.Cleanup(func() {
+		rtLivePollers.Store(prevPollers)
+		movAlertsLive.Store(prevMov)
+		sagalesLive.Store(prevSag)
+	})
+
+	s.w.mu.Lock()
+	s.w.tracker.setAvisosCache([]any{
+		O(
+			"id", "mataro_l1_warn",
+			"title", "Obres L1 Mataró",
+			"description", "Desviament puntual fins a nou avís",
+			"severity", "warning",
+			"linesAffected", []any{"1"},
+			"affectedLines", "L1",
+			"active", true,
+		),
+		O(
+			"id", "mataro_l2_warn",
+			"title", "Obres L2 Mataró",
+			"description", "Desviament puntual fins a nou avís",
+			"severity", "warning",
+			"linesAffected", []any{"2"},
+			"affectedLines", "L2",
+			"active", true,
+		),
+	}, now)
+	s.w.mu.Unlock()
+
+	fgcAlerts := []railAlert{
+		{ID: "fgc-api-1", AgencyID: "fgc", Header: "Tall FGC L6", Description: "Servei parcial", Lines: []string{"L6"}},
 	}
+	pFGC := &rtPoller{src: rtSource{AgencyID: "fgc"}}
+	pFGC.alerts.Store(&fgcAlerts)
+	pollers := []*rtPoller{pFGC}
+	rtLivePollers.Store(&pollers)
+
+	movAlerts := []railAlert{
+		{ID: "mov-api-1", AgencyID: movAgencyID, Header: "Desviament C-10", Description: "Afectació a Mataró", Lines: []string{"C-10"}},
+	}
+	movAlertsLive.Store(&movAlerts)
+	sagalesLive.Store(nil)
+
+	recDisAll := serveReq(s, http.MethodGet, "/api/disruptions", nil)
+	if recDisAll.Code != 200 {
+		t.Fatalf("/api/disruptions failed: status=%d body=%s", recDisAll.Code, recDisAll.Body.String())
+	}
+	disAllObj := decodeObj(t, recDisAll.Body.Bytes())
+	if !truthy(disAllObj.Get("success")) {
+		t.Fatalf("/api/disruptions success != true: %s", recDisAll.Body.String())
+	}
+	allIDs := map[string]*Obj{}
+	for _, raw := range disAllObj.Arr("disruptions") {
+		if card, ok := raw.(*Obj); ok {
+			allIDs[card.Str("id")] = card
+		}
+	}
+	if allIDs["mataro_l1_warn"] == nil || allIDs["mataro_l2_warn"] == nil {
+		t.Errorf("/api/disruptions missing Mataró notices: %s", recDisAll.Body.String())
+	}
+	if card := allIDs["fgc-api-1"]; card == nil || card.Str("agencyId") != "fgc" || card.Str("affectedCities") != "Ferrocarrils de la Generalitat (FGC)" || card.Str("affectedLines") != "L6" {
+		t.Errorf("/api/disruptions missing/invalid FGC card: %s", recDisAll.Body.String())
+	}
+	if card := allIDs["mov-api-1"]; card == nil || card.Str("agencyId") != movAgencyID || card.Str("affectedLines") != "C-10" {
+		t.Errorf("/api/disruptions missing/invalid Moventis card: %s", recDisAll.Body.String())
+	}
+	if int(jsNumber(disAllObj.Get("count"))) != len(disAllObj.Arr("disruptions")) {
+		t.Errorf("/api/disruptions count=%v != len=%d", disAllObj.Get("count"), len(disAllObj.Arr("disruptions")))
+	}
+
 	recDisLine := serveReq(s, http.MethodGet, "/api/disruptions?line=1", nil)
-	if recDisLine.Code != 200 || !truthy(decodeObj(t, recDisLine.Body.Bytes()).Get("success")) {
-		t.Errorf("/api/disruptions?line=1 failed: status=%d", recDisLine.Code)
+	if recDisLine.Code != 200 {
+		t.Fatalf("/api/disruptions?line=1 failed: status=%d body=%s", recDisLine.Code, recDisLine.Body.String())
+	}
+	disLineObj := decodeObj(t, recDisLine.Body.Bytes())
+	if !truthy(disLineObj.Get("success")) {
+		t.Fatalf("/api/disruptions?line=1 success != true: %s", recDisLine.Body.String())
+	}
+	lineIDs := map[string]bool{}
+	for _, raw := range disLineObj.Arr("disruptions") {
+		if card, ok := raw.(*Obj); ok {
+			lineIDs[card.Str("id")] = true
+			if card.Str("agencyId") == "fgc" || card.Str("agencyId") == movAgencyID {
+				t.Errorf("/api/disruptions?line=1 must exclude non-Mataró alert: %s", toJSON(card))
+			}
+		}
+	}
+	if !lineIDs["mataro_l1_warn"] || lineIDs["mataro_l2_warn"] || lineIDs["fgc-api-1"] || lineIDs["mov-api-1"] {
+		t.Errorf("/api/disruptions?line=1 unexpected IDs=%v body=%s", lineIDs, recDisLine.Body.String())
 	}
 
 	// hVehicles (unfiltered and filtered by line=1 / line=L2)
