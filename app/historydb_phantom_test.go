@@ -406,3 +406,56 @@ func TestSetRelinkWindowsAndServiceFilter(t *testing.T) {
 		t.Fatalf("expected only visits clause, got %+v", onlyVisits)
 	}
 }
+
+func TestSetRelinkWindowsCached(t *testing.T) {
+	h := openPhantomTestDB(t)
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	// Empty call creates and clears temp.relink_windows on a reader connection.
+	if err := r.setRelinkWindowsCached(nil); err != nil {
+		t.Fatalf("setRelinkWindowsCached(nil): %v", err)
+	}
+	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
+	if err != nil || cnt.Num("n") != 0 {
+		t.Fatalf("expected 0 relink_window rows after nil, got %v err=%v", cnt, err)
+	}
+
+	// Non-empty call populates temp.relink_windows with exact parameter values.
+	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
+	want := []relinkWindow{
+		{vehicleID: "2675", lineCode: "L1", staleFromTs: base, staleToTs: base + 2*60*1000},
+		{vehicleID: "2679", lineCode: "L8", staleFromTs: base + 5*60*1000, staleToTs: base + 9*60*1000},
+	}
+	if err := r.setRelinkWindowsCached(want); err != nil {
+		t.Fatalf("setRelinkWindowsCached(2): %v", err)
+	}
+	rows, err := r.all("SELECT vehicle_id, line_code, from_ts, to_ts FROM temp.relink_windows ORDER BY vehicle_id")
+	if err != nil {
+		t.Fatalf("query temp.relink_windows: %v", err)
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("expected %d relink_window rows, got %d: %s", len(want), len(rows), toJSON(rows))
+	}
+	for i, w := range want {
+		if rows[i].Str("vehicle_id") != w.vehicleID ||
+			rows[i].Str("line_code") != w.lineCode ||
+			rows[i].Num("from_ts") != w.staleFromTs ||
+			rows[i].Num("to_ts") != w.staleToTs {
+			t.Fatalf("row %d = %s, want %+v", i, toJSON(rows[i]), w)
+		}
+	}
+
+	// Subsequent empty slice clears existing rows cleanly.
+	if err := r.setRelinkWindowsCached([]relinkWindow{}); err != nil {
+		t.Fatalf("setRelinkWindowsCached(empty): %v", err)
+	}
+	cnt, err = r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
+	if err != nil || cnt.Num("n") != 0 {
+		t.Fatalf("expected 0 relink_window rows after clear, got %v err=%v", cnt, err)
+	}
+}
