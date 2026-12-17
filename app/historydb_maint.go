@@ -209,10 +209,15 @@ func (h *HistoryDB) aggregateHourlyVisitStats() (*Obj, error) {
       `, true)
 }
 
+// railStationHourlyRetentionDays is the rolling retention of
+// rail_hourly_station_stats: 8 days (192 hours) always covers the 168-hour
+// maximum window in hNetwork across DST transitions without unbounded growth.
+const railStationHourlyRetentionDays = 8
+
 // pruneTableBatched deletes expired rows from table in bounded rowid batches,
 // acquiring and releasing h.writeMu per batch and yielding briefly between
 // chunks so concurrent live ingestion writers do not stall.
-func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff float64, batchSize int) (float64, error) {
+func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize int) (float64, error) {
 	if batchSize <= 0 {
 		batchSize = pruneBatchSize
 	}
@@ -290,6 +295,10 @@ func (h *HistoryDB) pruneOldRecords() {
 			if _, err := h.pruneTableBatched(spec.table, spec.col, cutoff, pruneBatchSize); err != nil {
 				return err
 			}
+		}
+		stationHourlyCutoff := madridTime(nowMs()-railStationHourlyRetentionDays*86400*1000).Format("2006-01-02 15") + ":00"
+		if _, err := h.pruneTableBatched("rail_hourly_station_stats", "date_hour", stationHourlyCutoff, pruneBatchSize); err != nil {
+			return err
 		}
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
 		// which stalls behind large prune backlogs. Cap iterations so the
