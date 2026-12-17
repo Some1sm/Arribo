@@ -1153,11 +1153,17 @@ func asObj(v any) *Obj {
 	return o
 }
 
-// getFleetSummary serves the lightweight per-line activeBuses and fleetStatus
-// view, cached in 5-second buckets per SIRI snapshot without disruption
-// lookups, stop cancellation annotation, or static route envelope assembly.
-// Returned *fleetSummaryResult and its nested values are read-only.
-func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+// getBucketedLineCache centralizes 5-second bucketed caching, singleflight
+// coalescing, revalidation, and 24-entry eviction for Mataró per-line views.
+func (t *MataroTracker) getBucketedLineCache(
+	cache **JSMap,
+	inflightMap *map[string]*inflight,
+	lineID any,
+	direction any,
+	opts *Obj,
+	computeBypass func(lineID any, direction any, opts *Obj) any,
+	computeCached func(lID string, dirKey string) any,
+) any {
 	if isUndef(direction) {
 		direction = "0"
 	}
@@ -1167,17 +1173,17 @@ func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *f
 		lID = "1"
 	}
 	if !mataroAgency.hasLine(lID) || notPlain || (opts != nil && opts.Len() > 0) {
-		return t.computeFleetSummary(lineID, direction, opts)
+		return computeBypass(lineID, direction, opts)
 	}
 	dirKey := "both"
 	if direction != "both" {
 		dirKey = numToString(parseIntOr(direction, 0))
 	}
-	if t.fleetSummaryCache == nil {
-		t.fleetSummaryCache = newJSMap()
+	if *cache == nil {
+		*cache = newJSMap()
 	}
-	if t.fleetSummaryInflight == nil {
-		t.fleetSummaryInflight = map[string]*inflight{}
+	if *inflightMap == nil {
+		*inflightMap = map[string]*inflight{}
 	}
 	now := float64(nowMs())
 	nowSec := int64(math.Floor(now / 1000))
@@ -1186,30 +1192,29 @@ func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *f
 	source := t.w.siri.cacheEntry("veh_" + lID)
 	sourceFresh := source != nil && now-source.ts < t.w.siri.cacheTtlMs
 	key := lID + "_" + dirKey
-	if cv, ok := t.fleetSummaryCache.Get(key); ok {
+	if cv, ok := (*cache).Get(key); ok {
 		c := cv.(*lineDetailsEntry)
 		if sourceFresh && c.bucket/lineCacheBucketSec == bucket5 && c.source == source && c.generation == generation {
-			s, _ := c.result.(*fleetSummaryResult)
-			return s
+			return c.result
 		}
 	}
 	inflightKey := key + "_" + numToString(float64(bucket5)) + "_" + numToString(float64(generation))
-	pending := t.fleetSummaryInflight[inflightKey]
+	pending := (*inflightMap)[inflightKey]
 	if pending == nil || pending.source != source {
 		pending = &inflight{done: make(chan struct{}), source: source}
-		t.fleetSummaryInflight[inflightKey] = pending
+		(*inflightMap)[inflightKey] = pending
 		defer func() {
-			if t.fleetSummaryInflight[inflightKey] == pending {
-				delete(t.fleetSummaryInflight, inflightKey)
+			if (*inflightMap)[inflightKey] == pending {
+				delete(*inflightMap, inflightKey)
 			}
 			close(pending.done)
 		}()
-		result := t.computeFleetSummary(lID, dirKey, nil)
+		result := computeCached(lID, dirKey)
 		cur := t.w.siri.cacheEntry("veh_" + lID)
 		if result != nil && generation == t.lineCacheGen && bucket5 == lineCacheBucket5(float64(nowMs())) && cur != nil && (source == cur || !sourceFresh) {
-			t.fleetSummaryCache.Set(key, &lineDetailsEntry{result: result, source: cur, bucket: nowSec, generation: generation})
-			if t.fleetSummaryCache.Len() > 24 {
-				t.fleetSummaryCache.DeleteOldest()
+			(*cache).Set(key, &lineDetailsEntry{result: result, source: cur, bucket: nowSec, generation: generation})
+			if (*cache).Len() > 24 {
+				(*cache).DeleteOldest()
 			}
 		}
 		pending.val = result
@@ -1217,7 +1222,34 @@ func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *f
 	}
 	p := pending
 	t.w.await(func() { <-p.done })
-	s, _ := p.val.(*fleetSummaryResult)
+	return p.val
+}
+
+// getFleetSummary serves the lightweight per-line activeBuses and fleetStatus
+// view, cached in 5-second buckets per SIRI snapshot without disruption
+// lookups, stop cancellation annotation, or static route envelope assembly.
+// Returned *fleetSummaryResult and its nested values are read-only.
+func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+	v := t.getBucketedLineCache(
+		&t.fleetSummaryCache,
+		&t.fleetSummaryInflight,
+		lineID,
+		direction,
+		opts,
+		func(lineID any, direction any, opts *Obj) any {
+			if r := t.computeFleetSummary(lineID, direction, opts); r != nil {
+				return r
+			}
+			return nil
+		},
+		func(lID string, dirKey string) any {
+			if r := t.computeFleetSummary(lID, dirKey, nil); r != nil {
+				return r
+			}
+			return nil
+		},
+	)
+	s, _ := v.(*fleetSummaryResult)
 	return s
 }
 
@@ -1227,66 +1259,27 @@ func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *f
 // delayStats can be replaced safely without deep-cloning static geometry or
 // stop trees. opts nil is the default {}.
 func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Obj {
-	if isUndef(direction) {
-		direction = "0"
-	}
-	direction, opts, notPlain := directionAsOptions(direction, opts)
-	lID := t.normalizeLineId(lineID)
-	if lID == "" {
-		lID = "1"
-	}
-	if !mataroAgency.hasLine(lID) || notPlain || (opts != nil && opts.Len() > 0) {
-		return t.computeLineDetails(lineID, direction, opts)
-	}
-	dirKey := "both"
-	if direction != "both" {
-		dirKey = numToString(parseIntOr(direction, 0))
-	}
-	now := float64(nowMs())
-	nowSec := int64(math.Floor(now / 1000))
-	bucket5 := nowSec / lineCacheBucketSec
-	generation := t.lineCacheGen
-	source := t.w.siri.cacheEntry("veh_" + lID)
-	sourceFresh := source != nil && now-source.ts < t.w.siri.cacheTtlMs
-	key := lID + "_" + dirKey
-	if cv, ok := t.lineDetailsCache.Get(key); ok {
-		c := cv.(*lineDetailsEntry)
-		if sourceFresh && c.bucket/lineCacheBucketSec == bucket5 && c.source == source && c.generation == generation {
-			if o, ok := c.result.(*Obj); ok && o != nil {
-				return o.Clone()
+	v := t.getBucketedLineCache(
+		&t.lineDetailsCache,
+		&t.lineDetailsInflight,
+		lineID,
+		direction,
+		opts,
+		func(lineID any, direction any, opts *Obj) any {
+			if r := t.computeLineDetails(lineID, direction, opts); r != nil {
+				return r
 			}
 			return nil
-		}
-	}
-	inflightKey := key + "_" + numToString(float64(bucket5)) + "_" + numToString(float64(generation))
-	pending := t.lineDetailsInflight[inflightKey]
-	if pending == nil || pending.source != source {
-		pending = &inflight{done: make(chan struct{}), source: source}
-		t.lineDetailsInflight[inflightKey] = pending
-		defer func() {
-			if t.lineDetailsInflight[inflightKey] == pending {
-				delete(t.lineDetailsInflight, inflightKey)
+		},
+		func(lID string, dirKey string) any {
+			summary := t.getFleetSummary(lID, dirKey, nil)
+			if r := t.assembleLineDetails(lID, dirKey, nil, summary); r != nil {
+				return r
 			}
-			close(pending.done)
-		}()
-		summary := t.getFleetSummary(lID, dirKey, nil)
-		result := t.assembleLineDetails(lID, dirKey, nil, summary)
-		cur := t.w.siri.cacheEntry("veh_" + lID)
-		if result != nil && generation == t.lineCacheGen && bucket5 == lineCacheBucket5(float64(nowMs())) && cur != nil && (source == cur || !sourceFresh) {
-			t.lineDetailsCache.Set(key, &lineDetailsEntry{result: result, source: cur, bucket: nowSec, generation: generation})
-			if t.lineDetailsCache.Len() > 24 {
-				t.lineDetailsCache.DeleteOldest()
-			}
-		}
-		pending.val = result
-		if result == nil {
 			return nil
-		}
-		return result.Clone()
-	}
-	p := pending
-	t.w.await(func() { <-p.done })
-	if o, ok := p.val.(*Obj); ok && o != nil {
+		},
+	)
+	if o, ok := v.(*Obj); ok && o != nil {
 		return o.Clone()
 	}
 	return nil

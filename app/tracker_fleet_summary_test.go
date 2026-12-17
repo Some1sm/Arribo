@@ -931,15 +931,25 @@ func TestGetFleetSummaryAndLineDetailsCoalescingAndEviction(t *testing.T) {
 		tr := w.tracker
 		tr.fleetSummaryCache = nil
 		tr.fleetSummaryInflight = nil
+		tr.lineDetailsCache = nil
+		tr.lineDetailsInflight = nil
 
-		// Undefined direction -> "0", empty lineID -> "1", lazy init populates fleetSummaryCache.
+		// Undefined direction -> "0", empty lineID -> "1", lazy init populates both caches and inflight maps.
 		sum := tr.getFleetSummary("", Undefined, nil)
-		if sum == nil || tr.fleetSummaryCache == nil || !tr.fleetSummaryCache.Has("1_0") {
+		if sum == nil || tr.fleetSummaryCache == nil || tr.fleetSummaryInflight == nil || !tr.fleetSummaryCache.Has("1_0") {
 			t.Fatalf("expected lazy init and cache key 1_0, got sum=%v", sum)
 		}
 		det := tr.getLineDetails("", Undefined, nil)
-		if det == nil || !tr.lineDetailsCache.Has("1_0") {
-			t.Fatalf("expected getLineDetails default key 1_0")
+		if det == nil || tr.lineDetailsCache == nil || tr.lineDetailsInflight == nil || !tr.lineDetailsCache.Has("1_0") {
+			t.Fatalf("expected lazy init and getLineDetails default key 1_0, got det=%v", det)
+		}
+		det.Set("activeBuses", []any{"mutated"})
+		det2 := tr.getLineDetails("", Undefined, nil)
+		if det2 == nil || det2 == det {
+			t.Fatal("expected getLineDetails to return a distinct shallow clone")
+		}
+		if buses, ok := det2.Get("activeBuses").([]any); ok && len(buses) == 1 && buses[0] == "mutated" {
+			t.Fatal("mutating returned getLineDetails object poisoned cached entry")
 		}
 
 		// Non-plain []any direction bypasses cache via directionAsOptions.

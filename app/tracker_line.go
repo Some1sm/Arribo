@@ -185,6 +185,71 @@ func (t *MataroTracker) resolveRoutePoly(routes []*Obj, dirIdx int) ([]LatLon, P
 	return raw, table, true
 }
 
+func (t *MataroTracker) stitchAndFilterAnonymousVehicles(live []any, lID string, routes []*Obj, now float64) []any {
+	if len(live) == 0 {
+		return live
+	}
+	t.stitchAnonymousVehicles(live, lID, routes, now)
+	kept := []any{}
+	for _, x := range live {
+		if !t.isAnonymousVehicle(asObj(x)) {
+			kept = append(kept, x)
+		}
+	}
+	return kept
+}
+
+func (t *MataroTracker) vehicleHistoryFallback(lID string, now float64, maxAgeMs float64) []any {
+	if t.vehicleHistory == nil {
+		return nil
+	}
+	var hist []any
+	for _, k := range t.vehicleHistory.Keys() {
+		hv, _ := t.vehicleHistory.Get(k)
+		h := hv.(*Obj)
+		if jsString(h.Get("lineId")) == lID && now-jsNumber(h.Get("lastSeen")) <= maxAgeMs {
+			obs := or(jsNumber(h.Get("observedAt")), nil)
+			sp := h.Get("speedKmh")
+			var speed, delay any = nil, nil
+			if numberIsFinite(sp) {
+				speed = sp
+			}
+			if numberIsFinite(h.Get("delayMins")) {
+				delay = h.Get("delayMins")
+			}
+			hasSpeed := numberIsFinite(sp)
+			if !h.IsUndef("hasSpeed") {
+				hasSpeed = truthy(h.Get("hasSpeed"))
+			}
+			hasDelay := numberIsFinite(h.Get("delayMins"))
+			if !h.IsUndef("hasDelay") {
+				hasDelay = truthy(h.Get("hasDelay"))
+			}
+			hist = append(hist, O(
+				"vehicleId", h.Get("vehicleId"),
+				"lineId", h.Get("lineId"),
+				"direction", h.Get("direction"),
+				"directionName", h.Get("directionName"),
+				"origin", h.Get("origin"),
+				"destination", h.Get("destination"),
+				"lat", h.Get("lat"),
+				"lon", h.Get("lon"),
+				"bearing", h.Get("bearing"),
+				"speedKmh", speed,
+				"hasSpeed", hasSpeed,
+				"delayMins", delay,
+				"hasDelay", hasDelay,
+				"isEstimated", true,
+				"isRealTime", false,
+				"observedAt", obs,
+				"freshness", O("source", "position", "fetchedAt", now, "observedAt", obs),
+				"timestamp", h.Get("lastSeen"),
+			))
+		}
+	}
+	return hist
+}
+
 func (t *MataroTracker) mataroFlightRecorderVehicles(lID string) []any {
 	if t.w == nil || t.w.fr == nil {
 		return nil
@@ -239,62 +304,10 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 			}
 		}
 		if len(live) > 0 {
-			t.stitchAnonymousVehicles(live, lID, routes, float64(targetMs))
-			kept := []any{}
-			for _, x := range live {
-				if !t.isAnonymousVehicle(asObj(x)) {
-					kept = append(kept, x)
-				}
-			}
-			live = kept
+			live = t.stitchAndFilterAnonymousVehicles(live, lID, routes, float64(targetMs))
 		}
 		if len(live) == 0 {
-			now := float64(targetMs)
-			var hist []any
-			for _, k := range t.vehicleHistory.Keys() {
-				hv, _ := t.vehicleHistory.Get(k)
-				h := hv.(*Obj)
-				if jsString(h.Get("lineId")) == lID && now-jsNumber(h.Get("lastSeen")) <= 90000 {
-					obs := or(jsNumber(h.Get("observedAt")), nil)
-					sp := h.Get("speedKmh")
-					var speed, delay any = nil, nil
-					if numberIsFinite(sp) {
-						speed = sp
-					}
-					if numberIsFinite(h.Get("delayMins")) {
-						delay = h.Get("delayMins")
-					}
-					hasSpeed := numberIsFinite(sp)
-					if !h.IsUndef("hasSpeed") {
-						hasSpeed = truthy(h.Get("hasSpeed"))
-					}
-					hasDelay := numberIsFinite(h.Get("delayMins"))
-					if !h.IsUndef("hasDelay") {
-						hasDelay = truthy(h.Get("hasDelay"))
-					}
-					hist = append(hist, O(
-						"vehicleId", h.Get("vehicleId"),
-						"lineId", h.Get("lineId"),
-						"direction", h.Get("direction"),
-						"directionName", h.Get("directionName"),
-						"origin", h.Get("origin"),
-						"destination", h.Get("destination"),
-						"lat", h.Get("lat"),
-						"lon", h.Get("lon"),
-						"bearing", h.Get("bearing"),
-						"speedKmh", speed,
-						"hasSpeed", hasSpeed,
-						"delayMins", delay,
-						"hasDelay", hasDelay,
-						"isEstimated", true,
-						"isRealTime", false,
-						"observedAt", obs,
-						"freshness", O("source", "position", "fetchedAt", now, "observedAt", obs),
-						"timestamp", h.Get("lastSeen"),
-					))
-				}
-			}
-			if len(hist) > 0 {
+			if hist := t.vehicleHistoryFallback(lID, float64(targetMs), 90000); len(hist) > 0 {
 				live = hist
 			}
 		}
