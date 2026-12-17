@@ -265,20 +265,48 @@ class ObservatoriApp {
     return !scope || scope === 'bus';
   }
 
+  _resolveDadesScope(detail) {
+    if (detail?.dadesScope !== undefined) {
+      const dadesScope = String(detail.dadesScope || '');
+      let scope = detail?.scope !== undefined ? String(detail.scope || '') : '';
+      if (!scope && dadesScope === 'rail') {
+        try { scope = new URLSearchParams(window.location.search).get('xarxa') || ''; } catch { /* ignore */ }
+      } else if (!scope) {
+        scope = dadesScope === 'all' ? 'all' : (dadesScope === 'bus' ? 'mataro' : (dadesScope === 'est' ? 'moventis' : ''));
+      }
+      return { dadesScope, scope };
+    }
+    const rawDataset = document.body?.dataset?.dadesScope;
+    if (rawDataset !== undefined && rawDataset !== '') {
+      const dadesScope = String(rawDataset);
+      if (dadesScope === 'all') return { dadesScope: 'all', scope: 'all' };
+      if (dadesScope === 'bus') return { dadesScope: 'bus', scope: 'mataro' };
+      if (dadesScope === 'est') return { dadesScope: 'est', scope: 'moventis' };
+      if (dadesScope === 'rail') {
+        let scope = '';
+        try { scope = new URLSearchParams(window.location.search).get('xarxa') || ''; } catch { /* ignore */ }
+        return { dadesScope: 'rail', scope };
+      }
+      return { dadesScope, scope: '' };
+    }
+    let urlScope = 'all';
+    try {
+      urlScope = new URLSearchParams(window.location.search).get('xarxa') || 'all';
+    } catch {
+      urlScope = 'all';
+    }
+    if (urlScope === 'all') return { dadesScope: 'all', scope: 'all' };
+    if (urlScope === 'mataro') return { dadesScope: 'bus', scope: 'mataro' };
+    if (urlScope === 'moventis') return { dadesScope: 'est', scope: 'moventis' };
+    return { dadesScope: 'rail', scope: urlScope };
+  }
+
   _activeScopeKey(detail) {
-    const dadesScope = detail?.dadesScope !== undefined
-      ? String(detail.dadesScope || '')
-      : String(document.body?.dataset?.dadesScope || '');
+    const { dadesScope, scope } = this._resolveDadesScope(detail);
     if (dadesScope === 'all') return 'all|all';
     if (dadesScope === 'bus') return 'bus|mataro';
     if (dadesScope === 'est') return 'est|moventis';
-    if (dadesScope === 'rail') {
-      let scope = detail?.scope !== undefined ? String(detail.scope || '') : '';
-      if (!scope) {
-        try { scope = new URLSearchParams(window.location.search).get('xarxa') || ''; } catch { /* ignore */ }
-      }
-      return `rail|${scope}`;
-    }
+    if (dadesScope === 'rail') return `rail|${scope}`;
     return `${dadesScope}|`;
   }
 
@@ -382,6 +410,7 @@ class ObservatoriApp {
         : await fetch('/api/lines').then(r => (r.ok ? r.json() : null));
       if (res && res.success && Array.isArray(res.lines)) {
         this.availableLines = res.lines;
+        this._rebuildLineIndex();
         window.TransitUtils?.applyLineColors?.(res.lines);
         this.renderLineFilter();
       }
@@ -1523,7 +1552,11 @@ class ObservatoriApp {
           .then(r => (r.ok ? r.json() : null))
           .catch(() => null);
         if (!m || document.body.dataset.dadesScope !== 'est') return;
+        const nextSig = this._moventisSummarySignature(m);
+        if (nextSig !== null && nextSig === this._lastMoventisSig) return;
+        this._lastMoventisSig = nextSig;
         this.moventisData = m;
+        this._rebuildLineIndex();
         this.renderMovHealth(m);
         if (this.currentTab === 'journalism') {
           if (this.currentReport) {
@@ -1590,8 +1623,10 @@ class ObservatoriApp {
       this.lineCode = pill.getAttribute('data-line-code') || '';
       this.updateUrl();
       this.renderLineFilter();
+      const lineDock = document.getElementById('journalism-line-filter');
+      this._restoreFocus(`[data-line-code="${this._escapeSelectorValue(this.lineCode)}"]`, lineDock || document);
       if (this.currentReport && this.currentTab === 'journalism') {
-        this.renderJournalismReport(this.currentReport);
+        this._updateLineFilterSections();
       }
     });
 
@@ -1603,7 +1638,7 @@ class ObservatoriApp {
       this._searchDebounce = setTimeout(() => {
         this.updateUrl();
         if (this.currentReport && this.currentTab === 'journalism') {
-          this.renderJournalismReport(this.currentReport);
+          this._updateSearchSections();
         }
       }, 200);
     });
@@ -1630,7 +1665,11 @@ class ObservatoriApp {
         e.preventDefault();
         this.linesLimit = parseInt(linesLimitBtn.getAttribute('data-lines-limit') || '15', 10);
         if (this.currentReport && this.currentTab === 'journalism') {
-          this.renderJournalismReport(this.currentReport);
+          this._updateLinesSection();
+          const linesSlot = document.getElementById('dades-section-lines');
+          if (!this._restoreFocus(`[data-lines-limit="${this.linesLimit}"]`, linesSlot || document)) {
+            this._restoreFocus('.dades-table-more-bar button, [data-lines-limit]', linesSlot || document);
+          }
         }
         return;
       }
@@ -1643,7 +1682,9 @@ class ObservatoriApp {
         if (nextTier === 'measured' || nextTier === 'all') {
           this.rankingTierFilter = nextTier;
           if (this.currentReport && this.currentTab === 'journalism') {
-            this.renderJournalismReport(this.currentReport);
+            this._updateRankingFilterSections();
+            const barSlot = document.getElementById('dades-section-rankings-bar');
+            this._restoreFocus(`[data-ranking-tier="${nextTier}"]`, barSlot || document);
           }
         }
         return;
@@ -1655,7 +1696,9 @@ class ObservatoriApp {
         e.preventDefault();
         this.minVisitsOnly = minVisBtn.getAttribute('data-toggle-min-visits') === '1';
         if (this.currentReport && this.currentTab === 'journalism') {
-          this.renderJournalismReport(this.currentReport);
+          this._updateRankingFilterSections();
+          const barSlot = document.getElementById('dades-section-rankings-bar');
+          this._restoreFocus(`[data-toggle-min-visits="${this.minVisitsOnly ? '1' : '0'}"]`, barSlot || document);
         }
         return;
       }
@@ -1688,7 +1731,9 @@ class ObservatoriApp {
           this.stopFilterMode = mode;
           this.updateUrl();
           if (this.currentReport && this.currentTab === 'journalism') {
-            this.renderJournalismReport(this.currentReport);
+            this._updateWorstStopsAndHeatmap();
+            const stopsSlot = document.getElementById('dades-section-worst-stops');
+            this._restoreFocus(`[data-toggle-stop-mode="${mode}"]`, stopsSlot || document);
           }
         }
         return;
@@ -1846,12 +1891,13 @@ class ObservatoriApp {
         this.groupByLine = !!target.checked;
         this.updateUrl();
         if (this.currentReport && this.currentTab === 'journalism') {
-          this.renderJournalismReport(this.currentReport);
+          this._updateWorstStopsBody();
         }
       } else if (target && target.id === 'dades-hourly-op-select') {
         this.hourlyOp = target.value || 'mataro';
         if (this.currentReport && this.currentTab === 'journalism') {
-          this.renderJournalismReport(this.currentReport);
+          this._updateHourlySection();
+          this._restoreFocus('#dades-hourly-op-select');
         }
       }
     });
@@ -1953,6 +1999,8 @@ class ObservatoriApp {
       if (reqSeq !== this._reportSeq) return;
       this.networkReport = net.status === 'fulfilled' && net.value?.success ? net.value : null;
       this.moventisData = mov.status === 'fulfilled' ? mov.value : null;
+      this._lastMoventisSig = this._moventisSummarySignature(this.moventisData);
+      this._rebuildLineIndex();
 
       const journalismData = res.status === 'fulfilled' && res.value?.success ? (res.value.report || res.value) : null;
 
@@ -2107,25 +2155,34 @@ class ObservatoriApp {
     }
     this.sorts[tableKey] = current;
     if (this.currentReport) {
-      this.renderJournalismReport(this.currentReport);
-      const sortBtn = document.querySelector(`button[data-sort-table="${tableKey}"][data-sort-key="${columnKey}"]`);
-      if (sortBtn && typeof sortBtn.focus === 'function') {
-        try { sortBtn.focus({ preventScroll: true }); } catch { sortBtn.focus(); }
+      if (tableKey === 'mostDelayed') {
+        this._updateLinesSection();
+      } else if (tableKey === 'worstStops') {
+        this._updateWorstStopsAndHeatmap();
+      } else if (tableKey === 'agencies') {
+        this._updateOperatorsSection();
+      } else {
+        this.renderJournalismReport(this.currentReport);
       }
+      this._restoreFocus(`button[data-sort-table="${tableKey}"][data-sort-key="${columnKey}"]`);
     }
   }
 
   setWorstStopsLimit(limit) {
     this.worstStopsLimit = Number(limit) || 10;
     if (this.currentReport) {
-      this.renderJournalismReport(this.currentReport);
+      this._updateWorstStopsAndHeatmap();
+      const stopsSlot = document.getElementById('dades-section-worst-stops');
+      if (!this._restoreFocus(`[data-worst-limit="${this.worstStopsLimit}"]`, stopsSlot || document)) {
+        this._restoreFocus('[data-worst-limit]', stopsSlot || document);
+      }
     }
   }
 
   // The other operators to list beside Mataró: only with the network scope
   // "Tot" (operators.js sets body[data-dades-scope]) and with observations.
   networkOpsInScope() {
-    if (document.body.dataset.dadesScope !== 'all') return [];
+    if (this._resolveDadesScope().dadesScope !== 'all') return [];
     const ops = (this.networkReport?.operators || []).filter(o => (o.agencyStats?.totalVisits || 0) > 0);
     if (this.moventisData?.delays?.summary?.observations > 0) {
       const movRep = this.moventisReportFor(this.moventisData);
@@ -2188,9 +2245,9 @@ class ObservatoriApp {
   // The train operator the network scope names (Rodalies, FGC), with its
   // figures from /api/analytics/network; null for "Tot" and "Mataró Bus".
   railOpInScope() {
-    if (document.body.dataset.dadesScope !== 'rail') return null;
-    let id = '';
-    try { id = new URLSearchParams(window.location.search).get('xarxa') || ''; } catch { /* none */ }
+    const { dadesScope, scope } = this._resolveDadesScope();
+    if (dadesScope !== 'rail') return null;
+    const id = scope || '';
     return (this.networkReport?.operators || []).find(o => o.agencyId === id) || null;
   }
 
@@ -2608,55 +2665,157 @@ class ObservatoriApp {
     if (operators) operators.innerHTML = '';
   }
 
-  renderJournalismReport(report) {
-    const container = document.getElementById('journalism-content-container');
-    if (!container) return;
-    this._lastRenderedScope = this._activeScopeKey();
+  _moventisSummarySignature(m) {
+    if (!m || typeof m !== 'object') return null;
+    try {
+      return JSON.stringify(m);
+    } catch {
+      return null;
+    }
+  }
 
-    if (!report.isRail && document.body.dataset.dadesScope === 'est') {
-      this.currentReport = report;
-      this.updateScopeHeader({ agency: 'Moventis', tier: 'predicted', method: 'stop_predictions' });
-      this.renderMovHealth(this.moventisData);
-      this._railHealthShown = true;
-      if (this.moventisData?.delays?.summary?.observations > 0) {
-        report = this.moventisReportFor(this.moventisData);
-      } else {
-        this.renderMoventisScope(container, this.moventisData);
-        return;
+  _escapeSelectorValue(val) {
+    const s = String(val ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(s);
+    }
+    return s.replace(/["\\]/g, '\\$&');
+  }
+
+  _restoreFocus(selector, root = document) {
+    if (!selector) return false;
+    const scope = root && typeof root.querySelector === 'function' ? root : document;
+    const el = scope.querySelector?.(selector) || (scope !== document ? document.querySelector?.(selector) : null);
+    if (el && typeof el.focus === 'function') {
+      try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+      return true;
+    }
+    return false;
+  }
+
+  _rebuildLineIndex() {
+    const avail = this.availableLines;
+    const movLines = this.moventisData?.lines;
+    const index = new Map();
+    if (Array.isArray(avail)) {
+      for (const l of avail) {
+        if (!l) continue;
+        const ag = l.agencyId || 'mataro';
+        const code = String(l.code || l.id || '').toUpperCase();
+        if (!code) continue;
+        const key = `${ag}|${code}`;
+        if (!index.has(key)) index.set(key, l);
       }
     }
-    if (!report.isRail) {
+    if (Array.isArray(movLines)) {
+      for (const l of movLines) {
+        if (!l) continue;
+        const code = String(l.code || '').toUpperCase();
+        if (!code) continue;
+        const key = `moventis|${code}`;
+        const existing = index.get(key);
+        if (!existing) {
+          index.set(key, l);
+        } else if (!existing.color && l.color) {
+          index.set(key, { ...existing, color: l.color });
+        }
+      }
+    }
+    this._lineIndex = index;
+    this._lineIndexAvailRef = avail;
+    this._lineIndexMovRef = movLines;
+    return index;
+  }
+
+  _ensureLineIndex() {
+    const avail = this.availableLines;
+    const movLines = this.moventisData?.lines;
+    if (this._lineIndex && this._lineIndexAvailRef === avail && this._lineIndexMovRef === movLines) {
+      return this._lineIndex;
+    }
+    return this._rebuildLineIndex();
+  }
+
+  _getLineMeta(code, agencyId = 'mataro') {
+    const ag = agencyId || 'mataro';
+    return this._ensureLineIndex().get(`${ag}|${String(code).toUpperCase()}`) || null;
+  }
+
+  _applySort(list, sortConfig) {
+    if (!sortConfig || !sortConfig.key) return list;
+    const { key, asc } = sortConfig;
+    return list.sort((a, b) => {
+      let valA = a[key];
+      let valB = b[key];
+      if (typeof valA === 'string') {
+        return asc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+      valA = Number(valA) || 0;
+      valB = Number(valB) || 0;
+      return asc ? valA - valB : valB - valA;
+    });
+  }
+
+  _resolveEffectiveReport(report, { updateHeader = false, container = null } = {}) {
+    const { dadesScope } = this._resolveDadesScope();
+    let effective = report;
+    if (!effective.isRail && dadesScope === 'est') {
+      this.currentReport = report;
+      if (updateHeader) {
+        this.updateScopeHeader({ agency: 'Moventis', tier: 'predicted', method: 'stop_predictions' });
+        this.renderMovHealth(this.moventisData);
+        this._railHealthShown = true;
+      }
+      if (this.moventisData?.delays?.summary?.observations > 0) {
+        effective = this.moventisReportFor(this.moventisData);
+      } else {
+        if (container) this.renderMoventisScope(container, this.moventisData);
+        return { aborted: true, report: null };
+      }
+    }
+    if (!effective.isRail) {
       this.currentReport = report;
       const railOp = this.railOpInScope();
-      this.updateScopeHeader(railOp);
+      if (updateHeader) this.updateScopeHeader(railOp);
       if (railOp) {
-        report = this.railReportFor(railOp);
-        this.renderRailHealth(railOp);
-      } else if (document.body.dataset.dadesScope === 'rail') {
+        effective = this.railReportFor(railOp);
+        if (updateHeader) this.renderRailHealth(railOp);
+      } else if (dadesScope === 'rail') {
         // A train scope without its figures (the request failed): say so,
         // never show Mataró's report under a train operator's name.
-        this._setStatusMessage(container, this.t('dades.railNoData'), true);
-        return;
-      } else if (this._railHealthShown) {
+        if (container) this._setStatusMessage(container, this.t('dades.railNoData'), true);
+        return { aborted: true, report: null };
+      } else if (updateHeader && this._railHealthShown) {
         if (this._lastDataHealth !== undefined) this.renderDataHealth(this._lastDataHealth);
       }
-      this._railHealthShown = !!railOp;
+      if (updateHeader) this._railHealthShown = !!railOp;
     }
-    const loc = this.locale();
-    const filterText = (this.filterText || '').trim().toLowerCase();
-    const norm = (str) => String(str || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const cleanFilter = norm(filterText);
-    // Exact line from the line pills, applied only while the Mataró Bus line selector is active.
-    const lineFilter = this.isLineFilterActive() ? (this.lineCode || '').toUpperCase() : '';
-    const onLine = x => !lineFilter || String(x?.lineCode || '').toUpperCase() === lineFilter;
+    return { aborted: false, report: effective };
+  }
 
-    const s = report.summary || {};
-    const isAllStopsMode = this.stopFilterMode === 'all';
+  _getMergedReportData(rawReport, effectiveReport) {
+    const scopeKey = this._activeScopeKey();
+    const { dadesScope } = this._resolveDadesScope();
+    const cached = this._mergedDataCache;
+    if (
+      cached &&
+      cached.rawReport === rawReport &&
+      cached.networkReport === this.networkReport &&
+      cached.moventisData === this.moventisData &&
+      cached.scopeKey === scopeKey &&
+      cached.hours === this.currentHours
+    ) {
+      return cached;
+    }
+
+    const report = effectiveReport || this._resolveEffectiveReport(rawReport).report;
+    if (!report) return null;
+
     // Network scope "Tot": the blocks below list every operator, Mataró's
     // report plus the trains' figures in the same shapes, each row naming
     // its operator (each keeps its own on-time rule).
     const netOps = this.networkOpsInScope();
-    const isAllScope = document.body.dataset.dadesScope === 'all' && netOps.length > 0;
+    const isAllScope = dadesScope === 'all' && netOps.length > 0;
     const byDelay = (a, b) => (Number(b.avgDelay) || 0) - (Number(a.avgDelay) || 0);
     const tierByAgency = new Map([['mataro', 'measured']]);
     netOps.forEach(o => tierByAgency.set(o.agencyId, o.tier || 'measured'));
@@ -2670,42 +2829,16 @@ class ObservatoriApp {
       : busAllStops.filter(st => st.isBottleneck)).map(st => ({ ...st, agencyId: st.agencyId || 'mataro', tier: 'measured' }));
     const bottlenecksSource = netOps.length ? [...busBottlenecks, ...railStops.filter(st => st.isBottleneck)].sort(byDelay) : busBottlenecks;
 
-    const minVisitThreshold = this.currentHours >= 168 ? 25 : 10;
-    const passAllScopeFilters = (item, visitField) => {
-      if (!isAllScope) return true;
-      const tier = item.tier || tierByAgency.get(item.agencyId || 'mataro') || 'measured';
-      if (this.rankingTierFilter === 'measured' && tier !== 'measured') return false;
-      if (this.minVisitsOnly && (Number(item[visitField]) || 0) < minVisitThreshold) return false;
-      return true;
-    };
-
-    // Calculate full matching stops vs bottleneck matching stops for contextual notice
-    let matchingAllStops = allStopsSource.filter(st => (st.arrivalCount || 0) > 0 && passAllScopeFilters(st, 'arrivalCount'));
-    if (filterText) {
-      matchingAllStops = matchingAllStops.filter(st =>
-        (st.stopName && (st.stopName.toLowerCase().includes(filterText) || norm(st.stopName).includes(cleanFilter))) ||
-        (st.lineCode && (st.lineCode.toLowerCase().includes(filterText) || norm(st.lineCode).includes(cleanFilter))) ||
-        (st.agency && (st.agency.toLowerCase().includes(filterText) || norm(st.agency).includes(cleanFilter)))
-      );
-    }
-    matchingAllStops = matchingAllStops.filter(onLine);
-    const matchingTotalCount = matchingAllStops.length;
-    const matchingBottleneckCount = matchingAllStops.filter(st => st.isBottleneck).length;
-    const matchingPunctualCount = Math.max(0, matchingTotalCount - matchingBottleneckCount);
-
-    const activeStopsSource = isAllStopsMode ? allStopsSource : bottlenecksSource;
-
-    let mostDelayed = [
+    const mostDelayed = [
       ...(report.rankingMostDelayed || []).map(l => ({ ...l, agencyId: l.agencyId || 'mataro', tier: 'measured', onTimeMaxMins: l.onTimeMaxMins ?? report.railOp?.onTimeMaxMins ?? 3 })),
       ...netOps.flatMap(o => (o.rankingMostDelayed || []).map(l => ({ ...l, name: l.name || o.agency, agencyId: l.agencyId || o.agencyId, tier: o.tier || 'measured', onTimeMaxMins: l.onTimeMaxMins ?? o.onTimeMaxMins ?? 3 })))
-    ].filter(l => ((l.sampleCount || 0) > 0 || (l.avgDelay || 0) > 0) && passAllScopeFilters(l, 'sampleCount'));
+    ].filter(l => (l.sampleCount || 0) > 0 || (l.avgDelay || 0) > 0);
     if (netOps.length) mostDelayed.sort(byDelay);
-    let worstStops = [...activeStopsSource]
-      .filter(st => (st.arrivalCount || 0) > 0 && passAllScopeFilters(st, 'arrivalCount'))
-      .map((st, idx) => ({ ...st, overallRank: idx + 1 }));
-    let agencies = [...(report.agencyStats || []).map(a => ({ onTimeMaxMins: 3, tier: 'measured', agencyId: 'mataro', ...a })),
-      ...netOps.map(o => ({ ...o.agencyStats, agencyId: o.agencyId, onTimeMaxMins: o.onTimeMaxMins, tier: o.tier }))]
-      .filter(a => (a.totalSamples || 0) > 0);
+
+    const agencies = [
+      ...(report.agencyStats || []).map(a => ({ onTimeMaxMins: 3, tier: 'measured', agencyId: 'mataro', ...a })),
+      ...netOps.map(o => ({ ...o.agencyStats, agencyId: o.agencyId, onTimeMaxMins: o.onTimeMaxMins, tier: o.tier }))
+    ].filter(a => (a.totalSamples || 0) > 0);
 
     // Aggregate Catalonia-wide KPIs when viewing All scope so top cards match the active scope
     const kpiSummary = (() => {
@@ -2743,6 +2876,126 @@ class ObservatoriApp {
       };
     })();
 
+    const entry = {
+      rawReport,
+      report,
+      networkReport: this.networkReport,
+      moventisData: this.moventisData,
+      scopeKey,
+      hours: this.currentHours,
+      netOps,
+      isAllScope,
+      tierByAgency,
+      allStopsSource,
+      bottlenecksSource,
+      mostDelayed,
+      agencies,
+      kpiSummary
+    };
+    this._mergedDataCache = entry;
+    return entry;
+  }
+
+  _getFilterContext(merged) {
+    const filterText = (this.filterText || '').trim().toLowerCase();
+    const norm = (str) => String(str || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const cleanFilter = norm(filterText);
+    const lineFilter = this.isLineFilterActive() ? (this.lineCode || '').toUpperCase() : '';
+    const onLine = x => !lineFilter || String(x?.lineCode || '').toUpperCase() === lineFilter;
+    const minVisitThreshold = this.currentHours >= 168 ? 25 : 10;
+    const passAllScopeFilters = (item, visitField) => {
+      if (!merged.isAllScope) return true;
+      const tier = item.tier || merged.tierByAgency.get(item.agencyId || 'mataro') || 'measured';
+      if (this.rankingTierFilter === 'measured' && tier !== 'measured') return false;
+      if (this.minVisitsOnly && (Number(item[visitField]) || 0) < minVisitThreshold) return false;
+      return true;
+    };
+    return { filterText, norm, cleanFilter, lineFilter, onLine, minVisitThreshold, passAllScopeFilters };
+  }
+
+  _getFilteredLines(merged) {
+    const { filterText, norm, cleanFilter, lineFilter, onLine, passAllScopeFilters } = this._getFilterContext(merged);
+    let mostDelayed = merged.mostDelayed.filter(l => passAllScopeFilters(l, 'sampleCount'));
+    if (filterText) {
+      mostDelayed = mostDelayed.filter(l =>
+        (l.lineCode && (l.lineCode.toLowerCase().includes(filterText) || norm(l.lineCode).includes(cleanFilter))) ||
+        (l.agency && (l.agency.toLowerCase().includes(filterText) || norm(l.agency).includes(cleanFilter))) ||
+        (l.name && (l.name.toLowerCase().includes(filterText) || norm(l.name).includes(cleanFilter)))
+      );
+    }
+    if (lineFilter) {
+      mostDelayed = mostDelayed.filter(onLine);
+    }
+    return this._applySort(mostDelayed, this.sorts.mostDelayed);
+  }
+
+  _getFilteredStops(merged) {
+    const { filterText, norm, cleanFilter, lineFilter, onLine, passAllScopeFilters } = this._getFilterContext(merged);
+    const isAllStopsMode = this.stopFilterMode === 'all';
+
+    // Calculate full matching stops vs bottleneck matching stops for contextual notice
+    let matchingAllStops = merged.allStopsSource.filter(st => (st.arrivalCount || 0) > 0 && passAllScopeFilters(st, 'arrivalCount'));
+    if (filterText) {
+      matchingAllStops = matchingAllStops.filter(st =>
+        (st.stopName && (st.stopName.toLowerCase().includes(filterText) || norm(st.stopName).includes(cleanFilter))) ||
+        (st.lineCode && (st.lineCode.toLowerCase().includes(filterText) || norm(st.lineCode).includes(cleanFilter))) ||
+        (st.agency && (st.agency.toLowerCase().includes(filterText) || norm(st.agency).includes(cleanFilter)))
+      );
+    }
+    matchingAllStops = matchingAllStops.filter(onLine);
+    const matchingTotalCount = matchingAllStops.length;
+    const matchingBottleneckCount = matchingAllStops.filter(st => st.isBottleneck).length;
+    const matchingPunctualCount = Math.max(0, matchingTotalCount - matchingBottleneckCount);
+
+    const activeStopsSource = isAllStopsMode ? merged.allStopsSource : merged.bottlenecksSource;
+    let worstStops = activeStopsSource
+      .filter(st => (st.arrivalCount || 0) > 0 && passAllScopeFilters(st, 'arrivalCount'))
+      .map((st, idx) => ({ ...st, overallRank: idx + 1 }));
+    if (filterText) {
+      worstStops = worstStops.filter(st =>
+        (st.stopName && (st.stopName.toLowerCase().includes(filterText) || norm(st.stopName).includes(cleanFilter))) ||
+        (st.lineCode && (st.lineCode.toLowerCase().includes(filterText) || norm(st.lineCode).includes(cleanFilter))) ||
+        (st.agency && (st.agency.toLowerCase().includes(filterText) || norm(st.agency).includes(cleanFilter)))
+      );
+    }
+    if (lineFilter) {
+      worstStops = worstStops.filter(onLine);
+    }
+    worstStops = this._applySort(worstStops, this.sorts.worstStops);
+
+    const worstLimit = this.worstStopsLimit || 10;
+    const displayedWorstStops = worstStops.slice(0, worstLimit);
+    return {
+      isAllStopsMode,
+      filterText,
+      lineFilter,
+      matchingTotalCount,
+      matchingBottleneckCount,
+      matchingPunctualCount,
+      worstStops,
+      worstLimit,
+      displayedWorstStops
+    };
+  }
+
+  _getFilteredAgencies(merged) {
+    const { filterText, norm, cleanFilter } = this._getFilterContext(merged);
+    let agencies = [...merged.agencies];
+    if (filterText) {
+      agencies = agencies.filter(a =>
+        (a.agency && (a.agency.toLowerCase().includes(filterText) || norm(a.agency).includes(cleanFilter)))
+      );
+    }
+    return this._applySort(agencies, this.sorts.agencies);
+  }
+
+  _renderOverviewHeaderSectionHtml(merged, loc) {
+    const { report, netOps, isAllScope, agencies, kpiSummary } = merged;
+    const s = report.summary || {};
+    const compiledTime = report.meta?.generatedAt
+      ? new Date(report.meta.generatedAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })
+      : '';
+
     // Compact 1-row Catalonia live feed health strip for All-scope Overview
     const healthStripHtml = (() => {
       if (!isAllScope) return '';
@@ -2763,53 +3016,7 @@ class ObservatoriApp {
       </section>`;
     })();
 
-    // Filter by search text
-    if (filterText) {
-      mostDelayed = mostDelayed.filter(l =>
-        (l.lineCode && (l.lineCode.toLowerCase().includes(filterText) || norm(l.lineCode).includes(cleanFilter))) ||
-        (l.agency && (l.agency.toLowerCase().includes(filterText) || norm(l.agency).includes(cleanFilter))) ||
-        (l.name && (l.name.toLowerCase().includes(filterText) || norm(l.name).includes(cleanFilter)))
-      );
-      worstStops = worstStops.filter(st =>
-        (st.stopName && (st.stopName.toLowerCase().includes(filterText) || norm(st.stopName).includes(cleanFilter))) ||
-        (st.lineCode && (st.lineCode.toLowerCase().includes(filterText) || norm(st.lineCode).includes(cleanFilter))) ||
-        (st.agency && (st.agency.toLowerCase().includes(filterText) || norm(st.agency).includes(cleanFilter)))
-      );
-      agencies = agencies.filter(a =>
-        (a.agency && (a.agency.toLowerCase().includes(filterText) || norm(a.agency).includes(cleanFilter)))
-      );
-    }
-    if (lineFilter) {
-      mostDelayed = mostDelayed.filter(onLine);
-      worstStops = worstStops.filter(onLine);
-    }
-
-    // Sort list
-    const applySort = (list, sortConfig) => {
-      if (!sortConfig || !sortConfig.key) return list;
-      const { key, asc } = sortConfig;
-      return list.sort((a, b) => {
-        let valA = a[key];
-        let valB = b[key];
-        if (typeof valA === 'string') {
-          return asc ? valA.localeCompare(valB) : valB.localeCompare(valA);
-        }
-        valA = Number(valA) || 0;
-        valB = Number(valB) || 0;
-        return asc ? valA - valB : valB - valA;
-      });
-    };
-
-    mostDelayed = applySort(mostDelayed, this.sorts.mostDelayed);
-    worstStops = applySort(worstStops, this.sorts.worstStops);
-    agencies = applySort(agencies, this.sorts.agencies);
-
-    const compiledTime = report.meta?.generatedAt
-      ? new Date(report.meta.generatedAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })
-      : '';
-
-    let html = `
-      <div class="dades-blk-overview">
+    return `
       ${report.isMoventis ? `<p class="dades-rail-scope-note">${this.esc(this.t('dades.movScopeNote'))}</p>` : (report.isRail ? `<p class="dades-rail-scope-note">${this.esc(this.t('dades.railScopeNote', { op: report.railOp.shortName || report.railOp.agency }))}</p>` : '')}
       <!-- Pre-generated Cache Banner -->
       ${report.meta?.generatedAt ? `
@@ -2874,21 +3081,25 @@ class ObservatoriApp {
           })}
         </div>`;
       })()}
+    `;
+  }
 
-      <!-- Operator delay vs. Arribo's own passing time, on the operator's trip -->
-      ${(() => {
-        if (isAllScope) return '';
-        const comp = s.delayMeasurementComparison;
-        // A report cached by an older build lacks the operator_trip fields; skip the panel until it is regenerated.
-        if (!comp || !comp.hasData || !comp.comparedVisits || comp.method !== 'operator_trip') return '';
-        const signed = v => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${Number(v).toLocaleString(loc)} min`);
-        const pctStr = v => (v === null || v === undefined ? '—' : `${Number(v).toLocaleString(loc)}%`);
-        const tone = v => (v === null || v === undefined ? 'var(--text-muted)' : v >= 75 ? 'var(--accent-live)' : v >= 60 ? 'var(--accent-warning)' : 'var(--accent-danger)');
-        const chipTone = v => (v === null || v === undefined ? 'chip-neutral' : v >= 75 ? 'chip-live' : v >= 60 ? 'chip-estimated' : 'chip-danger');
-        const num = v => (Number(v) || 0).toLocaleString(loc);
-        const lines = (Array.isArray(comp.byLine) ? comp.byLine : []).filter(onLine);
-        const hours = (Array.isArray(comp.byHour) ? comp.byHour : []).filter(h => h.comparedVisits >= 20);
-        return `
+  _renderContrastSectionHtml(merged, loc) {
+    const { report, netOps, isAllScope } = merged;
+    if (isAllScope) return '';
+    const s = report.summary || {};
+    const comp = s.delayMeasurementComparison;
+    // A report cached by an older build lacks the operator_trip fields; skip the panel until it is regenerated.
+    if (!comp || !comp.hasData || !comp.comparedVisits || comp.method !== 'operator_trip') return '';
+    const { onLine } = this._getFilterContext(merged);
+    const signed = v => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${Number(v).toLocaleString(loc)} min`);
+    const pctStr = v => (v === null || v === undefined ? '—' : `${Number(v).toLocaleString(loc)}%`);
+    const tone = v => (v === null || v === undefined ? 'var(--text-muted)' : v >= 75 ? 'var(--accent-live)' : v >= 60 ? 'var(--accent-warning)' : 'var(--accent-danger)');
+    const chipTone = v => (v === null || v === undefined ? 'chip-neutral' : v >= 75 ? 'chip-live' : v >= 60 ? 'chip-estimated' : 'chip-danger');
+    const num = v => (Number(v) || 0).toLocaleString(loc);
+    const lines = (Array.isArray(comp.byLine) ? comp.byLine : []).filter(onLine);
+    const hours = (Array.isArray(comp.byHour) ? comp.byHour : []).filter(h => h.comparedVisits >= 20);
+    return `
         <div class="dades-contrast-panel">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
             <strong class="dades-contrast-title">${this.esc(this.t('dades.contrastTitle'))}</strong>
@@ -2948,46 +3159,46 @@ class ObservatoriApp {
             </div>
           </div>` : ''}
         </div>`;
-      })()}
+  }
 
-      <!-- Hourly Delay Distribution & School Congestion Profile -->
-      ${(() => {
-        const hourly = report.hourlyDelays || [];
-        const peakHours = report.peakHours || [];
-        const hourlyNetOp = isAllScope && this.hourlyOp !== 'mataro'
-          ? netOps.find(o => o.agencyId === this.hourlyOp && (o.hourlyDelays || []).some(h => h.visitCount > 0))
-          : null;
-        if (!report.railOp && !hourlyNetOp && hourly.length === 0 && peakHours.length === 0) return '';
+  _renderHourlySectionHtml(merged, loc) {
+    const { report, netOps, isAllScope } = merged;
+    const hourly = report.hourlyDelays || [];
+    const peakHours = report.peakHours || [];
+    const hourlyNetOp = isAllScope && this.hourlyOp !== 'mataro'
+      ? netOps.find(o => o.agencyId === this.hourlyOp && (o.hourlyDelays || []).some(h => h.visitCount > 0))
+      : null;
+    if (!report.railOp && !hourlyNetOp && hourly.length === 0 && peakHours.length === 0) return '';
 
-        const hourlySelectHtml = isAllScope ? (() => {
-          const opts = [['mataro', 'Mataró Bus'], ...netOps.filter(o => (o.hourlyDelays || []).some(h => h.visitCount > 0)).map(o => [o.agencyId, o.shortName || o.agency])];
-          const cur = hourlyNetOp ? hourlyNetOp.agencyId : 'mataro';
-          return `<select id="dades-hourly-op-select" class="dades-hourly-select" aria-label="${this.esc(this.t('dades.hourlySelectAria'))}">${opts.map(([id, label]) => `<option value="${this.esc(id)}"${id === cur ? ' selected' : ''}>${this.esc(label)}</option>`).join('')}</select>`;
-        })() : '';
+    const hourlySelectHtml = isAllScope ? (() => {
+      const opts = [['mataro', 'Mataró Bus'], ...netOps.filter(o => (o.hourlyDelays || []).some(h => h.visitCount > 0)).map(o => [o.agencyId, o.shortName || o.agency])];
+      const cur = hourlyNetOp ? hourlyNetOp.agencyId : 'mataro';
+      return `<select id="dades-hourly-op-select" class="dades-hourly-select" aria-label="${this.esc(this.t('dades.hourlySelectAria'))}">${opts.map(([id, label]) => `<option value="${this.esc(id)}"${id === cur ? ' selected' : ''}>${this.esc(label)}</option>`).join('')}</select>`;
+    })() : '';
 
-        const serviceOrder = hr => (hr + 20) % 24;
-        const parsedHourly = hourly
-          .map(h => {
-            const raw = String(h?.hour ?? '').trim();
-            const n = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
-            return Number.isInteger(n) && n >= 0 && n <= 23 ? { h, n } : null;
-          })
-          .filter(Boolean)
-          .sort((a, b) => serviceOrder(a.n) - serviceOrder(b.n));
-        const firstActiveIdx = parsedHourly.findIndex(item => (Number(item.h.sampleCount) || 0) > 0);
-        let lastActiveIdx = -1;
-        for (let i = parsedHourly.length - 1; i >= 0; i--) {
-          if ((Number(parsedHourly[i].h.sampleCount) || 0) > 0) {
-            lastActiveIdx = i;
-            break;
-          }
-        }
-        const serviceHours = firstActiveIdx !== -1
-          ? parsedHourly.slice(firstActiveIdx, lastActiveIdx + 1).map(item => item.h)
-          : parsedHourly.filter(item => item.n >= 6 && item.n <= 23).map(item => item.h);
-        const maxHDelay = Math.max(2, ...serviceHours.map(h => Math.abs(Number(h.avgDelay) || 0)));
+    const serviceOrder = hr => (hr + 20) % 24;
+    const parsedHourly = hourly
+      .map(h => {
+        const raw = String(h?.hour ?? '').trim();
+        const n = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+        return Number.isInteger(n) && n >= 0 && n <= 23 ? { h, n } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => serviceOrder(a.n) - serviceOrder(b.n));
+    const firstActiveIdx = parsedHourly.findIndex(item => (Number(item.h.sampleCount) || 0) > 0);
+    let lastActiveIdx = -1;
+    for (let i = parsedHourly.length - 1; i >= 0; i--) {
+      if ((Number(parsedHourly[i].h.sampleCount) || 0) > 0) {
+        lastActiveIdx = i;
+        break;
+      }
+    }
+    const serviceHours = firstActiveIdx !== -1
+      ? parsedHourly.slice(firstActiveIdx, lastActiveIdx + 1).map(item => item.h)
+      : parsedHourly.filter(item => item.n >= 6 && item.n <= 23).map(item => item.h);
+    const maxHDelay = Math.max(2, ...serviceHours.map(h => Math.abs(Number(h.avgDelay) || 0)));
 
-        return `
+    return `
         <div class="hourly-delays-section" style="margin-bottom:1.5rem;">
           ${(report.railOp || hourlyNetOp) ? `
             ${hourlySelectHtml ? `<div class="dades-hourly-controls">${hourlySelectHtml}</div>` : ''}
@@ -3071,11 +3282,12 @@ class ObservatoriApp {
           ` : ''}
         </div>
         `;
-      })()}
+  }
 
-      </div>
-      <div class="dades-blk-rankings">
-      ${isAllScope ? `
+  _renderRankingsBarSectionHtml(merged) {
+    if (!merged.isAllScope) return '';
+    const minVisitThreshold = this.currentHours >= 168 ? 25 : 10;
+    return `
       <div class="dades-rankings-bar">
         <div class="dades-rankings-bar-group">
           <div class="observatori-mode-toggle-group">
@@ -3090,15 +3302,16 @@ class ObservatoriApp {
           </div>
         </div>
       </div>
-      ` : ''}
+      `;
+  }
 
-      <!-- Ranking: Lines with Most Delays -->
-      ${(() => {
-        const linesLimit = this.linesLimit || 15;
-        const totalLines = mostDelayed.length;
-        const displayedLines = mostDelayed.slice(0, linesLimit);
-        const hasMoreLines = totalLines > linesLimit;
-        return `
+  _renderLinesSectionHtml(merged, loc) {
+    const mostDelayed = this._getFilteredLines(merged);
+    const linesLimit = this.linesLimit || 15;
+    const totalLines = mostDelayed.length;
+    const displayedLines = mostDelayed.slice(0, linesLimit);
+    const hasMoreLines = totalLines > linesLimit;
+    return `
       <div class="observatori-table-container" style="margin-bottom:1.5rem;">
         <div class="observatori-table-header-row">
           <h3 class="observatori-table-title">
@@ -3174,7 +3387,8 @@ class ObservatoriApp {
                       ${isL95 ? `<span style="color:var(--accent-scheduled); font-size:0.7rem; display:block;">${this.esc(this.t('dades.l95Note'))}</span>` : ''}
                     </td>
                   </tr>
-                `;}).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>
@@ -3185,61 +3399,18 @@ class ObservatoriApp {
           </div>` : ''}
         `}
       </div>`;
-      })()}
+  }
 
-      <!-- Ranking: Bottleneck Stops & Stop Heatmap -->
-      ${(() => {
-        const worstLimit = this.worstStopsLimit || 10;
-        const totalWorst = worstStops.length;
-        const displayedWorstStops = worstStops.slice(0, worstLimit);
-        const hasMoreWorst = totalWorst > worstLimit;
-        const isGroupedByLine = !!this.groupByLine;
-
-        let stopNoticeHtml = '';
-        if (!isAllStopsMode && matchingPunctualCount > 0) {
-          const lineNotice = (filterText || lineFilter) ? this.t('dades.stopsNoticeLine') : this.t('dades.stopsNoticeNet');
-          stopNoticeHtml = `
-            <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(0,148,133,0.08); border:1px solid rgba(0,148,133,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
-              <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
-                <span style="font-size:1.15rem; flex-shrink:0;">ℹ️</span>
-                <div>
-                  ${this.t('dades.stopsNoticeBottlenecks')}
-                  <span style="color:var(--text-muted); margin-left:0.25rem;">${this.t('dades.stopsNoticePunctual', { n: matchingPunctualCount, scope: this.esc(lineNotice) })}</span>
-                </div>
-              </div>
-              <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="all">
-                <span>🔓</span>
-                <span>${this.esc(this.t('dades.stopsViewAllBtn', { n: matchingTotalCount }))}</span>
-              </button>
-            </div>
-          `;
-        } else if (isAllStopsMode) {
-          stopNoticeHtml = `
-            <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(2,132,199,0.08); border:1px solid rgba(56,189,248,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
-              <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
-                <span style="font-size:1.15rem; flex-shrink:0;">📋</span>
-                <div>
-                  ${this.t('dades.stopsNoticeAll', { n: worstStops.length })}
-                  <span style="color:var(--text-muted); margin-left:0.25rem;">${this.esc(this.t('dades.stopsNoticeAllCount', { n: matchingBottleneckCount }))}</span>
-                </div>
-              </div>
-              <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="bottlenecks">
-                <span>⚠️</span>
-                <span>${this.esc(this.t('dades.stopsOnlyBottlenecksBtn', { n: matchingBottleneckCount }))}</span>
-              </button>
-            </div>
-          `;
-        }
-
-        const renderStopRow = (st) => {
-          const sAvg = Number(st.avgDelay) || 0;
-          const sAvgStr = sAvg > 0 ? `+${st.avgDelay} min` : (sAvg < 0 ? `${st.avgDelay} min` : '0.0 min');
-          const sMaxStr = Number(st.maxDelay) > 0 ? `+${st.maxDelay} min` : `${st.maxDelay || 0} min`;
-          const lColor = this.getLineColor(st.lineCode, st.agencyId);
-          const badgeTextColor = this.chipInk(lColor);
-          const isSevereStop = sAvg >= 1.5 || (st.severeLatePct || 0) >= 20;
-          const avgDelayColor = sAvg >= 1.5 ? 'var(--accent-danger)' : (sAvg >= 0.8 ? 'var(--accent-warning)' : 'var(--accent-live)');
-          return `
+  _renderWorstStopsTableBodyHtml(displayedWorstStops, isGroupedByLine) {
+    const renderStopRow = (st) => {
+      const sAvg = Number(st.avgDelay) || 0;
+      const sAvgStr = sAvg > 0 ? `+${st.avgDelay} min` : (sAvg < 0 ? `${st.avgDelay} min` : '0.0 min');
+      const sMaxStr = Number(st.maxDelay) > 0 ? `+${st.maxDelay} min` : `${st.maxDelay || 0} min`;
+      const lColor = this.getLineColor(st.lineCode, st.agencyId);
+      const badgeTextColor = this.chipInk(lColor);
+      const isSevereStop = sAvg >= 1.5 || (st.severeLatePct || 0) >= 20;
+      const avgDelayColor = sAvg >= 1.5 ? 'var(--accent-danger)' : (sAvg >= 0.8 ? 'var(--accent-warning)' : 'var(--accent-live)');
+      return `
           <tr>
             <td class="sticky-col" style="font-weight:600; color:var(--text-primary);">
               <div class="observatori-stop-cell">
@@ -3268,44 +3439,45 @@ class ObservatoriApp {
             </td>
             <td class="observatori-col-desktop" style="color:var(--text-muted); white-space:nowrap;">${sMaxStr}</td>
           </tr>
-        `;};
+        `;
+    };
 
-        let tableBodyHtml = '';
-        if (!isGroupedByLine) {
-          tableBodyHtml = displayedWorstStops.map(st => renderStopRow(st)).join('');
-        } else {
-          const lineGroups = new Map();
-          for (const st of displayedWorstStops) {
-            // Grouped per operator and line: codes repeat across operators.
-            const lCode = `${st.agencyId || 'mataro'}|${st.lineCode || this.t('dades.stopsOther')}`;
-            if (!lineGroups.has(lCode)) {
-              lineGroups.set(lCode, []);
-            }
-            lineGroups.get(lCode).push(st);
-          }
+    if (!isGroupedByLine) {
+      return displayedWorstStops.map(st => renderStopRow(st)).join('');
+    }
 
-          // Mataró's lines first, then each operator's; numeric within one.
-          const sortedLineCodes = Array.from(lineGroups.keys()).sort((ka, kb) => {
-            const [agA, a] = ka.split('|');
-            const [agB, b] = kb.split('|');
-            if (agA !== agB) return agA === 'mataro' ? -1 : (agB === 'mataro' ? 1 : agA.localeCompare(agB));
-            const numA = parseInt(a.replace(/\D/g, ''), 10);
-            const numB = parseInt(b.replace(/\D/g, ''), 10);
-            if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
-            return a.localeCompare(b);
-          });
+    const lineGroups = new Map();
+    for (const st of displayedWorstStops) {
+      // Grouped per operator and line: codes repeat across operators.
+      const lCode = `${st.agencyId || 'mataro'}|${st.lineCode || this.t('dades.stopsOther')}`;
+      if (!lineGroups.has(lCode)) {
+        lineGroups.set(lCode, []);
+      }
+      lineGroups.get(lCode).push(st);
+    }
 
-          tableBodyHtml = sortedLineCodes.map(groupKey => {
-            const lineStops = lineGroups.get(groupKey);
-            const [groupAgency, lineCode] = groupKey.split('|');
-            const lColor = this.getLineColor(lineCode, groupAgency);
-            const badgeTextColor = this.chipInk(lColor);
-            const lineMatch = (this.availableLines || []).find(l => (l.agencyId || 'mataro') === groupAgency && String(l.code || l.id).toUpperCase() === String(lineCode).toUpperCase());
-            const lineTitle = lineMatch?.name || this.t('dades.lineNameFallback', { code: lineCode });
-            const lineAvg = (lineStops.reduce((sum, st) => sum + (Number(st.avgDelay) || 0), 0) / lineStops.length).toFixed(1);
-            const slowestStop = lineStops.reduce((prev, curr) => (prev.overallRank < curr.overallRank ? prev : curr), lineStops[0]);
+    // Mataró's lines first, then each operator's; numeric within one.
+    const sortedLineCodes = Array.from(lineGroups.keys()).sort((ka, kb) => {
+      const [agA, a] = ka.split('|');
+      const [agB, b] = kb.split('|');
+      if (agA !== agB) return agA === 'mataro' ? -1 : (agB === 'mataro' ? 1 : agA.localeCompare(agB));
+      const numA = parseInt(a.replace(/\D/g, ''), 10);
+      const numB = parseInt(b.replace(/\D/g, ''), 10);
+      if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
+      return a.localeCompare(b);
+    });
 
-            return `
+    return sortedLineCodes.map(groupKey => {
+      const lineStops = lineGroups.get(groupKey);
+      const [groupAgency, lineCode] = groupKey.split('|');
+      const lColor = this.getLineColor(lineCode, groupAgency);
+      const badgeTextColor = this.chipInk(lColor);
+      const lineMatch = this._getLineMeta(lineCode, groupAgency);
+      const lineTitle = lineMatch?.name || this.t('dades.lineNameFallback', { code: lineCode });
+      const lineAvg = (lineStops.reduce((sum, st) => sum + (Number(st.avgDelay) || 0), 0) / lineStops.length).toFixed(1);
+      const slowestStop = lineStops.reduce((prev, curr) => (prev.overallRank < curr.overallRank ? prev : curr), lineStops[0]);
+
+      return `
               <tr class="observatori-group-header-row">
                 <td colspan="7">
                   <div class="observatori-group-header-content">
@@ -3323,11 +3495,64 @@ class ObservatoriApp {
               </tr>
               ${lineStops.map(st => renderStopRow(st)).join('')}
             `;
-          }).join('');
-        }
+    }).join('');
+  }
 
-        return `
-        <div class="observatori-table-container" style="margin-bottom:1.5rem;">
+  _renderWorstStopsSectionHtml(stopsState) {
+    const {
+      isAllStopsMode,
+      filterText,
+      lineFilter,
+      matchingTotalCount,
+      matchingBottleneckCount,
+      matchingPunctualCount,
+      worstStops,
+      worstLimit,
+      displayedWorstStops
+    } = stopsState;
+    const totalWorst = worstStops.length;
+    const hasMoreWorst = totalWorst > worstLimit;
+    const isGroupedByLine = !!this.groupByLine;
+
+    let stopNoticeHtml = '';
+    if (!isAllStopsMode && matchingPunctualCount > 0) {
+      const lineNotice = (filterText || lineFilter) ? this.t('dades.stopsNoticeLine') : this.t('dades.stopsNoticeNet');
+      stopNoticeHtml = `
+            <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(0,148,133,0.08); border:1px solid rgba(0,148,133,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
+              <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
+                <span style="font-size:1.15rem; flex-shrink:0;">ℹ️</span>
+                <div>
+                  ${this.t('dades.stopsNoticeBottlenecks')}
+                  <span style="color:var(--text-muted); margin-left:0.25rem;">${this.t('dades.stopsNoticePunctual', { n: matchingPunctualCount, scope: this.esc(lineNotice) })}</span>
+                </div>
+              </div>
+              <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="all">
+                <span>🔓</span>
+                <span>${this.esc(this.t('dades.stopsViewAllBtn', { n: matchingTotalCount }))}</span>
+              </button>
+            </div>
+          `;
+    } else if (isAllStopsMode) {
+      stopNoticeHtml = `
+            <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(2,132,199,0.08); border:1px solid rgba(56,189,248,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
+              <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
+                <span style="font-size:1.15rem; flex-shrink:0;">📋</span>
+                <div>
+                  ${this.t('dades.stopsNoticeAll', { n: worstStops.length })}
+                  <span style="color:var(--text-muted); margin-left:0.25rem;">${this.esc(this.t('dades.stopsNoticeAllCount', { n: matchingBottleneckCount }))}</span>
+                </div>
+              </div>
+              <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="bottlenecks">
+                <span>⚠️</span>
+                <span>${this.esc(this.t('dades.stopsOnlyBottlenecksBtn', { n: matchingBottleneckCount }))}</span>
+              </button>
+            </div>
+          `;
+    }
+
+    const tableBodyHtml = totalWorst === 0 ? '' : this._renderWorstStopsTableBodyHtml(displayedWorstStops, isGroupedByLine);
+
+    return `
           ${stopNoticeHtml}
           <div class="observatori-table-header-row">
             <h3 class="observatori-table-title">
@@ -3371,7 +3596,7 @@ class ObservatoriApp {
                     ${this.renderSortableHeader('worstStops', 'maxDelay', this.t('dades.colMaxShort'), 'observatori-col-desktop')}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody id="dades-worst-stops-tbody">
                   ${tableBodyHtml}
                 </tbody>
               </table>
@@ -3387,17 +3612,17 @@ class ObservatoriApp {
               </div>
             ` : ''}
           `}
-          ${this.renderStopHeatmap(displayedWorstStops)}
-        </div>
         `;
-      })()}
-      </div>
+  }
 
-      <!-- Ranking: Operators Performance -->
+  _renderOperatorsSectionHtml(merged, loc, title = this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora') {
+    const { netOps } = merged;
+    const agencies = this._getFilteredAgencies(merged);
+    return `
       <div class="observatori-table-container" style="margin-bottom:1.5rem;">
         <div class="observatori-table-header-row">
           <h3 class="observatori-table-title">
-            <span style="display:flex; align-items:center; gap:0.4rem;">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</span>
+            <span style="display:flex; align-items:center; gap:0.4rem;">${this.esc(title)}</span>
           </h3>
           <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
         </div>
@@ -3409,7 +3634,7 @@ class ObservatoriApp {
           </div>
           <div class="observatori-table-wrapper">
             <table class="observatori-table">
-            <caption class="sr-only">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</caption>
+            <caption class="sr-only">${this.esc(title)}</caption>
             <thead>
               <tr>
                 ${this.renderSortableHeader('agencies', 'agency', this.t('dades.colCompany'), 'sticky-col')}
@@ -3445,13 +3670,212 @@ class ObservatoriApp {
                     <span style="font-size:0.7rem; color:var(--text-muted); margin-left:0.3rem;">${this.esc(this.t('dades.opOnTimeWord'))}${a.earlyPct ? this.esc(this.t('dades.opEarlyPart', { n: Number(a.earlyPct).toLocaleString(loc) })) : ''}${a.latePct ? this.esc(this.t('dades.opLatePart', { n: Number(a.latePct).toLocaleString(loc) })) : ''}</span>
                   </td>
                 </tr>
-              `;}).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
       `}
       </div>
+    `;
+  }
 
+  _applyBarHeights(root) {
+    root?.querySelectorAll?.('[data-bar-h]')?.forEach(el => {
+      el.style.height = `${el.dataset.barH}%`;
+    });
+  }
+
+  _updateHourlySection() {
+    const slot = document.getElementById('dades-section-hourly');
+    if (!slot || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    slot.innerHTML = this._renderHourlySectionHtml(merged, this.locale());
+    this._applyBarHeights(slot);
+    this.initObservatoriTableScrolls(slot);
+  }
+
+  _updateLinesSection() {
+    const slot = document.getElementById('dades-section-lines');
+    if (!slot || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    slot.innerHTML = this._renderLinesSectionHtml(merged, this.locale());
+    this.initObservatoriTableScrolls(slot);
+  }
+
+  _updateWorstStopsBody() {
+    const tbody = document.getElementById('dades-worst-stops-tbody');
+    if (!tbody || !this.currentReport) {
+      const slot = document.getElementById('dades-section-worst-stops');
+      if (!slot || !this.currentReport) {
+        if (this.currentReport) this.renderJournalismReport(this.currentReport);
+        return;
+      }
+      const merged = this._getMergedReportData(this.currentReport);
+      if (!merged) return;
+      const stopsState = this._getFilteredStops(merged);
+      slot.innerHTML = this._renderWorstStopsSectionHtml(stopsState);
+      this.initObservatoriTableScrolls(slot);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    const stopsState = this._getFilteredStops(merged);
+    tbody.innerHTML = this._renderWorstStopsTableBodyHtml(stopsState.displayedWorstStops, !!this.groupByLine);
+    const slot = document.getElementById('dades-section-worst-stops');
+    if (slot) this.initObservatoriTableScrolls(slot);
+  }
+
+  _updateWorstStopsAndHeatmap() {
+    const stopsSlot = document.getElementById('dades-section-worst-stops');
+    const heatSlot = document.getElementById('dades-section-heatmap');
+    if (!stopsSlot || !heatSlot || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    const stopsState = this._getFilteredStops(merged);
+    stopsSlot.innerHTML = this._renderWorstStopsSectionHtml(stopsState);
+    heatSlot.innerHTML = this.renderStopHeatmap(stopsState.displayedWorstStops);
+    this.initObservatoriTableScrolls(stopsSlot);
+    this.initObservatoriTableScrolls(heatSlot);
+  }
+
+  _updateOperatorsSection() {
+    const operators = document.getElementById('journalism-operators-container');
+    if (!operators || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    operators.innerHTML = this._renderOperatorsSectionHtml(merged, this.locale());
+    this.initObservatoriTableScrolls(operators);
+  }
+
+  _updateSearchSections() {
+    const linesSlot = document.getElementById('dades-section-lines');
+    const stopsSlot = document.getElementById('dades-section-worst-stops');
+    const heatSlot = document.getElementById('dades-section-heatmap');
+    if (!linesSlot || !stopsSlot || !heatSlot || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    const loc = this.locale();
+    linesSlot.innerHTML = this._renderLinesSectionHtml(merged, loc);
+    this.initObservatoriTableScrolls(linesSlot);
+    const stopsState = this._getFilteredStops(merged);
+    stopsSlot.innerHTML = this._renderWorstStopsSectionHtml(stopsState);
+    heatSlot.innerHTML = this.renderStopHeatmap(stopsState.displayedWorstStops);
+    this.initObservatoriTableScrolls(stopsSlot);
+    this.initObservatoriTableScrolls(heatSlot);
+    const operators = document.getElementById('journalism-operators-container');
+    if (operators) {
+      operators.innerHTML = this._renderOperatorsSectionHtml(merged, loc);
+      this.initObservatoriTableScrolls(operators);
+    }
+  }
+
+  _updateLineFilterSections() {
+    const contrastSlot = document.getElementById('dades-section-contrast');
+    const linesSlot = document.getElementById('dades-section-lines');
+    const stopsSlot = document.getElementById('dades-section-worst-stops');
+    const heatSlot = document.getElementById('dades-section-heatmap');
+    if (!contrastSlot || !linesSlot || !stopsSlot || !heatSlot || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    const loc = this.locale();
+    contrastSlot.innerHTML = this._renderContrastSectionHtml(merged, loc);
+    this.initObservatoriTableScrolls(contrastSlot);
+    linesSlot.innerHTML = this._renderLinesSectionHtml(merged, loc);
+    this.initObservatoriTableScrolls(linesSlot);
+    const stopsState = this._getFilteredStops(merged);
+    stopsSlot.innerHTML = this._renderWorstStopsSectionHtml(stopsState);
+    heatSlot.innerHTML = this.renderStopHeatmap(stopsState.displayedWorstStops);
+    this.initObservatoriTableScrolls(stopsSlot);
+    this.initObservatoriTableScrolls(heatSlot);
+  }
+
+  _updateRankingFilterSections() {
+    const barSlot = document.getElementById('dades-section-rankings-bar');
+    const linesSlot = document.getElementById('dades-section-lines');
+    const stopsSlot = document.getElementById('dades-section-worst-stops');
+    const heatSlot = document.getElementById('dades-section-heatmap');
+    if (!barSlot || !linesSlot || !stopsSlot || !heatSlot || !this.currentReport) {
+      if (this.currentReport) this.renderJournalismReport(this.currentReport);
+      return;
+    }
+    const merged = this._getMergedReportData(this.currentReport);
+    if (!merged) return;
+    const loc = this.locale();
+    barSlot.innerHTML = this._renderRankingsBarSectionHtml(merged);
+    linesSlot.innerHTML = this._renderLinesSectionHtml(merged, loc);
+    this.initObservatoriTableScrolls(linesSlot);
+    const stopsState = this._getFilteredStops(merged);
+    stopsSlot.innerHTML = this._renderWorstStopsSectionHtml(stopsState);
+    heatSlot.innerHTML = this.renderStopHeatmap(stopsState.displayedWorstStops);
+    this.initObservatoriTableScrolls(stopsSlot);
+    this.initObservatoriTableScrolls(heatSlot);
+  }
+
+  renderJournalismReport(report) {
+    const container = document.getElementById('journalism-content-container');
+    if (!container) return;
+    this._lastRenderedScope = this._activeScopeKey();
+
+    const resolved = this._resolveEffectiveReport(report, { updateHeader: true, container });
+    if (resolved.aborted || !resolved.report) return;
+    const effectiveReport = resolved.report;
+
+    const loc = this.locale();
+    const merged = this._getMergedReportData(report, effectiveReport);
+    if (!merged) return;
+
+    const overviewHeaderHtml = this._renderOverviewHeaderSectionHtml(merged, loc);
+    const contrastHtml = this._renderContrastSectionHtml(merged, loc);
+    const hourlyHtml = this._renderHourlySectionHtml(merged, loc);
+    const rankingsBarHtml = this._renderRankingsBarSectionHtml(merged);
+    const linesHtml = this._renderLinesSectionHtml(merged, loc);
+    const stopsState = this._getFilteredStops(merged);
+    const worstStopsHtml = this._renderWorstStopsSectionHtml(stopsState);
+    const heatmapHtml = this.renderStopHeatmap(stopsState.displayedWorstStops);
+
+    let html = `
+      <div class="dades-blk-overview">
+        <div id="dades-section-overview-header" data-dades-section="overview-header">${overviewHeaderHtml}</div>
+        <div id="dades-section-contrast" data-dades-section="contrast">${contrastHtml}</div>
+        <div id="dades-section-hourly" data-dades-section="hourly">${hourlyHtml}</div>
+      </div>
+      <div class="dades-blk-rankings">
+        <div id="dades-section-rankings-bar" data-dades-section="rankings-bar">${rankingsBarHtml}</div>
+        <div id="dades-section-lines" data-dades-section="lines">${linesHtml}</div>
+        <div class="observatori-table-container" style="margin-bottom:1.5rem;">
+          <div id="dades-section-worst-stops" data-dades-section="worst-stops">${worstStopsHtml}</div>
+          <div id="dades-section-heatmap" data-dades-section="heatmap">${heatmapHtml}</div>
+        </div>
+      </div>
+
+      <!-- Single Drilldown Modal Menu -->
+      <div class="modal-backdrop" id="stop-drilldown-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-drilldown-modal-title" style="display:none;">
+        <div class="modal-card stop-drilldown-modal" id="stop-drilldown-modal-content"></div>
+      </div>
+
+      <!-- Ranking: Operators Performance -->
+      ${this._renderOperatorsSectionHtml(merged, loc, this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}
     `;
 
     // The operator comparison goes below the GPS map, in its own container.
@@ -3461,11 +3885,11 @@ class ObservatoriApp {
       operators.innerHTML = html.slice(operatorsAt);
       html = html.slice(0, operatorsAt);
     }
-    if (report.isMoventis) {
+    if (effectiveReport.isMoventis) {
       html += this.renderMoventisExtras(this.moventisData);
     }
     container.innerHTML = html;
-    container.querySelectorAll('[data-bar-h]').forEach(el => { el.style.height = `${el.dataset.barH}%`; });
+    this._applyBarHeights(container);
     this.initObservatoriTableScrolls();
   }
 
@@ -3475,13 +3899,8 @@ class ObservatoriApp {
 
   // A line's colour by code within its operator: FGC's L6 is not Mataró's L6.
   getLineColor(code, agencyId = 'mataro') {
-    const match = (this.availableLines || []).find(l => (l.agencyId || 'mataro') === (agencyId || 'mataro')
-      && String(l.code || l.id).toUpperCase() === String(code).toUpperCase());
+    const match = this._getLineMeta(code, agencyId);
     if (match?.color) return this.sanitizeColor(match.color);
-    if (agencyId === 'moventis') {
-      const mov = (this.moventisData?.lines || []).find(l => String(l.code || '').toUpperCase() === String(code).toUpperCase());
-      if (mov?.color) return this.sanitizeColor(mov.color);
-    }
     return 'var(--brand-primary)';
   }
 
@@ -3542,11 +3961,6 @@ class ObservatoriApp {
         title: this.t('dades.heatRowStopTip', { stop: stop.stopName }),
         label: `${stop.stopName} / ${stop.lineCode}`
       })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table></div>
-      
-      <!-- Single Drilldown Modal Menu -->
-      <div class="modal-backdrop" id="stop-drilldown-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-drilldown-modal-title" style="display:none;">
-        <div class="modal-card stop-drilldown-modal" id="stop-drilldown-modal-content"></div>
-      </div>
     </section>`;
   }
 
@@ -3831,47 +4245,76 @@ class ObservatoriApp {
     }
   }
 
-  initObservatoriTableScrolls() {
+  initObservatoriTableScrolls(root = document) {
     requestAnimationFrame(() => {
-      const wrappers = document.querySelectorAll('.observatori-table-wrapper');
-      wrappers.forEach(wrapper => {
-        const updateScrollState = () => {
-          const maxScroll = wrapper.scrollWidth - wrapper.clientWidth;
-          const canScroll = maxScroll > 4;
+      const targetRoot = root && typeof root.querySelectorAll === 'function' ? root : document;
+      const wrappers = Array.from(targetRoot.querySelectorAll('.observatori-table-wrapper'));
+      if (!wrappers.length) return;
 
-          const parentContainer = wrapper.closest('.observatori-table-container');
-          const hint = parentContainer ? parentContainer.querySelector('.observatori-table-scroll-hint') : null;
+      const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
 
-          if (canScroll) {
-            wrapper.classList.toggle('has-scroll-left', wrapper.scrollLeft > 5);
-            wrapper.classList.toggle('has-scroll-right', wrapper.scrollLeft < maxScroll - 5);
-            wrapper.classList.toggle('is-scrolled', wrapper.scrollLeft > 5);
-            if (hint) {
-              hint.style.display = (window.innerWidth <= 768) ? 'inline-flex' : 'none';
-            }
-          } else {
-            wrapper.classList.remove('has-scroll-left', 'has-scroll-right', 'is-scrolled');
-            if (hint) {
-              hint.style.display = 'none';
-            }
-          }
-
-          const maxScrollY = wrapper.scrollHeight - wrapper.clientHeight;
-          if (maxScrollY > 4) {
-            wrapper.classList.toggle('is-scrolled-vertical', wrapper.scrollTop > 5);
-          } else {
-            wrapper.classList.remove('is-scrolled-vertical');
-          }
+      const readMetrics = (wrapper) => {
+        const scrollWidth = wrapper.scrollWidth;
+        const clientWidth = wrapper.clientWidth;
+        const scrollLeft = wrapper.scrollLeft;
+        const scrollHeight = wrapper.scrollHeight;
+        const clientHeight = wrapper.clientHeight;
+        const scrollTop = wrapper.scrollTop;
+        const parentContainer = typeof wrapper.closest === 'function'
+          ? wrapper.closest('.observatori-table-container')
+          : null;
+        const hint = parentContainer && typeof parentContainer.querySelector === 'function'
+          ? parentContainer.querySelector('.observatori-table-scroll-hint')
+          : null;
+        return {
+          wrapper,
+          hint,
+          maxScroll: scrollWidth - clientWidth,
+          scrollLeft,
+          maxScrollY: scrollHeight - clientHeight,
+          scrollTop
         };
+      };
 
-        if (wrapper._observatoriScrollHandler) {
-          wrapper.removeEventListener('scroll', wrapper._observatoriScrollHandler);
+      const applyMetrics = (m, mobile) => {
+        const canScroll = m.maxScroll > 4;
+        if (canScroll) {
+          m.wrapper.classList.toggle('has-scroll-left', m.scrollLeft > 5);
+          m.wrapper.classList.toggle('has-scroll-right', m.scrollLeft < m.maxScroll - 5);
+          m.wrapper.classList.toggle('is-scrolled', m.scrollLeft > 5);
+          if (m.hint) {
+            m.hint.style.display = mobile ? 'inline-flex' : 'none';
+          }
+        } else {
+          m.wrapper.classList.remove('has-scroll-left', 'has-scroll-right', 'is-scrolled');
+          if (m.hint) {
+            m.hint.style.display = 'none';
+          }
         }
-        wrapper._observatoriScrollHandler = updateScrollState;
-        wrapper.addEventListener('scroll', updateScrollState, { passive: true });
 
-        updateScrollState();
-      });
+        if (m.maxScrollY > 4) {
+          m.wrapper.classList.toggle('is-scrolled-vertical', m.scrollTop > 5);
+        } else {
+          m.wrapper.classList.remove('is-scrolled-vertical');
+        }
+      };
+
+      // Phase 1: Read all geometry metrics before any DOM write
+      const measurements = wrappers.map(readMetrics);
+
+      // Phase 2: Apply all classList and hint.style.display mutations
+      for (const m of measurements) {
+        applyMetrics(m, isMobile);
+        const updateScrollState = () => {
+          const mobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+          applyMetrics(readMetrics(m.wrapper), mobile);
+        };
+        if (m.wrapper._observatoriScrollHandler) {
+          m.wrapper.removeEventListener('scroll', m.wrapper._observatoriScrollHandler);
+        }
+        m.wrapper._observatoriScrollHandler = updateScrollState;
+        m.wrapper.addEventListener('scroll', updateScrollState, { passive: true });
+      }
     });
   }
 
