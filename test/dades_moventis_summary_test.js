@@ -385,6 +385,150 @@ async function flushMicrotasks(n = 10) {
     ok('initial arribo:scope dispatch deduplicates renderJournalismReport when scope is unchanged');
   }
 
+  // ── 5. renderDataHealth: all-unknown neutral summary, single HTML escaping, and fleetHtml ──
+  {
+    const { sandbox, elements } = createDadesEnv({ search: '?xarxa=mataro', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
+    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
+    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+
+    // Stub i18n so interpolation values (including special characters) appear in rendered output
+    sandbox.window.ArriboI18n = {
+      lang: 'ca',
+      t(key, vars) {
+        if (!vars) return key;
+        return `${key}:${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(',')}`;
+      }
+    };
+
+    // 5a. Null payload -> all items unknown -> dh-none neutral summary and no dh-cols-3
+    app.renderDataHealth(null);
+    const nullHtml = elements.get('data-health-grid').innerHTML;
+    assert.ok(nullHtml.includes('class="dh-summary dh-none"'), `expected dh-none neutral summary for null payload, got: ${nullHtml}`);
+    assert.ok(nullHtml.includes('dades.dhSummaryNone'), 'all-unknown summary uses dhSummaryNone');
+    assert.ok(!nullHtml.includes('dh-cols-3'), 'renderDataHealth never adds dh-cols-3');
+    assert.ok(nullHtml.includes('<div class="dh-fleet">'), 'renderDataHealth renders empty fleet block');
+    assert.ok(elements.get('data-health-timestamp').textContent.length > 0, 'renderDataHealth updates timestamp');
+
+    // 5b. Special characters in descriptions are escaped once (no double-escaping) + fleetHtml chips & tone
+    const specialMsg = '<img src=x> & "quote" \'single\'';
+    app.renderDataHealth({
+      upstreamCanary: { ok: false, error: specialMsg },
+      upstreamKnown: true,
+      lastError: null,
+      fleetAnomaly: { detected: true, message: specialMsg },
+      fleet: {
+        totalLiveGps: 2,
+        totalEstimated: 1,
+        totalScheduledBuses: 5,
+        complete: true,
+        lines: [
+          { lineCode: 'L1', available: true, liveGpsVehicles: 2, estimatedVehicles: 1, scheduledBuses: 5, notDrawn: { colocated: 2 } }
+        ]
+      },
+      scheduleDrift: { drift: false },
+      season: { seasonKnown: true, season: 'winter', seasonSource: 'calendar' },
+      seasonOutlook: { warning: specialMsg },
+      holidaysKnownForYear: true,
+      reportFreshness: [{ fresh: true }]
+    });
+    const fullHtml = elements.get('data-health-grid').innerHTML;
+    assert.ok(fullHtml.includes('class="dh-summary dh-bad"'), `expected dh-bad summary when canary fails, got: ${fullHtml}`);
+    assert.ok(!fullHtml.includes('dh-cols-3'), 'renderDataHealth omits dh-cols-3');
+    assert.ok(fullHtml.includes('&lt;img src=x&gt; &amp; &quot;quote&quot;'), 'special HTML characters are escaped');
+    assert.ok(!fullHtml.includes('&amp;lt;'), 'descriptions must not be double-escaped');
+    assert.ok(!fullHtml.includes('&amp;amp;'), 'ampersands must not be double-escaped');
+    assert.ok(!fullHtml.includes('<img src=x>'), 'raw HTML tags must not appear in descriptions');
+    assert.ok(fullHtml.includes('<div class="dh-fleet">') && fullHtml.includes('<div class="dh-lines">') && fullHtml.includes('L1'), 'fleetHtml renders fleet summary and line chips');
+    // Fleet has 2/5 GPS (< 70%) -> status-warning -> contributes to problem count (1 bad + 3 warn = 4)
+    assert.ok(fullHtml.includes('dades.dhSummaryWarnMany:n=4'), `fleet warning tone should count in summary problems, got: ${fullHtml}`);
+
+    // 5c. Mixed ok + unknown items appends dhSummaryUnknown
+    app.renderDataHealth({
+      upstreamCanary: { ok: true, checkedAt: Date.now() },
+      upstreamKnown: true,
+      lastError: null,
+      fleetAnomaly: { detected: false },
+      fleet: null,
+      scheduleDrift: { drift: false },
+      season: { seasonKnown: true, season: 'winter', seasonSource: 'calendar' },
+      seasonOutlook: {},
+      holidaysKnownForYear: true,
+      reportFreshness: [{ fresh: true }]
+    });
+    const mixedHtml = elements.get('data-health-grid').innerHTML;
+    assert.ok(mixedHtml.includes('class="dh-summary dh-ok"'), 'mixed ok+unknown summary stays dh-ok');
+    assert.ok(mixedHtml.includes('dades.dhSummaryUnknown:n=1'), 'mixed ok+unknown appends unknown count');
+    ok('renderDataHealth handles all-unknown neutral summary, single HTML escaping, fleetHtml, and mixed unknown counts');
+  }
+
+  // ── 6. renderRailHealth: dh-cols-3 toggling, escaping, and tone summary ──
+  {
+    const { sandbox, elements } = createDadesEnv({ search: '?xarxa=rodalies', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
+    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
+    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+    app.currentHours = 24;
+    sandbox.window.ArriboI18n = {
+      lang: 'ca',
+      t(key, vars) {
+        if (!vars) return key;
+        return `${key}:${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(',')}`;
+      }
+    };
+
+    // 6a. 6 items (feed + fresh + trains + dropped + cancelled + tier) -> dh-cols-3 enabled
+    app.renderRailHealth({
+      feed: { fetchAgeSec: 30, vehiclesNow: 12, implausibleDropped: 0 },
+      staleAfterSec: 180,
+      agencyStats: { cancelled: 2 },
+      tier: 'measured',
+      method: 'gtfs_rt'
+    });
+    const sixItemHtml = elements.get('data-health-grid').innerHTML;
+    assert.ok(sixItemHtml.includes('class="dh-list dh-cols-3"'), `6 items should enable dh-cols-3, got: ${sixItemHtml}`);
+    assert.ok(sixItemHtml.includes('class="dh-summary dh-ok"'), 'all healthy rail checks produce dh-ok');
+
+    // 6b. 5 items (without cancelled) -> dh-cols-3 omitted; error description escaped once
+    app.renderRailHealth({
+      feed: { vehiclesError: '<script>&"err"', fetchAgeSec: 250, vehiclesNow: 0, implausibleDropped: 1 },
+      staleAfterSec: 180,
+      agencyStats: {},
+      tier: 'measured',
+      method: 'gtfs_rt'
+    });
+    const fiveItemHtml = elements.get('data-health-grid').innerHTML;
+    assert.ok(fiveItemHtml.includes('class="dh-list"') && !fiveItemHtml.includes('dh-cols-3'), `5 items should not enable dh-cols-3, got: ${fiveItemHtml}`);
+    assert.ok(fiveItemHtml.includes('class="dh-summary dh-bad"'), 'feed error produces dh-bad summary');
+    assert.ok(fiveItemHtml.includes('&lt;script&gt;&amp;&quot;err&quot;'), 'rail feed error is HTML-escaped');
+    assert.ok(!fiveItemHtml.includes('&amp;lt;'), 'rail feed error is not double-escaped');
+    ok('renderRailHealth toggles dh-cols-3 by item count and escapes descriptions once');
+  }
+
+  // ── 7. buildHealthItem & renderHealthPanel edge cases: tone fallback and missing DOM nodes ──
+  {
+    const { sandbox, elements } = createDadesEnv({ search: '?xarxa=mataro', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
+    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
+    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+
+    const unknownItem = app.buildHealthItem('T<1>', 'status-unknown', 'B&2', 'D"3"');
+    assert.equal(unknownItem.tone, 'none', 'unknown badgeClass falls back to tone none');
+    assert.ok(unknownItem.html.includes('class="data-health-item dh-none"'), 'unknown badgeClass uses dh-none class');
+    assert.ok(unknownItem.html.includes('T&lt;1&gt;') && unknownItem.html.includes('B&amp;2') && unknownItem.html.includes('D&quot;3&quot;'), 'buildHealthItem escapes title, badgeText, and description');
+
+    // Missing #data-health-timestamp does not throw and still renders #data-health-grid
+    elements.delete('data-health-timestamp');
+    app.renderHealthPanel([unknownItem], { includeUnknownSummary: true });
+    assert.ok(elements.get('data-health-grid').innerHTML.includes('class="dh-summary dh-none"'), 'renderHealthPanel succeeds without #data-health-timestamp');
+
+    // Missing #data-health-grid returns early without throwing or touching timestamp
+    elements.delete('data-health-grid');
+    const tsEl = makeEl('data-health-timestamp');
+    tsEl.textContent = 'unchanged';
+    elements.set('data-health-timestamp', tsEl);
+    app.renderHealthPanel([unknownItem], { includeUnknownSummary: true });
+    assert.equal(tsEl.textContent, 'unchanged', 'renderHealthPanel returns early without updating timestamp when #data-health-grid is absent');
+    ok('buildHealthItem tone fallback and renderHealthPanel missing-DOM edge cases pass');
+  }
+
   console.log('🎉 ALL DADES MOVENTIS SUMMARY & SHARED FETCH TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);
