@@ -18,6 +18,18 @@ for (const file of ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md', 'UI_
   for (const match of text.matchAll(/\bnode (scripts\/[\w.-]+\.js)/g)) {
     if (!fs.existsSync(path.join(root, match[1]))) fail(file, `Missing script: ${match[1]}`);
   }
+  for (const match of text.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
+    const raw = match[1].replace(/(?::L?\d.*|#.*)$/, '');
+    if (/[*?]/.test(raw)) continue;
+    const brace = /^([^{]*)\{([^{}]+)\}(.*)$/.exec(raw);
+    const candidates = brace
+      ? brace[2].split(',').map(part => `${brace[1]}${part}${brace[3]}`)
+      : [raw];
+    for (const relPath of candidates) {
+      if (/[{}]/.test(relPath)) continue;
+      if (!fs.existsSync(path.join(root, relPath))) fail(file, `Missing frontend path: ${relPath}`);
+    }
+  }
 }
 console.log(`Documentation check: ${failures} errors`);
 process.exitCode = failures ? 1 : 0;
