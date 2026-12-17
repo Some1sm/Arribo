@@ -344,3 +344,223 @@ func TestMovErrTextNilGuards(t *testing.T) {
 		t.Fatalf("movErrText(plain) = %q, want %q", got, "plain error")
 	}
 }
+
+func TestGencatDSTAnchorAndDelayObservation(t *testing.T) {
+	// Verify gtfsServiceDayRefDate on spring-forward, fall-back, and normal days.
+	refCases := []struct {
+		name string
+		y    int
+		m    time.Month
+		d    int
+		want time.Time
+	}{
+		{"spring-forward", 2026, time.March, 29, time.Date(2026, 3, 28, 22, 0, 0, 0, time.UTC)},
+		{"fall-back", 2026, time.October, 25, time.Date(2026, 10, 24, 23, 0, 0, 0, time.UTC)},
+		{"normal-summer", 2026, time.June, 14, time.Date(2026, 6, 13, 22, 0, 0, 0, time.UTC)},
+	}
+	for _, tc := range refCases {
+		if got := gtfsServiceDayRefDate(tc.y, tc.m, tc.d); !got.Equal(tc.want) {
+			t.Errorf("gtfsServiceDayRefDate(%s) = %v, want %v", tc.name, got.UTC(), tc.want)
+		}
+	}
+
+	g := &gcData{
+		Lines: []gcLine{{Code: "C-10", Directions: []gcDir{{
+			DirectionID: 0,
+			Stops:       []gcStop{{ID: "S1"}, {ID: "S2"}},
+			Patterns:    []gcPattern{{Stops: []int{0, 1}}},
+			Trips: []gcTrip{
+				{Service: "ALL", Pattern: 0, Times: []string{"08:30:45", "09:00:00"}},
+				{Service: "ALL", Pattern: 0, Times: []string{"09:15:00", "09:45:00"}},
+				{Service: "ALL", Pattern: 0, Times: []string{"10:00:00", "10:30:00"}},
+				{Service: "ALL", Pattern: 0, Times: []string{"25:15:30", "25:45:00"}},
+				{Service: "ALL", Pattern: 0, Times: []string{"26:30:00", "27:00:00"}},
+			},
+		}}}},
+		Services: map[string]gcService{
+			"ALL": {Days: [7]int{1, 1, 1, 1, 1, 1, 1}, Start: "20260101", End: "20261231"},
+		},
+	}
+	g.Crosswalk.LineIds = map[string]int{"C-10": 53}
+	g.Crosswalk.Stops = map[string]struct {
+		Gtfs string `json:"gtfs"`
+		Code string `json:"code"`
+	}{
+		"7001": {Gtfs: "S1"},
+		"7002": {Gtfs: "S2"},
+	}
+	g.index()
+
+	dayCases := []struct {
+		name string
+		y    int
+		m    time.Month
+		d    int
+	}{
+		{"spring-forward 2026-03-29", 2026, time.March, 29},
+		{"fall-back 2026-10-25", 2026, time.October, 25},
+		{"normal control 2026-06-14", 2026, time.June, 14},
+	}
+	for _, tc := range dayCases {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(tc.y, tc.m, tc.d, 8, 25, 0, 0, madrid)
+			wantNext := time.Date(tc.y, tc.m, tc.d, 8, 30, 45, 0, madrid)
+			gotNext, ok := g.nextDeparture(53, 7001, now)
+			if !ok || !gotNext.Equal(wantNext) {
+				t.Fatalf("nextDeparture = (%v, %v), want (%v, true)", gotNext.In(madrid), ok, wantNext)
+			}
+
+			// upcomingDeparturesForDir truncates st.sec to whole minutes.
+			deps := g.upcomingDeparturesForDir(53, 7001, 0, now, 120*time.Minute)
+			wantDeps := []time.Time{
+				time.Date(tc.y, tc.m, tc.d, 8, 30, 0, 0, madrid),
+				time.Date(tc.y, tc.m, tc.d, 9, 15, 0, 0, madrid),
+				time.Date(tc.y, tc.m, tc.d, 10, 0, 0, 0, madrid),
+			}
+			if len(deps) != len(wantDeps) {
+				t.Fatalf("upcomingDeparturesForDir len=%d (%v), want %d (%v)", len(deps), deps, len(wantDeps), wantDeps)
+			}
+			for i, w := range wantDeps {
+				if !deps[i].Equal(w) {
+					t.Errorf("upcomingDeparturesForDir[%d] = %v, want %v", i, deps[i].In(madrid), w)
+				}
+			}
+
+			// nearestDepartureForDir matches the 09:15 trip (not a +/-60m shifted neighbor).
+			expected := time.Date(tc.y, tc.m, tc.d, 9, 17, 0, 0, madrid)
+			wantSched := time.Date(tc.y, tc.m, tc.d, 9, 15, 0, 0, madrid)
+			matched, ok := g.nearestDepartureForDir(53, 7001, 0, expected, movDelayMaxEarly, movDelayMaxLate)
+			if !ok || !matched.Equal(wantSched) {
+				t.Fatalf("nearestDepartureForDir = (%v, %v), want (%v, true)", matched.In(madrid), ok, wantSched)
+			}
+
+			// observeDir records +120s against 09:15 (no phantom delay from adjacent trips).
+			tr := newMovDelayTracker(t.TempDir())
+			at := time.Date(tc.y, tc.m, tc.d, 9, 12, 0, 0, madrid)
+			tr.observeDir(53, "C-10", 7001, 0, []float64{300}, nil, at, g)
+			key := [3]int64{53, 7001, wantSched.Unix()}
+			obs, ok := tr.byKey[key]
+			if !ok {
+				t.Fatalf("observeDir did not record observation for %v; got keys=%v", wantSched, tr.byKey)
+			}
+			if obs.Source != "gencat_gtfs" || obs.DelaySec != 120 {
+				t.Fatalf("observeDir recorded Source=%q DelaySec=%d, want gencat_gtfs / 120", obs.Source, obs.DelaySec)
+			}
+		})
+	}
+
+	// Post-midnight (>= 24:00:00) service trips across DST transitions.
+	nightCases := []struct {
+		name         string
+		queryUTC     time.Time
+		wantNextUTC  time.Time
+		wantTruncUTC time.Time
+		expectedUTC  time.Time
+		wantDelaySec int
+	}{
+		{
+			// Service day 2026-03-28 (ref 2026-03-27T23:00:00Z): 26:30:00 -> 2026-03-29T01:30:00Z (03:30 CEST).
+			name:         "spring-forward eve 26:30",
+			queryUTC:     time.Date(2026, 3, 29, 1, 25, 0, 0, time.UTC),
+			wantNextUTC:  time.Date(2026, 3, 29, 1, 30, 0, 0, time.UTC),
+			wantTruncUTC: time.Date(2026, 3, 29, 1, 30, 0, 0, time.UTC),
+			expectedUTC:  time.Date(2026, 3, 29, 1, 32, 0, 0, time.UTC),
+			wantDelaySec: 120,
+		},
+		{
+			// Service day 2026-03-29 (ref 2026-03-28T22:00:00Z): 25:15:30 -> 2026-03-29T23:15:30Z (2026-03-30 01:15:30 CEST).
+			name:         "spring-forward day 25:15:30",
+			queryUTC:     time.Date(2026, 3, 29, 23, 10, 0, 0, time.UTC),
+			wantNextUTC:  time.Date(2026, 3, 29, 23, 15, 30, 0, time.UTC),
+			wantTruncUTC: time.Date(2026, 3, 29, 23, 15, 0, 0, time.UTC),
+			expectedUTC:  time.Date(2026, 3, 29, 23, 18, 0, 0, time.UTC),
+			wantDelaySec: 180,
+		},
+		{
+			// Service day 2026-10-24 (ref 2026-10-23T22:00:00Z): 26:30:00 -> 2026-10-25T00:30:00Z (first 02:30 CEST).
+			name:         "fall-back eve 26:30",
+			queryUTC:     time.Date(2026, 10, 25, 0, 25, 0, 0, time.UTC),
+			wantNextUTC:  time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC),
+			wantTruncUTC: time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC),
+			expectedUTC:  time.Date(2026, 10, 25, 0, 31, 0, 0, time.UTC),
+			wantDelaySec: 60,
+		},
+		{
+			// Service day 2026-10-25 (ref 2026-10-24T23:00:00Z): 25:15:30 -> 2026-10-26T00:15:30Z (2026-10-26 01:15:30 CET).
+			name:         "fall-back day 25:15:30",
+			queryUTC:     time.Date(2026, 10, 26, 0, 10, 0, 0, time.UTC),
+			wantNextUTC:  time.Date(2026, 10, 26, 0, 15, 30, 0, time.UTC),
+			wantTruncUTC: time.Date(2026, 10, 26, 0, 15, 0, 0, time.UTC),
+			expectedUTC:  time.Date(2026, 10, 26, 0, 17, 0, 0, time.UTC),
+			wantDelaySec: 120,
+		},
+	}
+	for _, tc := range nightCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotNext, ok := g.nextDeparture(53, 7001, tc.queryUTC)
+			if !ok || !gotNext.Equal(tc.wantNextUTC) {
+				t.Fatalf("nextDeparture = (%v, %v), want (%v, true)", gotNext.UTC(), ok, tc.wantNextUTC)
+			}
+			deps := g.upcomingDeparturesForDir(53, 7001, 0, tc.queryUTC, 30*time.Minute)
+			if len(deps) != 1 || !deps[0].Equal(tc.wantTruncUTC) {
+				t.Fatalf("upcomingDeparturesForDir = %v, want [%v]", deps, tc.wantTruncUTC)
+			}
+			matched, ok := g.nearestDepartureForDir(53, 7001, 0, tc.expectedUTC, movDelayMaxEarly, movDelayMaxLate)
+			if !ok || !matched.Equal(tc.wantTruncUTC) {
+				t.Fatalf("nearestDepartureForDir = (%v, %v), want (%v, true)", matched.UTC(), ok, tc.wantTruncUTC)
+			}
+			tr := newMovDelayTracker(t.TempDir())
+			tr.observeDir(53, "C-10", 7001, 0, []float64{120}, nil, tc.expectedUTC.Add(-2*time.Minute), g)
+			obs, ok := tr.byKey[[3]int64{53, 7001, tc.wantTruncUTC.Unix()}]
+			if !ok || obs.DelaySec != tc.wantDelaySec {
+				t.Fatalf("observeDir = (%+v, %v), want DelaySec=%d", obs, ok, tc.wantDelaySec)
+			}
+		})
+	}
+}
+
+func TestGencatBundledC10DSTTransitions(t *testing.T) {
+	g := loadTestGencat(t)
+	// Hospital de Mataró (7340) Dir 0 Sunday C-10 departures: 08:15, 11:15, ...
+	sundays := []struct {
+		name string
+		y    int
+		m    time.Month
+		d    int
+	}{
+		{"spring-forward Sunday 2026-03-29", 2026, time.March, 29},
+		{"fall-back Sunday 2026-10-25", 2026, time.October, 25},
+		{"normal Sunday 2026-06-14", 2026, time.June, 14},
+	}
+	for _, tc := range sundays {
+		t.Run(tc.name, func(t *testing.T) {
+			morning := time.Date(tc.y, tc.m, tc.d, 8, 0, 0, 0, madrid)
+			wantNext0815 := time.Date(tc.y, tc.m, tc.d, 8, 15, 34, 0, madrid)
+			want0815 := time.Date(tc.y, tc.m, tc.d, 8, 15, 0, 0, madrid)
+			want1115 := time.Date(tc.y, tc.m, tc.d, 11, 15, 0, 0, madrid)
+
+			next, ok := g.nextDeparture(53, 7340, morning)
+			if !ok || !next.Equal(wantNext0815) {
+				t.Fatalf("nextDeparture = (%v, %v), want (%v, true)", next.In(madrid), ok, wantNext0815)
+			}
+
+			deps := g.upcomingDeparturesForDir(53, 7340, 0, morning, 240*time.Minute)
+			if len(deps) != 2 || !deps[0].Equal(want0815) || !deps[1].Equal(want1115) {
+				t.Fatalf("upcomingDeparturesForDir = %v, want [%v, %v]", deps, want0815, want1115)
+			}
+
+			expected := time.Date(tc.y, tc.m, tc.d, 8, 17, 0, 0, madrid)
+			matched, ok := g.nearestDepartureForDir(53, 7340, 0, expected, movDelayMaxEarly, movDelayMaxLate)
+			if !ok || !matched.Equal(want0815) {
+				t.Fatalf("nearestDepartureForDir = (%v, %v), want (%v, true)", matched.In(madrid), ok, want0815)
+			}
+
+			tr := newMovDelayTracker(t.TempDir())
+			tr.observeDir(53, "C-10", 7340, 0, []float64{300}, nil, time.Date(tc.y, tc.m, tc.d, 8, 12, 0, 0, madrid), g)
+			obs, ok := tr.byKey[[3]int64{53, 7340, want0815.Unix()}]
+			if !ok || obs.Source != "gencat_gtfs" || obs.DelaySec != 120 {
+				t.Fatalf("observeDir = (%+v, %v), want gencat_gtfs DelaySec=120", obs, ok)
+			}
+		})
+	}
+}

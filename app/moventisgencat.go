@@ -533,11 +533,12 @@ func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bo
 			continue
 		}
 		y, m, dd := d.Date()
+		base := gtfsServiceDayRefDate(y, m, dd)
 		for _, st := range sts {
 			if !st.runsOn(g, date) {
 				continue
 			}
-			t := time.UnixMilli(localTimeToUtcDate(y, int(m)-1, dd, 0, 0, 0)).Add(time.Duration(st.sec) * time.Second)
+			t := base.Add(time.Duration(st.sec) * time.Second)
 			if t.Before(now) {
 				continue
 			}
@@ -571,12 +572,12 @@ func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Ti
 			continue
 		}
 		y, m, dd := d.Date()
-		base := localTimeToUtcDate(y, int(m)-1, dd, 0, 0, 0)
+		base := gtfsServiceDayRefDate(y, m, dd)
 		for _, st := range sts {
 			if !st.runsOn(g, date) {
 				continue
 			}
-			t := time.UnixMilli(base).Add(time.Duration((st.sec/60)*60) * time.Second)
+			t := base.Add(time.Duration((st.sec/60)*60) * time.Second)
 			if t.Before(lo) || t.After(hi) {
 				continue
 			}
@@ -618,12 +619,12 @@ func (g *gcData) nearestDepartureForDir(lineID, stopID, dirID int, expected time
 			continue
 		}
 		y, m, dd := d.Date()
-		baseMs := localTimeToUtcDate(y, int(m)-1, dd, 0, 0, 0)
+		base := gtfsServiceDayRefDate(y, m, dd)
 		for _, st := range sts {
 			if !st.runsOn(g, date) {
 				continue
 			}
-			sched := time.UnixMilli(baseMs).Add(time.Duration((st.sec/60)*60) * time.Second)
+			sched := base.Add(time.Duration((st.sec/60)*60) * time.Second)
 			delay := expected.Sub(sched)
 			if delay < -maxEarly || delay > maxLate {
 				continue
