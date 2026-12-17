@@ -222,9 +222,8 @@ async function flushMicrotasks(n = 10) {
     };
 
     const { sandbox, windowObj, documentObj } = createDadesEnv({ search: '?h=168', fetchImpl, loadUtils: true });
-    // Execute deferred scripts in exact public/dades.html order: utils -> observatori -> operators
+    // Execute deferred scripts in exact public/dades.html order: utils -> observatori (core + operators + boot)
     fl.loadObservatori(sandbox, { includeBoot: true });
-    fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
     // Now fire DOMContentLoaded (which triggers utils.js #footer-sources and observatori.js init)
     documentObj.dispatchEvent({ type: 'DOMContentLoaded' });
     windowObj.dispatchEvent({ type: 'DOMContentLoaded' });

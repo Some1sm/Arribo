@@ -22,48 +22,14 @@ const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
 assert.ok(swVer, 'public/sw.js must define VERSION');
 assert.ok(swCacheName, 'public/sw.js must define CACHE_NAME');
 
-const EXPECTED_HOME_SHELL = [
-  '/index.html',
-  '/manifest.webmanifest',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  `/css/base.css?v=${swVer}`,
-  ...[
-    ...fl.SHARED_UTILS_FILES,
-    fl.I18N_LOCALE_FILE('ca'),
-    fl.I18N_ENGINE_FILE,
-    fl.STORAGE_FILE,
-    fl.REQUESTS_FILE,
-    fl.PWA_FILE,
-    fl.STOP_FEATURES_FILE,
-    fl.JOURNEYS_FILE,
-    fl.JOURNEY_CONTROLS_FILE,
-    ...fl.MAP_FILES,
-    ...fl.NETWORK_MAP_FILES,
-    ...fl.MAIN_APP_CORE_FILES,
-    fl.MAIN_APP_BOOT_FILE
-  ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
-];
+const EXPECTED_SHELL_ASSETS = fl.getPrecacheAssets(swVer);
 
 const FORBIDDEN_PRECACHE = [
   '/',
   '/plan',
-  '/plan.html',
   '/dades',
-  '/dades.html',
   '/fonts',
-  '/fonts.html',
   '/sobre',
-  '/sobre.html',
-  `/css/plan.css?v=${swVer}`,
-  `/css/dades.css?v=${swVer}`,
-  ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-  `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-  `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/js/i18n/es.js?v=${swVer}`,
   `/js/i18n/en.js?v=${swVer}`
 ];
@@ -328,26 +294,28 @@ async function flushMicrotasks() {
 async function run() {
   console.log('🧪 Testing PWA precache atomicity and lifecycle hardening...');
 
-  // 1. Cold offline boot of / immediately after install
+  // 1. Cold offline boot of all 5 shells immediately after install
   {
     const sw = createSwHarness();
     await sw.install();
     const shell = sw.cacheStore.get(swCacheName);
     assert.ok(shell, `Expected shell cache ${swCacheName} after install`);
-    assert.equal(shell.size, EXPECTED_HOME_SHELL.length, `Expected ${EXPECTED_HOME_SHELL.length} precached home assets`);
+    assert.deepEqual([...shell.keys()], EXPECTED_SHELL_ASSETS, 'STATIC_SHELL_ASSETS must match canonical shell manifest in exact order');
     for (const forbidden of FORBIDDEN_PRECACHE) {
-      assert.ok(!shell.has(forbidden), `Secondary asset must not be precached: ${forbidden}`);
+      assert.ok(!shell.has(forbidden), `Uncanonical route or non-default locale must not be precached: ${forbidden}`);
     }
 
     sw.setOnline(false);
-    const navRes = await sw.swFetch('/', 'navigate');
-    assert.equal(navRes.status, 200, 'Offline navigation to / must return 200 immediately after install');
-    for (const asset of EXPECTED_HOME_SHELL) {
+    for (const route of ['/', '/plan', '/dades', '/fonts', '/sobre']) {
+      const navRes = await sw.swFetch(route, 'navigate');
+      assert.equal(navRes.status, 200, `Offline navigation to ${route} must return 200 immediately after install`);
+    }
+    for (const asset of EXPECTED_SHELL_ASSETS) {
       const res = await sw.swFetch(asset);
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);
     }
-    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and icons`);
+    console.log(`  ✓ cold offline boot of all 5 shells returns HTTP 200 for all ${EXPECTED_SHELL_ASSETS.length} shell assets and icons`);
   }
 
   // 2. Atomic install rejects on any single failed asset and preserves previous cache

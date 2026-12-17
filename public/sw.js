@@ -1,16 +1,22 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v229';
+const CACHE_NAME = 'arribo-mataro-cache-v230';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.229';
+const VERSION = '9.4.230';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
 const STATIC_SHELL_ASSETS = [
   '/index.html',
+  '/plan.html',
+  '/dades.html',
+  '/fonts.html',
+  '/sobre.html',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   `/css/base.css?v=${VERSION}`,
+  `/css/plan.css?v=${VERSION}`,
+  `/css/dades.css?v=${VERSION}`,
   ...[
     'shared/formatters',
     'shared/fetchCache',
@@ -51,7 +57,31 @@ const STATIC_SHELL_ASSETS = [
     'screens/main/network-controls',
     'screens/main/network-lifecycle',
     'screens/main/network-filters',
-    'screens/main/main-boot'
+    'screens/main/main-boot',
+    'screens/planner/planner-core',
+    'screens/planner/planner-bindings',
+    'screens/planner/planner-form',
+    'screens/planner/planner-results',
+    'screens/planner/planner-polling',
+    'screens/planner/planner-guide',
+    'screens/planner/planner-boot',
+    'screens/observatori/obs-core',
+    'screens/observatori/obs-health',
+    'screens/observatori/obs-gps-gaps',
+    'screens/observatori/obs-gps-gaps-render',
+    'screens/observatori/obs-adapters',
+    'screens/observatori/obs-report',
+    'screens/observatori/obs-report-render',
+    'screens/observatori/obs-heatmap',
+    'screens/observatori/obs-termometre',
+    'screens/observatori/obs-incidents',
+    'screens/observatori/obs-incidents-export',
+    'screens/observatori/obs-drilldown',
+    'screens/observatori/obs-monthly',
+    'screens/observatori/operators',
+    'screens/observatori/obs-boot',
+    'screens/sources/sources',
+    'screens/about/about'
   ].map(name => `/js/${name}.js?v=${VERSION}`)
 ];
 

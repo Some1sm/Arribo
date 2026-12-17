@@ -1177,13 +1177,77 @@ async function run() {
 
     const shellCacheName = [...cacheStore.keys()][0];
     const precached = [...cacheStore.get(shellCacheName).keys()];
-    const expectedHomeShell = [
-      '/index.html',
-      '/manifest.webmanifest',
-      '/icons/icon-192.png',
-      '/icons/icon-512.png',
-      `/css/base.css?v=${swVer}`,
-      ...[
+
+    // Parse local <link rel="stylesheet" href="..."> and <script defer src="..."> tags
+    // from all 5 HTML shells, excluding external CDN links (e.g. unpkg.com, Google Fonts).
+    function parseLocalHtmlAssets(htmlSource, fileLabel) {
+      const css = [];
+      for (const match of htmlSource.matchAll(/<link\b([^>]*)>/gi)) {
+        const attrs = match[1];
+        const relMatch = attrs.match(/\brel\s*=\s*["']([^"']+)["']/i);
+        const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+        if (!relMatch || relMatch[1].toLowerCase() !== 'stylesheet' || !hrefMatch) continue;
+        const href = hrefMatch[1];
+        if (!href.startsWith('/')) continue;
+        css.push(href);
+      }
+
+      const deferredJs = [];
+      const allLocalJs = [];
+      for (const match of htmlSource.matchAll(/<script\b([^>]*)>/gi)) {
+        const attrs = match[1];
+        const srcMatch = attrs.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+        if (!srcMatch) continue;
+        const src = srcMatch[1];
+        if (!src.startsWith('/')) continue;
+        allLocalJs.push(src);
+        if (/\bdefer(?=\s|$|=)/i.test(attrs)) {
+          deferredJs.push(src);
+        }
+      }
+      assert.deepEqual(deferredJs, allLocalJs, `${fileLabel}: every local <script src> must carry defer`);
+      return { css, js: deferredJs };
+    }
+
+    const htmlParsedCss = [];
+    const htmlParsedJs = [];
+    const htmlRoutes = [];
+    const seenCss = new Set();
+    const seenJs = new Set();
+
+    for (const [htmlFile, manifestEntry] of Object.entries(fl.SHELL_MANIFESTS)) {
+      const parsed = parseLocalHtmlAssets(fl.read(htmlFile), htmlFile);
+      const expectedCss = manifestEntry.css.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`);
+      const expectedJs = manifestEntry.js.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`);
+      assert.deepEqual(parsed.css, expectedCss, `${htmlFile} local stylesheets must match frontend_manifest in exact order`);
+      assert.deepEqual(parsed.js, expectedJs, `${htmlFile} local <script defer src> tags must match frontend_manifest in exact order`);
+
+      htmlRoutes.push(manifestEntry.route);
+      for (const href of parsed.css) {
+        if (!seenCss.has(href)) {
+          seenCss.add(href);
+          htmlParsedCss.push(href);
+        }
+      }
+      for (const src of parsed.js) {
+        if (!seenJs.has(src)) {
+          seenJs.add(src);
+          htmlParsedJs.push(src);
+        }
+      }
+    }
+
+    // Verify frontendLoader.cjs screen arrays match parsed HTML tails in exact order
+    const toRel = url => `public${url.replace(/\?.*$/, '')}`;
+    const indexParsedJs = parseLocalHtmlAssets(fl.read('public/index.html'), 'public/index.html').js.map(toRel);
+    const planParsedJs = parseLocalHtmlAssets(fl.read('public/plan.html'), 'public/plan.html').js.map(toRel);
+    const dadesParsedJs = parseLocalHtmlAssets(fl.read('public/dades.html'), 'public/dades.html').js.map(toRel);
+    const fontsParsedJs = parseLocalHtmlAssets(fl.read('public/fonts.html'), 'public/fonts.html').js.map(toRel);
+    const sobreParsedJs = parseLocalHtmlAssets(fl.read('public/sobre.html'), 'public/sobre.html').js.map(toRel);
+
+    assert.deepEqual(
+      indexParsedJs,
+      [
         ...fl.SHARED_UTILS_FILES,
         fl.I18N_LOCALE_FILE('ca'),
         fl.I18N_ENGINE_FILE,
@@ -1197,32 +1261,83 @@ async function run() {
         ...fl.NETWORK_MAP_FILES,
         ...fl.MAIN_APP_CORE_FILES,
         fl.MAIN_APP_BOOT_FILE
-      ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
+      ],
+      'public/index.html scripts must match frontendLoader.cjs in exact order'
+    );
+    assert.deepEqual(
+      planParsedJs,
+      [
+        ...fl.SHARED_UTILS_FILES,
+        fl.I18N_LOCALE_FILE('ca'),
+        fl.I18N_ENGINE_FILE,
+        fl.STORAGE_FILE,
+        fl.REQUESTS_FILE,
+        fl.PWA_FILE,
+        fl.STOP_FEATURES_FILE,
+        fl.JOURNEYS_FILE,
+        fl.JOURNEY_CONTROLS_FILE,
+        ...fl.MAP_FILES,
+        ...fl.PLANNER_CORE_FILES,
+        fl.PLANNER_BOOT_FILE
+      ],
+      'public/plan.html scripts must match frontendLoader.cjs in exact order'
+    );
+    assert.deepEqual(
+      dadesParsedJs,
+      [
+        ...fl.SHARED_UTILS_FILES,
+        fl.I18N_LOCALE_FILE('ca'),
+        fl.I18N_ENGINE_FILE,
+        fl.STORAGE_FILE,
+        fl.PWA_FILE,
+        ...fl.OBSERVATORI_CORE_FILES,
+        fl.OPERATORS_FILE,
+        fl.OBSERVATORI_BOOT_FILE
+      ],
+      'public/dades.html scripts must match frontendLoader.cjs in exact order'
+    );
+    assert.deepEqual(
+      fontsParsedJs,
+      [
+        ...fl.SHARED_UTILS_FILES,
+        fl.I18N_LOCALE_FILE('ca'),
+        fl.I18N_ENGINE_FILE,
+        fl.STORAGE_FILE,
+        fl.PWA_FILE,
+        fl.SOURCES_FILE
+      ],
+      'public/fonts.html scripts must match frontendLoader.cjs in exact order'
+    );
+    assert.deepEqual(
+      sobreParsedJs,
+      [
+        ...fl.SHARED_UTILS_FILES,
+        fl.I18N_LOCALE_FILE('ca'),
+        fl.I18N_ENGINE_FILE,
+        fl.STORAGE_FILE,
+        fl.PWA_FILE,
+        fl.ABOUT_FILE
+      ],
+      'public/sobre.html scripts must match frontendLoader.cjs in exact order'
+    );
+
+    const expectedFromHtml = [
+      ...htmlRoutes,
+      ...fl.PWA_SHELL_ASSETS,
+      ...htmlParsedCss,
+      ...htmlParsedJs
     ];
-    assert.equal(precached.length, expectedHomeShell.length, `Expected ${expectedHomeShell.length} home shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
-    for (const asset of expectedHomeShell) {
-      assert.ok(precached.includes(asset), `STATIC_SHELL_ASSETS must precache ${asset}`);
-    }
+    const expectedFromManifest = fl.getPrecacheAssets(swVer);
+    assert.deepEqual(expectedFromHtml, expectedFromManifest, 'HTML-derived precache list must match frontend_manifest.getPrecacheAssets');
+    assert.deepEqual(precached, expectedFromHtml, 'STATIC_SHELL_ASSETS in public/sw.js must match all 5 HTML shells in exact order');
+
     const forbiddenAssets = [
       '/',
       '/plan',
-      '/plan.html',
       '/dades',
-      '/dades.html',
       '/observatori',
       '/fonts',
-      '/fonts.html',
       '/sobre',
-      '/sobre.html',
-      ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-      `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-      `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/css/plan.css?v=${swVer}`,
-      `/css/dades.css?v=${swVer}`,
       `/js/i18n/es.js?v=${swVer}`,
       `/js/i18n/en.js?v=${swVer}`
     ];

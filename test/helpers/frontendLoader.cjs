@@ -11,94 +11,35 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { bundleCss } = require('../../scripts/lib/css_bundle');
+const manifest = require('../../scripts/lib/frontend_manifest');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
-const SHARED_UTILS_FILES = [
-  'public/js/shared/formatters.js',
-  'public/js/shared/fetchCache.js',
-  'public/js/shared/theme.js',
-  'public/js/shared/clipboard.js',
-  'public/js/shared/statusViews.js',
-  'public/js/shared/a11y.js',
-  'public/js/shared/combobox.js',
-  'public/js/shared/utils.js'
-];
-
-const MAP_FILES = [
-  'public/js/features/map/map-helpers.js',
-  'public/js/features/map/map-core.js',
-  'public/js/features/map/map-stops.js',
-  'public/js/features/map/map-vehicles.js'
-];
-
-const NETWORK_MAP_FILES = [
-  'public/js/features/map/network-core.js',
-  'public/js/features/map/network-routes.js',
-  'public/js/features/map/network-vehicles.js'
-];
-
-const OBSERVATORI_CORE_FILES = [
-  'public/js/screens/observatori/obs-core.js',
-  'public/js/screens/observatori/obs-health.js',
-  'public/js/screens/observatori/obs-gps-gaps.js',
-  'public/js/screens/observatori/obs-gps-gaps-render.js',
-  'public/js/screens/observatori/obs-adapters.js',
-  'public/js/screens/observatori/obs-report.js',
-  'public/js/screens/observatori/obs-report-render.js',
-  'public/js/screens/observatori/obs-heatmap.js',
-  'public/js/screens/observatori/obs-termometre.js',
-  'public/js/screens/observatori/obs-incidents.js',
-  'public/js/screens/observatori/obs-incidents-export.js',
-  'public/js/screens/observatori/obs-drilldown.js',
-  'public/js/screens/observatori/obs-monthly.js'
-];
-
-const OBSERVATORI_BOOT_FILE = 'public/js/screens/observatori/obs-boot.js';
-
-const PLANNER_CORE_FILES = [
-  'public/js/screens/planner/planner-core.js',
-  'public/js/screens/planner/planner-bindings.js',
-  'public/js/screens/planner/planner-form.js',
-  'public/js/screens/planner/planner-guide.js',
-  'public/js/screens/planner/planner-polling.js',
-  'public/js/screens/planner/planner-results.js'
-];
-
-const PLANNER_BOOT_FILE = 'public/js/screens/planner/planner-boot.js';
-
-const MAIN_APP_CORE_FILES = [
-  'public/js/screens/main/app-core.js',
-  'public/js/screens/main/fleet-realtime.js',
-  'public/js/screens/main/landing-catalog.js',
-  'public/js/screens/main/landing-favorites.js',
-  'public/js/screens/main/landing-search.js',
-  'public/js/screens/main/line-status.js',
-  'public/js/screens/main/line-alerts.js',
-  'public/js/screens/main/departures.js',
-  'public/js/screens/main/telemetry-timeline.js',
-  'public/js/screens/main/stops-browser.js',
-  'public/js/screens/main/stops-schematic.js',
-  'public/js/screens/main/stop-modal.js',
-  'public/js/screens/main/planner-modal.js',
-  'public/js/screens/main/network-controls.js',
-  'public/js/screens/main/network-lifecycle.js',
-  'public/js/screens/main/network-filters.js'
-];
-
-const MAIN_APP_BOOT_FILE = 'public/js/screens/main/main-boot.js';
-
-const STORAGE_FILE = 'public/js/shared/storage.js';
-const REQUESTS_FILE = 'public/js/shared/requests.js';
-const PWA_FILE = 'public/js/shared/pwa.js';
-const I18N_ENGINE_FILE = 'public/js/i18n/i18n.js';
-const I18N_LOCALE_FILE = (lang) => `public/js/i18n/${lang}.js`;
-const STOP_FEATURES_FILE = 'public/js/features/stops/stopFeatures.js';
-const JOURNEYS_FILE = 'public/js/features/journeys/journeys.js';
-const JOURNEY_CONTROLS_FILE = 'public/js/features/journeys/journeyControls.js';
-const OPERATORS_FILE = 'public/js/screens/observatori/operators.js';
-const SOURCES_FILE = 'public/js/screens/sources/sources.js';
-const ABOUT_FILE = 'public/js/screens/about/about.js';
+const {
+  SHARED_UTILS_FILES,
+  MAP_FILES,
+  NETWORK_MAP_FILES,
+  OBSERVATORI_CORE_FILES,
+  OBSERVATORI_BOOT_FILE,
+  PLANNER_CORE_FILES,
+  PLANNER_BOOT_FILE,
+  MAIN_APP_CORE_FILES,
+  MAIN_APP_BOOT_FILE,
+  STORAGE_FILE,
+  REQUESTS_FILE,
+  PWA_FILE,
+  I18N_ENGINE_FILE,
+  I18N_LOCALE_FILE,
+  STOP_FEATURES_FILE,
+  JOURNEYS_FILE,
+  JOURNEY_CONTROLS_FILE,
+  OPERATORS_FILE,
+  SOURCES_FILE,
+  ABOUT_FILE,
+  PWA_SHELL_ASSETS,
+  SHELL_MANIFESTS,
+  getPrecacheAssets
+} = manifest;
 
 function read(rel) {
   return fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
@@ -158,8 +99,12 @@ function loadScreen(coreFiles, bootFile, ctx, opts = {}) {
   return runFilesInContext(files, ctx);
 }
 
-function loadObservatori(ctx, opts) {
-  return loadScreen(OBSERVATORI_CORE_FILES, OBSERVATORI_BOOT_FILE, ctx, opts);
+function loadObservatori(ctx, opts = {}) {
+  const includeBoot = Boolean(opts && (opts.includeBoot ?? opts.boot));
+  const files = includeBoot
+    ? [...OBSERVATORI_CORE_FILES, OPERATORS_FILE, OBSERVATORI_BOOT_FILE]
+    : OBSERVATORI_CORE_FILES;
+  return runFilesInContext(files, ctx);
 }
 
 function loadPlanner(ctx, opts) {
@@ -196,6 +141,9 @@ module.exports = {
   OPERATORS_FILE,
   SOURCES_FILE,
   ABOUT_FILE,
+  PWA_SHELL_ASSETS,
+  SHELL_MANIFESTS,
+  getPrecacheAssets,
   readConcat,
   runFilesInContext,
   loadSharedUtils,
