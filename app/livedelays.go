@@ -13,7 +13,6 @@ package main
 
 import (
 	"encoding/json"
-	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -191,31 +190,10 @@ func (s *liveDelaysStore) save(force bool) {
 	s.lastSave = time.Now()
 	s.mu.Unlock()
 
-	markRetry := func(op string, err error) {
-		log.Printf("[LiveDelays] %s %s: %v", op, p, err)
-		s.mu.Lock()
+	writeJSONAtomicWithRetry(p, snap, "[LiveDelays]", &s.mu, func() {
 		s.dirty = true
 		s.lastSave = time.Time{}
-		s.mu.Unlock()
-	}
-
-	raw, err := json.Marshal(snap)
-	if err != nil {
-		markRetry("marshal", err)
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		markRetry("mkdir", err)
-		return
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		markRetry("write", err)
-		return
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		markRetry("rename", err)
-	}
+	})
 }
 
 func liveDelayOperators() []operatorInfo {

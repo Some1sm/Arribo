@@ -166,13 +166,7 @@ func refreshFgcRidership(ctx context.Context, path string) {
 	snap := &fgcRidershipCache{FetchedAt: time.Now(), ByStation: mergeFgcRidership(all)}
 	fgcRidershipLive.Store(snap)
 	if path != "" {
-		if raw, err := json.Marshal(snap); err == nil {
-			_ = os.MkdirAll(filepath.Dir(path), 0755)
-			tmp := path + ".tmp"
-			if os.WriteFile(tmp, raw, 0644) == nil {
-				_ = os.Rename(tmp, path)
-			}
-		}
+		_, _ = writeJSONAtomic(path, snap)
 	}
 }
 

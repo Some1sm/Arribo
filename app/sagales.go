@@ -1026,9 +1026,6 @@ func (p *sagalesPoller) saveCache() {
 	if path == "" {
 		return
 	}
-	if err := os.MkdirAll(p.cacheDir, 0o755); err != nil {
-		return
-	}
 	var sc sagalesStaticCache
 	hasLines := false
 	func() {
@@ -1067,14 +1064,7 @@ func (p *sagalesPoller) saveCache() {
 		return
 	}
 
-	b, err := json.Marshal(&sc)
-	if err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, path)
-	}
+	_, _ = writeJSONAtomic(path, &sc)
 }
 
 // sagalesNextGap computes the next inter-request delay for Sagalés, retaining
