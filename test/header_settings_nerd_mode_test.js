@@ -68,7 +68,22 @@ console.log('🧪 Testing header Settings popover, Nerd mode lifecycle, and HTML
     'base.css hides .nerd-only unless :root[data-nerd-mode="on"] is set'
   );
 
-  ok('all five HTML pages and base.css satisfy Settings popover and .nerd-only contracts');
+  const dadesHtml = read('public/dades.html');
+  const telemetryBeaconMatch = /<div\b[^>]*class="[^"]*\btelemetry-beacon\b[^"]*"[^>]*>/.exec(dadesHtml);
+  assert.ok(telemetryBeaconMatch, 'public/dades.html renders .telemetry-beacon');
+  assert.ok(
+    /class="[^"]*\bnerd-only\b[^"]*"/.test(telemetryBeaconMatch[0]),
+    'public/dades.html .telemetry-beacon includes nerd-only class'
+  );
+
+  const dataHealthMatch = /<section\b[^>]*id="data-health-container"[^>]*>/.exec(dadesHtml);
+  assert.ok(dataHealthMatch, 'public/dades.html renders #data-health-container');
+  assert.ok(
+    /class="[^"]*\bnerd-only\b[^"]*"/.test(dataHealthMatch[0]),
+    'public/dades.html #data-health-container includes nerd-only class'
+  );
+
+  ok('all five HTML pages, Observatori .nerd-only gates, and base.css satisfy Settings popover and .nerd-only contracts');
 }
 
 function createClassList() {
