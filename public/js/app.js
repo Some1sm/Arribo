@@ -520,6 +520,7 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.add('is-landing-view');
+    this._setWorkspaceReordering?.(false);
     this._syncNetworkMapFullscreen?.();
 
     // Reset Header to Arribo! Brand State
@@ -1006,6 +1007,7 @@ class TransitApp {
           this.renderMapDirectionLegend(lData, String(this.activeDirection) === 'both', lData.color, lData.secondaryColor);
         }
       }
+      this._syncWorkspaceReorderI18n?.();
       // An open stop window is redrawn from the departures cache (works from both line view and landing).
       const stopModal = document.getElementById('stop-modal-backdrop');
       if (stopModal?.classList.contains('active') && this._inspectArgs) this.inspectStop(...this._inspectArgs);
@@ -6869,6 +6871,9 @@ class TransitApp {
   setupWorkspaceCardOrder() {
     const grid = document.getElementById('view-explorer-grid');
     const toggleBtn = document.getElementById('btn-reorder-cards');
+    const banner = document.getElementById('reorder-mode-banner');
+    const doneBtn = document.getElementById('btn-reorder-done');
+    const resetBtn = document.getElementById('btn-reorder-reset');
     if (!grid) return;
 
     const STORAGE_KEY = 'arribo_line_card_order_v2';
@@ -6925,11 +6930,70 @@ class TransitApp {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(order)); } catch {}
     };
 
+    const resetOrder = () => {
+      order = [...DEFAULT_ORDER];
+      saveOrder();
+      applyOrder();
+    };
+
     const labelFor = (id) => {
       const el = cardMap.get(id);
       const heading = el?.querySelector('h2, h3, strong')?.textContent?.trim();
       return heading || id;
     };
+
+    const syncReorderI18n = () => {
+      const active = grid.classList.contains('is-reordering');
+      if (toggleBtn) {
+        const label = toggleBtn.querySelector('span');
+        if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
+      }
+      const upLabel = t('line.moveUp');
+      const downLabel = t('line.moveDown');
+      const resetLabel = t('line.reorderReset');
+      cards.forEach(c => {
+        const lbl = c.querySelector('.card-reorder-label');
+        if (lbl) lbl.textContent = labelFor(c.getAttribute('data-workspace-card'));
+        const upBtn = c.querySelector('[data-reorder-dir="up"]');
+        if (upBtn) {
+          upBtn.setAttribute('title', upLabel);
+          upBtn.setAttribute('aria-label', upLabel);
+        }
+        const downBtn = c.querySelector('[data-reorder-dir="down"]');
+        if (downBtn) {
+          downBtn.setAttribute('title', downLabel);
+          downBtn.setAttribute('aria-label', downLabel);
+        }
+        const cardResetBtn = c.querySelector('[data-reorder-dir="reset"]');
+        if (cardResetBtn) {
+          cardResetBtn.setAttribute('title', resetLabel);
+          cardResetBtn.setAttribute('aria-label', resetLabel);
+        }
+      });
+    };
+
+    const setWorkspaceReordering = (active) => {
+      const isActive = Boolean(active);
+      grid.classList.toggle('is-reordering', isActive);
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('active', isActive);
+        toggleBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      }
+      if (banner) {
+        banner.hidden = !isActive;
+      }
+      syncReorderI18n();
+      if (isActive) {
+        const settingsMenu = document.getElementById('header-settings-menu');
+        const settingsBtn = document.getElementById('btn-header-settings');
+        if (settingsMenu) settingsMenu.hidden = true;
+        settingsBtn?.setAttribute?.('aria-expanded', 'false');
+        applyOrder();
+      }
+    };
+
+    this._syncWorkspaceReorderI18n = syncReorderI18n;
+    this._setWorkspaceReordering = setWorkspaceReordering;
 
     cards.forEach(card => {
       const id = card.getAttribute('data-workspace-card');
@@ -6949,17 +7013,17 @@ class TransitApp {
         if (!btn) return;
         const dir = btn.getAttribute('data-reorder-dir');
         if (dir === 'reset') {
-          order = [...DEFAULT_ORDER];
-        } else {
-          const group = getGroupFor(id);
-          const gIdx = group.indexOf(id);
-          const neighborId = dir === 'up' ? group[gIdx - 1] : (dir === 'down' ? group[gIdx + 1] : null);
-          if (!neighborId) return;
-          const a = order.indexOf(id);
-          const b = order.indexOf(neighborId);
-          if (a < 0 || b < 0) return;
-          [order[a], order[b]] = [order[b], order[a]];
+          resetOrder();
+          return;
         }
+        const group = getGroupFor(id);
+        const gIdx = group.indexOf(id);
+        const neighborId = dir === 'up' ? group[gIdx - 1] : (dir === 'down' ? group[gIdx + 1] : null);
+        if (!neighborId) return;
+        const a = order.indexOf(id);
+        const b = order.indexOf(neighborId);
+        if (a < 0 || b < 0) return;
+        [order[a], order[b]] = [order[b], order[a]];
         saveOrder();
         applyOrder();
       });
@@ -6968,23 +7032,34 @@ class TransitApp {
 
     if (toggleBtn) {
       toggleBtn.addEventListener('click', () => {
-        const active = grid.classList.toggle('is-reordering');
-        toggleBtn.classList.toggle('active', active);
-        toggleBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        const label = toggleBtn.querySelector('span');
-        if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
-        if (active) {
-          const settingsMenu = document.getElementById('header-settings-menu');
-          const settingsBtn = document.getElementById('btn-header-settings');
-          if (settingsMenu) settingsMenu.hidden = true;
-          settingsBtn?.setAttribute?.('aria-expanded', 'false');
-          cards.forEach(c => {
-            const lbl = c.querySelector('.card-reorder-label');
-            if (lbl) lbl.textContent = labelFor(c.getAttribute('data-workspace-card'));
-          });
-          applyOrder();
-        }
+        setWorkspaceReordering(!grid.classList.contains('is-reordering'));
       });
+    }
+
+    if (doneBtn) {
+      doneBtn.addEventListener('click', () => {
+        setWorkspaceReordering(false);
+      });
+    }
+
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        resetOrder();
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!grid.classList.contains('is-reordering')) return;
+      const settingsMenu = document.getElementById('header-settings-menu');
+      if (settingsMenu && !settingsMenu.hidden) return;
+      if (window.TransitUtils?.ModalFocusManager?.isOpen?.() || document.querySelector?.('.modal-backdrop.active')) return;
+      e.preventDefault();
+      setWorkspaceReordering(false);
+    });
+
+    if (banner) {
+      banner.hidden = !grid.classList.contains('is-reordering');
     }
 
     window.addEventListener('resize', () => {

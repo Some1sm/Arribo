@@ -344,6 +344,7 @@
     });
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !menu.hidden) {
+        e.preventDefault();
         close();
         btn.focus?.();
       }

@@ -235,6 +235,7 @@ function createHarness(opts = {}) {
   const elements = new Map();
   const storageMap = new Map(Object.entries(opts.initialStorage || {}));
   const windowListeners = new Map();
+  const documentListeners = new Map();
   const querySelectorAllStubs = new Map();
   let currentLang = opts.lang || 'ca';
   let singleColumn = Boolean(opts.singleColumn);
@@ -242,6 +243,7 @@ function createHarness(opts = {}) {
   const documentObj = {
     title: '',
     hidden: false,
+    body: createElement('body'),
     documentElement: { setAttribute() {} },
     getElementById(id) {
       return elements.get(id) || null;
@@ -256,7 +258,10 @@ function createHarness(opts = {}) {
       }
       return [];
     },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      if (!documentListeners.has(type)) documentListeners.set(type, []);
+      documentListeners.get(type).push(fn);
+    },
     createElement(tag) {
       return createElement(tag);
     }
@@ -366,6 +371,15 @@ function createHarness(opts = {}) {
     },
     dispatchWindowEvent(type) {
       for (const fn of windowListeners.get(type) || []) fn({ type });
+    },
+    dispatchDocumentEvent(ev) {
+      const eventObj = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...ev
+      };
+      for (const fn of documentListeners.get(eventObj.type) || []) fn(eventObj);
+      return eventObj;
     }
   };
 }
@@ -807,6 +821,18 @@ function testSetupWorkspaceCardOrder() {
     toggleLabel.textContent = 'Reordena';
     toggleBtn.appendChild(toggleLabel);
 
+    const banner = registerEl('reorder-mode-banner', 'div');
+    banner.hidden = true;
+    const doneBtn = registerEl('btn-reorder-done', 'button');
+    const resetBtn = registerEl('btn-reorder-reset', 'button');
+    banner.appendChild(resetBtn);
+    banner.appendChild(doneBtn);
+
+    const settingsMenu = registerEl('header-settings-menu', 'div');
+    settingsMenu.hidden = true;
+    const settingsBtn = registerEl('btn-header-settings', 'button');
+    settingsBtn.setAttribute('aria-expanded', 'false');
+
     const cardsById = new Map();
     for (const id of DEFAULT_ORDER) {
       const card = createElement('section', `card-${id}`);
@@ -823,7 +849,19 @@ function testSetupWorkspaceCardOrder() {
       invalidateSize() { invalidateCalls += 1; }
     };
 
-    return { ...env, grid, toggleBtn, toggleLabel, cardsById, getInvalidateCalls: () => invalidateCalls };
+    return {
+      ...env,
+      grid,
+      toggleBtn,
+      toggleLabel,
+      banner,
+      doneBtn,
+      resetBtn,
+      settingsMenu,
+      settingsBtn,
+      cardsById,
+      getInvalidateCalls: () => invalidateCalls
+    };
   }
 
   // 1. Corrupt localStorage JSON recovers to DEFAULT_ORDER
@@ -915,6 +953,108 @@ function testSetupWorkspaceCardOrder() {
     // Toggle reorder mode OFF
     h.toggleBtn.dispatchEvent({ type: 'click' });
     assert.equal(h.grid.classList.contains('is-reordering'), false);
+    assert.equal(h.toggleBtn.classList.contains('active'), false);
+    assert.equal(h.toggleBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(h.toggleLabel.textContent, 'ca:line.reorderBtn');
+    assert.equal(h.banner.hidden, true);
+  }
+
+  // 3. Inline Done/Reset banner, Escape shortcut (respecting open menu & modals), showLandingView() reset, and language switch sync
+  {
+    const h = setupGridHarness({
+      initialStorage: { arribo_line_card_order_v2: JSON.stringify(['departures', 'target', 'map', 'schedule', 'telemetry', 'stops']) }
+    });
+    h.app.setupWorkspaceCardOrder();
+    assert.equal(h.banner.hidden, true, 'banner starts hidden outside reorder mode');
+
+    // Open settings menu and enter reorder mode -> banner appears and settings menu closes
+    h.settingsMenu.hidden = false;
+    h.settingsBtn.setAttribute('aria-expanded', 'true');
+    h.toggleBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.grid.classList.contains('is-reordering'), true);
+    assert.equal(h.banner.hidden, false, 'inline banner must become visible in reorder mode');
+    assert.equal(h.settingsMenu.hidden, true, 'settings menu must close when reorder mode starts');
+    assert.equal(h.settingsBtn.getAttribute('aria-expanded'), 'false');
+
+    // Banner reset button restores DEFAULT_ORDER without leaving reorder mode
+    h.resetBtn.dispatchEvent({ type: 'click' });
+    assert.deepEqual(JSON.parse(h.storageMap.get('arribo_line_card_order_v2')), DEFAULT_ORDER);
+    assert.equal(h.grid.classList.contains('is-reordering'), true, 'reset keeps reorder mode active');
+    assert.equal(h.banner.hidden, false);
+
+    // Inline Done button exits reorder mode and hides banner
+    h.doneBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.grid.classList.contains('is-reordering'), false);
+    assert.equal(h.banner.hidden, true, 'inline Done must hide banner');
+    assert.equal(h.toggleBtn.classList.contains('active'), false);
+    assert.equal(h.toggleBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(h.toggleLabel.textContent, 'ca:line.reorderBtn');
+
+    // Re-enter reorder mode and test Escape guards
+    h.toggleBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.grid.classList.contains('is-reordering'), true);
+
+    // Escape while settings menu is open must leave reorder mode intact
+    h.settingsMenu.hidden = false;
+    h.dispatchDocumentEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(h.grid.classList.contains('is-reordering'), true, 'Escape with open settings menu must not exit reorder mode');
+    h.settingsMenu.hidden = true;
+
+    // Escape already consumed (defaultPrevented) must leave reorder mode intact
+    h.dispatchDocumentEvent({ type: 'keydown', key: 'Escape', defaultPrevented: true });
+    assert.equal(h.grid.classList.contains('is-reordering'), true, 'defaultPrevented Escape must not exit reorder mode');
+
+    // Escape while a modal backdrop is active must leave reorder mode intact
+    const activeModal = createElement('div', 'stop-modal-backdrop');
+    activeModal.classList.add('modal-backdrop', 'active');
+    h.setQuerySelectorAll('.modal-backdrop.active', [activeModal]);
+    h.dispatchDocumentEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(h.grid.classList.contains('is-reordering'), true, 'Escape with active modal must not exit reorder mode');
+    h.setQuerySelectorAll('.modal-backdrop.active', []);
+
+    // Escape with no open menu or modal exits reorder mode
+    const escEvent = h.dispatchDocumentEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(escEvent.defaultPrevented, true);
+    assert.equal(h.grid.classList.contains('is-reordering'), false, 'Escape must exit reorder mode');
+    assert.equal(h.banner.hidden, true);
+    assert.equal(h.toggleLabel.textContent, 'ca:line.reorderBtn');
+
+    // Language switch while reorder mode is active preserves line.reorderDone and refreshes card reorder bar labels
+    h.toggleBtn.dispatchEvent({ type: 'click' });
+    assert.equal(h.grid.classList.contains('is-reordering'), true);
+    h.i18n.setLang('es');
+    // Simulate ArriboI18n.apply() overwriting static data-i18n="line.reorderBtn" and card headings
+    h.toggleLabel.textContent = 'Ordenar';
+    h.cardsById.get('target').querySelector('h2').textContent = 'Parada principal ES';
+    h.app._syncWorkspaceReorderI18n();
+    assert.equal(h.toggleLabel.textContent, 'es:line.reorderDone', 'active reorder label must stay reorderDone after language switch');
+    assert.equal(h.cardsById.get('target').querySelector('.card-reorder-label').textContent, 'Parada principal ES');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('title'), 'es:line.moveUp');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'es:line.moveUp');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="down"]').getAttribute('title'), 'es:line.moveDown');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="down"]').getAttribute('aria-label'), 'es:line.moveDown');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="reset"]').getAttribute('title'), 'es:line.reorderReset');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="reset"]').getAttribute('aria-label'), 'es:line.reorderReset');
+
+    // Switching back to Catalan (where ArriboI18n.apply() restores data-i18n-ca="Ordenar") must still keep line.reorderDone
+    h.i18n.setLang('ca');
+    h.toggleLabel.textContent = 'Ordenar';
+    h.cardsById.get('target').querySelector('h2').textContent = 'Parada principal CA';
+    h.app._syncWorkspaceReorderI18n();
+    assert.equal(h.toggleLabel.textContent, 'ca:line.reorderDone');
+    assert.equal(h.cardsById.get('target').querySelector('.card-reorder-label').textContent, 'Parada principal CA');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'ca:line.moveUp');
+
+    // showLandingView() resets reorder mode, button state, and hides banner
+    h.app._cancelRailStationRequest = () => {};
+    h.app.renderLandingHeader = () => {};
+    h.app.renderLandingFavoriteLines = () => {};
+    h.app.renderLandingFavorites = () => {};
+    h.app.updateHeaderFavoritesBadge = () => {};
+    h.app.resumeNetworkMap = () => {};
+    h.app.showLandingView();
+    assert.equal(h.grid.classList.contains('is-reordering'), false, 'showLandingView must clear is-reordering');
+    assert.equal(h.banner.hidden, true, 'showLandingView must hide reorder banner');
     assert.equal(h.toggleBtn.classList.contains('active'), false);
     assert.equal(h.toggleBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(h.toggleLabel.textContent, 'ca:line.reorderBtn');
