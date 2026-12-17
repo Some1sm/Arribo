@@ -449,8 +449,13 @@ body {
   margin: 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
+  justify-content: flex-start;
+  gap: 0.85rem;
+}
+
+.header-container > .global-search-container {
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* Header Action Controls */
@@ -459,6 +464,7 @@ body {
   align-items: center;
   gap: 0.5rem;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .header-nav {
@@ -11255,9 +11261,11 @@ button.trip-summary-content:focus-visible,
   body.is-landing-view .landing-network-map-section .landing-group-header {
     position: fixed;
     top: calc(var(--header-height) + 14px);
-    right: 60px;
+    right: 58px;
     z-index: 520;
     width: auto;
+    min-height: 34px;
+    align-items: center;
     margin: 0;
     padding: 0;
     border-bottom: none;
@@ -11277,6 +11285,9 @@ button.trip-summary-content:focus-visible,
   body.is-landing-view .landing-network-map-section .landing-group-badge,
   body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap,
   body.is-landing-view .landing-network-map-section .network-map-filter-btn {
+    min-height: 34px;
+    display: inline-flex;
+    align-items: center;
     background: var(--bg-surface-glass);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -11294,7 +11305,18 @@ button.trip-summary-content:focus-visible,
     position: fixed;
     top: calc(var(--header-height) + 14px);
     right: 16px;
+    bottom: auto;
+    left: auto;
     z-index: 520;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     pointer-events: auto;
     background: var(--bg-surface-glass);
     backdrop-filter: blur(14px);
