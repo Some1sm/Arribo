@@ -27,6 +27,13 @@ class ObservatoriApp {
     this.termometreData = null;
     this.lastIncidentData = null;
     this._incidentCache = new Map();
+    this._journalismCache = new Map();
+    this._termometreCache = new Map();
+    this._monthlyCache = new Map();
+    this._defaultMonthlyKey = null;
+    this._renderedJournalism = null;
+    this._renderedTermometre = null;
+    this._renderedMonthly = null;
     this._currentIncidentLine = 'all';
     this._currentIncidentHours = 168;
     this._currentIncidentMode = 'top';
@@ -1524,6 +1531,10 @@ class ObservatoriApp {
           .catch(() => null);
         if (!m || document.body.dataset.dadesScope !== 'est') return;
         this.moventisData = m;
+        const cachedEntry = this._journalismCache?.get(String(h));
+        if (cachedEntry) {
+          cachedEntry.moventisData = m;
+        }
         this.renderMovHealth(m);
         if (this.currentTab === 'journalism') {
           if (this.currentReport) {
@@ -1532,6 +1543,8 @@ class ObservatoriApp {
             const container = document.getElementById('journalism-content-container');
             if (container) this.renderMoventisScope(container, m);
           }
+        } else if (this._renderedJournalism && this._renderedJournalism.key === String(h)) {
+          this._renderedJournalism = null;
         }
       } finally {
         this._moventisInFlight = false;
@@ -1553,7 +1566,7 @@ class ObservatoriApp {
     // Refresh Button
     document.getElementById('btn-observatori-refresh')?.addEventListener('click', (e) => {
       e.preventDefault();
-      this._incidentCache?.clear();
+      this._clearReportCaches();
       this.loadActiveTab(true);
       this.fetchDataHealth();
     });
@@ -1890,7 +1903,39 @@ class ObservatoriApp {
     });
   }
 
+  _setBoundedCache(cache, key, entry, maxEntries = 30) {
+    if (!cache) return;
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, entry);
+    if (cache.size > maxEntries) {
+      cache.delete(cache.keys().next().value);
+    }
+  }
+
+  _clearReportCaches() {
+    this._incidentCache?.clear();
+    this._journalismCache?.clear();
+    this._termometreCache?.clear();
+    this._monthlyCache?.clear();
+    this._defaultMonthlyKey = null;
+  }
+
+  _makeRenderState(key) {
+    return {
+      key: String(key),
+      scope: this._activeScopeKey(),
+      lang: this.lang()
+    };
+  }
+
+  _isSameRenderState(a, b) {
+    return !!(a && b && a.key === b.key && a.scope === b.scope && a.lang === b.lang);
+  }
+
   loadActiveTab(force = false) {
+    if (force) {
+      this._clearReportCaches();
+    }
     if (this.currentTab === 'termometre') {
       this.loadTermometre(24, force);
     } else if (this.currentTab === 'incidents') {
@@ -1929,20 +1974,41 @@ class ObservatoriApp {
     const monthlyContainer = document.getElementById('journalism-monthly-container');
     if (monthlyContainer) monthlyContainer.style.display = 'none';
 
+    const reqSeq = (this._reportSeq = (this._reportSeq || 0) + 1);
+    this._reportAbort?.abort();
+
+    const cacheKey = String(hours);
+    if (!force && this._journalismCache) {
+      const cached = this._journalismCache.get(cacheKey);
+      if (cached && (Date.now() - cached.timestamp < 45000)) {
+        if (contentContainer) contentContainer.setAttribute('aria-busy', 'false');
+        this._journalismStatus = null;
+        this.networkReport = cached.networkReport;
+        this.moventisData = cached.moventisData;
+        this.currentReport = cached.report;
+        const renderState = this._makeRenderState(cacheKey);
+        if (!this._isSameRenderState(this._renderedJournalism, renderState)) {
+          this.renderJournalismReport(cached.report);
+          this._renderedJournalism = renderState;
+        }
+        return;
+      }
+    }
+
     if (!this.currentReport || force) {
       if (contentContainer) {
+        this._renderedJournalism = null;
         contentContainer.innerHTML = `<div style="text-align:center; padding:3rem; color:var(--text-muted);"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.loadingServerReport'))}</div>`;
       }
     }
 
-    const reqSeq = (this._reportSeq = (this._reportSeq || 0) + 1);
-    this._reportAbort?.abort();
     this._reportAbort = new AbortController();
     const { signal } = this._reportAbort;
+    if (contentContainer) contentContainer.setAttribute('aria-busy', 'true');
 
     try {
       const [res, net, mov] = await Promise.allSettled([
-        fetch(`/api/analytics/journalism?hours=${hours}`, { signal }).then(r => r.json()),
+        fetch(`/api/analytics/journalism?hours=${hours}`, { signal }).then(async r => ({ ok: r.ok !== false, body: await r.json() })),
         // The trains' figures in the same shapes (networkreport.go); optional.
         fetch(`/api/analytics/network?hours=${hours}`, { signal }).then(r => (r.ok ? r.json() : null)),
         // Moventis (scraped predictions, estimated buses + timetable-matched delays): its Dades scope.
@@ -1951,25 +2017,39 @@ class ObservatoriApp {
           : fetch(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`, { signal }).then(r => (r.ok ? r.json() : null))
       ]);
       if (reqSeq !== this._reportSeq) return;
-      this.networkReport = net.status === 'fulfilled' && net.value?.success ? net.value : null;
+      this.networkReport = net.status === 'fulfilled' && net.value?.success === true ? net.value : null;
       this.moventisData = mov.status === 'fulfilled' ? mov.value : null;
 
-      const journalismData = res.status === 'fulfilled' && res.value?.success ? (res.value.report || res.value) : null;
+      const journalismOk = res.status === 'fulfilled' && res.value?.ok && res.value?.body?.success === true;
+      const journalismData = journalismOk ? (res.value.body.report || res.value.body) : null;
 
       if (journalismData) {
         this._journalismStatus = null;
         this.currentReport = journalismData;
+        this._setBoundedCache(this._journalismCache, cacheKey, {
+          report: journalismData,
+          networkReport: this.networkReport,
+          moventisData: this.moventisData,
+          timestamp: Date.now()
+        });
         this.renderJournalismReport(journalismData);
+        this._renderedJournalism = this._makeRenderState(cacheKey);
       } else {
         this._journalismStatus = { type: 'empty' };
+        this._renderedJournalism = null;
         this.clearOperatorComparison();
         this._setStatusMessage(contentContainer, this.t('dades.noReportData'));
       }
     } catch (err) {
       if (err?.name === 'AbortError' || reqSeq !== this._reportSeq) return;
       this._journalismStatus = { type: 'error', err: err.message };
+      this._renderedJournalism = null;
       this.clearOperatorComparison();
       this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: err.message }), true);
+    } finally {
+      if (reqSeq === this._reportSeq && contentContainer) {
+        contentContainer.setAttribute('aria-busy', 'false');
+      }
     }
   }
 
@@ -2612,6 +2692,7 @@ class ObservatoriApp {
     const container = document.getElementById('journalism-content-container');
     if (!container) return;
     this._lastRenderedScope = this._activeScopeKey();
+    this._renderedJournalism = this._makeRenderState(String(this.currentHours || 24));
 
     if (!report.isRail && document.body.dataset.dadesScope === 'est') {
       this.currentReport = report;
@@ -3894,28 +3975,53 @@ class ObservatoriApp {
     if (termometreContainer) {
       termometreContainer.style.display = 'block';
       this.showGpsGaps(false);
-      if (!this.termometreData || force) {
-        termometreContainer.innerHTML = `<div style="text-align:center; padding:3rem;"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.termLoading'))}</div>`;
-      }
     }
 
     const reqSeq = (this._termometreSeq = (this._termometreSeq || 0) + 1);
     this._termometreAbort?.abort();
+
+    const cacheKey = String(hours);
+    if (!force && this._termometreCache) {
+      const cached = this._termometreCache.get(cacheKey);
+      if (cached && (Date.now() - cached.timestamp < 45000)) {
+        if (termometreContainer) termometreContainer.setAttribute('aria-busy', 'false');
+        this.termometreData = cached.data;
+        this._termometreHours = hours;
+        const renderState = this._makeRenderState(cacheKey);
+        if (!this._isSameRenderState(this._renderedTermometre, renderState)) {
+          this.renderTermometreScorecard(cached.data);
+          this._renderedTermometre = renderState;
+        }
+        return;
+      }
+    }
+
+    if (termometreContainer && (!this.termometreData || force)) {
+      this._renderedTermometre = null;
+      termometreContainer.innerHTML = `<div style="text-align:center; padding:3rem;"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.termLoading'))}</div>`;
+    }
+
     this._termometreAbort = new AbortController();
     if (termometreContainer) termometreContainer.setAttribute('aria-busy', 'true');
     try {
-      const res = await fetch(`/api/analytics/termometre?hours=${hours}`, { signal: this._termometreAbort.signal }).then(r => r.json());
+      const rawRes = await fetch(`/api/analytics/termometre?hours=${hours}`, { signal: this._termometreAbort.signal });
+      const res = await rawRes.json();
       if (reqSeq !== this._termometreSeq) return;
-      if (res && res.success && res.termometre) {
+      if (rawRes.ok !== false && res && res.success === true && res.termometre) {
+        this._setBoundedCache(this._termometreCache, cacheKey, { data: res.termometre, timestamp: Date.now() });
         this.termometreData = res.termometre;
+        this._termometreHours = hours;
         this.renderTermometreScorecard(res.termometre);
+        this._renderedTermometre = this._makeRenderState(cacheKey);
       } else {
+        this._renderedTermometre = null;
         if (termometreContainer) {
           termometreContainer.innerHTML = `<div style="color:var(--danger); text-align:center; padding:2rem;">${this.esc(this.t('dades.termGenError'))}</div>`;
         }
       }
     } catch (err) {
       if (err?.name === 'AbortError' || reqSeq !== this._termometreSeq) return;
+      this._renderedTermometre = null;
       if (termometreContainer) {
         termometreContainer.innerHTML = `<div style="color:var(--danger); text-align:center; padding:2rem;">${this.esc(this.t('dades.termConnError'))}</div>`;
       }
@@ -3929,6 +4035,7 @@ class ObservatoriApp {
   renderTermometreScorecard(t) {
     const container = document.getElementById('journalism-termometre-container');
     if (!container || !t) return;
+    this._renderedTermometre = this._makeRenderState(String(this._termometreHours || 24));
 
     // An empty window is NOT a perfect score. The API sends explicit nulls and
     // noData:true; the old renderer substituted its own placeholder scorecard
@@ -5688,31 +5795,60 @@ class ObservatoriApp {
     if (monthlyContainer) {
       monthlyContainer.style.display = 'block';
       this.showGpsGaps(false);
-      if (!this._monthlyData || force || (month && month !== this._currentMonthlyMonth)) {
-        monthlyContainer.innerHTML = `<div style="text-align:center; padding:3rem; color:var(--text-muted);"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.mLoading'))}</div>`;
-      }
     }
 
     const reqSeq = (this._monthlySeq = (this._monthlySeq || 0) + 1);
     this._monthlyAbort?.abort();
+
+    const qMonth = month || this._currentMonthlyMonth || '';
+    const lookupKey = qMonth || this._defaultMonthlyKey || '';
+    if (!force && lookupKey && this._monthlyCache) {
+      const cached = this._monthlyCache.get(lookupKey);
+      if (cached && (Date.now() - cached.timestamp < 300000)) {
+        if (monthlyContainer) monthlyContainer.setAttribute('aria-busy', 'false');
+        this._monthlyData = cached.data;
+        const resolvedMonth = cached.data.month || lookupKey;
+        this._currentMonthlyMonth = resolvedMonth;
+        const renderState = this._makeRenderState(resolvedMonth);
+        if (!this._isSameRenderState(this._renderedMonthly, renderState)) {
+          this.renderMonthlyReport(cached.data);
+          this._renderedMonthly = renderState;
+        }
+        return;
+      }
+    }
+
+    if (monthlyContainer && (!this._monthlyData || force || (month && month !== this._currentMonthlyMonth))) {
+      this._renderedMonthly = null;
+      monthlyContainer.innerHTML = `<div style="text-align:center; padding:3rem; color:var(--text-muted);"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.mLoading'))}</div>`;
+    }
+
     this._monthlyAbort = new AbortController();
     if (monthlyContainer) monthlyContainer.setAttribute('aria-busy', 'true');
     try {
-      const qMonth = month || this._currentMonthlyMonth || '';
       const url = qMonth ? `/api/analytics/report/monthly?month=${encodeURIComponent(qMonth)}` : '/api/analytics/report/monthly';
-      const res = await fetch(url, { signal: this._monthlyAbort.signal }).then(r => r.json());
+      const rawRes = await fetch(url, { signal: this._monthlyAbort.signal });
+      const res = await rawRes.json();
       if (reqSeq !== this._monthlySeq) return;
-      if (res && res.success) {
+      if (rawRes.ok !== false && res && res.success === true) {
+        const resolvedKey = res.month || qMonth || 'default';
+        if (!qMonth && res.month) {
+          this._defaultMonthlyKey = res.month;
+        }
+        this._setBoundedCache(this._monthlyCache, resolvedKey, { data: res, timestamp: Date.now() });
         this._monthlyData = res;
         this._currentMonthlyMonth = res.month;
         this.renderMonthlyReport(res);
+        this._renderedMonthly = this._makeRenderState(resolvedKey);
       } else {
+        this._renderedMonthly = null;
         if (monthlyContainer) {
           monthlyContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-danger);">${this.esc(this.t('dades.mLoadError', { err: res?.error || this.t('dades.mUnavailable') }))}</div>`;
         }
       }
     } catch (e) {
       if (e?.name === 'AbortError' || reqSeq !== this._monthlySeq) return;
+      this._renderedMonthly = null;
       if (monthlyContainer) {
         monthlyContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-danger);">${this.esc(this.t('dades.mConnError', { err: e.message }))}</div>`;
       }
@@ -5726,6 +5862,7 @@ class ObservatoriApp {
   renderMonthlyReport(data) {
     const monthlyContainer = document.getElementById('journalism-monthly-container');
     if (!monthlyContainer) return;
+    this._renderedMonthly = this._makeRenderState(String(data?.month || this._currentMonthlyMonth || ''));
 
     const s = data.summary || {};
     const lines = data.linesPunctuality || [];
