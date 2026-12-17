@@ -119,6 +119,10 @@ func formatScheduleTimesFromStrings(raw []string) *Obj {
 func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) ([]int, bool, error) {
 	date := sampleDay.Format("20060102")
 	col := gtfsWeekdayColumn[sampleDay.Weekday()]
+	notLastCond := `EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)`
+	if t.hasMaxStopSeq(ctx) {
+		notLastCond = `st.stop_sequence < t.max_stop_sequence`
+	}
 
 	runQuery := func(queryDate string, ignoreDateRange bool) ([]int, error) {
 		var activeCTE string
@@ -160,7 +164,7 @@ func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, 
 		  JOIN active a ON a.service_id = t.service_id
 		  WHERE (LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(` + pCode + `) OR LOWER(r.route_id) = LOWER(` + pCode + `))
 		    AND COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL` + dirClause + `
-		    AND EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)
+		    AND ` + notLastCond + `
 		  ORDER BY 1`
 		rows, err := t.db.QueryContext(ctx, q, args...)
 		if err != nil {
@@ -271,6 +275,332 @@ func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code,
 		return bestPast, true
 	}
 	return "", false
+}
+
+const scheduleServiceChunkSize = 500
+
+type gtfsCalendarRow struct {
+	days      [7]bool // indexed by time.Weekday (0=Sunday .. 6=Saturday)
+	startDate string
+	endDate   string
+}
+
+type batchCalDate struct {
+	date string
+	wd   time.Weekday
+}
+
+// stopScheduleBatch holds all non-terminal departure seconds and calendar rules
+// for a single (code, stopID, dir) so weekday, Saturday, and Sunday schedules
+// (including Pass 1, Pass 2, and Pass 3 fallbacks) can be resolved in memory
+// without issuing per-day SQLite queries.
+type stopScheduleBatch struct {
+	byService       map[string][]int
+	calendars       map[string][]gtfsCalendarRow
+	addedByDate     map[string]map[string]struct{}
+	removedByDate   map[string]map[string]struct{}
+	validAddedDates []batchCalDate
+}
+
+func schedulePlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?,", n-1) + "?"
+}
+
+// loadStopScheduleBatch loads all distinct (service_id, departure_sec) pairs
+// for (code, stopID, dir) and the calendar / calendar_dates rows for the
+// matched service_ids in at most 3 indexed SQLite queries (1 when empty).
+func (t *rtTimetable) loadStopScheduleBatch(ctx context.Context, code, stopID string, dir int) (*stopScheduleBatch, error) {
+	notLastCond := `EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)`
+	if t.hasMaxStopSeq(ctx) {
+		notLastCond = `st.stop_sequence < t.max_stop_sequence`
+	}
+	args := []any{stopID, code}
+	dirClause := ""
+	if dir >= 0 {
+		dirClause = " AND t.direction_id = ?3"
+		args = append(args, dir)
+	}
+	q := `WITH here(stop_id) AS (
+		    SELECT stop_id FROM stops WHERE stop_id = ?1
+		    UNION SELECT stop_id FROM stops WHERE parent_station = ?1
+		    UNION SELECT s2.stop_id FROM stops s1 JOIN stops s2
+		      ON COALESCE(s1.parent_station, '') != '' AND s2.parent_station = s1.parent_station
+		      WHERE s1.stop_id = ?1
+		  )
+		  SELECT DISTINCT t.service_id, COALESCE(st.departure_sec, st.arrival_sec)
+		  FROM stop_times st
+		  JOIN here h ON h.stop_id = st.stop_id
+		  JOIN trips t ON t.trip_id = st.trip_id
+		  JOIN routes r ON r.route_id = t.route_id
+		  WHERE (LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(?2) OR LOWER(r.route_id) = LOWER(?2))
+		    AND COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL` + dirClause + `
+		    AND ` + notLastCond
+	rows, err := t.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	byService := map[string][]int{}
+	var serviceIDs []string
+	for rows.Next() {
+		var svcID string
+		var sec int
+		if err := rows.Scan(&svcID, &sec); err == nil {
+			if _, seen := byService[svcID]; !seen {
+				serviceIDs = append(serviceIDs, svcID)
+			}
+			byService[svcID] = append(byService[svcID], sec)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	if len(serviceIDs) == 0 {
+		return &stopScheduleBatch{}, nil
+	}
+
+	batch := &stopScheduleBatch{
+		byService:     byService,
+		calendars:     map[string][]gtfsCalendarRow{},
+		addedByDate:   map[string]map[string]struct{}{},
+		removedByDate: map[string]map[string]struct{}{},
+	}
+
+	// Query 2: calendar rows for matched service_ids (chunked to stay below SQLite variable limits).
+	for start := 0; start < len(serviceIDs); start += scheduleServiceChunkSize {
+		end := start + scheduleServiceChunkSize
+		if end > len(serviceIDs) {
+			end = len(serviceIDs)
+		}
+		chunk := serviceIDs[start:end]
+		cArgs := make([]any, len(chunk))
+		for i, id := range chunk {
+			cArgs[i] = id
+		}
+		cq := `SELECT service_id,
+		    COALESCE(sunday, 0), COALESCE(monday, 0), COALESCE(tuesday, 0),
+		    COALESCE(wednesday, 0), COALESCE(thursday, 0), COALESCE(friday, 0), COALESCE(saturday, 0),
+		    COALESCE(start_date, ''), COALESCE(end_date, '')
+		  FROM calendar
+		  WHERE service_id IN (` + schedulePlaceholders(len(chunk)) + `)`
+		cRows, err := t.db.QueryContext(ctx, cq, cArgs...)
+		if err != nil {
+			return nil, err
+		}
+		for cRows.Next() {
+			var svcID, startDate, endDate string
+			var d0, d1, d2, d3, d4, d5, d6 int
+			if err := cRows.Scan(&svcID, &d0, &d1, &d2, &d3, &d4, &d5, &d6, &startDate, &endDate); err == nil {
+				batch.calendars[svcID] = append(batch.calendars[svcID], gtfsCalendarRow{
+					days:      [7]bool{d0 == 1, d1 == 1, d2 == 1, d3 == 1, d4 == 1, d5 == 1, d6 == 1},
+					startDate: startDate,
+					endDate:   endDate,
+				})
+			}
+		}
+		if err := cRows.Err(); err != nil {
+			cRows.Close()
+			return nil, err
+		}
+		cRows.Close()
+	}
+
+	// Query 3: calendar_dates rows for matched service_ids using idx_calendar_dates_service.
+	for start := 0; start < len(serviceIDs); start += scheduleServiceChunkSize {
+		end := start + scheduleServiceChunkSize
+		if end > len(serviceIDs) {
+			end = len(serviceIDs)
+		}
+		chunk := serviceIDs[start:end]
+		cdArgs := make([]any, len(chunk))
+		for i, id := range chunk {
+			cdArgs[i] = id
+		}
+		cdq := `SELECT service_id, COALESCE(date, ''), COALESCE(exception_type, 0)
+		  FROM calendar_dates
+		  WHERE service_id IN (` + schedulePlaceholders(len(chunk)) + `)`
+		cdRows, err := t.db.QueryContext(ctx, cdq, cdArgs...)
+		if err != nil {
+			return nil, err
+		}
+		for cdRows.Next() {
+			var svcID, date string
+			var excType int
+			if err := cdRows.Scan(&svcID, &date, &excType); err == nil {
+				switch excType {
+				case 1:
+					m := batch.addedByDate[date]
+					if m == nil {
+						m = map[string]struct{}{}
+						batch.addedByDate[date] = m
+					}
+					m[svcID] = struct{}{}
+				case 2:
+					m := batch.removedByDate[date]
+					if m == nil {
+						m = map[string]struct{}{}
+						batch.removedByDate[date] = m
+					}
+					m[svcID] = struct{}{}
+				}
+			}
+		}
+		if err := cdRows.Err(); err != nil {
+			cdRows.Close()
+			return nil, err
+		}
+		cdRows.Close()
+	}
+
+	// Precompute sorted candidate dates for Pass 3: dates with at least one
+	// matched service_id having exception_type=1 and not exception_type=2.
+	if len(batch.addedByDate) > 0 {
+		dates := make([]string, 0, len(batch.addedByDate))
+		for d, added := range batch.addedByDate {
+			if len(d) != 8 {
+				continue
+			}
+			removed := batch.removedByDate[d]
+			hasValid := false
+			for svcID := range added {
+				if _, cancelled := removed[svcID]; !cancelled {
+					hasValid = true
+					break
+				}
+			}
+			if hasValid {
+				dates = append(dates, d)
+			}
+		}
+		sort.Strings(dates)
+		batch.validAddedDates = make([]batchCalDate, 0, len(dates))
+		for _, d := range dates {
+			parsed, err := time.ParseInLocation("20060102", d, madrid)
+			if err != nil {
+				continue
+			}
+			batch.validAddedDates = append(batch.validAddedDates, batchCalDate{date: d, wd: parsed.Weekday()})
+		}
+	}
+
+	return batch, nil
+}
+
+func (b *stopScheduleBatch) collectDistinctSecs(active map[string]struct{}) []int {
+	if len(active) == 0 {
+		return nil
+	}
+	seen := map[int]struct{}{}
+	var out []int
+	for svcID := range active {
+		for _, sec := range b.byService[svcID] {
+			if _, ok := seen[sec]; !ok {
+				seen[sec] = struct{}{}
+				out = append(out, sec)
+			}
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+func (b *stopScheduleBatch) pass1Secs(date string, wd time.Weekday) []int {
+	added := b.addedByDate[date]
+	removed := b.removedByDate[date]
+	active := map[string]struct{}{}
+	for svcID := range b.byService {
+		if _, cancelled := removed[svcID]; cancelled {
+			continue
+		}
+		if _, isAdded := added[svcID]; isAdded {
+			active[svcID] = struct{}{}
+			continue
+		}
+		for _, cal := range b.calendars[svcID] {
+			if cal.days[wd] && cal.startDate <= date && cal.endDate >= date {
+				active[svcID] = struct{}{}
+				break
+			}
+		}
+	}
+	return b.collectDistinctSecs(active)
+}
+
+func (b *stopScheduleBatch) pass2Secs(wd time.Weekday) []int {
+	active := map[string]struct{}{}
+	for svcID := range b.byService {
+		for _, cal := range b.calendars[svcID] {
+			if cal.days[wd] {
+				active[svcID] = struct{}{}
+				break
+			}
+		}
+	}
+	return b.collectDistinctSecs(active)
+}
+
+func (b *stopScheduleBatch) findNearestDate(wantStr string, wantWD time.Weekday) (string, bool) {
+	bestFuture := ""
+	bestPast := ""
+	for _, cd := range b.validAddedDates {
+		if cd.wd != wantWD {
+			continue
+		}
+		if cd.date >= wantStr {
+			if bestFuture == "" {
+				bestFuture = cd.date
+			}
+		} else {
+			bestPast = cd.date
+		}
+	}
+	if bestFuture != "" {
+		return bestFuture, false
+	}
+	if bestPast != "" {
+		return bestPast, true
+	}
+	return "", false
+}
+
+// daySecs resolves scheduled departure seconds for sampleDay from the preloaded
+// batch using the same Pass 1 -> Pass 2 -> Pass 3 logic as dayScheduleSecs.
+func (b *stopScheduleBatch) daySecs(sampleDay time.Time) ([]int, bool) {
+	if b == nil || len(b.byService) == 0 {
+		return nil, false
+	}
+	date := sampleDay.Format("20060102")
+	wd := sampleDay.Weekday()
+	if secs := b.pass1Secs(date, wd); len(secs) > 0 {
+		return secs, false
+	}
+	if fb := b.pass2Secs(wd); len(fb) > 0 {
+		return fb, true
+	}
+	repDate, isPast := b.findNearestDate(date, wd)
+	if repDate != "" && repDate != date {
+		if fb2 := b.pass1Secs(repDate, wd); len(fb2) > 0 {
+			return fb2, isPast
+		}
+	}
+	return nil, false
+}
+
+func (b *stopScheduleBatch) weekdaySecs(dates []time.Time) ([]int, bool) {
+	if b == nil || len(b.byService) == 0 {
+		return nil, false
+	}
+	for _, day := range dates {
+		if secs, exp := b.daySecs(day); len(secs) > 0 {
+			return secs, exp
+		}
+	}
+	return nil, false
 }
 
 func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time) *Obj {
@@ -700,16 +1030,6 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	sat := nextWeekdayDate(now, time.Saturday)
 	sun := nextWeekdayDate(now, time.Sunday)
 
-	weekdayScheduleSecs := func(stopID string, dirParam int) ([]int, bool) {
-		for _, day := range weekdayDates {
-			secs, exp, serr := tt.dayScheduleSecs(ctx, queryCode, stopID, dirParam, day)
-			if serr == nil && len(secs) > 0 {
-				return secs, exp
-			}
-		}
-		return nil, false
-	}
-
 	calExpired := false
 	dirs := make([]any, 0, len(schedProf.Directions))
 	for _, d := range schedProf.Directions {
@@ -732,19 +1052,26 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 			stopsList = append(stopsList, O("id", st.ID, "name", st.Name))
 		}
 		dirParam := d.DirectionID
-		wkSecs, exp1 := weekdayScheduleSecs(targetStop.ID, dirParam)
+		batch, err := tt.loadStopScheduleBatch(ctx, queryCode, targetStop.ID, dirParam)
+		if err != nil {
+			batch = nil
+		}
+		wkSecs, exp1 := batch.weekdaySecs(weekdayDates)
 		// If no stop was explicitly picked and the longest-trip first stop is a
 		// rare branch extension (0 or very few weekday trips), try the midpoint stop.
 		if !explicitStop && len(wkSecs) < 3 && len(d.Stops) >= 4 {
 			midStop := d.Stops[len(d.Stops)/2]
-			if midSecs, midExp := weekdayScheduleSecs(midStop.ID, dirParam); len(midSecs) > len(wkSecs) {
-				targetStop = midStop
-				wkSecs = midSecs
-				exp1 = midExp
+			if midBatch, merr := tt.loadStopScheduleBatch(ctx, queryCode, midStop.ID, dirParam); merr == nil {
+				if midSecs, midExp := midBatch.weekdaySecs(weekdayDates); len(midSecs) > len(wkSecs) {
+					targetStop = midStop
+					batch = midBatch
+					wkSecs = midSecs
+					exp1 = midExp
+				}
 			}
 		}
-		satSecs, exp2, _ := tt.dayScheduleSecs(ctx, queryCode, targetStop.ID, dirParam, sat)
-		sunSecs, exp3, _ := tt.dayScheduleSecs(ctx, queryCode, targetStop.ID, dirParam, sun)
+		satSecs, exp2 := batch.daySecs(sat)
+		sunSecs, exp3 := batch.daySecs(sun)
 		if exp1 || exp2 || exp3 {
 			calExpired = true
 		}
