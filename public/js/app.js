@@ -573,6 +573,7 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
+    this._scrollingToLandingTop = false;
     this._syncNetworkMapFullscreen?.();
     this.setLandingForegroundInert(false);
 
@@ -593,6 +594,26 @@ class TransitApp {
     }
   }
 
+  _preferredScrollBehavior() {
+    return window.TransitUtils?.prefersReducedMotion?.() ? 'auto' : 'smooth';
+  }
+
+  scrollToLandingTop() {
+    document.body?.classList?.remove('is-map-collapsed');
+    const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    const behavior = this._preferredScrollBehavior();
+    this._lastLandingScrollY = y;
+    this._scrollingToLandingTop = behavior === 'smooth' && y > 0;
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior });
+    }
+    const afterY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    if (behavior !== 'smooth' || afterY <= 0) {
+      this._scrollingToLandingTop = false;
+      this._lastLandingScrollY = 0;
+    }
+  }
+
   navigateToLanding() {
     this.activeLineId = null;
     if (window.location.hash) {
@@ -600,7 +621,7 @@ class TransitApp {
     }
     this.showLandingView();
     this.renderLandingLines();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    this.scrollToLandingTop();
   }
 
   // ==========================================
@@ -756,7 +777,9 @@ class TransitApp {
     // Restart the glider animation loop: it self-suspends on the Landing view,
     // so navigating Landing -> Line needs an idempotent kick (cancels any prior rAF).
     this.startAnimationLoop();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: this._preferredScrollBehavior() });
+    }
   }
 
   switchDirection(dirId, opts = {}) {
@@ -7601,30 +7624,48 @@ class TransitApp {
   setupLandingMapCollapse() {
     if (this._landingMapCollapseBound) return;
     this._landingMapCollapseBound = true;
-    this._suppressMapCollapseUntil = 0;
+    this._scrollingToLandingTop = false;
+    this._lastLandingScrollY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
 
     const onScroll = () => {
-      const body = document.body;
-      if (!body || !body.classList?.contains('is-landing-view')) return;
-      if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
-      if (Date.now() < (this._suppressMapCollapseUntil || 0)) return;
       const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
-      if (y > 40) {
+      const prevY = typeof this._lastLandingScrollY === 'number' ? this._lastLandingScrollY : y;
+      this._lastLandingScrollY = y;
+
+      const body = document.body;
+      if (!body || !body.classList?.contains('is-landing-view')) {
+        this._scrollingToLandingTop = false;
+        return;
+      }
+
+      if (y <= 0) {
+        this._scrollingToLandingTop = false;
+      }
+
+      const scrollingDown = y > prevY;
+      if (this._scrollingToLandingTop) {
+        if (!scrollingDown) return;
+        this._scrollingToLandingTop = false;
+      }
+
+      if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
+      if (scrollingDown && y > 40) {
         body.classList.add('is-map-collapsed');
       }
     };
+    const onScrollEnd = () => {
+      this._scrollingToLandingTop = false;
+      this._lastLandingScrollY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    };
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('scroll', onScroll, { passive: true });
+      window.addEventListener('scrollend', onScrollEnd, { passive: true });
     }
 
     const expandBtn = document.getElementById('btn-landing-expand-map');
     if (expandBtn) {
       expandBtn.addEventListener('click', () => {
-        this._suppressMapCollapseUntil = Date.now() + 700;
-        document.body?.classList?.remove('is-map-collapsed');
-        if (typeof window.scrollTo === 'function') {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
+        this.scrollToLandingTop();
       });
     }
 
