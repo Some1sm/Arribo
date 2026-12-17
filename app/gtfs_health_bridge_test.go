@@ -263,6 +263,7 @@ func TestDataHealthGtfsCacheSingleflightAndDegradation(t *testing.T) {
 
 	t.Run("concurrent cold misses coalesce via singleflight", func(t *testing.T) {
 		var calls atomic.Int32
+		var startOnce sync.Once
 		started := make(chan struct{})
 		release := make(chan struct{})
 
@@ -273,7 +274,7 @@ func TestDataHealthGtfsCacheSingleflightAndDegradation(t *testing.T) {
 			calls.Add(1)
 			var res any
 			s.w.await(func() {
-				close(started)
+				startOnce.Do(func() { close(started) })
 				<-release
 				res = []any{O("agencyId", "fgc", "status", "ok")}
 			})
@@ -299,7 +300,24 @@ func TestDataHealthGtfsCacheSingleflightAndDegradation(t *testing.T) {
 			}
 		}()
 
-		time.Sleep(30 * time.Millisecond)
+		// Wait until req2 has joined req1's in-flight singleflight query (under
+		// -race, req2's 8 getLineDetails calls can exceed a fixed 30ms sleep).
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			joined := false
+			s.w.mu.Lock()
+			for _, f := range s.queryFlights {
+				if f.waiters >= 2 {
+					joined = true
+					break
+				}
+			}
+			s.w.mu.Unlock()
+			if joined {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 		close(release)
 		wg.Wait()
 
