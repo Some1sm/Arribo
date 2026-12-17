@@ -11039,11 +11039,20 @@ button.trip-summary-content:focus-visible,
     left: 16px;
     bottom: 16px;
     right: auto;
-    max-width: min(640px, calc(100vw - 140px));
+    z-index: 520;
+    max-width: min(680px, calc(100vw - 140px));
     background: var(--bg-surface-glass);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
+    opacity: 0;
+    transform: translateY(10px);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+
+  body.is-landing-view.is-map-explore .network-map-legend {
+    opacity: 1;
+    transform: translateY(0);
   }
 
   /* Centered floating frosted-glass hero command card */
