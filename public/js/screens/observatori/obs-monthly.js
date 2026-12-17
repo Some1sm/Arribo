@@ -24,6 +24,10 @@
       }
 
       const reqSeq = (this._monthlySeq = (this._monthlySeq || 0) + 1);
+      if (this._monthlyTimeout) {
+        clearTimeout(this._monthlyTimeout);
+        this._monthlyTimeout = null;
+      }
       this._monthlyAbort?.abort();
 
       const qMonth = month || this._currentMonthlyMonth || '';
@@ -49,14 +53,28 @@
         monthlyContainer.innerHTML = `<div style="text-align:center; padding:3rem; color:var(--text-muted);"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.mLoading'))}</div>`;
       }
 
-      this._monthlyAbort = new AbortController();
+      const controller = new AbortController();
+      this._monthlyAbort = controller;
+      const timeoutMs = Number.isFinite(this._monthlyTimeoutMs) && this._monthlyTimeoutMs > 0
+        ? this._monthlyTimeoutMs
+        : 15000;
+      let timedOut = false;
+      this._monthlyTimeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
       if (monthlyContainer) monthlyContainer.setAttribute('aria-busy', 'true');
       try {
         const url = qMonth ? `/api/analytics/report/monthly?month=${encodeURIComponent(qMonth)}` : '/api/analytics/report/monthly';
-        const rawRes = await fetch(url, { signal: this._monthlyAbort.signal });
-        const res = await rawRes.json();
+        const rawRes = await fetch(url, { signal: controller.signal });
+        let res = null;
+        try {
+          res = await rawRes.json();
+        } catch {
+          res = null;
+        }
         if (reqSeq !== this._monthlySeq) return;
-        if (rawRes.ok !== false && res && res.success === true) {
+        if (rawRes.ok !== false && res && res.success === true && !res.error) {
           const resolvedKey = res.month || qMonth || 'default';
           if (!qMonth && res.month) {
             this._defaultMonthlyKey = res.month;
@@ -69,20 +87,47 @@
         } else {
           this._renderedMonthly = null;
           if (monthlyContainer) {
-            monthlyContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-danger);">${this.esc(this.t('dades.mLoadError', { err: res?.error || this.t('dades.mUnavailable') }))}</div>`;
+            const errDetail = res?.error || (rawRes && rawRes.ok === false ? `HTTP ${rawRes.status}` : this.t('dades.mUnavailable'));
+            this.renderMonthlyErrorState(monthlyContainer, this.t('dades.mLoadError', { err: errDetail }), qMonth);
           }
         }
       } catch (e) {
-        if (e?.name === 'AbortError' || reqSeq !== this._monthlySeq) return;
+        if (reqSeq !== this._monthlySeq) return;
+        if (e?.name === 'AbortError' && !timedOut) return;
         this._renderedMonthly = null;
         if (monthlyContainer) {
-          monthlyContainer.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-danger);">${this.esc(this.t('dades.mConnError', { err: e.message }))}</div>`;
+          const msg = timedOut
+            ? this.t('dades.mTimeoutError')
+            : this.t('dades.mConnError', { err: e?.message || this.t('dades.mUnavailable') });
+          this.renderMonthlyErrorState(monthlyContainer, msg, qMonth);
         }
       } finally {
+        if (this._monthlyAbort === controller) {
+          if (this._monthlyTimeout) {
+            clearTimeout(this._monthlyTimeout);
+            this._monthlyTimeout = null;
+          }
+          this._monthlyAbort = null;
+        }
         if (reqSeq === this._monthlySeq && monthlyContainer) {
           monthlyContainer.setAttribute('aria-busy', 'false');
         }
       }
+    },
+
+    renderMonthlyErrorState(container, message, month) {
+      if (!container) return;
+      container.innerHTML = `
+        <div class="monthly-error-state" role="alert">
+          <div class="monthly-error-msg">${this.esc(message)}</div>
+          <button type="button" class="btn-primary monthly-retry-btn" id="btn-retry-monthly-report">
+            <span>${this.esc(this.t('dades.mRetryBtn'))}</span>
+          </button>
+        </div>
+      `;
+      document.getElementById('btn-retry-monthly-report')?.addEventListener('click', () => {
+        this.loadMonthlyReport(month || null, true);
+      });
     },
 
     renderMonthlyReport(data) {

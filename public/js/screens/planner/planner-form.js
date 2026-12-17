@@ -250,9 +250,18 @@
     }
   },
 
+  showGeoFieldError(message) {
+    this.setFieldError('page-planner-origin', 'page-planner-origin-error', message);
+    window.TransitUtils?.announceStatus?.(message, 'assertive');
+    const originInput = document.getElementById('page-planner-origin');
+    if (originInput && typeof originInput.focus === 'function') {
+      originInput.focus();
+    }
+  },
+
   handleGpsLocation() {
     if (!navigator.geolocation) {
-      alert(this.t('plan.geoUnavailable'));
+      this.showGeoFieldError(this.t('plan.geoUnavailable'));
       return;
     }
 
@@ -306,8 +315,13 @@
         } catch {}
         restoreBtn();
       },
-      () => {
-        alert(this.t('plan.geoError'));
+      (err) => {
+        const key = err?.code === 1
+          ? 'plan.geoDenied'
+          : err?.code === 3
+            ? 'plan.geoTimeout'
+            : 'plan.geoError';
+        this.showGeoFieldError(this.t(key));
         restoreBtn();
       },
       { timeout: 8000, enableHighAccuracy: true }

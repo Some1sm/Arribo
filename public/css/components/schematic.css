@@ -7,17 +7,19 @@
   align-items: center;
   gap: 0.35rem;
   box-sizing: border-box;
+  position: relative;
+  z-index: 2;
+  scroll-margin-top: var(--sticky-offset-top, 100px);
 }
 
 .btn-stops-view-mode {
-  height: 32px;
-  min-height: 32px;
-  max-height: 32px;
+  height: 34px;
+  min-height: 34px;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 0.65rem;
+  padding: 0 0.7rem;
   font-size: 0.75rem;
   font-weight: 700;
   line-height: 1;
@@ -30,14 +32,29 @@
   font-family: inherit;
   gap: 0.35rem;
   cursor: pointer;
+  touch-action: manipulation;
+  scroll-margin-top: var(--sticky-offset-top, 100px);
   transition: all var(--transition-fast);
   user-select: none;
+}
+
+.btn-stops-view-mode > span {
+  pointer-events: none;
 }
 
 .btn-stops-view-mode:hover {
   background: var(--action);
   color: var(--on-action);
   border-color: var(--c10-primary);
+}
+
+.btn-stops-view-mode:active {
+  transform: scale(0.97);
+}
+
+.btn-stops-view-mode:focus-visible {
+  outline: 2px solid var(--c10-primary);
+  outline-offset: 2px;
 }
 
 .btn-stops-view-mode.active {
@@ -540,6 +557,10 @@
 
 
 /* Device-local journey controls and connectivity notices. */
+.connection-banner[hidden],
+.update-banner[hidden] {
+  display: none !important;
+}
 .connection-banner,
 .update-banner {
   position: fixed;

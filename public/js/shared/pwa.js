@@ -29,27 +29,52 @@
     update.addEventListener('click', applyUpdate);
     document.body.appendChild(update);
 
+    let verifiedOnline = false;
+    const isOffline = () => !verifiedOnline && global.navigator.onLine === false;
     const applyLabels = () => {
       update.textContent = t('pwa.updateAvailable', 'Nova versió disponible · Actualitzar');
       banner.textContent = t('pwa.offlineBanner', 'Sense connexió · Les arribades no estan actualitzades. Els trajectes desats continuen disponibles.');
     };
     applyLabels();
     document.addEventListener('arribo:lang', applyLabels);
-    const state = () => {
-      const offline = global.navigator.onLine === false;
+    const applyState = (offline, triggerRecovery = true) => {
       document.documentElement.classList.toggle('is-offline', offline);
       banner.hidden = !offline;
       applyLabels();
       const planner = global.planApp;
-      if (offline) planner?.stopPolling();
-      else if (planner?.lastSearchUrl) { planner.refreshLiveDepartures(); planner.startPolling(); }
-      if (!offline && global.transitApp?.activeLineId) {
-        global.transitApp.refreshAllData?.(false);
+      planner?.updateConnectivityStatus?.(offline);
+      if (offline) {
+        planner?.stopPolling();
+      } else if (triggerRecovery) {
+        if (planner?.lastSearchUrl) { planner.refreshLiveDepartures(); planner.startPolling(); }
+        if (global.transitApp?.activeLineId) {
+          global.transitApp.refreshAllData?.(false);
+        }
       }
     };
-    global.addEventListener('online', state);
-    global.addEventListener('offline', state);
-    state();
+    const onOnline = () => {
+      verifiedOnline = false;
+      applyState(false, true);
+    };
+    const onOffline = () => {
+      verifiedOnline = false;
+      applyState(true, false);
+    };
+    global.ArriboConnectivity = {
+      isOffline,
+      markOnline() {
+        const wasOffline = document.documentElement.classList.contains('is-offline') || !banner.hidden;
+        if (global.navigator.onLine === false) verifiedOnline = true;
+        if (wasOffline) applyState(false, false);
+        else global.planApp?.updateConnectivityStatus?.(false);
+      },
+      sync() {
+        applyState(isOffline(), false);
+      }
+    };
+    global.addEventListener('online', onOnline);
+    global.addEventListener('offline', onOffline);
+    applyState(isOffline(), true);
     if (!('serviceWorker' in global.navigator)) return;
     const register = async () => {
       try {

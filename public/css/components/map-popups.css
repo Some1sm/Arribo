@@ -2,6 +2,19 @@
    10. LEAFLET MAP THEME & POPUP STYLING (MODERN GLASSMORPHISM)
    =================================================================== */
 
+/* Give Leaflet control wrappers non-zero layout geometry for assistive tech
+   without intercepting pointer events on the underlying map canvas. */
+.leaflet-container .leaflet-control-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.leaflet-container .leaflet-top,
+.leaflet-container .leaflet-bottom {
+  display: flow-root;
+}
+
 .leaflet-popup-content-wrapper {
   background: var(--bg-surface-glass, rgba(17, 24, 39, 0.94)) !important;
   backdrop-filter: blur(16px) !important;

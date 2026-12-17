@@ -168,6 +168,10 @@
   display: inline-block;
 }
 
+.planner-live-dot.is-offline {
+  background: var(--status-estimated);
+}
+
 .disruption-banner-card.planner-service-notice {
   margin-bottom: 0.4rem;
   padding: 0.5rem 0.75rem;

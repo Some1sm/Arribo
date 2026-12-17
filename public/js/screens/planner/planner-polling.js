@@ -56,7 +56,7 @@
       this.stopPolling();
       return;
     }
-    if (!this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || navigator.onLine === false) {
+    if (!this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || this.isOffline()) {
       return;
     }
     this.stopPolling();
@@ -80,7 +80,7 @@
 
   startPolling(overrideDelayMs = null) {
     this.stopPolling();
-    if (this.timeMode === 'future' || navigator.onLine === false || document.hidden || !this.lastSearchUrl || this.currentItineraries.length === 0) {
+    if (this.timeMode === 'future' || this.isOffline() || document.hidden || !this.lastSearchUrl || this.currentItineraries.length === 0) {
       return;
     }
     const now = Date.now();
@@ -110,7 +110,7 @@
   },
 
   async refreshLiveDepartures() {
-    if (this._pollInFlight || !this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || navigator.onLine === false) return;
+    if (this._pollInFlight || !this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || this.isOffline()) return;
     this._pollInFlight = true;
     const generation = this.searchGeneration;
     const selectedId = this.currentItineraries[this.activeItineraryIndex]?.id;
@@ -127,6 +127,8 @@
       if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) return;
 
       succeeded = true;
+      window.ArriboConnectivity?.markOnline?.();
+      this.updateConnectivityStatus?.(false);
       const selected = data.itineraries.findIndex(it => it.id === selectedId);
       const connectionLost = Boolean(selectedId && selected < 0);
       const nextFingerprint = this.computeItinerariesFingerprint(data.itineraries);

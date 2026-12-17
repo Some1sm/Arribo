@@ -454,6 +454,7 @@
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
+  scroll-margin-top: var(--sticky-offset-top, 100px);
 }
 
 .stops-card-dir-pills {

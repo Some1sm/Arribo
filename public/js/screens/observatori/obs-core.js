@@ -244,6 +244,13 @@ class ObservatoriApp {
       }
       this._incidentAbort?.abort();
     }
+    if (view !== 'monthly') {
+      if (this._monthlyTimeout) {
+        clearTimeout(this._monthlyTimeout);
+        this._monthlyTimeout = null;
+      }
+      this._monthlyAbort?.abort();
+    }
     this.currentView = view;
     this.announceTabChange(view);
     if (view === 'termometre' || view === 'incidents' || view === 'monthly') {

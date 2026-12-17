@@ -1,4 +1,28 @@
 /* Monthly Report Section (Plan 9.4) */
+.monthly-error-state {
+  text-align: center;
+  padding: 2.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.monthly-error-msg {
+  color: var(--text-danger);
+  font-weight: 600;
+  max-width: 34rem;
+}
+
+.monthly-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
 .monthly-report-wrapper {
   background: var(--bg-elevated, #1e222b);
   border: 1px solid var(--border-subtle, #333);

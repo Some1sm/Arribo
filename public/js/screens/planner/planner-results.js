@@ -155,6 +155,9 @@
         scrollHint.style.opacity = '1';
       }
 
+      // A live response from /api/plan proves connectivity is working; clear any stale offline banner.
+      window.ArriboConnectivity?.markOnline?.();
+
       // Render Itineraries and scroll results to top
       this.renderItineraries(this.currentItineraries, data.originStop, data.destStop);
       window.TransitUtils?.announceStatus?.(
@@ -272,6 +275,33 @@
     `;
   },
 
+  isOffline() {
+    if (window.ArriboConnectivity && typeof window.ArriboConnectivity.isOffline === 'function') {
+      return window.ArriboConnectivity.isOffline();
+    }
+    return navigator.onLine === false;
+  },
+
+  getResultsStatusLabel(offline = this.isOffline()) {
+    if (offline) {
+      return this.t('plan.statusOfflineCached');
+    }
+    return this.timeMode === 'future'
+      ? this.t('plan.statusScheduled')
+      : this.t('plan.statusUpdating');
+  },
+
+  updateConnectivityStatus(offline = this.isOffline()) {
+    const labelEl = document.querySelector?.('[data-planner-status-label]');
+    if (labelEl) {
+      labelEl.textContent = this.getResultsStatusLabel(offline);
+    }
+    const dotEl = document.querySelector?.('[data-planner-status-dot]');
+    if (dotEl) {
+      dotEl.classList.toggle('is-offline', Boolean(offline));
+    }
+  },
+
   renderItineraries(itineraries, originStop, destStop) {
     const originVal = originStop?.name || document.getElementById('page-planner-origin')?.value || '';
     const destVal = destStop?.name || document.getElementById('page-planner-dest')?.value || '';
@@ -279,19 +309,17 @@
     if (!container) return;
     this._lastRenderedFingerprint = this.computeItinerariesFingerprint(itineraries);
 
-    const statusLabel = navigator.onLine === false
-      ? this.t('plan.statusOffline')
-      : this.timeMode === 'future'
-        ? this.t('plan.statusScheduled')
-        : this.t('plan.statusUpdating');
+    const offline = this.isOffline();
+    const statusLabel = this.getResultsStatusLabel(offline);
 
     container.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:6px;">
         <span style="font-size:0.82rem; color:var(--text-muted); font-weight:700;">
           ${this.esc(this.t(itineraries.length === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: itineraries.length }))}
         </span>
         <span style="font-size:0.72rem; color:var(--text-muted); display:inline-flex; align-items:center; gap:4px;">
-          <span class="planner-live-dot"></span> ${this.esc(statusLabel)}
+          <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
+          <span data-planner-status-label>${this.esc(statusLabel)}</span>
         </span>
       </div>
       ${itineraries.map((it, idx) => {
@@ -484,7 +512,7 @@
       }
       // Reset backoff and idle timer on user card selection, resuming polling if eligible
       this.resetPollingState();
-      if (this.lastSearchUrl && this.currentItineraries.length > 0 && !this._pollInFlight && !document.hidden && this.timeMode !== 'future' && navigator.onLine !== false) {
+      if (this.lastSearchUrl && this.currentItineraries.length > 0 && !this._pollInFlight && !document.hidden && this.timeMode !== 'future' && !this.isOffline()) {
         this.startPolling();
       }
     }

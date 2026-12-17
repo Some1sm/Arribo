@@ -470,6 +470,9 @@
 
   .btn-stops-view-mode {
     flex: 1;
+    min-height: 40px;
+    height: auto;
+    padding: 0.45rem 0.65rem;
     justify-content: center;
   }
 

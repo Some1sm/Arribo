@@ -88,6 +88,7 @@
       if (!btn) return;
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      btn.setAttribute('tabindex', on ? '0' : '-1');
     };
     setActive(schematicBtn, mode === 'schematic');
     setActive(listBtn, mode === 'list');

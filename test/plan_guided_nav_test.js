@@ -789,10 +789,13 @@ async function testMapPickModeAndMarkers() {
 }
 
 async function testHandleGpsLocation() {
-  // 1. Missing navigator.geolocation
+  // 1. Missing navigator.geolocation shows inline field error (no blocking alert)
   const hNoGeo = createPlannerHarness({ geolocation: undefined });
   hNoGeo.app.handleGpsLocation();
-  assert.deepEqual(hNoGeo.alerts, ['Geolocation is not available.']);
+  assert.deepEqual(hNoGeo.alerts, []);
+  assert.equal(hNoGeo.els.originErr.hidden, false);
+  assert.equal(hNoGeo.els.originErr.textContent, 'Geolocation is not available.');
+  assert.equal(hNoGeo.els.originInput.getAttribute('aria-invalid'), 'true');
 
   // 2. Success path with nearby stop hydration and error clearing
   let geoSuccessCb = null;
@@ -870,7 +873,7 @@ async function testHandleGpsLocation() {
   assert.equal(hStale.els.originInput.dataset.stopId, undefined);
   assert.equal(hStale.els.gpsBtn.disabled, false);
 
-  // 4. Geolocation error callback alerts user and restores button
+  // 4. Geolocation error callback shows inline field error and restores button
   let geoErrCb = null;
   const hErr = createPlannerHarness({
     geolocation: {
@@ -880,7 +883,10 @@ async function testHandleGpsLocation() {
   hErr.app.handleGpsLocation();
   assert.equal(hErr.els.gpsBtn.disabled, true);
   geoErrCb(new Error('denied'));
-  assert.deepEqual(hErr.alerts, ['Could not determine your location.']);
+  assert.deepEqual(hErr.alerts, []);
+  assert.equal(hErr.els.originErr.hidden, false);
+  assert.equal(hErr.els.originErr.textContent, 'Could not determine your location.');
+  assert.equal(hErr.els.originInput.getAttribute('aria-invalid'), 'true');
   assert.equal(hErr.els.gpsBtn.disabled, false);
   assert.equal(hErr.els.gpsBtn.innerHTML, '<span>GPS</span>');
 

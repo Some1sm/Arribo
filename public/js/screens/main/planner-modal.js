@@ -85,8 +85,15 @@
     originGeoBtn?.addEventListener('click', (e) => {
       e.preventDefault();
       const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+      const showModalGeoError = (msg) => {
+        if (resultsContainer) {
+          resultsContainer.innerHTML = `<div class="planner-error-box" role="alert"><div class="planner-error-desc">${this.esc(msg)}</div></div>`;
+        }
+        window.TransitUtils?.announceStatus?.(msg, 'assertive');
+        if (originInput && typeof originInput.focus === 'function') originInput.focus();
+      };
       if (!navigator.geolocation) {
-        alert(t('plannerModal.geoUnsupported'));
+        showModalGeoError(t('plannerModal.geoUnsupported'));
         return;
       }
       originGeoBtn.textContent = '⌛ ...';
@@ -99,7 +106,7 @@
         },
         () => {
           originGeoBtn.textContent = '📍 GPS';
-          alert(t('plannerModal.geoError'));
+          showModalGeoError(t('plannerModal.geoError'));
         },
         { timeout: 8000 }
       );

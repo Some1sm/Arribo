@@ -242,6 +242,26 @@
         const mode = btn.getAttribute('data-mode') || 'schematic';
         this.setStopsViewMode(mode);
       });
+      modePills.addEventListener('keydown', (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        const tabs = Array.from(modePills.querySelectorAll('.btn-stops-view-mode')).filter(el => !el.hidden);
+        if (tabs.length < 2) return;
+        const current = e.target.closest('.btn-stops-view-mode');
+        const idx = tabs.indexOf(current);
+        if (idx === -1) return;
+        e.preventDefault();
+        let nextIdx = idx;
+        if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        const nextBtn = tabs[nextIdx];
+        if (nextBtn) {
+          const mode = nextBtn.getAttribute('data-mode') || 'schematic';
+          this.setStopsViewMode(mode);
+          nextBtn.focus();
+        }
+      });
     }
 
 
