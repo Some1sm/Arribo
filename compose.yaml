@@ -16,8 +16,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    ports:
-      - "3000:3000"
     environment:
       - PORT=3000
       - TZ=Europe/Madrid
