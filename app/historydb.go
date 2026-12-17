@@ -939,6 +939,25 @@ func (h *HistoryDB) migrate() error {
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             last_id INTEGER NOT NULL
           );
+          -- Rolling 8-day per-station hourly rollup for getNetworkReport's
+          -- allStopDelays and 24-hour station heatmap (railhistory.go, networkreport.go).
+          CREATE TABLE IF NOT EXISTS rail_hourly_station_stats (
+            agency_id TEXT NOT NULL,
+            line_code TEXT NOT NULL,
+            stop_name TEXT NOT NULL,
+            date_hour TEXT NOT NULL,
+            visits INTEGER NOT NULL,
+            delay_sum REAL NOT NULL,
+            max_delay INTEGER NOT NULL,
+            severe INTEGER NOT NULL,
+            PRIMARY KEY (agency_id, line_code, stop_name, date_hour)
+          );
+          CREATE INDEX IF NOT EXISTS idx_rail_hourly_station_agency_hour ON rail_hourly_station_stats(agency_id, date_hour);
+          CREATE INDEX IF NOT EXISTS idx_rail_hourly_station_hour ON rail_hourly_station_stats(date_hour);
+          CREATE TABLE IF NOT EXISTS rail_station_hourly_progress (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            last_id INTEGER NOT NULL
+          );
           -- Cancellations per operator, line and Madrid day of the scheduled
           -- start, kept beyond the raw retention (railhistory.go).
           CREATE TABLE IF NOT EXISTS rail_daily_cancellations (
