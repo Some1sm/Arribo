@@ -214,7 +214,11 @@ func (r *IncidentRun) toObj() *Obj {
 func buildIncidentRun(rows []*Obj, opt IncidentRunOpts) *IncidentRun {
 	var sorted []*Obj
 	for _, r := range rows {
-		if r == nil || !isFinite(r.Num("timestamp")) || !isFinite(r.Num("delayMins")) {
+		if r == nil {
+			continue
+		}
+		delay := r.Num("delayMins")
+		if !isFinite(r.Num("timestamp")) || !isFinite(delay) || delay <= validDelayMin {
 			continue
 		}
 		sorted = append(sorted, r)

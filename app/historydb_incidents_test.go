@@ -1421,6 +1421,137 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 	}
 }
 
+func TestInspectDelayIncidentFiltersSentinelDelays(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	if len(stops0) < 7 {
+		t.Fatalf("expected >= 7 stops on L1 dir 0, got %d", len(stops0))
+	}
+
+	base := testDayBaseMs(1, 10)
+	const min = 60 * 1000.0
+
+	// Vehicle 2710: sustained delayed run (+8, +9, +10, +10) with preceding -99 and -15 sentinel rows.
+	tSustained := base
+	insertDelayRow(t, h, tSustained-6*min, "2710", "1", "L1", "0", stops0[0], -99)
+	insertDelayRow(t, h, tSustained-4*min, "2710", "1", "L1", "0", stops0[1], -15)
+	insertDelayRow(t, h, tSustained, "2710", "1", "L1", "0", stops0[2], 8)
+	insertDelayRow(t, h, tSustained+2*min, "2710", "1", "L1", "0", stops0[3], 9)
+	insertDelayRow(t, h, tSustained+4*min, "2710", "1", "L1", "0", stops0[4], 10)
+	insertDelayRow(t, h, tSustained+6*min, "2710", "1", "L1", "0", stops0[5], 10)
+
+	res := h.inspectDelayIncident(O(
+		"lineCode", "L1",
+		"vehicleId", "2710",
+		"stopName", stops0[4],
+		"at", tSustained+4*min,
+		"windowMins", 60.0,
+		"minDelay", 5.0,
+	))
+	if !truthy(res.Get("found")) {
+		t.Fatalf("expected inspectDelayIncident found=true, got %s", toJSON(res))
+	}
+	ep := asObj(res.Get("episode"))
+	run := asObj(ep.Get("run"))
+	if run == nil {
+		t.Fatalf("expected non-nil episode.run, got %s", toJSON(ep))
+	}
+	stops := listOf(run.Get("stops"))
+	if len(stops) != 4 {
+		t.Fatalf("vehicle 2710 run.stops len = %d, want 4 (sentinels -99/-15 must be excluded): %s", len(stops), toJSON(stops))
+	}
+	for _, raw := range stops {
+		if d := asObj(raw).Num("delayMins"); d <= validDelayMin {
+			t.Errorf("vehicle 2710 run.stops leaked sentinel delay %v", d)
+		}
+	}
+	summary := asObj(run.Get("summary"))
+	if got := summary.Str("pattern"); got != "sustained" {
+		t.Errorf("vehicle 2710 run.summary.pattern = %q, want sustained", got)
+	}
+	if got := summary.Num("stopCount"); got != 4 {
+		t.Errorf("vehicle 2710 run.summary.stopCount = %v, want 4", got)
+	}
+	if got := summary.Num("minDelay"); got != 8 {
+		t.Errorf("vehicle 2710 run.summary.minDelay = %v, want 8", got)
+	}
+	if origin := asObj(run.Get("origin")); origin != nil {
+		if origin.Get("onTime") != nil {
+			t.Errorf("vehicle 2710 origin.onTime = %s, want nil", toJSON(origin.Get("onTime")))
+		}
+		if evs := listOf(origin.Get("events")); len(evs) != 0 {
+			t.Errorf("vehicle 2710 origin.events len = %d, want 0: %s", len(evs), toJSON(evs))
+		}
+	}
+
+	// Vehicle 2711: valid early arrivals (-14.9, -2) must stay included while -99 and -15 are dropped.
+	tEarly := base + 60*min
+	insertDelayRow(t, h, tEarly-8*min, "2711", "1", "L1", "0", stops0[0], -99)
+	insertDelayRow(t, h, tEarly-6*min, "2711", "1", "L1", "0", stops0[1], -15)
+	insertDelayRow(t, h, tEarly-4*min, "2711", "1", "L1", "0", stops0[2], -14.9)
+	insertDelayRow(t, h, tEarly-2*min, "2711", "1", "L1", "0", stops0[3], -2)
+	insertDelayRow(t, h, tEarly, "2711", "1", "L1", "0", stops0[4], 8)
+	insertDelayRow(t, h, tEarly+2*min, "2711", "1", "L1", "0", stops0[5], 9)
+
+	resEarly := h.inspectDelayIncident(O(
+		"lineCode", "L1",
+		"vehicleId", "2711",
+		"stopName", stops0[4],
+		"at", tEarly,
+		"windowMins", 60.0,
+		"minDelay", 5.0,
+	))
+	if !truthy(resEarly.Get("found")) {
+		t.Fatalf("expected vehicle 2711 found=true, got %s", toJSON(resEarly))
+	}
+	earlyStops := listOf(asObj(asObj(resEarly.Get("episode")).Get("run")).Get("stops"))
+	if len(earlyStops) != 4 {
+		t.Fatalf("vehicle 2711 run.stops len = %d, want 4 (-14.9, -2, 8, 9): %s", len(earlyStops), toJSON(earlyStops))
+	}
+	wantEarlyDelays := []float64{-14.9, -2, 8, 9}
+	for i, want := range wantEarlyDelays {
+		if got := asObj(earlyStops[i]).Num("delayMins"); got != want {
+			t.Errorf("vehicle 2711 stops[%d].delayMins = %v, want %v", i, got, want)
+		}
+	}
+
+	// Vehicle 2712: only sentinel rows outside the clicked single-stop episode.
+	// Clicked episode must still return an accurate run without fabricated origin events.
+	tOnlySentinels := base + 120*min
+	insertDelayRow(t, h, tOnlySentinels-10*min, "2712", "1", "L1", "0", stops0[1], -99)
+	insertDelayRow(t, h, tOnlySentinels-5*min, "2712", "1", "L1", "0", stops0[2], -15)
+	insertDelayRow(t, h, tOnlySentinels, "2712", "1", "L1", "0", stops0[3], 9)
+	insertDelayRow(t, h, tOnlySentinels+5*min, "2712", "1", "L1", "0", stops0[4], -15)
+
+	resOnly := h.inspectDelayIncident(O(
+		"lineCode", "L1",
+		"vehicleId", "2712",
+		"stopName", stops0[3],
+		"at", tOnlySentinels,
+		"windowMins", 60.0,
+		"minDelay", 5.0,
+	))
+	if !truthy(resOnly.Get("found")) {
+		t.Fatalf("expected vehicle 2712 found=true, got %s", toJSON(resOnly))
+	}
+	onlyRun := asObj(asObj(resOnly.Get("episode")).Get("run"))
+	onlyStops := listOf(onlyRun.Get("stops"))
+	if len(onlyStops) != 1 || asObj(onlyStops[0]).Num("delayMins") != 9 {
+		t.Fatalf("vehicle 2712 run.stops = %s, want single stop with delayMins=9", toJSON(onlyStops))
+	}
+	if got := asObj(onlyRun.Get("summary")).Str("pattern"); got != "isolated" {
+		t.Errorf("vehicle 2712 run.summary.pattern = %q, want isolated", got)
+	}
+	if origin := asObj(onlyRun.Get("origin")); origin != nil {
+		if origin.Get("onTime") != nil {
+			t.Errorf("vehicle 2712 origin.onTime = %s, want nil", toJSON(origin.Get("onTime")))
+		}
+		if evs := listOf(origin.Get("events")); len(evs) != 0 {
+			t.Errorf("vehicle 2712 origin.events len = %d, want 0: %s", len(evs), toJSON(evs))
+		}
+	}
+}
+
 func BenchmarkDelayIncidents_AllLines7d(b *testing.B) {
 	b.Setenv("DB_PATH", b.TempDir()+"/bench_all_7d.db")
 	h := newHistoryDB()
