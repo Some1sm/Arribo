@@ -6459,6 +6459,37 @@ body {
 body.is-landing-view .header-settings-row-reorder {
   display: none;
 }
+:root:not([data-nerd-mode="on"]) .nerd-only {
+  display: none !important;
+}
+.btn-nerd-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  min-height: 28px;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+.btn-nerd-toggle:hover,
+.btn-nerd-toggle:focus-visible {
+  border-color: var(--brand);
+  color: var(--text-primary);
+}
+.btn-nerd-toggle[aria-pressed="true"],
+.btn-nerd-toggle.active {
+  background: var(--action);
+  border-color: var(--brand-strong);
+  color: var(--on-action);
+}
 body.network-map-filter-open {
   overflow: hidden;
 }

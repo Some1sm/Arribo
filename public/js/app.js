@@ -3567,7 +3567,7 @@ class TransitApp {
     if (codeEl) codeEl.textContent = stop.code || stop.id || '--';
     if (dirSubEl) {
       if (data.calendarInfo?.calendarTag) {
-        dirSubEl.innerHTML = `${this.esc(data.directionName || t('common.inService'))} • <span class="calendar-tag-badge">📅 ${this.esc(data.calendarInfo.calendarTag)}</span>`;
+        dirSubEl.innerHTML = `${this.esc(data.directionName || t('common.inService'))}<span class="nerd-only"><span aria-hidden="true"> • </span><span class="calendar-tag-badge">📅 ${this.esc(data.calendarInfo.calendarTag)}</span></span>`;
       } else {
         dirSubEl.textContent = data.directionName || t('common.inService');
       }

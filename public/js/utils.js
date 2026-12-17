@@ -8,6 +8,7 @@
   const THEME_STORAGE_KEY = 'arribo_theme';
   const LEGACY_THEME_KEYS = ['bad_amb_theme', 'transit-theme'];
   const MOTION_STORAGE_KEY = 'arribo_motion';
+  const NERD_STORAGE_KEY = 'arribo_nerd_mode';
 
   const t = (key, vars, fallback) => {
     if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
@@ -266,6 +267,52 @@
     applyMotionPreference('reduced');
   }
 
+  function getStoredNerdMode() {
+    try {
+      return global.localStorage && global.localStorage.getItem(NERD_STORAGE_KEY) === 'on' ? 'on' : 'off';
+    } catch {
+      return 'off';
+    }
+  }
+
+  function syncNerdToggleButtons() {
+    const doc = global.document;
+    if (!doc || typeof doc.querySelectorAll !== 'function') return;
+    const active = Boolean(doc.documentElement?.getAttribute?.('data-nerd-mode') === 'on');
+    const stateText = active ? t('settings.on', null, 'Actiu') : t('settings.off', null, 'Inactiu');
+    for (const btn of doc.querySelectorAll('[data-nerd-toggle]')) {
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList?.toggle?.('active', active);
+      btn.textContent = stateText;
+    }
+  }
+
+  function applyNerdMode(mode) {
+    const on = mode === 'on';
+    const root = global.document?.documentElement;
+    if (root) {
+      if (on) root.setAttribute('data-nerd-mode', 'on');
+      else root.removeAttribute('data-nerd-mode');
+    }
+    try {
+      if (global.localStorage) {
+        if (on) global.localStorage.setItem(NERD_STORAGE_KEY, 'on');
+        else global.localStorage.removeItem(NERD_STORAGE_KEY);
+      }
+    } catch { /* ignore storage errors */ }
+    syncNerdToggleButtons();
+    return on;
+  }
+
+  function toggleNerdMode() {
+    const isOn = global.document?.documentElement?.getAttribute?.('data-nerd-mode') === 'on';
+    return applyNerdMode(isOn ? 'off' : 'on');
+  }
+
+  if (getStoredNerdMode() === 'on') {
+    applyNerdMode('on');
+  }
+
   function initHeaderSettingsMenu() {
     const doc = global.document;
     if (!doc || typeof doc.getElementById !== 'function') return;
@@ -308,10 +355,16 @@
       const stored = getStoredMotion();
       if (stored === 'reduced') applyMotionPreference('reduced');
       syncMotionToggleButtons();
+      syncNerdToggleButtons();
       if (typeof global.document.querySelectorAll === 'function') {
         for (const btn of global.document.querySelectorAll('[data-motion-toggle]')) {
           btn.addEventListener?.('click', () => {
             toggleReducedMotion();
+          });
+        }
+        for (const btn of global.document.querySelectorAll('[data-nerd-toggle]')) {
+          btn.addEventListener?.('click', () => {
+            toggleNerdMode();
           });
         }
       }
@@ -319,6 +372,7 @@
     });
     global.document.addEventListener('arribo:lang', () => {
       syncMotionToggleButtons();
+      syncNerdToggleButtons();
     });
   }
 
