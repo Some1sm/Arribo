@@ -572,7 +572,7 @@ class TransitApp {
       activeLineView.classList.add('active');
       activeLineView.removeAttribute('style');
     }
-    document.body?.classList?.remove('is-landing-view', 'is-map-explore');
+    document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
     this._syncNetworkMapFullscreen?.();
     this.setLandingForegroundInert(false);
 
@@ -7501,6 +7501,9 @@ class TransitApp {
     btn.addEventListener('click', async () => {
       if (isDesktopBg()) {
         document.body?.classList?.toggle('is-map-explore');
+        if (document.body?.classList?.contains('is-map-explore')) {
+          document.body.classList.remove('is-map-collapsed');
+        }
         sync();
         return;
       }
@@ -7550,7 +7553,7 @@ class TransitApp {
       if (typeof mq?.addEventListener === 'function') {
         mq.addEventListener('change', () => {
           if (!isDesktopBg()) {
-            document.body?.classList?.remove('is-map-explore');
+            document.body?.classList?.remove('is-map-explore', 'is-map-collapsed');
           } else {
             if (document.fullscreenElement === frame && typeof document.exitFullscreen === 'function') {
               document.exitFullscreen().catch(() => {});
@@ -7561,7 +7564,45 @@ class TransitApp {
         });
       }
     }
+    this.setupLandingMapCollapse?.();
     sync();
+  }
+
+  /**
+   * On desktop landing view, scrolling down collapses the transparent map
+   * window so the search hero card and discovery sheet sit together. Clicking
+   * #btn-landing-expand-map separates them again and scrolls back to the top.
+   */
+  setupLandingMapCollapse() {
+    if (this._landingMapCollapseBound) return;
+    this._landingMapCollapseBound = true;
+    this._suppressMapCollapseUntil = 0;
+
+    const onScroll = () => {
+      const body = document.body;
+      if (!body || !body.classList?.contains('is-landing-view')) return;
+      if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
+      if (typeof window.innerWidth === 'number' && window.innerWidth < 960) return;
+      if (Date.now() < (this._suppressMapCollapseUntil || 0)) return;
+      const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+      if (y > 40) {
+        body.classList.add('is-map-collapsed');
+      }
+    };
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('scroll', onScroll, { passive: true });
+    }
+
+    const expandBtn = document.getElementById('btn-landing-expand-map');
+    if (expandBtn) {
+      expandBtn.addEventListener('click', () => {
+        this._suppressMapCollapseUntil = Date.now() + 700;
+        document.body?.classList?.remove('is-map-collapsed');
+        if (typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    }
   }
 
   /**

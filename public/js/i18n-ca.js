@@ -1580,6 +1580,7 @@
   'app.searchView': 'Veure ➔',
   'netMap.noBusesNow': 'Sense autobusos ara',
   'netMap.fullscreen': 'Mapa a pantalla completa',
+  'netMap.showMapWindow': 'Mostra el mapa',
   'netMap.showBusRoutes': 'Mostra rutes de bus',
   'netMap.hideBusRoutes': 'Amaga rutes de bus',
   'netMap.busRoutesHelp': 'La majoria de rutes d\'autobús s\'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les.',

@@ -1879,6 +1879,7 @@
   'app.searchView': 'Ver ➔',
   'netMap.noBusesNow': 'Sin autobuses ahora',
   'netMap.fullscreen': 'Mapa a pantalla completa',
+  'netMap.showMapWindow': 'Mostrar el mapa',
   'netMap.showBusRoutes': 'Mostrar rutas de bus',
   'netMap.hideBusRoutes': 'Ocultar rutas de bus',
   'netMap.busRoutesHelp': 'La mayoría de las rutas de autobús se ocultan al alejar el mapa para optimizar el rendimiento. Actívalo o acerca el zoom para verlas.',
