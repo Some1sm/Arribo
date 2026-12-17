@@ -796,3 +796,241 @@ func TestMovAmbGpsStopDepsSuppressesOnlyMatchedSlot(t *testing.T) {
 		t.Fatalf("unmatched AMB: expected existing claim within 180s of observed at to suppress duplicate, got %s", toJSON(dupDeps))
 	}
 }
+
+func TestMovTurnaroundHint(t *testing.T) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	const (
+		lineID   = 9955
+		lineCode = "T-TURN"
+	)
+
+	// Guard exits: invalid args and nil movLive.
+	movLive.Store(nil)
+	ambVehLive.Store(nil)
+	if h := movTurnaroundHint("", "0", now); h != nil {
+		t.Fatalf("empty code: want nil, got %s", toJSON(h))
+	}
+	if h := movTurnaroundHint(lineCode, "", now); h != nil {
+		t.Fatalf("empty dir: want nil, got %s", toJSON(h))
+	}
+	if h := movTurnaroundHint(lineCode, "both", now); h != nil {
+		t.Fatalf("both dir: want nil, got %s", toJSON(h))
+	}
+	if h := movTurnaroundHint(lineCode, "0", now); h != nil {
+		t.Fatalf("nil movLive: want nil, got %s", toJSON(h))
+	}
+
+	// Build two opposite directions (11 km each -> 30 min end-to-end at default 22 km/h).
+	routes := []movRoute{
+		{LineID: lineID, Trayecto: 1, Dest: "BARCELONA", Stops: []movStop{
+			{ID: 88001, Name: "Hospital Mataró", Lat: 41.555, Lon: 2.428, Km: 0},
+			{ID: 88002, Name: "Estació Nord", Lat: 41.455, Lon: 2.300, Km: 11.0},
+		}},
+		{LineID: lineID, Trayecto: 2, Dest: "MATARÓ", Stops: []movStop{
+			{ID: 88002, Name: "Estació Nord", Lat: 41.455, Lon: 2.300, Km: 0},
+			{ID: 88001, Name: "Hospital Mataró", Lat: 41.555, Lon: 2.428, Km: 11.0},
+		}},
+	}
+	static := &movStatic{
+		Lines:  map[int]movLine{lineID: {ID: lineID, Code: lineCode, Name: "Turnaround Test"}},
+		Routes: map[int][]movRoute{lineID: routes},
+	}
+	p := &movPoller{}
+	p.snap.Store(&movSnapshot{
+		Static: static,
+		Lines:  []int{lineID},
+		Preds:  map[[3]int]movPrediction{},
+	})
+	movLive.Store(p)
+
+	// Opposite-direction vehicle selection: single bus on dir 1 at km 5.5 -> 5.5 km left @ 22 km/h = 15 min.
+	latMid, lonMid, _ := movAt(routes[1], 5.5)
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine(lineCode): {
+				{Line: lineCode, Dir: 2, Lat: latMid, Lon: lonMid, VehID: "V1", ObservedAt: now, SpeedKmh: 22},
+			},
+		},
+	})
+	ambVehLive.Store(ap)
+
+	hint := movTurnaroundHint(lineCode, "0", now)
+	if hint == nil {
+		t.Fatal("expected turnaround hint for dir 0 from opposite-direction bus on dir 1, got nil")
+	}
+	if jsString(hint.Get("fromDirection")) != "1" {
+		t.Fatalf("fromDirection = %q, want 1", jsString(hint.Get("fromDirection")))
+	}
+	if hint.Num("etaMinutes") != 15 {
+		t.Fatalf("etaMinutes = %v, want 15 (%s)", hint.Get("etaMinutes"), toJSON(hint))
+	}
+	if hint.Num("remainingKm") != 5.5 {
+		t.Fatalf("remainingKm = %v, want 5.5", hint.Get("remainingKm"))
+	}
+	if jsString(hint.Get("etaTime")) != "14:15" {
+		t.Fatalf("etaTime = %q, want 14:15", jsString(hint.Get("etaTime")))
+	}
+	if !truthy(hint.Get("isRealTime")) {
+		t.Fatalf("expected isRealTime=true, got %s", toJSON(hint))
+	}
+	if jsString(hint.Get("terminusName")) != "Hospital Mataró" {
+		t.Fatalf("terminusName = %q, want Hospital Mataró", jsString(hint.Get("terminusName")))
+	}
+
+	// Earliest ETA selection: two buses on dir 1 (km 2.2 -> 24 min; km 7.7 -> 9 min) selects the 9-min bus.
+	latFar, lonFar, _ := movAt(routes[1], 2.2)
+	latNear, lonNear, _ := movAt(routes[1], 7.7)
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine(lineCode): {
+				{Line: lineCode, Dir: 2, Lat: latFar, Lon: lonFar, VehID: "V-FAR", ObservedAt: now, SpeedKmh: 22},
+				{Line: lineCode, Dir: 2, Lat: latNear, Lon: lonNear, VehID: "V-NEAR", ObservedAt: now, SpeedKmh: 22},
+			},
+		},
+	})
+	hint = movTurnaroundHint(lineCode, "0", now)
+	if hint == nil {
+		t.Fatal("expected earliest turnaround hint, got nil")
+	}
+	if hint.Num("etaMinutes") != 9 || jsString(hint.Get("etaTime")) != "14:09" {
+		t.Fatalf("expected 9-min bus (14:09), got %s", toJSON(hint))
+	}
+
+	// Active-direction suppression: adding a bus on selected dir 0 suppresses turnaround hint.
+	latDir0, lonDir0, _ := movAt(routes[0], 3.0)
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine(lineCode): {
+				{Line: lineCode, Dir: 2, Lat: latNear, Lon: lonNear, VehID: "V-NEAR", ObservedAt: now, SpeedKmh: 22},
+				{Line: lineCode, Dir: 1, Lat: latDir0, Lon: lonDir0, VehID: "V-ACTIVE", ObservedAt: now, SpeedKmh: 22},
+			},
+		},
+	})
+	if h := movTurnaroundHint(lineCode, "0", now); h != nil {
+		t.Fatalf("expected nil hint when selected direction has an active bus, got %s", toJSON(h))
+	}
+
+	// 45-minute cutoff: 25 km route with bus at km 5.0 -> 20 km left @ 22 km/h = ~54.5 min > 45 min -> nil.
+	longRoutes := []movRoute{
+		{LineID: lineID, Trayecto: 1, Dest: "BARCELONA", Stops: []movStop{
+			{ID: 88001, Name: "Origin", Lat: 41.555, Lon: 2.428, Km: 0},
+			{ID: 88002, Name: "End", Lat: 41.355, Lon: 2.200, Km: 25.0},
+		}},
+		{LineID: lineID, Trayecto: 2, Dest: "MATARÓ", Stops: []movStop{
+			{ID: 88002, Name: "End", Lat: 41.355, Lon: 2.200, Km: 0},
+			{ID: 88001, Name: "Origin", Lat: 41.555, Lon: 2.428, Km: 25.0},
+		}},
+	}
+	p.snap.Store(&movSnapshot{
+		Static: &movStatic{
+			Lines:  map[int]movLine{lineID: {ID: lineID, Code: lineCode}},
+			Routes: map[int][]movRoute{lineID: longRoutes},
+		},
+		Lines: []int{lineID},
+		Preds: map[[3]int]movPrediction{},
+	})
+	latTooFar, lonTooFar, _ := movAt(longRoutes[1], 5.0)
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine(lineCode): {
+				{Line: lineCode, Dir: 2, Lat: latTooFar, Lon: lonTooFar, VehID: "V-SLOW", ObservedAt: now, SpeedKmh: 22},
+			},
+		},
+	})
+	if h := movTurnaroundHint(lineCode, "0", now); h != nil {
+		t.Fatalf("expected nil hint beyond 45-min cutoff, got %s", toJSON(h))
+	}
+}
+
+func TestMovAnnotateTurnaroundDelay(t *testing.T) {
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	const lineID = 9956 // uses movDefaultSpeedKmh (22 km/h)
+	routes := []movRoute{
+		{LineID: lineID, Trayecto: 1, Dest: "BCN", Stops: []movStop{
+			{ID: 89001, Name: "Origin", Km: 0},
+			{ID: 89002, Name: "MidStop", Km: 1.1}, // 1.1 km @ 22 km/h = 3 min travel
+		}},
+		{LineID: lineID, Trayecto: 2, Dest: "MATARÓ", Stops: []movStop{
+			{ID: 89002, Name: "MidStop", Km: 0},
+			{ID: 89001, Name: "Origin", Km: 1.1},
+		}},
+	}
+	// Incoming bus reaches terminus at 14:15; + 2m dwell + 3m travel to stop 89002 = earliestAtStop 14:20.
+	etaAt := time.Date(2026, 12, 16, 14, 15, 0, 0, madrid)
+	turnaround := O("etaUnixMs", float64(etaAt.UnixMilli()))
+
+	// 1. Invalid inputs are safe no-ops.
+	dep := movTheoDep("Barcelona", "0", time.Date(2026, 12, 16, 14, 10, 0, 0, madrid), now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "0", []any{dep}, nil, now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "", []any{dep}, turnaround, now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "both", []any{dep}, turnaround, now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "0", nil, turnaround, now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "0", []any{dep}, O("etaUnixMs", 0.0), now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "bad", []any{dep}, turnaround, now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "9", []any{dep}, turnaround, now)
+	movAnnotateTurnaroundDelay(lineID, 99999, routes, "0", []any{dep}, turnaround, now)
+	if dep.Get("turnaroundDelayMins") != Undefined {
+		t.Fatalf("expected invalid calls to leave dep unannotated, got %s", toJSON(dep))
+	}
+
+	// 2. Real-time departure in the same direction suppresses turnaround annotation on later theoretical deps.
+	liveDep := O(
+		"direction", "0",
+		"isRealTime", true,
+		"isTheoretical", false,
+		"expectedIso", isoString(time.Date(2026, 12, 16, 14, 5, 0, 0, madrid).UnixMilli()),
+	)
+	theoAfterLive := movTheoDep("Barcelona", "0", time.Date(2026, 12, 16, 14, 10, 0, 0, madrid), now)
+	movAnnotateTurnaroundDelay(lineID, 89002, routes, "0", []any{liveDep, theoAfterLive}, turnaround, now)
+	if theoAfterLive.Get("turnaroundDelayMins") != Undefined {
+		t.Fatalf("expected real-time dep in same direction to suppress annotation, got %s", toJSON(theoAfterLive))
+	}
+
+	// 3. Delay bounds: <2 min (1 min late) -> not annotated; 2..45 min -> annotated; >45 min (46 min late) -> not annotated.
+	for _, tc := range []struct {
+		name         string
+		schedAt      time.Time
+		wantAnnotate bool
+		wantLateMin  float64
+	}{
+		{"below_min_bound_1m", time.Date(2026, 12, 16, 14, 19, 0, 0, madrid), false, 0},
+		{"at_min_bound_2m", time.Date(2026, 12, 16, 14, 18, 0, 0, madrid), true, 2},
+		{"mid_range_10m", time.Date(2026, 12, 16, 14, 10, 0, 0, madrid), true, 10},
+		{"at_max_bound_45m", time.Date(2026, 12, 16, 13, 35, 0, 0, madrid), true, 45},
+		{"above_max_bound_46m", time.Date(2026, 12, 16, 13, 34, 0, 0, madrid), false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			otherDir := movTheoDep("Mataró", "1", tc.schedAt, now)
+			nonTheo := O("direction", "0", "isRealTime", false, "isTheoretical", false, "expectedIso", isoString(tc.schedAt.UnixMilli()))
+			badIso := O("direction", "0", "isRealTime", false, "isTheoretical", true, "expectedIso", "not-a-timestamp")
+			first := movTheoDep("Barcelona", "0", tc.schedAt, now)
+			second := movTheoDep("Barcelona", "0", tc.schedAt.Add(30*time.Minute), now)
+			movAnnotateTurnaroundDelay(lineID, 89002, routes, "0", []any{"ignored", otherDir, nonTheo, badIso, first, second}, turnaround, now)
+			if tc.wantAnnotate {
+				if first.Num("turnaroundDelayMins") != tc.wantLateMin || jsString(first.Get("turnaroundSource")) != "opposite_direction_gps" {
+					t.Fatalf("expected turnaroundDelayMins=%v opposite_direction_gps, got %s", tc.wantLateMin, toJSON(first))
+				}
+				if !truthy(first.Get("isTheoretical")) {
+					t.Fatalf("expected isTheoretical to remain true, got %s", toJSON(first))
+				}
+			} else if first.Get("turnaroundDelayMins") != Undefined {
+				t.Fatalf("expected no annotation for %s, got %s", tc.name, toJSON(first))
+			}
+			if second.Get("turnaroundDelayMins") != Undefined {
+				t.Fatalf("expected second theoretical dep to stay untouched, got %s", toJSON(second))
+			}
+		})
+	}
+}
