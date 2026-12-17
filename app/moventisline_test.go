@@ -1506,3 +1506,299 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 		}
 	})
 }
+
+func buildMovMultiLineFixture(numLines int, now time.Time) (*movPoller, *ambVehPoller, []string) {
+	lines := make(map[int]movLine, numLines)
+	routes := make(map[int][]movRoute, numLines)
+	lineIDs := make([]int, 0, numLines)
+	codes := make([]string, 0, numLines)
+	preds := make(map[[3]int]movPrediction, numLines*16)
+	ambByLine := make(map[string][]ambVeh, numLines/2)
+
+	for i := 0; i < numLines; i++ {
+		id := 5001 + i
+		code := fmt.Sprintf("M-%d", i+1)
+		lineIDs = append(lineIDs, id)
+		codes = append(codes, code)
+		lines[id] = movLine{ID: id, Code: code, Name: "Maresme " + code}
+
+		baseLat := 41.520 + float64(i)*0.004
+		baseLon := 2.400 + float64(i%4)*0.005
+		const stopsPerDir = 8
+		stops0 := make([]movStop, stopsPerDir)
+		stops1 := make([]movStop, stopsPerDir)
+		for s := 0; s < stopsPerDir; s++ {
+			km := float64(s) * 1.4
+			lat := baseLat + float64(s)*0.009
+			lon := baseLon + float64(s)*0.008
+			stops0[s] = movStop{
+				ID:   id*100 + s + 1,
+				Name: fmt.Sprintf("%s Stop %d", code, s+1),
+				Lat:  lat,
+				Lon:  lon,
+				Km:   km,
+			}
+			rev := stopsPerDir - 1 - s
+			stops1[rev] = movStop{
+				ID:   id*100 + s + 1,
+				Name: fmt.Sprintf("%s Stop %d", code, s+1),
+				Lat:  lat,
+				Lon:  lon,
+				Km:   float64(rev) * 1.4,
+			}
+		}
+		rt0 := movRoute{LineID: id, Trayecto: 1, Dest: "BARCELONA", Stops: stops0}
+		rt1 := movRoute{LineID: id, Trayecto: 2, Dest: "MATARÓ", Stops: stops1}
+		routes[id] = []movRoute{rt0, rt1}
+
+		// Line M-2 (i == 1) leaves direction 0 empty so turnaround hints trigger from direction 1.
+		if i != 1 {
+			for s := 2; s < stopsPerDir; s++ {
+				eta := float64((s-2)*180 + 120)
+				preds[[3]int{id, 1, stops0[s].ID}] = movPrediction{
+					LineID: id, Trayecto: 1, StopID: stops0[s].ID,
+					EtaSec: []float64{eta, eta + 900},
+					At:     now.Add(-15 * time.Second),
+				}
+			}
+		}
+		for s := 2; s < stopsPerDir; s++ {
+			eta := float64((s-2)*180 + 150)
+			preds[[3]int{id, 2, stops1[s].ID}] = movPrediction{
+				LineID: id, Trayecto: 2, StopID: stops1[s].ID,
+				EtaSec: []float64{eta, eta + 900},
+				At:     now.Add(-15 * time.Second),
+			}
+		}
+
+		// Overlay AMB GPS on even-indexed lines plus the turnaround line (i == 1).
+		if i%2 == 0 {
+			lat0, lon0, _ := movAt(rt0, 4.2)
+			lat1, lon1, _ := movAt(rt1, 5.6)
+			ambByLine[ambNormLine(code)] = []ambVeh{
+				{Line: code, Dir: 1, Lat: lat0, Lon: lon0, VehID: fmt.Sprintf("AMB-%d-0", id), SpeedKmh: 28, ObservedAt: now},
+				{Line: code, Dir: 2, Lat: lat1, Lon: lon1, VehID: fmt.Sprintf("AMB-%d-1", id), SpeedKmh: 26, ObservedAt: now},
+			}
+		} else if i == 1 {
+			lat1, lon1, _ := movAt(rt1, 6.0)
+			ambByLine[ambNormLine(code)] = []ambVeh{
+				{Line: code, Dir: 2, Lat: lat1, Lon: lon1, VehID: fmt.Sprintf("AMB-%d-1", id), SpeedKmh: 24, ObservedAt: now},
+			}
+		}
+	}
+
+	static := &movStatic{
+		FetchedAt: now,
+		Lines:     lines,
+		Routes:    routes,
+	}
+	snapPreds := make(map[[3]int]movPrediction, len(preds))
+	for k, v := range preds {
+		snapPreds[k] = v
+	}
+	mp := &movPoller{
+		lineIDs: lineIDs,
+		preds:   preds,
+	}
+	mp.snap.Store(&movSnapshot{
+		Static: static,
+		Lines:  lineIDs,
+		Preds:  snapPreds,
+	})
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At:     now,
+		ByLine: ambByLine,
+	})
+	return mp, ap, codes
+}
+
+func TestMovLineBusesAndTurnaroundParity(t *testing.T) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	mp, ap, _ := buildMovMultiLineFixture(24, now)
+	movLive.Store(mp)
+	ambVehLive.Store(ap)
+
+	snap := mp.snap.Load()
+	fullPreds := movSnapshotPreds(mp, snap)
+
+	// Verify exact JSON parity between full-network estimation and single-line scoped estimation
+	// across AMB-overlaid (M-1), empty-direction turnaround (M-2), and prediction-only (M-3) lines.
+	for _, code := range []string{"M-1", "M-2", "M-3"} {
+		lineID, ok := movLineIDForCode(snap, code)
+		if !ok {
+			t.Fatalf("missing lineID for %s", code)
+		}
+		for _, dir := range []string{"both", "0", "1"} {
+			fullVehs := movVehiclesWithAMB(snap.Static, snap.Lines, fullPreds, now)
+			wantBuses := movFormatLineBuses(fullVehs, code, dir)
+			gotBuses := movLineBuses(code, dir, now)
+			if string(toJSON(gotBuses)) != string(toJSON(wantBuses)) {
+				t.Fatalf("movLineBuses(%s, %s) mismatch:\ngot:  %s\nwant: %s", code, dir, toJSON(gotBuses), toJSON(wantBuses))
+			}
+
+			var wantHint *Obj
+			if dir != "both" {
+				fullVehsTurn := movVehiclesWithAMB(snap.Static, snap.Lines, fullPreds, now)
+				wantHint = movTurnaroundHintFromVehicles(snap.Static, lineID, code, dir, fullVehsTurn, now)
+			}
+			gotHint := movTurnaroundHint(code, dir, now)
+			if string(toJSON(gotHint)) != string(toJSON(wantHint)) {
+				t.Fatalf("movTurnaroundHint(%s, %s) mismatch:\ngot:  %s\nwant: %s", code, dir, toJSON(gotHint), toJSON(wantHint))
+			}
+
+			comboBuses, comboHint := movLineBusesAndTurnaround(code, dir, now)
+			if string(toJSON(comboBuses)) != string(toJSON(wantBuses)) {
+				t.Fatalf("movLineBusesAndTurnaround(%s, %s) buses mismatch:\ngot:  %s\nwant: %s", code, dir, toJSON(comboBuses), toJSON(wantBuses))
+			}
+			if string(toJSON(comboHint)) != string(toJSON(wantHint)) {
+				t.Fatalf("movLineBusesAndTurnaround(%s, %s) turnaround mismatch:\ngot:  %s\nwant: %s", code, dir, toJSON(comboHint), toJSON(wantHint))
+			}
+		}
+	}
+
+	// Confirm M-2 dir 0 actually produced a non-nil turnaround hint from AMB bus on dir 1.
+	buses, hint := movLineBusesAndTurnaround("M-2", "0", now)
+	if len(buses) != 0 || hint == nil || !truthy(hint.Get("isRealTime")) || jsString(hint.Get("fromDirection")) != "1" {
+		t.Fatalf("expected M-2 dir 0 empty buses + real-time dir 1 turnaround hint, got buses=%s hint=%s", toJSON(buses), toJSON(hint))
+	}
+
+	// Empty and unknown line codes return empty slice / nil hint immediately.
+	for _, bad := range []string{"", "NO-SUCH-LINE"} {
+		if b := movLineBuses(bad, "0", now); len(b) != 0 {
+			t.Fatalf("movLineBuses(%q): want empty, got %s", bad, toJSON(b))
+		}
+		if h := movTurnaroundHint(bad, "0", now); h != nil {
+			t.Fatalf("movTurnaroundHint(%q): want nil, got %s", bad, toJSON(h))
+		}
+		if b, h := movLineBusesAndTurnaround(bad, "0", now); len(b) != 0 || h != nil {
+			t.Fatalf("movLineBusesAndTurnaround(%q): want empty/nil, got %s / %s", bad, toJSON(b), toJSON(h))
+		}
+	}
+
+	// When p.preds is empty (as in unit tests that populate snap.Preds directly),
+	// scoped estimation still reads snap.Preds and matches full-network output.
+	mpSnapOnly := &movPoller{lineIDs: mp.lineIDs}
+	mpSnapOnly.snap.Store(snap)
+	movLive.Store(mpSnapOnly)
+	wantM3 := movFormatLineBuses(movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now), "M-3", "both")
+	gotM3 := movLineBuses("M-3", "both", now)
+	if len(gotM3) == 0 || string(toJSON(gotM3)) != string(toJSON(wantM3)) {
+		t.Fatalf("snap.Preds fallback mismatch for M-3:\ngot:  %s\nwant: %s", toJSON(gotM3), toJSON(wantM3))
+	}
+	gotM2Hint := movTurnaroundHint("M-2", "0", now)
+	if string(toJSON(gotM2Hint)) != string(toJSON(hint)) {
+		t.Fatalf("snap.Preds fallback turnaround mismatch for M-2:\ngot:  %s\nwant: %s", toJSON(gotM2Hint), toJSON(hint))
+	}
+}
+
+func TestMovLineScopedEstimationAllocs(t *testing.T) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	mp, ap, _ := buildMovMultiLineFixture(24, now)
+	movLive.Store(mp)
+	ambVehLive.Store(ap)
+	snap := mp.snap.Load()
+
+	fullAllocs := testing.AllocsPerRun(10, func() {
+		preds := movSnapshotPreds(mp, snap)
+		_ = movFormatLineBuses(movVehiclesWithAMB(snap.Static, snap.Lines, preds, now), "M-1", "both")
+	})
+	scopedLineAllocs := testing.AllocsPerRun(10, func() {
+		_ = movLineBuses("M-1", "both", now)
+	})
+	scopedTurnAllocs := testing.AllocsPerRun(10, func() {
+		_, _ = movLineBusesAndTurnaround("M-2", "0", now)
+	})
+	unknownAllocs := testing.AllocsPerRun(10, func() {
+		_ = movLineBuses("UNKNOWN", "0", now)
+	})
+
+	if scopedLineAllocs >= fullAllocs*0.25 {
+		t.Fatalf("scoped movLineBuses allocs/op = %.1f, expected < 25%% of full-network %.1f", scopedLineAllocs, fullAllocs)
+	}
+	if scopedTurnAllocs >= fullAllocs*0.25 {
+		t.Fatalf("scoped movLineBusesAndTurnaround allocs/op = %.1f, expected < 25%% of full-network %.1f", scopedTurnAllocs, fullAllocs)
+	}
+	if unknownAllocs > 2 {
+		t.Fatalf("unknown code movLineBuses allocated %.1f allocs/op, expected <= 2", unknownAllocs)
+	}
+}
+
+func BenchmarkMovLineBuses24Lines(b *testing.B) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	b.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	mp, ap, _ := buildMovMultiLineFixture(24, now)
+	movLive.Store(mp)
+	ambVehLive.Store(ap)
+	snap := mp.snap.Load()
+
+	b.Run("FullNetwork", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			preds := movSnapshotPreds(mp, snap)
+			_ = movFormatLineBuses(movVehiclesWithAMB(snap.Static, snap.Lines, preds, now), "M-1", "both")
+		}
+	})
+
+	b.Run("Scoped", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = movLineBuses("M-1", "both", now)
+		}
+	})
+}
+
+func BenchmarkMovTurnaround24Lines(b *testing.B) {
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	b.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	now := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	mp, ap, _ := buildMovMultiLineFixture(24, now)
+	movLive.Store(mp)
+	ambVehLive.Store(ap)
+	snap := mp.snap.Load()
+	lineID, _ := movLineIDForCode(snap, "M-2")
+
+	b.Run("FullNetworkDoublePass", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			preds := movSnapshotPreds(mp, snap)
+			buses := movFormatLineBuses(movVehiclesWithAMB(snap.Static, snap.Lines, preds, now), "M-2", "0")
+			if len(buses) == 0 {
+				vehs := movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now)
+				_ = movTurnaroundHintFromVehicles(snap.Static, lineID, "M-2", "0", vehs, now)
+			}
+		}
+	})
+
+	b.Run("ScopedSinglePass", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = movLineBusesAndTurnaround("M-2", "0", now)
+		}
+	})
+}

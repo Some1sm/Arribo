@@ -18,6 +18,48 @@ import (
 	"time"
 )
 
+// movLineIDForCode resolves the followed Moventis line ID matching code in
+// snap.Lines. Returns false when snap/static is nil, code is empty, or code is
+// not among the followed lines.
+func movLineIDForCode(snap *movSnapshot, code string) (int, bool) {
+	if snap == nil || snap.Static == nil || code == "" {
+		return 0, false
+	}
+	for _, id := range snap.Lines {
+		if snap.Static.Lines[id].Code == code {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+// movSnapshotPredsForLine returns the freshest predictions for a single
+// Moventis line: a scoped copy of p.preds when p has live entries, falling back
+// to snap.Preds when p is nil or p.preds is empty.
+func movSnapshotPredsForLine(p *movPoller, snap *movSnapshot, lineID int) map[[3]int]movPrediction {
+	if p != nil {
+		p.mu.Lock()
+		if len(p.preds) > 0 {
+			var out map[[3]int]movPrediction
+			for k, v := range p.preds {
+				if k[0] == lineID {
+					if out == nil {
+						out = make(map[[3]int]movPrediction)
+					}
+					out[k] = v
+				}
+			}
+			p.mu.Unlock()
+			return out
+		}
+		p.mu.Unlock()
+	}
+	if snap != nil {
+		return snap.Preds
+	}
+	return nil
+}
+
 // movLineBuses is one line's estimated buses for the line view, in the
 // fields the view reads for a train (railLineTrains), in direction
 // ("0", "1"... or "both").
@@ -28,11 +70,43 @@ func movLineBuses(code, direction string, now time.Time) []any {
 		return out
 	}
 	snap := p.snap.Load()
-	if snap == nil || snap.Static == nil {
+	lineID, ok := movLineIDForCode(snap, code)
+	if !ok {
 		return out
 	}
-	preds := movSnapshotPreds(p, snap)
-	for _, v := range movVehiclesWithAMB(snap.Static, snap.Lines, preds, now) {
+	preds := movSnapshotPredsForLine(p, snap, lineID)
+	vehicles := movVehiclesWithAMB(snap.Static, []int{lineID}, preds, now)
+	return movFormatLineBuses(vehicles, code, direction)
+}
+
+// movLineBusesAndTurnaround computes one line's buses for direction and, when
+// a single direction has no active buses, derives the opposite-direction
+// turnaround hint from the same single-line vehicle slice without running
+// movVehiclesWithAMB a second time.
+func movLineBusesAndTurnaround(code, direction string, now time.Time) ([]any, *Obj) {
+	out := []any{}
+	p := movLive.Load()
+	if p == nil {
+		return out, nil
+	}
+	snap := p.snap.Load()
+	lineID, ok := movLineIDForCode(snap, code)
+	if !ok {
+		return out, nil
+	}
+	preds := movSnapshotPredsForLine(p, snap, lineID)
+	vehicles := movVehiclesWithAMB(snap.Static, []int{lineID}, preds, now)
+	buses := movFormatLineBuses(vehicles, code, direction)
+	var turnaround *Obj
+	if len(buses) == 0 && direction != "" && direction != "both" {
+		turnaround = movTurnaroundHintFromVehicles(snap.Static, lineID, code, direction, vehicles, now)
+	}
+	return buses, turnaround
+}
+
+func movFormatLineBuses(vehicles []any, code, direction string) []any {
+	out := []any{}
+	for _, v := range vehicles {
 		b := v.(*Obj)
 		if jsString(b.Get("lineCode")) != code {
 			continue
@@ -1173,19 +1247,23 @@ func movTurnaroundHint(code, direction string, now time.Time) *Obj {
 		return nil
 	}
 	snap := p.snap.Load()
-	if snap == nil || snap.Static == nil {
+	lineID, ok := movLineIDForCode(snap, code)
+	if !ok || lineID == 0 || len(snap.Static.Routes[lineID]) < 2 {
 		return nil
 	}
-	var lineID int
-	var routes []movRoute
-	for _, id := range snap.Lines {
-		if snap.Static.Lines[id].Code == code {
-			lineID = id
-			routes = snap.Static.Routes[id]
-			break
-		}
+	preds := movSnapshotPredsForLine(p, snap, lineID)
+	vehicles := movVehiclesWithAMB(snap.Static, []int{lineID}, preds, now)
+	return movTurnaroundHintFromVehicles(snap.Static, lineID, code, direction, vehicles, now)
+}
+
+// movTurnaroundHintFromVehicles selects the earliest opposite-direction bus
+// approaching the terminus from precomputed vehicles for lineID.
+func movTurnaroundHintFromVehicles(static *movStatic, lineID int, code, direction string, vehicles []any, now time.Time) *Obj {
+	if static == nil || lineID == 0 || code == "" || direction == "" || direction == "both" {
+		return nil
 	}
-	if lineID == 0 || len(routes) < 2 {
+	routes := static.Routes[lineID]
+	if len(routes) < 2 {
 		return nil
 	}
 	ordered := movOrderedRoutes(routes)
@@ -1193,7 +1271,6 @@ func movTurnaroundHint(code, direction string, now time.Time) *Obj {
 	if speedKmh <= 0 {
 		speedKmh = movDefaultSpeedKmh
 	}
-	vehicles := movVehiclesWithAMB(snap.Static, snap.Lines, snap.Preds, now)
 	var best *Obj
 	bestEta := math.MaxFloat64
 	for _, v := range vehicles {
