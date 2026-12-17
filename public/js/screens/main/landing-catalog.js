@@ -1,6 +1,27 @@
 /* global TransitApp, NETWORK_MAP_FILTER_COLLATOR */
 (() => {
   'use strict';
+
+  function buildCatalogOperatorsCache(app, availOps, availLines) {
+    const ops = availOps
+      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
+      : [];
+    const seenOpIds = new Set(ops.map(o => o.id));
+    for (const l of availLines || []) {
+      const id = l.agencyId || 'mataro';
+      if (!seenOpIds.has(id)) {
+        seenOpIds.add(id);
+        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
+      }
+    }
+    app._cachedCatalogOperators = ops;
+    app._cachedOpsAvailRef = availOps;
+    app._cachedOpsAvailLen = availOps ? availOps.length : -1;
+    app._cachedOpsLinesRef = availLines;
+    app._cachedOpsLinesLen = availLines ? availLines.length : -1;
+    return ops;
+  }
+
   Object.assign(TransitApp.prototype, {
   _foldSearchText(s) {
     return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -21,22 +42,7 @@
     const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
     const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
 
-    const ops = availOps
-      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
-      : [];
-    const seenOpIds = new Set(ops.map(o => o.id));
-    for (const l of availLines || []) {
-      const id = l.agencyId || 'mataro';
-      if (!seenOpIds.has(id)) {
-        seenOpIds.add(id);
-        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
-      }
-    }
-    this._cachedCatalogOperators = ops;
-    this._cachedOpsAvailRef = availOps;
-    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
-    this._cachedOpsLinesRef = availLines;
-    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
+    buildCatalogOperatorsCache(this, availOps, availLines);
 
     const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
     const picker = [...(availLines || []), ...rail];
@@ -67,23 +73,7 @@
     ) {
       return this._cachedCatalogOperators;
     }
-    const ops = availOps
-      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
-      : [];
-    const seenOpIds = new Set(ops.map(o => o.id));
-    for (const l of availLines || []) {
-      const id = l.agencyId || 'mataro';
-      if (!seenOpIds.has(id)) {
-        seenOpIds.add(id);
-        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
-      }
-    }
-    this._cachedCatalogOperators = ops;
-    this._cachedOpsAvailRef = availOps;
-    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
-    this._cachedOpsLinesRef = availLines;
-    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
-    return ops;
+    return buildCatalogOperatorsCache(this, availOps, availLines);
   },
 
   invalidateNetworkMapFilterCatalog() {

@@ -185,32 +185,33 @@
     return timeStr.replace(/^(\d{1,2}:\d{2}):\d{2}$/, '$1');
   }
 
-  function formatSignedDelay(val, unit = ' min', opts = {}) {
-    if (val === null || val === undefined || val === '') return opts.empty ?? '—';
+  function formatLocalizedNumber(val, opts = {}) {
+    if (val === null || val === undefined || val === '') return null;
     const raw = Number(val);
-    if (!Number.isFinite(raw)) return opts.empty ?? '—';
+    if (!Number.isFinite(raw)) return null;
     const fixed = typeof opts.fixed === 'number' ? opts.fixed : null;
     const rounded = fixed !== null ? Number(raw.toFixed(fixed)) : raw;
     const n = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
     const numText = fixed !== null ? n.toFixed(fixed) : String(n);
     const lang = opts.lang || global.ArriboI18n?.lang || 'ca';
-    const formatted = opts.dec && lang !== 'en' ? numText.replace('.', ',') : numText;
-    const sign = n > 0 ? '+' : '';
-    return `${sign}${formatted}${unit}`;
+    const text = opts.dec && lang !== 'en' ? numText.replace('.', ',') : numText;
+    return { n, text };
+  }
+
+  function formatSignedDelay(val, unit = ' min', opts = {}) {
+    const o = opts || {};
+    const res = formatLocalizedNumber(val, o);
+    if (!res) return o.empty ?? '—';
+    const sign = res.n > 0 ? '+' : '';
+    return `${sign}${res.text}${unit}`;
   }
 
   function formatPct(val, opts = {}) {
-    if (val === null || val === undefined || val === '') return opts.empty ?? '—';
-    const raw = Number(val);
-    if (!Number.isFinite(raw)) return opts.empty ?? '—';
-    const fixed = typeof opts.fixed === 'number' ? opts.fixed : null;
-    const rounded = fixed !== null ? Number(raw.toFixed(fixed)) : raw;
-    const n = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
-    const numText = fixed !== null ? n.toFixed(fixed) : String(n);
-    const lang = opts.lang || global.ArriboI18n?.lang || 'ca';
-    const formatted = opts.dec && lang !== 'en' ? numText.replace('.', ',') : numText;
-    const suffix = opts.suffix ?? '%';
-    return `${formatted}${suffix}`;
+    const o = opts || {};
+    const res = formatLocalizedNumber(val, o);
+    if (!res) return o.empty ?? '—';
+    const suffix = o.suffix ?? '%';
+    return `${res.text}${suffix}`;
   }
 
   Object.assign(shared, {

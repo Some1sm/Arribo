@@ -196,20 +196,11 @@
         });
 
         const shareBtn = e.currentTarget;
-        const showCopied = () => {
-          const span = shareBtn?.querySelector('span');
-          if (!span) return;
-          const orig = span.textContent;
-          span.textContent = '✓';
-          setTimeout(() => { span.textContent = orig; }, 1800);
-        };
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(shareText).then(showCopied).catch(() => {
-            prompt(this.t('dades.termSharePrompt'), shareText);
-          });
-        } else {
-          prompt(this.t('dades.termSharePrompt'), shareText);
-        }
+        window.TransitUtils.copyTextWithFeedback(shareText, shareBtn?.querySelector('span'), {
+          feedbackText: '✓',
+          durationMs: 1800,
+          promptLabel: this.t('dades.termSharePrompt')
+        });
       });
 
       document.getElementById('btn-termometre-download')?.addEventListener('click', (e) => {

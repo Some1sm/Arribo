@@ -134,19 +134,11 @@
         ].join('\t'));
       }
       const text = lines.join('\n');
-      const btn = document.getElementById('btn-copy-edge-cases');
-      const done = () => {
-        if (!btn) return;
-        const orig = btn.textContent;
-        btn.textContent = this.t('dades.copied');
-        setTimeout(() => { btn.textContent = orig; }, 2500);
-      };
-      const promptMsg = this.t('dades.copyTablePrompt');
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(text).then(done).catch(() => prompt(promptMsg, text));
-      } else {
-        prompt(promptMsg, text);
-      }
+      return window.TransitUtils.copyTextWithFeedback(text, '#btn-copy-edge-cases', {
+        feedbackText: this.t('dades.copied'),
+        durationMs: 2500,
+        promptLabel: this.t('dades.copyTablePrompt')
+      });
     },
 
     copyAnomaliesReport() {
@@ -183,23 +175,11 @@
 
       text += `\n${this.t('dades.repAnomFoot')}`;
 
-      const finish = () => {
-        const btn = document.getElementById('btn-copy-anomalies-report');
-        if (btn) {
-          const orig = btn.innerHTML;
-          btn.innerHTML = `<span>${this.esc(this.t('dades.copiedClip'))}</span>`;
-          setTimeout(() => { btn.innerHTML = orig; }, 3000);
-        }
-      };
-      const promptMsg = this.t('dades.copyAnomPrompt');
-
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(text).then(finish).catch(() => {
-          prompt(promptMsg, text);
-        });
-      } else {
-        prompt(promptMsg, text);
-      }
+      return window.TransitUtils.copyTextWithFeedback(text, '#btn-copy-anomalies-report', {
+        feedbackHtml: `<span>${this.esc(this.t('dades.copiedClip'))}</span>`,
+        durationMs: 3000,
+        promptLabel: this.t('dades.copyAnomPrompt')
+      });
     },
 
     copyInvestigationReport() {
@@ -233,23 +213,11 @@
 
       text += `\n${this.t('dades.repInvFoot')}`;
 
-      const finish = () => {
-        const btn = document.getElementById('btn-copy-investigation-report');
-        if (btn) {
-          const orig = btn.innerHTML;
-          btn.innerHTML = `<span>${this.esc(this.t('dades.copiedClip'))}</span>`;
-          setTimeout(() => { btn.innerHTML = orig; }, 3000);
-        }
-      };
-      const promptMsg = this.t('dades.copyInvPrompt');
-
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(text).then(finish).catch(() => {
-          prompt(promptMsg, text);
-        });
-      } else {
-        prompt(promptMsg, text);
-      }
+      return window.TransitUtils.copyTextWithFeedback(text, '#btn-copy-investigation-report', {
+        feedbackHtml: `<span>${this.esc(this.t('dades.copiedClip'))}</span>`,
+        durationMs: 3000,
+        promptLabel: this.t('dades.copyInvPrompt')
+      });
     }
   });
 })();

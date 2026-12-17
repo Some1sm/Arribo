@@ -64,6 +64,17 @@
 
       this._incidentAbort = new AbortController();
       let scheduledRetry = false;
+      const handleLoadFailure = () => {
+        if (retryCount === 0) {
+          scheduledRetry = true;
+          this._incidentRetryTimer = setTimeout(() => {
+            this._incidentRetryTimer = null;
+            if (seq === this._incidentSeq) this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh);
+          }, 2000);
+          return;
+        }
+        this.renderIncidentErrorState(container, lineCode, hours, viewMode);
+      };
       try {
         const cleanLine = encodeURIComponent(lineCode);
         const res = await fetch(`/api/analytics/incidents?line=${cleanLine}&hours=${hours}&limit=30&minDelay=5`, { signal: this._incidentAbort.signal }).then(r => r.json());
@@ -78,27 +89,11 @@
           this.lastIncidentData = res;
           this.renderDelayIncidentsView(res, lineCode, hours, viewMode);
         } else {
-          if (retryCount === 0) {
-            scheduledRetry = true;
-            this._incidentRetryTimer = setTimeout(() => {
-              this._incidentRetryTimer = null;
-              if (seq === this._incidentSeq) this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh);
-            }, 2000);
-            return;
-          }
-          this.renderIncidentErrorState(container, lineCode, hours, viewMode);
+          handleLoadFailure();
         }
       } catch (err) {
         if (err?.name === 'AbortError' || seq !== this._incidentSeq) return;
-        if (retryCount === 0) {
-          scheduledRetry = true;
-          this._incidentRetryTimer = setTimeout(() => {
-            this._incidentRetryTimer = null;
-            if (seq === this._incidentSeq) this.openDelayIncidentsView(lineCode, hours, viewMode, 1, forceRefresh);
-          }, 2000);
-          return;
-        }
-        this.renderIncidentErrorState(container, lineCode, hours, viewMode);
+        handleLoadFailure();
       } finally {
         if (seq === this._incidentSeq && !scheduledRetry) {
           container.setAttribute('aria-busy', 'false');

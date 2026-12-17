@@ -1,6 +1,20 @@
 /* global TransitApp, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS */
 (() => {
   'use strict';
+
+  function resolveNetworkMapFilterElements(modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
+    const modesEl = modesArg || document.getElementById('network-map-filter-modes');
+    const opsEl = opsArg || document.getElementById('network-map-filter-ops');
+    const linesEl = linesArg || document.getElementById('network-map-filter-lines');
+    const modesSec = modesSecArg || document.getElementById('network-map-filter-modes-section');
+    const opsSec = opsSecArg || document.getElementById('network-map-filter-ops-section');
+    const linesSec = linesSecArg || document.getElementById('network-map-filter-lines-section');
+    const emptyEl = emptyArg || document.getElementById('network-map-filter-empty');
+    const searchInput = searchArg || document.getElementById('network-map-filter-search');
+    if (!modesEl || !opsEl || !linesEl) return null;
+    return { modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput };
+  }
+
   Object.assign(TransitApp.prototype, {
   networkTrainsUrl() {
     const map = this.networkMap?.map;
@@ -305,15 +319,9 @@
   },
 
   syncNetworkMapFilterCheckboxes(stateArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
-    const modesEl = modesArg || document.getElementById('network-map-filter-modes');
-    const opsEl = opsArg || document.getElementById('network-map-filter-ops');
-    const linesEl = linesArg || document.getElementById('network-map-filter-lines');
-    const modesSec = modesSecArg || document.getElementById('network-map-filter-modes-section');
-    const opsSec = opsSecArg || document.getElementById('network-map-filter-ops-section');
-    const linesSec = linesSecArg || document.getElementById('network-map-filter-lines-section');
-    const emptyEl = emptyArg || document.getElementById('network-map-filter-empty');
-    const searchInput = searchArg || document.getElementById('network-map-filter-search');
-    if (!modesEl || !opsEl || !linesEl) return false;
+    const els = resolveNetworkMapFilterElements(modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg);
+    if (!els) return false;
+    const { modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput } = els;
 
     const rendered = this._networkMapFilterRendered;
     if (!rendered) return false;
@@ -548,15 +556,9 @@
   renderNetworkMapFilterBody(tArg, modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg) {
     this._cancelNetworkMapFilterSearchTimer();
     const t = tArg || ((k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k));
-    const modesEl = modesArg || document.getElementById('network-map-filter-modes');
-    const opsEl = opsArg || document.getElementById('network-map-filter-ops');
-    const linesEl = linesArg || document.getElementById('network-map-filter-lines');
-    const modesSec = modesSecArg || document.getElementById('network-map-filter-modes-section');
-    const opsSec = opsSecArg || document.getElementById('network-map-filter-ops-section');
-    const linesSec = linesSecArg || document.getElementById('network-map-filter-lines-section');
-    const emptyEl = emptyArg || document.getElementById('network-map-filter-empty');
-    const searchInput = searchArg || document.getElementById('network-map-filter-search');
-    if (!modesEl || !opsEl || !linesEl) return;
+    const els = resolveNetworkMapFilterElements(modesArg, opsArg, linesArg, modesSecArg, opsSecArg, linesSecArg, emptyArg, searchArg);
+    if (!els) return;
+    const { modesEl, opsEl, linesEl, modesSec, opsSec, linesSec, emptyEl, searchInput } = els;
 
     const state = this.networkMapUserFilter || this.readNetworkMapFilter();
     const q = String(searchInput?.value || '').trim().toLowerCase();

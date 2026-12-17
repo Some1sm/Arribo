@@ -21,7 +21,7 @@
     if (!btn) return null;
     if (typeof btn === 'object') return btn;
     if (typeof btn !== 'string') return null;
-    const doc = global.document;
+    const doc = global.document || (typeof document !== 'undefined' ? document : null);
     if (!doc) return null;
     if (/^#[A-Za-z0-9_-]+$/.test(btn) && typeof doc.getElementById === 'function') {
       return doc.getElementById(btn.slice(1)) || doc.querySelector?.(btn) || null;
@@ -83,8 +83,8 @@
     const str = String(text ?? '');
     const options = opts || {};
     const btnEl = resolveButton(btn);
-    const nav = global.navigator;
-    const doc = global.document;
+    const nav = global.navigator || (typeof navigator !== 'undefined' ? navigator : null);
+    const doc = global.document || (typeof document !== 'undefined' ? document : null);
 
     let copied = false;
     if (nav?.clipboard && typeof nav.clipboard.writeText === 'function' && global.isSecureContext !== false) {
@@ -112,11 +112,14 @@
       return true;
     }
 
+    const promptFn = typeof global.prompt === 'function'
+      ? global.prompt
+      : (typeof prompt === 'function' ? prompt : null);
     if (typeof options.onFallback === 'function') {
       options.onFallback(str);
-    } else if (typeof global.prompt === 'function') {
+    } else if (promptFn) {
       const promptMsg = options.promptLabel || options.promptMessage || t('app.sharePrompt', null, 'Copia aquest enllaç:');
-      global.prompt(promptMsg, str);
+      promptFn(promptMsg, str);
     }
     return false;
   }
