@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -826,6 +827,284 @@ func TestGetOperatorLineReportQueryRegression(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGetOperatorReportWALSnapshotIsolation(t *testing.T) {
+	seedSplitSnapshotFixture := func(t *testing.T, h *HistoryDB, hours float64) (tsBase float64) {
+		t.Helper()
+		now := float64(nowMs())
+		cutoff := now - hours*3600000
+		_, dayEnd := railDayCutoff(cutoff)
+		// Place all visits in full folded Madrid hours and days so every row
+		// belongs to rail_hourly_stats / rail_daily_station_stats once folded.
+		tsBase = dayEnd + 3600000
+
+		insertVisit := func(veh, line, stop string, delay, ts float64) {
+			if err := h.withTx(func() error {
+				return h.recordStopVisitLocked(O(
+					"vehicleId", veh, "lineCode", line, "stopName", stop,
+					"delayMins", delay, "firstTs", ts, "lastTs", ts,
+					"agencyId", "renfe_rodalies", "mode", "rail",
+				))
+			}); err != nil {
+				t.Fatalf("insert stop_visit: %v", err)
+			}
+		}
+
+		// Initial 3 visits -> folded into rail_hourly_stats and rail_daily_station_stats.
+		insertVisit("v1", "R1", "Sants", 2, tsBase+1000)
+		insertVisit("v2", "R1", "Sants", 4, tsBase+2000)
+		insertVisit("v3", "R1", "Sants", 6, tsBase+3000)
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("initial aggregateRailHistory: %v", err)
+		}
+
+		// 4 unfolded tail visits (id > lastID) -> total true visits = 7, trips = 7.
+		insertVisit("v4", "R1", "Sants", 8, tsBase+4000)
+		insertVisit("v5", "R1", "Sants", 10, tsBase+5000)
+		insertVisit("v6", "R1", "Sants", 12, tsBase+6000)
+		insertVisit("v7", "R1", "Sants", 14, tsBase+7000)
+		return tsBase
+	}
+
+	t.Run("concurrent aggregateRailHistory before rail_hourly_stats", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		const hours = 72.0
+		seedSplitSnapshotFixture(t, h, hours)
+
+		var triggered atomic.Bool
+		var aggErr error
+		h.queryHook = func(q string) {
+			if strings.Contains(q, "FROM rail_hourly_stats") && triggered.CompareAndSwap(false, true) {
+				_, aggErr = h.aggregateRailHistory()
+			}
+		}
+		defer func() { h.queryHook = nil }()
+
+		rep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("getOperatorReport: %v", err)
+		}
+		if !triggered.Load() {
+			t.Fatal("queryHook did not fire before rail_hourly_stats")
+		}
+		if aggErr != nil {
+			t.Fatalf("concurrent aggregateRailHistory failed: %v", aggErr)
+		}
+
+		renfe := findOperatorBlock(t, rep, "renfe_rodalies")
+		if renfe.Get("visits") != 7.0 {
+			t.Errorf("renfe.visits = %v, want 7", renfe.Get("visits"))
+		}
+		if renfe.Get("trips") != 7.0 {
+			t.Errorf("renfe.trips = %v, want 7", renfe.Get("trips"))
+		}
+		lines := renfe.Arr("lines")
+		if len(lines) != 1 || lines[0].(*Obj).Get("visits") != 7.0 {
+			t.Errorf("renfe.lines = %s, want single R1 row with 7 visits", toJSON(lines))
+		}
+		stations := renfe.Arr("worstStations")
+		if len(stations) != 1 || stations[0].(*Obj).Get("visits") != 7.0 {
+			t.Errorf("renfe.worstStations = %s, want single Sants row with 7 visits", toJSON(stations))
+		}
+	})
+
+	t.Run("concurrent aggregateRailHistory before rail_daily_station_stats", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		const hours = 72.0
+		seedSplitSnapshotFixture(t, h, hours)
+
+		var triggered atomic.Bool
+		var aggErr error
+		h.queryHook = func(q string) {
+			if strings.Contains(q, "FROM rail_daily_station_stats") && triggered.CompareAndSwap(false, true) {
+				_, aggErr = h.aggregateRailHistory()
+			}
+		}
+		defer func() { h.queryHook = nil }()
+
+		rep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("getOperatorReport: %v", err)
+		}
+		if !triggered.Load() {
+			t.Fatal("queryHook did not fire before rail_daily_station_stats")
+		}
+		if aggErr != nil {
+			t.Fatalf("concurrent aggregateRailHistory failed: %v", aggErr)
+		}
+
+		renfe := findOperatorBlock(t, rep, "renfe_rodalies")
+		if renfe.Get("visits") != 7.0 {
+			t.Errorf("renfe.visits = %v, want 7", renfe.Get("visits"))
+		}
+		if renfe.Get("trips") != 7.0 {
+			t.Errorf("renfe.trips = %v, want 7", renfe.Get("trips"))
+		}
+		stations := renfe.Arr("worstStations")
+		if len(stations) != 1 || stations[0].(*Obj).Get("visits") != 7.0 {
+			t.Errorf("renfe.worstStations = %s, want single Sants row with 7 visits (consistent with operator total)", toJSON(stations))
+		}
+	})
+
+	t.Run("concurrent recordStopVisitLocked before meta query", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		const hours = 72.0
+		now := float64(nowMs())
+		cutoff := now - hours*3600000
+		_, dayEnd := railDayCutoff(cutoff)
+		tsBase := dayEnd + 3600000
+
+		for i, veh := range []string{"v1", "v2", "v3"} {
+			ts := tsBase + float64(i+1)*1000
+			if err := h.withTx(func() error {
+				return h.recordStopVisitLocked(O(
+					"vehicleId", veh, "lineCode", "R1", "stopName", "Sants",
+					"delayMins", 3.0, "firstTs", ts, "lastTs", ts,
+					"agencyId", "renfe_rodalies", "mode", "rail",
+				))
+			}); err != nil {
+				t.Fatalf("seed visit %s: %v", veh, err)
+			}
+		}
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+
+		lateTs := tsBase + 60000
+		var triggered atomic.Bool
+		var writeErr error
+		h.queryHook = func(q string) {
+			if strings.Contains(q, "COUNT(DISTINCT vehicle_id)") && triggered.CompareAndSwap(false, true) {
+				writeErr = h.withTx(func() error {
+					return h.recordStopVisitLocked(O(
+						"vehicleId", "v4_new", "lineCode", "R1", "stopName", "Sants",
+						"delayMins", 9.0, "firstTs", lateTs, "lastTs", lateTs,
+						"agencyId", "renfe_rodalies", "mode", "rail",
+					))
+				})
+			}
+		}
+		defer func() { h.queryHook = nil }()
+
+		rep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("getOperatorReport: %v", err)
+		}
+		if !triggered.Load() {
+			t.Fatal("queryHook did not fire before meta query")
+		}
+		if writeErr != nil {
+			t.Fatalf("concurrent recordStopVisitLocked failed: %v", writeErr)
+		}
+
+		renfe := findOperatorBlock(t, rep, "renfe_rodalies")
+		if renfe.Get("visits") != 3.0 {
+			t.Errorf("renfe.visits = %v, want 3", renfe.Get("visits"))
+		}
+		if renfe.Get("trips") != 3.0 {
+			t.Errorf("renfe.trips = %v, want 3 (must not observe concurrent v4_new)", renfe.Get("trips"))
+		}
+		if renfe.Get("lastTs") != tsBase+3000 {
+			t.Errorf("renfe.lastTs = %v, want %v", renfe.Get("lastTs"), tsBase+3000)
+		}
+
+		// Subsequent read after the snapshot closes must observe the committed 4th visit/trip.
+		h.queryHook = nil
+		after, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("follow-up getOperatorReport: %v", err)
+		}
+		renfeAfter := findOperatorBlock(t, after, "renfe_rodalies")
+		if renfeAfter.Get("visits") != 4.0 || renfeAfter.Get("trips") != 4.0 {
+			t.Errorf("follow-up renfe counts = (visits:%v trips:%v), want (4 4)", renfeAfter.Get("visits"), renfeAfter.Get("trips"))
+		}
+	})
+}
+
+func TestGetOperatorLineReportWALSnapshotIsolation(t *testing.T) {
+	seedSplitLineFixture := func(t *testing.T, h *HistoryDB, hours float64) {
+		t.Helper()
+		now := float64(nowMs())
+		cutoff := now - hours*3600000
+		_, dayEnd := railDayCutoff(cutoff)
+		tsBase := dayEnd + 3600000
+
+		insertVisit := func(veh, stop string, delay, ts float64) {
+			if err := h.withTx(func() error {
+				return h.recordStopVisitLocked(O(
+					"vehicleId", veh, "lineCode", "R1", "stopName", stop,
+					"delayMins", delay, "firstTs", ts, "lastTs", ts,
+					"agencyId", "renfe_rodalies", "mode", "rail",
+				))
+			}); err != nil {
+				t.Fatalf("insert stop_visit: %v", err)
+			}
+		}
+
+		// 3 folded visits + 4 unfolded visits = 7 true visits.
+		insertVisit("v1", "Sants", 2, tsBase+1000)
+		insertVisit("v2", "Sants", 4, tsBase+2000)
+		insertVisit("v3", "Sants", 6, tsBase+3000)
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("initial aggregateRailHistory: %v", err)
+		}
+		insertVisit("v4", "Sants", 8, tsBase+4000)
+		insertVisit("v5", "Sants", 10, tsBase+5000)
+		insertVisit("v6", "Sants", 12, tsBase+6000)
+		insertVisit("v7", "Sants", 14, tsBase+7000)
+	}
+
+	sumVisits := func(rows []any) float64 {
+		var s float64
+		for _, raw := range rows {
+			s += jsNumber(raw.(*Obj).Get("visits"))
+		}
+		return s
+	}
+
+	for _, tc := range []struct {
+		name     string
+		querySub string
+	}{
+		{"concurrent aggregateRailHistory before rail_hourly_stats", "FROM rail_hourly_stats"},
+		{"concurrent aggregateRailHistory before rail_daily_station_stats", "FROM rail_daily_station_stats"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOperatorTestDB(t)
+			const hours = 72.0
+			seedSplitLineFixture(t, h, hours)
+
+			var triggered atomic.Bool
+			var aggErr error
+			h.queryHook = func(q string) {
+				if strings.Contains(q, tc.querySub) && triggered.CompareAndSwap(false, true) {
+					_, aggErr = h.aggregateRailHistory()
+				}
+			}
+			defer func() { h.queryHook = nil }()
+
+			rep, err := h.getOperatorLineReport("renfe_rodalies", "R1", hours)
+			if err != nil {
+				t.Fatalf("getOperatorLineReport: %v", err)
+			}
+			if !triggered.Load() {
+				t.Fatalf("queryHook did not fire before %s", tc.querySub)
+			}
+			if aggErr != nil {
+				t.Fatalf("concurrent aggregateRailHistory failed: %v", aggErr)
+			}
+			if rep.Get("visits") != 7.0 {
+				t.Errorf("line report visits = %v, want 7", rep.Get("visits"))
+			}
+			if got := sumVisits(rep.Arr("stations")); got != 7.0 {
+				t.Errorf("sum(stations.visits) = %v, want 7", got)
+			}
+			if got := sumVisits(rep.Arr("byHour")); got != 7.0 {
+				t.Errorf("sum(byHour.visits) = %v, want 7", got)
+			}
+		})
+	}
 }
 
 func BenchmarkGetOperatorReport(b *testing.B) {
