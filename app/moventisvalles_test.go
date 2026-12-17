@@ -125,11 +125,22 @@ func TestMoventisVallesAndLleidaCatalogCacheAndDedup(t *testing.T) {
 	if len(movLleidaInterurbanSeedLines) != 4 {
 		t.Fatalf("expected 4 Lleida interurban seed lines, got %d", len(movLleidaInterurbanSeedLines))
 	}
-	// Verify out-of-scope Sant Cugat / Valldoreix local lines are excluded.
+	// Verify Sant Cugat live urban lines (Zone 8/3) are included, while
+	// Valldoreix (Zone 8/8, no live SAE) and Sant Cugat TAD remain excluded.
+	var hasSantCugatL1, hasSantCugatL8 bool
 	for _, l := range movVallesSeedLines {
-		if l.Code == "L1" || l.Code == "L7A" || strings.HasPrefix(l.Code, "Línia V") {
-			t.Fatalf("unexpected out-of-scope local line in movVallesSeedLines: %+v", l)
+		if l.ID == 24 && l.Code == "L1" {
+			hasSantCugatL1 = true
 		}
+		if l.ID == 183 && l.Code == "L8" {
+			hasSantCugatL8 = true
+		}
+		if strings.HasPrefix(l.Code, "Línia V") || strings.HasPrefix(l.Code, "TAD ") {
+			t.Fatalf("unexpected non-live/TAD line in movVallesSeedLines: %+v", l)
+		}
+	}
+	if !hasSantCugatL1 || !hasSantCugatL8 {
+		t.Fatalf("expected Sant Cugat urban lines L1 (24) and L8 (183) in movVallesSeedLines")
 	}
 
 	now := time.Now()
@@ -399,8 +410,10 @@ func TestMovPickVallesLleidaHubsBounded(t *testing.T) {
 			t.Fatalf("unexpected agencyID in hubs: %q", h.agencyID)
 		}
 	}
-	if lCount != 2 || vCount != 6 {
-		t.Fatalf("expected 2 Lleida interurban hubs and 6 Vallès hubs (total 8), got lleida=%d valles=%d", lCount, vCount)
+	wantValles := movVallesMaxHubs - movLleidaInterurbanMaxHub
+	if lCount != movLleidaInterurbanMaxHub || vCount != wantValles {
+		t.Fatalf("expected %d Lleida interurban hubs and %d Vallès hubs (total %d), got lleida=%d valles=%d",
+			movLleidaInterurbanMaxHub, wantValles, movVallesMaxHubs, lCount, vCount)
 	}
 }
 
