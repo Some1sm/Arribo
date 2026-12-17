@@ -2331,7 +2331,7 @@ func buildMultiStopRailTimetable(tb testing.TB, numStops, tripsPerStop, stopsPer
 	}
 	stopStmt.Close()
 
-	tripStmt, err := tx.Prepare(`INSERT INTO trips VALUES ('ag',?,'R1','ALL','Dest',0,'',?)`)
+	tripStmt, err := tx.Prepare(`INSERT INTO trips VALUES ('ag',?,'R1','ALL','Dest',0,'',?,?)`)
 	if err != nil {
 		tb.Fatalf("prepare trips: %v", err)
 	}
@@ -2344,7 +2344,7 @@ func buildMultiStopRailTimetable(tb testing.TB, numStops, tripsPerStop, stopsPer
 	for s := 0; s < numStops; s++ {
 		for ti := 0; ti < tripsPerStop; ti++ {
 			tid := fmt.Sprintf("T_%d_%d", s, ti)
-			if _, err := tripStmt.Exec(tid, stopsPerTrip); err != nil {
+			if _, err := tripStmt.Exec(tid, stopsPerTrip, stopsPerTrip); err != nil {
 				tb.Fatalf("insert trip: %v", err)
 			}
 			// Spread trips across 08:00..18:00 (36000s), offset by stop index.

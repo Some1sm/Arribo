@@ -1461,7 +1461,7 @@ func TestLineProfilesParityAcrossFormats(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	zipPath := filepath.Join(dir, "feed.zip")
-	baseDB := filepath.Join(dir, "format5.db")
+	baseDB := filepath.Join(dir, "format6.db")
 	writeTestZip(t, zipPath, buildMultiRouteLineProfileFeed(12, 3, 6))
 	if err := importGTFS("test_op", zipPath, baseDB, nil, ""); err != nil {
 		t.Fatalf("importGTFS: %v", err)
@@ -1472,7 +1472,22 @@ func TestLineProfilesParityAcrossFormats(t *testing.T) {
 		t.Fatalf("read baseDB: %v", err)
 	}
 
-	// Legacy format-3 DB: drop trips.max_stop_sequence so hasMaxStopSeq is false.
+	// Legacy format-5 DB: drop trips.stop_count so hasStopCount is false while hasMaxStopSeq stays true.
+	format5DB := filepath.Join(dir, "format5.db")
+	if err := os.WriteFile(format5DB, raw, 0600); err != nil {
+		t.Fatalf("write format5DB: %v", err)
+	}
+	f5db, err := sql.Open("sqlite", format5DB)
+	if err != nil {
+		t.Fatalf("open format5DB: %v", err)
+	}
+	if _, err := f5db.Exec(`ALTER TABLE trips DROP COLUMN stop_count`); err != nil {
+		f5db.Close()
+		t.Fatalf("drop stop_count (format5): %v", err)
+	}
+	f5db.Close()
+
+	// Legacy format-3 DB: drop both trips.max_stop_sequence and trips.stop_count.
 	legacyDB := filepath.Join(dir, "format3.db")
 	if err := os.WriteFile(legacyDB, raw, 0600); err != nil {
 		t.Fatalf("write legacyDB: %v", err)
@@ -1485,10 +1500,14 @@ func TestLineProfilesParityAcrossFormats(t *testing.T) {
 		wdb.Close()
 		t.Fatalf("drop max_stop_sequence: %v", err)
 	}
+	if _, err := wdb.Exec(`ALTER TABLE trips DROP COLUMN stop_count`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop stop_count: %v", err)
+	}
 	wdb.Close()
 
-	// Zeroed max_stop_sequence DB: column exists, all values are 0 -> triggers fallback.
-	zeroDB := filepath.Join(dir, "zero_maxseq.db")
+	// Zeroed stop_count DB: column exists, all values are 0 -> triggers fallback.
+	zeroDB := filepath.Join(dir, "zero_stopcount.db")
 	if err := os.WriteFile(zeroDB, raw, 0600); err != nil {
 		t.Fatalf("write zeroDB: %v", err)
 	}
@@ -1496,9 +1515,9 @@ func TestLineProfilesParityAcrossFormats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open zeroDB: %v", err)
 	}
-	if _, err := zdb.Exec(`UPDATE trips SET max_stop_sequence = 0`); err != nil {
+	if _, err := zdb.Exec(`UPDATE trips SET stop_count = 0`); err != nil {
 		zdb.Close()
-		t.Fatalf("zero max_stop_sequence: %v", err)
+		t.Fatalf("zero stop_count: %v", err)
 	}
 	zdb.Close()
 
@@ -1511,42 +1530,54 @@ func TestLineProfilesParityAcrossFormats(t *testing.T) {
 		return tt
 	}
 
-	ttFormat5 := openTT(baseDB)
+	ttFormat6 := openTT(baseDB)
+	ttFormat5 := openTT(format5DB)
 	ttLegacy := openTT(legacyDB)
 	ttZero := openTT(zeroDB)
 
-	if !ttFormat5.hasMaxStopSeq(ctx) {
-		t.Fatal("expected format-5 DB to have hasMaxStopSeq=true")
+	if !ttFormat6.hasMaxStopSeq(ctx) || !ttFormat6.hasStopCount(ctx) {
+		t.Fatal("expected format-6 DB to have hasMaxStopSeq=true and hasStopCount=true")
 	}
-	if ttLegacy.hasMaxStopSeq(ctx) {
-		t.Fatal("expected legacy format-3 DB to have hasMaxStopSeq=false")
+	if !ttFormat5.hasMaxStopSeq(ctx) || ttFormat5.hasStopCount(ctx) {
+		t.Fatal("expected format-5 DB to have hasMaxStopSeq=true and hasStopCount=false")
 	}
-	if !ttZero.hasMaxStopSeq(ctx) {
-		t.Fatal("expected zeroed DB to have hasMaxStopSeq=true")
+	if ttLegacy.hasMaxStopSeq(ctx) || ttLegacy.hasStopCount(ctx) {
+		t.Fatal("expected legacy format-3 DB to have hasMaxStopSeq=false and hasStopCount=false")
+	}
+	if !ttZero.hasStopCount(ctx) {
+		t.Fatal("expected zeroed DB to have hasStopCount=true")
+	}
+
+	gotFormat6, err := ttFormat6.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("format-6 lineProfiles: %v", err)
+	}
+	if len(gotFormat6) != 12 {
+		t.Fatalf("format-6 profiles = %d, want 12", len(gotFormat6))
 	}
 
 	gotFormat5, err := ttFormat5.lineProfiles(ctx)
 	if err != nil {
 		t.Fatalf("format-5 lineProfiles: %v", err)
 	}
-	if len(gotFormat5) != 12 {
-		t.Fatalf("format-5 profiles = %d, want 12", len(gotFormat5))
+	if !reflect.DeepEqual(gotFormat6, gotFormat5) {
+		t.Fatalf("format-6 vs format-5 lineProfiles mismatch")
 	}
 
 	gotLegacy, err := ttLegacy.lineProfiles(ctx)
 	if err != nil {
 		t.Fatalf("legacy lineProfiles: %v", err)
 	}
-	if !reflect.DeepEqual(gotFormat5, gotLegacy) {
-		t.Fatalf("format-5 vs legacy format-3 lineProfiles mismatch")
+	if !reflect.DeepEqual(gotFormat6, gotLegacy) {
+		t.Fatalf("format-6 vs legacy format-3 lineProfiles mismatch")
 	}
 
 	gotZero, err := ttZero.lineProfiles(ctx)
 	if err != nil {
-		t.Fatalf("zeroed max_stop_sequence lineProfiles: %v", err)
+		t.Fatalf("zeroed stop_count lineProfiles: %v", err)
 	}
-	if !reflect.DeepEqual(gotFormat5, gotZero) {
-		t.Fatalf("format-5 vs zeroed max_stop_sequence lineProfiles mismatch")
+	if !reflect.DeepEqual(gotFormat6, gotZero) {
+		t.Fatalf("format-6 vs zeroed stop_count lineProfiles mismatch")
 	}
 }
 
@@ -1639,5 +1670,114 @@ func BenchmarkLineProfiles(b *testing.B) {
 		if len(profs) != 150 {
 			b.Fatalf("profiles = %d, want 150", len(profs))
 		}
+	}
+}
+
+func TestMoventisLleida401DelegatesToZeroBasedTwoStopGencatL0755(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	prevGB, hadGB := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadGB {
+			rtCatalog.Store(gencatBusAgencyID, prevGB)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	// Import a real 0-based two-stop gencat_bus:L0755 feed (stop_sequence 0 and 1).
+	gencatFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"GC,Marfina Bus,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"L0755,GC,L0755,Alcarràs - Torres de Segre,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"GL_ALC,Alcarràs,41.5630,0.5240,0,\n" +
+			"GL_TDS,Torres de Segre,41.5340,0.5140,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_WD,1,1,1,1,1,0,0,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"L0755,SVC_WD,T_L0755_0,Torres de Segre,0,\n" +
+			"L0755,SVC_WD,T_L0755_1,Alcarràs,1,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_L0755_0,11:20:00,11:20:00,GL_ALC,0\n" +
+			"T_L0755_0,11:35:00,11:35:00,GL_TDS,1\n" +
+			"T_L0755_1,12:00:00,12:00:00,GL_TDS,0\n" +
+			"T_L0755_1,12:15:00,12:15:00,GL_ALC,1\n",
+	}
+	importTestTimetableInDir(t, tmpDir, gencatBusAgencyID, gencatFeed)
+
+	tt, err := sharedRailTT.get(gencatBusAgencyID)
+	if err != nil || tt == nil {
+		t.Fatalf("sharedRailTT.get(gencat_bus): %v", err)
+	}
+	routes, err := tt.catalogRoutes(ctx)
+	if err != nil {
+		t.Fatalf("catalogRoutes: %v", err)
+	}
+	profs, err := tt.lineProfiles(ctx)
+	if err != nil {
+		t.Fatalf("lineProfiles: %v", err)
+	}
+	profMap := make(map[string]*rtLineProfile, len(profs))
+	for i := range profs {
+		p := profs[i]
+		profMap[p.Code] = &p
+	}
+	if _, ok := profMap["L0755"]; !ok {
+		t.Fatal("expected 0-based two-stop gencat_bus:L0755 profile from lineProfiles")
+	}
+
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines:    routes,
+		Profiles: profMap,
+	})
+
+	var lleidaOperator operatorInfo
+	for _, op := range moventisNapOperators {
+		if op.ID == movLleidaAgencyID {
+			lleidaOperator = op
+			break
+		}
+	}
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "401", Name: "ALCARRÀS - TORRES DE SEGRE"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"401": {
+				Code: "401",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "55001", Name: "Alcarràs", Lat: 41.5630, Lon: 0.5240},
+						{ID: "55002", Name: "Torres de Segre", Lat: 41.5340, Lon: 0.5140},
+					},
+				}},
+			},
+		},
+	}
+
+	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	sched := buildRailLineSchedule(ctx, lleidaOperator, lleidaOp, "401", "", wed)
+	if sched == nil {
+		t.Fatal("expected moventis_lleida:401 schedule to delegate to 0-based two-stop gencat_bus:L0755, got nil")
+	}
+	dirs, _ := sched.Get("directions").([]any)
+	if len(dirs) != 2 {
+		t.Fatalf("moventis_lleida:401 directions = %d, want 2", len(dirs))
+	}
+	days, _ := dirs[0].(*Obj).Get("days").(*Obj)
+	wk, _ := days.Get("weekday").(*Obj)
+	if got := wk.Str("first"); got != "11:20" {
+		t.Fatalf("moventis_lleida:401 first weekday departure = %q, want %q", got, "11:20")
 	}
 }

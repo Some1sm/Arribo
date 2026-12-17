@@ -18,22 +18,23 @@ import (
 
 // rtTimetable answers scheduled-time lookups from one imported GTFS file.
 type rtTimetable struct {
-	db                               *sql.DB
-	mu                               sync.Mutex
-	cache                            map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
-	names                            map[string]string   // line and stop name lookups
-	platformChecked, platformCol     bool                // stops.platform_code looked up / present
-	stopCodeChecked, stopCodeCol     bool                // stops.stop_code looked up / present
-	maxStopSeqChecked, maxStopSeqCol bool                // trips.max_stop_sequence looked up / present
-	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
-	horizonChecked                   bool                // feedHorizon queried once per immutable DB handle
-	horizon                          gtfsFeedHorizon     // cached GTFS calendar horizon metadata
-	calDatesChecked                  bool                // activeCalendarDates queried once per immutable DB handle
-	calDates                         []gtfsCalDate       // sorted ascending distinct active calendar_dates (exception_type = 1)
-	routeNamesChecked                bool                // routeShortNames queried once per immutable DB handle
-	routeNames                       map[string]struct{} // cached uppercased route short_name/route_id set
-	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
-	byNumber                         map[string][]string // train number -> trip ids
+	db                           *sql.DB
+	mu                           sync.Mutex
+	cache                        map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
+	names                        map[string]string   // line and stop name lookups
+	platformChecked, platformCol bool                // stops.platform_code looked up / present
+	stopCodeChecked, stopCodeCol bool                // stops.stop_code looked up / present
+	tripsSchemaChecked           bool                // PRAGMA table_info(trips) looked up once
+	maxStopSeqCol, stopCountCol  bool                // trips.max_stop_sequence / trips.stop_count present
+	hours                        map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
+	horizonChecked               bool                // feedHorizon queried once per immutable DB handle
+	horizon                      gtfsFeedHorizon     // cached GTFS calendar horizon metadata
+	calDatesChecked              bool                // activeCalendarDates queried once per immutable DB handle
+	calDates                     []gtfsCalDate       // sorted ascending distinct active calendar_dates (exception_type = 1)
+	routeNamesChecked            bool                // routeShortNames queried once per immutable DB handle
+	routeNames                   map[string]struct{} // cached uppercased route short_name/route_id set
+	numMu                        sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
+	byNumber                     map[string][]string // train number -> trip ids
 }
 
 // openRtTimetable opens the imported timetable at path read-only, or
@@ -449,8 +450,8 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 		dir  int
 	}
 
-	scan := func(withMaxSeq bool) (map[key]*pick, []string, error) {
-		rows, err := t.queryLineProfileTrips(ctx, withMaxSeq)
+	scan := func(withStopCount bool) (map[key]*pick, []string, error) {
+		rows, err := t.queryLineProfileTrips(ctx, withStopCount)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -498,13 +499,13 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 		return best, order, nil
 	}
 
-	useMaxSeq := t.hasMaxStopSeq(ctx)
-	best, order, err := scan(useMaxSeq)
+	useStopCount := t.hasStopCount(ctx)
+	best, order, err := scan(useStopCount)
 	if err != nil {
 		return nil, err
 	}
-	if useMaxSeq && len(best) == 0 {
-		// Fall back to stop_times aggregation when trips.max_stop_sequence is unpopulated/zeroed.
+	if useStopCount && len(best) == 0 {
+		// Fall back to stop_times aggregation when trips.stop_count is unpopulated/zeroed.
 		best, order, err = scan(false)
 		if err != nil {
 			return nil, err
@@ -581,10 +582,10 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 	return out, nil
 }
 
-func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useMaxSeq bool) (*sql.Rows, error) {
-	if useMaxSeq {
+func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useStopCount bool) (*sql.Rows, error) {
+	if useStopCount {
 		rows, err := t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, COALESCE(r.agency_id, ''),
-		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.max_stop_sequence, 0)
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.stop_count, 0)
 		  FROM trips tr
 		  JOIN routes r ON r.route_id = tr.route_id
 		  ORDER BY tr.rowid`)
@@ -593,7 +594,7 @@ func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useMaxSeq bool)
 		}
 		// Fallback for minimal test schemas without routes.agency_id.
 		return t.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.route_id), r.route_id, '',
-		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.max_stop_sequence, 0)
+		    COALESCE(tr.direction_id, 0), tr.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.shape_id, ''), COALESCE(tr.stop_count, 0)
 		  FROM trips tr
 		  JOIN routes r ON r.route_id = tr.route_id
 		  ORDER BY tr.rowid`)
@@ -835,34 +836,56 @@ func (t *rtTimetable) hasStopCodes(ctx context.Context) bool {
 	return has
 }
 
-// hasMaxStopSeq reports whether this timetable has trips.max_stop_sequence
-// (imported since format 4; an older file lacks it until its next import).
-func (t *rtTimetable) hasMaxStopSeq(ctx context.Context) bool {
+// inspectTripsSchema inspects PRAGMA table_info(trips) once per timetable
+// handle so checking trips.max_stop_sequence and trips.stop_count shares a
+// single SQLite query.
+func (t *rtTimetable) inspectTripsSchema(ctx context.Context) (hasMaxSeq, hasStopCount bool) {
 	t.mu.Lock()
-	if t.maxStopSeqChecked {
-		v := t.maxStopSeqCol
+	if t.tripsSchemaChecked {
+		hasMaxSeq, hasStopCount = t.maxStopSeqCol, t.stopCountCol
 		t.mu.Unlock()
-		return v
+		return hasMaxSeq, hasStopCount
 	}
 	t.mu.Unlock()
 	rows, err := t.db.QueryContext(ctx, `PRAGMA table_info(trips)`)
 	if err != nil {
-		return false
+		return false, false
 	}
-	has := false
 	for rows.Next() {
 		var cid, notnull, pk int
 		var name, typ string
 		var dflt sql.NullString
-		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "max_stop_sequence" {
-			has = true
+		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) != nil {
+			continue
+		}
+		switch name {
+		case "max_stop_sequence":
+			hasMaxSeq = true
+		case "stop_count":
+			hasStopCount = true
 		}
 	}
 	rows.Close()
 	t.mu.Lock()
-	t.maxStopSeqChecked, t.maxStopSeqCol = true, has
+	t.tripsSchemaChecked = true
+	t.maxStopSeqCol = hasMaxSeq
+	t.stopCountCol = hasStopCount
 	t.mu.Unlock()
-	return has
+	return hasMaxSeq, hasStopCount
+}
+
+// hasMaxStopSeq reports whether this timetable has trips.max_stop_sequence
+// (imported since format 4; an older file lacks it until its next import).
+func (t *rtTimetable) hasMaxStopSeq(ctx context.Context) bool {
+	hasMaxSeq, _ := t.inspectTripsSchema(ctx)
+	return hasMaxSeq
+}
+
+// hasStopCount reports whether this timetable has trips.stop_count
+// (imported since format 6; an older file lacks it until its next import).
+func (t *rtTimetable) hasStopCount(ctx context.Context) bool {
+	_, hasStopCount := t.inspectTripsSchema(ctx)
+	return hasStopCount
 }
 
 // platformSQL is an SQL expression for the platform code of the stop in
