@@ -54,7 +54,7 @@ const rule = (scope, selector) => {
 
 function extractMethod(src, signature) {
   const start = src.indexOf(signature);
-  assert.ok(start >= 0, `missing method ${signature} in public/js/app.js`);
+  assert.ok(start >= 0, `missing method ${signature} in public/js/screens/main/`);
   const braceStart = src.indexOf('{', start);
   let depth = 0;
   let inSingle = false;

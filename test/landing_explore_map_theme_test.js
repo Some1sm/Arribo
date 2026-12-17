@@ -881,7 +881,7 @@ async function testSetupNetworkMapFullscreenDesktopAndMobile() {
 // 3. TransitApp theme lifecycle
 // ============================================================================
 function testTransitAppThemeLifecycle() {
-  // 3a. getInitialTheme delegates to TransitUtils.getStoredTheme when available (real utils.js).
+  // 3a. getInitialTheme delegates to TransitUtils.getStoredTheme when available (real public/js/shared/utils.js).
   {
     const env = createVmHarness({ initialStorage: { bad_amb_theme: 'light' }, loadMaps: false });
     const app = makeStubApp(env.sandbox);

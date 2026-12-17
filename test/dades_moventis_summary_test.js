@@ -2,10 +2,10 @@
  * test/dades_moventis_summary_test.js
  *
  * Verifies:
- *  1. Loading utils.js, observatori.js, and operators.js together on /dades?h=168
+ *  1. Loading public/js/shared/utils.js, public/js/screens/observatori/, and public/js/screens/observatori/operators.js together on /dades?h=168
  *     issues 1 /api/lines call, 1 /api/moventis?hours=168&includeVehicles=false call,
  *     and 1 /api/analytics/operators?hours=168... call.
- *  2. Changing the period in operators.js aborts any in-flight /api/analytics/operators
+ *  2. Changing the period in public/js/screens/observatori/operators.js aborts any in-flight /api/analytics/operators
  *     request via AbortController.
  *  3. renderMovHealth and renderMoventisLinesTableHtml render exact bus counts from
  *     vehicleCount and vehicleCountsByLine when vehicles is empty, with fallback to
@@ -225,7 +225,7 @@ async function flushMicrotasks(n = 10) {
     // Execute deferred scripts in exact public/dades.html order: utils -> observatori -> operators
     fl.loadObservatori(sandbox, { includeBoot: true });
     fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
-    // Now fire DOMContentLoaded (which triggers utils.js #footer-sources and observatori.js init)
+    // Now fire DOMContentLoaded (which triggers public/js/shared/utils.js #footer-sources and public/js/screens/observatori/ init)
     documentObj.dispatchEvent({ type: 'DOMContentLoaded' });
     windowObj.dispatchEvent({ type: 'DOMContentLoaded' });
     await flushMicrotasks(20);
@@ -242,7 +242,7 @@ async function flushMicrotasks(n = 10) {
     ok('cold /dades?h=168 load issues 1 /api/lines, 1 /api/moventis?hours=168&includeVehicles=false, and 1 /api/analytics/operators?hours=168');
   }
 
-  // ── 2. Period change in operators.js aborts in-flight /api/analytics/operators via AbortController ──
+  // ── 2. Period change in public/js/screens/observatori/operators.js aborts in-flight /api/analytics/operators via AbortController ──
   {
     const pendingOps = [];
     const fetchImpl = (url, opts) => {
@@ -261,7 +261,7 @@ async function flushMicrotasks(n = 10) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, enabled: false, lines: [], vehicles: [] }) });
     };
 
-    // Also verifies operators.js runs safely without utils.js or observatori.js
+    // Also verifies public/js/screens/observatori/operators.js runs safely without public/js/shared/utils.js or public/js/screens/observatori/obs-core.js
     const { sandbox, documentObj } = createDadesEnv({ search: '?h=24', fetchImpl, loadUtils: false });
     fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
     await flushMicrotasks(5);
@@ -291,7 +291,7 @@ async function flushMicrotasks(n = 10) {
     assert.equal(pendingOps[1].signal.aborted, true, 'second in-flight request is aborted on click');
     assert.equal(pendingOps[2].signal.aborted, false, 'third request stays active');
     assert.ok(pendingOps[2].url.includes('hours=168'), 'third request uses hours=168');
-    ok('period changes in operators.js abort in-flight /api/analytics/operators requests via AbortController');
+    ok('period changes in public/js/screens/observatori/operators.js abort in-flight /api/analytics/operators requests via AbortController');
   }
 
   // ── 3. renderMovHealth & renderMoventisLinesTableHtml read vehicleCount/vehicleCountsByLine with fallback ──

@@ -2,7 +2,7 @@
  * test/zero_coordinate_test.js
  *
  * Regression tests for shared JS coordinate helpers (window.TransitUtils)
- * and zero-coordinate preservation across public/js/map.js, public/js/app.js,
+ * and zero-coordinate preservation across public/js/features/map/, public/js/screens/main/,
  * public/sw.js, and the four HTML shells.
  */
 
@@ -65,7 +65,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   ok('TransitUtils coordinate helpers preserve 0 and reject null/undefined/empty/NaN');
 }
 
-// 2. map.js rendering & focusing at (41.2, 0.0) and (0.0, 2.4)
+// 2. public/js/features/map/ rendering & focusing at (41.2, 0.0) and (0.0, 2.4)
 {
   const createdMarkers = [];
   const createdCircles = [];
@@ -252,10 +252,10 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   assert.deepEqual([...mapFlyTos[0].center], [41.2, 0]);
   assert.deepEqual([...mapFlyTos[1].center], [0, 2.4]);
 
-  ok('map.js renders stops, itinerary waypoints/badges, selected vehicle fallbacks, and focusTargetStop at zero coords');
+  ok('public/js/features/map/ renders stops, itinerary waypoints/badges, selected vehicle fallbacks, and focusTargetStop at zero coords');
 }
 
-// 3. app.js HTML attribute serialization and click-focusing at zero coordinates
+// 3. public/js/screens/main/ HTML attribute serialization and click-focusing at zero coordinates
 {
   const sandbox = {
     console,
@@ -407,7 +407,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   };
 
   runAsync().then(() => {
-    ok('app.js serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
+    ok('public/js/screens/main/ serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
     console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');
   }).catch((err) => {
     console.error(err);

@@ -1,7 +1,7 @@
 /**
  * test/route_timeline_renderer_test.js
  *
- * Verifies TransitApp.prototype.renderRouteTimeline and its shared helpers in public/js/app.js:
+ * Verifies TransitApp.prototype.renderRouteTimeline and its shared helpers in public/js/screens/main/telemetry-timeline.js:
  *  - Single-direction and multi-direction initial renders (allDirections & secondaryStops)
  *  - Stop-state precedence (has-bus > passed > target > default)
  *  - In-place DOM updates preserving element identity and scrollLeft
@@ -176,7 +176,7 @@ function loadTransitApp() {
   vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const TransitApp = sandbox.__TransitApp;
-  assert.equal(typeof TransitApp, 'function', 'TransitApp class loaded from public/js/app.js');
+  assert.equal(typeof TransitApp, 'function', 'TransitApp class loaded from public/js/screens/main/');
 
   function makeApp(overrides = {}) {
     const app = Object.create(TransitApp.prototype);

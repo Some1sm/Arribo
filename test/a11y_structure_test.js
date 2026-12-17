@@ -109,9 +109,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   // Dynamic landing groups in main app
   const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
   const landingGroupHeaders = [...appJs.matchAll(/<div class="landing-group-header">\s*<h([1-6])\b/g)].map(m => Number(m[1]));
-  assert.ok(landingGroupHeaders.length >= 2, 'app.js renders dynamic landing group headers');
+  assert.ok(landingGroupHeaders.length >= 2, 'public/js/screens/main/ renders dynamic landing group headers');
   for (const lvl of landingGroupHeaders) {
-    assert.equal(lvl, 2, `app.js dynamic landing group heading must be h2 (got h${lvl})`);
+    assert.equal(lvl, 2, `public/js/screens/main/ dynamic landing group heading must be h2 (got h${lvl})`);
   }
 
   // plan.html + journeyControls.js
@@ -135,14 +135,14 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   const obsJs = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]);
   // Rankings tables and heatmap must use h3 (not h4 directly under h2)
-  assert.ok(!/<h4 class="observatori-table-title">/.test(obsJs), 'observatori.js must not use h4 for .observatori-table-title');
-  assert.ok(!/<div class="dades-hourly-controls">\s*<h4 class="hourly-chart-title">/.test(obsJs), 'observatori.js overview hourly chart must use h3, not h4');
-  assert.ok(!/<section class="stop-hourly-section"><h4>/.test(obsJs), 'observatori.js heatmap section must use h3, not h4');
+  assert.ok(!/<h4 class="observatori-table-title">/.test(obsJs), 'public/js/screens/observatori/ must not use h4 for .observatori-table-title');
+  assert.ok(!/<div class="dades-hourly-controls">\s*<h4 class="hourly-chart-title">/.test(obsJs), 'public/js/screens/observatori/ overview hourly chart must use h3, not h4');
+  assert.ok(!/<section class="stop-hourly-section"><h4>/.test(obsJs), 'public/js/screens/observatori/ heatmap section must use h3, not h4');
 
   // Monthly report template: headings must start at h2 and never skip to h4
   const monthlyStart = obsJs.indexOf('monthlyContainer.innerHTML = `');
   const monthlyEnd = obsJs.indexOf('monthly-methodology-box', obsJs.indexOf('dades.mSec4', monthlyStart));
-  assert.ok(monthlyStart > 0 && monthlyEnd > monthlyStart, 'observatori.js monthly report template found');
+  assert.ok(monthlyStart > 0 && monthlyEnd > monthlyStart, 'public/js/screens/observatori/obs-monthly.js monthly report template found');
   const monthlyLevels = headingLevels(obsJs.slice(monthlyStart, monthlyEnd));
   assert.equal(monthlyLevels[0], 2, 'monthly report starts at h2');
   for (let i = 1; i < monthlyLevels.length; i++) {
@@ -197,7 +197,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.ok(/\bsr-only\b/.test(getAttr(statusMatch[1], 'class') || ''), '#dades-tab-status uses .sr-only');
   assert.equal(getAttr(statusMatch[1], 'aria-live'), 'polite', '#dades-tab-status sets aria-live="polite"');
 
-  // Behavioral check: observatori.js updates aria-labelledby and #dades-tab-status on view switch
+  // Behavioral check: public/js/screens/observatori/ updates aria-labelledby and #dades-tab-status on view switch
   const contentAttrs = new Map();
   const contentPanel = {
     setAttribute(k, v) { contentAttrs.set(k, String(v)); },

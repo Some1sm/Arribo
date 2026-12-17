@@ -2,7 +2,7 @@
  * test/combobox_controller_test.js
  *
  * Verifies the shared WAI-ARIA 1.2 combobox controller (TransitUtils.attachCombobox)
- * in public/js/utils.js and its adoption across all seven search/autocomplete inputs
+ * in public/js/shared/combobox.js and its adoption across all seven search/autocomplete inputs
  * on public/plan.html and public/index.html.
  */
 
@@ -417,7 +417,7 @@ function loadUtils() {
   ok('TransitUtils.attachCombobox supports openClass without display toggle, selectFirstOnEnter, and two-step Escape');
 }
 
-// 2. Verify all seven inputs in plan.html, index.html, plan.js, app.js, and stopFeatures.js adopt combobox semantics
+// 2. Verify all seven inputs in plan.html, index.html, public/js/screens/planner/, public/js/screens/main/, and stopFeatures.js adopt combobox semantics
 {
   const planHtml = fl.read('public/plan.html');
   const indexHtml = fl.read('public/index.html');
@@ -458,10 +458,10 @@ function loadUtils() {
   assert.ok(zoneDropdownLine.includes('aria-label="Suggeriments"'), '#zone-address-dropdown has accessible name');
   assert.ok(zoneDropdownLine.includes('data-i18n-aria-label="util.combobox.suggestionsLabel"'), '#zone-address-dropdown has localized aria-label key');
 
-  assert.ok(planJs.includes('TransitUtils?.attachCombobox'), 'plan.js adopts TransitUtils.attachCombobox');
-  assert.ok(planJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'plan.js guards Enter against active combobox option');
+  assert.ok(planJs.includes('TransitUtils?.attachCombobox'), 'public/js/screens/planner/ adopts TransitUtils.attachCombobox');
+  assert.ok(planJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'public/js/screens/planner/ guards Enter against active combobox option');
   const appAttachCount = (appJs.match(/TransitUtils\?\.attachCombobox/g) || []).length;
-  assert.ok(appAttachCount >= 3, `app.js adopts TransitUtils.attachCombobox across hero, global, and embedded planner (${appAttachCount})`);
+  assert.ok(appAttachCount >= 3, `public/js/screens/main/ adopts TransitUtils.attachCombobox across hero, global, and embedded planner (${appAttachCount})`);
 
   assert.ok(stopFeaturesJs.includes('TransitUtils?.attachCombobox'), 'stopFeatures.js adopts TransitUtils.attachCombobox');
   assert.ok(stopFeaturesJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'stopFeatures.js guards fallback Enter against combobox selection');

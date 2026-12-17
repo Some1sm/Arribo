@@ -28,7 +28,6 @@
     const src = doc.currentScript?.getAttribute?.('src')
       || doc.currentScript?.src
       || doc.querySelector?.('script[src*="/js/i18n/i18n.js"]')?.getAttribute?.('src')
-      || doc.querySelector?.('script[src*="/js/i18n.js"]')?.getAttribute?.('src')
       || '';
     const q = src.indexOf('?');
     return q >= 0 ? src.slice(q) : '';
@@ -60,7 +59,7 @@
   let lang = initialLang();
   let switchSeq = 0;
 
-  // Consume any dictionaries registered before i18n.js ran.
+  // Consume any dictionaries registered before public/js/i18n/i18n.js ran.
   if (global.__ARRIBO_I18N_DICTS__ && typeof global.__ARRIBO_I18N_DICTS__ === 'object') {
     for (const code of LANGS) {
       if (global.__ARRIBO_I18N_DICTS__[code]) {

@@ -4,7 +4,7 @@
  * test/landing_map_popup_collapse_test.js
  *
  * Offline Node VM test suite covering four landing map interaction flows across
- * public/js/networkMap.js and public/js/app.js:
+ * public/js/features/map/network-core.js and public/js/screens/main/:
  *   1. NetworkMap.panPopupIntoView & popupopen hook (landing/explore guards,
  *      hero-card and discovery-sheet overlap tightening, upward pan clamping,
  *      2 px deadzone, requestAnimationFrame scheduling & sync fallback, and

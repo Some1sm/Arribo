@@ -11,7 +11,7 @@
  *     while loading spinners and active alarms fall back to static visual cues.
  *  4. All four HTML pages include the shared Design System v1 .btn-icon motion toggle
  *     next to .btn-theme-toggle with aria-pressed and localized aria-label.
- *  5. public/js/utils.js persists data-motion="reduced" in localStorage, updates aria-pressed,
+ *  5. public/js/shared/utils.js persists data-motion="reduced" in localStorage, updates aria-pressed,
  *     and falls back cleanly to OS prefers-reduced-motion when localStorage is unavailable.
  */
 
@@ -250,7 +250,7 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
   assert.equal(s3.sandbox.TransitUtils.prefersReducedMotion(), true);
   assert.equal(s3.btnAttrs.get('aria-pressed'), 'true');
 
-  ok('utils.js persists data-motion="reduced", syncs aria-pressed, and handles OS preference without localStorage');
+  ok('public/js/shared/utils.js persists data-motion="reduced", syncs aria-pressed, and handles OS preference without localStorage');
 }
 
 console.log('🎉 ALL REDUCED MOTION ASSERTIONS PASSED!');

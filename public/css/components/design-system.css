@@ -312,7 +312,7 @@
 .empty-state-title { font-size: 1rem; font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-1); }
 .empty-state-text { font-size: 0.85rem; max-width: 450px; margin: 0 auto; }
 
-/* Language switch in the page headers (i18n.js mountPickers) */
+/* Language switch in the page headers (public/js/i18n/i18n.js mountPickers) */
 .lang-select {
   padding: 0.45rem 0.65rem 0.45rem 0.75rem;
   line-height: 1.2;
@@ -348,7 +348,7 @@
   color: var(--text-muted);
 }
 
-/* Homepage network map: full-screen toggle (app.js setupNetworkMapFullscreen).
+/* Homepage network map: full-screen toggle (public/js/screens/main/network-controls.js setupNetworkMapFullscreen).
    The frame goes full screen with the Fullscreen API; where an element cannot
    (iPhone Safari) it becomes a fixed overlay over the viewport instead. */
 .network-map-fullscreen-btn {
@@ -392,7 +392,7 @@
 }
 body.network-map-fullscreen-open { overflow: hidden; }
 
-/* The legend lists only the lines in view (networkMap.js renderLegend) and is
+/* The legend lists only the lines in view (public/js/features/map/network-core.js renderLegend) and is
    hidden when there are none; display:flex above would otherwise win. */
 .network-map-legend[hidden] { display: none; }
 

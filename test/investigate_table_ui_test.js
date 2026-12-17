@@ -24,7 +24,7 @@
  * happens to look aligned today and fail on a harmless font change.
  *
  * The trip-link checks are FUNCTIONAL. _matchIncidentTrip is pure logic, so it
- * is executed for real against the actual class in observatori.js rather than
+ * is executed for real against the actual class in public/js/screens/observatori/ rather than
  * against a copy of it -- a copy would drift from the shipped file and quietly
  * stop testing anything.
  */
@@ -43,7 +43,7 @@ const check = (cond, msg) => {
   failed.push(msg);
 };
 
-// ── Load the REAL class out of observatori.js ───────────────────────────
+// ── Load the REAL class out of public/js/screens/observatori/ ───────────
 // The file declares a top-level class and self-instantiates on
 // DOMContentLoaded. In a vm script, a top-level `class` is a lexical binding
 // that never lands on the context object, so the class is handed to a global
@@ -59,7 +59,7 @@ sandbox.globalThis = sandbox;
 fl.loadSharedUtils(sandbox);
 fl.loadObservatori(sandbox);
 const ObservatoriApp = sandbox.ObservatoriApp;
-check(typeof ObservatoriApp === 'function', 'the real ObservatoriApp class loads from observatori.js');
+check(typeof ObservatoriApp === 'function', 'the real ObservatoriApp class loads from public/js/screens/observatori/');
 
 // A receiver without running the constructor: the methods under test are pure
 // and touch only `esc` and `lastIncidentData`.

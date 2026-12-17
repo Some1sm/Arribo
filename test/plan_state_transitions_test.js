@@ -3,7 +3,7 @@
  *
  * Offline vm.runInContext tests for:
  *  - public/js/journeyControls.js (JourneyControls.record & JourneyControls.handle)
- *  - public/js/plan.js (PlannerPageApp: setupAutocomplete, handleMapPickClick,
+ *  - public/js/screens/planner/ (PlannerPageApp: setupAutocomplete, handleMapPickClick,
  *    runSearch, renderResultErrorView, refreshLiveDepartures, closeGuidedNavigation)
  */
 
@@ -413,7 +413,7 @@ function testJourneyControls() {
   let runSearchCount = 0;
   app.runSearch = () => { runSearchCount++; };
 
-  // Wire plan.js-style time tab click handlers that trigger runSearch when both endpoints are filled
+  // Wire planner-bindings.js-style time tab click handlers that trigger runSearch when both endpoints are filled
   const clickedTabs = [];
   for (const [btn, mode] of [[els.btnTimeNow, 'now'], [els.btnTimeFuture, 'future']]) {
     btn.addEventListener('click', () => {
@@ -557,7 +557,7 @@ function testJourneyControls() {
 }
 
 async function testSetupAutocomplete() {
-  console.log('\n2. PlannerPageApp.setupAutocomplete (public/js/plan.js:661-745)');
+  console.log('\n2. PlannerPageApp.setupAutocomplete (public/js/screens/planner/planner-form.js)');
 
   const fetches = [];
   const h = createPlannerHarness({
@@ -659,7 +659,7 @@ async function testSetupAutocomplete() {
 }
 
 async function testHandleMapPickClick() {
-  console.log('\n3. PlannerPageApp.handleMapPickClick (public/js/plan.js:799-845)');
+  console.log('\n3. PlannerPageApp.handleMapPickClick (public/js/screens/planner/planner-form.js)');
 
   const fetches = [];
   const h = createPlannerHarness({
@@ -734,7 +734,7 @@ async function testHandleMapPickClick() {
 }
 
 async function testRunSearchAndErrorViews() {
-  console.log('\n4. PlannerPageApp.runSearch & renderResultErrorView (public/js/plan.js:985-1244)');
+  console.log('\n4. PlannerPageApp.runSearch & renderResultErrorView (public/js/screens/planner/planner-results.js)');
 
   // 4a. searchGeneration race suppression & AbortController abort
   {
@@ -894,7 +894,7 @@ async function testRunSearchAndErrorViews() {
 }
 
 async function testRefreshLiveDepartures() {
-  console.log('\n5. PlannerPageApp.refreshLiveDepartures (public/js/plan.js:1474-1517)');
+  console.log('\n5. PlannerPageApp.refreshLiveDepartures (public/js/screens/planner/planner-polling.js)');
 
   const fetches = [];
   const h = createPlannerHarness({
@@ -1004,7 +1004,7 @@ async function testRefreshLiveDepartures() {
 }
 
 (async () => {
-  console.log('🧪 Testing journeyControls.js and plan.js state transitions offline...');
+  console.log('🧪 Testing journeyControls.js and public/js/screens/planner/ state transitions offline...');
   testJourneyControls();
   await testSetupAutocomplete();
   await testHandleMapPickClick();

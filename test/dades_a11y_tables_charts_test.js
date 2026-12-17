@@ -48,10 +48,10 @@ function loadObservatori(env = {}) {
 
 console.log('🧪 Testing Observatory accessible table and chart helpers...');
 
-// 1. Source-level guard: zero role="button" on <th>, <td>, or <tr> in observatori.js & dades.html
+// 1. Source-level guard: zero role="button" on <th>, <td>, or <tr> in public/js/screens/observatori/ & dades.html
 {
   const badRoleRe = /<(?:th|td|tr)\b[^>]*\brole\s*=\s*["']button["']/i;
-  assert.ok(!badRoleRe.test(obsSrc), 'observatori.js has zero role="button" on <th>, <td>, or <tr>');
+  assert.ok(!badRoleRe.test(obsSrc), 'public/js/screens/observatori/ has zero role="button" on <th>, <td>, or <tr>');
   assert.ok(!badRoleRe.test(dadesHtml), 'dades.html has zero role="button" on <th>, <td>, or <tr>');
   ok('zero <th>, <td>, or <tr> elements carry role="button"');
 }
@@ -386,7 +386,7 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ok('all 8 migrated tables render localized captions, scope="col" headers, and Edge Cases sr-only action header');
 }
 
-// 9. Source-wide structural audit: EVERY <table> in public/js/observatori.js must have a caption, scope on every <th>, and zero empty <th> cells
+// 9. Source-wide structural audit: EVERY <table> in public/js/screens/observatori/ must have a caption, scope on every <th>, and zero empty <th> cells
 {
   const tableBlocks = obsSrc.match(/<table\b[\s\S]*?<\/table>/g) || [];
   const helperCalls = obsSrc.match(/this\.renderAccessibleTable\(/g) || [];
@@ -394,9 +394,9 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.ok(helperCalls.length >= 8, `expected at least 8 renderAccessibleTable call sites, found ${helperCalls.length}`);
 
   tableBlocks.forEach((block, idx) => {
-    assert.match(block, /<caption\b[^>]*>[\s\S]*?<\/caption>/i, `table #${idx + 1} in observatori.js must include a <caption>`);
+    assert.match(block, /<caption\b[^>]*>[\s\S]*?<\/caption>/i, `table #${idx + 1} in public/js/screens/observatori/ must include a <caption>`);
     const capMatch = block.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i);
-    assert.ok(capMatch && capMatch[1].trim().length > 0, `table #${idx + 1} in observatori.js must have a non-empty <caption>`);
+    assert.ok(capMatch && capMatch[1].trim().length > 0, `table #${idx + 1} in public/js/screens/observatori/ must have a non-empty <caption>`);
 
     const thTags = [...block.matchAll(/<th\b([^>]*)>([\s\S]*?)<\/th>/gi)];
     for (const [, attrs, inner] of thTags) {
@@ -622,10 +622,10 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assertAllWrappersFocusable(monContainer.innerHTML, 'renderMonthlyReport', 3);
   assert.equal(scrollInitCalls, 5, 'renderMonthlyReport invokes initObservatoriTableScrolls');
 
-  // 11d. Source-wide structural audit: zero raw <div class="observatori-table-wrapper|drilldown-table-scroll"> literals in observatori.js
+  // 11d. Source-wide structural audit: zero raw <div class="observatori-table-wrapper|drilldown-table-scroll"> literals in public/js/screens/observatori/
   const rawWrapperRe = /<div\b[^>]*\bclass\s*=\s*["'][^"']*\b(?:observatori-table-wrapper|drilldown-table-scroll)\b/gi;
   const rawWrapperMatches = obsSrc.match(rawWrapperRe) || [];
-  assert.equal(rawWrapperMatches.length, 0, `expected 0 raw scrollable wrapper <div> literals in observatori.js, found ${rawWrapperMatches.length}`);
+  assert.equal(rawWrapperMatches.length, 0, `expected 0 raw scrollable wrapper <div> literals in public/js/screens/observatori/, found ${rawWrapperMatches.length}`);
 
   const wrapperHelperCalls = (obsSrc.match(/this\.renderScrollableTableWrapper\(/g) || []).length;
   const scrollableTableCalls = (obsSrc.match(/\bscrollable:\s*true\b/g) || []).length;

@@ -350,7 +350,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   ok('fallbackFocus restores focus cleanly when original trigger was re-rendered away');
 }
 
-// 3. Structural checks across index.html, plan.html, style.css, app.js, stopFeatures.js, plan.js
+// 3. Structural checks across index.html, plan.html, public/css/, public/js/screens/main/, stopFeatures.js, public/js/screens/planner/
 {
   const indexHtml = read('public/index.html');
   const planHtml = read('public/plan.html');
@@ -368,13 +368,13 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.doesNotMatch(planJs, /<h4 class="nav-step-title">/, 'guided nav step heading no longer uses <h4>');
   assert.match(css, /\.nav-guide-backdrop\s*\{[^}]*\bdisplay:\s*none;/, '.nav-guide-backdrop is hidden by default');
   assert.match(css, /\.nav-guide-backdrop\.active\s*\{\s*display:\s*flex;/, '.nav-guide-backdrop toggles via .active class');
-  assert.match(appJs, /ModalFocusManager/, 'app.js delegates modal management to ModalFocusManager');
+  assert.match(appJs, /ModalFocusManager/, 'public/js/screens/main/ delegates modal management to ModalFocusManager');
   assert.match(stopFeaturesJs, /ModalFocusManager/, 'stopFeatures.js delegates zone picker to ModalFocusManager');
-  assert.match(planJs, /ModalFocusManager/, 'plan.js delegates guided navigation to ModalFocusManager');
+  assert.match(planJs, /ModalFocusManager/, 'public/js/screens/planner/ delegates guided navigation to ModalFocusManager');
 
   const focusBusStart = appJs.indexOf('focusBusOnMap(');
   const focusBusEnd = appJs.indexOf('_createRequest()', focusBusStart);
-  assert.ok(focusBusStart !== -1 && focusBusEnd > focusBusStart, 'located focusBusOnMap method in public/js/app.js');
+  assert.ok(focusBusStart !== -1 && focusBusEnd > focusBusStart, 'located focusBusOnMap method in public/js/screens/main/');
   const focusBusBody = appJs.slice(focusBusStart, focusBusEnd);
   assert.match(focusBusBody, /this\.closeStopModal\(\)/, 'focusBusOnMap closes stop modal via this.closeStopModal()');
   assert.doesNotMatch(focusBusBody, /stopModal\.classList\.remove\(['"]active['"]\)/, 'focusBusOnMap does not remove .active directly on stopModal');
@@ -383,7 +383,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   // Line-not-found modal structural & i18n checks
   const modalStart = appJs.indexOf('showLineNotFoundModal(lineId)');
   const modalEnd = appJs.indexOf('\n  showLandingView()', modalStart);
-  assert.ok(modalStart >= 0 && modalEnd > modalStart, 'showLineNotFoundModal exists in app.js');
+  assert.ok(modalStart >= 0 && modalEnd > modalStart, 'showLineNotFoundModal exists in public/js/screens/main/');
   const modalSrc = appJs.slice(modalStart, modalEnd);
 
   assert.match(modalSrc, /overlay\.className\s*=\s*'modal-backdrop line-not-found-backdrop'/, '#line-not-found-overlay uses .modal-backdrop and .line-not-found-backdrop');
@@ -397,7 +397,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   assert.match(modalSrc, /this\._closeModalBackdrop\(\s*overlay,\s*\{\s*fallbackFocus\s*\}\s*\)/, 'closeDialog delegates to _closeModalBackdrop');
   assert.doesNotMatch(modalSrc, /document\.addEventListener\(\s*'keydown'/, 'showLineNotFoundModal has no standalone keydown listener');
   assert.doesNotMatch(modalSrc, /navigator\.language/, 'showLineNotFoundModal does not read navigator.language');
-  assert.match(appJs, /_getLineNotFoundCopy[\s\S]*?app\.lineNotFoundTitle[\s\S]*?app\.lineNotFoundBody[\s\S]*?app\.lineNotFoundAction/, 'app.js localizes line-not-found copy via ArriboI18n keys');
+  assert.match(appJs, /_getLineNotFoundCopy[\s\S]*?app\.lineNotFoundTitle[\s\S]*?app\.lineNotFoundBody[\s\S]*?app\.lineNotFoundAction/, 'public/js/screens/main/ localizes line-not-found copy via ArriboI18n keys');
   assert.match(appJs, /document\.addEventListener\(\s*'arribo:lang'[\s\S]*?this\._syncLineNotFoundModal/, 'arribo:lang listener refreshes open line-not-found modal');
   assert.match(css, /\.line-not-found-backdrop\s*\{/, 'base.css defines .line-not-found-backdrop');
   assert.match(css, /\.line-not-found-card\s*\{/, 'base.css defines .line-not-found-card');

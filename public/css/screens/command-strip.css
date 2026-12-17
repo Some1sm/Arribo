@@ -266,7 +266,7 @@
 #telemetry-card[hidden] { display: none; }
 /* A train's feed gives no heading here: no direction cone on its pin. */
 .live-bus-marker-wrap.is-train .bus-heading-cone { display: none; }
-/* Network map: bus markers scale with zoom (classes set by networkMap.js):
+/* Network map: bus markers scale with zoom (classes set by public/js/features/map/network-core.js):
    small over the whole region, full size from zoom 14. */
 #network-map-container.net-z-mid .live-bus-marker-wrap { transform: scale(0.8); }
 #network-map-container.net-z-far .live-bus-marker-wrap { transform: scale(0.55); }

@@ -1064,14 +1064,14 @@ async function testPwaOnlineOfflineTransitions() {
 }
 
 (async () => {
-  console.log('Running app.js SSE/routing/outage & pwa.js offline VM tests...');
+  console.log('Running public/js/screens/main/ SSE/routing/outage & public/js/shared/pwa.js offline VM tests...');
   await testFleetStreamLifecycleAndFallback();
   await testApplyFleetSnapshotAndGhostMerge();
   await testSetupPageVisibility();
   await testUpstreamOutageBannerAndReadyCheck();
   await testUrlRoutingAndLineNotFoundModal();
   await testPwaOnlineOfflineTransitions();
-  console.log('All app.js SSE/routing/outage & pwa.js offline VM tests passed.');
+  console.log('All public/js/screens/main/ SSE/routing/outage & public/js/shared/pwa.js offline VM tests passed.');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

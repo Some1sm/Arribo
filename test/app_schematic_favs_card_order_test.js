@@ -1062,7 +1062,7 @@ async function main() {
   testSchematicFingerprintAndThermometer();
   await testFavArrivalsWorkflow();
   testSetupWorkspaceCardOrder();
-  console.log('PASS app_schematic_favs_card_order_test (all 8 audited app.js methods verified)');
+  console.log('PASS app_schematic_favs_card_order_test (all 8 audited public/js/screens/main/ methods verified)');
 }
 
 main().catch((err) => {

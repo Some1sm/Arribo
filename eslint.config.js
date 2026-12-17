@@ -63,16 +63,17 @@ module.exports = [
       globals: {
         ...globals.browser,
         // Leaflet is loaded as a classic script from unpkg and sets window.L.
-        // map.js guards on `typeof L === 'undefined'` before first use.
+        // public/js/features/map/map-core.js guards on `typeof L === 'undefined'` before first use.
         L: 'readonly',
         // Cross-file globals in the classic-script bundle. These are NOT
         // properties of `window`; they resolve through the shared global
         // lexical scope, which means they only work while the HTML script
-        // order is preserved (app.js defines MATARO_ZONES, map.js defines
-        // TransitMap via an explicit window assignment).
+        // order is preserved (public/js/screens/main/app-core.js defines MATARO_ZONES,
+        // public/js/features/map/map-core.js defines TransitMap via an explicit window assignment).
         MATARO_ZONES: 'readonly',
         TransitMap: 'readonly',
-        // map.js also owns these; networkMap.js subclasses TransitMap and
+        // public/js/features/map/map-helpers.js also owns these;
+        // public/js/features/map/network-core.js subclasses TransitMap and
         // reuses its snapping helper and bus/train icon markup rather than forking
         // them, so it reads them from the same shared lexical scope.
         snapStopToPolyline: 'readonly',

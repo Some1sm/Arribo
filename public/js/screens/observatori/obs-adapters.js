@@ -6,7 +6,7 @@
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     // The other operators to list beside Mataró: only with the network scope
-    // "Tot" (operators.js sets body[data-dades-scope]) and with observations.
+    // "Tot" (public/js/screens/observatori/operators.js sets body[data-dades-scope]) and with observations.
     networkOpsInScope() {
       if (document.body.dataset.dadesScope !== 'all') return [];
       const ops = (this.networkReport?.operators || []).filter(o => (o.agencyStats?.totalVisits || 0) > 0);

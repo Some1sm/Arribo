@@ -48,7 +48,15 @@ for f in $staged_files; do
   esac
 
   case "$f" in
-    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|UI_GUIDE.md|app/README.md|package.json|scripts/*)
+    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|UI_GUIDE.md|app/README.md|package.json|eslint.config.js|scripts/*|public/*|test/*)
+      need_docs=1
+      ;;
+  esac
+done
+
+for f in $deleted_files; do
+  case "$f" in
+    UI_GUIDE.md|app/README.md|eslint.config.js|scripts/*|public/*|test/*)
       need_docs=1
       ;;
   esac

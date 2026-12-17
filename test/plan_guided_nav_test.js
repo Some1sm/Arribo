@@ -3,7 +3,7 @@
 /**
  * test/plan_guided_nav_test.js
  *
- * Offline vm.runInContext tests for PlannerPageApp in public/js/plan.js:
+ * Offline vm.runInContext tests for PlannerPageApp in public/js/screens/planner/:
  *  - Guided navigation: buildGuideSteps, startGuidedNavigation,
  *    renderCurrentGuideStep, nextGuideStep, prevGuideStep, closeGuidedNavigation
  *  - URL hydration: checkUrlParams

@@ -3,7 +3,7 @@
 /**
  * test/landing_filter_controls_test.js
  *
- * Offline node:vm behavioral tests for landing filter controls in public/js/app.js:
+ * Offline node:vm behavioral tests for landing filter controls in public/js/screens/main/:
  *  - renderLandingFilterTabs: hasRowToggle threshold (items.length > 6),
  *    aria-expanded, is-op-expanded sync on #landing-filter-tabs and
  *    .landing-hero-card, and _opRowOutsideBound single-bind guard with
