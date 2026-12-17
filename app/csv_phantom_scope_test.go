@@ -1,9 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func insertStopVisitRow(t *testing.T, h *HistoryDB, agencyID string, ts float64, veh, lineCode, dir, stopName string, delay float64) {
@@ -388,4 +394,422 @@ func TestSingleLineServiceFilterMatchesPrefixedUnprefixedAndMataroOnly(t *testin
 			t.Errorf("excluded stop_visits mismatch at %d: L1=%v vs 1=%v", i, visitsWithL[i], visitsNoL[i])
 		}
 	}
+}
+
+func seedMultiPageCsvFixture(t *testing.T, h *HistoryDB) {
+	t.Helper()
+	ensureIncidentTestSchedules(t)
+	stops0 := l1Stops(t, "0")
+	stops1 := l1Stops(t, "1")
+	const minMs = 60_000.0
+	dayBase := testDayBaseMs(1, 10) // yesterday 10:00 Madrid (inside revenue service)
+
+	// 10 genuine revenue-service delay_logs & 6 genuine stop_visits so pagination spans multiple pages.
+	for i := 0; i < 10; i++ {
+		ts := dayBase + float64(i)*3*minMs
+		veh := fmt.Sprintf("260%d", i%5)
+		stop := stops0[1+(i%4)]
+		insertDelayRow(t, h, ts, veh, "1", "L1", "0", stop, float64(1+(i%4)))
+		if i < 6 {
+			insertStopVisitRow(t, h, "mataro", ts, veh, "L1", "0", stop, float64(1+(i%4)))
+		}
+	}
+
+	// Depot anomaly.
+	insertDelayRow(t, h, dayBase+40*minMs, "2611", "1", "L1", "0", "Cotxeres", 6)
+	insertStopVisitRow(t, h, "mataro", dayBase+40*minMs, "2611", "L1", "0", "Cotxeres", 6)
+
+	// Night anomaly (03:00 Madrid).
+	nightTs := testDayBaseMs(1, 3)
+	insertDelayRow(t, h, nightTs, "2612", "1", "L1", "0", stops0[1], 5)
+	insertStopVisitRow(t, h, "mataro", nightTs, "2612", "L1", "0", stops0[1], 5)
+
+	// Trip relink stretch (vehicle 2675): stale rows at +20 then drop to +1.
+	tRel := dayBase + 60*minMs
+	insertDelayRow(t, h, tRel, "2675", "1", "L1", "0", stops0[2], 20)
+	insertDelayRow(t, h, tRel+2*minMs, "2675", "1", "L1", "0", stops0[3], 20)
+	insertDelayRow(t, h, tRel+4*minMs, "2675", "1", "L1", "0", stops0[4], 1)
+	insertStopVisitRow(t, h, "mataro", tRel, "2675", "L1", "0", stops0[2], 20)
+	insertStopVisitRow(t, h, "mataro", tRel+4*minMs, "2675", "L1", "0", stops0[4], 1)
+
+	// Delay jump stretch (vehicle 2676): +1 -> +18 in 2 min.
+	tJump := dayBase + 90*minMs
+	insertDelayRow(t, h, tJump, "2676", "1", "L1", "0", stops0[1], 1)
+	insertDelayRow(t, h, tJump+2*minMs, "2676", "1", "L1", "0", stops0[2], 18)
+	insertDelayRow(t, h, tJump+4*minMs, "2676", "1", "L1", "0", stops0[3], 18)
+	insertStopVisitRow(t, h, "mataro", tJump+2*minMs, "2676", "L1", "0", stops0[2], 18)
+
+	// Deadhead return stretch (vehicle 2678).
+	tDH := dayBase + 120*minMs
+	insertDelayRow(t, h, tDH, "2678", "1", "L1", "0", stops0[5], 16)
+	insertDelayRow(t, h, tDH+2*minMs, "2678", "1", "L1", "0", stops0[6], 16)
+	insertDelayRow(t, h, tDH+4*minMs, "2678", "1", "L1", "0", stops0[8], 16)
+	insertDelayRow(t, h, tDH+6*minMs, "2678", "1", "L1", "1", stops1[2], 30)
+	insertDelayRow(t, h, tDH+8*minMs, "2678", "1", "L1", "0", stops0[0], 1)
+	insertDelayRow(t, h, tDH+10*minMs, "2678", "1", "L1", "0", stops0[1], 1)
+	insertDelayRow(t, h, tDH+12*minMs, "2678", "1", "L1", "0", stops0[2], 1)
+	insertStopVisitRow(t, h, "mataro", tDH+6*minMs, "2678", "L1", "1", stops1[2], 30)
+}
+
+func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) {
+	h := newTestHistoryDB(t)
+	seedMultiPageCsvFixture(t, h)
+
+	// Capture uncached reference outputs for 4 pages of delay_logs (pageSize=5)
+	// and 3 pages of stop_visits (pageSize=3) by clearing cache before each call.
+	clearSnapCache := func() {
+		h.csvSnapMu.Lock()
+		h.csvSnaps = nil
+		h.readerSnaps = nil
+		h.csvSnapMu.Unlock()
+	}
+
+	const hours = 168.0
+	uncachedLogs := make([]*Obj, 4)
+	for p := 1; p <= 4; p++ {
+		clearSnapCache()
+		uncachedLogs[p-1] = h.exportDelayLogsCsv(hours, float64(p), 5.0)
+		if !uncachedLogs[p-1].IsUndef("error") {
+			t.Fatalf("uncached delay_logs page %d error: %v", p, uncachedLogs[p-1].Get("error"))
+		}
+	}
+	uncachedVisits := make([]*Obj, 3)
+	for p := 1; p <= 3; p++ {
+		clearSnapCache()
+		uncachedVisits[p-1] = h.exportStopVisitsCsv(hours, float64(p), 3.0)
+		if !uncachedVisits[p-1].IsUndef("error") {
+			t.Fatalf("uncached stop_visits page %d error: %v", p, uncachedVisits[p-1].Get("error"))
+		}
+	}
+
+	// Now run cached multi-page exports across BOTH tables with queryHook counting SQL ops.
+	clearSnapCache()
+	var phantomRuns, countRuns, totalSQL atomic.Int64
+	h.queryHook = func(q string) {
+		totalSQL.Add(1)
+		if strings.Contains(q, "LAG(delay_mins)") {
+			phantomRuns.Add(1)
+		}
+		if strings.Contains(q, "SELECT COUNT(*) as total") {
+			countRuns.Add(1)
+		}
+	}
+	defer func() { h.queryHook = nil }()
+
+	// Page 1..4 of delay_logs.
+	for p := 1; p <= 4; p++ {
+		beforeSQL := totalSQL.Load()
+		got := h.exportDelayLogsCsv(hours, float64(p), 5.0)
+		pageOps := totalSQL.Load() - beforeSQL
+		if !got.IsUndef("error") {
+			t.Fatalf("cached delay_logs page %d error: %v", p, got.Get("error"))
+		}
+		if got.Str("csv") != uncachedLogs[p-1].Str("csv") {
+			t.Errorf("delay_logs page %d CSV mismatch:\ngot:\n%s\nwant:\n%s", p, got.Str("csv"), uncachedLogs[p-1].Str("csv"))
+		}
+		if got.Num("total") != uncachedLogs[p-1].Num("total") || got.Num("totalPages") != uncachedLogs[p-1].Num("totalPages") {
+			t.Errorf("delay_logs page %d meta mismatch: got total=%v pages=%v, want total=%v pages=%v",
+				p, got.Num("total"), got.Num("totalPages"), uncachedLogs[p-1].Num("total"), uncachedLogs[p-1].Num("totalPages"))
+		}
+		// Warm pages on the same pooled connection should execute just the page SELECT (1 SQL op).
+		if p >= 2 && pageOps != 1 {
+			t.Errorf("delay_logs warm page %d executed %d SQL ops, want 1", p, pageOps)
+		}
+	}
+
+	// Page 1..3 of stop_visits for the same hoursBack should reuse findPhantomStretches!
+	for p := 1; p <= 3; p++ {
+		beforeSQL := totalSQL.Load()
+		got := h.exportStopVisitsCsv(hours, float64(p), 3.0)
+		pageOps := totalSQL.Load() - beforeSQL
+		if !got.IsUndef("error") {
+			t.Fatalf("cached stop_visits page %d error: %v", p, got.Get("error"))
+		}
+		if got.Str("csv") != uncachedVisits[p-1].Str("csv") {
+			t.Errorf("stop_visits page %d CSV mismatch:\ngot:\n%s\nwant:\n%s", p, got.Str("csv"), uncachedVisits[p-1].Str("csv"))
+		}
+		if got.Num("total") != uncachedVisits[p-1].Num("total") || got.Num("totalPages") != uncachedVisits[p-1].Num("totalPages") {
+			t.Errorf("stop_visits page %d meta mismatch: got total=%v pages=%v, want total=%v pages=%v",
+				p, got.Num("total"), got.Num("totalPages"), uncachedVisits[p-1].Num("total"), uncachedVisits[p-1].Num("totalPages"))
+		}
+		if p >= 2 && pageOps != 1 {
+			t.Errorf("stop_visits warm page %d executed %d SQL ops, want 1", p, pageOps)
+		}
+	}
+
+	if got := phantomRuns.Load(); got != 1 {
+		t.Errorf("findPhantomStretches ran %d times across 7 pages of both tables, want 1", got)
+	}
+	if got := countRuns.Load(); got != 2 {
+		t.Errorf("COUNT(*) ran %d times (once per table), want 2", got)
+	}
+
+	// Simulate another caller running serviceFilter on the pooled reader connection,
+	// overwriting temp.excluded_logs with a different scope.
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	if _, err := rdr.serviceFilter(serviceFilterOpts{
+		since:    float64(nowMs()) - 3600*1000,
+		until:    float64(nowMs()),
+		lineCode: "L2",
+		tables:   []string{"logs"},
+	}); err != nil {
+		rdr.close()
+		t.Fatalf("serviceFilter: %v", err)
+	}
+	rdr.close()
+
+	// Next CSV page must detect the invalidated connection generation, repopulate temp.excluded_logs
+	// from cached IDs (without re-running findPhantomStretches), and match uncached parity.
+	phantomBefore := phantomRuns.Load()
+	afterOverwrite := h.exportDelayLogsCsv(hours, 2.0, 5.0)
+	if afterOverwrite.Str("csv") != uncachedLogs[1].Str("csv") {
+		t.Errorf("delay_logs page 2 after pooled serviceFilter overwrite did not match uncached parity")
+	}
+	if phantomRuns.Load() != phantomBefore {
+		t.Errorf("expected repopulation from cached excludedIDs without re-running findPhantomStretches")
+	}
+
+	// Memory-cap fallback: set csvSnapMaxIDs=1 so excludedIDs exceeds cap, forcing setRelinkWindows + serviceFilter fallback.
+	clearSnapCache()
+	h.csvSnapMaxIDs = 1
+	phantomRuns.Store(0)
+	fb1 := h.exportDelayLogsCsv(hours, 1.0, 5.0)
+	fb2 := h.exportDelayLogsCsv(hours, 2.0, 5.0)
+	if fb1.Str("csv") != uncachedLogs[0].Str("csv") || fb2.Str("csv") != uncachedLogs[1].Str("csv") {
+		t.Errorf("memory-cap fallback CSV mismatch")
+	}
+	if got := phantomRuns.Load(); got != 1 {
+		t.Errorf("memory-cap fallback ran findPhantomStretches %d times, want 1", got)
+	}
+	h.csvSnapMaxIDs = 0
+
+	// TTL expiry test.
+	clearSnapCache()
+	h.csvSnapTTL = 25 * time.Millisecond
+	phantomRuns.Store(0)
+	_ = h.exportDelayLogsCsv(hours, 1.0, 5.0)
+	time.Sleep(40 * time.Millisecond)
+	_ = h.exportDelayLogsCsv(hours, 1.0, 5.0)
+	if got := phantomRuns.Load(); got != 2 {
+		t.Errorf("TTL expiry: findPhantomStretches ran %d times, want 2", got)
+	}
+	h.csvSnapTTL = 0
+
+	// Entry cap eviction test (cap = 8).
+	clearSnapCache()
+	for i := 1; i <= csvFilterCacheMaxEntries+3; i++ {
+		_ = h.exportDelayLogsCsv(float64(i*12), 1.0, 5.0)
+	}
+	h.csvSnapMu.Lock()
+	cacheLen := len(h.csvSnaps)
+	h.csvSnapMu.Unlock()
+	if cacheLen > csvFilterCacheMaxEntries {
+		t.Errorf("csvSnaps len=%d exceeds cap %d", cacheLen, csvFilterCacheMaxEntries)
+	}
+
+	// Closing HistoryDB clears cached snapshots and reader connection state.
+	h.close()
+	h.csvSnapMu.Lock()
+	snapsNil := h.csvSnaps == nil && h.csvSnapFlights == nil && h.readerSnaps == nil
+	h.csvSnapMu.Unlock()
+	if !snapsNil {
+		t.Errorf("expected HistoryDB.close to clear csvSnaps, csvSnapFlights, and readerSnaps")
+	}
+}
+
+func TestHCsvConcurrentSingleflightDeduplication(t *testing.T) {
+	s := newTestServer(t, nil)
+
+	var totalCalls atomic.Int64
+	var sameKeyCalls atomic.Int64
+	started := make(chan struct{}, 10)
+	release := make(chan struct{})
+
+	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+		totalCalls.Add(1)
+		hrs := jsNumber(args.Get("hours"))
+		pg := jsNumber(args.Get("page"))
+		raw := truthy(args.Get("raw"))
+		if op == "exportDelayLogsCsv" && hrs == 48 && pg == 1 && !raw {
+			sameKeyCalls.Add(1)
+			started <- struct{}{}
+			<-release
+		}
+		body := delayLogsCsvHeader + fmt.Sprintf("\"2026-10-01 12:00:00\",\"2601\",\"L1\",\"0\",\"Mataro\",\"Stop\",2,\"12:00\",\"12:02\",\"live\",1\n")
+		if op == "exportStopVisitsCsv" {
+			body = stopVisitsCsvHeader
+		}
+		return O("csv", body, "total", 1.0, "page", pg, "totalPages", 1.0), nil
+	})
+
+	runConcurrent := func(target, which, prefix string) *xres {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		pathname, rawQuery, _ := splitTarget(target)
+		q := &xreq{
+			r:        req,
+			method:   http.MethodGet,
+			url:      target,
+			pathname: pathname,
+			query:    parseQuery(rawQuery),
+			params:   O(),
+		}
+		res := newXres(httptest.NewRecorder(), q)
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+		if err := s.hCsv(q, res, which, prefix); err != nil {
+			t.Errorf("hCsv(%s) error: %v", target, err)
+		}
+		return res
+	}
+
+	const dupCount = 5
+	results := make([]*xres, dupCount)
+	var wg sync.WaitGroup
+	for i := 0; i < dupCount; i++ {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[idx] = runConcurrent("/api/analytics/export/csv?hours=48&page=1", "exportCsv", "transit_delays_")
+		}()
+	}
+
+	// Wait until the single gateway call for (exportCsv, 48, 1, false) is in flight.
+	<-started
+	// Give the remaining duplicate goroutines time to join the in-flight request.
+	time.Sleep(30 * time.Millisecond)
+
+	// Distinct keys (page=2, raw=1, visits) should execute independently without waiting on the blocked flight.
+	resP2 := runConcurrent("/api/analytics/export/csv?hours=48&page=2", "exportCsv", "transit_delays_")
+	resRaw := runConcurrent("/api/analytics/export/csv?hours=48&page=1&raw=1", "exportCsv", "transit_delays_")
+	resVisits := runConcurrent("/api/analytics/export/visits.csv?hours=48&page=1", "exportVisitsCsv", "transit_stop_visits_")
+	if resP2.status != http.StatusOK || resRaw.status != http.StatusOK || resVisits.status != http.StatusOK {
+		t.Fatalf("distinct-key requests failed: p2=%d raw=%d visits=%d", resP2.status, resRaw.status, resVisits.status)
+	}
+
+	close(release)
+	wg.Wait()
+
+	if got := sameKeyCalls.Load(); got != 1 {
+		t.Errorf("identical concurrent hCsv requests triggered %d gateway calls, want 1", got)
+	}
+	if got := totalCalls.Load(); got != 4 {
+		t.Errorf("total gateway calls = %d, want 4 (1 coalesced + 3 distinct keys)", got)
+	}
+	for i, res := range results {
+		if res.status != http.StatusOK {
+			t.Errorf("duplicate caller %d status=%d, want 200", i, res.status)
+		}
+		if got := res.h.Get("Content-Type"); got != "text/csv; charset=utf-8" {
+			t.Errorf("duplicate caller %d Content-Type=%q", i, got)
+		}
+		if got := res.h.Get("X-Total-Rows"); got != "1" {
+			t.Errorf("duplicate caller %d X-Total-Rows=%q, want 1", i, got)
+		}
+		if got := res.h.Get("X-Page"); got != "1" {
+			t.Errorf("duplicate caller %d X-Page=%q, want 1", i, got)
+		}
+		if got := res.h.Get("X-Pages"); got != "1" {
+			t.Errorf("duplicate caller %d X-Pages=%q, want 1", i, got)
+		}
+		if !strings.Contains(res.h.Get("Content-Disposition"), "transit_delays_48h_p1.csv") {
+			t.Errorf("duplicate caller %d Content-Disposition=%q", i, res.h.Get("Content-Disposition"))
+		}
+		if string(res.body) != string(results[0].body) {
+			t.Errorf("duplicate caller %d body mismatch", i)
+		}
+	}
+}
+
+func BenchmarkCsvExportMultiPageFiltered(b *testing.B) {
+	b.Setenv("DB_PATH", filepath.Join(b.TempDir(), "bench.db"))
+	h := newHistoryDB()
+	if !h.init() {
+		b.Fatal("HistoryDB init failed")
+	}
+	b.Cleanup(func() { h.close() })
+	ensureIncidentTestSchedules(b)
+	ds := getDirectionSchedule("1", "0", "weekday", "")
+	if ds == nil || len(ds.Stops) < 10 {
+		b.Fatal("expected L1 weekday schedule for dir 0")
+	}
+	stops0 := make([]string, len(ds.Stops))
+	for i, s := range ds.Stops {
+		stops0[i] = strOr(s.Raw.Get("name"), "")
+	}
+	dayBase := testDayBaseMs(1, 8)
+
+	// Seed 2,000 delay_logs rows including periodic relink stretches and depot anomalies.
+	if err := h.exec("BEGIN"); err != nil {
+		b.Fatalf("BEGIN: %v", err)
+	}
+	for i := 0; i < 2000; i++ {
+		ts := dayBase + float64(i)*15_000
+		veh := fmt.Sprintf("26%02d", i%20)
+		stop := stops0[1+(i%6)]
+		delay := float64(i % 7)
+		if i%50 == 0 {
+			stop = "Cotxeres"
+		} else if i%40 == 1 || i%40 == 2 {
+			delay = 22
+		} else if i%40 == 3 {
+			delay = 1
+		}
+		if _, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime)
+			 VALUES (?, ?, '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, ?, 1)`,
+			ts, veh, stop, delay,
+		); err != nil {
+			b.Fatalf("seed delay_logs: %v", err)
+		}
+	}
+	if err := h.exec("COMMIT"); err != nil {
+		b.Fatalf("COMMIT: %v", err)
+	}
+
+	clearSnapCache := func() {
+		h.csvSnapMu.Lock()
+		h.csvSnaps = nil
+		h.readerSnaps = nil
+		h.csvSnapMu.Unlock()
+	}
+
+	b.Run("Uncached4Pages", func(b *testing.B) {
+		var sqlOps atomic.Int64
+		h.queryHook = func(string) { sqlOps.Add(1) }
+		defer func() { h.queryHook = nil }()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			for p := 1; p <= 4; p++ {
+				clearSnapCache()
+				res := h.exportDelayLogsCsv(168.0, float64(p), 100.0)
+				if !res.IsUndef("error") {
+					b.Fatalf("export error: %v", res.Get("error"))
+				}
+			}
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(sqlOps.Load())/float64(b.N), "sql_ops/op")
+	})
+
+	b.Run("Cached4Pages", func(b *testing.B) {
+		var sqlOps atomic.Int64
+		h.queryHook = func(string) { sqlOps.Add(1) }
+		defer func() { h.queryHook = nil }()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			clearSnapCache()
+			for p := 1; p <= 4; p++ {
+				res := h.exportDelayLogsCsv(168.0, float64(p), 100.0)
+				if !res.IsUndef("error") {
+					b.Fatalf("export error: %v", res.Get("error"))
+				}
+			}
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(sqlOps.Load())/float64(b.N), "sql_ops/op")
+	})
 }

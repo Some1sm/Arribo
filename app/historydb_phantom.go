@@ -9,6 +9,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 type lineScope struct {
@@ -775,6 +777,7 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 		}
 	}
 	exclude := func(name, table, tsCol, inRelink, scopeSQL string) (string, error) {
+		r.clearExcludedGen(name)
 		if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + name + " (id INTEGER PRIMARY KEY)"); err != nil {
 			return "", err
 		}
@@ -838,4 +841,430 @@ func (r *dbReader) setRelinkWindows(rs []*Obj) error {
 		}
 		return nil
 	})
+}
+
+const (
+	csvFilterCacheTTL        = 60 * time.Second
+	csvFilterCacheMaxEntries = 8
+	csvFilterMaxExcludedIDs  = 250_000
+	csvFilterInsertBatchSize = 500
+)
+
+type relinkWindow struct {
+	vehicleID   string
+	lineCode    string
+	staleFromTs float64
+	staleToTs   float64
+}
+
+type csvTableSnapshot struct {
+	total       float64
+	excludedIDs []int64
+	hasIDs      bool
+	gen         uint64
+}
+
+type csvTableFlight struct {
+	done chan struct{}
+	snap *csvTableSnapshot
+	err  error
+}
+
+type csvPhantomSnapshot struct {
+	hoursBack float64
+	cutoff    float64
+	until     float64
+	createdAt time.Time
+	windows   []relinkWindow
+
+	mu           sync.Mutex
+	logs         *csvTableSnapshot
+	logsFlight   *csvTableFlight
+	visits       *csvTableSnapshot
+	visitsFlight *csvTableFlight
+}
+
+type csvSnapFlight struct {
+	done chan struct{}
+	snap *csvPhantomSnapshot
+	err  error
+}
+
+func (h *HistoryDB) csvFilterTTL() time.Duration {
+	if h.csvSnapTTL > 0 {
+		return h.csvSnapTTL
+	}
+	return csvFilterCacheTTL
+}
+
+func (h *HistoryDB) csvFilterMaxIDs() int {
+	if h.csvSnapMaxIDs > 0 {
+		return h.csvSnapMaxIDs
+	}
+	return csvFilterMaxExcludedIDs
+}
+
+func (h *HistoryDB) nextCsvSnapGen() uint64 {
+	h.csvSnapMu.Lock()
+	h.csvSnapGen++
+	gen := h.csvSnapGen
+	h.csvSnapMu.Unlock()
+	return gen
+}
+
+func (r *dbReader) setRelinkWindowsCached(rs []relinkWindow) error {
+	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
+		return err
+	}
+	if err := r.exec("CREATE INDEX IF NOT EXISTS temp.idx_relink_windows_vehicle ON relink_windows (vehicle_id, line_code)"); err != nil {
+		return err
+	}
+	if err := r.exec("DELETE FROM temp.relink_windows"); err != nil {
+		return err
+	}
+	if len(rs) == 0 {
+		return nil
+	}
+	return r.withDeferredTx(func() error {
+		for _, row := range rs {
+			if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
+				row.vehicleID, row.lineCode, row.staleFromTs, row.staleToTs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhantomSnapshot, *dbReader, error) {
+	cacheable := isFinite(hoursBack)
+	ttl := h.csvFilterTTL()
+	nowTime := time.Now()
+
+	var flight *csvSnapFlight
+	if cacheable {
+		h.csvSnapMu.Lock()
+		if e := h.csvSnaps[hoursBack]; e != nil && nowTime.Sub(e.createdAt) < ttl {
+			h.csvSnapMu.Unlock()
+			return e, nil, nil
+		}
+		if f := h.csvSnapFlights[hoursBack]; f != nil {
+			h.csvSnapMu.Unlock()
+			<-f.done
+			return f.snap, nil, f.err
+		}
+		if h.csvSnapFlights == nil {
+			h.csvSnapFlights = map[float64]*csvSnapFlight{}
+		}
+		flight = &csvSnapFlight{done: make(chan struct{})}
+		h.csvSnapFlights[hoursBack] = flight
+		h.csvSnapMu.Unlock()
+	}
+
+	var outSnap *csvPhantomSnapshot
+	var outErr error
+	if flight != nil {
+		defer func() {
+			flight.snap = outSnap
+			flight.err = outErr
+			h.csvSnapMu.Lock()
+			if h.csvSnapFlights[hoursBack] == flight {
+				delete(h.csvSnapFlights, hoursBack)
+			}
+			h.csvSnapMu.Unlock()
+			close(flight.done)
+		}()
+	}
+
+	r, err := h.acquireReader()
+	if err != nil {
+		outErr = err
+		return nil, nil, err
+	}
+	now := float64(nowMs())
+	cutoff := now - hoursBack*3600*1000
+	sc := lineScope{since: cutoff - 3*3600*1000, until: now, lineWhereSQL: mataroScopeSQL}
+	p, err := r.findPhantomStretches(sc)
+	if err != nil {
+		r.close()
+		outErr = err
+		return nil, nil, err
+	}
+	wins := make([]relinkWindow, len(p.windows))
+	for i, w := range p.windows {
+		wins[i] = relinkWindow{
+			vehicleID:   jsString(w.Get("vehicleId")),
+			lineCode:    jsString(w.Get("lineCode")),
+			staleFromTs: jsNumber(w.Get("staleFromTs")),
+			staleToTs:   jsNumber(w.Get("staleToTs")),
+		}
+	}
+	snap := &csvPhantomSnapshot{
+		hoursBack: hoursBack,
+		cutoff:    cutoff,
+		until:     now,
+		createdAt: time.Now(),
+		windows:   wins,
+	}
+	if cacheable {
+		h.csvSnapMu.Lock()
+		if !h.closed.Load() {
+			if h.csvSnaps == nil {
+				h.csvSnaps = map[float64]*csvPhantomSnapshot{}
+			}
+			h.csvSnaps[hoursBack] = snap
+			if len(h.csvSnaps) > csvFilterCacheMaxEntries {
+				var oldestKey float64
+				var oldestTime time.Time
+				first := true
+				for k, v := range h.csvSnaps {
+					if k == hoursBack {
+						continue
+					}
+					if first || v.createdAt.Before(oldestTime) {
+						oldestKey = k
+						oldestTime = v.createdAt
+						first = false
+					}
+				}
+				if !first {
+					delete(h.csvSnaps, oldestKey)
+				}
+			}
+		}
+		h.csvSnapMu.Unlock()
+	}
+	outSnap = snap
+	return snap, r, nil
+}
+
+func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvPhantomSnapshot, *csvTableSnapshot, *dbReader, bool, error) {
+	snap, rdr, err := h.getOrComputeCsvPhantomSnapshot(hoursBack)
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+
+	snap.mu.Lock()
+	var existing *csvTableSnapshot
+	var existingFlight *csvTableFlight
+	if table == "logs" {
+		existing = snap.logs
+		existingFlight = snap.logsFlight
+	} else {
+		existing = snap.visits
+		existingFlight = snap.visitsFlight
+	}
+	if existing != nil {
+		snap.mu.Unlock()
+		return snap, existing, rdr, false, nil
+	}
+	if existingFlight != nil {
+		snap.mu.Unlock()
+		if rdr != nil {
+			rdr.close()
+			rdr = nil
+		}
+		<-existingFlight.done
+		if existingFlight.err != nil {
+			return nil, nil, nil, false, existingFlight.err
+		}
+		return snap, existingFlight.snap, nil, false, nil
+	}
+	flight := &csvTableFlight{done: make(chan struct{})}
+	if table == "logs" {
+		snap.logsFlight = flight
+	} else {
+		snap.visitsFlight = flight
+	}
+	snap.mu.Unlock()
+
+	var outTbl *csvTableSnapshot
+	var outErr error
+	defer func() {
+		flight.snap = outTbl
+		flight.err = outErr
+		snap.mu.Lock()
+		if table == "logs" && snap.logsFlight == flight {
+			snap.logsFlight = nil
+		} else if table != "logs" && snap.visitsFlight == flight {
+			snap.visitsFlight = nil
+		}
+		snap.mu.Unlock()
+		close(flight.done)
+	}()
+
+	if rdr == nil {
+		rdr, err = h.acquireReader()
+		if err != nil {
+			outErr = err
+			return nil, nil, nil, false, err
+		}
+	}
+
+	if err := rdr.setRelinkWindowsCached(snap.windows); err != nil {
+		rdr.close()
+		outErr = err
+		return nil, nil, nil, false, err
+	}
+
+	var tempName, srcTable, tsCol, inRelink, scopeSQL, countSQL string
+	if table == "logs" {
+		tempName = "excluded_logs"
+		srcTable = "delay_logs"
+		tsCol = "timestamp"
+		inRelink = inRelinkSQL
+		scopeSQL = mataroScopeSQL
+		countSQL = `
+        SELECT COUNT(*) as total
+        FROM delay_logs
+        WHERE timestamp >= ? AND timestamp <= ? AND delay_mins > -15` + mataroScopeSQL + ` AND id NOT IN (SELECT id FROM temp.excluded_logs)
+      `
+	} else {
+		tempName = "excluded_visits"
+		srcTable = "stop_visits"
+		tsCol = "last_ts"
+		inRelink = visitInRelinkSQL
+		scopeSQL = mataroVisitsScopeSQL
+		countSQL = `
+        SELECT COUNT(*) as total
+        FROM stop_visits
+        WHERE last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroVisitsScopeSQL + ` AND id NOT IN (SELECT id FROM temp.excluded_visits)
+      `
+	}
+
+	rdr.clearExcludedGen(tempName)
+	if err := rdr.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
+		rdr.close()
+		outErr = err
+		return nil, nil, nil, false, err
+	}
+	if err := rdr.exec("DELETE FROM temp." + tempName); err != nil {
+		rdr.close()
+		outErr = err
+		return nil, nil, nil, false, err
+	}
+	insRes, err := rdr.run(`
+        INSERT INTO temp.`+tempName+` (id)
+        SELECT id FROM `+srcTable+`
+        WHERE `+tsCol+` >= ? AND `+tsCol+` <= ?`+scopeSQL+`
+          AND (`+inRelink+` OR is_telemetry_anomaly(`+tsCol+`, delay_mins, stop_name, line_code) = 1)
+      `, snap.cutoff, snap.until)
+	if err != nil {
+		rdr.close()
+		outErr = err
+		return nil, nil, nil, false, err
+	}
+
+	c, err := rdr.get(countSQL, snap.cutoff, snap.until)
+	if err != nil {
+		rdr.close()
+		outErr = err
+		return nil, nil, nil, false, err
+	}
+	total := 0.0
+	if c != nil {
+		total = jsNumber(or(c.Get("total"), 0.0))
+	}
+
+	tSnap := &csvTableSnapshot{total: total}
+	if int(insRes.changes) <= h.csvFilterMaxIDs() {
+		var ids []int64
+		if insRes.changes > 0 {
+			ids, err = rdr.queryInt64s("SELECT id FROM temp." + tempName)
+			if err != nil {
+				rdr.close()
+				outErr = err
+				return nil, nil, nil, false, err
+			}
+		}
+		gen := h.nextCsvSnapGen()
+		tSnap.excludedIDs = ids
+		tSnap.hasIDs = true
+		tSnap.gen = gen
+		rdr.setExcludedGen(table, gen)
+	}
+
+	snap.mu.Lock()
+	if table == "logs" {
+		snap.logs = tSnap
+	} else {
+		snap.visits = tSnap
+	}
+	snap.mu.Unlock()
+
+	outTbl = tSnap
+	return snap, tSnap, rdr, true, nil
+}
+
+func (h *HistoryDB) applyCsvTableFilter(r *dbReader, snap *csvPhantomSnapshot, tbl *csvTableSnapshot, table string, alreadyApplied bool) (string, error) {
+	tempName := "excluded_logs"
+	if table != "logs" {
+		tempName = "excluded_visits"
+	}
+	clause := " AND id NOT IN (SELECT id FROM temp." + tempName + ")"
+	if tbl.hasIDs && len(tbl.excludedIDs) == 0 {
+		return "", nil
+	}
+	if alreadyApplied {
+		return clause, nil
+	}
+	if !tbl.hasIDs {
+		if err := r.setRelinkWindowsCached(snap.windows); err != nil {
+			return "", err
+		}
+		sf, err := r.serviceFilter(serviceFilterOpts{
+			since:        snap.cutoff,
+			until:        snap.until,
+			tables:       []string{table},
+			windowsReady: true,
+		})
+		if err != nil {
+			return "", err
+		}
+		if table == "logs" {
+			return sf.logs, nil
+		}
+		return sf.visits, nil
+	}
+	if r.hasExcludedGen(table, tbl.gen) {
+		return clause, nil
+	}
+	r.clearExcludedGen(tempName)
+	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
+		return "", err
+	}
+	if err := r.exec("DELETE FROM temp." + tempName); err != nil {
+		return "", err
+	}
+	ids := tbl.excludedIDs
+	err := r.withDeferredTx(func() error {
+		for start := 0; start < len(ids); start += csvFilterInsertBatchSize {
+			end := start + csvFilterInsertBatchSize
+			if end > len(ids) {
+				end = len(ids)
+			}
+			chunk := ids[start:end]
+			var qb strings.Builder
+			qb.WriteString("INSERT INTO temp.")
+			qb.WriteString(tempName)
+			qb.WriteString(" (id) VALUES ")
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				if i > 0 {
+					qb.WriteByte(',')
+				}
+				qb.WriteString("(?)")
+				args[i] = id
+			}
+			if err := r.exec(qb.String(), args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	r.setExcludedGen(table, tbl.gen)
+	return clause, nil
 }

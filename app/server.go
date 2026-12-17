@@ -58,10 +58,11 @@ type Server struct {
 	monthlyRefresh    map[string]bool // months being recomputed in the background
 	gpsGapCache       *JSMap
 	operatorCache     *JSMap
-	queryFlights      map[string]*queryFlight // singleflight dedup for cold/expired historyQuery misses
-	netVehiclesFlight *netVehiclesFlight      // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
-	netVehiclesSnap   *netVehiclesSnapshot    // precompressed /api/network/vehicles cache (guarded by w.mu)
-	gtfsHealthCache   *gtfsHealthCacheEntry   // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
+	queryFlights      map[string]*queryFlight     // singleflight dedup for cold/expired historyQuery misses
+	csvFlights        map[csvFlightKey]*csvFlight // singleflight dedup for concurrent hCsv exports (guarded by w.mu)
+	netVehiclesFlight *netVehiclesFlight          // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
+	netVehiclesSnap   *netVehiclesSnapshot        // precompressed /api/network/vehicles cache (guarded by w.mu)
+	gtfsHealthCache   *gtfsHealthCacheEntry       // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
 	historyQueryFn    func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
 	sseRoute          *routeEntry
 	routes            []*routeEntry
@@ -73,6 +74,20 @@ type queryFlight struct {
 	err     error
 	waiters int
 	cancel  context.CancelFunc
+}
+
+type csvFlightKey struct {
+	which string
+	hours float64
+	page  float64
+	raw   bool
+}
+
+type csvFlight struct {
+	done    chan struct{}
+	val     any
+	err     error
+	waiters int
 }
 
 type cachedData struct {
@@ -2799,17 +2814,63 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 	}
 }
 
+func (s *Server) singleflightCsv(ctx context.Context, which string, hours, page float64, raw bool) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := csvFlightKey{which: which, hours: hours, page: page, raw: raw}
+	if s.csvFlights == nil {
+		s.csvFlights = map[csvFlightKey]*csvFlight{}
+	}
+	f, ok := s.csvFlights[key]
+	if !ok {
+		f = &csvFlight{
+			done:    make(chan struct{}),
+			waiters: 1,
+		}
+		s.csvFlights[key] = f
+		s.w.spawn(func() {
+			defer func() {
+				if s.csvFlights[key] == f {
+					delete(s.csvFlights, key)
+				}
+				close(f.done)
+			}()
+			if which == "exportCsv" {
+				f.val, f.err = s.w.fr.exportCsv(hours, page, raw)
+			} else {
+				f.val, f.err = s.w.fr.exportVisitsCsv(hours, page, raw)
+			}
+		})
+	} else {
+		f.waiters++
+	}
+	var canceled bool
+	s.w.await(func() {
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			canceled = true
+		}
+	})
+	f.waiters--
+	if canceled {
+		if f.waiters == 0 && s.csvFlights[key] == f {
+			delete(s.csvFlights, key)
+		}
+		return nil, ctx.Err()
+	}
+	return f.val, f.err
+}
+
 func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {
 	hours := clampHours(qv(q, "hours"), 48, 720)
 	page := math.Max(1, math.Min(1000, parseIntOr(qv(q, "page"), 1)))
 	raw := strictEq(qv(q, "raw"), "1")
-	var result any
-	var err error
-	if which == "exportCsv" {
-		result, err = s.w.fr.exportCsv(hours, page, raw)
-	} else {
-		result, err = s.w.fr.exportVisitsCsv(hours, page, raw)
-	}
+	result, err := s.singleflightCsv(reqContext(q), which, hours, page, raw)
 	if err != nil {
 		s.sendInternalError(q, res, err, nil)
 		return nil

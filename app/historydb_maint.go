@@ -378,6 +378,11 @@ func (h *HistoryDB) checkpointTruncateLocked() bool {
 }
 
 func (h *HistoryDB) closeDBLocked() {
+	h.csvSnapMu.Lock()
+	h.csvSnaps = nil
+	h.csvSnapFlights = nil
+	h.readerSnaps = nil
+	h.csvSnapMu.Unlock()
 	if h.readDB != nil {
 		if err := h.readDB.Close(); err != nil {
 			log.Printf("[HistoryDB] close readDB error: %s", err.Error())
