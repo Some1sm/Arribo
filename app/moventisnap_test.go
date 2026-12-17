@@ -20,6 +20,13 @@ func TestMoventisNapSourcesGateAndConfig(t *testing.T) {
 	if len(srcs) != 5 {
 		t.Fatalf("expected 5 Moventis NAP sources, got %d", len(srcs))
 	}
+	wantAgencies := map[string]bool{
+		movSarfaAgencyID:  true,
+		movCostaAgencyID:  true,
+		movLleidaAgencyID: true,
+		movTccAgencyID:    true,
+		movSarbusAgencyID: true,
+	}
 	for _, s := range srcs {
 		if !s.noHistory || s.Mode != "bus" || s.staticHeaders["ApiKey"] != "test-key" {
 			t.Errorf("unexpected source %s: %+v", s.AgencyID, s)
@@ -27,8 +34,8 @@ func TestMoventisNapSourcesGateAndConfig(t *testing.T) {
 		if trainAttribution[s.AgencyID] == "" {
 			t.Errorf("missing attribution for %s", s.AgencyID)
 		}
-		if !isMoventisNapAgency(s.AgencyID) {
-			t.Errorf("isMoventisNapAgency(%s) should be true", s.AgencyID)
+		if !wantAgencies[s.AgencyID] {
+			t.Errorf("unexpected Moventis NAP agency %s", s.AgencyID)
 		}
 	}
 }

@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"os"
@@ -26,11 +27,12 @@ import (
 const (
 	renfeFlotaURL        = "https://tiempo-real.renfe.com/renfe-visor/flota.json"
 	renfeFlotaLDURL      = "https://tiempo-real.largorecorrido.renfe.com/renfe-visor/flotaLD.json"
-	renfeMapEvery        = 30 * time.Second
 	renfeMapMaxAge       = 3 * time.Minute
 	renfeMapSourceTag    = "renfe_visor_unofficial"
 	renfeCataloniaNucleo = "50"
 )
+
+var renfeMapEvery = 30 * time.Second
 
 func renfeMapEnabled() bool {
 	return os.Getenv("ARRIBO_RENFE_MAP") == "1"
@@ -78,10 +80,6 @@ type renfeMapSnapshot struct {
 	At         time.Time                  // latest successful fetch (legacy/compat)
 	CommuterAt time.Time
 	LDAt       time.Time
-}
-
-func (m *renfeMapSnapshot) fresh(now time.Time) bool {
-	return m != nil && !m.At.IsZero() && now.Sub(m.At) <= renfeMapMaxAge
 }
 
 func (m *renfeMapSnapshot) commuterFresh(now time.Time) bool {
@@ -271,8 +269,11 @@ func (p *rtPoller) pollRenfeMap(ctx context.Context) error {
 	var firstErr error
 
 	if p.src.renfeMapURL != "" {
-		if b, err := rtFetch(ctx, p.src.renfeMapURL); err != nil {
-			log.Printf("[GTFS-RT] %s: flota.json fetch failed: %v", p.src.AgencyID, err)
+		commuterKey := "rt:" + p.src.AgencyID + ":renfemap:commuter"
+		if b, err := p.rtFetchGuarded(ctx, commuterKey, p.src.renfeMapURL, renfeMapEvery); err != nil {
+			if !errors.Is(err, errRTSubfeedCooldown) {
+				log.Printf("[GTFS-RT] %s: flota.json fetch failed: %v", p.src.AgencyID, err)
+			}
 			firstErr = err
 			if prev != nil {
 				next.Commuter = prev.Commuter
@@ -293,8 +294,11 @@ func (p *rtPoller) pollRenfeMap(ctx context.Context) error {
 	}
 
 	if p.src.renfeMapLDURL != "" {
-		if b, err := rtFetch(ctx, p.src.renfeMapLDURL); err != nil {
-			log.Printf("[GTFS-RT] %s: flotaLD.json fetch failed: %v", p.src.AgencyID, err)
+		ldKey := "rt:" + p.src.AgencyID + ":renfemap:ld"
+		if b, err := p.rtFetchGuarded(ctx, ldKey, p.src.renfeMapLDURL, renfeMapEvery); err != nil {
+			if !errors.Is(err, errRTSubfeedCooldown) {
+				log.Printf("[GTFS-RT] %s: flotaLD.json fetch failed: %v", p.src.AgencyID, err)
+			}
 			if firstErr == nil {
 				firstErr = err
 			}

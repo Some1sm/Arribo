@@ -1724,7 +1724,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 								continue
 							}
 							req := walkReqs[idx]
-							routed[idx], routeErrs[idx] = walkRouter.route(opt.ctx, req.from, req.to, speed, budget)
+							if recoverRun("Planner:walkRoute", func() {
+								routed[idx], routeErrs[idx] = walkRouter.route(opt.ctx, req.from, req.to, speed, budget)
+							}) {
+								routeErrs[idx] = errRecoveredPanic
+							}
 						}
 					}()
 				}

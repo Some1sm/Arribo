@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -11,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Minimal protobuf wire-format encoder helper for tests.
@@ -1080,6 +1083,341 @@ func FuzzDecodeGtfsRealtime(f *testing.F) {
 			if err != nil || msg == nil {
 				t.Fatalf("empty input should return empty FeedMessage without error: msg=%v err=%v", msg, err)
 			}
+		}
+	})
+}
+
+func TestGtfsRtAllDecodersWireTypesAndUnknownFields(t *testing.T) {
+	type decoderSpec struct {
+		name      string
+		decode    func([]byte) error
+		badFields []struct {
+			field   uint32
+			badData []byte
+		}
+		extraSkip [][]byte // optional valid-skip payloads (e.g. field 6 in VehiclePosition)
+	}
+
+	wrongBytes := func(f uint32) []byte { return encVarintField(f, 1) }
+	wrongVarint := func(f uint32) []byte { return encStringField(f, "x") }
+	wrongFixed32 := func(f uint32) []byte { return encVarintField(f, 1) }
+	wrongFixed64 := func(f uint32) []byte { return encVarintField(f, 1) }
+
+	specs := []decoderSpec{
+		{
+			name:   "decodeFeedHeader",
+			decode: func(b []byte) error { _, err := decodeFeedHeader(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongVarint(2)},
+				{3, wrongVarint(3)},
+			},
+		},
+		{
+			name:   "decodeTripDescriptor",
+			decode: func(b []byte) error { _, err := decodeTripDescriptor(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongBytes(2)},
+				{3, wrongBytes(3)},
+				{4, wrongVarint(4)},
+				{5, wrongBytes(5)},
+				{6, wrongVarint(6)},
+			},
+		},
+		{
+			name:   "decodeVehicleDescriptor",
+			decode: func(b []byte) error { _, err := decodeVehicleDescriptor(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongBytes(2)},
+				{3, wrongBytes(3)},
+				{4, wrongVarint(4)},
+			},
+		},
+		{
+			name:   "decodePosition",
+			decode: func(b []byte) error { _, err := decodePosition(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongFixed32(1)},
+				{2, wrongFixed32(2)},
+				{3, wrongFixed32(3)},
+				{4, wrongFixed64(4)},
+				{5, wrongFixed32(5)},
+			},
+		},
+		{
+			name:   "decodeVehiclePosition",
+			decode: func(b []byte) error { _, err := decodeVehiclePosition(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongBytes(2)},
+				{3, wrongVarint(3)},
+				{4, wrongVarint(4)},
+				{5, wrongVarint(5)},
+				{7, wrongBytes(7)},
+				{8, wrongBytes(8)},
+				{9, wrongVarint(9)},
+			},
+			extraSkip: [][]byte{encVarintField(6, 2)},
+		},
+		{
+			name:   "decodeStopTimeEvent",
+			decode: func(b []byte) error { _, err := decodeStopTimeEvent(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongVarint(1)},
+				{2, wrongVarint(2)},
+				{3, wrongVarint(3)},
+			},
+		},
+		{
+			name:   "decodeStopTimeUpdate",
+			decode: func(b []byte) error { _, err := decodeStopTimeUpdate(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongVarint(1)},
+				{2, wrongBytes(2)},
+				{3, wrongBytes(3)},
+				{4, wrongBytes(4)},
+				{5, wrongVarint(5)},
+			},
+		},
+		{
+			name:   "decodeTripUpdate",
+			decode: func(b []byte) error { _, err := decodeTripUpdate(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongBytes(2)},
+				{3, wrongBytes(3)},
+				{4, wrongVarint(4)},
+				{5, wrongVarint(5)},
+			},
+		},
+		{
+			name:   "decodeTimeRange",
+			decode: func(b []byte) error { _, err := decodeTimeRange(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongVarint(1)},
+				{2, wrongVarint(2)},
+			},
+		},
+		{
+			name:   "decodeEntitySelector",
+			decode: func(b []byte) error { _, err := decodeEntitySelector(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongBytes(2)},
+				{3, wrongVarint(3)},
+				{4, wrongBytes(4)},
+				{5, wrongBytes(5)},
+			},
+		},
+		{
+			name:   "decodeTranslation",
+			decode: func(b []byte) error { _, err := decodeTranslation(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongBytes(2)},
+			},
+		},
+		{
+			name:   "decodeTranslatedString",
+			decode: func(b []byte) error { _, err := decodeTranslatedString(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+			},
+		},
+		{
+			name:   "decodeAlert",
+			decode: func(b []byte) error { _, err := decodeAlert(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{5, wrongBytes(5)},
+				{6, wrongVarint(6)},
+				{7, wrongVarint(7)},
+				{8, wrongBytes(8)},
+				{10, wrongBytes(10)},
+				{11, wrongBytes(11)},
+			},
+		},
+		{
+			name:   "decodeEntity",
+			decode: func(b []byte) error { _, err := decodeEntity(b); return err },
+			badFields: []struct {
+				field   uint32
+				badData []byte
+			}{
+				{1, wrongBytes(1)},
+				{2, wrongVarint(2)},
+				{3, wrongBytes(3)},
+				{4, wrongBytes(4)},
+				{5, wrongBytes(5)},
+			},
+		},
+	}
+
+	unknownPayload := append(encVarintField(99, 7), encStringField(100, "skip")...)
+
+	for _, sp := range specs {
+		t.Run(sp.name, func(t *testing.T) {
+			for _, bf := range sp.badFields {
+				err := sp.decode(bf.badData)
+				if err == nil {
+					t.Errorf("%s field %d: expected wire-type error, got nil", sp.name, bf.field)
+				} else if !strings.Contains(err.Error(), "unexpected wire type") {
+					t.Errorf("%s field %d: got %v, want unexpected wire type", sp.name, bf.field, err)
+				}
+			}
+			if err := sp.decode(unknownPayload); err != nil {
+				t.Errorf("%s unknown fields should skip cleanly, got %v", sp.name, err)
+			}
+			for _, ex := range sp.extraSkip {
+				if err := sp.decode(ex); err != nil {
+					t.Errorf("%s extra skip field failed: %v", sp.name, err)
+				}
+			}
+		})
+	}
+}
+
+type gtfsRtRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f gtfsRtRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestReadInputBytesAndRunGtfsRtDumpOfflineErrors(t *testing.T) {
+	origCfg := gtfsRtCLIBackoffCfg
+	gtfsRtCLIBackoffCfg = upstreamBackoffConfig{
+		Base: time.Millisecond,
+		Min:  time.Millisecond,
+		Max:  5 * time.Millisecond,
+	}
+	t.Cleanup(func() { gtfsRtCLIBackoffCfg = origCfg })
+
+	t.Run("retryable HTTP 503 recovers on second attempt", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if attempts.Add(1) == 1 {
+				http.Error(w, "try again", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte("recovered-pb"))
+		}))
+		defer srv.Close()
+		backoffKey := "gtfsrt_cli:" + upstreamHostKey(srv.URL)
+		t.Cleanup(func() { upstreamGuard.reset(backoffKey) })
+
+		b, err := readInputBytes(srv.URL + "/feed.pb")
+		if err != nil {
+			t.Fatalf("expected recovery after 503, got error: %v", err)
+		}
+		if string(b) != "recovered-pb" || attempts.Load() != 2 {
+			t.Fatalf("got body=%q attempts=%d, want recovered-pb / 2", string(b), attempts.Load())
+		}
+	})
+
+	t.Run("retryable HTTP 503 exhausted returns status error", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			http.Error(w, "still down", http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+		backoffKey := "gtfsrt_cli:" + upstreamHostKey(srv.URL)
+		t.Cleanup(func() { upstreamGuard.reset(backoffKey) })
+
+		_, err := readInputBytes(srv.URL + "/down.pb")
+		if err == nil || !strings.Contains(err.Error(), "HTTP status 503") {
+			t.Fatalf("err = %v, want HTTP status 503", err)
+		}
+		if attempts.Load() != 3 {
+			t.Fatalf("attempts = %d, want 3", attempts.Load())
+		}
+	})
+
+	t.Run("invalid URL, transport error, and body read error", func(t *testing.T) {
+		if _, err := readInputBytes("http://[::1]:badport/feed.pb"); err == nil {
+			t.Fatal("expected error for invalid URL")
+		}
+
+		origTr := defaultHTTPClient.Transport
+		t.Cleanup(func() { defaultHTTPClient.Transport = origTr })
+
+		defaultHTTPClient.Transport = gtfsRtRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.New("synthetic dial failure")
+		})
+		if _, err := readInputBytes("http://offline.test/feed.pb"); err == nil || !strings.Contains(err.Error(), "synthetic dial failure") {
+			t.Fatalf("expected dial error, got %v", err)
+		}
+
+		defaultHTTPClient.Transport = gtfsRtRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(errReader{}),
+				Header:     make(http.Header),
+			}, nil
+		})
+		if _, err := readInputBytes("http://offline.test/feed.pb"); err == nil || !strings.Contains(err.Error(), "read failed") {
+			t.Fatalf("expected body read error, got %v", err)
+		}
+	})
+
+	t.Run("runGtfsRtDump returns exit code 2 on decode error", func(t *testing.T) {
+		badPath := filepath.Join(t.TempDir(), "corrupt.pb")
+		// Wire type 0 (varint) on FeedMessage field 1 (header expects bytes).
+		if err := os.WriteFile(badPath, encVarintField(1, 42), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code := runGtfsRtDump([]string{badPath}); code != 2 {
+			t.Fatalf("runGtfsRtDump(corrupt file) = %d, want 2", code)
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(encVarintField(1, 42))
+		}))
+		defer srv.Close()
+		backoffKey := "gtfsrt_cli:" + upstreamHostKey(srv.URL)
+		t.Cleanup(func() { upstreamGuard.reset(backoffKey) })
+
+		if code := runGtfsRtDump([]string{srv.URL + "/corrupt.pb"}); code != 2 {
+			t.Fatalf("runGtfsRtDump(corrupt HTTP) = %d, want 2", code)
 		}
 	})
 }

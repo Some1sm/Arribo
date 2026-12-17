@@ -113,9 +113,24 @@ function makeFakeDate(initialNow) {
 
 function makeMockLeaflet() {
   class LayerGroup {
-    constructor() { this.layers = []; this.cleared = 0; }
+    constructor() { this.layers = []; this.cleared = 0; this.added = 0; this.removed = 0; }
     addTo(map) { this._map = map; return this; }
-    addLayer(layer) { this.layers.push(layer); return this; }
+    addLayer(layer) {
+      if (!this.layers.includes(layer)) {
+        this.layers.push(layer);
+        this.added++;
+      }
+      return this;
+    }
+    removeLayer(layer) {
+      const idx = this.layers.indexOf(layer);
+      if (idx >= 0) {
+        this.layers.splice(idx, 1);
+        this.removed++;
+      }
+      return this;
+    }
+    hasLayer(layer) { return this.layers.includes(layer); }
     clearLayers() { this.layers = []; this.cleared++; return this; }
   }
 
@@ -209,7 +224,8 @@ function createObservatoriEnv({
   initialNow = Date.UTC(2026, 9, 15, 10, 0, 0),
   withLeaflet = false,
   clipboard = undefined,
-  immediateSmallTimeouts = false
+  immediateSmallTimeouts = false,
+  manualRaf = false
 } = {}) {
   const elements = new Map();
   const register = (id, extra) => {
@@ -286,8 +302,9 @@ function createObservatoriEnv({
     }
   }
 
+  const mutationObservers = [];
   class FakeMutationObserver {
-    constructor(cb) { this.cb = cb; }
+    constructor(cb) { this.cb = cb; mutationObservers.push(this); }
     observe() {}
     disconnect() {}
   }
@@ -304,23 +321,36 @@ function createObservatoriEnv({
   };
 
   const leafletCtx = withLeaflet ? makeMockLeaflet() : null;
+  let computedStyleCalls = 0;
+  let rafSeq = 0;
+  const rafQueue = new Map();
+  let canceledRafs = 0;
+  const flushRaf = () => {
+    const entries = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, fn] of entries) fn();
+  };
   const sandbox = {
     window: windowObj,
     document: documentObj,
     navigator: clipboard === undefined ? {} : { clipboard },
     prompt(msg, text) { promptCalls.push({ msg, text }); return text; },
-    getComputedStyle: () => ({
-      getPropertyValue(prop) {
-        const vars = {
-          '--text-primary': '#f8fafc',
-          '--bg-surface': '#12131a',
-          '--line-1': '#1976d2',
-          '--line-2': '#e53935',
-          '--status-estimated': '#f59e0b'
-        };
-        return vars[prop] || '';
-      }
-    }),
+    getComputedStyle: () => {
+      computedStyleCalls++;
+      const isLight = docEl.getAttribute('data-theme') === 'light';
+      return {
+        getPropertyValue(prop) {
+          const vars = {
+            '--text-primary': isLight ? '#0f172a' : '#f8fafc',
+            '--bg-surface': '#12131a',
+            '--line-1': '#1976d2',
+            '--line-2': '#e53935',
+            '--status-estimated': '#f59e0b'
+          };
+          return vars[prop] || '';
+        }
+      };
+    },
     MutationObserver: FakeMutationObserver,
     Blob: FakeBlob,
     URL: URLProxy,
@@ -328,7 +358,12 @@ function createObservatoriEnv({
     AbortController,
     fetch: fetchImpl,
     console,
-    requestAnimationFrame: fn => fn(),
+    requestAnimationFrame: manualRaf
+      ? (fn) => { const id = ++rafSeq; rafQueue.set(id, fn); return id; }
+      : (fn) => fn(),
+    cancelAnimationFrame: (id) => {
+      if (rafQueue.delete(id)) canceledRafs++;
+    },
     setTimeout: (fn, ms) => {
       const id = timers.length + 1;
       const entry = { id, fn, ms, cleared: false };
@@ -390,7 +425,13 @@ function createObservatoriEnv({
     FakeDate,
     timers,
     clearedTimeouts,
-    leafletCtx
+    leafletCtx,
+    mutationObservers,
+    getComputedStyleCalls: () => computedStyleCalls,
+    resetComputedStyleCalls: () => { computedStyleCalls = 0; },
+    getCanceledRafs: () => canceledRafs,
+    rafQueue,
+    flushRaf
   };
 }
 
@@ -735,7 +776,173 @@ function jsonRes(payload, { ok: isOk = true, status = 200, headers = {} } = {}) 
     assert.ok(app._gpsGapReq > reqBeforeUnsupported, 'unsupported agency bumps _gpsGapReq to cancel in-flight fetch');
     assert.equal(empty.hidden, false, 'empty state rendered for unsupported agency');
 
-    ok('GPS Gaps (syncGpsGapScope, loadGpsGaps cache & 429, controls, min-loss filter, selection, showGpsGapPaths) verified');
+    // 2g. Layer pooling, zero unselected getComputedStyle, skipped control/layout writes, rAF coalescing & change refit
+    {
+      const perfEnv = createObservatoriEnv({ withLeaflet: true, manualRaf: true });
+      const pSection = perfEnv.register('gps-gaps-section');
+      perfEnv.register('gps-gaps-summary');
+      perfEnv.register('gps-gaps-list');
+      perfEnv.register('gps-gaps-empty');
+      perfEnv.register('gps-gaps-map');
+      const pAgWrap = perfEnv.register('gps-gaps-agency');
+      const pLinesWrap = perfEnv.register('gps-gaps-lines');
+      perfEnv.register('gps-gaps-min-group');
+      const pMinInput = perfEnv.register('gps-gaps-min');
+      perfEnv.register('gps-gaps-min-value');
+      perfEnv.register('gps-gaps-buses-block');
+      perfEnv.register('gps-gaps-buses');
+      perfEnv.register('gps-gaps-buses-foot');
+      perfEnv.register('gps-gaps-detail', { hidden: true });
+
+      let agencyWrites = 0;
+      let linesWrites = 0;
+      let agHtml = '';
+      let linesHtml = '';
+      Object.defineProperty(pAgWrap, 'innerHTML', {
+        get: () => agHtml,
+        set: (v) => { agHtml = String(v); agencyWrites++; }
+      });
+      Object.defineProperty(pLinesWrap, 'innerHTML', {
+        get: () => linesHtml,
+        set: (v) => { linesHtml = String(v); linesWrites++; }
+      });
+
+      const perfApp = perfEnv.app;
+      perfApp.currentHours = 168;
+      perfApp.loadGpsGaps = () => {};
+      perfApp.initGpsGaps();
+
+      // 10 synthetic cells (counts 10..1) so visible list count stays capped at 8 across min=1..3
+      const perfCells = [];
+      const perfGaps = [];
+      for (let i = 0; i < 10; i++) {
+        const count = 10 - i;
+        perfCells.push({
+          lat: 41.51 + i * 0.001, lon: 2.41 + i * 0.001,
+          regainedLat: 41.511 + i * 0.001, regainedLon: 2.411 + i * 0.001,
+          count, vehicles: Math.min(count, 3), recurrent: count >= 3,
+          medianGapSec: 150, maxGapSec: 240,
+          stopName: `Pool Stop ${i + 1}`, lines: ['L1'], gapIds: [200 + i], lastTs: Date.UTC(2026, 9, 15, 9, 0)
+        });
+        perfGaps.push({
+          cell: i,
+          lostLat: 41.51 + i * 0.001, lostLon: 2.41 + i * 0.001,
+          regainedLat: 41.511 + i * 0.001, regainedLon: 2.411 + i * 0.001
+        });
+      }
+      const perfPayload = {
+        success: true,
+        agency: 'mataro',
+        days: 7,
+        signalMode: 'gps',
+        availableAgencies: [
+          { id: 'mataro', name: 'Mataró Bus', supportsStopMode: false },
+          { id: 'moventis', name: 'Moventis', supportsStopMode: true }
+        ],
+        totals: { mapped: 10, vehicles: 5, medianGapSec: 150, recurrentShare: 80 },
+        buses: [],
+        cells: perfCells,
+        gaps: perfGaps
+      };
+
+      // Initial render: creates 10 markers + 10 polylines, 0 getComputedStyle calls for unselected markers
+      perfEnv.resetComputedStyleCalls();
+      perfApp.renderGpsGaps(perfPayload);
+      assert.equal(perfEnv.getComputedStyleCalls(), 0, 'unselected markers make zero getComputedStyle calls');
+      assert.equal(perfApp.gpsGapMarkers.length, 10);
+      assert.equal(agencyWrites, 1, 'initial render writes agency controls once');
+      assert.equal(linesWrites, 1, 'initial render writes line controls once');
+      const origMarkers = [...perfApp.gpsGapMarkers];
+      const origPolylines = perfApp.gpsGapLayer.layers.filter(l => l instanceof perfEnv.leafletCtx.L.Polyline);
+      const clearedAfterInit = perfApp.gpsGapLayer.cleared;
+      const invalidatedAfterInit = perfApp.gpsGapMap.invalidated;
+      const fitAfterInit = perfApp.gpsGapMap.fitBoundsCalls.length;
+
+      // Rapid slider input ticks coalesce via rAF (cancelAnimationFrame cancels superseded ticks)
+      let renderCount = 0;
+      const baseRender = perfApp.renderGpsGaps.bind(perfApp);
+      perfApp.renderGpsGaps = (...args) => { renderCount++; return baseRender(...args); };
+
+      pMinInput.value = '2';
+      pMinInput.dispatchEvent({ type: 'input' });
+      pMinInput.value = '3';
+      pMinInput.dispatchEvent({ type: 'input' });
+      assert.equal(renderCount, 0, 'input ticks defer rendering to requestAnimationFrame');
+      assert.equal(perfEnv.getCanceledRafs(), 1, 'second input tick cancels prior pending animation frame');
+
+      perfEnv.flushRaf();
+      assert.equal(renderCount, 1, 'coalesced input ticks trigger a single renderGpsGaps on rAF');
+      assert.equal(perfApp.gpsGapCells.length, 8, 'min=3 keeps 8 cells (counts 10..3)');
+      assert.equal(perfApp.gpsGapLayer.cleared, clearedAfterInit, 'refilter does not call gpsGapLayer.clearLayers()');
+      assert.equal(perfApp.gpsGapMarkers[0], origMarkers[0], 'pooled CircleMarker instance is reused across refilter');
+      assert.equal(perfApp.gpsGapLayer.hasLayer(origMarkers[8]), false, 'hidden cell marker removed from layer group');
+      assert.equal(perfApp.gpsGapLayer.hasLayer(origPolylines[8]), false, 'hidden cell polyline removed from layer group');
+      assert.equal(perfApp.gpsGapLayer.hasLayer(origPolylines[0]), true, 'visible cell polyline remains in layer group');
+      assert.equal(perfEnv.getComputedStyleCalls(), 0, 'refilter makes zero getComputedStyle calls');
+      assert.equal(agencyWrites, 1, 'refilter skips rewriting #gps-gaps-agency');
+      assert.equal(linesWrites, 1, 'refilter skips rewriting #gps-gaps-lines');
+      assert.equal(perfApp.gpsGapMap.invalidated, invalidatedAfterInit, 'invalidateSize skipped when visible list count stays at 8');
+
+      // Release slider (change) after rAF already applied min=3: calls fitBounds without re-rendering
+      pMinInput.dispatchEvent({ type: 'change' });
+      assert.equal(renderCount, 1, 'change after already-applied input does not re-run renderGpsGaps');
+      assert.equal(perfApp.gpsGapMap.fitBoundsCalls.length, fitAfterInit + 1, 'change refits map bounds to visible cells');
+
+      // Keyboard/programmatic change without prior input applies filter and refits
+      pMinInput.value = '6';
+      pMinInput.dispatchEvent({ type: 'change' });
+      assert.equal(renderCount, 2, 'change without prior input applies filter once');
+      assert.equal(perfApp.gpsGapCells.length, 5, 'min=6 keeps 5 cells (counts 10..6)');
+      assert.equal(perfApp.gpsGapMap.invalidated, invalidatedAfterInit + 1, 'invalidateSize runs when visible list count drops from 8 to 5');
+      assert.equal(perfApp.gpsGapMap.fitBoundsCalls.length, fitAfterInit + 2, 'programmatic change refits bounds');
+
+      // Marker click maps through filtered gpsGapCells.indexOf(c) and caches --text-primary per theme
+      const clickedMarker = perfApp.gpsGapMarkers[2];
+      clickedMarker.handlers.get('click')({});
+      assert.equal(perfApp.gpsGapSelected, 2, 'pooled marker click selects current filtered index');
+      assert.equal(perfEnv.getComputedStyleCalls(), 1, 'selecting a marker reads --text-primary once');
+      assert.equal(clickedMarker.options.color, '#f8fafc', 'selected marker uses dark theme ring color');
+      perfApp.selectGpsGapCell(1);
+      assert.equal(perfEnv.getComputedStyleCalls(), 1, 'second selection in same theme reuses cached ring color');
+
+      // Theme change invalidates ring cache and restyles currently selected marker
+      perfEnv.documentObj.documentElement.setAttribute('data-theme', 'light');
+      const themeObs = perfEnv.mutationObservers[perfEnv.mutationObservers.length - 1];
+      themeObs.cb();
+      assert.equal(perfEnv.getComputedStyleCalls(), 2, 'theme mutation invalidates ring cache and re-reads --text-primary');
+      assert.equal(perfApp.gpsGapMarkers[1].options.color, '#0f172a', 'active marker restyled on data-theme change');
+
+      // Lowering min back down re-adds pooled layers and brings visible markers to front smallest-to-largest
+      const frontOrder = [];
+      for (const m of origMarkers) {
+        const origBring = m.bringToFront.bind(m);
+        m.bringToFront = () => { frontOrder.push(origMarkers.indexOf(m)); return origBring(); };
+      }
+      pMinInput.value = '4';
+      pMinInput.dispatchEvent({ type: 'input' });
+      perfEnv.flushRaf();
+      assert.equal(perfApp.gpsGapCells.length, 7);
+      assert.equal(perfApp.gpsGapMarkers[6], origMarkers[6], 're-shown marker reuses original pooled instance');
+      assert.deepEqual(frontOrder, [6, 5, 4, 3, 2, 1, 0], 're-shown refilter brings visible markers to front smallest-to-largest');
+
+      // forceBuses: true (used by onLangChange) re-runs syncGpsGapControls
+      perfApp.renderGpsGaps(perfPayload, { fit: false, forceBuses: true });
+      assert.equal(agencyWrites, 2, 'forceBuses: true re-syncs agency controls');
+      assert.equal(linesWrites, 2, 'forceBuses: true re-syncs line controls');
+
+      // Null and empty (!t.mapped) payloads clear gpsGapLayer and reset pool
+      perfApp.renderGpsGaps(null);
+      assert.equal(perfApp.gpsGapLayer.layers.length, 0, 'null payload clears gpsGapLayer');
+      assert.equal(perfApp._gpsGapPool, null, 'null payload resets layer pool');
+      perfApp.renderGpsGaps(perfPayload);
+      assert.equal(perfApp.gpsGapMarkers.length, 10);
+      perfApp.renderGpsGaps({ agency: 'mataro', days: 7, totals: { mapped: 0 }, cells: [], gaps: [] });
+      assert.equal(perfApp.gpsGapLayer.layers.length, 0, 'empty (!t.mapped) payload clears gpsGapLayer');
+      assert.equal(perfApp._gpsGapPool, null, 'empty (!t.mapped) payload resets layer pool');
+      assert.ok(pSection, 'perf section registered');
+    }
+
+    ok('GPS Gaps (syncGpsGapScope, loadGpsGaps cache & 429, controls, min-loss filter, layer pooling, rAF slider, selection, showGpsGapPaths) verified');
   }
 
   // ── 3. Data Health loading & rendering: fetchDataHealth and renderDataHealth ──

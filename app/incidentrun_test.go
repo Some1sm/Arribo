@@ -283,3 +283,74 @@ func TestBuildIncidentRunAndHelpers(t *testing.T) {
 		t.Fatalf("expected capped stops length %d, got %d", maxRunStops, len(capped.Stops))
 	}
 }
+
+func TestBuildIncidentRunFiltersSentinelDelays(t *testing.T) {
+	t.Run("drops -99 and -15 sentinels and preserves sustained pattern without bogus origin jump", func(t *testing.T) {
+		rows := []*Obj{
+			O("timestamp", 1000.0, "delayMins", -99.0, "lineCode", "L1", "direction", "0", "stopName", "S0", "formattedDate", "2026-11-10 10:00:00"),
+			O("timestamp", 2000.0, "delayMins", -15.0, "lineCode", "L1", "direction", "0", "stopName", "S1", "formattedDate", "2026-11-10 10:02:00"),
+			O("timestamp", 3000.0, "delayMins", 8.0, "lineCode", "L1", "direction", "0", "stopName", "S2", "formattedDate", "2026-11-10 10:04:00"),
+			O("timestamp", 4000.0, "delayMins", 9.0, "lineCode", "L1", "direction", "0", "stopName", "S3", "formattedDate", "2026-11-10 10:06:00"),
+			O("timestamp", 5000.0, "delayMins", 10.0, "lineCode", "L1", "direction", "0", "stopName", "S4", "formattedDate", "2026-11-10 10:08:00"),
+			O("timestamp", 6000.0, "delayMins", 10.0, "lineCode", "L1", "direction", "0", "stopName", "S5", "formattedDate", "2026-11-10 10:10:00"),
+		}
+
+		run := buildIncidentRun(rows, IncidentRunOpts{
+			ClickedStop: "S4",
+			ClickedFrom: 5000.0,
+			ClickedTo:   5000.0,
+		})
+
+		if len(run.Stops) != 4 {
+			t.Fatalf("expected 4 stops after dropping sentinels, got %d", len(run.Stops))
+		}
+		for _, s := range run.Stops {
+			if s.delayMins <= validDelayMin {
+				t.Errorf("leaked sentinel delay %v at stop %s", s.delayMins, s.stopName)
+			}
+		}
+		if got := run.Summary.Str("pattern"); got != "sustained" {
+			t.Errorf("summary.pattern = %q, want sustained", got)
+		}
+		if got := run.Summary.Num("stopCount"); got != 4 {
+			t.Errorf("summary.stopCount = %v, want 4", got)
+		}
+		if got := run.Summary.Num("minDelay"); got != 8 {
+			t.Errorf("summary.minDelay = %v, want 8", got)
+		}
+		if run.Origin != nil {
+			if run.Origin.Get("onTime") != nil {
+				t.Errorf("expected nil origin.onTime, got %s", toJSON(run.Origin.Get("onTime")))
+			}
+			if evs := listOf(run.Origin.Get("events")); len(evs) != 0 {
+				t.Errorf("expected 0 origin events, got %d: %s", len(evs), toJSON(evs))
+			}
+		}
+	})
+
+	t.Run("retains valid early arrivals (-14.9 and -2) while dropping <= -15", func(t *testing.T) {
+		rows := []*Obj{
+			O("timestamp", 1000.0, "delayMins", -99.0, "lineCode", "L1", "direction", "0", "stopName", "S0", "formattedDate", "2026-11-10 10:00:00"),
+			O("timestamp", 2000.0, "delayMins", -15.0, "lineCode", "L1", "direction", "0", "stopName", "S1", "formattedDate", "2026-11-10 10:02:00"),
+			O("timestamp", 3000.0, "delayMins", -14.9, "lineCode", "L1", "direction", "0", "stopName", "S2", "formattedDate", "2026-11-10 10:04:00"),
+			O("timestamp", 4000.0, "delayMins", -2.0, "lineCode", "L1", "direction", "0", "stopName", "S3", "formattedDate", "2026-11-10 10:06:00"),
+			O("timestamp", 5000.0, "delayMins", 8.0, "lineCode", "L1", "direction", "0", "stopName", "S4", "formattedDate", "2026-11-10 10:08:00"),
+		}
+
+		run := buildIncidentRun(rows, IncidentRunOpts{
+			ClickedStop: "S4",
+			ClickedFrom: 5000.0,
+			ClickedTo:   5000.0,
+		})
+
+		if len(run.Stops) != 3 {
+			t.Fatalf("expected 3 stops (-14.9, -2, 8), got %d", len(run.Stops))
+		}
+		wantDelays := []float64{-14.9, -2.0, 8.0}
+		for i, want := range wantDelays {
+			if run.Stops[i].delayMins != want {
+				t.Errorf("stops[%d].delayMins = %v, want %v", i, run.Stops[i].delayMins, want)
+			}
+		}
+	})
+}

@@ -639,3 +639,107 @@ func TestReusBusLineBusesAndAllVehicles(t *testing.T) {
 		t.Fatalf("expected only REUS_1 inside bbox, got %v", got)
 	}
 }
+
+func TestReusLiveDeparturesGTFSDelayOverlay(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 15, 0, 0, madrid)
+	stop := rtLineStop{ID: "REU_042", Name: "Oques", Lat: 41.600, Lon: 1.500}
+	outOfWindowStop := rtLineStop{ID: "REU_043", Name: "Mercat", Lat: 41.600, Lon: 1.500}
+
+	registerSyntheticBusTimetable(t, reusAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "REU_042", DepartHHMM: "10:20:00"},
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "REU_042", DepartHHMM: "10:35:00"},
+		{RouteCode: "L10", DirectionID: 1, Headsign: "Montserrat", StopID: "REU_042", DepartHHMM: "10:25:00"},
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "REU_043", DepartHHMM: "10:35:00"},
+	})
+
+	var etaBody string
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(etaBody)),
+		}, nil
+	})
+	clearCache := func() {
+		reusStopCache.mu.Lock()
+		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.mu.Unlock()
+	}
+
+	// 1. Direction "0": live ETA 9 min (10:24) matches 10:20 (+4 min delayed) and keeps 10:35 visible.
+	etaBody = `{"timetoarrival": 9}`
+	got0 := reusLiveDepartures(ctx, stop, "L10", "0", now)
+	if got0 == nil {
+		t.Fatal("expected Reus dir=0 departures, got nil")
+	}
+	deps0 := got0.Arr("departures")
+	if len(deps0) != 2 {
+		t.Fatalf("dir=0: expected 2 departures (1 live + 1 scheduled), got %d (%s)", len(deps0), toJSON(deps0))
+	}
+	live0 := deps0[0].(*Obj)
+	if live0.Str("scheduledTime") != "10:20" || live0.Num("delayMins") != 4 ||
+		live0.Str("delayStatus") != "delayed" || live0.Str("delayBadgeText") != "+4 min" ||
+		live0.Str("delaySource") != "timetable" {
+		t.Errorf("dir=0 live dep = %s", toJSON(live0))
+	}
+	if deps0[1].(*Obj).Str("scheduledTime") != "10:35" || deps0[1].(*Obj).Get("isTheoretical") != true {
+		t.Errorf("dir=0 theoretical dep = %s", toJSON(deps0[1]))
+	}
+
+	// 2. Direction "1": live ETA 10 min (10:25) matches 10:25 (0 min on_time).
+	clearCache()
+	etaBody = `{"timetoarrival": 10}`
+	got1 := reusLiveDepartures(ctx, stop, "L10", "1", now)
+	if got1 == nil {
+		t.Fatal("expected Reus dir=1 departures, got nil")
+	}
+	deps1 := got1.Arr("departures")
+	if len(deps1) != 1 {
+		t.Fatalf("dir=1: expected 1 departure, got %d (%s)", len(deps1), toJSON(deps1))
+	}
+	live1 := deps1[0].(*Obj)
+	if live1.Str("scheduledTime") != "10:25" || live1.Num("delayMins") != 0 ||
+		live1.Str("delayStatus") != "on_time" || live1.Str("delayBadgeText") != "A l'hora" ||
+		live1.Str("delaySource") != "timetable" {
+		t.Errorf("dir=1 live dep = %s", toJSON(live1))
+	}
+
+	// 3. Direction "" (both directions): live ETA 3 min (10:18) matches 10:20 (-2 min early).
+	clearCache()
+	etaBody = `{"timetoarrival": 3}`
+	gotBoth := reusLiveDepartures(ctx, stop, "L10", "", now)
+	if gotBoth == nil {
+		t.Fatal("expected Reus dir='' departures, got nil")
+	}
+	depsBoth := gotBoth.Arr("departures")
+	if len(depsBoth) != 3 {
+		t.Fatalf("dir='': expected 3 departures (1 live + 2 remaining scheduled), got %d (%s)", len(depsBoth), toJSON(depsBoth))
+	}
+	liveBoth := depsBoth[0].(*Obj)
+	if liveBoth.Str("scheduledTime") != "10:20" || liveBoth.Num("delayMins") != -2 ||
+		liveBoth.Str("delayStatus") != "early" || liveBoth.Str("delayBadgeText") != "−2 min" ||
+		liveBoth.Str("delaySource") != "timetable" {
+		t.Errorf("dir='' live dep = %s", toJSON(liveBoth))
+	}
+
+	// 4. Out-of-window fallback: REU_043 only has 10:35; live ETA 4 min (10:19, -16 min < -5m window)
+	//    keeps fallback live metadata ("reus_amersam_unofficial") and preserves 10:35 theoretical departure.
+	clearCache()
+	etaBody = `{"timetoarrival": 4}`
+	gotFallback := reusLiveDepartures(ctx, outOfWindowStop, "L10", "0", now)
+	if gotFallback == nil {
+		t.Fatal("expected Reus out-of-window departures, got nil")
+	}
+	depsFB := gotFallback.Arr("departures")
+	if len(depsFB) != 2 {
+		t.Fatalf("fallback: expected 2 departures, got %d (%s)", len(depsFB), toJSON(depsFB))
+	}
+	liveFB := depsFB[0].(*Obj)
+	if liveFB.Get("delayMins") != nil || liveFB.Str("delayStatus") != "live" ||
+		liveFB.Str("delayBadgeText") != "Temps real" || liveFB.Str("delaySource") != "reus_amersam_unofficial" {
+		t.Errorf("fallback live dep = %s", toJSON(liveFB))
+	}
+}

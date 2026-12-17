@@ -243,7 +243,31 @@ function makeEl(extra = {}) {
     app.closeStopHourlyDrilldown();
     assert.equal(triggerBtn.focused, 1, 'closing modal restores focus to trigger element');
     assert.equal(app._modalTriggerEl, null, 'trigger reference cleared after close');
-    ok('#14: modal saves/restores focus and traps Tab / Shift+Tab');
+
+    // Missing stop index returns early without capturing trigger or opening modal
+    const missingTrigger = makeEl({ isConnected: true });
+    doc.activeElement = missingTrigger;
+    app.openStopHourlyDrilldown(99, 8);
+    assert.equal(app._activeModal, null, 'missing stop leaves _activeModal null');
+    assert.equal(app._modalTriggerEl, null, 'missing stop does not capture _modalTriggerEl');
+
+    // Switching from hour summary modal to stop drilldown modal preserves original trigger
+    const hourTriggerBtn = makeEl({ isConnected: true });
+    const innerStopBtn = makeEl({ isConnected: true });
+    doc.activeElement = hourTriggerBtn;
+    app.openHourSummaryDrilldown(8);
+    assert.equal(app._modalTriggerEl, hourTriggerBtn, 'hour summary captures original trigger');
+    assert.equal(app._activeModal.type, 'hour');
+
+    doc.activeElement = innerStopBtn;
+    app.openStopHourlyDrilldown(0, 8);
+    assert.equal(app._activeModal.type, 'stop');
+    assert.equal(app._modalTriggerEl, hourTriggerBtn, 'switching modals preserves original trigger element');
+
+    app.closeStopHourlyDrilldown();
+    assert.equal(hourTriggerBtn.focused, 1, 'closing after modal switch restores focus to original trigger');
+    assert.equal(innerStopBtn.focused, 0, 'inner modal button does not receive restored focus');
+    ok('#14: modal saves/restores focus, preserves trigger across modal switches, and traps Tab / Shift+Tab');
   }
 
   // ── #15: ARIA tablists, incident panel close & live regions ───────────

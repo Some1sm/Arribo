@@ -517,7 +517,7 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 		"byLine", []any{}, "byHour", []any{},
 	)
 	if useVisits {
-		if c, err := h.delayMeasurementComparison(cutoff, scopeSQL, serviceSQL); err == nil && c != nil {
+		if c, err := legacyDelayMeasurementComparison(h, cutoff, scopeSQL, serviceSQL); err == nil && c != nil {
 			comparison = c
 		}
 	}
@@ -1313,7 +1313,12 @@ func TestReportConsolidationGoldenEquivalence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("legacy phantom: %v", err)
 		}
-		got, err := h.findPhantomStretches(sc)
+		rdr, err := h.acquireReader()
+		if err != nil {
+			t.Fatalf("acquireReader: %v", err)
+		}
+		got, err := rdr.findPhantomStretches(sc)
+		rdr.close()
 		if err != nil {
 			t.Fatalf("new phantom: %v", err)
 		}
@@ -1393,7 +1398,12 @@ func TestReportSQLStatementCountRegression(t *testing.T) {
 		}
 	})
 	newPStats := captureSQL(h, func() {
-		if _, err := h.findPhantomStretches(sc); err != nil {
+		rdr, err := h.acquireReader()
+		if err != nil {
+			t.Fatalf("acquireReader: %v", err)
+		}
+		defer rdr.close()
+		if _, err := rdr.findPhantomStretches(sc); err != nil {
 			t.Fatalf("findPhantomStretches: %v", err)
 		}
 	})
@@ -1450,5 +1460,42 @@ func BenchmarkReportConsolidation30d(b *testing.B) {
 	runBench("Network7d_Consolidated", func() error { _, err := h.getNetworkReport(168.0, nil, nil); return err })
 
 	runBench("Phantom_Legacy", func() error { _, err := legacyFindPhantomStretches(h, sc); return err })
-	runBench("Phantom_Batched", func() error { _, err := h.findPhantomStretches(sc); return err })
+	runBench("Phantom_Batched", func() error {
+		rdr, err := h.acquireReader()
+		if err != nil {
+			return err
+		}
+		defer rdr.close()
+		_, err = rdr.findPhantomStretches(sc)
+		return err
+	})
+}
+
+func legacyDelayMeasurementComparison(r *dbReader, cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
+	compWhere := `WHERE last_ts >= ? AND measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND ` + validDelaySQL + scopeSQL + serviceSQL
+	ca := newCompAccumulator()
+	err := r.each(`
+              SELECT
+                UPPER(line_code) as lineCode,
+                madrid_hour(last_ts) as hour,
+                COUNT(*) as comparedVisits,
+                SUM(delay_mins) as operatorDelaySum,
+                SUM(measured_delay_mins) as measuredDelaySum,
+                SUM(measured_delay_mins - delay_mins) as biasSum,
+                SUM(CASE WHEN ABS(delay_mins - measured_delay_mins) <= 1 THEN 1 ELSE 0 END) as agreedVisits,
+                SUM(CASE WHEN trip_agrees IS NOT NULL THEN 1 ELSE 0 END) as tripCheckedVisits,
+                SUM(CASE WHEN trip_agrees = 1 THEN 1 ELSE 0 END) as tripConfirmedVisits
+              FROM stop_visits `+compWhere+`
+              GROUP BY UPPER(line_code), madrid_hour(last_ts)
+            `, []any{cutoff}, func(_ []string, vals []any) bool {
+		ca.add(vals[0], vals[1],
+			jsNumber(or(vals[2], 0.0)), jsNumber(or(vals[3], 0.0)), jsNumber(or(vals[4], 0.0)),
+			jsNumber(or(vals[5], 0.0)), jsNumber(or(vals[6], 0.0)), jsNumber(or(vals[7], 0.0)),
+			jsNumber(or(vals[8], 0.0)))
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ca.build()
 }

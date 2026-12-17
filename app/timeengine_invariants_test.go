@@ -196,12 +196,6 @@ func TestParseDateJSUTCvsLocal(t *testing.T) {
 }
 
 func TestTimeStringHelpers(t *testing.T) {
-	if got := timeStringToMinutes("08:30"); got != 510 {
-		t.Fatalf("timeStringToMinutes(08:30) = %v, want 510", got)
-	}
-	if got := timeStringToMinutes(""); got != 0 {
-		t.Fatalf("timeStringToMinutes('') = %v, want 0", got)
-	}
 	if got := timeStringToSeconds("01:02:03"); got != 3723 {
 		t.Fatalf("timeStringToSeconds(01:02:03) = %v, want 3723", got)
 	}

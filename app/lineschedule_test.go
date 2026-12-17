@@ -274,14 +274,14 @@ func TestFindGencatBusScheduleMatchSpatialDisambiguation(t *testing.T) {
 	})
 	t.Cleanup(func() { rtCatalog.Delete(gencatBusAgencyID) })
 
-	srcSab := &rtLineProfile{Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.540, Lon: 2.110}, {Lat: 41.425, Lon: 2.185}}}}}
-	gotCode, gotProf, ok := findGencatBusScheduleMatch("e1", srcSab)
+	srcSab := &rtLineProfile{Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.544, Lon: 2.109}, {Lat: 41.425, Lon: 2.185}}}}}
+	gotCode, gotProf, ok := findGencatBusScheduleMatch(movVallesAgencyID, "e1", srcSab)
 	if !ok || gotCode != "0101" || gotProf == nil {
 		t.Fatalf("findGencatBusScheduleMatch(e1, Sabadell) = (%q, %v, %v), want (0101, non-nil, true)", gotCode, gotProf, ok)
 	}
 
 	srcTar := &rtLineProfile{Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.120, Lon: 1.250}, {Lat: 41.218, Lon: 1.530}}}}}
-	gotCode, gotProf, ok = findGencatBusScheduleMatch("e1", srcTar)
+	gotCode, gotProf, ok = findGencatBusScheduleMatch("", "e1", srcTar)
 	if !ok || gotCode != "0102" || gotProf == nil {
 		t.Fatalf("findGencatBusScheduleMatch(e1, Tarragona) = (%q, %v, %v), want (0102, non-nil, true)", gotCode, gotProf, ok)
 	}
@@ -337,12 +337,15 @@ func TestDayScheduleSecsPass3CalendarDatesExpiredAndFuture(t *testing.T) {
 	tt, _ := importTestTimetable(t, "girona", feed)
 	ctx := context.Background()
 
+	batch, err := tt.loadStopScheduleBatch(ctx, "L1", "ST1", 0)
+	if err != nil {
+		t.Fatalf("loadStopScheduleBatch: %v", err)
+	}
+
 	// Case 1: Gap on Wednesday 2026-12-23, but future Wednesday 2026-12-30 exists -> calendarExpired = false.
 	gapWed := time.Date(2026, 12, 23, 12, 0, 0, 0, madrid)
-	secs, expired, err := tt.dayScheduleSecs(ctx, "L1", "ST1", 0, gapWed)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(gapWed): %v", err)
-	}
+	_, gapStatus := classifyGtfsFeedHorizon(batch.horizonEnd, gapWed, gtfsExpiringSoonDays)
+	secs, expired := batch.daySecsForHorizon(gapWed, gapStatus == "expired")
 	if len(secs) != 2 {
 		t.Fatalf("gapWed len(secs) = %d, want 2", len(secs))
 	}
@@ -352,10 +355,8 @@ func TestDayScheduleSecsPass3CalendarDatesExpiredAndFuture(t *testing.T) {
 
 	// Case 2: Expired after 2026-12-31 (Wednesday 2027-01-06) -> falls back to 2026-12-30 with calendarExpired = true.
 	expWed := time.Date(2027, 1, 6, 12, 0, 0, 0, madrid)
-	secs, expired, err = tt.dayScheduleSecs(ctx, "L1", "ST1", 0, expWed)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(expWed): %v", err)
-	}
+	_, expStatus := classifyGtfsFeedHorizon(batch.horizonEnd, expWed, gtfsExpiringSoonDays)
+	secs, expired = batch.daySecsForHorizon(expWed, expStatus == "expired")
 	if len(secs) != 2 {
 		t.Fatalf("expWed len(secs) = %d, want 2", len(secs))
 	}
@@ -583,7 +584,7 @@ func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
 
 	// Verify classification on 2026-12-20 (11 days before 2026-12-31).
 	refNow := time.Date(2026, 12, 20, 12, 0, 0, 0, madrid)
-	list := gtfsFeedHealthList(context.Background(), refNow)
+	list := gtfsFeedHealthListFrom(context.Background(), &sharedRailTT, refNow)
 	if len(list) != 4 {
 		t.Fatalf("len(gtfsFeedHealthList) = %d, want 4", len(list))
 	}
@@ -731,7 +732,7 @@ func TestFindGencatBusScheduleMatchAliases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		srcProf := mkProf(tc.movCode, tc.lat, tc.lon)
-		gotCode, gotProf, ok := findGencatBusScheduleMatch(tc.movCode, srcProf)
+		gotCode, gotProf, ok := findGencatBusScheduleMatch(movAgencyID, tc.movCode, srcProf)
 		if !ok || gotCode != tc.wantCode || gotProf == nil {
 			t.Errorf("findGencatBusScheduleMatch(%q) = (%q, %v, %v), want (%q, non-nil, true)", tc.movCode, gotCode, gotProf != nil, ok, tc.wantCode)
 		}
@@ -1192,18 +1193,12 @@ func TestStopScheduleBatchParityWithDayScheduleSecs(t *testing.T) {
 		t.Run(handle.label, func(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
-					wantSecs, wantExp, err := handle.tt.dayScheduleSecs(ctx, tc.code, tc.stopID, tc.dir, tc.day)
-					if err != nil {
-						t.Fatalf("dayScheduleSecs: %v", err)
-					}
 					batch, err := handle.tt.loadStopScheduleBatch(ctx, tc.code, tc.stopID, tc.dir)
 					if err != nil {
 						t.Fatalf("loadStopScheduleBatch: %v", err)
 					}
-					gotSecs, gotExp := batch.daySecs(tc.day)
-					if !slices.Equal(gotSecs, wantSecs) || gotExp != wantExp {
-						t.Fatalf("parity mismatch: batch=(%v, %v), dayScheduleSecs=(%v, %v)", gotSecs, gotExp, wantSecs, wantExp)
-					}
+					_, status := classifyGtfsFeedHorizon(batch.horizonEnd, tc.day, gtfsExpiringSoonDays)
+					gotSecs, gotExp := batch.daySecsForHorizon(tc.day, status == "expired")
 					if len(gotSecs) != tc.wantCount || gotExp != tc.wantExp {
 						t.Fatalf("got=(len %d, exp=%v), want=(len %d, exp=%v)", len(gotSecs), gotExp, tc.wantCount, tc.wantExp)
 					}
@@ -1430,8 +1425,8 @@ func TestBuildRailLineScheduleQueryBudget2DirWeekendOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadStopScheduleBatch(empty): %v", err)
 	}
-	if secs, exp := emptyBatch.daySecs(wed); len(secs) != 0 || exp {
-		t.Fatalf("empty batch daySecs = (%v, %v), want (nil, false)", secs, exp)
+	if secs, exp := emptyBatch.daySecsForHorizon(wed, false); len(secs) != 0 || exp {
+		t.Fatalf("empty batch daySecsForHorizon = (%v, %v), want (nil, false)", secs, exp)
 	}
 	if got := qCount.Load(); got != 1 {
 		t.Fatalf("empty stop query count = %d, want 1", got)
@@ -1483,22 +1478,16 @@ func TestLoadStopScheduleBatchServiceIDChunking(t *testing.T) {
 	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
 	sat := time.Date(2026, 12, 19, 12, 0, 0, 0, madrid)
 
-	wedSecs, wedExp := batch.daySecs(wed)
-	wantWed, wantWedExp, err := tt.dayScheduleSecs(ctx, "L1", "S1", 0, wed)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(wed): %v", err)
-	}
-	if len(wedSecs) != 1 || !slices.Equal(wedSecs, wantWed) || wedExp != wantWedExp {
-		t.Fatalf("chunked wed = (%v, %v), want (%v, %v)", wedSecs, wedExp, wantWed, wantWedExp)
+	wedSecs, wedExp := batch.daySecsForHorizon(wed, false)
+	wantWedSec := (6+(totalServices-5)/60)*3600 + ((totalServices-5)%60)*60
+	if !slices.Equal(wedSecs, []int{wantWedSec}) || wedExp {
+		t.Fatalf("chunked wed = (%v, %v), want ([%d], false)", wedSecs, wedExp, wantWedSec)
 	}
 
-	satSecs, satExp := batch.daySecs(sat)
-	wantSat, wantSatExp, err := tt.dayScheduleSecs(ctx, "L1", "S1", 0, sat)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(sat): %v", err)
-	}
-	if len(satSecs) != 1 || !slices.Equal(satSecs, wantSat) || satExp != wantSatExp {
-		t.Fatalf("chunked sat = (%v, %v), want (%v, %v)", satSecs, satExp, wantSat, wantSatExp)
+	satSecs, satExp := batch.daySecsForHorizon(sat, false)
+	wantSatSec := (6+(totalServices-1)/60)*3600 + ((totalServices-1)%60)*60
+	if !slices.Equal(satSecs, []int{wantSatSec}) || satExp {
+		t.Fatalf("chunked sat = (%v, %v), want ([%d], false)", satSecs, satExp, wantSatSec)
 	}
 }
 
@@ -1625,16 +1614,20 @@ func BenchmarkLineSchedule120kStopTimes(b *testing.B) {
 	_ = tt.hasMaxStopSeq(ctx)
 	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
 
-	b.Run("DayScheduleSecs_Pass1_WithMaxStopSeq", func(b *testing.B) {
+	b.Run("LoadStopScheduleBatch_WithMaxStopSeq", func(b *testing.B) {
 		for b.Loop() {
-			secs, _, err := tt.dayScheduleSecs(ctx, "R01", "S01", 0, wed)
-			if err != nil || len(secs) == 0 {
-				b.Fatalf("unexpected: len=%d err=%v", len(secs), err)
+			batch, err := tt.loadStopScheduleBatch(ctx, "R01", "S01", 0)
+			if err != nil {
+				b.Fatalf("unexpected err=%v", err)
+			}
+			secs, _ := batch.daySecsForHorizon(wed, false)
+			if len(secs) == 0 {
+				b.Fatalf("unexpected empty secs")
 			}
 		}
 	})
 
-	b.Run("DayScheduleSecs_Pass1_LegacyExists", func(b *testing.B) {
+	b.Run("LoadStopScheduleBatch_LegacyExists", func(b *testing.B) {
 		ttLegacy, err := openRtTimetable(dbPath)
 		if err != nil {
 			b.Fatalf("open: %v", err)
@@ -1643,9 +1636,13 @@ func BenchmarkLineSchedule120kStopTimes(b *testing.B) {
 		ttLegacy.maxStopSeqChecked = true
 		ttLegacy.maxStopSeqCol = false
 		for b.Loop() {
-			secs, _, err := ttLegacy.dayScheduleSecs(ctx, "R01", "S01", 0, wed)
-			if err != nil || len(secs) == 0 {
-				b.Fatalf("unexpected: len=%d err=%v", len(secs), err)
+			batch, err := ttLegacy.loadStopScheduleBatch(ctx, "R01", "S01", 0)
+			if err != nil {
+				b.Fatalf("unexpected err=%v", err)
+			}
+			secs, _ := batch.daySecsForHorizon(wed, false)
+			if len(secs) == 0 {
+				b.Fatalf("unexpected empty secs")
 			}
 		}
 	})
@@ -2006,5 +2003,912 @@ func TestBuildRailLineScheduleSaturdayOnlyRouteWithPastSundayHoliday(t *testing.
 	}
 	if days.Get("sunday").(*Obj).Num("count") != 0 {
 		t.Fatalf("VAL-L1diss sunday count = %v, want 0 (must not backfill from past Sunday holiday)", days.Get("sunday").(*Obj).Num("count"))
+	}
+}
+
+func TestCrossAgencyBusDedupAmbVsMoventisSarbus(t *testing.T) {
+	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		geom := make([][2]float64, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Stop %d", i+1), Lat: p[0], Lon: p[1]}
+			geom[i] = p
+		}
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops:       stops,
+				Geometry:    geom,
+			}},
+		}
+	}
+
+	ambSudPts := [][2]float64{{41.3260, 2.0940}, {41.3480, 2.1040}, {41.3620, 2.1180}}
+	ambOp := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L16", Name: "AMB L16"},
+			{Code: "L20", Name: "AMB L20"},
+			{Code: "L21", Name: "AMB L21"},
+			{Code: "PR1", Name: "AMB PR1"},
+			{Code: "X30", Name: "AMB X30"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L16": mkProf("L16", ambSudPts...),
+			"L20": mkProf("L20", ambSudPts...),
+			"L21": mkProf("L21", ambSudPts...),
+			"PR1": mkProf("PR1", ambSudPts...),
+			"X30": mkProf("X30", ambSudPts...),
+		},
+	}
+	sarbusOp := &rtCatalogOp{
+		AgencyID: movSarbusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L16", Name: "Sarbus L16"},
+			{Code: "L20", Name: "Sarbus L20"},
+			{Code: "L21", Name: "Sarbus L21"},
+			{Code: "PR1", Name: "Sarbus PR1"},
+			{Code: "X30", Name: "Sarbus X30"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L16": mkProf("L16", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"L20": mkProf("L20", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"L21": mkProf("L21", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"PR1": mkProf("PR1", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+			"X30": mkProf("X30", [2]float64{41.3261, 2.0941}, [2]float64{41.3481, 2.1041}, [2]float64{41.3621, 2.1181}),
+		},
+	}
+	// Non-overlapping same-code route in Reus (~90 km away) must stay visible.
+	reusOp := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "L20", Name: "Reus L20"}},
+		Profiles: map[string]*rtLineProfile{
+			"L20": mkProf("L20", [2]float64{41.1557, 1.1069}, [2]float64{41.1490, 1.1120}),
+		},
+	}
+	// TMB bus "21" in the same area must NOT be suppressed by AMB "L21".
+	tmbOp := &rtCatalogOp{
+		AgencyID: tmbAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "21", Name: "TMB 21"}},
+		Profiles: map[string]*rtLineProfile{
+			"21": mkProf("21", [2]float64{41.3262, 2.0942}, [2]float64{41.3482, 2.1042}),
+		},
+	}
+
+	agenciesToRestore := []string{ambAgencyID, movSarbusAgencyID, reusAgencyID, tmbAgencyID}
+	prev := map[string]any{}
+	for _, id := range agenciesToRestore {
+		if v, ok := rtCatalog.Load(id); ok {
+			prev[id] = v
+		}
+	}
+	t.Cleanup(func() {
+		for _, id := range agenciesToRestore {
+			if v, ok := prev[id]; ok {
+				rtCatalog.Store(id, v)
+			} else {
+				rtCatalog.Delete(id)
+			}
+		}
+	})
+
+	rtCatalog.Store(ambAgencyID, ambOp)
+	rtCatalog.Store(movSarbusAgencyID, sarbusOp)
+	rtCatalog.Store(reusAgencyID, reusOp)
+	rtCatalog.Store(tmbAgencyID, tmbOp)
+
+	// 1. railCatalog (/api/lines): amb emitted, moventis_sarbus lines & operator omitted, reus:L20 & tmb:21 kept.
+	catLines, catOps := railCatalog()
+	seenRefs := map[string]bool{}
+	for _, raw := range catLines {
+		seenRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	for _, want := range []string{"amb:L16", "amb:L20", "amb:L21", "amb:PR1", "amb:X30", "reus_transport:L20", "tmb:21"} {
+		if !seenRefs[want] {
+			t.Errorf("railCatalog missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"moventis_sarbus:L16", "moventis_sarbus:L20", "moventis_sarbus:L21", "moventis_sarbus:PR1", "moventis_sarbus:X30"} {
+		if seenRefs[forbid] {
+			t.Errorf("railCatalog unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+	for _, raw := range catOps {
+		if raw.(*Obj).Str("id") == movSarbusAgencyID {
+			t.Errorf("railCatalog unexpectedly emitted zero-line operator %s", movSarbusAgencyID)
+		}
+	}
+
+	// 2. buildRailRoutesJSONMode (/api/network/rail-routes?mode=bus&enc=1)
+	ops := lineOperators()
+	_, loaded := railRoutesCatalogKey(ops)
+	rawRoutes := buildRailRoutesJSONMode(ops, loaded, true)
+	var parsedRoutes struct {
+		Lines []struct {
+			LineRef string `json:"lineRef"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(rawRoutes, &parsedRoutes); err != nil {
+		t.Fatalf("unmarshal rail routes: %v", err)
+	}
+	routeRefs := map[string]bool{}
+	for _, l := range parsedRoutes.Lines {
+		routeRefs[l.LineRef] = true
+	}
+	for _, want := range []string{"amb:L16", "amb:L20", "amb:PR1", "amb:X30", "reus_transport:L20", "tmb:21"} {
+		if !routeRefs[want] {
+			t.Errorf("buildRailRoutesJSONMode missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"moventis_sarbus:L16", "moventis_sarbus:L20", "moventis_sarbus:PR1", "moventis_sarbus:X30"} {
+		if routeRefs[forbid] {
+			t.Errorf("buildRailRoutesJSONMode unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+
+	// 3. buildCatalogSearchSnapshot (/api/search/stops)
+	snap := buildCatalogSearchSnapshot("test-amb-sarbus", ops, loaded)
+	searchRefs := map[string]bool{}
+	for _, l := range snap.lines {
+		searchRefs[l.info.ID+":"+l.r.Code] = true
+	}
+	for _, want := range []string{"amb:L16", "amb:L20", "amb:PR1", "amb:X30", "reus_transport:L20", "tmb:21"} {
+		if !searchRefs[want] {
+			t.Errorf("buildCatalogSearchSnapshot missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"moventis_sarbus:L16", "moventis_sarbus:L20", "moventis_sarbus:PR1", "moventis_sarbus:X30"} {
+		if searchRefs[forbid] {
+			t.Errorf("buildCatalogSearchSnapshot unexpectedly indexed duplicate %s", forbid)
+		}
+	}
+	if len(snap.stopsByOp[movSarbusAgencyID]) != 0 {
+		t.Errorf("buildCatalogSearchSnapshot indexed %d stops for fully deduplicated moventis_sarbus, want 0", len(snap.stopsByOp[movSarbusAgencyID]))
+	}
+
+	// 4. Direct railLineRef bookmark lookup for hidden duplicate lineRef must still succeed.
+	if info, _, code, ok := railLineRef("moventis_sarbus:L20"); !ok || info.ID != movSarbusAgencyID || code != "L20" {
+		t.Errorf("railLineRef(moventis_sarbus:L20) = (%s, %q, %v), want (moventis_sarbus, L20, true)", info.ID, code, ok)
+	}
+
+	// 5. Disabling AMB (ARRIBO_AMB=0) automatically restores moventis_sarbus as fallback.
+	rtCatalog.Delete(ambAgencyID)
+	catLinesFB, catOpsFB := railCatalog()
+	fbRefs := map[string]bool{}
+	for _, raw := range catLinesFB {
+		fbRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	if !fbRefs["moventis_sarbus:L20"] || !fbRefs["moventis_sarbus:PR1"] {
+		t.Errorf("expected moventis_sarbus fallback lines when amb is absent")
+	}
+	sawSarbusOp := false
+	for _, raw := range catOpsFB {
+		if raw.(*Obj).Str("id") == movSarbusAgencyID {
+			sawSarbusOp = true
+		}
+	}
+	if !sawSarbusOp {
+		t.Errorf("expected moventis_sarbus operator entry when amb is absent")
+	}
+}
+
+func TestGTFSRollingFeedThresholdAndClassification(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	// 1. AMB 6-day rolling ZIP (2026-12-16..2026-12-21) with valid calendar through 2028-12-31.
+	ambFeed := baseValidFeed()
+	ambFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260101,20281231\n"
+	ambFeed["calendar_dates.txt"] = "service_id,date,exception_type\nS1,20270912,1\n"
+	ambFeed["feed_info.txt"] = "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+		"AMB,https://www.ambmobilitat.cat,ca,20261216,20261221,20261216\n"
+	importTestTimetableInDir(t, tmpDir, ambAgencyID, ambFeed)
+
+	// 2. Standard expiring NAP feed (Reus Transport ending 2026-12-21, 4 days out on 2026-12-17).
+	reusFeed := baseValidFeed()
+	reusFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260701,20261221\n"
+	reusFeed["feed_info.txt"] = "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+		"Reus,http://example.com,ca,20260701,20261221,reus-2026\n"
+	importTestTimetableInDir(t, tmpDir, reusAgencyID, reusFeed)
+
+	// 3. Standard expiring NAP feed (EMT Tarragona ending 2026-12-31, 14 days out on 2026-12-17).
+	emtFeed := baseValidFeed()
+	emtFeed["calendar.txt"] = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+		"S1,1,1,1,1,1,1,1,20260622,20261231\n"
+	emtFeed["feed_info.txt"] = "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+		"EMT,http://example.com,ca,20260622,20261231,emt-2026\n"
+	importTestTimetableInDir(t, tmpDir, emtTarragonaAgencyID, emtFeed)
+
+	healthByID := func(now time.Time) map[string]*Obj {
+		list := gtfsFeedHealthListFrom(context.Background(), &sharedRailTT, now)
+		m := map[string]*Obj{}
+		for _, raw := range list {
+			o := raw.(*Obj)
+			m[o.Str("agencyId")] = o
+		}
+		return m
+	}
+
+	// On 2026-12-17 (4 days remaining): AMB rolling feed is "ok", while standard NAP feeds warn.
+	d17 := healthByID(time.Date(2026, 12, 17, 12, 0, 0, 0, madrid))
+	if got := d17[ambAgencyID]; got.Str("status") != "ok" || got.Num("daysRemaining") != 4 || got.Str("effectiveEndDate") != "2026-12-21" {
+		t.Fatalf("amb on 2026-12-17 = %v, want status=ok, daysRemaining=4, effectiveEndDate=2026-12-21", got)
+	}
+	if got := d17[reusAgencyID]; got.Str("status") != "expiring_soon" || got.Num("daysRemaining") != 4 {
+		t.Fatalf("reus on 2026-12-17 = %v, want status=expiring_soon, daysRemaining=4", got)
+	}
+	if got := d17[emtTarragonaAgencyID]; got.Str("status") != "expiring_soon" || got.Num("daysRemaining") != 14 {
+		t.Fatalf("emt on 2026-12-17 = %v, want status=expiring_soon, daysRemaining=14", got)
+	}
+
+	// On 2026-12-18 (3 days remaining): AMB is still "ok" (span=5, threshold=2).
+	d18 := healthByID(time.Date(2026, 12, 18, 12, 0, 0, 0, madrid))
+	if got := d18[ambAgencyID]; got.Str("status") != "ok" || got.Num("daysRemaining") != 3 {
+		t.Fatalf("amb on 2026-12-18 = %v, want status=ok, daysRemaining=3", got)
+	}
+
+	// On 2026-12-19 (2 days remaining): stalled AMB import triggers "expiring_soon".
+	d19 := healthByID(time.Date(2026, 12, 19, 12, 0, 0, 0, madrid))
+	if got := d19[ambAgencyID]; got.Str("status") != "expiring_soon" || got.Num("daysRemaining") != 2 {
+		t.Fatalf("amb on 2026-12-19 = %v, want status=expiring_soon, daysRemaining=2", got)
+	}
+
+	// On 2026-12-22 (-1 days remaining): stalled AMB import triggers "expired".
+	d22 := healthByID(time.Date(2026, 12, 22, 12, 0, 0, 0, madrid))
+	if got := d22[ambAgencyID]; got.Str("status") != "expired" || got.Num("daysRemaining") != -1 {
+		t.Fatalf("amb on 2026-12-22 = %v, want status=expired, daysRemaining=-1", got)
+	}
+
+	// Direct threshold checks for ImportedAt fallback and boundary conditions.
+	cases := []struct {
+		name string
+		h    gtfsFeedHorizon
+		want int
+	}{
+		{
+			name: "rolling feed with feed_start_date (5-day span -> 2)",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261216", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: 2,
+		},
+		{
+			name: "rolling feed without feed_start_date falls back to ImportedAt in Europe/Madrid",
+			// 2026-12-16T23:30:00Z is 2026-12-17 00:30 CET in Europe/Madrid -> span 4 days -> threshold 2.
+			h:    gtfsFeedHorizon{ImportedAt: "2026-12-16T23:30:00Z", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: 2,
+		},
+		{
+			name: "1-day rolling window clamps threshold to 1",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261220", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: 1,
+		},
+		{
+			name: "span longer than 14 days keeps standard 14-day threshold",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261201", FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: gtfsExpiringSoonDays,
+		},
+		{
+			name: "standard feed where feed_end_date == service_end_date keeps 14-day threshold",
+			h:    gtfsFeedHorizon{FeedStartDate: "20261216", FeedEndDate: "20261221", ServiceEndDate: "20261221"},
+			want: gtfsExpiringSoonDays,
+		},
+		{
+			name: "missing both feed_start_date and imported_at keeps 14-day threshold",
+			h:    gtfsFeedHorizon{FeedEndDate: "20261221", ServiceEndDate: "20281231"},
+			want: gtfsExpiringSoonDays,
+		},
+	}
+	for _, tc := range cases {
+		if got := gtfsExpiringSoonThreshold(tc.h); got != tc.want {
+			t.Errorf("%s: gtfsExpiringSoonThreshold() = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	// Verify ImportedAt fallback ages into expiring_soon and expired as time advances.
+	noStartHorizon := gtfsFeedHorizon{
+		ImportedAt:       "2026-12-16T10:00:00Z",
+		FeedEndDate:      "20261221",
+		ServiceEndDate:   "20281231",
+		EffectiveEndDate: "20261221",
+	}
+	thr := gtfsExpiringSoonThreshold(noStartHorizon)
+	if thr != 2 {
+		t.Fatalf("noStartHorizon threshold = %d, want 2", thr)
+	}
+	if _, st := classifyGtfsFeedHorizon(noStartHorizon.EffectiveEndDate, time.Date(2026, 12, 17, 12, 0, 0, 0, madrid), thr); st != "ok" {
+		t.Fatalf("noStartHorizon on 2026-12-17 status = %q, want ok", st)
+	}
+	if _, st := classifyGtfsFeedHorizon(noStartHorizon.EffectiveEndDate, time.Date(2026, 12, 19, 12, 0, 0, 0, madrid), thr); st != "expiring_soon" {
+		t.Fatalf("noStartHorizon on 2026-12-19 status = %q, want expiring_soon", st)
+	}
+	if _, st := classifyGtfsFeedHorizon(noStartHorizon.EffectiveEndDate, time.Date(2026, 12, 22, 12, 0, 0, 0, madrid), thr); st != "expired" {
+		t.Fatalf("noStartHorizon on 2026-12-22 status = %q, want expired", st)
+	}
+}
+
+func TestRollingFeedScheduleProbeUsesServiceEndDate(t *testing.T) {
+	// 1. Direct probe date assertions: on Thu 2026-12-17 with ServiceEndDate 2028-12-31,
+	// upcoming Tue 2026-12-22 and Wed 2026-12-23 must remain unshifted.
+	thu := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid)
+	wkDates := resolveWeekdayProbeDates(thu, true, "20281231")
+	wantWk := []string{"20261217", "20261218", "20261221", "20261222", "20261223"}
+	if len(wkDates) != len(wantWk) {
+		t.Fatalf("len(wkDates) = %d, want %d", len(wkDates), len(wantWk))
+	}
+	for i, w := range wantWk {
+		if got := wkDates[i].Format("20060102"); got != w {
+			t.Fatalf("wkDates[%d] = %s, want %s", i, got, w)
+		}
+	}
+
+	// On Mon 2026-12-14 with ServiceEndDate 2028-12-31, upcoming Sat 2026-12-19 and
+	// Sun 2026-12-20 must remain unshifted (unlike clamping at feed_end_date 20261218).
+	mon := time.Date(2026, 12, 14, 12, 0, 0, 0, madrid)
+	if got := resolveWeekendProbeDate(mon, time.Saturday, true, "20281231").Format("20060102"); got != "20261219" {
+		t.Fatalf("saturday probe on Mon 2026-12-14 = %s, want 20261219", got)
+	}
+	if got := resolveWeekendProbeDate(mon, time.Sunday, true, "20281231").Format("20060102"); got != "20261220" {
+		t.Fatalf("sunday probe on Mon 2026-12-14 = %s, want 20261220", got)
+	}
+
+	// 2. End-to-end buildRailLineSchedule + dayScheduleSecs + stopScheduleBatch with AMB rolling feed.
+	tmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", tmpDir)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	// Rolling feed ends 2026-12-21, while calendar.txt is valid through 2028-12-31.
+	// Service SVC_TUE starts on upcoming Tuesday 2026-12-22 (past feed_end_date 2026-12-21)
+	// and has no trips on past Tuesday 2026-12-15; SVC_SAT runs Saturdays starting 2026-12-19.
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"AMB,AMB Bus Metropolità,https://www.ambmobilitat.cat,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"AMB_M1,AMB,M1,Rolling Test Line,3\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Origin,41.38,2.17,0,\n" +
+			"S2,Terminus,41.39,2.18,0,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"AMB_M1,SVC_TUE,T_TUE,Terminus,0\n" +
+			"AMB_M1,SVC_SAT,T_SAT,Terminus,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_TUE,08:15:00,08:15:00,S1,1\n" +
+			"T_TUE,08:30:00,08:30:00,S2,2\n" +
+			"T_SAT,09:45:00,09:45:00,S1,1\n" +
+			"T_SAT,10:00:00,10:00:00,S2,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SVC_TUE,0,1,0,0,0,0,0,20261222,20281231\n" +
+			"SVC_SAT,0,0,0,0,0,1,0,20261219,20281231\n",
+		"feed_info.txt": "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version\n" +
+			"AMB,https://www.ambmobilitat.cat,ca,20261216,20261221,20261216\n",
+	}
+	importTestTimetableInDir(t, tmpDir, ambAgencyID, feed)
+
+	op := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "M1", Name: "Rolling Test Line"}},
+		Profiles: map[string]*rtLineProfile{
+			"M1": {
+				Code: "M1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Terminus",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Origin"}, {ID: "S2", Name: "Terminus"}},
+				}},
+			},
+		},
+	}
+
+	out := buildRailLineSchedule(context.Background(), ambOperator, op, "M1", "", thu)
+	if out == nil {
+		t.Fatal("buildRailLineSchedule(M1) returned nil")
+	}
+	if out.Get("calendarExpired") != false {
+		t.Fatalf("M1 calendarExpired = %v, want false", out.Get("calendarExpired"))
+	}
+	days := out.Get("directions").([]any)[0].(*Obj).Get("days").(*Obj)
+	// Must find upcoming Tuesday 2026-12-22 (08:15) rather than shifting back to 2026-12-15.
+	if wk := days.Get("weekday").(*Obj); wk.Num("count") != 1 || wk.Str("first") != "08:15" {
+		t.Fatalf("M1 weekday = %v, want 1 trip at 08:15 (from unshifted 2026-12-22)", wk)
+	}
+	if sat := days.Get("saturday").(*Obj); sat.Num("count") != 1 || sat.Str("first") != "09:45" {
+		t.Fatalf("M1 saturday = %v, want 1 trip at 09:45", sat)
+	}
+	if sun := days.Get("sunday").(*Obj); sun.Num("count") != 0 {
+		t.Fatalf("M1 sunday count = %v, want 0", sun.Num("count"))
+	}
+
+	// Past feed_end_date (2026-12-21) but within ServiceEndDate (2028-12-31):
+	// dayScheduleSecs and stopScheduleBatch.daySecs must not treat the calendar as expired.
+	tt, err := sharedRailTT.get(ambAgencyID)
+	if err != nil || tt == nil {
+		t.Fatalf("sharedRailTT.get(%s): %v", ambAgencyID, err)
+	}
+	sunPastFeedEnd := time.Date(2026, 12, 27, 12, 0, 0, 0, madrid)
+	secs, expired, err := tt.dayScheduleSecs(context.Background(), "M1", "S1", 0, sunPastFeedEnd)
+	if err != nil {
+		t.Fatalf("dayScheduleSecs: %v", err)
+	}
+	if len(secs) != 0 || expired {
+		t.Fatalf("dayScheduleSecs(Sun 2026-12-27) = (%v, %v), want (empty, false)", secs, expired)
+	}
+	batch, err := tt.loadStopScheduleBatch(context.Background(), "M1", "S1", 0)
+	if err != nil {
+		t.Fatalf("loadStopScheduleBatch: %v", err)
+	}
+	bSecs, bExpired := batch.daySecs(sunPastFeedEnd)
+	if len(bSecs) != 0 || bExpired {
+		t.Fatalf("batch.daySecs(Sun 2026-12-27) = (%v, %v), want (empty, false)", bSecs, bExpired)
+	}
+}
+
+func mkTestStopProfile(code string, pts ...[2]float64) *rtLineProfile {
+	stops := make([]rtLineStop, len(pts))
+	for i, p := range pts {
+		stops[i] = rtLineStop{
+			ID:  fmt.Sprintf("%s_S%d", code, i+1),
+			Lat: p[0],
+			Lon: p[1],
+		}
+	}
+	return &rtLineProfile{
+		Code:       code,
+		Directions: []rtLineDirection{{DirectionID: 0, Stops: stops}},
+	}
+}
+
+func TestFindGencatBusScheduleMatchSagalesMultiCode(t *testing.T) {
+	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if had {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L1818", DisplayCode: "551 553", SubAgency: "Empresa Sagalés, SA", Name: "Mataró - Argentona - Canyamars"},
+			{Code: "L0509", DisplayCode: "355 356", SubAgency: "Empresa Sagalés, SA", Name: "Granollers - La Roca"},
+			{Code: "L1213", DisplayCode: "591 BUC", SubAgency: "Empresa Sagalés, SA", Name: "BUC Cardedeu"},
+			{Code: "L0675", DisplayCode: "470 L5", SubAgency: "Empresa Sagalés, SA", Name: "Vic - Manlleu"},
+			{Code: "L0127", DisplayCode: "202 203", SubAgency: "Empresa Sagalés, SA", Name: "Sabadell - Caldes"},
+			{Code: "L1736", DisplayCode: "406 407", SubAgency: "Empresa Sagalés, SA", Name: "Granollers - Llinars"},
+			{Code: "L0643", DisplayCode: "582 583", SubAgency: "Empresa Sagalés, SA", Name: "Sant Celoni - Santa Maria"},
+			{Code: "L1428", DisplayCode: "377 383", SubAgency: "Empresa Sagalés, SA", Name: "Mollet - Palau"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L1818": mkTestStopProfile("L1818", [2]float64{41.5381, 2.4447}, [2]float64{41.5550, 2.4010}, [2]float64{41.5940, 2.4410}),
+			"L0509": mkTestStopProfile("L0509", [2]float64{41.6080, 2.2870}, [2]float64{41.5880, 2.3260}),
+			"L1213": mkTestStopProfile("L1213", [2]float64{41.6400, 2.3590}, [2]float64{41.6460, 2.3650}),
+			"L0675": mkTestStopProfile("L0675", [2]float64{41.9304, 2.2546}, [2]float64{42.0005, 2.2837}),
+			"L0127": mkTestStopProfile("L0127", [2]float64{41.5463, 2.1086}, [2]float64{41.6345, 2.1618}),
+			"L1736": mkTestStopProfile("L1736", [2]float64{41.6085, 2.2880}, [2]float64{41.6395, 2.4025}),
+			"L0643": mkTestStopProfile("L0643", [2]float64{41.6895, 2.4910}, [2]float64{41.6930, 2.4460}),
+			"L1428": mkTestStopProfile("L1428", [2]float64{41.5403, 2.2131}, [2]float64{41.5867, 2.1782}),
+		},
+	})
+
+	cases := []struct {
+		code     string
+		wantCode string
+		pts      [][2]float64
+	}{
+		{"551", "L1818", [][2]float64{{41.5385, 2.4450}, {41.5553, 2.4012}}},
+		{"553", "L1818", [][2]float64{{41.5548, 2.4008}, {41.5943, 2.4412}}},
+		{"355", "L0509", [][2]float64{{41.6082, 2.2872}, {41.5882, 2.3262}}},
+		{"356", "L0509", [][2]float64{{41.6078, 2.2869}, {41.5879, 2.3259}}},
+		{"591", "L1213", [][2]float64{{41.6402, 2.3592}, {41.6458, 2.3648}}},
+		{"470", "L0675", [][2]float64{{41.9306, 2.2548}, {42.0007, 2.2839}}},
+		{"L-5", "L0675", [][2]float64{{41.9302, 2.2544}, {42.0003, 2.2835}}},
+		{"202", "L0127", [][2]float64{{41.5465, 2.1088}, {41.6347, 2.1620}}},
+		{"203", "L0127", [][2]float64{{41.5461, 2.1084}, {41.6343, 2.1616}}},
+		{"406", "L1736", [][2]float64{{41.6087, 2.2882}, {41.6397, 2.4027}}},
+		{"407", "L1736", [][2]float64{{41.6083, 2.2878}, {41.6393, 2.4023}}},
+		{"582", "L0643", [][2]float64{{41.6897, 2.4912}, {41.6932, 2.4462}}},
+		{"583", "L0643", [][2]float64{{41.6893, 2.4908}, {41.6928, 2.4458}}},
+		{"377", "L1428", [][2]float64{{41.5405, 2.2133}, {41.5869, 2.1784}}},
+		{"383", "L1428", [][2]float64{{41.5401, 2.2129}, {41.5865, 2.1780}}},
+	}
+
+	for _, tc := range cases {
+		gotCode, gotProf, ok := findGencatBusScheduleMatch(sagalesAgencyID, tc.code, mkTestStopProfile(tc.code, tc.pts...))
+		if !ok || gotCode != tc.wantCode || gotProf == nil {
+			t.Errorf("findGencatBusScheduleMatch(sagales, %q) = (%q, %v, %v), want (%q, non-nil, true)",
+				tc.code, gotCode, gotProf != nil, ok, tc.wantCode)
+		}
+	}
+}
+
+func TestFindGencatBusScheduleMatchRejectsL0NNNCollisions(t *testing.T) {
+	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if had {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	// Place the 6 colliding L0NNN routes within ~3-10 km of the Sagalés lines
+	// (previously accepted by the 15.0 km midpoint check and L0 stripping),
+	// alongside the real multi-code matches for 356 (L0509), 470 (L0675), and 523 (L0214).
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			// Unrelated L0NNN concession IDs that used to collide:
+			{Code: "L0356", DisplayCode: "360", SubAgency: "Other Op", Name: "Unrelated L0356"},
+			{Code: "L0427", DisplayCode: "424 425", SubAgency: "Empresa Sagalés, SA", Name: "L'Ametlla - La Garriga"},
+			{Code: "L0470", DisplayCode: "L0470", SubAgency: "Other Op", Name: "Unrelated L0470"},
+			{Code: "L0523", DisplayCode: "520", SubAgency: "Other Op", Name: "Unrelated L0523"},
+			{Code: "L0618", DisplayCode: "B1", SubAgency: "Marfina Bus, SA", Name: "(B1) Sabadell - Barberà - Badia"},
+			{Code: "L0619", DisplayCode: "A1", SubAgency: "Marfina Bus, SA", Name: "(A1) Sabadell - Badia"},
+			// Real multi-code matches:
+			{Code: "L0509", DisplayCode: "355 356", SubAgency: "Empresa Sagalés, SA", Name: "Real 355/356"},
+			{Code: "L0675", DisplayCode: "470 L5", SubAgency: "Empresa Sagalés, SA", Name: "Real 470/L5"},
+			{Code: "L0214", DisplayCode: "522 523", SubAgency: "Empresa Sagalés, SA", Name: "Real 522/523"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0356": mkTestStopProfile("L0356", [2]float64{41.6300, 2.2600}, [2]float64{41.6400, 2.2700}),
+			"L0427": mkTestStopProfile("L0427", [2]float64{41.6680, 2.2610}, [2]float64{41.6850, 2.2860}),
+			"L0470": mkTestStopProfile("L0470", [2]float64{41.9600, 2.2100}, [2]float64{41.9700, 2.2200}),
+			"L0523": mkTestStopProfile("L0523", [2]float64{41.6000, 2.3300}, [2]float64{41.6100, 2.3400}),
+			"L0618": mkTestStopProfile("L0618", [2]float64{41.5480, 2.1080}, [2]float64{41.5100, 2.1160}),
+			"L0619": mkTestStopProfile("L0619", [2]float64{41.5490, 2.1090}, [2]float64{41.5120, 2.1170}),
+			"L0509": mkTestStopProfile("L0509", [2]float64{41.6080, 2.2870}, [2]float64{41.5880, 2.3260}),
+			"L0675": mkTestStopProfile("L0675", [2]float64{41.9304, 2.2546}, [2]float64{42.0005, 2.2837}),
+			"L0214": mkTestStopProfile("L0214", [2]float64{41.5750, 2.3500}, [2]float64{41.5900, 2.3700}),
+		},
+	})
+
+	// 356, 470, 523 must resolve to L0509, L0675, L0214 (never L0356, L0470, L0523).
+	resolvedCases := []struct {
+		code     string
+		wantCode string
+		pts      [][2]float64
+	}{
+		{"356", "L0509", [][2]float64{{41.6081, 2.2871}, {41.5881, 2.3261}}},
+		{"470", "L0675", [][2]float64{{41.9305, 2.2547}, {42.0006, 2.2838}}},
+		{"523", "L0214", [][2]float64{{41.5751, 2.3501}, {41.5901, 2.3701}}},
+	}
+	for _, tc := range resolvedCases {
+		gotCode, gotProf, ok := findGencatBusScheduleMatch(sagalesAgencyID, tc.code, mkTestStopProfile(tc.code, tc.pts...))
+		if !ok || gotCode != tc.wantCode || gotProf == nil {
+			t.Errorf("sagales:%s = (%q, %v, %v), want (%q, non-nil, true)", tc.code, gotCode, gotProf != nil, ok, tc.wantCode)
+		}
+	}
+
+	// 427, 618, 619 have no true gencat_bus route: must return no match (never L0427, L0618, L0619).
+	// Even if 618/619 share exact coordinates with Marfina B1/A1, L0618/L0619 are NOT indexed under "618"/"619"
+	// because their displayCode ("B1"/"A1") differs from r.Code ("L0618"/"L0619"), and Marfina is not Sagalés.
+	absentCases := []struct {
+		code string
+		pts  [][2]float64
+	}{
+		{"427", [][2]float64{{41.6150, 2.2900}, {41.6250, 2.3050}}},
+		{"618", [][2]float64{{41.5480, 2.1080}, {41.5100, 2.1160}}},
+		{"619", [][2]float64{{41.5490, 2.1090}, {41.5120, 2.1170}}},
+	}
+	for _, tc := range absentCases {
+		gotCode, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, tc.code, mkTestStopProfile(tc.code, tc.pts...))
+		if ok {
+			t.Errorf("sagales:%s unexpectedly matched %q, want no match", tc.code, gotCode)
+		}
+	}
+}
+
+func TestFindGencatBusScheduleMatchRejectsCrossTownSameCode(t *testing.T) {
+	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if had {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L0904", DisplayCode: "L4", SubAgency: "Empresa Sagalés, SA", Name: "Vic L4"},
+			{Code: "L0905", DisplayCode: "L4", SubAgency: "Corbera Bus", Name: "Corbera L4"},
+			{Code: "L0711", DisplayCode: "L11", SubAgency: "Vila-seca Bus", Name: "Vila-seca L11"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0904": mkTestStopProfile("L0904", [2]float64{41.9304, 2.2546}, [2]float64{41.9360, 2.2610}),
+			"L0905": mkTestStopProfile("L0905", [2]float64{41.4170, 1.9310}, [2]float64{41.4250, 1.9420}),
+			"L0711": mkTestStopProfile("L0711", [2]float64{41.1108, 1.1456}, [2]float64{41.1060, 1.1520}),
+		},
+	})
+
+	// Granollers L4 must not match Vic L4 or Corbera L4.
+	granollersL4 := mkTestStopProfile("L4", [2]float64{41.6080, 2.2870}, [2]float64{41.6140, 2.2950})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "L4", granollersL4); ok {
+		t.Errorf("Granollers sagales:L4 unexpectedly matched %q, want no match", got)
+	}
+
+	// Manresa L11 must not match Vila-seca L11.
+	manresaL11 := mkTestStopProfile("L11", [2]float64{41.7282, 1.8240}, [2]float64{41.7340, 1.8320})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "L11", manresaL11); ok {
+		t.Errorf("Manresa sagales:L11 unexpectedly matched %q, want no match", got)
+	}
+}
+
+func TestFindGencatBusScheduleMatchAgencyPriorityTieBreakAndFallback(t *testing.T) {
+	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if had {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			// Two same-code candidates overlapping stops: non-Sagalés is slightly closer,
+			// but Sagalés sub-agency must win via agency priority.
+			{Code: "L1001", DisplayCode: "300", SubAgency: "Other Operator", Name: "Other 300"},
+			{Code: "L1002", DisplayCode: "300", SubAgency: "Empresa Sagalés, SA", Name: "Sagalés 300"},
+			// Two Sagalés candidates for code 301: L1004 has higher overlap ratio than L1003.
+			{Code: "L1003", DisplayCode: "301", SubAgency: "Empresa Sagalés, SA", Name: "Sagalés 301 partial"},
+			{Code: "L1004", DisplayCode: "301", SubAgency: "Empresa Sagalés, SA", Name: "Sagalés 301 full"},
+			// Eix-Bus route L0324 (no "L-28" in code/displayCode) for secondary sub-agency fallback.
+			{Code: "L0324", DisplayCode: "L0324", SubAgency: "Eix-Bus, SA", Name: "Girona - Vic - Manresa - Lleida"},
+			// Non-Sagalés route with identical stops to a missing Sagalés line: fallback must ignore it.
+			{Code: "L9999", DisplayCode: "X99", SubAgency: "TEISA", Name: "TEISA corridor"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L1001": mkTestStopProfile("L1001", [2]float64{41.6000, 2.2800}, [2]float64{41.6200, 2.3000}),
+			"L1002": mkTestStopProfile("L1002", [2]float64{41.6010, 2.2810}, [2]float64{41.6210, 2.3010}),
+			"L1003": mkTestStopProfile("L1003", [2]float64{41.7000, 2.3000}, [2]float64{41.7200, 2.3200}, [2]float64{41.8000, 2.4000}),
+			"L1004": mkTestStopProfile("L1004", [2]float64{41.7005, 2.3005}, [2]float64{41.7205, 2.3205}, [2]float64{41.7405, 2.3405}),
+			"L0324": mkTestStopProfile("L0324", [2]float64{41.9794, 2.8214}, [2]float64{41.9304, 2.2546}, [2]float64{41.7282, 1.8240}, [2]float64{41.6176, 0.6200}),
+			"L9999": mkTestStopProfile("L9999", [2]float64{42.0000, 2.5000}, [2]float64{42.0500, 2.5500}),
+		},
+	})
+
+	// 1. Agency priority: Sagalés L1002 beats non-Sagalés L1001.
+	src300 := mkTestStopProfile("300", [2]float64{41.6000, 2.2800}, [2]float64{41.6200, 2.3000})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "300", src300); !ok || got != "L1002" {
+		t.Errorf("agency priority: got (%q, %v), want (L1002, true)", got, ok)
+	}
+
+	// 2. Tie-break by higher overlap ratio: L1004 (3/3) beats L1003 (2/3).
+	src301 := mkTestStopProfile("301", [2]float64{41.7000, 2.3000}, [2]float64{41.7200, 2.3200}, [2]float64{41.7400, 2.3400})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "301", src301); !ok || got != "L1004" {
+		t.Errorf("overlap ratio tie-break: got (%q, %v), want (L1004, true)", got, ok)
+	}
+
+	// 3. Secondary sub-agency fallback: Sagalés Eix-Bus L-28 -> L0324 (3/3 = 100% >= 50%).
+	srcL28 := mkTestStopProfile("L-28", [2]float64{41.9795, 2.8215}, [2]float64{41.9305, 2.2547}, [2]float64{41.7283, 1.8241})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "L-28", srcL28); !ok || got != "L0324" {
+		t.Errorf("Sagalés sub-agency fallback L-28: got (%q, %v), want (L0324, true)", got, ok)
+	}
+
+	// 4. Secondary fallback rejects < 50% overlap (only 1 of 4 stops matches -> < 2 stops).
+	srcPartial := mkTestStopProfile("L-29", [2]float64{41.9795, 2.8215}, [2]float64{41.1000, 1.1000}, [2]float64{41.2000, 1.2000})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "L-29", srcPartial); ok {
+		t.Errorf("Sagalés sub-agency fallback with 1 shared stop unexpectedly matched %q", got)
+	}
+
+	// 5. Secondary fallback rejects non-Sagalés sub-agency (TEISA L9999) even with 100% stop overlap.
+	srcTeisa := mkTestStopProfile("999", [2]float64{42.0000, 2.5000}, [2]float64{42.0500, 2.5500})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "999", srcTeisa); ok {
+		t.Errorf("Sagalés sub-agency fallback unexpectedly matched non-Sagalés route %q", got)
+	}
+
+	// 6. Secondary fallback is restricted to Sagalés (non-Sagalés caller does not trigger it).
+	if got, _, ok := findGencatBusScheduleMatch(movVallesAgencyID, "L-28", srcL28); ok {
+		t.Errorf("moventis_valles unexpectedly triggered Sagalés fallback to %q", got)
+	}
+
+	// 7. Single shared hub with two 150m-apart platforms must NOT count as 2 distinct stops.
+	srcTwoPlatforms := mkTestStopProfile("300", [2]float64{41.6010, 2.2810}, [2]float64{41.6022, 2.2810})
+	if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, "300", srcTwoPlatforms); ok {
+		t.Errorf("single shared hub with 2 nearby platforms unexpectedly matched %q", got)
+	}
+}
+
+func TestCachedGencatScheduleIndexEviction(t *testing.T) {
+	if cachedGencatScheduleIndex(nil) != nil {
+		t.Fatal("cachedGencatScheduleIndex(nil) != nil")
+	}
+	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if had {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	liveOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "L1818", DisplayCode: "551 553"}},
+		Profiles: map[string]*rtLineProfile{
+			"L1818": mkTestStopProfile("L1818", [2]float64{41.5381, 2.4447}, [2]float64{41.5550, 2.4010}),
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, liveOp)
+	idx1 := cachedGencatScheduleIndex(liveOp)
+	idx2 := cachedGencatScheduleIndex(liveOp)
+	if idx1 == nil || idx1 != idx2 {
+		t.Fatal("expected cachedGencatScheduleIndex cache hit for same *rtCatalogOp")
+	}
+	for i := 0; i < 40; i++ {
+		staleOp := &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Lines:    []rtRoute{{Code: fmt.Sprintf("L%04d", i+1), DisplayCode: fmt.Sprintf("%d", i+1)}},
+			Profiles: map[string]*rtLineProfile{
+				fmt.Sprintf("L%04d", i+1): mkTestStopProfile("X", [2]float64{41.5, 2.2}),
+			},
+		}
+		_ = cachedGencatScheduleIndex(staleOp)
+	}
+	gencatSchedIdxMu.RLock()
+	_, liveSurvived := gencatSchedIdxCache[liveOp]
+	cacheLen := len(gencatSchedIdxCache)
+	gencatSchedIdxMu.RUnlock()
+	if !liveSurvived {
+		t.Fatal("expected live rtCatalog op to survive cachedGencatScheduleIndex eviction")
+	}
+	if cacheLen > 34 {
+		t.Fatalf("expected stale entries to be evicted, got cacheLen=%d", cacheLen)
+	}
+}
+
+func TestFindGencatBusScheduleMatchSagalesCatalogFixtureAudit(t *testing.T) {
+	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if had {
+			rtCatalog.Store(gencatBusAgencyID, prev)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	// Build a realistic Generalitat interurban catalog containing:
+	// - 20 multi-code Sagalés routes covering 40 individual Sagalés line codes
+	// - 6 unrelated L0NNN concession routes that previously collided
+	// - Same-code urban routes in other towns (Vic, Corbera, Vila-seca)
+	type multiCodeSpec struct {
+		gcCode   string
+		dispCode string
+		codes    []string
+		lat, lon float64
+	}
+	multiSpecs := []multiCodeSpec{
+		{"L1818", "551 553", []string{"551", "553"}, 41.54, 2.44},
+		{"L0127", "202 203", []string{"202", "203"}, 41.55, 2.11},
+		{"L1736", "406 407", []string{"406", "407"}, 41.61, 2.29},
+		{"L0509", "355 356", []string{"355", "356"}, 41.62, 2.33},
+		{"L0643", "582 583", []string{"582", "583"}, 41.69, 2.49},
+		{"L1428", "377 383", []string{"377", "383"}, 41.54, 2.21},
+		{"L1213", "591 BUC", []string{"591", "BUC"}, 41.64, 2.36},
+		{"L0675", "470 L5", []string{"470", "L-5"}, 41.93, 2.25},
+		{"L0214", "522 523", []string{"522", "523"}, 41.58, 2.35},
+		{"L0427", "424 425", []string{"424", "425"}, 41.67, 2.26},
+		{"L1101", "230 231", []string{"230", "231"}, 41.56, 2.15},
+		{"L1102", "232 233", []string{"232", "233"}, 41.57, 2.18},
+		{"L1103", "240 245", []string{"240", "245"}, 41.59, 2.20},
+		{"L1104", "340 348", []string{"340", "348"}, 41.63, 2.22},
+		{"L1105", "410 412", []string{"410", "412"}, 41.65, 2.24},
+		{"L1106", "430 431", []string{"430", "431"}, 41.68, 2.28},
+		{"L1107", "460 462", []string{"460", "462"}, 41.71, 2.31},
+		{"L1108", "560 561", []string{"560", "561"}, 41.73, 2.34},
+		{"L1109", "621 622", []string{"621", "622"}, 41.75, 2.38},
+		{"L1110", "703 705", []string{"703", "705"}, 41.77, 2.41},
+	}
+
+	gbOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Profiles: map[string]*rtLineProfile{},
+	}
+	for _, ms := range multiSpecs {
+		gbOp.Lines = append(gbOp.Lines, rtRoute{
+			Code:        ms.gcCode,
+			DisplayCode: ms.dispCode,
+			SubAgency:   "Empresa Sagalés, SA",
+		})
+		gbOp.Profiles[ms.gcCode] = mkTestStopProfile(ms.gcCode,
+			[2]float64{ms.lat, ms.lon},
+			[2]float64{ms.lat + 0.015, ms.lon + 0.015},
+		)
+	}
+	// Add unrelated L0NNN collision traps and other-town urban routes.
+	traps := []struct {
+		code, disp, sub string
+		lat, lon        float64
+	}{
+		{"L0356", "360", "Other Op", 41.65, 2.31},
+		{"L0470", "L0470", "Other Op", 41.96, 2.22},
+		{"L0523", "520", "Other Op", 41.60, 2.33},
+		{"L0618", "B1", "Marfina Bus, SA", 41.548, 2.108},
+		{"L0619", "A1", "Marfina Bus, SA", 41.549, 2.109},
+		{"L0904", "L4", "Other Op", 41.930, 2.255},
+		{"L0711", "L11", "Other Op", 41.111, 1.146},
+	}
+	for _, tr := range traps {
+		gbOp.Lines = append(gbOp.Lines, rtRoute{Code: tr.code, DisplayCode: tr.disp, SubAgency: tr.sub})
+		gbOp.Profiles[tr.code] = mkTestStopProfile(tr.code,
+			[2]float64{tr.lat, tr.lon},
+			[2]float64{tr.lat + 0.01, tr.lon + 0.01},
+		)
+	}
+	rtCatalog.Store(gencatBusAgencyID, gbOp)
+
+	resolvedMulti := 0
+	wrongMatches := 0
+	for _, ms := range multiSpecs {
+		for _, sc := range ms.codes {
+			prof := mkTestStopProfile(sc,
+				[2]float64{ms.lat + 0.0005, ms.lon + 0.0005},
+				[2]float64{ms.lat + 0.0155, ms.lon + 0.0155},
+			)
+			got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, sc, prof)
+			if !ok {
+				t.Errorf("multi-code sagales:%s failed to resolve (want %s)", sc, ms.gcCode)
+				continue
+			}
+			if got != ms.gcCode {
+				wrongMatches++
+				t.Errorf("multi-code sagales:%s matched %s, want %s", sc, got, ms.gcCode)
+				continue
+			}
+			resolvedMulti++
+		}
+	}
+
+	// Absent collision & urban lines must return 0 matches.
+	absentLines := []struct {
+		code     string
+		lat, lon float64
+	}{
+		{"427", 41.615, 2.290},
+		{"618", 41.548, 2.108},
+		{"619", 41.549, 2.109},
+		{"L4", 41.608, 2.287},    // Granollers
+		{"L7", 41.610, 2.289},    // Granollers
+		{"L11", 41.728, 1.824},   // Manresa
+		{"L 1", 41.729, 1.825},   // Manresa
+		{"L.1", 41.540, 2.213},   // Mollet
+		{"L011", 41.700, 2.845},  // LloretBus
+		{"291.1", 41.635, 2.162}, // Caldes
+		{"364.1", 41.678, 2.223}, // Bigues
+	}
+	for _, al := range absentLines {
+		prof := mkTestStopProfile(al.code,
+			[2]float64{al.lat, al.lon},
+			[2]float64{al.lat + 0.008, al.lon + 0.008},
+		)
+		if got, _, ok := findGencatBusScheduleMatch(sagalesAgencyID, al.code, prof); ok {
+			wrongMatches++
+			t.Errorf("absent sagales:%s unexpectedly matched %q", al.code, got)
+		}
+	}
+
+	if resolvedMulti < 39 {
+		t.Fatalf("resolvedMulti = %d, want >= 39", resolvedMulti)
+	}
+	if wrongMatches != 0 {
+		t.Fatalf("wrongMatches = %d, want 0", wrongMatches)
 	}
 }

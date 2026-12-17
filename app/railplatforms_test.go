@@ -17,8 +17,13 @@ func TestUsualPlatforms(t *testing.T) {
 	defer h.close()
 	now := nowMs() / 1000
 	rec := func(dir int, platform string, n int, seen int64) {
-		for i := 0; i < n; i++ {
-			h.recordRailPlatform(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79500", Line: "R1", Platform: platform, Dir: dir, Seen: seen})
+		if err := h.withTx(func() error {
+			for i := 0; i < n; i++ {
+				h.recordRailPlatformLocked(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79500", Line: "R1", Platform: platform, Dir: dir, Seen: seen})
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	rec(0, "1", 6, now) // direction 0: 6 of 7 on platform 1
@@ -26,14 +31,24 @@ func TestUsualPlatforms(t *testing.T) {
 	rec(1, "2", 3, now) // direction 1: 3 vs 3, no clear majority
 	rec(1, "3", 3, now)
 	rec(-1, "4", 4, now) // unknown direction: too few
-	h.recordRailPlatform(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79501", Line: "R1", Platform: "5", Dir: 0, Seen: now - 40*86400})
+	if err := h.withTx(func() error {
+		h.recordRailPlatformLocked(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79501", Line: "R1", Platform: "5", Dir: 0, Seen: now - 40*86400})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	got := h.usualPlatforms("renfe_rodalies", "79500", "R1")
 	if len(got) != 1 || got["0"] != "1" {
 		t.Errorf("usual: %v", got)
 	}
-	for i := 0; i < 9; i++ { // old station row refreshed only by stale sightings
-		h.recordRailPlatform(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79501", Line: "R1", Platform: "5", Dir: 0, Seen: now - 40*86400})
+	if err := h.withTx(func() error {
+		for i := 0; i < 9; i++ { // old station row refreshed only by stale sightings
+			h.recordRailPlatformLocked(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79501", Line: "R1", Platform: "5", Dir: 0, Seen: now - 40*86400})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if got := h.usualPlatforms("renfe_rodalies", "79501", "R1"); len(got) != 0 {
 		t.Errorf("stale counted: %v", got)

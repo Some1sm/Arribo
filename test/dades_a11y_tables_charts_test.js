@@ -646,4 +646,43 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ok('all 17 scrollable table wrappers use shared focusable region helper, invoke initObservatoriTableScrolls, and define :focus-visible --focus-ring');
 }
 
+// 12. Shared drilldown metric cells and table scroll hint helpers
+{
+  const { ObservatoriApp } = loadObservatori();
+  const app = Object.create(ObservatoriApp.prototype);
+
+  // 12a. _renderDrilldownMetricCells: low-sample '*', severity colors, avgFontWeight, and null severeLatePct fallback
+  const lowSample = app._renderDrilldownMetricCells(
+    { sampleCount: 3, avgDelay: 5.4, maxDelay: 9.2, severeLatePct: null },
+    { avgFontWeight: '800' }
+  );
+  assert.ok(lowSample.includes('<td>3 *</td>'), 'low sample count (1-4) appends * marker');
+  assert.ok(lowSample.includes('style="font-weight:800; color:var(--accent-danger);"'), 'avgDelay >= 5 uses --accent-danger and custom font-weight');
+  assert.ok(lowSample.includes('<td>—</td>'), 'null severeLatePct falls back to em-dash');
+
+  const warnSample = app._renderDrilldownMetricCells(
+    { sampleCount: 5, avgDelay: 3.1, maxDelay: 6.0, severeLatePct: 20 },
+    { avgFontWeight: '700' }
+  );
+  assert.ok(warnSample.includes('<td>5</td>'), 'sampleCount >= 5 omits * marker');
+  assert.ok(warnSample.includes('style="font-weight:700; color:var(--accent-warning);"'), '3 <= avgDelay < 5 uses --accent-warning and font-weight 700');
+  assert.ok(warnSample.includes('<td>20%</td>'), 'numeric severeLatePct renders percentage');
+
+  const normalSample = app._renderDrilldownMetricCells(
+    { sampleCount: 0, avgDelay: 0.5, maxDelay: 1.0, severeLatePct: 0 }
+  );
+  assert.ok(normalSample.includes('<td>0</td>'), 'sampleCount === 0 omits * marker');
+  assert.ok(normalSample.includes('style="font-weight:600; color:var(--text-primary);"'), 'avgDelay < 3 uses --text-primary and default font-weight 600');
+  assert.ok(normalSample.includes('<td>0%</td>'), 'zero severeLatePct renders 0% rather than em-dash');
+
+  // 12b. renderTableScrollHint: aria-hidden markup and single source of truth across the 3 ranking tables
+  const hintHtml = app.renderTableScrollHint();
+  assert.ok(hintHtml.includes('<div class="observatori-table-scroll-hint" aria-hidden="true">'), 'renderTableScrollHint emits aria-hidden scroll hint container');
+  assert.ok(hintHtml.includes('<span class="scroll-hint-icon">↔</span>'), 'scroll hint includes icon');
+  assert.ok(hintHtml.includes('<span class="scroll-hint-chevron">›</span>'), 'scroll hint includes chevron');
+  assert.equal((obsSrc.match(/this\.renderTableScrollHint\(\)/g) || []).length, 3, 'all 3 ranking tables use renderTableScrollHint()');
+  assert.equal((obsSrc.match(/class="observatori-table-scroll-hint"/g) || []).length, 1, 'scroll hint markup is defined once in renderTableScrollHint()');
+  ok('_renderDrilldownMetricCells and renderTableScrollHint preserve formatting, fallbacks, and single-source markup');
+}
+
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');

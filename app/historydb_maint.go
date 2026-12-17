@@ -359,12 +359,6 @@ func (h *HistoryDB) checkpointPassiveLocked() bool {
 	return true
 }
 
-func (h *HistoryDB) checkpointTruncate() bool {
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	return h.checkpointTruncateLocked()
-}
-
 func (h *HistoryDB) checkpointTruncateLocked() bool {
 	if h.conn == nil {
 		return false
@@ -378,6 +372,11 @@ func (h *HistoryDB) checkpointTruncateLocked() bool {
 }
 
 func (h *HistoryDB) closeDBLocked() {
+	h.csvSnapMu.Lock()
+	h.csvSnaps = nil
+	h.csvSnapFlights = nil
+	h.readerSnaps = nil
+	h.csvSnapMu.Unlock()
 	if h.readDB != nil {
 		if err := h.readDB.Close(); err != nil {
 			log.Printf("[HistoryDB] close readDB error: %s", err.Error())

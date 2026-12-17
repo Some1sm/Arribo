@@ -103,16 +103,6 @@ func (d *IngestionDaemon) writeRailPlatforms() {
 	}
 }
 
-// recordRailPlatform counts one announcement.
-func (h *HistoryDB) recordRailPlatform(s railPlatformSighting) {
-	if !h.ensureOpen() {
-		return
-	}
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	h.recordRailPlatformLocked(s)
-}
-
 func (h *HistoryDB) recordRailPlatformLocked(s railPlatformSighting) {
 	if h.conn == nil {
 		return

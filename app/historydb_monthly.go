@@ -435,36 +435,60 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any
 		return O("csv", delayLogsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
-		rdr, err := h.acquireReader()
-		if err != nil {
-			return nil, err
-		}
-		defer rdr.close()
-		now := float64(nowMs())
-		cutoff := now - jsNumber(hoursBack)*3600*1000
+		var rdr *dbReader
+		var err error
+		var cutoff, until, total float64
 		serviceSQL := ""
+		whereBounds := "timestamp >= ?"
+		queryArgsPrefix := []any{}
 		if !rawMode {
-			sf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}})
+			snap, tbl, snapRdr, alreadyApplied, err := h.getCsvFilterSnapshot(jsNumber(hoursBack), "logs")
 			if err != nil {
 				return nil, err
 			}
-			serviceSQL = sf.logs
-		}
-		c, err := rdr.get(`
+			if snapRdr != nil {
+				rdr = snapRdr
+			} else {
+				rdr, err = h.acquireReader()
+				if err != nil {
+					return nil, err
+				}
+			}
+			defer rdr.close()
+			serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, "logs", alreadyApplied)
+			if err != nil {
+				return nil, err
+			}
+			cutoff = snap.cutoff
+			until = snap.until
+			total = tbl.total
+			whereBounds = "timestamp >= ? AND timestamp <= ?"
+			queryArgsPrefix = []any{cutoff, until}
+		} else {
+			rdr, err = h.acquireReader()
+			if err != nil {
+				return nil, err
+			}
+			defer rdr.close()
+			now := float64(nowMs())
+			cutoff = now - jsNumber(hoursBack)*3600*1000
+			c, err := rdr.get(`
         SELECT COUNT(*) as total
         FROM delay_logs
-        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+serviceSQL+`
+        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+`
       `, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		total := 0.0
-		if c != nil {
-			total = jsNumber(or(c.Get("total"), 0.0))
+			if err != nil {
+				return nil, err
+			}
+			if c != nil {
+				total = jsNumber(or(c.Get("total"), 0.0))
+			}
+			queryArgsPrefix = []any{cutoff}
 		}
 		totalPages := math.Max(1, math.Ceil(total/limit))
 		var b strings.Builder
 		b.WriteString(delayLogsCsvHeader)
+		queryArgs := append(queryArgsPrefix, limit, offset)
 		err = rdr.each(`
         SELECT
           madrid_datetime(timestamp) as formatted_date,
@@ -479,10 +503,10 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any
           times_source,
           is_realtime
         FROM delay_logs
-        WHERE timestamp >= ? AND delay_mins > -15`+mataroScopeSQL+serviceSQL+`
+        WHERE `+whereBounds+` AND delay_mins > -15`+mataroScopeSQL+serviceSQL+`
         ORDER BY timestamp DESC
         LIMIT ? OFFSET ?
-      `, []any{cutoff, limit, offset}, func(_ []string, vals []any) bool {
+      `, queryArgs, func(_ []string, vals []any) bool {
 			b.WriteString(`"` + jsString(vals[0]) + `","` + csvClean(vals[1]) + `","` + jsString(vals[2]) +
 				`","` + csvClean(vals[3]) + `","` + csvClean(vals[4]) + `","` + csvClean(vals[5]) + `",` +
 				jsString(vals[6]) + `,"` + jsString(or(vals[7], "")) + `","` + jsString(or(vals[8], "")) +
@@ -511,36 +535,60 @@ func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any, raw ...an
 		return O("csv", stopVisitsCsvHeader, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
-		rdr, err := h.acquireReader()
-		if err != nil {
-			return nil, err
-		}
-		defer rdr.close()
-		now := float64(nowMs())
-		cutoff := now - jsNumber(hoursBack)*3600*1000
+		var rdr *dbReader
+		var err error
+		var cutoff, until, total float64
 		serviceSQL := ""
+		whereBounds := "last_ts >= ?"
+		queryArgsPrefix := []any{}
 		if !rawMode {
-			sf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"visits"}})
+			snap, tbl, snapRdr, alreadyApplied, err := h.getCsvFilterSnapshot(jsNumber(hoursBack), "visits")
 			if err != nil {
 				return nil, err
 			}
-			serviceSQL = sf.visits
-		}
-		c, err := rdr.get(`
+			if snapRdr != nil {
+				rdr = snapRdr
+			} else {
+				rdr, err = h.acquireReader()
+				if err != nil {
+					return nil, err
+				}
+			}
+			defer rdr.close()
+			serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, "visits", alreadyApplied)
+			if err != nil {
+				return nil, err
+			}
+			cutoff = snap.cutoff
+			until = snap.until
+			total = tbl.total
+			whereBounds = "last_ts >= ? AND last_ts <= ?"
+			queryArgsPrefix = []any{cutoff, until}
+		} else {
+			rdr, err = h.acquireReader()
+			if err != nil {
+				return nil, err
+			}
+			defer rdr.close()
+			now := float64(nowMs())
+			cutoff = now - jsNumber(hoursBack)*3600*1000
+			c, err := rdr.get(`
         SELECT COUNT(*) as total
         FROM stop_visits
-        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+serviceSQL+`
+        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+`
       `, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		total := 0.0
-		if c != nil {
-			total = jsNumber(or(c.Get("total"), 0.0))
+			if err != nil {
+				return nil, err
+			}
+			if c != nil {
+				total = jsNumber(or(c.Get("total"), 0.0))
+			}
+			queryArgsPrefix = []any{cutoff}
 		}
 		totalPages := math.Max(1, math.Ceil(total/limit))
 		var b strings.Builder
 		b.WriteString(stopVisitsCsvHeader)
+		queryArgs := append(queryArgsPrefix, limit, offset)
 		err = rdr.each(`
         SELECT
           madrid_datetime(last_ts) as formatted_date,
@@ -559,10 +607,10 @@ func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any, raw ...an
           is_realtime,
           source
         FROM stop_visits
-        WHERE last_ts >= ? AND `+validDelaySQL+mataroVisitsScopeSQL+serviceSQL+`
+        WHERE `+whereBounds+` AND `+validDelaySQL+mataroVisitsScopeSQL+serviceSQL+`
         ORDER BY last_ts DESC
         LIMIT ? OFFSET ?
-      `, []any{cutoff, limit, offset}, func(_ []string, vals []any) bool {
+      `, queryArgs, func(_ []string, vals []any) bool {
 			var measured any = ""
 			if vals[7] == "operator_trip" && !isNullish(vals[6]) {
 				measured = vals[6]

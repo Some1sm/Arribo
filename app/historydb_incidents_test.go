@@ -36,7 +36,7 @@ func TestAnomalyIndexParity(t *testing.T) {
 	for _, vid := range []any{"2675", "2676", "9999", "", nil} {
 		for _, lc := range []any{"L1", "l1", "L2", "L8"} {
 			for _, ts := range []any{500.0, 1000.0, 1500.0, 1900.0, 2000.0, 2100.0, 3500.0, 4000.0, 5000.0, 6000.0, 7000.0, math.NaN()} {
-				want := relinkCovering(relinks, vid, lc, ts)
+				want := coveringFind(relinks, vid, lc, ts, "staleFromTs", "staleToTs")
 				got := rIdx.covering(vid, lc, ts)
 				if got != want {
 					t.Fatalf("covering(%v, %v, %v) = %v, want %v", vid, lc, ts, got, want)
@@ -626,7 +626,12 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	//   L1: 2670 (2 rows -> 1 ep), ""@Pl.Tereses (1 row -> 1 ep), 2671 (3 rows -> 2 eps) => 6 rows, 4 eps
 	//   L2: 2670 (1 row -> 1 ep), ""@Pl.Tereses (1 row -> 1 ep) => 2 rows, 2 eps
 	//   ALL: 8 rows, 2 without vehicleId, 6 distinctEpisodes.
-	dqAll := h.delayDataQuality(1.0, "ALL", 5.0)
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+	dqAll := rdr.delayDataQuality(1.0, "ALL", 5.0)
 	if dqAll.Num("totalRawRows") != 8 {
 		t.Fatalf("ALL minDelay=5 totalRawRows = %v, want 8", dqAll.Num("totalRawRows"))
 	}
@@ -647,7 +652,7 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 		{"L1", 6, 4},
 		{"L2", 2, 2},
 	} {
-		dq := h.delayDataQuality(1.0, tc.line, 5.0)
+		dq := rdr.delayDataQuality(1.0, tc.line, 5.0)
 		insp := h.inspectDelayIncident(O("lineCode", tc.line, "at", base+10*min, "windowMins", 60.0, "minDelay", 5.0))
 		inspDQ := asObj(insp.Get("dataQuality"))
 		if dq.Num("totalRawRows") != tc.wantRows || inspDQ.Num("totalRawRowsReturned") != tc.wantRows {
@@ -661,7 +666,7 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	}
 
 	// Higher minDelay=7 excludes the delay=6 rows (leaving only 2670 on L1 [2 rows, 1 ep] and L2 [1 row, 1 ep]).
-	dqHigh := h.delayDataQuality(1.0, "ALL", 7.0)
+	dqHigh := rdr.delayDataQuality(1.0, "ALL", 7.0)
 	inspHigh := h.inspectDelayIncident(O("lineCode", "ALL", "at", base+10*min, "windowMins", 60.0, "minDelay", 7.0))
 	inspHighDQ := asObj(inspHigh.Get("dataQuality"))
 	if dqHigh.Num("totalRawRows") != 3 || inspHighDQ.Num("totalRawRowsReturned") != 3 {
@@ -674,7 +679,7 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	}
 
 	// Verify minDelay clamping: minDelay <= 0 clamps to 1 (excludes sentinels -15 and -25, includes 2.0 and 4.9).
-	dqClamped := h.delayDataQuality(1.0, "ALL", -30.0)
+	dqClamped := rdr.delayDataQuality(1.0, "ALL", -30.0)
 	inspClamped := h.inspectDelayIncident(O("lineCode", "ALL", "at", base+10*min, "windowMins", 60.0, "minDelay", -30.0))
 	inspClampedDQ := asObj(inspClamped.Get("dataQuality"))
 	if dqClamped.Num("totalRawRows") != 10 || inspClampedDQ.Num("totalRawRowsReturned") != 10 {
@@ -832,7 +837,7 @@ func BenchmarkAnomalyLookup_Linear(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = relinkCovering(list, "2609", "L1", float64((i%200)*10000+1000))
+		_ = coveringFind(list, "2609", "L1", float64((i%200)*10000+1000), "staleFromTs", "staleToTs")
 	}
 }
 
@@ -876,7 +881,12 @@ func BenchmarkBuildEdgeCases_PerCaseBaseline(b *testing.B) {
 	h.snapshotRetentionHours = 36
 	seedLargeIncidentFixture(b, h, 20, 80)
 	sc := lineScope{since: float64(nowMs()) - 168*3600*1000, until: float64(nowMs()), lineWhereSQL: " AND (line_code = ? OR line_code = ? OR line_id = ?)", lineParams: []any{"L1", "1", "1"}}
-	ph, err := h.findPhantomStretches(sc)
+	rBase, err := h.acquireReader()
+	if err != nil {
+		b.Fatal(err)
+	}
+	ph, err := rBase.findPhantomStretches(sc)
+	rBase.close()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -901,14 +911,19 @@ func BenchmarkBuildEdgeCases_Batched(b *testing.B) {
 	h.snapshotRetentionHours = 36
 	seedLargeIncidentFixture(b, h, 20, 80)
 	sc := lineScope{since: float64(nowMs()) - 168*3600*1000, until: float64(nowMs()), lineWhereSQL: " AND (line_code = ? OR line_code = ? OR line_id = ?)", lineParams: []any{"L1", "1", "1"}}
-	ph, err := h.findPhantomStretches(sc)
+	rBatch, err := h.acquireReader()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer rBatch.close()
+	ph, err := rBatch.findPhantomStretches(sc)
 	if err != nil {
 		b.Fatal(err)
 	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = h.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
+		_ = rBatch.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
 	}
 }
 
@@ -1288,7 +1303,12 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 		lineWhereSQL: mataroAgencySQL + " AND (line_code = ? OR line_code = ?)",
 		lineParams:   []any{"L1", "1"},
 	}
-	ph, err := h.findPhantomStretches(sc)
+	rdrPh, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	ph, err := rdrPh.findPhantomStretches(sc)
+	rdrPh.close()
 	if err != nil {
 		t.Fatalf("findPhantomStretches: %v", err)
 	}
@@ -1373,13 +1393,8 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 		t.Errorf("vehicle 2692 stopProgression len = %d, want 3", len(prog))
 	}
 
-	// Verify direct buildVehicleTrajectory also excludes -99 and -15 sentinel rows.
-	rdr, err := h.acquireReader()
-	if err != nil {
-		t.Fatalf("acquireReader: %v", err)
-	}
-	defer rdr.close()
-	traj, err := rdr.buildVehicleTrajectory(&incTrack{
+	// Verify buildVehicleTrajectoryFromRows directly produces signal_lost for the valid rows of 2690.
+	traj := buildVehicleTrajectoryFromRows(&incTrack{
 		vehicleID: "2690",
 		lineCode:  "L1",
 		direction: "0",
@@ -1387,15 +1402,15 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 		lastTs:    tVeh99 + 2*min,
 		lastStop:  stops0[3],
 		lastDelay: 13.0,
-	}, 5.0)
-	if err != nil {
-		t.Fatalf("buildVehicleTrajectory: %v", err)
-	}
+	}, 5.0, []trajRow{
+		{lineCode: "L1", stopName: stops0[2], delayMins: 12.0, direction: "0", timestamp: tVeh99, ts: tVeh99},
+		{lineCode: "L1", stopName: stops0[3], delayMins: 13.0, direction: "0", timestamp: tVeh99 + 2*min, ts: tVeh99 + 2*min},
+	}, scheduleStopIndex())
 	if er := jsString(traj.endReason); er != "signal_lost" {
-		t.Errorf("direct buildVehicleTrajectory endReason = %q, want signal_lost", er)
+		t.Errorf("direct buildVehicleTrajectoryFromRows endReason = %q, want signal_lost", er)
 	}
 	if len(traj.progression) != 2 {
-		t.Errorf("direct buildVehicleTrajectory progression len = %d, want 2", len(traj.progression))
+		t.Errorf("direct buildVehicleTrajectoryFromRows progression len = %d, want 2", len(traj.progression))
 	}
 
 	// Verify in-memory groupSamples / findTripRelinks excludes <= -15 sentinels
@@ -1418,6 +1433,137 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 	})
 	if len(grouped) != 1 || len(grouped[0].list) != 1 || grouped[0].list[0].Num("delayMins") != -14.9 {
 		t.Errorf("groupSamples boundary mismatch: got %d groups (want 1 sample with delay -14.9)", len(grouped))
+	}
+}
+
+func TestInspectDelayIncidentFiltersSentinelDelays(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	if len(stops0) < 7 {
+		t.Fatalf("expected >= 7 stops on L1 dir 0, got %d", len(stops0))
+	}
+
+	base := testDayBaseMs(1, 10)
+	const min = 60 * 1000.0
+
+	// Vehicle 2710: sustained delayed run (+8, +9, +10, +10) with preceding -99 and -15 sentinel rows.
+	tSustained := base
+	insertDelayRow(t, h, tSustained-6*min, "2710", "1", "L1", "0", stops0[0], -99)
+	insertDelayRow(t, h, tSustained-4*min, "2710", "1", "L1", "0", stops0[1], -15)
+	insertDelayRow(t, h, tSustained, "2710", "1", "L1", "0", stops0[2], 8)
+	insertDelayRow(t, h, tSustained+2*min, "2710", "1", "L1", "0", stops0[3], 9)
+	insertDelayRow(t, h, tSustained+4*min, "2710", "1", "L1", "0", stops0[4], 10)
+	insertDelayRow(t, h, tSustained+6*min, "2710", "1", "L1", "0", stops0[5], 10)
+
+	res := h.inspectDelayIncident(O(
+		"lineCode", "L1",
+		"vehicleId", "2710",
+		"stopName", stops0[4],
+		"at", tSustained+4*min,
+		"windowMins", 60.0,
+		"minDelay", 5.0,
+	))
+	if !truthy(res.Get("found")) {
+		t.Fatalf("expected inspectDelayIncident found=true, got %s", toJSON(res))
+	}
+	ep := asObj(res.Get("episode"))
+	run := asObj(ep.Get("run"))
+	if run == nil {
+		t.Fatalf("expected non-nil episode.run, got %s", toJSON(ep))
+	}
+	stops := listOf(run.Get("stops"))
+	if len(stops) != 4 {
+		t.Fatalf("vehicle 2710 run.stops len = %d, want 4 (sentinels -99/-15 must be excluded): %s", len(stops), toJSON(stops))
+	}
+	for _, raw := range stops {
+		if d := asObj(raw).Num("delayMins"); d <= validDelayMin {
+			t.Errorf("vehicle 2710 run.stops leaked sentinel delay %v", d)
+		}
+	}
+	summary := asObj(run.Get("summary"))
+	if got := summary.Str("pattern"); got != "sustained" {
+		t.Errorf("vehicle 2710 run.summary.pattern = %q, want sustained", got)
+	}
+	if got := summary.Num("stopCount"); got != 4 {
+		t.Errorf("vehicle 2710 run.summary.stopCount = %v, want 4", got)
+	}
+	if got := summary.Num("minDelay"); got != 8 {
+		t.Errorf("vehicle 2710 run.summary.minDelay = %v, want 8", got)
+	}
+	if origin := asObj(run.Get("origin")); origin != nil {
+		if origin.Get("onTime") != nil {
+			t.Errorf("vehicle 2710 origin.onTime = %s, want nil", toJSON(origin.Get("onTime")))
+		}
+		if evs := listOf(origin.Get("events")); len(evs) != 0 {
+			t.Errorf("vehicle 2710 origin.events len = %d, want 0: %s", len(evs), toJSON(evs))
+		}
+	}
+
+	// Vehicle 2711: valid early arrivals (-14.9, -2) must stay included while -99 and -15 are dropped.
+	tEarly := base + 60*min
+	insertDelayRow(t, h, tEarly-8*min, "2711", "1", "L1", "0", stops0[0], -99)
+	insertDelayRow(t, h, tEarly-6*min, "2711", "1", "L1", "0", stops0[1], -15)
+	insertDelayRow(t, h, tEarly-4*min, "2711", "1", "L1", "0", stops0[2], -14.9)
+	insertDelayRow(t, h, tEarly-2*min, "2711", "1", "L1", "0", stops0[3], -2)
+	insertDelayRow(t, h, tEarly, "2711", "1", "L1", "0", stops0[4], 8)
+	insertDelayRow(t, h, tEarly+2*min, "2711", "1", "L1", "0", stops0[5], 9)
+
+	resEarly := h.inspectDelayIncident(O(
+		"lineCode", "L1",
+		"vehicleId", "2711",
+		"stopName", stops0[4],
+		"at", tEarly,
+		"windowMins", 60.0,
+		"minDelay", 5.0,
+	))
+	if !truthy(resEarly.Get("found")) {
+		t.Fatalf("expected vehicle 2711 found=true, got %s", toJSON(resEarly))
+	}
+	earlyStops := listOf(asObj(asObj(resEarly.Get("episode")).Get("run")).Get("stops"))
+	if len(earlyStops) != 4 {
+		t.Fatalf("vehicle 2711 run.stops len = %d, want 4 (-14.9, -2, 8, 9): %s", len(earlyStops), toJSON(earlyStops))
+	}
+	wantEarlyDelays := []float64{-14.9, -2, 8, 9}
+	for i, want := range wantEarlyDelays {
+		if got := asObj(earlyStops[i]).Num("delayMins"); got != want {
+			t.Errorf("vehicle 2711 stops[%d].delayMins = %v, want %v", i, got, want)
+		}
+	}
+
+	// Vehicle 2712: only sentinel rows outside the clicked single-stop episode.
+	// Clicked episode must still return an accurate run without fabricated origin events.
+	tOnlySentinels := base + 120*min
+	insertDelayRow(t, h, tOnlySentinels-10*min, "2712", "1", "L1", "0", stops0[1], -99)
+	insertDelayRow(t, h, tOnlySentinels-5*min, "2712", "1", "L1", "0", stops0[2], -15)
+	insertDelayRow(t, h, tOnlySentinels, "2712", "1", "L1", "0", stops0[3], 9)
+	insertDelayRow(t, h, tOnlySentinels+5*min, "2712", "1", "L1", "0", stops0[4], -15)
+
+	resOnly := h.inspectDelayIncident(O(
+		"lineCode", "L1",
+		"vehicleId", "2712",
+		"stopName", stops0[3],
+		"at", tOnlySentinels,
+		"windowMins", 60.0,
+		"minDelay", 5.0,
+	))
+	if !truthy(resOnly.Get("found")) {
+		t.Fatalf("expected vehicle 2712 found=true, got %s", toJSON(resOnly))
+	}
+	onlyRun := asObj(asObj(resOnly.Get("episode")).Get("run"))
+	onlyStops := listOf(onlyRun.Get("stops"))
+	if len(onlyStops) != 1 || asObj(onlyStops[0]).Num("delayMins") != 9 {
+		t.Fatalf("vehicle 2712 run.stops = %s, want single stop with delayMins=9", toJSON(onlyStops))
+	}
+	if got := asObj(onlyRun.Get("summary")).Str("pattern"); got != "isolated" {
+		t.Errorf("vehicle 2712 run.summary.pattern = %q, want isolated", got)
+	}
+	if origin := asObj(onlyRun.Get("origin")); origin != nil {
+		if origin.Get("onTime") != nil {
+			t.Errorf("vehicle 2712 origin.onTime = %s, want nil", toJSON(origin.Get("onTime")))
+		}
+		if evs := listOf(origin.Get("events")); len(evs) != 0 {
+			t.Errorf("vehicle 2712 origin.events len = %d, want 0: %s", len(evs), toJSON(evs))
+		}
 	}
 }
 

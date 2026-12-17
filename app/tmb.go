@@ -36,7 +36,6 @@ import (
 const (
 	tmbAgencyID         = "tmb"
 	tmbBaseURL          = "https://api.tmb.cat/v1"
-	tmbMetroEvery       = 30 * time.Second
 	tmbMetroMaxAge      = 3 * time.Minute
 	tmbBusCacheTTL      = 20 * time.Second
 	tmbBusCacheMaxSize  = 512
@@ -46,6 +45,8 @@ const (
 	tmbBusMaxEtaSec     = 1200.0 // 20 min horizon for stop-prediction back-projection
 	tmbAttributionBase  = "Transports Metropolitans de Barcelona (TMB)"
 )
+
+var tmbMetroEvery = 30 * time.Second
 
 var tmbOperator = operatorInfo{
 	ID: tmbAgencyID, Name: "TMB Metro i Bus", ShortName: "TMB",

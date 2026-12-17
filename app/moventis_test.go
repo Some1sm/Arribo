@@ -8,9 +8,12 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1400,6 +1403,376 @@ func TestMovPollerRefreshStaticFetchRoutesAndRetryMissing(t *testing.T) {
 		})
 		if got := pFail.retryMissing(context.Background(), orig); got != orig {
 			t.Fatalf("failed retryMissing should return orig unchanged")
+		}
+	})
+}
+
+func TestStartMoventisPollerEnvGating(t *testing.T) {
+	prevLive := movLive.Load()
+	prevAlerts := movAlertsLive.Load()
+	prevHTTP := movHTTP
+	prevJitter := movGapJitterMaxMs
+	prevBMin, prevBMax := movBackoffMin, movBackoffMax
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movAlertsLive.Store(prevAlerts)
+		movHTTP = prevHTTP
+		movGapJitterMaxMs = prevJitter
+		movBackoffMin = prevBMin
+		movBackoffMax = prevBMax
+		rtCatalog.Delete(movAgencyID)
+	})
+
+	movLive.Store(nil)
+	movAlertsLive.Store(nil)
+	movGapJitterMaxMs = 0
+	movBackoffMin = 2 * time.Millisecond
+	movBackoffMax = 6 * time.Millisecond
+	movHTTP = &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.Contains(req.URL.Path, "/lines"):
+			return movResp(http.StatusOK, `[{"ID_LINEA":"53","COD_LINEA":"C-10","DESC_LINEA":"BCN - MATARÓ","COLOR":"#FF0000","TEXT_COLOR":"#FFFFFF"}]`, nil), nil
+		case strings.Contains(req.URL.Path, "/GetTrayectos/"):
+			return movResp(http.StatusOK, `[]`, nil), nil
+		case strings.Contains(req.URL.Path, "/GetTiemposParada/"):
+			return movResp(http.StatusOK, `[]`, nil), nil
+		default:
+			return movResp(http.StatusOK, `[]`, nil), nil
+		}
+	})}
+
+	t.Run("disabled_when_unset", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS", "")
+		stop := startMoventisPoller()
+		if movLive.Load() != nil {
+			stop()
+			t.Fatalf("expected movLive == nil when ARRIBO_MOVENTIS is unset")
+		}
+		stop()
+	})
+
+	t.Run("default_seven_lines", func(t *testing.T) {
+		t.Setenv("DATA_DIR", t.TempDir())
+		t.Setenv("ARRIBO_MOVENTIS", "1")
+		t.Setenv("ARRIBO_MOVENTIS_LINES", "")
+		t.Setenv("ARRIBO_MOVENTIS_MARESME", "")
+		stop := startMoventisPoller()
+		p := movLive.Load()
+		if p == nil {
+			t.Fatalf("expected movLive to be populated when ARRIBO_MOVENTIS=1")
+		}
+		if len(p.lineIDs) != len(movDefaultLines) || len(p.primary) != len(movDefaultLines) {
+			stop()
+			t.Fatalf("expected %d default/primary lines, got lineIDs=%d primary=%d", len(movDefaultLines), len(p.lineIDs), len(p.primary))
+		}
+		stop()
+		if movLive.Load() != nil {
+			t.Fatalf("expected stop() to clear movLive")
+		}
+	})
+
+	t.Run("maresme_extra_lines", func(t *testing.T) {
+		t.Setenv("DATA_DIR", t.TempDir())
+		t.Setenv("ARRIBO_MOVENTIS", "1")
+		t.Setenv("ARRIBO_MOVENTIS_LINES", "")
+		t.Setenv("ARRIBO_MOVENTIS_MARESME", "1")
+		stop := startMoventisPoller()
+		p := movLive.Load()
+		if p == nil {
+			t.Fatalf("expected movLive to be populated")
+		}
+		want := len(movDefaultLines) + len(movMaresmeExtraLines)
+		if len(p.lineIDs) != want || len(p.primary) != len(movDefaultLines) {
+			stop()
+			t.Fatalf("expected %d total lines (%d primary), got %d (%d primary)", want, len(movDefaultLines), len(p.lineIDs), len(p.primary))
+		}
+		stop()
+	})
+
+	t.Run("custom_lines_override", func(t *testing.T) {
+		t.Setenv("DATA_DIR", t.TempDir())
+		t.Setenv("ARRIBO_MOVENTIS", "1")
+		t.Setenv("ARRIBO_MOVENTIS_LINES", "53, 57, bad, -1, 47")
+		t.Setenv("ARRIBO_MOVENTIS_MARESME", "1")
+		stop := startMoventisPoller()
+		p := movLive.Load()
+		if p == nil {
+			t.Fatalf("expected movLive to be populated")
+		}
+		if len(p.lineIDs) != 3 || p.lineIDs[0] != 53 || p.lineIDs[1] != 57 || p.lineIDs[2] != 47 || p.primary != nil {
+			stop()
+			t.Fatalf("unexpected custom lines: lineIDs=%v primary=%v", p.lineIDs, p.primary)
+		}
+		stop()
+	})
+}
+
+func TestMovPollerRunOffline(t *testing.T) {
+	prevJitter := movGapJitterMaxMs
+	prevBMin, prevBMax := movBackoffMin, movBackoffMax
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	t.Cleanup(func() {
+		movGapJitterMaxMs = prevJitter
+		movBackoffMin = prevBMin
+		movBackoffMax = prevBMax
+		gcLoaded = prevGC
+		rtCatalog.Delete(movAgencyID)
+	})
+	movGapJitterMaxMs = 0
+	movBackoffMin = 2 * time.Millisecond
+	movBackoffMax = 6 * time.Millisecond
+	gcLoaded = nil
+
+	const trayectos53 = `[{
+		"numLinea": "53",
+		"trayectos": [{
+			"ID_TRAYECTO": "1",
+			"DESC_TRAYECTO": "BCN - MATARÓ",
+			"DESC_CORTA": "MATARÓ",
+			"PRINCIPAL": "S",
+			"SENTIDO": "I",
+			"PARADAS": [
+				{"ID_PARADA": "7100", "NOMBRE": "Pl. Tetuan", "POBLACION": "Barcelona", "LATITUD": "41.3948", "LONGITUD": "2.1757", "KM": "0.0"},
+				{"ID_PARADA": "7101", "NOMBRE": "Estació Mataró", "POBLACION": "Mataró", "LATITUD": "41.5345", "LONGITUD": "2.4446", "KM": "3.0"}
+			]
+		}]
+	}]`
+
+	t.Run("cache_hydration_refresh_throttle_429_and_recovery", func(t *testing.T) {
+		var linesCalls, stopCalls atomic.Int32
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/lines"):
+				n := linesCalls.Add(1)
+				switch n {
+				case 1:
+					// Placeholder answer -> errMovThrottled in refreshStatic
+					_, _ = w.Write([]byte(`[{"ID_LINEA":"A","COD_LINEA":"A","DESC_LINEA":"A"}]`))
+				case 2:
+					w.WriteHeader(http.StatusInternalServerError)
+				default:
+					_, _ = w.Write([]byte(`[{"ID_LINEA":"53","COD_LINEA":"C-10","DESC_LINEA":"BCN - MATARÓ","COLOR":"#FF0000","TEXT_COLOR":"#FFFFFF"}]`))
+				}
+			case strings.Contains(r.URL.Path, "/GetTrayectos/53/"):
+				_, _ = w.Write([]byte(trayectos53))
+			case strings.Contains(r.URL.Path, "/GetKMLs/"):
+				_, _ = w.Write([]byte(`<?xml version="1.0"?><kml><Document><Placemark><LineString><coordinates>2.1757,41.3948,0 2.4446,41.5345,0</coordinates></LineString></Placemark></Document></kml>`))
+			case strings.Contains(r.URL.Path, "/GetTiemposParada/"):
+				n := stopCalls.Add(1)
+				switch n {
+				case 1:
+					w.Header().Set("Retry-After", "1")
+					w.WriteHeader(http.StatusTooManyRequests)
+				case 2:
+					_, _ = w.Write([]byte(movTestPlaceholder))
+				case 3:
+					_, _ = w.Write([]byte(`not-valid-json`))
+				default:
+					_, _ = w.Write([]byte(movTestTwoBuses))
+					if n >= 5 {
+						cancel()
+					}
+				}
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		dir := t.TempDir()
+		p := &movPoller{
+			lineIDs: []int{53},
+			dir:     dir,
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			delays:  newMovDelayTracker(dir),
+			sched:   newMovSchedStore(dir),
+			preds:   map[[3]int]movPrediction{},
+			minGap:  time.Millisecond,
+		}
+		// Pre-populate stale cache so init hydrates it immediately, then cycle refreshes it.
+		p.saveCache(&movStatic{
+			FetchedAt: time.Now().Add(-2 * movStaticMaxAge),
+			Lines:     map[int]movLine{53: {ID: 53, Code: "C-10", Name: "Old"}},
+			Routes: map[int][]movRoute{
+				53: {{LineID: 53, Trayecto: 1, Dest: "Mataró", Stops: []movStop{
+					{ID: 7100, Name: "Pl. Tetuan", Lat: 41.3948, Lon: 2.1757, Km: 0},
+					{ID: 7101, Name: "Estació Mataró", Lat: 41.5345, Lon: 2.4446, Km: 3},
+				}}},
+			},
+		})
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.run(ctx)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("movPoller.run did not finish in time")
+		}
+
+		p.mu.Lock()
+		st := p.stats
+		predCount := len(p.preds)
+		p.mu.Unlock()
+		if st.Throttled < 2 || st.Errors < 2 || st.LastOK.IsZero() {
+			t.Fatalf("expected throttled>=2, errors>=2, and LastOK set; got %+v", st)
+		}
+		if predCount == 0 {
+			t.Fatalf("expected recorded live predictions after recovery, got 0")
+		}
+	})
+
+	t.Run("maresme_odd_even_skip_and_should_ask_hysteresis", func(t *testing.T) {
+		var mu sync.Mutex
+		hitsByStop := map[string]int{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/GetTiemposParada/ca/") {
+				parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/json/GetTiemposParada/ca/"), "/")
+				stopID := parts[0]
+				mu.Lock()
+				hitsByStop[stopID]++
+				total7100 := hitsByStop["7100"]
+				mu.Unlock()
+				if stopID == "7100" {
+					_, _ = w.Write([]byte(movTestTwoBuses))
+				} else {
+					_, _ = w.Write([]byte(`[]`))
+				}
+				if total7100 >= 3 {
+					cancel()
+				}
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[]`))
+		}))
+		defer srv.Close()
+
+		dir := t.TempDir()
+		p := &movPoller{
+			lineIDs: []int{53, 55},
+			primary: map[int]bool{53: true},
+			dir:     dir,
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			preds:   map[[3]int]movPrediction{},
+			minGap:  time.Millisecond,
+		}
+		p.saveCache(&movStatic{
+			FetchedAt: time.Now(),
+			Lines: map[int]movLine{
+				53: {ID: 53, Code: "C-10"},
+				55: {ID: 55, Code: "C-12"},
+			},
+			Routes: map[int][]movRoute{
+				53: {{LineID: 53, Trayecto: 1, Dest: "Mataró", Stops: []movStop{
+					{ID: 7100, Name: "Primary Stop", Lat: 41.54, Lon: 2.44, Km: 0},
+				}}},
+				55: {{LineID: 55, Trayecto: 2, Dest: "Argentona", Stops: []movStop{
+					{ID: 7200, Name: "Secondary Stop", Lat: 41.55, Lon: 2.41, Km: 0},
+				}}},
+			},
+		})
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.run(ctx)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("movPoller.run odd/even test timed out")
+		}
+
+		mu.Lock()
+		pHits, sHits := hitsByStop["7100"], hitsByStop["7200"]
+		mu.Unlock()
+		if pHits < 3 || sHits >= pHits {
+			t.Fatalf("expected primary stop 7100 polled more than secondary stop 7200 (odd-cycle skip): primary=%d secondary=%d", pHits, sHits)
+		}
+	})
+
+	t.Run("empty_samples_and_panic_recovery", func(t *testing.T) {
+		// 1. Empty samples -> sleeps movBackoffMax and exits cleanly on cancel.
+		dirEmpty := t.TempDir()
+		pEmpty := &movPoller{
+			lineIDs: []int{53},
+			dir:     dirEmpty,
+			baseURL: "http://127.0.0.1:1",
+			client: &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return movResp(http.StatusOK, `[]`, nil), nil
+			})},
+			guard:  newUpstreamBackoff(),
+			preds:  map[[3]int]movPrediction{},
+			minGap: time.Millisecond,
+		}
+		pEmpty.saveCache(&movStatic{
+			FetchedAt: time.Now(),
+			Lines:     map[int]movLine{53: {ID: 53, Code: "C-10"}},
+			Routes:    map[int][]movRoute{},
+		})
+		ctxEmpty, cancelEmpty := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancelEmpty()
+		pEmpty.run(ctxEmpty)
+
+		// 2. Panic inside GetTiemposParada transport is caught by recoverRun("Moventis:stop") and poller continues.
+		var calls atomic.Int32
+		ctxPanic, cancelPanic := context.WithCancel(context.Background())
+		defer cancelPanic()
+		dirPanic := t.TempDir()
+		pPanic := &movPoller{
+			lineIDs: []int{53},
+			dir:     dirPanic,
+			baseURL: "http://127.0.0.1:1",
+			client: &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				n := calls.Add(1)
+				if n == 1 {
+					panic("simulated transport panic")
+				}
+				cancelPanic()
+				return movResp(http.StatusOK, movTestTwoBuses, nil), nil
+			})},
+			guard:  newUpstreamBackoff(),
+			preds:  map[[3]int]movPrediction{},
+			minGap: time.Millisecond,
+		}
+		pPanic.saveCache(&movStatic{
+			FetchedAt: time.Now(),
+			Lines:     map[int]movLine{53: {ID: 53, Code: "C-10"}},
+			Routes: map[int][]movRoute{
+				53: {{LineID: 53, Trayecto: 1, Dest: "Mataró", Stops: []movStop{
+					{ID: 7100, Name: "Pl. Tetuan", Lat: 41.3948, Lon: 2.1757, Km: 0},
+				}}},
+			},
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			pPanic.run(ctxPanic)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			cancelPanic()
+			t.Fatal("movPoller.run panic recovery test timed out")
+		}
+		if calls.Load() < 2 {
+			t.Fatalf("expected poller to recover from panic and issue subsequent poll, got %d calls", calls.Load())
 		}
 	})
 }

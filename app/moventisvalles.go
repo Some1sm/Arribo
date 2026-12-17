@@ -120,6 +120,7 @@ var movLleidaInterurbanSeedLines = []movLine{
 var movLleidaInterurbanStatic atomic.Pointer[movStatic]
 
 type movEnrichedLineEntry struct {
+	agencyID  string
 	gencatOp  *rtCatalogOp
 	routesPtr *movRoute
 	routesLen int
@@ -158,7 +159,7 @@ func (c *movEnrichedProfileCache) reset() {
 	c.mu.Unlock()
 }
 
-func buildMovLineRouteAndProfile(seedID int, l movLine, routes []movRoute) (rtRoute, *rtLineProfile) {
+func buildMovLineRouteAndProfile(agencyID string, seedID int, l movLine, routes []movRoute) (rtRoute, *rtLineProfile) {
 	route := rtRoute{
 		RouteIDs:  []string{strconv.Itoa(seedID)},
 		Code:      l.Code,
@@ -192,15 +193,16 @@ func buildMovLineRouteAndProfile(seedID int, l movLine, routes []movRoute) (rtRo
 		}
 		prof.Directions = append(prof.Directions, d)
 	}
-	enrichMovProfileWithGencatGeometry(l.Code, prof)
+	enrichMovProfileWithGencatGeometryForAgency(agencyID, l.Code, prof)
 	return route, prof
 }
 
-func (c *movEnrichedProfileCache) getOrBuild(seedID int, l movLine, routes []movRoute, gencatOp *rtCatalogOp) (rtRoute, *rtLineProfile) {
+func (c *movEnrichedProfileCache) getOrBuild(agencyID string, seedID int, l movLine, routes []movRoute, gencatOp *rtCatalogOp) (rtRoute, *rtLineProfile) {
 	routesPtr := &routes[0]
 	routesLen := len(routes)
 	c.mu.Lock()
 	if e, ok := c.entries[seedID]; ok &&
+		e.agencyID == agencyID &&
 		e.gencatOp == gencatOp &&
 		e.routesPtr == routesPtr &&
 		e.routesLen == routesLen &&
@@ -210,10 +212,11 @@ func (c *movEnrichedProfileCache) getOrBuild(seedID int, l movLine, routes []mov
 	}
 	c.mu.Unlock()
 
-	route, prof := buildMovLineRouteAndProfile(seedID, l, routes)
+	route, prof := buildMovLineRouteAndProfile(agencyID, seedID, l, routes)
 	c.mu.Lock()
 	if currentGencatBusCatalog() == gencatOp {
 		c.entries[seedID] = movEnrichedLineEntry{
+			agencyID:  agencyID,
 			gencatOp:  gencatOp,
 			routesPtr: routesPtr,
 			routesLen: routesLen,
@@ -336,7 +339,7 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 				l.TextColor = fresh.TextColor
 			}
 		}
-		route, prof := movVallesProfileCache.getOrBuild(seed.ID, l, routes, gencatOp)
+		route, prof := movVallesProfileCache.getOrBuild(agencyID, seed.ID, l, routes, gencatOp)
 		op.Lines = append(op.Lines, route)
 		op.Profiles[l.Code] = prof
 	}
@@ -347,11 +350,15 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 // geometry on Moventis Vallès / Lleida interurban directions with the matching
 // Generalitat interurban GTFS road shape when available in rtCatalog.
 func enrichMovProfileWithGencatGeometry(code string, prof *rtLineProfile) {
+	enrichMovProfileWithGencatGeometryForAgency("", code, prof)
+}
+
+func enrichMovProfileWithGencatGeometryForAgency(agencyID, code string, prof *rtLineProfile) {
 	movVallesEnrichCalls.Add(1)
 	if prof == nil || len(prof.Directions) == 0 {
 		return
 	}
-	_, gbProf, ok := findGencatBusScheduleMatch(code, prof)
+	_, gbProf, ok := findGencatBusScheduleMatch(agencyID, code, prof)
 	if !ok || gbProf == nil || len(gbProf.Directions) == 0 {
 		return
 	}

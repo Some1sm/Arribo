@@ -42,10 +42,6 @@ func gtfsSameOrigin(a, b *url.URL) bool {
 	return sameOrigin(a, b)
 }
 
-func gtfsCheckRedirect(headers map[string]string) func(req *http.Request, via []*http.Request) error {
-	return safeCheckRedirectWithHeaders(headers)
-}
-
 // gtfsDir is where imported timetables live: ARRIBO_GTFS_DIR, else
 // <DATA_DIR>/gtfs (DATA_DIR defaults as for the history database).
 func gtfsDir() string {
@@ -69,12 +65,8 @@ func gtfsStale(path string, maxAge time.Duration) bool {
 	return err != nil || time.Since(fi.ModTime()) > maxAge
 }
 
-// downloadFile streams url into path (via path.tmp and a rename), at most
+// downloadFileHeaders streams url into path (via path.tmp and a rename), at most
 // gtfsMaxZipBytes. Errors never include the URL or headers.
-func downloadFile(ctx context.Context, url, path string) error {
-	return downloadFileHeaders(ctx, url, path, nil)
-}
-
 func downloadFileHeaders(ctx context.Context, url, path string, headers map[string]string) error {
 	ctx, cancel := context.WithTimeout(ctx, gtfsDownloadTime)
 	defer cancel()
@@ -142,11 +134,7 @@ func downloadFileHeaders(ctx context.Context, url, path string, headers map[stri
 	return os.Rename(tmp, path)
 }
 
-// refreshTimetable downloads and imports one operator's static GTFS.
-func refreshTimetable(ctx context.Context, src rtSource) error {
-	return refreshTimetableWithZip(ctx, src, "")
-}
-
+// refreshTimetableWithZip downloads and imports one operator's static GTFS.
 func refreshTimetableWithZip(ctx context.Context, src rtSource, sharedZip string) error {
 	if err := os.MkdirAll(gtfsDir(), 0o755); err != nil {
 		return err

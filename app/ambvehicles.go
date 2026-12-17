@@ -808,11 +808,6 @@ func ambResolveVeh(s *movStatic, id int, line movLine, v ambVeh, snapAt, now tim
 	}, true
 }
 
-// ambVehicleJSON builds one AMB bus in the shape movVehicleJSON uses.
-func ambVehicleJSON(s *movStatic, id int, line movLine, v ambVeh, snapAt, now time.Time) *Obj {
-	return ambVehicleJSONWithPreds(s, id, line, v, nil, snapAt, now)
-}
-
 // ambVehicleJSONWithPreds builds one AMB bus, optionally matching live Moventis
 // predictions and timetable schedules to report delayMins / delayStatus /
 // delayBadgeText alongside measured speed. When AMB reported the bus within
@@ -1372,29 +1367,6 @@ func ambBusCatalogCandidates() []operatorInfo {
 	return candidates
 }
 
-// ambBusCatalogEntries returns all loaded bus catalogs that AMB's live GPS
-// feed can match against, in priority order.
-func ambBusCatalogEntries() []ambCatalogEntry {
-	candidates := ambBusCatalogCandidates()
-	out := make([]ambCatalogEntry, 0, len(candidates))
-	for _, info := range candidates {
-		v, ok := rtCatalog.Load(info.ID)
-		if !ok {
-			continue
-		}
-		op, _ := v.(*rtCatalogOp)
-		if op == nil || len(op.Lines) == 0 {
-			continue
-		}
-		out = append(out, ambCatalogEntry{
-			info:     info,
-			op:       op,
-			routeIdx: cachedAmbRouteIndex(op),
-		})
-	}
-	return out
-}
-
 // ambProfileMinDistKm returns the minimum distance in km from (lat, lon) to
 // any stop (or geometry vertex) of prof, or +Inf if prof has no coordinates.
 func ambProfileMinDistKm(prof *rtLineProfile, lat, lon float64) float64 {
@@ -1642,14 +1614,6 @@ func (rec *ambPrecomputedVeh) toJSON(now time.Time, liveTrips map[string]ambVehT
 	return &Obj{kvs: kvs}
 }
 
-// ambCatalogVehicleJSON formats one live AMB-relayed GPS bus for both
-// /api/moventis (homepage network map) and /api/line/<agency>:<code>
-// (single-line view). Only fresh live GPS pings (age <= ambVehMaxAge) are
-// emitted.
-func ambCatalogVehicleJSON(v ambVeh, snapAt, now time.Time, info operatorInfo, op *rtCatalogOp, route rtRoute, inCatalog bool) *Obj {
-	return ambCatalogVehicleJSONWithTrips(v, snapAt, now, info, op, route, inCatalog, ambLiveTripMap())
-}
-
 func ambCatalogVehicleJSONWithTrips(v ambVeh, snapAt, now time.Time, info operatorInfo, op *rtCatalogOp, route rtRoute, inCatalog bool, liveTrips map[string]ambVehTripLive) *Obj {
 	obsAt := v.ObservedAt
 	if obsAt.IsZero() {
@@ -1717,18 +1681,6 @@ func ambLiveTripMap() map[string]ambVehTripLive {
 	ambVehLiveJoinMap = m
 	ambVehLiveJoinMu.Unlock()
 	return m
-}
-
-func ambLiveTripForVehicle(vehID string) (ambVehTripLive, bool) {
-	if vehID == "" {
-		return ambVehTripLive{}, false
-	}
-	m := ambLiveTripMap()
-	if len(m) == 0 {
-		return ambVehTripLive{}, false
-	}
-	res, ok := m[vehID]
-	return res, ok
 }
 
 func ambStopNameFromProfile(op *rtCatalogOp, code, stopID string) string {

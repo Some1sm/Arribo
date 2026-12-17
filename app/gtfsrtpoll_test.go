@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1536,6 +1538,562 @@ func TestNewSafeDialContextOfflineEdgeCases(t *testing.T) {
 		}
 		if attempt != 2 {
 			t.Fatalf("attempt = %d, want 2", attempt)
+		}
+	})
+}
+
+func TestRtNextIntervalEdgeCases(t *testing.T) {
+	const key = "rt:test_edge:trips"
+	t.Cleanup(func() { upstreamGuard.reset(key) })
+
+	// Nil guard falls back to upstreamGuard; zero/negative normalEvery defaults to 30s.
+	if got := rtNextInterval(nil, key, 0, nil); got != 30*time.Second {
+		t.Fatalf("rtNextInterval(nil, 0, nil) = %v, want 30s", got)
+	}
+	if got := rtNextInterval(nil, key, -5*time.Second, nil); got != 30*time.Second {
+		t.Fatalf("rtNextInterval(nil, -5s, nil) = %v, want 30s", got)
+	}
+
+	// normalEvery*8 > rtMaxBackoff raises maxBackoff ceiling.
+	guard := newUpstreamBackoff()
+	normal := time.Minute // 8m > rtMaxBackoff (5m)
+	d := rtNextInterval(guard, key, normal, &upstreamHTTPError{StatusCode: http.StatusServiceUnavailable})
+	if d < normal || d > normal*8 {
+		t.Fatalf("backoff = %v, want within [%v, %v]", d, normal, normal*8)
+	}
+}
+
+func TestRtPollerRunAllTimersBackoffLogNextAndCancel(t *testing.T) {
+	origAlert := railAlertEvery
+	origGeo := fgcGeotrenEvery
+	origRM := renfeMapEvery
+	origTMB := tmbMetroEvery
+	railAlertEvery = 8 * time.Millisecond
+	fgcGeotrenEvery = 8 * time.Millisecond
+	renfeMapEvery = 8 * time.Millisecond
+	tmbMetroEvery = 8 * time.Millisecond
+	t.Cleanup(func() {
+		railAlertEvery = origAlert
+		fgcGeotrenEvery = origGeo
+		renfeMapEvery = origRM
+		tmbMetroEvery = origTMB
+	})
+
+	var tripCalls, vehCalls, alertCalls, geoCalls, rmCalls, tmbCalls atomic.Int32
+	emptyFeed := pollTestFeed(1795546731)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/trips":
+			if tripCalls.Add(1) == 1 {
+				http.Error(w, "trip fail", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write(emptyFeed)
+		case "/vehicles":
+			if vehCalls.Add(1) == 1 {
+				http.Error(w, "veh fail", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write(emptyFeed)
+		case "/alerts":
+			if alertCalls.Add(1) == 1 {
+				http.Error(w, "alert fail", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write(emptyFeed)
+		case "/geotren":
+			if geoCalls.Add(1) == 1 {
+				http.Error(w, "geo fail", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[]}`))
+		case "/renfemap":
+			if rmCalls.Add(1) == 1 {
+				http.Error(w, "rm fail", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"trenes":[]}`))
+		case "/tmbmetro":
+			if tmbCalls.Add(1) == 1 {
+				http.Error(w, "tmb fail", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"linies":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	// Open a real timetable so run()'s defer closes p.tt.db on cancellation.
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(dir, "run_test.db")
+	writeTestZip(t, zipPath, railTestFeed())
+	if code := runGtfsImport([]string{"run_test", zipPath, dbPath}); code != 0 {
+		t.Fatalf("import exit %d", code)
+	}
+	tt, err := openRtTimetable(dbPath)
+	if err != nil {
+		t.Fatalf("openRtTimetable: %v", err)
+	}
+
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:     "run_test",
+			Mode:         "rail",
+			tripURL:      fixedURL(srv.URL + "/trips"),
+			vehicleURL:   fixedURL(srv.URL + "/vehicles"),
+			alertURL:     fixedURL(srv.URL + "/alerts"),
+			geotrenURL:   srv.URL + "/geotren",
+			renfeMapURL:  srv.URL + "/renfemap",
+			tmbMetroURL:  srv.URL + "/tmbmetro",
+			vehicleEvery: 8 * time.Millisecond,
+			tripEvery:    8 * time.Millisecond,
+			noHistory:    true,
+		},
+		tt:      tt,
+		logNext: true,
+		guard:   newUpstreamBackoff(),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go p.run(ctx, &wg)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if tripCalls.Load() >= 2 && vehCalls.Load() >= 2 && alertCalls.Load() >= 2 &&
+			geoCalls.Load() >= 2 && rmCalls.Load() >= 2 && tmbCalls.Load() >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			wg.Wait()
+			t.Fatalf("timed out waiting for timers: trips=%d veh=%d alerts=%d geo=%d rm=%d tmb=%d",
+				tripCalls.Load(), vehCalls.Load(), alertCalls.Load(), geoCalls.Load(), rmCalls.Load(), tmbCalls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	cancel()
+	wg.Wait()
+
+	if p.snap.Load() == nil {
+		t.Fatal("expected snapshot published by poller")
+	}
+	if err := tt.db.Ping(); err == nil {
+		t.Fatal("expected p.tt.db to be closed on context cancellation")
+	}
+}
+
+func TestPollTripsAMBAndTRAM(t *testing.T) {
+	t.Run("AMB 30-minute tripUpdateSoon filter and liveDelaysLive recording", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DATA_DIR", dir)
+		gtfsDir := filepath.Join(dir, "gtfs")
+		if err := os.MkdirAll(gtfsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ambFiles := map[string]string{
+			"routes.txt":     "route_id,route_short_name,route_long_name,route_type,route_color\nR_B25,B25,Barcelona - Badalona,3,FFCC00\n",
+			"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon\nS1,Pl. Urquinaona,41.3890,2.1730\nS2,Badalona,41.4500,2.2470\n",
+			"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nSVC,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":      "route_id,service_id,trip_id,direction_id,trip_headsign\nR_B25,SVC,T_SOON,0,Badalona\nR_B25,SVC,T_FAR,0,Badalona\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT_SOON,08:00:00,08:00:00,S1,1\nT_SOON,08:15:00,08:15:00,S2,2\nT_FAR,09:00:00,09:00:00,S1,1\nT_FAR,09:15:00,09:15:00,S2,2\n",
+		}
+		zipPath := filepath.Join(dir, "amb.zip")
+		dbPath := filepath.Join(gtfsDir, ambAgencyID+".db")
+		writeTestZip(t, zipPath, ambFiles)
+		if code := runGtfsImport([]string{ambAgencyID, zipPath, dbPath}); code != 0 {
+			t.Fatalf("import exit %d", code)
+		}
+
+		// Isolate liveDelaysLive bucket for ambAgencyID.
+		liveDelaysLive.mu.Lock()
+		origBucket := liveDelaysLive.byAgency[ambAgencyID]
+		liveDelaysLive.byAgency[ambAgencyID] = &liveDelayBucket{lastSeen: map[string]int64{}}
+		liveDelaysLive.mu.Unlock()
+		t.Cleanup(func() {
+			rtCatalog.Delete(ambAgencyID)
+			liveDelaysLive.mu.Lock()
+			if origBucket != nil {
+				liveDelaysLive.byAgency[ambAgencyID] = origBucket
+			} else {
+				delete(liveDelaysLive.byAgency, ambAgencyID)
+			}
+			liveDelaysLive.mu.Unlock()
+		})
+
+		const feedTS uint64 = 1795546700
+		soonArr := int64(feedTS + 300) // 5 min ahead (within 30 min)
+		fbArr := int64(feedTS + 600)   // 10 min ahead (within 30 min, routeLine fallback)
+		farArr := int64(feedTS + 3600) // 60 min ahead (filtered out by tripUpdateSoon)
+
+		feed := pollTestFeed(feedTS,
+			pollTestTripEntity("e1", "T_SOON", "", 0, i32Ptr(120), "", "AMB-101", false,
+				pollTestStopTimeUpdate("S1", nil, &soonArr, nil, nil)),
+			pollTestTripEntity("e2", "T_ROUTE_FB", "R_B25", 0, i32Ptr(60), "AMB-102", "", false,
+				pollTestStopTimeUpdate("S1", nil, &fbArr, nil, nil)),
+			pollTestTripEntity("e3", "T_FAR", "R_B25", 0, i32Ptr(300), "", "AMB-999", false,
+				pollTestStopTimeUpdate("S1", nil, &farArr, nil, nil)),
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(feed)
+		}))
+		defer srv.Close()
+		withTestRTTransport(t, srv.Client().Transport)
+
+		p := &rtPoller{src: rtSource{
+			AgencyID:  ambAgencyID,
+			Mode:      "bus",
+			tripURL:   fixedURL(srv.URL),
+			noHistory: true,
+		}}
+		t.Cleanup(func() {
+			if p.tt != nil {
+				_ = p.tt.db.Close()
+			}
+		})
+
+		if err := p.pollTrips(context.Background()); err != nil {
+			t.Fatalf("pollTrips AMB failed: %v", err)
+		}
+		if p.tripVehicles["T_SOON"] != "AMB-101" || p.tripVehicles["T_ROUTE_FB"] != "AMB-102" {
+			t.Fatalf("unexpected tripVehicles: %+v", p.tripVehicles)
+		}
+		if _, exists := p.tripVehicles["T_FAR"]; exists {
+			t.Fatalf("T_FAR should be excluded from tripVehicles, got %+v", p.tripVehicles)
+		}
+
+		liveDelaysLive.mu.Lock()
+		nSamples := len(liveDelaysLive.byAgency[ambAgencyID].samples)
+		liveDelaysLive.mu.Unlock()
+		if nSamples != 2 {
+			t.Fatalf("expected 2 liveDelaysLive samples for AMB (T_FAR filtered), got %d", nSamples)
+		}
+	})
+
+	t.Run("TRAM noHistory delay recording and synthesized vehicles", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("DATA_DIR", dir)
+		gtfsDir := filepath.Join(dir, "gtfs")
+		if err := os.MkdirAll(gtfsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tramFiles := map[string]string{
+			"routes.txt":     "route_id,route_short_name,route_long_name,route_type,route_color\nR_T1,T1,Francesc Macià - Bon Viatge,0,008B5A\n",
+			"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon\nST1,Francesc Macià,41.3924,2.1444\nST2,L'Illa,41.3895,2.1354\n",
+			"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nSVC,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":      "route_id,service_id,trip_id,direction_id,trip_headsign\nR_T1,SVC,TRAM_T1_1,0,Bon Viatge\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nTRAM_T1_1,08:00:00,08:00:00,ST1,1\nTRAM_T1_1,08:04:00,08:04:00,ST2,2\n",
+		}
+		zipPath := filepath.Join(dir, "tram.zip")
+		dbPath := filepath.Join(gtfsDir, tramTbxAgencyID+".db")
+		writeTestZip(t, zipPath, tramFiles)
+		if code := runGtfsImport([]string{tramTbxAgencyID, zipPath, dbPath}); code != 0 {
+			t.Fatalf("import exit %d", code)
+		}
+
+		liveDelaysLive.mu.Lock()
+		origBucket := liveDelaysLive.byAgency[tramTbxAgencyID]
+		liveDelaysLive.byAgency[tramTbxAgencyID] = &liveDelayBucket{lastSeen: map[string]int64{}}
+		liveDelaysLive.mu.Unlock()
+		t.Cleanup(func() {
+			rtCatalog.Delete(tramTbxAgencyID)
+			liveDelaysLive.mu.Lock()
+			if origBucket != nil {
+				liveDelaysLive.byAgency[tramTbxAgencyID] = origBucket
+			} else {
+				delete(liveDelaysLive.byAgency, tramTbxAgencyID)
+			}
+			liveDelaysLive.mu.Unlock()
+		})
+
+		nowUnix := time.Now().Unix()
+		arrTime := nowUnix + 60
+		feed := pollTestFeed(uint64(nowUnix),
+			pollTestTripEntity("tr1", "TRAM_T1_1", "R_T1", 0, i32Ptr(90), "TRAM-01", "T1-01", false,
+				pollTestStopTimeUpdate("ST2", nil, &arrTime, nil, nil)),
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(feed)
+		}))
+		defer srv.Close()
+		withTestRTTransport(t, srv.Client().Transport)
+
+		p := &rtPoller{src: rtSource{
+			AgencyID:  tramTbxAgencyID,
+			Mode:      "tram",
+			tripURL:   fixedURL(srv.URL),
+			noHistory: true,
+		}}
+		t.Cleanup(func() {
+			if p.tt != nil {
+				_ = p.tt.db.Close()
+			}
+		})
+
+		if err := p.pollTrips(context.Background()); err != nil {
+			t.Fatalf("pollTrips TRAM failed: %v", err)
+		}
+		if len(p.synthVehicles) == 0 || p.tripFeedTS == 0 {
+			t.Fatalf("expected synthesized TRAM vehicles, got len=%d feedTS=%d", len(p.synthVehicles), p.tripFeedTS)
+		}
+		if err := p.pollVehicles(context.Background()); err != nil {
+			t.Fatalf("pollVehicles TRAM failed: %v", err)
+		}
+		snap := p.snap.Load()
+		if snap == nil || len(snap.Vehicles) == 0 {
+			t.Fatalf("expected TRAM synthesized vehicles in snapshot, got %+v", snap)
+		}
+		liveDelaysLive.mu.Lock()
+		nSamples := len(liveDelaysLive.byAgency[tramTbxAgencyID].samples)
+		liveDelaysLive.mu.Unlock()
+		if nSamples != 1 {
+			t.Fatalf("expected 1 liveDelaysLive sample for TRAM, got %d", nSamples)
+		}
+	})
+}
+
+func TestPollSyncTimetableErrorsAndCatalogMerges(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	gtfsDir := filepath.Join(dir, "gtfs")
+	if err := os.MkdirAll(gtfsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("corrupt timetable file degrades cleanly without populating catalog", func(t *testing.T) {
+		const agency = "sync_corrupt"
+		if err := os.WriteFile(filepath.Join(gtfsDir, agency+".db"), []byte("not-a-sqlite-db"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := &rtPoller{src: rtSource{AgencyID: agency, Mode: "rail"}}
+		t.Cleanup(func() {
+			rtCatalog.Delete(agency)
+			if p.tt != nil {
+				_ = p.tt.db.Close()
+			}
+		})
+		p.syncTimetable(context.Background())
+		if _, ok := rtCatalog.Load(agency); ok {
+			t.Fatal("expected rtCatalog not populated for corrupt DB")
+		}
+	})
+
+	t.Run("missing routes table and missing stop_times table degrade cleanly", func(t *testing.T) {
+		// 1. Empty SQLite DB (missing routes table -> catalogRoutes error).
+		const agencyNoRoutes = "sync_no_routes"
+		db1Path := filepath.Join(gtfsDir, agencyNoRoutes+".db")
+		db1, err := sql.Open("sqlite", db1Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db1.Exec(`CREATE TABLE dummy (id INT);`); err != nil {
+			_ = db1.Close()
+			t.Fatal(err)
+		}
+		_ = db1.Close()
+
+		p1 := &rtPoller{src: rtSource{AgencyID: agencyNoRoutes, Mode: "rail"}}
+		t.Cleanup(func() {
+			rtCatalog.Delete(agencyNoRoutes)
+			if p1.tt != nil {
+				_ = p1.tt.db.Close()
+			}
+		})
+		p1.syncTimetable(context.Background())
+		if p1.tt == nil {
+			t.Fatal("expected p1.tt opened even when catalogRoutes fails")
+		}
+		if _, ok := rtCatalog.Load(agencyNoRoutes); ok {
+			t.Fatal("expected rtCatalog empty when catalogRoutes fails")
+		}
+
+		// 2. DB with routes table only (catalogRoutes succeeds, lineProfiles fails).
+		const agencyNoProfiles = "sync_no_profiles"
+		db2Path := filepath.Join(gtfsDir, agencyNoProfiles+".db")
+		db2, err := sql.Open("sqlite", db2Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db2.Exec(`CREATE TABLE routes (route_id TEXT, short_name TEXT, long_name TEXT, color TEXT, text_color TEXT, route_type INTEGER, agency_id TEXT); INSERT INTO routes VALUES ('R1','L1','Line 1','FF0000','FFFFFF',3,'');`); err != nil {
+			_ = db2.Close()
+			t.Fatal(err)
+		}
+		_ = db2.Close()
+
+		p2 := &rtPoller{src: rtSource{AgencyID: agencyNoProfiles, Mode: "bus"}}
+		t.Cleanup(func() {
+			rtCatalog.Delete(agencyNoProfiles)
+			if p2.tt != nil {
+				_ = p2.tt.db.Close()
+			}
+		})
+		p2.syncTimetable(context.Background())
+		v, ok := rtCatalog.Load(agencyNoProfiles)
+		if !ok {
+			t.Fatal("expected rtCatalog populated despite lineProfiles error")
+		}
+		if op := v.(*rtCatalogOp); len(op.Lines) != 1 || op.Profiles != nil {
+			t.Fatalf("unexpected catalog op: %+v", op)
+		}
+
+		// Touch mtime to trigger reopen and verify previous p2.tt.db is closed.
+		oldDB := p2.tt.db
+		future := time.Now().Add(2 * time.Minute)
+		if err := os.Chtimes(db2Path, future, future); err != nil {
+			t.Fatal(err)
+		}
+		p2.syncTimetable(context.Background())
+		if err := oldDB.Ping(); err == nil {
+			t.Fatal("expected old timetable DB handle to be closed on reopen")
+		}
+	})
+
+	t.Run("Lleida and gencat_bus catalog merge hooks", func(t *testing.T) {
+		prevInter := movLleidaInterurbanStatic.Load()
+		t.Cleanup(func() {
+			movLleidaInterurbanStatic.Store(prevInter)
+			rtCatalog.Delete(movLleidaAgencyID)
+			rtCatalog.Delete(gencatBusAgencyID)
+		})
+		movLleidaInterurbanStatic.Store(&movStatic{})
+
+		zipPath := filepath.Join(dir, "merge.zip")
+		writeTestZip(t, zipPath, railTestFeed())
+		for _, agency := range []string{movLleidaAgencyID, gencatBusAgencyID} {
+			dbPath := filepath.Join(gtfsDir, agency+".db")
+			if code := runGtfsImport([]string{agency, zipPath, dbPath}); code != 0 {
+				t.Fatalf("import %s exit %d", agency, code)
+			}
+			p := &rtPoller{src: rtSource{AgencyID: agency, Mode: "bus"}}
+			t.Cleanup(func() {
+				if p.tt != nil {
+					_ = p.tt.db.Close()
+				}
+			})
+			p.syncTimetable(context.Background())
+			if _, ok := rtCatalog.Load(agency); !ok {
+				t.Fatalf("expected rtCatalog populated for %s", agency)
+			}
+		}
+	})
+}
+
+func TestDefaultRtSourcesEnvToggles(t *testing.T) {
+	allEnv := []string{
+		"ARRIBO_RENFE_MAP", "ARRIBO_AMB", "ARRIBO_TRAM", "TRAM_CLIENT_ID", "TRAM_CLIENT_SECRET",
+		"ARRIBO_TMB", "TMB_APP_ID", "TMB_APP_KEY", "ARRIBO_GIRONA", "NAP_API_KEY",
+		"ARRIBO_MOVENTIS_ALL", "ARRIBO_GENCAT_BUS", "ARRIBO_TARRAGONA", "ARRIBO_REUS",
+		"ARRIBO_CATALONIA_URBAN",
+	}
+
+	t.Run("defaults without opt-in flags", func(t *testing.T) {
+		for _, k := range allEnv {
+			t.Setenv(k, "")
+		}
+		srcs := defaultRtSources()
+		if len(srcs) != 2 {
+			t.Fatalf("expected 2 default sources (renfe_rodalies, fgc), got %d", len(srcs))
+		}
+		if srcs[0].AgencyID != "renfe_rodalies" || srcs[0].renfeMapURL != "" || srcs[1].AgencyID != "fgc" {
+			t.Fatalf("unexpected default sources: %+v", srcs)
+		}
+	})
+
+	t.Run("all opt-in flags enabled", func(t *testing.T) {
+		t.Setenv("ARRIBO_RENFE_MAP", "1")
+		t.Setenv("ARRIBO_AMB", "1")
+		t.Setenv("ARRIBO_TRAM", "1")
+		t.Setenv("TRAM_CLIENT_ID", "test-cid")
+		t.Setenv("TRAM_CLIENT_SECRET", "test-sec")
+		t.Setenv("ARRIBO_TMB", "1")
+		t.Setenv("TMB_APP_ID", "test-app-id")
+		t.Setenv("TMB_APP_KEY", "test-app-key")
+		t.Setenv("ARRIBO_GIRONA", "1")
+		t.Setenv("NAP_API_KEY", "test-nap-key")
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("ARRIBO_GENCAT_BUS", "1")
+		t.Setenv("ARRIBO_TARRAGONA", "1")
+		t.Setenv("ARRIBO_REUS", "1")
+		t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+
+		srcs := defaultRtSources()
+		byID := map[string]rtSource{}
+		for _, s := range srcs {
+			byID[s.AgencyID] = s
+		}
+		if byID["renfe_rodalies"].renfeMapURL == "" {
+			t.Error("expected renfeMapURL populated when ARRIBO_RENFE_MAP=1")
+		}
+		for _, want := range []string{"renfe_rodalies", "fgc", ambAgencyID, tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID, gironaAgencyID, gencatBusAgencyID, emtTarragonaAgencyID, reusAgencyID} {
+			if _, ok := byID[want]; !ok {
+				t.Errorf("missing expected source %q when all toggles enabled", want)
+			}
+		}
+	})
+}
+
+func TestStartGtfsRtPollersLifecycle(t *testing.T) {
+	origPollers := gtfsRtPollers
+	origLive := rtLivePollers.Swap(nil)
+	t.Cleanup(func() {
+		gtfsRtPollers = origPollers
+		rtLivePollers.Store(origLive)
+	})
+
+	t.Run("disabled when ARRIBO_GTFSRT is unset", func(t *testing.T) {
+		t.Setenv("ARRIBO_GTFSRT", "")
+		stop := startGtfsRtPollers()
+		stop()
+		if rtLivePollers.Load() != nil {
+			t.Fatal("expected rtLivePollers to remain nil when disabled")
+		}
+	})
+
+	t.Run("enabled lifecycle runs offline and shuts down cleanly", func(t *testing.T) {
+		t.Setenv("DATA_DIR", t.TempDir())
+		t.Setenv("ARRIBO_GTFSRT", "1")
+		for _, k := range []string{
+			"ARRIBO_RENFE_MAP", "ARRIBO_AMB", "ARRIBO_TRAM", "ARRIBO_TMB",
+			"ARRIBO_GIRONA", "ARRIBO_MOVENTIS_ALL", "ARRIBO_GENCAT_BUS",
+			"ARRIBO_TARRAGONA", "ARRIBO_REUS", "ARRIBO_CATALONIA_URBAN",
+		} {
+			t.Setenv(k, "")
+		}
+
+		offlineTR := gtfsRtRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Status:     "404 Not Found",
+				Body:       io.NopCloser(strings.NewReader("")),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+		withTestRTTransport(t, offlineTR)
+		origDL := gtfsDownloadTransport
+		gtfsDownloadTransport = offlineTR
+		t.Cleanup(func() { gtfsDownloadTransport = origDL })
+
+		stop := startGtfsRtPollers()
+		live := rtLivePollers.Load()
+		if live == nil || len(*live) != 2 {
+			stop()
+			t.Fatalf("expected 2 live pollers, got %v", live)
+		}
+		stop()
+		if rtLivePollers.Load() != nil {
+			t.Fatal("expected rtLivePollers to be cleared to nil after stop()")
 		}
 	})
 }

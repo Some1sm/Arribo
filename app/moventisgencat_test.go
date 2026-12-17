@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -219,7 +221,7 @@ func TestGencatCalendarGapWeekdayFallback(t *testing.T) {
 		{7001, 8, 42, "08:29"},
 	}
 	for _, tc := range cases {
-		matched, ok := g.nearestDeparture(53, tc.stopID, thu(tc.h, tc.m), movDelayMaxEarly, movDelayMaxLate)
+		matched, ok := g.nearestDepartureForDir(53, tc.stopID, -1, thu(tc.h, tc.m), movDelayMaxEarly, movDelayMaxLate)
 		if !ok {
 			t.Errorf("C-10 stop %d at %02d:%02d: expected fallback match, got ok=false", tc.stopID, tc.h, tc.m)
 			continue
@@ -562,5 +564,239 @@ func TestGencatBundledC10DSTTransitions(t *testing.T) {
 				t.Fatalf("observeDir = (%+v, %v), want gencat_gtfs DelaySec=120", obs, ok)
 			}
 		})
+	}
+}
+
+func TestGencatFindRepresentativeDateCalendarWalkAndPastFallback(t *testing.T) {
+	newSyntheticGC := func(services map[string]gcService, trips []gcTrip) *gcData {
+		g := &gcData{
+			Services: services,
+			Lines: []gcLine{
+				{
+					Code: "C-10",
+					Directions: []gcDir{
+						{
+							DirectionID: 0,
+							Trips:       trips,
+						},
+					},
+				},
+			},
+			added:   map[string]map[string]bool{},
+			removed: map[string]map[string]bool{},
+			times:   map[[4]int][]gcStopTime{},
+			lineSvc: map[int]map[string]bool{53: {}},
+			effDate: map[[2]string]string{},
+		}
+		g.byMovLine = map[int]*gcLine{53: &g.Lines[0]}
+		for id, s := range g.Services {
+			g.lineSvc[53][id] = true
+			if len(s.Added) > 0 {
+				m := map[string]bool{}
+				for _, d := range s.Added {
+					m[d] = true
+				}
+				g.added[id] = m
+			}
+			if len(s.Removed) > 0 {
+				m := map[string]bool{}
+				for _, d := range s.Removed {
+					m[d] = true
+				}
+				g.removed[id] = m
+			}
+		}
+		return g
+	}
+
+	t.Run("unknown_line_returns_empty", func(t *testing.T) {
+		g := newSyntheticGC(nil, nil)
+		if got := g.findRepresentativeDate(999, time.Date(2026, 3, 2, 10, 0, 0, 0, madrid)); got != "" {
+			t.Fatalf("expected empty for unknown line, got %q", got)
+		}
+	})
+
+	t.Run("calendar_range_before_start_forward_walk", func(t *testing.T) {
+		// Target: Monday 2026-01-05 (before Start=20260110).
+		// Anchor starts at 20260110 (Sat) and walks forward (+1) to Monday 20260112.
+		g := newSyntheticGC(map[string]gcService{
+			"S1": {Days: [7]int{1, 0, 0, 0, 0, 0, 0}, Start: "20260110", End: "20260125"},
+		}, []gcTrip{
+			{Service: json.Number("S1")},
+		})
+		want := time.Date(2026, 1, 5, 10, 0, 0, 0, madrid)
+		if got := g.findRepresentativeDate(53, want); got != "20260112" {
+			t.Fatalf("forward calendar walk = %q, want 20260112", got)
+		}
+	})
+
+	t.Run("calendar_range_after_end_backward_walk_and_past_only_fallback", func(t *testing.T) {
+		// Target: Wednesday 2026-06-10 (after all service End dates -> past-only fallback).
+		// S1 has 1 trip (last Wed 20260429); S2 has 3 trips (last Wed 20260527);
+		// S3 adds 4 older Wednesdays so >4 past candidates test the reverse top-4 slice.
+		g := newSyntheticGC(map[string]gcService{
+			"S1": {Days: [7]int{0, 0, 1, 0, 0, 0, 0}, Start: "20260401", End: "20260430"},
+			"S2": {Days: [7]int{0, 0, 1, 0, 0, 0, 0}, Start: "20260501", End: "20260531"},
+			"S3": {Added: []string{"20260304", "20260311", "20260318", "20260325"}},
+		}, []gcTrip{
+			{Service: json.Number("S1")},
+			{Service: json.Number("S2")},
+			{Service: json.Number("S2")},
+			{Service: json.Number("S2")},
+			{Service: json.Number("S3")},
+		})
+		want := time.Date(2026, 6, 10, 10, 0, 0, 0, madrid)
+		if got := g.findRepresentativeDate(53, want); got != "20260527" {
+			t.Fatalf("backward calendar walk + past-only fallback = %q, want 20260527", got)
+		}
+	})
+
+	t.Run("future_more_than_four_candidates_capped", func(t *testing.T) {
+		// 5 future Mondays in Added: ordered[:4] should be evaluated and pick the one with most trips.
+		g := newSyntheticGC(map[string]gcService{
+			"S1": {Added: []string{"20260209", "20260216", "20260223", "20260302", "20260309"}},
+			"S2": {Added: []string{"20260216"}},
+		}, []gcTrip{
+			{Service: json.Number("S1")},
+			{Service: json.Number("S2")},
+			{Service: json.Number("S2")},
+		})
+		want := time.Date(2026, 2, 2, 10, 0, 0, 0, madrid)
+		if got := g.findRepresentativeDate(53, want); got != "20260216" {
+			t.Fatalf("future >4 candidates = %q, want 20260216", got)
+		}
+	})
+}
+
+func TestGencatDirIDForRoute(t *testing.T) {
+	g := &gcData{
+		Lines: []gcLine{
+			{
+				Code: "C-10",
+				Directions: []gcDir{
+					{DirectionID: 9, Stops: []gcStop{{Lat: 41.54, Lon: 2.44}}}, // <2 stops, ignored
+					{
+						DirectionID: 0,
+						Stops: []gcStop{
+							{Lat: 41.5400, Lon: 2.4400},
+							{Lat: 41.4500, Lon: 2.2500},
+						},
+					},
+					{
+						DirectionID: 1,
+						Stops: []gcStop{
+							{Lat: 41.4500, Lon: 2.2500},
+							{Lat: 41.5400, Lon: 2.4400},
+						},
+					},
+				},
+			},
+			{
+				Code: "C-20",
+				Directions: []gcDir{
+					{
+						DirectionID: 1,
+						Stops: []gcStop{
+							{Lat: 41.4500, Lon: 2.2500},
+							{Lat: 41.5400, Lon: 2.4400},
+						},
+					},
+				},
+			},
+		},
+	}
+	g.byMovLine = map[int]*gcLine{53: &g.Lines[0], 57: &g.Lines[1]}
+
+	fwd := movRoute{LineID: 53, Stops: []movStop{{Lat: 41.5401, Lon: 2.4401}, {Lat: 41.4501, Lon: 2.2501}}}
+	rev := movRoute{LineID: 53, Stops: []movStop{{Lat: 41.4501, Lon: 2.2501}, {Lat: 41.5401, Lon: 2.4401}}}
+	oneStop := movRoute{LineID: 53, Stops: []movStop{{Lat: 41.5401, Lon: 2.4401}}}
+
+	if got := g.dirIDForRoute(999, fwd); got != -1 {
+		t.Fatalf("unknown line: got %d, want -1", got)
+	}
+	if got := g.dirIDForRoute(53, oneStop); got != -1 {
+		t.Fatalf("<2 stops: got %d, want -1", got)
+	}
+	if got := g.dirIDForRoute(53, fwd); got != 0 {
+		t.Fatalf("forward route: got %d, want 0", got)
+	}
+	if got := g.dirIDForRoute(53, rev); got != 1 {
+		t.Fatalf("reverse route: got %d, want 1", got)
+	}
+	// Line 57 only has reverse direction -> forward route has no same-direction match (-2).
+	if got := g.dirIDForRoute(57, fwd); got != -2 {
+		t.Fatalf("opposite-only line: got %d, want -2", got)
+	}
+}
+
+func TestGencatMovDueFuncAndEnrich(t *testing.T) {
+	gcOnce.Do(func() {})
+	prevLoaded := gcLoaded
+	t.Cleanup(func() {
+		gcLoaded = prevLoaded
+	})
+
+	now := time.UnixMilli(localTimeToUtcDate(2026, 10, 28, 10, 0, 0))
+	shape := [][2]float64{{41.5400, 2.4400}, {41.5300, 2.4300}, {41.5200, 2.4200}}
+	static := &movStatic{
+		FetchedAt: now,
+		Lines:     map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{
+			53: {{
+				LineID:   53,
+				Trayecto: 1,
+				Stops: []movStop{
+					{ID: 7001, Lat: 41.5400, Lon: 2.4400, Km: 0},
+					{ID: 7002, Lat: 41.5200, Lon: 2.4200, Km: 2.5},
+				},
+			}},
+		},
+	}
+
+	// 1. When gencat is not loaded: movDueFunc returns nil, gencatEnrich returns input unchanged.
+	gcLoaded = nil
+	if fn := movDueFunc(7001, now); fn != nil {
+		t.Fatalf("expected nil movDueFunc when gcLoaded == nil")
+	}
+	if got := gencatEnrich(static); got != static {
+		t.Fatalf("expected gencatEnrich to return original static when gcLoaded == nil")
+	}
+	if attr := movAttributionText(); attr != movAttribution {
+		t.Fatalf("expected plain movAttribution when gcLoaded == nil, got %q", attr)
+	}
+
+	// 2. When gencat is loaded: movDueFunc returns lookup closure and gencatEnrich populates shapes on a copy.
+	g := loadTestGencat(t)
+	g.byMovLine[53].Directions = append(g.byMovLine[53].Directions, gcDir{
+		DirectionID: 99,
+		Shapes:      [][][2]float64{shape},
+	})
+	gcLoaded = g
+
+	if gencatEnrich(nil) != nil {
+		t.Fatalf("expected gencatEnrich(nil) == nil")
+	}
+	fn := movDueFunc(7001, now)
+	if fn == nil {
+		t.Fatalf("expected non-nil movDueFunc when gcLoaded != nil")
+	}
+	next, ok := fn(53)
+	if !ok || next.IsZero() || next.Before(now) {
+		t.Fatalf("movDueFunc(7001)(53) = (%v, %v), want upcoming departure", next, ok)
+	}
+	if attr := movAttributionText(); !strings.Contains(attr, "Generalitat de Catalunya") {
+		t.Fatalf("expected Generalitat credit in movAttributionText, got %q", attr)
+	}
+
+	enriched := gencatEnrich(static)
+	if enriched == static {
+		t.Fatalf("expected gencatEnrich to return a new *movStatic copy")
+	}
+	if len(static.Routes[53][0].Shape) != 0 {
+		t.Fatalf("gencatEnrich mutated original static in place")
+	}
+	if len(enriched.Routes[53][0].Shape) != 3 || len(enriched.Routes[53][0].ShapeAlong) != 2 || len(enriched.Routes[53][0].ShapeCum) != 3 {
+		t.Fatalf("expected enriched route shape/along/cum, got shape=%d along=%d cum=%d",
+			len(enriched.Routes[53][0].Shape), len(enriched.Routes[53][0].ShapeAlong), len(enriched.Routes[53][0].ShapeCum))
 	}
 }

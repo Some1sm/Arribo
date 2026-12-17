@@ -161,20 +161,26 @@ func TestRenfeMapEnabledAndSnapshotFresh(t *testing.T) {
 
 	now := time.Unix(1_800_000_000, 0)
 	var nilSnap *renfeMapSnapshot
-	if nilSnap.fresh(now) {
+	if nilSnap.commuterFresh(now) || nilSnap.ldFresh(now) {
 		t.Error("nil snapshot must not be fresh")
 	}
-	if (&renfeMapSnapshot{}).fresh(now) {
+	if (&renfeMapSnapshot{}).commuterFresh(now) || (&renfeMapSnapshot{}).ldFresh(now) {
 		t.Error("zero-At snapshot must not be fresh")
 	}
-	if !(&renfeMapSnapshot{At: now.Add(-30 * time.Second)}).fresh(now) {
-		t.Error("recent snapshot must be fresh")
+	if !(&renfeMapSnapshot{At: now.Add(-30 * time.Second)}).commuterFresh(now) {
+		t.Error("recent snapshot must be commuterFresh")
 	}
-	if !(&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge)}).fresh(now) {
-		t.Error("boundary snapshot at renfeMapMaxAge must be fresh")
+	if !(&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge)}).commuterFresh(now) {
+		t.Error("boundary snapshot at renfeMapMaxAge must be commuterFresh")
 	}
-	if (&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge - time.Second)}).fresh(now) {
-		t.Error("expired snapshot must not be fresh")
+	if (&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge - time.Second)}).commuterFresh(now) {
+		t.Error("expired snapshot must not be commuterFresh")
+	}
+	if !(&renfeMapSnapshot{At: now.Add(-30 * time.Second)}).ldFresh(now) {
+		t.Error("recent snapshot must be ldFresh")
+	}
+	if (&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge - time.Second)}).ldFresh(now) {
+		t.Error("expired snapshot must not be ldFresh")
 	}
 }
 
@@ -216,12 +222,19 @@ func TestPollRenfeMapPartialOutageAndDualFailure(t *testing.T) {
 	rtHTTP = srv.Client()
 	t.Cleanup(func() { rtHTTP = origRTHTTP })
 
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	guard := &upstreamBackoff{
+		entries: map[string]*upstreamBackoffEntry{},
+		nowFn:   func() time.Time { return now },
+		randFn:  func() float64 { return 0.5 },
+	}
 	p := &rtPoller{
 		src: rtSource{
 			AgencyID:      "renfe_rodalies",
 			renfeMapURL:   srv.URL + "/flota.json",
 			renfeMapLDURL: srv.URL + "/flotaLD.json",
 		},
+		guard: guard,
 	}
 
 	// 1. Full success populates both feeds.
@@ -250,7 +263,8 @@ func TestPollRenfeMapPartialOutageAndDualFailure(t *testing.T) {
 	}
 	origLDAt := snap2.LDAt
 
-	// 3. LD malformed JSON with healthy Commuter -> updates Commuter, preserves prior LD.
+	// 3. After commuter cooldown expires, LD malformed JSON with healthy Commuter -> updates Commuter, preserves prior LD.
+	now = now.Add(2 * time.Minute)
 	commuterMode.Store(3)
 	ldMode.Store(2)
 	if err := p.pollRenfeMap(context.Background()); err != nil {
@@ -273,6 +287,221 @@ func TestPollRenfeMapPartialOutageAndDualFailure(t *testing.T) {
 	snap4 := p.renfeMap.Load()
 	if snap4 != snap3 {
 		t.Fatalf("expected prior snapshot pointer preserved on dual failure")
+	}
+}
+
+func TestPollRenfeMapPerSubfeedBackoff429And5xx(t *testing.T) {
+	var commuterMode, ldMode atomic.Int32 // 0=ok-v1, 1=429(120s), 2=503, 3=ok-v2, 4=ok-v3
+	var commuterHits, ldHits atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/flota.json":
+			commuterHits.Add(1)
+			switch commuterMode.Load() {
+			case 0:
+				_, _ = w.Write([]byte(`{"trenes":[{"codTren":"25547","nucleo":"50","via":"3","nextVia":"11"}]}`))
+			case 1:
+				w.Header().Set("Retry-After", "120")
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			case 2:
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			case 3:
+				_, _ = w.Write([]byte(`{"trenes":[{"codTren":"25548","nucleo":"50","via":"2","nextVia":"8"}]}`))
+			}
+		case "/flotaLD.json":
+			ldHits.Add(1)
+			switch ldMode.Load() {
+			case 0:
+				_, _ = w.Write([]byte(`{"trenes":[{"codComercial":"15780","mat":"449027","p":"4"}]}`))
+			case 1:
+				w.Header().Set("Retry-After", "120")
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			case 2:
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			case 3:
+				_, _ = w.Write([]byte(`{"trenes":[{"codComercial":"15781","mat":"470095","p":"6"}]}`))
+			case 4:
+				_, _ = w.Write([]byte(`{"trenes":[{"codComercial":"15782","mat":"449034","p":"9"}]}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	origRTHTTP := rtHTTP
+	rtHTTP = srv.Client()
+	t.Cleanup(func() { rtHTTP = origRTHTTP })
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	guard := &upstreamBackoff{
+		entries: map[string]*upstreamBackoffEntry{},
+		nowFn:   func() time.Time { return now },
+		randFn:  func() float64 { return 0.5 },
+	}
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:      "renfe_rodalies",
+			renfeMapURL:   srv.URL + "/flota.json",
+			renfeMapLDURL: srv.URL + "/flotaLD.json",
+		},
+		guard: guard,
+	}
+	const (
+		commuterKey = "rt:renfe_rodalies:renfemap:commuter"
+		ldKey       = "rt:renfe_rodalies:renfemap:ld"
+	)
+
+	// 1. Initial full success.
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("initial pollRenfeMap failed: %v", err)
+	}
+	if commuterHits.Load() != 1 || ldHits.Load() != 1 {
+		t.Fatalf("initial hits = (%d, %d), want (1, 1)", commuterHits.Load(), ldHits.Load())
+	}
+
+	// 2. flota.json returns 429 Retry-After: 120 while flotaLD.json succeeds.
+	commuterMode.Store(1)
+	ldMode.Store(3)
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("partial 429 should still succeed via healthy LD: %v", err)
+	}
+	if rem := guard.cooldownRemaining(commuterKey); rem != 120*time.Second {
+		t.Fatalf("commuter cooldown = %v, want 120s", rem)
+	}
+	if guard.inCooldown(ldKey) {
+		t.Fatal("LD key must not be in cooldown when LD succeeded")
+	}
+	snap2 := p.renfeMap.Load()
+	if snap2.Commuter["25547"].NextVia != "11" || snap2.LD["15781"].Platform != "6" {
+		t.Fatalf("unexpected snap2: %+v", snap2)
+	}
+
+	// 3. 30s later (still in commuter cooldown): commuter makes zero outbound
+	// requests and keeps cooldown intact while LD refreshes normally.
+	now = now.Add(30 * time.Second)
+	ldMode.Store(4)
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("poll during commuter cooldown should succeed via LD: %v", err)
+	}
+	if commuterHits.Load() != 2 {
+		t.Fatalf("commuter hit server during cooldown: commuterHits=%d, want 2", commuterHits.Load())
+	}
+	if ldHits.Load() != 3 {
+		t.Fatalf("LD should continue updating every 30s: ldHits=%d, want 3", ldHits.Load())
+	}
+	if rem := guard.cooldownRemaining(commuterKey); rem != 90*time.Second {
+		t.Fatalf("commuter cooldown altered on skip: rem=%v, want 90s", rem)
+	}
+	snap3 := p.renfeMap.Load()
+	if snap3.Commuter["25547"].NextVia != "11" || snap3.LD["15782"].Platform != "9" {
+		t.Fatalf("unexpected snap3: %+v", snap3)
+	}
+
+	// 4. After commuter cooldown expires: commuter recovers (200) while LD returns 503.
+	// LD attempt 1: Base=60s, Min=30s, rand=0.5 -> 45s.
+	now = now.Add(91 * time.Second)
+	commuterMode.Store(3)
+	ldMode.Store(2)
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("commuter recovery + LD 503 should succeed via commuter: %v", err)
+	}
+	if commuterHits.Load() != 3 || ldHits.Load() != 4 {
+		t.Fatalf("hits = (%d, %d), want (3, 4)", commuterHits.Load(), ldHits.Load())
+	}
+	if guard.inCooldown(commuterKey) {
+		t.Fatal("commuter cooldown should clear after recovery")
+	}
+	if rem := guard.cooldownRemaining(ldKey); rem != 45*time.Second {
+		t.Fatalf("LD 503 attempt 1 cooldown = %v, want 45s", rem)
+	}
+	snap4 := p.renfeMap.Load()
+	if snap4.Commuter["25548"].NextVia != "8" || snap4.LD["15782"].Platform != "9" {
+		t.Fatalf("unexpected snap4: %+v", snap4)
+	}
+
+	// 5. During LD cooldown (+20s): LD makes zero outbound calls while commuter updates.
+	now = now.Add(20 * time.Second)
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("poll during LD cooldown failed: %v", err)
+	}
+	if commuterHits.Load() != 4 || ldHits.Load() != 4 {
+		t.Fatalf("during LD cooldown hits = (%d, %d), want (4, 4)", commuterHits.Load(), ldHits.Load())
+	}
+	if rem := guard.cooldownRemaining(ldKey); rem != 25*time.Second {
+		t.Fatalf("LD cooldown altered on skip: rem=%v, want 25s", rem)
+	}
+
+	// 6. After LD cooldown expires (+26s): second 503 escalates to 75s (exp=120s, Min=30s, rand=0.5).
+	now = now.Add(26 * time.Second)
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("poll on LD 503 attempt 2 failed: %v", err)
+	}
+	if ldHits.Load() != 5 {
+		t.Fatalf("ldHits = %d, want 5", ldHits.Load())
+	}
+	if rem := guard.cooldownRemaining(ldKey); rem != 75*time.Second {
+		t.Fatalf("LD 503 attempt 2 cooldown = %v, want 75s", rem)
+	}
+
+	// 7. After LD cooldown expires (+76s): LD recovers and clears backoff.
+	now = now.Add(76 * time.Second)
+	ldMode.Store(0)
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("poll on LD recovery failed: %v", err)
+	}
+	if guard.inCooldown(ldKey) {
+		t.Fatal("LD cooldown should clear after recovery")
+	}
+	if got := p.renfeMap.Load().LD["15780"].Platform; got != "4" {
+		t.Fatalf("expected recovered LD 15780 platform 4, got %q", got)
+	}
+}
+
+func TestPollRenfeMapCanceledContextDoesNotActivateCooldown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/flota.json":
+			_, _ = w.Write([]byte(`{"trenes":[{"codTren":"25547","nucleo":"50","via":"3","nextVia":"11"}]}`))
+		case "/flotaLD.json":
+			_, _ = w.Write([]byte(`{"trenes":[{"codComercial":"15780","mat":"449027","p":"4"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	origRTHTTP := rtHTTP
+	rtHTTP = srv.Client()
+	t.Cleanup(func() { rtHTTP = origRTHTTP })
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	guard := &upstreamBackoff{
+		entries: map[string]*upstreamBackoffEntry{},
+		nowFn:   func() time.Time { return now },
+		randFn:  func() float64 { return 0.5 },
+	}
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:      "renfe_rodalies",
+			renfeMapURL:   srv.URL + "/flota.json",
+			renfeMapLDURL: srv.URL + "/flotaLD.json",
+		},
+		guard: guard,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.pollRenfeMap(ctx); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if guard.inCooldown("rt:renfe_rodalies:renfemap:commuter") {
+		t.Fatal("canceled context must not activate commuter cooldown")
+	}
+	if guard.inCooldown("rt:renfe_rodalies:renfemap:ld") {
+		t.Fatal("canceled context must not activate LD cooldown")
+	}
+	if err := p.pollRenfeMap(context.Background()); err != nil {
+		t.Fatalf("subsequent non-canceled pollRenfeMap failed: %v", err)
 	}
 }
 

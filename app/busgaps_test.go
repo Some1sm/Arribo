@@ -290,3 +290,218 @@ func TestNearestStopNameForBus(t *testing.T) {
 		t.Fatalf("catalog far coord = %q, want empty", got)
 	}
 }
+
+func TestObserveMovStopArrivalsTransitions(t *testing.T) {
+	static := &movStatic{
+		Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{
+			53: {{
+				LineID: 53, Trayecto: 2, Dest: "MATARÓ",
+				Stops: []movStop{{ID: 7192, Name: "Synthetic Stop", Lat: 41.5000, Lon: 2.4000}},
+			}},
+		},
+	}
+	wk := [3]int{53, 2, 7192}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+
+	t.Run("guard clauses are no-ops", func(t *testing.T) {
+		var nilStore *busGapStore
+		nilStore.observeMovStopArrivals(static, 7192, nil, t0)
+
+		st := newBusGapStore(filepath.Join(t.TempDir(), "guards.json"))
+		st.observeMovStopArrivals(nil, 7192, nil, t0)
+		st.observeMovStopArrivals(static, 0, nil, t0)
+		st.observeMovStopArrivals(static, 99999, nil, t0) // unknown stop -> zero coord
+		if len(st.watches) != 0 || len(st.recs) != 0 {
+			t.Fatalf("expected no watches or recs on guard calls, got watches=%d recs=%d", len(st.watches), len(st.recs))
+		}
+	})
+
+	t.Run("natural arrival expiry remSec <= 0 deletes watch with no gap", func(t *testing.T) {
+		st := newBusGapStore(filepath.Join(t.TempDir(), "expiry.json"))
+		// Poll 1: bus 300s away (expected 10:05).
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{300}},
+		}, t0)
+		if st.watches[wk] == nil {
+			t.Fatal("expected watch created on poll 1")
+		}
+		// Poll 2: 360s later (10:06, remSec = -60 <= 0) with no incoming ETA.
+		st.observeMovStopArrivals(static, 7192, nil, t0.Add(360*time.Second))
+		if st.watches[wk] != nil {
+			t.Fatal("expected expired watch deleted")
+		}
+		if len(st.recs) != 0 {
+			t.Fatalf("expected 0 gaps on natural expiry, got %d", len(st.recs))
+		}
+	})
+
+	t.Run("short-poll watch refresh and deletion below stopLossMinEtaSec", func(t *testing.T) {
+		st := newBusGapStore(filepath.Join(t.TempDir(), "shortpoll.json"))
+		// Poll 1: bus 240s away (expected 10:04).
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{240}},
+		}, t0)
+		// Poll 2: 30s later (dtPoll < 60s), empty ETA should not declare a gap.
+		st.observeMovStopArrivals(static, 7192, nil, t0.Add(30*time.Second))
+		if len(st.recs) != 0 || st.watches[wk] == nil {
+			t.Fatalf("short poll without ETA should keep watch and record 0 gaps, got recs=%d watch=%v", len(st.recs), st.watches[wk])
+		}
+		// Poll 3: 45s after poll 1 (dtPoll < 60s), matching ETA 210s refreshes LastSeen and ExpectedAt.
+		tRefresh := t0.Add(45 * time.Second)
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{210}},
+		}, tRefresh)
+		w := st.watches[wk]
+		if w == nil || !w.LastSeen.Equal(tRefresh) || !w.ExpectedAt.Equal(tRefresh.Add(210*time.Second)) {
+			t.Fatalf("expected watch refreshed on short poll, got %+v", w)
+		}
+		// Poll 4: 30s after poll 3 (dtPoll < 60s), matching ETA 150s (< stopLossMinEtaSec=180s) deletes watch.
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{150}},
+		}, tRefresh.Add(30*time.Second))
+		if st.watches[wk] != nil || len(st.recs) != 0 {
+			t.Fatalf("expected watch deleted below stopLossMinEtaSec with 0 gaps, got watch=%v recs=%d", st.watches[wk], len(st.recs))
+		}
+	})
+
+	t.Run("regular-poll watch refresh and deletion below stopLossMinEtaSec", func(t *testing.T) {
+		st := newBusGapStore(filepath.Join(t.TempDir(), "regpoll.json"))
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{300}},
+		}, t0)
+		// Poll 2: 90s later (dtPoll >= 60s), matching ETA 210s refreshes watch.
+		t2 := t0.Add(90 * time.Second)
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{210}},
+		}, t2)
+		if w := st.watches[wk]; w == nil || !w.LastSeen.Equal(t2) {
+			t.Fatalf("expected watch refreshed on regular poll, got %+v", w)
+		}
+		// Poll 3: 90s later, matching ETA 120s (< stopLossMinEtaSec=180s) deletes watch.
+		st.observeMovStopArrivals(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "MATARÓ", EtaSec: []float64{120}},
+		}, t2.Add(90*time.Second))
+		if st.watches[wk] != nil || len(st.recs) != 0 {
+			t.Fatalf("expected watch deleted below stopLossMinEtaSec, got watch=%v recs=%d", st.watches[wk], len(st.recs))
+		}
+	})
+
+	t.Run("stale-watch pruning above 500 entries", func(t *testing.T) {
+		st := newBusGapStore(filepath.Join(t.TempDir(), "prune.json"))
+		// Seed 505 watches: 10 stale (> 45 min old) and 495 fresh (10 min old).
+		for i := 0; i < 10; i++ {
+			st.watches[[3]int{900, 1, i + 1}] = &busStopWatch{
+				LastSeen:   t0.Add(-50 * time.Minute),
+				ExpectedAt: t0.Add(-40 * time.Minute),
+			}
+		}
+		for i := 0; i < 495; i++ {
+			st.watches[[3]int{901, 1, i + 1}] = &busStopWatch{
+				LastSeen:   t0.Add(-10 * time.Minute),
+				ExpectedAt: t0.Add(5 * time.Minute),
+			}
+		}
+		st.observeMovStopArrivals(static, 7192, nil, t0)
+		if len(st.watches) != 495 {
+			t.Fatalf("expected 495 fresh watches remaining after stale pruning, got %d", len(st.watches))
+		}
+	})
+}
+
+func TestGapLinesForAgency(t *testing.T) {
+	origMov := movLive.Load()
+	t.Cleanup(func() { movLive.Store(origMov) })
+
+	testAgency := "test_gap_lines_catalog"
+	rtCatalog.Store(testAgency, &rtCatalogOp{
+		Lines: []rtRoute{
+			{Code: "R1"},
+			{Code: ""},
+			{Code: "R2"},
+		},
+	})
+	t.Cleanup(func() { rtCatalog.Delete(testAgency) })
+
+	mp := &movPoller{}
+	mp.snap.Store(&movSnapshot{
+		Lines: []int{53, 54, 55},
+		Static: &movStatic{
+			Lines: map[int]movLine{
+				53: {ID: 53, Code: "C-10"},
+				54: {ID: 54, Code: ""},
+				55: {ID: 55, Code: "e11.1"},
+			},
+		},
+	})
+	movLive.Store(mp)
+
+	cases := []struct {
+		name     string
+		agencyID string
+		clearMov bool
+		want     []any
+	}{
+		{name: "empty defaults to Mataro", agencyID: "", want: []any{"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"}},
+		{name: "mataro agency", agencyID: mataroAgency.ID, want: []any{"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"}},
+		{name: "moventis from movLive snapshot", agencyID: movAgencyID, want: []any{"C-10", "e11.1"}},
+		{name: "rtCatalog agency", agencyID: testAgency, want: []any{"R1", "R2"}},
+		{name: "unknown agency", agencyID: "unknown_agency_xyz", want: []any{}},
+		{name: "moventis with nil movLive", agencyID: movAgencyID, clearMov: true, want: []any{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.clearMov {
+				movLive.Store(nil)
+				defer movLive.Store(mp)
+			}
+			got := gapLinesForAgency(tc.agencyID)
+			if string(toJSON(got)) != string(toJSON(tc.want)) {
+				t.Errorf("gapLinesForAgency(%q) = %s, want %s", tc.agencyID, toJSON(got), toJSON(tc.want))
+			}
+		})
+	}
+}
+
+func TestClassifyAmbVehicleAgency(t *testing.T) {
+	origMov := movLive.Load()
+	t.Cleanup(func() { movLive.Store(origMov) })
+
+	mp := &movPoller{}
+	mp.snap.Store(&movSnapshot{
+		Lines: []int{53, 55},
+		Static: &movStatic{
+			Lines: map[int]movLine{
+				53: {ID: 53, Code: "C-10"},
+				55: {ID: 55, Code: "e11.1"},
+			},
+		},
+	})
+	movLive.Store(mp)
+
+	cases := []struct {
+		name       string
+		rawLine    string
+		clearMov   bool
+		wantAgency string
+		wantCode   string
+	}{
+		{name: "canonical Moventis C-10 match", rawLine: "c10", wantAgency: movAgencyID, wantCode: "C-10"},
+		{name: "canonical Moventis e11.1 match", rawLine: " E11.1 ", wantAgency: movAgencyID, wantCode: "e11.1"},
+		{name: "unmatched line falls back to trimmed AMB", rawLine: "  B25  ", wantAgency: ambAgencyID, wantCode: "B25"},
+		{name: "nil movLive falls back to trimmed AMB", rawLine: " C-10 ", clearMov: true, wantAgency: ambAgencyID, wantCode: "C-10"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.clearMov {
+				movLive.Store(nil)
+				defer movLive.Store(mp)
+			}
+			gotAgency, gotCode := classifyAmbVehicleAgency(tc.rawLine)
+			if gotAgency != tc.wantAgency || gotCode != tc.wantCode {
+				t.Errorf("classifyAmbVehicleAgency(%q) = (%q, %q), want (%q, %q)",
+					tc.rawLine, gotAgency, gotCode, tc.wantAgency, tc.wantCode)
+			}
+		})
+	}
+}

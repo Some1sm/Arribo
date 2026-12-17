@@ -6,28 +6,6 @@ import (
 	"time"
 )
 
-func TestTimeStringToMinutes(t *testing.T) {
-	cases := []struct {
-		in   string
-		want float64
-	}{
-		{"", 0},
-		{"00:00", 0},
-		{"08:30", 510},
-		{"08:30:45", 510},
-		{"24:00:00", 1440},
-		{"25:15:30", 1515},
-		{"02", 120},
-		{"invalid", 0},
-		{"bad:time", 0},
-	}
-	for _, tc := range cases {
-		if got := timeStringToMinutes(tc.in); got != tc.want {
-			t.Errorf("timeStringToMinutes(%q) = %v, want %v", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestMinutesToTimeString(t *testing.T) {
 	cases := []struct {
 		name string

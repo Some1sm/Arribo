@@ -205,19 +205,21 @@ function loadMapSandbox() {
       querySelectorAll: () => [],
       addEventListener() {}
     },
-    getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    TransitUtils: {
-      serviceArea: () => ({ center: [41.54, 2.44], zoom: 13 }),
-      getTileLayerUrl: () => 'https://tiles.example/{z}/{x}/{y}.png',
-      contrastInk: () => '#ffffff',
-      esc: (s) => String(s ?? ''),
-      escapeHtml: (s) => String(s ?? '')
-    }
+    getComputedStyle: () => ({ getPropertyValue: () => '' })
+  };
+  const transitUtilsOverrides = {
+    serviceArea: () => ({ center: [41.54, 2.44], zoom: 13 }),
+    getTileLayerUrl: () => 'https://tiles.example/{z}/{x}/{y}.png',
+    contrastInk: () => '#ffffff',
+    esc: (s) => String(s ?? ''),
+    escapeHtml: (s) => String(s ?? '')
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
 
   const ctx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8'), ctx, { filename: 'public/js/utils.js' });
+  sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
   for (const rel of ['public/js/map.js', 'public/js/networkMap.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
   }

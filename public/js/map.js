@@ -9,43 +9,6 @@ function escHtml(value) {
   return window.TransitUtils.esc(value);
 }
 
-function mapParseCoord(value) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.parseCoord === 'function') {
-    return window.TransitUtils.parseCoord(value);
-  }
-  if (value === null || value === undefined || typeof value === 'boolean') return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) return null;
-    const num = Number(trimmed);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : null;
-  }
-  return null;
-}
-
-function mapPickCoord(obj, ...keys) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.pickCoord === 'function') {
-    return window.TransitUtils.pickCoord(obj, ...keys);
-  }
-  if (!obj || typeof obj !== 'object') return null;
-  for (let i = 0; i < keys.length; i++) {
-    const parsed = mapParseCoord(obj[keys[i]]);
-    if (parsed !== null) return parsed;
-  }
-  return null;
-}
-
-function mapParseCoordPair(lat, lon) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.parseCoordPair === 'function') {
-    return window.TransitUtils.parseCoordPair(lat, lon);
-  }
-  const parsedLat = mapParseCoord(lat);
-  const parsedLon = mapParseCoord(lon);
-  if (parsedLat === null || parsedLon === null) return null;
-  return { lat: parsedLat, lon: parsedLon };
-}
-
 function mapT(key, vars, fallback) {
   if (typeof window !== 'undefined' && window.ArriboI18n && typeof window.ArriboI18n.t === 'function') {
     return window.ArriboI18n.t(key, vars);
@@ -601,7 +564,7 @@ class TransitMap {
 
       // 1. Render Primary Direction Stops
       stops.forEach((stop, index) => {
-        const pair = mapParseCoordPair(stop.lat, stop.lon);
+        const pair = window.TransitUtils.parseCoordPair(stop.lat, stop.lon);
         if (!pair) return;
         const stopLat = pair.lat;
         const stopLon = pair.lon;
@@ -702,12 +665,12 @@ class TransitMap {
       if (secondaryStops && secondaryStops.length > 0) {
         const primaryStopIds = new Set(stops.map(s => String(s.mouteStopId || s.id || s.code || '')));
         const primaryCoords = new Set(stops.map(s => {
-          const p = mapParseCoordPair(s.lat, s.lon);
+          const p = window.TransitUtils.parseCoordPair(s.lat, s.lon);
           return p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)}` : null;
         }).filter(Boolean));
 
         secondaryStops.forEach((stop, index) => {
-          const pair = mapParseCoordPair(stop.lat, stop.lon);
+          const pair = window.TransitUtils.parseCoordPair(stop.lat, stop.lon);
           if (!pair) return;
           const stopLat = pair.lat;
           const stopLon = pair.lon;
@@ -927,8 +890,8 @@ class TransitMap {
       if (Array.isArray(leg.intermediateStops)) {
         const totalStops = leg.intermediateStops.length;
         leg.intermediateStops.slice(1, -1).forEach((s, idx) => {
-          const sLat = mapPickCoord(s, 'lat', 'latitude');
-          const sLon = mapPickCoord(s, 'lon', 'longitude');
+          const sLat = window.TransitUtils.pickCoord(s, 'lat', 'latitude');
+          const sLon = window.TransitUtils.pickCoord(s, 'lon', 'longitude');
           if (sLat !== null && sLon !== null) {
             allPoints.push([sLat, sLon]);
             const dot = L.circleMarker([sLat, sLon], {
@@ -1092,8 +1055,8 @@ class TransitMap {
 
     // 🟢 Origin / Boarding Marker
     if (firstLeg && firstLeg.fromStop) {
-      const oLat = mapPickCoord(firstLeg.fromStop, 'lat', 'latitude');
-      const oLon = mapPickCoord(firstLeg.fromStop, 'lon', 'longitude');
+      const oLat = window.TransitUtils.pickCoord(firstLeg.fromStop, 'lat', 'latitude');
+      const oLon = window.TransitUtils.pickCoord(firstLeg.fromStop, 'lon', 'longitude');
       if (oLat !== null && oLon !== null) {
         allPoints.push([oLat, oLon]);
         const originColor = (firstLeg.lineColor || firstLeg.color || '#10b981');
@@ -1140,8 +1103,8 @@ class TransitMap {
       const nextLeg = legs[i + 1];
       const tStop = curLeg.toStop || nextLeg.fromStop;
       if (tStop) {
-        const tLat = mapPickCoord(tStop, 'lat', 'latitude');
-        const tLon = mapPickCoord(tStop, 'lon', 'longitude');
+        const tLat = window.TransitUtils.pickCoord(tStop, 'lat', 'latitude');
+        const tLon = window.TransitUtils.pickCoord(tStop, 'lon', 'longitude');
         if (tLat !== null && tLon !== null) {
           allPoints.push([tLat, tLon]);
 
@@ -1182,8 +1145,8 @@ class TransitMap {
 
     // 🏁 Destination Alighting Marker
     if (lastLeg && lastLeg.toStop) {
-      const dLat = mapPickCoord(lastLeg.toStop, 'lat', 'latitude');
-      const dLon = mapPickCoord(lastLeg.toStop, 'lon', 'longitude');
+      const dLat = window.TransitUtils.pickCoord(lastLeg.toStop, 'lat', 'latitude');
+      const dLon = window.TransitUtils.pickCoord(lastLeg.toStop, 'lon', 'longitude');
       if (dLat !== null && dLon !== null) {
         allPoints.push([dLat, dLon]);
         const destIcon = L.divIcon({
@@ -1604,7 +1567,7 @@ class TransitMap {
     }
 
     if (!targetLatLng && coords) {
-      const fallbackPair = mapParseCoordPair(coords.lat, coords.lon);
+      const fallbackPair = window.TransitUtils.parseCoordPair(coords.lat, coords.lon);
       if (fallbackPair) {
         targetLatLng = L.latLng(fallbackPair.lat, fallbackPair.lon);
       }
@@ -2612,7 +2575,7 @@ class TransitMap {
   }
 
   focusTargetStop(lat, lon, stopId = null) {
-    const pair = mapParseCoordPair(lat, lon);
+    const pair = window.TransitUtils.parseCoordPair(lat, lon);
     if (!this.map || !pair) return;
     const targetLat = pair.lat;
     const targetLon = pair.lon;

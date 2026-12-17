@@ -18,51 +18,6 @@ const MATARO_ZONES = [
 
 const CANONICAL_BUS_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px; margin-right:3px; display:inline-block;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
 
-function appParseCoord(value) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.parseCoord === 'function') {
-    return window.TransitUtils.parseCoord(value);
-  }
-  if (value === null || value === undefined || typeof value === 'boolean') return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) return null;
-    const num = Number(trimmed);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : null;
-  }
-  return null;
-}
-
-function appPickCoord(obj, ...keys) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.pickCoord === 'function') {
-    return window.TransitUtils.pickCoord(obj, ...keys);
-  }
-  if (!obj || typeof obj !== 'object') return null;
-  for (let i = 0; i < keys.length; i++) {
-    const parsed = appParseCoord(obj[keys[i]]);
-    if (parsed !== null) return parsed;
-  }
-  return null;
-}
-
-function appParseCoordPair(lat, lon) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.parseCoordPair === 'function') {
-    return window.TransitUtils.parseCoordPair(lat, lon);
-  }
-  const parsedLat = appParseCoord(lat);
-  const parsedLon = appParseCoord(lon);
-  if (parsedLat === null || parsedLon === null) return null;
-  return { lat: parsedLat, lon: parsedLon };
-}
-
-function appFormatCoordAttr(value) {
-  if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.formatCoordAttr === 'function') {
-    return window.TransitUtils.formatCoordAttr(value);
-  }
-  const parsed = appParseCoord(value);
-  return parsed === null ? '' : String(parsed);
-}
-
 class TransitApp {
   constructor() {
     this.activeLineId = null;
@@ -565,6 +520,7 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.add('is-landing-view');
+    this._syncNetworkMapFullscreen?.();
 
     // Reset Header to Arribo! Brand State
     const badge = document.getElementById('header-line-badge');
@@ -617,6 +573,8 @@ class TransitApp {
       activeLineView.removeAttribute('style');
     }
     document.body?.classList?.remove('is-landing-view', 'is-map-explore');
+    this._syncNetworkMapFullscreen?.();
+    this.setLandingForegroundInert(false);
 
     // The landing map is now off-screen; stop its poll and drop it out of the
     // animation loop so only the single-line map is doing per-frame work.
@@ -1344,7 +1302,7 @@ class TransitApp {
         const lineId = stopCard.getAttribute('data-line-id') || '1';
         const stopId = stopCard.getAttribute('data-stop-id');
         const stopName = stopCard.getAttribute('data-stop-name');
-        const coords = appParseCoordPair(stopCard.getAttribute('data-lat'), stopCard.getAttribute('data-lon'));
+        const coords = window.TransitUtils.parseCoordPair(stopCard.getAttribute('data-lat'), stopCard.getAttribute('data-lon'));
         if (dropdown) dropdown.classList.remove('active');
         this.switchLine(lineId);
         if (stopId) {
@@ -1712,21 +1670,11 @@ class TransitApp {
     return stops.map(s => `${s.stopId || s.code || ''}:${s.lineId || ''}:${s.stopName || s.name || ''}`).join('|');
   }
 
-  renderLandingLines() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-
-    const container = document.getElementById('landing-lines-container');
-    if (!container) return;
-
+  _buildLineSearchMatcher(rawQuery) {
     const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const q = fold((this.landingSearch || '').trim());
+    const q = fold((rawQuery || '').trim());
     const qCompact = q.replace(/[^a-z0-9]/g, '');
-
-    // NOTE: the L1…L8 filter tabs deliberately do NOT narrow this list. They
-    // drive the network map (applyLandingFilterToNetworkMap); the card grid is
-    // the full catalogue: Mataró's lines and every train line the line view
-    // can open (pickerLines), grouped by operator.
-    const filterFn = (l) => {
+    const matches = (l) => {
       if (!q) return true;
       const code = fold(l.code || String(l.id));
       const codeCompact = code.replace(/[^a-z0-9]/g, '');
@@ -1734,6 +1682,20 @@ class TransitApp {
       const agency = fold(l.agency);
       return code.includes(q) || (qCompact && codeCompact.includes(qCompact)) || name.includes(q) || agency.includes(q) || ('linia ' + code).includes(q);
     };
+    return { q, matches };
+  }
+
+  renderLandingLines() {
+    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
+
+    const container = document.getElementById('landing-lines-container');
+    if (!container) return;
+
+    // NOTE: the L1…L8 filter tabs deliberately do NOT narrow this list. They
+    // drive the network map (applyLandingFilterToNetworkMap); the card grid is
+    // the full catalogue: Mataró's lines and every train line the line view
+    // can open (pickerLines), grouped by operator.
+    const { q, matches: filterFn } = this._buildLineSearchMatcher(this.landingSearch);
 
     const linesToRender = this.pickerLines().filter(filterFn);
     // Renfe's route names keep their file's padding ("Molins de Rei -Maçanet").
@@ -1815,7 +1777,7 @@ class TransitApp {
           <div class="landing-lines-grid">
             ${stopsToRender.map(s => {
               return `
-                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(appFormatCoordAttr(s.lat))}" data-lon="${this.esc(appFormatCoordAttr(s.lon))}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
+                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(s.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(s.lon))}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
                   <span class="landing-line-badge"${this.lineAttr(this.catalogLine(s.lineId || s.lineCode))}>${this.esc(s.lineCode || 'Bus')}</span>
                   <span class="landing-line-info">
                     <span class="landing-line-title">${this.esc(s.stopName || s.name)}</span>
@@ -5149,32 +5111,7 @@ class TransitApp {
 
               ${dockedBuses.length > 0 ? `
                 <div class="schematic-docked-buses-container">
-                  ${dockedBuses.map(b => {
-                    const hasDelay = b.delayMins !== undefined && b.delayMins !== null;
-                    const delayClass = !hasDelay ? 'delay-neutral' : ((b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time'));
-                    const badgeText = hasDelay
-                      ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
-                      : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
-                    const chipId = b.vehicleRef || b.vehicleId;
-                    const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
-                    // Only a sourced fact gets a chip (see the fleet registry in app/schedules.go).
-                    const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
-                    const busLatAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'latitude', 'lat')));
-                    const busLonAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'longitude', 'lon')));
-                    return `
-                      <div class="schematic-bus-chip docked ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}">
-                        <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}" title="${this.esc(t('timeline.centreBusTitle'))}">
-                          <span class="schematic-bus-pulse-dot"></span>
-                          <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
-                          <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
-                          ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
-                        </button>
-                        <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}" aria-label="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                        </button>
-                      </div>
-                    `;
-                  }).join('')}
+                  ${dockedBuses.map(b => this._renderSchematicBusChip(b, 'docked', t)).join('')}
                 </div>
               ` : ''}
             </div>
@@ -5184,33 +5121,7 @@ class TransitApp {
             <div class="schematic-segment-row">
               <div class="schematic-segment-line" style="background:${this.esc(lineColor)};"></div>
               <div class="schematic-segment-buses">
-                ${transitBuses.map(b => {
-                  const hasDelay = b.delayMins !== undefined && b.delayMins !== null;
-                  const delayClass = !hasDelay ? 'delay-neutral' : ((b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time'));
-                  const badgeText = hasDelay
-                    ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
-                    : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
-                  const chipId = b.vehicleRef || b.vehicleId;
-                  const speedText = b.speedKmh ? `${Math.round(b.speedKmh)} km/h` : t('timeline.inTransit');
-                  const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
-                  const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
-                  const busLatAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'latitude', 'lat')));
-                  const busLonAttr = this.esc(appFormatCoordAttr(appPickCoord(b, 'longitude', 'lon')));
-                  return `
-                    <div class="schematic-bus-chip in-transit ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}">
-                      <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}" title="${this.esc(t('timeline.centreBusTitle'))}">
-                        <span class="schematic-transit-arrow">↓</span>
-                        <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
-                        <span class="schematic-bus-speed">${this.esc(speedText)}</span>
-                        <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
-                        ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
-                      </button>
-                      <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}" aria-label="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                      </button>
-                    </div>
-                  `;
-                }).join('')}
+                ${transitBuses.map(b => this._renderSchematicBusChip(b, 'in-transit', t)).join('')}
               </div>
             </div>
           ` : ''}
@@ -5224,6 +5135,86 @@ class TransitApp {
     `;
 
     return html;
+  }
+
+  _renderSchematicBusChip(b, mode, t) {
+    const isInTransit = mode === 'in-transit';
+    const modeClass = isInTransit ? 'in-transit' : 'docked';
+    const hasDelay = b.delayMins !== undefined && b.delayMins !== null;
+    const delayClass = !hasDelay ? 'delay-neutral' : ((b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time'));
+    const badgeText = hasDelay
+      ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
+      : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
+    const chipId = b.vehicleRef || b.vehicleId;
+    const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
+    // Only a sourced fact gets a chip (see the fleet registry in app/schedules.go).
+    const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
+    const busLatAttr = this.esc(window.TransitUtils.formatCoordAttr(window.TransitUtils.pickCoord(b, 'latitude', 'lat')));
+    const busLonAttr = this.esc(window.TransitUtils.formatCoordAttr(window.TransitUtils.pickCoord(b, 'longitude', 'lon')));
+    const leadingIndicator = isInTransit
+      ? '<span class="schematic-transit-arrow">↓</span>'
+      : '<span class="schematic-bus-pulse-dot"></span>';
+    const speedSpan = isInTransit
+      ? `<span class="schematic-bus-speed">${this.esc(b.speedKmh ? `${Math.round(b.speedKmh)} km/h` : t('timeline.inTransit'))}</span>`
+      : '';
+    return `
+      <div class="schematic-bus-chip ${modeClass} ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}">
+        <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}" title="${this.esc(t('timeline.centreBusTitle'))}">
+          ${leadingIndicator}
+          <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
+          ${speedSpan}
+          <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
+          ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
+        </button>
+        <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}" aria-label="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </button>
+      </div>
+    `;
+  }
+
+  _renderSchematicHeader({ lineColor, lineData, lineKey, titleText, activeCount, t }) {
+    const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || this.getContrastColor?.(lineColor) || '#ffffff';
+    return `
+      <div class="schematic-header-summary">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span class="schematic-line-tag" style="background:${this.esc(lineColor)}; color:${this.esc(lineInk)};">
+            ${this.esc(lineData?.code || lineKey || t('timeline.lineFallback'))}
+          </span>
+          <span class="schematic-dir-title">${this.esc(titleText)}</span>
+        </div>
+        <span class="schematic-bus-active-count">
+          ${CANONICAL_BUS_ICON_SVG} ${this.esc(t(activeCount === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: activeCount }))}
+        </span>
+      </div>
+    `;
+  }
+
+  _renderStopRow(s, i, { currentTargetId, dirId, t }) {
+    const id = String(s.mouteStopId || s.id || s.code);
+    const escapedId = this.esc(id);
+    const isTarget = id === String(currentTargetId);
+    const isCancelled = Boolean(s.isCancelled);
+    const dirAttr = (dirId !== undefined && dirId !== null && dirId !== '') ? ` data-dir-id="${this.esc(dirId)}"` : '';
+    return `
+      <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${escapedId}" data-stop-name="${this.esc(s.name)}"${dirAttr}>
+        <button type="button" class="stop-row-main stop-row-left" data-stop-id="${escapedId}" data-stop-name="${this.esc(s.name)}"${dirAttr}>
+          <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
+          <span class="stop-row-text">
+            <span class="stop-row-name">
+              <span${isCancelled ? ' class="stop-row-name-cancelled"' : ''}>${this.esc(s.name)}</span>
+              ${isTarget ? '⭐' : ''}
+              ${isCancelled ? '<span class="stop-status-badge cancelled">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
+              ${this.stopRestrictionChip(s)}
+            </span>
+            <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
+          </span>
+        </button>
+        <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${escapedId}" data-stop-name="${this.esc(s.name)}">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+    `;
   }
 
   _buildSchematicFingerprint({ lang, lineKey, lineData, isBoth, currentTargetId, lineColor, secondaryColor, allDirs, stops, allActiveVehicles }) {
@@ -5385,21 +5376,17 @@ class TransitApp {
       });
 
       const totalStops = allDirs.reduce((acc, d) => acc + (d.stops?.length || 0), 0);
-      const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || this.getContrastColor?.(lineColor) || '#ffffff';
 
       let html = `
         <div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">
-          <div class="schematic-header-summary">
-            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-              <span class="schematic-line-tag" style="background:${this.esc(lineColor)}; color:${this.esc(lineInk)};">
-                ${this.esc(lineData?.code || lineKey || t('timeline.lineFallback'))}
-              </span>
-              <span class="schematic-dir-title">${this.esc(t('timeline.bothSummary', { dirs: allDirs.length, stops: totalStops }))}</span>
-            </div>
-            <span class="schematic-bus-active-count">
-              ${CANONICAL_BUS_ICON_SVG} ${this.esc(t(allActiveVehicles.length === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: allActiveVehicles.length }))}
-            </span>
-          </div>
+          ${this._renderSchematicHeader({
+            lineColor,
+            lineData,
+            lineKey,
+            titleText: t('timeline.bothSummary', { dirs: allDirs.length, stops: totalStops }),
+            activeCount: allActiveVehicles.length,
+            t
+          })}
 
           <!-- Direction Jump Navigator Bar for Schematic -->
           <div class="stops-directions-nav" style="margin-bottom:0.85rem;">
@@ -5453,21 +5440,17 @@ class TransitApp {
 
     const dirName = lineData?.directionName || t('timeline.routeFallback');
     const dirId = String(lineData?.direction !== undefined ? lineData.direction : (this.activeDirection || '1'));
-    const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || this.getContrastColor?.(lineColor) || '#ffffff';
 
     let html = `
       <div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">
-        <div class="schematic-header-summary">
-          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-            <span class="schematic-line-tag" style="background:${this.esc(lineColor)}; color:${this.esc(lineInk)};">
-              ${this.esc(lineData?.code || lineKey || t('timeline.lineFallback'))}
-            </span>
-            <span class="schematic-dir-title">${this.esc(dirName)}</span>
-          </div>
-          <span class="schematic-bus-active-count">
-            ${CANONICAL_BUS_ICON_SVG} ${this.esc(t(allActiveVehicles.length === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: allActiveVehicles.length }))}
-          </span>
-        </div>
+        ${this._renderSchematicHeader({
+          lineColor,
+          lineData,
+          lineKey,
+          titleText: dirName,
+          activeCount: allActiveVehicles.length,
+          t
+        })}
     `;
 
     html += this.renderSingleSchematicTrack({
@@ -5591,30 +5574,7 @@ class TransitApp {
             </div>
             
             <div class="stops-dir-items-list">
-              ${dirStops.map((s, i) => {
-                const id = String(s.mouteStopId || s.id || s.code);
-                const isTarget = id === String(currentTargetId);
-                const isCancelled = Boolean(s.isCancelled);
-                return `
-                  <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${this.esc(id)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${this.esc(d.dirId)}">
-                    <button type="button" class="stop-row-main stop-row-left" data-stop-id="${this.esc(id)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${this.esc(d.dirId)}">
-                      <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
-                      <span class="stop-row-text">
-                        <span class="stop-row-name">
-                          <span${isCancelled ? ' class="stop-row-name-cancelled"' : ''}>${this.esc(s.name)}</span>
-                          ${isTarget ? '⭐' : ''}
-                          ${isCancelled ? '<span class="stop-status-badge cancelled">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
-                          ${this.stopRestrictionChip(s)}
-                        </span>
-                        <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
-                      </span>
-                    </button>
-                    <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-                    </button>
-                  </div>
-                `;
-              }).join('')}
+              ${dirStops.map((s, i) => this._renderStopRow(s, i, { currentTargetId, dirId: d.dirId, t })).join('')}
             </div>
           </div>
         `;
@@ -5623,29 +5583,7 @@ class TransitApp {
       container.innerHTML = html;
     } else {
       // Single direction mode
-      container.innerHTML = stops.map((s, i) => {
-        const id = String(s.mouteStopId || s.id || s.code);
-        const isTarget = id === String(currentTargetId);
-        const isCancelled = Boolean(s.isCancelled);
-        return `
-          <div class="stop-row-item ${isTarget ? 'target-stop' : ''} ${isCancelled ? 'cancelled-stop' : ''}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
-            <button type="button" class="stop-row-main stop-row-left" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
-              <span class="stop-seq-badge ${isCancelled ? 'cancelled' : ''}">#${i + 1}</span>
-              <span class="stop-row-text">
-                <span class="stop-row-name">
-                  <span${isCancelled ? ' class="stop-row-name-cancelled"' : ''}>${this.esc(s.name)}</span>
-                  ${isTarget ? '⭐' : ''}
-                  ${isCancelled ? '<span class="stop-status-badge cancelled">' + this.esc(t(s.divertedBy ? 'stops.diverted' : 'stops.outOfService')) + '</span>' : ''}
-                </span>
-                <span class="stop-row-zone">${this.esc(s.zone || t('stop.fallbackName'))} ${s.code ? `• ${this.esc(t('stops.code', { code: s.code }))}` : ''}</span>
-              </span>
-            </button>
-            <button type="button" class="btn-icon btn-inspect-stop" style="width:34px; height:34px;" title="${this.esc(t('stops.viewArrivals'))}" aria-label="${this.esc(t('stops.viewArrivals'))}" data-stop-id="${id}" data-stop-name="${this.esc(s.name)}">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-            </button>
-          </div>
-        `;
-      }).join('');
+      container.innerHTML = stops.map((s, i) => this._renderStopRow(s, i, { currentTargetId, t })).join('');
     }
     const listSearchVal = document.getElementById('stop-search-input')?.value?.trim();
     if (listSearchVal) this.filterListStops?.(listSearchVal);
@@ -5800,7 +5738,7 @@ class TransitApp {
           e.preventDefault();
           const pId = prevStop.id || prevStop.mouteStopId || prevStop.code;
           this.inspectStop(pId, prevStop.name, prevSeq);
-          const prevCoords = appParseCoordPair(prevStop.lat, prevStop.lon);
+          const prevCoords = window.TransitUtils.parseCoordPair(prevStop.lat, prevStop.lon);
           if (prevCoords) this.mapController.focusTargetStop(prevCoords.lat, prevCoords.lon);
         };
       } else {
@@ -5818,7 +5756,7 @@ class TransitApp {
           e.preventDefault();
           const nId = nextStop.id || nextStop.mouteStopId || nextStop.code;
           this.inspectStop(nId, nextStop.name, nextSeq);
-          const nextCoords = appParseCoordPair(nextStop.lat, nextStop.lon);
+          const nextCoords = window.TransitUtils.parseCoordPair(nextStop.lat, nextStop.lon);
           if (nextCoords) this.mapController.focusTargetStop(nextCoords.lat, nextCoords.lon);
         };
       } else {
@@ -6022,9 +5960,7 @@ class TransitApp {
     const container = document.getElementById('line-picker-container');
     if (!container) return;
 
-    const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const q = fold((this.linePickerSearch || '').trim());
-    const qCompact = q.replace(/[^a-z0-9]/g, '');
+    const { matches: matchesQuery } = this._buildLineSearchMatcher(this.linePickerSearch);
     const cityFilter = this.linePickerFilter || 'all';
 
     const filterFn = (l) => {
@@ -6035,12 +5971,7 @@ class TransitApp {
                         String(l.code).toLowerCase() === `l${cityFilter}`.toLowerCase();
         if (!matchId) return false;
       }
-      if (!q) return true;
-      const code = fold(l.code || String(l.id));
-      const codeCompact = code.replace(/[^a-z0-9]/g, '');
-      const name = fold(l.name);
-      const agency = fold(l.agency);
-      return code.includes(q) || (qCompact && codeCompact.includes(qCompact)) || name.includes(q) || agency.includes(q) || ('linia ' + code).includes(q);
+      return matchesQuery(l);
     };
 
     const linesToRender = this.pickerLines().filter(filterFn);
@@ -6253,7 +6184,7 @@ class TransitApp {
 
     const stopId = item.getAttribute('data-stop-id');
     const stopName = item.getAttribute('data-name');
-    const coords = appParseCoordPair(item.getAttribute('data-lat'), item.getAttribute('data-lon'));
+    const coords = window.TransitUtils.parseCoordPair(item.getAttribute('data-lat'), item.getAttribute('data-lon'));
 
     this.switchLine(lineId);
     if (stopId) {
@@ -6316,7 +6247,7 @@ class TransitApp {
         ? `<span class="search-result-mini-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(lineCode)}</span> `
         : '';
       return `
-        <div class="search-result-item stop-item" data-type="stop" data-line-id="${this.esc(r.lineId)}" data-stop-id="${this.esc(r.stopId)}" data-name="${this.esc(r.stopName || '')}" data-lat="${this.esc(appFormatCoordAttr(r.lat))}" data-lon="${this.esc(appFormatCoordAttr(r.lon))}">
+        <div class="search-result-item stop-item" data-type="stop" data-line-id="${this.esc(r.lineId)}" data-stop-id="${this.esc(r.stopId)}" data-name="${this.esc(r.stopName || '')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(r.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(r.lon))}">
           <div class="search-result-left">
             <span class="search-result-stop-icon" aria-hidden="true">${stopPinSvg}</span>
             <div class="search-result-info">
@@ -6596,7 +6527,7 @@ class TransitApp {
         if (busChip) {
           e.preventDefault();
           const vId = busChip.getAttribute('data-vehicle-id');
-          const coords = appParseCoordPair(busChip.getAttribute('data-lat'), busChip.getAttribute('data-lon'));
+          const coords = window.TransitUtils.parseCoordPair(busChip.getAttribute('data-lat'), busChip.getAttribute('data-lon'));
           if (coords) {
             this.focusBusOnMap(vId, coords);
           }
@@ -7448,6 +7379,26 @@ class TransitApp {
    * (.is-pseudo-fullscreen). Esc leaves either. Leaflet is told the size
    * changed after every switch.
    */
+  setLandingForegroundInert(isInert, focusTarget = null) {
+    const inert = Boolean(isInert);
+    const containers = [
+      document.querySelector('#view-landing .landing-hero-card') || document.querySelector('.landing-hero-card'),
+      document.getElementById('landing-discovery-sheet') || document.querySelector('.landing-discovery-sheet'),
+      document.querySelector('.app-footer'),
+    ].filter(Boolean);
+    const activeEl = document.activeElement;
+    let focusTrapped = false;
+    for (const el of containers) {
+      if (inert && activeEl && typeof el.contains === 'function' && el.contains(activeEl)) {
+        focusTrapped = true;
+      }
+      el.inert = inert;
+    }
+    if (inert && focusTrapped && focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus();
+    }
+  }
+
   setupNetworkMapFullscreen() {
     const btn = document.getElementById('network-map-fullscreen');
     const frame = btn?.closest('.network-map-frame');
@@ -7474,7 +7425,39 @@ class TransitApp {
         wheel.enable();
       }
     };
+    const syncExploreOverlays = () => {
+      const desktopLanding = isDesktopBg();
+      if (!desktopLanding && document.body?.classList?.contains('is-map-explore')) {
+        document.body.classList.remove('is-map-explore');
+      }
+      const exploreActive = desktopLanding && Boolean(document.body?.classList?.contains('is-map-explore'));
+      const overlays = [
+        document.querySelector?.('.landing-hero-card'),
+        document.querySelector?.('.landing-discovery-sheet'),
+        document.querySelector?.('.app-footer')
+      ];
+      const activeEl = document.activeElement;
+      const focusWasInOverlay = exploreActive && Boolean(
+        activeEl && overlays.some((el) => el && typeof el.contains === 'function' && el.contains(activeEl))
+      );
+      for (const el of overlays) {
+        if (!el) continue;
+        try { el.inert = exploreActive; } catch { /* ignore unsupported inert */ }
+      }
+      if (focusWasInOverlay && typeof btn.focus === 'function') {
+        try { btn.focus(); } catch { /* ignore focus errors */ }
+      }
+      const legend = document.getElementById('network-map-legend');
+      if (legend) {
+        const legendHidden = desktopLanding && !exploreActive;
+        try { legend.inert = legendHidden; } catch { /* ignore unsupported inert */ }
+        if (typeof legend.setAttribute === 'function') {
+          legend.setAttribute('aria-hidden', String(legendHidden));
+        }
+      }
+    };
     const sync = () => {
+      syncExploreOverlays();
       const on = isOn();
       const key = on ? 'netMap.exitFullscreen' : 'netMap.fullscreen';
       btn.setAttribute('aria-pressed', String(on));
@@ -7484,9 +7467,13 @@ class TransitApp {
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
       document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
+      this.setLandingForegroundInert(isDesktopBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
       syncWheelZoom();
-      requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
+      }
     };
+    this._syncNetworkMapFullscreen = sync;
     const leavePseudo = () => frame.classList.remove('is-pseudo-fullscreen');
     btn.addEventListener('click', async () => {
       if (isDesktopBg()) {
@@ -7499,6 +7486,7 @@ class TransitApp {
           try { await document.exitFullscreen(); } catch { /* already left */ }
         }
         leavePseudo();
+        document.body?.classList?.remove('is-map-explore');
       } else if (native) {
         // Some browsers refuse, or never settle the request (embedded views
         // without fullscreen permission): if the frame is not full screen
@@ -7518,19 +7506,36 @@ class TransitApp {
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented || window.TransitUtils?.ModalFocus?.isOpen?.()) return;
         if (document.body?.classList?.contains('is-map-explore')) {
           document.body.classList.remove('is-map-explore');
           sync();
+          if (typeof btn.focus === 'function') {
+            try { btn.focus(); } catch { /* ignore focus errors */ }
+          }
         } else if (frame.classList.contains('is-pseudo-fullscreen')) {
           leavePseudo();
           sync();
+          if (typeof btn.focus === 'function') {
+            try { btn.focus(); } catch { /* ignore focus errors */ }
+          }
         }
       }
     });
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(min-width: 960px)');
       if (typeof mq?.addEventListener === 'function') {
-        mq.addEventListener('change', sync);
+        mq.addEventListener('change', () => {
+          if (!isDesktopBg()) {
+            document.body?.classList?.remove('is-map-explore');
+          } else {
+            if (document.fullscreenElement === frame && typeof document.exitFullscreen === 'function') {
+              document.exitFullscreen().catch(() => {});
+            }
+            leavePseudo();
+          }
+          sync();
+        });
       }
     }
     sync();
@@ -8593,14 +8598,14 @@ class TransitApp {
       const nearestId = item.getAttribute('data-nearest-id');
 
       if (isStreet) {
-        const streetCoords = appParseCoordPair(lat, lon);
+        const streetCoords = window.TransitUtils.parseCoordPair(lat, lon);
         inputEl.value = name;
         inputEl.dataset.stopId = nearestId || '';
         inputEl.dataset.lat = streetCoords ? String(streetCoords.lat) : '';
         inputEl.dataset.lon = streetCoords ? String(streetCoords.lon) : '';
         delete inputEl.dataset.direction;
       } else {
-        const stopCoords = appParseCoordPair(lat, lon);
+        const stopCoords = window.TransitUtils.parseCoordPair(lat, lon);
         inputEl.value = direction ? `${name} (${direction})` : name;
         inputEl.dataset.stopId = id;
         inputEl.dataset.direction = direction || '';
@@ -8720,7 +8725,7 @@ class TransitApp {
         dropdown.innerHTML = matches.map(m => {
           if (m.isStreet) {
             return `
-              <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-type="street" data-lat="${this.esc(appFormatCoordAttr(m.lat))}" data-lon="${this.esc(appFormatCoordAttr(m.lon))}" data-nearest-id="${this.esc(m.nearestId || '')}">
+              <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-type="street" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(m.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(m.lon))}" data-nearest-id="${this.esc(m.nearestId || '')}">
                 <div class="planner-item-main">
                   <span class="planner-item-title"><span class="planner-item-icon planner-item-icon--street" aria-hidden="true">🛣️</span> <strong>${this.esc(m.name)}</strong></span>
                   <span class="planner-item-sub planner-item-sub--indent">${this.esc(m.subtitle || t('plannerModal.streetIn', { city: m.cityName || 'Mataró' }))}</span>
@@ -8730,7 +8735,7 @@ class TransitApp {
             `;
           }
           return `
-            <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-direction="${this.esc(m.directionText || '')}" data-lat="${this.esc(appFormatCoordAttr(m.lat))}" data-lon="${this.esc(appFormatCoordAttr(m.lon))}">
+            <div class="planner-dropdown-item" data-id="${this.esc(m.id)}" data-name="${this.esc(m.name)}" data-direction="${this.esc(m.directionText || '')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(m.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(m.lon))}">
               <div class="planner-item-main">
                 <span class="planner-item-title"><span class="planner-item-icon" aria-hidden="true">${m.isPoi ? '📍' : '🚏'}</span> <strong>${this.esc(m.name)}</strong></span>
                 ${m.directionText ? `

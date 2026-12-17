@@ -579,13 +579,19 @@ func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
 		t.Fatal("expected hasMaxStopSeq=true on format-4 DB")
 	}
 
-	explain := func(q string, args ...any) string {
+	type planNode struct {
+		id     int
+		parent int
+		detail string
+	}
+	explainNodes := func(q string, args ...any) ([]planNode, string) {
 		t.Helper()
 		rows, err := tt.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+q, args...)
 		if err != nil {
 			t.Fatalf("explain query plan: %v\nSQL: %s", err, q)
 		}
 		defer rows.Close()
+		var nodes []planNode
 		var lines []string
 		for rows.Next() {
 			var id, parent, notused int
@@ -593,9 +599,40 @@ func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
 			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
 				t.Fatalf("scan plan: %v", err)
 			}
+			nodes = append(nodes, planNode{id: id, parent: parent, detail: detail})
 			lines = append(lines, detail)
 		}
-		return strings.Join(lines, "\n")
+		return nodes, strings.Join(lines, "\n")
+	}
+	explain := func(q string, args ...any) string {
+		t.Helper()
+		_, text := explainNodes(q, args...)
+		return text
+	}
+	hasOuterTempBTree := func(nodes []planNode) bool {
+		byID := make(map[int]planNode, len(nodes))
+		for _, n := range nodes {
+			byID[n.id] = n
+		}
+		inMaterializeActive := func(parent int) bool {
+			for cur := parent; cur != 0; {
+				p, ok := byID[cur]
+				if !ok {
+					return false
+				}
+				if p.detail == "MATERIALIZE active" {
+					return true
+				}
+				cur = p.parent
+			}
+			return false
+		}
+		for _, n := range nodes {
+			if strings.Contains(n.detail, "USE TEMP B-TREE FOR ORDER BY") && !inMaterializeActive(n.parent) {
+				return true
+			}
+		}
+		return false
 	}
 
 	// 1. railLegsQuery (leaving=true) -> idx_stop_times_stop with departure_sec range bounds
@@ -652,6 +689,36 @@ func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
 	planArrive := explain(qArrive, "20260601", "20260601", "20260601", "20260601", "ST5", 8*3600, 12*3600)
 	if !strings.Contains(planArrive, "idx_stop_times_stop_arr") || !strings.Contains(planArrive, "arrival_sec>") || !strings.Contains(planArrive, "arrival_sec<") {
 		t.Errorf("expected railLegsQuery(leaving=false) to use idx_stop_times_stop_arr range scan, got:\n%s", planArrive)
+	}
+
+	// 2b. Multi-stop railLegsQuery (leaving=true and leaving=false) -> MERGE (UNION ALL) without outer USE TEMP B-TREE FOR ORDER BY
+	activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND monday = 1
+		UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
+		EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
+	activeArgs := []any{"20260601", "20260601", "20260601", "20260601"}
+
+	qMultiLeave, argsMultiLeave := buildRailLegsSQL(activeCTE, activeArgs, []string{"ST1", "ST2", "ST3"}, true, 8*3600, 12*3600)
+	nodesMultiLeave, planMultiLeave := explainNodes(qMultiLeave, argsMultiLeave...)
+	if !strings.Contains(planMultiLeave, "MERGE (UNION ALL)") ||
+		!strings.Contains(planMultiLeave, "idx_stop_times_stop") ||
+		!strings.Contains(planMultiLeave, "departure_sec>") ||
+		!strings.Contains(planMultiLeave, "departure_sec<") {
+		t.Errorf("expected multi-stop railLegsQuery(leaving=true) to use MERGE (UNION ALL) with idx_stop_times_stop range scan, got:\n%s", planMultiLeave)
+	}
+	if hasOuterTempBTree(nodesMultiLeave) {
+		t.Errorf("expected multi-stop railLegsQuery(leaving=true) to avoid outer USE TEMP B-TREE FOR ORDER BY, got:\n%s", planMultiLeave)
+	}
+
+	qMultiArrive, argsMultiArrive := buildRailLegsSQL(activeCTE, activeArgs, []string{"ST3", "ST4", "ST5"}, false, 8*3600, 12*3600)
+	nodesMultiArrive, planMultiArrive := explainNodes(qMultiArrive, argsMultiArrive...)
+	if !strings.Contains(planMultiArrive, "MERGE (UNION ALL)") ||
+		!strings.Contains(planMultiArrive, "idx_stop_times_stop_arr") ||
+		!strings.Contains(planMultiArrive, "arrival_sec>") ||
+		!strings.Contains(planMultiArrive, "arrival_sec<") {
+		t.Errorf("expected multi-stop railLegsQuery(leaving=false) to use MERGE (UNION ALL) with idx_stop_times_stop_arr range scan, got:\n%s", planMultiArrive)
+	}
+	if hasOuterTempBTree(nodesMultiArrive) {
+		t.Errorf("expected multi-stop railLegsQuery(leaving=false) to avoid outer USE TEMP B-TREE FOR ORDER BY, got:\n%s", planMultiArrive)
 	}
 
 	// 3. departures -> idx_stop_times_stop range scan and zero correlated MAX(stop_sequence) subquery

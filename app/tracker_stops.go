@@ -107,14 +107,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				}
 			}
 			if len(live) == 0 {
-				var mataro []any
-				for _, x := range t.w.fr.getLineVehicles("L" + lID) {
-					v := asObj(x)
-					if strings.Contains(jsString(or(v.Get("agency"), "")), "Mataró") || jsString(v.Get("lineId")) == lID {
-						mataro = append(mataro, v)
-					}
-				}
-				if len(mataro) > 0 {
+				if mataro := t.mataroFlightRecorderVehicles(lID); len(mataro) > 0 {
 					live = mataro
 				} else {
 					for _, k := range t.vehicleHistory.Keys() {
@@ -1255,30 +1248,6 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 		dep.Set("statusText", "⏱️ Regulant a "+originName+" (sortida: "+originDepTime+")")
 	} else {
 		dep.Set("statusText", "⏱️ Regulant a "+originName)
-	}
-}
-
-// warmLineStopsCache computes every stop board of a line in the background.
-func (t *MataroTracker) warmLineStopsCache(lineID any) {
-	lID := t.normalizeLineId(lineID)
-	if lID == "" {
-		lID = "1"
-	}
-	var ids []string
-	seen := map[string]bool{}
-	for _, r := range t.routes(lID) {
-		for _, s := range objList(r.Get("stops")) {
-			if truthy(s.Get("id")) {
-				id := jsString(s.Get("id"))
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
-			}
-		}
-	}
-	for _, id := range ids {
-		t.getStopDepartures(id, lID, "0", O("skipCache", true, "skipSiri", true))
 	}
 }
 

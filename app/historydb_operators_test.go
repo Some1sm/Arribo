@@ -119,10 +119,15 @@ func TestGetOperatorReportParity(t *testing.T) {
 
 		// Cancellations: 2 on R1 (has visits), 1 on R7 and 1 on R4 (cancellation-only, must sort R4 then R7)
 		nowSec := int64(now / 1000)
-		h.recordRailCancel(railCancel{AgencyID: "renfe_rodalies", TripID: "c1", ServiceDate: "20261216", Line: "R1", Start: nowSec - 600, Seen: nowSec})
-		h.recordRailCancel(railCancel{AgencyID: "renfe_rodalies", TripID: "c2", ServiceDate: "20261216", Line: "R1", Start: nowSec - 500, Seen: nowSec})
-		h.recordRailCancel(railCancel{AgencyID: "renfe_rodalies", TripID: "c3", ServiceDate: "20261216", Line: "R7", Start: nowSec - 400, Seen: nowSec})
-		h.recordRailCancel(railCancel{AgencyID: "renfe_rodalies", TripID: "c4", ServiceDate: "20261216", Line: "R4", Start: nowSec - 300, Seen: nowSec})
+		if err := h.withTx(func() error {
+			h.recordRailCancelLocked(railCancel{AgencyID: "renfe_rodalies", TripID: "c1", ServiceDate: "20261216", Line: "R1", Start: nowSec - 600, Seen: nowSec})
+			h.recordRailCancelLocked(railCancel{AgencyID: "renfe_rodalies", TripID: "c2", ServiceDate: "20261216", Line: "R1", Start: nowSec - 500, Seen: nowSec})
+			h.recordRailCancelLocked(railCancel{AgencyID: "renfe_rodalies", TripID: "c3", ServiceDate: "20261216", Line: "R7", Start: nowSec - 400, Seen: nowSec})
+			h.recordRailCancelLocked(railCancel{AgencyID: "renfe_rodalies", TripID: "c4", ServiceDate: "20261216", Line: "R4", Start: nowSec - 300, Seen: nowSec})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 
 		// FGC: 12 stations with 3 visits each to test top-10 worstStations cap and ordering.
 		for s := 0; s < 12; s++ {

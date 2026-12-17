@@ -436,9 +436,6 @@ func findTripRelinks(samples []*Obj, stopIndex StopIndexFn) []*Obj {
 	return relinks
 }
 
-func relinkCovering(r []*Obj, v, l, ts any) *Obj {
-	return coveringFind(r, v, l, ts, "staleFromTs", "staleToTs")
-}
 func relinkOverlapping(r []*Obj, v, l, f, t any) *Obj {
 	return overlappingFind(r, v, l, f, t, "staleFromTs", "staleToTs")
 }

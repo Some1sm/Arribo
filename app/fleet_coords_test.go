@@ -99,16 +99,6 @@ func TestFlightRecorderIngestAndExtrapolateCoordinates(t *testing.T) {
 			v.Get("lat"), v.Get("latitude"), v.Get("lon"), v.Get("longitude"))
 	}
 
-	// Extrapolate stale vehicle and verify dead-reckoned latitude/longitude stay equal to lat/lon.
-	fr.extrapolateStaleVehicles()
-	if v.Num("lat") == 41.55 || v.Num("lon") == 2.45 {
-		t.Fatalf("expected extrapolateStaleVehicles to advance position, got lat=%v lon=%v", v.Get("lat"), v.Get("lon"))
-	}
-	if v.Num("latitude") != v.Num("lat") || v.Num("longitude") != v.Num("lon") {
-		t.Fatalf("extrapolated coordinates drifted: lat=%v latitude=%v lon=%v longitude=%v",
-			v.Get("lat"), v.Get("latitude"), v.Get("lon"), v.Get("longitude"))
-	}
-
 	// Verify zero coordinates serialize cleanly.
 	zRaw, ok := fr.vehicles.Get("zero-bus")
 	if !ok {

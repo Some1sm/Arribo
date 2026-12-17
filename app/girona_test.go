@@ -609,3 +609,100 @@ func TestGironaNegCacheBoundedAndPruned(t *testing.T) {
 		t.Fatalf("gironaCache.negUntil grew to %d, want <= %d", finalLen, gironaCacheMaxEntries)
 	}
 }
+
+func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
+	t.Setenv("ARRIBO_GIRONA", "1")
+	resetGironaCachesForTest()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 30, 0, 0, madrid)
+	stop := rtLineStop{ID: "15164", Name: "Estació", Lat: 41.600, Lon: 1.500}
+
+	registerSyntheticBusTimetable(t, gironaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "L1", DirectionID: 0, Headsign: "Avellaneda", StopID: "15164", DepartHHMM: "10:35:00"},
+		{RouteCode: "L1", DirectionID: 0, Headsign: "Avellaneda", StopID: "15164", DepartHHMM: "11:00:00"},
+		{RouteCode: "L1", DirectionID: 1, Headsign: "Montjuïc", StopID: "15164", DepartHHMM: "10:40:00"},
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("dir") {
+		case "anada":
+			// 3 min (10:33 vs 10:35 = -2m early), 9 min (10:39 vs 10:35 = +4m delayed),
+			// 65 min (11:35, >25m after 11:00 -> out-of-window fallback).
+			_, _ = w.Write([]byte(`{"contingut":"<div>3 min</div><div>9 min</div><div>65 min</div>"}`))
+		case "tornada":
+			// 10 min (10:40 vs 10:40 = 0m on_time).
+			_, _ = w.Write([]byte(`{"contingut":"<div>10 min</div>"}`))
+		default:
+			_, _ = w.Write([]byte(`{"contingut":"<span>(sense informació)</span>"}`))
+		}
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	origURL := gironaAppBusURL
+	gironaAppBusURL = srv.URL
+	t.Cleanup(func() {
+		gironaAppBusURL = origURL
+		resetGironaCachesForTest()
+	})
+
+	// 1. Direction "0": early (-2m), delayed (+4m), and out-of-window fallback.
+	got0 := gironaLiveDepartures(ctx, gironaAgencyID, stop, "L1", "0", now)
+	if got0 == nil {
+		t.Fatal("expected Girona dir=0 departures, got nil")
+	}
+	deps0 := got0.Arr("departures")
+	if len(deps0) != 3 {
+		t.Fatalf("dir=0: expected 3 departures, got %d (%s)", len(deps0), toJSON(deps0))
+	}
+	early := deps0[0].(*Obj)
+	if early.Str("scheduledTime") != "10:35" || early.Num("delayMins") != -2 ||
+		early.Str("delayStatus") != "early" || early.Str("delayBadgeText") != "−2 min" ||
+		early.Str("delaySource") != "timetable" {
+		t.Errorf("dir=0 early dep = %s", toJSON(early))
+	}
+	delayed := deps0[1].(*Obj)
+	if delayed.Str("scheduledTime") != "10:35" || delayed.Num("delayMins") != 4 ||
+		delayed.Str("delayStatus") != "delayed" || delayed.Str("delayBadgeText") != "+4 min" ||
+		delayed.Str("delaySource") != "timetable" {
+		t.Errorf("dir=0 delayed dep = %s", toJSON(delayed))
+	}
+	fallback := deps0[2].(*Obj)
+	if fallback.Get("delayMins") != nil || fallback.Str("delayStatus") != "live" ||
+		fallback.Str("delayBadgeText") != "Temps real" || fallback.Str("delaySource") != "girona_appbus_unofficial" {
+		t.Errorf("dir=0 out-of-window dep = %s", toJSON(fallback))
+	}
+
+	// 2. Direction "1": on-time (0m vs 10:40).
+	got1 := gironaLiveDepartures(ctx, gironaAgencyID, stop, "L1", "1", now)
+	if got1 == nil {
+		t.Fatal("expected Girona dir=1 departures, got nil")
+	}
+	deps1 := got1.Arr("departures")
+	if len(deps1) != 1 {
+		t.Fatalf("dir=1: expected 1 departure, got %d (%s)", len(deps1), toJSON(deps1))
+	}
+	onTime := deps1[0].(*Obj)
+	if onTime.Str("scheduledTime") != "10:40" || onTime.Num("delayMins") != 0 ||
+		onTime.Str("delayStatus") != "on_time" || onTime.Str("delayBadgeText") != "A l'hora" ||
+		onTime.Str("delaySource") != "timetable" {
+		t.Errorf("dir=1 on-time dep = %s", toJSON(onTime))
+	}
+
+	// 3. Direction "" (both directions queried concurrently, dirInt = -1).
+	gotBoth := gironaLiveDepartures(ctx, "", stop, "L1", "", now)
+	if gotBoth == nil {
+		t.Fatal("expected Girona dir='' departures, got nil")
+	}
+	depsBoth := gotBoth.Arr("departures")
+	if len(depsBoth) != 4 {
+		t.Fatalf("dir='': expected 4 departures (3 anada + 1 tornada), got %d (%s)", len(depsBoth), toJSON(depsBoth))
+	}
+	// The 4th departure is tornada (10:40 -> 0m on_time, "timetable").
+	tornada := depsBoth[3].(*Obj)
+	if tornada.Str("scheduledTime") != "10:40" || tornada.Num("delayMins") != 0 ||
+		tornada.Str("delayStatus") != "on_time" || tornada.Str("delayBadgeText") != "A l'hora" ||
+		tornada.Str("delaySource") != "timetable" {
+		t.Errorf("dir='' tornada dep = %s", toJSON(tornada))
+	}
+}

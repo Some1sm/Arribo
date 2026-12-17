@@ -37,6 +37,37 @@ type movSnapshot struct {
 	Stats   movStats
 	Backoff time.Duration
 	Until   time.Time
+
+	routesByNormOnce sync.Once
+	routesByNorm     map[string][]movRoute
+}
+
+// routesForNormLine returns all routes in the snapshot whose line code matches
+// the already-normalized line code want, preserving snap.Lines iteration order.
+func (s *movSnapshot) routesForNormLine(want string) []movRoute {
+	if s == nil || s.Static == nil || want == "" {
+		return nil
+	}
+	s.routesByNormOnce.Do(func() {
+		if len(s.Lines) == 0 {
+			return
+		}
+		idx := make(map[string][]movRoute, len(s.Lines))
+		for _, id := range s.Lines {
+			l := s.Static.Lines[id]
+			norm := ambNormLine(l.Code)
+			if norm == "" {
+				continue
+			}
+			routes := s.Static.Routes[id]
+			if len(routes) == 0 {
+				continue
+			}
+			idx[norm] = append(idx[norm], routes...)
+		}
+		s.routesByNorm = idx
+	})
+	return s.routesByNorm[want]
 }
 
 // publish stores the current state for the server world.

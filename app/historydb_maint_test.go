@@ -507,7 +507,9 @@ func (h *HistoryDB) legacyPruneOldRecords() {
 		}
 		return h.exec("COMMIT")
 	}()
-	h.checkpointTruncate()
+	h.writeMu.Lock()
+	h.checkpointTruncateLocked()
+	h.writeMu.Unlock()
 }
 
 func BenchmarkPruneOldRecordsConcurrentWriteLatency(b *testing.B) {

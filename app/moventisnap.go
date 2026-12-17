@@ -75,15 +75,6 @@ var moventisNapFeeds = []struct {
 	{movSarbusAgencyID, "1581"},
 }
 
-func isMoventisNapAgency(id string) bool {
-	switch id {
-	case movSarfaAgencyID, movCostaAgencyID, movLleidaAgencyID, movTccAgencyID, movSarbusAgencyID:
-		return true
-	default:
-		return false
-	}
-}
-
 const napDownloadBaseURL = "https://nap.transportes.gob.es/api/Fichero/download/"
 
 func moventisNapSources() []rtSource {

@@ -76,10 +76,6 @@ func countTimesProvenance(rows []*Obj) provCounts {
 	return c
 }
 
-func (c provCounts) toObj() *Obj {
-	return O("observed", c.observed, "derived", c.derived, "backfill", c.backfill, "none", c.none)
-}
-
 func summariseTimesProvenance(c provCounts) string {
 	var present []string
 	if c.observed > 0 {
@@ -244,6 +240,13 @@ type HistoryDB struct {
 	lastWriteErrMs         atomic.Int64
 	onQuery                func(string)
 	queryHook              func(q string)
+	csvSnapMu              sync.Mutex
+	csvSnaps               map[float64]*csvPhantomSnapshot
+	csvSnapFlights         map[float64]*csvSnapFlight
+	csvSnapGen             uint64
+	readerSnaps            map[any]*readerSnapState
+	csvSnapTTL             time.Duration // optional override for tests; 0 = csvFilterCacheTTL
+	csvSnapMaxIDs          int           // optional override for tests; 0 = csvFilterMaxExcludedIDs
 }
 
 func (h *HistoryDB) isClosed() bool { return h.closed.Load() }
@@ -1591,6 +1594,107 @@ func (r *dbReader) each(q string, args []any, fn func(cols []string, vals []any)
 func (r *dbReader) get(q string, args ...any) (*Obj, error) {
 	r.h.fireQueryHooks(q)
 	return getOn(r.conn, q, args...)
+}
+
+func (r *dbReader) queryInt64s(q string, args ...any) ([]int64, error) {
+	r.h.fireQueryHooks(q)
+	b, err := bindArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	defer cancel()
+	rows, err := r.conn.QueryContext(ctx, q, b...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+type readerSnapState struct {
+	logsGen   uint64
+	visitsGen uint64
+}
+
+func (r *dbReader) rawConnKey() any {
+	if r == nil || r.conn == nil {
+		return nil
+	}
+	var key any
+	_ = r.conn.Raw(func(driverConn any) error {
+		key = driverConn
+		return nil
+	})
+	return key
+}
+
+func (r *dbReader) hasExcludedGen(table string, gen uint64) bool {
+	if gen == 0 || r == nil || r.h == nil {
+		return false
+	}
+	key := r.rawConnKey()
+	if key == nil {
+		return false
+	}
+	r.h.csvSnapMu.Lock()
+	defer r.h.csvSnapMu.Unlock()
+	st := r.h.readerSnaps[key]
+	if st == nil {
+		return false
+	}
+	if table == "logs" {
+		return st.logsGen == gen
+	}
+	if table == "visits" {
+		return st.visitsGen == gen
+	}
+	return false
+}
+
+func (r *dbReader) setExcludedGen(table string, gen uint64) {
+	if r == nil || r.h == nil {
+		return
+	}
+	key := r.rawConnKey()
+	if key == nil {
+		return
+	}
+	r.h.csvSnapMu.Lock()
+	defer r.h.csvSnapMu.Unlock()
+	if r.h.readerSnaps == nil {
+		r.h.readerSnaps = map[any]*readerSnapState{}
+	}
+	st := r.h.readerSnaps[key]
+	if st == nil {
+		st = &readerSnapState{}
+		r.h.readerSnaps[key] = st
+	}
+	if table == "logs" {
+		st.logsGen = gen
+	} else if table == "visits" {
+		st.visitsGen = gen
+	}
+}
+
+func (r *dbReader) clearExcludedGen(tempTableName string) {
+	switch tempTableName {
+	case "excluded_logs":
+		r.setExcludedGen("logs", 0)
+	case "excluded_visits":
+		r.setExcludedGen("visits", 0)
+	}
 }
 
 // withDeferredTx wraps temp-table batches on a mode=ro connection using a

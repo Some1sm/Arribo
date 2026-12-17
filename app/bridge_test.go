@@ -294,8 +294,8 @@ func TestBridgeWatchdogAndRestartWorker(t *testing.T) {
 		b, _ := newTestBridgeWithWorker(t)
 		b.pendingReplacement = true
 		b.pendingReplacementSince = float64(nowMs()) - 4*60*1000 // > 3m
-		if !b.isWedged(float64(nowMs())) {
-			t.Fatal("expected isWedged=true when pendingReplacementTimedOut")
+		if !b.pendingReplacementTimedOut(float64(nowMs())) {
+			t.Fatal("expected pendingReplacementTimedOut=true when >3m elapsed")
 		}
 		pendingCh := make(chan dbResult, 1)
 		b.mu.Lock()
@@ -308,9 +308,6 @@ func TestBridgeWatchdogAndRestartWorker(t *testing.T) {
 
 		if !b.wedged || b.isHealthy || b.pendingReplacement || b.isRunning() {
 			t.Fatalf("expected wedged=true healthy=false pendingReplacement=false worker=nil")
-		}
-		if !b.isWedged(float64(nowMs())) {
-			t.Fatal("expected isWedged latched true after forced replacement")
 		}
 		select {
 		case r := <-pendingCh:

@@ -75,11 +75,6 @@ func readRenfeFleetData(path string) (map[string][]string, map[string]renfeSerie
 	return usual, specs, nil
 }
 
-func readRenfeUsualSeries(path string) (map[string][]string, error) {
-	usual, _, err := readRenfeFleetData(path)
-	return usual, err
-}
-
 func loadRenfeFleetOnce() {
 	renfeFleetOnce.Do(func() {
 		usual, specs, err := readRenfeFleetData(filepath.Join(srcDataDir(), "renfe_fleet.json"))

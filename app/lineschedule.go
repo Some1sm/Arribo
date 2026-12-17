@@ -311,7 +311,7 @@ func (t *rtTimetable) dayScheduleSecsForHorizon(ctx context.Context, code, stopI
 // agency feed horizon.
 func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) ([]int, bool, error) {
 	h := t.feedHorizon(ctx)
-	_, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, sampleDay)
+	_, status := classifyGtfsFeedHorizon(h.scheduleEndDate(), sampleDay, gtfsExpiringSoonDays)
 	return t.dayScheduleSecsForHorizon(ctx, code, stopID, dir, sampleDay, status == "expired")
 }
 
@@ -605,7 +605,7 @@ func (t *rtTimetable) loadStopScheduleBatch(ctx context.Context, code, stopID st
 		}
 	}
 
-	batch.horizonEnd = t.feedHorizon(ctx).EffectiveEndDate
+	batch.horizonEnd = t.feedHorizon(ctx).scheduleEndDate()
 	return batch, nil
 }
 
@@ -738,7 +738,7 @@ func (b *stopScheduleBatch) daySecs(sampleDay time.Time) ([]int, bool) {
 	if b == nil || len(b.byService) == 0 {
 		return nil, false
 	}
-	_, status := classifyGtfsFeedHorizon(b.horizonEnd, sampleDay)
+	_, status := classifyGtfsFeedHorizon(b.horizonEnd, sampleDay, gtfsExpiringSoonDays)
 	return b.daySecsForHorizon(sampleDay, status == "expired")
 }
 
@@ -853,13 +853,214 @@ var gencatBusScheduleAliases = map[string]string{
 	"401": "l0755",
 }
 
+type gencatScheduleEntry struct {
+	route         rtRoute
+	prof          *rtLineProfile
+	distinctStops [][2]float64
+	bounds        GeoBounds
+	dedicatedOp   string
+}
+
+type gencatScheduleIndex struct {
+	byCode   map[string][]*gencatScheduleEntry
+	byAgency map[string][]*gencatScheduleEntry
+}
+
+var (
+	gencatSchedIdxMu    sync.RWMutex
+	gencatSchedIdxCache = map[*rtCatalogOp]*gencatScheduleIndex{}
+)
+
+// buildGencatScheduleIndex indexes gencat_bus routes for stop-verified
+// schedule matching. Multi-code display names (e.g. "551 553", "591 BUC",
+// "470 L5") are split via gencatNormCodeCandidates, raw r.Code is indexed as
+// an exact key for explicit aliases in gencatBusScheduleAliases, and leading
+// L0/0 prefixes are stripped ONLY when r.displayCode() equals r.Code so
+// internal concession IDs (e.g. L0618 for B1) never alias unrelated lines.
+func buildGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
+	if op == nil || len(op.Lines) == 0 {
+		return nil
+	}
+	idx := &gencatScheduleIndex{
+		byCode:   make(map[string][]*gencatScheduleEntry, len(op.Lines)*2),
+		byAgency: map[string][]*gencatScheduleEntry{},
+	}
+	addCode := func(k string, entry *gencatScheduleEntry) {
+		if k == "" {
+			return
+		}
+		for _, existing := range idx.byCode[k] {
+			if existing.route.Code == entry.route.Code {
+				return
+			}
+		}
+		idx.byCode[k] = append(idx.byCode[k], entry)
+	}
+	for _, r := range op.Lines {
+		if r.Code == "" {
+			continue
+		}
+		p := op.Profiles[r.Code]
+		if p == nil || len(p.Directions) == 0 {
+			continue
+		}
+		distinct := dedupGeoPoints(profileStopPoints(p), gencatStopDedupRadiusKm)
+		var bounds GeoBounds
+		if len(distinct) > 0 {
+			bounds = geoBoundsForPoints(distinct, gencatStopBoundsPadDeg)
+		}
+		dedicatedOp := gencatSubAgencyToDedicatedOperator(r.SubAgency)
+		entry := &gencatScheduleEntry{
+			route:         r,
+			prof:          p,
+			distinctStops: distinct,
+			bounds:        bounds,
+			dedicatedOp:   dedicatedOp,
+		}
+		disp := r.displayCode()
+		for _, cand := range gencatNormCodeCandidates(disp) {
+			addCode(cand, entry)
+		}
+		// Always index exact raw r.Code for explicit aliases in gencatBusScheduleAliases.
+		addCode(ambNormLine(r.Code), entry)
+		// Strip L0 / leading zeros only when the route has no separate display code.
+		if strings.EqualFold(strings.TrimSpace(disp), strings.TrimSpace(r.Code)) {
+			codeTrim := strings.TrimSpace(r.Code)
+			if len(codeTrim) > 1 && (codeTrim[0] == 'L' || codeTrim[0] == 'l') && codeTrim[1] >= '0' && codeTrim[1] <= '9' {
+				if trimmed := strings.TrimLeft(codeTrim[1:], "0"); trimmed != "" {
+					addCode(ambNormLine(trimmed), entry)
+				}
+			} else if trimmed := strings.TrimLeft(codeTrim, "0"); trimmed != "" && trimmed != codeTrim {
+				addCode(ambNormLine(trimmed), entry)
+			}
+		}
+		if dedicatedOp != "" {
+			idx.byAgency[dedicatedOp] = append(idx.byAgency[dedicatedOp], entry)
+		}
+	}
+	return idx
+}
+
+func cachedGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
+	if op == nil {
+		return nil
+	}
+	gencatSchedIdxMu.RLock()
+	idx := gencatSchedIdxCache[op]
+	gencatSchedIdxMu.RUnlock()
+	if idx != nil {
+		return idx
+	}
+	idx = buildGencatScheduleIndex(op)
+	gencatSchedIdxMu.Lock()
+	if len(gencatSchedIdxCache) > 32 {
+		liveOps := map[*rtCatalogOp]bool{}
+		rtCatalog.Range(func(_, v any) bool {
+			if c, ok := v.(*rtCatalogOp); ok && c != nil {
+				liveOps[c] = true
+			}
+			return true
+		})
+		for k := range gencatSchedIdxCache {
+			if !liveOps[k] {
+				delete(gencatSchedIdxCache, k)
+			}
+		}
+	}
+	gencatSchedIdxCache[op] = idx
+	gencatSchedIdxMu.Unlock()
+	return idx
+}
+
+type stopOverlapMetrics struct {
+	matchedCount int
+	overlapRatio float64
+	medianDistKm float64
+}
+
+func geoBoundsDisjoint(a, b GeoBounds) bool {
+	return a.MaxLat < b.MinLat || a.MinLat > b.MaxLat || a.MaxLon < b.MinLon || a.MinLon > b.MaxLon
+}
+
+// computeStopOverlap measures distinct stop overlap within gencatStopMatchRadiusKm
+// (0.5 km) between two already-deduplicated stop coordinate sets. Counting
+// min(srcMatched, candMatched) prevents two nearby platforms at a single shared
+// hub from falsely counting as 2 distinct overlapping corridor stops.
+func computeStopOverlap(srcStops [][2]float64, srcBounds GeoBounds, candStops [][2]float64, candBounds GeoBounds) stopOverlapMetrics {
+	if len(srcStops) == 0 || len(candStops) == 0 || geoBoundsDisjoint(srcBounds, candBounds) {
+		return stopOverlapMetrics{}
+	}
+	candMatchedFlags := make([]bool, len(candStops))
+	var dists []float64
+	srcMatched := 0
+	for _, sp := range srcStops {
+		if !candBounds.contains(sp[0], sp[1]) {
+			continue
+		}
+		bestIdx := -1
+		bestDist := gencatStopMatchRadiusKm + 1
+		for ci, cp := range candStops {
+			if d := haversineKm(sp[0], sp[1], cp[0], cp[1]); d <= gencatStopMatchRadiusKm && d < bestDist {
+				bestDist = d
+				bestIdx = ci
+			}
+		}
+		if bestIdx >= 0 {
+			srcMatched++
+			candMatchedFlags[bestIdx] = true
+			dists = append(dists, bestDist)
+		}
+	}
+	if srcMatched == 0 {
+		return stopOverlapMetrics{}
+	}
+	candMatched := 0
+	for _, hit := range candMatchedFlags {
+		if hit {
+			candMatched++
+		}
+	}
+	matched := min(srcMatched, candMatched)
+	smaller := min(len(srcStops), len(candStops))
+	sort.Float64s(dists)
+	var median float64
+	mid := len(dists) / 2
+	if len(dists)%2 == 0 {
+		median = (dists[mid-1] + dists[mid]) / 2
+	} else {
+		median = dists[mid]
+	}
+	return stopOverlapMetrics{
+		matchedCount: matched,
+		overlapRatio: float64(matched) / float64(smaller),
+		medianDistKm: median,
+	}
+}
+
+func betterGencatScheduleCandidate(agencyMatch bool, m stopOverlapMetrics, code string, bestAgencyMatch bool, bestM stopOverlapMetrics, bestCode string) bool {
+	if agencyMatch != bestAgencyMatch {
+		return agencyMatch
+	}
+	if math.Abs(m.overlapRatio-bestM.overlapRatio) > 1e-6 {
+		return m.overlapRatio > bestM.overlapRatio
+	}
+	if math.Abs(m.medianDistKm-bestM.medianDistKm) > 1e-6 {
+		return m.medianDistKm < bestM.medianDistKm
+	}
+	if m.matchedCount != bestM.matchedCount {
+		return m.matchedCount > bestM.matchedCount
+	}
+	return code < bestCode
+}
+
 // findGencatBusScheduleMatch locates the matching route & profile in gencat_bus
-// for live web-polled operators (Moventis Casas, Sagalés) that do not have
-// their own static GTFS SQLite file. Matches against the list of candidate
-// routes sharing the normalized rider display code ("C-10" == "C10"),
-// falling back to gencatBusScheduleAliases when Generalitat publishes a different
-// route code, and picks the route closest to the source profile midpoint (<= 15 km).
-func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *rtLineProfile, bool) {
+// for live web-polled operators (Moventis Casas, Moventis Vallès/Lleida,
+// Sagalés) that do not have their own static GTFS SQLite file. Matches against
+// the dedicated schedule route index (splitting multi-code display names without
+// aliasing unrelated L0NNN concession IDs), verifies stop-level overlap within
+// 0.5 km, prioritizes candidates whose GTFS sub-agency maps to agencyID, and
+// falls back to Sagalés sub-agency stop-overlap matching when code lookup misses.
+func findGencatBusScheduleMatch(agencyID, code string, srcProf *rtLineProfile) (string, *rtLineProfile, bool) {
 	v, ok := rtCatalog.Load(gencatBusAgencyID)
 	if !ok {
 		return "", nil, false
@@ -869,53 +1070,77 @@ func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *r
 	if wantNorm == "" {
 		return "", nil, false
 	}
+	srcStops := dedupGeoPoints(profileStopPoints(srcProf), gencatStopDedupRadiusKm)
+	if len(srcStops) == 0 {
+		return "", nil, false
+	}
+	srcBounds := geoBoundsForPoints(srcStops, gencatStopBoundsPadDeg)
+	idx := cachedGencatScheduleIndex(gbOp)
+	if idx == nil {
+		return "", nil, false
+	}
+
 	targetNorms := []string{wantNorm}
 	if alias, ok := gencatBusScheduleAliases[wantNorm]; ok && alias != wantNorm {
 		targetNorms = append(targetNorms, alias)
 	}
-	idx := cachedAmbRouteIndex(gbOp)
-	srcPts := profileSamplePoints(srcProf)
+
 	for _, targetNorm := range targetNorms {
-		candidates := idx[targetNorm]
+		candidates := idx.byCode[targetNorm]
 		if len(candidates) == 0 {
 			continue
 		}
-		bestCode := ""
-		var bestProf *rtLineProfile
-		bestDist := 1e9
-		for _, r := range candidates {
-			p := gbOp.Profiles[r.Code]
-			if p == nil || len(p.Directions) == 0 {
+		var best *gencatScheduleEntry
+		var bestAgencyMatch bool
+		var bestMetrics stopOverlapMetrics
+		for _, cand := range candidates {
+			if len(cand.distinctStops) == 0 {
 				continue
 			}
-			if len(srcPts) == 0 {
-				return r.Code, p, true
+			smaller := min(len(srcStops), len(cand.distinctStops))
+			minRequired := gencatMinStopOverlapCount
+			if smaller < minRequired {
+				minRequired = 1
 			}
-			pts := profileSamplePoints(p)
-			if len(pts) == 0 {
-				if bestProf == nil {
-					bestCode, bestProf = r.Code, p
-				}
+			m := computeStopOverlap(srcStops, srcBounds, cand.distinctStops, cand.bounds)
+			if m.matchedCount < minRequired {
 				continue
 			}
-			d := 1e9
-			for _, a := range srcPts {
-				for _, b := range pts {
-					if dd := haversineKm(a[0], a[1], b[0], b[1]); dd < d {
-						d = dd
-					}
-				}
-			}
-			if d <= 15.0 && d < bestDist {
-				bestDist = d
-				bestCode = r.Code
-				bestProf = p
+			agencyMatch := agencyID != "" && cand.dedicatedOp == agencyID
+			if best == nil || betterGencatScheduleCandidate(agencyMatch, m, cand.route.Code, bestAgencyMatch, bestMetrics, best.route.Code) {
+				best = cand
+				bestAgencyMatch = agencyMatch
+				bestMetrics = m
 			}
 		}
-		if bestProf != nil {
-			return bestCode, bestProf, true
+		if best != nil {
+			return best.route.Code, best.prof, true
 		}
 	}
+
+	// Secondary sub-agency stop-overlap fallback for Sagalés routes whose code
+	// differs from Generalitat's published code (e.g. Eix-Bus L-28 vs L0324).
+	if agencyID == sagalesAgencyID && len(srcStops) >= gencatMinStopOverlapCount {
+		var best *gencatScheduleEntry
+		var bestMetrics stopOverlapMetrics
+		for _, cand := range idx.byAgency[sagalesAgencyID] {
+			if len(cand.distinctStops) < gencatMinStopOverlapCount {
+				continue
+			}
+			m := computeStopOverlap(srcStops, srcBounds, cand.distinctStops, cand.bounds)
+			if m.matchedCount < gencatMinStopOverlapCount || m.overlapRatio < gencatMinStopOverlapRatio {
+				continue
+			}
+			if best == nil || betterGencatScheduleCandidate(true, m, cand.route.Code, true, bestMetrics, best.route.Code) {
+				best = cand
+				bestMetrics = m
+			}
+		}
+		if best != nil {
+			return best.route.Code, best.prof, true
+		}
+	}
+
 	return "", nil, false
 }
 
@@ -1174,7 +1399,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	if ttAgency == movAgencyID || ttAgency == sagalesAgencyID ||
 		ttAgency == movVallesAgencyID ||
 		(ttAgency == movLleidaAgencyID && isLleidaInterurbanCode(route.Code)) {
-		if gbCode, gbProf, found := findGencatBusScheduleMatch(route.Code, prof); found {
+		if gbCode, gbProf, found := findGencatBusScheduleMatch(info.ID, route.Code, prof); found {
 			ttAgency = gencatBusAgencyID
 			queryCode = gbCode
 			schedProf = gbProf
@@ -1188,13 +1413,14 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	}
 
 	horizon := tt.feedHorizon(ctx)
-	_, horizonStatus := classifyGtfsFeedHorizon(horizon.EffectiveEndDate, now)
+	scheduleEnd := horizon.scheduleEndDate()
+	_, horizonStatus := classifyGtfsFeedHorizon(scheduleEnd, now, gtfsExpiringSoonDays)
 	feedExpired := horizonStatus == "expired"
 	feedActive := horizonStatus == "ok" || horizonStatus == "expiring_soon"
 
-	weekdayDates := resolveWeekdayProbeDates(now, feedActive, horizon.EffectiveEndDate)
-	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, horizon.EffectiveEndDate)
-	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, horizon.EffectiveEndDate)
+	weekdayDates := resolveWeekdayProbeDates(now, feedActive, scheduleEnd)
+	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, scheduleEnd)
+	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, scheduleEnd)
 
 	calExpired := false
 	dirs := make([]any, 0, len(schedProf.Directions))

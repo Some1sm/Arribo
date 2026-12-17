@@ -237,7 +237,7 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
             madrid_datetime(timestamp) AS formattedDate, is_realtime AS isRealTime,
             scheduled_time AS scheduledTime, actual_time AS actualTime, times_source AS timesSource
           FROM delay_logs
-          WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ?
+          WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND `+validDelaySQL+`
           ORDER BY timestamp ASC
           LIMIT 3000
         `, vid, first.Num("timestamp")-runLookbackMs, last.Num("timestamp")+runContextMs)

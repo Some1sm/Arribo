@@ -562,15 +562,35 @@ class ObservatoriApp {
       }
     });
     // Minimum losses at one spot: filters the loaded answer, no new request.
-    // Dragging redraws; letting go also refits the map to what is left.
+    // Dragging coalesces onto animation frames; letting go refits without a full redraw.
     const minInput = document.getElementById('gps-gaps-min');
     if (minInput) {
       minInput.addEventListener('input', () => {
         this.gpsGapMin = Number(minInput.value) || 1;
-        if (this._gpsGapData) this.renderGpsGaps(this._gpsGapData, { fit: false });
+        if (this._gpsGapMinRaf !== null && this._gpsGapMinRaf !== undefined) {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._gpsGapMinRaf);
+          this._gpsGapMinRaf = null;
+        }
+        if (!this._gpsGapData) return;
+        const run = () => {
+          this._gpsGapMinRaf = null;
+          if (this._gpsGapData) this.renderGpsGaps(this._gpsGapData, { fit: false });
+        };
+        this._gpsGapMinRaf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : (run(), null);
       });
       minInput.addEventListener('change', () => {
-        if (this._gpsGapData) this.renderGpsGaps(this._gpsGapData);
+        if (this._gpsGapMinRaf !== null && this._gpsGapMinRaf !== undefined) {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._gpsGapMinRaf);
+          this._gpsGapMinRaf = null;
+        }
+        this.gpsGapMin = Number(minInput.value) || 1;
+        if (!this._gpsGapData) return;
+        if (this._gpsGapAppliedMin !== this.gpsGapMin) {
+          this.renderGpsGaps(this._gpsGapData, { fit: false });
+        }
+        if (this.gpsGapMap && this.gpsGapCells && this.gpsGapCells.length) {
+          this.gpsGapMap.fitBounds(this.gpsGapCells.map(c => [c.lat, c.lon]), { padding: [30, 30], maxZoom: 16 });
+        }
       });
     }
     // The map and its tiles load only once the section is about to be seen.
@@ -712,7 +732,14 @@ class ObservatoriApp {
     // A click on the map background clears the selected hotspot.
     map.on('click', () => this.clearGpsGapSelection());
     this._gpsGapThemeObserver?.disconnect();
-    this._gpsGapThemeObserver = new MutationObserver(() => this.gpsGapTiles.setUrl(this.gpsGapTileUrl()));
+    this._gpsGapThemeObserver = new MutationObserver(() => {
+      this._gpsGapRingCache = null;
+      this.gpsGapTiles.setUrl(this.gpsGapTileUrl());
+      const sel = this.gpsGapSelected;
+      if (sel !== null && sel !== undefined && this.gpsGapMarkers?.[sel] && this.gpsGapCells?.[sel]) {
+        this.gpsGapMarkers[sel].setStyle(this.gpsGapMarkerStyle(this.gpsGapCells[sel], true));
+      }
+    });
     this._gpsGapThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.gpsGapMap = map;
     return map;
@@ -798,12 +825,24 @@ class ObservatoriApp {
    * from each line's route by the server). A click on the map background or
    * the detail's close button clears both.
    */
+  gpsGapRingColor() {
+    const key = document.documentElement.getAttribute('data-theme') || '';
+    if (!this._gpsGapRingCache || this._gpsGapRingCache.key !== key) {
+      this._gpsGapRingCache = {
+        key,
+        color: getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim()
+      };
+    }
+    return this._gpsGapRingCache.color;
+  }
+
   gpsGapMarkerStyle(c, selected) {
     const colour = c.recurrent ? '#f43f5e' : '#f59e0b';
-    const ring = getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim() || colour;
-    return selected
-      ? { color: ring, weight: 3, fillColor: colour, fillOpacity: 0.75 }
-      : { color: colour, weight: 2, fillColor: colour, fillOpacity: c.recurrent ? 0.5 : 0.28 };
+    if (!selected) {
+      return { color: colour, weight: 2, fillColor: colour, fillOpacity: c.recurrent ? 0.5 : 0.28 };
+    }
+    const ring = this.gpsGapRingColor() || colour;
+    return { color: ring, weight: 3, fillColor: colour, fillOpacity: 0.75 };
   }
 
   clearGpsGapSelection() {
@@ -1127,18 +1166,36 @@ class ObservatoriApp {
     const list = document.getElementById('gps-gaps-list');
     const empty = document.getElementById('gps-gaps-empty');
     const map = this.ensureGpsGapMap();
-    if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
-    this.gpsGapMarkers = [];
+    const isNewData = data !== this._gpsGapData;
+    if (isNewData && this._gpsGapMinRaf !== null && this._gpsGapMinRaf !== undefined) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._gpsGapMinRaf);
+      this._gpsGapMinRaf = null;
+    }
     this.clearGpsGapSelection();
-    this.gpsGapCells = [];
-    if (!summary || !list || !empty) return;
-    // The slider only refilters: the bus ranking does not depend on it.
-    if (forceBuses || data !== this._gpsGapData) this.renderGpsGapBuses(data);
+    if (!summary || !list || !empty) {
+      if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
+      this._gpsGapPool = null;
+      this._gpsGapAppliedMin = null;
+      this._gpsGapListCount = 0;
+      this.gpsGapMarkers = [];
+      this.gpsGapCells = [];
+      return;
+    }
+    // The slider only refilters: the bus ranking and controls do not depend on it.
+    if (forceBuses || isNewData) {
+      this.renderGpsGapBuses(data);
+      this.syncGpsGapControls(data);
+    }
     this._gpsGapData = data;
-    this.syncGpsGapControls(data);
     this.syncGpsGapMin(data && Array.isArray(data.cells) ? data.cells : []);
 
     if (!data) {
+      if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
+      this._gpsGapPool = null;
+      this._gpsGapAppliedMin = null;
+      this._gpsGapListCount = 0;
+      this.gpsGapMarkers = [];
+      this.gpsGapCells = [];
       summary.textContent = this.t('dades.gpsLoadError', { kept: '' });
       list.innerHTML = '';
       empty.textContent = this.t('dades.gpsNoDataShort');
@@ -1165,6 +1222,12 @@ class ObservatoriApp {
       ? `<button type="button" class="observatori-pill-btn active gps-bus-clear" data-gps-bus-clear aria-label="${this.esc(this.t('dades.gpsShowAllBusesAria'))}">${this.esc(this.t('dades.gpsBusChip', { id: data.vehicleId }))}</button> `
       : '';
     if (!t.mapped) {
+      if (this.gpsGapLayer) this.gpsGapLayer.clearLayers();
+      this._gpsGapPool = null;
+      this._gpsGapAppliedMin = null;
+      this._gpsGapListCount = 0;
+      this.gpsGapMarkers = [];
+      this.gpsGapCells = [];
       const onLineRaw = data.lineCode ? this.t('dades.gpsOnLine', { line: data.lineCode }) : '';
       summary.innerHTML = busChip + this.esc(this.t(isStopMode ? 'dades.gpsStopEmpty' : 'dades.gpsEmptySummary', { onLine: onLineRaw, period, left: leftTxt }));
       list.innerHTML = '';
@@ -1175,6 +1238,7 @@ class ObservatoriApp {
     empty.hidden = true;
 
     this.gpsGapCells = cells;
+    this._gpsGapAppliedMin = min;
     const recurrent = allCells.filter(c => c.recurrent).length;
     // One bus: "recurrent" needs two buses, so say where instead.
     const picked = (data.buses || []).find(b => b.vehicleId === data.vehicleId);
@@ -1217,35 +1281,93 @@ class ObservatoriApp {
         </button>
       </li>`).join('');
 
-    if (map) {
-      // Straight from where the signal went to where it came back: the bus
-      // drove the street in between with no GPS (skipped in per-stop mode).
-      const allIdx = new Map();
-      allCells.forEach((c, idx) => allIdx.set(c, idx));
-      const shown = new Set(cells.map(c => allIdx.get(c)));
-      if (!isStopMode) {
-        for (const g of (data.gaps || [])) {
-          if (min > 1 && !shown.has(g.cell)) continue;
-          if (g.lostLat === g.regainedLat && g.lostLon === g.regainedLon) continue;
-          L.polyline([[g.lostLat, g.lostLon], [g.regainedLat, g.regainedLon]], {
-            color: '#fbbf24', weight: 2.5, opacity: 0.7, dashArray: '4 6', interactive: false
-          }).addTo(this.gpsGapLayer);
+    const listCount = Math.min(cells.length, 8);
+    const listCountChanged = listCount !== this._gpsGapListCount;
+    this._gpsGapListCount = listCount;
+
+    if (map && this.gpsGapLayer) {
+      const isNewPool = !this._gpsGapPool || this._gpsGapPool.data !== data || this._gpsGapPool.map !== map || this._gpsGapPool.layer !== this.gpsGapLayer;
+      if (isNewPool) {
+        this.gpsGapLayer.clearLayers();
+        const entries = allCells.map((c) => {
+          const marker = L.circleMarker([c.lat, c.lon], {
+            radius: Math.min(26, 6 + 4 * Math.sqrt(c.count)),
+            ...this.gpsGapMarkerStyle(c, false)
+          });
+          marker.on('click', (e) => {
+            L.DomEvent.stopPropagation(e);
+            const idx = this.gpsGapCells ? this.gpsGapCells.indexOf(c) : -1;
+            if (idx >= 0) this.selectGpsGapCell(idx);
+          });
+          return { cell: c, marker, lines: [], visible: false };
+        });
+        const orphanLines = [];
+        // Straight from where the signal went to where it came back: the bus
+        // drove the street in between with no GPS (skipped in per-stop mode).
+        if (!isStopMode) {
+          for (const g of (data.gaps || [])) {
+            if (g.lostLat === g.regainedLat && g.lostLon === g.regainedLon) continue;
+            const line = L.polyline([[g.lostLat, g.lostLon], [g.regainedLat, g.regainedLon]], {
+              color: '#fbbf24', weight: 2.5, opacity: 0.7, dashArray: '4 6', interactive: false
+            });
+            if (Number.isInteger(g.cell) && g.cell >= 0 && g.cell < entries.length) {
+              entries[g.cell].lines.push(line);
+            } else {
+              orphanLines.push(line);
+            }
+          }
+        }
+        this._gpsGapPool = { data, map, layer: this.gpsGapLayer, entries, orphanLines, orphanVisible: false };
+      }
+
+      const pool = this._gpsGapPool;
+      let anyShown = false;
+      const showOrphans = min <= 1;
+      if (showOrphans !== pool.orphanVisible) {
+        for (const line of pool.orphanLines) {
+          if (showOrphans) this.gpsGapLayer.addLayer(line);
+          else this.gpsGapLayer.removeLayer(line);
+        }
+        if (showOrphans && pool.orphanLines.length) anyShown = true;
+        pool.orphanVisible = showOrphans;
+      }
+
+      const visibleEntries = [];
+      for (const entry of pool.entries) {
+        const shouldShow = min <= 1 || entry.cell.count >= min;
+        if (shouldShow) {
+          visibleEntries.push(entry);
+          if (!entry.visible) {
+            for (const line of entry.lines) this.gpsGapLayer.addLayer(line);
+            anyShown = true;
+          }
+        } else if (entry.visible) {
+          for (const line of entry.lines) this.gpsGapLayer.removeLayer(line);
+          this.gpsGapLayer.removeLayer(entry.marker);
+          entry.visible = false;
         }
       }
+
+      this.gpsGapMarkers = new Array(visibleEntries.length);
       // Smallest first, so the busiest points are drawn on top.
-      for (let i = cells.length - 1; i >= 0; i--) {
-        const c = cells[i];
-        this.gpsGapMarkers[i] = L.circleMarker([c.lat, c.lon], {
-          radius: Math.min(26, 6 + 4 * Math.sqrt(c.count)),
-          ...this.gpsGapMarkerStyle(c, false)
-        }).addTo(this.gpsGapLayer);
-        this.gpsGapMarkers[i].on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          this.selectGpsGapCell(i);
-        });
+      for (let i = visibleEntries.length - 1; i >= 0; i--) {
+        const entry = visibleEntries[i];
+        this.gpsGapMarkers[i] = entry.marker;
+        if (!entry.visible) {
+          this.gpsGapLayer.addLayer(entry.marker);
+          entry.visible = true;
+        }
       }
-      map.invalidateSize();
+      if (!isNewPool && anyShown) {
+        for (let i = visibleEntries.length - 1; i >= 0; i--) {
+          visibleEntries[i].marker.bringToFront();
+        }
+      }
+
+      if (isNewPool || fit || listCountChanged) map.invalidateSize();
       if (fit && cells.length) map.fitBounds(cells.map(c => [c.lat, c.lon]), { padding: [30, 30], maxZoom: 16 });
+    } else {
+      this.gpsGapMarkers = [];
     }
 
   }
@@ -2103,6 +2225,14 @@ class ObservatoriApp {
     }
     const styleAttr = style ? ` style="${this.esc(style)}"` : '';
     return `<div class="${this.esc(cls)}" tabindex="0" role="region" aria-label="${labelAttr}"${styleAttr}>${content}</div>`;
+  }
+
+  renderTableScrollHint() {
+    return `<div class="observatori-table-scroll-hint" aria-hidden="true">
+      <span class="scroll-hint-icon">↔</span>
+      <span>${this.esc(this.t('dades.scrollHint'))}</span>
+      <span class="scroll-hint-chevron">›</span>
+    </div>`;
   }
 
   renderAccessibleTable({
@@ -3226,11 +3356,7 @@ class ObservatoriApp {
           </div>
         </div>
         ${totalLines === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.linesEmpty'))}</div>` : `
-          <div class="observatori-table-scroll-hint" aria-hidden="true">
-            <span class="scroll-hint-icon">↔</span>
-            <span>${this.esc(this.t('dades.scrollHint'))}</span>
-            <span class="scroll-hint-chevron">›</span>
-          </div>
+          ${this.renderTableScrollHint()}
           ${this.renderScrollableTableWrapper({
             label: this.t('dades.linesTitle'),
             content: `
@@ -3464,11 +3590,7 @@ class ObservatoriApp {
             </div>
           </div>
           ${totalWorst === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t(isAllStopsMode ? 'dades.stopsEmptyAll' : 'dades.stopsEmptyBottlenecks'))}</div>` : `
-            <div class="observatori-table-scroll-hint" aria-hidden="true">
-              <span class="scroll-hint-icon">↔</span>
-              <span>${this.esc(this.t('dades.scrollHint'))}</span>
-              <span class="scroll-hint-chevron">›</span>
-            </div>
+            ${this.renderTableScrollHint()}
             ${this.renderScrollableTableWrapper({
               label: this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'),
               content: `
@@ -3516,11 +3638,7 @@ class ObservatoriApp {
           <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
         </div>
         ${agencies.length === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.opCompEmpty'))}</div>` : `
-          <div class="observatori-table-scroll-hint" aria-hidden="true">
-            <span class="scroll-hint-icon">↔</span>
-            <span>${this.esc(this.t('dades.scrollHint'))}</span>
-            <span class="scroll-hint-chevron">›</span>
-          </div>
+          ${this.renderTableScrollHint()}
           ${this.renderScrollableTableWrapper({
             label: this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora',
             content: `
@@ -3670,21 +3788,63 @@ class ObservatoriApp {
     </section>`;
   }
 
+  _renderDrilldownMetricCells(bucket, { avgFontWeight = '600' } = {}) {
+    const avgColor = bucket.avgDelay >= 5
+      ? 'var(--accent-danger)'
+      : bucket.avgDelay >= 3
+        ? 'var(--accent-warning)'
+        : 'var(--text-primary)';
+    return `
+      <td>${bucket.sampleCount}${bucket.sampleCount > 0 && bucket.sampleCount < 5 ? ' *' : ''}</td>
+      <td style="font-weight:${avgFontWeight}; color:${avgColor};">
+        ${this.formatSignedDelay(bucket.avgDelay)}
+      </td>
+      <td>${this.formatSignedDelay(bucket.maxDelay)}</td>
+      <td>${bucket.severeLatePct !== null && bucket.severeLatePct !== undefined ? `${bucket.severeLatePct}%` : '—'}</td>
+    `;
+  }
+
+  _openDrilldownModal({ activeModal, badgeHtml, title, subtitleHtml, bodyHtml }) {
+    if (!this._activeModal) {
+      this._modalTriggerEl = document.activeElement || null;
+    }
+    this._activeModal = activeModal;
+
+    const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
+    const content = document.getElementById('stop-drilldown-modal-content');
+    if (!backdrop || !content) return;
+
+    content.innerHTML = `
+      <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
+      <div class="stop-drilldown-header">
+        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+          ${badgeHtml}
+          <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(title)}</h3>
+        </div>
+        <p class="stop-drilldown-subtitle">
+          ${subtitleHtml}
+        </p>
+      </div>
+
+      ${bodyHtml}
+    `;
+
+    this.initObservatoriTableScrolls();
+    backdrop.style.display = 'flex';
+    requestAnimationFrame(() => {
+      backdrop.classList.add('active');
+    });
+    document.body.style.overflow = 'hidden';
+    document.getElementById('stop-drilldown-close-btn')?.focus();
+  }
+
   openStopHourlyDrilldown(stopIdx, selectedHour = null) {
     const stops = this._heatmapStops || [];
     const stop = stops[stopIdx];
     if (!stop) return;
 
-    if (!this._activeModal) {
-      this._modalTriggerEl = document.activeElement || null;
-    }
     this._activeDrilldownStopIdx = stopIdx;
     this._activeDrilldownHour = selectedHour !== null ? parseInt(selectedHour, 10) : null;
-    this._activeModal = { type: 'stop', stopIdx, hour: this._activeDrilldownHour };
-
-    const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
-    const content = document.getElementById('stop-drilldown-modal-content');
-    if (!backdrop || !content) return;
 
     const visibleHours = this._heatmapVisibleHours || Array.from({ length: 24 }, (_, i) => i);
     const selH = this._activeDrilldownHour;
@@ -3711,18 +3871,7 @@ class ObservatoriApp {
       lineBadgeHtml = `<span class="stop-drilldown-line-badge"${inlineColor}>${this.esc(stop.lineCode)}</span>`;
     }
 
-    content.innerHTML = `
-      <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
-      <div class="stop-drilldown-header">
-        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-          ${lineBadgeHtml}
-          <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(stop.stopName)}</h3>
-        </div>
-        <p class="stop-drilldown-subtitle">
-          ${this.t('dades.modalStopSub', { count: this.esc(stop.arrivalCount), avg: this.esc(stop.avgDelay), max: this.esc(stop.maxDelay || 0) })}
-        </p>
-      </div>
-
+    const bodyHtml = `
       ${selH !== null && selectedBucket ? `
         <div class="drilldown-hour-highlight">
           <div class="drilldown-kpi">
@@ -3785,12 +3934,7 @@ class ObservatoriApp {
                     ariaPressed: isSelected,
                     label: `${b.hour}:00${isSelected ? ' •' : ''}`
                   })}</th>
-                  <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
-                  <td style="font-weight:${isSelected ? '800' : '600'}; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
-                    ${this.formatSignedDelay(b.avgDelay)}
-                  </td>
-                  <td>${this.formatSignedDelay(b.maxDelay)}</td>
-                  <td>${b.severeLatePct !== null ? `${b.severeLatePct}%` : '—'}</td>
+                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: isSelected ? '800' : '600' })}
                 </tr>
               `;
             }).join('')}
@@ -3799,43 +3943,28 @@ class ObservatoriApp {
       })}
     `;
 
-    this.initObservatoriTableScrolls();
-    backdrop.style.display = 'flex';
-    requestAnimationFrame(() => {
-      backdrop.classList.add('active');
+    this._openDrilldownModal({
+      activeModal: { type: 'stop', stopIdx, hour: this._activeDrilldownHour },
+      badgeHtml: lineBadgeHtml,
+      title: stop.stopName,
+      subtitleHtml: this.t('dades.modalStopSub', {
+        count: this.esc(stop.arrivalCount),
+        avg: this.esc(stop.avgDelay),
+        max: this.esc(stop.maxDelay || 0)
+      }),
+      bodyHtml
     });
-    document.body.style.overflow = 'hidden';
-    document.getElementById('stop-drilldown-close-btn')?.focus();
   }
 
   openHourSummaryDrilldown(hour) {
     const stops = this._heatmapStops || [];
     const h = parseInt(hour, 10);
-    if (!this._activeModal) {
-      this._modalTriggerEl = document.activeElement || null;
-    }
-    this._activeModal = { type: 'hour', hour: h };
     const stopsAtHour = stops.map((s, idx) => ({ ...s, stopIdx: idx, bucket: s.hourly?.[h] }))
       .filter(s => (s.bucket?.sampleCount || 0) > 0)
       .sort((a, b) => (b.bucket.avgDelay || 0) - (a.bucket.avgDelay || 0));
 
-    const backdrop = document.getElementById('stop-drilldown-modal-backdrop');
-    const content = document.getElementById('stop-drilldown-modal-content');
-    if (!backdrop || !content) return;
-
     const padH = String(h).padStart(2, '0');
-    content.innerHTML = `
-      <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
-      <div class="stop-drilldown-header">
-        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-          <span class="stop-drilldown-line-badge">⏰ ${padH}:00h</span>
-          <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(this.t('dades.modalHourTitle', { h: padH }))}</h3>
-        </div>
-        <p class="stop-drilldown-subtitle">
-          ${this.esc(this.t('dades.modalHourSub', { n: stopsAtHour.length }))}
-        </p>
-      </div>
-
+    const bodyHtml = `
       <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.4rem;">
         ${this.esc(this.t('dades.modalClickStopHint'))}
       </div>
@@ -3872,12 +4001,7 @@ class ObservatoriApp {
                 <tr>
                   <td style="font-weight:700; color:var(--text-muted); text-align:center;">${idx + 1}</td>
                   <th scope="row">${stopBtn}</th>
-                  <td>${b.sampleCount}${b.sampleCount > 0 && b.sampleCount < 5 ? ' *' : ''}</td>
-                  <td style="font-weight:700; color:${b.avgDelay >= 5 ? 'var(--accent-danger)' : b.avgDelay >= 3 ? 'var(--accent-warning)' : 'var(--text-primary)'};">
-                    ${this.formatSignedDelay(b.avgDelay)}
-                  </td>
-                  <td>${this.formatSignedDelay(b.maxDelay)}</td>
-                  <td>${b.severeLatePct !== null ? `${b.severeLatePct}%` : '—'}</td>
+                  ${this._renderDrilldownMetricCells(b, { avgFontWeight: '700' })}
                 </tr>
               `;
             }).join('')}
@@ -3886,13 +4010,13 @@ class ObservatoriApp {
       })}
     `;
 
-    this.initObservatoriTableScrolls();
-    backdrop.style.display = 'flex';
-    requestAnimationFrame(() => {
-      backdrop.classList.add('active');
+    this._openDrilldownModal({
+      activeModal: { type: 'hour', hour: h },
+      badgeHtml: `<span class="stop-drilldown-line-badge">⏰ ${padH}:00h</span>`,
+      title: this.t('dades.modalHourTitle', { h: padH }),
+      subtitleHtml: this.esc(this.t('dades.modalHourSub', { n: stopsAtHour.length })),
+      bodyHtml
     });
-    document.body.style.overflow = 'hidden';
-    document.getElementById('stop-drilldown-close-btn')?.focus();
   }
 
   _handleModalTabTrap(e) {

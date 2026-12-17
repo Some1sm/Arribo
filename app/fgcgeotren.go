@@ -23,9 +23,10 @@ import (
 
 const (
 	fgcGeotrenURL    = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/posicionament-dels-trens/records?limit=100"
-	fgcGeotrenEvery  = 3 * time.Minute
 	fgcGeotrenMaxAge = 7 * time.Minute
 )
+
+var fgcGeotrenEvery = 3 * time.Minute
 
 var reFgcNextStop = regexp.MustCompile(`"parada"\s*:\s*"([^"]+)"`)
 
@@ -124,21 +125,21 @@ func (p *rtPoller) pollGeotren(ctx context.Context) error {
 			}
 			u = fmt.Sprintf("%s%soffset=%d", u, sep, page*pageLimit)
 		}
-		b, err := rtFetch(ctx, u)
+		b, err := rtFetchAuthWithNow(ctx, u, "", p.backoffGuard().now)
 		if err != nil {
-			if page == 0 {
-				log.Printf("[GTFS-RT] %s: geotren fetch failed: %v", p.src.AgencyID, err)
-				return err
+			log.Printf("[GTFS-RT] %s: geotren fetch failed (page %d): %v", p.src.AgencyID, page, err)
+			if page > 0 && len(merged) > 0 {
+				p.geotren.Store(&merged)
 			}
-			break
+			return err
 		}
 		units, err := parseGeotren(b, now)
 		if err != nil {
-			if page == 0 {
-				log.Printf("[GTFS-RT] %s: geotren parse failed: %v", p.src.AgencyID, err)
-				return err
+			log.Printf("[GTFS-RT] %s: geotren parse failed (page %d): %v", p.src.AgencyID, page, err)
+			if page > 0 && len(merged) > 0 {
+				p.geotren.Store(&merged)
 			}
-			break
+			return err
 		}
 		for k, v := range units {
 			merged[k] = v

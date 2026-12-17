@@ -94,7 +94,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if info.ID == gencatBusAgencyID && isGencatBusDuplicate(disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
 				continue
 			}
 			if mode == "bus" && info.ID != gencatBusAgencyID {
@@ -176,12 +176,6 @@ type railStationHit struct {
 	name, fold string
 	lat, lon   float64
 	lines      []rtRoute
-}
-
-// searchRailStations returns up to limit rail stations (Rodalies, FGC) whose
-// name contains q (case and accents ignored). Used by the rail journey planner.
-func searchRailStations(q string, limit int) []any {
-	return searchOperatorStops(reportOperators, q, limit)
 }
 
 // searchCatalogStops returns up to limit stops across every openable operator

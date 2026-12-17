@@ -169,15 +169,6 @@ func snapPointToPolylineWithBearing(p LatLon, brg float64, hasBrg bool, coords [
 	return best
 }
 
-func calculatePolylineDistanceBetween(coords []LatLon, lat1, lon1, lat2, lon2 float64) float64 {
-	if len(coords) < 2 {
-		return distM(lat1, lon1, lat2, lon2)
-	}
-	s1 := snapPointToPolyline(LatLon{n0(lat1), n0(lon1)}, coords)
-	s2 := snapPointToPolyline(LatLon{n0(lat2), n0(lon2)}, coords)
-	return calculatePolylineDistanceBetweenSnaps(coords, s1, s2)
-}
-
 func calculatePolylineDistanceBetweenSnaps(coords []LatLon, s1, s2 SnapResult) float64 {
 	if len(coords) < 2 {
 		return distM(s1.Lat, s1.Lon, s2.Lat, s2.Lon)
@@ -200,17 +191,6 @@ func calculatePolylineDistanceBetweenSnaps(coords []LatLon, s1, s2 SnapResult) f
 	}
 	total += distM(coords[endIdx].Lat, coords[endIdx].Lon, second.Lat, second.Lon)
 	return math.Max(0, jsRound(total))
-}
-
-func calculateRouteTotalDistance(coords []LatLon) float64 {
-	if len(coords) < 2 {
-		return 0
-	}
-	d := 0.0
-	for i := 0; i < len(coords)-1; i++ {
-		d += distM(coords[i].Lat, coords[i].Lon, coords[i+1].Lat, coords[i+1].Lon)
-	}
-	return jsRound(d)
 }
 
 // ExtrapResult is extrapolatePolylinePosition's result.

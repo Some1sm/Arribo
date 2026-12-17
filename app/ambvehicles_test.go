@@ -533,7 +533,7 @@ func TestAmbStationaryAndProgressFields(t *testing.T) {
 	snap := p.snap.Load()
 	_ = snap
 	byLine := p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.490, Lon: 2.360, VehID: "1306C-10", ObservedAt: t0}}, t0)
-	obj := ambVehicleJSON(s, 53, s.Lines[53], byLine["c10"][0], t0, t0)
+	obj := ambVehicleJSONWithPreds(s, 53, s.Lines[53], byLine["c10"][0], nil, t0, t0)
 	if obj == nil {
 		t.Fatal("expected non-nil active AMB vehicle")
 	}
@@ -547,7 +547,7 @@ func TestAmbStationaryAndProgressFields(t *testing.T) {
 	// Stationary mid-route > 12 min must be dropped instead of marked live moving GPS.
 	t15 := t0.Add(15 * time.Minute)
 	byLine15 := p.mergeAndSnapshot([]ambVeh{{Line: "C-10", Dir: 1, Lat: 41.490, Lon: 2.360, VehID: "1306C-10", ObservedAt: t15}}, t15)
-	if dropped := ambVehicleJSON(s, 53, s.Lines[53], byLine15["c10"][0], t15, t15); dropped != nil {
+	if dropped := ambVehicleJSONWithPreds(s, 53, s.Lines[53], byLine15["c10"][0], nil, t15, t15); dropped != nil {
 		t.Errorf("expected mid-route bus frozen >12m to be dropped, got %s", toJSON(dropped))
 	}
 }
@@ -674,7 +674,7 @@ func TestAmbGpsLostHeadingSelectsMatchingDirectionAndSegment(t *testing.T) {
 
 	// GPS drops for 3 minutes after t1: gps_extrapolated must continue NORTH (lat > 41.500) on Trayecto 2 (direction "1").
 	t4 := t1.Add(3 * time.Minute)
-	obj := ambVehicleJSON(s, 53, s.Lines[53], byLine["c10"][0], t1, t4)
+	obj := ambVehicleJSONWithPreds(s, 53, s.Lines[53], byLine["c10"][0], nil, t1, t4)
 	if obj == nil {
 		t.Fatal("expected gps_extrapolated vehicle")
 	}
@@ -1681,22 +1681,20 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 		t.Fatalf("expected stale ops evicted when cache exceeded 32 entries, got len=%d", cacheLen)
 	}
 
-	// 6. ambBusCatalogEntries
-	entries := ambBusCatalogEntries()
+	// 6. ambBusCatalogCandidates includes ambAgencyID and rtCatalog loads liveOp
 	foundAmb := false
-	for _, e := range entries {
-		if e.info.ID == ambAgencyID && e.op == liveOp {
-			foundAmb = true
+	for _, info := range ambBusCatalogCandidates() {
+		if info.ID == ambAgencyID {
+			if v, ok := rtCatalog.Load(info.ID); ok && v.(*rtCatalogOp) == liveOp {
+				foundAmb = true
+			}
 		}
 	}
 	if !foundAmb {
-		t.Fatalf("ambBusCatalogEntries did not include loaded amb catalog: %+v", entries)
+		t.Fatal("ambBusCatalogCandidates + rtCatalog did not include loaded amb catalog")
 	}
 
-	// 7. ambLiveTripForVehicle & ambCatalogVehicleJSON
-	if _, ok := ambLiveTripForVehicle(""); ok {
-		t.Error("ambLiveTripForVehicle(\"\") should return false")
-	}
+	// 7. ambLiveTripMap & ambCatalogVehicleJSONWithTrips
 	rtp := &rtPoller{src: rtSource{AgencyID: ambAgencyID}}
 	rtp.snap.Store(&rtSnapshot{
 		TripVehicles: map[string]string{"T99": "4501"},
@@ -1707,28 +1705,32 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	prevRT := rtLivePollers.Swap(&pollers)
 	t.Cleanup(func() { rtLivePollers.Store(prevRT) })
 
-	lt, ok := ambLiveTripForVehicle("4501")
-	if !ok || !lt.hasDelay || lt.delayMins != 4 || lt.stopID != "S1" {
-		t.Fatalf("ambLiveTripForVehicle(4501) = (%+v, %v), want delay=4 stop=S1", lt, ok)
+	liveTrips := ambLiveTripMap()
+	if _, ok := liveTrips[""]; ok {
+		t.Error("ambLiveTripMap()[\"\"] should return false")
 	}
-	if _, ok := ambLiveTripForVehicle("unknown-veh"); ok {
-		t.Error("ambLiveTripForVehicle(unknown-veh) should return false")
+	lt, ok := liveTrips["4501"]
+	if !ok || !lt.hasDelay || lt.delayMins != 4 || lt.stopID != "S1" {
+		t.Fatalf("ambLiveTripMap()[\"4501\"] = (%+v, %v), want delay=4 stop=S1", lt, ok)
+	}
+	if _, ok := liveTrips["unknown-veh"]; ok {
+		t.Error("ambLiveTripMap()[\"unknown-veh\"] should return false")
 	}
 
 	now := time.Now().Truncate(time.Second)
-	freshObj := ambCatalogVehicleJSON(
+	freshObj := ambCatalogVehicleJSONWithTrips(
 		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now},
-		now, now, ambOperator, liveOp, liveOp.Lines[0], true,
+		now, now, ambOperator, liveOp, liveOp.Lines[0], true, liveTrips,
 	)
 	if freshObj == nil || freshObj.Num("delayMins") != 4 || freshObj.Str("stopName") != "Pomar" {
-		t.Fatalf("ambCatalogVehicleJSON fresh = %s, want delayMins=4 stopName=Pomar", toJSON(freshObj))
+		t.Fatalf("ambCatalogVehicleJSONWithTrips fresh = %s, want delayMins=4 stopName=Pomar", toJSON(freshObj))
 	}
-	staleObj := ambCatalogVehicleJSON(
+	staleObj := ambCatalogVehicleJSONWithTrips(
 		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now.Add(-5 * time.Minute)},
-		now, now, ambOperator, liveOp, liveOp.Lines[0], true,
+		now, now, ambOperator, liveOp, liveOp.Lines[0], true, liveTrips,
 	)
 	if staleObj != nil {
-		t.Fatalf("ambCatalogVehicleJSON stale = %s, want nil", toJSON(staleObj))
+		t.Fatalf("ambCatalogVehicleJSONWithTrips stale = %s, want nil", toJSON(staleObj))
 	}
 
 	// 8. movSelectRouteForAmb: empty routes, bearing override, and off-route fallback

@@ -305,6 +305,10 @@ func rtFetch(ctx context.Context, url string) ([]byte, error) {
 // rtFetchAuth GETs url with an optional Authorization header. Errors never
 // include the URL or credentials.
 func rtFetchAuth(ctx context.Context, url, auth string) ([]byte, error) {
+	return rtFetchAuthWithNow(ctx, url, auth, upstreamGuard.now)
+}
+
+func rtFetchAuthWithNow(ctx context.Context, url, auth string, nowFn func() time.Time) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, errors.New("bad request")
@@ -319,7 +323,11 @@ func rtFetchAuth(ctx context.Context, url, auth string) ([]byte, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), upstreamGuard.now(), rtMaxBackoff)
+		now := time.Now()
+		if nowFn != nil {
+			now = nowFn()
+		}
+		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), now, rtMaxBackoff)
 		return nil, &upstreamHTTPError{StatusCode: res.StatusCode, RetryAfter: ra, HasRetry: hasRA}
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, rtMaxBody+1))
@@ -329,6 +337,43 @@ func rtFetchAuth(ctx context.Context, url, auth string) ([]byte, error) {
 	if len(b) > rtMaxBody {
 		return nil, errors.New("body too large")
 	}
+	return b, nil
+}
+
+var errRTSubfeedCooldown = errors.New("upstream in cooldown")
+
+// rtFetchGuarded fetches rawURL with per-subfeed upstreamGuard backoff keyed by
+// key. When key is in cooldown it skips outbound HTTP requests and returns
+// errRTSubfeedCooldown without extending the failure counter. Caller
+// context.Canceled errors never activate or extend cooldowns. Errors never
+// include the URL or credentials.
+func (p *rtPoller) rtFetchGuarded(ctx context.Context, key, rawURL string, normalEvery time.Duration) ([]byte, error) {
+	guard := p.backoffGuard()
+	if guard.inCooldown(key) {
+		return nil, errRTSubfeedCooldown
+	}
+	b, err := rtFetchAuthWithNow(ctx, rawURL, "", guard.now)
+	if err != nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			status, ra, hasRA := upstreamErrorMeta(err)
+			if isRetryableHTTPStatus(status) || status == 0 {
+				if normalEvery <= 0 {
+					normalEvery = 30 * time.Second
+				}
+				maxBackoff := rtMaxBackoff
+				if normalEvery*8 > maxBackoff {
+					maxBackoff = normalEvery * 8
+				}
+				guard.recordFailureWithRetryAfter(key, status, ra, hasRA, upstreamBackoffConfig{
+					Base: normalEvery * 2,
+					Min:  normalEvery,
+					Max:  maxBackoff,
+				})
+			}
+		}
+		return nil, err
+	}
+	guard.recordSuccess(key)
 	return b, nil
 }
 

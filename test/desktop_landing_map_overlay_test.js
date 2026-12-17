@@ -1,0 +1,435 @@
+/**
+ * test/desktop_landing_map_overlay_test.js
+ *
+ * Regression tests for desktop (>= 960px) landing map stacking context,
+ * Explore Map visibility + inert focus containment, and viewport resize cleanup:
+ *  1. Desktop CSS flattens #landing-network-map-section and .network-map-frame
+ *     out of stacking contexts, removes z-index from .app-main, and fixes only
+ *     #network-map-container at z-index: 1 so HUD controls and the filter dialog
+ *     stay above foreground cards and .app-footer.
+ *  2. Desktop .landing-hero-card clears the top-right HUD pill row.
+ *  3. Explore Map mode hides foreground sections with visibility: hidden (and
+ *     clean visibility transitions) in CSS and toggles inert in JS, moving
+ *     trapped focus to #network-map-fullscreen.
+ *  4. Leaving the landing view (showActiveLineView) clears is-map-explore and
+ *     restores inert = false on .app-footer and landing foreground sections.
+ *  5. Resizing across 960px clears is-map-explore below 960px, clears
+ *     is-pseudo-fullscreen above 960px, and clicking #network-map-fullscreen
+ *     below 960px recovers even if a resize event was missed.
+ */
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..');
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const ok = (msg) => console.log(`  ✓ ${msg}`);
+
+const css = read('public/css/base.css');
+const appJs = read('public/js/app.js');
+
+const mediaBlock = (query) => {
+  const blocks = [];
+  let at = css.indexOf(`@media ${query} {`);
+  while (at >= 0) {
+    let depth = 0;
+    for (let i = css.indexOf('{', at); i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) {
+        blocks.push(css.slice(at, i + 1));
+        break;
+      }
+    }
+    at = css.indexOf(`@media ${query} {`, at + 1);
+  }
+  assert.ok(blocks.length > 0, `missing @media ${query}`);
+  return blocks.join('\n');
+};
+
+const rule = (scope, selector) => {
+  const re = new RegExp(`(^|\\n)\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`);
+  const m = re.exec(scope);
+  return m ? m[2] : null;
+};
+
+function extractMethod(src, signature) {
+  const start = src.indexOf(signature);
+  assert.ok(start >= 0, `missing method ${signature} in public/js/app.js`);
+  const braceStart = src.indexOf('{', start);
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let escaped = false;
+  for (let i = braceStart; i < src.length; i++) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inSingle || inDouble || inTemplate) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (inSingle && ch === '\'') inSingle = false;
+      else if (inDouble && ch === '"') inDouble = false;
+      else if (inTemplate && ch === '`') inTemplate = false;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '\'') { inSingle = true; continue; }
+    if (ch === '"') { inDouble = true; continue; }
+    if (ch === '`') { inTemplate = true; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) {
+      return src.slice(start, i + 1);
+    }
+  }
+  throw new Error(`unterminated method ${signature}`);
+}
+
+function makeClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add(...names) { names.forEach((n) => set.add(n)); },
+    remove(...names) { names.forEach((n) => set.delete(n)); },
+    contains(name) { return set.has(name); },
+    toggle(name, force) {
+      if (typeof force === 'boolean') {
+        if (force) set.add(name);
+        else set.delete(name);
+        return force;
+      }
+      if (set.has(name)) {
+        set.delete(name);
+        return false;
+      }
+      set.add(name);
+      return true;
+    },
+  };
+}
+
+function createHarness({ desktop = true } = {}) {
+  let isDesktop = desktop;
+  let activeElement = null;
+  const docListeners = new Map();
+  const mqListeners = [];
+  let invalidateCount = 0;
+  let wheelEnabled = true;
+
+  function makeEl(id = '', classes = []) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      id,
+      classList: makeClassList(classes),
+      dataset: {},
+      title: '',
+      inert: false,
+      children,
+      focusCount: 0,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async dispatch(type, evt = {}) {
+        for (const fn of (listeners.get(type) || [])) {
+          await fn(evt);
+        }
+      },
+      focus() {
+        this.focusCount++;
+        activeElement = this;
+      },
+      contains(target) {
+        if (target === this) return true;
+        return children.some((c) => c.contains(target));
+      },
+      append(child) {
+        children.push(child);
+        return child;
+      },
+      closest() { return null; },
+    };
+    return el;
+  }
+
+  const body = makeEl('body', ['is-landing-view']);
+  const landingView = makeEl('view-landing', ['page-view', 'active']);
+  const activeLineView = makeEl('view-active-line', ['page-view']);
+  const heroCard = makeEl('', ['landing-hero-card']);
+  const heroInput = makeEl('landing-hero-search-input');
+  heroCard.append(heroInput);
+  const discoverySheet = makeEl('landing-discovery-sheet', ['landing-discovery-sheet']);
+  const sheetBtn = makeEl('sheet-btn');
+  discoverySheet.append(sheetBtn);
+  const footer = makeEl('', ['app-footer']);
+  const footerLink = makeEl('footer-link-home');
+  footer.append(footerLink);
+  const frame = makeEl('', ['network-map-frame']);
+  const fullscreenBtn = makeEl('network-map-fullscreen', ['network-map-fullscreen-btn']);
+  fullscreenBtn.closest = (sel) => (sel === '.network-map-frame' ? frame : null);
+
+  const byId = new Map([
+    ['view-landing', landingView],
+    ['view-active-line', activeLineView],
+    ['landing-discovery-sheet', discoverySheet],
+    ['network-map-fullscreen', fullscreenBtn],
+  ]);
+  const bySelector = new Map([
+    ['#view-landing .landing-hero-card', heroCard],
+    ['.landing-hero-card', heroCard],
+    ['.landing-discovery-sheet', discoverySheet],
+    ['.app-footer', footer],
+  ]);
+
+  const doc = {
+    body,
+    fullscreenEnabled: false,
+    fullscreenElement: null,
+    get activeElement() { return activeElement; },
+    set activeElement(v) { activeElement = v; },
+    getElementById(id) { return byId.get(id) || null; },
+    querySelector(sel) { return bySelector.get(sel) || null; },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatch(type, evt = {}) {
+      for (const fn of (docListeners.get(type) || [])) fn(evt);
+    },
+  };
+
+  const win = {
+    ArriboI18n: { t: (k) => k },
+    matchMedia(query) {
+      assert.equal(query, '(min-width: 960px)');
+      return {
+        get matches() { return isDesktop; },
+        addEventListener(type, fn) {
+          if (type === 'change') mqListeners.push(fn);
+        },
+      };
+    },
+  };
+
+  const snippet = `
+    class HarnessApp {
+      constructor() {
+        this.networkMap = {
+          map: {
+            scrollWheelZoom: {
+              enable: () => { __hooks.setWheel(true); },
+              disable: () => { __hooks.setWheel(false); },
+            },
+            invalidateSize: () => { __hooks.onInvalidate(); },
+          },
+        };
+      }
+      ensureViewModeControlsExist() {}
+      pauseNetworkMap() {}
+      ${extractMethod(appJs, '\n  showActiveLineView() {')}
+      ${extractMethod(appJs, '\n  setLandingForegroundInert(')}
+      ${extractMethod(appJs, '\n  setupNetworkMapFullscreen() {')}
+    }
+    new HarnessApp();
+  `;
+
+  const app = vm.runInNewContext(snippet, {
+    document: doc,
+    window: win,
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout,
+    Promise,
+    __hooks: {
+      onInvalidate: () => { invalidateCount++; },
+      setWheel: (v) => { wheelEnabled = v; },
+    },
+  });
+
+  return {
+    app,
+    body,
+    doc,
+    heroCard,
+    heroInput,
+    discoverySheet,
+    footer,
+    frame,
+    fullscreenBtn,
+    setDesktop(next) {
+      isDesktop = next;
+      for (const fn of mqListeners) fn({ matches: next });
+    },
+    getInvalidateCount: () => invalidateCount,
+    isWheelEnabled: () => wheelEnabled,
+  };
+}
+
+console.log('🧪 Testing desktop landing map stacking, focus containment, and resize cleanup...');
+
+// 1. Desktop CSS stacking context flattening & hero clearance
+{
+  const desktop = mediaBlock('(min-width: 960px)');
+
+  const appMain = rule(desktop, 'body.is-landing-view .app-main') || '';
+  assert.ok(!/\bz-index\s*:/.test(appMain), 'desktop .app-main must not create a z-index stacking context');
+  assert.ok(/pointer-events:\s*none/.test(appMain), 'desktop .app-main passes pointer events through to the map');
+
+  const mapSection = rule(desktop, 'body.is-landing-view #landing-network-map-section') || '';
+  assert.ok(/position:\s*static/.test(mapSection), '#landing-network-map-section is position: static on desktop');
+  assert.ok(/pointer-events:\s*none/.test(mapSection), '#landing-network-map-section has pointer-events: none');
+  assert.ok(!/position:\s*fixed/.test(mapSection) && !/\bz-index\s*:/.test(mapSection), '#landing-network-map-section must not be fixed or set z-index');
+
+  const mapFrame = rule(desktop, 'body.is-landing-view .landing-network-map-section .network-map-frame') || '';
+  assert.ok(/position:\s*static/.test(mapFrame), '.network-map-frame is position: static on desktop');
+  assert.ok(/pointer-events:\s*none/.test(mapFrame), '.network-map-frame has pointer-events: none');
+
+  const mapContainer = rule(desktop, 'body.is-landing-view #network-map-container') || '';
+  assert.ok(/position:\s*fixed/.test(mapContainer), '#network-map-container is position: fixed on desktop');
+  assert.ok(/top:\s*var\(--header-height\)/.test(mapContainer), '#network-map-container starts below --header-height');
+  assert.ok(/right:\s*0/.test(mapContainer) && /bottom:\s*0/.test(mapContainer) && /left:\s*0/.test(mapContainer), '#network-map-container pins to viewport edges');
+  assert.ok(/z-index:\s*1\b/.test(mapContainer), '#network-map-container stays behind foreground cards at z-index: 1');
+  assert.ok(/pointer-events:\s*auto/.test(mapContainer), '#network-map-container remains interactive');
+
+  const groupHeader = rule(desktop, 'body.is-landing-view .landing-network-map-section .landing-group-header') || '';
+  const fsBtn = rule(desktop, 'body.is-landing-view .network-map-fullscreen-btn') || '';
+  const legend = rule(desktop, 'body.is-landing-view .network-map-legend') || '';
+  assert.ok(/z-index:\s*520\b/.test(groupHeader), '.landing-group-header floats at root z-index: 520');
+  assert.ok(/z-index:\s*520\b/.test(fsBtn), '.network-map-fullscreen-btn floats at root z-index: 520');
+  assert.ok(/pointer-events:\s*auto/.test(fsBtn), '.network-map-fullscreen-btn restores pointer-events: auto inside pointer-events: none frame');
+  assert.ok(/z-index:\s*520\b/.test(legend), '.network-map-legend floats at root z-index: 520');
+
+  const hero = rule(desktop, 'body.is-landing-view .landing-hero-card') || '';
+  const marginMatch = /margin:\s*([0-9.]+)rem\s+auto\s+0/.exec(hero);
+  assert.ok(marginMatch && Number(marginMatch[1]) >= 2.5, 'desktop .landing-hero-card top margin clears the top-right HUD pill row');
+
+  ok('desktop CSS flattens map wrapper stacking and clears the top-right HUD pill row');
+}
+
+// 2. Explore Map CSS visibility: hidden and transition rules
+{
+  const desktop = mediaBlock('(min-width: 960px)');
+  const heroBase = rule(desktop, 'body.is-landing-view .landing-hero-card') || '';
+  const sheetBase = rule(desktop, 'body.is-landing-view .landing-discovery-sheet') || '';
+  const footerBase = rule(desktop, 'body.is-landing-view .app-footer') || '';
+  assert.ok(/visibility:\s*visible/.test(heroBase) && /visibility\s+0s/.test(heroBase), 'hero transitions visibility cleanly on reveal');
+  assert.ok(/visibility:\s*visible/.test(sheetBase) && /visibility\s+0s/.test(sheetBase), 'discovery sheet transitions visibility cleanly on reveal');
+  assert.ok(/visibility:\s*visible/.test(footerBase) && /visibility\s+0s/.test(footerBase), 'footer transitions visibility cleanly on reveal');
+
+  const exploreHero = rule(desktop, 'body.is-landing-view.is-map-explore .landing-hero-card') || '';
+  const exploreLower = rule(desktop, 'body.is-landing-view.is-map-explore .landing-discovery-sheet,\n  body.is-landing-view.is-map-explore .app-footer') || '';
+  assert.ok(/visibility:\s*hidden/.test(exploreHero), 'Explore Map sets visibility: hidden on .landing-hero-card');
+  assert.ok(/visibility:\s*hidden/.test(exploreLower), 'Explore Map sets visibility: hidden on .landing-discovery-sheet and .app-footer');
+
+  ok('Explore Map CSS hides foreground containers with visibility: hidden and clean transitions');
+}
+
+// 3. JS behavior: inert focus containment, view switch cleanup, and resize cleanup
+(async () => {
+  const h = createHarness({ desktop: true });
+  h.app.setupNetworkMapFullscreen();
+
+  assert.equal(h.heroCard.inert, false);
+  assert.equal(h.discoverySheet.inert, false);
+  assert.equal(h.footer.inert, false);
+  assert.equal(h.isWheelEnabled(), false, 'desktop landing background disables wheel zoom until Explore Map');
+
+  // Focus inside hero before entering Explore Map mode
+  h.heroInput.focus();
+  assert.equal(h.doc.activeElement, h.heroInput);
+
+  await h.fullscreenBtn.dispatch('click');
+  assert.equal(h.body.classList.contains('is-map-explore'), true);
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(h.heroCard.inert, true, 'hero card becomes inert in Explore Map mode');
+  assert.equal(h.discoverySheet.inert, true, 'discovery sheet becomes inert in Explore Map mode');
+  assert.equal(h.footer.inert, true, 'footer becomes inert in Explore Map mode');
+  assert.equal(h.doc.activeElement, h.fullscreenBtn, 'focus trapped inside newly inert hero moves to #network-map-fullscreen');
+  assert.equal(h.isWheelEnabled(), true, 'Explore Map enables wheel zoom');
+  ok('Explore Map sets inert on foreground sections and moves trapped focus to #network-map-fullscreen');
+
+  // Switching away to active line view clears is-map-explore and inert on .app-footer
+  h.app.showActiveLineView();
+  assert.equal(h.body.classList.contains('is-landing-view'), false);
+  assert.equal(h.body.classList.contains('is-map-explore'), false);
+  assert.equal(h.heroCard.inert, false);
+  assert.equal(h.discoverySheet.inert, false);
+  assert.equal(h.footer.inert, false, 'switching to line view restores interactive .app-footer');
+  ok('showActiveLineView clears is-map-explore and inert on foreground sections');
+
+  // Return to landing view, re-enter Explore Map, then resize below 960px
+  h.body.classList.add('is-landing-view');
+  await h.fullscreenBtn.dispatch('click');
+  assert.equal(h.body.classList.contains('is-map-explore'), true);
+  assert.equal(h.heroCard.inert, true);
+
+  const beforeResizeInvalidates = h.getInvalidateCount();
+  h.setDesktop(false);
+  assert.equal(h.body.classList.contains('is-map-explore'), false, 'resizing below 960px clears is-map-explore');
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false', 'aria-pressed resets to false below 960px');
+  assert.equal(h.heroCard.inert, false);
+  assert.equal(h.discoverySheet.inert, false);
+  assert.equal(h.footer.inert, false);
+  assert.ok(h.getInvalidateCount() > beforeResizeInvalidates, 'invalidateSize runs on desktop-to-mobile resize');
+  ok('resizing below 960px clears is-map-explore, inert, and aria-pressed');
+
+  // Enter mobile pseudo-fullscreen, then resize upward to >= 960px
+  await h.fullscreenBtn.dispatch('click');
+  assert.equal(h.frame.classList.contains('is-pseudo-fullscreen'), true);
+  assert.equal(h.body.classList.contains('network-map-fullscreen-open'), true);
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'true');
+
+  const beforeUpInvalidates = h.getInvalidateCount();
+  h.setDesktop(true);
+  assert.equal(h.frame.classList.contains('is-pseudo-fullscreen'), false, 'resizing above 960px leaves pseudo-fullscreen');
+  assert.equal(h.body.classList.contains('network-map-fullscreen-open'), false);
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false');
+  assert.ok(h.getInvalidateCount() > beforeUpInvalidates, 'invalidateSize runs on mobile-to-desktop resize');
+  ok('resizing above 960px clears mobile pseudo-fullscreen cleanly');
+
+  // Fallback: if is-map-explore is somehow still present below 960px, clicking recovers
+  h.setDesktop(false);
+  h.body.classList.add('is-map-explore');
+  await h.fullscreenBtn.dispatch('click');
+  assert.equal(h.body.classList.contains('is-map-explore'), false, 'mobile exit click clears stale is-map-explore');
+  assert.equal(h.fullscreenBtn.getAttribute('aria-pressed'), 'false');
+  ok('mobile fullscreen exit click clears stale is-map-explore if a resize event was missed');
+
+  console.log('🎉 ALL DESKTOP LANDING MAP OVERLAY ASSERTIONS PASSED!');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

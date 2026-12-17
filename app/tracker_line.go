@@ -100,10 +100,21 @@ func secOfDay(ms int64) float64 {
 
 func stopsList(v any) []*Obj { return objList(v) }
 
-// computeFleetSummary computes activeBuses and fleetStatus for a Mataró line
-// without disruption lookups, stop cancellation annotation, or static route
-// envelope assembly. nil means the source would have rejected (unparseable date).
-func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+type mataroLineSetup struct {
+	lID            string
+	direction      any
+	opts           *Obj
+	isBoth         bool
+	dirIdx         int
+	staticTemplate *Obj
+	targetMs       int64
+	routes         []*Obj
+	selected       *Obj
+	stops          []*Obj
+	allDirections  []any
+}
+
+func (t *MataroTracker) resolveLineSetup(lineID any, direction any, opts *Obj) (mataroLineSetup, bool) {
 	direction, opts, _ = directionAsOptions(direction, opts)
 	lID := t.normalizeLineId(lineID)
 	if lID == "" {
@@ -120,7 +131,7 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 	}
 	targetMs, ok := optionDate(opts)
 	if !ok {
-		return nil
+		return mataroLineSetup{}, false
 	}
 
 	routes := t.routes(lID)
@@ -142,8 +153,64 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 		allDirections = []any{}
 	}
 
+	return mataroLineSetup{
+		lID:            lID,
+		direction:      direction,
+		opts:           opts,
+		isBoth:         isBoth,
+		dirIdx:         dirIdx,
+		staticTemplate: staticTemplate,
+		targetMs:       targetMs,
+		routes:         routes,
+		selected:       selected,
+		stops:          stops,
+		allDirections:  allDirections,
+	}, true
+}
+
+func (t *MataroTracker) resolveRoutePoly(routes []*Obj, dirIdx int) ([]LatLon, PolyTable, bool) {
+	var routeObj *Obj
+	if dirIdx >= 0 && dirIdx < len(routes) && routes[dirIdx] != nil {
+		routeObj = routes[dirIdx]
+	} else if len(routes) > 0 {
+		routeObj = routes[0]
+	}
+	if routeObj == nil {
+		return nil, PolyTable{}, false
+	}
+	raw, table := t.routePolyTable(routeObj)
+	if len(raw) < 2 || !(table.Total > 0) {
+		return nil, PolyTable{}, false
+	}
+	return raw, table, true
+}
+
+func (t *MataroTracker) mataroFlightRecorderVehicles(lID string) []any {
+	if t.w == nil || t.w.fr == nil {
+		return nil
+	}
+	var mataro []any
+	for _, x := range t.w.fr.getLineVehicles("L" + lID) {
+		v := asObj(x)
+		if strings.Contains(jsString(or(v.Get("agency"), "")), "Mataró") || jsString(v.Get("lineId")) == lID {
+			mataro = append(mataro, v)
+		}
+	}
+	return mataro
+}
+
+// computeFleetSummary computes activeBuses and fleetStatus for a Mataró line
+// without disruption lookups, stop cancellation annotation, or static route
+// envelope assembly. nil means the source would have rejected (unparseable date).
+func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+	setup, ok := t.resolveLineSetup(lineID, direction, opts)
+	if !ok {
+		return nil
+	}
+	lID, targetMs, routes := setup.lID, setup.targetMs, setup.routes
+
 	live := []any{}
-	if !truthy(opts.Get("skipSiri")) {
+	if !truthy(setup.opts.Get("skipSiri")) {
 		if v, err := t.w.siri.getLiveVehicles(lID); err == nil && v != nil {
 			live = *v
 		}
@@ -167,14 +234,7 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 
 	if lineMaxFleet > 0 {
 		if len(live) == 0 {
-			var mataro []any
-			for _, x := range t.w.fr.getLineVehicles("L" + lID) {
-				v := asObj(x)
-				if strings.Contains(jsString(or(v.Get("agency"), "")), "Mataró") || jsString(v.Get("lineId")) == lID {
-					mataro = append(mataro, v)
-				}
-			}
-			if len(mataro) > 0 {
+			if mataro := t.mataroFlightRecorderVehicles(lID); len(mataro) > 0 {
 				live = mataro
 			}
 		}
@@ -268,8 +328,8 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 	}
 
 	dirStops := func(i int) []*Obj {
-		if i < len(allDirections) {
-			if s := asObj(allDirections[i]).Get("stops"); truthy(s) {
+		if i < len(setup.allDirections) {
+			if s := asObj(setup.allDirections[i]).Get("stops"); truthy(s) {
 				return stopsList(s)
 			}
 		}
@@ -278,9 +338,9 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 				return stopsList(s)
 			}
 		}
-		return stops
+		return setup.stops
 	}
-	route0 := selected
+	route0 := setup.selected
 	if len(routes) > 0 && routes[0] != nil {
 		route0 = routes[0]
 	}
@@ -319,13 +379,13 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 		allLine = append(allLine, c)
 	}
 
-	synthetic, fleetStatus := t.synthesizeMissingScheduledBuses(lID, direction, routes, allDirections, allLine, targetMs, live)
+	synthetic, fleetStatus := t.synthesizeMissingScheduledBuses(lID, setup.direction, routes, setup.allDirections, allLine, targetMs, live)
 
 	var processed []*Obj
-	if isBoth {
+	if setup.isBoth {
 		processed = append(processed, allLine...)
 	} else {
-		want := numToString(float64(dirIdx))
+		want := numToString(float64(setup.dirIdx))
 		for _, b := range allLine {
 			if jsString(b.Get("direction")) == want {
 				processed = append(processed, b)
@@ -336,7 +396,7 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 
 	maxFleetLimit := 0.0
 	if lineMaxFleet != 0 {
-		if isBoth {
+		if setup.isBoth {
 			maxFleetLimit = lineMaxFleet
 		} else {
 			maxFleetLimit = math.Max(1, fleetStatus.Num("scheduledVehicles"))
@@ -397,51 +457,21 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 	if summary == nil {
 		return nil
 	}
-	direction, opts, _ = directionAsOptions(direction, opts)
-	lID := t.normalizeLineId(lineID)
-	if lID == "" {
-		lID = "1"
-	}
-	isBoth := direction == "both"
-	dirIdx := 0
-	if !isBoth {
-		dirIdx = int(parseIntOr(direction, 0))
-	}
-	staticTemplate := t.staticTemplate(lID + "_" + jsString(direction))
-	if staticTemplate == nil {
-		staticTemplate = t.staticTemplate(lID + "_0")
-	}
-	targetMs, ok := optionDate(opts)
+	setup, ok := t.resolveLineSetup(lineID, direction, opts)
 	if !ok {
 		return nil
 	}
+	lID, targetMs := setup.lID, setup.targetMs
 
 	lineInfo := t.lineInfo(lID)
 	if lineInfo == nil {
 		lineInfo = O("id", lID, "name", "Línia "+lID, "color", "#009485")
 	}
-	routes := t.routes(lID)
-	var selected *Obj
-	switch {
-	case dirIdx >= 0 && dirIdx < len(routes) && routes[dirIdx] != nil:
-		selected = routes[dirIdx]
-	case len(routes) > 0 && routes[0] != nil:
-		selected = routes[0]
-	default:
-		selected = O("coords", []any{}, "stops", []any{})
-	}
 	var polyline any
-	var stops []*Obj
-	var stopsRaw any = []any{}
-	var allDirections []any
-	if staticTemplate != nil {
-		polyline = staticTemplate.Get("polyline")
-		stopsRaw = staticTemplate.Get("stops")
-		stops = stopsList(stopsRaw)
-		allDirections, _ = staticTemplate.Get("allDirections").([]any)
+	if setup.staticTemplate != nil {
+		polyline = setup.staticTemplate.Get("polyline")
 	} else {
-		polyline = polylinePairs(selected)
-		allDirections = []any{}
+		polyline = polylinePairs(setup.selected)
 	}
 
 	disruptions := t.getDisruptions(lID)
@@ -473,9 +503,9 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 		}
 		return out
 	}
-	stopsWithStatus := withStatus(stops)
+	stopsWithStatus := withStatus(setup.stops)
 	allDirs := []any{}
-	for _, d := range allDirections {
+	for _, d := range setup.allDirections {
 		do := asObj(d)
 		c := do.Clone()
 		c.Set("stops", withStatus(stopsList(or(do.Get("stops"), []any{}))))
@@ -483,7 +513,7 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 	}
 
 	directions := []any{}
-	for idx, r := range routes {
+	for idx, r := range setup.routes {
 		sc := 0.0
 		if truthy(r.Get("stops")) {
 			sc = jsNumber(lengthOf(r.Get("stops")))
@@ -491,20 +521,20 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 		directions = append(directions, O("dirId", numToString(float64(idx)), "routeId", r.Get("id"), "name", r.Get("name"), "stopsCount", sc))
 	}
 	var secCoords, secStops any = nil, nil
-	if isBoth && len(allDirs) > 1 {
+	if setup.isBoth && len(allDirs) > 1 {
 		secCoords = asObj(allDirs[1]).Get("polyline")
 		secStops = asObj(allDirs[1]).Get("stops")
 	}
 	direction2 := "both"
 	directionName := any("Ambdós sentits")
-	if !isBoth {
-		direction2 = numToString(float64(dirIdx))
-		directionName = or(selected.Get("name"), jsString(lineInfo.Get("name")))
+	if !setup.isBoth {
+		direction2 = numToString(float64(setup.dirIdx))
+		directionName = or(setup.selected.Get("name"), jsString(lineInfo.Get("name")))
 	}
 
 	res := O()
-	if staticTemplate != nil {
-		res = staticTemplate.Clone()
+	if setup.staticTemplate != nil {
+		res = setup.staticTemplate.Clone()
 	}
 	res.Set("lineId", lID)
 	res.Set("code", "L"+lID)
@@ -533,7 +563,6 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 	res.Set("isScheduleBaseline", len(summary.activeBuses) == 0)
 	res.Set("lastSyncTimestamp", float64(nowMs()))
 	res.Set("disruptions", disruptions)
-	_ = stopsRaw
 	return res
 }
 
@@ -1163,17 +1192,8 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 
 	for _, dk := range allDirKeys {
 		di := int(parseIntOr(dk, 0))
-		var routeObj *Obj
-		if di < len(routes) && routes[di] != nil {
-			routeObj = routes[di]
-		} else if len(routes) > 0 {
-			routeObj = routes[0]
-		}
-		if routeObj == nil {
-			continue
-		}
-		raw, table := t.routePolyTable(routeObj)
-		if len(raw) < 2 || !(table.Total > 0) {
+		raw, table, ok := t.resolveRoutePoly(routes, di)
+		if !ok {
 			continue
 		}
 		active := tripsByDir[dk]
@@ -1280,17 +1300,8 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 		if sched == nil || len(sched.Departures) == 0 {
 			continue
 		}
-		var routeObj *Obj
-		if di < len(routes) && routes[di] != nil {
-			routeObj = routes[di]
-		} else if len(routes) > 0 {
-			routeObj = routes[0]
-		}
-		if routeObj == nil {
-			continue
-		}
-		raw, table := t.routePolyTable(routeObj)
-		if len(raw) < 2 || !(table.Total > 0) {
+		raw, table, ok := t.resolveRoutePoly(routes, di)
+		if !ok {
 			continue
 		}
 		active := tripsByDir[dk]

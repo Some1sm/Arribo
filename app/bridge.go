@@ -486,12 +486,6 @@ func (b *WorkerBridge) pendingReplacementTimedOut(now float64) bool {
 	return b.pendingReplacement && b.pendingReplacementSince > 0 && now-b.pendingReplacementSince > 3*60*1000
 }
 
-// isWedged reports true when a hung worker has ignored SHUTDOWN for over 3 minutes,
-// staying latched until a replacement worker reports WORKER_READY or PONG.
-func (b *WorkerBridge) isWedged(now float64) bool {
-	return b.wedged || b.pendingReplacementTimedOut(now)
-}
-
 func (b *WorkerBridge) send(typ string) bool {
 	b.mu.Lock()
 	k := b.worker

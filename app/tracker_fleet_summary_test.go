@@ -524,3 +524,224 @@ func TestGetLineDetailsAndFleetSummaryBypassBehavior(t *testing.T) {
 		t.Fatalf("bypass calls populated fleetSummaryCache with %d entries, want 0", w.tracker.fleetSummaryCache.Len())
 	}
 }
+
+func TestResolveLineSetupAndFallbacks(t *testing.T) {
+	w := setupMataroBenchWorld(t, mataroBenchFixedMs)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	// Invalid date must fail resolveLineSetup and cause computeFleetSummary / assembleLineDetails to return nil.
+	badOpts := O("targetDate", "not-a-valid-date")
+	if _, ok := w.tracker.resolveLineSetup("1", "both", badOpts); ok {
+		t.Fatal("expected resolveLineSetup to return ok=false for invalid date")
+	}
+	if sum := w.tracker.computeFleetSummary("1", "both", badOpts); sum != nil {
+		t.Fatal("expected computeFleetSummary to return nil for invalid date")
+	}
+	validSum := w.tracker.computeFleetSummary("1", "both", nil)
+	if validSum == nil {
+		t.Fatal("expected non-nil fleet summary for valid date")
+	}
+	if full := w.tracker.assembleLineDetails("1", "both", badOpts, validSum); full != nil {
+		t.Fatal("expected assembleLineDetails to return nil for invalid date")
+	}
+	// Options passed in direction slot must also be parsed by directionAsOptions.
+	if _, ok := w.tracker.resolveLineSetup("1", badOpts, nil); ok {
+		t.Fatal("expected resolveLineSetup to reject invalid date passed via direction slot")
+	}
+
+	// Empty lineID falls back to "1".
+	setupDefault, ok := w.tracker.resolveLineSetup("", "0", nil)
+	if !ok {
+		t.Fatal("expected resolveLineSetup to succeed for empty lineID")
+	}
+	if setupDefault.lID != "1" {
+		t.Fatalf("empty lineID resolved to %q, want \"1\"", setupDefault.lID)
+	}
+
+	// Unknown direction falls back to staticTemplate("1_0") and routes[0].
+	setupDirFallback, ok := w.tracker.resolveLineSetup("1", "99", nil)
+	if !ok {
+		t.Fatal("expected resolveLineSetup to succeed for out-of-range direction")
+	}
+	if setupDirFallback.staticTemplate != w.tracker.staticTemplate("1_0") {
+		t.Fatal("expected missing direction template to fall back to 1_0")
+	}
+	if routes := w.tracker.routes("1"); len(routes) > 0 && setupDirFallback.selected != routes[0] {
+		t.Fatal("expected out-of-range dirIdx to fall back to routes[0]")
+	}
+
+	// Missing template & routes (unknown line) falls back to empty selected route and empty allDirections.
+	setupMissing, ok := w.tracker.resolveLineSetup("99", "0", nil)
+	if !ok {
+		t.Fatal("expected resolveLineSetup to succeed for unknown line")
+	}
+	if setupMissing.staticTemplate != nil {
+		t.Fatal("expected nil staticTemplate for unknown line")
+	}
+	if setupMissing.allDirections == nil || len(setupMissing.allDirections) != 0 {
+		t.Fatalf("expected empty non-nil allDirections for unknown line, got %#v", setupMissing.allDirections)
+	}
+	if setupMissing.selected == nil {
+		t.Fatal("expected non-nil empty fallback selected route")
+	}
+	if coords, ok := setupMissing.selected.Get("coords").([]any); !ok || len(coords) != 0 {
+		t.Fatalf("expected empty coords slice on fallback selected route, got %#v", setupMissing.selected.Get("coords"))
+	}
+	if stops, ok := setupMissing.selected.Get("stops").([]any); !ok || len(stops) != 0 {
+		t.Fatalf("expected empty stops slice on fallback selected route, got %#v", setupMissing.selected.Get("stops"))
+	}
+	missingSum := w.tracker.computeFleetSummary("99", "0", nil)
+	if missingSum == nil {
+		t.Fatal("expected non-nil fleet summary for unknown line")
+	}
+	missingFull := w.tracker.assembleLineDetails("99", "0", nil, missingSum)
+	if missingFull == nil {
+		t.Fatal("expected non-nil line details for unknown line")
+	}
+	if poly, ok := missingFull.Get("polyline").([]any); !ok || len(poly) != 0 {
+		t.Fatalf("expected empty polyline fallback for unknown line, got %#v", missingFull.Get("polyline"))
+	}
+}
+
+func TestResolveRoutePolyGuards(t *testing.T) {
+	w := setupMataroBenchWorld(t, mataroBenchFixedMs)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	routes := w.tracker.routes("1")
+	if len(routes) < 2 {
+		t.Fatalf("expected at least 2 routes for line 1, got %d", len(routes))
+	}
+
+	// Valid direction route.
+	raw1, tbl1, ok := w.tracker.resolveRoutePoly(routes, 1)
+	if !ok || len(raw1) < 2 || !(tbl1.Total > 0) {
+		t.Fatalf("expected valid polyline for dir 1, got ok=%v len=%d total=%v", ok, len(raw1), tbl1.Total)
+	}
+
+	// Out-of-range and negative dirIdx fall back to routes[0].
+	raw0, tbl0, ok := w.tracker.resolveRoutePoly(routes, 0)
+	if !ok {
+		t.Fatal("expected valid polyline for dir 0")
+	}
+	for _, dirIdx := range []int{99, -1} {
+		rawFB, tblFB, ok := w.tracker.resolveRoutePoly(routes, dirIdx)
+		if !ok || len(rawFB) != len(raw0) || tblFB.Total != tbl0.Total {
+			t.Fatalf("dirIdx=%d: expected fallback to routes[0] (len=%d total=%v), got ok=%v len=%d total=%v",
+				dirIdx, len(raw0), tbl0.Total, ok, len(rawFB), tblFB.Total)
+		}
+	}
+
+	// Nil entry at dirIdx falls back to routes[0].
+	withNilDir := []*Obj{routes[0], nil}
+	if rawFB, tblFB, ok := w.tracker.resolveRoutePoly(withNilDir, 1); !ok || len(rawFB) != len(raw0) || tblFB.Total != tbl0.Total {
+		t.Fatalf("nil dir entry: expected fallback to routes[0], got ok=%v len=%d total=%v", ok, len(rawFB), tblFB.Total)
+	}
+
+	// Empty routes and all-nil routes return false.
+	if _, _, ok := w.tracker.resolveRoutePoly(nil, 0); ok {
+		t.Fatal("expected ok=false for nil routes")
+	}
+	if _, _, ok := w.tracker.resolveRoutePoly([]*Obj{nil}, 0); ok {
+		t.Fatal("expected ok=false for all-nil routes")
+	}
+
+	// Route with fewer than 2 coordinates returns false.
+	onePt := O("id", "one-pt", "coords", []any{[]any{41.54, 2.44}})
+	if _, _, ok := w.tracker.resolveRoutePoly([]*Obj{onePt}, 0); ok {
+		t.Fatal("expected ok=false for route with < 2 coords")
+	}
+
+	// Route with zero total length returns false.
+	zeroLen := O("id", "zero-len", "coords", []any{[]any{41.54, 2.44}, []any{41.54, 2.44}})
+	if _, _, ok := w.tracker.resolveRoutePoly([]*Obj{zeroLen}, 0); ok {
+		t.Fatal("expected ok=false for zero-length polyline")
+	}
+}
+
+func TestMataroFlightRecorderVehiclesFiltering(t *testing.T) {
+	w := setupMataroBenchWorld(t, mataroBenchFixedMs)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	routes := w.tracker.routes("1")
+	coords := w.tracker.routeCoords(routes[0])
+	pt := coords[len(coords)/4]
+	obsTs := float64(mataroBenchFixedMs - 5000)
+
+	byAgency := O(
+		"vehicleId", "2670",
+		"lineId", "other",
+		"agency", "Mataró Bus (Avanza)",
+		"direction", "0",
+		"lat", pt.Lat,
+		"lon", pt.Lon,
+		"speedKmh", 20.0,
+		"observedAt", obsTs,
+		"timestamp", obsTs,
+	)
+	byLineID := O(
+		"vehicleId", "2671",
+		"lineId", "1",
+		"agency", "Other Operator",
+		"direction", "0",
+		"lat", pt.Lat,
+		"lon", pt.Lon,
+		"speedKmh", 20.0,
+		"observedAt", obsTs,
+		"timestamp", obsTs,
+	)
+	unrelated := O(
+		"vehicleId", "9999",
+		"lineId", "H10",
+		"agency", "TMB",
+		"direction", "0",
+		"lat", pt.Lat,
+		"lon", pt.Lon,
+		"speedKmh", 20.0,
+		"observedAt", obsTs,
+		"timestamp", obsTs,
+	)
+
+	idxMap := newJSMap()
+	for _, v := range []*Obj{byAgency, byLineID, unrelated} {
+		id := jsString(v.Get("vehicleId"))
+		w.fr.vehicles.Set(id, v)
+		idxMap.Set(id, true)
+	}
+	w.fr.lineIndex.Set("L1", idxMap)
+
+	got := w.tracker.mataroFlightRecorderVehicles("1")
+	if len(got) != 2 {
+		t.Fatalf("mataroFlightRecorderVehicles(\"1\") returned %d vehicles, want 2", len(got))
+	}
+	gotIDs := map[string]bool{}
+	for _, x := range got {
+		gotIDs[jsString(asObj(x).Get("vehicleId"))] = true
+	}
+	if !gotIDs["2670"] || !gotIDs["2671"] || gotIDs["9999"] {
+		t.Fatalf("unexpected filtered vehicle IDs: %v", gotIDs)
+	}
+
+	// Verify computeFleetSummary uses the FlightRecorder fallback when SIRI is skipped.
+	sum := w.tracker.computeFleetSummary("1", "both", O("skipSiri", true))
+	if sum == nil {
+		t.Fatal("expected non-nil fleet summary with FlightRecorder fallback")
+	}
+	found2670, found2671, found9999 := false, false, false
+	for _, x := range sum.activeBuses {
+		switch jsString(asObj(x).Get("vehicleId")) {
+		case "2670":
+			found2670 = true
+		case "2671":
+			found2671 = true
+		case "9999":
+			found9999 = true
+		}
+	}
+	if !found2670 || !found2671 || found9999 {
+		t.Fatalf("computeFleetSummary FlightRecorder fallback mismatch: 2670=%v 2671=%v 9999=%v",
+			found2670, found2671, found9999)
+	}
+}

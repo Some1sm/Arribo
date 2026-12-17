@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -721,5 +722,341 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 	allAlerts := sagalesAlertsFor("", "")
 	if len(allAlerts) != 2 {
 		t.Fatalf("expected 2 deduplicated alerts across all lines, got %d", len(allAlerts))
+	}
+}
+
+func TestSagalesPublishCatalogAndProfileStopCount(t *testing.T) {
+	prevCat, hadCat := rtCatalog.Load(sagalesAgencyID)
+	rtCatalog.Delete(sagalesAgencyID)
+	t.Cleanup(func() {
+		if hadCat {
+			rtCatalog.Store(sagalesAgencyID, prevCat)
+		} else {
+			rtCatalog.Delete(sagalesAgencyID)
+		}
+	})
+
+	// 1. Empty lines map -> early exit without touching rtCatalog.
+	emptyPoller := &sagalesPoller{lines: map[int]*sagalesLineMeta{}}
+	emptyPoller.publishCatalog()
+	if _, ok := rtCatalog.Load(sagalesAgencyID); ok {
+		t.Fatal("expected publishCatalog with empty lines not to store into rtCatalog")
+	}
+
+	// 2. Multi-route catalog:
+	//    - nil line, empty-code line, and 0-stop line are skipped.
+	//    - "e9" (route 300, 1 stop) and "E9" (route 301, 3 stops) deduplicate case-insensitively
+	//      and pick route 301 as primary via primaryRouteForCodeLocked.
+	//    - route 301 has dir 0 with explicit Coords (GeometryFromStops=false) and dir 1 without Coords
+	//      (GeometryFromStops=true), empty Color -> defaults to "#002F6C", and ClicCat=true.
+	//    - route 400 has no byCode entry (falls back to win=lm), nil dir 0, populated dir 1, explicit Color.
+	p := &sagalesPoller{
+		lineIDs: []int{100, 101, 102, 300, 301, 400},
+		lines: map[int]*sagalesLineMeta{
+			101: {RouteID: 101, Code: "", Name: "Nameless", Dirs: [2]*sagalesDirMeta{{DirID: 0, Stops: []sagalesStop{{ID: "x1", Name: "X"}}}}},
+			102: {RouteID: 102, Code: "ZERO", Name: "Zero stops"},
+			300: {
+				RouteID: 300, Code: "e9", Name: "Short Variant", Color: "#111111",
+				Dirs: [2]*sagalesDirMeta{
+					{DirID: 0, Headsign: "Short", Stops: []sagalesStop{{ID: "s0", Name: "Stop 0", Lat: 41.60, Lon: 2.20}}},
+				},
+			},
+			301: {
+				RouteID: 301, Code: "E9", Name: "Caldes - Barcelona", Color: "", TextColor: "#FFFFFF", ClicCat: true,
+				Dirs: [2]*sagalesDirMeta{
+					{
+						DirID: 0, Headsign: "Barcelona",
+						Coords: [][2]float64{{41.63, 2.16}, {41.40, 2.18}},
+						Stops: []sagalesStop{
+							{ID: "s1", Name: "Caldes", Lat: 41.63, Lon: 2.16},
+							{ID: "s2", Name: "Sagrera", Lat: 41.42, Lon: 2.18},
+						},
+					},
+					{
+						DirID: 1, Headsign: "Caldes",
+						Stops: []sagalesStop{
+							{ID: "s3", Name: "Fabra i Puig", Lat: 41.43, Lon: 2.18},
+						},
+					},
+				},
+			},
+			400: {
+				RouteID: 400, Code: "691", Name: "Pineda - Calella", Color: "#C51313", TextColor: "#FFFFFF",
+				Dirs: [2]*sagalesDirMeta{
+					nil,
+					{
+						DirID: 1, Headsign: "Pineda",
+						Stops: []sagalesStop{
+							{ID: "p1", Name: "Calella", Lat: 41.61, Lon: 2.66},
+							{ID: "p2", Name: "Pineda", Lat: 41.63, Lon: 2.69},
+						},
+					},
+				},
+			},
+		},
+		byCode: map[string][]int{
+			"E9": {300, 301},
+		},
+	}
+	p.publishCatalog()
+
+	raw, ok := rtCatalog.Load(sagalesAgencyID)
+	if !ok {
+		t.Fatal("expected publishCatalog to store catalog in rtCatalog")
+	}
+	op := raw.(*rtCatalogOp)
+	if op.AgencyID != sagalesAgencyID || op.Mode != "bus" {
+		t.Fatalf("unexpected catalog op header: agency=%q mode=%q", op.AgencyID, op.Mode)
+	}
+	if len(op.Lines) != 2 {
+		t.Fatalf("expected 2 deduplicated lines (E9, 691), got %d (%+v)", len(op.Lines), op.Lines)
+	}
+	if op.Lines[0].Code != "E9" || op.Lines[0].Name != "Caldes - Barcelona" || op.Lines[0].Color != "#002F6C" {
+		t.Errorf("unexpected primary line[0]: %+v", op.Lines[0])
+	}
+	if op.Lines[1].Code != "691" || op.Lines[1].Color != "#C51313" {
+		t.Errorf("unexpected fallback line[1]: %+v", op.Lines[1])
+	}
+
+	profE9 := op.Profiles["E9"]
+	if profE9 == nil || !profE9.IsOnDemandService || len(profE9.Directions) != 2 {
+		t.Fatalf("unexpected E9 profile: %+v", profE9)
+	}
+	if profE9.Directions[0].GeometryFromStops || len(profE9.Directions[0].Geometry) != 2 || len(profE9.Directions[0].Stops) != 2 {
+		t.Errorf("unexpected E9 dir 0: %+v", profE9.Directions[0])
+	}
+	if !profE9.Directions[1].GeometryFromStops || len(profE9.Directions[1].Stops) != 1 {
+		t.Errorf("unexpected E9 dir 1: %+v", profE9.Directions[1])
+	}
+
+	prof691 := op.Profiles["691"]
+	if prof691 == nil || len(prof691.Directions) != 1 || prof691.Directions[0].DirectionID != 1 || !prof691.Directions[0].GeometryFromStops {
+		t.Fatalf("unexpected 691 profile: %+v", prof691)
+	}
+
+	// 3. profileStopCount: nil, empty, and multi-direction profiles.
+	if got := profileStopCount(nil); got != 0 {
+		t.Errorf("profileStopCount(nil) = %d, want 0", got)
+	}
+	if got := profileStopCount(&rtLineProfile{Code: "EMPTY"}); got != 0 {
+		t.Errorf("profileStopCount(empty) = %d, want 0", got)
+	}
+	if got := profileStopCount(profE9); got != 3 {
+		t.Errorf("profileStopCount(E9) = %d, want 3", got)
+	}
+	if got := profileStopCount(prof691); got != 2 {
+		t.Errorf("profileStopCount(691) = %d, want 2", got)
+	}
+}
+
+func TestParseSagalesIncidencies(t *testing.T) {
+	t.Parallel()
+
+	// 1. Empty / null / invalid payloads return nil.
+	for _, raw := range []json.RawMessage{nil, json.RawMessage(``), json.RawMessage(`null`), json.RawMessage(`123`), json.RawMessage(`{bad`)} {
+		if got := parseSagalesIncidencies("E9", raw); got != nil {
+			t.Errorf("parseSagalesIncidencies(%q) = %+v, want nil", string(raw), got)
+		}
+	}
+
+	// 2. Array of objects: standard, empty skipped, description-to-header promotion,
+	//    duplicate header/description stripped, and fallback <lineCode>:<index> ID.
+	arrPayload := json.RawMessage(`[
+		{"id":"42","title":"Obres al centre","description":"Parada anul·lada"},
+		{"title":"   ","description":"  "},
+		{"descripcio":"Només descripció"},
+		{"nid":"77","titol":"Mateix text","missatge":"Mateix text"}
+	]`)
+	arrAlerts := parseSagalesIncidencies("E9", arrPayload)
+	if len(arrAlerts) != 3 {
+		t.Fatalf("expected 3 alerts from array payload, got %d (%+v)", len(arrAlerts), arrAlerts)
+	}
+	if arrAlerts[0].ID != "sagales:42" || arrAlerts[0].Header != "Obres al centre" || arrAlerts[0].Description != "Parada anul·lada" ||
+		arrAlerts[0].AgencyID != sagalesAgencyID || len(arrAlerts[0].Lines) != 1 || arrAlerts[0].Lines[0] != "E9" {
+		t.Errorf("arrAlerts[0] = %+v", arrAlerts[0])
+	}
+	// Index 2 (0-based) -> fallback ID "sagales:E9:3", description promoted to Header.
+	if arrAlerts[1].ID != "sagales:E9:3" || arrAlerts[1].Header != "Només descripció" || arrAlerts[1].Description != "" {
+		t.Errorf("arrAlerts[1] = %+v, want fallback ID sagales:E9:3 and promoted header", arrAlerts[1])
+	}
+	// Duplicate header == description -> Description cleared.
+	if arrAlerts[2].ID != "sagales:77" || arrAlerts[2].Header != "Mateix text" || arrAlerts[2].Description != "" {
+		t.Errorf("arrAlerts[2] = %+v, want duplicate description cleared", arrAlerts[2])
+	}
+
+	// 3. Single-object JSON fallback.
+	singlePayload := json.RawMessage(`{"code":"SINGLE1","asunto":"Tall puntual","resum":"Festa local"}`)
+	singleAlerts := parseSagalesIncidencies("691", singlePayload)
+	if len(singleAlerts) != 1 || singleAlerts[0].ID != "sagales:SINGLE1" ||
+		singleAlerts[0].Header != "Tall puntual" || singleAlerts[0].Description != "Festa local" {
+		t.Fatalf("single-object fallback = %+v", singleAlerts)
+	}
+
+	// 4. String-slice fallback (blank items skipped, 1-based string index IDs).
+	strSlicePayload := json.RawMessage(`["Servei especial","   ","Canvi de parada"]`)
+	strAlerts := parseSagalesIncidencies("N82", strSlicePayload)
+	if len(strAlerts) != 2 {
+		t.Fatalf("expected 2 alerts from string slice, got %d (%+v)", len(strAlerts), strAlerts)
+	}
+	if strAlerts[0].ID != "sagales:1" || strAlerts[0].Header != "Servei especial" || strAlerts[0].Description != "" {
+		t.Errorf("strAlerts[0] = %+v", strAlerts[0])
+	}
+	if strAlerts[1].ID != "sagales:3" || strAlerts[1].Header != "Canvi de parada" || strAlerts[1].Description != "" {
+		t.Errorf("strAlerts[1] = %+v", strAlerts[1])
+	}
+}
+
+func TestCrossAgencyBusDedupMoventisVsSagales(t *testing.T) {
+	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		geom := make([][2]float64, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Maresme %d", i+1), Lat: p[0], Lon: p[1]}
+			geom[i] = p
+		}
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Stops:       stops,
+				Geometry:    geom,
+			}},
+		}
+	}
+
+	movOp := &rtCatalogOp{
+		AgencyID: movAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "808", Name: "Moventis 808"},
+			{Code: "849", Name: "Moventis 849"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"808": mkProf("808", [2]float64{41.5381, 2.4447}, [2]float64{41.4820, 2.3180}),
+			"849": mkProf("849", [2]float64{41.5400, 2.4460}, [2]float64{41.4950, 2.3550}),
+		},
+	}
+	sagOp := &rtCatalogOp{
+		AgencyID: sagalesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "808", Name: "Sagalés 808"},
+			{Code: "849", Name: "Sagalés 849"},
+			{Code: "N82", Name: "Sagalés N82"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"808": mkProf("808", [2]float64{41.5382, 2.4448}, [2]float64{41.4821, 2.3181}),
+			"849": mkProf("849", [2]float64{41.5401, 2.4461}, [2]float64{41.4951, 2.3551}),
+			"N82": mkProf("N82", [2]float64{41.3900, 2.1700}, [2]float64{41.5400, 2.4400}),
+		},
+	}
+
+	prevMov, hadMov := rtCatalog.Load(movAgencyID)
+	prevSag, hadSag := rtCatalog.Load(sagalesAgencyID)
+	t.Cleanup(func() {
+		if hadMov {
+			rtCatalog.Store(movAgencyID, prevMov)
+		} else {
+			rtCatalog.Delete(movAgencyID)
+		}
+		if hadSag {
+			rtCatalog.Store(sagalesAgencyID, prevSag)
+		} else {
+			rtCatalog.Delete(sagalesAgencyID)
+		}
+	})
+
+	rtCatalog.Store(movAgencyID, movOp)
+	rtCatalog.Store(sagalesAgencyID, sagOp)
+
+	// 1. railCatalog (/api/lines): moventis:808 & 849 kept, sagales:808 & 849 suppressed, sagales:N82 kept.
+	catLines, catOps := railCatalog()
+	seenRefs := map[string]bool{}
+	for _, raw := range catLines {
+		seenRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	for _, want := range []string{"moventis:808", "moventis:849", "sagales:N82"} {
+		if !seenRefs[want] {
+			t.Errorf("railCatalog missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"sagales:808", "sagales:849"} {
+		if seenRefs[forbid] {
+			t.Errorf("railCatalog unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+	var sagLineCount float64 = -1
+	for _, raw := range catOps {
+		o := raw.(*Obj)
+		if o.Str("id") == sagalesAgencyID {
+			sagLineCount = o.Num("lineCount")
+		}
+	}
+	if sagLineCount != 1 {
+		t.Errorf("sagales operator lineCount = %v, want 1", sagLineCount)
+	}
+
+	// 2. buildRailRoutesJSONMode (/api/network/rail-routes?mode=bus&enc=1)
+	ops := lineOperators()
+	_, loaded := railRoutesCatalogKey(ops)
+	rawRoutes := buildRailRoutesJSONMode(ops, loaded, true)
+	var parsedRoutes struct {
+		Lines []struct {
+			LineRef string `json:"lineRef"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(rawRoutes, &parsedRoutes); err != nil {
+		t.Fatalf("unmarshal rail routes: %v", err)
+	}
+	routeRefs := map[string]bool{}
+	for _, l := range parsedRoutes.Lines {
+		routeRefs[l.LineRef] = true
+	}
+	for _, want := range []string{"moventis:808", "moventis:849", "sagales:N82"} {
+		if !routeRefs[want] {
+			t.Errorf("buildRailRoutesJSONMode missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"sagales:808", "sagales:849"} {
+		if routeRefs[forbid] {
+			t.Errorf("buildRailRoutesJSONMode unexpectedly emitted duplicate %s", forbid)
+		}
+	}
+
+	// 3. buildCatalogSearchSnapshot (/api/search/stops)
+	snap := buildCatalogSearchSnapshot("test-mov-sag", ops, loaded)
+	searchRefs := map[string]bool{}
+	for _, l := range snap.lines {
+		searchRefs[l.info.ID+":"+l.r.Code] = true
+	}
+	for _, want := range []string{"moventis:808", "moventis:849", "sagales:N82"} {
+		if !searchRefs[want] {
+			t.Errorf("buildCatalogSearchSnapshot missing expected %s", want)
+		}
+	}
+	for _, forbid := range []string{"sagales:808", "sagales:849"} {
+		if searchRefs[forbid] {
+			t.Errorf("buildCatalogSearchSnapshot unexpectedly indexed duplicate %s", forbid)
+		}
+	}
+
+	// 4. Direct railLineRef bookmark lookup still resolves hidden sagales:808 and sagales:849.
+	for _, code := range []string{"808", "849"} {
+		if info, _, got, ok := railLineRef("sagales:" + code); !ok || info.ID != sagalesAgencyID || got != code {
+			t.Errorf("railLineRef(sagales:%s) = (%s, %q, %v), want (sagales, %s, true)", code, info.ID, got, ok, code)
+		}
+	}
+
+	// 5. Disabling Moventis (ARRIBO_MOVENTIS_MARESME=0) automatically restores sagales:808 and sagales:849.
+	rtCatalog.Delete(movAgencyID)
+	catLinesFB, _ := railCatalog()
+	fbRefs := map[string]bool{}
+	for _, raw := range catLinesFB {
+		fbRefs[raw.(*Obj).Str("lineRef")] = true
+	}
+	for _, want := range []string{"sagales:808", "sagales:849", "sagales:N82"} {
+		if !fbRefs[want] {
+			t.Errorf("expected fallback %s when moventis is absent", want)
+		}
 	}
 }

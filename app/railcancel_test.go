@@ -21,12 +21,18 @@ func TestRailCancellationsStoredAndCounted(t *testing.T) {
 	defer h.close()
 	now := nowMs() / 1000
 	c := railCancel{AgencyID: "renfe_rodalies", TripID: "t1", ServiceDate: "20261123", Line: "R1", Headsign: "Mataró", Start: now - 600, Seen: now - 900}
-	h.recordRailCancel(c)
-	c.Seen = now - 300 // seen again: same row, later last_seen
-	h.recordRailCancel(c)
-	h.recordRailCancel(railCancel{AgencyID: "renfe_rodalies", TripID: "t2", ServiceDate: "20261123", Line: "R4", Start: now - 1200, Seen: now})
-	h.recordRailCancel(railCancel{AgencyID: "fgc", TripID: "f1", ServiceDate: "20261123", Line: "S1", Start: now - 60, Seen: now})
-	h.recordRailCancel(railCancel{AgencyID: "renfe_rodalies", TripID: "old", ServiceDate: "20261101", Line: "R1", Start: now - 30*86400, Seen: now - 30*86400})
+	c2 := c
+	c2.Seen = now - 300 // seen again: same row, later last_seen
+	if err := h.withTx(func() error {
+		h.recordRailCancelLocked(c)
+		h.recordRailCancelLocked(c2)
+		h.recordRailCancelLocked(railCancel{AgencyID: "renfe_rodalies", TripID: "t2", ServiceDate: "20261123", Line: "R4", Start: now - 1200, Seen: now})
+		h.recordRailCancelLocked(railCancel{AgencyID: "fgc", TripID: "f1", ServiceDate: "20261123", Line: "S1", Start: now - 60, Seen: now})
+		h.recordRailCancelLocked(railCancel{AgencyID: "renfe_rodalies", TripID: "old", ServiceDate: "20261101", Line: "R1", Start: now - 30*86400, Seen: now - 30*86400})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	total, byLine := h.railCancelCounts("renfe_rodalies", float64((now-86400)*1000), float64(now*1000))
 	if total != 2 || byLine["R1"] != 1 || byLine["R4"] != 1 {

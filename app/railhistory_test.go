@@ -106,8 +106,13 @@ func TestRailHistoryDaily(t *testing.T) {
 	add("S1", 10, 0)
 	add("S2", 2, 0)
 	add("S1", 4, 3) // three days ago; one and two days ago have nothing
-	h.recordRailCancel(railCancel{AgencyID: "fgc", TripID: "c1", ServiceDate: "x", Line: "S1", Start: int64(now / 1000), Seen: int64(now / 1000)})
-	h.recordRailCancel(railCancel{AgencyID: "fgc", TripID: "c1", ServiceDate: "x", Line: "S1", Start: int64(now / 1000), Seen: int64(now/1000) + 60}) // seen again: still one
+	if err := h.withTx(func() error {
+		h.recordRailCancelLocked(railCancel{AgencyID: "fgc", TripID: "c1", ServiceDate: "x", Line: "S1", Start: int64(now / 1000), Seen: int64(now / 1000)})
+		h.recordRailCancelLocked(railCancel{AgencyID: "fgc", TripID: "c1", ServiceDate: "x", Line: "S1", Start: int64(now / 1000), Seen: int64(now/1000) + 60}) // seen again: still one
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.aggregateRailHistory(); err != nil {
 		t.Fatal(err)
 	}

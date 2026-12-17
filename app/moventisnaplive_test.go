@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -123,13 +126,19 @@ func resetMovNapStopCache(t *testing.T) {
 	movNapStopCache.mu.Lock()
 	prevEntries := movNapStopCache.entries
 	prevUntil := movNapStopCache.until
+	prevInteractiveUntil := movNapStopCache.interactiveUntil
+	prevThrottledUntil := movNapStopCache.throttledUntil
 	movNapStopCache.entries = map[string]movNapStopCacheEntry{}
 	movNapStopCache.until = time.Time{}
+	movNapStopCache.interactiveUntil = time.Time{}
+	movNapStopCache.throttledUntil = time.Time{}
 	movNapStopCache.mu.Unlock()
 	t.Cleanup(func() {
 		movNapStopCache.mu.Lock()
 		movNapStopCache.entries = prevEntries
 		movNapStopCache.until = prevUntil
+		movNapStopCache.interactiveUntil = prevInteractiveUntil
+		movNapStopCache.throttledUntil = prevThrottledUntil
 		movNapStopCache.mu.Unlock()
 	})
 }
@@ -223,20 +232,41 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 		resetMovNapStopCache(t)
 		movLive.Store(nil)
 
-		// Standalone HTTP 200 advances movNapStopCache.until by movMinGap.
+		// Standalone HTTP 200 with interactive=false advances movNapStopCache.until by movMinGap,
+		// while interactive=true advances movNapStopCache.interactiveUntil by movInteractiveGap.
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return movResp(http.StatusOK, napValidBody, nil), nil
 		}))
 		before := time.Now()
-		arr, _, ok := fetchMovNapStopTimes(context.Background(), "30001", 73, true, now)
+		arr, _, ok := fetchMovNapStopTimes(context.Background(), "30000", 73, false, now)
 		if !ok || len(arr) != 1 {
-			t.Fatalf("standalone 200: ok=%v arr=%+v", ok, arr)
+			t.Fatalf("standalone background 200: ok=%v arr=%+v", ok, arr)
 		}
 		movNapStopCache.mu.Lock()
-		untilAfter200 := movNapStopCache.until
+		untilAfterBG := movNapStopCache.until
+		interactiveAfterBG := movNapStopCache.interactiveUntil
 		movNapStopCache.mu.Unlock()
-		if untilAfter200.Before(before.Add(movMinGap)) {
-			t.Fatalf("standalone 200 did not advance until: %v", untilAfter200)
+		if untilAfterBG.Before(before.Add(movMinGap)) {
+			t.Fatalf("standalone background 200 did not advance until by movMinGap: %v", untilAfterBG)
+		}
+		if !interactiveAfterBG.IsZero() {
+			t.Fatalf("standalone background 200 should not advance interactiveUntil: %v", interactiveAfterBG)
+		}
+
+		beforeInt := time.Now()
+		arr, _, ok = fetchMovNapStopTimes(context.Background(), "30001", 73, true, now)
+		if !ok || len(arr) != 1 {
+			t.Fatalf("standalone interactive 200: ok=%v arr=%+v", ok, arr)
+		}
+		movNapStopCache.mu.Lock()
+		untilAfterInt := movNapStopCache.until
+		interactiveAfterInt := movNapStopCache.interactiveUntil
+		movNapStopCache.mu.Unlock()
+		if !untilAfterInt.Equal(untilAfterBG) {
+			t.Fatalf("standalone interactive 200 should not modify until: got %v want %v", untilAfterInt, untilAfterBG)
+		}
+		if interactiveAfterInt.Before(beforeInt.Add(movInteractiveGap)) || interactiveAfterInt.After(beforeInt.Add(movInteractiveGap+time.Second)) {
+			t.Fatalf("standalone interactive 200 did not advance interactiveUntil by movInteractiveGap: delta=%v", interactiveAfterInt.Sub(beforeInt))
 		}
 
 		// Canceled context while waiting on standalone pacing returns false immediately.
@@ -268,6 +298,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 				t.Cleanup(upstreamGuard.resetAll)
 				movNapStopCache.mu.Lock()
 				movNapStopCache.until = time.Time{}
+				movNapStopCache.interactiveUntil = time.Time{}
+				movNapStopCache.throttledUntil = time.Time{}
 				movNapStopCache.mu.Unlock()
 				swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					h := http.Header{}
@@ -282,9 +314,13 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 				}
 				movNapStopCache.mu.Lock()
 				d := movNapStopCache.until.Sub(b)
+				td := movNapStopCache.throttledUntil.Sub(b)
 				movNapStopCache.mu.Unlock()
 				if d < tc.wantMinWait || d > tc.wantMaxWait {
 					t.Fatalf("429 until delta=%v not in [%v, %v]", d, tc.wantMinWait, tc.wantMaxWait)
+				}
+				if td < tc.wantMinWait || td > tc.wantMaxWait {
+					t.Fatalf("429 throttledUntil delta=%v not in [%v, %v]", td, tc.wantMinWait, tc.wantMaxWait)
 				}
 			})
 		}
@@ -292,6 +328,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 		// Non-200 status, transport error, and invalid JSON all return false.
 		movNapStopCache.mu.Lock()
 		movNapStopCache.until = time.Time{}
+		movNapStopCache.interactiveUntil = time.Time{}
+		movNapStopCache.throttledUntil = time.Time{}
 		movNapStopCache.mu.Unlock()
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return movResp(http.StatusInternalServerError, "err", nil), nil
@@ -302,6 +340,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 
 		movNapStopCache.mu.Lock()
 		movNapStopCache.until = time.Time{}
+		movNapStopCache.interactiveUntil = time.Time{}
+		movNapStopCache.throttledUntil = time.Time{}
 		movNapStopCache.mu.Unlock()
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("network down")
@@ -312,6 +352,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 
 		movNapStopCache.mu.Lock()
 		movNapStopCache.until = time.Time{}
+		movNapStopCache.interactiveUntil = time.Time{}
+		movNapStopCache.throttledUntil = time.Time{}
 		movNapStopCache.mu.Unlock()
 		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return movResp(http.StatusOK, "not-json", nil), nil
@@ -340,6 +382,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 			movNapStopCache.entries[fmt.Sprintf("exp-%03d", i)] = movNapStopCacheEntry{at: at}
 		}
 		movNapStopCache.until = time.Time{}
+		movNapStopCache.interactiveUntil = time.Time{}
+		movNapStopCache.throttledUntil = time.Time{}
 		movNapStopCache.mu.Unlock()
 
 		if _, _, ok := fetchMovNapStopTimes(context.Background(), "40001", 73, true, now); !ok {
@@ -363,6 +407,8 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 			}
 		}
 		movNapStopCache.until = time.Time{}
+		movNapStopCache.interactiveUntil = time.Time{}
+		movNapStopCache.throttledUntil = time.Time{}
 		movNapStopCache.mu.Unlock()
 
 		if _, _, ok := fetchMovNapStopTimes(context.Background(), "40002", 73, true, now); !ok {
@@ -806,4 +852,463 @@ func TestMovNapEstimateLineBusesDedupAndStoppedAt(t *testing.T) {
 	if b1.Str("currentStatus") != "IN_TRANSIT_TO" {
 		t.Fatalf("expected IN_TRANSIT_TO for second bus, got %q", b1.Str("currentStatus"))
 	}
+}
+
+func TestMovNapBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	resetMovNapStopCache(t)
+	prevLive := movLive.Swap(nil)
+	t.Cleanup(func() { movLive.Store(prevLive) })
+	upstreamGuard.resetAll()
+	t.Cleanup(upstreamGuard.resetAll)
+
+	movNapObsState.mu.Lock()
+	prevObs := movNapObsState.byStp
+	movNapObsState.byStp = map[string]movNapHubObs{}
+	movNapObsState.mu.Unlock()
+	t.Cleanup(func() {
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = prevObs
+		movNapObsState.mu.Unlock()
+	})
+
+	now := time.Date(2026, 10, 7, 11, 0, 0, 0, madrid)
+	makeTwoDirOp := func(dir1MidID string) *rtCatalogOp {
+		return &rtCatalogOp{
+			AgencyID: movSarfaAgencyID,
+			Lines: []rtRoute{
+				{Code: "1", RouteIDs: []string{"73"}, Color: "#0073BA", TextColor: "#FFFFFF"},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"1": {
+					Directions: []rtLineDirection{
+						{
+							DirectionID: 0,
+							Headsign:    "Palafrugell",
+							Stops: []rtLineStop{
+								{ID: "10001", Name: "Origin 0", Lat: 41.970, Lon: 2.820},
+								{ID: "10002", Name: "Mid 0", Lat: 41.970, Lon: 2.835},
+								{ID: "10003", Name: "End 0", Lat: 41.970, Lon: 2.850},
+							},
+						},
+						{
+							DirectionID: 1,
+							Headsign:    "Girona",
+							Stops: []rtLineStop{
+								{ID: "20001", Name: "Origin 1", Lat: 41.970, Lon: 2.850},
+								{ID: dir1MidID, Name: "Mid 1", Lat: 41.970, Lon: 2.835},
+								{ID: "20003", Name: "End 1", Lat: 41.970, Lon: 2.820},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	const validBody = `[{"idLinea":73,"trayectos":{"PALAFRUGELL":[{"minutos":"04 min 00 s","real":"S"}]}}]`
+
+	t.Run("single_direction_fetches_only_requested_direction", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+
+		var mu sync.Mutex
+		var paths []string
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			paths = append(paths, req.URL.Path)
+			mu.Unlock()
+			return movResp(http.StatusOK, validBody, nil), nil
+		}))
+
+		buses := movNapBusLineBuses(context.Background(), movSarfaAgencyID, makeTwoDirOp("20002"), "1", "0", now)
+		if len(buses) != 1 {
+			t.Fatalf("single direction: got %d buses, want 1", len(buses))
+		}
+		if len(paths) != 1 || !strings.Contains(paths[0], "/10002/") {
+			t.Fatalf("single direction should fetch only dir 0 mid-stop 10002, got paths=%v", paths)
+		}
+	})
+
+	t.Run("both_deduplicates_shared_mid_stop", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+
+		var calls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return movResp(http.StatusOK, validBody, nil), nil
+		}))
+
+		buses := movNapBusLineBuses(context.Background(), movSarfaAgencyID, makeTwoDirOp("10002"), "1", "both", now)
+		if len(buses) != 2 {
+			t.Fatalf("shared mid-stop both: got %d buses, want 2", len(buses))
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("shared mid-stop should be deduplicated to 1 HTTP call, got %d", calls.Load())
+		}
+	})
+
+	t.Run("both_concurrent_standalone_pacing_completes_under_5s_timeout", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+
+		var calls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			// Simulate realistic upstream latency (250ms). With concurrent goroutines,
+			// stop 2's 800ms interactive wait overlaps with stop 1's HTTP round trip.
+			time.Sleep(250 * time.Millisecond)
+			return movResp(http.StatusOK, validBody, nil), nil
+		}))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		start := time.Now()
+		buses := movNapBusLineBuses(ctx, movSarfaAgencyID, makeTwoDirOp("20002"), "1", "both", now)
+		elapsed := time.Since(start)
+
+		if len(buses) != 2 || calls.Load() != 2 {
+			t.Fatalf("both standalone: buses=%d calls=%d elapsed=%v, want buses=2 calls=2", len(buses), calls.Load(), elapsed)
+		}
+		if elapsed < movInteractiveGap-50*time.Millisecond {
+			t.Fatalf("standalone interactive pacing was not enforced: elapsed=%v < %v", elapsed, movInteractiveGap)
+		}
+		if elapsed >= 3*time.Second {
+			t.Fatalf("both standalone took too long (%v); expected ~1.05s well under 5s timeout", elapsed)
+		}
+	})
+
+	t.Run("tight_deadline_and_canceled_ctx_do_not_poison_slots", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return movResp(http.StatusOK, validBody, nil), nil
+		}))
+
+		// Seed future interactiveUntil and until slots.
+		futureInt := time.Now().Add(2 * time.Second)
+		futureBG := time.Now().Add(10 * time.Second)
+		movNapStopCache.mu.Lock()
+		movNapStopCache.interactiveUntil = futureInt
+		movNapStopCache.until = futureBG
+		movNapStopCache.mu.Unlock()
+
+		// Tight deadline shorter than required interactive wait returns immediately without advancing slot.
+		tightCtx, tightCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer tightCancel()
+		t0 := time.Now()
+		if _, _, ok := fetchMovNapStopTimes(tightCtx, "90001", 73, true, now); ok {
+			t.Fatalf("expected false when wait exceeds ctx.Deadline()")
+		}
+		if d := time.Since(t0); d > 50*time.Millisecond {
+			t.Fatalf("tight deadline should return immediately, took %v", d)
+		}
+
+		// Canceled context on background path also returns immediately without advancing until.
+		cctx, ccancel := context.WithCancel(context.Background())
+		ccancel()
+		if _, _, ok := fetchMovNapStopTimes(cctx, "90002", 73, false, now); ok {
+			t.Fatalf("expected false on canceled context")
+		}
+
+		movNapStopCache.mu.Lock()
+		gotInt := movNapStopCache.interactiveUntil
+		gotBG := movNapStopCache.until
+		movNapStopCache.mu.Unlock()
+		if !gotInt.Equal(futureInt) {
+			t.Fatalf("tight deadline poisoned interactiveUntil: got %v want %v", gotInt, futureInt)
+		}
+		if !gotBG.Equal(futureBG) {
+			t.Fatalf("canceled context poisoned until: got %v want %v", gotBG, futureBG)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP calls for rejected waits, got %d", calls.Load())
+		}
+	})
+
+	t.Run("placeholder_throttle_blocks_interactive_until_expiry", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return movResp(http.StatusOK, `[{"idLinea":"A","trayectos":{"A":[{"minutos":"A","real":"A"}]}}]`, nil), nil
+		}))
+
+		if _, _, ok := fetchMovNapStopTimes(context.Background(), "91001", 73, true, now); ok {
+			t.Fatalf("placeholder should return ok=false")
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected 1 HTTP call, got %d", calls.Load())
+		}
+
+		// Subsequent interactive call must be blocked immediately by throttledUntil without HTTP.
+		if _, _, ok := fetchMovNapStopTimes(context.Background(), "91002", 73, true, now); ok {
+			t.Fatalf("interactive call should be blocked while throttledUntil is active")
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("throttledUntil should prevent 2nd HTTP call, got %d", calls.Load())
+		}
+	})
+}
+
+func TestStartMovNapLivePollerOffline(t *testing.T) {
+	prevStartup := movNapStartupDelay
+	prevStep := movNapHubPollStep
+	prevNowFn := movNapNow
+	prevLive := movLive.Load()
+	prevFleet := movNapFleetLive.Load()
+	prevLleidaFleet := lleidaFleetLive.Load()
+	prevLleidaStatic := movLleidaInterurbanStatic.Load()
+	prevHTTP := movHTTP
+	prevJitter := movGapJitterMaxMs
+	prevBMin, prevBMax := movBackoffMin, movBackoffMax
+
+	prevCatalog := map[string]any{}
+	allAgencies := []string{movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID, movLleidaAgencyID}
+	for _, agID := range allAgencies {
+		if v, ok := rtCatalog.Load(agID); ok {
+			prevCatalog[agID] = v
+		}
+		rtCatalog.Delete(agID)
+	}
+
+	t.Cleanup(func() {
+		movNapStartupDelay = prevStartup
+		movNapHubPollStep = prevStep
+		movNapNow = prevNowFn
+		movLive.Store(prevLive)
+		movNapFleetLive.Store(prevFleet)
+		lleidaFleetLive.Store(prevLleidaFleet)
+		movLleidaInterurbanStatic.Store(prevLleidaStatic)
+		movHTTP = prevHTTP
+		movGapJitterMaxMs = prevJitter
+		movBackoffMin = prevBMin
+		movBackoffMax = prevBMax
+		for _, agID := range allAgencies {
+			if v, ok := prevCatalog[agID]; ok {
+				rtCatalog.Store(agID, v)
+			} else {
+				rtCatalog.Delete(agID)
+			}
+		}
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+		movNapStopCache.until = time.Time{}
+		movNapStopCache.mu.Unlock()
+		lleidaObsState.mu.Lock()
+		lleidaObsState.byStp = map[string]lleidaHubObs{}
+		lleidaObsState.mu.Unlock()
+	})
+
+	t.Run("disabled_when_env_unset", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "")
+		t.Setenv("ARRIBO_MOVENTIS_VALLES", "")
+		movNapFleetLive.Store(nil)
+		stop := startMovNapLivePoller()
+		stop()
+		if movNapFleetLive.Load() != nil {
+			t.Fatalf("expected movNapFleetLive == nil when both flags are unset")
+		}
+	})
+
+	t.Run("interleaved_multi_agency_expiry_lleida_and_error_backoff", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv("DATA_DIR", tmpDir)
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("ARRIBO_MOVENTIS_VALLES", "1")
+
+		// Pre-populate fresh Vallès static cache with all seed lines so runMovVallesStaticSync does zero network calls.
+		allSeeds := movVallesAllSeedLines()
+		vStatic := &movStatic{
+			FetchedAt: time.Now(),
+			Lines:     map[int]movLine{},
+			Routes:    map[int][]movRoute{},
+		}
+		for _, seed := range allSeeds {
+			vStatic.Lines[seed.ID] = seed
+			if isLleidaInterurbanCode(seed.Code) {
+				vStatic.Routes[seed.ID] = []movRoute{{
+					LineID: seed.ID, Trayecto: 1, Dest: "Lleida",
+					Stops: []movStop{
+						{ID: 5002, Name: "Lleida Orig", Lat: 41.610, Lon: 0.615, Km: 0},
+						{ID: 5001, Name: "Lleida Hub", Lat: 41.617, Lon: 0.620, Km: 2},
+					},
+				}}
+			} else {
+				vStatic.Routes[seed.ID] = []movRoute{{
+					LineID: seed.ID, Trayecto: 1, Dest: "Centre",
+					Stops: []movStop{
+						{ID: 4002, Name: "Vallès Orig", Lat: 41.546, Lon: 2.108, Km: 0},
+						{ID: 4001, Name: "Vallès Hub", Lat: 41.548, Lon: 2.110, Km: 2},
+					},
+				}}
+			}
+		}
+		saveMovVallesStaticCache(movVallesCachePath(), vStatic)
+
+		// Defense-in-depth: stub movHTTP so no live network call is ever possible.
+		movHTTP = &http.Client{Transport: movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusOK, `[]`, nil), nil
+		})}
+
+		mkOp := func(agID, code, routeID, stopID, stopName string, lat, lon float64) *rtCatalogOp {
+			return &rtCatalogOp{
+				AgencyID: agID,
+				Mode:     "bus",
+				Lines: []rtRoute{{
+					Code: code, Name: code + " Line", RouteIDs: []string{routeID},
+				}},
+				Profiles: map[string]*rtLineProfile{
+					code: {
+						Code: code,
+						Directions: []rtLineDirection{{
+							DirectionID: 0,
+							Headsign:    "Centre",
+							Stops: []rtLineStop{
+								{ID: stopID + "0", Name: stopName + " Orig", Lat: lat - 0.01, Lon: lon - 0.01},
+								{ID: stopID, Name: stopName, Lat: lat, Lon: lon},
+							},
+							Geometry: [][2]float64{{lat - 0.01, lon - 0.01}, {lat, lon}},
+						}},
+					},
+				},
+			}
+		}
+
+		rtCatalog.Store(movSarfaAgencyID, mkOp(movSarfaAgencyID, "1", "73", "1001", "Sarfa Hub", 41.970, 2.820))
+		rtCatalog.Store(movCostaAgencyID, mkOp(movCostaAgencyID, "601", "431", "2001", "Costa Hub", 41.674, 2.790))
+		rtCatalog.Store(movTccAgencyID, mkOp(movTccAgencyID, "e16", "501", "3001", "TCC Hub", 41.237, 1.805))
+		rtCatalog.Store(movVallesAgencyID, mkOp(movVallesAgencyID, "B1", "14", "4001", "Vallès Hub", 41.548, 2.110))
+		rtCatalog.Store(movLleidaAgencyID, mkOp(movLleidaAgencyID, "120", "178", "5001", "Lleida Hub", 41.617, 0.620))
+
+		baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+		var clockUnix atomic.Int64
+		clockUnix.Store(baseNow.Unix())
+		movNapNow = func() time.Time { return time.Unix(clockUnix.Load(), 0).In(madrid) }
+
+		// Seed an expired observation (>20 min old) that must be pruned on first successful poll.
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{
+			"STALE_STOP": {stopID: "STALE_STOP", at: baseNow.Add(-25 * time.Minute)},
+		}
+		movNapObsState.mu.Unlock()
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+		movNapStopCache.until = time.Time{}
+		movNapStopCache.mu.Unlock()
+		lleidaObsState.mu.Lock()
+		lleidaObsState.byStp = map[string]lleidaHubObs{}
+		lleidaObsState.mu.Unlock()
+
+		var reqMu sync.Mutex
+		var polledStops []string
+		var reqCount atomic.Int32
+		doneSignal := make(chan struct{})
+		var signalOnce sync.Once
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/json/GetTiemposParada/ca/"), "/")
+			stopID := ""
+			lineID := "73"
+			if len(parts) >= 2 {
+				stopID = parts[0]
+				lineID = parts[1]
+			}
+			n := reqCount.Add(1)
+			reqMu.Lock()
+			polledStops = append(polledStops, stopID)
+			reqMu.Unlock()
+
+			// First 5 polls succeed (covering all 5 interleaved agencies); next 4 fail to exercise errStreak >= 3 and exponential backoff.
+			if n <= 5 {
+				_, _ = fmt.Fprintf(w, `[{"idLinea":%s,"trayectos":{"Centre":[{"minutos":"04 min 00 s","real":"S"}]}}]`, lineID)
+				if n == 5 {
+					// Advance clock past 60s cache TTL and 2m error-log window before error phase.
+					clockUnix.Add(180)
+				}
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			if n >= 9 {
+				signalOnce.Do(func() { close(doneSignal) })
+			}
+		}))
+		defer srv.Close()
+
+		movGapJitterMaxMs = 0
+		movBackoffMin = 1 * time.Millisecond
+		movBackoffMax = 4 * time.Millisecond
+		movNapStartupDelay = 1 * time.Millisecond
+		movNapHubPollStep = 2 * time.Millisecond
+
+		movLive.Store(&movPoller{
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			minGap:  time.Millisecond,
+			preds:   map[[3]int]movPrediction{},
+		})
+
+		stop := startMovNapLivePoller()
+		select {
+		case <-doneSignal:
+		case <-time.After(4 * time.Second):
+			stop()
+			t.Fatalf("startMovNapLivePoller did not complete 9 polls in time (got %d)", reqCount.Load())
+		}
+
+		// Inspect fleet snapshot and state BEFORE stop() clears movNapFleetLive.
+		snap := movNapFleetLive.Load()
+		if snap == nil || len(snap.vehicles) == 0 {
+			stop()
+			t.Fatalf("expected rebuilt movNapFleetLive snapshot with vehicles, got %+v", snap)
+		}
+		movNapObsState.mu.Lock()
+		_, staleStillPresent := movNapObsState.byStp["STALE_STOP"]
+		obsCount := len(movNapObsState.byStp)
+		movNapObsState.mu.Unlock()
+		if staleStillPresent {
+			stop()
+			t.Fatalf("expected >20m STALE_STOP to be expired from movNapObsState")
+		}
+		if obsCount < 4 {
+			stop()
+			t.Fatalf("expected >=4 fresh hub observations in movNapObsState, got %d", obsCount)
+		}
+
+		lleidaObsState.mu.Lock()
+		_, hasLleidaObs := lleidaObsState.byStp["5001"]
+		lleidaObsState.mu.Unlock()
+		if !hasLleidaObs {
+			stop()
+			t.Fatalf("expected Lleida hub 5001 to be forwarded into lleidaObsState")
+		}
+
+		stop()
+		if movNapFleetLive.Load() != nil {
+			t.Fatalf("expected stop() to clear movNapFleetLive")
+		}
+
+		reqMu.Lock()
+		first5 := append([]string(nil), polledStops[:5]...)
+		reqMu.Unlock()
+		seen := map[string]bool{}
+		for _, s := range first5 {
+			seen[s] = true
+		}
+		if len(seen) < 4 {
+			t.Fatalf("expected interleaved polling across distinct agency hubs in first 5 polls, got %v", first5)
+		}
+	})
 }
