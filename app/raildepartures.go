@@ -96,30 +96,68 @@ var gtfsWeekdayColumn = [...]string{"sunday", "monday", "tuesday", "wednesday", 
 // after midnight are found on the previous service day (GTFS times above
 // 24:00). Service days follow calendar and calendar_dates.
 func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir int, now time.Time) ([]railDeparture, error) {
+	deps, _, err := t.departuresWithStatus(ctx, code, stopID, dir, now)
+	return deps, err
+}
+
+// departuresWithStatus lists the line's scheduled departures using the same
+// horizon-gating contract as dayScheduleSecs and the journey planner, also
+// reporting whether expired-calendar fallback data was used.
+func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID string, dir int, now time.Time) ([]railDeparture, bool, error) {
 	notLastCond := `st.stop_sequence < (SELECT MAX(stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id)`
 	if t.hasMaxStopSeq(ctx) {
 		notLastCond = `st.stop_sequence < tr.max_stop_sequence`
 	}
-	runPass := func(mode int) ([]railDeparture, error) {
+	var horizon gtfsFeedHorizon
+	var horizonLoaded bool
+	getHorizon := func() gtfsFeedHorizon {
+		if !horizonLoaded {
+			horizon = t.feedHorizon(ctx)
+			horizonLoaded = true
+		}
+		return horizon
+	}
+	runPass := func(mode int) ([]railDeparture, bool, error) {
 		var out []railDeparture
+		usedExpired := false
 		today := now.In(madrid)
+		var h gtfsFeedHorizon
+		var endDate string
+		if mode != 1 {
+			h = getHorizon()
+			endDate = h.scheduleEndDate()
+		}
 		for _, back := range []int{1, 0} {
 			day := time.Date(today.Year(), today.Month(), today.Day()-back, 12, 0, 0, 0, madrid)
 			date := day.Format("20060102")
 			ref, err := gtfsServiceDayRef(date)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			from := now.Unix() - ref.Unix() - railDepLookbackSec
 			to := now.Unix() - ref.Unix() + railDepWindowSec
 
 			queryDate := date
+			dayExpired := false
+			isPast := false
+			if mode != 1 {
+				_, status := classifyGtfsFeedHorizon(endDate, day, gtfsExpiringSoonDays)
+				dayExpired = status == "expired"
+			}
+			if mode == 2 && !dayExpired {
+				continue
+			}
 			if mode == 3 {
-				repDate, _ := t.findNearestMatchingCalendarDate(ctx, code, stopID, dir, day)
+				if !dayExpired && h.CalendarEndDate != "" && date <= h.CalendarEndDate {
+					continue
+				}
+				skipHolidays := isRegularWeekday(day) && !isHoliday(day.UnixMilli())
+				repDate, past := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, day, skipHolidays, dayExpired)
 				if repDate == "" || repDate == date {
 					continue
 				}
 				queryDate = repDate
+				isPast = past
 			}
 
 			col := gtfsWeekdayColumn[day.Weekday()]
@@ -150,47 +188,55 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 		   ORDER BY st.departure_sec LIMIT 200`
 			rows, err := t.db.QueryContext(ctx, q, queryDate, stopID, code, from, to, dir)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
+			added := 0
 			for rows.Next() {
 				var d railDeparture
 				var sec sql.NullInt64
 				if err := rows.Scan(&d.TripID, &d.Headsign, &d.DirectionID, &sec, &d.StopID, &d.Platform); err != nil {
 					rows.Close()
-					return nil, err
+					return nil, false, err
 				}
 				if !sec.Valid {
 					continue
 				}
 				d.DepartUnix = ref.Unix() + sec.Int64
 				out = append(out, d)
+				added++
 			}
 			err = rows.Err()
 			rows.Close()
 			if err != nil {
-				return nil, err
+				return nil, false, err
+			}
+			if added > 0 && (mode == 2 || (mode == 3 && (isPast || dayExpired))) {
+				usedExpired = true
 			}
 		}
-		return out, nil
+		return out, usedExpired, nil
 	}
 
-	out, err := runPass(1)
+	out, calendarExpired, err := runPass(1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Pass 2: if a GTFS feed's calendar range expired (e.g. TMESA Terrassa NAP 1175),
-	// fall back to the weekday bitmask so stop departure boards still populate.
-	if len(out) == 0 {
-		if fb, ferr := runPass(2); ferr == nil && len(fb) > 0 {
+	// fall back to the weekday bitmask only on expired service days.
+	if len(out) == 0 && getHorizon().CalendarEndDate != "" {
+		if fb, exp, ferr := runPass(2); ferr == nil && len(fb) > 0 {
 			out = fb
+			calendarExpired = exp
 		}
 	}
-	// Pass 3: if a calendar_dates-only feed expired (e.g. TMG Girona NAP 1570),
-	// fall back to the nearest matching weekday in calendar_dates while keeping
-	// departure timestamps anchored to today's service day.
+	// Pass 3: if a calendar_dates-only feed expired (e.g. TMG Girona NAP 1570) or
+	// has a single-day gap on an active feed, fall back to the nearest matching
+	// weekday in calendar_dates while keeping departure timestamps anchored to
+	// today's service day.
 	if len(out) == 0 {
-		if fb3, ferr3 := runPass(3); ferr3 == nil && len(fb3) > 0 {
+		if fb3, exp3, ferr3 := runPass(3); ferr3 == nil && len(fb3) > 0 {
 			out = fb3
+			calendarExpired = exp3
 		}
 	}
 	// Merge the two service days in time order (each is already sorted).
@@ -204,7 +250,7 @@ func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir i
 	if len(out) > 150 {
 		out = out[:150]
 	}
-	return out, nil
+	return out, calendarExpired, nil
 }
 
 // railDeparturesOp is the worker op: args agencyId, code, stopId,
@@ -228,7 +274,7 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	deps, err := tt.departures(ctx, code, stop, dir, time.UnixMilli(nowMs()))
+	deps, calendarExpired, err := tt.departuresWithStatus(ctx, code, stop, dir, time.UnixMilli(nowMs()))
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +291,7 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 			platforms.Set(p[0], p[1])
 		}
 	}
-	return O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(ctx, agency, stop, code)), nil
+	return O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(ctx, agency, stop, code), "calendarExpired", calendarExpired), nil
 }
 
 // railDeparturesResponse turns the worker's scheduled departures into the
@@ -255,7 +301,8 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 // platforms maps the station's platform stop ids to their codes (nil: none).
 // usual maps a direction ("0", "1") to the platform Renfe usually announces
 // for this line there (nil: none known).
-func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, snap *rtSnapshot, platforms, usual *Obj, now time.Time) *Obj {
+func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, snap *rtSnapshot, platforms, usual *Obj, now time.Time, calendarExpired ...bool) *Obj {
+	calExpired := len(calendarExpired) > 0 && calendarExpired[0]
 	deps := []any{}
 	// Trips the operator reports a train for. Renfe's trip updates also list
 	// trips that have not started, with a delay of 0: shown as live, a train
@@ -430,6 +477,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 		"departures", deps,
 		"windowMinutes", float64(railDepWindowSec/60),
 		"source", "gtfs",
+		"calendarExpired", calExpired,
 		"attribution", trainAttribution[info.ID],
 	)
 }

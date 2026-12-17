@@ -388,8 +388,8 @@ func recordScheduleLiveDelay(ctx context.Context, agencyID, lineCode, stopID, st
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	deps, err := tt.departures(qctx, lineCode, stopID, dir, now)
-	if err != nil || len(deps) == 0 {
+	deps, calExpired, err := tt.departuresWithStatus(qctx, lineCode, stopID, dir, now)
+	if err != nil || calExpired || len(deps) == 0 {
 		return
 	}
 	expUnix := expected.Unix()
@@ -496,7 +496,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 			} else if direction == "1" {
 				dirInt = 1
 			}
-			if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
+			if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, dirInt, now); derr == nil && !calExpired {
 				gtfsDeps = list
 			}
 		}

@@ -529,9 +529,12 @@ func TestDeparturesPass3CalendarDatesFallback(t *testing.T) {
 	ctx := context.Background()
 
 	now := time.Date(2027, 1, 1, 8, 15, 0, 0, madrid) // Friday 2027-01-01 08:15
-	deps, err := tt.departures(ctx, "L1", "ST1", 0, now)
+	deps, calExpired, err := tt.departuresWithStatus(ctx, "L1", "ST1", 0, now)
 	if err != nil {
-		t.Fatalf("departures: %v", err)
+		t.Fatalf("departuresWithStatus: %v", err)
+	}
+	if !calExpired {
+		t.Fatalf("calendarExpired = false, want true on expired calendar_dates-only feed")
 	}
 	if len(deps) != 2 {
 		t.Fatalf("len(deps) = %d, want 2", len(deps))
@@ -540,6 +543,16 @@ func TestDeparturesPass3CalendarDatesFallback(t *testing.T) {
 	wantSecond := time.Date(2027, 1, 1, 9, 0, 0, 0, madrid).Unix()
 	if deps[0].DepartUnix != wantFirst || deps[1].DepartUnix != wantSecond {
 		t.Fatalf("DepartUnix = [%d, %d], want [%d, %d] (anchored to 2027-01-01)", deps[0].DepartUnix, deps[1].DepartUnix, wantFirst, wantSecond)
+	}
+
+	// Active feed on a regular weekday before the holiday-only service date must not substitute the holiday service.
+	activeFri := time.Date(2026, 12, 18, 8, 15, 0, 0, madrid) // Friday 2026-12-18 (regular weekday, feed active through 2026-12-25)
+	activeDeps, activeExp, err := tt.departuresWithStatus(ctx, "L1", "ST1", 0, activeFri)
+	if err != nil {
+		t.Fatalf("departuresWithStatus active weekday: %v", err)
+	}
+	if len(activeDeps) != 0 || activeExp {
+		t.Fatalf("active regular weekday = (%d deps, expired=%v), want (0, false)", len(activeDeps), activeExp)
 	}
 }
 
