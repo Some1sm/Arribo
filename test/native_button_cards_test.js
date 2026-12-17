@@ -6,22 +6,19 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 console.log('🧪 Testing native button cards and sibling actions...');
 
-const indexHtml = read('public/index.html');
-const planHtml = read('public/plan.html');
-const appJs = read('public/js/app.js');
-const mapJs = read('public/js/map.js');
-const stopFeaturesJs = read('public/js/stopFeatures.js');
-const planJs = read('public/js/plan.js');
-const css = read('public/css/base.css');
+const indexHtml = fl.read('public/index.html');
+const planHtml = fl.read('public/plan.html');
+const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
+const mapJs = fl.readConcat(fl.MAP_FILES);
+const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
+const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
+const css = fl.bundleCss('public/css/base.css');
 
 // 1. Single-action controls converted to native <button type="button">
 assert.match(indexHtml, /<button\s+type="button"\s+class="line-selector-current"\s+id="line-selector-current-info"/, '#line-selector-current-info is a native button');

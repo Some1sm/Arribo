@@ -26,3 +26,10 @@ eslint.config.js
 vercel.json
 .gitattributes
 app/*_test.go
+app/arribo
+.direnv
+.envrc
+flake.nix
+flake.lock
+result
+result-*

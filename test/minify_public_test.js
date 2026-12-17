@@ -16,15 +16,28 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { minifyPublicDir } = require('../scripts/minify_public');
+const { bundleCss } = require('../scripts/lib/css_bundle');
 
 const SOURCE = path.join(__dirname, '..', 'public');
 const TOP_LEVEL = /^(?:async\s+)?(?:class|function\*?|const|let|var)\s+([A-Za-z_$][\w$]*)/gm;
 
+function byName(a, b) {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
 function assets(root) {
   const out = [];
-  for (const [folder, ext] of [['js', '.js'], ['css', '.css']]) {
-    for (const name of fs.readdirSync(path.join(root, folder)).sort()) {
-      if (name.endsWith(ext)) out.push(path.join(folder, name));
+  function walkJs(dir, prefix) {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true }).sort(byName)) {
+      const rel = path.join(prefix, entry.name);
+      if (entry.isDirectory()) walkJs(rel, rel);
+      else if (entry.isFile() && entry.name.endsWith('.js')) out.push(rel);
+    }
+  }
+  walkJs('js', 'js');
+  for (const entry of fs.readdirSync(path.join(root, 'css'), { withFileTypes: true }).sort(byName)) {
+    if (entry.isFile() && entry.name.endsWith('.css')) {
+      out.push(path.join('css', entry.name));
     }
   }
   return out;
@@ -46,18 +59,26 @@ try {
   assert.ok(result.bytesAfter < result.bytesBefore, 'minified total must be smaller');
 
   for (const rel of files) {
-    const original = fs.readFileSync(path.join(SOURCE, rel), 'utf8');
     const minified = fs.readFileSync(path.join(copy, rel), 'utf8');
-    assert.ok(minified.length < original.length, `${rel} must shrink`);
     if (rel.endsWith('.js')) {
+      const original = fs.readFileSync(path.join(SOURCE, rel), 'utf8');
+      assert.ok(minified.length < original.length, `${rel} must shrink`);
       new vm.Script(minified, { filename: rel });
       for (const [, name] of original.matchAll(TOP_LEVEL)) {
         assert.ok(hasWord(minified, name), `${rel} must keep top-level name ${name}`);
       }
+    } else {
+      const bundled = bundleCss(path.join(SOURCE, rel));
+      assert.ok(minified.length < bundled.length, `${rel} must shrink relative to bundled CSS`);
+      const withoutComments = minified.replace(/\/\*[\s\S]*?\*\//g, '');
+      assert.ok(!/(?:^|[;{}])\s*@import\b/i.test(withoutComments), `${rel} must not contain active @import`);
     }
   }
 
-  for (const rel of ['index.html', 'plan.html', 'dades.html', 'fonts.html', 'sw.js', 'manifest.webmanifest']) {
+  const remainingCssDirs = fs.readdirSync(path.join(copy, 'css'), { withFileTypes: true }).filter((e) => e.isDirectory());
+  assert.equal(remainingCssDirs.length, 0, 'CSS module subdirectories must be removed from the minified copy');
+
+  for (const rel of ['index.html', 'plan.html', 'dades.html', 'fonts.html', 'sobre.html', 'sw.js', 'manifest.webmanifest']) {
     assert.ok(
       fs.readFileSync(path.join(copy, rel)).equals(fs.readFileSync(path.join(SOURCE, rel))),
       `${rel} must stay byte-identical`

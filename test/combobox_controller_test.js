@@ -7,12 +7,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 console.log('🧪 Testing shared ARIA 1.2 combobox controller...');
@@ -207,7 +204,7 @@ function loadUtils() {
   sandbox.globalThis = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
   return { TransitUtils: sandbox.TransitUtils, document, sandbox, byId };
 }
 
@@ -422,12 +419,12 @@ function loadUtils() {
 
 // 2. Verify all seven inputs in plan.html, index.html, plan.js, app.js, and stopFeatures.js adopt combobox semantics
 {
-  const planHtml = read('public/plan.html');
-  const indexHtml = read('public/index.html');
-  const planJs = read('public/js/plan.js');
-  const appJs = read('public/js/app.js');
-  const stopFeaturesJs = read('public/js/stopFeatures.js');
-  const baseCss = read('public/css/base.css');
+  const planHtml = fl.read('public/plan.html');
+  const indexHtml = fl.read('public/index.html');
+  const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
+  const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
+  const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
+  const baseCss = fl.bundleCss('public/css/base.css');
 
   for (const [id, controls] of [
     ['page-planner-origin', 'page-planner-origin-dropdown'],

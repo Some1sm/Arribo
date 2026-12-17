@@ -20,16 +20,13 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
-const css = read('public/css/base.css');
-const appJs = read('public/js/app.js');
+const css = fl.bundleCss('public/css/base.css').replace(/\r\n/g, '\n');
+const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
 
 const mediaBlock = (query) => {
   const blocks = [];
@@ -487,7 +484,6 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
 
   // 4. Explore Map Escape ordering (Filter modal & Settings popover) and showActiveLineView Filter cleanup
   {
-    const utilsJs = read('public/js/utils.js');
     let activeEl = null;
     const docListeners = new Map();
 
@@ -708,8 +704,9 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(utilsJs, sandbox, { filename: 'public/js/utils.js' });
-    vm.runInContext(`${appJs}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+    fl.loadSharedUtils(sandbox);
+    fl.loadMainApp(sandbox);
+    vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
     sandbox.TransitUtils.initHeaderSettingsMenu();
     const app = Object.create(sandbox.__TransitApp.prototype);

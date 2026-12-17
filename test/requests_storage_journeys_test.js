@@ -10,12 +10,8 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function createFakeTimers() {
@@ -146,8 +142,7 @@ function createRequestSandbox(fetchImpl) {
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/requests.js'), sandbox, { filename: 'public/js/requests.js' });
+  fl.runFilesInContext([fl.REQUESTS_FILE], sandbox);
   return { sandbox, timers };
 }
 
@@ -177,11 +172,7 @@ function createStorageSandbox({ localStorage, protocol = 'https:', includeJourne
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/storage.js'), sandbox, { filename: 'public/js/storage.js' });
-  if (includeJourneys) {
-    vm.runInContext(read('public/js/journeys.js'), sandbox, { filename: 'public/js/journeys.js' });
-  }
+  fl.runFilesInContext(includeJourneys ? [fl.STORAGE_FILE, fl.JOURNEYS_FILE] : [fl.STORAGE_FILE], sandbox);
   return { sandbox, cookieMock, warnings };
 }
 

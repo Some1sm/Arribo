@@ -1,12 +1,6 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
-const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function buildSyntheticCatalog(totalLines, opCount) {
   const operators = Array.from({ length: opCount }, (_, i) => ({
@@ -177,9 +171,10 @@ function createHarness(opts = {}) {
       return _origNorm.apply(this, args);
     };
   `, sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(stopFeaturesSrc, sandbox, { filename: 'public/js/stopFeatures.js' });
-  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.runFilesInContext([fl.STOP_FEATURES_FILE], sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const app = Object.create(sandbox.__TransitApp.prototype);
   app.activeLineId = opts.activeLineId || null;

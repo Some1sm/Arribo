@@ -22,13 +22,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function makeClassList(initial = []) {
@@ -172,8 +167,9 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
   sandbox.self = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(`${appSrc}\nwindow.TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('window.TransitApp = TransitApp;', sandbox);
 
   const app = Object.create(sandbox.TransitApp.prototype);
   app.ensureViewModeControlsExist = () => {};

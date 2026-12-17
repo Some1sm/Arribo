@@ -7,12 +7,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const read = rel => fl.read(rel).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
 console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate preservation...');
@@ -22,8 +19,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   const sandbox = { console, window: null, document: null };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
 
   const U = sandbox.window.TransitUtils;
   assert.equal(typeof U.parseCoord, 'function', 'TransitUtils.parseCoord exists');
@@ -162,11 +158,10 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(`${read('public/js/map.js')}\nthis.__TransitMap = TransitMap;`, sandbox, { filename: 'public/js/map.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMap(sandbox);
 
-  const ctrl = new sandbox.__TransitMap('map');
+  const ctrl = new sandbox.TransitMap('map');
 
   // Primary & secondary stops at (41.2, 0.0) and (0.0, 2.4), plus invalid stops.
   ctrl.renderStops(
@@ -281,11 +276,10 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(`${read('public/js/app.js')}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
 
-  const TransitApp = sandbox.__TransitApp;
+  const TransitApp = sandbox.TransitApp;
   const app = Object.create(TransitApp.prototype);
   app.esc = sandbox.window.TransitUtils.esc;
   app.lineAttr = () => '';
@@ -429,7 +423,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   assert.ok(cacheMatch, 'public/sw.js defines CACHE_NAME');
   assert.ok(verMatch, 'public/sw.js defines VERSION');
   const version = verMatch[1];
-  for (const htmlPath of ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html']) {
+  for (const htmlPath of ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html']) {
     const html = read(htmlPath);
     const refs = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(refs.length > 0, `${htmlPath} has versioned assets`);
@@ -437,5 +431,5 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
       assert.equal(ref, version, `${htmlPath} asset version ${ref} matches sw.js VERSION ${version}`);
     }
   }
-  ok('public/sw.js and all four HTML shells share the same bumped asset version');
+  ok('public/sw.js and all five HTML shells share the same bumped asset version');
 }

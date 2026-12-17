@@ -1,0 +1,872 @@
+/* ===================================================================
+   10. LEAFLET MAP THEME & POPUP STYLING (MODERN GLASSMORPHISM)
+   =================================================================== */
+
+.leaflet-popup-content-wrapper {
+  background: var(--bg-surface-glass, rgba(17, 24, 39, 0.94)) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  color: var(--text-primary) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle) !important;
+  padding: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+}
+
+.leaflet-popup-tip-container {
+  overflow: visible !important;
+}
+
+.leaflet-popup-tip {
+  background: var(--bg-surface) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35) !important;
+}
+
+.leaflet-popup-content {
+  margin: 0 !important;
+  width: 330px !important;
+  max-width: calc(100vw - 28px) !important;
+  line-height: 1.4 !important;
+  max-height: min(80vh, 520px) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+.leaflet-popup-content::-webkit-scrollbar {
+  width: 5px;
+}
+.leaflet-popup-content::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+}
+.leaflet-popup-content::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+}
+.leaflet-popup-content::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+
+/* Polished Circular Close Button */
+.arribo-bus-popup .leaflet-popup-close-button,
+.leaflet-popup-close-button {
+  top: 10px !important;
+  right: 10px !important;
+  width: 26px !important;
+  height: 26px !important;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  padding: 0 !important;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2) !important;
+  z-index: 20 !important;
+}
+
+.arribo-bus-popup .leaflet-popup-close-button:hover,
+.leaflet-popup-close-button:hover {
+  background: rgba(255, 255, 255, 0.2) !important;
+  color: var(--text-primary) !important;
+  transform: scale(1.08) !important;
+  border-color: var(--border-strong) !important;
+}
+
+/* Popup Main Card */
+.map-popup-card {
+  padding: 13px 14px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+/* Header Section */
+.map-popup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 26px; /* leave clear space for close button */
+}
+
+.map-popup-title-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.map-popup-bus-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.18) 0%, rgba(14, 165, 233, 0.05) 100%);
+  border: 1px solid rgba(14, 165, 233, 0.3);
+  color: #38bdf8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.map-popup-bus-icon.layover {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.18) 0%, rgba(59, 130, 246, 0.05) 100%);
+  border-color: rgba(59, 130, 246, 0.3);
+  color: #60a5fa;
+  font-size: 16px;
+}
+
+.map-popup-title-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.map-popup-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.map-popup-bus-id {
+  white-space: nowrap;
+}
+
+.map-popup-line-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 0.74rem !important;
+  font-weight: 800 !important;
+  color: #ffffff !important;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 6px !important;
+  border-radius: 6px !important;
+  line-height: 1 !important;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+  flex-shrink: 0 !important;
+  box-sizing: border-box !important;
+  text-align: center !important;
+}
+
+.map-popup-subtitle {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.25;
+  margin-top: 2px;
+}
+
+.map-popup-header-status {
+  flex-shrink: 0;
+}
+
+.map-popup-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 20px;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.map-popup-status-badge.live {
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--accent-live);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.map-popup-status-badge.estimated {
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--accent-warning);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.map-popup-status-badge.layover {
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.status-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  animation: pulse-dot 1.8s 2 ease-in-out;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.7); }
+}
+
+/* Route Ribbon (Origin ➔ Destination) */
+.map-popup-route-ribbon {
+  background: var(--bg-surface-elevated, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map-popup-route-stop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.map-popup-route-stop.to {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.map-popup-stop-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.map-popup-stop-dot.dest {
+  background: var(--c10-primary-light, #2dd4bf);
+  box-shadow: 0 0 6px var(--c10-primary-light, #2dd4bf);
+}
+
+.map-popup-stop-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-popup-route-stop.to .map-popup-stop-name {
+  color: var(--c10-primary-light, #2dd4bf);
+}
+
+.map-popup-route-connector {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.map-popup-route-badge-layover {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.12);
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  white-space: nowrap;
+}
+
+/* 2x2 Telemetry Metrics Grid */
+.map-popup-metrics-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.map-popup-metric-tile {
+  background: var(--bg-surface-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.map-popup-metric-tile:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.map-popup-metric-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.map-popup-metric-header svg {
+  opacity: 0.8;
+  flex-shrink: 0;
+}
+
+.map-popup-metric-val {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.3;
+  min-width: 0;
+  word-break: break-word;
+  white-space: normal;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.map-popup-metric-val::-webkit-scrollbar {
+  height: 3px;
+}
+
+.map-popup-metric-val::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+}
+
+.map-popup-metric-val.on-time {
+  color: var(--accent-live, #10b981);
+}
+
+.map-popup-metric-val.delayed {
+  color: var(--accent-warning, #f59e0b);
+}
+
+.map-popup-metric-val.critical {
+  color: var(--accent-danger, #ef4444);
+}
+
+.map-popup-metric-val.early {
+  color: var(--status-scheduled);
+}
+
+.map-popup-metric-val.layover {
+  color: #60a5fa;
+}
+
+.map-popup-metric-val.ghost {
+  color: var(--status-estimated);
+}
+
+.map-popup-compass-val {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.map-popup-compass-text {
+  word-break: break-word;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.map-popup-bearing-deg {
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.map-popup-compass-arrow {
+  flex-shrink: 0;
+  color: var(--accent-scheduled, #3b82f6);
+  transition: transform 0.3s ease;
+}
+
+/* Progress Bar inside metric tile */
+.map-popup-progress-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.map-popup-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--c10-primary, #009485) 0%, var(--c10-primary-light, #2dd4bf) 100%);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+
+/* Fleet Specs Chips */
+.map-popup-fleet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map-popup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-surface-elevated, rgba(255, 255, 255, 0.04));
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-popup-chip .chip-icon {
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.map-popup-chip.pmr {
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
+}
+
+.map-popup-chip.electric {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.map-popup-chip.hybrid {
+  color: var(--status-live);
+  background: var(--status-live-tint);
+  border-color: var(--status-live);
+}
+
+.map-popup-chip.propulsion {
+  color: var(--text-secondary);
+}
+
+.map-popup-chip.model {
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+}
+
+.map-popup-chip.start-time {
+  color: var(--text-muted);
+}
+
+/* GPS Coordinates & Telemetry Source Footer */
+.map-popup-coords-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.map-popup-coords-footer .coords-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.map-popup-coords-footer .radar-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-live);
+  box-shadow: 0 0 5px var(--accent-live);
+}
+
+.map-popup-coords-footer .radar-dot.estimated {
+  background: var(--accent-warning);
+  box-shadow: 0 0 5px var(--accent-warning);
+}
+
+.map-popup-coords-footer .source-tag {
+  font-size: 0.63rem;
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+/* Share Live Bus Button */
+.map-popup-btn-share {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+  color: var(--status-scheduled);
+  font-family: var(--font-sans);
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  margin-top: 2px;
+  box-sizing: border-box;
+}
+
+.map-popup-btn-share:hover {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.map-popup-btn-share:active {
+  transform: translateY(0);
+}
+
+.map-popup-btn-share svg {
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.map-popup-btn-share:hover svg {
+  transform: scale(1.1);
+}
+
+/* Light Theme Overrides for Bus Popup */
+[data-theme="light"] .leaflet-popup-content-wrapper {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #0f172a !important;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="light"] .leaflet-popup-tip {
+  background: #ffffff !important;
+}
+
+[data-theme="light"] .arribo-bus-popup .leaflet-popup-close-button,
+[data-theme="light"] .leaflet-popup-close-button {
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: var(--text-secondary) !important;
+}
+
+[data-theme="light"] .arribo-bus-popup .leaflet-popup-close-button:hover,
+[data-theme="light"] .leaflet-popup-close-button:hover {
+  background: rgba(15, 23, 42, 0.12) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme="light"] .map-popup-route-ribbon,
+[data-theme="light"] .map-popup-metric-tile,
+[data-theme="light"] .map-popup-chip {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .map-popup-progress-track {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+/* Custom Live Bus Marker Pin */
+.live-bus-marker-wrap {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  cursor: pointer;
+}
+
+.live-bus-marker-wrap.selected {
+  z-index: 5000 !important;
+}
+
+.live-bus-marker-wrap.selected .live-bus-pin {
+  transform: scale(1.35);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.9), 0 0 25px rgba(251, 191, 36, 0.9), 0 8px 20px rgba(0, 0, 0, 0.5);
+  animation: selected-bus-pulse 1.8s 2;
+}
+
+@keyframes selected-bus-pulse {
+  0% { box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.9), 0 0 16px rgba(251, 191, 36, 0.9); }
+  50% { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0.3), 0 0 30px rgba(251, 191, 36, 1); }
+  100% { box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.9), 0 0 16px rgba(251, 191, 36, 0.9); }
+}
+
+.bus-selection-ring {
+  position: absolute;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 2.5px dashed #fbbf24;
+  animation: rotate-selection-ring 5s linear 1;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+@keyframes rotate-selection-ring {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.live-bus-pin {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  border: 2px solid #ffffff;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease;
+}
+
+.bus-status-dot {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #ffffff;
+  background: #10b981;
+}
+
+.bus-status-dot.estimated {
+  background: #f59e0b;
+}
+
+/* Ghost / Estimated Active Fleet Markers */
+.live-bus-marker-wrap.ghost-bus .live-bus-pin {
+  border: 2px dashed #fbbf24 !important;
+  background: rgba(15, 23, 42, 0.88) !important;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.45), 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+/* A train whose operator stopped updating its position: hollow, dashed, neutral. */
+.live-bus-marker-wrap.stale-train .live-bus-pin {
+  border: 2px dashed var(--text-muted);
+  color: var(--text-muted);
+  box-shadow: var(--shadow-sm);
+  opacity: 0.85;
+}
+
+.bus-status-dot.stale {
+  background: var(--text-muted);
+}
+
+.live-bus-marker-wrap.ghost-bus.selected .live-bus-pin {
+  transform: scale(1.35);
+  border: 2.5px dashed #fbbf24 !important;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.9), 0 0 25px rgba(251, 191, 36, 0.9), 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+.live-bus-marker-wrap.ghost-bus .bus-status-dot.ghost {
+  background: #fbbf24;
+  border-color: #1e293b;
+  box-shadow: 0 0 6px #fbbf24;
+  animation: ghost-dot-pulse 2s 2 ease-in-out;
+}
+
+@keyframes ghost-dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.4; }
+}
+
+.radar-dot.ghost {
+  background: #fbbf24;
+  box-shadow: 0 0 8px #fbbf24;
+}
+
+.map-popup-status-badge.ghost {
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px dashed currentColor;
+}
+
+.map-popup-ghost-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--status-estimated-tint);
+  border: 1px dashed currentColor;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--status-estimated);
+}
+
+/* A live bus the GPS puts away from its line's route (detour, shortcut). */
+.map-popup-offroute-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px dashed currentColor;
+  border-radius: 8px;
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.map-popup-offroute-notice .ghost-icon,
+.map-popup-ghost-notice .ghost-icon {
+  font-size: 1rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.map-popup-chip.ghost {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px dashed rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+}
+
+.map-popup-bus-icon.ghost {
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.telemetry-bus-chip.ghost-chip {
+  border-style: dashed;
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fbbf24;
+}
+
+.telemetry-bus-chip.ghost-chip.active {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
+}
+
+.telemetry-status-badge.ghost {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px dashed rgba(245, 158, 11, 0.5);
+}
+
+.telemetry-ghost-notice {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px dashed rgba(245, 158, 11, 0.4);
+  border-radius: var(--radius-xs);
+  padding: 0.6rem 0.85rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #fbbf24;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.bus-icon-inner {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.bus-heading-cone {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  pointer-events: none;
+}
+
+.bus-heading-cone::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 8px solid var(--c10-primary);
+}
+
+/* Stop Marker Dot */
+.c10-stop-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: var(--radius-full);
+}
+
+.c10-live-bus-icon {
+  border-radius: var(--radius-full);
+}
+
+.c10-stop-marker:focus-visible,
+.c10-live-bus-icon:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.stop-marker-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 3px solid var(--c10-primary);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--transition-fast);
+}
+
+.stop-marker-dot:hover {
+  transform: scale(1.3);
+}
+
+.stop-marker-dot.target {
+  width: 18px;
+  height: 18px;
+  background: #fbbf24;
+  border-color: #ffffff;
+  box-shadow: 0 0 12px #fbbf24;
+}
+

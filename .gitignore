@@ -40,3 +40,8 @@ data/cities/mataro/avanza_raw_timetables.json
 
 .vercel-proxy/
 .vercel/
+.direnv/
+result
+result-*
+app/arribo
+.cache/ai-index.json

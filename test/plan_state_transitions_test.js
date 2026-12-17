@@ -8,12 +8,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function createFakeTimers() {
@@ -321,11 +318,9 @@ function createPlannerHarness({ fetchImpl, onLine = true, confirmImpl, promptImp
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
 
-  vm.runInContext(read('public/js/storage.js'), sandbox, { filename: 'public/js/storage.js' });
-  vm.runInContext(read('public/js/journeys.js'), sandbox, { filename: 'public/js/journeys.js' });
-  vm.runInContext(read('public/js/journeyControls.js'), sandbox, { filename: 'public/js/journeyControls.js' });
-  const planCode = read('public/js/plan.js').replace(/document\.addEventListener\('DOMContentLoaded'[\s\S]*?\}\);\s*$/, '');
-  vm.runInContext(`${planCode}\nwindow.PlannerPageApp = PlannerPageApp;`, sandbox, { filename: 'public/js/plan.js' });
+  fl.runFilesInContext([fl.STORAGE_FILE, fl.JOURNEYS_FILE, fl.JOURNEY_CONTROLS_FILE], sandbox);
+  fl.loadPlanner(sandbox);
+  vm.runInContext('window.PlannerPageApp = PlannerPageApp;', sandbox);
 
   const clearItineraryCalls = [];
   const renderItinerariesCalls = [];

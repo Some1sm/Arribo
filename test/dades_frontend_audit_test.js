@@ -14,18 +14,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-const utilsSrc = read('public/js/utils.js');
-const obsSrc = read('public/js/observatori.js');
+const obsSrc = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]).replace(/\r\n/g, '\n');
 const dadesHtml = read('public/dades.html');
-const css = read('public/css/base.css') + '\n' + read('public/css/dades.css');
+const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/dades.css');
 
 function loadObservatori(env = {}) {
   const sandbox = {
@@ -46,10 +42,9 @@ function loadObservatori(env = {}) {
     ...env
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-  return { ObservatoriApp: sandbox.__ObservatoriApp, sandbox };
+  fl.loadSharedUtils(sandbox);
+  fl.loadObservatori(sandbox);
+  return { ObservatoriApp: sandbox.ObservatoriApp, sandbox };
 }
 
 function makeEl(extra = {}) {
@@ -714,13 +709,13 @@ function makeEl(extra = {}) {
     assert.ok(!operatorsEl.innerHTML.includes('+-'), 'rendered operators table has zero +- delay strings');
 
     // mostDelayed: null punctuality renders — in var(--text-muted), while genuine 0% still renders 0%
-    assert.ok(contentEl.innerHTML.includes('color:var(--text-muted); font-weight:600;">\n                      —'), 'mostDelayed renders null punctuality as — in var(--text-muted)');
+    assert.match(contentEl.innerHTML, /color:var\(--text-muted\); font-weight:600;">\s*—/, 'mostDelayed renders null punctuality as — in var(--text-muted)');
     assert.ok(contentEl.innerHTML.includes('>0%</span>'), 'mostDelayed preserves genuine 0% punctuality');
 
     // Band coloring in mostDelayed and operators tables:
     // Early (-8) -> var(--punct-early), On-time (+4 with onTimeMaxMins=5, +1 with onTimeMaxMins=3) -> var(--accent-live), Null -> var(--text-muted)
-    assert.ok(contentEl.innerHTML.includes('color:var(--punct-early); white-space:nowrap;">\n                      -8 min'), 'mostDelayed colors early -8 min with var(--punct-early)');
-    assert.ok(contentEl.innerHTML.includes('color:var(--accent-live); white-space:nowrap;">\n                      +4 min'), 'mostDelayed colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
+    assert.match(contentEl.innerHTML, /color:var\(--punct-early\); white-space:nowrap;">\s*-8 min/, 'mostDelayed colors early -8 min with var(--punct-early)');
+    assert.match(contentEl.innerHTML, /color:var\(--accent-live\); white-space:nowrap;">\s*\+4 min/, 'mostDelayed colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
     assert.ok(operatorsEl.innerHTML.includes('color:var(--punct-early); white-space:nowrap;">-8 min</td>'), 'operators table colors early -8 min with var(--punct-early)');
     assert.ok(operatorsEl.innerHTML.includes('color:var(--accent-live); white-space:nowrap;">+4 min</td>'), 'operators table colors +4 min within onTimeMaxMins=5 with var(--accent-live)');
     assert.ok(operatorsEl.innerHTML.includes('color:var(--text-muted); white-space:nowrap;">—</td>'), 'operators table colors null avgDelay with var(--text-muted)');
@@ -862,14 +857,9 @@ function makeEl(extra = {}) {
 
   // ── #21: Tooltip & drilldown signed delay formatting and per-operator onTimeMaxMins ──
   {
-    const i18nSrc = read('public/js/i18n.js');
-    const locales = [
-      ['ca', read('public/js/i18n-ca.js')],
-      ['es', read('public/js/i18n-es.js')],
-      ['en', read('public/js/i18n-en.js')]
-    ];
+    const locales = ['ca', 'es', 'en'];
 
-    for (const [lang, localeSrc] of locales) {
+    for (const lang of locales) {
       const backdrop = makeEl({ style: { display: 'none' } });
       const modalContent = makeEl();
       const closeBtn = makeEl();
@@ -889,8 +879,7 @@ function makeEl(extra = {}) {
       const win = { addEventListener() {}, dispatchEvent() {}, location: { search: '' }, document: doc };
       const { ObservatoriApp, sandbox } = loadObservatori({ window: win, document: doc, CustomEvent });
       sandbox.localStorage = { getItem: () => lang, setItem() {} };
-      vm.runInContext(localeSrc, sandbox, { filename: `public/js/i18n-${lang}.js` });
-      vm.runInContext(i18nSrc, sandbox, { filename: 'public/js/i18n.js' });
+      fl.runFilesInContext([fl.I18N_LOCALE_FILE(lang), fl.I18N_ENGINE_FILE], sandbox);
       sandbox.window.ArriboI18n.setLang(lang);
 
       const app = Object.create(ObservatoriApp.prototype);

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const MATARO_ROUTES = JSON.parse(
@@ -218,11 +219,10 @@ function loadMapSandbox() {
   sandbox.self = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8'), ctx, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(ctx);
   sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
-  for (const rel of ['public/js/map.js', 'public/js/networkMap.js']) {
-    vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctx, { filename: rel });
-  }
+  fl.loadMap(ctx);
+  fl.loadNetworkMap(ctx);
   const { TransitMap, NetworkMap } = vm.runInContext('({ TransitMap, NetworkMap })', ctx);
   return {
     TransitMap,

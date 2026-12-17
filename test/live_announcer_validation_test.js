@@ -3,20 +3,18 @@
  *
  * Verifies:
  *  1. TransitUtils.announceStatus and persistent .sr-only polite/assertive live regions.
- *  2. All four HTML pages load utils.js, avoid duplicate aria-live on visual containers,
- *     and preserve #plan-map-pick-banner.
+ *  2. All five HTML pages load shared/utils.js (or legacy utils.js during
+ *     migration), avoid duplicate aria-live on visual containers, and preserve
+ *     #plan-map-pick-banner.
  *  3. Inline planner validation (runSearch + JourneyControls save), aria-invalid,
  *     aria-describedby, clearing on input, and zero window.alert calls.
- *  4. Live announcements from sources.js, stopFeatures.js, plan.js, and app.js.
+ *  4. Live announcements from sources.js, stopFeatures.js, and planner modules.
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function createMiniDom({ readyState = 'loading' } = {}) {
@@ -147,7 +145,7 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
 
   assert.equal(typeof sandbox.TransitUtils.announceStatus, 'function');
   assert.equal(dom.doc.getElementById('arribo-live-polite'), null, 'not mounted before DOMContentLoaded');
@@ -192,28 +190,28 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
 
 // 2. HTML markup invariants
 {
-  for (const htmlFile of ['public/index.html', 'public/plan.html', 'public/fonts.html', 'public/dades.html']) {
-    const html = read(htmlFile);
-    assert.match(html, /\/js\/utils\.js\?v=/, `${htmlFile} loads utils.js`);
+  for (const htmlFile of ['public/index.html', 'public/plan.html', 'public/fonts.html', 'public/dades.html', 'public/sobre.html']) {
+    const html = fl.read(htmlFile);
+    assert.match(html, /\/js\/(?:shared\/)?utils\.js\?v=/, `${htmlFile} loads shared/utils.js`);
   }
 
-  const indexHtml = read('public/index.html');
+  const indexHtml = fl.read('public/index.html');
   assert.doesNotMatch(indexHtml, /id="upstream-outage-banner"[^>]*aria-live=/);
   assert.doesNotMatch(indexHtml, /id="route-disruption-banner"[^>]*aria-live=/);
 
-  const planHtml = read('public/plan.html');
+  const planHtml = fl.read('public/plan.html');
   assert.match(planHtml, /id="page-planner-origin-error"[^>]*class="planner-field-error"[^>]*hidden/);
   assert.match(planHtml, /id="page-planner-dest-error"[^>]*class="planner-field-error"[^>]*hidden/);
   assert.match(planHtml, /id="plan-map-pick-banner"[^>]*role="status"[^>]*aria-live="polite"/);
   assert.doesNotMatch(planHtml, /id="page-planner-results"[^>]*aria-live=/);
 
-  const fontsHtml = read('public/fonts.html');
+  const fontsHtml = fl.read('public/fonts.html');
   assert.doesNotMatch(fontsHtml, /id="sources-operators-grid"[^>]*aria-live=/);
 
-  ok('All four HTML pages load utils.js, avoid duplicate aria-live, and include planner inline error elements');
+  ok('All five HTML pages load utils, avoid duplicate aria-live, and include planner inline error elements');
 }
 
-// 3. Inline planner validation (plan.js + journeyControls.js)
+// 3. Inline planner validation (planner modules + journeyControls.js)
 {
   const dom = createMiniDom({ readyState: 'complete' });
   const originInput = dom.makeEl('input', 'page-planner-origin');
@@ -288,9 +286,8 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/journeyControls.js'), sandbox, { filename: 'public/js/journeyControls.js' });
-  const planCode = read('public/js/plan.js').replace(/document\.addEventListener\('DOMContentLoaded'[\s\S]*?\}\);\s*$/, '');
-  vm.runInContext(`${planCode}\nwindow.PlannerPageApp = PlannerPageApp;`, sandbox, { filename: 'public/js/plan.js' });
+  fl.runFilesInContext([fl.JOURNEY_CONTROLS_FILE], sandbox);
+  fl.loadPlanner(sandbox);
 
   const app = Object.create(sandbox.PlannerPageApp.prototype);
   app.stopPolling = () => {};
@@ -379,7 +376,7 @@ async function testSources() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(read('public/js/sources.js'), sandbox, { filename: 'public/js/sources.js' });
+    fl.runFilesInContext([fl.SOURCES_FILE], sandbox);
     dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
     await new Promise((r) => setTimeout(r, 15));
     return announcements;
@@ -446,7 +443,7 @@ async function testZonePreview() {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/stopFeatures.js'), sandbox, { filename: 'public/js/stopFeatures.js' });
+  fl.runFilesInContext([fl.STOP_FEATURES_FILE], sandbox);
 
   const ctx = { _zonePickerState: { lat: 41.54, lon: 2.44, radius: 500 } };
   await sandbox.TransitStopFeatures.refreshZonePreview.call(ctx);

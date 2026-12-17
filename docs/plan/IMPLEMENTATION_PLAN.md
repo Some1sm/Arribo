@@ -24,7 +24,7 @@ steps it touches, in the same commit as the change.** How to pick up the work
 - **Privacy.** Never log coordinates, queries or keys.
 - **Validation for every step:**
   - in `app/`: `gofmt -l .` prints nothing, `go vet ./...`, `go test ./...`, `go build`;
-  - then `npm run test:syntax && npm run lint && npm test && node scripts/docs_check.js`.
+  - then `npm run test:syntax && npm run lint && npm test` (68 Node test suites via `test/run.js`) and `node scripts/docs_check.js`.
 - **Server changes.** Compare the old and new binary as described in CLAUDE.md, *Checking a server change*.
 - **Frontend.** Bump `public/sw.js` and the HTML asset versions together when frontend files change.
 - **Pushing.** A push to `main` on Forgejo deploys. Work on a branch and push only when the owner asks.
@@ -145,9 +145,21 @@ Do each only after 0.1 and as its own poller. Order by value for Mataró users f
 
 ---
 
+## Status update (2026-12-17)
+
+Beyond the phases above, the following are already complete in the current codebase:
+
+- **Catalonia operators:** `gencat_bus` (`app/gencatbus.go`), `emt_tarragona` (`app/tarragona.go`), `reus_transport` (`app/reus.go`), `cataloniaurban` (`app/cataloniaurban.go`: TUS Sabadell, TMESA Terrassa, Rubíbus and ATM urban networks), `moventis_valles` (`app/moventisvalles.go`, `ARRIBO_MOVENTIS_VALLES=1`: Vallès Occidental Sarbus and Lleida interurban), and Sagalés with its atomic static route cache at `DATA_DIR/sagales/static.json`.
+- **Pages and endpoints:** the `/sobre` page (`public/sobre.html`, aliases `/about`, `/info`, `/contacte`, `/contacto`) and the read-only `/mcp` Streamable HTTP MCP endpoint (`app/mcp.go`, enabled with `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN`).
+- **Frontend refactor:** modular `public/js/` (`i18n/`, `shared/`, `features/`, `screens/`) and modular `public/css/` (`base.css`, `dades.css`, `plan.css` entrypoints plus `core/`, `components/`, `dades/`, `plan/`, `screens/` slices bundled by `scripts/lib/css_bundle.js` and minified by `scripts/minify_public.js`). The Node test runner (`test/run.js`) now runs 68 suites.
+
+---
+
 ## Progress log
 
 Newest first. One line per session: date, who, steps touched, commit.
+
+- 2026-12-17, documentation sync: updated `OPERATIONS.md`, `app/README.md`, `ARCHITECTURE_NEXT.md`, `HANDOFF.md` and this plan for the completed Catalonia operators, `/sobre`, `/mcp`, modular frontend and 68-suite test runner.
 
 - 2026-11-25, cloud session: AMB app-API real GPS for the Maresme/Casas lines (C-10, e11, 865, C-20/30, C-12..C-22), the whole route into Mataró — the source behind AMB Mobilitat. New `app/ambvehicles.go` poller behind `ARRIBO_AMB_VEHICLES`+`AMB_API_KEY`; measured GPS replaces the moventis.es estimate per line while AMB has it live, both on the map and the line view. Research in report 13. Reverses policy 0.1 (owner-approved), enabled in compose. Verified locally: /api/moventis and the line view show measured GPS (`operator_gps`, `positionsEstimated:false`, label "Posició GPS") for C-10/e11/865/C-20/C-30. Known limits: a Casas line whose moventis routes failed to load shows its AMB buses with raw direction and no headsign/bearing; the routeId→direction map is unverified (flip if directions look swapped). Old-vs-new binary comparison not run here — run on the VPS before deploy (CLAUDE.md).
 

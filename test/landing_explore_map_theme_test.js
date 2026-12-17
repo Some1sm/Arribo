@@ -18,12 +18,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 const THEME_TOKENS = {
@@ -583,16 +580,15 @@ function createVmHarness(opts = {}) {
 
   vm.createContext(sandbox);
   if (opts.loadUtils !== false) {
-    vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+    fl.loadSharedUtils(sandbox);
   }
   if (opts.loadMaps !== false) {
-    vm.runInContext(read('public/js/map.js'), sandbox, { filename: 'public/js/map.js' });
-    vm.runInContext(read('public/js/networkMap.js'), sandbox, { filename: 'public/js/networkMap.js' });
+    fl.loadMap(sandbox);
+    fl.loadNetworkMap(sandbox);
   }
   if (opts.loadApp !== false) {
-    const appSrc = read('public/js/app.js')
-      .replace(/window\.addEventListener\('DOMContentLoaded'[\s\S]*$/, 'window.TransitApp = TransitApp;\n');
-    vm.runInContext(appSrc, sandbox, { filename: 'public/js/app.js' });
+    fl.loadMainApp(sandbox);
+    vm.runInContext('window.TransitApp = TransitApp;', sandbox);
   }
 
   return {
@@ -1277,7 +1273,7 @@ function findRuleBody(scope, selector) {
 }
 
 function testDesktopLegendCssGating() {
-  const baseCss = read('public/css/base.css');
+  const baseCss = fl.bundleCss('public/css/base.css').replace(/\r\n/g, '\n');
   const blocks = extractMediaBlocks(baseCss, '(min-width: 960px)');
   assert.ok(blocks.length > 0, 'public/css/base.css contains @media (min-width: 960px) block(s)');
   const desktopCss = blocks.join('\n');

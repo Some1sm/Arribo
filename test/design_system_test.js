@@ -15,18 +15,15 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dades.css'];
-const css = cssFiles.map(read).join('\n');
-const sources = ['public/index.html', 'public/plan.html', 'public/dades.html',
-  ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
+const css = fl.readAllCss().replace(/\r\n/g, '\n');
+const sources = ['public/index.html', 'public/plan.html', 'public/dades.html', ...fl.listJsFiles()];
 
-const CEILING = { hex: 231, rgba: 296, lightRules: 19, inlineStyles: 586 };
+const CEILING = { hex: 231, rgba: 296, lightRules: 19, inlineStyles: 544 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -55,8 +52,8 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
 {
   const defined = new Set([...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map(m => m[1]));
   const missing = {};
-  for (const f of [...cssFiles, ...sources]) {
-    for (const m of read(f).matchAll(/var\((--[a-zA-Z0-9-]+)\s*(,)?/g)) {
+  for (const [f, text] of [...cssFiles.map(f => [f, fl.bundleCss(f).replace(/\r\n/g, '\n')]), ...sources.map(f => [f, read(f)])]) {
+    for (const m of text.matchAll(/var\((--[a-zA-Z0-9-]+)\s*(,)?/g)) {
       if (!defined.has(m[1]) && !m[2]) missing[m[1]] = `${f}`;
     }
   }

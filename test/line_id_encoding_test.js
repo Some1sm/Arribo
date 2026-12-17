@@ -12,21 +12,19 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const fl = require('./helpers/frontendLoader.cjs');
 const { stripComments } = require('./helpers/strip_comments.cjs');
 
-const REPO = path.join(__dirname, '..');
 const FILES = [
-  'public/js/app.js',
-  'public/js/map.js',
+  ...fl.MAIN_APP_CORE_FILES,
+  ...fl.MAP_FILES,
 ];
 
 let totalLineMatches = 0;
 let totalStopMatches = 0;
 
 for (const relPath of FILES) {
-  const src = stripComments(fs.readFileSync(path.join(REPO, relPath), 'utf8'));
+  const src = stripComments(fl.read(relPath));
 
   // 1. Every /api/line/${...} lineId segment must call encodeURIComponent(
   const lineRe = /\/api\/line\/\$\{([^}]+)\}/g;

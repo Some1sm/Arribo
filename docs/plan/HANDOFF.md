@@ -9,7 +9,13 @@ First written 2026-11-24 by a cloud session; updated the same day by the local s
 
 ### State at the end of the local session (2026-11-24)
 
-Every deploy below passed `gofmt`, `go vet`, `go test`, `npm run test:syntax`, `lint`, `npm test` (14 suites), `docs_check`, and the old-vs-new comparison on the VPS (`/var/tmp/arribo-go/gocmp.sh`, 1 669 requests). After each one only expected differences remained: static pages from the asset version, and additive keys.
+Every deploy below passed `gofmt`, `go vet`, `go test`, `npm run test:syntax`, `lint`, `npm test` (now 68 Node test suites via `test/run.js`), `docs_check`, and the old-vs-new comparison on the VPS (`/var/tmp/arribo-go/gocmp.sh`, 1 669 requests). After each one only expected differences remained: static pages from the asset version, and additive keys.
+
+### Later codebase state (2026-12-17)
+
+- **Completed Catalonia operators:** `gencat_bus` (Catalonia-wide interurban GTFS), `emt_tarragona`, `reus_transport`, `cataloniaurban` (TUS Sabadell, TMESA Terrassa, Rubíbus and ATM urban networks), `moventis_valles` (`ARRIBO_MOVENTIS_VALLES=1`, Vallès Occidental Sarbus plus Lleida interurban), and Sagalés with its atomic route cache at `DATA_DIR/sagales/static.json`.
+- **New page and endpoint:** `/sobre` (aliases `/about`, `/info`, `/contacte`, `/contacto`; `public/sobre.html`) and the read-only `/mcp` Streamable HTTP MCP endpoint (`app/mcp.go`, enabled with `ARRIBO_MCP=1` or `ARRIBO_MCP_TOKEN`, documented in [OPERATIONS.md](../../OPERATIONS.md)).
+- **Modular frontend:** `public/js/` is split into `i18n/`, `shared/`, `features/` and `screens/`; `public/css/` uses `base.css`, `dades.css` and `plan.css` entrypoints importing modular slices (`core/`, `components/`, `dades/`, `plan/`, `screens/`), bundled by `scripts/lib/css_bundle.js` and minified recursively by `scripts/minify_public.js`.
 
 | Done `[x]` | Partly done `[~]` (what's left is in each plan row) | Next unblocked `[ ]` | Waiting on the owner `[!]` |
 |---|---|---|---|

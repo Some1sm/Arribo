@@ -1,0 +1,310 @@
+/* Observatori pagination / expand buttons */
+.observatori-action-btn {
+  padding: 0.42rem 0.95rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  transition: all 0.15s ease;
+}
+
+/* Hourly Delay Chart & School Rush Section */
+.hourly-delays-section {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 1.1rem;
+  margin-bottom: 1.5rem;
+}
+
+.hourly-chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+}
+
+.hourly-chart-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.hourly-chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.hourly-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.hourly-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.hourly-chart-figure {
+  margin: 0;
+}
+
+.hourly-chart-data-details {
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.hourly-chart-data-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--brand);
+  cursor: pointer;
+  user-select: none;
+}
+
+.hourly-chart-data-summary:hover {
+  color: var(--brand-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hourly-chart-data-summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.hourly-chart-data-details[open] .observatori-table-wrapper {
+  margin-top: var(--space-2);
+}
+
+.observatori-inline-link {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+  font-weight: 500;
+  border-radius: var(--radius-xs);
+}
+
+.observatori-inline-link:hover {
+  color: var(--brand-soft);
+}
+
+.observatori-inline-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.hourly-chart-container {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 168px;
+  padding: 1.2rem 0 0.5rem 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 1.1rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.hourly-bar-col {
+  flex: 1 1 0;
+  min-width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  justify-content: flex-end;
+  position: relative;
+}
+
+.hourly-bar-track {
+  flex: 1;
+  width: 100%;
+  min-height: 88px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  position: relative;
+}
+
+.hourly-bar-fill {
+  width: 100%;
+  max-width: 140px;
+  border-radius: 4px 4px 0 0;
+  transition: height 0.3s ease, transform 0.2s ease;
+  min-height: 4px;
+  cursor: pointer;
+}
+
+.hourly-bar-fill:hover {
+  transform: scaleY(1.05);
+  filter: brightness(1.2);
+}
+
+.hourly-bar-val {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 3px;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.hourly-bar-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 6px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+/* Peak Hours Cards Grid */
+.peak-hours-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 0.85rem;
+  margin-top: 0.85rem;
+}
+
+.peak-hour-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.peak-hour-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.peak-hour-time {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.peak-hour-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.peak-hour-stat {
+  display: flex;
+  flex-direction: column;
+}
+
+.peak-hour-stat .stat-label {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.peak-hour-stat .stat-val {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.peak-hour-stat .stat-val.warning {
+  color: var(--accent-warning);
+}
+
+.peak-hour-stat .stat-val.severe {
+  color: var(--accent-danger);
+}
+
+.peak-hour-bottlenecks {
+  font-size: 0.74rem;
+}
+
+.bottlenecks-title {
+  color: var(--text-muted);
+  font-weight: 600;
+  display: block;
+  margin-bottom: 0.35rem;
+}
+
+.bottlenecks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.bottleneck-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.02);
+  padding: 0.25rem 0.45rem;
+  border-radius: 6px;
+}
+
+.bottleneck-item .bottleneck-stop {
+  color: var(--text-secondary);
+  font-weight: 500;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bottleneck-item .bottleneck-line {
+  background: var(--action);
+  color: var(--on-action);
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-xs);
+}
+
+.bottleneck-item .bottleneck-delay {
+  font-weight: 700;
+  color: var(--danger);
+}
+

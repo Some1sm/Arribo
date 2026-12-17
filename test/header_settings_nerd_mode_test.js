@@ -3,11 +3,11 @@
  *
  * Verifies the shared header Settings popover and Nerd mode ("Mode Frikibus")
  * contracts across Arribo:
- *  1. All four HTML pages render #header-settings-wrap, #btn-header-settings
+ *  1. All five HTML pages render #header-settings-wrap, #btn-header-settings
  *     with dialog ARIA attributes, #header-settings-menu with role="dialog"
  *     and hidden, and [data-nerd-toggle] with aria-pressed="false".
  *  2. public/css/base.css hides .nerd-only unless :root[data-nerd-mode="on"].
- *  3. public/js/utils.js restores persisted Nerd mode on load, toggles state
+ *  3. public/js/shared/ restores persisted Nerd mode on load, toggles state
  *     and localStorage on [data-nerd-toggle] click, syncs .active, aria-pressed,
  *     and localized labels on arribo:lang, and falls back safely when
  *     localStorage throws.
@@ -21,22 +21,18 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-const baseCss = read('public/css/base.css');
-const utilsSrc = read('public/js/utils.js');
+const baseCss = fl.bundleCss('public/css/base.css');
 
 console.log('🧪 Testing header Settings popover, Nerd mode lifecycle, and HTML/CSS contracts...');
 
-// 1. HTML contracts across all four pages and CSS .nerd-only gating.
+// 1. HTML contracts across all five pages and CSS .nerd-only gating.
 {
-  const pages = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html'];
+  const pages = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html'];
 
   for (const page of pages) {
     const html = read(page);
@@ -72,7 +68,7 @@ console.log('🧪 Testing header Settings popover, Nerd mode lifecycle, and HTML
     'base.css hides .nerd-only unless :root[data-nerd-mode="on"] is set'
   );
 
-  ok('all four HTML pages and base.css satisfy Settings popover and .nerd-only contracts');
+  ok('all five HTML pages and base.css satisfy Settings popover and .nerd-only contracts');
 }
 
 function createClassList() {
@@ -263,8 +259,7 @@ function runUtilsSandbox({
   sandbox.window = sandbox;
   sandbox.self = sandbox;
 
-  vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
 
   if (autoDomContentLoaded) {
     dispatchDocumentEvent('DOMContentLoaded');

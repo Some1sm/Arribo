@@ -1,0 +1,371 @@
+/* ===================================================================
+   5. HERO ETA SECTION & TARGET CARD
+   =================================================================== */
+
+.hero-eta-grid {
+  display: grid;
+  grid-template-columns: 1.18fr 1fr;
+  gap: 1.25rem;
+  align-items: stretch;
+}
+
+.hero-eta-grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 900px) {
+  .hero-eta-grid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    align-items: start;
+  }
+}
+
+.target-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 1.25rem 1.4rem;
+  position: relative;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.85rem;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.target-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 5px;
+  height: 100%;
+  background: var(--c10-primary);
+}
+
+.target-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+  min-width: 0;
+}
+
+.target-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.target-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(0, 148, 133, 0.15);
+  color: var(--c10-primary-light);
+  border: 1px solid rgba(0, 148, 133, 0.3);
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.target-name {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: -0.5px;
+  line-height: 1.2;
+}
+
+.target-subname {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+  word-break: break-word;
+}
+
+.maps-link {
+  color: var(--status-scheduled);
+  text-decoration: none;
+  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.35rem 0.65rem;
+  background: var(--status-scheduled-tint);
+  border-radius: var(--radius-xs);
+  transition: all var(--transition-fast);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.maps-link:hover {
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  text-decoration: underline;
+}
+
+/* Target Stop Selector */
+.target-select-wrapper {
+  display: flex;
+  align-items: center;
+  background: var(--bg-surface-elevated);
+  border: 1px solid rgba(0, 148, 133, 0.4);
+  border-radius: var(--radius-xs);
+  padding: 0.15rem 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.target-stop-select {
+  background: transparent;
+  color: var(--text-primary);
+  border: none;
+  font-size: 0.8rem;
+  font-family: inherit;
+  cursor: pointer;
+  max-width: 180px;
+  min-width: 0;
+  min-height: var(--target-size-min);
+}
+
+.target-stop-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.target-stop-select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Target Body: groups ETA and Meta */
+.target-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+/* ETA Hero Display */
+.eta-hero-display {
+  display: flex;
+  align-items: baseline;
+  gap: 1.25rem;
+  margin: 0.25rem 0 0.1rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.eta-big-time {
+  font-size: 3rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.eta-big-time.is-empty-state {
+  font-size: 1.55rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.eta-notice-callout {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.5rem 0.7rem;
+  margin-top: 0.15rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 28%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 8%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.eta-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent-warning) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 45%, transparent);
+  color: var(--accent-warning);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.eta-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.eta-exact-time {
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.eta-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: var(--radius-full);
+  font-size: 0.75rem;
+  font-weight: 700;
+  width: fit-content;
+}
+
+.eta-status-pill.live {
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--accent-live);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.eta-status-pill.delayed {
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--accent-danger);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.eta-status-pill.early {
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--accent-warning);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.eta-status-pill.scheduled {
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--accent-scheduled);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.eta-status-pill.estimated {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.target-meta {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.target-meta span strong {
+  color: var(--text-primary);
+}
+
+.target-actions-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: auto;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.explorer-grid.expanded-width .target-actions-bar {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.btn-target-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.42rem 0.6rem;
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+#btn-header-favorites[hidden] {
+  display: none !important;
+}
+
+.btn-target-action:hover {
+  background: rgba(0, 148, 133, 0.15);
+  border-color: var(--c10-primary);
+  color: var(--text-primary);
+}
+
+.btn-target-action.is-favorite {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #f59e0b;
+}
+
+.btn-target-action.is-favorite:hover {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+
+[data-theme="light"] .btn-target-action.is-favorite {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+

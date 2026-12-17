@@ -15,14 +15,14 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 const files = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/manifest.webmanifest',
-  ...fs.readdirSync(path.join(root, 'public/js')).filter(f => f.endsWith('.js')).map(f => `public/js/${f}`)];
+  ...fl.listJsFiles()];
+const appSrc = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
+const mapSrc = fl.readConcat(fl.MAP_FILES).replace(/\r\n/g, '\n');
 
 console.log('🧪 Testing the bus drawings...');
 
@@ -30,16 +30,16 @@ console.log('🧪 Testing the bus drawings...');
 {
   for (const f of files) assert.ok(!read(f).includes('M19 17h2l.64-2.54'), `${f} still draws the front-view bus`);
   const side = 'M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4';
-  assert.ok(/const CANONICAL_BUS_ICON_SVG = '[^']*M4\.7 17\.5H3\.4/.test(read('public/js/app.js')), 'app.js counter icon is the side view');
-  assert.ok(/const CANONICAL_BUS_ICON_INNER_SVG = '[^']*M4\.7 17\.5H3\.4/.test(read('public/js/map.js')), 'map.js marker icon is the side view');
+  assert.ok(/const CANONICAL_BUS_ICON_SVG = '[^']*M4\.7 17\.5H3\.4/.test(appSrc), 'app.js counter icon is the side view');
+  assert.ok(/const CANONICAL_BUS_ICON_INNER_SVG = '[^']*M4\.7 17\.5H3\.4/.test(mapSrc), 'map.js marker icon is the side view');
   assert.ok(read('public/manifest.webmanifest').includes(side), 'the PWA icon is the side view');
-  assert.ok(read('public/js/map.js').includes('scaleX(${isHeadingWest ? -1 : 1})'), 'westbound markers still mirror the icon');
+  assert.ok(mapSrc.includes('scaleX(${isHeadingWest ? -1 : 1})'), 'westbound markers still mirror the icon');
   ok('the front-view bus is gone; markers, counters, marks and icons draw the side view');
 }
 
 // 2. Small icon geometry: wheels at (7,17.5) and (17,17.5), r 2.3.
 {
-  const icon = /const CANONICAL_BUS_ICON_INNER_SVG = '([^']*)'/.exec(read('public/js/map.js'))[1];
+  const icon = /const CANONICAL_BUS_ICON_INNER_SVG = '([^']*)'/.exec(mapSrc)[1];
   const wheels = [...icon.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/g)].map(m => m.slice(1).map(Number));
   assert.deepEqual(wheels, [[7, 17.5, 2.3], [17, 17.5, 2.3]]);
   // Every vertical stroke "Mx yvh" must end above the wheel tops (y 15.2) or sit outside them.
@@ -63,7 +63,7 @@ console.log('🧪 Testing the bus drawings...');
   assert.ok(/role="img" aria-label="Autobús urbà de Mataró"/.test(s), 'it is labelled for screen readers');
   assert.ok(/>MATARÓ<\/text>/.test(s), 'the destination sign reads MATARÓ');
   assert.ok(!/(fill|stroke)="#[0-9a-f]{3,6}"/i.test(s), 'colours come from tokens');
-  const css = read('public/css/base.css');
+  const css = fl.bundleCss('public/css/base.css').replace(/\r\n/g, '\n');
   for (const name of new Set([...s.matchAll(/var\((--bus-[a-z-]+)\)/g)].map(m => m[1]))) {
     assert.equal(css.split(`${name}:`).length - 1, 2, `${name} is defined once per theme`);
   }

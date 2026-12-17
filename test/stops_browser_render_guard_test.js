@@ -1,13 +1,7 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
-
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
-const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function createHarness(opts = {}) {
   const elements = new Map();
@@ -224,9 +218,10 @@ function createHarness(opts = {}) {
   sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(stopFeaturesSrc, sandbox);
-  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox);
+  fl.loadSharedUtils(sandbox);
+  fl.runFilesInContext([fl.STOP_FEATURES_FILE], sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const app = Object.create(sandbox.__TransitApp.prototype);
   app.activeLineId = 'L1';

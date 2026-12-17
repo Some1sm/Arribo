@@ -10,12 +10,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function encodePolyline5(pts) {
@@ -302,12 +299,11 @@ function createHarness() {
   };
 
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
   sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
-  vm.runInContext(read('public/js/networkMap.js'), sandbox, { filename: 'networkMap.js' });
-  const appSrc = read('public/js/app.js')
-    .replace(/window\.addEventListener\('DOMContentLoaded'[\s\S]*$/, 'window.TransitApp = TransitApp;\n');
-  vm.runInContext(appSrc, sandbox, { filename: 'app.js' });
+  fl.loadNetworkMap(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('window.TransitApp = TransitApp;', sandbox);
 
   return { sandbox, elements };
 }

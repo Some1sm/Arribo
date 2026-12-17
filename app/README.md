@@ -26,6 +26,39 @@ callbacks). Values that cross between the two worlds are deep-cloned, as IPC
 serialisation does. `Obj` (`jsobj.go`) is an insertion-ordered JS object;
 `JSON.stringify` key order and number formatting are reproduced exactly.
 
+## Catalonia & Platform Extensions
+
+Modules added after the Mataró port (all in `app/`):
+
+- **Agencies and GTFS timetables:** `agency.go` (agency registry, line
+  resolution and duplicate suppression across operators), `gtfsimport.go`,
+  `gtfsrefresh.go` and `gtfscutovers.go` (static GTFS imported into per-agency
+  SQLite timetables, refreshed daily, with scheduled network-cutover warnings).
+- **GTFS-RT and rail:** `gtfsrt.go` (GTFS-RT model), `gtfsrtpoll.go`
+  (Rodalies, FGC and AMB pollers), `gtfsrtld.go` (Renfe long-distance regional
+  feeds), `renfemap.go` / `renfefleet.go` (unofficial Renfe visor enrichment
+  behind `ARRIBO_RENFE_MAP=1` and static rolling-stock facts), `fgcgeotren.go`
+  / `fgcmeta.go` (FGC series and occupancy, ridership and PRM accessibility),
+  plus the rail timetable, line, station, departure and history helpers
+  (`rail*.go`).
+- **Metropolitan and regional bus pollers:** `amb.go` / `ambvehicles.go` (AMB
+  Bus Metropolità GTFS-RT and optional AMB app GPS for Maresme/Casas lines),
+  `moventis*.go` (`moventis.go` Maresme/Casas predictions and metrics,
+  `moventisestimate.go`, `moventisgencat.go`, `moventisline.go`,
+  `moventisalerts.go`, `moventisdelays.go`, `moventissched.go`,
+  `moventisnap.go` / `moventisnaplive.go` NAP networks, `moventisvalles.go`
+  Vallès Occidental Sarbus and Lleida interurban), `sagales.go` (GPS and
+  predictions with the atomic `DATA_DIR/sagales/static.json` route cache),
+  `tmb.go` (Metro/Bus iTransit and GTFS), `tram.go` (OAuth GTFS-RT),
+  `girona.go` (TMG Girona), `reus.go` (Reus Transport), `tarragona.go` (EMT
+  Tarragona), `lleida.go` (Autobusos de Lleida), `gencatbus.go`
+  (Catalonia-wide interurban GTFS), and `cataloniaurban.go` (TUS Sabadell,
+  TMESA Terrassa, Rubíbus and ATM urban networks).
+- **Planner and platform services:** `fares.go` (ATM GTFS-Fares v2 and the
+  override fare table `src/data/fares.json`) and `mcp.go` (read-only Streamable
+  HTTP MCP endpoint `/mcp`, enabled with `ARRIBO_MCP=1` or
+  `ARRIBO_MCP_TOKEN`).
+
 ## Build and run
 
 There is no Go toolchain on the Windows machine; build in a container:
@@ -34,8 +67,13 @@ There is no Go toolchain on the Windows machine; build in a container:
 docker run --rm -v "$PWD/app":/src -w /src -e CGO_ENABLED=0 golang:1.26-alpine go build -trimpath -ldflags="-s -w" -o arribo .
 ```
 
-The `Dockerfile` builds the image (minified `public/js` and `public/css` as
-before, then a `scratch` runtime with the binary). The same environment
+The `Dockerfile` builds the image: its `assets` stage runs
+`scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
+(`public/css/base.css`, `dades.css`, `plan.css`) `@import` graph through
+`scripts/lib/css_bundle.js` and minifies it with esbuild, and recursively
+minifies every `public/js/**` file; the `build` stage compiles the Go binary;
+the `scratch` runtime copies the minified `public/`, `src/data/` and the
+binary. The same environment
 variables apply (`PORT`, `TZ`, `DATA_DIR`, `DB_PATH`, `REPORTS_DIR`,
 `TRUSTED_PROXIES`, `SNAPSHOT_RETENTION_HOURS`, `VEHICLE_SNAPSHOT_INTERVAL_MS`,
 `DELAY_RETENTION_DAYS`, `ORS_BASE_URL`, `ORS_API_KEY`, ...). New ones:

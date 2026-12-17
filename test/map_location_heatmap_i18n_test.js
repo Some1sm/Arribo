@@ -1,13 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const mapSrc = fs.readFileSync(path.join(ROOT, 'public/js/map.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function createDomNode(tagName, id = '') {
   const attrs = new Map();
@@ -270,8 +265,8 @@ function loadMapHarness(opts = {}) {
   sandbox.self = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, ctx, { filename: 'public/js/utils.js' });
-  vm.runInContext(mapSrc, ctx, { filename: 'public/js/map.js' });
+  fl.loadSharedUtils(ctx);
+  fl.loadMap(ctx);
   const { TransitMap, snapStopToPolyline } = vm.runInContext('({ TransitMap, snapStopToPolyline })', ctx);
 
   return {

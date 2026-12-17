@@ -1,15 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const requestsSrc = fs.readFileSync(path.join(ROOT, 'public/js/requests.js'), 'utf8');
-const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
-const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function deferred() {
   let resolve, reject;
@@ -275,7 +268,7 @@ function createHarness() {
   sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
   sandbox.TransitUtils = {
     ...sandbox.TransitUtils,
     isRailLineId: (id) => typeof id === 'string' && id.includes(':'),
@@ -291,9 +284,9 @@ function createHarness() {
       return hook;
     }
   };
-  vm.runInContext(requestsSrc, sandbox);
-  vm.runInContext(stopFeaturesSrc, sandbox);
-  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox);
+  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   function createApp() {
     const app = Object.create(sandbox.__TransitApp.prototype);

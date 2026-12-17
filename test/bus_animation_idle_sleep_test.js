@@ -1,11 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function loadAnimationSandbox() {
   let simNowMs = 1_700_000_000_000;
@@ -104,10 +101,9 @@ function loadAnimationSandbox() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['public/js/utils.js', 'public/js/map.js', 'public/js/app.js']) {
-    const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    vm.runInContext(code, ctx, { filename: rel });
-  }
+  fl.loadSharedUtils(ctx);
+  fl.loadMap(ctx);
+  fl.loadMainApp(ctx);
   const { TransitUtils, TransitMap, TransitApp } = vm.runInContext(
     '({ TransitUtils: window.TransitUtils, TransitMap, TransitApp })',
     ctx

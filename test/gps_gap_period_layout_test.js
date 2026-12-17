@@ -12,22 +12,25 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
+const read = (f) => fl.read(f).replace(/\r\n/g, '\n');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 try {
   const html = read('public/dades.html');
-  const css = read('public/css/base.css') + '\n' + read('public/css/dades.css');
-  const src = read('public/js/observatori.js');
+  const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/dades.css');
+  const src = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]).replace(/\r\n/g, '\n');
   const body = (name) => {
-    let at = src.indexOf(`\n  ${name}(`);
-    if (at < 0) at = src.indexOf(`\n  async ${name}(`);
-    assert.ok(at > 0, `${name} exists`);
-    const end = src.indexOf('\n  }\n', at);
-    return src.slice(at, end + 4);
+    const re = new RegExp(`\\n( {2,4})(?:async )?${name}\\(`);
+    const m = re.exec(src);
+    assert.ok(m, `${name} exists`);
+    const indent = m[1];
+    const start = m.index + 1;
+    const closeRe = new RegExp(`\\n${indent}\\}(?=,?\\n)`);
+    const endMatch = closeRe.exec(src.slice(start));
+    assert.ok(endMatch, `${name} closing brace found`);
+    return src.slice(start, start + endMatch.index + 1 + indent.length + 1);
   };
 
   // ── 1. One period selector ─────────────────────────────────────────
@@ -69,9 +72,9 @@ try {
 
   const render = body('renderJournalismReport');
   const marker = '<!-- Ranking: Operators Performance -->';
-  assert.equal(render.split(`\n      ${marker}\n`).length, 2, 'the operator block is marked once in the report');
+  assert.equal(render.split(new RegExp(`\\n\\s*${marker}\\n`)).length, 2, 'the operator block is marked once in the report');
   assert.ok(render.includes(`html.indexOf('${marker}')`), 'and the split looks for that marker');
-  assert.ok(render.indexOf(`\n      ${marker}\n`) < render.indexOf('Comparativa per Empresa Operadora'), 'which opens the comparison');
+  assert.ok(render.indexOf(`${marker}\n`) < render.indexOf('Comparativa per Empresa Operadora'), 'which opens the comparison');
   assert.ok(/operators\.innerHTML = html\.slice\(operatorsAt\)/.test(render), 'it renders into its own container');
   assert.ok(render.indexOf('html = html.slice(0, operatorsAt)') < render.indexOf('container.innerHTML = html'), 'and leaves the report container');
 

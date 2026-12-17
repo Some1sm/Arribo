@@ -47,7 +47,7 @@ function createTempRepo() {
     fs.symlinkSync(nodeModulesSrc, path.join(dir, 'node_modules'), 'dir');
   }
 
-  for (const doc of ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md']) {
+  for (const doc of ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md', 'UI_GUIDE.md', 'app/README.md']) {
     writeFile(path.join(dir, doc), `# ${doc}\n`);
   }
 

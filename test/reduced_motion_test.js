@@ -16,16 +16,13 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-const css = read('public/css/base.css') + '\n' + read('public/css/plan.css') + '\n' + read('public/css/dades.css');
-const utilsSrc = read('public/js/utils.js');
+const css = fl.readAllCss().replace(/\r\n/g, '\n');
+const utilsSrc = fl.readConcat(fl.SHARED_UTILS_FILES);
 const swSrc = read('public/sw.js');
 
 const extractMediaBlocks = (query) => {
@@ -127,9 +124,9 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
   ok(`all ${ambientAnimations.length} ambient pulsing animations are capped to <= 5 seconds`);
 }
 
-// 3. Shared header motion toggle button present across all four HTML pages next to .btn-theme-toggle.
+// 3. Shared header motion toggle button present across all five HTML pages next to .btn-theme-toggle.
 {
-  const pages = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html'];
+  const pages = ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html'];
   const swVer = /const VERSION = '([^']+)';/.exec(swSrc)?.[1];
   assert.ok(swVer, 'sw.js declares VERSION');
 
@@ -150,11 +147,12 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
     assert.ok(!tag.includes('style="'), `${page} motion toggle has no inline style attribute`);
     assert.ok(html.includes(`/css/base.css?v=${swVer}`), `${page} loads base.css?v=${swVer}`);
   }
-  ok('all four HTML pages include the shared .btn-icon motion toggle and aligned shell asset versions');
+  ok('all five HTML pages include the shared .btn-icon motion toggle and aligned shell asset versions');
 }
 
-// 4. utils.js persistence, aria-pressed sync, and OS fallback without localStorage.
+// 4. Shared utils persistence, aria-pressed sync, and OS fallback without localStorage.
 {
+  assert.ok(utilsSrc.includes('prefersReducedMotion'), 'shared utils define prefersReducedMotion');
   function runUtilsSandbox({ initialStorage = {}, osReduced = false, throwStorage = false } = {}) {
     const attrs = new Map();
     const btnAttrs = new Map([['aria-pressed', 'false']]);
@@ -215,9 +213,9 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
     };
     sandbox.window = sandbox;
     sandbox.self = sandbox;
+    sandbox.globalThis = sandbox;
 
-    vm.createContext(sandbox);
-    vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+    fl.loadSharedUtils(sandbox);
     for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
 
     return { sandbox, attrs, btnAttrs, storageMap, toggleBtn };

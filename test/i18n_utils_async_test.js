@@ -1,13 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const i18nSrc = fs.readFileSync(path.join(ROOT, 'public/js/i18n.js'), 'utf8');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function deferred() {
   let resolve;
@@ -83,7 +78,7 @@ function createI18nHarness(opts = {}) {
 
   const documentObj = {
     readyState: opts.readyState || 'complete',
-    currentScript: { getAttribute: () => '/js/i18n.js?v=test1' },
+    currentScript: { getAttribute: () => '/js/i18n/i18n.js?v=test1' },
     documentElement: { lang: 'ca' },
     head: {
       appendChild(script) {
@@ -95,7 +90,7 @@ function createI18nHarness(opts = {}) {
       return { tagName: tag.toUpperCase(), src: '', async: false, onload: null, onerror: null };
     },
     querySelector(sel) {
-      if (sel.includes('/js/i18n.js')) return { getAttribute: () => '/js/i18n.js?v=test1' };
+      if (sel.includes('/js/i18n/i18n.js')) return { getAttribute: () => '/js/i18n/i18n.js?v=test1' };
       return null;
     },
     querySelectorAll(sel) {
@@ -144,10 +139,10 @@ function createI18nHarness(opts = {}) {
   sandbox.window = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(i18nSrc, sandbox, { filename: 'public/js/i18n.js' });
+  fl.runFilesInContext([fl.I18N_ENGINE_FILE], sandbox);
 
   function finishScript(script, { ok = true, register = true } = {}) {
-    const match = script.src.match(/i18n-([a-z]+)\.js/);
+    const match = script.src.match(/\/js\/i18n\/(ca|es|en)\.js/);
     const code = match ? match[1] : null;
     if (ok) {
       if (register && code && dicts[code]) {
@@ -293,7 +288,7 @@ function createUtilsHarness(opts = {}) {
   sandbox.window = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
 
   return {
     sandbox,
@@ -311,7 +306,7 @@ function createUtilsHarness(opts = {}) {
 }
 
 // ============================================================================
-// PART A: public/js/i18n.js concurrency, race guards, list, mountPickers
+// PART A: public/js/i18n/i18n.js concurrency, race guards, list, mountPickers
 // ============================================================================
 
 async function testI18nPendingLoadsDeduplication() {
@@ -323,7 +318,7 @@ async function testI18nPendingLoadsDeduplication() {
   const p1 = h.I18n.setLang('es');
   const p2 = h.I18n.setLang('es');
   assert.equal(h.appendedScripts.length, 1, 'Concurrent setLang for same unloaded locale must append only one script');
-  assert.equal(h.appendedScripts[0].src, '/js/i18n-es.js?v=test1');
+  assert.equal(h.appendedScripts[0].src, '/js/i18n/es.js?v=test1');
 
   h.finishScript(h.appendedScripts[0], { ok: true });
   await Promise.all([p1, p2]);
@@ -471,7 +466,7 @@ async function testI18nMountPickersWiring() {
 }
 
 // ============================================================================
-// PART B: public/js/utils.js async fetch coordinator & helpers
+// PART B: public/js/shared/utils.js async fetch coordinator & helpers
 // ============================================================================
 
 async function testUtilsAwaitWithSignalAndAbortHandling() {

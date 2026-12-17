@@ -1,13 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const requestsSrc = fs.readFileSync(path.join(ROOT, 'public/js/requests.js'), 'utf8');
-const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function plain(v) {
   return JSON.parse(JSON.stringify(v));
@@ -461,9 +455,7 @@ function createHarness(opts = {}) {
   };
   sandbox.window = sandbox;
 
-  vm.createContext(sandbox);
-  vm.runInContext(requestsSrc, sandbox);
-  vm.runInContext(stopFeaturesSrc, sandbox);
+  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
 
   function createHost(overrides = {}) {
     const calls = {

@@ -12,13 +12,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 console.log('🧪 Testing route timeline renderer...');
@@ -175,10 +171,9 @@ function loadTransitApp() {
   sandbox.globalThis = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox, {
-    filename: 'public/js/app.js'
-  });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const TransitApp = sandbox.__TransitApp;
   assert.equal(typeof TransitApp, 'function', 'TransitApp class loaded from public/js/app.js');

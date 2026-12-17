@@ -16,17 +16,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-
-const utilsSrc = read('public/js/utils.js');
-const obsSrc = read('public/js/observatori.js');
-const opsSrc = read('public/js/operators.js');
 
 function makeEventTarget() {
   const listeners = new Map();
@@ -181,10 +173,7 @@ function createDadesEnv({ search = '?h=168', fetchImpl, loadUtils = true } = {})
   sandbox.globalThis = sandbox;
   windowObj.globalThis = sandbox;
 
-  vm.createContext(sandbox);
-  if (loadUtils) {
-    vm.runInContext(utilsSrc, sandbox, { filename: 'utils.js' });
-  }
+  fl.runFilesInContext(loadUtils ? fl.SHARED_UTILS_FILES : [], sandbox);
   return { sandbox, windowObj, documentObj, elements, timers };
 }
 
@@ -233,9 +222,9 @@ async function flushMicrotasks(n = 10) {
     };
 
     const { sandbox, windowObj, documentObj } = createDadesEnv({ search: '?h=168', fetchImpl, loadUtils: true });
-    // Execute deferred scripts in exact public/dades.html order: utils.js -> observatori.js -> operators.js
-    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-    vm.runInContext(opsSrc, sandbox, { filename: 'operators.js' });
+    // Execute deferred scripts in exact public/dades.html order: utils -> observatori -> operators
+    fl.loadObservatori(sandbox, { includeBoot: true });
+    fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
     // Now fire DOMContentLoaded (which triggers utils.js #footer-sources and observatori.js init)
     documentObj.dispatchEvent({ type: 'DOMContentLoaded' });
     windowObj.dispatchEvent({ type: 'DOMContentLoaded' });
@@ -274,7 +263,7 @@ async function flushMicrotasks(n = 10) {
 
     // Also verifies operators.js runs safely without utils.js or observatori.js
     const { sandbox, documentObj } = createDadesEnv({ search: '?h=24', fetchImpl, loadUtils: false });
-    vm.runInContext(opsSrc, sandbox, { filename: 'operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
     await flushMicrotasks(5);
 
     assert.equal(pendingOps.length, 1, 'initial operators load in flight');
@@ -308,8 +297,8 @@ async function flushMicrotasks(n = 10) {
   // ── 3. renderMovHealth & renderMoventisLinesTableHtml read vehicleCount/vehicleCountsByLine with fallback ──
   {
     const { sandbox, elements } = createDadesEnv({ search: '?xarxa=moventis', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
-    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+    fl.loadObservatori(sandbox);
+    const app = Object.create(sandbox.ObservatoriApp.prototype);
 
     const summaryPayload = {
       enabled: true,
@@ -350,8 +339,8 @@ async function flushMicrotasks(n = 10) {
   // ── 4. Initial arribo:scope dispatch does not invoke renderJournalismReport twice for same scope ──
   {
     const { sandbox, documentObj } = createDadesEnv({ search: '?xarxa=mataro', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
-    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+    fl.loadObservatori(sandbox);
+    const app = Object.create(sandbox.ObservatoriApp.prototype);
     app.currentTab = 'journalism';
     app.currentReport = { summary: { totalStopVisits: 5 } };
     app.renderLineFilter = () => {};
@@ -388,8 +377,8 @@ async function flushMicrotasks(n = 10) {
   // ── 5. renderDataHealth: all-unknown neutral summary, single HTML escaping, and fleetHtml ──
   {
     const { sandbox, elements } = createDadesEnv({ search: '?xarxa=mataro', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
-    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+    fl.loadObservatori(sandbox);
+    const app = Object.create(sandbox.ObservatoriApp.prototype);
 
     // Stub i18n so interpolation values (including special characters) appear in rendered output
     sandbox.window.ArriboI18n = {
@@ -464,8 +453,8 @@ async function flushMicrotasks(n = 10) {
   // ── 6. renderRailHealth: dh-cols-3 toggling, escaping, and tone summary ──
   {
     const { sandbox, elements } = createDadesEnv({ search: '?xarxa=rodalies', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
-    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+    fl.loadObservatori(sandbox);
+    const app = Object.create(sandbox.ObservatoriApp.prototype);
     app.currentHours = 24;
     sandbox.window.ArriboI18n = {
       lang: 'ca',
@@ -506,8 +495,8 @@ async function flushMicrotasks(n = 10) {
   // ── 7. buildHealthItem & renderHealthPanel edge cases: tone fallback and missing DOM nodes ──
   {
     const { sandbox, elements } = createDadesEnv({ search: '?xarxa=mataro', fetchImpl: async () => ({ ok: true, json: async () => ({}) }), loadUtils: true });
-    vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-    const app = Object.create(sandbox.__ObservatoriApp.prototype);
+    fl.loadObservatori(sandbox);
+    const app = Object.create(sandbox.ObservatoriApp.prototype);
 
     const unknownItem = app.buildHealthItem('T<1>', 'status-unknown', 'B&2', 'D"3"');
     assert.equal(unknownItem.tone, 'none', 'unknown badgeClass falls back to tone none');

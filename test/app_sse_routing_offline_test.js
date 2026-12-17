@@ -1,16 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
-const requestsSrc = fs.readFileSync(path.join(ROOT, 'public/js/requests.js'), 'utf8');
-const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
-const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
-const pwaSrc = fs.readFileSync(path.join(ROOT, 'public/js/pwa.js'), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function plain(v) {
   return JSON.parse(JSON.stringify(v));
@@ -379,12 +371,12 @@ function createAppHarness(opts = {}) {
   sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
   for (const el of [...bodyChildren]) el.remove();
   sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
-  vm.runInContext(requestsSrc, sandbox);
-  vm.runInContext(stopFeaturesSrc, sandbox);
-  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox);
+  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   function createApp(overrides = {}) {
     const app = Object.create(sandbox.__TransitApp.prototype);
@@ -1001,7 +993,7 @@ function createPwaHarness(opts = {}) {
   sandbox.window = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(pwaSrc, sandbox);
+  fl.runFilesInContext([fl.PWA_FILE], sandbox);
   sandbox.TransitPwa.init();
 
   const banner = bodyChildren.find(el => el.className === 'connection-banner');

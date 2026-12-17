@@ -15,12 +15,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function createFakeTimers() {
@@ -391,7 +388,7 @@ function createPlannerHarness({
   sandbox.self = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/plan.js'), sandbox, { filename: 'public/js/plan.js' });
+  fl.loadPlanner(sandbox);
 
   const PlannerPageApp = vm.runInContext('PlannerPageApp', sandbox);
   const app = Object.create(PlannerPageApp.prototype);

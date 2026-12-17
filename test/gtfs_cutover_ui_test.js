@@ -10,12 +10,8 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function extractMethod(src, name) {
   const start = src.indexOf(`  ${name}(`);
@@ -32,9 +28,9 @@ function extractMethod(src, name) {
   throw new Error(`Unclosed method ${name}`);
 }
 
-const appSrc = read('public/js/app.js');
+const appSrc = fl.readConcat(fl.MAIN_APP_CORE_FILES);
 const renderMethod = extractMethod(appSrc, 'renderLineSchedule');
-const cutoversJson = JSON.parse(read('src/data/gtfs_cutovers.json'));
+const cutoversJson = JSON.parse(fl.read('src/data/gtfs_cutovers.json'));
 const emtCutover = cutoversJson.cutovers.find(c => c.agencyId === 'emt_tarragona');
 assert.ok(emtCutover, 'src/data/gtfs_cutovers.json must contain emt_tarragona cutover');
 
@@ -49,7 +45,8 @@ function loadLocaleDict(lang) {
       }
     }
   };
-  vm.runInNewContext(read(`public/js/i18n-${lang}.js`), sandbox, { filename: `i18n-${lang}.js` });
+  const localeFile = fl.I18N_LOCALE_FILE(lang);
+  vm.runInNewContext(fl.read(localeFile), sandbox, { filename: localeFile });
   assert.ok(captured, `Failed to load i18n-${lang}.js`);
   return captured;
 }

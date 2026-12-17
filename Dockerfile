@@ -6,6 +6,7 @@ WORKDIR /build
 COPY package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY scripts/minify_public.js ./scripts/minify_public.js
+COPY scripts/lib/css_bundle.js ./scripts/lib/css_bundle.js
 COPY public ./dist/public
 RUN node scripts/minify_public.js dist/public
 
@@ -31,9 +32,7 @@ WORKDIR /app
 COPY --chown=1000:1000 data ./data
 COPY package.json ./
 COPY src/data ./src/data
-COPY public ./public
-COPY --from=assets /build/dist/public/js ./public/js
-COPY --from=assets /build/dist/public/css ./public/css
+COPY --from=assets /build/dist/public ./public
 COPY --from=build /out/arribo ./arribo
 
 ENV PORT=3000 TZ=Europe/Madrid ARRIBO_ROOT=/app

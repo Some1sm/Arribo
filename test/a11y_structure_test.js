@@ -3,35 +3,34 @@
  *
  * Structural WCAG 2.2 Level A regression tests across Arribo! pages:
  *  1. Primary <nav class="header-nav"> landmark with localized aria-label on
- *     all four entry pages, containing primary site links and no utility toggles.
+ *     all five entry pages, containing primary site links and no utility toggles.
  *  2. Sequential heading hierarchy (no skipped heading levels) across landing,
  *     line tracker, planner sidebar, Observatory (Overview, Rankings, Monthly
- *     Report), and Sources pages, plus an active <h1> in line tracker view.
+ *     Report), Sources, and About pages, plus an active <h1> in line tracker view.
  *  3. Valid WAI-ARIA tablist/tabpanel bindings in #dades-view-tabs:
  *     - Every role="tab" has a unique id and aria-controls pointing to an
  *       existing role="tabpanel".
  *     - Every tabpanel has a valid aria-labelledby pointing to an existing tab.
  *     - #journalism-content-container updates aria-labelledby between overview
- *       and rankings in observatori.js.
+ *       and rankings in observatori.
  *     - No large tabpanel sets aria-live="polite"; tab switches announce via
  *       the dedicated .sr-only #dades-tab-status live region.
  */
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
 const htmlFiles = [
   'public/index.html',
   'public/plan.html',
   'public/dades.html',
-  'public/fonts.html'
+  'public/fonts.html',
+  'public/sobre.html'
 ];
 
 function extractTagBlocks(html, tagName) {
@@ -71,7 +70,7 @@ function assertNoSkippedHeadings(levels, label) {
 
 console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel ARIA...');
 
-// ── 1. Primary <nav> landmarks across all four entry pages ─────────────
+// ── 1. Primary <nav> landmarks across all five entry pages ─────────────
 {
   for (const file of htmlFiles) {
     const html = read(file);
@@ -88,7 +87,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     assert.ok(!/class="[^"]*\blang-select\b/.test(primaryNav.inner), `${file}: .lang-select must stay outside <nav>`);
     assert.ok(!/class="[^"]*\bbtn-theme-toggle\b/.test(primaryNav.inner), `${file}: .btn-theme-toggle must stay outside <nav>`);
   }
-  ok('all 4 entry pages expose a named <nav class="header-nav"> with site links and no utility toggles');
+  ok(`all ${htmlFiles.length} entry pages expose a named <nav class="header-nav"> with site links and no utility toggles`);
 }
 
 // ── 2. Sequential heading levels across static and dynamic views ───────
@@ -107,8 +106,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assertNoSkippedHeadings(headingLevels(trackerHtml), 'public/index.html (#view-active-line)');
   assert.ok(/<h1\b[^>]*class="line-selector-heading"[\s\S]*?id="active-line-title"/.test(trackerHtml) || /<h1\b[^>]*id="active-line-title"/.test(trackerHtml), 'line tracker view exposes an active <h1>');
 
-  // Dynamic landing groups in public/js/app.js
-  const appJs = read('public/js/app.js');
+  // Dynamic landing groups in main app
+  const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
   const landingGroupHeaders = [...appJs.matchAll(/<div class="landing-group-header">\s*<h([1-6])\b/g)].map(m => Number(m[1]));
   assert.ok(landingGroupHeaders.length >= 2, 'app.js renders dynamic landing group headers');
   for (const lvl of landingGroupHeaders) {
@@ -117,22 +116,24 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   // plan.html + journeyControls.js
   const planHtml = read('public/plan.html');
-  const jcJs = read('public/js/journeyControls.js');
+  const jcJs = read(fl.JOURNEY_CONTROLS_FILE);
   const planHeadings = headingLevels(planHtml);
   const jcRenderMatch = /this\.root\.innerHTML\s*=\s*`([^`]+)`/.exec(jcJs);
   assert.ok(jcRenderMatch, 'journeyControls.js render template found');
   const jcHeadings = headingLevels(jcRenderMatch[1]);
   assertNoSkippedHeadings([...planHeadings, ...jcHeadings], 'public/plan.html + journeyControls.js');
 
-  // fonts.html
+  // fonts.html & sobre.html
   const fontsHtml = read('public/fonts.html');
   assertNoSkippedHeadings(headingLevels(fontsHtml), 'public/fonts.html');
+  const sobreHtml = read('public/sobre.html');
+  assertNoSkippedHeadings(headingLevels(sobreHtml), 'public/sobre.html');
 
-  // dades.html + observatori.js (Rankings & Monthly Report)
+  // dades.html + observatori (Rankings & Monthly Report)
   const dadesHtml = read('public/dades.html');
   assertNoSkippedHeadings(headingLevels(dadesHtml), 'public/dades.html');
 
-  const obsJs = read('public/js/observatori.js');
+  const obsJs = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]);
   // Rankings tables and heatmap must use h3 (not h4 directly under h2)
   assert.ok(!/<h4 class="observatori-table-title">/.test(obsJs), 'observatori.js must not use h4 for .observatori-table-title');
   assert.ok(!/<div class="dades-hourly-controls">\s*<h4 class="hourly-chart-title">/.test(obsJs), 'observatori.js overview hourly chart must use h3, not h4');
@@ -156,7 +157,6 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 // ── 3. Observatory #dades-view-tabs ARIA tabpanel bindings & live region ─
 {
   const dadesHtml = read('public/dades.html');
-  const obsJs = read('public/js/observatori.js');
 
   // Extract the #dades-view-tabs tablist block
   const tablistStart = dadesHtml.indexOf('id="dades-view-tabs"');
@@ -225,9 +225,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     Intl, Date, Math, JSON, Object, Array, String, Number, Boolean, Promise, RegExp, Map, Set, Error, isNaN, parseInt, parseFloat, encodeURIComponent
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(obsJs + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadObservatori(sandbox);
+  vm.runInContext('globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori-export.js' });
   const app = Object.create(sandbox.__ObservatoriApp.prototype);
   app.currentTab = 'journalism';
   app.currentHours = 24;
@@ -252,8 +252,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 // ── 4. Accessible map resize controls (WCAG 2.2 SC 2.1.1, 2.4.7, 2.5.7, 4.1.2) ─
 {
   const indexHtml = read('public/index.html');
-  const baseCss = read('public/css/base.css');
-  const appJs = read('public/js/app.js');
+  const baseCss = fl.bundleCss('public/css/base.css');
 
   const controlsStart = indexHtml.indexOf('<div class="map-resize-controls">');
   assert.ok(controlsStart > 0, 'index.html wraps #map-resize-bar in .map-resize-controls');
@@ -290,7 +289,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.match(barMatch[2], /<span\b[^>]*class="resize-handle-dots"[^>]*aria-hidden="true"/, '.resize-handle-dots is aria-hidden="true"');
 
   // Localized strings across ca, es, en
-  for (const localeFile of ['public/js/i18n-ca.js', 'public/js/i18n-es.js', 'public/js/i18n-en.js']) {
+  for (const lang of ['ca', 'es', 'en']) {
+    const localeFile = fl.I18N_LOCALE_FILE(lang);
     const dictSrc = read(localeFile);
     for (const key of ['line.resizeTitle', 'line.resizeAria', 'line.resizeDecreaseAria', 'line.resizeIncreaseAria']) {
       assert.ok(dictSrc.includes(`'${key}':`), `${localeFile} defines ${key}`);
@@ -386,9 +386,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'main-app-export.js' });
 
   let invalidateCount = 0;
   const transitApp = Object.create(sandbox.__TransitApp.prototype);
@@ -491,10 +491,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 // ── 5. Sticky header scroll-padding-top & syncStickyHeaderOffset (WCAG 2.2 SC 2.4.11 / 2.4.12 / C43) ─
 {
-  const baseCss = read('public/css/base.css');
-  const dadesCss = read('public/css/dades.css');
-  const planCss = read('public/css/plan.css');
-  const utilsJs = read('public/js/utils.js');
+  const baseCss = fl.bundleCss('public/css/base.css');
+  const dadesCss = fl.bundleCss('public/css/dades.css');
+  const planCss = fl.bundleCss('public/css/plan.css');
 
   // Static CSS checks: :root defaults, html scroll-padding-top, mobile defaults, dades & plan containers
   const constsStart = baseCss.indexOf('/* Constants */\n:root {');
@@ -600,8 +599,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     }
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
-    vm.createContext(sandbox);
-    vm.runInContext(utilsJs, sandbox, { filename: 'public/js/utils.js' });
+    fl.loadSharedUtils(sandbox);
 
     return {
       sandbox,
@@ -668,8 +666,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 // ── 6. Explore Map hidden overlays inert, visibility, and Escape focus (WCAG 2.2 SC 2.4.3 / 2.4.7 / 1.3.2) ─
 {
-  const baseCss = read('public/css/base.css');
-  const appJs = read('public/js/app.js');
+  const baseCss = fl.bundleCss('public/css/base.css');
 
   // Static CSS checks inside the desktop landing @media (min-width: 960px) block
   const legendDefaultMatch = /body\.is-landing-view\s+\.network-map-legend\s*\{([^}]*)\}/.exec(baseCss);
@@ -822,8 +819,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+  fl.loadMainApp(sandbox);
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'main-app-export.js' });
 
   const app = Object.create(sandbox.__TransitApp.prototype);
   app.networkMap = { map: { scrollWheelZoom: { enable() {}, disable() {} }, invalidateSize() {} } };
@@ -917,8 +914,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 // ── 12. Desktop static fleet badge vs accessible mobile fleet pill button ─
 {
   const indexHtml = read('public/index.html');
-  const baseCss = read('public/css/base.css');
-  const appJs = read('public/js/app.js');
+  const baseCss = fl.bundleCss('public/css/base.css');
 
   // 1) Static HTML structure
   const pillMatch = /<button\b([^>]*\bid="network-map-fleet-pill"[^>]*)>([\s\S]*?)<\/button>/i.exec(indexHtml);
@@ -1036,8 +1032,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+  fl.loadMainApp(sandbox);
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'main-app-export.js' });
 
   const app = Object.create(sandbox.__TransitApp.prototype);
   app.networkMap = {
@@ -1091,8 +1087,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
   };
   sandboxNoMq.globalThis = sandboxNoMq;
-  vm.createContext(sandboxNoMq);
-  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandboxNoMq, { filename: 'app.js' });
+  fl.loadMainApp(sandboxNoMq);
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandboxNoMq, { filename: 'main-app-export.js' });
   const appNoMq = Object.create(sandboxNoMq.__TransitApp.prototype);
   appNoMq.setupLandingMapCollapse();
   pillNoMq.dispatch('click');
@@ -1105,8 +1101,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 // ── 7. Landing filter dock overflow clipping & toggle/Escape focus ─────
 {
-  const css = read('public/css/base.css');
-  const appJs = read('public/js/app.js');
+  const css = fl.bundleCss('public/css/base.css');
 
   assert.ok(
     /\.landing-op-row\s+\.pill\.is-clipped\s*\{[^}]*visibility:\s*hidden/i.test(css),
@@ -1264,8 +1259,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+  fl.loadMainApp(sandbox);
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'main-app-export.js' });
 
   const app = Object.create(sandbox.__TransitApp.prototype);
   app.landingFilter = 'all';

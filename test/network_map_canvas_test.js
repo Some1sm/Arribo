@@ -1,11 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function createMockContext2D() {
   return {
@@ -401,12 +398,11 @@ function loadFrontendSandbox() {
   sandbox.addEventListener = () => {};
 
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8'), ctx, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(ctx);
   sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
-  for (const rel of ['public/js/map.js', 'public/js/networkMap.js', 'public/js/app.js']) {
-    const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    vm.runInContext(code, ctx, { filename: rel });
-  }
+  fl.loadMap(ctx);
+  fl.loadNetworkMap(ctx);
+  fl.loadMainApp(ctx);
 
   const exports = vm.runInContext('({ TransitMap, NetworkMap, TransitApp })', ctx);
   return {

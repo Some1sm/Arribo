@@ -10,16 +10,12 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-
-const swSrc = read('public/sw.js');
-const pwaSrc = read('public/js/pwa.js');
-const sourcesSrc = read('public/js/sources.js');
+const swSrc = fl.read('public/sw.js');
+const pwaSrc = fl.read(fl.PWA_FILE);
+const sourcesSrc = fl.read(fl.SOURCES_FILE);
 const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
 const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
 
@@ -33,10 +29,20 @@ const EXPECTED_HOME_SHELL = [
   '/icons/icon-512.png',
   `/css/base.css?v=${swVer}`,
   ...[
-    'utils', 'i18n', 'storage', 'pwa',
-    'requests', 'stopFeatures', 'journeys', 'journeyControls', 'map', 'networkMap', 'app'
-  ].map(name => `/js/${name}.js?v=${swVer}`),
-  `/js/i18n-ca.js?v=${swVer}`
+    ...fl.SHARED_UTILS_FILES,
+    fl.I18N_LOCALE_FILE('ca'),
+    fl.I18N_ENGINE_FILE,
+    fl.STORAGE_FILE,
+    fl.REQUESTS_FILE,
+    fl.PWA_FILE,
+    fl.STOP_FEATURES_FILE,
+    fl.JOURNEYS_FILE,
+    fl.JOURNEY_CONTROLS_FILE,
+    ...fl.MAP_FILES,
+    ...fl.NETWORK_MAP_FILES,
+    ...fl.MAIN_APP_CORE_FILES,
+    fl.MAIN_APP_BOOT_FILE
+  ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
 ];
 
 const FORBIDDEN_PRECACHE = [
@@ -47,14 +53,19 @@ const FORBIDDEN_PRECACHE = [
   '/dades.html',
   '/fonts',
   '/fonts.html',
+  '/sobre',
+  '/sobre.html',
   `/css/plan.css?v=${swVer}`,
   `/css/dades.css?v=${swVer}`,
-  `/js/plan.js?v=${swVer}`,
-  `/js/observatori.js?v=${swVer}`,
-  `/js/operators.js?v=${swVer}`,
-  `/js/sources.js?v=${swVer}`,
-  `/js/i18n-es.js?v=${swVer}`,
-  `/js/i18n-en.js?v=${swVer}`
+  ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
+  `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
+  ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
+  `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
+  `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
+  `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
+  `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
+  `/js/i18n/es.js?v=${swVer}`,
+  `/js/i18n/en.js?v=${swVer}`
 ];
 
 function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
@@ -291,9 +302,10 @@ function createPwaClientHarness({
     }
   };
   windowObj.window = windowObj;
+  windowObj.globalThis = windowObj;
 
   vm.createContext(windowObj);
-  vm.runInContext(pwaSrc, windowObj, { filename: 'public/js/pwa.js' });
+  vm.runInContext(pwaSrc, windowObj, { filename: fl.PWA_FILE });
 
   return {
     windowObj,
@@ -335,7 +347,7 @@ async function run() {
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);
     }
-    console.log('  ✓ cold offline boot of / returns HTTP 200 for all 17 home shell assets and icons');
+    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and icons`);
   }
 
   // 2. Atomic install rejects on any single failed asset and preserves previous cache
@@ -345,7 +357,7 @@ async function run() {
       initialCaches: {
         [prevCacheName]: { '/index.html': new Response('prev-shell', { status: 200 }) }
       },
-      failUrl: `/js/app.js?v=${swVer}`
+      failUrl: `/js/screens/main/app-core.js?v=${swVer}`
     });
 
     await assert.rejects(
@@ -406,7 +418,7 @@ async function run() {
     await sw.message({ type: 'WARM_LOCALE', lang: 'en' });
     sw.setOnline(false);
     for (const code of ['es', 'en']) {
-      const res = await sw.swFetch(`/js/i18n-${code}.js?v=${swVer}`);
+      const res = await sw.swFetch(`/js/i18n/${code}.js?v=${swVer}`);
       assert.equal(res.status, 200, `Warmed locale ${code} must return 200 offline`);
     }
     console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] and caches non-Catalan bundles');
@@ -519,9 +531,8 @@ async function run() {
     console.log('  ✓ controllerchange hides stale update button in secondary tabs and reloads accepting tab once');
   }
 
-  // 9. /fonts (public/js/sources.js) initializes TransitPwa and persists theme via TransitUtils
+  // 9. /fonts (public/js/screens/sources/sources.js) initializes TransitPwa and persists theme via TransitUtils
   {
-    const utilsSrc = read('public/js/utils.js');
     const storageMap = new Map([['arribo_theme', 'light']]);
     const localStorageStub = {
       getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
@@ -561,9 +572,10 @@ async function run() {
         TransitPwa: { init() { pwaInitCalls++; } }
       };
       sandbox.window = sandbox;
+      sandbox.globalThis = sandbox;
       vm.createContext(sandbox);
-      vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-      vm.runInContext(sourcesSrc, sandbox, { filename: 'public/js/sources.js' });
+      fl.loadSharedUtils(sandbox);
+      vm.runInContext(sourcesSrc, sandbox, { filename: fl.SOURCES_FILE });
 
       for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
       return {
@@ -587,7 +599,7 @@ async function run() {
 
     const reload = runFontsPage();
     assert.equal(reload.getTheme(), 'light', 'reloading /fonts must preserve the persisted light theme');
-    console.log('  ✓ public/js/sources.js calls TransitPwa.init() and restores/persists theme via TransitUtils');
+    console.log(`  ✓ ${fl.SOURCES_FILE} calls TransitPwa.init() and restores/persists theme via TransitUtils`);
   }
 
   console.log('🎉 ALL PWA LIFECYCLE TESTS PASSED!');

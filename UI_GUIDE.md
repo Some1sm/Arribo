@@ -6,7 +6,7 @@ Authoritative reference for user interface patterns, button aesthetics, design t
 
 ## 1. Design System Philosophy
 
-Arribo! is a high-precision transit telemetry platform serving Mataró Bus Urbà (L1–L8). The interface is built on three core visual pillars:
+Arribo! is a high-precision transit telemetry platform for Catalonia-wide public transit (originating from Mataró Bus Urbà L1–L8). The interface is built on three core visual pillars:
 
 1. **Telemetry Precision (Emerald Accent)**: The signature brand color is Emerald (`--brand`: `#10b981` in Dark mode, `#047857` in Light mode), representing live, real-time GPS telemetry and what is selected or interactive.
 2. **Glassmorphism & Depth**: Surfaces utilize multi-layered elevation tokens (`--bg-surface`, `--bg-surface-elevated`, `--bg-surface-glass`) paired with subtle backdrop blurs (`16px`) and crisp micro-borders (`1px solid var(--border-subtle)`).
@@ -16,9 +16,24 @@ Arribo! is a high-precision transit telemetry platform serving Mataró Bus Urbà
 
 ## 2. Standardized Design Tokens
 
-All buttons and interactive controls reference CSS Custom Properties defined in `:root` and `[data-theme="light"]`.
+All buttons and interactive controls reference CSS Custom Properties defined in `:root` and `[data-theme="light"]` inside `public/css/core/tokens.css`.
 
-### 2.0 Design System v1 (use these in new code)
+### 2.0 Modular Stylesheet Architecture
+
+Stylesheets are organized into modular slices behind three `@import`-only entrypoints in `public/css/`:
+
+- **Entrypoints**:
+  - `public/css/base.css` — shared core, components, and main/shared screen slices (imported on all pages).
+  - `public/css/plan.css` — journey planner layout and advanced-option slices (`public/css/plan/`).
+  - `public/css/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`public/css/dades/`).
+- **Slice directories**:
+  - `public/css/core/` — `tokens.css`, `reset.css`, `motion.css`.
+  - `public/css/components/` — `design-system.css` plus sibling component sheets (`header.css`, `buttons.css`, `departures.css`, `favorites.css`, `modals.css`, etc.).
+  - `public/css/screens/` — screen-specific sheets (`line-workspace.css`, `landing-desktop.css`, `landing-mobile.css`, `planner.css`, `data-page.css`, `responsive.css`, etc.).
+  - `public/css/dades/` & `public/css/plan/` — page-scoped slices for `/dades` and `/plan`.
+- **Bundling & minification**: In development the browser resolves the `@import` graph natively; at Docker build time `scripts/minify_public.js` uses `scripts/lib/css_bundle.js` (`bundleCss`) to inline all relative `@import` slices in exact cascade order into each top-level entrypoint, minify them with esbuild, and remove the slice subdirectories. Frontend tests use `test/helpers/frontendLoader.cjs` (`fl.bundleCss` / `fl.readAllCss`) to inspect the bundled CSS.
+
+### 2.0.1 Design System v1 (use these in new code)
 
 The Arribo! Design System (tokens, 7 components, usage rules) is the reference. Components read tokens only: a component never carries its own `[data-theme="light"]` override, and a theme is one block of token values. `test/design_system_test.js` checks that every `var()` is defined, that the pairs below are 4.5:1 or better in both themes, and holds a ratchet on hard-coded colours, light overrides and inline styles (they may only go down).
 
@@ -38,9 +53,9 @@ The Arribo! Design System (tokens, 7 components, usage rules) is the reference. 
 
 The older names below stay valid (several now carry the corrected values) and are migrated screen by screen: `--c10-primary*`, `--brand-primary` and `--accent-live` → `--brand*`; `--accent-warning` / `-scheduled` / `-danger` / `-regulating` → the status tokens; `--border-focus` → `--focus-ring` for outlines. Names the code used without defining (`--bg-elevated`, `--bg-secondary`, `--bg-card`, `--color-on-time`…) are now defined as aliases.
 
-### 2.0.1 Design System v1 components (the component layer)
+### 2.0.2 Design System v1 components (the component layer)
 
-The seven components of the Arribo! Design System are in `public/css/style.css` (block "DESIGN SYSTEM v1 — COMPONENT LAYER", copied from the design system's `components/bundle.css`). **All new markup uses them**; old classes move onto them screen by screen, as each component's "Replaces" list in the design system says.
+The seven components of the Arribo! Design System live in `public/css/components/design-system.css` (imported by `public/css/base.css`, block "DESIGN SYSTEM v1 — COMPONENT LAYER", sourced from the design system's `components/bundle.css`), alongside sibling component sheets in `public/css/components/`. **All new markup uses them**; old classes move onto them screen by screen, as each component's "Replaces" list in the design system says.
 
 | Component | Markup | Notes |
 |---|---|---|
@@ -170,7 +185,7 @@ Used for multi-option switchers, timeframes, line pickers, and view mode tabs.
 
 ### 3.4 Header Navigation Pill (`.btn-header-nav`)
 
-Used in top navigation bars across all views (`index.html`, `dades.html`, `plan.html`).
+Used in top navigation bars across all five HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`).
 
 ```html
 <a href="/dades" class="btn-header-nav">

@@ -31,13 +31,10 @@
 
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const utilsSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'utils.js'), 'utf8');
-const observatoriSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'observatori.js'), 'utf8');
-const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'dades.css'), 'utf8');
+const observatoriSrc = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]).replace(/\r\n/g, '\n');
+const css = fl.bundleCss('public/css/dades.css').replace(/\r\n/g, '\n');
 
 let passed = 0;
 const failed = [];
@@ -59,10 +56,9 @@ const sandbox = {
   setTimeout, clearTimeout, Intl, Date, Math, JSON, Object, Array, String, Number, Boolean, Promise, RegExp, Map, Set, Error, isNaN, parseInt, parseFloat
 };
 sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-vm.runInContext(observatoriSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-const ObservatoriApp = sandbox.__ObservatoriApp;
+fl.loadSharedUtils(sandbox);
+fl.loadObservatori(sandbox);
+const ObservatoriApp = sandbox.ObservatoriApp;
 check(typeof ObservatoriApp === 'function', 'the real ObservatoriApp class loads from observatori.js');
 
 // A receiver without running the constructor: the methods under test are pure

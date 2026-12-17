@@ -1,13 +1,6 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-
-function read(rel) {
-  return fs.readFileSync(path.join(ROOT, rel), 'utf8');
-}
+const fl = require('./helpers/frontendLoader.cjs');
 
 function loadI18nAndUtils(opts = {}) {
   const listeners = new Map();
@@ -45,7 +38,7 @@ function loadI18nAndUtils(opts = {}) {
   const loadedScripts = [];
   const headChildren = [];
   const currentScript = {
-    src: '/js/i18n.js?v=9.4.191',
+    src: '/js/i18n/i18n.js?v=9.4.191',
     getAttribute(attr) { return attr === 'src' ? this.src : null; }
   };
 
@@ -56,11 +49,12 @@ function loadI18nAndUtils(opts = {}) {
     head: {
       appendChild(el) {
         headChildren.push(el);
-        const match = String(el.src || '').match(/\/js\/(i18n-(?:ca|es|en)\.js)(?:\?.*)?$/);
+        const match = String(el.src || '').match(/\/js\/i18n\/(ca|es|en)\.js(?:\?.*)?$/);
         loadedScripts.push(el.src);
         if (match && !opts.failScriptLoad) {
           const runScript = () => {
-            vm.runInContext(read(`public/js/${match[1]}`), sandbox, { filename: `public/js/${match[1]}` });
+            const localeFile = fl.I18N_LOCALE_FILE(match[1]);
+            vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
             if (typeof el.onload === 'function') el.onload();
           };
           if (opts.asyncScriptLoad) {
@@ -86,7 +80,7 @@ function loadI18nAndUtils(opts = {}) {
       return elements.get(id);
     },
     querySelector(sel) {
-      if (sel === 'script[src*="/js/i18n.js"]') return currentScript;
+      if (sel === 'script[src*="/js/i18n/i18n.js"]') return currentScript;
       return null;
     },
     querySelectorAll(sel) {
@@ -156,6 +150,7 @@ function loadI18nAndUtils(opts = {}) {
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
 
   const langEvents = [];
   if (typeof opts.onLangEvent === 'function') {
@@ -165,13 +160,14 @@ function loadI18nAndUtils(opts = {}) {
 
   vm.createContext(sandbox);
   if (!opts.i18nOnly) {
-    vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+    fl.loadSharedUtils(sandbox);
   }
   const preloads = opts.preloadAllLocales ? ['ca', 'es', 'en'] : (opts.preloadLocales || []);
   for (const code of preloads) {
-    vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
+    const localeFile = fl.I18N_LOCALE_FILE(code);
+    vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
   }
-  vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
+  vm.runInContext(fl.read(fl.I18N_ENGINE_FILE), sandbox, { filename: fl.I18N_ENGINE_FILE });
 
   return {
     sandbox,
@@ -206,9 +202,10 @@ function extractStringsTable(i18nSrc) {
     'global.__STRINGS = STRINGS; global.__AUTO_DETECT = AUTO_DETECT; global.ArriboI18n ='
   );
   vm.createContext(sandbox);
-  vm.runInContext(instrumented, sandbox, { filename: 'public/js/i18n.js' });
+  vm.runInContext(instrumented, sandbox, { filename: fl.I18N_ENGINE_FILE });
   for (const code of ['ca', 'es', 'en']) {
-    vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
+    const localeFile = fl.I18N_LOCALE_FILE(code);
+    vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
   }
   return { STRINGS: sandbox.__STRINGS, AUTO_DETECT: sandbox.__AUTO_DETECT };
 }
@@ -339,7 +336,7 @@ function extractJsI18nKeys(src) {
 }
 
 async function run() {
-  const i18nSrc = read('public/js/i18n.js');
+  const i18nSrc = fl.read(fl.I18N_ENGINE_FILE);
   const { STRINGS, AUTO_DETECT } = extractStringsTable(i18nSrc);
 
   // 1. AUTO_DETECT must now be enabled
@@ -355,7 +352,7 @@ async function run() {
   const allStaticKeys = new Set();
   const missingStatic = [];
   for (const { rel, minKeys } of htmlFiles) {
-    const html = read(rel);
+    const html = fl.read(rel);
     const keys = [...html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)].map(m => m[1]);
     assert.ok(keys.length >= minKeys, `Expected >=${minKeys} static data-i18n keys in ${rel}, found ${keys.length}`);
     for (const key of new Set(keys)) {
@@ -367,7 +364,7 @@ async function run() {
   assert.deepEqual(missingStatic, [], `Missing static HTML keys: ${missingStatic.join(', ')}`);
 
   // 2b. Verify index.html stop modal specifically has static data-i18n keys covered
-  const indexHtml = read('public/index.html');
+  const indexHtml = fl.read('public/index.html');
   const stopModalStart = indexHtml.indexOf('id="stop-modal-backdrop"');
   const stopModalEnd = indexHtml.indexOf('id="disruptions-modal-backdrop"', stopModalStart);
   assert.ok(stopModalStart > 0 && stopModalEnd > stopModalStart, 'Stop modal section not found in public/index.html');
@@ -391,22 +388,23 @@ async function run() {
   }
 
   // 3. JS keys across all non-dictionary scripts in public/js/ must exist in ca, es, and en
-  const jsFiles = fs.readdirSync(path.join(ROOT, 'public/js'))
-    .filter(name => name.endsWith('.js') && !/^i18n(?:-(?:ca|es|en))?\.js$/.test(name))
-    .sort()
-    .map(name => `public/js/${name}`);
+  const jsFiles = fl.listJsFiles()
+    .filter(rel => !/^public\/js\/i18n\/(?:i18n|ca|es|en)\.js$/.test(rel));
   for (const requiredScript of [
-    'public/js/observatori.js',
-    'public/js/sources.js',
-    'public/js/journeys.js',
-    'public/js/storage.js',
-    'public/js/requests.js'
+    ...fl.OBSERVATORI_CORE_FILES,
+    fl.OPERATORS_FILE,
+    fl.SOURCES_FILE,
+    fl.JOURNEYS_FILE,
+    fl.STORAGE_FILE,
+    fl.REQUESTS_FILE,
+    ...fl.PLANNER_CORE_FILES,
+    ...fl.MAIN_APP_CORE_FILES
   ]) {
     assert.ok(jsFiles.includes(requiredScript), `Expected ${requiredScript} to be included in JS i18n scan`);
   }
   const foundJsKeys = new Set();
   for (const rel of jsFiles) {
-    const src = read(rel);
+    const src = fl.read(rel);
     for (const key of extractJsI18nKeys(src)) {
       foundJsKeys.add(key);
     }
@@ -498,26 +496,26 @@ async function run() {
     }
   }
 
-  // 6. Asset version sync: sw.js VERSION and CACHE_NAME stay aligned with every ?v= in all four pages
+  // 6. Asset version sync: sw.js VERSION and CACHE_NAME stay aligned with every ?v= in all five pages
   // (any version; a literal here would fail on every bump).
-  const swSrc = read('public/sw.js');
+  const swSrc = fl.read('public/sw.js');
   const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
   assert.ok(/^\d+\.\d+\.\d+$/.test(swVer || ''), `sw.js VERSION missing or malformed: ${swVer}`);
   const swPatch = swVer.split('.')[2];
   const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
   assert.equal(swCacheName, `arribo-mataro-cache-v${swPatch}`, `sw.js CACHE_NAME (${swCacheName}) must match VERSION patch (${swVer})`);
-  for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html']) {
-    const html = read(htmlFile);
+  for (const htmlFile of ['public/index.html', 'public/dades.html', 'public/plan.html', 'public/fonts.html', 'public/sobre.html']) {
+    const html = fl.read(htmlFile);
     const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(versions.length > 0, `No ?v= assets found in ${htmlFile}`);
     for (const v of versions) {
       assert.equal(v, swVer, `${htmlFile} has mismatched ?v=${v} (expected ${swVer})`);
     }
     const deferredI18nPair = new RegExp(
-      `<script\\s+defer\\s+src="/js/i18n-ca\\.js\\?v=${swVer.replace(/\./g, '\\.')}"><\\/script>\\s*` +
-      `<script\\s+defer\\s+src="/js/i18n\\.js\\?v=${swVer.replace(/\./g, '\\.')}"><\\/script>`
+      `<script\\s+defer\\s+src="/js/i18n/ca\\.js\\?v=${swVer.replace(/\./g, '\\.')}"><\\/script>\\s*` +
+      `<script\\s+defer\\s+src="/js/i18n/i18n\\.js\\?v=${swVer.replace(/\./g, '\\.')}"><\\/script>`
     );
-    assert.match(html, deferredI18nPair, `${htmlFile} must defer /js/i18n-ca.js?v=${swVer} immediately before /js/i18n.js?v=${swVer}`);
+    assert.match(html, deferredI18nPair, `${htmlFile} must defer /js/i18n/ca.js?v=${swVer} immediately before /js/i18n/i18n.js?v=${swVer}`);
   }
 
   // 7. AUTO_DETECT language precedence & zero-flash synchronous application
@@ -550,7 +548,7 @@ async function run() {
     assert.equal(env.documentObj.documentElement.lang, tc.expected, `<html lang> mismatch for case: ${tc.name}`);
     // Startup loads ONLY the single detected locale dictionary file
     assert.equal(env.loadedScripts.length, 1, `Expected 1 locale script on startup for ${tc.name}, got ${env.loadedScripts.length}`);
-    assert.ok(env.loadedScripts[0].includes(`/js/i18n-${tc.expected}.js?v=`), `Expected i18n-${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[0]}`);
+    assert.ok(env.loadedScripts[0].includes(`/js/i18n/${tc.expected}.js?v=`), `Expected i18n/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[0]}`);
     if (tc.expected === 'es') assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     if (tc.expected === 'en') assert.equal(sampleEl.textContent, STRINGS.en['modal.stopBadge']);
     if (tc.expected === 'ca') assert.equal(sampleEl.textContent, 'Detalls de parada');
@@ -568,13 +566,13 @@ async function run() {
     });
     env.documentObj.addEventListener('arribo:lang', ev => langEvents.push(ev.detail.lang));
     await env.sandbox.ArriboI18n.ready;
-    assert.deepEqual(env.loadedScripts, ['/js/i18n-ca.js?v=9.4.191'], 'Initial boot only fetches ca');
+    assert.deepEqual(env.loadedScripts, ['/js/i18n/ca.js?v=9.4.191'], 'Initial boot only fetches ca');
 
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(env.sandbox.ArriboI18n.lang, 'es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
-    assert.equal(env.loadedScripts.length, 2, 'Switching to es loads i18n-es.js once');
-    assert.equal(env.loadedScripts[1], '/js/i18n-es.js?v=9.4.191');
+    assert.equal(env.loadedScripts.length, 2, 'Switching to es loads i18n/es.js once');
+    assert.equal(env.loadedScripts[1], '/js/i18n/es.js?v=9.4.191');
     assert.equal(langEvents[langEvents.length - 1], 'es', 'arribo:lang dispatched for es');
 
     // Switching back to ca and again to es must reuse cached dictionaries with zero new fetches
@@ -608,10 +606,12 @@ async function run() {
 
     function attachThemeApp(sandbox, theme = 'dark') {
       if (!sandbox.TransitUtils) {
-        vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+        fl.loadSharedUtils(sandbox);
       }
-      vm.runInContext(`${read('public/js/app.js')}\nwindow.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
-      const app = Object.create(sandbox.__TransitApp.prototype);
+      if (!sandbox.TransitApp) {
+        fl.loadMainApp(sandbox);
+      }
+      const app = Object.create(sandbox.TransitApp.prototype);
       app.currentTheme = theme;
       app.activeLineId = null;
       app.networkMap = null;
@@ -758,8 +758,8 @@ async function run() {
     assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.ca['dep.onTime'], 'Preloaded ca serves as readable fallback while es loads');
     await esEnv.sandbox.ArriboI18n.ready;
     assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.es['dep.onTime']);
-    assert.equal(esEnv.loadedScripts.length, 1, 'es visitor still fetches only i18n-es.js on demand');
-    assert.ok(esEnv.loadedScripts[0].includes('/js/i18n-es.js?v='));
+    assert.equal(esEnv.loadedScripts.length, 1, 'es visitor still fetches only i18n/es.js on demand');
+    assert.ok(esEnv.loadedScripts[0].includes('/js/i18n/es.js?v='));
   }
 
   // 8. Runtime tests for TransitUtils.freshness() and showSeasonPill() (including seasonSource localization)
@@ -908,7 +908,7 @@ async function run() {
   }
 
   // Verify dades.html carries Mataró Bus measured/gps data-i18n attributes
-  const dadesHtml = read('public/dades.html');
+  const dadesHtml = fl.read('public/dades.html');
   assert.ok(dadesHtml.includes('data-i18n="tier.measured"'), 'dades.html must show Mataró Bus tier.measured badge');
   assert.ok(dadesHtml.includes('data-i18n="tier.method.gps"'), 'dades.html must show Mataró Bus tier.method.gps explanation');
 
@@ -972,13 +972,15 @@ async function run() {
     };
     sandbox.window = sandbox;
     sandbox.self = sandbox;
+    sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+    fl.loadSharedUtils(sandbox);
     for (const code of ['ca', 'es', 'en']) {
-      vm.runInContext(read(`public/js/i18n-${code}.js`), sandbox, { filename: `public/js/i18n-${code}.js` });
+      const localeFile = fl.I18N_LOCALE_FILE(code);
+      vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
     }
-    vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
-    vm.runInContext(read('public/js/operators.js'), sandbox, { filename: 'public/js/operators.js' });
+    vm.runInContext(fl.read(fl.I18N_ENGINE_FILE), sandbox, { filename: fl.I18N_ENGINE_FILE });
+    vm.runInContext(fl.read(fl.OPERATORS_FILE), sandbox, { filename: fl.OPERATORS_FILE });
     await new Promise(r => setImmediate(r));
     return {
       sandbox,
@@ -1181,14 +1183,50 @@ async function run() {
       '/icons/icon-192.png',
       '/icons/icon-512.png',
       `/css/base.css?v=${swVer}`,
-      ...['utils', 'i18n', 'storage', 'pwa', 'requests', 'stopFeatures', 'journeys', 'journeyControls', 'map', 'networkMap', 'app'].map(name => `/js/${name}.js?v=${swVer}`),
-      `/js/i18n-ca.js?v=${swVer}`
+      ...[
+        ...fl.SHARED_UTILS_FILES,
+        fl.I18N_LOCALE_FILE('ca'),
+        fl.I18N_ENGINE_FILE,
+        fl.STORAGE_FILE,
+        fl.REQUESTS_FILE,
+        fl.PWA_FILE,
+        fl.STOP_FEATURES_FILE,
+        fl.JOURNEYS_FILE,
+        fl.JOURNEY_CONTROLS_FILE,
+        ...fl.MAP_FILES,
+        ...fl.NETWORK_MAP_FILES,
+        ...fl.MAIN_APP_CORE_FILES,
+        fl.MAIN_APP_BOOT_FILE
+      ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
     ];
     assert.equal(precached.length, expectedHomeShell.length, `Expected ${expectedHomeShell.length} home shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
     for (const asset of expectedHomeShell) {
       assert.ok(precached.includes(asset), `STATIC_SHELL_ASSETS must precache ${asset}`);
     }
-    for (const forbidden of ['/', '/plan', '/plan.html', '/dades', '/dades.html', '/observatori', '/fonts', '/fonts.html', `/js/observatori.js?v=${swVer}`, `/js/operators.js?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/js/sources.js?v=${swVer}`, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/i18n-es.js?v=${swVer}`, `/js/i18n-en.js?v=${swVer}`]) {
+    const forbiddenAssets = [
+      '/',
+      '/plan',
+      '/plan.html',
+      '/dades',
+      '/dades.html',
+      '/observatori',
+      '/fonts',
+      '/fonts.html',
+      '/sobre',
+      '/sobre.html',
+      ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
+      `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
+      `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
+      ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
+      `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
+      `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
+      `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
+      `/css/plan.css?v=${swVer}`,
+      `/css/dades.css?v=${swVer}`,
+      `/js/i18n/es.js?v=${swVer}`,
+      `/js/i18n/en.js?v=${swVer}`
+    ];
+    for (const forbidden of forbiddenAssets) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
     }
 
@@ -1207,7 +1245,7 @@ async function run() {
       const res = await swFetch(route, 'navigate');
       assert.equal(res.status, 200);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/js/i18n-es.js?v=${swVer}`]) {
+    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/es.js?v=${swVer}`]) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200);
     }
@@ -1218,7 +1256,7 @@ async function run() {
       assert.equal(res.status, 200, `Offline reload of ${route} must succeed`);
       assert.equal(await res.text(), expectedBody);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/plan.js?v=${swVer}`, `/js/i18n-es.js?v=${swVer}`]) {
+    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/es.js?v=${swVer}`]) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }

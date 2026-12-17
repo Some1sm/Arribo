@@ -1,11 +1,6 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const ROOT = path.join(__dirname, '..');
-const planSrc = fs.readFileSync(path.join(ROOT, 'public/js/plan.js'), 'utf8')
-  .replace(/document\.addEventListener\('DOMContentLoaded'[\s\S]*?\}\);\s*$/, '');
+const fl = require('./helpers/frontendLoader.cjs');
 
 function makeItinerary(overrides = {}) {
   const baseLeg = {
@@ -280,7 +275,8 @@ function createHarness(opts = {}) {
   sandbox.addEventListener = () => {};
 
   vm.createContext(sandbox);
-  vm.runInContext(`${planSrc}\nthis.__PlannerPageApp = PlannerPageApp;`, sandbox, { filename: 'public/js/plan.js' });
+  fl.loadPlanner(sandbox);
+  vm.runInContext('this.__PlannerPageApp = PlannerPageApp;', sandbox);
 
   const app = Object.create(sandbox.__PlannerPageApp.prototype);
   app.mapController = { clearItinerary() {}, renderItinerary() {} };

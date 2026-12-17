@@ -10,7 +10,7 @@ function checkJsFiles(dir) {
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name !== 'node_modules' && entry.name !== '.agents' && entry.name !== '.git') {
+      if (entry.name !== 'node_modules' && entry.name !== '.agents' && entry.name !== '.git' && entry.name !== '.direnv') {
         checkJsFiles(fullPath);
       }
     } else if (entry.name.endsWith('.js')) {

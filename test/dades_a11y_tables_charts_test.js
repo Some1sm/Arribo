@@ -13,18 +13,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-const utilsSrc = read('public/js/utils.js');
-const obsSrc = read('public/js/observatori.js');
+const obsSrc = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]).replace(/\r\n/g, '\n');
 const dadesHtml = read('public/dades.html');
-const css = read('public/css/dades.css');
+const css = fl.bundleCss('public/css/dades.css').replace(/\r\n/g, '\n');
 
 function loadObservatori(env = {}) {
   const sandbox = {
@@ -45,10 +41,9 @@ function loadObservatori(env = {}) {
     ...env
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
-  return { ObservatoriApp: sandbox.__ObservatoriApp, sandbox };
+  fl.loadSharedUtils(sandbox);
+  fl.loadObservatori(sandbox);
+  return { ObservatoriApp: sandbox.ObservatoriApp, sandbox };
 }
 
 console.log('🧪 Testing Observatory accessible table and chart helpers...');
@@ -262,7 +257,7 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
 // 8. All 8 migrated tables render captions, scope="col", and localized Edge Cases action header
 {
   // Verify dades.ecColAction exists in all 3 locale dictionaries
-  for (const file of ['public/js/i18n-ca.js', 'public/js/i18n-es.js', 'public/js/i18n-en.js']) {
+  for (const file of ['ca', 'es', 'en'].map(fl.I18N_LOCALE_FILE)) {
     const src = read(file);
     assert.match(src, /'dades\.ecColAction':\s*'[^']+'/, `${file} defines non-empty dades.ecColAction`);
   }

@@ -1,0 +1,80 @@
+/**
+ * Thin facade assembling window.TransitUtils from window.__ArriboShared modules.
+ * Preserves 100% of the legacy TransitUtils public API and exports shared DRY helpers.
+ */
+(function (global) {
+  'use strict';
+
+  const s = global.__ArriboShared || {};
+
+  const TransitUtils = {
+    THEME_STORAGE_KEY: s.THEME_STORAGE_KEY || 'arribo_theme',
+    MOTION_STORAGE_KEY: s.MOTION_STORAGE_KEY || 'arribo_motion',
+    NERD_STORAGE_KEY: s.NERD_STORAGE_KEY || 'arribo_nerd_mode',
+
+    // Theme, motion, nerd-mode & header/footer chrome
+    renderFooterSources: s.renderFooterSources,
+    getStoredTheme: s.getStoredTheme,
+    setStoredTheme: s.setStoredTheme,
+    initThemeToggle: s.initThemeToggle,
+    getStoredMotion: s.getStoredMotion,
+    setStoredMotion: s.setStoredMotion,
+    getReducedMotion: s.getReducedMotion,
+    setReducedMotion: s.setReducedMotion,
+    prefersReducedMotion: s.prefersReducedMotion,
+    toggleReducedMotion: s.toggleReducedMotion,
+    syncMotionToggleButtons: s.syncMotionToggleButtons,
+    getStoredNerdMode: s.getStoredNerdMode,
+    getNerdMode: s.getNerdMode,
+    applyNerdMode: s.applyNerdMode,
+    setNerdMode: s.setNerdMode,
+    toggleNerdMode: s.toggleNerdMode,
+    syncNerdToggleButtons: s.syncNerdToggleButtons,
+    initHeaderSettingsMenu: s.initHeaderSettingsMenu,
+
+    // Accessibility & overlay coordination
+    announceStatus: s.announceStatus,
+    syncStickyHeaderOffset: s.syncStickyHeaderOffset,
+    OverlayCoordinator: s.OverlayCoordinator,
+    ModalFocusManager: s.ModalFocusManager,
+
+    // Combobox
+    attachCombobox: s.attachCombobox,
+
+    // Formatting, coordinates, colors & freshness
+    esc: s.esc,
+    safeUrl: s.safeUrl,
+    safeCssColor: s.safeCssColor,
+    chipTextColor: s.chipTextColor,
+    contrastInk: s.contrastInk,
+    isRailLineId: s.isRailLineId,
+    lineKey: s.lineKey,
+    applyLineColors: s.applyLineColors,
+    parseCoord: s.parseCoord,
+    pickCoord: s.pickCoord,
+    parseCoordPair: s.parseCoordPair,
+    formatCoordAttr: s.formatCoordAttr,
+    freshness: s.freshness,
+    timeStringToSeconds: s.timeStringToSeconds,
+    formatTimeHHMM: s.formatTimeHHMM,
+    formatSignedDelay: s.formatSignedDelay,
+    formatPct: s.formatPct,
+
+    // Fetch cache, service area, season provenance, tiles & lazy Leaflet
+    fetchSharedJson: s.fetchSharedJson,
+    fetchLines: s.fetchLines,
+    fetchMoventisSummary: s.fetchMoventisSummary,
+    serviceArea: s.serviceArea,
+    seasonProvenance: s.seasonProvenance,
+    showSeasonPill: s.showSeasonPill,
+    getTileLayerUrl: s.getTileLayerUrl,
+    ensureLeafletLoaded: s.ensureLeafletLoaded,
+
+    // Clipboard & status view builders
+    copyTextWithFeedback: s.copyTextWithFeedback,
+    renderLoadingState: s.renderLoadingState,
+    renderErrorState: s.renderErrorState
+  };
+
+  global.TransitUtils = Object.freeze(TransitUtils);
+})(typeof window !== 'undefined' ? window : globalThis);

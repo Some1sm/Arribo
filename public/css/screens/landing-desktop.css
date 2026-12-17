@@ -1,0 +1,294 @@
+/* ===================================================================
+   DESKTOP LANDING — OPTION B: FULL-VIEWPORT LIVE MAP BACKGROUND
+   (Desktop >= 960px only; mobile keeps its standard stacked layout.)
+   =================================================================== */
+
+.landing-map-window,
+.landing-sheet-handle,
+.landing-sheet-expand-map-btn,
+.network-map-fleet-full,
+.network-map-fleet-compact,
+.network-map-fleet-chevron {
+  display: none;
+}
+
+.network-map-fleet-pill {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  body.is-landing-view .app-main {
+    position: relative;
+    pointer-events: none;
+  }
+
+  body.is-landing-view #view-landing {
+    position: relative;
+    pointer-events: none;
+  }
+
+  /* Flatten map wrapper stacking so HUD pills and filter menu float above foreground cards */
+  body.is-landing-view #landing-network-map-section {
+    position: static;
+    margin: 0;
+    pointer-events: none;
+    animation: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-frame {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    pointer-events: none;
+  }
+
+  /* Fixed full-viewport Catalonia network map canvas below the sticky header */
+  body.is-landing-view #network-map-container {
+    position: fixed;
+    top: var(--header-height);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    width: auto;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    pointer-events: auto;
+  }
+
+  /* Floating top-right glass HUD pills (fleet badge, bus routes, filter) */
+  body.is-landing-view .landing-network-map-section .landing-group-header {
+    position: fixed;
+    top: calc(var(--header-height) + 14px);
+    right: 58px;
+    z-index: 520;
+    width: auto;
+    min-height: 34px;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    border-bottom: none;
+    gap: 0.45rem;
+    pointer-events: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-header-left h2 {
+    display: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-header-left,
+  body.is-landing-view .landing-network-map-section .network-map-header-tools {
+    pointer-events: auto;
+  }
+
+  body.is-landing-view .landing-network-map-section .landing-group-badge,
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap,
+  body.is-landing-view .landing-network-map-section .network-map-filter-btn {
+    min-height: 34px;
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius-full);
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
+    padding: 0.12rem 0.25rem;
+  }
+
+  /* Explore / Fullscreen toggle aligned with the top-right HUD pill row */
+  body.is-landing-view .network-map-fullscreen-btn {
+    position: fixed;
+    top: calc(var(--header-height) + 14px);
+    right: 16px;
+    bottom: auto;
+    left: auto;
+    z-index: 520;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+
+  body.is-landing-view .network-map-legend {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    right: auto;
+    z-index: 520;
+    max-width: min(680px, calc(100vw - 140px));
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(10px);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-legend {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  /* Centered floating frosted-glass hero command card */
+  body.is-landing-view .landing-hero-card {
+    max-width: 720px;
+    margin: 2.75rem auto 0;
+    padding: 0.95rem 1.35rem 0.9rem;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    visibility: visible;
+    pointer-events: auto;
+    position: relative;
+    z-index: 20;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  body.is-landing-view .landing-hero-bus {
+    width: 82px;
+    margin-bottom: 0.35rem;
+  }
+
+  body.is-landing-view .landing-hero-subtitle {
+    display: none;
+  }
+
+  /* Unobstructed live Catalonia map window between floating hero and discovery sheet */
+  body.is-landing-view .landing-map-window {
+    display: block;
+    height: clamp(220px, calc(100vh - 500px), 640px);
+    pointer-events: none;
+    transition: height 280ms var(--ease-out);
+  }
+
+  body.is-landing-view.is-map-collapsed .landing-map-window {
+    height: 0.85rem;
+  }
+
+  body.is-landing-view.is-map-collapsed .landing-sheet-handle {
+    display: none;
+  }
+
+  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn {
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    margin: 0 auto 0.85rem;
+    padding: 0.38rem 0.9rem;
+    min-height: var(--target-size-min);
+    border-radius: var(--radius-full);
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border-control);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  }
+
+  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:hover,
+  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
+    background: var(--bg-surface-hover);
+    border-color: var(--c10-primary);
+    color: var(--text-primary);
+  }
+
+  /* Rounded-top frosted-glass scrollable discovery sheet */
+  body.is-landing-view .landing-discovery-sheet {
+    position: relative;
+    z-index: 15;
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 0.75rem 1.4rem 1.5rem;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    border-bottom: none;
+    box-shadow: var(--shadow-lg);
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  body.is-landing-view .landing-sheet-handle {
+    display: block;
+    width: 44px;
+    height: 4px;
+    margin: 0 auto 0.9rem;
+    border-radius: var(--radius-full);
+    background: var(--border-strong);
+  }
+
+  /* Keep site footer above the fixed map background when scrolled to the bottom */
+  body.is-landing-view .app-footer {
+    position: relative;
+    z-index: 15;
+    max-width: 1140px;
+    margin: 0 auto;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-top: 1px solid var(--border-subtle);
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  /* Explore-map mode: hide foreground hero & discovery sheet for unobstructed map browsing */
+  body.is-landing-view.is-map-explore .landing-hero-card {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-14px);
+    pointer-events: none;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+  }
+
+  body.is-landing-view.is-map-explore .landing-discovery-sheet,
+  body.is-landing-view.is-map-explore .app-footer {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(20px);
+    pointer-events: none;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-enter {
+    display: none;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-exit {
+    display: block;
+  }
+}
+

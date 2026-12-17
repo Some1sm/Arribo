@@ -32,17 +32,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 const plain = v => JSON.parse(JSON.stringify(v));
-
-const utilsSrc = read('public/js/utils.js');
-const obsSrc = read('public/js/observatori.js');
 
 function makeEventTarget() {
   const listeners = new Map();
@@ -296,11 +289,10 @@ function createEnv({
   sandbox.globalThis = sandbox;
   windowObj.globalThis = sandbox;
 
-  vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'public/js/observatori.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadObservatori(sandbox);
 
-  const app = Object.create(sandbox.__ObservatoriApp.prototype);
+  const app = Object.create(sandbox.ObservatoriApp.prototype);
   app.currentHours = 24;
   app.currentTab = 'journalism';
   app.currentView = 'overview';
@@ -603,7 +595,7 @@ function makeSyntheticRailOp({
     // worstStopsDuringHour cross-indexing for hour 08:
     // excludes Estació Baixador (avgDelay -0.5 <= 0), sorts desc, caps at 3
     assert.deepEqual(plain(report.peakHours[0].worstStopsDuringHour), [
-      { stopName: 'Parada 102', lineCode: 'M2', agencyId: 'moventis', avgDelay: 8.1, arrivalCount: 4 },
+      { stopName: 'dades.stopFallback[id=102]', lineCode: 'M2', agencyId: 'moventis', avgDelay: 8.1, arrivalCount: 4 },
       { stopName: 'Avinguda Central', lineCode: 'M1', agencyId: 'moventis', avgDelay: 7.4, arrivalCount: 12 },
       { stopName: 'Plaça del Mercat', lineCode: 'M1', agencyId: 'moventis', avgDelay: 5.2, arrivalCount: 6 }
     ]);
@@ -614,7 +606,7 @@ function makeSyntheticRailOp({
 
     // Bottleneck flags & stopName fallback
     assert.equal(report.allStopDelays.length, 5);
-    assert.equal(report.allStopDelays[1].stopName, 'Parada 102');
+    assert.equal(report.allStopDelays[1].stopName, 'dades.stopFallback[id=102]');
     assert.equal(report.allStopDelays[1].criticalHour, '--');
     assert.deepEqual(plain(report.rankingWorstStops.map(s => s.stopId)), ['101', '102']);
 

@@ -12,12 +12,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 // Deterministic linear projection scale: 1000 px per degree (0.001 deg = 1 px).
@@ -621,13 +618,9 @@ function loadSandbox(initialNow = 1_765_000_000_000) {
   sandbox.addEventListener = () => {};
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of [
-    'public/js/utils.js',
-    'public/js/map.js',
-    'public/js/networkMap.js'
-  ]) {
-    vm.runInContext(read(rel), ctx, { filename: rel });
-  }
+  fl.loadSharedUtils(ctx);
+  fl.loadMap(ctx);
+  fl.loadNetworkMap(ctx);
 
   const exports = vm.runInContext(`({
     NetworkMap,

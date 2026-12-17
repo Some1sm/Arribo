@@ -22,8 +22,12 @@ any AI agent (or human) orchestrating delegated work.
 
 ### 0.2 Architecture First
 
-Deploy subagents to map the codebase, dependency trees, and blast radius **before**
-modifying code. Never guess existing API contracts — verify them against source.
+Map the codebase, dependency trees, and blast radius **before** modifying code.
+Never guess existing API contracts — verify them against source. Use the built-in
+low-context codebase index (`npm run index` / `arribo-index` via
+[scripts/ai_index.js](scripts/ai_index.js) with `--summary`, `--area <go|routes|js|css|html|scripts|tests|docs>`,
+`--search <query>`, or `--sizes`) to get exact `file:line` pointers before reading
+large files.
 
 ### 0.3 Role Specialization
 
@@ -56,19 +60,27 @@ structured output printed directly to the user:
 ## 1. Current scope
 
 Arribo! serves Mataró Bus Urbà **L1–L8**, eight lines and 155 indexed stops, with
-live GPS. Beside it, through separate pollers that do not go through the tracker:
+live GPS. Beside it, through separate pollers and data modules that do not go through the tracker:
 Rodalies and FGC trains (GTFS-RT, `app/gtfsrtpoll.go`, plus optional Renfe visor
 enrichment in `app/renfemap.go` and FGC Geotren occupancy in `app/fgcgeotren.go`),
-the seven Moventis lines through Mataró (positions estimated from moventis.es
-predictions, `app/moventis.go`), AMB Bus Metropolità (`app/amb.go`), TRAM
+the seven Moventis lines through Mataró + Maresme Casas (positions estimated from moventis.es
+predictions, `app/moventis.go`), AMB Bus Metropolità (`app/amb.go`) and Maresme/Casas
+live GPS (`app/ambvehicles.go` via `ARRIBO_AMB_VEHICLES=1` + `AMB_API_KEY`), Moventis
+NAP networks — Sarfa, Costa, TCC, Sarbus (`app/moventisnap.go`, `app/moventisnaplive.go`),
+Moventis Lleida (`app/lleida.go`, NAP 1579 + interurban `120`/`121`/`122`/`401`),
+Moventis Vallès (`app/moventisvalles.go`, `ARRIBO_MOVENTIS_VALLES=1`), TRAM
 Barcelona Trambaix + Trambesòs (`app/tram.go`, OAuth GTFS-RT, no history), TMB
 Metro and Bus (`app/tmb.go`, iTransit + static GTFS, no history), Sagalés
-(`app/sagales.go`, unofficial live GPS + predictions, no history), and TMG Girona
-(`app/girona.go`, NAP 1570 static GTFS + unofficial live appbus predictions, no
-history). Each says what its data is; see README.md and OPERATIONS.md for the
-flags. TrackerRegistry registers only Mataró. The Catalonia-wide trackers and
-their GTFS/indexer helpers have been deleted, not left dormant; there is nothing to
-re-enable. [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md)
+(`app/sagales.go`, unofficial live GPS + predictions, `data/sagales/static.json` cache, no history),
+TMG Girona (`app/girona.go`, NAP 1570 static GTFS + unofficial live appbus predictions, no
+history), Reus Transport (`app/reus.go`, NAP 1788 + unofficial live `rtp.amersam.net`
+predictions, no history), EMT Tarragona (`app/tarragona.go`, NAP 1694 static GTFS, no
+history), Generalitat interurban buses (`app/gencatbus.go`), Catalonia municipal urban
+networks (`app/cataloniaurban.go`), indicative planner fares (`app/fares.go`), and the
+read-only Streamable HTTP MCP server (`app/mcp.go`, `/mcp`). Each says what its data is;
+see README.md and OPERATIONS.md for the flags. `TrackerRegistry` registers only Mataró.
+The retired Catalonia-wide tracker/GTFS-indexer helpers have been deleted, not left
+dormant; there is nothing to re-enable. [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md)
 is historical. Use [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) for current
 setup and contracts; verify disagreements against source, not fixed source-line lists.
 
@@ -96,16 +108,26 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Responses are built with the JavaScript value types in [jsobj.go](app/jsobj.go)
   (ordered `Obj`, `JSON.stringify` number formatting) so key order and numbers stay
   what the browser code expects; do not switch a route to Go maps or `encoding/json`.
-- [app.js](public/js/app.js) coordinates the main UI; [stopFeatures.js](public/js/stopFeatures.js)
-  extracts favorite/nearby behavior behind existing app delegates.
-- [dades.html](public/dades.html) and [observatori.js](public/js/observatori.js) own
-  standalone historical delay analysis, peak hours, stop heatmaps, termòmetre, and incident deep-dives.
-- [storage.js](public/js/storage.js), [requests.js](public/js/requests.js),
-  [journeys.js](public/js/journeys.js), [journeyControls.js](public/js/journeyControls.js)
+- Modular frontend JS lives under `public/js/i18n/` (`ca.js`, `es.js`, `en.js`, `i18n.js`),
+  `public/js/shared/` (formatting, caching, theme, a11y, storage, requests, PWA),
+  `public/js/features/` (map/network-map, stops, journeys), and
+  `public/js/screens/{main,planner,observatori,sources,about}/`. Modular CSS lives under
+  `public/css/{core,components,screens,dades,plan}/` and is imported in cascade order
+  via `@import`-only entrypoints [base.css](public/css/base.css),
+  [dades.css](public/css/dades.css), and [plan.css](public/css/plan.css).
+- [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
+  [stopFeatures.js](public/js/features/stops/stopFeatures.js) extracts favorite/nearby
+  behavior behind existing app delegates.
+- [dades.html](public/dades.html) and [obs-core.js](public/js/screens/observatori/obs-core.js)
+  (with `public/js/screens/observatori/*.js`) own standalone historical delay analysis,
+  peak hours, stop heatmaps, termòmetre, and incident deep-dives.
+- [storage.js](public/js/shared/storage.js), [requests.js](public/js/shared/requests.js),
+  [journeys.js](public/js/features/journeys/journeys.js), and
+  [journeyControls.js](public/js/features/journeys/journeyControls.js)
   own safe storage, cancellable requests and saved/recent journey controls.
-- [plan.js](public/js/plan.js) guards stale searches and refresh selection;
-  [map.js](public/js/map.js) renders walking geometry;
-  [pwa.js](public/js/pwa.js) and [sw.js](public/sw.js) own offline/update behavior.
+- [planner-core.js](public/js/screens/planner/planner-core.js) guards stale searches and
+  refresh selection; [map-core.js](public/js/features/map/map-core.js) renders walking
+  geometry; [pwa.js](public/js/shared/pwa.js) and [sw.js](public/sw.js) own offline/update behavior.
 
 ## 3. Invariants
 
@@ -315,13 +337,15 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Preserve unbuffered SSE (200 streams, 8 per client address; a refused browser
   polls) and close its clients/timers on shutdown. Dynamic arrivals,
   fleet and planner responses stay out of offline caches.
-- Keep both HTML script order/versions aligned with the service-worker shell.
-- **Three things move together for any shell asset change** (`css/style.css`, any
-  `js/*.js`): the `?v=` query in all three HTML files, `VERSION` in [sw.js](public/sw.js),
-  **and** `CACHE_NAME`. Bumping only the HTML `?v=` is not enough — the worker
-  precaches `/css/style.css?v=VERSION`, so an unchanged URL keeps serving the stale
-  copy and the fix appears to do nothing in the browser. The `CACHE_NAME` bump is what
-  evicts the old shell on activate; `VERSION` alone does not. When a CSS/JS change
+- Keep HTML script order/versions aligned with the service-worker shell across all five pages.
+- **Three things move together for any shell asset change** (modular CSS entrypoints
+  `base.css`, `dades.css`, `plan.css` — or slices under `public/css/{core,components,screens,dades,plan}/` —
+  and any `public/js/**/*.js`): the `?v=` query in all five HTML files
+  (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), `VERSION` in
+  [sw.js](public/sw.js), **and** `CACHE_NAME`. Bumping only the HTML `?v=` is not enough
+  — the worker precaches `/css/base.css?v=VERSION`, so an unchanged URL keeps serving the
+  stale copy and the fix appears to do nothing in the browser. The `CACHE_NAME` bump is
+  what evicts the old shell on activate; `VERSION` alone does not. When a CSS/JS change
   mysteriously has no effect locally, check for a precached shell before re-debugging.
 - **Observatori rates are per stop visit (one bus, one stop), use the shared punctuality bands (`anomalies.go`), and report early running separately. Raw sample counts are only ever labelled as samples.** Consolidated stop visits (`stop_visits`) eliminate dwell/congestion sampling bias. The platform punctuality contract is: early (< -1 min), on-time (-1..+3 min), late (> 3 min), severe late (>= 5 min). Delays <= -15 min are sentinels, not genuine time-travel.
 - The planner is a full-bleed app shell: `body.planner-page-body .header-container`
@@ -521,7 +545,7 @@ usable (including degraded timetable-only operation). Probes must not query prov
 or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
 
 Never publish credential values or log endpoint queries, coordinates or keys.
-ORS_BASE_URL / ORS_API_KEY configure walking; AMB_API_KEY belongs to inactive AMB.
+ORS_BASE_URL / ORS_API_KEY configure walking; `AMB_API_KEY` is active for Maresme / Empresa Casas GPS (`ARRIBO_AMB_VEHICLES=1`, `app/ambvehicles.go`); `ARRIBO_MOVENTIS_VALLES=1` enables Vallès Sarbus + Lleida `120/121/122/401`; `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` configure the read-only `/mcp` endpoint.
 MATARO_SIRI_ACCOUNT_ID / MATARO_SIRI_ACCOUNT_KEY override the SIRI account and fall
 back to the built-in Avanza well-known defaults when unset. Documentation
 redaction does not revoke secrets, erase history or remove legacy source defaults.
@@ -567,7 +591,10 @@ available. Slow checks (`go vet`, `go test -race`, `npm test`) stay outside the 
 
 ### Full local CI parity suite
 
-Run the full validation suite before pushing (mirrors `.github/workflows/ci.yml` and `.forgejo/workflows/deploy.yaml`):
+Inside the Nix dev shell ([flake.nix](flake.nix) / [.envrc](.envrc) via `nix-direnv` or
+`nix develop`), run `arribo-check` (which executes `arribo-lint`, `arribo-test-js`, and
+`arribo-test-go`). Or run the full validation suite directly before pushing (mirrors
+`.github/workflows/ci.yml` and `.forgejo/workflows/deploy.yaml`):
 
 ```bash
 # Go, in app/ (golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):

@@ -9,12 +9,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 class MockBounds {
@@ -680,15 +677,11 @@ function loadSandbox() {
   sandbox.addEventListener = () => {};
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of [
-    'public/js/utils.js',
-    'public/js/storage.js',
-    'public/js/map.js',
-    'public/js/networkMap.js',
-    'public/js/app.js'
-  ]) {
-    vm.runInContext(read(rel), ctx, { filename: rel });
-  }
+  fl.loadSharedUtils(ctx);
+  fl.runFilesInContext([fl.STORAGE_FILE], ctx);
+  fl.loadMap(ctx);
+  fl.loadNetworkMap(ctx);
+  fl.loadMainApp(ctx);
 
   const exports = vm.runInContext('({ NetworkMap, TransitApp, TransitCookies, TransitUtils })', ctx);
   return {

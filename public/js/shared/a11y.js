@@ -1,0 +1,440 @@
+/**
+ * Shared accessibility utilities for Arribo!: live regions (announceStatus),
+ * sticky header offset tracking, OverlayCoordinator, and ModalFocusManager.
+ * Attaches helpers to window.__ArriboShared.
+ */
+(function (global) {
+  'use strict';
+
+  const shared = (global.__ArriboShared = global.__ArriboShared || {});
+
+  function createOverlayCoordinator() {
+    const overlays = new Map();
+    return Object.freeze({
+      register(id, controller) {
+        if (!id || !controller || typeof controller.isOpen !== 'function' || typeof controller.close !== 'function') {
+          return () => {};
+        }
+        overlays.set(id, controller);
+        return () => { if (overlays.get(id) === controller) overlays.delete(id); };
+      },
+      unregister(id) { if (id) overlays.delete(id); },
+      dismissAll(exceptId = null) {
+        for (const [id, ctrl] of overlays.entries()) {
+          if (exceptId && id === exceptId) continue;
+          try { if (ctrl.isOpen()) ctrl.close(); } catch {}
+        }
+      },
+      hasOpen(exceptId = null) {
+        for (const [id, ctrl] of overlays.entries()) {
+          if (exceptId && id === exceptId) continue;
+          try { if (ctrl.isOpen()) return true; } catch {}
+        }
+        return false;
+      }
+    });
+  }
+
+  const OverlayCoordinator = createOverlayCoordinator();
+
+  const LIVE_REGION_IDS = { polite: 'arribo-live-polite', assertive: 'arribo-live-assertive' };
+  const MODAL_INERT_EXEMPT_ATTR = 'data-modal-inert-exempt';
+  const liveRegionTimers = { polite: null, assertive: null };
+
+  function ensureLiveRegion(priority) {
+    const doc = global.document;
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return null;
+    const mode = priority === 'assertive' ? 'assertive' : 'polite';
+    const id = LIVE_REGION_IDS[mode];
+    let el = typeof doc.getElementById === 'function' ? doc.getElementById(id) : null;
+    if (!el) {
+      el = doc.createElement('div');
+      el.id = id;
+      el.className = 'sr-only';
+      el.setAttribute('role', mode === 'assertive' ? 'alert' : 'status');
+      el.setAttribute('aria-live', mode);
+      el.setAttribute('aria-atomic', 'true');
+      el.setAttribute(MODAL_INERT_EXEMPT_ATTR, 'true');
+      doc.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function mountLiveRegions() { ensureLiveRegion('polite'); ensureLiveRegion('assertive'); }
+
+  function announceStatus(message, priority = 'polite') {
+    const text = String(message ?? '').trim();
+    if (!text) return;
+    const mode = priority === 'assertive' ? 'assertive' : 'polite';
+    const region = ensureLiveRegion(mode);
+    if (!region) return;
+
+    const pending = liveRegionTimers[mode];
+    if (pending) {
+      if (pending.type === 'raf' && typeof global.cancelAnimationFrame === 'function') {
+        global.cancelAnimationFrame(pending.id);
+      } else if (pending.type === 'timeout') {
+        clearTimeout(pending.id);
+      }
+      liveRegionTimers[mode] = null;
+    }
+
+    // Clear and re-insert on the next animation frame so identical messages re-announce.
+    region.textContent = '';
+    const commit = () => { liveRegionTimers[mode] = null; region.textContent = text; };
+    if (typeof global.requestAnimationFrame === 'function') {
+      liveRegionTimers[mode] = { type: 'raf', id: global.requestAnimationFrame(commit) };
+    } else {
+      liveRegionTimers[mode] = { type: 'timeout', id: setTimeout(commit, 0) };
+    }
+  }
+
+  const STICKY_OFFSET_BUFFER_PX = 16;
+
+  function measureElementHeight(el) {
+    if (!el) return 0;
+    let h = 0;
+    if (typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect && Number.isFinite(rect.height)) h = rect.height;
+      } catch {}
+    }
+    if ((!h || h <= 0) && Number.isFinite(el.offsetHeight)) h = el.offsetHeight;
+    return h > 0 ? Math.ceil(h) : 0;
+  }
+
+  function isStickyOrFixed(el) {
+    if (!el) return false;
+    if (typeof global.getComputedStyle !== 'function') return true;
+    try {
+      const cs = global.getComputedStyle(el);
+      if (!cs) return true;
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      return cs.position === 'sticky' || cs.position === 'fixed';
+    } catch { return true; }
+  }
+
+  function syncStickyHeaderOffset(options = {}) {
+    const doc = options.document || global.document;
+    const root = doc?.documentElement;
+    if (!doc || !root || !root.style || typeof root.style.setProperty !== 'function' || typeof doc.querySelector !== 'function') {
+      return { update() { return null; }, disconnect() {} };
+    }
+
+    const buffer = Number.isFinite(options.buffer) ? options.buffer : STICKY_OFFSET_BUFFER_PX;
+    let observer = null;
+    const observed = new Set();
+    let disconnected = false;
+
+    const observeTargets = () => {
+      if (!observer || disconnected) return;
+      for (const el of [doc.querySelector('.app-header'), doc.querySelector('.observatori-toolbar')]) {
+        if (el && !observed.has(el)) {
+          try { observer.observe(el); observed.add(el); } catch {}
+        }
+      }
+    };
+
+    const update = () => {
+      if (disconnected) return null;
+      observeTargets();
+      const headerHeight = measureElementHeight(doc.querySelector('.app-header'));
+      if (headerHeight <= 0) return null;
+      const toolbar = doc.querySelector('.observatori-toolbar');
+      const toolbarHeight = (toolbar && isStickyOrFixed(toolbar)) ? measureElementHeight(toolbar) : 0;
+      const stickyOffsetTop = headerHeight + toolbarHeight + buffer;
+      root.style.setProperty('--header-height', `${headerHeight}px`);
+      root.style.setProperty('--sticky-offset-top', `${stickyOffsetTop}px`);
+      return { headerHeight, toolbarHeight, stickyOffsetTop };
+    };
+
+    if (typeof global.ResizeObserver === 'function') {
+      try { observer = new global.ResizeObserver(() => { update(); }); } catch { observer = null; }
+    }
+    const useResizeFallback = !observer && typeof global.addEventListener === 'function';
+    if (useResizeFallback) global.addEventListener('resize', update, { passive: true });
+    const onLangChange = () => { update(); };
+    if (typeof doc.addEventListener === 'function') doc.addEventListener('arribo:lang', onLangChange);
+    if (doc.fonts?.ready && typeof doc.fonts.ready.then === 'function') {
+      doc.fonts.ready.then(() => { update(); }).catch(() => {});
+    }
+    update();
+
+    return {
+      update,
+      disconnect() {
+        disconnected = true;
+        if (observer) { try { observer.disconnect(); } catch {} observer = null; }
+        observed.clear();
+        if (useResizeFallback) global.removeEventListener?.('resize', update);
+        doc.removeEventListener?.('arribo:lang', onLangChange);
+      }
+    };
+  }
+
+  let defaultStickyOffsetHandle = null;
+  function initStickyHeaderOffset() {
+    if (defaultStickyOffsetHandle) {
+      defaultStickyOffsetHandle.update();
+      return defaultStickyOffsetHandle;
+    }
+    defaultStickyOffsetHandle = syncStickyHeaderOffset();
+    return defaultStickyOffsetHandle;
+  }
+
+  if (global.document && typeof global.document.addEventListener === 'function') {
+    const onReady = () => { mountLiveRegions(); initStickyHeaderOffset(); };
+    if (global.document.readyState === 'loading') {
+      global.document.addEventListener('DOMContentLoaded', onReady, { once: true });
+    } else {
+      onReady();
+    }
+  }
+
+  const MODAL_FOCUSABLE_SELECTOR = [
+    'a[href]', 'area[href]', 'button:not([disabled])',
+    'input:not([disabled]):not([type="hidden"])', 'select:not([disabled])',
+    'textarea:not([disabled])', 'iframe', 'object', 'embed',
+    '[contenteditable]:not([contenteditable="false"])', '[tabindex]:not([tabindex="-1"])'
+  ].join(',');
+  const NON_LANDMARK_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'NOSCRIPT', 'TEMPLATE']);
+
+  function createModalFocusManager() {
+    const stack = [];
+    const savedInert = new Map();
+    let keydownAttached = false;
+    let openSeq = 0;
+
+    const getDoc = () => global.document || null;
+
+    const isVisibleFocusable = (el, root) => {
+      if (!el || el.disabled || el.hidden) return false;
+      if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('aria-hidden') === 'true' || el.getAttribute('tabindex') === '-1') return false;
+      }
+      if (typeof el.closest === 'function') {
+        const hiddenAncestor = el.closest('[hidden], [inert]');
+        if (hiddenAncestor && (!root || root.contains(hiddenAncestor))) return false;
+      }
+      if (typeof global.getComputedStyle === 'function') {
+        try {
+          const cs = global.getComputedStyle(el);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+        } catch {}
+      }
+      if (typeof el.getClientRects === 'function') {
+        try { if (el.getClientRects().length === 0) return false; } catch {}
+      }
+      return true;
+    };
+
+    const getFocusable = (container) => {
+      if (!container || typeof container.querySelectorAll !== 'function') return [];
+      return Array.from(container.querySelectorAll(MODAL_FOCUSABLE_SELECTOR))
+        .filter(el => isVisibleFocusable(el, container));
+    };
+
+    const resolveTarget = (target, container) => {
+      if (!target) return null;
+      if (typeof target === 'function') { try { return target() || null; } catch { return null; } }
+      if (typeof target === 'string') {
+        const doc = getDoc();
+        return container?.querySelector?.(target) || doc?.querySelector?.(target) || null;
+      }
+      return target;
+    };
+
+    const topLevelAncestor = (el, body) => {
+      let cur = el;
+      while (cur && cur.parentElement && cur.parentElement !== body) cur = cur.parentElement;
+      return cur && cur.parentElement === body ? cur : el;
+    };
+
+    const syncInert = () => {
+      const body = getDoc()?.body;
+      if (!body || !body.children) return;
+      if (stack.length === 0) {
+        for (const [el, prev] of savedInert.entries()) {
+          try { el.inert = prev; } catch {}
+        }
+        savedInert.clear();
+        return;
+      }
+      const activeTop = topLevelAncestor(stack[stack.length - 1].backdrop, body);
+      for (const child of Array.from(body.children)) {
+        const tag = String(child.tagName || '').toUpperCase();
+        if (NON_LANDMARK_TAGS.has(tag)) continue;
+        if (child.getAttribute?.(MODAL_INERT_EXEMPT_ATTR) === 'true') continue;
+        if (!savedInert.has(child)) savedInert.set(child, Boolean(child.inert));
+        try { child.inert = (child !== activeTop); } catch {}
+      }
+    };
+
+    const focusBackdropFallback = (backdrop) => {
+      if (!backdrop || typeof backdrop.focus !== 'function') return;
+      if (typeof backdrop.hasAttribute === 'function' && !backdrop.hasAttribute('tabindex')) {
+        backdrop.setAttribute('tabindex', '-1');
+      }
+      try { backdrop.focus(); } catch {}
+    };
+
+    const focusInside = (entry) => {
+      const { backdrop, initialFocus } = entry;
+      const explicit = resolveTarget(initialFocus, backdrop);
+      if (explicit && typeof explicit.focus === 'function' && (!backdrop.contains || backdrop.contains(explicit))) {
+        if (isVisibleFocusable(explicit, backdrop)) {
+          try { explicit.focus(); } catch {}
+          return { target: explicit, settled: true };
+        }
+        if (!explicit.disabled && !explicit.hidden && typeof global.getComputedStyle === 'function') {
+          try {
+            const cs = global.getComputedStyle(explicit);
+            if (cs && cs.display !== 'none' && cs.visibility === 'hidden') return { target: explicit, settled: false };
+          } catch {}
+        }
+      }
+      const focusables = getFocusable(backdrop);
+      if (focusables.length > 0 && typeof focusables[0].focus === 'function') {
+        try { focusables[0].focus(); } catch {}
+        return { target: focusables[0], settled: true };
+      }
+      focusBackdropFallback(backdrop);
+      return { target: backdrop, settled: true };
+    };
+
+    const onKeyDown = (e) => {
+      if (stack.length === 0) return;
+      const top = stack[stack.length - 1];
+      if (!top || !top.backdrop) return;
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        const target = e.target;
+        if (target?.getAttribute?.('role') === 'combobox' && target.getAttribute('aria-expanded') === 'true') return;
+        e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (typeof top.onClose === 'function') top.onClose();
+        else api.close(top.backdrop);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusables = getFocusable(top.backdrop);
+        if (focusables.length === 0) { e.preventDefault(); focusBackdropFallback(top.backdrop); return; }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = getDoc()?.activeElement;
+        const inside = top.backdrop.contains ? top.backdrop.contains(active) : focusables.includes(active);
+        if (!inside) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+        else if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+
+    const ensureKeydown = () => {
+      const doc = getDoc();
+      if (!doc || typeof doc.addEventListener !== 'function') return;
+      if (stack.length > 0 && !keydownAttached) {
+        doc.addEventListener('keydown', onKeyDown, true);
+        keydownAttached = true;
+      } else if (stack.length === 0 && keydownAttached) {
+        doc.removeEventListener?.('keydown', onKeyDown, true);
+        keydownAttached = false;
+      }
+    };
+
+    const scheduleFrame = (fn) => {
+      if (typeof global.requestAnimationFrame === 'function') global.requestAnimationFrame(fn);
+      else setTimeout(fn, 0);
+    };
+
+    const api = {
+      open(backdrop, options = {}) {
+        if (!backdrop) return;
+        OverlayCoordinator.dismissAll();
+        const doc = getDoc();
+        const activeClass = options.activeClass || 'active';
+        const existingIdx = stack.findIndex(item => item.backdrop === backdrop);
+        const seq = ++openSeq;
+        let entry;
+        if (existingIdx !== -1) {
+          entry = stack.splice(existingIdx, 1)[0];
+          if (options.initialFocus !== undefined) entry.initialFocus = options.initialFocus;
+          if (options.onClose !== undefined) entry.onClose = options.onClose;
+          if (options.fallbackFocus !== undefined) entry.fallbackFocus = options.fallbackFocus;
+          entry.activeClass = activeClass;
+          entry.seq = seq;
+        } else {
+          const activeEl = doc?.activeElement || null;
+          const triggerEl = options.trigger || ((activeEl && activeEl !== doc?.body && activeEl !== doc?.documentElement) ? activeEl : null);
+          entry = {
+            backdrop, trigger: triggerEl, initialFocus: options.initialFocus || null,
+            onClose: typeof options.onClose === 'function' ? options.onClose : null,
+            fallbackFocus: options.fallbackFocus || null, activeClass, seq
+          };
+        }
+        stack.push(entry);
+        backdrop.classList?.add(activeClass);
+        syncInert();
+        ensureKeydown();
+        const alreadyInside = existingIdx !== -1 && backdrop.contains && backdrop.contains(doc?.activeElement);
+        if (!alreadyInside || options.initialFocus) {
+          let attempts = 0;
+          const tryFocus = () => {
+            const top = stack[stack.length - 1];
+            if (!top || top.backdrop !== backdrop || top.seq !== seq) return;
+            const res = focusInside(top);
+            const landed = res.settled && (!backdrop.contains || backdrop.contains(doc?.activeElement));
+            if (!landed && attempts < 6) { attempts++; scheduleFrame(tryFocus); }
+            else if (!landed) {
+              const focusables = getFocusable(backdrop);
+              if (focusables.length > 0 && typeof focusables[0].focus === 'function') {
+                try { focusables[0].focus(); } catch {}
+              } else focusBackdropFallback(backdrop);
+            }
+          };
+          scheduleFrame(tryFocus);
+        }
+      },
+      close(backdrop, options = {}) {
+        if (!backdrop) return;
+        const idx = stack.findIndex(item => item.backdrop === backdrop);
+        if (idx === -1) { backdrop.classList?.remove(options.activeClass || 'active'); return; }
+        const wasTop = idx === stack.length - 1;
+        const [entry] = stack.splice(idx, 1);
+        backdrop.classList?.remove(entry.activeClass || 'active');
+        syncInert();
+        ensureKeydown();
+        if (!wasTop || options.restoreFocus === false) return;
+        const nextTop = stack[stack.length - 1] || null;
+        if (nextTop) {
+          if (entry.trigger && entry.trigger.isConnected !== false && (!nextTop.backdrop.contains || nextTop.backdrop.contains(entry.trigger)) && typeof entry.trigger.focus === 'function') {
+            try { entry.trigger.focus(); } catch {}
+          } else focusInside(nextTop);
+          return;
+        }
+        const trigger = entry.trigger;
+        if (trigger && trigger.isConnected !== false && typeof trigger.focus === 'function') {
+          try { trigger.focus(); } catch {}
+          return;
+        }
+        const fallback = resolveTarget(options.fallbackFocus || entry.fallbackFocus, null);
+        if (fallback && fallback.isConnected !== false && typeof fallback.focus === 'function') {
+          try { fallback.focus(); } catch {}
+        }
+      },
+      isOpen(backdrop) { return backdrop ? stack.some(item => item.backdrop === backdrop) : stack.length > 0; },
+      getTop() { return stack.length > 0 ? stack[stack.length - 1].backdrop : null; },
+      getFocusable
+    };
+    return Object.freeze(api);
+  }
+
+  const ModalFocusManager = createModalFocusManager();
+
+  Object.assign(shared, {
+    announceStatus,
+    syncStickyHeaderOffset,
+    OverlayCoordinator,
+    ModalFocusManager
+  });
+})(typeof window !== 'undefined' ? window : globalThis);

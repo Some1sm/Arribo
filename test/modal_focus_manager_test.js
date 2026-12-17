@@ -14,12 +14,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+const read = (f) => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
 function createMockDOM() {
@@ -163,7 +161,7 @@ function loadUtils(mockDom) {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  fl.loadSharedUtils(sandbox);
   return {
     TransitUtils: sandbox.TransitUtils,
     ModalFocusManager: sandbox.TransitUtils.ModalFocusManager,
@@ -356,10 +354,10 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
 {
   const indexHtml = read('public/index.html');
   const planHtml = read('public/plan.html');
-  const css = read('public/css/base.css') + '\n' + read('public/css/plan.css');
-  const appJs = read('public/js/app.js');
-  const stopFeaturesJs = read('public/js/stopFeatures.js');
-  const planJs = read('public/js/plan.js');
+  const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/plan.css');
+  const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
+  const stopFeaturesJs = read(fl.STOP_FEATURES_FILE);
+  const planJs = fl.readConcat(fl.PLANNER_CORE_FILES).replace(/\r\n/g, '\n');
 
   assert.doesNotMatch(indexHtml, /id="alarm-alert-backdrop"[^>]*style="/, '#alarm-alert-backdrop has no inline style');
   assert.doesNotMatch(planHtml, /id="nav-guide-modal"[^>]*style="/, '#nav-guide-modal has no inline style');
@@ -498,8 +496,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(read(`public/js/i18n-${locale}.js`), sandbox, { filename: `public/js/i18n-${locale}.js` });
-    vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
+    fl.runFilesInContext([fl.I18N_LOCALE_FILE(locale), fl.I18N_ENGINE_FILE], sandbox);
 
     assert.equal(sandbox.ArriboI18n.lang, locale, `ArriboI18n initialized to ${locale}`);
     assert.equal(sandbox.ArriboI18n.t('app.lineNotFoundTitle'), expected[locale].title, `${locale} title matches`);
@@ -555,8 +552,9 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(`${read('public/js/app.js')}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const ModalFocusManager = sandbox.TransitUtils.ModalFocusManager;
   const app = Object.create(sandbox.__TransitApp.prototype);
@@ -641,7 +639,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
 // 6. Hoisted Filter modal (#network-map-filter-modal), capture-phase Escape, and OverlayCoordinator
 {
   const indexHtml = read('public/index.html');
-  const css = read('public/css/base.css');
+  const css = fl.bundleCss('public/css/base.css');
 
   // Structural assertions: hoisted out of #network-map-filter-wrap directly under <body>
   const wrapStart = indexHtml.indexOf('id="network-map-filter-wrap"');
@@ -820,8 +818,9 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(`${read('public/js/app.js')}\nthis.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   const flush = () => {
     while (frames.length) frames.shift()();

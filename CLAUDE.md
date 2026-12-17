@@ -4,18 +4,16 @@ This file provides guidance to AI coding agents (Claude Code, Antigravity/Gemini
 
 ## Project
 
-Arribo! is a real-time transit platform for **Mataró Bus Urbà L1–L8** (8 lines, 155 stops): live map/arrivals, a direct+one-transfer journey planner, and a historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, pure-Go SQLite via modernc.org/sqlite, no cgo); the frontend is vanilla JS in `public/`, with no build step for development (the Docker image serves esbuild-minified copies of `public/js` and `public/css`, built by `scripts/minify_public.js` in a Node build stage). Node is only used for that minification, the browser-code tests and the data/maintenance scripts.
+Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, pure-Go SQLite via modernc.org/sqlite, no cgo); the frontend is vanilla JS/CSS in `public/`, with no build step for development (Docker bundles CSS entrypoints via `scripts/lib/css_bundle.js` and minifies JS/CSS recursively via `scripts/minify_public.js` in a Node stage). Node is only used for that build step, the 71 browser/data test suites, and maintenance scripts.
 
-The Go server was ported from a Node/Express backend (removed 2026-11-13) and kept its HTTP contract byte for byte: JSON key order, number formatting, headers and error texts. [app/README.md](app/README.md) explains how (the `Obj` ordered object, the `World` lock that stands in for the event loop) and lists the few transport-level differences.
+The Go server was ported from a Node/Express backend (removed 2026-11-13) and kept its HTTP contract byte for byte: JSON key order, number formatting, headers and error texts. [app/README.md](app/README.md) explains how (the `Obj` ordered object, the `World` lock standing in for the event loop) and lists transport-level differences.
 
-**Work in progress:** the Catalonia research is being implemented step by step. The plan, with the status of every step, is [docs/plan/IMPLEMENTATION_PLAN.md](docs/plan/IMPLEMENTATION_PLAN.md); how to pick it up is [docs/plan/HANDOFF.md](docs/plan/HANDOFF.md). Update step statuses in the same commit as the work.
-
-**Read [AGENTS.md](AGENTS.md) first** — it is the authoritative contract for ownership boundaries, domain invariants, and required validation (`AGENTS.md` is ~42 KB and may be truncated by agents with a 24 KB per-file rule cap — read from line ~250 onward on demand before making changes). [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical and describes a retired Catalonia-wide scope and the former Node code. Verify anything against source, not against those older documents.
+**Read [AGENTS.md](AGENTS.md) first** — authoritative contract for ownership, invariants, and validation (`~49 KB`, may truncate at 24 KB; read from line ~250 on demand). [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical (former Node code). Verify against source.
 
 ## Agent orchestration
 
 - **Do not spawn Gemini subagents** — perform implementation and edits directly in the current thread.
-- **For reading or auditing large amounts of files**, delegate to local **Qwen** via OpenCode (`local-qwen/qwen4-35b-a3b`) to save tokens.
+- **For reading or auditing large amounts of files**, run `npm run index` (`arribo-index --search <q>` / `--area <name>`) first to get exact `file:line` pointers, or delegate to local **Qwen** via OpenCode (`local-qwen/qwen4-35b-a3b`) to save tokens.
 
 ## Commands
 
@@ -37,7 +35,8 @@ npm run test:syntax     # vm.Script parse of every .js in the repo
 npm run lint            # ESLint (correctness rules; --max-warnings 0 fails on warnings)
 npm test                # auto-discovers test/*.js, one process per suite, isolated temp storage
 npm run test:list       # show which suites run
-node scripts/docs_check.js   # validates relative links + npm script refs in README/AGENTS/OPERATIONS
+npm run index           # low-context AI codebase index (--summary, --area, --search, --sizes, --write)
+node scripts/docs_check.js   # validates relative links + npm scripts in core docs + UI_GUIDE + app/README
 ```
 
 **Operational / data scripts**
@@ -51,7 +50,7 @@ node scripts/cdp_ui_check.js, upgrades_ui_check.js, ui_card_height_check.js   # 
 ```
 
 **Environment notes:**
-- **Linux / NixOS workstation:** `docker` and `git` are on `PATH`, while host `go` and `node` are not — run Go commands in `golang:1.26-alpine` (mount the repo root `-v "$PWD":/repo -w /repo/app` so tests can read `../src/data/*.json`) and Node commands in `node:22-alpine` (`-v "$PWD":/work -w /work`). Ignore the Windows-only `G:\Programas\nodejs` and `GIT_SSH_COMMAND` workarounds.
+- **Linux / NixOS workstation:** [flake.nix](flake.nix) + [.envrc](.envrc) (`nix-direnv`) provide Go 1.26, Node 22, Python 3, and helper commands (`arribo-bootstrap`, `arribo-dev`, `arribo-lint`, `arribo-test-js`, `arribo-test-go`, `arribo-check`, `arribo-index`, `arribo-sizes`). Outside the Nix shell, run Go in `golang:1.26-alpine` (`-v "$PWD":/repo -w /repo/app`) and Node in `node:22-alpine` (`-v "$PWD":/work -w /work`). Ignore Windows-only workarounds.
 - **Windows machine:** installs Node under `G:\Programas\nodejs`, not `C:\Program Files\nodejs`. If `npm` ever falls off PATH in the Git Bash tool, run it as `node /g/Programas/nodejs/node_modules/npm/bin/npm-cli.js <script>` with a process-local `PATH` that includes `/g/Programas/nodejs`, or use PowerShell.
 
 ## Architecture
@@ -89,11 +88,11 @@ Consequences that are easy to get wrong:
 - `planner.go` — candidate generation (direct + one transfer) and the journey timeline: walks, catchable departures, absolute times, ranking, dedupe.
 - `schedules.go` (timetables, fleet registry), `schedlogic.go` (trip matching, delay engine, service hours), `synth.go` (schedule synthesis).
 - `geo.go` (geometry, GPS gap detection) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
-- `tracker*.go` (the Mataró tracker), `registry.go` — **only Mataró is registered**; there is nothing to re-enable.
+- `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.
 - `httpguard.go` — security headers, API rate limiter, trusted proxies, bounded bodies, the per-host TLS chain repair; `anomalies.go`, `incidentrun.go` — phantom-stretch and incident logic.
 - `jsobj.go`, `jsonparse.go`, `jsmap.go`, `jscase.go`, `mathjs.go` — JavaScript value semantics (ordered objects, `JSON.stringify` formatting, case mapping). Build responses with these, not Go maps or `encoding/json`, or key order and number formatting change.
 
-`server.go` is the route table, with compatibility aliases (`/api/mataro/*`, `/api/plan` vs `/api/mataro/plan`, and page aliases `/com-anar-hi`, `/rutes`, `/itinerari`, `/observatori`). Inspect it rather than assuming a contract has been retired.
+`server.go` is the route table, with compatibility aliases (`/api/mataro/*`, `/api/plan` vs `/api/mataro/plan`, `/sobre`, `/fonts`, `/com-anar-hi`, `/rutes`, `/itinerari`, `/observatori`) and `/mcp` (`mcp.go`). Inspect it rather than assuming a contract has been retired.
 
 ### Coordinates: two orders, both load-bearing
 
@@ -108,9 +107,9 @@ The platform distinguishes three things and must not conflate them: **fresh GPS*
 
 ### Frontend
 
-`public/` is served statically; `index.html` (main), `plan.html` (planner), `dades.html` (Observatori) each load scripts in a fixed order. The app-shell cache is versioned by `public/sw.js` **and** the HTML asset versions — **change both together**. Dynamic arrivals, fleet, and planner responses must stay out of offline caches; the catalog and textual stop search may be cached (32 entries, 24h TTL).
+`public/` has 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS in `public/js/{i18n,shared,features,screens}/` (`screens/{main,planner,observatori,sources,about}/`), and modular CSS in `public/css/{core,components,screens,dades,plan}/` imported via `@import`-only entrypoints (`base.css`, `dades.css`, `plan.css`). `scripts/lib/css_bundle.js` bundles CSS entrypoints and `scripts/minify_public.js` recursively minifies JS/CSS; `test/helpers/frontendLoader.cjs` loads modular slices for the 70 Node test suites. `public/sw.js` **and** HTML `?v=` asset versions move together. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
 
-Vanilla-JS constraints to preserve: Leaflet canvas renderer, event delegation, bounded caches, visibility-driven deep sleep, async state guards (stale-search invalidation in `plan.js`), and fully scrollable departure boards. [UI_GUIDE.md](UI_GUIDE.md) is the design system reference — CSS custom properties (`--c10-primary`, `--bg-surface*`, `--btn-*`), the 150 ms `cubic-bezier(0.16, 1, 0.3, 1)` interaction timing, and the button-class hierarchy (`.btn-primary`, `.btn-secondary`, pills, `.btn-icon`). Read it before adding UI.
+Vanilla-JS constraints: Leaflet canvas renderer, event delegation, bounded caches, visibility deep sleep, async state guards (stale-search invalidation in `planner-core.js`), scrollable departure boards. [UI_GUIDE.md](UI_GUIDE.md) defines tokens (`--c10-primary`, `--bg-surface*`, `--btn-*`), `150 ms` `cubic-bezier(0.16, 1, 0.3, 1)`, and button hierarchy.
 
 ### Data files
 
@@ -129,8 +128,9 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | built-in Avanza defaults | Override the SIRI account; public well-known values, not secrets |
 | `ARRIBO_ROOT` | the binary's directory | Holds `public/`, `src/data/` and `data/` |
 | `GOGC` / `GOMEMLIMIT` | `50` / `128MiB` in compose | See *Memory* in [app/README.md](app/README.md) |
-| `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_LINES` | `1` in compose / the 7 lines through Mataró | Moventis buses scraped from moventis.es arrival predictions (`app/moventis.go`): one request at a time, ≥11 s apart (robots.txt crawl delay) with a small jitter, backs off on the site's placeholder answer or HTTP 429 and grows the gap floor while recovering (hysteresis before resuming); positions are estimated (`/api/moventis`) |
-| `ARRIBO_AMB` | `1` in compose | AMB Bus Metropolità through the GTFS-RT pollers (needs `ARRIBO_GTFSRT=1`, `app/amb.go`): trip updates and alerts, no positions, no stored visits (`noHistory`) |
+| `ARRIBO_MOVENTIS` / `_LINES` / `_MARESME` / `_ALL` / `_VALLES` | `1` in compose | Moventis stop-prediction pollers (`moventis.go`, ≥11s crawl-delay + backoff, `/api/moventis`), NAP feeds (`moventisnap*.go`), Vallès Sarbus + Lleida `120/121/122/401` (`moventisvalles.go`) |
+| `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
+| `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint (`/mcp`, `mcp.go`); token requires `Authorization: Bearer` |
 
 The binary does **not** load `.env` — set real environment variables (or Compose `.env`).
 

@@ -1,0 +1,486 @@
+/* =====================================================================
+   DESIGN SYSTEM v1 — COMPONENT LAYER
+   From the Arribo! Design System (components/bundle.css, 2026-10-02):
+   Button, SegmentedControl, NavPill, StatusChip, LineBadge, Card, KpiTile.
+   Tokens only. New markup uses these; old classes move here screen by screen.
+   Where an old class shares a name (.btn-primary, .btn-secondary, .btn-sm,
+   .btn-icon, .card-title), the design-system rule is scoped to its component
+   (.btn.btn-primary, .card .card-title) so unmigrated screens keep their look.
+   ===================================================================== */
+
+/* Button: .btn plus exactly one variant */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(0); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; transform: none; }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn.btn-primary { background: var(--action); color: var(--on-action); box-shadow: none; }
+.btn.btn-primary:hover { background: var(--action-hover); }
+/* !important only to outrank the old .btn-secondary label colour, which is !important */
+.btn.btn-secondary { background: var(--bg-surface-elevated); color: var(--text-primary) !important; border-color: var(--border-strong); }
+.btn.btn-secondary:hover { background: var(--bg-hover-strong); color: var(--text-primary) !important; border-color: var(--focus-ring); }
+.btn.btn-ghost { background: transparent; color: var(--text-secondary); }
+.btn.btn-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
+.btn.btn-danger { background: var(--danger-tint); color: var(--danger); border-color: var(--danger); }
+.btn.btn-danger:hover { background: var(--danger); color: var(--text-inverse); }
+.btn.btn-sm { min-height: 28px; padding: 0 10px; font-size: 0.72rem; border-radius: var(--radius-sm); }
+.btn.btn-icon { width: 36px; padding: 0; border-radius: var(--radius-full); background: var(--bg-surface-elevated); color: var(--text-secondary); border-color: var(--border-subtle); }
+.btn.btn-icon:hover { color: var(--text-primary); border-color: var(--focus-ring); }
+.btn.btn-icon.btn-sm { width: 28px; }
+
+/* SegmentedControl: .pill-group holding .pill buttons */
+.pill-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+/* Between the operator pills and the picked operator's line pills. */
+.pill-group-divider { align-self: stretch; width: 1px; margin: var(--space-1) var(--space-2); background: var(--border-subtle); }
+.landing-op-row-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 100%;
+}
+.landing-op-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 4px; max-width: 100%; }
+.landing-op-row-wrap.has-toggle .landing-op-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.landing-op-row-wrap.has-toggle:not(.is-expanded) .landing-op-row {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.landing-op-row-wrap.has-toggle:not(.is-expanded) .landing-op-row .pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.landing-op-row .pill.is-clipped {
+  visibility: hidden;
+}
+.landing-op-row-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  padding: 5px 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+}
+.landing-op-row-toggle:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.landing-op-row-toggle svg {
+  transition: transform 150ms var(--ease-out);
+}
+.landing-op-row-wrap.is-expanded .landing-op-row-toggle svg {
+  transform: rotate(180deg);
+}
+.landing-op-row-wrap.has-toggle.is-expanded {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  z-index: 60;
+  padding: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.landing-op-row-wrap.has-toggle.is-expanded .landing-op-row {
+  justify-content: flex-start;
+}
+#landing-filter-tabs {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 4px 6px;
+}
+.landing-fav-line-badge { font-size: 0.72rem; padding: 2px 7px; border-radius: var(--radius-xs); font-weight: 700; }
+.landing-op-subdock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.landing-op-subdock-bar { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
+.landing-op-filter-input {
+  width: 100%;
+  max-width: 16rem;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+}
+.landing-op-filter-input:focus { border-color: var(--border-focus); }
+.landing-op-subdock-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  max-height: 9.5rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.landing-op-more-btn {
+  color: var(--c10-primary);
+  font-weight: 600;
+}
+.landing-op-empty {
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.pill {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.pill:hover { background: var(--bg-hover-strong); color: var(--text-primary); }
+.pill.is-active, .pill[aria-pressed="true"] { background: var(--action); color: var(--on-action); }
+
+/* NavPill: header links between Mapa, Com anar-hi and Dades */
+.nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.nav-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
+.nav-pill[aria-current="page"], .nav-pill.is-current { background: var(--brand-tint); color: var(--brand); border-color: var(--brand-strong); }
+.nav-pill svg { width: 14px; height: 14px; }
+
+/* StatusChip: .chip plus one state */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px 9px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.chip::before { content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; }
+.chip-plain::before { display: none; }
+.chip-live, .chip-on-time { color: var(--status-live); background: var(--status-live-tint); }
+.chip-estimated, .chip-late { color: var(--status-estimated); background: var(--status-estimated-tint); }
+.chip-scheduled, .chip-early { color: var(--status-scheduled); background: var(--status-scheduled-tint); }
+.chip-regulating { color: var(--status-regulating); background: var(--status-regulating-tint); }
+.chip-severe, .chip-danger { color: var(--danger); background: var(--danger-tint); }
+.chip-neutral { color: var(--text-secondary); background: var(--bg-surface-elevated); border-color: var(--border-strong); }
+
+/* LineBadge: the line code in its official colour.
+   Colour and ink come from data: --line-color / --line-ink, set per line from
+   the catalog (GTFS route_color / route_text_color; Mataró's values from its
+   catalog). The line-1 … line-8 classes stay as the fallback for Mataró. */
+.line-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: var(--line-color, var(--bg-surface-elevated));
+  color: var(--line-ink, var(--text-primary));
+}
+.line-badge.line-1 { --line-color: var(--line-1); --line-ink: var(--on-line-1); }
+.line-badge.line-2 { --line-color: var(--line-2); --line-ink: var(--on-line-2); }
+.line-badge.line-3 { --line-color: var(--line-3); --line-ink: var(--on-line-3); }
+.line-badge.line-4 { --line-color: var(--line-4); --line-ink: var(--on-line-4); }
+.line-badge.line-5 { --line-color: var(--line-5); --line-ink: var(--on-line-5); }
+.line-badge.line-6 { --line-color: var(--line-6); --line-ink: var(--on-line-6); }
+.line-badge.line-7 { --line-color: var(--line-7); --line-ink: var(--on-line-7); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.line-badge.line-8 { --line-color: var(--line-8); --line-ink: var(--on-line-8); }
+
+/* Card: one section of a page; never a card inside a card */
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+}
+.card-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-4); }
+.card .card-title { display: block; margin: 0; font-size: 1.05rem; line-height: 1.3; font-weight: 700; color: var(--text-primary); }
+.card-subtitle { margin: 2px 0 0; font-size: 0.78rem; line-height: 1.45; color: var(--text-secondary); }
+.card-inset { background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: var(--space-4); }
+
+/* KpiTile: one headline figure */
+.kpi { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4) var(--space-5); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); min-width: 0; }
+.kpi-label { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.kpi-value { font-family: var(--font-sans); font-size: 1.65rem; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.kpi-value.is-good { color: var(--punct-on-time); }
+.kpi-value.is-warn { color: var(--punct-late); }
+.kpi-value.is-bad { color: var(--punct-severe); }
+.kpi-value.is-info { color: var(--status-scheduled); }
+.kpi-note { font-size: 0.74rem; color: var(--text-secondary); }
+
+/* Line colours from data on the older badge classes (landing cards, line
+   picker): data-line="<operator>:<id>" gets --line-color / --line-ink from the
+   stylesheet TransitUtils.applyLineColors() writes from the catalog. A badge
+   with no catalog line falls back to neutral colours, as LineBadge does. */
+.landing-line-badge[data-line],
+.line-card-badge[data-line] {
+  background: var(--line-color, var(--bg-surface-elevated));
+  color: var(--line-ink, var(--text-primary));
+}
+.landing-line-badge:not([data-line]),
+.line-card-badge:not([data-line]) {
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+.landing-group-section + .landing-group-section { margin-top: var(--space-7); }
+/* "Show all N lines" under a long operator group (Rodalies, FGC). */
+.landing-group-section > .btn-expand-landing-group { margin-top: var(--space-4); }
+
+/* Empty result in a list (no inline styles in templates) */
+.empty-state {
+  padding: var(--space-8) var(--space-5);
+  text-align: center;
+  color: var(--text-muted);
+}
+.empty-state-title { font-size: 1rem; font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-1); }
+.empty-state-text { font-size: 0.85rem; max-width: 450px; margin: 0 auto; }
+
+/* Language switch in the page headers (i18n.js mountPickers) */
+.lang-select {
+  padding: 0.45rem 0.65rem 0.45rem 0.75rem;
+  line-height: 1.2;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.lang-select:hover { color: var(--text-primary); border-color: var(--focus-ring); }
+
+/* Indicative ticket price in a planner itinerary card */
+.planner-fare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.planner-fare-note {
+  flex-basis: 100%;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+/* Homepage network map: full-screen toggle (app.js setupNetworkMapFullscreen).
+   The frame goes full screen with the Fullscreen API; where an element cannot
+   (iPhone Safari) it becomes a fixed overlay over the viewport instead. */
+.network-map-fullscreen-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 600; /* above Leaflet's panes and the legend (500) */
+}
+.network-map-fullscreen-btn .fs-icon-exit,
+.network-map-fullscreen-btn[aria-pressed="true"] .fs-icon-enter { display: none; }
+.network-map-fullscreen-btn[aria-pressed="true"] .fs-icon-exit { display: inline; }
+
+.network-map-frame:fullscreen,
+.network-map-frame.is-pseudo-fullscreen {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-surface);
+}
+.network-map-frame.is-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  z-index: 1500; /* over the sticky header (1000/1100), under dialogs */
+}
+.network-map-frame:fullscreen #network-map-container,
+.network-map-frame.is-pseudo-fullscreen #network-map-container {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+.network-map-frame:fullscreen .network-map-fullscreen-btn,
+.network-map-frame.is-pseudo-fullscreen .network-map-fullscreen-btn {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
+}
+.network-map-frame:fullscreen .network-map-legend,
+.network-map-frame.is-pseudo-fullscreen .network-map-legend {
+  bottom: calc(0.6rem + env(safe-area-inset-bottom, 0px));
+}
+body.network-map-fullscreen-open { overflow: hidden; }
+
+/* The legend lists only the lines in view (networkMap.js renderLegend) and is
+   hidden when there are none; display:flex above would otherwise win. */
+.network-map-legend[hidden] { display: none; }
+
+/* Footer data sources link & dedicated /fonts page */
+.footer-sources { overflow-wrap: anywhere; }
+.footer-sources-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.footer-sources-link:hover { color: var(--text-primary); }
+
+.sources-section { margin-bottom: 2rem; }
+.sources-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.sources-section-header h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+.sources-count-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+}
+.sources-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: 0.9rem;
+}
+.source-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.source-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.source-card-title {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+  line-height: 1.3;
+}
+.source-card-tier {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 0.18rem 0.55rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.source-card-attribution {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.source-card-attribution a {
+  color: var(--c10-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.source-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: auto;
+}
+

@@ -12,12 +12,9 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 
 function createDeferred() {
@@ -388,13 +385,11 @@ function loadMapEnvironment({ fetchImpl } = {}) {
   sandbox.self = sandbox;
 
   vm.createContext(sandbox);
-  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
-  for (const loc of ['ca', 'es', 'en']) {
-    vm.runInContext(read(`public/js/i18n-${loc}.js`), sandbox, { filename: `public/js/i18n-${loc}.js` });
-  }
+  fl.loadSharedUtils(sandbox);
+  fl.runFilesInContext(['ca', 'es', 'en'].map((loc) => fl.I18N_LOCALE_FILE(loc)), sandbox);
   sandbox.__STRINGS = sandbox.__ARRIBO_I18N_DICTS__;
-  vm.runInContext(read('public/js/i18n.js'), sandbox, { filename: 'public/js/i18n.js' });
-  vm.runInContext(read('public/js/map.js'), sandbox, { filename: 'public/js/map.js' });
+  fl.runFilesInContext([fl.I18N_ENGINE_FILE], sandbox);
+  fl.loadMap(sandbox);
 
   const mapInst = new sandbox.TransitMap('map');
 

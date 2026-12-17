@@ -20,16 +20,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-
-const utilsSrc = read('public/js/utils.js');
-const obsSrc = read('public/js/observatori.js');
 
 function makeEventTarget() {
   const listeners = new Map();
@@ -205,9 +198,9 @@ function createObservatoriEnv({ search = '', fetchImpl, startNow = 1_700_000_000
   sandbox.globalThis = sandbox;
   windowObj.globalThis = sandbox;
 
-  vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'utils.js' });
-  vm.runInContext(obsSrc + '\n;globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori.js' });
+  fl.loadSharedUtils(sandbox);
+  fl.loadObservatori(sandbox, { includeBoot: true });
+  sandbox.__ObservatoriApp = sandbox.ObservatoriApp;
 
   return {
     sandbox,

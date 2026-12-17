@@ -23,20 +23,11 @@
  */
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const ok = (msg) => console.log(`  ✓ ${msg}`);
 const plain = (v) => JSON.parse(JSON.stringify(v));
-
-const utilsSrc = read('public/js/utils.js');
-const requestsSrc = read('public/js/requests.js');
-const stopFeaturesSrc = read('public/js/stopFeatures.js');
-const networkMapSrc = read('public/js/networkMap.js');
-const appSrc = read('public/js/app.js');
 
 const PX_PER_DEG = 1000;
 
@@ -505,9 +496,8 @@ function loadNetworkMapSandbox(opts = {}) {
 
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(`${networkMapSrc}\nthis.__NetworkMap = NetworkMap;`, sandbox, {
-    filename: 'public/js/networkMap.js'
-  });
+  fl.loadNetworkMap(sandbox);
+  vm.runInContext('this.__NetworkMap = NetworkMap;', sandbox);
 
   return {
     NetworkMap: sandbox.__NetworkMap,
@@ -690,12 +680,10 @@ function loadAppSandbox(opts = {}) {
   };
 
   vm.createContext(sandbox);
-  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  vm.runInContext(requestsSrc, sandbox, { filename: 'public/js/requests.js' });
-  vm.runInContext(stopFeaturesSrc, sandbox, { filename: 'public/js/stopFeatures.js' });
-  vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox, {
-    filename: 'public/js/app.js'
-  });
+  fl.loadSharedUtils(sandbox);
+  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 
   function createApp(overrides = {}) {
     const app = Object.create(sandbox.__TransitApp.prototype);

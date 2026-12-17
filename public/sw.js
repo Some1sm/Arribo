@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v222';
+const CACHE_NAME = 'arribo-mataro-cache-v223';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.222';
+const VERSION = '9.4.223';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
@@ -12,10 +12,47 @@ const STATIC_SHELL_ASSETS = [
   '/icons/icon-512.png',
   `/css/base.css?v=${VERSION}`,
   ...[
-    'utils', 'i18n', 'storage', 'pwa',
-    'requests', 'stopFeatures', 'journeys', 'journeyControls', 'map', 'networkMap', 'app'
-  ].map(name => `/js/${name}.js?v=${VERSION}`),
-  `/js/i18n-ca.js?v=${VERSION}`
+    'shared/formatters',
+    'shared/fetchCache',
+    'shared/theme',
+    'shared/clipboard',
+    'shared/statusViews',
+    'shared/a11y',
+    'shared/combobox',
+    'shared/utils',
+    'i18n/ca',
+    'i18n/i18n',
+    'shared/storage',
+    'shared/requests',
+    'shared/pwa',
+    'features/stops/stopFeatures',
+    'features/journeys/journeys',
+    'features/journeys/journeyControls',
+    'features/map/map-helpers',
+    'features/map/map-core',
+    'features/map/map-stops',
+    'features/map/map-vehicles',
+    'features/map/network-core',
+    'features/map/network-routes',
+    'features/map/network-vehicles',
+    'screens/main/app-core',
+    'screens/main/fleet-realtime',
+    'screens/main/landing-catalog',
+    'screens/main/landing-favorites',
+    'screens/main/landing-search',
+    'screens/main/line-status',
+    'screens/main/line-alerts',
+    'screens/main/departures',
+    'screens/main/telemetry-timeline',
+    'screens/main/stops-browser',
+    'screens/main/stops-schematic',
+    'screens/main/stop-modal',
+    'screens/main/planner-modal',
+    'screens/main/network-controls',
+    'screens/main/network-lifecycle',
+    'screens/main/network-filters',
+    'screens/main/main-boot'
+  ].map(name => `/js/${name}.js?v=${VERSION}`)
 ];
 
 const canonicalRoute = pathname => {
@@ -30,7 +67,7 @@ const canonicalRoute = pathname => {
 
 const isVersionedAsset = url => {
   if (url.searchParams.get('v') !== VERSION) return false;
-  return /^\/css\/[^/]+\.css$/.test(url.pathname) || /^\/js\/[^/]+\.js$/.test(url.pathname);
+  return !url.pathname.includes('..') && (/^\/css\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.css$/.test(url.pathname) || /^\/js\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(url.pathname));
 };
 
 self.addEventListener('install', event => {
@@ -44,7 +81,7 @@ self.addEventListener('message', event => {
   if (event.data?.type === 'WARM_LOCALE') {
     const lang = event.data?.lang;
     if (!ALLOWED_LOCALES.includes(lang)) return;
-    const url = `/js/i18n-${lang}.js?v=${VERSION}`;
+    const url = `/js/i18n/${lang}.js?v=${VERSION}`;
     const task = caches.open(CACHE_NAME).then(async cache => {
       if (await cache.match(url)) return;
       await cache.add(url);

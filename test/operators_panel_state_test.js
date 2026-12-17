@@ -14,16 +14,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
-const root = path.join(__dirname, '..');
-const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-
-const utilsSrc = read('public/js/utils.js');
-const opsSrc = read('public/js/operators.js');
 
 function makeEventTarget() {
   const listeners = new Map();
@@ -297,10 +290,7 @@ function createOperatorsEnv({
   sandbox.globalThis = sandbox;
   windowObj.globalThis = sandbox;
 
-  vm.createContext(sandbox);
-  if (loadUtils) {
-    vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
-  }
+  fl.runFilesInContext(loadUtils ? fl.SHARED_UTILS_FILES : [], sandbox);
   return {
     sandbox,
     windowObj,
@@ -367,7 +357,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     const restoredPill = makeEl('', { dataset: { dadesScope: 'rodalies' } });
     env.scopeDock.querySelector = sel => (sel === '[data-dades-scope="rodalies"]' ? restoredPill : null);
 
-    vm.runInContext(opsSrc, env.sandbox, { filename: 'public/js/operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
     await flushMicrotasks(20);
 
     assert.equal(env.documentObj.body.dataset.dadesScope, 'all', 'unknown ?xarxa falls back to all');
@@ -437,7 +427,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     const env = createOperatorsEnv({ search: '?xarxa=moventis', fetchImpl });
     env.documentObj.body.dataset.dadesScope = 'est';
     env.documentObj.addEventListener('arribo:scope', ev => scopeEvents.push(ev.detail));
-    vm.runInContext(opsSrc, env.sandbox, { filename: 'public/js/operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
     await flushMicrotasks(20);
 
     assert.equal(env.section.hidden, true, 'section hidden when no operators active');
@@ -549,7 +539,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl });
-    vm.runInContext(opsSrc, env.sandbox, { filename: 'public/js/operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
     await flushMicrotasks(25);
 
     const html = env.body.innerHTML;
@@ -673,7 +663,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl });
-    vm.runInContext(opsSrc, env.sandbox, { filename: 'public/js/operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
     await flushMicrotasks(25);
 
     assert.equal(trendCalls.length, 1, 'initial load fetches 30-day trend for hasHistory operator only');
@@ -743,7 +733,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
         return jsonResponse({ success: true });
       }
     });
-    vm.runInContext(opsSrc, errEnv.sandbox, { filename: 'public/js/operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], errEnv.sandbox);
     await flushMicrotasks(25);
     const fgcTrendHost = errEnv.documentObj.getElementById('op-trend-fgc');
     assert.ok(fgcTrendHost.innerHTML.includes('ops.loadError'), 'initial trend failure renders ops.loadError fallback');
@@ -804,7 +794,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl });
-    vm.runInContext(opsSrc, env.sandbox, { filename: 'public/js/operators.js' });
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
     await flushMicrotasks(20);
 
     // Click R1, then immediately click R2 before R1 resolves -> lineSeq race guard test
