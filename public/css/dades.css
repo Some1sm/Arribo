@@ -5,6 +5,7 @@
 .observatori-table-wrapper:has(.stop-heatmap) {
   max-height: 70vh;
   overflow: auto;
+  scroll-padding-top: 3rem;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -3499,7 +3500,7 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .observatori-toolbar {
   order: 4;
   position: sticky;
-  top: 56px;
+  top: var(--header-height);
   z-index: 40;
   background: var(--bg-main);
   padding: 0.5rem 0;
