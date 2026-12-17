@@ -562,7 +562,7 @@ async function run() {
             setAttribute(name, value) { if (name === 'data-theme') currentTheme = value; },
             getAttribute(name) { return name === 'data-theme' ? currentTheme : null; }
           },
-          getElementById(id) { return id === 'btn-page-theme-toggle' ? toggleBtn : null; },
+          getElementById(id) { return id === 'btn-theme-toggle' ? toggleBtn : null; },
           addEventListener(type, fn) {
             if (!docListeners.has(type)) docListeners.set(type, []);
             docListeners.get(type).push(fn);

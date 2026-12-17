@@ -186,7 +186,7 @@ class PlannerPageApp {
       if (this.mapController) this.mapController.setTheme(theme);
     };
     if (window.TransitUtils && typeof window.TransitUtils.initThemeToggle === 'function') {
-      window.TransitUtils.initThemeToggle('#btn-page-theme-toggle', applyToMap);
+      window.TransitUtils.initThemeToggle('#btn-theme-toggle', applyToMap);
       return;
     }
     // Fallback when the shared theme helpers are not loaded.
@@ -203,7 +203,7 @@ class PlannerPageApp {
       }
     };
     writeStored(readStored());
-    const btnTheme = document.getElementById('btn-page-theme-toggle');
+    const btnTheme = document.getElementById('btn-theme-toggle');
     if (btnTheme) {
       btnTheme.addEventListener('click', () => {
         const cur = document.documentElement.getAttribute('data-theme') || 'dark';

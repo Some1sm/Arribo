@@ -73,7 +73,7 @@
     return typeof doc.querySelector === 'function' ? doc.querySelector(target) : null;
   }
 
-  function initThemeToggle(buttonSelector = '#btn-page-theme-toggle', onChange = null) {
+  function initThemeToggle(buttonSelector = '#btn-theme-toggle', onChange = null) {
     const doc = global.document;
     const saved = getStoredTheme();
     doc?.documentElement?.setAttribute?.('data-theme', saved);

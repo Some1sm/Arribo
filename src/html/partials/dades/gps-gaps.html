@@ -1,0 +1,66 @@
+<!-- After the delays: the GPS / signal loss map uses the report's period (24 h / 48 h / 7 dies) -->
+<!-- Where buses lose GPS or per-stop arrival signal -->
+<section class="gps-gaps-card" id="gps-gaps-section" role="tabpanel" aria-labelledby="tab-dades-signal">
+  <div class="gps-gaps-head">
+    <div style="display:flex; align-items:center; gap:0.6rem;">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent-warning);" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+      <div>
+        <h3 id="gps-gaps-title" class="gps-gaps-title" data-i18n="dades.gpsTitle">On perden el GPS els autobusos</h3>
+        <p class="gps-gaps-subtitle" id="gps-gaps-subtitle" data-i18n="dades.gpsSubtitle">Llocs on un bus deixa d'enviar la seva posició durant 90 s o més i el mapa en directe l'ha d'estimar.</p>
+        <p class="gps-gaps-subtitle dades-all-only" data-i18n="dades.gpsTrainsNote">Disponible per a Mataró Bus, Moventis (GPS i pèrdues de previsió per parada), AMB Bus, Sagalés, Rodalies i FGC.</p>
+      </div>
+    </div>
+    <div class="gps-gaps-filters">
+      <div class="observatori-mode-toggle-group" id="gps-gaps-agency" role="group" aria-label="Operador" data-i18n-aria-label="dades.gpsAgencyAria" hidden></div>
+      <div class="observatori-mode-toggle-group" id="gps-gaps-mode" role="group" aria-label="Mode de detecció" data-i18n-aria-label="dades.gpsModeAria" hidden>
+        <button type="button" class="observatori-pill-btn active" data-gps-mode="gps" data-i18n="dades.gpsModeGps">GPS directe</button>
+        <button type="button" class="observatori-pill-btn" data-gps-mode="stop" data-i18n="dades.gpsModeStop">Per parada (previsions)</button>
+      </div>
+      <div class="observatori-mode-toggle-group" id="gps-gaps-lines" role="group" aria-label="Línia" data-i18n-aria-label="dades.gpsLinesAria">
+        <button type="button" class="observatori-pill-btn active" data-gps-line="all" data-i18n="dades.gpsAllLines">Totes</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L1">L1</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L2">L2</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L3">L3</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L4">L4</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L5">L5</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L6">L6</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L7">L7</button>
+        <button type="button" class="observatori-pill-btn" data-gps-line="L8">L8</button>
+      </div>
+      <div class="observatori-mode-toggle-group" id="gps-gaps-hide" role="group" aria-label="Busos al mapa" data-i18n-aria-label="dades.gpsHideAria">
+        <button type="button" class="observatori-pill-btn active" data-gps-hide="" data-i18n="dades.gpsHideAll">Tots els busos</button>
+        <button type="button" class="observatori-pill-btn" data-gps-hide="suspect" data-i18n="dades.gpsHideSuspect">Sense problemes</button>
+        <button type="button" class="observatori-pill-btn" data-gps-hide="watch" data-i18n="dades.gpsHideWatch">Sense problemes ni «per sobre»</button>
+      </div>
+      <div class="observatori-mode-toggle-group gps-gaps-min" id="gps-gaps-min-group" hidden>
+        <label for="gps-gaps-min" data-i18n="dades.gpsMinLabel">Mínim de pèrdues al mateix punt</label>
+        <input type="range" id="gps-gaps-min" min="1" max="10" step="1" value="1">
+        <output for="gps-gaps-min" id="gps-gaps-min-value">1+</output>
+      </div>
+    </div>
+  </div>
+  <p class="gps-gaps-summary" id="gps-gaps-summary" aria-live="polite" data-i18n="dades.gpsLoading">Carregant pèrdues de senyal...</p>
+  <div class="gps-gaps-layout">
+    <div class="gps-gaps-map-wrap">
+      <div class="gps-gaps-map-box">
+        <div class="gps-gaps-map" id="gps-gaps-map" role="region" aria-label="Mapa de Mataró amb els punts on els autobusos perden el GPS" data-i18n-aria-label="dades.gpsMapAria"></div>
+        <div class="gps-gaps-empty" id="gps-gaps-empty" hidden></div>
+      </div>
+      <div class="gps-gaps-legend">
+        <span><i class="gps-gaps-dot recurrent"></i><span id="gps-gaps-legend-recurrent" data-i18n="dades.gpsLegendRecurrent">Punt recurrent (3+ pèrdues, 2+ busos)</span></span>
+        <span><i class="gps-gaps-dot"></i><span data-i18n="dades.gpsLegendSingle">Pèrdua puntual</span></span>
+        <span><i class="gps-gaps-line"></i><span data-i18n="dades.gpsLegendSegment">Tram sense senyal</span></span>
+      </div>
+    </div>
+    <div class="gps-gaps-side">
+      <div class="gps-gaps-detail" id="gps-gaps-detail" aria-live="polite" hidden></div>
+      <ol class="gps-gaps-list" id="gps-gaps-list" aria-label="Punts amb més pèrdues de senyal" data-i18n-aria-label="dades.gpsListAria"></ol>
+    </div>
+  </div>
+  <div class="gps-bus-block" id="gps-gaps-buses-block" hidden>
+    <h4 class="gps-bus-title" id="gps-gaps-buses-title" data-i18n="dades.gpsBusesTitle">Quins busos el perden més</h4>
+    <p class="gps-bus-intro" id="gps-gaps-buses-intro" data-i18n="dades.gpsBusesIntro">Cada bus comparat amb els altres que fan les mateixes línies, per cada 100 parades. Si un bus el perd molt més que els companys pels mateixos carrers, apunta a l'equip del bus; si el perd on els altres també el perden, és la cobertura.</p>
+    <ol class="gps-bus-list" id="gps-gaps-buses" aria-label="Busos amb més pèrdues de senyal" data-i18n-aria-label="dades.gpsBusesAria"></ol>
+    <p class="gps-bus-foot" id="gps-gaps-buses-foot"></p>
+  </div>
+</section>

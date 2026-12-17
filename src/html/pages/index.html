@@ -1,0 +1,62 @@
+{{> head.html}}
+<body>
+  {{> header.html}}
+
+  <!-- Main App Container -->
+  <main class="app-main" id="main-content" tabindex="-1">
+    {{> index/view-landing.html}}
+
+    {{> index/view-active-line.html}}
+  </main>
+
+  {{> modals/line-picker.html}}
+
+  {{> modals/stop-details.html}}
+
+  {{> modals/disruptions.html}}
+
+  {{> modals/zone-picker.html}}
+
+  {{> modals/planner.html}}
+
+  {{> modals/alarm-alert.html}}
+
+  {{> modals/network-map-filter.html}}
+
+  {{> footer.html}}
+
+  <!-- Leaflet JS -->
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <!-- App Scripts -->
+  {{> base-scripts.html}}
+  <script defer src="/js/shared/requests.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/stops/stopFeatures.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/journeys/journeys.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/journeys/journeyControls.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-helpers.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-core.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-stops.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-vehicles.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/network-core.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/network-routes.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/network-vehicles.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/app-core.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/fleet-realtime.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/landing-catalog.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/landing-favorites.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/landing-search.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/line-status.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/line-alerts.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/departures.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/telemetry-timeline.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/stops-browser.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/stops-schematic.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/stop-modal.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/planner-modal.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/network-controls.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/network-lifecycle.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/network-filters.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/main/main-boot.js?v={{ASSET_VERSION}}"></script>
+</body>
+</html>

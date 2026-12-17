@@ -1,0 +1,248 @@
+{{> head.html}}
+<body class="planner-page-body">
+  {{> header.html}}
+
+  <main class="plan-main-container" id="main-content" tabindex="-1">
+    <h1 class="sr-only" data-i18n="plan.headerPill">Rutes</h1>
+    <!-- Left Sidebar: Search & Results -->
+    <aside class="plan-sidebar sheet-split" id="plan-sidebar">
+      <!-- Mobile Sheet Drag Handle & View Switcher -->
+      <div class="plan-sheet-bar" id="plan-sheet-bar" title="Arrossega o prem per canviar mida" data-i18n-title="plan.sheetBarTitle">
+        <div class="sheet-drag-pill" id="sheet-drag-pill"></div>
+        <div class="sheet-view-toggles">
+          <button type="button" class="sheet-toggle-btn" id="btn-sheet-map" title="Veure mapa ampliat" data-i18n-title="plan.sheetMapTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
+            <span data-i18n="plan.sheetMap">Mapa</span>
+          </button>
+          <button type="button" class="sheet-toggle-btn active" id="btn-sheet-split" title="Vista dividida" data-i18n-title="plan.sheetSplitTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+            <span data-i18n="plan.sheetSplit">Mig</span>
+          </button>
+          <button type="button" class="sheet-toggle-btn" id="btn-sheet-routes" title="Veure rutes a pantalla completa" data-i18n-title="plan.sheetRoutesTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span id="label-sheet-routes" data-i18n="plan.sheetRoutes">Rutes</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="plan-search-box" id="plan-search-box">
+        <!-- Compact Summary Header (displayed after search on mobile) -->
+        <div class="plan-trip-summary" id="plan-trip-summary" style="display:none;">
+          <button type="button" class="trip-summary-content" id="btn-expand-search" title="Prem per modificar origen o destinació" data-i18n-title="plan.summaryExpandTitle">
+            <span class="trip-summary-line">
+              <span class="trip-summary-dot dot-origin"></span>
+              <span class="trip-summary-text" id="trip-summary-from" data-i18n="plan.summaryFromDefault">Origen</span>
+            </span>
+            <span class="trip-summary-arrow">➔</span>
+            <span class="trip-summary-line">
+              <span class="trip-summary-dot dot-dest"></span>
+              <span class="trip-summary-text" id="trip-summary-to" data-i18n="plan.summaryToDefault">Destinació</span>
+            </span>
+          </button>
+          <button type="button" class="btn-trip-edit" id="btn-trip-edit" title="Modificar adreces" data-i18n-title="plan.summaryEditTitle">
+            <span data-i18n="plan.summaryEdit">Canviar</span>
+          </button>
+        </div>
+
+        <!-- Full Search Form -->
+        <div class="plan-search-form" id="plan-search-form">
+          <div class="planner-form-container" style="padding:0; background:transparent; border:none; box-shadow:none;">
+            <!-- Origin Input -->
+            <div class="planner-input-group" style="margin-bottom:0.6rem;">
+              <label class="planner-label" for="page-planner-origin">
+                <span class="planner-dot dot-origin"></span>
+                <span data-i18n="plan.originLabel">ORIGEN:</span>
+              </label>
+              <div class="planner-input-wrapper">
+                <input type="text" id="page-planner-origin" class="planner-input" placeholder="Adreça o parada" data-i18n-placeholder="plan.originPlaceholder" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="page-planner-origin-dropdown">
+                <button type="button" class="btn-planner-geo btn-planner-gps" id="btn-page-planner-gps" title="Utilitzar la meva ubicació actual" data-i18n-title="plan.gpsTitle">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+                  <span>GPS</span>
+                </button>
+                <button type="button" class="btn-planner-map-pick" id="btn-page-planner-pick-origin" title="Triar origen al mapa" data-i18n-title="plan.pickOriginTitle" aria-label="Triar origen al mapa" data-i18n-aria-label="plan.pickOriginTitle" aria-pressed="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+                </button>
+              </div>
+              <div id="page-planner-origin-dropdown" class="planner-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel" style="display:none;"></div>
+              <p id="page-planner-origin-error" class="planner-field-error" hidden></p>
+            </div>
+
+            <!-- Swap Button -->
+            <div style="display:flex; justify-content:center; margin:-6px 0 2px 0;">
+              <button type="button" class="btn-planner-swap" id="btn-page-planner-swap" title="Intercanviar origen i destinació" data-i18n-title="plan.swapTitle" aria-label="Intercanviar origen i destinació" data-i18n-aria-label="plan.swapTitle">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+              </button>
+            </div>
+
+            <!-- Destination Input -->
+            <div class="planner-input-group" style="margin-bottom:0.75rem;">
+              <label class="planner-label" for="page-planner-dest">
+                <span class="planner-dot dot-dest"></span>
+                <span data-i18n="plan.destLabel">DESTINACIÓ:</span>
+              </label>
+              <div class="planner-input-wrapper">
+                <input type="text" id="page-planner-dest" class="planner-input" placeholder="Adreça o parada" data-i18n-placeholder="plan.destPlaceholder" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="page-planner-dest-dropdown">
+                <button type="button" class="btn-planner-map-pick" id="btn-page-planner-pick-dest" title="Triar destinació al mapa" data-i18n-title="plan.pickDestTitle" aria-label="Triar destinació al mapa" data-i18n-aria-label="plan.pickDestTitle" aria-pressed="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+                </button>
+              </div>
+              <div id="page-planner-dest-dropdown" class="planner-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel" style="display:none;"></div>
+              <p id="page-planner-dest-error" class="planner-field-error" hidden></p>
+            </div>
+
+            <!-- Preferences Selection Pills -->
+            <div class="planner-prefs-container">
+              <span class="planner-prefs-label" data-i18n="plan.prefLabel">PREFERÈNCIA:</span>
+              <div class="planner-prefs-pills" id="planner-prefs-group">
+                <button type="button" class="plan-pref-pill active" data-pref="fastest" aria-pressed="true" title="Troba la ruta amb menys temps total" data-i18n-title="plan.prefFastestTitle">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  <span data-i18n="plan.prefFastest">Més ràpid</span>
+                </button>
+                <button type="button" class="plan-pref-pill" data-pref="least_walking" aria-pressed="false" title="Prioritza rutes amb menys distància caminant" data-i18n-title="plan.prefLeastWalkTitle">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2"/><path d="m9 20 3-6 3 2 2 4"/></svg>
+                  <span data-i18n="plan.prefLeastWalk">Menys caminar</span>
+                </button>
+                <button type="button" class="plan-pref-pill" data-pref="direct_only" aria-pressed="false" title="Mostra només línies directes sense transbordament" data-i18n-title="plan.prefDirectTitle">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                  <span data-i18n="plan.prefDirect">Sense transbord</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Search Button -->
+            <button type="button" class="btn-planner-search" id="btn-page-planner-search" style="padding:0.75rem; font-size:0.92rem; margin-top:0.6rem;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <span data-i18n="plan.searchBtn">Cercar la millor ruta</span>
+            </button>
+
+            <!-- Collapsible Secondary Options Toggle Bar -->
+            <div class="planner-options-toggle-bar" id="planner-options-toggle-bar">
+              <button type="button" class="btn-toggle-secondary-options" id="btn-toggle-secondary-options" aria-expanded="false" title="Canviar horari de sortida, ritme a peu o consultar trajectes desats" data-i18n-title="plan.moreOptionsTitle">
+                <span style="display:flex; align-items:center; gap:6px;">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span id="label-secondary-toggle" data-i18n="plan.moreOptions">Més opcions (Horari, a peu, trajectes)</span>
+                </span>
+                <svg class="toggle-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </div>
+
+            <!-- Collapsible Secondary Options (Horari, Paràmetres a peu, Els teus trajectes) -->
+            <div class="planner-secondary-options" id="planner-secondary-options">
+              <!-- Departure Time Switcher -->
+              <div class="planner-time-container">
+                <div class="planner-time-toggle-row">
+                  <span class="planner-prefs-label" data-i18n="plan.timeLabel">HORARI:</span>
+                  <div class="planner-time-tabs" id="planner-time-tabs">
+                    <button type="button" class="plan-time-tab active" id="btn-time-now" data-time-mode="now">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                      <span data-i18n="plan.timeNow">Ara mateix</span>
+                    </button>
+                    <button type="button" class="plan-time-tab" id="btn-time-future" data-time-mode="future">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                      <span data-i18n="plan.timeFuture">Sortir a les...</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="planner-time-inputs" id="planner-time-inputs" style="display:none;">
+                  <div class="planner-time-inputs-grid">
+                    <div class="time-field-wrapper">
+                      <label for="plan-time-val" class="time-field-label" data-i18n="plan.hourLabel">Hora:</label>
+                      <input type="time" id="plan-time-val" class="planner-native-input" aria-label="Hora de sortida" data-i18n-aria-label="plan.hourAria">
+                    </div>
+                    <div class="time-field-wrapper">
+                      <label for="plan-date-val" class="time-field-label" data-i18n="plan.dateLabel">Dia:</label>
+                      <input type="date" id="plan-date-val" class="planner-native-input" aria-label="Data de sortida" data-i18n-aria-label="plan.dateAria">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Engineered Walking Settings -->
+              <div class="planner-walking-settings">
+                <div class="walking-settings-header">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2"/><path d="m9 20 3-6 3 2 2 4"/><path d="m6 16 3-4-1-4 4-2 3 3"/></svg>
+                  <span data-i18n="plan.walkSettingsTitle">Paràmetres a peu</span>
+                </div>
+                <div class="walking-settings-grid">
+                  <div class="setting-field">
+                    <label for="plan-walking-speed" class="setting-label" data-i18n="plan.walkPaceLabel">Ritme a peu</label>
+                    <div class="select-wrapper">
+                      <select id="plan-walking-speed" class="planner-select">
+                        <option value="50" data-i18n="plan.walkSlow">Tranquil (3.0 km/h)</option>
+                        <option value="80" selected data-i18n="plan.walkNormal">Normal (4.8 km/h)</option>
+                        <option value="100" data-i18n="plan.walkFast">Ràpid (6.0 km/h)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-field">
+                    <label for="plan-max-walk" class="setting-label" data-i18n="plan.walkMaxDistLabel">Distància màx. (metres)</label>
+                    <input id="plan-max-walk" class="planner-number-input" type="number" min="50" max="5000" step="50" value="2000">
+                  </div>
+                </div>
+                <div class="accessibility-note">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                  <span data-i18n="plan.accessibilityNote">Accessibilitat sense esglaons segons vehicle assignat.</span>
+                </div>
+              </div>
+
+              <!-- Saved Trips Section -->
+              <section id="journey-library" class="journey-library-card" aria-label="Trajectes desats" data-i18n-aria-label="plan.savedTripsAria"></section>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Results List Wrapper -->
+      <div class="plan-results-wrapper">
+        <div class="plan-results-area" id="page-planner-results" tabindex="0" role="region" aria-label="Resultats d'itineraris" data-i18n-aria-label="plan.resultsAria">
+          <div style="text-align:center; padding:3rem 1rem; color:var(--text-secondary);">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" style="margin-bottom:0.75rem;"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <div style="font-weight:700; font-size:1rem; color:var(--text-primary); margin-bottom:0.35rem;" data-i18n="plan.emptyTitle">On vols anar?</div>
+            <div style="font-size:0.85rem; line-height:1.4;" data-i18n="plan.emptyDesc">Introdueix un origen i una destinació a Catalunya per calcular la ruta més ràpida en bus, tren, metro o tramvia.</div>
+          </div>
+        </div>
+        <div class="plan-scroll-hint" id="plan-scroll-hint">
+          <span data-i18n="plan.scrollHint">↕ Llisca per veure totes les opcions</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Area: Interactive Leaflet Map -->
+    <section class="plan-map-view" aria-label="Visualització del mapa del trajecte" data-i18n-aria-label="plan.mapAria">
+      <div id="plan-map"></div>
+      <div class="plan-map-pick-banner" id="plan-map-pick-banner" role="status" aria-live="polite" hidden>
+        <span class="plan-map-pick-dot" id="plan-map-pick-dot"></span>
+        <span id="plan-map-pick-text" data-i18n="plan.pickOriginBanner">Fes clic al mapa per marcar l'origen</span>
+        <button type="button" class="plan-map-pick-cancel" id="btn-plan-map-pick-cancel" data-i18n="plan.pickCancel">Cancel·lar</button>
+      </div>
+      <button type="button" class="btn-floating-routes" id="btn-floating-routes" title="Veure llistat de rutes" data-i18n-title="plan.floatingRoutesTitle">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        <span data-i18n="plan.floatingRoutes">Veure rutes</span>
+        <span class="floating-routes-badge" id="floating-routes-badge"></span>
+      </button>
+    </section>
+  </main>
+
+  {{> plan/modal-nav-guide.html}}
+
+  {{> footer.html}}
+
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  {{> base-scripts.html}}
+  <script defer src="/js/shared/requests.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/stops/stopFeatures.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/journeys/journeys.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/journeys/journeyControls.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-helpers.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-core.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-stops.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/features/map/map-vehicles.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-core.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-bindings.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-form.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-results.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-polling.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-guide.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/planner/planner-boot.js?v={{ASSET_VERSION}}"></script>
+</body>
+</html>

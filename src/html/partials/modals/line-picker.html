@@ -1,0 +1,29 @@
+<!-- Universal Multi-City Line Selector Modal / Command Center -->
+<div class="line-picker-modal-backdrop" id="line-picker-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="line-picker-title">
+  <div class="line-picker-modal">
+    <button type="button" class="modal-close-btn" id="line-picker-close-btn" data-i18n-aria-label="common.closeWindow" aria-label="Tancar finestra">&times;</button>
+
+    <div class="line-picker-header">
+      <div class="target-badge" id="line-picker-badge" data-i18n="picker.badge">Mataró Bus Urbà</div>
+      <h3 class="line-picker-title" id="line-picker-title" data-i18n="picker.title">Explorador de Línies de Mataró</h3>
+      <p class="line-picker-subtitle" id="line-picker-subtitle" data-i18n="picker.subtitle">Accés instantani a les 8 línies de la xarxa urbana (L1 a L8)</p>
+    </div>
+
+    <!-- Quick Search Filter in Modal -->
+    <div class="line-picker-search-bar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="text" id="line-picker-search-input" class="line-picker-search-input" data-i18n-placeholder="picker.search" placeholder="🔍 Cerca per línia (ex: L1, L2, L3, 5, 8)..." autocomplete="off">
+    </div>
+
+    <!-- City & Network Filter Pills -->
+    <!-- Filled from the line catalog (app.js renderPickerFilterTabs) -->
+    <div class="line-picker-filter-tabs">
+      <div class="pill-group" id="line-picker-filter-tabs" role="group" data-i18n-aria-label="index.pickerFilterAria" aria-label="Filtra les línies"></div>
+    </div>
+
+    <!-- Scrollable Lines Grid & Categories -->
+    <div class="line-picker-scroll-container" id="line-picker-container">
+      <!-- Rendered dynamically -->
+    </div>
+  </div>
+</div>

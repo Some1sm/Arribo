@@ -1,0 +1,53 @@
+{{> head.html}}
+<body class="observatori-page-body observatori-page sources-page">
+  {{> header.html}}
+
+  <main class="observatori-page-container" id="main-content" tabindex="-1">
+    <div class="observatori-page-hero">
+      <h1 data-i18n="sources.heroTitle">Fonts de dades i atribucions</h1>
+      <p id="sources-intro" data-i18n="sources.heroIntro">Operadors de transport públic, feeds en temps real, horaris GTFS, mapes i tarifes integrats a Arribo!.</p>
+    </div>
+
+    <section class="sources-section">
+      <div class="sources-section-header">
+        <h2 data-i18n="sources.operatorsHeading">Operadors de transport</h2>
+        <span class="sources-count-pill" id="sources-summary-pill">...</span>
+      </div>
+      <div class="sources-grid" id="sources-operators-grid">
+        <div class="source-card"><p class="source-card-attribution" data-i18n="sources.loading">Carregant operadors…</p></div>
+      </div>
+    </section>
+
+    <section class="sources-section">
+      <div class="sources-section-header">
+        <h2 data-i18n="sources.infraHeading">Mapes, rutes a peu i tarifes</h2>
+      </div>
+      <div class="sources-grid">
+        <article class="source-card">
+          <div class="source-card-header">
+            <h3 class="source-card-title" data-i18n="sources.mapsTitle">Mapes base</h3>
+          </div>
+          <p class="source-card-attribution">OpenStreetMap contributors · CARTO Basemaps · Leaflet</p>
+        </article>
+        <article class="source-card">
+          <div class="source-card-header">
+            <h3 class="source-card-title" data-i18n="sources.walkTitle">Rutes a peu</h3>
+          </div>
+          <p class="source-card-attribution">OpenRouteService (© openrouteservice.org by HeiGIT · Map data © OpenStreetMap contributors)</p>
+        </article>
+        <article class="source-card">
+          <div class="source-card-header">
+            <h3 class="source-card-title" data-i18n="sources.faresTitle">Tarifes integrades ATM</h3>
+          </div>
+          <p class="source-card-attribution">Autoritat del Transport Metropolità (ATM Barcelona) · GTFS-Fares v2 via Punto de Acceso Nacional (NAP 2059)</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  {{> footer.html}}
+
+  {{> base-scripts.html}}
+  <script defer src="/js/screens/sources/sources.js?v={{ASSET_VERSION}}"></script>
+</body>
+</html>

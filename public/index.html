@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ca">
+<html lang="ca" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,7 +9,7 @@
   <meta property="og:site_name" content="Arribo!">
   <meta property="og:title" content="Arribo! | Transport públic de Catalunya en temps real">
   <meta property="og:description" content="Mapa en temps real, arribades i seguiment del transport públic a Catalunya: bus urbà i interurbà, Rodalies, FGC, metro i tramvia.">
-  
+
   <!-- Web App Manifest & PWA Meta -->
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -20,18 +20,15 @@
   <meta name="apple-mobile-web-app-title" content="Arribo!">
 
   <!-- Favicon -->
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2310b981%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3%22/><path d=%22M9.3 17.5h5.4%22/><path d=%22M2 11.6h20%22/><path d=%22M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4%22/><circle cx=%227%22 cy=%2217.5%22 r=%222.3%22/><circle cx=%2217%22 cy=%2217.5%22 r=%222.3%22/></svg>">
-  
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2310b981' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3'/><path d='M9.3 17.5h5.4'/><path d='M2 11.6h20'/><path d='M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4'/><circle cx='7' cy='17.5' r='2.3'/><circle cx='17' cy='17.5' r='2.3'/></svg>">
+
   <!-- Fonts: Geist & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  
-  <!-- Leaflet CSS -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
-  
-  <!-- App Styles -->
-  <link rel="stylesheet" href="/css/base.css?v=9.4.229">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/css/base.css?v=9.4.230">
 </head>
 <body>
   <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
@@ -39,9 +36,9 @@
   <!-- Top Navigation Header -->
   <header class="app-header">
     <div class="header-container">
-      <a href="/" class="brand-title-wrap" id="header-logo-group" data-i18n-title="index.homeTitle" title="Arribo! - Tornar a l'inici">
+      <a href="/" class="brand-title-wrap" id="header-logo-group" title="Arribo! - Tornar a l'inici" data-i18n-title="index.homeTitle">
         <div class="brand-mark-box" id="header-line-badge">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/>
             <path d="M9.3 17.5h5.4"/>
             <path d="M2 11.6h20"/>
@@ -72,15 +69,12 @@
 
       <div class="header-actions">
         <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
-          <!-- Journey Planner Navigation Button -->
-          <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" data-i18n-title="index.headerPlannerTitle" title="Com anar-hi: Planificador de viatges A a B" style="text-decoration:none;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" data-i18n-title="index.headerPlannerTitle" title="Com anar-hi: Planificador de viatges A a B">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <span data-i18n="hero.planner">Com anar-hi</span>
           </a>
-
-          <!-- Journalism & Delay Analytics Link -->
-          <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" data-i18n-title="index.headerDadesTitle" title="Veure anàlisi de retards històrics, puntualitat i dades" style="text-decoration:none;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <a href="/dades" class="btn-header-nav journalism-btn" id="btn-open-journalism" data-i18n-title="index.headerDadesTitle" title="Veure anàlisi de retards històrics, puntualitat i dades">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
             <span data-i18n="index.headerDades">Dades</span>
           </a>
         </nav>
@@ -116,7 +110,7 @@
             <div class="header-settings-row">
               <span class="header-settings-label" data-i18n="settings.theme">Tema clar / fosc</span>
               <button type="button" class="btn-icon btn-theme-toggle" id="btn-theme-toggle" data-i18n-title="index.themeToggleTitle" title="Canviar tema clar / fosc" data-i18n-aria-label="index.themeToggleAria" aria-label="Canviar tema clar o fosc">
-                <svg class="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <svg class="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="5"></circle>
                   <line x1="12" y1="1" x2="12" y2="3"></line>
                   <line x1="12" y1="21" x2="12" y2="23"></line>
@@ -127,7 +121,7 @@
                   <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
                   <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
                 </svg>
-                <svg class="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <svg class="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
                 </svg>
               </button>
@@ -179,12 +173,11 @@
 
   <!-- Main App Container -->
   <main class="app-main" id="main-content" tabindex="-1">
-
     <!-- ======================================================== -->
     <!-- 0. ARRIBO! WELCOME & LINE DISCOVERY HUB (LANDING VIEW)   -->
     <!-- ======================================================== -->
     <div class="page-view active" id="view-landing">
-      
+
       <!-- Landing Hero Card -->
       <section class="landing-hero-card" data-i18n-aria-label="index.heroAria" aria-label="Benvinguda a Arribo!">
         <!-- A Mataró Bus Volvo 7900 Hybrid in the service livery, with its destination sign -->
@@ -309,104 +302,104 @@
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
 
-      <!-- Favorite Lines Dynamic Section -->
-      <section class="landing-favorites-section" id="landing-favorite-lines-section" hidden data-i18n-aria-label="index.favLinesSectionAria" aria-label="Línies preferides">
-        <div class="landing-group-header">
-          <h2>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            <span data-i18n="landing.favoriteLines">Les Meves Línies Preferides</span>
-          </h2>
-          <span class="landing-group-badge" id="fav-lines-count-badge" data-i18n="landing.favLinesCountZero">0 línies</span>
-        </div>
-        <div class="landing-lines-grid" id="landing-favorite-lines-grid"></div>
-      </section>
+        <!-- Favorite Lines Dynamic Section -->
+        <section class="landing-favorites-section" id="landing-favorite-lines-section" hidden data-i18n-aria-label="index.favLinesSectionAria" aria-label="Línies preferides">
+          <div class="landing-group-header">
+            <h2>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span data-i18n="landing.favoriteLines">Les Meves Línies Preferides</span>
+            </h2>
+            <span class="landing-group-badge" id="fav-lines-count-badge" data-i18n="landing.favLinesCountZero">0 línies</span>
+          </div>
+          <div class="landing-lines-grid" id="landing-favorite-lines-grid"></div>
+        </section>
 
-      <!-- Favorite Stops Dynamic Section -->
-      <section class="landing-favorites-section" id="landing-favorites-section" style="display:none;" data-i18n-aria-label="index.favsSectionAria" aria-label="Parades preferides">
-        <div class="landing-group-header">
-          <h2>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            <span data-i18n="landing.favorites">Les Meves Parades Preferides</span>
-          </h2>
-          <span class="landing-group-badge" id="fav-stops-count-badge" data-i18n="landing.favCountZero">0 parades</span>
-        </div>
-        <div class="landing-favorites-grid" id="landing-favorites-grid"></div>
-      </section>
+        <!-- Favorite Stops Dynamic Section -->
+        <section class="landing-favorites-section" id="landing-favorites-section" style="display:none;" data-i18n-aria-label="index.favsSectionAria" aria-label="Parades preferides">
+          <div class="landing-group-header">
+            <h2>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span data-i18n="landing.favorites">Les Meves Parades Preferides</span>
+            </h2>
+            <span class="landing-group-badge" id="fav-stops-count-badge" data-i18n="landing.favCountZero">0 parades</span>
+          </div>
+          <div class="landing-favorites-grid" id="landing-favorites-grid"></div>
+        </section>
 
-      <!-- Nearby Stops Dynamic Section -->
-      <section class="landing-nearby-section" id="landing-nearby-section" style="display:none;" data-i18n-aria-label="index.nearbySectionAria" aria-label="Parades a prop">
-        <div class="landing-group-header">
-          <h2>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-            <span><span data-i18n="landing.nearbyHeading">Parades a Prop</span> (<span id="nearby-zone-title">La teva ubicació</span>)</span>
-          </h2>
-          <div style="display:flex; align-items:center; gap:0.5rem;">
-            <button type="button" class="btn-nearby-change-zone" id="btn-nearby-change-zone" data-i18n="landing.changeZone">Canviar zona</button>
-            <button type="button" class="btn-nearby-close" id="btn-nearby-close" data-i18n-title="landing.nearbyClose" title="Tancar parades properes">&times;</button>
+        <!-- Nearby Stops Dynamic Section -->
+        <section class="landing-nearby-section" id="landing-nearby-section" style="display:none;" data-i18n-aria-label="index.nearbySectionAria" aria-label="Parades a prop">
+          <div class="landing-group-header">
+            <h2>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span><span data-i18n="landing.nearbyHeading">Parades a Prop</span> (<span id="nearby-zone-title">La teva ubicació</span>)</span>
+            </h2>
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+              <button type="button" class="btn-nearby-change-zone" id="btn-nearby-change-zone" data-i18n="landing.changeZone">Canviar zona</button>
+              <button type="button" class="btn-nearby-close" id="btn-nearby-close" data-i18n-title="landing.nearbyClose" title="Tancar parades properes">&times;</button>
+            </div>
           </div>
-        </div>
-        <div class="landing-nearby-grid" id="landing-nearby-grid"></div>
-      </section>
+          <div class="landing-nearby-grid" id="landing-nearby-grid"></div>
+        </section>
 
-      <!-- Dynamic Categorized Lines Grid -->
-      <section class="landing-lines-section" data-i18n-aria-label="index.linesSectionAria" aria-label="Llistat de línies disponibles">
-        <div id="landing-lines-container" class="landing-lines-container">
-          <div style="padding:2.5rem 1rem; text-align:center; color:var(--text-muted);">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:0.5rem;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>
-            <div data-i18n="index.loadingLines">Carregant línies de Mataró Bus...</div>
+        <!-- Dynamic Categorized Lines Grid -->
+        <section class="landing-lines-section" data-i18n-aria-label="index.linesSectionAria" aria-label="Llistat de línies disponibles">
+          <div id="landing-lines-container" class="landing-lines-container">
+            <div style="padding:2.5rem 1rem; text-align:center; color:var(--text-muted);">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:0.5rem;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>
+              <div data-i18n="index.loadingLines">Carregant línies de Mataró Bus...</div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- Platform Features & Live Status Highlights -->
-      <section class="landing-stats-grid" data-i18n-aria-label="index.statsAria" aria-label="Característiques de la plataforma">
-        <div class="landing-stat-card">
-          <div class="stat-icon-badge">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/>
-              <path d="M9.3 17.5h5.4"/>
-              <path d="M2 11.6h20"/>
-              <path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/>
-              <circle cx="7" cy="17.5" r="2.3"/>
-              <circle cx="17" cy="17.5" r="2.3"/>
-            </svg>
+        <!-- Platform Features & Live Status Highlights -->
+        <section class="landing-stats-grid" data-i18n-aria-label="index.statsAria" aria-label="Característiques de la plataforma">
+          <div class="landing-stat-card">
+            <div class="stat-icon-badge">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c10-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/>
+                <path d="M9.3 17.5h5.4"/>
+                <path d="M2 11.6h20"/>
+                <path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/>
+                <circle cx="7" cy="17.5" r="2.3"/>
+                <circle cx="17" cy="17.5" r="2.3"/>
+              </svg>
+            </div>
+            <div class="stat-card-text">
+              <strong id="feat-lines-title">Línies de Catalunya</strong>
+              <span id="feat-lines-desc">Busos, trens, tramvia i metro de diversos operadors</span>
+            </div>
           </div>
-          <div class="stat-card-text">
-            <strong id="feat-lines-title">Línies de Catalunya</strong>
-            <span id="feat-lines-desc">Busos, trens, tramvia i metro de diversos operadors</span>
-          </div>
-        </div>
 
-        <div class="landing-stat-card">
-          <div class="stat-icon-badge">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+          <div class="landing-stat-card">
+            <div class="stat-icon-badge">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+            </div>
+            <div class="stat-card-text">
+              <strong id="feat-rt-title">Temps real, sense barrejar</strong>
+              <span id="feat-rt-desc">GPS, posicions dels trens i previsions, cadascú pel que és</span>
+            </div>
           </div>
-          <div class="stat-card-text">
-            <strong id="feat-rt-title">Temps real, sense barrejar</strong>
-            <span id="feat-rt-desc">GPS, posicions dels trens i previsions, cadascú pel que és</span>
-          </div>
-        </div>
 
-        <div class="landing-stat-card">
-          <div class="stat-icon-badge">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <div class="landing-stat-card">
+            <div class="stat-icon-badge">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <div class="stat-card-text">
+              <strong id="feat-tt-title">Horaris oficials</strong>
+              <span id="feat-tt-desc">Retards comparats amb l'horari publicat de cada operador.</span>
+            </div>
           </div>
-          <div class="stat-card-text">
-            <strong id="feat-tt-title">Horaris oficials</strong>
-            <span id="feat-tt-desc">Retards comparats amb l'horari publicat de cada operador.</span>
-          </div>
-        </div>
 
-        <div class="landing-stat-card">
-          <div class="stat-icon-badge">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <div class="landing-stat-card">
+            <div class="stat-icon-badge">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <div class="stat-card-text">
+              <strong id="feat-alerts-title">Avisos i desviaments</strong>
+              <span id="feat-alerts-desc">Avisos oficials dels operadors i desviaments programats, al moment.</span>
+            </div>
           </div>
-          <div class="stat-card-text">
-            <strong id="feat-alerts-title">Avisos i desviaments</strong>
-            <span id="feat-alerts-desc">Avisos oficials dels operadors i desviaments programats, al moment.</span>
-          </div>
-        </div>
-      </section>
+        </section>
       </div><!-- /.landing-discovery-sheet -->
 
     </div>
@@ -415,7 +408,7 @@
     <!-- 1. DYNAMIC UNIVERSAL ACTIVE LINE VIEW                    -->
     <!-- ======================================================== -->
     <div class="page-view" id="view-active-line" style="display:none;">
-      
+
       <!-- Multi-City Line Selector Bar & Return to Hub -->
       <section class="line-selector-section" data-i18n-aria-label="line.selectorAria" aria-label="Selector de línia i ciutat">
         <div class="line-selector-card">
@@ -499,13 +492,12 @@
 
       <!-- Google Maps-Style Split-Screen Line Workspace -->
       <section class="explorer-grid line-workspace-grid" id="view-explorer-grid" data-i18n-aria-label="index.explorerAria" aria-label="Mapa interactiu i explorador de parades">
-
         <!-- Left Column: Main Stop ETA, Upcoming Departures & Stops Browser -->
         <div class="line-workspace-panel">
 
           <!-- Dynamic Hero ETA Section -->
           <section class="hero-eta-grid" data-i18n-aria-label="line.etaAria" aria-label="Temps d'arribada">
-            
+
             <!-- Primary Target Card -->
             <div class="target-card" data-workspace-card="target">
               <div class="target-header">
@@ -611,7 +603,6 @@
           </div>
 
         </div>
-
         <!-- Right Column: Sticky Live Map + Collapsible Telemetry -->
         <div class="line-workspace-map">
 
@@ -772,18 +763,16 @@
           </section>
 
         </div>
-
       </section>
 
     </div>
-
   </main>
 
   <!-- Universal Multi-City Line Selector Modal / Command Center -->
   <div class="line-picker-modal-backdrop" id="line-picker-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="line-picker-title">
     <div class="line-picker-modal">
       <button type="button" class="modal-close-btn" id="line-picker-close-btn" data-i18n-aria-label="common.closeWindow" aria-label="Tancar finestra">&times;</button>
-      
+
       <div class="line-picker-header">
         <div class="target-badge" id="line-picker-badge" data-i18n="picker.badge">Mataró Bus Urbà</div>
         <h3 class="line-picker-title" id="line-picker-title" data-i18n="picker.title">Explorador de Línies de Mataró</h3>
@@ -896,8 +885,6 @@
     </div>
   </div>
 
-
-
   <!-- Interactive Catalonia Area & Radius Picker Modal -->
   <div class="modal-backdrop" id="zone-picker-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="zone-picker-modal-title">
     <div class="modal-card zone-picker-modal">
@@ -964,7 +951,7 @@
   <div class="modal-backdrop" id="planner-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="planner-modal-title">
     <div class="modal-card" style="max-width: 760px; max-height: 88vh;">
       <button type="button" class="modal-close-btn" id="planner-modal-close-btn" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
-      
+
       <div class="line-picker-header" style="margin-bottom:0.75rem; display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
         <div>
           <div class="target-badge" style="background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid rgba(16, 185, 129, 0.35);" data-i18n="planner.modalBadge">🧭 Planificador de Rutes</div>
@@ -1082,47 +1069,47 @@
 
   <!-- Leaflet JS -->
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  
+
   <!-- App Scripts -->
-  <script defer src="/js/shared/formatters.js?v=9.4.229"></script>
-  <script defer src="/js/shared/fetchCache.js?v=9.4.229"></script>
-  <script defer src="/js/shared/theme.js?v=9.4.229"></script>
-  <script defer src="/js/shared/clipboard.js?v=9.4.229"></script>
-  <script defer src="/js/shared/statusViews.js?v=9.4.229"></script>
-  <script defer src="/js/shared/a11y.js?v=9.4.229"></script>
-  <script defer src="/js/shared/combobox.js?v=9.4.229"></script>
-  <script defer src="/js/shared/utils.js?v=9.4.229"></script>
-  <script defer src="/js/i18n/ca.js?v=9.4.229"></script>
-  <script defer src="/js/i18n/i18n.js?v=9.4.229"></script>
-  <script defer src="/js/shared/storage.js?v=9.4.229"></script>
-  <script defer src="/js/shared/requests.js?v=9.4.229"></script>
-  <script defer src="/js/shared/pwa.js?v=9.4.229"></script>
-  <script defer src="/js/features/stops/stopFeatures.js?v=9.4.229"></script>
-  <script defer src="/js/features/journeys/journeys.js?v=9.4.229"></script>
-  <script defer src="/js/features/journeys/journeyControls.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/map-helpers.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/map-core.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/map-stops.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/map-vehicles.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/network-core.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/network-routes.js?v=9.4.229"></script>
-  <script defer src="/js/features/map/network-vehicles.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/app-core.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/fleet-realtime.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/landing-catalog.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/landing-favorites.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/landing-search.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/line-status.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/line-alerts.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/departures.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/telemetry-timeline.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/stops-browser.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/stops-schematic.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/stop-modal.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/planner-modal.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/network-controls.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/network-lifecycle.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/network-filters.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/main-boot.js?v=9.4.229"></script>
+  <script defer src="/js/shared/formatters.js?v=9.4.230"></script>
+  <script defer src="/js/shared/fetchCache.js?v=9.4.230"></script>
+  <script defer src="/js/shared/theme.js?v=9.4.230"></script>
+  <script defer src="/js/shared/clipboard.js?v=9.4.230"></script>
+  <script defer src="/js/shared/statusViews.js?v=9.4.230"></script>
+  <script defer src="/js/shared/a11y.js?v=9.4.230"></script>
+  <script defer src="/js/shared/combobox.js?v=9.4.230"></script>
+  <script defer src="/js/shared/utils.js?v=9.4.230"></script>
+  <script defer src="/js/i18n/ca.js?v=9.4.230"></script>
+  <script defer src="/js/i18n/i18n.js?v=9.4.230"></script>
+  <script defer src="/js/shared/storage.js?v=9.4.230"></script>
+  <script defer src="/js/shared/pwa.js?v=9.4.230"></script>
+  <script defer src="/js/shared/requests.js?v=9.4.230"></script>
+  <script defer src="/js/features/stops/stopFeatures.js?v=9.4.230"></script>
+  <script defer src="/js/features/journeys/journeys.js?v=9.4.230"></script>
+  <script defer src="/js/features/journeys/journeyControls.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/map-helpers.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/map-core.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/map-stops.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/map-vehicles.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/network-core.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/network-routes.js?v=9.4.230"></script>
+  <script defer src="/js/features/map/network-vehicles.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/app-core.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/fleet-realtime.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/landing-catalog.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/landing-favorites.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/landing-search.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/line-status.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/line-alerts.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/departures.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/telemetry-timeline.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/stops-browser.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/stops-schematic.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/stop-modal.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/planner-modal.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/network-controls.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/network-lifecycle.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/network-filters.js?v=9.4.230"></script>
+  <script defer src="/js/screens/main/main-boot.js?v=9.4.230"></script>
 </body>
 </html>

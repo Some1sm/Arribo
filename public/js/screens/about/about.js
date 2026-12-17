@@ -2,7 +2,7 @@
   'use strict';
 
   document.addEventListener('DOMContentLoaded', () => {
-    window.TransitUtils?.initThemeToggle?.('#btn-page-theme-toggle');
+    window.TransitUtils?.initThemeToggle?.('#btn-theme-toggle');
     window.TransitPwa?.init?.();
     if (typeof window.TransitUtils?.fetchLines === 'function') {
       window.TransitUtils.fetchLines().then((data) => {

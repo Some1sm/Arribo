@@ -1,0 +1,93 @@
+<!-- ======================================================== -->
+<!-- 1. DYNAMIC UNIVERSAL ACTIVE LINE VIEW                    -->
+<!-- ======================================================== -->
+<div class="page-view" id="view-active-line" style="display:none;">
+
+  <!-- Multi-City Line Selector Bar & Return to Hub -->
+  <section class="line-selector-section" data-i18n-aria-label="line.selectorAria" aria-label="Selector de línia i ciutat">
+    <div class="line-selector-card">
+      <h1 class="line-selector-heading">
+        <button type="button" class="line-selector-current" id="line-selector-current-info" data-i18n-title="line.changeLineHint" title="Fes clic per canviar de línia">
+          <span class="line-badge-hero" id="active-line-badge" style="background:var(--c10-primary);">--</span>
+          <span class="line-selector-info">
+            <span class="line-selector-city-tag">
+              <span class="city-dot"></span>
+              <span id="active-line-city-name">Xarxa de Transport</span>
+            </span>
+            <span class="line-selector-title" id="active-line-title">Carregant línia...</span>
+          </span>
+        </button>
+      </h1>
+
+      <div class="line-selector-actions">
+        <button type="button" class="btn-star-fav btn-line-fav" id="btn-active-line-fav" aria-pressed="false" data-i18n-title="line.favAddTitle" title="Afegir / treure de línies preferides" data-i18n-aria-label="line.favAria" aria-label="Afegir a línies preferides">
+          <span class="star-icon" id="active-line-star-icon">☆</span>
+          <span class="star-label" id="active-line-star-label" data-i18n="fav.label">Preferida</span>
+        </button>
+        <button type="button" class="btn-line-schedule" id="btn-line-schedule" data-i18n-title="line.modeScheduleTitle" title="Veure l'horari complet de feiners, dissabtes i diumenges">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span data-i18n="line.scheduleBtn">Horaris</span>
+        </button>
+      </div>
+
+      <!-- 24h Delay & Reliability Telemetry Metric -->
+      <div class="line-selector-stats" id="line-selector-stats" role="button" tabindex="0" data-i18n-title="line.statsTitle" title="Retards i puntualitat de les últimes 24h (Fes clic per obrir l'Observatori de Retards)">
+        <div class="line-stat-pill" id="line-stat-pill">
+          <span class="stat-pulse-dot" id="line-stat-dot"></span>
+          <span class="stat-pill-label" data-i18n="line.delay24">Retard 24h:</span>
+          <strong class="stat-pill-val" id="line-stat-delay-val">--%</strong>
+        </div>
+        <div class="line-stat-details" id="line-stat-details">
+          <span class="line-stat-sub-item"><strong id="line-stat-avg-val">-- min</strong> <span data-i18n="line.avgSuffix">mitjana</span></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Upstream Real-Time Outage Alert Banner -->
+  <div id="upstream-outage-banner" class="disruption-banner-card" style="display:none;">
+    <div class="disruption-banner-icon">ℹ️</div>
+    <div class="disruption-banner-content">
+      <strong id="upstream-outage-banner-title" data-i18n="line.outageTitle">Estat del servei en temps real</strong>
+      <span id="upstream-outage-banner-desc" data-i18n="line.outageDesc">Les dades en temps real de l'operador no estan disponibles ara mateix. Es mostren horaris previstos.</span>
+    </div>
+  </div>
+
+  <!-- Live Route Disruption Alert Banner -->
+  <div id="route-disruption-banner" class="disruption-banner-card" style="display:none;">
+    <div class="disruption-banner-icon">⚠️</div>
+    <div class="disruption-banner-content">
+      <strong id="disruption-banner-title">Avís de servei a la línia</strong>
+      <span id="disruption-banner-desc"></span>
+    </div>
+    <button type="button" class="disruption-banner-btn" id="btn-view-disruption-details" data-i18n="banner.details">Veure detall</button>
+  </div>
+
+  <!-- Dynamic Direction Selector Bar -->
+  <section class="direction-bar" data-i18n-aria-label="line.dirAria" aria-label="Selector de sentit">
+    <div class="direction-toggle-group" id="direction-toggle-group"></div>
+
+    <div class="direction-bar-end">
+      <div class="refresh-status">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span class="countdown-label-text" id="countdown-label">Actualització en 15s</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Inline Reorder Mode Banner (hidden unless section reorder mode is active) -->
+  <div class="reorder-mode-banner" id="reorder-mode-banner" role="region" data-i18n-aria-label="settings.sectionOrder" aria-label="Ordre de seccions" hidden>
+    <span class="reorder-mode-banner-label" data-i18n="settings.sectionOrder">Ordre de seccions</span>
+    <div class="reorder-mode-banner-actions">
+      <button type="button" class="reorder-mode-reset-btn" id="btn-reorder-reset" data-i18n="line.reorderReset" data-i18n-title="line.reorderReset" title="Restablir ordre">Restablir ordre</button>
+      <button type="button" class="reorder-mode-done-btn" id="btn-reorder-done" data-i18n="line.reorderDone">Fet</button>
+    </div>
+  </div>
+
+  <!-- Google Maps-Style Split-Screen Line Workspace -->
+  <section class="explorer-grid line-workspace-grid" id="view-explorer-grid" data-i18n-aria-label="index.explorerAria" aria-label="Mapa interactiu i explorador de parades">
+    {{> index/active-line-panel.html}}
+    {{> index/active-line-map.html}}
+  </section>
+
+</div>

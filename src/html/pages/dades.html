@@ -1,0 +1,231 @@
+{{> head.html}}
+<body class="observatori-page-body observatori-page">
+  {{> header.html}}
+
+  <!-- Main Observatory Dashboard Container -->
+  <main class="observatori-page-container" id="main-content" tabindex="-1">
+
+    <!-- Page Header / Hero -->
+    <div class="observatori-page-hero">
+      <div class="telemetry-beacon nerd-only" style="margin-bottom:0.75rem;">
+        <span class="beacon-pulse">
+          <span class="beacon-pulse-ring"></span>
+          <span class="beacon-pulse-dot"></span>
+        </span>
+        <span id="dades-eyebrow" data-i18n="dades.heroEyebrow">Xarxa Urbana • Mataró Bus • Telemetria en Temps Real</span>
+      </div>
+      <h1 data-i18n="dades.heroTitle">Observatori de Retards i Puntualitat</h1>
+      <p id="dades-intro" data-i18n="dades.heroIntro">Puntualitat històrica, colls d'ampolla i congestió horària enregistrats en temps real a la xarxa de transport públic de Catalunya.</p>
+    </div>
+
+    <!-- Network scope (all / Mataró's buses / one train operator): built by
+         public/js/operators.js from the operators that have data; hidden
+         while there is no train data, so a Mataró-only Dades is unchanged. -->
+    <div class="dades-scope" id="dades-scope-wrap" hidden>
+      <span class="dades-scope-label" id="dades-scope-label" data-i18n="dades.scopeLabel">Xarxa</span>
+      <div class="pill-group" id="dades-scope" role="group" aria-labelledby="dades-scope-label"></div>
+    </div>
+
+    <!-- Mataró Bus data-quality header (tier: measured, method: gps) -->
+    <header class="dades-bus-head" id="mataro-bus-tier-header" aria-labelledby="mataro-bus-title">
+      <div class="op-head-title">
+        <h2 id="mataro-bus-title" class="dades-bus-name">Mataró Bus</h2>
+        <span class="chip chip-plain chip-live" data-tier="measured" data-i18n="tier.measured">Mesurat</span>
+      </div>
+      <p class="op-method" data-method="gps" data-i18n="tier.method.gps">Posicions GPS dels busos comparades amb l'horari oficial</p>
+    </header>
+
+    <!-- View Switcher, Timeframe Selector & CSV Download Toolbar -->
+    <div class="observatori-toolbar">
+      <div class="pill-group dades-view-tabs" id="dades-view-tabs" role="tablist" aria-label="Vista de l'observatori" data-i18n-aria-label="dades.viewTabsAria">
+        <button type="button" class="pill line-filter-tab active is-active" id="tab-dades-overview" data-view="overview" role="tab" aria-selected="true" aria-controls="journalism-content-container" tabindex="0" title="Resum general i comparativa d'operadors" data-i18n-title="dades.viewOverviewTitle">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7"></rect>
+            <rect x="14" y="3" width="7" height="7"></rect>
+            <rect x="14" y="14" width="7" height="7"></rect>
+            <rect x="3" y="14" width="7" height="7"></rect>
+          </svg>
+          <span class="tab-text-full" data-i18n="dades.viewOverview">Resum</span>
+          <span class="tab-text-compact" data-i18n="dades.viewOverview">Resum</span>
+        </button>
+        <button type="button" class="pill line-filter-tab" id="tab-dades-rankings" data-view="rankings" role="tab" aria-selected="false" aria-controls="journalism-content-container" tabindex="-1" title="Rànquing de línies i parades més afectades" data-i18n-title="dades.viewRankingsTitle">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6"></line>
+            <line x1="8" y1="12" x2="21" y2="12"></line>
+            <line x1="8" y1="18" x2="21" y2="18"></line>
+            <line x1="3" y1="6" x2="3.01" y2="6"></line>
+            <line x1="3" y1="12" x2="3.01" y2="12"></line>
+            <line x1="3" y1="18" x2="3.01" y2="18"></line>
+          </svg>
+          <span class="tab-text-full" data-i18n="dades.viewRankings">Línies i Parades</span>
+          <span class="tab-text-compact" data-i18n="dades.viewRankingsCompact">Línies</span>
+        </button>
+        <button type="button" class="pill line-filter-tab" id="tab-dades-signal" data-view="signal" role="tab" aria-selected="false" aria-controls="gps-gaps-section" tabindex="-1" title="Estat dels canals i mapa de pèrdues de GPS" data-i18n-title="dades.viewSignalTitle">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
+          </svg>
+          <span class="tab-text-full" data-i18n="dades.viewSignal">GPS i Salut</span>
+          <span class="tab-text-compact" data-i18n="dades.viewSignalCompact">GPS</span>
+        </button>
+        <span class="tab-divider dades-bus-scope-only" aria-hidden="true"></span>
+        <button type="button" class="pill line-filter-tab termometre-tab dades-bus-tool dades-bus-scope-only" id="btn-observatori-termometre" data-tab="termometre" role="tab" aria-selected="false" aria-controls="journalism-termometre-container" tabindex="-1" title="Fitxa resumida i infografia del Termòmetre" data-i18n-title="dades.tabTermometreTitle">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"></path>
+          </svg>
+          <span class="tab-text-full" data-i18n="dades.tabTermometre">El Termòmetre</span>
+          <span class="tab-text-compact" data-i18n="dades.tabTermometreCompact">Termòmetre</span>
+        </button>
+        <button type="button" class="pill line-filter-tab incidents-tab dades-bus-tool dades-bus-scope-only" id="btn-observatori-incidents" data-tab="incidents" role="tab" aria-selected="false" aria-controls="journalism-incidents-container" tabindex="-1" title="Investigador d'incidents de trànsit (0–24m) i auditoria de telemetria" data-i18n-title="dades.tabIncidentsTitle">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <span class="tab-text-full" data-i18n="dades.tabIncidents">Top Incidents</span>
+          <span class="tab-text-compact" data-i18n="dades.tabIncidentsCompact">Incidents</span>
+          <span class="tab-badge-alert">&ge;5m</span>
+        </button>
+        <button type="button" class="pill line-filter-tab monthly-tab dades-bus-tool dades-bus-scope-only" id="btn-observatori-monthly" data-tab="monthly" role="tab" aria-selected="false" aria-controls="journalism-monthly-container" tabindex="-1" title="Informe mensual oficial de puntualitat per a l'Ajuntament de Mataró" data-i18n-title="dades.tabMonthlyTitle">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+            <polyline points="10 9 9 9 8 9"></polyline>
+          </svg>
+          <span class="tab-text-full" data-i18n="dades.tabMonthly">Informe Mensual</span>
+          <span class="tab-text-compact" data-i18n="dades.tabMonthlyCompact">Mensual</span>
+        </button>
+      </div>
+
+      <div class="observatori-toolbar-right">
+        <div class="pill-group line-picker-filter-tabs" id="journalism-timeframe-tabs" role="group" aria-label="Selecció de període d'anàlisi" data-i18n-aria-label="dades.tabsAria">
+          <button type="button" class="pill line-filter-tab active is-active" data-hours="24" aria-pressed="true" title="Dades de les darreres 24 hores" data-i18n-title="dades.tab24hTitle">
+            <span class="tab-text-full" data-i18n="dades.tab24h">24 hores</span>
+            <span class="tab-text-compact" data-i18n="dades.tab24hCompact">24h</span>
+          </button>
+          <button type="button" class="pill line-filter-tab" data-hours="48" aria-pressed="false" title="Dades de les darreres 48 hores" data-i18n-title="dades.tab48hTitle">
+            <span class="tab-text-full" data-i18n="dades.tab48h">48 hores</span>
+            <span class="tab-text-compact" data-i18n="dades.tab48hCompact">48h</span>
+          </button>
+          <button type="button" class="pill line-filter-tab" data-hours="168" aria-pressed="false" title="Dades dels darrers 7 dies" data-i18n-title="dades.tab7dTitle">
+            <span class="tab-text-full" data-i18n="dades.tab7d">7 dies</span>
+            <span class="tab-text-compact" data-i18n="dades.tab7dCompact">7d</span>
+          </button>
+        </div>
+
+        <div class="observatori-csv-actions dades-bus-tool dades-bus-scope-only">
+          <a href="/api/analytics/export/visits.csv" class="btn btn-secondary btn-csv-export" download title="Descarregar fitxer CSV de passos per parada consolidats" data-i18n-title="dades.csvVisitsTitle">
+            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span data-i18n="dades.csvVisits">CSV Passos</span>
+          </a>
+          <a href="/api/analytics/export/csv" class="btn btn-secondary btn-csv-export" download title="Descarregar fitxer CSV complet de mostres per a anàlisi detallada" data-i18n-title="dades.csvSamplesTitle">
+            <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span data-i18n="dades.csvSamples">CSV Mostres</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Search Input Filter -->
+    <div class="line-picker-search-bar" id="journalism-search-bar-wrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="text" id="journalism-search-input" class="line-picker-search-input" placeholder="Cerca per línia, parada o operadora..." data-i18n-placeholder="dades.searchPlaceholder" aria-label="Cercar incidències" data-i18n-aria-label="dades.searchAriaLabel" autocomplete="off">
+    </div>
+    <!-- Exact line filter for Mataró's report, built from the catalog (observatori.js renderLineFilter) -->
+    <div class="pill-group journalism-line-filter dades-bus-only dades-bus-scope-only" id="journalism-line-filter" role="group" aria-label="Línia" data-i18n-aria-label="dades.lineFilterAria" hidden></div>
+
+    {{> dades/methodology.html}}
+
+    <!-- Estat de les dades i telemetria (Plan 9.1) -->
+    <section class="data-health-card nerd-only" id="data-health-container" aria-labelledby="data-health-title">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
+        <div style="display:flex; align-items:center; gap:0.6rem;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--brand-primary);"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <div>
+            <h3 id="data-health-title" style="margin:0; font-size:1.02rem; font-weight:700; color:var(--text-primary);" data-i18n="dades.dhTitle">Estat de les dades i telemetria</h3>
+            <p style="margin:0; font-size:0.78rem; color:var(--text-secondary);" data-i18n="dades.dhSubtitle">Supervisió en temps real de la integritat del servei, connectivitat i sincronització.</p>
+          </div>
+        </div>
+        <div id="data-health-timestamp" style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono, monospace);">--:--:--</div>
+      </div>
+      <div id="data-health-grid" class="dh-body" aria-live="polite">
+        <div style="text-align:center; padding:1.5rem; color:var(--text-muted); grid-column: 1 / -1;">
+          <span class="loading-spinner-inline"></span> <span data-i18n="dades.dhLoading">Carregant estat de les dades...</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Concise live region for Observatory view/tab switches -->
+    <div id="dades-tab-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Termòmetre Infographic Scorecard Container -->
+    <div class="dades-bus-only" id="journalism-termometre-container" role="tabpanel" aria-labelledby="btn-observatori-termometre" style="display:none; margin-bottom:1.5rem;"></div>
+
+    <!-- Incident Deep-Dive Inspector Container -->
+    <div class="dades-bus-only" id="journalism-incidents-container" role="tabpanel" aria-labelledby="btn-observatori-incidents" style="display:none; margin-bottom:1.5rem;"></div>
+
+    <!-- Monthly Report Container (Plan 9.4) -->
+    <div id="journalism-monthly-container" class="journalism-monthly-section dades-bus-only" role="tabpanel" aria-labelledby="btn-observatori-monthly" style="display:none; margin-bottom:1.5rem;"></div>
+
+    <!-- Main Dynamic Analytics Container -->
+    <div id="journalism-content-container" role="tabpanel" aria-labelledby="tab-dades-overview" style="min-height:320px;">
+      <div style="text-align:center; padding:3rem; color:var(--text-muted);">
+        <span class="loading-spinner-inline"></span> <span data-i18n="dades.loadingReport">Carregant informe de retards i puntualitat...</span>
+      </div>
+    </div>
+
+    <!-- Real-time operators: per-operator punctuality scorecards & drill-down (public/js/operators.js). -->
+    <section class="card" id="operators-section" aria-labelledby="operators-title" hidden>
+      <div class="card-header">
+        <div>
+          <h3 id="operators-title" class="card-title" data-i18n="ops.sectionTitle">Operadors en temps real</h3>
+          <p class="card-subtitle" data-i18n="ops.sectionSubtitle">Puntualitat de cada operador a partir dels seus canals en temps real (≤ 5 min en tren, ≤ 3 min en bus i tramvia).</p>
+        </div>
+        <div class="op-section-tools">
+          <div class="pill-group op-own-period" role="group" aria-label="Període" data-i18n-aria-label="ops.periodAria" hidden>
+            <button type="button" class="pill is-active" aria-pressed="true" data-op-hours="24" data-i18n="ops.period24h">24 h</button>
+            <button type="button" class="pill" aria-pressed="false" data-op-hours="168" data-i18n="ops.period7d">7 dies</button>
+          </div>
+          <span class="op-updated" id="operators-updated" aria-live="polite"></span>
+        </div>
+      </div>
+      <div id="operators-body" class="op-grid"></div>
+    </section>
+
+    {{> dades/gps-gaps.html}}
+
+    <!-- Operator comparison (rendered with the report, below the GPS map) -->
+    <div class="dades-bus-only" id="journalism-operators-container"></div>
+
+  </main>
+
+  {{> footer.html}}
+
+  <!-- Scripts -->
+  {{> base-scripts.html}}
+  <script defer src="/js/screens/observatori/obs-core.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-health.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-gps-gaps.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-gps-gaps-render.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-adapters.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-report.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-report-render.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-heatmap.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-termometre.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-incidents.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-incidents-export.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-drilldown.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-monthly.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/operators.js?v={{ASSET_VERSION}}"></script>
+  <script defer src="/js/screens/observatori/obs-boot.js?v={{ASSET_VERSION}}"></script>
+</body>
+</html>

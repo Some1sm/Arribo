@@ -1,0 +1,61 @@
+<!-- Interactive Catalonia Area & Radius Picker Modal -->
+<div class="modal-backdrop" id="zone-picker-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="zone-picker-modal-title">
+  <div class="modal-card zone-picker-modal">
+    <button type="button" class="modal-close-btn" id="zone-picker-close-btn" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
+    <div class="line-picker-header zone-picker-header">
+      <div class="target-badge zone-picker-badge" data-i18n="zones.badge">📍 Àrea a Catalunya</div>
+      <h3 class="line-picker-title" id="zone-picker-modal-title" data-i18n="zones.title">Tria una zona al mapa</h3>
+      <p class="line-picker-subtitle" data-i18n="zones.subtitle">Fes clic en qualsevol punt del mapa i ajusta el radi per veure tot el transport disponible</p>
+    </div>
+
+    <div class="zone-address-search">
+      <div class="zone-address-input-wrap">
+        <svg class="zone-address-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="zone-address-input" class="zone-address-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="zone-address-dropdown" data-i18n-placeholder="zones.addressPlaceholder" placeholder="Cerca una adreça, carrer o lloc (ex: Balmes 120, Barcelona)..." data-i18n-aria-label="zones.addressAria" aria-label="Cerca una adreça">
+        <button type="button" id="btn-zone-address-clear" class="zone-address-clear" style="display:none;" data-i18n-aria-label="line.clearSearch" aria-label="Netejar cerca">✕</button>
+      </div>
+      <div class="zone-address-dropdown" id="zone-address-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
+    </div>
+
+    <div class="zone-city-chips" id="zone-city-chips">
+      <button type="button" class="zone-city-chip" data-lat="41.3870" data-lon="2.1700" data-name="Barcelona">Barcelona</button>
+      <button type="button" class="zone-city-chip" data-lat="41.5396" data-lon="2.4445" data-name="Mataró">Mataró</button>
+      <button type="button" class="zone-city-chip" data-lat="41.4501" data-lon="2.2474" data-name="Badalona">Badalona</button>
+      <button type="button" class="zone-city-chip" data-lat="41.9794" data-lon="2.8214" data-name="Girona">Girona</button>
+      <button type="button" class="zone-city-chip" data-lat="41.1189" data-lon="1.2445" data-name="Tarragona">Tarragona</button>
+      <button type="button" class="zone-city-chip" data-lat="41.5463" data-lon="2.1086" data-name="Sabadell">Sabadell</button>
+      <button type="button" class="zone-city-chip" data-lat="41.5632" data-lon="2.0089" data-name="Terrassa">Terrassa</button>
+      <button type="button" class="zone-city-chip zone-city-chip-gps" id="btn-zone-picker-gps">
+        <span aria-hidden="true">📍</span>
+        <span data-i18n="zones.gpsBtn">GPS</span>
+      </button>
+    </div>
+
+    <div class="zone-map-wrap">
+      <div id="zone-picker-map" class="zone-picker-map"></div>
+    </div>
+
+    <div class="zone-radius-bar">
+      <div class="zone-radius-top">
+        <label for="zone-radius-slider" class="zone-radius-label">
+          <span data-i18n="zones.radiusLabel">Radi de cerca</span>:
+          <strong id="zone-radius-value">800 m</strong>
+        </label>
+        <div class="zone-radius-pills" id="zone-radius-pills">
+          <button type="button" class="zone-radius-pill" data-radius="300">300 m</button>
+          <button type="button" class="zone-radius-pill" data-radius="500">500 m</button>
+          <button type="button" class="zone-radius-pill active" data-radius="800">800 m</button>
+          <button type="button" class="zone-radius-pill" data-radius="1500">1,5 km</button>
+          <button type="button" class="zone-radius-pill" data-radius="3000">3 km</button>
+          <button type="button" class="zone-radius-pill" data-radius="5000">5 km</button>
+        </div>
+      </div>
+      <input type="range" id="zone-radius-slider" class="zone-radius-slider" min="200" max="5000" step="100" value="800" aria-label="Radi en metres">
+    </div>
+
+    <div class="zone-picker-footer">
+      <span class="zone-preview-pill" id="zone-preview-pill" data-i18n="zones.previewLoading">Cercant parades a l'àrea...</span>
+      <button type="button" class="btn-zone-apply" id="btn-zone-picker-apply" data-i18n="zones.applyBtn">Mostrar transport d'aquesta zona</button>
+    </div>
+  </div>
+</div>

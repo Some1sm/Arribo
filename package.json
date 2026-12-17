@@ -11,6 +11,7 @@
     "test:syntax": "node test/syntax_check.js",
     "test": "node test/run.js",
     "test:list": "node test/run.js --list",
+    "build:html": "node scripts/build_html.js",
     "index": "node scripts/ai_index.js"
   },
   "devDependencies": {

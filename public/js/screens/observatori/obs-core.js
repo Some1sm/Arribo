@@ -124,14 +124,14 @@ class ObservatoriApp {
 
   initTheme() {
     if (typeof window.TransitUtils?.initThemeToggle === 'function') {
-      window.TransitUtils.initThemeToggle('#btn-page-theme-toggle');
+      window.TransitUtils.initThemeToggle('#btn-theme-toggle');
       return;
     }
     const savedTheme = window.TransitUtils?.getStoredTheme
       ? window.TransitUtils.getStoredTheme()
       : (localStorage.getItem('arribo_theme') || 'dark');
     document.documentElement.setAttribute('data-theme', savedTheme);
-    const themeBtn = document.getElementById('btn-page-theme-toggle');
+    const themeBtn = document.getElementById('btn-theme-toggle');
     themeBtn?.addEventListener('click', () => {
       const current = document.documentElement.getAttribute('data-theme') || 'dark';
       const next = current === 'dark' ? 'light' : 'dark';

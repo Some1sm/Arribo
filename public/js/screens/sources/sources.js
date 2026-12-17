@@ -74,7 +74,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    window.TransitUtils?.initThemeToggle?.('#btn-page-theme-toggle');
+    window.TransitUtils?.initThemeToggle?.('#btn-theme-toggle');
     window.TransitPwa?.init?.();
     fetch('/api/lines')
       .then((r) => {
