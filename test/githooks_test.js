@@ -9,6 +9,7 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const HOOK_SRC = path.join(ROOT, '.githooks', 'pre-commit');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const { DOCS_FILES } = require('../scripts/docs_check.js');
 
 function run(cmd, args, opts = {}) {
   return spawnSync(cmd, args, { encoding: 'utf8', ...opts });
@@ -47,7 +48,7 @@ function createTempRepo() {
     fs.symlinkSync(nodeModulesSrc, path.join(dir, 'node_modules'), 'dir');
   }
 
-  for (const doc of ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md', 'UI_GUIDE.md', 'app/README.md']) {
+  for (const doc of DOCS_FILES) {
     writeFile(path.join(dir, doc), `# ${doc}\n`);
   }
 
@@ -90,6 +91,17 @@ function createMinimalBinDir(commands) {
   );
 
   assert.equal(typeof PKG.scripts.prepare, 'string', 'package.json must define a prepare script');
+
+  assert.ok(Array.isArray(DOCS_FILES) && DOCS_FILES.length > 0, 'scripts/docs_check.js must export non-empty DOCS_FILES');
+  const docsCaseMatch = hookText.match(/case "\$f" in\s*\n\s*([^\n]+)\)\s*\n\s*need_docs=1/);
+  assert.ok(docsCaseMatch, '.githooks/pre-commit must contain a case arm setting need_docs=1');
+  const hookDocsPatterns = new Set(docsCaseMatch[1].split('|').map((p) => p.trim()));
+  for (const doc of DOCS_FILES) {
+    assert.ok(
+      hookDocsPatterns.has(doc),
+      `.githooks/pre-commit need_docs trigger must include ${doc} from scripts/docs_check.js`
+    );
+  }
 
   // Running prepare outside a git worktree must exit 0.
   const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arribo-nogit-'));
@@ -294,21 +306,54 @@ try {
     run('git', ['checkout', '--', 'eslint.config.js'], { cwd: repoDir });
   }
 
-  // 2g. Broken relative link in AGENTS.md fails with docs_check.js output; valid link passes.
+  // 2g. Broken relative link in every DOCS_FILES entry fails with docs_check.js output; valid link passes.
   {
-    writeFile(path.join(repoDir, 'AGENTS.md'), '# AGENTS\nSee [missing](does_not_exist.md).\n');
-    run('git', ['add', 'AGENTS.md'], { cwd: repoDir });
-    const badDocs = run('git', ['commit', '-m', 'broken docs link'], { cwd: repoDir });
-    assert.notEqual(badDocs.status, 0, 'broken link in AGENTS.md should block commit');
+    for (const doc of DOCS_FILES) {
+      writeFile(path.join(repoDir, doc), `# ${doc}\nSee [missing](does_not_exist.md).\n`);
+      run('git', ['add', doc], { cwd: repoDir });
+      const badDocs = run('git', ['commit', '-m', `broken docs link in ${doc}`], { cwd: repoDir });
+      assert.notEqual(badDocs.status, 0, `broken link in ${doc} should block commit`);
+      assert.ok(
+        (badDocs.stdout + badDocs.stderr).includes('Missing link: does_not_exist.md'),
+        `expected docs_check output for ${doc}: ${badDocs.stdout}${badDocs.stderr}`
+      );
+
+      const validTarget = doc === 'README.md' ? 'AGENTS.md' : path.posix.relative(path.posix.dirname(doc), 'README.md');
+      writeFile(path.join(repoDir, doc), `# ${doc}\nSee [valid](${validTarget}).\n`);
+      run('git', ['add', doc], { cwd: repoDir });
+      const goodDocs = run('git', ['commit', '-m', `valid docs link in ${doc}`], { cwd: repoDir });
+      assert.equal(goodDocs.status, 0, `valid ${doc} should pass: ${goodDocs.stdout}${goodDocs.stderr}`);
+    }
+
+    // Deleting or renaming a linked non-script file blocks commit until links are updated.
+    writeFile(path.join(repoDir, 'linked_note.md'), '# Linked Note\n');
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE.md\nSee [note](linked_note.md).\n');
+    run('git', ['add', 'linked_note.md', 'UI_GUIDE.md'], { cwd: repoDir });
+    const addLinked = run('git', ['commit', '-m', 'add linked note'], { cwd: repoDir });
+    assert.equal(addLinked.status, 0, `adding linked note should pass: ${addLinked.stdout}${addLinked.stderr}`);
+
+    run('git', ['rm', 'linked_note.md'], { cwd: repoDir });
+    const deleteLinked = run('git', ['commit', '-m', 'delete linked note'], { cwd: repoDir });
+    assert.notEqual(deleteLinked.status, 0, 'deleting a linked file should block commit');
     assert.ok(
-      (badDocs.stdout + badDocs.stderr).includes('Missing link: does_not_exist.md'),
-      `expected docs_check output: ${badDocs.stdout}${badDocs.stderr}`
+      (deleteLinked.stdout + deleteLinked.stderr).includes('Missing link: linked_note.md'),
+      `expected docs_check output on deletion: ${deleteLinked.stdout}${deleteLinked.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'linked_note.md'], { cwd: repoDir });
+    run('git', ['checkout', '--', 'linked_note.md'], { cwd: repoDir });
+
+    run('git', ['mv', 'linked_note.md', 'renamed_note.md'], { cwd: repoDir });
+    const renameLinked = run('git', ['commit', '-m', 'rename linked note'], { cwd: repoDir });
+    assert.notEqual(renameLinked.status, 0, 'renaming a linked file without updating doc link should block commit');
+    assert.ok(
+      (renameLinked.stdout + renameLinked.stderr).includes('Missing link: linked_note.md'),
+      `expected docs_check output on rename: ${renameLinked.stdout}${renameLinked.stderr}`
     );
 
-    writeFile(path.join(repoDir, 'AGENTS.md'), '# AGENTS\nSee [readme](README.md).\n');
-    run('git', ['add', 'AGENTS.md'], { cwd: repoDir });
-    const goodDocs = run('git', ['commit', '-m', 'valid docs link'], { cwd: repoDir });
-    assert.equal(goodDocs.status, 0, `valid AGENTS.md should pass: ${goodDocs.stdout}${goodDocs.stderr}`);
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE.md\nSee [note](renamed_note.md).\n');
+    run('git', ['add', 'UI_GUIDE.md'], { cwd: repoDir });
+    const renameFixed = run('git', ['commit', '-m', 'rename linked note and update link'], { cwd: repoDir });
+    assert.equal(renameFixed.status, 0, `rename with updated link should pass: ${renameFixed.stdout}${renameFixed.stderr}`);
   }
 
   console.log('githooks_test: all checks passed.');
