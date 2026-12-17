@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const esc = (v) => (window.TransitUtils ? window.TransitUtils.esc(v) : String(v ?? ''));
+  const esc = window.TransitUtils.esc;
   const t = (key, vars, fallback) => (window.ArriboI18n ? window.ArriboI18n.t(key, vars) : (fallback || key));
 
   let cachedCatalog = null;

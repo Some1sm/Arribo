@@ -4,7 +4,7 @@
  * Classes and design tokens only: no inline styles (design_system_test). */
 (function () {
   'use strict';
-  const esc = (window.TransitUtils && window.TransitUtils.esc) || (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  const esc = (v) => window.TransitUtils.esc(v);
   const t = (key, vars) => (window.ArriboI18n ? window.ArriboI18n.t(key, vars) : key);
   const list = xs => (window.ArriboI18n ? window.ArriboI18n.list(xs) : (xs.length <= 1 ? (xs[0] || '') : `${xs.slice(0, -1).join(', ')} i ${xs[xs.length - 1]}`));
   const lang = () => (window.ArriboI18n ? window.ArriboI18n.lang : 'ca');

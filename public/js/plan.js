@@ -1832,16 +1832,7 @@ class PlannerPageApp {
   }
 
   esc(str) {
-    if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.esc === 'function') {
-      return window.TransitUtils.esc(str);
-    }
-    if (str === null || str === undefined) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return window.TransitUtils.esc(str);
   }
 
   // Same rule as TransitApp.safeUrl: only http(s) or a same-site path, so a
