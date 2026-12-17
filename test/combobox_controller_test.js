@@ -438,8 +438,6 @@ function loadUtils() {
   for (const [id, controls] of [
     ['global-search-input', 'search-results-dropdown'],
     ['landing-hero-search-input', 'landing-search-results-dropdown'],
-    ['planner-origin-input', 'planner-origin-dropdown'],
-    ['planner-dest-input', 'planner-dest-dropdown'],
     ['zone-address-input', 'zone-address-dropdown']
   ]) {
     assert.ok(indexHtml.includes(`id="${id}"`), `index.html contains #${id}`);
@@ -461,7 +459,7 @@ function loadUtils() {
   assert.ok(planJs.includes('TransitUtils?.attachCombobox'), 'public/js/screens/planner/ adopts TransitUtils.attachCombobox');
   assert.ok(planJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'public/js/screens/planner/ guards Enter against active combobox option');
   const appAttachCount = (appJs.match(/TransitUtils\?\.attachCombobox/g) || []).length;
-  assert.ok(appAttachCount >= 3, `public/js/screens/main/ adopts TransitUtils.attachCombobox across hero, global, and embedded planner (${appAttachCount})`);
+  assert.ok(appAttachCount >= 2, `public/js/screens/main/ adopts TransitUtils.attachCombobox across hero and global search (${appAttachCount})`);
 
   assert.ok(stopFeaturesJs.includes('TransitUtils?.attachCombobox'), 'stopFeatures.js adopts TransitUtils.attachCombobox');
   assert.ok(stopFeaturesJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'stopFeatures.js guards fallback Enter against combobox selection');
@@ -471,7 +469,7 @@ function loadUtils() {
   assert.ok(stopFeaturesJs.includes('_zoneAddrCombo?.close({ clearStatus: true })'), 'stopFeatures.js closes combobox and clears status');
   assert.ok(baseCss.includes('.zone-address-item.is-active') && baseCss.includes('.zone-address-item[aria-selected="true"]'), 'base.css styles active zone address option');
 
-  ok('all seven search, planner, and zone picker inputs adopt ARIA 1.2 combobox');
+  ok('all five search, planner, and zone picker inputs adopt ARIA 1.2 combobox');
 }
 
 console.log('🎉 ALL COMBOBOX CONTROLLER ASSERTIONS PASSED!');

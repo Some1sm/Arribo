@@ -2,7 +2,7 @@
  * test/zero_coordinate_test.js
  *
  * Regression tests for shared JS coordinate helpers (window.TransitUtils)
- * and zero-coordinate preservation across public/js/features/map/, public/js/screens/main/,
+ * and zero-coordinate preservation across public/js/features/map/, public/js/main app modules,
  * public/sw.js, and the four HTML shells.
  */
 
@@ -65,7 +65,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   ok('TransitUtils coordinate helpers preserve 0 and reject null/undefined/empty/NaN');
 }
 
-// 2. public/js/features/map/ rendering & focusing at (41.2, 0.0) and (0.0, 2.4)
+// 2. map modules rendering & focusing at (41.2, 0.0) and (0.0, 2.4)
 {
   const createdMarkers = [];
   const createdCircles = [];
@@ -252,10 +252,10 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   assert.deepEqual([...mapFlyTos[0].center], [41.2, 0]);
   assert.deepEqual([...mapFlyTos[1].center], [0, 2.4]);
 
-  ok('public/js/features/map/ renders stops, itinerary waypoints/badges, selected vehicle fallbacks, and focusTargetStop at zero coords');
+  ok('map modules renders stops, itinerary waypoints/badges, selected vehicle fallbacks, and focusTargetStop at zero coords');
 }
 
-// 3. public/js/screens/main/ HTML attribute serialization and click-focusing at zero coordinates
+// 3. main app modules HTML attribute serialization and click-focusing at zero coordinates
 {
   const sandbox = {
     console,
@@ -363,56 +363,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   );
   assert.deepEqual(focused, [[41.2, 0], [0, 2.4]], 'search result selection focuses zero-coord stops and skips invalid coords');
 
-  // 3d. Planner dropdown HTML serialization
-  const runAsync = async () => {
-    const plannerInput = {
-      value: '',
-      dataset: {},
-      listeners: {},
-      setAttribute() {},
-      getAttribute() { return null; },
-      removeAttribute() {},
-      addEventListener(evt, fn) { this.listeners[evt] = fn; }
-    };
-    const plannerDropdown = {
-      id: 'planner-origin-dropdown',
-      innerHTML: '',
-      style: {},
-      listeners: {},
-      setAttribute() {},
-      getAttribute() { return null; },
-      removeAttribute() {},
-      querySelectorAll() { return []; },
-      addEventListener(evt, fn) { this.listeners[evt] = fn; }
-    };
-    const prevGetById = sandbox.document.getElementById;
-    sandbox.document.getElementById = (id) => (id === 'planner-origin-dropdown' ? plannerDropdown : prevGetById(id));
-    sandbox.fetch = async (url) => ({
-      ok: true,
-      json: async () => (String(url).includes('/api/search/stops')
-        ? {
-            stops: [
-              { id: 'PM1', name: 'Meridian Planner Stop', directionText: 'Anada', lat: 41.2, lon: 0 },
-              { id: 'PE1', name: 'Equator Planner Stop', directionText: 'Tornada', lat: 0, lon: 2.4 }
-            ]
-          }
-        : { results: [] })
-    });
-    app.setupPlannerAutocomplete(plannerInput, 'planner-origin-dropdown');
-    plannerInput.value = 'Planner';
-    plannerInput.listeners.input({ target: plannerInput });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.match(plannerDropdown.innerHTML, /data-id="PM1"[^>]*data-lat="41\.2" data-lon="0"/);
-    assert.match(plannerDropdown.innerHTML, /data-id="PE1"[^>]*data-lat="0" data-lon="2\.4"/);
-  };
-
-  runAsync().then(() => {
-    ok('public/js/screens/main/ serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
-    console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');
-  }).catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  ok('main app modules serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
 }
 
 // 4. Service worker & HTML shell asset versions stay aligned
@@ -423,7 +374,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   assert.ok(cacheMatch, 'public/sw.js defines CACHE_NAME');
   assert.ok(verMatch, 'public/sw.js defines VERSION');
   const version = verMatch[1];
-  for (const htmlPath of fl.HTML_PAGE_FILES) {
+  for (const htmlPath of ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html']) {
     const html = read(htmlPath);
     const refs = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(refs.length > 0, `${htmlPath} has versioned assets`);
@@ -433,3 +384,5 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   }
   ok('public/sw.js and all five HTML shells share the same bumped asset version');
 }
+
+console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');

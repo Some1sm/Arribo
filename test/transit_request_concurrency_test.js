@@ -335,8 +335,7 @@ function createHarness() {
       renderTelemetryCockpit: [],
       checkArrivalAlerts: [],
       renderModalDepartures: [],
-      renderLineSchedule: [],
-      renderPlannerResults: []
+      renderLineSchedule: []
     };
     app.ensureViewModeControlsExist = () => {};
     app.pauseNetworkMap = () => {};
@@ -371,7 +370,6 @@ function createHarness() {
     app.checkUpstreamStatus = () => {};
     app.renderModalDepartures = (data, stopId) => { app._calls.renderModalDepartures.push({ data, stopId }); };
     app.renderLineSchedule = () => { app._calls.renderLineSchedule.push(app._scheduleData); };
-    app.renderPlannerResults = (itins, o, d) => { app._calls.renderPlannerResults.push({ itins, o, d }); };
     app._openModalBackdrop = (backdrop) => { if (backdrop) backdrop.classList.add('active'); };
     app._closeModalBackdrop = (backdrop) => { if (backdrop) backdrop.classList.remove('active'); };
     app.railCatalogLine = () => null;
@@ -646,103 +644,6 @@ async function testFlow3LoadLineSchedule() {
   assert.equal(box.innerHTML.includes('schedule.unavailable'), true, 'real schedule error renders unavailable state');
 
   console.log('  ✓ Flow 3 (loadLineSchedule): stop switch abort, out-of-order guard, and line-switch cancel pass');
-}
-
-async function testFlow4PlannerModal() {
-  const h = createHarness();
-  const app = h.createApp();
-  app.setupPlannerEvents();
-
-  const modal = h.documentObj.getElementById('planner-modal-backdrop');
-  modal.classList.add('active');
-  const originInput = h.documentObj.getElementById('planner-origin-input');
-  const destInput = h.documentObj.getElementById('planner-dest-input');
-  const submitBtn = h.documentObj.getElementById('btn-planner-submit');
-  const resultsContainer = h.documentObj.getElementById('planner-results-container');
-  const originDropdown = h.documentObj.getElementById('planner-origin-dropdown');
-
-  // 4a. Rapid route resubmission aborts first request and renders only second
-  originInput.value = 'Hospital';
-  destInput.value = 'Estació';
-  submitBtn.dispatchEvent({ type: 'click', preventDefault() {} });
-  const plan1 = h.pendingFetches.at(-1);
-  assert.ok(plan1.url.includes('/api/mataro/plan'));
-
-  destInput.value = 'Parc Central';
-  submitBtn.dispatchEvent({ type: 'click', preventDefault() {} });
-  assert.equal(plan1.aborted, true, 'first planner route request aborted on resubmit');
-  const plan2 = h.pendingFetches.at(-1);
-  plan2.resolveJson({ success: true, itineraries: [{ id: 'itin-2' }], originStop: { name: 'Hospital' }, destStop: { name: 'Parc Central' } });
-  await h.flushMicrotasks();
-
-  assert.equal(app._calls.renderPlannerResults.length, 1);
-  assert.equal(app._calls.renderPlannerResults[0].itins[0].id, 'itin-2');
-
-  // 4b. Non-2xx response preserves server JSON error message
-  submitBtn.dispatchEvent({ type: 'click', preventDefault() {} });
-  const planErr = h.pendingFetches.at(-1);
-  planErr.resolveJson({ error: 'No hi ha servei nocturn disponible' }, { ok: false, status: 422 });
-  await h.flushMicrotasks();
-  assert.ok(resultsContainer.innerHTML.includes('No hi ha servei nocturn disponible'), 'server JSON error message preserved');
-
-  // 4c. Rapid typing in autocomplete aborts prior request and checks input equality
-  h.setIgnoreAbortInFetch(true);
-  originInput.value = 'ho';
-  originInput.dispatchEvent({ type: 'input' });
-  await h.advance(120);
-  const ac1 = h.pendingFetches.at(-1);
-  assert.ok(ac1.url.includes('/api/search/stops?q=ho'));
-
-  originInput.value = 'hosp';
-  originInput.dispatchEvent({ type: 'input' });
-  assert.equal(ac1.aborted, true, 'prior autocomplete request aborted on new keystroke');
-  await h.advance(120);
-  const ac2 = h.pendingFetches.at(-1);
-  assert.ok(ac2.url.includes('/api/search/stops?q=hosp'));
-
-  ac2.resolveJson({ stops: [{ id: '1001', name: 'Hospital de Mataró' }] });
-  await h.flushMicrotasks();
-  // Stale ac1 arrives late with different stop
-  ac1.resolveJson({ stops: [{ id: '9999', name: 'STALE STOP' }] });
-  await h.flushMicrotasks();
-  assert.ok(originDropdown.innerHTML.includes('Hospital de Mataró'), 'latest autocomplete rendered');
-  assert.equal(originDropdown.innerHTML.includes('STALE STOP'), false, 'stale autocomplete ignored');
-
-  // 4d. Input clear and item selection cancel pending autocomplete
-  h.setIgnoreAbortInFetch(false);
-  originInput.value = 'parc';
-  originInput.dispatchEvent({ type: 'input' });
-  await h.advance(120);
-  const acClear = h.pendingFetches.at(-1);
-  originInput.value = '';
-  originInput.dispatchEvent({ type: 'input' });
-  assert.equal(acClear.aborted, true, 'clearing input aborts in-flight autocomplete');
-
-  originInput.value = 'tereses';
-  originInput.dispatchEvent({ type: 'input' });
-  await h.advance(120);
-  const acSelect = h.pendingFetches.at(-1);
-  const fakeItem = h.makeEl('opt-1');
-  fakeItem.setAttribute('data-id', '1060');
-  fakeItem.setAttribute('data-name', 'Plaça de les Tereses');
-  h.comboboxHooks[0].cfg.onSelect(fakeItem);
-  assert.equal(acSelect.aborted, true, 'selecting autocomplete item aborts in-flight request');
-
-  // 4e. Closing planner modal aborts both route search and autocomplete
-  originInput.value = 'roca';
-  originInput.dispatchEvent({ type: 'input' });
-  await h.advance(120);
-  const acClose = h.pendingFetches.at(-1);
-  originInput.value = 'Hospital';
-  destInput.value = 'Estació';
-  submitBtn.dispatchEvent({ type: 'click', preventDefault() {} });
-  const planClose = h.pendingFetches.at(-1);
-  app.closePlannerModal();
-  assert.equal(acClose.aborted, true, 'closing modal aborts autocomplete');
-  assert.equal(planClose.aborted, true, 'closing modal aborts route search');
-  assert.equal(h.consoleErrors.length, 0, 'no AbortError noise in planner modal');
-
-  console.log('  ✓ Flow 4 (Planner modal): route resubmit/error body, autocomplete abort/equality, clear/select/close pass');
 }
 
 async function testFlow5FavoriteArrivals() {
@@ -1125,12 +1026,11 @@ async function testFlow7HubConnections() {
 }
 
 (async () => {
-  console.log('🧪 Testing TransitRequest standardization and concurrency guards across all 7 flows...');
+  console.log('🧪 Testing TransitRequest standardization and concurrency guards across all 6 flows...');
   await testTransitRequestExtensions();
   await testFlow1RefreshAllDataAndNavigation();
   await testFlow2InspectStop();
   await testFlow3LoadLineSchedule();
-  await testFlow4PlannerModal();
   await testFlow5FavoriteArrivals();
   await testFlow6RailPanelDepartures();
   await testFlow7HubConnections();

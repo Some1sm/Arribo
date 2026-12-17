@@ -45,10 +45,6 @@
         this.renderDisruptionsList(this._lastDisruptions, q);
       }
       this._syncLineNotFoundModal?.();
-      const plannerModal = document.getElementById('planner-modal-backdrop');
-      if (plannerModal?.classList.contains('active') && Array.isArray(this._lastPlannedItineraries)) {
-        this.renderPlannerResults(this._lastPlannedItineraries, this._lastPlannerOrigin, this._lastPlannerDest);
-      }
       // Line view: redraw from the data already in memory (no refetch).
       if (this.activeLineId) {
         this.renderDirectionButtons([], this.activeDirection);
