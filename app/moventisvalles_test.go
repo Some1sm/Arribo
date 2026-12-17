@@ -55,12 +55,13 @@ func TestMoventisSarbusNap1581RetiresMoventisVallesAndPreservesLleidaInterurban(
 	t.Setenv("NAP_API_KEY", "test-nap-key")
 
 	seeds := movVallesAllSeedLines()
-	if len(seeds) != len(movLleidaInterurbanSeedLines) {
-		t.Fatalf("movVallesAllSeedLines() with NAP 1581 active = %d, want %d (Lleida interurban only)", len(seeds), len(movLleidaInterurbanSeedLines))
+	wantSeeds := len(movVallesOutsideNap1581) + len(movLleidaInterurbanSeedLines)
+	if len(seeds) != wantSeeds {
+		t.Fatalf("movVallesAllSeedLines() with NAP 1581 active = %d, want %d (Cerdanyola CV1-CV5 + Lleida interurban)", len(seeds), wantSeeds)
 	}
 	for _, s := range seeds {
-		if !isLleidaInterurbanCode(s.Code) {
-			t.Fatalf("unexpected non-Lleida seed line when NAP 1581 active: %+v", s)
+		if !isLleidaInterurbanCode(s.Code) && !movVallesOutsideNap1581[s.ID] {
+			t.Fatalf("unexpected NAP-covered seed line when NAP 1581 active: %+v", s)
 		}
 	}
 
@@ -121,6 +122,41 @@ func TestMoventisSarbusNap1581RetiresMoventisVallesAndPreservesLleidaInterurban(
 	}
 	if !hasUrban1 || !hasInter120 {
 		t.Fatalf("expected moventis_lleida to keep urban 1 and interurban 120, got hasUrban1=%v hasInter120=%v", hasUrban1, hasInter120)
+	}
+
+	// Cerdanyola CV1-CV5 are not in NAP 1581, so once their routes load they
+	// stay under moventis_valles while NAP-covered Sarbus lines (e1) do not.
+	st.Lines[719] = movLine{ID: 719, Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"}
+	st.Routes[719] = []movRoute{{LineID: 719, Trayecto: 1, Dest: "CAN COLL", Stops: []movStop{
+		{ID: 27301, Name: "CAP Canaletes", Lat: 41.486, Lon: 2.144},
+		{ID: 27358, Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
+	}}}
+	publishMovVallesAndLleidaStatic(st)
+	vv, ok := rtCatalog.Load(movVallesAgencyID)
+	if !ok {
+		t.Fatalf("expected moventis_valles to keep Cerdanyola CV1 while NAP 1581 is active")
+	}
+	var codes []string
+	for _, r := range vv.(*rtCatalogOp).Lines {
+		codes = append(codes, r.Code)
+	}
+	if len(codes) != 1 || codes[0] != "CV1" {
+		t.Fatalf("moventis_valles lines with NAP 1581 active = %v, want [CV1]", codes)
+	}
+}
+
+func TestMoventisSarbusNap1581InactiveKeepsFullValles(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "")
+	t.Setenv("NAP_API_KEY", "")
+	prevSarbus, hadSarbus := rtCatalog.Load(movSarbusAgencyID)
+	rtCatalog.Delete(movSarbusAgencyID)
+	t.Cleanup(func() {
+		if hadSarbus {
+			rtCatalog.Store(movSarbusAgencyID, prevSarbus)
+		}
+	})
+	if got, want := len(movVallesActiveSeedLines()), len(movVallesSeedLines); got != want {
+		t.Fatalf("movVallesActiveSeedLines() without NAP 1581 = %d, want %d", got, want)
 	}
 }
 

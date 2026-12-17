@@ -259,14 +259,35 @@ func movVallesCachePath() string {
 	return filepath.Join(movCacheDir(), "valles_static.json")
 }
 
-func movVallesAllSeedLines() []movLine {
-	if movSarbusNapActive() {
-		out := make([]movLine, len(movLleidaInterurbanSeedLines))
-		copy(out, movLleidaInterurbanSeedLines)
+// movVallesOutsideNap1581 holds the Moventis ID_LINEA of Vallès seed lines
+// that NAP 1581 (moventis_sarbus) does not publish: the Cerdanyola del Vallès
+// urban lines CV1-CV5. When Sarbus is served from NAP these stay on the
+// GetTrayectos path under moventis_valles; every other Vallès seed is retired
+// in favour of the NAP feed.
+var movVallesOutsideNap1581 = map[int]bool{718: true, 719: true, 720: true, 721: true, 722: true}
+
+// movVallesActiveSeedLines returns the Vallès seed lines that moventis_valles
+// owns right now: all of them while NAP 1581 is inactive, otherwise only the
+// lines NAP 1581 does not cover.
+func movVallesActiveSeedLines() []movLine {
+	if !movSarbusNapActive() {
+		out := make([]movLine, len(movVallesSeedLines))
+		copy(out, movVallesSeedLines)
 		return out
 	}
-	out := make([]movLine, 0, len(movVallesSeedLines)+len(movLleidaInterurbanSeedLines))
-	out = append(out, movVallesSeedLines...)
+	out := make([]movLine, 0, len(movVallesOutsideNap1581))
+	for _, l := range movVallesSeedLines {
+		if movVallesOutsideNap1581[l.ID] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func movVallesAllSeedLines() []movLine {
+	valles := movVallesActiveSeedLines()
+	out := make([]movLine, 0, len(valles)+len(movLleidaInterurbanSeedLines))
+	out = append(out, valles...)
 	out = append(out, movLleidaInterurbanSeedLines...)
 	return out
 }
@@ -488,13 +509,13 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	movVallesPublishCalls.Add(1)
 	snap := cloneMovStaticShallow(s)
 	movLleidaInterurbanStatic.Store(snap)
-	if movSarbusNapActive() {
+	// With NAP 1581 active only the lines it does not publish (Cerdanyola
+	// CV1-CV5) remain here, so Sarbus routes are never listed twice.
+	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesActiveSeedLines(), snap)
+	if len(vallesOp.Lines) > 0 {
+		rtCatalog.Store(movVallesAgencyID, vallesOp)
+	} else if movSarbusNapActive() {
 		rtCatalog.Delete(movVallesAgencyID)
-	} else {
-		vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesSeedLines, snap)
-		if len(vallesOp.Lines) > 0 {
-			rtCatalog.Store(movVallesAgencyID, vallesOp)
-		}
 	}
 	var baseLleida *rtCatalogOp
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {

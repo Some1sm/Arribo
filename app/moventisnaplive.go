@@ -818,8 +818,8 @@ func startMovNapLivePoller() (stop func()) {
 		case <-time.After(movNapStartupDelay):
 		}
 		hubsByAgency := map[string][]movNapHubStop{}
-		var lleidaInterHubs []movNapHubStop
-		var lleidaLineCount int
+		var vallesLleidaHubs []movNapHubStop
+		var vallesLineCount, lleidaLineCount int
 		var flatHubs []movNapHubStop
 		idx := 0
 		errStreak := 0
@@ -843,17 +843,27 @@ func startMovNapLivePoller() (stop func()) {
 					}
 				}
 				if vallesOn {
-					var lleidaOp *rtCatalogOp
+					// moventis_valles holds every Vallès seed while NAP 1581 is
+					// off, and only the lines it does not publish (Cerdanyola
+					// CV1-CV5) while it is on; either way its hubs share the
+					// budget with the Lleida interurban lines.
+					var vallesOp, lleidaOp *rtCatalogOp
+					if v, ok := rtCatalog.Load(movVallesAgencyID); ok {
+						vallesOp = v.(*rtCatalogOp)
+					}
 					if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
 						lleidaOp = v.(*rtCatalogOp)
 					}
-					lc := 0
+					vc, lc := 0, 0
+					if vallesOp != nil {
+						vc = len(vallesOp.Lines)
+					}
 					if lleidaOp != nil {
 						lc = len(lleidaOp.Lines)
 					}
-					if lc != lleidaLineCount {
-						lleidaLineCount = lc
-						lleidaInterHubs = movPickVallesLleidaHubs(nil, lleidaOp, movLleidaInterurbanMaxHub)
+					if vc != vallesLineCount || lc != lleidaLineCount {
+						vallesLineCount, lleidaLineCount = vc, lc
+						vallesLleidaHubs = movPickVallesLleidaHubs(vallesOp, lleidaOp, movVallesMaxHubs)
 						rebuilt = true
 					}
 				}
@@ -867,8 +877,8 @@ func startMovNapLivePoller() (stop func()) {
 							}
 						}
 					}
-					if vallesOn && len(lleidaInterHubs) > 0 {
-						groups = append(groups, lleidaInterHubs)
+					if vallesOn && len(vallesLleidaHubs) > 0 {
+						groups = append(groups, vallesLleidaHubs)
 					}
 					maxLen := 0
 					for _, g := range groups {
@@ -876,7 +886,7 @@ func startMovNapLivePoller() (stop func()) {
 							maxLen = len(g)
 						}
 					}
-					// Interleave agencies so Sarfa, Costa, TCC, Sarbus, and Lleida interurban all get early coverage.
+					// Interleave agencies so Sarfa, Costa, TCC, Sarbus, and Vallès/Lleida interurban all get early coverage.
 					for i := 0; i < maxLen; i++ {
 						for _, g := range groups {
 							if i < len(g) {
@@ -935,10 +945,13 @@ func startMovNapLivePoller() (stop func()) {
 							}
 						}
 
-						// Rebuild estimated fleet across active Moventis NAP agencies.
+						// Rebuild estimated fleet across active Moventis NAP + Vallès agencies.
 						var fleetAgencies []string
 						if napOn {
 							fleetAgencies = append(fleetAgencies, movNapLiveOrder...)
+						}
+						if vallesOn {
+							fleetAgencies = append(fleetAgencies, movVallesAgencyID)
 						}
 						byAgency := map[string][]*Obj{}
 						var all []*Obj

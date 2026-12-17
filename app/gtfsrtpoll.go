@@ -577,7 +577,13 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 		}
 		rtCatalog.Store(p.src.AgencyID, op)
 		if p.src.AgencyID == movSarbusAgencyID {
-			rtCatalog.Delete(movVallesAgencyID)
+			// NAP 1581 now owns Sarbus: shrink moventis_valles to the lines it
+			// does not publish (Cerdanyola CV1-CV5), or drop it if none loaded.
+			if st := movLleidaInterurbanStatic.Load(); st != nil {
+				publishMovVallesAndLleidaStatic(st)
+			} else {
+				rtCatalog.Delete(movVallesAgencyID)
+			}
 		}
 		if p.src.AgencyID == gencatBusAgencyID {
 			if st := movLleidaInterurbanStatic.Load(); st != nil {
