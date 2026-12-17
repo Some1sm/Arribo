@@ -713,7 +713,54 @@ async function testFavoriteLines() {
   assert.equal(host.favoriteLines[0].code, 'CX');
   assert.equal(btn.hidden, false);
 
-  console.log('  ✓ favorite lines load/save/corrupt-JSON/50-cap/key-resolution/toggle');
+  // Zero-favorite short-circuiting & O(1) favorite Set cache invalidation
+  {
+    let catalogCalls = 0;
+    let railCalls = 0;
+    const spyHost = h.createHost({
+      favoriteLines: [],
+      catalogLine(raw) {
+        catalogCalls++;
+        if (String(raw).toLowerCase() === 'alias-r1') {
+          return { id: 'r1', lineRef: 'rodalies:R1', code: 'R1' };
+        }
+        return null;
+      },
+      railCatalogLine(raw) {
+        railCalls++;
+        return String(raw).toLowerCase() === 'rodalies:r1'
+          ? { id: 'r1', lineRef: 'rodalies:R1', code: 'R1' }
+          : null;
+      }
+    });
+
+    assert.equal(spyHost.isFavoriteLine('rodalies:R1'), false);
+    assert.equal(spyHost.isFavoriteLine('1'), false);
+    assert.equal(catalogCalls, 0, 'empty favoriteLines must short-circuit before catalogLine');
+    assert.equal(railCalls, 0, 'empty favoriteLines must short-circuit before railCatalogLine');
+
+    // Non-empty favoriteLines: direct match uses cached Set without catalog lookup
+    spyHost.favoriteLines = [{ id: 'rodalies:R1', code: 'R1' }];
+    assert.equal(spyHost.isFavoriteLine('RODALIES:r1'), true);
+    assert.equal(catalogCalls, 0, 'direct raw ID hit in Set skips resolveFavoriteLineKey');
+    assert.equal(spyHost.isFavoriteLine('alias-r1'), true, 'canonical key lookup resolves alias against cached Set');
+    assert.equal(catalogCalls, 1);
+
+    // Direct array length mutation invalidates cached Set
+    spyHost.favoriteLines.push({ id: 'fgc:S1', code: 'S1' });
+    assert.equal(spyHost.isFavoriteLine('fgc:s1'), true, 'in-place push must invalidate cached Set via length guard');
+
+    // Direct array reassignment invalidates cached Set
+    spyHost.favoriteLines = [{ id: 'mataro:2', code: 'L2' }];
+    assert.equal(spyHost.isFavoriteLine('rodalies:R1'), false, 'reassignment must invalidate previous favorites');
+    assert.equal(spyHost.isFavoriteLine('mataro:2'), true);
+
+    // toggleFavoriteLine invalidates cached Set immediately
+    spyHost.toggleFavoriteLine('mataro:2');
+    assert.equal(spyHost.isFavoriteLine('mataro:2'), false);
+  }
+
+  console.log('  ✓ favorite lines load/save/corrupt-JSON/50-cap/key-resolution/toggle/cache-short-circuit');
 }
 
 // ============================================================================

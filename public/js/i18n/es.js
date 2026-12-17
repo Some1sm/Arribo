@@ -105,6 +105,7 @@
   'landing.linesOne': '{n} línea',
   'landing.linesMany': '{n} líneas',
   'landing.showAllLines': 'Mostrar las {n} líneas',
+  'landing.showMoreLines': 'Mostrar más ({n} restantes)',
   'header.linesCount': '{n} líneas',
   'railAlert.stations': 'Estaciones: {names}',
   'railAlert.showAll': 'Ver los {n} avisos',

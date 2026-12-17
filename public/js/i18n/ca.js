@@ -48,6 +48,7 @@
   'landing.linesOne': '{n} línia',
   'landing.linesMany': '{n} línies',
   'landing.showAllLines': 'Mostra les {n} línies',
+  'landing.showMoreLines': 'Mostra\'n més ({n} restants)',
   'header.linesCount': '{n} línies',
   'railAlert.stations': 'Estacions: {names}',
   'railAlert.showAll': 'Veure els {n} avisos',

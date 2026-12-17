@@ -17,35 +17,10 @@
   },
 
   _rebuildCatalogCaches() {
-    const availOps = Array.isArray(this.availableOperators) ? this.availableOperators : null;
-    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
-    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
-
-    const ops = availOps
-      ? availOps.map(o => ({ id: String(o.id), name: o.name || String(o.id), shortName: o.shortName || o.name || String(o.id), mode: o.mode || '', positions: o.positions || '', realtime: o.realtime || '', lineCount: Number(o.lineCount) || 0, attribution: typeof o.attribution === 'string' ? o.attribution : '' }))
-      : [];
-    const seenOpIds = new Set(ops.map(o => o.id));
-    for (const l of availLines || []) {
-      const id = l.agencyId || 'mataro';
-      if (!seenOpIds.has(id)) {
-        seenOpIds.add(id);
-        ops.push({ id, name: l.agency || id, mode: l.mode || '' });
-      }
-    }
-    this._cachedCatalogOperators = ops;
-    this._cachedOpsAvailRef = availOps;
-    this._cachedOpsAvailLen = availOps ? availOps.length : -1;
-    this._cachedOpsLinesRef = availLines;
-    this._cachedOpsLinesLen = availLines ? availLines.length : -1;
-
-    const rail = (catalogAll || []).filter(l => l && l.lineRef && l.openable);
-    const picker = [...(availLines || []), ...rail];
-    this._cachedPickerLines = picker;
-    this._cachedPickerAvailRef = availLines;
-    this._cachedPickerAvailLen = availLines ? availLines.length : -1;
-    this._cachedPickerCatalogRef = catalogAll;
-    this._cachedPickerCatalogLen = catalogAll ? catalogAll.length : -1;
-
+    this._cachedCatalogOperators = null;
+    this._cachedPickerLines = null;
+    this.catalogOperators();
+    const picker = this.pickerLines();
     const searchIndex = new WeakMap();
     for (const l of picker) {
       if (l && typeof l === 'object' && !searchIndex.has(l)) {
@@ -53,6 +28,47 @@
       }
     }
     this._lineSearchIndex = searchIndex;
+    this._ensureCatalogLineMaps(true);
+    this._ensureAvailableLineMap(true);
+  },
+
+  _ensureCatalogLineMaps(force = false) {
+    const catalogAll = Array.isArray(this.catalogAllLines) ? this.catalogAllLines : null;
+    const len = catalogAll ? catalogAll.length : -1;
+    if (!force && this._catalogLineById && this._gencatBusByCode && this._catalogMapsRef === catalogAll && this._catalogMapsLen === len) return;
+    const catalogLineById = new Map();
+    const gencatBusByCode = new Map();
+    for (const l of catalogAll || []) {
+      if (!l) continue;
+      const ref = String(l.lineRef || '').toLowerCase();
+      if (ref && !catalogLineById.has(ref)) catalogLineById.set(ref, l);
+      if (l.agencyId === 'gencat_bus') {
+        const code = String(l.code || '').toLowerCase();
+        gencatBusByCode.set(code, gencatBusByCode.has(code) ? null : l);
+      }
+    }
+    this._catalogLineById = catalogLineById;
+    this._gencatBusByCode = gencatBusByCode;
+    this._catalogMapsRef = catalogAll;
+    this._catalogMapsLen = len;
+  },
+
+  _ensureAvailableLineMap(force = false) {
+    const availLines = Array.isArray(this.availableLines) ? this.availableLines : null;
+    const len = availLines ? availLines.length : -1;
+    if (!force && this._availableLineByKey && this._availableMapRef === availLines && this._availableMapLen === len) return;
+    const availableLineByKey = new Map();
+    for (let i = 0; i < (availLines ? availLines.length : 0); i++) {
+      const l = availLines[i];
+      if (!l) continue;
+      const idKey = `id:${String(l.id).toLowerCase()}`;
+      if (!availableLineByKey.has(idKey)) availableLineByKey.set(idKey, { line: l, idx: i });
+      const codeKey = `code:${String(l.code || '').toLowerCase()}`;
+      if (!availableLineByKey.has(codeKey)) availableLineByKey.set(codeKey, { line: l, idx: i });
+    }
+    this._availableLineByKey = availableLineByKey;
+    this._availableMapRef = availLines;
+    this._availableMapLen = len;
   },
 
   catalogOperators() {
@@ -215,14 +231,14 @@
 
   railCatalogLine(lineId) {
     if (!window.TransitUtils?.isRailLineId?.(lineId)) return undefined;
+    this._ensureCatalogLineMaps();
     const want = String(lineId).toLowerCase();
-    const lines = this.catalogAllLines || [];
-    const exact = lines.find(l => String(l.lineRef || '').toLowerCase() === want);
+    const exact = this._catalogLineById.get(want);
     if (exact) return exact;
     if (want.startsWith('gencat_bus:')) {
       const legacyCode = want.slice('gencat_bus:'.length);
-      const matches = lines.filter(l => l && l.agencyId === 'gencat_bus' && String(l.code || '').toLowerCase() === legacyCode);
-      if (matches.length === 1) return matches[0];
+      const match = this._gencatBusByCode.get(legacyCode);
+      if (match) return match;
     }
     return undefined;
   },
@@ -230,8 +246,13 @@
   catalogLine(lineId) {
     const rail = this.railCatalogLine(lineId);
     if (rail) return rail;
-    const want = String(lineId ?? '').replace(/^L/i, '').toLowerCase();
-    return (this.availableLines || []).find(l => String(l.id).toLowerCase() === want || String(l.code || '').toLowerCase() === String(lineId ?? '').toLowerCase());
+    this._ensureAvailableLineMap();
+    const raw = String(lineId ?? '').toLowerCase();
+    const want = raw.replace(/^l/, '');
+    const byId = this._availableLineByKey.get(`id:${want}`);
+    const byCode = this._availableLineByKey.get(`code:${raw}`);
+    if (byId && byCode) return byId.idx <= byCode.idx ? byId.line : byCode.line;
+    return (byId || byCode)?.line;
   },
 
   lineAttr(line) {
@@ -609,7 +630,14 @@
     const linesToRender = this.pickerLines().filter(filterFn);
     // Renfe's route names keep their file's padding ("Molins de Rei -Maçanet").
     const lineName = (l) => (l.lineRef ? String(l.name || '').replace(/\s+-\s*|\s*-\s+/g, ' – ') : l.name);
-    const GROUP_PREVIEW = 8; // lines shown per operator before "show all"
+    const GROUP_PREVIEW = 8;
+    const GROUP_BATCH_SIZE = 40;
+    const expandedGroups = this.expandedGroups || (this.expandedGroups = new Set());
+    const groupLimits = this.landingGroupLimits || (this.landingGroupLimits = new Map());
+    if (this._lastLandingRenderQuery !== q) {
+      groupLimits.clear();
+      this._lastLandingRenderQuery = q;
+    }
 
     let stopsToRender = [];
     if (q && Array.isArray(this.landingSearchResults)) {
@@ -632,11 +660,12 @@
     let html = '';
     // One group per operator, in catalog order.
     for (const { op, lines } of this.linesByOperator(linesToRender)) {
-      // A long operator (Rodalies, FGC) shows its first lines and a button,
-      // unless the visitor expanded it or entered a 2+ character search.
       const groupId = `op:${op.id}`;
-      const collapsed = q.length < 2 && lines.length > GROUP_PREVIEW && !this.expandedGroups.has(groupId);
-      const shown = collapsed ? lines.slice(0, GROUP_PREVIEW) : lines;
+      const collapsed = q.length < 2 && !expandedGroups.has(groupId) && lines.length > GROUP_PREVIEW;
+      const limit = collapsed ? GROUP_PREVIEW : (groupLimits.get(groupId) || GROUP_BATCH_SIZE);
+      const shown = lines.length > limit ? lines.slice(0, limit) : lines;
+      const remaining = lines.length - shown.length;
+      const expandLabel = collapsed && lines.length <= GROUP_BATCH_SIZE ? t('landing.showAllLines', { n: lines.length }) : t('landing.showMoreLines', { n: remaining });
       html += `
         <div class="landing-group-section">
           <div class="landing-group-header">
@@ -671,7 +700,7 @@
               `;
             }).join('')}
           </div>
-          ${collapsed ? `<button type="button" class="btn btn-secondary btn-sm btn-expand-landing-group" data-group-id="${this.esc(groupId)}">${this.esc(t('landing.showAllLines', { n: lines.length }))}</button>` : ''}
+          ${remaining > 0 ? `<button type="button" class="btn btn-secondary btn-sm btn-expand-landing-group" data-group-id="${this.esc(groupId)}">${this.esc(expandLabel)}</button>` : ''}
         </div>
       `;
     }
