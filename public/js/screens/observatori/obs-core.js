@@ -72,16 +72,11 @@ class ObservatoriApp {
   }
 
   formatSignedDelay(val, unit = ' min', opts = {}) {
-    if (val === null || val === undefined || val === '') return opts.empty ?? '—';
-    const raw = Number(val);
-    if (!Number.isFinite(raw)) return opts.empty ?? '—';
-    const fixed = typeof opts.fixed === 'number' ? opts.fixed : null;
-    const rounded = fixed !== null ? Number(raw.toFixed(fixed)) : raw;
-    const n = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
-    const numText = fixed !== null ? n.toFixed(fixed) : String(n);
-    const formatted = opts.dec ? this.dec(numText) : numText;
-    const sign = n > 0 ? '+' : '';
-    return `${sign}${formatted}${unit}`;
+    const o = opts || {};
+    return window.TransitUtils.formatSignedDelay(val, unit, {
+      ...o,
+      lang: o.lang || this.lang()
+    });
   }
 
   delayColor(val, onTimeMaxMins = 3) {

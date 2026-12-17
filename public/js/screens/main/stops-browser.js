@@ -456,30 +456,10 @@
   copyToClipboard(text, successMsg) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const msg = successMsg || t('app.shareCopied');
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text)
-        .then(() => this.showToast(msg))
-        .catch(() => this.fallbackCopyText(text, msg));
-    } else {
-      this.fallbackCopyText(text, msg);
-    }
-  },
-
-  fallbackCopyText(text, successMsg) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      this.showToast(successMsg);
-    } catch {
-      prompt(t('app.sharePrompt'), text);
-    }
+    return window.TransitUtils.copyTextWithFeedback(text, null, {
+      promptLabel: t('app.sharePrompt'),
+      onSuccess: () => this.showToast(msg)
+    });
   },
 
   showToast(message, duration = 3500) {

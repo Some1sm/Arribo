@@ -1,34 +1,55 @@
 /* global TransitApp */
 (() => {
   'use strict';
+
+  function getTargetCardElements() {
+    return {
+      titleEl: document.getElementById('target-stop-title'),
+      codeEl: document.getElementById('target-stop-code'),
+      dirSubEl: document.getElementById('target-direction-sub'),
+      etaBigEl: document.getElementById('eta-big-display'),
+      etaClockEl: document.getElementById('eta-clock-display'),
+      etaPillEl: document.getElementById('eta-status-pill'),
+      etaStatusText: document.getElementById('eta-status-text'),
+      lineTagEl: document.getElementById('target-line-tag'),
+      destEl: document.getElementById('next-bus-dest'),
+      opEl: document.getElementById('target-operator-name')
+    };
+  }
+
+  function applyTargetLineTag(lineTagEl, lData) {
+    if (!lineTagEl || !lData) return;
+    lineTagEl.textContent = lData.code || lData.id || 'C-10';
+    lineTagEl.classList.add('target-line-pill');
+    if (lData.color) {
+      lineTagEl.style.background = lData.color;
+      lineTagEl.style.color = window.TransitUtils?.contrastInk?.(lData.color, lData.textColor) || '#111315';
+    }
+  }
+
   Object.assign(TransitApp.prototype, {
   renderTargetCardLoading(lData, stopName, stopCode = '...', destName = null) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (stopName === undefined) stopName = t('stop.selected');
-    const titleEl = document.getElementById('target-stop-title');
-    const codeEl = document.getElementById('target-stop-code');
-    const dirSubEl = document.getElementById('target-direction-sub');
-    const etaBigEl = document.getElementById('eta-big-display');
-    const etaClockEl = document.getElementById('eta-clock-display');
-    const etaPillEl = document.getElementById('eta-status-pill');
-    const etaStatusText = document.getElementById('eta-status-text');
-    const lineTagEl = document.getElementById('target-line-tag');
-    const destEl = document.getElementById('next-bus-dest');
-    const opEl = document.getElementById('target-operator-name');
+    const {
+      titleEl,
+      codeEl,
+      dirSubEl,
+      etaBigEl,
+      etaClockEl,
+      etaPillEl,
+      etaStatusText,
+      lineTagEl,
+      destEl,
+      opEl
+    } = getTargetCardElements();
     const depContainer = document.getElementById('departures-list-container');
     const depBadge = document.getElementById('dep-count-badge');
 
     if (titleEl) titleEl.textContent = stopName;
     if (codeEl) codeEl.textContent = stopCode;
     if (dirSubEl) dirSubEl.textContent = lData?.directions?.[0]?.name || t('stop.loadSchedules');
-    if (lineTagEl && lData) {
-      lineTagEl.textContent = lData.code || lData.id || 'C-10';
-      lineTagEl.classList.add('target-line-pill');
-      if (lData.color) {
-        lineTagEl.style.background = lData.color;
-        lineTagEl.style.color = window.TransitUtils?.contrastInk?.(lData.color, lData.textColor) || '#111315';
-      }
-    }
+    applyTargetLineTag(lineTagEl, lData);
     if (destEl) destEl.textContent = destName || lData?.directions?.[0]?.name || t('stop.loadSync');
     if (opEl && lData) opEl.textContent = lData.agency || t('stop.operatorFallback');
 
@@ -89,16 +110,18 @@
 
   renderTargetCard(data, lData) {
     const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const titleEl = document.getElementById('target-stop-title');
-    const codeEl = document.getElementById('target-stop-code');
-    const dirSubEl = document.getElementById('target-direction-sub');
-    const etaBigEl = document.getElementById('eta-big-display');
-    const etaClockEl = document.getElementById('eta-clock-display');
-    const etaPillEl = document.getElementById('eta-status-pill');
-    const etaStatusText = document.getElementById('eta-status-text');
-    const lineTagEl = document.getElementById('target-line-tag');
-    const destEl = document.getElementById('next-bus-dest');
-    const opEl = document.getElementById('target-operator-name');
+    const {
+      titleEl,
+      codeEl,
+      dirSubEl,
+      etaBigEl,
+      etaClockEl,
+      etaPillEl,
+      etaStatusText,
+      lineTagEl,
+      destEl,
+      opEl
+    } = getTargetCardElements();
     const mapsLinkEl = document.getElementById('target-maps-link');
 
     const stop = data.targetStop || {};
@@ -117,14 +140,7 @@
       }
     }
 
-    if (lineTagEl && lData) {
-      lineTagEl.textContent = lData.code || lData.id || 'C-10';
-      lineTagEl.classList.add('target-line-pill');
-      if (lData.color) {
-        lineTagEl.style.background = lData.color;
-        lineTagEl.style.color = window.TransitUtils?.contrastInk?.(lData.color, lData.textColor) || '#111315';
-      }
-    }
+    applyTargetLineTag(lineTagEl, lData);
 
     if (destEl) destEl.textContent = next?.destination || data.directionName || lData?.directions?.[0]?.name || '—';
     if (opEl && lData) opEl.textContent = lData.agency || t('stop.operatorFallback');
