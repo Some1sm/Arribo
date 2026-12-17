@@ -127,7 +127,11 @@ class PlannerPageApp {
       if (window.innerWidth > 768) {
         const form = document.getElementById('plan-search-form');
         const summary = document.getElementById('plan-trip-summary');
+        const focusInSummary = this._containsActiveElement(summary);
         if (form) form.style.display = 'block';
+        if (focusInSummary && form) {
+          this._focusContainerTarget(form, ['page-planner-origin']);
+        }
         if (summary) summary.style.display = 'none';
       }
     });
@@ -255,24 +259,82 @@ class PlannerPageApp {
     }
   }
 
+  _containsActiveElement(container) {
+    const active = document.activeElement;
+    return Boolean(active && container && typeof container.contains === 'function' && container.contains(active));
+  }
+
+  _focusContainerTarget(container, preferredIds = []) {
+    if (!container) return null;
+
+    const isEligible = (el) => {
+      if (!el || typeof el.focus !== 'function' || el.disabled || el.hidden || el.isConnected === false) return false;
+      if (typeof container.contains === 'function' && !container.contains(el)) return false;
+      if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('aria-hidden') === 'true' || el.getAttribute('tabindex') === '-1') return false;
+      }
+      if (typeof el.closest === 'function') {
+        const hiddenAncestor = el.closest('[hidden], [inert]');
+        if (hiddenAncestor && (!container.contains || container.contains(hiddenAncestor))) return false;
+      }
+      if (typeof window.getComputedStyle === 'function') {
+        try {
+          const cs = window.getComputedStyle(el);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+        } catch {}
+      }
+      return true;
+    };
+
+    for (const id of preferredIds) {
+      const candidate = document.getElementById(id);
+      if (isEligible(candidate)) {
+        try { candidate.focus(); } catch {}
+        return candidate;
+      }
+    }
+
+    const focusManager = window.TransitUtils?.ModalFocusManager || window.__ArriboShared?.ModalFocusManager;
+    if (focusManager && typeof focusManager.getFocusable === 'function') {
+      const focusables = focusManager.getFocusable(container);
+      if (focusables.length > 0 && typeof focusables[0].focus === 'function') {
+        try { focusables[0].focus(); } catch {}
+        return focusables[0];
+      }
+    }
+    return null;
+  }
+
   toggleSearchForm(expand) {
     const summary = document.getElementById('plan-trip-summary');
     const form = document.getElementById('plan-search-form');
     if (!summary || !form) return;
 
     if (expand) {
-      summary.style.display = 'none';
+      const focusInSummary = this._containsActiveElement(summary);
       form.style.display = 'block';
+      if (focusInSummary) {
+        this._focusContainerTarget(form, ['page-planner-origin']);
+      }
+      summary.style.display = 'none';
       if (window.innerWidth <= 768) {
         this.setSheetState('expanded');
       }
     } else {
       if (this.currentItineraries.length > 0 && window.innerWidth <= 768) {
+        const focusInForm = this._containsActiveElement(form);
         summary.style.display = 'flex';
+        if (focusInForm) {
+          this._focusContainerTarget(summary, ['btn-trip-edit', 'btn-expand-search']);
+        }
         form.style.display = 'none';
       } else {
-        summary.style.display = 'none';
+        const focusInSummary = this._containsActiveElement(summary);
         form.style.display = 'block';
+        if (focusInSummary) {
+          this._focusContainerTarget(form, ['page-planner-origin']);
+        }
+        summary.style.display = 'none';
       }
     }
   }
