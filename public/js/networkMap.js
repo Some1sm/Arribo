@@ -366,6 +366,32 @@ class NetworkMap extends TransitMap {
     if (Date.now() - this._lastPopupAt < 140) return;
 
     const clickPt = this.map.latLngToLayerPoint(e.latlng);
+
+    // busPane has pointer-events: none so regional vehicleCanvas (z-index 400)
+    // stays clickable underneath it. Hit-test visible Mataró buses first so
+    // clicking a bus always opens its telemetry popup instead of the route line
+    // underneath it.
+    if (this.busLayer && this.busMarkersMap.size > 0) {
+      const hitRadius = (this._vehRadius || vehicleRadiusForZoom(this.map.getZoom())) + 6;
+      let bestBus = null;
+      let bestDist = hitRadius;
+      for (const obj of this.busMarkersMap.values()) {
+        if (!obj?.marker || !this.busLayer.hasLayer(obj.marker)) continue;
+        const ll = obj.marker.getLatLng?.();
+        if (!ll) continue;
+        const pt = this.map.latLngToLayerPoint(ll);
+        const d = Math.hypot(clickPt.x - pt.x, clickPt.y - pt.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestBus = obj.marker;
+        }
+      }
+      if (bestBus && typeof bestBus.openPopup === 'function') {
+        bestBus.openPopup();
+        return;
+      }
+    }
+
     const maxPx = 11;
     // Convert maxPx tolerance into rough lat/lon padding for fast bounds rejection.
     const pt2 = L.point(clickPt.x + maxPx, clickPt.y + maxPx);

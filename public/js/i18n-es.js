@@ -39,6 +39,8 @@
   'title.trains': 'Arribo! | Buses y trenes en tiempo real',
   'title.lines': 'Arribo! | Transporte público en tiempo real',
   'filter.allLines': 'Todas las líneas ({n})',
+  'filter.moreOperators': 'Mostrar todos los operadores',
+  'filter.lessOperators': 'Mostrar menos operadores',
   'filter.modeRail': '🚆 Tren',
   'filter.modeMetro': '🚇 Metro',
   'filter.modeTram': '🚊 Tranvía',

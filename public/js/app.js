@@ -1155,6 +1155,13 @@ class TransitApp {
     // delegated listener. The pills filter the network map, not the line
     // cards: the grid is the full catalogue and every line stays one click away.
     filterDock?.addEventListener('click', (e) => {
+      const rowToggleBtn = e.target.closest('[data-op-row-toggle]');
+      if (rowToggleBtn) {
+        e.preventDefault();
+        this.landingOpRowExpanded = !this.landingOpRowExpanded;
+        this.renderLandingFilterTabs();
+        return;
+      }
       const toggleBtn = e.target.closest('[data-op-lines-toggle]');
       if (toggleBtn) {
         e.preventDefault();
@@ -1647,7 +1654,15 @@ class TransitApp {
           `<div class="landing-op-subdock-pills">${this.renderLandingOpLinePillsHtml(lineItems)}</div>` +
         '</div>'
       : '';
-    dock.innerHTML = `<div class="landing-op-row">${items.map(pill).join('')}</div>${subDock}`;
+    const opRowExpanded = Boolean(this.landingOpRowExpanded);
+    const hasRowToggle = items.length > 6;
+    const expandLabel = opRowExpanded
+      ? t('filter.lessOperators', null, 'Mostra menys operadors')
+      : t('filter.moreOperators', null, 'Mostra tots els operadors');
+    const rowToggleHtml = hasRowToggle
+      ? `<button type="button" class="pill landing-op-row-toggle" data-op-row-toggle="1" aria-expanded="${opRowExpanded}" aria-label="${this.esc(expandLabel)}" title="${this.esc(expandLabel)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>`
+      : '';
+    dock.innerHTML = `<div class="landing-op-row-wrap${opRowExpanded ? ' is-expanded' : ''}${hasRowToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${rowToggleHtml}</div>${subDock}`;
   }
 
   /** The line picker's filter dock, built like the landing one. */

@@ -39,6 +39,8 @@
   'title.trains': 'Arribo! | Live buses and trains',
   'title.lines': 'Arribo! | Live public transport',
   'filter.allLines': 'All lines ({n})',
+  'filter.moreOperators': 'Show all operators',
+  'filter.lessOperators': 'Show fewer operators',
   'filter.modeRail': '🚆 Train',
   'filter.modeMetro': '🚇 Metro',
   'filter.modeTram': '🚊 Tram',

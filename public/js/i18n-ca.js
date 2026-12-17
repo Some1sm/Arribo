@@ -18,6 +18,8 @@
   'title.trains': 'Arribo! | Busos i trens en temps real',
   'title.lines': 'Arribo! | Transport públic en temps real',
   'filter.allLines': 'Totes les línies ({n})',
+  'filter.moreOperators': 'Mostra tots els operadors',
+  'filter.lessOperators': 'Mostra menys operadors',
   'filter.modeRail': '🚆 Tren',
   'filter.modeMetro': '🚇 Metro',
   'filter.modeTram': '🚊 Tramvia',

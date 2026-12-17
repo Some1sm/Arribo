@@ -9521,7 +9521,49 @@ body.observatori-page-body {
 }
 /* Between the operator pills and the picked operator's line pills. */
 .pill-group-divider { align-self: stretch; width: 1px; margin: var(--space-1) var(--space-2); background: var(--border-subtle); }
+.landing-op-row-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 100%;
+}
 .landing-op-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 4px; max-width: 100%; }
+.landing-op-row-wrap.has-toggle .landing-op-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.landing-op-row-wrap.has-toggle:not(.is-expanded) .landing-op-row {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.landing-op-row-wrap.has-toggle:not(.is-expanded) .landing-op-row .pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.landing-op-row-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  padding: 5px 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+}
+.landing-op-row-toggle:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.landing-op-row-toggle svg {
+  transition: transform 150ms var(--ease-out);
+}
+.landing-op-row-wrap.is-expanded .landing-op-row-toggle svg {
+  transform: rotate(180deg);
+}
 #landing-filter-tabs { max-width: 100%; padding: 4px 6px; }
 .landing-fav-line-badge { font-size: 0.72rem; padding: 2px 7px; border-radius: var(--radius-xs); font-weight: 700; }
 .landing-op-subdock {
