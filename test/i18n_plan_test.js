@@ -327,7 +327,7 @@ function extractFirstCallArg(src, openParenIdx) {
 
 function extractJsI18nKeys(src) {
   const keys = new Set();
-  const callRe = /(?<![.\w])(?:this\.t|mapT|netT|ArriboI18n\??\.t|t)\s*\(/g;
+  const callRe = /(?<![.\w])(?:this\.t|mapT|netT|tr|(?:window\.|global\.)?TransitUtils\??\.t|shared\.t|ArriboI18n\??\.t|t)\s*\(/g;
   for (const m of src.matchAll(callRe)) {
     const openIdx = m.index + m[0].length - 1;
     const firstArg = extractFirstCallArg(src, openIdx);

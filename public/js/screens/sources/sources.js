@@ -1,25 +1,22 @@
 (() => {
   'use strict';
 
-  const esc = window.TransitUtils.esc;
-  const t = (key, vars, fallback) => (window.ArriboI18n ? window.ArriboI18n.t(key, vars) : (fallback || key));
-
   let cachedCatalog = null;
 
   function linkify(text) {
-    const safe = esc(text);
+    const safe = window.TransitUtils.esc(text);
     return safe.replace(/https?:\/\/[^\s)]+/g, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
   }
 
   function realtimeLabel(op) {
     const rt = op?.realtime || (op?.id === 'mataro' ? 'gps' : '');
     switch (rt) {
-      case 'gps': return t('sources.tierGps', null, 'GPS en temps real');
-      case 'gtfsrt': return t('sources.tierGtfsrt', null, 'GTFS-RT en temps real');
-      case 'predictions': return t('sources.tierPred', null, 'Previsions en temps real');
-      case 'estimated': return t('sources.tierEst', null, 'Posició estimada');
-      case 'unofficial': return t('sources.tierUnofficial', null, 'Temps real (no oficial)');
-      default: return t('sources.tierSchedule', null, 'Horari GTFS');
+      case 'gps': return window.TransitUtils.t('sources.tierGps', null, 'GPS en temps real');
+      case 'gtfsrt': return window.TransitUtils.t('sources.tierGtfsrt', null, 'GTFS-RT en temps real');
+      case 'predictions': return window.TransitUtils.t('sources.tierPred', null, 'Previsions en temps real');
+      case 'estimated': return window.TransitUtils.t('sources.tierEst', null, 'Posició estimada');
+      case 'unofficial': return window.TransitUtils.t('sources.tierUnofficial', null, 'Temps real (no oficial)');
+      default: return window.TransitUtils.t('sources.tierSchedule', null, 'Horari GTFS');
     }
   }
 
@@ -37,12 +34,12 @@
     }
 
     if (summary) {
-      summary.textContent = t('sources.summary', { ops: ops.length, lines: lines.length }, `${ops.length} operadors · ${lines.length} línies`);
+      summary.textContent = window.TransitUtils.t('sources.summary', { ops: ops.length, lines: lines.length }, `${ops.length} operadors · ${lines.length} línies`);
     }
 
     if (ops.length === 0) {
-      const emptyMsg = t('sources.empty', null, 'Cap operador actiu.');
-      grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${esc(emptyMsg)}</p></div>`;
+      const emptyMsg = window.TransitUtils.t('sources.empty', null, 'Cap operador actiu.');
+      grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(emptyMsg)}</p></div>`;
       if (announce) {
         window.TransitUtils?.announceStatus?.(emptyMsg, 'polite');
       }
@@ -52,13 +49,13 @@
     grid.innerHTML = ops.map((op) => {
       const n = counts.get(op.id) || 0;
       const attr = (typeof op.attribution === 'string' && op.attribution.trim()) || op.name || '';
-      const updated = op.dataUpdatedAt ? `<span class="source-card-updated">${esc(t('sources.updated', { date: op.dataUpdatedAt }, `Actualitzat ${op.dataUpdatedAt}`))}</span>` : '';
-      const lineBadge = n > 0 ? `<span class="source-card-lines">${esc(t(n === 1 ? 'landing.linesOne' : 'landing.linesMany', { n }, `${n} línies`))}</span>` : '';
+      const updated = op.dataUpdatedAt ? `<span class="source-card-updated">${window.TransitUtils.esc(window.TransitUtils.t('sources.updated', { date: op.dataUpdatedAt }, `Actualitzat ${op.dataUpdatedAt}`))}</span>` : '';
+      const lineBadge = n > 0 ? `<span class="source-card-lines">${window.TransitUtils.esc(window.TransitUtils.t(n === 1 ? 'landing.linesOne' : 'landing.linesMany', { n }, `${n} línies`))}</span>` : '';
       return `
         <article class="source-card">
           <div class="source-card-header">
-            <h3 class="source-card-title">${esc(op.name || op.id)}</h3>
-            <span class="source-card-tier">${esc(realtimeLabel(op))}</span>
+            <h3 class="source-card-title">${window.TransitUtils.esc(op.name || op.id)}</h3>
+            <span class="source-card-tier">${window.TransitUtils.esc(realtimeLabel(op))}</span>
           </div>
           <p class="source-card-attribution">${linkify(attr)}</p>
           <div class="source-card-meta">${lineBadge}${updated}</div>
@@ -67,32 +64,23 @@
 
     if (announce) {
       window.TransitUtils?.announceStatus?.(
-        t('sources.announceLoaded', { ops: ops.length, lines: lines.length }, `S'han carregat ${ops.length} operadors de transport i ${lines.length} línies.`),
+        window.TransitUtils.t('sources.announceLoaded', { ops: ops.length, lines: lines.length }, `S'han carregat ${ops.length} operadors de transport i ${lines.length} línies.`),
         'polite'
       );
     }
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    window.TransitUtils?.initThemeToggle?.('#btn-page-theme-toggle');
-    window.TransitPwa?.init?.();
-    fetch('/api/lines')
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((data) => {
-        if (!data) throw new Error('Empty catalog');
-        cachedCatalog = data;
-        render({ announce: true });
-        window.TransitUtils?.renderFooterSources?.(data.operators);
-      })
-      .catch(() => {
-        const grid = document.getElementById('sources-operators-grid');
-        const errMsg = t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.');
-        if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${esc(errMsg)}</p></div>`;
-        window.TransitUtils?.announceStatus?.(errMsg, 'polite');
-      });
+  window.TransitUtils?.initStaticPageShell?.({
+    onLines(data) {
+      cachedCatalog = data;
+      render({ announce: true });
+    },
+    onLinesError() {
+      const grid = document.getElementById('sources-operators-grid');
+      const errMsg = window.TransitUtils.t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.');
+      if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(errMsg)}</p></div>`;
+      window.TransitUtils?.announceStatus?.(errMsg, 'polite');
+    }
   });
 
   document.addEventListener('arribo:lang', () => render());

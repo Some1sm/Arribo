@@ -3,7 +3,6 @@
   'use strict';
   Object.assign(TransitApp.prototype, {
   renderTelemetryCockpit(lineData, targetData = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this._lastCockpitLineData = lineData;
     this._lastCockpitTargetData = targetData;
     const buses = lineData.activeBuses || [];
@@ -20,14 +19,14 @@
         chipsContainer.innerHTML = buses.map((b, idx) => {
           const isSelected = String(b.tripId || b.vehicleId) === String(this.selectedVehicleId);
           const isGhost = Boolean(b.isGhostVehicle || (b.vehicleId && String(b.vehicleId).startsWith('EST_')) || b.isTheoretical);
-          const label = isGhost ? t('veh.chipTimetableOnly', { time: b.departureTime || t('veh.chipTimetable') }) : (b.vehicleId ? `Bus #${b.vehicleId}` : `Bus ${idx + 1}`);
+          const label = isGhost ? window.TransitUtils.t('veh.chipTimetableOnly', { time: b.departureTime || window.TransitUtils.t('veh.chipTimetable') }) : (b.vehicleId ? `Bus #${b.vehicleId}` : `Bus ${idx + 1}`);
           const isParked = b.isTerminalLayover;
           const chipClass = `telemetry-bus-chip ${isSelected ? 'active' : ''} ${isGhost ? 'ghost-chip' : ''}`;
           return `
             <button type="button" class="${chipClass}" data-bus-trip="${this.esc(b.tripId || b.vehicleId)}">
               <span>${isGhost ? '⚡' : (isParked ? '🅿️' : '🚌')}</span>
               <span>${this.esc(label)}</span>
-              <span style="font-size:0.68rem; opacity:0.8;">(${this.esc(b.toStop || b.destination || t('veh.chipOnLine'))})</span>
+              <span style="font-size:0.68rem; opacity:0.8;">(${this.esc(b.toStop || b.destination || window.TransitUtils.t('veh.chipOnLine'))})</span>
             </button>
           `;
         }).join('');
@@ -55,7 +54,6 @@
   },
 
   setTelemetryExpanded(open) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const toggle = document.getElementById('telemetry-toggle');
     const body = document.getElementById('telemetry-body');
     const card = document.getElementById('telemetry-card');
@@ -63,11 +61,10 @@
     if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (body) body.hidden = !open;
     if (card) card.classList.toggle('is-collapsed', !open);
-    if (label) label.textContent = open ? t('veh.hideDetails') : t('veh.showDetails');
+    if (label) label.textContent = open ? window.TransitUtils.t('veh.hideDetails') : window.TransitUtils.t('veh.showDetails');
   },
 
   renderTelemetryFields(b, lineData, targetData = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const coordsEl = document.getElementById('telemetry-coords');
     const bearingEl = document.getElementById('telemetry-bearing');
     const speedEl = document.getElementById('telemetry-speed');
@@ -88,17 +85,17 @@
 
     if (!b) {
       const nextTime = targetData?.nextBus?.departureTime || lineData?.serviceStatus?.firstServiceTomorrow || '06:45';
-      const targetName = targetData?.targetStop?.name || t('stop.fallbackName');
-      if (coordsEl) coordsEl.textContent = t('veh.noBuses');
+      const targetName = targetData?.targetStop?.name || window.TransitUtils.t('stop.fallbackName');
+      if (coordsEl) coordsEl.textContent = window.TransitUtils.t('veh.noBuses');
       if (bearingEl) bearingEl.textContent = '--';
-      if (speedEl) speedEl.textContent = t('veh.stopped');
-      if (segmentEl) segmentEl.textContent = t('veh.outOfHours');
-      if (etaNextEl) etaNextEl.textContent = t('veh.passAt', { name: targetName, time: nextTime });
+      if (speedEl) speedEl.textContent = window.TransitUtils.t('veh.stopped');
+      if (segmentEl) segmentEl.textContent = window.TransitUtils.t('veh.outOfHours');
+      if (etaNextEl) etaNextEl.textContent = window.TransitUtils.t('veh.passAt', { name: targetName, time: nextTime });
       if (tripStartEl) { tripStartEl.textContent = '--'; tripStartEl.removeAttribute('title'); }
       if (progressFill) progressFill.style.width = '0%';
       if (progressText) progressText.textContent = '0%';
       if (statusBadge) { 
-        statusBadge.textContent = t('veh.night'); 
+        statusBadge.textContent = window.TransitUtils.t('veh.night'); 
         statusBadge.className = 'telemetry-status-badge night'; 
       }
       if (radarDot) radarDot.className = 'telemetry-live-radar night';
@@ -109,7 +106,7 @@
     const isEst = Boolean(b.isEstimated);
 
     if (coordsEl) coordsEl.textContent = isGhost
-      ? t('veh.theoPos', { lat: `${b.lat.toFixed(5)}°`, lon: `${b.lon.toFixed(5)}°` })
+      ? window.TransitUtils.t('veh.theoPos', { lat: `${b.lat.toFixed(5)}°`, lon: `${b.lon.toFixed(5)}°` })
       : (b.coordinatesFormatted || `${b.lat.toFixed(5)}° N, ${b.lon.toFixed(5)}° E`);
     if (bearingEl) bearingEl.textContent = `${b.compass?.label || 'N/A'} (${b.bearing || 0}°)`;
     // Speed honesty: only show a km/h figure for a real finite measurement;
@@ -118,10 +115,10 @@
     // fixed separately.
     const cockpitHasSpeed = b.speedKmh !== undefined && b.speedKmh !== null && Number.isFinite(Number(b.speedKmh));
     if (speedEl) speedEl.textContent = (isGhost || (isEst && !cockpitHasSpeed))
-      ? t('veh.speedEst')
-      : (cockpitHasSpeed ? `${Math.round(Number(b.speedKmh))} km/h` : t('veh.noData'));
-    if (segmentEl) segmentEl.textContent = `${b.fromStop || t('veh.origin')} ➔ ${b.toStop || t('common.destination')}`;
-    if (etaNextEl) etaNextEl.textContent = b.secondsToNextStop ? `~${Math.round(b.secondsToNextStop / 60)} min (${b.toStop})` : `${b.toStop || t('veh.enRoute')}`;
+      ? window.TransitUtils.t('veh.speedEst')
+      : (cockpitHasSpeed ? `${Math.round(Number(b.speedKmh))} km/h` : window.TransitUtils.t('veh.noData'));
+    if (segmentEl) segmentEl.textContent = `${b.fromStop || window.TransitUtils.t('veh.origin')} ➔ ${b.toStop || window.TransitUtils.t('common.destination')}`;
+    if (etaNextEl) etaNextEl.textContent = b.secondsToNextStop ? `~${Math.round(b.secondsToNextStop / 60)} min (${b.toStop})` : `${b.toStop || window.TransitUtils.t('veh.enRoute')}`;
     if (tripStartEl) {
       // The feed never reports when a trip started. A timetable-only bus has
       // its departure; a live one carries the trip the server matched from its
@@ -129,14 +126,14 @@
       const startTime = b.departureTime || b.tripStartTime;
       const startStop = b.tripStartStop || b.origin || '';
       if (startTime) {
-        tripStartEl.textContent = t('veh.tripStartSched', { time: startTime });
-        tripStartEl.title = startStop ? t('veh.tripStartTitleFrom', { stop: startStop, time: startTime }) : t('veh.tripStartTitle', { time: startTime });
+        tripStartEl.textContent = window.TransitUtils.t('veh.tripStartSched', { time: startTime });
+        tripStartEl.title = startStop ? window.TransitUtils.t('veh.tripStartTitleFrom', { stop: startStop, time: startTime }) : window.TransitUtils.t('veh.tripStartTitle', { time: startTime });
       } else if (b.isTerminalLayover) {
-        tripStartEl.textContent = t('veh.atTerminus');
-        tripStartEl.title = t('veh.atTerminusTitle');
+        tripStartEl.textContent = window.TransitUtils.t('veh.atTerminus');
+        tripStartEl.title = window.TransitUtils.t('veh.atTerminusTitle');
       } else {
-        tripStartEl.textContent = t('veh.noData');
-        tripStartEl.title = t('veh.noTripTitle');
+        tripStartEl.textContent = window.TransitUtils.t('veh.noData');
+        tripStartEl.title = window.TransitUtils.t('veh.noTripTitle');
       }
     }
     
@@ -146,10 +143,10 @@
 
     if (statusBadge) {
       if (isGhost) {
-        statusBadge.textContent = t('veh.ghostBadge');
+        statusBadge.textContent = window.TransitUtils.t('veh.ghostBadge');
         statusBadge.className = 'telemetry-status-badge ghost';
       } else {
-        statusBadge.textContent = b.statusText || (b.isTerminalLayover ? t('veh.layover') : isEst ? t('veh.estimated') : t('veh.gpsLive'));
+        statusBadge.textContent = b.statusText || (b.isTerminalLayover ? window.TransitUtils.t('veh.layover') : isEst ? window.TransitUtils.t('veh.estimated') : window.TransitUtils.t('veh.gpsLive'));
         statusBadge.className = `telemetry-status-badge ${isEst ? 'estimated' : ''}`;
       }
     }
@@ -250,25 +247,17 @@
   },
 
   renderRouteTimeline(lineData, activeTargetId) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('corridor-timeline-container');
     const titleEl = document.getElementById('corridor-title-text');
 
     if (titleEl) {
-      titleEl.textContent = t('timeline.title', { code: lineData.code || lineData.id || '', name: lineData.name || '' });
+      titleEl.textContent = window.TransitUtils.t('timeline.title', { code: lineData.code || lineData.id || '', name: lineData.name || '' });
     }
 
     if (!container) return;
 
     const isBoth = this.activeDirection === 'both' || lineData.direction === 'both';
-    const allDirs = (isBoth && lineData.allDirections && lineData.allDirections.length > 1) 
-      ? lineData.allDirections 
-      : ((isBoth && lineData.secondaryStops && lineData.secondaryStops.length > 0)
-          ? [
-              { dirId: '1', name: lineData.directionName || t('timeline.dir1'), stops: lineData.stops || [] },
-              { dirId: '0', name: t('timeline.dir2'), stops: lineData.secondaryStops || [] }
-            ]
-          : null);
+    const allDirs = window.TransitUtils.resolveDirection(lineData, this.activeDirection);
 
     const routeKey = `${lineData.id || this.activeLineId}_${this.activeDirection}`;
 
@@ -309,14 +298,14 @@
               <div class="timeline-dir-header-title">
                 <span class="timeline-dir-icon">${dIdx === 0 ? '➔' : '⬅'}</span>
                 <strong>${this.esc(d.name)}</strong>
-                <span class="timeline-dir-badge">${this.esc(t('stops.count', { n: dirStops.length }))}</span>
+                <span class="timeline-dir-badge">${this.esc(window.TransitUtils.t('stops.count', { n: dirStops.length }))}</span>
               </div>
-              <button type="button" class="btn-timeline-select-dir" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(t('timeline.onlyDirTitle', { name: d.name }))}">
-                <span>${this.esc(t('timeline.onlyDir'))}</span>
+              <button type="button" class="btn-timeline-select-dir" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(window.TransitUtils.t('timeline.onlyDirTitle', { name: d.name }))}">
+                <span>${this.esc(window.TransitUtils.t('timeline.onlyDir'))}</span>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
               </button>
             </div>
-            ${this._buildTimelineTrackWrapperHtml(dirStops, activeTargetId, dirBuses, t)}
+            ${this._buildTimelineTrackWrapperHtml(dirStops, activeTargetId, dirBuses, window.TransitUtils.t)}
           </div>
         `;
       }).join('');
@@ -344,7 +333,7 @@
       // Initial or route-change render: preserve prior scroll position if any
       const savedScroll = existingTrack ? existingTrack.scrollLeft : 0;
       container.dataset.routeKey = routeKey;
-      container.innerHTML = this._buildTimelineTrackWrapperHtml(stops, activeTargetId, activeBuses, t);
+      container.innerHTML = this._buildTimelineTrackWrapperHtml(stops, activeTargetId, activeBuses, window.TransitUtils.t);
 
       const newTrack = container.querySelector('.corridor-timeline-track');
       if (newTrack) {

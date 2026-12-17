@@ -12,7 +12,6 @@
 
   toggleProximityAlarm(stop) {
     if (!stop || !stop.id) return;
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const sId = String(stop.id);
 
     if (this.activeProximityAlarm && this.activeProximityAlarm.stopId === sId) {
@@ -20,7 +19,7 @@
       const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
       const alarmBtnText = document.getElementById('modal-alarm-btn-text');
       if (alarmBtn) alarmBtn.classList.remove('active');
-      if (alarmBtnText) alarmBtnText.textContent = t('modal.alarmOff');
+      if (alarmBtnText) alarmBtnText.textContent = window.TransitUtils.t('modal.alarmOff');
       return;
     }
 
@@ -35,7 +34,7 @@
 
     this.activeProximityAlarm = {
       stopId: sId,
-      stopName: stop.name || t('stop.fallbackName'),
+      stopName: stop.name || window.TransitUtils.t('stop.fallbackName'),
       lat: stop.lat,
       lon: stop.lon
     };
@@ -43,7 +42,7 @@
     const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
     const alarmBtnText = document.getElementById('modal-alarm-btn-text');
     if (alarmBtn) alarmBtn.classList.add('active');
-    if (alarmBtnText) alarmBtnText.textContent = t('modal.alarmOn');
+    if (alarmBtnText) alarmBtnText.textContent = window.TransitUtils.t('modal.alarmOn');
 
     if (navigator.geolocation) {
       this.alarmWatchId = navigator.geolocation.watchPosition(
@@ -75,7 +74,6 @@
   },
 
   triggerProximityAlert(stop) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (navigator.vibrate) {
       try {
         navigator.vibrate([400, 200, 400, 200, 800, 200, 800]);
@@ -86,7 +84,7 @@
 
     const alertModal = document.getElementById('alarm-alert-backdrop');
     const stopNameEl = document.getElementById('alarm-alert-stop-name');
-    const stopLabel = stop.stopName || stop.name || t('alarm.yourStop');
+    const stopLabel = stop.stopName || stop.name || window.TransitUtils.t('alarm.yourStop');
     if (stopNameEl) stopNameEl.textContent = stopLabel;
     if (alertModal) {
       const dismissBtn = document.getElementById('btn-alarm-dismiss');
@@ -97,8 +95,8 @@
 
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
-        new Notification(t('alarm.notifTitle'), {
-          body: t('alarm.notifBody', { stop: stopLabel }),
+        new Notification(window.TransitUtils.t('alarm.notifTitle'), {
+          body: window.TransitUtils.t('alarm.notifBody', { stop: stopLabel }),
           icon: '/favicon.ico'
         });
       } catch {}

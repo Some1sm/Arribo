@@ -7,14 +7,34 @@
 
   const shared = (global.__ArriboShared = global.__ArriboShared || {});
 
-  const t = (key, vars, fallback) => {
+  function t(key, vars, fallback) {
     if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
       return global.ArriboI18n.t(key, vars);
     }
+    const base = fallback !== undefined && fallback !== null ? fallback : key;
+    if (typeof base !== 'string') return base;
     return vars
-      ? fallback.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
-      : fallback;
-  };
+      ? base.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
+      : base;
+  }
+
+  function resolveDirection(lineData, activeDirection, opts = {}) {
+    if (!lineData || typeof lineData !== 'object') return null;
+    const isBoth = activeDirection === 'both' || lineData.direction === 'both';
+    if (!isBoth) return null;
+    if (lineData.allDirections && lineData.allDirections.length > 1) {
+      return lineData.allDirections;
+    }
+    if (lineData.secondaryStops && lineData.secondaryStops.length > 0) {
+      const primaryDirId = opts.primaryDirId ?? '1';
+      const secondaryDirId = opts.secondaryDirId ?? '0';
+      return [
+        { dirId: primaryDirId, name: lineData.directionName || t('timeline.dir1'), stops: lineData.stops || [] },
+        { dirId: secondaryDirId, name: t('timeline.dir2'), stops: lineData.secondaryStops || [] }
+      ];
+    }
+    return null;
+  }
 
   function esc(value) {
     if (value === null || value === undefined) return '';
@@ -214,6 +234,7 @@
     return `${res.text}${suffix}`;
   }
   Object.assign(shared, {
+    t,
     esc,
     safeUrl,
     safeCssColor,
@@ -230,6 +251,7 @@
     timeStringToSeconds,
     formatTimeHHMM,
     formatSignedDelay,
-    formatPct
+    formatPct,
+    resolveDirection
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -29,8 +29,7 @@
 
   Object.assign(TransitApp.prototype, {
   renderTargetCardLoading(lData, stopName, stopCode = '...', destName = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    if (stopName === undefined) stopName = t('stop.selected');
+    if (stopName === undefined) stopName = window.TransitUtils.t('stop.selected');
     const {
       titleEl,
       codeEl,
@@ -48,29 +47,29 @@
 
     if (titleEl) titleEl.textContent = stopName;
     if (codeEl) codeEl.textContent = stopCode;
-    if (dirSubEl) dirSubEl.textContent = lData?.directions?.[0]?.name || t('stop.loadSchedules');
+    if (dirSubEl) dirSubEl.textContent = lData?.directions?.[0]?.name || window.TransitUtils.t('stop.loadSchedules');
     applyTargetLineTag(lineTagEl, lData);
-    if (destEl) destEl.textContent = destName || lData?.directions?.[0]?.name || t('stop.loadSync');
-    if (opEl && lData) opEl.textContent = lData.agency || t('stop.operatorFallback');
+    if (destEl) destEl.textContent = destName || lData?.directions?.[0]?.name || window.TransitUtils.t('stop.loadSync');
+    if (opEl && lData) opEl.textContent = lData.agency || window.TransitUtils.t('stop.operatorFallback');
 
     if (etaBigEl) {
       etaBigEl.classList.remove('is-empty-state');
-      etaBigEl.innerHTML = `<span class="eta-loading-box"><span class="loading-spinner-inline"></span> ${this.esc(t('stop.loadSync'))}</span>`;
+      etaBigEl.innerHTML = `<span class="eta-loading-box"><span class="loading-spinner-inline"></span> ${this.esc(window.TransitUtils.t('stop.loadSync'))}</span>`;
     }
     if (etaClockEl) {
-      etaClockEl.innerHTML = `<span class="cockpit-val-loading"><span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;"></span> ${this.esc(t('stop.loadNext'))}</span>`;
+      etaClockEl.innerHTML = `<span class="cockpit-val-loading"><span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;"></span> ${this.esc(window.TransitUtils.t('stop.loadNext'))}</span>`;
     }
     if (etaPillEl && etaStatusText) {
       etaPillEl.className = 'eta-status-pill';
       etaPillEl.style.background = 'rgba(255,255,255,0.06)';
       etaPillEl.style.color = 'var(--text-secondary)';
-      etaStatusText.innerHTML = `<span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;margin-right:4px;"></span> ${this.esc(t('stop.loadGps'))}`;
+      etaStatusText.innerHTML = `<span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;margin-right:4px;"></span> ${this.esc(window.TransitUtils.t('stop.loadGps'))}`;
     }
     if (depContainer) {
       depContainer.innerHTML = `
         <div class="departures-loading-placeholder">
           <span class="loading-spinner-inline"></span>
-          ${this.esc(t('stop.loadDepartures'))}
+          ${this.esc(window.TransitUtils.t('stop.loadDepartures'))}
         </div>
       `;
     }
@@ -109,7 +108,6 @@
   },
 
   renderTargetCard(data, lData) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const {
       titleEl,
       codeEl,
@@ -130,20 +128,20 @@
     this.currentTargetLineData = lData;
     const next = data.nextBus || (data.upcomingDepartures && data.upcomingDepartures[0]) || null;
 
-    if (titleEl) titleEl.textContent = stop.name || t('stop.fallbackName');
+    if (titleEl) titleEl.textContent = stop.name || window.TransitUtils.t('stop.fallbackName');
     if (codeEl) codeEl.textContent = stop.code || stop.id || '--';
     if (dirSubEl) {
       if (data.calendarInfo?.calendarTag) {
-        dirSubEl.innerHTML = `${this.esc(data.directionName || t('common.inService'))}<span class="nerd-only"><span aria-hidden="true"> • </span><span class="calendar-tag-badge">📅 ${this.esc(data.calendarInfo.calendarTag)}</span></span>`;
+        dirSubEl.innerHTML = `${this.esc(data.directionName || window.TransitUtils.t('common.inService'))}<span class="nerd-only"><span aria-hidden="true"> • </span><span class="calendar-tag-badge">📅 ${this.esc(data.calendarInfo.calendarTag)}</span></span>`;
       } else {
-        dirSubEl.textContent = data.directionName || t('common.inService');
+        dirSubEl.textContent = data.directionName || window.TransitUtils.t('common.inService');
       }
     }
 
     applyTargetLineTag(lineTagEl, lData);
 
     if (destEl) destEl.textContent = next?.destination || data.directionName || lData?.directions?.[0]?.name || '—';
-    if (opEl && lData) opEl.textContent = lData.agency || t('stop.operatorFallback');
+    if (opEl && lData) opEl.textContent = lData.agency || window.TransitUtils.t('stop.operatorFallback');
 
     // Synchronize target-stop-select dropdown to match the target stop code/id
     const targetSelect = document.getElementById('target-stop-select');
@@ -171,7 +169,7 @@
     const planAction = document.getElementById('btn-target-plan-from');
     if (planAction) {
       planAction.href = `/plan?from=${encodeURIComponent(stop.name || '')}`;
-      planAction.title = stop.name ? t('stop.planFrom', { name: stop.name }) : t('stop.planTitle');
+      planAction.title = stop.name ? window.TransitUtils.t('stop.planFrom', { name: stop.name }) : window.TransitUtils.t('stop.planTitle');
     }
     this.updateTargetFavButton(stop.id || stop.code);
 
@@ -183,13 +181,12 @@
         etaBigEl.classList.remove('is-empty-state');
         etaBigEl.innerHTML = '<span class="loading-spinner-inline" style="width:22px; height:22px; border-width:3px;"></span>';
       }
-      if (etaClockEl) etaClockEl.textContent = t('stop.loadDepartures');
+      if (etaClockEl) etaClockEl.textContent = window.TransitUtils.t('stop.loadDepartures');
     }
     this.renderRailPanel(lData);
   },
 
   updateTargetFavButton(stopId) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const favBtn = document.getElementById('btn-target-toggle-fav');
     if (!favBtn) return;
     const currentId = stopId || this.currentTargetStop?.id || this.currentTargetStop?.code || this.getCurrentTargetStop()?.id;
@@ -202,13 +199,12 @@
     }
     const textEl = document.getElementById('target-fav-text');
     if (textEl) {
-      textEl.textContent = t('fav.label');
+      textEl.textContent = window.TransitUtils.t('fav.label');
     }
-    favBtn.title = isFav ? t('fav.targetIsFav') : t('fav.targetAdd');
+    favBtn.title = isFav ? window.TransitUtils.t('fav.targetIsFav') : window.TransitUtils.t('fav.targetAdd');
   },
 
   renderEtaDisplay(next, etaBigEl, etaClockEl, etaPillEl, etaStatusText) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (etaBigEl) etaBigEl.classList.toggle('is-empty-state', !next);
     if (next) {
       const rawClock = (next.expectedIso && !next.expectedIso.startsWith('0001-') && !next.expectedIso.startsWith('1970-'))
@@ -223,22 +219,22 @@
 
       if (isFirstMorning) {
         if (etaBigEl) etaBigEl.textContent = `🌅 ${clockTime}`;
-        if (etaClockEl) etaClockEl.textContent = t('stop.firstTomorrow', { time: clockTime });
+        if (etaClockEl) etaClockEl.textContent = window.TransitUtils.t('stop.firstTomorrow', { time: clockTime });
         if (etaPillEl && etaStatusText) {
           etaPillEl.className = 'eta-status-pill scheduled';
-          etaStatusText.textContent = t('stop.resumesMorning');
+          etaStatusText.textContent = window.TransitUtils.t('stop.resumesMorning');
         }
       } else if (isFirstToday && (next.minutesAway === undefined || next.minutesAway > 180)) {
         if (etaBigEl) etaBigEl.textContent = `🌅 ${clockTime}`;
-        if (etaClockEl) etaClockEl.textContent = t('stop.firstToday', { time: clockTime });
+        if (etaClockEl) etaClockEl.textContent = window.TransitUtils.t('stop.firstToday', { time: clockTime });
         if (etaPillEl && etaStatusText) {
           etaPillEl.className = 'eta-status-pill scheduled';
-          etaStatusText.textContent = t('stop.firstService');
+          etaStatusText.textContent = window.TransitUtils.t('stop.firstService');
         }
       } else {
         const mins = next.minutesAway;
         const minsDisplay = (mins !== undefined && mins !== null)
-          ? (mins <= 0 ? t('stop.imminent') : (mins === 1 ? '1 min' : `${mins} min`))
+          ? (mins <= 0 ? window.TransitUtils.t('stop.imminent') : (mins === 1 ? '1 min' : `${mins} min`))
           : (next.formattedStatus || clockTime);
 
         const rawSched = next.aimedIso
@@ -251,9 +247,9 @@
         
         if (etaClockEl) {
           if (isDiff) {
-            etaClockEl.innerHTML = `${this.esc(t('stop.estTime'))} <strong>${this.esc(clockTime)}</strong> <span class="eta-sched-tag" title="${this.esc(t('stop.officialTitle'))}">(${this.esc(t('stop.official'))} <strong>${this.esc(schedTime)}</strong>)</span>`;
+            etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.estTime'))} <strong>${this.esc(clockTime)}</strong> <span class="eta-sched-tag" title="${this.esc(window.TransitUtils.t('stop.officialTitle'))}">(${this.esc(window.TransitUtils.t('stop.official'))} <strong>${this.esc(schedTime)}</strong>)</span>`;
           } else {
-            etaClockEl.textContent = `${t('stop.estTime')} ${clockTime}`;
+            etaClockEl.textContent = `${window.TransitUtils.t('stop.estTime')} ${clockTime}`;
           }
         }
 
@@ -267,10 +263,10 @@
           if (fresh) etaPillEl.title = fresh.label;
           if (next.delayStatus === 'regulating' || next.isRegulating || next.isTerminalLayover) {
             etaPillEl.classList.add('regulating');
-            etaStatusText.textContent = next.originTerminalName ? t('stop.regulatingAt', { name: next.originTerminalName }) : t('stop.regulatingTerminus');
+            etaStatusText.textContent = next.originTerminalName ? window.TransitUtils.t('stop.regulatingAt', { name: next.originTerminalName }) : window.TransitUtils.t('stop.regulatingTerminus');
             if (next.originTerminalName && next.originDepartureTime) {
               if (etaClockEl) {
-                etaClockEl.innerHTML = `${this.esc(t('stop.arrivesHere'))} <strong>${this.esc(this.formatTimeHHMM(next.departureTime))}</strong> <span style="color:var(--accent-regulating); font-weight:700; margin-left:6px;">(${this.esc(t('stop.leavesFrom', { name: next.originTerminalName }))} <strong>${this.esc(this.formatTimeHHMM(next.originDepartureTime))}</strong>)</span>`;
+                etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.arrivesHere'))} <strong>${this.esc(this.formatTimeHHMM(next.departureTime))}</strong> <span style="color:var(--accent-regulating); font-weight:700; margin-left:6px;">(${this.esc(window.TransitUtils.t('stop.leavesFrom', { name: next.originTerminalName }))} <strong>${this.esc(this.formatTimeHHMM(next.originDepartureTime))}</strong>)</span>`;
               }
             } else if (next.arrivalTime && next.departureTime) {
               const cleanArr = this.formatTimeHHMM(next.arrivalTime);
@@ -279,47 +275,46 @@
               const dSec = this.timeStringToSeconds(cleanDep);
               if (aSec < dSec) {
                 if (etaClockEl) {
-                  etaClockEl.innerHTML = `${this.esc(t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong> <span style="color:var(--accent-regulating); font-weight:700; margin-left:6px;">(${this.esc(t('stop.arrivalLabel'))} <strong>${this.esc(cleanArr)}</strong>)</span>`;
+                  etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong> <span style="color:var(--accent-regulating); font-weight:700; margin-left:6px;">(${this.esc(window.TransitUtils.t('stop.arrivalLabel'))} <strong>${this.esc(cleanArr)}</strong>)</span>`;
                 }
               } else {
                 if (etaClockEl) {
-                  etaClockEl.innerHTML = `${this.esc(t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong>`;
+                  etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong>`;
                 }
               }
             }
           } else if (next.delayStatus === 'delayed') {
             etaPillEl.classList.add('delayed');
             const cleanDelay = (next.delayBadgeText || '+2 min').replace(/retard/gi, '').trim();
-            etaStatusText.textContent = t('stop.delayedTag', { delay: cleanDelay });
+            etaStatusText.textContent = window.TransitUtils.t('stop.delayedTag', { delay: cleanDelay });
           } else if (next.delayStatus === 'early') {
             etaPillEl.classList.add('early');
             const cleanEarly = (next.delayBadgeText || '-2 min').replace(/avançat/gi, '').trim();
-            etaStatusText.textContent = t('stop.earlyTag', { delay: cleanEarly });
+            etaStatusText.textContent = window.TransitUtils.t('stop.earlyTag', { delay: cleanEarly });
           } else if (next.isEstimated) {
             etaPillEl.classList.add('estimated');
-            etaStatusText.textContent = t('stop.estimatedOnRoute');
+            etaStatusText.textContent = window.TransitUtils.t('stop.estimatedOnRoute');
           } else if (next.isRealTime) {
             etaPillEl.classList.add(isStaleLive ? 'estimated' : 'live');
-            etaStatusText.textContent = isStaleLive ? (fresh.label || t('stop.lastKnown')) : t('stop.liveActive');
+            etaStatusText.textContent = isStaleLive ? (fresh.label || window.TransitUtils.t('stop.lastKnown')) : window.TransitUtils.t('stop.liveActive');
           } else {
             etaPillEl.classList.add('scheduled');
-            etaStatusText.textContent = t('stop.theoretical');
+            etaStatusText.textContent = window.TransitUtils.t('stop.theoretical');
           }
         }
       }
     } else {
-      if (etaBigEl) etaBigEl.textContent = t('stop.noBus');
-      if (etaClockEl) etaClockEl.textContent = t('stop.noService90');
+      if (etaBigEl) etaBigEl.textContent = window.TransitUtils.t('stop.noBus');
+      if (etaClockEl) etaClockEl.textContent = window.TransitUtils.t('stop.noService90');
       if (etaPillEl && etaStatusText) {
         etaPillEl.className = 'eta-status-pill scheduled';
-        etaStatusText.textContent = t('stop.noRuns');
+        etaStatusText.textContent = window.TransitUtils.t('stop.noRuns');
       }
     }
   },
 
   buildDepartureRowsHtml(departures, options = {}) {
     if (!departures || departures.length === 0) return '';
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const {
       stopSeq = null,
       stopId = null,
@@ -348,8 +343,8 @@
       const isDelayedBand = dep.delayStatus ? dep.delayStatus === 'delayed' : rawDelayMins >= 2;
       const isEarlyBand = dep.delayStatus ? dep.delayStatus === 'early' : rawDelayMins <= -1;
       const delayText = isDelayedBand
-        ? t('dep.late', { n: rawDelayMins })
-        : (isEarlyBand ? t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : t('dep.onTime'))));
+        ? window.TransitUtils.t('dep.late', { n: rawDelayMins })
+        : (isEarlyBand ? window.TransitUtils.t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : window.TransitUtils.t('dep.onTime'))));
 
       const isLiveOrEstimated = Boolean(dep.isRealTime || dep.isEstimated || dep.vehicleId);
       const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(dep, stopSeq, stopId, idx) : null;
@@ -359,13 +354,13 @@
       const hasActiveBus = Boolean(matchedBus && (resolvedVehicleId || (resolvedLat && resolvedLon)));
 
       const minsText = isFirstMorning
-        ? `🌅 ${t('dep.tomorrow', { time: clockTime })}`
+        ? `🌅 ${window.TransitUtils.t('dep.tomorrow', { time: clockTime })}`
         : (isTomorrow
-            ? t('dep.tomorrow', { time: clockTime })
+            ? window.TransitUtils.t('dep.tomorrow', { time: clockTime })
             : (isFirstToday && (dep.minutesAway === undefined || dep.minutesAway > 180)
                 ? `🌅 ${clockTime}`
                 : ((dep.minutesAway !== undefined && dep.minutesAway >= 0 && dep.minutesAway <= 180)
-                    ? (dep.minutesAway <= 0 ? t('common.now') : (dep.minutesAway === 1 ? '1 min' : `${dep.minutesAway} min`))
+                    ? (dep.minutesAway <= 0 ? window.TransitUtils.t('common.now') : (dep.minutesAway === 1 ? '1 min' : `${dep.minutesAway} min`))
                     : `${clockTime}`)));
 
       const isRegulating = Boolean(dep.delayStatus === 'regulating' || dep.isRegulating || dep.isTerminalLayover || dep.arrivalTime);
@@ -404,27 +399,27 @@
       const tagLabel = isParkedAtTerminal
         ? ''
         : ((isFirstMorning || isFirstToday)
-            ? `🌅 ${t('stop.firstService')}`
-            : (isTomorrow ? t('dep.scheduled') : (dep.isEstimated ? `⚡ ${t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}` : (dep.isRealTime ? `🟢 ${t('dep.realtime')}` : t('dep.scheduled')))));
+            ? `🌅 ${window.TransitUtils.t('stop.firstService')}`
+            : (isTomorrow ? window.TransitUtils.t('dep.scheduled') : (dep.isEstimated ? `⚡ ${window.TransitUtils.t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}` : (dep.isRealTime ? `🟢 ${window.TransitUtils.t('dep.realtime')}` : window.TransitUtils.t('dep.scheduled')))));
 
       let regBadgeText = '';
       let regBadgeTitle = '';
       if (isRegulating) {
         if (isParkedAtTerminal) {
-          regBadgeText = `🅿️ ${t('dep.atStop')}`;
-          regBadgeTitle = arrTime ? t('dep.atStopSince', { time: arrTime }) : t('dep.atStopReg');
+          regBadgeText = `🅿️ ${window.TransitUtils.t('dep.atStop')}`;
+          regBadgeTitle = arrTime ? window.TransitUtils.t('dep.atStopSince', { time: arrTime }) : window.TransitUtils.t('dep.atStopReg');
         } else if (isApproachingTerminal) {
-          regBadgeText = `⏱️ ${t('dep.onWay')}`;
-          regBadgeTitle = `${t('dep.termArrival', { time: arrTime })}${arrMinsAway !== null ? ` (${arrMinsAway <= 0 ? t('common.now') : (arrMinsAway === 1 ? '1 min' : `${arrMinsAway} min`)})` : ''}`;
+          regBadgeText = `⏱️ ${window.TransitUtils.t('dep.onWay')}`;
+          regBadgeTitle = `${window.TransitUtils.t('dep.termArrival', { time: arrTime })}${arrMinsAway !== null ? ` (${arrMinsAway <= 0 ? window.TransitUtils.t('common.now') : (arrMinsAway === 1 ? '1 min' : `${arrMinsAway} min`)})` : ''}`;
         } else if (dep.originTerminalName) {
-          regBadgeText = `⏱️ ${t('dep.regulating')}`;
-          regBadgeTitle = (dep.originDepartureTime ? t('dep.regAtDep', { name: dep.originTerminalName, time: dep.originDepartureTime }) : t('dep.regAt', { name: dep.originTerminalName }));
+          regBadgeText = `⏱️ ${window.TransitUtils.t('dep.regulating')}`;
+          regBadgeTitle = (dep.originDepartureTime ? window.TransitUtils.t('dep.regAtDep', { name: dep.originTerminalName, time: dep.originDepartureTime }) : window.TransitUtils.t('dep.regAt', { name: dep.originTerminalName }));
         } else {
-          regBadgeText = `⏱️ ${t('dep.regulating')}`;
-          regBadgeTitle = t('dep.regLine');
+          regBadgeText = `⏱️ ${window.TransitUtils.t('dep.regulating')}`;
+          regBadgeTitle = window.TransitUtils.t('dep.regLine');
         }
         if (schedTime && isDiff) {
-          regBadgeTitle += t('dep.officialSuffix', { time: schedTime });
+          regBadgeTitle += window.TransitUtils.t('dep.officialSuffix', { time: schedTime });
         }
       }
 
@@ -433,93 +428,93 @@
         if (isDelayedBand) {
           pillLabel = delayText;
         } else if (isEarlyBand) {
-          pillLabel = t('dep.early', { n: Math.abs(rawDelayMins) });
+          pillLabel = window.TransitUtils.t('dep.early', { n: Math.abs(rawDelayMins) });
         } else {
-          pillLabel = `⏱️ ${t('dep.regulation')}`;
+          pillLabel = `⏱️ ${window.TransitUtils.t('dep.regulation')}`;
         }
       } else if (isFirstMorning || isFirstToday) {
-        pillLabel = t('stop.firstService');
+        pillLabel = window.TransitUtils.t('stop.firstService');
       } else if (isTomorrow) {
-        pillLabel = t('dep.scheduled');
+        pillLabel = window.TransitUtils.t('dep.scheduled');
       } else if (dep.isEstimated) {
-        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
+        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${window.TransitUtils.t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
       } else if (dep.delayDiscarded) {
         // The operator published an impossible delay: say so, never "on time".
-        pillLabel = t('trainPopup.delayDiscarded');
+        pillLabel = window.TransitUtils.t('trainPopup.delayDiscarded');
       } else if (dep.delayMins === null || dep.delayMins === undefined) {
         // No live delay for this departure: timetable only, never "on time".
-        pillLabel = dep.isRealTime ? t('trainPopup.noDelay') : t('dep.scheduled');
+        pillLabel = dep.isRealTime ? window.TransitUtils.t('trainPopup.noDelay') : window.TransitUtils.t('dep.scheduled');
       } else {
         pillLabel = delayText;
       }
 
       // The operator cancelled this trip: say so whatever else is known.
-      if (dep.isCancelled) pillLabel = t('dep.cancelled');
+      if (dep.isCancelled) pillLabel = window.TransitUtils.t('dep.cancelled');
 
       const pillClass = isRegulating
         ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
         : ((isTomorrow || isFirstToday) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (dep.delayStatus || 'on-time'))));
 
-      const cleanDest = (dep.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim() || t('common.destination');
+      const cleanDest = (dep.destination || window.TransitUtils.t('common.destination')).replace(/^Cap a\s+/i, '').trim() || window.TransitUtils.t('common.destination');
       let subtextHtml = '';
       let subtextTitle = '';
 
-      const minsLabel = (n) => (n <= 0 ? t('common.now') : (n === 1 ? '1 min' : `${n} min`));
-      const offBr = (schedTime && isDiff) ? t('dep.officialBracket', { time: schedTime }) : '';
-      const layPause = layoverMins > 0 ? t('dep.pause', { n: layoverMins }) : '';
-      const layMins = layoverMins > 0 ? ` • ${this.esc(t('dep.regMins', { n: layoverMins }))}` : '';
-      const inDep = depMinsAway !== null ? t('dep.inMin', { n: depMinsAway }) : '';
-      const leavesFor = t('dep.leavesFor', { dest: cleanDest, time: depTime }) + inDep;
+      const minsLabel = (n) => (n <= 0 ? window.TransitUtils.t('common.now') : (n === 1 ? '1 min' : `${n} min`));
+      const offBr = (schedTime && isDiff) ? window.TransitUtils.t('dep.officialBracket', { time: schedTime }) : '';
+      const layPause = layoverMins > 0 ? window.TransitUtils.t('dep.pause', { n: layoverMins }) : '';
+      const layMins = layoverMins > 0 ? ` • ${this.esc(window.TransitUtils.t('dep.regMins', { n: layoverMins }))}` : '';
+      const inDep = depMinsAway !== null ? window.TransitUtils.t('dep.inMin', { n: depMinsAway }) : '';
+      const leavesFor = window.TransitUtils.t('dep.leavesFor', { dest: cleanDest, time: depTime }) + inDep;
 
       if (isRegulating) {
         if (hasValidLayoverInterval) {
           if (isApproachingTerminal) {
-            subtextHtml = `<span>⏱️ ${this.esc(t('dep.arrivalShort', { time: arrTime }))}${arrMinsAway !== null ? ` (${this.esc(minsLabel(arrMinsAway))})` : ''}${layMins}</span>`;
-            subtextTitle = `${t('dep.tTermReg', { time: arrTime })}${arrMinsAway !== null ? t('dep.inMin', { n: arrMinsAway <= 0 ? '0' : arrMinsAway }) : ''}${layPause}${leavesFor}${offBr}`;
+            subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.arrivalShort', { time: arrTime }))}${arrMinsAway !== null ? ` (${this.esc(minsLabel(arrMinsAway))})` : ''}${layMins}</span>`;
+            subtextTitle = `${window.TransitUtils.t('dep.tTermReg', { time: arrTime })}${arrMinsAway !== null ? window.TransitUtils.t('dep.inMin', { n: arrMinsAway <= 0 ? '0' : arrMinsAway }) : ''}${layPause}${leavesFor}${offBr}`;
           } else {
-            subtextHtml = `<span>⏱️ ${this.esc(t('dep.atStopSinceShort', { time: arrTime }))}${layMins}</span>`;
-            subtextTitle = `${t('dep.tTermAtStop', { time: arrTime })}${layPause}${leavesFor}${offBr}`;
+            subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.atStopSinceShort', { time: arrTime }))}${layMins}</span>`;
+            subtextTitle = `${window.TransitUtils.t('dep.tTermAtStop', { time: arrTime })}${layPause}${leavesFor}${offBr}`;
           }
         } else if (dep.originTerminalName) {
-          subtextHtml = `<span>⏱️ ${this.esc(t('dep.regulatingAtShort', { name: dep.originTerminalName }))}${dep.originDepartureTime ? ` • ${this.esc(t('dep.leavesAt', { time: dep.originDepartureTime }))}` : ''}</span>`;
-          subtextTitle = `${t('dep.tOriginReg', { name: dep.originTerminalName })}${dep.originDepartureTime ? t('dep.tOriginDep', { time: dep.originDepartureTime }) : ''}${t('dep.arrivesHereAt', { time: depTime })}${inDep}${offBr}`;
+          subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.regulatingAtShort', { name: dep.originTerminalName }))}${dep.originDepartureTime ? ` • ${this.esc(window.TransitUtils.t('dep.leavesAt', { time: dep.originDepartureTime }))}` : ''}</span>`;
+          subtextTitle = `${window.TransitUtils.t('dep.tOriginReg', { name: dep.originTerminalName })}${dep.originDepartureTime ? window.TransitUtils.t('dep.tOriginDep', { time: dep.originDepartureTime }) : ''}${window.TransitUtils.t('dep.arrivesHereAt', { time: depTime })}${inDep}${offBr}`;
         } else {
-          subtextHtml = `<span>⏱️ ${this.esc(t('dep.regAtTerminal', { time: depTime }))}</span>`;
-          subtextTitle = `${t('dep.tRegTerminal', { time: depTime })}${inDep}${offBr}`;
+          subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.regAtTerminal', { time: depTime }))}</span>`;
+          subtextTitle = `${window.TransitUtils.t('dep.tRegTerminal', { time: depTime })}${inDep}${offBr}`;
         }
       } else if (isFirstMorning) {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.firstMorningSub', { time: clockTime }))}</span>`;
-        subtextTitle = t('dep.firstMorningTitle', { time: clockTime });
+        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.firstMorningSub', { time: clockTime }))}</span>`;
+        subtextTitle = window.TransitUtils.t('dep.firstMorningTitle', { time: clockTime });
       } else if (isFirstToday) {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.firstTodaySub', { time: clockTime }))}</span>`;
-        subtextTitle = t('dep.firstTodayTitle', { time: clockTime });
+        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.firstTodaySub', { time: clockTime }))}</span>`;
+        subtextTitle = window.TransitUtils.t('dep.firstTodayTitle', { time: clockTime });
       } else if (isTomorrow) {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(t('dep.tomorrowAt', { time: clockTime }))}</strong></span>`;
-        subtextTitle = t('dep.tomorrowTitle', { time: clockTime });
+        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(window.TransitUtils.t('dep.tomorrowAt', { time: clockTime }))}</strong></span>`;
+        subtextTitle = window.TransitUtils.t('dep.tomorrowTitle', { time: clockTime });
       } else if (dep.isRealTime) {
         if (schedTime && isDiff) {
-          subtextHtml = `<span>📅 ${this.esc(t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(schedTime)}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
-          subtextTitle = t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
+          subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(schedTime)}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
+          subtextTitle = window.TransitUtils.t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
         } else {
-          subtextHtml = `<span>🟢 ${this.esc(t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
-          subtextTitle = t(this.rtSourceKey('dep.realtimeTitle'));
+          subtextHtml = `<span>🟢 ${this.esc(window.TransitUtils.t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
+          subtextTitle = window.TransitUtils.t(this.rtSourceKey('dep.realtimeTitle'));
         }
       } else if (dep.isEstimated) {
         if (dep.delaySource === 'upstream_propagated' && schedTime) {
-          subtextHtml = `<span>⚡ ${this.esc(t('dep.estUpstreamSub', { time: schedTime, delay: delayText }))}</span>`;
-          subtextTitle = t('dep.estUpstreamTitle', { time: schedTime, delay: delayText });
+          subtextHtml = `<span>⚡ ${this.esc(window.TransitUtils.t('dep.estUpstreamSub', { time: schedTime, delay: delayText }))}</span>`;
+          subtextTitle = window.TransitUtils.t('dep.estUpstreamTitle', { time: schedTime, delay: delayText });
         } else {
-          subtextHtml = `<span>⚡ ${this.esc(t('dep.estSub'))}</span>`;
-          subtextTitle = t('dep.estTitle');
+          subtextHtml = `<span>⚡ ${this.esc(window.TransitUtils.t('dep.estSub'))}</span>`;
+          subtextTitle = window.TransitUtils.t('dep.estTitle');
         }
       } else {
-        subtextHtml = `<span>📅 ${this.esc(t('dep.schedSub'))}</span>`;
-        subtextTitle = t('dep.schedTitle');
+        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.schedSub'))}</span>`;
+        subtextTitle = window.TransitUtils.t('dep.schedTitle');
       }
 
       const safePillClass = /^[a-z0-9_-]+$/i.test(String(pillClass || '')) ? pillClass : 'scheduled';
       const effectiveLineId = dep.lineId || fallbackLineId;
-      const linePrefix = effectiveLineId ? t('dep.linePrefix', { id: effectiveLineId }) : '';
+      const linePrefix = effectiveLineId ? window.TransitUtils.t('dep.linePrefix', { id: effectiveLineId }) : '';
       const etaSuffix = minsText ? `, ${minsText}` : '';
       const lineBadgeHtml = (showLineBadge && dep.lineId)
         ? `<span class="line-badge-sm">${this.esc(dep.lineId)}</span>`
@@ -534,22 +529,22 @@
              data-stop-id="${this.esc(stopId || '')}"
              data-dep-index="${idx}"
              ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="group"'}
-             aria-label="${this.esc(t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
-             title="${hasActiveBus ? this.esc(t('dep.locateTitle')) : ''}">
+             aria-label="${this.esc(window.TransitUtils.t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
+             title="${hasActiveBus ? this.esc(window.TransitUtils.t('dep.locateTitle')) : ''}">
           <div class="dep-time-group">
             <div class="dep-time-row">
               <span class="dep-clock">${this.esc(depTime)}</span>
               ${isRegulating
                 ? `<span class="dep-regulating-pill" title="${this.esc(regBadgeTitle)}">${this.esc(regBadgeText)}</span>`
-                : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(t('dep.officialTitle', { time: schedTime }))}">${this.esc(t('dep.officialPill', { time: schedTime }))}</span>` : '')}
+                : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(window.TransitUtils.t('dep.officialTitle', { time: schedTime }))}">${this.esc(window.TransitUtils.t('dep.officialPill', { time: schedTime }))}</span>` : '')}
               ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
               ${this.platformChip(dep)}
               ${this.accessibleChip(dep)}
               ${this.turnaroundDelayChip(dep)}
             </div>
-            ${showDestination ? `<div class="dep-dest" title="${this.esc(t('dep.towards'))} ${this.esc(cleanDest)}">
+            ${showDestination ? `<div class="dep-dest" title="${this.esc(window.TransitUtils.t('dep.towards'))} ${this.esc(cleanDest)}">
               ${lineBadgeHtml}
-              ${this.esc(t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
+              ${this.esc(window.TransitUtils.t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
             </div>` : ''}
             <div class="dep-time-sub" title="${this.esc(subtextTitle)}">
               ${subtextHtml}
@@ -563,7 +558,7 @@
             ${hasActiveBus ? `
               <span class="dep-map-cta">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
-                ${this.esc(t('dep.viewMap'))}
+                ${this.esc(window.TransitUtils.t('dep.viewMap'))}
               </span>
             ` : ''}
           </div>
@@ -573,7 +568,7 @@
 
     const footerHint = departures.length > 5 ? `
       <div class="dep-scroll-footer" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
-        📜 ${this.esc(t('dep.footer'))}
+        📜 ${this.esc(window.TransitUtils.t('dep.footer'))}
       </div>
     ` : '';
 
@@ -581,17 +576,16 @@
   },
 
   renderDeparturesInto(containerId, badgeId, departures) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById(containerId);
     const badge = document.getElementById(badgeId);
     if (!container) return;
 
-    if (badge) badge.textContent = t(departures.length === 1 ? 'dep.countOne' : 'dep.count', { n: departures.length });
+    if (badge) badge.textContent = window.TransitUtils.t(departures.length === 1 ? 'dep.countOne' : 'dep.count', { n: departures.length });
 
     if (!departures || departures.length === 0) {
       container.innerHTML = `
         <div class="departure-item" style="justify-content: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.25rem;">
-          ${this.esc(t('dep.none'))}
+          ${this.esc(window.TransitUtils.t('dep.none'))}
         </div>
       `;
       return;
@@ -603,7 +597,7 @@
     const cancelledBanner = targetStop?.isCancelled ? `
       <div class="cancelled-stop-banner">
         <span class="cancelled-stop-banner-icon">⚠️</span>
-        <div><strong>${this.esc(t('dep.cancelledTitle'))}</strong> ${this.esc(t('dep.cancelledText'))}</div>
+        <div><strong>${this.esc(window.TransitUtils.t('dep.cancelledTitle'))}</strong> ${this.esc(window.TransitUtils.t('dep.cancelledText'))}</div>
       </div>
     ` : '';
 

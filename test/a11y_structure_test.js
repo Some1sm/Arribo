@@ -1012,6 +1012,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
         if (k === 'netMap.trainMany') return `${v.n} trens`;
         return k;
       }
+    },
+    TransitUtils: {
+      t(k, v, fb) { return win.ArriboI18n ? win.ArriboI18n.t(k, v) : (fb ?? k); }
     }
   };
   const doc = {
@@ -1241,6 +1244,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
       for (const fn of winListeners.get(type) || []) fn(ev);
     },
     TransitUtils: {
+      t(k, v, fb) { return win.ArriboI18n ? win.ArriboI18n.t(k, v) : (fb ?? k); },
       ModalFocusManager: {
         isOpen: () => modalOpen
       }
@@ -2029,7 +2033,7 @@ const stopModalCheckPromise = (async () => {
       document: doc,
       ArriboI18n: { t },
       TransitApp: { prototype: {} },
-      TransitUtils: { contrastInk: () => '#ffffff' }
+      TransitUtils: { t, contrastInk: () => '#ffffff' }
     };
     const sandbox = {
       window: win,

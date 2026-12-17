@@ -3,7 +3,6 @@
   'use strict';
   Object.assign(TransitApp.prototype, {
   setupMapResizeControls() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const expandWidthBtn = document.getElementById('btn-map-expand-width');
     const expandLabel = document.getElementById('map-expand-label') || expandWidthBtn?.querySelector('span');
     const mapContainer = document.getElementById('map-container');
@@ -78,8 +77,8 @@
     // Label and title follow the state and the language (also redrawn on arribo:lang).
     const applyExpandLabels = () => {
       const expanded = explorerGrid ? explorerGrid.classList.contains('expanded-width') : isExpanded;
-      if (expandLabel) expandLabel.textContent = expanded ? t('map.normal') : t('map.wide');
-      if (expandWidthBtn) expandWidthBtn.title = expanded ? t('map.shrinkTitle') : t('map.expandTitle');
+      if (expandLabel) expandLabel.textContent = expanded ? window.TransitUtils.t('map.normal') : window.TransitUtils.t('map.wide');
+      if (expandWidthBtn) expandWidthBtn.title = expanded ? window.TransitUtils.t('map.shrinkTitle') : window.TransitUtils.t('map.expandTitle');
     };
     this._applyMapExpandLabels = applyExpandLabels;
     applyExpandLabels();
@@ -419,7 +418,6 @@
     const frame = btn?.closest('.network-map-frame');
     if (!btn || !frame || btn.dataset.ready) return;
     btn.dataset.ready = '1';
-    const t = (k) => (window.ArriboI18n ? window.ArriboI18n.t(k) : k);
     const native = typeof frame.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
     const isLandingBg = () => Boolean(document.body?.classList?.contains('is-landing-view'));
     const isOn = () => (
@@ -475,8 +473,9 @@
       // The i18n pass re-reads these keys when the language changes.
       btn.dataset.i18nTitle = key;
       btn.dataset.i18nAriaLabel = key;
-      btn.title = t(key);
-      btn.setAttribute('aria-label', t(key));
+      const label = window.TransitUtils?.t ? window.TransitUtils.t(key) : key;
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
       document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
       this.setLandingForegroundInert(isLandingBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
       syncWheelZoom();

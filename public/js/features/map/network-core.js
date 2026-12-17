@@ -233,21 +233,13 @@ class NetworkMap extends TransitMap {
     this.map.on('popupopen', (e) => {
       this._lastPopupAt = Date.now();
       this.panPopupIntoView(e.popup);
-      const root = e.popup.getElement();
-      if (!root || root._arriboPopupBound) return;
-      root._arriboPopupBound = true;
-      root.addEventListener('click', (ev) => {
-        const shareBtn = ev.target.closest('[data-share-vehicle]');
-        if (shareBtn && window.transitApp?.shareLiveBus) {
-          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
-          return;
-        }
-        const railBtn = ev.target.closest('[data-open-rail-line]');
+      window.TransitUtils?.bindMapPopupHandlers?.(e.popup, (ev) => {
+        const railBtn = ev.target?.closest?.('[data-open-rail-line]');
         if (railBtn && window.transitApp?.switchLine) {
           window.transitApp.switchLine(railBtn.dataset.openRailLine);
           return;
         }
-        const lineBtn = ev.target.closest('[data-open-line]');
+        const lineBtn = ev.target?.closest?.('[data-open-line]');
         if (lineBtn) {
           const code = String(lineBtn.dataset.openLine || '').trim();
           if (code && window.transitApp?.openLineFromNetwork) {
@@ -494,26 +486,24 @@ class NetworkMap extends TransitMap {
     if (hits.length === 0) return;
     hits.sort((a, b) => a.dist - b.dist);
     const top = hits.slice(0, 6);
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const esc = window.TransitUtils.esc;
 
     const headerHtml = top.length > 1
-      ? `<div class="netmap-route-popup-head">${esc(t('netMap.routePopupMulti', { n: top.length }))}</div>`
+      ? `<div class="netmap-route-popup-head">${window.TransitUtils.esc(window.TransitUtils.t('netMap.routePopupMulti', { n: top.length }))}</div>`
       : '';
     const rowsHtml = top.map(h => {
       const attr = h.isMataro
-        ? `data-open-line="${esc(h.openKey)}"`
-        : (h.openable ? `data-open-rail-line="${esc(h.openKey)}"` : '');
+        ? `data-open-line="${window.TransitUtils.esc(h.openKey)}"`
+        : (h.openable ? `data-open-rail-line="${window.TransitUtils.esc(h.openKey)}"` : '');
       const actionHtml = attr
-        ? `<button type="button" class="netmap-route-popup-open" ${attr}>${esc(t('netMap.routePopupOpen'))}</button>`
+        ? `<button type="button" class="netmap-route-popup-open" ${attr}>${window.TransitUtils.esc(window.TransitUtils.t('netMap.routePopupOpen'))}</button>`
         : '';
       const ink = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(h.color) : '#ffffff';
       return `
         <div class="netmap-route-popup-row">
-          <span class="netmap-route-popup-badge" style="background:${esc(h.color)};color:${esc(ink)};">${esc(h.code)}</span>
+          <span class="netmap-route-popup-badge" style="background:${window.TransitUtils.esc(h.color)};color:${window.TransitUtils.esc(ink)};">${window.TransitUtils.esc(h.code)}</span>
           <div class="netmap-route-popup-info">
-            <div class="netmap-route-popup-name">${esc(h.name)}</div>
-            <div class="netmap-route-popup-agency">${esc(h.agency)}</div>
+            <div class="netmap-route-popup-name">${window.TransitUtils.esc(h.name)}</div>
+            <div class="netmap-route-popup-agency">${window.TransitUtils.esc(h.agency)}</div>
           </div>
           ${actionHtml}
         </div>`;

@@ -351,6 +351,7 @@ function createHarness(opts = {}) {
 
   const comboboxes = [];
   const transitUtils = {
+    t(k, v, fb) { return sandbox.ArriboI18n ? sandbox.ArriboI18n.t(k, v) : (fb ?? k); },
     esc(v) {
       return String(v ?? '')
         .replace(/&/g, '&amp;')

@@ -331,10 +331,9 @@
 
     document.getElementById('btn-target-toggle-fav')?.addEventListener('click', (e) => {
       e.preventDefault();
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       const stopObj = this.getCurrentTargetStop();
       const sId = stopObj?.id || stopObj?.code;
-      const sName = stopObj?.name || document.getElementById('target-stop-title')?.textContent || t('stopFeat.stopFallback', { id: sId });
+      const sName = stopObj?.name || document.getElementById('target-stop-title')?.textContent || window.TransitUtils.t('stopFeat.stopFallback', { id: sId });
       if (sId) {
         this.toggleFavoriteStop(sId, sName, [this.activeLineId || 'L1']);
         this.updateTargetFavButton(sId);
@@ -502,7 +501,6 @@
     const DEFAULT_ORDER = ['target', 'departures', 'map', 'schedule', 'telemetry', 'stops'];
     const LEFT_IDS = new Set(['target', 'departures', 'stops']);
     const RIGHT_IDS = new Set(['map', 'schedule', 'telemetry']);
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
 
     const loadOrder = () => {
       try {
@@ -600,7 +598,7 @@
       order = [...DEFAULT_ORDER];
       saveOrder();
       applyOrder();
-      announce(t('line.reorderResetDone'));
+      announce(window.TransitUtils.t('line.reorderResetDone'));
     };
 
     const labelFor = (id) => {
@@ -613,16 +611,16 @@
       const active = grid.classList.contains('is-reordering');
       if (toggleBtn) {
         const label = toggleBtn.querySelector('span');
-        if (label) label.textContent = t(active ? 'line.reorderDone' : 'line.reorderBtn');
+        if (label) label.textContent = window.TransitUtils.t(active ? 'line.reorderDone' : 'line.reorderBtn');
       }
       cards.forEach(c => {
         const id = c.getAttribute('data-workspace-card');
         const cardLabel = labelFor(id);
         const lbl = c.querySelector('.card-reorder-label');
         if (lbl) lbl.textContent = cardLabel;
-        const upLabel = t('line.moveUpCard', { card: cardLabel });
-        const downLabel = t('line.moveDownCard', { card: cardLabel });
-        const resetLabel = t('line.reorderResetCard', { card: cardLabel });
+        const upLabel = window.TransitUtils.t('line.moveUpCard', { card: cardLabel });
+        const downLabel = window.TransitUtils.t('line.moveDownCard', { card: cardLabel });
+        const resetLabel = window.TransitUtils.t('line.reorderResetCard', { card: cardLabel });
         const upBtn = c.querySelector('[data-reorder-dir="up"]');
         if (upBtn) {
           upBtn.setAttribute('title', upLabel);
@@ -706,10 +704,10 @@
       if (isActive) {
         focusDoneOrFirstCardBtn();
         if (!wasActive) {
-          announce(t('line.reorderEntered'));
+          announce(window.TransitUtils.t('line.reorderEntered'));
         }
       } else if (wasActive) {
-        announce(t('line.reorderExited'));
+        announce(window.TransitUtils.t('line.reorderExited'));
       }
     };
 
@@ -720,9 +718,9 @@
       const id = card.getAttribute('data-workspace-card');
       if (!id || card.querySelector('.card-reorder-bar')) return;
       const cardLabel = labelFor(id);
-      const upLabel = t('line.moveUpCard', { card: cardLabel });
-      const downLabel = t('line.moveDownCard', { card: cardLabel });
-      const resetLabel = t('line.reorderResetCard', { card: cardLabel });
+      const upLabel = window.TransitUtils.t('line.moveUpCard', { card: cardLabel });
+      const downLabel = window.TransitUtils.t('line.moveDownCard', { card: cardLabel });
+      const resetLabel = window.TransitUtils.t('line.reorderResetCard', { card: cardLabel });
       const bar = document.createElement('div');
       bar.className = 'card-reorder-bar';
       bar.hidden = !grid.classList.contains('is-reordering');
@@ -771,7 +769,7 @@
         const nextGroup = getGroupFor(id);
         const newPos = nextGroup.indexOf(id) + 1;
         if (newPos > 0) {
-          announce(t('line.reorderMoved', { card: labelFor(id), pos: newPos, total: nextGroup.length }));
+          announce(window.TransitUtils.t('line.reorderMoved', { card: labelFor(id), pos: newPos, total: nextGroup.length }));
         }
       });
       card.prepend(bar);

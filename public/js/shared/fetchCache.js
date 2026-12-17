@@ -7,46 +7,37 @@
 
   const shared = (global.__ArriboShared = global.__ArriboShared || {});
 
-  const t = (key, vars, fallback) => {
-    if (global.ArriboI18n && typeof global.ArriboI18n.t === 'function') {
-      return global.ArriboI18n.t(key, vars);
-    }
-    return vars
-      ? fallback.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m))
-      : fallback;
-  };
-
   const seasonPillState = new Map();
   const sharedFetchEntries = new Map();
   let leafletPromise = null;
 
   function localizeSeasonSource(rawSource) {
     const rawSrc = String(rawSource || '').trim();
-    if (!rawSrc) return t('util.season.srcUnknown', null, 'desconeguda');
+    if (!rawSrc) return shared.t('util.season.srcUnknown', null, 'desconeguda');
     const lower = rawSrc.toLowerCase();
-    if (lower === 'calendar') return t('util.season.srcCalendar', null, 'calendari');
-    if (lower === 'default') return t('util.season.srcDefault', null, 'per defecte');
+    if (lower === 'calendar') return shared.t('util.season.srcCalendar', null, 'calendari');
+    if (lower === 'default') return shared.t('util.season.srcDefault', null, 'per defecte');
     const defMatch = rawSrc.match(/^default\s*\((.+)\)$/i);
     if (defMatch) {
       const reason = defMatch[1].trim();
       if (/no summer window covers this date/i.test(reason)) {
-        return t('util.season.srcDefaultNoSummer', null, "per defecte (cap període d'estiu cobreix avui)");
+        return shared.t('util.season.srcDefaultNoSummer', null, "per defecte (cap període d'estiu cobreix avui)");
       }
-      return t('util.season.srcDefaultReason', { reason }, 'per defecte ({reason})');
+      return shared.t('util.season.srcDefaultReason', { reason }, 'per defecte ({reason})');
     }
     const noticeMatch = rawSrc.match(/^notice\b(?:\s*[:(-]?\s*(.+?)\)?)?$/i);
     if (noticeMatch) {
       const detail = (noticeMatch[1] || '').trim();
       return detail
-        ? t('util.season.srcNoticeDetail', { detail }, "avís de l'operador ({detail})")
-        : t('util.season.srcNotice', null, "avís de l'operador");
+        ? shared.t('util.season.srcNoticeDetail', { detail }, "avís de l'operador ({detail})")
+        : shared.t('util.season.srcNotice', null, "avís de l'operador");
     }
     const winMatch = rawSrc.match(/^(?:summer[_\s-]?window|calendar[_\s-]?window|window|static)\b(?:\s*[:(-]?\s*(.+?)\)?)?$/i);
     if (winMatch) {
       const detail = (winMatch[1] || '').trim();
       return detail
-        ? t('util.season.srcWindowDetail', { detail }, 'calendari de temporada ({detail})')
-        : t('util.season.srcWindow', null, 'calendari de temporada');
+        ? shared.t('util.season.srcWindowDetail', { detail }, 'calendari de temporada ({detail})')
+        : shared.t('util.season.srcWindow', null, 'calendari de temporada');
     }
     return rawSrc;
   }
@@ -55,14 +46,14 @@
     if (!schedule?.season) return null;
     const known = schedule.seasonKnown !== false;
     const label = schedule.season === 'summer'
-      ? t('util.season.summer', null, 'Estiu')
-      : t('util.season.winter', null, 'Hivern');
+      ? shared.t('util.season.summer', null, 'Estiu')
+      : shared.t('util.season.winter', null, 'Hivern');
     const text = known ? label : `${label}?`;
     const source = localizeSeasonSource(schedule.seasonSource);
     const title = [
-      t('util.season.active', { label }, 'Horari en vigor: {label}'),
-      t('util.season.source', { src: source }, 'Font: {src}'),
-      known ? null : t('util.season.unverified', null, 'Fora del període cobert per les dades: horari no verificat')
+      shared.t('util.season.active', { label }, 'Horari en vigor: {label}'),
+      shared.t('util.season.source', { src: source }, 'Font: {src}'),
+      known ? null : shared.t('util.season.unverified', null, 'Fora del període cobert per les dades: horari no verificat')
     ].filter(Boolean).join(' · ');
     return { season: schedule.season, known, label, text, source, title };
   }
@@ -243,6 +234,23 @@
     });
   }
 
+  function bindMapPopupHandlers(popupOrRoot, extraHandler = null) {
+    const root = typeof popupOrRoot?.getElement === 'function' ? popupOrRoot.getElement() : popupOrRoot;
+    if (!root || root._arriboPopupBound) return false;
+    root._arriboPopupBound = true;
+    root.addEventListener('click', (ev) => {
+      const shareBtn = ev.target?.closest?.('[data-share-vehicle]');
+      if (shareBtn && global.transitApp?.shareLiveBus) {
+        global.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
+        return;
+      }
+      if (typeof extraHandler === 'function') {
+        extraHandler(ev);
+      }
+    });
+    return true;
+  }
+
   Object.assign(shared, {
     fetchSharedJson,
     fetchLines,
@@ -251,6 +259,7 @@
     seasonProvenance,
     showSeasonPill,
     getTileLayerUrl,
-    ensureLeafletLoaded
+    ensureLeafletLoaded,
+    bindMapPopupHandlers
   });
 })(typeof window !== 'undefined' ? window : globalThis);

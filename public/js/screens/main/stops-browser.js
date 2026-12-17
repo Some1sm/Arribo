@@ -27,15 +27,7 @@
     if (lineDataOrStops && typeof lineDataOrStops === 'object' && !Array.isArray(lineDataOrStops)) {
       const lineData = lineDataOrStops;
       const isBoth = this.activeDirection === 'both' || lineData.direction === 'both';
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-      const allDirs = (isBoth && lineData.allDirections && lineData.allDirections.length > 1) 
-        ? lineData.allDirections 
-        : ((isBoth && lineData.secondaryStops && lineData.secondaryStops.length > 0)
-            ? [
-                { dirId: '1', name: lineData.directionName || t('timeline.dir1'), stops: lineData.stops || [] },
-                { dirId: '0', name: t('timeline.dir2'), stops: lineData.secondaryStops || [] }
-              ]
-            : null);
+      const allDirs = window.TransitUtils.resolveDirection(lineData, this.activeDirection);
 
       if (isBoth && allDirs) {
         const prefDir = this._lastSingleDir ? String(this._lastSingleDir) : null;
@@ -43,7 +35,7 @@
         let selectedAssigned = false;
         select.innerHTML = allDirs.map(d => {
           const dId = String(d.dirId ?? d.id ?? '');
-          const dirName = d.name || t('app.dirN', { id: d.dirId });
+          const dirName = d.name || window.TransitUtils.t('app.dirN', { id: d.dirId });
           const options = (d.stops || []).map(s => {
             const id = String(s.mouteStopId || s.id || s.code);
             const isSel = !selectedAssigned && id === String(selectedId) && (!hasPrefMatch || dId === prefDir);
@@ -73,7 +65,6 @@
   },
 
   setStopsViewMode(mode) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this.stopsViewMode = mode;
     const listBtn = document.getElementById('btn-stops-mode-list');
     const schematicBtn = document.getElementById('btn-stops-mode-schematic');
@@ -111,7 +102,7 @@
       if (schematicScroll) schematicScroll.style.display = 'block';
       if (searchInput) {
         searchInput.style.display = 'block';
-        searchInput.placeholder = t('stops.searchSchematic');
+        searchInput.placeholder = window.TransitUtils.t('stops.searchSchematic');
         if (searchInput.value) this.filterSchematicStops(searchInput.value.toLowerCase().trim());
       }
       this.renderSchematicThermometer(this.activeLineData, this.activeLineId);
@@ -123,7 +114,7 @@
       }
       if (searchInput) {
         searchInput.style.display = 'block';
-        searchInput.placeholder = t('stops.searchList');
+        searchInput.placeholder = window.TransitUtils.t('stops.searchList');
         if (searchInput.value) this.filterListStops(searchInput.value.toLowerCase().trim());
       }
     }
@@ -155,7 +146,6 @@
   },
 
   async loadLineSchedule(stopId = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const box = this.getActiveScheduleContainer();
     if (!box || !this.activeLineId) return;
     const reqStop = stopId !== null ? String(stopId) : (this._scheduleStopId || '');
@@ -173,7 +163,7 @@
     this._scheduleStopId = reqStop;
     this._scheduleReq ||= this._createRequest();
     const reqSeq = (this._scheduleSeq = (this._scheduleSeq || 0) + 1);
-    box.innerHTML = `<div class="sched-empty">${this.esc(t('schedule.loading'))}</div>`;
+    box.innerHTML = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.loading'))}</div>`;
     try {
       const qs = reqStop ? `?stopId=${encodeURIComponent(reqStop)}` : '';
       const json = await this._scheduleReq.json(`/api/line/${encodeURIComponent(reqLine)}/schedule${qs}`);
@@ -181,7 +171,7 @@
       const targetBox = this.getActiveScheduleContainer();
       if (!targetBox) return;
       if (!json?.success || !json.data || !Array.isArray(json.data.directions) || json.data.directions.length === 0) {
-        targetBox.innerHTML = `<div class="sched-empty">${this.esc(t('schedule.unavailable'))}</div>`;
+        targetBox.innerHTML = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.unavailable'))}</div>`;
         return;
       }
       json.data._reqLine = reqLine;
@@ -199,13 +189,12 @@
       if (err?.name === 'AbortError') return;
       const targetBox = this.getActiveScheduleContainer();
       if (this._scheduleSeq === reqSeq && this.activeLineId === reqLine && this._scheduleStopId === reqStop && targetBox) {
-        targetBox.innerHTML = `<div class="sched-empty">${this.esc(t('schedule.unavailable'))}</div>`;
+        targetBox.innerHTML = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.unavailable'))}</div>`;
       }
     }
   },
 
   renderLineSchedule() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const box = this.getActiveScheduleContainer();
     const data = this._scheduleData;
     if (!box || !data || !Array.isArray(data.directions) || data.directions.length === 0) return;
@@ -215,9 +204,9 @@
     const dayInfo = (dirObj.days && dirObj.days[dayKey]) || { times: [], count: 0 };
 
     const dayOrder = [
-      { key: 'weekday', label: t('schedule.weekdayShort') },
-      { key: 'saturday', label: t('schedule.saturday') },
-      { key: 'sunday', label: t('schedule.sundayShort') }
+      { key: 'weekday', label: window.TransitUtils.t('schedule.weekdayShort') },
+      { key: 'saturday', label: window.TransitUtils.t('schedule.saturday') },
+      { key: 'sunday', label: window.TransitUtils.t('schedule.sundayShort') }
     ];
 
     const dayTabsHtml = dayOrder.map(d => {
@@ -243,18 +232,18 @@
       if (mins >= 60) {
         const h = Math.floor(mins / 60);
         const rem = mins % 60;
-        headwayText = rem > 0 ? t('schedule.everyHM', { h, m: rem }) : t('schedule.everyH', { h });
+        headwayText = rem > 0 ? window.TransitUtils.t('schedule.everyHM', { h, m: rem }) : window.TransitUtils.t('schedule.everyH', { h });
       } else {
-        headwayText = t('schedule.everyMin', { m: mins });
+        headwayText = window.TransitUtils.t('schedule.everyMin', { m: mins });
       }
     }
 
     const kpisHtml = `
       <div class="sched-kpis">
-        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(t('schedule.first'))}</span><span class="sched-kpi-val">${this.esc(dayInfo.first || '—')}</span></div>
-        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(t('schedule.last'))}</span><span class="sched-kpi-val">${this.esc(dayInfo.last || '—')}</span></div>
-        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(t('schedule.trips'))}</span><span class="sched-kpi-val">${dayInfo.count || 0}</span></div>
-        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(t('schedule.headway'))}</span><span class="sched-kpi-val">${this.esc(headwayText)}</span></div>
+        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(window.TransitUtils.t('schedule.first'))}</span><span class="sched-kpi-val">${this.esc(dayInfo.first || '—')}</span></div>
+        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(window.TransitUtils.t('schedule.last'))}</span><span class="sched-kpi-val">${this.esc(dayInfo.last || '—')}</span></div>
+        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(window.TransitUtils.t('schedule.trips'))}</span><span class="sched-kpi-val">${dayInfo.count || 0}</span></div>
+        <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(window.TransitUtils.t('schedule.headway'))}</span><span class="sched-kpi-val">${this.esc(headwayText)}</span></div>
       </div>`;
 
     let expiredHtml = '';
@@ -262,24 +251,24 @@
       const cw = data.cutoverWarning;
       const lang = window.ArriboI18n?.getLang?.() || 'ca';
       const msg = (cw.notices && (cw.notices[lang] || cw.notices.ca))
-        || t(cw.noticeKey || 'schedule.cutoverNote', {
+        || window.TransitUtils.t(cw.noticeKey || 'schedule.cutoverNote', {
           agency: data.agency || '',
           date: cw.effectiveDate || '',
           feed: cw.feedLabel || 'GTFS'
         });
       const safeRefUrl = /^https?:\/\//i.test(String(cw.referenceUrl || '')) ? this.safeUrl(cw.referenceUrl) : '';
       const linkHtml = safeRefUrl
-        ? ` <a class="sched-note-link" href="${safeRefUrl}" target="_blank" rel="noopener noreferrer">${this.esc(t('schedule.cutoverOfficialLink'))}</a>`
+        ? ` <a class="sched-note-link" href="${safeRefUrl}" target="_blank" rel="noopener noreferrer">${this.esc(window.TransitUtils.t('schedule.cutoverOfficialLink'))}</a>`
         : '';
       expiredHtml = `<div class="sched-note sched-note-cutover">${this.esc(msg)}${linkHtml}</div>`;
     } else if (data.calendarExpired) {
-      expiredHtml = `<div class="sched-note">${this.esc(t('schedule.expiredNote'))}</div>`;
+      expiredHtml = `<div class="sched-note">${this.esc(window.TransitUtils.t('schedule.expiredNote'))}</div>`;
     }
 
     let gridHtml = '';
     const times = Array.isArray(dayInfo.times) ? dayInfo.times : [];
     if (times.length === 0) {
-      gridHtml = `<div class="sched-empty">${this.esc(t('schedule.noService'))}</div>`;
+      gridHtml = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.noService'))}</div>`;
     } else {
       const now = new Date();
       const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -307,14 +296,14 @@
         <div class="sched-hour-row">
           <span class="sched-hour-label">${this.esc(row.hh)}h</span>
           <div class="sched-mins">${row.items.map(it =>
-            `<span class="sched-time-chip${it.isNext ? ' is-next' : ''}"${it.isNext ? ` title="${this.esc(t('schedule.nextBadge'))}"` : ''}>${this.esc(it.hhmm)}</span>`
+            `<span class="sched-time-chip${it.isNext ? ' is-next' : ''}"${it.isNext ? ` title="${this.esc(window.TransitUtils.t('schedule.nextBadge'))}"` : ''}>${this.esc(it.hhmm)}</span>`
           ).join('')}</div>
         </div>`).join('')}</div>`;
     }
 
     const dirControlHtml = data.directions.length > 1
       ? `<div class="sched-field">
-          <label class="sched-field-label" for="sched-dir-select">${this.esc(t('schedule.dirLabel'))}</label>
+          <label class="sched-field-label" for="sched-dir-select">${this.esc(window.TransitUtils.t('schedule.dirLabel'))}</label>
           <select id="sched-dir-select" class="sched-select">${dirOptionsHtml}</select>
         </div>`
       : '';
@@ -325,7 +314,7 @@
         <div class="sched-controls-row${data.directions.length > 1 ? ' has-dir' : ''}">
           ${dirControlHtml}
           <div class="sched-field">
-            <label class="sched-field-label" for="sched-stop-select">${this.esc(t('schedule.stopLabel'))}</label>
+            <label class="sched-field-label" for="sched-stop-select">${this.esc(window.TransitUtils.t('schedule.stopLabel'))}</label>
             <select id="sched-stop-select" class="sched-select">${stopOptionsHtml}</select>
           </div>
         </div>
@@ -416,7 +405,6 @@
 
   shareLiveBus(vehicleId, lineHint) {
     if (!vehicleId) return;
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     let resolvedLineId = (this.activeLineId !== null && this.activeLineId !== undefined && String(this.activeLineId).trim() !== '')
       ? String(this.activeLineId).trim()
       : '';
@@ -434,7 +422,7 @@
       : `${origin}${window.location.pathname}`;
 
     const shareTitle = lineCode ? `Arribo! — Bus #${vehicleId} (${lineCode})` : `Arribo! — Bus #${vehicleId}`;
-    const shareText = t('app.shareText', { id: vehicleId, line: lineCode });
+    const shareText = window.TransitUtils.t('app.shareText', { id: vehicleId, line: lineCode });
 
     if (navigator.share && /mobile|android|iphone|ipad/i.test(navigator.userAgent)) {
       navigator.share({
@@ -442,28 +430,26 @@
         text: shareText,
         url: shareUrl
       }).then(() => {
-        this.showToast(t('app.shareDone'));
+        this.showToast(window.TransitUtils.t('app.shareDone'));
       }).catch((err) => {
         if (err.name !== 'AbortError') {
-          this.copyToClipboard(shareUrl, t('app.shareCopiedBus', { id: vehicleId }));
+          this.copyToClipboard(shareUrl, window.TransitUtils.t('app.shareCopiedBus', { id: vehicleId }));
         }
       });
     } else {
-      this.copyToClipboard(shareUrl, t('app.shareCopied'));
+      this.copyToClipboard(shareUrl, window.TransitUtils.t('app.shareCopied'));
     }
   },
 
   copyToClipboard(text, successMsg) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const msg = successMsg || t('app.shareCopied');
+    const msg = successMsg || window.TransitUtils.t('app.shareCopied');
     return window.TransitUtils.copyTextWithFeedback(text, null, {
-      promptLabel: t('app.sharePrompt'),
+      promptLabel: window.TransitUtils.t('app.sharePrompt'),
       onSuccess: () => this.showToast(msg)
     });
   },
 
   showToast(message, duration = 3500) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     let toast = document.getElementById('app-toast-container');
     if (!toast) {
       toast = document.createElement('div');
@@ -475,7 +461,7 @@
     item.className = 'app-toast-item';
     item.innerHTML = `
       <span class="app-toast-msg">${this.esc(message)}</span>
-      <button type="button" class="app-toast-close" aria-label="${this.esc(t('common.close'))}">✕</button>
+      <button type="button" class="app-toast-close" aria-label="${this.esc(window.TransitUtils.t('common.close'))}">✕</button>
     `;
     item.querySelector('.app-toast-close')?.addEventListener('click', () => {
       item.classList.add('hide');
@@ -494,7 +480,6 @@
   },
 
   processPendingSharedFocus(lData) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (this.pendingDirection && this.pendingDirection !== this.activeDirection) {
       const targetDir = this.pendingDirection;
       this.pendingDirection = null;
@@ -515,9 +500,9 @@
           this.focusBusOnMap(vId, { lat: found.lat, lon: found.lon });
           this.mapController?.openBusPopup(vId);
           this.highlightSchematicBus(vId);
-          this.showToast(t('app.focusBusLive', { id: vId, line: lData?.code || t('timeline.lineFallback') }));
+          this.showToast(window.TransitUtils.t('app.focusBusLive', { id: vId, line: lData?.code || window.TransitUtils.t('timeline.lineFallback') }));
         } else {
-          this.showToast(t('app.focusBusNotFound', { id: busId }));
+          this.showToast(window.TransitUtils.t('app.focusBusNotFound', { id: busId }));
         }
       }, 400);
     }
@@ -623,7 +608,6 @@
   },
 
   renderStopsBrowser(lineDataOrStops, lineKey) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     this.ensureViewModeControlsExist();
 
     // Handle either lineData object or flat stops array
@@ -632,16 +616,7 @@
     const isBoth = this.activeDirection === 'both' || lineData?.direction === 'both';
 
     // If "both directions" is active and we have direction definitions
-    const allDirs = (isBoth && lineData) ? (
-      (lineData.allDirections && lineData.allDirections.length > 1)
-        ? lineData.allDirections
-        : (lineData.secondaryStops && lineData.secondaryStops.length > 0
-            ? [
-                { dirId: '1', name: lineData.directionName || t('timeline.dir1'), stops: lineData.stops || [] },
-                { dirId: '0', name: t('timeline.dir2'), stops: lineData.secondaryStops || [] }
-              ]
-            : null)
-    ) : null;
+    const allDirs = window.TransitUtils.resolveDirection(lineData, this.activeDirection);
 
     const isBothDirs = Boolean(isBoth && allDirs && allDirs.length > 1);
     const stops = isBothDirs ? [] : (Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || []));
@@ -689,10 +664,10 @@
       // Render top direction jump bar + both direction sections stacked one below the other
       let html = `
         <div class="stops-directions-nav" id="stops-directions-nav">
-          <span class="stops-nav-label">${this.esc(t('timeline.goTo'))}</span>
+          <span class="stops-nav-label">${this.esc(window.TransitUtils.t('timeline.goTo'))}</span>
           <div class="stops-nav-buttons">
             ${allDirs.map((d, idx) => `
-              <button type="button" class="btn-dir-jump" data-dir-target="stops-group-${this.esc(d.dirId)}" title="${this.esc(t('timeline.jumpTitle', { name: d.name }))}">
+              <button type="button" class="btn-dir-jump" data-dir-target="stops-group-${this.esc(d.dirId)}" title="${this.esc(window.TransitUtils.t('timeline.jumpTitle', { name: d.name }))}">
                 <span>${idx === 0 ? '➔' : '⬅'} ${this.esc(d.name)}</span>
                 <span class="btn-dir-jump-badge">${d.stops?.length || 0}</span>
               </button>
@@ -711,17 +686,17 @@
                 <div class="stops-dir-header-title-row">
                   <span class="stops-dir-icon">${dirIcon}</span>
                   <strong class="stops-dir-name">${this.esc(d.name)}</strong>
-                  <span class="stops-dir-count-pill">${this.esc(t('stops.count', { n: dirStops.length }))}</span>
+                  <span class="stops-dir-count-pill">${this.esc(window.TransitUtils.t('stops.count', { n: dirStops.length }))}</span>
                 </div>
               </div>
-              <button type="button" class="btn-select-dir-view" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(t('stops.filterDirTitle'))}">
-                <span>${this.esc(t('stops.filterDir'))}</span>
+              <button type="button" class="btn-select-dir-view" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(window.TransitUtils.t('stops.filterDirTitle'))}">
+                <span>${this.esc(window.TransitUtils.t('stops.filterDir'))}</span>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
               </button>
             </div>
             
             <div class="stops-dir-items-list">
-              ${dirStops.map((s, i) => this._renderStopRow(s, i, { currentTargetId, dirId: d.dirId, t })).join('')}
+              ${dirStops.map((s, i) => this._renderStopRow(s, i, { currentTargetId, dirId: d.dirId, t: window.TransitUtils.t })).join('')}
             </div>
           </div>
         `;
@@ -730,7 +705,7 @@
       container.innerHTML = html;
     } else {
       // Single direction mode
-      container.innerHTML = stops.map((s, i) => this._renderStopRow(s, i, { currentTargetId, t })).join('');
+      container.innerHTML = stops.map((s, i) => this._renderStopRow(s, i, { currentTargetId, t: window.TransitUtils.t })).join('');
     }
     const listSearchVal = document.getElementById('stop-search-input')?.value?.trim();
     if (listSearchVal) this.filterListStops?.(listSearchVal);
@@ -759,8 +734,7 @@
     } else {
       const stopObj = foundStop || this.allStops.find(s => String(s.id || s.mouteStopId || s.code) === resolvedId);
       if (stopObj) {
-        const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-        const destName = this.activeLineData?.directions?.[0]?.name || this.activeLineData?.name || t('common.destination');
+        const destName = this.activeLineData?.directions?.[0]?.name || this.activeLineData?.name || window.TransitUtils.t('common.destination');
         this.renderTargetCardLoading(this.activeLineData, stopObj.name, stopObj.code || stopObj.id, destName);
       }
     }

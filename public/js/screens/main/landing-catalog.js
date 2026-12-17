@@ -282,20 +282,18 @@
     window.TransitUtils?.renderFooterSources?.(ops);
     if (ops.length <= 1) return;
     const short = o => o.shortName || o.name;
-    const i18n = window.ArriboI18n;
-    const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
     // Several operators: a count that stays true as operators are added; the
     // feature cards below say what kind of live data each one has.
     const eyebrowOps = ops.slice(0, 4).map(short).join(' · ') + (ops.length > 4 ? ` +${ops.length - 4}` : '');
-    set('landing-hero-eyebrow', t('hero.eyebrow.multi', { ops: eyebrowOps }));
+    set('landing-hero-eyebrow', window.TransitUtils.t('hero.eyebrow.multi', { ops: eyebrowOps }));
     const hasRail = ops.some(o => o.mode && o.mode !== 'bus');
-    set('landing-hero-title', t(hasRail ? 'hero.title.trains' : 'hero.title.lines'));
+    set('landing-hero-title', window.TransitUtils.t(hasRail ? 'hero.title.trains' : 'hero.title.lines'));
     const openableCount = this.pickerLines().length;
-    set('landing-hero-subtitle', t('hero.subtitle.multi', { n: openableCount || this.catalogLineTotal(ops), ops: ops.length }));
-    set('header-city-pill', t('header.pill.multi'));
+    set('landing-hero-subtitle', window.TransitUtils.t('hero.subtitle.multi', { n: openableCount || this.catalogLineTotal(ops), ops: ops.length }));
+    set('header-city-pill', window.TransitUtils.t('header.pill.multi'));
     if (!this.activeLineId) {
-      document.title = t(hasRail ? 'title.trains' : 'title.lines');
+      document.title = window.TransitUtils.t(hasRail ? 'title.trains' : 'title.lines');
     }
   },
 
@@ -306,28 +304,27 @@
 
   renderLandingFeatures(ops) {
     const i18n = window.ArriboI18n;
-    const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
     const list = names => (i18n ? i18n.list(names) : names.join(', '));
     const short = o => o.shortName || o.name;
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
     if (!ops.length) return;
     const names = ops.map(short);
-    const shown = names.length > 6 ? [...names.slice(0, 5), t('feat.lines.more', { n: names.length - 5 })] : names;
-    set('feat-lines-title', t('feat.lines.title', { n: this.catalogLineTotal(ops) }));
-    set('feat-lines-desc', t('feat.lines.desc', { n: ops.length, ops: list(shown) }));
+    const shown = names.length > 6 ? [...names.slice(0, 5), window.TransitUtils.t('feat.lines.more', { n: names.length - 5 })] : names;
+    set('feat-lines-title', window.TransitUtils.t('feat.lines.title', { n: this.catalogLineTotal(ops) }));
+    set('feat-lines-desc', window.TransitUtils.t('feat.lines.desc', { n: ops.length, ops: list(shown) }));
     const of = kind => ops.filter(o => (o.realtime || (o.id === 'mataro' ? 'gps' : '')) === kind).map(short);
     const parts = [];
     for (const kind of ['gps', 'positions', 'estimated', 'predicted']) {
       const k = of(kind);
-      if (k.length) parts.push(t(`feat.rt.${kind}`, { ops: list(k) }));
+      if (k.length) parts.push(window.TransitUtils.t(`feat.rt.${kind}`, { ops: list(k) }));
     }
-    set('feat-rt-title', t('feat.rt.title'));
+    set('feat-rt-title', window.TransitUtils.t('feat.rt.title'));
     set('feat-rt-desc', parts.join('. ') + (parts.length ? '.' : ''));
     const ttOnly = of('timetable');
-    set('feat-tt-title', t('feat.tt.title'));
-    set('feat-tt-desc', t('feat.tt.desc') + (ttOnly.length ? ' ' + t('feat.tt.only', { ops: list(ttOnly) }) : ''));
-    set('feat-alerts-title', t('feat.alerts.title'));
-    set('feat-alerts-desc', t('feat.alerts.desc'));
+    set('feat-tt-title', window.TransitUtils.t('feat.tt.title'));
+    set('feat-tt-desc', window.TransitUtils.t('feat.tt.desc') + (ttOnly.length ? ' ' + window.TransitUtils.t('feat.tt.only', { ops: list(ttOnly) }) : ''));
+    set('feat-alerts-title', window.TransitUtils.t('feat.alerts.title'));
+    set('feat-alerts-desc', window.TransitUtils.t('feat.alerts.desc'));
   },
 
   applyCatalog() {
@@ -370,7 +367,6 @@
   },
 
   renderLandingOpLinePillsHtml(lineItems) {
-    const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : fb);
     const pill = i => {
       const on = i.value === this.landingFilter;
       return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-filter="${this.esc(i.value)}" title="${this.esc(i.line?.name || i.label)}">${this.esc(i.label)}</button>`;
@@ -380,7 +376,7 @@
       ? lineItems.filter(i => i.label.toLowerCase().includes(q) || String(i.line?.name || '').toLowerCase().includes(q))
       : lineItems;
     if (filtered.length === 0) {
-      return `<span class="landing-op-empty">${this.esc(t('filter.noMatchingLines', null, 'Cap línia trobada'))}</span>`;
+      return `<span class="landing-op-empty">${this.esc(window.TransitUtils.t('filter.noMatchingLines', null, 'Cap línia trobada'))}</span>`;
     }
     const COLLAPSE_MAX = 24;
     const expanded = Boolean(this.landingOpLinesExpanded) || Boolean(q) || filtered.length <= COLLAPSE_MAX;
@@ -393,8 +389,8 @@
     if (!q && filtered.length > COLLAPSE_MAX) {
       const remaining = filtered.length - shown.length;
       const label = expanded
-        ? t('filter.showFewerLines', null, 'Mostra menys')
-        : t('filter.showAllLines', { n: remaining }, `+${remaining} més`);
+        ? window.TransitUtils.t('filter.showFewerLines', null, 'Mostra menys')
+        : window.TransitUtils.t('filter.showAllLines', { n: remaining }, `+${remaining} més`);
       html += `<button type="button" class="pill landing-op-more-btn" data-op-lines-toggle="1">${this.esc(label)}</button>`;
     }
     return html;
@@ -488,17 +484,16 @@
       ? (activeEl.getAttribute?.('data-filter') !== null ? activeEl : activeEl.closest?.('[data-filter]'))
       : null;
     const prevFilterValue = activeFilterEl?.getAttribute?.('data-filter') ?? null;
-    const t = (k, v, fb) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : fb);
     const lines = this.pickerLines();
     const ops = this.catalogOperators().filter(o => lines.some(l => (l.agencyId || 'mataro') === o.id));
     const value = l => String(l.lineRef || l.id);
     const modeOf = l => l.mode || (l.agencyId === 'renfe_rodalies' || l.agencyId === 'fgc' ? 'rail' : 'bus');
-    const items = [{ value: 'all', label: t('filter.allLines', { n: lines.length }, `Totes les línies (${lines.length})`) }];
+    const items = [{ value: 'all', label: window.TransitUtils.t('filter.allLines', { n: lines.length }, `Totes les línies (${lines.length})`) }];
     const modeDefs = [
-      { id: 'rail', label: t('filter.modeRail', null, '🚆 Tren') },
-      { id: 'metro', label: t('filter.modeMetro', null, '🚇 Metro') },
-      { id: 'tram', label: t('filter.modeTram', null, '🚊 Tramvia') },
-      { id: 'bus', label: t('filter.modeBus', null, '🚌 Bus') }
+      { id: 'rail', label: window.TransitUtils.t('filter.modeRail', null, '🚆 Tren') },
+      { id: 'metro', label: window.TransitUtils.t('filter.modeMetro', null, '🚇 Metro') },
+      { id: 'tram', label: window.TransitUtils.t('filter.modeTram', null, '🚊 Tramvia') },
+      { id: 'bus', label: window.TransitUtils.t('filter.modeBus', null, '🚌 Bus') }
     ];
     for (const m of modeDefs) {
       if (lines.some(l => modeOf(l) === m.id)) {
@@ -535,7 +530,7 @@
     const subDock = lineItems.length
       ? `<div class="landing-op-subdock${this.landingOpLinesExpanded ? ' is-expanded' : ''}">` +
           (showSearch
-            ? `<div class="landing-op-subdock-bar"><input type="search" class="landing-op-filter-input" data-op-line-filter="1" value="${this.esc(this.landingOpLineQuery || '')}" placeholder="${this.esc(t('filter.searchLines', { n: lineItems.length }, `Filtrar línies (${lineItems.length})…`))}" aria-label="${this.esc(t('filter.searchLines', { n: lineItems.length }, `Filtrar línies (${lineItems.length})…`))}"></div>`
+            ? `<div class="landing-op-subdock-bar"><input type="search" class="landing-op-filter-input" data-op-line-filter="1" value="${this.esc(this.landingOpLineQuery || '')}" placeholder="${this.esc(window.TransitUtils.t('filter.searchLines', { n: lineItems.length }, `Filtrar línies (${lineItems.length})…`))}" aria-label="${this.esc(window.TransitUtils.t('filter.searchLines', { n: lineItems.length }, `Filtrar línies (${lineItems.length})…`))}"></div>`
             : '') +
           `<div class="landing-op-subdock-pills">${this.renderLandingOpLinePillsHtml(lineItems)}</div>` +
         '</div>'
@@ -543,8 +538,8 @@
     const opRowExpanded = Boolean(this.landingOpRowExpanded);
     const hasRowToggle = items.length > 6;
     const expandLabel = opRowExpanded
-      ? t('filter.lessOperators', null, 'Mostra menys operadors')
-      : t('filter.moreOperators', null, 'Mostra tots els operadors');
+      ? window.TransitUtils.t('filter.lessOperators', null, 'Mostra menys operadors')
+      : window.TransitUtils.t('filter.moreOperators', null, 'Mostra tots els operadors');
     const rowToggleHtml = hasRowToggle
       ? `<button type="button" class="pill landing-op-row-toggle" data-op-row-toggle="1" aria-expanded="${opRowExpanded}" aria-label="${this.esc(expandLabel)}" title="${this.esc(expandLabel)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>`
       : '';
@@ -617,8 +612,7 @@
     if (!dock) return;
     const lines = this.pickerLines();
     const ops = this.catalogOperators().filter(o => lines.some(l => (l.agencyId || 'mataro') === o.id));
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const items = [{ value: 'all', label: t('picker.allLines') }];
+    const items = [{ value: 'all', label: window.TransitUtils.t('picker.allLines') }];
     if (ops.length > 1) ops.forEach(o => items.push({ value: `op:${o.id}`, label: o.name }));
     else lines.forEach(l => items.push({ value: String(l.id), label: l.code || String(l.id) }));
     if (!items.some(i => i.value === (this.linePickerFilter || 'all'))) this.linePickerFilter = 'all';
@@ -630,7 +624,6 @@
   },
 
   renderLandingLines() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
 
     const container = document.getElementById('landing-lines-container');
     if (!container) return;
@@ -664,8 +657,8 @@
     if (linesToRender.length === 0 && stopsToRender.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
-          <div class="empty-state-title">${this.esc(t('landing.noResults'))}</div>
-          <div class="empty-state-text">${this.esc(t('landing.noResultsHint', { q: this.landingSearch }))}</div>
+          <div class="empty-state-title">${this.esc(window.TransitUtils.t('landing.noResults'))}</div>
+          <div class="empty-state-text">${this.esc(window.TransitUtils.t('landing.noResultsHint', { q: this.landingSearch }))}</div>
         </div>
       `;
       return;
@@ -679,23 +672,23 @@
       const limit = collapsed ? GROUP_PREVIEW : (groupLimits.get(groupId) || GROUP_BATCH_SIZE);
       const shown = lines.length > limit ? lines.slice(0, limit) : lines;
       const remaining = lines.length - shown.length;
-      const expandLabel = collapsed && lines.length <= GROUP_BATCH_SIZE ? t('landing.showAllLines', { n: lines.length }) : t('landing.showMoreLines', { n: remaining });
+      const expandLabel = collapsed && lines.length <= GROUP_BATCH_SIZE ? window.TransitUtils.t('landing.showAllLines', { n: lines.length }) : window.TransitUtils.t('landing.showMoreLines', { n: remaining });
       html += `
         <div class="landing-group-section">
           <div class="landing-group-header">
             <h2>${this.esc(op.name)}</h2>
-            <span class="landing-group-badge">${this.esc(t(lines.length === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: lines.length }))}</span>
+            <span class="landing-group-badge">${this.esc(window.TransitUtils.t(lines.length === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: lines.length }))}</span>
           </div>
           <div class="landing-lines-grid">
             ${shown.map(l => {
               // Train lines open by their lineRef ("renfe_rodalies:R1"), as in the line picker.
               const openId = l.lineRef || l.id;
               const isFav = this.isFavoriteLine(openId);
-              const favTitle = t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
-              const dirCount = l.lineRef ? (l.mode || t('common.train')) : (l.directions ? t('common.directions', { n: l.directions.length }) : t('common.inService'));
+              const favTitle = window.TransitUtils.t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
+              const dirCount = l.lineRef ? (l.mode || window.TransitUtils.t('common.train')) : (l.directions ? window.TransitUtils.t('common.directions', { n: l.directions.length }) : window.TransitUtils.t('common.inService'));
               return `
                 <div class="landing-line-card" data-line-id="${this.esc(openId)}">
-                  <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(t('landing.followLine', { code: l.code }))}">
+                  <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(window.TransitUtils.t('landing.followLine', { code: l.code }))}">
                     <span class="landing-line-badge"${this.lineAttr(l)}>${this.esc(l.code)}</span>
                     <span class="landing-line-info">
                       <span class="landing-line-title">${this.esc(lineName(l))}</span>
@@ -723,18 +716,18 @@
       html += `
         <div class="landing-group-section">
           <div class="landing-group-header">
-            <h2>${this.esc(t('landing.stopsFound'))}</h2>
-            <span class="landing-group-badge">${this.esc(t(stopsToRender.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: stopsToRender.length }))}</span>
+            <h2>${this.esc(window.TransitUtils.t('landing.stopsFound'))}</h2>
+            <span class="landing-group-badge">${this.esc(window.TransitUtils.t(stopsToRender.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: stopsToRender.length }))}</span>
           </div>
           <div class="landing-lines-grid">
             ${stopsToRender.map(s => {
               return `
-                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(s.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(s.lon))}" title="${this.esc(t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
+                <button type="button" class="landing-line-card landing-stop-card" data-stop-id="${this.esc(s.stopId || s.code)}" data-stop-name="${this.esc(s.stopName || s.name)}" data-line-id="${this.esc(s.lineId || '1')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(s.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(s.lon))}" title="${this.esc(window.TransitUtils.t('landing.seeArrivals', { stop: s.stopName || s.name }))}">
                   <span class="landing-line-badge"${this.lineAttr(this.catalogLine(s.lineId || s.lineCode))}>${this.esc(s.lineCode || 'Bus')}</span>
                   <span class="landing-line-info">
                     <span class="landing-line-title">${this.esc(s.stopName || s.name)}</span>
                     <span class="landing-line-operator">
-                      <span>${this.esc(s.zone || 'Mataró Urbà')}${s.code && !s.isTrain ? ` • ${this.esc(t('landing.codeLabel', { code: s.code }))}` : ''}</span>
+                      <span>${this.esc(s.zone || 'Mataró Urbà')}${s.code && !s.isTrain ? ` • ${this.esc(window.TransitUtils.t('landing.codeLabel', { code: s.code }))}` : ''}</span>
                       ${s.directionText ? `<span>• ${this.esc(s.directionText)}</span>` : ''}
                     </span>
                   </span>
@@ -757,13 +750,12 @@
     const groups = precomputed?.groups || this.linesByOperator(lines);
     const ops = groups.map(g => g.op);
     if (ops.length <= 1) return;
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-    set('line-picker-badge', t('picker.allNetworks'));
-    set('line-picker-title', t('picker.headerTitle'));
-    set('line-picker-subtitle', t('picker.headerSubtitle', { n: lines.length, m: ops.length, ops: ops.map(o => o.name).join(', ') }));
+    set('line-picker-badge', window.TransitUtils.t('picker.allNetworks'));
+    set('line-picker-title', window.TransitUtils.t('picker.headerTitle'));
+    set('line-picker-subtitle', window.TransitUtils.t('picker.headerSubtitle', { n: lines.length, m: ops.length, ops: ops.map(o => o.name).join(', ') }));
     const input = document.getElementById('line-picker-search-input');
-    if (input) input.placeholder = t('picker.headerSearch');
+    if (input) input.placeholder = window.TransitUtils.t('picker.headerSearch');
   },
 
   closeLinePicker() {
@@ -772,7 +764,6 @@
   },
 
   renderLinePicker(precomputed = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('line-picker-container');
     if (!container) return;
 
@@ -802,8 +793,8 @@
       if (linesToRender.length === 0) {
         container.innerHTML = `
           <div class="empty-state">
-            <div class="empty-state-title">${this.esc(t('picker.noLines'))}</div>
-            <div class="empty-state-text">${this.esc(t('picker.noLinesHint'))}</div>
+            <div class="empty-state-title">${this.esc(window.TransitUtils.t('picker.noLines'))}</div>
+            <div class="empty-state-text">${this.esc(window.TransitUtils.t('picker.noLinesHint'))}</div>
           </div>
         `;
         return;
@@ -815,8 +806,8 @@
     if (groups.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
-          <div class="empty-state-title">${this.esc(t('picker.noLines'))}</div>
-          <div class="empty-state-text">${this.esc(t('picker.noLinesHint'))}</div>
+          <div class="empty-state-title">${this.esc(window.TransitUtils.t('picker.noLines'))}</div>
+          <div class="empty-state-text">${this.esc(window.TransitUtils.t('picker.noLinesHint'))}</div>
         </div>
       `;
       return;
@@ -845,7 +836,7 @@
                     <span class="line-card-sub">
                       <span>${this.esc(l.agency || op.name)}</span>
                       <span>•</span>
-                      <span>${this.esc(String(l.mode || '').toLowerCase() === 'rail' ? t('common.train') : (l.directions ? t('common.directions', { n: l.directions.length }) : (l.mode || t('common.inService'))))}</span>
+                      <span>${this.esc(String(l.mode || '').toLowerCase() === 'rail' ? window.TransitUtils.t('common.train') : (l.directions ? window.TransitUtils.t('common.directions', { n: l.directions.length }) : (l.mode || window.TransitUtils.t('common.inService'))))}</span>
                     </span>
                   </span>
                 </span>
@@ -854,7 +845,7 @@
             `;
           }).join('')}
         </div>
-        ${collapsed ? `<button type="button" class="btn btn-secondary btn-sm btn-expand-picker-group" data-group-id="${this.esc(groupId)}">${this.esc(t('landing.showAllLines', { n: lines.length }))}</button>` : ''}
+        ${collapsed ? `<button type="button" class="btn btn-secondary btn-sm btn-expand-picker-group" data-group-id="${this.esc(groupId)}">${this.esc(window.TransitUtils.t('landing.showAllLines', { n: lines.length }))}</button>` : ''}
       </div>
     `;
     }).join('');

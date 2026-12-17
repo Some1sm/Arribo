@@ -133,14 +133,13 @@
   },
 
   renderSingleSchematicTrack({ stops, dirName, dirId, lineColor, lineCode, activeVehicles, currentTargetId, isHubStop, isBoth, dirIndex, stopCoords, precomputedMatches, placementOut }) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     if (!stops || stops.length === 0) {
       return `
         <div class="schematic-dir-section" id="schematic-group-${dirId}">
           <div class="stops-dir-header" style="border-left-color:${this.esc(lineColor)};">
             <strong class="stops-dir-name">${this.esc(dirName)}</strong>
           </div>
-          <div style="text-align:center; padding:1.5rem; color:var(--text-muted); font-size:0.8rem;">${this.esc(t('timeline.noStopsDir'))}</div>
+          <div style="text-align:center; padding:1.5rem; color:var(--text-muted); font-size:0.8rem;">${this.esc(window.TransitUtils.t('timeline.noStopsDir'))}</div>
         </div>
       `;
     }
@@ -155,7 +154,7 @@
 
     const dirIcon = dirIndex === 0 ? '➔' : (dirIndex === 1 ? '⬅' : '⇄');
     const escapedDirId = this.esc(dirId);
-    const activeCountHtml = this._renderSchematicActiveCountHtml(activeVehicles.length, t);
+    const activeCountHtml = this._renderSchematicActiveCountHtml(activeVehicles.length, window.TransitUtils.t);
     if (placementOut) {
       placementOut.activeCountHtml = activeCountHtml;
     }
@@ -167,13 +166,13 @@
             <div class="stops-dir-header-title-row">
               <span class="stops-dir-icon">${dirIcon}</span>
               <strong class="stops-dir-name">${this.esc(dirName)}</strong>
-              <span class="stops-dir-count-pill">${this.esc(t('stops.count', { n: stops.length }))}</span>
+              <span class="stops-dir-count-pill">${this.esc(window.TransitUtils.t('stops.count', { n: stops.length }))}</span>
               <span class="schematic-bus-active-count" data-dir-id="${escapedDirId}">${activeCountHtml}</span>
             </div>
           </div>
           ${isBoth ? `
-            <button type="button" class="btn-select-dir-view" data-dir-id="${dirId}" title="${this.esc(t('timeline.filterDirTitle'))}">
-              <span>${this.esc(t('timeline.filterDir'))}</span>
+            <button type="button" class="btn-select-dir-view" data-dir-id="${dirId}" title="${this.esc(window.TransitUtils.t('timeline.filterDirTitle'))}">
+              <span>${this.esc(window.TransitUtils.t('timeline.filterDir'))}</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
           ` : ''}
@@ -195,10 +194,10 @@
       const dockedBuses = dockedBusesByStop.get(idx) || [];
       const transitBuses = transitBusesBySegment.get(idx) || [];
       const dockedHtml = dockedBuses.length > 0
-        ? dockedBuses.map(b => this._renderSchematicBusChip(b, 'docked', t)).join('')
+        ? dockedBuses.map(b => this._renderSchematicBusChip(b, 'docked', window.TransitUtils.t)).join('')
         : '';
       const transitHtml = transitBuses.length > 0
-        ? transitBuses.map(b => this._renderSchematicBusChip(b, 'in-transit', t)).join('')
+        ? transitBuses.map(b => this._renderSchematicBusChip(b, 'in-transit', window.TransitUtils.t)).join('')
         : '';
       if (placementOut) {
         if (dockedHtml) placementOut.lastDockedHtml.set(idx, dockedHtml);
@@ -218,8 +217,8 @@
               <button type="button" class="schematic-station-btn" data-stop-id="${this.esc(sId)}" data-stop-name="${this.esc(s.name)}" data-dir-id="${dirId}">
                 <span class="schematic-stop-name-row">
                   <span class="schematic-stop-name ${isCancelled ? 'is-cancelled' : ''}">${this.esc(s.name)}</span>
-                  ${isTarget ? `<span class="schematic-target-badge">⭐ ${this.esc(t('stop.selected'))}</span>` : ''}
-                  ${isCancelled ? `<span class="schematic-cancelled-badge">${this.esc(t(s.divertedBy ? 'timeline.divertedBadge' : 'timeline.cancelledBadge'))}</span>` : ''}
+                  ${isTarget ? `<span class="schematic-target-badge">⭐ ${this.esc(window.TransitUtils.t('stop.selected'))}</span>` : ''}
+                  ${isCancelled ? `<span class="schematic-cancelled-badge">${this.esc(window.TransitUtils.t(s.divertedBy ? 'timeline.divertedBadge' : 'timeline.cancelledBadge'))}</span>` : ''}
                 </span>
 
                 ${hub ? `
@@ -508,7 +507,6 @@
   },
 
   renderSchematicThermometer(lineDataOrStops, lineKey) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     const container = document.getElementById('stops-schematic-scroll');
     if (!container) return;
 
@@ -526,23 +524,14 @@
       const code = String(s.code || s.id || '');
       if (name.includes('rodalies') || code === '1016' || code === '1015') return { type: 'train', icon: '🚆', label: 'Rodalies Renfe R1/RG1' };
       if (name.includes('hospital') || code === '1001') return { type: 'hospital', icon: '🏥', label: 'Hospital de Mataró' };
-      if (name.includes('tereses') || code === '1060') return { type: 'hub', icon: '🏛️', label: t('timeline.hubCentre') };
+      if (name.includes('tereses') || code === '1060') return { type: 'hub', icon: '🏛️', label: window.TransitUtils.t('timeline.hubCentre') };
       if (name.includes('mataró parc') || name.includes('mataro parc')) return { type: 'mall', icon: '🛍️', label: 'Mataró Parc Comercial' };
-      if (name.includes('estació d\'autobusos') || name.includes('estacio d\'autobusos')) return { type: 'bus', icon: '🚌', label: t('timeline.hubBusStation') };
+      if (name.includes('estació d\'autobusos') || name.includes('estacio d\'autobusos')) return { type: 'bus', icon: '🚌', label: window.TransitUtils.t('timeline.hubBusStation') };
       return null;
     };
 
     // Check if both directions are present
-    const allDirs = (isBoth && lineData) ? (
-      (lineData.allDirections && lineData.allDirections.length > 1)
-        ? lineData.allDirections
-        : (lineData.secondaryStops && lineData.secondaryStops.length > 0
-            ? [
-                { dirId: '0', name: lineData.directionName || t('timeline.dir1'), stops: lineData.stops || [] },
-                { dirId: '1', name: t('timeline.dir2'), stops: lineData.secondaryStops || [] }
-              ]
-            : null)
-    ) : null;
+    const allDirs = window.TransitUtils.resolveDirection(lineData, this.activeDirection, { primaryDirId: '0', secondaryDirId: '1' });
 
     const isBothDirs = Boolean(isBoth && allDirs && allDirs.length > 1);
     const singleStops = isBothDirs ? [] : (Array.isArray(lineDataOrStops) ? lineDataOrStops : (lineData?.stops || this.allStops || []));
@@ -577,7 +566,7 @@
       const patchState = container._schematicState;
       if (
         this._isSchematicPatchStateValid(container, patchState) &&
-        this._patchSchematicVehiclesInPlace(container, patchState, allActiveVehicles, t)
+        this._patchSchematicVehiclesInPlace(container, patchState, allActiveVehicles, window.TransitUtils.t)
       ) {
         container._lastSchematicVehiclesFp = vehiclesFp;
         container._lastSchematicFp = schematicFp;
@@ -610,7 +599,7 @@
 
       const { busesByDir, precomputedMatches } = this._assignSchematicVehiclesToDirs(dirDescs, allActiveVehicles);
       const totalStops = allDirs.reduce((acc, d) => acc + (d.stops?.length || 0), 0);
-      const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t);
+      const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, window.TransitUtils.t);
 
       let html = `
         <div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">
@@ -618,22 +607,22 @@
             lineColor,
             lineData,
             lineKey,
-            titleText: t('timeline.bothSummary', { dirs: allDirs.length, stops: totalStops }),
+            titleText: window.TransitUtils.t('timeline.bothSummary', { dirs: allDirs.length, stops: totalStops }),
             activeCount: allActiveVehicles.length,
-            t
+            t: window.TransitUtils.t
           })}
 
           <!-- Direction Jump Navigator Bar for Schematic -->
           <div class="stops-directions-nav" style="margin-bottom:0.85rem;">
-            <span class="stops-nav-label">${this.esc(t('timeline.goTo'))}</span>
+            <span class="stops-nav-label">${this.esc(window.TransitUtils.t('timeline.goTo'))}</span>
             <div class="stops-nav-buttons">
               ${allDirs.map((d, idx) => {
                 const dirId = dirDescs[idx].dirId;
                 const dirIcon = idx === 0 ? '➔' : '⬅';
                 return `
-                  <button type="button" class="btn-dir-jump" data-dir-target="schematic-group-${dirId}" title="${this.esc(t('timeline.jumpTitle', { name: d.name }))}">
+                  <button type="button" class="btn-dir-jump" data-dir-target="schematic-group-${dirId}" title="${this.esc(window.TransitUtils.t('timeline.jumpTitle', { name: d.name }))}">
                     <span>${dirIcon} ${this.esc(d.name)}</span>
-                    <span class="btn-dir-jump-badge">${this.esc(t('stops.count', { n: (d.stops || []).length }))}</span>
+                    <span class="btn-dir-jump-badge">${this.esc(window.TransitUtils.t('stops.count', { n: (d.stops || []).length }))}</span>
                   </button>
                 `;
               }).join('')}
@@ -683,11 +672,11 @@
     // Single direction fallback
     const stops = singleStops;
     if (!stops || stops.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(t('timeline.noStops'))}</div>`;
+      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(window.TransitUtils.t('timeline.noStops'))}</div>`;
       return;
     }
 
-    const dirName = lineData?.directionName || t('timeline.routeFallback');
+    const dirName = lineData?.directionName || window.TransitUtils.t('timeline.routeFallback');
     const dirId = String(lineData?.direction !== undefined ? lineData.direction : (this.activeDirection || '1'));
     const singleDesc = {
       dirId,
@@ -700,7 +689,7 @@
       lastDockedHtml: new Map(),
       lastSegmentHtml: new Map()
     };
-    const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t);
+    const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, window.TransitUtils.t);
     const placementOut = {
       activeCountHtml: '',
       lastDockedHtml: singleDesc.lastDockedHtml,
@@ -715,7 +704,7 @@
           lineKey,
           titleText: dirName,
           activeCount: allActiveVehicles.length,
-          t
+          t: window.TransitUtils.t
         })}
     `;
 

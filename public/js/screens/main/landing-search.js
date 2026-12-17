@@ -8,7 +8,6 @@
     const filterDock = document.getElementById('landing-filter-tabs');
     // Language change (public/js/i18n/i18n.js): redraw the texts built from the catalog.
     document.addEventListener('arribo:lang', () => {
-      const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
       this.updateThemeButton();
       this.updateHeaderFavoritesBadge?.();
       this.renderLandingFavoriteLines?.();
@@ -36,7 +35,7 @@
       if (!this.activeLineId) {
         const chipCount = document.getElementById('incidents-count-text');
         if (chipCount && !/\d/.test(chipCount.textContent || '')) {
-          chipCount.textContent = t('banner.notices');
+          chipCount.textContent = window.TransitUtils.t('banner.notices');
         }
       }
       const disruptionsModal = document.getElementById('disruptions-modal-backdrop');
@@ -578,14 +577,13 @@
   },
 
   renderSearchResults(results, dropdown, input, combobox = null) {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
     let itemsToRender = results;
     if (!this.showTrainsInUI) {
       itemsToRender = results.filter(r => !(r.isTrain || r.mode === 'rail'));
     }
 
     if (itemsToRender.length === 0) {
-      const emptyMsg = t('app.searchNoResults');
+      const emptyMsg = window.TransitUtils.t('app.searchNoResults');
       dropdown.innerHTML = `<div class="search-results-empty">${this.esc(emptyMsg)}</div>`;
       if (combobox) combobox.open({ announce: true, emptyMessage: emptyMsg });
       else {
@@ -608,10 +606,10 @@
             <span class="search-result-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(r.lineCode)}</span>
             <div class="search-result-info">
               <div class="search-result-name">${this.esc(r.lineName)}</div>
-              <div class="search-result-zone">${this.esc(r.zone || r.agency || t('app.searchLineFallback'))}</div>
+              <div class="search-result-zone">${this.esc(r.zone || r.agency || window.TransitUtils.t('app.searchLineFallback'))}</div>
             </div>
           </div>
-          <span class="search-result-action">${this.esc(t('app.searchSwitch'))}</span>
+          <span class="search-result-action">${this.esc(window.TransitUtils.t('app.searchSwitch'))}</span>
         </div>
       `;
     };
@@ -633,21 +631,21 @@
             <span class="search-result-stop-icon" aria-hidden="true">${stopPinSvg}</span>
             <div class="search-result-info">
               <div class="search-result-name">${this.esc(r.stopName)}</div>
-              <div class="search-result-zone">${miniBadge}${this.esc(zoneText)}${r.code && !r.isTrain ? ` • ${this.esc(t('app.searchCode', { code: r.code }))}` : ''}</div>
+              <div class="search-result-zone">${miniBadge}${this.esc(zoneText)}${r.code && !r.isTrain ? ` • ${this.esc(window.TransitUtils.t('app.searchCode', { code: r.code }))}` : ''}</div>
             </div>
           </div>
-          <span class="search-result-action">${this.esc(t('app.searchView'))}</span>
+          <span class="search-result-action">${this.esc(window.TransitUtils.t('app.searchView'))}</span>
         </div>
       `;
     };
 
     const parts = [];
     if (lines.length > 0) {
-      parts.push(`<div class="search-results-section" role="presentation">${this.esc(t('app.searchSectionLines'))} (${lines.length})</div>`);
+      parts.push(`<div class="search-results-section" role="presentation">${this.esc(window.TransitUtils.t('app.searchSectionLines'))} (${lines.length})</div>`);
       parts.push(...lines.map(renderLineItem));
     }
     if (stops.length > 0) {
-      parts.push(`<div class="search-results-section" role="presentation">${this.esc(t('app.searchSectionStops'))} (${stops.length})</div>`);
+      parts.push(`<div class="search-results-section" role="presentation">${this.esc(window.TransitUtils.t('app.searchSectionStops'))} (${stops.length})</div>`);
       parts.push(...stops.map(renderStopItem));
     }
     dropdown.innerHTML = parts.join('');

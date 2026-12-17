@@ -472,6 +472,7 @@ function loadNetworkMapSandbox(opts = {}) {
     window: null,
     TransitUtils: {
       prefersReducedMotion() { return reduceMotion; },
+      t(k, v, fb) { return sandbox.ArriboI18n ? sandbox.ArriboI18n.t(k, v) : (fb ?? k); },
       esc(v) {
         return String(v ?? '')
           .replace(/&/g, '&amp;')
