@@ -366,34 +366,53 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 		return nil, time.Time{}, false
 	}
 	for {
-		tmbBusCache.mu.Lock()
-		if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
-			arr, at := e.arrivals, e.at
-			tmbBusCache.mu.Unlock()
-			return arr, at, true
-		}
-		if until, neg := tmbBusCache.negUntil[stopCode]; neg && now.Before(until) {
-			tmbBusCache.mu.Unlock()
+		var hitArr []tmbArrival
+		var hitAt time.Time
+		var waitCh chan struct{}
+		var ownCh chan struct{}
+		var status int // 1=hit, 2=neg, 3=busy, 4=own
+		func() {
+			tmbBusCache.mu.Lock()
+			defer tmbBusCache.mu.Unlock()
+			if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
+				hitArr, hitAt, status = e.arrivals, e.at, 1
+				return
+			}
+			if until, neg := tmbBusCache.negUntil[stopCode]; neg && now.Before(until) {
+				status = 2
+				return
+			}
+			if ch, busy := tmbBusCache.inflight[stopCode]; busy {
+				waitCh, status = ch, 3
+				return
+			}
+			ownCh = make(chan struct{})
+			tmbBusCache.inflight[stopCode] = ownCh
+			status = 4
+		}()
+		switch status {
+		case 1:
+			return hitArr, hitAt, true
+		case 2:
 			return nil, time.Time{}, false
-		}
-		if ch, busy := tmbBusCache.inflight[stopCode]; busy {
-			tmbBusCache.mu.Unlock()
+		case 3:
 			select {
-			case <-ch:
+			case <-waitCh:
 				continue
 			case <-ctx.Done():
 				return nil, time.Time{}, false
 			}
+		case 4:
+			ch := ownCh
+			defer func() {
+				func() {
+					tmbBusCache.mu.Lock()
+					defer tmbBusCache.mu.Unlock()
+					delete(tmbBusCache.inflight, stopCode)
+				}()
+				close(ch)
+			}()
 		}
-		ch := make(chan struct{})
-		tmbBusCache.inflight[stopCode] = ch
-		tmbBusCache.mu.Unlock()
-		defer func() {
-			tmbBusCache.mu.Lock()
-			delete(tmbBusCache.inflight, stopCode)
-			tmbBusCache.mu.Unlock()
-			close(ch)
-		}()
 		break
 	}
 
@@ -401,46 +420,52 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 	b, err := rtFetch(ctx, u)
 	if err != nil {
 		logTmbErr("bus stop "+stopCode, err)
-		tmbBusCache.mu.Lock()
-		tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
-		tmbBusCache.mu.Unlock()
+		func() {
+			tmbBusCache.mu.Lock()
+			defer tmbBusCache.mu.Unlock()
+			tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
+		}()
 		return nil, time.Time{}, false
 	}
 	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
 	arr, _, err := parseTmbBusStop(b, skipAmb)
 	if err != nil {
 		logTmbErr("bus parse "+stopCode, err)
-		tmbBusCache.mu.Lock()
-		tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
-		tmbBusCache.mu.Unlock()
+		func() {
+			tmbBusCache.mu.Lock()
+			defer tmbBusCache.mu.Unlock()
+			tmbBusCache.negUntil[stopCode] = now.Add(tmbBusNegTTL)
+		}()
 		return nil, time.Time{}, false
 	}
-	tmbBusCache.mu.Lock()
-	delete(tmbBusCache.negUntil, stopCode)
-	if len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
-		// Evict expired entries first, then the oldest.
-		for k, v := range tmbBusCache.entries {
-			if now.Sub(v.at) > tmbBusCacheTTL {
-				delete(tmbBusCache.entries, k)
-			}
-		}
-		for len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
-			var oldestKey string
-			var oldestAt time.Time
-			first := true
+	func() {
+		tmbBusCache.mu.Lock()
+		defer tmbBusCache.mu.Unlock()
+		delete(tmbBusCache.negUntil, stopCode)
+		if len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
+			// Evict expired entries first, then the oldest.
 			for k, v := range tmbBusCache.entries {
-				if first || v.at.Before(oldestAt) {
-					oldestKey, oldestAt, first = k, v.at, false
+				if now.Sub(v.at) > tmbBusCacheTTL {
+					delete(tmbBusCache.entries, k)
 				}
 			}
-			if first {
-				break
+			for len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
+				var oldestKey string
+				var oldestAt time.Time
+				first := true
+				for k, v := range tmbBusCache.entries {
+					if first || v.at.Before(oldestAt) {
+						oldestKey, oldestAt, first = k, v.at, false
+					}
+				}
+				if first {
+					break
+				}
+				delete(tmbBusCache.entries, oldestKey)
 			}
-			delete(tmbBusCache.entries, oldestKey)
 		}
-	}
-	tmbBusCache.entries[stopCode] = tmbBusCacheEntry{at: now, arrivals: arr}
-	tmbBusCache.mu.Unlock()
+		tmbBusCache.entries[stopCode] = tmbBusCacheEntry{at: now, arrivals: arr}
+	}()
 	return arr, now, true
 }
 
@@ -960,13 +985,16 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 		return []any{}
 	}
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	tmbBusLineCache.mu.Lock()
-	if e, hit := tmbBusLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
-		out := append([]any(nil), e.buses...)
-		tmbBusLineCache.mu.Unlock()
+	if out, hit := func() ([]any, bool) {
+		tmbBusLineCache.mu.Lock()
+		defer tmbBusLineCache.mu.Unlock()
+		if e, ok := tmbBusLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= tmbBusCacheTTL {
+			return append([]any(nil), e.buses...), true
+		}
+		return nil, false
+	}(); hit {
 		return out
 	}
-	tmbBusLineCache.mu.Unlock()
 
 	var route rtRoute
 	for _, r := range op.Lines {
@@ -1007,38 +1035,42 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 		wg.Add(1)
 		go func(stopCode string) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
-			arr, _, ok := fetchTmbBusStop(ctx, stopCode, now)
-			if !ok || len(arr) == 0 {
-				return
-			}
-			smu.Lock()
-			samples[stopCode] = arr
-			smu.Unlock()
+			recoverRun("TMB:busLineBuses", func() {
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				arr, _, ok := fetchTmbBusStop(ctx, stopCode, now)
+				if !ok || len(arr) == 0 {
+					return
+				}
+				smu.Lock()
+				defer smu.Unlock()
+				samples[stopCode] = arr
+			})
 		}(sc)
 	}
 	wg.Wait()
 
 	buses := tmbEstimateLineBusesFromSamples(route, prof, direction, samples, now)
 
-	tmbBusLineCache.mu.Lock()
-	if len(tmbBusLineCache.entries) >= tmbBusLineCacheMax {
-		for k, v := range tmbBusLineCache.entries {
-			if now.Sub(v.at) > tmbBusCacheTTL {
-				delete(tmbBusLineCache.entries, k)
+	func() {
+		tmbBusLineCache.mu.Lock()
+		defer tmbBusLineCache.mu.Unlock()
+		if len(tmbBusLineCache.entries) >= tmbBusLineCacheMax {
+			for k, v := range tmbBusLineCache.entries {
+				if now.Sub(v.at) > tmbBusCacheTTL {
+					delete(tmbBusLineCache.entries, k)
+				}
+			}
+			if len(tmbBusLineCache.entries) >= tmbBusLineCacheMax {
+				tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
 			}
 		}
-		if len(tmbBusLineCache.entries) >= tmbBusLineCacheMax {
-			tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
-		}
-	}
-	tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
-	tmbBusLineCache.mu.Unlock()
+		tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+	}()
 
 	return buses
 }

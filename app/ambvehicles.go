@@ -37,13 +37,14 @@ import (
 
 const (
 	ambVehURL       = "https://api.ambmobilitat.cat/v2/bus/vehicles"
-	ambVehGap       = 20 * time.Second
 	ambVehMaxAge    = 90 * time.Second // live GPS cutoff: older than this switches to dead-reckoning estimate
 	ambVehCarryMax  = 10 * time.Minute // keep extrapolating from last live GPS up to this long between pings
 	ambVehSaveGap   = 40 * time.Second // throttle disk snapshots of tracked buses
 	ambDedupKm      = 6.0              // suppress Moventis stop-prediction estimate within this haversine radius of an AMB bus
 	ambDedupAheadKm = 8.5              // suppress Moventis stop-prediction estimate up to this far ahead along-route of an AMB bus
 )
+
+var ambVehGap = 20 * time.Second
 
 // ambVeh is one bus of a followed line, from /bus/vehicles.
 type ambVeh struct {
@@ -143,7 +144,12 @@ func (p *ambVehPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	const ambMaxBackoff = 5 * time.Minute
 	backoffKey := "amb_veh:" + upstreamHostKey(ambVehURL)
 	for {
-		err := p.poll(ctx)
+		var err error
+		if recoverRun("AMB-GPS", func() {
+			err = p.poll(ctx)
+		}) {
+			err = errRecoveredPanic
+		}
 		delay := ambVehGap
 		if err == nil {
 			upstreamGuard.recordSuccess(backoffKey)
@@ -167,10 +173,13 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 	body, err := p.fetch(ctx)
 	if err != nil {
 		msg := movErrText(err)
-		p.mu.Lock()
-		changed := p.lastErr != msg
-		p.lastErr = msg
-		p.mu.Unlock()
+		var changed bool
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			changed = p.lastErr != msg
+			p.lastErr = msg
+		}()
 		if changed && ctx.Err() == nil {
 			log.Printf("[AMB-GPS] poll failed: %s", msg)
 		}
@@ -178,10 +187,13 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 	}
 	v, err := parseJSON(body)
 	if err != nil {
-		p.mu.Lock()
-		changed := p.lastErr != "bad JSON"
-		p.lastErr = "bad JSON"
-		p.mu.Unlock()
+		var changed bool
+		func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			changed = p.lastErr != "bad JSON"
+			p.lastErr = "bad JSON"
+		}()
 		if changed {
 			log.Printf("[AMB-GPS] poll failed: bad JSON")
 		}
@@ -231,12 +243,15 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 			bg.observeGPS(ag, v.VehID, code, dirStr, stopName, v.Lat, v.Lon, obsMs)
 		}
 	}
-	p.mu.Lock()
-	recovered := p.lastErr != ""
-	p.lastOK = now
-	p.lastErr = ""
-	p.count = len(fresh)
-	p.mu.Unlock()
+	var recovered bool
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		recovered = p.lastErr != ""
+		p.lastOK = now
+		p.lastErr = ""
+		p.count = len(fresh)
+	}()
 	if recovered {
 		log.Printf("[AMB-GPS] recovered (%d vehicles)", len(fresh))
 	}
@@ -353,26 +368,28 @@ func (p *ambVehPoller) loadTracked(now time.Time) int {
 	if err := json.Unmarshal(b, &f); err != nil || len(f.Tracked) == 0 {
 		return 0
 	}
-	p.mu.Lock()
-	if p.tracked == nil {
-		p.tracked = map[string]*ambTrackedVeh{}
-	}
 	byLine := map[string][]ambVeh{}
 	restored := 0
-	for tk, tv := range f.Tracked {
-		if tv == nil || tv.Veh.Line == "" || tv.Veh.ObservedAt.IsZero() {
-			continue
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.tracked == nil {
+			p.tracked = map[string]*ambTrackedVeh{}
 		}
-		age := now.Sub(tv.Veh.ObservedAt)
-		if age < 0 || age > ambVehCarryMax {
-			continue
+		for tk, tv := range f.Tracked {
+			if tv == nil || tv.Veh.Line == "" || tv.Veh.ObservedAt.IsZero() {
+				continue
+			}
+			age := now.Sub(tv.Veh.ObservedAt)
+			if age < 0 || age > ambVehCarryMax {
+				continue
+			}
+			p.tracked[tk] = tv
+			k := ambNormLine(tv.Veh.Line)
+			byLine[k] = append(byLine[k], tv.Veh)
+			restored++
 		}
-		p.tracked[tk] = tv
-		k := ambNormLine(tv.Veh.Line)
-		byLine[k] = append(byLine[k], tv.Veh)
-		restored++
-	}
-	p.mu.Unlock()
+	}()
 	if restored > 0 {
 		p.snap.Store(&ambVehSnapshot{At: now, ByLine: byLine})
 	}
@@ -384,34 +401,41 @@ func (p *ambVehPoller) saveTracked(now time.Time, force bool) {
 	if p == nil || p.cachePath == "" {
 		return
 	}
-	p.mu.Lock()
-	if !force && now.Sub(p.lastSave) < ambVehSaveGap {
-		p.mu.Unlock()
-		return
-	}
-	if !force && !p.dirty {
-		p.mu.Unlock()
-		return
-	}
-	cp := make(map[string]*ambTrackedVeh, len(p.tracked))
-	for tk, tv := range p.tracked {
-		if tv == nil || now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
-			continue
+	var cp map[string]*ambTrackedVeh
+	var prevSave time.Time
+	shouldSave := false
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !force && now.Sub(p.lastSave) < ambVehSaveGap {
+			return
 		}
-		dup := *tv
-		cp[tk] = &dup
+		if !force && !p.dirty {
+			return
+		}
+		cp = make(map[string]*ambTrackedVeh, len(p.tracked))
+		for tk, tv := range p.tracked {
+			if tv == nil || now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
+				continue
+			}
+			dup := *tv
+			cp[tk] = &dup
+		}
+		prevSave = p.lastSave
+		p.lastSave = now
+		p.dirty = false
+		shouldSave = true
+	}()
+	if !shouldSave {
+		return
 	}
-	prevSave := p.lastSave
-	p.lastSave = now
-	p.dirty = false
-	p.mu.Unlock()
 
 	restoreDirty := func(err error) {
 		log.Printf("[AMB] saveTracked failed: %v", err)
 		p.mu.Lock()
+		defer p.mu.Unlock()
 		p.dirty = true
 		p.lastSave = prevSave
-		p.mu.Unlock()
 	}
 	if err := os.MkdirAll(filepath.Dir(p.cachePath), 0o755); err != nil {
 		restoreDirty(err)

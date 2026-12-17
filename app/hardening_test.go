@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -576,4 +580,543 @@ func TestWorkerBridgeHeartbeatRecoversPanics(t *testing.T) {
 		s.mu.Lock()
 		s.mu.Unlock()
 	})
+}
+
+func makeJSONResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func TestRecoverRunCatchesAndLogsPanic(t *testing.T) {
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(origOut)
+
+	if recoverRun("TestComponent", func() {}) {
+		t.Fatal("recoverRun returned true for non-panicking callback")
+	}
+
+	if !recoverRun("TestComponent", func() { panic("injected test panic") }) {
+		t.Fatal("recoverRun returned false for panicking callback")
+	}
+
+	logged := buf.String()
+	if !strings.Contains(logged, "[TestComponent] Recovered panic: injected test panic") {
+		t.Fatalf("expected component label and panic message in log, got:\n%s", logged)
+	}
+	if !strings.Contains(logged, "TestRecoverRunCatchesAndLogsPanic") {
+		t.Fatalf("expected stack trace in log, got:\n%s", logged)
+	}
+}
+
+func TestRtPollerAndRefresherRecoverPanics(t *testing.T) {
+	t.Run("rtPoller", func(t *testing.T) {
+		origHTTP := rtHTTP
+		var vehCalls atomic.Int32
+		secondVeh := make(chan struct{})
+		rtHTTP = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if strings.Contains(req.URL.Path, "vehicles") {
+					n := vehCalls.Add(1)
+					if n == 1 {
+						panic("boom rt vehicles tick")
+					}
+					if n == 2 {
+						close(secondVeh)
+					}
+					return makeJSONResponse(http.StatusOK, ""), nil
+				}
+				return makeJSONResponse(http.StatusOK, ""), nil
+			}),
+		}
+		defer func() { rtHTTP = origHTTP }()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		p := &rtPoller{
+			src: rtSource{
+				AgencyID:     "test_rt_panic",
+				vehicleURL:   func(context.Context) (string, error) { return "http://rt-panic.invalid/vehicles", nil },
+				vehicleEvery: 15 * time.Millisecond,
+				tripEvery:    time.Hour,
+			},
+			guard: newUpstreamBackoff(),
+		}
+		wg.Add(1)
+		go p.run(ctx, &wg)
+
+		select {
+		case <-secondVeh:
+		case <-time.After(3 * time.Second):
+			cancel()
+			wg.Wait()
+			t.Fatalf("rtPoller did not run subsequent vehicle tick after panic (calls=%d)", vehCalls.Load())
+		}
+		cancel()
+		wg.Wait()
+
+		if !p.mu.TryLock() {
+			t.Fatal("rtPoller.mu remained locked after panic recovery")
+		}
+		p.mu.Unlock()
+	})
+
+	t.Run("refresher", func(t *testing.T) {
+		origEvery := gtfsCheckEvery
+		origTransport := gtfsDownloadTransport
+		gtfsCheckEvery = 15 * time.Millisecond
+		defer func() {
+			gtfsCheckEvery = origEvery
+			gtfsDownloadTransport = origTransport
+		}()
+
+		t.Setenv("DATA_DIR", t.TempDir())
+		var calls atomic.Int32
+		secondTick := make(chan struct{})
+		gtfsDownloadTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				panic("boom timetable refresher tick")
+			}
+			if n == 2 {
+				close(secondTick)
+			}
+			return nil, errors.New("offline test")
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runTimetableRefresher(ctx, []rtSource{{
+				AgencyID:  "test_refresher_panic",
+				staticURL: "http://refresher-panic.invalid/gtfs.zip",
+			}})
+		}()
+
+		select {
+		case <-secondTick:
+		case <-time.After(3 * time.Second):
+			cancel()
+			<-done
+			t.Fatalf("runTimetableRefresher did not run subsequent tick after panic (calls=%d)", calls.Load())
+		}
+		cancel()
+		<-done
+	})
+}
+
+func TestAmbAndSagalesPollersRecoverPanics(t *testing.T) {
+	t.Run("ambVehPoller", func(t *testing.T) {
+		origHTTP := ambVehHTTP
+		origGap := ambVehGap
+		ambVehGap = 15 * time.Millisecond
+		var calls atomic.Int32
+		secondRan := make(chan struct{})
+		ambVehHTTP = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				n := calls.Add(1)
+				if n == 1 {
+					panic("boom amb vehicles tick")
+				}
+				if n == 2 {
+					close(secondRan)
+				}
+				return makeJSONResponse(http.StatusOK, `[]`), nil
+			}),
+		}
+		defer func() {
+			ambVehHTTP = origHTTP
+			ambVehGap = origGap
+			upstreamGuard.reset("amb_veh:" + upstreamHostKey(ambVehURL))
+		}()
+
+		p := &ambVehPoller{key: "test-key"}
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go p.run(ctx, &wg)
+
+		select {
+		case <-secondRan:
+		case <-time.After(3 * time.Second):
+			cancel()
+			wg.Wait()
+			t.Fatalf("ambVehPoller did not run subsequent tick after panic (calls=%d)", calls.Load())
+		}
+		cancel()
+		wg.Wait()
+
+		if !p.mu.TryLock() {
+			t.Fatal("ambVehPoller.mu remained locked after panic recovery")
+		}
+		p.mu.Unlock()
+	})
+
+	t.Run("sagalesPoller", func(t *testing.T) {
+		origMin := sagalesMinGap
+		origJitter := sagalesJitterMs
+		sagalesMinGap = 10 * time.Millisecond
+		sagalesJitterMs = 1
+		defer func() {
+			sagalesMinGap = origMin
+			sagalesJitterMs = origJitter
+		}()
+
+		var calls atomic.Int32
+		secondRan := make(chan struct{})
+		p := &sagalesPoller{
+			lineIDs: []int{999},
+			baseURL: "http://sagales-panic.invalid/real-time-bus",
+			client: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					n := calls.Add(1)
+					if n == 1 {
+						panic("boom sagales pollOne")
+					}
+					if n == 2 {
+						close(secondRan)
+					}
+					return makeJSONResponse(http.StatusOK, `{}`), nil
+				}),
+			},
+			guard:       newUpstreamBackoff(),
+			lines:       map[int]*sagalesLineMeta{},
+			byCode:      map[string][]int{},
+			buses:       map[string][]sagalesBus{},
+			preds:       map[string][]sagalesStopPred{},
+			stopName:    map[string]string{},
+			lastActive:  map[string]time.Time{},
+			staticTried: map[string]bool{},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go p.run(ctx, &wg)
+
+		select {
+		case <-secondRan:
+		case <-time.After(3 * time.Second):
+			cancel()
+			wg.Wait()
+			t.Fatalf("sagalesPoller did not run subsequent tick after panic (calls=%d)", calls.Load())
+		}
+		cancel()
+		wg.Wait()
+
+		if !p.mu.TryLock() {
+			t.Fatal("sagalesPoller.mu remained locked after panic recovery")
+		}
+		p.mu.Unlock()
+	})
+}
+
+func TestMovAlertsPollerRecoversPanic(t *testing.T) {
+	origHTTP := movHTTP
+	origGap := movAlertsGap
+	origLive := movLive.Swap(nil)
+	movAlertsGap = 15 * time.Millisecond
+	var calls atomic.Int32
+	secondRan := make(chan struct{})
+	movHTTP = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				panic("boom moventis alerts tick")
+			}
+			if n == 2 {
+				close(secondRan)
+			}
+			return makeJSONResponse(http.StatusOK, `[]`), nil
+		}),
+	}
+	defer func() {
+		movHTTP = origHTTP
+		movAlertsGap = origGap
+		movLive.Store(origLive)
+		movAlertsLive.Store(nil)
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	startMovAlertsPoller(ctx, &wg)
+
+	select {
+	case <-secondRan:
+	case <-time.After(3 * time.Second):
+		cancel()
+		wg.Wait()
+		t.Fatalf("startMovAlertsPoller did not run subsequent tick after panic (calls=%d)", calls.Load())
+	}
+	cancel()
+	wg.Wait()
+}
+
+func TestRequestFanOutGoroutinesRecoverPanics(t *testing.T) {
+	t.Run("tmbBusLineBuses", func(t *testing.T) {
+		t.Setenv("ARRIBO_TMB", "1")
+		t.Setenv("TMB_APP_ID", "test-id")
+		t.Setenv("TMB_APP_KEY", "test-key")
+
+		origHTTP := rtHTTP
+		tmbBusCache.mu.Lock()
+		tmbBusCache.entries = map[string]tmbBusCacheEntry{}
+		tmbBusCache.negUntil = map[string]time.Time{}
+		tmbBusCache.inflight = map[string]chan struct{}{}
+		tmbBusCache.mu.Unlock()
+		tmbBusLineCache.mu.Lock()
+		tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
+		tmbBusLineCache.mu.Unlock()
+
+		var goodCalls atomic.Int32
+		var panicCalls atomic.Int32
+		rtHTTP = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if strings.Contains(req.URL.Path, "/parades/1001") {
+					panicCalls.Add(1)
+					panic("boom tmb stop 1001")
+				}
+				goodCalls.Add(1)
+				return makeJSONResponse(http.StatusOK, `{"status":"success","data":{"ibus":[{"line":"H12","t-in-s":120,"destination":"Gornal"}]}}`), nil
+			}),
+		}
+		defer func() {
+			rtHTTP = origHTTP
+		}()
+
+		op := &rtCatalogOp{
+			AgencyID: "tmb_bus",
+			Lines:    []rtRoute{{Code: "H12", Name: "H12"}},
+			Profiles: map[string]*rtLineProfile{
+				"H12": {
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "2.1000", Name: "Stop 0", Lat: 41.37, Lon: 2.16},
+							{ID: "2.1001", Name: "Stop 1", Lat: 41.38, Lon: 2.17},
+							{ID: "2.1002", Name: "Stop 2", Lat: 41.39, Lon: 2.18},
+							{ID: "2.1003", Name: "Stop 3", Lat: 41.40, Lon: 2.19},
+						},
+					}},
+				},
+			},
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = tmbBusLineBuses(ctx, op, "H12", "both", time.Now())
+
+		if panicCalls.Load() == 0 {
+			t.Fatal("expected panicking TMB stop goroutine to run")
+		}
+		if goodCalls.Load() == 0 {
+			t.Fatal("expected non-panicking TMB stop goroutine to complete")
+		}
+		if !tmbBusCache.mu.TryLock() {
+			t.Fatal("tmbBusCache.mu remained locked after fan-out panic")
+		}
+		tmbBusCache.mu.Unlock()
+		if !tmbBusLineCache.mu.TryLock() {
+			t.Fatal("tmbBusLineCache.mu remained locked after fan-out panic")
+		}
+		tmbBusLineCache.mu.Unlock()
+	})
+
+	t.Run("gironaLiveDeparturesAndBusLineBuses", func(t *testing.T) {
+		t.Setenv("ARRIBO_GIRONA", "1")
+
+		origHTTP := rtHTTP
+		origURL := gironaAppBusURL
+		gironaAppBusURL = "http://girona-panic.invalid/busos_json.php"
+		gironaCache.mu.Lock()
+		gironaCache.entries = map[string]gironaCacheEntry{}
+		gironaCache.negUntil = map[string]time.Time{}
+		gironaCache.inflight = map[string]chan struct{}{}
+		gironaCache.mu.Unlock()
+		gironaLineCache.mu.Lock()
+		gironaLineCache.entries = map[string]gironaLineCacheEntry{}
+		gironaLineCache.mu.Unlock()
+
+		var goodCalls atomic.Int32
+		var busLinePanics atomic.Int32
+		rtHTTP = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				q := req.URL.Query()
+				if q.Get("dir") == "anada" {
+					panic("boom girona liveDepartures")
+				}
+				if q.Get("codi") == "2001" {
+					busLinePanics.Add(1)
+					panic("boom girona stop 2001")
+				}
+				goodCalls.Add(1)
+				return makeJSONResponse(http.StatusOK, `{"contingut":"<p>4 min</p>"}`), nil
+			}),
+		}
+		defer func() {
+			rtHTTP = origHTTP
+			gironaAppBusURL = origURL
+			upstreamGuard.reset("girona:" + upstreamHostKey("http://girona-panic.invalid/busos_json.php"))
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		// 1. gironaLiveDepartures fan-out across anada/tornada.
+		dep := gironaLiveDepartures(ctx, gironaAgencyID, rtLineStop{ID: "2002", Name: "Plaça"}, "L1", "both", time.Now())
+		if dep == nil {
+			t.Fatal("expected gironaLiveDepartures to return live data from non-panicking direction")
+		}
+
+		// 2. gironaBusLineBuses fan-out across stops.
+		op := &rtCatalogOp{
+			AgencyID: gironaAgencyID,
+			Lines:    []rtRoute{{Code: "L1", Name: "L1"}},
+			Profiles: map[string]*rtLineProfile{
+				"L1": {
+					Directions: []rtLineDirection{{
+						DirectionID: 1,
+						Stops: []rtLineStop{
+							{ID: "2000", Name: "Stop 0", Lat: 41.97, Lon: 2.81},
+							{ID: "2001", Name: "Stop 1", Lat: 41.98, Lon: 2.82},
+							{ID: "2002", Name: "Stop 2", Lat: 41.99, Lon: 2.83},
+							{ID: "2003", Name: "Stop 3", Lat: 42.00, Lon: 2.84},
+						},
+					}},
+				},
+			},
+		}
+		_ = gironaBusLineBuses(ctx, gironaAgencyID, op, "L1", "both", time.Now())
+
+		if busLinePanics.Load() == 0 {
+			t.Fatal("expected panicking Girona stop goroutine to run")
+		}
+		if goodCalls.Load() == 0 {
+			t.Fatal("expected non-panicking Girona goroutine to complete")
+		}
+		if !gironaCache.mu.TryLock() {
+			t.Fatal("gironaCache.mu remained locked after fan-out panic")
+		}
+		gironaCache.mu.Unlock()
+		if !gironaLineCache.mu.TryLock() {
+			t.Fatal("gironaLineCache.mu remained locked after fan-out panic")
+		}
+		gironaLineCache.mu.Unlock()
+	})
+
+	t.Run("reusBusLineBuses", func(t *testing.T) {
+		t.Setenv("ARRIBO_REUS", "1")
+
+		origHTTP := rtHTTP
+		reusStopCache.mu.Lock()
+		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.mu.Unlock()
+		reusLineCache.mu.Lock()
+		reusLineCache.entries = map[string]reusLineCacheEntry{}
+		reusLineCache.mu.Unlock()
+
+		var goodCalls atomic.Int32
+		var panicCalls atomic.Int32
+		rtHTTP = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.Path, "/3001") {
+					panicCalls.Add(1)
+					panic("boom reus stop 3001")
+				}
+				goodCalls.Add(1)
+				return makeJSONResponse(http.StatusOK, `{"timetoarrival":3}`), nil
+			}),
+		}
+		defer func() {
+			rtHTTP = origHTTP
+			upstreamGuard.reset("reus:" + upstreamHostKey(reusLiveBaseURL))
+		}()
+
+		op := &rtCatalogOp{
+			AgencyID: reusAgencyID,
+			Lines:    []rtRoute{{Code: "L10", Name: "L10"}},
+			Profiles: map[string]*rtLineProfile{
+				"L10": {
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "3000", Name: "Stop 0", Lat: 41.14, Lon: 1.09},
+							{ID: "3001", Name: "Stop 1", Lat: 41.15, Lon: 1.10},
+							{ID: "3002", Name: "Stop 2", Lat: 41.16, Lon: 1.11},
+							{ID: "3003", Name: "Stop 3", Lat: 41.17, Lon: 1.12},
+						},
+					}},
+				},
+			},
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = reusBusLineBuses(ctx, op, "L10", "both", time.Now())
+
+		if panicCalls.Load() == 0 {
+			t.Fatal("expected panicking Reus stop goroutine to run")
+		}
+		if goodCalls.Load() == 0 {
+			t.Fatal("expected non-panicking Reus stop goroutine to complete")
+		}
+		if !reusStopCache.mu.TryLock() {
+			t.Fatal("reusStopCache.mu remained locked after fan-out panic")
+		}
+		reusStopCache.mu.Unlock()
+		if !reusLineCache.mu.TryLock() {
+			t.Fatal("reusLineCache.mu remained locked after fan-out panic")
+		}
+		reusLineCache.mu.Unlock()
+	})
+}
+
+func TestFgcAccessFlightRecoversPanic(t *testing.T) {
+	origHTTP := rtHTTP
+	rtHTTP = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			panic("boom fgc access flight")
+		}),
+	}
+	fgcAccessMu.Lock()
+	fgcAccessCache = map[string]fgcAccessEntry{}
+	fgcAccessFlights = map[string]*fgcAccessFlight{}
+	fgcAccessMu.Unlock()
+	defer func() {
+		rtHTTP = origHTTP
+		upstreamGuard.reset(fgcMetaBackoffKey)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	done := make(chan struct{})
+	var instr, line string
+	var found bool
+	go func() {
+		defer close(done)
+		instr, line, found = fgcAccessibleItinerary(ctx, "PLAÇA CATALUNYA", "SARRIÀ")
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fgcAccessibleItinerary hung waiting on f.done after singleflight panic")
+	}
+
+	if found || instr != "" || line != "" {
+		t.Fatalf("expected empty result after panic, got (%q, %q, %v)", instr, line, found)
+	}
+	if !fgcAccessMu.TryLock() {
+		t.Fatal("fgcAccessMu remained locked after singleflight panic")
+	}
+	remaining := len(fgcAccessFlights)
+	fgcAccessMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected fgcAccessFlights to be cleaned up, got %d entries", remaining)
+	}
 }

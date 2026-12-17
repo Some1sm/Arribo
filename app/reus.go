@@ -140,13 +140,16 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 		return 0, false
 	}
 	key := code + "|" + numID
-	reusStopCache.mu.Lock()
-	if e, hit := reusStopCache.entries[key]; hit && now.Sub(e.at) <= reusCacheTTL {
-		m, live := e.mins, e.live
-		reusStopCache.mu.Unlock()
+	if m, live, hit := func() (int, bool, bool) {
+		reusStopCache.mu.Lock()
+		defer reusStopCache.mu.Unlock()
+		if e, ok := reusStopCache.entries[key]; ok && now.Sub(e.at) <= reusCacheTTL {
+			return e.mins, e.live, true
+		}
+		return 0, false, false
+	}(); hit {
 		return m, live
 	}
-	reusStopCache.mu.Unlock()
 
 	backoffKey := "reus:" + upstreamHostKey(reusLiveBaseURL)
 	if upstreamGuard.inCooldown(backoffKey) {
@@ -179,29 +182,31 @@ func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Tim
 		return 0, false
 	}
 	mins, live := parseReusETA(body)
-	reusStopCache.mu.Lock()
-	if len(reusStopCache.entries) >= reusCacheMax {
-		for k, v := range reusStopCache.entries {
-			if now.Sub(v.at) > reusCacheTTL {
-				delete(reusStopCache.entries, k)
-			}
-		}
+	func() {
+		reusStopCache.mu.Lock()
+		defer reusStopCache.mu.Unlock()
 		if len(reusStopCache.entries) >= reusCacheMax {
-			var oldestKey string
-			var oldestAt time.Time
-			first := true
 			for k, v := range reusStopCache.entries {
-				if first || v.at.Before(oldestAt) {
-					oldestKey, oldestAt, first = k, v.at, false
+				if now.Sub(v.at) > reusCacheTTL {
+					delete(reusStopCache.entries, k)
 				}
 			}
-			if !first {
-				delete(reusStopCache.entries, oldestKey)
+			if len(reusStopCache.entries) >= reusCacheMax {
+				var oldestKey string
+				var oldestAt time.Time
+				first := true
+				for k, v := range reusStopCache.entries {
+					if first || v.at.Before(oldestAt) {
+						oldestKey, oldestAt, first = k, v.at, false
+					}
+				}
+				if !first {
+					delete(reusStopCache.entries, oldestKey)
+				}
 			}
 		}
-	}
-	reusStopCache.entries[key] = reusCacheEntry{at: now, mins: mins, live: live}
-	reusStopCache.mu.Unlock()
+		reusStopCache.entries[key] = reusCacheEntry{at: now, mins: mins, live: live}
+	}()
 	return mins, live
 }
 
@@ -479,13 +484,16 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 		return []any{}
 	}
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	reusLineCache.mu.Lock()
-	if e, hit := reusLineCache.entries[cacheKey]; hit && now.Sub(e.at) <= reusCacheTTL {
-		out := append([]any(nil), e.buses...)
-		reusLineCache.mu.Unlock()
+	if out, hit := func() ([]any, bool) {
+		reusLineCache.mu.Lock()
+		defer reusLineCache.mu.Unlock()
+		if e, ok := reusLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= reusCacheTTL {
+			return append([]any(nil), e.buses...), true
+		}
+		return nil, false
+	}(); hit {
 		return out
 	}
-	reusLineCache.mu.Unlock()
 
 	var route rtRoute
 	for _, r := range op.Lines {
@@ -526,19 +534,21 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
-			mins, live := fetchReusStopETA(ctx, route.Code, id, now)
-			if !live {
-				return
-			}
-			smu.Lock()
-			samples[id] = mins
-			smu.Unlock()
+			recoverRun("Reus:busLineBuses", func() {
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				mins, live := fetchReusStopETA(ctx, route.Code, id, now)
+				if !live {
+					return
+				}
+				smu.Lock()
+				defer smu.Unlock()
+				samples[id] = mins
+			})
 		}(sid)
 	}
 	wg.Wait()
@@ -553,19 +563,21 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 		}
 	}
 
-	reusLineCache.mu.Lock()
-	if len(reusLineCache.entries) >= reusLineCacheMax {
-		for k, v := range reusLineCache.entries {
-			if now.Sub(v.at) > reusCacheTTL {
-				delete(reusLineCache.entries, k)
+	func() {
+		reusLineCache.mu.Lock()
+		defer reusLineCache.mu.Unlock()
+		if len(reusLineCache.entries) >= reusLineCacheMax {
+			for k, v := range reusLineCache.entries {
+				if now.Sub(v.at) > reusCacheTTL {
+					delete(reusLineCache.entries, k)
+				}
+			}
+			if len(reusLineCache.entries) >= reusLineCacheMax {
+				reusLineCache.entries = map[string]reusLineCacheEntry{}
 			}
 		}
-		if len(reusLineCache.entries) >= reusLineCacheMax {
-			reusLineCache.entries = map[string]reusLineCacheEntry{}
-		}
-	}
-	reusLineCache.entries[cacheKey] = reusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
-	reusLineCache.mu.Unlock()
+		reusLineCache.entries[cacheKey] = reusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+	}()
 	return buses
 }
 
@@ -608,36 +620,40 @@ func startReusPoller() (stop func()) {
 		case <-time.After(14 * time.Second):
 		}
 		for {
-			if v, ok := rtCatalog.Load(reusAgencyID); ok {
-				op := v.(*rtCatalogOp)
-				if len(op.Lines) > 0 {
-					line := op.Lines[idx%len(op.Lines)]
-					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
-					raw := reusBusLineBuses(pctx, op, line.Code, "both", time.Now())
-					pcancel()
-					now := time.Now()
-					objs := make([]*Obj, 0, len(raw))
-					for _, item := range raw {
-						if o, _ := item.(*Obj); o != nil {
-							objs = append(objs, o)
+			if recoverRun("Reus", func() {
+				if v, ok := rtCatalog.Load(reusAgencyID); ok {
+					op := v.(*rtCatalogOp)
+					if len(op.Lines) > 0 {
+						line := op.Lines[idx%len(op.Lines)]
+						idx++
+						pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
+						defer pcancel()
+						raw := reusBusLineBuses(pctx, op, line.Code, "both", time.Now())
+						now := time.Now()
+						objs := make([]*Obj, 0, len(raw))
+						for _, item := range raw {
+							if o, _ := item.(*Obj); o != nil {
+								objs = append(objs, o)
+							}
 						}
-					}
-					byLine[line.Code] = struct {
-						at    time.Time
-						buses []*Obj
-					}{at: now, buses: objs}
-					publish(now)
-					if len(objs) == 0 {
-						errStreak++
-						if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
-							lastErrLog = now
-							log.Printf("[Reus] %d consecutive empty line polls (latest: %s)", errStreak, line.Code)
+						byLine[line.Code] = struct {
+							at    time.Time
+							buses []*Obj
+						}{at: now, buses: objs}
+						publish(now)
+						if len(objs) == 0 {
+							errStreak++
+							if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
+								lastErrLog = now
+								log.Printf("[Reus] %d consecutive empty line polls (latest: %s)", errStreak, line.Code)
+							}
+						} else {
+							errStreak = 0
 						}
-					} else {
-						errStreak = 0
 					}
 				}
+			}) {
+				errStreak++
 			}
 			wait := reusPollStep
 			if errStreak >= 5 {

@@ -210,13 +210,16 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 	if stopID == "" || movLineID <= 0 {
 		return nil, time.Time{}, false
 	}
-	lleidaStopCache.mu.Lock()
-	if e, hit := lleidaStopCache.entries[stopID]; hit && now.Sub(e.at) <= lleidaCacheTTL {
-		arr, at := e.arrivals, e.at
-		lleidaStopCache.mu.Unlock()
+	if arr, at, hit := func() ([]lleidaArrival, time.Time, bool) {
+		lleidaStopCache.mu.Lock()
+		defer lleidaStopCache.mu.Unlock()
+		if e, ok := lleidaStopCache.entries[stopID]; ok && now.Sub(e.at) <= lleidaCacheTTL {
+			return e.arrivals, e.at, true
+		}
+		return nil, time.Time{}, false
+	}(); hit {
 		return arr, at, true
 	}
-	lleidaStopCache.mu.Unlock()
 
 	path := fmt.Sprintf("/api/json/GetTiemposParada/ca/%s/%d/0", stopID, movLineID)
 	var body []byte
@@ -235,15 +238,18 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if upstreamGuard.inCooldown(backoffKey) {
 			return nil, time.Time{}, false
 		}
-		lleidaStopCache.mu.Lock()
-		slot := lleidaStopCache.until
-		nowWall := time.Now()
-		if nowWall.After(slot) {
-			slot = nowWall
-		}
-		lleidaStopCache.until = slot.Add(movMinGap)
-		wait := slot.Sub(nowWall)
-		lleidaStopCache.mu.Unlock()
+		var wait time.Duration
+		func() {
+			lleidaStopCache.mu.Lock()
+			defer lleidaStopCache.mu.Unlock()
+			slot := lleidaStopCache.until
+			nowWall := time.Now()
+			if nowWall.After(slot) {
+				slot = nowWall
+			}
+			lleidaStopCache.until = slot.Add(movMinGap)
+			wait = slot.Sub(nowWall)
+		}()
 		if wait > 0 {
 			if !sleepWithContext(ctx, wait) {
 				return nil, time.Time{}, false
@@ -266,11 +272,13 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 				Min:  movBackoffMin / 2,
 				Max:  movBackoffMax,
 			})
-			lleidaStopCache.mu.Lock()
-			if until := time.Now().Add(wait); until.After(lleidaStopCache.until) {
-				lleidaStopCache.until = until
-			}
-			lleidaStopCache.mu.Unlock()
+			func() {
+				lleidaStopCache.mu.Lock()
+				defer lleidaStopCache.mu.Unlock()
+				if until := time.Now().Add(wait); until.After(lleidaStopCache.until) {
+					lleidaStopCache.until = until
+				}
+			}()
 			movLiveBackoff(wait)
 			return nil, time.Time{}, false
 		}
@@ -293,30 +301,32 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		}
 		return nil, time.Time{}, false
 	}
-	lleidaStopCache.mu.Lock()
-	if len(lleidaStopCache.entries) >= lleidaCacheMax {
-		for k, v := range lleidaStopCache.entries {
-			if now.Sub(v.at) > lleidaCacheTTL {
-				delete(lleidaStopCache.entries, k)
-			}
-		}
-		for len(lleidaStopCache.entries) >= lleidaCacheMax {
-			var oldestKey string
-			var oldestAt time.Time
-			first := true
+	func() {
+		lleidaStopCache.mu.Lock()
+		defer lleidaStopCache.mu.Unlock()
+		if len(lleidaStopCache.entries) >= lleidaCacheMax {
 			for k, v := range lleidaStopCache.entries {
-				if first || v.at.Before(oldestAt) {
-					oldestKey, oldestAt, first = k, v.at, false
+				if now.Sub(v.at) > lleidaCacheTTL {
+					delete(lleidaStopCache.entries, k)
 				}
 			}
-			if first {
-				break
+			for len(lleidaStopCache.entries) >= lleidaCacheMax {
+				var oldestKey string
+				var oldestAt time.Time
+				first := true
+				for k, v := range lleidaStopCache.entries {
+					if first || v.at.Before(oldestAt) {
+						oldestKey, oldestAt, first = k, v.at, false
+					}
+				}
+				if first {
+					break
+				}
+				delete(lleidaStopCache.entries, oldestKey)
 			}
-			delete(lleidaStopCache.entries, oldestKey)
 		}
-	}
-	lleidaStopCache.entries[stopID] = lleidaStopCacheEntry{at: now, arrivals: arr}
-	lleidaStopCache.mu.Unlock()
+		lleidaStopCache.entries[stopID] = lleidaStopCacheEntry{at: now, arrivals: arr}
+	}()
 	return arr, now, true
 }
 
@@ -766,61 +776,68 @@ func startLleidaPoller() (stop func()) {
 		errStreak := 0
 		var lastErrLog time.Time
 		for {
-			v, ok := rtCatalog.Load(movLleidaAgencyID)
-			if ok {
-				op := v.(*rtCatalogOp)
-				if len(hubs) == 0 {
-					hubs = lleidaPickHubStops(op)
-				}
-				if len(hubs) > 0 {
-					hub := hubs[idx%len(hubs)]
-					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
-					arrs, at, fetched := fetchLleidaStopTimes(pctx, hub.stopID, hub.movLineID, false, time.Now())
-					if fetched {
-						now := time.Now()
-						lleidaObsState.mu.Lock()
-						lleidaObsState.byStp[hub.stopID] = lleidaHubObs{stopID: hub.stopID, at: at, arrivals: arrs}
-						for k, o := range lleidaObsState.byStp {
-							if now.Sub(o.at) > lleidaObsMaxAge {
-								delete(lleidaObsState.byStp, k)
-							}
-						}
-						obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
-						for k, o := range lleidaObsState.byStp {
-							obsCopy[k] = o
-						}
-						lleidaObsState.mu.Unlock()
+			if recoverRun("Lleida", func() {
+				v, ok := rtCatalog.Load(movLleidaAgencyID)
+				if ok {
+					op := v.(*rtCatalogOp)
+					if len(hubs) == 0 {
+						hubs = lleidaPickHubStops(op)
+					}
+					if len(hubs) > 0 {
+						hub := hubs[idx%len(hubs)]
+						idx++
+						pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
+						defer pcancel()
+						arrs, at, fetched := fetchLleidaStopTimes(pctx, hub.stopID, hub.movLineID, false, time.Now())
+						if fetched {
+							now := time.Now()
+							var obsCopy map[string]lleidaHubObs
+							func() {
+								lleidaObsState.mu.Lock()
+								defer lleidaObsState.mu.Unlock()
+								lleidaObsState.byStp[hub.stopID] = lleidaHubObs{stopID: hub.stopID, at: at, arrivals: arrs}
+								for k, o := range lleidaObsState.byStp {
+									if now.Sub(o.at) > lleidaObsMaxAge {
+										delete(lleidaObsState.byStp, k)
+									}
+								}
+								obsCopy = make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
+								for k, o := range lleidaObsState.byStp {
+									obsCopy[k] = o
+								}
+							}()
 
-						// Record live vs GTFS timetable delays into /dades (in-memory only).
-						scoredLine := map[string]bool{}
-						for _, a := range arrs {
-							if !a.RealTime || scoredLine[a.LineCode] {
-								continue
+							// Record live vs GTFS timetable delays into /dades (in-memory only).
+							scoredLine := map[string]bool{}
+							for _, a := range arrs {
+								if !a.RealTime || scoredLine[a.LineCode] {
+									continue
+								}
+								scoredLine[a.LineCode] = true
+								recordScheduleLiveDelay(pctx, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
 							}
-							scoredLine[a.LineCode] = true
-							recordScheduleLiveDelay(pctx, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
-						}
 
-						// Rebuild estimated fleet across all Lleida lines.
-						var vehicles []*Obj
-						for _, r := range op.Lines {
-							if prof := op.Profiles[r.Code]; prof != nil {
-								vehicles = append(vehicles, lleidaEstimateLineBuses(r, prof, "both", obsCopy, now)...)
+							// Rebuild estimated fleet across all Lleida lines.
+							var vehicles []*Obj
+							for _, r := range op.Lines {
+								if prof := op.Profiles[r.Code]; prof != nil {
+									vehicles = append(vehicles, lleidaEstimateLineBuses(r, prof, "both", obsCopy, now)...)
+								}
 							}
-						}
-						lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
-						errStreak = 0
-					} else {
-						errStreak++
-						now := time.Now()
-						if errStreak >= 3 && now.Sub(lastErrLog) >= 2*time.Minute {
-							lastErrLog = now
-							log.Printf("[Lleida] %d consecutive failed hub polls (latest: stop %s)", errStreak, hub.stopID)
+							lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
+							errStreak = 0
+						} else {
+							errStreak++
+							now := time.Now()
+							if errStreak >= 3 && now.Sub(lastErrLog) >= 2*time.Minute {
+								lastErrLog = now
+								log.Printf("[Lleida] %d consecutive failed hub polls (latest: stop %s)", errStreak, hub.stopID)
+							}
 						}
 					}
-					pcancel()
 				}
+			}) {
+				errStreak++
 			}
 			wait := lleidaHubPollStep
 			if errStreak > 0 {
@@ -880,18 +897,21 @@ func lleidaIngestExternalHubObs(stopID string, at time.Time, arrs []movNapArriva
 			})
 		}
 	}
-	lleidaObsState.mu.Lock()
-	lleidaObsState.byStp[stopID] = lleidaHubObs{stopID: stopID, at: at, arrivals: converted}
-	for k, o := range lleidaObsState.byStp {
-		if now.Sub(o.at) > lleidaObsMaxAge {
-			delete(lleidaObsState.byStp, k)
+	var obsCopy map[string]lleidaHubObs
+	func() {
+		lleidaObsState.mu.Lock()
+		defer lleidaObsState.mu.Unlock()
+		lleidaObsState.byStp[stopID] = lleidaHubObs{stopID: stopID, at: at, arrivals: converted}
+		for k, o := range lleidaObsState.byStp {
+			if now.Sub(o.at) > lleidaObsMaxAge {
+				delete(lleidaObsState.byStp, k)
+			}
 		}
-	}
-	obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
-	for k, o := range lleidaObsState.byStp {
-		obsCopy[k] = o
-	}
-	lleidaObsState.mu.Unlock()
+		obsCopy = make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
+		for k, o := range lleidaObsState.byStp {
+			obsCopy[k] = o
+		}
+	}()
 
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
 		op := v.(*rtCatalogOp)
@@ -935,14 +955,17 @@ func lleidaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 		route.Code = code
 	}
 
-	lleidaObsState.mu.Lock()
-	obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
-	for k, o := range lleidaObsState.byStp {
-		if now.Sub(o.at) <= lleidaObsMaxAge {
-			obsCopy[k] = o
+	var obsCopy map[string]lleidaHubObs
+	func() {
+		lleidaObsState.mu.Lock()
+		defer lleidaObsState.mu.Unlock()
+		obsCopy = make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
+		for k, o := range lleidaObsState.byStp {
+			if now.Sub(o.at) <= lleidaObsMaxAge {
+				obsCopy[k] = o
+			}
 		}
-	}
-	lleidaObsState.mu.Unlock()
+	}()
 
 	objs := lleidaEstimateLineBuses(route, prof, direction, obsCopy, now)
 	if len(objs) == 0 {
@@ -958,9 +981,11 @@ func lleidaBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction st
 				}
 				if arrs, at, fetched := fetchLleidaStopTimes(ctx, mid.ID, movID, true, now); fetched {
 					obsCopy[mid.ID] = lleidaHubObs{stopID: mid.ID, at: at, arrivals: arrs}
-					lleidaObsState.mu.Lock()
-					lleidaObsState.byStp[mid.ID] = lleidaHubObs{stopID: mid.ID, at: at, arrivals: arrs}
-					lleidaObsState.mu.Unlock()
+					func() {
+						lleidaObsState.mu.Lock()
+						defer lleidaObsState.mu.Unlock()
+						lleidaObsState.byStp[mid.ID] = lleidaHubObs{stopID: mid.ID, at: at, arrivals: arrs}
+					}()
 				}
 			}
 			objs = lleidaEstimateLineBuses(route, prof, direction, obsCopy, now)

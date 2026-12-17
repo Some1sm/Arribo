@@ -192,7 +192,12 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		refreshFgcRidership(ctx, path)
+		safeRefresh := func() {
+			recoverRun("FGC-Meta:ridership", func() {
+				refreshFgcRidership(ctx, path)
+			})
+		}
+		safeRefresh()
 		tk := time.NewTicker(24 * time.Hour)
 		defer tk.Stop()
 		for {
@@ -200,7 +205,7 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-tk.C:
-				refreshFgcRidership(ctx, path)
+				safeRefresh()
 			}
 		}
 	}()
@@ -315,22 +320,26 @@ func fetchFgcAccessibleItinerary(ctx context.Context, fKey, tKey string) (fgcAcc
 func runFgcAccessFlight(flightCtx context.Context, key, fKey, tKey string, f *fgcAccessFlight) {
 	defer func() {
 		f.cancel()
-		fgcAccessMu.Lock()
-		if fgcAccessFlights[key] == f {
-			delete(fgcAccessFlights, key)
-		}
-		fgcAccessMu.Unlock()
+		func() {
+			fgcAccessMu.Lock()
+			defer fgcAccessMu.Unlock()
+			if fgcAccessFlights[key] == f {
+				delete(fgcAccessFlights, key)
+			}
+		}()
 		close(f.done)
 	}()
-	entry, cacheable := fetchFgcAccessibleItinerary(flightCtx, fKey, tKey)
-	f.instruction = entry.instruction
-	f.line = entry.line
-	f.found = entry.found
-	if cacheable {
-		fgcAccessMu.Lock()
-		storeFgcAccessCacheLocked(key, entry)
-		fgcAccessMu.Unlock()
-	}
+	recoverRun("FGC-Meta:accessFlight", func() {
+		entry, cacheable := fetchFgcAccessibleItinerary(flightCtx, fKey, tKey)
+		f.instruction = entry.instruction
+		f.line = entry.line
+		f.found = entry.found
+		if cacheable {
+			fgcAccessMu.Lock()
+			defer fgcAccessMu.Unlock()
+			storeFgcAccessCacheLocked(key, entry)
+		}
+	})
 }
 
 func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, line string, found bool) {
@@ -343,50 +352,66 @@ func fgcAccessibleItinerary(ctx context.Context, from, to string) (instruction, 
 	}
 	key := fKey + "->" + tKey
 	now := time.Now()
-	fgcAccessMu.Lock()
-	if e, ok := fgcAccessCache[key]; ok && now.Sub(e.at) < fgcAccessCacheTTL {
-		fgcAccessMu.Unlock()
-		return e.instruction, e.line, e.found
+	var f *fgcAccessFlight
+	var cached fgcAccessEntry
+	var hit, abort bool
+	func() {
+		fgcAccessMu.Lock()
+		defer fgcAccessMu.Unlock()
+		if e, ok := fgcAccessCache[key]; ok && now.Sub(e.at) < fgcAccessCacheTTL {
+			cached, hit = e, true
+			return
+		}
+		if ctx.Err() != nil {
+			abort = true
+			return
+		}
+		var ok bool
+		f, ok = fgcAccessFlights[key]
+		if !ok {
+			if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
+				abort = true
+				return
+			}
+			flightCtx, cancel := context.WithTimeout(context.Background(), fgcAccessFetchTimeout)
+			f = &fgcAccessFlight{
+				done:    make(chan struct{}),
+				cancel:  cancel,
+				waiters: 1,
+			}
+			fgcAccessFlights[key] = f
+			go runFgcAccessFlight(flightCtx, key, fKey, tKey, f)
+		} else {
+			f.waiters++
+		}
+	}()
+	if hit {
+		return cached.instruction, cached.line, cached.found
 	}
-	if ctx.Err() != nil {
-		fgcAccessMu.Unlock()
+	if abort {
 		return "", "", false
 	}
-	f, ok := fgcAccessFlights[key]
-	if !ok {
-		if upstreamGuard.inCooldown(fgcMetaBackoffKey) {
-			fgcAccessMu.Unlock()
-			return "", "", false
-		}
-		flightCtx, cancel := context.WithTimeout(context.Background(), fgcAccessFetchTimeout)
-		f = &fgcAccessFlight{
-			done:    make(chan struct{}),
-			cancel:  cancel,
-			waiters: 1,
-		}
-		fgcAccessFlights[key] = f
-		go runFgcAccessFlight(flightCtx, key, fKey, tKey, f)
-	} else {
-		f.waiters++
-	}
-	fgcAccessMu.Unlock()
 
 	select {
 	case <-f.done:
-		fgcAccessMu.Lock()
-		f.waiters--
-		fgcAccessMu.Unlock()
+		func() {
+			fgcAccessMu.Lock()
+			defer fgcAccessMu.Unlock()
+			f.waiters--
+		}()
 		return f.instruction, f.line, f.found
 	case <-ctx.Done():
-		fgcAccessMu.Lock()
-		f.waiters--
-		if f.waiters == 0 {
-			if fgcAccessFlights[key] == f {
-				delete(fgcAccessFlights, key)
+		func() {
+			fgcAccessMu.Lock()
+			defer fgcAccessMu.Unlock()
+			f.waiters--
+			if f.waiters == 0 {
+				if fgcAccessFlights[key] == f {
+					delete(fgcAccessFlights, key)
+				}
+				f.cancel()
 			}
-			f.cancel()
-		}
-		fgcAccessMu.Unlock()
+		}()
 		return "", "", false
 	}
 }

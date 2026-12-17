@@ -22,14 +22,15 @@ import (
 
 const (
 	gtfsStaleAfter         = 20 * time.Hour // re-import a timetable older than this
-	gtfsCheckEvery         = time.Hour      // how often staleness is checked
 	gtfsMaxZipBytes        = 128 << 20
 	gtfsDownloadTime       = 5 * time.Minute
 	gtfsResponseHeaderTime = 60 * time.Second
 	gtfsMaxRedirects       = maxSafeRedirects
 )
 
-var gtfsDownloadTransport = newGTFSDownloadTransport()
+var gtfsCheckEvery = time.Hour // how often staleness is checked
+
+var gtfsDownloadTransport http.RoundTripper = newGTFSDownloadTransport()
 
 func newGTFSDownloadTransport() *http.Transport {
 	tr := newTransport(nil)
@@ -224,7 +225,10 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 			log.Printf("[GTFS] %s: timetable imported in %v", src.AgencyID, time.Since(start).Round(time.Millisecond))
 		}
 	}
-	check()
+	safeCheck := func() {
+		recoverRun("GTFS:refresher", check)
+	}
+	safeCheck()
 	t := time.NewTicker(gtfsCheckEvery)
 	defer t.Stop()
 	for {
@@ -232,7 +236,7 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			check()
+			safeCheck()
 		}
 	}
 }

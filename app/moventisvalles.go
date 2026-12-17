@@ -389,15 +389,18 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 	if upstreamGuard.inCooldown(backoffKey) {
 		return nil, errMovRateLimited
 	}
-	movNapStopCache.mu.Lock()
-	slot := movNapStopCache.until
-	nowWall := time.Now()
-	if nowWall.After(slot) {
-		slot = nowWall
-	}
-	movNapStopCache.until = slot.Add(movMinGap)
-	wait := slot.Sub(nowWall)
-	movNapStopCache.mu.Unlock()
+	var wait time.Duration
+	func() {
+		movNapStopCache.mu.Lock()
+		defer movNapStopCache.mu.Unlock()
+		slot := movNapStopCache.until
+		nowWall := time.Now()
+		if nowWall.After(slot) {
+			slot = nowWall
+		}
+		movNapStopCache.until = slot.Add(movMinGap)
+		wait = slot.Sub(nowWall)
+	}()
 	if wait > 0 {
 		if !sleepWithContext(ctx, wait) {
 			return nil, ctx.Err()
@@ -422,11 +425,13 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 			Min:  movBackoffMin / 2,
 			Max:  movBackoffMax,
 		})
-		movNapStopCache.mu.Lock()
-		if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
-			movNapStopCache.until = until
-		}
-		movNapStopCache.mu.Unlock()
+		func() {
+			movNapStopCache.mu.Lock()
+			defer movNapStopCache.mu.Unlock()
+			if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+				movNapStopCache.until = until
+			}
+		}()
 		httpErr := &upstreamHTTPError{
 			StatusCode: resp.StatusCode,
 			RetryAfter: ra,
@@ -499,11 +504,13 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 					Min:  movBackoffMin / 2,
 					Max:  movBackoffMax,
 				})
-				movNapStopCache.mu.Lock()
-				if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
-					movNapStopCache.until = until
-				}
-				movNapStopCache.mu.Unlock()
+				func() {
+					movNapStopCache.mu.Lock()
+					defer movNapStopCache.mu.Unlock()
+					if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+						movNapStopCache.until = until
+					}
+				}()
 			}
 			return prev
 		}
@@ -566,20 +573,25 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 
 func runMovVallesStaticSync(ctx context.Context) {
 	cachePath := movVallesCachePath()
-	cur := loadMovVallesStaticCache(cachePath)
-	if cur != nil {
-		publishMovVallesAndLleidaStatic(cur)
-	}
+	var cur *movStatic
+	recoverRun("MoventisValles:init", func() {
+		cur = loadMovVallesStaticCache(cachePath)
+		if cur != nil {
+			publishMovVallesAndLleidaStatic(cur)
+		}
+	})
 	for {
-		if movVallesStaticNeedsRefresh(cur, time.Now()) {
-			cur = refreshMovVallesStatic(ctx, cachePath, cur, movVallesFetchStaticPath)
-		}
 		wait := time.Hour
-		if cur != nil && !cur.FetchedAt.IsZero() && !movVallesStaticNeedsRefresh(cur, time.Now()) {
-			if rem := movStaticMaxAge - time.Since(cur.FetchedAt); rem > time.Minute {
-				wait = rem
+		recoverRun("MoventisValles:sync", func() {
+			if movVallesStaticNeedsRefresh(cur, time.Now()) {
+				cur = refreshMovVallesStatic(ctx, cachePath, cur, movVallesFetchStaticPath)
 			}
-		}
+			if cur != nil && !cur.FetchedAt.IsZero() && !movVallesStaticNeedsRefresh(cur, time.Now()) {
+				if rem := movStaticMaxAge - time.Since(cur.FetchedAt); rem > time.Minute {
+					wait = rem
+				}
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return
