@@ -118,6 +118,67 @@ func TestMoventisSarbusLiveDeparturesAndGTFSFallback(t *testing.T) {
 	}
 }
 
+func TestEnrichMovProfileWithGencatGeometryReplacesStraightLine(t *testing.T) {
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	// Curved highway polyline between Terrassa (41.563, 2.008) and Barcelona (41.430, 2.183)
+	curvedRoad := [][2]float64{
+		{41.5630, 2.0080},
+		{41.5400, 2.0450},
+		{41.5150, 2.0950},
+		{41.4900, 2.1350},
+		{41.4600, 2.1650},
+		{41.4300, 2.1830},
+	}
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "0298", DisplayCode: "e2.1", Name: "Terrassa - Barcelona"}},
+		Profiles: map[string]*rtLineProfile{
+			"0298": {
+				Code: "0298",
+				Directions: []rtLineDirection{{
+					DirectionID:       0,
+					GeometryFromStops: false,
+					Geometry:          curvedRoad,
+					Stops: []rtLineStop{
+						{ID: "1", Lat: 41.5630, Lon: 2.0080},
+						{ID: "2", Lat: 41.4300, Lon: 2.1830},
+					},
+				}},
+			},
+		},
+	})
+
+	prof := &rtLineProfile{
+		Code: "e2.1",
+		Directions: []rtLineDirection{{
+			DirectionID:       0,
+			GeometryFromStops: true,
+			Geometry:          [][2]float64{{41.5630, 2.0080}, {41.4300, 2.1830}},
+			Stops: []rtLineStop{
+				{ID: "101", Name: "Terrassa", Lat: 41.5630, Lon: 2.0080},
+				{ID: "102", Name: "Barcelona", Lat: 41.4300, Lon: 2.1830},
+			},
+		}},
+	}
+	enrichMovProfileWithGencatGeometry("e2.1", prof)
+	d := prof.Directions[0]
+	if d.GeometryFromStops {
+		t.Fatalf("expected GeometryFromStops=false after gencat_bus road shape enrichment")
+	}
+	if len(d.Geometry) < 4 {
+		t.Fatalf("expected curved road polyline (>= 4 points), got %d points", len(d.Geometry))
+	}
+}
+
 func TestMoventisVallesAndLleidaCatalogCacheAndDedup(t *testing.T) {
 	if len(movVallesSeedLines) < 26 {
 		t.Fatalf("expected at least 26 Vallès Sarbus seed lines, got %d", len(movVallesSeedLines))

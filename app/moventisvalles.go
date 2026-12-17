@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -243,9 +244,77 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 			}
 			prof.Directions = append(prof.Directions, d)
 		}
+		enrichMovProfileWithGencatGeometry(l.Code, prof)
 		op.Profiles[l.Code] = prof
 	}
 	return op
+}
+
+// enrichMovProfileWithGencatGeometry replaces stop-to-stop straight-line
+// geometry on Moventis Vallès / Lleida interurban directions with the matching
+// Generalitat interurban GTFS road shape when available in rtCatalog.
+func enrichMovProfileWithGencatGeometry(code string, prof *rtLineProfile) {
+	if prof == nil || len(prof.Directions) == 0 {
+		return
+	}
+	_, gbProf, ok := findGencatBusScheduleMatch(code, prof)
+	if !ok || gbProf == nil || len(gbProf.Directions) == 0 {
+		return
+	}
+	const maxOffM = 200.0
+	const minFitShare = 0.70
+
+	for di := range prof.Directions {
+		d := &prof.Directions[di]
+		if !d.GeometryFromStops || len(d.Stops) < 2 {
+			continue
+		}
+		movStops := make([]movStop, len(d.Stops))
+		for i, st := range d.Stops {
+			movStops[i] = movStop{Lat: st.Lat, Lon: st.Lon}
+		}
+		var bestShape [][2]float64
+		var bestAlong, bestCum []float64
+		bestFit, bestOff := 0, math.Inf(1)
+
+		for gi := range gbProf.Directions {
+			gd := &gbProf.Directions[gi]
+			if gd.GeometryFromStops || len(gd.Geometry) < 2 {
+				continue
+			}
+			along, off, cum := gcFit(gd.Geometry, movStops)
+			if len(along) != len(movStops) || len(cum) != len(gd.Geometry) {
+				continue
+			}
+			// Require forward progress from first to last stop along the candidate shape.
+			if along[len(along)-1] <= along[0] {
+				continue
+			}
+			fit, sum := 0, 0.0
+			for _, o := range off {
+				if o <= maxOffM {
+					fit++
+				}
+				sum += o
+			}
+			if fit > bestFit || (fit == bestFit && sum < bestOff) {
+				bestFit, bestOff = fit, sum
+				bestShape, bestAlong, bestCum = gd.Geometry, along, cum
+			}
+		}
+		if len(bestShape) < 2 || float64(bestFit) < minFitShare*float64(len(movStops)) {
+			continue
+		}
+		trimmed := movShapeTrim(movRoute{
+			Shape:      bestShape,
+			ShapeAlong: bestAlong,
+			ShapeCum:   bestCum,
+		})
+		if len(trimmed) >= 2 {
+			d.Geometry = trimmed
+			d.GeometryFromStops = false
+		}
+	}
 }
 
 // mergeLleidaInterurbanCatalog returns a copy of base with the 4 Lleida

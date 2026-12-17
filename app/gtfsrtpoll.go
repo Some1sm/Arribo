@@ -521,6 +521,11 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 			op = mergeLleidaInterurbanCatalog(op)
 		}
 		rtCatalog.Store(p.src.AgencyID, op)
+		if p.src.AgencyID == gencatBusAgencyID {
+			if st := movLleidaInterurbanStatic.Load(); st != nil {
+				publishMovVallesAndLleidaStatic(st)
+			}
+		}
 	} else {
 		log.Printf("[GTFS-RT] %s: timetable lines not read: %v", p.src.AgencyID, err)
 	}
