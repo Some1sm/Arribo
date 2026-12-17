@@ -11198,18 +11198,14 @@ button.trip-summary-content:focus-visible,
 .landing-map-window,
 .landing-sheet-handle,
 .landing-sheet-expand-map-btn,
+.network-map-fleet-full,
 .network-map-fleet-compact,
 .network-map-fleet-chevron {
   display: none;
 }
 
 .network-map-fleet-pill {
-  display: contents;
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: none;
-  padding: 0;
+  display: none;
 }
 
 @media (min-width: 960px) {
@@ -11629,6 +11625,7 @@ button.trip-summary-content:focus-visible,
   }
 
   body.is-landing-view .landing-network-map-section .network-map-header-left h2,
+  body.is-landing-view .landing-network-map-section #network-map-fleet-badge,
   body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
     display: none;
   }
@@ -11675,13 +11672,8 @@ button.trip-summary-content:focus-visible,
     border-color: var(--c10-primary);
   }
 
-  body.is-landing-view .network-map-fleet-pill .landing-group-badge {
+  body.is-landing-view .network-map-fleet-pill .network-map-fleet-full {
     display: none;
-    padding: 0;
-    margin: 0;
-    border: none;
-    background: none;
-    box-shadow: none;
     font-size: 0.74rem;
     line-height: 1.3;
     white-space: normal;
@@ -11706,7 +11698,7 @@ button.trip-summary-content:focus-visible,
     padding: 0.38rem 0.75rem;
   }
 
-  body.is-landing-view .network-map-fleet-pill.is-expanded .landing-group-badge {
+  body.is-landing-view .network-map-fleet-pill.is-expanded .network-map-fleet-full {
     display: inline;
   }
 

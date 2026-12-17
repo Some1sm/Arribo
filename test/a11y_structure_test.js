@@ -914,4 +914,192 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('Explore Map CSS visibility transitions, inert/aria-hidden sync, and Escape/overlay focus management verified');
 }
 
+// ── 12. Desktop static fleet badge vs accessible mobile fleet pill button ─
+{
+  const indexHtml = read('public/index.html');
+  const baseCss = read('public/css/base.css');
+  const appJs = read('public/js/app.js');
+
+  // 1) Static HTML structure
+  const pillMatch = /<button\b([^>]*\bid="network-map-fleet-pill"[^>]*)>([\s\S]*?)<\/button>/i.exec(indexHtml);
+  assert.ok(pillMatch, 'index.html contains #network-map-fleet-pill button');
+  const pillAttrs = pillMatch[1];
+  const pillInner = pillMatch[2];
+  assert.equal(getAttr(pillAttrs, 'aria-expanded'), 'false', '#network-map-fleet-pill starts collapsed');
+  assert.ok(getAttr(pillAttrs, 'aria-label'), '#network-map-fleet-pill declares an initial aria-label before counts load');
+  assert.equal(getAttr(pillAttrs, 'data-i18n-aria-label'), null, '#network-map-fleet-pill omits data-i18n-aria-label so cleared label is not re-added');
+
+  // Static #network-map-fleet-badge must be outside #network-map-fleet-pill
+  assert.ok(/<span\b[^>]*\bid="network-map-fleet-badge"[^>]*>/.test(indexHtml), 'index.html contains #network-map-fleet-badge');
+  assert.ok(!/id="network-map-fleet-badge"/.test(pillInner), '#network-map-fleet-badge is a sibling outside #network-map-fleet-pill');
+
+  // Inside #network-map-fleet-pill: #network-map-fleet-full, accessible #network-map-fleet-compact, hidden chevron
+  assert.ok(/<span\b[^>]*\bid="network-map-fleet-full"[^>]*>/.test(pillInner), '#network-map-fleet-pill contains #network-map-fleet-full');
+  const compactMatch = /<span\b([^>]*\bid="network-map-fleet-compact"[^>]*)>/i.exec(pillInner);
+  assert.ok(compactMatch, '#network-map-fleet-pill contains #network-map-fleet-compact');
+  assert.equal(getAttr(compactMatch[1], 'aria-hidden'), null, '#network-map-fleet-compact must not set aria-hidden="true"');
+  const chevronMatch = /<svg\b([^>]*class="[^"]*\bnetwork-map-fleet-chevron\b[^"]*"[^>]*)>/i.exec(pillInner);
+  assert.ok(chevronMatch, '#network-map-fleet-pill contains .network-map-fleet-chevron');
+  assert.equal(getAttr(chevronMatch[1], 'aria-hidden'), 'true', '.network-map-fleet-chevron keeps aria-hidden="true"');
+
+  // 2) CSS breakpoint visibility: display: none by default (no display: contents), mobile swaps badge & pill
+  const defaultPillRule = /(?:^|\n)\.network-map-fleet-pill\s*\{([^}]*)\}/.exec(baseCss);
+  assert.ok(defaultPillRule, 'base.css defines default .network-map-fleet-pill rule');
+  assert.ok(/display:\s*none\b/.test(defaultPillRule[1]), '.network-map-fleet-pill uses display: none outside mobile');
+  assert.ok(!/display:\s*contents\b/.test(defaultPillRule[1]), '.network-map-fleet-pill does not use display: contents');
+
+  const mobileStart = baseCss.indexOf('@media (max-width: 959px)');
+  assert.ok(mobileStart > 0, 'base.css defines @media (max-width: 959px)');
+  let depth = 0;
+  let mobileEnd = mobileStart;
+  for (let i = baseCss.indexOf('{', mobileStart); i < baseCss.length; i++) {
+    if (baseCss[i] === '{') depth++;
+    else if (baseCss[i] === '}' && --depth === 0) { mobileEnd = i + 1; break; }
+  }
+  const mobileCss = baseCss.slice(mobileStart, mobileEnd);
+  assert.ok(/#network-map-fleet-badge[\s\S]*?display:\s*none\b/.test(mobileCss), 'mobile landing hides static #network-map-fleet-badge');
+  assert.ok(/body\.is-landing-view\s+\.network-map-fleet-pill\s*\{[^}]*display:\s*inline-flex\b/.test(mobileCss), 'mobile landing shows .network-map-fleet-pill as inline-flex');
+  assert.ok(/body\.is-landing-view\s+\.network-map-fleet-pill\s+\.network-map-fleet-full\s*\{[^}]*display:\s*none\b/.test(mobileCss), 'mobile collapsed pill hides .network-map-fleet-full');
+  assert.ok(/body\.is-landing-view\s+\.network-map-fleet-pill\.is-expanded\s+\.network-map-fleet-full\s*\{[^}]*display:\s*inline\b/.test(mobileCss), 'mobile expanded pill shows .network-map-fleet-full');
+  assert.ok(/body\.is-landing-view\s+\.network-map-fleet-pill\.is-expanded\s+\.network-map-fleet-compact\s*\{[^}]*display:\s*none\b/.test(mobileCss), 'mobile expanded pill hides .network-map-fleet-compact');
+
+  // 3) Behavioral checks: updateNetworkMapBadge(), mobile-only click guard, desktop matchMedia reset, matchMedia fallback
+  const makeMockEl = (initialAttrs = {}) => {
+    const attrs = new Map(Object.entries(initialAttrs));
+    const classes = new Set();
+    const listeners = new Map();
+    return {
+      textContent: '—',
+      dataset: {},
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); },
+        toggle(c) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type) {
+        for (const fn of (listeners.get(type) || [])) fn();
+      }
+    };
+  };
+
+  const badgeEl = makeMockEl();
+  const fullEl = makeMockEl();
+  const compactEl = makeMockEl();
+  const pillEl = makeMockEl({ 'aria-expanded': 'false', 'aria-label': 'Estat de la flota en directe' });
+  const elMap = new Map([
+    ['network-map-fleet-badge', badgeEl],
+    ['network-map-fleet-full', fullEl],
+    ['network-map-fleet-compact', compactEl],
+    ['network-map-fleet-pill', pillEl]
+  ]);
+
+  let isDesktop = false;
+  const mqListeners = [];
+  const win = {
+    addEventListener() {},
+    matchMedia: () => ({
+      get matches() { return isDesktop; },
+      addEventListener(type, fn) {
+        if (type === 'change') mqListeners.push(fn);
+      }
+    }),
+    ArriboI18n: {
+      t(k, v) {
+        if (k === 'netMap.busesSplit') return `${v.total} busos · ${v.live} en directe · ${v.estimated} estimats`;
+        if (k === 'netMap.busesLive') return `${v.total} busos en directe`;
+        if (k === 'netMap.noBusesNow') return 'Sense autobusos ara mateix';
+        if (k === 'netMap.trainMany') return `${v.n} trens`;
+        return k;
+      }
+    }
+  };
+  const doc = {
+    body: { classList: { contains: () => true, add() {}, remove() {} } },
+    getElementById: id => elMap.get(id) || null
+  };
+
+  const sandbox = {
+    window: win,
+    document: doc,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'app.js' });
+
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.networkMap = {
+    lineFilter: 'all',
+    fleetCounts: () => ({ total: 12, live: 10, estimated: 2 }),
+    trainCounts: () => ({ total: 3, inView: false, stale: 0 })
+  };
+
+  // updateNetworkMapBadge populates all three spans and removes initial aria-label
+  app.updateNetworkMapBadge();
+  assert.equal(badgeEl.textContent, '12 busos · 10 en directe · 2 estimats · 3 trens', 'updateNetworkMapBadge writes full count to #network-map-fleet-badge');
+  assert.equal(fullEl.textContent, '12 busos · 10 en directe · 2 estimats · 3 trens', 'updateNetworkMapBadge writes full count to #network-map-fleet-full');
+  assert.equal(compactEl.textContent, '12 busos', 'updateNetworkMapBadge writes short count to #network-map-fleet-compact');
+  assert.equal(pillEl.getAttribute('aria-label'), null, 'updateNetworkMapBadge removes initial aria-label from #network-map-fleet-pill');
+
+  // Zero-bus branch also populates all three spans and keeps aria-label removed
+  pillEl.setAttribute('aria-label', 'Estat de la flota en directe');
+  app.networkMap.fleetCounts = () => ({ total: 0, live: 0, estimated: 0 });
+  app.updateNetworkMapBadge();
+  assert.equal(badgeEl.textContent, 'Sense autobusos ara mateix · 3 trens', 'zero-bus branch updates #network-map-fleet-badge');
+  assert.equal(fullEl.textContent, 'Sense autobusos ara mateix · 3 trens', 'zero-bus branch updates #network-map-fleet-full');
+  assert.equal(compactEl.textContent, 'Sense autobusos ara mateix', 'zero-bus branch updates #network-map-fleet-compact');
+  assert.equal(pillEl.getAttribute('aria-label'), null, 'zero-bus branch removes initial aria-label from #network-map-fleet-pill');
+
+  // setupLandingMapCollapse click guard & desktop viewport reset
+  app.setupLandingMapCollapse();
+  pillEl.dispatch('click');
+  assert.equal(pillEl.classList.contains('is-expanded'), true, 'mobile click expands #network-map-fleet-pill');
+  assert.equal(pillEl.getAttribute('aria-expanded'), 'true', 'mobile click sets aria-expanded="true"');
+
+  // Crossing to desktop resets .is-expanded and aria-expanded="false"
+  isDesktop = true;
+  for (const fn of mqListeners) fn({ matches: true });
+  assert.equal(pillEl.classList.contains('is-expanded'), false, 'crossing 960px removes .is-expanded');
+  assert.equal(pillEl.getAttribute('aria-expanded'), 'false', 'crossing 960px resets aria-expanded="false"');
+
+  // Clicking on desktop is a no-op
+  pillEl.dispatch('click');
+  assert.equal(pillEl.classList.contains('is-expanded'), false, 'desktop click does not expand #network-map-fleet-pill');
+  assert.equal(pillEl.getAttribute('aria-expanded'), 'false', 'desktop click keeps aria-expanded="false"');
+
+  // Minimal environment without window.matchMedia does not throw and still toggles
+  const pillNoMq = makeMockEl({ 'aria-expanded': 'false' });
+  const sandboxNoMq = {
+    window: { addEventListener() {} },
+    document: {
+      body: { classList: { contains: () => true, add() {}, remove() {} } },
+      getElementById: id => (id === 'network-map-fleet-pill' ? pillNoMq : null)
+    },
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandboxNoMq.globalThis = sandboxNoMq;
+  vm.createContext(sandboxNoMq);
+  vm.runInContext(appJs + '\n;globalThis.__TransitApp = TransitApp;', sandboxNoMq, { filename: 'app.js' });
+  const appNoMq = Object.create(sandboxNoMq.__TransitApp.prototype);
+  appNoMq.setupLandingMapCollapse();
+  pillNoMq.dispatch('click');
+  assert.equal(pillNoMq.classList.contains('is-expanded'), true, 'without matchMedia, click safely toggles .is-expanded');
+  assert.equal(pillNoMq.getAttribute('aria-expanded'), 'true', 'without matchMedia, click safely sets aria-expanded="true"');
+
+  ok('desktop static fleet badge and accessible mobile fleet pill button verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');

@@ -7631,10 +7631,28 @@ class TransitApp {
     const fleetPill = document.getElementById('network-map-fleet-pill');
     if (fleetPill && !fleetPill.dataset.ready) {
       fleetPill.dataset.ready = '1';
+      const isDesktopViewport = () => (
+        typeof window.matchMedia === 'function'
+          ? Boolean(window.matchMedia('(min-width: 960px)')?.matches)
+          : false
+      );
       fleetPill.addEventListener('click', () => {
+        if (isDesktopViewport()) return;
         const expanded = fleetPill.classList.toggle('is-expanded');
         fleetPill.setAttribute('aria-expanded', String(expanded));
       });
+      if (typeof window.matchMedia === 'function') {
+        const desktopMq = window.matchMedia('(min-width: 960px)');
+        if (typeof desktopMq?.addEventListener === 'function') {
+          desktopMq.addEventListener('change', (e) => {
+            const isDesktop = e && typeof e.matches === 'boolean' ? e.matches : Boolean(desktopMq.matches);
+            if (isDesktop) {
+              fleetPill.classList.remove('is-expanded');
+              fleetPill.setAttribute('aria-expanded', 'false');
+            }
+          });
+        }
+      }
     }
   }
 
@@ -7854,21 +7872,28 @@ class TransitApp {
     const trainText = trains.total > 0
       ? ` · ${t(trains.total === 1 ? 'netMap.trainOne' : 'netMap.trainMany', { n: trains.total })}${trains.inView ? t('netMap.inView') : ''}${trains.stale > 0 ? t('netMap.staleCount', { n: trains.stale }) : ''}`
       : '';
+    const fullEl = document.getElementById('network-map-fleet-full');
     const compact = document.getElementById('network-map-fleet-compact');
+    const pill = document.getElementById('network-map-fleet-pill');
     if (total === 0) {
       const full = `${scope}${t('netMap.noBusesNow')}${trainText}`;
       badge.textContent = full;
+      if (fullEl) fullEl.textContent = full;
       if (compact) compact.textContent = `${scope}${t('netMap.noBusesNow')}`;
+      if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
       return;
     }
     const busText = estimated > 0
       ? t('netMap.busesSplit', { total, live, estimated })
       : t('netMap.busesLive', { total, live });
-    badge.textContent = scope + busText + trainText;
+    const full = scope + busText + trainText;
+    badge.textContent = full;
+    if (fullEl) fullEl.textContent = full;
     if (compact) {
       const shortBus = String(busText).split(/\s*[·•]\s*/)[0].trim();
       compact.textContent = scope + shortBus;
     }
+    if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
   }
 
   readNetworkMapFilter() {
