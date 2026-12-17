@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1119,4 +1120,503 @@ func TestFgcAccessFlightRecoversPanic(t *testing.T) {
 	if remaining != 0 {
 		t.Fatalf("expected fgcAccessFlights to be cleaned up, got %d entries", remaining)
 	}
+}
+
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestPlannerWalkBatchAndWalkGeoRecoverPanic(t *testing.T) {
+	t.Run("runWalkBatch recovers panic and allows subsequent routing", func(t *testing.T) {
+		var logBuf syncLogBuffer
+		origLog := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(origLog)
+
+		origWalkURL := walkRouter.url
+		origWalkKey := walkRouter.key
+		origWalkCache := walkRouter.cache
+		origWalkOrder := walkRouter.order
+		origWalkPending := walkRouter.pending
+		origWalkActive := walkRouter.active
+		origHTTP := defaultHTTPClient
+		defer func() {
+			walkRouter.mu.Lock()
+			walkRouter.url = origWalkURL
+			walkRouter.key = origWalkKey
+			walkRouter.cache = origWalkCache
+			walkRouter.order = origWalkOrder
+			walkRouter.pending = origWalkPending
+			walkRouter.active = origWalkActive
+			walkRouter.mu.Unlock()
+			defaultHTTPClient = origHTTP
+			upstreamGuard.reset("ors:walk-panic.invalid")
+		}()
+
+		walkRouter.mu.Lock()
+		walkRouter.url = "http://walk-panic.invalid"
+		walkRouter.key = ""
+		walkRouter.cache = map[string]*walkCacheEntry{}
+		walkRouter.order = nil
+		walkRouter.pending = map[string]*walkFlight{}
+		walkRouter.active = 0
+		walkRouter.mu.Unlock()
+
+		var shouldPanic atomic.Bool
+		shouldPanic.Store(true)
+		var panicCount atomic.Int32
+		var okCount atomic.Int32
+		defaultHTTPClient = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if shouldPanic.Load() {
+					panicCount.Add(1)
+					panic("boom ors walk transport")
+				}
+				okCount.Add(1)
+				body := `{"features":[{"properties":{"summary":{"distance":120,"duration":90}},"geometry":{"type":"LineString","coordinates":[[2.4440,41.5390],[2.4445,41.5395]]}}]}`
+				return makeJSONResponse(http.StatusOK, body), nil
+			}),
+		}
+
+		ensurePlannerTestSchedules(t)
+		w := newWorld("test-walk-panic")
+		trk := w.tracker
+		for _, id := range []string{"1011", "1012"} {
+			trk.allStopsMap.Set(id, O("id", id, "name", "Parada "+id, "latitude", 41.539, "longitude", 2.444))
+		}
+		futureISO := time.UnixMilli(nowMs() + 5*60*1000).UTC().Format(time.RFC3339)
+		w.siri.rpc = func(op string, args *Obj) (any, error) {
+			if op == "getMataroStopArrivals" {
+				return []any{
+					O(
+						"lineId", args.Str("lineRef"),
+						"direction", "0",
+						"expectedIso", futureISO,
+						"aimedIso", futureISO,
+						"departureTime", madridTime(nowMs()+5*60*1000).Format("15:04"),
+						"minutesAway", 5.0,
+						"isRealTime", true,
+					),
+				}, nil
+			}
+			return []any{}, nil
+		}
+
+		walkA := []float64{41.5390, 2.4440}
+		walkB := []float64{41.5395, 2.4445}
+		walkC := []float64{41.5400, 2.4450}
+		candidates := []*Obj{
+			makeSyntheticCandidate("1", "0", "1011", "1099", walkA, walkB, 10),
+			makeSyntheticCandidate("2", "0", "1012", "1098", walkA, walkC, 11),
+		}
+
+		w.mu.Lock()
+		_, err := evaluateJourneys(w, candidates, trk, planOptions{preference: "fastest"})
+		w.mu.Unlock()
+
+		if !errors.Is(err, errRecoveredPanic) {
+			t.Fatalf("expected errRecoveredPanic from evaluateJourneys, got %v", err)
+		}
+		if panicCount.Load() == 0 {
+			t.Fatal("expected panicking walk transport to be invoked")
+		}
+		if !strings.Contains(logBuf.String(), "[Planner:walkRoute] Recovered panic:") {
+			t.Fatalf("expected Planner:walkRoute panic log, got:\n%s", logBuf.String())
+		}
+		if !walkRouter.mu.TryLock() {
+			t.Fatal("walkRouter.mu remained locked after panic")
+		}
+		pendingLen := len(walkRouter.pending)
+		active := walkRouter.active
+		walkRouter.cache = map[string]*walkCacheEntry{}
+		walkRouter.order = nil
+		walkRouter.mu.Unlock()
+		if pendingLen != 0 || active != 0 {
+			t.Fatalf("expected walkRouter pending=0 active=0 after panic, got pending=%d active=%d", pendingLen, active)
+		}
+
+		// Subsequent call with healthy transport succeeds.
+		shouldPanic.Store(false)
+		candidates2 := []*Obj{
+			makeSyntheticCandidate("1", "0", "1011", "1099", walkA, walkB, 10),
+		}
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, candidates2, trk, planOptions{preference: "fastest"})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("expected subsequent evaluateJourneys to succeed, got %v", err)
+		}
+		if len(got) == 0 {
+			t.Fatal("expected subsequent evaluateJourneys to return itineraries")
+		}
+		if okCount.Load() == 0 {
+			t.Fatal("expected subsequent walk transport call to run")
+		}
+	})
+
+	t.Run("pedestrianRouter.route unlocks mutex if cacheSet panics", func(t *testing.T) {
+		origHTTP := defaultHTTPClient
+		defaultHTTPClient = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return nil, errors.New("offline")
+			}),
+		}
+		defer func() {
+			defaultHTTPClient = origHTTP
+			upstreamGuard.reset("ors:walk-cache-panic.invalid")
+		}()
+
+		// Nil cache map causes pr.cacheSet to panic on map assignment while pr.mu is held.
+		pr := &pedestrianRouter{
+			url:      "http://walk-cache-panic.invalid",
+			timeout:  time.Second,
+			maxEntry: 8,
+			cache:    nil,
+			pending:  map[string]*walkFlight{},
+		}
+		panicked := recoverRun("TestWalkCacheSet", func() {
+			_, _ = pr.route(context.Background(), []float64{41.5390, 2.4440}, []float64{41.5395, 2.4445}, 80, &walkBudget{remaining: 4})
+		})
+		if !panicked {
+			t.Fatal("expected panic from nil pr.cache in pr.cacheSet")
+		}
+		if !pr.mu.TryLock() {
+			t.Fatal("pedestrianRouter.mu remained locked after panic in cacheSet")
+		}
+		pendingLen := len(pr.pending)
+		active := pr.active
+		pr.mu.Unlock()
+		if pendingLen != 0 || active != 0 {
+			t.Fatalf("expected pending=0 active=0 after cacheSet panic, got pending=%d active=%d", pendingLen, active)
+		}
+	})
+}
+
+func TestRailPlanFanOutRecoversPanics(t *testing.T) {
+	baseFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"FGC,FGC,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"RL1,FGC,L1,Alpha - Beta,1,7C7CBF,FFFFFF\n" +
+			"RL2,FGC,L2,Gamma - Delta,1,008000,FFFFFF\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"RL1,ALL,t_l1_day,Beta,0\n" +
+			"RL2,ALL,t_l2_day,Delta,0\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"BCN_A,Estacio Alpha,41.3850,2.1700,0,\n" +
+			"BCN_B,Estacio Beta,41.3990,2.1700,0,\n" +
+			"BCN_C,Estacio Gamma,41.4300,2.2100,0,\n" +
+			"BCN_D,Estacio Delta,41.4500,2.2300,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"t_l1_day,10:15:00,10:15:00,BCN_A,1\n" +
+			"t_l1_day,10:25:00,10:25:00,BCN_B,2\n" +
+			"t_l2_day,10:45:00,10:45:00,BCN_C,1\n" +
+			"t_l2_day,11:00:00,11:00:00,BCN_D,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+	}
+
+	dayDepart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+
+	injectNilDB := func(t *testing.T, k *Worker, agency string) {
+		t.Helper()
+		p := gtfsTimetablePath(agency)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("mkdir timetable dir: %v", err)
+		}
+		if err := os.WriteFile(p, []byte("placeholder"), 0o600); err != nil {
+			t.Fatalf("write placeholder timetable: %v", err)
+		}
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat placeholder timetable: %v", err)
+		}
+		k.railTT.mu.Lock()
+		if k.railTT.open == nil {
+			k.railTT.open = map[string]*rtTimetable{}
+			k.railTT.mod = map[string]time.Time{}
+		}
+		k.railTT.open[agency] = &rtTimetable{db: nil}
+		k.railTT.mod[agency] = fi.ModTime()
+		k.railTT.mu.Unlock()
+	}
+
+	t.Run("railPlanOp spawn recovers panic and subsequent query succeeds", func(t *testing.T) {
+		var logBuf syncLogBuffer
+		origLog := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(origLog)
+
+		k := setupRailPlanTestEnv(t, "fgc", baseFeed)
+		// Poison fgc timetable handle with nil db so spawn goroutine panics.
+		p := gtfsTimetablePath("fgc")
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat fgc timetable: %v", err)
+		}
+		k.railTT.mu.Lock()
+		k.railTT.open = map[string]*rtTimetable{"fgc": {db: nil}}
+		k.railTT.mod = map[string]time.Time{"fgc": fi.ModTime()}
+		k.railTT.mu.Unlock()
+
+		args := O(
+			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "lat", 41.3850, "lon", 2.1700, "hasPoint", true),
+			"to", O("typed", "Estacio Beta", "name", "Estacio Beta", "lat", 41.3990, "lon", 2.1700, "hasPoint", true),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		_, err = k.railPlanOp(context.Background(), args)
+		if !errors.Is(err, errRecoveredPanic) {
+			t.Fatalf("expected errRecoveredPanic from railPlanOp, got %v", err)
+		}
+		if !strings.Contains(logBuf.String(), "[RailPlan:query] Recovered panic:") {
+			t.Fatalf("expected RailPlan:query panic log, got:\n%s", logBuf.String())
+		}
+
+		// Clear poisoned handle so railTT reopens real SQLite DB and verify subsequent query succeeds.
+		k.railTT.close()
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("expected subsequent railPlanOp to succeed, got %v", err)
+		}
+		if len(res.(*Obj).Arr("itineraries")) == 0 {
+			t.Fatal("expected itineraries on subsequent healthy railPlanOp")
+		}
+	})
+
+	t.Run("railPlanOp midQuery recovers panic in 3-leg fallback", func(t *testing.T) {
+		var logBuf syncLogBuffer
+		origLog := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(origLog)
+
+		k := setupRailPlanTestEnv(t, "fgc", baseFeed)
+		// Register a renfe_rodalies stop at BCN_C coordinates so bridgeStopsForSecond includes renfe_rodalies.
+		rodOp := &rtCatalogOp{
+			AgencyID: "renfe_rodalies",
+			Mode:     "rail",
+			Lines:    []rtRoute{{Code: "R1", Name: "R1"}},
+			Profiles: map[string]*rtLineProfile{
+				"R1": {
+					Code: "R1",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "ROD_MID", Name: "Rodalies Bridge", Lat: 41.4300, Lon: 2.2100},
+						},
+					}},
+				},
+			},
+		}
+		prevRod, hadPrevRod := rtCatalog.Load("renfe_rodalies")
+		rtCatalog.Store("renfe_rodalies", rodOp)
+		t.Cleanup(func() {
+			if hadPrevRod {
+				rtCatalog.Store("renfe_rodalies", prevRod)
+			} else {
+				rtCatalog.Delete("renfe_rodalies")
+			}
+		})
+		injectNilDB(t, k, "renfe_rodalies")
+
+		args := O(
+			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "lat", 41.3850, "lon", 2.1700, "hasPoint", true),
+			"to", O("typed", "Estacio Delta", "name", "Estacio Delta", "lat", 41.4500, "lon", 2.2300, "hasPoint", true),
+			"departUnix", float64(dayDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("expected railPlanOp 3-leg fallback to recover cleanly, got err=%v", err)
+		}
+		if res == nil {
+			t.Fatal("expected non-nil response after recovered midQuery panic")
+		}
+		if !strings.Contains(logBuf.String(), "[RailPlan:midQuery] Recovered panic:") {
+			t.Fatalf("expected RailPlan:midQuery panic log, got:\n%s", logBuf.String())
+		}
+	})
+
+	t.Run("expandRailEnds recovers panic and preserves surviving agency platforms", func(t *testing.T) {
+		var logBuf syncLogBuffer
+		origLog := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(origLog)
+
+		feedWithPlatforms := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"FGC,FGC,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,FGC,L1,Alpha - Beta,1,7C7CBF,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,ALL,t_l1_day,Beta,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"ST_ALPHA,Estacio Alpha,41.3850,2.1700,1,\n" +
+				"P_A1,Estacio Alpha Via 1,41.3850,2.1700,0,ST_ALPHA\n" +
+				"P_A2,Estacio Alpha Via 2,41.3851,2.1700,0,ST_ALPHA\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_l1_day,10:15:00,10:15:00,P_A1,1\n" +
+				"t_l1_day,10:20:00,10:20:00,P_A2,2\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		}
+		k := setupRailPlanTestEnv(t, "fgc", feedWithPlatforms)
+		injectNilDB(t, k, "rodalies")
+
+		ends := map[string]railEnd{
+			"fgc\x00ST_ALPHA":    {Agency: "fgc", StopID: "ST_ALPHA", Name: "Estacio Alpha"},
+			"rodalies\x00ROD_01": {Agency: "rodalies", StopID: "ROD_01", Name: "Rodalies Broken"},
+		}
+		expanded := k.expandRailEnds(context.Background(), ends)
+		if !strings.Contains(logBuf.String(), "[RailPlan:expandEnds] Recovered panic:") {
+			t.Fatalf("expected RailPlan:expandEnds panic log, got:\n%s", logBuf.String())
+		}
+		if _, ok := expanded["fgc\x00P_A1"]; !ok {
+			t.Fatalf("expected surviving agency platform fgc/P_A1 in expanded map, got %v", expanded)
+		}
+		if _, ok := expanded["fgc\x00P_A2"]; !ok {
+			t.Fatalf("expected surviving agency platform fgc/P_A2 in expanded map, got %v", expanded)
+		}
+	})
+}
+
+func TestFleetBroadcasterStartRecoversPanicAndKeepsPinging(t *testing.T) {
+	var logBuf syncLogBuffer
+	origLog := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origLog)
+
+	origInterval := ssePingInterval
+	ssePingInterval = 15 * time.Millisecond
+	defer func() { ssePingInterval = origInterval }()
+
+	s := newSSETestServer()
+	b := s.fleet
+
+	// Inject a nil client so pingAll panics while holding s.w.mu.
+	s.w.mu.Lock()
+	b.clients = []*sseClient{nil}
+	s.w.mu.Unlock()
+
+	b.start()
+	defer func() {
+		s.w.mu.Lock()
+		b.shutdown()
+		s.w.mu.Unlock()
+	}()
+
+	// Wait until at least one panic has been recovered and logged.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(logBuf.String(), "[SSE:pingAll] Recovered panic:") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(logBuf.String(), "[SSE:pingAll] Recovered panic:") {
+		t.Fatalf("expected SSE:pingAll panic log, got:\n%s", logBuf.String())
+	}
+
+	// Verify s.w.mu was unlocked via defer (no deadlock) and replace with a healthy client.
+	healthy := &sseClient{key: "192.0.2.1", queue: newMsgQueue[[]byte]()}
+	lockDone := make(chan struct{})
+	go func() {
+		s.w.mu.Lock()
+		b.clients = []*sseClient{healthy}
+		s.w.mu.Unlock()
+		close(lockDone)
+	}()
+	select {
+	case <-lockDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("s.w.mu remained locked after pingAll panic")
+	}
+
+	// Verify the heartbeat ticker survived the panic and delivers a ping to the healthy client.
+	pingDone := make(chan bool, 1)
+	go func() {
+		_, isPing, ok := healthy.nextFrame()
+		pingDone <- ok && isPing
+	}()
+	select {
+	case gotPing := <-pingDone:
+		if !gotPing {
+			t.Fatal("expected healthy SSE client to receive heartbeat ping after panic recovery")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fleetBroadcaster ticker did not deliver ping after recovering panic")
+	}
+}
+
+func TestLiveDelaysRecordAsyncSaveRecoversPanic(t *testing.T) {
+	var logBuf syncLogBuffer
+	origLog := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origLog)
+
+	savePath := filepath.Join(t.TempDir(), "live_delays.json")
+	store := &liveDelaysStore{
+		path:     savePath,
+		lastSave: time.Now().Add(-2 * liveDelaySaveEvery),
+		byAgency: map[string]*liveDelayBucket{
+			"corrupt": nil, // triggers nil-deref panic inside save(false) while s.mu is held
+		},
+	}
+
+	now := time.Now()
+	store.record(ambAgencyID, "L10", "Pl. Espanya", "trip-1", 120, now)
+
+	// Wait for the async save goroutine to recover and reset s.saving to false.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !store.saving.Load() && strings.Contains(logBuf.String(), "[LiveDelays:save] Recovered panic:") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(logBuf.String(), "[LiveDelays:save] Recovered panic:") {
+		t.Fatalf("expected LiveDelays:save panic log, got:\n%s", logBuf.String())
+	}
+	if store.saving.Load() {
+		t.Fatal("store.saving remained true after panic recovery")
+	}
+	if !store.mu.TryLock() {
+		t.Fatal("store.mu remained locked after panic in save")
+	}
+	delete(store.byAgency, "corrupt")
+	store.mu.Unlock()
+	if !store.saveMu.TryLock() {
+		t.Fatal("store.saveMu remained locked after panic in save")
+	}
+	store.saveMu.Unlock()
+
+	// Subsequent record triggers a healthy async save that persists the JSON file.
+	store.record(ambAgencyID, "L10", "Pl. Espanya", "trip-2", 180, now.Add(time.Minute))
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !store.saving.Load() {
+			if data, err := os.ReadFile(savePath); err == nil && len(data) > 0 {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected subsequent liveDelaysStore async save to persist %s", savePath)
 }

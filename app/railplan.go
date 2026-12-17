@@ -1083,7 +1083,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 				go func() {
 					defer wg.Done()
 					defer func() { <-sem }()
-					fn()
+					if recoverRun("RailPlan:query", fn) {
+						recordErr(errRecoveredPanic)
+					}
 				}()
 				return true
 			}
@@ -1257,16 +1259,20 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 							go func() {
 								defer wg.Done()
 								defer func() { <-sem }()
-								tt, err := k.railTT.get(ag)
-								if err != nil {
-									return
+								if recoverRun("RailPlan:midQuery", func() {
+									tt, err := k.railTT.get(ag)
+									if err != nil {
+										return
+									}
+									ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight, maxSecondBoard)
+									if err != nil {
+										recordErr(err)
+										return
+									}
+									midByIdx[idx] = ls
+								}) {
+									recordErr(errRecoveredPanic)
 								}
-								ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight, maxSecondBoard)
-								if err != nil {
-									recordErr(err)
-									return
-								}
-								midByIdx[idx] = ls
 							}()
 						}
 						wg.Wait()
@@ -1383,13 +1389,15 @@ expLoop:
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			tt, err := k.railTT.get(ag)
-			if err != nil {
-				return
-			}
-			if groups, err := tt.stationPlatformGroups(ctx, stops); err == nil {
-				results[idx] = groups
-			}
+			recoverRun("RailPlan:expandEnds", func() {
+				tt, err := k.railTT.get(ag)
+				if err != nil {
+					return
+				}
+				if groups, err := tt.stationPlatformGroups(ctx, stops); err == nil {
+					results[idx] = groups
+				}
+			})
 		}()
 	}
 	wg.Wait()

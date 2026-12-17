@@ -161,34 +161,42 @@ func (s *liveDelaysStore) save(force bool) {
 	}
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	s.mu.Lock()
-	if s.path == "" || !s.dirty || (!force && time.Since(s.lastSave) < liveDelaySaveEvery) {
-		s.mu.Unlock()
-		return
-	}
-	p := s.path
-	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
-	snap := liveDelayDiskFile{
-		Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
-		Dropped: make(map[string]int, len(s.byAgency)),
-	}
-	for agency, bkt := range s.byAgency {
-		var kept []liveDelaySample
-		for _, sm := range bkt.samples {
-			if sm.TsMs >= cutoff {
-				kept = append(kept, sm)
+	var p string
+	var snap liveDelayDiskFile
+	shouldWrite := false
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.path == "" || !s.dirty || (!force && time.Since(s.lastSave) < liveDelaySaveEvery) {
+			return
+		}
+		p = s.path
+		cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
+		snap = liveDelayDiskFile{
+			Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
+			Dropped: make(map[string]int, len(s.byAgency)),
+		}
+		for agency, bkt := range s.byAgency {
+			var kept []liveDelaySample
+			for _, sm := range bkt.samples {
+				if sm.TsMs >= cutoff {
+					kept = append(kept, sm)
+				}
+			}
+			if len(kept) > 0 {
+				snap.Samples[agency] = kept
+			}
+			if bkt.dropped > 0 {
+				snap.Dropped[agency] = bkt.dropped
 			}
 		}
-		if len(kept) > 0 {
-			snap.Samples[agency] = kept
-		}
-		if bkt.dropped > 0 {
-			snap.Dropped[agency] = bkt.dropped
-		}
+		s.dirty = false
+		s.lastSave = time.Now()
+		shouldWrite = true
+	}()
+	if !shouldWrite {
+		return
 	}
-	s.dirty = false
-	s.lastSave = time.Now()
-	s.mu.Unlock()
 
 	writeJSONAtomicWithRetry(p, snap, "[LiveDelays]", &s.mu, func() {
 		s.dirty = true
@@ -294,7 +302,9 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	if needSave && s.saving.CompareAndSwap(false, true) {
 		go func() {
 			defer s.saving.Store(false)
-			s.save(false)
+			recoverRun("LiveDelays:save", func() {
+				s.save(false)
+			})
 		}()
 	}
 }

@@ -146,6 +146,11 @@ func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed
 		func() {
 			defer func() {
 				pr.mu.Lock()
+				defer pr.mu.Unlock()
+				fl.val = res
+				delete(pr.pending, cacheKey)
+				pr.active--
+				close(fl.done)
 				if canceledErr == nil {
 					ttl := 15000.0
 					if res != nil {
@@ -153,11 +158,6 @@ func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed
 					}
 					pr.cacheSet(cacheKey, &walkCacheEntry{value: res, expires: float64(nowMs()) + ttl})
 				}
-				fl.val = res
-				delete(pr.pending, cacheKey)
-				pr.active--
-				close(fl.done)
-				pr.mu.Unlock()
 			}()
 			r, err := pr.fetchRoute(ctx, from, to)
 			if err == nil {

@@ -1117,12 +1117,14 @@ func (b *fleetBroadcaster) serve(res *xres) {
 	}
 }
 
+var ssePingInterval = 25 * time.Second
+
 func (b *fleetBroadcaster) pingAll() {
 	b.s.w.mu.Lock()
+	defer b.s.w.mu.Unlock()
 	for _, c := range append([]*sseClient(nil), b.clients...) {
 		c.signalPing()
 	}
-	b.s.w.mu.Unlock()
 }
 
 func (b *fleetBroadcaster) start() {
@@ -1132,14 +1134,14 @@ func (b *fleetBroadcaster) start() {
 	b.stop = make(chan struct{})
 	stop := b.stop
 	go func() {
-		t := time.NewTicker(25 * time.Second)
+		t := time.NewTicker(ssePingInterval)
 		defer t.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-t.C:
-				b.pingAll()
+				recoverRun("SSE:pingAll", b.pingAll)
 			}
 		}
 	}()
