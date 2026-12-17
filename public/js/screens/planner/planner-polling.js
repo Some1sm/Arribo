@@ -1,19 +1,28 @@
-/* global PlannerPageApp */
 /**
- * planner-polling.js — real-time refresh loop for the current result set.
+ * planner-polling.js — real-time refresh loop controller for the current result set.
  */
+import { ArriboConnectivity } from '../../shared/pwa.js';
+import {
+  POLL_REALTIME_DELAYS_MS,
+  POLL_TIMETABLE_DELAY_MS,
+  POLL_IDLE_CAP_MS,
+  POLL_RESUME_COOLDOWN_MS
+} from './planner-store.js';
 
-(() => {
-  'use strict';
-  Object.assign(globalThis.PlannerPageApp.prototype, {
-  hasRealTimeItineraries(itineraries = this.currentItineraries) {
+export class PlannerPollingController {
+  constructor({ app, store }) {
+    this.app = app;
+    this.store = store;
+  }
+
+  hasRealTimeItineraries(itineraries = this.store.get('currentItineraries')) {
     if (!Array.isArray(itineraries) || itineraries.length === 0) return false;
     return itineraries.some(it => {
       if (!it) return false;
       if (it.isRealTime) return true;
       return Array.isArray(it.legs) && it.legs.some(leg => Boolean(leg && leg.isRealTime));
     });
-  },
+  }
 
   computeItinerariesFingerprint(itineraries) {
     if (!Array.isArray(itineraries) || itineraries.length === 0) return '';
@@ -35,142 +44,150 @@
           }))
         : []
     })));
-  },
+  }
 
   resetPollingState(now = Date.now()) {
-    this._pollBackoffStep = 0;
-    this._lastInteractionAt = now;
-  },
+    this.store.patch({
+      _pollBackoffStep: 0,
+      _lastInteractionAt: now
+    });
+  }
 
   getPollDelayMs() {
     if (!this.hasRealTimeItineraries()) {
-      return PlannerPageApp.POLL_TIMETABLE_DELAY_MS;
+      return POLL_TIMETABLE_DELAY_MS;
     }
-    const delays = PlannerPageApp.POLL_REALTIME_DELAYS_MS;
-    const step = Math.max(0, Math.min(this._pollBackoffStep || 0, delays.length - 1));
-    return delays[step];
-  },
+    const step = Math.max(0, Math.min(this.store.get('_pollBackoffStep') || 0, POLL_REALTIME_DELAYS_MS.length - 1));
+    return POLL_REALTIME_DELAYS_MS[step];
+  }
 
   handleVisibilityChange() {
     if (document.hidden) {
       this.stopPolling();
       return;
     }
-    if (!this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || this.isOffline()) {
+    if (!this.store.get('lastSearchUrl') || this.store.get('currentItineraries').length === 0 || this.store.get('timeMode') === 'future' || this.app.isOffline()) {
       return;
     }
     this.stopPolling();
     const now = Date.now();
-    const wasIdleStopped = typeof this._lastInteractionAt === 'number'
-      && (now - this._lastInteractionAt) >= PlannerPageApp.POLL_IDLE_CAP_MS;
+    const lastInteractionAt = this.store.get('_lastInteractionAt');
+    const wasIdleStopped = typeof lastInteractionAt === 'number'
+      && (now - lastInteractionAt) >= POLL_IDLE_CAP_MS;
     if (wasIdleStopped) {
       this.resetPollingState(now);
     }
-    const elapsedSinceFetch = typeof this._lastPlanFetchAt === 'number'
-      ? Math.max(0, now - this._lastPlanFetchAt)
+    const lastFetchAt = this.store.get('_lastPlanFetchAt');
+    const elapsedSinceFetch = typeof lastFetchAt === 'number'
+      ? Math.max(0, now - lastFetchAt)
       : Infinity;
-    if (elapsedSinceFetch >= PlannerPageApp.POLL_RESUME_COOLDOWN_MS) {
-      this._lastInteractionAt = now;
+    if (elapsedSinceFetch >= POLL_RESUME_COOLDOWN_MS) {
+      this.store.set('_lastInteractionAt', now);
       this.refreshLiveDepartures();
     } else {
       const remaining = Math.max(0, this.getPollDelayMs() - elapsedSinceFetch);
       this.startPolling(remaining);
     }
-  },
+  }
 
   startPolling(overrideDelayMs = null) {
     this.stopPolling();
-    if (this.timeMode === 'future' || this.isOffline() || document.hidden || !this.lastSearchUrl || this.currentItineraries.length === 0) {
+    if (this.store.get('timeMode') === 'future' || this.app.isOffline() || document.hidden || !this.store.get('lastSearchUrl') || this.store.get('currentItineraries').length === 0) {
       return;
     }
     const now = Date.now();
-    if (typeof this._lastInteractionAt !== 'number') {
-      this._lastInteractionAt = now;
+    if (typeof this.store.get('_lastInteractionAt') !== 'number') {
+      this.store.set('_lastInteractionAt', now);
     }
-    const idleElapsed = now - this._lastInteractionAt;
+    const idleElapsed = now - this.store.get('_lastInteractionAt');
     const delay = typeof overrideDelayMs === 'number' ? Math.max(0, overrideDelayMs) : this.getPollDelayMs();
-    if (idleElapsed >= PlannerPageApp.POLL_IDLE_CAP_MS || idleElapsed + delay >= PlannerPageApp.POLL_IDLE_CAP_MS) {
+    if (idleElapsed >= POLL_IDLE_CAP_MS || idleElapsed + delay >= POLL_IDLE_CAP_MS) {
       return;
     }
-    this.pollTimer = setTimeout(() => {
-      this.pollTimer = null;
+    const timer = setTimeout(() => {
+      this.store.set('pollTimer', null);
       if (document.hidden) return;
-      if (typeof this._lastInteractionAt === 'number' && (Date.now() - this._lastInteractionAt) >= PlannerPageApp.POLL_IDLE_CAP_MS) {
+      const lastInt = this.store.get('_lastInteractionAt');
+      if (typeof lastInt === 'number' && (Date.now() - lastInt) >= POLL_IDLE_CAP_MS) {
         return;
       }
       this.refreshLiveDepartures();
     }, delay);
-  },
+    this.store.set('pollTimer', timer);
+  }
 
   stopPolling() {
-    if (this.pollTimer) {
-      clearTimeout(this.pollTimer);
-      this.pollTimer = null;
+    const timer = this.store.get('pollTimer');
+    if (timer) {
+      clearTimeout(timer);
+      this.store.set('pollTimer', null);
     }
-  },
+  }
 
   async refreshLiveDepartures() {
-    if (this._pollInFlight || !this.lastSearchUrl || this.currentItineraries.length === 0 || this.timeMode === 'future' || this.isOffline()) return;
-    this._pollInFlight = true;
-    const generation = this.searchGeneration;
-    const selectedId = this.currentItineraries[this.activeItineraryIndex]?.id;
-    const maxStep = PlannerPageApp.POLL_REALTIME_DELAYS_MS.length - 1;
+    const store = this.store;
+    const app = this.app;
+    if (store.get('_pollInFlight') || !store.get('lastSearchUrl') || store.get('currentItineraries').length === 0 || store.get('timeMode') === 'future' || app.isOffline()) return;
+    store.set('_pollInFlight', true);
+    const generation = store.get('searchGeneration');
+    const selectedId = store.get('currentItineraries')[store.get('activeItineraryIndex')]?.id;
+    const maxStep = POLL_REALTIME_DELAYS_MS.length - 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     let succeeded = false;
     try {
-      const res = await fetch(this.lastSearchUrl, { signal: controller.signal });
+      const res = await fetch(store.get('lastSearchUrl'), { signal: controller.signal });
       if (!res.ok) return;
       const data = await res.json();
-      if (generation !== this.searchGeneration) return;
-      this._lastPlanFetchAt = Date.now();
+      if (generation !== store.get('searchGeneration')) return;
+      store.set('_lastPlanFetchAt', Date.now());
       if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) return;
 
       succeeded = true;
-      window.ArriboConnectivity?.markOnline?.();
-      this.updateConnectivityStatus?.(false);
+      ArriboConnectivity?.markOnline?.();
+      app.updateConnectivityStatus?.(false);
       const selected = data.itineraries.findIndex(it => it.id === selectedId);
       const connectionLost = Boolean(selectedId && selected < 0);
       const nextFingerprint = this.computeItinerariesFingerprint(data.itineraries);
-      const prevFingerprint = this._lastRenderedFingerprint ?? this.computeItinerariesFingerprint(this.currentItineraries);
+      const prevFingerprint = store.get('_lastRenderedFingerprint') ?? this.computeItinerariesFingerprint(store.get('currentItineraries'));
       const unchanged = Boolean(nextFingerprint && nextFingerprint === prevFingerprint);
 
-      this.activeItineraryIndex = Math.max(0, selected);
-      this.currentItineraries = data.itineraries;
-      this.lastOriginStop = data.originStop || this.lastOriginStop;
-      this.lastDestStop = data.destStop || this.lastDestStop;
+      store.patch({
+        activeItineraryIndex: Math.max(0, selected),
+        currentItineraries: data.itineraries,
+        lastOriginStop: data.originStop || store.get('lastOriginStop'),
+        lastDestStop: data.destStop || store.get('lastDestStop')
+      });
 
       if (unchanged && !connectionLost) {
-        this._pollBackoffStep = Math.min((this._pollBackoffStep || 0) + 1, maxStep);
+        store.set('_pollBackoffStep', Math.min((store.get('_pollBackoffStep') || 0) + 1, maxStep));
         return;
       }
 
-      this._pollBackoffStep = 0;
+      store.set('_pollBackoffStep', 0);
       if (connectionLost) {
-        this.closeGuidedNavigation();
+        app.closeGuidedNavigation();
       }
 
-      // Re-render itinerary cards with fresh real-time/scheduled data
-      this.renderItineraries(this.currentItineraries, this.lastOriginStop, this.lastDestStop);
+      app.renderItineraries(store.get('currentItineraries'), store.get('lastOriginStop'), store.get('lastDestStop'));
       if (connectionLost) {
         const resultsEl = document.getElementById('page-planner-results');
         if (resultsEl) {
           const notice = document.createElement('div');
           notice.className = 'plan-refresh-notice';
           notice.setAttribute('role', 'status');
-          notice.textContent = this.t('plan.connectionLostAlert');
+          notice.textContent = app.t('plan.connectionLostAlert');
           resultsEl.prepend(notice);
         }
       }
 
-      // Preserve active card without re-fitting map bounds
-      this.selectItinerary(this.activeItineraryIndex, false);
+      app.selectItinerary(store.get('activeItineraryIndex'), false);
     } catch {} finally {
       clearTimeout(timer);
-      this._pollInFlight = false;
-      if (generation === this.searchGeneration) {
+      store.set('_pollInFlight', false);
+      if (generation === store.get('searchGeneration')) {
         if (!succeeded) {
-          this._pollBackoffStep = Math.min((this._pollBackoffStep || 0) + 1, maxStep);
+          store.set('_pollBackoffStep', Math.min((store.get('_pollBackoffStep') || 0) + 1, maxStep));
         }
         if (!document.hidden) {
           this.startPolling();
@@ -178,5 +195,4 @@
       }
     }
   }
-  });
-})();
+}

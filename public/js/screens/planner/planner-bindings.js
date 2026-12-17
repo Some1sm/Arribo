@@ -1,14 +1,17 @@
 /**
- * planner-bindings.js — every DOM listener the planner page installs.
- *
- * Kept apart from planner-core.js so neither file grows into a catch-all:
- * core owns state and layout, this owns the event wiring.
+ * planner-bindings.js — DOM event wiring controller for the planner screen.
  */
+import { TransitUtils } from '../../shared/utils.js';
 
-(() => {
-  'use strict';
-  Object.assign(globalThis.PlannerPageApp.prototype, {
+export class PlannerBindingsController {
+  constructor({ app, store }) {
+    this.app = app;
+    this.store = store;
+  }
+
   bindEvents() {
+    const app = this.app;
+    const store = this.store;
     const originInput = document.getElementById('page-planner-origin');
     const destInput = document.getElementById('page-planner-dest');
     const searchBtn = document.getElementById('btn-page-planner-search');
@@ -16,31 +19,31 @@
     const gpsBtn = document.getElementById('btn-page-planner-gps');
 
     if (originInput) {
-      this.setupAutocomplete(originInput, document.getElementById('page-planner-origin-dropdown'));
+      app.setupAutocomplete(originInput, document.getElementById('page-planner-origin-dropdown'));
       originInput.addEventListener('input', () => {
         if (originInput.value.trim()) {
-          this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
+          app.clearFieldError('page-planner-origin', 'page-planner-origin-error');
         }
       });
       originInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.defaultPrevented) this.runSearch();
+        if (e.key === 'Enter' && !e.defaultPrevented) app.runSearch();
       });
     }
 
     if (destInput) {
-      this.setupAutocomplete(destInput, document.getElementById('page-planner-dest-dropdown'));
+      app.setupAutocomplete(destInput, document.getElementById('page-planner-dest-dropdown'));
       destInput.addEventListener('input', () => {
         if (destInput.value.trim()) {
-          this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
+          app.clearFieldError('page-planner-dest', 'page-planner-dest-error');
         }
       });
       destInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.defaultPrevented) this.runSearch();
+        if (e.key === 'Enter' && !e.defaultPrevented) app.runSearch();
       });
     }
 
     if (searchBtn) {
-      searchBtn.addEventListener('click', () => this.runSearch());
+      searchBtn.addEventListener('click', () => app.runSearch());
     }
 
     if (swapBtn) {
@@ -57,16 +60,16 @@
           if (origVal !== undefined) destInput.dataset[key] = origVal;
           else delete destInput.dataset[key];
         }
-        if (originInput.value.trim()) this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
-        if (destInput.value.trim()) this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
+        if (originInput.value.trim()) app.clearFieldError('page-planner-origin', 'page-planner-origin-error');
+        if (destInput.value.trim()) app.clearFieldError('page-planner-dest', 'page-planner-dest-error');
         if (originInput.value && destInput.value) {
-          this.runSearch();
+          app.runSearch();
         }
       });
     }
 
     if (gpsBtn) {
-      gpsBtn.addEventListener('click', () => this.handleGpsLocation());
+      gpsBtn.addEventListener('click', () => app.handleGpsLocation());
     }
 
     const pickOriginBtn = document.getElementById('btn-page-planner-pick-origin');
@@ -74,24 +77,23 @@
     const pickCancelBtn = document.getElementById('btn-plan-map-pick-cancel');
     if (pickOriginBtn) {
       pickOriginBtn.addEventListener('click', () => {
-        this.setMapPickMode(this.mapPickMode === 'origin' ? null : 'origin');
+        app.setMapPickMode(store.get('mapPickMode') === 'origin' ? null : 'origin');
       });
     }
     if (pickDestBtn) {
       pickDestBtn.addEventListener('click', () => {
-        this.setMapPickMode(this.mapPickMode === 'dest' ? null : 'dest');
+        app.setMapPickMode(store.get('mapPickMode') === 'dest' ? null : 'dest');
       });
     }
     if (pickCancelBtn) {
-      pickCancelBtn.addEventListener('click', () => this.setMapPickMode(null));
+      pickCancelBtn.addEventListener('click', () => app.setMapPickMode(null));
     }
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.mapPickMode && !window.TransitUtils?.ModalFocusManager?.isOpen?.()) {
-        this.setMapPickMode(null);
+      if (e.key === 'Escape' && store.get('mapPickMode') && !TransitUtils?.ModalFocusManager?.isOpen?.()) {
+        app.setMapPickMode(null);
       }
     });
 
-    // Presets delegation
     const presetsContainer = document.querySelector('.plan-presets');
     if (presetsContainer) {
       presetsContainer.addEventListener('click', (e) => {
@@ -104,9 +106,9 @@
           delete destInput.dataset.lat;
           delete destInput.dataset.lon;
           delete destInput.dataset.direction;
-          this.clearFieldError('page-planner-dest', 'page-planner-dest-error');
+          app.clearFieldError('page-planner-dest', 'page-planner-dest-error');
           if (originInput && originInput.value.trim()) {
-            this.runSearch();
+            app.runSearch();
           } else if (originInput) {
             originInput.focus();
           }
@@ -114,7 +116,6 @@
       });
     }
 
-    // Preferences pills delegation
     const prefsGroup = document.getElementById('planner-prefs-group');
     if (prefsGroup) {
       prefsGroup.addEventListener('click', (e) => {
@@ -122,20 +123,18 @@
         if (!pill) return;
         document.querySelectorAll('.plan-pref-pill').forEach(p => p.classList.remove('active'));
         pill.classList.add('active');
-        this.selectedPreference = pill.dataset.pref || 'fastest';
+        store.set('selectedPreference', pill.dataset.pref || 'fastest');
         if (originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
-          this.runSearch();
+          app.runSearch();
         }
       });
     }
 
-    // Departure time mode tabs
     const timeTabs = document.getElementById('planner-time-tabs');
     const timeInputs = document.getElementById('planner-time-inputs');
     const timeInputVal = document.getElementById('plan-time-val');
     const dateInputVal = document.getElementById('plan-date-val');
 
-    // Default time & date inputs
     const nowD = new Date();
     if (timeInputVal && !timeInputVal.value) {
       const hh = String(nowD.getHours()).padStart(2, '0');
@@ -155,41 +154,41 @@
         if (!tab) return;
         document.querySelectorAll('.plan-time-tab').forEach(t => t.classList.remove('active'));
         tab.classList.add('active');
-        this.timeMode = tab.dataset.timeMode || 'now';
+        const nextMode = tab.dataset.timeMode || 'now';
+        store.set('timeMode', nextMode);
         if (timeInputs) {
-          timeInputs.style.display = this.timeMode === 'future' ? 'block' : 'none';
+          timeInputs.style.display = nextMode === 'future' ? 'block' : 'none';
         }
         if (originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
-          this.runSearch();
+          app.runSearch();
         }
       });
     }
 
     if (timeInputVal) {
       timeInputVal.addEventListener('change', () => {
-        if (this.timeMode === 'future' && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
-          this.runSearch();
+        if (store.get('timeMode') === 'future' && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
+          app.runSearch();
         }
       });
     }
     if (dateInputVal) {
       dateInputVal.addEventListener('change', () => {
-        if (this.timeMode === 'future' && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
-          this.runSearch();
+        if (store.get('timeMode') === 'future' && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
+          app.runSearch();
         }
       });
     }
 
-    // Secondary options toggle (Horari, a peu, trajectes desats)
     const toggleSecondaryBtn = document.getElementById('btn-toggle-secondary-options');
     if (toggleSecondaryBtn) {
       toggleSecondaryBtn.addEventListener('click', () => {
         const secondary = document.getElementById('planner-secondary-options');
         const isCollapsed = secondary?.classList.contains('is-collapsed');
-        this.setSecondaryOptionsVisibility(isCollapsed);
+        app.setSecondaryOptionsVisibility(isCollapsed);
         if (isCollapsed) {
-          if (typeof this.setSheetState === 'function') {
-            this.setSheetState('expanded');
+          if (typeof app.setSheetState === 'function') {
+            app.setSheetState('expanded');
           }
           if (secondary && typeof secondary.scrollIntoView === 'function') {
             setTimeout(() => {
@@ -200,33 +199,31 @@
       });
     }
 
-    // Guided Navigation Sheet controls
     const btnCloseGuide = document.getElementById('btn-close-nav-guide');
     const btnNavPrev = document.getElementById('btn-nav-prev');
     const btnNavNext = document.getElementById('btn-nav-next');
     const guideModal = document.getElementById('nav-guide-modal');
 
     if (btnCloseGuide) {
-      btnCloseGuide.addEventListener('click', () => this.closeGuidedNavigation());
+      btnCloseGuide.addEventListener('click', () => app.closeGuidedNavigation());
     }
     if (btnNavPrev) {
-      btnNavPrev.addEventListener('click', () => this.prevGuideStep());
+      btnNavPrev.addEventListener('click', () => app.prevGuideStep());
     }
     if (btnNavNext) {
-      btnNavNext.addEventListener('click', () => this.nextGuideStep());
+      btnNavNext.addEventListener('click', () => app.nextGuideStep());
     }
     if (guideModal) {
       guideModal.addEventListener('click', (e) => {
-        if (e.target === guideModal) this.closeGuidedNavigation();
+        if (e.target === guideModal) app.closeGuidedNavigation();
       });
     }
 
-    // Itinerary cards container delegation (AGENTS.md §8 compliant)
     const resultsContainer = document.getElementById('page-planner-results');
     if (resultsContainer) {
       resultsContainer.addEventListener('click', (e) => {
         if (e.target.closest('.plan-retry-btn')) {
-          this.runSearch();
+          app.runSearch();
           return;
         }
         if (e.target.closest('a')) return;
@@ -235,7 +232,7 @@
           e.stopPropagation();
           const idx = parseInt(btnGuide.getAttribute('data-itinerary-index'), 10);
           if (!isNaN(idx)) {
-            this.startGuidedNavigation(idx);
+            app.startGuidedNavigation(idx);
           }
           return;
         }
@@ -244,12 +241,17 @@
         if (!card) return;
         const idx = parseInt(card.getAttribute('data-itinerary-index'), 10);
         if (!isNaN(idx)) {
-          this.selectItinerary(idx);
+          app.selectItinerary(idx);
         }
       });
     }
 
-    // Mobile Bottom Sheet Toggles
+    this._bindSheetControls();
+  }
+
+  _bindSheetControls() {
+    const app = this.app;
+    const store = this.store;
     const btnSheetMap = document.getElementById('btn-sheet-map');
     const btnSheetSplit = document.getElementById('btn-sheet-split');
     const btnSheetRoutes = document.getElementById('btn-sheet-routes');
@@ -259,21 +261,21 @@
     if (btnSheetMap) {
       btnSheetMap.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.setSheetState('peek');
+        app.setSheetState('peek');
       });
     }
 
     if (btnSheetSplit) {
       btnSheetSplit.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.setSheetState('split');
+        app.setSheetState('split');
       });
     }
 
     if (btnSheetRoutes) {
       btnSheetRoutes.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.setSheetState('expanded');
+        app.setSheetState('expanded');
       });
     }
 
@@ -297,17 +299,17 @@
         if (dragMoved) {
           suppressNextClick = true;
           setTimeout(() => { suppressNextClick = false; }, 120);
-          const cur = this.currentSheetState || 'split';
+          const cur = store.get('currentSheetState') || 'split';
           if (lastDeltaY <= -140) {
-            this.setSheetState('expanded');
+            app.setSheetState('expanded');
           } else if (lastDeltaY >= 140) {
-            this.setSheetState('peek');
+            app.setSheetState('peek');
           } else if (lastDeltaY <= -30) {
-            this.setSheetState(cur === 'peek' ? 'split' : 'expanded');
+            app.setSheetState(cur === 'peek' ? 'split' : 'expanded');
           } else if (lastDeltaY >= 30) {
-            this.setSheetState(cur === 'expanded' ? 'split' : 'peek');
+            app.setSheetState(cur === 'expanded' ? 'split' : 'peek');
           } else {
-            this.setSheetState(cur);
+            app.setSheetState(cur);
           }
         }
         dragMoved = false;
@@ -346,33 +348,32 @@
       sheetBar.addEventListener('click', (e) => {
         if (suppressNextClick) return;
         if (e.target.closest('.sheet-toggle-btn')) return;
-        if (this.currentSheetState === 'peek') {
-          this.setSheetState('split');
-        } else if (this.currentSheetState === 'split') {
-          this.setSheetState('expanded');
+        const cur = store.get('currentSheetState');
+        if (cur === 'peek') {
+          app.setSheetState('split');
+        } else if (cur === 'split') {
+          app.setSheetState('expanded');
         } else {
-          this.setSheetState('split');
+          app.setSheetState('split');
         }
       });
     }
 
     if (floatingRoutesBtn) {
       floatingRoutesBtn.addEventListener('click', () => {
-        this.setSheetState('expanded');
+        app.setSheetState('expanded');
       });
     }
 
-    // Edit Trip Summary Button
     const btnTripEdit = document.getElementById('btn-trip-edit');
     const btnExpandSearch = document.getElementById('btn-expand-search');
     if (btnTripEdit) {
-      btnTripEdit.addEventListener('click', () => this.toggleSearchForm(true));
+      btnTripEdit.addEventListener('click', () => app.toggleSearchForm(true));
     }
     if (btnExpandSearch) {
-      btnExpandSearch.addEventListener('click', () => this.toggleSearchForm(true));
+      btnExpandSearch.addEventListener('click', () => app.toggleSearchForm(true));
     }
 
-    // Fade out scroll hint when scrolled
     const resultsArea = document.getElementById('page-planner-results');
     if (resultsArea) {
       resultsArea.addEventListener('scroll', () => {
@@ -383,5 +384,4 @@
       }, { passive: true });
     }
   }
-  });
-})();
+}

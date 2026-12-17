@@ -1,10 +1,8 @@
 /**
  * Arribo! i18n dictionary: EN.
- * Loaded on demand by public/js/i18n.js.
+ * Loaded on demand by public/js/i18n/i18n.js.
  */
-(function (global) {
-  'use strict';
-  const dict = {
+export const dict = {
   'lang.label': 'Language',
   'list.and': 'and',
   'hero.eyebrow.single': 'Urban network • Mataró Bus • Live telemetry',
@@ -2105,11 +2103,6 @@
   'common.loading': "Loading...",
   'common.retry': "Retry",
   'common.error': "Error loading data.",
-  };
-  if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
-    global.ArriboI18n._register('en', dict);
-  } else {
-    global.__ARRIBO_I18N_DICTS__ = global.__ARRIBO_I18N_DICTS__ || {};
-    global.__ARRIBO_I18N_DICTS__.en = dict;
-  }
-})(window);
+};
+
+export default dict;

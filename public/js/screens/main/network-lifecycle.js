@@ -1,246 +1,8 @@
-/* global TransitApp */
-(() => {
-  'use strict';
-  Object.assign(TransitApp.prototype, {
-  setupMapResizeControls() {
-    const t = (k, v) => (window.ArriboI18n ? window.ArriboI18n.t(k, v) : k);
-    const expandWidthBtn = document.getElementById('btn-map-expand-width');
-    const expandLabel = document.getElementById('map-expand-label') || expandWidthBtn?.querySelector('span');
-    const mapContainer = document.getElementById('map-container');
-    const explorerGrid = document.querySelector('.explorer-grid');
-    const resizeBar = document.getElementById('map-resize-bar');
-    const decreaseHeightBtn = document.getElementById('btn-map-height-decrease');
-    const increaseHeightBtn = document.getElementById('btn-map-height-increase');
+import { NetworkMap } from '../../features/map/network-core.js';
+import { ArriboI18n } from '../../i18n/i18n.js';
+import { TransitUtils } from '../../shared/utils.js';
 
-    const MIN_HEIGHT = 260;
-    const MAX_HEIGHT = 900;
-    const DEFAULT_HEIGHT = 480;
-    const EXPANDED_HEIGHT = 560;
-    const KEY_STEP = 40;
-    const PAGE_STEP = 120;
-    const BUTTON_STEP = 80;
-    const DRAG_THRESHOLD_PX = 4;
-    const HEIGHT_PRESETS = [260, 480, 700, 900];
-
-    const clampHeight = (heightPx) => Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.round(heightPx)));
-
-    const getCurrentHeight = () => {
-      const inline = parseInt(mapContainer?.style?.height, 10);
-      if (Number.isFinite(inline) && inline > 0) return clampHeight(inline);
-      const measured = Math.round(mapContainer?.getBoundingClientRect?.().height || mapContainer?.offsetHeight || 0);
-      if (measured > 0) return clampHeight(measured);
-      const ariaNow = parseInt(resizeBar?.getAttribute?.('aria-valuenow'), 10);
-      if (Number.isFinite(ariaNow) && ariaNow > 0) return clampHeight(ariaNow);
-      return DEFAULT_HEIGHT;
-    };
-
-    const syncResizeState = (heightPx) => {
-      const clamped = clampHeight(heightPx);
-      if (resizeBar) {
-        resizeBar.setAttribute('aria-valuenow', String(clamped));
-        resizeBar.setAttribute('aria-valuetext', `${clamped} px`);
-      }
-      if (decreaseHeightBtn) {
-        decreaseHeightBtn.disabled = clamped <= MIN_HEIGHT;
-      }
-      if (increaseHeightBtn) {
-        increaseHeightBtn.disabled = clamped >= MAX_HEIGHT;
-      }
-      return clamped;
-    };
-
-    const applyMapHeight = (heightPx) => {
-      const clamped = clampHeight(heightPx);
-      if (mapContainer) {
-        mapContainer.style.height = `${clamped}px`;
-        mapContainer.style.minHeight = `${Math.min(MIN_HEIGHT, clamped)}px`;
-        mapContainer.style.maxHeight = 'none';
-      }
-      syncResizeState(clamped);
-      this.mapController?.invalidateSize();
-      return clamped;
-    };
-
-    const animateResize = (durationMs = 400) => {
-      const startTime = performance.now();
-      const tick = (now) => {
-        this.mapController?.invalidateSize();
-        if (now - startTime < durationMs) {
-          requestAnimationFrame(tick);
-        } else {
-          this.mapController?.invalidateSize();
-        }
-      };
-      requestAnimationFrame(tick);
-    };
-
-    let isExpanded = false;
-    // Label and title follow the state and the language (also redrawn on arribo:lang).
-    const applyExpandLabels = () => {
-      const expanded = explorerGrid ? explorerGrid.classList.contains('expanded-width') : isExpanded;
-      if (expandLabel) expandLabel.textContent = expanded ? t('map.normal') : t('map.wide');
-      if (expandWidthBtn) expandWidthBtn.title = expanded ? t('map.shrinkTitle') : t('map.expandTitle');
-    };
-    this._applyMapExpandLabels = applyExpandLabels;
-    applyExpandLabels();
-    expandWidthBtn?.addEventListener('click', (e) => {
-      e.preventDefault();
-      isExpanded = !isExpanded;
-
-      const performToggle = () => {
-        explorerGrid?.classList.toggle('expanded-width', isExpanded);
-        expandWidthBtn.classList.toggle('active', isExpanded);
-        this.syncSchedulePlacement();
-        applyExpandLabels();
-        if (mapContainer) {
-          mapContainer.style.height = isExpanded ? `${EXPANDED_HEIGHT}px` : '';
-          if (!isExpanded) {
-            mapContainer.style.minHeight = '';
-            mapContainer.style.maxHeight = '';
-          }
-        }
-        syncResizeState(isExpanded ? EXPANDED_HEIGHT : DEFAULT_HEIGHT);
-      };
-
-      if (typeof document.startViewTransition === 'function' && !window.TransitUtils?.prefersReducedMotion?.()) {
-        const transition = document.startViewTransition(() => {
-          performToggle();
-        });
-        animateResize(480);
-        transition.finished.finally(() => {
-          this.mapController?.invalidateSize();
-        });
-      } else {
-        performToggle();
-        animateResize(480);
-      }
-    });
-
-    mapContainer?.addEventListener('transitionend', () => {
-      this.mapController?.invalidateSize();
-    });
-
-    explorerGrid?.addEventListener('transitionend', () => {
-      this.mapController?.invalidateSize();
-    });
-
-    if (resizeBar && mapContainer) {
-      let isDragging = false;
-      let didDrag = false;
-      let suppressClick = false;
-      let suppressClickTimer = null;
-      let startY = 0;
-      let startHeight = 0;
-
-      syncResizeState(getCurrentHeight());
-
-      const onStart = (e) => {
-        if (e.type === 'mousedown') e.preventDefault();
-        isDragging = true;
-        didDrag = false;
-        startY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
-        startHeight = getCurrentHeight();
-        resizeBar.classList.add('dragging');
-        mapContainer.classList.add('is-resizing');
-        document.body.style.cursor = 'ns-resize';
-        document.body.style.userSelect = 'none';
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('touchmove', onMove, { passive: false });
-        window.addEventListener('mouseup', onEnd);
-        window.addEventListener('touchend', onEnd);
-        window.addEventListener('touchcancel', onEnd);
-      };
-
-      const onMove = (e) => {
-        if (!isDragging) return;
-        if (e.cancelable) e.preventDefault();
-        const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
-        if (typeof clientY !== 'number') return;
-
-        const delta = clientY - startY;
-        if (Math.abs(delta) >= DRAG_THRESHOLD_PX) {
-          didDrag = true;
-        }
-        if (didDrag) {
-          applyMapHeight(startHeight + delta);
-        }
-      };
-
-      const onEnd = () => {
-        if (isDragging) {
-          isDragging = false;
-          if (didDrag) {
-            suppressClick = true;
-            if (suppressClickTimer) clearTimeout(suppressClickTimer);
-            suppressClickTimer = setTimeout(() => {
-              suppressClick = false;
-              suppressClickTimer = null;
-            }, 0);
-          }
-          didDrag = false;
-          resizeBar.classList.remove('dragging');
-          mapContainer.classList.remove('is-resizing');
-          document.body.style.cursor = '';
-          document.body.style.userSelect = '';
-          this.mapController?.invalidateSize();
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('touchmove', onMove);
-          window.removeEventListener('mouseup', onEnd);
-          window.removeEventListener('touchend', onEnd);
-          window.removeEventListener('touchcancel', onEnd);
-        }
-      };
-
-      resizeBar.addEventListener('mousedown', onStart);
-      resizeBar.addEventListener('touchstart', onStart, { passive: true });
-
-      resizeBar.addEventListener('click', () => {
-        if (suppressClick) {
-          suppressClick = false;
-          if (suppressClickTimer) {
-            clearTimeout(suppressClickTimer);
-            suppressClickTimer = null;
-          }
-          return;
-        }
-        const current = getCurrentHeight();
-        const nextPreset = HEIGHT_PRESETS.find((preset) => preset > current) ?? HEIGHT_PRESETS[0];
-        applyMapHeight(nextPreset);
-      });
-
-      resizeBar.addEventListener('keydown', (e) => {
-        const current = getCurrentHeight();
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          applyMapHeight(current + KEY_STEP);
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          applyMapHeight(current - KEY_STEP);
-        } else if (e.key === 'PageDown') {
-          e.preventDefault();
-          applyMapHeight(current + PAGE_STEP);
-        } else if (e.key === 'PageUp') {
-          e.preventDefault();
-          applyMapHeight(current - PAGE_STEP);
-        } else if (e.key === 'Home') {
-          e.preventDefault();
-          applyMapHeight(MIN_HEIGHT);
-        } else if (e.key === 'End') {
-          e.preventDefault();
-          applyMapHeight(MAX_HEIGHT);
-        }
-      });
-
-      decreaseHeightBtn?.addEventListener('click', () => {
-        applyMapHeight(getCurrentHeight() - BUTTON_STEP);
-      });
-
-      increaseHeightBtn?.addEventListener('click', () => {
-        applyMapHeight(getCurrentHeight() + BUTTON_STEP);
-      });
-    }
-  },
-
+export const networkLifecycleMethods = {
   setupPageVisibility() {
     this.isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
     document.addEventListener('visibilitychange', () => {
@@ -248,7 +10,6 @@
       this.isTabVisible = !document.hidden;
 
       if (this.isTabVisible && !wasVisible) {
-        // User returned to tab: resume animation loop and perform fresh fetch immediately
         this.startAnimationLoop();
         this.setupFleetStream();
         if (this.activeLineId) {
@@ -258,13 +19,10 @@
           this.startNetworkMapTimer();
         }
       } else if (!this.isTabVisible) {
-        // User switched to another of their 15 tabs: cancel RAF loop immediately to free up GPU & CPU RAM
         if (this.animFrameId) {
           cancelAnimationFrame(this.animFrameId);
           this.animFrameId = null;
         }
-        // Suspend the SSE stream while hidden: the browser reopens it on
-        // return with a full fresh snapshot.
         this.closeFleetStream();
         this.stopNetworkMapTimer();
       }
@@ -282,13 +40,9 @@
       this.animFrameId = null;
     }
 
-    // The network map animates on the landing page, where activeLineId is null,
-    // so it counts as live work for the deep-sleep guard.
     const networkLive = () => Boolean(!this.activeLineId && this.networkMap && this.networkMapInView);
 
     const step = () => {
-      // Deep Sleep: Stop 60fps loop if tab is hidden and neither map has buses
-      // to animate (landing page with the network map out of view, or no map).
       if (!this.isTabVisible || (!this.activeLineId && !networkLive())) {
         this.animFrameId = null;
         return;
@@ -301,9 +55,6 @@
         }
       }
       if (networkLive()) {
-        // Same inherited glider maths the single-line map uses; it walks this
-        // map's own busMarkersMap, where each entry carries its own line's
-        // polyline in `targetPolyline`.
         if (this.networkMap.stepBusAnimation(nowSec)) {
           keepAnimating = true;
         }
@@ -325,7 +76,6 @@
     if (!section) return;
 
     if (typeof IntersectionObserver === 'undefined') {
-      // No observer: build eagerly, but still only while the landing view is up.
       this.networkMapInView = true;
       this.ensureNetworkMap();
       return;
@@ -340,7 +90,6 @@
       if (inView) {
         this.ensureNetworkMap();
       } else {
-        // Off-screen: stop the poll, keep the built map so returning is instant.
         this.stopNetworkMapTimer();
         if (!this.activeLineId && this.animFrameId) {
           cancelAnimationFrame(this.animFrameId);
@@ -358,29 +107,25 @@
       return this.networkMap;
     }
     const container = document.getElementById('network-map-container');
-    if (!container || typeof window.NetworkMap !== 'function') return null;
+    if (!container || typeof NetworkMap !== 'function') return null;
 
     const landingEl = document.getElementById('view-landing');
     if (landingEl?.classList?.contains('active')) {
       document.body?.classList?.add('is-landing-view');
     }
 
-    this.networkMap = new window.NetworkMap('network-map-container');
+    this.networkMap = new NetworkMap('network-map-container');
     this.setupNetworkMapFullscreen();
-    // Colours come from the same catalog the single-line map and the landing
-    // line cards use, so a line can never be one colour here and another there.
     this.networkMap.setLineCatalog(this.availableLines || []);
     this.networkMap.setOperatorNames(this.catalogOperators());
     this.networkMap.setTrainCatalog(this.catalogAllLines || []);
     this.networkMapUserFilter = this.readNetworkMapFilter();
     this.networkMap.setUserFilter(this.networkMapUserFilter);
     this.loadNetworkRailRoutes();
-    // Honour a filter the visitor picked before scrolling the map into view.
     this.networkMap.setLineFilter(this.landingFilter || 'all');
     if (this.currentTheme) this.networkMap.setTheme(this.currentTheme);
     this.renderNetworkTrainToggle();
 
-    // Panning or zooming changes the area the trains are fetched for.
     this.networkTrainsSeq = this.networkTrainsSeq || 0;
     this._suppressNetworkMoveend = false;
     this.networkMap.map?.on('moveend', () => {
@@ -419,7 +164,7 @@
     const frame = btn?.closest('.network-map-frame');
     if (!btn || !frame || btn.dataset.ready) return;
     btn.dataset.ready = '1';
-    const t = (k) => (window.ArriboI18n ? window.ArriboI18n.t(k) : k);
+    const t = (k) => (ArriboI18n ? ArriboI18n.t(k) : k);
     const native = typeof frame.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
     const isLandingBg = () => Boolean(document.body?.classList?.contains('is-landing-view'));
     const isOn = () => (
@@ -472,7 +217,6 @@
       const on = isOn();
       const key = on ? 'netMap.exitFullscreen' : 'netMap.fullscreen';
       btn.setAttribute('aria-pressed', String(on));
-      // The i18n pass re-reads these keys when the language changes.
       btn.dataset.i18nTitle = key;
       btn.dataset.i18nAriaLabel = key;
       btn.title = t(key);
@@ -502,9 +246,6 @@
         leavePseudo();
         document.body?.classList?.remove('is-map-explore');
       } else if (native) {
-        // Some browsers refuse, or never settle the request (embedded views
-        // without fullscreen permission): if the frame is not full screen
-        // shortly after asking, the overlay takes over.
         try {
           await Promise.race([
             frame.requestFullscreen({ navigationUI: 'hide' }),
@@ -521,8 +262,8 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (e.defaultPrevented
-            || window.TransitUtils?.ModalFocusManager?.isOpen?.()
-            || window.TransitUtils?.OverlayCoordinator?.hasOpen?.()) return;
+            || TransitUtils?.ModalFocusManager?.isOpen?.()
+            || TransitUtils?.OverlayCoordinator?.hasOpen?.()) return;
         if (document.body?.classList?.contains('is-map-explore')) {
           document.body.classList.remove('is-map-explore');
           sync();
@@ -686,7 +427,6 @@
 
   pauseNetworkMap() {
     this.stopNetworkMapTimer();
-    // Bump the sequence so an in-flight refresh cannot repaint behind the view.
     this.networkMapSeq++;
     this._isRefreshingNetwork = false;
   },
@@ -703,5 +443,4 @@
     if (!cleanId) return;
     this.switchLine(cleanId);
   }
-  });
-})();
+};

@@ -14,8 +14,6 @@ const vm = require('node:vm');
 const fl = require('./helpers/frontendLoader.cjs');
 
 const swSrc = fl.read('public/sw.js');
-const pwaSrc = fl.read(fl.PWA_FILE);
-const sourcesSrc = fl.read(fl.SOURCES_FILE);
 const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
 const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
 
@@ -28,21 +26,8 @@ const EXPECTED_HOME_SHELL = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   `/css/base.css?v=${swVer}`,
-  ...[
-    ...fl.SHARED_UTILS_FILES,
-    fl.I18N_LOCALE_FILE('ca'),
-    fl.I18N_ENGINE_FILE,
-    fl.STORAGE_FILE,
-    fl.REQUESTS_FILE,
-    fl.PWA_FILE,
-    fl.STOP_FEATURES_FILE,
-    fl.JOURNEYS_FILE,
-    fl.JOURNEY_CONTROLS_FILE,
-    ...fl.MAP_FILES,
-    ...fl.NETWORK_MAP_FILES,
-    ...fl.MAIN_APP_CORE_FILES,
-    fl.MAIN_APP_BOOT_FILE
-  ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
+  `/${fl.I18N_LOCALE_FILE('ca').replace(/^public\//, '')}?v=${swVer}`,
+  `/${fl.MAIN_APP_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`
 ];
 
 const FORBIDDEN_PRECACHE = [
@@ -305,7 +290,7 @@ function createPwaClientHarness({
   windowObj.globalThis = windowObj;
 
   vm.createContext(windowObj);
-  vm.runInContext(pwaSrc, windowObj, { filename: fl.PWA_FILE });
+  fl.runFilesInContext([fl.PWA_FILE], windowObj);
 
   return {
     windowObj,
@@ -357,7 +342,7 @@ async function run() {
       initialCaches: {
         [prevCacheName]: { '/index.html': new Response('prev-shell', { status: 200 }) }
       },
-      failUrl: `/js/screens/main/app-core.js?v=${swVer}`
+      failUrl: `/js/screens/main/main-boot.js?v=${swVer}`
     });
 
     await assert.rejects(
@@ -575,7 +560,7 @@ async function run() {
       sandbox.globalThis = sandbox;
       vm.createContext(sandbox);
       fl.loadSharedUtils(sandbox);
-      vm.runInContext(sourcesSrc, sandbox, { filename: fl.SOURCES_FILE });
+      fl.runFilesInContext([fl.SOURCES_FILE], sandbox);
 
       for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
       return {

@@ -1,23 +1,26 @@
 // Shared helpers, icon SVGs, and geometry utilities for TransitMap modules.
 
+import { TransitUtils } from '../../shared/utils.js';
+import { ArriboI18n } from '../../i18n/i18n.js';
+
 /**
  * HTML-escapes upstream-derived strings (stop names, destinations, IDs) before
  * they are interpolated into Leaflet tooltips/popup HTML.
  */
-function escHtml(value) {
-  return window.TransitUtils.esc(value);
+export function escHtml(value) {
+  return TransitUtils.esc(value);
 }
 
-function mapT(key, vars, fallback) {
-  if (typeof window !== 'undefined' && window.ArriboI18n && typeof window.ArriboI18n.t === 'function') {
-    return window.ArriboI18n.t(key, vars);
+export function mapT(key, vars, fallback) {
+  if (ArriboI18n && typeof ArriboI18n.t === 'function') {
+    return ArriboI18n.t(key, vars);
   }
   return fallback !== undefined ? fallback : key;
 }
 
-function mapFmtMeters(meters) {
+export function mapFmtMeters(meters) {
   const n = Math.round(Number(meters) || 0);
-  const lang = (typeof window !== 'undefined' && window.ArriboI18n && window.ArriboI18n.lang) || 'ca';
+  const lang = (ArriboI18n && ArriboI18n.lang) || 'ca';
   try {
     return `${new Intl.NumberFormat(lang).format(n)} m`;
   } catch {
@@ -25,15 +28,20 @@ function mapFmtMeters(meters) {
   }
 }
 
-const CANONICAL_BUS_ICON_INNER_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
+export const CANONICAL_BUS_ICON_INNER_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle;"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
 // Trains (GTFS-RT, Rodalies / FGC) get their own front-view drawing, so a
 // train on a rail line never looks like a bus.
-const TRAIN_ICON_INNER_SVG = '<svg class="train-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14"/><path d="M12 3v7"/><circle cx="9" cy="13.5" r="0.7"/><circle cx="15" cy="13.5" r="0.7"/><path d="M8 21l2-4"/><path d="M16 21l-2-4"/></svg>';
-const METRO_ICON_INNER_SVG = '<svg class="metro-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 22 12 12 22 2 12"/><path d="M8.5 15.5V8.5l3.5 4.2 3.5-4.2v7"/></svg>';
-const TRAM_ICON_INNER_SVG = '<svg class="tram-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M12 3v3"/><rect x="5" y="6" width="14" height="12" rx="2.5"/><path d="M5 12h14"/><circle cx="9" cy="15" r="0.7"/><circle cx="15" cy="15" r="0.7"/><path d="M8 21l1.5-3M16 21l-1.5-3"/></svg>';
-const vehicleIconForMode = (mode) => (mode === 'metro' ? METRO_ICON_INNER_SVG : (mode === 'tram' ? TRAM_ICON_INNER_SVG : (mode === 'rail' ? TRAIN_ICON_INNER_SVG : CANONICAL_BUS_ICON_INNER_SVG)));
+export const TRAIN_ICON_INNER_SVG = '<svg class="train-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14"/><path d="M12 3v7"/><circle cx="9" cy="13.5" r="0.7"/><circle cx="15" cy="13.5" r="0.7"/><path d="M8 21l2-4"/><path d="M16 21l-2-4"/></svg>';
+export const METRO_ICON_INNER_SVG = '<svg class="metro-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 22 12 12 22 2 12"/><path d="M8.5 15.5V8.5l3.5 4.2 3.5-4.2v7"/></svg>';
+export const TRAM_ICON_INNER_SVG = '<svg class="tram-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M12 3v3"/><rect x="5" y="6" width="14" height="12" rx="2.5"/><path d="M5 12h14"/><circle cx="9" cy="15" r="0.7"/><circle cx="15" cy="15" r="0.7"/><path d="M8 21l1.5-3M16 21l-1.5-3"/></svg>';
 
-const MAP_POPUP_SVGS = {
+export const vehicleIconForMode = (mode) => (
+  mode === 'metro'
+    ? METRO_ICON_INNER_SVG
+    : (mode === 'tram' ? TRAM_ICON_INNER_SVG : (mode === 'rail' ? TRAIN_ICON_INNER_SVG : CANONICAL_BUS_ICON_INNER_SVG))
+);
+
+export const MAP_POPUP_SVGS = {
   bus18: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>',
   speed: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
   clock: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
@@ -50,7 +58,7 @@ const MAP_POPUP_SVGS = {
  * polyline vertex if within maxSnapM metres, otherwise null (keep true coords).
  * Pure helper — does not mutate any stop objects.
  */
-function snapStopToPolyline(stopLat, stopLon, polyCoords, maxSnapM = 120) {
+export function snapStopToPolyline(stopLat, stopLon, polyCoords, maxSnapM = 120) {
   if (!Array.isArray(polyCoords) || polyCoords.length < 10) return null;
   let bestD2 = Infinity;
   let bestLat = null;
@@ -73,14 +81,14 @@ function snapStopToPolyline(stopLat, stopLon, polyCoords, maxSnapM = 120) {
 }
 
 // Distance in meters between two lat/lon points
-function mapDistanceMeters(lat1, lon1, lat2, lon2) {
+export function mapDistanceMeters(lat1, lon1, lat2, lon2) {
   const dLat = (lat2 - lat1) * 111320;
   const dLon = (lon2 - lon1) * 111320 * Math.cos((lat1 * Math.PI) / 180);
   return Math.sqrt(dLat * dLat + dLon * dLon);
 }
 
 // Bearing angle in degrees between two lat/lon points (0 = North, 90 = East)
-function mapBearing(lat1, lon1, lat2, lon2) {
+export function mapBearing(lat1, lon1, lat2, lon2) {
   const y = Math.sin((lon2 - lon1) * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180);
   const x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180) -
             Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos((lon2 - lon1) * Math.PI / 180);
@@ -88,27 +96,24 @@ function mapBearing(lat1, lon1, lat2, lon2) {
   return Math.round((brng + 360) % 360);
 }
 
-function mapSafeLegColor(rawColor, fallback) {
+export function mapSafeLegColor(rawColor, fallback) {
   return (typeof rawColor === 'string' && /^#[0-9a-fA-F]{3,8}$|^rgba?\([0-9,.\s%]+\)$/.test(rawColor.trim()))
     ? rawColor.trim()
     : fallback;
 }
 
-if (typeof window !== 'undefined') {
-  window.vehicleIconForMode = vehicleIconForMode;
-  window.TransitMapHelpers = {
-    escHtml,
-    mapT,
-    mapFmtMeters,
-    CANONICAL_BUS_ICON_INNER_SVG,
-    TRAIN_ICON_INNER_SVG,
-    METRO_ICON_INNER_SVG,
-    TRAM_ICON_INNER_SVG,
-    vehicleIconForMode,
-    MAP_POPUP_SVGS,
-    snapStopToPolyline,
-    calculateDistanceMeters: mapDistanceMeters,
-    calculateBearing: mapBearing,
-    safeLegColor: mapSafeLegColor
-  };
-}
+export const TransitMapHelpers = {
+  escHtml,
+  mapT,
+  mapFmtMeters,
+  CANONICAL_BUS_ICON_INNER_SVG,
+  TRAIN_ICON_INNER_SVG,
+  METRO_ICON_INNER_SVG,
+  TRAM_ICON_INNER_SVG,
+  vehicleIconForMode,
+  MAP_POPUP_SVGS,
+  snapStopToPolyline,
+  calculateDistanceMeters: mapDistanceMeters,
+  calculateBearing: mapBearing,
+  safeLegColor: mapSafeLegColor
+};

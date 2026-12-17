@@ -1,10 +1,8 @@
 /**
  * Arribo! i18n dictionary: CA.
- * Loaded on demand by public/js/i18n.js.
+ * Imported by public/js/i18n/i18n.js.
  */
-(function (global) {
-  'use strict';
-  const dict = {
+export const dict = {
   'lang.label': 'Idioma',
   'list.and': 'i',
   'hero.eyebrow.multi': 'Xarxa en directe • {ops}',
@@ -1808,11 +1806,6 @@
   'common.loading': "Carregant...",
   'common.retry': "Reintentar",
   'common.error': "Error en carregar les dades.",
-  };
-  if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
-    global.ArriboI18n._register('ca', dict);
-  } else {
-    global.__ARRIBO_I18N_DICTS__ = global.__ARRIBO_I18N_DICTS__ || {};
-    global.__ARRIBO_I18N_DICTS__.ca = dict;
-  }
-})(window);
+};
+
+export default dict;

@@ -1,80 +1,81 @@
 /**
- * Thin facade assembling window.TransitUtils from window.__ArriboShared modules.
- * Preserves 100% of the legacy TransitUtils public API and exports shared DRY helpers.
+ * Shared utility facade assembling TransitUtils from modular ES shared helpers.
  */
-(function (global) {
-  'use strict';
+import * as formatters from './formatters.js';
+import * as fetchCache from './fetchCache.js';
+import * as theme from './theme.js';
+import * as clipboard from './clipboard.js';
+import * as statusViews from './statusViews.js';
+import * as a11y from './a11y.js';
+import { attachCombobox } from './combobox.js';
 
-  const s = global.__ArriboShared || {};
+export const TransitUtils = Object.freeze({
+  THEME_STORAGE_KEY: theme.THEME_STORAGE_KEY,
+  MOTION_STORAGE_KEY: theme.MOTION_STORAGE_KEY,
+  NERD_STORAGE_KEY: theme.NERD_STORAGE_KEY,
 
-  const TransitUtils = {
-    THEME_STORAGE_KEY: s.THEME_STORAGE_KEY || 'arribo_theme',
-    MOTION_STORAGE_KEY: s.MOTION_STORAGE_KEY || 'arribo_motion',
-    NERD_STORAGE_KEY: s.NERD_STORAGE_KEY || 'arribo_nerd_mode',
+  // Theme, motion, nerd-mode & header/footer chrome
+  renderFooterSources: theme.renderFooterSources,
+  getStoredTheme: theme.getStoredTheme,
+  setStoredTheme: theme.setStoredTheme,
+  initThemeToggle: theme.initThemeToggle,
+  getStoredMotion: theme.getStoredMotion,
+  setStoredMotion: theme.setStoredMotion,
+  getReducedMotion: theme.getReducedMotion,
+  setReducedMotion: theme.setReducedMotion,
+  prefersReducedMotion: theme.prefersReducedMotion,
+  toggleReducedMotion: theme.toggleReducedMotion,
+  syncMotionToggleButtons: theme.syncMotionToggleButtons,
+  getStoredNerdMode: theme.getStoredNerdMode,
+  getNerdMode: theme.getNerdMode,
+  applyNerdMode: theme.applyNerdMode,
+  setNerdMode: theme.setNerdMode,
+  toggleNerdMode: theme.toggleNerdMode,
+  syncNerdToggleButtons: theme.syncNerdToggleButtons,
+  initHeaderSettingsMenu: theme.initHeaderSettingsMenu,
 
-    // Theme, motion, nerd-mode & header/footer chrome
-    renderFooterSources: s.renderFooterSources,
-    getStoredTheme: s.getStoredTheme,
-    setStoredTheme: s.setStoredTheme,
-    initThemeToggle: s.initThemeToggle,
-    getStoredMotion: s.getStoredMotion,
-    setStoredMotion: s.setStoredMotion,
-    getReducedMotion: s.getReducedMotion,
-    setReducedMotion: s.setReducedMotion,
-    prefersReducedMotion: s.prefersReducedMotion,
-    toggleReducedMotion: s.toggleReducedMotion,
-    syncMotionToggleButtons: s.syncMotionToggleButtons,
-    getStoredNerdMode: s.getStoredNerdMode,
-    getNerdMode: s.getNerdMode,
-    applyNerdMode: s.applyNerdMode,
-    setNerdMode: s.setNerdMode,
-    toggleNerdMode: s.toggleNerdMode,
-    syncNerdToggleButtons: s.syncNerdToggleButtons,
-    initHeaderSettingsMenu: s.initHeaderSettingsMenu,
+  // Accessibility & overlay coordination
+  announceStatus: a11y.announceStatus,
+  syncStickyHeaderOffset: a11y.syncStickyHeaderOffset,
+  OverlayCoordinator: a11y.OverlayCoordinator,
+  ModalFocusManager: a11y.ModalFocusManager,
 
-    // Accessibility & overlay coordination
-    announceStatus: s.announceStatus,
-    syncStickyHeaderOffset: s.syncStickyHeaderOffset,
-    OverlayCoordinator: s.OverlayCoordinator,
-    ModalFocusManager: s.ModalFocusManager,
+  // Combobox
+  attachCombobox,
 
-    // Combobox
-    attachCombobox: s.attachCombobox,
+  // Formatting, coordinates, colors & freshness
+  esc: formatters.esc,
+  safeUrl: formatters.safeUrl,
+  safeCssColor: formatters.safeCssColor,
+  chipTextColor: formatters.chipTextColor,
+  contrastInk: formatters.contrastInk,
+  isRailLineId: formatters.isRailLineId,
+  lineKey: formatters.lineKey,
+  applyLineColors: formatters.applyLineColors,
+  parseCoord: formatters.parseCoord,
+  pickCoord: formatters.pickCoord,
+  parseCoordPair: formatters.parseCoordPair,
+  formatCoordAttr: formatters.formatCoordAttr,
+  freshness: formatters.freshness,
+  timeStringToSeconds: formatters.timeStringToSeconds,
+  formatTimeHHMM: formatters.formatTimeHHMM,
+  formatSignedDelay: formatters.formatSignedDelay,
+  formatPct: formatters.formatPct,
 
-    // Formatting, coordinates, colors & freshness
-    esc: s.esc,
-    safeUrl: s.safeUrl,
-    safeCssColor: s.safeCssColor,
-    chipTextColor: s.chipTextColor,
-    contrastInk: s.contrastInk,
-    isRailLineId: s.isRailLineId,
-    lineKey: s.lineKey,
-    applyLineColors: s.applyLineColors,
-    parseCoord: s.parseCoord,
-    pickCoord: s.pickCoord,
-    parseCoordPair: s.parseCoordPair,
-    formatCoordAttr: s.formatCoordAttr,
-    freshness: s.freshness,
-    timeStringToSeconds: s.timeStringToSeconds,
-    formatTimeHHMM: s.formatTimeHHMM,
-    formatSignedDelay: s.formatSignedDelay,
-    formatPct: s.formatPct,
+  // Fetch cache, service area, season provenance, tiles & lazy Leaflet
+  fetchSharedJson: fetchCache.fetchSharedJson,
+  fetchLines: fetchCache.fetchLines,
+  fetchMoventisSummary: fetchCache.fetchMoventisSummary,
+  serviceArea: fetchCache.serviceArea,
+  seasonProvenance: fetchCache.seasonProvenance,
+  showSeasonPill: fetchCache.showSeasonPill,
+  getTileLayerUrl: fetchCache.getTileLayerUrl,
+  ensureLeafletLoaded: fetchCache.ensureLeafletLoaded,
 
-    // Fetch cache, service area, season provenance, tiles & lazy Leaflet
-    fetchSharedJson: s.fetchSharedJson,
-    fetchLines: s.fetchLines,
-    fetchMoventisSummary: s.fetchMoventisSummary,
-    serviceArea: s.serviceArea,
-    seasonProvenance: s.seasonProvenance,
-    showSeasonPill: s.showSeasonPill,
-    getTileLayerUrl: s.getTileLayerUrl,
-    ensureLeafletLoaded: s.ensureLeafletLoaded,
+  // Clipboard & status view builders
+  copyTextWithFeedback: clipboard.copyTextWithFeedback,
+  renderLoadingState: statusViews.renderLoadingState,
+  renderErrorState: statusViews.renderErrorState
+});
 
-    // Clipboard & status view builders
-    copyTextWithFeedback: s.copyTextWithFeedback,
-    renderLoadingState: s.renderLoadingState,
-    renderErrorState: s.renderErrorState
-  };
-
-  global.TransitUtils = Object.freeze(TransitUtils);
-})(typeof window !== 'undefined' ? window : globalThis);
+export default TransitUtils;

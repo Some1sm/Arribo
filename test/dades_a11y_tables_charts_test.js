@@ -34,6 +34,7 @@ function loadObservatori(env = {}) {
     },
     AbortController,
     URLSearchParams,
+    ArriboI18n: { t: (k) => k },
     console,
     requestAnimationFrame: fn => fn(),
     setTimeout, clearTimeout, setInterval, clearInterval,
@@ -77,7 +78,7 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.ok(inactive.includes('class="observatori-sort-arrow" aria-hidden="true">↕</span>'), 'inactive arrow is ↕');
 
   // Count all 18 renderSortableHeader call sites across the 3 sortable tables
-  const calls = obsSrc.match(/this\.renderSortableHeader\(/g) || [];
+  const calls = obsSrc.match(/(?:this|app)\.renderSortableHeader\(/g) || [];
   assert.equal(calls.length, 18, 'all 18 sortable headers use renderSortableHeader');
   ok('renderSortableHeader emits valid scope, aria-sort, and nested native <button> for all 18 headers');
 }

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const fl = require('./helpers/frontendLoader.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -116,8 +116,7 @@ async function testMonthlyReportTimeoutErrorAndRetry() {
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
 
-  const src = fs.readFileSync(path.join(ROOT, 'public/js/screens/observatori/obs-monthly.js'), 'utf8');
-  vm.runInNewContext(src, sandbox, { filename: 'obs-monthly.js' });
+  fl.runFilesInContext(['public/js/screens/observatori/obs-monthly.js'], sandbox);
 
   const app = Object.assign(new sandbox.ObservatoriApp(), {
     _monthlyCache: new Map(),
@@ -133,6 +132,9 @@ async function testMonthlyReportTimeoutErrorAndRetry() {
     renderAccessibleTable: () => '<table></table>',
     initObservatoriTableScrolls() {}
   });
+  const monthlyCtrl = new sandbox.ObsMonthlyController(app);
+  app.loadMonthlyReport = (...a) => monthlyCtrl.loadMonthlyReport(...a);
+  app.renderMonthlyReport = (...a) => monthlyCtrl.renderMonthlyReport(...a);
 
   // 1. Timeout must exit spinner, show timeout error, and render a Retry button
   retryBtn = makeElement('btn-retry-monthly-report', 'button');
@@ -230,8 +232,8 @@ function testConnectivityAndPlannerStatus() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
 
-  const pwaSrc = fs.readFileSync(path.join(ROOT, 'public/js/shared/pwa.js'), 'utf8');
-  vm.runInNewContext(pwaSrc, sandbox, { filename: 'pwa.js' });
+  fl.runFilesInContext([fl.PWA_FILE], sandbox);
+  sandbox.ArriboConnectivity.registerPlanner(sandbox.planApp);
   sandbox.TransitPwa.init();
 
   const banner = bodyChildren.find((el) => el.className === 'connection-banner');
@@ -294,12 +296,13 @@ function testPlannerGpsInlineErrors() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
 
-  const src = fs.readFileSync(path.join(ROOT, 'public/js/screens/planner/planner-form.js'), 'utf8');
-  vm.runInNewContext(src, sandbox, { filename: 'planner-form.js' });
+  fl.runFilesInContext(['public/js/screens/planner/planner-form.js'], sandbox);
 
   const app = Object.assign(new sandbox.PlannerPageApp(), {
     t: (k) => k
   });
+  const formCtrl = new sandbox.PlannerFormController(app);
+  app.handleGpsLocation = (...a) => formCtrl.handleGpsLocation(...a);
 
   // 1. POSITION_UNAVAILABLE (e.g. Google network location provider 403)
   app.handleGpsLocation();

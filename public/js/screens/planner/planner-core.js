@@ -1,48 +1,75 @@
 /**
- * planner-core.js — PlannerPageApp state, formatting, layout and theme wiring.
+ * planner-core.js — PlannerPageApp ES module orchestrator.
  *
- * Classic script: declares the class and exposes it on window so the later
- * planner modules (bindings, form, results, polling, guide) can extend its
- * prototype. Load order matters; see public/plan.html.
+ * Wires PlannerStore with cohesive feature controllers (bindings, form,
+ * results, polling, guided navigation) without prototype patching.
  */
+import { ArriboI18n } from '../../i18n/i18n.js';
+import { TransitUtils } from '../../shared/utils.js';
+import { TransitPwa, registerPlannerApp } from '../../shared/pwa.js';
+import { ensureScreenStore } from '../../shared/screenStore.js';
+import { JourneyControls } from '../../features/journeys/journeyControls.js';
+import { TransitMap } from '../../features/map/map-core.js';
+import {
+  createPlannerStore,
+  PLANNER_STATE_KEYS,
+  POLL_REALTIME_DELAYS_MS,
+  POLL_TIMETABLE_DELAY_MS,
+  POLL_IDLE_CAP_MS,
+  POLL_RESUME_COOLDOWN_MS
+} from './planner-store.js';
+import { PlannerBindingsController } from './planner-bindings.js';
+import { PlannerFormController } from './planner-form.js';
+import { PlannerResultsController } from './planner-results.js';
+import { PlannerPollingController } from './planner-polling.js';
+import { PlannerGuideController } from './planner-guide.js';
 
-class PlannerPageApp {
-  static POLL_REALTIME_DELAYS_MS = [30000, 60000, 120000];
-  static POLL_TIMETABLE_DELAY_MS = 120000;
-  static POLL_IDLE_CAP_MS = 15 * 60 * 1000;
-  static POLL_RESUME_COOLDOWN_MS = 30000;
+export class PlannerPageApp {
+  static POLL_REALTIME_DELAYS_MS = POLL_REALTIME_DELAYS_MS;
+  static POLL_TIMETABLE_DELAY_MS = POLL_TIMETABLE_DELAY_MS;
+  static POLL_IDLE_CAP_MS = POLL_IDLE_CAP_MS;
+  static POLL_RESUME_COOLDOWN_MS = POLL_RESUME_COOLDOWN_MS;
 
   constructor() {
-    window.planApp = this;
-    this.mapController = null;
-    this.currentItineraries = [];
-    this.activeItineraryIndex = 0;
-    this.selectedPreference = 'fastest';
-    this.timeMode = 'now';
-    this.guideSteps = [];
-    this.currentGuideStepIdx = 0;
-    this.searchAbortController = null;
-    this.pollTimer = null;
-    this._pollBackoffStep = 0;
-    this._lastPlanFetchAt = null;
-    this._lastInteractionAt = null;
-    this._lastRenderedFingerprint = null;
-    this.lastSearchUrl = null;
-    this.lastOriginStop = null;
-    this.lastDestStop = null;
-    this.lastResultView = null;
-    this.currentSheetState = 'split';
-    this.mapPickMode = null;
-    this.mapPickMarkers = { origin: null, dest: null };
+    this._ensureStore();
+    registerPlannerApp(this);
     this.init();
   }
 
+  _ensureStore() {
+    return ensureScreenStore(this, createPlannerStore, PLANNER_STATE_KEYS);
+  }
+
+  get store() {
+    return this._ensureStore();
+  }
+
+  get bindingsCtrl() {
+    return (this._bindingsCtrl ??= new PlannerBindingsController({ app: this, store: this.store }));
+  }
+
+  get formCtrl() {
+    return (this._formCtrl ??= new PlannerFormController({ app: this, store: this.store }));
+  }
+
+  get resultsCtrl() {
+    return (this._resultsCtrl ??= new PlannerResultsController({ app: this, store: this.store }));
+  }
+
+  get pollingCtrl() {
+    return (this._pollingCtrl ??= new PlannerPollingController({ app: this, store: this.store }));
+  }
+
+  get guideCtrl() {
+    return (this._guideCtrl ??= new PlannerGuideController({ app: this, store: this.store }));
+  }
+
   t(key, vars) {
-    return window.ArriboI18n ? window.ArriboI18n.t(key, vars) : key;
+    return ArriboI18n ? ArriboI18n.t(key, vars) : key;
   }
 
   lang() {
-    return (window.ArriboI18n && window.ArriboI18n.lang) || 'ca';
+    return (ArriboI18n && ArriboI18n.lang) || 'ca';
   }
 
   fmtMeters(meters) {
@@ -58,7 +85,6 @@ class PlannerPageApp {
     return new Intl.NumberFormat(this.lang(), { style: 'currency', currency: 'EUR' }).format(Number(val));
   }
 
-  // Indicative ticket price of an itinerary (server `fare`); nothing when unknown.
   fareHtml(it) {
     const f = it && it.fare;
     if (!f || !f.cheapestSingle) return '';
@@ -114,15 +140,13 @@ class PlannerPageApp {
     this.initTheme();
     this.initMap();
     this.bindEvents();
-    this.journeyControls = new window.JourneyControls(this);
-    window.TransitPwa?.init();
+    this.store.set('journeyControls', new JourneyControls(this));
+    TransitPwa?.init();
     document.addEventListener('arribo:lang', () => this.onLangChange());
     this.checkUrlParams();
 
-    // Suspend polling when tab is hidden, resume with cooldown when visible
     document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
 
-    // Handle responsive window resize
     window.addEventListener('resize', () => {
       if (window.innerWidth > 768) {
         const form = document.getElementById('plan-search-form');
@@ -141,18 +165,20 @@ class PlannerPageApp {
       toggleLabel.textContent = isVisible ? this.t('plan.lessOptions') : this.t('plan.moreOptions');
     }
 
-    this.journeyControls?.render();
+    this.store.get('journeyControls')?.render();
 
-    if (this.mapPickMode) {
+    const mapPickMode = this.store.get('mapPickMode');
+    if (mapPickMode) {
       const pickText = document.getElementById('plan-map-pick-text');
       if (pickText) {
-        pickText.textContent = this.t(this.mapPickMode === 'dest' ? 'plan.pickDestBanner' : 'plan.pickOriginBanner');
+        pickText.textContent = this.t(mapPickMode === 'dest' ? 'plan.pickDestBanner' : 'plan.pickOriginBanner');
       }
     }
 
+    const itineraries = this.store.get('currentItineraries');
     const routesCountLabel = document.getElementById('label-sheet-routes');
-    if (routesCountLabel && this.currentItineraries.length > 0) {
-      routesCountLabel.textContent = this.t('plan.routesCount', { n: this.currentItineraries.length });
+    if (routesCountLabel && itineraries.length > 0) {
+      routesCountLabel.textContent = this.t('plan.routesCount', { n: itineraries.length });
     }
 
     const originErr = document.getElementById('page-planner-origin-error');
@@ -164,38 +190,41 @@ class PlannerPageApp {
       destErr.textContent = this.t('plan.destRequired');
     }
 
-    if (this.currentItineraries.length > 0) {
-      this.renderItineraries(this.currentItineraries, this.lastOriginStop, this.lastDestStop);
-      this.selectItinerary(this.activeItineraryIndex, false);
-      const activeIt = this.currentItineraries[this.activeItineraryIndex];
-      if (activeIt && this.mapController && typeof this.mapController.renderItinerary === 'function') {
-        this.mapController.renderItinerary(activeIt, { fitBounds: false });
+    if (itineraries.length > 0) {
+      this.renderItineraries(itineraries, this.store.get('lastOriginStop'), this.store.get('lastDestStop'));
+      const activeIdx = this.store.get('activeItineraryIndex');
+      this.selectItinerary(activeIdx, false);
+      const activeIt = itineraries[activeIdx];
+      const mapController = this.store.get('mapController');
+      if (activeIt && mapController && typeof mapController.renderItinerary === 'function') {
+        mapController.renderItinerary(activeIt, { fitBounds: false });
       }
       const guideModal = document.getElementById('nav-guide-modal');
-      if (guideModal && guideModal.classList.contains('active') && this.currentGuideItinerary) {
-        this.guideSteps = this.buildGuideSteps(this.currentGuideItinerary);
+      const guideItin = this.store.get('currentGuideItinerary');
+      if (guideModal && guideModal.classList.contains('active') && guideItin) {
+        this.store.set('guideSteps', this.buildGuideSteps(guideItin));
         this.renderCurrentGuideStep(false);
       }
-    } else if (this.lastResultView) {
-      this.renderResultErrorView(this.lastResultView);
+    } else if (this.store.get('lastResultView')) {
+      this.renderResultErrorView(this.store.get('lastResultView'));
     }
   }
 
   initTheme() {
     const applyToMap = (theme) => {
-      if (this.mapController) this.mapController.setTheme(theme);
+      const mapController = this.store.get('mapController');
+      if (mapController) mapController.setTheme(theme);
     };
-    if (window.TransitUtils && typeof window.TransitUtils.initThemeToggle === 'function') {
-      window.TransitUtils.initThemeToggle('#btn-page-theme-toggle', applyToMap);
+    if (TransitUtils && typeof TransitUtils.initThemeToggle === 'function') {
+      TransitUtils.initThemeToggle('#btn-page-theme-toggle', applyToMap);
       return;
     }
-    // Fallback when the shared theme helpers are not loaded.
-    const readStored = () => (typeof window.TransitUtils?.getStoredTheme === 'function'
-      ? window.TransitUtils.getStoredTheme()
+    const readStored = () => (typeof TransitUtils?.getStoredTheme === 'function'
+      ? TransitUtils.getStoredTheme()
       : (localStorage.getItem('arribo_theme') || localStorage.getItem('transit-theme') || 'dark'));
     const writeStored = (theme) => {
-      if (typeof window.TransitUtils?.setStoredTheme === 'function') {
-        window.TransitUtils.setStoredTheme(theme);
+      if (typeof TransitUtils?.setStoredTheme === 'function') {
+        TransitUtils.setStoredTheme(theme);
       } else {
         document.documentElement.setAttribute('data-theme', theme);
         localStorage.setItem('arribo_theme', theme);
@@ -216,9 +245,10 @@ class PlannerPageApp {
 
   initMap() {
     try {
-      this.mapController = new TransitMap('plan-map');
-      if (this.mapController && this.mapController.map) {
-        this.mapController.map.on('click', (e) => this.handleMapPickClick(e));
+      const mapController = new TransitMap('plan-map');
+      this.store.set('mapController', mapController);
+      if (mapController && mapController.map) {
+        mapController.map.on('click', (e) => this.handleMapPickClick(e));
       }
     } catch (err) {
       console.error('Error initializing map:', err);
@@ -226,7 +256,7 @@ class PlannerPageApp {
   }
 
   setSheetState(state) {
-    this.currentSheetState = state;
+    this.store.set('currentSheetState', state);
     const sidebar = document.getElementById('plan-sidebar');
     const btnMap = document.getElementById('btn-sheet-map');
     const btnSplit = document.getElementById('btn-sheet-split');
@@ -243,13 +273,14 @@ class PlannerPageApp {
     if (btnRoutes) btnRoutes.classList.toggle('active', state === 'expanded');
 
     if (floatBtn) {
-      floatBtn.style.display = (state === 'peek' && this.currentItineraries.length > 0) ? 'flex' : 'none';
+      floatBtn.style.display = (state === 'peek' && this.store.get('currentItineraries').length > 0) ? 'flex' : 'none';
     }
 
-    if (this.mapController && this.mapController.map) {
+    const mapController = this.store.get('mapController');
+    if (mapController && mapController.map) {
       setTimeout(() => {
         try {
-          this.mapController.map.invalidateSize();
+          mapController.map.invalidateSize();
         } catch {}
       }, 320);
     }
@@ -266,14 +297,12 @@ class PlannerPageApp {
       if (window.innerWidth <= 768) {
         this.setSheetState('expanded');
       }
+    } else if (this.store.get('currentItineraries').length > 0 && window.innerWidth <= 768) {
+      summary.style.display = 'flex';
+      form.style.display = 'none';
     } else {
-      if (this.currentItineraries.length > 0 && window.innerWidth <= 768) {
-        summary.style.display = 'flex';
-        form.style.display = 'none';
-      } else {
-        summary.style.display = 'none';
-        form.style.display = 'block';
-      }
+      summary.style.display = 'none';
+      form.style.display = 'block';
     }
   }
 
@@ -323,17 +352,52 @@ class PlannerPageApp {
   }
 
   esc(str) {
-    return window.TransitUtils.esc(str);
+    return TransitUtils.esc(str);
   }
 
-  // Same rule as TransitApp.safeUrl: only http(s) or a same-site path, so a
-  // notice link from upstream can never be a javascript: URL.
   safeUrl(value) {
     const str = String(value || '').trim();
     if (/^https?:\/\//i.test(str)) return this.esc(str);
     if (/^\//.test(str) && !str.startsWith('//')) return this.esc(str);
     return '#';
   }
+
+  // Controller delegation methods
+  bindEvents() { return this.bindingsCtrl.bindEvents(); }
+  setupAutocomplete(inputElem, dropdownElem) { return this.formCtrl.setupAutocomplete(inputElem, dropdownElem); }
+  setMapPickMode(target) { return this.formCtrl.setMapPickMode(target); }
+  placePickMarker(target, lat, lon) { return this.formCtrl.placePickMarker(target, lat, lon); }
+  handleMapPickClick(e) { return this.formCtrl.handleMapPickClick(e); }
+  clearPickMarkers() { return this.formCtrl.clearPickMarkers(); }
+  showGeoFieldError(message) { return this.formCtrl.showGeoFieldError(message); }
+  handleGpsLocation() { return this.formCtrl.handleGpsLocation(); }
+  setFieldError(inputId, errorId, message) { return this.formCtrl.setFieldError(inputId, errorId, message); }
+  clearFieldError(inputId, errorId) { return this.formCtrl.clearFieldError(inputId, errorId); }
+  validateEndpoints() { return this.formCtrl.validateEndpoints(); }
+
+  runSearch(targetIndex = 0) { return this.resultsCtrl.runSearch(targetIndex); }
+  renderResultErrorView(view) { return this.resultsCtrl.renderResultErrorView(view); }
+  isOffline() { return this.resultsCtrl.isOffline(); }
+  getResultsStatusLabel(offline) { return this.resultsCtrl.getResultsStatusLabel(offline); }
+  updateConnectivityStatus(offline) { return this.resultsCtrl.updateConnectivityStatus(offline); }
+  renderItineraries(itineraries, originStop, destStop) { return this.resultsCtrl.renderItineraries(itineraries, originStop, destStop); }
+  selectItinerary(index, repaintMap = true) { return this.resultsCtrl.selectItinerary(index, repaintMap); }
+
+  hasRealTimeItineraries(itineraries) { return this.pollingCtrl.hasRealTimeItineraries(itineraries); }
+  computeItinerariesFingerprint(itineraries) { return this.pollingCtrl.computeItinerariesFingerprint(itineraries); }
+  resetPollingState(now) { return this.pollingCtrl.resetPollingState(now); }
+  getPollDelayMs() { return this.pollingCtrl.getPollDelayMs(); }
+  handleVisibilityChange() { return this.pollingCtrl.handleVisibilityChange(); }
+  startPolling(overrideDelayMs = null) { return this.pollingCtrl.startPolling(overrideDelayMs); }
+  stopPolling() { return this.pollingCtrl.stopPolling(); }
+  refreshLiveDepartures() { return this.pollingCtrl.refreshLiveDepartures(); }
+
+  buildGuideSteps(itin) { return this.guideCtrl.buildGuideSteps(itin); }
+  startGuidedNavigation(index) { return this.guideCtrl.startGuidedNavigation(index); }
+  renderCurrentGuideStep(shouldPan = true) { return this.guideCtrl.renderCurrentGuideStep(shouldPan); }
+  nextGuideStep() { return this.guideCtrl.nextGuideStep(); }
+  prevGuideStep() { return this.guideCtrl.prevGuideStep(); }
+  closeGuidedNavigation() { return this.guideCtrl.closeGuidedNavigation(); }
 }
 
-if (typeof window !== 'undefined') window.PlannerPageApp = PlannerPageApp;
+export default PlannerPageApp;

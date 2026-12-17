@@ -1,26 +1,52 @@
 // Leaflet Map Module for Multi-Line Transit Platform (C-10 + Mataró Bus)
-// Core TransitMap class: lifecycle, i18n relabeling, geolocation, tile layer, snapping & arrows.
+// Core TransitMap orchestrator: lifecycle, i18n relabeling, geolocation, tile layer, snapping & arrows.
 
-class TransitMap {
+import { TransitUtils } from '../../shared/utils.js';
+import { ensureScreenStore } from '../../shared/screenStore.js';
+import {
+  escHtml,
+  mapT,
+  mapDistanceMeters,
+  mapBearing,
+  snapStopToPolyline,
+  CANONICAL_BUS_ICON_INNER_SVG,
+  TRAIN_ICON_INNER_SVG,
+  METRO_ICON_INNER_SVG,
+  TRAM_ICON_INNER_SVG,
+  vehicleIconForMode,
+  TransitMapHelpers
+} from './map-helpers.js';
+import {
+  MAP_STATE_KEYS,
+  createMapStore,
+  getMapHandlers,
+  registerMapHandlers
+} from './map-store.js';
+import { MapStopsController } from './map-stops.js';
+import { MapItineraryController } from './map-itinerary.js';
+import { MapVehiclesController } from './map-vehicles.js';
+
+export class TransitMap {
   constructor(containerId) {
+    ensureScreenStore(this, createMapStore, MAP_STATE_KEYS);
     this.containerId = containerId;
-    this.map = null;
-    this.stopMarkers = [];
-    this.busMarkersMap = new Map(); // tripId -> { marker, busData, subpath, currentBearing }
-    this.routePolyline = null;
-    this.secondaryRoutePolyline = null;
-    this.vehicleTrailPolyline = null;
-    this.activePolylineCoords = []; // Array of [lat, lon]
-    this.tileLayer = null;
-    this.renderer = null;
-    this.resizeObserver = null;
-    this.trafficLayerGroup = null;
-    this.isTrafficEnabled = false;
-    this.currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
-    this._lastLocHintState = null;
-    this._lastGeometryInfo = null;
-    this._lastItinerary = null;
     this.initMap();
+  }
+
+  get store() {
+    return ensureScreenStore(this, createMapStore, MAP_STATE_KEYS);
+  }
+
+  get stopsCtrl() {
+    return (this._stopsCtrl ??= new MapStopsController({ mapInstance: this, store: this.store }));
+  }
+
+  get itineraryCtrl() {
+    return (this._itineraryCtrl ??= new MapItineraryController({ mapInstance: this, store: this.store }));
+  }
+
+  get vehiclesCtrl() {
+    return (this._vehiclesCtrl ??= new MapVehiclesController({ mapInstance: this, store: this.store }));
   }
 
   initMap() {
@@ -33,10 +59,10 @@ class TransitMap {
     this.map = L.map(this.containerId, {
       zoomControl: true,
       scrollWheelZoom: true,
-      preferCanvas: true, // Use lightweight HTML5 Canvas renderer for polylines and vectors (saves ~40MB DOM/GPU RAM)
+      preferCanvas: true,
       fadeAnimation: true,
       zoomAnimation: true
-    }).setView(window.TransitUtils?.serviceArea?.()?.center || [41.54, 2.44], window.TransitUtils?.serviceArea?.()?.zoom || 13);
+    }).setView(TransitUtils?.serviceArea?.()?.center || [41.54, 2.44], TransitUtils?.serviceArea?.()?.zoom || 13);
 
     this.trafficLayerGroup = L.layerGroup().addTo(this.map);
     this.itineraryLayerGroup = L.layerGroup().addTo(this.map);
@@ -54,8 +80,8 @@ class TransitMap {
       root._arriboPopupBound = true;
       root.addEventListener('click', (ev) => {
         const shareBtn = ev.target.closest('[data-share-vehicle]');
-        if (shareBtn && window.transitApp?.shareLiveBus) {
-          window.transitApp.shareLiveBus(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
+        if (shareBtn) {
+          getMapHandlers().shareLiveBus?.(shareBtn.dataset.shareVehicle, shareBtn.dataset.shareLine);
         }
       });
     });
@@ -75,7 +101,7 @@ class TransitMap {
     if (this._lastLocHintState && locBadge && locBadge.style.display !== 'none') {
       this.showLocationPermissionHint(this._lastLocHintState);
     }
-    if (this.isItineraryMode && this._lastItinerary && !window.planApp) {
+    if (this.isItineraryMode && this._lastItinerary && !getMapHandlers().isPlannerScreen) {
       this.renderItinerary(this._lastItinerary, { fitBounds: false });
     }
     for (const marker of this.stopMarkers || []) {
@@ -110,30 +136,20 @@ class TransitMap {
     if (marker.options) marker.options.title = label;
     const el = marker.getElement ? marker.getElement() : null;
     if (el) {
-      if (el.getAttribute('aria-label') !== label) {
-        el.setAttribute('aria-label', label);
-      }
-      if (el.getAttribute('title') !== label) {
-        el.setAttribute('title', label);
-      }
+      if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
+      if (el.getAttribute('title') !== label) el.setAttribute('title', label);
     }
   }
 
   buildStopAriaLabel(stop, seq, { isCancelled = false, isSecondary = false } = {}) {
-    const { mapT } = window.TransitMapHelpers;
     const name = String(stop?.name || stop?.id || stop?.code || '').trim();
     const seqStr = String(seq || '');
-    if (isCancelled) {
-      return mapT('map.stop.ariaCancelled', { seq: seqStr, name }, `Parada ${seqStr}: ${name}, fora de servei`);
-    }
-    if (isSecondary) {
-      return mapT('map.stop.ariaDir2', { seq: seqStr, name }, `Parada ${seqStr}: ${name} (Sentit 2)`);
-    }
+    if (isCancelled) return mapT('map.stop.ariaCancelled', { seq: seqStr, name }, `Parada ${seqStr}: ${name}, fora de servei`);
+    if (isSecondary) return mapT('map.stop.ariaDir2', { seq: seqStr, name }, `Parada ${seqStr}: ${name} (Sentit 2)`);
     return mapT('map.stop.ariaLabel', { seq: seqStr, name }, `Parada ${seqStr}: ${name}`);
   }
 
   buildVehicleAriaLabel(bus, ctx = {}) {
-    const { mapT } = window.TransitMapHelpers;
     const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
     const isGhost = Boolean(ctx.isGhost) && !isPredEst;
     const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : bus?.isEstimated);
@@ -141,44 +157,24 @@ class TransitMap {
     const busDisplayId = String(bus?.vehicleRef || bus?.vehicleId || '').trim();
 
     let status;
-    if (isGhost) {
-      status = mapT('map.vehicle.statusTimetable', null, 'horari programat');
-    } else if (bus?.isTerminalLayover) {
-      status = mapT('map.vehicle.statusLayover', null, 'aturat a capçalera');
-    } else if (isEst) {
-      status = mapT('map.vehicle.statusEstimated', null, 'posició estimada');
-    } else {
-      status = mapT('map.vehicle.statusLive', null, 'en directe');
-    }
+    if (isGhost) status = mapT('map.vehicle.statusTimetable', null, 'horari programat');
+    else if (bus?.isTerminalLayover) status = mapT('map.vehicle.statusLayover', null, 'aturat a capçalera');
+    else if (isEst) status = mapT('map.vehicle.statusEstimated', null, 'posició estimada');
+    else status = mapT('map.vehicle.statusLive', null, 'en directe');
 
     if (lineBadge && busDisplayId) {
-      return mapT(
-        'map.vehicle.ariaLabel',
-        { line: lineBadge, id: busDisplayId, status },
-        `Vehicle línia ${lineBadge}, #${busDisplayId}, ${status}`
-      );
+      return mapT('map.vehicle.ariaLabel', { line: lineBadge, id: busDisplayId, status }, `Vehicle línia ${lineBadge}, #${busDisplayId}, ${status}`);
     }
     const lineOrId = lineBadge || busDisplayId || 'Bus';
-    return mapT(
-      'map.vehicle.ariaLabelNoId',
-      { line: lineOrId, status },
-      `Vehicle línia ${lineOrId}, ${status}`
-    );
+    return mapT('map.vehicle.ariaLabelNoId', { line: lineOrId, status }, `Vehicle línia ${lineOrId}, ${status}`);
   }
 
-  /**
-   * Requests the browser's geolocation and shows the user's position on the
-   * map as a pulsing blue dot. If permission is denied or geolocation is
-   * unavailable, shows a small hint badge in the map corner (dismissible).
-   */
   requestUserLocation() {
     if (!this.map) return;
-    // Respect a previous manual dismissal of the hint bubble.
     try {
       if (sessionStorage.getItem('arribo_loc_hint_dismissed') === '1') return;
     } catch {}
     if (!navigator.geolocation || !window.isSecureContext) {
-      // Geolocation only works in secure contexts (HTTPS or localhost).
       this.showLocationPermissionHint(!window.isSecureContext ? 'insecure' : 'unsupported');
       return;
     }
@@ -188,9 +184,6 @@ class TransitMap {
         this.renderUserLocationMarker(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
       },
       (err) => {
-        // PERMISSION_DENIED = 1, POSITION_UNAVAILABLE = 2, TIMEOUT = 3.
-        // Note: after an explicit denial browsers NEVER re-prompt from JS;
-        // the user must unblock the site via the padlock in the address bar.
         this.showLocationPermissionHint(err && err.code === 1 ? 'denied' : 'error');
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
@@ -239,7 +232,6 @@ class TransitMap {
 
   showLocationPermissionHint(state = 'denied') {
     if (!this.map || !this.map.getContainer()) return;
-    const { escHtml, mapT } = window.TransitMapHelpers;
     this._lastLocHintState = state;
     let badge = document.getElementById('user-location-badge');
     if (!badge) {
@@ -249,7 +241,6 @@ class TransitMap {
       badge.setAttribute('role', 'status');
       const container = this.map.getContainer();
       container.appendChild(badge);
-      // Delegated clicks: retry button = request location, ✕ button = dismiss for this session.
       badge.addEventListener('click', (e) => {
         if (e.target && e.target.closest('.user-location-badge-close')) {
           try { sessionStorage.setItem('arribo_loc_hint_dismissed', '1'); } catch {}
@@ -285,23 +276,16 @@ class TransitMap {
   setupResizeObserver() {
     const el = document.getElementById(this.containerId);
     if (!el || typeof ResizeObserver === 'undefined') return;
-
     this.resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.contentRect && entry.contentRect.width > 0 && entry.contentRect.height > 0) {
-          if (this.map) {
-            this.map.invalidateSize({ pan: false, debounceMoveend: true });
-          }
+          if (this.map) this.map.invalidateSize({ pan: false, debounceMoveend: true });
         }
       }
     });
     this.resizeObserver.observe(el);
   }
 
-  /**
-   * Full teardown: remove document listener, disconnect the resize observer,
-   * and destroy the Leaflet map instance (A027).
-   */
   destroy() {
     if (this._onLang) {
       document.removeEventListener('arribo:lang', this._onLang);
@@ -325,17 +309,14 @@ class TransitMap {
 
   updateTileLayer() {
     if (!this.map) return;
-    if (this.tileLayer) {
-      this.map.removeLayer(this.tileLayer);
-    }
-    const tileUrl = window.TransitUtils.getTileLayerUrl(this.currentTheme);
-
+    if (this.tileLayer) this.map.removeLayer(this.tileLayer);
+    const tileUrl = TransitUtils.getTileLayerUrl(this.currentTheme);
     this.tileLayer = L.tileLayer(tileUrl, {
       attribution: '&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       subdomains: 'abcd',
       maxZoom: 19,
-      keepBuffer: 2,         // Keep at most 2 tile buffers outside viewport to prevent unbounded RAM growth
-      updateWhenIdle: true,  // Don't thrash raster tile allocations during rapid panning
+      keepBuffer: 2,
+      updateWhenIdle: true,
       updateInterval: 150
     }).addTo(this.map);
   }
@@ -346,19 +327,14 @@ class TransitMap {
     this.updateTileLayer();
   }
 
-  // Distance in meters between two lat/lon points
   calculateDistanceMeters(lat1, lon1, lat2, lon2) {
-    return window.TransitMapHelpers.calculateDistanceMeters(lat1, lon1, lat2, lon2);
+    return mapDistanceMeters(lat1, lon1, lat2, lon2);
   }
 
-  // Bearing angle in degrees between two lat/lon points (0 = North, 90 = East)
   calculateBearing(lat1, lon1, lat2, lon2) {
-    return window.TransitMapHelpers.calculateBearing(lat1, lon1, lat2, lon2);
+    return mapBearing(lat1, lon1, lat2, lon2);
   }
 
-  // Snap any coordinate strictly to the closest point on the road polyline.
-  // When hintIndex >= 0 on long polylines, checks a local window first for O(1)
-  // 60 FPS animation snapping before falling back to a full scan.
   snapToPolyline(lat, lon, polyline = this.activePolylineCoords, hintIndex = -1) {
     if (!polyline || polyline.length === 0) return { lat, lon, index: 0, bearing: 0 };
     if (polyline.length === 1) return { lat: polyline[0][0], lon: polyline[0][1], index: 0, bearing: 0 };
@@ -381,9 +357,7 @@ class TransitMap {
         const lenSq = dx * dx + dy * dy;
 
         let t = 0;
-        if (lenSq > 0) {
-          t = Math.max(0, Math.min(1, ((lon - x1) * dx + (lat - y1) * dy) / lenSq));
-        }
+        if (lenSq > 0) t = Math.max(0, Math.min(1, ((lon - x1) * dx + (lat - y1) * dy) / lenSq));
         const projX = x1 + t * dx;
         const projY = y1 + t * dy;
         const dLat = lat - projY;
@@ -401,10 +375,7 @@ class TransitMap {
       const bp1 = polyline[bestIdx];
       const bp2 = polyline[bestIdx + 1];
       return {
-        lat: bestLat,
-        lon: bestLon,
-        index: bestIdx,
-        t: bestT,
+        lat: bestLat, lon: bestLon, index: bestIdx, t: bestT,
         bearing: this.calculateBearing(bp1[0], bp1[1], bp2[0], bp2[1]),
         distanceMeters: distM
       };
@@ -415,14 +386,11 @@ class TransitMap {
       const lo = Math.max(0, hintIndex - 15);
       const hi = Math.min(maxSeg, hintIndex + 30);
       const local = scanRange(lo, hi);
-      if (local.distanceMeters < 60) {
-        return local;
-      }
+      if (local.distanceMeters < 60) return local;
     }
     return scanRange(0, maxSeg);
   }
 
-  // Create directional arrows along a polyline
   createDirectionalArrows(polylineCoords, color, spacingM = 800) {
     if (!polylineCoords || polylineCoords.length < 2) return [];
     const arrows = [];
@@ -434,15 +402,11 @@ class TransitMap {
       const d = this.calculateDistanceMeters(p1[0], p1[1], p2[0], p2[1]);
       accumulated += d;
 
-      // Place an arrow roughly every `spacingM` meters along the route. The
-      // single-line map uses the 800 m default; the all-lines network map widens
-      // it so eight routes at once do not bury the map in arrow DOM nodes.
       if (accumulated >= spacingM) {
         accumulated = 0;
         const midLat = (p1[0] + p2[0]) / 2;
         const midLon = (p1[1] + p2[1]) / 2;
         const bearing = this.calculateBearing(p1[0], p1[1], p2[0], p2[1]);
-
         const arrowHtml = `
           <div style="
             transform: rotate(${bearing}deg);
@@ -458,20 +422,53 @@ class TransitMap {
             user-select: none;
           ">▲</div>
         `;
-
-        const icon = L.divIcon({
-          html: arrowHtml,
-          className: 'polyline-dir-arrow',
-          iconSize: [14, 14],
-          iconAnchor: [7, 7]
-        });
-
+        const icon = L.divIcon({ html: arrowHtml, className: 'polyline-dir-arrow', iconSize: [14, 14], iconAnchor: [7, 7] });
         const marker = L.marker([midLat, midLon], { icon, interactive: false }).addTo(this.map);
         arrows.push(marker);
       }
     }
     return arrows;
   }
+
+  // Controller delegations — Stops & Route Overlays
+  renderStops(...args) { return this.stopsCtrl.renderStops(...args); }
+  renderCongestionHeatmap(...args) { return this.stopsCtrl.renderCongestionHeatmap(...args); }
+  clearCongestionHeatmap(...args) { return this.stopsCtrl.clearCongestionHeatmap(...args); }
+  toggleTrafficHeatmap(...args) { return this.stopsCtrl.toggleTrafficHeatmap(...args); }
+  applyStopTargetStyles(...args) { return this.stopsCtrl.applyStopTargetStyles(...args); }
+  fitRouteBounds(...args) { return this.stopsCtrl.fitRouteBounds(...args); }
+  clearRouteOverlays(...args) { return this.stopsCtrl.clearRouteOverlays(...args); }
+  clearAll(...args) { return this.stopsCtrl.clearAll(...args); }
+  updateRouteSourceBadge(...args) { return this.stopsCtrl.updateRouteSourceBadge(...args); }
+
+  // Controller delegations — Itinerary
+  renderItinerary(...args) { return this.itineraryCtrl.renderItinerary(...args); }
+  openItineraryStopPopup(...args) { return this.itineraryCtrl.openItineraryStopPopup(...args); }
+  layoutItineraryBadges(...args) { return this.itineraryCtrl.layoutItineraryBadges(...args); }
+  clearItinerary(...args) { return this.itineraryCtrl.clearItinerary(...args); }
+
+  // Controller delegations — Vehicles
+  clearAllBusMarkers(...args) { return this.vehiclesCtrl.clearAllBusMarkers(...args); }
+  busMarkerKey(...args) { return this.vehiclesCtrl.busMarkerKey(...args); }
+  isBusSelected(...args) { return this.vehiclesCtrl.isBusSelected(...args); }
+  highlightBus(...args) { return this.vehiclesCtrl.highlightBus(...args); }
+  openBusPopup(...args) { return this.vehiclesCtrl.openBusPopup(...args); }
+  buildBusPopupHtml(...args) { return this.vehiclesCtrl.buildBusPopupHtml(...args); }
+  updateBusMarkers(...args) { return this.vehiclesCtrl.updateBusMarkers(...args); }
+  stepBusAnimation(...args) { return this.vehiclesCtrl.stepBusAnimation(...args); }
+  renderVehicleTrail(...args) { return this.vehiclesCtrl.renderVehicleTrail(...args); }
+  clearVehicleTrail(...args) { return this.vehiclesCtrl.clearVehicleTrail(...args); }
+  focusTargetStop(...args) { return this.vehiclesCtrl.focusTargetStop(...args); }
+  invalidateSize(...args) { return this.vehiclesCtrl.invalidateSize(...args); }
 }
 
-window.TransitMap = TransitMap;
+export {
+  snapStopToPolyline,
+  CANONICAL_BUS_ICON_INNER_SVG,
+  TRAIN_ICON_INNER_SVG,
+  METRO_ICON_INNER_SVG,
+  TRAM_ICON_INNER_SVG,
+  vehicleIconForMode,
+  TransitMapHelpers,
+  registerMapHandlers
+};

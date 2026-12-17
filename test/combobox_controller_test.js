@@ -423,7 +423,7 @@ function loadUtils() {
   const indexHtml = fl.read('public/index.html');
   const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
   const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
-  const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
+  const stopFeaturesJs = fl.readConcat(fl.STOP_FEATURES_FILES);
   const baseCss = fl.bundleCss('public/css/base.css');
 
   for (const [id, controls] of [

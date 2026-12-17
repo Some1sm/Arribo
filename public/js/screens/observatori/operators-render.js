@@ -1,0 +1,267 @@
+/**
+ * Pure rendering helpers for the Dades per-operator rail/bus cards and charts.
+ */
+import { TransitUtils } from '../../shared/utils.js';
+import { ArriboI18n } from '../../i18n/i18n.js';
+
+const esc = (v) => TransitUtils.esc(v);
+const t = (key, vars) => (ArriboI18n ? ArriboI18n.t(key, vars) : key);
+const lang = () => (ArriboI18n ? ArriboI18n.lang : 'ca');
+const locale = () => (lang() === 'en' ? 'en-GB' : (lang() === 'es' ? 'es-ES' : 'ca-ES'));
+const dec = v => (lang() === 'en' ? String(v) : String(v).replace('.', ','));
+
+const TIER_CHIPS = {
+  measured: 'chip-live',
+  predicted: 'chip-estimated',
+  timetable: 'chip-scheduled'
+};
+const KNOWN_METHODS = new Set(['gps', 'operator_delay', 'operator_prediction']);
+
+export const fmtMin = v => (v === null || v === undefined) ? '—' : `${v > 0 ? '+' : ''}${dec(v)} min`;
+export const fmtPct = v => (v === null || v === undefined) ? '—' : (lang() === 'en' ? `${v}%` : `${dec(v)} %`);
+const resolveOnTimeMax = onTimeMax => (onTimeMax !== null && onTimeMax !== undefined && onTimeMax !== '' && Number.isFinite(Number(onTimeMax))) ? Number(onTimeMax) : 5;
+export const delayClass = (v, onTimeMax = 5) => {
+  const max = resolveOnTimeMax(onTimeMax);
+  return v === null || v === undefined ? '' : v > 15 ? 'op-severe' : v > max ? 'op-late' : v < -1 ? 'op-early' : 'op-ontime';
+};
+export const delayVerdict = (v, onTimeMax = 5) => {
+  const max = resolveOnTimeMax(onTimeMax);
+  return v === null || v === undefined ? '' : v > 15 ? ' is-bad' : v > max ? ' is-warn' : v >= -1 ? ' is-good' : '';
+};
+
+export function tierBadge(tier, title) {
+  const mod = TIER_CHIPS[tier];
+  if (!mod) return '';
+  const tip = title ? ` title="${esc(title)}"` : '';
+  return `<span class="chip chip-plain ${mod}" data-tier="${esc(tier)}"${tip}>${esc(t(`tier.${tier}`))}</span>`;
+}
+
+export function methodLine(method) {
+  const key = method === 'operator_gps' ? 'gps' : method;
+  if (!KNOWN_METHODS.has(key)) return '';
+  return `<p class="op-method" data-method="${esc(method)}">${esc(t(`tier.method.${key}`))}</p>`;
+}
+
+export function applyBarHeights(root) {
+  root?.querySelectorAll('[data-bar-h]').forEach(el => { el.style.height = `${el.dataset.barH}%`; });
+}
+
+export function columnChart({ title, legend, cols, aria, dense, extra, trend }) {
+  const legendHtml = legend.map(([tone, label]) => `<div class="hourly-legend-item"><span class="hourly-legend-dot op-fill-${tone}" aria-hidden="true"></span><span>${esc(label)}</span></div>`).join('');
+  const colsHtml = cols.map(c => `<div class="hourly-bar-col" title="${esc(c.tip)}"><div class="hourly-bar-track"><span class="hourly-bar-val">${esc(c.val)}</span><div class="hourly-bar-fill op-fill-${c.tone}${c.partial ? ' is-partial' : ''}" data-bar-h="${Math.round(c.h)}"></div></div><span class="hourly-bar-label">${esc(c.label)}</span></div>`).join('');
+  return `<div class="hourly-chart-header"><h5 class="hourly-chart-title">${esc(title)}</h5><div class="hourly-chart-legend">${legendHtml}</div></div>
+    ${extra || ''}
+    <div class="hourly-chart-container op-chart${dense ? ' is-dense' : ''}${trend ? ' is-trend' : ''}" role="img" aria-label="${esc(aria)}">${colsHtml}</div>`;
+}
+
+function dayList(from, to) {
+  const out = [];
+  const d = new Date(`${from}T00:00:00Z`);
+  const end = new Date(`${to}T00:00:00Z`);
+  for (let i = 0; d <= end && i < 400; i++) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out;
+}
+
+const fmtDay = iso => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+export function trendHtml(d, failed, trendDays) {
+  const pills = [30, 90].map(n => `<button type="button" class="pill${n === trendDays ? ' is-active' : ''}" aria-pressed="${n === trendDays}" data-op-trend-days="${n}">${esc(t('ops.trendDays', { n }))}</button>`).join('');
+  const pillGroup = `<div class="op-trend-pills" role="group" aria-label="${esc(t('ops.trendPeriod'))}">${pills}</div>`;
+  const title = t('ops.trendTitle', { max: d ? d.onTimeMaxMins : 5 });
+  if (!d || !d.firstDate || !d.total) {
+    const msg = !d ? t(failed ? 'ops.loadError' : 'ops.loading') : t('ops.trendEmpty');
+    return `<div class="hourly-chart-header"><h5 class="hourly-chart-title">${esc(title)}</h5>${pillGroup}</div><p class="op-empty">${esc(msg)}</p>`;
+  }
+  const start = d.firstDate > d.from ? d.firstDate : d.from;
+  const days = dayList(start, d.to);
+  const byDate = new Map((d.daily || []).map(r => [r.date, r]));
+  const dense = days.length > 31;
+  const dayLabel = (day, i) => {
+    const dt = new Date(`${day}T12:00:00Z`);
+    if (day === d.to) return t('ops.trendToday');
+    if (dense && dt.getUTCDay() !== 1) return '';
+    return i === 0 || dt.getUTCDate() === 1 ? `${dt.getUTCDate()}/${dt.getUTCMonth() + 1}` : String(dt.getUTCDate());
+  };
+  const cols = days.map((day, i) => {
+    const r = byDate.get(day);
+    if (!r) return { tone: 'none', h: 4, val: '—', label: dayLabel(day, i), tip: t('ops.trendNoData', { day: fmtDay(day) }) };
+    const pct = Number(r.onTimePct) || 0;
+    const tip = t(r.partialReason === 'first_day' ? 'ops.trendTooltipFirst' : (r.partial ? 'ops.trendTooltipPartial' : 'ops.trendTooltip'), { day: fmtDay(day), pct: fmtPct(r.onTimePct), avg: fmtMin(r.avgDelay), visits: r.visits })
+      + (typeof r.cancelled === 'number' ? ` · ${t('ops.trendCancelled', { n: r.cancelled })}` : '');
+    return { tone: pct >= 90 ? 'good' : pct >= 75 ? 'mid' : 'bad', partial: r.partial, h: Math.max(6, pct), val: `${Math.round(pct)}%`, label: dayLabel(day, i), tip };
+  });
+  const tot = d.total;
+  const summary = t('ops.trendSummary', { pct: fmtPct(tot.onTimePct), avg: fmtMin(tot.avgDelay), days: tot.daysWithData, visits: tot.visits })
+    + (typeof tot.cancelled === 'number' ? ` · ${t('ops.trendSummaryCancelled', { n: tot.cancelled })}` : '');
+  const notes = [];
+  if (d.firstDate > d.from) notes.push(t('ops.trendSince', { day: fmtDay(d.firstDate) }));
+  if (d.cancellationsSince && d.cancellationsSince > start) notes.push(t('ops.trendCancelSince', { day: fmtDay(d.cancellationsSince) }));
+  if (days.some(day => byDate.get(day)?.partial)) notes.push(t('ops.trendPartialNote'));
+  const since = notes.length ? `<p class="op-muted op-trend-note">${esc(notes.join(' '))}</p>` : '';
+  return columnChart({
+    title,
+    legend: [['good', t('ops.trendBandGood')], ['mid', t('ops.trendBandMid')], ['bad', t('ops.trendBandBad')], ['none', t('ops.trendBandNone')]],
+    cols,
+    dense,
+    trend: true,
+    aria: t('ops.trendAria', { summary }),
+    extra: `<div class="op-trend-sub"><p class="op-trend-summary">${esc(summary)}</p>${pillGroup}</div>`
+  }) + since;
+}
+
+export function hourStrip(rows, onTimeMax) {
+  if (!rows.length) return '';
+  const byHour = new Map(rows.map(r => [Number(r.hour), r]));
+  const serviceOrder = hr => (hr + 20) % 24;
+  const ordered = rows.map(r => serviceOrder(Number(r.hour)));
+  const first = Math.min(...ordered);
+  const last = Math.max(...ordered);
+  const max = Math.max(2, ...rows.map(r => Math.abs(Number(r.avgDelay) || 0)));
+  const cols = [];
+  for (let k = first; k <= last; k++) {
+    const hr = (k + 4) % 24;
+    const r = byHour.get(hr);
+    if (!r) {
+      cols.push({ tone: 'none', h: 4, val: '—', label: `${hr}h`, tip: t('ops.hourNoData', { hour: hr }) });
+      continue;
+    }
+    const d = Number(r.avgDelay) || 0;
+    const tone = d > onTimeMax ? 'bad' : d > 2 ? 'mid' : 'good';
+    cols.push({ tone, h: Math.max(6, (Math.abs(d) / max) * 100), val: `${d > 0 ? '+' : d < 0 ? '−' : ''}${dec(Math.abs(d))}m`, label: `${hr}h`, tip: t('ops.hourTooltip', { hour: hr, avg: fmtMin(r.avgDelay), visits: r.visits }) });
+  }
+  return columnChart({
+    title: t('ops.hourStripCaption'),
+    legend: [['good', t('ops.hourBandGood')], ['mid', t('ops.hourBandMid', { max: onTimeMax })], ['bad', t('ops.hourBandBad', { max: onTimeMax })]],
+    cols,
+    aria: t('ops.hourStripAria')
+  });
+}
+
+export function bucketBar(op) {
+  const b = op.buckets || {};
+  const parts = [
+    ['early', b.early, t('ops.bucketEarly')],
+    ['ontime', b.onTime, t('ops.bucketOnTime', { max: op.onTimeMaxMins })],
+    ['late', b.late15, t('ops.bucketLate15', { from: op.onTimeMaxMins + 1 })],
+    ['late30', b.late30, t('ops.bucketLate30')],
+    ['late60', b.late60, t('ops.bucketLate60')],
+    ['severe', b.lateOver60, t('ops.bucketSevere')]
+  ];
+  const total = parts.reduce((n, p) => n + (p[1] || 0), 0);
+  if (!total) return '';
+  let x = 0;
+  const rects = parts.filter(p => p[1] > 0).map(([cls, n, label]) => {
+    const w = (n / total) * 100;
+    const r = `<rect class="op-seg op-seg-${cls}" x="${x.toFixed(3)}%" y="0" width="${w.toFixed(3)}%" height="100%"><title>${esc(label)}: ${n}</title></rect>`;
+    x += w;
+    return r;
+  }).join('');
+  const pctSuffix = lang() === 'en' ? '%' : ' %';
+  const legend = parts.map(([cls, n, label]) => `<li><span class="op-dot op-seg-${cls}" aria-hidden="true"></span>${esc(label)} <strong>${Math.round(((n || 0) / total) * 100)}${pctSuffix}</strong></li>`).join('');
+  return `<svg class="op-bar" role="img" aria-label="${esc(t('ops.distAria'))}" preserveAspectRatio="none" viewBox="0 0 100 10">${rects}</svg><ul class="op-legend">${legend}</ul>`;
+}
+
+export function feedLine(op) {
+  const f = op.feed;
+  if (!f) return `<p class="op-feed"><span class="chip chip-estimated">${esc(t('ops.feedPaused'))}</span></p>`;
+  const bits = [];
+  const liveKey = op.mode === 'bus' ? 'ops.feedLiveBuses' : (op.mode === 'tram' ? 'ops.feedLiveTrams' : 'ops.feedLiveTrains');
+  if (f.vehiclesNow !== undefined) bits.push(t(liveKey, { n: f.vehiclesNow }));
+  if (f.fetchAgeSec !== undefined) bits.push(t('ops.feedAgeSec', { n: f.fetchAgeSec }));
+  const err = f.vehiclesError || f.tripUpdatesError;
+  const chip = err
+    ? `<span class="chip chip-danger">${esc(bits.concat(t('ops.feedError', { err })).join(' · '))}</span>`
+    : `<span class="chip chip-live">${esc(bits.join(' · ') || t('ops.feedLive'))}</span>`;
+  const dropped = f.implausibleDropped
+    ? ` <span class="op-dropped-chip" title="${esc(t('ops.feedDropped', { n: f.implausibleDropped }))}">${esc(t('ops.feedDroppedShort', { n: f.implausibleDropped }))}</span>`
+    : '';
+  return `<p class="op-feed">${chip}${dropped}</p>`;
+}
+
+export function linesTable(op, openLine) {
+  if (!op.lines || !op.lines.length) return '';
+  const hasCancel = op.mode === 'rail' && op.lines.some(l => typeof l.cancelled === 'number');
+  const rows = op.lines.map(l => `<tr><th scope="row"><button type="button" class="op-line-btn" data-op-agency="${esc(op.id)}" data-op-line="${esc(l.line)}" aria-expanded="${String(Boolean(openLine && openLine.agency === op.id && openLine.line === l.line))}" title="${esc(t('ops.lineDetailTitle', { line: l.line }))}"><span class="line-badge" data-line="${esc(`${op.id}:${l.line}`)}">${esc(l.line)}</span></button></th><td class="${delayClass(l.avgDelay, op.onTimeMaxMins)}">${esc(fmtMin(l.avgDelay))}</td><td>${esc(fmtPct(l.onTimePct))}</td><td>${esc(fmtMin(l.maxDelay))}</td><td>${l.visits}</td>${hasCancel ? `<td class="${l.cancelled > 0 ? 'op-severe' : ''}">${Number(l.cancelled) || 0}</td>` : ''}</tr>`).join('');
+  return `<div class="op-table-wrap"><table class="op-table"><caption>${esc(t('ops.linesCaption'))}</caption><thead><tr><th scope="col">${esc(t('ops.colLine'))}</th><th scope="col">${esc(t('ops.colAvgDelay'))}</th><th scope="col">${esc(t('ops.colPunctuality'))}</th><th scope="col">${esc(t('ops.colMax'))}</th><th scope="col">${esc(t('ops.colVisits'))}</th>${hasCancel ? `<th scope="col" title="${esc(t('ops.kpiCancelledTitle'))}">${esc(t('ops.colCancelled'))}</th>` : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+export function stationsList(op) {
+  if (!op.worstStations || !op.worstStations.length) return '';
+  const items = op.worstStations.map(s => `<li><span class="op-station">${esc(s.station)}</span><span class="${delayClass(s.avgDelay, op.onTimeMaxMins)}">${esc(fmtMin(s.avgDelay))}</span><span class="op-muted">${esc(t('ops.visitsCount', { n: s.visits }))}</span></li>`).join('');
+  const titleKey = op.mode === 'rail' ? 'ops.worstStationsTitle' : 'ops.worstStopsTitle';
+  return `<div class="op-stations"><h4>${esc(t(titleKey))}</h4><ol>${items}</ol></div>`;
+}
+
+export function lineDetailHtml(d, { lastOps, trendData, trendFailed, trendKey, trendDays }) {
+  if (!d.visits) return `<p class="op-empty">${esc(t('ops.lineEmpty', { line: d.line }))}</p>`;
+  const opMeta = lastOps.find(o => o.id === d.agencyId);
+  const hasHist = !opMeta || opMeta.hasHistory !== false;
+  const rows = d.stations.map(s => `<tr${s.onProfile === false ? ' class="op-off-profile"' : ''}><th scope="row">${esc(s.station)}</th><td class="${delayClass(s.avgDelay, d.onTimeMaxMins || opMeta?.onTimeMaxMins)}">${esc(fmtMin(s.avgDelay))}</td><td>${esc(fmtPct(s.onTimePct))}</td><td>${esc(fmtMin(s.maxDelay))}</td><td>${s.visits}</td></tr>`).join('');
+  const order = d.stationOrder === 'line' ? t('ops.orderLine') : t('ops.orderDelay');
+  return `<div class="op-line-detail-head"><h5><span class="line-badge" data-line="${esc(`${d.agencyId}:${d.line}`)}">${esc(d.line)}</span> ${esc(t('ops.visitsCount', { n: d.visits }))}</h5><button type="button" class="btn btn-ghost btn-sm" data-op-line-close>${esc(t('ops.close'))}</button></div>
+    ${hourStrip(d.byHour || [], d.onTimeMaxMins || 5)}
+    ${hasHist ? `<div class="op-trend-block" id="op-trend-line-${esc(d.agencyId)}" data-line="${esc(d.line)}">${trendHtml(trendData.get(trendKey(d.agencyId, d.line))?.data || null, trendFailed.has(trendKey(d.agencyId, d.line)), trendDays)}</div>` : ''}
+    <div class="op-table-wrap"><table class="op-table"><caption>${esc(t('ops.byStationCaption', { order }))}</caption><thead><tr><th scope="col">${esc(t('ops.colStation'))}</th><th scope="col">${esc(t('ops.colAvgDelay'))}</th><th scope="col">${esc(t('ops.colPunctuality'))}</th><th scope="col">${esc(t('ops.colMax'))}</th><th scope="col">${esc(t('ops.colVisits'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+export function operatorCard(op, { openLine, trendData, trendKey, trendDays }) {
+  const isTimetable = op.tier === 'timetable';
+  const empty = !op.visits;
+  const isBus = op.mode === 'bus';
+  const isTram = op.mode === 'tram';
+  const visitsKey = isBus || isTram ? 'ops.kpiStopVisits' : 'ops.kpiVisits';
+  const vehiclesKey = isBus ? 'ops.kpiBuses' : (isTram ? 'ops.kpiTrams' : 'ops.kpiTrains');
+  const showCancelled = op.mode === 'rail' && typeof op.cancelled === 'number';
+  const badge = tierBadge(op.tier, op.source);
+  const method = methodLine(op.method);
+  const fallbackChip = badge || isTimetable
+    ? ''
+    : `<span class="chip chip-scheduled" title="${esc(op.source)}">${esc(t('ops.realtimeForecast'))}</span>`;
+  return `<article class="card-inset op-operator" aria-labelledby="op-${esc(op.id)}"${op.tier ? ` data-operator-tier="${esc(op.tier)}"` : ''}>
+    <header class="op-card-header">
+      <div class="op-card-head">
+        <div class="op-head-title">
+          <h4 id="op-${esc(op.id)}" class="op-name">${esc(op.name)}</h4>
+          ${badge}
+        </div>
+        ${fallbackChip}
+      </div>
+      ${method}
+    </header>
+    ${isTimetable ? `<p class="op-empty" data-tier-empty="timetable">${esc(t('tier.noRealtime'))}</p>` : (empty ? `<p class="op-empty">${esc(t('ops.noVisitsPeriod'))}</p>` : `
+    <div class="op-kpis">
+      <div class="kpi"><span class="kpi-label">${esc(t('ops.kpiPunctuality', { max: op.onTimeMaxMins }))}</span><span class="kpi-value">${esc(fmtPct(op.onTimePct))}</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t('ops.kpiAvgDelay'))}</span><span class="kpi-value${delayVerdict(op.avgDelay, op.onTimeMaxMins)}">${esc(fmtMin(op.avgDelay))}</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t('ops.kpiMaxDelay'))}</span><span class="kpi-value">${esc(fmtMin(op.maxDelay))}</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t(visitsKey))}</span><span class="kpi-value">${op.visits}</span></div>
+      <div class="kpi"><span class="kpi-label">${esc(t(vehiclesKey))}</span><span class="kpi-value">${op.trips}</span></div>
+      ${showCancelled ? `<div class="kpi" title="${esc(t('ops.kpiCancelledTitle'))}"><span class="kpi-label">${esc(t('ops.kpiCancelled'))}</span><span class="kpi-value${op.cancelled > 0 ? ' is-bad' : ''}">${op.cancelled}</span></div>` : ''}
+    </div>
+    ${bucketBar(op)}
+    ${op.hasHistory === false ? '' : `<div class="op-trend-block" id="op-trend-${esc(op.id)}">${trendHtml(trendData.get(trendKey(op.id, ''))?.data || null, false, trendDays)}</div>`}
+    ${linesTable(op, openLine)}
+    <div class="op-line-detail" id="op-line-detail-${esc(op.id)}" aria-live="polite"></div>
+    ${stationsList(op)}`)}
+    ${op.source ? `<details class="op-source"><summary>${esc(t('ops.sourceQuestion'))}</summary><p>${esc(op.source)}</p></details>` : ''}
+    <div class="op-card-footer">
+      ${isTimetable ? '' : feedLine(op)}
+      ${isTimetable ? '' : `<button type="button" class="btn btn-ghost btn-sm op-card-inspect" data-jump-scope="${esc(op.id)}">${esc(t('ops.inspectOperator'))}</button>`}
+    </div>
+  </article>`;
+}
+
+export function renderTierGroup(tier, ops, headingKey, noteKey, ctx) {
+  if (!ops.length) return '';
+  const headingId = `op-tier-heading-${tier}`;
+  return `<section class="op-tier-group" data-tier-group="${esc(tier)}" aria-labelledby="${headingId}">
+    <header class="op-tier-group-head">
+      <h4 id="${headingId}" class="op-tier-group-title">${esc(t(headingKey))}</h4>
+      ${tierBadge(tier)}
+    </header>
+    ${noteKey ? `<p class="op-tier-group-note">${esc(t(noteKey))}</p>` : ''}
+    <div class="op-grid">${ops.map(op => operatorCard(op, ctx)).join('')}</div>
+  </section>`;
+}

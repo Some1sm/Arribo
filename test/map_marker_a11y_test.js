@@ -176,9 +176,16 @@ function loadMapEnvironment() {
 
   vm.createContext(sandbox);
   fl.loadSharedUtils(sandbox);
-  fl.runFilesInContext(['ca', 'es', 'en'].map(loc => fl.I18N_LOCALE_FILE(loc)), sandbox);
-  sandbox.__STRINGS = sandbox.__ARRIBO_I18N_DICTS__;
+  const dicts = {};
+  for (const loc of ['ca', 'es', 'en']) {
+    const locCtx = fl.runFilesInContext([fl.I18N_LOCALE_FILE(loc)], {});
+    dicts[loc] = locCtx.dict;
+  }
+  sandbox.__STRINGS = dicts;
   fl.runFilesInContext([fl.I18N_ENGINE_FILE], sandbox);
+  for (const loc of ['ca', 'es', 'en']) {
+    sandbox.ArriboI18n._register(loc, dicts[loc]);
+  }
   fl.loadMap(sandbox);
   return { sandbox, createdMarkers };
 }

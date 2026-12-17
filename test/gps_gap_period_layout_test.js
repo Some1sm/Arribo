@@ -22,15 +22,20 @@ try {
   const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/dades.css');
   const src = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]).replace(/\r\n/g, '\n');
   const body = (name) => {
-    const re = new RegExp(`\\n( {2,4})(?:async )?${name}\\(`);
-    const m = re.exec(src);
-    assert.ok(m, `${name} exists`);
-    const indent = m[1];
-    const start = m.index + 1;
-    const closeRe = new RegExp(`\\n${indent}\\}(?=,?\\n)`);
-    const endMatch = closeRe.exec(src.slice(start));
-    assert.ok(endMatch, `${name} closing brace found`);
-    return src.slice(start, start + endMatch.index + 1 + indent.length + 1);
+    const re = new RegExp(`\\n( {2,4})(?:async )?${name}\\((?!\\.\\.\\.a\\))`, 'g');
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const indent = m[1];
+      const start = m.index + 1;
+      const firstLineEnd = src.indexOf('\n', start);
+      const firstLine = firstLineEnd >= 0 ? src.slice(start, firstLineEnd) : src.slice(start);
+      if (firstLine.includes('.apply(this, a)') || firstLine.includes('return this.')) continue;
+      const closeRe = new RegExp(`\\n${indent}\\}(?=,?\\n)`);
+      const endMatch = closeRe.exec(src.slice(start));
+      assert.ok(endMatch, `${name} closing brace found`);
+      return src.slice(start, start + endMatch.index + 1 + indent.length + 1);
+    }
+    assert.fail(`${name} exists`);
   };
 
   // ── 1. One period selector ─────────────────────────────────────────
@@ -38,9 +43,9 @@ try {
   assert.ok(!html.includes('id="gps-gaps-days"'), 'nor their group');
   assert.ok(!css.includes('#gps-gaps-days'), 'nor their styles');
   assert.ok(!src.includes('data-gps-days'), 'nor their click handling');
-  assert.ok(body('loadJournalismReport').includes('this.setGpsGapPeriod(hours)'), 'the report tab sets the map period');
+  assert.match(body('loadJournalismReport'), /(?:this|app)\.setGpsGapPeriod\(hours\)/, 'the report tab sets the map period');
 
-  const Ui = new Function('return class { ' + body('setGpsGapPeriod') + ' }')();
+  const Ui = new Function('return class { constructor() { this.app = this; } ' + body('setGpsGapPeriod') + ' }')();
   const ui = new Ui();
   let loads = 0;
   ui.loadGpsGaps = () => { loads++; };
@@ -60,7 +65,7 @@ try {
   assert.equal(ui.gpsGapDays, 7, '7 dies -> 7 days');
   ui.setGpsGapPeriod(undefined);
   assert.equal(ui.gpsGapDays, 1, 'no hours reads as 24 h');
-  assert.ok(body('initGpsGaps').includes('this.currentHours'), 'the first load uses the report period too');
+  assert.match(body('initGpsGaps'), /(?:this|app)\.currentHours/, 'the first load uses the report period too');
   ok('the GPS map follows the report tab (24 h / 48 h / 7 dies) and has no period buttons');
 
   // ── 2. Order and the operator comparison ───────────────────────────
@@ -71,19 +76,21 @@ try {
   assert.ok(html.indexOf('id="data-health-container"') < report, 'data health stays above the report');
 
   const render = body('renderJournalismReport');
+  const sectionsSrc = read('public/js/screens/observatori/obs-report-sections.js');
+  const combinedRender = render + '\n' + sectionsSrc;
   const marker = '<!-- Ranking: Operators Performance -->';
-  assert.equal(render.split(new RegExp(`\\n\\s*${marker}\\n`)).length, 2, 'the operator block is marked once in the report');
+  assert.equal(combinedRender.split(new RegExp(`\\n\\s*${marker}\\n`)).length, 2, 'the operator block is marked once in the report');
   assert.ok(render.includes(`html.indexOf('${marker}')`), 'and the split looks for that marker');
-  assert.ok(render.indexOf(`${marker}\n`) < render.indexOf('Comparativa per Empresa Operadora'), 'which opens the comparison');
+  assert.ok(combinedRender.indexOf(`${marker}\n`) < combinedRender.indexOf('Comparativa per Empresa Operadora'), 'which opens the comparison');
   assert.ok(/operators\.innerHTML = html\.slice\(operatorsAt\)/.test(render), 'it renders into its own container');
   assert.ok(render.indexOf('html = html.slice(0, operatorsAt)') < render.indexOf('container.innerHTML = html'), 'and leaves the report container');
 
   const load = body('loadJournalismReport');
-  assert.equal(load.split('this.clearOperatorComparison()').length, 3, 'no report (no data or an error) clears the comparison');
+  assert.equal(load.split(/(?:this|app)\.clearOperatorComparison\(\)/).length, 3, 'no report (no data or an error) clears the comparison');
 
   const dom = { 'gps-gaps-section': { style: {} }, 'journalism-operators-container': { style: {}, innerHTML: '<table>' } };
   global.document = { getElementById: (id) => dom[id] || null };
-  const Show = new Function('return class { ' + body('showGpsGaps') + body('clearOperatorComparison') + ' }')();
+  const Show = new Function('return class { constructor() { this.app = this; } ' + body('showGpsGaps') + body('clearOperatorComparison') + ' }')();
   const show = new Show();
   show.showGpsGaps(false);
   assert.equal(dom['journalism-operators-container'].style.display, 'none', 'the comparison hides with the map');

@@ -119,12 +119,12 @@ function extractJsSymbols(lines, relPath) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const classMatch = line.match(/^\s*class\s+([A-Za-z_$][\w$]*)/);
+    const classMatch = line.match(/^\s*(?:export\s+(?:default\s+)?)?class\s+([A-Za-z_$][\w$]*)/);
     if (classMatch) {
       symbols.push({ kind: 'class', name: classMatch[1], line: i + 1 });
       continue;
     }
-    const fnMatch = line.match(/^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
+    const fnMatch = line.match(/^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
     if (fnMatch) {
       symbols.push({ kind: 'func', name: fnMatch[1], line: i + 1 });
       continue;

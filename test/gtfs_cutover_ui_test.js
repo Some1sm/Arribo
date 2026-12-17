@@ -10,45 +10,17 @@
  */
 
 const assert = require('node:assert/strict');
-const vm = require('node:vm');
 const fl = require('./helpers/frontendLoader.cjs');
 
-function extractMethod(src, name) {
-  const start = src.indexOf(`  ${name}(`);
-  assert.ok(start >= 0, `Could not find method ${name} in public/js/app.js`);
-  let i = src.indexOf('{', start);
-  let depth = 0;
-  for (; i < src.length; i++) {
-    if (src[i] === '{') depth++;
-    else if (src[i] === '}') {
-      depth--;
-      if (depth === 0) return src.slice(start, i + 1);
-    }
-  }
-  throw new Error(`Unclosed method ${name}`);
-}
-
-const appSrc = fl.readConcat(fl.MAIN_APP_CORE_FILES);
-const renderMethod = extractMethod(appSrc, 'renderLineSchedule');
 const cutoversJson = JSON.parse(fl.read('src/data/gtfs_cutovers.json'));
 const emtCutover = cutoversJson.cutovers.find(c => c.agencyId === 'emt_tarragona');
 assert.ok(emtCutover, 'src/data/gtfs_cutovers.json must contain emt_tarragona cutover');
 
 function loadLocaleDict(lang) {
-  let captured = null;
-  const sandbox = {
-    window: {
-      ArriboI18n: {
-        _register(code, dict) {
-          if (code === lang) captured = dict;
-        }
-      }
-    }
-  };
   const localeFile = fl.I18N_LOCALE_FILE(lang);
-  vm.runInNewContext(fl.read(localeFile), sandbox, { filename: localeFile });
-  assert.ok(captured, `Failed to load i18n-${lang}.js`);
-  return captured;
+  const ctx = fl.runFilesInContext([localeFile], {});
+  assert.ok(ctx.dict, `Failed to load i18n-${lang}.js`);
+  return ctx.dict;
 }
 
 const DICTS = {
@@ -75,16 +47,13 @@ function renderWithLang(lang, scheduleData) {
   };
   const ctx = {
     box,
-    window: {
-      ArriboI18n: { getLang: () => lang, t: translate },
-      TransitUtils: {
-        safeUrl(u) { return String(u || '').replace(/"/g, '&quot;'); }
-      }
+    ArriboI18n: { getLang: () => lang, t: translate },
+    TransitUtils: {
+      safeUrl(u) { return String(u || '').replace(/"/g, '&quot;'); }
     },
     document: {
       getElementById(id) { return id === 'line-schedule-content' ? box : null; }
     },
-    t: translate,
     Date,
     Math,
     Map,
@@ -92,7 +61,10 @@ function renderWithLang(lang, scheduleData) {
     Number,
     String
   };
-  const wrapper = `({
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  fl.runFilesInContext(['public/js/screens/main/line-schedule.js'], ctx);
+  const obj = {
     _scheduleData: scheduleData,
     _scheduleDir: '0',
     _scheduleDayType: 'weekday',
@@ -103,15 +75,12 @@ function renderWithLang(lang, scheduleData) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
     },
-    safeUrl(u) { return window.TransitUtils.safeUrl(u); },
+    safeUrl(u) { return ctx.TransitUtils.safeUrl(u); },
     getActiveScheduleContainer() { return box; },
     localizeDirName(s) { return s; },
-    isMapWidthExpanded() { return false; },
-    ${renderMethod}
-  })`;
-  ctx.scheduleData = scheduleData;
-  const obj = vm.runInNewContext(wrapper, ctx);
-  obj.renderLineSchedule();
+    isMapWidthExpanded() { return false; }
+  };
+  ctx.lineScheduleMethods.renderLineSchedule.call(obj);
   return box.innerHTML;
 }
 

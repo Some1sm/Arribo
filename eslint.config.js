@@ -54,30 +54,16 @@ module.exports = [
     rules: correctness
   },
 
-  // Browser bundle: classic scripts, no module syntax, relies on DOM globals.
+  // Browser bundle: strict ES modules, relies on DOM globals and external Leaflet L.
   {
     files: ['public/js/**/*.js'],
     languageOptions: {
       ecmaVersion: 2023,
-      sourceType: 'script',
+      sourceType: 'module',
       globals: {
         ...globals.browser,
         // Leaflet is loaded as a classic script from unpkg and sets window.L.
-        // map.js guards on `typeof L === 'undefined'` before first use.
-        L: 'readonly',
-        // Cross-file globals in the classic-script bundle. These are NOT
-        // properties of `window`; they resolve through the shared global
-        // lexical scope, which means they only work while the HTML script
-        // order is preserved (app.js defines MATARO_ZONES, map.js defines
-        // TransitMap via an explicit window assignment).
-        MATARO_ZONES: 'readonly',
-        TransitMap: 'readonly',
-        // map.js also owns these; networkMap.js subclasses TransitMap and
-        // reuses its snapping helper and bus/train icon markup rather than forking
-        // them, so it reads them from the same shared lexical scope.
-        snapStopToPolyline: 'readonly',
-        CANONICAL_BUS_ICON_INNER_SVG: 'readonly',
-        TRAIN_ICON_INNER_SVG: 'readonly'
+        L: 'readonly'
       }
     },
     rules: correctness

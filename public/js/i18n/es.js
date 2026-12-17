@@ -1,10 +1,8 @@
 /**
  * Arribo! i18n dictionary: ES.
- * Loaded on demand by public/js/i18n.js.
+ * Loaded on demand by public/js/i18n/i18n.js.
  */
-(function (global) {
-  'use strict';
-  const dict = {
+export const dict = {
   'lang.label': 'Idioma',
   'list.and': 'y',
   'hero.eyebrow.single': 'Red urbana • Mataró Bus • Telemetría en tiempo real',
@@ -2105,11 +2103,6 @@
   'common.loading': "Cargando...",
   'common.retry': "Reintentar",
   'common.error': "Error al cargar los datos.",
-  };
-  if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
-    global.ArriboI18n._register('es', dict);
-  } else {
-    global.__ARRIBO_I18N_DICTS__ = global.__ARRIBO_I18N_DICTS__ || {};
-    global.__ARRIBO_I18N_DICTS__.es = dict;
-  }
-})(window);
+};
+
+export default dict;

@@ -1,7 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+let checkEsmSyntax = null;
+try {
+  ({ checkEsmSyntax } = require('../scripts/lib/js_bundle'));
+} catch {
+  checkEsmSyntax = null;
+}
 
+const PUBLIC_JS_PREFIX = path.join(process.cwd(), 'public', 'js') + path.sep;
 let fileCount = 0;
 let errorCount = 0;
 
@@ -17,7 +24,11 @@ function checkJsFiles(dir) {
       fileCount++;
       const code = fs.readFileSync(fullPath, 'utf8');
       try {
-        new vm.Script(code, { filename: fullPath });
+        if (checkEsmSyntax && fullPath.startsWith(PUBLIC_JS_PREFIX)) {
+          checkEsmSyntax(code, fullPath);
+        } else {
+          new vm.Script(code, { filename: fullPath });
+        }
         console.log('✓ Syntax OK:', path.relative(process.cwd(), fullPath));
       } catch (err) {
         console.error('✗ Syntax Error in', fullPath, ':', err.message);
