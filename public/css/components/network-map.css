@@ -532,7 +532,7 @@ body.network-map-filter-open {
 }
 @media (max-width: 640px) {
   .network-map-filter-menu {
-    inset: 1rem;
+    width: calc(100vw - 1.5rem);
     max-width: none;
     max-height: calc(100dvh - 2rem);
   }

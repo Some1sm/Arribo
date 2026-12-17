@@ -186,7 +186,6 @@ button.trip-summary-content {
   -webkit-tap-highlight-color: transparent;
 }
 
-.btn-line-card-fav,
 .btn-fav-remove {
   min-width: 32px;
   min-height: 32px;
@@ -232,12 +231,10 @@ button.trip-summary-content:focus-visible,
   .schematic-bus-chip-main,
   .stop-row-main,
   .planner-itinerary-select-btn,
-  .btn-line-card-fav,
   .btn-fav-remove {
     min-height: 40px;
   }
 
-  .btn-line-card-fav,
   .btn-fav-remove {
     min-width: 40px;
   }
