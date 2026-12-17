@@ -5,7 +5,7 @@ repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
 staged_files=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)
-deleted_files=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=D)
+deleted_files=$(git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D)
 
 if [ -z "$staged_files" ] && [ -z "$deleted_files" ]; then
   exit 0
@@ -48,21 +48,17 @@ for f in $staged_files; do
   esac
 
   case "$f" in
-    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|package.json|scripts/*)
-      need_docs=1
-      ;;
-  esac
-done
-
-for f in $deleted_files; do
-  case "$f" in
-    scripts/*)
+    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|UI_GUIDE.md|app/README.md|package.json|scripts/*)
       need_docs=1
       ;;
   esac
 done
 set +f
 IFS=$old_ifs
+
+if [ -n "$deleted_files" ]; then
+  need_docs=1
+fi
 
 run_gofmt() {
   if command -v gofmt >/dev/null 2>&1; then
