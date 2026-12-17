@@ -1034,6 +1034,7 @@ class TransitApp {
             : (stops[0]?.id || stops[0]?.mouteStopId || stops[0]?.code || null);
           const timeline = document.getElementById('corridor-timeline-container');
           if (timeline) delete timeline.dataset.routeKey;
+          this.populateSelect('target-stop-select', lData, targetId);
           this.renderRouteTimeline(lData, targetId);
           this.setStopsViewMode(this.stopsViewMode || 'schematic');
           this.renderStopsBrowser(lData, this.activeLineId);
@@ -4339,7 +4340,7 @@ class TransitApp {
 
     // Avoid rebuilding <select> options on 20-30s polling ticks when the stop
     // list hasn't changed, which otherwise snaps shut an open native dropdown.
-    const lang = window.ArriboI18n?.getLang?.() || 'ca';
+    const lang = window.ArriboI18n?.lang || 'ca';
     let fp = `${lang}|${this.activeLineId}|${this.activeDirection}|`;
     if (lineDataOrStops && typeof lineDataOrStops === 'object' && !Array.isArray(lineDataOrStops)) {
       const sArr = lineDataOrStops.stops || [];
@@ -5156,7 +5157,7 @@ class TransitApp {
     const container = document.getElementById('stops-schematic-scroll');
     if (!container) return;
 
-    const lang = window.ArriboI18n?.getLang?.() || 'ca';
+    const lang = window.ArriboI18n?.lang || 'ca';
     const isLineDataObject = lineDataOrStops && typeof lineDataOrStops === 'object' && !Array.isArray(lineDataOrStops);
     const lineData = isLineDataObject ? lineDataOrStops : (this.activeLineData || null);
     const isBoth = this.activeDirection === 'both' || lineData?.direction === 'both';
@@ -5424,7 +5425,7 @@ class TransitApp {
     const container = document.getElementById('stops-list-scroll');
     if (!container) return;
 
-    const lang = window.ArriboI18n?.getLang?.() || 'ca';
+    const lang = window.ArriboI18n?.lang || 'ca';
     const currentTargetId = this.targetStopsByLine[lineKey] || this.targetStopsByLine[`${lineKey}_${this.activeDirection}`] || '';
     const listFp = this._buildStopsListFingerprint({
       lang,

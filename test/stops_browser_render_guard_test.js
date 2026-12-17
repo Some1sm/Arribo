@@ -13,7 +13,8 @@ function createHarness(opts = {}) {
   const elements = new Map();
   const writeCounts = {
     'stops-list-scroll': 0,
-    'stops-schematic-scroll': 0
+    'stops-schematic-scroll': 0,
+    'target-stop-select': 0
   };
   let currentLang = opts.lang || 'ca';
 
@@ -94,7 +95,7 @@ function createHarness(opts = {}) {
   };
 
   const i18n = {
-    getLang() { return currentLang; },
+    get lang() { return currentLang; },
     setLang(next) { currentLang = next; },
     t(k, vars) {
       const suffix = vars ? `:${JSON.stringify(vars)}` : '';
@@ -320,10 +321,13 @@ function makeTwoDirectionLineData(stopsPerDir = 50) {
   h.app.renderStopsBrowser(lineData, 'L1');
   assert.equal(h.writeCounts['stops-list-scroll'], 5, 'changing alightOnly should invalidate list fingerprint');
 
-  // Changing i18n language triggers fresh render in list mode
+  // Changing i18n language triggers fresh render in list mode and updates localized labels
+  assert.ok(h.getEl('stops-list-scroll').innerHTML.includes('ca:timeline.goTo'));
   h.i18n.setLang('es');
   h.app.renderStopsBrowser(lineData, 'L1');
   assert.equal(h.writeCounts['stops-list-scroll'], 6, 'changing language should invalidate list fingerprint');
+  assert.ok(h.getEl('stops-list-scroll').innerHTML.includes('es:timeline.goTo'), 'list view should render Spanish labels after language switch');
+  assert.ok(h.getEl('stops-list-scroll').innerHTML.includes('es:stops.filterDir'), 'list view filter button should update after language switch');
 
   // Switch to schematic mode and test schematic invalidation triggers
   h.app.setStopsViewMode('schematic');
@@ -348,10 +352,13 @@ function makeTwoDirectionLineData(stopsPerDir = 50) {
   h.app.renderStopsBrowser(lineData, 'L1');
   assert.equal(h.writeCounts['stops-schematic-scroll'], 4, 'changing target stop should invalidate schematic fingerprint');
 
-  // Changing i18n language in schematic mode triggers fresh render
+  // Changing i18n language in schematic mode triggers fresh render and updates localized labels
+  assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('es:timeline.goTo'));
   h.i18n.setLang('en');
   h.app.renderStopsBrowser(lineData, 'L1');
   assert.equal(h.writeCounts['stops-schematic-scroll'], 5, 'changing language should invalidate schematic fingerprint');
+  assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('en:timeline.goTo'), 'schematic view should render English labels after language switch');
+  assert.ok(h.getEl('stops-schematic-scroll').innerHTML.includes('en:timeline.bothSummary'), 'schematic header summary should update after language switch');
 
   console.log('PASS 5: all list and schematic invalidation triggers cause fresh renders');
 }
@@ -384,6 +391,47 @@ function makeTwoDirectionLineData(stopsPerDir = 50) {
   assert.equal(h.getEl('stops-total-count').textContent, 2);
 
   console.log('PASS 6: empty stop array transitions clear stale rows and update #stops-total-count');
+}
+
+// 7. populateSelect deduplicates unchanged polling ticks and rebuilds localized optgroup labels on language switch
+{
+  const h = createHarness();
+  assert.equal(typeof h.i18n.getLang, 'undefined', 'test mock must match ArriboI18n.lang getter without synthetic getLang()');
+  const twoDir = makeTwoDirectionLineData(5);
+  const secondaryStopsLineData = {
+    id: 'L1',
+    code: 'L1',
+    direction: 'both',
+    stops: twoDir.allDirections[0].stops,
+    secondaryStops: twoDir.allDirections[1].stops
+  };
+  h.app.activeLineData = secondaryStopsLineData;
+
+  h.app.populateSelect('target-stop-select', secondaryStopsLineData, 'A1');
+  assert.equal(h.writeCounts['target-stop-select'], 1, 'initial populateSelect should populate #target-stop-select');
+  assert.ok(h.getEl('target-stop-select').innerHTML.includes('ca:timeline.dir1'), 'initial optgroup should use Catalan dir1 label');
+  assert.ok(h.getEl('target-stop-select').innerHTML.includes('ca:timeline.dir2'), 'initial optgroup should use Catalan dir2 label');
+
+  // Unchanged polling ticks skip innerHTML rebuild and still sync selected value
+  h.app.populateSelect('target-stop-select', secondaryStopsLineData, 'A1');
+  h.app.populateSelect('target-stop-select', secondaryStopsLineData, 'A2');
+  assert.equal(h.writeCounts['target-stop-select'], 1, 'unchanged polling ticks must not rebuild #target-stop-select');
+  assert.equal(h.getEl('target-stop-select').value, 'A2', 'selectedId change without list change should update select.value in place');
+
+  // Switching language invalidates fingerprint and updates localized optgroup labels
+  h.i18n.setLang('es');
+  h.app.populateSelect('target-stop-select', secondaryStopsLineData, 'A2');
+  assert.equal(h.writeCounts['target-stop-select'], 2, 'switching to Spanish should invalidate #target-stop-select fingerprint');
+  assert.ok(h.getEl('target-stop-select').innerHTML.includes('es:timeline.dir1'), 'Spanish optgroup should use es:timeline.dir1');
+  assert.ok(h.getEl('target-stop-select').innerHTML.includes('es:timeline.dir2'), 'Spanish optgroup should use es:timeline.dir2');
+
+  h.i18n.setLang('en');
+  h.app.populateSelect('target-stop-select', secondaryStopsLineData, 'A2');
+  assert.equal(h.writeCounts['target-stop-select'], 3, 'switching to English should invalidate #target-stop-select fingerprint');
+  assert.ok(h.getEl('target-stop-select').innerHTML.includes('en:timeline.dir1'), 'English optgroup should use en:timeline.dir1');
+  assert.ok(h.getEl('target-stop-select').innerHTML.includes('en:timeline.dir2'), 'English optgroup should use en:timeline.dir2');
+
+  console.log('PASS 7: populateSelect deduplicates unchanged ticks and updates localized labels on language switch');
 }
 
 console.log('ALL STOPS BROWSER RENDER GUARD TESTS PASSED');
