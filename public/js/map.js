@@ -2109,6 +2109,54 @@ class TransitMap {
 
     const secondaryCoords = (this.secondaryRoutePolyline) ? this.secondaryRoutePolyline.getLatLngs().map(p => [p.lat, p.lng]) : null;
 
+    // Build per-pass physical-ID lookup map and ghost-marker set once before iterating activeBuses
+    // so deduplication is O(1) per bus and live-GPS ghost purging only visits tracked ghost markers.
+    const markersByPhysId = new Map();
+    const ghostMarkerKeys = new Set();
+    const addPhysIndex = (id, key) => {
+      if (!id) return;
+      let keys = markersByPhysId.get(id);
+      if (!keys) {
+        keys = new Set();
+        markersByPhysId.set(id, keys);
+      }
+      keys.add(key);
+    };
+    const deletePhysIndex = (id, key) => {
+      if (!id) return;
+      const keys = markersByPhysId.get(id);
+      if (!keys) return;
+      keys.delete(key);
+      if (keys.size === 0) markersByPhysId.delete(id);
+    };
+    const indexMarker = (key, busData) => {
+      const exVid = String(busData?.vehicleId || '').trim();
+      const exVref = String(busData?.vehicleRef || '').trim();
+      if (exVid) addPhysIndex(exVid, key);
+      if (exVref && !exVref.startsWith('EST_')) addPhysIndex(exVref, key);
+      if (isTimetableGhost(busData)) ghostMarkerKeys.add(key);
+    };
+    const unindexMarker = (key, busData) => {
+      const exVid = String(busData?.vehicleId || '').trim();
+      const exVref = String(busData?.vehicleRef || '').trim();
+      if (exVid) deletePhysIndex(exVid, key);
+      if (exVref && !exVref.startsWith('EST_')) deletePhysIndex(exVref, key);
+      ghostMarkerKeys.delete(key);
+    };
+    const removeBusMarker = (key) => {
+      const existingObj = this.busMarkersMap.get(key);
+      if (!existingObj) {
+        ghostMarkerKeys.delete(key);
+        return;
+      }
+      this.map.removeLayer(existingObj.marker);
+      this.busMarkersMap.delete(key);
+      unindexMarker(key, existingObj.busData);
+    };
+    for (const [existingKey, existingObj] of this.busMarkersMap.entries()) {
+      indexMarker(existingKey, existingObj.busData);
+    }
+
     (activeBuses || []).forEach(bus => {
       const bLat = bus.lat !== undefined ? bus.lat : bus.latitude;
       const bLon = bus.lon !== undefined ? bus.lon : bus.longitude;
@@ -2192,23 +2240,41 @@ class TransitMap {
       const physId = String(bus.vehicleId || '').trim();
       const matchPhys = (!physRef.startsWith('EST_') && physRef) || (!physId.startsWith('EST_') && physId) || '';
       if (matchPhys) {
-        for (const [existingKey, existingObj] of this.busMarkersMap.entries()) {
-          const exVid = String(existingObj.busData?.vehicleId || '').trim();
-          const exVref = String(existingObj.busData?.vehicleRef || '').trim();
-          if (existingKey !== markerKey && (exVid === matchPhys || exVid === physId || (exVref && !exVref.startsWith('EST_') && exVref === matchPhys))) {
-            this.map.removeLayer(existingObj.marker);
-            this.busMarkersMap.delete(existingKey);
-            continue;
+        const matchedKeys = markersByPhysId.get(matchPhys);
+        if (matchedKeys) {
+          for (const existingKey of matchedKeys) {
+            if (existingKey !== markerKey) {
+              removeBusMarker(existingKey);
+            }
           }
-          // Immediate ghost purge on live GPS recovery:
-          // If this incoming bus has live GPS, immediately remove any ghost marker on the same direction
-          // or within 1,200m to eliminate reconnection duplication!
-          if (!bus.isEstimated && existingKey !== markerKey) {
+        }
+        if (physId && physId !== matchPhys) {
+          const idMatchedKeys = markersByPhysId.get(physId);
+          if (idMatchedKeys) {
+            for (const existingKey of idMatchedKeys) {
+              if (existingKey === markerKey) continue;
+              const existingObj = this.busMarkersMap.get(existingKey);
+              const exVid = String(existingObj?.busData?.vehicleId || '').trim();
+              if (exVid === physId) {
+                removeBusMarker(existingKey);
+              }
+            }
+          }
+        }
+        // Immediate ghost purge on live GPS recovery:
+        // If this incoming bus has live GPS, immediately remove any ghost marker on the same direction
+        // or within 1,200m to eliminate reconnection duplication!
+        if (!bus.isEstimated && ghostMarkerKeys.size > 0) {
+          for (const existingKey of ghostMarkerKeys) {
+            if (existingKey === markerKey) continue;
+            const existingObj = this.busMarkersMap.get(existingKey);
+            if (!existingObj) {
+              ghostMarkerKeys.delete(existingKey);
+              continue;
+            }
             const exData = existingObj.busData;
-            const isExGhost = isTimetableGhost(exData);
-            if (isExGhost && (String(exData?.direction) === String(bus.direction) || this.calculateDistanceMeters(snapped.lat, snapped.lon, Number(exData?.lat || 0), Number(exData?.lon || 0)) < 1200)) {
-              this.map.removeLayer(existingObj.marker);
-              this.busMarkersMap.delete(existingKey);
+            if (String(exData?.direction) === String(bus.direction) || this.calculateDistanceMeters(snapped.lat, snapped.lon, Number(exData?.lat || 0), Number(exData?.lon || 0)) < 1200) {
+              removeBusMarker(existingKey);
             }
           }
         }
@@ -2218,7 +2284,9 @@ class TransitMap {
 
       if (this.busMarkersMap.has(markerKey)) {
         const obj = this.busMarkersMap.get(markerKey);
+        unindexMarker(markerKey, obj.busData);
         obj.busData = bus;
+        indexMarker(markerKey, bus);
         obj.popupCtx = popupCtx;
         obj.targetLat = snapped.lat;
         obj.targetLon = snapped.lon;
@@ -2344,6 +2412,7 @@ class TransitMap {
           marker.on('click', () => onBusClick(entry.busData));
         }
         this.busMarkersMap.set(markerKey, entry);
+        indexMarker(markerKey, bus);
       }
     });
   }
