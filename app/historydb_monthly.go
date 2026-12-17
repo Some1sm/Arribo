@@ -3,6 +3,7 @@ package main
 // Port of src/historyDb.js: getMonthlyReport and the CSV exports.
 
 import (
+	"database/sql"
 	"log"
 	"math"
 	"sort"
@@ -60,6 +61,145 @@ func collectScheduledServiceHours(year, month int, startTs, effectiveEndTs float
 	return scheduled
 }
 
+type monthlyAgg struct {
+	cnt        float64
+	delaySum   float64
+	maxDelay   float64
+	hasMax     bool
+	onTime     float64
+	early      float64
+	late       float64
+	severeLate float64
+}
+
+func (a *monthlyAgg) addRow(delay, onTime, early, late, severe float64, hasMax bool) {
+	a.cnt++
+	a.delaySum += delay
+	if hasMax && (!a.hasMax || delay > a.maxDelay) {
+		a.maxDelay = delay
+		a.hasMax = true
+	}
+	a.onTime += onTime
+	a.early += early
+	a.late += late
+	a.severeLate += severe
+}
+
+type monthlyLineAgg struct {
+	lineCode any
+	agg      monthlyAgg
+}
+
+type monthlyHourAgg struct {
+	hourStr string
+	agg     monthlyAgg
+}
+
+type monthlyStopAgg struct {
+	stopName any
+	lines    map[string]struct{}
+	agg      monthlyAgg
+}
+
+type monthlyScan struct {
+	overall            monthlyAgg
+	monitoredLines     map[string]struct{}
+	lineAggs           map[sql.NullString]*monthlyLineAgg
+	hourAggs           [24]*monthlyHourAgg
+	stopAggs           map[sql.NullString]*monthlyStopAgg
+	activeFeedHourKeys map[string]struct{}
+}
+
+func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, effectiveEndTs float64) (*monthlyScan, error) {
+	sc := &monthlyScan{
+		monitoredLines:     map[string]struct{}{},
+		lineAggs:           map[sql.NullString]*monthlyLineAgg{},
+		stopAggs:           map[sql.NullString]*monthlyStopAgg{},
+		activeFeedHourKeys: map[string]struct{}{},
+	}
+
+	rows, cancel, err := r.queryRows(`
+        SELECT
+          line_code,
+          stop_name,
+          `+tsCol+`,
+          delay_mins
+        FROM `+tbl+`
+        `+where+`
+      `, startTs, endTs)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer rows.Close()
+
+	var (
+		hourCache         madridHourCache
+		lineCode          sql.NullString
+		stopName          sql.NullString
+		tsVal             numScan
+		delayVal          numScan
+		lastLineKey       sql.NullString
+		lastLineAgg       *monthlyLineAgg
+		lastActiveHourKey string
+	)
+
+	for rows.Next() {
+		if err := rows.Scan(&lineCode, &stopName, &tsVal, &delayVal); err != nil {
+			return nil, err
+		}
+		hourKey, hourStr, hourIdx, lookupErr := hourCache.lookupFloat(tsVal.f, tsVal.valid)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		delay := delayVal.f
+		onTime, early, late, severe := classifyPunctuality(delay)
+
+		sc.overall.addRow(delay, onTime, early, late, severe, delayVal.valid)
+
+		la := lastLineAgg
+		if la == nil || lineCode != lastLineKey {
+			if lineCode.Valid {
+				sc.monitoredLines[lineCode.String] = struct{}{}
+			}
+			la = sc.lineAggs[lineCode]
+			if la == nil {
+				la = &monthlyLineAgg{lineCode: nullStrToAny(lineCode)}
+				sc.lineAggs[lineCode] = la
+			}
+			lastLineKey = lineCode
+			lastLineAgg = la
+		}
+		la.agg.addRow(delay, onTime, early, late, severe, delayVal.valid)
+
+		ha := sc.hourAggs[hourIdx]
+		if ha == nil {
+			ha = &monthlyHourAgg{hourStr: hourStr}
+			sc.hourAggs[hourIdx] = ha
+		}
+		ha.agg.addRow(delay, onTime, early, late, severe, delayVal.valid)
+
+		sa := sc.stopAggs[stopName]
+		if sa == nil {
+			sa = &monthlyStopAgg{stopName: nullStrToAny(stopName), lines: map[string]struct{}{}}
+			sc.stopAggs[stopName] = sa
+		}
+		sa.agg.addRow(delay, onTime, early, late, severe, delayVal.valid)
+		if lineCode.Valid {
+			sa.lines[lineCode.String] = struct{}{}
+		}
+
+		if tsVal.f < effectiveEndTs && hourKey != "" && hourKey != lastActiveHourKey {
+			sc.activeFeedHourKeys[hourKey] = struct{}{}
+			lastActiveHourKey = hourKey
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return sc, nil
+}
+
 func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
@@ -89,128 +229,15 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 	}
 	where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
 
-	type monthlyAgg struct {
-		cnt        float64
-		delaySum   float64
-		maxDelay   float64
-		hasMax     bool
-		onTime     float64
-		early      float64
-		late       float64
-		severeLate float64
-	}
-	addAgg := func(a *monthlyAgg, cnt, delaySum, maxDelay, onTime, early, late, severe float64, hasMax bool) {
-		a.cnt += cnt
-		a.delaySum += delaySum
-		if hasMax && (!a.hasMax || maxDelay > a.maxDelay) {
-			a.maxDelay = maxDelay
-			a.hasMax = true
-		}
-		a.onTime += onTime
-		a.early += early
-		a.late += late
-		a.severeLate += severe
-	}
-
-	type monthlyLineAgg struct {
-		lineCode any
-		agg      monthlyAgg
-	}
-	type monthlyHourAgg struct {
-		hourStr string
-		agg     monthlyAgg
-	}
-	type monthlyStopAgg struct {
-		stopName any
-		lines    map[string]struct{}
-		agg      monthlyAgg
-	}
-
-	var overall monthlyAgg
-	monitoredLines := map[string]struct{}{}
-	lineAggs := map[string]*monthlyLineAgg{}
-	hourAggs := map[string]*monthlyHourAgg{}
-	stopAggs := map[string]*monthlyStopAgg{}
-	activeFeedHourKeys := map[string]struct{}{}
-
-	err = rdr.each(`
-        SELECT
-          line_code as lineCode,
-          stop_name as stopName,
-          substr(madrid_datetime(`+tsCol+`), 1, 13) as hourKey,
-          COUNT(*) as cnt,
-          SUM(delay_mins) as delaySum,
-          MAX(delay_mins) as maxDelay,
-          SUM(CASE WHEN `+onTimeSQL+` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN `+earlySQL+` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN `+lateSQL+` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN `+severeLateSQL+` THEN 1 ELSE 0 END) as severeLateCount,
-          MAX(CASE WHEN `+tsCol+` < ? THEN 1 ELSE 0 END) as inFeedWindow
-        FROM `+tbl+`
-        `+where+`
-        GROUP BY line_code, stop_name, hourKey
-      `, []any{effectiveEndTs, startTs, endTs}, func(_ []string, vals []any) bool {
-		lineCode := vals[0]
-		stopName := vals[1]
-		hourKey := ""
-		if s, ok := vals[2].(string); ok {
-			hourKey = s
-		}
-		hourStr := "00"
-		if len(hourKey) >= 13 {
-			hourStr = hourKey[11:13]
-		}
-		cnt := jsNumber(or(vals[3], 0.0))
-		delaySum := jsNumber(or(vals[4], 0.0))
-		hasMax := !isNullish(vals[5])
-		maxDelay := jsNumber(or(vals[5], 0.0))
-		onTime := jsNumber(or(vals[6], 0.0))
-		early := jsNumber(or(vals[7], 0.0))
-		late := jsNumber(or(vals[8], 0.0))
-		severe := jsNumber(or(vals[9], 0.0))
-		inFeed := jsNumber(or(vals[10], 0.0)) > 0
-
-		addAgg(&overall, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
-		if !isNullish(lineCode) {
-			monitoredLines[valueKey(lineCode)] = struct{}{}
-		}
-
-		lk := valueKey(lineCode)
-		la := lineAggs[lk]
-		if la == nil {
-			la = &monthlyLineAgg{lineCode: lineCode}
-			lineAggs[lk] = la
-		}
-		addAgg(&la.agg, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
-
-		ha := hourAggs[hourStr]
-		if ha == nil {
-			ha = &monthlyHourAgg{hourStr: hourStr}
-			hourAggs[hourStr] = ha
-		}
-		addAgg(&ha.agg, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
-
-		sk := valueKey(stopName)
-		sa := stopAggs[sk]
-		if sa == nil {
-			sa = &monthlyStopAgg{stopName: stopName, lines: map[string]struct{}{}}
-			stopAggs[sk] = sa
-		}
-		addAgg(&sa.agg, cnt, delaySum, maxDelay, onTime, early, late, severe, hasMax)
-		if s, ok := lineCode.(string); ok {
-			sa.lines[s] = struct{}{}
-		} else if !isNullish(lineCode) {
-			sa.lines[jsString(lineCode)] = struct{}{}
-		}
-
-		if inFeed && hourKey != "" {
-			activeFeedHourKeys[hourKey] = struct{}{}
-		}
-		return true
-	})
+	scan, err := rdr.scanMonthlyReport(tbl, tsCol, where, startTs, endTs, effectiveEndTs)
 	if err != nil {
 		return nil, err
 	}
+	overall := scan.overall
+	monitoredLines := scan.monitoredLines
+	lineAggs := scan.lineAggs
+	stopAggs := scan.stopAggs
+	activeFeedHourKeys := scan.activeFeedHourKeys
 
 	totalVisits := overall.cnt
 	share := func(n float64) any {
@@ -270,13 +297,12 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		))
 	}
 
-	hourList := make([]*monthlyHourAgg, 0, len(hourAggs))
-	for _, ha := range hourAggs {
-		hourList = append(hourList, ha)
+	hourList := make([]*monthlyHourAgg, 0, 24)
+	for _, ha := range scan.hourAggs {
+		if ha != nil {
+			hourList = append(hourList, ha)
+		}
 	}
-	sort.Slice(hourList, func(i, j int) bool {
-		return hourList[i].hourStr < hourList[j].hourStr
-	})
 	hourlyPunctuality := []any{}
 	for _, ha := range hourList {
 		v := ha.agg.cnt
