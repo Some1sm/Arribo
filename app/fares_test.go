@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -186,5 +188,363 @@ func TestFareOverridesNonIntegratedAerobusAndAirport(t *testing.T) {
 		"2026-11-24T10:00:00.000Z", "2026-11-24T10:32:00.000Z"))
 	if am == nil || am.ObjAt("cheapestSingle").Num("price") != 5.9 || am.Get("perTripWithTen") != nil {
 		t.Errorf("Airport metro override expected 5.90 single / nil ten, got: %v", am)
+	}
+}
+
+const syntheticFareTableJSON = `{
+	"validFrom": "2026-01-01",
+	"currency": "EUR",
+	"sources": ["synthetic-test"],
+	"atm": {
+		"single": [2.9, 4.15, 5.4, 6.9, 8.5, 9.8, 11.2],
+		"tCasual": [13.0, 25.5, 34.7, 44.5, 51.0, 54.0, 60.0],
+		"tCasualTrips": 10,
+		"tUsual": [22.0, 29.65, 41.6, 50.9, 58.35, 62.55, 68.0],
+		"tJove": 44.0,
+		"transfer": {
+			"windowSeconds": [4500, 5400, 6300, 7200, 8100, 9000, 9900]
+		}
+	},
+	"mataroBus": {
+		"zone": 1,
+		"sector": "3E",
+		"single": 1.7,
+		"singleTransferSeconds": 4500,
+		"t10": 4.85,
+		"t10Trips": 10
+	},
+	"overrides": {
+		"aerobus": {
+			"routes": ["A1", "A2"],
+			"single": 7.75,
+			"return": 13.45,
+			"note": "Aerobús no integrat"
+		},
+		"airportMetro": {
+			"lines": ["L9S"],
+			"stopIds": ["1.901"],
+			"stopNames": ["Aeroport T1"],
+			"single": 5.9,
+			"note": "Bitllet Aeroport"
+		},
+		"nonIntegratedRoutes": {
+			"fgc": ["L1"]
+		}
+	},
+	"sectorZones": {
+		"1": { "1": 1, "2A": 2, "3A": 3 },
+		"2A": { "2A": 1, "3A": 2 },
+		"3A": { "3A": 1 }
+	},
+	"boundaryPairs": [
+		["fgc:PC", "fgc:SC"],
+		["rodalies:1001", "rodalies:1002"]
+	],
+	"boundaryNamePairs": [
+		["estacio alfa", "estacio beta"]
+	],
+	"stopSectors": {
+		"fgc:PC": "1",
+		"fgc:SC": "2A",
+		"rodalies:1001": "1",
+		"rodalies:1002": "2A",
+		"rodalies:1003": "3A",
+		"rodalies:9999": "ISO"
+	},
+	"stations": {
+		"estacio alfa": "1",
+		"estacio beta": "2A",
+		"estacio gamma": "3A"
+	}
+}`
+
+func useSyntheticFareTable(t *testing.T, rawJSON string) *fareTable {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fares.json")
+	if err := os.WriteFile(path, []byte(rawJSON), 0o600); err != nil {
+		t.Fatalf("write synthetic fares: %v", err)
+	}
+	tbl, err := readFareTable(path)
+	if err != nil {
+		t.Fatalf("readFareTable synthetic: %v", err)
+	}
+	old := fares
+	fares = tbl
+	t.Cleanup(func() { fares = old })
+	return tbl
+}
+
+func TestFareLoadAndReadTable(t *testing.T) {
+	old := fares
+	t.Cleanup(func() { fares = old })
+
+	dir := t.TempDir()
+
+	// 1. readFareTable: missing / unreadable path.
+	missingPath := filepath.Join(dir, "missing.json")
+	if _, err := readFareTable(missingPath); !os.IsNotExist(err) {
+		t.Fatalf("expected not-exist error, got %v", err)
+	}
+
+	// 2. readFareTable: malformed JSON.
+	badJSONPath := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badJSONPath, []byte(`{"atm":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFareTable(badJSONPath); err == nil {
+		t.Fatal("expected JSON unmarshal error for malformed file")
+	}
+
+	// 3. readFareTable: invalid ATM slice lengths.
+	shortSlicePath := filepath.Join(dir, "short.json")
+	shortJSON := `{"atm":{"single":[2.9],"tCasual":[13.0,25.5,34.7,44.5,51.0,54.0,60.0],"transfer":{"windowSeconds":[4500,5400,6300,7200,8100,9000,9900]}}}`
+	if err := os.WriteFile(shortSlicePath, []byte(shortJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFareTable(shortSlicePath); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("expected os.ErrInvalid for short ATM slices, got %v", err)
+	}
+
+	// 4. loadFares: missing file leaves global fares untouched.
+	fares = nil
+	loadFares(missingPath)
+	if fares != nil {
+		t.Fatal("loadFares on missing file must leave fares nil")
+	}
+
+	// 5. loadFares: malformed file logs error and leaves global fares untouched.
+	loadFares(badJSONPath)
+	if fares != nil {
+		t.Fatal("loadFares on malformed file must leave fares nil")
+	}
+
+	// 6. loadFares: valid file populates global fares and derived maps.
+	validPath := filepath.Join(dir, "valid.json")
+	if err := os.WriteFile(validPath, []byte(syntheticFareTableJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loadFares(validPath)
+	if fares == nil {
+		t.Fatal("loadFares on valid file must set global fares")
+	}
+	if fares.Currency != "EUR" || !fares.aerobusRouteSet["A1"] || !fares.nonIntegratedSet["fgc:L1"] {
+		t.Errorf("unexpected loaded fare table derived sets: %+v", fares)
+	}
+}
+
+func TestFareLookupFallbacks(t *testing.T) {
+	tbl := useSyntheticFareTable(t, syntheticFareTableJSON)
+
+	// sectorZoneCount: direct, reverse-only, and missing.
+	if n, ok := tbl.sectorZoneCount("1", "2A"); !ok || n != 2 {
+		t.Errorf("direct sectorZoneCount(1, 2A) = (%d, %v), want (2, true)", n, ok)
+	}
+	if n, ok := tbl.sectorZoneCount("3A", "1"); !ok || n != 3 {
+		t.Errorf("reverse sectorZoneCount(3A, 1) = (%d, %v), want (3, true)", n, ok)
+	}
+	if n, ok := tbl.sectorZoneCount("1", "ISO"); ok || n != 0 {
+		t.Errorf("missing sectorZoneCount(1, ISO) = (%d, %v), want (0, false)", n, ok)
+	}
+
+	// stopSector: exact key, FGC trailing-digit stripping, station-name fallback, unknown.
+	if sec, ok := tbl.stopSector("fgc", "PC", ""); !ok || sec != "1" {
+		t.Errorf("exact stopSector = (%q, %v), want (1, true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("FGC", "PC12", "Unknown Name"); !ok || sec != "1" {
+		t.Errorf("FGC digit-stripped stopSector = (%q, %v), want (1, true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("fgc", "UNKNOWN", "Estació Alfa"); !ok || sec != "1" {
+		t.Errorf("station-name fallback stopSector = (%q, %v), want (1, true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("fgc", "NOPE", "No Such Station"); ok || sec != "" {
+		t.Errorf("unknown stopSector = (%q, %v), want ('', false)", sec, ok)
+	}
+
+	// isBoundaryPair: direct stop IDs, FGC trailing-digit stripping (both ends), station-name fallback, false.
+	if !tbl.isBoundaryPair("rodalies", "1001", "", "rodalies", "1002", "") {
+		t.Error("expected direct stop-ID boundary pair")
+	}
+	if !tbl.isBoundaryPair("fgc", "PC1", "", "fgc", "SC2", "") {
+		t.Error("expected FGC digit-stripped boundary pair")
+	}
+	if !tbl.isBoundaryPair("rodalies", "UNKNOWN1", "Estació Alfa", "rodalies", "UNKNOWN2", "Estació Beta") {
+		t.Error("expected station-name fallback boundary pair")
+	}
+	if tbl.isBoundaryPair("rodalies", "1001", "Estació Alfa", "rodalies", "1003", "Estació Gamma") {
+		t.Error("non-boundary pair must return false")
+	}
+
+	// legZones: known stops whose sectors have no matrix entry.
+	if _, _, _, _, ok := tbl.legZones("rodalies", "1001", "", "rodalies", "9999", ""); ok {
+		t.Error("expected legZones ok=false when sector matrix entry is missing")
+	}
+
+	// isAerobusLeg: empty lineCode, unknown route, valid agencies, wrong agency.
+	if tbl.isAerobusLeg(fareLeg{agency: "amb", lineCode: ""}) {
+		t.Error("empty lineCode must not match Aerobús")
+	}
+	if tbl.isAerobusLeg(fareLeg{agency: "amb", lineCode: "H10"}) {
+		t.Error("non-Aerobús lineCode must not match")
+	}
+	if !tbl.isAerobusLeg(fareLeg{agency: "aerobus", lineCode: "a1"}) {
+		t.Error("aerobus A1 must match")
+	}
+	if tbl.isAerobusLeg(fareLeg{agency: "tmb", lineCode: "A1"}) {
+		t.Error("tmb agency must not match Aerobús")
+	}
+
+	// isAirportMetroLeg: stop-name fallback and L9S / L9 Sud fallback for non-TMB agency.
+	if !tbl.isAirportMetroLeg(fareLeg{agency: "tmb", fromID: "unknown", fromName: "Aeroport T1"}) {
+		t.Error("expected stop-name fallback to match Airport Metro")
+	}
+	if !tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: "L9S", toID: "1.901"}) {
+		t.Error("expected L9S lineCode fallback to match Airport Metro")
+	}
+	if !tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: "L9 Sud", toName: "Aeroport T1"}) {
+		t.Error("expected L9 Sud lineCode fallback to match Airport Metro")
+	}
+	if tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: "L1", toID: "1.901"}) {
+		t.Error("non-TMB non-L9S leg must not match Airport Metro")
+	}
+}
+
+func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
+	// nil global fares must return nil.
+	old := fares
+	fares = nil
+	if got := itineraryFare(O("legs", []any{})); got != nil {
+		t.Fatalf("expected nil fare when fares is nil, got %v", got)
+	}
+	fares = old
+
+	tbl := useSyntheticFareTable(t, syntheticFareTableJSON)
+
+	// fareLegsOf: empty legs, non-object element, invalid timestamps, lineId fallback.
+	if _, ok := fareLegsOf(O("legs", []any{})); ok {
+		t.Error("empty legs must return ok=false")
+	}
+	if _, ok := fareLegsOf(O("legs", []any{"not-an-object"})); ok {
+		t.Error("non-object leg must return ok=false")
+	}
+	if _, ok := fareLegsOf(O("legs", []any{
+		O("boardAt", "not-a-date", "alightAt", "2026-11-24T10:15:00.000Z"),
+	})); ok {
+		t.Error("invalid boardAt must return ok=false")
+	}
+	if _, ok := fareLegsOf(O("legs", []any{
+		O("boardAt", "2026-11-24T10:00:00.000Z", "alightAt", "bad-date"),
+	})); ok {
+		t.Error("invalid alightAt must return ok=false")
+	}
+	if got := itineraryFare(O("legs", []any{"bad"})); got != nil {
+		t.Errorf("itineraryFare with malformed leg must return nil, got %v", got)
+	}
+	parsed, ok := fareLegsOf(O("legs", []any{
+		O("mode", "rail", "lineCode", "", "lineId", "R1", "boardAt", "2026-11-24T10:00:00.000Z", "alightAt", "2026-11-24T10:10:00.000Z"),
+	}))
+	if !ok || len(parsed) != 1 || parsed[0].lineCode != "R1" {
+		t.Fatalf("expected lineId fallback to R1, got %+v (ok=%v)", parsed, ok)
+	}
+
+	// Mixed Aerobús + non-Aerobús -> nil.
+	if got := fareOf(t,
+		fareLegFull("", "amb", "A1", "1", "Stop A", "2", "Stop B", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("", mataroAgency.ID, "L1", "3", "Stop B", "4", "Stop C", "2026-11-24T10:25:00.000Z", "2026-11-24T10:40:00.000Z"),
+	); got != nil {
+		t.Errorf("mixed Aerobús itinerary must return nil, got %v", got)
+	}
+
+	// Multi-leg Airport Metro -> nil.
+	if got := fareOf(t,
+		fareLegFull("rail", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona U", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z"),
+		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "1002", "Estació Beta", "2026-11-24T10:40:00.000Z", "2026-11-24T10:55:00.000Z"),
+	); got != nil {
+		t.Errorf("multi-leg Airport Metro must return nil, got %v", got)
+	}
+
+	// Mixed rail + bus -> nil.
+	if got := fareOf(t,
+		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "1002", "Estació Beta", "2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z"),
+		fareLegFull("", mataroAgency.ID, "L1", "1", "Stop A", "2", "Stop B", "2026-11-24T10:20:00.000Z", "2026-11-24T10:35:00.000Z"),
+	); got != nil {
+		t.Errorf("mixed rail-bus itinerary must return nil, got %v", got)
+	}
+
+	// Non-Mataró bus agency -> nil.
+	if got := fareOf(t,
+		fareLegFull("", "amb", "H10", "1", "Stop A", "2", "Stop B", "2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z"),
+	); got != nil {
+		t.Errorf("non-Mataró bus must return nil, got %v", got)
+	}
+
+	// Multi-leg rail within transfer window:
+	// Leg 1: 1001 (1) -> 1002 (2A) = 2 zones (single 4.15, boundary 1-zone T-casual 1.30)
+	// Leg 2: 1002 (2A) -> 1003 (3A) = 2 zones (single 4.15, T-casual 2.55)
+	// Total origin->dest: 1001 (1) -> 1003 (3A) = 3 zones (window 6300s = 105m, T-casual 3.47).
+	inWin := fareOf(t,
+		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "1002", "Estació Beta", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("rail", "rodalies", "R2", "1002", "Estació Beta", "1003", "Estació Gamma", "2026-11-24T10:30:00.000Z", "2026-11-24T10:50:00.000Z"),
+	)
+	if inWin == nil {
+		t.Fatal("expected fare for 2-leg rail journey within window")
+	}
+	if s := inWin.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 8.3 || s.Num("tickets") != 2 || s.Str("note") != "un bitllet per tram" {
+		t.Errorf("multi-leg single = %v, want 8.30 / 2 tickets", s)
+	}
+	if ten := inWin.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
+		t.Errorf("in-window T-casual = %v, want 3.47 / 1 ticket", ten)
+	}
+	if inWin.Get("needsRevalidation") != false {
+		t.Error("expected needsRevalidation=false inside transfer window")
+	}
+
+	// Multi-leg rail outside transfer window (span 120 min > 105 min):
+	// Needs revalidation; T-casual sums per-leg (leg 1 boundary -> 1.30, leg 2 2-zone -> 2.55 => 3.85).
+	outWin := fareOf(t,
+		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "1002", "Estació Beta", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("rail", "rodalies", "R2", "1002", "Estació Beta", "1003", "Estació Gamma", "2026-11-24T12:00:00.000Z", "2026-11-24T12:20:00.000Z"),
+	)
+	if outWin == nil {
+		t.Fatal("expected fare for 2-leg rail journey outside window")
+	}
+	if outWin.Get("needsRevalidation") != true {
+		t.Error("expected needsRevalidation=true outside transfer window")
+	}
+	if ten := outWin.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.85 || ten.Num("tickets") != 2 {
+		t.Errorf("out-of-window T-casual = %v, want 3.85 / 2 tickets", ten)
+	}
+
+	// Multi-leg rail with unknown intermediate stop:
+	// Inside window -> single omitted (nil), T-casual still computed from origin->dest (3 zones = 3.47).
+	unkIn := fareOf(t,
+		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "NOPE", "Unknown Mid", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("rail", "rodalies", "R2", "NOPE", "Unknown Mid", "1003", "Estació Gamma", "2026-11-24T10:30:00.000Z", "2026-11-24T10:50:00.000Z"),
+	)
+	if unkIn == nil {
+		t.Fatal("expected in-window fare with unknown intermediate stop")
+	}
+	if unkIn.Get("cheapestSingle") != nil {
+		t.Errorf("expected nil cheapestSingle when intermediate leg is unknown, got %v", unkIn.Get("cheapestSingle"))
+	}
+	if ten := unkIn.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 {
+		t.Errorf("expected T-casual 3.47 for in-window unknown-mid journey, got %v", ten)
+	}
+
+	// Outside window with unknown intermediate stop -> neither single nor T-casual known -> nil.
+	if unkOut := fareOf(t,
+		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "NOPE", "Unknown Mid", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("rail", "rodalies", "R2", "NOPE", "Unknown Mid", "1003", "Estació Gamma", "2026-11-24T12:00:00.000Z", "2026-11-24T12:20:00.000Z"),
+	); unkOut != nil {
+		t.Errorf("expected nil fare for out-of-window journey with unknown intermediate leg, got %v", unkOut)
+	}
+
+	// Zero-price override guards.
+	tbl.Overrides.Aerobus.Single = 0
+	if got := fareOf(t, fareLegFull("", "amb", "A1", "1", "A", "2", "B", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z")); got != nil {
+		t.Errorf("zero-price Aerobús override must return nil, got %v", got)
+	}
+	tbl.Overrides.AirportMetro.Single = 0
+	if got := fareOf(t, fareLegFull("rail", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona U", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z")); got != nil {
+		t.Errorf("zero-price Airport Metro override must return nil, got %v", got)
 	}
 }
