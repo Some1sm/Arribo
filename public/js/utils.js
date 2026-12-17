@@ -266,6 +266,43 @@
     applyMotionPreference('reduced');
   }
 
+  function initHeaderSettingsMenu() {
+    const doc = global.document;
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    const wrap = doc.getElementById('header-settings-wrap');
+    const btn = doc.getElementById('btn-header-settings');
+    const menu = doc.getElementById('header-settings-menu');
+    if (!wrap || !btn || !menu || btn.dataset?.settingsBound) return;
+    if (btn.dataset) btn.dataset.settingsBound = '1';
+
+    const close = () => {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    const open = () => {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+    };
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (menu.hidden) open();
+      else close();
+    });
+    menu.addEventListener('click', (e) => e.stopPropagation());
+    doc.addEventListener('click', (e) => {
+      if (!menu.hidden && typeof wrap.contains === 'function' && !wrap.contains(e.target)) {
+        close();
+      }
+    });
+    doc.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menu.hidden) {
+        close();
+        btn.focus?.();
+      }
+    });
+  }
+
   if (global.document && typeof global.document.addEventListener === 'function') {
     global.document.addEventListener('DOMContentLoaded', () => {
       const stored = getStoredMotion();
@@ -278,6 +315,7 @@
           });
         }
       }
+      initHeaderSettingsMenu();
     });
     global.document.addEventListener('arribo:lang', () => {
       syncMotionToggleButtons();

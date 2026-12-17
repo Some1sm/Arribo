@@ -7908,6 +7908,7 @@ class TransitApp {
     const btn = document.getElementById('network-map-filter-btn');
     const countEl = document.getElementById('network-map-filter-count');
     const menu = document.getElementById('network-map-filter-menu');
+    const backdrop = document.getElementById('network-map-filter-backdrop');
     const resetBtn = document.getElementById('network-map-filter-reset');
     const closeBtn = document.getElementById('network-map-filter-close');
     const searchInput = document.getElementById('network-map-filter-search');
@@ -7934,10 +7935,14 @@ class TransitApp {
 
     const closeMenu = () => {
       menu.hidden = true;
+      if (backdrop) backdrop.hidden = true;
+      document.body?.classList?.remove('network-map-filter-open');
       btn.setAttribute('aria-expanded', 'false');
     };
     const openMenu = () => {
       menu.hidden = false;
+      if (backdrop) backdrop.hidden = false;
+      document.body?.classList?.add('network-map-filter-open');
       btn.setAttribute('aria-expanded', 'true');
       this.renderNetworkMapFilterBody();
       searchInput?.focus();
@@ -7951,6 +7956,7 @@ class TransitApp {
         else closeMenu();
       });
       closeBtn?.addEventListener('click', closeMenu);
+      backdrop?.addEventListener('click', closeMenu);
       resetBtn?.addEventListener('click', () => {
         state.hiddenModes.clear();
         state.hiddenOps.clear();
