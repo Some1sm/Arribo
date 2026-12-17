@@ -373,6 +373,9 @@ async function testEncodedAndRawGeometryDecoding() {
   assert.ok(Math.abs(g1.primary[0][0] - 41.530) < 1e-4, 'decoded lat matches within 1e-4');
   assert.ok(Math.abs(g1.primary[0][1] - 2.430) < 1e-4, 'decoded lon matches within 1e-4');
 
+  // At city zoom (zoom >= 11), Mataró bus polylines attach to routeLayer with valid bounds.
+  map.map.setView([41.54, 2.44], 13);
+  map.applyLineVisibility();
   const routeBounds = map.routeLayer.getBounds();
   assert.ok(routeBounds.isValid(), 'routeLayer bounds must be valid across all 8 lines');
   assert.ok(routeBounds.getNorth() > 41.56, 'routeLayer bounds should include L8');

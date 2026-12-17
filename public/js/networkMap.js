@@ -71,6 +71,10 @@ function pathCrossesBounds(layer, bounds) {
   return false;
 }
 
+const CATALONIA_CENTER = [41.72, 1.82];
+const CATALONIA_ZOOM = 8;
+const CATALONIA_BOUNDS = [{ lat: 40.52, lng: 0.16 }, { lat: 42.86, lng: 3.33 }];
+
 class NetworkMap extends TransitMap {
   initMap() {
     if (typeof L === 'undefined') {
@@ -86,7 +90,7 @@ class NetworkMap extends TransitMap {
       preferCanvas: true,
       fadeAnimation: true,
       zoomAnimation: true
-    }).setView(window.TransitUtils?.serviceArea?.()?.center || [41.54, 2.44], window.TransitUtils?.serviceArea?.()?.zoom || 13);
+    }).setView(CATALONIA_CENTER, CATALONIA_ZOOM);
 
     // Line geometry, stops and buses live in their own groups so a single line
     // can be re-rendered without touching the others.
@@ -1031,11 +1035,16 @@ class NetworkMap extends TransitMap {
     // The visible bus routes and the visible train paths together, so a
     // train operator or line filter frames its own track.
     let bounds = null;
-    for (const layer of [this.routeLayer, this.railRouteLayer]) {
-      if (typeof layer?.getBounds !== 'function') continue;
-      const b = layer.getBounds();
-      if (!b || !b.isValid()) continue;
-      bounds = bounds ? bounds.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast());
+    const f = this.mapFilter || { kind: 'all' };
+    if (f.kind === 'all') {
+      bounds = L.latLngBounds(CATALONIA_BOUNDS[0], CATALONIA_BOUNDS[1]);
+    } else {
+      for (const layer of [this.routeLayer, this.railRouteLayer]) {
+        if (typeof layer?.getBounds !== 'function') continue;
+        const b = layer.getBounds();
+        if (!b || !b.isValid()) continue;
+        bounds = bounds ? bounds.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast());
+      }
     }
     if (!bounds || !bounds.isValid()) return;
     this.hasFittedNetworkBounds = true;
