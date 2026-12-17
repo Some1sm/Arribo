@@ -381,7 +381,7 @@
           ${lines.length ? this.renderScrollableTableWrapper({
             label: this.t('dades.movLinesTitle'),
             content: `<table class="observatori-table"><caption class="sr-only">${this.esc(this.t('dades.movLinesTitle'))}</caption><thead><tr>
-            <th class="sticky-col" scope="col">${this.esc(this.t('dades.colLine'))}</th><th scope="col">${this.esc(this.t('dades.movColRoutes'))}</th><th scope="col">${this.esc(this.t('dades.movColStops'))}</th><th scope="col">${this.esc(this.t('dades.movColBuses'))}</th><th scope="col">${this.esc(this.t('dades.movColAvgDelay'))}</th><th scope="col">${this.esc(this.t('dades.movColOnTime'))}</th><th scope="col"><span class="sr-only">${this.esc(this.t('dades.movOpen'))}</span></th>
+            <th class="sticky-col" scope="col">${this.esc(this.t('dades.contrastColLine'))}</th><th scope="col">${this.esc(this.t('dades.movColRoutes'))}</th><th scope="col">${this.esc(this.t('dades.ecColStops'))}</th><th scope="col">${this.esc(this.t('dades.movColBuses'))}</th><th scope="col">${this.esc(this.t('dades.movColAvgDelay'))}</th><th scope="col">${this.esc(this.t('dades.movColOnTime'))}</th><th scope="col"><span class="sr-only">${this.esc(this.t('dades.movOpen'))}</span></th>
           </tr></thead><tbody>${rows}</tbody></table>`
           }) : `<p class="dades-mov-muted">${this.esc(this.t('dades.movNoLines'))}</p>`}
         </div>`;

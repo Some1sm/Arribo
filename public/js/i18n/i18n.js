@@ -1,7 +1,8 @@
 /**
  * Interface strings runtime loader: Catalan (default), Spanish, English.
- * Exposes window.ArriboI18n and dynamically loads only the active locale bundle
- * (/js/i18n/{ca,es,en}.js) on startup and on language switch.
+ * Exposes window.ArriboI18n and dynamically loads only the active locale
+ * namespaces (/js/i18n/<ns>/{ca,es,en}.js) declared on <html data-i18n-namespaces>
+ * on startup and on language switch.
  *
  * Static text stays in the HTML in Catalan. An element marked
  * data-i18n="key" (or data-i18n-placeholder / -title / -aria-label) keeps its
@@ -15,11 +16,15 @@
   'use strict';
 
   const LANGS = ['ca', 'es', 'en'];
+  const ALLOWED_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
   const LABELS = { ca: 'CA', es: 'ES', en: 'EN' };
   const STORAGE_KEY = 'arribo_lang';
   const AUTO_DETECT = true;
 
   const STRINGS = {};
+  const loadedNamespaces = { ca: new Set(), es: new Set(), en: new Set() };
+  const registerCalls = { ca: 0, es: 0, en: 0 };
+  const manualRegistered = new Set();
   const pendingLoads = {};
 
   function detectVersionQuery() {
@@ -34,10 +39,31 @@
     return q >= 0 ? src.slice(q) : '';
   }
 
-  const versionQuery = detectVersionQuery();
+  function detectNamespaces() {
+    const root = global.document?.documentElement;
+    const raw = root?.getAttribute?.('data-i18n-namespaces')
+      || root?.dataset?.i18nNamespaces
+      || '';
+    const parsed = [];
+    for (const part of String(raw).trim().split(/\s+/)) {
+      if (ALLOWED_NAMESPACES.includes(part) && !parsed.includes(part)) {
+        parsed.push(part);
+      }
+    }
+    return parsed.length ? parsed : ['common'];
+  }
 
-  function localeUrl(code) {
-    return `/js/i18n/${code}.js${versionQuery}`;
+  const versionQuery = detectVersionQuery();
+  const pageNamespaces = detectNamespaces();
+
+  function localeUrl(ns, code) {
+    return `/js/i18n/${ns}/${code}.js${versionQuery}`;
+  }
+
+  function isLocaleReady(code) {
+    if (!STRINGS[code]) return false;
+    if (manualRegistered.has(code)) return true;
+    return pageNamespaces.every(ns => loadedNamespaces[code].has(ns));
   }
 
   function initialLang() {
@@ -60,38 +86,50 @@
   let lang = initialLang();
   let switchSeq = 0;
 
-  // Consume any dictionaries registered before i18n.js ran.
+  // Consume any dictionaries registered before i18n.js ran (merging additively).
   if (global.__ARRIBO_I18N_DICTS__ && typeof global.__ARRIBO_I18N_DICTS__ === 'object') {
     for (const code of LANGS) {
-      if (global.__ARRIBO_I18N_DICTS__[code]) {
-        STRINGS[code] = global.__ARRIBO_I18N_DICTS__[code];
+      const pre = global.__ARRIBO_I18N_DICTS__[code];
+      if (pre && typeof pre === 'object') {
+        STRINGS[code] = Object.assign(STRINGS[code] || {}, pre);
+        for (const ns of pageNamespaces) loadedNamespaces[code].add(ns);
       }
     }
     delete global.__ARRIBO_I18N_DICTS__;
   }
 
+  function loadNamespaceScript(ns, code, doc, container) {
+    return new Promise(resolve => {
+      const script = doc.createElement('script');
+      script.src = localeUrl(ns, code);
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      container.appendChild(script);
+    });
+  }
+
   function loadLocale(code) {
     if (!LANGS.includes(code)) return Promise.resolve(false);
-    if (STRINGS[code]) return Promise.resolve(true);
+    if (isLocaleReady(code)) return Promise.resolve(true);
     if (pendingLoads[code]) return pendingLoads[code];
     const doc = global.document;
     const container = doc?.head || doc?.documentElement;
     if (!doc?.createElement || !container?.appendChild) {
       return Promise.resolve(false);
     }
-    const promise = new Promise(resolve => {
-      const script = doc.createElement('script');
-      script.src = localeUrl(code);
-      script.async = true;
-      script.onload = () => {
-        delete pendingLoads[code];
-        resolve(Boolean(STRINGS[code]));
-      };
-      script.onerror = () => {
-        delete pendingLoads[code];
-        resolve(false);
-      };
-      container.appendChild(script);
+    const missing = pageNamespaces.filter(ns => !loadedNamespaces[code].has(ns));
+    if (!missing.length) return Promise.resolve(Boolean(STRINGS[code]));
+    const beforeCalls = registerCalls[code];
+    const promise = Promise.all(
+      missing.map(ns => loadNamespaceScript(ns, code, doc, container))
+    ).then(results => {
+      delete pendingLoads[code];
+      const ok = results.every(Boolean) && (registerCalls[code] - beforeCalls >= missing.length);
+      if (ok) {
+        for (const ns of missing) loadedNamespaces[code].add(ns);
+      }
+      return ok;
     });
     pendingLoads[code] = promise;
     return promise;
@@ -141,11 +179,14 @@
   const I18n = {
     langs: LANGS,
     get lang() { return lang; },
+    get namespaces() { return [...pageNamespaces]; },
 
-    /** Internal hook called by per-locale dictionary scripts (/js/i18n-*.js). */
+    /** Internal hook called by per-namespace dictionary scripts (/js/i18n/<ns>/<lang>.js). */
     _register(code, dict) {
       if (LANGS.includes(code) && dict && typeof dict === 'object') {
-        STRINGS[code] = dict;
+        STRINGS[code] = Object.assign(STRINGS[code] || {}, dict);
+        registerCalls[code]++;
+        if (!pendingLoads[code]) manualRegistered.add(code);
       }
     },
 
@@ -179,9 +220,9 @@
 
     setLang(next) {
       if (!LANGS.includes(next)) return;
-      if (next === lang && STRINGS[next]) return;
+      if (next === lang && isLocaleReady(next)) return;
       const seq = ++switchSeq;
-      if (STRINGS[next]) {
+      if (isLocaleReady(next)) {
         commitLang(next);
         return;
       }
@@ -213,7 +254,7 @@
 
   const start = () => {
     if (global.document) global.document.documentElement.lang = lang;
-    if (STRINGS[lang]) {
+    if (isLocaleReady(lang)) {
       I18n.apply();
       I18n.mountPickers();
       return;
@@ -227,7 +268,7 @@
     global.document.addEventListener('DOMContentLoaded', start);
   }
 
-  if (!STRINGS[lang]) {
+  if (!isLocaleReady(lang)) {
     const bootLang = lang;
     const bootSeq = switchSeq;
     I18n.ready = loadLocale(bootLang).then(ok => {

@@ -254,13 +254,13 @@
             className: 'monthly-report-table',
             caption: this.t('dades.mSec2'),
             columns: [
-              this.t('dades.colLine'),
-              { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
+              this.t('dades.contrastColLine'),
+              { label: this.t('dades.contrastColVisits'), style: 'text-align:right;' },
               { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
               { label: this.t('dades.mColEarly'), style: 'text-align:right;' },
               { label: this.t('dades.mColLate'), style: 'text-align:right;' },
               { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
-              { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' },
+              { label: this.t('dades.peakAvgDelay'), style: 'text-align:right;' },
               { label: this.t('dades.colMaxDelay'), style: 'text-align:right;' }
             ],
             rowsHtml: linesRows,
@@ -273,13 +273,13 @@
             className: 'monthly-report-table',
             caption: this.t('dades.mSec3'),
             columns: [
-              this.t('dades.mColHour'),
-              { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
+              this.t('dades.modalHourRange'),
+              { label: this.t('dades.contrastColVisits'), style: 'text-align:right;' },
               { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
               { label: this.t('dades.mColEarly'), style: 'text-align:right;' },
               { label: this.t('dades.mColLate'), style: 'text-align:right;' },
               { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
-              { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
+              { label: this.t('dades.peakAvgDelay'), style: 'text-align:right;' }
             ],
             rowsHtml: hourlyRows,
             scrollable: true
@@ -292,13 +292,13 @@
             caption: this.t('dades.mSec4'),
             columns: [
               { label: '#', style: 'text-align:center;' },
-              this.t('dades.mColStop'),
-              this.t('dades.mColLines'),
-              { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
+              this.t('dades.invColStop'),
+              this.t('dades.viewRankingsCompact'),
+              { label: this.t('dades.contrastColVisits'), style: 'text-align:right;' },
               { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
               { label: this.t('dades.mColLate'), style: 'text-align:right;' },
               { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
-              { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
+              { label: this.t('dades.peakAvgDelay'), style: 'text-align:right;' }
             ],
             rowsHtml: worstRows,
             scrollable: true

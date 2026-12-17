@@ -176,7 +176,7 @@ function loadMapEnvironment() {
 
   vm.createContext(sandbox);
   fl.loadSharedUtils(sandbox);
-  fl.runFilesInContext(['ca', 'es', 'en'].map(loc => fl.I18N_LOCALE_FILE(loc)), sandbox);
+  fl.runFilesInContext(['ca', 'es', 'en'].flatMap(loc => fl.I18N_LOCALE_FILES(loc)), sandbox);
   sandbox.__STRINGS = sandbox.__ARRIBO_I18N_DICTS__;
   fl.runFilesInContext([fl.I18N_ENGINE_FILE], sandbox);
   fl.loadMap(sandbox);

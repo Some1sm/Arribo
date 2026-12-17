@@ -474,16 +474,15 @@ function searchIndex(index, query, limit = 40) {
 }
 
 function formatSizes(index, maxLines = 950) {
-  const isLocale = (file) => /^public\/js\/i18n\/(ca|es|en)\.js$/.test(file);
   const all = [
-    ...index.js.filter((f) => !isLocale(f.file)).map((f) => ({ area: 'js', file: f.file, lines: f.lines })),
+    ...index.js.map((f) => ({ area: 'js', file: f.file, lines: f.lines })),
     ...index.css.map((f) => ({ area: 'css', file: f.file, lines: f.lines })),
     ...index.go.map((f) => ({ area: 'go', file: f.file, lines: f.lines }))
   ].sort((a, b) => b.lines - a.lines);
 
   const over = all.filter((f) => f.lines > maxLines);
   const out = [];
-  out.push(`# Largest Source Files (ceiling: ${maxLines}L, excluding locale dicts)`);
+  out.push(`# Largest Source Files (ceiling: ${maxLines}L)`);
   out.push('');
   for (const f of all.slice(0, 20)) {
     const flag = f.lines > maxLines ? ' [OVER]' : '';

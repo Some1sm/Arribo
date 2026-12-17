@@ -385,7 +385,7 @@ class ObservatoriApp {
     dock.hidden = lines.length < 2 || this.currentTab !== 'journalism';
     if (dock.hidden) return;
     if (this.lineCode && !lines.some(l => String(l.code).toUpperCase() === this.lineCode)) this.lineCode = '';
-    const items = [{ code: '', label: this.t('dades.allLines') }, ...lines.map(l => ({ code: String(l.code).toUpperCase(), label: String(l.code) }))];
+    const items = [{ code: '', label: this.t('dades.gpsAllLines') }, ...lines.map(l => ({ code: String(l.code).toUpperCase(), label: String(l.code) }))];
     dock.innerHTML = items.map(i => {
       const on = i.code === this.lineCode;
       return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-line-code="${this.esc(i.code)}">${this.esc(i.label)}</button>`;

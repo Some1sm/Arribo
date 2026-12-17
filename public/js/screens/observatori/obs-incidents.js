@@ -192,7 +192,7 @@
       const actionsHtml = showActions ? `
         <button type="button" class="btn-locate-incident-stop" data-locate-line="${this.esc(inc.lineCode)}" data-locate-stop="${this.esc(inc.stopName)}" data-locate-stop-id="${this.esc(inc.stopId || '')}" title="${this.esc(this.t('dades.incLocateTip'))}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-          <span>${this.esc(this.t('dades.incBtnMap'))}</span>
+          <span>${this.esc(this.t('dades.incColMap'))}</span>
         </button>
         <button type="button" class="btn-investigate-incident" data-investigate-line="${this.esc(inc.lineCode)}" data-investigate-stop="${this.esc(inc.stopName)}" data-investigate-vehicle="${this.esc(inc.vehicleId || '')}" data-investigate-at="${inc.timestamp || ''}" title="${this.esc(this.t('dades.incBtnInvTip'))}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
@@ -222,7 +222,7 @@
           <td style="text-align:center; white-space:nowrap;">
             <span class="signal-badge ${inc.isRealTime ? 'gps' : 'estimated'}" title="${this.esc(signalTooltip)}">
               <span class="dot"></span>
-              <span>${this.esc(this.t(inc.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</span>
+              <span>${this.esc(this.t(inc.isRealTime ? 'dades.viewSignalCompact' : 'dades.sigEst'))}</span>
             </span>
           </td>
           <td style="text-align:center; white-space:nowrap;">
@@ -270,11 +270,11 @@
               columns: [
                 { label: '#', style: 'width:45px; text-align:center;' },
                 this.t('dades.incColDelaySent'),
-                this.t('dades.colLine'),
+                this.t('dades.contrastColLine'),
                 this.t('dades.incColStop'),
                 this.t('dades.incColDateTime'),
                 this.t('dades.incColStatus'),
-                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.invColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
                 { label: this.t('dades.incColMap'), style: 'text-align:center;' }
               ],
               rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
@@ -302,7 +302,7 @@
               <div id="drilldown-content">${this.esc(this.t('dades.invPanelPrompt'))}</div>
             </div>
             <aside class="drilldown-aside" aria-label="${this.esc(this.t('dades.invAsideAria'))}">
-              <h4 class="drilldown-aside-title">${this.esc(this.t('dades.invAsideTitle'))}</h4>
+              <h4 class="drilldown-aside-title">${this.esc(this.t('dades.invAsideAria'))}</h4>
               <div id="drilldown-summary"></div>
             </aside>
           </div>
@@ -439,7 +439,7 @@
             <span><span class="incident-tab-title">${this.esc(this.t('dades.incTabTop'))}</span> <span class="incident-tab-meta">(${minThr}–24 min) (${topList.length})</span></span>
           </button>
           <button type="button" class="incident-view-mode-tab ${activeTab === 'investigation' ? 'active' : ''}" data-incident-tab="investigation" role="tab" aria-selected="${activeTab === 'investigation'}" aria-controls="incident-tab-panel" tabindex="${activeTab === 'investigation' ? '0' : '-1'}">
-            <span><span class="incident-tab-title">${this.esc(this.t('dades.incTabInv'))}</span> <span class="incident-tab-meta">(&ge; 25 min) (${investigationList.length})</span></span>
+            <span><span class="incident-tab-title">${this.esc(this.t('dades.incKpiUnusual'))}</span> <span class="incident-tab-meta">(&ge; 25 min) (${investigationList.length})</span></span>
           </button>
           <button type="button" class="incident-view-mode-tab ${activeTab === 'trips' ? 'active' : ''}" data-incident-tab="trips" role="tab" aria-selected="${activeTab === 'trips'}" aria-controls="incident-tab-panel" tabindex="${activeTab === 'trips' ? '0' : '-1'}">
             <span><span class="incident-tab-title">${this.esc(this.t('dades.incTabTrips'))}</span> <span class="incident-tab-meta">(${tripsList.length})</span></span>
@@ -471,12 +471,12 @@
               caption: this.t('dades.incTabTop'),
               columns: [
                 { label: '#', style: 'width:45px; text-align:center;' },
-                this.t('dades.incColDelay'),
-                this.t('dades.colLine'),
+                this.t('dades.invColDelay'),
+                this.t('dades.contrastColLine'),
                 this.t('dades.incColStop'),
                 this.t('dades.incColDateTime'),
                 this.t('dades.incColContext'),
-                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.invColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
                 { label: this.t('dades.incColMap'), style: 'text-align:center;' }
               ],
               rowsHtml: topList.map((inc, i) => this._renderIncidentRow(inc, i, {
@@ -530,11 +530,11 @@
                 columns: [
                   { label: '#', style: 'width:45px; text-align:center;' },
                   this.t('dades.incColDelaySent'),
-                  this.t('dades.colLine'),
+                  this.t('dades.contrastColLine'),
                   this.t('dades.incColStopPoint'),
                   this.t('dades.incColDateTime'),
                   this.t('dades.incColDiag'),
-                  { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                  { label: this.t('dades.invColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
                   { label: this.t('dades.incColMap'), style: 'text-align:center;' }
                 ],
                 rowsHtml: anomaliesList.map((inc, i) => {
@@ -658,7 +658,7 @@
                           delayBadge = `<span class="delay-chip ${chipClass}">${delayText}</span>`;
                         }
                         const stopTitle = dMins != null
-                          ? `${st.stopName} (${this.t(st.isRecovered ? 'dades.matchTripRecovered' : 'dades.matchTripDelay')}: ${this.formatSignedDelay(dMins)})`
+                          ? `${st.stopName} (${this.t(st.isRecovered ? 'dades.dhConnRecoveredBadge' : 'dades.invColDelay')}: ${this.formatSignedDelay(dMins)})`
                           : st.stopName;
                         return `
                           <span class="stop-step ${st.isRecovered ? 'is-recovered' : ''} ${st.belowThreshold && !st.isRecovered ? 'is-below-threshold' : ''}" title="${this.esc(stopTitle)}">

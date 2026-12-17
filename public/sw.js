@@ -1,10 +1,11 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v229';
+const CACHE_NAME = 'arribo-mataro-cache-v230';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.229';
+const VERSION = '9.4.230';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
+const ALLOWED_I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
 const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
@@ -20,7 +21,8 @@ const STATIC_SHELL_ASSETS = [
     'shared/a11y',
     'shared/combobox',
     'shared/utils',
-    'i18n/ca',
+    'i18n/common/ca',
+    'i18n/main/ca',
     'i18n/i18n',
     'shared/storage',
     'shared/requests',
@@ -81,10 +83,17 @@ self.addEventListener('message', event => {
   if (event.data?.type === 'WARM_LOCALE') {
     const lang = event.data?.lang;
     if (!ALLOWED_LOCALES.includes(lang)) return;
-    const url = `/js/i18n/${lang}.js?v=${VERSION}`;
+    const rawNs = event.data?.namespaces;
+    if (rawNs !== undefined && !Array.isArray(rawNs)) return;
+    const uniqueRaw = rawNs === undefined ? ['common', 'main'] : [...new Set(rawNs)];
+    const namespaces = uniqueRaw.filter(ns => typeof ns === 'string' && ALLOWED_I18N_NAMESPACES.includes(ns));
+    if (!namespaces.length || namespaces.length !== uniqueRaw.length) return;
+    const urls = namespaces.map(ns => `/js/i18n/${ns}/${lang}.js?v=${VERSION}`);
     const task = caches.open(CACHE_NAME).then(async cache => {
-      if (await cache.match(url)) return;
-      await cache.add(url);
+      await Promise.all(urls.map(async url => {
+        if (await cache.match(url)) return;
+        await cache.add(url);
+      }));
     }).catch(() => {});
     event.waitUntil?.(task);
   }

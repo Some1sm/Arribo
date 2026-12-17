@@ -226,10 +226,10 @@
         poll_inflated: ['var(--accent-warning)', this.t('dades.verdictPoll'), this.t('dades.verdictPollText')],
         unverifiable: ['var(--accent-danger)', this.t('dades.verdictUnverifiable'), this.t('dades.verdictUnverifiableText')],
         telemetry_anomaly: ['var(--text-muted)', this.t('dades.verdictAnomaly'), this.t('dades.verdictAnomalyText')],
-        trip_relink: ['var(--accent-warning)', this.t('dades.verdictRelink'), this.t('dades.verdictRelinkText')],
-        delay_jump: ['var(--accent-warning)', this.t('dades.verdictJump'), this.t('dades.verdictJumpText')],
-        deadhead_return: ['var(--accent-warning)', this.t('dades.verdictDeadhead'), this.t('dades.verdictDeadheadText')],
-        backward_leg: ['var(--accent-warning)', this.t('dades.verdictBackward'), this.t('dades.verdictBackwardText')]
+        trip_relink: ['var(--accent-warning)', this.t('dades.invRelinkTitle'), this.t('dades.verdictRelinkText')],
+        delay_jump: ['var(--accent-warning)', this.t('dades.invJumpTitle'), this.t('dades.verdictJumpText')],
+        deadhead_return: ['var(--accent-warning)', this.t('dades.invDeadheadTitle'), this.t('dades.verdictDeadheadText')],
+        backward_leg: ['var(--accent-warning)', this.t('dades.invBackwardTitle'), this.t('dades.verdictBackwardText')]
       };
       const [vTone, vTitle, vText] = verdicts[ep.verdict] || ['var(--text-primary)', this.t('dades.verdictNone'), ''];
       const busCell = Array.isArray(ep.distinctVehicles) && ep.distinctVehicles.length
@@ -307,7 +307,7 @@
             <td class="drilldown-cell-delay"><span class="drilldown-delay ${delayClass}">${signed(s.delayMins)} min</span>${s.delayGrowth ? ` <span class="drilldown-growth" title="${this.esc(this.t('dades.invGrowthTip', { n: s.delayGrowth }))}">▲${s.delayGrowth}</span>` : ''}</td>
             <td class="drilldown-cell-stop">${this.esc(s.stopName || '—')}${s.isClicked ? ` <span class="drilldown-clicked-tag">${this.esc(this.t('dades.invTagClicked'))}</span>` : ''}${s.originStart ? ` <span class="drilldown-origin-tag">${this.esc(this.t('dades.invTagOrigin'))}</span>` : ''}</td>
             <td class="drilldown-cell-times">${times}</td>
-            <td class="drilldown-cell-src">${this.esc(this.t(s.isRealTime ? 'dades.sigGps' : 'dades.sigEst'))}</td>
+            <td class="drilldown-cell-src">${this.esc(this.t(s.isRealTime ? 'dades.viewSignalCompact' : 'dades.sigEst'))}</td>
           </tr>`;
       }).join('');
       const tripLink = this._matchIncidentTrip(ep);
@@ -414,7 +414,7 @@
         const badge = d != null
           ? `<span class="drilldown-trip-delay ${st.isRecovered ? 'is-recovered' : (d >= 10 ? 'is-high' : 'is-mid')}">${this.formatSignedDelay(d, 'm')}${st.isRecovered ? ' ✓' : ''}</span>`
           : '';
-        return `<span class="drilldown-trip-stop${st.isRecovered ? ' is-recovered' : ''}" title="${this.esc(st.stopName)}${d != null ? ` (${this.esc(this.t(st.isRecovered ? 'dades.matchTripRecovered' : 'dades.matchTripDelay'))}: ${this.formatSignedDelay(d)})` : ''}">${this.esc(st.stopName)}${badge}</span>${i < arr.length - 1 ? '<span class="drilldown-trip-arrow">→</span>' : ''}`;
+        return `<span class="drilldown-trip-stop${st.isRecovered ? ' is-recovered' : ''}" title="${this.esc(st.stopName)}${d != null ? ` (${this.esc(this.t(st.isRecovered ? 'dades.dhConnRecoveredBadge' : 'dades.invColDelay'))}: ${this.formatSignedDelay(d)})` : ''}">${this.esc(st.stopName)}${badge}</span>${i < arr.length - 1 ? '<span class="drilldown-trip-arrow">→</span>' : ''}`;
       }).join('');
 
       const endClock = this._clockOf(match.endMomentTs);

@@ -42,7 +42,7 @@
         const b = bucket || { sampleCount: 0 };
         const label = b.sampleCount
           ? this.t('dades.heatCellLabel', { avg: b.avgDelay, n: b.sampleCount, max: b.maxDelay, severe: b.severeLatePct })
-          : this.t('dades.dhNoData');
+          : this.t('dades.gpsNoDataShort');
         const level = !b.sampleCount ? 'empty' : b.avgDelay >= 5 ? 'late' : b.avgDelay >= 3 ? 'moderate' : 'regular';
         const padH = String(h).padStart(2, '0');
         const btn = this.renderCellButton({
@@ -182,9 +182,9 @@
               <strong class="drilldown-kpi-val">${String(selH).padStart(2, '0')}:00 - ${String(selH).padStart(2, '0')}:59</strong>
             </div>
             <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalAvgDelay'))}</span>
+              <span class="drilldown-kpi-label">${this.esc(this.t('dades.peakAvgDelay'))}</span>
               <strong class="drilldown-kpi-val" style="color:${this.delayColor(selectedBucket.sampleCount ? selectedBucket.avgDelay : null, onTimeMaxMins)};">
-                ${selectedBucket.sampleCount ? this.formatSignedDelay(selectedBucket.avgDelay) : this.esc(this.t('dades.dhNoData'))}
+                ${selectedBucket.sampleCount ? this.formatSignedDelay(selectedBucket.avgDelay) : this.esc(this.t('dades.gpsNoDataShort'))}
               </strong>
             </div>
             <div class="drilldown-kpi">
@@ -192,7 +192,7 @@
               <strong class="drilldown-kpi-val">${selectedBucket.sampleCount || 0}</strong>
             </div>
             <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalMaxDelay'))}</span>
+              <span class="drilldown-kpi-label">${this.esc(this.t('dades.colMaxDelay'))}</span>
               <strong class="drilldown-kpi-val">${this.formatSignedDelay(selectedBucket.maxDelay)}</strong>
             </div>
             <div class="drilldown-kpi">
@@ -284,7 +284,7 @@
                 <th scope="col" style="width:40px; text-align:center;">#</th>
                 <th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>
                 <th scope="col">${this.esc(this.t('dades.modalColSamples'))}</th>
-                <th scope="col">${this.esc(this.t('dades.colAvgDelay'))}</th>
+                <th scope="col">${this.esc(this.t('dades.peakAvgDelay'))}</th>
                 <th scope="col">${this.esc(this.t('dades.colMaxDelay'))}</th>
                 <th scope="col">${this.esc(this.t('dades.modalColSevere'))}</th>
               </tr>

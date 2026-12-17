@@ -257,9 +257,10 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
 // 8. All 8 migrated tables render captions, scope="col", and localized Edge Cases action header
 {
   // Verify dades.ecColAction exists in all 3 locale dictionaries
-  for (const file of ['ca', 'es', 'en'].map(fl.I18N_LOCALE_FILE)) {
+  for (const lang of ['ca', 'es', 'en']) {
+    const file = fl.I18N_NAMESPACE_FILE('dades', lang);
     const src = read(file);
-    assert.match(src, /'dades\.ecColAction':\s*'[^']+'/, `${file} defines non-empty dades.ecColAction`);
+    assert.match(src, /'dades\.ecColAction':\s*['"][^'"]+['"]/, `${file} defines non-empty dades.ecColAction`);
   }
 
   // 8a. Forensic drilldown table: caption, 5 scope="col" headers, post-render translation & scroll anchor
