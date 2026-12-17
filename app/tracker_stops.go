@@ -93,46 +93,15 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 		if len(live) == 0 {
 			if !truthy(opts.Get("skipSiri")) {
 				if ref, err := t.w.siri.getLiveVehicles(lID); err == nil && ref != nil {
-					live = append([]any(nil), (*ref)...)
-					if len(live) > 0 {
-						t.stitchAnonymousVehicles(live, lID, routes, now)
-						kept := []any{}
-						for _, x := range live {
-							if !t.isAnonymousVehicle(asObj(x)) {
-								kept = append(kept, x)
-							}
-						}
-						live = kept
-					}
+					live = t.stitchAndFilterAnonymousVehicles(append([]any(nil), (*ref)...), lID, routes, now)
 				}
 			}
 			if len(live) == 0 {
 				if mataro := t.mataroFlightRecorderVehicles(lID); len(mataro) > 0 {
 					live = mataro
 				} else {
-					for _, k := range t.vehicleHistory.Keys() {
-						hv, _ := t.vehicleHistory.Get(k)
-						h := hv.(*Obj)
-						if jsString(h.Get("lineId")) == lID && now-jsNumber(h.Get("lastSeen")) <= 600000 {
-							live = append(live, O(
-								"vehicleId", h.Get("vehicleId"),
-								"lineId", h.Get("lineId"),
-								"direction", h.Get("direction"),
-								"directionName", h.Get("directionName"),
-								"origin", h.Get("origin"),
-								"destination", h.Get("destination"),
-								"lat", h.Get("lat"),
-								"lon", h.Get("lon"),
-								"bearing", h.Get("bearing"),
-								"speedKmh", h.Get("speedKmh"),
-								"delayMins", h.Get("delayMins"),
-								"isEstimated", true,
-								"isRealTime", false,
-								"timestamp", h.Get("lastSeen"),
-							))
-						}
-					}
 					// Keep history-derived fallback buses local without mutating the shared SIRI cache.
+					live = t.vehicleHistoryFallback(lID, now, 600000)
 				}
 			}
 		}
