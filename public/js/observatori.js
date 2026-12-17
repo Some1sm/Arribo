@@ -1992,12 +1992,42 @@ class ObservatoriApp {
     return `<button type="button" class="${this.esc(cls)}"${attrsPart}${titlePart}${ariaLabelPart}${ariaPressedPart}>${inner}</button>`;
   }
 
+  renderScrollableTableWrapper({
+    content = '',
+    label = '',
+    className = 'observatori-table-wrapper',
+    style = ''
+  } = {}) {
+    const cls = typeof className === 'string' && className.trim()
+      ? className.trim()
+      : 'observatori-table-wrapper';
+    const rawLabel = typeof label === 'string' ? label.trim() : '';
+    let labelAttr = '';
+    if (rawLabel) {
+      labelAttr = this.esc(rawLabel);
+    } else if (typeof content === 'string') {
+      const capMatch = content.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i);
+      if (capMatch) {
+        const capText = capMatch[1].replace(/<[^>]+>/g, '').trim();
+        if (capText) labelAttr = capText.replace(/"/g, '&quot;');
+      }
+    }
+    if (!labelAttr) {
+      throw new Error('renderScrollableTableWrapper requires a non-empty label or table <caption>');
+    }
+    const styleAttr = style ? ` style="${this.esc(style)}"` : '';
+    return `<div class="${this.esc(cls)}" tabindex="0" role="region" aria-label="${labelAttr}"${styleAttr}>${content}</div>`;
+  }
+
   renderAccessibleTable({
     caption,
     captionClass = 'sr-only',
     className = 'observatori-table',
     columns = [],
-    rowsHtml = ''
+    rowsHtml = '',
+    scrollable = false,
+    wrapperClass = 'observatori-table-wrapper',
+    wrapperStyle = ''
   } = {}) {
     const captionText = typeof caption === 'string' ? caption.trim() : '';
     if (!captionText) {
@@ -2023,7 +2053,16 @@ class ObservatoriApp {
     }).join('');
     const tableClsAttr = className ? ` class="${this.esc(className)}"` : '';
     const capClsAttr = captionClass ? ` class="${this.esc(captionClass)}"` : '';
-    return `<table${tableClsAttr}><caption${capClsAttr}>${this.esc(captionText)}</caption><thead><tr>${ths}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+    const tableHtml = `<table${tableClsAttr}><caption${capClsAttr}>${this.esc(captionText)}</caption><thead><tr>${ths}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+    if (scrollable) {
+      return this.renderScrollableTableWrapper({
+        label: captionText,
+        className: wrapperClass,
+        style: wrapperStyle,
+        content: tableHtml
+      });
+    }
+    return tableHtml;
   }
 
   renderHourlyCongestionChart(serviceHours, maxHDelay, loc) {
@@ -2075,7 +2114,9 @@ class ObservatoriApp {
         <figcaption class="sr-only">${this.esc(chartSummary)}</figcaption>
         <details class="hourly-chart-data-details">
           <summary class="hourly-chart-data-summary">${this.esc(this.t('dades.hourlyTableToggle'))}</summary>
-          <div class="observatori-table-wrapper">
+          ${this.renderScrollableTableWrapper({
+            label: this.t('dades.hourlyChartTitle'),
+            content: `
             <table class="observatori-table hourly-chart-data-table">
               <caption class="sr-only">${this.esc(this.t('dades.hourlyChartTitle'))}</caption>
               <thead>
@@ -2089,8 +2130,8 @@ class ObservatoriApp {
               <tbody>
                 ${tableRowsHtml}
               </tbody>
-            </table>
-          </div>
+            </table>`
+          })}
         </details>
       </figure>
     `;
@@ -2542,9 +2583,12 @@ class ObservatoriApp {
     return `
       <div class="observatori-table-container dades-mov-section">
         <div class="observatori-table-header-row"><h3 class="observatori-table-title"><span>${this.esc(this.t('dades.movLinesTitle'))}</span></h3></div>
-        ${lines.length ? `<div class="observatori-table-wrapper"><table class="observatori-table"><caption class="sr-only">${this.esc(this.t('dades.movLinesTitle'))}</caption><thead><tr>
+        ${lines.length ? this.renderScrollableTableWrapper({
+          label: this.t('dades.movLinesTitle'),
+          content: `<table class="observatori-table"><caption class="sr-only">${this.esc(this.t('dades.movLinesTitle'))}</caption><thead><tr>
           <th class="sticky-col" scope="col">${this.esc(this.t('dades.colLine'))}</th><th scope="col">${this.esc(this.t('dades.movColRoutes'))}</th><th scope="col">${this.esc(this.t('dades.movColStops'))}</th><th scope="col">${this.esc(this.t('dades.movColBuses'))}</th><th scope="col">${this.esc(this.t('dades.movColAvgDelay'))}</th><th scope="col">${this.esc(this.t('dades.movColOnTime'))}</th><th scope="col"><span class="sr-only">${this.esc(this.t('dades.movOpen'))}</span></th>
-        </tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="dades-mov-muted">${this.esc(this.t('dades.movNoLines'))}</p>`}
+        </tr></thead><tbody>${rows}</tbody></table>`
+        }) : `<p class="dades-mov-muted">${this.esc(this.t('dades.movNoLines'))}</p>`}
       </div>`;
   }
 
@@ -2554,6 +2598,7 @@ class ObservatoriApp {
       <p class="dades-rail-scope-note">${this.esc(this.t('dades.movScopeNote'))}</p>
       <p class="dades-mov-muted">${this.esc(this.t('dades.movDelayWarming'))}</p>
       ${this.renderMoventisLinesTableHtml(m)}`;
+    this.initObservatoriTableScrolls();
   }
 
   // The data-status panel for a train operator, from its live feed: the
@@ -2909,8 +2954,10 @@ class ObservatoriApp {
             <strong>${this.esc(this.t('dades.contrastTripConf', { pct: pctStr(comp.tripConfirmedPct) }))}</strong>
             ${this.esc(this.t('dades.contrastTripConfRest', { conf: num(comp.tripConfirmedVisits), checked: num(comp.tripCheckedVisits) }))}
           </div>
-          ${lines.length ? `
-          <div class="observatori-table-wrapper" style="margin-top:0.6rem;">
+          ${lines.length ? this.renderScrollableTableWrapper({
+            label: this.t('dades.contrastTitle'),
+            style: 'margin-top:0.6rem;',
+            content: `
             <table class="observatori-table">
               <caption class="sr-only">${this.esc(this.t('dades.contrastTitle'))}</caption>
               <thead>
@@ -2935,8 +2982,8 @@ class ObservatoriApp {
                 </tr>`;
                 }).join('')}
               </tbody>
-            </table>
-          </div>` : ''}
+            </table>`
+          }) : ''}
           ${hours.length ? `
           <div style="margin-top:0.6rem;">
             <div style="font-weight:600; color:var(--text-primary); margin-bottom:0.3rem;">${this.esc(this.t('dades.contrastByHour'))}</div>
@@ -3121,7 +3168,9 @@ class ObservatoriApp {
             <span>${this.esc(this.t('dades.scrollHint'))}</span>
             <span class="scroll-hint-chevron">›</span>
           </div>
-          <div class="observatori-table-wrapper">
+          ${this.renderScrollableTableWrapper({
+            label: this.t('dades.linesTitle'),
+            content: `
             <table class="observatori-table">
               <caption class="sr-only">${this.esc(this.t('dades.linesTitle'))}</caption>
               <thead>
@@ -3176,8 +3225,8 @@ class ObservatoriApp {
                   </tr>
                 `;}).join('')}
               </tbody>
-            </table>
-          </div>
+            </table>`
+          })}
           ${hasMoreLines ? `
           <div class="dades-table-more-bar">
             <button type="button" class="btn-primary observatori-action-btn" data-lines-limit="${linesLimit + 25}">${this.esc(this.t('dades.showMore25', { shown: displayedLines.length, total: totalLines }))}</button>
@@ -3357,7 +3406,9 @@ class ObservatoriApp {
               <span>${this.esc(this.t('dades.scrollHint'))}</span>
               <span class="scroll-hint-chevron">›</span>
             </div>
-            <div class="observatori-table-wrapper">
+            ${this.renderScrollableTableWrapper({
+              label: this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'),
+              content: `
               <table class="observatori-table">
                 <caption class="sr-only">${this.esc(this.t(isAllStopsMode ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks'))}</caption>
                 <thead>
@@ -3374,8 +3425,8 @@ class ObservatoriApp {
                 <tbody>
                   ${tableBodyHtml}
                 </tbody>
-              </table>
-            </div>
+              </table>`
+            })}
             ${hasMoreWorst ? `
               <div style="display:flex; justify-content:center; align-items:center; gap:0.6rem; padding:0.75rem; background:var(--bg-elevated); border-top:1px solid var(--border-subtle); border-radius:0 0 10px 10px;">
                 <button type="button" class="btn-primary observatori-action-btn" data-worst-limit="${worstLimit + 15}">
@@ -3407,7 +3458,9 @@ class ObservatoriApp {
             <span>${this.esc(this.t('dades.scrollHint'))}</span>
             <span class="scroll-hint-chevron">›</span>
           </div>
-          <div class="observatori-table-wrapper">
+          ${this.renderScrollableTableWrapper({
+            label: this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora',
+            content: `
             <table class="observatori-table">
             <caption class="sr-only">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</caption>
             <thead>
@@ -3447,8 +3500,8 @@ class ObservatoriApp {
                 </tr>
               `;}).join('')}
             </tbody>
-          </table>
-        </div>
+          </table>`
+          })}
       `}
       </div>
 
@@ -3526,22 +3579,26 @@ class ObservatoriApp {
     return `<section class="stop-hourly-section"><h3>${this.esc(this.t('dades.heatTitle'))}</h3>
       <p>${this.t('dades.heatDesc')}</p>
       <p class="stop-heat-legend"><span class="heat-regular">${this.esc(this.t('dades.heatLegendLow'))}</span> <span class="heat-moderate">${this.esc(this.t('dades.heatLegendMid'))}</span> <span class="heat-late">${this.esc(this.t('dades.heatLegendHigh'))}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
-      <div class="observatori-table-wrapper stop-heatmap-wrapper"><table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>${visibleHours.map(h => {
-        const padH = String(h).padStart(2, '0');
-        return `<th scope="col">${this.renderCellButton({
-          className: 'stop-heat-col-btn',
-          attrs: `data-hour="${h}"`,
-          title: this.t('dades.heatColHourTip', { h: padH }),
-          ariaLabel: this.t('dades.heatColHourTip', { h: padH }),
-          label: padH
-        })}</th>`;
-      }).join('')}</tr></thead>
+      ${this.renderScrollableTableWrapper({
+        label: this.t('dades.heatCaption'),
+        className: 'observatori-table-wrapper stop-heatmap-wrapper',
+        content: `<table class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>${visibleHours.map(h => {
+          const padH = String(h).padStart(2, '0');
+          return `<th scope="col">${this.renderCellButton({
+            className: 'stop-heat-col-btn',
+            attrs: `data-hour="${h}"`,
+            title: this.t('dades.heatColHourTip', { h: padH }),
+            ariaLabel: this.t('dades.heatColHourTip', { h: padH }),
+            label: padH
+          })}</th>`;
+        }).join('')}</tr></thead>
       <tbody>${stops.map((stop, stopIdx) => `<tr><th scope="row">${this.renderCellButton({
         className: 'stop-heat-row-btn',
         attrs: `data-stop-idx="${stopIdx}"`,
         title: this.t('dades.heatRowStopTip', { stop: stop.stopName }),
         label: `${stop.stopName} / ${stop.lineCode}`
-      })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table></div>
+      })}</th>${visibleHours.map(h => cell(stop.hourly?.[h], stop, stopIdx, h)).join('')}</tr>`).join('')}</tbody></table>`
+      })}
       
       <!-- Single Drilldown Modal Menu -->
       <div class="modal-backdrop" id="stop-drilldown-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stop-drilldown-modal-title" style="display:none;">
@@ -3637,7 +3694,10 @@ class ObservatoriApp {
         <span>${this.esc(this.t('dades.modalLessThan5'))}</span>
       </div>
 
-      <div class="observatori-table-wrapper" style="max-height: 48vh; overflow:auto;">
+      ${this.renderScrollableTableWrapper({
+        label: this.t('dades.modalStopTableCaption', { stop: stop.stopName, line: stop.lineCode }),
+        style: 'max-height: 48vh; overflow:auto;',
+        content: `
         <table class="observatori-table stop-drilldown-table">
           <caption class="sr-only">${this.esc(this.t('dades.modalStopTableCaption', { stop: stop.stopName, line: stop.lineCode }))}</caption>
           <thead>
@@ -3672,10 +3732,11 @@ class ObservatoriApp {
               `;
             }).join('')}
           </tbody>
-        </table>
-      </div>
+        </table>`
+      })}
     `;
 
+    this.initObservatoriTableScrolls();
     backdrop.style.display = 'flex';
     requestAnimationFrame(() => {
       backdrop.classList.add('active');
@@ -3716,7 +3777,10 @@ class ObservatoriApp {
         ${this.esc(this.t('dades.modalClickStopHint'))}
       </div>
 
-      <div class="observatori-table-wrapper" style="max-height: 55vh; overflow:auto;">
+      ${this.renderScrollableTableWrapper({
+        label: this.t('dades.modalHourTitle', { h: padH }),
+        style: 'max-height: 55vh; overflow:auto;',
+        content: `
         <table class="observatori-table stop-drilldown-table">
           <caption class="sr-only">${this.esc(this.t('dades.modalHourTitle', { h: padH }))}</caption>
           <thead>
@@ -3755,10 +3819,11 @@ class ObservatoriApp {
               `;
             }).join('')}
           </tbody>
-        </table>
-      </div>
+        </table>`
+      })}
     `;
 
+    this.initObservatoriTableScrolls();
     backdrop.style.display = 'flex';
     requestAnimationFrame(() => {
       backdrop.classList.add('active');
@@ -3832,8 +3897,9 @@ class ObservatoriApp {
   }
 
   initObservatoriTableScrolls() {
-    requestAnimationFrame(() => {
-      const wrappers = document.querySelectorAll('.observatori-table-wrapper');
+    const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn => fn());
+    schedule(() => {
+      const wrappers = document.querySelectorAll('.observatori-table-wrapper, .drilldown-table-scroll');
       wrappers.forEach(wrapper => {
         const updateScrollState = () => {
           const maxScroll = wrapper.scrollWidth - wrapper.clientWidth;
@@ -4595,16 +4661,17 @@ class ObservatoriApp {
         })}
       </p>
       ${tripLink}
-      <div class="drilldown-table-scroll">
-        ${this.renderAccessibleTable({
-          className: 'drilldown-samples-table',
-          caption: this.t('dades.invPanelTitle'),
-          columns: ['Pas', 'Retard', 'Parada', 'Teòric → Real', 'Senyal'],
-          rowsHtml: rowsHtml || `<tr><td colspan="5" style="color:var(--text-muted);">${this.esc(this.t('dades.invNoRows'))}</td></tr>`
-        })}
-      </div>
+      ${this.renderAccessibleTable({
+        className: 'drilldown-samples-table',
+        caption: this.t('dades.invPanelTitle'),
+        columns: ['Pas', 'Retard', 'Parada', 'Teòric → Real', 'Senyal'],
+        rowsHtml: rowsHtml || `<tr><td colspan="5" style="color:var(--text-muted);">${this.esc(this.t('dades.invNoRows'))}</td></tr>`,
+        scrollable: true,
+        wrapperClass: 'drilldown-table-scroll'
+      })}
       <p class="drilldown-legend">${this.esc(this.t('dades.invLegend'))}</p>
     `;
+    this.initObservatoriTableScrolls();
     const thKeys = ['dades.invColPass', 'dades.invColDelay', 'dades.invColStop', 'dades.invColTimes', 'dades.invColSignal'];
     content.querySelectorAll('.drilldown-samples-table thead th[scope="col"]').forEach((th, idx) => {
       if (thKeys[idx]) th.textContent = this.t(thKeys[idx]);
@@ -4971,28 +5038,27 @@ class ObservatoriApp {
             ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
           </div>
         ` : `
-          <div class="observatori-table-wrapper">
-            ${this.renderAccessibleTable({
-              className: 'observatori-table',
-              caption: this.t('dades.incInvTitle', { n: investigationList.length }),
-              columns: [
-                { label: '#', style: 'width:45px; text-align:center;' },
-                this.t('dades.incColDelaySent'),
-                this.t('dades.colLine'),
-                this.t('dades.incColStop'),
-                this.t('dades.incColDateTime'),
-                this.t('dades.incColStatus'),
-                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
-                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
-              ],
-              rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
-                delayColor: 'var(--accent-danger)',
-                contextHtml: statusBadgeHtml,
-                gpsTooltipKey: 'dades.incSigTipGps',
-                estTooltipKey: 'dades.incSigTipEstShort'
-              })).join('')
-            })}
-          </div>
+          ${this.renderAccessibleTable({
+            className: 'observatori-table',
+            caption: this.t('dades.incInvTitle', { n: investigationList.length }),
+            columns: [
+              { label: '#', style: 'width:45px; text-align:center;' },
+              this.t('dades.incColDelaySent'),
+              this.t('dades.colLine'),
+              this.t('dades.incColStop'),
+              this.t('dades.incColDateTime'),
+              this.t('dades.incColStatus'),
+              { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+              { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+            ],
+            rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
+              delayColor: 'var(--accent-danger)',
+              contextHtml: statusBadgeHtml,
+              gpsTooltipKey: 'dades.incSigTipGps',
+              estTooltipKey: 'dades.incSigTipEstShort'
+            })).join(''),
+            scrollable: true
+          })}
         `}
       </div>
     `;
@@ -5174,27 +5240,26 @@ class ObservatoriApp {
             ${this.esc(this.t('dades.incTopEmpty', { min: minThr, h: selectedHours }))}
           </div>
         ` : `
-          <div class="observatori-table-wrapper">
-            ${this.renderAccessibleTable({
-              className: 'observatori-table',
-              caption: this.t('dades.incTabTop'),
-              columns: [
-                { label: '#', style: 'width:45px; text-align:center;' },
-                this.t('dades.incColDelay'),
-                this.t('dades.colLine'),
-                this.t('dades.incColStop'),
-                this.t('dades.incColDateTime'),
-                this.t('dades.incColContext'),
-                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
-                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
-              ],
-              rowsHtml: topList.map((inc, i) => this._renderIncidentRow(inc, i, {
-                delayColor: inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)'),
-                gpsTooltipKey: 'dades.incSigTipGps',
-                estTooltipKey: 'dades.incSigTipEst'
-              })).join('')
-            })}
-          </div>
+          ${this.renderAccessibleTable({
+            className: 'observatori-table',
+            caption: this.t('dades.incTabTop'),
+            columns: [
+              { label: '#', style: 'width:45px; text-align:center;' },
+              this.t('dades.incColDelay'),
+              this.t('dades.colLine'),
+              this.t('dades.incColStop'),
+              this.t('dades.incColDateTime'),
+              this.t('dades.incColContext'),
+              { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+              { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+            ],
+            rowsHtml: topList.map((inc, i) => this._renderIncidentRow(inc, i, {
+              delayColor: inc.delayMins >= 20 ? 'var(--accent-danger)' : (inc.delayMins >= 10 ? 'var(--accent-warning)' : 'var(--accent-scheduled)'),
+              gpsTooltipKey: 'dades.incSigTipGps',
+              estTooltipKey: 'dades.incSigTipEst'
+            })).join(''),
+            scrollable: true
+          })}
         `}
 
         <!-- Data-quality banner: what the "Top incidents" numbers actually count -->
@@ -5233,44 +5298,43 @@ class ObservatoriApp {
               ${this.esc(this.t('dades.incAnomEmpty', { h: selectedHours }))}
             </div>
           ` : `
-            <div class="observatori-table-wrapper">
-              ${this.renderAccessibleTable({
-                className: 'observatori-table',
-                caption: this.t('dades.incAnomTitle', { n: anomaliesList.length }),
-                columns: [
-                  { label: '#', style: 'width:45px; text-align:center;' },
-                  this.t('dades.incColDelaySent'),
-                  this.t('dades.colLine'),
-                  this.t('dades.incColStopPoint'),
-                  this.t('dades.incColDateTime'),
-                  this.t('dades.incColDiag'),
-                  { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
-                  { label: this.t('dades.incColMap'), style: 'text-align:center;' }
-                ],
-                rowsHtml: anomaliesList.map((inc, i) => {
-                  const isStartup = inc.anomalyType === 'startup_sae';
-                  const isRelink = inc.anomalyType === 'trip_relink' || inc.anomalyType === 'deadhead_return' || inc.anomalyType === 'delay_jump' || inc.anomalyType === 'backward_leg';
-                  const isMaintenance = inc.anomalyType === 'maintenance' || (!isStartup && !isRelink);
-                  const badgeBg = (isStartup || isRelink) ? 'rgba(245, 158, 11, 0.15)' : 'rgba(147, 51, 234, 0.15)';
-                  const badgeColor = (isStartup || isRelink) ? 'var(--accent-warning)' : 'var(--accent-regulating)';
-                  return this._renderIncidentRow(inc, i, {
-                    delayColor: 'var(--accent-warning)',
-                    stopHtml: isMaintenance
-                      ? `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
-                      : this.esc(inc.stopName),
-                    contextHtml: `
+            ${this.renderAccessibleTable({
+              className: 'observatori-table',
+              caption: this.t('dades.incAnomTitle', { n: anomaliesList.length }),
+              columns: [
+                { label: '#', style: 'width:45px; text-align:center;' },
+                this.t('dades.incColDelaySent'),
+                this.t('dades.colLine'),
+                this.t('dades.incColStopPoint'),
+                this.t('dades.incColDateTime'),
+                this.t('dades.incColDiag'),
+                { label: this.t('dades.incColSignal'), style: 'text-align:center; cursor:help;', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.incColMap'), style: 'text-align:center;' }
+              ],
+              rowsHtml: anomaliesList.map((inc, i) => {
+                const isStartup = inc.anomalyType === 'startup_sae';
+                const isRelink = inc.anomalyType === 'trip_relink' || inc.anomalyType === 'deadhead_return' || inc.anomalyType === 'delay_jump' || inc.anomalyType === 'backward_leg';
+                const isMaintenance = inc.anomalyType === 'maintenance' || (!isStartup && !isRelink);
+                const badgeBg = (isStartup || isRelink) ? 'rgba(245, 158, 11, 0.15)' : 'rgba(147, 51, 234, 0.15)';
+                const badgeColor = (isStartup || isRelink) ? 'var(--accent-warning)' : 'var(--accent-regulating)';
+                return this._renderIncidentRow(inc, i, {
+                  delayColor: 'var(--accent-warning)',
+                  stopHtml: isMaintenance
+                    ? `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNoStopTip'))}">—</span>`
+                    : this.esc(inc.stopName),
+                  contextHtml: `
                       <span style="background:${badgeBg}; color:${badgeColor}; padding:0.2rem 0.5rem; border-radius:6px; font-weight:700; font-size:0.72rem; display:inline-flex; align-items:center; gap:4px;">
                         ${this.esc(inc.diagnosticBadge || inc.trafficTag || this.t('dades.incAnomFallback'))}
                       </span>
                     `,
-                    gpsTooltipKey: 'dades.incSigTipGpsShort',
-                    estTooltipKey: 'dades.incSigTipEstShort',
-                    showActions: !isMaintenance,
-                    actionsFallbackHtml: `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
-                  });
-                }).join('')
-              })}
-            </div>
+                  gpsTooltipKey: 'dades.incSigTipGpsShort',
+                  estTooltipKey: 'dades.incSigTipEstShort',
+                  showActions: !isMaintenance,
+                  actionsFallbackHtml: `<span style="color:var(--text-muted); font-size:0.85rem;" title="${this.esc(this.t('dades.incMaintNaTip'))}">—</span>`
+                });
+              }).join(''),
+              scrollable: true
+            })}
           `}
         </div>
       ` : activeTab === 'investigation' ? `
@@ -5418,6 +5482,7 @@ class ObservatoriApp {
 
       ${this._renderEdgeCaseTable(data)}
     `;
+    this.initObservatoriTableScrolls();
   }
 
   /** "02/10 18:23" (Madrid) of an epoch-ms timestamp, '' when it is not one. */
@@ -5514,25 +5579,24 @@ class ObservatoriApp {
         </div>
         <div class="edge-kinds">${chips}</div>
         ${list.length === 0 ? `<p class="edge-cases-note">${this.esc(this.t('dades.ecEmpty'))}</p>` : `
-        <div class="observatori-table-wrapper">
-          ${this.renderAccessibleTable({
-            className: 'observatori-table edge-cases-table',
-            caption: this.t('dades.ecTitle'),
-            columns: [
-              this.t('dades.ecColCase'),
-              this.t('dades.colLine'),
-              this.t('dades.ecColBus'),
-              this.t('dades.ecColWhen'),
-              this.t('dades.ecColStops'),
-              this.t('dades.incColDelay'),
-              this.t('dades.ecColDetail'),
-              this.t('dades.ecColGps'),
-              this.t('dades.incColSignal'),
-              { label: this.t('dades.ecColAction'), srOnly: true }
-            ],
-            rowsHtml: rows
-          })}
-        </div>`}
+        ${this.renderAccessibleTable({
+          className: 'observatori-table edge-cases-table',
+          caption: this.t('dades.ecTitle'),
+          columns: [
+            this.t('dades.ecColCase'),
+            this.t('dades.colLine'),
+            this.t('dades.ecColBus'),
+            this.t('dades.ecColWhen'),
+            this.t('dades.ecColStops'),
+            this.t('dades.incColDelay'),
+            this.t('dades.ecColDetail'),
+            this.t('dades.ecColGps'),
+            this.t('dades.incColSignal'),
+            { label: this.t('dades.ecColAction'), srOnly: true }
+          ],
+          rowsHtml: rows,
+          scrollable: true
+        })}`}
       </section>`;
   }
 
@@ -5842,7 +5906,6 @@ class ObservatoriApp {
 
         <!-- Per Line Breakdown -->
         <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec2'))}</h3>
-        <div class="observatori-table-wrapper">
         ${this.renderAccessibleTable({
           className: 'monthly-report-table',
           caption: this.t('dades.mSec2'),
@@ -5856,13 +5919,12 @@ class ObservatoriApp {
             { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' },
             { label: this.t('dades.colMaxDelay'), style: 'text-align:right;' }
           ],
-          rowsHtml: linesRows
+          rowsHtml: linesRows,
+          scrollable: true
         })}
-        </div>
 
         <!-- Per Hour Breakdown -->
         <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec3'))}</h3>
-        <div class="observatori-table-wrapper">
         ${this.renderAccessibleTable({
           className: 'monthly-report-table',
           caption: this.t('dades.mSec3'),
@@ -5875,13 +5937,12 @@ class ObservatoriApp {
             { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
             { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
           ],
-          rowsHtml: hourlyRows
+          rowsHtml: hourlyRows,
+          scrollable: true
         })}
-        </div>
 
         <!-- Worst Stops (>= 50 visits) -->
         <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec4'))}</h3>
-        <div class="observatori-table-wrapper">
         ${this.renderAccessibleTable({
           className: 'monthly-report-table',
           caption: this.t('dades.mSec4'),
@@ -5895,9 +5956,9 @@ class ObservatoriApp {
             { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
             { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
           ],
-          rowsHtml: worstRows
+          rowsHtml: worstRows,
+          scrollable: true
         })}
-        </div>
 
         <!-- Methodology & Audit Invariants -->
         <div class="monthly-methodology-box">
@@ -5908,6 +5969,8 @@ class ObservatoriApp {
         </div>
       </div>
     `;
+
+    this.initObservatoriTableScrolls();
 
     // Bind controls
     document.getElementById('monthly-report-month-input')?.addEventListener('change', (e) => {

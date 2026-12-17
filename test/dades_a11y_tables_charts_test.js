@@ -444,4 +444,206 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ok('operator comparison table uses native .dades-op-jump-btn via renderCellButton() with --focus-ring');
 }
 
+// 11. Scrollable table wrapper helper, runtime coverage, source-wide structural audit, and :focus-visible CSS
+{
+  const { ObservatoriApp } = loadObservatori();
+  const app = Object.create(ObservatoriApp.prototype);
+
+  // 11a. renderScrollableTableWrapper unit tests
+  const explicit = app.renderScrollableTableWrapper({
+    label: 'Lines <Delay> "Table"',
+    className: 'observatori-table-wrapper stop-heatmap-wrapper',
+    style: 'max-height: 48vh; overflow:auto;',
+    content: '<table><caption>Ignored</caption></table>'
+  });
+  assert.ok(
+    explicit.startsWith('<div class="observatori-table-wrapper stop-heatmap-wrapper" tabindex="0" role="region" aria-label="Lines &lt;Delay&gt; &quot;Table&quot;" style="max-height: 48vh; overflow:auto;">'),
+    'renderScrollableTableWrapper emits tabindex="0", role="region", escaped aria-label, className, and optional style'
+  );
+
+  const fromCaption = app.renderScrollableTableWrapper({
+    content: '<table class="observatori-table"><caption class="sr-only">Derived &amp; Escaped</caption></table>'
+  });
+  assert.ok(
+    fromCaption.startsWith('<div class="observatori-table-wrapper" tabindex="0" role="region" aria-label="Derived &amp; Escaped">'),
+    'renderScrollableTableWrapper derives aria-label from <caption> when label is omitted'
+  );
+
+  assert.throws(
+    () => app.renderScrollableTableWrapper({ content: '<table><tbody></tbody></table>' }),
+    /label|caption/i,
+    'renderScrollableTableWrapper rejects empty label without a <caption>'
+  );
+
+  // 11b. renderAccessibleTable({ scrollable: true }) delegates to focusable region wrapper using caption
+  const wrapped = app.renderAccessibleTable({
+    caption: 'Monthly Punctuality',
+    columns: ['Line', 'Delay'],
+    rowsHtml: '<tr><td>L1</td><td>+1 min</td></tr>',
+    scrollable: true
+  });
+  assert.ok(
+    wrapped.startsWith('<div class="observatori-table-wrapper" tabindex="0" role="region" aria-label="Monthly Punctuality"><table class="observatori-table">'),
+    'renderAccessibleTable({ scrollable: true }) wraps table with focusable region named by caption'
+  );
+
+  const drilldownWrapped = app.renderAccessibleTable({
+    className: 'drilldown-samples-table',
+    caption: 'Forensic Panel',
+    columns: ['Pas'],
+    rowsHtml: '',
+    scrollable: true,
+    wrapperClass: 'drilldown-table-scroll'
+  });
+  assert.ok(
+    drilldownWrapped.startsWith('<div class="drilldown-table-scroll" tabindex="0" role="region" aria-label="Forensic Panel"><table class="drilldown-samples-table">'),
+    'renderAccessibleTable({ scrollable: true, wrapperClass: "drilldown-table-scroll" }) wraps forensic table'
+  );
+
+  // 11c. Runtime verification across rendered Observatory views & modals
+  const assertAllWrappersFocusable = (html, contextName, expectedMinCount = 1) => {
+    const wrappers = [...html.matchAll(/<div\b([^>]*\bclass="[^"]*\b(?:observatori-table-wrapper|drilldown-table-scroll)\b[^"]*"[^>]*)>/gi)];
+    assert.ok(wrappers.length >= expectedMinCount, `${contextName} renders at least ${expectedMinCount} scrollable wrapper(s), found ${wrappers.length}`);
+    for (const [, attrs] of wrappers) {
+      assert.match(attrs, /\btabindex="0"/, `${contextName} wrapper must have tabindex="0": <div${attrs}>`);
+      assert.match(attrs, /\brole="region"/, `${contextName} wrapper must have role="region": <div${attrs}>`);
+      const ariaMatch = attrs.match(/\baria-label="([^"]+)"/);
+      assert.ok(ariaMatch && ariaMatch[1].trim().length > 0, `${contextName} wrapper must have non-empty aria-label: <div${attrs}>`);
+    }
+  };
+
+  const chartHtml = app.renderHourlyCongestionChart([
+    { hour: '08', timeWindow: '08:00-08:59', avgDelay: 3.8, latePercentage: 42, sampleCount: 120 }
+  ], 3.8, 'ca-ES');
+  assertAllWrappersFocusable(chartHtml, 'renderHourlyCongestionChart', 1);
+
+  const movHtml = app.renderMoventisLinesTableHtml({
+    lines: [{ code: 'e11.1', lineRef: 'e11.1', routes: [{ dest: 'Barcelona', stops: 12 }], vehicles: [{}] }]
+  });
+  assertAllWrappersFocusable(movHtml, 'renderMoventisLinesTableHtml', 1);
+
+  const sampleStops = [{
+    stopName: 'Pl. Tereses',
+    lineCode: 'L1',
+    agencyId: 'mataro',
+    arrivalCount: 25,
+    avgDelay: 4.2,
+    maxDelay: 9,
+    hourly: Array.from({ length: 24 }, (_, h) => ({
+      hour: String(h).padStart(2, '0'),
+      sampleCount: h === 8 ? 10 : 0,
+      avgDelay: h === 8 ? 4.2 : null,
+      maxDelay: h === 8 ? 9 : null,
+      severeLatePct: h === 8 ? 20 : null
+    }))
+  }];
+  assertAllWrappersFocusable(app.renderStopHeatmap(sampleStops), 'renderStopHeatmap', 1);
+
+  // Verify initObservatoriTableScrolls is called after rendering modals, incidents, and monthly report
+  const modalContent = { innerHTML: '' };
+  const backdrop = { style: {}, classList: { add() {} } };
+  const closeBtn = { focus() {} };
+  const incContainer = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+  const monContainer = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+  const ddPanel = { style: {}, scrollIntoView() {} };
+  const ddContent = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+  const ddSummary = { innerHTML: '' };
+  const { ObservatoriApp: WiredApp } = loadObservatori({
+    document: {
+      activeElement: null,
+      body: { dataset: {}, style: {} },
+      getElementById: id => ({
+        'stop-drilldown-modal-backdrop': backdrop,
+        'stop-drilldown-modal-content': modalContent,
+        'stop-drilldown-close-btn': closeBtn,
+        'journalism-incidents-container': incContainer,
+        'journalism-monthly-container': monContainer,
+        'incident-drilldown-panel': ddPanel,
+        'drilldown-content': ddContent,
+        'drilldown-summary': ddSummary
+      }[id] || null),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    }
+  });
+  const wired = Object.create(WiredApp.prototype);
+  let scrollInitCalls = 0;
+  wired.initObservatoriTableScrolls = () => { scrollInitCalls++; };
+  wired.availableLines = [];
+  wired._heatmapStops = sampleStops;
+
+  wired.openStopHourlyDrilldown(0, 8);
+  assertAllWrappersFocusable(modalContent.innerHTML, 'openStopHourlyDrilldown', 1);
+  assert.equal(scrollInitCalls, 1, 'openStopHourlyDrilldown invokes initObservatoriTableScrolls');
+
+  wired.openHourSummaryDrilldown(8);
+  assertAllWrappersFocusable(modalContent.innerHTML, 'openHourSummaryDrilldown', 1);
+  assert.equal(scrollInitCalls, 2, 'openHourSummaryDrilldown invokes initObservatoriTableScrolls');
+
+  wired._renderIncidentDrilldown({
+    stopName: 'Pl. Tereses',
+    episode: {
+      distinctVehicles: ['2672'],
+      run: {
+        summary: { pattern: 'sustained', minDelay: 10, maxDelay: 14, stopCount: 1, fromTime: '08:10:00', toTime: '08:10:00' },
+        trips: [{ isClickedTrip: true, startIndex: 0, direction: 0 }],
+        stops: [{ stopName: 'Pl. Tereses', time: '08:10:00', lastTime: '08:10:00', delayMins: 14, isClicked: true, source: 'gps' }]
+      }
+    }
+  }, 'L1', 'Pl. Tereses', false);
+  assertAllWrappersFocusable(ddContent.innerHTML, '_renderIncidentDrilldown', 1);
+  assert.equal(scrollInitCalls, 3, '_renderIncidentDrilldown invokes initObservatoriTableScrolls');
+
+  const sampleInc = {
+    lineCode: 'L1', stopName: 'Pl. Tereses', delayMins: 28,
+    timestamp: Date.parse('2026-10-01T08:15:00Z'), vehicleId: '2672', isRealTime: true, anomalyType: 'trip_relink'
+  };
+  wired.renderDelayIncidentsView({
+    summary: { maxDelayMins: 28, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+    topIncidents: [{ ...sampleInc, delayMins: 14 }],
+    investigationIncidents: [sampleInc],
+    telemetryAnomalies: [sampleInc],
+    incidentTrips: [],
+    edgeCases: [{
+      kind: 'relink', lineCode: 'L2', vehicleId: '2679',
+      fromTs: Date.parse('2026-10-01T08:00:00Z'), toTs: Date.parse('2026-10-01T08:05:00Z'),
+      fromStop: 'Stop A', toStop: 'Stop B', delayBefore: 20, delayAfter: 0,
+      gpsPoints: 3, signal: 'kept', stop: 'Stop A', at: Date.parse('2026-10-01T08:00:00Z')
+    }]
+  }, 'all', 168, 'top');
+  assertAllWrappersFocusable(incContainer.innerHTML, 'renderDelayIncidentsView', 4);
+  assert.equal(scrollInitCalls, 4, 'renderDelayIncidentsView invokes initObservatoriTableScrolls');
+
+  wired.renderMonthlyReport({
+    month: '2026-10',
+    generationTimestamp: Date.parse('2026-10-31T12:00:00Z'),
+    summary: { totalVisits: 1000, onTimePct: 80, earlyPct: 5, latePct: 10, severeLatePct: 5, avgDelayMins: 1.2 },
+    dataCoverage: { coveragePct: 99, activeFeedHours: 700, scheduledServiceHours: 708 },
+    linesPunctuality: [{ lineCode: 'L1', visitCount: 200, onTimePct: 82, earlyPct: 4, latePct: 10, severeLatePct: 4, avgDelayMins: 1.1, maxDelayMins: 12 }],
+    hourlyPunctuality: [{ hourLabel: '08:00', visitCount: 150, onTimePct: 75, earlyPct: 3, latePct: 15, severeLatePct: 7, avgDelayMins: 2.1 }],
+    worstStops: [{ stopName: 'Pl. Tereses', lines: ['L1'], visitCount: 80, onTimePct: 65, latePct: 25, severeLatePct: 10, avgDelayMins: 3.4 }],
+    methodology: 'Test methodology'
+  });
+  assertAllWrappersFocusable(monContainer.innerHTML, 'renderMonthlyReport', 3);
+  assert.equal(scrollInitCalls, 5, 'renderMonthlyReport invokes initObservatoriTableScrolls');
+
+  // 11d. Source-wide structural audit: zero raw <div class="observatori-table-wrapper|drilldown-table-scroll"> literals in observatori.js
+  const rawWrapperRe = /<div\b[^>]*\bclass\s*=\s*["'][^"']*\b(?:observatori-table-wrapper|drilldown-table-scroll)\b/gi;
+  const rawWrapperMatches = obsSrc.match(rawWrapperRe) || [];
+  assert.equal(rawWrapperMatches.length, 0, `expected 0 raw scrollable wrapper <div> literals in observatori.js, found ${rawWrapperMatches.length}`);
+
+  const wrapperHelperCalls = (obsSrc.match(/this\.renderScrollableTableWrapper\(/g) || []).length;
+  const scrollableTableCalls = (obsSrc.match(/\bscrollable:\s*true\b/g) || []).length;
+  assert.ok(wrapperHelperCalls >= 10, `expected >= 10 renderScrollableTableWrapper calls (9 custom + 1 in renderAccessibleTable), found ${wrapperHelperCalls}`);
+  assert.ok(scrollableTableCalls >= 8, `expected >= 8 renderAccessibleTable({ scrollable: true }) calls, found ${scrollableTableCalls}`);
+
+  // 11e. CSS guard: .observatori-table-wrapper:focus-visible and .drilldown-table-scroll:focus-visible use --focus-ring
+  assert.match(
+    css,
+    /\.observatori-table-wrapper:focus-visible\s*,\s*\.drilldown-table-scroll:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)\s*;[^}]*outline-offset:\s*2px\s*;/s,
+    'dades.css defines :focus-visible with 2px solid var(--focus-ring) and outline-offset: 2px for .observatori-table-wrapper and .drilldown-table-scroll'
+  );
+  ok('all 17 scrollable table wrappers use shared focusable region helper, invoke initObservatoriTableScrolls, and define :focus-visible --focus-ring');
+}
+
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');

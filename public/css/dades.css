@@ -615,6 +615,12 @@
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
+.observatori-table-wrapper:focus-visible,
+.drilldown-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* Custom sleek scrollbar for tables (both X and Y) */
 .observatori-table-wrapper::-webkit-scrollbar {
   width: 6px;
