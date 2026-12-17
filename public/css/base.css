@@ -11037,8 +11037,19 @@ button.trip-summary-content:focus-visible,
 
 .landing-map-window,
 .landing-sheet-handle,
-.landing-sheet-expand-map-btn {
+.landing-sheet-expand-map-btn,
+.network-map-fleet-compact,
+.network-map-fleet-chevron {
   display: none;
+}
+
+.network-map-fleet-pill {
+  display: contents;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
 }
 
 @media (min-width: 960px) {
@@ -11307,6 +11318,11 @@ button.trip-summary-content:focus-visible,
    =================================================================== */
 
 @media (max-width: 959px) {
+  /* Hide duplicate header search bar on mobile landing view (hero card has it) */
+  body.is-landing-view .app-header .global-search-container {
+    display: none;
+  }
+
   body.is-landing-view .app-main {
     position: relative;
     padding-top: 0;
@@ -11324,6 +11340,7 @@ button.trip-summary-content:focus-visible,
   body.is-landing-view #landing-network-map-section {
     position: relative;
     margin: 0;
+    padding-top: 0.45rem;
     pointer-events: none;
     animation: none;
   }
@@ -11372,7 +11389,8 @@ button.trip-summary-content:focus-visible,
   }
 
   body.is-landing-view .landing-hero-bus,
-  body.is-landing-view .landing-hero-subtitle {
+  body.is-landing-view .landing-hero-subtitle,
+  body.is-landing-view .landing-hero-badge {
     display: none;
   }
 
@@ -11387,12 +11405,6 @@ button.trip-summary-content:focus-visible,
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border: 0;
-  }
-
-  body.is-landing-view .landing-hero-badge {
-    margin-bottom: 0.4rem;
-    padding: 0.22rem 0.6rem;
-    font-size: 0.7rem;
   }
 
   body.is-landing-view .landing-hero-search-wrapper {
@@ -11430,9 +11442,10 @@ button.trip-summary-content:focus-visible,
     flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.35rem;
-    margin: 0.45rem 0 0;
-    padding: 0 46px 0 0;
+    gap: 0.4rem;
+    min-height: 34px;
+    margin: 0;
+    padding: 0 42px 0 0;
     pointer-events: none;
   }
 
@@ -11441,14 +11454,96 @@ button.trip-summary-content:focus-visible,
     display: none;
   }
 
-  body.is-landing-view .landing-network-map-section .network-map-header-left,
-  body.is-landing-view .landing-network-map-section .network-map-header-tools {
+  body.is-landing-view .landing-network-map-section .network-map-header-left {
+    flex: 0 1 auto;
+    min-width: 0;
     width: auto;
     pointer-events: auto;
   }
 
-  body.is-landing-view .landing-network-map-section .landing-group-badge,
+  body.is-landing-view .landing-network-map-section .network-map-header-tools {
+    flex: 0 0 auto;
+    width: auto;
+    pointer-events: auto;
+  }
+
+  /* Compact expandable fleet pill on mobile (shows "810 buses ▾", tap to expand full breakdown) */
+  body.is-landing-view .network-map-fleet-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 34px;
+    max-width: 100%;
+    padding: 0.28rem 0.7rem;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius-full);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 150ms var(--ease-out), background 150ms var(--ease-out);
+  }
+
+  body.is-landing-view .network-map-fleet-pill:hover,
+  body.is-landing-view .network-map-fleet-pill:focus-visible {
+    border-color: var(--c10-primary);
+  }
+
+  body.is-landing-view .network-map-fleet-pill .landing-group-badge {
+    display: none;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: none;
+    box-shadow: none;
+    font-size: 0.74rem;
+    line-height: 1.3;
+    white-space: normal;
+  }
+
+  body.is-landing-view .network-map-fleet-pill .network-map-fleet-compact {
+    display: inline;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  body.is-landing-view .network-map-fleet-pill .network-map-fleet-chevron {
+    display: inline-block;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    transition: transform 150ms var(--ease-out);
+  }
+
+  body.is-landing-view .network-map-fleet-pill.is-expanded {
+    border-radius: var(--radius-lg);
+    padding: 0.38rem 0.75rem;
+  }
+
+  body.is-landing-view .network-map-fleet-pill.is-expanded .landing-group-badge {
+    display: inline;
+  }
+
+  body.is-landing-view .network-map-fleet-pill.is-expanded .network-map-fleet-compact {
+    display: none;
+  }
+
+  body.is-landing-view .network-map-fleet-pill.is-expanded .network-map-fleet-chevron {
+    transform: rotate(180deg);
+  }
+
   body.is-landing-view .landing-network-map-section .network-map-filter-btn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 0.75rem;
+    font-size: 0.78rem;
     background: var(--bg-surface-glass);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -11457,14 +11552,23 @@ button.trip-summary-content:focus-visible,
     border-radius: var(--radius-full);
   }
 
-  /* Fullscreen / Explore toggle aligned on the right edge of the HUD row */
+  /* Fullscreen / Explore toggle aligned pixel-perfectly on the right edge of the HUD row */
   body.is-landing-view .network-map-fullscreen-btn {
     position: absolute;
-    top: 0;
+    top: 0.45rem;
     right: 0;
     bottom: auto;
     left: auto;
     z-index: 520;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     pointer-events: auto;
     background: var(--bg-surface-glass);
     backdrop-filter: blur(14px);
@@ -11474,6 +11578,10 @@ button.trip-summary-content:focus-visible,
   }
 
   /* Hide map HUD row while scrolled/collapsed so hero and sheet sit cleanly together */
+  body.is-landing-view.is-map-collapsed #landing-network-map-section {
+    padding-top: 0;
+  }
+
   body.is-landing-view.is-map-collapsed .landing-network-map-section .landing-group-header,
   body.is-landing-view.is-map-collapsed .network-map-fullscreen-btn {
     display: none;
@@ -11636,7 +11744,7 @@ button.trip-summary-content:focus-visible,
     position: fixed;
     top: calc(var(--header-height) + 10px);
     left: 10px;
-    right: 56px;
+    right: 52px;
     margin: 0;
     padding: 0;
   }

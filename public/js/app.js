@@ -7597,6 +7597,15 @@ class TransitApp {
         }
       });
     }
+
+    const fleetPill = document.getElementById('network-map-fleet-pill');
+    if (fleetPill && !fleetPill.dataset.ready) {
+      fleetPill.dataset.ready = '1';
+      fleetPill.addEventListener('click', () => {
+        const expanded = fleetPill.classList.toggle('is-expanded');
+        fleetPill.setAttribute('aria-expanded', String(expanded));
+      });
+    }
   }
 
   /**
@@ -7815,13 +7824,21 @@ class TransitApp {
     const trainText = trains.total > 0
       ? ` · ${t(trains.total === 1 ? 'netMap.trainOne' : 'netMap.trainMany', { n: trains.total })}${trains.inView ? t('netMap.inView') : ''}${trains.stale > 0 ? t('netMap.staleCount', { n: trains.stale }) : ''}`
       : '';
+    const compact = document.getElementById('network-map-fleet-compact');
     if (total === 0) {
-      badge.textContent = `${scope}${t('netMap.noBusesNow')}${trainText}`;
+      const full = `${scope}${t('netMap.noBusesNow')}${trainText}`;
+      badge.textContent = full;
+      if (compact) compact.textContent = `${scope}${t('netMap.noBusesNow')}`;
       return;
     }
-    badge.textContent = scope + (estimated > 0
+    const busText = estimated > 0
       ? t('netMap.busesSplit', { total, live, estimated })
-      : t('netMap.busesLive', { total, live })) + trainText;
+      : t('netMap.busesLive', { total, live });
+    badge.textContent = scope + busText + trainText;
+    if (compact) {
+      const shortBus = String(busText).split(/\s*[·•]\s*/)[0].trim();
+      compact.textContent = scope + shortBus;
+    }
   }
 
   readNetworkMapFilter() {
