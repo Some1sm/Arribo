@@ -63,28 +63,31 @@
 .planner-time-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  background: var(--bg-surface);
-  padding: 2px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
+  gap: 8px;
 }
 
 .plan-time-tab {
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  padding: 3px 9px;
-  font-size: 0.74rem;
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--btn-secondary-border);
+  border-radius: var(--btn-radius-sm, 8px);
+  padding: 5px 11px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: var(--btn-transition);
+}
+
+.plan-time-tab:hover {
+  background: var(--btn-secondary-bg-hover);
+  border-color: var(--btn-secondary-border-hover);
+  color: var(--text-primary);
 }
 
 .plan-time-tab.active {
-  background: var(--chip-tonal-bg);
-  color: var(--chip-tonal-fg);
+  background: var(--brand-tint);
+  border-color: var(--brand);
+  color: var(--brand);
   font-weight: 700;
 }
 

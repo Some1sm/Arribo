@@ -20,8 +20,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="/css/base.css?v=9.4.225">
-  <link rel="stylesheet" href="/css/plan.css?v=9.4.225">
+  <link rel="stylesheet" href="/css/base.css?v=9.4.226">
+  <link rel="stylesheet" href="/css/plan.css?v=9.4.226">
 </head>
 <body class="planner-page-body">
   <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
@@ -40,7 +40,6 @@
           </svg>
         </div>
         <span>Arribo!</span>
-        <span class="brand-badge-pill" id="header-city-pill" data-i18n="plan.headerPill">Rutes</span>
       </a>
 
       <div class="header-actions">
@@ -170,7 +169,7 @@
                 <span data-i18n="plan.originLabel">ORIGEN:</span>
               </label>
               <div class="planner-input-wrapper">
-                <input type="text" id="page-planner-origin" class="planner-input" placeholder="Parada, estació o adreça (ex: Mataró, Sants)" data-i18n-placeholder="plan.originPlaceholder" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="page-planner-origin-dropdown">
+                <input type="text" id="page-planner-origin" class="planner-input" placeholder="Adreça o parada" data-i18n-placeholder="plan.originPlaceholder" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="page-planner-origin-dropdown">
                 <button type="button" class="btn-planner-geo btn-planner-gps" id="btn-page-planner-gps" title="Utilitzar la meva ubicació actual" data-i18n-title="plan.gpsTitle">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
                   <span>GPS</span>
@@ -197,7 +196,7 @@
                 <span data-i18n="plan.destLabel">DESTINACIÓ:</span>
               </label>
               <div class="planner-input-wrapper">
-                <input type="text" id="page-planner-dest" class="planner-input" placeholder="Parada, estació o adreça (ex: Pl. Catalunya)" data-i18n-placeholder="plan.destPlaceholder" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="page-planner-dest-dropdown">
+                <input type="text" id="page-planner-dest" class="planner-input" placeholder="Adreça o parada" data-i18n-placeholder="plan.destPlaceholder" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="page-planner-dest-dropdown">
                 <button type="button" class="btn-planner-map-pick" id="btn-page-planner-pick-dest" title="Triar destinació al mapa" data-i18n-title="plan.pickDestTitle" aria-label="Triar destinació al mapa" data-i18n-aria-label="plan.pickDestTitle" aria-pressed="false">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
                 </button>
@@ -242,37 +241,8 @@
               </button>
             </div>
 
-            <!-- Collapsible Secondary Options (Horari, Paràmetres a peu, Els teus trajectes, Presets) -->
+            <!-- Collapsible Secondary Options (Horari, Paràmetres a peu, Els teus trajectes) -->
             <div class="planner-secondary-options" id="planner-secondary-options">
-              <!-- Quick Presets (Catalonia-wide) -->
-              <div class="plan-presets">
-                <span style="font-size:0.7rem; color:var(--text-muted); font-weight:700;" data-i18n="plan.presetsLabel">DESTINACIONS:</span>
-                <button type="button" class="plan-preset-chip" data-stop="Barcelona-Sants">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="14" rx="2"/><path d="M4 11h16"/><circle cx="8" cy="14" r="1"/><circle cx="16" cy="14" r="1"/></svg>
-                  <span>Barcelona</span>
-                </button>
-                <button type="button" class="plan-preset-chip" data-stop="Girona">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                  <span>Girona</span>
-                </button>
-                <button type="button" class="plan-preset-chip" data-stop="Tarragona">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                  <span>Tarragona</span>
-                </button>
-                <button type="button" class="plan-preset-chip" data-stop="Lleida Pirineus">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                  <span>Lleida</span>
-                </button>
-                <button type="button" class="plan-preset-chip" data-stop="Vic">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                  <span>Vic</span>
-                </button>
-                <button type="button" class="plan-preset-chip" data-stop="Mataró">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                  <span>Mataró</span>
-                </button>
-              </div>
-
               <!-- Departure Time Switcher -->
               <div class="planner-time-container">
                 <div class="planner-time-toggle-row">
@@ -403,32 +373,32 @@
   </div>
 
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script defer src="/js/shared/formatters.js?v=9.4.225"></script>
-  <script defer src="/js/shared/fetchCache.js?v=9.4.225"></script>
-  <script defer src="/js/shared/theme.js?v=9.4.225"></script>
-  <script defer src="/js/shared/clipboard.js?v=9.4.225"></script>
-  <script defer src="/js/shared/statusViews.js?v=9.4.225"></script>
-  <script defer src="/js/shared/a11y.js?v=9.4.225"></script>
-  <script defer src="/js/shared/combobox.js?v=9.4.225"></script>
-  <script defer src="/js/shared/utils.js?v=9.4.225"></script>
-  <script defer src="/js/i18n/ca.js?v=9.4.225"></script>
-  <script defer src="/js/i18n/i18n.js?v=9.4.225"></script>
-  <script defer src="/js/shared/storage.js?v=9.4.225"></script>
-  <script defer src="/js/shared/pwa.js?v=9.4.225"></script>
-  <script defer src="/js/shared/requests.js?v=9.4.225"></script>
-  <script defer src="/js/features/stops/stopFeatures.js?v=9.4.225"></script>
-  <script defer src="/js/features/journeys/journeys.js?v=9.4.225"></script>
-  <script defer src="/js/features/journeys/journeyControls.js?v=9.4.225"></script>
-  <script defer src="/js/features/map/map-helpers.js?v=9.4.225"></script>
-  <script defer src="/js/features/map/map-core.js?v=9.4.225"></script>
-  <script defer src="/js/features/map/map-stops.js?v=9.4.225"></script>
-  <script defer src="/js/features/map/map-vehicles.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-core.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-bindings.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-form.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-results.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-polling.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-guide.js?v=9.4.225"></script>
-  <script defer src="/js/screens/planner/planner-boot.js?v=9.4.225"></script>
+  <script defer src="/js/shared/formatters.js?v=9.4.226"></script>
+  <script defer src="/js/shared/fetchCache.js?v=9.4.226"></script>
+  <script defer src="/js/shared/theme.js?v=9.4.226"></script>
+  <script defer src="/js/shared/clipboard.js?v=9.4.226"></script>
+  <script defer src="/js/shared/statusViews.js?v=9.4.226"></script>
+  <script defer src="/js/shared/a11y.js?v=9.4.226"></script>
+  <script defer src="/js/shared/combobox.js?v=9.4.226"></script>
+  <script defer src="/js/shared/utils.js?v=9.4.226"></script>
+  <script defer src="/js/i18n/ca.js?v=9.4.226"></script>
+  <script defer src="/js/i18n/i18n.js?v=9.4.226"></script>
+  <script defer src="/js/shared/storage.js?v=9.4.226"></script>
+  <script defer src="/js/shared/pwa.js?v=9.4.226"></script>
+  <script defer src="/js/shared/requests.js?v=9.4.226"></script>
+  <script defer src="/js/features/stops/stopFeatures.js?v=9.4.226"></script>
+  <script defer src="/js/features/journeys/journeys.js?v=9.4.226"></script>
+  <script defer src="/js/features/journeys/journeyControls.js?v=9.4.226"></script>
+  <script defer src="/js/features/map/map-helpers.js?v=9.4.226"></script>
+  <script defer src="/js/features/map/map-core.js?v=9.4.226"></script>
+  <script defer src="/js/features/map/map-stops.js?v=9.4.226"></script>
+  <script defer src="/js/features/map/map-vehicles.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-core.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-bindings.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-form.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-results.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-polling.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-guide.js?v=9.4.226"></script>
+  <script defer src="/js/screens/planner/planner-boot.js?v=9.4.226"></script>
 </body>
 </html>

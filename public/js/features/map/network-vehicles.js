@@ -43,6 +43,16 @@ function netT(key, vars, fallback) {
   return window.ArriboI18n ? window.ArriboI18n.t(key, vars) : fallback;
 }
 
+function localizeAttribution(raw) {
+  if (!raw) return '';
+  let s = String(raw);
+  const unofficial = netT('trainPopup.unofficialTag', null, 'font no oficial');
+  if (unofficial && unofficial !== 'font no oficial') {
+    s = s.replace(/font no oficial/gi, unofficial);
+  }
+  return s;
+}
+
 function formatAge(sec) {
   if (!Number.isFinite(sec)) return null;
   if (sec < 60) return netT('trainPopup.ageSec', { n: Math.round(sec) }, `fa ${Math.round(sec)} s`);
@@ -109,10 +119,10 @@ function buildTrainPopupHtml(t, op, lineRef) {
       Number.isFinite(t.unit.occupancyPercent) ? netT('trainPopup.unitOccupancy', { pct: t.unit.occupancyPercent }, `Ocupació segons FGC: ${t.unit.occupancyPercent}%`) : ''
     ].filter(Boolean).join(' · ');
     const unitTitle = t.unit.unofficial ? `${unitText} (${netT('trainPopup.unofficialTag', null, 'font no oficial')})` : unitText;
-    if (unitText) metaChips.push(`<span class="train-popup-meta-chip" title="${esc(unitTitle)}">${esc(unitText)}</span>`);
+    if (unitText) metaChips.push(`<span class="train-popup-meta-chip nerd-only" title="${esc(unitTitle)}">${esc(unitText)}</span>`);
   } else if (Array.isArray(t.usualSeries) && t.usualSeries.length) {
     const usualFull = netT('trainPopup.usualSeries', { list: t.usualSeries.join(', ') }, `Sèries habituals en aquesta línia: ${t.usualSeries.join(', ')}. No se sap quina unitat fa aquest tren.`);
-    metaChips.push(`<span class="train-popup-meta-chip" title="${esc(usualFull)}">🚆 ${esc(t.usualSeries.join(', '))}</span>`);
+    metaChips.push(`<span class="train-popup-meta-chip nerd-only" title="${esc(usualFull)}">🚆 ${esc(t.usualSeries.join(', '))}</span>`);
   }
   if (typeof t.wheelchairAccessible === 'boolean') {
     const wcFull = [
@@ -121,9 +131,9 @@ function buildTrainPopupHtml(t, op, lineRef) {
     ].filter(Boolean).join(' · ');
     metaChips.push(`<span class="train-popup-meta-chip" title="${esc(wcFull)}">${esc(t.wheelchairAccessible ? '♿ PMR' : '♿ No PMR')}</span>`);
   }
-  const footerParts = [op?.attribution, source].filter(Boolean);
+  const footerParts = [localizeAttribution(op?.attribution), source].filter(Boolean);
 
-  return `<div class="map-popup-card train-popup-card"${lineKey ? ` data-line="${esc(lineKey)}"` : ''}><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon is-train"${lineKey ? ` data-line="${esc(lineKey)}"` : ''}>${headerIcon}</div><div class="map-popup-title-text"><div class="map-popup-title">${t.lineCode ? `<span class="map-popup-line-pill" data-line="${esc(lineKey)}">${esc(t.lineCode)}</span>` : ''}<span class="map-popup-bus-id">${esc(modeLabel)}${t.label ? ` ${esc(t.label)}` : ''}</span></div><div class="map-popup-subtitle">${esc(name)}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badgeText)}</span></span></div></div>${t.stopName ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${esc(t.currentStatus === 'STOPPED_AT' ? netT('trainPopup.atStop', null, 'A') : netT('trainPopup.towards', null, 'Cap a'))} ${esc(t.stopName)}${t.platform ? ` · ${esc(netT('dep.platform', { n: t.platform }, `Via ${t.platform}`))}` : ''}</span></div></div>` : ''}<div class="map-popup-metrics-grid">${netPopupTile(esc, icClock, netT('trainPopup.tileStatus', null, 'Estat'), delayText, delayCls, delayNote)}${netPopupTile(esc, icPin, netT('trainPopup.tilePosition', null, 'Posició'), known ? age : '--')}</div>${t.delayDiscarded && delayNote ? `<div class="train-popup-note">${esc(delayNote)}</div>` : ''}${metaChips.length ? `<div class="train-popup-meta-row">${metaChips.join('')}</div>` : ''}${footerParts.length ? `<div class="map-popup-coords-footer"><span class="source-tag">${esc(footerParts.join(' · '))}</span></div>` : ''}${netPopupOpenLineBtn(esc, lineRef, t.lineCode)}</div>`;
+  return `<div class="map-popup-card train-popup-card"${lineKey ? ` data-line="${esc(lineKey)}"` : ''}><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon is-train"${lineKey ? ` data-line="${esc(lineKey)}"` : ''}>${headerIcon}</div><div class="map-popup-title-text"><div class="map-popup-title">${t.lineCode ? `<span class="map-popup-line-pill" data-line="${esc(lineKey)}">${esc(t.lineCode)}</span>` : ''}<span class="map-popup-bus-id">${esc(modeLabel)}${t.label ? ` ${esc(t.label)}` : ''}</span></div><div class="map-popup-subtitle">${esc(name)}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badgeText)}</span></span></div></div>${t.stopName ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${esc(t.currentStatus === 'STOPPED_AT' ? netT('trainPopup.atStop', null, 'A') : netT('trainPopup.towards', null, 'Cap a'))} ${esc(t.stopName)}${t.platform ? ` · ${esc(netT('dep.platform', { n: t.platform }, `Via ${t.platform}`))}` : ''}</span></div></div>` : ''}<div class="map-popup-metrics-grid">${netPopupTile(esc, icClock, netT('trainPopup.tileStatus', null, 'Estat'), delayText, delayCls, delayNote)}${netPopupTile(esc, icPin, netT('trainPopup.tilePosition', null, 'Posició'), known ? age : '--')}</div>${t.delayDiscarded && delayNote ? `<div class="train-popup-note">${esc(delayNote)}</div>` : ''}${metaChips.length ? `<div class="train-popup-meta-row">${metaChips.join('')}</div>` : ''}${footerParts.length ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(footerParts.join(' · '))}</span></div>` : ''}${netPopupOpenLineBtn(esc, lineRef, t.lineCode)}</div>`;
 }
 window.buildTrainPopupHtml = buildTrainPopupHtml;
 
@@ -146,8 +156,8 @@ function buildMoventisPopupHtml(b, feed) {
   const pillBg = (typeof b.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(b.color)) ? b.color : '#007a5a';
   const pillInk = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pillBg, b.textColor) : '#ffffff';
   const lineRef = b.lineRef || (b.agencyId && b.lineCode ? `${b.agencyId}:${b.lineCode}` : '');
-  const attribution = b.attribution || feed?.attribution || '';
-  return `<div class="map-popup-card moventis-popup-card"><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon">${CANONICAL_BUS_ICON_INNER_SVG}</div><div class="map-popup-title-text"><div class="map-popup-title"><span class="map-popup-line-pill" style="background: ${esc(pillBg)}; color: ${esc(pillInk)};">${esc(b.lineCode)}</span><span class="map-popup-bus-id">${esc(netT('movPopup.bus', null, 'Bus'))}</span></div><div class="map-popup-subtitle">${esc(b.lineName || b.agency || 'Moventis')}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badgeLabel)}</span></span></div></div>${b.stopName ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${esc(netT('trainPopup.towards', null, 'Cap a'))} ${esc(b.stopName)}</span></div></div>` : ''}<div class="map-popup-metrics-grid">${netPopupTile(esc, '', netT('movPopup.tileNext', null, 'Propera parada'), Number.isFinite(eta) ? mins(eta) : '--')}${netPopupTile(esc, '', netT('movPopup.tileDest', null, 'Destinació'), b.destination || '--')}${netPopupTile(esc, '', netT('trainPopup.tileOperator', null, 'Operador'), b.agency || 'Moventis')}${netPopupTile(esc, '', ageLabel, Number.isFinite(age) ? mins(age) : '--')}</div><div class="train-popup-note">${esc(noteText)}</div>${attribution ? `<div class="map-popup-coords-footer"><span class="source-tag">${esc(attribution)}</span></div>` : ''}${netPopupOpenLineBtn(esc, lineRef, b.lineCode)}</div>`;
+  const attribution = localizeAttribution(b.attribution || feed?.attribution || '');
+  return `<div class="map-popup-card moventis-popup-card"><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon">${CANONICAL_BUS_ICON_INNER_SVG}</div><div class="map-popup-title-text"><div class="map-popup-title"><span class="map-popup-line-pill" style="background: ${esc(pillBg)}; color: ${esc(pillInk)};">${esc(b.lineCode)}</span><span class="map-popup-bus-id">${esc(netT('movPopup.bus', null, 'Bus'))}</span></div><div class="map-popup-subtitle">${esc(b.lineName || b.agency || 'Moventis')}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badgeLabel)}</span></span></div></div>${b.stopName ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${esc(netT('trainPopup.towards', null, 'Cap a'))} ${esc(b.stopName)}</span></div></div>` : ''}<div class="map-popup-metrics-grid">${netPopupTile(esc, '', netT('movPopup.tileNext', null, 'Propera parada'), Number.isFinite(eta) ? mins(eta) : '--')}${netPopupTile(esc, '', netT('movPopup.tileDest', null, 'Destinació'), b.destination || '--')}${netPopupTile(esc, '', netT('trainPopup.tileOperator', null, 'Operador'), b.agency || 'Moventis')}${netPopupTile(esc, '', ageLabel, Number.isFinite(age) ? mins(age) : '--')}</div><div class="train-popup-note">${esc(noteText)}</div>${attribution ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(attribution)}</span></div>` : ''}${netPopupOpenLineBtn(esc, lineRef, b.lineCode)}</div>`;
 }
 
 (function () {

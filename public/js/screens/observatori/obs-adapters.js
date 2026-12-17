@@ -26,7 +26,7 @@
     // component (.hourly-chart-*), coloured by its own rule: up to 2 min,
     // up to its on-time bound, beyond. Heights are set after rendering
     // (data-bar-h), so no inline styles.
-    renderRailHourly(op, inner = false) {
+    renderRailHourly(op, inner = false, selectHtml = '') {
       const rows = (op.hourlyDelays || []).filter(h => h.visitCount > 0);
       if (!rows.length) return '';
       const byHour = new Map(rows.map(h => [Number(h.hour), h]));
@@ -63,7 +63,10 @@
       const legend = [['good', this.t('ops.hourBandGood')], ['mid', this.t('ops.hourBandMid', { max: on })], ['bad', this.t('ops.hourBandBad', { max: on })]]
         .map(([tone, text]) => `<div class="hourly-legend-item"><span class="hourly-legend-dot op-fill-${tone}" aria-hidden="true"></span><span>${this.esc(text)}</span></div>`).join('');
       const title = inner ? this.t('dades.hourlyTitle') : this.t('dades.hourlyTitleOp', { op: op.shortName || op.agency });
-      const body = `<div class="hourly-chart-header"><h3 class="hourly-chart-title"><span>${this.esc(title)}</span></h3><div class="hourly-chart-legend">${legend}</div></div>
+      const headerLeft = selectHtml
+        ? `<div class="dades-hourly-controls"><h3 class="hourly-chart-title"><span>${this.esc(title)}</span></h3>${selectHtml}</div>`
+        : `<h3 class="hourly-chart-title"><span>${this.esc(title)}</span></h3>`;
+      const body = `<div class="hourly-chart-header">${headerLeft}<div class="hourly-chart-legend">${legend}</div></div>
         <div class="hourly-chart-container op-chart" role="img" aria-label="${this.esc(title)}">${cols.join('')}</div>`;
       return inner ? body : `<div class="hourly-delays-section dades-rail-hourly">${body}</div>`;
     },

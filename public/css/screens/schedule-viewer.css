@@ -470,14 +470,17 @@
 .itin-stop-popup {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  min-width: 210px;
+  gap: 10px;
+  min-width: 240px;
+  padding: 13px 14px 14px;
+  box-sizing: border-box;
 }
 .itin-stop-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 8px;
+  padding-right: 28px;
 }
 .itin-stop-title-wrap {
   display: flex;
@@ -589,28 +592,37 @@
 .itin-stop-actions {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
   border-top: 1px solid var(--border-subtle);
-  padding-top: 0.45rem;
+  padding-top: 8px;
 }
 .itin-stop-btn {
   flex: 1 1 auto;
   text-align: center;
   text-decoration: none;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 700;
-  padding: 0.32rem 0.55rem;
-  border-radius: var(--radius-xs);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
+  padding: 7px 10px;
+  border-radius: var(--btn-radius-md, 10px);
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--btn-secondary-border);
+  color: var(--btn-secondary-color);
+  transition: var(--btn-transition);
 }
 .itin-stop-btn:hover {
-  border-color: var(--c10-primary);
-  color: var(--text-primary);
+  background: var(--btn-secondary-bg-hover);
+  border-color: var(--btn-secondary-border-hover);
+  color: var(--btn-secondary-color-hover);
 }
 .itin-stop-btn-primary {
-  color: var(--c10-primary);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+.itin-stop-btn-primary:hover {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
 }
 .btn-reorder-cards {
   display: inline-flex;

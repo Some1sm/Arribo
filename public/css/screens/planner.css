@@ -90,9 +90,9 @@
   box-sizing: border-box;
 }
 
-.planner-input:hover,
-.planner-input:focus,
-.planner-input:focus-visible {
+.planner-input-wrapper .planner-input:hover,
+.planner-input-wrapper .planner-input:focus,
+.planner-input-wrapper .planner-input:focus-visible {
   outline: none;
   border: none;
   box-shadow: none;

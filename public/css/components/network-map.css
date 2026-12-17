@@ -297,12 +297,13 @@ body.network-map-filter-open {
 }
 .network-map-filter-menu {
   position: fixed;
-  inset: 1.5rem;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   z-index: 2500;
-  width: auto;
-  max-width: 640px;
+  width: min(640px, calc(100vw - 2rem));
   max-height: calc(100dvh - 3rem);
-  margin: auto;
+  height: auto;
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
@@ -374,7 +375,7 @@ body.network-map-filter-open {
   border-color: var(--border-focus);
 }
 .network-map-filter-body {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   padding: 0.75rem 0.9rem;
   overflow-y: auto;

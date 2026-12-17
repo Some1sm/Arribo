@@ -230,8 +230,8 @@
                 ` : ''}
 
                 <span class="schematic-stop-meta">
-                  <span>#${this.esc(s.code || sId)}</span>
-                  ${s.zone ? `<span>• ${this.esc(s.zone)}</span>` : ''}
+                  <span class="nerd-only">#${this.esc(s.code || sId)}</span>
+                  ${s.zone ? `<span>${this.esc(s.zone)}</span>` : ''}
                 </span>
               </button>
 

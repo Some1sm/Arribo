@@ -312,7 +312,7 @@
           <span class="rail-train-sub">${esc(b.destination ? t('rail.dest', { name: b.destination }) : '')}${b.destination ? ' · ' : ''}${esc(t('rail.position', { age: ageText(b.ageSec) }))}${b.delaySource === 'timetable' ? esc(` · ${t('rail.delayTimetable')}`) : ''}</span>
         </div>
         ${chipFor(b)}
-      </div>`).join('')) + (lData?.railData?.attribution ? `<p class="rail-departures-note">${esc(lData.railData.attribution)}</p>` : '');
+      </div>`).join('')) + (lData?.railData?.attribution ? `<p class="rail-departures-note nerd-only">${esc(lData.railData.attribution)}</p>` : '');
 
     // The station the visitor picked: its next departures in this direction,
     // as the bus view shows the chosen stop's arrivals.

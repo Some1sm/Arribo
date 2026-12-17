@@ -606,6 +606,20 @@
   transform: scale(1.1);
 }
 
+.map-popup-status-badge.is-toggle {
+  cursor: pointer;
+  font-family: inherit;
+  transition: filter 150ms ease, transform 150ms ease;
+}
+
+.map-popup-status-badge.is-toggle:hover {
+  filter: brightness(1.12);
+}
+
+:root:not([data-nerd-mode="on"]) .train-popup-meta-row:not(:has(> :not(.nerd-only))) {
+  display: none;
+}
+
 /* Light Theme Overrides for Bus Popup */
 [data-theme="light"] .leaflet-popup-content-wrapper {
   background: rgba(255, 255, 255, 0.96) !important;
@@ -763,7 +777,7 @@
 }
 
 .map-popup-ghost-notice {
-  display: flex;
+  display: none;
   align-items: flex-start;
   gap: 8px;
   background: var(--status-estimated-tint);
@@ -773,6 +787,10 @@
   font-size: 0.72rem;
   line-height: 1.35;
   color: var(--status-estimated);
+}
+
+.map-popup-ghost-notice.is-open {
+  display: flex;
 }
 
 /* A live bus the GPS puts away from its line's route (detour, shortcut). */

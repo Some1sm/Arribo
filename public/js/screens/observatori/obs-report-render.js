@@ -384,8 +384,7 @@
           return `
           <div class="hourly-delays-section" style="margin-bottom:1.5rem;">
             ${(report.railOp || hourlyNetOp) ? `
-              ${hourlySelectHtml ? `<div class="dades-hourly-controls">${hourlySelectHtml}</div>` : ''}
-              ${this.renderRailHourly(report.railOp || hourlyNetOp, true)}
+              ${this.renderRailHourly(report.railOp || hourlyNetOp, true, hourlySelectHtml)}
             ` : `<div class="hourly-chart-header">
               <div class="dades-hourly-controls">
                 <h3 class="hourly-chart-title">

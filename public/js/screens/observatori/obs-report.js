@@ -410,14 +410,12 @@
         stopNoticeHtml = `
           <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(0,148,133,0.08); border:1px solid rgba(0,148,133,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
             <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
-              <span style="font-size:1.15rem; flex-shrink:0;">ℹ️</span>
               <div>
                 ${this.t('dades.stopsNoticeBottlenecks')}
                 <span style="color:var(--text-muted); margin-left:0.25rem;">${this.t('dades.stopsNoticePunctual', { n: matchingPunctualCount, scope: this.esc(lineNotice) })}</span>
               </div>
             </div>
             <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="all">
-              <span>🔓</span>
               <span>${this.esc(this.t('dades.stopsViewAllBtn', { n: matchingTotalCount }))}</span>
             </button>
           </div>
@@ -426,14 +424,12 @@
         stopNoticeHtml = `
           <div class="observatori-filter-notice" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; background:rgba(2,132,199,0.08); border:1px solid rgba(56,189,248,0.25); border-radius:10px; padding:0.65rem 0.95rem; margin-bottom:1rem; font-size:0.8rem;">
             <div style="display:flex; align-items:center; gap:0.55rem; color:var(--text-primary);">
-              <span style="font-size:1.15rem; flex-shrink:0;">📋</span>
               <div>
                 ${this.t('dades.stopsNoticeAll', { n: worstStops.length })}
                 <span style="color:var(--text-muted); margin-left:0.25rem;">${this.esc(this.t('dades.stopsNoticeAllCount', { n: matchingBottleneckCount }))}</span>
               </div>
             </div>
             <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="bottlenecks">
-              <span>⚠️</span>
               <span>${this.esc(this.t('dades.stopsOnlyBottlenecksBtn', { n: matchingBottleneckCount }))}</span>
             </button>
           </div>
