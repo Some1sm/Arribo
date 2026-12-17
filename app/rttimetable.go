@@ -743,9 +743,11 @@ func thinShapePoints(pts [][2]float64) [][2]float64 {
 }
 
 // hasColumn reports whether table contains column, caching successful probes
-// in t.cols. Only internal literal table names are accepted; query or scan
-// errors return false without caching so a transient/canceled call cannot
-// poison subsequent probes.
+// in t.cols. One PRAGMA table_info call records every column of the table
+// (plus a "table.*" marker), so probing several columns of the same table
+// costs a single SQLite query. Only internal literal table names are
+// accepted; query or scan errors return false without caching so a
+// transient/canceled call cannot poison subsequent probes.
 func (t *rtTimetable) hasColumn(ctx context.Context, table, column string) bool {
 	var pragma string
 	switch table {
@@ -757,10 +759,15 @@ func (t *rtTimetable) hasColumn(ctx context.Context, table, column string) bool 
 		return false
 	}
 	key := table + "." + column
+	inspected := table + ".*"
 	t.mu.Lock()
 	if v, ok := t.cols[key]; ok {
 		t.mu.Unlock()
 		return v
+	}
+	if t.cols[inspected] {
+		t.mu.Unlock()
+		return false
 	}
 	t.mu.Unlock()
 	rows, err := t.db.QueryContext(ctx, pragma)
@@ -768,7 +775,7 @@ func (t *rtTimetable) hasColumn(ctx context.Context, table, column string) bool 
 		return false
 	}
 	defer rows.Close()
-	has := false
+	var names []string
 	for rows.Next() {
 		var cid, notnull, pk int
 		var name, typ string
@@ -776,20 +783,32 @@ func (t *rtTimetable) hasColumn(ctx context.Context, table, column string) bool 
 		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
 			return false
 		}
-		if name == column {
-			has = true
-		}
+		names = append(names, name)
 	}
 	if err := rows.Err(); err != nil {
 		return false
 	}
+	has := false
 	t.mu.Lock()
 	if t.cols == nil {
 		t.cols = map[string]bool{}
 	}
-	t.cols[key] = has
+	for _, name := range names {
+		k := table + "." + name
+		if _, set := t.cols[k]; !set {
+			t.cols[k] = true
+		}
+		if name == column {
+			has = true
+		}
+	}
+	t.cols[inspected] = true
+	if _, set := t.cols[key]; !set {
+		t.cols[key] = has
+	}
+	v := t.cols[key]
 	t.mu.Unlock()
-	return has
+	return v
 }
 
 // hasPlatformCodes reports whether this timetable has stops.platform_code

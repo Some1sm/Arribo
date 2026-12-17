@@ -62,7 +62,11 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
+			// The Go-side service filter (populateExcludedTable) reads the
+			// window once to build temp.excluded_visits; that is not the
+			// report scan, which is the query applying the exclusion.
 			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
+				strings.Contains(u, "TEMP.EXCLUDED_VISITS") &&
 				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
 				scanQueries = append(scanQueries, q)
 			}
@@ -77,7 +81,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		assertNoMadridUDF(t, "journalismReport(stop_visits)", allQueries)
 		if len(scanQueries) != 1 {
-			t.Fatalf("expected 1 stop_visits scan query, got %d", len(scanQueries))
+			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
 		}
 		explainScan(t, h, scanQueries[0], float64(nowMs())-168*3600*1000)
 	})
@@ -119,7 +123,11 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
+			// The Go-side service filter (populateExcludedTable) reads the
+			// window once to build temp.excluded_visits; that is not the
+			// report scan, which is the query applying the exclusion.
 			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
+				strings.Contains(u, "TEMP.EXCLUDED_VISITS") &&
 				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
 				scanQueries = append(scanQueries, q)
 			}
@@ -134,7 +142,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		assertNoMadridUDF(t, "monthlyReport(stop_visits)", allQueries)
 		if len(scanQueries) != 1 {
-			t.Fatalf("expected 1 stop_visits scan query, got %d", len(scanQueries))
+			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
 		}
 		explainScan(t, h, scanQueries[0], mr.StartTs, mr.EndTs)
 	})
