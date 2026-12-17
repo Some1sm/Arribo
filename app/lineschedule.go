@@ -54,6 +54,80 @@ func nextWeekdayDate(now time.Time, target time.Weekday) time.Time {
 	return base.AddDate(0, 0, diff)
 }
 
+func isRegularWeekday(d time.Time) bool {
+	wd := d.Weekday()
+	return wd >= time.Monday && wd <= time.Friday
+}
+
+// candidateWeekdayDates returns up to 5 upcoming non-holiday weekdays
+// (covering Monday through Friday) in chronological order starting from today
+// when today is a non-holiday weekday, or the nearest upcoming non-holiday
+// weekday otherwise.
+func candidateWeekdayDates(now time.Time) []time.Time {
+	t := now.In(madrid)
+	base := time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, madrid)
+	out := make([]time.Time, 0, 5)
+	var seen [7]bool
+	for offset := 0; offset < 28 && len(out) < 5; offset++ {
+		d := base.AddDate(0, 0, offset)
+		wd := d.Weekday()
+		if !isRegularWeekday(d) || seen[wd] || isHoliday(d.UnixMilli()) {
+			continue
+		}
+		seen[wd] = true
+		out = append(out, d)
+	}
+	return out
+}
+
+// resolveWeekdayProbeDates orders candidate non-holiday weekdays chronologically.
+// When the feed is active and some upcoming weekdays fall past effectiveEndDate,
+// dates within the active feed window are probed first, followed by the most
+// recent matching non-holiday weekday within the active feed window for any
+// remaining weekday.
+func resolveWeekdayProbeDates(now time.Time, feedActive bool, effectiveEndDate string) []time.Time {
+	cands := candidateWeekdayDates(now)
+	if !feedActive || !isValidGtfsDate(effectiveEndDate) {
+		return cands
+	}
+	inWindow := make([]time.Time, 0, len(cands))
+	shifted := make([]time.Time, 0, len(cands))
+	for _, d := range cands {
+		if d.Format("20060102") <= effectiveEndDate {
+			inWindow = append(inWindow, d)
+			continue
+		}
+		found := false
+		for w := 1; w <= 6; w++ {
+			prev := d.AddDate(0, 0, -7*w)
+			if prev.Format("20060102") <= effectiveEndDate && !isHoliday(prev.UnixMilli()) {
+				shifted = append(shifted, prev)
+				found = true
+				break
+			}
+		}
+		if !found {
+			shifted = append(shifted, d)
+		}
+	}
+	return append(inWindow, shifted...)
+}
+
+// resolveWeekendProbeDate returns the next upcoming Saturday or Sunday, unless
+// the feed is active and that date falls past effectiveEndDate, in which case it
+// steps back to the most recent matching Saturday or Sunday within the active
+// feed window.
+func resolveWeekendProbeDate(now time.Time, target time.Weekday, feedActive bool, effectiveEndDate string) time.Time {
+	d := nextWeekdayDate(now, target)
+	if feedActive && isValidGtfsDate(effectiveEndDate) && d.Format("20060102") > effectiveEndDate {
+		prev := d.AddDate(0, 0, -7)
+		if prev.Format("20060102") <= effectiveEndDate {
+			return prev
+		}
+	}
+	return d
+}
+
 func formatScheduleDayObj(secs []int) *Obj {
 	if len(secs) == 0 {
 		return O("times", []any{}, "count", 0.0, "first", nil, "last", nil, "avgHeadwayMin", nil)
@@ -113,39 +187,35 @@ func formatScheduleTimesFromStrings(raw []string) *Obj {
 	return formatScheduleDayObj(secs)
 }
 
-// dayScheduleSecs queries all scheduled departure seconds (from service-day 00:00)
-// for (code, stopID, dir) on sampleDay. If the feed's calendar has expired
-// (0 rows with date range), it falls back to matching the weekday column alone.
-func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) ([]int, bool, error) {
-	date := sampleDay.Format("20060102")
-	col := gtfsWeekdayColumn[sampleDay.Weekday()]
-
-	runQuery := func(queryDate string, ignoreDateRange bool) ([]int, error) {
-		var activeCTE string
-		var args []any
-		if ignoreDateRange {
-			activeCTE = `WITH active(service_id) AS (
+// queryDayScheduleSecs runs the core SQLite departure query for (code, stopID, dir)
+// using either the strict active calendar on queryDate (Pass 1) or the weekday
+// bitmask alone ignoring date ranges (Pass 2).
+func (t *rtTimetable) queryDayScheduleSecs(ctx context.Context, code, stopID string, dir int, col, queryDate string, ignoreDateRange bool) ([]int, error) {
+	var activeCTE string
+	var args []any
+	if ignoreDateRange {
+		activeCTE = `WITH active(service_id) AS (
 			    SELECT service_id FROM calendar WHERE ` + col + ` = 1
 			  )`
-			args = []any{stopID, code}
-		} else {
-			activeCTE = `WITH active(service_id) AS (
+		args = []any{stopID, code}
+	} else {
+		activeCTE = `WITH active(service_id) AS (
 			    SELECT service_id FROM calendar WHERE start_date <= ?1 AND end_date >= ?1 AND ` + col + ` = 1
 			    UNION SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 1
 			    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 2
 			  )`
-			args = []any{queryDate, stopID, code}
-		}
-		pStop, pCode, pDir := "?2", "?3", "?4"
-		if ignoreDateRange {
-			pStop, pCode, pDir = "?1", "?2", "?3"
-		}
-		dirClause := ""
-		if dir >= 0 {
-			dirClause = " AND t.direction_id = " + pDir
-			args = append(args, dir)
-		}
-		q := activeCTE + `, here(stop_id) AS (
+		args = []any{queryDate, stopID, code}
+	}
+	pStop, pCode, pDir := "?2", "?3", "?4"
+	if ignoreDateRange {
+		pStop, pCode, pDir = "?1", "?2", "?3"
+	}
+	dirClause := ""
+	if dir >= 0 {
+		dirClause = " AND t.direction_id = " + pDir
+		args = append(args, dir)
+	}
+	q := activeCTE + `, here(stop_id) AS (
 		    SELECT stop_id FROM stops WHERE stop_id = ` + pStop + `
 		    UNION SELECT stop_id FROM stops WHERE parent_station = ` + pStop + `
 		    UNION SELECT s2.stop_id FROM stops s1 JOIN stops s2
@@ -162,50 +232,90 @@ func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, 
 		    AND COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL` + dirClause + `
 		    AND EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)
 		  ORDER BY 1`
-		rows, err := t.db.QueryContext(ctx, q, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var out []int
-		for rows.Next() {
-			var sec int
-			if err := rows.Scan(&sec); err == nil {
-				out = append(out, sec)
-			}
-		}
-		return out, rows.Err()
+	rows, err := t.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
 	}
+	defer rows.Close()
+	var out []int
+	for rows.Next() {
+		var sec int
+		if err := rows.Scan(&sec); err == nil {
+			out = append(out, sec)
+		}
+	}
+	return out, rows.Err()
+}
 
-	secs, err := runQuery(date, false)
+// dayScheduleSecsStrict runs Pass 1 only (strict active calendar + calendar_dates
+// on sampleDay) without invoking expired-calendar or past-date fallbacks.
+func (t *rtTimetable) dayScheduleSecsStrict(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) ([]int, error) {
+	date := sampleDay.Format("20060102")
+	col := gtfsWeekdayColumn[sampleDay.Weekday()]
+	return t.queryDayScheduleSecs(ctx, code, stopID, dir, col, date, false)
+}
+
+// dayScheduleSecsFallback runs horizon-gated fallbacks after strict active probing
+// yields no trips. When feedExpired is false (active feed), Pass 2 and past-date
+// Pass 3 are blocked so non-operating day types stay empty with calendarExpired=false,
+// while forward-looking Pass 3 remains available for active calendar_dates-only feeds
+// with single-day gaps (filtering out public holidays on regular weekdays).
+func (t *rtTimetable) dayScheduleSecsFallback(ctx context.Context, code, stopID string, dir int, sampleDay time.Time, feedExpired bool) ([]int, bool, error) {
+	date := sampleDay.Format("20060102")
+	col := gtfsWeekdayColumn[sampleDay.Weekday()]
+
+	if feedExpired {
+		// Pass 2: Fallback for expired static calendars (e.g. TMESA Terrassa NAP 1175).
+		fb, err := t.queryDayScheduleSecs(ctx, code, stopID, dir, col, date, true)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(fb) > 0 {
+			return fb, true, nil
+		}
+	}
+	// Pass 3: Fallback for calendar_dates-only feeds (e.g. Generalitat interurban
+	// or TMG Girona services whose calendar.days are all 0 and active dates live in
+	// calendar_dates with gaps). Filter out public holidays on regular weekdays so
+	// holiday-only exceptions never pollute weekday timetables, and only allow past
+	// dates when the agency feed horizon is expired.
+	skipHolidays := isRegularWeekday(sampleDay)
+	repDate, isPast := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, sampleDay, skipHolidays, feedExpired)
+	if repDate != "" && repDate != date {
+		fb2, err2 := t.queryDayScheduleSecs(ctx, code, stopID, dir, col, repDate, false)
+		if err2 == nil && len(fb2) > 0 {
+			return fb2, isPast || feedExpired, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// dayScheduleSecsForHorizon runs strict active probing followed by horizon-gated fallback.
+func (t *rtTimetable) dayScheduleSecsForHorizon(ctx context.Context, code, stopID string, dir int, sampleDay time.Time, feedExpired bool) ([]int, bool, error) {
+	secs, err := t.dayScheduleSecsStrict(ctx, code, stopID, dir, sampleDay)
 	if err != nil {
 		return nil, false, err
 	}
 	if len(secs) > 0 {
 		return secs, false, nil
 	}
-	// Pass 2: Fallback for expired static calendars (e.g. TMESA Terrassa NAP 1175).
-	fb, err := runQuery(date, true)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(fb) > 0 {
-		return fb, true, nil
-	}
-	// Pass 3: Fallback for calendar_dates-only feeds (e.g. Generalitat interurban
-	// services whose calendar.days are all 0 and active dates live in calendar_dates
-	// with gaps): find the nearest active date matching sampleDay.Weekday().
-	repDate, isPast := t.findNearestMatchingCalendarDate(ctx, code, stopID, dir, sampleDay)
-	if repDate != "" && repDate != date {
-		fb2, err2 := runQuery(repDate, false)
-		if err2 == nil && len(fb2) > 0 {
-			return fb2, isPast, nil
-		}
-	}
-	return nil, false, nil
+	return t.dayScheduleSecsFallback(ctx, code, stopID, dir, sampleDay, feedExpired)
+}
+
+// dayScheduleSecs queries all scheduled departure seconds (from service-day 00:00)
+// for (code, stopID, dir) on sampleDay, gating expired fallbacks on the cached
+// agency feed horizon.
+func (t *rtTimetable) dayScheduleSecs(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) ([]int, bool, error) {
+	h := t.feedHorizon(ctx)
+	_, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, sampleDay)
+	return t.dayScheduleSecsForHorizon(ctx, code, stopID, dir, sampleDay, status == "expired")
 }
 
 func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code, stopID string, dir int, sampleDay time.Time) (string, bool) {
+	return t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, sampleDay, false, true)
+}
+
+func (t *rtTimetable) findNearestMatchingCalendarDateOpts(ctx context.Context, code, stopID string, dir int, sampleDay time.Time, skipHolidays, allowPast bool) (string, bool) {
 	wantWD := sampleDay.Weekday()
 	wantStr := sampleDay.Format("20060102")
 	notLastCond := `EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)`
@@ -256,11 +366,17 @@ func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code,
 		if err != nil || parsed.Weekday() != wantWD {
 			continue
 		}
+		if skipHolidays {
+			noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 12, 0, 0, 0, madrid)
+			if isHoliday(noon.UnixMilli()) {
+				continue
+			}
+		}
 		if d >= wantStr {
 			if bestFuture == "" {
 				bestFuture = d
 			}
-		} else {
+		} else if allowPast {
 			bestPast = d
 		}
 	}
@@ -690,19 +806,24 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		return nil
 	}
 
-	weekdayDates := []time.Time{
-		nextWeekdayDate(now, time.Wednesday),
-		nextWeekdayDate(now, time.Monday),
-		nextWeekdayDate(now, time.Tuesday),
-		nextWeekdayDate(now, time.Thursday),
-		nextWeekdayDate(now, time.Friday),
-	}
-	sat := nextWeekdayDate(now, time.Saturday)
-	sun := nextWeekdayDate(now, time.Sunday)
+	horizon := tt.feedHorizon(ctx)
+	_, horizonStatus := classifyGtfsFeedHorizon(horizon.EffectiveEndDate, now)
+	feedExpired := horizonStatus == "expired"
+	feedActive := horizonStatus == "ok" || horizonStatus == "expiring_soon"
+
+	weekdayDates := resolveWeekdayProbeDates(now, feedActive, horizon.EffectiveEndDate)
+	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, horizon.EffectiveEndDate)
+	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, horizon.EffectiveEndDate)
 
 	weekdayScheduleSecs := func(stopID string, dirParam int) ([]int, bool) {
 		for _, day := range weekdayDates {
-			secs, exp, serr := tt.dayScheduleSecs(ctx, queryCode, stopID, dirParam, day)
+			secs, serr := tt.dayScheduleSecsStrict(ctx, queryCode, stopID, dirParam, day)
+			if serr == nil && len(secs) > 0 {
+				return secs, false
+			}
+		}
+		for _, day := range weekdayDates {
+			secs, exp, serr := tt.dayScheduleSecsFallback(ctx, queryCode, stopID, dirParam, day, feedExpired)
 			if serr == nil && len(secs) > 0 {
 				return secs, exp
 			}
@@ -743,8 +864,8 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 				exp1 = midExp
 			}
 		}
-		satSecs, exp2, _ := tt.dayScheduleSecs(ctx, queryCode, targetStop.ID, dirParam, sat)
-		sunSecs, exp3, _ := tt.dayScheduleSecs(ctx, queryCode, targetStop.ID, dirParam, sun)
+		satSecs, exp2, _ := tt.dayScheduleSecsForHorizon(ctx, queryCode, targetStop.ID, dirParam, sat, feedExpired)
+		sunSecs, exp3, _ := tt.dayScheduleSecsForHorizon(ctx, queryCode, targetStop.ID, dirParam, sun, feedExpired)
 		if exp1 || exp2 || exp3 {
 			calExpired = true
 		}
