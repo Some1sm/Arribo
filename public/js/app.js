@@ -3263,7 +3263,15 @@ class TransitApp {
             active: true
           }))
         : [];
-      const disruptions = railAlerts.length > 0 ? [...railAlerts, ...mataroDisruptions] : mataroDisruptions;
+      const seenKeys = new Set(railAlerts.map(a => `${a.title}|${a.description}`));
+      const merged = [...railAlerts];
+      for (const d of mataroDisruptions) {
+        const k = `${d.title || ''}|${d.description || ''}`;
+        if (seenKeys.has(k)) continue;
+        seenKeys.add(k);
+        merged.push(d);
+      }
+      const disruptions = merged;
       this._lastDisruptions = disruptions;
 
       this.renderDisruptionsList(disruptions, searchInput ? searchInput.value : '');

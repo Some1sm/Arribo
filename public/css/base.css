@@ -5983,10 +5983,13 @@ body {
   background: var(--bg-card-gradient);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 1.25rem 1.15rem;
+  padding: 1.35rem 1.2rem;
   display: flex;
-  align-items: flex-start;
-  gap: 0.9rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.7rem;
 }
 
 .stat-icon-badge {
@@ -5995,12 +5998,16 @@ body {
   padding: 0.5rem;
   border-radius: var(--radius-xs);
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .stat-card-text {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 .stat-card-text strong {
@@ -11148,7 +11155,7 @@ button.trip-summary-content:focus-visible,
   /* Unobstructed live Catalonia map window between floating hero and discovery sheet */
   body.is-landing-view .landing-map-window {
     display: block;
-    height: clamp(210px, 34vh, 380px);
+    height: clamp(220px, calc(100vh - 500px), 640px);
     pointer-events: none;
   }
 

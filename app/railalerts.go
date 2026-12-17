@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -257,6 +258,104 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 	}
 	if sag := sagalesAlertsFor(agencyID, line); len(sag) > 0 {
 		out = append(out, sag...)
+	}
+	return out
+}
+
+// disruptionAlerts formats active Catalonia-wide GTFS-RT, Moventis, and Sagalés
+// alerts into the disruption card shape expected by /api/disruptions so the
+// "Avisos de servei" modal is populated across all operators, not only Mataró.
+func disruptionAlerts(now time.Time) []any {
+	raw := railAlertsJSON("", "", nil, now)
+	if len(raw) == 0 {
+		return nil
+	}
+	opNames := map[string]string{}
+	for _, op := range lineOperators() {
+		if op.ID != "" && op.Name != "" {
+			opNames[op.ID] = op.Name
+		}
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]any, 0, len(raw))
+	for _, item := range raw {
+		o, ok := item.(*Obj)
+		if !ok || o == nil {
+			continue
+		}
+		agencyID := strings.TrimSpace(o.Str("agencyId"))
+		header := strings.TrimSpace(o.Str("header"))
+		desc := strings.TrimSpace(o.Str("description"))
+		if header == "" && desc == "" {
+			continue
+		}
+		lineStrs := make([]string, 0)
+		for _, lv := range o.Arr("lines") {
+			if s, ok := lv.(string); ok && strings.TrimSpace(s) != "" {
+				lineStrs = append(lineStrs, strings.TrimSpace(s))
+			}
+		}
+		affectedLines := ""
+		if len(lineStrs) > 12 {
+			affectedLines = strings.Join(lineStrs[:12], ", ") + "…"
+		} else if len(lineStrs) > 0 {
+			affectedLines = strings.Join(lineStrs, ", ")
+		}
+		stopNames := make([]string, 0)
+		for _, sv := range o.Arr("stops") {
+			if so, ok := sv.(*Obj); ok && so != nil {
+				name := strings.TrimSpace(so.Str("name"))
+				if name == "" {
+					name = strings.TrimSpace(so.Str("id"))
+				}
+				if name != "" {
+					stopNames = append(stopNames, name)
+				}
+			}
+		}
+		affectedStops := ""
+		if len(stopNames) > 6 {
+			affectedStops = strings.Join(stopNames[:6], ", ") + "…"
+		} else if len(stopNames) > 0 {
+			affectedStops = strings.Join(stopNames, ", ")
+		}
+
+		title := header
+		body := desc
+		if title == "" {
+			// Use first sentence (up to 140 runes) when the feed omits a header.
+			title = desc
+			if idx := strings.IndexAny(title, ".!?\n"); idx >= 20 && idx <= 140 {
+				title = strings.TrimSpace(title[:idx+1])
+			} else if r := []rune(title); len(r) > 140 {
+				title = strings.TrimSpace(string(r[:139])) + "…"
+			}
+			if title == body {
+				body = ""
+			}
+		}
+
+		dedupKey := agencyID + "|" + title + "|" + body + "|" + affectedLines
+		if seen[dedupKey] {
+			continue
+		}
+		seen[dedupKey] = true
+
+		agencyLabel := opNames[agencyID]
+		if agencyLabel == "" {
+			agencyLabel = agencyID
+		}
+		out = append(out, O(
+			"id", o.Str("id"),
+			"agencyId", agencyID,
+			"title", title,
+			"description", body,
+			"affectedLines", affectedLines,
+			"affectedCities", agencyLabel,
+			"affectedStops", affectedStops,
+			"url", o.Get("url"),
+			"active", true,
+		))
 	}
 	return out
 }

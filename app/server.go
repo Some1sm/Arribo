@@ -2589,6 +2589,9 @@ func (s *Server) hDisruptions(q *xreq, res *xres) error {
 			line = s.w.tracker.normalizeLineId(lv)
 		}
 		d = append(d, calendarNotices(line, nowMs())...)
+		if line == "" {
+			d = append(d, disruptionAlerts(time.Now())...)
+		}
 		res.json(O("success", true, "count", float64(len(d)), "disruptions", d))
 	})
 	if err != nil {
