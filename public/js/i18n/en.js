@@ -921,6 +921,8 @@
   'dades.heatLegendEmpty': '— No data',
   'dades.heatCaption': 'Average delay by hour (click a slot for details)',
   'dades.heatColStopLine': 'Stop / line',
+  'dades.heatColExpand': 'Expand stop names column',
+  'dades.heatColCollapse': 'Collapse stop names column',
   'dades.heatColHourTip': 'Click to view summary for {h}:00',
   'dades.heatRowStopTip': 'Click to view hourly detail for {stop}',
   'dades.modalCloseAria': 'Close window',

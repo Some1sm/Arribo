@@ -921,6 +921,8 @@
   'dades.heatLegendEmpty': '— Sin datos',
   'dades.heatCaption': 'Retraso medio por hora (haz clic en una franja para ver el detalle)',
   'dades.heatColStopLine': 'Parada / línea',
+  'dades.heatColExpand': 'Ampliar columna de paradas',
+  'dades.heatColCollapse': 'Contraer columna de paradas',
   'dades.heatColHourTip': 'Haz clic para ver el resumen de las {h}:00h',
   'dades.heatRowStopTip': 'Haz clic para ver el menú de detalle de {stop}',
   'dades.modalCloseAria': 'Cerrar ventana',

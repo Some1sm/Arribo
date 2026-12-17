@@ -736,6 +736,8 @@
   'dades.heatLegendEmpty': '— Sense dades',
   'dades.heatCaption': 'Retard mitjà per hora (clica a una franja per al detall)',
   'dades.heatColStopLine': 'Parada / línia',
+  'dades.heatColExpand': 'Ampliar columna de parades',
+  'dades.heatColCollapse': 'Contraure columna de parades',
   'dades.heatColHourTip': 'Clica per veure el resum de les {h}:00h',
   'dades.heatRowStopTip': 'Clica per veure el menú de detall de {stop}',
   'dades.modalCloseAria': 'Tancar finestra',

@@ -286,6 +286,9 @@
           if (table) {
             const expanded = table.classList.toggle('is-col-expanded');
             expandColBtn.setAttribute('aria-expanded', String(expanded));
+            const label = this.t(expanded ? 'dades.heatColCollapse' : 'dades.heatColExpand');
+            expandColBtn.setAttribute('aria-label', label);
+            expandColBtn.setAttribute('title', label);
           }
           return;
         }

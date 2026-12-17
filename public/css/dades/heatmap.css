@@ -101,6 +101,10 @@
   outline: none;
 }
 .stop-heatmap .stop-heat-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
   padding: 0.65rem 0.85rem;
   justify-content: flex-start;
   text-align: left;
@@ -156,13 +160,9 @@
   transform: rotate(180deg);
 }
 
-.stop-heat-name-short {
-  display: none;
-}
-
 .stop-heat-line-code {
   display: inline-block;
-  margin-left: 0.25rem;
+  flex-shrink: 0;
   font-size: 0.7rem;
   font-weight: 700;
   color: var(--text-muted);
@@ -182,15 +182,14 @@
   .stop-heatmap:not(.is-col-expanded) .stop-heat-row-btn {
     padding: 0.5rem 0.55rem;
     font-size: 0.78rem;
+    max-width: 116px;
   }
 
-  .stop-heatmap:not(.is-col-expanded) .stop-heat-name-short {
-    display: inline;
+  .stop-heatmap:not(.is-col-expanded) .stop-heat-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .stop-heatmap:not(.is-col-expanded) .stop-heat-name-full {
-    display: none;
+    min-width: 0;
   }
 
   .stop-heatmap.is-col-expanded thead th:first-child,
