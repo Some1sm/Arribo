@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const utilsSrc = fs.readFileSync(path.join(ROOT, 'public/js/utils.js'), 'utf8');
 const requestsSrc = fs.readFileSync(path.join(ROOT, 'public/js/requests.js'), 'utf8');
 const stopFeaturesSrc = fs.readFileSync(path.join(ROOT, 'public/js/stopFeatures.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
@@ -319,46 +320,46 @@ function createAppHarness(opts = {}) {
     location: { hash: '', search: '', pathname: '/index.html' },
     document: documentObj,
     EventSource: opts.disableEventSource ? undefined : FakeEventSource,
-    TransitUtils: {
-      isRailLineId(id) {
-        return /^[a-z_]+:[^:]+$/i.test(String(id ?? ''));
-      },
-      announceStatus(msg, politeness) {
-        announcements.push({ msg, politeness });
-      },
-      esc(v) {
-        return String(v ?? '')
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
-      },
-      ModalFocusManager: (() => {
-        const openModals = new Map();
-        return {
-          open(backdrop, cfg = {}) {
-            backdrop.classList.add('active');
-            if (cfg.initialFocus && typeof cfg.initialFocus.focus === 'function') {
-              cfg.initialFocus.focus();
-            }
-            const onKey = (e) => {
-              if (e.key === 'Escape' && typeof cfg.onClose === 'function') cfg.onClose();
-            };
-            documentObj.addEventListener('keydown', onKey);
-            openModals.set(backdrop, onKey);
-          },
-          close(backdrop) {
-            backdrop.classList.remove('active');
-            const onKey = openModals.get(backdrop);
-            if (onKey) {
-              documentObj.removeEventListener('keydown', onKey);
-              openModals.delete(backdrop);
-            }
-          }
-        };
-      })()
-    },
     window: null
+  };
+  const transitUtilsOverrides = {
+    isRailLineId(id) {
+      return /^[a-z_]+:[^:]+$/i.test(String(id ?? ''));
+    },
+    announceStatus(msg, politeness) {
+      announcements.push({ msg, politeness });
+    },
+    esc(v) {
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    },
+    ModalFocusManager: (() => {
+      const openModals = new Map();
+      return {
+        open(backdrop, cfg = {}) {
+          backdrop.classList.add('active');
+          if (cfg.initialFocus && typeof cfg.initialFocus.focus === 'function') {
+            cfg.initialFocus.focus();
+          }
+          const onKey = (e) => {
+            if (e.key === 'Escape' && typeof cfg.onClose === 'function') cfg.onClose();
+          };
+          documentObj.addEventListener('keydown', onKey);
+          openModals.set(backdrop, onKey);
+        },
+        close(backdrop) {
+          backdrop.classList.remove('active');
+          const onKey = openModals.get(backdrop);
+          if (onKey) {
+            documentObj.removeEventListener('keydown', onKey);
+            openModals.delete(backdrop);
+          }
+        }
+      };
+    })()
   };
   sandbox.window = sandbox;
   sandbox.addEventListener = (type, fn) => {
@@ -378,6 +379,9 @@ function createAppHarness(opts = {}) {
   sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
 
   vm.createContext(sandbox);
+  vm.runInContext(utilsSrc, sandbox, { filename: 'public/js/utils.js' });
+  for (const el of [...bodyChildren]) el.remove();
+  sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
   vm.runInContext(requestsSrc, sandbox);
   vm.runInContext(stopFeaturesSrc, sandbox);
   vm.runInContext(`${appSrc}\nthis.__TransitApp = TransitApp;`, sandbox);

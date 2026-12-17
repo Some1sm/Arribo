@@ -294,7 +294,7 @@ function createHarness() {
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  sandbox.TransitUtils = {
+  const transitUtilsOverrides = {
     serviceArea: () => ({ center: [41.54, 2.44], zoom: 13 }),
     isRailLineId: (id) => String(id).includes(':'),
     escapeHtml: (s) => String(s ?? ''),
@@ -302,6 +302,8 @@ function createHarness() {
   };
 
   vm.createContext(sandbox);
+  vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+  sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
   vm.runInContext(read('public/js/networkMap.js'), sandbox, { filename: 'networkMap.js' });
   const appSrc = read('public/js/app.js')
     .replace(/window\.addEventListener\('DOMContentLoaded'[\s\S]*$/, 'window.TransitApp = TransitApp;\n');

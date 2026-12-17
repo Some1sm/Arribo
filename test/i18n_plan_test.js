@@ -34,6 +34,7 @@ function loadI18nAndUtils(opts = {}) {
           return this._set.has(cls);
         }
       },
+      getAttribute() { return null; },
       setAttribute() {},
       removeAttribute() {},
       querySelectorAll() { return []; },
@@ -606,6 +607,9 @@ async function run() {
     }
 
     function attachThemeApp(sandbox, theme = 'dark') {
+      if (!sandbox.TransitUtils) {
+        vm.runInContext(read('public/js/utils.js'), sandbox, { filename: 'public/js/utils.js' });
+      }
       vm.runInContext(`${read('public/js/app.js')}\nwindow.__TransitApp = TransitApp;`, sandbox, { filename: 'public/js/app.js' });
       const app = Object.create(sandbox.__TransitApp.prototype);
       app.currentTheme = theme;
