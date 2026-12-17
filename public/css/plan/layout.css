@@ -153,10 +153,14 @@
         padding: 8px 12px 6px 12px;
         background: var(--bg-surface-elevated, #1a2337);
         border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
-        cursor: pointer;
+        cursor: grab;
         user-select: none;
         flex-shrink: 0;
         touch-action: none;
+      }
+
+      .plan-sheet-bar.is-dragging {
+        cursor: grabbing;
       }
 
       .sheet-drag-pill {
@@ -287,16 +291,30 @@
         flex-shrink: 0;
       }
 
+      .plan-search-box {
+        max-height: calc(100% - 54px);
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
       .btn-trip-edit {
-        background: var(--status-scheduled-tint);
-        border: 1px solid var(--status-scheduled);
-        color: var(--status-scheduled);
-        border-radius: 8px;
-        padding: 4px 8px;
+        background: var(--btn-secondary-bg);
+        border: 1px solid var(--btn-secondary-border);
+        color: var(--btn-secondary-color);
+        border-radius: var(--btn-radius-sm, 8px);
+        padding: 5px 10px;
+        font-family: var(--btn-font-family, inherit);
         font-size: 0.75rem;
         font-weight: 700;
         cursor: pointer;
         flex-shrink: 0;
+        transition: var(--btn-transition);
+      }
+
+      .btn-trip-edit:hover {
+        background: var(--btn-secondary-bg-hover);
+        border-color: var(--btn-secondary-border-hover);
+        color: var(--btn-secondary-color-hover);
       }
 
       .btn-floating-routes {

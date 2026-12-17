@@ -204,7 +204,7 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.map-popup-status-badge.ghost', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.map-popup-ghost-notice', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.plan-preset-chip:hover', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
-    { sel: '.btn-trip-edit', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.btn-trip-edit', bg: '--btn-secondary-bg', fg: '--btn-secondary-color' },
     { sel: '.plan-pref-pill.active', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
     { sel: '.incident-badge-traffic', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
     { sel: '.incident-badge-layover', bg: '--status-estimated-tint', fg: '--status-estimated' },

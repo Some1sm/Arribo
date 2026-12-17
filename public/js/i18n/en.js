@@ -1640,7 +1640,7 @@
   'plan.summaryFromDefault': 'Origin',
   'plan.summaryToDefault': 'Destination',
   'plan.summaryEditTitle': 'Edit locations',
-  'plan.summaryEdit': '✏️ Edit',
+  'plan.summaryEdit': 'Edit',
   'plan.originLabel': 'ORIGIN:',
   'plan.originPlaceholder': 'Address or stop',
   'plan.gpsTitle': 'Use my current location',

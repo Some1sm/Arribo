@@ -1640,7 +1640,7 @@
   'plan.summaryFromDefault': 'Origen',
   'plan.summaryToDefault': 'Destino',
   'plan.summaryEditTitle': 'Modificar direcciones',
-  'plan.summaryEdit': '✏️ Cambiar',
+  'plan.summaryEdit': 'Cambiar',
   'plan.originLabel': 'ORIGEN:',
   'plan.originPlaceholder': 'Dirección o parada',
   'plan.gpsTitle': 'Usar mi ubicación actual',

@@ -303,10 +303,10 @@
     transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
-  /* Open live map window between hero card and peeking bottom sheet */
+  /* Open live map window between hero card and peeking bottom sheet (max 1 row visible) */
   body.is-landing-view .landing-map-window {
     display: block;
-    height: clamp(170px, calc(100dvh - 500px), 360px);
+    height: clamp(220px, calc(100dvh - 395px), 520px);
     pointer-events: none;
     transition: height 280ms var(--ease-out);
   }

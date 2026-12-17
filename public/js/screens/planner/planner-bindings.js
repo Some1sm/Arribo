@@ -187,6 +187,16 @@
         const secondary = document.getElementById('planner-secondary-options');
         const isCollapsed = secondary?.classList.contains('is-collapsed');
         this.setSecondaryOptionsVisibility(isCollapsed);
+        if (isCollapsed) {
+          if (typeof this.setSheetState === 'function') {
+            this.setSheetState('expanded');
+          }
+          if (secondary && typeof secondary.scrollIntoView === 'function') {
+            setTimeout(() => {
+              secondary.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }, 60);
+          }
+        }
       });
     }
 
@@ -268,7 +278,73 @@
     }
 
     if (sheetBar) {
+      const sidebar = document.getElementById('plan-sidebar') || sheetBar.closest?.('.plan-sidebar');
+      let dragActive = false;
+      let dragMoved = false;
+      let suppressNextClick = false;
+      let startY = 0;
+      let startHeight = 0;
+      let lastDeltaY = 0;
+
+      const finishDrag = () => {
+        if (!dragActive) return;
+        dragActive = false;
+        sheetBar.classList?.remove?.('is-dragging');
+        if (sidebar) {
+          sidebar.style.transition = '';
+          sidebar.style.height = '';
+        }
+        if (dragMoved) {
+          suppressNextClick = true;
+          setTimeout(() => { suppressNextClick = false; }, 120);
+          const cur = this.currentSheetState || 'split';
+          if (lastDeltaY <= -140) {
+            this.setSheetState('expanded');
+          } else if (lastDeltaY >= 140) {
+            this.setSheetState('peek');
+          } else if (lastDeltaY <= -30) {
+            this.setSheetState(cur === 'peek' ? 'split' : 'expanded');
+          } else if (lastDeltaY >= 30) {
+            this.setSheetState(cur === 'expanded' ? 'split' : 'peek');
+          } else {
+            this.setSheetState(cur);
+          }
+        }
+        dragMoved = false;
+      };
+
+      sheetBar.addEventListener('pointerdown', (e) => {
+        if (e.target?.closest?.('.sheet-toggle-btn')) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        dragActive = true;
+        dragMoved = false;
+        startY = e.clientY;
+        lastDeltaY = 0;
+        startHeight = sidebar?.getBoundingClientRect ? sidebar.getBoundingClientRect().height : 0;
+        sheetBar.classList?.add?.('is-dragging');
+        sheetBar.setPointerCapture?.(e.pointerId);
+        if (sidebar && startHeight > 0) {
+          sidebar.style.transition = 'none';
+        }
+      });
+
+      sheetBar.addEventListener('pointermove', (e) => {
+        if (!dragActive) return;
+        const dy = e.clientY - startY;
+        lastDeltaY = dy;
+        if (Math.abs(dy) >= 8) dragMoved = true;
+        if (dragMoved && sidebar && startHeight > 0) {
+          const parentH = sidebar.parentElement?.getBoundingClientRect?.().height || window.innerHeight || 700;
+          const nextH = Math.max(54, Math.min(parentH * 0.92, startHeight - dy));
+          sidebar.style.height = `${Math.round(nextH)}px`;
+        }
+      });
+
+      sheetBar.addEventListener('pointerup', finishDrag);
+      sheetBar.addEventListener('pointercancel', finishDrag);
+
       sheetBar.addEventListener('click', (e) => {
+        if (suppressNextClick) return;
         if (e.target.closest('.sheet-toggle-btn')) return;
         if (this.currentSheetState === 'peek') {
           this.setSheetState('split');
