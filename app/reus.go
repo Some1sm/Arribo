@@ -228,7 +228,7 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 		} else if direction == "1" {
 			dirInt = 1
 		}
-		if list, derr := tt.departures(ctx, lineCode, stop.ID, dirInt, now); derr == nil {
+		if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, dirInt, now); derr == nil && !calExpired {
 			gtfsDeps = list
 		}
 	}

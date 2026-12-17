@@ -601,7 +601,8 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 						sched, _ := field(data, "departures").([]any)
 						platforms, _ := field(data, "platforms").(*Obj)
 						usual, _ := field(data, "usualPlatforms").(*Obj)
-						out := railDeparturesResponse(info, stop, sched, nil, platforms, usual, now)
+						calExpired, _ := field(data, "calendarExpired").(bool)
+						out := railDeparturesResponse(info, stop, sched, nil, platforms, usual, now, calExpired)
 						if deps, _ := out.Get("departures").([]any); len(deps) > 0 {
 							out.Set("attribution", gencatBusAttribution)
 						}
@@ -630,7 +631,8 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	sched, _ := field(data, "departures").([]any)
 	platforms, _ := field(data, "platforms").(*Obj)
 	usual, _ := field(data, "usualPlatforms").(*Obj)
-	out := railDeparturesResponse(info, stop, sched, snap, platforms, usual, now)
+	calExpired, _ := field(data, "calendarExpired").(bool)
+	out := railDeparturesResponse(info, stop, sched, snap, platforms, usual, now, calExpired)
 	if info.ID == tmbAgencyID {
 		out.Set("attribution", tmbAttributionWithDate(now))
 		out.Set("dataUpdatedAt", now.In(madrid).Format("2006-01-02"))
