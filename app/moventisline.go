@@ -1131,7 +1131,10 @@ func movLegAllowed(lineCode string, boardLat, boardLon, alightLat, alightLon flo
 	if p == nil {
 		return true
 	}
-	snap := p.snap.Load()
+	return movLegAllowedInSnapshot(p.snap.Load(), lineCode, boardLat, boardLon, alightLat, alightLon)
+}
+
+func movLegAllowedInSnapshot(snap *movSnapshot, lineCode string, boardLat, boardLon, alightLat, alightLon float64) bool {
 	if snap == nil || snap.Static == nil {
 		return true
 	}
@@ -1139,32 +1142,40 @@ func movLegAllowed(lineCode string, boardLat, boardLon, alightLat, alightLon flo
 	if want == "" {
 		return true
 	}
-	const maxStopDistM = 140.0
-	for _, id := range snap.Lines {
-		l := snap.Static.Lines[id]
-		if ambNormLine(l.Code) != want {
-			continue
-		}
-		for _, rt := range snap.Static.Routes[id] {
-			bIdx, aIdx := -1, -1
-			bBest, aBest := maxStopDistM, maxStopDistM
-			for i, st := range rt.Stops {
+	routes := snap.routesForNormLine(want)
+	if len(routes) == 0 {
+		return true
+	}
+	const (
+		maxStopDistM  = 140.0
+		maxStopLatDeg = 0.002 // ~222 m, conservatively wider than maxStopDistM
+		maxStopLonDeg = 0.003 // ~244 m at 43°N, conservatively wider than maxStopDistM
+	)
+	for ri := range routes {
+		rt := &routes[ri]
+		bIdx, aIdx := -1, -1
+		bBest, aBest := maxStopDistM, maxStopDistM
+		for i := range rt.Stops {
+			st := &rt.Stops[i]
+			if math.Abs(boardLat-st.Lat) <= maxStopLatDeg && math.Abs(boardLon-st.Lon) <= maxStopLonDeg {
 				if bd := distM(boardLat, boardLon, st.Lat, st.Lon); bd < bBest {
 					bBest, bIdx = bd, i
 				}
+			}
+			if math.Abs(alightLat-st.Lat) <= maxStopLatDeg && math.Abs(alightLon-st.Lon) <= maxStopLonDeg {
 				if ad := distM(alightLat, alightLon, st.Lat, st.Lon); ad < aBest {
 					aBest, aIdx = ad, i
 				}
 			}
-			if bIdx >= 0 && aIdx > bIdx {
-				if rt.Stops[bIdx].SubeBaja == movSubeBajaAlightOnly {
-					return false
-				}
-				if rt.Stops[aIdx].SubeBaja == movSubeBajaBoardOnly {
-					return false
-				}
-				return true
+		}
+		if bIdx >= 0 && aIdx > bIdx {
+			if rt.Stops[bIdx].SubeBaja == movSubeBajaAlightOnly {
+				return false
 			}
+			if rt.Stops[aIdx].SubeBaja == movSubeBajaBoardOnly {
+				return false
+			}
+			return true
 		}
 	}
 	return true

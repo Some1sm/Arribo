@@ -577,6 +577,23 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	var movSnap *movSnapshot
+	if agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis") {
+		if p := movLive.Load(); p != nil {
+			if snap := p.snap.Load(); snap != nil && snap.Static != nil {
+				movSnap = snap
+			}
+		}
+	}
+	type movLegKey struct {
+		line       string
+		boardStop  string
+		alightStop string
+	}
+	var movAllowedCache map[movLegKey]bool
+	if movSnap != nil {
+		movAllowedCache = make(map[movLegKey]bool, 64)
+	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	runPass := func(ignoreDateBounds bool) ([]railLeg, error) {
 		var out []railLeg
@@ -649,8 +666,16 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 				if !bsec.Valid || !asec.Valid {
 					continue
 				}
-				if (agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis")) && !movLegAllowed(l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon) {
-					continue
+				if movSnap != nil {
+					key := movLegKey{line: l.Line, boardStop: l.BoardStop, alightStop: l.AlightStop}
+					allowed, ok := movAllowedCache[key]
+					if !ok {
+						allowed = movLegAllowedInSnapshot(movSnap, l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon)
+						movAllowedCache[key] = allowed
+					}
+					if !allowed {
+						continue
+					}
 				}
 				l.Agency = agency
 				l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey

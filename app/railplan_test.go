@@ -913,6 +913,84 @@ func TestRailLegsQuery(t *testing.T) {
 			t.Fatalf("fgc S1: expected all 3 legs unfiltered, got %d", len(fgcLegs))
 		}
 	})
+
+	t.Run("movLegAllowed_memoized_repeated_corridor_and_nil_snapshot", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"BUS,Bus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RC10,BUS,C-10,Mataro - Barcelona,3,009485,FFFFFF\n" +
+				"RN80,BUS,N80,Night Bus,3,003366,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RC10,ALL,t_bus_1,Barcelona,0\n" +
+				"RC10,ALL,t_bus_2,Barcelona,0\n" +
+				"RN80,ALL,t_other_1,Barcelona,0\n" +
+				"RN80,ALL,t_other_2,Barcelona,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"S1,BoardOnly1,41.5500,2.4300,0,\n" +
+				"S2,BoardOnly2,41.5400,2.4400,0,\n" +
+				"S3,AlightOnly1,41.4200,2.2000,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_bus_1,10:00:00,10:00:00,S1,1\n" +
+				"t_bus_1,10:05:00,10:05:00,S2,2\n" +
+				"t_bus_1,10:35:00,10:35:00,S3,3\n" +
+				"t_bus_2,10:15:00,10:15:00,S1,1\n" +
+				"t_bus_2,10:20:00,10:20:00,S2,2\n" +
+				"t_bus_2,10:50:00,10:50:00,S3,3\n" +
+				"t_other_1,10:10:00,10:10:00,S1,1\n" +
+				"t_other_1,10:15:00,10:15:00,S2,2\n" +
+				"t_other_2,10:25:00,10:25:00,S1,1\n" +
+				"t_other_2,10:30:00,10:30:00,S2,2\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		}
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "gencat_bus", feed)
+		from := time.Date(2026, 5, 12, 9, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 5, 12, 11, 0, 0, 0, madrid).Unix()
+
+		// Active snapshot: repeated C-10 S1->S2 legs are both filtered (memoized false),
+		// repeated C-10 S1->S3 legs are both kept (memoized true), and repeated N80 S1->S2
+		// legs are both kept (non-matching line memoized true).
+		mp := &movPoller{}
+		mp.snap.Store(&movSnapshot{
+			Lines: []int{53},
+			Static: &movStatic{
+				Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}},
+				Routes: map[int][]movRoute{53: {{
+					Stops: []movStop{
+						{ID: 1, Lat: 41.5500, Lon: 2.4300, SubeBaja: movSubeBajaBoardOnly},
+						{ID: 2, Lat: 41.5400, Lon: 2.4400, SubeBaja: movSubeBajaBoardOnly},
+						{ID: 3, Lat: 41.4200, Lon: 2.2000, SubeBaja: movSubeBajaAlightOnly},
+					},
+				}}},
+			},
+		})
+		prevMov := movLive.Swap(mp)
+		t.Cleanup(func() { movLive.Store(prevMov) })
+
+		legs, err := tt.railLegsQuery(ctx, gencatBusAgencyID, []string{"S1"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery(gencat_bus, S1): %v", err)
+		}
+		if len(legs) != 4 {
+			t.Fatalf("expected 4 allowed legs (2x C-10 S1->S3 + 2x N80 S1->S2), got %d: %+v", len(legs), legs)
+		}
+		for _, l := range legs {
+			if l.Line == "C-10" && l.AlightStop == "S2" {
+				t.Errorf("expected disallowed C-10 S1->S2 leg %s to be filtered", l.Trip)
+			}
+		}
+
+		// Nil snapshot: filtering is skipped and all 6 legs are returned.
+		mp.snap.Store(nil)
+		unfiltered, err := tt.railLegsQuery(ctx, gencatBusAgencyID, []string{"S1"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery(gencat_bus, S1, nil snap): %v", err)
+		}
+		if len(unfiltered) != 6 {
+			t.Fatalf("expected all 6 legs when movSnapshot is nil, got %d", len(unfiltered))
+		}
+	})
 }
 
 func setupRailPlanTestEnv(t *testing.T, agency string, feed map[string]string) *Worker {
