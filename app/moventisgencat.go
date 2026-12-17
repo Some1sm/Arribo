@@ -685,6 +685,10 @@ func gcLocalXY(p [2]float64, lat0 float64) (x, y float64) {
 // distance along the shape (metres) of its projection, never going back,
 // and how far off the shape it lies. cum is the shape's cumulative length.
 func gcFit(shape [][2]float64, stops []movStop) (along, off, cum []float64) {
+	return gcFitWithSlack(shape, stops, gcShapeSlackM)
+}
+
+func gcFitWithSlack(shape [][2]float64, stops []movStop, slackM float64) (along, off, cum []float64) {
 	if len(shape) < 2 || len(stops) == 0 {
 		return nil, nil, nil
 	}
@@ -728,7 +732,7 @@ func gcFit(shape [][2]float64, stops []movStop) (along, off, cum []float64) {
 		// The earliest segment about as close as the nearest: on a loop or
 		// an out-and-back street, the stop belongs to the first pass.
 		for _, h := range hits {
-			if h.d <= best+gcShapeSlackM {
+			if h.d <= best+slackM {
 				seg, prevAlong = h.seg, h.a
 				along[k], off[k] = h.a, h.d
 				break

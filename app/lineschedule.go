@@ -379,7 +379,7 @@ func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *r
 		targetNorms = append(targetNorms, alias)
 	}
 	idx := cachedAmbRouteIndex(gbOp)
-	srcLat, srcLon, hasSrc := profileMidpoint(srcProf)
+	srcPts := profileSamplePoints(srcProf)
 	for _, targetNorm := range targetNorms {
 		candidates := idx[targetNorm]
 		if len(candidates) == 0 {
@@ -393,17 +393,24 @@ func findGencatBusScheduleMatch(code string, srcProf *rtLineProfile) (string, *r
 			if p == nil || len(p.Directions) == 0 {
 				continue
 			}
-			if !hasSrc {
+			if len(srcPts) == 0 {
 				return r.Code, p, true
 			}
-			lat, lon, hasPt := profileMidpoint(p)
-			if !hasPt {
+			pts := profileSamplePoints(p)
+			if len(pts) == 0 {
 				if bestProf == nil {
 					bestCode, bestProf = r.Code, p
 				}
 				continue
 			}
-			d := haversineKm(srcLat, srcLon, lat, lon)
+			d := 1e9
+			for _, a := range srcPts {
+				for _, b := range pts {
+					if dd := haversineKm(a[0], a[1], b[0], b[1]); dd < d {
+						d = dd
+					}
+				}
+			}
 			if d <= 15.0 && d < bestDist {
 				bestDist = d
 				bestCode = r.Code

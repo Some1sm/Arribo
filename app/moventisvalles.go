@@ -282,7 +282,7 @@ func enrichMovProfileWithGencatGeometry(code string, prof *rtLineProfile) {
 			if gd.GeometryFromStops || len(gd.Geometry) < 2 {
 				continue
 			}
-			along, off, cum := gcFit(gd.Geometry, movStops)
+			along, off, cum := gcFitWithSlack(gd.Geometry, movStops, 50.0)
 			if len(along) != len(movStops) || len(cum) != len(gd.Geometry) {
 				continue
 			}

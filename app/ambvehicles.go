@@ -1083,9 +1083,10 @@ func ambCatalogRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 		if trimmed := strings.TrimLeft(strings.TrimSpace(r.Code), "0"); trimmed != "" {
 			addCandidate(trimmed, r)
 		}
-		// Also alias "L0256" / "L221" -> "256" / "221" as fallback.
+		// Also alias "L0256" / "L221" -> "256" / "221" as fallback (numeric suffixes
+		// only so "LB1" does not collide with "B1").
 		for _, c := range []string{disp, r.Code} {
-			if len(c) > 1 && (c[0] == 'L' || c[0] == 'l') {
+			if len(c) > 1 && (c[0] == 'L' || c[0] == 'l') && c[1] >= '0' && c[1] <= '9' {
 				trimmed := strings.TrimLeft(c[1:], "0")
 				if trimmed != "" {
 					addCandidate(trimmed, r)

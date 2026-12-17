@@ -179,6 +179,121 @@ func TestEnrichMovProfileWithGencatGeometryReplacesStraightLine(t *testing.T) {
 	}
 }
 
+func TestEnrichMovProfileAsymmetricMidpointAndLB1Collision(t *testing.T) {
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	t.Cleanup(func() {
+		if hadGencat {
+			rtCatalog.Store(gencatBusAgencyID, prevGencat)
+		} else {
+			rtCatalog.Delete(gencatBusAgencyID)
+		}
+	})
+
+	// 1) Asymmetric e2.1: moventis stops cluster in Terrassa (midpoint in Terrassa),
+	// while gencat_bus dir0 has 2 stops in Barcelona + 1 in Terrassa (midpoint in
+	// Barcelona, > 20 km away), and dir1 holds the full road shape.
+	e21Shape := [][2]float64{
+		{41.5630, 2.0080},
+		{41.5450, 2.0450},
+		{41.5150, 2.1050},
+		{41.4800, 2.1500},
+		{41.4300, 2.1830},
+	}
+	// 2) LB1 vs B1: LB1 (Barberà) sits right at B1's midpoint, so stripping 'L'
+	// from "LB1" must NOT alias it onto "B1".
+	b1Shape := [][2]float64{
+		{41.5480, 2.1080},
+		{41.5350, 2.1180},
+		{41.5220, 2.1260},
+		{41.5100, 2.1160},
+	}
+	lb1Shape := [][2]float64{
+		{41.5220, 2.1260},
+		{41.5210, 2.1290},
+	}
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L1586", DisplayCode: "e2.1", Name: "(e2.1) Barcelona (Sagrera) - Terrassa"},
+			{Code: "L1008", DisplayCode: "LB1", Name: "(LB1) Urbà de Barberà del Vallès"},
+			{Code: "L0618", DisplayCode: "B1", Name: "(B1) Sabadell-Barberà-Badia del Vallès"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L1586": {
+				Code: "L1586",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "b1", Lat: 41.4250, Lon: 2.1860},
+							{ID: "b2", Lat: 41.4300, Lon: 2.1830}, // midpoint in Barcelona (~21 km from Terrassa)
+							{ID: "t1", Lat: 41.5630, Lon: 2.0080},
+						},
+						Geometry: [][2]float64{{41.4250, 2.1860}, {41.4300, 2.1830}, {41.5630, 2.0080}},
+					},
+					{
+						DirectionID: 1,
+						Geometry:    e21Shape,
+					},
+				},
+			},
+			"L1008": {
+				Code: "L1008",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops:       []rtLineStop{{ID: "lb1", Lat: 41.5220, Lon: 2.1260}, {ID: "lb2", Lat: 41.5210, Lon: 2.1290}},
+					Geometry:    lb1Shape,
+				}},
+			},
+			"L0618": {
+				Code: "L0618",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops:       []rtLineStop{{ID: "s1", Lat: 41.5480, Lon: 2.1080}, {ID: "s2", Lat: 41.5100, Lon: 2.1160}},
+					Geometry:    b1Shape,
+				}},
+			},
+		},
+	})
+
+	e21Prof := &rtLineProfile{
+		Code: "e2.1",
+		Directions: []rtLineDirection{{
+			DirectionID:       0,
+			GeometryFromStops: true,
+			Geometry:          [][2]float64{{41.5630, 2.0080}, {41.5625, 2.0085}, {41.4300, 2.1830}},
+			Stops: []rtLineStop{
+				{ID: "1", Lat: 41.5630, Lon: 2.0080},
+				{ID: "2", Lat: 41.5625, Lon: 2.0085}, // midpoint in Terrassa
+				{ID: "3", Lat: 41.4300, Lon: 2.1830},
+			},
+		}},
+	}
+	enrichMovProfileWithGencatGeometry("e2.1", e21Prof)
+	if e21Prof.Directions[0].GeometryFromStops || len(e21Prof.Directions[0].Geometry) < 4 {
+		t.Fatalf("expected asymmetric e2.1 to match L1586 road shape, got fromStops=%v pts=%d", e21Prof.Directions[0].GeometryFromStops, len(e21Prof.Directions[0].Geometry))
+	}
+
+	b1Prof := &rtLineProfile{
+		Code: "B1",
+		Directions: []rtLineDirection{{
+			DirectionID:       0,
+			GeometryFromStops: true,
+			Geometry:          [][2]float64{{41.5480, 2.1080}, {41.5220, 2.1260}, {41.5100, 2.1160}},
+			Stops: []rtLineStop{
+				{ID: "1", Lat: 41.5480, Lon: 2.1080},
+				{ID: "2", Lat: 41.5220, Lon: 2.1260}, // right on LB1
+				{ID: "3", Lat: 41.5100, Lon: 2.1160},
+			},
+		}},
+	}
+	enrichMovProfileWithGencatGeometry("B1", b1Prof)
+	if b1Prof.Directions[0].GeometryFromStops || len(b1Prof.Directions[0].Geometry) < 4 {
+		t.Fatalf("expected B1 to match L0618 without LB1 collision, got fromStops=%v pts=%d", b1Prof.Directions[0].GeometryFromStops, len(b1Prof.Directions[0].Geometry))
+	}
+}
+
 func TestMoventisVallesAndLleidaCatalogCacheAndDedup(t *testing.T) {
 	if len(movVallesSeedLines) < 26 {
 		t.Fatalf("expected at least 26 Vallès Sarbus seed lines, got %d", len(movVallesSeedLines))
