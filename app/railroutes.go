@@ -195,10 +195,6 @@ func railRoutesCatalogKey(ops []operatorInfo) (string, []*rtCatalogOp) {
 	return b.String(), loaded
 }
 
-func buildRailRoutesJSON(ops []operatorInfo, loaded []*rtCatalogOp) []byte {
-	return buildRailRoutesJSONMode(ops, loaded, false)
-}
-
 func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded bool) []byte {
 	lines := []any{}
 	dedicatedBus := newDedicatedBusIndex()

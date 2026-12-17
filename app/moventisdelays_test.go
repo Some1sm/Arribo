@@ -14,18 +14,18 @@ func TestMovDelayTrackerObservesDeduplicatesAndReports(t *testing.T) {
 	base := time.Date(today.Year(), today.Month(), today.Day(), 10, 0, 0, 0, madrid)
 
 	// Bus scheduled at 10:05 arrives in 8 min from 10:00 -> expected 10:08 -> +180 s (+3.0 min, on time).
-	tr.observe(53, "C-10", 7340, []float64{480}, []string{"10:05", "10:35"}, base, nil)
+	tr.observeDir(53, "C-10", 7340, -1, []float64{480}, []string{"10:05", "10:35"}, base, nil)
 	// Same bus 4 min later (10:04): now ETA is 5 min -> expected 10:09 -> +240 s (+4.0 min, late).
 	// Smaller ETA should update the same (line, stop, sched) observation rather than double-count!
-	tr.observe(53, "C-10", 7340, []float64{300}, []string{"10:05", "10:35"}, base.Add(4*time.Minute), nil)
+	tr.observeDir(53, "C-10", 7340, -1, []float64{300}, []string{"10:05", "10:35"}, base.Add(4*time.Minute), nil)
 
 	// Second bus on e11.1 scheduled at 10:10, expected 10:11 -> +60 s (+1.0 min, on time).
-	tr.observe(47, "e11.1", 7340, []float64{660}, []string{"10:10"}, base, nil)
+	tr.observeDir(47, "e11.1", 7340, -1, []float64{660}, []string{"10:10"}, base, nil)
 
 	// Bus > 15 min away (20 min) must be ignored.
-	tr.observe(57, "C-20", 7340, []float64{1200}, []string{"10:20"}, base, nil)
+	tr.observeDir(57, "C-20", 7340, -1, []float64{1200}, []string{"10:20"}, base, nil)
 
-	rep := tr.report(24, base.Add(10*time.Minute))
+	rep := tr.reportWithStatic(24, base.Add(10*time.Minute), nil)
 	sum := rep.ObjAt("summary")
 	if sum.Num("observations") != 2 {
 		t.Fatalf("expected 2 deduplicated observations, got %v", sum.Num("observations"))
@@ -46,7 +46,7 @@ func TestMovDelayTrackerObservesDeduplicatesAndReports(t *testing.T) {
 	// Verify disk persistence across reload.
 	tr.save(true)
 	reloaded := newMovDelayTracker(dir)
-	rep2 := reloaded.report(24, base.Add(10*time.Minute))
+	rep2 := reloaded.reportWithStatic(24, base.Add(10*time.Minute), nil)
 	if rep2.ObjAt("summary").Num("observations") != 2 {
 		t.Errorf("expected 2 observations after reload, got %v", rep2.ObjAt("summary").Num("observations"))
 	}
@@ -132,16 +132,16 @@ func TestMovDelaySevereExactFiveMinuteBoundary(t *testing.T) {
 	base := time.Date(today.Year(), today.Month(), today.Day(), 10, 0, 0, 0, madrid)
 
 	// Scheduled at 10:05, ETA 600s from 10:00 -> expected 10:10 -> +300s (+5.0 min, severe).
-	tr.observe(53, "C-10", 7340, []float64{600}, []string{"10:05"}, base, nil)
-	repExact := tr.report(24, base.Add(5*time.Minute))
+	tr.observeDir(53, "C-10", 7340, -1, []float64{600}, []string{"10:05"}, base, nil)
+	repExact := tr.reportWithStatic(24, base.Add(5*time.Minute), nil)
 	sumExact := repExact.ObjAt("summary")
 	if sumExact.Num("latePct") != 100 || sumExact.Num("severeLatePct") != 100 {
 		t.Fatalf("expected +300s (5.0 min) observation to report severeLatePct=100, got %s", toJSON(sumExact))
 	}
 
 	// Scheduled at 10:10, ETA 840s from 10:00 -> expected 10:14 -> +240s (+4.0 min, late but not severe).
-	tr.observe(47, "e11.1", 7340, []float64{840}, []string{"10:10"}, base, nil)
-	repBoth := tr.report(24, base.Add(5*time.Minute))
+	tr.observeDir(47, "e11.1", 7340, -1, []float64{840}, []string{"10:10"}, base, nil)
+	repBoth := tr.reportWithStatic(24, base.Add(5*time.Minute), nil)
 	sumBoth := repBoth.ObjAt("summary")
 	if sumBoth.Num("latePct") != 100 || sumBoth.Num("severeLatePct") != 50 {
 		t.Fatalf("expected 1 of 2 observations severe (severeLatePct=50), got %s", toJSON(sumBoth))

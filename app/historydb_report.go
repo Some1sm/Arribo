@@ -1371,45 +1371,4 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	), nil
 }
 
-func (h *HistoryDB) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
-	r, err := h.acquireReader()
-	if err != nil {
-		return nil, err
-	}
-	defer r.close()
-	return r.delayMeasurementComparison(cutoff, scopeSQL, serviceSQL)
-}
-
-// delayMeasurementComparison returns (nil, nil) when nothing was compared;
-// any error leaves the caller's default in place (the JS swallows it).
-func (r *dbReader) delayMeasurementComparison(cutoff float64, scopeSQL, serviceSQL string) (*Obj, error) {
-	compWhere := `WHERE last_ts >= ? AND measured_method = 'operator_trip' AND measured_delay_mins IS NOT NULL AND ` + validDelaySQL + scopeSQL + serviceSQL
-	ca := newCompAccumulator()
-
-	err := r.each(`
-              SELECT
-                UPPER(line_code) as lineCode,
-                madrid_hour(last_ts) as hour,
-                COUNT(*) as comparedVisits,
-                SUM(delay_mins) as operatorDelaySum,
-                SUM(measured_delay_mins) as measuredDelaySum,
-                SUM(measured_delay_mins - delay_mins) as biasSum,
-                SUM(CASE WHEN ABS(delay_mins - measured_delay_mins) <= 1 THEN 1 ELSE 0 END) as agreedVisits,
-                SUM(CASE WHEN trip_agrees IS NOT NULL THEN 1 ELSE 0 END) as tripCheckedVisits,
-                SUM(CASE WHEN trip_agrees = 1 THEN 1 ELSE 0 END) as tripConfirmedVisits
-              FROM stop_visits `+compWhere+`
-              GROUP BY UPPER(line_code), madrid_hour(last_ts)
-            `, []any{cutoff}, func(_ []string, vals []any) bool {
-		ca.add(vals[0], vals[1],
-			jsNumber(or(vals[2], 0.0)), jsNumber(or(vals[3], 0.0)), jsNumber(or(vals[4], 0.0)),
-			jsNumber(or(vals[5], 0.0)), jsNumber(or(vals[6], 0.0)), jsNumber(or(vals[7], 0.0)),
-			jsNumber(or(vals[8], 0.0)))
-		return true
-	})
-	if err != nil {
-		return nil, err
-	}
-	return ca.build()
-}
-
 var reLeadingUpperL = regexp.MustCompile(`^L`)

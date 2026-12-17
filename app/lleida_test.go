@@ -150,7 +150,7 @@ func TestBuildRailRoutesJSON(t *testing.T) {
 			},
 		},
 	}
-	raw := string(buildRailRoutesJSON([]operatorInfo{movLleidaOperator}, []*rtCatalogOp{op}))
+	raw := string(buildRailRoutesJSONMode([]operatorInfo{movLleidaOperator}, []*rtCatalogOp{op}, false))
 	if len(raw) < 40 || raw == "{}" {
 		t.Fatalf("buildRailRoutesJSON returned empty/invalid payload: %s", raw)
 	}

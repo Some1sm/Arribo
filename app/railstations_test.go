@@ -22,7 +22,7 @@ func TestSearchRailStations(t *testing.T) {
 	rtCatalog.Store("fgc", op)
 	t.Cleanup(func() { rtCatalog.Delete("fgc") })
 
-	got := searchRailStations("gracia", 10) // accents and case ignored
+	got := searchOperatorStops(reportOperators, "gracia", 10) // accents and case ignored
 	if len(got) != 1 {
 		t.Fatalf("gracia: %d results: %s", len(got), toJSON(got))
 	}
@@ -33,16 +33,16 @@ func TestSearchRailStations(t *testing.T) {
 		}
 	}
 	// Prefix matches first: "barcelona" starts Pl. Catalunya's name only.
-	if r := searchRailStations("catalunya", 10); len(r) != 1 || !strings.Contains(string(toJSON(r[0])), `"stopId":"PC1"`) {
+	if r := searchOperatorStops(reportOperators, "catalunya", 10); len(r) != 1 || !strings.Contains(string(toJSON(r[0])), `"stopId":"PC1"`) {
 		t.Errorf("catalunya: %s", toJSON(r))
 	}
-	if r := searchRailStations("s", 10); r != nil {
+	if r := searchOperatorStops(reportOperators, "s", 10); r != nil {
 		t.Errorf("one letter should not search: %s", toJSON(r))
 	}
-	if r := searchRailStations("nowhere", 10); len(r) != 0 {
+	if r := searchOperatorStops(reportOperators, "nowhere", 10); len(r) != 0 {
 		t.Errorf("nowhere: %s", toJSON(r))
 	}
-	if r := searchRailStations("ar", 1); len(r) != 1 {
+	if r := searchOperatorStops(reportOperators, "ar", 1); len(r) != 1 {
 		t.Errorf("limit 1: %d", len(r))
 	}
 }

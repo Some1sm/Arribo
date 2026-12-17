@@ -642,14 +642,6 @@ func (g *gcData) nearestDepartureForDir(lineID, stopID, dirID int, expected time
 	return best, !best.IsZero()
 }
 
-// nearestDeparture finds the published departure of lineID at stopID closest to
-// expected within [expected - maxLate, expected + maxEarly] (i.e. delay in
-// [-maxEarly, +maxLate]). Returns ok=false when the timetable has no entry for
-// this line's weekday or nothing lies in that window.
-func (g *gcData) nearestDeparture(lineID, stopID int, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
-	return g.nearestDepartureForDir(lineID, stopID, -1, expected, maxEarly, maxLate)
-}
-
 // movDueFunc is the poller's view of the timetable for one stop: when each
 // followed line is next due there. nil when the file is not loaded.
 func movDueFunc(stopID int, now time.Time) func(lineID int) (time.Time, bool) {

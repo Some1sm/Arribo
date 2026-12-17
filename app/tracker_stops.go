@@ -1258,30 +1258,6 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 	}
 }
 
-// warmLineStopsCache computes every stop board of a line in the background.
-func (t *MataroTracker) warmLineStopsCache(lineID any) {
-	lID := t.normalizeLineId(lineID)
-	if lID == "" {
-		lID = "1"
-	}
-	var ids []string
-	seen := map[string]bool{}
-	for _, r := range t.routes(lID) {
-		for _, s := range objList(r.Get("stops")) {
-			if truthy(s.Get("id")) {
-				id := jsString(s.Get("id"))
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
-			}
-		}
-	}
-	for _, id := range ids {
-		t.getStopDepartures(id, lID, "0", O("skipCache", true, "skipSiri", true))
-	}
-}
-
 // getTargetStopETA is the stop view for one line and direction.
 func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Obj) *Obj {
 	if opts == nil {

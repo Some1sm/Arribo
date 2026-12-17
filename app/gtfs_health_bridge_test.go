@@ -126,7 +126,7 @@ func TestWorkerExecuteDbOperationGetGtfsFeedHealth(t *testing.T) {
 	t.Cleanup(func() { k.railTT.close() })
 
 	refNow := time.Date(2026, 12, 20, 12, 0, 0, 0, madrid)
-	want := gtfsFeedHealthList(context.Background(), refNow)
+	want := gtfsFeedHealthListFrom(context.Background(), &sharedRailTT, refNow)
 
 	k.w.mu.Lock()
 	gotRaw, err := k.executeDbOperation(context.Background(), "getGtfsFeedHealth", O("nowMs", float64(refNow.UnixMilli())))

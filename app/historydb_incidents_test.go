@@ -36,7 +36,7 @@ func TestAnomalyIndexParity(t *testing.T) {
 	for _, vid := range []any{"2675", "2676", "9999", "", nil} {
 		for _, lc := range []any{"L1", "l1", "L2", "L8"} {
 			for _, ts := range []any{500.0, 1000.0, 1500.0, 1900.0, 2000.0, 2100.0, 3500.0, 4000.0, 5000.0, 6000.0, 7000.0, math.NaN()} {
-				want := relinkCovering(relinks, vid, lc, ts)
+				want := coveringFind(relinks, vid, lc, ts, "staleFromTs", "staleToTs")
 				got := rIdx.covering(vid, lc, ts)
 				if got != want {
 					t.Fatalf("covering(%v, %v, %v) = %v, want %v", vid, lc, ts, got, want)
@@ -626,7 +626,12 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	//   L1: 2670 (2 rows -> 1 ep), ""@Pl.Tereses (1 row -> 1 ep), 2671 (3 rows -> 2 eps) => 6 rows, 4 eps
 	//   L2: 2670 (1 row -> 1 ep), ""@Pl.Tereses (1 row -> 1 ep) => 2 rows, 2 eps
 	//   ALL: 8 rows, 2 without vehicleId, 6 distinctEpisodes.
-	dqAll := h.delayDataQuality(1.0, "ALL", 5.0)
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+	dqAll := rdr.delayDataQuality(1.0, "ALL", 5.0)
 	if dqAll.Num("totalRawRows") != 8 {
 		t.Fatalf("ALL minDelay=5 totalRawRows = %v, want 8", dqAll.Num("totalRawRows"))
 	}
@@ -647,7 +652,7 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 		{"L1", 6, 4},
 		{"L2", 2, 2},
 	} {
-		dq := h.delayDataQuality(1.0, tc.line, 5.0)
+		dq := rdr.delayDataQuality(1.0, tc.line, 5.0)
 		insp := h.inspectDelayIncident(O("lineCode", tc.line, "at", base+10*min, "windowMins", 60.0, "minDelay", 5.0))
 		inspDQ := asObj(insp.Get("dataQuality"))
 		if dq.Num("totalRawRows") != tc.wantRows || inspDQ.Num("totalRawRowsReturned") != tc.wantRows {
@@ -661,7 +666,7 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	}
 
 	// Higher minDelay=7 excludes the delay=6 rows (leaving only 2670 on L1 [2 rows, 1 ep] and L2 [1 row, 1 ep]).
-	dqHigh := h.delayDataQuality(1.0, "ALL", 7.0)
+	dqHigh := rdr.delayDataQuality(1.0, "ALL", 7.0)
 	inspHigh := h.inspectDelayIncident(O("lineCode", "ALL", "at", base+10*min, "windowMins", 60.0, "minDelay", 7.0))
 	inspHighDQ := asObj(inspHigh.Get("dataQuality"))
 	if dqHigh.Num("totalRawRows") != 3 || inspHighDQ.Num("totalRawRowsReturned") != 3 {
@@ -674,7 +679,7 @@ func TestDelayDataQualityLineCodeAndDelayFilters(t *testing.T) {
 	}
 
 	// Verify minDelay clamping: minDelay <= 0 clamps to 1 (excludes sentinels -15 and -25, includes 2.0 and 4.9).
-	dqClamped := h.delayDataQuality(1.0, "ALL", -30.0)
+	dqClamped := rdr.delayDataQuality(1.0, "ALL", -30.0)
 	inspClamped := h.inspectDelayIncident(O("lineCode", "ALL", "at", base+10*min, "windowMins", 60.0, "minDelay", -30.0))
 	inspClampedDQ := asObj(inspClamped.Get("dataQuality"))
 	if dqClamped.Num("totalRawRows") != 10 || inspClampedDQ.Num("totalRawRowsReturned") != 10 {
@@ -832,7 +837,7 @@ func BenchmarkAnomalyLookup_Linear(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = relinkCovering(list, "2609", "L1", float64((i%200)*10000+1000))
+		_ = coveringFind(list, "2609", "L1", float64((i%200)*10000+1000), "staleFromTs", "staleToTs")
 	}
 }
 
@@ -876,7 +881,12 @@ func BenchmarkBuildEdgeCases_PerCaseBaseline(b *testing.B) {
 	h.snapshotRetentionHours = 36
 	seedLargeIncidentFixture(b, h, 20, 80)
 	sc := lineScope{since: float64(nowMs()) - 168*3600*1000, until: float64(nowMs()), lineWhereSQL: " AND (line_code = ? OR line_code = ? OR line_id = ?)", lineParams: []any{"L1", "1", "1"}}
-	ph, err := h.findPhantomStretches(sc)
+	rBase, err := h.acquireReader()
+	if err != nil {
+		b.Fatal(err)
+	}
+	ph, err := rBase.findPhantomStretches(sc)
+	rBase.close()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -901,14 +911,19 @@ func BenchmarkBuildEdgeCases_Batched(b *testing.B) {
 	h.snapshotRetentionHours = 36
 	seedLargeIncidentFixture(b, h, 20, 80)
 	sc := lineScope{since: float64(nowMs()) - 168*3600*1000, until: float64(nowMs()), lineWhereSQL: " AND (line_code = ? OR line_code = ? OR line_id = ?)", lineParams: []any{"L1", "1", "1"}}
-	ph, err := h.findPhantomStretches(sc)
+	rBatch, err := h.acquireReader()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer rBatch.close()
+	ph, err := rBatch.findPhantomStretches(sc)
 	if err != nil {
 		b.Fatal(err)
 	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = h.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
+		_ = rBatch.buildEdgeCases(ph.relinks, ph.deadheads, ph.jumps, ph.backs, nil)
 	}
 }
 
@@ -1288,7 +1303,12 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 		lineWhereSQL: mataroAgencySQL + " AND (line_code = ? OR line_code = ?)",
 		lineParams:   []any{"L1", "1"},
 	}
-	ph, err := h.findPhantomStretches(sc)
+	rdrPh, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	ph, err := rdrPh.findPhantomStretches(sc)
+	rdrPh.close()
 	if err != nil {
 		t.Fatalf("findPhantomStretches: %v", err)
 	}
@@ -1373,13 +1393,8 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 		t.Errorf("vehicle 2692 stopProgression len = %d, want 3", len(prog))
 	}
 
-	// Verify direct buildVehicleTrajectory also excludes -99 and -15 sentinel rows.
-	rdr, err := h.acquireReader()
-	if err != nil {
-		t.Fatalf("acquireReader: %v", err)
-	}
-	defer rdr.close()
-	traj, err := rdr.buildVehicleTrajectory(&incTrack{
+	// Verify buildVehicleTrajectoryFromRows directly produces signal_lost for the valid rows of 2690.
+	traj := buildVehicleTrajectoryFromRows(&incTrack{
 		vehicleID: "2690",
 		lineCode:  "L1",
 		direction: "0",
@@ -1387,15 +1402,15 @@ func TestSentinelDelaysExcludedFromIncidentsAndPhantoms(t *testing.T) {
 		lastTs:    tVeh99 + 2*min,
 		lastStop:  stops0[3],
 		lastDelay: 13.0,
-	}, 5.0)
-	if err != nil {
-		t.Fatalf("buildVehicleTrajectory: %v", err)
-	}
+	}, 5.0, []trajRow{
+		{lineCode: "L1", stopName: stops0[2], delayMins: 12.0, direction: "0", timestamp: tVeh99, ts: tVeh99},
+		{lineCode: "L1", stopName: stops0[3], delayMins: 13.0, direction: "0", timestamp: tVeh99 + 2*min, ts: tVeh99 + 2*min},
+	}, scheduleStopIndex())
 	if er := jsString(traj.endReason); er != "signal_lost" {
-		t.Errorf("direct buildVehicleTrajectory endReason = %q, want signal_lost", er)
+		t.Errorf("direct buildVehicleTrajectoryFromRows endReason = %q, want signal_lost", er)
 	}
 	if len(traj.progression) != 2 {
-		t.Errorf("direct buildVehicleTrajectory progression len = %d, want 2", len(traj.progression))
+		t.Errorf("direct buildVehicleTrajectoryFromRows progression len = %d, want 2", len(traj.progression))
 	}
 
 	// Verify in-memory groupSamples / findTripRelinks excludes <= -15 sentinels

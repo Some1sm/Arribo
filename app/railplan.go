@@ -1348,61 +1348,6 @@ func buildExpandedRailEnds(m map[string]railEnd, groupsByAgency map[string]map[s
 	return out
 }
 
-// expandRailEnds keys each end by every platform of its station, since the
-// legs name the platform a train calls at. Candidate stops are grouped by
-// agency and expanded with one batched stationPlatformGroups query per agency
-// in parallel.
-func (k *Worker) expandRailEnds(ctx context.Context, m map[string]railEnd) map[string]railEnd {
-	if len(m) == 0 {
-		return map[string]railEnd{}
-	}
-	byAg := map[string][]string{}
-	for _, e := range m {
-		byAg[e.Agency] = append(byAg[e.Agency], e.StopID)
-	}
-	agencies := make([]string, 0, len(byAg))
-	for ag := range byAg {
-		sort.Strings(byAg[ag])
-		agencies = append(agencies, ag)
-	}
-	sort.Strings(agencies)
-
-	results := make([]map[string][]string, len(agencies))
-	sem := make(chan struct{}, railPlanMaxConcurrency)
-	var wg sync.WaitGroup
-expLoop:
-	for i, agency := range agencies {
-		idx, ag := i, agency
-		stops := byAg[ag]
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			break expLoop
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			tt, err := k.railTT.get(ag)
-			if err != nil {
-				return
-			}
-			if groups, err := tt.stationPlatformGroups(ctx, stops); err == nil {
-				results[idx] = groups
-			}
-		}()
-	}
-	wg.Wait()
-
-	groupsByAgency := make(map[string]map[string][]string, len(agencies))
-	for i, ag := range agencies {
-		if results[i] != nil {
-			groupsByAgency[ag] = results[i]
-		}
-	}
-	return buildExpandedRailEnds(m, groupsByAgency)
-}
-
 // applyLiveRailDelays drops the legs of trips the operator has cancelled
 // and shifts those of trips it reports a train for by that trip's delay
 // (when plausible); others stay timetable.

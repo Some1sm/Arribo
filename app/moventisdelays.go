@@ -158,13 +158,9 @@ func matchMovSched(sched []string, expected time.Time, maxEarly, maxLate time.Du
 	return best, !best.IsZero()
 }
 
-// observe inspects a stop's live predictions for one line and records a delay
+// observeDir inspects a stop's live predictions for one line and records a delay
 // observation when an approaching bus (eta <= movDelayMaxApproach) matches a
 // scheduled departure from the Generalitat GTFS or moventis.es timetable.
-func (t *movDelayTracker) observe(lineID int, lineCode string, stopID int, etas []float64, sched []string, at time.Time, g *gcData) {
-	t.observeDir(lineID, lineCode, stopID, -1, etas, sched, at, g)
-}
-
 func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID int, etas []float64, sched []string, at time.Time, g *gcData) {
 	if t == nil || len(etas) == 0 || lineID <= 0 {
 		return
@@ -256,11 +252,6 @@ const (
 	movBottleneckSevere  = 20  // ...or this share (%) of severely late visits
 	movMaxReportStops    = 100
 )
-
-// report builds the additive `delays` JSON object for /api/moventis?hours=H.
-func (t *movDelayTracker) report(hours float64, now time.Time) *Obj {
-	return t.reportWithStatic(hours, now, nil)
-}
 
 // reportWithStatic builds the full `delays` analytics payload for Dades,
 // resolving stop names and line names from static when available.

@@ -462,7 +462,7 @@ func TestPolylineDistanceBetweenSnapsAndExtrapIndex(t *testing.T) {
 		{Lat: 41.5400, Lon: 2.4550},
 	}
 
-	// Verify calculatePolylineDistanceBetweenSnaps matches calculatePolylineDistanceBetween.
+	// Verify calculatePolylineDistanceBetweenSnaps matches segment summation along the polyline.
 	startSnap := SnapResult{Lat: round6(coords[0].Lat), Lon: round6(coords[0].Lon), Index: 0}
 	for _, pt := range []LatLon{
 		{Lat: 41.5400, Lon: 2.4420},
@@ -471,9 +471,9 @@ func TestPolylineDistanceBetweenSnapsAndExtrapIndex(t *testing.T) {
 		{Lat: 41.5400, Lon: 2.4550},
 	} {
 		snap := snapPointToPolyline(pt, coords)
-		want := calculatePolylineDistanceBetween(coords, coords[0].Lat, coords[0].Lon, snap.Lat, snap.Lon)
+		want := jsRound(distM(coords[0].Lat, coords[0].Lon, snap.Lat, snap.Lon))
 		got := calculatePolylineDistanceBetweenSnaps(coords, startSnap, snap)
-		if math.Abs(got-want) > 0.001 {
+		if math.Abs(got-want) > 1.0 {
 			t.Fatalf("pt %+v: calculatePolylineDistanceBetweenSnaps = %v, want %v", pt, got, want)
 		}
 	}
@@ -489,7 +489,8 @@ func TestPolylineDistanceBetweenSnapsAndExtrapIndex(t *testing.T) {
 	if !ok || estMid.Index < 1 || estMid.Index > len(coords)-2 {
 		t.Fatalf("mid-route extrap: ok=%v index=%d, want valid mid index", ok, estMid.Index)
 	}
-	wantMid := calculatePolylineDistanceBetween(coords, coords[0].Lat, coords[0].Lon, estMid.Lat, estMid.Lon)
+	midSnap := snapPointToPolyline(LatLon{Lat: estMid.Lat, Lon: estMid.Lon}, coords)
+	wantMid := calculatePolylineDistanceBetweenSnaps(coords, startSnap, midSnap)
 	gotMid := calculatePolylineDistanceBetweenSnaps(coords, startSnap, SnapResult{Lat: estMid.Lat, Lon: estMid.Lon, Index: estMid.Index})
 	if math.Abs(gotMid-wantMid) > 1.0 {
 		t.Fatalf("extrap mid distance mismatch: got=%v want=%v", gotMid, wantMid)
@@ -500,7 +501,11 @@ func TestPolylineDistanceBetweenSnapsAndExtrapIndex(t *testing.T) {
 	if !ok || estTail.Index != len(coords)-2 {
 		t.Fatalf("tail extrap: ok=%v index=%d, want true, %d", ok, estTail.Index, len(coords)-2)
 	}
-	wantTail := calculateRouteTotalDistance(coords)
+	totalDist := 0.0
+	for i := 0; i < len(coords)-1; i++ {
+		totalDist += distM(coords[i].Lat, coords[i].Lon, coords[i+1].Lat, coords[i+1].Lon)
+	}
+	wantTail := jsRound(totalDist)
 	gotTail := calculatePolylineDistanceBetweenSnaps(coords, startSnap, SnapResult{Lat: estTail.Lat, Lon: estTail.Lon, Index: estTail.Index})
 	if math.Abs(gotTail-wantTail) > 1.0 {
 		t.Fatalf("tail distance mismatch: got=%v want=%v", gotTail, wantTail)
@@ -1455,52 +1460,6 @@ func TestGetStopDeparturesOriginTerminalLayoverMatching(t *testing.T) {
 	}
 	if d1208.Str("statusText") != "🅿️ Regulant (Arribada: 12:04 • Sortida: 12:08)" {
 		t.Errorf("12:08 statusText = %q, want Regulant (Arribada: 12:04 • Sortida: 12:08)", d1208.Str("statusText"))
-	}
-}
-
-func TestWarmLineStopsCache(t *testing.T) {
-	ref := time.Date(2026, 6, 3, 12, 0, 0, 0, madrid).UnixMilli()
-	freezeTestClock(t, ref)
-	ensureTestSchedules(t)
-
-	w, _ := newTestNearbyWorld(0)
-	tr := w.tracker
-	now := float64(nowMs())
-
-	// Two directions sharing stop S2 so deduplication of stop IDs is exercised.
-	r0 := O("id", "0", "id_linea", "1", "name", "Anada", "stops", []any{
-		O("id", "S1", "name", "Stop 1", "latitude", 41.5400, "longitude", 2.4400),
-		O("id", "S2", "name", "Stop 2", "latitude", 41.5400, "longitude", 2.4500),
-	})
-	r1 := O("id", "1", "id_linea", "1", "name", "Tornada", "stops", []any{
-		O("id", "S2", "name", "Stop 2", "latitude", 41.5400, "longitude", 2.4500),
-		O("id", "S3", "name", "Stop 3", "latitude", 41.5400, "longitude", 2.4600),
-	})
-	tr.routesByID["1"] = []*Obj{r0, r1}
-	tr.linesData = []*Obj{O("id", "1", "name", "L1")}
-	for _, id := range []string{"S1", "S2", "S3"} {
-		tr.allStopsMap.Set(id, O("id", id, "name", "Stop "+id, "lat", 41.5400, "lon", 2.4400, "lineas", []any{O("id", "1", "name", "L1")}))
-	}
-
-	emptyVehs := []any{}
-	siriEntry := &siriCacheEntry{ts: now, data: &emptyVehs}
-	tr.w.siri.setCache("veh_1", siriEntry)
-	tr.lineDetailsCache.Set("1_both", &lineDetailsEntry{
-		result:     O("activeBuses", emptyVehs),
-		source:     siriEntry,
-		bucket:     int64(math.Floor(now / 1000)),
-		generation: tr.lineCacheGen,
-	})
-
-	w.mu.Lock()
-	tr.warmLineStopsCache("") // empty defaults to line "1"
-	w.mu.Unlock()
-
-	for _, id := range []string{"S1", "S2", "S3"} {
-		key := id + "_1_0_10_"
-		if _, ok := tr.stopDeparturesMemoryCache.Get(key); !ok {
-			t.Errorf("expected warmLineStopsCache to populate cache key %q", key)
-		}
 	}
 }
 

@@ -30,7 +30,7 @@ func TestTimesProvenanceHelpers(t *testing.T) {
 		})
 	}
 
-	// countTimesProvenance & provCounts.toObj()
+	// countTimesProvenance
 	rows := []*Obj{
 		nil,
 		O("scheduledTime", "10:00", "actualTime", "10:01"),
@@ -39,9 +39,8 @@ func TestTimesProvenanceHelpers(t *testing.T) {
 		O("scheduledTime", "10:00", "actualTime", "10:04", "timesSource", timesSourceDerivedBackfill),
 	}
 	counts := countTimesProvenance(rows)
-	obj := counts.toObj()
-	if obj.Num("observed") != 1 || obj.Num("derived") != 1 || obj.Num("backfill") != 2 || obj.Num("none") != 1 {
-		t.Fatalf("unexpected provCounts.toObj(): %s", toJSON(obj))
+	if counts.observed != 1 || counts.derived != 1 || counts.backfill != 2 || counts.none != 1 {
+		t.Fatalf("unexpected provCounts: %+v", counts)
 	}
 
 	// summariseTimesProvenance — all branches

@@ -124,16 +124,6 @@ func (d *IngestionDaemon) writeRailCancels() {
 	}
 }
 
-// recordRailCancel upserts one cancellation.
-func (h *HistoryDB) recordRailCancel(c railCancel) {
-	if !h.ensureOpen() {
-		return
-	}
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	h.recordRailCancelLocked(c)
-}
-
 func (h *HistoryDB) recordRailCancelLocked(c railCancel) {
 	if h.conn == nil {
 		return

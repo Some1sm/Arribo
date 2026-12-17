@@ -150,25 +150,13 @@ func (t *rtTimetable) loadTripNumbers(ctx context.Context) (map[string][]string,
 	return out, rows.Err()
 }
 
-// tripForNumber is the one imported trip that runs train `number` on service
-// date (YYYYMMDD): Renfe publishes the same number once per day-type service
-// ("5127M15916R11", "5148M15916R11", ...), so the candidates are narrowed to
-// the services active that day. "" when none is active or the active ones
-// belong to different routes (then the line would be a guess). Cached,
-// bounded.
-func (t *rtTimetable) tripForNumber(ctx context.Context, number, date string) string {
-	if v := t.tripForNumberOn(ctx, number, date); v != ldAmbiguous {
-		return v
-	}
-	return ""
-}
-
 // ldAmbiguous is what tripForNumberOn answers when trips on different routes
 // run the number that day (never a real trip id).
 const ldAmbiguous = "?"
 
-// tripForNumberOn is tripForNumber, telling "ambiguous" (ldAmbiguous) apart
-// from "no trip that day" ("").
+// tripForNumberOn returns the one imported trip that runs train `number` on
+// service date (YYYYMMDD), telling "ambiguous" (ldAmbiguous) apart from
+// "no trip that day" ("").
 func (t *rtTimetable) tripForNumberOn(ctx context.Context, number, date string) string {
 	key := "\x03" + number + "\x00" + date
 	t.mu.Lock()

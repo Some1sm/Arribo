@@ -157,7 +157,7 @@ func TestDownloadFileHeadersRejectsHTTPSDowngrade(t *testing.T) {
 }
 
 func TestGTFSCheckRedirectLimitsAndSchemes(t *testing.T) {
-	check := gtfsCheckRedirect(map[string]string{"ApiKey": "secret", "X-Other": "val"})
+	check := safeCheckRedirectWithHeaders(map[string]string{"ApiKey": "secret", "X-Other": "val"})
 
 	initialReq, _ := http.NewRequest(http.MethodGet, "https://nap.transportes.gob.es/api/1", nil)
 
@@ -288,10 +288,10 @@ func TestDownloadFileAndHeadersRetry404AndOverflow(t *testing.T) {
 
 	dir := t.TempDir()
 
-	// 1. downloadFile happy path.
+	// 1. downloadFileHeaders happy path.
 	okPath := filepath.Join(dir, "ok.zip")
-	if err := downloadFile(context.Background(), srv.URL+"/ok.zip", okPath); err != nil {
-		t.Fatalf("downloadFile failed: %v", err)
+	if err := downloadFileHeaders(context.Background(), srv.URL+"/ok.zip", okPath, nil); err != nil {
+		t.Fatalf("downloadFileHeaders failed: %v", err)
 	}
 	got, err := os.ReadFile(okPath)
 	if err != nil || string(got) != "PK-simple-download" {
@@ -361,13 +361,13 @@ func TestRefreshTimetableAndWithZip(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// 1. refreshTimetable downloads and imports synthetic GTFS ZIP.
+	// 1. refreshTimetableWithZip downloads and imports synthetic GTFS ZIP.
 	src := rtSource{
 		AgencyID:  "test_refresh_ok",
 		staticURL: srv.URL + "/feed.zip",
 	}
-	if err := refreshTimetable(context.Background(), src); err != nil {
-		t.Fatalf("refreshTimetable failed: %v", err)
+	if err := refreshTimetableWithZip(context.Background(), src, ""); err != nil {
+		t.Fatalf("refreshTimetableWithZip failed: %v", err)
 	}
 	dbPath := gtfsTimetablePath(src.AgencyID)
 	if _, err := os.Stat(dbPath); err != nil {

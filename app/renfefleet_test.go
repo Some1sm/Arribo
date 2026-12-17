@@ -7,7 +7,7 @@ import (
 )
 
 func TestRenfeUsualSeries(t *testing.T) {
-	m, err := readRenfeUsualSeries("../src/data/renfe_fleet.json")
+	m, _, err := readRenfeFleetData("../src/data/renfe_fleet.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,12 +178,6 @@ type railStationHit struct {
 	lines      []rtRoute
 }
 
-// searchRailStations returns up to limit rail stations (Rodalies, FGC) whose
-// name contains q (case and accents ignored). Used by the rail journey planner.
-func searchRailStations(q string, limit int) []any {
-	return searchOperatorStops(reportOperators, q, limit)
-}
-
 // searchCatalogStops returns up to limit stops across every openable operator
 // in rtCatalog (Rodalies, FGC, TMB, TRAM, AMB, Moventis, Sagalés, Girona).
 func searchCatalogStops(q string, limit int) []any {

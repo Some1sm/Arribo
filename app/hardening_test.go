@@ -401,54 +401,6 @@ func TestIngestionDaemonTaskAndEveryRecoverPanics(t *testing.T) {
 	w.mu.Unlock()
 }
 
-func TestFlightRecorderAutoExtrapolationRecoversPanic(t *testing.T) {
-	w := newWorld("fr-test")
-	fr := w.fr
-	fr.extrapolationInterval = 10 * time.Millisecond
-
-	// Inject a corrupt non-*Obj entry so extrapolateStaleVehicles panics on type assertion.
-	fr.vehicles.Set("corrupt", "not-an-obj")
-
-	// Direct tick must recover and unlock w.mu.
-	fr.runAutoExtrapolationTick()
-	if !w.mu.TryLock() {
-		t.Fatal("f.w.mu remained locked after panicking runAutoExtrapolationTick")
-	}
-	w.mu.Unlock()
-
-	// Start the background ticker goroutine with the corrupt entry still present.
-	w.mu.Lock()
-	fr.startAutoExtrapolation()
-	w.mu.Unlock()
-	defer func() {
-		w.mu.Lock()
-		fr.setAutoExtrapolation(false)
-		w.mu.Unlock()
-	}()
-
-	// Allow at least one panicking tick to run, then acquire w.mu to prove it was unlocked,
-	// clear the corrupt entry, and add a stale vehicle that a subsequent tick must evict.
-	time.Sleep(35 * time.Millisecond)
-
-	w.mu.Lock()
-	fr.vehicles.Delete("corrupt")
-	staleTime := float64(nowMs()) - fr.maxExtrapolationMs - 10_000
-	fr.vehicles.Set("stale-1", O("vehicleId", "stale-1", "lineCode", "L1", "observedAt", staleTime))
-	w.mu.Unlock()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		w.mu.Lock()
-		_, exists := fr.vehicles.Get("stale-1")
-		w.mu.Unlock()
-		if !exists {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("auto-extrapolation ticker did not process subsequent tick after panic")
-}
-
 func TestWorkerBridgeConsumeRecoversPanic(t *testing.T) {
 	s := newWorld("server-consume-test")
 	b := newWorkerBridge(s, nil)

@@ -76,10 +76,6 @@ func countTimesProvenance(rows []*Obj) provCounts {
 	return c
 }
 
-func (c provCounts) toObj() *Obj {
-	return O("observed", c.observed, "derived", c.derived, "backfill", c.backfill, "none", c.none)
-}
-
 func summariseTimesProvenance(c provCounts) string {
 	var present []string
 	if c.observed > 0 {

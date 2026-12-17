@@ -359,12 +359,6 @@ func (h *HistoryDB) checkpointPassiveLocked() bool {
 	return true
 }
 
-func (h *HistoryDB) checkpointTruncate() bool {
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	return h.checkpointTruncateLocked()
-}
-
 func (h *HistoryDB) checkpointTruncateLocked() bool {
 	if h.conn == nil {
 		return false

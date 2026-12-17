@@ -219,7 +219,7 @@ func TestGencatCalendarGapWeekdayFallback(t *testing.T) {
 		{7001, 8, 42, "08:29"},
 	}
 	for _, tc := range cases {
-		matched, ok := g.nearestDeparture(53, tc.stopID, thu(tc.h, tc.m), movDelayMaxEarly, movDelayMaxLate)
+		matched, ok := g.nearestDepartureForDir(53, tc.stopID, -1, thu(tc.h, tc.m), movDelayMaxEarly, movDelayMaxLate)
 		if !ok {
 			t.Errorf("C-10 stop %d at %02d:%02d: expected fallback match, got ok=false", tc.stopID, tc.h, tc.m)
 			continue

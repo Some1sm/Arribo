@@ -80,10 +80,6 @@ type renfeMapSnapshot struct {
 	LDAt       time.Time
 }
 
-func (m *renfeMapSnapshot) fresh(now time.Time) bool {
-	return m != nil && !m.At.IsZero() && now.Sub(m.At) <= renfeMapMaxAge
-}
-
 func (m *renfeMapSnapshot) commuterFresh(now time.Time) bool {
 	if m == nil {
 		return false

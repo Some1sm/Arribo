@@ -394,8 +394,18 @@ func TestReportEndpointsCacheControlAndETag304(t *testing.T) {
 
 func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
 	h := newTestHistoryDB(t)
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
 	// Empty DB -> nil, nil
-	empty, err := h.delayMeasurementComparison(0, mataroVisitsScopeSQL, "")
+	emptyScan, err := rdr.scanJournalismReport(0, true, "")
+	if err != nil {
+		t.Fatalf("empty scan: %v", err)
+	}
+	empty, err := emptyScan.comp.build()
 	if err != nil || empty != nil {
 		t.Fatalf("empty comparison: got (%v, %v), want (nil, nil)", empty, err)
 	}
@@ -424,7 +434,11 @@ func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
 		}
 	}
 
-	out, err := h.delayMeasurementComparison(baseTs-1000, mataroVisitsScopeSQL, "")
+	scan, err := rdr.scanJournalismReport(baseTs-1000, true, "")
+	if err != nil {
+		t.Fatalf("scanJournalismReport failed: %v", err)
+	}
+	out, err := scan.comp.build()
 	if err != nil || out == nil {
 		t.Fatalf("comparison failed: out=%v err=%v", out, err)
 	}

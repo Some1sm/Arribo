@@ -955,10 +955,6 @@ func classifyGtfsFeedHorizon(effectiveEndDate string, now time.Time) (daysRemain
 	}
 }
 
-func gtfsFeedHealthList(ctx context.Context, now time.Time) []any {
-	return gtfsFeedHealthListFrom(ctx, &sharedRailTT, now)
-}
-
 func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now time.Time) []any {
 	if ctx == nil {
 		ctx = context.Background()

@@ -161,20 +161,26 @@ func TestRenfeMapEnabledAndSnapshotFresh(t *testing.T) {
 
 	now := time.Unix(1_800_000_000, 0)
 	var nilSnap *renfeMapSnapshot
-	if nilSnap.fresh(now) {
+	if nilSnap.commuterFresh(now) || nilSnap.ldFresh(now) {
 		t.Error("nil snapshot must not be fresh")
 	}
-	if (&renfeMapSnapshot{}).fresh(now) {
+	if (&renfeMapSnapshot{}).commuterFresh(now) || (&renfeMapSnapshot{}).ldFresh(now) {
 		t.Error("zero-At snapshot must not be fresh")
 	}
-	if !(&renfeMapSnapshot{At: now.Add(-30 * time.Second)}).fresh(now) {
-		t.Error("recent snapshot must be fresh")
+	if !(&renfeMapSnapshot{At: now.Add(-30 * time.Second)}).commuterFresh(now) {
+		t.Error("recent snapshot must be commuterFresh")
 	}
-	if !(&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge)}).fresh(now) {
-		t.Error("boundary snapshot at renfeMapMaxAge must be fresh")
+	if !(&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge)}).commuterFresh(now) {
+		t.Error("boundary snapshot at renfeMapMaxAge must be commuterFresh")
 	}
-	if (&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge - time.Second)}).fresh(now) {
-		t.Error("expired snapshot must not be fresh")
+	if (&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge - time.Second)}).commuterFresh(now) {
+		t.Error("expired snapshot must not be commuterFresh")
+	}
+	if !(&renfeMapSnapshot{At: now.Add(-30 * time.Second)}).ldFresh(now) {
+		t.Error("recent snapshot must be ldFresh")
+	}
+	if (&renfeMapSnapshot{At: now.Add(-renfeMapMaxAge - time.Second)}).ldFresh(now) {
+		t.Error("expired snapshot must not be ldFresh")
 	}
 }
 

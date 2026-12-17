@@ -87,12 +87,12 @@ func TestGeocodeCataloniaCachesAndParses(t *testing.T) {
 	resetGeocodeState(t, ts.URL)
 
 	var s *Server
-	h1 := s.geocodeCatalonia(context.Background(), "Balmes 120 Barcelona", 5)
+	h1 := s.geocodeCataloniaWithAwait(context.Background(), "Balmes 120 Barcelona", 5, nil)
 	if len(h1) != 1 || h1[0].Name != "Carrer de Balmes, 120" {
 		t.Fatalf("unexpected h1: %+v", h1)
 	}
 	// Second identical query must hit cache without calling upstream again.
-	h2 := s.geocodeCatalonia(context.Background(), "balmes 120 barcelona", 5)
+	h2 := s.geocodeCataloniaWithAwait(context.Background(), "balmes 120 barcelona", 5, nil)
 	if len(h2) != 1 || calls != 1 {
 		t.Fatalf("expected cached result with 1 upstream call, got len=%d calls=%d", len(h2), calls)
 	}
@@ -260,7 +260,7 @@ func TestGeocodeCataloniaSkipsCacheOnAbortedOrSaturatedLookup(t *testing.T) {
 	// 1. Cancelled context must not cache an empty result.
 	cctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if hits := s.geocodeCatalonia(cctx, "La Riera 10 Mataro", 5); len(hits) != 0 {
+	if hits := s.geocodeCataloniaWithAwait(cctx, "La Riera 10 Mataro", 5, nil); len(hits) != 0 {
 		t.Fatalf("expected no hits on cancelled context, got %+v", hits)
 	}
 
@@ -268,7 +268,7 @@ func TestGeocodeCataloniaSkipsCacheOnAbortedOrSaturatedLookup(t *testing.T) {
 	geocodeMu.Lock()
 	geocodeNext = time.Now().Add(catGeocodeMaxWait + time.Second)
 	geocodeMu.Unlock()
-	if hits := s.geocodeCatalonia(context.Background(), "La Riera 10 Mataro", 5); len(hits) != 0 {
+	if hits := s.geocodeCataloniaWithAwait(context.Background(), "La Riera 10 Mataro", 5, nil); len(hits) != 0 {
 		t.Fatalf("expected no hits on saturated queue, got %+v", hits)
 	}
 
@@ -276,11 +276,11 @@ func TestGeocodeCataloniaSkipsCacheOnAbortedOrSaturatedLookup(t *testing.T) {
 	geocodeMu.Lock()
 	geocodeNext = time.Time{}
 	geocodeMu.Unlock()
-	h1 := s.geocodeCatalonia(context.Background(), "La Riera 10 Mataro", 5)
+	h1 := s.geocodeCataloniaWithAwait(context.Background(), "La Riera 10 Mataro", 5, nil)
 	if len(h1) != 1 || h1[0].Name != "La Riera, 10" {
 		t.Fatalf("expected real Nominatim hit after aborted lookups, got %+v", h1)
 	}
-	h2 := s.geocodeCatalonia(context.Background(), "la riera 10 mataro", 5)
+	h2 := s.geocodeCataloniaWithAwait(context.Background(), "la riera 10 mataro", 5, nil)
 	if len(h2) != 1 || calls.Load() != 1 {
 		t.Fatalf("expected valid hit to be cached (calls=1), got len=%d calls=%d", len(h2), calls.Load())
 	}
@@ -457,7 +457,7 @@ func TestGeocodeCataloniaLocalStreetAndCatalogFallbackAndDedup(t *testing.T) {
 	}
 
 	// Verify cached result respects a tighter limit.
-	cachedLimited := s.geocodeCatalonia(context.Background(), "la riera", 2)
+	cachedLimited := s.geocodeCataloniaWithAwait(context.Background(), "la riera", 2, nil)
 	if len(cachedLimited) != 2 {
 		t.Fatalf("expected cached limit=2 to return 2 hits, got %d", len(cachedLimited))
 	}

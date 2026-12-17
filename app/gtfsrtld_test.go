@@ -136,10 +136,10 @@ func TestLDTripForNumberRetriesAfterFailure(t *testing.T) {
 	tt := openRailTestTimetableWith(t, feed)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := tt.tripForNumber(cancelled, "15916", "20261123"); got != "" {
+	if got := tt.tripForNumberOn(cancelled, "15916", "20261123"); got != "" {
 		t.Fatalf("cancelled lookup = %q, want \"\"", got)
 	}
-	if got := tt.tripForNumber(context.Background(), "15916", "20261123"); got != "5127M15916R11" {
+	if got := tt.tripForNumberOn(context.Background(), "15916", "20261123"); got != "5127M15916R11" {
 		t.Fatalf("lookup after a failure = %q, want 5127M15916R11", got)
 	}
 }
@@ -160,7 +160,7 @@ func TestLDTripUsesFeedDate(t *testing.T) {
 	tt := openRailTestTimetableWith(t, feed)
 	ctx := context.Background()
 	const header = 1795536605 // 2026-11-24 17:10 Madrid
-	if got := tt.tripForNumber(ctx, "15726", ldServiceDate("1572612026-11-23")); got != "" {
+	if got := tt.tripForNumberOn(ctx, "15726", ldServiceDate("1572612026-11-23")); got != "" {
 		t.Fatalf("trip id date alone matched %q; the fixture should need the feed date", got)
 	}
 	if got := tt.ldTrip(ctx, "15726", "1572612026-11-23", header); got != "5127M15726R11" {

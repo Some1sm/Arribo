@@ -110,7 +110,7 @@ func TestFindTripRelinksDBAndCacheFallback(t *testing.T) {
 	defer r.close()
 
 	sc := lineScope{since: base - 60*1000, until: base + 30*60*1000, lineWhereSQL: mataroScopeSQL}
-	relinks, err := r.findTripRelinksDB(sc, nil)
+	relinks, err := r.findTripRelinksDBWithCache(sc, nil, nil)
 	if err != nil {
 		t.Fatalf("findTripRelinksDB: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestFindTripRelinksDBAndCacheFallback(t *testing.T) {
 	}
 
 	// Explicit empty candidates short-circuits cleanly.
-	empty, err := r.findTripRelinksDB(sc, []*Obj{})
+	empty, err := r.findTripRelinksDBWithCache(sc, []*Obj{}, nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("expected empty relinks, got len=%d err=%v", len(empty), err)
 	}
@@ -208,7 +208,7 @@ func TestFindDeadheadReturnsDBDescribeAndSkippedTrip(t *testing.T) {
 	defer r.close()
 
 	sc := lineScope{since: dueTs - 60*60*1000, until: dueTs + 60*60*1000, lineWhereSQL: mataroScopeSQL}
-	dhs, err := r.findDeadheadReturnsDB(sc, nil)
+	dhs, err := r.findDeadheadReturnsDBWithCache(sc, nil, nil)
 	if err != nil {
 		t.Fatalf("findDeadheadReturnsDB: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestFindDelayJumpsDBAndBackwardLegsDB(t *testing.T) {
 	defer r.close()
 
 	sc := lineScope{since: base - 60*1000, until: bBase + 30*60*1000, lineWhereSQL: mataroScopeSQL}
-	jumps, err := r.findDelayJumpsDB(sc, nil)
+	jumps, err := r.findDelayJumpsDBWithCache(sc, nil, nil)
 	if err != nil {
 		t.Fatalf("findDelayJumpsDB: %v", err)
 	}

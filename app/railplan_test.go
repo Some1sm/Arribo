@@ -1530,7 +1530,23 @@ func TestExpandRailEndsBatchedAndDeterministic(t *testing.T) {
 	}
 
 	before := railPlatformQueryCount.Load()
-	got := k.expandRailEnds(context.Background(), ends)
+	byAg := map[string][]string{}
+	for _, e := range ends {
+		byAg[e.Agency] = append(byAg[e.Agency], e.StopID)
+	}
+	groupsByAgency := make(map[string]map[string][]string, len(byAg))
+	for ag, stops := range byAg {
+		tt, err := k.railTT.get(ag)
+		if err != nil {
+			t.Fatalf("railTT.get(%s): %v", ag, err)
+		}
+		groups, err := tt.stationPlatformGroups(context.Background(), stops)
+		if err != nil {
+			t.Fatalf("stationPlatformGroups(%s): %v", ag, err)
+		}
+		groupsByAgency[ag] = groups
+	}
+	got := buildExpandedRailEnds(ends, groupsByAgency)
 	queries := railPlatformQueryCount.Load() - before
 
 	if queries > 2 {

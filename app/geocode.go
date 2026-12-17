@@ -89,10 +89,6 @@ func (s *Server) hGeocode(q *xreq, res *xres) error {
 	return nil
 }
 
-func (s *Server) geocodeCatalonia(ctx context.Context, query string, limit int) []geocodeHit {
-	return s.geocodeCataloniaWithAwait(ctx, query, limit, nil)
-}
-
 func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, limit int, awaitFn func(func())) []geocodeHit {
 	key := foldStationName(query)
 	if key == "" {

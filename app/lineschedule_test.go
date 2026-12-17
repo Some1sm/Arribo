@@ -337,12 +337,15 @@ func TestDayScheduleSecsPass3CalendarDatesExpiredAndFuture(t *testing.T) {
 	tt, _ := importTestTimetable(t, "girona", feed)
 	ctx := context.Background()
 
+	batch, err := tt.loadStopScheduleBatch(ctx, "L1", "ST1", 0)
+	if err != nil {
+		t.Fatalf("loadStopScheduleBatch: %v", err)
+	}
+
 	// Case 1: Gap on Wednesday 2026-12-23, but future Wednesday 2026-12-30 exists -> calendarExpired = false.
 	gapWed := time.Date(2026, 12, 23, 12, 0, 0, 0, madrid)
-	secs, expired, err := tt.dayScheduleSecs(ctx, "L1", "ST1", 0, gapWed)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(gapWed): %v", err)
-	}
+	_, gapStatus := classifyGtfsFeedHorizon(batch.horizonEnd, gapWed)
+	secs, expired := batch.daySecsForHorizon(gapWed, gapStatus == "expired")
 	if len(secs) != 2 {
 		t.Fatalf("gapWed len(secs) = %d, want 2", len(secs))
 	}
@@ -352,10 +355,8 @@ func TestDayScheduleSecsPass3CalendarDatesExpiredAndFuture(t *testing.T) {
 
 	// Case 2: Expired after 2026-12-31 (Wednesday 2027-01-06) -> falls back to 2026-12-30 with calendarExpired = true.
 	expWed := time.Date(2027, 1, 6, 12, 0, 0, 0, madrid)
-	secs, expired, err = tt.dayScheduleSecs(ctx, "L1", "ST1", 0, expWed)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(expWed): %v", err)
-	}
+	_, expStatus := classifyGtfsFeedHorizon(batch.horizonEnd, expWed)
+	secs, expired = batch.daySecsForHorizon(expWed, expStatus == "expired")
 	if len(secs) != 2 {
 		t.Fatalf("expWed len(secs) = %d, want 2", len(secs))
 	}
@@ -583,7 +584,7 @@ func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
 
 	// Verify classification on 2026-12-20 (11 days before 2026-12-31).
 	refNow := time.Date(2026, 12, 20, 12, 0, 0, 0, madrid)
-	list := gtfsFeedHealthList(context.Background(), refNow)
+	list := gtfsFeedHealthListFrom(context.Background(), &sharedRailTT, refNow)
 	if len(list) != 4 {
 		t.Fatalf("len(gtfsFeedHealthList) = %d, want 4", len(list))
 	}
@@ -1192,18 +1193,12 @@ func TestStopScheduleBatchParityWithDayScheduleSecs(t *testing.T) {
 		t.Run(handle.label, func(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
-					wantSecs, wantExp, err := handle.tt.dayScheduleSecs(ctx, tc.code, tc.stopID, tc.dir, tc.day)
-					if err != nil {
-						t.Fatalf("dayScheduleSecs: %v", err)
-					}
 					batch, err := handle.tt.loadStopScheduleBatch(ctx, tc.code, tc.stopID, tc.dir)
 					if err != nil {
 						t.Fatalf("loadStopScheduleBatch: %v", err)
 					}
-					gotSecs, gotExp := batch.daySecs(tc.day)
-					if !slices.Equal(gotSecs, wantSecs) || gotExp != wantExp {
-						t.Fatalf("parity mismatch: batch=(%v, %v), dayScheduleSecs=(%v, %v)", gotSecs, gotExp, wantSecs, wantExp)
-					}
+					_, status := classifyGtfsFeedHorizon(batch.horizonEnd, tc.day)
+					gotSecs, gotExp := batch.daySecsForHorizon(tc.day, status == "expired")
 					if len(gotSecs) != tc.wantCount || gotExp != tc.wantExp {
 						t.Fatalf("got=(len %d, exp=%v), want=(len %d, exp=%v)", len(gotSecs), gotExp, tc.wantCount, tc.wantExp)
 					}
@@ -1430,8 +1425,8 @@ func TestBuildRailLineScheduleQueryBudget2DirWeekendOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadStopScheduleBatch(empty): %v", err)
 	}
-	if secs, exp := emptyBatch.daySecs(wed); len(secs) != 0 || exp {
-		t.Fatalf("empty batch daySecs = (%v, %v), want (nil, false)", secs, exp)
+	if secs, exp := emptyBatch.daySecsForHorizon(wed, false); len(secs) != 0 || exp {
+		t.Fatalf("empty batch daySecsForHorizon = (%v, %v), want (nil, false)", secs, exp)
 	}
 	if got := qCount.Load(); got != 1 {
 		t.Fatalf("empty stop query count = %d, want 1", got)
@@ -1483,22 +1478,16 @@ func TestLoadStopScheduleBatchServiceIDChunking(t *testing.T) {
 	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
 	sat := time.Date(2026, 12, 19, 12, 0, 0, 0, madrid)
 
-	wedSecs, wedExp := batch.daySecs(wed)
-	wantWed, wantWedExp, err := tt.dayScheduleSecs(ctx, "L1", "S1", 0, wed)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(wed): %v", err)
-	}
-	if len(wedSecs) != 1 || !slices.Equal(wedSecs, wantWed) || wedExp != wantWedExp {
-		t.Fatalf("chunked wed = (%v, %v), want (%v, %v)", wedSecs, wedExp, wantWed, wantWedExp)
+	wedSecs, wedExp := batch.daySecsForHorizon(wed, false)
+	wantWedSec := (6+(totalServices-5)/60)*3600 + ((totalServices-5)%60)*60
+	if !slices.Equal(wedSecs, []int{wantWedSec}) || wedExp {
+		t.Fatalf("chunked wed = (%v, %v), want ([%d], false)", wedSecs, wedExp, wantWedSec)
 	}
 
-	satSecs, satExp := batch.daySecs(sat)
-	wantSat, wantSatExp, err := tt.dayScheduleSecs(ctx, "L1", "S1", 0, sat)
-	if err != nil {
-		t.Fatalf("dayScheduleSecs(sat): %v", err)
-	}
-	if len(satSecs) != 1 || !slices.Equal(satSecs, wantSat) || satExp != wantSatExp {
-		t.Fatalf("chunked sat = (%v, %v), want (%v, %v)", satSecs, satExp, wantSat, wantSatExp)
+	satSecs, satExp := batch.daySecsForHorizon(sat, false)
+	wantSatSec := (6+(totalServices-1)/60)*3600 + ((totalServices-1)%60)*60
+	if !slices.Equal(satSecs, []int{wantSatSec}) || satExp {
+		t.Fatalf("chunked sat = (%v, %v), want ([%d], false)", satSecs, satExp, wantSatSec)
 	}
 }
 
@@ -1625,16 +1614,20 @@ func BenchmarkLineSchedule120kStopTimes(b *testing.B) {
 	_ = tt.hasMaxStopSeq(ctx)
 	wed := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
 
-	b.Run("DayScheduleSecs_Pass1_WithMaxStopSeq", func(b *testing.B) {
+	b.Run("LoadStopScheduleBatch_WithMaxStopSeq", func(b *testing.B) {
 		for b.Loop() {
-			secs, _, err := tt.dayScheduleSecs(ctx, "R01", "S01", 0, wed)
-			if err != nil || len(secs) == 0 {
-				b.Fatalf("unexpected: len=%d err=%v", len(secs), err)
+			batch, err := tt.loadStopScheduleBatch(ctx, "R01", "S01", 0)
+			if err != nil {
+				b.Fatalf("unexpected err=%v", err)
+			}
+			secs, _ := batch.daySecsForHorizon(wed, false)
+			if len(secs) == 0 {
+				b.Fatalf("unexpected empty secs")
 			}
 		}
 	})
 
-	b.Run("DayScheduleSecs_Pass1_LegacyExists", func(b *testing.B) {
+	b.Run("LoadStopScheduleBatch_LegacyExists", func(b *testing.B) {
 		ttLegacy, err := openRtTimetable(dbPath)
 		if err != nil {
 			b.Fatalf("open: %v", err)
@@ -1643,9 +1636,13 @@ func BenchmarkLineSchedule120kStopTimes(b *testing.B) {
 		ttLegacy.maxStopSeqChecked = true
 		ttLegacy.maxStopSeqCol = false
 		for b.Loop() {
-			secs, _, err := ttLegacy.dayScheduleSecs(ctx, "R01", "S01", 0, wed)
-			if err != nil || len(secs) == 0 {
-				b.Fatalf("unexpected: len=%d err=%v", len(secs), err)
+			batch, err := ttLegacy.loadStopScheduleBatch(ctx, "R01", "S01", 0)
+			if err != nil {
+				b.Fatalf("unexpected err=%v", err)
+			}
+			secs, _ := batch.daySecsForHorizon(wed, false)
+			if len(secs) == 0 {
+				b.Fatalf("unexpected empty secs")
 			}
 		}
 	})
