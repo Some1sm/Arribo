@@ -1392,9 +1392,11 @@ func (s *Server) buildRoutes() {
 	planPages := p("/plan", "/com-anar-hi", "/rutes", "/itinerari")
 	dadesPages := p("/dades", "/observatori", "/analytics")
 	fontsPages := p("/fonts", "/sources", "/fuentes")
+	sobrePages := p("/sobre", "/about", "/info", "/contacte", "/contacto")
 	s.get(planPages, func(q *xreq, res *xres) error { return s.sendPage(res, "plan.html") })
 	s.get(dadesPages, func(q *xreq, res *xres) error { return s.sendPage(res, "dades.html") })
 	s.get(fontsPages, func(q *xreq, res *xres) error { return s.sendPage(res, "fonts.html") })
+	s.get(sobrePages, func(q *xreq, res *xres) error { return s.sendPage(res, "sobre.html") })
 
 	s.get(p("/api/ready", "/ready"), s.hReady)
 	s.get(p("/api/health", "/health"), s.hHealth)
