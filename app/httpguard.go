@@ -59,7 +59,7 @@ var reDigitsOnly = regexp.MustCompile(`^\d+$`)
 // parseTrustedProxies is trustedProxies(): IP addresses or CIDRs, comma separated.
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		entry := jsTrim(part)
 		if entry == "" {
 			continue
@@ -749,13 +749,7 @@ func (b *upstreamBackoff) computeDelayLocked(attempts int, retryAfter time.Durat
 	if maxD <= 0 || maxD < base {
 		maxD = base
 	}
-	minD := cfg.Min
-	if minD < 0 {
-		minD = 0
-	}
-	if minD > maxD {
-		minD = maxD
-	}
+	minD := min(max(cfg.Min, 0), maxD)
 	exp := base
 	for i := 1; i < attempts && exp < maxD; i++ {
 		if exp > maxD/2 {
@@ -767,22 +761,13 @@ func (b *upstreamBackoff) computeDelayLocked(attempts int, retryAfter time.Durat
 	if exp > maxD {
 		exp = maxD
 	}
-	floor := minD
-	if floor > exp {
-		floor = exp
-	}
+	floor := min(minD, exp)
 	delay := floor
 	if span := exp - floor; span > 0 {
 		delay = floor + time.Duration(b.randFloat()*float64(span))
 	}
 	if hasRetry {
-		ra := retryAfter
-		if ra < 0 {
-			ra = 0
-		}
-		if ra > maxD {
-			ra = maxD
-		}
+		ra := min(max(retryAfter, 0), maxD)
 		if ra > delay {
 			delay = ra
 		}

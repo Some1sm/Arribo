@@ -35,8 +35,8 @@ func runGtfsImport(args []string) int {
 			}
 			i++
 			bboxStr = args[i]
-		} else if strings.HasPrefix(args[i], "--bbox=") {
-			bboxStr = strings.TrimPrefix(args[i], "--bbox=")
+		} else if after, ok := strings.CutPrefix(args[i], "--bbox="); ok {
+			bboxStr = after
 		} else if strings.HasPrefix(args[i], "-") {
 			usage()
 			return 1

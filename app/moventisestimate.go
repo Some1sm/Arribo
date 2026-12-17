@@ -14,6 +14,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"net/url"
 	"sort"
@@ -44,9 +45,7 @@ func (p *movPoller) publish(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	preds := make(map[[3]int]movPrediction, len(p.preds))
-	for k, v := range p.preds {
-		preds[k] = v
-	}
+	maps.Copy(preds, p.preds)
 	p.snap.Store(&movSnapshot{Static: p.static, Preds: preds, Lines: append([]int(nil), p.lineIDs...), Stats: p.stats, Backoff: p.backoff, Until: p.until})
 }
 
@@ -196,10 +195,7 @@ func movVehicleJSON(s *movStatic, line movLine, rt movRoute, pt *movPoint, km fl
 		}
 		for i, st := range rt.Stops {
 			if st.ID == pt.stop.ID {
-				seq := i
-				if seq < 1 {
-					seq = 1
-				}
+				seq := max(i, 1)
 				fromSeq = float64(seq)
 				break
 			}

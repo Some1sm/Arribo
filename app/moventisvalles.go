@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -253,9 +254,7 @@ func mergeLleidaInterurbanCatalog(base *rtCatalogOp) *rtCatalogOp {
 			merged.Lines = append(merged.Lines, r)
 			seen[strings.ToUpper(strings.TrimSpace(r.Code))] = true
 		}
-		for k, p := range base.Profiles {
-			merged.Profiles[k] = p
-		}
+		maps.Copy(merged.Profiles, base.Profiles)
 	}
 	for _, r := range extra.Lines {
 		key := strings.ToUpper(strings.TrimSpace(r.Code))
@@ -327,10 +326,7 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 		backoff := movBackoffMin
 		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 			if sec, serr := strconv.Atoi(ra); serr == nil && sec > 0 {
-				backoff = time.Duration(sec) * time.Second
-				if backoff > movBackoffMax {
-					backoff = movBackoffMax
-				}
+				backoff = min(time.Duration(sec)*time.Second, movBackoffMax)
 			}
 		}
 		movNapStopCache.mu.Lock()
@@ -348,7 +344,7 @@ func movVallesFetchStaticPath(ctx context.Context, path string) ([]byte, error) 
 
 func fetchMovVallesLineRoutes(ctx context.Context, id int, fetch func(context.Context, string) ([]byte, error)) ([]movRoute, error) {
 	today := time.Now().In(madrid)
-	for d := 0; d < 3; d++ {
+	for d := range 3 {
 		date := today.AddDate(0, 0, d).Format("20060102")
 		body, err := fetch(ctx, fmt.Sprintf("/api/json/GetTrayectos/%d/%s", id, date))
 		if err != nil {
@@ -486,10 +482,7 @@ func movPickVallesLleidaHubs(vallesOp, lleidaOp *rtCatalogOp, maxHubs int) []mov
 				interOp.Profiles[r.Code] = prof
 			}
 		}
-		lleidaCap := movLleidaInterurbanMaxHub
-		if lleidaCap > maxHubs {
-			lleidaCap = maxHubs
-		}
+		lleidaCap := min(movLleidaInterurbanMaxHub, maxHubs)
 		lleidaHubs = movNapPickHubStops(movLleidaAgencyID, interOp, lleidaCap)
 	}
 	vallesCap := maxHubs - len(lleidaHubs)

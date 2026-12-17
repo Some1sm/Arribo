@@ -39,7 +39,7 @@ func fetchTimetablePage(u string) (string, error) {
 		return "", errors.New("invalid timetable URL")
 	}
 	allowedHost := strings.ToLower(initURL.Hostname())
-	for hops := 0; hops < 10; hops++ {
+	for range 10 {
 		pu, err := url.Parse(u)
 		if err != nil {
 			return "", errors.New("invalid timetable redirect URL")
@@ -202,12 +202,9 @@ func normName(v any) string {
 }
 
 func medianOffsetSec(from, to []string) any {
-	n := len(from)
-	if len(to) < n {
-		n = len(to)
-	}
+	n := min(len(to), len(from))
 	var diffs []float64
-	for i := 0; i < n; i++ {
+	for i := range n {
 		a, b := scrapeToSec(from[i]), scrapeToSec(to[i])
 		if isFinite(a) && isFinite(b) {
 			d := b - a

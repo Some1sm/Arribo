@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -658,10 +659,8 @@ func (h *HistoryDB) hasColumn(table, col string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, c := range cols {
-		if c == col {
-			return true, nil
-		}
+	if slices.Contains(cols, col) {
+		return true, nil
 	}
 	return false, nil
 }
@@ -777,12 +776,7 @@ func (h *HistoryDB) migrate() error {
 		return err
 	}
 	has := func(c string) bool {
-		for _, x := range visitCols {
-			if x == c {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(visitCols, c)
 	}
 	if !has("measured_method") {
 		if err := h.exec("ALTER TABLE stop_visits ADD COLUMN measured_method TEXT DEFAULT '';"); err != nil {

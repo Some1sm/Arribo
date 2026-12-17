@@ -1153,10 +1153,7 @@ func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) (map[string][]
 	}
 	byVeh := make(map[string][]trajRow, len(vehIDs))
 	for start := 0; start < len(vehIDs); start += sqlInChunkSize {
-		end := start + sqlInChunkSize
-		if end > len(vehIDs) {
-			end = len(vehIDs)
-		}
+		end := min(start+sqlInChunkSize, len(vehIDs))
 		chunk := vehIDs[start:end]
 		args := make([]any, 0, len(chunk)+2)
 		for _, v := range chunk {
@@ -1260,10 +1257,7 @@ func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64
 	byLine := make(map[string][]fallbackRow, len(lines))
 	seq := 0
 	for start := 0; start < len(lines); start += sqlInChunkSize {
-		end := start + sqlInChunkSize
-		if end > len(lines) {
-			end = len(lines)
-		}
+		end := min(start+sqlInChunkSize, len(lines))
 		chunk := lines[start:end]
 		args := make([]any, 0, len(chunk)+3)
 		for _, l := range chunk {
@@ -1691,10 +1685,7 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 			}
 			snapsByVeh = make(map[string][]snapPoint, len(vehIDs))
 			for start := 0; start < len(vehIDs); start += sqlInChunkSize {
-				end := start + sqlInChunkSize
-				if end > len(vehIDs) {
-					end = len(vehIDs)
-				}
+				end := min(start+sqlInChunkSize, len(vehIDs))
 				chunk := vehIDs[start:end]
 				args := make([]any, 0, len(chunk)+2)
 				for _, v := range chunk {
@@ -1745,10 +1736,7 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 		if len(vehIDs) > 0 && isFinite(minGapFrom) && isFinite(maxGapTo) {
 			gapsByVeh = make(map[string][]gpsGapRow, len(vehIDs))
 			for start := 0; start < len(vehIDs); start += sqlInChunkSize {
-				end := start + sqlInChunkSize
-				if end > len(vehIDs) {
-					end = len(vehIDs)
-				}
+				end := min(start+sqlInChunkSize, len(vehIDs))
 				chunk := vehIDs[start:end]
 				args := make([]any, 0, len(chunk)+2)
 				for _, v := range chunk {

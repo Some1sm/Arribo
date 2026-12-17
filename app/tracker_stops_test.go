@@ -44,7 +44,7 @@ func newTestNearbyWorld(numStops int) (*World, []string) {
 
 	baseLat, baseLon := 41.5400, 2.4400
 	expectedOrder := make([]string, 0, numStops)
-	for i := 0; i < numStops; i++ {
+	for i := range numStops {
 		id := fmt.Sprintf("S%02d", i+1)
 		// Space stops monotonically away from (baseLat, baseLon) so distance order is deterministic.
 		lat := baseLat + float64(i+1)*0.0002
@@ -560,11 +560,11 @@ func BenchmarkEstimateArrivalsForStop(b *testing.B) {
 
 	// Build a 120-point polyline with 20 stops and 8 active vehicles.
 	coords := make([]any, 0, 120)
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		coords = append(coords, O("Latitude", 41.5400+float64(i)*0.0001, "Longitude", 2.4400+float64(i)*0.0001))
 	}
 	stops := make([]any, 0, 20)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		stops = append(stops, O(
 			"id", fmt.Sprintf("%d", 100+i),
 			"name", fmt.Sprintf("Stop %d", i),
@@ -579,7 +579,7 @@ func BenchmarkEstimateArrivalsForStop(b *testing.B) {
 	tr.allStopsMap.Set("119", O("id", "119", "name", "Stop 19", "lat", 41.5514, "lon", 2.4514, "lineas", []any{O("id", "1", "name", "L1")}))
 
 	vehSlice := make([]any, 0, 8)
-	for v := 0; v < 8; v++ {
+	for v := range 8 {
 		id := fmt.Sprintf("V%d", v)
 		vehSlice = append(vehSlice, O(
 			"vehicleId", id,

@@ -475,10 +475,7 @@ func (r *movZeroReader) Read(p []byte) (int, error) {
 	if r.rem <= 0 {
 		return 0, io.EOF
 	}
-	n := len(p)
-	if n > r.rem {
-		n = r.rem
-	}
+	n := min(len(p), r.rem)
 	clear(p[:n])
 	r.rem -= n
 	return n, nil
@@ -500,7 +497,7 @@ func TestMovPollerEffectiveGapLocked(t *testing.T) {
 	// Zero or negative minGap falls back to movMinGap.
 	for _, mg := range []time.Duration{0, -5 * time.Second} {
 		p.minGap = mg
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			g := p.effectiveGapLocked()
 			if g < movMinGap || g >= movMinGap+movGapJitterMs*time.Millisecond {
 				t.Fatalf("minGap=%v: effectiveGapLocked()=%v out of [%v, %v)", mg, g, movMinGap, movMinGap+movGapJitterMs*time.Millisecond)
@@ -510,7 +507,7 @@ func TestMovPollerEffectiveGapLocked(t *testing.T) {
 
 	// Positive minGap is preserved plus [0, movGapJitterMs) jitter.
 	p.minGap = 22 * time.Second
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		g := p.effectiveGapLocked()
 		if g < 22*time.Second || g >= 22*time.Second+movGapJitterMs*time.Millisecond {
 			t.Fatalf("minGap=22s: effectiveGapLocked()=%v out of [22s, 24s)", g)
@@ -615,7 +612,7 @@ func TestMovPollerOkHysteresisRecovery(t *testing.T) {
 	p.minGap = movMaxMinGap
 	p.okStreak = 0
 	p.lastThrottle = time.Time{}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		p.ok()
 	}
 	if p.backoff == 0 {

@@ -13,9 +13,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,7 +87,7 @@ func mataroEvents() []mataroEvent {
 	mataroEventsOnce.Do(func() {
 		list, err := readMataroEvents(filepath.Join(srcDataDir(), "mataro_events.json"))
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, fs.ErrNotExist) {
 				log.Printf("[Events] Could not load mataro_events.json: %v", err)
 			}
 			return
@@ -97,12 +100,7 @@ func mataroEvents() []mataroEvent {
 func (e *mataroEvent) activeAt(ms int64) bool { return ms >= e.startMs && ms < e.endMs }
 
 func (e *mataroEvent) hasLine(lineID string) bool {
-	for _, l := range e.Lines {
-		if l == lineID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(e.Lines, lineID)
 }
 
 func (e *mataroEvent) notice() *Obj {

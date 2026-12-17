@@ -507,7 +507,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	}
 
 	byHour := make([]any, 0, 24)
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		n := len(byHourCounts[h].delays)
 		if n == 0 {
 			continue
@@ -560,7 +560,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		hourly := make([]any, 0, 24)
 		critHour := "--"
 		critAvg := 0.0
-		for hr := 0; hr < 24; hr++ {
+		for hr := range 24 {
 			hh := padStart(numToString(float64(hr)), 2, "0")
 			cell := O("hour", hh, "sampleCount", 0.0, "avgDelay", nil, "maxDelay", nil, "severeLatePct", nil)
 			hn := len(sa.hourly[hr].delays)

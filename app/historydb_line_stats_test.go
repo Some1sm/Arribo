@@ -32,7 +32,7 @@ func seedMultiLine24hFixture(tb testing.TB, rowsPerLine int) (*HistoryDB, float6
 		step := (23.0 * 3600 * 1000) / float64(max(rowsPerLine, 1))
 		for li, line := range mataroLines {
 			lineID := line[1:]
-			for i := 0; i < rowsPerLine; i++ {
+			for i := range rowsPerLine {
 				ts := cutoff + 1800*1000 + float64(i)*step
 				delay := float64((i+li)%11 - 1)
 				veh := fmt.Sprintf("26%d%d", li%8, i%4)
@@ -56,7 +56,7 @@ func seedMultiLine24hFixture(tb testing.TB, rowsPerLine int) (*HistoryDB, float6
 			}
 		}
 		// Add FGC rows sharing line_code L6 to verify agency scoping and index selectivity.
-		for i := 0; i < rowsPerLine; i++ {
+		for i := range rowsPerLine {
 			ts := cutoff + 1800*1000 + float64(i)*1000
 			if _, err := h.run(`
 				INSERT INTO stop_visits

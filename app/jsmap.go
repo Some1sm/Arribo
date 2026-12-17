@@ -287,7 +287,7 @@ func reFindAll(re *regexp.Regexp, s string, insensitive bool) []*reMatch {
 func makeMatch(s string, idx []int) *reMatch {
 	n := len(idx) / 2
 	m := &reMatch{groups: make([]string, n), set: make([]bool, n), start: idx[0], end: idx[1]}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if idx[2*i] >= 0 {
 			m.groups[i] = s[idx[2*i]:idx[2*i+1]]
 			m.set[i] = true

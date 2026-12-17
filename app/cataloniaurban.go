@@ -127,17 +127,17 @@ func matchGtfsRouteFilter(spec, gtfsAgencyID, routeID string) bool {
 	if spec == "" {
 		return true
 	}
-	for _, clause := range strings.Split(spec, ";") {
+	for clause := range strings.SplitSeq(spec, ";") {
 		clause = strings.TrimSpace(clause)
-		if strings.HasPrefix(clause, "agency:") {
-			for _, pref := range strings.Split(strings.TrimPrefix(clause, "agency:"), ",") {
+		if after, ok := strings.CutPrefix(clause, "agency:"); ok {
+			for pref := range strings.SplitSeq(after, ",") {
 				pref = strings.TrimSpace(pref)
 				if pref != "" && strings.HasPrefix(gtfsAgencyID, pref) {
 					return true
 				}
 			}
-		} else if strings.HasPrefix(clause, "route:") {
-			for _, exact := range strings.Split(strings.TrimPrefix(clause, "route:"), ",") {
+		} else if after, ok := strings.CutPrefix(clause, "route:"); ok {
+			for exact := range strings.SplitSeq(after, ",") {
 				exact = strings.TrimSpace(exact)
 				if exact != "" && (routeID == exact || strings.HasPrefix(routeID, exact+".")) {
 					return true

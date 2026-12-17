@@ -491,7 +491,7 @@ func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[stri
 			continue
 		}
 		list := []int{}
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			if seen[h] {
 				list = append(list, h)
 			}

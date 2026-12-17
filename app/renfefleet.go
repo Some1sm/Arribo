@@ -9,6 +9,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -84,7 +86,7 @@ func loadRenfeFleetOnce() {
 	renfeFleetOnce.Do(func() {
 		usual, specs, err := readRenfeFleetData(filepath.Join(srcDataDir(), "renfe_fleet.json"))
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, fs.ErrNotExist) {
 				log.Printf("[Trains] Could not load renfe_fleet.json: %v", err)
 			}
 			return

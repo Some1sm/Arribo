@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"strconv"
@@ -83,7 +85,7 @@ var (
 func loadHolidays(path string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, fs.ErrNotExist) {
 			log.Printf("[HolidayCalendar] Could not load holidays.json: %v", err)
 		}
 		return

@@ -255,7 +255,7 @@ func TestSSESynchronousCleanupOnWriteErrorAndImmediateReconnect(t *testing.T) {
 	// slot would trigger HTTP 429 on reconnect.
 	cancels := make([]context.CancelFunc, 0, sseMaxPerClient-1)
 	var wg sync.WaitGroup
-	for i := 0; i < sseMaxPerClient-1; i++ {
+	for range sseMaxPerClient - 1 {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancels = append(cancels, cancel)
 		started := make(chan struct{})
@@ -268,11 +268,9 @@ func TestSSESynchronousCleanupOnWriteErrorAndImmediateReconnect(t *testing.T) {
 		}
 		req := httptest.NewRequest(http.MethodGet, "/api/fleet/events", nil).WithContext(ctx)
 		req.RemoteAddr = clientIP + ":2000"
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			s.ServeHTTP(w, req)
-		}()
+		})
 		<-started
 	}
 	defer func() {
@@ -284,7 +282,7 @@ func TestSSESynchronousCleanupOnWriteErrorAndImmediateReconnect(t *testing.T) {
 
 	// Repeatedly open the 8th (max) slot with a failing writer and verify
 	// synchronous cleanup and immediate reconnect without HTTP 429.
-	for attempt := 0; attempt < 10; attempt++ {
+	for attempt := range 10 {
 		w := newSSETestWriter()
 		w.onWrite = func(int, []byte) error {
 			return errors.New("broken pipe")

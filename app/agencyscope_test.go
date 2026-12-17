@@ -41,7 +41,7 @@ func TestMataroLineReadsIgnoreOtherAgencies(t *testing.T) {
 	}
 	windowHours := math.Max(24.0, math.Ceil(nowT.Sub(anchor).Hours())+24.0)
 	now := float64(anchor.UnixMilli())
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		ts := now - float64(i+1)*600000
 		h.recordStopVisit(O("vehicleId", "2601", "lineCode", "L6", "stopName", "Pl. Santa Anna", "firstTs", ts, "lastTs", ts,
 			"delayMins", 1.0, "sampleCount", 3.0, "isRealTime", true, "source", "live"))

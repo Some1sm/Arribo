@@ -940,11 +940,11 @@ func TestAmbCatalogVehiclesCacheReuseAndInvalidation(t *testing.T) {
 
 	// 8. Concurrent warm reads must be race-free.
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
+	for g := range 8 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			for k := 0; k < 25; k++ {
+			for k := range 25 {
 				res := ambCatalogVehicles(now.Add(time.Duration(i+k)*time.Second), nil)
 				if len(res) != 1 {
 					t.Errorf("concurrent read got %d vehicles, want 1", len(res))
@@ -1062,7 +1062,7 @@ func setupAmbCatalogBenchmark(b *testing.B) time.Time {
 	gencatProfs := make(map[string]*rtLineProfile, 15)
 
 	byLine := make(map[string][]ambVeh, 30)
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		code := "B" + string(rune('0'+i/10)) + string(rune('0'+i%10))
 		baseLat := 41.36 + float64(i%5)*0.02
 		baseLon := 2.10 + float64(i/5)*0.03

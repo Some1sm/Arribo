@@ -375,10 +375,10 @@ func TestFleetEventsSSEEmitsLatitudeLongitudeWithoutHistory(t *testing.T) {
 	var eventName, dataLine string
 	for scanner.Scan() {
 		line := scanner.Text()
-		if strings.HasPrefix(line, "event: ") {
-			eventName = strings.TrimPrefix(line, "event: ")
-		} else if strings.HasPrefix(line, "data: ") {
-			dataLine = strings.TrimPrefix(line, "data: ")
+		if after, ok := strings.CutPrefix(line, "event: "); ok {
+			eventName = after
+		} else if after, ok := strings.CutPrefix(line, "data: "); ok {
+			dataLine = after
 			break
 		}
 	}

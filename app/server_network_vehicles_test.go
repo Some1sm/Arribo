@@ -106,14 +106,11 @@ func TestNetworkVehiclesConcurrentNoDeadlock(t *testing.T) {
 	healthCodes := make([]int, numHealthReqs)
 	healthDone := make(chan struct{})
 
-	for i := 0; i < numVehicleReqs; i++ {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range numVehicleReqs {
+		wg.Go(func() {
 			rec := serveReq(s, http.MethodGet, "/api/network/vehicles", nil)
 			vehCodes[i] = rec.Code
-		}()
+		})
 	}
 
 	// Wait until at least one SIRI RPC is blocked inside World.await.
@@ -127,14 +124,11 @@ func TestNetworkVehiclesConcurrentNoDeadlock(t *testing.T) {
 	// /api/health must still complete promptly without being wedged on s.w.mu.
 	go func() {
 		var hwg sync.WaitGroup
-		for i := 0; i < numHealthReqs; i++ {
-			i := i
-			hwg.Add(1)
-			go func() {
-				defer hwg.Done()
+		for i := range numHealthReqs {
+			hwg.Go(func() {
 				rec := serveReq(s, http.MethodGet, "/api/health", nil)
 				healthCodes[i] = rec.Code
-			}()
+			})
 		}
 		hwg.Wait()
 		close(healthDone)
@@ -365,14 +359,11 @@ func TestNetworkVehiclesFlightCleanupOnError(t *testing.T) {
 	// Launch two concurrent callers while the flight is in progress and will panic on line 3.
 	var wg sync.WaitGroup
 	codes := make([]int, 2)
-	for i := 0; i < 2; i++ {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 2 {
+		wg.Go(func() {
 			rec := serveReq(s, http.MethodGet, "/api/network/vehicles", nil)
 			codes[i] = rec.Code
-		}()
+		})
 	}
 
 	select {

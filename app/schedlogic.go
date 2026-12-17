@@ -5,6 +5,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -805,10 +806,8 @@ func lineIdOf(lineCode any) string {
 	if id != "" && (id[0] == 'L' || id[0] == 'l') {
 		id = id[1:]
 	}
-	for _, l := range lineIDs {
-		if l == id {
-			return id
-		}
+	if slices.Contains(lineIDs, id) {
+		return id
 	}
 	return ""
 }

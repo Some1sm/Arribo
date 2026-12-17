@@ -16,6 +16,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"math"
 	"os"
@@ -128,7 +130,7 @@ func gencatData() *gcData {
 		path := filepath.Join(appRoot, "src", "data", "gencat_casas.json")
 		g, err := readGencat(path)
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, fs.ErrNotExist) {
 				log.Printf("[Moventis] Could not load gencat_casas.json: %v", err)
 			}
 			return
@@ -459,7 +461,7 @@ func (g *gcData) findRepresentativeDate(lineID int, d time.Time) string {
 				step = 1
 			}
 			if anchor, err := time.ParseInLocation("20060102", anchorStr, madrid); err == nil {
-				for i := 0; i < 7; i++ {
+				for i := range 7 {
 					cand := anchor.AddDate(0, 0, i*step)
 					cs := cand.Format("20060102")
 					if cs < svc.Start || cs > svc.End {

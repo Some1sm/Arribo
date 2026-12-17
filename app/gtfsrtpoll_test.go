@@ -147,10 +147,17 @@ func pollTestVehicleEntity(id, tripID, routeID, vehID, vehLabel, stopID string, 
 	return ent
 }
 
-func i32Ptr(v int32) *int32   { return &v }
-func i64Ptr(v int64) *int64   { return &v }
-func u64Ptr(v uint64) *uint64 { return &v }
-func intPtrVal(v int) *int    { return &v }
+//go:fix inline
+func i32Ptr(v int32) *int32 { return new(v) }
+
+//go:fix inline
+func i64Ptr(v int64) *int64 { return new(v) }
+
+//go:fix inline
+func u64Ptr(v uint64) *uint64 { return new(v) }
+
+//go:fix inline
+func intPtrVal(v int) *int { return new(v) }
 
 func TestTripUpdateDelay(t *testing.T) {
 	cases := []struct {
@@ -161,54 +168,54 @@ func TestTripUpdateDelay(t *testing.T) {
 		{
 			name: "top-level delay takes precedence",
 			tu: &TripUpdate{
-				Delay: i32Ptr(180),
+				Delay: new(int32(180)),
 				StopTimeUpdates: []StopTimeUpdate{
-					{Arrival: &StopTimeEvent{Delay: i32Ptr(60)}},
+					{Arrival: &StopTimeEvent{Delay: new(int32(60))}},
 				},
 			},
-			want: i32Ptr(180),
+			want: new(int32(180)),
 		},
 		{
 			name: "fallback to first stop arrival delay",
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
 					{
-						Arrival:   &StopTimeEvent{Delay: i32Ptr(-45)},
-						Departure: &StopTimeEvent{Delay: i32Ptr(15)},
+						Arrival:   &StopTimeEvent{Delay: new(int32(-45))},
+						Departure: &StopTimeEvent{Delay: new(int32(15))},
 					},
 				},
 			},
-			want: i32Ptr(-45),
+			want: new(int32(-45)),
 		},
 		{
 			name: "fallback to first stop departure delay when arrival has none",
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
 					{
-						Arrival:   &StopTimeEvent{Time: i64Ptr(1700000100)},
-						Departure: &StopTimeEvent{Delay: i32Ptr(90)},
+						Arrival:   &StopTimeEvent{Time: new(int64(1700000100))},
+						Departure: &StopTimeEvent{Delay: new(int32(90))},
 					},
 				},
 			},
-			want: i32Ptr(90),
+			want: new(int32(90)),
 		},
 		{
 			name: "scans across StopTimeUpdates until non-nil delay",
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "S1", Arrival: &StopTimeEvent{Time: i64Ptr(1700000100)}},
+					{StopID: "S1", Arrival: &StopTimeEvent{Time: new(int64(1700000100))}},
 					{StopID: "S2"},
-					{StopID: "S3", Departure: &StopTimeEvent{Delay: i32Ptr(240)}},
-					{StopID: "S4", Arrival: &StopTimeEvent{Delay: i32Ptr(300)}},
+					{StopID: "S3", Departure: &StopTimeEvent{Delay: new(int32(240))}},
+					{StopID: "S4", Arrival: &StopTimeEvent{Delay: new(int32(300))}},
 				},
 			},
-			want: i32Ptr(240),
+			want: new(int32(240)),
 		},
 		{
 			name: "no delay anywhere returns nil",
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "S1", Arrival: &StopTimeEvent{Time: i64Ptr(1700000100)}},
+					{StopID: "S1", Arrival: &StopTimeEvent{Time: new(int64(1700000100))}},
 				},
 			},
 			want: nil,
@@ -248,7 +255,7 @@ func TestPollTrips(t *testing.T) {
 
 	validFeed := pollTestFeed(feedTS,
 		// Active trip with top-level delay, stops, and vehicle label (soon).
-		pollTestTripEntity("E1", "T1", "R1", 0, i32Ptr(120), "V1", "BUS-101", false,
+		pollTestTripEntity("E1", "T1", "R1", 0, new(int32(120)), "V1", "BUS-101", false,
 			pollTestStopTimeUpdate("S1", nil, &soonTime, nil, nil),
 			pollTestStopTimeUpdate("", nil, nil, nil, nil),
 			pollTestStopTimeUpdate("S2", nil, nil, nil, nil),
@@ -256,25 +263,25 @@ func TestPollTrips(t *testing.T) {
 		// Active trip with fallback delay in second stop and vehicle ID fallback (no label).
 		pollTestTripEntity("E2", "T2", "R1", 0, nil, "V2", "", false,
 			pollTestStopTimeUpdate("S10", nil, &soonTime, nil, nil),
-			pollTestStopTimeUpdate("S11", nil, nil, i32Ptr(75), nil),
+			pollTestStopTimeUpdate("S11", nil, nil, new(int32(75)), nil),
 		),
 		// Active trip outside 30-min window: should NOT be added to tripVehicles.
-		pollTestTripEntity("E3", "T3", "R1", 0, i32Ptr(30), "V3", "BUS-FAR", false,
+		pollTestTripEntity("E3", "T3", "R1", 0, new(int32(30)), "V3", "BUS-FAR", false,
 			pollTestStopTimeUpdate("S20", nil, &farTime, nil, nil),
 		),
 		// Canceled trip: counted in total and canceled, excluded from delays/stops/vehicles.
-		pollTestTripEntity("E4", "T_CAN", "R1", gtfsTripCanceled, i32Ptr(999), "V4", "BUS-CAN", false,
+		pollTestTripEntity("E4", "T_CAN", "R1", gtfsTripCanceled, new(int32(999)), "V4", "BUS-CAN", false,
 			pollTestStopTimeUpdate("S30", nil, &soonTime, nil, nil),
 		),
 		// Deleted entity: ignored completely.
-		pollTestTripEntity("E5", "T_DEL", "R1", 0, i32Ptr(50), "V5", "BUS-DEL", true),
+		pollTestTripEntity("E5", "T_DEL", "R1", 0, new(int32(50)), "V5", "BUS-DEL", true),
 		// Empty trip ID: ignored completely.
-		pollTestTripEntity("E6", "", "R1", 0, i32Ptr(50), "", "", false),
+		pollTestTripEntity("E6", "", "R1", 0, new(int32(50)), "", "", false),
 	)
 
 	recoveryFeed := pollTestFeed(feedTS+30,
-		pollTestTripEntity("E1", "T_REC", "R2", 0, i32Ptr(-15), "V9", "BUS-9", false,
-			pollTestStopTimeUpdate("S99", nil, i64Ptr(int64(feedTS+300)), nil, nil),
+		pollTestTripEntity("E1", "T_REC", "R2", 0, new(int32(-15)), "V9", "BUS-9", false,
+			pollTestStopTimeUpdate("S99", nil, new(int64(feedTS+300)), nil, nil),
 		),
 	)
 
@@ -480,11 +487,11 @@ func TestPollVehicles(t *testing.T) {
 
 		validFeed := pollTestFeed(ts1,
 			// In Catalonia (Barcelona) with matching trip delay (computed=true).
-			pollTestVehicleEntity("V1", "T1", "R2", "VEH-1", "R2-101", "ST1", true, 41.385, 2.173, intPtrVal(1), u64Ptr(ts1-5), false),
+			pollTestVehicleEntity("V1", "T1", "R2", "VEH-1", "R2-101", "ST1", true, 41.385, 2.173, new(1), new(ts1-5), false),
 			// In Catalonia (Girona) with no matching trip delay.
-			pollTestVehicleEntity("V2", "T_NODELAY", "R11", "VEH-2", "R11-202", "ST2", true, 41.980, 2.820, intPtrVal(2), u64Ptr(ts1-2), false),
+			pollTestVehicleEntity("V2", "T_NODELAY", "R11", "VEH-2", "R11-202", "ST2", true, 41.980, 2.820, new(2), new(ts1-2), false),
 			// Outside Catalonia (Madrid): filtered out by cataloniaBounds.
-			pollTestVehicleEntity("V3", "T3", "C1", "VEH-3", "C1-303", "ST3", true, 40.416, -3.703, intPtrVal(0), u64Ptr(ts1-1), false),
+			pollTestVehicleEntity("V3", "T3", "C1", "VEH-3", "C1-303", "ST3", true, 40.416, -3.703, new(0), new(ts1-1), false),
 			// Deleted entity: skipped.
 			pollTestVehicleEntity("V4", "T4", "R1", "VEH-4", "R1-404", "ST4", true, 41.400, 2.190, nil, nil, true),
 			// Nil position: skipped.
@@ -492,7 +499,7 @@ func TestPollVehicles(t *testing.T) {
 		)
 
 		recoveryFeed := pollTestFeed(ts2,
-			pollTestVehicleEntity("V9", "T1", "R2", "VEH-9", "R2-909", "ST9", true, 41.450, 2.250, intPtrVal(0), u64Ptr(ts2-1), false),
+			pollTestVehicleEntity("V9", "T1", "R2", "VEH-9", "R2-909", "ST9", true, 41.450, 2.250, new(0), new(ts2-1), false),
 		)
 
 		var mode atomic.Int32
@@ -996,7 +1003,7 @@ func TestTrackVisits(t *testing.T) {
 		}
 		// Pre-fill pending to rtMaxPending so any newly closed visits trigger eviction.
 		p.pending = make([]railVisit, rtMaxPending)
-		for i := 0; i < rtMaxPending; i++ {
+		for i := range rtMaxPending {
 			p.pending[i] = railVisit{TripID: "seed", StopID: "S", ScheduledUnix: int64(i)}
 		}
 

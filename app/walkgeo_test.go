@@ -196,7 +196,7 @@ func TestPedestrianRouterLRUCacheBounds(t *testing.T) {
 		pending:  map[string]*walkFlight{},
 	}
 
-	for i := 0; i < 260; i++ {
+	for i := range 260 {
 		key := fmt.Sprintf("k-%03d", i)
 		pr.cacheSet(key, &walkCacheEntry{expires: float64(nowMs()) + 60000})
 	}
@@ -205,7 +205,7 @@ func TestPedestrianRouterLRUCacheBounds(t *testing.T) {
 		t.Fatalf("cache len=%d order len=%d, want 256/256", len(pr.cache), len(pr.order))
 	}
 	// Oldest 4 keys (k-000..k-003) must be evicted.
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		key := fmt.Sprintf("k-%03d", i)
 		if _, ok := pr.cache[key]; ok {
 			t.Fatalf("expected oldest key %q to be evicted", key)

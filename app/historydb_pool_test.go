@@ -37,7 +37,7 @@ func seedPoolTestDB(tb testing.TB, numStops int) *HistoryDB {
 	stops := []string{"Pl. Tereses", "Rodalies", "Parc Central", "La Coma", "Cirera", "Cerdanyola"}
 
 	if err := h.withTx(func() error {
-		for i := 0; i < numStops; i++ {
+		for i := range numStops {
 			line := lines[i%len(lines)]
 			stop := stops[i%len(stops)]
 			veh := fmt.Sprintf("267%d", i%6)
@@ -160,7 +160,7 @@ func TestHistoryDBReadPoolUDFs(t *testing.T) {
 	// mode=ro connections are exercised and verified for custom UDFs.
 	const n = 4
 	readers := make([]*dbReader, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		r, err := h.acquireReader()
 		if err != nil {
 			t.Fatalf("acquireReader %d failed: %v", i, err)
@@ -175,7 +175,7 @@ func TestHistoryDBReadPoolUDFs(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(r *dbReader) {
 			defer wg.Done()
@@ -222,18 +222,16 @@ func TestHistoryDBReadPoolConcurrentServiceFilterParity(t *testing.T) {
 	start := make(chan struct{})
 
 	runCheck := func(name, want string, fn func() *Obj) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			got := stripGenTs(fn())
 			if got != want {
 				errs <- fmt.Errorf("%s concurrent output differed from serial baseline", name)
 			}
-		}()
+		})
 	}
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		runCheck("getJournalismReport", wantJournalism, func() *Obj { return h.getJournalismReport(24.0, nil) })
 		runCheck("getMonthlyReport", wantMonthly, func() *Obj { return h.getMonthlyReport(monthStr, nil) })
 		runCheck("getDelayIncidents", wantIncidents, func() *Obj {
@@ -283,7 +281,7 @@ func TestWorkerPingAndWriteResponsiveDuringConcurrentReads(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 
 	// Measure 3 PING heartbeats while the 2 reports are running.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		t0 := time.Now()
 		k.inbox.push(workerMsg{typ: "PING"})
 		select {

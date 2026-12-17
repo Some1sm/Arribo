@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-func i32(v int32) *int32 { return &v }
+//go:fix inline
+func i32(v int32) *int32 { return new(v) }
 
 func testTrainFeeds(now time.Time) []trainFeed {
 	renfe := &rtSnapshot{
@@ -17,12 +18,12 @@ func testTrainFeeds(now time.Time) []trainFeed {
 				AgencyID: "renfe_rodalies", Mode: "rail", VehicleID: "28385", Label: "R2S-28385",
 				TripID: "t1", RouteID: "r1", LineCode: "R2S", StopID: "71802", StopName: "Sant Vicenç de Calders",
 				CurrentStatus: "IN_TRANSIT_TO", Lat: 41.2, Lon: 0, ObservedAt: now.Unix() - 20,
-				DelaySec: i32(150), HasDelayFromTripUpdate: true,
+				DelaySec: new(int32(150)), HasDelayFromTripUpdate: true,
 			},
 			{ // stale, impossible early delay
 				AgencyID: "renfe_rodalies", Mode: "rail", VehicleID: "99", Label: "R1-99",
 				TripID: "t2", LineCode: "R1", Lat: 41.5, Lon: 2.4, ObservedAt: now.Unix() - 600,
-				DelaySec: i32(-30 * 60), HasDelayFromTripUpdate: true,
+				DelaySec: new(int32(-30 * 60)), HasDelayFromTripUpdate: true,
 			},
 		},
 	}
@@ -31,7 +32,7 @@ func testTrainFeeds(now time.Time) []trainFeed {
 		Vehicles: []rtVehicle{
 			{ // no vehicle timestamp, no feed timestamp: age unknown; computed delay
 				AgencyID: "fgc", Mode: "rail", TripID: "f1", LineCode: "S1", Lat: 41.4, Lon: 2.1,
-				DelaySec: i32(61), HasDelayFromTripUpdate: true, DelayComputed: true,
+				DelaySec: new(int32(61)), HasDelayFromTripUpdate: true, DelayComputed: true,
 			},
 		},
 	}

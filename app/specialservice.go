@@ -41,7 +41,7 @@ func specialServiceLineRefs() []string {
 		return nil
 	}
 	var out []string
-	for _, p := range strings.Split(v, ",") {
+	for p := range strings.SplitSeq(v, ",") {
 		if p = strings.TrimSpace(p); specialServiceLineCode(p) != "" {
 			out = append(out, p)
 		}

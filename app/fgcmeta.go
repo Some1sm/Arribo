@@ -101,16 +101,14 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		refresh := func() {
 			if cur := fgcRidershipLive.Load(); cur != nil && time.Since(cur.FetchedAt) < fgcRidershipCacheTTL {
 				return
 			}
 			var all []fgcRidership
 			const maxPages = 8
-			for page := 0; page < maxPages; page++ {
+			for page := range maxPages {
 				u := fgcRidershipBaseURL
 				if page > 0 {
 					u = fmt.Sprintf("%s&offset=%d", u, page*100)
@@ -164,7 +162,7 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 				refresh()
 			}
 		}
-	}()
+	})
 	return func() {
 		cancel()
 		wg.Wait()

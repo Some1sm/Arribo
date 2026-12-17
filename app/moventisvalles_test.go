@@ -336,7 +336,7 @@ func TestMovPickVallesLleidaHubsBounded(t *testing.T) {
 		Profiles: map[string]*rtLineProfile{},
 	}
 	// Create 26 Vallès lines spread across 12 distinct mid-route hubs.
-	for i := 0; i < 26; i++ {
+	for i := range 26 {
 		code := "V" + strconv.Itoa(i+1)
 		movID := 1000 + i
 		hubID := "VH_" + strconv.Itoa(i%12)
@@ -418,7 +418,7 @@ func TestMovLiveRateLimitAndBackoffHysteresis(t *testing.T) {
 	}
 
 	// Hysteresis: 4 clean responses must not clear backoff/minGap.
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		p.ok()
 	}
 	if p.backoff == 0 || p.minGap == movMinGap {

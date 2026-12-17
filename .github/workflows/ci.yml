@@ -40,6 +40,21 @@ jobs:
             exit 1
           fi
 
+      - name: Check Go idioms
+        run: |
+          fix_diff=$(go fix -slicessort=false -diff ./...)
+          if [ -n "$fix_diff" ]; then
+            echo "go fix -slicessort=false -diff ./... found unmodernized idioms:"
+            echo "$fix_diff"
+            exit 1
+          fi
+          legacy=$(grep -rn --include='*.go' -E 'os\.IsNotExist|"math/rand"' . || true)
+          if [ -n "$legacy" ]; then
+            echo "Legacy Go APIs found (use errors.Is(err, fs.ErrNotExist) and math/rand/v2):"
+            echo "$legacy"
+            exit 1
+          fi
+
       - name: Vet
         run: go vet ./...
 

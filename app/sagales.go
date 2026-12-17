@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -630,13 +631,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		lm.FetchedAt = now
 		if lm.Code != "" {
 			up := strings.ToUpper(lm.Code)
-			exists := false
-			for _, existingID := range p.byCode[up] {
-				if existingID == routeID {
-					exists = true
-					break
-				}
-			}
+			exists := slices.Contains(p.byCode[up], routeID)
 			if !exists {
 				p.byCode[up] = append(p.byCode[up], routeID)
 			}
@@ -723,7 +718,7 @@ func sagalesLineStopCount(lm *sagalesLineMeta) int {
 		return 0
 	}
 	n := 0
-	for d := 0; d < 2; d++ {
+	for d := range 2 {
 		if lm.Dirs[d] != nil {
 			n += len(lm.Dirs[d].Stops)
 		}
@@ -742,7 +737,7 @@ func sagalesLinesNear(a, b *sagalesLineMeta, maxKm float64) bool {
 		return true
 	}
 	var ptsA, ptsB [][2]float64
-	for d := 0; d < 2; d++ {
+	for d := range 2 {
 		if a.Dirs[d] != nil {
 			for _, s := range a.Dirs[d].Stops {
 				if s.Lat != 0 || s.Lon != 0 {
@@ -841,7 +836,7 @@ func (p *sagalesPoller) publishCatalog() {
 			win = lm
 		}
 		prof := &rtLineProfile{Code: win.Code, IsOnDemandService: win.ClicCat}
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			dm := win.Dirs[d]
 			if dm == nil || len(dm.Stops) == 0 {
 				continue
@@ -977,7 +972,7 @@ func (p *sagalesPoller) loadCache() int {
 		}
 		seen[id] = true
 		lm.RouteID = id
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			if dm := lm.Dirs[d]; dm != nil {
 				dm.Alerts = nil // never resurrect stale alerts from disk
 				for _, s := range dm.Stops {
@@ -987,13 +982,7 @@ func (p *sagalesPoller) loadCache() int {
 		}
 		p.lines[id] = lm
 		up := strings.ToUpper(lm.Code)
-		exists := false
-		for _, eid := range p.byCode[up] {
-			if eid == id {
-				exists = true
-				break
-			}
-		}
+		exists := slices.Contains(p.byCode[up], id)
 		if !exists {
 			p.byCode[up] = append(p.byCode[up], id)
 		}
@@ -1034,7 +1023,7 @@ func (p *sagalesPoller) saveCache() {
 			continue
 		}
 		cp := *lm
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			if lm.Dirs[d] != nil {
 				dm := *lm.Dirs[d]
 				dm.Alerts = nil
@@ -1096,7 +1085,7 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 		cycle := p.cycles
 		p.mu.RUnlock()
 		for _, id := range p.lineIDs {
-			for d := 0; d < 2; d++ {
+			for d := range 2 {
 				if ctx.Err() != nil {
 					return
 				}
@@ -1145,7 +1134,7 @@ func startSagalesPoller() (stop func()) {
 	ids := sagalesDefaultLines
 	if s := strings.TrimSpace(os.Getenv("ARRIBO_SAGALES_LINES")); s != "" {
 		ids = nil
-		for _, part := range strings.Split(s, ",") {
+		for part := range strings.SplitSeq(s, ",") {
 			if n, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && n > 0 {
 				ids = append(ids, n)
 			}
@@ -1200,7 +1189,7 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 	ref := sagalesAgencyID + ":" + code
 	seenVeh := map[string]bool{}
 	for _, routeID := range routeIDs {
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			dirStr := strconv.Itoa(d)
 			if direction != "both" && direction != "" && direction != dirStr {
 				continue
@@ -1300,7 +1289,7 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 			}
 			lineName = lm.Name
 		}
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			dirStr := strconv.Itoa(d)
 			for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
 				if !box.has(b.Lat, b.Lon) {
@@ -1459,7 +1448,7 @@ func sagalesAlertsFor(agencyID, line string) []any {
 		}
 	}
 	for _, lm := range targets {
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			dm := lm.Dirs[d]
 			if dm == nil {
 				continue

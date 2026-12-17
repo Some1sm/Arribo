@@ -10,9 +10,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"math"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -76,7 +79,7 @@ var fares *fareTable
 func loadFares(path string) {
 	t, err := readFareTable(path)
 	if err != nil {
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, fs.ErrNotExist) {
 			log.Printf("[Fares] Could not load fares.json: %v", err)
 		}
 		return
@@ -391,10 +394,8 @@ func itineraryFare(itin *Obj) any {
 	}
 
 	// Override 3: Non-STI routes (Cremallera de Núria, Montserrat, FGC RL1/RL2, Rodalies RT1/RL3/RL4).
-	for _, l := range legs {
-		if t.isNonIntegratedLeg(l) {
-			return nil
-		}
+	if slices.ContainsFunc(legs, t.isNonIntegratedLeg) {
+		return nil
 	}
 
 	rail := 0

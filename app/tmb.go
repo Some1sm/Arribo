@@ -733,10 +733,7 @@ func tmbSampleStopIndices(n, maxSamples int) []int {
 	out := make([]int, 0, maxSamples)
 	seen := map[int]bool{}
 	for s := 1; s <= maxSamples; s++ {
-		idx := int(math.Round(float64(s) * float64(n-1) / float64(maxSamples)))
-		if idx < 1 {
-			idx = 1
-		}
+		idx := max(int(math.Round(float64(s)*float64(n-1)/float64(maxSamples))), 1)
 		if idx >= n {
 			idx = n - 1
 		}

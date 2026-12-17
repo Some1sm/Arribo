@@ -414,10 +414,7 @@ func composeRouteWithStops(coords [][]float64, stops []LatLon, thresholdM, maxSp
 		out = append(out, []float64{stops[i].Lat, stops[i].Lon})
 		stitched++
 	}
-	lead := 0
-	if leadEnd > 0 {
-		lead = leadEnd
-	}
+	lead := max(leadEnd, 0)
 	var insertedIdx []int
 	for s := leadEnd; s <= tailStart; s++ {
 		if proj[s].covered || proj[s].dist > maxSpliceM || proj[s].idx < 0 {
@@ -429,10 +426,7 @@ func composeRouteWithStops(coords [][]float64, stops []LatLon, thresholdM, maxSp
 				shift++
 			}
 		}
-		at := proj[s].idx + 1 + lead + shift
-		if at > len(out) {
-			at = len(out)
-		}
+		at := min(proj[s].idx+1+lead+shift, len(out))
 		out = append(out, nil)
 		copy(out[at+1:], out[at:])
 		out[at] = []float64{stops[s].Lat, stops[s].Lon}

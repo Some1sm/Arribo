@@ -6,6 +6,8 @@ package main
 // new entry rather than a new code path. Today the list holds Mataró only
 // and every answer is the same as before.
 
+import "slices"
+
 // Agency is one transit operator.
 type Agency struct {
 	// ID is stored in the history tables' agency_id column and used as the
@@ -100,12 +102,7 @@ func agencyForLine(clean string) (*Agency, string, bool) {
 var mataroLineIDList = []string{"1", "2", "3", "4", "5", "6", "7", "8"}
 
 func containsString(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, s)
 }
 
 // catalogOperators describes the registered operators for the line catalog:

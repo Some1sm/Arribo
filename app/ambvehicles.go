@@ -52,8 +52,8 @@ type ambVeh struct {
 	Lat        float64   `json:"lat"`
 	Lon        float64   `json:"lon"`
 	VehID      string    `json:"vehId"`
-	ObservedAt time.Time `json:"observedAt"`       // when AMB last returned this vehicle (zero falls back to snap.At)
-	MoveAt     time.Time `json:"moveAt,omitempty"` // last time the vehicle moved > 10 m
+	ObservedAt time.Time `json:"observedAt"`      // when AMB last returned this vehicle (zero falls back to snap.At)
+	MoveAt     time.Time `json:"moveAt,omitzero"` // last time the vehicle moved > 10 m
 	SpeedKmh   float64   `json:"speedKmh,omitempty"`
 	Bearing    float64   `json:"bearing,omitempty"`
 	HasBearing bool      `json:"hasBearing,omitempty"`
@@ -841,10 +841,7 @@ func ambEstimateBusDelay(s *movStatic, id int, rt *movRoute, busKm float64, idx 
 	for i := idx + 1; i <= limit; i++ {
 		st := rt.Stops[i]
 		remKm := math.Max(0, st.Km-busKm)
-		stopsBetween := i - idx - 1
-		if stopsBetween < 0 {
-			stopsBetween = 0
-		}
+		stopsBetween := max(i-idx-1, 0)
 		gpsEtaSec := (remKm/speedKmh)*3600 + float64(stopsBetween)*15 - ageSec
 		if gpsEtaSec < 0 {
 			gpsEtaSec = 0
@@ -1447,10 +1444,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 }
 
 func (rec *ambPrecomputedVeh) toJSON(now time.Time, liveTrips map[string]ambVehTripLive) *Obj {
-	age := now.Sub(rec.obsAt)
-	if age < 0 {
-		age = 0
-	}
+	age := max(now.Sub(rec.obsAt), 0)
 	if age > ambVehMaxAge {
 		return nil
 	}
@@ -1715,7 +1709,7 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 			var pts [][2]float64
 			for _, rid := range rids {
 				if lm := sp.lines[rid]; lm != nil {
-					for d := 0; d < 2; d++ {
+					for d := range 2 {
 						if dm := lm.Dirs[d]; dm != nil && len(dm.Stops) > 0 {
 							n := len(dm.Stops)
 							pts = append(pts, [2]float64{dm.Stops[0].Lat, dm.Stops[0].Lon},

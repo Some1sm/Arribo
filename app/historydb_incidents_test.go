@@ -197,7 +197,7 @@ func TestDelayIncidentsParityAndBatching(t *testing.T) {
 	const min = 60 * 1000.0
 
 	// 1) 8 normal multi-stop moving clusters (varying maxDelay 8..22) so limit=6 slices them.
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		veh := fmt.Sprintf("260%d", i)
 		t0 := baseRecent + float64(i)*25*min
 		d := float64(8 + i*2) // 8, 10, 12, 14, 16, 18, 20, 22
@@ -219,7 +219,7 @@ func TestDelayIncidentsParityAndBatching(t *testing.T) {
 	// Next trip jumps back to stop 0 with delay 0 -> trip_change!
 	insertDelayRow(t, h, tTC+6*min, "2650", "1", "L1", "0", stops0[0], 0)
 	// Active snapshots for 2650: 55 snapshots (tests 50-row cap) + 3 realtime in signal window -> signal "kept"
-	for k := 0; k < 55; k++ {
+	for k := range 55 {
 		isRT := 0.0
 		if k < 5 {
 			isRT = 1.0
@@ -252,7 +252,7 @@ func TestDelayIncidentsParityAndBatching(t *testing.T) {
 	insertDelayRow(t, h, tRel+2*min, "2675", "1", "L1", "0", stops0[3], 20)
 	insertDelayRow(t, h, tRel+4*min, "2675", "1", "L1", "0", stops0[4], 1) // -19 min drop forward -> relink
 	// Add 7 GPS gaps around relink (tests LIMIT 5 + signal "lost" + max gapSec of first 5).
-	for k := 0; k < 7; k++ {
+	for k := range 7 {
 		gapSec := float64(120 + k*30)
 		insertGpsGapRow(t, h, "2675", "L1", tRel+2*min+float64(k)*10*1000, tRel+3*min+float64(k)*10*1000, gapSec, 0, 0)
 	}
@@ -450,14 +450,14 @@ func seedLargeIncidentFixture(tb testing.TB, h *HistoryDB, numClusters, numEdgeC
 	const min = 60 * 1000.0
 
 	if err := h.withTx(func() error {
-		for i := 0; i < numClusters; i++ {
+		for i := range numClusters {
 			veh := fmt.Sprintf("30%02d", i)
 			if i >= numClusters-5 {
 				veh = "" // vehicle-less clusters
 			}
 			t0 := base + float64(i)*15*min
 			d := float64(6 + (i % 18))
-			for s := 0; s < 3; s++ {
+			for s := range 3 {
 				if _, err := h.run(
 					`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
 					 VALUES (?, ?, '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, ?, 1, 1)`,
@@ -476,7 +476,7 @@ func seedLargeIncidentFixture(tb testing.TB, h *HistoryDB, numClusters, numEdgeC
 		}
 		// Generate numEdgeCases relinks across distinct vehicles (half recent, half expired).
 		baseExpired := testDayBaseMs(4, 10)
-		for i := 0; i < numEdgeCases; i++ {
+		for i := range numEdgeCases {
 			veh := fmt.Sprintf("40%02d", i)
 			t0 := base + float64(i)*10*min
 			if i%2 == 1 {
@@ -497,7 +497,7 @@ func seedLargeIncidentFixture(tb testing.TB, h *HistoryDB, numClusters, numEdgeC
 				return err
 			}
 			if i%2 == 0 {
-				for k := 0; k < 3; k++ {
+				for k := range 3 {
 					if _, err := h.run(
 						`INSERT INTO vehicle_snapshots (vehicle_id, line_id, line_code, agency, lat, lon, speed_kmh, delay_mins, is_realtime, timestamp)
 						 VALUES (?, '1', 'L1', 'Mataró Bus', 41.54, 2.44, 20, 5, 1, ?)`,

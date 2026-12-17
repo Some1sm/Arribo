@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -301,11 +302,8 @@ func tramVehiclesFromFeed(ctx context.Context, agencyID string, tt *rtTimetable,
 					lineCode = r.Code
 					break
 				}
-				for _, rid := range r.RouteIDs {
-					if rid == tu.Trip.RouteID {
-						lineCode = r.Code
-						break
-					}
+				if slices.Contains(r.RouteIDs, tu.Trip.RouteID) {
+					lineCode = r.Code
 				}
 				if lineCode != "" {
 					break

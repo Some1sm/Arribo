@@ -212,7 +212,7 @@ func TestWorkerShutdownBypassesSemaphoreAndDrains32DBRequests(t *testing.T) {
 	}
 
 	// Wait until all 32 semaphore slots are occupied simultaneously.
-	for i := 0; i < numReqs; i++ {
+	for i := range numReqs {
 		select {
 		case <-startedCh:
 		case <-time.After(5 * time.Second):
@@ -265,7 +265,7 @@ func TestWorkerShutdownBypassesSemaphoreAndDrains32DBRequests(t *testing.T) {
 	}
 
 	// All 32 DB_RESPONSE messages should have been delivered.
-	for i := 0; i < numReqs; i++ {
+	for i := range numReqs {
 		select {
 		case <-respCh:
 		case <-time.After(2 * time.Second):

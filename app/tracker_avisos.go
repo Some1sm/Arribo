@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -466,13 +467,7 @@ func registerSeasonNotice(title, description any, v *AvisoValidity) bool {
 	from := madridDateKey(v.StartsAt)
 	to := madridDateKey(v.Expiry)
 	if years := reYear20xx.FindAllString(text, -1); years != nil {
-		hit := false
-		for _, y := range years {
-			if y == from[:4] {
-				hit = true
-				break
-			}
-		}
+		hit := slices.Contains(years, from[:4])
 		if !hit {
 			return false
 		}
@@ -862,7 +857,7 @@ var cancStopwords = map[string]bool{"de": true, "d": true, "la": true, "les": tr
 func tokenOverlapRatio(a, b string) float64 {
 	set := func(s string) map[string]bool {
 		m := map[string]bool{}
-		for _, t := range strings.Split(s, " ") {
+		for t := range strings.SplitSeq(s, " ") {
 			if t != "" && !cancStopwords[t] {
 				m[t] = true
 			}

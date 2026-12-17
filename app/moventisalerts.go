@@ -193,9 +193,7 @@ func pollMovAlertsDirect(ctx context.Context, guard *upstreamBackoff, client *ht
 }
 
 func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		var lastErr string
 		// poll fetches the alerts endpoint. Once the crawler is up it goes
 		// through p.get so the request shares the same polite pacing and
@@ -233,7 +231,7 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 		for sleepWithContext(ctx, nextWait) {
 			nextWait = poll()
 		}
-	}()
+	})
 }
 
 // movAlertsBody parses a raw alerts JSON body and publishes it, logging the

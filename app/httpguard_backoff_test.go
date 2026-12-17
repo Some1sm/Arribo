@@ -133,12 +133,12 @@ func TestUpstreamBackoffConcurrentSafety(t *testing.T) {
 	b := newUpstreamBackoff()
 	cfg := upstreamBackoffConfig{Base: 10 * time.Millisecond, Min: 2 * time.Millisecond, Max: 100 * time.Millisecond}
 	var wg sync.WaitGroup
-	for g := 0; g < 16; g++ {
+	for g := range 16 {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
 			key := "host-" + itoa(id%4)
-			for i := 0; i < 50; i++ {
+			for i := range 50 {
 				b.recordFailure(key, http.StatusTooManyRequests, "1", cfg)
 				_ = b.inCooldown(key)
 				_ = b.cooldownRemaining(key)

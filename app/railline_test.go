@@ -118,7 +118,7 @@ func TestRailLineDetails(t *testing.T) {
 	}
 	now := time.Unix(1_800_000_000, 0)
 	snap := &rtSnapshot{AgencyID: "fgc", FetchedAt: now, Vehicles: []rtVehicle{
-		{TripID: "long", LineCode: "L6", DirectionID: 0, Lat: 41.39, Lon: 2.15, StopName: "Gràcia", ObservedAt: now.Unix() - 10, DelaySec: i32(120), HasDelayFromTripUpdate: true, DelayComputed: true},
+		{TripID: "long", LineCode: "L6", DirectionID: 0, Lat: 41.39, Lon: 2.15, StopName: "Gràcia", ObservedAt: now.Unix() - 10, DelaySec: new(int32(120)), HasDelayFromTripUpdate: true, DelayComputed: true},
 		{TripID: "back", LineCode: "L6", DirectionID: 1, Lat: 41.385, Lon: 2.16, ObservedAt: now.Unix() - 15},
 		{TripID: "old", LineCode: "L6", DirectionID: 0, Lat: 41.4, Lon: 2.12, ObservedAt: now.Unix() - 900},
 		{TripID: "nodir", LineCode: "L6", DirectionID: -1, Lat: 41.39, Lon: 2.14, ObservedAt: now.Unix() - 5},

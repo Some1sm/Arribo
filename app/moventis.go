@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -290,7 +291,7 @@ func startMoventisPoller() (stop func()) {
 	if s := strings.TrimSpace(os.Getenv("ARRIBO_MOVENTIS_LINES")); s != "" {
 		ids = nil
 		primary = nil
-		for _, part := range strings.Split(s, ",") {
+		for part := range strings.SplitSeq(s, ",") {
 			if n, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && n > 0 {
 				ids = append(ids, n)
 			}
@@ -525,10 +526,7 @@ func (p *movPoller) throttled() {
 			p.minGap = movMaxMinGap
 		}
 	}
-	floor := p.backoff / 2
-	if floor < movBackoffMin/2 {
-		floor = movBackoffMin / 2
-	}
+	floor := max(p.backoff/2, movBackoffMin/2)
 	delay := floor + time.Duration(guard.randFloat()*float64(p.backoff-floor))
 	until := now.Add(delay)
 	if until.After(p.until) {
@@ -1043,7 +1041,7 @@ func (p *movPoller) refreshStatic(ctx context.Context, prev *movStatic) (*movSta
 // else the next days' (a line may have no service left today).
 func (p *movPoller) fetchRoutes(ctx context.Context, id int) ([]movRoute, error) {
 	today := time.Now().In(madrid)
-	for d := 0; d < 3; d++ {
+	for d := range 3 {
 		date := today.AddDate(0, 0, d).Format("20060102")
 		body, err := p.get(ctx, fmt.Sprintf("/api/json/GetTrayectos/%d/%s", id, date))
 		if err != nil {
@@ -1071,7 +1069,7 @@ var reMovKMLCoords = regexp.MustCompile(`(?s)<coordinates>(.*?)</coordinates>`)
 func parseMovKML(b []byte) [][2]float64 {
 	var pts [][2]float64
 	for _, m := range reMovKMLCoords.FindAllSubmatch(b, -1) {
-		for _, tuple := range strings.Fields(string(m[1])) {
+		for tuple := range strings.FieldsSeq(string(m[1])) {
 			parts := strings.Split(tuple, ",")
 			if len(parts) < 2 {
 				continue
@@ -1090,7 +1088,7 @@ func parseMovKML(b []byte) [][2]float64 {
 	if len(pts) > rtMaxShapePoints {
 		step := float64(len(pts)-1) / float64(rtMaxShapePoints-1)
 		thin := make([][2]float64, 0, rtMaxShapePoints)
-		for i := 0; i < rtMaxShapePoints-1; i++ {
+		for i := range rtMaxShapePoints - 1 {
 			thin = append(thin, pts[int(float64(i)*step)])
 		}
 		pts = append(thin, pts[len(pts)-1])
@@ -1229,8 +1227,8 @@ func cleanMovStopName(s string) string {
 	s = reMovBruselLes.ReplaceAllString(s, "Brussel·les")
 	s = reMovComCarref.ReplaceAllString(s, "Comercial Carrefour")
 	s = strings.Join(strings.Fields(s), " ")
-	if strings.HasSuffix(s, "(") {
-		s = strings.TrimSpace(strings.TrimSuffix(s, "("))
+	if before, ok := strings.CutSuffix(s, "("); ok {
+		s = strings.TrimSpace(before)
 	}
 	return s
 }
@@ -1276,9 +1274,7 @@ func (p *movPoller) retryMissing(ctx context.Context, s *movStatic) *movStatic {
 		}
 		if next == nil {
 			next = &movStatic{FetchedAt: s.FetchedAt, Lines: s.Lines, Routes: map[int][]movRoute{}}
-			for k, v := range s.Routes {
-				next.Routes[k] = v
-			}
+			maps.Copy(next.Routes, s.Routes)
 		}
 		next.Routes[id] = routes
 	}

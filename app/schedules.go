@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -733,13 +734,7 @@ func getTripStopTime(lineID, direction, originDep, stopID, dayType, season strin
 		}
 		return 0, false
 	}
-	found := false
-	for _, d := range ds.Departures {
-		if d == originDep {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(ds.Departures, originDep)
 	if !found {
 		return 0, false
 	}

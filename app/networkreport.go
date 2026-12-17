@@ -268,7 +268,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 				maxD = sa.agg.maxDelay
 			}
 			row := make([]any, 0, 24)
-			for hr := 0; hr < 24; hr++ {
+			for hr := range 24 {
 				cell := O("hour", padStart(numToString(float64(hr)), 2, "0"), "sampleCount", 0.0, "avgDelay", nil, "maxDelay", nil, "severeLatePct", nil)
 				if c := sa.byHour[hr]; c != nil {
 					var cMax any
@@ -294,7 +294,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 		}
 
 		hours24 := make([]any, 0, 24)
-		for hr := 0; hr < 24; hr++ {
+		for hr := range 24 {
 			hh := padStart(numToString(float64(hr)), 2, "0")
 			next := padStart(numToString(float64((hr+1)%24)), 2, "0")
 			o := O("hour", hh, "timeWindow", hh+":00 - "+next+":00", "visitCount", 0.0, "sampleCount", 0.0,

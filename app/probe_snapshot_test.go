@@ -109,7 +109,7 @@ func TestProbesBypassRateLimiterAndServeJSON(t *testing.T) {
 
 	paths := []string{"/api/ready", "/ready", "/api/health", "/health"}
 	for _, p := range paths {
-		for i := 0; i < 200; i++ {
+		for i := range 200 {
 			rec := doProbeReq(s, http.MethodGet, p, "203.0.113.5:12345")
 			if rec.Code == http.StatusTooManyRequests {
 				t.Fatalf("probe %s returned HTTP 429 on request #%d", p, i+1)
@@ -159,7 +159,7 @@ func TestProbesBypassRateLimiterAndServeJSON(t *testing.T) {
 
 	// Direct apiLimiter.allow also exempts /api/ready and /ready while keeping /api/lines limited.
 	lim := newAPILimiter()
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		for _, p := range paths {
 			if r := lim.allow("GET", p, "198.51.100.1"); r != 0 {
 				t.Fatalf("apiLimiter.allow(%s) limited with retry=%d", p, r)
@@ -247,7 +247,7 @@ func TestWedgedWorkerLatchesUntilReplacementRecovery(t *testing.T) {
 	s.w.mu.Unlock()
 
 	// Even though watchdog cleared pendingReplacement, wedged must remain latched.
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		for _, p := range []string{"/api/health", "/health"} {
 			rec := doProbeReq(s, http.MethodGet, p, "10.0.0.1:1111")
 			if rec.Code != http.StatusServiceUnavailable {
@@ -510,7 +510,7 @@ func TestWorkerControlMessagesBypassDBSemaphoreAndWriteMu(t *testing.T) {
 	}
 
 	h.writeMu.Unlock()
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case <-writeDone:
 		case <-time.After(3 * time.Second):
@@ -553,12 +553,9 @@ func TestIngestionDaemonConcurrentOpenVisitsSafety(t *testing.T) {
 	now := float64(nowMs())
 	var wg sync.WaitGroup
 	// Concurrent ingestBus calls on overlapping vehicles and stops + concurrent flushes.
-	for g := 0; g < 4; g++ {
-		g := g
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 15; i++ {
+	for g := range 4 {
+		wg.Go(func() {
+			for i := range 15 {
 				w.mu.Lock()
 				d.ingestBus("1", O(
 					"vehicleId", "268"+itoa(g%2),
@@ -574,18 +571,16 @@ func TestIngestionDaemonConcurrentOpenVisitsSafety(t *testing.T) {
 				))
 				w.mu.Unlock()
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 5; i++ {
+	wg.Go(func() {
+		for range 5 {
 			w.mu.Lock()
 			d.flushExpiredVisits(now + 10*60*1000)
 			w.mu.Unlock()
 			time.Sleep(2 * time.Millisecond)
 		}
-	}()
+	})
 	wg.Wait()
 
 	w.mu.Lock()

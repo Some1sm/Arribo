@@ -446,7 +446,7 @@ func TestMovFetchStopLiveCacheThrottleAndEviction(t *testing.T) {
 	// Now fill 257 fresh entries with distinct timestamps to exercise oldest-entry eviction.
 	movOnDemandCache = map[int]movOnDemandEntry{}
 	baseFresh := time.Now().Add(-10 * time.Second)
-	for i := 0; i < 257; i++ {
+	for i := range 257 {
 		movOnDemandCache[30000+i] = movOnDemandEntry{at: baseFresh.Add(time.Duration(i) * time.Millisecond)}
 	}
 	movOnDemandMu.Unlock()

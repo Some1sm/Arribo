@@ -277,7 +277,7 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 		}
 		isBottleneck := jsNumber(or(r.Get("avgDelay"), 0.0)) >= 1.5 || jsNumber(or(r.Get("severeLatePct"), 0.0)) >= 20.0
 		hourly := make([]any, 24)
-		for hour := 0; hour < 24; hour++ {
+		for hour := range 24 {
 			hourKey := padStart(numToString(float64(hour)), 2, "0")
 			var bucket *Obj
 			if float64(hour) >= op.minH && float64(hour) <= op.maxH {
@@ -355,7 +355,7 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 		hourlyMap[padStart(jsString(row.Get("hourOfDay")), 2, "0")] = row
 	}
 	var hourlyDelays []*Obj
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		hStr := padStart(numToString(float64(hr)), 2, "0")
 		nextHStr := padStart(numToString(float64((hr+1)%24)), 2, "0")
 		ctx := getHourlyTrafficContext(float64(hr))
@@ -843,7 +843,7 @@ func legacyNetworkReport(h *HistoryDB, hours float64, feeds map[string]*Obj, sch
 			}
 			for k, m := range byKey {
 				row := make([]any, 0, 24)
-				for hr := 0; hr < 24; hr++ {
+				for hr := range 24 {
 					cell := O("hour", padStart(numToString(float64(hr)), 2, "0"), "sampleCount", 0.0, "avgDelay", nil, "maxDelay", nil, "severeLatePct", nil)
 					if c := m[hr]; c != nil {
 						cell.Set("sampleCount", c.Get("visits"))
@@ -870,7 +870,7 @@ func legacyNetworkReport(h *HistoryDB, hours float64, feeds map[string]*Obj, sch
 			byHour[int(jsNumber(r.Get("hour")))] = r
 		}
 		hours24 := make([]any, 0, 24)
-		for hr := 0; hr < 24; hr++ {
+		for hr := range 24 {
 			hh := padStart(numToString(float64(hr)), 2, "0")
 			next := padStart(numToString(float64((hr+1)%24)), 2, "0")
 			o := O("hour", hh, "timeWindow", hh+":00 - "+next+":00", "visitCount", 0.0, "sampleCount", 0.0,
@@ -1069,7 +1069,7 @@ func seedRichFixtureDB(t testing.TB, h *HistoryDB, days int, includeVisits bool)
 
 	err := h.withTx(func() error {
 		// 1. Mataró bus stop_visits & delay_logs
-		for d := 0; d < days; d++ {
+		for d := range days {
 			dayBase := now - int64(d)*24*3600*1000
 			// Pick daytime hours (8, 9, 13, 17, 18) plus a night hour (02) to test notNight filtering.
 			for _, hr := range []int{2, 8, 9, 13, 17, 18} {
@@ -1121,12 +1121,12 @@ func seedRichFixtureDB(t testing.TB, h *HistoryDB, days int, includeVisits bool)
 
 		// 2. Phantom candidates in delay_logs across multiple vehicles (trip relinks + delay jumps + deadhead direction flips)
 		baseT := float64(now) - 12*3600*1000
-		for vIdx := 0; vIdx < 12; vIdx++ {
+		for vIdx := range 12 {
 			veh := fmt.Sprintf("27%02d", vIdx)
-			for ev := 0; ev < 4; ev++ {
+			for ev := range 4 {
 				t0 := baseT + float64(ev)*35*60*1000
 				// High delay followed by sudden drop (relink candidate)
-				for step := 0; step < 3; step++ {
+				for step := range 3 {
 					if _, err := h.run(
 						`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_id, stop_name, delay_mins, scheduled_time, is_realtime)
 						 VALUES (?, ?, '1', 'L1', '0', 'Mataró Bus (Avanza)', 'mataro', 'S1', 'Pl. Santa Anna', ?, '10:00', 1)`,
@@ -1177,12 +1177,9 @@ func seedRichFixtureDB(t testing.TB, h *HistoryDB, days int, includeVisits bool)
 			{"renfe_rodalies", []string{"R1", "R2", "R3", "R4"}, []string{"Mataró", "Sants", "Clot", "Arc de Triomf", "Pl. Catalunya", "Badalona"}},
 			{"fgc", []string{"S1", "S2", "L6", "L7"}, []string{"Pl. Catalunya", "Provença", "Sarrià", "Sant Cugat", "Sabadell"}},
 		}
-		railDays := days
-		if railDays > 7 {
-			railDays = 7
-		}
+		railDays := min(days, 7)
 		for _, ro := range railOps {
-			for d := 0; d < railDays; d++ {
+			for d := range railDays {
 				for _, hr := range []int{7, 8, 9, 14, 18, 20} {
 					lt := madridTime(now - int64(d)*24*3600*1000)
 					ts := float64(localTimeToUtcDate(lt.Year(), int(lt.Month())-1, lt.Day(), hr, 20, 0))

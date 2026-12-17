@@ -132,7 +132,7 @@ func (r *pbReader) hasMore() bool { return r.i < len(r.b) }
 func (r *pbReader) readVarint() (uint64, error) {
 	var val uint64
 	var shift uint
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if r.i >= len(r.b) {
 			return 0, errors.New("truncated varint")
 		}

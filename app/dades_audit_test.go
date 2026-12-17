@@ -300,7 +300,7 @@ func TestHGpsGapPathsAndPassesCachingAndCap(t *testing.T) {
 
 	// Unified cache cap enforcement
 	now := float64(nowMs())
-	for i := 0; i < gpsGapCacheMaxEntries+10; i++ {
+	for i := range gpsGapCacheMaxEntries + 10 {
 		s.storeGpsGapCache("k"+itoa(i), O("ok", true), now)
 	}
 	if s.gpsGapCache.Len() != gpsGapCacheMaxEntries {

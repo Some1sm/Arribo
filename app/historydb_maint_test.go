@@ -40,7 +40,7 @@ func seedExpiredAndFreshAllSixTables(tb testing.TB, h *HistoryDB, expiredPerTabl
 
 	insertBatch := func(count int, baseTs float64, prefix string) error {
 		return h.withTx(func() error {
-			for i := 0; i < count; i++ {
+			for i := range count {
 				ts := baseTs - float64(i*1000)
 				veh := fmt.Sprintf("%s-v%d", prefix, i%10)
 				line := fmt.Sprintf("L%d", (i%4)+1)
@@ -246,7 +246,7 @@ func TestPruneTableBatchedAbortsOnShutdown(t *testing.T) {
 	now := float64(nowMs())
 	oldTs := now - 24*3600*1000
 	if err := h.withTx(func() error {
-		for i := 0; i < 3500; i++ {
+		for i := range 3500 {
 			if _, err := h.run(`
 				INSERT INTO vehicle_snapshots
 				(vehicle_id, line_id, line_code, agency, lat, lon, timestamp, agency_id, mode)
@@ -303,7 +303,7 @@ func TestPruneOldRecordsConcurrentReadsAndWrites(t *testing.T) {
 	stopReaders := make(chan struct{})
 	var readerWg sync.WaitGroup
 	readerErrs := make(chan error, 64)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		readerWg.Add(1)
 		go func(id int) {
 			defer readerWg.Done()
@@ -527,9 +527,7 @@ func BenchmarkPruneOldRecordsConcurrentWriteLatency(b *testing.B) {
 			// Hold an active readDB reader snapshot periodically (simulating dashboard traffic).
 			stopReader := make(chan struct{})
 			var rwg sync.WaitGroup
-			rwg.Add(1)
-			go func() {
-				defer rwg.Done()
+			rwg.Go(func() {
 				for {
 					select {
 					case <-stopReader:
@@ -547,7 +545,7 @@ func BenchmarkPruneOldRecordsConcurrentWriteLatency(b *testing.B) {
 					r.close()
 					time.Sleep(10 * time.Millisecond)
 				}
-			}()
+			})
 			time.Sleep(10 * time.Millisecond)
 
 			b.StartTimer()
@@ -571,9 +569,7 @@ func BenchmarkPruneOldRecordsConcurrentWriteLatency(b *testing.B) {
 					break loop
 				case <-ticker.C:
 					idx := j
-					wwg.Add(1)
-					go func() {
-						defer wwg.Done()
+					wwg.Go(func() {
 						w0 := time.Now()
 						h.recordDelayLog(O(
 							"vehicleId", "2680",
@@ -588,7 +584,7 @@ func BenchmarkPruneOldRecordsConcurrentWriteLatency(b *testing.B) {
 						latMu.Lock()
 						lats = append(lats, lat)
 						latMu.Unlock()
-					}()
+					})
 				}
 			}
 			ticker.Stop()

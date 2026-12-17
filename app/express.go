@@ -100,8 +100,8 @@ func splitTarget(target string) (pathname, query string, hasQuery bool) {
 	if i := strings.IndexByte(target, '#'); i >= 0 {
 		target = target[:i]
 	}
-	if i := strings.IndexByte(target, '?'); i >= 0 {
-		return target[:i], target[i+1:], true
+	if before, after, ok := strings.Cut(target, "?"); ok {
+		return before, after, true
 	}
 	return target, "", false
 }
@@ -373,15 +373,16 @@ func setCharset(typ, charset string) string {
 		names = append(names, k)
 	}
 	sort.Strings(names)
-	out := media
+	var out strings.Builder
+	out.WriteString(media)
 	for _, k := range names {
 		v := params[k]
 		if !reToken.MatchString(v) {
 			v = `"` + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), `"`, `\"`) + `"`
 		}
-		out += "; " + k + "=" + v
+		out.WriteString("; " + k + "=" + v)
 	}
-	return out
+	return out.String()
 }
 
 var reToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
@@ -666,8 +667,8 @@ func (res *xres) rangeFresh() bool {
 // parseRange is range-parser 1.2.1 with { combine: true }. code is -2 for
 // an unparsable header, -1 for unsatisfiable, 0 otherwise.
 func parseRange(size int64, str string) ([][2]int64, int) {
-	index := strings.IndexByte(str, '=')
-	if index == -1 {
+	_, after, ok := strings.Cut(str, "=")
+	if !ok {
 		return nil, -2
 	}
 	type rng struct {
@@ -676,7 +677,7 @@ func parseRange(size int64, str string) ([][2]int64, int) {
 	}
 	var ranges []rng
 	fsize := float64(size)
-	for _, part := range strings.Split(str[index+1:], ",") {
+	for part := range strings.SplitSeq(after, ",") {
 		r := strings.Split(part, "-")
 		start := parseIntJS(r[0])
 		end := math.NaN()
@@ -839,7 +840,7 @@ func negotiateEncoding(accept string) string {
 		}
 		q := 1.0
 		if m[2] != "" {
-			for _, p := range strings.Split(m[2], ";") {
+			for p := range strings.SplitSeq(m[2], ";") {
 				kv := strings.Split(jsTrim(p), "=")
 				if kv[0] == "q" {
 					if len(kv) > 1 {

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -737,11 +738,9 @@ func startMovNapLivePoller() (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var staticWG sync.WaitGroup
 	if vallesOn {
-		staticWG.Add(1)
-		go func() {
-			defer staticWG.Done()
+		staticWG.Go(func() {
 			runMovVallesStaticSync(ctx)
-		}()
+		})
 	}
 	done := make(chan struct{})
 	go func() {
@@ -839,9 +838,7 @@ func startMovNapLivePoller() (stop func()) {
 						}
 					}
 					obsCopy := make(map[string]movNapHubObs, len(movNapObsState.byStp))
-					for k, o := range movNapObsState.byStp {
-						obsCopy[k] = o
-					}
+					maps.Copy(obsCopy, movNapObsState.byStp)
 					movNapObsState.mu.Unlock()
 
 					// Feed Lleida interurban hub observations into lleidaObsState / lleidaFleetLive
@@ -912,10 +909,7 @@ func startMovNapLivePoller() (stop func()) {
 			}
 			wait := movNapHubPollStep
 			if errStreak > 0 {
-				shift := errStreak
-				if shift > 3 {
-					shift = 3
-				}
+				shift := min(errStreak, 3)
 				wait = movNapHubPollStep * time.Duration(1<<shift)
 			}
 			select {

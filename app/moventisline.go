@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -208,8 +209,8 @@ func movMatchRoute(routes []movRoute, dest string) (string, string) {
 	// If the label has "ORIGIN - DEST", match the destination side first so
 	// "(C10) BCN - MATARÓ" matches Mataró rather than BCN.
 	destSide := dest
-	if idx := strings.Index(dest, " - "); idx >= 0 {
-		destSide = dest[idx+3:]
+	if _, after, ok := strings.Cut(dest, " - "); ok {
+		destSide = after
 	}
 	matchIn := func(candidate string) *movRoute {
 		norm := foldStationName(candidate)
@@ -414,7 +415,7 @@ func movDropOnlyDirs(routes []movRoute, stopNum int) (map[string]bool, bool) {
 		lastIdx := len(rt.Stops) - 1
 		isLast := rt.Stops[lastIdx].ID == stopNum
 		isBoardable := false
-		for i := 0; i < lastIdx; i++ {
+		for i := range lastIdx {
 			if rt.Stops[i].ID == stopNum {
 				if rt.Stops[i].SubeBaja == movSubeBajaAlightOnly {
 					dropOnlyDirs[dStr] = true
@@ -928,9 +929,7 @@ func movSnapshotPreds(p *movPoller, snap *movSnapshot) map[[3]int]movPrediction 
 	if p != nil {
 		p.mu.Lock()
 		out := make(map[[3]int]movPrediction, len(p.preds))
-		for k, v := range p.preds {
-			out[k] = v
-		}
+		maps.Copy(out, p.preds)
 		p.mu.Unlock()
 		return out
 	}

@@ -17,7 +17,7 @@ func TestUsualPlatforms(t *testing.T) {
 	defer h.close()
 	now := nowMs() / 1000
 	rec := func(dir int, platform string, n int, seen int64) {
-		for i := 0; i < n; i++ {
+		for range n {
 			h.recordRailPlatform(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79500", Line: "R1", Platform: platform, Dir: dir, Seen: seen})
 		}
 	}
@@ -32,7 +32,7 @@ func TestUsualPlatforms(t *testing.T) {
 	if len(got) != 1 || got["0"] != "1" {
 		t.Errorf("usual: %v", got)
 	}
-	for i := 0; i < 9; i++ { // old station row refreshed only by stale sightings
+	for range 9 { // old station row refreshed only by stale sightings
 		h.recordRailPlatform(railPlatformSighting{AgencyID: "renfe_rodalies", StopID: "79501", Line: "R1", Platform: "5", Dir: 0, Seen: now - 40*86400})
 	}
 	if got := h.usualPlatforms("renfe_rodalies", "79501", "R1"); len(got) != 0 {

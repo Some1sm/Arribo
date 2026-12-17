@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -787,9 +788,7 @@ func startLleidaPoller() (stop func()) {
 							}
 						}
 						obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
-						for k, o := range lleidaObsState.byStp {
-							obsCopy[k] = o
-						}
+						maps.Copy(obsCopy, lleidaObsState.byStp)
 						lleidaObsState.mu.Unlock()
 
 						// Record live vs GTFS timetable delays into /dades (in-memory only).
@@ -824,10 +823,7 @@ func startLleidaPoller() (stop func()) {
 			}
 			wait := lleidaHubPollStep
 			if errStreak > 0 {
-				shift := errStreak
-				if shift > 3 {
-					shift = 3
-				}
+				shift := min(errStreak, 3)
 				wait = lleidaHubPollStep * time.Duration(1<<shift)
 			}
 			select {
@@ -888,9 +884,7 @@ func lleidaIngestExternalHubObs(stopID string, at time.Time, arrs []movNapArriva
 		}
 	}
 	obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
-	for k, o := range lleidaObsState.byStp {
-		obsCopy[k] = o
-	}
+	maps.Copy(obsCopy, lleidaObsState.byStp)
 	lleidaObsState.mu.Unlock()
 
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {

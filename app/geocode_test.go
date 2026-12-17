@@ -118,14 +118,14 @@ func TestFetchNominatimCancelledBurstDoesNotPoisonQueue(t *testing.T) {
 	}
 
 	// Burst of pre-cancelled and short-lived cancelled calls must not advance geocodeNext.
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		cctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if _, err := fetchNominatimCatalonia(cctx, "precancel-query", 3); !errors.Is(err, context.Canceled) {
 			t.Fatalf("pre-cancelled call %d: want context.Canceled, got %v", i, err)
 		}
 	}
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		cctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 		_, err := fetchNominatimCatalonia(cctx, "poison-query", 3)
 		cancel()
@@ -212,11 +212,9 @@ func TestFetchNominatimFailsFastWhenWaitExceedsCapOrDeadline(t *testing.T) {
 	holderCtx, cancelHolders := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	for i := 0; i < cap(geocodeWaiters); i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _ = fetchNominatimCatalonia(holderCtx, "waiter", 3)
-		}()
+		})
 	}
 	// Wait briefly for all waiter slots to be occupied.
 	deadline := time.Now().Add(500 * time.Millisecond)

@@ -91,10 +91,7 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 	if d.lastFleetEmit != 0 && now-d.lastFleetEmit < 500 {
 		if !d.fleetEmitPending {
 			d.fleetEmitPending = true
-			delay := time.Duration(500-(now-d.lastFleetEmit)) * time.Millisecond
-			if delay < 10*time.Millisecond {
-				delay = 10 * time.Millisecond
-			}
+			delay := max(time.Duration(500-(now-d.lastFleetEmit))*time.Millisecond, 10*time.Millisecond)
 			d.timersMu.Lock()
 			stop := d.stopCh
 			d.timersMu.Unlock()
@@ -195,12 +192,10 @@ func (d *IngestionDaemon) every(stop chan struct{}, period time.Duration, fn fun
 				if !running.CompareAndSwap(false, true) {
 					continue
 				}
-				d.wg.Add(1)
-				go func() {
-					defer d.wg.Done()
+				d.wg.Go(func() {
 					defer running.Store(false)
 					d.task(stop, fn)
-				}()
+				})
 			}
 		}
 	}()
@@ -444,7 +439,6 @@ func (d *IngestionDaemon) pollMataroVehicles() {
 	lines := mataroAgency.LineIDs
 	var wg sync.WaitGroup
 	for _, lID := range lines {
-		lID := lID
 		wg.Add(1)
 		d.w.spawn(func() {
 			defer wg.Done()

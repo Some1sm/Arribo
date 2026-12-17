@@ -1038,7 +1038,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		}
 		isBottleneck := jsNumber(or(r.Get("avgDelay"), 0.0)) >= 1.5 || jsNumber(or(r.Get("severeLatePct"), 0.0)) >= 20.0
 		hourly := make([]any, 24)
-		for hour := 0; hour < 24; hour++ {
+		for hour := range 24 {
 			hourKey := padStart(numToString(float64(hour)), 2, "0")
 			var bucket *Obj
 			if float64(hour) >= op.minH && float64(hour) <= op.maxH {
@@ -1112,7 +1112,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		)
 	}
 	var hourlyDelays []*Obj
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		hStr := padStart(numToString(float64(hr)), 2, "0")
 		nextHStr := padStart(numToString(float64((hr+1)%24)), 2, "0")
 		ctx := getHourlyTrafficContext(float64(hr))

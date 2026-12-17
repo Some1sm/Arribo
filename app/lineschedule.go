@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -465,18 +466,12 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 			runs := g.runs(svcID, date)
 			if !runs {
 				// Respect note overrides if present
-				for _, a := range tr.NoteAdded {
-					if a == date {
-						runs = true
-						break
-					}
+				if slices.Contains(tr.NoteAdded, date) {
+					runs = true
 				}
 			}
-			for _, rem := range tr.NoteRemoved {
-				if rem == date {
-					runs = false
-					break
-				}
+			if slices.Contains(tr.NoteRemoved, date) {
+				runs = false
 			}
 			if !runs {
 				continue

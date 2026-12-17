@@ -154,7 +154,7 @@ func TestSagalesAdaptivePollingScheduler(t *testing.T) {
 	}
 	// Idle dir 0 polls only when routeID%sagalesIdleEvery == cycle%sagalesIdleEvery.
 	hits := 0
-	for c := 0; c < sagalesIdleEvery; c++ {
+	for c := range sagalesIdleEvery {
 		if poll, _ := p.shouldPollDir(680, 0, c, now); poll {
 			hits++
 		}
@@ -164,7 +164,7 @@ func TestSagalesAdaptivePollingScheduler(t *testing.T) {
 	}
 	// Active dir 0 polls every cycle.
 	p.lastActive["680:0"] = now.Add(-2 * time.Minute)
-	for c := 0; c < sagalesIdleEvery; c++ {
+	for c := range sagalesIdleEvery {
 		if poll, wantStatic := p.shouldPollDir(680, 0, c, now); !poll || wantStatic {
 			t.Fatalf("active dir cycle %d: expected poll=true wantStatic=false, got %v %v", c, poll, wantStatic)
 		}
@@ -316,7 +316,7 @@ func TestSagalesGeoFenceAndTimestampFixes(t *testing.T) {
 
 	// Delay selection should pick the earliest upcoming stop, not an earlier past stop's delay.
 	nowMs := now.UnixMilli()
-	raw := []byte(fmt.Sprintf(`{
+	raw := fmt.Appendf(nil, `{
 		"ruta":{"id":680,"shortName":"N82","longName":"Test"},
 		"bus":{"entities":[{
 			"id":"e1",
@@ -327,7 +327,7 @@ func TestSagalesGeoFenceAndTimestampFixes(t *testing.T) {
 				{"stopId":"s1","arrival":{"time":%d,"delay":120},"realTime":true}
 			]}
 		}]}
-	}`, nowMs-10_000, nowMs-300_000, nowMs+600_000, nowMs+120_000))
+	}`, nowMs-10_000, nowMs-300_000, nowMs+600_000, nowMs+120_000)
 	_, _, _, _, _, parsedBuses, _, err := parseSagalesResponse(680, 0, "N82", nil, raw, now)
 	if err != nil || len(parsedBuses) != 1 {
 		t.Fatalf("parseSagalesResponse failed: err=%v len=%d", err, len(parsedBuses))

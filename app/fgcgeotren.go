@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"sort"
 	"strconv"
@@ -115,7 +116,7 @@ func (p *rtPoller) pollGeotren(ctx context.Context) error {
 	merged := map[string]fgcUnit{}
 	const pageLimit = 100
 	const maxPages = 5
-	for page := 0; page < maxPages; page++ {
+	for page := range maxPages {
 		u := p.src.geotrenURL
 		if page > 0 {
 			sep := "&"
@@ -140,9 +141,7 @@ func (p *rtPoller) pollGeotren(ctx context.Context) error {
 			}
 			break
 		}
-		for k, v := range units {
-			merged[k] = v
-		}
+		maps.Copy(merged, units)
 		if len(units) < pageLimit {
 			break
 		}

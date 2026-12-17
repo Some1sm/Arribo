@@ -294,7 +294,7 @@ func (h *HistoryDB) pruneOldRecords() {
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
 		// which stalls behind large prune backlogs. Cap iterations so the
 		// maintenance pass cannot hang indefinitely.
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			done, err := func() (bool, error) {
 				h.writeMu.Lock()
 				defer h.writeMu.Unlock()

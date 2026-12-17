@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -320,10 +322,10 @@ func TestGtfsImport_MissingRequiredFile(t *testing.T) {
 		t.Fatalf("expected code 2 (import error), got %d", code)
 	}
 
-	if _, err := os.Stat(outDB); !os.IsNotExist(err) {
+	if _, err := os.Stat(outDB); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("expected %s to not exist after error", outDB)
 	}
-	if _, err := os.Stat(outDB + ".tmp"); !os.IsNotExist(err) {
+	if _, err := os.Stat(outDB + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("expected %s.tmp to not exist after error", outDB)
 	}
 
@@ -338,10 +340,10 @@ func TestGtfsImport_MissingRequiredFile(t *testing.T) {
 	if code2 != 2 {
 		t.Fatalf("expected code 2, got %d", code2)
 	}
-	if _, err := os.Stat(outDB2); !os.IsNotExist(err) {
+	if _, err := os.Stat(outDB2); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("expected %s to not exist", outDB2)
 	}
-	if _, err := os.Stat(outDB2 + ".tmp"); !os.IsNotExist(err) {
+	if _, err := os.Stat(outDB2 + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("expected %s.tmp to not exist", outDB2)
 	}
 }
@@ -364,7 +366,7 @@ func TestGtfsImport_AtomicRenameNoTmpLeft(t *testing.T) {
 	if fi, err := os.Stat(outDB); err != nil || fi.Size() == 0 {
 		t.Errorf("out.db must exist and be non-empty: err=%v", err)
 	}
-	if _, err := os.Stat(outDB + ".tmp"); !os.IsNotExist(err) {
+	if _, err := os.Stat(outDB + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("out.db.tmp must not exist after success")
 	}
 }
@@ -534,7 +536,7 @@ func TestGtfsImport_QueryPlansAndMaxStopSequence(t *testing.T) {
 		stopsBuf.WriteString(fmt.Sprintf("ST%d,Stop %d,%.4f,%.4f,0,,1\n", s, s, 41.40+float64(s)*0.01, 2.20+float64(s)*0.01))
 	}
 	for r := 1; r <= 5; r++ {
-		for i := 0; i < 60; i++ {
+		for i := range 60 {
 			tid := fmt.Sprintf("T%d_%03d", r, i)
 			tripsBuf.WriteString(fmt.Sprintf("R%d,S1,%s,Stop 20,0,SH1\n", r, tid))
 			base := 5*3600 + i*900 // every 15 min across 15 hours

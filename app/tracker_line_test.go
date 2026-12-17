@@ -255,7 +255,7 @@ func TestGhostHysteresisMemory256EntryPruning(t *testing.T) {
 	tr := w.tracker
 
 	base := float64(nowMs()) - 10000
-	for i := 0; i < 270; i++ {
+	for i := range 270 {
 		key := fmt.Sprintf("1|0|%02d:%02d", i/60, i%60)
 		tr.ghostHysteresisMemory.Set(key, base+float64(i))
 	}
@@ -265,7 +265,7 @@ func TestGhostHysteresisMemory256EntryPruning(t *testing.T) {
 		t.Fatalf("ghostHysteresisMemory len = %d, want 256", tr.ghostHysteresisMemory.Len())
 	}
 	// Oldest 14 entries (0..13) must be evicted; newest (14..269) retained.
-	for i := 0; i < 14; i++ {
+	for i := range 14 {
 		key := fmt.Sprintf("1|0|%02d:%02d", i/60, i%60)
 		if tr.ghostHysteresisMemory.Has(key) {
 			t.Fatalf("expected oldest key %q to be pruned", key)

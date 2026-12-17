@@ -331,7 +331,7 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 
 		// Fill movNapCacheMax entries with 5 expired entries; insert purges expired entries.
 		movNapStopCache.mu.Lock()
-		for i := 0; i < movNapCacheMax; i++ {
+		for i := range movNapCacheMax {
 			at := now
 			if i < 5 {
 				at = now.Add(-movNapCacheTTL - time.Second)
@@ -356,7 +356,7 @@ func TestFetchMovNapStopTimes(t *testing.T) {
 		movNapStopCache.mu.Lock()
 		movNapStopCache.entries = map[string]movNapStopCacheEntry{}
 		base := now.Add(-20 * time.Second)
-		for i := 0; i < movNapCacheMax; i++ {
+		for i := range movNapCacheMax {
 			movNapStopCache.entries[fmt.Sprintf("fresh-%03d", i)] = movNapStopCacheEntry{
 				at: base.Add(time.Duration(i) * time.Millisecond),
 			}

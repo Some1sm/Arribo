@@ -1955,7 +1955,6 @@ func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
 		var wg sync.WaitGroup
 		wg.Add(len(targets))
 		for i, target := range targets {
-			i, target := i, target
 			s.w.spawn(func() {
 				defer wg.Done()
 				slotErrs[i] = tryJS(func() {
@@ -3148,7 +3147,7 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 func gapIDs(v any) []any {
 	out := []any{}
 	seen := map[float64]bool{}
-	for _, part := range strings.Split(jsString(or(v, "")), ",") {
+	for part := range strings.SplitSeq(jsString(or(v, "")), ",") {
 		n := stringToNumber(jsTrim(part))
 		if !isFinite(n) || math.Trunc(n) != n || !(n > 0) || seen[n] {
 			continue

@@ -50,7 +50,7 @@ func TestRateLimiterEvictsInsteadOfGlobalLockout(t *testing.T) {
 func TestParseQueryCapsSizeAndKeys(t *testing.T) {
 	// Huge sparse-bracket query must not explode memory or produce nested arrays.
 	var sb strings.Builder
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if i > 0 {
 			sb.WriteByte('&')
 		}

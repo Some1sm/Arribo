@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
-	"math/rand"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -128,7 +128,7 @@ func assertClusterInvariants(t *testing.T, points []*Obj, clusters []*gapCluster
 		t.Fatalf("assigned %d finite points, want %d", len(seen), len(wantFinite))
 	}
 	if !math.IsNaN(radius) && radius >= 0 {
-		for i := 0; i < len(clusters); i++ {
+		for i := range clusters {
 			for j := i + 1; j < len(clusters); j++ {
 				d := gapDistanceM(clusters[i].Lat, clusters[i].Lon, clusters[j].Lat, clusters[j].Lon)
 				if d <= radius {
@@ -265,11 +265,11 @@ func TestClusterPointsMultiClusterMergeAndCentroidDrift(t *testing.T) {
 }
 
 func TestClusterPointsRandomizedEquivalence(t *testing.T) {
-	rng := rand.New(rand.NewSource(42))
+	rng := rand.New(rand.NewPCG(42, 0))
 	// Generate several realistic Catalonia-like hotspot distributions.
-	for trial := 0; trial < 10; trial++ {
-		nHotspots := 15 + rng.Intn(25)
-		nPoints := 200 + rng.Intn(300)
+	for trial := range 10 {
+		nHotspots := 15 + rng.IntN(25)
+		nPoints := 200 + rng.IntN(300)
 		centers := make([]LatLon, nHotspots)
 		for i := range centers {
 			centers[i] = LatLon{
@@ -278,8 +278,8 @@ func TestClusterPointsRandomizedEquivalence(t *testing.T) {
 			}
 		}
 		pts := make([]*Obj, 0, nPoints)
-		for i := 0; i < nPoints; i++ {
-			c := centers[rng.Intn(nHotspots)]
+		for i := range nPoints {
+			c := centers[rng.IntN(nHotspots)]
 			// Spread around hotspot centers (~0-140m) to exercise boundary assignments and merges.
 			lat := c.Lat + (rng.Float64()-0.5)*0.0025
 			lon := c.Lon + (rng.Float64()-0.5)*0.0032
@@ -297,7 +297,7 @@ func TestClusterPointsRandomizedEquivalence(t *testing.T) {
 }
 
 func generateBenchmarkPoints(nPoints, nClusters int) []*Obj {
-	rng := rand.New(rand.NewSource(12345))
+	rng := rand.New(rand.NewPCG(12345, 0))
 	centers := make([]LatLon, nClusters)
 	for i := range centers {
 		// Spread across Barcelona/Maresme metro area (~40km x 40km).
@@ -307,8 +307,8 @@ func generateBenchmarkPoints(nPoints, nClusters int) []*Obj {
 		}
 	}
 	pts := make([]*Obj, 0, nPoints)
-	for i := 0; i < nPoints; i++ {
-		c := centers[rng.Intn(nClusters)]
+	for i := range nPoints {
+		c := centers[rng.IntN(nClusters)]
 		lat := c.Lat + (rng.Float64()-0.5)*0.0014
 		lon := c.Lon + (rng.Float64()-0.5)*0.0018
 		pts = append(pts, makePoint(i, lat, lon))

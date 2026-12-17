@@ -1452,7 +1452,7 @@ func (t *MataroTracker) getLineCongestion(lineID, direction any) *Obj {
 	segCount := int(math.Max(4, math.Min(12, sc)))
 	step := max(1, len(polyline)/segCount)
 	segments := []any{}
-	for i := 0; i < segCount; i++ {
+	for i := range segCount {
 		start := i * step
 		end := min(len(polyline), (i+1)*step+1)
 		if i == segCount-1 {

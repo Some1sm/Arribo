@@ -198,7 +198,7 @@ func parseRenfeFlotaLD(b []byte) (map[string]renfeLDTrain, error) {
 			continue
 		}
 		var units []string
-		for _, part := range strings.Split(t.Mat, ",") {
+		for part := range strings.SplitSeq(t.Mat, ",") {
 			if u := strings.TrimSpace(part); u != "" {
 				units = append(units, u)
 			}
@@ -241,7 +241,7 @@ func renfeUnitSeries(unit string) string {
 	if len(u) < 3 {
 		return ""
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if u[i] < '0' || u[i] > '9' {
 			return ""
 		}

@@ -149,11 +149,7 @@ func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float
 		minArr := make([]int64, len(ls))
 		minArr[len(ls)-1] = ls[len(ls)-1].arrive
 		for j := len(ls) - 2; j >= 0; j-- {
-			if ls[j].arrive < minArr[j+1] {
-				minArr[j] = ls[j].arrive
-			} else {
-				minArr[j] = minArr[j+1]
-			}
+			minArr[j] = min(ls[j].arrive, minArr[j+1])
 		}
 		groups[i] = indexedLegGroup{key: k, legs: ls, minArrive: minArr}
 	}
@@ -358,11 +354,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		minArr := make([]int64, len(ts))
 		minArr[len(ts)-1] = ts[len(ts)-1].arrive
 		for j := len(ts) - 2; j >= 0; j-- {
-			if ts[j].arrive < minArr[j+1] {
-				minArr[j] = ts[j].arrive
-			} else {
-				minArr[j] = minArr[j+1]
-			}
+			minArr[j] = min(ts[j].arrive, minArr[j+1])
 		}
 		midGroups[i] = tailGroup{key: k, tails: ts, minArrive: minArr}
 	}

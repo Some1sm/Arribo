@@ -642,10 +642,7 @@ func rtNextInterval(guard *upstreamBackoff, key string, normalEvery time.Duratio
 		return normalEvery
 	}
 	status, ra, hasRA := upstreamErrorMeta(err)
-	maxBackoff := rtMaxBackoff
-	if normalEvery*8 > maxBackoff {
-		maxBackoff = normalEvery * 8
-	}
+	maxBackoff := max(normalEvery*8, rtMaxBackoff)
 	return guard.recordFailureWithRetryAfter(key, status, ra, hasRA, upstreamBackoffConfig{
 		Base: normalEvery * 2,
 		Min:  normalEvery,

@@ -119,10 +119,7 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 	}
 
 	for start := 0; start < len(allRanges); start += phantomBatchMaxRanges {
-		end := start + phantomBatchMaxRanges
-		if end > len(allRanges) {
-			end = len(allRanges)
-		}
+		end := min(start+phantomBatchMaxRanges, len(allRanges))
 		chunk := allRanges[start:end]
 		limits := make([]int, len(chunk))
 		var b strings.Builder
@@ -130,10 +127,7 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 		for i, r := range chunk {
 			lim := phantomSampleCap
 			if r.count > 1 {
-				lim = r.count * phantomSampleCap
-				if lim > phantomBatchRangeCap {
-					lim = phantomBatchRangeCap
-				}
+				lim = min(r.count*phantomSampleCap, phantomBatchRangeCap)
 			}
 			limits[i] = lim
 			if i > 0 {

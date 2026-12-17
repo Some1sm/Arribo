@@ -515,13 +515,13 @@ func TestGtfsRtJSONOutput(t *testing.T) {
 		t.Fatalf("json marshal failed: %v", err)
 	}
 
-	var m map[string]interface{}
+	var m map[string]any
 	if err := json.Unmarshal(rawJSON, &m); err != nil {
 		t.Fatalf("unmarshal json failed: %v", err)
 	}
 
 	// Verify header
-	h, ok := m["header"].(map[string]interface{})
+	h, ok := m["header"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected header object, got: %v", m["header"])
 	}
@@ -533,15 +533,15 @@ func TestGtfsRtJSONOutput(t *testing.T) {
 	}
 
 	// Verify entity
-	ents, ok := m["entity"].([]interface{})
+	ents, ok := m["entity"].([]any)
 	if !ok || len(ents) != 1 {
 		t.Fatalf("expected 1 entity array, got %v", m["entity"])
 	}
-	ent := ents[0].(map[string]interface{})
+	ent := ents[0].(map[string]any)
 	if ent["id"] != "VP_C1-23573" {
 		t.Errorf("expected id 'VP_C1-23573', got %v", ent["id"])
 	}
-	veh := ent["vehicle"].(map[string]interface{})
+	veh := ent["vehicle"].(map[string]any)
 	if veh["currentStatus"] != "INCOMING_AT" {
 		t.Errorf("expected currentStatus 'INCOMING_AT', got %v", veh["currentStatus"])
 	}
@@ -614,7 +614,7 @@ func TestGtfsRtCLIDump(t *testing.T) {
 		if r.URL.Path == "/oversized" {
 			// Write 33 MiB
 			chunk := bytes.Repeat([]byte("A"), 1024*1024)
-			for i := 0; i < 33; i++ {
+			for range 33 {
 				w.Write(chunk)
 			}
 			return
@@ -647,7 +647,7 @@ func TestGtfsRtCLIDump(t *testing.T) {
 		t.Fatal(err)
 	}
 	zeroes := make([]byte, 1024*1024)
-	for i := 0; i < 33; i++ {
+	for range 33 {
 		hugeFile.Write(zeroes)
 	}
 	hugeFile.Close()

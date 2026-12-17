@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -280,13 +281,7 @@ func (t *MataroTracker) loadDatasets() {
 				if term != "" {
 					cur, _ := stopDirections.Get(sID)
 					set := cur.([]string)
-					found := false
-					for _, s := range set {
-						if s == term {
-							found = true
-							break
-						}
-					}
+					found := slices.Contains(set, term)
 					if !found {
 						stopDirections.Set(sID, append(set, term))
 					}

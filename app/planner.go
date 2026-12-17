@@ -1246,14 +1246,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 		if len(boardReqs) > 0 {
 			fetched := make([]*Obj, len(boardReqs))
 			if w != nil {
-				workers := len(boardReqs)
-				if workers > plannerBoardConcurrency {
-					workers = plannerBoardConcurrency
-				}
+				workers := min(len(boardReqs), plannerBoardConcurrency)
 				nextIdx := 0
 				var bwg sync.WaitGroup
 				bwg.Add(workers)
-				for i := 0; i < workers; i++ {
+				for range workers {
 					w.spawn(func() {
 						defer bwg.Done()
 						for {
@@ -1704,10 +1701,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			routed := make([]*walkResult, len(walkReqs))
 			routeErrs := make([]error, len(walkReqs))
 			runWalkBatch := func() {
-				workers := len(walkReqs)
-				if workers > plannerWalkConcurrency {
-					workers = plannerWalkConcurrency
-				}
+				workers := min(len(walkReqs), plannerWalkConcurrency)
 				jobs := make(chan int, len(walkReqs))
 				for i := range walkReqs {
 					jobs <- i
@@ -1715,7 +1709,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				close(jobs)
 				var wwg sync.WaitGroup
 				wwg.Add(workers)
-				for i := 0; i < workers; i++ {
+				for range workers {
 					go func() {
 						defer wwg.Done()
 						for idx := range jobs {

@@ -202,14 +202,8 @@ func (s *busGapStore) detectorFor(agencyID string) *GpsGapDetector {
 			lineCount = len(p.lineIDs)
 		}
 		cycleMs := int64(lineCount) * 2 * 2000
-		minGapMs := cycleMs * 15 / 10
-		if minGapMs < 180*1000 {
-			minGapMs = 180 * 1000
-		}
-		maxGapMs := minGapMs * 3
-		if maxGapMs < 20*60*1000 {
-			maxGapMs = 20 * 60 * 1000
-		}
+		minGapMs := max(cycleMs*15/10, 180*1000)
+		maxGapMs := max(minGapMs*3, 20*60*1000)
 		det = newGpsGapDetectorFor(float64(minGapMs), float64(maxGapMs))
 	default:
 		// Moventis/AMB via AMB GPS (polled every 20 s): same 90 s..15 min bounds as Mataró Bus.

@@ -43,9 +43,9 @@ func parseQuery(str string) *Obj {
 		}
 		count++
 		rawK, rawV := part, ""
-		if eq := strings.IndexByte(part, '='); eq >= 0 {
-			rawK = part[:eq]
-			rawV = part[eq+1:]
+		if before, after, ok := strings.Cut(part, "="); ok {
+			rawK = before
+			rawV = after
 		}
 		k, err := url.QueryUnescape(rawK)
 		if err != nil {

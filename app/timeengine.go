@@ -178,7 +178,7 @@ func dateUTC(y, mon, d, h, mi, s int) int64 {
 func localTimeToUtcDate(y, mon, d, h, mi, s int) int64 {
 	target := dateUTC(y, mon, d, h, mi, s)
 	guess := target
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		t := madridTime(guess)
 		inv := dateUTC(t.Year(), int(t.Month())-1, t.Day(), t.Hour(), t.Minute(), t.Second())
 		diff := inv - target

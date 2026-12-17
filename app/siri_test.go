@@ -75,7 +75,7 @@ func TestSiriSetCacheEviction(t *testing.T) {
 	t.Run("evicts expired entries first at capacity", func(t *testing.T) {
 		_, c := newTestSiriClient(t)
 		now := float64(nowMs())
-		for i := 0; i < siriMaxCacheEntries; i++ {
+		for i := range siriMaxCacheEntries {
 			ts := now - float64(i)*100
 			if i == 10 || i == 20 {
 				ts = now - c.staleFallbackTtlMs - 5000 // expired
@@ -108,7 +108,7 @@ func TestSiriSetCacheEviction(t *testing.T) {
 	t.Run("evicts oldest fresh entry when none expired", func(t *testing.T) {
 		_, c := newTestSiriClient(t)
 		now := float64(nowMs())
-		for i := 0; i < siriMaxCacheEntries; i++ {
+		for i := range siriMaxCacheEntries {
 			// k000 is oldest, k255 is newest, all within staleFallbackTtlMs.
 			ts := now - float64(siriMaxCacheEntries-i)*1000
 			c.setCache(fmt.Sprintf("k%03d", i), &siriCacheEntry{ts: ts, data: emptyArr()})

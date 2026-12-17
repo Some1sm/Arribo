@@ -865,10 +865,7 @@ func startGironaPoller() (stop func()) {
 			}
 			wait := gironaPollStep
 			if errStreak >= 5 {
-				shift := errStreak - 4
-				if shift > 3 {
-					shift = 3
-				}
+				shift := min(errStreak-4, 3)
 				wait = gironaPollStep * time.Duration(1<<shift)
 			}
 			select {
