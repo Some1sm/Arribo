@@ -363,56 +363,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   );
   assert.deepEqual(focused, [[41.2, 0], [0, 2.4]], 'search result selection focuses zero-coord stops and skips invalid coords');
 
-  // 3d. Planner dropdown HTML serialization
-  const runAsync = async () => {
-    const plannerInput = {
-      value: '',
-      dataset: {},
-      listeners: {},
-      setAttribute() {},
-      getAttribute() { return null; },
-      removeAttribute() {},
-      addEventListener(evt, fn) { this.listeners[evt] = fn; }
-    };
-    const plannerDropdown = {
-      id: 'planner-origin-dropdown',
-      innerHTML: '',
-      style: {},
-      listeners: {},
-      setAttribute() {},
-      getAttribute() { return null; },
-      removeAttribute() {},
-      querySelectorAll() { return []; },
-      addEventListener(evt, fn) { this.listeners[evt] = fn; }
-    };
-    const prevGetById = sandbox.document.getElementById;
-    sandbox.document.getElementById = (id) => (id === 'planner-origin-dropdown' ? plannerDropdown : prevGetById(id));
-    sandbox.fetch = async (url) => ({
-      ok: true,
-      json: async () => (String(url).includes('/api/search/stops')
-        ? {
-            stops: [
-              { id: 'PM1', name: 'Meridian Planner Stop', directionText: 'Anada', lat: 41.2, lon: 0 },
-              { id: 'PE1', name: 'Equator Planner Stop', directionText: 'Tornada', lat: 0, lon: 2.4 }
-            ]
-          }
-        : { results: [] })
-    });
-    app.setupPlannerAutocomplete(plannerInput, 'planner-origin-dropdown');
-    plannerInput.value = 'Planner';
-    plannerInput.listeners.input({ target: plannerInput });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.match(plannerDropdown.innerHTML, /data-id="PM1"[^>]*data-lat="41\.2" data-lon="0"/);
-    assert.match(plannerDropdown.innerHTML, /data-id="PE1"[^>]*data-lat="0" data-lon="2\.4"/);
-  };
-
-  runAsync().then(() => {
-    ok('app.js serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
-    console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');
-  }).catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  ok('app.js serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
 }
 
 // 4. Service worker & HTML shell asset versions stay aligned
@@ -433,3 +384,5 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   }
   ok('public/sw.js and all five HTML shells share the same bumped asset version');
 }
+
+console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');

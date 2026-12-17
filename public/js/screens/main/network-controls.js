@@ -486,7 +486,6 @@
     this.setupMapResizeControls();
     this.setupWorkspaceCardOrder();
     this.setupDisruptionsModal();
-    this.setupPlannerEvents();
     this.setupTrafficEvents();
     this.setupProximityAlarmEvents();
   },

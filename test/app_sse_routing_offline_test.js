@@ -457,7 +457,6 @@ function createAppHarness(opts = {}) {
       setupMapResizeControls() {},
       setupWorkspaceCardOrder() {},
       setupDisruptionsModal() {},
-      setupPlannerEvents() {},
       setupTrafficEvents() {},
       setupProximityAlarmEvents() {},
       setTelemetryExpanded() {}

@@ -644,24 +644,6 @@
 
             <div id="map-container"></div>
 
-            <!-- Floating Itinerary Guidance Bar -->
-            <div class="itinerary-floating-bar" id="itinerary-floating-bar" role="region" data-i18n-aria-label="line.itinAria" aria-label="Guia del trajecte seleccionat">
-              <div class="itinerary-bar-header">
-                <div class="itinerary-bar-title" id="itinerary-bar-title">
-                  <span>🧭</span>
-                  <span id="itinerary-summary-text" data-i18n="line.itinSelected">Itinerari seleccionat</span>
-                </div>
-                <div class="itinerary-bar-actions">
-                  <button type="button" class="btn-itinerary-back" id="btn-itinerary-back-to-planner">
-                    <span>🔙</span>
-                    <span data-i18n="line.itinBack">Cercador</span>
-                  </button>
-                  <button type="button" class="btn-itinerary-close" id="btn-itinerary-close" data-i18n-title="line.itinClose" title="Tancar itinerari i tornar al mapa habitual">✕</button>
-                </div>
-              </div>
-              <div class="itinerary-bar-steps" id="itinerary-bar-steps"></div>
-            </div>
-
             <!-- Accessible Map Resize Controls -->
             <div class="map-resize-controls">
               <button type="button" class="map-resize-step-btn" id="btn-map-height-decrease" aria-controls="map-container" data-i18n-aria-label="line.resizeDecreaseAria" aria-label="Reduir l'alçada del mapa" data-i18n-title="line.resizeDecreaseAria" title="Reduir l'alçada del mapa">
@@ -960,58 +942,6 @@
     </div>
   </div>
 
-  <!-- Journey Planner ("Com anar-hi") Modal Drawer -->
-  <div class="modal-backdrop" id="planner-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="planner-modal-title">
-    <div class="modal-card" style="max-width: 760px; max-height: 88vh;">
-      <button type="button" class="modal-close-btn" id="planner-modal-close-btn" data-i18n-aria-label="common.close" aria-label="Tancar">&times;</button>
-      
-      <div class="line-picker-header" style="margin-bottom:0.75rem; display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-        <div>
-          <div class="target-badge" style="background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid rgba(16, 185, 129, 0.35);" data-i18n="planner.modalBadge">🧭 Planificador de Rutes</div>
-          <h3 class="line-picker-title" id="planner-modal-title" data-i18n="planner.modalTitle">Com anar-hi a Mataró</h3>
-          <p class="line-picker-subtitle" data-i18n="planner.modalSubtitle">Cerca el millor trajecte directe o amb transbordament entre dues parades</p>
-        </div>
-        <a href="/plan" class="btn-itinerary-back" style="text-decoration:none; padding:0.4rem 0.8rem; font-size:0.8rem; margin-right:2rem;" data-i18n-title="planner.modalFullPageTitle" title="Obrir planificador en pàgina completa">
-          <span data-i18n="planner.modalFullPage">↗️ Pàgina completa</span>
-        </a>
-      </div>
-
-      <!-- Route Inputs Row -->
-      <div class="planner-form-container">
-        <div class="planner-input-group">
-          <label for="planner-origin-input" class="planner-label" data-i18n="planner.modalOriginLabel">🟢 Origen:</label>
-          <div class="planner-input-wrapper">
-            <input type="text" id="planner-origin-input" class="planner-input" data-i18n-placeholder="planner.modalOriginPlaceholder" placeholder="Parada d'origen (ex: Hospital, Tereses, 1016, Cerdanyola)..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="planner-origin-dropdown">
-            <button type="button" class="btn-planner-geo" id="btn-planner-origin-geo" data-i18n-title="planner.modalGpsTitle" title="Utilitzar la meva ubicació GPS actual">📍 GPS</button>
-          </div>
-          <div class="planner-dropdown" id="planner-origin-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
-        </div>
-
-        <button type="button" class="btn-planner-swap" id="btn-planner-swap" data-i18n-title="planner.modalSwapTitle" title="Invertir origen i destinació">⇅</button>
-
-        <div class="planner-input-group">
-          <label for="planner-dest-input" class="planner-label" data-i18n="planner.modalDestLabel">🔴 Destinació:</label>
-          <div class="planner-input-wrapper">
-            <input type="text" id="planner-dest-input" class="planner-input" data-i18n-placeholder="planner.modalDestPlaceholder" placeholder="Parada de destinació (ex: Estació Rodalies, Parc Central, 1)..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="planner-dest-dropdown">
-          </div>
-          <div class="planner-dropdown" id="planner-dest-dropdown" role="listbox" aria-label="Suggeriments" data-i18n-aria-label="util.combobox.suggestionsLabel"></div>
-        </div>
-
-        <button type="button" class="btn-primary btn-planner-search" id="btn-planner-submit">
-          <span data-i18n="planner.modalSubmit">🔍 Cercar la millor ruta</span>
-        </button>
-      </div>
-
-      <!-- Planner Results List -->
-      <div class="modal-body" id="planner-results-container" style="overflow-y:auto; padding-right:0.25rem; flex:1; min-height:220px; margin-top:0.75rem;">
-        <div style="text-align:center; padding:2rem; color:var(--text-muted);">
-          <div style="font-size:1.8rem; margin-bottom:0.5rem;">🧭</div>
-          <div data-i18n="planner.modalEmpty">Tria l'origen i la destinació per veure les línies recomanades, temps d'espera i transbordaments.</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Active Proximity / Wake-up Alarm Overlay Modal -->
   <div class="modal-backdrop alarm-alert-backdrop" id="alarm-alert-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="alarm-alert-title alarm-alert-stop-name">
     <div class="alarm-alert-card">
@@ -1119,7 +1049,8 @@
   <script defer src="/js/screens/main/stops-browser.js?v=9.4.229"></script>
   <script defer src="/js/screens/main/stops-schematic.js?v=9.4.229"></script>
   <script defer src="/js/screens/main/stop-modal.js?v=9.4.229"></script>
-  <script defer src="/js/screens/main/planner-modal.js?v=9.4.229"></script>
+  <script defer src="/js/screens/main/traffic-overlay.js?v=9.4.229"></script>
+  <script defer src="/js/screens/main/proximity-alarm.js?v=9.4.229"></script>
   <script defer src="/js/screens/main/network-controls.js?v=9.4.229"></script>
   <script defer src="/js/screens/main/network-lifecycle.js?v=9.4.229"></script>
   <script defer src="/js/screens/main/network-filters.js?v=9.4.229"></script>
