@@ -1354,4 +1354,41 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   ok('landing filter dock overflow clipping, resize sync, and toggle/Escape focus restoration verified');
 }
 
+// ── Observatori scope toggle CSS visibility, overflow, and hit targets ──
+{
+  const railCss = read('public/css/dades/rail.css');
+
+  const toggleRule = railCss.match(/\.dades-scope-toggle\s*\{([^}]*)\}/);
+  assert.ok(toggleRule, 'rail.css defines .dades-scope-toggle rule');
+  assert.ok(/min-width:\s*32px/.test(toggleRule[1]), '.dades-scope-toggle enforces >=32px desktop min-width');
+  assert.ok(/min-height:\s*32px/.test(toggleRule[1]), '.dades-scope-toggle enforces >=32px desktop min-height');
+  assert.ok(/touch-action:\s*manipulation/.test(toggleRule[1]), '.dades-scope-toggle sets touch-action: manipulation');
+  assert.ok(/-webkit-tap-highlight-color:\s*transparent/.test(toggleRule[1]), '.dades-scope-toggle sets -webkit-tap-highlight-color: transparent');
+
+  const toggleFocusRule = railCss.match(/\.dades-scope-toggle:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(toggleFocusRule, 'rail.css defines .dades-scope-toggle:focus-visible rule');
+  assert.ok(/outline:\s*2px\s+solid\s+var\(--focus-ring\)/.test(toggleFocusRule[1]), '.dades-scope-toggle:focus-visible uses standard 2px focus ring');
+
+  const extraCollapsedRule = railCss.match(/\.dades-scope-extra\s*\{([^}]*)\}/);
+  assert.ok(extraCollapsedRule, 'rail.css defines .dades-scope-extra rule');
+  assert.ok(/visibility:\s*hidden/.test(extraCollapsedRule[1]), 'collapsed .dades-scope-extra sets visibility: hidden');
+  assert.ok(/overflow:\s*hidden/.test(extraCollapsedRule[1]), 'collapsed .dades-scope-extra sets overflow: hidden');
+
+  const extraOpenRule = railCss.match(/\.dades-scope-extra\.is-open\s*\{([^}]*)\}/);
+  assert.ok(extraOpenRule, 'rail.css defines .dades-scope-extra.is-open rule');
+  assert.ok(/visibility:\s*visible/.test(extraOpenRule[1]), 'open .dades-scope-extra.is-open restores visibility: visible');
+  assert.ok(/max-height:\s*none/.test(extraOpenRule[1]), 'open .dades-scope-extra.is-open removes max-height cap');
+  assert.ok(/overflow:\s*visible/.test(extraOpenRule[1]), 'open .dades-scope-extra.is-open uses overflow: visible');
+  assert.ok(!/max-height:\s*220px/.test(railCss), 'rail.css does not cap .dades-scope-extra.is-open at max-height: 220px');
+
+  const mobileMediaMatch = railCss.match(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileMediaMatch, 'rail.css defines @media (max-width: 640px) block');
+  const mobileToggleRule = mobileMediaMatch[1].match(/\.dades-scope-toggle\s*\{([^}]*)\}/);
+  assert.ok(mobileToggleRule, 'mobile media query styles .dades-scope-toggle');
+  assert.ok(/min-width:\s*40px/.test(mobileToggleRule[1]), 'mobile .dades-scope-toggle enforces >=40px min-width');
+  assert.ok(/min-height:\s*40px/.test(mobileToggleRule[1]), 'mobile .dades-scope-toggle enforces >=40px min-height');
+
+  ok('Observatori scope toggle CSS visibility, unclipped wrapping, focus ring, and desktop/mobile hit targets verified');
+}
+
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');

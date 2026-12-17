@@ -70,7 +70,9 @@
       document.dispatchEvent(new CustomEvent('arribo:scope', { detail: { scope, dadesScope: nextDadesScope } }));
     }
     if (!scopeDock || !scopeWrap) return;
-    const activeScopeBtn = document.activeElement?.closest?.('[data-dades-scope]');
+    const activeEl = document.activeElement;
+    const hadToggleFocus = Boolean(activeEl?.closest?.('[data-dades-scope-toggle]'));
+    const activeScopeBtn = hadToggleFocus ? null : activeEl?.closest?.('[data-dades-scope]');
     const focusedScope = activeScopeBtn ? activeScopeBtn.dataset.dadesScope : null;
     const opWeight = (o) => {
       const obs = Number(o?.observations || o?.summary?.observations || 0);
@@ -89,21 +91,41 @@
     const extra = items.slice(MAX_PRIMARY);
     const activeInExtra = extra.some(([v]) => v === scope);
     if (activeInExtra) scopeExpanded = true;
-    const renderPill = ([v, label]) => {
+    const renderPill = ([v, label], { inert = false } = {}) => {
       const on = v === scope;
-      return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-dades-scope="${esc(v)}">${esc(label)}</button>`;
+      const tabindexAttr = inert ? ' tabindex="-1"' : '';
+      return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-dades-scope="${esc(v)}"${tabindexAttr}>${esc(label)}</button>`;
     };
+    const toggleLabel = t(scopeExpanded ? 'ops.scopeLess' : 'ops.scopeMore');
     const toggleHtml = extra.length
-      ? `<button type="button" class="pill dades-scope-toggle${scopeExpanded ? ' is-open' : ''}" data-dades-scope-toggle="1" aria-expanded="${scopeExpanded}" title="${esc(t(scopeExpanded ? 'ops.scopeLess' : 'ops.scopeMore'))}"><svg class="dades-scope-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg></button>`
+      ? `<button type="button" class="pill dades-scope-toggle${scopeExpanded ? ' is-open' : ''}" data-dades-scope-toggle="1" aria-expanded="${scopeExpanded}" aria-controls="dades-scope-extra" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}"><svg class="dades-scope-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg></button>`
       : '';
     const extraHtml = extra.length
-      ? `<span class="dades-scope-extra${scopeExpanded ? ' is-open' : ''}" aria-hidden="${!scopeExpanded}">${extra.map(renderPill).join('')}</span>`
+      ? `<span id="dades-scope-extra" class="dades-scope-extra${scopeExpanded ? ' is-open' : ''}" aria-hidden="${!scopeExpanded}"${scopeExpanded ? '' : ' inert'}>${extra.map(item => renderPill(item, { inert: !scopeExpanded })).join('')}</span>`
       : '';
-    scopeDock.innerHTML = `${primary.map(renderPill).join('')}${toggleHtml}${extraHtml}`;
+    scopeDock.innerHTML = `${primary.map(item => renderPill(item)).join('')}${toggleHtml}${extraHtml}`;
     scopeWrap.hidden = false;
-    if (focusedScope && typeof CSS !== 'undefined' && CSS.escape) {
+    const focusEl = (el) => {
+      if (!el || typeof el.focus !== 'function') return;
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        try { el.focus(); } catch { /* ignore focus errors */ }
+      }
+    };
+    if (hadToggleFocus) {
+      focusEl(scopeDock.querySelector?.('[data-dades-scope-toggle]'));
+    } else if (focusedScope && typeof CSS !== 'undefined' && CSS.escape) {
       const nextBtn = scopeDock.querySelector?.(`[data-dades-scope="${CSS.escape(focusedScope)}"]`);
-      nextBtn?.focus?.();
+      const toggleBtn = scopeDock.querySelector?.('[data-dades-scope-toggle]');
+      const isCollapsedExtra = !scopeExpanded && extra.some(([v]) => v === focusedScope);
+      if (isCollapsedExtra && toggleBtn) {
+        focusEl(toggleBtn);
+      } else if (nextBtn && nextBtn.getAttribute?.('tabindex') !== '-1') {
+        focusEl(nextBtn);
+      } else if (toggleBtn) {
+        focusEl(toggleBtn);
+      }
     }
   }
 
@@ -414,12 +436,38 @@
     const toggle = ev.target.closest('[data-dades-scope-toggle]');
     if (toggle) {
       scopeExpanded = !scopeExpanded;
+      const toggleLabel = t(scopeExpanded ? 'ops.scopeLess' : 'ops.scopeMore');
       toggle.classList.toggle('is-open', scopeExpanded);
       toggle.setAttribute('aria-expanded', String(scopeExpanded));
+      toggle.setAttribute('aria-label', toggleLabel);
+      toggle.setAttribute('title', toggleLabel);
       const extraEl = scopeDock.querySelector('.dades-scope-extra');
       if (extraEl) {
+        const activeInExtra = !scopeExpanded && Boolean(
+          document.activeElement && (
+            extraEl.contains?.(document.activeElement)
+            || document.activeElement.closest?.('.dades-scope-extra') === extraEl
+          )
+        );
         extraEl.classList.toggle('is-open', scopeExpanded);
         extraEl.setAttribute('aria-hidden', String(!scopeExpanded));
+        extraEl.inert = !scopeExpanded;
+        if (scopeExpanded) extraEl.removeAttribute?.('inert');
+        else extraEl.setAttribute?.('inert', '');
+        const extraBtns = typeof extraEl.querySelectorAll === 'function'
+          ? extraEl.querySelectorAll('[data-dades-scope]')
+          : [];
+        for (const extraBtn of extraBtns) {
+          if (scopeExpanded) extraBtn.removeAttribute?.('tabindex');
+          else extraBtn.setAttribute?.('tabindex', '-1');
+        }
+        if (activeInExtra && typeof toggle.focus === 'function') {
+          try {
+            toggle.focus({ preventScroll: true });
+          } catch {
+            try { toggle.focus(); } catch { /* ignore focus errors */ }
+          }
+        }
       }
       return;
     }
