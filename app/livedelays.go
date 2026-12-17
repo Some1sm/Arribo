@@ -34,11 +34,27 @@ const (
 )
 
 type liveDelaySample struct {
-	TsMs      int64   `json:"t"`
-	Line      string  `json:"l"`
-	Stop      string  `json:"s,omitempty"`
-	TripKey   string  `json:"k,omitempty"`
-	DelayMins float64 `json:"d"`
+	TsMs       int64   `json:"t"`
+	Line       string  `json:"l"`
+	Stop       string  `json:"s,omitempty"`
+	TripKey    string  `json:"k,omitempty"`
+	DelayMins  float64 `json:"d"`
+	madridDay  int32   `json:"-"`
+	madridHour uint8   `json:"-"`
+}
+
+func madridDayHour(tsMs int64) (int32, uint8) {
+	mt := time.UnixMilli(tsMs).In(madrid)
+	y, m, d := mt.Date()
+	return int32(y*10000 + int(m)*100 + d), uint8(mt.Hour())
+}
+
+// firstLiveDelayIndex returns the smallest index i in samples where
+// samples[i].TsMs >= cutoff, assuming samples is sorted in ascending TsMs order.
+func firstLiveDelayIndex(samples []liveDelaySample, cutoff int64) int {
+	return sort.Search(len(samples), func(i int) bool {
+		return samples[i].TsMs >= cutoff
+	})
 }
 
 type liveDelayBucket struct {
@@ -48,11 +64,12 @@ type liveDelayBucket struct {
 }
 
 type liveDelaysStore struct {
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	saveMu   sync.Mutex
 	saving   atomic.Bool
 	path     string
 	dirty    bool
+	writeSeq uint64
 	lastSave time.Time
 	byAgency map[string]*liveDelayBucket
 }
@@ -70,30 +87,22 @@ func liveDelaysFilePath() string {
 }
 
 // pruneLiveDelaySamples keeps samples with TsMs >= cutoffMs, capped at the
-// most recent max samples. Returns the original slice when no pruning is
-// needed; otherwise a single freshly allocated slice.
+// most recent max samples, assuming samples is sorted in ascending TsMs order.
+// Returns the original slice when no pruning is needed; otherwise a single
+// freshly allocated slice.
 func pruneLiveDelaySamples(samples []liveDelaySample, cutoffMs int64, max int) []liveDelaySample {
-	changed := false
-	for _, sm := range samples {
-		if sm.TsMs < cutoffMs {
-			changed = true
-			break
-		}
+	if max < 0 {
+		max = 0
 	}
-	out := samples
-	if len(out) > max {
-		changed = true
-		out = out[len(out)-max:]
+	start := firstLiveDelayIndex(samples, cutoffMs)
+	if len(samples)-start > max {
+		start = len(samples) - max
 	}
-	if !changed {
+	if start == 0 {
 		return samples
 	}
-	kept := make([]liveDelaySample, 0, len(out))
-	for _, sm := range out {
-		if sm.TsMs >= cutoffMs {
-			kept = append(kept, sm)
-		}
-	}
+	kept := make([]liveDelaySample, len(samples)-start)
+	copy(kept, samples[start:])
 	return kept
 }
 
@@ -148,11 +157,20 @@ func (s *liveDelaysStore) initPath(p string) {
 		for _, sm := range list {
 			if sm.TsMs >= cutoff && sm.Line != "" && sm.DelayMins >= minMins && sm.DelayMins <= maxMins {
 				sm.Line = strings.ToUpper(strings.TrimSpace(sm.Line))
+				sm.madridDay, sm.madridHour = madridDayHour(sm.TsMs)
 				bkt.samples = append(bkt.samples, sm)
 			}
 		}
+		if !sort.SliceIsSorted(bkt.samples, func(i, j int) bool {
+			return bkt.samples[i].TsMs < bkt.samples[j].TsMs
+		}) {
+			sort.SliceStable(bkt.samples, func(i, j int) bool {
+				return bkt.samples[i].TsMs < bkt.samples[j].TsMs
+			})
+		}
 		bkt.samples = pruneLiveDelaySamples(bkt.samples, cutoff, liveDelayMaxPerAgency)
 	}
+	s.writeSeq++
 }
 
 func (s *liveDelaysStore) save(force bool) {
@@ -163,40 +181,43 @@ func (s *liveDelaysStore) save(force bool) {
 	defer s.saveMu.Unlock()
 	var p string
 	var snap liveDelayDiskFile
+	var seq uint64
 	shouldWrite := false
 	func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+		s.mu.RLock()
+		defer s.mu.RUnlock()
 		if s.path == "" || !s.dirty || (!force && time.Since(s.lastSave) < liveDelaySaveEvery) {
 			return
 		}
 		p = s.path
+		seq = s.writeSeq
 		cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
 		snap = liveDelayDiskFile{
 			Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
 			Dropped: make(map[string]int, len(s.byAgency)),
 		}
 		for agency, bkt := range s.byAgency {
-			var kept []liveDelaySample
-			for _, sm := range bkt.samples {
-				if sm.TsMs >= cutoff {
-					kept = append(kept, sm)
-				}
-			}
-			if len(kept) > 0 {
+			start := firstLiveDelayIndex(bkt.samples, cutoff)
+			if n := len(bkt.samples) - start; n > 0 {
+				kept := make([]liveDelaySample, n)
+				copy(kept, bkt.samples[start:])
 				snap.Samples[agency] = kept
 			}
 			if bkt.dropped > 0 {
 				snap.Dropped[agency] = bkt.dropped
 			}
 		}
-		s.dirty = false
-		s.lastSave = time.Now()
 		shouldWrite = true
 	}()
 	if !shouldWrite {
 		return
 	}
+	s.mu.Lock()
+	if s.writeSeq == seq {
+		s.dirty = false
+	}
+	s.lastSave = time.Now()
+	s.mu.Unlock()
 
 	writeJSONAtomicWithRetry(p, snap, "[LiveDelays]", &s.mu, func() {
 		s.dirty = true
@@ -276,14 +297,28 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	}
 	b.lastSeen[tripKey] = nowMs
 	delayMins := math.Round(float64(delaySec)/60.0*10) / 10
-	b.samples = append(b.samples, liveDelaySample{
-		TsMs:      nowMs,
-		Line:      lineCode,
-		Stop:      strings.TrimSpace(stopName),
-		TripKey:   tripKey,
-		DelayMins: delayMins,
-	})
+	day, hour := madridDayHour(nowMs)
+	sm := liveDelaySample{
+		TsMs:       nowMs,
+		Line:       lineCode,
+		Stop:       strings.TrimSpace(stopName),
+		TripKey:    tripKey,
+		DelayMins:  delayMins,
+		madridDay:  day,
+		madridHour: hour,
+	}
+	if len(b.samples) == 0 || nowMs >= b.samples[len(b.samples)-1].TsMs {
+		b.samples = append(b.samples, sm)
+	} else {
+		idx := sort.Search(len(b.samples), func(i int) bool {
+			return b.samples[i].TsMs > nowMs
+		})
+		b.samples = append(b.samples, liveDelaySample{})
+		copy(b.samples[idx+1:], b.samples[idx:])
+		b.samples[idx] = sm
+	}
 	s.dirty = true
+	s.writeSeq++
 	// Prune expired or overflow samples occasionally.
 	if len(b.samples) > liveDelayMaxPerAgency+500 {
 		cutoff := nowMs - liveDelayMaxAge.Milliseconds()
@@ -328,8 +363,8 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 	if agencyID == reusAgencyID && reusFleetLive.Load() != nil {
 		return true
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if b := s.byAgency[agencyID]; b != nil && len(b.samples) > 0 {
 		return true
 	}
@@ -355,31 +390,36 @@ func (s *liveDelaysStore) samplesSince(agencyID string, cutoff int64, line strin
 	if s == nil {
 		return nil, 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	normLine := strings.ToUpper(strings.TrimSpace(line))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	b := s.byAgency[agencyID]
 	if b == nil {
 		return nil, 0
 	}
-	var list []liveDelaySample
-	for _, sm := range b.samples {
-		if sm.TsMs < cutoff {
-			continue
+	if line != "" && normLine == "" {
+		return nil, b.dropped
+	}
+	start := firstLiveDelayIndex(b.samples, cutoff)
+	window := b.samples[start:]
+	if len(window) == 0 {
+		return nil, b.dropped
+	}
+	if line == "" {
+		list := make([]liveDelaySample, len(window))
+		copy(list, window)
+		return list, b.dropped
+	}
+	list := make([]liveDelaySample, 0, min(len(window), 256))
+	for _, sm := range window {
+		if sm.Line == normLine {
+			list = append(list, sm)
 		}
-		if line != "" && !strings.EqualFold(sm.Line, line) {
-			continue
-		}
-		list = append(list, sm)
 	}
 	return list, b.dropped
 }
 
-func addLiveDelayAgg[K comparable](m map[K]*liveDelayAgg, key K, delayMins, onTimeMax float64) {
-	a := m[key]
-	if a == nil {
-		a = &liveDelayAgg{}
-		m[key] = a
-	}
+func addLiveDelayAggValue(a *liveDelayAgg, delayMins, onTimeMax float64) {
 	a.n++
 	a.sum += delayMins
 	if a.n == 1 || delayMins > a.max {
@@ -396,6 +436,15 @@ func addLiveDelayAgg[K comparable](m map[K]*liveDelayAgg, key K, delayMins, onTi
 	if delayMins >= liveDelaySevereMins {
 		a.severe++
 	}
+}
+
+func addLiveDelayAgg[K comparable](m map[K]*liveDelayAgg, key K, delayMins, onTimeMax float64) {
+	a := m[key]
+	if a == nil {
+		a = &liveDelayAgg{}
+		m[key] = a
+	}
+	addLiveDelayAggValue(a, delayMins, onTimeMax)
 }
 
 func liveDelayPct(part, total float64) any {
@@ -444,7 +493,11 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 
 		on := op.OnTimeMaxMins
 		visits := float64(len(list))
-		tripsSet := map[string]bool{}
+		type tripDayKey struct {
+			day  int32
+			trip string
+		}
+		tripsSet := map[tripDayKey]struct{}{}
 		var sumDelay, maxDelay float64
 		var early, onTime, late15, late30, late60, lateOver60 float64
 		var firstTs, lastTs int64
@@ -453,7 +506,11 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		byStop := map[string]*liveDelayAgg{}
 
 		for i, sm := range list {
-			tripsSet[madridTime(sm.TsMs).Format("2006-01-02")+"|"+sm.TripKey] = true
+			day := sm.madridDay
+			if day == 0 {
+				day, _ = madridDayHour(sm.TsMs)
+			}
+			tripsSet[tripDayKey{day: day, trip: sm.TripKey}] = struct{}{}
 			sumDelay += sm.DelayMins
 			if i == 0 || sm.DelayMins > maxDelay {
 				maxDelay = sm.DelayMins
@@ -583,13 +640,16 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 	}
 
 	byStop := map[string]*liveDelayAgg{}
-	byHour := map[int]*liveDelayAgg{}
+	var byHour [24]liveDelayAgg
 	for _, sm := range list {
 		if sm.Stop != "" {
 			addLiveDelayAgg(byStop, sm.Stop, sm.DelayMins, on)
 		}
-		h := time.UnixMilli(sm.TsMs).In(madrid).Hour()
-		addLiveDelayAgg(byHour, h, sm.DelayMins, on)
+		h := sm.madridHour
+		if sm.madridDay == 0 {
+			_, h = madridDayHour(sm.TsMs)
+		}
+		addLiveDelayAggValue(&byHour[h], sm.DelayMins, on)
 	}
 
 	stationRows := make([]any, 0, len(byStop))
@@ -601,14 +661,12 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 			"onTimePct", liveDelayPct(float64(a.onTime), n),
 		))
 	}
-	hourKeys := make([]int, 0, len(byHour))
-	for h := range byHour {
-		hourKeys = append(hourKeys, h)
-	}
-	sort.Ints(hourKeys)
-	hourRows := make([]any, 0, len(hourKeys))
-	for _, h := range hourKeys {
-		a := byHour[h]
+	hourRows := make([]any, 0, 24)
+	for h := 0; h < 24; h++ {
+		a := &byHour[h]
+		if a.n == 0 {
+			continue
+		}
 		n := float64(a.n)
 		hourRows = append(hourRows, O(
 			"hour", float64(h), "visits", n,
@@ -651,7 +709,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 		byLine := map[string]*liveDelayAgg{}
 		type stopKey struct{ line, stop string }
 		byStop := map[stopKey]*liveDelayAgg{}
-		byHour := map[int]*liveDelayAgg{}
+		var byHour [24]liveDelayAgg
 
 		for i, sm := range list {
 			sumDelay += sm.DelayMins
@@ -673,8 +731,11 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			if sm.Stop != "" {
 				addLiveDelayAgg(byStop, stopKey{sm.Line, sm.Stop}, sm.DelayMins, on)
 			}
-			hr := time.UnixMilli(sm.TsMs).In(madrid).Hour()
-			addLiveDelayAgg(byHour, hr, sm.DelayMins, on)
+			hr := sm.madridHour
+			if sm.madridDay == 0 {
+				_, hr = madridDayHour(sm.TsMs)
+			}
+			addLiveDelayAggValue(&byHour[hr], sm.DelayMins, on)
 		}
 
 		var avgVal, maxVal any
@@ -735,7 +796,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			o := O("hour", hh, "timeWindow", hh+":00 - "+next+":00", "visitCount", 0.0, "sampleCount", 0.0,
 				"avgDelay", nil, "maxDelay", nil, "onTimePercentage", nil, "earlyPercentage", nil,
 				"latePercentage", nil, "severeLatePercentage", nil)
-			if a := byHour[hr]; a != nil && a.n > 0 {
+			if a := &byHour[hr]; a.n > 0 {
 				n := float64(a.n)
 				o.Set("visitCount", n)
 				o.Set("sampleCount", n)
@@ -774,21 +835,26 @@ func (s *liveDelaysStore) lineStats24h(agencyID, lineCode string, now time.Time)
 	if s == nil || agencyID == "" || lineCode == "" {
 		return nil
 	}
-	cutoff := now.Add(-24 * time.Hour).UnixMilli()
-	s.mu.Lock()
-	b := s.byAgency[agencyID]
-	if b == nil {
-		s.mu.Unlock()
+	normLine := strings.ToUpper(strings.TrimSpace(lineCode))
+	if normLine == "" {
 		return nil
 	}
+	cutoff := now.Add(-24 * time.Hour).UnixMilli()
 	onMax := liveDelayOnTimeMax
 	if opInfo, ok := isLiveDelayOperator(agencyID); ok && opInfo.OnTimeMaxMins > 0 {
 		onMax = opInfo.OnTimeMaxMins
 	}
+	s.mu.RLock()
+	b := s.byAgency[agencyID]
+	if b == nil {
+		s.mu.RUnlock()
+		return nil
+	}
+	start := firstLiveDelayIndex(b.samples, cutoff)
 	var n, late, onTime, early float64
 	var sum float64
-	for _, sm := range b.samples {
-		if sm.TsMs < cutoff || !strings.EqualFold(sm.Line, lineCode) {
+	for _, sm := range b.samples[start:] {
+		if sm.Line != normLine {
 			continue
 		}
 		n++
@@ -802,7 +868,7 @@ func (s *liveDelaysStore) lineStats24h(agencyID, lineCode string, now time.Time)
 			onTime++
 		}
 	}
-	s.mu.Unlock()
+	s.mu.RUnlock()
 	if n == 0 {
 		return nil
 	}

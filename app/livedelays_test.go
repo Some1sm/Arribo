@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -462,5 +465,435 @@ func TestLiveDelaysZeroVisitsNilPercentages(t *testing.T) {
 	}
 	if got := liveDelayPct(5, -1); got != nil {
 		t.Fatalf("liveDelayPct(5, -1) = %#v, want nil", got)
+	}
+}
+
+func TestLiveDelaysOutOfOrderRecordAndInitPath(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	base := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+
+	// Record timestamps out of order, including duplicate timestamps.
+	s.record(ambAgencyID, "B25", "S3", "t3", 180, base.Add(30*time.Minute))
+	s.record(ambAgencyID, "B25", "S1", "t1", 60, base.Add(10*time.Minute))
+	s.record(ambAgencyID, "B25", "S2a", "t2a", 120, base.Add(20*time.Minute))
+	s.record(ambAgencyID, "B25", "S2b", "t2b", 150, base.Add(20*time.Minute))
+	s.record(ambAgencyID, "B25", "S0", "t0", 30, base)
+
+	bkt := s.byAgency[ambAgencyID]
+	if len(bkt.samples) != 5 {
+		t.Fatalf("expected 5 samples, got %d", len(bkt.samples))
+	}
+	wantTrips := []string{"t0", "t1", "t2a", "t2b", "t3"}
+	for i, want := range wantTrips {
+		if bkt.samples[i].TripKey != want {
+			t.Fatalf("samples[%d].TripKey = %q, want %q (all: %+v)", i, bkt.samples[i].TripKey, want, bkt.samples)
+		}
+		if i > 0 && bkt.samples[i].TsMs < bkt.samples[i-1].TsMs {
+			t.Fatalf("samples not sorted at index %d: %d < %d", i, bkt.samples[i].TsMs, bkt.samples[i-1].TsMs)
+		}
+		wantDay, wantHour := madridDayHour(bkt.samples[i].TsMs)
+		if bkt.samples[i].madridDay != wantDay || bkt.samples[i].madridHour != wantHour {
+			t.Fatalf("samples[%d] precomputed (%d, %d) != (%d, %d)", i, bkt.samples[i].madridDay, bkt.samples[i].madridHour, wantDay, wantHour)
+		}
+	}
+
+	// Verify JSON serialization preserves exact on-disk schema (no unexported fields).
+	rawSample, err := json.Marshal(bkt.samples[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSample), "madrid") {
+		t.Fatalf("unexpected madrid field in JSON output: %s", rawSample)
+	}
+
+	// Persist unsorted samples to disk and verify initPath sorts and populates madridDay/madridHour.
+	unsortedPath := filepath.Join(t.TempDir(), "unsorted.json")
+	disk := liveDelayDiskFile{
+		Samples: map[string][]liveDelaySample{
+			ambAgencyID: {
+				{TsMs: base.Add(40 * time.Minute).UnixMilli(), Line: "b25", TripKey: "u3", DelayMins: 4},
+				{TsMs: base.Add(10 * time.Minute).UnixMilli(), Line: " B25 ", TripKey: "u1", DelayMins: 1},
+				{TsMs: base.Add(20 * time.Minute).UnixMilli(), Line: "B25", TripKey: "u2a", DelayMins: 2},
+				{TsMs: base.Add(20 * time.Minute).UnixMilli(), Line: "B25", TripKey: "u2b", DelayMins: 2.5},
+			},
+		},
+	}
+	rawDisk, err := json.Marshal(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unsortedPath, rawDisk, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	loaded.initPath(unsortedPath)
+	lb := loaded.byAgency[ambAgencyID]
+	if lb == nil || len(lb.samples) != 4 {
+		t.Fatalf("expected 4 loaded samples, got %+v", lb)
+	}
+	wantLoaded := []string{"u1", "u2a", "u2b", "u3"}
+	for i, want := range wantLoaded {
+		if lb.samples[i].TripKey != want {
+			t.Fatalf("loaded[%d].TripKey = %q, want %q", i, lb.samples[i].TripKey, want)
+		}
+		if lb.samples[i].Line != "B25" {
+			t.Fatalf("loaded[%d].Line = %q, want B25", i, lb.samples[i].Line)
+		}
+		wantDay, wantHour := madridDayHour(lb.samples[i].TsMs)
+		if lb.samples[i].madridDay != wantDay || lb.samples[i].madridHour != wantHour {
+			t.Fatalf("loaded[%d] precomputed (%d, %d) != (%d, %d)", i, lb.samples[i].madridDay, lb.samples[i].madridHour, wantDay, wantHour)
+		}
+	}
+}
+
+func TestLiveDelaysBinarySearchBoundaryEquivalence(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
+
+	// Record sorted samples including duplicate timestamps and mixed lines.
+	entries := []struct {
+		offset time.Duration
+		line   string
+		trip   string
+		delay  int32
+	}{
+		{-30 * time.Hour, "B25", "k1", 60},
+		{-24 * time.Hour, "B25", "k2", 120}, // exact 24h boundary
+		{-24 * time.Hour, "H10", "k3", 240}, // duplicate timestamp at boundary
+		{-12 * time.Hour, "B25", "k4", 360},
+		{-1 * time.Hour, "B25", "k5", -120},
+		{-1 * time.Hour, "B25", "k6", 180},
+	}
+	for _, e := range entries {
+		s.record(ambAgencyID, e.line, "Stop", e.trip, e.delay, t0.Add(e.offset))
+	}
+	all := s.byAgency[ambAgencyID].samples
+
+	cutoffs := []int64{
+		t0.Add(-40 * time.Hour).UnixMilli(),
+		t0.Add(-30 * time.Hour).UnixMilli(),
+		t0.Add(-30*time.Hour).UnixMilli() + 1,
+		t0.Add(-24*time.Hour).UnixMilli() - 1,
+		t0.Add(-24 * time.Hour).UnixMilli(),
+		t0.Add(-24*time.Hour).UnixMilli() + 1,
+		t0.Add(-1 * time.Hour).UnixMilli(),
+		t0.Add(-1*time.Hour).UnixMilli() + 1,
+		t0.Add(time.Hour).UnixMilli(),
+	}
+	lineFilters := []string{"", "B25", " b25 ", "h10", "   ", "NOPE"}
+
+	for _, cutoff := range cutoffs {
+		for _, lf := range lineFilters {
+			got, _ := s.samplesSince(ambAgencyID, cutoff, lf)
+			norm := strings.ToUpper(strings.TrimSpace(lf))
+			var want []liveDelaySample
+			for _, sm := range all {
+				if sm.TsMs < cutoff {
+					continue
+				}
+				if lf != "" && (norm == "" || sm.Line != norm) {
+					continue
+				}
+				want = append(want, sm)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("samplesSince(cutoff=%d, line=%q) len=%d, want %d", cutoff, lf, len(got), len(want))
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("samplesSince(cutoff=%d, line=%q)[%d] = %+v, want %+v", cutoff, lf, i, got[i], want[i])
+				}
+			}
+		}
+
+		// Verify pruneLiveDelaySamples equivalence for various caps.
+		for _, maxCap := range []int{0, 1, 2, 4, 10} {
+			got := pruneLiveDelaySamples(all, cutoff, maxCap)
+			var want []liveDelaySample
+			for _, sm := range all {
+				if sm.TsMs >= cutoff {
+					want = append(want, sm)
+				}
+			}
+			if len(want) > maxCap {
+				want = want[len(want)-maxCap:]
+			}
+			if len(got) != len(want) {
+				t.Fatalf("pruneLiveDelaySamples(cutoff=%d, max=%d) len=%d, want %d", cutoff, maxCap, len(got), len(want))
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("pruneLiveDelaySamples(cutoff=%d, max=%d)[%d] = %+v, want %+v", cutoff, maxCap, i, got[i], want[i])
+				}
+			}
+		}
+	}
+
+	// Verify lineStats24h includes the exact 24h boundary sample (k2) and handles whitespace/case.
+	stats := s.lineStats24h(ambAgencyID, " b25 ", t0)
+	if stats == nil || stats.Num("totalVisits") != 4 {
+		t.Fatalf("expected 4 B25 visits at/after 24h boundary, got %s", toJSON(stats))
+	}
+	if got := s.lineStats24h(ambAgencyID, "   ", t0); got != nil {
+		t.Fatalf("expected nil for whitespace-only lineCode, got %s", toJSON(got))
+	}
+}
+
+func TestLiveDelaysMadridDayHourDSTTransitions(t *testing.T) {
+	// Test Europe/Madrid spring-forward (2026-03-29: 02:00 CET -> 03:00 CEST),
+	// fall-back (2026-10-25: 03:00 CEST -> 02:00 CET), and UTC midnight crossings.
+	cases := []struct {
+		name     string
+		utc      time.Time
+		wantDay  int32
+		wantHour uint8
+	}{
+		{"pre-midnight-CET", time.Date(2026, 3, 28, 22, 59, 0, 0, time.UTC), 20260328, 23},
+		{"post-midnight-CET", time.Date(2026, 3, 28, 23, 0, 0, 0, time.UTC), 20260329, 0},
+		{"spring-before-jump", time.Date(2026, 3, 29, 0, 59, 0, 0, time.UTC), 20260329, 1},
+		{"spring-after-jump", time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC), 20260329, 3},
+		{"summer-midnight-UTC22", time.Date(2026, 7, 15, 22, 0, 0, 0, time.UTC), 20260716, 0},
+		{"fall-first-02h-CEST", time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC), 20261025, 2},
+		{"fall-second-02h-CET", time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC), 20261025, 2},
+		{"fall-after-03h-CET", time.Date(2026, 10, 25, 2, 30, 0, 0, time.UTC), 20261025, 3},
+	}
+
+	for _, tc := range cases {
+		tsMs := tc.utc.UnixMilli()
+		gotDay, gotHour := madridDayHour(tsMs)
+		if gotDay != tc.wantDay || gotHour != tc.wantHour {
+			t.Errorf("%s: madridDayHour = (%d, %d), want (%d, %d)", tc.name, gotDay, gotHour, tc.wantDay, tc.wantHour)
+		}
+		// Verify exact parity with madridTime(tsMs).Format("2006-01-02") and .Hour().
+		mt := madridTime(tsMs)
+		wantFmt := fmt.Sprintf("%04d-%02d-%02d", gotDay/10000, (gotDay/100)%100, gotDay%100)
+		if mt.Format("2006-01-02") != wantFmt || uint8(mt.Hour()) != gotHour {
+			t.Errorf("%s: mismatch with madridTime: got (%s, %d), madridTime (%s, %d)",
+				tc.name, wantFmt, gotHour, mt.Format("2006-01-02"), mt.Hour())
+		}
+	}
+
+	// Verify operatorReports, lineReport, and networkReports across spring-forward DST.
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	// Same trip key on two different Madrid calendar days (22:59 UTC = Mar 28 23:59, 23:05 UTC = Mar 29 00:05).
+	s.record(ambAgencyID, "B25", "Pomar", "shared-trip", 60, time.Date(2026, 3, 28, 22, 59, 0, 0, time.UTC))
+	s.record(ambAgencyID, "B25", "Pomar", "shared-trip", 120, time.Date(2026, 3, 28, 23, 5, 0, 0, time.UTC))
+	// Spring-forward hour 1 and hour 3 (hour 2 does not exist).
+	s.record(ambAgencyID, "B25", "Pomar", "spring-1", 180, time.Date(2026, 3, 29, 0, 59, 0, 0, time.UTC))
+	s.record(ambAgencyID, "B25", "Pomar", "spring-3", 240, time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC))
+
+	now := time.Date(2026, 3, 29, 2, 0, 0, 0, time.UTC)
+	opReps := s.operatorReports(24, nil, now)
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 operator report, got %d", len(opReps))
+	}
+	op := opReps[0].(*Obj)
+	// shared-trip on Mar 28 + shared-trip on Mar 29 + spring-1 + spring-3 = 4 distinct trip-days.
+	if op.Num("trips") != 4 {
+		t.Fatalf("expected 4 distinct trip-days across Madrid midnight, got %v", op.Num("trips"))
+	}
+
+	lr := s.lineReport(ambAgencyID, "B25", 24, now)
+	byHour := lr.Arr("byHour")
+	wantHours := []float64{0, 1, 3, 23}
+	if len(byHour) != len(wantHours) {
+		t.Fatalf("expected %d hourly rows, got %d: %s", len(wantHours), len(byHour), toJSON(lr))
+	}
+	for i, wh := range wantHours {
+		if got := byHour[i].(*Obj).Num("hour"); got != wh {
+			t.Fatalf("lineReport byHour[%d].hour = %v, want %v", i, got, wh)
+		}
+	}
+
+	netReps := s.networkReports(24, nil, now)
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 network report, got %d", len(netReps))
+	}
+	hourlyDelays := netReps[0].(*Obj).Arr("hourlyDelays")
+	if hourlyDelays[2].(*Obj).Num("visitCount") != 0 || hourlyDelays[3].(*Obj).Num("visitCount") != 1 {
+		t.Fatalf("expected 0 visits at skipped DST hour 02 and 1 at hour 03, got h02=%v h03=%v",
+			hourlyDelays[2].(*Obj).Num("visitCount"), hourlyDelays[3].(*Obj).Num("visitCount"))
+	}
+}
+
+func TestLiveDelaysConcurrentAccessRace(t *testing.T) {
+	savePath := filepath.Join(t.TempDir(), "concurrent_live_delays.json")
+	s := &liveDelaysStore{
+		path:     savePath,
+		byAgency: map[string]*liveDelayBucket{},
+	}
+	base := time.Now().Add(-30 * time.Minute)
+	agencies := []string{ambAgencyID, tramTbxAgencyID, sagalesAgencyID}
+
+	var wg sync.WaitGroup
+	// Writers
+	for w := 0; w < 3; w++ {
+		agency := agencies[w]
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				// Mix in-order and occasional out-of-order timestamps.
+				offset := time.Duration(i) * time.Second
+				if i%17 == 0 {
+					offset -= 5 * time.Second
+				}
+				s.record(agency, fmt.Sprintf("L%d", i%5), "Stop", fmt.Sprintf("trip-%d-%d", w, i), int32((i%10)*30), base.Add(offset))
+			}
+		}(w)
+	}
+	// Concurrent readers (samplesSince, lineStats24h, operatorActive, operatorReports, networkReports)
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func(r int) {
+			defer wg.Done()
+			cutoff := base.Add(-time.Hour).UnixMilli()
+			now := base.Add(10 * time.Minute)
+			for i := 0; i < 60; i++ {
+				agency := agencies[(r+i)%len(agencies)]
+				s.operatorActive(agency, nil)
+				s.samplesSince(agency, cutoff, "")
+				s.samplesSince(agency, cutoff, "l1")
+				s.lineStats24h(agency, "L1", now)
+				if i%15 == 0 {
+					s.operatorReports(24, nil, now)
+					s.networkReports(24, nil, now)
+				}
+			}
+		}(r)
+	}
+	// Concurrent savers
+	for sv := 0; sv < 2; sv++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				s.save(true)
+			}
+		}()
+	}
+
+	wg.Wait()
+	// Final save ensures persisted snapshot is valid JSON and reloads cleanly.
+	s.save(true)
+	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	reloaded.initPath(savePath)
+	for _, agency := range agencies {
+		if b := reloaded.byAgency[agency]; b == nil || len(b.samples) == 0 {
+			t.Fatalf("expected non-empty reloaded samples for %s", agency)
+		}
+	}
+}
+
+func newBenchLiveDelaysStore() (*liveDelaysStore, time.Time) {
+	s := &liveDelaysStore{
+		path:     "/tmp/bench_live_delays_unused.json",
+		dirty:    true,
+		byAgency: make(map[string]*liveDelayBucket, 10),
+	}
+	now := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
+	startMs := now.Add(-liveDelayMaxAge).UnixMilli()
+	stepMs := liveDelayMaxAge.Milliseconds() / liveDelayMaxPerAgency
+
+	lines := []string{"B25", "H10", "V15", "D20", "L10", "T1", "T2", "T4", "400", "E11"}
+	stops := []string{"Pl. Catalunya", "Urquinaona", "Pomar", "Granollers", "Sants", "Glòries", "Diagonal", "Francesc Macià", "Estació", "Centre"}
+
+	for _, op := range liveDelayOperators() {
+		samples := make([]liveDelaySample, liveDelayMaxPerAgency)
+		for i := 0; i < liveDelayMaxPerAgency; i++ {
+			ts := startMs + int64(i)*stepMs
+			day, hour := madridDayHour(ts)
+			samples[i] = liveDelaySample{
+				TsMs:       ts,
+				Line:       lines[i%len(lines)],
+				Stop:       stops[i%len(stops)],
+				TripKey:    fmt.Sprintf("trip-%d", i%500),
+				DelayMins:  float64((i%14)-2) * 0.5,
+				madridDay:  day,
+				madridHour: hour,
+			}
+		}
+		s.byAgency[op.ID] = &liveDelayBucket{
+			samples:  samples,
+			lastSeen: map[string]int64{},
+		}
+	}
+	return s, now
+}
+
+func BenchmarkLiveDelaysOperatorReports168(b *testing.B) {
+	s, now := newBenchLiveDelaysStore()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reps := s.operatorReports(168, nil, now)
+		if len(reps) != 10 {
+			b.Fatalf("expected 10 reports, got %d", len(reps))
+		}
+	}
+}
+
+func BenchmarkLiveDelaysNetworkReports168(b *testing.B) {
+	s, now := newBenchLiveDelaysStore()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reps := s.networkReports(168, nil, now)
+		if len(reps) != 10 {
+			b.Fatalf("expected 10 reports, got %d", len(reps))
+		}
+	}
+}
+
+func BenchmarkLiveDelaysSamplesSince168h(b *testing.B) {
+	s, now := newBenchLiveDelaysStore()
+	cutoff := now.Add(-168 * time.Hour).UnixMilli()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for _, op := range liveDelayOperators() {
+			list, _ := s.samplesSince(op.ID, cutoff, "")
+			if len(list) == 0 {
+				b.Fatalf("empty samplesSince for %s", op.ID)
+			}
+		}
+	}
+}
+
+func BenchmarkLiveDelaysSaveSnapshot(b *testing.B) {
+	s, now := newBenchLiveDelaysStore()
+	cutoff := now.Add(-liveDelayMaxAge).UnixMilli()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s.mu.RLock()
+		snap := liveDelayDiskFile{
+			Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
+			Dropped: make(map[string]int, len(s.byAgency)),
+		}
+		for agency, bkt := range s.byAgency {
+			start := firstLiveDelayIndex(bkt.samples, cutoff)
+			if n := len(bkt.samples) - start; n > 0 {
+				kept := make([]liveDelaySample, n)
+				copy(kept, bkt.samples[start:])
+				snap.Samples[agency] = kept
+			}
+		}
+		s.mu.RUnlock()
+		if len(snap.Samples) != 10 {
+			b.Fatalf("expected 10 agencies in snapshot, got %d", len(snap.Samples))
+		}
+	}
+}
+
+func BenchmarkLiveDelaysLineStats24h(b *testing.B) {
+	s, now := newBenchLiveDelaysStore()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		st := s.lineStats24h(ambAgencyID, "b25", now)
+		if st == nil {
+			b.Fatal("expected non-nil lineStats24h")
+		}
 	}
 }
