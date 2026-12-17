@@ -444,6 +444,8 @@
   'schedule.everyHM': 'cada {h}h {m}m',
   'schedule.noService': 'Sin servicio previsto en este tipo de día.',
   'schedule.expiredNote': 'Horario de referencia (el calendario GTFS publicado por el operador ha caducado).',
+  'schedule.cutoverNote': 'Aviso: {agency} ha cambiado la red el {date}, pero el feed oficial {feed} aún no se ha actualizado.',
+  'schedule.cutoverOfficialLink': 'Horarios oficiales ↗',
   'schedule.nextBadge': 'Próximo',
   'stops.code': 'Código: {code}',
   'stops.outOfService': '❌ Fuera de servicio',

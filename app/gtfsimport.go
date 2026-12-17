@@ -386,6 +386,11 @@ CREATE INDEX idx_routes_route ON routes(route_id);
 `
 )
 
+type gtfsHTTPValidators struct {
+	ETag         string
+	LastModified string
+}
+
 func importGTFS(agencyID, zipPath, outPath string, bbox *bboxFilter, bboxStr string) error {
 	return importGTFSContext(context.Background(), agencyID, zipPath, outPath, bbox, bboxStr, "")
 }
@@ -395,6 +400,10 @@ func importGTFSContext(ctx context.Context, agencyID, zipPath, outPath string, b
 }
 
 func importGTFSContextWithLimits(ctx context.Context, agencyID, zipPath, outPath string, bbox *bboxFilter, bboxStr, routeFilter string, limits gtfsZipLimits) error {
+	return importGTFSContextWithMeta(ctx, agencyID, zipPath, outPath, bbox, bboxStr, routeFilter, limits, gtfsHTTPValidators{})
+}
+
+func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath string, bbox *bboxFilter, bboxStr, routeFilter string, limits gtfsZipLimits, validators gtfsHTTPValidators) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -844,6 +853,12 @@ func importGTFSContextWithLimits(ctx context.Context, agencyID, zipPath, outPath
 	}
 	if feedEndDate != "" {
 		meta = append(meta, [2]string{"feed_end_date", feedEndDate})
+	}
+	if etag := strings.TrimSpace(validators.ETag); etag != "" {
+		meta = append(meta, [2]string{"http_etag", etag})
+	}
+	if lastMod := strings.TrimSpace(validators.LastModified); lastMod != "" {
+		meta = append(meta, [2]string{"http_last_modified", lastMod})
 	}
 	for _, tbl := range tableNames {
 		c := strconv.Itoa(kept[tbl])

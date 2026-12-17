@@ -1189,6 +1189,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 
 	horizon := tt.feedHorizon(ctx)
 	_, horizonStatus := classifyGtfsFeedHorizon(horizon.EffectiveEndDate, now)
+	cutover := evaluateGtfsCutover(ctx, ttAgency, tt, now)
 	feedExpired := horizonStatus == "expired"
 	feedActive := horizonStatus == "ok" || horizonStatus == "expiring_soon"
 
@@ -1196,7 +1197,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, horizon.EffectiveEndDate)
 	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, horizon.EffectiveEndDate)
 
-	calExpired := false
+	calExpired := cutover != nil
 	dirs := make([]any, 0, len(schedProf.Directions))
 	for _, d := range schedProf.Directions {
 		if len(d.Stops) == 0 {
@@ -1257,7 +1258,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 			),
 		))
 	}
-	return O(
+	out := O(
 		"lineId", info.ID+":"+route.Code,
 		"code", route.displayCode(),
 		"name", route.Name,
@@ -1267,6 +1268,10 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		"calendarExpired", calExpired,
 		"directions", dirs,
 	)
+	if cutover != nil {
+		out.Set("cutoverWarning", cutover.toWarningObj())
+	}
+	return out
 }
 
 func (s *Server) hLineSchedule(q *xreq, res *xres) error {

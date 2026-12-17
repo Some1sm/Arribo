@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -28,7 +29,10 @@ const (
 	gtfsMaxRedirects       = maxSafeRedirects
 )
 
-var gtfsCheckEvery = time.Hour // how often staleness is checked
+var (
+	gtfsCheckEvery = time.Hour // how often staleness is checked
+	gtfsRefreshNow = time.Now  // clock hook for deterministic tests
+)
 
 var gtfsDownloadTransport http.RoundTripper = newGTFSDownloadTransport()
 
@@ -75,7 +79,18 @@ func downloadFile(ctx context.Context, url, path string) error {
 	return downloadFileHeaders(ctx, url, path, nil)
 }
 
+type gtfsDownloadResult struct {
+	NotModified  bool
+	ETag         string
+	LastModified string
+}
+
 func downloadFileHeaders(ctx context.Context, url, path string, headers map[string]string) error {
+	_, err := downloadFileConditional(ctx, url, path, headers, gtfsHTTPValidators{})
+	return err
+}
+
+func downloadFileConditional(ctx context.Context, url, path string, headers map[string]string, validators gtfsHTTPValidators) (gtfsDownloadResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, gtfsDownloadTime)
 	defer cancel()
 	backoffKey := "gtfsrefresh:" + upstreamHostKey(url)
@@ -92,19 +107,35 @@ func downloadFileHeaders(ctx context.Context, url, path string, headers map[stri
 	var res *http.Response
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := upstreamGuard.waitCooldown(ctx, backoffKey); err != nil {
-			return err
+			return gtfsDownloadResult{}, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return errors.New("bad request")
+			return gtfsDownloadResult{}, errors.New("bad request")
 		}
 		req.Header.Set("User-Agent", "arribo-gtfs/1")
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
+		if etag := strings.TrimSpace(validators.ETag); etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		if lastMod := strings.TrimSpace(validators.LastModified); lastMod != "" {
+			req.Header.Set("If-Modified-Since", lastMod)
+		}
 		r, err := client.Do(req)
 		if err != nil {
-			return errors.New(nodeErrMessage(err))
+			return gtfsDownloadResult{}, errors.New(nodeErrMessage(err))
+		}
+		if r.StatusCode == http.StatusNotModified {
+			upstreamGuard.recordSuccess(backoffKey)
+			out := gtfsDownloadResult{
+				NotModified:  true,
+				ETag:         strings.TrimSpace(r.Header.Get("ETag")),
+				LastModified: strings.TrimSpace(r.Header.Get("Last-Modified")),
+			}
+			r.Body.Close()
+			return out, nil
 		}
 		if r.StatusCode == http.StatusOK {
 			upstreamGuard.recordSuccess(backoffKey)
@@ -120,13 +151,17 @@ func downloadFileHeaders(ctx context.Context, url, path string, headers map[stri
 				continue
 			}
 		}
-		return &upstreamHTTPError{StatusCode: status, RetryAfter: ra, HasRetry: hasRA}
+		return gtfsDownloadResult{}, &upstreamHTTPError{StatusCode: status, RetryAfter: ra, HasRetry: hasRA}
 	}
 	defer res.Body.Close()
+	out := gtfsDownloadResult{
+		ETag:         strings.TrimSpace(res.Header.Get("ETag")),
+		LastModified: strings.TrimSpace(res.Header.Get("Last-Modified")),
+	}
 	tmp := path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
-		return err
+		return gtfsDownloadResult{}, err
 	}
 	n, err := io.Copy(f, io.LimitReader(res.Body, gtfsMaxZipBytes+1))
 	if cerr := f.Close(); err == nil {
@@ -137,9 +172,37 @@ func downloadFileHeaders(ctx context.Context, url, path string, headers map[stri
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return gtfsDownloadResult{}, err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return gtfsDownloadResult{}, err
+	}
+	return out, nil
+}
+
+// gtfsConditionalValidators reports whether a non-stale local timetable is
+// eligible for an hourly conditional HTTP check (expiring_soon, expired, or
+// active cutover window) and has at least one stored HTTP validator (ETag or
+// Last-Modified). Feeds without validators fall back to gtfsStaleAfter (20h).
+func gtfsConditionalValidators(ctx context.Context, agencyID, dbPath string, now time.Time) (gtfsHTTPValidators, bool) {
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		return gtfsHTTPValidators{}, false
+	}
+	defer func() { _ = tt.db.Close() }()
+	v := tt.httpValidators(ctx)
+	if v.ETag == "" && v.LastModified == "" {
+		return gtfsHTTPValidators{}, false
+	}
+	h := tt.feedHorizon(ctx)
+	_, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now)
+	if status == "expiring_soon" || status == "expired" {
+		return v, true
+	}
+	if evaluateGtfsCutover(ctx, agencyID, tt, now) != nil {
+		return v, true
+	}
+	return gtfsHTTPValidators{}, false
 }
 
 // refreshTimetable downloads and imports one operator's static GTFS.
@@ -148,78 +211,154 @@ func refreshTimetable(ctx context.Context, src rtSource) error {
 }
 
 func refreshTimetableWithZip(ctx context.Context, src rtSource, sharedZip string) error {
+	_, err := refreshTimetableConditional(ctx, src, sharedZip, gtfsHTTPValidators{}, false)
+	return err
+}
+
+func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip string, validators gtfsHTTPValidators, conditional bool) (bool, error) {
 	if err := os.MkdirAll(gtfsDir(), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	var bbox *bboxFilter
 	if src.staticBBox != "" {
 		b, err := parseBBox(src.staticBBox)
 		if err != nil {
-			return err
+			return false, err
 		}
 		bbox = b
 	}
 	db := gtfsTimetablePath(src.AgencyID)
 	zipPath := sharedZip
+	importValidators := validators
 	if zipPath == "" {
 		zipPath = db + ".zip"
 		defer os.Remove(zipPath)
-		if err := downloadFileHeaders(ctx, src.staticURL, zipPath, src.staticHeaders); err != nil {
-			return fmt.Errorf("download: %w", err)
+		var reqValidators gtfsHTTPValidators
+		if conditional {
+			reqValidators = validators
+		}
+		dlRes, err := downloadFileConditional(ctx, src.staticURL, zipPath, src.staticHeaders, reqValidators)
+		if err != nil {
+			return false, fmt.Errorf("download: %w", err)
+		}
+		if dlRes.NotModified {
+			return true, nil
+		}
+		importValidators = gtfsHTTPValidators{
+			ETag:         dlRes.ETag,
+			LastModified: dlRes.LastModified,
 		}
 	}
-	return importGTFSContext(ctx, src.AgencyID, zipPath, db, bbox, src.staticBBox, src.staticRouteFilter)
+	err := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, db, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators)
+	return false, err
 }
 
 // runTimetableRefresher imports stale timetables now and keeps checking
 // until ctx ends. Sources sharing the same staticURL (e.g. NAP 2059 for
 // tus_sabadell, rubibus, and atm_urban) download the zip once per pass.
 func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
+	type dueSource struct {
+		src         rtSource
+		conditional bool
+		validators  gtfsHTTPValidators
+	}
+	type sharedDownload struct {
+		zipPath     string
+		validators  gtfsHTTPValidators
+		notModified bool
+	}
 	check := func() {
-		var due []rtSource
+		now := gtfsRefreshNow()
+		var due []dueSource
 		urlCounts := map[string]int{}
+		urlUnconditional := map[string]bool{}
+		urlValidators := map[string]gtfsHTTPValidators{}
 		for _, src := range srcs {
 			if src.staticURL == "" || ctx.Err() != nil {
 				continue
 			}
 			p := gtfsTimetablePath(src.AgencyID)
 			if !gtfsStale(p, gtfsStaleAfter) && gtfsImportCurrent(p, src.staticBBox, src.staticRouteFilter) {
+				v, ok := gtfsConditionalValidators(ctx, src.AgencyID, p, now)
+				if !ok {
+					continue
+				}
+				due = append(due, dueSource{src: src, conditional: true, validators: v})
+				urlCounts[src.staticURL]++
+				if existing, seen := urlValidators[src.staticURL]; !seen {
+					urlValidators[src.staticURL] = v
+				} else if existing != v {
+					urlUnconditional[src.staticURL] = true
+				}
 				continue
 			}
-			due = append(due, src)
+			due = append(due, dueSource{src: src, conditional: false})
 			urlCounts[src.staticURL]++
+			urlUnconditional[src.staticURL] = true
 		}
-		sharedZips := map[string]string{}
+		sharedZips := map[string]*sharedDownload{}
 		defer func() {
-			for _, zp := range sharedZips {
-				_ = os.Remove(zp)
+			for _, sd := range sharedZips {
+				if sd != nil && sd.zipPath != "" {
+					_ = os.Remove(sd.zipPath)
+				}
 			}
 		}()
-		for _, src := range due {
+		for _, item := range due {
 			if ctx.Err() != nil {
 				return
 			}
+			src := item.src
 			start := time.Now()
 			zipPath := ""
+			passValidators := item.validators
+			passConditional := item.conditional
 			if urlCounts[src.staticURL] > 1 {
 				if existing, ok := sharedZips[src.staticURL]; ok {
-					zipPath = existing
+					if existing.notModified {
+						continue
+					}
+					zipPath = existing.zipPath
+					passValidators = existing.validators
+					passConditional = false
 				} else {
 					if err := os.MkdirAll(gtfsDir(), 0o755); err != nil {
 						log.Printf("[GTFS] %s: timetable refresh failed: %v", src.AgencyID, err)
 						continue
 					}
 					zp := gtfsTimetablePath(src.AgencyID) + ".shared.zip"
-					if err := downloadFileHeaders(ctx, src.staticURL, zp, src.staticHeaders); err != nil {
+					var reqValidators gtfsHTTPValidators
+					if !urlUnconditional[src.staticURL] {
+						reqValidators = urlValidators[src.staticURL]
+					}
+					dlRes, err := downloadFileConditional(ctx, src.staticURL, zp, src.staticHeaders, reqValidators)
+					if err != nil {
 						log.Printf("[GTFS] %s: timetable refresh failed: download: %v", src.AgencyID, err)
 						continue
 					}
-					sharedZips[src.staticURL] = zp
+					if dlRes.NotModified {
+						sharedZips[src.staticURL] = &sharedDownload{notModified: true}
+						continue
+					}
+					sd := &sharedDownload{
+						zipPath: zp,
+						validators: gtfsHTTPValidators{
+							ETag:         dlRes.ETag,
+							LastModified: dlRes.LastModified,
+						},
+					}
+					sharedZips[src.staticURL] = sd
 					zipPath = zp
+					passValidators = sd.validators
+					passConditional = false
 				}
 			}
-			if err := refreshTimetableWithZip(ctx, src, zipPath); err != nil {
+			notMod, err := refreshTimetableConditional(ctx, src, zipPath, passValidators, passConditional)
+			if err != nil {
 				log.Printf("[GTFS] %s: timetable refresh failed: %v", src.AgencyID, err)
+				continue
+			}
+			if notMod {
 				continue
 			}
 			log.Printf("[GTFS] %s: timetable imported in %v", src.AgencyID, time.Since(start).Round(time.Millisecond))

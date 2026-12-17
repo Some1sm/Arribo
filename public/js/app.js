@@ -4695,9 +4695,24 @@ class TransitApp {
         <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(t('schedule.headway'))}</span><span class="sched-kpi-val">${this.esc(headwayText)}</span></div>
       </div>`;
 
-    const expiredHtml = data.calendarExpired
-      ? `<div class="sched-note">${this.esc(t('schedule.expiredNote'))}</div>`
-      : '';
+    let expiredHtml = '';
+    if (data.cutoverWarning) {
+      const cw = data.cutoverWarning;
+      const lang = window.ArriboI18n?.getLang?.() || 'ca';
+      const msg = (cw.notices && (cw.notices[lang] || cw.notices.ca))
+        || t(cw.noticeKey || 'schedule.cutoverNote', {
+          agency: data.agency || '',
+          date: cw.effectiveDate || '',
+          feed: cw.feedLabel || 'GTFS'
+        });
+      const safeRefUrl = /^https?:\/\//i.test(String(cw.referenceUrl || '')) ? this.safeUrl(cw.referenceUrl) : '';
+      const linkHtml = safeRefUrl
+        ? ` <a class="sched-note-link" href="${safeRefUrl}" target="_blank" rel="noopener noreferrer">${this.esc(t('schedule.cutoverOfficialLink'))}</a>`
+        : '';
+      expiredHtml = `<div class="sched-note sched-note-cutover">${this.esc(msg)}${linkHtml}</div>`;
+    } else if (data.calendarExpired) {
+      expiredHtml = `<div class="sched-note">${this.esc(t('schedule.expiredNote'))}</div>`;
+    }
 
     let gridHtml = '';
     const times = Array.isArray(dayInfo.times) ? dayInfo.times : [];

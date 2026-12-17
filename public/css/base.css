@@ -10105,6 +10105,12 @@ body.network-map-fullscreen-open { overflow: hidden; }
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
 }
+.sched-note-link {
+  color: var(--brand-primary);
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+}
 .sched-grid {
   display: flex;
   flex-direction: column;

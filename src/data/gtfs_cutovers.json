@@ -1,0 +1,20 @@
+{
+  "_comment": "Scheduled GTFS network cutovers where an upstream static feed may lag behind an announced service change while its calendar end_date is still in the future. Dates are Europe/Madrid local 'YYYY-MM-DD'. When today >= effectiveDate and the imported SQLite routes table still contains any retiredRoutes or lacks any expectedRoutes, the feed is flagged cutover_stale in /api/data-health and cutoverWarning is returned on /api/line/:lineId/schedule. The warning clears automatically once an imported feed satisfies expectedRoutes and excludes retiredRoutes.",
+  "cutovers": [
+    {
+      "id": "emt-tarragona-2026-12-22",
+      "agencyId": "emt_tarragona",
+      "effectiveDate": "2026-12-22",
+      "expectedRoutes": ["20"],
+      "retiredRoutes": ["21", "23", "30"],
+      "referenceUrl": "https://www.emtanemambtu.com/noticies/nova-xarxa-dautobusos",
+      "feedLabel": "NAP 1694",
+      "noticeKey": "schedule.cutoverNote",
+      "notices": {
+        "ca": "EMT Tarragona ha canviat la xarxa d'autobusos el 22/12/2026 (nova línia 20; línies 21, 23 i 30 suprimides), però el feed oficial GTFS (NAP 1694) encara no s'ha actualitzat.",
+        "es": "EMT Tarragona ha cambiado su red de autobuses el 22/12/2026 (nueva línea 20; líneas 21, 23 y 30 suprimidas), pero el feed oficial GTFS (NAP 1694) aún no se ha actualizado.",
+        "en": "EMT Tarragona replaced its bus network on 2026-12-22 (new line 20; lines 21, 23, and 30 retired), but the official GTFS feed (NAP 1694) has not updated yet."
+      }
+    }
+  ]
+}
