@@ -402,6 +402,64 @@ try {
     run('git', ['checkout', '--', 'public/js/ephemeral.js'], { cwd: repoDir });
   }
 
+  // 2h. Staged edits to UI_GUIDE.md, app/README.md, and public/* trigger docs_check.js
+  // and verify backticked public/js/... and public/css/... paths exist on disk.
+  {
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `public/css/missing-sheet.css`.\n');
+    run('git', ['add', 'UI_GUIDE.md'], { cwd: repoDir });
+    const badUiGuide = run('git', ['commit', '-m', 'broken css path in UI_GUIDE'], { cwd: repoDir });
+    assert.notEqual(badUiGuide.status, 0, 'broken backticked CSS path in UI_GUIDE.md should block commit');
+    assert.ok(
+      (badUiGuide.stdout + badUiGuide.stderr).includes('Missing frontend path: public/css/missing-sheet.css'),
+      `expected missing frontend path error: ${badUiGuide.stdout}${badUiGuide.stderr}`
+    );
+
+    writeFile(path.join(repoDir, 'public', 'css', 'present.css'), 'body { margin: 0; }\n');
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `public/css/present.css`.\n');
+    run('git', ['add', 'UI_GUIDE.md', 'public/css/present.css'], { cwd: repoDir });
+    const goodUiGuide = run('git', ['commit', '-m', 'valid css path in UI_GUIDE'], { cwd: repoDir });
+    assert.equal(goodUiGuide.status, 0, `valid UI_GUIDE.md should pass: ${goodUiGuide.stdout}${goodUiGuide.stderr}`);
+
+    writeFile(path.join(repoDir, 'app', 'README.md'), '# app/README\nSee `public/js/missing-script.js`.\n');
+    run('git', ['add', 'app/README.md'], { cwd: repoDir });
+    const badAppReadme = run('git', ['commit', '-m', 'broken js path in app/README'], { cwd: repoDir });
+    assert.notEqual(badAppReadme.status, 0, 'broken backticked JS path in app/README.md should block commit');
+    assert.ok(
+      (badAppReadme.stdout + badAppReadme.stderr).includes('Missing frontend path: public/js/missing-script.js'),
+      `expected missing frontend path error: ${badAppReadme.stdout}${badAppReadme.stderr}`
+    );
+
+    writeFile(path.join(repoDir, 'app', 'README.md'), '# app/README\nSee `public/js/good.js`.\n');
+    run('git', ['add', 'app/README.md'], { cwd: repoDir });
+    const goodAppReadme = run('git', ['commit', '-m', 'valid js path in app/README'], { cwd: repoDir });
+    assert.equal(goodAppReadme.status, 0, `valid app/README.md should pass: ${goodAppReadme.stdout}${goodAppReadme.stderr}`);
+
+    // Deleting a documented public/* file triggers docs_check.js and blocks commit.
+    run('git', ['rm', 'public/css/present.css'], { cwd: repoDir });
+    const delPublic = run('git', ['commit', '-m', 'delete documented css'], { cwd: repoDir });
+    assert.notEqual(delPublic.status, 0, 'deleting a documented public/* file should trigger docs_check and block commit');
+    assert.ok(
+      (delPublic.stdout + delPublic.stderr).includes('Missing frontend path: public/css/present.css'),
+      `expected missing frontend path error on delete: ${delPublic.stdout}${delPublic.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'public/css/present.css'], { cwd: repoDir });
+    run('git', ['checkout', '--', 'public/css/present.css'], { cwd: repoDir });
+
+    // Editing a public/* file triggers docs_check.js even when no doc file is staged.
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `public/js/not-there.js`.\n');
+    writeFile(path.join(repoDir, 'public', 'js', 'screens', 'main', 'sample.js'), '(function () { window.__s = 1; })();\n');
+    run('git', ['add', 'public/js/screens/main/sample.js'], { cwd: repoDir });
+    const publicEdit = run('git', ['commit', '-m', 'edit public js with broken doc'], { cwd: repoDir });
+    assert.notEqual(publicEdit.status, 0, 'staging public/* edit should trigger docs_check.js');
+    assert.ok(
+      (publicEdit.stdout + publicEdit.stderr).includes('Missing frontend path: public/js/not-there.js'),
+      `expected docs_check failure on public/* edit: ${publicEdit.stdout}${publicEdit.stderr}`
+    );
+    run('git', ['reset', 'HEAD', '--', 'public/js/screens/main/sample.js'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'public/js/screens/main/sample.js'));
+    run('git', ['checkout', '--', 'UI_GUIDE.md'], { cwd: repoDir });
+  }
+
   console.log('githooks_test: all checks passed.');
 } finally {
   for (const d of cleanupDirs) {

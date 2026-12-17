@@ -212,6 +212,17 @@ function checkDocs(root = path.join(__dirname, '..')) {
 
     checkCodeFences(file, lines, fail);
     checkBacktickedPaths(root, file, lines, fail);
+    for (const match of text.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
+      const raw = match[1].replace(/(?::L?\d.*|#.*)$/, '');
+      if (/[*?]/.test(raw)) continue;
+      const brace = /^([^{]*)\{([^{}]+)\}(.*)$/.exec(raw);
+      if (!brace) continue;
+      const candidates = brace[2].split(',').map(part => `${brace[1]}${part}${brace[3]}`);
+      for (const relPath of candidates) {
+        if (/[{}]/.test(relPath)) continue;
+        if (!fs.existsSync(path.join(root, relPath))) fail(file, `Missing frontend path: ${relPath}`);
+      }
+    }
     checkTestSuiteCounts(file, text, actualSuiteCount, fail);
   }
 

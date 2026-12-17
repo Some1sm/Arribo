@@ -68,11 +68,10 @@ module.exports = [
         // Cross-file globals in the classic-script bundle. These are NOT
         // properties of `window`; they resolve through the shared global
         // lexical scope, which means they only work while the HTML script
-        // order is preserved (public/js/screens/main/app-core.js defines MATARO_ZONES,
-        // public/js/features/map/map-core.js defines TransitMap via an explicit window assignment).
-        MATARO_ZONES: 'readonly',
+        // order is preserved (public/js/features/map/map-core.js defines
+        // TransitMap and exposes it on window).
         TransitMap: 'readonly',
-        // public/js/features/map/map-helpers.js also owns these;
+        // public/js/features/map/map-helpers.js defines these;
         // public/js/features/map/network-core.js subclasses TransitMap and
         // reuses its snapping helper and bus/train icon markup rather than forking
         // them, so it reads them from the same shared lexical scope.
