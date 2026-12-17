@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -246,5 +248,204 @@ func TestMovDelayObserveDirBoundsAndEviction(t *testing.T) {
 	schedKey := [3]int64{53, 7340, now.Unix()}
 	if _, exists := trCap.byKey[schedKey]; !exists {
 		t.Fatalf("expected newest observation at %v to be retained after cap eviction", now)
+	}
+}
+
+func TestMovDelayReportWithStaticEdgeCases(t *testing.T) {
+	now := time.Date(2026, 11, 25, 14, 0, 0, 0, madrid)
+
+	// 1. Hours clamping (<= 0 -> 24, > 168 -> 168) and zero-observation summary nulling.
+	empty := newMovDelayTracker("")
+	repLow := empty.reportWithStatic(0, now, nil)
+	sumLow := repLow.ObjAt("summary")
+	if sumLow.Num("hours") != 24 || sumLow.Num("observations") != 0 {
+		t.Fatalf("hours<=0 summary = %s, want hours=24 observations=0", toJSON(sumLow))
+	}
+	for _, field := range []string{"earlyPct", "onTimePct", "latePct", "severeLatePct", "avgDelayMins", "medianDelayMins", "maxDelayMins"} {
+		if sumLow.Get(field) != nil {
+			t.Errorf("empty summary %q = %#v, want nil", field, sumLow.Get(field))
+		}
+	}
+	repHigh := empty.reportWithStatic(500, now, nil)
+	if repHigh.ObjAt("summary").Num("hours") != 168 {
+		t.Fatalf("hours>168 = %v, want 168", repHigh.ObjAt("summary").Num("hours"))
+	}
+
+	// 2. All 6 histogram buckets, minStopObs filtering, and line/stop sort tie-breakers.
+	tr := newMovDelayTracker("")
+	addObs := func(lineID int, code string, stopID int, schedOffset time.Duration, delaySec int) {
+		sched := now.Add(schedOffset).Unix()
+		tr.byKey[[3]int64{int64(lineID), int64(stopID), sched}] = movDelayObs{
+			LineID:     lineID,
+			LineCode:   code,
+			StopID:     stopID,
+			SchedUnix:  sched,
+			ObservedAt: now.Add(-10 * time.Minute).Unix(),
+			EtaSec:     60,
+			DelaySec:   delaySec,
+			Source:     "moventis_sched",
+		}
+	}
+
+	// Stop 100 (line L2): 2 obs with delays -120s (early) and +600s (late15) -> avg 4.0 min, max 10.0 min.
+	addObs(2, "L2", 100, -10*time.Minute, -120)
+	addObs(2, "L2", 100, -20*time.Minute, 600)
+
+	// Stop 200 (line L1): 2 obs with delays +240s (late15) and +240s (late15) -> avg 4.0 min, max 4.0 min.
+	// Ties L2 on avg (4.0 min) to exercise byLine code tie-breaker (L1 < L2) and byStop max tie-breaker (10.0 > 4.0).
+	addObs(1, "L1", 200, -10*time.Minute, 240)
+	addObs(1, "L1", 200, -20*time.Minute, 240)
+
+	// Stop 201 (line L1): identical avg (4.0) and max (4.0) to Stop 200 -> exercises stopID tie-breaker (200 < 201).
+	addObs(1, "L1", 201, -10*time.Minute, 240)
+	addObs(1, "L1", 201, -20*time.Minute, 240)
+
+	// Stop 150 (line L0): identical avg (4.0) and max (4.0) to Stop 200/201 -> exercises lineCode tie-breaker (L0 < L1).
+	addObs(3, "L0", 150, -10*time.Minute, 240)
+	addObs(3, "L0", 150, -20*time.Minute, 240)
+
+	// Additional multi-obs stop covering remaining buckets: onTime (60s), late30 (1200s), late60 (2400s), lateOver60 (4000s).
+	addObs(4, "L4", 400, -10*time.Minute, 60)
+	addObs(4, "L4", 400, -20*time.Minute, 1200)
+	addObs(4, "L4", 400, -30*time.Minute, 2400)
+	addObs(4, "L4", 400, -40*time.Minute, 4000)
+
+	// Single-observation stop (must be filtered out because multiObsStops >= 3 -> minStopObs = 2).
+	addObs(5, "L5", 500, -10*time.Minute, 180)
+
+	rep := tr.reportWithStatic(24, now, nil)
+	buckets := rep.ObjAt("summary").ObjAt("buckets")
+	if buckets.Num("early") != 1 || buckets.Num("onTime") != 2 || buckets.Num("late15") != 7 ||
+		buckets.Num("late30") != 1 || buckets.Num("late60") != 1 || buckets.Num("lateOver60") != 1 {
+		t.Fatalf("unexpected histogram buckets: %s", toJSON(buckets))
+	}
+
+	// Verify byLine tie-breaker: L4 (avg ~31.9) first, then L0, L1, L2 (all avg 4.0, sorted by code), then L5 (3.0).
+	byLine := rep.Arr("byLine")
+	wantLines := []string{"L4", "L0", "L1", "L2", "L5"}
+	if len(byLine) != len(wantLines) {
+		t.Fatalf("byLine len = %d, want %d", len(byLine), len(wantLines))
+	}
+	for i, want := range wantLines {
+		if got := byLine[i].(*Obj).Str("lineCode"); got != want {
+			t.Errorf("byLine[%d].lineCode = %q, want %q", i, got, want)
+		}
+	}
+
+	// Verify minStopObs excluded stop 500 and byStop tie-breakers ordered stops deterministically:
+	// 400 (highest avg) -> 100 (avg 4, max 10) -> 150 (avg 4, max 4, L0) -> 200 (avg 4, max 4, L1, id 200) -> 201 (avg 4, max 4, L1, id 201).
+	byStop := rep.Arr("byStop")
+	wantStops := []string{"400", "100", "150", "200", "201"}
+	if len(byStop) != len(wantStops) {
+		t.Fatalf("byStop len = %d, want %d (stop 500 should be filtered by minStopObs)", len(byStop), len(wantStops))
+	}
+	for i, want := range wantStops {
+		if got := byStop[i].(*Obj).Str("stopId"); got != want {
+			t.Errorf("byStop[%d].stopId = %q, want %q", i, got, want)
+		}
+	}
+
+	// 3. 100-stop truncation (movMaxReportStops = 100).
+	trMany := newMovDelayTracker("")
+	for i := 1; i <= movMaxReportStops+5; i++ {
+		sched := now.Add(-time.Duration(i) * time.Second).Unix()
+		trMany.byKey[[3]int64{53, int64(i), sched}] = movDelayObs{
+			LineID:     53,
+			LineCode:   "C-10",
+			StopID:     i,
+			SchedUnix:  sched,
+			ObservedAt: now.Add(-5 * time.Minute).Unix(),
+			EtaSec:     60,
+			DelaySec:   120,
+			Source:     "moventis_sched",
+		}
+	}
+	repMany := trMany.reportWithStatic(24, now, nil)
+	if len(repMany.Arr("byStop")) != movMaxReportStops {
+		t.Fatalf("expected byStop truncated to %d, got %d", movMaxReportStops, len(repMany.Arr("byStop")))
+	}
+}
+
+func TestMovDelayLineStats24h(t *testing.T) {
+	now := time.Date(2026, 11, 25, 14, 0, 0, 0, madrid)
+
+	// Nil receiver and empty lineCode guards.
+	var nilTr *movDelayTracker
+	if got := nilTr.lineStats24h("C-10", now); got != nil {
+		t.Fatalf("nil tracker lineStats24h = %v, want nil", got)
+	}
+	tr := newMovDelayTracker("")
+	if got := tr.lineStats24h("", now); got != nil {
+		t.Fatalf("empty lineCode lineStats24h = %v, want nil", got)
+	}
+	if got := tr.lineStats24h("C-10", now); got != nil {
+		t.Fatalf("empty window lineStats24h = %v, want nil", got)
+	}
+
+	// Populate: 1 early (-120s), 1 on-time (60s), 1 late (300s), 1 out-of-24h-window, 1 other line.
+	tr.byKey[[3]int64{53, 1, 1}] = movDelayObs{LineID: 53, LineCode: "C-10", StopID: 1, SchedUnix: 1, ObservedAt: now.Add(-1 * time.Hour).Unix(), DelaySec: -120}
+	tr.byKey[[3]int64{53, 1, 2}] = movDelayObs{LineID: 53, LineCode: "C-10", StopID: 1, SchedUnix: 2, ObservedAt: now.Add(-2 * time.Hour).Unix(), DelaySec: 60}
+	tr.byKey[[3]int64{53, 1, 3}] = movDelayObs{LineID: 53, LineCode: "C-10", StopID: 1, SchedUnix: 3, ObservedAt: now.Add(-3 * time.Hour).Unix(), DelaySec: 300}
+	tr.byKey[[3]int64{53, 1, 4}] = movDelayObs{LineID: 53, LineCode: "C-10", StopID: 1, SchedUnix: 4, ObservedAt: now.Add(-25 * time.Hour).Unix(), DelaySec: 600}
+	tr.byKey[[3]int64{57, 1, 5}] = movDelayObs{LineID: 57, LineCode: "C-20", StopID: 1, SchedUnix: 5, ObservedAt: now.Add(-1 * time.Hour).Unix(), DelaySec: 600}
+
+	// Case-insensitive match for "c-10".
+	got := tr.lineStats24h("c-10", now)
+	if got == nil {
+		t.Fatalf("expected non-nil lineStats24h for c-10")
+	}
+	if got.Num("totalVisits") != 3 || got.Num("totalSamples") != 3 {
+		t.Fatalf("totalVisits/totalSamples = %v/%v, want 3/3", got.Num("totalVisits"), got.Num("totalSamples"))
+	}
+	// Delays in minutes: -2, +1, +5 -> avg = 4/3 = 1.3 min; each bucket = 33.3%.
+	if got.Num("avgDelayMins") != 1.3 || got.Num("earlyPct") != 33.3 || got.Num("onTimePct") != 33.3 || got.Num("latePct") != 33.3 {
+		t.Fatalf("unexpected lineStats24h: %s", toJSON(got))
+	}
+}
+
+func TestMovDelayPersistenceMalformedLoadAndSaveRetryFailure(t *testing.T) {
+	// Empty dir load/save are safe no-ops.
+	emptyDirTr := newMovDelayTracker("")
+	emptyDirTr.dirty = true
+	emptyDirTr.save(true)
+
+	// Malformed JSON on disk is ignored gracefully by load().
+	badDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badDir, "delays.json"), []byte(`{not-valid-json`), 0o644); err != nil {
+		t.Fatalf("write malformed delays.json: %v", err)
+	}
+	loaded := newMovDelayTracker(badDir)
+	if len(loaded.byKey) != 0 {
+		t.Fatalf("expected 0 entries after malformed JSON load, got %d", len(loaded.byKey))
+	}
+
+	// save(true) failure triggers writeJSONAtomicWithRetry rollback, resetting dirty=true and lastSave=zero.
+	failDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(failDir, "delays.json"), 0o755); err != nil {
+		t.Fatalf("mkdir delays.json blocker: %v", err)
+	}
+	trFail := &movDelayTracker{
+		dir: failDir,
+		byKey: map[[3]int64]movDelayObs{
+			{53, 7340, 1000}: {LineID: 53, LineCode: "C-10", StopID: 7340, SchedUnix: 1000, ObservedAt: time.Now().Unix(), DelaySec: 60},
+		},
+		dirty:    true,
+		lastSave: time.Now(),
+	}
+	trFail.save(true)
+	if !trFail.dirty {
+		t.Fatalf("expected dirty=true after save failure rollback")
+	}
+	if !trFail.lastSave.IsZero() {
+		t.Fatalf("expected lastSave to be reset to zero after save failure rollback, got %v", trFail.lastSave)
+	}
+
+	// matchMovSched empty and invalid HH:MM entries.
+	now := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+	if _, ok := matchMovSched(nil, now, movDelayMaxEarly, movDelayMaxLate); ok {
+		t.Fatalf("expected false for empty sched")
+	}
+	if _, ok := matchMovSched([]string{"not-a-time"}, now, movDelayMaxEarly, movDelayMaxLate); ok {
+		t.Fatalf("expected false for invalid HH:MM sched")
 	}
 }
