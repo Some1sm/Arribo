@@ -11,6 +11,7 @@ const STATIC_SHELL_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   `/css/base.css?v=${VERSION}`,
+  `/css/index.css?v=${VERSION}`,
   ...[
     'shared/formatters',
     'shared/fetchCache',

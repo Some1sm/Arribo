@@ -246,7 +246,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 // ── 4. Accessible map resize controls (WCAG 2.2 SC 2.1.1, 2.4.7, 2.5.7, 4.1.2) ─
 {
   const indexHtml = read('public/index.html');
-  const baseCss = fl.bundleCss('public/css/base.css');
+  const baseCss = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
   const controlsStart = indexHtml.indexOf('<div class="map-resize-controls">');
   assert.ok(controlsStart > 0, 'index.html wraps #map-resize-bar in .map-resize-controls');
@@ -660,7 +660,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 // ── 6. Explore Map hidden overlays inert, visibility, and Escape focus (WCAG 2.2 SC 2.4.3 / 2.4.7 / 1.3.2) ─
 {
-  const baseCss = fl.bundleCss('public/css/base.css');
+  const baseCss = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
   // Static CSS checks inside the desktop landing @media (min-width: 960px) block
   const legendDefaultMatch = /body\.is-landing-view\s+\.network-map-legend\s*\{([^}]*)\}/.exec(baseCss);
@@ -908,7 +908,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 // ── 12. Desktop static fleet badge vs accessible mobile fleet pill button ─
 {
   const indexHtml = read('public/index.html');
-  const baseCss = fl.bundleCss('public/css/base.css');
+  const baseCss = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
   // 1) Static HTML structure
   const pillMatch = /<button\b([^>]*\bid="network-map-fleet-pill"[^>]*)>([\s\S]*?)<\/button>/i.exec(indexHtml);
@@ -1098,7 +1098,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 // ── 7. Landing filter dock overflow clipping & toggle/Escape focus ─────
 {
-  const css = fl.bundleCss('public/css/base.css');
+  const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
   assert.ok(
     /\.landing-op-row\s+\.pill\.is-clipped\s*\{[^}]*visibility:\s*hidden/i.test(css),

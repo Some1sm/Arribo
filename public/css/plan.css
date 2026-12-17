@@ -1,8 +1,12 @@
 /* ===================================================================
    Arribo! journey planner (plan.html) stylesheet entrypoint — @import-only,
-   cascade order is the contract. Slices live under plan/. Scripts bundle them
-   with scripts/lib/css_bundle.js; the browser imports them natively in dev.
+   cascade order is the contract. Slices live under screens/ and plan/. Scripts
+   bundle them with scripts/lib/css_bundle.js; the browser imports them in dev.
    =================================================================== */
 
-@import './plan/layout.css';
-@import './plan/advanced.css';
+@import './screens/planner.css?v=9.4.230';
+@import './screens/planner-results.css?v=9.4.230';
+@import './plan/layout.css?v=9.4.230';
+@import './plan/advanced.css?v=9.4.230';
+@import './plan/advanced-controls.css?v=9.4.230';
+@import './screens/planner-semantic.css?v=9.4.230';

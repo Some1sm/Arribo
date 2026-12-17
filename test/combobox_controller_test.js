@@ -424,7 +424,7 @@ function loadUtils() {
   const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
   const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
   const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
-  const baseCss = fl.bundleCss('public/css/base.css');
+  const baseCss = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
   for (const [id, controls] of [
     ['page-planner-origin', 'page-planner-origin-dropdown'],

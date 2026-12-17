@@ -1,39 +1,28 @@
 /* ===================================================================
    Arribo! base stylesheet entrypoint — @import-only, cascade order is the contract.
-   Slices live under core/, components/ and screens/. Scripts (bundleCss in
-   scripts/lib/css_bundle.js) inline them in this exact order; the browser does
-   the same natively in development. Never reorder or edit an import by hand
-   without keeping the bundle equivalent.
+   Shared core/ and cross-page components/ slices only (zero screens/* imports).
+   Scripts (bundleCss in scripts/lib/css_bundle.js) inline them in this exact order;
+   the browser does the same natively in development.
    =================================================================== */
 
-@import './core/tokens.css';
-@import './core/reset.css';
-@import './components/header.css';
-@import './components/line-selector.css';
-@import './components/target-eta.css';
-@import './components/departures.css';
-@import './components/telemetry.css';
-@import './screens/line-workspace.css';
-@import './components/modals.css';
-@import './components/map-popups.css';
-@import './components/footer.css';
-@import './screens/responsive.css';
-@import './components/disruptions.css';
-@import './screens/command-strip.css';
-@import './components/network-map.css';
-@import './components/favorites.css';
-@import './screens/planner.css';
-@import './components/heatmap.css';
-@import './components/alarm.css';
-@import './components/itinerary.css';
-@import './components/buttons.css';
-@import './components/schematic.css';
-@import './screens/data-page.css';
-@import './components/telemetry-components.css';
-@import './components/design-system.css';
-@import './screens/schedule-viewer.css';
-@import './core/motion.css';
-@import './components/native-cards.css';
-@import './screens/landing-desktop.css';
-@import './screens/landing-mobile.css';
-@import './core/utilities.css';
+@import './core/tokens.css?v=9.4.230';
+@import './core/reset.css?v=9.4.230';
+@import './components/header.css?v=9.4.230';
+@import './components/header-settings.css?v=9.4.230';
+@import './components/modals.css?v=9.4.230';
+@import './components/modals-stop.css?v=9.4.230';
+@import './components/map-popups.css?v=9.4.230';
+@import './components/map-markers.css?v=9.4.230';
+@import './components/footer.css?v=9.4.230';
+@import './components/header-responsive.css?v=9.4.230';
+@import './components/disruptions.css?v=9.4.230';
+@import './components/itinerary.css?v=9.4.230';
+@import './components/buttons.css?v=9.4.230';
+@import './components/notices.css?v=9.4.230';
+@import './components/page-shell.css?v=9.4.230';
+@import './components/telemetry-components.css?v=9.4.230';
+@import './components/design-system.css?v=9.4.230';
+@import './core/motion.css?v=9.4.230';
+@import './components/native-cards.css?v=9.4.230';
+@import './components/shell-helpers.css?v=9.4.230';
+@import './core/utilities.css?v=9.4.230';

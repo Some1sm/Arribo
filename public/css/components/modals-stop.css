@@ -1,0 +1,134 @@
+/* Stop Inspection Modal */
+.stop-modal-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.stop-modal-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.stop-modal-close-btn {
+  position: static;
+  width: 32px;
+  height: 32px;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.btn-stop-nav {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-xs);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.btn-stop-nav:hover:not(:disabled) {
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.btn-stop-nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.stop-nav-seq-badge {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+/* Modal Set Target Stop Button */
+.btn-set-favorite-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--bg-surface-elevated);
+  border: 1.5px solid var(--c10-primary);
+  color: var(--c10-primary-light);
+  padding: 0.55rem 1.1rem;
+  border-radius: var(--radius-xs);
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.btn-set-favorite-target:hover {
+  background: var(--action);
+  color: var(--on-action);
+  border-color: var(--c10-primary);
+  box-shadow: 0 4px 14px var(--c10-primary-glow);
+  transform: translateY(-1px);
+}
+
+.btn-set-favorite-target:active {
+  transform: translateY(0);
+}
+
+/* Modal Toggle Favorite Stop Button in Actions Footer */
+.btn-toggle-favorite-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: var(--bg-surface-elevated);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--text-secondary);
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-xs);
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.btn-toggle-favorite-action:hover {
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.btn-toggle-favorite-action:active {
+  transform: translateY(0);
+}
+
+.btn-toggle-favorite-action.is-favorite {
+  background: var(--status-estimated-tint);
+  border-color: var(--status-estimated);
+  color: var(--status-estimated);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-toggle-favorite-action.is-favorite .fav-action-icon {
+  animation: star-sparkle 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.modal-hub-toggle:focus-visible,
+.modal-hub-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
