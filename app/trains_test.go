@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -180,4 +181,117 @@ func TestTrainStaleAfter(t *testing.T) {
 	if trainStaleAfter("fgc") != 300 || trainStaleAfter("renfe_rodalies") != 180 || trainStaleAfter("other") != trainStaleSec {
 		t.Errorf("bounds: fgc %v renfe %v other %v", trainStaleAfter("fgc"), trainStaleAfter("renfe_rodalies"), trainStaleAfter("other"))
 	}
+}
+
+func TestPlaceVehicleOnProfile(t *testing.T) {
+	prof := &rtLineProfile{
+		Code: "L1",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Stops: []rtLineStop{
+					{ID: "A0", Name: "Alpha", Lat: 41.0, Lon: 2.0},
+					{ID: "B0", Name: "Beta", Lat: 41.1, Lon: 2.1},
+					{ID: "SHARED", Name: "Shared Dir0", Lat: 41.2, Lon: 2.2},
+				},
+			},
+			{
+				DirectionID: 1,
+				Stops: []rtLineStop{
+					{ID: "X1", Name: "Xray", Lat: 42.0, Lon: 3.0},
+					{ID: "SHARED", Name: "Shared Dir1", Lat: 42.1, Lon: 3.1},
+					{ID: "Z1", Name: "Zulu", Lat: 42.2, Lon: 3.2},
+				},
+			},
+		},
+	}
+	byID := func(id string) func(rtLineStop) bool {
+		return func(st rtLineStop) bool { return st.ID == id }
+	}
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+	t.Run("nil profile or matcher", func(t *testing.T) {
+		if _, ok := placeVehicleOnProfile(nil, 0, byID("A0"), 30, 90); ok {
+			t.Error("expected ok=false for nil profile")
+		}
+		if _, ok := placeVehicleOnProfile(prof, 0, nil, 30, 90); ok {
+			t.Error("expected ok=false for nil matcher")
+		}
+	})
+
+	t.Run("unmatched stop and no rescan when wantDir < 0", func(t *testing.T) {
+		if _, ok := placeVehicleOnProfile(prof, 0, byID("MISSING"), 30, 90); ok {
+			t.Error("expected ok=false for unmatched stop with wantDir=0")
+		}
+		calls := 0
+		_, ok := placeVehicleOnProfile(prof, -1, func(st rtLineStop) bool {
+			calls++
+			return false
+		}, 30, 90)
+		if ok {
+			t.Error("expected ok=false for unmatched stop with wantDir=-1")
+		}
+		totalStops := len(prof.Directions[0].Stops) + len(prof.Directions[1].Stops)
+		if calls != totalStops {
+			t.Errorf("wantDir=-1 scanned %d stops, want %d (single pass)", calls, totalStops)
+		}
+	})
+
+	t.Run("STOPPED_AT when etaSec <= 15", func(t *testing.T) {
+		for _, eta := range []float64{-10, 0, 15} {
+			p, ok := placeVehicleOnProfile(prof, 0, byID("B0"), eta, 90)
+			if !ok {
+				t.Fatalf("eta=%v: expected ok=true", eta)
+			}
+			if p.Status != "STOPPED_AT" || p.DirectionID != 0 || p.Stop.ID != "B0" || !near(p.Lat, 41.1) || !near(p.Lon, 2.1) {
+				t.Errorf("eta=%v: unexpected placement %+v", eta, p)
+			}
+		}
+	})
+
+	t.Run("STOPPED_AT when stopIdx == 0 even if etaSec > 15", func(t *testing.T) {
+		p, ok := placeVehicleOnProfile(prof, 0, byID("A0"), 60, 90)
+		if !ok {
+			t.Fatal("expected ok=true")
+		}
+		if p.Status != "STOPPED_AT" || p.Stop.ID != "A0" || !near(p.Lat, 41.0) || !near(p.Lon, 2.0) {
+			t.Errorf("unexpected placement at first stop: %+v", p)
+		}
+	})
+
+	t.Run("IN_TRANSIT_TO midpoint and clamp bounds", func(t *testing.T) {
+		// Midpoint: 1 - 45/90 = 0.5 between A0 (41.0, 2.0) and B0 (41.1, 2.1)
+		p, ok := placeVehicleOnProfile(prof, 0, byID("B0"), 45, 90)
+		if !ok || p.Status != "IN_TRANSIT_TO" || !near(p.Lat, 41.05) || !near(p.Lon, 2.05) {
+			t.Errorf("midpoint: ok=%v p=%+v", ok, p)
+		}
+		// Lower clamp: 1 - 200/90 < 0.05 -> 0.05
+		p, ok = placeVehicleOnProfile(prof, 0, byID("B0"), 200, 90)
+		if !ok || p.Status != "IN_TRANSIT_TO" || !near(p.Lat, 41.0+0.1*0.05) || !near(p.Lon, 2.0+0.1*0.05) {
+			t.Errorf("lower clamp: ok=%v p=%+v", ok, p)
+		}
+		// Upper clamp: 1 - 20/600 = 0.9667 > 0.95 -> 0.95
+		p, ok = placeVehicleOnProfile(prof, 0, byID("B0"), 20, 600)
+		if !ok || p.Status != "IN_TRANSIT_TO" || !near(p.Lat, 41.0+0.1*0.95) || !near(p.Lon, 2.0+0.1*0.95) {
+			t.Errorf("upper clamp: ok=%v p=%+v", ok, p)
+		}
+	})
+
+	t.Run("Pass 1 preferred direction vs Pass 2 fallback", func(t *testing.T) {
+		// Preferred direction 1 picks Shared Dir1 over Dir0.
+		p, ok := placeVehicleOnProfile(prof, 1, byID("SHARED"), 10, 90)
+		if !ok || p.DirectionID != 1 || p.Stop.Name != "Shared Dir1" {
+			t.Errorf("pass 1 preferred dir: ok=%v p=%+v", ok, p)
+		}
+		// Z1 is only in direction 1; asking for wantDir=0 falls back to direction 1.
+		p, ok = placeVehicleOnProfile(prof, 0, byID("Z1"), 45, 90)
+		if !ok || p.DirectionID != 1 || p.Stop.ID != "Z1" || p.Status != "IN_TRANSIT_TO" || !near(p.Lat, 42.15) || !near(p.Lon, 3.15) {
+			t.Errorf("pass 2 fallback: ok=%v p=%+v", ok, p)
+		}
+		// wantDir < 0 finds Z1 directly in direction 1.
+		p, ok = placeVehicleOnProfile(prof, -1, byID("Z1"), 10, 75)
+		if !ok || p.DirectionID != 1 || p.Stop.ID != "Z1" || p.Status != "STOPPED_AT" {
+			t.Errorf("wantDir < 0: ok=%v p=%+v", ok, p)
+		}
+	})
 }

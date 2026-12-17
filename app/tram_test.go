@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -139,5 +140,127 @@ func TestTramVehiclesFromFeed(t *testing.T) {
 	}
 	if !v.HasDelayFromTripUpdate || v.DelaySec == nil || *v.DelaySec != 60 {
 		t.Errorf("expected delay 60s on tram, got %+v", v.DelaySec)
+	}
+}
+
+func TestTramVehiclesFromFeedPlacementBranches(t *testing.T) {
+	now := time.Unix(1795554000, 0)
+	rtCatalog.Store(tramTbxAgencyID, &rtCatalogOp{
+		AgencyID: tramTbxAgencyID,
+		Mode:     "tram",
+		Lines:    []rtRoute{{Code: "T1", Name: "Francesc Macià - Bon Viatge", Color: "#009640", RouteIDs: []string{"1"}}},
+		Profiles: map[string]*rtLineProfile{
+			"T1": {
+				Code: "T1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "S1", Name: "Francesc Macià", Lat: 41.392, Lon: 2.144},
+							{ID: "S2", Name: "L'Illa", Lat: 41.389, Lon: 2.135},
+						},
+					},
+					{
+						DirectionID: 1,
+						Stops: []rtLineStop{
+							{ID: "R1", Name: "Bon Viatge", Lat: 41.370, Lon: 2.050},
+							{ID: "R2", Name: "Fontsanta", Lat: 41.374, Lon: 2.060},
+						},
+					},
+				},
+			},
+		},
+	})
+	t.Cleanup(func() { rtCatalog.Delete(tramTbxAgencyID) })
+
+	// Cached timetable lookups avoid opening SQLite while exercising wantDir >= 0
+	// (TR_FB requests direction 0, forcing Pass 2 fallback to direction 1) and
+	// wantDir == -1 (other trips).
+	tt := &rtTimetable{
+		names: map[string]string{
+			"L\x00TR_STOP_ETA":   "T1",
+			"D\x00TR_STOP_ETA":   "",
+			"L\x00TR_STOP_FIRST": "T1",
+			"D\x00TR_STOP_FIRST": "",
+			"L\x00TR_CLAMP":      "T1",
+			"D\x00TR_CLAMP":      "",
+			"L\x00TR_FB":         "T1",
+			"D\x00TR_FB":         "0",
+			"L\x00TR_UNMATCHED":  "T1",
+			"D\x00TR_UNMATCHED":  "",
+		},
+	}
+
+	at := func(sec int64) *int64 {
+		v := now.Unix() + sec
+		return &v
+	}
+	fm := &FeedMessage{
+		Header: FeedHeader{Timestamp: uint64(now.Unix())},
+		Entities: []Entity{
+			{
+				ID: "e_stop_eta",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "TR_STOP_ETA", RouteID: "1"},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: at(15)}}},
+				},
+			},
+			{
+				ID: "e_stop_first",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "TR_STOP_FIRST", RouteID: "1"},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S1", Arrival: &StopTimeEvent{Time: at(50)}}},
+				},
+			},
+			{
+				ID: "e_clamp",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "TR_CLAMP", RouteID: "1"},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: at(150)}}},
+				},
+			},
+			{
+				ID: "e_fb",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "TR_FB", RouteID: "1"},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "R2", Arrival: &StopTimeEvent{Time: at(37)}}},
+				},
+			},
+			{
+				ID: "e_unmatched",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "TR_UNMATCHED", RouteID: "1"},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "NO_SUCH_STOP", Arrival: &StopTimeEvent{Time: at(30)}}},
+				},
+			},
+		},
+	}
+
+	vs := tramVehiclesFromFeed(context.Background(), tramTbxAgencyID, tt, fm, nil, nil, now)
+	byTrip := map[string]rtVehicle{}
+	for _, v := range vs {
+		byTrip[v.TripID] = v
+	}
+	if len(byTrip) != 4 {
+		t.Fatalf("expected 4 placed trams (unmatched skipped), got %d: %+v", len(byTrip), byTrip)
+	}
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
+	if v := byTrip["TR_STOP_ETA"]; v.CurrentStatus != "STOPPED_AT" || !near(v.Lat, 41.389) || !near(v.Lon, 2.135) {
+		t.Errorf("TR_STOP_ETA: unexpected %+v", v)
+	}
+	if v := byTrip["TR_STOP_FIRST"]; v.CurrentStatus != "STOPPED_AT" || !near(v.Lat, 41.392) || !near(v.Lon, 2.144) {
+		t.Errorf("TR_STOP_FIRST: unexpected %+v", v)
+	}
+	wantClampLat := 41.392 + (41.389-41.392)*0.05
+	wantClampLon := 2.144 + (2.135-2.144)*0.05
+	if v := byTrip["TR_CLAMP"]; v.CurrentStatus != "IN_TRANSIT_TO" || !near(v.Lat, wantClampLat) || !near(v.Lon, wantClampLon) {
+		t.Errorf("TR_CLAMP: got (%v,%v) %s, want (%v,%v) IN_TRANSIT_TO", v.Lat, v.Lon, v.CurrentStatus, wantClampLat, wantClampLon)
+	}
+	wantFbFrac := 1.0 - 37.0/75.0
+	wantFbLat := 41.370 + (41.374-41.370)*wantFbFrac
+	wantFbLon := 2.050 + (2.060-2.050)*wantFbFrac
+	if v := byTrip["TR_FB"]; v.DirectionID != 1 || v.CurrentStatus != "IN_TRANSIT_TO" || v.StopID != "R2" || !near(v.Lat, wantFbLat) || !near(v.Lon, wantFbLon) {
+		t.Errorf("TR_FB: unexpected %+v", v)
 	}
 }

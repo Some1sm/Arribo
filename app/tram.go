@@ -320,59 +320,12 @@ func tramVehiclesFromFeed(ctx context.Context, agencyID string, tt *rtTimetable,
 			continue
 		}
 
-		var dirObj *rtLineDirection
-		stopIdx := -1
-		for i := range prof.Directions {
-			d := &prof.Directions[i]
-			if wantDir >= 0 && d.DirectionID != wantDir {
-				continue
-			}
-			for j, st := range d.Stops {
-				if st.ID == bestStopID {
-					dirObj = d
-					stopIdx = j
-					break
-				}
-			}
-			if stopIdx >= 0 {
-				break
-			}
-		}
-		if stopIdx < 0 {
-			for i := range prof.Directions {
-				d := &prof.Directions[i]
-				for j, st := range d.Stops {
-					if st.ID == bestStopID {
-						dirObj = d
-						stopIdx = j
-						break
-					}
-				}
-				if stopIdx >= 0 {
-					break
-				}
-			}
-		}
-		if dirObj == nil || stopIdx < 0 {
+		// Typical Barcelona TRAM inter-station run time is ~75 s.
+		p, ok := placeVehicleOnProfile(prof, wantDir, func(st rtLineStop) bool {
+			return st.ID == bestStopID
+		}, bestEta, 75.0)
+		if !ok {
 			continue
-		}
-
-		nextSt := dirObj.Stops[stopIdx]
-		lat, lon := nextSt.Lat, nextSt.Lon
-		status := "STOPPED_AT"
-		if bestEta > 15 && stopIdx > 0 {
-			prevSt := dirObj.Stops[stopIdx-1]
-			// Typical Barcelona TRAM inter-station run time is ~75 s.
-			frac := 1.0 - bestEta/75.0
-			if frac < 0.05 {
-				frac = 0.05
-			}
-			if frac > 0.95 {
-				frac = 0.95
-			}
-			lat = prevSt.Lat + (nextSt.Lat-prevSt.Lat)*frac
-			lon = prevSt.Lon + (nextSt.Lon-prevSt.Lon)*frac
-			status = "IN_TRANSIT_TO"
 		}
 
 		vehID := tu.Trip.TripID
@@ -393,12 +346,12 @@ func tramVehiclesFromFeed(ctx context.Context, agencyID string, tt *rtTimetable,
 			TripID:        tu.Trip.TripID,
 			RouteID:       tu.Trip.RouteID,
 			LineCode:      lineCode,
-			DirectionID:   dirObj.DirectionID,
-			StopID:        nextSt.ID,
-			StopName:      nextSt.Name,
-			CurrentStatus: status,
-			Lat:           lat,
-			Lon:           lon,
+			DirectionID:   p.DirectionID,
+			StopID:        p.Stop.ID,
+			StopName:      p.Stop.Name,
+			CurrentStatus: p.Status,
+			Lat:           p.Lat,
+			Lon:           p.Lon,
 			ObservedAt:    obsUnix,
 		}
 		if d, hasD := delays[tu.Trip.TripID]; hasD {
