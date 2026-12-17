@@ -533,9 +533,9 @@
     section.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     grid.innerHTML = `
-      <div style="grid-column: 1 / -1; padding: 2rem; text-align: center; color: var(--text-muted);">
-        <span class="loading-spinner-inline" style="width:16px;height:16px;margin-bottom:0.5rem;"></span>
-        <div>${this.esc(global.TransitUtils.t('stopFeat.loadingNearby', null, 'Cercant parades properes i horaris en directe...'))}</div>
+      <div class="u-grid-span-full u-state-box">
+        <span class="loading-spinner-inline loading-spinner-inline--md"></span>
+        <div>${this.esc(window.TransitUtils.t('stopFeat.loadingNearby', null, 'Cercant parades properes i horaris en directe...'))}</div>
       </div>
     `;
 
@@ -546,10 +546,10 @@
 
       if (stops.length === 0) {
         grid.innerHTML = `
-          <div style="grid-column: 1 / -1; padding: 2rem; text-align: center; color: var(--text-muted); background:var(--bg-surface-elevated); border-radius:var(--radius-sm);">
-            <div style="font-size:1.6rem; margin-bottom:0.4rem;">🚏</div>
-            <div style="font-weight:700; color:var(--text-primary); margin-bottom:0.25rem;">${this.esc(global.TransitUtils.t('stopFeat.noneNearbyTitle', { r: fmtRadius(rad) }, `Cap parada dins de ${fmtRadius(rad)}`))}</div>
-            <div style="font-size:0.82rem;">${this.esc(global.TransitUtils.t('stopFeat.noneNearbyHint', null, 'Amplia el radi o tria un altre punt al mapa per consultar les parades.'))}</div>
+          <div class="nearby-empty-card">
+            <div class="nearby-empty-icon">🚏</div>
+            <div class="nearby-empty-title">${this.esc(window.TransitUtils.t('stopFeat.noneNearbyTitle', { r: fmtRadius(rad) }, `Cap parada dins de ${fmtRadius(rad)}`))}</div>
+            <div class="nearby-empty-hint">${this.esc(window.TransitUtils.t('stopFeat.noneNearbyHint', null, 'Amplia el radi o tria un altre punt al mapa per consultar les parades.'))}</div>
           </div>
         `;
         return;
@@ -593,7 +593,7 @@
               const lid = l.id || l.code || String(l);
               return `<button type="button" class="line-badge-sm nearby-line-jump" data-nearby-line-id="${this.esc(lid)}" style="background:${this.esc(bg)}; color:${this.esc(fg)};">${this.esc(l.code || l.id || l)}</button>`;
             }).join('')
-          : '<span class="line-badge-sm" style="background:var(--action); color:var(--on-action);">Bus</span>';
+          : '<span class="line-badge-sm line-badge-sm--default">Bus</span>';
 
         const arrivalsHtml = (s.departures && s.departures.length > 0)
           ? s.departures.map(d => {
@@ -605,12 +605,12 @@
 
               return `
                 <div class="landing-fav-arrival-pill">
-                  <span><strong>${this.esc(lineCode)}</strong> ${this.esc(global.TransitUtils.t('stopFeat.towards', null, 'cap a'))} ${this.esc((d.destination || global.TransitUtils.t('common.destination', null, 'Destí')).replace(/^Cap a\s+/i, ''))}</span>
-                  <strong style="color:${minsAway !== null && minsAway <= 3 ? 'var(--accent-live)' : 'var(--text-primary)'};">${this.esc(minsText)}</strong>
+                  <span><strong>${this.esc(lineCode)}</strong> ${this.esc(window.TransitUtils.t('stopFeat.towards', null, 'cap a'))} ${this.esc((d.destination || window.TransitUtils.t('common.destination', null, 'Destí')).replace(/^Cap a\s+/i, ''))}</span>
+                  <strong class="${minsAway !== null && minsAway <= 3 ? 'u-text-live' : 'u-text-primary'}">${this.esc(minsText)}</strong>
                 </div>
               `;
             }).join('')
-          : `<div style="font-size:0.75rem; color:var(--text-muted);">${this.esc(global.TransitUtils.t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
+          : `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
 
         const agencyTag = s.agency ? `<span class="nearby-agency-tag">${this.esc(s.agency)}</span>` : '';
         const distLabel = s.distanceMeters >= 1000 ? `${(s.distanceMeters / 1000).toFixed(1)} km` : `${s.distanceMeters} m`;
@@ -632,7 +632,7 @@
     } catch (err) {
       if (err.name === 'AbortError') return;
       console.error('Nearby stops fetch error:', err);
-      grid.innerHTML = `<div style="color:var(--danger); padding:1rem; text-align:center;">${this.esc(global.TransitUtils.t('stopFeat.nearbyError', null, 'Error en carregar les parades properes.'))}</div>`;
+      grid.innerHTML = `<div class="nearby-error-msg">${this.esc(window.TransitUtils.t('stopFeat.nearbyError', null, 'Error en carregar les parades properes.'))}</div>`;
     }
   },
 

@@ -26,7 +26,7 @@
             <button type="button" class="${chipClass}" data-bus-trip="${this.esc(b.tripId || b.vehicleId)}">
               <span>${isGhost ? '⚡' : (isParked ? '🅿️' : '🚌')}</span>
               <span>${this.esc(label)}</span>
-              <span style="font-size:0.68rem; opacity:0.8;">(${this.esc(b.toStop || b.destination || window.TransitUtils.t('veh.chipOnLine'))})</span>
+              <span class="telemetry-chip-dest">(${this.esc(b.toStop || b.destination || window.TransitUtils.t('veh.chipOnLine'))})</span>
             </button>
           `;
         }).join('');
@@ -219,7 +219,7 @@
       );
 
       return `
-        <div class="corridor-step ${isPassed ? 'passed' : ''}" data-target-id="${this.esc(sId)}" style="cursor:pointer;" title="${this.esc(t('timeline.pinStop', { name: s.name }))}">
+        <div class="corridor-step ${isPassed ? 'passed' : ''}" data-target-id="${this.esc(sId)}" title="${this.esc(t('timeline.pinStop', { name: s.name }))}">
           <div class="${nodeClass}">
             <span>${this.esc(iconContent)}</span>
           </div>

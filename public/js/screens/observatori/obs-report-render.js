@@ -217,35 +217,36 @@
         ` : ''}
 
         <!-- KPI Stats Grid -->
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:0.85rem; margin-bottom:1.5rem;">
-          <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:1rem;">
-            <div style="font-size:0.75rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.kpiVisits'))}</div>
-            <div style="font-size:1.75rem; font-weight:700; color:var(--brand-primary); margin-top:0.25rem;">${(kpiSummary ? kpiSummary.totalVisits : (s.totalRecordedArrivals || 0)).toLocaleString(loc)}</div>
-            <div style="font-size:0.72rem; color:var(--text-muted);">${kpiSummary ? this.esc(this.t('dades.allKpiOps', { n: kpiSummary.activeOps, h: this.currentHours })) : `${this.esc(this.t('dades.kpiMonitoredLines', { n: s.monitoredLinesCount || 0 }))}${s.hoursAnalyzed ? this.esc(this.t('dades.kpiLastHours', { h: s.hoursAnalyzed })) : ''}${s.totalSamples ? this.esc(this.t('dades.kpiIndivSamples', { n: s.totalSamples.toLocaleString(loc) })) : ''}`}</div>
+        <div class="dades-kpi-grid">
+          <div class="dades-kpi-card">
+            <div class="dades-kpi-label">${this.esc(this.t('dades.kpiVisits'))}</div>
+            <div class="dades-kpi-value u-text-brand">${(kpiSummary ? kpiSummary.totalVisits : (s.totalRecordedArrivals || 0)).toLocaleString(loc)}</div>
+            <div class="dades-kpi-sub">${kpiSummary ? this.esc(this.t('dades.allKpiOps', { n: kpiSummary.activeOps, h: this.currentHours })) : `${this.esc(this.t('dades.kpiMonitoredLines', { n: s.monitoredLinesCount || 0 }))}${s.hoursAnalyzed ? this.esc(this.t('dades.kpiLastHours', { h: s.hoursAnalyzed })) : ''}${s.totalSamples ? this.esc(this.t('dades.kpiIndivSamples', { n: s.totalSamples.toLocaleString(loc) })) : ''}`}</div>
           </div>
 
-          <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:1rem;">
-            <div style="font-size:0.75rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.kpiPunctuality'))}</div>
+          <div class="dades-kpi-card">
+            <div class="dades-kpi-label">${this.esc(this.t('dades.kpiPunctuality'))}</div>
             ${(() => {
               const pVal = kpiSummary ? kpiSummary.measuredPunctPct : s.networkPunctualityPct;
-              return `<div style="font-size:1.75rem; font-weight:700; color:${pVal === null || pVal === undefined ? 'var(--text-muted)' : (pVal >= 85 ? 'var(--accent-live)' : 'var(--accent-warning)')}; margin-top:0.25rem;">${pVal === null || pVal === undefined ? '—' : `${Number(pVal).toLocaleString(loc)}%`}</div>
-            <div style="font-size:0.72rem; color:var(--text-muted);">${kpiSummary ? this.esc(this.t('dades.allKpiMeasuredSub', { n: kpiSummary.measuredOpsCount })) : (s.networkPunctualityPct === null || s.networkPunctualityPct === undefined ? this.esc(this.t('dades.kpiNoVisits')) : this.esc(this.t('dades.kpiPunctBreakdown', { onTime: Number(s.networkPunctualityPct).toLocaleString(loc), early: Number(s.earlyPct || 0).toLocaleString(loc), late: Number(s.latePct || 0).toLocaleString(loc) })))}</div>`;
+              const pToneCls = pVal === null || pVal === undefined ? 'u-text-muted' : (pVal >= 85 ? 'u-text-live' : 'u-text-warning');
+              return `<div class="dades-kpi-value ${pToneCls}">${pVal === null || pVal === undefined ? '—' : `${Number(pVal).toLocaleString(loc)}%`}</div>
+            <div class="dades-kpi-sub">${kpiSummary ? this.esc(this.t('dades.allKpiMeasuredSub', { n: kpiSummary.measuredOpsCount })) : (s.networkPunctualityPct === null || s.networkPunctualityPct === undefined ? this.esc(this.t('dades.kpiNoVisits')) : this.esc(this.t('dades.kpiPunctBreakdown', { onTime: Number(s.networkPunctualityPct).toLocaleString(loc), early: Number(s.earlyPct || 0).toLocaleString(loc), late: Number(s.latePct || 0).toLocaleString(loc) })))}</div>`;
             })()}
           </div>
 
-          <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:1rem;">
-            <div style="font-size:0.75rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t('dades.kpiAvgDelay'))}</div>
+          <div class="dades-kpi-card">
+            <div class="dades-kpi-label">${this.esc(this.t('dades.kpiAvgDelay'))}</div>
             ${(() => {
               const dVal = kpiSummary ? kpiSummary.measuredAvgDelay : s.networkAvgDelay;
-              return `<div style="font-size:1.75rem; font-weight:700; color:var(--accent-scheduled); margin-top:0.25rem;">${dVal === null || dVal === undefined ? '—' : `${Number(dVal) > 0 ? '+' : ''}${dVal} min`}</div>
-            <div style="font-size:0.72rem; color:var(--text-muted);">${kpiSummary ? this.esc(this.t('dades.allKpiMeasuredSub', { n: kpiSummary.measuredOpsCount })) : this.esc(this.t('dades.kpiAvgDelaySub'))}</div>`;
+              return `<div class="dades-kpi-value u-text-scheduled">${dVal === null || dVal === undefined ? '—' : `${Number(dVal) > 0 ? '+' : ''}${dVal} min`}</div>
+            <div class="dades-kpi-sub">${kpiSummary ? this.esc(this.t('dades.allKpiMeasuredSub', { n: kpiSummary.measuredOpsCount })) : this.esc(this.t('dades.kpiAvgDelaySub'))}</div>`;
             })()}
           </div>
 
-          <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; padding:1rem;">
-            <div style="font-size:0.75rem; color:var(--text-muted); text-transform:uppercase;">${this.esc(this.t(kpiSummary ? 'dades.allKpiCancelled' : 'dades.kpiMaxDelay'))}</div>
-            <div style="font-size:1.75rem; font-weight:700; color:var(--accent-danger); margin-top:0.25rem;">${kpiSummary ? kpiSummary.totalCancelled.toLocaleString(loc) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? '—' : `${Number(s.networkMaxDelay) > 0 ? '+' : ''}${s.networkMaxDelay} min`)}</div>
-            <div style="font-size:0.72rem; color:var(--text-muted);">${kpiSummary ? this.esc(this.t('dades.allKpiCancelledSub')) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? this.esc(this.t('dades.kpiMaxDelayEmpty')) : this.esc(this.t('dades.kpiMaxDelaySub')))}</div>
+          <div class="dades-kpi-card">
+            <div class="dades-kpi-label">${this.esc(this.t(kpiSummary ? 'dades.allKpiCancelled' : 'dades.kpiMaxDelay'))}</div>
+            <div class="dades-kpi-value u-text-danger">${kpiSummary ? kpiSummary.totalCancelled.toLocaleString(loc) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? '—' : `${Number(s.networkMaxDelay) > 0 ? '+' : ''}${s.networkMaxDelay} min`)}</div>
+            <div class="dades-kpi-sub">${kpiSummary ? this.esc(this.t('dades.allKpiCancelledSub')) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? this.esc(this.t('dades.kpiMaxDelayEmpty')) : this.esc(this.t('dades.kpiMaxDelaySub')))}</div>
           </div>
         </div>
 
@@ -257,8 +258,8 @@
           const sb = s.samplingBreakdown;
           if (!sb || !sb.totalSamples || !(sb.nonRealtimeSamples > 0)) return '';
           return `
-          <div style="background:rgba(56,189,248,0.06); border:1px solid rgba(56,189,248,0.22); border-radius:10px; padding:0.7rem 0.95rem; margin-bottom:1.25rem; font-size:0.76rem; color:var(--text-secondary); line-height:1.5;">
-            <strong style="color:var(--accent-scheduled);">${this.esc(this.t('dades.samplingTitle'))}</strong>
+          <div class="dades-sampling-notice">
+            <strong class="dades-sampling-title">${this.esc(this.t('dades.samplingTitle'))}</strong>
             ${this.t('dades.samplingText', {
               total: this.esc(sb.totalSamples.toLocaleString(loc)),
               nonRt: this.esc(sb.nonRealtimeSamples.toLocaleString(loc)),
@@ -282,7 +283,7 @@
           const hours = (Array.isArray(comp.byHour) ? comp.byHour : []).filter(h => h.comparedVisits >= 20);
           return `
           <div class="dades-contrast-panel">
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
+            <div class="dades-contrast-header">
               <strong class="dades-contrast-title">${this.esc(this.t('dades.contrastTitle'))}</strong>
               <span class="chip chip-plain ${chipTone(comp.agreementPct)}">
                 ${this.esc(this.t('dades.contrastAgree', { pct: pctStr(comp.agreementPct) }))}
@@ -297,13 +298,13 @@
                 bias: this.esc(signed(comp.biasMins))
               })}
             </div>
-            <div style="margin-top:0.35rem;">
+            <div class="dades-contrast-conf">
               <strong>${this.esc(this.t('dades.contrastTripConf', { pct: pctStr(comp.tripConfirmedPct) }))}</strong>
               ${this.esc(this.t('dades.contrastTripConfRest', { conf: num(comp.tripConfirmedVisits), checked: num(comp.tripCheckedVisits) }))}
             </div>
             ${lines.length ? this.renderScrollableTableWrapper({
               label: this.t('dades.contrastTitle'),
-              style: 'margin-top:0.6rem;',
+              className: 'observatori-table-wrapper dades-contrast-table-wrap',
               content: `
               <table class="observatori-table">
                 <caption class="sr-only">${this.esc(this.t('dades.contrastTitle'))}</caption>
@@ -323,7 +324,7 @@
                   <tr>
                     <td class="sticky-col"><span class="observatori-line-badge" style="background:${colour}; color:${this.chipInk(colour)};">${this.esc(l.lineCode)}</span></td>
                     <td>${num(l.comparedVisits)}</td>
-                    <td style="font-weight:700; color:${tone(l.agreementPct)};">${pctStr(l.agreementPct)}</td>
+                    <td class="u-fw-700" style="color:${tone(l.agreementPct)};">${pctStr(l.agreementPct)}</td>
                     <td>${signed(l.biasMins)}</td>
                     <td>${pctStr(l.tripConfirmedPct)}</td>
                   </tr>`;
@@ -332,11 +333,11 @@
               </table>`
             }) : ''}
             ${hours.length ? `
-            <div style="margin-top:0.6rem;">
-              <div style="font-weight:600; color:var(--text-primary); margin-bottom:0.3rem;">${this.esc(this.t('dades.contrastByHour'))}</div>
-              <div style="display:flex; flex-wrap:wrap; gap:0.35rem;">
+            <div class="dades-contrast-hours">
+              <div class="dades-contrast-hours-title">${this.esc(this.t('dades.contrastByHour'))}</div>
+              <div class="dades-contrast-hours-list">
                 ${hours.map(h => `
-                <span title="${this.esc(this.t('dades.contrastVisitsTip', { n: num(h.comparedVisits) }))}" style="font-family:var(--font-mono); font-size:0.72rem; padding:0.15rem 0.45rem; border-radius:6px; background:var(--bg-elevated); border:1px solid var(--border-subtle); color:${tone(h.agreementPct)};">
+                <span class="dades-contrast-hour-pill" title="${this.esc(this.t('dades.contrastVisitsTip', { n: num(h.comparedVisits) }))}" style="color:${tone(h.agreementPct)};">
                   ${this.esc(h.hour)}h ${pctStr(h.agreementPct)}
                 </span>`).join('')}
               </div>
@@ -382,7 +383,7 @@
           const maxHDelay = Math.max(2, ...serviceHours.map(h => Math.abs(Number(h.avgDelay) || 0)));
 
           return `
-          <div class="hourly-delays-section" style="margin-bottom:1.5rem;">
+          <div class="hourly-delays-section">
             ${(report.railOp || hourlyNetOp) ? `
               ${this.renderRailHourly(report.railOp || hourlyNetOp, true, hourlySelectHtml)}
             ` : `<div class="hourly-chart-header">
@@ -414,17 +415,17 @@
             `}
             <!-- Peak Hours Ranking & Critical Bottlenecks -->
             ${!isAllScope && peakHours.length > 0 ? `
-              <div style="font-size:0.85rem; font-weight:700; color:var(--text-secondary); margin-top:0.75rem;">
+              <div class="peak-hours-heading">
                 ${this.esc(this.t('dades.peakHoursHeading'))}
               </div>
-              <div class="peak-hours-grid" style="margin-top:0.5rem;">
+              <div class="peak-hours-grid peak-hours-grid-tight">
                 ${peakHours.slice(0, 3).map((ph, idx) => {
                   return `
                   <div class="peak-hour-card">
                     <div class="peak-hour-header">
                       <div class="peak-hour-time">
                         <span>${this.esc(ph.timeWindow)}</span>
-                        <span style="font-size:0.7rem; color:var(--brand-primary); font-weight:700;">#${idx + 1}</span>
+                        <span class="peak-hour-rank">#${idx + 1}</span>
                       </div>
                     </div>
 
@@ -493,14 +494,14 @@
         </div>
 
         <!-- Ranking: Operators Performance -->
-        <div class="observatori-table-container" style="margin-bottom:1.5rem;">
+        <div class="observatori-table-container">
           <div class="observatori-table-header-row">
             <h3 class="observatori-table-title">
-              <span style="display:flex; align-items:center; gap:0.4rem;">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</span>
+              <span class="observatori-table-title-inner">${this.esc(this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora')}</span>
             </h3>
             <span class="observatori-table-subtitle">${this.esc(this.t('dades.clickToSort'))}</span>
           </div>
-          ${agencies.length === 0 ? `<div style="color:var(--text-muted); font-size:0.85rem; padding:0.8rem; background:var(--bg-elevated); border-radius:8px;">${this.esc(this.t('dades.opCompEmpty'))}</div>` : `
+          ${agencies.length === 0 ? `<div class="observatori-empty-box">${this.esc(this.t('dades.opCompEmpty'))}</div>` : `
             ${this.renderTableScrollHint()}
             ${this.renderScrollableTableWrapper({
               label: this.t('dades.opCompTitle') || 'Comparativa per Empresa Operadora',
@@ -527,19 +528,19 @@
                   const opCellContent = `${this.esc(a.agency)} <span class="chip chip-plain ${tierChipCls} op-inline-chip" data-tier="${this.esc(tier)}">${this.esc(this.t(`tier.${tier}`))}</span>${netOps.length ? `<span class="dades-op-rule">${this.esc(this.t('dades.opRule', { n: a.onTimeMaxMins }))}</span>` : ''}<span class="dades-op-jump-arrow" aria-hidden="true">→</span>`;
                   return `
                   <tr class="dades-op-row-clickable" data-jump-scope="${this.esc(scopeTarget)}" title="${this.esc(jumpTitle)}">
-                    <td class="sticky-col" style="font-weight:700; color:var(--text-primary);">${this.renderCellButton({
+                    <td class="sticky-col">${this.renderCellButton({
                       content: opCellContent,
                       className: 'dades-op-jump-btn',
                       attrs: `data-jump-scope="${this.esc(scopeTarget)}"`,
                       title: jumpTitle,
                       ariaLabel: jumpTitle
                     })}</td>
-                    <td class="observatori-col-desktop" style="color:var(--text-muted); text-align:center;">${a.linesCount || 0}</td>
-                    <td class="observatori-col-desktop" style="color:var(--text-muted);">${(a.totalVisits || a.totalSamples || 0).toLocaleString(loc)}</td>
-                    <td style="font-weight:700; color:${this.delayColor(a.avgDelay, a.onTimeMaxMins ?? 3)}; white-space:nowrap;">${aAvg}</td>
-                    <td style="white-space:nowrap;">
-                      <span style="font-weight:700; color:${onTime === null ? 'var(--text-muted)' : (onTime >= 85 ? 'var(--accent-live)' : 'var(--accent-warning)')};">${onTime === null ? '—' : `${onTime.toLocaleString(loc)}%`}</span>
-                      <span style="font-size:0.7rem; color:var(--text-muted); margin-left:0.3rem;">${this.esc(this.t('dades.opOnTimeWord'))}${a.earlyPct ? this.esc(this.t('dades.opEarlyPart', { n: Number(a.earlyPct).toLocaleString(loc) })) : ''}${a.latePct ? this.esc(this.t('dades.opLatePart', { n: Number(a.latePct).toLocaleString(loc) })) : ''}</span>
+                    <td class="observatori-col-desktop observatori-cell-muted-center">${a.linesCount || 0}</td>
+                    <td class="observatori-col-desktop observatori-cell-muted">${(a.totalVisits || a.totalSamples || 0).toLocaleString(loc)}</td>
+                    <td class="observatori-cell-delay" style="color:${this.delayColor(a.avgDelay, a.onTimeMaxMins ?? 3)};">${aAvg}</td>
+                    <td class="u-nowrap">
+                      <span class="u-fw-700 ${onTime === null ? 'u-text-muted' : (onTime >= 85 ? 'u-text-live' : 'u-text-warning')}">${onTime === null ? '—' : `${onTime.toLocaleString(loc)}%`}</span>
+                      <span class="observatori-op-punct-meta">${this.esc(this.t('dades.opOnTimeWord'))}${a.earlyPct ? this.esc(this.t('dades.opEarlyPart', { n: Number(a.earlyPct).toLocaleString(loc) })) : ''}${a.latePct ? this.esc(this.t('dades.opLatePart', { n: Number(a.latePct).toLocaleString(loc) })) : ''}</span>
                     </td>
                   </tr>
                 `;}).join('')}

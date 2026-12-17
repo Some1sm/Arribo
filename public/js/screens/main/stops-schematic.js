@@ -139,7 +139,7 @@
           <div class="stops-dir-header" style="border-left-color:${this.esc(lineColor)};">
             <strong class="stops-dir-name">${this.esc(dirName)}</strong>
           </div>
-          <div style="text-align:center; padding:1.5rem; color:var(--text-muted); font-size:0.8rem;">${this.esc(window.TransitUtils.t('timeline.noStopsDir'))}</div>
+          <div class="schematic-empty-dir">${this.esc(window.TransitUtils.t('timeline.noStopsDir'))}</div>
         </div>
       `;
     }
@@ -296,7 +296,7 @@
     const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || '#ffffff';
     return `
       <div class="schematic-header-summary">
-        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <div class="schematic-header-title-group">
           <span class="schematic-line-tag" style="background:${this.esc(lineColor)}; color:${this.esc(lineInk)};">
             ${this.esc(lineData?.code || lineKey || t('timeline.lineFallback'))}
           </span>
@@ -613,7 +613,7 @@
           })}
 
           <!-- Direction Jump Navigator Bar for Schematic -->
-          <div class="stops-directions-nav" style="margin-bottom:0.85rem;">
+          <div class="stops-directions-nav stops-directions-nav--spaced">
             <span class="stops-nav-label">${this.esc(window.TransitUtils.t('timeline.goTo'))}</span>
             <div class="stops-nav-buttons">
               ${allDirs.map((d, idx) => {
@@ -672,7 +672,7 @@
     // Single direction fallback
     const stops = singleStops;
     if (!stops || stops.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:2rem; color:var(--text-muted);">${this.esc(window.TransitUtils.t('timeline.noStops'))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('timeline.noStops'))}</div>`;
       return;
     }
 

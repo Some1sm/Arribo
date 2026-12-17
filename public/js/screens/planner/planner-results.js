@@ -29,9 +29,9 @@
     this.setSecondaryOptionsVisibility(false);
     const calculatingMsg = this.t('plan.calculating');
     resultsContainer.innerHTML = `
-      <div style="text-align:center; padding:3rem 1rem;">
-        <div style="width:28px; height:28px; border:2px solid var(--border-subtle); border-top-color:var(--brand-primary); border-radius:50%; animation:spin 0.8s linear infinite; margin:0 auto;"></div>
-        <div style="margin-top:0.75rem; font-weight:600; color:var(--text-primary); font-size:0.9rem;">${this.esc(calculatingMsg)}</div>
+      <div class="planner-loading-state">
+        <div class="planner-loading-spinner"></div>
+        <div class="planner-loading-label">${this.esc(calculatingMsg)}</div>
       </div>
     `;
     window.TransitUtils?.announceStatus?.(calculatingMsg, 'polite');
@@ -228,11 +228,11 @@
     if (view.kind === 'not_found') {
       const errorReason = view.serverMessage || this.t('plan.notFoundFallback');
       resultsContainer.innerHTML = `
-        <div style="text-align:center; padding:2.5rem 1rem;">
-          <div style="width:36px; height:36px; border-radius:50%; background:rgba(239,68,68,0.12); color:#ef4444; display:flex; align-items:center; justify-content:center; margin:0 auto 0.75rem auto; font-size:1.1rem; font-weight:800;">!</div>
-          <div style="font-weight:700; color:var(--text-primary); font-size:1.05rem; margin-bottom:0.4rem;">${this.esc(this.t('plan.notFoundTitle'))}</div>
-          <div style="font-size:0.85rem; color:var(--text-secondary); max-width:340px; margin:0 auto 0.75rem auto; line-height:1.4;">${this.esc(errorReason)}</div>
-          <div style="font-size:0.78rem; color:var(--text-muted); line-height:1.4;">${this.esc(this.t('plan.notFoundHint'))}</div>
+        <div class="planner-state-card">
+          <div class="planner-state-badge planner-state-badge--danger">!</div>
+          <div class="planner-state-title">${this.esc(this.t('plan.notFoundTitle'))}</div>
+          <div class="planner-state-desc">${this.esc(errorReason)}</div>
+          <div class="planner-state-hint">${this.esc(this.t('plan.notFoundHint'))}</div>
         </div>
       `;
       return;
@@ -240,10 +240,10 @@
 
     if (view.kind === 'no_routes') {
       resultsContainer.innerHTML = `
-        <div style="text-align:center; padding:2.5rem 1rem; color:var(--text-secondary);">
-          <div style="width:36px; height:36px; border-radius:50%; background:rgba(148,163,184,0.12); color:var(--text-muted); display:flex; align-items:center; justify-content:center; margin:0 auto 0.75rem auto; font-size:1rem; font-weight:800;">?</div>
-          <div style="font-weight:700; color:var(--text-primary); font-size:1.05rem; margin-bottom:0.4rem;">${this.esc(this.t('plan.noRoutesTitle'))}</div>
-          <div style="font-size:0.85rem; max-width:340px; margin:0 auto; line-height:1.4;">${this.esc(view.serverMessage || this.t('plan.noRoutesFallback'))}</div>
+        <div class="planner-state-card planner-state-card--muted">
+          <div class="planner-state-badge planner-state-badge--muted">?</div>
+          <div class="planner-state-title">${this.esc(this.t('plan.noRoutesTitle'))}</div>
+          <div class="planner-state-desc--tight">${this.esc(view.serverMessage || this.t('plan.noRoutesFallback'))}</div>
         </div>
       `;
       return;
@@ -268,7 +268,7 @@
         <div class="planner-error-icon">!</div>
         <div class="planner-error-title planner-error-title--lg">${this.esc(errorTitle)}</div>
         <div class="planner-error-desc planner-error-desc--spaced">${this.esc(errorDesc)}</div>
-        <button type="button" class="btn-primary plan-retry-btn" style="display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; padding:0.45rem 1.1rem; cursor:pointer;">
+        <button type="button" class="btn-primary plan-retry-btn">
           <span>${this.esc(this.t('plan.retryConn'))}</span>
         </button>
       </div>
@@ -313,11 +313,11 @@
     const statusLabel = this.getResultsStatusLabel(offline);
 
     container.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:6px;">
-        <span style="font-size:0.82rem; color:var(--text-muted); font-weight:700;">
+      <div class="planner-results-header">
+        <span class="planner-results-count">
           ${this.esc(this.t(itineraries.length === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: itineraries.length }))}
         </span>
-        <span style="font-size:0.72rem; color:var(--text-muted); display:inline-flex; align-items:center; gap:4px;">
+        <span class="planner-results-status">
           <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
           <span data-planner-status-label>${this.esc(statusLabel)}</span>
         </span>
@@ -370,7 +370,7 @@
           <div class="planner-itinerary-card ${isActive ? 'plan-itinerary-active' : ''}" data-itinerary-index="${idx}">
             <button type="button" class="planner-itinerary-select-btn" data-itinerary-index="${idx}" aria-pressed="${isActive ? 'true' : 'false'}">
               <span class="planner-card-header">
-                <span class="planner-total-duration" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="planner-total-duration planner-total-duration--wrap">
                   <span>~${it.totalDurationMins} min</span>
                   ${waitBadge}
                 </span>
@@ -384,11 +384,11 @@
             <p>${this.esc(walkTimingLine)}</p>
             <div class="planner-legs-flow">
               ${it.walkToFirstStop && it.walkToFirstStop.distanceMeters > 15 ? `
-                <div style="display:flex; align-items:center; gap:8px; padding:4px 0 6px 0; color:var(--text-secondary); font-size:0.83rem; border-bottom:1px dashed var(--border-subtle); margin-bottom:6px;">
-                  <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">${this.esc(this.t('plan.walkBadge'))}</span>
+                <div class="planner-walk-row planner-walk-row--start">
+                  <span class="planner-walk-badge">${this.esc(this.t('plan.walkBadge'))}</span>
                   <div>
                     <span>${this.t('plan.walkFrom', { name: `<strong>${this.esc(originWalkName)}</strong>` })}</span>
-                    <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(this.t(it.walkToFirstStop.approximate ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkToFirstStop.walkingMinutes, dist: this.fmtMeters(it.walkToFirstStop.distanceMeters) }))}</span>
+                    <span class="planner-walk-meta">${this.esc(this.t(it.walkToFirstStop.approximate ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkToFirstStop.walkingMinutes, dist: this.fmtMeters(it.walkToFirstStop.distanceMeters) }))}</span>
                   </div>
                 </div>
               ` : ''}
@@ -399,19 +399,19 @@
                 const rideMin = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
                 return `
                   ${lIdx > 0 && it.transferWalk && it.transferWalk.distanceMeters > 15 ? `
-                    <div style="display:flex; align-items:center; gap:8px; padding:4px 0 6px 0; color:var(--text-muted); font-size:0.8rem; margin-bottom:4px;">
-                      <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">${this.esc(this.t('plan.transferBadge'))}</span>
+                    <div class="planner-transfer-walk">
+                      <span class="planner-walk-badge">${this.esc(this.t('plan.transferBadge'))}</span>
                       <span>${this.t(it.transferWalk.approximate ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', { stop: `<strong>${this.esc(leg.fromStop.name)}</strong>`, min: it.transferWalk.walkingMinutes, dist: this.esc(this.fmtMeters(it.transferWalk.distanceMeters)) })}</span>
                     </div>
                   ` : ''}
                   <div class="planner-leg-item">
                     <div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:3px;">
-                        <div style="display:flex; align-items:center; gap:6px;">
+                      <div class="planner-leg-header">
+                        <div class="planner-leg-title-group">
                           <span class="planner-leg-badge" style="background:${window.TransitUtils.safeCssColor(leg.lineColor)};">
                             ${this.esc(leg.lineCode)}
                           </span>
-                          <span style="font-size:0.85rem; font-weight:700; color:var(--text-primary);">
+                          <span class="planner-leg-dest">
                             ${destText ? this.esc(this.t('plan.towards', { dest: destText })) : ''}
                           </span>
                         </div>
@@ -421,10 +421,10 @@
                           </span>
                         ` : ''}
                       </div>
-                      <div style="font-size:0.82rem; color:var(--text-secondary); margin-top:3px;">
+                      <div class="planner-leg-stop planner-leg-stop--board">
                         ${this.t('plan.boardAt', { stop: `<strong>${this.esc(leg.fromStop.name)}</strong>` })}
                       </div>
-                      <div style="font-size:0.82rem; color:var(--text-secondary);">
+                      <div class="planner-leg-stop">
                         ${this.t(stopsN === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: `<strong>${this.esc(leg.toStop.name)}</strong>`, n: stopsN, min: rideMin })}
                       </div>
                     </div>
@@ -433,25 +433,25 @@
               }).join('')}
 
               ${it.walkFromLastStop && it.walkFromLastStop.distanceMeters > 15 ? `
-                <div style="display:flex; align-items:center; gap:8px; padding:6px 0 2px 0; color:var(--text-secondary); font-size:0.83rem; border-top:1px dashed var(--border-subtle); margin-top:6px;">
-                  <span style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">${this.esc(this.t('plan.walkBadge'))}</span>
+                <div class="planner-walk-row planner-walk-row--end">
+                  <span class="planner-walk-badge">${this.esc(this.t('plan.walkBadge'))}</span>
                   <div>
                     <span>${this.t('plan.walkTo', { name: `<strong>${this.esc(destWalkName)}</strong>` })}</span>
-                    <span style="font-size:0.75rem; color:var(--text-muted); margin-left:4px;">${this.esc(this.t(it.walkFromLastStop.approximate ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkFromLastStop.walkingMinutes, dist: this.fmtMeters(it.walkFromLastStop.distanceMeters) }))}</span>
+                    <span class="planner-walk-meta">${this.esc(this.t(it.walkFromLastStop.approximate ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: it.walkFromLastStop.walkingMinutes, dist: this.fmtMeters(it.walkFromLastStop.distanceMeters) }))}</span>
                   </div>
                 </div>
               ` : ''}
             </div>
 
             ${Array.isArray(it.notices) && it.notices.length > 0 ? `
-              <div class="planner-itinerary-notices" style="margin-top:0.75rem;">
+              <div class="planner-itinerary-notices">
                 ${it.notices.map(notice => `
                   <div class="disruption-banner-card planner-service-notice">
-                    <span class="disruption-banner-icon" style="font-size:1rem; margin-right:6px;">⚠️</span>
-                    <div class="disruption-banner-content" style="flex:1;">
+                    <span class="disruption-banner-icon planner-service-notice-icon">⚠️</span>
+                    <div class="disruption-banner-content planner-service-notice-content">
                       <strong class="planner-service-notice-title">${this.esc(this.t('plan.serviceNotice'))}</strong>
-                      <span style="font-size:0.75rem; line-height:1.3;">
-                        <a href="${this.safeUrl(notice.url || 'https://mataro.avanzagrupo.com/ca/avisos')}" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:underline; font-weight:600;">
+                      <span class="planner-service-notice-text">
+                        <a href="${this.safeUrl(notice.url || 'https://mataro.avanzagrupo.com/ca/avisos')}" target="_blank" rel="noopener noreferrer" class="planner-service-notice-link">
                           ${this.esc(notice.title)}
                         </a>
                       </span>
@@ -464,16 +464,16 @@
             <!-- Eco-Impact CO2 Savings Badge (clearly indicated as approximate) -->
             <div class="planner-eco-strip">
               <span>${this.t('plan.co2Savings', { amount: `<strong>${this.esc(this.fmtCo2(it))}</strong>` })}</span>
-              <span style="color:var(--text-muted); font-size:0.7rem; margin-left:auto;">${this.esc(this.t('plan.busDistance', { km: this.fmtKm(it.transitDistanceKm || 3.5) }))}</span>
+              <span class="planner-eco-distance">${this.esc(this.t('plan.busDistance', { km: this.fmtKm(it.transitDistanceKm || 3.5) }))}</span>
             </div>
 
             ${this.fareHtml(it)}
 
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem; border-top:1px solid var(--border-subtle); padding-top:0.6rem; gap:8px;">
+            <div class="planner-card-footer">
               <button type="button" class="btn-start-guided-nav" data-itinerary-index="${idx}" title="${this.esc(this.t('plan.startTripTitle'))}">
                 <span>${this.esc(this.t('plan.startTrip'))}</span>
               </button>
-              <span class="planner-itinerary-status-hint" style="font-size:0.73rem; color:var(--text-muted); font-weight:600; text-align:right;">
+              <span class="planner-itinerary-status-hint">
                 ${this.esc(idx === this.activeItineraryIndex ? this.t('plan.showingOnMap') : this.t('plan.clickToView'))}
               </span>
             </div>

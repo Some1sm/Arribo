@@ -47,13 +47,13 @@
       <div class="header-actions">
         <nav class="header-nav" aria-label="Navegació principal" data-i18n-aria-label="common.primaryNavAria">
           <!-- Back to Main Map -->
-          <a href="/" class="btn-header-nav map-btn" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="dades.navMapTitle" style="text-decoration:none;">
+          <a href="/" class="btn-header-nav map-btn u-link-plain" id="btn-header-map" title="Tornar al mapa en temps real" data-i18n-title="dades.navMapTitle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/></svg>
             <span data-i18n="dades.navMap">Mapa general</span>
           </a>
 
           <!-- Journey Planner Navigation Button -->
-          <a href="/plan" class="btn-header-nav planner-btn" id="btn-header-planner" title="Com anar-hi: Planificador de viatges A a B" data-i18n-title="dades.navPlannerTitle" style="text-decoration:none;">
+          <a href="/plan" class="btn-header-nav planner-btn u-link-plain" id="btn-header-planner" title="Com anar-hi: Planificador de viatges A a B" data-i18n-title="dades.navPlannerTitle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <span data-i18n="dades.navPlanner">Com anar-hi</span>
           </a>
@@ -124,7 +124,7 @@
 
     <!-- Page Header / Hero -->
     <div class="observatori-page-hero">
-      <div class="telemetry-beacon nerd-only" style="margin-bottom:0.75rem;">
+      <div class="telemetry-beacon nerd-only dades-beacon-row">
         <span class="beacon-pulse">
           <span class="beacon-pulse-ring"></span>
           <span class="beacon-pulse-dot"></span>
@@ -261,27 +261,27 @@
     <div class="pill-group journalism-line-filter dades-bus-only dades-bus-scope-only" id="journalism-line-filter" role="group" aria-label="Línia" data-i18n-aria-label="dades.lineFilterAria" hidden></div>
 
     <!-- Collapsible Methodology Section (Plan 6.7) -->
-    <details class="observatori-methodology-card dades-bus-only" id="observatori-methodology-details" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:12px; margin-bottom:1.5rem; overflow:hidden;">
-      <summary style="padding:0.85rem 1.2rem; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:space-between; user-select:none; color:var(--text-primary); font-size:0.9rem;">
-        <span style="display:flex; align-items:center; gap:0.5rem;">
+    <details class="observatori-methodology-card dades-bus-only" id="observatori-methodology-details">
+      <summary class="observatori-methodology-summary">
+        <span class="observatori-methodology-summary-title">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
           <strong data-i18n="dades.methTitle">Metodologia i Criteris de Càlcul de l'Observatori</strong>
         </span>
-        <span class="methodology-arrow" style="font-size:0.8rem; color:var(--brand-primary); font-weight:500;"><span class="methodology-when-closed" data-i18n="dades.methExpand">Desplegar ▾</span><span class="methodology-when-open" data-i18n="dades.methCollapse">Plegar ▴</span></span>
+        <span class="methodology-arrow"><span class="methodology-when-closed" data-i18n="dades.methExpand">Desplegar ▾</span><span class="methodology-when-open" data-i18n="dades.methCollapse">Plegar ▴</span></span>
       </summary>
-      <div style="padding:0.25rem 1.2rem 1.2rem; font-size:0.82rem; line-height:1.6; color:var(--text-secondary); border-top:1px solid var(--border-subtle);">
+      <div class="observatori-methodology-body">
         <div class="methodology-grid">
           <div>
-            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methSourceTitle">📡 Font de dades i telemetria</h3>
-            <p style="margin:0;" data-i18n="dades.methSourceText">Les dades provenen del canal oficial de telemetria en temps real (SIRI) del servei de Mataró Bus Urbà ofert per Avanza. Arribo! sondeja la posició i el retard de cada autobús cada 20 segons de forma ininterrompuda.</p>
+            <h3 data-i18n="dades.methSourceTitle">📡 Font de dades i telemetria</h3>
+            <p data-i18n="dades.methSourceText">Les dades provenen del canal oficial de telemetria en temps real (SIRI) del servei de Mataró Bus Urbà ofert per Avanza. Arribo! sondeja la posició i el retard de cada autobús cada 20 segons de forma ininterrompuda.</p>
           </div>
           <div>
-            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methUnitTitle">📍 Unitat d'anàlisi: Passos per parada</h3>
-            <p style="margin:0;"><span data-i18n="dades.methUnitPre">La unitat d'anàlisi és el </span><em data-i18n="dades.methUnitEm">pas per parada</em><span data-i18n="dades.methUnitPost"> (un vehicle donant servei a una parada concreta). Les múltiples observacions consecutives d'un mateix autobús mentre s'aproxima o fa parada es consoliden en un únic pas, evitant que una cua o retenció multipliqui artificialment les mostres.</span></p>
+            <h3 data-i18n="dades.methUnitTitle">📍 Unitat d'anàlisi: Passos per parada</h3>
+            <p><span data-i18n="dades.methUnitPre">La unitat d'anàlisi és el </span><em data-i18n="dades.methUnitEm">pas per parada</em><span data-i18n="dades.methUnitPost"> (un vehicle donant servei a una parada concreta). Les múltiples observacions consecutives d'un mateix autobús mentre s'aproxima o fa parada es consoliden en un únic pas, evitant que una cua o retenció multipliqui artificialment les mostres.</span></p>
           </div>
           <div>
-            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methThreshTitle">⏱️ Llindars de puntualitat oficials</h3>
-            <ul style="margin:0; padding-left:1.1rem;">
+            <h3 data-i18n="dades.methThreshTitle">⏱️ Llindars de puntualitat oficials</h3>
+            <ul>
               <li><strong data-i18n="dades.methOnTimeLbl">Puntual:</strong><span data-i18n="dades.methOnTimePre"> retard entre </span><strong data-i18n="dades.methOnTimeRange">-1 i +3 minuts</strong>.</li>
               <li><strong data-i18n="dades.methEarlyLbl">Avançat:</strong><span data-i18n="dades.methEarlyPre"> més d'1 minut abans de l'horari (</span><strong data-i18n="dades.methEarlyRange">&lt; -1 min</strong><span data-i18n="dades.methEarlyPost">). Un bus que passa abans d'hora no és puntual perquè qui arriba a l'horari fixat el perd.</span></li>
               <li><strong data-i18n="dades.methLateLbl">Amb retard:</strong><span data-i18n="dades.methLatePre"> superior a 3 minuts (</span><strong data-i18n="dades.methLateRange">&gt; 3 min</strong>).</li>
@@ -289,15 +289,15 @@
             </ul>
           </div>
           <div>
-            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methSchedTitle">📅 Horaris i temporada de referència</h3>
-            <p style="margin:0;"><span data-i18n="dades.methSchedPre">Es comparen les arribades contra la graella oficial publicada a </span><strong>maresme.net</strong><span data-i18n="dades.methSchedPost"> per a cada expedició concreta, aplicant automàticament el calendari de temporada vigent (estiu/hivern) i tipus de dia (feiner, dissabte o festiu).</span></p>
+            <h3 data-i18n="dades.methSchedTitle">📅 Horaris i temporada de referència</h3>
+            <p><span data-i18n="dades.methSchedPre">Es comparen les arribades contra la graella oficial publicada a </span><strong>maresme.net</strong><span data-i18n="dades.methSchedPost"> per a cada expedició concreta, aplicant automàticament el calendari de temporada vigent (estiu/hivern) i tipus de dia (feiner, dissabte o festiu).</span></p>
           </div>
           <div>
-            <h3 style="color:var(--text-primary); margin-bottom:0.35rem; font-size:0.86rem;" data-i18n="dades.methIndepTitle">🎯 Mesurament independent de retards</h3>
-            <p style="margin:0;" data-i18n="dades.methIndepText">A més de recopilar el retard informat per l'operador (SIRI), Arribo! mesura amb el GPS l'instant real de pas davant la parada i el compara amb l'hora publicada de l'expedició que indica l'operador. La taxa de concordança (diferència &le; 1 min) valida el rellotge, no l'expedició: per això s'informa a part quants passos tenen com a expedició més propera la mateixa que indica l'operador.</p>
+            <h3 data-i18n="dades.methIndepTitle">🎯 Mesurament independent de retards</h3>
+            <p data-i18n="dades.methIndepText">A més de recopilar el retard informat per l'operador (SIRI), Arribo! mesura amb el GPS l'instant real de pas davant la parada i el compara amb l'hora publicada de l'expedició que indica l'operador. La taxa de concordança (diferència &le; 1 min) valida el rellotge, no l'expedició: per això s'informa a part quants passos tenen com a expedició més propera la mateixa que indica l'operador.</p>
           </div>
         </div>
-        <div style="margin-top:1.1rem; padding:0.65rem 0.9rem; background:rgba(255,255,255,0.03); border-radius:8px; font-size:0.76rem; color:var(--text-muted);">
+        <div class="observatori-methodology-footnote">
           <strong data-i18n="dades.methLimitsLbl">Limitacions conegudes:</strong><span data-i18n="dades.methLimitsPre"> Poden existir llacunes si el canal de l'operador pateix talls de servei (consultable a l'</span><a href="/api/health" target="_blank" rel="noopener noreferrer" class="observatori-inline-link" data-i18n="dades.methLimitsLink">estat del sistema</a><span data-i18n="dades.methLimitsPost">). Els autobusos sense emissió de GPS no poden ser mesurats. El retard exposat és l'informat pels sistemes de la companyia operadora.</span>
         </div>
       </div>
@@ -305,18 +305,18 @@
 
     <!-- Estat de les dades i telemetria (Plan 9.1) -->
     <section class="data-health-card nerd-only" id="data-health-container" aria-labelledby="data-health-title">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
-        <div style="display:flex; align-items:center; gap:0.6rem;">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--brand-primary);"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      <div class="data-health-header">
+        <div class="data-health-header-left">
+          <svg class="u-text-brand" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
           <div>
-            <h3 id="data-health-title" style="margin:0; font-size:1.02rem; font-weight:700; color:var(--text-primary);" data-i18n="dades.dhTitle">Estat de les dades i telemetria</h3>
-            <p style="margin:0; font-size:0.78rem; color:var(--text-secondary);" data-i18n="dades.dhSubtitle">Supervisió en temps real de la integritat del servei, connectivitat i sincronització.</p>
+            <h3 id="data-health-title" class="data-health-title" data-i18n="dades.dhTitle">Estat de les dades i telemetria</h3>
+            <p class="data-health-subtitle" data-i18n="dades.dhSubtitle">Supervisió en temps real de la integritat del servei, connectivitat i sincronització.</p>
           </div>
         </div>
-        <div id="data-health-timestamp" style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono, monospace);">--:--:--</div>
+        <div id="data-health-timestamp" class="data-health-timestamp">--:--:--</div>
       </div>
       <div id="data-health-grid" class="dh-body" aria-live="polite">
-        <div style="text-align:center; padding:1.5rem; color:var(--text-muted); grid-column: 1 / -1;">
+        <div class="u-state-box-sm u-grid-span-full">
           <span class="loading-spinner-inline"></span> <span data-i18n="dades.dhLoading">Carregant estat de les dades...</span>
         </div>
       </div>
@@ -326,17 +326,17 @@
     <div id="dades-tab-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <!-- Termòmetre Infographic Scorecard Container -->
-    <div class="dades-bus-only" id="journalism-termometre-container" role="tabpanel" aria-labelledby="btn-observatori-termometre" style="display:none; margin-bottom:1.5rem;"></div>
+    <div class="dades-bus-only dades-tab-panel u-hidden" id="journalism-termometre-container" role="tabpanel" aria-labelledby="btn-observatori-termometre"></div>
 
     <!-- Incident Deep-Dive Inspector Container -->
-    <div class="dades-bus-only" id="journalism-incidents-container" role="tabpanel" aria-labelledby="btn-observatori-incidents" style="display:none; margin-bottom:1.5rem;"></div>
+    <div class="dades-bus-only dades-tab-panel u-hidden" id="journalism-incidents-container" role="tabpanel" aria-labelledby="btn-observatori-incidents"></div>
 
     <!-- Monthly Report Container (Plan 9.4) -->
-    <div id="journalism-monthly-container" class="journalism-monthly-section dades-bus-only" role="tabpanel" aria-labelledby="btn-observatori-monthly" style="display:none; margin-bottom:1.5rem;"></div>
+    <div id="journalism-monthly-container" class="journalism-monthly-section dades-bus-only dades-tab-panel u-hidden" role="tabpanel" aria-labelledby="btn-observatori-monthly"></div>
 
     <!-- Main Dynamic Analytics Container -->
-    <div id="journalism-content-container" role="tabpanel" aria-labelledby="tab-dades-overview" style="min-height:320px;">
-      <div style="text-align:center; padding:3rem; color:var(--text-muted);">
+    <div id="journalism-content-container" class="dades-content-panel" role="tabpanel" aria-labelledby="tab-dades-overview">
+      <div class="u-state-box-lg">
         <span class="loading-spinner-inline"></span> <span data-i18n="dades.loadingReport">Carregant informe de retards i puntualitat...</span>
       </div>
     </div>
@@ -363,8 +363,8 @@
     <!-- Where buses lose GPS or per-stop arrival signal -->
     <section class="gps-gaps-card" id="gps-gaps-section" role="tabpanel" aria-labelledby="tab-dades-signal">
       <div class="gps-gaps-head">
-        <div style="display:flex; align-items:center; gap:0.6rem;">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent-warning);" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        <div class="data-health-header-left">
+          <svg class="u-text-warning" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
           <div>
             <h3 id="gps-gaps-title" class="gps-gaps-title" data-i18n="dades.gpsTitle">On perden el GPS els autobusos</h3>
             <p class="gps-gaps-subtitle" id="gps-gaps-subtitle" data-i18n="dades.gpsSubtitle">Llocs on un bus deixa d'enviar la seva posició durant 90 s o més i el mapa en directe l'ha d'estimar.</p>

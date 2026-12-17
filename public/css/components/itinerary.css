@@ -72,3 +72,56 @@
   white-space: nowrap;
 }
 
+.itinerary-walk-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--pin-bg, var(--brand-primary));
+  border: 2.5px solid white;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
+.itinerary-walk-pin-emoji {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.itinerary-node-badge.node-destination {
+  --node-color: var(--danger);
+}
+
+.itinerary-node-badge .node-action--row,
+.itinerary-node-badge .node-name--row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.itinerary-node-time {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--time-color, var(--text-primary));
+  background: var(--time-bg, transparent);
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-left: auto;
+}
+
+.itinerary-node-rt {
+  font-size: 10px;
+}
+
+.itinerary-node-rt--live {
+  color: var(--accent-live);
+  font-weight: 700;
+}
+
+.itinerary-node-rt--sched {
+  color: var(--text-muted);
+}
+

@@ -50,7 +50,7 @@
 
       if (monthlyContainer && (!this._monthlyData || force || (month && month !== this._currentMonthlyMonth))) {
         this._renderedMonthly = null;
-        monthlyContainer.innerHTML = `<div style="text-align:center; padding:3rem; color:var(--text-muted);"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.mLoading'))}</div>`;
+        monthlyContainer.innerHTML = `<div class="u-state-box-lg"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.mLoading'))}</div>`;
       }
 
       const controller = new AbortController();
@@ -154,13 +154,13 @@
         return `
           <tr>
             <td>${badgeHtml}</td>
-            <td style="text-align:right;">${l.visitCount.toLocaleString(loc)}</td>
-            <td style="text-align:right; font-weight:bold; color:var(--color-on-time, #2e7d32);">${l.onTimePct}%</td>
-            <td style="text-align:right; color:var(--color-early, #1976d2);">${l.earlyPct}%</td>
-            <td style="text-align:right; color:var(--color-late, #f57c00);">${l.latePct}%</td>
-            <td style="text-align:right; color:var(--color-severe, #d32f2f);">${l.severeLatePct}%</td>
-            <td style="text-align:right;">${l.avgDelayMins > 0 ? '+' : ''}${l.avgDelayMins} m</td>
-            <td style="text-align:right;">${l.maxDelayMins} m</td>
+            <td class="monthly-cell-num">${l.visitCount.toLocaleString(loc)}</td>
+            <td class="monthly-cell-on-time">${l.onTimePct}%</td>
+            <td class="monthly-cell-early">${l.earlyPct}%</td>
+            <td class="monthly-cell-late">${l.latePct}%</td>
+            <td class="monthly-cell-severe">${l.severeLatePct}%</td>
+            <td class="monthly-cell-num">${l.avgDelayMins > 0 ? '+' : ''}${l.avgDelayMins} m</td>
+            <td class="monthly-cell-num">${l.maxDelayMins} m</td>
           </tr>
         `;
       }).join('');
@@ -169,12 +169,12 @@
         return `
           <tr>
             <td><strong>${this.esc(h.hourLabel)}</strong></td>
-            <td style="text-align:right;">${h.visitCount.toLocaleString(loc)}</td>
-            <td style="text-align:right; font-weight:bold; color:var(--color-on-time, #2e7d32);">${h.onTimePct}%</td>
-            <td style="text-align:right; color:var(--color-early, #1976d2);">${h.earlyPct}%</td>
-            <td style="text-align:right; color:var(--color-late, #f57c00);">${h.latePct}%</td>
-            <td style="text-align:right; color:var(--color-severe, #d32f2f);">${h.severeLatePct}%</td>
-            <td style="text-align:right;">${h.avgDelayMins > 0 ? '+' : ''}${h.avgDelayMins} m</td>
+            <td class="monthly-cell-num">${h.visitCount.toLocaleString(loc)}</td>
+            <td class="monthly-cell-on-time">${h.onTimePct}%</td>
+            <td class="monthly-cell-early">${h.earlyPct}%</td>
+            <td class="monthly-cell-late">${h.latePct}%</td>
+            <td class="monthly-cell-severe">${h.severeLatePct}%</td>
+            <td class="monthly-cell-num">${h.avgDelayMins > 0 ? '+' : ''}${h.avgDelayMins} m</td>
           </tr>
         `;
       }).join('');
@@ -182,23 +182,23 @@
       const worstRows = worst.length > 0 ? worst.map((w, idx) => {
         return `
           <tr>
-            <td style="text-align:center;">${idx + 1}</td>
+            <td class="monthly-cell-center">${idx + 1}</td>
             <td><strong>${this.esc(w.stopName)}</strong></td>
-            <td><span style="font-size:0.8rem; color:var(--text-secondary);">${this.esc(w.linesServed || '')}</span></td>
-            <td style="text-align:right;">${w.visitCount.toLocaleString(loc)}</td>
-            <td style="text-align:right; font-weight:bold; color:var(--color-on-time, #2e7d32);">${w.onTimePct}%</td>
-            <td style="text-align:right; color:var(--color-late, #f57c00);">${w.latePct}%</td>
-            <td style="text-align:right; color:var(--color-severe, #d32f2f);">${w.severeLatePct}%</td>
-            <td style="text-align:right; font-weight:bold; color:var(--color-severe, #d32f2f);">${w.avgDelayMins > 0 ? '+' : ''}${w.avgDelayMins} m</td>
+            <td><span class="monthly-stop-lines">${this.esc(w.linesServed || '')}</span></td>
+            <td class="monthly-cell-num">${w.visitCount.toLocaleString(loc)}</td>
+            <td class="monthly-cell-on-time">${w.onTimePct}%</td>
+            <td class="monthly-cell-late">${w.latePct}%</td>
+            <td class="monthly-cell-severe">${w.severeLatePct}%</td>
+            <td class="monthly-cell-severe-bold">${w.avgDelayMins > 0 ? '+' : ''}${w.avgDelayMins} m</td>
           </tr>
         `;
-      }).join('') : `<tr><td colspan="8" style="text-align:center; padding:1rem; color:var(--text-muted); font-style:italic;">${this.esc(this.t('dades.mWorstEmpty'))}</td></tr>`;
+      }).join('') : `<tr><td colspan="8" class="monthly-empty-cell">${this.esc(this.t('dades.mWorstEmpty'))}</td></tr>`;
 
       monthlyContainer.innerHTML = `
         <div class="monthly-report-wrapper">
           <div class="monthly-report-header">
             <div class="monthly-report-title">
-              <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--brand-primary); font-weight:700; margin-bottom:0.25rem;">
+              <div class="monthly-eyebrow">
                 ${this.esc(this.t('dades.mEyebrow'))}
               </div>
               <h2>${this.esc(this.t('dades.mTitle'))}</h2>
@@ -210,7 +210,7 @@
               </div>
             </div>
             <div class="monthly-report-controls">
-              <label for="monthly-report-month-input" class="monthly-controls-label" style="font-size:0.8rem; color:var(--text-secondary);">${this.esc(this.t('dades.mSelectMonth'))}</label>
+              <label for="monthly-report-month-input" class="monthly-controls-label">${this.esc(this.t('dades.mSelectMonth'))}</label>
               <input type="month" id="monthly-report-month-input" class="monthly-report-month-input" value="${this.esc(data.month)}">
               <button type="button" class="btn-print-report" id="btn-print-monthly-report" title="${this.esc(this.t('dades.mPrintTip'))}">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
@@ -220,26 +220,26 @@
           </div>
 
           <!-- Global KPIs -->
-          <h3 style="margin:1rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec1'))}</h3>
+          <h3 class="monthly-section-heading monthly-section-heading-first">${this.esc(this.t('dades.mSec1'))}</h3>
           <div class="monthly-kpi-grid">
             <div class="monthly-kpi-card">
               <div class="kpi-val">${(s.totalVisits || 0).toLocaleString(loc)}</div>
               <div class="kpi-lbl">${this.esc(this.t(s.basis === 'delay_logs' ? 'dades.mKpiSamplesFallback' : 'dades.mKpiVisits'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val" style="color:var(--color-on-time, #2e7d32);">${s.onTimePct ?? '--'}%</div>
+              <div class="kpi-val is-on-time">${s.onTimePct ?? '--'}%</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiPunctuality'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val" style="color:var(--color-early, #1976d2);">${s.earlyPct ?? '--'}%</div>
+              <div class="kpi-val is-early">${s.earlyPct ?? '--'}%</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiEarly'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val" style="color:var(--color-late, #f57c00);">${s.latePct ?? '--'}%</div>
+              <div class="kpi-val is-late">${s.latePct ?? '--'}%</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiLate'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val" style="color:var(--color-severe, #d32f2f);">${s.severeLatePct ?? '--'}%</div>
+              <div class="kpi-val is-severe">${s.severeLatePct ?? '--'}%</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiSevere'))}</div>
             </div>
             <div class="monthly-kpi-card">
@@ -249,56 +249,56 @@
           </div>
 
           <!-- Per Line Breakdown -->
-          <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec2'))}</h3>
+          <h3 class="monthly-section-heading">${this.esc(this.t('dades.mSec2'))}</h3>
           ${this.renderAccessibleTable({
             className: 'monthly-report-table',
             caption: this.t('dades.mSec2'),
             columns: [
               this.t('dades.colLine'),
-              { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
-              { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
-              { label: this.t('dades.mColEarly'), style: 'text-align:right;' },
-              { label: this.t('dades.mColLate'), style: 'text-align:right;' },
-              { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
-              { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' },
-              { label: this.t('dades.colMaxDelay'), style: 'text-align:right;' }
+              { label: this.t('dades.mColVisits'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColOnTime'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColEarly'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColLate'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColSevere'), className: 'monthly-cell-num' },
+              { label: this.t('dades.colAvgDelay'), className: 'monthly-cell-num' },
+              { label: this.t('dades.colMaxDelay'), className: 'monthly-cell-num' }
             ],
             rowsHtml: linesRows,
             scrollable: true
           })}
 
           <!-- Per Hour Breakdown -->
-          <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec3'))}</h3>
+          <h3 class="monthly-section-heading">${this.esc(this.t('dades.mSec3'))}</h3>
           ${this.renderAccessibleTable({
             className: 'monthly-report-table',
             caption: this.t('dades.mSec3'),
             columns: [
               this.t('dades.mColHour'),
-              { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
-              { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
-              { label: this.t('dades.mColEarly'), style: 'text-align:right;' },
-              { label: this.t('dades.mColLate'), style: 'text-align:right;' },
-              { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
-              { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
+              { label: this.t('dades.mColVisits'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColOnTime'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColEarly'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColLate'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColSevere'), className: 'monthly-cell-num' },
+              { label: this.t('dades.colAvgDelay'), className: 'monthly-cell-num' }
             ],
             rowsHtml: hourlyRows,
             scrollable: true
           })}
 
           <!-- Worst Stops (>= 50 visits) -->
-          <h3 style="margin:1.5rem 0 0.5rem 0; font-size:0.95rem; color:var(--text-primary);">${this.esc(this.t('dades.mSec4'))}</h3>
+          <h3 class="monthly-section-heading">${this.esc(this.t('dades.mSec4'))}</h3>
           ${this.renderAccessibleTable({
             className: 'monthly-report-table',
             caption: this.t('dades.mSec4'),
             columns: [
-              { label: '#', style: 'text-align:center;' },
+              { label: '#', className: 'monthly-cell-center' },
               this.t('dades.mColStop'),
               this.t('dades.mColLines'),
-              { label: this.t('dades.mColVisits'), style: 'text-align:right;' },
-              { label: this.t('dades.mColOnTime'), style: 'text-align:right;' },
-              { label: this.t('dades.mColLate'), style: 'text-align:right;' },
-              { label: this.t('dades.mColSevere'), style: 'text-align:right;' },
-              { label: this.t('dades.colAvgDelay'), style: 'text-align:right;' }
+              { label: this.t('dades.mColVisits'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColOnTime'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColLate'), className: 'monthly-cell-num' },
+              { label: this.t('dades.mColSevere'), className: 'monthly-cell-num' },
+              { label: this.t('dades.colAvgDelay'), className: 'monthly-cell-num' }
             ],
             rowsHtml: worstRows,
             scrollable: true
@@ -306,8 +306,8 @@
 
           <!-- Methodology & Audit Invariants -->
           <div class="monthly-methodology-box">
-            <strong style="display:block; margin-bottom:0.35rem; color:var(--text-primary);">${this.esc(this.t('dades.mMethTitle'))}</strong>
-            <p style="margin:0; line-height:1.5; color:var(--text-secondary); font-size:0.82rem;">
+            <strong class="monthly-methodology-title">${this.esc(this.t('dades.mMethTitle'))}</strong>
+            <p class="monthly-methodology-text">
               ${this.esc(data.methodology)}
             </p>
           </div>

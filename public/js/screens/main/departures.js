@@ -57,13 +57,13 @@
       etaBigEl.innerHTML = `<span class="eta-loading-box"><span class="loading-spinner-inline"></span> ${this.esc(window.TransitUtils.t('stop.loadSync'))}</span>`;
     }
     if (etaClockEl) {
-      etaClockEl.innerHTML = `<span class="cockpit-val-loading"><span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;"></span> ${this.esc(window.TransitUtils.t('stop.loadNext'))}</span>`;
+      etaClockEl.innerHTML = `<span class="cockpit-val-loading"><span class="loading-spinner-inline loading-spinner-inline--xs"></span> ${this.esc(window.TransitUtils.t('stop.loadNext'))}</span>`;
     }
     if (etaPillEl && etaStatusText) {
       etaPillEl.className = 'eta-status-pill';
       etaPillEl.style.background = 'rgba(255,255,255,0.06)';
       etaPillEl.style.color = 'var(--text-secondary)';
-      etaStatusText.innerHTML = `<span class="loading-spinner-inline" style="width:10px;height:10px;border-width:1.5px;margin-right:4px;"></span> ${this.esc(window.TransitUtils.t('stop.loadGps'))}`;
+      etaStatusText.innerHTML = `<span class="loading-spinner-inline loading-spinner-inline--xs loading-spinner-inline--gap-xs"></span> ${this.esc(window.TransitUtils.t('stop.loadGps'))}`;
     }
     if (depContainer) {
       depContainer.innerHTML = `
@@ -179,7 +179,7 @@
     } else {
       if (etaBigEl) {
         etaBigEl.classList.remove('is-empty-state');
-        etaBigEl.innerHTML = '<span class="loading-spinner-inline" style="width:22px; height:22px; border-width:3px;"></span>';
+        etaBigEl.innerHTML = '<span class="loading-spinner-inline loading-spinner-inline--lg"></span>';
       }
       if (etaClockEl) etaClockEl.textContent = window.TransitUtils.t('stop.loadDepartures');
     }
@@ -266,7 +266,7 @@
             etaStatusText.textContent = next.originTerminalName ? window.TransitUtils.t('stop.regulatingAt', { name: next.originTerminalName }) : window.TransitUtils.t('stop.regulatingTerminus');
             if (next.originTerminalName && next.originDepartureTime) {
               if (etaClockEl) {
-                etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.arrivesHere'))} <strong>${this.esc(this.formatTimeHHMM(next.departureTime))}</strong> <span style="color:var(--accent-regulating); font-weight:700; margin-left:6px;">(${this.esc(window.TransitUtils.t('stop.leavesFrom', { name: next.originTerminalName }))} <strong>${this.esc(this.formatTimeHHMM(next.originDepartureTime))}</strong>)</span>`;
+                etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.arrivesHere'))} <strong>${this.esc(this.formatTimeHHMM(next.departureTime))}</strong> <span class="u-text-regulating">(${this.esc(window.TransitUtils.t('stop.leavesFrom', { name: next.originTerminalName }))} <strong>${this.esc(this.formatTimeHHMM(next.originDepartureTime))}</strong>)</span>`;
               }
             } else if (next.arrivalTime && next.departureTime) {
               const cleanArr = this.formatTimeHHMM(next.arrivalTime);
@@ -275,7 +275,7 @@
               const dSec = this.timeStringToSeconds(cleanDep);
               if (aSec < dSec) {
                 if (etaClockEl) {
-                  etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong> <span style="color:var(--accent-regulating); font-weight:700; margin-left:6px;">(${this.esc(window.TransitUtils.t('stop.arrivalLabel'))} <strong>${this.esc(cleanArr)}</strong>)</span>`;
+                  etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong> <span class="u-text-regulating">(${this.esc(window.TransitUtils.t('stop.arrivalLabel'))} <strong>${this.esc(cleanArr)}</strong>)</span>`;
                 }
               } else {
                 if (etaClockEl) {
@@ -567,7 +567,7 @@
     }).join('');
 
     const footerHint = departures.length > 5 ? `
-      <div class="dep-scroll-footer" style="text-align: center; padding: 0.6rem 0.5rem; font-size: 0.72rem; color: var(--text-muted); border-top: 1px dashed var(--border-subtle); margin-top: 0.25rem;">
+      <div class="dep-scroll-footer">
         📜 ${this.esc(window.TransitUtils.t('dep.footer'))}
       </div>
     ` : '';
@@ -584,7 +584,7 @@
 
     if (!departures || departures.length === 0) {
       container.innerHTML = `
-        <div class="departure-item" style="justify-content: center; color: var(--text-muted); font-size: 0.8rem; padding: 1.25rem;">
+        <div class="departure-item departure-item--empty">
           ${this.esc(window.TransitUtils.t('dep.none'))}
         </div>
       `;

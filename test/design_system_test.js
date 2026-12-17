@@ -23,7 +23,7 @@ const cssFiles = ['public/css/base.css', 'public/css/plan.css', 'public/css/dade
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = [...fl.HTML_PAGE_FILES, ...fl.listJsFiles()];
 
-const CEILING = { hex: 229, rgba: 293, lightRules: 19, inlineStyles: 544 };
+const CEILING = { hex: 229, rgba: 293, lightRules: 19, inlineStyles: 63 };
 
 console.log('🧪 Testing the design system foundation...');
 

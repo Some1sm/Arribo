@@ -34,7 +34,7 @@
       const stopsN = Number(leg.stopsCount || leg.stopCount || 0);
       const rideMin = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
       const safeColor = window.TransitUtils.safeCssColor(leg.lineColor);
-      const badgeHtml = `<span class="planner-leg-badge" style="background:${safeColor}; display:inline-block; padding:1px 6px; border-radius:4px; font-weight:700; color:#fff;">${this.esc(leg.lineCode)}</span>`;
+      const badgeHtml = `<span class="planner-leg-badge planner-leg-badge-inline" style="background:${safeColor};">${this.esc(leg.lineCode)}</span>`;
 
       steps.push({
         type: 'bus_board',

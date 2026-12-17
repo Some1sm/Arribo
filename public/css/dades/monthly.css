@@ -149,6 +149,106 @@
   margin-top: 1.5rem;
 }
 
+.monthly-eyebrow {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--brand-primary);
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.monthly-controls-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.monthly-section-heading {
+  margin: 1.5rem 0 0.5rem 0;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
+.monthly-section-heading-first {
+  margin-top: 1rem;
+}
+
+.monthly-kpi-card .kpi-val.is-on-time {
+  color: var(--color-on-time);
+}
+
+.monthly-kpi-card .kpi-val.is-early {
+  color: var(--color-early);
+}
+
+.monthly-kpi-card .kpi-val.is-late {
+  color: var(--color-late);
+}
+
+.monthly-kpi-card .kpi-val.is-severe {
+  color: var(--color-severe);
+}
+
+.monthly-cell-num {
+  text-align: right;
+}
+
+.monthly-cell-center {
+  text-align: center;
+}
+
+.monthly-cell-on-time {
+  text-align: right;
+  font-weight: 700;
+  color: var(--color-on-time);
+}
+
+.monthly-cell-early {
+  text-align: right;
+  color: var(--color-early);
+}
+
+.monthly-cell-late {
+  text-align: right;
+  color: var(--color-late);
+}
+
+.monthly-cell-severe {
+  text-align: right;
+  color: var(--color-severe);
+}
+
+.monthly-cell-severe-bold {
+  text-align: right;
+  font-weight: 700;
+  color: var(--color-severe);
+}
+
+.monthly-stop-lines {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.monthly-empty-cell {
+  text-align: center;
+  padding: 1rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.monthly-methodology-title {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: var(--text-primary);
+}
+
+.monthly-methodology-text {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
 /* Print CSS for A4 official municipal report (Plan 9.4) */
 @media print {
   @page {

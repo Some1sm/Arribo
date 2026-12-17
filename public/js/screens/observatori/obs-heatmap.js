@@ -114,7 +114,7 @@
       content.innerHTML = `
         <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label="${this.esc(this.t('dades.modalCloseAria'))}">&times;</button>
         <div class="stop-drilldown-header">
-          <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+          <div class="stop-drilldown-header-row">
             ${badgeHtml}
             <h3 class="stop-drilldown-title" id="stop-drilldown-modal-title">${this.esc(title)}</h3>
           </div>
@@ -208,14 +208,14 @@
           </div>
         ` : ''}
 
-        <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.4rem; display:flex; justify-content:space-between; align-items:center;">
+        <div class="stop-drilldown-hint-bar">
           <span>${this.esc(this.t('dades.modalClickHourHint'))}</span>
           <span>${this.esc(this.t('dades.modalLessThan5'))}</span>
         </div>
 
         ${this.renderScrollableTableWrapper({
           label: this.t('dades.modalStopTableCaption', { stop: stop.stopName, line: stop.lineCode }),
-          style: 'max-height: 48vh; overflow:auto;',
+          className: 'observatori-table-wrapper stop-drilldown-table-scroll',
           content: `
           <table class="observatori-table stop-drilldown-table">
             <caption class="sr-only">${this.esc(this.t('dades.modalStopTableCaption', { stop: stop.stopName, line: stop.lineCode }))}</caption>
@@ -273,19 +273,19 @@
       const padH = String(h).padStart(2, '0');
       const scopeOnTimeMaxMins = this.railOpInScope()?.onTimeMaxMins ?? 3;
       const bodyHtml = `
-        <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.4rem;">
+        <div class="stop-drilldown-hint">
           ${this.esc(this.t('dades.modalClickStopHint'))}
         </div>
 
         ${this.renderScrollableTableWrapper({
           label: this.t('dades.modalHourTitle', { h: padH }),
-          style: 'max-height: 55vh; overflow:auto;',
+          className: 'observatori-table-wrapper stop-drilldown-table-scroll-lg',
           content: `
           <table class="observatori-table stop-drilldown-table">
             <caption class="sr-only">${this.esc(this.t('dades.modalHourTitle', { h: padH }))}</caption>
             <thead>
               <tr>
-                <th scope="col" style="width:40px; text-align:center;">#</th>
+                <th scope="col" class="stop-drilldown-rank-col">#</th>
                 <th scope="col">${this.esc(this.t('dades.heatColStopLine'))}</th>
                 <th scope="col">${this.esc(this.t('dades.modalColSamples'))}</th>
                 <th scope="col">${this.esc(this.t('dades.colAvgDelay'))}</th>
@@ -295,7 +295,7 @@
             </thead>
             <tbody>
               ${stopsAtHour.length === 0 ? `
-                <tr><td colspan="6" style="text-align:center; padding:1.5rem; color:var(--text-muted);">${this.esc(this.t('dades.modalHourEmpty'))}</td></tr>
+                <tr><td colspan="6" class="stop-drilldown-empty-cell">${this.esc(this.t('dades.modalHourEmpty'))}</td></tr>
               ` : stopsAtHour.map((s, idx) => {
                 const b = s.bucket;
                 const lColor = this.getLineColor(s.lineCode);
@@ -303,11 +303,11 @@
                   className: 'drilldown-stop-btn',
                   attrs: `data-switch-stop-idx="${s.stopIdx}" data-switch-hour="${h}"`,
                   title: this.t('dades.modalOpenStopTip', { stop: s.stopName }),
-                  content: `<span class="drilldown-stop-btn-inner"><span style="background:${lColor}; color:${this.chipInk(lColor)}; padding:0.1rem 0.35rem; border-radius:4px; font-size:0.7rem; font-weight:800;">${this.esc(s.lineCode)}</span><span>${this.esc(s.stopName)}</span></span>`
+                  content: `<span class="drilldown-stop-btn-inner"><span class="drilldown-stop-line-chip" style="background:${lColor}; color:${this.chipInk(lColor)};">${this.esc(s.lineCode)}</span><span>${this.esc(s.stopName)}</span></span>`
                 });
                 return `
                   <tr>
-                    <td style="font-weight:700; color:var(--text-muted); text-align:center;">${idx + 1}</td>
+                    <td class="stop-drilldown-rank-cell">${idx + 1}</td>
                     <th scope="row">${stopBtn}</th>
                     ${this._renderDrilldownMetricCells(b, { avgFontWeight: '700', onTimeMaxMins: s.onTimeMaxMins ?? scopeOnTimeMaxMins })}
                   </tr>
