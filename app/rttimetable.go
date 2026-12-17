@@ -18,22 +18,20 @@ import (
 
 // rtTimetable answers scheduled-time lookups from one imported GTFS file.
 type rtTimetable struct {
-	db                               *sql.DB
-	mu                               sync.Mutex
-	cache                            map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
-	names                            map[string]string   // line and stop name lookups
-	platformChecked, platformCol     bool                // stops.platform_code looked up / present
-	stopCodeChecked, stopCodeCol     bool                // stops.stop_code looked up / present
-	maxStopSeqChecked, maxStopSeqCol bool                // trips.max_stop_sequence looked up / present
-	hours                            map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
-	horizonChecked                   bool                // feedHorizon queried once per immutable DB handle
-	horizon                          gtfsFeedHorizon     // cached GTFS calendar horizon metadata
-	calDatesChecked                  bool                // activeCalendarDates queried once per immutable DB handle
-	calDates                         []gtfsCalDate       // sorted ascending distinct active calendar_dates (exception_type = 1)
-	routeNamesChecked                bool                // routeShortNames queried once per immutable DB handle
-	routeNames                       map[string]struct{} // cached uppercased route short_name/route_id set
-	numMu                            sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
-	byNumber                         map[string][]string // train number -> trip ids
+	db                *sql.DB
+	mu                sync.Mutex
+	cache             map[string]int64    // trip_id + "\x00" + stop_id -> scheduled seconds (-1 = none)
+	names             map[string]string   // line and stop name lookups
+	cols              map[string]bool     // "table.column" -> present (looked up via PRAGMA table_info)
+	hours             map[string][]int    // scheduledHoursOn per service day (YYYYMMDD)
+	horizonChecked    bool                // feedHorizon queried once per immutable DB handle
+	horizon           gtfsFeedHorizon     // cached GTFS calendar horizon metadata
+	calDatesChecked   bool                // activeCalendarDates queried once per immutable DB handle
+	calDates          []gtfsCalDate       // sorted ascending distinct active calendar_dates (exception_type = 1)
+	routeNamesChecked bool                // routeShortNames queried once per immutable DB handle
+	routeNames        map[string]struct{} // cached uppercased route short_name/route_id set
+	numMu             sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
+	byNumber          map[string][]string // train number -> trip ids
 }
 
 // openRtTimetable opens the imported timetable at path read-only, or
@@ -57,53 +55,15 @@ func openRtTimetable(p string) (*rtTimetable, error) {
 // timetable has no such stop on that trip. A trip visiting the stop twice
 // (a loop) gets its first visit.
 func (t *rtTimetable) scheduledSec(ctx context.Context, tripID, stopID string) (int64, bool) {
-	key := tripID + "\x00" + stopID
-	t.mu.Lock()
-	if v, hit := t.cache[key]; hit {
-		t.mu.Unlock()
-		return v, v >= 0
-	}
-	t.mu.Unlock()
-	var sec sql.NullInt64
-	err := t.db.QueryRowContext(ctx, `SELECT COALESCE(arrival_sec, departure_sec) FROM stop_times
-	  WHERE trip_id = ? AND stop_id = ? ORDER BY stop_sequence LIMIT 1`, tripID, stopID).Scan(&sec)
-	v := int64(-1)
-	if err == nil && sec.Valid {
-		v = sec.Int64
-	}
-	t.mu.Lock()
-	if len(t.cache) > 10000 { // bounded: a day's trips are far fewer
-		t.cache = map[string]int64{}
-	}
-	t.cache[key] = v
-	t.mu.Unlock()
-	return v, v >= 0
+	return t.lookupInt64(ctx, tripID+"\x00"+stopID, `SELECT COALESCE(arrival_sec, departure_sec) FROM stop_times
+	  WHERE trip_id = ? AND stop_id = ? ORDER BY stop_sequence LIMIT 1`, tripID, stopID)
 }
 
 // originSec is the trip's scheduled departure (else arrival) from its first
 // stop, in seconds after the service day's reference time (cached, bounded).
 func (t *rtTimetable) originSec(ctx context.Context, tripID string) (int64, bool) {
-	key := "\x02" + tripID
-	t.mu.Lock()
-	if v, hit := t.cache[key]; hit {
-		t.mu.Unlock()
-		return v, v >= 0
-	}
-	t.mu.Unlock()
-	var sec sql.NullInt64
-	err := t.db.QueryRowContext(ctx, `SELECT COALESCE(departure_sec, arrival_sec) FROM stop_times
-	  WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1`, tripID).Scan(&sec)
-	v := int64(-1)
-	if err == nil && sec.Valid {
-		v = sec.Int64
-	}
-	t.mu.Lock()
-	if len(t.cache) > 10000 {
-		t.cache = map[string]int64{}
-	}
-	t.cache[key] = v
-	t.mu.Unlock()
-	return v, v >= 0
+	return t.lookupInt64(ctx, "\x02"+tripID, `SELECT COALESCE(departure_sec, arrival_sec) FROM stop_times
+	  WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1`, tripID)
 }
 
 // gtfsServiceDayRefDate is the reference instant of a GTFS service date in
@@ -159,25 +119,31 @@ func tripUpdateComputedDelay(ctx context.Context, tt *rtTimetable, tu *TripUpdat
 
 // hasTrip reports whether the timetable has trip_id (cached, bounded).
 func (t *rtTimetable) hasTrip(ctx context.Context, tripID string) bool {
-	key := "\x01" + tripID
+	_, ok := t.lookupInt64(ctx, "\x01"+tripID, `SELECT 1 FROM trips WHERE trip_id = ? LIMIT 1`, tripID)
+	return ok
+}
+
+// lookupInt64 runs a one-value integer query with a bounded cache keyed by key.
+// Negative values (specifically -1) represent cached misses.
+func (t *rtTimetable) lookupInt64(ctx context.Context, key, query string, args ...any) (int64, bool) {
 	t.mu.Lock()
 	if v, hit := t.cache[key]; hit {
 		t.mu.Unlock()
-		return v >= 0
+		return v, v >= 0
 	}
 	t.mu.Unlock()
-	var one int
+	var val sql.NullInt64
 	v := int64(-1)
-	if t.db.QueryRowContext(ctx, `SELECT 1 FROM trips WHERE trip_id = ? LIMIT 1`, tripID).Scan(&one) == nil {
-		v = 1
+	if t.db.QueryRowContext(ctx, query, args...).Scan(&val) == nil && val.Valid {
+		v = val.Int64
 	}
 	t.mu.Lock()
-	if len(t.cache) > 10000 {
+	if t.cache == nil || len(t.cache) > 10000 { // bounded: a day's trips are far fewer
 		t.cache = map[string]int64{}
 	}
 	t.cache[key] = v
 	t.mu.Unlock()
-	return v >= 0
+	return v, v >= 0
 }
 
 // lookupString runs a one-value query with a bounded cache keyed by key.
@@ -647,6 +613,35 @@ func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]rtLineSto
 	return out, rows.Err()
 }
 
+// queryBatchIDs runs a chunked IN (...) query over ids in rtBatchChunkSize
+// slices, invoking scan once per returned row and closing rows after each chunk.
+func (t *rtTimetable) queryBatchIDs(ctx context.Context, ids []string, buildQuery func(placeholders string) string, scan func(rows *sql.Rows) error) error {
+	for start := 0; start < len(ids); start += rtBatchChunkSize {
+		end := min(start+rtBatchChunkSize, len(ids))
+		chunk := ids[start:end]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		if err := func() error {
+			rows, err := t.db.QueryContext(ctx, buildQuery(sqlPlaceholders(len(chunk))), args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				if err := scan(rows); err != nil {
+					return err
+				}
+			}
+			return rows.Err()
+		}(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // tripStopsBatch loads stations in stop_sequence order for all tripIDs in 500-ID chunks.
 func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map[string][]rtLineStop, error) {
 	out := make(map[string][]rtLineStop, len(tripIDs))
@@ -657,43 +652,28 @@ func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map
 	if t.hasStopCodes(ctx) {
 		stopCodeExpr = "COALESCE(s.stop_code, '')"
 	}
-	for start := 0; start < len(tripIDs); start += rtBatchChunkSize {
-		end := start + rtBatchChunkSize
-		if end > len(tripIDs) {
-			end = len(tripIDs)
-		}
-		chunk := tripIDs[start:end]
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
-		}
-		rows, err := t.db.QueryContext(ctx, `SELECT st.trip_id, st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, `+stopCodeExpr+`
+	err := t.queryBatchIDs(ctx, tripIDs, func(ph string) string {
+		return `SELECT st.trip_id, st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, ` + stopCodeExpr + `
 		  FROM stop_times st LEFT JOIN stops s ON s.stop_id = st.stop_id
-		  WHERE st.trip_id IN (`+sqlPlaceholders(len(chunk))+`) ORDER BY st.trip_id, st.stop_sequence`, args...)
-		if err != nil {
-			return nil, err
+		  WHERE st.trip_id IN (` + ph + `) ORDER BY st.trip_id, st.stop_sequence`
+	}, func(rows *sql.Rows) error {
+		var tripID string
+		var s rtLineStop
+		var lat, lon sql.NullFloat64
+		if err := rows.Scan(&tripID, &s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
+			return err
 		}
-		for rows.Next() {
-			var tripID string
-			var s rtLineStop
-			var lat, lon sql.NullFloat64
-			if err := rows.Scan(&tripID, &s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if !lat.Valid || !lon.Valid { // a station without coordinates cannot be drawn
-				continue
-			}
-			s.Name = strings.Join(strings.Fields(s.Name), " ")
-			s.StopCode = strings.TrimSpace(s.StopCode)
-			s.Lat, s.Lon = lat.Float64, lon.Float64
-			out[tripID] = append(out[tripID], s)
+		if !lat.Valid || !lon.Valid { // a station without coordinates cannot be drawn
+			return nil
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
+		s.Name = strings.Join(strings.Fields(s.Name), " ")
+		s.StopCode = strings.TrimSpace(s.StopCode)
+		s.Lat, s.Lon = lat.Float64, lon.Float64
+		out[tripID] = append(out[tripID], s)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -726,35 +706,20 @@ func (t *rtTimetable) shapePointsBatch(ctx context.Context, shapeIDs []string) (
 	if len(shapeIDs) == 0 {
 		return out, nil
 	}
-	for start := 0; start < len(shapeIDs); start += rtBatchChunkSize {
-		end := start + rtBatchChunkSize
-		if end > len(shapeIDs) {
-			end = len(shapeIDs)
+	err := t.queryBatchIDs(ctx, shapeIDs, func(ph string) string {
+		return `SELECT shape_id, lat, lon FROM shapes
+		  WHERE shape_id IN (` + ph + `) ORDER BY shape_id, seq`
+	}, func(rows *sql.Rows) error {
+		var shapeID string
+		var p [2]float64
+		if err := rows.Scan(&shapeID, &p[0], &p[1]); err != nil {
+			return err
 		}
-		chunk := shapeIDs[start:end]
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
-		}
-		rows, err := t.db.QueryContext(ctx, `SELECT shape_id, lat, lon FROM shapes
-		  WHERE shape_id IN (`+sqlPlaceholders(len(chunk))+`) ORDER BY shape_id, seq`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var shapeID string
-			var p [2]float64
-			if err := rows.Scan(&shapeID, &p[0], &p[1]); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[shapeID] = append(out[shapeID], p)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
+		out[shapeID] = append(out[shapeID], p)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	for id, pts := range out {
 		out[id] = thinShapePoints(pts)
@@ -777,92 +742,72 @@ func thinShapePoints(pts [][2]float64) [][2]float64 {
 	return thin
 }
 
-// hasPlatformCodes reports whether this timetable has stops.platform_code
-// (imported since format 3; an older file lacks it until its next import).
-func (t *rtTimetable) hasPlatformCodes(ctx context.Context) bool {
+// hasColumn reports whether table contains column, caching successful probes
+// in t.cols. Only internal literal table names are accepted; query or scan
+// errors return false without caching so a transient/canceled call cannot
+// poison subsequent probes.
+func (t *rtTimetable) hasColumn(ctx context.Context, table, column string) bool {
+	var pragma string
+	switch table {
+	case "stops":
+		pragma = `PRAGMA table_info(stops)`
+	case "trips":
+		pragma = `PRAGMA table_info(trips)`
+	default:
+		return false
+	}
+	key := table + "." + column
 	t.mu.Lock()
-	if t.platformChecked {
-		v := t.platformCol
+	if v, ok := t.cols[key]; ok {
 		t.mu.Unlock()
 		return v
 	}
 	t.mu.Unlock()
+	rows, err := t.db.QueryContext(ctx, pragma)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
 	has := false
-	if rows, err := t.db.QueryContext(ctx, `PRAGMA table_info(stops)`); err == nil {
-		for rows.Next() {
-			var cid, notnull, pk int
-			var name, typ string
-			var dflt sql.NullString
-			if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "platform_code" {
-				has = true
-			}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return false
 		}
-		rows.Close()
+		if name == column {
+			has = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false
 	}
 	t.mu.Lock()
-	t.platformChecked, t.platformCol = true, has
+	if t.cols == nil {
+		t.cols = map[string]bool{}
+	}
+	t.cols[key] = has
 	t.mu.Unlock()
 	return has
+}
+
+// hasPlatformCodes reports whether this timetable has stops.platform_code
+// (imported since format 3; an older file lacks it until its next import).
+func (t *rtTimetable) hasPlatformCodes(ctx context.Context) bool {
+	return t.hasColumn(ctx, "stops", "platform_code")
 }
 
 // hasStopCodes reports whether this timetable has stops.stop_code
 // (imported since format 5; an older file lacks it until its next import).
 func (t *rtTimetable) hasStopCodes(ctx context.Context) bool {
-	t.mu.Lock()
-	if t.stopCodeChecked {
-		v := t.stopCodeCol
-		t.mu.Unlock()
-		return v
-	}
-	t.mu.Unlock()
-	rows, err := t.db.QueryContext(ctx, `PRAGMA table_info(stops)`)
-	if err != nil {
-		return false
-	}
-	has := false
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, typ string
-		var dflt sql.NullString
-		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "stop_code" {
-			has = true
-		}
-	}
-	rows.Close()
-	t.mu.Lock()
-	t.stopCodeChecked, t.stopCodeCol = true, has
-	t.mu.Unlock()
-	return has
+	return t.hasColumn(ctx, "stops", "stop_code")
 }
 
 // hasMaxStopSeq reports whether this timetable has trips.max_stop_sequence
 // (imported since format 4; an older file lacks it until its next import).
 func (t *rtTimetable) hasMaxStopSeq(ctx context.Context) bool {
-	t.mu.Lock()
-	if t.maxStopSeqChecked {
-		v := t.maxStopSeqCol
-		t.mu.Unlock()
-		return v
-	}
-	t.mu.Unlock()
-	rows, err := t.db.QueryContext(ctx, `PRAGMA table_info(trips)`)
-	if err != nil {
-		return false
-	}
-	has := false
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, typ string
-		var dflt sql.NullString
-		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "max_stop_sequence" {
-			has = true
-		}
-	}
-	rows.Close()
-	t.mu.Lock()
-	t.maxStopSeqChecked, t.maxStopSeqCol = true, has
-	t.mu.Unlock()
-	return has
+	return t.hasColumn(ctx, "trips", "max_stop_sequence")
 }
 
 // platformSQL is an SQL expression for the platform code of the stop in
