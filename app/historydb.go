@@ -1528,8 +1528,10 @@ func getOn(qr sqlQueryer, q string, args ...any) (*Obj, error) {
 // setRelinkWindows) run all their statements on one dbReader so concurrent
 // readers stay isolated and never contend for the writer connection.
 type dbReader struct {
-	h    *HistoryDB
-	conn *sql.Conn
+	h              *HistoryDB
+	conn           *sql.Conn
+	relinkIdx      *anomalyIndex
+	relinkIdxValid bool
 }
 
 func (h *HistoryDB) readPool() (*sql.DB, error) {

@@ -487,7 +487,7 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 	var phantomRuns, countRuns, totalSQL atomic.Int64
 	h.queryHook = func(q string) {
 		totalSQL.Add(1)
-		if strings.Contains(q, "LAG(delay_mins)") {
+		if strings.Contains(q, "INDEXED BY idx_delay_veh_cover") && strings.Contains(q, "ORDER BY vehicle_id, timestamp, id") {
 			phantomRuns.Add(1)
 		}
 		if strings.Contains(q, "SELECT COUNT(*) as total") {
