@@ -835,6 +835,312 @@ func TestRailLegsQuery(t *testing.T) {
 		}
 	})
 
+	t.Run("expired_calendar_dates_only_fallback", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,RUBI,L1,Estacio - Centre,3,E30613,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,SVC_TUE,t_tue,Centre,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio,41.4920,2.0320,0,\n" +
+				"STA_B,Centre,41.4950,2.0350,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_tue,09:00:00,09:00:00,STA_A,1\n" +
+				"t_tue,09:15:00,09:15:00,STA_B,2\n",
+			// calendar_dates-only feed (no calendar.txt), expired in 2025, Tuesday only.
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_TUE,20251216,1\n",
+		}
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", feed)
+
+		// Tuesday 2026-05-12 is past the 20251216 feed horizon -> Pass 3 falls back to 20251216
+		// while anchoring Board/Alight to 2026-05-12 and preserving Live=false (timetable).
+		tueFrom := time.Date(2026, 5, 12, 8, 30, 0, 0, madrid).Unix()
+		tueTo := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		legs, err := tt.railLegsQuery(ctx, "rubibus", []string{"STA_A"}, true, tueFrom, tueTo)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired calendar_dates weekday: %v", err)
+		}
+		wantBoard := time.Date(2026, 5, 12, 9, 0, 0, 0, madrid).Unix()
+		wantAlight := time.Date(2026, 5, 12, 9, 15, 0, 0, madrid).Unix()
+		if len(legs) != 1 || legs[0].Trip != "t_tue" || legs[0].Board != wantBoard || legs[0].Alight != wantAlight || legs[0].Live {
+			t.Fatalf("unexpected fallback legs: got %+v (want trip=t_tue board=%d alight=%d live=false)", legs, wantBoard, wantAlight)
+		}
+
+		// Sunday 2026-05-17 has no matching Sunday in calendar_dates -> returns 0 legs.
+		sunFrom := time.Date(2026, 5, 17, 8, 30, 0, 0, madrid).Unix()
+		sunTo := time.Date(2026, 5, 17, 10, 0, 0, 0, madrid).Unix()
+		sunLegs, err := tt.railLegsQuery(ctx, "rubibus", []string{"STA_A"}, true, sunFrom, sunTo)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired calendar_dates sunday: %v", err)
+		}
+		if len(sunLegs) != 0 {
+			t.Fatalf("expected 0 legs on non-operating Sunday, got %+v", sunLegs)
+		}
+	})
+
+	t.Run("expired_calendar_dates_skips_public_holidays", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,RUBI,L1,Estacio - Centre,3,E30613,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,SVC_REG,t_reg,Centre,0\n" +
+				"RL1,SVC_HOL,t_hol,Centre,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio,41.4920,2.0320,0,\n" +
+				"STA_B,Centre,41.4950,2.0350,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_reg,09:00:00,09:00:00,STA_A,1\n" +
+				"t_reg,09:15:00,09:15:00,STA_B,2\n" +
+				"t_hol,09:30:00,09:30:00,STA_A,1\n" +
+				"t_hol,09:45:00,09:45:00,STA_B,2\n",
+			// 2026-12-08 (Tuesday) is Immaculada Concepció (Catalan public holiday).
+			// 2026-12-01 (Tuesday) is a regular non-holiday weekday.
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_REG,20261201,1\n" +
+				"SVC_HOL,20261208,1\n",
+		}
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", feed)
+
+		// Tuesday 2026-12-15 (regular weekday, expired feed) must skip holiday 2026-12-08
+		// and select regular weekday 2026-12-01 (t_reg).
+		from := time.Date(2026, 12, 15, 8, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 12, 15, 10, 0, 0, 0, madrid).Unix()
+		legs, err := tt.railLegsQuery(ctx, "rubibus", []string{"STA_A"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired holiday skip: %v", err)
+		}
+		wantBoard := time.Date(2026, 12, 15, 9, 0, 0, 0, madrid).Unix()
+		if len(legs) != 1 || legs[0].Trip != "t_reg" || legs[0].Board != wantBoard {
+			t.Fatalf("expected regular weekday t_reg (skipping holiday 2026-12-08), got %+v", legs)
+		}
+	})
+
+	t.Run("expired_calendar_dates_stop_specific_multi_candidate", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"TUS,TUS Sabadell,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,TUS,L1,Origin - Dest,3,009485,FFFFFF\n" +
+				"RL2,TUS,L2,Other1 - Other2,3,009485,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,SVC_MAIN,t_main,Dest,0\n" +
+				"RL2,SVC_OTHER,t_other,Other2,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Origin,41.5460,2.1080,0,\n" +
+				"STA_B,Dest,41.5500,2.1120,0,\n" +
+				"STA_X,Other1,41.5600,2.1200,0,\n" +
+				"STA_Y,Other2,41.5650,2.1250,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_main,09:00:00,09:00:00,STA_A,1\n" +
+				"t_main,09:20:00,09:20:00,STA_B,2\n" +
+				"t_other,09:00:00,09:00:00,STA_X,1\n" +
+				"t_other,09:20:00,09:20:00,STA_Y,2\n",
+			// Nearest Tuesday 2026-12-22 only serves STA_X->STA_Y; prior Tuesday 2026-12-15 serves STA_A->STA_B.
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_MAIN,20261215,1\n" +
+				"SVC_OTHER,20261222,1\n",
+		}
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "tus_sabadell", feed)
+
+		from := time.Date(2026, 12, 29, 8, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 12, 29, 10, 0, 0, 0, madrid).Unix()
+		legs, err := tt.railLegsQuery(ctx, "tus_sabadell", []string{"STA_A"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery multi-candidate fallback: %v", err)
+		}
+		wantBoard := time.Date(2026, 12, 29, 9, 0, 0, 0, madrid).Unix()
+		if len(legs) != 1 || legs[0].Trip != "t_main" || legs[0].Board != wantBoard {
+			t.Fatalf("expected second candidate 2026-12-15 to return t_main anchored to 2026-12-29, got %+v", legs)
+		}
+	})
+
+	t.Run("active_feed_empty_window_skips_expired_fallbacks", func(t *testing.T) {
+		calDatesFeed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,RUBI,L1,Estacio - Centre,3,E30613,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,SVC_TUE,t_tue,Centre,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio,41.4920,2.0320,0,\n" +
+				"STA_B,Centre,41.4950,2.0350,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_tue,09:00:00,09:00:00,STA_A,1\n" +
+				"t_tue,09:15:00,09:15:00,STA_B,2\n",
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_TUE,20260505,1\n" +
+				"SVC_TUE,20260512,1\n" +
+				"SVC_TUE,20260519,1\n",
+		}
+		ttCalDates, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", calDatesFeed)
+
+		// Active calendar_dates-only feed, overnight 03:00..04:00 on Tuesday 2026-05-12:
+		// returns 0 legs and runs only Pass 1 (2 queries for back=1 and back=0).
+		nightFrom := time.Date(2026, 5, 12, 3, 0, 0, 0, madrid).Unix()
+		nightTo := time.Date(2026, 5, 12, 4, 0, 0, 0, madrid).Unix()
+		beforeQ := railLegsSQLQueryCount.Load()
+		nightLegs, err := ttCalDates.railLegsQueryWithPlatforms(ctx, "rubibus", []string{"STA_A"}, true, nightFrom, nightTo)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms overnight: %v", err)
+		}
+		if len(nightLegs) != 0 {
+			t.Fatalf("expected 0 legs in overnight empty window, got %+v", nightLegs)
+		}
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 2 {
+			t.Fatalf("expected only 2 Pass 1 SQL queries for active overnight window, got %d", gotQ)
+		}
+
+		// Active calendar_dates-only weekday feed, Sunday 2026-05-17:
+		// returns 0 legs and runs only Pass 1 (2 queries).
+		sunFrom := time.Date(2026, 5, 17, 8, 30, 0, 0, madrid).Unix()
+		sunTo := time.Date(2026, 5, 17, 10, 0, 0, 0, madrid).Unix()
+		beforeQ = railLegsSQLQueryCount.Load()
+		sunLegs, err := ttCalDates.railLegsQueryWithPlatforms(ctx, "rubibus", []string{"STA_A"}, true, sunFrom, sunTo)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms active sunday: %v", err)
+		}
+		if len(sunLegs) != 0 {
+			t.Fatalf("expected 0 legs on active non-operating Sunday, got %+v", sunLegs)
+		}
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 2 {
+			t.Fatalf("expected only 2 Pass 1 SQL queries for active non-operating Sunday, got %d", gotQ)
+		}
+
+		// Active calendar.txt feed (weekday-only covering 2026) queried on Sunday 2026-05-17:
+		// Pass 2 must be gated off so only Pass 1 (2 queries) executes.
+		calFeed := map[string]string{
+			"agency.txt":     calDatesFeed["agency.txt"],
+			"routes.txt":     calDatesFeed["routes.txt"],
+			"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id\nRL1,WDAY,t_tue,Centre,0\n",
+			"stops.txt":      calDatesFeed["stops.txt"],
+			"stop_times.txt": calDatesFeed["stop_times.txt"],
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"WDAY,1,1,1,1,1,0,0,20260101,20261231\n",
+		}
+		ttCal, _ := importRailPlanTestTimetable(t, t.TempDir(), "fgc", calFeed)
+		beforeQ = railLegsSQLQueryCount.Load()
+		calSunLegs, err := ttCal.railLegsQueryWithPlatforms(ctx, "fgc", []string{"STA_A"}, true, sunFrom, sunTo)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms active calendar sunday: %v", err)
+		}
+		if len(calSunLegs) != 0 {
+			t.Fatalf("expected 0 legs on active calendar Sunday, got %+v", calSunLegs)
+		}
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 2 {
+			t.Fatalf("expected only 2 Pass 1 SQL queries for active calendar feed, got %d", gotQ)
+		}
+	})
+
+	t.Run("active_calendar_dates_single_day_gap_prefers_future", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,RUBI,L1,Estacio - Centre,3,E30613,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,SVC_PAST,t_past,Centre,0\n" +
+				"RL1,SVC_FUT,t_future,Centre,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio,41.4920,2.0320,0,\n" +
+				"STA_B,Centre,41.4950,2.0350,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_past,09:00:00,09:00:00,STA_A,1\n" +
+				"t_past,09:15:00,09:15:00,STA_B,2\n" +
+				"t_future,09:10:00,09:10:00,STA_A,1\n" +
+				"t_future,09:25:00,09:25:00,STA_B,2\n",
+			// Active feed with a single-day gap on Tuesday 2026-05-12:
+			// 2026-05-05 (past Tuesday) and 2026-05-19 (future Tuesday).
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_PAST,20260505,1\n" +
+				"SVC_FUT,20260519,1\n",
+		}
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", feed)
+
+		from := time.Date(2026, 5, 12, 8, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+		legs, err := tt.railLegsQuery(ctx, "rubibus", []string{"STA_A"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery active single-day gap: %v", err)
+		}
+		wantBoard := time.Date(2026, 5, 12, 9, 10, 0, 0, madrid).Unix()
+		if len(legs) != 1 || legs[0].Trip != "t_future" || legs[0].Board != wantBoard {
+			t.Fatalf("expected future matching weekday t_future anchored to 2026-05-12, got %+v", legs)
+		}
+	})
+
+	t.Run("expired_calendar_dates_cross_midnight", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,RUBI,L1,Estacio - Centre,3,E30613,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,SVC_TUE,t_after24,Centre,0\n" +
+				"RL1,SVC_WED,t_nextday,Centre,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio,41.4920,2.0320,0,\n" +
+				"STA_B,Centre,41.4950,2.0350,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"t_after24,24:30:00,24:30:00,STA_A,1\n" +
+				"t_after24,24:45:00,24:45:00,STA_B,2\n" +
+				"t_nextday,00:50:00,00:50:00,STA_A,1\n" +
+				"t_nextday,01:05:00,01:05:00,STA_B,2\n",
+			// Expired calendar_dates-only feed: Tuesday 2026-12-15 and Wednesday 2026-12-16.
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_TUE,20261215,1\n" +
+				"SVC_WED,20261216,1\n",
+		}
+		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", feed)
+
+		// Cross-midnight window on expired feed: Tuesday 2026-12-29 22:30 -> Wednesday 2026-12-30 02:00.
+		from := time.Date(2026, 12, 29, 22, 30, 0, 0, madrid).Unix()
+		to := time.Date(2026, 12, 30, 2, 0, 0, 0, madrid).Unix()
+		wantAfter24 := time.Date(2026, 12, 30, 0, 30, 0, 0, madrid).Unix()
+		wantNextDay := time.Date(2026, 12, 30, 0, 50, 0, 0, madrid).Unix()
+
+		legs, err := tt.railLegsQuery(ctx, "rubibus", []string{"STA_A"}, true, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired cross-midnight leaving: %v", err)
+		}
+		found := map[string]int64{}
+		for _, l := range legs {
+			if l.Live {
+				t.Errorf("expected Live=false on fallback leg %+v", l)
+			}
+			found[l.Trip] = l.Board
+		}
+		if found["t_after24"] != wantAfter24 {
+			t.Errorf("t_after24 board=%d, want %d (legs=%+v)", found["t_after24"], wantAfter24, legs)
+		}
+		if found["t_nextday"] != wantNextDay {
+			t.Errorf("t_nextday board=%d, want %d (legs=%+v)", found["t_nextday"], wantNextDay, legs)
+		}
+
+		// Arriving query (leaving=false) across midnight.
+		arrLegs, err := tt.railLegsQuery(ctx, "rubibus", []string{"STA_B"}, false, from, to)
+		if err != nil {
+			t.Fatalf("railLegsQuery expired cross-midnight arriving: %v", err)
+		}
+		wantAfter24Arr := time.Date(2026, 12, 30, 0, 45, 0, 0, madrid).Unix()
+		wantNextDayArr := time.Date(2026, 12, 30, 1, 5, 0, 0, madrid).Unix()
+		foundArr := map[string]int64{}
+		for _, l := range arrLegs {
+			foundArr[l.Trip] = l.Alight
+		}
+		if foundArr["t_after24"] != wantAfter24Arr {
+			t.Errorf("t_after24 alight=%d, want %d (legs=%+v)", foundArr["t_after24"], wantAfter24Arr, arrLegs)
+		}
+		if foundArr["t_nextday"] != wantNextDayArr {
+			t.Errorf("t_nextday alight=%d, want %d (legs=%+v)", foundArr["t_nextday"], wantNextDayArr, arrLegs)
+		}
+	})
+
 	t.Run("movLegAllowed_filtering_for_gencat_and_moventis", func(t *testing.T) {
 		feed := map[string]string{
 			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
