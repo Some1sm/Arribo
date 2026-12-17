@@ -129,6 +129,10 @@ function createElement(tagName, id = '') {
       return child;
     },
     insertBefore(child, ref) {
+      if (child.parentNode && Array.isArray(child.parentNode.children)) {
+        const prevIdx = child.parentNode.children.indexOf(child);
+        if (prevIdx >= 0) child.parentNode.children.splice(prevIdx, 1);
+      }
       child.parentNode = this;
       const idx = children.indexOf(ref);
       if (idx >= 0) children.splice(idx, 0, child);
@@ -863,9 +867,13 @@ function testSetupWorkspaceCardOrder() {
   {
     const h = setupGridHarness({ initialStorage: { arribo_line_card_order_v2: '{not-valid-json' } });
     h.app.setupWorkspaceCardOrder();
-    DEFAULT_ORDER.forEach((id, idx) => {
-      assert.equal(h.cardsById.get(id).style.order, String(idx + 1));
+    DEFAULT_ORDER.forEach((id) => {
+      assert.equal(h.cardsById.get(id).style.order, '');
     });
+    assert.deepEqual(
+      h.grid.children.map((c) => c.getAttribute('data-workspace-card')),
+      DEFAULT_ORDER
+    );
     assert.equal(h.getInvalidateCalls(), 1, 'initial applyOrder must call mapController.invalidateSize()');
 
     // Desktop 2-column grouping: LEFT = [target, departures, stops], RIGHT = [map, schedule, telemetry]
@@ -882,8 +890,12 @@ function testSetupWorkspaceCardOrder() {
 
     const persistedAfterSwap = JSON.parse(h.storageMap.get('arribo_line_card_order_v2'));
     assert.deepEqual(persistedAfterSwap, ['departures', 'target', 'map', 'schedule', 'telemetry', 'stops']);
-    assert.equal(h.cardsById.get('departures').style.order, '1');
-    assert.equal(h.cardsById.get('target').style.order, '2');
+    assert.deepEqual(
+      h.grid.children.map((c) => c.getAttribute('data-workspace-card')),
+      ['departures', 'target', 'map', 'schedule', 'telemetry', 'stops']
+    );
+    assert.equal(h.cardsById.get('departures').style.order, '');
+    assert.equal(h.cardsById.get('target').style.order, '');
     assert.equal(h.getInvalidateCalls(), 2);
 
     // Reset button restores DEFAULT_ORDER and persists
@@ -891,7 +903,11 @@ function testSetupWorkspaceCardOrder() {
     targetBar.dispatchEvent({ type: 'click', target: targetResetBtn });
     const persistedAfterReset = JSON.parse(h.storageMap.get('arribo_line_card_order_v2'));
     assert.deepEqual(persistedAfterReset, DEFAULT_ORDER);
-    assert.equal(h.cardsById.get('target').style.order, '1');
+    assert.deepEqual(
+      h.grid.children.map((c) => c.getAttribute('data-workspace-card')),
+      DEFAULT_ORDER
+    );
+    assert.equal(h.cardsById.get('target').style.order, '');
     assert.equal(h.getInvalidateCalls(), 3);
   }
 
@@ -1024,12 +1040,12 @@ function testSetupWorkspaceCardOrder() {
     h.app._syncWorkspaceReorderI18n();
     assert.equal(h.toggleLabel.textContent, 'es:line.reorderDone', 'active reorder label must stay reorderDone after language switch');
     assert.equal(h.cardsById.get('target').querySelector('.card-reorder-label').textContent, 'Parada principal ES');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('title'), 'es:line.moveUp');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'es:line.moveUp');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="down"]').getAttribute('title'), 'es:line.moveDown');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="down"]').getAttribute('aria-label'), 'es:line.moveDown');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="reset"]').getAttribute('title'), 'es:line.reorderReset');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="reset"]').getAttribute('aria-label'), 'es:line.reorderReset');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('title'), 'es:line.moveUpCard:{"card":"Parada principal ES"}');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'es:line.moveUpCard:{"card":"Parada principal ES"}');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="down"]').getAttribute('title'), 'es:line.moveDownCard:{"card":"Parada principal ES"}');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="down"]').getAttribute('aria-label'), 'es:line.moveDownCard:{"card":"Parada principal ES"}');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="reset"]').getAttribute('title'), 'es:line.reorderResetCard:{"card":"Parada principal ES"}');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="reset"]').getAttribute('aria-label'), 'es:line.reorderResetCard:{"card":"Parada principal ES"}');
 
     // Switching back to Catalan (where ArriboI18n.apply() restores data-i18n-ca="Ordenar") must still keep line.reorderDone
     h.i18n.setLang('ca');
@@ -1038,7 +1054,7 @@ function testSetupWorkspaceCardOrder() {
     h.app._syncWorkspaceReorderI18n();
     assert.equal(h.toggleLabel.textContent, 'ca:line.reorderDone');
     assert.equal(h.cardsById.get('target').querySelector('.card-reorder-label').textContent, 'Parada principal CA');
-    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'ca:line.moveUp');
+    assert.equal(h.cardsById.get('target').querySelector('[data-reorder-dir="up"]').getAttribute('aria-label'), 'ca:line.moveUpCard:{"card":"Parada principal CA"}');
 
     // showLandingView() resets reorder mode, button state, and hides banner
     h.app._cancelRailStationRequest = () => {};
