@@ -59,18 +59,19 @@ import (
 )
 
 const (
-	movBase          = "https://www.moventis.es"
-	movUserAgent     = "Mozilla/5.0 (compatible; Arribo transit observatory)"
-	movMinGap        = 11 * time.Second // robots.txt: Crawl-delay: 10
-	movMaxMinGap     = 30 * time.Second // the polite gap doubles up to this while the site throttles
-	movGapJitterMs   = 2000             // random 0-2 s spread on each scheduled slot (never below crawl-delay)
-	movBackoffMin    = time.Minute
-	movBackoffMax    = 10 * time.Minute
-	movStopSpacingKm = 1.5              // the closest stops are ever sampled (see movSpacingKm)
-	movStaticMaxAge  = 20 * time.Hour   // routes and stops are refetched after this
-	movObsMaxAge     = 40 * time.Minute // a stop's predictions are not used after this
-	movRetryMissing  = 30 * time.Minute // a followed line without routes is asked again after this
-	movAgencyID      = "moventis"
+	movBase           = "https://www.moventis.es"
+	movUserAgent      = "Mozilla/5.0 (compatible; Arribo transit observatory)"
+	movMinGap         = 11 * time.Second       // robots.txt: Crawl-delay: 10
+	movInteractiveGap = 800 * time.Millisecond // interactive click pacing (bypasses background crawl-delay)
+	movMaxMinGap      = 30 * time.Second       // the polite gap doubles up to this while the site throttles
+	movGapJitterMs    = 2000                   // random 0-2 s spread on each scheduled slot (never below crawl-delay)
+	movBackoffMin     = time.Minute
+	movBackoffMax     = 10 * time.Minute
+	movStopSpacingKm  = 1.5              // the closest stops are ever sampled (see movSpacingKm)
+	movStaticMaxAge   = 20 * time.Hour   // routes and stops are refetched after this
+	movObsMaxAge      = 40 * time.Minute // a stop's predictions are not used after this
+	movRetryMissing   = 30 * time.Minute // a followed line without routes is asked again after this
+	movAgencyID       = "moventis"
 )
 
 // movDefaultLines: the primary seven lines through Mataró (zone Maresme,
@@ -387,7 +388,6 @@ func (p *movPoller) effectiveGapLocked() time.Duration {
 // respects site-level throttling (throttledUntil) and spaces interactive
 // requests 800 ms apart.
 func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, error) {
-	const interactiveGap = 800 * time.Millisecond
 	var wait time.Duration
 	throttled := false
 	func() {
@@ -402,7 +402,7 @@ func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, er
 		if wait > 0 {
 			nextAt = nextAt.Add(wait)
 		}
-		p.interactiveUntil = nextAt.Add(interactiveGap)
+		p.interactiveUntil = nextAt.Add(movInteractiveGap)
 	}()
 	if throttled {
 		return nil, errMovThrottled

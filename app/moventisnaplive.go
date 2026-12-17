@@ -152,9 +152,11 @@ type movNapStopCacheEntry struct {
 }
 
 var movNapStopCache = struct {
-	mu      sync.Mutex
-	entries map[string]movNapStopCacheEntry
-	until   time.Time
+	mu               sync.Mutex
+	entries          map[string]movNapStopCacheEntry
+	until            time.Time
+	interactiveUntil time.Time
+	throttledUntil   time.Time
 }{entries: map[string]movNapStopCacheEntry{}}
 
 // movNapLineMaps builds movID->code and UPPER(code)->movID from a Moventis NAP
@@ -284,20 +286,50 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 		if upstreamGuard.inCooldown(backoffKey) {
 			return nil, time.Time{}, false
 		}
-		var wait time.Duration
+		var (
+			wait          time.Duration
+			blocked       bool
+			slotPtr       *time.Time
+			prevSlot      time.Time
+			reservedUntil time.Time
+		)
 		func() {
 			movNapStopCache.mu.Lock()
 			defer movNapStopCache.mu.Unlock()
-			slot := movNapStopCache.until
 			nowWall := time.Now()
+			if ctx.Err() != nil || nowWall.Before(movNapStopCache.throttledUntil) {
+				blocked = true
+				return
+			}
+			slotPtr = &movNapStopCache.until
+			gap := movMinGap
+			if interactive {
+				slotPtr = &movNapStopCache.interactiveUntil
+				gap = movInteractiveGap
+			}
+			slot := *slotPtr
 			if nowWall.After(slot) {
 				slot = nowWall
 			}
-			movNapStopCache.until = slot.Add(movMinGap)
 			wait = slot.Sub(nowWall)
+			if deadline, ok := ctx.Deadline(); ok && (slot.After(deadline) || (wait > 0 && !slot.Before(deadline))) {
+				blocked = true
+				return
+			}
+			prevSlot = *slotPtr
+			reservedUntil = slot.Add(gap)
+			*slotPtr = reservedUntil
 		}()
+		if blocked {
+			return nil, time.Time{}, false
+		}
 		if wait > 0 {
 			if !sleepWithContext(ctx, wait) {
+				movNapStopCache.mu.Lock()
+				if *slotPtr == reservedUntil {
+					*slotPtr = prevSlot
+				}
+				movNapStopCache.mu.Unlock()
 				return nil, time.Time{}, false
 			}
 		}
@@ -321,8 +353,12 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 			func() {
 				movNapStopCache.mu.Lock()
 				defer movNapStopCache.mu.Unlock()
-				if until := time.Now().Add(wait); until.After(movNapStopCache.until) {
+				until := time.Now().Add(wait)
+				if until.After(movNapStopCache.until) {
 					movNapStopCache.until = until
+				}
+				if until.After(movNapStopCache.throttledUntil) {
+					movNapStopCache.throttledUntil = until
 				}
 			}()
 			movLiveBackoff(wait)
@@ -347,8 +383,12 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 				func() {
 					movNapStopCache.mu.Lock()
 					defer movNapStopCache.mu.Unlock()
-					if until := time.Now().Add(movBackoffMin); until.After(movNapStopCache.until) {
+					until := time.Now().Add(movBackoffMin)
+					if until.After(movNapStopCache.until) {
 						movNapStopCache.until = until
+					}
+					if until.After(movNapStopCache.throttledUntil) {
+						movNapStopCache.throttledUntil = until
 					}
 				}()
 			}
@@ -1031,25 +1071,63 @@ func movNapBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 
 	objs := movNapEstimateLineBuses(cfg, route, movID, prof, direction, obsCopy, now)
 	if len(objs) == 0 {
+		var stopIDs []string
+		seenStop := map[string]bool{}
 		for di := range prof.Directions {
 			d := &prof.Directions[di]
+			dirStr := strconv.Itoa(d.DirectionID)
+			if direction != "both" && direction != "" && dirStr != direction {
+				continue
+			}
 			if len(d.Stops) == 0 {
 				continue
 			}
 			mid := d.Stops[len(d.Stops)/2]
-			if mid.ID == "" {
+			if mid.ID == "" || seenStop[mid.ID] {
 				continue
 			}
-			if arrs, at, fetched := fetchMovNapStopTimes(ctx, mid.ID, movID, true, now); fetched {
-				obsCopy[mid.ID] = movNapHubObs{stopID: mid.ID, at: at, arrivals: arrs}
-				func() {
-					movNapObsState.mu.Lock()
-					defer movNapObsState.mu.Unlock()
-					movNapObsState.byStp[mid.ID] = movNapHubObs{stopID: mid.ID, at: at, arrivals: arrs}
-				}()
+			seenStop[mid.ID] = true
+			stopIDs = append(stopIDs, mid.ID)
+		}
+		if len(stopIDs) > 0 {
+			var (
+				fmu     sync.Mutex
+				wg      sync.WaitGroup
+				fetched []movNapHubObs
+			)
+			sem := make(chan struct{}, 4)
+			for _, sid := range stopIDs {
+				wg.Add(1)
+				go func(stopID string) {
+					defer wg.Done()
+					recoverRun("MovNap:busLineBuses", func() {
+						select {
+						case sem <- struct{}{}:
+							defer func() { <-sem }()
+						case <-ctx.Done():
+							return
+						}
+						arrs, at, ok := fetchMovNapStopTimes(ctx, stopID, movID, true, now)
+						if !ok {
+							return
+						}
+						fmu.Lock()
+						fetched = append(fetched, movNapHubObs{stopID: stopID, at: at, arrivals: arrs})
+						fmu.Unlock()
+					})
+				}(sid)
+			}
+			wg.Wait()
+			if len(fetched) > 0 {
+				movNapObsState.mu.Lock()
+				for _, o := range fetched {
+					obsCopy[o.stopID] = o
+					movNapObsState.byStp[o.stopID] = o
+				}
+				movNapObsState.mu.Unlock()
+				objs = movNapEstimateLineBuses(cfg, route, movID, prof, direction, obsCopy, now)
 			}
 		}
-		objs = movNapEstimateLineBuses(cfg, route, movID, prof, direction, obsCopy, now)
 	}
 	out := make([]any, len(objs))
 	for i, o := range objs {

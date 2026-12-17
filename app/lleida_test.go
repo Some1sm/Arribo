@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -191,6 +192,8 @@ func resetLleidaStateForTest(t *testing.T) {
 		lleidaStopCache.mu.Lock()
 		lleidaStopCache.entries = map[string]lleidaStopCacheEntry{}
 		lleidaStopCache.until = time.Time{}
+		lleidaStopCache.interactiveUntil = time.Time{}
+		lleidaStopCache.throttledUntil = time.Time{}
 		lleidaStopCache.mu.Unlock()
 		lleidaObsState.mu.Lock()
 		lleidaObsState.byStp = map[string]lleidaHubObs{}
@@ -215,6 +218,8 @@ func resetLleidaStateForTest(t *testing.T) {
 func resetLleidaPacingSlot() {
 	lleidaStopCache.mu.Lock()
 	lleidaStopCache.until = time.Time{}
+	lleidaStopCache.interactiveUntil = time.Time{}
+	lleidaStopCache.throttledUntil = time.Time{}
 	lleidaStopCache.mu.Unlock()
 }
 
@@ -390,6 +395,8 @@ func TestFetchLleidaStopTimesFaultsAndCache(t *testing.T) {
 		lleidaStopCache.entries[fmt.Sprintf("S%d", i)] = lleidaStopCacheEntry{at: ts}
 	}
 	lleidaStopCache.until = time.Time{}
+	lleidaStopCache.interactiveUntil = time.Time{}
+	lleidaStopCache.throttledUntil = time.Time{}
 	lleidaStopCache.mu.Unlock()
 
 	handler = func(r *http.Request) (*http.Response, error) {
@@ -405,6 +412,8 @@ func TestFetchLleidaStopTimesFaultsAndCache(t *testing.T) {
 	lleidaStopCache.mu.Lock()
 	_, expiredPresent := lleidaStopCache.entries["S0"]
 	lleidaStopCache.until = time.Time{}
+	lleidaStopCache.interactiveUntil = time.Time{}
+	lleidaStopCache.throttledUntil = time.Time{}
 	lleidaStopCache.mu.Unlock()
 	if expiredPresent {
 		t.Error("expected expired entry S0 evicted")
@@ -609,9 +618,215 @@ func TestLleidaIngestExternalHubObsAndBusLineBuses(t *testing.T) {
 	lleidaStopCache.mu.Lock()
 	lleidaStopCache.entries = map[string]lleidaStopCacheEntry{}
 	lleidaStopCache.until = time.Time{}
+	lleidaStopCache.interactiveUntil = time.Time{}
+	lleidaStopCache.throttledUntil = time.Time{}
 	lleidaStopCache.mu.Unlock()
 	status = http.StatusServiceUnavailable
 	if got := lleidaBusLineBuses(ctx, op, "1", "0", now); len(got) != 0 {
 		t.Fatalf("expected empty fallback on HTTP 503, got %d", len(got))
 	}
+}
+
+func TestLleidaBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
+	resetLleidaStateForTest(t)
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+
+	makeTwoDirOp := func(dir1MidID string) *rtCatalogOp {
+		return &rtCatalogOp{
+			AgencyID: movLleidaAgencyID,
+			Lines: []rtRoute{
+				{Code: "1", RouteIDs: []string{"129"}, Color: "#E30613", TextColor: "#FFFFFF"},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"1": {
+					Directions: []rtLineDirection{
+						{
+							DirectionID: 0,
+							Headsign:    "Estació",
+							Stops: []rtLineStop{
+								{ID: "10379", Name: "Start 0", Lat: 41.610, Lon: 0.620},
+								{ID: "10380", Name: "Mid 0", Lat: 41.615, Lon: 0.625},
+								{ID: "10381", Name: "End 0", Lat: 41.620, Lon: 0.630},
+							},
+						},
+						{
+							DirectionID: 1,
+							Headsign:    "Centre",
+							Stops: []rtLineStop{
+								{ID: "20379", Name: "Start 1", Lat: 41.620, Lon: 0.630},
+								{ID: dir1MidID, Name: "Mid 1", Lat: 41.615, Lon: 0.625},
+								{ID: "20381", Name: "End 1", Lat: 41.610, Lon: 0.620},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	const okBody = `[{"idLinea":129,"trayectos":{"Estació":[{"minutos":"3 min 00 s","real":"S"}]}}]`
+
+	t.Run("single_direction_fetches_only_requested_direction", func(t *testing.T) {
+		resetLleidaStateForTest(t)
+		var mu sync.Mutex
+		var paths []string
+		swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			paths = append(paths, r.URL.Path)
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(okBody)),
+			}, nil
+		}))
+
+		buses := lleidaBusLineBuses(context.Background(), makeTwoDirOp("20380"), "1", "0", now)
+		if len(buses) != 1 {
+			t.Fatalf("single direction: got %d buses, want 1", len(buses))
+		}
+		if len(paths) != 1 || !strings.Contains(paths[0], "/10380/") {
+			t.Fatalf("single direction should fetch only dir 0 stop 10380, got paths=%v", paths)
+		}
+	})
+
+	t.Run("both_deduplicates_shared_mid_stop", func(t *testing.T) {
+		resetLleidaStateForTest(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(okBody)),
+			}, nil
+		}))
+
+		buses := lleidaBusLineBuses(context.Background(), makeTwoDirOp("10380"), "1", "both", now)
+		if len(buses) != 2 {
+			t.Fatalf("shared mid-stop both: got %d buses, want 2", len(buses))
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("shared mid-stop should be deduplicated to 1 HTTP call, got %d", calls.Load())
+		}
+	})
+
+	t.Run("both_concurrent_standalone_pacing_completes_under_5s_timeout", func(t *testing.T) {
+		resetLleidaStateForTest(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			time.Sleep(250 * time.Millisecond)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(okBody)),
+			}, nil
+		}))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		start := time.Now()
+		buses := lleidaBusLineBuses(ctx, makeTwoDirOp("20380"), "1", "both", now)
+		elapsed := time.Since(start)
+
+		if len(buses) != 2 || calls.Load() != 2 {
+			t.Fatalf("both standalone: buses=%d calls=%d elapsed=%v, want buses=2 calls=2", len(buses), calls.Load(), elapsed)
+		}
+		if elapsed < movInteractiveGap-50*time.Millisecond {
+			t.Fatalf("standalone interactive pacing was not enforced: elapsed=%v < %v", elapsed, movInteractiveGap)
+		}
+		if elapsed >= 3*time.Second {
+			t.Fatalf("both standalone took too long (%v); expected ~1.05s well under 5s timeout", elapsed)
+		}
+	})
+
+	t.Run("interactive_vs_background_pacing_and_deadline_non_poisoning", func(t *testing.T) {
+		resetLleidaStateForTest(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(okBody)),
+			}, nil
+		}))
+
+		// Background call advances until by movMinGap and leaves interactiveUntil untouched.
+		beforeBG := time.Now()
+		if _, _, ok := fetchLleidaStopTimes(context.Background(), "30001", 129, false, now); !ok {
+			t.Fatal("background fetch failed")
+		}
+		lleidaStopCache.mu.Lock()
+		bgUntil := lleidaStopCache.until
+		intUntilAfterBG := lleidaStopCache.interactiveUntil
+		lleidaStopCache.mu.Unlock()
+		if bgUntil.Before(beforeBG.Add(movMinGap)) {
+			t.Fatalf("background fetch did not advance until by movMinGap: %v", bgUntil)
+		}
+		if !intUntilAfterBG.IsZero() {
+			t.Fatalf("background fetch should not touch interactiveUntil: %v", intUntilAfterBG)
+		}
+
+		// Interactive call advances interactiveUntil by movInteractiveGap and leaves until untouched.
+		beforeInt := time.Now()
+		if _, _, ok := fetchLleidaStopTimes(context.Background(), "30002", 129, true, now); !ok {
+			t.Fatal("interactive fetch failed")
+		}
+		lleidaStopCache.mu.Lock()
+		bgUntilAfterInt := lleidaStopCache.until
+		intUntil := lleidaStopCache.interactiveUntil
+		lleidaStopCache.mu.Unlock()
+		if !bgUntilAfterInt.Equal(bgUntil) {
+			t.Fatalf("interactive fetch should not modify until: got %v want %v", bgUntilAfterInt, bgUntil)
+		}
+		if intUntil.Before(beforeInt.Add(movInteractiveGap)) || intUntil.After(beforeInt.Add(movInteractiveGap+time.Second)) {
+			t.Fatalf("interactive fetch did not advance interactiveUntil by movInteractiveGap: delta=%v", intUntil.Sub(beforeInt))
+		}
+
+		// Tight deadline shorter than remaining interactive wait rejects immediately without advancing slot.
+		tightCtx, tightCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer tightCancel()
+		t0 := time.Now()
+		if _, _, ok := fetchLleidaStopTimes(tightCtx, "30003", 129, true, now); ok {
+			t.Fatal("expected false when wait exceeds ctx.Deadline()")
+		}
+		if d := time.Since(t0); d > 50*time.Millisecond {
+			t.Fatalf("tight deadline should return immediately, took %v", d)
+		}
+		lleidaStopCache.mu.Lock()
+		gotInt := lleidaStopCache.interactiveUntil
+		lleidaStopCache.mu.Unlock()
+		if !gotInt.Equal(intUntil) {
+			t.Fatalf("tight deadline poisoned interactiveUntil: got %v want %v", gotInt, intUntil)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("expected 2 HTTP calls total, got %d", calls.Load())
+		}
+	})
+
+	t.Run("placeholder_throttle_blocks_interactive_until_expiry", func(t *testing.T) {
+		resetLleidaStateForTest(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`[{"idLinea":"A","trayectos":{"A":[{"minutos":"A","real":"A"}]}}]`)),
+			}, nil
+		}))
+
+		if _, _, ok := fetchLleidaStopTimes(context.Background(), "40001", 129, true, now); ok {
+			t.Fatal("placeholder should return ok=false")
+		}
+		if _, _, ok := fetchLleidaStopTimes(context.Background(), "40002", 129, true, now); ok {
+			t.Fatal("interactive call should be blocked while throttledUntil is active")
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("throttledUntil should prevent 2nd HTTP call, got %d", calls.Load())
+		}
+	})
 }
