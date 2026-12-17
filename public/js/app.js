@@ -564,6 +564,7 @@ class TransitApp {
       activeLineView.classList.remove('active');
       activeLineView.removeAttribute('style');
     }
+    document.body?.classList?.add('is-landing-view');
 
     // Reset Header to Arribo! Brand State
     const badge = document.getElementById('header-line-badge');
@@ -597,6 +598,9 @@ class TransitApp {
     this.updateHeaderFavoritesBadge();
 
     this.resumeNetworkMap();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
+    }
   }
 
   showActiveLineView() {
@@ -612,6 +616,7 @@ class TransitApp {
       activeLineView.classList.add('active');
       activeLineView.removeAttribute('style');
     }
+    document.body?.classList?.remove('is-landing-view', 'is-map-explore');
 
     // The landing map is now off-screen; stop its poll and drop it out of the
     // animation loop so only the single-line map is doing per-frame work.
@@ -7379,6 +7384,11 @@ class TransitApp {
     const container = document.getElementById('network-map-container');
     if (!container || typeof window.NetworkMap !== 'function') return null;
 
+    const landingEl = document.getElementById('view-landing');
+    if (landingEl?.classList?.contains('active')) {
+      document.body?.classList?.add('is-landing-view');
+    }
+
     this.networkMap = new window.NetworkMap('network-map-container');
     this.setupNetworkMapFullscreen();
     // Colours come from the same catalog the single-line map and the landing
@@ -7422,7 +7432,25 @@ class TransitApp {
     btn.dataset.ready = '1';
     const t = (k) => (window.ArriboI18n ? window.ArriboI18n.t(k) : k);
     const native = typeof frame.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
-    const isOn = () => document.fullscreenElement === frame || frame.classList.contains('is-pseudo-fullscreen');
+    const isDesktopBg = () => (
+      typeof window.matchMedia === 'function'
+      && window.matchMedia('(min-width: 960px)').matches
+      && Boolean(document.body?.classList?.contains('is-landing-view'))
+    );
+    const isOn = () => (
+      document.fullscreenElement === frame
+      || frame.classList.contains('is-pseudo-fullscreen')
+      || Boolean(document.body?.classList?.contains('is-map-explore'))
+    );
+    const syncWheelZoom = () => {
+      const wheel = this.networkMap?.map?.scrollWheelZoom;
+      if (!wheel) return;
+      if (isDesktopBg() && !document.body?.classList?.contains('is-map-explore')) {
+        if (typeof wheel.disable === 'function') wheel.disable();
+      } else if (typeof wheel.enable === 'function') {
+        wheel.enable();
+      }
+    };
     const sync = () => {
       const on = isOn();
       const key = on ? 'netMap.exitFullscreen' : 'netMap.fullscreen';
@@ -7432,11 +7460,17 @@ class TransitApp {
       btn.dataset.i18nAriaLabel = key;
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
-      document.body.classList.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
-      requestAnimationFrame(() => this.networkMap?.map?.invalidateSize());
+      document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
+      syncWheelZoom();
+      requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
     };
     const leavePseudo = () => frame.classList.remove('is-pseudo-fullscreen');
     btn.addEventListener('click', async () => {
+      if (isDesktopBg()) {
+        document.body?.classList?.toggle('is-map-explore');
+        sync();
+        return;
+      }
       if (isOn()) {
         if (document.fullscreenElement === frame) {
           try { await document.exitFullscreen(); } catch { /* already left */ }
@@ -7460,11 +7494,22 @@ class TransitApp {
     });
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && frame.classList.contains('is-pseudo-fullscreen')) {
-        leavePseudo();
-        sync();
+      if (e.key === 'Escape') {
+        if (document.body?.classList?.contains('is-map-explore')) {
+          document.body.classList.remove('is-map-explore');
+          sync();
+        } else if (frame.classList.contains('is-pseudo-fullscreen')) {
+          leavePseudo();
+          sync();
+        }
       }
     });
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(min-width: 960px)');
+      if (typeof mq?.addEventListener === 'function') {
+        mq.addEventListener('change', sync);
+      }
+    }
     sync();
   }
 

@@ -10939,3 +10939,206 @@ button.trip-summary-content:focus-visible,
   display: contents;
 }
 
+/* ===================================================================
+   DESKTOP LANDING — OPTION B: FULL-VIEWPORT LIVE MAP BACKGROUND
+   (Desktop >= 960px only; mobile keeps its standard stacked layout.)
+   =================================================================== */
+
+.landing-map-window,
+.landing-sheet-handle {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  body.is-landing-view .app-main {
+    position: relative;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  body.is-landing-view #view-landing {
+    position: relative;
+    pointer-events: none;
+  }
+
+  /* Fixed full-viewport Catalonia network map canvas below the sticky header */
+  body.is-landing-view #landing-network-map-section {
+    position: fixed;
+    top: var(--header-height);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    margin: 0;
+    z-index: 1;
+    pointer-events: auto;
+    animation: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-frame,
+  body.is-landing-view #network-map-container {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+  }
+
+  /* Floating top-right glass HUD pills (fleet badge, bus routes, filter) */
+  body.is-landing-view .landing-network-map-section .landing-group-header {
+    position: fixed;
+    top: calc(var(--header-height) + 14px);
+    right: 60px;
+    z-index: 520;
+    width: auto;
+    margin: 0;
+    padding: 0;
+    gap: 0.45rem;
+    pointer-events: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-header-left h2 {
+    display: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-header-left,
+  body.is-landing-view .landing-network-map-section .network-map-header-tools {
+    pointer-events: auto;
+  }
+
+  body.is-landing-view .landing-network-map-section .landing-group-badge,
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap,
+  body.is-landing-view .landing-network-map-section .network-map-filter-btn {
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius-full);
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
+    padding: 0.12rem 0.25rem;
+  }
+
+  /* Explore / Fullscreen toggle aligned with the top-right HUD pill row */
+  body.is-landing-view .network-map-fullscreen-btn {
+    position: fixed;
+    top: calc(var(--header-height) + 14px);
+    right: 16px;
+    z-index: 520;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+
+  body.is-landing-view .network-map-legend {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    right: auto;
+    max-width: min(640px, calc(100vw - 140px));
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-strong);
+  }
+
+  /* Centered floating frosted-glass hero command card */
+  body.is-landing-view .landing-hero-card {
+    max-width: 720px;
+    margin: 0.5rem auto 0;
+    padding: 0.95rem 1.35rem 0.9rem;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    pointer-events: auto;
+    position: relative;
+    z-index: 20;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+
+  body.is-landing-view .landing-hero-bus {
+    width: 82px;
+    margin-bottom: 0.35rem;
+  }
+
+  body.is-landing-view .landing-hero-subtitle {
+    display: none;
+  }
+
+  /* Unobstructed live Catalonia map window between floating hero and discovery sheet */
+  body.is-landing-view .landing-map-window {
+    display: block;
+    height: clamp(210px, 34vh, 380px);
+    pointer-events: none;
+  }
+
+  /* Rounded-top frosted-glass scrollable discovery sheet */
+  body.is-landing-view .landing-discovery-sheet {
+    position: relative;
+    z-index: 15;
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 0.75rem 1.4rem 1.5rem;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: var(--bg-surface-glass);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border-strong);
+    border-bottom: none;
+    box-shadow: var(--shadow-lg);
+    pointer-events: auto;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+
+  body.is-landing-view .landing-sheet-handle {
+    display: block;
+    width: 44px;
+    height: 4px;
+    margin: 0 auto 0.9rem;
+    border-radius: var(--radius-full);
+    background: var(--border-strong);
+  }
+
+  /* Keep site footer above the fixed map background when scrolled to the bottom */
+  body.is-landing-view .app-footer {
+    position: relative;
+    z-index: 15;
+    max-width: 1140px;
+    margin: 0 auto;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-top: 1px solid var(--border-subtle);
+    pointer-events: auto;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+
+  /* Explore-map mode: hide foreground hero & discovery sheet for unobstructed map browsing */
+  body.is-landing-view.is-map-explore .landing-hero-card {
+    opacity: 0;
+    transform: translateY(-14px);
+    pointer-events: none;
+  }
+
+  body.is-landing-view.is-map-explore .landing-discovery-sheet,
+  body.is-landing-view.is-map-explore .app-footer {
+    opacity: 0;
+    transform: translateY(20px);
+    pointer-events: none;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-enter {
+    display: none;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-exit {
+    display: block;
+  }
+}
+
+
