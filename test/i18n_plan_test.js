@@ -1408,6 +1408,39 @@ async function run() {
       const res = await swFetch(asset);
       assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }
+
+    // Unversioned modular CSS slices are cached online and served offline,
+    // while top-level entrypoints, unversioned JS, mismatched versions, and `..` paths remain rejected.
+    online = true;
+    const modularSlices = ['/css/core/tokens.css', '/css/plan/layout.css'];
+    for (const slice of modularSlices) {
+      const res = await swFetch(slice);
+      assert.ok(res, `Online fetch of modular CSS slice ${slice} must be intercepted by SW`);
+      assert.equal(res.status, 200, `Online fetch of ${slice} must succeed`);
+      assert.equal(await res.text(), `net:https://arribo.example${slice}`);
+    }
+
+    const rejectedUnversioned = [
+      '/css/base.css',
+      '/css/plan.css',
+      '/js/shared/utils.js',
+      '/css/core/tokens.css?v=0.0.0',
+      '/css/core/../base.css',
+      '/css/core/..tokens.css',
+      '/css/core/%2e%2e/tokens.css'
+    ];
+    for (const bad of rejectedUnversioned) {
+      const res = await swFetch(bad);
+      assert.equal(res, null, `SW must bypass ${bad}`);
+    }
+
+    online = false;
+    for (const slice of modularSlices) {
+      const res = await swFetch(slice);
+      assert.ok(res, `Offline fetch of modular CSS slice ${slice} must be served by SW`);
+      assert.equal(res.status, 200, `Offline fetch of ${slice} must succeed`);
+      assert.equal(await res.text(), `net:https://arribo.example${slice}`);
+    }
   }
 
   console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across ${htmlFiles.length} HTML files, ${foundJsKeys.size} JS keys across ${jsFiles.length} JS files, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios checked)`);

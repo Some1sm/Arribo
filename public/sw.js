@@ -73,6 +73,11 @@ const isVersionedAsset = url => {
   return !url.pathname.includes('..') && (/^\/css\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.css$/.test(url.pathname) || /^\/js\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(url.pathname));
 };
 
+const isModularCssSlice = url => {
+  if (url.search !== '') return false;
+  return !url.pathname.includes('..') && /^\/css\/(?:[A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+\.css$/.test(url.pathname);
+};
+
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_SHELL_ASSETS)));
 });
@@ -194,7 +199,7 @@ self.addEventListener('fetch', event => {
     })());
     return;
   }
-  if (STATIC_SHELL_ASSETS.includes(url.pathname + url.search) || isVersionedAsset(url)) {
+  if (STATIC_SHELL_ASSETS.includes(url.pathname + url.search) || isVersionedAsset(url) || isModularCssSlice(url)) {
     event.respondWith(caches.open(CACHE_NAME).then(async cache => {
       const cached = await cache.match(request);
       if (cached) return cached;
