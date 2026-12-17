@@ -6548,11 +6548,13 @@ body.network-map-filter-open {
   border-color: var(--border-focus);
 }
 .network-map-filter-body {
-  padding: 0.65rem 0.85rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0.75rem 0.9rem;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.85rem;
 }
 .network-map-filter-label {
   font-size: 0.7rem;
@@ -6593,9 +6595,7 @@ body.network-map-filter-open {
 .network-map-filter-list {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  max-height: 170px;
-  overflow-y: auto;
+  gap: 0.25rem;
 }
 .network-map-filter-row {
   display: flex;
@@ -9674,7 +9674,30 @@ body.observatori-page-body {
 .landing-op-row-wrap.is-expanded .landing-op-row-toggle svg {
   transform: rotate(180deg);
 }
-#landing-filter-tabs { max-width: 100%; padding: 4px 6px; }
+.landing-op-row-wrap.has-toggle.is-expanded {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  z-index: 60;
+  padding: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.landing-op-row-wrap.has-toggle.is-expanded .landing-op-row {
+  justify-content: flex-start;
+}
+#landing-filter-tabs {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 4px 6px;
+}
 .landing-fav-line-badge { font-size: 0.72rem; padding: 2px 7px; border-radius: var(--radius-xs); font-weight: 700; }
 .landing-op-subdock {
   display: flex;
@@ -11838,6 +11861,17 @@ button.trip-summary-content:focus-visible,
   body.is-landing-view .landing-lines-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Keep the Filter modal and its backdrop above .app-header (z=1000) and map HUD (z=520) */
+body.network-map-filter-open .landing-network-map-section .landing-group-header,
+body.is-landing-view.network-map-filter-open .landing-network-map-section .landing-group-header {
+  z-index: 2500;
+}
+
+/* Float expanded operator-filter dropdown above the map HUD without shifting layout below */
+body.is-landing-view .landing-hero-card.is-op-expanded {
+  z-index: 600;
 }
 
 

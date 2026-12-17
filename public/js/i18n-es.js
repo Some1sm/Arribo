@@ -10,7 +10,7 @@
   'hero.eyebrow.single': 'Red urbana • Mataró Bus • Telemetría en tiempo real',
   'hero.title.single': '¿Qué autobús de Mataró quieres seguir?',
   'hero.subtitle.single': 'Busca entre las 8 líneas de Mataró Bus Urbà con GPS en directo, horarios reales y tiempos de espera exactos.',
-  'hero.search': 'Busca por línea (ej.: L1, L2, L3, 5, 8) o parada (ej.: Hospital, Rodalies, Tereses)...',
+  'hero.search': 'Busca por línea o parada',
   'hero.planner': 'Cómo llegar',
   'hero.nearby': 'Paradas cercanas',
   'hero.zones': 'Elige zona / barrio',
@@ -1796,7 +1796,7 @@
   // Static labels in index.html (header, landing, stop modal, disruptions, planner modal, alarm, footer)
   'index.homeTitle': 'Arribo! - Volver al inicio',
   'index.activeLines8': '8 líneas activas',
-  'index.globalSearchPlaceholder': 'Buscar línea o parada (ej.: L1, Hospital, Rodalies, 7, Tereses)...',
+  'index.globalSearchPlaceholder': 'Busca por línea o parada',
   'index.headerPlannerTitle': 'Cómo llegar: Planificador de viajes de A a B',
   'index.headerFavsTitle': 'Ver mis paradas favoritas',
   'index.headerDadesTitle': 'Ver análisis de retrasos históricos, puntualidad y datos',

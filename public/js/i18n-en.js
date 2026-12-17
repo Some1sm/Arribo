@@ -10,7 +10,7 @@
   'hero.eyebrow.single': 'Urban network • Mataró Bus • Live telemetry',
   'hero.title.single': 'Which Mataró bus do you want to follow?',
   'hero.subtitle.single': 'Search the 8 Mataró Bus Urbà lines with live GPS, real timetables and exact waiting times.',
-  'hero.search': 'Search by line (e.g. L1, L2, L3, 5, 8) or stop (e.g. Hospital, Rodalies, Tereses)...',
+  'hero.search': 'Search by line or stop',
   'hero.planner': 'Get there',
   'hero.nearby': 'Nearby stops',
   'hero.zones': 'Pick an area',
@@ -1796,7 +1796,7 @@
   // Static labels in index.html (header, landing, stop modal, disruptions, planner modal, alarm, footer)
   'index.homeTitle': 'Arribo! - Back to home',
   'index.activeLines8': '8 active lines',
-  'index.globalSearchPlaceholder': 'Search line or stop (e.g. L1, Hospital, Rodalies, 7, Tereses)...',
+  'index.globalSearchPlaceholder': 'Search by line or stop',
   'index.headerPlannerTitle': 'Directions: A-to-B journey planner',
   'index.headerFavsTitle': 'View my favourite stops',
   'index.headerDadesTitle': 'View historical delay analysis, punctuality and data',

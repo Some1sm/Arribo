@@ -1116,6 +1116,7 @@ class TransitApp {
       const rowToggleBtn = e.target.closest('[data-op-row-toggle]');
       if (rowToggleBtn) {
         e.preventDefault();
+        e.stopPropagation();
         this.landingOpRowExpanded = !this.landingOpRowExpanded;
         this.renderLandingFilterTabs();
         return;
@@ -1130,6 +1131,9 @@ class TransitApp {
       const tab = e.target.closest('[data-filter]');
       if (!tab) return;
       e.preventDefault();
+      if (this.landingOpRowExpanded) {
+        this.landingOpRowExpanded = false;
+      }
       const next = tab.getAttribute('data-filter') || 'all';
       const prevOp = this.landingFilterOpKey?.(this.landingFilter);
       const nextOp = this.landingFilterOpKey?.(next);
@@ -1621,6 +1625,26 @@ class TransitApp {
       ? `<button type="button" class="pill landing-op-row-toggle" data-op-row-toggle="1" aria-expanded="${opRowExpanded}" aria-label="${this.esc(expandLabel)}" title="${this.esc(expandLabel)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>`
       : '';
     dock.innerHTML = `<div class="landing-op-row-wrap${opRowExpanded ? ' is-expanded' : ''}${hasRowToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${rowToggleHtml}</div>${subDock}`;
+    const overlayOpen = Boolean(hasRowToggle && opRowExpanded);
+    dock.classList?.toggle?.('is-op-expanded', overlayOpen);
+    document.querySelector?.('.landing-hero-card')?.classList?.toggle?.('is-op-expanded', overlayOpen);
+    if (!this._opRowOutsideBound && typeof document.addEventListener === 'function') {
+      this._opRowOutsideBound = true;
+      document.addEventListener('click', (ev) => {
+        if (!this.landingOpRowExpanded) return;
+        const filterEl = document.getElementById('landing-filter-tabs');
+        if (filterEl && typeof filterEl.contains === 'function' && !filterEl.contains(ev.target)) {
+          this.landingOpRowExpanded = false;
+          this.renderLandingFilterTabs();
+        }
+      });
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && this.landingOpRowExpanded) {
+          this.landingOpRowExpanded = false;
+          this.renderLandingFilterTabs();
+        }
+      });
+    }
   }
 
   /** The line picker's filter dock, built like the landing one. */
