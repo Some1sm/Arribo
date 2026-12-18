@@ -168,6 +168,12 @@ func passJSON(v any) any {
 	return jsonClone(v)
 }
 
+const (
+	workerPollerDaemonStopTimeout = 3 * time.Second
+	workerHandlerDrainTimeout     = 2 * time.Second
+	workerPersistenceReserve      = 3 * time.Second
+)
+
 // workerMsg is a message from the server to the worker.
 type workerMsg struct {
 	typ       string
@@ -175,6 +181,7 @@ type workerMsg struct {
 	op        string
 	args      any
 	ctx       context.Context
+	deadline  time.Time
 }
 
 // serverMsg is a message from the worker to the server.
@@ -469,51 +476,100 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		k.inbox.close()
-		pollerStopTimeout := k.pollerStopTimeout
-		if pollerStopTimeout <= 0 {
-			pollerStopTimeout = 5 * time.Second
+		clampStage := func(capDur time.Duration) time.Duration {
+			if m.deadline.IsZero() {
+				return capDur
+			}
+			avail := time.Until(m.deadline) - workerPersistenceReserve
+			if avail <= 0 {
+				return 0
+			}
+			if avail < capDur {
+				return avail
+			}
+			return capDur
+		}
+		pollerDaemonTimeout := k.pollerStopTimeout
+		if pollerDaemonTimeout <= 0 {
+			pollerDaemonTimeout = workerPollerDaemonStopTimeout
+		}
+		if k.daemon != nil && k.daemon.stopTimeout > 0 && k.daemon.stopTimeout < pollerDaemonTimeout {
+			pollerDaemonTimeout = k.daemon.stopTimeout
 		}
 		handlerDrainTimeout := k.handlerDrainTimeout
 		if handlerDrainTimeout <= 0 {
-			handlerDrainTimeout = 4 * time.Second
+			handlerDrainTimeout = workerHandlerDrainTimeout
 		}
+		// Stop feeder pollers and cancel/drain daemon tasks in parallel under a shared 3s cap.
 		stopDone := k.stopPollers()
+		var daemonDone <-chan struct{}
+		if k.daemon != nil {
+			daemonDone = k.daemon.beginStop()
+		}
+		drainDone := make(chan struct{})
+		go func() {
+			if stopDone != nil {
+				<-stopDone
+			}
+			if daemonDone != nil {
+				<-daemonDone
+			}
+			close(drainDone)
+		}()
+		pollerDaemonBudget := clampStage(pollerDaemonTimeout)
 		k.w.await(func() {
-			t := time.NewTimer(pollerStopTimeout)
+			if pollerDaemonBudget <= 0 {
+				select {
+				case <-drainDone:
+				default:
+					log.Printf("[Worker] Shutdown poller/daemon drain skipped (preserving persistence window); continuing")
+				}
+				return
+			}
+			t := time.NewTimer(pollerDaemonBudget)
 			defer t.Stop()
 			select {
-			case <-stopDone:
+			case <-drainDone:
 			case <-t.C:
-				log.Printf("[Worker] Shutdown poller stop timed out after %s; continuing", pollerStopTimeout)
+				log.Printf("[Worker] Shutdown poller/daemon drain timed out after %s; continuing", pollerDaemonBudget)
 			}
 		})
-		// Flush stores after feeder pollers have stopped.
+		// Drain in-flight DB_REQUEST and master message handlers under a 2s cap before persistence flushes and SQLite close.
+		handlersDone := make(chan struct{})
+		go func() {
+			k.handlerWG.Wait()
+			close(handlersDone)
+		}()
+		handlerBudget := clampStage(handlerDrainTimeout)
+		k.w.await(func() {
+			if handlerBudget <= 0 {
+				select {
+				case <-handlersDone:
+				default:
+					log.Printf("[Worker] Shutdown handler drain skipped (preserving persistence window); continuing")
+				}
+				return
+			}
+			t := time.NewTimer(handlerBudget)
+			defer t.Stop()
+			select {
+			case <-handlersDone:
+			case <-t.C:
+				log.Printf("[Worker] Shutdown handler drain timed out after %s; continuing", handlerBudget)
+			}
+		})
+		// Reserved persistence flush window: flush stores and visits, then close timetables and SQLite (WAL checkpoint).
 		if k.stopLiveD != nil {
 			k.stopLiveD()
 		}
 		if k.stopBusG != nil {
 			k.stopBusG()
 		}
-		// Stop daemon timers, drain active daemon tasks, and flush open visits.
 		if k.daemon != nil {
-			k.daemon.stop()
+			k.daemon.flushAllVisits()
 			k.daemon.writeRailVisits()
+			log.Printf("[IngestionDaemon] Ingestion Daemon Stopped.")
 		}
-		// Drain in-flight DB_REQUEST and master message handlers before closing SQLite handles.
-		handlersDone := make(chan struct{})
-		go func() {
-			k.handlerWG.Wait()
-			close(handlersDone)
-		}()
-		k.w.await(func() {
-			t := time.NewTimer(handlerDrainTimeout)
-			defer t.Stop()
-			select {
-			case <-handlersDone:
-			case <-t.C:
-				log.Printf("[Worker] Shutdown handler drain timed out after %s; continuing", handlerDrainTimeout)
-			}
-		})
 		if k.railTT != nil {
 			k.railTT.close()
 		}

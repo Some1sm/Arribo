@@ -1371,20 +1371,31 @@ func runServer() int {
 		return 1
 	case <-sig:
 	}
+	deadline := time.Now().Add(shutdownDeadline)
 	done := make(chan struct{})
 	go func() {
-		s.shutdown(httpSrv)
+		s.shutdown(httpSrv, deadline)
 		close(done)
 	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
 	select {
 	case <-done:
 		return 0
-	case <-time.After(22 * time.Second):
+	case <-timer.C:
 		return 1
 	}
 }
 
-func (s *Server) shutdown(httpSrv *http.Server) {
+const (
+	shutdownDeadline    = 12 * time.Second
+	httpShutdownTimeout = 3 * time.Second
+)
+
+func (s *Server) shutdown(httpSrv *http.Server, deadline time.Time) {
+	if deadline.IsZero() {
+		deadline = time.Now().Add(shutdownDeadline)
+	}
 	s.w.mu.Lock()
 	s.shuttingDown = true
 	s.publishProbeSnapshot()
@@ -1393,14 +1404,20 @@ func (s *Server) shutdown(httpSrv *http.Server) {
 	if s.stopMemTrim != nil {
 		s.stopMemTrim()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	if err := httpSrv.Shutdown(ctx); err != nil {
-		httpSrv.Close()
+	if httpSrv != nil {
+		httpBudget := min(httpShutdownTimeout, max(0, time.Until(deadline)))
+		ctx, cancel := context.WithTimeout(context.Background(), httpBudget)
+		if err := httpSrv.Shutdown(ctx); err != nil {
+			httpSrv.Close()
+		}
+		cancel()
 	}
-	cancel()
-	s.w.mu.Lock()
-	s.bridge.shutdown(15 * time.Second)
-	s.w.mu.Unlock()
+	if s.bridge != nil {
+		workerBudget := max(0, time.Until(deadline))
+		s.w.mu.Lock()
+		s.bridge.shutdown(workerBudget)
+		s.w.mu.Unlock()
+	}
 	consoleLog([]byte(`{"event":"shutdown_complete"}`))
 }
 
