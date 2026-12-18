@@ -885,3 +885,100 @@ func BenchmarkGetNetworkReport(b *testing.B) {
 		}
 	})
 }
+
+func TestNetworkStopVisitScanner(t *testing.T) {
+	newAggs := func() (map[string]*netOpAgg, map[string]float64) {
+		return map[string]*netOpAgg{
+				"renfe_rodalies": {
+					lines: map[string]*netAgg{},
+					stops: map[netStopKey]*netStopAgg{},
+				},
+			}, map[string]float64{
+				"renfe_rodalies": 5,
+			}
+	}
+
+	// 2026-07-15 08:30:00 Europe/Madrid (CEST = UTC+2 -> 06:30 UTC).
+	ts08 := float64(time.Date(2026, 7, 15, 6, 30, 0, 0, time.UTC).UnixMilli())
+	// 2026-07-15 19:15:00 Europe/Madrid (CEST = UTC+2 -> 17:15 UTC).
+	ts19 := float64(time.Date(2026, 7, 15, 17, 15, 0, 0, time.UTC).UnixMilli())
+
+	t.Run("combined mode updates lines, hours, stops and skips unknown agency", func(t *testing.T) {
+		opAggs, opOnTime := newAggs()
+		scan := networkStopVisitScanner(opAggs, opOnTime, true, true)
+
+		rows := [][]any{
+			{"unknown_op", "R1", "Mataró", 20.0, ts08},       // unknown agency -> skipped
+			{"renfe_rodalies", "R1", "Mataró", -2.0, ts08},   // early
+			{"renfe_rodalies", "R1", "Mataró", 5.0, ts08},    // on-time (boundary)
+			{"renfe_rodalies", "R1", "Mataró", 10.0, ts19},   // late, not severe
+			{"renfe_rodalies", "R1", "Vilassar", 20.0, ts19}, // late + severe
+		}
+		for _, r := range rows {
+			if !scan(nil, r) {
+				t.Fatal("scanner returned false, want true")
+			}
+		}
+
+		oa := opAggs["renfe_rodalies"]
+		if oa.total.visits != 4 || oa.total.early != 1 || oa.total.onTime != 1 || oa.total.late != 2 || oa.total.severe != 1 {
+			t.Fatalf("total agg = %+v, want visits=4 early=1 onTime=1 late=2 severe=1", oa.total)
+		}
+		if oa.total.delaySum != 33 || !oa.total.hasMax || oa.total.maxDelay != 20 {
+			t.Fatalf("total delay/max = %+v, want sum=33 max=20", oa.total)
+		}
+		if la := oa.lines["R1"]; la == nil || la.visits != 4 {
+			t.Fatalf("line R1 agg = %+v, want visits=4", la)
+		}
+		if oa.hours[8] == nil || oa.hours[8].visits != 2 || oa.hours[19] == nil || oa.hours[19].visits != 2 {
+			t.Fatalf("hours[8]=%+v hours[19]=%+v, want 2 visits each", oa.hours[8], oa.hours[19])
+		}
+		mataro := oa.stops[netStopKey{"R1", "Mataró"}]
+		if mataro == nil || mataro.agg.visits != 3 || mataro.agg.severe != 0 || mataro.byHour[8].visits != 2 || mataro.byHour[19].visits != 1 {
+			t.Fatalf("Mataró stop agg = %+v", mataro)
+		}
+		vilassar := oa.stops[netStopKey{"R1", "Vilassar"}]
+		if vilassar == nil || vilassar.agg.visits != 1 || vilassar.agg.severe != 1 || vilassar.byHour[19].visits != 1 {
+			t.Fatalf("Vilassar stop agg = %+v", vilassar)
+		}
+	})
+
+	t.Run("lines-only mode reads 4-column rows and leaves stops empty", func(t *testing.T) {
+		opAggs, opOnTime := newAggs()
+		scan := networkStopVisitScanner(opAggs, opOnTime, true, false)
+
+		scan(nil, []any{"unknown_op", "R1", 12.0, ts08})
+		scan(nil, []any{"renfe_rodalies", "R2", 18.0, ts08})
+
+		oa := opAggs["renfe_rodalies"]
+		if oa.total.visits != 1 || oa.total.late != 1 || oa.total.severe != 1 || oa.total.maxDelay != 18 {
+			t.Fatalf("total agg = %+v, want visits=1 late=1 severe=1 max=18", oa.total)
+		}
+		if la := oa.lines["R2"]; la == nil || la.visits != 1 {
+			t.Fatalf("line R2 agg = %+v, want visits=1", la)
+		}
+		if oa.hours[8] == nil || oa.hours[8].visits != 1 {
+			t.Fatalf("hours[8] = %+v, want visits=1", oa.hours[8])
+		}
+		if len(oa.stops) != 0 {
+			t.Fatalf("stops = %+v, want empty in lines-only mode", oa.stops)
+		}
+	})
+
+	t.Run("stops-only mode updates stops and leaves lines and totals empty", func(t *testing.T) {
+		opAggs, opOnTime := newAggs()
+		scan := networkStopVisitScanner(opAggs, opOnTime, false, true)
+
+		scan(nil, []any{"unknown_op", "R1", "Mataró", 16.0, ts19})
+		scan(nil, []any{"renfe_rodalies", "R1", "Mataró", 16.0, ts19})
+
+		oa := opAggs["renfe_rodalies"]
+		if oa.total.visits != 0 || len(oa.lines) != 0 || oa.hours[19] != nil {
+			t.Fatalf("expected total/lines/hours untouched in stops-only mode, got total=%+v lines=%d hours[19]=%+v", oa.total, len(oa.lines), oa.hours[19])
+		}
+		sa := oa.stops[netStopKey{"R1", "Mataró"}]
+		if sa == nil || sa.agg.visits != 1 || sa.agg.severe != 1 || sa.agg.maxDelay != 16 || sa.byHour[19] == nil || sa.byHour[19].visits != 1 {
+			t.Fatalf("stop agg = %+v, want visits=1 severe=1 max=16 hour[19]=1", sa)
+		}
+	})
+}

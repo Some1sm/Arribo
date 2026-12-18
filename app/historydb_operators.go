@@ -592,6 +592,31 @@ func strOrNil(s string) any {
 	return s
 }
 
+// operatorLineStopVisitScanner returns an r.each row callback for stop_visits
+// scans in getOperatorLineReport. Stations are always updated; hourly buckets
+// are updated unconditionally when hourBoundaryEnd <= 0, or only for rows with
+// ts < hourBoundaryEnd when a partial-hour cutoff is provided.
+func operatorLineStopVisitScanner(
+	onTimeMax, hourBoundaryEnd float64,
+	addStation func(stopName string, n, dSum, mDelay, rOnTime float64),
+	addHour func(hr int, n, dSum, rOnTime float64),
+) func([]string, []any) bool {
+	return func(_ []string, vals []any) bool {
+		stopName := jsString(vals[0])
+		delay := jsNumber(vals[1])
+		ts := jsNumber(vals[2])
+		inOnTime := 0.0
+		if delay >= -1 && delay <= onTimeMax {
+			inOnTime = 1
+		}
+		addStation(stopName, 1, delay, delay, inOnTime)
+		if hourBoundaryEnd <= 0 || ts < hourBoundaryEnd {
+			addHour(madridTime(int64(ts)).Hour(), 1, delay, inOnTime)
+		}
+		return true
+	}
+}
+
 // getOperatorLineReport is one GTFS-RT line's punctuality in the last
 // `hours`: per station and per hour of the day (Europe/Madrid). Stations
 // come back unordered; the server puts them in line order.
@@ -653,18 +678,7 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 			err = r.each(`SELECT stop_name, delay_mins, last_ts
 			  FROM stop_visits WHERE agency_id = ? AND line_code = ? AND last_ts >= ? AND `+validDelaySQL,
 				[]any{agencyID, line, cutoff},
-				func(_ []string, vals []any) bool {
-					stopName := jsString(vals[0])
-					delay := jsNumber(vals[1])
-					ts := jsNumber(vals[2])
-					inOnTime := 0.0
-					if delay >= -1 && delay <= on {
-						inOnTime = 1
-					}
-					addStation(stopName, 1, delay, delay, inOnTime)
-					addHour(madridTime(int64(ts)).Hour(), 1, delay, inOnTime)
-					return true
-				})
+				operatorLineStopVisitScanner(on, 0, addStation, addHour))
 			if err != nil {
 				return err
 			}
@@ -718,20 +732,7 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 			  FROM stop_visits
 			  WHERE agency_id = ? AND line_code = ? AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
 				[]any{agencyID, line, cutoff, dayBoundaryEnd, lastID},
-				func(_ []string, vals []any) bool {
-					stopName := jsString(vals[0])
-					delay := jsNumber(vals[1])
-					ts := jsNumber(vals[2])
-					inOnTime := 0.0
-					if delay >= -1 && delay <= on {
-						inOnTime = 1
-					}
-					addStation(stopName, 1, delay, delay, inOnTime)
-					if ts < hourBoundaryEnd {
-						addHour(madridTime(int64(ts)).Hour(), 1, delay, inOnTime)
-					}
-					return true
-				})
+				operatorLineStopVisitScanner(on, hourBoundaryEnd, addStation, addHour))
 			if err != nil {
 				return err
 			}
@@ -742,18 +743,7 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 				  FROM stop_visits
 				  WHERE id > ? AND +agency_id = ? AND line_code = ? AND last_ts >= ? AND `+validDelaySQL,
 					[]any{lastID, agencyID, line, cutoff},
-					func(_ []string, vals []any) bool {
-						stopName := jsString(vals[0])
-						delay := jsNumber(vals[1])
-						ts := jsNumber(vals[2])
-						inOnTime := 0.0
-						if delay >= -1 && delay <= on {
-							inOnTime = 1
-						}
-						addStation(stopName, 1, delay, delay, inOnTime)
-						addHour(madridTime(int64(ts)).Hour(), 1, delay, inOnTime)
-						return true
-					})
+					operatorLineStopVisitScanner(on, 0, addStation, addHour))
 				if err != nil {
 					return err
 				}

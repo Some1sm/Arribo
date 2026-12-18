@@ -1146,3 +1146,95 @@ func BenchmarkGetOperatorLineReport(b *testing.B) {
 		}
 	}
 }
+
+func TestOperatorLineStopVisitScanner(t *testing.T) {
+	// 2026-07-15 10:00:00 Europe/Madrid (CEST = UTC+2 -> 08:00 UTC).
+	boundary := float64(time.Date(2026, 7, 15, 8, 0, 0, 0, time.UTC).UnixMilli())
+	beforeBoundary := boundary - 60_000 // 09:59 Madrid
+	atBoundary := boundary              // 10:00 Madrid
+	afterBoundary := boundary + 60_000  // 10:01 Madrid
+
+	t.Run("unbounded updates both station and hour buckets and classifies on-time bounds", func(t *testing.T) {
+		stations := map[string]*operatorLineStationAgg{}
+		var hours [24]operatorHourAgg
+		addStation := func(stopName string, n, dSum, mDelay, rOnTime float64) {
+			sa := stations[stopName]
+			if sa == nil {
+				sa = &operatorLineStationAgg{station: stopName, maxDelay: mDelay}
+				stations[stopName] = sa
+			} else if mDelay > sa.maxDelay {
+				sa.maxDelay = mDelay
+			}
+			sa.visits += n
+			sa.delaySum += dSum
+			sa.onTime += rOnTime
+		}
+		addHour := func(hr int, n, dSum, rOnTime float64) {
+			hours[hr].visits += n
+			hours[hr].delaySum += dSum
+			hours[hr].onTime += rOnTime
+		}
+
+		scan := operatorLineStopVisitScanner(5, 0, addStation, addHour)
+		rows := [][]any{
+			{"Mataró", -2.0, beforeBoundary}, // early (not on-time)
+			{"Mataró", -1.0, beforeBoundary}, // on-time lower bound
+			{"Mataró", 5.0, atBoundary},      // on-time upper bound
+			{"Mataró", 6.0, afterBoundary},   // late (not on-time)
+		}
+		for _, r := range rows {
+			if !scan(nil, r) {
+				t.Fatal("scanner returned false, want true")
+			}
+		}
+
+		sa := stations["Mataró"]
+		if sa == nil || sa.visits != 4 || sa.delaySum != 8 || sa.maxDelay != 6 || sa.onTime != 2 {
+			t.Fatalf("station agg = %+v, want visits=4 delaySum=8 maxDelay=6 onTime=2", sa)
+		}
+		if hours[9].visits != 2 || hours[9].onTime != 1 {
+			t.Fatalf("hours[9] = %+v, want visits=2 onTime=1", hours[9])
+		}
+		if hours[10].visits != 2 || hours[10].onTime != 1 {
+			t.Fatalf("hours[10] = %+v, want visits=2 onTime=1", hours[10])
+		}
+	})
+
+	t.Run("hourBoundaryEnd gates addHour strictly to ts < hourBoundaryEnd while always updating stations", func(t *testing.T) {
+		stations := map[string]*operatorLineStationAgg{}
+		var hours [24]operatorHourAgg
+		addStation := func(stopName string, n, dSum, mDelay, rOnTime float64) {
+			sa := stations[stopName]
+			if sa == nil {
+				sa = &operatorLineStationAgg{station: stopName, maxDelay: mDelay}
+				stations[stopName] = sa
+			} else if mDelay > sa.maxDelay {
+				sa.maxDelay = mDelay
+			}
+			sa.visits += n
+			sa.delaySum += dSum
+			sa.onTime += rOnTime
+		}
+		addHour := func(hr int, n, dSum, rOnTime float64) {
+			hours[hr].visits += n
+			hours[hr].delaySum += dSum
+			hours[hr].onTime += rOnTime
+		}
+
+		scan := operatorLineStopVisitScanner(5, boundary, addStation, addHour)
+		scan(nil, []any{"Mataró", 2.0, beforeBoundary}) // station + hour 9
+		scan(nil, []any{"Mataró", 4.0, atBoundary})     // station only (ts == boundary)
+		scan(nil, []any{"Mataró", 7.0, afterBoundary})  // station only (ts > boundary)
+
+		sa := stations["Mataró"]
+		if sa == nil || sa.visits != 3 || sa.delaySum != 13 || sa.maxDelay != 7 || sa.onTime != 2 {
+			t.Fatalf("station agg = %+v, want visits=3 delaySum=13 maxDelay=7 onTime=2", sa)
+		}
+		if hours[9].visits != 1 || hours[9].delaySum != 2 || hours[9].onTime != 1 {
+			t.Fatalf("hours[9] = %+v, want visits=1 delaySum=2 onTime=1", hours[9])
+		}
+		if hours[10].visits != 0 {
+			t.Fatalf("hours[10] = %+v, want 0 visits when ts >= hourBoundaryEnd", hours[10])
+		}
+	})
+}
