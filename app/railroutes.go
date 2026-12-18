@@ -402,17 +402,33 @@ func buildBusRoutesJSONMode(entries []busRouteEntry, encoded bool) []byte {
 	return toJSON(O("success", true, "lines", lines))
 }
 
-// hBusRoutes serves static route geometry for every trackable Mataró bus line
-// in a single cached, precompressed response (GET /api/network/bus-routes[?enc=1]).
-// Lines whose geometry is unavailable during startup are skipped without
-// failing the response.
-func (s *Server) hBusRoutes(q *xreq, res *xres) error {
+type busRouteSource struct {
+	id             string
+	code           string
+	name           string
+	color          string
+	tmpl           *Obj
+	primaryRoute   *Obj
+	secondaryRoute *Obj
+}
+
+func rawCoordsLen(v any) int {
+	switch arr := v.(type) {
+	case []any:
+		return len(arr)
+	case [][2]float64:
+		return len(arr)
+	}
+	return 0
+}
+
+func busRoutesCatalogKey(s *Server) (string, []busRouteSource) {
 	var allLines []any
 	if s.registry != nil {
 		_ = tryJS(func() { allLines = s.registry.getAllLines() })
 	}
 
-	entries := make([]busRouteEntry, 0, len(allLines))
+	sources := make([]busRouteSource, 0, len(allLines))
 	var keyBuf strings.Builder
 	var trackerPtr any
 	if s.w != nil {
@@ -434,12 +450,13 @@ func (s *Server) hBusRoutes(q *xreq, res *xres) error {
 			if rerr != nil || r == nil || r.Tracker == nil {
 				return
 			}
-			var primary, secondary [][2]float64
 			code := jsString(or(l.Get("code"), "L"+id))
 			name := jsTrim(jsString(l.Get("name")))
 			color := jsString(or(l.Get("color"), "#009485"))
 
-			if tmpl := r.Tracker.staticTemplate(r.LineID + "_both"); tmpl != nil {
+			var tmpl, primaryRoute, secondaryRoute *Obj
+			var primaryLen, secondaryLen int
+			if tmpl = r.Tracker.staticTemplate(r.LineID + "_both"); tmpl != nil {
 				if c := jsString(tmpl.Get("code")); c != "" {
 					code = c
 				}
@@ -449,41 +466,83 @@ func (s *Server) hBusRoutes(q *xreq, res *xres) error {
 				if col := jsString(tmpl.Get("color")); col != "" {
 					color = col
 				}
-				primary = anyToLatLonPairs(tmpl.Get("coords"))
-				secondary = anyToLatLonPairs(tmpl.Get("secondaryCoords"))
+				primaryLen = rawCoordsLen(tmpl.Get("coords"))
+				secondaryLen = rawCoordsLen(tmpl.Get("secondaryCoords"))
 			} else {
 				routes := r.Tracker.routes(r.LineID)
 				if len(routes) > 0 && routes[0] != nil {
-					primary = anyToLatLonPairs(polylinePairs(routes[0]))
+					primaryRoute = routes[0]
+					primaryLen = rawCoordsLen(primaryRoute.Get("coords"))
 				}
 				if len(routes) > 1 && routes[1] != nil {
-					secondary = anyToLatLonPairs(polylinePairs(routes[1]))
+					secondaryRoute = routes[1]
+					secondaryLen = rawCoordsLen(secondaryRoute.Get("coords"))
 				}
 			}
 
-			if len(primary) < 2 && len(secondary) < 2 {
+			if primaryLen < 2 && secondaryLen < 2 {
 				return
 			}
-			entries = append(entries, busRouteEntry{
-				id:        id,
-				code:      code,
-				name:      name,
-				color:     color,
-				primary:   primary,
-				secondary: secondary,
+			sources = append(sources, busRouteSource{
+				id:             id,
+				code:           code,
+				name:           name,
+				color:          color,
+				tmpl:           tmpl,
+				primaryRoute:   primaryRoute,
+				secondaryRoute: secondaryRoute,
 			})
-			fmt.Fprintf(&keyBuf, "%s:%s:%d:%d|", id, color, len(primary), len(secondary))
+			fmt.Fprintf(&keyBuf, "%s:%s:%s:%s:%p:%p:%p:%d:%d|",
+				id, code, name, color, tmpl, primaryRoute, secondaryRoute, primaryLen, secondaryLen)
 		})
 	}
 
-	key := keyBuf.String()
+	return keyBuf.String(), sources
+}
+
+func resolveBusRouteEntries(sources []busRouteSource) []busRouteEntry {
+	entries := make([]busRouteEntry, 0, len(sources))
+	for _, src := range sources {
+		var primary, secondary [][2]float64
+		if src.tmpl != nil {
+			primary = anyToLatLonPairs(src.tmpl.Get("coords"))
+			secondary = anyToLatLonPairs(src.tmpl.Get("secondaryCoords"))
+		} else {
+			if src.primaryRoute != nil {
+				primary = anyToLatLonPairs(polylinePairs(src.primaryRoute))
+			}
+			if src.secondaryRoute != nil {
+				secondary = anyToLatLonPairs(polylinePairs(src.secondaryRoute))
+			}
+		}
+		if len(primary) < 2 && len(secondary) < 2 {
+			continue
+		}
+		entries = append(entries, busRouteEntry{
+			id:        src.id,
+			code:      src.code,
+			name:      src.name,
+			color:     src.color,
+			primary:   primary,
+			secondary: secondary,
+		})
+	}
+	return entries
+}
+
+// hBusRoutes serves static route geometry for every trackable Mataró bus line
+// in a single cached, precompressed response (GET /api/network/bus-routes[?enc=1]).
+// Lines whose geometry is unavailable during startup are skipped without
+// failing the response.
+func (s *Server) hBusRoutes(q *xreq, res *xres) error {
+	key, sources := busRoutesCatalogKey(s)
 	encoded := qv(q, "enc") == "1"
 	cache := &busRoutesCache
 	if encoded {
 		cache = &busRoutesEncCache
 	}
 	cache.serve(s, q, res, key, railRouteCacheTTL, 120, func() []byte {
-		return buildBusRoutesJSONMode(entries, encoded)
+		return buildBusRoutesJSONMode(resolveBusRouteEntries(sources), encoded)
 	})
 	return nil
 }
