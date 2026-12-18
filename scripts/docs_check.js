@@ -42,6 +42,101 @@ const VALID_MODULAR_SUFFIXES = [
 
 const MONOLITH_SCAN_EXTS = new Set(['.js', '.cjs', '.html', '.css', '.md']);
 
+const MONOLITH_SCAN_EXCLUDED_PREFIXES = [
+  'docs/history/',
+  'docs/catalonia-review/gemini-raw/'
+];
+
+const MONOLITH_SCAN_EXCLUDED_FILES = new Set([
+  'docs/research/catalonia-2026/02-rodalies-trains.md'
+]);
+
+const RETIRED_MONOLITHIC_I18N_BARE_RE = /^(?:ca|es|en)\.js$/;
+const RETIRED_MONOLITHIC_I18N_PATH_RE =
+  /^(?:\/?public\/|\/?js\/|\/)?(?:js\/)?i18n\/(?:(?:ca|es|en)\.js|\{[^{}]*\b(?:ca|es|en)\b[^{}]*\}\.js)$/;
+
+const STALE_BUILD_CLAIM_PATTERNS = [
+  {
+    re: /\brecursive(?:ly)?\s+(?:js\s+|css\s+|js\/css\s+)?minif(?:ier|y|ies|ying)\b/i,
+    reason: 'stale recursive minification claim (minify_public.js emits per-page esbuild bundles)'
+  },
+  {
+    re: /\bminif(?:y|ies|ying)\b[^.\n]*\brecursively\b/i,
+    reason: 'stale recursive minification claim (minify_public.js emits per-page esbuild bundles)'
+  },
+  {
+    re: /\b(?:html\b[^.\n]{0,30}\bsw\.js|\bsw\.js\b[^.\n]{0,30}\bhtml)\b[^.\n]{0,40}\b(?:served\s+)?unchanged\b/i,
+    reason: 'stale unchanged HTML/sw.js claim (minify_public.js rewrites HTML script tags and sw.js)'
+  }
+];
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasDocToken(text, token) {
+  return new RegExp(`(?:^|[^\\w.-])${escapeRegExp(token)}(?=$|[^\\w.-]|\\.(?!\\w))`).test(text);
+}
+
+function isRetiredMonolithicI18nPath(token) {
+  const normalized = token.replace(/\\/g, '/').replace(/(?::L?\d.*|#.*|\?.*)$/, '');
+  return (
+    RETIRED_MONOLITHIC_I18N_BARE_RE.test(normalized) ||
+    RETIRED_MONOLITHIC_I18N_PATH_RE.test(normalized)
+  );
+}
+
+function discoverCssEntrypoints(root) {
+  const cssDir = path.join(root, 'public', 'css');
+  if (!fs.existsSync(cssDir)) return [];
+  return fs.readdirSync(cssDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.css'))
+    .map(entry => entry.name)
+    .sort();
+}
+
+function discoverCssCoreFiles(root) {
+  const coreDir = path.join(root, 'public', 'css', 'core');
+  if (!fs.existsSync(coreDir)) return [];
+  return fs.readdirSync(coreDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.css'))
+    .map(entry => entry.name)
+    .sort();
+}
+
+function discoverI18nNamespaces(root) {
+  const i18nDir = path.join(root, 'public', 'js', 'i18n');
+  if (!fs.existsSync(i18nDir)) return [];
+  return fs.readdirSync(i18nDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort();
+}
+
+function extractI18nDocSection(text) {
+  const lines = text.split(/\r?\n/);
+  const blocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].includes('public/js/i18n/')) continue;
+    let start = i;
+    while (start > 0 && lines[start - 1].trim() !== '' && !/^\s*#{1,6}\s/.test(lines[start - 1])) {
+      if (/^\s*-\s/.test(lines[start])) break;
+      start--;
+    }
+    let end = i;
+    while (
+      end + 1 < lines.length &&
+      lines[end + 1].trim() !== '' &&
+      !/^\s*(?:#{1,6}\s|-\s)/.test(lines[end + 1])
+    ) {
+      end++;
+    }
+    blocks.push(lines.slice(start, end + 1).join('\n'));
+    i = end;
+  }
+  return blocks.join('\n');
+}
+
 function discoverNodeTestSuiteCount(root) {
   const testDir = path.join(root, 'test');
   if (!fs.existsSync(testDir)) return null;
@@ -97,7 +192,12 @@ function checkBacktickedPaths(root, file, lines, fail) {
 
     for (const match of line.matchAll(/`([^`]+)`/g)) {
       const raw = match[1].trim();
-      if (!raw || raw.startsWith('/') || raw.includes(' ') || raw.includes('*') || raw.includes('{') || raw.includes('<') || raw.includes('...')) {
+      if (!raw) continue;
+      if (isRetiredMonolithicI18nPath(raw)) {
+        fail(file, `Retired monolithic i18n path at line ${i + 1}: ${raw}`);
+        continue;
+      }
+      if (raw.startsWith('/') || raw.includes(' ') || raw.includes('*') || raw.includes('{') || raw.includes('<') || raw.includes('...')) {
         continue;
       }
       if (!/^(?:\.?[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]*$/.test(raw)) continue;
@@ -107,6 +207,64 @@ function checkBacktickedPaths(root, file, lines, fail) {
       if (historicalAllow && historicalAllow.has(raw)) continue;
       if (!fs.existsSync(path.resolve(root, raw))) {
         fail(file, `Missing backticked path at line ${i + 1}: ${raw}`);
+      }
+    }
+  }
+}
+
+function checkStaleBuildClaims(file, lines, fail) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (const { re, reason } of STALE_BUILD_CLAIM_PATTERNS) {
+      if (re.test(line)) {
+        fail(file, `Stale build claim at line ${i + 1}: ${reason}`);
+        break;
+      }
+    }
+  }
+}
+
+function checkFrontendParity(root, guideTexts, fail) {
+  const cssEntrypoints = discoverCssEntrypoints(root);
+  if (cssEntrypoints.length > 0) {
+    const hasModularEntrypoints =
+      cssEntrypoints.length > 1 ||
+      cssEntrypoints.some(name =>
+        /@import\b/.test(fs.readFileSync(path.join(root, 'public', 'css', name), 'utf8'))
+      );
+    for (const file of GUIDES) {
+      const text = guideTexts.get(file);
+      if (text === undefined) continue;
+      if (!hasModularEntrypoints && !/\.css\b|public\/css\//.test(text)) continue;
+      for (const entry of cssEntrypoints) {
+        if (!hasDocToken(text, entry)) {
+          fail(file, `Missing CSS entrypoint reference: ${entry}`);
+        }
+      }
+    }
+  }
+
+  const cssCoreFiles = discoverCssCoreFiles(root);
+  if (cssCoreFiles.length > 0 && guideTexts.has('UI_GUIDE.md')) {
+    const uiText = guideTexts.get('UI_GUIDE.md');
+    for (const coreFile of cssCoreFiles) {
+      if (!hasDocToken(uiText, coreFile)) {
+        fail('UI_GUIDE.md', `Missing public/css/core/ file reference: ${coreFile}`);
+      }
+    }
+  }
+
+  const i18nNamespaces = discoverI18nNamespaces(root);
+  if (i18nNamespaces.length > 0 && guideTexts.has('AGENTS.md')) {
+    const agentsText = guideTexts.get('AGENTS.md');
+    const i18nSection = extractI18nDocSection(agentsText);
+    if (!i18nSection) {
+      fail('AGENTS.md', 'Missing public/js/i18n/ namespace documentation');
+    } else {
+      for (const ns of i18nNamespaces) {
+        if (!hasDocToken(i18nSection, ns)) {
+          fail('AGENTS.md', `Missing public/js/i18n/ namespace reference: ${ns}`);
+        }
       }
     }
   }
@@ -146,20 +304,31 @@ function isValidModularPath(token) {
   return false;
 }
 
+function isMonolithScanExcluded(relPath) {
+  if (MONOLITH_SCAN_EXCLUDED_FILES.has(relPath)) return true;
+  return MONOLITH_SCAN_EXCLUDED_PREFIXES.some(prefix => relPath.startsWith(prefix));
+}
+
 function checkBannedMonoliths(root, fail) {
-  const targets = [];
+  const targetSet = new Set();
   const eslintConfig = path.join(root, 'eslint.config.js');
-  if (fs.existsSync(eslintConfig)) targets.push(eslintConfig);
-  for (const dir of ['scripts', 'public', 'test']) {
-    walkFiles(path.join(root, dir), targets);
+  if (fs.existsSync(eslintConfig)) targetSet.add(eslintConfig);
+  for (const guide of GUIDES) {
+    const absGuide = path.join(root, guide);
+    if (fs.existsSync(absGuide)) targetSet.add(absGuide);
+  }
+  for (const dir of ['scripts', 'public', 'test', 'docs']) {
+    for (const f of walkFiles(path.join(root, dir))) {
+      targetSet.add(f);
+    }
   }
 
   const escaped = BANNED_MONOLITH_NAMES.map(n => n.replace('.', '\\.'));
   const monolithRe = new RegExp(`([\\w./-]*\\b(?:${escaped.join('|')}))\\b`, 'g');
 
-  for (const absPath of targets) {
+  for (const absPath of targetSet) {
     const relPath = path.relative(root, absPath).split(path.sep).join('/');
-    if (relPath.startsWith('docs/history/')) continue;
+    if (isMonolithScanExcluded(relPath)) continue;
     const lines = fs.readFileSync(absPath, 'utf8').split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -182,6 +351,7 @@ function checkDocs(root = path.join(__dirname, '..')) {
     : {};
   const actualSuiteCount = discoverNodeTestSuiteCount(root);
   const errors = [];
+  const guideTexts = new Map();
 
   function fail(file, message) {
     errors.push(`${file}: ${message}`);
@@ -195,6 +365,7 @@ function checkDocs(root = path.join(__dirname, '..')) {
     }
     const text = fs.readFileSync(abs, 'utf8');
     const lines = text.split(/\r?\n/);
+    guideTexts.set(file, text);
 
     for (const match of text.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
       const target = match[1].split('#')[0];
@@ -212,9 +383,10 @@ function checkDocs(root = path.join(__dirname, '..')) {
 
     checkCodeFences(file, lines, fail);
     checkBacktickedPaths(root, file, lines, fail);
+    checkStaleBuildClaims(file, lines, fail);
     for (const match of text.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
       const raw = match[1].replace(/(?::L?\d.*|#.*)$/, '');
-      if (/[*?]/.test(raw)) continue;
+      if (/[*?]/.test(raw) || isRetiredMonolithicI18nPath(raw)) continue;
       const brace = /^([^{]*)\{([^{}]+)\}(.*)$/.exec(raw);
       if (!brace) continue;
       const candidates = brace[2].split(',').map(part => `${brace[1]}${part}${brace[3]}`);
@@ -226,6 +398,7 @@ function checkDocs(root = path.join(__dirname, '..')) {
     checkTestSuiteCounts(file, text, actualSuiteCount, fail);
   }
 
+  checkFrontendParity(root, guideTexts, fail);
   checkBannedMonoliths(root, fail);
 
   return { errors, failures: errors.length };

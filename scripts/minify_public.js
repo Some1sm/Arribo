@@ -9,7 +9,7 @@
  *    `<dir>/js/bundles/<page>.bundle.js`, validates syntax with `new vm.Script`,
  *    and rewrites the HTML page to load that single local bundle (preserving
  *    external `<script>` tags such as Leaflet).
- *  - Minifies and keeps on-demand locale files (`/js/i18n/es.js`, `/js/i18n/en.js`)
+ *  - Minifies and keeps split on-demand locale files (`/js/i18n/{common,main,dades,plan,static}/{es,en}.js`)
  *    for `WARM_LOCALE` and removes superseded individual JS source files.
  *  - Bundles top-level `<dir>/css/*.css` entrypoints via css_bundle.js, minifies
  *    them with esbuild, and removes CSS module subdirectories.

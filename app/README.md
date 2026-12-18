@@ -69,9 +69,11 @@ docker run --rm -v "$PWD/app":/src -w /src -e CGO_ENABLED=0 golang:1.26-alpine g
 
 The `Dockerfile` builds the image: its `assets` stage runs
 `scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
-(`public/css/base.css`, `dades.css`, `plan.css`) `@import` graph through
-`scripts/lib/css_bundle.js` and minifies it with esbuild, and recursively
-minifies every `public/js/**` file; the `build` stage compiles the Go binary;
+(`public/css/base.css`, `index.css`, `dades.css`, `plan.css`) `@import` graph
+through `scripts/lib/css_bundle.js` and minifies it with esbuild, emits
+per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves and
+minifies the split on-demand locale files, and rewrites the HTML `<script>`
+tags plus `public/sw.js` precache arrays; the `build` stage compiles the Go binary;
 the `scratch` runtime copies the minified `public/`, `src/data/` and the
 binary. The same environment
 variables apply (`PORT`, `TZ`, `DATA_DIR`, `DB_PATH`, `REPORTS_DIR`,
