@@ -441,12 +441,22 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   assert.ok(h.getInvalidateCount() > beforeUpInvalidates, 'invalidateSize runs on mobile-to-desktop resize');
   ok('resizing on landing view clears pseudo-fullscreen cleanly');
 
-  // Verify mobile (< 960px) CSS defines floating map, map window, and 2-col line grid
+  // Verify mobile (< 960px) CSS defines floating map, zoom offsets, map window peek, and 2-col line grid
   const mobile = mediaBlock('(max-width: 959px)');
   assert.ok(/position:\s*fixed/.test(rule(mobile, 'body.is-landing-view #network-map-container') || ''), 'mobile #network-map-container is fixed full-viewport');
-  assert.ok(/height:\s*clamp\(/.test(rule(mobile, 'body.is-landing-view .landing-map-window') || ''), 'mobile .landing-map-window defines open map window');
+  const mobileZoom = rule(mobile, 'body.is-landing-view #network-map-container .leaflet-top.leaflet-left') || '';
+  const mobileZoomTop = /top:\s*(\d+)px/.exec(mobileZoom);
+  assert.ok(mobileZoomTop && Number(mobileZoomTop[1]) >= 280, 'mobile .leaflet-top.leaflet-left clears the hero card and HUD row in default mode');
+  const mobileExploreZoom = rule(mobile, 'body.is-landing-view.is-map-explore #network-map-container .leaflet-top.leaflet-left') || '';
+  assert.ok(/top:\s*52px/.test(mobileExploreZoom), 'mobile Explore Map restores .leaflet-top.leaflet-left top: 52px');
+  const mobileMapWindow = rule(mobile, 'body.is-landing-view .landing-map-window') || '';
+  const mobileMapWindowSubtract = /height:\s*clamp\([^,]+,\s*calc\(100dvh\s*-\s*(\d+)px\)/.exec(mobileMapWindow);
+  assert.ok(mobileMapWindowSubtract && Number(mobileMapWindowSubtract[1]) >= 450, 'mobile .landing-map-window uses clamp() with enough subtraction for discovery sheet peek');
   assert.ok(/repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(rule(mobile, 'body.is-landing-view .landing-lines-grid') || ''), 'mobile .landing-lines-grid uses 2-column grid');
-  ok('mobile CSS (< 960px) defines floating map, open map window, and 2-column line grid');
+  const lineOperator = rule(css, '.landing-line-operator') || '';
+  assert.ok(/display:\s*block/.test(lineOperator) && !/display:\s*flex/.test(lineOperator), '.landing-line-operator uses block layout for ellipsis truncation');
+  assert.ok(/white-space:\s*nowrap/.test(lineOperator) && /overflow:\s*hidden/.test(lineOperator) && /text-overflow:\s*ellipsis/.test(lineOperator), '.landing-line-operator keeps nowrap, hidden overflow, and ellipsis');
+  ok('mobile CSS (< 960px) defines floating map, zoom offsets, sheet peek window, 2-column line grid, and block operator ellipsis');
 
   // Verify #btn-landing-expand-map relocates focus before hiding when removing is-map-collapsed
   h.body.classList.add('is-landing-view', 'is-map-collapsed');
