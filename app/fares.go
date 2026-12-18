@@ -62,12 +62,13 @@ type fareTable struct {
 	Stations          map[string]string         `json:"stations"`
 
 	// Derived lookup maps populated in readFareTable.
-	boundaryStopSet  map[string]bool
-	boundaryNameSet  map[string]bool
-	nonIntegratedSet map[string]bool // "agency:LINE" (uppercased line)
-	aerobusRouteSet  map[string]bool
-	airportStopIDs   map[string]bool
-	airportStopNames map[string]bool
+	boundaryStopSet     map[string]bool
+	boundaryNameSet     map[string]bool
+	nonIntegratedSet    map[string]bool // "agency:LINE" (uppercased line)
+	aerobusRouteSet     map[string]bool
+	airportMetroLineSet map[string]bool
+	airportStopIDs      map[string]bool
+	airportStopNames    map[string]bool
 }
 
 // fares is set once at start-up (or by a test) and only read afterwards.
@@ -125,6 +126,12 @@ func readFareTable(path string) (*fareTable, error) {
 	t.aerobusRouteSet = make(map[string]bool, len(t.Overrides.Aerobus.Routes))
 	for _, r := range t.Overrides.Aerobus.Routes {
 		t.aerobusRouteSet[strings.ToUpper(strings.TrimSpace(r))] = true
+	}
+	t.airportMetroLineSet = make(map[string]bool, len(t.Overrides.AirportMetro.Lines))
+	for _, l := range t.Overrides.AirportMetro.Lines {
+		if norm := strings.ToUpper(strings.TrimSpace(l)); norm != "" {
+			t.airportMetroLineSet[norm] = true
+		}
 	}
 	t.airportStopIDs = make(map[string]bool, len(t.Overrides.AirportMetro.StopIDs))
 	for _, id := range t.Overrides.AirportMetro.StopIDs {
@@ -259,6 +266,10 @@ func (t *fareTable) isAerobusLeg(l fareLeg) bool {
 }
 
 func (t *fareTable) isAirportMetroLeg(l fareLeg) bool {
+	mode := strings.ToLower(strings.TrimSpace(l.mode))
+	if mode == "bus" || mode == "tram" {
+		return false
+	}
 	checkStop := func(id, name string) bool {
 		if id != "" && t.airportStopIDs[strings.TrimSpace(id)] {
 			return true
@@ -271,15 +282,19 @@ func (t *fareTable) isAirportMetroLeg(l fareLeg) bool {
 	if !checkStop(l.fromID, l.fromName) && !checkStop(l.toID, l.toName) {
 		return false
 	}
-	if l.agency == "" || strings.EqualFold(l.agency, "tmb") || strings.EqualFold(l.agency, "tmb_metro") {
-		return true
-	}
 	code := strings.ToUpper(strings.TrimSpace(l.lineCode))
+	if code == "" {
+		return false
+	}
+	if len(t.airportMetroLineSet) > 0 {
+		return t.airportMetroLineSet[code]
+	}
 	return code == "L9S" || code == "L9 SUD"
 }
 
 type fareLeg struct {
 	rail              bool
+	mode              string
 	agency            string
 	lineCode          string
 	fromID, toID      string
@@ -307,8 +322,10 @@ func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 		if lineCode == "" {
 			lineCode = l.Str("lineId")
 		}
+		mode := strings.ToLower(strings.TrimSpace(l.Str("mode")))
 		fl := fareLeg{
-			rail:     l.Str("mode") == "rail",
+			rail:     mode == "rail",
+			mode:     mode,
 			lineCode: lineCode,
 			boardMs:  int64(b),
 			alightMs: int64(a),

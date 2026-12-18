@@ -221,7 +221,7 @@ const syntheticFareTableJSON = `{
 			"note": "Aerobús no integrat"
 		},
 		"airportMetro": {
-			"lines": ["L9S"],
+			"lines": ["L9S", "L9 Sud"],
 			"stopIds": ["1.901"],
 			"stopNames": ["Aeroport T1"],
 			"single": 5.9,
@@ -327,7 +327,7 @@ func TestFareLoadAndReadTable(t *testing.T) {
 	if fares == nil {
 		t.Fatal("loadFares on valid file must set global fares")
 	}
-	if fares.Currency != "EUR" || !fares.aerobusRouteSet["A1"] || !fares.nonIntegratedSet["fgc:L1"] {
+	if fares.Currency != "EUR" || !fares.aerobusRouteSet["A1"] || !fares.nonIntegratedSet["fgc:L1"] || !fares.airportMetroLineSet["L9S"] || !fares.airportMetroLineSet["L9 SUD"] {
 		t.Errorf("unexpected loaded fare table derived sets: %+v", fares)
 	}
 }
@@ -393,18 +393,30 @@ func TestFareLookupFallbacks(t *testing.T) {
 		t.Error("tmb agency must not match Aerobús")
 	}
 
-	// isAirportMetroLeg: stop-name fallback and L9S / L9 Sud fallback for non-TMB agency.
-	if !tbl.isAirportMetroLeg(fareLeg{agency: "tmb", fromID: "unknown", fromName: "Aeroport T1"}) {
-		t.Error("expected stop-name fallback to match Airport Metro")
+	// isAirportMetroLeg: stop-name fallback, configured line matching, and mode guards.
+	if !tbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: "L9S", fromID: "unknown", fromName: "Aeroport T1"}) {
+		t.Error("expected stop-name fallback with L9S to match Airport Metro")
 	}
-	if !tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: "L9S", toID: "1.901"}) {
-		t.Error("expected L9S lineCode fallback to match Airport Metro")
+	if tbl.isAirportMetroLeg(fareLeg{agency: "tmb", fromID: "unknown", fromName: "Aeroport T1"}) {
+		t.Error("tmb leg without matching lineCode must not match Airport Metro")
+	}
+	if tbl.isAirportMetroLeg(fareLeg{mode: "bus", agency: "tmb", lineCode: "46", toName: "Aeroport T1"}) {
+		t.Error("TMB Bus 46 to Aeroport T1 must not match Airport Metro")
+	}
+	if tbl.isAirportMetroLeg(fareLeg{mode: "bus", agency: "tmb", lineCode: "L9S", toID: "1.901"}) {
+		t.Error("bus mode must never match Airport Metro even with L9S lineCode")
+	}
+	if tbl.isAirportMetroLeg(fareLeg{mode: "tram", agency: "tmb", lineCode: "L9S", toID: "1.901"}) {
+		t.Error("tram mode must never match Airport Metro")
+	}
+	if !tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: " l9s ", toID: "1.901"}) {
+		t.Error("expected trimmed/uppercased L9S lineCode to match Airport Metro")
 	}
 	if !tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: "L9 Sud", toName: "Aeroport T1"}) {
-		t.Error("expected L9 Sud lineCode fallback to match Airport Metro")
+		t.Error("expected L9 Sud lineCode to match Airport Metro")
 	}
 	if tbl.isAirportMetroLeg(fareLeg{agency: "other_op", lineCode: "L1", toID: "1.901"}) {
-		t.Error("non-TMB non-L9S leg must not match Airport Metro")
+		t.Error("non-L9S leg must not match Airport Metro")
 	}
 }
 
@@ -546,5 +558,115 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	tbl.Overrides.AirportMetro.Single = 0
 	if got := fareOf(t, fareLegFull("rail", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona U", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z")); got != nil {
 		t.Errorf("zero-price Airport Metro override must return nil, got %v", got)
+	}
+}
+
+func TestFareAirportMetroModeAndLines(t *testing.T) {
+	testFareTable(t)
+
+	// TMB Bus 46 to Aeroport T1 and Aeroport T2 must NOT trigger tmb_airport_single (5.90 EUR).
+	for _, dest := range []struct {
+		id   string
+		name string
+	}{
+		{id: "2.3119", name: "Aeroport T1"},
+		{id: "2.3120", name: "Aeroport T2"},
+		{id: "1.901", name: "Aeroport T1"},
+	} {
+		f := fareOf(t, fareLegFull("bus", "tmb", "46", "2.108", "Pl. Espanya", dest.id, dest.name,
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"))
+		if f != nil {
+			t.Errorf("TMB Bus 46 to %s (%s) must not get Airport Metro surcharge, got: %v", dest.name, dest.id, f)
+		}
+	}
+
+	// TMB Metro L9S (mode: "metro" and legacy mode: "rail") and case/whitespace variants
+	// must still return 5.90 EUR Bitllet Aeroport (L9 Sud) with perTripWithTen == nil.
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		lineCode string
+		fromID   string
+		fromName string
+	}{
+		{name: "metro L9S T1", mode: "metro", lineCode: "L9S", fromID: "1.901", fromName: "Aeroport T1"},
+		{name: "metro L9S T2", mode: "metro", lineCode: "L9S", fromID: "1.903", fromName: "Aeroport T2"},
+		{name: "legacy rail L9S", mode: "rail", lineCode: "L9S", fromID: "1.901", fromName: "Aeroport T1"},
+		{name: "lowercase trimmed l9s", mode: "metro", lineCode: " l9s ", fromID: "1.901", fromName: "Aeroport T1"},
+		{name: "mixed case L9 Sud", mode: "metro", lineCode: "L9 Sud", fromID: "unknown", fromName: "Aeroport T2"},
+	} {
+		f := fareOf(t, fareLegFull(tc.mode, "tmb", tc.lineCode, tc.fromID, tc.fromName, "1.111", "Zona Universitària",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:32:00.000Z"))
+		if f == nil {
+			t.Fatalf("%s: expected Airport Metro fare, got nil", tc.name)
+		}
+		if s := f.ObjAt("cheapestSingle"); s == nil || s.Str("product") != "tmb_airport_single" || s.Num("price") != 5.9 {
+			t.Errorf("%s: expected 5.90 tmb_airport_single, got %v", tc.name, s)
+		}
+		if f.Get("perTripWithTen") != nil {
+			t.Errorf("%s: expected nil perTripWithTen, got %v", tc.name, f.Get("perTripWithTen"))
+		}
+		if z := f.ObjAt("zones"); z == nil || z.Str("basis") != "Bitllet Aeroport (L9 Sud)" {
+			t.Errorf("%s: expected Bitllet Aeroport (L9 Sud) basis, got %v", tc.name, z)
+		}
+	}
+
+	// Synthetic table with AirportMetro.Lines omitted falls back to L9S / L9 SUD.
+	noLinesJSON := `{
+		"validFrom": "2026-01-01",
+		"currency": "EUR",
+		"atm": {
+			"single": [2.9, 4.15, 5.4, 6.9, 8.5, 9.8, 11.2],
+			"tCasual": [13.0, 25.5, 34.7, 44.5, 51.0, 54.0, 60.0],
+			"tCasualTrips": 10,
+			"transfer": { "windowSeconds": [4500, 5400, 6300, 7200, 8100, 9000, 9900] }
+		},
+		"overrides": {
+			"airportMetro": {
+				"stopIds": ["1.901"],
+				"stopNames": ["Aeroport T1"],
+				"single": 5.9
+			}
+		}
+	}`
+	fallbackTbl := useSyntheticFareTable(t, noLinesJSON)
+	if !fallbackTbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: "l9s", toID: "1.901"}) {
+		t.Error("omitted AirportMetro.Lines should fall back to L9S")
+	}
+	if !fallbackTbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: " L9 Sud ", toName: "Aeroport T1"}) {
+		t.Error("omitted AirportMetro.Lines should fall back to L9 SUD")
+	}
+	if fallbackTbl.isAirportMetroLeg(fareLeg{mode: "bus", agency: "tmb", lineCode: "46", toName: "Aeroport T1"}) {
+		t.Error("omitted AirportMetro.Lines must still reject TMB Bus 46")
+	}
+	if fallbackTbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: "L1", toName: "Aeroport T1"}) {
+		t.Error("omitted AirportMetro.Lines must still reject non-L9S metro lines")
+	}
+
+	// Configured AirportMetro.Lines restricts matching to the configured lines only.
+	customLinesJSON := `{
+		"validFrom": "2026-01-01",
+		"currency": "EUR",
+		"atm": {
+			"single": [2.9, 4.15, 5.4, 6.9, 8.5, 9.8, 11.2],
+			"tCasual": [13.0, 25.5, 34.7, 44.5, 51.0, 54.0, 60.0],
+			"tCasualTrips": 10,
+			"transfer": { "windowSeconds": [4500, 5400, 6300, 7200, 8100, 9000, 9900] }
+		},
+		"overrides": {
+			"airportMetro": {
+				"lines": ["L9S"],
+				"stopIds": ["1.901"],
+				"stopNames": ["Aeroport T1"],
+				"single": 5.9
+			}
+		}
+	}`
+	customTbl := useSyntheticFareTable(t, customLinesJSON)
+	if !customTbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: "L9S", toID: "1.901"}) {
+		t.Error("configured AirportMetro.Lines should match L9S")
+	}
+	if customTbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: "L9 Sud", toID: "1.901"}) {
+		t.Error("configured AirportMetro.Lines [\"L9S\"] should not match L9 Sud")
 	}
 }
