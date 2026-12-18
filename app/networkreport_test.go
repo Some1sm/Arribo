@@ -1125,3 +1125,113 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 		}
 	})
 }
+
+func TestNetworkReportStopRankingTieBreakersAndCap(t *testing.T) {
+	t.Run("tie-breakers order by maxDelay desc, line asc, stop asc", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		ts := now - 2*3600000
+
+		seedStop := func(line, stop string, delays []float64) {
+			if err := h.withTx(func() error {
+				for i, d := range delays {
+					if _, err := h.run(`
+						INSERT INTO stop_visits
+						  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+						VALUES (?, ?, '', ?, ?, ?, ?, 1, 'renfe_rodalies', 'rail')`,
+						fmt.Sprintf("v_%s_%s_%d", line, stop, i), line, stop, ts+float64(i*1000), ts+float64(i*1000), d); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("seedStop %s/%s: %v", line, stop, err)
+			}
+		}
+
+		// All four stops share avgDelay == 10.0 across 3 visits (>= railNetworkMinVisits).
+		// Expected order:
+		// 1. (R2, Zeta)  -> maxDelay 20 (highest maxDelay)
+		// 2. (R1, Alpha) -> maxDelay 15, line R1 < R2, stop Alpha < Beta
+		// 3. (R1, Beta)  -> maxDelay 15, line R1 < R2, stop Beta
+		// 4. (R2, Alpha) -> maxDelay 15, line R2
+		seedStop("R2", "Alpha", []float64{5, 10, 15})
+		seedStop("R1", "Beta", []float64{5, 10, 15})
+		seedStop("R2", "Zeta", []float64{0, 10, 20})
+		seedStop("R1", "Alpha", []float64{5, 10, 15})
+
+		rep, err := h.getNetworkReport(24, nil, nil)
+		if err != nil {
+			t.Fatalf("getNetworkReport: %v", err)
+		}
+		var stops []any
+		for _, o := range rep.Arr("operators") {
+			if field(o, "agencyId") == "renfe_rodalies" {
+				stops = o.(*Obj).Arr("allStopDelays")
+			}
+		}
+		want := [][2]string{
+			{"R2", "Zeta"},
+			{"R1", "Alpha"},
+			{"R1", "Beta"},
+			{"R2", "Alpha"},
+		}
+		if len(stops) != len(want) {
+			t.Fatalf("allStopDelays len = %d, want %d (%s)", len(stops), len(want), toJSON(stops))
+		}
+		for i, w := range want {
+			gotLine := stops[i].(*Obj).Str("lineCode")
+			gotStop := stops[i].(*Obj).Str("stopName")
+			if gotLine != w[0] || gotStop != w[1] {
+				t.Errorf("allStopDelays[%d] = (%s, %s), want (%s, %s)", i, gotLine, gotStop, w[0], w[1])
+			}
+		}
+	})
+
+	t.Run("truncates allStopDelays to railNetworkStops", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		ts := now - 2*3600000
+		const totalStops = railNetworkStops + 5
+
+		if err := h.withTx(func() error {
+			for s := 0; s < totalStops; s++ {
+				stopName := fmt.Sprintf("Stop_%03d", s)
+				delay := float64(s + 1)
+				for k := 0; k < railNetworkMinVisits; k++ {
+					if _, err := h.run(`
+						INSERT INTO stop_visits
+						  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+						VALUES (?, 'R1', '', ?, ?, ?, ?, 1, 'renfe_rodalies', 'rail')`,
+						fmt.Sprintf("cap_%03d_%d", s, k), stopName, ts+float64(s*10+k), ts+float64(s*10+k), delay); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("seed cap stops: %v", err)
+		}
+
+		rep, err := h.getNetworkReport(24, nil, nil)
+		if err != nil {
+			t.Fatalf("getNetworkReport: %v", err)
+		}
+		var stops []any
+		for _, o := range rep.Arr("operators") {
+			if field(o, "agencyId") == "renfe_rodalies" {
+				stops = o.(*Obj).Arr("allStopDelays")
+			}
+		}
+		if len(stops) != railNetworkStops {
+			t.Fatalf("allStopDelays len = %d, want %d", len(stops), railNetworkStops)
+		}
+		first := stops[0].(*Obj).Str("stopName")
+		last := stops[len(stops)-1].(*Obj).Str("stopName")
+		wantFirst := fmt.Sprintf("Stop_%03d", totalStops-1)
+		wantLast := fmt.Sprintf("Stop_%03d", totalStops-railNetworkStops)
+		if first != wantFirst || last != wantLast {
+			t.Errorf("capped bounds = (%s .. %s), want (%s .. %s)", first, last, wantFirst, wantLast)
+		}
+	})
+}

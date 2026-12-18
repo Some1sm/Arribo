@@ -1320,6 +1320,97 @@ func TestGetOperatorLineReportWALSnapshotIsolation(t *testing.T) {
 	}
 }
 
+func TestGtfsRtFeedStats(t *testing.T) {
+	prevPollers := gtfsRtPollers
+	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+
+	// Empty pollers slice returns an empty map.
+	gtfsRtPollers = nil
+	if got := gtfsRtFeedStats(); len(got) != 0 {
+		t.Fatalf("empty pollers: got %d entries, want 0", len(got))
+	}
+
+	nilSnapPoller := &rtPoller{
+		src:          rtSource{AgencyID: "fgc"},
+		implausible:  3,
+		closedVisits: 7,
+	}
+
+	activePoller := &rtPoller{
+		src:          rtSource{AgencyID: "renfe_rodalies"},
+		implausible:  2,
+		closedVisits: 41,
+	}
+	activePoller.snap.Store(&rtSnapshot{
+		FetchedAt: time.Now().Add(-10 * time.Second),
+		Vehicles: []rtVehicle{
+			{TripID: "t1", LineCode: "R1"},
+			{TripID: "t2", LineCode: "R2"},
+		},
+	})
+
+	errPoller := &rtPoller{
+		src:          rtSource{AgencyID: "tram_bcn"},
+		implausible:  5,
+		closedVisits: 12,
+	}
+	errPoller.snap.Store(&rtSnapshot{
+		FetchedAt:   time.Now().Add(-4 * time.Second),
+		VehiclesErr: "vehicles timeout",
+		TripsErr:    "trips 503",
+	})
+
+	gtfsRtPollers = []*rtPoller{nilSnapPoller, activePoller, errPoller}
+	stats := gtfsRtFeedStats()
+	if len(stats) != 3 {
+		t.Fatalf("stats len = %d, want 3", len(stats))
+	}
+
+	fgc := stats["fgc"]
+	if fgc == nil {
+		t.Fatal("missing fgc entry")
+	}
+	if fgc.Get("live") != true || fgc.Get("implausibleDropped") != 3.0 || fgc.Get("visitsClosed") != 7.0 {
+		t.Errorf("fgc base fields = %s", toJSON(fgc))
+	}
+	for _, k := range []string{"vehiclesNow", "fetchAgeSec", "vehiclesError", "tripUpdatesError"} {
+		if fgc.Has(k) {
+			t.Errorf("fgc with nil snapshot unexpectedly has %q = %v", k, fgc.Get(k))
+		}
+	}
+
+	renfe := stats["renfe_rodalies"]
+	if renfe == nil {
+		t.Fatal("missing renfe_rodalies entry")
+	}
+	if renfe.Get("live") != true || renfe.Get("implausibleDropped") != 2.0 || renfe.Get("visitsClosed") != 41.0 {
+		t.Errorf("renfe base fields = %s", toJSON(renfe))
+	}
+	if renfe.Get("vehiclesNow") != 2.0 {
+		t.Errorf("renfe.vehiclesNow = %v, want 2", renfe.Get("vehiclesNow"))
+	}
+	if age := jsNumber(renfe.Get("fetchAgeSec")); age < 9 || age > 13 {
+		t.Errorf("renfe.fetchAgeSec = %v, want in [9, 13]", age)
+	}
+	if renfe.Get("vehiclesError") != nil || renfe.Get("tripUpdatesError") != nil {
+		t.Errorf("renfe errors = (%v, %v), want (nil, nil)", renfe.Get("vehiclesError"), renfe.Get("tripUpdatesError"))
+	}
+
+	tram := stats["tram_bcn"]
+	if tram == nil {
+		t.Fatal("missing tram_bcn entry")
+	}
+	if tram.Get("vehiclesNow") != 0.0 || tram.Get("implausibleDropped") != 5.0 || tram.Get("visitsClosed") != 12.0 {
+		t.Errorf("tram counts = %s", toJSON(tram))
+	}
+	if age := jsNumber(tram.Get("fetchAgeSec")); age < 3 || age > 7 {
+		t.Errorf("tram.fetchAgeSec = %v, want in [3, 7]", age)
+	}
+	if tram.Get("vehiclesError") != "vehicles timeout" || tram.Get("tripUpdatesError") != "trips 503" {
+		t.Errorf("tram errors = (%v, %v), want (vehicles timeout, trips 503)", tram.Get("vehiclesError"), tram.Get("tripUpdatesError"))
+	}
+}
+
 func BenchmarkGetOperatorReport(b *testing.B) {
 	h := newOperatorTestDB(b)
 	seedOperatorReportFixture(b, h, 5000)
