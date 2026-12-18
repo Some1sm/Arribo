@@ -14,12 +14,7 @@
   if (!section || !body) return;
 
   let hours = (() => {
-    try {
-      const h = parseInt(new URLSearchParams(window.location.search).get('h') || '', 10);
-      return [24, 48, 168].includes(h) ? h : 24;
-    } catch {
-      return 24;
-    }
+    try { const h = parseInt(new URLSearchParams(window.location.search).get('h') || '', 10); return [24, 48, 168].includes(h) ? h : 24; } catch { return 24; }
   })();
   let loadSeq = 0;
   let loadAbort = null;
@@ -54,6 +49,11 @@
       else applyScope([]);
     }
   }).catch(() => { movLoaded = true; });
+
+  const focusEl = (el) => {
+    if (!el || typeof el.focus !== 'function') return;
+    try { el.focus({ preventScroll: true }); } catch { try { el.focus(); } catch { /* ignore focus errors */ } }
+  };
 
   function applyScope(ops) {
     const ids = ops.map(o => o.id).concat(movEnabled ? ['moventis'] : []);
@@ -102,27 +102,15 @@
       : '';
     scopeDock.innerHTML = `${primary.map(item => renderPill(item)).join('')}${toggleHtml}${extraHtml}`;
     scopeWrap.hidden = false;
-    const focusEl = (el) => {
-      if (!el || typeof el.focus !== 'function') return;
-      try {
-        el.focus({ preventScroll: true });
-      } catch {
-        try { el.focus(); } catch { /* ignore focus errors */ }
-      }
-    };
     if (hadToggleFocus) {
       focusEl(scopeDock.querySelector?.('[data-dades-scope-toggle]'));
     } else if (focusedScope && typeof CSS !== 'undefined' && CSS.escape) {
       const nextBtn = scopeDock.querySelector?.(`[data-dades-scope="${CSS.escape(focusedScope)}"]`);
       const toggleBtn = scopeDock.querySelector?.('[data-dades-scope-toggle]');
       const isCollapsedExtra = !scopeExpanded && extra.some(([v]) => v === focusedScope);
-      if (isCollapsedExtra && toggleBtn) {
-        focusEl(toggleBtn);
-      } else if (nextBtn && nextBtn.getAttribute?.('tabindex') !== '-1') {
-        focusEl(nextBtn);
-      } else if (toggleBtn) {
-        focusEl(toggleBtn);
-      }
+      if (isCollapsedExtra && toggleBtn) focusEl(toggleBtn);
+      else if (nextBtn && nextBtn.getAttribute?.('tabindex') !== '-1') focusEl(nextBtn);
+      else if (toggleBtn) focusEl(toggleBtn);
     }
   }
 
@@ -134,6 +122,7 @@
       history.replaceState(null, '', url);
     } catch { /* the scope still applies to this view */ }
     render();
+    syncVisibility();
   }
 
   const TIER_CHIPS = {
@@ -332,6 +321,7 @@
   }
 
   function loadTrends() {
+    if (!isPanelVisible()) return;
     const shown = scope === 'all' || scope === 'mataro' ? lastOps : lastOps.filter(o => o.id === scope);
     shown.filter(o => o.tier !== 'timetable' && o.hasHistory !== false).forEach(o => loadTrend(o.id, ''));
     if (openLine) {
@@ -362,12 +352,10 @@
     const missingOps = histOps.filter(o => !isFresh(o.id));
     if (!missingOps.length) return;
 
-    trendAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    trendAbort = controller;
     try {
-      const res = await fetch(
-        `/api/analytics/operators?hours=${hours}&trendDays=${targetDays}`,
-        trendAbort ? { signal: trendAbort.signal } : undefined
-      );
+      const res = await fetch(`/api/analytics/operators?hours=${hours}&trendDays=${targetDays}`, controller ? { signal: controller.signal } : undefined);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (seq !== trendSeq || trendDays !== targetDays) return;
@@ -384,11 +372,8 @@
         }
       }
       for (const op of missingOps) {
-        if (populated.has(op.id)) {
-          fillTrend(op.id, '');
-        } else {
-          loadTrend(op.id, '');
-        }
+        if (populated.has(op.id)) fillTrend(op.id, '');
+        else loadTrend(op.id, '');
       }
     } catch (err) {
       if (err?.name === 'AbortError' || seq !== trendSeq || trendDays !== targetDays) return;
@@ -397,6 +382,8 @@
         if (!trendData.has(tk)) trendFailed.add(tk);
         fillTrend(op.id, '');
       }
+    } finally {
+      if (trendAbort === controller) trendAbort = null;
     }
   }
 
@@ -568,13 +555,7 @@
           if (scopeExpanded) extraBtn.removeAttribute?.('tabindex');
           else extraBtn.setAttribute?.('tabindex', '-1');
         }
-        if (activeInExtra && typeof toggle.focus === 'function') {
-          try {
-            toggle.focus({ preventScroll: true });
-          } catch {
-            try { toggle.focus(); } catch { /* ignore focus errors */ }
-          }
-        }
+        if (activeInExtra) focusEl(toggle);
       }
       return;
     }
@@ -732,8 +713,32 @@
     }
   }
 
+  const POLL_INTERVAL_MS = 120000;
   let pollTimer = null;
   let lastFetchAt = 0;
+  let pendingRefresh = false;
+
+  function isPanelVisible() {
+    if (document.hidden || section.hidden) return false;
+    const s = document.body?.dataset?.dadesScope;
+    const v = document.body?.dataset?.dadesView;
+    return (!s || s === 'all' || s === 'rail') && (!v || v === 'overview');
+  }
+
+  function abortInFlight() {
+    if (loadAbort) { loadSeq++; loadAbort.abort(); loadAbort = null; pendingRefresh = true; }
+    if (trendAbort) { trendSeq++; trendAbort.abort(); trendAbort = null; }
+  }
+
+  function refreshIfStale() {
+    if (!opsLoaded || !isPanelVisible()) return;
+    if (pendingRefresh || Date.now() - lastFetchAt >= POLL_INTERVAL_MS) load();
+  }
+
+  function syncVisibility() {
+    if (!opsLoaded) return;
+    if (isPanelVisible()) refreshIfStale(); else abortInFlight();
+  }
 
   function syncPeriodButtons() {
     section.querySelectorAll('[data-op-hours]').forEach(b => {
@@ -744,27 +749,22 @@
   }
 
   function ensurePolling(active) {
-    if (active && !pollTimer) {
-      pollTimer = setInterval(() => { if (!document.hidden) load(); }, 120000);
-    } else if (!active && pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    if (active && !pollTimer) pollTimer = setInterval(() => { if (isPanelVisible()) load(); }, POLL_INTERVAL_MS);
+    else if (!active && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 
   async function load() {
     const seq = ++loadSeq;
+    pendingRefresh = false;
     loadAbort?.abort();
-    loadAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    loadAbort = controller;
     trendSeq++;
     trendAbort?.abort();
     trendAbort = null;
     lastFetchAt = Date.now();
     try {
-      const res = await fetch(
-        `/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`,
-        loadAbort ? { signal: loadAbort.signal } : undefined
-      );
+      const res = await fetch(`/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`, controller ? { signal: controller.signal } : undefined);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (seq !== loadSeq) return;
@@ -809,6 +809,8 @@
       if (err?.name === 'AbortError' || seq !== loadSeq) return;
       if (!opsLoaded) section.hidden = false;
       if (!section.hidden) body.innerHTML = `<p class="op-empty">${window.TransitUtils.esc(window.TransitUtils.t('ops.loadError'))}</p>`;
+    } finally {
+      if (loadAbort === controller) loadAbort = null;
     }
   }
 
@@ -820,20 +822,18 @@
     load();
   });
 
-  document.addEventListener('arribo:set-scope', ev => {
-    const next = ev.detail?.scope;
-    if (next) setScope(next);
-  });
+  document.addEventListener('arribo:set-scope', ev => { if (ev.detail?.scope) setScope(ev.detail.scope); });
+
+  document.addEventListener('arribo:dades-view', syncVisibility);
 
   window.addEventListener?.('popstate', () => {
     try {
       const next = new URLSearchParams(window.location.search).get('xarxa') || 'all';
-      if (next !== scope) {
-        scope = next;
-        render();
-      }
+      if (next !== scope) { scope = next; render(); syncVisibility(); }
     } catch {}
   });
+
+  window.addEventListener?.('pagehide', () => { ensurePolling(false); abortInFlight(); });
 
   // One period for the whole page: the report toolbar's (24 h, 48 h, 7 days).
   document.addEventListener('arribo:dades-hours', ev => {
@@ -841,14 +841,12 @@
     if (![24, 48, 168].includes(h) || h === hours) return;
     hours = h;
     syncPeriodButtons();
-    load();
+    if (isPanelVisible()) load(); else pendingRefresh = true;
   });
 
   document.addEventListener('arribo:lang', () => {
     if (!lastOps.length) return;
-    render();
-    wordHeader(lastOps);
-    updateTimestamp();
+    render(); wordHeader(lastOps); updateTimestamp();
   });
 
   // Line colours (GTFS route_color / route_text_color) for the badges, from the catalog.
@@ -862,6 +860,6 @@
 
   load();
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !section.hidden && Date.now() - lastFetchAt >= 15000) load();
+    if (isPanelVisible() && (pendingRefresh || Date.now() - lastFetchAt >= 15000)) load();
   });
 })();
