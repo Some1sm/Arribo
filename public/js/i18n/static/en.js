@@ -21,7 +21,7 @@
     'about.thanksPost': "for their support testing the web app, and to my friends.",
     'about.howHeading': "How Arribo! works",
     'about.howRtTitle': "Honest real-time data",
-    'about.howRtDesc': "We always separate live GPS, operator-reported train positions, estimated positions, and official timetables—never disguising an estimate as live GPS.",
+    'about.howRtDesc': "We always separate live GPS, operator-reported positions, estimated positions, and official timetables—never disguising an estimate as live GPS.",
     'about.howPlanTitle': "Map, routes & stops",
     'about.howPlanDesc': "One live map brings together urban buses, intercity coaches, commuter rail, metro, and tram. The journey planner computes direct and one-transfer routes with real walking legs.",
     'about.howObsTitle': "Delay Observatory",

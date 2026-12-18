@@ -313,7 +313,7 @@
     'dades.contrastVisitsTip': "{n} visits",
     'dades.hourlyTitle': "Hourly Distribution (Most Delayed Hours)",
     'dades.hourlyTitleOp': "Hourly distribution: {op}",
-    'dades.railScopeNote': "{op} is shown with the same blocks as Mataró Bus. Not available: the GPS contrast and the GPS-loss map (Arribo! has no GPS measurement of its own for trains), and the Termòmetre, incidents and monthly report, which are Mataró Bus only for now. A train is on time up to 5 minutes late.",
+    'dades.railScopeNote': "{op} is shown with the same blocks as Mataró Bus. Not available: the GPS contrast and the GPS-loss map (Arribo! has no GPS measurement of its own for trains), and the Thermometer, incidents and monthly report, which are Mataró Bus only for now. A train is on time up to 5 minutes late.",
     'dades.railNoData': "This operator's data could not be loaded. Try again in a moment.",
     'dades.rhFeedTitle': "Real-time feed",
     'dades.rhFeedOk': "Working",
