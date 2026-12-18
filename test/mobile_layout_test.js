@@ -121,4 +121,44 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('320px reflow rules hold (overflow-x: clip, min(100%, ...) grids, wrapping peak-hour header & bus counter tag)');
 }
 
+// 7. Stop modal flex containment and balanced mobile nav buttons.
+{
+  const stopModal = allRules(css, '.stop-modal');
+  assert.ok(/overflow-y:\s*auto/.test(stopModal), '.stop-modal contains vertical overflow with overflow-y: auto');
+  assert.ok(/overflow-x:\s*hidden/.test(stopModal), '.stop-modal contains horizontal overflow with overflow-x: hidden');
+
+  const navBar = rule(css, '.stop-modal-nav-bar') || '';
+  assert.ok(/flex-shrink:\s*0/.test(navBar), '.stop-modal-nav-bar does not shrink');
+
+  const fixedSections = rule(css, '.modal-hub-connections,\n.modal-actions-footer-bar') || '';
+  assert.ok(/flex-shrink:\s*0/.test(fixedSections), '.modal-hub-connections and .modal-actions-footer-bar do not shrink');
+
+  const navRight = rule(css, '.stop-modal-nav-right') || '';
+  assert.ok(/min-width:\s*0/.test(navRight), '.stop-modal-nav-right allows flex shrinking with min-width: 0');
+
+  const navSvg = rule(css, '.btn-stop-nav svg') || '';
+  assert.ok(/flex-shrink:\s*0/.test(navSvg), '.btn-stop-nav svg protects chevron icons from shrinking');
+
+  const arrivalsWrap = rule(css, '.stop-modal-arrivals-wrap') || '';
+  assert.ok(/display:\s*flex/.test(arrivalsWrap) && /flex-direction:\s*column/.test(arrivalsWrap), '.stop-modal-arrivals-wrap is a flex column');
+  assert.ok(/flex:\s*1 1 auto/.test(arrivalsWrap) && /min-height:\s*0/.test(arrivalsWrap), '.stop-modal-arrivals-wrap can shrink to keep footer inside card');
+
+  const depList = rule(css, '.stop-modal-departures-list') || '';
+  assert.ok(/flex:\s*1 1 auto/.test(depList) && /min-height:\s*120px/.test(depList), '.stop-modal-departures-list shrinks with 120px minimum height');
+  assert.ok(/max-height:\s*280px/.test(depList) && /overflow-y:\s*auto/.test(depList), '.stop-modal-departures-list retains max-height: 280px and internal scrolling');
+
+  const mobile = mediaBlock('(max-width: 640px)');
+  const mobilePrev = rule(mobile, '#modal-prev-stop-btn') || '';
+  const mobileRight = rule(mobile, '.stop-modal-nav-right') || '';
+  const mobileNext = rule(mobile, '.stop-modal-nav-right .btn-stop-nav') || '';
+  const mobileBtn = rule(mobile, '.btn-stop-nav') || '';
+  const mobileLabel = rule(mobile, '.stop-nav-label') || '';
+  assert.ok(/flex:\s*1 1 24px/.test(mobilePrev) && /min-width:\s*0/.test(mobilePrev), '#modal-prev-stop-btn gets balanced flex sizing on mobile');
+  assert.ok(/flex:\s*1 1 calc\(56px \+ 0\.35rem\)/.test(mobileRight) && /min-width:\s*0/.test(mobileRight), '.stop-modal-nav-right reserves close-button space for equal prev/next widths on mobile');
+  assert.ok(/flex:\s*1 1 0/.test(mobileNext) && /min-width:\s*0/.test(mobileNext), '.stop-modal-nav-right .btn-stop-nav gets balanced flex sizing on mobile');
+  assert.ok(/min-height:\s*32px/.test(mobileBtn) && /box-sizing:\s*border-box/.test(mobileBtn), '.btn-stop-nav aligns to 32px height with border-box sizing on mobile');
+  assert.ok(/min-width:\s*0/.test(mobileLabel) && /text-overflow:\s*ellipsis/.test(mobileLabel), '.stop-nav-label truncates cleanly on mobile');
+  ok('stop modal constrains flex overflow and balances mobile prev/next nav buttons');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
