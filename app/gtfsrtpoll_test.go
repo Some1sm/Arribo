@@ -2326,3 +2326,63 @@ func TestPollTripsFreshnessAndExpiration(t *testing.T) {
 			p.trip, p.tripVehicles, p.tripStops, p.canceled, len(p.synthVehicles), p.trips)
 	}
 }
+
+func TestRtPollerSharesSharedRailTTAndPreservesHandleOnCancel(t *testing.T) {
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	gtfsDir := filepath.Join(dir, "gtfs")
+	if err := os.MkdirAll(gtfsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const agency = "shared_tt_test"
+	t.Cleanup(func() { rtCatalog.Delete(agency) })
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(gtfsDir, agency+".db")
+	writeTestZip(t, zipPath, railTestFeed())
+	if code := runGtfsImport([]string{agency, zipPath, dbPath}); code != 0 {
+		t.Fatalf("import exit %d", code)
+	}
+
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:     agency,
+			Mode:         "rail",
+			vehicleEvery: 50 * time.Millisecond,
+			tripEvery:    50 * time.Millisecond,
+			noHistory:    true,
+		},
+		guard: newUpstreamBackoff(),
+	}
+
+	p.syncTimetable(context.Background())
+	if p.tt == nil {
+		t.Fatal("expected p.tt to be populated by syncTimetable")
+	}
+	sharedTT, err := sharedRailTT.get(agency)
+	if err != nil {
+		t.Fatalf("sharedRailTT.get: %v", err)
+	}
+	if p.tt != sharedTT {
+		t.Fatalf("expected p.tt (%p) == sharedRailTT.get (%p)", p.tt, sharedTT)
+	}
+
+	// Run and immediately cancel the poller; the shared handle must stay usable.
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go p.run(ctx, &wg)
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+	wg.Wait()
+
+	if err := sharedTT.db.Ping(); err != nil {
+		t.Fatalf("sharedRailTT handle was closed on poller cancellation: %v", err)
+	}
+	if routes, err := sharedTT.catalogRoutes(context.Background()); err != nil || len(routes) == 0 {
+		t.Fatalf("sharedRailTT query failed after poller cancellation: routes=%d err=%v", len(routes), err)
+	}
+}
