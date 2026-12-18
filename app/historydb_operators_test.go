@@ -588,7 +588,8 @@ func seedOperatorReportFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
 	tb.Helper()
 	now := float64(nowMs())
 	windowMs := 168.0 * 3600000.0
-	step := windowMs / float64(visitsPerOp)
+	marginMs := 5.0 * 60000.0
+	step := (windowMs - marginMs) / float64(visitsPerOp)
 
 	renfeLines := []string{"R1", "R2", "R2N", "R2S", "R3", "R4", "R7", "R8"}
 	fgcLines := []string{"S1", "S2", "L6", "L7", "L8", "S3", "S4", "R5"}
@@ -607,7 +608,7 @@ func seedOperatorReportFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
 			{"fgc", fgcLines},
 		} {
 			for i := 0; i < visitsPerOp; i++ {
-				ts := now - windowMs + float64(i)*step + 1000
+				ts := now - windowMs + marginMs + float64(i)*step
 				veh := fmt.Sprintf("%s_veh_%03d", spec.agency, i%100)
 				line := spec.lines[i%len(spec.lines)]
 				stop := stops[i%len(stops)]
