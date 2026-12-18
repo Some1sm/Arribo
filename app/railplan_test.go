@@ -115,7 +115,7 @@ func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
 	if len(it.Legs) != 3 || it.Legs[1].Trip != "b_ok" {
 		t.Fatalf("expected 3 legs via b_ok, got %+v", it.Legs)
 	}
-	j := railItinJSON(it, t0, 80)
+	j := railItinJSON(it, t0, t0, 80)
 	if j.Num("transfersCount") != 2 {
 		t.Fatalf("expected transfersCount=2, got %v", j.Num("transfersCount"))
 	}
@@ -608,15 +608,19 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 }
 
 func TestApplyLiveRailDelays(t *testing.T) {
+	const baseNow = int64(1_800_000_000)
 	const baseBoard = int64(1_800_000_600)
 	const baseAlight = int64(1_800_002_400)
 
-	makeLeg := func(agency, trip string) railLeg {
+	makeLegAt := func(agency, trip string, board, alight int64) railLeg {
 		return railLeg{
 			Agency: agency, Trip: trip, Line: "R1",
 			BoardStop: "A", BoardKey: agency + ":A", AlightStop: "B", AlightKey: agency + ":B",
-			Board: baseBoard, Alight: baseAlight, Stops: 3,
+			Board: board, Alight: alight, Stops: 3,
 		}
+	}
+	makeLeg := func(agency, trip string) railLeg {
+		return makeLegAt(agency, trip, baseBoard, baseAlight)
 	}
 
 	t.Run("nil_pollers_returns_unchanged", func(t *testing.T) {
@@ -624,7 +628,7 @@ func TestApplyLiveRailDelays(t *testing.T) {
 		t.Cleanup(func() { rtLivePollers.Store(prev) })
 
 		in := []railLeg{makeLeg("fgc", "t1")}
-		got := applyLiveRailDelays(in)
+		got := applyLiveRailDelays(in, baseNow)
 		if len(got) != 1 || got[0].Live || got[0].Delay != 0 || got[0].boardAt() != baseBoard || got[0].alightAt() != baseAlight {
 			t.Fatalf("expected unchanged leg when pollers nil, got %+v", got)
 		}
@@ -667,7 +671,7 @@ func TestApplyLiveRailDelays(t *testing.T) {
 			makeLeg("fgc", "t_not_running"),
 			makeLeg("renfe_rodalies", "t_other_agency"),
 		}
-		got := applyLiveRailDelays(legs)
+		got := applyLiveRailDelays(legs, baseNow)
 		if len(got) != 7 {
 			t.Fatalf("expected 7 legs after dropping canceled trip, got %d: %+v", len(got), got)
 		}
@@ -710,6 +714,173 @@ func TestApplyLiveRailDelays(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("amb_trip_vehicles_matched_and_non_running_preserved", func(t *testing.T) {
+		pAMB := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus"}}
+		pAMB.snap.Store(&rtSnapshot{
+			AgencyID: ambAgencyID,
+			TripVehicles: map[string]string{
+				"amb_running": "4102",
+				"":            "ignored_empty_trip",
+			},
+			TripDelays: map[string]int32{
+				"amb_running":     240,
+				"amb_not_running": 360,
+			},
+		})
+		pFGC := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		pFGC.snap.Store(&rtSnapshot{
+			AgencyID: "fgc",
+			Vehicles: []rtVehicle{{TripID: "fgc_running"}},
+			TripDelays: map[string]int32{
+				"fgc_running":     180,
+				"fgc_not_running": 300,
+			},
+		})
+		pollers := []*rtPoller{pAMB, pFGC}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		legs := []railLeg{
+			makeLeg(ambAgencyID, "amb_running"),
+			makeLeg(ambAgencyID, "amb_not_running"),
+			makeLeg("fgc", "fgc_running"),
+			makeLeg("fgc", "fgc_not_running"),
+		}
+		got := applyLiveRailDelays(legs, baseNow)
+		if len(got) != 4 {
+			t.Fatalf("expected 4 legs, got %d", len(got))
+		}
+		byTrip := map[string]railLeg{}
+		for _, l := range got {
+			byTrip[l.Trip] = l
+		}
+		if l := byTrip["amb_running"]; !l.Live || l.Delay != 240 || l.boardAt() != baseBoard+240 || l.alightAt() != baseAlight+240 {
+			t.Errorf("amb_running: got Live=%v Delay=%d boardAt=%d alightAt=%d, want Live=true Delay=240", l.Live, l.Delay, l.boardAt(), l.alightAt())
+		}
+		if l := byTrip["amb_not_running"]; l.Live || l.Delay != 0 {
+			t.Errorf("amb_not_running: expected timetable-only, got Live=%v Delay=%d", l.Live, l.Delay)
+		}
+		if l := byTrip["fgc_running"]; !l.Live || l.Delay != 180 {
+			t.Errorf("fgc_running: expected Live=true Delay=180, got Live=%v Delay=%d", l.Live, l.Delay)
+		}
+		if l := byTrip["fgc_not_running"]; l.Live || l.Delay != 0 {
+			t.Errorf("fgc_not_running: expected timetable-only, got Live=%v Delay=%d", l.Live, l.Delay)
+		}
+	})
+
+	t.Run("per_leg_live_window_gates_cancellations_and_delays", func(t *testing.T) {
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		p.snap.Store(&rtSnapshot{
+			AgencyID: "fgc",
+			Vehicles: []rtVehicle{{TripID: "t_delayed"}},
+			Canceled: map[string]bool{"t_canceled": true},
+			TripDelays: map[string]int32{
+				"t_delayed": 300,
+			},
+		})
+		pollers := []*rtPoller{p}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		minIn := baseNow - railMaxDelaySec
+		maxIn := baseNow + railPlanLiveWindow
+		minOut := minIn - 1
+		maxOut := maxIn + 1
+		overnight := baseNow + 6*3600 + 1800 // 23:30 -> 06:00 next day
+		tomorrow := baseNow + 24*3600
+
+		legs := []railLeg{
+			// Inside live window: canceled should drop, delayed should shift.
+			makeLegAt("fgc", "t_canceled", minIn, minIn+1800),
+			makeLegAt("fgc", "t_canceled", maxIn, maxIn+1800),
+			makeLegAt("fgc", "t_delayed", minIn, minIn+1800),
+			makeLegAt("fgc", "t_delayed", maxIn, maxIn+1800),
+			// Outside live window: neither canceled nor delayed.
+			makeLegAt("fgc", "t_canceled", minOut, minOut+1800),
+			makeLegAt("fgc", "t_canceled", maxOut, maxOut+1800),
+			makeLegAt("fgc", "t_canceled", overnight, overnight+1800),
+			makeLegAt("fgc", "t_canceled", tomorrow, tomorrow+1800),
+			makeLegAt("fgc", "t_delayed", minOut, minOut+1800),
+			makeLegAt("fgc", "t_delayed", maxOut, maxOut+1800),
+			makeLegAt("fgc", "t_delayed", overnight, overnight+1800),
+			makeLegAt("fgc", "t_delayed", tomorrow, tomorrow+1800),
+		}
+		got := applyLiveRailDelays(legs, baseNow)
+		if len(got) != 10 {
+			t.Fatalf("expected 10 legs (2 in-window canceled dropped), got %d", len(got))
+		}
+		for _, l := range got {
+			inWin := l.Board >= minIn && l.Board <= maxIn
+			if l.Trip == "t_canceled" {
+				if inWin {
+					t.Errorf("in-window canceled leg at board=%d should have been dropped", l.Board)
+				}
+				if l.Live || l.Delay != 0 {
+					t.Errorf("out-of-window canceled leg at board=%d should stay timetable, got Live=%v Delay=%d", l.Board, l.Live, l.Delay)
+				}
+			} else if l.Trip == "t_delayed" {
+				if inWin {
+					if !l.Live || l.Delay != 300 {
+						t.Errorf("in-window delayed leg at board=%d: got Live=%v Delay=%d, want Live=true Delay=300", l.Board, l.Live, l.Delay)
+					}
+				} else {
+					if l.Live || l.Delay != 0 {
+						t.Errorf("out-of-window delayed leg at board=%d: got Live=%v Delay=%d, want timetable-only", l.Board, l.Live, l.Delay)
+					}
+				}
+			}
+		}
+	})
+}
+
+func TestRailItinJSONIsFutureSchedule(t *testing.T) {
+	const now = int64(1_800_000_000)
+	makeItin := func(depart int64, live bool) railItin {
+		leg := railLeg{
+			Agency: "fgc", Trip: "t1", Line: "L1", Dir: 0,
+			BoardStop: "A", BoardName: "Alpha", BoardKey: "fgc:A", BoardLat: 41.385, BoardLon: 2.170,
+			AlightStop: "B", AlightName: "Beta", AlightKey: "fgc:B", AlightLat: 41.399, AlightLon: 2.170,
+			Board: depart + 600, Alight: depart + 1800, Stops: 3, Live: live,
+		}
+		return railItin{
+			Legs:   []railLeg{leg},
+			From:   railEnd{Agency: "fgc", StopID: "A", Name: "Alpha", Lat: 41.385, Lon: 2.170},
+			To:     railEnd{Agency: "fgc", StopID: "B", Name: "Beta", Lat: 41.399, Lon: 2.170},
+			Leave:  leg.boardAt() - 60,
+			Arrive: leg.alightAt(),
+		}
+	}
+
+	cases := []struct {
+		name       string
+		depart     int64
+		live       bool
+		wantFuture bool
+		wantRT     bool
+		wantSource string
+	}{
+		{"now_live", now, true, false, true, "live"},
+		{"within_live_window_plus_1199s", now + 1199, false, false, false, "timetable"},
+		{"within_live_window_minus_1199s", now - 1199, false, false, false, "timetable"},
+		{"at_boundary_plus_1200s", now + 1200, false, true, false, "timetable"},
+		{"at_boundary_minus_1200s", now - 1200, false, true, false, "timetable"},
+		{"future_date_tomorrow", now + 24*3600, false, true, false, "timetable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := railItinJSON(makeItin(tc.depart, tc.live), tc.depart, now, 80)
+			if got, _ := out.Get("isFutureSchedule").(bool); got != tc.wantFuture {
+				t.Errorf("isFutureSchedule = %v, want %v", got, tc.wantFuture)
+			}
+			if got, _ := out.Get("isRealTime").(bool); got != tc.wantRT {
+				t.Errorf("isRealTime = %v, want %v", got, tc.wantRT)
+			}
+			if got := out.Str("timingSource"); got != tc.wantSource {
+				t.Errorf("timingSource = %q, want %q", got, tc.wantSource)
+			}
+		})
+	}
 }
 
 func importRailPlanTestTimetable(t *testing.T, dir, agency string, files map[string]string) (*rtTimetable, string) {
@@ -1536,6 +1707,183 @@ func TestRailPlanOp(t *testing.T) {
 			t.Errorf("expected earliest overnight fallback departureTime 06:00, got %q", gotDep)
 		}
 	})
+
+	t.Run("future_date_unaffected_by_todays_live_snapshot", func(t *testing.T) {
+		origNow := railPlanNow
+		railPlanNow = func() int64 { return dayDepart }
+		t.Cleanup(func() { railPlanNow = origNow })
+
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		p.snap.Store(&rtSnapshot{
+			AgencyID:   "fgc",
+			Vehicles:   []rtVehicle{{TripID: "t_l1_day"}},
+			Canceled:   map[string]bool{"t_l2_day": true},
+			TripDelays: map[string]int32{"t_l1_day": 600},
+		})
+		pollers := []*rtPoller{p}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		tomorrowDepart := time.Date(2026, 5, 13, 10, 0, 0, 0, madrid).Unix()
+		args := O(
+			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio Gamma", "name", "Estacio Gamma", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(tomorrowDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp future date: %v", err)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) == 0 {
+			t.Fatal("expected future-date transfer itinerary (t_l2_day must not be dropped by today's cancellation)")
+		}
+		it := itins[0].(*Obj)
+		if got, _ := it.Get("isFutureSchedule").(bool); !got {
+			t.Errorf("expected isFutureSchedule=true for tomorrow, got %v", got)
+		}
+		if got, _ := it.Get("isRealTime").(bool); got {
+			t.Errorf("expected isRealTime=false for tomorrow, got %v", got)
+		}
+		if got := it.Str("timingSource"); got != "timetable" {
+			t.Errorf("expected timingSource=timetable for tomorrow, got %q", got)
+		}
+		if got := it.Str("departureTime"); got != "10:15" {
+			t.Errorf("expected unshifted scheduled departureTime 10:15, got %q", got)
+		}
+	})
+
+	t.Run("overnight_fallback_unaffected_by_tonights_live_snapshot", func(t *testing.T) {
+		lateNow := time.Date(2026, 5, 12, 23, 30, 0, 0, madrid).Unix()
+		origNow := railPlanNow
+		railPlanNow = func() int64 { return lateNow }
+		t.Cleanup(func() { railPlanNow = origNow })
+
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		p.snap.Store(&rtSnapshot{
+			AgencyID:   "fgc",
+			Vehicles:   []rtVehicle{{TripID: "t_l1_morning"}},
+			Canceled:   map[string]bool{"t_l1_morning": true},
+			TripDelays: map[string]int32{"t_l1_morning": 900},
+		})
+		pollers := []*rtPoller{p}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		args := O(
+			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio Beta", "name", "Estacio Beta", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(lateNow),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp overnight with live snap: %v", err)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) == 0 {
+			t.Fatal("expected morning itinerary from overnight fallback (must not be dropped by tonight's cancellation)")
+		}
+		it := itins[0].(*Obj)
+		if got := it.Str("departureTime"); got != "06:00" {
+			t.Errorf("expected unshifted 06:00 morning departureTime, got %q", got)
+		}
+		if got, _ := it.Get("isRealTime").(bool); got {
+			t.Errorf("expected isRealTime=false for next-morning fallback leg, got %v", got)
+		}
+		if got := it.Str("timingSource"); got != "timetable" {
+			t.Errorf("expected timingSource=timetable for next-morning fallback leg, got %q", got)
+		}
+	})
+}
+
+func TestRailPlanOpAMBTripVehiclesLiveDelay(t *testing.T) {
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"AMB,AMB Bus Metropolita,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"RM1,AMB,M1,AMB Alpha - Beta,3,E2001A,FFFFFF\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"RM1,ALL,amb_t1,AMB Beta,0\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"AMB_A,Parada AMB Alpha,41.3850,2.1700,0,\n" +
+			"AMB_B,Parada AMB Beta,41.3990,2.1700,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"amb_t1,10:15:00,10:15:00,AMB_A,1\n" +
+			"amb_t1,10:30:00,10:30:00,AMB_B,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+	}
+	k := setupRailPlanTestEnv(t, ambAgencyID, feed)
+
+	now := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+	origNow := railPlanNow
+	railPlanNow = func() int64 { return now }
+	t.Cleanup(func() { railPlanNow = origNow })
+
+	p := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus"}}
+	p.snap.Store(&rtSnapshot{
+		AgencyID:     ambAgencyID,
+		TripVehicles: map[string]string{"amb_t1": "BUS-42"},
+		TripDelays:   map[string]int32{"amb_t1": 300}, // +5 min
+	})
+	pollers := []*rtPoller{p}
+	prev := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+	args := O(
+		"from", O("typed", "Parada AMB Alpha", "name", "Parada AMB Alpha", "explicitPoint", false, "hasPoint", false),
+		"to", O("typed", "Parada AMB Beta", "name", "Parada AMB Beta", "explicitPoint", false, "hasPoint", false),
+		"departUnix", float64(now),
+		"walkingSpeed", 80.0,
+		"maxWalkingDistance", 2000.0,
+		"preference", "fastest",
+	)
+	res, err := k.railPlanOp(context.Background(), args)
+	if err != nil {
+		t.Fatalf("railPlanOp AMB: %v", err)
+	}
+	itins, _ := res.(*Obj).Get("itineraries").([]any)
+	if len(itins) != 1 {
+		t.Fatalf("expected 1 AMB itinerary, got %d", len(itins))
+	}
+	it := itins[0].(*Obj)
+	if got, _ := it.Get("isRealTime").(bool); !got {
+		t.Errorf("expected itinerary isRealTime=true, got %v", got)
+	}
+	if got, _ := it.Get("isFutureSchedule").(bool); got {
+		t.Errorf("expected itinerary isFutureSchedule=false, got %v", got)
+	}
+	if got := it.Str("timingSource"); got != "live" {
+		t.Errorf("expected itinerary timingSource=live, got %q", got)
+	}
+	if got := it.Str("departureTime"); got != "10:20" {
+		t.Errorf("expected delayed departureTime 10:20 (+5m), got %q", got)
+	}
+	legs, _ := it.Get("legs").([]any)
+	if len(legs) != 1 {
+		t.Fatalf("expected 1 leg, got %d", len(legs))
+	}
+	leg := legs[0].(*Obj)
+	wantBoardAt := isoString(time.Date(2026, 5, 12, 10, 20, 0, 0, madrid).Unix() * 1000)
+	wantAlightAt := isoString(time.Date(2026, 5, 12, 10, 35, 0, 0, madrid).Unix() * 1000)
+	if got := leg.Str("boardAt"); got != wantBoardAt {
+		t.Errorf("leg boardAt = %q, want %q", got, wantBoardAt)
+	}
+	if got := leg.Str("alightAt"); got != wantAlightAt {
+		t.Errorf("leg alightAt = %q, want %q", got, wantAlightAt)
+	}
+	if got, _ := leg.Get("isRealTime").(bool); !got {
+		t.Errorf("expected leg isRealTime=true, got %v", got)
+	}
+	if got := leg.Num("delayMinutes"); got != 5 {
+		t.Errorf("leg delayMinutes = %v, want 5", got)
+	}
 }
 
 func TestMergeRailItineraries(t *testing.T) {

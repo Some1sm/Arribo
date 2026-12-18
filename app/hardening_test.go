@@ -128,7 +128,7 @@ func TestRailItinJSONUsesPointCoordsSpeedAndSignedDelay(t *testing.T) {
 		WalkM:    900,
 		WalkSecs: 1100,
 	}
-	out := railItinJSON(it, depart, 60) // slower walking speed (60 m/min)
+	out := railItinJSON(it, depart, depart, 60) // slower walking speed (60 m/min)
 	w1 := out.ObjAt("walkToFirstStop")
 	if w1 == nil {
 		t.Fatal("missing walkToFirstStop")
