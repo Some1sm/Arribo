@@ -9,23 +9,20 @@
       ctx._favLineIdSetLen = 0;
       return null;
     }
-    if (
-      ctx._favLineIdSet
-      && ctx._favLineIdSetRef === favs
-      && ctx._favLineIdSetLen === favs.length
-    ) {
-      return ctx._favLineIdSet;
-    }
+    if (ctx._favLineIdSet && ctx._favLineIdSetRef === favs && ctx._favLineIdSetLen === favs.length) return ctx._favLineIdSet;
     const set = new Set();
-    for (let i = 0; i < favs.length; i++) {
-      const l = favs[i];
-      if (!l) continue;
-      set.add(String(l.id || '').trim().toLowerCase());
-    }
+    for (let i = 0; i < favs.length; i++) if (favs[i]) set.add(String(favs[i].id || '').trim().toLowerCase());
     ctx._favLineIdSet = set;
     ctx._favLineIdSetRef = favs;
     ctx._favLineIdSetLen = favs.length;
     return set;
+  }
+
+  function renderNearbyLinePill(ctx, l) {
+    const bg = l.color || 'var(--action)';
+    const fg = l.color && window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(l.color, l.textColor) : 'var(--on-action)';
+    const lid = l.id || l.code || String(l);
+    return `<button type="button" class="line-badge-sm nearby-line-jump" data-nearby-line-id="${ctx.esc(lid)}" style="background:${ctx.esc(bg)}; color:${ctx.esc(fg)};">${ctx.esc(l.code || l.id || l)}</button>`;
   }
 
   global.TransitStopFeatures = {
@@ -222,10 +219,13 @@
       }
     };
 
-    const setCenter = (lat, lon, label, pan = true) => {
+    const setCenter = (lat, lon, label, pan = true, labelKey = null) => {
       this._zonePickerState.lat = lat;
       this._zonePickerState.lon = lon;
-      if (label !== undefined) this._zonePickerState.label = label;
+      if (label !== undefined) {
+        this._zonePickerState.label = label;
+        this._zonePickerState.labelKey = labelKey;
+      }
       if (this._zoneMarker) this._zoneMarker.setLatLng([lat, lon]);
       if (this._zoneCircle) this._zoneCircle.setLatLng([lat, lon]);
       if (pan && this._zoneMap) {
@@ -268,7 +268,7 @@
         if (!navigator?.geolocation || window.isSecureContext === false) return;
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            setCenter(pos.coords.latitude, pos.coords.longitude, global.TransitUtils.t('stopFeat.yourGps', null, 'GPS 📍'), true);
+            setCenter(pos.coords.latitude, pos.coords.longitude, global.TransitUtils.t('stopFeat.yourGps', null, 'GPS 📍'), true, 'stopFeat.yourGps');
           },
           () => {},
           { timeout: 5000, maximumAge: 60000, enableHighAccuracy: false }
@@ -422,11 +422,11 @@
         this._zoneMarker.on('dragend', () => {
           const ll = this._zoneMarker.getLatLng();
           cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
-          setCenter(ll.lat, ll.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false);
+          setCenter(ll.lat, ll.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false, 'zones.customArea');
         });
         this._zoneMap.on('click', (ev) => {
           cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
-          setCenter(ev.latlng.lat, ev.latlng.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false);
+          setCenter(ev.latlng.lat, ev.latlng.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false, 'zones.customArea');
         });
       } else {
         if (this._zoneTileTheme !== (isDark ? 'dark' : 'light')) {
@@ -455,50 +455,52 @@
     this._zonePreviewTimer = setTimeout(() => global.TransitStopFeatures.refreshZonePreview.call(this), 180);
   },
 
+  renderZonePreviewPill({ announce = false } = {}) {
+    const state = this._zonePreviewState;
+    const pill = document.getElementById('zone-preview-pill');
+    if (!state || !pill) return;
+    const r = global.TransitStopFeatures.formatZoneRadius(state.radius);
+    if (state.status === 'loading') pill.textContent = global.TransitUtils.t('zones.previewLoading', null, 'Cercant parades a l\'àrea...');
+    else if (state.status === 'empty') pill.textContent = global.TransitUtils.t('zones.previewEmpty', { r }, `Cap parada dins de ${r}`);
+    else if (state.status === 'found') pill.textContent = global.TransitUtils.t('zones.previewFound', { stops: state.stopsCount, lines: state.linesCount, r }, `${state.stopsCount} parades · ${state.linesCount} línies dins de ${r}`);
+    else if (state.status === 'error') pill.textContent = global.TransitUtils.t('zones.previewError', null, 'No s\'han pogut carregar les parades');
+    else return;
+    if (announce) window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
+  },
+
   async refreshZonePreview() {
     const st = this._zonePickerState;
     const pill = document.getElementById('zone-preview-pill');
     if (!st || !pill) return;
-    const fmtRadius = global.TransitStopFeatures.formatZoneRadius;
-    pill.textContent = global.TransitUtils.t('zones.previewLoading', null, 'Cercant parades a l\'àrea...');
-    window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
+    const prevState = this._zonePreviewState || null;
+    const loadingState = { status: 'loading', radius: st.radius };
+    this._zonePreviewState = loadingState;
+    global.TransitStopFeatures.renderZonePreviewPill.call(this, { announce: true });
     this._zonePreviewReq ||= new window.TransitRequest();
     try {
-      const res = await this._zonePreviewReq.json(
-        `/api/stops/nearby?lat=${st.lat.toFixed(5)}&lon=${st.lon.toFixed(5)}&radius=${Math.round(st.radius)}&limit=40&departures=false`
-      );
+      const res = await this._zonePreviewReq.json(`/api/stops/nearby?lat=${st.lat.toFixed(5)}&lon=${st.lon.toFixed(5)}&radius=${Math.round(st.radius)}&limit=40&departures=false`);
       const stops = res?.stops || [];
       const lineSet = new Set();
       this._zoneStopsLayer?.clearLayers();
       for (const s of stops) {
-        for (const l of (s.lines || [])) {
-          lineSet.add(l.id || l.code || String(l));
-        }
+        for (const l of (s.lines || [])) lineSet.add(l.id || l.code || String(l));
         if (this._zoneStopsLayer && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon))) {
           const c = s.lines?.[0]?.color || '#10b981';
-          L.circleMarker([Number(s.lat), Number(s.lon)], {
-            radius: 5,
-            color: '#ffffff',
-            weight: 1.5,
-            fillColor: c,
-            fillOpacity: 0.95
-          }).bindTooltip(`${window.TransitUtils?.esc ? window.TransitUtils.esc(s.name) : String(s.name)} (${window.TransitUtils?.esc ? window.TransitUtils.esc(s.distanceMeters) : Number(s.distanceMeters) || 0} m)`).addTo(this._zoneStopsLayer);
+          L.circleMarker([Number(s.lat), Number(s.lon)], { radius: 5, color: '#ffffff', weight: 1.5, fillColor: c, fillOpacity: 0.95 })
+            .bindTooltip(`${window.TransitUtils?.esc ? window.TransitUtils.esc(s.name) : String(s.name)} (${window.TransitUtils?.esc ? window.TransitUtils.esc(s.distanceMeters) : Number(s.distanceMeters) || 0} m)`).addTo(this._zoneStopsLayer);
         }
       }
-      if (stops.length === 0) {
-        pill.textContent = global.TransitUtils.t('zones.previewEmpty', { r: fmtRadius(st.radius) }, `Cap parada dins de ${fmtRadius(st.radius)}`);
-      } else {
-        pill.textContent = global.TransitUtils.t(
-          'zones.previewFound',
-          { stops: stops.length, lines: lineSet.size, r: fmtRadius(st.radius) },
-          `${stops.length} parades · ${lineSet.size} línies dins de ${fmtRadius(st.radius)}`
-        );
-      }
-      window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
+      this._zonePreviewState = stops.length === 0
+        ? { status: 'empty', radius: st.radius }
+        : { status: 'found', stopsCount: stops.length, linesCount: lineSet.size, radius: st.radius };
+      global.TransitStopFeatures.renderZonePreviewPill.call(this, { announce: true });
     } catch (err) {
-      if (err?.name === 'AbortError') return;
-      pill.textContent = global.TransitUtils.t('zones.previewError', null, 'No s\'han pogut carregar les parades');
-      window.TransitUtils?.announceStatus?.(pill.textContent, 'polite');
+      if (err?.name === 'AbortError') {
+        if (this._zonePreviewState === loadingState) this._zonePreviewState = prevState;
+        return;
+      }
+      this._zonePreviewState = { status: 'error', radius: st.radius };
+      global.TransitStopFeatures.renderZonePreviewPill.call(this, { announce: true });
     }
   },
 
@@ -510,133 +512,127 @@
     this._zoneAddrCombo?.close({ clearStatus: true });
     const modal = document.getElementById('zone-picker-modal-backdrop');
     if (modal) {
-      if (global.TransitUtils?.ModalFocusManager) {
-        global.TransitUtils.ModalFocusManager.close(modal);
-      } else {
-        modal.classList.remove('active');
-      }
+      if (global.TransitUtils?.ModalFocusManager) global.TransitUtils.ModalFocusManager.close(modal);
+      else modal.classList.remove('active');
     }
   },
-  async loadNearbyStops(lat, lon, label, radius = 800) {
-    const fmtRadius = global.TransitStopFeatures.formatZoneRadius;
-    const rad = Math.max(100, Math.min(10000, Math.round(Number(radius) || 800)));
-    const baseLabel = label || global.TransitUtils.t('stopFeat.nearbyDefault', null, 'A prop');
-    const resolvedLabel = `${baseLabel} · ${fmtRadius(rad)}`;
+
+  renderNearbyStops() {
+    const state = this._nearbyStopsState;
+    if (!state) return;
     const section = document.getElementById('landing-nearby-section');
     const titleEl = document.getElementById('nearby-zone-title');
     const grid = document.getElementById('landing-nearby-grid');
     if (!section || !grid) return;
 
-    this.activeNearbyZone = { lat, lon, radius: rad, baseLabel, label: resolvedLabel };
+    const rText = global.TransitStopFeatures.formatZoneRadius(state.radius);
+    const baseLabel = state.labelKey
+      ? global.TransitUtils.t(state.labelKey, null, state.baseLabel)
+      : (state.baseLabel || global.TransitUtils.t('stopFeat.nearbyDefault', null, 'A prop'));
+    const resolvedLabel = `${baseLabel} · ${rText}`;
+    if (this.activeNearbyZone) {
+      this.activeNearbyZone.baseLabel = baseLabel;
+      this.activeNearbyZone.label = resolvedLabel;
+    }
     if (titleEl) titleEl.textContent = resolvedLabel;
+
+    if (state.status === 'loading') {
+      grid.innerHTML = `
+        <div class="u-grid-span-full u-state-box">
+          <span class="loading-spinner-inline loading-spinner-inline--md"></span>
+          <div>${this.esc(window.TransitUtils.t('stopFeat.loadingNearby', null, 'Cercant parades properes i horaris en directe...'))}</div>
+        </div>`;
+      return;
+    }
+    if (state.status === 'empty') {
+      grid.innerHTML = `
+        <div class="nearby-empty-card">
+          <div class="nearby-empty-icon">🚏</div>
+          <div class="nearby-empty-title">${this.esc(window.TransitUtils.t('stopFeat.noneNearbyTitle', { r: rText }, `Cap parada dins de ${rText}`))}</div>
+          <div class="nearby-empty-hint">${this.esc(window.TransitUtils.t('stopFeat.noneNearbyHint', null, 'Amplia el radi o tria un altre punt al mapa per consultar les parades.'))}</div>
+        </div>`;
+      return;
+    }
+    if (state.status === 'error') {
+      grid.innerHTML = `<div class="nearby-error-msg">${this.esc(window.TransitUtils.t('stopFeat.nearbyError', null, 'Error en carregar les parades properes.'))}</div>`;
+      return;
+    }
+
+    const stops = Array.isArray(state.stops) ? state.stops : [];
+    const uniqueLines = new Map();
+    for (const s of stops) {
+      for (const l of (s.lines || [])) {
+        const lid = l.id || l.code || String(l);
+        if (!uniqueLines.has(lid)) uniqueLines.set(lid, { id: lid, code: l.code || lid, color: l.color || null, textColor: l.textColor || null });
+      }
+    }
+    const summaryHtml = uniqueLines.size > 0
+      ? `<div class="nearby-lines-summary"><span class="nearby-lines-summary-label">${this.esc(global.TransitUtils.t('zones.linesInArea', { n: uniqueLines.size }, `${uniqueLines.size} línies a l'àrea:`))}</span><div class="nearby-lines-summary-pills">${Array.from(uniqueLines.values()).map(l => renderNearbyLinePill(this, l)).join('')}</div></div>`
+      : '';
+
+    grid.innerHTML = summaryHtml + stops.map(s => {
+      const linePills = (s.lines && s.lines.length > 0)
+        ? s.lines.map(l => renderNearbyLinePill(this, l)).join('')
+        : '<span class="line-badge-sm line-badge-sm--default">Bus</span>';
+      const arrivalsHtml = (s.departures && s.departures.length > 0)
+        ? s.departures.map(d => {
+            const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
+            const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
+            const minsText = minsAway !== null
+              ? (minsAway <= 0 ? global.TransitUtils.t('common.now', null, 'Ara') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
+              : (d.departureTime || '--:--');
+            return `<div class="landing-fav-arrival-pill"><span><strong>${this.esc(lineCode)}</strong> ${this.esc(window.TransitUtils.t('stopFeat.towards', null, 'cap a'))} ${this.esc((d.destination || window.TransitUtils.t('common.destination', null, 'Destí')).replace(/^Cap a\s+/i, ''))}</span><strong class="${minsAway !== null && minsAway <= 3 ? 'u-text-live' : 'u-text-primary'}">${this.esc(minsText)}</strong></div>`;
+          }).join('')
+        : `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
+      const agencyTag = s.agency ? `<span class="nearby-agency-tag">${this.esc(s.agency)}</span>` : '';
+      const distLabel = s.distanceMeters >= 1000 ? `${(s.distanceMeters / 1000).toFixed(1)} km` : `${s.distanceMeters} m`;
+      return `
+        <div class="landing-nearby-card" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
+          <div class="landing-nearby-card-header">
+            <button type="button" class="landing-nearby-card-main" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
+              <span class="landing-nearby-title">${this.esc(s.name)}</span>
+              <span class="landing-nearby-code">${agencyTag}<span>${this.esc(global.TransitUtils.t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></span>
+            </button>
+            <span class="nearby-dist-badge">🚶 ${this.esc(distLabel)} • ${this.esc(s.walkingMinutes)} min</span>
+          </div>
+          <div class="landing-nearby-lines">${linePills}</div>
+          <div class="landing-fav-arrivals">${arrivalsHtml}</div>
+        </div>`;
+    }).join('');
+  },
+
+  async loadNearbyStops(lat, lon, label, radius = 800) {
+    const rad = Math.max(100, Math.min(10000, Math.round(Number(radius) || 800)));
+    const labelKey = !label
+      ? 'stopFeat.nearbyDefault'
+      : (this._zonePickerState?.labelKey && label === this._zonePickerState.label ? this._zonePickerState.labelKey : null);
+    const baseLabel = label || global.TransitUtils.t('stopFeat.nearbyDefault', null, 'A prop');
+    const resolvedLabel = `${baseLabel} · ${global.TransitStopFeatures.formatZoneRadius(rad)}`;
+    const section = document.getElementById('landing-nearby-section');
+    const grid = document.getElementById('landing-nearby-grid');
+    if (!section || !grid) return;
+
+    this.activeNearbyZone = { lat, lon, radius: rad, baseLabel, label: resolvedLabel };
+    this._nearbyStopsState = { status: 'loading', radius: rad, baseLabel, labelKey };
     section.style.display = 'block';
     section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-    grid.innerHTML = `
-      <div class="u-grid-span-full u-state-box">
-        <span class="loading-spinner-inline loading-spinner-inline--md"></span>
-        <div>${this.esc(window.TransitUtils.t('stopFeat.loadingNearby', null, 'Cercant parades properes i horaris en directe...'))}</div>
-      </div>
-    `;
+    global.TransitStopFeatures.renderNearbyStops.call(this);
 
     this.nearbyRequest ||= new window.TransitRequest();
     try {
       const res = await this.nearbyRequest.json(`/api/stops/nearby?lat=${lat}&lon=${lon}&radius=${rad}&limit=24`);
       const stops = res?.stops || [];
-
-      if (stops.length === 0) {
-        grid.innerHTML = `
-          <div class="nearby-empty-card">
-            <div class="nearby-empty-icon">🚏</div>
-            <div class="nearby-empty-title">${this.esc(window.TransitUtils.t('stopFeat.noneNearbyTitle', { r: fmtRadius(rad) }, `Cap parada dins de ${fmtRadius(rad)}`))}</div>
-            <div class="nearby-empty-hint">${this.esc(window.TransitUtils.t('stopFeat.noneNearbyHint', null, 'Amplia el radi o tria un altre punt al mapa per consultar les parades.'))}</div>
-          </div>
-        `;
-        return;
-      }
-
       this.currentNearbyStops = stops;
-      const uniqueLines = new Map();
-      for (const s of stops) {
-        for (const l of (s.lines || [])) {
-          const lid = l.id || l.code || String(l);
-          if (!uniqueLines.has(lid)) {
-            uniqueLines.set(lid, {
-              id: lid,
-              code: l.code || lid,
-              color: l.color || null,
-              textColor: l.textColor || null
-            });
-          }
-        }
-      }
-      const summaryHtml = uniqueLines.size > 0
-        ? `<div class="nearby-lines-summary">
-            <span class="nearby-lines-summary-label">${this.esc(global.TransitUtils.t('zones.linesInArea', { n: uniqueLines.size }, `${uniqueLines.size} línies a l'àrea:`))}</span>
-            <div class="nearby-lines-summary-pills">${Array.from(uniqueLines.values()).map(l => {
-              const bg = l.color || 'var(--action)';
-              const fg = l.color && window.TransitUtils?.contrastInk
-                ? window.TransitUtils.contrastInk(l.color, l.textColor)
-                : 'var(--on-action)';
-              return `<button type="button" class="line-badge-sm nearby-line-jump" data-nearby-line-id="${this.esc(l.id)}" style="background:${this.esc(bg)}; color:${this.esc(fg)};">${this.esc(l.code)}</button>`;
-            }).join('')}</div>
-          </div>`
-        : '';
-
-      grid.innerHTML = summaryHtml + stops.map(s => {
-        const linePills = (s.lines && s.lines.length > 0)
-          ? s.lines.map(l => {
-              const bg = l.color || 'var(--action)';
-              const fg = l.color && window.TransitUtils?.contrastInk
-                ? window.TransitUtils.contrastInk(l.color, l.textColor)
-                : 'var(--on-action)';
-              const lid = l.id || l.code || String(l);
-              return `<button type="button" class="line-badge-sm nearby-line-jump" data-nearby-line-id="${this.esc(lid)}" style="background:${this.esc(bg)}; color:${this.esc(fg)};">${this.esc(l.code || l.id || l)}</button>`;
-            }).join('')
-          : '<span class="line-badge-sm line-badge-sm--default">Bus</span>';
-
-        const arrivalsHtml = (s.departures && s.departures.length > 0)
-          ? s.departures.map(d => {
-              const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
-              const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
-              const minsText = minsAway !== null
-                ? (minsAway <= 0 ? global.TransitUtils.t('common.now', null, 'Ara') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
-                : (d.departureTime || '--:--');
-
-              return `
-                <div class="landing-fav-arrival-pill">
-                  <span><strong>${this.esc(lineCode)}</strong> ${this.esc(window.TransitUtils.t('stopFeat.towards', null, 'cap a'))} ${this.esc((d.destination || window.TransitUtils.t('common.destination', null, 'Destinació')).replace(/^Cap a\s+/i, ''))}</span>
-                  <strong class="${minsAway !== null && minsAway <= 3 ? 'u-text-live' : 'u-text-primary'}">${this.esc(minsText)}</strong>
-                </div>
-              `;
-            }).join('')
-          : `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
-
-        const agencyTag = s.agency ? `<span class="nearby-agency-tag">${this.esc(s.agency)}</span>` : '';
-        const distLabel = s.distanceMeters >= 1000 ? `${(s.distanceMeters / 1000).toFixed(1)} km` : `${s.distanceMeters} m`;
-
-        return `
-          <div class="landing-nearby-card" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
-            <div class="landing-nearby-card-header">
-              <button type="button" class="landing-nearby-card-main" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
-                <span class="landing-nearby-title">${this.esc(s.name)}</span>
-                <span class="landing-nearby-code">${agencyTag}<span>${this.esc(global.TransitUtils.t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></span>
-              </button>
-              <span class="nearby-dist-badge">🚶 ${this.esc(distLabel)} • ${this.esc(s.walkingMinutes)} min</span>
-            </div>
-            <div class="landing-nearby-lines">${linePills}</div>
-            <div class="landing-fav-arrivals">${arrivalsHtml}</div>
-          </div>
-        `;
-      }).join('');
+      this._nearbyStopsState = stops.length === 0
+        ? { status: 'empty', radius: rad, baseLabel, labelKey }
+        : { status: 'stops', stops, radius: rad, baseLabel, labelKey };
+      global.TransitStopFeatures.renderNearbyStops.call(this);
     } catch (err) {
       if (err.name === 'AbortError') return;
       console.error('Nearby stops fetch error:', err);
-      grid.innerHTML = `<div class="nearby-error-msg">${this.esc(window.TransitUtils.t('stopFeat.nearbyError', null, 'Error en carregar les parades properes.'))}</div>`;
+      this._nearbyStopsState = { status: 'error', radius: rad, baseLabel, labelKey };
+      global.TransitStopFeatures.renderNearbyStops.call(this);
     }
-  },
-
-
-
+  }
   };
 })(window);

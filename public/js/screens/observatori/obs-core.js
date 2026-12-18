@@ -404,9 +404,9 @@ class ObservatoriApp {
 
   onLangChange() {
     this.renderLineFilter();
-    if (this._lastDataHealth !== undefined) {
-      this.renderDataHealth(this._lastDataHealth);
-    }
+    const dadesScope = document.body?.dataset?.dadesScope;
+    this.updateScopeHeader?.(dadesScope === 'est' ? { agency: 'Moventis', tier: 'predicted', method: 'stop_predictions' } : (this.railOpInScope?.() || null));
+    if (this._lastDataHealth !== undefined) this.renderDataHealth(this._lastDataHealth);
     if (this._gpsGapData !== undefined) {
       const prevCell = (this.gpsGapSelected !== null && this.gpsGapSelected !== undefined && Array.isArray(this.gpsGapCells))
         ? this.gpsGapCells[this.gpsGapSelected]
@@ -425,13 +425,13 @@ class ObservatoriApp {
           if (modalState.type === 'stop') this.openStopHourlyDrilldown(modalState.stopIdx, modalState.hour);
           else if (modalState.type === 'hour') this.openHourSummaryDrilldown(modalState.hour);
         }
+      } else if (dadesScope === 'est' && this.moventisData) {
+        const contentContainer = document.getElementById('journalism-content-container');
+        if (contentContainer) this.renderMoventisScope?.(contentContainer, this.moventisData);
       } else if (this._journalismStatus) {
         const contentContainer = document.getElementById('journalism-content-container');
-        if (this._journalismStatus.type === 'empty') {
-          this._setStatusMessage(contentContainer, this.t('dades.noReportData'));
-        } else if (this._journalismStatus.type === 'error') {
-          this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: this._journalismStatus.err }), true);
-        }
+        if (this._journalismStatus.type === 'empty') this._setStatusMessage(contentContainer, this.t('dades.noReportData'));
+        else if (this._journalismStatus.type === 'error') this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: this._journalismStatus.err }), true);
       }
     } else if (this.currentTab === 'termometre') {
       if (this.termometreData) this.renderTermometreScorecard(this.termometreData);

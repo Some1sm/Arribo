@@ -13,6 +13,8 @@
       this.updateHeaderFavoritesBadge?.();
       this.renderLandingFavoriteLines?.();
       this.renderLandingFavorites?.({ reuseCache: true });
+      window.TransitStopFeatures?.renderNearbyStops?.call(this);
+      window.TransitStopFeatures?.renderZonePreviewPill?.call(this);
       this.updateActiveLineFavButton?.();
       this.renderLandingFilterTabs();
       this.renderLandingHeader();
@@ -24,9 +26,7 @@
         this.updateNetworkMapBadge();
         this.renderNetworkTrainToggle();
         this.networkMap.renderTrains?.();
-        for (const code of this.networkMap.busesByLine?.keys?.() || []) {
-          this.networkMap.redrawLineBuses(code);
-        }
+        for (const code of this.networkMap.busesByLine?.keys?.() || []) this.networkMap.redrawLineBuses(code);
         this.wakeAnimationLoop();
       }
       if (this.activeLineId) {

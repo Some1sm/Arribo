@@ -2,6 +2,7 @@
   'use strict';
 
   let cachedCatalog = null;
+  let loadFailed = false;
 
   function linkify(text) {
     const safe = window.TransitUtils.esc(text);
@@ -26,7 +27,20 @@
     }
   }
 
+  function renderError({ announce = false } = {}) {
+    const grid = document.getElementById('sources-operators-grid');
+    const errMsg = window.TransitUtils.t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.');
+    if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(errMsg)}</p></div>`;
+    if (announce) {
+      window.TransitUtils?.announceStatus?.(errMsg, 'polite');
+    }
+  }
+
   function render({ announce = false } = {}) {
+    if (loadFailed && !cachedCatalog) {
+      renderError({ announce });
+      return;
+    }
     const grid = document.getElementById('sources-operators-grid');
     const summary = document.getElementById('sources-summary-pill');
     if (!grid || !cachedCatalog) return;
@@ -78,14 +92,14 @@
 
   window.TransitUtils?.initStaticPageShell?.({
     onLines(data) {
+      loadFailed = false;
       cachedCatalog = data;
       render({ announce: true });
     },
     onLinesError() {
-      const grid = document.getElementById('sources-operators-grid');
-      const errMsg = window.TransitUtils.t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.');
-      if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(errMsg)}</p></div>`;
-      window.TransitUtils?.announceStatus?.(errMsg, 'polite');
+      loadFailed = true;
+      cachedCatalog = null;
+      renderError({ announce: true });
     }
   });
 

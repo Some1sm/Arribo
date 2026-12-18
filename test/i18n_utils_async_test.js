@@ -706,12 +706,555 @@ function testUtilsThemeStorageAndMigration() {
   assert.equal(h6.docAttrs.get('data-theme'), 'dark');
 }
 
+async function testI18nBootPickerLabelGuardAndFailure() {
+  // 1. Async boot: before loadLocale(bootLang) resolves, picker keeps HTML aria-label="Idioma"
+  const picker1 = makeSelectEl();
+  picker1.setAttribute('aria-label', 'Idioma');
+  const h1 = createI18nHarness({
+    pickers: [picker1],
+    preloaded: {},
+    storedLang: 'en'
+  });
+
+  // Immediately after boot (before dictionary script resolves)
+  assert.equal(picker1.options.length, 3, 'mountPickers must populate options immediately during async boot');
+  assert.equal(picker1.value, 'en');
+  assert.equal(picker1.getAttribute('aria-label'), 'Idioma', 'Must retain HTML aria-label="Idioma" before locale loads');
+  assert.equal(picker1.title, '', 'Must not write raw lang.label to title before locale loads');
+  assert.equal(h1.appendedScripts.length, 1);
+
+  // Resolve boot locale -> picker aria-label and title update to English label
+  h1.finishScript(h1.appendedScripts[0], { ok: true });
+  await h1.I18n.ready;
+  assert.equal(picker1.getAttribute('aria-label'), 'Language');
+  assert.equal(picker1.title, 'Language');
+
+  // 2. Failed boot locale: picker retains HTML aria-label="Idioma" and never leaks lang.label
+  const picker2 = makeSelectEl();
+  picker2.setAttribute('aria-label', 'Idioma');
+  const h2 = createI18nHarness({
+    pickers: [picker2],
+    preloaded: {},
+    storedLang: 'en'
+  });
+  assert.equal(h2.appendedScripts.length, 1);
+  h2.finishScript(h2.appendedScripts[0], { ok: false });
+  await h2.I18n.ready;
+  assert.equal(picker2.getAttribute('aria-label'), 'Idioma', 'Failed boot load must retain aria-label="Idioma"');
+  assert.notEqual(picker2.getAttribute('aria-label'), 'lang.label');
+  assert.notEqual(picker2.title, 'lang.label');
+}
+
+async function testI18nDynamicKeyMutationSnapshots() {
+  const staticOnlyEl = {
+    dataset: { i18n: 'static.only' },
+    textContent: 'Text estàtic HTML'
+  };
+  const tierChip = {
+    dataset: { i18n: 'tier.measured' },
+    textContent: 'Mesurat'
+  };
+  const methodEl = {
+    dataset: { i18n: 'tier.method.gps' },
+    textContent: 'Posicions GPS dels busos'
+  };
+  const fsBtnAttrs = new Map([['aria-label', 'Pantalla completa']]);
+  const fsBtn = {
+    dataset: { i18nTitle: 'netMap.fullscreen', i18nAriaLabel: 'netMap.fullscreen' },
+    title: 'Pantalla completa',
+    getAttribute(k) { return fsBtnAttrs.has(k) ? fsBtnAttrs.get(k) : null; },
+    setAttribute(k, v) { fsBtnAttrs.set(k, String(v)); }
+  };
+
+  const h = createI18nHarness({
+    staticEls: [staticOnlyEl, tierChip, methodEl, fsBtn],
+    preloaded: {
+      ca: {
+        'list.and': 'i',
+        'lang.label': 'Idioma',
+        'tier.measured': 'Mesurat',
+        'tier.predicted': 'Previsió',
+        'tier.method.gps': 'Posicions GPS dels busos',
+        'tier.method.stop_predictions': 'Previsions per parada',
+        'netMap.fullscreen': 'Pantalla completa',
+        'netMap.exitFullscreen': 'Sortir de pantalla completa'
+      },
+      en: {
+        'list.and': 'and',
+        'lang.label': 'Language',
+        'static.only': 'Static HTML text',
+        'tier.measured': 'Measured',
+        'tier.predicted': 'Predicted',
+        'tier.method.gps': 'Bus GPS positions',
+        'tier.method.stop_predictions': 'Stop arrival predictions',
+        'netMap.fullscreen': 'Fullscreen',
+        'netMap.exitFullscreen': 'Exit fullscreen'
+      }
+    }
+  });
+  await h.I18n.ready;
+
+  // Simulate switching from Mataró Bus to Moventis + entering fullscreen
+  tierChip.dataset.i18n = 'tier.predicted';
+  tierChip.textContent = h.I18n.t('tier.predicted');
+  methodEl.dataset.i18n = 'tier.method.stop_predictions';
+  methodEl.textContent = h.I18n.t('tier.method.stop_predictions');
+  fsBtn.dataset.i18nTitle = 'netMap.exitFullscreen';
+  fsBtn.dataset.i18nAriaLabel = 'netMap.exitFullscreen';
+  fsBtn.title = h.I18n.t('netMap.exitFullscreen');
+  fsBtn.setAttribute('aria-label', h.I18n.t('netMap.exitFullscreen'));
+
+  // Switch to English
+  h.I18n.setLang('en');
+  assert.equal(staticOnlyEl.textContent, 'Static HTML text');
+  assert.equal(tierChip.textContent, 'Predicted');
+  assert.equal(methodEl.textContent, 'Stop arrival predictions');
+  assert.equal(fsBtn.title, 'Exit fullscreen');
+  assert.equal(fsBtn.getAttribute('aria-label'), 'Exit fullscreen');
+
+  // Switch back to Catalan
+  h.I18n.setLang('ca');
+  assert.equal(staticOnlyEl.textContent, 'Text estàtic HTML', 'Unchanged static element must restore exact HTML Catalan fallback even without STRINGS.ca entry');
+  assert.equal(tierChip.textContent, 'Previsió', 'Mutated data-i18n key must resolve from STRINGS.ca instead of restoring stale snapshot');
+  assert.equal(methodEl.textContent, 'Previsions per parada', 'Mutated method key must resolve from STRINGS.ca');
+  assert.equal(fsBtn.title, 'Sortir de pantalla completa', 'Mutated data-i18n-title must resolve from STRINGS.ca');
+  assert.equal(fsBtn.getAttribute('aria-label'), 'Sortir de pantalla completa', 'Mutated data-i18n-aria-label must resolve from STRINGS.ca');
+
+  // Mutate fullscreen back to original key -> restores original HTML snapshot
+  fsBtn.dataset.i18nTitle = 'netMap.fullscreen';
+  fsBtn.dataset.i18nAriaLabel = 'netMap.fullscreen';
+  h.I18n.apply();
+  assert.equal(fsBtn.title, 'Pantalla completa');
+  assert.equal(fsBtn.getAttribute('aria-label'), 'Pantalla completa');
+}
+
+async function testObservatoriOnLangChangeHeaderAndMoventisWarming() {
+  const langDicts = {
+    ca: {
+      'tier.measured': 'Mesurat',
+      'tier.predicted': 'Previsió',
+      'tier.method.gps': 'GPS oficial',
+      'tier.method.operator_delay': 'Retard operador',
+      'tier.method.stop_predictions': 'Previsions per parada',
+      'dades.movScopeNote': 'Nota àmbit Moventis CA',
+      'dades.movDelayWarming': 'Recopilant dades Moventis CA',
+      'dades.movLinesTitle': 'Línies Moventis CA',
+      'dades.contrastColLine': 'Línia',
+      'dades.movColRoutes': 'Recorreguts',
+      'dades.ecColStops': 'Parades',
+      'dades.movColBuses': 'Busos',
+      'dades.movColAvgDelay': 'Retard mitjà',
+      'dades.movColOnTime': 'Puntualitat',
+      'dades.movOpen': 'Obrir',
+      'dades.movNoRoutes': 'Sense recorreguts',
+      'dades.movNoLines': 'Sense línies'
+    },
+    en: {
+      'tier.measured': 'Measured',
+      'tier.predicted': 'Predicted',
+      'tier.method.gps': 'Official GPS',
+      'tier.method.operator_delay': 'Operator delay',
+      'tier.method.stop_predictions': 'Stop predictions',
+      'dades.movScopeNote': 'Moventis scope note EN',
+      'dades.movDelayWarming': 'Collecting Moventis data EN',
+      'dades.movLinesTitle': 'Moventis Lines EN',
+      'dades.contrastColLine': 'Line',
+      'dades.movColRoutes': 'Routes',
+      'dades.ecColStops': 'Stops',
+      'dades.movColBuses': 'Buses',
+      'dades.movColAvgDelay': 'Avg delay',
+      'dades.movColOnTime': 'On time',
+      'dades.movOpen': 'Open',
+      'dades.movNoRoutes': 'No routes',
+      'dades.movNoLines': 'No lines'
+    }
+  };
+  let activeLang = 'ca';
+
+  function makeEl(id) {
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      hidden: false,
+      dataset: {},
+      classList: {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        contains(c) { return classes.has(c); }
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === 'data-i18n') this.dataset.i18n = String(v);
+      },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      querySelector() { return null; }
+    };
+  }
+
+  const titleEl = makeEl('mataro-bus-title');
+  const chipEl = makeEl('tier-chip');
+  const methodEl = makeEl('op-method');
+  const headEl = makeEl('mataro-bus-tier-header');
+  headEl.querySelector = sel => (sel === '[data-tier]' ? chipEl : (sel === '.op-method' ? methodEl : null));
+  const contentContainer = makeEl('journalism-content-container');
+  const byId = new Map([
+    ['mataro-bus-title', titleEl],
+    ['mataro-bus-tier-header', headEl],
+    ['journalism-content-container', contentContainer]
+  ]);
+
+  const body = { dataset: { dadesScope: 'rail' } };
+  const sandbox = {
+    URLSearchParams,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Date,
+    Math,
+    document: {
+      body,
+      getElementById(id) { return byId.get(id) || null; },
+      querySelectorAll() { return []; }
+    },
+    location: { search: '?xarxa=renfe_rodalies', pathname: '/dades' },
+    ArriboI18n: {
+      get lang() { return activeLang; },
+      t(key) { return langDicts[activeLang]?.[key] ?? key; }
+    },
+    TransitUtils: {
+      esc: s => String(s ?? ''),
+      formatSignedDelay: v => `${v} min`
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  fl.runFilesInContext([
+    'public/js/screens/observatori/obs-core.js',
+    'public/js/screens/observatori/obs-adapters.js',
+    'public/js/screens/observatori/obs-report.js'
+  ], sandbox);
+
+  const app = Object.create(sandbox.ObservatoriApp.prototype);
+  app.currentTab = 'journalism';
+  app.currentReport = null;
+  app.availableLines = [];
+  app.initObservatoriTableScrolls = () => {};
+  app.networkReport = {
+    operators: [
+      { agencyId: 'renfe_rodalies', agency: 'Rodalies de Catalunya', tier: 'measured', method: 'operator_delay' }
+    ]
+  };
+  app.moventisData = {
+    lines: [{ code: 'C10', name: 'Mataró - Barcelona', routes: [{ dest: 'Barcelona', stops: 12 }], lineRef: 'moventis:C10' }],
+    delays: { summary: { observations: 0 } }
+  };
+
+  // 1. Rail scope with currentReport === null still refreshes header on language switch
+  activeLang = 'en';
+  app.onLangChange();
+  assert.equal(titleEl.textContent, 'Rodalies de Catalunya');
+  assert.equal(chipEl.textContent, 'Measured');
+  assert.equal(methodEl.textContent, 'Operator delay');
+
+  activeLang = 'ca';
+  app.onLangChange();
+  assert.equal(chipEl.textContent, 'Mesurat');
+  assert.equal(methodEl.textContent, 'Retard operador');
+
+  // 2. Moventis scope with currentReport === null and zero observations re-renders warming view
+  body.dataset.dadesScope = 'est';
+  activeLang = 'en';
+  app.onLangChange();
+  assert.equal(titleEl.textContent, 'Moventis');
+  assert.equal(chipEl.textContent, 'Predicted');
+  assert.equal(methodEl.textContent, 'Stop predictions');
+  assert.ok(contentContainer.innerHTML.includes('Moventis scope note EN'));
+  assert.ok(contentContainer.innerHTML.includes('Collecting Moventis data EN'));
+  assert.ok(contentContainer.innerHTML.includes('Moventis Lines EN'));
+  assert.ok(contentContainer.innerHTML.includes('>Routes<'));
+
+  activeLang = 'ca';
+  app.onLangChange();
+  assert.equal(chipEl.textContent, 'Previsió');
+  assert.equal(methodEl.textContent, 'Previsions per parada');
+  assert.ok(contentContainer.innerHTML.includes('Nota àmbit Moventis CA'));
+  assert.ok(contentContainer.innerHTML.includes('Recopilant dades Moventis CA'));
+  assert.ok(contentContainer.innerHTML.includes('Línies Moventis CA'));
+  assert.ok(contentContainer.innerHTML.includes('>Recorreguts<'));
+}
+
+async function testStopFeaturesAndLandingSearchLangSwitchNoRefetch() {
+  const dicts = {
+    ca: {
+      'zones.previewLoading': 'Cercant parades...',
+      'zones.previewFound': '{stops} parades · {lines} línies dins de {r}',
+      'zones.previewEmpty': 'Cap parada dins de {r}',
+      'zones.previewError': 'Error previsualització CA',
+      'zones.linesInArea': "{n} línies a l'àrea:",
+      'stopFeat.nearbyDefault': 'A prop',
+      'stopFeat.loadingNearby': 'Cercant parades properes...',
+      'stopFeat.noneNearbyTitle': 'Cap parada dins de {r}',
+      'stopFeat.noneNearbyHint': 'Amplia el radi CA',
+      'stopFeat.towards': 'cap a',
+      'stopFeat.code': 'Codi #{code}',
+      'stopFeat.nearbyError': 'Error parades CA',
+      'common.now': 'Ara',
+      'common.destination': 'Destí',
+      'stopFeat.clickFull': 'Fes clic CA'
+    },
+    en: {
+      'zones.previewLoading': 'Searching stops...',
+      'zones.previewFound': '{stops} stops · {lines} lines within {r}',
+      'zones.previewEmpty': 'No stops within {r}',
+      'zones.previewError': 'Preview error EN',
+      'zones.linesInArea': '{n} lines in area:',
+      'stopFeat.nearbyDefault': 'Near you',
+      'stopFeat.loadingNearby': 'Searching nearby stops...',
+      'stopFeat.noneNearbyTitle': 'No stops within {r}',
+      'stopFeat.noneNearbyHint': 'Expand radius EN',
+      'stopFeat.towards': 'towards',
+      'stopFeat.code': 'Code #{code}',
+      'stopFeat.nearbyError': 'Nearby error EN',
+      'common.now': 'Now',
+      'common.destination': 'Destination',
+      'stopFeat.clickFull': 'Click for full departures EN'
+    }
+  };
+  let activeLang = 'ca';
+  const docListeners = new Map();
+  let fetchCount = 0;
+  let nextResponse = null;
+
+  const section = { style: {}, scrollIntoView() {} };
+  const titleEl = { textContent: '' };
+  const grid = { innerHTML: '', addEventListener() {} };
+  const previewPill = { textContent: '' };
+  const byId = new Map([
+    ['landing-nearby-section', section],
+    ['nearby-zone-title', titleEl],
+    ['landing-nearby-grid', grid],
+    ['zone-preview-pill', previewPill]
+  ]);
+
+  const sandbox = {
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Promise,
+    Error,
+    Math,
+    console: { error() {} },
+    document: {
+      getElementById(id) { return byId.get(id) || null; },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of [...(docListeners.get(ev.type) || [])]) fn(ev);
+      }
+    },
+    TransitApp: class TransitApp {},
+    TransitRequest: class TransitRequest {
+      async json() {
+        fetchCount++;
+        if (nextResponse instanceof Error) throw nextResponse;
+        return nextResponse;
+      }
+    },
+    TransitUtils: {
+      esc: s => String(s ?? ''),
+      t(key, vars, fallback) {
+        const raw = dicts[activeLang]?.[key] ?? fallback ?? key;
+        return vars ? raw.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : raw;
+      },
+      announceStatus() {}
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  fl.runFilesInContext([
+    fl.STOP_FEATURES_FILE,
+    'public/js/screens/main/line-status.js',
+    'public/js/screens/main/landing-search.js'
+  ], sandbox);
+
+  const app = new sandbox.TransitApp();
+  app.esc = s => String(s ?? '');
+  app.updateThemeButton = () => {};
+  app.renderLandingFilterTabs = () => {};
+  app.renderLandingHeader = () => {};
+  app.renderLandingLines = () => {};
+  app.renderPickerFilterTabs = () => {};
+  app.renderLinePickerHeader = () => {};
+  app.renderLinePicker = () => {};
+  app.setupLandingControls();
+
+  const dispatchLang = (next) => {
+    activeLang = next;
+    sandbox.document.dispatchEvent({ type: 'arribo:lang', detail: { lang: next } });
+  };
+
+  // 1. Nearby stops: populated stops state
+  nextResponse = {
+    stops: [{
+      id: 'S1',
+      code: '101',
+      name: 'Plaça Santa Anna',
+      distanceMeters: 250,
+      walkingMinutes: 3,
+      lines: [{ id: '1', code: 'L1', color: '#112233' }],
+      departures: [{ lineId: '1', destination: 'Hospital', minutesAway: 0 }]
+    }]
+  };
+  await app.loadNearbyStops(41.54, 2.44, '', 800);
+  assert.equal(fetchCount, 1);
+  assert.equal(titleEl.textContent, 'A prop · 800 m');
+  assert.ok(grid.innerHTML.includes("1 línies a l'àrea:"));
+  assert.ok(grid.innerHTML.includes('Codi #101'));
+  assert.ok(grid.innerHTML.includes('cap a Hospital'));
+  assert.ok(grid.innerHTML.includes('>Ara<'));
+
+  dispatchLang('en');
+  assert.equal(fetchCount, 1, 'Language switch must not refetch /api/stops/nearby');
+  assert.equal(titleEl.textContent, 'Near you · 800 m');
+  assert.ok(grid.innerHTML.includes('1 lines in area:'));
+  assert.ok(grid.innerHTML.includes('Code #101'));
+  assert.ok(grid.innerHTML.includes('towards Hospital'));
+  assert.ok(grid.innerHTML.includes('>Now<'));
+
+  // 2. Nearby stops: empty state
+  nextResponse = { stops: [] };
+  await app.loadNearbyStops(41.54, 2.44, 'Centre', 500);
+  assert.equal(fetchCount, 2);
+  assert.ok(grid.innerHTML.includes('No stops within 500 m'));
+  assert.ok(grid.innerHTML.includes('Expand radius EN'));
+
+  dispatchLang('ca');
+  assert.equal(fetchCount, 2, 'Empty nearby state re-render must not refetch');
+  assert.ok(grid.innerHTML.includes('Cap parada dins de 500 m'));
+  assert.ok(grid.innerHTML.includes('Amplia el radi CA'));
+
+  // 3. Nearby stops: error state
+  nextResponse = new Error('network failed');
+  await app.loadNearbyStops(41.54, 2.44, 'Centre', 500);
+  assert.equal(fetchCount, 3);
+  assert.ok(grid.innerHTML.includes('Error parades CA'));
+
+  dispatchLang('en');
+  assert.equal(fetchCount, 3, 'Error nearby state re-render must not refetch');
+  assert.ok(grid.innerHTML.includes('Nearby error EN'));
+
+  // 4. Zone preview pill: found, empty, and error states
+  app._zonePickerState = { lat: 41.54, lon: 2.44, radius: 800, label: 'Mataró' };
+  nextResponse = { stops: [{ id: 'S1', name: 'Stop 1', lines: [{ id: '1', code: 'L1' }] }] };
+  await sandbox.TransitStopFeatures.refreshZonePreview.call(app);
+  assert.equal(fetchCount, 4);
+  assert.equal(previewPill.textContent, '1 stops · 1 lines within 800 m');
+
+  dispatchLang('ca');
+  assert.equal(fetchCount, 4, 'Zone preview found re-render must not refetch');
+  assert.equal(previewPill.textContent, '1 parades · 1 línies dins de 800 m');
+
+  nextResponse = { stops: [] };
+  await sandbox.TransitStopFeatures.refreshZonePreview.call(app);
+  assert.equal(fetchCount, 5);
+  assert.equal(previewPill.textContent, 'Cap parada dins de 800 m');
+
+  dispatchLang('en');
+  assert.equal(fetchCount, 5, 'Zone preview empty re-render must not refetch');
+  assert.equal(previewPill.textContent, 'No stops within 800 m');
+
+  nextResponse = new Error('preview failed');
+  await sandbox.TransitStopFeatures.refreshZonePreview.call(app);
+  assert.equal(fetchCount, 6);
+  assert.equal(previewPill.textContent, 'Preview error EN');
+
+  dispatchLang('ca');
+  assert.equal(fetchCount, 6, 'Zone preview error re-render must not refetch');
+  assert.equal(previewPill.textContent, 'Error previsualització CA');
+}
+
+async function testSourcesLoadErrorRerendersOnLangSwitch() {
+  const dicts = {
+    ca: { 'sources.loadError': 'No s’han pogut carregar les fonts de dades.' },
+    en: { 'sources.loadError': 'Could not load data sources.' },
+    es: { 'sources.loadError': 'No se han podido cargar las fuentes de datos.' }
+  };
+  let activeLang = 'ca';
+  let capturedHandlers = null;
+  const docListeners = new Map();
+  const grid = { innerHTML: '' };
+  const summary = { textContent: '' };
+
+  const sandbox = {
+    Map,
+    Array,
+    Object,
+    String,
+    document: {
+      getElementById(id) {
+        if (id === 'sources-operators-grid') return grid;
+        if (id === 'sources-summary-pill') return summary;
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of [...(docListeners.get(ev.type) || [])]) fn(ev);
+      }
+    },
+    TransitUtils: {
+      esc: s => String(s ?? ''),
+      t(key, _vars, fallback) { return dicts[activeLang]?.[key] ?? fallback ?? key; },
+      announceStatus() {},
+      initStaticPageShell(handlers) { capturedHandlers = handlers; }
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  fl.runFilesInContext([fl.SOURCES_FILE], sandbox);
+
+  assert.ok(capturedHandlers && typeof capturedHandlers.onLinesError === 'function');
+  capturedHandlers.onLinesError();
+  assert.ok(grid.innerHTML.includes('No s’han pogut carregar les fonts de dades.'));
+
+  activeLang = 'en';
+  sandbox.document.dispatchEvent({ type: 'arribo:lang', detail: { lang: 'en' } });
+  assert.ok(grid.innerHTML.includes('Could not load data sources.'), 'arribo:lang must re-render sources.loadError in English');
+
+  activeLang = 'es';
+  sandbox.document.dispatchEvent({ type: 'arribo:lang', detail: { lang: 'es' } });
+  assert.ok(grid.innerHTML.includes('No se han podido cargar las fuentes de datos.'), 'arribo:lang must re-render sources.loadError in Spanish');
+}
+
 (async () => {
   await testI18nPendingLoadsDeduplication();
   await testI18nSwitchSeqOutOfOrderRaceGuard();
   await testI18nSetLangLoadFailureRecovery();
   await testI18nListFormatting();
   await testI18nMountPickersWiring();
+  await testI18nBootPickerLabelGuardAndFailure();
+  await testI18nDynamicKeyMutationSnapshots();
+  await testObservatoriOnLangChangeHeaderAndMoventisWarming();
+  await testStopFeaturesAndLandingSearchLangSwitchNoRefetch();
+  await testSourcesLoadErrorRerendersOnLangSwitch();
   await testUtilsAwaitWithSignalAndAbortHandling();
   await testUtilsFetchSharedJsonDedupTtlForceAndEviction();
   await testUtilsFetchMoventisSummary();
@@ -719,7 +1262,7 @@ function testUtilsThemeStorageAndMigration() {
   testUtilsApplyLineColors();
   testUtilsTimeHelpers();
   testUtilsThemeStorageAndMigration();
-  console.log('PASS i18n_utils_async_test.js (12 tests)');
+  console.log('PASS i18n_utils_async_test.js (17 tests)');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;
