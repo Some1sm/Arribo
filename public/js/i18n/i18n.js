@@ -165,9 +165,11 @@
     if (!root?.querySelectorAll) return;
     for (const [attr, prop] of TARGETS) {
       const origKey = `${attr}Ca`;
+      const origKeyName = `${attr}CaKey`;
       root.querySelectorAll(attrSelector(attr)).forEach(el => {
         if (el.dataset[origKey] === undefined) {
           el.dataset[origKey] = readTarget(el, prop) ?? '';
+          el.dataset[origKeyName] = el.dataset[attr] ?? '';
         }
       });
     }
@@ -214,9 +216,12 @@
       snapshotOriginals(root);
       for (const [attr, prop] of TARGETS) {
         const origKey = `${attr}Ca`;
+        const origKeyName = `${attr}CaKey`;
         root.querySelectorAll(attrSelector(attr)).forEach(el => {
           const key = el.dataset[attr];
-          const value = lang === 'ca' ? el.dataset[origKey] : (STRINGS[lang]?.[key] ?? el.dataset[origKey]);
+          const sameKey = el.dataset[origKeyName] === undefined || el.dataset[origKeyName] === key;
+          const caFallback = sameKey ? el.dataset[origKey] : (STRINGS.ca?.[key] ?? el.dataset[origKey]);
+          const value = lang === 'ca' ? caFallback : (STRINGS[lang]?.[key] ?? caFallback);
           if (readTarget(el, prop) !== value) writeTarget(el, prop, value);
         });
       }
@@ -243,14 +248,17 @@
 
     /** Fills every <select data-lang-picker> with the languages and wires it. */
     mountPickers() {
+      const pickerLabel = STRINGS[lang]?.['lang.label'] ?? STRINGS.ca?.['lang.label'];
       global.document?.querySelectorAll('select[data-lang-picker]').forEach(sel => {
         if (!sel.options.length) {
           sel.innerHTML = LANGS.map(l => `<option value="${l}">${LABELS[l]}</option>`).join('');
           sel.addEventListener('change', () => I18n.setLang(sel.value));
         }
         sel.value = lang;
-        sel.setAttribute('aria-label', I18n.t('lang.label'));
-        sel.title = I18n.t('lang.label');
+        if (pickerLabel) {
+          sel.setAttribute('aria-label', pickerLabel);
+          sel.title = pickerLabel;
+        }
       });
     }
   };
