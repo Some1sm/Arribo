@@ -128,14 +128,23 @@ func parseTrainBox(s string) *trainBox {
 }
 
 func trainOperatorMeta(f trainFeed, now time.Time) *Obj {
+	prov := operatorProvenanceFor(f.info)
 	op := O(
 		"id", f.info.ID, "name", f.info.Name, "mode", f.info.Mode,
 		"attribution", trainAttribution[f.info.ID],
-		"vehicles", 0.0, "fetchedAt", nil, "fetchAgeSec", nil, "feedTimestamp", nil,
+		"positionMode", prov.Positions,
+		"vehicles", 0.0, "livePositions", 0.0, "estimatedPositions", 0.0,
+		"fetchedAt", nil, "fetchAgeSec", nil, "feedTimestamp", nil,
 		"vehiclesError", nil, "tripUpdatesError", nil, "staleAfterSec", trainStaleAfter(f.info.ID),
 	)
 	if s := f.snap; s != nil {
-		op.Set("vehicles", float64(len(s.Vehicles)))
+		total := float64(len(s.Vehicles))
+		op.Set("vehicles", total)
+		if prov.RailPositionsEstimated {
+			op.Set("estimatedPositions", total)
+		} else {
+			op.Set("livePositions", total)
+		}
 		op.Set("fetchedAt", float64(s.FetchedAt.UnixMilli()))
 		op.Set("fetchAgeSec", math.Max(0, math.Round(now.Sub(s.FetchedAt).Seconds())))
 		if s.FeedTimestamp > 0 {
@@ -247,6 +256,7 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 	if id == "" {
 		id = label
 	}
+	prov := operatorProvenanceFor(info)
 	o := O(
 		"id", info.ID+":"+id,
 		"agencyId", info.ID,
@@ -271,18 +281,10 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 		"positionTimeSource", timeSource,
 		"ageSec", ageSec,
 		"stale", stale,
-		"isRealTime", !stale && info.ID != tmbAgencyID && !isTramAgency(info.ID),
-		"isEstimated", info.ID == tmbAgencyID || isTramAgency(info.ID),
+		"isRealTime", !stale && !prov.RailPositionsEstimated,
+		"isEstimated", prov.RailPositionsEstimated,
 		"isTheoretical", false,
-		"positionSource", func() string {
-			if info.ID == tmbAgencyID {
-				return "metro_predictions"
-			}
-			if isTramAgency(info.ID) {
-				return "tram_predictions"
-			}
-			return "gtfsrt"
-		}(),
+		"positionSource", prov.RailPositionSource,
 		"delaySec", delaySec,
 		"delayMins", delayMins,
 		"delaySource", delaySource,

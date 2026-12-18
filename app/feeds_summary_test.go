@@ -385,6 +385,88 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 	if !bytes.Equal(toJSON(gotMCP), toJSON(legacyMCP)) {
 		t.Fatalf("mcpBuildCataloniaFeedsStatusAt JSON mismatch:\ngot =%s\nwant=%s", toJSON(gotMCP), toJSON(legacyMCP))
 	}
+	for _, rawOp := range gotMCP.Arr("gtfsRtAndRail") {
+		op := rawOp.(*Obj)
+		id := op.Str("id")
+		if id == "renfe_rodalies" || id == "fgc" {
+			if op.Str("positionMode") != catalogPositionsPositions || op.Num("livePositions") != op.Num("vehicles") || op.Num("estimatedPositions") != 0 {
+				t.Fatalf("unexpected measured rail provenance for %q: %s", id, toJSON(op))
+			}
+		}
+	}
+
+	// 4b. Verify measured (Rodalies, FGC) vs projected (TRAM, TMB Metro) separation
+	//     and exact parity between trainOperatorsSummary and trainsResponse().operators.
+	mixedFeeds := []trainFeed{
+		{
+			info: reportOperators[0], // renfe_rodalies
+			snap: &rtSnapshot{
+				FetchedAt:     now.Add(-10 * time.Second),
+				FeedTimestamp: uint64(now.Add(-15 * time.Second).Unix()),
+				Vehicles:      []rtVehicle{{VehicleID: "R1-1", LineCode: "R1", ObservedAt: now.Add(-15 * time.Second).Unix()}},
+			},
+		},
+		{
+			info: reportOperators[1], // fgc
+			snap: &rtSnapshot{
+				FetchedAt:     now.Add(-10 * time.Second),
+				FeedTimestamp: uint64(now.Add(-15 * time.Second).Unix()),
+				Vehicles:      []rtVehicle{{VehicleID: "S1-1", LineCode: "S1", ObservedAt: now.Add(-15 * time.Second).Unix()}, {VehicleID: "S1-2", LineCode: "S1", ObservedAt: now.Add(-15 * time.Second).Unix()}},
+			},
+		},
+		{
+			info: tramTbxOperator,
+			snap: &rtSnapshot{
+				FetchedAt:     now.Add(-5 * time.Second),
+				FeedTimestamp: uint64(now.Add(-5 * time.Second).Unix()),
+				Vehicles:      []rtVehicle{{VehicleID: "T1-1", LineCode: "T1", ObservedAt: now.Add(-5 * time.Second).Unix()}, {VehicleID: "T2-1", LineCode: "T2", ObservedAt: now.Add(-5 * time.Second).Unix()}, {VehicleID: "T3-1", LineCode: "T3", ObservedAt: now.Add(-5 * time.Second).Unix()}},
+			},
+		},
+		{
+			info: tramTbsOperator,
+			snap: &rtSnapshot{
+				FetchedAt:     now.Add(-5 * time.Second),
+				FeedTimestamp: uint64(now.Add(-5 * time.Second).Unix()),
+				Vehicles:      []rtVehicle{{VehicleID: "T4-1", LineCode: "T4", ObservedAt: now.Add(-5 * time.Second).Unix()}},
+			},
+		},
+		{
+			info: tmbOperator,
+			snap: &rtSnapshot{
+				FetchedAt:     now.Add(-5 * time.Second),
+				FeedTimestamp: uint64(now.Add(-5 * time.Second).Unix()),
+				Vehicles:      []rtVehicle{{VehicleID: "L1-1", LineCode: "L1", ObservedAt: now.Add(-5 * time.Second).Unix()}, {VehicleID: "L3-1", LineCode: "L3", ObservedAt: now.Add(-5 * time.Second).Unix()}},
+			},
+		},
+	}
+	mixedSummary := trainOperatorsSummary(mixedFeeds, now, "")
+	mixedFull := trainsResponse(mixedFeeds, now, "", "", nil)
+	if !bytes.Equal(toJSON(mixedSummary), toJSON(mixedFull.Get("operators"))) {
+		t.Fatalf("mixed rail operators mismatch:\nsummary=%s\nfull=%s", toJSON(mixedSummary), toJSON(mixedFull.Get("operators")))
+	}
+	wantMixed := map[string]struct {
+		mode      string
+		vehicles  float64
+		live      float64
+		estimated float64
+	}{
+		"renfe_rodalies": {catalogPositionsPositions, 1, 1, 0},
+		"fgc":            {catalogPositionsPositions, 2, 2, 0},
+		tramTbxAgencyID:  {catalogPositionsEstimated, 3, 0, 3},
+		tramTbsAgencyID:  {catalogPositionsEstimated, 1, 0, 1},
+		tmbAgencyID:      {catalogPositionsEstimated, 2, 0, 2},
+	}
+	for _, rawOp := range mixedSummary {
+		op := rawOp.(*Obj)
+		id := op.Str("id")
+		want, ok := wantMixed[id]
+		if !ok {
+			t.Fatalf("unexpected operator in mixedSummary: %q", id)
+		}
+		if op.Str("positionMode") != want.mode || op.Num("vehicles") != want.vehicles || op.Num("livePositions") != want.live || op.Num("estimatedPositions") != want.estimated {
+			t.Fatalf("operator %q provenance = %s, want mode=%q vehicles=%v live=%v estimated=%v", id, toJSON(op), want.mode, want.vehicles, want.live, want.estimated)
+		}
+	}
 
 	// 5. End-to-end hMoventis?includeVehicles=false parity vs includeVehicles=true (with and without bbox)
 	for _, rawQuery := range []string{

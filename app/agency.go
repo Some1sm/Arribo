@@ -127,13 +127,14 @@ func catalogOperators(lines []any) []any {
 	out := []any{}
 	for _, a := range agencies {
 		b := a.Bounds
+		prov := operatorProvenanceFor(operatorInfo{ID: a.ID, Mode: a.Mode, Tier: "measured", Method: "gps"})
 		out = append(out, O(
 			"id", a.ID, "name", a.Name, "shortName", a.Name, "mode", a.Mode, "lineCount", counts[a.ID],
 			"bounds", O("minLat", b.MinLat, "maxLat", b.MaxLat, "minLon", b.MinLon, "maxLon", b.MaxLon),
 			"center", []any{a.Center[0], a.Center[1]}, "zoom", a.Zoom,
 			"trackable", true,
 			// Additive: live GPS from the operator's SIRI feed, and the credit.
-			"realtime", "gps", "attribution", mataroAttribution,
+			"positions", prov.Positions, "realtime", prov.Realtime, "attribution", mataroAttribution,
 		))
 	}
 	return out
@@ -605,17 +606,10 @@ func railCatalog() (lines []any, ops []any) {
 			"bounds", O("minLat", b.MinLat, "maxLat", b.MaxLat, "minLon", b.MinLon, "maxLon", b.MaxLon),
 			"center", nil, "zoom", nil, "trackable", false,
 		)
-		// Additive, for operators without GPS: what their map shows.
-		switch info.ID {
-		case movAgencyID, gironaAgencyID, movLleidaAgencyID, movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID, reusAgencyID:
-			o.Set("positions", "estimated") // estimated from stop predictions
-		case tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID,
-			emtTarragonaAgencyID, tusSabadellAgencyID, tmesaTerrassaAgencyID,
-			rubibusAgencyID, atmUrbanAgencyID:
-			o.Set("positions", "none") // predicted/scheduled departures only
-		}
-		// Additive: what kind of real-time data the operator has, and its credit.
-		o.Set("realtime", catalogRealtime(info))
+		prov := operatorProvenanceFor(info)
+		// Additive: canonical position provenance, realtime tier token, and credit.
+		o.Set("positions", prov.Positions)
+		o.Set("realtime", prov.Realtime)
 		o.Set("attribution", railAttribution(info.ID))
 		ops = append(ops, o)
 	}
@@ -625,23 +619,95 @@ func railCatalog() (lines []any, ops []any) {
 // mataroAttribution is the credit for Mataró Bus data.
 const mataroAttribution = "Mataró Bus Urbà (Avanza / Ajuntament de Mataró)"
 
-// catalogRealtime says what an operator's live data is, from its data tier:
-// "gps" (its buses' own GPS), "positions" (vehicle positions the operator
-// reports: Rodalies, FGC), "estimated" (positions estimated from stop
-// predictions: Moventis), "predicted" (predicted times at stops, no positions)
-// or "timetable" (no live data).
-func catalogRealtime(info operatorInfo) string {
+// Canonical operator provenance tokens shared across /api/lines, /api/line/:id,
+// /api/trains, and MCP get_catalonia_feeds_status.
+const (
+	catalogRealtimeGPS       = "gps"
+	catalogRealtimePositions = "positions"
+	catalogRealtimeEstimated = "estimated"
+	catalogRealtimePredicted = "predicted"
+	catalogRealtimeTimetable = "timetable"
+
+	catalogPositionsGPS       = "gps"
+	catalogPositionsPositions = "positions"
+	catalogPositionsEstimated = "estimated"
+	catalogPositionsNone      = "none"
+)
+
+// operatorProvenance is the single source of truth for an operator's telemetry
+// classification across catalog, line, train, and MCP endpoints.
+type operatorProvenance struct {
+	Realtime               string // "gps" | "positions" | "estimated" | "predicted" | "timetable"
+	Positions              string // "gps" | "positions" | "estimated" | "none"
+	RailPositionsEstimated bool   // true for projected rail/train feeds (TMB Metro, TRAM)
+	RailPositionSource     string // "gtfsrt" | "metro_predictions" | "tram_predictions" | "gtfs_schedule"
+}
+
+func operatorProvenanceFor(info operatorInfo) operatorProvenance {
+	prov := operatorProvenance{
+		Realtime:           catalogRealtimePredicted,
+		Positions:          catalogPositionsNone,
+		RailPositionSource: "gtfsrt",
+	}
+
 	switch {
 	case info.Tier == "timetable":
-		return "timetable"
-	case info.Method == "gps" || info.Method == "operator_gps":
-		return "gps"
+		prov.Realtime = catalogRealtimeTimetable
+	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps":
+		prov.Realtime = catalogRealtimeGPS
 	case info.ID == movAgencyID:
-		return "estimated"
-	case info.Mode == "rail":
-		return "positions"
+		prov.Realtime = catalogRealtimeEstimated
+	case info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc":
+		prov.Realtime = catalogRealtimePositions
+	default:
+		prov.Realtime = catalogRealtimePredicted
 	}
-	return "predicted"
+
+	switch {
+	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps" || info.ID == ambAgencyID:
+		prov.Positions = catalogPositionsGPS
+	case (info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc") && info.Tier != "timetable":
+		prov.Positions = catalogPositionsPositions
+	case info.ID == movAgencyID,
+		info.ID == gironaAgencyID,
+		info.ID == movLleidaAgencyID,
+		info.ID == movSarfaAgencyID,
+		info.ID == movCostaAgencyID,
+		info.ID == movTccAgencyID,
+		info.ID == movSarbusAgencyID,
+		info.ID == movVallesAgencyID,
+		info.ID == reusAgencyID,
+		info.ID == tramTbxAgencyID,
+		info.ID == tramTbsAgencyID,
+		info.ID == tmbAgencyID:
+		prov.Positions = catalogPositionsEstimated
+	default:
+		prov.Positions = catalogPositionsNone
+	}
+
+	switch {
+	case info.ID == tmbAgencyID:
+		prov.RailPositionsEstimated = true
+		prov.RailPositionSource = "metro_predictions"
+	case isTramAgency(info.ID):
+		prov.RailPositionsEstimated = true
+		prov.RailPositionSource = "tram_predictions"
+	case info.Tier == "timetable":
+		prov.RailPositionSource = "gtfs_schedule"
+	default:
+		prov.RailPositionSource = "gtfsrt"
+	}
+
+	return prov
+}
+
+// catalogRealtime says what an operator's live data is, from its canonical
+// provenance: "gps" (its buses' own GPS), "positions" (vehicle positions the
+// operator reports: Rodalies, FGC), "estimated" (positions estimated from stop
+// predictions: Moventis), "predicted" (predicted times at stops) or
+// "timetable" (no live data).
+func catalogRealtime(info operatorInfo) string {
+	return operatorProvenanceFor(info).Realtime
 }
 
 // catalogModeLabel is the catalog's mode word for an operator's lines.

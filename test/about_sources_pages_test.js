@@ -711,6 +711,94 @@ async function testSourcesEmptyStateAndFallbacks() {
   ok('sources.js handles empty catalogs, HTTP/network/null errors with XSS escaping, and missing ArriboI18n fallbacks');
 }
 
+async function testSourcesCanonicalCatalogRealtimeTokenParity() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+
+  // Verify every canonical token consumed by landing-catalog.js is handled by sources.js.
+  const landingSrc = fs.readFileSync(
+    path.join(__dirname, '..', 'public', 'js', 'screens', 'main', 'landing-catalog.js'),
+    'utf8'
+  );
+  const liveLoopMatch = landingSrc.match(/for\s*\(\s*const\s+kind\s+of\s*\[([^\]]+)\]\s*\)/);
+  assert.ok(liveLoopMatch, 'landing-catalog.js must enumerate live catalogRealtime tokens');
+  const liveTokens = [...liveLoopMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(liveTokens, ['gps', 'positions', 'estimated', 'predicted']);
+  assert.ok(landingSrc.includes("of('timetable')"), 'landing-catalog.js must handle timetable token');
+
+  const canonicalCatalog = {
+    operators: [
+      { id: 'mataro', name: 'Mataró Bus', realtime: 'gps', attribution: 'Mataró' },
+      { id: 'renfe_rodalies', name: 'Rodalies', realtime: 'positions', attribution: 'Renfe' },
+      { id: 'fgc', name: 'FGC', realtime: 'positions', attribution: 'FGC' },
+      { id: 'moventis', name: 'Moventis', realtime: 'estimated', attribution: 'Moventis' },
+      { id: 'tmb', name: 'TMB Metro i Bus', realtime: 'predicted', attribution: 'TMB' },
+      { id: 'tram_tbx', name: 'TRAM Trambaix', realtime: 'predicted', attribution: 'TRAM' },
+      { id: 'amb', name: 'AMB Bus', realtime: 'predicted', attribution: 'AMB' },
+      { id: 'emt_tarragona', name: 'EMT Tarragona', realtime: 'timetable', attribution: 'EMT' }
+    ],
+    lines: [
+      { id: '1', agencyId: 'mataro' },
+      { id: 'R1', agencyId: 'renfe_rodalies' },
+      { id: 'S1', agencyId: 'fgc' },
+      { id: 'C-10', agencyId: 'moventis' },
+      { id: 'L1', agencyId: 'tmb' },
+      { id: 'T1', agencyId: 'tram_tbx' },
+      { id: 'M1', agencyId: 'amb' },
+      { id: 'L8', agencyId: 'emt_tarragona' }
+    ]
+  };
+
+  const i18n = createI18nMock('ca');
+  const { dom, sandbox } = createSharedSandbox({
+    i18n,
+    fetchImpl: async () => ({ ok: true, json: async () => canonicalCatalog })
+  });
+  const grid = dom.makeEl('div', 'sources-operators-grid');
+  const summary = dom.makeEl('span', 'sources-summary-pill');
+  dom.body.appendChild(grid);
+  dom.body.appendChild(summary);
+
+  fl.runFilesInContext([fl.SOURCES_FILE], sandbox);
+  dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
+  await flushAsync();
+
+  const cards = grid.innerHTML.split('<article class="source-card">').slice(1);
+  assert.equal(cards.length, canonicalCatalog.operators.length);
+
+  const expectedByTokenCa = {
+    gps: 'GPS en temps real',
+    positions: 'GTFS-RT en temps real',
+    estimated: 'Posició estimada',
+    predicted: 'Previsions en temps real',
+    timetable: 'Horari GTFS'
+  };
+  canonicalCatalog.operators.forEach((op, idx) => {
+    const wantLabel = expectedByTokenCa[op.realtime];
+    assert.ok(
+      cards[idx].includes(`<span class="source-card-tier">${wantLabel}</span>`),
+      `operator ${op.id} (realtime=${op.realtime}) must render "${wantLabel}", got: ${cards[idx]}`
+    );
+    if (op.realtime !== 'timetable') {
+      assert.ok(
+        !cards[idx].includes('<span class="source-card-tier">Horari GTFS</span>'),
+        `live operator ${op.id} (realtime=${op.realtime}) must never fall back to Horari GTFS`
+      );
+    }
+  });
+
+  // Verify English localization too
+  i18n.setLang('en');
+  dom.doc.dispatchEvent({ type: 'arribo:lang' });
+  await flushAsync();
+  const enCards = grid.innerHTML.split('<article class="source-card">').slice(1);
+  assert.ok(enCards[1].includes('<span class="source-card-tier">Live GTFS-RT</span>'));
+  assert.ok(enCards[4].includes('<span class="source-card-tier">Live predictions</span>'));
+  assert.ok(enCards[7].includes('<span class="source-card-tier">GTFS schedule</span>'));
+
+  ok('sources.js handles every canonical catalogRealtime token emitted by Go and consumed by landing-catalog.js');
+}
+
 async function main() {
   const unhandled = [];
   const onUnhandled = (err) => unhandled.push(err);
@@ -722,6 +810,7 @@ async function main() {
     await testAboutErrorAndMissingOperators();
     await testSourcesCatalogEscapingTiersAndLangRerender();
     await testSourcesEmptyStateAndFallbacks();
+    await testSourcesCanonicalCatalogRealtimeTokenParity();
     await flushAsync();
     assert.deepEqual(unhandled, [], `Unexpected unhandled promise rejections: ${unhandled.map(String).join('; ')}`);
   } finally {

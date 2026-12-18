@@ -1904,17 +1904,29 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 		t.Fatalf("expected estimated non-realtime vehicle on L1, got %s", toJSON(l1Buses[0]))
 	}
 
-	// 3. TAD LP reports isOnDemandService=true and never emits synthetic vehicles.
+	// 3. TAD LP reports isOnDemandService=true, gtfs_schedule, positionsEstimated=false, and never emits synthetic vehicles.
 	resTad := railLineDetails(movSarbusOperator, op, "TAD LP", "0", nil, now)
 	if resTad.Get("isOnDemandService") != true {
 		t.Fatalf("expected isOnDemandService=true on TAD LP")
+	}
+	if got := resTad.ObjAt("railData").Str("source"); got != "gtfs_schedule" {
+		t.Fatalf("TAD LP source = %q, want gtfs_schedule", got)
+	}
+	if resTad.ObjAt("railData").Get("positionsEstimated") != false {
+		t.Fatalf("TAD LP positionsEstimated = %v, want false", resTad.ObjAt("railData").Get("positionsEstimated"))
 	}
 	if len(resTad.Arr("activeBuses")) != 0 {
 		t.Fatalf("expected 0 vehicles on TAD LP, got %d", len(resTad.Arr("activeBuses")))
 	}
 
-	// 4. Valldoreix Línia V1 never emits synthetic vehicles.
+	// 4. Valldoreix Línia V1 reports gtfs_schedule, positionsEstimated=false, and never emits synthetic vehicles.
 	resV1 := railLineDetails(movSarbusOperator, op, "Línia V1", "0", nil, now)
+	if got := resV1.ObjAt("railData").Str("source"); got != "gtfs_schedule" {
+		t.Fatalf("Valldoreix Línia V1 source = %q, want gtfs_schedule", got)
+	}
+	if resV1.ObjAt("railData").Get("positionsEstimated") != false {
+		t.Fatalf("Valldoreix Línia V1 positionsEstimated = %v, want false", resV1.ObjAt("railData").Get("positionsEstimated"))
+	}
 	if len(resV1.Arr("activeBuses")) != 0 {
 		t.Fatalf("expected 0 vehicles on Valldoreix Línia V1, got %d", len(resV1.Arr("activeBuses")))
 	}
