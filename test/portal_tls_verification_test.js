@@ -151,7 +151,7 @@ console.log('📌 Test 1: No blanket TLS verification bypass remains in applicat
     check(!/InsecureSkipVerify/.test(fs.readFileSync(file, 'utf8')), `${rel} must not set InsecureSkipVerify`);
   }
   check(goFiles.length > 20, `The Go sweep found a plausible number of files (${goFiles.length})`);
-  const guard = fs.readFileSync(path.join(REPO, 'app', 'httpguard.go'), 'utf8');
+  const guard = fs.readFileSync(path.join(REPO, 'app', 'httpguard_tls.go'), 'utf8');
   check(/chainRepairHosts\s*=\s*map\[string\]bool\{"mataro\.avanzagrupo\.com":\s*true\}/.test(guard),
     'The Go server must repair the chain for the portal host only');
 
