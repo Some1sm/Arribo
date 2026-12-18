@@ -410,6 +410,7 @@ func TestWorkerControlMessagesBypassDBSemaphoreAndWriteMu(t *testing.T) {
 	})
 	k.db = h
 	k.daemon.db = h
+	k.w.fr.enablePersistence(h)
 	k.reports.setDatabase(h)
 	k.reports.reportsDir = t.TempDir()
 	k.registry.isInitialized = true
@@ -438,8 +439,9 @@ func TestWorkerControlMessagesBypassDBSemaphoreAndWriteMu(t *testing.T) {
 	}
 
 	// Part B: Hold h.writeMu (simulating pruneOldRecords/checkpointTruncate) while
-	// IngestionDaemon performs recordStopVisit, recordGpsGap, and recordDelayLog.
-	// PING must still complete immediately because d.w.await releases k.w.mu.
+	// IngestionDaemon performs recordStopVisit, recordGpsGap, recordVehicleSnapshot,
+	// and recordDelayLog. PING must still complete immediately because d.w.await
+	// releases k.w.mu.
 	h.writeMu.Lock()
 	writeDone := make(chan struct{}, 2)
 
@@ -516,6 +518,13 @@ func TestWorkerControlMessagesBypassDBSemaphoreAndWriteMu(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatalf("ingestion write goroutine #%d did not finish after writeMu release", i+1)
 		}
+	}
+	row, err := h.get("SELECT COUNT(*) AS n FROM vehicle_snapshots WHERE vehicle_id = ?", "2671")
+	if err != nil {
+		t.Fatalf("query vehicle_snapshots: %v", err)
+	}
+	if snapCount := int(row.Num("n")); snapCount != 1 {
+		t.Fatalf("vehicle_snapshots count for 2671 = %d, want 1", snapCount)
 	}
 
 	// Verify SHUTDOWN also bypasses semaphore and exits promptly.

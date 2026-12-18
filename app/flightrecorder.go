@@ -278,7 +278,8 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 
 	// A special service has no timetable and stays out of every history table.
 	if f.db != nil && !special && (!truthy(v.Get("lastPersistedAt")) || now-v.Num("lastPersistedAt") >= f.snapshotIntervalMs) {
-		f.db.recordVehicleSnapshot(O(
+		db := f.db
+		snapshot := O(
 			"vehicleId", v.Get("vehicleId"),
 			"lineId", v.Get("lineId"),
 			"lineCode", v.Get("lineCode"),
@@ -291,8 +292,15 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 			"isRealTime", v.Get("isRealTime"),
 			"status", v.Get("status"),
 			"timestamp", now,
-		))
+		)
 		v.Set("lastPersistedAt", now)
+		if f.w != nil {
+			f.w.await(func() {
+				db.recordVehicleSnapshot(snapshot)
+			})
+		} else {
+			db.recordVehicleSnapshot(snapshot)
+		}
 	}
 }
 

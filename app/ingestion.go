@@ -616,6 +616,9 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		"totalProgress", b.Get("totalProgress"),
 		"distanceToNextMeters", b.Get("distanceToNextMeters"),
 	))
+	if d.stopping.Load() {
+		return
+	}
 
 	nowF := d.nowMsF()
 	obsOrNow := nowF
