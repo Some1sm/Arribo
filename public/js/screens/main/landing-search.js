@@ -8,6 +8,7 @@
     const filterDock = document.getElementById('landing-filter-tabs');
     // Language change (public/js/i18n/i18n.js): redraw the texts built from the catalog.
     document.addEventListener('arribo:lang', () => {
+      this.updateDocumentTitle?.(this.activeLineData);
       this.updateThemeButton();
       this.updateHeaderFavoritesBadge?.();
       this.renderLandingFavoriteLines?.();
@@ -31,12 +32,9 @@
       if (this.activeLineId) {
         this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
         if (this._scheduleData) this.renderLineSchedule?.();
-      }
-      if (!this.activeLineId) {
+      } else {
         const chipCount = document.getElementById('incidents-count-text');
-        if (chipCount && !/\d/.test(chipCount.textContent || '')) {
-          chipCount.textContent = window.TransitUtils.t('banner.notices');
-        }
+        if (chipCount && !/\d/.test(chipCount.textContent || '')) chipCount.textContent = window.TransitUtils.t('banner.notices');
       }
       const disruptionsModal = document.getElementById('disruptions-modal-backdrop');
       if (disruptionsModal?.classList.contains('active') && Array.isArray(this._lastDisruptions)) {

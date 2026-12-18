@@ -430,6 +430,7 @@
     if (mapTitle) {
       mapTitle.textContent = window.TransitUtils.t('map.lineTitle', { code });
     }
+    this.updateDocumentTitle?.(lData);
   },
 
   renderLineBanner(lData) {
@@ -460,14 +461,7 @@
     }
 
     if (title) {
-      const name = lData.name || '';
-      if (!name || name.toLowerCase() === code.toLowerCase()) {
-        title.textContent = code;
-      } else if (name.toLowerCase().startsWith(code.toLowerCase())) {
-        title.textContent = name;
-      } else {
-        title.textContent = `${code} — ${name}`;
-      }
+      title.textContent = this.formatLineTitle ? this.formatLineTitle(lData, code) : (lData.name || code);
     }
 
     // Render 24h Delay & Reliability Telemetry Metric

@@ -253,6 +253,7 @@
     const ops = this.catalogOperators();
     this.renderLandingFeatures(ops);
     window.TransitUtils?.renderFooterSources?.(ops);
+    if (!this.activeLineId) this.updateDocumentTitle?.();
     if (ops.length <= 1) return;
     const short = o => o.shortName || o.name;
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -265,9 +266,6 @@
     const openableCount = this.pickerLines().length;
     set('landing-hero-subtitle', window.TransitUtils.t('hero.subtitle.multi', { n: openableCount || this.catalogLineTotal(ops), ops: ops.length }));
     set('header-city-pill', window.TransitUtils.t('header.pill.multi'));
-    if (!this.activeLineId) {
-      document.title = window.TransitUtils.t(hasRail ? 'title.trains' : 'title.lines');
-    }
   },
 
   catalogLineTotal(ops) {
