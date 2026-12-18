@@ -460,6 +460,47 @@ func TestRailScheduledHoursSuccess(t *testing.T) {
 	if _, ok := hours["fgc"]; ok {
 		t.Errorf("expected missing fgc timetable to be skipped, got %v", hours["fgc"])
 	}
+
+	// Regression: before 12:00 Europe/Madrid, today's service day must still be
+	// included so morning hours are not skipped.
+	for _, tc := range []struct {
+		name  string
+		now   time.Time
+		hours float64
+		want  []int
+	}{
+		{
+			name:  "before noon 24h",
+			now:   time.Date(2026, 12, 18, 11, 30, 0, 0, madrid),
+			hours: 24,
+			want:  []int{3, 9, 15, 21},
+		},
+		{
+			name:  "before noon short window",
+			now:   time.Date(2026, 12, 18, 11, 30, 0, 0, madrid),
+			hours: 4,
+			want:  []int{9},
+		},
+		{
+			name:  "just after midnight 24h",
+			now:   time.Date(2026, 12, 18, 0, 5, 0, 0, madrid),
+			hours: 24,
+			want:  []int{3, 9, 15, 21},
+		},
+		{
+			name:  "after noon 24h",
+			now:   time.Date(2026, 12, 18, 15, 30, 0, 0, madrid),
+			hours: 24,
+			want:  []int{3, 9, 15, 21},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := k.railScheduledHoursAt(nil, tc.now, tc.hours)
+			if !reflect.DeepEqual(got["renfe_rodalies"], tc.want) {
+				t.Fatalf("railScheduledHoursAt(%v, %v)[renfe_rodalies] = %v, want %v", tc.now, tc.hours, got["renfe_rodalies"], tc.want)
+			}
+		})
+	}
 }
 
 func TestRailDeparturesHorizonGating(t *testing.T) {
