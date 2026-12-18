@@ -163,6 +163,9 @@ func TestFareBoundaryOverrideAppliesOnlyToMultiTrip(t *testing.T) {
 	if f.ObjAt("perTripWithTen").Num("price") != 1.3 {
 		t.Errorf("T-casual SHOULD get 1-zone boundary override (expected 1.30), got %v", f.ObjAt("perTripWithTen"))
 	}
+	if f.ObjAt("zones").Get("boundaryOneZoneMultiTrip") != true {
+		t.Errorf("expected boundaryOneZoneMultiTrip=true for direct single-leg boundary trip, got %v", f.ObjAt("zones"))
+	}
 }
 
 func TestFareOverridesNonIntegratedAerobusAndAirport(t *testing.T) {
@@ -515,22 +518,15 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	}
 
 	// Multi-leg rail with unknown intermediate stop:
-	// Inside window -> single omitted (nil), T-casual still computed from origin->dest (3 zones = 3.47).
-	unkIn := fareOf(t,
+	// Any unknown leg endpoint must return nil (never guess from outer endpoints alone).
+	if unkIn := fareOf(t,
 		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "NOPE", "Unknown Mid", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
 		fareLegFull("rail", "rodalies", "R2", "NOPE", "Unknown Mid", "1003", "Estació Gamma", "2026-11-24T10:30:00.000Z", "2026-11-24T10:50:00.000Z"),
-	)
-	if unkIn == nil {
-		t.Fatal("expected in-window fare with unknown intermediate stop")
-	}
-	if unkIn.Get("cheapestSingle") != nil {
-		t.Errorf("expected nil cheapestSingle when intermediate leg is unknown, got %v", unkIn.Get("cheapestSingle"))
-	}
-	if ten := unkIn.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 {
-		t.Errorf("expected T-casual 3.47 for in-window unknown-mid journey, got %v", ten)
+	); unkIn != nil {
+		t.Errorf("expected nil fare for in-window journey with unknown intermediate stop, got %v", unkIn)
 	}
 
-	// Outside window with unknown intermediate stop -> neither single nor T-casual known -> nil.
+	// Outside window with unknown intermediate stop -> nil.
 	if unkOut := fareOf(t,
 		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "NOPE", "Unknown Mid", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
 		fareLegFull("rail", "rodalies", "R2", "NOPE", "Unknown Mid", "1003", "Estació Gamma", "2026-11-24T12:00:00.000Z", "2026-11-24T12:20:00.000Z"),
@@ -546,5 +542,74 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	tbl.Overrides.AirportMetro.Single = 0
 	if got := fareOf(t, fareLegFull("rail", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona U", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z")); got != nil {
 		t.Errorf("zero-price Airport Metro override must return nil, got %v", got)
+	}
+}
+
+func TestFareMultiLegMaxZoneSpanAndBoundaryDetour(t *testing.T) {
+	testFareTable(t)
+
+	// 1. Cross-corridor Zone 1 transfer:
+	// Mataró (79500, 3E) -> Barcelona-El Clot (79009, 1) -> Granollers Centre (79100, 3D).
+	// Outer endpoints 3E->3D are 2 zones, but transferring via Zone 1 requires 3 zones
+	// (3.47 EUR T-casual, 105-minute transfer window, 5.40 + 5.40 = 10.80 EUR single).
+	cross := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "79009", "Barcelona-El Clot",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"),
+		fareLegFull("rail", "renfe_rodalies", "R2N", "79009", "Barcelona-El Clot", "79100", "Granollers Centre",
+			"2026-11-24T10:45:00.000Z", "2026-11-24T11:10:00.000Z"),
+	)
+	if cross == nil {
+		t.Fatal("expected fare for Mataró -> El Clot -> Granollers Centre")
+	}
+	if z := cross.ObjAt("zones"); z == nil || z.Num("count") != 3 || z.Str("from") != "3E" || z.Str("to") != "3D" {
+		t.Errorf("cross-corridor zones = %v, want count=3 from=3E to=3D", z)
+	}
+	if ten := cross.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
+		t.Errorf("cross-corridor T-casual = %v, want 3.47 / 1 ticket", ten)
+	}
+	if cross.Num("transferWindowMinutes") != 105 {
+		t.Errorf("cross-corridor transferWindowMinutes = %v, want 105", cross.Num("transferWindowMinutes"))
+	}
+	if s := cross.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 10.8 || s.Num("tickets") != 2 {
+		t.Errorf("cross-corridor single = %v, want 10.80 / 2 tickets", s)
+	}
+	if cross.ObjAt("zones").Has("boundaryOneZoneMultiTrip") {
+		t.Errorf("cross-corridor must not set boundaryOneZoneMultiTrip, got %v", cross.ObjAt("zones"))
+	}
+
+	// 2. Multi-leg detour between boundary-pair stations:
+	// Mataró (79500, 3E) -> Barcelona-Sants (71801, 1) -> Cabrera de Mar (79412, 2E).
+	// Must return 3 zones (3.47 EUR T-casual, 105 min window, 5.40 + 4.15 = 9.55 EUR single)
+	// and must NOT apply the 1-zone boundary override.
+	detour := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "71801", "Barcelona-Sants",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:45:00.000Z"),
+		fareLegFull("rail", "renfe_rodalies", "R1", "71801", "Barcelona-Sants", "79412", "Cabrera de Mar - Vilassar de Mar",
+			"2026-11-24T10:55:00.000Z", "2026-11-24T11:35:00.000Z"),
+	)
+	if detour == nil {
+		t.Fatal("expected fare for Mataró -> Barcelona-Sants -> Cabrera de Mar")
+	}
+	if z := detour.ObjAt("zones"); z == nil || z.Num("count") != 3 || z.Has("boundaryOneZoneMultiTrip") {
+		t.Errorf("boundary detour zones = %v, want count=3 without boundaryOneZoneMultiTrip", z)
+	}
+	if ten := detour.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
+		t.Errorf("boundary detour T-casual = %v, want 3.47 / 1 ticket", ten)
+	}
+	if detour.Num("transferWindowMinutes") != 105 {
+		t.Errorf("boundary detour transferWindowMinutes = %v, want 105", detour.Num("transferWindowMinutes"))
+	}
+	if s := detour.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 9.55 || s.Num("tickets") != 2 {
+		t.Errorf("boundary detour single = %v, want 9.55 / 2 tickets", s)
+	}
+
+	// 3. Unknown intermediate transfer stop with real table -> nil.
+	if unk := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "99999", "Estació Desconeguda",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("rail", "renfe_rodalies", "R2N", "99999", "Estació Desconeguda", "79100", "Granollers Centre",
+			"2026-11-24T10:30:00.000Z", "2026-11-24T10:55:00.000Z"),
+	); unk != nil {
+		t.Errorf("unknown intermediate transfer station must return nil, got %v", unk)
 	}
 }
