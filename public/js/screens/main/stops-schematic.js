@@ -523,7 +523,6 @@
       const name = (s.name || '').toLowerCase();
       const code = String(s.code || s.id || '');
       if (name.includes('rodalies') || code === '1016' || code === '1015') return { type: 'train', icon: '🚆', label: 'Rodalies Renfe R1/RG1' };
-      if (name.includes('hospital') || code === '1001') return { type: 'hospital', icon: '🏥', label: 'Hospital de Mataró' };
       if (name.includes('tereses') || code === '1060') return { type: 'hub', icon: '🏛️', label: window.TransitUtils.t('timeline.hubCentre') };
       if (name.includes('mataró parc') || name.includes('mataro parc')) return { type: 'mall', icon: '🛍️', label: 'Mataró Parc Comercial' };
       if (name.includes('estació d\'autobusos') || name.includes('estacio d\'autobusos')) return { type: 'bus', icon: '🚌', label: window.TransitUtils.t('timeline.hubBusStation') };

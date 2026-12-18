@@ -319,11 +319,12 @@
 }
 
 .map-resize-bar {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: var(--target-size-min);
-  background: var(--bg-surface-elevated);
-  border: 1px solid var(--border-control);
+  background: transparent;
+  border: 0;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
@@ -331,11 +332,25 @@
   cursor: ns-resize;
   touch-action: none;
   user-select: none;
+}
+
+.map-resize-bar::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 12px;
+  box-sizing: border-box;
+  transform: translateY(-50%);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
-.map-resize-bar:hover,
-.map-resize-bar.dragging {
+.map-resize-bar:hover::before,
+.map-resize-bar.dragging::before {
   background: var(--action);
   border-color: var(--action);
 }
@@ -351,10 +366,13 @@
 }
 
 .resize-handle-dots {
-  width: 32px;
+  position: relative;
+  z-index: 1;
+  width: 36px;
   height: 4px;
   background: var(--text-muted);
   border-radius: 2px;
+  transition: background var(--transition-fast);
 }
 
 /* Keep +/- step buttons in the accessibility tree for WCAG 2.5.7 keyboard
