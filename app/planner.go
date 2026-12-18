@@ -1016,14 +1016,7 @@ func approximateWalk(from, to []float64, speed float64) (*walkResult, error) {
 	if !validLatLon(from) || !validLatLon(to) || !isFinite(speed) || speed <= 0 {
 		return nil, errInvalidWalk
 	}
-	distance := distM(from[0], from[1], to[0], to[1])
-	return &walkResult{
-		distanceMeters:  jsRound(distance),
-		durationSeconds: math.Ceil(distance / speed * 60),
-		polyline:        []any{latLonArr(from), latLonArr(to)},
-		source:          "approximate",
-		approximate:     true,
-	}, nil
+	return buildApproximateWalk(from, to, distM(from[0], from[1], to[0], to[1]), speed), nil
 }
 
 func applyWalkResult(wo *Obj, res *walkResult) float64 {
@@ -1749,8 +1742,10 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 
 			// Stage 5: Apply routed walks, re-check maxWalk, recompute timelines, and re-sort.
 			refined := make([]*Obj, 0, len(shortlist))
+			hasApproxWalk := make(map[*Obj]bool, len(shortlist))
 			for _, itin := range shortlist {
 				walkMeters := 0.0
+				approx := false
 				for _, field := range walkFields {
 					wo := objField(itin, field)
 					if wo == nil {
@@ -1762,22 +1757,51 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 						if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
 							walkMeters += dm
 						}
+						if truthy(wo.Get("approximate")) {
+							approx = true
+						}
 						continue
 					}
 					if res, ok := routedByKey[walkLegKey(from, to)]; ok && res != nil {
 						walkMeters += applyWalkResult(wo, res)
-					} else if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
-						walkMeters += dm
+						if res.approximate {
+							approx = true
+						}
+					} else {
+						if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
+							walkMeters += dm
+						}
+						if truthy(wo.Get("approximate")) {
+							approx = true
+						}
 					}
 				}
 				if walkMeters > maxWalk {
 					continue
 				}
 				if evalTimeline(itin, walkMeters, fallbacksByItin[itin]) {
+					hasApproxWalk[itin] = approx
 					refined = append(refined, itin)
 				}
 			}
-			sort.SliceStable(refined, func(i, j int) bool { return cmp(refined[i], refined[j]) < 0 })
+			cmpStage5 := func(a, b *Obj) float64 {
+				if d := score(a) - score(b); d != 0 && !math.IsNaN(d) {
+					return d
+				}
+				aa, _ := parseDateJS(a.Str("arrivalAt"))
+				bb, _ := parseDateJS(b.Str("arrivalAt"))
+				if d := float64(aa - bb); d != 0 {
+					return d
+				}
+				if aApprox, bApprox := hasApproxWalk[a], hasApproxWalk[b]; aApprox != bApprox {
+					if aApprox {
+						return 1
+					}
+					return -1
+				}
+				return a.Num("walkingDistanceMeters") - b.Num("walkingDistanceMeters")
+			}
+			sort.SliceStable(refined, func(i, j int) bool { return cmpStage5(refined[i], refined[j]) < 0 })
 			return selectFinalItineraries(refined), nil
 		}
 	}

@@ -95,6 +95,19 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 	}
 }
 
+const streetWalkDetour = 1.25 // straight-line distance to estimated street walking distance
+
+func buildApproximateWalk(from, to []float64, straightDistM, speed float64) *walkResult {
+	detourDistM := straightDistM * streetWalkDetour
+	return &walkResult{
+		distanceMeters:  jsRound(detourDistM),
+		durationSeconds: math.Ceil(detourDistM / speed * 60),
+		polyline:        []any{latLonArr(from), latLonArr(to)},
+		source:          "approximate",
+		approximate:     true,
+	}
+}
+
 // route returns the walking leg; from/to are [lat, lon].
 func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed float64, budget *walkBudget) (*walkResult, error) {
 	if ctx == nil {
@@ -107,13 +120,7 @@ func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed
 		return nil, errInvalidWalk
 	}
 	distance := distM(from[0], from[1], to[0], to[1])
-	fallback := &walkResult{
-		distanceMeters:  jsRound(distance),
-		durationSeconds: math.Ceil(distance / speed * 60),
-		polyline:        []any{latLonArr(from), latLonArr(to)},
-		source:          "approximate",
-		approximate:     true,
-	}
+	fallback := buildApproximateWalk(from, to, distance, speed)
 	if pr.url == "" || distance < 1 {
 		return fallback, nil
 	}

@@ -40,12 +40,12 @@ const (
 	railPlanExtLeaveWindow  = 12 * 3600 // fallback overnight/morning window when no trips found
 	railPlanExtArriveWindow = 16 * 3600
 	railBridgeMaxStopsPerOp = 12
-	railChangeSec           = 180    // minimum change between trains
-	railChangeWalkMaxM      = 400    // a change may walk to another station this far
-	railWalkDetour          = 1.25   // straight-line distance to walking distance
-	railPlanMaxResults      = 5      // itineraries returned
-	railEndpointNearM       = 2500.0 // stations considered around a point
-	railEndpointPerOp       = 3      // nearest stations per operator around a point
+	railChangeSec           = 180              // minimum change between trains
+	railChangeWalkMaxM      = 400              // a change may walk to another station this far
+	railWalkDetour          = streetWalkDetour // straight-line distance to walking distance
+	railPlanMaxResults      = 5                // itineraries returned
+	railEndpointNearM       = 2500.0           // stations considered around a point
+	railEndpointPerOp       = 3                // nearest stations per operator around a point
 	railPlanQueryTimeout    = 8 * time.Second
 	railPlanMaxConcurrency  = 6 // max concurrent agency SQLite queries per plan phase
 )

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -2121,4 +2125,273 @@ func TestPlannerHelperEdgeCases(t *testing.T) {
 	if got := andJS("", "second"); got != "" {
 		t.Errorf("andJS(\"\", \"second\") = %v, want \"\"", got)
 	}
+}
+
+func TestApproximateWalkDetourAndZeroMinuteShortCircuit(t *testing.T) {
+	from := []float64{41.5400, 2.4400}
+	dLat320 := 320.0 / (6371000.0 * math.Pi / 180.0)
+	to320 := []float64{from[0] + dLat320, from[1]}
+
+	res, err := approximateWalk(from, to320, 80)
+	if err != nil {
+		t.Fatalf("approximateWalk error: %v", err)
+	}
+	if !res.approximate || res.source != "approximate" {
+		t.Fatalf("expected approximate result, got %+v", res)
+	}
+	if res.distanceMeters != 400 {
+		t.Fatalf("approximateWalk distanceMeters = %v, want 400 (320 * 1.25)", res.distanceMeters)
+	}
+	if res.durationSeconds != 300 {
+		t.Fatalf("approximateWalk durationSeconds = %v, want 300", res.durationSeconds)
+	}
+
+	// Same-point leg stays 0m / 0min through applyWalkResult (< 30m rule).
+	sameRes, err := approximateWalk(from, from, 80)
+	if err != nil {
+		t.Fatalf("same-point approximateWalk error: %v", err)
+	}
+	woSame := O("from", from, "to", from)
+	if dm := applyWalkResult(woSame, sameRes); dm != 0 {
+		t.Fatalf("same-point applyWalkResult distance = %v, want 0", dm)
+	}
+	if woSame.Num("durationSeconds") != 0 || woSame.Num("walkingMinutes") != 0 {
+		t.Fatalf("same-point walk expected 0s/0m, got %vs/%vm", woSame.Num("durationSeconds"), woSame.Num("walkingMinutes"))
+	}
+
+	// 20m straight-line -> 25m after 1.25x detour, still < 30m zero-minute threshold.
+	dLat20 := 20.0 / (6371000.0 * math.Pi / 180.0)
+	to20 := []float64{from[0] + dLat20, from[1]}
+	shortRes, err := approximateWalk(from, to20, 80)
+	if err != nil {
+		t.Fatalf("short approximateWalk error: %v", err)
+	}
+	if shortRes.distanceMeters != 25 {
+		t.Fatalf("short approximateWalk distanceMeters = %v, want 25", shortRes.distanceMeters)
+	}
+	woShort := O("from", from, "to", to20)
+	applyWalkResult(woShort, shortRes)
+	if woShort.Num("durationSeconds") != 0 || woShort.Num("walkingMinutes") != 0 {
+		t.Fatalf("sub-30m walk expected 0s/0m, got %vs/%vm", woShort.Num("durationSeconds"), woShort.Num("walkingMinutes"))
+	}
+}
+
+func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
+	ensurePlannerTestSchedules(t)
+	dLat320 := 320.0 / (6371000.0 * math.Pi / 180.0)
+
+	t.Run("equal_corridor_tie_prefers_ors_over_approximate", func(t *testing.T) {
+		w := newWorld("test-stage5-tie")
+		trk := w.tracker
+		for _, id := range []string{"4101", "4102"} {
+			trk.allStopsMap.Set(id, O("id", id, "name", "Stop "+id, "latitude", 41.54, "longitude", 2.44))
+		}
+		baseMs := nowMs()
+		depMs := baseMs + 10*60*1000
+		w.siri.rpc = func(op string, args *Obj) (any, error) {
+			if op == "getMataroStopArrivals" {
+				lineRef := args.Str("lineRef")
+				return []any{
+					O("lineId", lineRef, "direction", "0", "expectedIso", isoString(depMs), "aimedIso", isoString(depMs),
+						"departureTime", madridTime(depMs).Format("15:04"), "minutesAway", 10.0, "isRealTime", true),
+				}, nil
+			}
+			return []any{}, nil
+		}
+
+		// L1 (placed first): ORS returns 500 -> falls back to 1.25x approximate (400m, 300s = 5 min).
+		// L2 (placed second): ORS succeeds -> returns 400m, 300s (5 min), approximate=false.
+		from1 := []float64{41.5400, 2.4400}
+		to1 := []float64{from1[0] + dLat320, from1[1]}
+		from2 := []float64{41.5410, 2.4400}
+		to2 := []float64{from2[0] + dLat320, from2[1]}
+
+		orsSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Coordinates [][]float64 `json:"coordinates"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			fromLat := payload.Coordinates[0][1]
+			if math.Abs(fromLat-from1[0]) < 0.0001 {
+				rw.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			c0, c1 := payload.Coordinates[0], payload.Coordinates[1]
+			rw.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(rw, `{"features":[{"properties":{"summary":{"distance":400,"duration":300}},"geometry":{"type":"LineString","coordinates":[[%.6f,%.6f],[%.6f,%.6f]]}}]}`, c0[0], c0[1], c1[0], c1[1])
+		}))
+		t.Cleanup(orsSrv.Close)
+		t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(orsSrv.URL)) })
+		resetWalkRouter(t, orsSrv.URL)
+
+		candidates := []*Obj{
+			makeSyntheticCandidate("1", "0", "4101", "4199", from1, to1, 10),
+			makeSyntheticCandidate("2", "0", "4102", "4199", from2, to2, 10),
+		}
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, candidates, trk, planOptions{preference: "fastest", walkingSpeed: 80.0, maxWalkingDist: 2000.0})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys error: %v", err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("expected 2 itineraries, got %d", len(got))
+		}
+		firstLine := got[0].Arr("legs")[0].(*Obj).Str("lineId")
+		secondLine := got[1].Arr("legs")[0].(*Obj).Str("lineId")
+		if firstLine != "2" || secondLine != "1" {
+			t.Fatalf("expected ORS-routed L2 ahead of approximate L1, got order [%s, %s]", firstLine, secondLine)
+		}
+		if truthy(objField(got[0], "walkToFirstStop").Get("approximate")) {
+			t.Fatalf("expected top itinerary walkToFirstStop approximate=false")
+		}
+		if !truthy(objField(got[1], "walkToFirstStop").Get("approximate")) {
+			t.Fatalf("expected second itinerary walkToFirstStop approximate=true")
+		}
+	})
+
+	t.Run("ors_routed_beats_slightly_shorter_approximate_with_same_score_and_arrival", func(t *testing.T) {
+		w := newWorld("test-stage5-close-tie")
+		trk := w.tracker
+		for _, id := range []string{"4201", "4202"} {
+			trk.allStopsMap.Set(id, O("id", id, "name", "Stop "+id, "latitude", 41.54, "longitude", 2.44))
+		}
+		baseMs := nowMs()
+		depMs := baseMs + 10*60*1000
+		w.siri.rpc = func(op string, args *Obj) (any, error) {
+			if op == "getMataroStopArrivals" {
+				lineRef := args.Str("lineRef")
+				return []any{
+					O("lineId", lineRef, "direction", "0", "expectedIso", isoString(depMs), "aimedIso", isoString(depMs),
+						"departureTime", madridTime(depMs).Format("15:04"), "minutesAway", 10.0, "isRealTime", true),
+				}, nil
+			}
+			return []any{}, nil
+		}
+
+		// 310m straight-line -> approximate detour is 388m (291s, 5 min).
+		// ORS returns 395m (300s, 5 min) — same walkingMinutes, same arrivalAt, same score under "fastest".
+		dLat310 := 310.0 / (6371000.0 * math.Pi / 180.0)
+		from1 := []float64{41.5420, 2.4400}
+		to1 := []float64{from1[0] + dLat310, from1[1]}
+		from2 := []float64{41.5430, 2.4400}
+		to2 := []float64{from2[0] + dLat310, from2[1]}
+
+		orsSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Coordinates [][]float64 `json:"coordinates"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			fromLat := payload.Coordinates[0][1]
+			if math.Abs(fromLat-from1[0]) < 0.0001 {
+				rw.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			c0, c1 := payload.Coordinates[0], payload.Coordinates[1]
+			rw.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(rw, `{"features":[{"properties":{"summary":{"distance":395,"duration":300}},"geometry":{"type":"LineString","coordinates":[[%.6f,%.6f],[%.6f,%.6f]]}}]}`, c0[0], c0[1], c1[0], c1[1])
+		}))
+		t.Cleanup(orsSrv.Close)
+		t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(orsSrv.URL)) })
+		resetWalkRouter(t, orsSrv.URL)
+
+		candidates := []*Obj{
+			makeSyntheticCandidate("1", "0", "4201", "4299", from1, to1, 10),
+			makeSyntheticCandidate("2", "0", "4202", "4299", from2, to2, 10),
+		}
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, candidates, trk, planOptions{preference: "fastest", walkingSpeed: 80.0, maxWalkingDist: 2000.0})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys error: %v", err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("expected 2 itineraries, got %d", len(got))
+		}
+		if firstLine := got[0].Arr("legs")[0].(*Obj).Str("lineId"); firstLine != "2" {
+			t.Fatalf("expected ORS-routed L2 (395m) ahead of approximate L1 (388m), got L%s first", firstLine)
+		}
+	})
+
+	t.Run("detour_rejects_infeasible_tight_transfer_in_stage5", func(t *testing.T) {
+		w := newWorld("test-stage5-transfer-infeasible")
+		trk := w.tracker
+		for _, id := range []string{"4301", "4302", "4303", "4304"} {
+			trk.allStopsMap.Set(id, O("id", id, "name", "Stop "+id, "latitude", 41.54, "longitude", 2.44))
+		}
+
+		// Use a fixed future timetable window (non-live) or live SIRI departures with no later trips.
+		// Leg 1 departs at +5m, rides 10m -> alights at +15m.
+		// Transfer walk is 320m straight-line:
+		//   1.0x straight-line = 240s (4m) + 120s buffer = ready at +21m -> would catch +21m30s bus!
+		//   1.25x detour       = 300s (5m) + 120s buffer = ready at +22m -> misses +21m30s bus!
+		baseMs := nowMs()
+		leg1Dep := baseMs + 5*60*1000
+		leg2Dep := baseMs + 21*60*1000 + 30*1000 // +21m30s
+
+		w.siri.rpc = func(op string, args *Obj) (any, error) {
+			if op == "getMataroStopArrivals" {
+				lineRef := args.Str("lineRef")
+				if lineRef == "91" {
+					return []any{
+						O("lineId", lineRef, "direction", "0", "expectedIso", isoString(leg1Dep), "aimedIso", isoString(leg1Dep),
+							"departureTime", madridTime(leg1Dep).Format("15:04"), "minutesAway", 5.0, "isRealTime", true),
+					}, nil
+				}
+				if lineRef == "92" {
+					return []any{
+						O("lineId", lineRef, "direction", "0", "expectedIso", isoString(leg2Dep), "aimedIso", isoString(leg2Dep),
+							"departureTime", madridTime(leg2Dep).Format("15:04"), "minutesAway", 21.5, "isRealTime", true),
+					}, nil
+				}
+			}
+			return []any{}, nil
+		}
+
+		// ORS server returns 500 so Stage 4/5 uses the 1.25x approximate fallback.
+		orsSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			rw.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(orsSrv.Close)
+		t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(orsSrv.URL)) })
+		resetWalkRouter(t, orsSrv.URL)
+
+		tFrom := []float64{41.5450, 2.4400}
+		tTo := []float64{tFrom[0] + dLat320, tFrom[1]}
+		stop1 := O("id", "4301", "name", "Origin", "lat", 41.5400, "lon", 2.4400)
+		stop2 := O("id", "4302", "name", "TransferA", "lat", tFrom[0], "lon", tFrom[1])
+		stop3 := O("id", "4303", "name", "TransferB", "lat", tTo[0], "lon", tTo[1])
+		stop4 := O("id", "4304", "name", "Dest", "lat", 41.5520, "lon", 2.4400)
+
+		transferCand := O(
+			"type", "transfer",
+			"transfersCount", 1.0,
+			"stopsCount", 4.0,
+			"stopCount", 4.0,
+			"rideMinutes", 15.0,
+			"totalDurationMinutes", 25.0,
+			"totalDurationMins", 25.0,
+			"originStop", stop1,
+			"destStop", stop4,
+			"walkToFirstStop", nil,
+			"transferWalk", O("from", tFrom, "to", tTo, "distanceMeters", 320.0, "walkingMinutes", 4.0),
+			"walkFromLastStop", nil,
+			"legs", []any{
+				O("lineId", "91", "lineCode", "L91", "direction", "0", "fromStop", stop1, "toStop", stop2,
+					"stopsCount", 2.0, "durationMinutes", 10.0, "durationMins", 10.0, "travelTimeMins", 10.0),
+				O("lineId", "92", "lineCode", "L92", "direction", "0", "fromStop", stop3, "toStop", stop4,
+					"stopsCount", 2.0, "durationMinutes", 5.0, "durationMins", 5.0, "travelTimeMins", 5.0),
+			},
+		)
+
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, []*Obj{transferCand}, trk, planOptions{preference: "fastest", walkingSpeed: 80.0, maxWalkingDist: 2000.0})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys error: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected tight transfer to be rejected after 1.25x detour, got %d itineraries", len(got))
+		}
+	})
 }
