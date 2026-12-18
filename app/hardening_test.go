@@ -232,7 +232,7 @@ func TestJSMapDeleteOldest(t *testing.T) {
 func TestFareNonMataroBusReturnsNil(t *testing.T) {
 	testFareTable(t)
 	leg := fareLegObj("bus", "A", "B", "2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z")
-	leg.Set("agencyId", "tmb")
+	leg.Set("agencyId", "sagales")
 	if got := itineraryFare(O("legs", []any{leg})); got != nil {
 		t.Fatalf("expected nil fare for non-Mataró bus leg, got %#v", got)
 	}

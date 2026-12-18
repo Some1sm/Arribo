@@ -172,8 +172,18 @@ func canonicalFareStopKey(agency, stopID string) string {
 	return ag + ":" + id
 }
 
+func isZone1DefaultAgency(agency string) bool {
+	switch normalizeFareAgency(agency) {
+	case "tmb", tramTbxAgencyID, tramTbsAgencyID:
+		return true
+	default:
+		return false
+	}
+}
+
 // stopSector resolves an ATM sector for a stop, preferring the exact
-// agency:stopId entry from stop_areas.txt and falling back to folded station name.
+// agency:stopId entry from stop_areas.txt, falling back to folded station
+// name, and defaulting TMB and TRAM urban stops to ATM sector "1".
 func (t *fareTable) stopSector(agency, stopID, name string) (string, bool) {
 	if key := canonicalFareStopKey(agency, stopID); key != "" {
 		if sec, ok := t.StopSectors[key]; ok {
@@ -191,6 +201,9 @@ func (t *fareTable) stopSector(agency, stopID, name string) (string, bool) {
 	}
 	if sec, ok := t.Stations[foldStationName(name)]; ok {
 		return sec, true
+	}
+	if isZone1DefaultAgency(agency) {
+		return "1", true
 	}
 	return "", false
 }
@@ -279,12 +292,30 @@ func (t *fareTable) isAirportMetroLeg(l fareLeg) bool {
 }
 
 type fareLeg struct {
-	rail              bool
+	mode              string
 	agency            string
 	lineCode          string
 	fromID, toID      string
 	fromName, toName  string
 	boardMs, alightMs int64
+}
+
+func isMataroBusLeg(l fareLeg) bool {
+	if l.mode != "" && l.mode != "bus" {
+		return false
+	}
+	return l.agency == "" || l.agency == mataroAgency.ID
+}
+
+func isATMIntegratedLeg(l fareLeg) bool {
+	switch l.mode {
+	case "rail", "metro", "tram":
+		return true
+	case "bus":
+		return normalizeFareAgency(l.agency) == "tmb"
+	default:
+		return false
+	}
 }
 
 func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
@@ -308,10 +339,12 @@ func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 			lineCode = l.Str("lineId")
 		}
 		fl := fareLeg{
-			rail:     l.Str("mode") == "rail",
 			lineCode: lineCode,
 			boardMs:  int64(b),
 			alightMs: int64(a),
+		}
+		if m, ok := l.Get("mode").(string); ok {
+			fl.mode = strings.ToLower(strings.TrimSpace(m))
 		}
 		if ag, ok := l.Get("agencyId").(string); ok {
 			fl.agency = ag
@@ -397,13 +430,16 @@ func itineraryFare(itin *Obj) any {
 		}
 	}
 
-	rail := 0
+	mataroLegs, atmLegs := 0, 0
 	for _, l := range legs {
-		if l.rail {
-			rail++
+		if isMataroBusLeg(l) {
+			mataroLegs++
+		}
+		if isATMIntegratedLeg(l) {
+			atmLegs++
 		}
 	}
-	if rail != 0 && rail != len(legs) {
+	if mataroLegs != n && atmLegs != n {
 		return nil
 	}
 	spanSec := float64(legs[n-1].boardMs-legs[0].boardMs) / 1000
@@ -413,12 +449,7 @@ func itineraryFare(itin *Obj) any {
 	revalidate := false
 	var windowSec float64
 
-	if rail == 0 {
-		for _, l := range legs {
-			if l.agency != "" && l.agency != mataroAgency.ID {
-				return nil
-			}
-		}
+	if mataroLegs == n {
 		// Mataro Bus: every stop is sector 3E, one ATM zone for a trip.
 		zonesObj = O("count", 1.0, "from", t.MataroBus.Sector, "to", t.MataroBus.Sector,
 			"basis", "Mataró Bus, tot dins el sector "+t.MataroBus.Sector)
