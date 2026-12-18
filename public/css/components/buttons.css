@@ -32,28 +32,6 @@
   color: var(--on-action) !important;
 }
 
-.line-not-found-back-btn {
-  padding: 10px 22px;
-  border: none;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 14px;
-  background: var(--action);
-  color: var(--on-action);
-  transition: var(--btn-transition);
-}
-
-.line-not-found-back-btn:hover {
-  background: var(--action-hover);
-  color: var(--on-action);
-}
-
-.line-not-found-back-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
 .btn-start-guided-nav {
   display: inline-flex;
   align-items: center;
@@ -84,16 +62,6 @@
   border: 1px solid var(--danger);
   border-radius: var(--radius-lg);
   margin: 1rem 0;
-}
-
-.planner-error-card--compact {
-  padding: 1.5rem;
-  border-radius: var(--radius-md);
-}
-
-.planner-error-emoji {
-  font-size: 1.8rem;
-  margin-bottom: 0.4rem;
 }
 
 .planner-error-icon {

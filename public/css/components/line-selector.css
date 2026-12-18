@@ -259,30 +259,6 @@
   box-shadow: 0 2px 10px var(--c10-primary-glow);
 }
 
-.btn-change-line {
-  background: var(--bg-surface-elevated);
-  border: 1px solid var(--border-strong);
-  color: var(--text-primary);
-  padding: 0.55rem 1rem;
-  border-radius: var(--radius-xs);
-  font-size: 0.82rem;
-  font-weight: 700;
-  font-family: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  white-space: nowrap;
-}
-
-.btn-change-line:hover {
-  background: var(--action);
-  color: var(--on-action);
-  border-color: var(--c10-primary);
-  box-shadow: 0 2px 10px var(--c10-primary-glow);
-}
-
 /* Direction Bar (Material 3 Segmented Button Container) */
 .direction-bar {
   background: var(--bg-surface);

@@ -139,34 +139,14 @@
   max-height: 85vh;
 }
 
-.modal-card-planner {
-  max-width: 760px;
-  max-height: 88vh;
-}
-
 .modal-header-compact {
   margin-bottom: 0.75rem;
-}
-
-.modal-header-planner {
-  margin-bottom: 0.75rem;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
 }
 
 .target-badge-disruptions {
   background: var(--status-estimated-tint);
   color: var(--status-estimated);
   border: 1px solid var(--alert-border);
-}
-
-.target-badge-planner {
-  background: var(--status-live-tint);
-  color: var(--status-live);
-  border: 1px solid var(--brand);
 }
 
 .modal-search-bar-spaced {
@@ -178,26 +158,6 @@
   padding-right: 0.25rem;
   flex: 1;
   min-height: 200px;
-}
-
-.modal-body-planner {
-  overflow-y: auto;
-  padding-right: 0.25rem;
-  flex: 1;
-  min-height: 220px;
-  margin-top: 0.75rem;
-}
-
-.planner-modal-fullpage-link {
-  text-decoration: none;
-  padding: 0.4rem 0.8rem;
-  font-size: 0.8rem;
-  margin-right: 2rem;
-}
-
-.planner-modal-empty-icon {
-  font-size: 1.8rem;
-  margin-bottom: 0.5rem;
 }
 
 

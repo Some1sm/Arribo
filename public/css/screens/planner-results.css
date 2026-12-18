@@ -92,29 +92,10 @@
   color: var(--status-scheduled);
 }
 
-.planner-item-icon {
-  flex-shrink: 0;
-}
-
-.planner-item-icon--street {
-  color: var(--status-estimated);
-}
-
 .planner-item-sub {
   font-size: 0.75rem;
   color: var(--text-muted);
   padding-left: 0.85rem;
-}
-
-.planner-item-sub--indent {
-  padding-left: 1.35rem;
-}
-
-.planner-item-dir {
-  font-size: 0.75rem;
-  color: var(--status-scheduled);
-  font-weight: 600;
-  padding-left: 1.35rem;
 }
 
 .planner-item-meta {
@@ -135,13 +116,6 @@
   font-family: var(--font-mono);
 }
 
-.planner-item-code-plain {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  flex-shrink: 0;
-}
-
 .planner-item-zone {
   font-size: 0.7rem;
   color: var(--text-muted);
@@ -158,11 +132,6 @@
 .planner-item-badge--street {
   color: var(--status-scheduled);
   background: var(--status-scheduled-tint);
-}
-
-.planner-item-badge--street-modal {
-  color: var(--status-estimated);
-  background: var(--status-estimated-tint);
 }
 
 .planner-itinerary-card {
