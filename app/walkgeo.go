@@ -344,6 +344,9 @@ func (g *streetGeocoderT) findNearestStop(lat, lon float64) *Obj {
 }
 
 func sliceObjs(list []*Obj, limit int) []*Obj {
+	if limit <= 0 {
+		return []*Obj{}
+	}
 	if limit < len(list) {
 		return append([]*Obj(nil), list[:limit]...)
 	}
@@ -484,9 +487,6 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 			"subtitle", subtitle,
 			"nearestStop", nearestV,
 		))
-		if len(results) >= limit {
-			break
-		}
 	}
 	distOf := func(o *Obj) float64 {
 		n := o.ObjAt("nearestStop")
