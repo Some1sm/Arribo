@@ -16,7 +16,7 @@ function normalizeCoords(coords) {
 (function () {
   'use strict';
 
-  const { canonicalLineCode, CATALONIA_BOUNDS } = window.NetworkMapHelpers;
+  const { canonicalLineCode, CATALONIA_BOUNDS, NETWORK_LEGEND_MAX, pathCrossesBounds } = window.NetworkMapHelpers;
 
   Object.assign(window.NetworkMap.prototype, {
     setAllBusRoutesShown(show) {
@@ -306,6 +306,84 @@ function normalizeCoords(coords) {
         if (visible && !attached) this.busLayer.addLayer(obj.marker);
         else if (!visible && attached) this.busLayer.removeLayer(obj.marker);
       }
+    },
+
+    /** Renders the visible lines and live markers legend (batched via requestAnimationFrame). */
+    renderLegend() {
+      if (this._legendFrame) return;
+      const run = () => { this._legendFrame = 0; this.renderLegendNow(); };
+      if (typeof requestAnimationFrame === 'function') this._legendFrame = requestAnimationFrame(run);
+      else run();
+    },
+
+    renderLegendNow() {
+      const host = document.getElementById('network-map-legend');
+      if (!host) return;
+      const view = this.map?.getBounds?.() || null;
+      const inView = (layer) => !view || pathCrossesBounds(layer, view);
+      const inViewPt = (lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) && (!view
+        || (typeof view.contains === 'function' ? view.contains([lat, lon])
+          : lat >= view.getSouth() && lat <= view.getNorth() && lon >= view.getWest() && lon <= view.getEast()));
+      const entries = [];
+      const seen = new Set();
+      const push = (group, code, color, ref = null) => {
+        const key = ref || `${group}:${code}`;
+        if (!seen.has(key)) { seen.add(key); entries.push({ group, code, color }); }
+      };
+      const layerOnMap = (layer) => !layer || !this.map?.hasLayer || this.map.hasLayer(layer);
+      const markerInView = (layer, obj, fbLat, fbLon) => {
+        if (!obj?.marker || (layer?.hasLayer && !layer.hasLayer(obj.marker))) return false;
+        const ll = obj.marker.getLatLng?.() || null;
+        return inViewPt(Number(ll ? ll.lat : fbLat), Number(ll ? ll.lng : fbLon));
+      };
+      const mataroColors = new Map();
+      for (const line of this.lineCatalog) {
+        mataroColors.set(line.code, line.color);
+        const layers = this.lineLayers.get(line.code);
+        if (!layers || !this.isLineVisible(line.code) || !this.routeLayer?.hasLayer(layers.routes)) continue;
+        let shown = false;
+        layers.routes.eachLayer((pl) => { if (!shown && inView(pl)) shown = true; });
+        if (shown) push('mataro', line.code, line.color);
+      }
+      // Include visible bus/rail markers even when bus route polylines are hidden (zoom < 11).
+      if (this.busMarkersMap && layerOnMap(this.busLayer)) {
+        for (const [key, obj] of this.busMarkersMap.entries()) {
+          const code = obj?.lineCode || String(key).split('|')[0];
+          if (code && this.isLineVisible(code) && markerInView(this.busLayer, obj, obj.targetLat, obj.targetLon)) push('mataro', code, obj.pinBg || mataroColors.get(code));
+        }
+      }
+      const zoom = this.map?.getZoom?.() ?? 12;
+      for (const r of this.railRoutes || []) {
+        if (!this.railRouteLayer?.hasLayer(r.polyline)) continue;
+        if (view && ((r.bounds?.isValid() && !view.intersects(r.bounds)) || (zoom >= 12 && entries.length <= NETWORK_LEGEND_MAX && !pathCrossesBounds(r.polyline, view)))) continue;
+        push(r.agencyId, r.code, r.polyline.options.color, r.lineRef);
+      }
+      if (this.trainMarkers && layerOnMap(this.trainLayer)) {
+        for (const obj of this.trainMarkers.values()) {
+          const t = obj?.data;
+          if (!t?.agencyId || !t.lineCode) continue;
+          const mode = t.mode || (t.agencyId === 'tmb' ? 'metro' : 'rail');
+          if (this.isRailLineVisible(t.agencyId, t.lineCode, mode, obj.lineRef) && markerInView(this.trainLayer, obj, t.lat, t.lon)) push(t.agencyId, t.lineCode, obj.lineColor || obj.pinBg, obj.lineRef || `${t.agencyId}:${t.lineCode}`);
+        }
+      }
+      if (this.movMarkers && layerOnMap(this.movLayer)) {
+        for (const obj of this.movMarkers.values()) {
+          const b = obj?.data;
+          if (b?.agencyId && b.lineCode && this.isRailLineVisible(b.agencyId, b.lineCode, b.mode || 'bus', b.lineRef || b.lineId) && markerInView(this.movLayer, obj, b.lat, b.lon)) push(b.agencyId, b.lineCode, obj.pinBg || b.color, b.lineRef || `${b.agencyId}:${b.lineCode}`);
+        }
+      }
+      host.textContent = '';
+      host.hidden = entries.length === 0;
+      const add = (color, text) => {
+        const pill = document.createElement('span'); pill.className = 'network-map-legend-item';
+        const dot = document.createElement('span'); dot.className = 'network-map-legend-dot'; dot.style.background = color;
+        pill.appendChild(dot); pill.appendChild(document.createTextNode(text));
+        host.appendChild(pill);
+      };
+      if (entries.length <= NETWORK_LEGEND_MAX) { for (const e of entries) add(e.color, e.code); return; }
+      const groups = new Map();
+      for (const e of entries) { const g = groups.get(e.group) || { color: e.color, n: 0 }; g.n++; groups.set(e.group, g); }
+      for (const [id, g] of groups) add(g.color, `${this.operatorNames.get(id) || id} · ${g.n}`);
     },
 
     /**

@@ -161,7 +161,7 @@ function buildMoventisPopupHtml(b, feed) {
 (function () {
   'use strict';
 
-  const { canonicalLineCode, networkBusMarkerKey, NETWORK_LEGEND_MAX, pathCrossesBounds } = window.NetworkMapHelpers;
+  const { canonicalLineCode, networkBusMarkerKey } = window.NetworkMapHelpers;
   window.NetworkMapHelpers.MAX_TRAIN_MARKERS = MAX_TRAIN_MARKERS;
   window.NetworkMapHelpers.MAX_MOV_MARKERS = MAX_MOV_MARKERS;
   window.NetworkMapHelpers.vehicleRadiusForZoom = vehicleRadiusForZoom;
@@ -224,6 +224,7 @@ function buildMoventisPopupHtml(b, feed) {
       const onMap = this.map.hasLayer(this.trainLayer);
       if (this.trainsVisible() && !onMap) this.map.addLayer(this.trainLayer);
       if (!this.trainsVisible() && onMap) this.map.removeLayer(this.trainLayer);
+      this.renderLegend?.();
     },
 
     /** Takes an /api/moventis body; null (or enabled:false) clears the layer. */
@@ -276,6 +277,7 @@ function buildMoventisPopupHtml(b, feed) {
         this.movLayer.removeLayer(obj.marker);
         this.movMarkers.delete(id);
       }
+      this.renderLegend?.();
     },
 
     /** Trains drawn now: total and how many have a position older than the live window. */
@@ -290,68 +292,6 @@ function buildMoventisPopupHtml(b, feed) {
         if (t.stale) stale++;
       }
       return { total, stale, available: true, inView: Array.isArray(this.trainFeed?.bbox) };
-    },
-
-    /** Renders the visible-lines legend (batched via requestAnimationFrame). */
-    renderLegend() {
-      if (this._legendFrame) return;
-      const run = () => { this._legendFrame = 0; this.renderLegendNow(); };
-      if (typeof requestAnimationFrame === 'function') this._legendFrame = requestAnimationFrame(run);
-      else run();
-    },
-
-    renderLegendNow() {
-      const host = document.getElementById('network-map-legend');
-      if (!host) return;
-      const view = this.map && typeof this.map.getBounds === 'function' ? this.map.getBounds() : null;
-      const inView = (layer) => !view || pathCrossesBounds(layer, view);
-      const entries = [];
-      const seen = new Set();
-      const push = (group, code, color, ref = null) => {
-        const key = ref || `${group}:${code}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        entries.push({ group, code, color });
-      };
-      for (const line of this.lineCatalog) {
-        const layers = this.lineLayers.get(line.code);
-        if (!layers || !this.isLineVisible(line.code) || !this.routeLayer?.hasLayer(layers.routes)) continue;
-        let shown = false;
-        layers.routes.eachLayer((pl) => { if (!shown && inView(pl)) shown = true; });
-        if (shown) push('mataro', line.code, line.color);
-      }
-      const zoom = this.map && typeof this.map.getZoom === 'function' ? this.map.getZoom() : 12;
-      for (const r of this.railRoutes || []) {
-        if (!this.railRouteLayer?.hasLayer(r.polyline)) continue;
-        if (view) {
-          if (r.bounds && r.bounds.isValid() && !view.intersects(r.bounds)) continue;
-          if (zoom >= 12 && entries.length <= NETWORK_LEGEND_MAX && !pathCrossesBounds(r.polyline, view)) continue;
-        }
-        push(r.agencyId, r.code, r.polyline.options.color, r.lineRef);
-      }
-      host.textContent = '';
-      host.hidden = entries.length === 0;
-      const add = (color, text) => {
-        const pill = document.createElement('span');
-        pill.className = 'network-map-legend-item';
-        const dot = document.createElement('span');
-        dot.className = 'network-map-legend-dot';
-        dot.style.background = color;
-        pill.appendChild(dot);
-        pill.appendChild(document.createTextNode(text));
-        host.appendChild(pill);
-      };
-      if (entries.length <= NETWORK_LEGEND_MAX) {
-        for (const e of entries) add(e.color, e.code);
-        return;
-      }
-      const groups = new Map();
-      for (const e of entries) {
-        const g = groups.get(e.group) || { color: e.color, n: 0 };
-        g.n++;
-        groups.set(e.group, g);
-      }
-      for (const [id, g] of groups) add(g.color, `${this.operatorNames.get(id) || id} · ${g.n}`);
     },
 
     // ----------------------------------------------------------------- buses
@@ -521,6 +461,7 @@ function buildMoventisPopupHtml(b, feed) {
           this._deleteBusMarker(key, lineCode);
         }
       }
+      this.renderLegend?.();
     },
 
     /** Live/estimated split for the header badge, counting only visible lines. */

@@ -1260,6 +1260,9 @@ function testBoundsCountsAndLegend() {
   ok('fleetCounts splits live vs estimated accurately across Mataró and Moventis with filters');
 
   // setOperatorNames & renderLegendNow: empty view, per-line mode, operator-grouped mode
+  // Clear vehicle markers carried over from trainCounts/fleetCounts so these checks isolate route legends.
+  nm.applyTrains(null);
+  nm.applyMoventis(null);
   const legendHost = env.domElements.get('network-map-legend');
   nm.map.setZoomForTest(13);
 
@@ -1322,7 +1325,28 @@ function testBoundsCountsAndLegend() {
     ['Mataró Bus · 2', 'Rodalies · 10', 'fgc · 6'],
     'operator-grouped legend uses shortName, name, and raw id fallback with counts'
   );
-  ok('setOperatorNames and renderLegendNow handle empty view, individual-line mode, and operator-grouped mode');
+
+  // Zoomed-out (< 11): bus route polylines are hidden, but visible bus markers still populate the legend.
+  nm.map.setZoomForTest(9);
+  nm.applyLineVisibility();
+  nm.setRailRoutes([
+    { agencyId: 'renfe_rodalies', code: 'R1', mode: 'rail', color: '#38bdf8', path: [[41.53, 2.38], [41.53, 2.48]] },
+    { agencyId: 'amb', code: 'B20', mode: 'bus', color: '#f59e0b', path: [[41.52, 2.41], [41.54, 2.45]] }
+  ]);
+  nm.applyMoventis({
+    enabled: true,
+    vehicles: [
+      { id: 'AMB1', agencyId: 'amb', lineCode: 'B20', mode: 'bus', color: '#f59e0b', lat: 41.53, lon: 2.43, isRealTime: true, isEstimated: false },
+      { id: 'OUT1', agencyId: 'sagales', lineCode: '302', mode: 'bus', color: '#0f172a', lat: 42.50, lon: 3.50, isRealTime: true, isEstimated: false }
+    ]
+  });
+  nm.renderLegendNow();
+  assert.deepEqual(
+    legendHost.children.map(c => c.textContent),
+    ['L1', 'L2', 'R1', 'B20'],
+    'zoomed-out legend includes visible Mataró and regional bus markers even when bus polylines are hidden, and excludes out-of-view markers'
+  );
+  ok('setOperatorNames and renderLegendNow handle empty view, individual-line mode, operator-grouped mode, and zoomed-out bus markers');
 }
 
 // ---------------------------------------------------------------------------
