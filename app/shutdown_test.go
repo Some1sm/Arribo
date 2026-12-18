@@ -3,6 +3,8 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -64,7 +66,7 @@ func TestWorkerGracefulShutdownSlowPoller(t *testing.T) {
 		isRealTime: true,
 	})
 
-	// Simulate a slow poller blocked for 6 seconds (> 5s pollerStopTimeout).
+	// Simulate a slow poller blocked for 6 seconds (> 3s workerPollerDaemonStopTimeout).
 	unblockPoller := make(chan struct{})
 	pollerStarted := make(chan struct{})
 	pollerDone := make(chan struct{})
@@ -91,7 +93,7 @@ func TestWorkerGracefulShutdownSlowPoller(t *testing.T) {
 
 	start := time.Now()
 	srvWorld.mu.Lock()
-	b.shutdown(15 * time.Second)
+	b.shutdown(9 * time.Second)
 	srvWorld.mu.Unlock()
 	elapsed := time.Since(start)
 
@@ -101,9 +103,9 @@ func TestWorkerGracefulShutdownSlowPoller(t *testing.T) {
 		t.Fatal("expected poller stop hook to be invoked")
 	}
 
-	// Must stop waiting on the 6s poller at 5s and finish well before the 15s bridge timeout.
-	if elapsed < 4500*time.Millisecond || elapsed >= 10*time.Second {
-		t.Fatalf("unexpected shutdown duration %v (expected ~5s, < 10s)", elapsed)
+	// Must stop waiting on the 6s poller at 3s and finish well before the 9s bridge timeout.
+	if elapsed < 2500*time.Millisecond || elapsed >= 6*time.Second {
+		t.Fatalf("unexpected shutdown duration %v (expected ~3s, < 6s)", elapsed)
 	}
 
 	// k.exited must be closed.
@@ -496,5 +498,308 @@ func TestStartMemTrimmerStopTerminatesGoroutine(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("startMemTrimmer stop function did not terminate goroutine promptly")
+	}
+}
+
+func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "history.db")
+	h := &HistoryDB{
+		dbPath:                 dbPath,
+		snapshotRetentionHours: 6,
+		delayRetentionDays:     30,
+	}
+	if !h.init() {
+		t.Fatal("HistoryDB init failed")
+	}
+
+	ttPath := filepath.Join(dir, "tt.db")
+	rawTT, err := sql.Open("sqlite", ttPath)
+	if err != nil {
+		t.Fatalf("open test timetable db: %v", err)
+	}
+	if err := rawTT.Ping(); err != nil {
+		t.Fatalf("ping test timetable db: %v", err)
+	}
+	localRailTT := &railTimetables{
+		open: map[string]*rtTimetable{
+			"test_rail": {db: rawTT},
+		},
+		mod: map[string]time.Time{},
+	}
+
+	// Seed a pending rail visit to verify writeRailVisits() runs before db.close().
+	railPoller := &rtPoller{}
+	prevPollers := gtfsRtPollers
+	gtfsRtPollers = []*rtPoller{railPoller}
+	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+	nowUnix := time.Now().Unix()
+	railPoller.mu.Lock()
+	railPoller.pending = []railVisit{
+		{
+			AgencyID:      "renfe_rodalies",
+			Mode:          "rail",
+			TripID:        "R1-SHUTDOWN",
+			StopID:        "S1",
+			LineCode:      "R1",
+			StopName:      "Mataró",
+			ScheduledUnix: nowUnix - 120,
+			ActualUnix:    nowUnix - 60,
+			DelaySec:      60,
+		},
+	}
+	railPoller.mu.Unlock()
+
+	s := newTestServer(t, nil)
+	s.fleet = newFleetBroadcaster(s)
+	b := newWorkerBridge(s.w, s.reports)
+	s.bridge = b
+
+	k := newWorker(func(m serverMsg) { b.outbox.push(m) })
+	k.db = h
+	k.daemon.db = h
+	k.reports.setDatabase(h)
+	k.railTT = localRailTT
+
+	// Seed an open Mataró bus visit to verify flushAllVisits() runs before db.close().
+	now := float64(nowMs())
+	k.daemon.openVisits.Set("2701", &openVisit{
+		key:        "L1|0|Pl. Tereses",
+		vehicleID:  "2701",
+		lineCode:   "L1",
+		direction:  "0",
+		stopName:   "Pl. Tereses",
+		firstTs:    now - 30_000,
+		lastTs:     now,
+		lastDelay:  1.0,
+		count:      2,
+		isRealTime: true,
+	})
+
+	unblockAll := make(chan struct{})
+	pollerStarted := make(chan struct{})
+	pollerDone := make(chan struct{})
+	daemonTaskStarted := make(chan struct{})
+	daemonTaskDone := make(chan struct{})
+	httpReqStarted := make(chan struct{})
+	httpReqDone := make(chan struct{})
+
+	var liveFlushed, busGapsFlushed atomic.Bool
+	k.stopLiveD = func() {
+		if !k.db.ensureOpen() {
+			t.Error("expected db open when stopLiveD runs")
+		}
+		liveFlushed.Store(true)
+	}
+	k.stopBusG = func() {
+		if !k.db.ensureOpen() {
+			t.Error("expected db open when stopBusG runs")
+		}
+		busGapsFlushed.Store(true)
+	}
+
+	// 1. Stalled poller (> 3s cap).
+	k.stopMov = func() {
+		close(pollerStarted)
+		defer close(pollerDone)
+		<-unblockAll
+	}
+
+	// 2. Slow daemon task (> 3s cap, must drain in parallel with stalled poller).
+	k.w.mu.Lock()
+	k.daemon.timersMu.Lock()
+	stopCh := make(chan struct{})
+	k.daemon.stopCh = stopCh
+	k.daemon.isRunning = true
+	k.daemon.timersMu.Unlock()
+	k.daemon.after(stopCh, 1*time.Millisecond, func() {
+		k.w.await(func() {
+			close(daemonTaskStarted)
+			defer close(daemonTaskDone)
+			<-unblockAll
+		})
+	})
+	k.w.mu.Unlock()
+	<-daemonTaskStarted
+
+	// 3. Blocked in-flight handler (> 2s cap).
+	k.handlerWG.Add(1)
+	var handlerDoneOnce sync.Once
+	releaseHandler := func() {
+		handlerDoneOnce.Do(func() { k.handlerWG.Done() })
+	}
+
+	// 4. Stalled HTTP request (> 3s cap).
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	httpSrv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(httpReqStarted)
+			defer close(httpReqDone)
+			<-unblockAll
+			w.WriteHeader(http.StatusOK)
+		}),
+	}
+	go httpSrv.Serve(ln)
+
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		resp, reqErr := http.Get("http://" + ln.Addr().String() + "/slow")
+		if reqErr == nil && resp != nil {
+			resp.Body.Close()
+		}
+	}()
+	<-httpReqStarted
+
+	t.Cleanup(func() {
+		close(unblockAll)
+		releaseHandler()
+		<-pollerDone
+		<-daemonTaskDone
+		<-httpReqDone
+		<-clientDone
+	})
+
+	b.mu.Lock()
+	b.worker = k
+	b.mu.Unlock()
+	go k.dispatch()
+
+	start := time.Now()
+	s.shutdown(httpSrv, start.Add(shutdownDeadline))
+	elapsed := time.Since(start)
+
+	select {
+	case <-pollerStarted:
+	default:
+		t.Fatal("expected poller stop hook to be invoked")
+	}
+
+	// Worst-case drains: 3s HTTP + 3s parallel poller/daemon + 2s handler = 8s.
+	// Must complete well inside the shared 12-second deadline.
+	if elapsed < 7*time.Second || elapsed >= 11*time.Second {
+		t.Fatalf("unexpected total shutdown duration %v (expected ~8s, strictly < 11s within 12s ceiling)", elapsed)
+	}
+
+	if !liveFlushed.Load() || !busGapsFlushed.Load() {
+		t.Fatalf("expected stopLiveD=%v and stopBusG=%v both invoked", liveFlushed.Load(), busGapsFlushed.Load())
+	}
+	select {
+	case <-k.exited:
+	default:
+		t.Fatal("expected k.exited to be closed")
+	}
+	if k.db.ensureOpen() {
+		t.Fatal("expected k.db to be closed synchronously before worker exit")
+	}
+	if err := rawTT.Ping(); err == nil {
+		t.Fatal("expected rail timetable handle to be closed")
+	}
+
+	verifyDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("reopen history db: %v", err)
+	}
+	defer verifyDB.Close()
+
+	var busCount, railCount int
+	if err := verifyDB.QueryRow("SELECT COUNT(*) FROM stop_visits WHERE vehicle_id = '2701' AND stop_name = 'Pl. Tereses'").Scan(&busCount); err != nil {
+		t.Fatalf("query flushed bus stop_visits: %v", err)
+	}
+	if busCount != 1 {
+		t.Fatalf("expected 1 flushed bus visit, got %d", busCount)
+	}
+	if err := verifyDB.QueryRow("SELECT COUNT(*) FROM stop_visits WHERE vehicle_id = 'R1-SHUTDOWN' AND stop_name = 'Mataró'").Scan(&railCount); err != nil {
+		t.Fatalf("query flushed rail stop_visits: %v", err)
+	}
+	if railCount != 1 {
+		t.Fatalf("expected 1 flushed rail visit, got %d", railCount)
+	}
+}
+
+func TestWorkerShutdownReservesPersistenceWindowWhenBudgetTight(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "history.db")
+	h := &HistoryDB{
+		dbPath:                 dbPath,
+		snapshotRetentionHours: 6,
+		delayRetentionDays:     30,
+	}
+	if !h.init() {
+		t.Fatal("HistoryDB init failed")
+	}
+
+	srvWorld := newWorld("server")
+	reports := newReportCache(srvWorld)
+	b := newWorkerBridge(srvWorld, reports)
+
+	k := newWorker(func(m serverMsg) { b.outbox.push(m) })
+	k.db = h
+	k.daemon.db = h
+	k.reports.setDatabase(h)
+	k.railTT = &railTimetables{open: map[string]*rtTimetable{}, mod: map[string]time.Time{}}
+
+	now := float64(nowMs())
+	k.daemon.openVisits.Set("2702", &openVisit{
+		key:        "L2|0|Estació",
+		vehicleID:  "2702",
+		lineCode:   "L2",
+		direction:  "0",
+		stopName:   "Estació",
+		firstTs:    now - 20_000,
+		lastTs:     now,
+		lastDelay:  0,
+		count:      1,
+		isRealTime: true,
+	})
+
+	unblock := make(chan struct{})
+	pollerDone := make(chan struct{})
+	k.stopMov = func() {
+		defer close(pollerDone)
+		<-unblock
+	}
+	k.handlerWG.Add(1)
+	var handlerDoneOnce sync.Once
+	t.Cleanup(func() {
+		close(unblock)
+		handlerDoneOnce.Do(func() { k.handlerWG.Done() })
+		<-pollerDone
+	})
+
+	b.mu.Lock()
+	b.worker = k
+	b.mu.Unlock()
+	go k.dispatch()
+
+	// Give the worker only 3.5s total budget: because 3s is reserved for persistence,
+	// drain stages must clamp to ~500ms total so flushes and db.close() finish well within 3.5s.
+	start := time.Now()
+	srvWorld.mu.Lock()
+	b.shutdown(3500 * time.Millisecond)
+	srvWorld.mu.Unlock()
+	elapsed := time.Since(start)
+
+	if elapsed >= 2*time.Second {
+		t.Fatalf("expected tight-budget shutdown to reserve 3s persistence window and finish in ~500ms, took %v", elapsed)
+	}
+	if k.db.ensureOpen() {
+		t.Fatal("expected k.db to be closed synchronously")
+	}
+
+	verifyDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("reopen history db: %v", err)
+	}
+	defer verifyDB.Close()
+	var count int
+	if err := verifyDB.QueryRow("SELECT COUNT(*) FROM stop_visits WHERE vehicle_id = '2702' AND stop_name = 'Estació'").Scan(&count); err != nil {
+		t.Fatalf("query flushed stop_visits: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 flushed open visit under tight budget, got %d", count)
 	}
 }

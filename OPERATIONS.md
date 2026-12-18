@@ -129,9 +129,15 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
   verifies `arribo-cloudflared` stays `running` with an unchanged restart count after `arribo`
   is healthy. After deploys, inspect `docker logs arribo-cloudflared` alongside `docker logs arribo`.
 
-CLI SIGINT/SIGTERM marks readiness false, closes SSE, drains HTTP for up to five
-seconds, then awaits worker shutdown for up to five seconds. A 12-second outer
-deadline fits the 15-second Compose grace. Validate signal handling on Linux or in the container.
+CLI SIGINT/SIGTERM establishes a shared 12-second outer shutdown deadline (leaving a
+3-second safety margin inside the 15-second Compose `stop_grace_period`). It marks
+readiness false, closes SSE, drains HTTP for up to 3 seconds, then passes the
+remaining budget to worker shutdown: pollers and daemon tasks stop and drain in
+parallel for up to 3 seconds, in-flight handlers drain for up to 2 seconds, and at
+least 3 seconds (4 seconds after worst-case 3s + 3s + 2s drains) are reserved before
+the 12-second deadline for store flushes, stop/rail visit persistence, timetable
+close, and SQLite `PRAGMA wal_checkpoint(TRUNCATE)` close. Validate signal handling
+on Linux or in the container.
 
 ## Read-only MCP endpoint (`/mcp`)
 

@@ -594,9 +594,10 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 	b.mu.Unlock()
 	if k != nil {
 		log.Printf("[WorkerBridge] Initiating graceful shutdown of ingestion worker...")
-		b.send("SHUTDOWN")
+		waitBudget := max(0, timeout)
+		k.inbox.push(workerMsg{typ: "SHUTDOWN", deadline: time.Now().Add(waitBudget)})
 		b.s.await(func() {
-			t := time.NewTimer(timeout)
+			t := time.NewTimer(waitBudget)
 			defer t.Stop()
 			select {
 			case <-k.exited:

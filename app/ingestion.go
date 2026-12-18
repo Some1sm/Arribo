@@ -35,7 +35,7 @@ type openVisit struct {
 }
 
 const (
-	daemonStopTimeout      = 4 * time.Second
+	daemonStopTimeout      = 3 * time.Second
 	visitExpiryMs          = 5 * 60 * 1000
 	maxLastObservedEntries = 1000
 )
@@ -293,13 +293,20 @@ func (d *IngestionDaemon) cancelTimers() {
 	d.timersMu.Unlock()
 }
 
-func (d *IngestionDaemon) stop() {
+// beginStop cancels all daemon timers and returns a channel closed once active
+// daemon tasks drain. It does not acquire d.w.mu.
+func (d *IngestionDaemon) beginStop() <-chan struct{} {
 	d.cancelTimers()
 	waitDone := make(chan struct{})
 	go func() {
 		d.wg.Wait()
 		close(waitDone)
 	}()
+	return waitDone
+}
+
+func (d *IngestionDaemon) stop() {
+	waitDone := d.beginStop()
 	timeout := d.stopTimeout
 	if timeout <= 0 {
 		timeout = daemonStopTimeout
