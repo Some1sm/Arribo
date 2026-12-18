@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -491,7 +492,7 @@ func BenchmarkCombineRailLegsRef(b *testing.B) {
 	first, _, second, origins, dests, depart := makeSyntheticRailData(42, 600, 0, 2000, 50)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = combineRailLegsRef(first, second, origins, dests, depart, 80, railDefaultMaxWalkM, "fastest")
+		_ = combineRailLegsRef(first, second, origins, dests, depart, 80, "fastest")
 	}
 }
 
@@ -507,7 +508,7 @@ func BenchmarkCombineRailLegs3Ref(b *testing.B) {
 	first, middle, second, origins, dests, depart := makeSyntheticRailData(42, 400, 500, 1500, 50)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80, railDefaultMaxWalkM, "fastest")
+		_ = combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80, "fastest")
 	}
 }
 
@@ -3951,7 +3952,7 @@ func TestCombineRailLegsMaxWalkEnforcement(t *testing.T) {
 		if len(got) != 1 {
 			t.Fatalf("expected direct journey (625m detour) to be accepted under maxWalk=625, got %+v", got)
 		}
-		if j := railItinJSON(got[0], t0, speed); j.Num("walkingDistanceMeters") > 625 {
+		if j := railItinJSON(got[0], t0, t0, speed); j.Num("walkingDistanceMeters") > 625 {
 			t.Fatalf("reported walkingDistanceMeters=%v exceeds maxWalk=625", j.Num("walkingDistanceMeters"))
 		}
 		// Non-positive maxWalk defaults to 2000m so direct callers don't reject valid journeys.
@@ -4001,7 +4002,7 @@ func TestCombineRailLegsMaxWalkEnforcement(t *testing.T) {
 		if len(tight) != 1 || tight[0].Legs[1].Trip != "s_slow_near" {
 			t.Fatalf("expected fallback to s_slow_near under maxWalk=400, got %+v", tight)
 		}
-		if j := railItinJSON(tight[0], t0, speed); j.Num("walkingDistanceMeters") > 400 {
+		if j := railItinJSON(tight[0], t0, t0, speed); j.Num("walkingDistanceMeters") > 400 {
 			t.Fatalf("reported walkingDistanceMeters=%v exceeds maxWalk=400", j.Num("walkingDistanceMeters"))
 		}
 
@@ -4101,7 +4102,7 @@ func TestCombineRailLegs3MaxWalkEnforcement(t *testing.T) {
 	if len(tight) != 1 || tight[0].Legs[2].Trip != "s_slow_same" {
 		t.Fatalf("expected fallback to s_slow_same under maxWalk=400, got %+v", tight)
 	}
-	if j := railItinJSON(tight[0], t0, speed); j.Num("walkingDistanceMeters") > 400 {
+	if j := railItinJSON(tight[0], t0, t0, speed); j.Num("walkingDistanceMeters") > 400 {
 		t.Fatalf("reported walkingDistanceMeters=%v exceeds maxWalk=400", j.Num("walkingDistanceMeters"))
 	}
 

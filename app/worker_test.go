@@ -717,3 +717,85 @@ func TestWorkerBootFailureAndDbEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkerShutdownDbQueueWaitGroupRace(t *testing.T) {
+	const numReqs = 64
+	respCh := make(chan serverMsg, numReqs+8)
+
+	k, db := newTestWorkerWithDB(t)
+	k.out = func(m serverMsg) {
+		if m.typ == "DB_RESPONSE" {
+			respCh <- m
+		}
+	}
+
+	go k.dispatch()
+
+	for i := 1; i <= numReqs; i++ {
+		if !k.inbox.push(workerMsg{
+			typ:       "DB_REQUEST",
+			requestID: float64(i),
+			op:        "getVehicleTrail",
+			args:      O("vehicleId", "2670"),
+		}) {
+			t.Fatalf("failed to enqueue DB_REQUEST %d", i)
+		}
+	}
+	if !k.inbox.push(workerMsg{typ: "SHUTDOWN"}) {
+		t.Fatal("failed to enqueue SHUTDOWN")
+	}
+
+	select {
+	case <-k.exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker did not exit cleanly after 64 DB_REQUESTs and SHUTDOWN")
+	}
+
+	if db.ensureOpen() {
+		t.Fatal("expected SQLite DB to be closed after worker exit")
+	}
+
+	seen := make(map[float64]serverMsg, numReqs)
+	for i := 0; i < numReqs; i++ {
+		select {
+		case resp := <-respCh:
+			if resp.typ != "DB_RESPONSE" {
+				t.Fatalf("unexpected message type: %+v", resp)
+			}
+			if resp.requestID < 1 || resp.requestID > numReqs {
+				t.Fatalf("unexpected requestID %v in %+v", resp.requestID, resp)
+			}
+			if _, dup := seen[resp.requestID]; dup {
+				t.Fatalf("duplicate DB_RESPONSE for requestID %v", resp.requestID)
+			}
+			if !resp.ok && resp.errMsg == "" {
+				t.Fatalf("expected non-empty errMsg for failed DB_RESPONSE: %+v", resp)
+			}
+			seen[resp.requestID] = resp
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for DB_RESPONSE (%d/%d received)", len(seen), numReqs)
+		}
+	}
+
+	// Late DB_REQUEST after shutdown must be rejected without touching the closed DB.
+	replied := false
+	k.w.mu.Lock()
+	k.handleMasterMessage(workerMsg{
+		typ:       "DB_REQUEST",
+		requestID: 999,
+		op:        "getVehicleTrail",
+		args:      O("vehicleId", "2670"),
+	}, &replied)
+	k.w.mu.Unlock()
+	if !replied {
+		t.Fatal("expected late post-shutdown DB_REQUEST to reply")
+	}
+	select {
+	case resp := <-respCh:
+		if resp.requestID != 999 || resp.ok || !strings.Contains(resp.errMsg, "shutting down") {
+			t.Fatalf("unexpected post-shutdown DB_RESPONSE: %+v", resp)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-shutdown DB_RESPONSE")
+	}
+}

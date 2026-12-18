@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -221,6 +222,8 @@ type Worker struct {
 	born                time.Time
 	exited              chan struct{}
 	exitOnce            sync.Once
+	shuttingDown        atomic.Bool
+	dbQueueDone         chan struct{}
 	handlerWG           sync.WaitGroup
 	pollerStopTimeout   time.Duration
 	handlerDrainTimeout time.Duration
@@ -359,15 +362,43 @@ func (k *Worker) forceStop() {
 // DB_REQUEST semaphore so database bursts cannot stall heartbeats or shutdown.
 func (k *Worker) dispatch() {
 	dbQueue := newMsgQueue[workerMsg]()
+	dbQueueDone := make(chan struct{})
+	dbQueueStop := make(chan struct{})
+	k.dbQueueDone = dbQueueDone
 	defer dbQueue.close()
+	rejectOnShutdown := func(m workerMsg) {
+		if m.typ == "DB_REQUEST" && m.requestID != 0 {
+			k.out(serverMsg{
+				typ:       "DB_RESPONSE",
+				requestID: m.requestID,
+				ok:        false,
+				errMsg:    "worker shutting down",
+			})
+		}
+	}
 	go func() {
+		defer close(dbQueueDone)
 		sem := make(chan struct{}, 32)
 		for {
 			m, ok := dbQueue.pop()
 			if !ok {
 				return
 			}
-			sem <- struct{}{}
+			if k.shuttingDown.Load() {
+				rejectOnShutdown(m)
+				continue
+			}
+			select {
+			case sem <- struct{}{}:
+			case <-dbQueueStop:
+				rejectOnShutdown(m)
+				continue
+			}
+			if k.shuttingDown.Load() {
+				<-sem
+				rejectOnShutdown(m)
+				continue
+			}
 			k.handlerWG.Add(1)
 			k.w.mu.Lock()
 			go func(m workerMsg) {
@@ -384,6 +415,9 @@ func (k *Worker) dispatch() {
 		}
 		switch m.typ {
 		case "SHUTDOWN":
+			k.shuttingDown.Store(true)
+			close(dbQueueStop)
+			dbQueue.close()
 			go k.runMessage(m)
 			return
 		case "PING":
@@ -451,6 +485,10 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 			}
 			return
 		}
+		if k.shuttingDown.Load() {
+			sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: "worker shutting down"})
+			return
+		}
 		if m.ctx != nil && m.ctx.Err() != nil {
 			sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: false, errMsg: m.ctx.Err().Error()})
 			return
@@ -475,6 +513,7 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 		sendResp(serverMsg{typ: "DB_RESPONSE", requestID: m.requestID, ok: true, result: cloned})
 	case "SHUTDOWN":
 		log.Printf("[Worker] Graceful shutdown requested by master...")
+		k.shuttingDown.Store(true)
 		k.inbox.close()
 		clampStage := func(capDur time.Duration) time.Duration {
 			if m.deadline.IsZero() {
@@ -534,6 +573,13 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 				log.Printf("[Worker] Shutdown poller/daemon drain timed out after %s; continuing", pollerDaemonBudget)
 			}
 		})
+		// Wait for the dbQueue consumer to exit before handlerWG.Wait() so no
+		// concurrent handlerWG.Add(1) can race with Wait().
+		if dbQueueDone := k.dbQueueDone; dbQueueDone != nil {
+			k.w.await(func() {
+				<-dbQueueDone
+			})
+		}
 		// Drain in-flight DB_REQUEST and master message handlers under a 2s cap before persistence flushes and SQLite close.
 		handlersDone := make(chan struct{})
 		go func() {
