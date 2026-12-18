@@ -2775,13 +2775,21 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 	}
 	if !reportTruthy(report) {
 		res.status = 503
+		res.h.Set("Cache-Control", "no-store")
 		res.json(O("success", false, "error", "Monthly report service unavailable."))
 		return nil
 	}
-	if isUndef(field(report, "error")) {
-		s.storeMonthly(key, report, now)
-		res.h.Set("Cache-Control", "public, max-age=60")
+	if truthy(field(report, "error")) {
+		res.status = 503
+		res.h.Set("X-Cache", "MISS")
+		res.h.Set("Cache-Control", "no-store")
+		body := spreadAny(O("success", false), report)
+		body.Set("success", false)
+		res.json(body)
+		return nil
 	}
+	s.storeMonthly(key, report, now)
+	res.h.Set("Cache-Control", "public, max-age=60")
 	res.h.Set("X-Cache", "MISS")
 	res.json(spreadAny(O("success", true), report))
 	return nil
@@ -3075,9 +3083,16 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 		return nil
 	}
 	res.h.Set("X-Cache", string(status))
-	if status != cacheMiss || isUndef(field(data, "error")) {
-		res.h.Set("Cache-Control", "public, max-age=30")
+	if status == cacheMiss && truthy(field(data, "error")) {
+		res.status = 503
+		res.h.Set("Cache-Control", "no-store")
+		body := spreadAny(O("success", false, "lineCode", upper, "hoursAnalyzed", hours,
+			"summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}), data)
+		body.Set("success", false)
+		res.json(body)
+		return nil
 	}
+	res.h.Set("Cache-Control", "public, max-age=30")
 	res.json(spreadAny(O("success", true), data))
 	return nil
 }
@@ -3130,6 +3145,17 @@ func (s *Server) hInspect(q *xreq, res *xres) error {
 		s.sendInternalError(q, res, err, O("success", false, "found", false, "episode", nil, "dataQuality", O()))
 		return nil
 	}
+	errStr := jsString(or(field(data, "error"), ""))
+	if errStr == "database unavailable" || errStr == "incident inspection failed" {
+		res.status = 503
+		res.h.Set("X-Cache", "MISS")
+		res.h.Set("Cache-Control", "no-store")
+		res.json(O("success", false, "found", false,
+			"error", errStr,
+			"episode", nil,
+			"dataQuality", or(field(data, "dataQuality"), O())))
+		return nil
+	}
 	var body *Obj
 	if truthy(data) && truthy(field(data, "found")) {
 		body = spreadAny(O("success", true), data)
@@ -3139,8 +3165,7 @@ func (s *Server) hInspect(q *xreq, res *xres) error {
 			"episode", nil,
 			"dataQuality", or(field(data, "dataQuality"), O()))
 	}
-	errStr := jsString(or(field(data, "error"), ""))
-	if truthy(data) && errStr != "database unavailable" && errStr != "incident inspection failed" {
+	if truthy(data) {
 		s.storeInspectCache(cacheKey, body, now)
 	}
 	res.h.Set("X-Cache", "MISS")
@@ -3439,12 +3464,21 @@ func (s *Server) hDiagUpstream(q *xreq, res *xres) error {
 }
 
 func (s *Server) hDiagTest(q *xreq, res *xres) error {
-	lineID := or(qv(q, "lineId"), "1")
+	res.h.Set("Cache-Control", "no-store")
+	rawLineID := jsTrim(jsString(or(qv(q, "lineId"), "1")))
+	cleanLineID := reRegLinePrefix.ReplaceAllLiteralString(jsLower(rawLineID), "")
+	lineID, ok := mataroAgency.matchLine(cleanLineID)
+	if !ok {
+		res.status = 400
+		res.json(O("success", false, "error", "Unknown line"))
+		return nil
+	}
 	start := nowMs()
 	var result *Obj
 	err := tryJS(func() { result = s.w.tracker.getLineDetails(lineID, "0", nil) })
 	if err != nil {
 		consoleError(toJSON(O("event", "diagnostics_test_failed", "requestId", q.requestID, "errorType", errName(err))))
+		res.status = 502
 		res.json(O("success", false, "lineId", lineID, "provider", "Mataró Bus Urbà", "host", "sirimataro.avanzagrupo.com",
 			"status", "offline", "statusCode", 502.0, "error", "Upstream check failed"))
 		return nil

@@ -649,8 +649,8 @@ func TestSharedAnalyticsCachesDoNotStoreErrorsOrFalsy(t *testing.T) {
 		t.Fatalf("error payloads should not be cached: op=%d inc=%d gap=%d",
 			payloadErrSrv.operatorCache.Len(), payloadErrSrv.incidentCache.Len(), payloadErrSrv.gpsGapCache.Len())
 	}
-	if incRes.h.Get("Cache-Control") != "" {
-		t.Fatalf("incidents error payload should not set Cache-Control, got %q", incRes.h.Get("Cache-Control"))
+	if incRes.status != http.StatusServiceUnavailable || incRes.h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("incidents error payload: status=%d CC=%q, want 503 and no-store", incRes.status, incRes.h.Get("Cache-Control"))
 	}
 
 	// 3. Falsy/nil payloads must not be cached.

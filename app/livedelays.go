@@ -669,7 +669,7 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 		}
 		n := float64(a.n)
 		hourRows = append(hourRows, O(
-			"hour", float64(h), "visits", n,
+			"hour", pad2(h), "visits", n,
 			"avgDelay", round1(a.sum/n),
 			"onTimePct", liveDelayPct(float64(a.onTime), n),
 		))

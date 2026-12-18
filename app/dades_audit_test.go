@@ -387,8 +387,15 @@ func TestReportEndpointsCacheControlAndETag304(t *testing.T) {
 		t.Fatalf("journalism error: status=%d CC=%q, want 500 and empty CC", ej.status, ej.h.Get("Cache-Control"))
 	}
 	em := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/report/monthly?month=2026-11", nil, errSrv.hMonthly)
-	if em.h.Get("Cache-Control") != "" {
-		t.Fatalf("monthly error should not set Cache-Control, got %q", em.h.Get("Cache-Control"))
+	if em.status != http.StatusServiceUnavailable || em.h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("monthly error: status=%d CC=%q, want 503 and no-store", em.status, em.h.Get("Cache-Control"))
+	}
+	var emBody map[string]any
+	if err := json.Unmarshal(em.body, &emBody); err != nil {
+		t.Fatalf("unmarshal monthly error body: %v", err)
+	}
+	if emBody["success"] != false || emBody["error"] != "Monthly report query failed" {
+		t.Fatalf("monthly error body = %v, want success=false and error message", emBody)
 	}
 	ei := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/incidents?line=BAD", nil, errSrv.hIncidents)
 	if ei.status != 400 || ei.h.Get("Cache-Control") != "" {
