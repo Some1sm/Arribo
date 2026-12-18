@@ -1,4 +1,9 @@
 /* Stop Inspection Modal */
+.stop-modal {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 .stop-modal-nav-bar {
   display: flex;
   align-items: center;
@@ -7,12 +12,19 @@
   margin-bottom: 1rem;
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.modal-hub-connections,
+.modal-actions-footer-bar {
+  flex-shrink: 0;
 }
 
 .stop-modal-nav-right {
   display: flex;
   align-items: center;
   gap: 0.65rem;
+  min-width: 0;
 }
 
 .stop-modal-close-btn {
@@ -37,6 +49,10 @@
   gap: 0.35rem;
   cursor: pointer;
   transition: all var(--transition-fast);
+}
+
+.btn-stop-nav svg {
+  flex-shrink: 0;
 }
 
 .btn-stop-nav:hover:not(:disabled) {
