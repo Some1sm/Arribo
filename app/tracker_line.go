@@ -681,7 +681,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		}
 		isTerminal := (!hasSpeed || speedCmp <= 3) &&
 			((seg.Num("totalProgress") > 92 && seg.Num("distanceToNextMeters") <= 50) || seg.Num("totalProgress") < 8)
-		busAgeSec := math.Max(0, (now-jsNumber(or(b.Get("timestamp"), or(b.Get("lastSeen"), now))))/1000)
+		busAgeSec := math.Max(0, (now-jsNumber(or(fixAt, or(b.Get("lastSeen"), now))))/1000)
 		isStaleFix := busAgeSec > 45
 		isEst := truthy(b.Get("isEstimated")) || isStaleFix
 		hasDelay := isFinite(jsNumber(b.Get("delayMins")))
@@ -771,6 +771,14 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 				fresh = O("source", "position", "fetchedAt", now, "observedAt", nil)
 			} else {
 				fresh = Undefined
+			}
+		} else if isStaleFix {
+			if fo, ok := fresh.(*Obj); ok {
+				cloned := fo.Clone()
+				cloned.Set("source", "position")
+				fresh = cloned
+			} else {
+				fresh = O("source", "position", "fetchedAt", now, "observedAt", fixAtOf(b, false))
 			}
 		}
 		var tss any

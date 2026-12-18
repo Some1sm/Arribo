@@ -738,3 +738,120 @@ func TestSynthesizeMissingScheduledBusesHistoryAndClashes(t *testing.T) {
 		}
 	})
 }
+
+func TestProcessBusesWithDeadReckoningObservationTimeStaleness(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	now := float64(baseMs)
+	w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:10"}, []string{"12:10"}, 40*60, 40*60, 0.01)
+	tr := w.tracker
+	route0 := routes[0]
+	stops0 := objList(route0.Get("stops"))
+
+	t.Run("60s old freshness.observedAt with fresh fetch timestamp is stale and clones freshness", func(t *testing.T) {
+		tr.vehicleHistory.Clear()
+		origFresh := O("source", "live", "fetchedAt", now, "observedAt", now-60000)
+		siriBus := O(
+			"vehicleId", "2681",
+			"lineId", "1",
+			"direction", "0",
+			"lat", 41.5400,
+			"lon", 2.4650,
+			"bearing", 90.0,
+			"speedKmh", 22.0,
+			"hasSpeed", true,
+			"delayMins", 2.0,
+			"hasDelay", true,
+			"isEstimated", false,
+			"freshness", origFresh,
+			"timestamp", now,
+		)
+
+		out := tr.processBusesWithDeadReckoning([]any{siriBus}, route0, stops0, "0", []any{siriBus}, now, routes)
+		if len(out) != 1 {
+			t.Fatalf("got %d buses, want 1", len(out))
+		}
+		got := out[0]
+		if !truthy(got.Get("isEstimated")) {
+			t.Fatalf("isEstimated = %v, want true", got.Get("isEstimated"))
+		}
+		if truthy(got.Get("isRealTime")) {
+			t.Fatalf("isRealTime = %v, want false", got.Get("isRealTime"))
+		}
+		if got.Str("statusText") != "⚡ Estimació (60s sense GPS)" {
+			t.Fatalf("statusText = %q, want %q", got.Str("statusText"), "⚡ Estimació (60s sense GPS)")
+		}
+		gotFresh := got.ObjAt("freshness")
+		if gotFresh == nil {
+			t.Fatalf("expected non-nil freshness")
+		}
+		if gotFresh.Str("source") != "position" {
+			t.Fatalf("freshness.source = %q, want \"position\"", gotFresh.Str("source"))
+		}
+		if gotFresh.Num("observedAt") != now-60000 {
+			t.Fatalf("freshness.observedAt = %v, want %v", gotFresh.Get("observedAt"), now-60000)
+		}
+		if gotFresh == origFresh || origFresh.Str("source") != "live" {
+			t.Fatalf("cached SIRI freshness object was mutated: samePtr=%v origSource=%q", gotFresh == origFresh, origFresh.Str("source"))
+		}
+	})
+
+	t.Run("missing observedAt falls back to fetch timestamp", func(t *testing.T) {
+		tr.vehicleHistory.Clear()
+		freshNoObs := O(
+			"vehicleId", "2682",
+			"lineId", "1",
+			"direction", "0",
+			"lat", 41.5400,
+			"lon", 2.4650,
+			"bearing", 90.0,
+			"speedKmh", 22.0,
+			"hasSpeed", true,
+			"delayMins", 0.0,
+			"hasDelay", true,
+			"isEstimated", false,
+			"freshness", O("source", "live", "fetchedAt", now, "observedAt", nil),
+			"timestamp", now-5000,
+		)
+		outFresh := tr.processBusesWithDeadReckoning([]any{freshNoObs}, route0, stops0, "0", []any{freshNoObs}, now, routes)
+		if len(outFresh) != 1 {
+			t.Fatalf("got %d buses, want 1", len(outFresh))
+		}
+		if truthy(outFresh[0].Get("isEstimated")) || !truthy(outFresh[0].Get("isRealTime")) {
+			t.Fatalf("fresh fallback expected isEstimated=false isRealTime=true, got est=%v rt=%v", outFresh[0].Get("isEstimated"), outFresh[0].Get("isRealTime"))
+		}
+		if outFresh[0].Str("statusText") != "🟢 Senyal GPS Actiu" {
+			t.Fatalf("statusText = %q, want %q", outFresh[0].Str("statusText"), "🟢 Senyal GPS Actiu")
+		}
+
+		tr.vehicleHistory.Clear()
+		origStaleFresh := O("source", "live", "fetchedAt", now-60000, "observedAt", nil)
+		staleNoObs := O(
+			"vehicleId", "2683",
+			"lineId", "1",
+			"direction", "0",
+			"lat", 41.5400,
+			"lon", 2.4650,
+			"bearing", 90.0,
+			"speedKmh", 22.0,
+			"hasSpeed", true,
+			"delayMins", 0.0,
+			"hasDelay", true,
+			"isEstimated", false,
+			"freshness", origStaleFresh,
+			"timestamp", now-60000,
+		)
+		outStale := tr.processBusesWithDeadReckoning([]any{staleNoObs}, route0, stops0, "0", []any{staleNoObs}, now, routes)
+		if len(outStale) != 1 {
+			t.Fatalf("got %d buses, want 1", len(outStale))
+		}
+		if !truthy(outStale[0].Get("isEstimated")) || truthy(outStale[0].Get("isRealTime")) {
+			t.Fatalf("stale fallback expected isEstimated=true isRealTime=false, got est=%v rt=%v", outStale[0].Get("isEstimated"), outStale[0].Get("isRealTime"))
+		}
+		if outStale[0].Str("statusText") != "⚡ Estimació (60s sense GPS)" {
+			t.Fatalf("statusText = %q, want %q", outStale[0].Str("statusText"), "⚡ Estimació (60s sense GPS)")
+		}
+		if outStale[0].ObjAt("freshness").Str("source") != "position" || origStaleFresh.Str("source") != "live" {
+			t.Fatalf("expected cloned position freshness without mutating cached object")
+		}
+	})
+}

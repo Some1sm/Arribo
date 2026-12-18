@@ -187,7 +187,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				}
 				effLat := any(latOf(veh))
 				effLon := any(lonOf(veh))
-				elapsed := math.Max(0, (now-jsNumber(or(veh.Get("timestamp"), or(veh.Get("lastSeen"), now))))/1000)
+				elapsed := math.Max(0, (now-jsNumber(or(fixAtOf(veh, true), or(veh.Get("lastSeen"), now))))/1000)
 				var snapped SnapResult
 				hasSnap := false
 				if elapsed > 15 && elapsed <= 600 {
