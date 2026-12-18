@@ -32,6 +32,7 @@ import (
 var (
 	railPlatformQueryCount atomic.Int64
 	railLegsSQLQueryCount  atomic.Int64
+	railPlanNow            = func() int64 { return nowMs() / 1000 } // clock hook for deterministic tests
 )
 
 const (
@@ -39,6 +40,7 @@ const (
 	railPlanArriveWindow    = 8 * 3600  // seconds after the departure instant
 	railPlanExtLeaveWindow  = 12 * 3600 // fallback overnight/morning window when no trips found
 	railPlanExtArriveWindow = 16 * 3600
+	railPlanLiveWindow      = railDepWindowSec // max seconds ahead of now for live cancellations/delays
 	railBridgeMaxStopsPerOp = 12
 	railChangeSec           = 180    // minimum change between trains
 	railChangeWalkMaxM      = 400    // a change may walk to another station this far
@@ -1135,8 +1137,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		speed = 80
 	}
 	maxWalk := orF(jsNumber(args.Get("maxWalkingDistance")), 2000)
+	now := railPlanNow()
 	depNum := jsNumber(args.Get("departUnix"))
-	depart := time.Now().Unix()
+	depart := now
 	if isFinite(depNum) && depNum > 0 {
 		depart = int64(depNum)
 	}
@@ -1381,8 +1384,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		first = applyLiveRailDelays(first)
-		second = applyLiveRailDelays(second)
+		first = applyLiveRailDelays(first, now)
+		second = applyLiveRailDelays(second, now)
 		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed)
 		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
@@ -1465,7 +1468,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						runMid()
 					}
 					if midErr == nil && len(middle) > 0 {
-						middle = applyLiveRailDelays(middle)
+						middle = applyLiveRailDelays(middle, now)
 						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed)
 					}
 				}
@@ -1485,7 +1488,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	}
 	list := make([]any, 0, len(itins))
 	for _, it := range itins {
-		list = append(list, railItinJSON(it, depart, speed))
+		list = append(list, railItinJSON(it, depart, now, speed))
 	}
 	return O("itineraries", list, "originFound", true, "destFound", true), nil
 }
@@ -1585,9 +1588,10 @@ expLoop:
 }
 
 // applyLiveRailDelays drops the legs of trips the operator has cancelled
-// and shifts those of trips it reports a train for by that trip's delay
-// (when plausible); others stay timetable.
-func applyLiveRailDelays(legs []railLeg) []railLeg {
+// and shifts those of trips it reports a vehicle for by that trip's delay
+// (when plausible), gated per leg to scheduled departures within
+// [now - railMaxDelaySec, now + railPlanLiveWindow]; others stay timetable.
+func applyLiveRailDelays(legs []railLeg, now int64) []railLeg {
 	pp := rtLivePollers.Load()
 	if pp == nil {
 		return legs
@@ -1598,12 +1602,25 @@ func applyLiveRailDelays(legs []railLeg) []railLeg {
 		if s := p.snap.Load(); s != nil {
 			snaps[p.src.AgencyID] = s
 			for i := range s.Vehicles {
-				running[p.src.AgencyID+"\x00"+s.Vehicles[i].TripID] = true
+				if id := s.Vehicles[i].TripID; id != "" {
+					running[p.src.AgencyID+"\x00"+id] = true
+				}
+			}
+			for id := range s.TripVehicles {
+				if id != "" {
+					running[p.src.AgencyID+"\x00"+id] = true
+				}
 			}
 		}
 	}
+	liveMin := now - railMaxDelaySec
+	liveMax := now + railPlanLiveWindow
 	kept := legs[:0]
 	for _, l := range legs {
+		if l.Board < liveMin || l.Board > liveMax {
+			kept = append(kept, l)
+			continue
+		}
 		s := snaps[l.Agency]
 		if s != nil && s.Canceled[l.Trip] {
 			continue
@@ -1621,7 +1638,7 @@ func applyLiveRailDelays(legs []railLeg) []railLeg {
 // railItinJSON writes an itinerary in the planner's response format
 // (OPERATIONS.md, "Planner contract"): legs with boardAt / alightAt, walks
 // marked approximate (straight lines with a detour factor), timingSource.
-func railItinJSON(it railItin, depart int64, speed float64) *Obj {
+func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 	if speed <= 0 {
 		speed = 80
 	}
@@ -1743,6 +1760,7 @@ func railItinJSON(it railItin, depart int64, speed float64) *Obj {
 	if toWalkLat == 0 && toWalkLon == 0 {
 		toWalkLat, toWalkLon = it.To.Lat, it.To.Lon
 	}
+	inLiveWindow := math.Abs(float64(depart-now)) < 1200
 	out := O(
 		"type", kind, "mode", "rail", "transfersCount", transfers,
 		"stopsCount", float64(stops), "stopCount", float64(stops),
@@ -1760,7 +1778,7 @@ func railItinJSON(it railItin, depart int64, speed float64) *Obj {
 		"waitMinutes", mins(total-ride-int64(it.WalkSecs)),
 		"departureTime", clock(first.boardAt()),
 		"nextDepartureMinutes", mins(first.boardAt()-depart), "nextDepartureMins", mins(first.boardAt()-depart),
-		"isRealTime", live, "isFutureSchedule", false, "timingSource", timingSource,
+		"isRealTime", live, "isFutureSchedule", !inLiveWindow, "timingSource", timingSource,
 	)
 	if len(transferWalks) > 0 {
 		out.Set("transferWalks", transferWalks)
