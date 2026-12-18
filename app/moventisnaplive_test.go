@@ -443,21 +443,29 @@ func TestMovNapAllVehicles(t *testing.T) {
 		t.Fatalf("empty snapshot: got %v, want nil", got)
 	}
 
-	// Stale snapshot (> 20 minutes) returns nil.
-	vGirona := O("id", "sarfa_1", "lat", 41.979, "lon", 2.817)
-	vSabadell := O("id", "valles_1", "lat", 41.546, "lon", 2.108)
+	// Stale snapshot (> agency obsMaxAge) returns nil.
+	vGirona := O("id", "sarfa_1", "lat", 41.979, "lon", 2.817, "nextStopEtaSec", 900.0, "predictionAgeSec", 0.0)
+	vSabadell := O("id", "valles_1", "lat", 41.546, "lon", 2.108, "nextStopEtaSec", 900.0, "predictionAgeSec", 0.0)
+	staleAt := now.Add(-21 * time.Minute)
 	movNapFleetLive.Store(&movNapFleetSnap{
-		at:       now.Add(-21 * time.Minute),
-		vehicles: []*Obj{vGirona, vSabadell},
+		at: staleAt,
+		vehicles: []estimatedBusRecord{
+			newEstimatedBusRecord(vGirona, staleAt, 900, true, movNapLiveCfgs[movSarfaAgencyID].obsMaxAge),
+			newEstimatedBusRecord(vSabadell, staleAt, 900, true, movNapLiveCfgs[movVallesAgencyID].obsMaxAge),
+		},
 	})
 	if got := movNapAllVehicles(now, nil); got != nil {
 		t.Fatalf("stale snapshot: got %v, want nil", got)
 	}
 
 	// Fresh snapshot without bbox returns all vehicles.
+	freshAt := now.Add(-5 * time.Minute)
 	movNapFleetLive.Store(&movNapFleetSnap{
-		at:       now.Add(-5 * time.Minute),
-		vehicles: []*Obj{vGirona, vSabadell},
+		at: freshAt,
+		vehicles: []estimatedBusRecord{
+			newEstimatedBusRecord(vGirona, freshAt, 900, true, movNapLiveCfgs[movSarfaAgencyID].obsMaxAge),
+			newEstimatedBusRecord(vSabadell, freshAt, 900, true, movNapLiveCfgs[movVallesAgencyID].obsMaxAge),
+		},
 	})
 	all := movNapAllVehicles(now, nil)
 	if len(all) != 2 {
@@ -1381,5 +1389,133 @@ func TestMovSarbusHubSelectionExcludesTADAndValldoreix(t *testing.T) {
 		if h.stopID == "EX_HUB_HIGH_DEGREE" || strings.HasPrefix(h.stopID, "EX_") {
 			t.Fatalf("expected TAD and Valldoreix routes to be excluded from hub selection, got %+v", h)
 		}
+	}
+}
+
+func TestMovNapPerAgencyObsMaxAgeAndReadTimeAging(t *testing.T) {
+	prev := movNapFleetLive.Swap(nil)
+	t.Cleanup(func() { movNapFleetLive.Store(prev) })
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	mkVeh := func(id, agencyID string, lat, lon, etaSec float64) estimatedBusRecord {
+		o := O(
+			"id", id,
+			"agencyId", agencyID,
+			"lat", lat, "lon", lon,
+			"isEstimated", true, "isRealTime", false,
+			"nextStopEtaSec", etaSec,
+			"predictionAgeSec", 0.0,
+		)
+		return newEstimatedBusRecord(o, t0, etaSec, true, movNapLiveCfgs[agencyID].obsMaxAge)
+	}
+	snap := &movNapFleetSnap{
+		at: t0,
+		vehicles: []estimatedBusRecord{
+			mkVeh("costa_short", movCostaAgencyID, 41.67, 2.79, 120),   // 14m maxAge, 120s ETA -> drops past +150s
+			mkVeh("costa_long", movCostaAgencyID, 41.68, 2.80, 1500),   // 14m maxAge -> drops past +14m
+			mkVeh("valles_long", movVallesAgencyID, 41.55, 2.11, 1500), // 16m maxAge -> drops past +16m
+			mkVeh("sarfa_long", movSarfaAgencyID, 41.98, 2.82, 1500),   // 18m maxAge -> drops past +18m
+		},
+	}
+	movNapFleetLive.Store(snap)
+
+	// Concurrent readers under -race must never mutate shared base objects.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(offset int) {
+			defer wg.Done()
+			ts := t0.Add(time.Duration(offset*60) * time.Second)
+			_ = movNapAllVehicles(ts, nil)
+			_ = movNapVehicleCounts(ts, nil)
+		}(i)
+	}
+	wg.Wait()
+	if snap.vehicles[0].base.Num("predictionAgeSec") != 0 || snap.vehicles[1].base.Num("nextStopEtaSec") != 1500 {
+		t.Fatal("shared movNapFleetSnap base *Obj was mutated by concurrent readers")
+	}
+
+	checks := []struct {
+		offset   time.Duration
+		wantIDs  []string
+		wantAge  float64
+		wantEta0 float64
+	}{
+		{2 * time.Minute, []string{"costa_short", "costa_long", "valles_long", "sarfa_long"}, 120, 0},
+		{3 * time.Minute, []string{"costa_long", "valles_long", "sarfa_long"}, 180, 1320},
+		{15 * time.Minute, []string{"valles_long", "sarfa_long"}, 900, 600},
+		{17 * time.Minute, []string{"sarfa_long"}, 1020, 480},
+		{19 * time.Minute, nil, 0, 0},
+	}
+	for _, tc := range checks {
+		ts := t0.Add(tc.offset)
+		got := movNapAllVehicles(ts, nil)
+		if len(got) != len(tc.wantIDs) {
+			t.Fatalf("at +%v: got %d vehicles, want %d (%v)", tc.offset, len(got), len(tc.wantIDs), tc.wantIDs)
+		}
+		for i, wantID := range tc.wantIDs {
+			o := got[i].(*Obj)
+			if o.Str("id") != wantID {
+				t.Errorf("at +%v idx %d: id=%q want %q", tc.offset, i, o.Str("id"), wantID)
+			}
+			if o.Num("predictionAgeSec") != tc.wantAge {
+				t.Errorf("at +%v %s: predictionAgeSec=%v want %v", tc.offset, wantID, o.Num("predictionAgeSec"), tc.wantAge)
+			}
+		}
+		if len(got) > 0 && got[0].(*Obj).Num("nextStopEtaSec") != tc.wantEta0 {
+			t.Errorf("at +%v first nextStopEtaSec=%v want %v", tc.offset, got[0].(*Obj).Num("nextStopEtaSec"), tc.wantEta0)
+		}
+		if c := movNapVehicleCounts(ts, nil); c != legacyCountSlice(got) {
+			t.Fatalf("at +%v: movNapVehicleCounts=%+v want %+v", tc.offset, c, legacyCountSlice(got))
+		}
+	}
+}
+
+func TestMovNapLiveDeparturesMonotonicCountdown(t *testing.T) {
+	resetMovNapStopCache(t)
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+
+	prevCat, hadCat := rtCatalog.Load(movSarfaAgencyID)
+	t.Cleanup(func() {
+		if hadCat {
+			rtCatalog.Store(movSarfaAgencyID, prevCat)
+		} else {
+			rtCatalog.Delete(movSarfaAgencyID)
+		}
+	})
+	rtCatalog.Store(movSarfaAgencyID, &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Lines:    []rtRoute{{Code: "1", RouteIDs: []string{"73"}}},
+		Profiles: map[string]*rtLineProfile{"1": {Code: "1"}},
+	})
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	stop := rtLineStop{ID: "10545", Name: "Girona Estació", Lat: 41.979, Lon: 2.817}
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries["10545"] = movNapStopCacheEntry{
+		at: t0,
+		arrivals: []movNapArrival{
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 15, RealTime: true},  // elapsed past -30s at +50s
+			{MovLineID: 73, Headsign: "Palafrugell", EtaSec: 360, RealTime: true}, // 6 min at t0 -> 5 min at +50s
+		},
+	}
+	movNapStopCache.mu.Unlock()
+
+	ctx := context.Background()
+	res0 := movNapLiveDepartures(ctx, movSarfaAgencyID, stop, "1", "0", t0)
+	res50 := movNapLiveDepartures(ctx, movSarfaAgencyID, stop, "1", "0", t0.Add(50*time.Second))
+	if res0 == nil || res50 == nil {
+		t.Fatalf("expected non-nil MovNap departures: res0=%v res50=%v", res0, res50)
+	}
+	d0 := res0.Arr("departures")
+	d50 := res50.Arr("departures")
+	if len(d0) != 2 || len(d50) != 1 {
+		t.Fatalf("expected 2 departures at t0 and 1 at +50s, got %d and %d", len(d0), len(d50))
+	}
+	if d0[1].(*Obj).Str("expectedIso") != d50[0].(*Obj).Str("expectedIso") {
+		t.Errorf("expectedIso drifted: t0=%q t50=%q", d0[1].(*Obj).Str("expectedIso"), d50[0].(*Obj).Str("expectedIso"))
+	}
+	if d0[1].(*Obj).Num("minutesAway") != 6 || d50[0].(*Obj).Num("minutesAway") != 5 {
+		t.Errorf("minutesAway = (%v -> %v), want (6 -> 5)", d0[1].(*Obj).Num("minutesAway"), d50[0].(*Obj).Num("minutesAway"))
 	}
 }

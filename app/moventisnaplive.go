@@ -453,14 +453,21 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if !ok || movID <= 0 {
 		return nil
 	}
-	arrs, _, ok := fetchMovNapStopTimes(ctx, stop.ID, movID, true, now)
+	arrs, fetchedAt, ok := fetchMovNapStopTimes(ctx, stop.ID, movID, true, now)
 	if !ok || len(arrs) == 0 {
 		return nil
+	}
+	if fetchedAt.IsZero() {
+		fetchedAt = now
 	}
 	var matching []movNapArrival
 	hasLive := false
 	for _, a := range arrs {
 		if a.MovLineID != movID {
+			continue
+		}
+		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
+		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
 			continue
 		}
 		matching = append(matching, a)
@@ -488,9 +495,13 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	}
 	deps := make([]any, 0, len(matching))
 	for _, a := range matching {
-		exp := now.Add(time.Duration(a.EtaSec) * time.Second)
+		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
+		remSec := exp.Sub(now).Seconds()
+		if remSec < 0 {
+			remSec = 0
+		}
 		hhmm := exp.In(madrid).Format("15:04")
-		minsAway := math.Floor(a.EtaSec / 60.0)
+		minsAway := math.Floor(remSec / 60.0)
 		var schedTime any = hhmm
 		var aimedIso any = isoString(exp.UnixMilli())
 		var delayMins any
@@ -566,8 +577,8 @@ type movNapHubObs struct {
 
 type movNapFleetSnap struct {
 	at       time.Time
-	byAgency map[string][]*Obj
-	vehicles []*Obj
+	byAgency map[string][]estimatedBusRecord
+	vehicles []estimatedBusRecord
 }
 
 var (
@@ -578,9 +589,10 @@ var (
 	}{byStp: map[string]movNapHubObs{}}
 )
 
-// movNapEstimateLineBuses back-projects live ("real":"S") Moventis stop ETAs
-// onto each direction's GTFS stops and deduplicates nearby estimates.
-func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *rtLineProfile, direction string, obs map[string]movNapHubObs, now time.Time) []*Obj {
+// movNapEstimateLineBusRecords back-projects live ("real":"S") Moventis stop
+// ETAs onto each direction's GTFS stops and returns read-time ageable records
+// tagged with each agency's obsMaxAge.
+func movNapEstimateLineBusRecords(cfg movNapLiveCfg, route rtRoute, movID int, prof *rtLineProfile, direction string, obs map[string]movNapHubObs, now time.Time) []estimatedBusRecord {
 	if prof == nil || len(prof.Directions) == 0 || len(obs) == 0 || movID <= 0 {
 		return nil
 	}
@@ -595,13 +607,15 @@ func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *
 	}
 
 	type cand struct {
-		dir     *rtLineDirection
-		stopIdx int
-		etaSec  float64
-		ageSec  float64
-		busKm   float64
+		dir        *rtLineDirection
+		stopIdx    int
+		obsAt      time.Time
+		baseEtaSec float64
+		etaSec     float64
+		ageSec     float64
+		busKm      float64
 	}
-	var out []*Obj
+	var out []estimatedBusRecord
 	for di := range prof.Directions {
 		d := &prof.Directions[di]
 		dirStr := strconv.Itoa(d.DirectionID)
@@ -627,7 +641,7 @@ func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *
 					continue
 				}
 				remSec := a.EtaSec - ageSec
-				if remSec < -30 || remSec > cfg.maxEtaSec {
+				if remSec < estimatedBusElapsedGraceSec || remSec > cfg.maxEtaSec {
 					continue
 				}
 				if remSec < 0 {
@@ -638,7 +652,15 @@ func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *
 				if busKm < 0 {
 					busKm = 0
 				}
-				cands = append(cands, cand{dir: d, stopIdx: si, etaSec: remSec, ageSec: ageSec, busKm: busKm})
+				cands = append(cands, cand{
+					dir:        d,
+					stopIdx:    si,
+					obsAt:      o.at,
+					baseEtaSec: a.EtaSec,
+					etaSec:     remSec,
+					ageSec:     ageSec,
+					busKm:      busKm,
+				})
 			}
 		}
 		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
@@ -666,7 +688,7 @@ func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *
 			}
 			nextStop := d.Stops[nextIdx]
 			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			out = append(out, O(
+			obj := O(
 				"id", cfg.idPrefix+route.Code+"_"+vid,
 				"agencyId", cfg.agencyID,
 				"agency", cfg.agencyName,
@@ -701,7 +723,24 @@ func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *
 				"delayMins", nil,
 				"stale", false,
 				"attribution", cfg.attribution,
-			))
+			)
+			out = append(out, newEstimatedBusRecord(obj, c.obsAt, c.baseEtaSec, true, cfg.obsMaxAge))
+		}
+	}
+	return out
+}
+
+// movNapEstimateLineBuses back-projects live ("real":"S") Moventis stop ETAs
+// onto each direction's GTFS stops and deduplicates nearby estimates.
+func movNapEstimateLineBuses(cfg movNapLiveCfg, route rtRoute, movID int, prof *rtLineProfile, direction string, obs map[string]movNapHubObs, now time.Time) []*Obj {
+	records := movNapEstimateLineBusRecords(cfg, route, movID, prof, direction, obs, now)
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]*Obj, 0, len(records))
+	for i := range records {
+		if o := records[i].toJSON(now); o != nil {
+			out = append(out, o)
 		}
 	}
 	return out
@@ -966,8 +1005,8 @@ func startMovNapLivePoller() (stop func()) {
 						if vallesOn {
 							fleetAgencies = append(fleetAgencies, movVallesAgencyID)
 						}
-						byAgency := map[string][]*Obj{}
-						var all []*Obj
+						byAgency := map[string][]estimatedBusRecord{}
+						var all []estimatedBusRecord
 						for _, agID := range fleetAgencies {
 							v, ok := rtCatalog.Load(agID)
 							if !ok {
@@ -982,7 +1021,7 @@ func startMovNapLivePoller() (stop func()) {
 							}
 							cfg := movNapLiveCfgs[agID]
 							_, byCode := movNapLineMaps(op)
-							var agVeh []*Obj
+							var agVeh []estimatedBusRecord
 							for _, r := range op.Lines {
 								if prec.isSuppressed(agID, r.Code) {
 									continue
@@ -998,7 +1037,7 @@ func startMovNapLivePoller() (stop func()) {
 								if agID == movSarbusAgencyID && isMovSarbusNonLiveRoute(r.Code, prof) {
 									continue
 								}
-								agVeh = append(agVeh, movNapEstimateLineBuses(cfg, r, movID, prof, "both", obsCopy, now)...)
+								agVeh = append(agVeh, movNapEstimateLineBusRecords(cfg, r, movID, prof, "both", obsCopy, now)...)
 							}
 							byAgency[agID] = agVeh
 							all = append(all, agVeh...)
@@ -1064,55 +1103,38 @@ func movNapVehicleSuppressed(o *Obj, prec *busCatalogPrecedence, ambEntry *ambCa
 // vehicles for /api/moventis?bbox=... on the homepage network map.
 func movNapAllVehicles(now time.Time, box *trainBox) []any {
 	snap := movNapFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > 20*time.Minute {
+	if snap == nil || len(snap.vehicles) == 0 {
 		return nil
 	}
 	prec := cachedBusCatalogPrecedence()
 	ambEntry := ambFreshCatalogEntry(now)
-	out := make([]any, 0, len(snap.vehicles))
-	for _, o := range snap.vehicles {
-		if movNapVehicleSuppressed(o, prec, ambEntry, now) {
+	active := make([]estimatedBusRecord, 0, len(snap.vehicles))
+	for _, rec := range snap.vehicles {
+		if movNapVehicleSuppressed(rec.base, prec, ambEntry, now) {
 			continue
 		}
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		out = append(out, o)
+		active = append(active, rec)
 	}
-	return out
+	return materializeEstimatedBusRecords(active, now, box)
 }
 
 // movNapVehicleCounts counts active Moventis Sarfa/Costa/TCC/Sarbus vehicles
 // directly from the atomic snapshot without allocating an intermediate []any slice.
 func movNapVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 	snap := movNapFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > 20*time.Minute {
+	if snap == nil || len(snap.vehicles) == 0 {
 		return feedVehicleCounts{}
 	}
 	prec := cachedBusCatalogPrecedence()
 	ambEntry := ambFreshCatalogEntry(now)
-	var c feedVehicleCounts
-	for _, o := range snap.vehicles {
-		if movNapVehicleSuppressed(o, prec, ambEntry, now) {
+	active := make([]estimatedBusRecord, 0, len(snap.vehicles))
+	for _, rec := range snap.vehicles {
+		if movNapVehicleSuppressed(rec.base, prec, ambEntry, now) {
 			continue
 		}
-		if o == nil {
-			if box == nil {
-				c.Total++
-			}
-			continue
-		}
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		c.Total++
-		if truthy(o.Get("isRealTime")) && !truthy(o.Get("isEstimated")) {
-			c.LiveGps++
-		} else {
-			c.Estimated++
-		}
+		active = append(active, rec)
 	}
-	return c
+	return countEstimatedBusRecords(active, now, box)
 }
 
 // movNapBusLineBuses returns estimated bus positions for a single opened

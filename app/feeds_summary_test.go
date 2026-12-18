@@ -229,24 +229,40 @@ func setupFeedSummaryTestEnv(t testing.TB, now time.Time, scale int) (*Server, *
 	sagalesLive.Store(sagP)
 
 	// 5. Regional snapshot fleets: Girona (30*scale), Lleida (30*scale), MovNap (40*scale), Reus (20*scale)
-	mkSnapVehs := func(prefix string, n int, baseLat, baseLon float64) []*Obj {
-		out := make([]*Obj, 0, n)
+	mkSnapVehs := func(prefix string, n int, baseLat, baseLon float64, obsAt time.Time, maxAge time.Duration) []estimatedBusRecord {
+		out := make([]estimatedBusRecord, 0, n)
 		for i := 0; i < n; i++ {
 			isRT := i%3 == 0
-			out = append(out, O(
+			etaSec := float64(60 + (i%12)*60)
+			o := O(
 				"id", fmt.Sprintf("%s-%d", prefix, i),
 				"lat", baseLat+float64(i%20)*0.002,
 				"lon", baseLon+float64(i%20)*0.002,
 				"isRealTime", isRT,
 				"isEstimated", !isRT,
-			))
+				"nextStopEtaSec", etaSec,
+				"predictionAgeSec", 0.0,
+			)
+			recMaxAge := maxAge
+			if prefix == "NAP" {
+				switch i % 3 {
+				case 0:
+					recMaxAge = movNapLiveCfgs[movCostaAgencyID].obsMaxAge
+				case 1:
+					recMaxAge = movNapLiveCfgs[movVallesAgencyID].obsMaxAge
+				default:
+					recMaxAge = movNapLiveCfgs[movSarfaAgencyID].obsMaxAge
+				}
+			}
+			out = append(out, newEstimatedBusRecord(o, obsAt, etaSec, true, recMaxAge))
 		}
 		return out
 	}
-	gironaFleetLive.Store(&gironaFleetSnap{at: now.Add(-30 * time.Second), vehicles: mkSnapVehs("GIR", 30*scale, 41.98, 2.82)})
-	lleidaFleetLive.Store(&lleidaFleetSnap{at: now.Add(-30 * time.Second), vehicles: mkSnapVehs("LLE", 30*scale, 41.61, 0.62)})
-	movNapFleetLive.Store(&movNapFleetSnap{at: now.Add(-30 * time.Second), vehicles: mkSnapVehs("NAP", 40*scale, 41.80, 2.60)})
-	reusFleetLive.Store(&reusFleetSnap{at: now.Add(-30 * time.Second), vehicles: mkSnapVehs("REU", 20*scale, 41.15, 1.10)})
+	snapAt := now.Add(-30 * time.Second)
+	gironaFleetLive.Store(&gironaFleetSnap{at: snapAt, vehicles: mkSnapVehs("GIR", 30*scale, 41.98, 2.82, snapAt, gironaLineMaxAge)})
+	lleidaFleetLive.Store(&lleidaFleetSnap{at: snapAt, vehicles: mkSnapVehs("LLE", 30*scale, 41.61, 0.62, snapAt, lleidaObsMaxAge)})
+	movNapFleetLive.Store(&movNapFleetSnap{at: snapAt, vehicles: mkSnapVehs("NAP", 40*scale, 41.80, 2.60, snapAt, movNapLiveCfgs[movSarfaAgencyID].obsMaxAge)})
+	reusFleetLive.Store(&reusFleetSnap{at: snapAt, vehicles: mkSnapVehs("REU", 20*scale, 41.15, 1.10, snapAt, reusLineMaxAge)})
 
 	// Warm AMB catalog precomputed cache so both full and summary paths measure steady-state request cost
 	ambPrecomputedVehicles(ambP.snap.Load())
@@ -319,7 +335,11 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 	}
 	times := []time.Time{
 		now,
+		now.Add(2 * time.Minute),
 		now.Add(ambVehMaxAge + time.Minute),
+		now.Add(5 * time.Minute),
+		now.Add(15 * time.Minute),
+		now.Add(17 * time.Minute),
 		now.Add(25 * time.Minute),
 		now.Add(2 * time.Hour),
 	}

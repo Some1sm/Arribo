@@ -502,13 +502,17 @@ func TestGironaAllVehicles(t *testing.T) {
 	if got := gironaAllVehicles(now, nil); got != nil {
 		t.Fatalf("expected nil when gironaFleetLive is nil, got %v", got)
 	}
-	v1 := O("id", "GIR_1", "lat", 41.980, "lon", 2.820)
-	v2 := O("id", "GIR_2", "lat", 42.100, "lon", 2.950)
-	gironaFleetLive.Store(&gironaFleetSnap{at: now.Add(-gironaLineMaxAge - time.Minute), vehicles: []*Obj{v1}})
+	v1 := O("id", "GIR_1", "lat", 41.980, "lon", 2.820, "nextStopEtaSec", 300.0, "predictionAgeSec", 0.0)
+	v2 := O("id", "GIR_2", "lat", 42.100, "lon", 2.950, "nextStopEtaSec", 300.0, "predictionAgeSec", 0.0)
+	staleAt := now.Add(-gironaLineMaxAge - time.Minute)
+	gironaFleetLive.Store(&gironaFleetSnap{at: staleAt, vehicles: []estimatedBusRecord{newEstimatedBusRecord(v1, staleAt, 300, true, gironaLineMaxAge)}})
 	if got := gironaAllVehicles(now, nil); got != nil {
 		t.Fatalf("expected nil for stale snapshot, got %v", got)
 	}
-	gironaFleetLive.Store(&gironaFleetSnap{at: now, vehicles: []*Obj{v1, v2}})
+	gironaFleetLive.Store(&gironaFleetSnap{at: now, vehicles: []estimatedBusRecord{
+		newEstimatedBusRecord(v1, now, 300, true, gironaLineMaxAge),
+		newEstimatedBusRecord(v2, now, 300, true, gironaLineMaxAge),
+	}})
 	if got := gironaAllVehicles(now, nil); len(got) != 2 {
 		t.Fatalf("expected 2 vehicles without bbox, got %d", len(got))
 	}
@@ -704,5 +708,160 @@ func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 		tornada.Str("delayStatus") != "on_time" || tornada.Str("delayBadgeText") != "A l'hora" ||
 		tornada.Str("delaySource") != "timetable" {
 		t.Errorf("dir='' tornada dep = %s", toJSON(tornada))
+	}
+}
+
+func TestGironaReadTimeAgingAndExpiration(t *testing.T) {
+	resetGironaCachesForTest()
+	t.Setenv("ARRIBO_GIRONA", "1")
+	prev := gironaFleetLive.Swap(nil)
+	t.Cleanup(func() {
+		gironaFleetLive.Store(prev)
+		resetGironaCachesForTest()
+	})
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	route := rtRoute{Code: "L1", Name: "Montjuïc - Avellaneda", Color: "#E2001A", TextColor: "#FFFFFF"}
+	prof := &rtLineProfile{
+		Code: "L1",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "Avellaneda",
+			Stops: []rtLineStop{
+				{ID: "10", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
+				{ID: "11", Name: "Plaça Independència", Lat: 41.984, Lon: 2.824},
+				{ID: "12", Name: "Estació", Lat: 41.979, Lon: 2.817},
+				{ID: "13", Name: "Avellaneda", Lat: 41.972, Lon: 2.808},
+			},
+		}},
+	}
+	samples := map[string][]gironaArrival{
+		"0\x0011": {{MinutesAway: 1, RealTime: true, Direction: "0", FetchedAt: t0}}, // 60s ETA -> expires past +90s
+		"0\x0013": {{MinutesAway: 5, RealTime: true, Direction: "0", FetchedAt: t0}}, // 300s ETA -> expires past 4m maxAge
+	}
+	recs := gironaEstimateLineBusRecords(gironaAgencyID, route, prof, "0", samples, t0)
+	if len(recs) != 2 {
+		t.Fatalf("expected 2 Girona records, got %d", len(recs))
+	}
+	snap := &gironaFleetSnap{at: t0, vehicles: recs}
+	gironaFleetLive.Store(snap)
+
+	// At t0+75s: bus 1 has rem=-15s (clamped to 0), bus 2 has rem=225s; both have predictionAgeSec=75.
+	t75 := t0.Add(75 * time.Second)
+	got75 := gironaAllVehicles(t75, nil)
+	if len(got75) != 2 {
+		t.Fatalf("at +75s: expected 2 vehicles, got %d", len(got75))
+	}
+	for _, item := range got75 {
+		o := item.(*Obj)
+		if o.Num("predictionAgeSec") != 75 {
+			t.Errorf("at +75s: predictionAgeSec = %v, want 75", o.Num("predictionAgeSec"))
+		}
+	}
+	if got75[0].(*Obj).Num("nextStopEtaSec") != 0 || got75[1].(*Obj).Num("nextStopEtaSec") != 225 {
+		t.Errorf("at +75s: etas = (%v, %v), want (0, 225)", got75[0].(*Obj).Num("nextStopEtaSec"), got75[1].(*Obj).Num("nextStopEtaSec"))
+	}
+	if c := gironaVehicleCounts(t75, nil); c != legacyCountSlice(got75) {
+		t.Fatalf("at +75s: counts=%+v want %+v", c, legacyCountSlice(got75))
+	}
+
+	// Base *Obj inside shared snapshot must never be mutated.
+	if snap.vehicles[0].base.Num("predictionAgeSec") != 0 || snap.vehicles[1].base.Num("nextStopEtaSec") != 300 {
+		t.Errorf("shared snapshot base *Obj mutated: age=%v eta=%v", snap.vehicles[0].base.Num("predictionAgeSec"), snap.vehicles[1].base.Num("nextStopEtaSec"))
+	}
+
+	// At t0+95s: bus 1 (base 60s -> rem -35s < -30s) is dropped; only bus 2 remains.
+	t95 := t0.Add(95 * time.Second)
+	got95 := gironaAllVehicles(t95, nil)
+	if len(got95) != 1 || got95[0].(*Obj).Num("predictionAgeSec") != 95 || got95[0].(*Obj).Num("nextStopEtaSec") != 205 {
+		t.Fatalf("at +95s: got %s, want 1 vehicle with age=95 eta=205", toJSON(got95))
+	}
+	if c := gironaVehicleCounts(t95, nil); c != legacyCountSlice(got95) {
+		t.Fatalf("at +95s: counts=%+v want %+v", c, legacyCountSlice(got95))
+	}
+
+	// At t0+4m1s (> gironaLineMaxAge): all vehicles dropped.
+	tExpired := t0.Add(gironaLineMaxAge + time.Second)
+	if got := gironaAllVehicles(tExpired, nil); got != nil {
+		t.Fatalf("at +4m1s: expected nil, got %d vehicles", len(got))
+	}
+	if c := gironaVehicleCounts(tExpired, nil); c != (feedVehicleCounts{}) {
+		t.Fatalf("at +4m1s: counts=%+v want zero", c)
+	}
+
+	// Line cache hit in gironaBusLineBuses ages predictionAgeSec and decrements nextStopEtaSec.
+	gironaLineCache.mu.Lock()
+	gironaLineCache.entries[gironaAgencyID+"\x00L1\x000"] = gironaLineCacheEntry{at: t0, buses: recs}
+	gironaLineCache.mu.Unlock()
+	op := &rtCatalogOp{AgencyID: gironaAgencyID, Lines: []rtRoute{route}, Profiles: map[string]*rtLineProfile{"L1": prof}}
+	cached15 := gironaBusLineBuses(context.Background(), gironaAgencyID, op, "L1", "0", t0.Add(15*time.Second))
+	if len(cached15) != 2 {
+		t.Fatalf("line cache at +15s: expected 2 buses, got %d", len(cached15))
+	}
+	if cached15[0].(*Obj).Num("predictionAgeSec") != 15 || cached15[0].(*Obj).Num("nextStopEtaSec") != 45 {
+		t.Errorf("line cache bus 0 at +15s: age=%v eta=%v, want 15/45", cached15[0].(*Obj).Num("predictionAgeSec"), cached15[0].(*Obj).Num("nextStopEtaSec"))
+	}
+	if cached15[1].(*Obj).Num("predictionAgeSec") != 15 || cached15[1].(*Obj).Num("nextStopEtaSec") != 285 {
+		t.Errorf("line cache bus 1 at +15s: age=%v eta=%v, want 15/285", cached15[1].(*Obj).Num("predictionAgeSec"), cached15[1].(*Obj).Num("nextStopEtaSec"))
+	}
+}
+
+func TestGironaLiveDeparturesMonotonicCountdown(t *testing.T) {
+	resetGironaCachesForTest()
+	t.Setenv("ARRIBO_GIRONA", "1")
+	t.Cleanup(resetGironaCachesForTest)
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	stop := rtLineStop{ID: "15164", StopCode: "15164", Name: "Plaça Independència", Lat: 41.984, Lon: 2.824}
+
+	// Seed gironaCache directly so gironaLiveDepartures serves from cache at t0 and t0+15s.
+	gironaCache.mu.Lock()
+	gironaCache.entries["1|anada|15164"] = gironaCacheEntry{
+		at: t0,
+		arrivals: []gironaArrival{
+			{MinutesAway: 0, RealTime: true, Direction: "0", FetchedAt: t0},
+			{MinutesAway: 5, RealTime: true, Direction: "0", FetchedAt: t0},
+		},
+	}
+	gironaCache.mu.Unlock()
+
+	ctx := context.Background()
+	res0 := gironaLiveDepartures(ctx, gironaAgencyID, stop, "L1", "0", t0)
+	res15 := gironaLiveDepartures(ctx, gironaAgencyID, stop, "L1", "0", t0.Add(15*time.Second))
+	if res0 == nil || res15 == nil {
+		t.Fatalf("expected non-nil Girona departures: res0=%v res15=%v", res0, res15)
+	}
+	d0 := res0.Arr("departures")
+	d15 := res15.Arr("departures")
+	if len(d0) != 2 || len(d15) != 2 {
+		t.Fatalf("expected 2 departures at t0 and t0+15s, got %d and %d", len(d0), len(d15))
+	}
+	if d0[1].(*Obj).Str("expectedIso") != d15[1].(*Obj).Str("expectedIso") {
+		t.Errorf("expectedIso drifted: t0=%q t15=%q", d0[1].(*Obj).Str("expectedIso"), d15[1].(*Obj).Str("expectedIso"))
+	}
+	if d0[1].(*Obj).Num("minutesAway") != 5 || d15[1].(*Obj).Num("minutesAway") != 4 {
+		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", d0[1].(*Obj).Num("minutesAway"), d15[1].(*Obj).Num("minutesAway"))
+	}
+	if d15[0].(*Obj).Num("minutesAway") != 0 {
+		t.Errorf("imminent bus at +15s minutesAway = %v, want 0", d15[0].(*Obj).Num("minutesAway"))
+	}
+
+	// Prediction elapsed past -30s is filtered out; if no live predictions remain, return nil.
+	gironaCache.mu.Lock()
+	gironaCache.entries["1|anada|15164"] = gironaCacheEntry{
+		at:       t0.Add(-35 * time.Second),
+		arrivals: []gironaArrival{{MinutesAway: 0, RealTime: true, Direction: "0", FetchedAt: t0.Add(-35 * time.Second)}},
+	}
+	gironaCache.mu.Unlock()
+	// Use a now within gironaCacheTTL of cache entry? Cache entry is 35s old > 20s TTL,
+	// so test with fetchedAt 35s earlier while entry.at is within TTL (simulating stale arrival timestamp).
+	gironaCache.mu.Lock()
+	gironaCache.entries["1|anada|15164"] = gironaCacheEntry{
+		at:       t0,
+		arrivals: []gironaArrival{{MinutesAway: 0, RealTime: true, Direction: "0", FetchedAt: t0.Add(-35 * time.Second)}},
+	}
+	gironaCache.mu.Unlock()
+	if got := gironaLiveDepartures(ctx, gironaAgencyID, stop, "L1", "0", t0); got != nil {
+		t.Fatalf("expected nil when only live arrival elapsed past -30s, got %s", toJSON(got))
 	}
 }

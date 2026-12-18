@@ -1109,3 +1109,114 @@ func TestLleidaBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 		}
 	})
 }
+
+func TestLleidaReadTimeAgingAndExpiration(t *testing.T) {
+	resetLleidaStateForTest(t)
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	route := rtRoute{Code: "1", Name: "Interior", Color: "#007a5a"}
+	prof := &rtLineProfile{
+		Code: "1",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "Estació",
+			Stops: []rtLineStop{
+				{ID: "10001", Name: "Start", Lat: 41.600, Lon: 0.600},
+				{ID: "10380", Name: "Universitat", Lat: 41.625, Lon: 0.625},
+				{ID: "10002", Name: "End", Lat: 41.650, Lon: 0.650},
+			},
+		}},
+	}
+	obs := map[string]lleidaHubObs{
+		"10380": {
+			stopID: "10380",
+			at:     t0,
+			arrivals: []lleidaArrival{
+				{LineCode: "1", Headsign: "Estació", EtaSec: 90, RealTime: true},  // expires past +120s
+				{LineCode: "1", Headsign: "Estació", EtaSec: 600, RealTime: true}, // expires past 7m maxAge
+			},
+		},
+	}
+	recs := lleidaEstimateLineBusRecords(route, prof, "0", obs, t0)
+	if len(recs) != 2 {
+		t.Fatalf("expected 2 Lleida records, got %d", len(recs))
+	}
+	snap := &lleidaFleetSnap{at: t0, vehicles: recs}
+	lleidaFleetLive.Store(snap)
+
+	// At +100s: bus 0 has rem=-10s -> clamped to 0; bus 1 has rem=500s; age=100s.
+	t100 := t0.Add(100 * time.Second)
+	got100 := lleidaAllVehicles(t100, nil)
+	if len(got100) != 2 {
+		t.Fatalf("at +100s: expected 2 vehicles, got %d", len(got100))
+	}
+	if got100[0].(*Obj).Num("predictionAgeSec") != 100 || got100[0].(*Obj).Num("nextStopEtaSec") != 0 {
+		t.Errorf("at +100s bus 0: age=%v eta=%v, want 100/0", got100[0].(*Obj).Num("predictionAgeSec"), got100[0].(*Obj).Num("nextStopEtaSec"))
+	}
+	if got100[1].(*Obj).Num("predictionAgeSec") != 100 || got100[1].(*Obj).Num("nextStopEtaSec") != 500 {
+		t.Errorf("at +100s bus 1: age=%v eta=%v, want 100/500", got100[1].(*Obj).Num("predictionAgeSec"), got100[1].(*Obj).Num("nextStopEtaSec"))
+	}
+	if c := lleidaVehicleCounts(t100, nil); c != legacyCountSlice(got100) {
+		t.Fatalf("at +100s: counts=%+v want %+v", c, legacyCountSlice(got100))
+	}
+	if snap.vehicles[0].base.Num("predictionAgeSec") != 0 || snap.vehicles[1].base.Num("nextStopEtaSec") != 600 {
+		t.Errorf("shared Lleida snapshot base *Obj mutated")
+	}
+
+	// At +125s: bus 0 elapsed past -30s (90-125=-35) -> dropped; bus 1 remains.
+	t125 := t0.Add(125 * time.Second)
+	got125 := lleidaAllVehicles(t125, nil)
+	if len(got125) != 1 || got125[0].(*Obj).Num("predictionAgeSec") != 125 || got125[0].(*Obj).Num("nextStopEtaSec") != 475 {
+		t.Fatalf("at +125s: got %s, want 1 vehicle with age=125 eta=475", toJSON(got125))
+	}
+	if c := lleidaVehicleCounts(t125, nil); c != legacyCountSlice(got125) {
+		t.Fatalf("at +125s: counts=%+v want %+v", c, legacyCountSlice(got125))
+	}
+
+	// At +7m1s (> lleidaObsMaxAge): all vehicles dropped.
+	tExpired := t0.Add(lleidaObsMaxAge + time.Second)
+	if got := lleidaAllVehicles(tExpired, nil); got != nil {
+		t.Fatalf("at +7m1s: expected nil, got %d vehicles", len(got))
+	}
+	if c := lleidaVehicleCounts(tExpired, nil); c != (feedVehicleCounts{}) {
+		t.Fatalf("at +7m1s: counts=%+v want zero", c)
+	}
+}
+
+func TestLleidaLiveDeparturesMonotonicCountdown(t *testing.T) {
+	resetLleidaStateForTest(t)
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	stop := rtLineStop{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623}
+	lleidaStopCache.mu.Lock()
+	lleidaStopCache.entries["10380"] = lleidaStopCacheEntry{
+		at: t0,
+		arrivals: []lleidaArrival{
+			{LineCode: "1", Headsign: "Estació", EtaSec: 20, RealTime: true},  // elapsed past -30s at +55s
+			{LineCode: "1", Headsign: "Estació", EtaSec: 300, RealTime: true}, // 5 min at t0 -> 4 min at +40s
+		},
+	}
+	lleidaStopCache.mu.Unlock()
+
+	ctx := context.Background()
+	res0 := lleidaLiveDepartures(ctx, stop, "1", "0", t0)
+	res55 := lleidaLiveDepartures(ctx, stop, "1", "0", t0.Add(55*time.Second))
+	if res0 == nil || res55 == nil {
+		t.Fatalf("expected non-nil Lleida departures: res0=%v res55=%v", res0, res55)
+	}
+	d0 := res0.Arr("departures")
+	d55 := res55.Arr("departures")
+	if len(d0) != 2 {
+		t.Fatalf("at t0: expected 2 departures, got %d", len(d0))
+	}
+	if len(d55) != 1 {
+		t.Fatalf("at +55s: expected 1 departure (20s arrival elapsed past -30s), got %d", len(d55))
+	}
+	if d0[1].(*Obj).Str("expectedIso") != d55[0].(*Obj).Str("expectedIso") {
+		t.Errorf("expectedIso drifted: t0=%q t55=%q", d0[1].(*Obj).Str("expectedIso"), d55[0].(*Obj).Str("expectedIso"))
+	}
+	if d0[1].(*Obj).Num("minutesAway") != 5 || d55[0].(*Obj).Num("minutesAway") != 4 {
+		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", d0[1].(*Obj).Num("minutesAway"), d55[0].(*Obj).Num("minutesAway"))
+	}
+}

@@ -117,6 +117,145 @@ func countSnapshotVehicles(vehicles []*Obj, box *trainBox) feedVehicleCounts {
 	return c
 }
 
+const estimatedBusElapsedGraceSec = -30.0
+
+// estimatedBusRecord caches a prebuilt estimated bus *Obj alongside its
+// original observation timestamp, base next-stop ETA at observation time, and
+// agency maxAge so concurrent readers can age predictionAgeSec and
+// nextStopEtaSec and drop expired/elapsed vehicles at read time without
+// mutating the shared *Obj.
+type estimatedBusRecord struct {
+	base           *Obj
+	obsAt          time.Time
+	baseEtaSec     float64
+	hasEta         bool
+	maxAge         time.Duration
+	lat            float64
+	lon            float64
+	isLiveGps      bool
+	predAgeIdx     int
+	nextStopEtaIdx int
+}
+
+func newEstimatedBusRecord(base *Obj, obsAt time.Time, baseEtaSec float64, hasEta bool, maxAge time.Duration) estimatedBusRecord {
+	rec := estimatedBusRecord{
+		base:           base,
+		obsAt:          obsAt,
+		baseEtaSec:     baseEtaSec,
+		hasEta:         hasEta,
+		maxAge:         maxAge,
+		predAgeIdx:     -1,
+		nextStopEtaIdx: -1,
+	}
+	if base != nil {
+		rec.lat = base.Num("lat")
+		rec.lon = base.Num("lon")
+		rec.isLiveGps = truthy(base.Get("isRealTime")) && !truthy(base.Get("isEstimated"))
+		rec.predAgeIdx = base.find("predictionAgeSec")
+		rec.nextStopEtaIdx = base.find("nextStopEtaSec")
+		if !hasEta && rec.nextStopEtaIdx >= 0 {
+			if v, ok := base.kvs[rec.nextStopEtaIdx].v.(float64); ok {
+				rec.baseEtaSec = v
+				rec.hasEta = true
+			}
+		}
+	}
+	return rec
+}
+
+func (rec *estimatedBusRecord) evalFreshness(now time.Time) (ageSec, remSec float64, ok bool) {
+	if rec == nil || rec.base == nil {
+		return 0, 0, false
+	}
+	var age time.Duration
+	if !rec.obsAt.IsZero() {
+		age = now.Sub(rec.obsAt)
+		if age < 0 {
+			age = 0
+		}
+		if rec.maxAge > 0 && age > rec.maxAge {
+			return 0, 0, false
+		}
+	}
+	ageSec = age.Seconds()
+	if rec.hasEta {
+		remSec = rec.baseEtaSec - ageSec
+		if remSec < estimatedBusElapsedGraceSec {
+			return 0, 0, false
+		}
+		if remSec < 0 {
+			remSec = 0
+		}
+	}
+	return ageSec, remSec, true
+}
+
+// toJSON evaluates rec at now and returns a shallow-copied *Obj with updated
+// predictionAgeSec and clamped nextStopEtaSec, or nil when expired/elapsed.
+func (rec *estimatedBusRecord) toJSON(now time.Time) *Obj {
+	ageSec, remSec, ok := rec.evalFreshness(now)
+	if !ok {
+		return nil
+	}
+	kvs := make([]objKV, len(rec.base.kvs))
+	copy(kvs, rec.base.kvs)
+	out := &Obj{kvs: kvs, nIdx: rec.base.nIdx}
+	roundedAge := jsRound(ageSec)
+	if rec.predAgeIdx >= 0 {
+		out.kvs[rec.predAgeIdx].v = roundedAge
+	} else {
+		out.Set("predictionAgeSec", roundedAge)
+	}
+	if rec.hasEta {
+		roundedEta := jsRound(remSec)
+		if rec.nextStopEtaIdx >= 0 {
+			out.kvs[rec.nextStopEtaIdx].v = roundedEta
+		} else {
+			out.Set("nextStopEtaSec", roundedEta)
+		}
+	}
+	return out
+}
+
+func materializeEstimatedBusRecords(records []estimatedBusRecord, now time.Time, box *trainBox) []any {
+	var out []any
+	for i := range records {
+		rec := &records[i]
+		if box != nil && !box.has(rec.lat, rec.lon) {
+			continue
+		}
+		o := rec.toJSON(now)
+		if o == nil {
+			continue
+		}
+		if out == nil {
+			out = make([]any, 0, len(records)-i)
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func countEstimatedBusRecords(records []estimatedBusRecord, now time.Time, box *trainBox) feedVehicleCounts {
+	var c feedVehicleCounts
+	for i := range records {
+		rec := &records[i]
+		if box != nil && !box.has(rec.lat, rec.lon) {
+			continue
+		}
+		if _, _, ok := rec.evalFreshness(now); !ok {
+			continue
+		}
+		c.Total++
+		if rec.isLiveGps {
+			c.LiveGps++
+		} else {
+			c.Estimated++
+		}
+	}
+	return c
+}
+
 type movEstCandidate struct {
 	lineID   int
 	line     movLine

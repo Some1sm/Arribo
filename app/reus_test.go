@@ -308,10 +308,10 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 	})
 
 	// 1. Invalid inputs do not issue HTTP requests.
-	if m, live := fetchReusStopETA(ctx, "", "42", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "", "42", now); live || m != 0 {
 		t.Fatalf("empty lineCode = (%d, %v), want (0, false)", m, live)
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "non-numeric", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "non-numeric", now); live || m != 0 {
 		t.Fatalf("non-numeric stopID = (%d, %v), want (0, false)", m, live)
 	}
 	if calls.Load() != 0 {
@@ -328,8 +328,8 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 6}`)),
 		}, nil
 	}
-	if m, live := fetchReusStopETA(ctx, "l10", "REU_042", now); !live || m != 6 {
-		t.Fatalf("HTTP 200 = (%d, %v), want (6, true)", m, live)
+	if m, at, live := fetchReusStopETA(ctx, "l10", "REU_042", now); !live || m != 6 || !at.Equal(now) {
+		t.Fatalf("HTTP 200 = (%d, %v, %v), want (6, %v, true)", m, at, live, now)
 	}
 	if !strings.HasSuffix(gotPath, "/L10/42") {
 		t.Errorf("unexpected request path %q, want suffix /L10/42", gotPath)
@@ -337,9 +337,9 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("expected 1 HTTP call, got %d", calls.Load())
 	}
-	// Cache hit within reusCacheTTL.
-	if m, live := fetchReusStopETA(ctx, "L10", "42", now.Add(10*time.Second)); !live || m != 6 {
-		t.Fatalf("cache hit = (%d, %v), want (6, true)", m, live)
+	// Cache hit within reusCacheTTL returns the original fetch timestamp.
+	if m, at, live := fetchReusStopETA(ctx, "L10", "42", now.Add(10*time.Second)); !live || m != 6 || !at.Equal(now) {
+		t.Fatalf("cache hit = (%d, %v, %v), want (6, %v, true)", m, at, live, now)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("expected cache hit (still 1 HTTP call), got %d", calls.Load())
@@ -352,8 +352,9 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 4}`)),
 		}, nil
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "42", now.Add(reusCacheTTL+time.Second)); !live || m != 4 {
-		t.Fatalf("post-TTL fetch = (%d, %v), want (4, true)", m, live)
+	afterTTL := now.Add(reusCacheTTL + time.Second)
+	if m, at, live := fetchReusStopETA(ctx, "L10", "42", afterTTL); !live || m != 4 || !at.Equal(afterTTL) {
+		t.Fatalf("post-TTL fetch = (%d, %v, %v), want (4, %v, true)", m, at, live, afterTTL)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected 2 HTTP calls after TTL expiry, got %d", calls.Load())
@@ -370,14 +371,14 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("rate limited")),
 		}, nil
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "99", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "99", now); live || m != 0 {
 		t.Fatalf("HTTP 429 = (%d, %v), want (0, false)", m, live)
 	}
 	if !upstreamGuard.inCooldown(backoffKey) {
 		t.Fatal("expected upstreamGuard cooldown after HTTP 429")
 	}
 	// Cooldown skips subsequent network call.
-	if m, live := fetchReusStopETA(ctx, "L10", "100", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "100", now); live || m != 0 {
 		t.Fatalf("cooldown call = (%d, %v), want (0, false)", m, live)
 	}
 	if calls.Load() != 1 {
@@ -394,7 +395,7 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("unavailable")),
 		}, nil
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "101", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "101", now); live || m != 0 {
 		t.Fatalf("HTTP 503 = (%d, %v), want (0, false)", m, live)
 	}
 	if !upstreamGuard.inCooldown(backoffKey) {
@@ -406,7 +407,7 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 	handler = func(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("synthetic dial failure")
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "102", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "102", now); live || m != 0 {
 		t.Fatalf("transport error = (%d, %v), want (0, false)", m, live)
 	}
 
@@ -419,10 +420,10 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{malformed json`)),
 		}, nil
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "103", now); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "103", now); live || m != 0 {
 		t.Fatalf("malformed JSON = (%d, %v), want (0, false)", m, live)
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "103", now.Add(5*time.Second)); live || m != 0 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "103", now.Add(5*time.Second)); live || m != 0 {
 		t.Fatalf("cached malformed JSON = (%d, %v), want (0, false)", m, live)
 	}
 	if calls.Load() != 1 {
@@ -448,7 +449,7 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"timetoarrival": 2}`)),
 		}, nil
 	}
-	if m, live := fetchReusStopETA(ctx, "L10", "700", now); !live || m != 2 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "700", now); !live || m != 2 {
 		t.Fatalf("eviction insert 1 = (%d, %v), want (2, true)", m, live)
 	}
 	reusStopCache.mu.Lock()
@@ -463,7 +464,7 @@ func TestFetchReusStopETAFaultsAndCache(t *testing.T) {
 	}
 
 	// Now all reusCacheMax entries are fresh; inserting another must evict the oldest (L99|1).
-	if m, live := fetchReusStopETA(ctx, "L10", "701", now); !live || m != 2 {
+	if m, _, live := fetchReusStopETA(ctx, "L10", "701", now); !live || m != 2 {
 		t.Fatalf("eviction insert 2 = (%d, %v), want (2, true)", m, live)
 	}
 	reusStopCache.mu.Lock()
@@ -633,13 +634,17 @@ func TestReusBusLineBusesAndAllVehicles(t *testing.T) {
 	if got := reusAllVehicles(now, nil); got != nil {
 		t.Fatalf("expected nil when reusFleetLive is empty, got %v", got)
 	}
-	v1 := O("id", "REUS_1", "lat", 41.155, "lon", 1.105)
-	v2 := O("id", "REUS_2", "lat", 41.200, "lon", 1.200)
-	reusFleetLive.Store(&reusFleetSnap{at: now.Add(-reusLineMaxAge - time.Minute), vehicles: []*Obj{v1}})
+	v1 := O("id", "REUS_1", "lat", 41.155, "lon", 1.105, "nextStopEtaSec", 300.0, "predictionAgeSec", 0.0)
+	v2 := O("id", "REUS_2", "lat", 41.200, "lon", 1.200, "nextStopEtaSec", 300.0, "predictionAgeSec", 0.0)
+	staleAt := now.Add(-reusLineMaxAge - time.Minute)
+	reusFleetLive.Store(&reusFleetSnap{at: staleAt, vehicles: []estimatedBusRecord{newEstimatedBusRecord(v1, staleAt, 300, true, reusLineMaxAge)}})
 	if got := reusAllVehicles(now, nil); got != nil {
 		t.Fatalf("expected nil for stale snapshot, got %v", got)
 	}
-	reusFleetLive.Store(&reusFleetSnap{at: now, vehicles: []*Obj{v1, v2}})
+	reusFleetLive.Store(&reusFleetSnap{at: now, vehicles: []estimatedBusRecord{
+		newEstimatedBusRecord(v1, now, 300, true, reusLineMaxAge),
+		newEstimatedBusRecord(v2, now, 300, true, reusLineMaxAge),
+	}})
 	if got := reusAllVehicles(now, nil); len(got) != 2 {
 		t.Fatalf("expected 2 vehicles without bbox, got %d", len(got))
 	}
@@ -750,5 +755,126 @@ func TestReusLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 	if liveFB.Get("delayMins") != nil || liveFB.Str("delayStatus") != "live" ||
 		liveFB.Str("delayBadgeText") != "Temps real" || liveFB.Str("delaySource") != "reus_amersam_unofficial" {
 		t.Errorf("fallback live dep = %s", toJSON(liveFB))
+	}
+}
+
+func TestReusReadTimeAgingAndExpiration(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	route := rtRoute{Code: "L10", Name: "Montserrat - Barri Gaudí", Color: "#c8102e"}
+	prof := &rtLineProfile{
+		Code: "L10",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "Barri Gaudí",
+			Stops: []rtLineStop{
+				{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
+				{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
+				{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
+			},
+		}},
+	}
+	recs := reusEstimateLineBusRecords(route, prof, "0", map[string]reusStopSample{
+		"1": {mins: 1, at: t0}, // 60s ETA -> expires past +90s
+		"3": {mins: 6, at: t0}, // 360s ETA -> expires past 5m maxAge
+	}, t0)
+	if len(recs) != 2 {
+		t.Fatalf("expected 2 Reus records, got %d", len(recs))
+	}
+	snap := &reusFleetSnap{at: t0, vehicles: recs}
+	reusFleetLive.Store(snap)
+
+	// At +70s: bus 0 clamped to 0, bus 1 at 290s, both predictionAgeSec=70.
+	t70 := t0.Add(70 * time.Second)
+	got70 := reusAllVehicles(t70, nil)
+	if len(got70) != 2 {
+		t.Fatalf("at +70s: expected 2 vehicles, got %d", len(got70))
+	}
+	if got70[0].(*Obj).Num("predictionAgeSec") != 70 || got70[0].(*Obj).Num("nextStopEtaSec") != 0 {
+		t.Errorf("at +70s bus 0: age=%v eta=%v, want 70/0", got70[0].(*Obj).Num("predictionAgeSec"), got70[0].(*Obj).Num("nextStopEtaSec"))
+	}
+	if got70[1].(*Obj).Num("predictionAgeSec") != 70 || got70[1].(*Obj).Num("nextStopEtaSec") != 290 {
+		t.Errorf("at +70s bus 1: age=%v eta=%v, want 70/290", got70[1].(*Obj).Num("predictionAgeSec"), got70[1].(*Obj).Num("nextStopEtaSec"))
+	}
+	if c := reusVehicleCounts(t70, nil); c != legacyCountSlice(got70) {
+		t.Fatalf("at +70s: counts=%+v want %+v", c, legacyCountSlice(got70))
+	}
+	if snap.vehicles[0].base.Num("predictionAgeSec") != 0 || snap.vehicles[1].base.Num("nextStopEtaSec") != 360 {
+		t.Errorf("shared Reus snapshot base *Obj mutated")
+	}
+
+	// At +95s: bus 0 elapsed past -30s and dropped; bus 1 remains.
+	t95 := t0.Add(95 * time.Second)
+	got95 := reusAllVehicles(t95, nil)
+	if len(got95) != 1 || got95[0].(*Obj).Num("predictionAgeSec") != 95 || got95[0].(*Obj).Num("nextStopEtaSec") != 265 {
+		t.Fatalf("at +95s: got %s, want 1 vehicle with age=95 eta=265", toJSON(got95))
+	}
+	if c := reusVehicleCounts(t95, nil); c != legacyCountSlice(got95) {
+		t.Fatalf("at +95s: counts=%+v want %+v", c, legacyCountSlice(got95))
+	}
+
+	// At +5m1s (> reusLineMaxAge): all vehicles dropped.
+	tExpired := t0.Add(reusLineMaxAge + time.Second)
+	if got := reusAllVehicles(tExpired, nil); got != nil {
+		t.Fatalf("at +5m1s: expected nil, got %d vehicles", len(got))
+	}
+	if c := reusVehicleCounts(tExpired, nil); c != (feedVehicleCounts{}) {
+		t.Fatalf("at +5m1s: counts=%+v want zero", c)
+	}
+
+	// Line cache hit in reusBusLineBuses ages predictionAgeSec and decrements nextStopEtaSec.
+	reusLineCache.mu.Lock()
+	reusLineCache.entries["L10\x000"] = reusLineCacheEntry{at: t0, buses: recs}
+	reusLineCache.mu.Unlock()
+	op := &rtCatalogOp{AgencyID: reusAgencyID, Lines: []rtRoute{route}, Profiles: map[string]*rtLineProfile{"L10": prof}}
+	cached20 := reusBusLineBuses(context.Background(), op, "L10", "0", t0.Add(20*time.Second))
+	if len(cached20) != 2 {
+		t.Fatalf("reusLineCache at +20s: expected 2 buses, got %d", len(cached20))
+	}
+	if cached20[0].(*Obj).Num("predictionAgeSec") != 20 || cached20[0].(*Obj).Num("nextStopEtaSec") != 40 {
+		t.Errorf("reusLineCache bus 0 at +20s: age=%v eta=%v, want 20/40", cached20[0].(*Obj).Num("predictionAgeSec"), cached20[0].(*Obj).Num("nextStopEtaSec"))
+	}
+}
+
+func TestReusLiveDeparturesMonotonicCountdown(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	stop := rtLineStop{ID: "REU_042", Name: "Oques", Lat: 41.155, Lon: 1.105}
+	reusStopCache.mu.Lock()
+	reusStopCache.entries["L10|42"] = reusCacheEntry{at: t0, mins: 5, live: true}
+	reusStopCache.mu.Unlock()
+
+	ctx := context.Background()
+	res0 := reusLiveDepartures(ctx, stop, "L10", "0", t0)
+	res20 := reusLiveDepartures(ctx, stop, "L10", "0", t0.Add(20*time.Second))
+	if res0 == nil || res20 == nil {
+		t.Fatalf("expected non-nil Reus departures: res0=%v res20=%v", res0, res20)
+	}
+	dep0 := res0.Arr("departures")[0].(*Obj)
+	dep20 := res20.Arr("departures")[0].(*Obj)
+	if dep0.Str("expectedIso") != dep20.Str("expectedIso") {
+		t.Errorf("expectedIso drifted: t0=%q t20=%q", dep0.Str("expectedIso"), dep20.Str("expectedIso"))
+	}
+	if dep0.Num("minutesAway") != 5 || dep20.Num("minutesAway") != 4 {
+		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", dep0.Num("minutesAway"), dep20.Num("minutesAway"))
+	}
+
+	// Elapsed 0-min prediction beyond -30s returns nil.
+	reusStopCache.mu.Lock()
+	reusStopCache.entries["L10|42"] = reusCacheEntry{at: t0, mins: 0, live: true}
+	reusStopCache.mu.Unlock()
+	if got := reusLiveDepartures(ctx, stop, "L10", "0", t0.Add(20*time.Second)); got == nil {
+		t.Fatal("expected non-nil for 0-min prediction at +20s (within -30s grace)")
+	}
+	// If fetched 35s ago, 0-min prediction is elapsed past -30s -> nil.
+	reusStopCache.mu.Lock()
+	reusStopCache.entries["L10|42"] = reusCacheEntry{at: t0.Add(-35 * time.Second), mins: 0, live: true}
+	reusStopCache.mu.Unlock()
+	if deps := reusMergeLiveAndGTFSAt(0, t0.Add(-20*time.Second), "0", nil, t0); deps[0].(*Obj).Num("minutesAway") != 0 {
+		t.Errorf("reusMergeLiveAndGTFSAt at +20s minutesAway = %v, want 0", deps[0].(*Obj).Num("minutesAway"))
 	}
 }

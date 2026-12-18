@@ -370,12 +370,13 @@ func TestBusPrecedenceAmbVsMoventisSarbusAndVallesWithOutageFallback(t *testing.
 	})
 
 	// Moventis NAP + Vallès estimated snapshot has A1 (Sabadell), B2 (Sarbus), CV1 (Vallès).
+	obsAt := now.Add(-20 * time.Second)
 	movNapFleetLive.Store(&movNapFleetSnap{
-		at: now.Add(-20 * time.Second),
-		vehicles: []*Obj{
-			O("id", "SARBUS_BUS_A1_EST_0_1", "agencyId", movSarbusAgencyID, "lineCode", "A1", "lat", 41.546, "lon", 2.108, "isEstimated", true, "isRealTime", false),
-			O("id", "SARBUS_BUS_B2_EST_0_1", "agencyId", movSarbusAgencyID, "lineCode", "B2", "lat", 41.510, "lon", 2.140, "isEstimated", true, "isRealTime", false),
-			O("id", "VALLES_BUS_CV1_EST_0_1", "agencyId", movVallesAgencyID, "lineCode", "CV1", "lat", 41.495, "lon", 2.137, "isEstimated", true, "isRealTime", false),
+		at: obsAt,
+		vehicles: []estimatedBusRecord{
+			newEstimatedBusRecord(O("id", "SARBUS_BUS_A1_EST_0_1", "agencyId", movSarbusAgencyID, "lineCode", "A1", "lat", 41.546, "lon", 2.108, "isEstimated", true, "isRealTime", false), obsAt, 0, false, 20*time.Minute),
+			newEstimatedBusRecord(O("id", "SARBUS_BUS_B2_EST_0_1", "agencyId", movSarbusAgencyID, "lineCode", "B2", "lat", 41.510, "lon", 2.140, "isEstimated", true, "isRealTime", false), obsAt, 0, false, 20*time.Minute),
+			newEstimatedBusRecord(O("id", "VALLES_BUS_CV1_EST_0_1", "agencyId", movVallesAgencyID, "lineCode", "CV1", "lat", 41.495, "lon", 2.137, "isEstimated", true, "isRealTime", false), obsAt, 0, false, 20*time.Minute),
 		},
 	})
 
