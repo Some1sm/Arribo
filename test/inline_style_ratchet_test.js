@@ -24,10 +24,12 @@ const ok = msg => console.log(`  ✓ ${msg}`);
 // Per-file ceiling for runtime-driven dynamic inline style="..." attributes.
 // Lower these numbers whenever a dynamic style is simplified or removed.
 const DYNAMIC_STYLE_ALLOWLIST = {
-  'public/js/features/map/map-stops.js': 8,
-  'public/js/features/map/map-vehicles.js': 12,
-  'public/js/features/map/network-core.js': 1,
-  'public/js/features/map/network-vehicles.js': 1,
+  'public/js/features/map/map-itinerary.js': 4,
+  'public/js/features/map/map-stops.js': 4,
+  'public/js/features/map/map-vehicle-popups.js': 6,
+  'public/js/features/map/map-vehicles.js': 6,
+  'public/js/features/map/network-hit-test.js': 1,
+  'public/js/features/map/network-rail-moventis.js': 1,
   'public/js/features/stops/stopFeatures.js': 2,
   'public/js/screens/main/landing-favorites.js': 1,
   'public/js/screens/main/landing-search.js': 3,

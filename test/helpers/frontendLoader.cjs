@@ -28,12 +28,17 @@ const MAP_FILES = [
   'public/js/features/map/map-helpers.js',
   'public/js/features/map/map-core.js',
   'public/js/features/map/map-stops.js',
-  'public/js/features/map/map-vehicles.js'
+  'public/js/features/map/map-itinerary.js',
+  'public/js/features/map/map-vehicles.js',
+  'public/js/features/map/map-vehicle-popups.js',
+  'public/js/features/map/map-vehicle-animation.js'
 ];
 
 const NETWORK_MAP_FILES = [
   'public/js/features/map/network-core.js',
+  'public/js/features/map/network-hit-test.js',
   'public/js/features/map/network-routes.js',
+  'public/js/features/map/network-rail-moventis.js',
   'public/js/features/map/network-vehicles.js'
 ];
 

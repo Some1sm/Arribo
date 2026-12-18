@@ -2307,7 +2307,10 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   vm.runInNewContext(read('public/js/features/map/map-helpers.js'), sandbox, { filename: 'public/js/features/map/map-helpers.js' });
   vm.runInNewContext(read('public/js/features/map/map-core.js'), sandbox, { filename: 'public/js/features/map/map-core.js' });
   vm.runInNewContext(read('public/js/features/map/map-vehicles.js'), sandbox, { filename: 'public/js/features/map/map-vehicles.js' });
+  vm.runInNewContext(read('public/js/features/map/map-vehicle-popups.js'), sandbox, { filename: 'public/js/features/map/map-vehicle-popups.js' });
+  vm.runInNewContext(read('public/js/features/map/map-vehicle-animation.js'), sandbox, { filename: 'public/js/features/map/map-vehicle-animation.js' });
   vm.runInNewContext(read('public/js/features/map/network-core.js'), sandbox, { filename: 'public/js/features/map/network-core.js' });
+  vm.runInNewContext(read('public/js/features/map/network-rail-moventis.js'), sandbox, { filename: 'public/js/features/map/network-rail-moventis.js' });
   vm.runInNewContext(read('public/js/features/map/network-vehicles.js'), sandbox, { filename: 'public/js/features/map/network-vehicles.js' });
 
   // Single-line TransitMap live refresh & language switch
