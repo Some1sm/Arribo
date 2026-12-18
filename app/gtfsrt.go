@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// GTFS Realtime data model (absent != zero via pointers or has flags).
+// GTFS Realtime data model (absent != zero via has* flags).
 
 type FeedMessage struct {
 	Header   FeedHeader
@@ -40,58 +40,73 @@ type Entity struct {
 type TripDescriptor struct {
 	TripID                  string
 	RouteID                 string
-	DirectionID             *uint32
+	DirectionID             uint32
 	StartTime               string
 	StartDate               string
 	ScheduleRelationship    int
+	hasDirectionID          bool
 	hasScheduleRelationship bool
 }
 
 type VehicleDescriptor struct {
 	ID, Label, LicensePlate string
 	// WheelchairAccessible is field 4 (a newer GTFS-RT addition; Renfe sends it).
-	WheelchairAccessible *int
+	WheelchairAccessible    int
+	hasWheelchairAccessible bool
 }
 
 type TripUpdate struct {
 	Trip            TripDescriptor
 	Vehicle         *VehicleDescriptor
 	StopTimeUpdates []StopTimeUpdate
-	Timestamp       *uint64
-	Delay           *int32
+	Timestamp       uint64
+	Delay           int32
+	hasTimestamp    bool
+	hasDelay        bool
 }
 
 type StopTimeUpdate struct {
-	StopSequence            *uint32
+	StopSequence            uint32
 	StopID                  string
 	Arrival                 *StopTimeEvent
 	Departure               *StopTimeEvent
 	ScheduleRelationship    int
+	hasStopSequence         bool
 	hasScheduleRelationship bool
 }
 
 type StopTimeEvent struct {
-	Delay       *int32
-	Time        *int64
-	Uncertainty *int32
+	Delay          int32
+	Time           int64
+	Uncertainty    int32
+	hasDelay       bool
+	hasTime        bool
+	hasUncertainty bool
 }
 
 type VehiclePosition struct {
-	Trip                *TripDescriptor
-	Vehicle             *VehicleDescriptor
-	Position            *Position
-	CurrentStopSequence *uint32
-	StopID              string
-	CurrentStatus       *int
-	Timestamp           *uint64
-	OccupancyStatus     *int
+	Trip                   *TripDescriptor
+	Vehicle                *VehicleDescriptor
+	Position               *Position
+	CurrentStopSequence    uint32
+	StopID                 string
+	CurrentStatus          int
+	Timestamp              uint64
+	OccupancyStatus        int
+	hasCurrentStopSequence bool
+	hasCurrentStatus       bool
+	hasTimestamp           bool
+	hasOccupancyStatus     bool
 }
 
 type Position struct {
 	Latitude, Longitude float32
-	Bearing             *float32
-	Odometer            *float64
-	Speed               *float32
+	Bearing             float32
+	Odometer            float64
+	Speed               float32
+	hasBearing          bool
+	hasOdometer         bool
+	hasSpeed            bool
 }
 
 type TimeRange struct {
@@ -100,8 +115,9 @@ type TimeRange struct {
 
 type EntitySelector struct {
 	AgencyID, RouteID, StopID string
-	RouteType                 *int32
+	RouteType                 int32
 	Trip                      *TripDescriptor
+	hasRouteType              bool
 }
 
 type Translation struct {
@@ -198,18 +214,11 @@ func (r *pbReader) readFloat64() (float64, error) {
 	return v, nil
 }
 
-func (r *pbReader) int() (int, error)     { v, err := r.readVarint(); return int(v), err }
-func (r *pbReader) u32() (*uint32, error) { v, err := r.readVarint(); u := uint32(v); return &u, err }
-func (r *pbReader) u64() (*uint64, error) { v, err := r.readVarint(); return &v, err }
-func (r *pbReader) i32() (*int32, error) {
-	v, err := r.readVarint()
-	i := int32(int64(v))
-	return &i, err
-}
-func (r *pbReader) i64() (*int64, error)   { v, err := r.readVarint(); i := int64(v); return &i, err }
-func (r *pbReader) intPtr() (*int, error)  { v, err := r.readVarint(); i := int(v); return &i, err }
-func (r *pbReader) f32() (*float32, error) { f, err := r.readFloat32(); return &f, err }
-func (r *pbReader) f64() (*float64, error) { d, err := r.readFloat64(); return &d, err }
+func (r *pbReader) int() (int, error)    { v, err := r.readVarint(); return int(v), err }
+func (r *pbReader) u32() (uint32, error) { v, err := r.readVarint(); return uint32(v), err }
+func (r *pbReader) u64() (uint64, error) { return r.readVarint() }
+func (r *pbReader) i32() (int32, error)  { v, err := r.readVarint(); return int32(int64(v)), err }
+func (r *pbReader) i64() (int64, error)  { v, err := r.readVarint(); return int64(v), err }
 
 func (r *pbReader) skip(wt int) error {
 	switch wt {
@@ -346,6 +355,7 @@ func decodeTripDescriptor(b []byte) (td TripDescriptor, err error) {
 				return
 			}
 			td.DirectionID, err = r.u32()
+			td.hasDirectionID = err == nil
 		default:
 			err = r.skip(wt)
 		}
@@ -376,7 +386,8 @@ func decodeVehicleDescriptor(b []byte) (vd VehicleDescriptor, err error) {
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
-			vd.WheelchairAccessible, err = r.intPtr()
+			vd.WheelchairAccessible, err = r.int()
+			vd.hasWheelchairAccessible = err == nil
 		default:
 			err = r.skip(wt)
 		}
@@ -402,17 +413,20 @@ func decodePosition(b []byte) (p Position, err error) {
 			if err = r.expectWireType(t, wt, pbWireFixed32); err != nil {
 				return
 			}
-			p.Bearing, err = r.f32()
+			p.Bearing, err = r.readFloat32()
+			p.hasBearing = err == nil
 		case 4:
 			if err = r.expectWireType(t, wt, pbWireFixed64); err != nil {
 				return
 			}
-			p.Odometer, err = r.f64()
+			p.Odometer, err = r.readFloat64()
+			p.hasOdometer = err == nil
 		case 5:
 			if err = r.expectWireType(t, wt, pbWireFixed32); err != nil {
 				return
 			}
-			p.Speed, err = r.f32()
+			p.Speed, err = r.readFloat32()
+			p.hasSpeed = err == nil
 		default:
 			err = r.skip(wt)
 		}
@@ -439,16 +453,19 @@ func decodeVehiclePosition(b []byte) (vp VehiclePosition, err error) {
 				return
 			}
 			vp.CurrentStopSequence, err = r.u32()
+			vp.hasCurrentStopSequence = err == nil
 		case 4:
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
-			vp.CurrentStatus, err = r.intPtr()
+			vp.CurrentStatus, err = r.int()
+			vp.hasCurrentStatus = err == nil
 		case 5:
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
 			vp.Timestamp, err = r.u64()
+			vp.hasTimestamp = err == nil
 		case 6:
 			err = r.skip(wt)
 		case 7:
@@ -465,7 +482,8 @@ func decodeVehiclePosition(b []byte) (vp VehiclePosition, err error) {
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
-			vp.OccupancyStatus, err = r.intPtr()
+			vp.OccupancyStatus, err = r.int()
+			vp.hasOccupancyStatus = err == nil
 		default:
 			err = r.skip(wt)
 		}
@@ -482,16 +500,19 @@ func decodeStopTimeEvent(b []byte) (ste StopTimeEvent, err error) {
 				return
 			}
 			ste.Delay, err = r.i32()
+			ste.hasDelay = err == nil
 		case 2:
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
 			ste.Time, err = r.i64()
+			ste.hasTime = err == nil
 		case 3:
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
 			ste.Uncertainty, err = r.i32()
+			ste.hasUncertainty = err == nil
 		default:
 			err = r.skip(wt)
 		}
@@ -508,6 +529,7 @@ func decodeStopTimeUpdate(b []byte) (stu StopTimeUpdate, err error) {
 				return
 			}
 			stu.StopSequence, err = r.u32()
+			stu.hasStopSequence = err == nil
 		case 2:
 			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
 				return
@@ -563,11 +585,13 @@ func decodeTripUpdate(b []byte) (tu TripUpdate, err error) {
 				return
 			}
 			tu.Timestamp, err = r.u64()
+			tu.hasTimestamp = err == nil
 		case 5:
 			if err = r.expectWireType(t, wt, pbWireVarint); err != nil {
 				return
 			}
 			tu.Delay, err = r.i32()
+			tu.hasDelay = err == nil
 		default:
 			err = r.skip(wt)
 		}
@@ -615,6 +639,7 @@ func decodeEntitySelector(b []byte) (es EntitySelector, err error) {
 				return
 			}
 			es.RouteType, err = r.i32()
+			es.hasRouteType = err == nil
 		case 4:
 			if err = r.expectWireType(t, wt, pbWireBytes); err != nil {
 				return
@@ -837,9 +862,9 @@ func setStr(m map[string]any, k, v string) {
 	}
 }
 
-func setPtr[T any](m map[string]any, k string, p *T) {
-	if p != nil {
-		m[k] = *p
+func setOpt[T any](m map[string]any, k string, v T, ok bool) {
+	if ok {
+		m[k] = v
 	}
 }
 
@@ -864,7 +889,7 @@ func jsonTripDesc(td *TripDescriptor) map[string]any {
 	m := map[string]any{}
 	setStr(m, "tripId", td.TripID)
 	setStr(m, "routeId", td.RouteID)
-	setPtr(m, "directionId", td.DirectionID)
+	setOpt(m, "directionId", td.DirectionID, td.hasDirectionID)
 	setStr(m, "startTime", td.StartTime)
 	setStr(m, "startDate", td.StartDate)
 	if td.hasScheduleRelationship || td.ScheduleRelationship != 0 {
@@ -878,8 +903,8 @@ func jsonVehDesc(vd *VehicleDescriptor) map[string]any {
 	setStr(m, "id", vd.ID)
 	setStr(m, "label", vd.Label)
 	setStr(m, "licensePlate", vd.LicensePlate)
-	if vd.WheelchairAccessible != nil {
-		m["wheelchairAccessible"] = enumName(*vd.WheelchairAccessible, wheelchairNames)
+	if vd.hasWheelchairAccessible {
+		m["wheelchairAccessible"] = enumName(vd.WheelchairAccessible, wheelchairNames)
 	}
 	return m
 }
@@ -896,16 +921,16 @@ func jsonTripUpdate(tu *TripUpdate) map[string]any {
 		}
 		m["stopTimeUpdate"] = stus
 	}
-	if tu.Timestamp != nil {
-		m["timestamp"] = strconv.FormatUint(*tu.Timestamp, 10)
+	if tu.hasTimestamp {
+		m["timestamp"] = strconv.FormatUint(tu.Timestamp, 10)
 	}
-	setPtr(m, "delay", tu.Delay)
+	setOpt(m, "delay", tu.Delay, tu.hasDelay)
 	return m
 }
 
 func jsonStopTimeUpdate(s *StopTimeUpdate) map[string]any {
 	m := map[string]any{}
-	setPtr(m, "stopSequence", s.StopSequence)
+	setOpt(m, "stopSequence", s.StopSequence, s.hasStopSequence)
 	setStr(m, "stopId", s.StopID)
 	if s.Arrival != nil {
 		m["arrival"] = jsonStopTimeEvent(s.Arrival)
@@ -921,11 +946,11 @@ func jsonStopTimeUpdate(s *StopTimeUpdate) map[string]any {
 
 func jsonStopTimeEvent(ste *StopTimeEvent) map[string]any {
 	m := map[string]any{}
-	setPtr(m, "delay", ste.Delay)
-	if ste.Time != nil {
-		m["time"] = strconv.FormatInt(*ste.Time, 10)
+	setOpt(m, "delay", ste.Delay, ste.hasDelay)
+	if ste.hasTime {
+		m["time"] = strconv.FormatInt(ste.Time, 10)
 	}
-	setPtr(m, "uncertainty", ste.Uncertainty)
+	setOpt(m, "uncertainty", ste.Uncertainty, ste.hasUncertainty)
 	return m
 }
 
@@ -939,21 +964,21 @@ func jsonVehicle(vp *VehiclePosition) map[string]any {
 	}
 	if vp.Position != nil {
 		p := map[string]any{"latitude": vp.Position.Latitude, "longitude": vp.Position.Longitude}
-		setPtr(p, "bearing", vp.Position.Bearing)
-		setPtr(p, "odometer", vp.Position.Odometer)
-		setPtr(p, "speed", vp.Position.Speed)
+		setOpt(p, "bearing", vp.Position.Bearing, vp.Position.hasBearing)
+		setOpt(p, "odometer", vp.Position.Odometer, vp.Position.hasOdometer)
+		setOpt(p, "speed", vp.Position.Speed, vp.Position.hasSpeed)
 		m["position"] = p
 	}
-	setPtr(m, "currentStopSequence", vp.CurrentStopSequence)
+	setOpt(m, "currentStopSequence", vp.CurrentStopSequence, vp.hasCurrentStopSequence)
 	setStr(m, "stopId", vp.StopID)
-	if vp.CurrentStatus != nil {
-		m["currentStatus"] = enumName(*vp.CurrentStatus, vehicleStatusNames)
+	if vp.hasCurrentStatus {
+		m["currentStatus"] = enumName(vp.CurrentStatus, vehicleStatusNames)
 	}
-	if vp.Timestamp != nil {
-		m["timestamp"] = strconv.FormatUint(*vp.Timestamp, 10)
+	if vp.hasTimestamp {
+		m["timestamp"] = strconv.FormatUint(vp.Timestamp, 10)
 	}
-	if vp.OccupancyStatus != nil {
-		m["occupancyStatus"] = enumName(*vp.OccupancyStatus, occupancyNames)
+	if vp.hasOccupancyStatus {
+		m["occupancyStatus"] = enumName(vp.OccupancyStatus, occupancyNames)
 	}
 	return m
 }
@@ -980,7 +1005,7 @@ func jsonAlert(a *Alert) map[string]any {
 			iem := map[string]any{}
 			setStr(iem, "agencyId", ie.AgencyID)
 			setStr(iem, "routeId", ie.RouteID)
-			setPtr(iem, "routeType", ie.RouteType)
+			setOpt(iem, "routeType", ie.RouteType, ie.hasRouteType)
 			if ie.Trip != nil {
 				iem["trip"] = jsonTripDesc(ie.Trip)
 			}
@@ -1133,8 +1158,8 @@ func printSummary(msg *FeedMessage) {
 		fmt.Println("\nTrip Updates (first 3):")
 		for _, e := range tu[:min(3, len(tu))] {
 			del := "none"
-			if e.TripUpdate.Delay != nil {
-				del = fmt.Sprintf("%ds", *e.TripUpdate.Delay)
+			if e.TripUpdate.hasDelay {
+				del = fmt.Sprintf("%ds", e.TripUpdate.Delay)
 			}
 			fmt.Printf("  [%s] TripID=%s RouteID=%s Delay=%s StopTimes=%d\n",
 				e.ID, e.TripUpdate.Trip.TripID, e.TripUpdate.Trip.RouteID, del, len(e.TripUpdate.StopTimeUpdates))
@@ -1151,8 +1176,8 @@ func printSummary(msg *FeedMessage) {
 			if e.Vehicle.Vehicle != nil {
 				id = e.Vehicle.Vehicle.ID
 			}
-			if e.Vehicle.CurrentStatus != nil {
-				st = enumName(*e.Vehicle.CurrentStatus, vehicleStatusNames)
+			if e.Vehicle.hasCurrentStatus {
+				st = enumName(e.Vehicle.CurrentStatus, vehicleStatusNames)
 			}
 			fmt.Printf("  [%s] VehicleID=%s Pos=(%.5f, %.5f) Status=%s StopID=%s\n",
 				e.ID, id, lat, lon, st, e.Vehicle.StopID)

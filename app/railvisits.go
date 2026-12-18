@@ -96,16 +96,16 @@ const (
 // bound and be recorded as early arrivals.
 func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUpdate) (sched, pred int64, ok bool) {
 	ev := s.Arrival
-	if ev == nil || (ev.Time == nil && ev.Delay == nil) {
+	if ev == nil || (!ev.hasTime && !ev.hasDelay) {
 		ev = s.Departure
 	}
-	if d := s.Departure; d != nil && (d.Time != nil || d.Delay != nil) && tt != nil && tt.originStop(ctx, tu.Trip.TripID) == s.StopID {
+	if d := s.Departure; d != nil && (d.hasTime || d.hasDelay) && tt != nil && tt.originStop(ctx, tu.Trip.TripID) == s.StopID {
 		ev = d // at the trip's first stop: its departure (see originStop)
 	}
-	if ev == nil || s.StopID == "" {
+	if ev == nil || (!ev.hasTime && !ev.hasDelay) || s.StopID == "" {
 		return 0, 0, false
 	}
-	feedTimes := ev.Time != nil && ev.Delay != nil
+	feedTimes := ev.hasTime && ev.hasDelay
 	var sec int64
 	found := false
 	if tt != nil {
@@ -113,7 +113,7 @@ func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUp
 	}
 	if !found {
 		if feedTimes {
-			return *ev.Time - int64(*ev.Delay), *ev.Time, true
+			return ev.Time - int64(ev.Delay), ev.Time, true
 		}
 		return 0, 0, false
 	}
@@ -126,7 +126,7 @@ func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUp
 		// The feed's scheduled time minus the timetable's offset is near the
 		// service day's reference (local midnight); +12 h lands mid-day so a
 		// few seconds either side cannot pick the wrong date.
-		at := time.Unix(*ev.Time-int64(*ev.Delay)-sec, 0).Add(12 * time.Hour).In(madrid)
+		at := time.Unix(ev.Time-int64(ev.Delay)-sec, 0).Add(12 * time.Hour).In(madrid)
 		ref, err = gtfsServiceDayRef(at.Format("20060102"))
 	default:
 		return 0, 0, false
@@ -136,13 +136,13 @@ func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUp
 	}
 	sched = ref.Unix() + sec
 	switch {
-	case ev.Time != nil:
-		pred = *ev.Time
+	case ev.hasTime:
+		pred = ev.Time
 	default:
-		pred = sched + int64(*ev.Delay)
+		pred = sched + int64(ev.Delay)
 	}
 	if feedTimes {
-		if diff := (pred - sched) - int64(*ev.Delay); diff > railFeedDisagree || diff < -railFeedDisagree {
+		if diff := (pred - sched) - int64(ev.Delay); diff > railFeedDisagree || diff < -railFeedDisagree {
 			return 0, 0, false
 		}
 	}

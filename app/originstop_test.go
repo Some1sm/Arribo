@@ -23,10 +23,10 @@ func TestOriginStopUsesDeparture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := func(hms int64) *int64 { v := ref.Unix() + hms; return &v }
+	at := func(hms int64) int64 { return ref.Unix() + hms }
 	tu := &TripUpdate{Trip: TripDescriptor{TripID: "1987_0188", StartDate: "20261124"}, StopTimeUpdates: []StopTimeUpdate{
-		{StopID: "2034", Arrival: &StopTimeEvent{Time: at(23*3600 + 3*60 + 30 - 327)}, Departure: &StopTimeEvent{Time: at(23*3600 + 3*60 + 30)}},
-		{StopID: "2033", Arrival: &StopTimeEvent{Time: at(23*3600 + 5*60 + 36)}},
+		{StopID: "2034", Arrival: &StopTimeEvent{Time: at(23*3600 + 3*60 + 30 - 327), hasTime: true}, Departure: &StopTimeEvent{Time: at(23*3600 + 3*60 + 30), hasTime: true}},
+		{StopID: "2033", Arrival: &StopTimeEvent{Time: at(23*3600 + 5*60 + 36), hasTime: true}},
 	}}
 	if got := tt.originStop(ctx, "1987_0188"); got != "2034" {
 		t.Fatalf("originStop = %q", got)

@@ -180,8 +180,8 @@ func TestGtfsRtVehiclePosition(t *testing.T) {
 	if e.Vehicle.Trip == nil || e.Vehicle.Trip.TripID != "trip-123" || e.Vehicle.Trip.RouteID != "L1" {
 		t.Errorf("unexpected trip: %+v", e.Vehicle.Trip)
 	}
-	if e.Vehicle.Trip.DirectionID == nil || *e.Vehicle.Trip.DirectionID != 1 {
-		t.Errorf("expected directionId 1, got %v", e.Vehicle.Trip.DirectionID)
+	if !e.Vehicle.Trip.hasDirectionID || e.Vehicle.Trip.DirectionID != 1 {
+		t.Errorf("expected directionId 1, got %v (has=%v)", e.Vehicle.Trip.DirectionID, e.Vehicle.Trip.hasDirectionID)
 	}
 	if e.Vehicle.Vehicle == nil || e.Vehicle.Vehicle.ID != "veh-456" || e.Vehicle.Vehicle.LicensePlate != "1234-ABC" {
 		t.Errorf("unexpected vehicle descriptor: %+v", e.Vehicle.Vehicle)
@@ -195,26 +195,26 @@ func TestGtfsRtVehiclePosition(t *testing.T) {
 	if math.Abs(float64(e.Vehicle.Position.Longitude-2.4445)) > 0.0001 {
 		t.Errorf("unexpected longitude: %f", e.Vehicle.Position.Longitude)
 	}
-	if e.Vehicle.Position.Bearing == nil || math.Abs(float64(*e.Vehicle.Position.Bearing-90.5)) > 0.001 {
-		t.Errorf("unexpected bearing: %v", e.Vehicle.Position.Bearing)
+	if !e.Vehicle.Position.hasBearing || math.Abs(float64(e.Vehicle.Position.Bearing-90.5)) > 0.001 {
+		t.Errorf("unexpected bearing: %v (has=%v)", e.Vehicle.Position.Bearing, e.Vehicle.Position.hasBearing)
 	}
-	if e.Vehicle.Position.Odometer == nil || math.Abs(*e.Vehicle.Position.Odometer-12345.67) > 0.001 {
-		t.Errorf("unexpected odometer: %v", e.Vehicle.Position.Odometer)
+	if !e.Vehicle.Position.hasOdometer || math.Abs(e.Vehicle.Position.Odometer-12345.67) > 0.001 {
+		t.Errorf("unexpected odometer: %v (has=%v)", e.Vehicle.Position.Odometer, e.Vehicle.Position.hasOdometer)
 	}
-	if e.Vehicle.Position.Speed == nil || math.Abs(float64(*e.Vehicle.Position.Speed-11.2)) > 0.001 {
-		t.Errorf("unexpected speed: %v", e.Vehicle.Position.Speed)
+	if !e.Vehicle.Position.hasSpeed || math.Abs(float64(e.Vehicle.Position.Speed-11.2)) > 0.001 {
+		t.Errorf("unexpected speed: %v (has=%v)", e.Vehicle.Position.Speed, e.Vehicle.Position.hasSpeed)
 	}
-	if e.Vehicle.CurrentStatus == nil || *e.Vehicle.CurrentStatus != 1 {
-		t.Errorf("expected currentStatus 1, got %v", e.Vehicle.CurrentStatus)
+	if !e.Vehicle.hasCurrentStatus || e.Vehicle.CurrentStatus != 1 {
+		t.Errorf("expected currentStatus 1, got %v (has=%v)", e.Vehicle.CurrentStatus, e.Vehicle.hasCurrentStatus)
 	}
-	if e.Vehicle.CurrentStopSequence == nil || *e.Vehicle.CurrentStopSequence != 4 {
-		t.Errorf("expected currentStopSequence 4, got %v", e.Vehicle.CurrentStopSequence)
+	if !e.Vehicle.hasCurrentStopSequence || e.Vehicle.CurrentStopSequence != 4 {
+		t.Errorf("expected currentStopSequence 4, got %v (has=%v)", e.Vehicle.CurrentStopSequence, e.Vehicle.hasCurrentStopSequence)
 	}
 	if e.Vehicle.StopID != "stop-789" {
 		t.Errorf("expected stopId stop-789, got %q", e.Vehicle.StopID)
 	}
-	if e.Vehicle.OccupancyStatus == nil || *e.Vehicle.OccupancyStatus != 2 {
-		t.Errorf("expected occupancyStatus 2, got %v", e.Vehicle.OccupancyStatus)
+	if !e.Vehicle.hasOccupancyStatus || e.Vehicle.OccupancyStatus != 2 {
+		t.Errorf("expected occupancyStatus 2, got %v (has=%v)", e.Vehicle.OccupancyStatus, e.Vehicle.hasOccupancyStatus)
 	}
 }
 
@@ -264,21 +264,21 @@ func TestGtfsRtTripUpdateNegativeDelay(t *testing.T) {
 	if tuDec == nil {
 		t.Fatal("expected non-nil TripUpdate")
 	}
-	if tuDec.Delay == nil || *tuDec.Delay != -120 {
-		t.Errorf("expected trip delay -120, got %v", tuDec.Delay)
+	if !tuDec.hasDelay || tuDec.Delay != -120 {
+		t.Errorf("expected trip delay -120, got %v (has=%v)", tuDec.Delay, tuDec.hasDelay)
 	}
 	if len(tuDec.StopTimeUpdates) != 1 {
 		t.Fatalf("expected 1 stop time update, got %d", len(tuDec.StopTimeUpdates))
 	}
 	stuDec := tuDec.StopTimeUpdates[0]
-	if stuDec.StopSequence == nil || *stuDec.StopSequence != 3 {
-		t.Errorf("expected stopSequence 3, got %v", stuDec.StopSequence)
+	if !stuDec.hasStopSequence || stuDec.StopSequence != 3 {
+		t.Errorf("expected stopSequence 3, got %v (has=%v)", stuDec.StopSequence, stuDec.hasStopSequence)
 	}
-	if stuDec.Arrival == nil || stuDec.Arrival.Delay == nil || *stuDec.Arrival.Delay != -120 {
-		t.Errorf("expected arrival delay -120, got %v", stuDec.Arrival)
+	if stuDec.Arrival == nil || !stuDec.Arrival.hasDelay || stuDec.Arrival.Delay != -120 {
+		t.Errorf("expected arrival delay -120, got %+v", stuDec.Arrival)
 	}
-	if stuDec.Arrival.Time == nil || *stuDec.Arrival.Time != 1700000300 {
-		t.Errorf("expected arrival time 1700000300, got %v", stuDec.Arrival.Time)
+	if !stuDec.Arrival.hasTime || stuDec.Arrival.Time != 1700000300 {
+		t.Errorf("expected arrival time 1700000300, got %v (has=%v)", stuDec.Arrival.Time, stuDec.Arrival.hasTime)
 	}
 	if stuDec.ScheduleRelationship != 1 {
 		t.Errorf("expected scheduleRelationship 1 (SKIPPED), got %d", stuDec.ScheduleRelationship)
@@ -1420,6 +1420,224 @@ func TestReadInputBytesAndRunGtfsRtDumpOfflineErrors(t *testing.T) {
 			t.Fatalf("runGtfsRtDump(corrupt HTTP) = %d, want 2", code)
 		}
 	})
+}
+
+func TestGtfsRtZeroVsAbsentScalarParity(t *testing.T) {
+	// 1. Encode every optional scalar field explicitly as 0.
+	var tdZero []byte
+	tdZero = append(tdZero, encStringField(1, "T0")...)
+	tdZero = append(tdZero, encVarintField(6, 0)...) // direction_id = 0
+
+	var vdZero []byte
+	vdZero = append(vdZero, encStringField(1, "V0")...)
+	vdZero = append(vdZero, encVarintField(4, 0)...) // wheelchair_accessible = 0 (NO_VALUE)
+
+	var steZero []byte
+	steZero = append(steZero, encInt32Field(1, 0)...) // delay = 0
+	steZero = append(steZero, encInt64Field(2, 0)...) // time = 0
+	steZero = append(steZero, encInt32Field(3, 0)...) // uncertainty = 0
+
+	var stuZero []byte
+	stuZero = append(stuZero, encVarintField(1, 0)...) // stop_sequence = 0
+	stuZero = append(stuZero, encMsgField(2, steZero)...)
+	stuZero = append(stuZero, encStringField(4, "S0")...)
+
+	var tuZero []byte
+	tuZero = append(tuZero, encMsgField(1, tdZero)...)
+	tuZero = append(tuZero, encMsgField(2, stuZero)...)
+	tuZero = append(tuZero, encMsgField(3, vdZero)...)
+	tuZero = append(tuZero, encVarintField(4, 0)...) // timestamp = 0
+	tuZero = append(tuZero, encInt32Field(5, 0)...)  // delay = 0
+
+	var posZero []byte
+	posZero = append(posZero, encFloatField(1, 41.4)...)
+	posZero = append(posZero, encFloatField(2, 2.2)...)
+	posZero = append(posZero, encFloatField(3, 0)...)  // bearing = 0
+	posZero = append(posZero, encDoubleField(4, 0)...) // odometer = 0
+	posZero = append(posZero, encFloatField(5, 0)...)  // speed = 0
+
+	var vpZero []byte
+	vpZero = append(vpZero, encMsgField(1, tdZero)...)
+	vpZero = append(vpZero, encMsgField(2, posZero)...)
+	vpZero = append(vpZero, encVarintField(3, 0)...) // current_stop_sequence = 0
+	vpZero = append(vpZero, encVarintField(4, 0)...) // current_status = 0 (INCOMING_AT)
+	vpZero = append(vpZero, encVarintField(5, 0)...) // timestamp = 0
+	vpZero = append(vpZero, encMsgField(8, vdZero)...)
+	vpZero = append(vpZero, encVarintField(9, 0)...) // occupancy_status = 0 (EMPTY)
+
+	var ieZero []byte
+	ieZero = append(ieZero, encStringField(2, "R0")...)
+	ieZero = append(ieZero, encInt32Field(3, 0)...) // route_type = 0
+
+	var alZero []byte
+	alZero = append(alZero, encMsgField(5, ieZero)...)
+
+	var feedZero []byte
+	feedZero = append(feedZero, encMsgField(2, append(encStringField(1, "TU0"), encMsgField(3, tuZero)...))...)
+	feedZero = append(feedZero, encMsgField(2, append(encStringField(1, "VP0"), encMsgField(4, vpZero)...))...)
+	feedZero = append(feedZero, encMsgField(2, append(encStringField(1, "AL0"), encMsgField(5, alZero)...))...)
+
+	msgZero, err := decodeGtfsRealtime(feedZero)
+	if err != nil {
+		t.Fatalf("decode all-zero feed: %v", err)
+	}
+
+	// Verify decoded presence flags & tripUpdateDelay(0) != nil.
+	tu := msgZero.Entities[0].TripUpdate
+	if !tu.Trip.hasDirectionID || tu.Trip.DirectionID != 0 {
+		t.Errorf("Trip.DirectionID: got %d (has=%v), want 0 (has=true)", tu.Trip.DirectionID, tu.Trip.hasDirectionID)
+	}
+	if !tu.Vehicle.hasWheelchairAccessible || tu.Vehicle.WheelchairAccessible != 0 {
+		t.Errorf("Vehicle.WheelchairAccessible: got %d (has=%v), want 0 (has=true)", tu.Vehicle.WheelchairAccessible, tu.Vehicle.hasWheelchairAccessible)
+	}
+	if !tu.hasTimestamp || tu.Timestamp != 0 || !tu.hasDelay || tu.Delay != 0 {
+		t.Errorf("TripUpdate timestamp/delay: got ts=%d(%v) delay=%d(%v)", tu.Timestamp, tu.hasTimestamp, tu.Delay, tu.hasDelay)
+	}
+	if d := tripUpdateDelay(tu); d == nil || *d != 0 {
+		t.Errorf("tripUpdateDelay(explicit 0) = %v, want *0", d)
+	}
+	stu := tu.StopTimeUpdates[0]
+	if !stu.hasStopSequence || stu.StopSequence != 0 {
+		t.Errorf("StopTimeUpdate.StopSequence: got %d (has=%v), want 0 (has=true)", stu.StopSequence, stu.hasStopSequence)
+	}
+	if !stu.Arrival.hasDelay || stu.Arrival.Delay != 0 || !stu.Arrival.hasTime || stu.Arrival.Time != 0 || !stu.Arrival.hasUncertainty || stu.Arrival.Uncertainty != 0 {
+		t.Errorf("StopTimeEvent zero fields: %+v", stu.Arrival)
+	}
+	vp := msgZero.Entities[1].Vehicle
+	if !vp.Position.hasBearing || !vp.Position.hasOdometer || !vp.Position.hasSpeed {
+		t.Errorf("Position zero flags: %+v", vp.Position)
+	}
+	if !vp.hasCurrentStopSequence || !vp.hasCurrentStatus || !vp.hasTimestamp || !vp.hasOccupancyStatus {
+		t.Errorf("VehiclePosition zero flags: %+v", vp)
+	}
+	ie := msgZero.Entities[2].Alert.InformedEntities[0]
+	if !ie.hasRouteType || ie.RouteType != 0 {
+		t.Errorf("EntitySelector.RouteType: got %d (has=%v), want 0 (has=true)", ie.RouteType, ie.hasRouteType)
+	}
+
+	// Verify JSON emits every explicit zero scalar.
+	jbZero, err := json.Marshal(msgZero)
+	if err != nil {
+		t.Fatalf("marshal all-zero: %v", err)
+	}
+	var rootZero map[string]any
+	if err := json.Unmarshal(jbZero, &rootZero); err != nil {
+		t.Fatalf("unmarshal all-zero: %v", err)
+	}
+	entsZero := rootZero["entity"].([]any)
+	tuJSON := entsZero[0].(map[string]any)["tripUpdate"].(map[string]any)
+	if tuJSON["timestamp"] != "0" || tuJSON["delay"] != float64(0) {
+		t.Errorf("zero tripUpdate JSON missing explicit zeros: %v", tuJSON)
+	}
+	if tuJSON["trip"].(map[string]any)["directionId"] != float64(0) {
+		t.Errorf("zero trip.directionId missing: %v", tuJSON["trip"])
+	}
+	if tuJSON["vehicle"].(map[string]any)["wheelchairAccessible"] != "NO_VALUE" {
+		t.Errorf("zero vehicle.wheelchairAccessible missing: %v", tuJSON["vehicle"])
+	}
+	stuJSON := tuJSON["stopTimeUpdate"].([]any)[0].(map[string]any)
+	if stuJSON["stopSequence"] != float64(0) {
+		t.Errorf("zero stopSequence missing: %v", stuJSON)
+	}
+	arrJSON := stuJSON["arrival"].(map[string]any)
+	if arrJSON["delay"] != float64(0) || arrJSON["time"] != "0" || arrJSON["uncertainty"] != float64(0) {
+		t.Errorf("zero arrival fields missing: %v", arrJSON)
+	}
+	vpJSON := entsZero[1].(map[string]any)["vehicle"].(map[string]any)
+	posJSON := vpJSON["position"].(map[string]any)
+	if posJSON["bearing"] != float64(0) || posJSON["odometer"] != float64(0) || posJSON["speed"] != float64(0) {
+		t.Errorf("zero position fields missing: %v", posJSON)
+	}
+	if vpJSON["currentStopSequence"] != float64(0) || vpJSON["currentStatus"] != "INCOMING_AT" ||
+		vpJSON["timestamp"] != "0" || vpJSON["occupancyStatus"] != "EMPTY" {
+		t.Errorf("zero vehiclePosition fields missing: %v", vpJSON)
+	}
+	ieJSON := entsZero[2].(map[string]any)["alert"].(map[string]any)["informedEntity"].([]any)[0].(map[string]any)
+	if ieJSON["routeType"] != float64(0) {
+		t.Errorf("zero routeType missing: %v", ieJSON)
+	}
+
+	// 2. Encode the same structure with every optional scalar omitted.
+	tdAbs := encStringField(1, "T0")
+	vdAbs := encStringField(1, "V0")
+	stuAbs := append(encMsgField(2, nil), encStringField(4, "S0")...)
+	var tuAbs []byte
+	tuAbs = append(tuAbs, encMsgField(1, tdAbs)...)
+	tuAbs = append(tuAbs, encMsgField(2, stuAbs)...)
+	tuAbs = append(tuAbs, encMsgField(3, vdAbs)...)
+
+	var posAbs []byte
+	posAbs = append(posAbs, encFloatField(1, 41.4)...)
+	posAbs = append(posAbs, encFloatField(2, 2.2)...)
+
+	var vpAbs []byte
+	vpAbs = append(vpAbs, encMsgField(1, tdAbs)...)
+	vpAbs = append(vpAbs, encMsgField(2, posAbs)...)
+	vpAbs = append(vpAbs, encMsgField(8, vdAbs)...)
+
+	ieAbs := encStringField(2, "R0")
+	alAbs := encMsgField(5, ieAbs)
+
+	var feedAbs []byte
+	feedAbs = append(feedAbs, encMsgField(2, append(encStringField(1, "TU0"), encMsgField(3, tuAbs)...))...)
+	feedAbs = append(feedAbs, encMsgField(2, append(encStringField(1, "VP0"), encMsgField(4, vpAbs)...))...)
+	feedAbs = append(feedAbs, encMsgField(2, append(encStringField(1, "AL0"), encMsgField(5, alAbs)...))...)
+
+	msgAbs, err := decodeGtfsRealtime(feedAbs)
+	if err != nil {
+		t.Fatalf("decode absent feed: %v", err)
+	}
+	if d := tripUpdateDelay(msgAbs.Entities[0].TripUpdate); d != nil {
+		t.Errorf("tripUpdateDelay(absent) = %d, want nil", *d)
+	}
+
+	jbAbs, err := json.Marshal(msgAbs)
+	if err != nil {
+		t.Fatalf("marshal absent: %v", err)
+	}
+	var rootAbs map[string]any
+	if err := json.Unmarshal(jbAbs, &rootAbs); err != nil {
+		t.Fatalf("unmarshal absent: %v", err)
+	}
+	entsAbs := rootAbs["entity"].([]any)
+	tuAbsJSON := entsAbs[0].(map[string]any)["tripUpdate"].(map[string]any)
+	for _, k := range []string{"timestamp", "delay"} {
+		if _, ok := tuAbsJSON[k]; ok {
+			t.Errorf("absent tripUpdate.%s should be omitted: %v", k, tuAbsJSON)
+		}
+	}
+	if _, ok := tuAbsJSON["trip"].(map[string]any)["directionId"]; ok {
+		t.Errorf("absent directionId should be omitted: %v", tuAbsJSON["trip"])
+	}
+	if _, ok := tuAbsJSON["vehicle"].(map[string]any)["wheelchairAccessible"]; ok {
+		t.Errorf("absent wheelchairAccessible should be omitted: %v", tuAbsJSON["vehicle"])
+	}
+	stuAbsJSON := tuAbsJSON["stopTimeUpdate"].([]any)[0].(map[string]any)
+	if _, ok := stuAbsJSON["stopSequence"]; ok {
+		t.Errorf("absent stopSequence should be omitted: %v", stuAbsJSON)
+	}
+	arrAbsJSON := stuAbsJSON["arrival"].(map[string]any)
+	for _, k := range []string{"delay", "time", "uncertainty"} {
+		if _, ok := arrAbsJSON[k]; ok {
+			t.Errorf("absent arrival.%s should be omitted: %v", k, arrAbsJSON)
+		}
+	}
+	vpAbsJSON := entsAbs[1].(map[string]any)["vehicle"].(map[string]any)
+	posAbsJSON := vpAbsJSON["position"].(map[string]any)
+	for _, k := range []string{"bearing", "odometer", "speed"} {
+		if _, ok := posAbsJSON[k]; ok {
+			t.Errorf("absent position.%s should be omitted: %v", k, posAbsJSON)
+		}
+	}
+	for _, k := range []string{"currentStopSequence", "currentStatus", "timestamp", "occupancyStatus"} {
+		if _, ok := vpAbsJSON[k]; ok {
+			t.Errorf("absent vehicle.%s should be omitted: %v", k, vpAbsJSON)
+		}
+	}
+	ieAbsJSON := entsAbs[2].(map[string]any)["alert"].(map[string]any)["informedEntity"].([]any)[0].(map[string]any)
+	if _, ok := ieAbsJSON["routeType"]; ok {
+		t.Errorf("absent routeType should be omitted: %v", ieAbsJSON)
+	}
 }
 
 // Silence unused io import warning if any

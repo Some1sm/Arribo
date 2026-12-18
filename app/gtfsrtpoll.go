@@ -10,6 +10,7 @@ package main
 // snapshot pointer.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,10 +154,39 @@ func (p *rtPoller) backoffGuard() *upstreamBackoff {
 var cataloniaBounds = GeoBounds{MinLat: 40.5, MaxLat: 42.9, MinLon: 0.15, MaxLon: 3.4}
 
 const (
-	rtMaxBody      = 32 << 20
-	rtMaxBackoff   = 5 * time.Minute
-	rtMaxRedirects = 10
+	rtMaxBody       = 32 << 20
+	rtBufPoolMaxCap = 4 << 20 // drop pooled fetch buffers larger than 4 MiB
+	rtMaxBackoff    = 5 * time.Minute
+	rtMaxRedirects  = 10
 )
+
+var rtBufPool = sync.Pool{
+	New: func() any { return new(bytes.Buffer) },
+}
+
+func getRTBuf(contentLength int64) *bytes.Buffer {
+	buf := rtBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	if contentLength > 0 && contentLength <= rtMaxBody {
+		// Pre-grow with MinRead headroom so ReadFrom hits EOF without reallocating.
+		want := int(contentLength) + bytes.MinRead
+		if buf.Cap() < want {
+			buf.Grow(want)
+		}
+	}
+	return buf
+}
+
+func putRTBuf(buf *bytes.Buffer) {
+	if buf == nil {
+		return
+	}
+	if buf.Cap() > rtBufPoolMaxCap {
+		return
+	}
+	buf.Reset()
+	rtBufPool.Put(buf)
+}
 
 var (
 	errBlockedOutboundAddress = errors.New("refused connection to non-public address")
@@ -330,14 +360,20 @@ func rtFetchAuthWithNow(ctx context.Context, url, auth string, nowFn func() time
 		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), now, rtMaxBackoff)
 		return nil, &upstreamHTTPError{StatusCode: res.StatusCode, RetryAfter: ra, HasRetry: hasRA}
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, rtMaxBody+1))
-	if err != nil {
-		return nil, errors.New(nodeErrMessage(err))
-	}
-	if len(b) > rtMaxBody {
+	if res.ContentLength > rtMaxBody {
 		return nil, errors.New("body too large")
 	}
-	return b, nil
+	buf := getRTBuf(res.ContentLength)
+	defer putRTBuf(buf)
+	if _, err := buf.ReadFrom(io.LimitReader(res.Body, rtMaxBody+1)); err != nil {
+		return nil, errors.New(nodeErrMessage(err))
+	}
+	if buf.Len() > rtMaxBody {
+		return nil, errors.New("body too large")
+	}
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	return out, nil
 }
 
 var errRTSubfeedCooldown = errors.New("upstream in cooldown")
@@ -610,8 +646,13 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 		tripVehicles = map[string]string{}
 	}
 	canceled := map[string]bool{}
-	tripStops := map[string][]string{} // stops (platforms, for FGC) each trip update names
-	var cancels []railCancel           // announced cancellations for the history database
+	var tripStops map[string][]string // stops (platforms, for FGC; first stop, for AMB) each trip update names
+	keepAllTripStops := p.src.AgencyID == "fgc"
+	keepFirstTripStop := p.src.AgencyID == ambAgencyID
+	if keepAllTripStops || keepFirstTripStop {
+		tripStops = map[string][]string{}
+	}
+	var cancels []railCancel // announced cancellations for the history database
 	var synthVeh []rtVehicle
 	var tripFeedTS uint64
 	delays, err := func() (map[string]int32, error) {
@@ -651,9 +692,18 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 					tripVehicles[e.TripUpdate.Trip.TripID] = id
 				}
 			}
-			for _, s := range e.TripUpdate.StopTimeUpdates {
-				if s.StopID != "" {
-					tripStops[e.TripUpdate.Trip.TripID] = append(tripStops[e.TripUpdate.Trip.TripID], s.StopID)
+			if keepAllTripStops {
+				for _, s := range e.TripUpdate.StopTimeUpdates {
+					if s.StopID != "" {
+						tripStops[e.TripUpdate.Trip.TripID] = append(tripStops[e.TripUpdate.Trip.TripID], s.StopID)
+					}
+				}
+			} else if keepFirstTripStop {
+				for _, s := range e.TripUpdate.StopTimeUpdates {
+					if s.StopID != "" {
+						tripStops[e.TripUpdate.Trip.TripID] = []string{s.StopID}
+						break
+					}
 				}
 			}
 			// Some feeds (FGC) send predicted times only, no delay: those
@@ -719,15 +769,15 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 
 // tripUpdateDelay is the trip-level delay, else the first stop event's.
 func tripUpdateDelay(tu *TripUpdate) *int32 {
-	if tu.Delay != nil {
-		return tu.Delay
+	if tu.hasDelay {
+		return &tu.Delay
 	}
 	for _, s := range tu.StopTimeUpdates {
-		if s.Arrival != nil && s.Arrival.Delay != nil {
-			return s.Arrival.Delay
+		if s.Arrival != nil && s.Arrival.hasDelay {
+			return &s.Arrival.Delay
 		}
-		if s.Departure != nil && s.Departure.Delay != nil {
-			return s.Departure.Delay
+		if s.Departure != nil && s.Departure.hasDelay {
+			return &s.Departure.Delay
 		}
 	}
 	return nil
@@ -798,11 +848,11 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		if vp.Trip != nil {
 			v.TripID, v.RouteID = vp.Trip.TripID, vp.Trip.RouteID
 		}
-		if vp.CurrentStatus != nil {
-			v.CurrentStatus = enumName(*vp.CurrentStatus, vehicleStatusNames)
+		if vp.hasCurrentStatus {
+			v.CurrentStatus = enumName(vp.CurrentStatus, vehicleStatusNames)
 		}
-		if vp.Timestamp != nil {
-			v.ObservedAt = int64(*vp.Timestamp)
+		if vp.hasTimestamp {
+			v.ObservedAt = int64(vp.Timestamp)
 		}
 		if d, ok := snap.TripDelays[v.TripID]; ok && v.TripID != "" {
 			d := d

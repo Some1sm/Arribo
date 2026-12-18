@@ -301,11 +301,11 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 		if vp.Vehicle != nil {
 			v.VehicleID = vp.Vehicle.ID
 		}
-		if vp.CurrentStatus != nil {
-			v.CurrentStatus = enumName(*vp.CurrentStatus, vehicleStatusNames)
+		if vp.hasCurrentStatus {
+			v.CurrentStatus = enumName(vp.CurrentStatus, vehicleStatusNames)
 		}
-		if vp.Timestamp != nil {
-			v.ObservedAt = int64(*vp.Timestamp)
+		if vp.hasTimestamp {
+			v.ObservedAt = int64(vp.Timestamp)
 		}
 		if d, ok := delays[num]; ok {
 			d := d

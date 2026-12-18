@@ -267,10 +267,10 @@ func tramVehiclesFromFeed(ctx context.Context, agencyID string, tt *rtTimetable,
 				continue
 			}
 			var tUnix int64
-			if stu.Arrival != nil && stu.Arrival.Time != nil {
-				tUnix = *stu.Arrival.Time
-			} else if stu.Departure != nil && stu.Departure.Time != nil {
-				tUnix = *stu.Departure.Time
+			if stu.Arrival != nil && stu.Arrival.hasTime {
+				tUnix = stu.Arrival.Time
+			} else if stu.Departure != nil && stu.Departure.hasTime {
+				tUnix = stu.Departure.Time
 			}
 			if tUnix <= 0 {
 				continue

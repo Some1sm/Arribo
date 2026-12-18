@@ -2221,3 +2221,50 @@ func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
 		}
 	})
 }
+
+func TestCachedAmbRouteIndexImmediateEviction(t *testing.T) {
+	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
+	ambRouteIdxMu.Lock()
+	prevCache := ambRouteIdxCache
+	ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+	ambRouteIdxMu.Unlock()
+	t.Cleanup(func() {
+		if hadAmb {
+			rtCatalog.Store(ambAgencyID, prevAmb)
+		} else {
+			rtCatalog.Delete(ambAgencyID)
+		}
+		ambRouteIdxMu.Lock()
+		ambRouteIdxCache = prevCache
+		ambRouteIdxMu.Unlock()
+	})
+
+	op1 := &rtCatalogOp{Lines: []rtRoute{{Code: "B25", Name: "v1"}}}
+	op2 := &rtCatalogOp{Lines: []rtRoute{{Code: "B25", Name: "v2"}}}
+
+	rtCatalog.Store(ambAgencyID, op1)
+	idx1 := cachedAmbRouteIndex(op1)
+	if got := idx1[ambNormLine("B25")]; len(got) != 1 || got[0].Name != "v1" {
+		t.Fatalf("unexpected op1 index: %+v", idx1)
+	}
+
+	// Replace op1 with op2 in rtCatalog; the very next miss must immediately evict op1.
+	rtCatalog.Store(ambAgencyID, op2)
+	idx2 := cachedAmbRouteIndex(op2)
+	if got := idx2[ambNormLine("B25")]; len(got) != 1 || got[0].Name != "v2" {
+		t.Fatalf("unexpected op2 index: %+v", idx2)
+	}
+
+	ambRouteIdxMu.RLock()
+	_, op1Cached := ambRouteIdxCache[op1]
+	_, op2Cached := ambRouteIdxCache[op2]
+	cacheLen := len(ambRouteIdxCache)
+	ambRouteIdxMu.RUnlock()
+
+	if op1Cached {
+		t.Fatal("superseded *rtCatalogOp op1 was not immediately evicted from ambRouteIdxCache")
+	}
+	if !op2Cached || cacheLen != 1 {
+		t.Fatalf("expected only op2 in ambRouteIdxCache, got op2Cached=%v len=%d", op2Cached, cacheLen)
+	}
+}

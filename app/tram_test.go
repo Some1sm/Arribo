@@ -122,7 +122,7 @@ func TestTramVehiclesFromFeed(t *testing.T) {
 				Trip:    TripDescriptor{TripID: "TR1", RouteID: "1"},
 				Vehicle: &VehicleDescriptor{ID: "101", Label: "101"},
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "S2", Arrival: &StopTimeEvent{Time: &tArr}},
+					{StopID: "S2", Arrival: &StopTimeEvent{Time: tArr, hasTime: true}},
 				},
 			},
 		}},
@@ -191,9 +191,8 @@ func TestTramVehiclesFromFeedPlacementBranches(t *testing.T) {
 		},
 	}
 
-	at := func(sec int64) *int64 {
-		v := now.Unix() + sec
-		return &v
+	at := func(sec int64) int64 {
+		return now.Unix() + sec
 	}
 	fm := &FeedMessage{
 		Header: FeedHeader{Timestamp: uint64(now.Unix())},
@@ -202,35 +201,35 @@ func TestTramVehiclesFromFeedPlacementBranches(t *testing.T) {
 				ID: "e_stop_eta",
 				TripUpdate: &TripUpdate{
 					Trip:            TripDescriptor{TripID: "TR_STOP_ETA", RouteID: "1"},
-					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: at(15)}}},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: at(15), hasTime: true}}},
 				},
 			},
 			{
 				ID: "e_stop_first",
 				TripUpdate: &TripUpdate{
 					Trip:            TripDescriptor{TripID: "TR_STOP_FIRST", RouteID: "1"},
-					StopTimeUpdates: []StopTimeUpdate{{StopID: "S1", Arrival: &StopTimeEvent{Time: at(50)}}},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S1", Arrival: &StopTimeEvent{Time: at(50), hasTime: true}}},
 				},
 			},
 			{
 				ID: "e_clamp",
 				TripUpdate: &TripUpdate{
 					Trip:            TripDescriptor{TripID: "TR_CLAMP", RouteID: "1"},
-					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: at(150)}}},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: at(150), hasTime: true}}},
 				},
 			},
 			{
 				ID: "e_fb",
 				TripUpdate: &TripUpdate{
 					Trip:            TripDescriptor{TripID: "TR_FB", RouteID: "1"},
-					StopTimeUpdates: []StopTimeUpdate{{StopID: "R2", Arrival: &StopTimeEvent{Time: at(37)}}},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "R2", Arrival: &StopTimeEvent{Time: at(37), hasTime: true}}},
 				},
 			},
 			{
 				ID: "e_unmatched",
 				TripUpdate: &TripUpdate{
 					Trip:            TripDescriptor{TripID: "TR_UNMATCHED", RouteID: "1"},
-					StopTimeUpdates: []StopTimeUpdate{{StopID: "NO_SUCH_STOP", Arrival: &StopTimeEvent{Time: at(30)}}},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "NO_SUCH_STOP", Arrival: &StopTimeEvent{Time: at(30), hasTime: true}}},
 				},
 			},
 		},

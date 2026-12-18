@@ -17,7 +17,7 @@ func TestTripUpdateSoon(t *testing.T) {
 	ts := uint64(1795546731)
 	at := func(sec int64) *TripUpdate {
 		v := int64(ts) + sec
-		return &TripUpdate{StopTimeUpdates: []StopTimeUpdate{{StopID: "a"}, {StopID: "b", Arrival: &StopTimeEvent{Time: &v}}}}
+		return &TripUpdate{StopTimeUpdates: []StopTimeUpdate{{StopID: "a"}, {StopID: "b", Arrival: &StopTimeEvent{Time: v, hasTime: true}}}}
 	}
 	if !tripUpdateSoon(at(10*60), ts) {
 		t.Errorf("a bus due in 10 min is running")
