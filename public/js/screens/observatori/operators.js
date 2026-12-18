@@ -4,7 +4,6 @@
  * Classes and design tokens only: no inline styles (design_system_test). */
 (function () {
   'use strict';
-  const list = xs => (window.ArriboI18n ? window.ArriboI18n.list(xs) : (xs.length <= 1 ? (xs[0] || '') : `${xs.slice(0, -1).join(', ')} i ${xs[xs.length - 1]}`));
   const lang = () => (window.ArriboI18n ? window.ArriboI18n.lang : 'ca');
   const locale = () => (lang() === 'en' ? 'en-GB' : (lang() === 'es' ? 'es-ES' : 'ca-ES'));
   const dec = v => (lang() === 'en' ? String(v) : String(v).replace('.', ','));
@@ -713,7 +712,6 @@
     const short = o => o.shortName || o.name;
     const names = named.map(short);
     if (movEnabled && !named.some(o => o.id === 'moventis')) names.push('Moventis');
-    const buses = named.filter(o => o.trackable !== false).map(short);
     const trains = named.filter(o => o.trackable === false).map(short);
     const eyebrow = document.getElementById('dades-eyebrow');
     if (eyebrow) {
@@ -723,7 +721,7 @@
     const intro = document.getElementById('dades-intro');
     if (intro && trains.length) {
       intro.removeAttribute('data-i18n');
-      intro.textContent = window.TransitUtils.t('ops.headerIntro', { buses: list(buses), trains: list(trains) });
+      intro.textContent = window.TransitUtils.t('ops.headerIntro');
     }
     document.title = window.TransitUtils.t('dades.pageTitleMulti');
   }

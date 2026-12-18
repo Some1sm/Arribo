@@ -325,7 +325,7 @@
       const sourceTagText = isGhost
         ? ''
         : (bus.positionSource === 'stop_predictions' ? mapT('map.popup.sourceStopPreds', null, 'Posició estimada (previsions)')
-          : ((isEst || bus.positionSource === 'gps_extrapolated') ? mapT('map.popup.sourceDeadReckoning', null, 'Estimació per estima (GPS perdut)')
+          : ((isEst || bus.positionSource === 'gps_extrapolated') ? mapT('map.popup.sourceDeadReckoning', null, 'Càlcul per estima (GPS perdut)')
             : (bus.positionSource === 'operator_gps' ? mapT('map.popup.sourceAmbGps', null, 'GPS en directe (AMB)') : mapT('map.popup.sourceLiveGps', null, 'GPS Directe (SIRI)'))));
       const ribbonHtml = (fromStop && toStop)
         ? `<div class="map-popup-route-ribbon"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot"></span><span class="map-popup-stop-name" title="${fromStop}">${fromStop}</span></div><div class="map-popup-route-connector">${MAP_POPUP_SVGS.arrowRight}</div><div class="map-popup-route-stop to"><span class="map-popup-stop-dot dest" style="background:${busColor || 'var(--c10-primary-light)'}; box-shadow:0 0 6px ${busColor || 'var(--c10-primary-light)'};"></span><span class="map-popup-stop-name" title="${toStop}">${toStop}</span></div></div>`

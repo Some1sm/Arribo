@@ -611,15 +611,15 @@ async function testFavoriteStopsAndHeaderBadge() {
   // Verify ArriboI18n integration in updateHeaderFavoritesBadge
   h.sandbox.ArriboI18n = {
     t(k, v) {
-      if (k === 'stopFeat.favCount') return `Favorites (${v.n})`;
-      if (k === 'stopFeat.favLabel') return 'Favorites';
+      if (k === 'stopFeat.favCount') return `Favourites (${v.n})`;
+      if (k === 'stopFeat.favLabel') return 'Favourites';
       return k;
     }
   };
   host.toggleFavoriteStop('303', 'Estació');
-  assert.equal(badge.textContent, 'Favorites (1)');
+  assert.equal(badge.textContent, 'Favourites (1)');
   host.toggleFavoriteStop('303');
-  assert.equal(badge.textContent, 'Favorites');
+  assert.equal(badge.textContent, 'Favourites');
 
   console.log('  ✓ favorite stops load/save/corrupt-JSON/100-cap/toggle and header badge');
 }

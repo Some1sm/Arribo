@@ -30,7 +30,7 @@
     'about.howPrivDesc': "Tus paradas favoritas, idioma, tema y filtros se guardan solo en tu dispositivo. No recopilamos datos personales ni ubicaciones. Puedes consultar todas las fuentes oficiales en la página de Fuentes de datos.",
     'sources.pageTitle': "Fuentes de datos y atribuciones | Arribo!",
     'sources.heroTitle': "Fuentes de datos y atribuciones",
-    'sources.heroIntro': "Operadores de transporte público, feeds en tiempo real, horarios GTFS, mapas y tarifas integrados en Arribo!.",
+    'sources.heroIntro': "Operadores de transporte público, feeds en tiempo real, horarios GTFS, mapas y tarifas integrados en Arribo!",
     'sources.operatorsHeading': "Operadores de transporte",
     'sources.infraHeading': "Mapas, rutas a pie y tarifas",
     'sources.mapsTitle': "Mapas base",

@@ -271,7 +271,7 @@
     'rail.at': "A {name}",
     'rail.toward': "Cap a {name}",
     'rail.noStation': "Estació no informada",
-    'rail.dest': "Destí {name}",
+    'rail.dest': "Destinació {name}",
     'rail.position': "posició {age}",
     'rail.delayTimetable': "retard calculat amb l'horari",
     'timeline.subtitleBus': "Telemetria oficial en temps real amb estimació automàtica en zones d'ombra",

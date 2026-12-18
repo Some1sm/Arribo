@@ -170,7 +170,7 @@
     'map.popup.chipElectric': "100% Eléctrico",
     'map.popup.chipHybrid': "Híbrido Eco",
     'map.popup.chipDeparture': "Salida {time}",
-    'map.popup.sourceDeadReckoning': "Estimación por estima (GPS perdido)",
+    'map.popup.sourceDeadReckoning': "Cálculo por estima (GPS perdido)",
     'map.popup.sourceAmbGps': "GPS en directo (AMB)",
     'map.popup.sourceStopPreds': "Posición estimada (previsiones)",
     'map.popup.sourceLiveGps': "GPS directo (SIRI)",
