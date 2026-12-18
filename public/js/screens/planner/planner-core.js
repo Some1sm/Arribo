@@ -114,6 +114,10 @@ class PlannerPageApp {
     this.initTheme();
     this.initMap();
     this.bindEvents();
+    const secondary = document.getElementById('planner-secondary-options');
+    if (secondary) {
+      this.setSecondaryOptionsVisibility(!secondary.classList.contains('is-collapsed'));
+    }
     this.journeyControls = new window.JourneyControls(this);
     window.TransitPwa?.init();
     document.addEventListener('arribo:lang', () => this.onLangChange());
