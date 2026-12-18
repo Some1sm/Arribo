@@ -98,20 +98,20 @@ func tripUpdateComputedDelay(ctx context.Context, tt *rtTimetable, tu *TripUpdat
 	}
 	for _, s := range tu.StopTimeUpdates {
 		ev := s.Arrival
-		if ev == nil || ev.Time == nil {
+		if ev == nil || !ev.hasTime {
 			ev = s.Departure
 		}
-		if d := s.Departure; d != nil && d.Time != nil && tt.originStop(ctx, tu.Trip.TripID) == s.StopID {
+		if d := s.Departure; d != nil && d.hasTime && tt.originStop(ctx, tu.Trip.TripID) == s.StopID {
 			ev = d // at the trip's first stop: its departure (see originStop)
 		}
-		if ev == nil || ev.Time == nil || s.StopID == "" {
+		if ev == nil || !ev.hasTime || s.StopID == "" {
 			continue
 		}
 		sched, ok := tt.scheduledSec(ctx, tu.Trip.TripID, s.StopID)
 		if !ok {
 			continue
 		}
-		d := int32(*ev.Time - (ref.Unix() + sched))
+		d := int32(ev.Time - (ref.Unix() + sched))
 		return &d
 	}
 	return nil

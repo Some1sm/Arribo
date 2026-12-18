@@ -69,13 +69,13 @@ const rtNoFeedRunningWindow = 30 * time.Minute
 func tripUpdateSoon(tu *TripUpdate, ts uint64) bool {
 	for _, s := range tu.StopTimeUpdates {
 		ev := s.Arrival
-		if ev == nil || ev.Time == nil {
+		if ev == nil || !ev.hasTime {
 			ev = s.Departure
 		}
-		if ev == nil || ev.Time == nil {
+		if ev == nil || !ev.hasTime {
 			continue
 		}
-		return ts == 0 || *ev.Time <= int64(ts)+int64(rtNoFeedRunningWindow/time.Second)
+		return ts == 0 || ev.Time <= int64(ts)+int64(rtNoFeedRunningWindow/time.Second)
 	}
 	return false
 }

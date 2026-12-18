@@ -1341,16 +1341,20 @@ func cachedAmbRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 	}
 	idx = ambCatalogRouteIndex(op)
 	ambRouteIdxMu.Lock()
-	if len(ambRouteIdxCache) > 32 {
-		liveOps := map[*rtCatalogOp]bool{}
+	if existing := ambRouteIdxCache[op]; existing != nil {
+		ambRouteIdxMu.Unlock()
+		return existing
+	}
+	if len(ambRouteIdxCache) > 0 {
+		liveOps := map[*rtCatalogOp]struct{}{}
 		rtCatalog.Range(func(_, v any) bool {
 			if c, ok := v.(*rtCatalogOp); ok && c != nil {
-				liveOps[c] = true
+				liveOps[c] = struct{}{}
 			}
 			return true
 		})
 		for k := range ambRouteIdxCache {
-			if !liveOps[k] {
+			if _, live := liveOps[k]; !live {
 				delete(ambRouteIdxCache, k)
 			}
 		}

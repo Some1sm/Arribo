@@ -17,7 +17,7 @@ func rvFeed(trips map[string][][3]int64) *FeedMessage {
 		for _, s := range stops { // {stop id number, predicted unix, delay s}
 			t, d := s[1], int32(s[2])
 			tu.StopTimeUpdates = append(tu.StopTimeUpdates, StopTimeUpdate{
-				StopID: "S" + string(rune('0'+s[0])), Arrival: &StopTimeEvent{Time: &t, Delay: &d},
+				StopID: "S" + string(rune('0'+s[0])), Arrival: &StopTimeEvent{Time: t, hasTime: true, Delay: d, hasDelay: true},
 			})
 		}
 		fm.Entities = append(fm.Entities, Entity{ID: trip, TripUpdate: tu})
@@ -93,7 +93,14 @@ func TestStuTimesTimetableChecks(t *testing.T) {
 	}
 	at := func(hms int64) int64 { return ref.Unix() + hms }
 	stu := func(stop string, tm *int64, d *int32) StopTimeUpdate {
-		return StopTimeUpdate{StopID: stop, Arrival: &StopTimeEvent{Time: tm, Delay: d}}
+		ev := &StopTimeEvent{}
+		if tm != nil {
+			ev.Time, ev.hasTime = *tm, true
+		}
+		if d != nil {
+			ev.Delay, ev.hasDelay = *d, true
+		}
+		return StopTimeUpdate{StopID: stop, Arrival: ev}
 	}
 	i64 := func(v int64) *int64 { return &v }
 	i32 := func(v int32) *int32 { return &v }
@@ -176,8 +183,6 @@ func TestRailVisitTrackerInvalidStuTimesStaysOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := func(hms int64) int64 { return ref.Unix() + hms }
-	i64 := func(v int64) *int64 { return &v }
-	i32 := func(v int32) *int32 { return &v }
 	bSched := int64(9*3600 + 5*60) // trip "long" arrives at B at 09:05
 	cSched := int64(9*3600 + 9*60) // trip "long" arrives at C at 09:09
 
@@ -199,7 +204,7 @@ func TestRailVisitTrackerInvalidStuTimesStaysOpen(t *testing.T) {
 	// Poll 1: valid prediction for stop B (+60 s -> 09:06).
 	got := tr.observe(ctx, t0, tt, makeFeed(StopTimeUpdate{
 		StopID:  "B",
-		Arrival: &StopTimeEvent{Time: i64(at(bSched + 60)), Delay: i32(60)},
+		Arrival: &StopTimeEvent{Time: at(bSched + 60), hasTime: true, Delay: 60, hasDelay: true},
 	}))
 	if len(got) != 0 || len(tr.open) != 1 {
 		t.Fatalf("poll 1: closed=%d open=%d, want 0/1", len(got), len(tr.open))
@@ -209,7 +214,7 @@ func TestRailVisitTrackerInvalidStuTimesStaysOpen(t *testing.T) {
 	// Must stay open rather than closing via passedByList.
 	got = tr.observe(ctx, t0.Add(30*time.Second), tt, makeFeed(StopTimeUpdate{
 		StopID:  "B",
-		Arrival: &StopTimeEvent{Time: i64(at(bSched + 840)), Delay: i32(-360)},
+		Arrival: &StopTimeEvent{Time: at(bSched + 840), hasTime: true, Delay: -360, hasDelay: true},
 	}))
 	if len(got) != 0 || len(tr.open) != 1 {
 		t.Fatalf("poll 2 (contradictory): closed=%+v open=%d, want 0/1", got, len(tr.open))
@@ -227,7 +232,7 @@ func TestRailVisitTrackerInvalidStuTimesStaysOpen(t *testing.T) {
 	// Poll 4 (+90 s): valid prediction returns (+120 s -> 09:07).
 	got = tr.observe(ctx, t0.Add(90*time.Second), tt, makeFeed(StopTimeUpdate{
 		StopID:  "B",
-		Arrival: &StopTimeEvent{Time: i64(at(bSched + 120)), Delay: i32(120)},
+		Arrival: &StopTimeEvent{Time: at(bSched + 120), hasTime: true, Delay: 120, hasDelay: true},
 	}))
 	if len(got) != 0 || len(tr.open) != 1 {
 		t.Fatalf("poll 4 (valid returns): closed=%+v open=%d, want 0/1", got, len(tr.open))
@@ -236,7 +241,7 @@ func TestRailVisitTrackerInvalidStuTimesStaysOpen(t *testing.T) {
 	// Poll 5 (+120 s): train moves on to stop C (B leaves list) -> B closes once with +120 s.
 	got = tr.observe(ctx, t0.Add(120*time.Second), tt, makeFeed(StopTimeUpdate{
 		StopID:  "C",
-		Arrival: &StopTimeEvent{Time: i64(at(cSched + 120)), Delay: i32(120)},
+		Arrival: &StopTimeEvent{Time: at(cSched + 120), hasTime: true, Delay: 120, hasDelay: true},
 	}))
 	if len(got) != 1 || got[0].StopID != "B" || got[0].DelaySec != 120 {
 		t.Fatalf("poll 5: closed=%+v, want B with delay 120", got)

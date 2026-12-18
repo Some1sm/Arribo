@@ -177,9 +177,10 @@ func TestTripUpdateDelay(t *testing.T) {
 		{
 			name: "top-level delay takes precedence",
 			tu: &TripUpdate{
-				Delay: i32Ptr(180),
+				Delay:    180,
+				hasDelay: true,
 				StopTimeUpdates: []StopTimeUpdate{
-					{Arrival: &StopTimeEvent{Delay: i32Ptr(60)}},
+					{Arrival: &StopTimeEvent{Delay: 60, hasDelay: true}},
 				},
 			},
 			want: i32Ptr(180),
@@ -189,8 +190,8 @@ func TestTripUpdateDelay(t *testing.T) {
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
 					{
-						Arrival:   &StopTimeEvent{Delay: i32Ptr(-45)},
-						Departure: &StopTimeEvent{Delay: i32Ptr(15)},
+						Arrival:   &StopTimeEvent{Delay: -45, hasDelay: true},
+						Departure: &StopTimeEvent{Delay: 15, hasDelay: true},
 					},
 				},
 			},
@@ -201,8 +202,8 @@ func TestTripUpdateDelay(t *testing.T) {
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
 					{
-						Arrival:   &StopTimeEvent{Time: i64Ptr(1700000100)},
-						Departure: &StopTimeEvent{Delay: i32Ptr(90)},
+						Arrival:   &StopTimeEvent{Time: 1700000100, hasTime: true},
+						Departure: &StopTimeEvent{Delay: 90, hasDelay: true},
 					},
 				},
 			},
@@ -212,10 +213,10 @@ func TestTripUpdateDelay(t *testing.T) {
 			name: "scans across StopTimeUpdates until non-nil delay",
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "S1", Arrival: &StopTimeEvent{Time: i64Ptr(1700000100)}},
+					{StopID: "S1", Arrival: &StopTimeEvent{Time: 1700000100, hasTime: true}},
 					{StopID: "S2"},
-					{StopID: "S3", Departure: &StopTimeEvent{Delay: i32Ptr(240)}},
-					{StopID: "S4", Arrival: &StopTimeEvent{Delay: i32Ptr(300)}},
+					{StopID: "S3", Departure: &StopTimeEvent{Delay: 240, hasDelay: true}},
+					{StopID: "S4", Arrival: &StopTimeEvent{Delay: 300, hasDelay: true}},
 				},
 			},
 			want: i32Ptr(240),
@@ -224,7 +225,7 @@ func TestTripUpdateDelay(t *testing.T) {
 			name: "no delay anywhere returns nil",
 			tu: &TripUpdate{
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "S1", Arrival: &StopTimeEvent{Time: i64Ptr(1700000100)}},
+					{StopID: "S1", Arrival: &StopTimeEvent{Time: 1700000100, hasTime: true}},
 				},
 			},
 			want: nil,
@@ -258,7 +259,7 @@ func TestPollTrips(t *testing.T) {
 		}
 	})
 
-	feedTS := uint64(time.Now().Unix())
+	const feedTS uint64 = 1795500000
 	soonTime := int64(feedTS + 600)   // +10 min (within 30 min window)
 	farTime := int64(feedTS + 3600*2) // +2 hours (outside 30 min window)
 
@@ -347,11 +348,8 @@ func TestPollTrips(t *testing.T) {
 	if !p.canceled["T_CAN"] || len(p.canceled) != 1 {
 		t.Errorf("unexpected canceled map: %v", p.canceled)
 	}
-	if got := strings.Join(p.tripStops["T1"], ","); got != "S1,S2" {
-		t.Errorf("tripStops[T1] = %q, want S1,S2", got)
-	}
-	if got := strings.Join(p.tripStops["T2"], ","); got != "S10,S11" {
-		t.Errorf("tripStops[T2] = %q, want S10,S11", got)
+	if p.tripStops != nil {
+		t.Errorf("tripStops for non-consumer agency = %v, want nil", p.tripStops)
 	}
 	if p.tripVehicles["T1"] != "BUS-101" || p.tripVehicles["T2"] != "V2" {
 		t.Errorf("unexpected tripVehicles: %v", p.tripVehicles)
@@ -1122,7 +1120,7 @@ func TestTrackVisits(t *testing.T) {
 				d := int32(60)
 				tu.StopTimeUpdates = append(tu.StopTimeUpdates, StopTimeUpdate{
 					StopID:  stopID,
-					Arrival: &StopTimeEvent{Time: &tm, Delay: &d},
+					Arrival: &StopTimeEvent{Time: tm, hasTime: true, Delay: d, hasDelay: true},
 				})
 			}
 			fm.Entities = append(fm.Entities, Entity{ID: tripID, TripUpdate: tu})
@@ -1161,15 +1159,15 @@ func TestTrackVisits(t *testing.T) {
 			{ID: "T_IN", TripUpdate: &TripUpdate{
 				Trip: TripDescriptor{TripID: "T_IN", StartDate: today},
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "A", Departure: &StopTimeEvent{Time: &predA, Delay: &d}},
-					{StopID: "B", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+					{StopID: "A", Departure: &StopTimeEvent{Time: predA, hasTime: true, Delay: d, hasDelay: true}},
+					{StopID: "B", Arrival: &StopTimeEvent{Time: predB, hasTime: true, Delay: d, hasDelay: true}},
 				},
 			}},
 			{ID: "T_OUT", TripUpdate: &TripUpdate{
 				Trip: TripDescriptor{TripID: "T_OUT", StartDate: today},
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "Z1", Arrival: &StopTimeEvent{Time: &predA, Delay: &d}},
-					{StopID: "Z2", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+					{StopID: "Z1", Arrival: &StopTimeEvent{Time: predA, hasTime: true, Delay: d, hasDelay: true}},
+					{StopID: "Z2", Arrival: &StopTimeEvent{Time: predB, hasTime: true, Delay: d, hasDelay: true}},
 				},
 			}},
 		}}
@@ -1177,13 +1175,13 @@ func TestTrackVisits(t *testing.T) {
 			{ID: "T_IN", TripUpdate: &TripUpdate{
 				Trip: TripDescriptor{TripID: "T_IN", StartDate: today},
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "B", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+					{StopID: "B", Arrival: &StopTimeEvent{Time: predB, hasTime: true, Delay: d, hasDelay: true}},
 				},
 			}},
 			{ID: "T_OUT", TripUpdate: &TripUpdate{
 				Trip: TripDescriptor{TripID: "T_OUT", StartDate: today},
 				StopTimeUpdates: []StopTimeUpdate{
-					{StopID: "Z2", Arrival: &StopTimeEvent{Time: &predB, Delay: &d}},
+					{StopID: "Z2", Arrival: &StopTimeEvent{Time: predB, hasTime: true, Delay: d, hasDelay: true}},
 				},
 			}},
 		}}
@@ -2094,6 +2092,152 @@ func TestStartGtfsRtPollersLifecycle(t *testing.T) {
 		stop()
 		if rtLivePollers.Load() != nil {
 			t.Fatal("expected rtLivePollers to be cleared to nil after stop()")
+		}
+	})
+}
+
+func TestPollTripsTripStopsGating(t *testing.T) {
+	ctx := context.Background()
+	const feedTS uint64 = 1795500000
+	soonTime := int64(feedTS + 600)
+
+	feed := pollTestFeed(feedTS,
+		pollTestTripEntity("E1", "T1", "R1", 0, i32Ptr(60), "V1", "BUS-1", false,
+			pollTestStopTimeUpdate("", nil, nil, nil, nil),
+			pollTestStopTimeUpdate("S1", nil, &soonTime, nil, nil),
+			pollTestStopTimeUpdate("S2", nil, nil, nil, nil),
+			pollTestStopTimeUpdate("S3", nil, nil, nil, nil),
+		),
+		pollTestTripEntity("E2", "T2", "R1", 0, i32Ptr(30), "V2", "BUS-2", false,
+			pollTestStopTimeUpdate("S10", nil, &soonTime, nil, nil),
+			pollTestStopTimeUpdate("S11", nil, nil, nil, nil),
+		),
+		pollTestTripEntity("E3", "T_CAN", "R1", gtfsTripCanceled, i32Ptr(0), "", "", false,
+			pollTestStopTimeUpdate("S99", nil, &soonTime, nil, nil),
+		),
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(feed)
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	t.Run("fgc keeps all non-empty stops in order", func(t *testing.T) {
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail", tripURL: fixedURL(srv.URL), noHistory: true}}
+		if err := p.pollTrips(ctx); err != nil {
+			t.Fatalf("pollTrips: %v", err)
+		}
+		if got := strings.Join(p.tripStops["T1"], ","); got != "S1,S2,S3" {
+			t.Errorf("fgc tripStops[T1] = %q, want S1,S2,S3", got)
+		}
+		if got := strings.Join(p.tripStops["T2"], ","); got != "S10,S11" {
+			t.Errorf("fgc tripStops[T2] = %q, want S10,S11", got)
+		}
+		if _, has := p.tripStops["T_CAN"]; has {
+			t.Errorf("fgc canceled trip must not be in tripStops")
+		}
+	})
+
+	t.Run("amb keeps only first non-empty stop per trip", func(t *testing.T) {
+		p := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus", tripURL: fixedURL(srv.URL), noHistory: true}}
+		if err := p.pollTrips(ctx); err != nil {
+			t.Fatalf("pollTrips: %v", err)
+		}
+		if got := strings.Join(p.tripStops["T1"], ","); got != "S1" {
+			t.Errorf("amb tripStops[T1] = %q, want S1", got)
+		}
+		if got := strings.Join(p.tripStops["T2"], ","); got != "S10" {
+			t.Errorf("amb tripStops[T2] = %q, want S10", got)
+		}
+		if _, has := p.tripStops["T_CAN"]; has {
+			t.Errorf("amb canceled trip must not be in tripStops")
+		}
+	})
+
+	t.Run("other operators leave tripStops nil", func(t *testing.T) {
+		for _, agency := range []string{"renfe_rodalies", tramTbxAgencyID} {
+			p := &rtPoller{src: rtSource{AgencyID: agency, Mode: "rail", tripURL: fixedURL(srv.URL), noHistory: true}}
+			if err := p.pollTrips(ctx); err != nil {
+				t.Fatalf("%s pollTrips: %v", agency, err)
+			}
+			if p.tripStops != nil {
+				t.Errorf("%s tripStops = %v, want nil", agency, p.tripStops)
+			}
+		}
+	})
+}
+
+func TestRtFetchPooledBuffers(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returned slices do not alias pooled buffer across fetches", func(t *testing.T) {
+		payload1 := strings.Repeat("A", 4096)
+		payload2 := strings.Repeat("B", 4096)
+		var call atomic.Int32
+		orig := rtHTTP.Transport
+		rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := payload1
+			if call.Add(1) == 2 {
+				body = payload2
+			}
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(body)),
+				Body:          io.NopCloser(strings.NewReader(body)),
+				Header:        make(http.Header),
+			}, nil
+		})
+		t.Cleanup(func() { rtHTTP.Transport = orig })
+
+		b1, err := rtFetch(ctx, "https://example.invalid/feed1")
+		if err != nil {
+			t.Fatalf("fetch 1: %v", err)
+		}
+		b2, err := rtFetch(ctx, "https://example.invalid/feed2")
+		if err != nil {
+			t.Fatalf("fetch 2: %v", err)
+		}
+		if string(b1) != payload1 {
+			t.Fatalf("fetch 1 slice was overwritten by fetch 2 (aliased pooled buffer)")
+		}
+		if string(b2) != payload2 {
+			t.Fatalf("fetch 2 payload mismatch")
+		}
+		b1[0] = 'Z'
+		if b2[0] != 'B' {
+			t.Fatalf("mutating fetch 1 slice affected fetch 2 slice")
+		}
+	})
+
+	t.Run("content-length exceeding rtMaxBody rejected without reading", func(t *testing.T) {
+		orig := rtHTTP.Transport
+		rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: rtMaxBody + 1,
+				Body:          io.NopCloser(errReader{}),
+				Header:        make(http.Header),
+			}, nil
+		})
+		t.Cleanup(func() { rtHTTP.Transport = orig })
+
+		_, err := rtFetch(ctx, "https://example.invalid/huge")
+		if err == nil || err.Error() != "body too large" {
+			t.Fatalf("err = %v, want %q", err, "body too large")
+		}
+	})
+
+	t.Run("oversized buffer above rtBufPoolMaxCap is dropped on put", func(t *testing.T) {
+		big := getRTBuf(rtBufPoolMaxCap + 1024)
+		if big.Cap() <= rtBufPoolMaxCap {
+			t.Fatalf("expected buffer cap > %d, got %d", rtBufPoolMaxCap, big.Cap())
+		}
+		putRTBuf(big)
+		next := getRTBuf(0)
+		defer putRTBuf(next)
+		if next == big {
+			t.Fatalf("oversized buffer (cap=%d) was retained in rtBufPool", big.Cap())
 		}
 	})
 }

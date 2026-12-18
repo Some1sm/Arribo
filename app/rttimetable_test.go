@@ -142,10 +142,10 @@ func TestTripUpdateComputedDelayPostMidnightDST(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stu := StopTimeUpdate{StopID: tc.stopID}
 			if tc.arrival != nil {
-				stu.Arrival = &StopTimeEvent{Time: tc.arrival}
+				stu.Arrival = &StopTimeEvent{Time: *tc.arrival, hasTime: true}
 			}
 			if tc.departure != nil {
-				stu.Departure = &StopTimeEvent{Time: tc.departure}
+				stu.Departure = &StopTimeEvent{Time: *tc.departure, hasTime: true}
 			}
 			tu := &TripUpdate{
 				Trip:            TripDescriptor{TripID: tc.tripID, StartDate: tc.startDate},
