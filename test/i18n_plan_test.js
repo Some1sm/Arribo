@@ -633,6 +633,35 @@ async function run() {
       assert.match(STRINGS[lang][key], approxPattern, `Approximate walk key ${lang}.${key} must stay marked approximate`);
     }
   }
+  // 5c. Semantic drift and language leakage regression checks across dades and static namespaces
+  {
+    const caGpsStopSummaryAll = BY_NAMESPACE.dades.ca['dades.gpsStopSummaryAll'];
+    assert.match(caGpsStopSummaryAll, /\bmediana \{median\}/, 'ca dades.gpsStopSummaryAll must label {median} as mediana');
+    assert.doesNotMatch(caGpsStopSummaryAll, /\bmitjana\b/i, 'ca dades.gpsStopSummaryAll must not mislabel {median} as mitjana');
+
+    const enHowRtDesc = BY_NAMESPACE.static.en['about.howRtDesc'];
+    assert.match(enHowRtDesc, /operator-reported positions/, 'en about.howRtDesc must keep all-operator scope');
+    assert.doesNotMatch(enHowRtDesc, /\btrain\b/i, 'en about.howRtDesc must not narrow positions to trains only');
+
+    const enRailScopeNote = BY_NAMESPACE.dades.en['dades.railScopeNote'];
+    assert.match(enRailScopeNote, /\bThermometer\b/, 'en dades.railScopeNote must translate Termòmetre as Thermometer');
+    assert.doesNotMatch(enRailScopeNote, /Termòmetre/, 'en dades.railScopeNote must not leak Catalan Termòmetre');
+
+    for (const lang of ['ca', 'es']) {
+      for (const [key, val] of Object.entries(BY_NAMESPACE.dades[lang])) {
+        const textWithoutPlaceholders = String(val).replace(/\{[a-zA-Z0-9_]+\}/g, '');
+        assert.doesNotMatch(
+          textWithoutPlaceholders,
+          /\braw\b/i,
+          `${lang} ${key} must not leak standalone English "raw": "${val}"`
+        );
+      }
+    }
+    assert.equal(BY_NAMESPACE.dades.ca['dades.incRawOne'], 'mostra en brut');
+    assert.equal(BY_NAMESPACE.dades.ca['dades.incRawMany'], 'mostres en brut');
+    assert.equal(BY_NAMESPACE.dades.es['dades.incRawOne'], 'muestra en bruto');
+    assert.equal(BY_NAMESPACE.dades.es['dades.incRawMany'], 'muestras en bruto');
+  }
 
   // 6. Asset version sync: sw.js VERSION and CACHE_NAME stay aligned with every ?v= in all five pages
   // (any version; a literal here would fail on every bump).
