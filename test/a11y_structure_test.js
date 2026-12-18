@@ -2414,6 +2414,45 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   ok('[data-toggle-ghost-notice] binds aria-controls and preserves open state & focus across live, network, and language refreshes');
 }
 
+// ── Mobile landing footer containment & Observatori feed chip wrapping ─
+{
+  const landingMobileCss = read('public/css/screens/landing-mobile.css');
+  const railCss = read('public/css/dades/rail.css');
+  const designSystemCss = read('public/css/components/design-system.css');
+
+  const mobileFooterRule = /body\.is-landing-view\s+\.app-footer\s*\{([^}]+)\}/.exec(landingMobileCss);
+  assert.ok(mobileFooterRule, 'landing-mobile.css defines body.is-landing-view .app-footer');
+  const footerMarginMatch = /\bmargin\s*:\s*([^;]+);/.exec(mobileFooterRule[1]);
+  assert.ok(footerMarginMatch, 'mobile landing footer declares margin');
+  assert.ok(!/-\d|-\./.test(footerMarginMatch[1]), `mobile landing footer must not use negative margins (got "${footerMarginMatch[1]}")`);
+  assert.equal(footerMarginMatch[1].trim(), '0 0.5rem 1rem', 'mobile landing footer uses 0.5rem horizontal inset');
+
+  const tierGroupRule = /\.op-tier-group\s*\{([^}]+)\}/.exec(railCss);
+  assert.ok(tierGroupRule, 'rail.css defines .op-tier-group');
+  assert.match(tierGroupRule[1], /\bmin-width\s*:\s*0\b/, '.op-tier-group sets min-width: 0');
+
+  const opFeedRule = /\.op-feed\s*\{([^}]+)\}/.exec(railCss);
+  assert.ok(opFeedRule, 'rail.css defines .op-feed');
+  assert.match(opFeedRule[1], /\bmin-width\s*:\s*0\b/, '.op-feed sets min-width: 0');
+  assert.match(opFeedRule[1], /\bmax-width\s*:\s*100%/, '.op-feed sets max-width: 100%');
+
+  const opFeedChipRule = /\.op-feed\s+\.chip\s*,\s*\.op-feed\s+\.op-dropped-chip\s*\{([^}]+)\}/.exec(railCss);
+  assert.ok(opFeedChipRule, 'rail.css scopes wrapping rules to .op-feed .chip and .op-feed .op-dropped-chip');
+  assert.match(opFeedChipRule[1], /\bwhite-space\s*:\s*normal\b/, '.op-feed .chip sets white-space: normal');
+  assert.match(opFeedChipRule[1], /\bmax-width\s*:\s*100%/, '.op-feed .chip sets max-width: 100%');
+  assert.match(opFeedChipRule[1], /\boverflow-wrap\s*:\s*anywhere\b/, '.op-feed .chip sets overflow-wrap: anywhere');
+
+  const opFeedDotRule = /\.op-feed\s+\.chip::before\s*\{([^}]+)\}/.exec(railCss);
+  assert.ok(opFeedDotRule, 'rail.css defines .op-feed .chip::before');
+  assert.match(opFeedDotRule[1], /\bflex-shrink\s*:\s*0\b/, '.op-feed .chip::before sets flex-shrink: 0');
+
+  const globalChipRule = /(?:^|\n)\.chip\s*\{([^}]+)\}/.exec(designSystemCss);
+  assert.ok(globalChipRule, 'design-system.css defines global .chip');
+  assert.match(globalChipRule[1], /\bwhite-space\s*:\s*nowrap\b/, 'global .chip retains white-space: nowrap');
+
+  ok('mobile landing footer avoids negative horizontal margins and Observatori .op-feed chips wrap cleanly');
+}
+
 stopModalCheckPromise.then(() => {
   console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
 }).catch(err => {

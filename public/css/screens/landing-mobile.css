@@ -409,7 +409,7 @@
   body.is-landing-view .app-footer {
     position: relative;
     z-index: 15;
-    margin: 0 -0.25rem 1rem;
+    margin: 0 0.5rem 1rem;
     border-radius: var(--radius-xl);
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
