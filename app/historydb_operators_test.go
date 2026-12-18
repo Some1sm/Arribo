@@ -588,7 +588,8 @@ func seedOperatorReportFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
 	tb.Helper()
 	now := float64(nowMs())
 	windowMs := 168.0 * 3600000.0
-	step := windowMs / float64(visitsPerOp)
+	marginMs := 5.0 * 60000.0
+	step := (windowMs - marginMs) / float64(visitsPerOp)
 
 	renfeLines := []string{"R1", "R2", "R2N", "R2S", "R3", "R4", "R7", "R8"}
 	fgcLines := []string{"S1", "S2", "L6", "L7", "L8", "S3", "S4", "R5"}
@@ -607,7 +608,7 @@ func seedOperatorReportFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
 			{"fgc", fgcLines},
 		} {
 			for i := 0; i < visitsPerOp; i++ {
-				ts := now - windowMs + float64(i)*step + 1000
+				ts := now - windowMs + marginMs + float64(i)*step
 				veh := fmt.Sprintf("%s_veh_%03d", spec.agency, i%100)
 				line := spec.lines[i%len(spec.lines)]
 				stop := stops[i%len(stops)]
@@ -677,13 +678,15 @@ func TestGetOperatorReportQueryCountRegression(t *testing.T) {
 			t.Fatalf("aggregateRailHistory: %v", err)
 		}
 
-		var hourlyQueries, dailyQueries, stopVisitsQueries []string
+		var hourlyQueries, dailyQueries, tripQueries, stopVisitsQueries []string
 		h.onQuery = func(q string) {
 			switch {
 			case strings.Contains(q, "FROM rail_hourly_stats"):
 				hourlyQueries = append(hourlyQueries, q)
 			case strings.Contains(q, "FROM rail_daily_station_stats"):
 				dailyQueries = append(dailyQueries, q)
+			case strings.Contains(q, "FROM rail_trip_last_seen"):
+				tripQueries = append(tripQueries, q)
 			case strings.Contains(q, "FROM stop_visits"):
 				stopVisitsQueries = append(stopVisitsQueries, q)
 			}
@@ -705,16 +708,226 @@ func TestGetOperatorReportQueryCountRegression(t *testing.T) {
 		if len(dailyQueries) != len(reportOperators) {
 			t.Errorf("rail_daily_station_stats queries = %d, want %d", len(dailyQueries), len(reportOperators))
 		}
+		if len(tripQueries) != len(reportOperators) {
+			t.Errorf("rail_trip_last_seen queries = %d, want %d", len(tripQueries), len(reportOperators))
+		}
+		for i, q := range tripQueries {
+			planRows, err := h.all("EXPLAIN QUERY PLAN "+q, "renfe_rodalies", float64(nowMs())-168*3600000)
+			if err != nil {
+				t.Fatalf("EXPLAIN QUERY PLAN trip[%d]: %v", i, err)
+			}
+			var usedCovering bool
+			for _, pr := range planRows {
+				detail := strings.ToUpper(jsString(pr.Get("detail")))
+				if strings.Contains(detail, "TEMP B-TREE") {
+					t.Errorf("trip query [%d] built a temporary B-tree: %s", i, detail)
+				}
+				if strings.Contains(detail, "COVERING INDEX IDX_RAIL_TRIP_LAST_SEEN_AGENCY_TS") {
+					usedCovering = true
+				}
+			}
+			if !usedCovering {
+				t.Errorf("trip query [%d] did not use COVERING INDEX idx_rail_trip_last_seen_agency_ts: %s", i, toJSON(planRows))
+			}
+		}
 		for _, q := range stopVisitsQueries {
 			if strings.Contains(q, "SELECT line_code, stop_name, vehicle_id") {
 				t.Errorf("folded getOperatorReport fell back to raw row streaming: %s", q)
 			}
 			isMaxID := strings.Contains(q, "MAX(id)")
-			isMeta := strings.Contains(q, "COUNT(DISTINCT vehicle_id)")
 			isBounded := strings.Contains(q, "last_ts < ?") || strings.Contains(q, "id > ?")
-			if !isMaxID && !isMeta && !isBounded {
+			if !isMaxID && !isBounded {
 				t.Errorf("unbounded stop_visits query in folded mode: %s", q)
 			}
+		}
+	})
+}
+
+func TestGetOperatorReportRailTripLastSeenRollup(t *testing.T) {
+	insertVisit := func(t *testing.T, h *HistoryDB, agency, veh, line, stop string, delay, ts float64) {
+		t.Helper()
+		h.writeMu.Lock()
+		defer h.writeMu.Unlock()
+		if _, err := h.run(`
+			INSERT INTO stop_visits
+			  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+			VALUES (?, ?, '', ?, ?, ?, ?, 1, ?, 'rail')`,
+			veh, line, stop, ts, ts, delay, agency); err != nil {
+			t.Fatalf("insert stop_visit: %v", err)
+		}
+	}
+
+	normalize := func(rep *Obj) string {
+		rep.Set("generatedAt", 0.0)
+		return string(toJSON(rep))
+	}
+
+	t.Run("folded and tail boundary parity with spanning, reappearing, and sentinel trips", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		hours := 24.0
+		cutoff := now - hours*3600000
+
+		// Folded visits:
+		// 1. Pre-cutoff only (must not be counted).
+		insertVisit(t, h, "renfe_rodalies", "v_old_only", "R1", "Sants", 3, cutoff-2*3600000)
+		// 2. Folded before cutoff, will reappear in tail after cutoff (must be counted once).
+		insertVisit(t, h, "renfe_rodalies", "v_reappear", "R1", "Sants", 4, cutoff-3600000)
+		// 3. Folded inside window, will also appear in tail with newer last_ts (must be counted once, lastTs updated).
+		insertVisit(t, h, "renfe_rodalies", "v_span", "R1", "Mataro", 2, now-5*3600000)
+		// 4. Folded only inside window (counted once).
+		insertVisit(t, h, "renfe_rodalies", "v_folded_only", "R2", "Clot", 1, now-4*3600000)
+		// 5. Sentinel delay in folded history (must be excluded from trips and lastTs).
+		insertVisit(t, h, "renfe_rodalies", "v_folded_sent", "R1", "Sants", -15, now-2*3600000)
+		// FGC folded visits:
+		insertVisit(t, h, "fgc", "f_span", "S1", "Sarria", 0, now-3*3600000)
+		insertVisit(t, h, "fgc", "f_reappear", "S1", "Sarria", 1, cutoff-2*3600000)
+
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("aggregateRailHistory: %v", err)
+		}
+
+		// Unfolded tail visits (id > tripLastID):
+		tailSpanTs := now - 60000
+		insertVisit(t, h, "renfe_rodalies", "v_span", "R1", "Sants", 5, tailSpanTs)
+		insertVisit(t, h, "renfe_rodalies", "v_reappear", "R1", "Sants", 6, now-2*60000)
+		insertVisit(t, h, "renfe_rodalies", "v_tail_new", "R4", "Terrassa", 7, now-3*60000)
+		insertVisit(t, h, "renfe_rodalies", "v_tail_new", "R4", "Sabadell", 8, now-2*60000+500)
+		// Sentinel delay in tail with latest timestamp (must not count or advance lastTs).
+		insertVisit(t, h, "renfe_rodalies", "v_tail_sent", "R1", "Sants", -20, now-10000)
+		// Pre-cutoff row inserted in tail (must not count).
+		insertVisit(t, h, "renfe_rodalies", "v_tail_pre", "R1", "Sants", 2, cutoff-30*60000)
+		// FGC tail visits:
+		fgcTailTs := now - 45000
+		insertVisit(t, h, "fgc", "f_span", "S1", "Gracia", 2, fgcTailTs)
+		insertVisit(t, h, "fgc", "f_reappear", "S1", "Gracia", 3, now-90000)
+
+		foldedWithTail, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("folded+tail getOperatorReport: %v", err)
+		}
+		got := normalize(foldedWithTail)
+
+		renfe := findOperatorBlock(t, foldedWithTail, "renfe_rodalies")
+		if renfe.Get("trips") != 4.0 {
+			t.Fatalf("renfe.trips = %v, want 4 (v_folded_only, v_span, v_reappear, v_tail_new)", renfe.Get("trips"))
+		}
+		if renfe.Get("lastTs") != tailSpanTs {
+			t.Fatalf("renfe.lastTs = %v, want %v (v_span tail visit, ignoring v_tail_sent)", renfe.Get("lastTs"), tailSpanTs)
+		}
+		fgc := findOperatorBlock(t, foldedWithTail, "fgc")
+		if fgc.Get("trips") != 2.0 {
+			t.Fatalf("fgc.trips = %v, want 2 (f_span, f_reappear)", fgc.Get("trips"))
+		}
+		if fgc.Get("lastTs") != fgcTailTs {
+			t.Fatalf("fgc.lastTs = %v, want %v", fgc.Get("lastTs"), fgcTailTs)
+		}
+
+		// Clear rollup progress to compare against raw unfolded scan on the exact same rows.
+		h.writeMu.Lock()
+		_, err1 := h.run("DELETE FROM rail_rollup_progress")
+		_, err2 := h.run("DELETE FROM rail_trip_rollup_progress")
+		h.writeMu.Unlock()
+		if err1 != nil || err2 != nil {
+			t.Fatalf("clear progress: %v %v", err1, err2)
+		}
+		rawRep, err := h.getOperatorReport(hours, nil)
+		if err != nil {
+			t.Fatalf("raw getOperatorReport: %v", err)
+		}
+		if want := normalize(rawRep); got != want {
+			t.Fatalf("folded+tail vs raw mismatch:\ngot:  %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("upgrade fallback when rail_trip_rollup_progress is empty then backfill", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		insertVisit(t, h, "renfe_rodalies", "u1", "R1", "Sants", 2, now-3*3600000)
+		insertVisit(t, h, "renfe_rodalies", "u2", "R1", "Mataro", 5, now-2*3600000)
+		insertVisit(t, h, "fgc", "fu1", "S1", "Sarria", 1, now-3600000)
+
+		rawRep, err := h.getOperatorReport(24, nil)
+		if err != nil {
+			t.Fatalf("raw getOperatorReport: %v", err)
+		}
+		want := normalize(rawRep)
+
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("initial aggregateRailHistory: %v", err)
+		}
+
+		// Simulate an upgraded DB where rail_rollup_progress > 0 but rail_trip_rollup_progress is empty.
+		h.writeMu.Lock()
+		_, err1 := h.run("DELETE FROM rail_trip_rollup_progress")
+		_, err2 := h.run("DELETE FROM rail_trip_last_seen")
+		h.writeMu.Unlock()
+		if err1 != nil || err2 != nil {
+			t.Fatalf("simulate upgrade state: %v %v", err1, err2)
+		}
+
+		var usedTripRollup bool
+		h.onQuery = func(q string) {
+			if strings.Contains(q, "FROM rail_trip_last_seen") {
+				usedTripRollup = true
+			}
+		}
+		fallbackRep, err := h.getOperatorReport(24, nil)
+		h.onQuery = nil
+		if err != nil {
+			t.Fatalf("upgrade fallback getOperatorReport: %v", err)
+		}
+		if usedTripRollup {
+			t.Fatal("expected raw fallback when rail_trip_rollup_progress is empty")
+		}
+		if got := normalize(fallbackRep); got != want {
+			t.Fatalf("upgrade fallback mismatch:\ngot:  %s\nwant: %s", got, want)
+		}
+
+		// Backfill via aggregateRailHistory even with no new stop_visits rows.
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("backfill aggregateRailHistory: %v", err)
+		}
+		lastID, _ := h.railRollupLastID()
+		tripLastID, _ := h.railTripRollupLastID()
+		if lastID <= 0 || tripLastID != lastID {
+			t.Fatalf("progress mismatch after backfill: rail=%v trip=%v", lastID, tripLastID)
+		}
+
+		h.onQuery = func(q string) {
+			if strings.Contains(q, "FROM rail_trip_last_seen") {
+				usedTripRollup = true
+			}
+		}
+		backfilledRep, err := h.getOperatorReport(24, nil)
+		h.onQuery = nil
+		if err != nil {
+			t.Fatalf("backfilled getOperatorReport: %v", err)
+		}
+		if !usedTripRollup {
+			t.Fatal("expected rail_trip_last_seen to be queried after backfill")
+		}
+		if got := normalize(backfilledRep); got != want {
+			t.Fatalf("backfilled report mismatch:\ngot:  %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("pruneOldRecords prunes expired rail_trip_last_seen rows", func(t *testing.T) {
+		h := newOperatorTestDB(t)
+		now := float64(nowMs())
+		// Older than delayRetentionDays (default 30): must be pruned.
+		insertVisit(t, h, "renfe_rodalies", "v_expired", "R1", "Sants", 3, now-35*86400*1000)
+		// Recent: must be retained.
+		insertVisit(t, h, "renfe_rodalies", "v_recent", "R1", "Sants", 4, now-2*86400*1000)
+
+		h.pruneOldRecords()
+
+		rows, err := h.all("SELECT vehicle_id FROM rail_trip_last_seen ORDER BY vehicle_id")
+		if err != nil {
+			t.Fatalf("query rail_trip_last_seen: %v", err)
+		}
+		if len(rows) != 1 || jsString(rows[0].Get("vehicle_id")) != "v_recent" {
+			t.Fatalf("rail_trip_last_seen after prune = %s, want only v_recent", toJSON(rows))
 		}
 	})
 }
@@ -975,7 +1188,7 @@ func TestGetOperatorReportWALSnapshotIsolation(t *testing.T) {
 		var triggered atomic.Bool
 		var writeErr error
 		h.queryHook = func(q string) {
-			if strings.Contains(q, "COUNT(DISTINCT vehicle_id)") && triggered.CompareAndSwap(false, true) {
+			if strings.Contains(q, "FROM rail_trip_last_seen") && triggered.CompareAndSwap(false, true) {
 				writeErr = h.withTx(func() error {
 					return h.recordStopVisitLocked(O(
 						"vehicleId", "v4_new", "lineCode", "R1", "stopName", "Sants",

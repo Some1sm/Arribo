@@ -999,6 +999,20 @@ func (h *HistoryDB) migrate() error {
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             last_id INTEGER NOT NULL
           );
+          -- Per-trip latest valid timestamp for getOperatorReport distinct trip
+          -- counts and lastTs (railhistory.go, historydb_operators.go).
+          CREATE TABLE IF NOT EXISTS rail_trip_last_seen (
+            agency_id TEXT NOT NULL,
+            vehicle_id TEXT NOT NULL,
+            last_ts INTEGER NOT NULL,
+            PRIMARY KEY (agency_id, vehicle_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_rail_trip_last_seen_agency_ts ON rail_trip_last_seen(agency_id, last_ts);
+          CREATE INDEX IF NOT EXISTS idx_rail_trip_last_seen_ts ON rail_trip_last_seen(last_ts);
+          CREATE TABLE IF NOT EXISTS rail_trip_rollup_progress (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            last_id INTEGER NOT NULL
+          );
           -- Cancellations per operator, line and Madrid day of the scheduled
           -- start, kept beyond the raw retention (railhistory.go).
           CREATE TABLE IF NOT EXISTS rail_daily_cancellations (
