@@ -785,6 +785,306 @@ func TestLiveDelaysConcurrentAccessRace(t *testing.T) {
 	}
 }
 
+func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
+	t0 := time.Date(2026, 11, 25, 14, 0, 0, 0, madrid)
+
+	// Nil receiver and empty agencyID/lineCode guards are safe no-ops.
+	var nilStore *liveDelaysStore
+	nilStore.record(ambAgencyID, "B25", "Pomar", "t1", 60, t0)
+
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	s.record("", "B25", "Pomar", "t1", 60, t0)
+	s.record(ambAgencyID, "", "Pomar", "t1", 60, t0)
+	if len(s.byAgency) != 0 {
+		t.Fatalf("expected empty byAgency after guarded record calls, got %d", len(s.byAgency))
+	}
+
+	// Empty tripKey falls back to normalized lineCode + "\x00" + stopName and deduplicates within 3 min.
+	s.record(ambAgencyID, " b25 ", "Pomar", "", 120, t0)
+	s.record(ambAgencyID, "B25", "Pomar", "", 180, t0.Add(time.Minute)) // deduped via fallback key
+	bkt := s.byAgency[ambAgencyID]
+	if bkt == nil || len(bkt.samples) != 1 {
+		t.Fatalf("expected 1 sample after fallback tripKey dedup, got %+v", bkt)
+	}
+	wantKey := "B25\x00Pomar"
+	if bkt.samples[0].TripKey != wantKey {
+		t.Fatalf("fallback TripKey = %q, want %q", bkt.samples[0].TripKey, wantKey)
+	}
+
+	// Sample pruning when len(b.samples) exceeds liveDelayMaxPerAgency+500.
+	sPrune := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	nowMs := t0.UnixMilli()
+	const expiredCount = 100
+	const preCount = liveDelayMaxPerAgency + 500
+	pre := make([]liveDelaySample, preCount)
+	oldBase := nowMs - liveDelayMaxAge.Milliseconds() - 10*60*1000
+	freshBase := nowMs - int64(preCount)*1000
+	for i := 0; i < preCount; i++ {
+		ts := freshBase + int64(i)*1000
+		if i < expiredCount {
+			ts = oldBase + int64(i)*1000
+		}
+		pre[i] = liveDelaySample{TsMs: ts, Line: "B25", Stop: "Pomar", TripKey: fmt.Sprintf("pre-%d", i), DelayMins: 1.0}
+	}
+	sPrune.byAgency[ambAgencyID] = &liveDelayBucket{
+		samples:  pre,
+		lastSeen: map[string]int64{},
+	}
+	// One more record pushes len to liveDelayMaxPerAgency+501 and triggers pruneLiveDelaySamples.
+	sPrune.record(ambAgencyID, "B25", "Pomar", "trigger-prune", 60, t0)
+	pruned := sPrune.byAgency[ambAgencyID].samples
+	if len(pruned) != liveDelayMaxPerAgency {
+		t.Fatalf("expected pruned len=%d, got %d", liveDelayMaxPerAgency, len(pruned))
+	}
+	cutoff := nowMs - liveDelayMaxAge.Milliseconds()
+	if pruned[0].TsMs < cutoff {
+		t.Fatalf("expected oldest kept sample TsMs >= cutoff (%d), got %d", cutoff, pruned[0].TsMs)
+	}
+	if pruned[len(pruned)-1].TripKey != "trigger-prune" {
+		t.Fatalf("expected newest sample to be trigger-prune, got %q", pruned[len(pruned)-1].TripKey)
+	}
+
+	// lastSeen eviction when len(b.lastSeen) > 8000.
+	sEvict := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	lastSeen := make(map[string]int64, 8000)
+	staleTs := nowMs - 2*liveDelayDedupGapMs - 1000
+	freshTs := nowMs - liveDelayDedupGapMs
+	for i := 0; i < 7995; i++ {
+		lastSeen[fmt.Sprintf("stale-%d", i)] = staleTs
+	}
+	for i := 0; i < 5; i++ {
+		lastSeen[fmt.Sprintf("fresh-%d", i)] = freshTs
+	}
+	sEvict.byAgency[ambAgencyID] = &liveDelayBucket{
+		lastSeen: lastSeen,
+	}
+	// Recording a new trip pushes len(lastSeen) to 8001 and evicts all 7995 stale keys.
+	sEvict.record(ambAgencyID, "B25", "Pomar", "fresh-new", 60, t0)
+	kept := sEvict.byAgency[ambAgencyID].lastSeen
+	if len(kept) != 6 {
+		t.Fatalf("expected 6 kept lastSeen keys (5 fresh + 1 new), got %d", len(kept))
+	}
+	if _, ok := kept["fresh-new"]; !ok {
+		t.Fatalf("expected fresh-new in lastSeen")
+	}
+	if _, ok := kept["fresh-0"]; !ok {
+		t.Fatalf("expected fresh-0 in lastSeen")
+	}
+	if _, ok := kept["stale-0"]; ok {
+		t.Fatalf("expected stale-0 to be evicted from lastSeen")
+	}
+}
+
+func TestLiveDelaysOperatorActiveRegionalPointers(t *testing.T) {
+	prevSag := sagalesLive.Swap(nil)
+	prevGir := gironaFleetLive.Swap(nil)
+	prevLle := lleidaFleetLive.Swap(nil)
+	prevNap := movNapFleetLive.Swap(nil)
+	prevReu := reusFleetLive.Swap(nil)
+	t.Cleanup(func() {
+		sagalesLive.Store(prevSag)
+		gironaFleetLive.Store(prevGir)
+		lleidaFleetLive.Store(prevLle)
+		movNapFleetLive.Store(prevNap)
+		reusFleetLive.Store(prevReu)
+	})
+
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	agencies := []string{
+		sagalesAgencyID,
+		gironaAgencyID,
+		movLleidaAgencyID,
+		movSarfaAgencyID,
+		reusAgencyID,
+	}
+	for _, id := range agencies {
+		if s.operatorActive(id, nil) {
+			t.Fatalf("expected operatorActive(%q) == false when all fleet pointers are nil", id)
+		}
+	}
+
+	checks := []struct {
+		name     string
+		agencyID string
+		set      func()
+		clear    func()
+	}{
+		{
+			name:     "sagalesLive",
+			agencyID: sagalesAgencyID,
+			set:      func() { sagalesLive.Store(&sagalesPoller{}) },
+			clear:    func() { sagalesLive.Store(nil) },
+		},
+		{
+			name:     "gironaFleetLive",
+			agencyID: gironaAgencyID,
+			set:      func() { gironaFleetLive.Store(&gironaFleetSnap{}) },
+			clear:    func() { gironaFleetLive.Store(nil) },
+		},
+		{
+			name:     "lleidaFleetLive",
+			agencyID: movLleidaAgencyID,
+			set:      func() { lleidaFleetLive.Store(&lleidaFleetSnap{}) },
+			clear:    func() { lleidaFleetLive.Store(nil) },
+		},
+		{
+			name:     "movNapFleetLive",
+			agencyID: movSarfaAgencyID,
+			set:      func() { movNapFleetLive.Store(&movNapFleetSnap{}) },
+			clear:    func() { movNapFleetLive.Store(nil) },
+		},
+		{
+			name:     "reusFleetLive",
+			agencyID: reusAgencyID,
+			set:      func() { reusFleetLive.Store(&reusFleetSnap{}) },
+			clear:    func() { reusFleetLive.Store(nil) },
+		},
+	}
+
+	for _, tc := range checks {
+		tc.set()
+		if !s.operatorActive(tc.agencyID, nil) {
+			t.Fatalf("%s: expected operatorActive(%q) == true", tc.name, tc.agencyID)
+		}
+		if s.operatorActive(ambAgencyID, nil) {
+			t.Fatalf("%s: expected operatorActive(%q) == false for unrelated agency", tc.name, ambAgencyID)
+		}
+		tc.clear()
+		if s.operatorActive(tc.agencyID, nil) {
+			t.Fatalf("%s: expected operatorActive(%q) == false after clear", tc.name, tc.agencyID)
+		}
+	}
+}
+
+func TestLiveDelaysReportsSevereBucketsFallbacksTruncationAndSagalesFeed(t *testing.T) {
+	prevSag := sagalesLive.Swap(nil)
+	t.Cleanup(func() { sagalesLive.Store(prevSag) })
+
+	t0 := time.Date(2026, 11, 25, 14, 30, 0, 0, madrid)
+
+	// Nil receiver guards for operatorReports and networkReports.
+	var nilStore *liveDelaysStore
+	if got := nilStore.operatorReports(24, nil, t0); got != nil {
+		t.Fatalf("nil operatorReports = %v, want nil", got)
+	}
+	if got := nilStore.networkReports(24, nil, t0); got != nil {
+		t.Fatalf("nil networkReports = %v, want nil", got)
+	}
+
+	// Seed Sagalés samples directly with madridDay == 0 so fallback madridDayHour
+	// runs in operatorReports, lineReport, and networkReports.
+	// Include 105 distinct stops (>= 2 visits each) so both top-10 worstStations
+	// and railNetworkStops (100) allStopDelays truncation branches execute, plus
+	// delays in late60 (45m) and lateOver60 (70m) buckets.
+	const totalStops = railNetworkStops + 5
+	samples := make([]liveDelaySample, 0, totalStops*2+2)
+	sampleTs := t0.Add(-15 * time.Minute).UnixMilli()
+	_, wantHour := madridDayHour(sampleTs)
+
+	// Severe bucket samples: late60 (45.0m) and lateOver60 (70.0m).
+	samples = append(samples,
+		liveDelaySample{TsMs: sampleTs, Line: "400", Stop: "Stop-000", TripKey: "sev-60", DelayMins: 45.0},
+		liveDelaySample{TsMs: sampleTs + 1000, Line: "400", Stop: "Stop-000", TripKey: "sev-over60", DelayMins: 70.0},
+	)
+	for i := 1; i <= totalStops; i++ {
+		stopName := fmt.Sprintf("Stop-%03d", i)
+		delay := 2.0 + float64(i%10)
+		samples = append(samples,
+			liveDelaySample{TsMs: sampleTs + int64(i*2000), Line: "400", Stop: stopName, TripKey: fmt.Sprintf("t-%d-a", i), DelayMins: delay},
+			liveDelaySample{TsMs: sampleTs + int64(i*2000+500), Line: "400", Stop: stopName, TripKey: fmt.Sprintf("t-%d-b", i), DelayMins: delay},
+		)
+	}
+
+	s := &liveDelaysStore{
+		byAgency: map[string]*liveDelayBucket{
+			sagalesAgencyID: {
+				samples:  samples,
+				lastSeen: map[string]int64{},
+				dropped:  4,
+			},
+		},
+	}
+
+	sagalesLive.Store(&sagalesPoller{
+		buses: map[string][]sagalesBus{
+			"400:0": {{}, {}},
+			"400:1": {{}},
+		},
+		lastPoll: t0.Add(-20 * time.Second),
+		lastErr:  "upstream timeout",
+	})
+
+	opReps := s.operatorReports(24, nil, t0)
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 operator report for Sagalés, got %d", len(opReps))
+	}
+	op := opReps[0].(*Obj)
+	buckets := op.ObjAt("buckets")
+	if buckets.Num("late60") != 1 || buckets.Num("lateOver60") != 1 {
+		t.Fatalf("unexpected severe buckets: %s", toJSON(buckets))
+	}
+	if got := len(op.Arr("worstStations")); got != 10 {
+		t.Fatalf("expected worstStations truncated to 10, got %d", got)
+	}
+	if op.Arr("worstStations")[0].(*Obj).Str("station") != "Stop-000" {
+		t.Fatalf("expected Stop-000 (avg 57.5m) first in worstStations, got %s", toJSON(op.Arr("worstStations")[0]))
+	}
+	feed := op.ObjAt("feed")
+	if feed == nil || !truthy(feed.Get("live")) || feed.Num("vehiclesNow") != 3 ||
+		feed.Num("fetchAgeSec") != 20 || feed.Num("implausibleDropped") != 4 ||
+		feed.Num("visitsClosed") != float64(len(samples)) ||
+		feed.Str("vehiclesError") != "upstream timeout" || feed.Get("tripUpdatesError") != nil {
+		t.Fatalf("unexpected Sagalés feed status: %s", toJSON(feed))
+	}
+
+	// lineReport with madridDay == 0 fallback resolves the expected Madrid hour.
+	lr := s.lineReport(sagalesAgencyID, "400", 24, t0)
+	byHour := lr.Arr("byHour")
+	if len(byHour) != 1 || byHour[0].(*Obj).Num("hour") != float64(wantHour) || byHour[0].(*Obj).Num("visits") != float64(len(samples)) {
+		t.Fatalf("unexpected lineReport byHour for madridDay==0 fallback: %s", toJSON(lr))
+	}
+
+	// networkReports with madridDay == 0 fallback and railNetworkStops truncation.
+	netReps := s.networkReports(24, nil, t0)
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 network report, got %d", len(netReps))
+	}
+	net := netReps[0].(*Obj)
+	if got := len(net.Arr("allStopDelays")); got != railNetworkStops {
+		t.Fatalf("expected allStopDelays truncated to %d, got %d", railNetworkStops, got)
+	}
+	hourly := net.Arr("hourlyDelays")
+	if hourly[wantHour].(*Obj).Num("visitCount") != float64(len(samples)) {
+		t.Fatalf("expected hourlyDelays[%d].visitCount=%d, got %v", wantHour, len(samples), hourly[wantHour].(*Obj).Num("visitCount"))
+	}
+}
+
+func TestLiveDelaysPruneNegativeMaxSamplesSinceNilAndFilePath(t *testing.T) {
+	base := []liveDelaySample{
+		{TsMs: 1000, Line: "B25", DelayMins: 1},
+		{TsMs: 2000, Line: "B25", DelayMins: 2},
+	}
+	if got := pruneLiveDelaySamples(base, 0, -5); len(got) != 0 {
+		t.Fatalf("pruneLiveDelaySamples(max=-5) len=%d, want 0", len(got))
+	}
+
+	var nilStore *liveDelaysStore
+	if list, dropped := nilStore.samplesSince(ambAgencyID, 0, ""); list != nil || dropped != 0 {
+		t.Fatalf("nil samplesSince = (%v, %d), want (nil, 0)", list, dropped)
+	}
+
+	customDir := filepath.Join(t.TempDir(), "custom-data")
+	t.Setenv("DATA_DIR", customDir)
+	if got, want := liveDelaysFilePath(), filepath.Join(customDir, "live_delays.json"); got != want {
+		t.Fatalf("liveDelaysFilePath() with DATA_DIR = %q, want %q", got, want)
+	}
+
+	t.Setenv("DATA_DIR", "")
+	if got, want := liveDelaysFilePath(), filepath.Join(appRoot, "data", "live_delays.json"); got != want {
+		t.Fatalf("liveDelaysFilePath() with empty DATA_DIR = %q, want %q", got, want)
+	}
+}
+
 func newBenchLiveDelaysStore() (*liveDelaysStore, time.Time) {
 	s := &liveDelaysStore{
 		path:     "/tmp/bench_live_delays_unused.json",

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -702,5 +703,212 @@ func TestSetRelinkWindowsCached(t *testing.T) {
 	cnt, err = r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
 	if err != nil || cnt.Num("n") != 0 {
 		t.Fatalf("expected 0 relink_window rows after clear, got %v err=%v", cnt, err)
+	}
+}
+
+func TestRelinkIndexSQLiteReloadCachingAndErrors(t *testing.T) {
+	h := openPhantomTestDB(t)
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	// 1. Missing temp.relink_windows table returns an error.
+	r.relinkIdx = nil
+	r.relinkIdxValid = false
+	if idx, err := r.relinkIndex(); err == nil || idx != nil {
+		t.Fatalf("expected error when temp.relink_windows does not exist, got idx=%v err=%v", idx, err)
+	}
+
+	// 2. Populate temp.relink_windows with valid rows and NULL-column rows.
+	if err := r.setRelinkWindows(nil); err != nil {
+		t.Fatalf("setRelinkWindows(nil): %v", err)
+	}
+	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
+	inserts := [][]any{
+		{"2675", "L1", base, base + 5*60*1000},
+		{"2679", "L8", base + 10*60*1000, base + 15*60*1000},
+		{nil, "L1", base, base + 60*1000},
+		{"2675", nil, base, base + 60*1000},
+		{"2675", "L1", nil, base + 60*1000},
+		{"2675", "L1", base, nil},
+	}
+	for _, args := range inserts {
+		if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)", args...); err != nil {
+			t.Fatalf("insert temp.relink_windows: %v", err)
+		}
+	}
+
+	// 3. Invalidate cached index and reload from SQLite.
+	r.relinkIdx = nil
+	r.relinkIdxValid = false
+	idx, err := r.relinkIndex()
+	if err != nil || idx == nil {
+		t.Fatalf("relinkIndex reload failed: idx=%v err=%v", idx, err)
+	}
+	if !r.relinkIdxValid {
+		t.Fatal("expected r.relinkIdxValid == true after reload")
+	}
+	if !idx.hasCovering("2675", "L1", base+2*60*1000) {
+		t.Fatal("expected valid 2675/L1 window to cover timestamp inside range")
+	}
+	if idx.hasCovering("2675", "L1", base+6*60*1000) {
+		t.Fatal("expected 2675/L1 timestamp outside range not to be covered")
+	}
+	if !idx.hasCovering("2679", "L8", base+12*60*1000) {
+		t.Fatal("expected valid 2679/L8 window to cover timestamp inside range")
+	}
+
+	// 4. Second call returns the cached index without re-reading SQLite.
+	if err := r.exec("DROP TABLE temp.relink_windows"); err != nil {
+		t.Fatalf("drop temp.relink_windows: %v", err)
+	}
+	idx2, err := r.relinkIndex()
+	if err != nil || idx2 != idx {
+		t.Fatalf("expected cached index pointer on second call, got idx2=%v err=%v", idx2, err)
+	}
+}
+
+func TestSkippedTripBoundaryHeadwaysAndMissingNeighborStopTime(t *testing.T) {
+	h := openPhantomTestDB(t)
+	ds1 := getDirectionSchedule("8", "1", "weekday", "")
+	if ds1 == nil || len(ds1.Stops) < 2 || len(ds1.Trips) < 3 {
+		t.Fatalf("unexpected L8 dir 1 weekday schedule: %v", ds1)
+	}
+	const probe = 1
+	probeStopName := strOr(ds1.Stops[probe].Raw.Get("name"), "")
+
+	// Helper to compute dueTs on weekday 2026-11-10 in Europe/Madrid and seed
+	// bracketing passes so skippedTrip populates unservedGap.
+	checkTrip := func(t *testing.T, tripIdx int, wantPlanned any) {
+		t.Helper()
+		trip := ds1.Trips[tripIdx]
+		sec := trip.S[probe]
+		dayOff := int(math.Floor(sec / 86400))
+		s := daySecJS(sec)
+		dueTs := float64(time.Date(2026, 11, 10+dayOff, int(s/3600), int(s)%3600/60, int(s)%60, 0, madrid).UnixMilli())
+		schedStr := jsSlice(secondsToTimeString(s), 0, 5)
+
+		insertPhantomDelayLog(t, h, "2670", "L8", "1", probeStopName, 1, dueTs-15*60*1000, "")
+		insertPhantomDelayLog(t, h, "2671", "L8", "1", probeStopName, 1, dueTs+20*60*1000, "")
+
+		d := O(
+			"vehicleId", "2669",
+			"lineCode", "L8",
+			"phantomFromTs", dueTs-5*60*1000,
+			"phantomToTs", dueTs+5*60*1000,
+			"closedTrip", O(
+				"scheduledTime", schedStr,
+				"timestamp", dueTs-2*60*1000,
+				"direction", "1",
+				"stopName", probeStopName,
+			),
+		)
+		got, err := h.skippedTrip(d)
+		if err != nil || got == nil {
+			t.Fatalf("skippedTrip(tripIdx=%d): got (%v, %v)", tripIdx, got, err)
+		}
+		gapObj, ok := got.Get("gap").(*Obj)
+		if !ok || gapObj == nil {
+			t.Fatalf("skippedTrip(tripIdx=%d): expected non-nil gap, got %s", tripIdx, toJSON(got))
+		}
+		if gapObj.Get("plannedHeadwayMinutes") != wantPlanned {
+			t.Fatalf("skippedTrip(tripIdx=%d): plannedHeadwayMinutes = %#v, want %#v (gap=%s)",
+				tripIdx, gapObj.Get("plannedHeadwayMinutes"), wantPlanned, toJSON(gapObj))
+		}
+	}
+
+	// 1. First trip (hasNext only).
+	wantFirst := jsRound((ds1.Trips[1].S[probe] - ds1.Trips[0].S[probe]) / 60)
+	checkTrip(t, 0, wantFirst)
+
+	// 2. Last trip (hasPrev only).
+	lastIdx := len(ds1.Trips) - 1
+	wantLast := jsRound((ds1.Trips[lastIdx].S[probe] - ds1.Trips[lastIdx-1].S[probe]) / 60)
+	checkTrip(t, lastIdx, wantLast)
+
+	// 3. Missing neighbor stop time (probeAt returns false when neighbor S[probe] is NaN).
+	midIdx := 1
+	origPrev := ds1.Trips[midIdx-1].S[probe]
+	origNext := ds1.Trips[midIdx+1].S[probe]
+	t.Cleanup(func() {
+		ds1.Trips[midIdx-1].S[probe] = origPrev
+		ds1.Trips[midIdx+1].S[probe] = origNext
+	})
+	ds1.Trips[midIdx-1].S[probe] = math.NaN()
+	ds1.Trips[midIdx+1].S[probe] = math.NaN()
+	checkTrip(t, midIdx, nil)
+}
+
+func TestLoadVehicleSampleCacheTruncationAndEmptyDeadheadPairs(t *testing.T) {
+	h := openPhantomTestDB(t)
+	base := float64(time.Date(2026, 11, 10, 8, 0, 0, 0, madrid).UnixMilli())
+
+	// Seed 2*phantomSampleCap + 10 rows for vehicle "2699" in a single transaction
+	// so two overlapping windows (count=2, limit=6000) hit truncation quickly.
+	const totalRows = 2*phantomSampleCap + 10
+	const batchSize = 500
+	err := h.withTx(func() error {
+		for start := 0; start < totalRows; start += batchSize {
+			end := start + batchSize
+			if end > totalRows {
+				end = totalRows
+			}
+			var qb strings.Builder
+			qb.WriteString("INSERT INTO delay_logs (vehicle_id, line_id, line_code, agency, direction, stop_id, stop_name, delay_mins, timestamp, scheduled_time, agency_id, mode) VALUES ")
+			args := make([]any, 0, (end-start)*2)
+			for i := start; i < end; i++ {
+				if i > start {
+					qb.WriteByte(',')
+				}
+				qb.WriteString("('2699', '1', 'L1', 'Mataró Bus', '0', 's1', 'StopA', ?, ?, '', 'mataro', 'bus')")
+				args = append(args, 1.0, base+float64(i)*1000)
+			}
+			if _, err := h.run(qb.String(), args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("bulk insert delay_logs: %v", err)
+	}
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	windows := []vehicleTimeWindow{
+		{vehicleID: "2699", fromTs: base, toTs: base + 4000*1000},
+		{vehicleID: "2699", fromTs: base + 2000*1000, toTs: base + float64(totalRows)*1000},
+	}
+	cache, err := r.loadVehicleSampleCache(windows, false)
+	if err != nil {
+		t.Fatalf("loadVehicleSampleCache: %v", err)
+	}
+	ranges := cache.byVehicle["2699"]
+	if len(ranges) != 1 || ranges[0].count != 2 || !ranges[0].truncated {
+		t.Fatalf("expected 1 merged truncated range (count=2), got %+v", ranges)
+	}
+	// Truncated range falls back to direct SQLite query on slice.
+	rows, err := cache.slice(r, "2699", base, base+4*1000, false)
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("slice fallback on truncated cache: len=%d err=%v", len(rows), err)
+	}
+
+	// findDeadheadReturnsDBWithCache empty qualifying pairs fast path (len(changes) >= 2, len(pairs) == 0).
+	sc := lineScope{since: base - 60*1000, until: base + 5*3600*1000, lineWhereSQL: mataroScopeSQL}
+	nonQualifying := []*Obj{
+		O("vehicleId", "2669", "lineCode", "L8", "direction", "0", "timestamp", base),
+		O("vehicleId", "2669", "lineCode", "L8", "direction", "1", "timestamp", base+4*3600*1000),
+		O("vehicleId", "2670", "lineCode", "L8", "direction", "0", "timestamp", base+5*60*1000),
+	}
+	dhs, err := r.findDeadheadReturnsDBWithCache(sc, nonQualifying, nil)
+	if err != nil || len(dhs) != 0 {
+		t.Fatalf("expected empty deadheads for non-qualifying pairs, got len=%d err=%v", len(dhs), err)
 	}
 }
