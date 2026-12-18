@@ -1,6 +1,8 @@
 /* global TransitApp, CANONICAL_BUS_ICON_SVG */
 (() => {
   'use strict';
+  const PREPARED_DISRUPTION = Symbol('preparedDisruption'), PREPARED_DISRUPTION_LIST = Symbol('preparedDisruptionList');
+  let htmlDecoderEl = null;
   Object.assign(TransitApp.prototype, {
   platformChip(d) {
     if (!d || !d.platform) return '';
@@ -66,15 +68,13 @@
 
   decodeHtml(str) {
     if (!str) return '';
-    const txt = document.createElement('textarea');
-    txt.innerHTML = str;
-    return txt.value
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&middot;/gi, '·')
-      .replace(/&#39;/g, "'")
-      .replace(/<[^>]*>?/gm, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const raw = String(str);
+    if (!raw.includes('&') && !raw.includes('<')) return raw.replace(/\s+/g, ' ').trim();
+    htmlDecoderEl ||= document.createElement('textarea');
+    htmlDecoderEl.innerHTML = raw;
+    return htmlDecoderEl.value
+      .replace(/&nbsp;/gi, ' ').replace(/&middot;/gi, '·').replace(/&#39;/g, "'")
+      .replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim();
   },
 
   renderDisruptionsBanner(lData) {
@@ -401,64 +401,44 @@
   },
 
   isDisruptionActive(d) {
-    if (!d) return false;
-    if (d.active === false) return false;
+    if (!d || d.active === false) return false;
     const now = Date.now();
     if (d.expiresAt) {
       const expTime = new Date(d.expiresAt).getTime();
       if (!isNaN(expTime) && expTime < now) return false;
     }
-
     const text = ((d.title || '') + ' ' + (d.description || '')).toLowerCase();
-    if (/fins(?:\s+a)?\s+nou\s+av[ií]s|hasta\s+nuevo\s+aviso/i.test(text)) {
-      return true;
-    }
+    if (/fins(?:\s+a)?\s+nou\s+av[ií]s|hasta\s+nuevo\s+aviso/i.test(text)) return true;
 
     const currentYear = new Date().getFullYear();
     const dates = [];
-
     // 'del 01/09 al 02/09'
     const rangeRegex = /(?:del|des de|des del)\s+(\d{1,2})[\/\.-](\d{1,2})(?:[\/\.-](\d{2,4}))?\s+(?:al|fins al|fins el|fins a|fins|a|fins les|hasta el)\s+(\d{1,2})[\/\.-](\d{1,2})(?:[\/\.-](\d{2,4}))?/gi;
     let m;
     while ((m = rangeRegex.exec(text)) !== null) {
-      const day = parseInt(m[4], 10);
-      const month = parseInt(m[5], 10);
       let year = m[6] ? parseInt(m[6], 10) : currentYear;
       if (year < 100) year += 2000;
-      dates.push(new Date(year, month - 1, day, 23, 59, 59));
+      dates.push(new Date(year, parseInt(m[5], 10) - 1, parseInt(m[4], 10), 23, 59, 59));
     }
-
     // '05/09/2026'
     const standaloneRegex = /\b(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{4})\b/g;
     while ((m = standaloneRegex.exec(text)) !== null) {
-      const day = parseInt(m[1], 10);
-      const month = parseInt(m[2], 10);
-      const year = parseInt(m[3], 10);
-      dates.push(new Date(year, month - 1, day, 23, 59, 59));
+      dates.push(new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10), 23, 59, 59));
     }
-
     // Time check like 'a 22.30 hores'
     const timeRegex = /(?:a|fins a|fins les|fins a les)\s+(\d{1,2})[.:](\d{2})\s*(?:h|hores)?/gi;
     let lastTime = null;
-    while ((m = timeRegex.exec(text)) !== null) {
-      lastTime = m;
-    }
+    while ((m = timeRegex.exec(text)) !== null) lastTime = m;
 
     if (dates.length > 0) {
       dates.sort((a, b) => b.getTime() - a.getTime());
       const expiry = dates[0];
       if (lastTime) {
-        const h = parseInt(lastTime[1], 10);
-        const min = parseInt(lastTime[2], 10);
-        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
-          expiry.setHours(h, min, 0, 0);
-        }
+        const h = parseInt(lastTime[1], 10), min = parseInt(lastTime[2], 10);
+        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) expiry.setHours(h, min, 0, 0);
       }
-      if (expiry.getTime() < now) {
-        return false;
-      }
+      if (expiry.getTime() < now) return false;
     }
-
     return true;
   },
 
@@ -466,33 +446,53 @@
     if (!backdrop) return;
     const mgr = window.TransitUtils?.ModalFocusManager;
     if (mgr) {
-      mgr.open(backdrop, {
-        initialFocus: focusEl || undefined,
-        onClose: opts.onClose || (() => this._closeModalBackdrop(backdrop)),
-        fallbackFocus: opts.fallbackFocus,
-        trigger: opts.trigger
-      });
+      mgr.open(backdrop, { initialFocus: focusEl || undefined, onClose: opts.onClose || (() => this._closeModalBackdrop(backdrop)), fallbackFocus: opts.fallbackFocus, trigger: opts.trigger });
       return;
     }
     backdrop.classList.add('active');
     const target = focusEl || backdrop.querySelector('.modal-close-btn, [tabindex], button, input, a');
     if (target && typeof target.focus === 'function') {
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => target.focus());
-      } else {
-        target.focus();
-      }
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => target.focus());
+      else target.focus();
     }
   },
 
   _closeModalBackdrop(backdrop, opts = {}) {
     if (!backdrop) return;
+    if (backdrop.id === 'disruptions-modal-backdrop') this._clearDisruptionsSearchDebounce();
     const mgr = window.TransitUtils?.ModalFocusManager;
-    if (mgr) {
-      mgr.close(backdrop, opts);
-      return;
-    }
+    if (mgr) { mgr.close(backdrop, opts); return; }
     backdrop.classList.remove('active');
+  },
+
+  _clearDisruptionsSearchDebounce() {
+    if (this._disruptionsSearchTimer) { clearTimeout(this._disruptionsSearchTimer); this._disruptionsSearchTimer = null; }
+  },
+
+  _prepareDisruptions(disruptions) {
+    if (!Array.isArray(disruptions) || disruptions.length === 0) return [];
+    if (disruptions[PREPARED_DISRUPTION_LIST]) return disruptions;
+    const prepared = [];
+    for (const d of disruptions) {
+      if (!d) continue;
+      if (d[PREPARED_DISRUPTION]) { prepared.push(d); continue; }
+      if (!this.isDisruptionActive(d)) continue;
+      const title = this.decodeHtml(d.title);
+      const affectedCities = d.affectedCities ? this.decodeHtml(String(d.affectedCities).trim()) : '';
+      const affectedLines = d.affectedLines ? this.decodeHtml(d.affectedLines) : '';
+      const affectedStops = d.affectedStops ? this.decodeHtml(d.affectedStops) : '';
+      const description = this.decodeHtml(d.description);
+      const searchText = [title, affectedLines, affectedCities, description].join('\0').toLowerCase();
+      const cardHtml = `<div class="disruption-item-card">`
+        + `<div class="disruption-header-row"><span class="disruption-title">⚠️ ${this.esc(title)}</span>`
+        + `${d.affectedCities ? `<span class="disruption-tag">📍 ${this.esc(affectedCities)}</span>` : ''}</div>`
+        + `${d.affectedLines ? `<div class="disruption-lines-badge">${CANONICAL_BUS_ICON_SVG} ${this.esc(affectedLines)}</div>` : ''}`
+        + `${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(affectedStops)}</div>` : ''}`
+        + `<div class="disruption-body-text">${this.esc(description)}</div></div>`;
+      prepared.push({ ...d, [PREPARED_DISRUPTION]: { searchText, cardHtml } });
+    }
+    prepared[PREPARED_DISRUPTION_LIST] = true;
+    return prepared;
   },
 
   async openDisruptionsModal(filterQuery = '') {
@@ -501,27 +501,24 @@
     const searchInput = document.getElementById('disruptions-search-input');
     if (!backdrop || !container) return;
 
+    this._clearDisruptionsSearchDebounce();
     this._openModalBackdrop(backdrop, searchInput);
-    if (searchInput && filterQuery) {
-      searchInput.value = filterQuery;
-    }
+    if (searchInput && filterQuery) searchInput.value = filterQuery;
 
     const reqId = (this._disruptionsReq = (this._disruptionsReq || 0) + 1);
     this._disruptionsAbort?.abort();
     this._disruptionsAbort = new AbortController();
     try {
+      this._lastRenderedDisruptionCards = null;
       container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsLoading'))}</div>`;
       const res = await fetch('/api/disruptions', { signal: this._disruptionsAbort.signal }).then(r => r.json());
       if (reqId !== this._disruptionsReq) return;
-      const mataroDisruptions = (res.disruptions || []).filter(d => this.isDisruptionActive(d));
+      const mataroDisruptions = res.disruptions || [];
       const railAlerts = (this.activeLineId && Array.isArray(this.activeLineData?.railAlerts))
         ? this.activeLineData.railAlerts.map(a => ({
-            title: a.header || a.title || '',
-            description: a.description || '',
+            title: a.header || a.title || '', description: a.description || '',
             affectedLines: Array.isArray(a.lines) && a.lines.length ? a.lines.join(', ') : (this.activeLineData?.code || ''),
-            affectedCities: this.activeLineData?.agency || '',
-            url: a.url || '',
-            active: true
+            affectedCities: this.activeLineData?.agency || '', url: a.url || '', active: true
           }))
         : [];
       const seenKeys = new Set(railAlerts.map(a => `${a.title}|${a.description}`));
@@ -532,18 +529,25 @@
         seenKeys.add(k);
         merged.push(d);
       }
-      const disruptions = merged;
+      const disruptions = this._prepareDisruptions(merged);
       this._lastDisruptions = disruptions;
-
       this.renderDisruptionsList(disruptions, searchInput ? searchInput.value : '');
 
       if (searchInput) {
         searchInput.oninput = (e) => {
-          this.renderDisruptionsList(disruptions, e.target.value);
+          const val = e.target.value;
+          this._clearDisruptionsSearchDebounce();
+          if (!String(val || '').trim()) { this.renderDisruptionsList(disruptions, val); return; }
+          this._disruptionsSearchTimer = setTimeout(() => {
+            this._disruptionsSearchTimer = null;
+            if (reqId !== this._disruptionsReq || !backdrop.classList.contains('active')) return;
+            this.renderDisruptionsList(disruptions, val);
+          }, 120);
         };
       }
-    } catch(err) {
+    } catch (err) {
       if (err?.name === 'AbortError' || reqId !== this._disruptionsReq) return;
+      this._lastRenderedDisruptionCards = null;
       container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsError', { err: err.message }))}</div>`;
     }
   },
@@ -551,33 +555,26 @@
   renderDisruptionsList(disruptions, query = '') {
     const container = document.getElementById('disruptions-list-container');
     if (!container) return;
-
+    const prepared = this._prepareDisruptions(disruptions);
     const q = (query || '').toLowerCase().trim();
-    const filtered = disruptions.filter(d => {
-      if (!this.isDisruptionActive(d)) return false;
-      if (!q) return true;
-      return (d.title || '').toLowerCase().includes(q) ||
-             (d.affectedLines || '').toLowerCase().includes(q) ||
-             (d.affectedCities || '').toLowerCase().includes(q) ||
-             (d.description || '').toLowerCase().includes(q);
-    });
+    const filtered = q ? prepared.filter(d => d[PREPARED_DISRUPTION].searchText.includes(q)) : prepared;
 
     if (filtered.length === 0) {
+      this._lastRenderedDisruptionCards = null;
+      this._lastRenderedDisruptionsContainer = container;
       container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsEmpty'))}</div>`;
       return;
     }
 
-    container.innerHTML = filtered.map(d => `
-      <div class="disruption-item-card">
-        <div class="disruption-header-row">
-          <span class="disruption-title">⚠️ ${this.esc(this.decodeHtml(d.title))}</span>
-          ${d.affectedCities ? `<span class="disruption-tag">📍 ${this.esc(this.decodeHtml(d.affectedCities.trim()))}</span>` : ''}
-        </div>
-        ${d.affectedLines ? `<div class="disruption-lines-badge">${CANONICAL_BUS_ICON_SVG} ${this.esc(this.decodeHtml(d.affectedLines))}</div>` : ''}
-        ${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(this.decodeHtml(d.affectedStops))}</div>` : ''}
-        <div class="disruption-body-text">${this.esc(this.decodeHtml(d.description))}</div>
-      </div>
-    `).join('');
+    const prev = this._lastRenderedDisruptionCards;
+    if (this._lastRenderedDisruptionsContainer === container && Array.isArray(prev) &&
+        prev.length === filtered.length && filtered.every((d, i) => d[PREPARED_DISRUPTION].cardHtml === prev[i])) {
+      return;
+    }
+    const cardHtmls = filtered.map(d => d[PREPARED_DISRUPTION].cardHtml);
+    container.innerHTML = cardHtmls.join('');
+    this._lastRenderedDisruptionCards = cardHtmls;
+    this._lastRenderedDisruptionsContainer = container;
   },
 
   openJournalismModal(hours = 24, initialFilter = null, agencyId = null) {

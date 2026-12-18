@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { performance } = require('node:perf_hooks');
 const vm = require('node:vm');
 const fl = require('./helpers/frontendLoader.cjs');
 
@@ -718,6 +719,211 @@ async function testOpenDisruptionsModalAndRenderList() {
   assert.equal((container.innerHTML.match(/Desviament per obres/g) || []).length, 1);
   assert.ok(container.innerHTML.includes('Servei alternatiu per carretera'));
   assert.ok(container.innerHTML.includes('Altra descripció sense títol'));
+}
+
+async function testDisruptionsModalSearchOptimizationAndDebounce() {
+  const h = createAppHarness({ startNow: new Date(2026, 8, 5, 14, 0, 0).getTime() });
+  const backdrop = h.ensureEl('disruptions-modal-backdrop');
+  const container = h.ensureEl('disruptions-list-container');
+  const searchInput = h.ensureEl('disruptions-search-input', { tagName: 'INPUT' });
+
+  let textareaCreates = 0;
+  const origCreateElement = h.documentObj.createElement.bind(h.documentObj);
+  h.documentObj.createElement = (tag) => {
+    if (String(tag).toLowerCase() === 'textarea') textareaCreates++;
+    return origCreateElement(tag);
+  };
+
+  let innerHtmlWrites = 0;
+  const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(container, 'innerHTML');
+  Object.defineProperty(container, 'innerHTML', {
+    get() { return origInnerHtmlDesc.get.call(this); },
+    set(v) {
+      innerHtmlWrites++;
+      origInnerHtmlDesc.set.call(this, v);
+    },
+    configurable: true
+  });
+
+  const app = h.createApp({ activeLineId: null, activeLineData: null });
+
+  // Plain strings without '&' or '<' skip textarea creation while normalizing whitespace
+  assert.equal(app.decodeHtml('  Servei   normal \n\t actiu  '), 'Servei normal actiu');
+  assert.equal(textareaCreates, 0, 'decodeHtml must not create a textarea when input has no & or <');
+
+  // Repeated HTML decodes reuse a single detached textarea
+  assert.equal(app.decodeHtml('<b>Tall</b> &amp; Rambla'), 'Tall & Rambla');
+  assert.equal(app.decodeHtml('<i>Obres</i>&nbsp;a&middot;Pl.&#39;s'), "Obres a·Pl.'s");
+  assert.equal(textareaCreates, 1, 'decodeHtml must create at most one detached textarea');
+
+  let activeChecks = 0;
+  const origIsActive = app.isDisruptionActive.bind(app);
+  app.isDisruptionActive = (d) => {
+    activeChecks++;
+    return origIsActive(d);
+  };
+
+  const pOpen = app.openDisruptionsModal('');
+  h.pendingFetches[0].resolveJson({
+    disruptions: [
+      { title: 'Tall <b>Riera</b> &amp; Rambla', affectedLines: 'L1, L2', affectedCities: 'Mataró', affectedStops: 'Pl. Tereses', description: 'Fins nou avís', active: true },
+      { title: 'Desviament <i>Centre</i>', affectedLines: 'L3', affectedCities: 'Argentona', description: 'Del 01/09 al 10/09', active: true },
+      { title: 'Tall antic 01/09/2026', affectedLines: 'L4', affectedCities: 'Mataró', description: 'Expirat', active: true }
+    ]
+  });
+  await pOpen;
+
+  assert.equal(activeChecks, 3, 'isDisruptionActive runs once per unique fetched disruption');
+  assert.equal(textareaCreates, 1, 'textarea is still created at most once after modal load');
+  assert.ok(container.innerHTML.includes('Tall Riera &amp; Rambla'));
+  assert.ok(container.innerHTML.includes('Desviament Centre'));
+  assert.ok(!container.innerHTML.includes('Tall antic'));
+
+  // Rapid typing coalesces into a single debounced render after 120ms
+  const writesBeforeTyping = innerHtmlWrites;
+  searchInput.value = 'a';
+  searchInput.oninput({ target: { value: 'a' } });
+  await h.advance(50);
+  searchInput.value = 'arg';
+  searchInput.oninput({ target: { value: 'arg' } });
+  await h.advance(50);
+  searchInput.value = 'argentona';
+  searchInput.oninput({ target: { value: 'argentona' } });
+  await h.advance(119);
+  assert.equal(innerHtmlWrites, writesBeforeTyping, 'debounced search must not render before 120ms');
+  assert.equal(activeChecks, 3, 'isDisruptionActive must not rerun on search keystrokes');
+
+  await h.advance(1);
+  assert.equal(innerHtmlWrites, writesBeforeTyping + 1, 'rapid typing coalesces into one DOM write');
+  assert.ok(container.innerHTML.includes('Desviament Centre'));
+  assert.ok(!container.innerHTML.includes('Tall Riera'));
+  assert.equal(activeChecks, 3, 'isDisruptionActive must not rerun after debounced search');
+  assert.equal(textareaCreates, 1, 'textarea is never re-allocated on keystrokes');
+
+  // Re-rendering the same non-empty card set (e.g. on arribo:lang) skips container.innerHTML rewrite
+  const writesBeforeLang = innerHtmlWrites;
+  app.renderDisruptionsList(app._lastDisruptions, 'argentona');
+  assert.equal(innerHtmlWrites, writesBeforeLang, 'unchanged non-empty results must skip innerHTML rewrite');
+  assert.equal(activeChecks, 3, 'isDisruptionActive must not rerun on arribo:lang re-render');
+
+  // Empty state DOES re-render on language switches so translated empty message updates
+  app.renderDisruptionsList(app._lastDisruptions, 'no-such-match');
+  const writesAfterEmpty = innerHtmlWrites;
+  const origT = h.sandbox.TransitUtils.t;
+  h.sandbox.TransitUtils.t = (key, vars) => (key === 'app.disruptionsEmpty' ? 'No results (EN)' : origT(key, vars));
+  app.renderDisruptionsList(app._lastDisruptions, 'no-such-match');
+  assert.equal(innerHtmlWrites, writesAfterEmpty + 1, 'empty state must re-render on language change');
+  assert.ok(container.innerHTML.includes('No results (EN)'));
+  h.sandbox.TransitUtils.t = origT;
+
+  // Clearing search to empty string updates immediately without waiting 120ms
+  const writesBeforeClear = innerHtmlWrites;
+  searchInput.value = '';
+  searchInput.oninput({ target: { value: '' } });
+  assert.equal(innerHtmlWrites, writesBeforeClear + 1, 'clearing search must render immediately');
+  assert.ok(container.innerHTML.includes('Tall Riera &amp; Rambla'));
+  assert.ok(container.innerHTML.includes('Desviament Centre'));
+
+  // Closing the modal cancels any pending debounced search timer
+  const writesBeforeClose = innerHtmlWrites;
+  searchInput.value = 'argentona';
+  searchInput.oninput({ target: { value: 'argentona' } });
+  app._closeModalBackdrop(backdrop);
+  assert.equal(backdrop.classList.contains('active'), false);
+  await h.advance(200);
+  assert.equal(innerHtmlWrites, writesBeforeClose, 'closing modal must cancel pending search timer');
+
+  // Reopening the modal cancels any pending debounced search timer from the previous session
+  searchInput.value = '';
+  const pReopen1 = app.openDisruptionsModal('');
+  h.pendingFetches[1].resolveJson({
+    disruptions: [
+      { title: 'Sessió 1', affectedLines: 'L1', description: 'Fins nou avís', active: true }
+    ]
+  });
+  await pReopen1;
+  searchInput.oninput({ target: { value: 'no-match' } });
+  const pReopen2 = app.openDisruptionsModal('');
+  const writesAtLoading = innerHtmlWrites;
+  await h.advance(200);
+  assert.equal(innerHtmlWrites, writesAtLoading, 'reopening modal must cancel stale debounce timer');
+  assert.ok(container.innerHTML.includes('app.disruptionsLoading'));
+  h.pendingFetches[2].resolveJson({
+    disruptions: [
+      { title: 'Sessió 2', affectedLines: 'L2', description: 'Fins nou avís', active: true }
+    ]
+  });
+  await pReopen2;
+  assert.ok(container.innerHTML.includes('Sessió 2'));
+
+  // Direct external caller passing raw unprepared items still filters inactive items and decodes HTML
+  const activeBeforeRaw = activeChecks;
+  app.renderDisruptionsList([
+    { title: 'Directe <b>L5</b> &amp; Nord', description: 'Fins nou avís', active: true },
+    { title: 'Caducat 01/09/2026', description: 'Antic', active: true }
+  ], 'l5');
+  assert.equal(activeChecks, activeBeforeRaw + 2, 'raw external items are still validated with isDisruptionActive');
+  assert.ok(container.innerHTML.includes('Directe L5 &amp; Nord'));
+  assert.ok(!container.innerHTML.includes('Caducat'));
+  assert.equal(textareaCreates, 1, 'textarea count remains 1 across all operations');
+}
+
+function testDisruptionsSearchBenchmark100Items() {
+  const h = createAppHarness({ startNow: new Date(2026, 8, 5, 14, 0, 0).getTime() });
+  h.ensureEl('disruptions-list-container');
+
+  let textareaCreates = 0;
+  const origCreateElement = h.documentObj.createElement.bind(h.documentObj);
+  h.documentObj.createElement = (tag) => {
+    if (String(tag).toLowerCase() === 'textarea') textareaCreates++;
+    return origCreateElement(tag);
+  };
+
+  const app = h.createApp({ activeLineId: null, activeLineData: null });
+  const rawDisruptions = Array.from({ length: 100 }, (_, i) => ({
+    title: `Tall <b>Carrer ${i}</b> &amp; Rambla del 01/09/2026 al 31/12/2099`,
+    affectedLines: `L${(i % 8) + 1}, L${((i + 1) % 8) + 1}`,
+    affectedCities: i % 2 === 0 ? 'Mataró &amp; Argentona' : 'Barcelona',
+    affectedStops: `Parada &middot; ${i}`,
+    description: `Desviament fins a les 22.30 hores per obres a <i>zona ${i}</i>&nbsp;fins nou avís`,
+    active: true
+  }));
+
+  const queries = ['m', 'ma', 'mat', 'mata', 'matar', 'mataró', 'l1', 'carrer 1', 'barcelona', ''];
+  const iterations = 20;
+
+  // Measure unprepared raw rendering (re-filtering & re-decoding every call)
+  const rawStart = performance.now();
+  for (let r = 0; r < iterations; r++) {
+    for (const q of queries) {
+      app.renderDisruptionsList(rawDisruptions.map(d => ({ ...d })), q);
+    }
+  }
+  const rawMs = performance.now() - rawStart;
+
+  // Measure prepared rendering (as used by openDisruptionsModal)
+  const prepared = app._prepareDisruptions(rawDisruptions);
+  let activeChecksDuringPrepared = 0;
+  const origIsActive = app.isDisruptionActive.bind(app);
+  app.isDisruptionActive = (d) => {
+    activeChecksDuringPrepared++;
+    return origIsActive(d);
+  };
+
+  const prepStart = performance.now();
+  for (let r = 0; r < iterations; r++) {
+    for (const q of queries) {
+      app.renderDisruptionsList(prepared, q);
+    }
+  }
+  const preparedMs = performance.now() - prepStart;
+
+  assert.equal(textareaCreates, 1, '100-item benchmark must reuse a single textarea');
+  assert.equal(activeChecksDuringPrepared, 0, 'prepared search must not rerun isDisruptionActive');
+  assert.ok(
+    preparedMs < rawMs,
+    `expected prepared search (${preparedMs.toFixed(2)}ms) to be faster than raw (${rawMs.toFixed(2)}ms)`
+  );
 }
 
 // ============================================================================
@@ -1478,6 +1684,8 @@ function testProximityAlarmAndAudioLifecycle() {
 (async () => {
   testIsDisruptionActiveTimeWindows();
   await testOpenDisruptionsModalAndRenderList();
+  await testDisruptionsModalSearchOptimizationAndDebounce();
+  testDisruptionsSearchBenchmark100Items();
   await testRenderLineDelayStats();
   testDecodeHtmlAndSafeUrl();
   testRenderDisruptionsBannerAndRailAlertsBanner();
@@ -1488,7 +1696,7 @@ function testProximityAlarmAndAudioLifecycle() {
   testLinePicker();
   await testFleetPollingAndActiveBusesCount();
   testProximityAlarmAndAudioLifecycle();
-  console.log('PASS app_alerts_eta_alarms_test.js (12 tests)');
+  console.log('PASS app_alerts_eta_alarms_test.js (14 tests)');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;
