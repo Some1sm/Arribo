@@ -175,6 +175,8 @@
     'map.popup.sourceStopPreds': "Posición estimada (previsiones)",
     'map.popup.sourceLiveGps': "GPS directo (SIRI)",
     'map.popup.openLine': "Abrir la línea {line}",
+    'map.popup.noGpsToggleCollapse': "Ocultar explicación del horario teórico sin GPS",
+    'map.popup.noGpsToggleExpand': "Mostrar explicación del horario teórico sin GPS",
     'plan.noStopsOrStreets': "No se han encontrado paradas ni calles",
     'plan.walkFrom': "Caminar desde {name}",
     'plan.originFallback': "el origen",
@@ -214,6 +216,8 @@
     'footer.reportIssue': "Reportar un error",
     'footer.sources': "Fuentes de datos",
     'footer.sourcesCount': "Fuentes de datos ({n} operadores)",
+    'timeline.dir1': "Sentido 1",
+    'timeline.dir2': "Sentido 2",
     'trainPopup.noDelay': "Sin dato de retraso"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {

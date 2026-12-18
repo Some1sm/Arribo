@@ -351,8 +351,6 @@
     'timeline.subtitleRail': "Stations on the line’s longest route{approx}. Trains where the operator places them, with no estimates.",
     'timeline.approxTrace': "; approximate path between stations",
     'timeline.title': "Route {code}: {name}",
-    'timeline.dir1': "Direction 1",
-    'timeline.dir2': "Direction 2",
     'timeline.onlyDirTitle': "View and pin only {name}",
     'timeline.onlyDir': "View this direction only",
     'timeline.scrollLeft': "Scroll left",
@@ -602,8 +600,6 @@
     'line.reorderMoved': "Moved {card} to position {pos} of {total}",
     'line.reorderResetCard': "Reset order from {card}",
     'line.reorderResetDone': "Section order reset to default",
-    'map.popup.noGpsToggleCollapse': "Hide no-GPS timetable explanation",
-    'map.popup.noGpsToggleExpand': "Show no-GPS timetable explanation",
     'modal.hubToggleCollapse': "Show fewer connections",
     'modal.hubToggleExpand': "Show {count} more connections"
   };

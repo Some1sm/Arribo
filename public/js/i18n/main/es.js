@@ -351,8 +351,6 @@
     'timeline.subtitleRail': "Estaciones del trayecto más largo de la línea{approx}. Trenes donde el operador los sitúa, sin estimaciones.",
     'timeline.approxTrace': "; trazado aproximado entre estaciones",
     'timeline.title': "Recorrido {code}: {name}",
-    'timeline.dir1': "Sentido 1",
-    'timeline.dir2': "Sentido 2",
     'timeline.onlyDirTitle': "Ver y fijar solo {name}",
     'timeline.onlyDir': "Ver solo este sentido",
     'timeline.scrollLeft': "Desplazar a la izquierda",
@@ -602,8 +600,6 @@
     'line.reorderMoved': "{card} movido a la posición {pos} de {total}",
     'line.reorderResetCard': "Restablecer orden desde {card}",
     'line.reorderResetDone': "Orden de secciones restablecido",
-    'map.popup.noGpsToggleCollapse': "Ocultar explicación del horario teórico sin GPS",
-    'map.popup.noGpsToggleExpand': "Mostrar explicación del horario teórico sin GPS",
     'modal.hubToggleCollapse': "Mostrar menos conexiones",
     'modal.hubToggleExpand': "Mostrar {count} conexiones más"
   };
