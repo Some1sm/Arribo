@@ -511,6 +511,7 @@ func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[stri
 	now := time.UnixMilli(nowMs()).In(madrid)
 	start := now.Add(-time.Duration(hours * float64(time.Hour)))
 	first := start.AddDate(0, 0, -1)
+	last := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, madrid)
 	for _, op := range reportOperators {
 		tt, err := k.railTT.get(op.ID)
 		if err != nil || tt == nil {
@@ -518,7 +519,7 @@ func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[stri
 		}
 		seen := map[int]bool{}
 		ok := true
-		for d := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, madrid); !d.After(now); d = d.AddDate(0, 0, 1) {
+		for d := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, madrid); !d.After(last); d = d.AddDate(0, 0, 1) {
 			hs, err := tt.scheduledHoursOn(ctx, d)
 			if err == nil {
 				var ref time.Time
