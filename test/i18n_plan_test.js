@@ -97,6 +97,7 @@ function loadI18nAndUtils(opts = {}) {
       if (sel === '[data-i18n-title]') return staticEls.filter(el => el.dataset?.i18nTitle !== undefined);
       if (sel === '[data-i18n-aria-label]') return staticEls.filter(el => el.dataset?.i18nAriaLabel !== undefined);
       if (sel === '[data-i18n-href]') return staticEls.filter(el => el.dataset?.i18nHref !== undefined);
+      if (sel === '[data-i18n-tooltip]') return staticEls.filter(el => el.dataset?.i18nTooltip !== undefined);
       return [];
     },
     addEventListener(type, fn) {
@@ -379,7 +380,7 @@ async function run() {
     assert.ok(nsMatch, `${rel} must declare data-i18n-namespaces on <html>`);
     const declaredNs = nsMatch[1].trim().split(/\s+/);
     assert.deepEqual(declaredNs, expectedNs, `${rel} data-i18n-namespaces mismatch`);
-    const keys = [...html.matchAll(/data-i18n(?:-(?:placeholder|title|aria-label|href))?="([^"]+)"/g)].map(m => m[1]);
+    const keys = [...html.matchAll(/data-i18n(?:-(?:placeholder|title|aria-label|href|tooltip))?="([^"]+)"/g)].map(m => m[1]);
     assert.ok(keys.length >= minKeys, `Expected >=${minKeys} static data-i18n keys in ${rel}, found ${keys.length}`);
     for (const key of new Set(keys)) {
       allStaticKeys.add(key);
@@ -436,13 +437,196 @@ async function run() {
     assert.equal(generalLink.href, 'mailto:contacte@arribo.cat?subject=Contacte%20Arribo!');
   }
 
+  // 2a-main. Regression check: data-i18n-tooltip, index.html title/controls, and root-matching apply()
+  {
+    const makeAttrEl = (dataset, initialAttrs = {}, props = {}) => {
+      const attrs = { ...initialAttrs };
+      return {
+        dataset: { ...dataset },
+        textContent: props.textContent ?? '',
+        title: props.title ?? '',
+        getAttribute(name) { return name in attrs ? attrs[name] : null; },
+        setAttribute(name, val) { attrs[name] = String(val); },
+        removeAttribute(name) { delete attrs[name]; },
+        matches(sel) {
+          if (sel === '[data-i18n]') return this.dataset.i18n !== undefined;
+          if (sel === '[data-i18n-title]') return this.dataset.i18nTitle !== undefined;
+          if (sel === '[data-i18n-aria-label]') return this.dataset.i18nAriaLabel !== undefined;
+          if (sel === '[data-i18n-tooltip]') return this.dataset.i18nTooltip !== undefined;
+          return false;
+        }
+      };
+    };
+
+    const titleEl = makeAttrEl(
+      { i18n: 'index.pageTitle' },
+      {},
+      { textContent: 'Arribo! | Transport públic de Catalunya en temps real' }
+    );
+    const fleetPillEl = makeAttrEl(
+      { i18nAriaLabel: 'netMap.fleetPillAria' },
+      { 'aria-label': 'Estat de la flota en directe' }
+    );
+    const helpBtnEl = makeAttrEl(
+      { i18nAriaLabel: 'netMap.busRoutesHelp', i18nTooltip: 'netMap.busRoutesHelp' },
+      {
+        'aria-label': STRINGS.ca['netMap.busRoutesHelp'],
+        'data-tooltip': STRINGS.ca['netMap.busRoutesHelp']
+      }
+    );
+    const expandBtnEl = makeAttrEl(
+      { i18nTitle: 'map.expandTitle' },
+      {},
+      { title: "Ampliar mapa a tota l'amplada" }
+    );
+    const radiusSliderEl = makeAttrEl(
+      { i18nAriaLabel: 'zones.radiusAria' },
+      { 'aria-label': 'Radi en metres' }
+    );
+
+    const mainStaticEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      readyState: 'loading',
+      languages: ['ca-ES'],
+      namespaces: ['common', 'main'],
+      staticEls: [titleEl, fleetPillEl, helpBtnEl, expandBtnEl, radiusSliderEl]
+    });
+    await mainStaticEnv.sandbox.ArriboI18n.ready;
+    assert.equal(titleEl.textContent, 'Arribo! | Transport públic de Catalunya en temps real');
+    assert.equal(fleetPillEl.getAttribute('aria-label'), 'Estat de la flota en directe');
+    assert.equal(helpBtnEl.getAttribute('data-tooltip'), STRINGS.ca['netMap.busRoutesHelp']);
+    assert.equal(expandBtnEl.title, "Ampliar mapa a tota l'amplada");
+    assert.equal(radiusSliderEl.getAttribute('aria-label'), 'Radi en metres');
+
+    await mainStaticEnv.sandbox.ArriboI18n.setLang('es');
+    assert.equal(titleEl.textContent, STRINGS.es['index.pageTitle']);
+    assert.equal(fleetPillEl.getAttribute('aria-label'), STRINGS.es['netMap.fleetPillAria']);
+    assert.equal(helpBtnEl.getAttribute('data-tooltip'), STRINGS.es['netMap.busRoutesHelp']);
+    assert.equal(helpBtnEl.getAttribute('aria-label'), STRINGS.es['netMap.busRoutesHelp']);
+    assert.equal(expandBtnEl.title, STRINGS.es['map.expandTitle']);
+    assert.equal(radiusSliderEl.getAttribute('aria-label'), STRINGS.es['zones.radiusAria']);
+
+    await mainStaticEnv.sandbox.ArriboI18n.setLang('en');
+    assert.equal(titleEl.textContent, STRINGS.en['index.pageTitle']);
+    assert.equal(fleetPillEl.getAttribute('aria-label'), STRINGS.en['netMap.fleetPillAria']);
+    assert.equal(helpBtnEl.getAttribute('data-tooltip'), STRINGS.en['netMap.busRoutesHelp']);
+    assert.equal(helpBtnEl.getAttribute('aria-label'), STRINGS.en['netMap.busRoutesHelp']);
+    assert.equal(expandBtnEl.title, STRINGS.en['map.expandTitle']);
+    assert.equal(radiusSliderEl.getAttribute('aria-label'), STRINGS.en['zones.radiusAria']);
+
+    // Verify apply(container) translates both the container itself and its children
+    const childBtn = makeAttrEl(
+      { i18nTitle: 'line.modeSchematicTitle' },
+      {},
+      { title: 'Veure termòmetre esquemàtic estil metro amb posició de busos en viu' }
+    );
+    const childSpan = makeAttrEl(
+      { i18n: 'line.modeSchematic' },
+      {},
+      { textContent: '🚇 Termòmetre' }
+    );
+    const pillsDiv = makeAttrEl(
+      { i18nAriaLabel: 'line.viewModeAria' },
+      { 'aria-label': 'Mode de visualització de parades' }
+    );
+    pillsDiv.querySelectorAll = (sel) => [childBtn, childSpan].filter(el => el.matches(sel));
+    mainStaticEnv.sandbox.ArriboI18n.apply(pillsDiv);
+    assert.equal(pillsDiv.getAttribute('aria-label'), STRINGS.en['line.viewModeAria']);
+    assert.equal(childBtn.title, STRINGS.en['line.modeSchematicTitle']);
+    assert.equal(childSpan.textContent, STRINGS.en['line.modeSchematic']);
+
+    await mainStaticEnv.sandbox.ArriboI18n.setLang('ca');
+    assert.equal(titleEl.textContent, 'Arribo! | Transport públic de Catalunya en temps real');
+    assert.equal(fleetPillEl.getAttribute('aria-label'), 'Estat de la flota en directe');
+    assert.equal(helpBtnEl.getAttribute('data-tooltip'), STRINGS.ca['netMap.busRoutesHelp']);
+    assert.equal(expandBtnEl.title, "Ampliar mapa a tota l'amplada");
+    assert.equal(radiusSliderEl.getAttribute('aria-label'), 'Radi en metres');
+
+    // Once updateNetworkMapBadge() removes aria-label, switching language must not re-add it
+    fleetPillEl.removeAttribute('aria-label');
+    await mainStaticEnv.sandbox.ArriboI18n.setLang('es');
+    assert.equal(fleetPillEl.getAttribute('aria-label'), null, 'apply() must not re-add a removed aria-label on language switch');
+  }
+
+  // 2a-cutover. Regression check: stops-browser.js selects cutoverWarning notices via ArriboI18n.lang
+  {
+    const cutoverEnv = loadI18nAndUtils({
+      languages: ['ca-ES'],
+      namespaces: ['common', 'main']
+    });
+    await cutoverEnv.sandbox.ArriboI18n.ready;
+    assert.equal(typeof cutoverEnv.sandbox.ArriboI18n.getLang, 'undefined', 'ArriboI18n must expose .lang getter, not getLang()');
+
+    cutoverEnv.sandbox.TransitApp = function TransitApp() {};
+    const stopsBrowserSrc = fl.read('public/js/screens/main/stops-browser.js');
+    vm.runInContext(stopsBrowserSrc, cutoverEnv.sandbox, { filename: 'public/js/screens/main/stops-browser.js' });
+
+    const scheduleContainer = cutoverEnv.documentObj.getElementById('stops-schedule-scroll');
+    scheduleContainer.innerHTML = '';
+    scheduleContainer.querySelector = () => null;
+    const app = new cutoverEnv.sandbox.TransitApp();
+    app.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    app.safeUrl = u => String(u ?? '');
+    app.getActiveScheduleContainer = () => scheduleContainer;
+    app.localizeDirName = s => s;
+    app.isMapWidthExpanded = () => false;
+    app._scheduleDayType = 'weekday';
+    app._scheduleDir = '0';
+
+    const schedulePayload = {
+      lineId: 'L1',
+      agency: 'Test Bus',
+      todayDayType: 'weekday',
+      cutoverWarning: {
+        effectiveDate: '2026-06-01',
+        feedLabel: 'GTFS',
+        notices: {
+          ca: 'Avís de canvi en català',
+          es: 'Aviso de cambio en español',
+          en: 'Schedule cutover notice in English'
+        }
+      },
+      directions: [{
+        direction: '0',
+        name: 'Dir 1',
+        selectedStop: { id: 'S1', name: 'Stop 1' },
+        stops: [{ id: 'S1', name: 'Stop 1' }],
+        days: { weekday: { first: '07:00', last: '22:00', count: 1, times: ['07:00'] } }
+      }]
+    };
+
+    app._scheduleData = schedulePayload;
+    app.renderLineSchedule();
+    assert.ok(scheduleContainer.innerHTML.includes('Avís de canvi en català'), 'Catalan cutover notice must render for lang=ca');
+
+    await cutoverEnv.sandbox.ArriboI18n.setLang('es');
+    app.renderLineSchedule();
+    assert.ok(scheduleContainer.innerHTML.includes('Aviso de cambio en español'), 'Spanish cutover notice must render for lang=es');
+    assert.ok(!scheduleContainer.innerHTML.includes('Avís de canvi en català'), 'Spanish cutover notice must not fall back to Catalan');
+
+    await cutoverEnv.sandbox.ArriboI18n.setLang('en');
+    app.renderLineSchedule();
+    assert.ok(scheduleContainer.innerHTML.includes('Schedule cutover notice in English'), 'English cutover notice must render for lang=en');
+
+    // Fallback to Catalan when locale notice is missing
+    app._scheduleData = {
+      ...schedulePayload,
+      cutoverWarning: {
+        effectiveDate: '2026-06-01',
+        notices: { ca: 'Només català' }
+      }
+    };
+    app.renderLineSchedule();
+    assert.ok(scheduleContainer.innerHTML.includes('Només català'), 'Missing locale notice must fall back to cw.notices.ca');
+  }
+
   // 2b. Verify index.html stop modal specifically has static data-i18n keys covered
   const indexHtml = fl.read('public/index.html');
   const stopModalStart = indexHtml.indexOf('id="stop-modal-backdrop"');
   const stopModalEnd = indexHtml.indexOf('id="disruptions-modal-backdrop"', stopModalStart);
   assert.ok(stopModalStart > 0 && stopModalEnd > stopModalStart, 'Stop modal section not found in public/index.html');
   const stopModalHtml = indexHtml.slice(stopModalStart, stopModalEnd);
-  const stopModalKeys = [...stopModalHtml.matchAll(/data-i18n(?:-(?:placeholder|title|aria-label|href))?="([^"]+)"/g)].map(m => m[1]);
+  const stopModalKeys = [...stopModalHtml.matchAll(/data-i18n(?:-(?:placeholder|title|aria-label|href|tooltip))?="([^"]+)"/g)].map(m => m[1]);
   for (const requiredKey of [
     'modal.prevStopTitle',
     'modal.prevStop',

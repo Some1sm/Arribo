@@ -494,7 +494,9 @@
     'map.popup.noGpsToggleCollapse': "Amagar explicació de l'horari teòric sense GPS",
     'map.popup.noGpsToggleExpand': "Mostrar explicació de l'horari teòric sense GPS",
     'modal.hubToggleCollapse': "Mostrar menys connexions",
-    'modal.hubToggleExpand': "Mostrar {count} connexions més"
+    'modal.hubToggleExpand': "Mostrar {count} connexions més",
+    'header.subtitleSingle': "Mataró Bus Urbà en directe",
+    'landing.defaultZone': "Mataró Urbà"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

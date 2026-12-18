@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Arribo! | Transport públic de Catalunya en temps real</title>
+  <title data-i18n="index.pageTitle">Arribo! | Transport públic de Catalunya en temps real</title>
   <meta name="description" content="Arribo! — Mapa en temps real, arribades i seguiment del transport públic a Catalunya: bus urbà i interurbà, Rodalies, FGC, metro i tramvia.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Arribo!">
@@ -268,7 +268,7 @@
               <span data-i18n="landing.networkMap">Mapa de la xarxa completa</span>
             </h2>
             <span class="landing-group-badge" id="network-map-fleet-badge">—</span>
-            <button type="button" class="network-map-fleet-pill" id="network-map-fleet-pill" aria-expanded="false" aria-label="Estat de la flota en directe">
+            <button type="button" class="network-map-fleet-pill" id="network-map-fleet-pill" aria-expanded="false" data-i18n-aria-label="netMap.fleetPillAria" aria-label="Estat de la flota en directe">
               <span class="network-map-fleet-full" id="network-map-fleet-full">—</span>
               <span class="network-map-fleet-compact" id="network-map-fleet-compact">—</span>
               <svg class="network-map-fleet-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -277,7 +277,7 @@
           <div class="network-map-header-tools">
             <span class="network-map-bus-routes-wrap">
               <button type="button" class="btn btn-ghost btn-sm" id="network-map-bus-routes-toggle" aria-pressed="false" data-i18n="netMap.showBusRoutes">Mostra rutes de bus</button>
-              <button type="button" class="network-map-help-btn" id="network-map-bus-routes-help" data-i18n-aria-label="netMap.busRoutesHelp" aria-label="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les." data-tooltip="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les.">?</button>
+              <button type="button" class="network-map-help-btn" id="network-map-bus-routes-help" data-i18n-aria-label="netMap.busRoutesHelp" aria-label="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les." data-i18n-tooltip="netMap.busRoutesHelp" data-tooltip="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les.">?</button>
             </span>
             <div class="network-map-filter-wrap" id="network-map-filter-wrap">
               <button type="button" class="btn btn-ghost btn-sm network-map-filter-btn" id="network-map-filter-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-map-filter-menu">
@@ -634,7 +634,7 @@
                   <span class="traffic-dot traffic-dot-live"></span>
                   <span data-i18n="line.traffic">Trànsit</span>
                 </button>
-                <button type="button" class="btn-map-control" id="btn-map-expand-width" title="Ampliar mapa a tota l'amplada">
+                <button type="button" class="btn-map-control" id="btn-map-expand-width" data-i18n-title="map.expandTitle" title="Ampliar mapa a tota l'amplada">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                   <span id="map-expand-label">Ample</span>
                 </button>
@@ -933,7 +933,7 @@
             <button type="button" class="zone-radius-pill" data-radius="5000">5 km</button>
           </div>
         </div>
-        <input type="range" id="zone-radius-slider" class="zone-radius-slider" min="200" max="5000" step="100" value="800" aria-label="Radi en metres">
+        <input type="range" id="zone-radius-slider" class="zone-radius-slider" min="200" max="5000" step="100" value="800" data-i18n-aria-label="zones.radiusAria" aria-label="Radi en metres">
       </div>
 
       <div class="zone-picker-footer">

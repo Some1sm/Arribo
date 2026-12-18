@@ -77,7 +77,7 @@ function renderWithLang(lang, scheduleData) {
   const ctx = {
     box,
     window: {
-      ArriboI18n: { getLang: () => lang, t: translate },
+      ArriboI18n: { get lang() { return lang; }, t: translate },
       TransitUtils: {
         t: (k, v, fb) => (translate ? translate(k, v) : (fb ?? k)),
         safeUrl(u) { return String(u || '').replace(/"/g, '&quot;'); }

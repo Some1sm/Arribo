@@ -137,13 +137,14 @@ constructor() {
       pillsDiv.className = 'stops-view-mode-pills';
       pillsDiv.id = 'stops-view-mode-pills';
       pillsDiv.setAttribute('role', 'tablist');
+      pillsDiv.setAttribute('data-i18n-aria-label', 'line.viewModeAria');
       pillsDiv.setAttribute('aria-label', 'Mode de visualització de parades');
       pillsDiv.innerHTML = `
-        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'schematic' ? 'active' : ''}" id="btn-stops-mode-schematic" data-mode="schematic" role="tab" aria-selected="${this.stopsViewMode === 'schematic'}" title="Veure termòmetre esquemàtic estil metro amb posició de busos en viu">
-          <span>🚇 Termòmetre</span>
+        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'schematic' ? 'active' : ''}" id="btn-stops-mode-schematic" data-mode="schematic" role="tab" aria-selected="${this.stopsViewMode === 'schematic'}" data-i18n-title="line.modeSchematicTitle" title="Veure termòmetre esquemàtic estil metro amb posició de busos en viu">
+          <span data-i18n="line.modeSchematic">🚇 Termòmetre</span>
         </button>
-        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'list' ? 'active' : ''}" id="btn-stops-mode-list" data-mode="list" role="tab" aria-selected="${this.stopsViewMode === 'list'}" title="Veure llista detallada de parades">
-          <span>📋 Llista</span>
+        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'list' ? 'active' : ''}" id="btn-stops-mode-list" data-mode="list" role="tab" aria-selected="${this.stopsViewMode === 'list'}" data-i18n-title="line.modeListTitle" title="Veure llista detallada de parades">
+          <span data-i18n="line.modeList">📋 Llista</span>
         </button>
       `;
       pillsDiv.addEventListener('click', (e) => {
@@ -159,6 +160,7 @@ constructor() {
       } else {
         headerRow.appendChild(pillsDiv);
       }
+      window.ArriboI18n?.apply?.(pillsDiv);
     }
 
     // 3. Ensure Stops Schematic Scroll container exists
@@ -529,14 +531,11 @@ constructor() {
       badge.removeAttribute('style');
     }
     if (modeBadge) {
-      modeBadge.textContent = 'Temps Real';
+      modeBadge.textContent = window.TransitUtils?.t ? window.TransitUtils.t('dep.realtime') : 'Temps Real';
       modeBadge.className = 'header-mode-badge universal';
     }
-    if (subtitle) {
-      subtitle.textContent = 'Mataró Bus Urbà en directe';
-    }
-
-    document.title = "Arribo! | Transport públic en temps real";
+    if (subtitle) subtitle.textContent = window.TransitUtils?.t ? window.TransitUtils.t('header.subtitleSingle') : 'Mataró Bus Urbà en directe';
+    document.title = window.TransitUtils?.t ? window.TransitUtils.t('title.lines') : 'Arribo! | Transport públic en temps real';
     this._landingFavRefreshElapsed = 0;
     this.renderLandingHeader();
     this.renderLandingFavoriteLines();

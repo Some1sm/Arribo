@@ -605,7 +605,12 @@
     'map.popup.noGpsToggleCollapse': "Ocultar explicación del horario teórico sin GPS",
     'map.popup.noGpsToggleExpand': "Mostrar explicación del horario teórico sin GPS",
     'modal.hubToggleCollapse': "Mostrar menos conexiones",
-    'modal.hubToggleExpand': "Mostrar {count} conexiones más"
+    'modal.hubToggleExpand': "Mostrar {count} conexiones más",
+    'header.subtitleSingle': "Mataró Bus Urbà en directo",
+    'landing.defaultZone': "Mataró Urbano",
+    'index.pageTitle': "Arribo! | Transporte público de Cataluña en tiempo real",
+    'netMap.fleetPillAria': "Estado de la flota en directo",
+    'zones.radiusAria': "Radio en metros"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);
