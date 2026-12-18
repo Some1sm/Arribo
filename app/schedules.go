@@ -419,7 +419,7 @@ func gridFor(season string) *schedGrid {
 	if seasonGrids != nil {
 		return seasonGrids[norm]
 	}
-	return nil
+	return legacyGrid
 }
 
 var (

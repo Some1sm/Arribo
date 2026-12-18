@@ -1109,6 +1109,31 @@ func withSyntheticScheduleGrid(t testing.TB, lines map[string]*SchedLine) {
 	})
 }
 
+// withSyntheticSeasonalScheduleGrids installs distinct winter and summer
+// synthetic schedule grids and restores the previous globals on cleanup.
+func withSyntheticSeasonalScheduleGrids(t testing.TB, winterLines, summerLines map[string]*SchedLine) {
+	t.Helper()
+	scheduleMu.Lock()
+	prevSeasonGrids := seasonGrids
+	prevLegacyGrid := legacyGrid
+	prevActiveCache := activeCache
+
+	winterGrid := &schedGrid{lines: winterLines, meta: O("season", "winter")}
+	summerGrid := &schedGrid{lines: summerLines, meta: O("season", "summer")}
+	seasonGrids = map[string]*schedGrid{"winter": winterGrid, "summer": summerGrid}
+	legacyGrid = winterGrid
+	activeCache = nil
+	scheduleMu.Unlock()
+
+	t.Cleanup(func() {
+		scheduleMu.Lock()
+		seasonGrids = prevSeasonGrids
+		legacyGrid = prevLegacyGrid
+		activeCache = prevActiveCache
+		scheduleMu.Unlock()
+	})
+}
+
 func makeTestSelectionItin(transfers float64, lineIDs ...string) *Obj {
 	legs := make([]any, len(lineIDs))
 	for i, id := range lineIDs {
@@ -2417,4 +2442,295 @@ func TestPlannerHelperEdgeCases(t *testing.T) {
 	if got := andJS("", "second"); got != "" {
 		t.Errorf("andJS(\"\", \"second\") = %v, want \"\"", got)
 	}
+}
+
+func TestEvaluateJourneysCrossSeasonAndCutover(t *testing.T) {
+	mkStops := func(aID, aName, bID, bName string) []*SchedStop {
+		return []*SchedStop{
+			{ID: aID, Name: aName, Lat: 41.5000, Lon: 2.4000},
+			{ID: bID, Name: bName, Lat: 41.5100, Lon: 2.4100},
+		}
+	}
+	dayTrip := func(h1, m1, h2, m2 int) tripRow {
+		return tripRow{S: []float64{
+			float64(h1*3600 + m1*60),
+			float64(h2*3600 + m2*60),
+		}}
+	}
+
+	// Distinct winter and summer grids:
+	// - Line 1 (DayTrips):
+	//   Winter weekday/sunday: 10:00 -> 10:10 (10 min), 05:10 -> 05:20 (10 min).
+	//   Summer weekday/sunday: 10:15 -> 10:29 (14 min), 05:30 -> 05:44 (14 min).
+	// - Line 2 (Departures + StopTravelSecMap offsets, exercising legDuration & final lookup):
+	//   Winter weekday: 10:20, offset 9201->9202 = 660s (11 min).
+	//   Summer weekday: 10:05, offset 9201->9202 = 900s (15 min).
+	// - Line 3 (Departures + StopTravelSecMap for live cross-midnight check):
+	//   Winter weekday/sunday: 00:05, offset 9301->9302 = 600s (10 min).
+	//   Summer weekday/sunday: 00:05, offset 9301->9302 = 780s (13 min).
+	winterLines := map[string]*SchedLine{
+		"1": {
+			LineID: "1", Code: "L1", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B1",
+					Stops:       mkStops("9101", "Stop A1", "9102", "Stop B1"),
+					HasDayTrips: true,
+					DayTrips: map[string][]tripRow{
+						"weekday": {dayTrip(5, 10, 5, 20), dayTrip(10, 0, 10, 10)},
+						"sunday":  {dayTrip(5, 10, 5, 20), dayTrip(10, 0, 10, 10)},
+					},
+				},
+			},
+		},
+		"2": {
+			LineID: "2", Code: "L2", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D2", PathID: "P2", Direction: "0", DirectionName: "Stop B2",
+					Stops:            mkStops("9201", "Stop A2", "9202", "Stop B2"),
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9201", 0.0, "9202", 660.0),
+					Schedules: map[string][]string{
+						"weekday": {"10:20"},
+					},
+				},
+			},
+		},
+		"3": {
+			LineID: "3", Code: "L3", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D3", PathID: "P3", Direction: "0", DirectionName: "Stop B3",
+					Stops:            mkStops("9301", "Stop A3", "9302", "Stop B3"),
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9301", 0.0, "9302", 600.0),
+					Schedules: map[string][]string{
+						"weekday": {"00:05"},
+						"sunday":  {"00:05"},
+					},
+				},
+			},
+		},
+	}
+
+	summerLines := map[string]*SchedLine{
+		"1": {
+			LineID: "1", Code: "L1", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B1",
+					Stops:       mkStops("9101", "Stop A1", "9102", "Stop B1"),
+					HasDayTrips: true,
+					DayTrips: map[string][]tripRow{
+						"weekday": {dayTrip(5, 30, 5, 44), dayTrip(10, 15, 10, 29)},
+						"sunday":  {dayTrip(5, 30, 5, 44), dayTrip(10, 15, 10, 29)},
+					},
+				},
+			},
+		},
+		"2": {
+			LineID: "2", Code: "L2", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D2", PathID: "P2", Direction: "0", DirectionName: "Stop B2",
+					Stops:            mkStops("9201", "Stop A2", "9202", "Stop B2"),
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9201", 0.0, "9202", 900.0),
+					Schedules: map[string][]string{
+						"weekday": {"10:05"},
+					},
+				},
+			},
+		},
+		"3": {
+			LineID: "3", Code: "L3", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D3", PathID: "P3", Direction: "0", DirectionName: "Stop B3",
+					Stops:            mkStops("9301", "Stop A3", "9302", "Stop B3"),
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9301", 0.0, "9302", 780.0),
+					Schedules: map[string][]string{
+						"weekday": {"00:05"},
+						"sunday":  {"00:05"},
+					},
+				},
+			},
+		},
+	}
+
+	t.Run("future_summer_query_from_winter_now_uses_summer_day_trips", func(t *testing.T) {
+		// nowMs is in winter (2026-05-15 09:00 CEST = 07:00Z).
+		freezeTestClock(t, time.Date(2026, 5, 15, 7, 0, 0, 0, time.UTC).UnixMilli())
+		withSyntheticSeasonalScheduleGrids(t, winterLines, summerLines)
+		resetWalkRouter(t, "")
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A1", "9102", "Stop B1", 20)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+			departureDate: "2026-08-05", // Wednesday inside summer window 2026-07-27..2026-08-23
+			departureTime: "09:50",
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if outLeg.Str("departureTime") != "10:15" {
+			t.Errorf("departureTime = %q, want summer 10:15", outLeg.Str("departureTime"))
+		}
+		if outLeg.Num("durationMinutes") != 14 {
+			t.Errorf("durationMinutes = %v, want summer 14", outLeg.Num("durationMinutes"))
+		}
+		if outLeg.Str("timingSource") != "timetable" {
+			t.Errorf("timingSource = %q, want timetable", outLeg.Str("timingSource"))
+		}
+	})
+
+	t.Run("future_winter_query_from_summer_now_uses_winter_offsets", func(t *testing.T) {
+		// nowMs is in summer (2026-08-05 09:00 CEST = 07:00Z).
+		freezeTestClock(t, time.Date(2026, 8, 5, 7, 0, 0, 0, time.UTC).UnixMilli())
+		withSyntheticSeasonalScheduleGrids(t, winterLines, summerLines)
+		resetWalkRouter(t, "")
+
+		leg := makeTestLeg("2", "0", "9201", "Stop A2", "9202", "Stop B2", 20)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+			departureDate: "2026-09-15", // Tuesday in winter
+			departureTime: "09:55",
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if outLeg.Str("departureTime") != "10:20" {
+			t.Errorf("departureTime = %q, want winter 10:20", outLeg.Str("departureTime"))
+		}
+		if outLeg.Num("durationMinutes") != 11 {
+			t.Errorf("durationMinutes = %v, want winter 11", outLeg.Num("durationMinutes"))
+		}
+		if outLeg.Str("timingSource") != "timetable" {
+			t.Errorf("timingSource = %q, want timetable", outLeg.Str("timingSource"))
+		}
+	})
+
+	t.Run("cutover_eve_winter_to_summer_rollover_uses_next_day_summer_grid", func(t *testing.T) {
+		// 2026-07-26 23:50 CEST (21:50Z) is winter; 2026-07-27 is the first day of summer.
+		eveMs := time.Date(2026, 7, 26, 21, 50, 0, 0, time.UTC).UnixMilli()
+		freezeTestClock(t, eveMs)
+		withSyntheticSeasonalScheduleGrids(t, winterLines, summerLines)
+		resetWalkRouter(t, "")
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A1", "9102", "Stop B1", 20)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+			departureDate: "2026-07-26",
+			departureTime: "23:50",
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if outLeg.Str("departureTime") != "05:30" {
+			t.Errorf("departureTime = %q, want next-day summer 05:30", outLeg.Str("departureTime"))
+		}
+		if outLeg.Num("durationMinutes") != 14 {
+			t.Errorf("durationMinutes = %v, want next-day summer 14", outLeg.Num("durationMinutes"))
+		}
+	})
+
+	t.Run("cutover_eve_summer_to_winter_rollover_uses_next_day_winter_grid", func(t *testing.T) {
+		// 2026-08-23 23:50 CEST (21:50Z) is the last day of summer; 2026-08-24 is winter.
+		eveMs := time.Date(2026, 8, 23, 21, 50, 0, 0, time.UTC).UnixMilli()
+		freezeTestClock(t, eveMs)
+		withSyntheticSeasonalScheduleGrids(t, winterLines, summerLines)
+		resetWalkRouter(t, "")
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A1", "9102", "Stop B1", 20)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+			departureDate: "2026-08-23",
+			departureTime: "23:50",
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if outLeg.Str("departureTime") != "05:10" {
+			t.Errorf("departureTime = %q, want next-day winter 05:10", outLeg.Str("departureTime"))
+		}
+		if outLeg.Num("durationMinutes") != 10 {
+			t.Errorf("durationMinutes = %v, want next-day winter 10", outLeg.Num("durationMinutes"))
+		}
+	})
+
+	t.Run("live_departure_across_midnight_cutover_resolves_season_from_departure_time", func(t *testing.T) {
+		// nowMs is 2026-07-26 23:55 CEST (21:55Z, winter). Live SIRI departure is 2026-07-27 00:05 CEST (22:05Z, summer).
+		eveMs := time.Date(2026, 7, 26, 21, 55, 0, 0, time.UTC).UnixMilli()
+		depMs := time.Date(2026, 7, 26, 22, 5, 0, 0, time.UTC).UnixMilli()
+		freezeTestClock(t, eveMs)
+		withSyntheticSeasonalScheduleGrids(t, winterLines, summerLines)
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-season-live")
+		trk := w.tracker
+		trk.allStopsMap.Set("9301", O("id", "9301", "name", "Stop A3", "latitude", 41.5000, "longitude", 2.4000))
+		seedCachedStopBoard(trk, "9301", "3", "0", eveMs, []any{
+			O("direction", "0", "expectedIso", isoString(depMs), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("3", "0", "9301", "Stop A3", "9302", "Stop B3", 20)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, trk, planOptions{})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if !outLeg.Bool("isRealTime") || outLeg.Str("timingSource") != "live" {
+			t.Errorf("expected live timingSource, got isRealTime=%v timingSource=%q", outLeg.Bool("isRealTime"), outLeg.Str("timingSource"))
+		}
+		if outLeg.Num("durationMinutes") != 13 {
+			t.Errorf("durationMinutes = %v, want summer live travel time 13", outLeg.Num("durationMinutes"))
+		}
+	})
+
+	t.Run("legacy_only_grid_fallback_on_cross_season_query", func(t *testing.T) {
+		// nowMs is winter (2026-05-15), seasonGrids is nil, only legacyGrid exists.
+		freezeTestClock(t, time.Date(2026, 5, 15, 7, 0, 0, 0, time.UTC).UnixMilli())
+		legacyOnly := &schedGrid{lines: winterLines, meta: O()}
+		withSyntheticSchedules(t, nil, nil, nil, legacyOnly)
+		resetWalkRouter(t, "")
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A1", "9102", "Stop B1", 20)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+			departureDate: "2026-08-05", // summer date, should fall back cleanly to legacyGrid
+			departureTime: "09:50",
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1 (legacyGrid fallback)", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if outLeg.Str("departureTime") != "10:00" {
+			t.Errorf("departureTime = %q, want legacyGrid 10:00", outLeg.Str("departureTime"))
+		}
+	})
 }
