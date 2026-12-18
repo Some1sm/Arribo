@@ -684,3 +684,92 @@ func TestRecordScheduleLiveDelaySkipsExpiredFeed(t *testing.T) {
 		t.Fatalf("expected 0 live delay samples on expired GTFS feed, got %+v", got)
 	}
 }
+
+func TestRailDeparturesFreshnessAndVisorProvenance(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	info := reportOperators[0] // renfe_rodalies (trainStaleAfter = 180s)
+	stop := rtLineStop{ID: "79500", Name: "Mataró", Lat: 41.53, Lon: 2.44}
+	sched := []any{
+		O("tripId", "5127M10001R1", "headsign", "Dest", "directionId", 0.0, "departUnix", float64(now.Unix()+300), "stopId", "79500", "platform", ""),
+		O("tripId", "5127M10002R1", "headsign", "Dest", "directionId", 0.0, "departUnix", float64(now.Unix()+600), "stopId", "79500", "platform", ""),
+	}
+
+	// 1. Fresh trip_updates + one fresh vehicle and one stale vehicle.
+	snapMixed := &rtSnapshot{
+		AgencyID:          info.ID,
+		FetchedAt:         now,
+		FeedTimestamp:     uint64(now.Unix()),
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		Vehicles: []rtVehicle{
+			{TripID: "5127M10001R1", ObservedAt: now.Unix() - 20},
+			{TripID: "5127M10002R1", ObservedAt: now.Unix() - 300}, // > 180s stale
+		},
+		TripDelays: map[string]int32{
+			"5127M10001R1": 120,
+			"5127M10002R1": 180,
+		},
+	}
+	deps := railDeparturesResponse(info, stop, sched, snapMixed, nil, nil, now).Arr("departures")
+	byTrip := map[string]*Obj{}
+	for _, raw := range deps {
+		o := raw.(*Obj)
+		byTrip[o.Str("tripId")] = o
+	}
+	if d := byTrip["5127M10001R1"]; d.Get("isRealTime") != true || d.Get("isTheoretical") != false || d.Has("unofficial") {
+		t.Errorf("fresh official trip should be live without unofficial flag: %s", toJSON(d))
+	}
+	if d := byTrip["5127M10002R1"]; d.Get("isRealTime") != false || d.Get("isTheoretical") != true || d.Get("delayMins") != nil {
+		t.Errorf("stale vehicle must fall back to theoretical timetable: %s", toJSON(d))
+	}
+
+	// 2. Fresh vehicle + stale trip_updates -> not real time.
+	snapStaleTrips := &rtSnapshot{
+		AgencyID:          info.ID,
+		FetchedAt:         now,
+		FeedTimestamp:     uint64(now.Unix()),
+		TripsFetchedAt:    now.Add(-5 * time.Minute),
+		TripFeedTimestamp: uint64(now.Add(-5 * time.Minute).Unix()),
+		Vehicles: []rtVehicle{
+			{TripID: "5127M10001R1", ObservedAt: now.Unix() - 10},
+		},
+		TripDelays: map[string]int32{
+			"5127M10001R1": 120,
+		},
+	}
+	staleTripsDeps := railDeparturesResponse(info, stop, sched[:1], snapStaleTrips, nil, nil, now).Arr("departures")
+	if d := staleTripsDeps[0].(*Obj); d.Get("isRealTime") != false || d.Get("isTheoretical") != true {
+		t.Errorf("stale trip_updates must yield isRealTime=false, isTheoretical=true: %s", toJSON(d))
+	}
+
+	// 3. Stale TripVehicles (AMB-style) -> not real time.
+	ambSched := []any{O("tripId", "AMB_T1", "headsign", "Dest", "directionId", 0.0, "departUnix", float64(now.Unix()+300))}
+	snapStaleAmb := &rtSnapshot{
+		AgencyID:          ambAgencyID,
+		TripsFetchedAt:    now.Add(-5 * time.Minute),
+		TripFeedTimestamp: uint64(now.Add(-5 * time.Minute).Unix()),
+		TripVehicles:      map[string]string{"AMB_T1": "3318"},
+		TripDelays:        map[string]int32{"AMB_T1": 120},
+	}
+	ambDeps := railDeparturesResponse(ambOperator, stop, ambSched, snapStaleAmb, nil, nil, now).Arr("departures")
+	if d := ambDeps[0].(*Obj); d.Get("isRealTime") != false || d.Get("isTheoretical") != true {
+		t.Errorf("stale TripVehicles must yield isRealTime=false, isTheoretical=true: %s", toJSON(d))
+	}
+
+	// 4. Visor-backed delay fallback sets unofficial: true.
+	visorDelay := 4.0
+	snapVisor := &rtSnapshot{
+		AgencyID: info.ID,
+		RenfeMap: &renfeMapSnapshot{
+			At:         now.Add(-15 * time.Second),
+			CommuterAt: now.Add(-15 * time.Second),
+			Commuter: map[string]renfeFlotaTrain{
+				"10001": {CodTren: "10001", DelayMins: &visorDelay},
+			},
+		},
+	}
+	visorDeps := railDeparturesResponse(info, stop, sched[:1], snapVisor, nil, nil, now).Arr("departures")
+	if d := visorDeps[0].(*Obj); d.Get("isRealTime") != true || d.Str("delaySource") != renfeMapSourceTag || d.Get("unofficial") != true {
+		t.Errorf("visor-backed departure must set unofficial=true: %s", toJSON(d))
+	}
+}

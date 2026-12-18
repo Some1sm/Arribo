@@ -243,7 +243,7 @@ func tramVehiclesFromFeed(ctx context.Context, agencyID string, tt *rtTimetable,
 		feedTS = uint64(nowUnix)
 	}
 	obsUnix := int64(feedTS)
-	if abs64(nowUnix-obsUnix) > 300 {
+	if obsUnix > nowUnix {
 		obsUnix = nowUnix
 	}
 

@@ -631,9 +631,14 @@ func TestApplyLiveRailDelays(t *testing.T) {
 	})
 
 	t.Run("canceled_valid_oob_and_non_running", func(t *testing.T) {
+		now := time.Now()
 		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID: "fgc",
+			AgencyID:          "fgc",
+			FetchedAt:         now,
+			FeedTimestamp:     uint64(now.Unix()),
+			TripsFetchedAt:    now,
+			TripFeedTimestamp: uint64(now.Unix()),
 			Vehicles: []rtVehicle{
 				{TripID: "t_delayed"},
 				{TripID: "t_early_min"},
@@ -708,6 +713,62 @@ func TestApplyLiveRailDelays(t *testing.T) {
 				t.Errorf("%s: expected timetable-only leg, got Live=%v Delay=%d boardAt=%d alightAt=%d",
 					trip, l.Live, l.Delay, l.boardAt(), l.alightAt())
 			}
+		}
+	})
+
+	t.Run("stale_vehicle_or_stale_trips_stay_timetable", func(t *testing.T) {
+		now := time.Now()
+		staleTS := now.Add(-10 * time.Minute)
+		pStaleVeh := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail"}}
+		pStaleVeh.snap.Store(&rtSnapshot{
+			AgencyID:          "renfe_rodalies",
+			FetchedAt:         now,
+			FeedTimestamp:     uint64(now.Unix()),
+			TripsFetchedAt:    now,
+			TripFeedTimestamp: uint64(now.Unix()),
+			Vehicles: []rtVehicle{
+				{TripID: "t_fresh", ObservedAt: now.Unix() - 30},
+				{TripID: "t_stale_veh", ObservedAt: staleTS.Unix()},
+			},
+			TripDelays: map[string]int32{
+				"t_fresh":     180,
+				"t_stale_veh": 240,
+			},
+		})
+		pStaleTrips := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		pStaleTrips.snap.Store(&rtSnapshot{
+			AgencyID:          "fgc",
+			FetchedAt:         now,
+			FeedTimestamp:     uint64(now.Unix()),
+			TripsFetchedAt:    staleTS,
+			TripFeedTimestamp: uint64(staleTS.Unix()),
+			Vehicles: []rtVehicle{
+				{TripID: "t_stale_trips", ObservedAt: now.Unix() - 10},
+			},
+			TripDelays: map[string]int32{
+				"t_stale_trips": 300,
+			},
+		})
+		pollers := []*rtPoller{pStaleVeh, pStaleTrips}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		got := applyLiveRailDelays([]railLeg{
+			makeLeg("renfe_rodalies", "t_fresh"),
+			makeLeg("renfe_rodalies", "t_stale_veh"),
+			makeLeg("fgc", "t_stale_trips"),
+		})
+		if len(got) != 3 {
+			t.Fatalf("expected 3 legs, got %d", len(got))
+		}
+		if !got[0].Live || got[0].Delay != 180 {
+			t.Errorf("fresh leg should be live with delay 180, got %+v", got[0])
+		}
+		if got[1].Live || got[1].Delay != 0 {
+			t.Errorf("stale vehicle leg must stay timetable, got %+v", got[1])
+		}
+		if got[2].Live || got[2].Delay != 0 {
+			t.Errorf("stale trip_updates leg must stay timetable, got %+v", got[2])
 		}
 	})
 }

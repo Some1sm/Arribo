@@ -47,16 +47,18 @@ type rtVehicle struct {
 
 // rtSnapshot is a feed's latest state.
 type rtSnapshot struct {
-	AgencyID      string
-	FetchedAt     time.Time
-	FeedTimestamp uint64
-	Vehicles      []rtVehicle
-	TripDelays    map[string]int32    // trip_id -> trip-level delay in seconds
-	TripUpdates   int                 // trip updates in the last feed, with or without a delay
-	Computed      int                 // of TripDelays, how many came from predicted times vs the timetable
-	ComputedTrips map[string]bool     // trip ids whose delay was computed (immutable once stored)
-	Canceled      map[string]bool     // trip ids the operator marks cancelled (schedule_relationship CANCELED)
-	TripStops     map[string][]string // stops (FGC: platforms) each trip update names, in feed order
+	AgencyID          string
+	FetchedAt         time.Time
+	FeedTimestamp     uint64
+	TripsFetchedAt    time.Time
+	TripFeedTimestamp uint64
+	Vehicles          []rtVehicle
+	TripDelays        map[string]int32    // trip_id -> trip-level delay in seconds
+	TripUpdates       int                 // trip updates in the last feed, with or without a delay
+	Computed          int                 // of TripDelays, how many came from predicted times vs the timetable
+	ComputedTrips     map[string]bool     // trip ids whose delay was computed (immutable once stored)
+	Canceled          map[string]bool     // trip ids the operator marks cancelled (schedule_relationship CANCELED)
+	TripStops         map[string][]string // stops (FGC: platforms) each trip update names, in feed order
 	// TripVehicles: for a source with no positions feed (AMB), the trips
 	// whose update names a vehicle (trip -> its label, else id): the trips
 	// with a bus on the road. nil for the others.
@@ -72,6 +74,8 @@ type rtSnapshot struct {
 	LDVehicles, LDDropped int
 	LDLagSec              int64 // >0: the LD feed lagged the commuter feed by this much and was left out
 	LDErr, LDTripsErr     string
+	LDTripsFetchedAt      time.Time
+	LDTripFeedTimestamp   uint64
 }
 
 // rtSource describes one operator's feeds.
@@ -121,6 +125,7 @@ type rtPoller struct {
 	trips                                    int
 	terr                                     string
 	synthVehicles                            []rtVehicle // predicted positions synthesized from trip_updates (TRAM)
+	tripsFetchedAt                           time.Time
 	tripFeedTS                               uint64
 	tt                                       *rtTimetable           // imported timetable, for feeds without delays (nil if absent)
 	ttMod                                    time.Time              // modification time of the open timetable file
@@ -139,6 +144,8 @@ type rtPoller struct {
 	tripVehicles                             map[string]string      // see rtSnapshot.TripVehicles (guarded by mu; replaced, never mutated)
 	ldDelays                                 map[string]int32       // LD trip updates: train number -> delay seconds (guarded by mu)
 	ldTripsErr                               string                 // guarded by mu
+	ldTripsFetchedAt                         time.Time              // guarded by mu
+	ldTripFeedTS                             uint64                 // guarded by mu
 	tripStops                                map[string][]string    // stops each trip update named in the last trip feed (guarded by mu; replaced, never mutated)
 	guard                                    *upstreamBackoff       // injectable backoff tracker (defaults to upstreamGuard)
 }
@@ -701,18 +708,30 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			p.queueCancels(cancels)
 		}
 	}
+	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err != nil {
 		p.terr = err.Error()
+		if !rtTripFeedFresh(p.src.AgencyID, p.tripsFetchedAt, p.tripFeedTS, now) {
+			p.trip = nil
+			p.trips = 0
+			p.computed = 0
+			p.computedTrips = nil
+			p.canceled = nil
+			p.tripVehicles = nil
+			p.tripStops = nil
+			p.synthVehicles = nil
+		}
 		return err
 	}
 	p.trip, p.trips, p.computed, p.computedTrips, p.canceled, p.terr = delays, total, computed, computedTrips, canceled, ""
 	p.tripVehicles = tripVehicles
 	p.tripStops = tripStops
+	p.tripsFetchedAt = now
+	p.tripFeedTS = tripFeedTS
 	if isTramAgency(p.src.AgencyID) {
 		p.synthVehicles = synthVeh
-		p.tripFeedTS = tripFeedTS
 	}
 	return nil
 }
@@ -742,6 +761,10 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		snap.TripDelays, snap.TripUpdates, snap.Computed, snap.ComputedTrips, snap.TripsErr = p.trip, p.trips, p.computed, p.computedTrips, p.terr
+		snap.TripsFetchedAt = p.tripsFetchedAt
+		snap.TripFeedTimestamp = p.tripFeedTS
+		snap.LDTripsFetchedAt = p.ldTripsFetchedAt
+		snap.LDTripFeedTimestamp = p.ldTripFeedTS
 		snap.TripVehicles = p.tripVehicles
 		if u := p.geotren.Load(); u != nil {
 			snap.Units = *u

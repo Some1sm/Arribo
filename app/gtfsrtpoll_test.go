@@ -258,7 +258,7 @@ func TestPollTrips(t *testing.T) {
 		}
 	})
 
-	const feedTS uint64 = 1795500000
+	feedTS := uint64(time.Now().Unix())
 	soonTime := int64(feedTS + 600)   // +10 min (within 30 min window)
 	farTime := int64(feedTS + 3600*2) // +2 hours (outside 30 min window)
 
@@ -2096,4 +2096,89 @@ func TestStartGtfsRtPollersLifecycle(t *testing.T) {
 			t.Fatal("expected rtLivePollers to be cleared to nil after stop()")
 		}
 	})
+}
+
+func TestPollTripsFreshnessAndExpiration(t *testing.T) {
+	ctx := context.Background()
+	feedTS := uint64(time.Now().Unix())
+	soonTime := int64(feedTS + 600)
+
+	validFeed := pollTestFeed(feedTS,
+		pollTestTripEntity("E1", "T1", "R1", 0, i32Ptr(120), "V1", "BUS-101", false,
+			pollTestStopTimeUpdate("S1", nil, &soonTime, nil, nil),
+		),
+		pollTestTripEntity("E2", "T_CAN", "R1", gtfsTripCanceled, nil, "", "", false),
+	)
+
+	var failMode atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failMode.Load() {
+			http.Error(w, "upstream down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(validFeed)
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:  "renfe_rodalies",
+			Mode:      "rail",
+			tripURL:   fixedURL(srv.URL),
+			noHistory: true,
+		},
+	}
+
+	// 1. Successful poll records TripsFetchedAt and TripFeedTimestamp for non-TRAM operators
+	// and exposes both on published snapshots.
+	if err := p.pollTrips(ctx); err != nil {
+		t.Fatalf("pollTrips failed: %v", err)
+	}
+	if err := p.pollVehicles(ctx); err != nil {
+		t.Fatalf("pollVehicles failed: %v", err)
+	}
+	snap := p.snap.Load()
+	if snap == nil {
+		t.Fatal("expected snapshot")
+	}
+	if snap.TripsFetchedAt.IsZero() || snap.TripFeedTimestamp != feedTS {
+		t.Fatalf("expected TripsFetchedAt and TripFeedTimestamp=%d on snapshot, got fetched=%v ts=%d",
+			feedTS, snap.TripsFetchedAt, snap.TripFeedTimestamp)
+	}
+
+	// 2. Brief poll error within trainStaleAfter retains trip data and sets TripsErr.
+	p.mu.Lock()
+	p.synthVehicles = []rtVehicle{{TripID: "T1"}}
+	p.mu.Unlock()
+	failMode.Store(true)
+	if err := p.pollTrips(ctx); err == nil {
+		t.Fatal("expected pollTrips error on HTTP 503")
+	}
+	p.mu.Lock()
+	if p.terr != "HTTP 503" || p.trip["T1"] != 120 || p.tripVehicles["T1"] != "BUS-101" ||
+		len(p.tripStops["T1"]) == 0 || !p.canceled["T_CAN"] || len(p.synthVehicles) != 1 {
+		p.mu.Unlock()
+		t.Fatalf("expected brief error within trainStaleAfter to retain trip state: terr=%q trip=%v veh=%v stops=%v canceled=%v synth=%d",
+			p.terr, p.trip, p.tripVehicles, p.tripStops, p.canceled, len(p.synthVehicles))
+	}
+	// 3. Age timestamps past trainStaleAfter; next poll error expires all retained trip state.
+	staleTime := time.Now().Add(-time.Duration(trainStaleAfter("renfe_rodalies")+60) * time.Second)
+	p.tripsFetchedAt = staleTime
+	p.tripFeedTS = uint64(staleTime.Unix())
+	p.mu.Unlock()
+
+	if err := p.pollTrips(ctx); err == nil {
+		t.Fatal("expected pollTrips error on HTTP 503")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.terr != "HTTP 503" {
+		t.Fatalf("expected TripsErr=HTTP 503, got %q", p.terr)
+	}
+	if len(p.trip) != 0 || len(p.tripVehicles) != 0 || len(p.tripStops) != 0 ||
+		len(p.canceled) != 0 || len(p.synthVehicles) != 0 || p.trips != 0 {
+		t.Fatalf("expected stale trip state to be cleared on error, got trip=%v veh=%v stops=%v canceled=%v synth=%d trips=%d",
+			p.trip, p.tripVehicles, p.tripStops, p.canceled, len(p.synthVehicles), p.trips)
+	}
 }

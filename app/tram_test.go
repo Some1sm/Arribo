@@ -264,3 +264,67 @@ func TestTramVehiclesFromFeedPlacementBranches(t *testing.T) {
 		t.Errorf("TR_FB: unexpected %+v", v)
 	}
 }
+
+func TestTramVehiclesFromFeedTimestampPreservation(t *testing.T) {
+	now := time.Unix(1795554000, 0)
+	rtCatalog.Store(tramTbxAgencyID, &rtCatalogOp{
+		AgencyID: tramTbxAgencyID,
+		Mode:     "tram",
+		Lines:    []rtRoute{{Code: "T1", Name: "T1", RouteIDs: []string{"1"}}},
+		Profiles: map[string]*rtLineProfile{
+			"T1": {
+				Code: "T1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "S1", Name: "Francesc Macià", Lat: 41.392, Lon: 2.144},
+						{ID: "S2", Name: "L'Illa", Lat: 41.389, Lon: 2.135},
+					},
+				}},
+			},
+		},
+	})
+	t.Cleanup(func() { rtCatalog.Delete(tramTbxAgencyID) })
+
+	tArr := now.Unix() + 30
+	makeFeed := func(headerTS uint64) *FeedMessage {
+		return &FeedMessage{
+			Header: FeedHeader{Timestamp: headerTS},
+			Entities: []Entity{{
+				ID: "e1",
+				TripUpdate: &TripUpdate{
+					Trip:            TripDescriptor{TripID: "TR1", RouteID: "1"},
+					StopTimeUpdates: []StopTimeUpdate{{StopID: "S2", Arrival: &StopTimeEvent{Time: &tArr}}},
+				},
+			}},
+		}
+	}
+
+	// 1. 10-minute-old past feed timestamp is preserved -> ageSec=600, stale=true in trainJSON.
+	staleTS := uint64(now.Unix() - 600)
+	staleVs := tramVehiclesFromFeed(context.Background(), tramTbxAgencyID, nil, makeFeed(staleTS), nil, nil, now)
+	if len(staleVs) != 1 {
+		t.Fatalf("expected 1 stale tram, got %d", len(staleVs))
+	}
+	if staleVs[0].ObservedAt != int64(staleTS) {
+		t.Fatalf("ObservedAt = %d, want %d", staleVs[0].ObservedAt, staleTS)
+	}
+	staleJSON := trainJSON(tramTbxOperator, &rtSnapshot{FeedTimestamp: staleTS}, &staleVs[0], now)
+	if staleJSON.Num("ageSec") != 600 || staleJSON.Get("stale") != true || staleJSON.Get("isRealTime") != false {
+		t.Fatalf("expected ageSec=600, stale=true, isRealTime=false, got %s", toJSON(staleJSON))
+	}
+
+	// 2. Future-skewed feed timestamp is clamped to nowUnix -> ageSec=0, stale=false.
+	futureTS := uint64(now.Unix() + 600)
+	futureVs := tramVehiclesFromFeed(context.Background(), tramTbxAgencyID, nil, makeFeed(futureTS), nil, nil, now)
+	if len(futureVs) != 1 {
+		t.Fatalf("expected 1 future-clamped tram, got %d", len(futureVs))
+	}
+	if futureVs[0].ObservedAt != now.Unix() {
+		t.Fatalf("future ObservedAt = %d, want %d", futureVs[0].ObservedAt, now.Unix())
+	}
+	futureJSON := trainJSON(tramTbxOperator, &rtSnapshot{FeedTimestamp: futureTS}, &futureVs[0], now)
+	if futureJSON.Num("ageSec") != 0 || futureJSON.Get("stale") != false {
+		t.Fatalf("expected ageSec=0, stale=false for future-clamped tram, got %s", toJSON(futureJSON))
+	}
+}

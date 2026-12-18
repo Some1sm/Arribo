@@ -309,9 +309,11 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	// two hours away read "real time, on time". A delay counts as a live
 	// forecast only for a trip with a train in the positions feed.
 	running := map[string]bool{}
-	if snap != nil {
+	tripsFresh := snap != nil && rtTripsFresh(info.ID, snap, now)
+	if tripsFresh {
 		for i := range snap.Vehicles {
-			if id := snap.Vehicles[i].TripID; id != "" {
+			v := &snap.Vehicles[i]
+			if id := v.TripID; id != "" && rtVehicleFresh(info.ID, snap, v, now) {
 				running[id] = true
 			}
 		}
@@ -378,6 +380,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			status, badge = "scheduled", "Horari"
 		}
 		// Renfe: unofficial visor delay fallback when official GTFS-RT gave none.
+		unofficialDelay := false
 		if !isRT && !discarded && !cancelled && snap != nil && snap.RenfeMap != nil {
 			if dm, ok := renfeMapDelayFor(snap.RenfeMap, trip, "", now); ok {
 				delayMins = dm
@@ -387,6 +390,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 					continue
 				}
 				isRT = true
+				unofficialDelay = true
 				delaySource = renfeMapSourceTag
 				status, badge = railDelayLabel(delayMins, false)
 			}
@@ -452,6 +456,9 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			"platformChanged", platformSource == "live" && scheduledPlatform != "" && platform != scheduledPlatform,
 			"scheduledPlatform", strOrNil(scheduledPlatform),
 		)
+		if unofficialDelay {
+			depObj.Set("unofficial", true)
+		}
 		if snap != nil && snap.RenfeMap != nil && !cancelled {
 			if acc := renfeMapAccessible(snap.RenfeMap, trip, "", now); acc != nil {
 				depObj.Set("accessible", *acc)

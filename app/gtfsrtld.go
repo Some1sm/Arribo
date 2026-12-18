@@ -210,10 +210,12 @@ func (p *rtPoller) pollLDTrips(ctx context.Context) {
 		return
 	}
 	delays := map[string]int32{}
+	var feedTS uint64
 	b, err := p.rtFetchGuarded(ctx, "rt:"+p.src.AgencyID+":ld_trips", p.src.ldTripURL, p.src.tripEvery)
 	if err == nil {
 		var fm *FeedMessage
 		if fm, err = decodeGtfsRealtime(b); err == nil {
+			feedTS = fm.Header.Timestamp
 			for _, e := range fm.Entities {
 				if e.IsDeleted || e.TripUpdate == nil || e.TripUpdate.Trip.ScheduleRelationship == gtfsTripCanceled {
 					continue
@@ -231,13 +233,19 @@ func (p *rtPoller) pollLDTrips(ctx context.Context) {
 			}
 		}
 	}
+	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err != nil {
 		p.ldTripsErr = err.Error()
-		return // keep the previous delays until the next good poll
+		if !rtTripFeedFresh(p.src.AgencyID, p.ldTripsFetchedAt, p.ldTripFeedTS, now) {
+			p.ldDelays = nil
+		}
+		return
 	}
 	p.ldDelays, p.ldTripsErr = delays, ""
+	p.ldTripsFetchedAt = now
+	p.ldTripFeedTS = feedTS
 }
 
 // appendLDVehicles adds the LD feed's regional trains to snap (see the file
@@ -248,6 +256,8 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 	}
 	p.mu.Lock()
 	snap.LDTripsErr = p.ldTripsErr
+	snap.LDTripsFetchedAt = p.ldTripsFetchedAt
+	snap.LDTripFeedTimestamp = p.ldTripFeedTS
 	delays := p.ldDelays
 	p.mu.Unlock()
 	b, err := p.rtFetchGuarded(ctx, "rt:"+p.src.AgencyID+":ld_vehicles", p.src.ldVehicleURL, p.src.vehicleEvery)
