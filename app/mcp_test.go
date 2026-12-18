@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1028,4 +1030,213 @@ func TestMCPWorkerPayloadErrorsSetIsError(t *testing.T) {
 	// 4. getGpsGapHotspots payload error on get_gps_gaps
 	rec = doMCPReq(t, s2, "POST", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7}}}`, nil)
 	assertToolIsError(t, rec, "operator query failed")
+}
+
+func TestMCPErrorEnvelopesAndRateLimit(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	// 1. Rate-limit 429 with Retry-After and JSON-RPC -32029.
+	limitedSrv := newTestMCPServer(t, nil)
+	limitedSrv.limiter = newAPILimiter()
+	limitedSrv.limiter.limit = 1
+
+	rec := doMCPReq(t, limitedSrv, "POST", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first request under limit failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doMCPReq(t, limitedSrv, "POST", `{"jsonrpc":"2.0","id":2,"method":"ping"}`, nil)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when rate-limited, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429")
+	}
+	env := decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32029 {
+		t.Fatalf("expected JSON-RPC -32029, got %s", rec.Body.String())
+	}
+
+	s := newTestMCPServer(t, nil)
+
+	// 2. Failing io.Reader body -> 400 and JSON-RPC -32700.
+	req := httptest.NewRequest("POST", "/mcp", io.NopCloser(failingReader{err: errors.New("read boom")}))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on body read error, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32700 {
+		t.Fatalf("expected JSON-RPC -32700 on body read error, got %s", rec.Body.String())
+	}
+
+	// 3. Non-object JSON-RPC payload -> 400 and -32600.
+	rec = doMCPReq(t, s, "POST", `[1,2,3]`, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on array payload, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32600 {
+		t.Fatalf("expected -32600 on array payload, got %s", rec.Body.String())
+	}
+
+	// 4. Wrong jsonrpc version -> 400 and -32600, preserving id.
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"1.0","id":7,"method":"ping"}`, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on wrong jsonrpc version, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32600 || jsNumber(env.Get("id")) != 7 {
+		t.Fatalf("expected -32600 with id=7, got %s", rec.Body.String())
+	}
+
+	// 5. Missing/empty method -> 400 and -32600, preserving id.
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":8,"method":""}`, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on empty method, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32600 || jsNumber(env.Get("id")) != 8 {
+		t.Fatalf("expected -32600 with id=8, got %s", rec.Body.String())
+	}
+
+	// 6. Unknown method -> 200 and -32601.
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":9,"method":"unknown/op"}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on unknown method, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32601 || jsNumber(env.Get("id")) != 9 {
+		t.Fatalf("expected -32601 with id=9, got %s", rec.Body.String())
+	}
+}
+
+func TestMCPIDAndClampInt(t *testing.T) {
+	if got := mcpID(nil); got != nil {
+		t.Fatalf("mcpID(nil) = %v, want nil", got)
+	}
+	if got := mcpID(O()); got != nil {
+		t.Fatalf("mcpID(empty) = %v, want nil", got)
+	}
+	if got := mcpID(O("id", Undefined)); got != nil {
+		t.Fatalf("mcpID(Undefined) = %v, want nil", got)
+	}
+	if got := mcpID(O("id", 42.0)); got != 42.0 {
+		t.Fatalf("mcpID(42) = %v, want 42", got)
+	}
+
+	if got, errMsg := mcpStrictInt(nil, "hours", 24, 1, 168); got != 24 || errMsg != "" {
+		t.Fatalf("mcpStrictInt(nil) = (%d, %q), want (24, \"\")", got, errMsg)
+	}
+	if got, errMsg := mcpStrictInt(O("other", 5.0), "hours", 24, 1, 168); got != 24 || errMsg != "" {
+		t.Fatalf("mcpStrictInt(missing) = (%d, %q), want (24, \"\")", got, errMsg)
+	}
+	if _, errMsg := mcpStrictInt(O("hours", math.NaN()), "hours", 24, 1, 168); errMsg == "" {
+		t.Fatalf("mcpStrictInt(NaN) expected validation error")
+	}
+	if _, errMsg := mcpStrictInt(O("hours", "not-a-num"), "hours", 24, 1, 168); errMsg == "" {
+		t.Fatalf("mcpStrictInt(non-numeric) expected validation error")
+	}
+	if _, errMsg := mcpStrictInt(O("hours", 0.0), "hours", 24, 1, 168); errMsg == "" {
+		t.Fatalf("mcpStrictInt(below min) expected validation error")
+	}
+	if _, errMsg := mcpStrictInt(O("hours", 999.0), "hours", 24, 1, 168); errMsg == "" {
+		t.Fatalf("mcpStrictInt(above max) expected validation error")
+	}
+	if _, errMsg := mcpStrictInt(O("hours", 12.6), "hours", 24, 1, 168); errMsg == "" {
+		t.Fatalf("mcpStrictInt(non-integer) expected validation error")
+	}
+	if got, errMsg := mcpStrictInt(O("hours", 12.0), "hours", 24, 1, 168); got != 12 || errMsg != "" {
+		t.Fatalf("mcpStrictInt(in range) = (%d, %q), want (12, \"\")", got, errMsg)
+	}
+}
+
+func TestMCPResourceAndToolErrorContracts(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	s := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		return nil, errors.New("worker failed: " + op)
+	})
+
+	// 1. resources/read: nil params (-32602), arribo://health, unknown URI (-32002).
+	rec := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"resources/read"}`, nil)
+	env := decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32602 {
+		t.Fatalf("expected -32602 for nil resources/read params, got %s", rec.Body.String())
+	}
+
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"arribo://health"}}`, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "readiness") {
+		t.Fatalf("arribo://health resource read failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"arribo://unknown"}}`, nil)
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32002 {
+		t.Fatalf("expected -32002 for unknown URI, got %s", rec.Body.String())
+	}
+
+	// 2. tools/call: nil params (-32602) and empty tool name (-32602).
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":4,"method":"tools/call"}`, nil)
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32602 {
+		t.Fatalf("expected -32602 for nil tools/call params, got %s", rec.Body.String())
+	}
+
+	rec = doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":""}}`, nil)
+	env = decodeObj(t, rec.Body.Bytes())
+	if jsNumber(field(env.Get("error"), "code")) != -32602 {
+		t.Fatalf("expected -32602 for empty tool name, got %s", rec.Body.String())
+	}
+
+	// 3. Worker errors wrap as isError: true for all three historical query tools.
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"punctuality", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, "worker failed: generateReport"},
+		{"incidents", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"limit":5}}}`, "worker failed: getDelayIncidents"},
+		{"gps_gaps", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7}}}`, "worker failed: getGpsGapHotspots"},
+	} {
+		rec = doMCPReq(t, s, "POST", tc.body, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", tc.name, rec.Code)
+		}
+		env = decodeObj(t, rec.Body.Bytes())
+		resObj, _ := env.Get("result").(*Obj)
+		if resObj == nil || !truthy(resObj.Get("isError")) {
+			t.Fatalf("%s: expected isError=true, got %s", tc.name, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("%s: expected error text %q in %s", tc.name, tc.want, rec.Body.String())
+		}
+	}
+
+	// 4. mcpBuildMataroFleetStatus emits available: false when line fleet summary is unavailable.
+	s.w.tracker = nil
+	fleet := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_mataro_fleet_status","arguments":{}}}`, nil))
+	lines, _ := fleet.Get("lines").([]any)
+	if len(lines) != len(mataroAgency.LineIDs) {
+		t.Fatalf("expected %d lines, got %d", len(mataroAgency.LineIDs), len(lines))
+	}
+	for _, item := range lines {
+		if truthy(field(item, "available")) {
+			t.Fatalf("expected available=false when tracker unavailable, got %s", toJSON(item))
+		}
+	}
+	if field(fleet.Get("totals"), "fleetCoveragePct") != nil {
+		t.Fatalf("expected nil fleetCoveragePct when no scheduled vehicles, got %v", field(fleet.Get("totals"), "fleetCoveragePct"))
+	}
+}
+
+type failingReader struct {
+	err error
+}
+
+func (r failingReader) Read([]byte) (int, error) {
+	return 0, r.err
 }
