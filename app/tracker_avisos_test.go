@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +34,11 @@ func saveAndRestoreAvisosGlobals(t *testing.T) {
 	regionalHolidayCache = map[int]map[string]bool{}
 	holidayCacheM.Unlock()
 
+	resetAvisosDetailCache()
+
 	t.Cleanup(func() {
+		resetAvisosDetailCache()
+
 		noticeWindowsMu.Lock()
 		noticeWindows = origNotices
 		noticeWindowsMu.Unlock()
@@ -222,6 +229,41 @@ func TestParseAvisosHTML(t *testing.T) {
 			wantLines:      []string{"3"},
 			wantActive:     false,
 		},
+		{
+			name: "liferay aviso-card extracts title, summary, and rewrites /w/ link to /ca/w/",
+			html: `<ul class="list-unstyled"><li class="flex-grow-1">
+				<div class="aviso-card aviso-card--destacado">
+					<h3 class="aviso-card__titulo"><a href="https://mataro.avanzagrupo.com/w/corte-calle-galicia-16-18/12">TALL CARRER GALÍCIA 16-18/12</a></h3>
+					<p class="aviso-card__resumen">FINS 18.00 HORES. Amb motiu d'obres, aquestes línies en modifiquen el recorregut, anul·lant aquestes parades.</p>
+					<a class="aviso-card__link" href="https://mataro.avanzagrupo.com/w/corte-calle-galicia-16-18/12">Ver aviso →</a>
+				</div>
+			</li></ul>`,
+			wantCount:      1,
+			wantTitle:      "TALL CARRER GALÍCIA 16-18/12",
+			wantDescSubstr: "FINS 18.00 HORES. Amb motiu d'obres",
+			wantSeverity:   "warning",
+			wantSpecific:   false,
+			wantAffected:   "Informació General",
+			wantLines:      []string{},
+			wantActive:     true,
+		},
+		{
+			name: "liferay aviso-item extracts title and falls back to title for description",
+			html: `<ul class="list-unstyled"><li>
+				<div class="aviso-item"><a class="aviso-item__link" href="/w/caducidad-t%C3%ADtulos-2025">
+					<span class="aviso-item__info"><span class="aviso-item__titulo">CADUCITAT TÍTOLS 2025</span></span>
+					<span class="aviso-item__flecha" aria-hidden="true">→</span>
+				</a></div>
+			</li></ul>`,
+			wantCount:      1,
+			wantTitle:      "CADUCITAT TÍTOLS 2025",
+			wantDescSubstr: "CADUCITAT TÍTOLS 2025",
+			wantSeverity:   "info",
+			wantSpecific:   false,
+			wantAffected:   "Informació General",
+			wantLines:      []string{},
+			wantActive:     true,
+		},
 	}
 
 	for _, tc := range cases {
@@ -262,6 +304,33 @@ func TestParseAvisosHTML(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("liferay card and item URL rewriting and deduplication", func(t *testing.T) {
+		html := `
+			<div class="aviso-card aviso-card--destacado">
+				<h3 class="aviso-card__titulo"><a href="https://mataro.avanzagrupo.com/w/corte-cam%C3%AD-ral-18/12">TALL CAMÍ RAL 18/12</a></h3>
+				<p class="aviso-card__resumen">Resum Camí Ral</p>
+				<a class="aviso-card__link" href="https://mataro.avanzagrupo.com/w/corte-cam%C3%AD-ral-18/12">Ver aviso →</a>
+			</div>
+			<div class="aviso-item">
+				<a class="aviso-item__link" href="/w/corte-cam%C3%AD-ral-18/12"><span class="aviso-item__titulo">TALL CAMÍ RAL 18/12</span></a>
+			</div>
+			<div class="aviso-item">
+				<a class="aviso-item__link" href="/w/caducidad-t%C3%ADtulos-2025"><span class="aviso-item__titulo">CADUCITAT TÍTOLS 2025</span></a>
+			</div>`
+		got := parseAvisosHTML(html)
+		if len(got) != 2 {
+			t.Fatalf("len(parseAvisosHTML) = %d, want 2 (deduplicated)", len(got))
+		}
+		a0 := got[0].(*Obj)
+		if want := "https://mataro.avanzagrupo.com/ca/w/corte-cam%C3%AD-ral-18/12"; a0.Str("url") != want {
+			t.Errorf("got[0].url = %q, want %q", a0.Str("url"), want)
+		}
+		a1 := got[1].(*Obj)
+		if want := "https://mataro.avanzagrupo.com/ca/w/caducidad-t%C3%ADtulos-2025"; a1.Str("url") != want {
+			t.Errorf("got[1].url = %q, want %q", a1.Str("url"), want)
+		}
+	})
 }
 
 func TestGetServiceCalendarInfo(t *testing.T) {
@@ -568,6 +637,46 @@ func TestParseAvisoValidity(t *testing.T) {
 			wantExpiryHour: 23,
 			wantExpiryMin:  59,
 		},
+		{
+			name:           "weekday-prefixed numeric range with fins HH.MM hores active",
+			title:          "TALL CARRER GALÍCIA 16-18/12",
+			desc:           "DE DIMECRES 16/12 A DIVENDRES 18/12, FINS 18.00 HORES",
+			refMs:          time.Date(2026, 12, 17, 12, 0, 0, 0, madrid).UnixMilli(),
+			wantEffective:  true,
+			wantMinWindows: 1,
+			wantExpiryHour: 18,
+			wantExpiryMin:  0,
+		},
+		{
+			name:           "weekday-prefixed numeric range expired after fins HH.MM hores",
+			title:          "TALL CARRER GALÍCIA 16-18/12",
+			desc:           "DE DIMECRES 16/12 A DIVENDRES 18/12, FINS 18.00 HORES",
+			refMs:          time.Date(2026, 12, 18, 19, 0, 0, 0, madrid).UnixMilli(),
+			wantExpired:    true,
+			wantEffective:  false,
+			wantMinWindows: 1,
+			wantExpiryHour: 18,
+			wantExpiryMin:  0,
+		},
+		{
+			name:           "multiline weekday-prefixed des de ... fins ... range active mid-window",
+			title:          "TALL CARRER GATASSA 14-23/12",
+			desc:           "DES DE DILLUNS, 14/12/2026\n\nFINS DIMECRES, 23/12/2026\n\nLÍNIA 8, DIRECCIÓ RODALIES",
+			refMs:          time.Date(2026, 12, 18, 12, 0, 0, 0, madrid).UnixMilli(),
+			wantEffective:  true,
+			wantMinWindows: 1,
+			wantExpiryHour: 23,
+			wantExpiryMin:  59,
+		},
+		{
+			name:           "plain hour range de HH.MM a HH.MM is not misparsed as date range",
+			title:          "Avís horari",
+			desc:           "Servei especial de 8.10 a 9.12 hores.",
+			refMs:          ref,
+			wantOngoing:    true,
+			wantEffective:  true,
+			wantExpiryHour: -1,
+		},
 	}
 
 	for _, tc := range cases {
@@ -856,6 +965,336 @@ func TestFetchAvisosOnline(t *testing.T) {
 	}
 }
 
+func TestFetchAvisosOnlineLiferay(t *testing.T) {
+	saveAndRestoreAvisosGlobals(t)
+	origURL := avisosURL
+	origClient := avisosHTTPClient
+	origGuard := upstreamGuard
+	origCap := avisosMaxDetailFetches
+	origTTL := avisosDetailCacheTTL
+	t.Cleanup(func() {
+		avisosURL = origURL
+		avisosHTTPClient = origClient
+		upstreamGuard = origGuard
+		avisosMaxDetailFetches = origCap
+		avisosDetailCacheTTL = origTTL
+	})
+
+	ref := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid).UnixMilli()
+	freezeTestClock(t, ref)
+
+	noAutoRedirectClient := func(base *http.Client) *http.Client {
+		return &http.Client{
+			Transport: base.Transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
+
+	t.Run("audit fixtures, /ca/w/ rewrite, dedup, and detail cache reuse", func(t *testing.T) {
+		resetAvisosDetailCache()
+		upstreamGuard = newUpstreamBackoff()
+
+		var mu sync.Mutex
+		reqCounts := map[string]int{}
+		var cookies []string
+
+		detailPages := map[string]string{
+			"/ca/w/corte-camí-ral-18/12": `<div class="lfr-layout-structure-item-basic-component-heading"><h2 class="component-heading mb-0 text-break">TALL CAMÍ RAL  18/12</h2></div>
+				<div class="lfr-layout-structure-item-basic-component-html"><div class="component-html" data-lfr-editable-id="element-html" data-lfr-editable-type="html">
+				<p><strong>DIVENDRES, 18/12/2026&nbsp;</strong></p>
+				<p><strong>DE 8.15 A 9.15 HORES&nbsp;</strong></p>
+				<p><strong>LÍNIA 3, DIRECCIÓ HOSPITAL&nbsp;</strong></p>
+				<p>Parades anul·lades: La Rambla, Sant Joan, Can Marfà i L’Havana&nbsp;</p>
+				<p><strong>LÍNIA 8, DIRECCIÓ GALÍCIA&nbsp;</strong></p>
+				<p>Parades anul·lades: La Rambla, Sant Joan i Can Marfà&nbsp;</p>
+				</div></div>`,
+			"/ca/w/corte-calle-galicia-16-18/12": `<h2 class="component-heading mb-0 text-break">TALL CARRER GALÍCIA 16-18/12</h2>
+				<div class="component-html" data-lfr-editable-id="element-html" data-lfr-editable-type="html">
+				<p><strong>DE DIMECRES 16/12 A DIVENDRES 18/12, FINS 18.00 HORES</strong></p>
+				<p><strong>LÍNIA 1, DIRECCIÓ HOSPITAL&nbsp;</strong></p>
+				<p>Parades anul·lades: Irlanda, Parc La Llàntia, Blanes, La Llàntia, CPAC i Cementiri de les Valls&nbsp;</p>
+				<p>Parades provisionals: Plaça Itàlia i Plaça França (L5 pujada)&nbsp;</p>
+				<p><strong>LÍNIA 2, DIRECCIÓ RODALIES&nbsp;</strong></p>
+				<p>Parades anul·lades: Cementiri de les Valls, La Llàntia, Blanes, Parc La Llàntia i Irlanda&nbsp;</p>
+				<p>Parades provisionals: Plaça França i Plaça Itàlia (L5 baixada)&nbsp;</p>
+				</div>`,
+			"/ca/w/corte-calle-gatassa-14-23/12": `<h2 class="component-heading mb-0 text-break">TALL CARRER GATASSA  14-23/12</h2>
+				<div class="component-html" data-lfr-editable-id="element-html" data-lfr-editable-type="html">
+				<p><strong>DES DE DILLUNS, 14/12/2026&nbsp;</strong></p>
+				<p><strong>FINS DIMECRES, 23/12/2026&nbsp;</strong></p>
+				<p><strong>LÍNIA 8, DIRECCIÓ RODALIES&nbsp;</strong></p>
+				<p>Parades anul·lades: Tarragona i Plaça Gatassa&nbsp;</p>
+				</div>`,
+			"/ca/w/caducidad-títulos-2025": `<h2 class="component-heading mb-0 text-break">CADUCITAT TÍTOLS 2025</h2>
+				<div class="component-html" data-lfr-editable-id="element-html" data-lfr-editable-type="html">
+				<p><strong>T-10 i T-ROSA (Local)</strong><br>Els títols del 2025 seran vàlids fins al 28/02/2026.</p>
+				</div>`,
+		}
+
+		var srvURL string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			reqCounts[r.URL.Path]++
+			cookies = append(cookies, r.Header.Get("Cookie"))
+			mu.Unlock()
+
+			if r.URL.Path == "/ca/avisos" {
+				_, _ = fmt.Fprintf(w, `<ul>
+					<li><div class="aviso-card aviso-card--destacado">
+						<h3 class="aviso-card__titulo"><a href="%s/w/corte-cam%%C3%%AD-ral-18/12">TALL CAMÍ RAL 18/12</a></h3>
+						<p class="aviso-card__resumen">Resum Camí Ral</p>
+						<a class="aviso-card__link" href="%s/w/corte-cam%%C3%%AD-ral-18/12">Ver aviso →</a>
+					</div></li>
+					<li><div class="aviso-card aviso-card--destacado">
+						<h3 class="aviso-card__titulo"><a href="/w/corte-calle-galicia-16-18/12">TALL CARRER GALÍCIA 16-18/12</a></h3>
+						<p class="aviso-card__resumen">Resum Galícia</p>
+						<a class="aviso-card__link" href="/w/corte-calle-galicia-16-18/12">Ver aviso →</a>
+					</div></li>
+					<li><div class="aviso-card aviso-card--destacado">
+						<h3 class="aviso-card__titulo"><a href="/w/corte-calle-gatassa-14-23/12">TALL CARRER GATASSA 14-23/12</a></h3>
+						<p class="aviso-card__resumen">Resum Gatassa</p>
+						<a class="aviso-card__link" href="/w/corte-calle-gatassa-14-23/12">Ver aviso →</a>
+					</div></li>
+					<li><div class="aviso-item">
+						<a class="aviso-item__link" href="/w/corte-calle-gatassa-14-23/12"><span class="aviso-item__titulo">TALL CARRER GATASSA 14-23/12</span></a>
+					</div></li>
+					<li><div class="aviso-item">
+						<a class="aviso-item__link" href="/w/caducidad-t%%C3%%ADtulos-2025"><span class="aviso-item__titulo">CADUCITAT TÍTOLS 2025</span></a>
+					</div></li>
+				</ul>`, srvURL, srvURL)
+				return
+			}
+			if body, ok := detailPages[r.URL.Path]; ok {
+				_, _ = w.Write([]byte(body))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+		srvURL = srv.URL
+
+		avisosURL = srv.URL + "/ca/avisos"
+		avisosHTTPClient = noAutoRedirectClient(srv.Client())
+
+		got := fetchAvisosOnline()
+		if len(got) != 4 {
+			t.Fatalf("len(fetchAvisosOnline) = %d, want 4 (deduplicated)", len(got))
+		}
+		for _, c := range cookies {
+			if c != "GUEST_LANGUAGE_ID=ca_ES" {
+				t.Errorf("request Cookie = %q, want GUEST_LANGUAGE_ID=ca_ES", c)
+			}
+		}
+
+		// Verify Galícia notice has L1 & L2, detail URL, full body, and active=true.
+		gal := got[1].(*Obj)
+		if gal.Str("url") != srv.URL+"/ca/w/corte-calle-galicia-16-18/12" {
+			t.Errorf("gal.url = %q", gal.Str("url"))
+		}
+		if gal.Str("affectedLines") != "L1, L2" || gal.Get("active") != true || gal.Str("severity") != "warning" {
+			t.Errorf("unexpected gal notice: %s", toJSON(gal))
+		}
+		if !strings.Contains(gal.Str("description"), "Parades provisionals: Plaça Itàlia") {
+			t.Errorf("gal description missing detail body: %q", gal.Str("description"))
+		}
+
+		// Verify Gatassa notice has L8 and active=true.
+		gat := got[2].(*Obj)
+		if gat.Str("affectedLines") != "L8" || gat.Get("active") != true {
+			t.Errorf("unexpected gat notice: %s", toJSON(gat))
+		}
+
+		// Verify Caducitat 2025 notice is expired (active=false).
+		cad := got[3].(*Obj)
+		if cad.Get("active") != false {
+			t.Errorf("expected Caducitat 2025 active=false, got %v", cad.Get("active"))
+		}
+
+		// Verify each unique detail URL was fetched exactly once (deduplication worked).
+		mu.Lock()
+		for p := range detailPages {
+			if reqCounts[p] != 1 {
+				t.Errorf("detail path %q fetched %d times, want 1", p, reqCounts[p])
+			}
+		}
+		mu.Unlock()
+
+		// Second refresh within 5-minute TTL reuses detail cache (0 additional detail fetches).
+		freezeTestClock(t, ref+2*60*1000)
+		got2 := fetchAvisosOnline()
+		if len(got2) != 4 {
+			t.Fatalf("second refresh len = %d, want 4", len(got2))
+		}
+		mu.Lock()
+		for p := range detailPages {
+			if reqCounts[p] != 1 {
+				t.Errorf("detail cache missed for %q: count=%d, want 1", p, reqCounts[p])
+			}
+		}
+		mu.Unlock()
+
+		// Third refresh after 5-minute TTL expires re-fetches detail pages.
+		freezeTestClock(t, ref+6*60*1000)
+		got3 := fetchAvisosOnline()
+		if len(got3) != 4 {
+			t.Fatalf("third refresh len = %d, want 4", len(got3))
+		}
+		mu.Lock()
+		for p := range detailPages {
+			if reqCounts[p] != 2 {
+				t.Errorf("expected expired detail cache to re-fetch %q: count=%d, want 2", p, reqCounts[p])
+			}
+		}
+		mu.Unlock()
+	})
+
+	t.Run("per-refresh fetch cap falls back to card summary for excess cards", func(t *testing.T) {
+		resetAvisosDetailCache()
+		upstreamGuard = newUpstreamBackoff()
+		avisosMaxDetailFetches = 15
+
+		var detailHits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/ca/avisos" {
+				var sb strings.Builder
+				for i := 1; i <= 18; i++ {
+					fmt.Fprintf(&sb, `<div class="aviso-card"><h3 class="aviso-card__titulo"><a href="/w/aviso-%d">Avís %d</a></h3><p class="aviso-card__resumen">Resum targeta %d</p><a class="aviso-card__link" href="/w/aviso-%d">Ver</a></div>`, i, i, i, i)
+				}
+				_, _ = w.Write([]byte(sb.String()))
+				return
+			}
+			detailHits.Add(1)
+			_, _ = fmt.Fprintf(w, `<h2 class="component-heading">Detall %s</h2><div class="component-html" data-lfr-editable-id="element-html"><p>Text complet %s</p></div>`, r.URL.Path, r.URL.Path)
+		}))
+		defer srv.Close()
+
+		avisosURL = srv.URL + "/ca/avisos"
+		avisosHTTPClient = noAutoRedirectClient(srv.Client())
+
+		got := fetchAvisosOnline()
+		if len(got) != 18 {
+			t.Fatalf("len(got) = %d, want 18", len(got))
+		}
+		if detailHits.Load() != 15 {
+			t.Fatalf("detailHits = %d, want 15 (cap)", detailHits.Load())
+		}
+		if !strings.Contains(got[14].(*Obj).Str("description"), "Text complet") {
+			t.Errorf("15th notice should use detail body, got %q", got[14].(*Obj).Str("description"))
+		}
+		if got[15].(*Obj).Str("description") != "Resum targeta 16" {
+			t.Errorf("16th notice should fall back to card summary, got %q", got[15].(*Obj).Str("description"))
+		}
+	})
+
+	t.Run("single detail failure falls back to card summary without discarding other notices", func(t *testing.T) {
+		resetAvisosDetailCache()
+		upstreamGuard = newUpstreamBackoff()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/ca/avisos":
+				_, _ = w.Write([]byte(`
+					<div class="aviso-card"><h3 class="aviso-card__titulo">Avís OK</h3><p class="aviso-card__resumen">Resum OK</p><a class="aviso-card__link" href="/w/ok">Ver</a></div>
+					<div class="aviso-card"><h3 class="aviso-card__titulo">Avís Error</h3><p class="aviso-card__resumen">Resum fallback L3</p><a class="aviso-card__link" href="/w/fail">Ver</a></div>
+				`))
+			case "/ca/w/ok":
+				_, _ = w.Write([]byte(`<h2 class="component-heading">Avís OK Detall</h2><div class="component-html" data-lfr-editable-id="element-html"><p>Desviament Línia 1 fins a nou avís.</p></div>`))
+			case "/ca/w/fail":
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}))
+		defer srv.Close()
+
+		avisosURL = srv.URL + "/ca/avisos"
+		avisosHTTPClient = noAutoRedirectClient(srv.Client())
+
+		got := fetchAvisosOnline()
+		if len(got) != 2 {
+			t.Fatalf("len(got) = %d, want 2", len(got))
+		}
+		if !strings.Contains(got[0].(*Obj).Str("description"), "Desviament Línia 1") {
+			t.Errorf("got[0] missing detail body: %s", toJSON(got[0]))
+		}
+		if got[1].(*Obj).Str("description") != "Resum fallback L3" || got[1].(*Obj).Str("affectedLines") != "L3" {
+			t.Errorf("got[1] should fall back to card summary: %s", toJSON(got[1]))
+		}
+	})
+
+	t.Run("detail redirect follows one same-host 302 and rejects cross-host redirect", func(t *testing.T) {
+		resetAvisosDetailCache()
+		upstreamGuard = newUpstreamBackoff()
+
+		var redirectCookie atomic.Value
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/ca/avisos":
+				_, _ = w.Write([]byte(`
+					<div class="aviso-card"><h3 class="aviso-card__titulo">Same Host</h3><p class="aviso-card__resumen">Resum same</p><a class="aviso-card__link" href="/w/redir-ok">Ver</a></div>
+					<div class="aviso-card"><h3 class="aviso-card__titulo">Cross Host</h3><p class="aviso-card__resumen">Resum cross</p><a class="aviso-card__link" href="/w/redir-evil">Ver</a></div>
+				`))
+			case "/ca/w/redir-ok":
+				http.Redirect(w, r, "/ca/w/final-ok", http.StatusFound)
+			case "/ca/w/final-ok":
+				redirectCookie.Store(r.Header.Get("Cookie"))
+				_, _ = w.Write([]byte(`<h2 class="component-heading">Redirected OK</h2><div class="component-html" data-lfr-editable-id="element-html"><p>Contingut redirigit L2</p></div>`))
+			case "/ca/w/redir-evil":
+				http.Redirect(w, r, "https://evil.example.com/ca/w/phish", http.StatusFound)
+			}
+		}))
+		defer srv.Close()
+
+		avisosURL = srv.URL + "/ca/avisos"
+		avisosHTTPClient = noAutoRedirectClient(srv.Client())
+
+		got := fetchAvisosOnline()
+		if len(got) != 2 {
+			t.Fatalf("len(got) = %d, want 2", len(got))
+		}
+		if got[0].(*Obj).Str("title") != "Redirected OK" || !strings.Contains(got[0].(*Obj).Str("description"), "Contingut redirigit L2") {
+			t.Errorf("same-host redirect failed: %s", toJSON(got[0]))
+		}
+		if c, _ := redirectCookie.Load().(string); c != "GUEST_LANGUAGE_ID=ca_ES" {
+			t.Errorf("redirect cookie = %q, want GUEST_LANGUAGE_ID=ca_ES", c)
+		}
+		if got[1].(*Obj).Str("description") != "Resum cross" {
+			t.Errorf("cross-host redirect should fall back to card summary: %s", toJSON(got[1]))
+		}
+	})
+
+	t.Run("parse-zero HTTP 200 emits warning log without triggering upstreamGuard cooldown", func(t *testing.T) {
+		resetAvisosDetailCache()
+		upstreamGuard = newUpstreamBackoff()
+		const backoffKey = "avisos:mataro.avanzagrupo.com"
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<html><body><div class="unknown-markup">Portal redesigned again</div></body></html>`))
+		}))
+		defer srv.Close()
+
+		var logBuf bytes.Buffer
+		origLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(origLogOut) })
+
+		avisosURL = srv.URL + "/ca/avisos"
+		avisosHTTPClient = noAutoRedirectClient(srv.Client())
+
+		got := fetchAvisosOnline()
+		if len(got) != 0 {
+			t.Fatalf("expected 0 notices, got %d", len(got))
+		}
+		if upstreamGuard.inCooldown(backoffKey) {
+			t.Fatalf("parse-zero HTTP 200 must not trigger upstreamGuard cooldown")
+		}
+		if !strings.Contains(logBuf.String(), "Avisos parse-zero warning") {
+			t.Errorf("expected parse-zero warning in logs, got %q", logBuf.String())
+		}
+	})
+}
+
 func TestFetchAvisos(t *testing.T) {
 	saveAndRestoreAvisosGlobals(t)
 	now := time.Date(2026, 9, 14, 15, 0, 0, 0, madrid).UnixMilli()
@@ -1130,5 +1569,93 @@ func TestGetStopCancellationsAndCancelledStopsForLine(t *testing.T) {
 	}
 	if dir12Cancelled.Has("1019") {
 		t.Errorf("dir 0 (dirKey 12) should exclude dir 11 stop 1019")
+	}
+}
+
+func TestGetStopCancellationsLiferayCatalan(t *testing.T) {
+	saveAndRestoreAvisosGlobals(t)
+	ensureTestSchedules(t)
+
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, madrid).UnixMilli()
+	nowF := float64(now)
+
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+
+	avisos := []any{
+		O(
+			"id", "galicia",
+			"title", "TALL CARRER GALÍCIA 16-18/12",
+			"severity", "warning",
+			"active", true,
+			"description", strings.Join([]string{
+				"DE DIMECRES 16/12 A DIVENDRES 18/12, FINS 18.00 HORES",
+				"LÍNIA 1, DIRECCIÓ HOSPITAL",
+				"Parades anul·lades: Irlanda, Parc La Llàntia, Blanes, La Llàntia, CPAC i Cementiri de les Valls",
+				"Parades provisionals: Plaça Itàlia i Plaça França (L5 pujada)",
+				"LÍNIA 2, DIRECCIÓ RODALIES",
+				"Parades anul·lades: Cementiri de les Valls, La Llàntia, Blanes, Parc La Llàntia i Irlanda",
+				"Parades provisionals: Plaça França i Plaça Itàlia (L5 baixada)",
+			}, "\n\n"),
+		),
+		O(
+			"id", "gatassa",
+			"title", "TALL CARRER GATASSA 14-23/12",
+			"severity", "warning",
+			"active", true,
+			"description", strings.Join([]string{
+				"DES DE DILLUNS, 14/12/2026",
+				"FINS DIMECRES, 23/12/2026",
+				"LÍNIA 8, DIRECCIÓ RODALIES",
+				"Parades anul·lades: Tarragona i Plaça Gatassa",
+			}, "\n\n"),
+		),
+		O(
+			"id", "camiral",
+			"title", "TALL CAMÍ RAL 18/12",
+			"severity", "warning",
+			"active", true,
+			"description", strings.Join([]string{
+				"Fins a nou avís",
+				"LÍNIA 8, DIRECCIÓ GALÍCIA",
+				"Parades anul·lades: La Rambla, Sant Joan i Can Marfà",
+			}, "\n\n"),
+		),
+	}
+
+	// L1: DIRECCIÓ HOSPITAL matches a specific direction and Parades provisionals populates provisional stops.
+	l1Res := tr.getStopCancellations("1", avisos, nowF)
+	if len(l1Res.Arr("cancellations")) == 0 {
+		t.Fatalf("expected L1 cancellations from Galícia notice, got none")
+	}
+	for _, u := range l1Res.Arr("unmatchedStops") {
+		if uo := u.(*Obj); uo.Str("address") != "" {
+			t.Errorf("DIRECCIÓ HOSPITAL should match a specific L1 direction, got unmatched address: %s", toJSON(uo))
+		}
+	}
+	l1Provs := l1Res.Arr("provisional")
+	if len(l1Provs) != 1 {
+		t.Fatalf("expected 1 L1 provisional entry from 'Parades provisionals:', got %d: %s", len(l1Provs), toJSON(l1Provs))
+	}
+	if p := l1Provs[0].(*Obj); p.Str("name") != "Plaça Itàlia i Plaça França" || p.Str("note") != "L5 pujada" {
+		t.Errorf("unexpected L1 provisional entry: %s", toJSON(p))
+	}
+
+	// L8: DIRECCIÓ RODALIES (from Gatassa multi-line weekday range) and DIRECCIÓ GALÍCIA both match specific directions.
+	l8Res := tr.getStopCancellations("8", avisos, nowF)
+	if len(l8Res.Arr("cancellations")) < 4 {
+		t.Fatalf("expected L8 cancellations from Gatassa + Camí Ral notices, got %d: %s", len(l8Res.Arr("cancellations")), toJSON(l8Res))
+	}
+	for _, u := range l8Res.Arr("unmatchedStops") {
+		if uo := u.(*Obj); uo.Str("address") != "" {
+			t.Errorf("DIRECCIÓ RODALIES/GALÍCIA should match specific L8 directions, got unmatched address: %s", toJSON(uo))
+		}
+	}
+	dirKeys := map[string]bool{}
+	for _, c := range l8Res.Arr("cancellations") {
+		dirKeys[c.(*Obj).Str("dirKey")] = true
+	}
+	if len(dirKeys) != 2 {
+		t.Errorf("expected L8 cancellations split across both directions (RODALIES & GALÍCIA), got dirKeys=%v", dirKeys)
 	}
 }

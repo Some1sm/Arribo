@@ -5,14 +5,18 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"html"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -266,9 +270,75 @@ func (t *MataroTracker) fetchAvisos() []any {
 }
 
 var (
-	avisosURL        = "https://mataro.avanzagrupo.com/ca/avisos"
-	avisosHTTPClient *http.Client
+	avisosURL              = "https://mataro.avanzagrupo.com/ca/avisos"
+	avisosHTTPClient       *http.Client
+	avisosMaxDetailFetches = 15
+	avisosDetailCacheTTL   = 5 * time.Minute
 )
+
+const avisosDetailCacheMaxEntries = 64
+
+type avisoDetailCacheEntry struct {
+	title     string
+	plain     string
+	fetchedAt int64
+}
+
+var (
+	avisosDetailCacheMu sync.Mutex
+	avisosDetailCache   = map[string]avisoDetailCacheEntry{}
+)
+
+func resetAvisosDetailCache() {
+	avisosDetailCacheMu.Lock()
+	avisosDetailCache = map[string]avisoDetailCacheEntry{}
+	avisosDetailCacheMu.Unlock()
+}
+
+func getCachedAvisoDetail(detailURL string, now int64) (avisoDetailCacheEntry, bool) {
+	avisosDetailCacheMu.Lock()
+	defer avisosDetailCacheMu.Unlock()
+	entry, ok := avisosDetailCache[detailURL]
+	if !ok {
+		return avisoDetailCacheEntry{}, false
+	}
+	if now-entry.fetchedAt >= avisosDetailCacheTTL.Milliseconds() {
+		delete(avisosDetailCache, detailURL)
+		return avisoDetailCacheEntry{}, false
+	}
+	return entry, true
+}
+
+func setCachedAvisoDetail(detailURL, title, plain string, now int64) {
+	avisosDetailCacheMu.Lock()
+	defer avisosDetailCacheMu.Unlock()
+	ttlMs := avisosDetailCacheTTL.Milliseconds()
+	for k, v := range avisosDetailCache {
+		if now-v.fetchedAt >= ttlMs {
+			delete(avisosDetailCache, k)
+		}
+	}
+	if len(avisosDetailCache) >= avisosDetailCacheMaxEntries {
+		var oldestKey string
+		var oldestTs int64
+		first := true
+		for k, v := range avisosDetailCache {
+			if first || v.fetchedAt < oldestTs {
+				oldestKey = k
+				oldestTs = v.fetchedAt
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(avisosDetailCache, oldestKey)
+		}
+	}
+	avisosDetailCache[detailURL] = avisoDetailCacheEntry{
+		title:     title,
+		plain:     plain,
+		fetchedAt: now,
+	}
+}
 
 var (
 	reTabPane      = regexp.MustCompile(`(?i)<div class="tab-pane`)
@@ -279,6 +349,10 @@ var (
 	reBrTag        = jsRe(`(?i)<br\s*/?>`)
 	rePClose       = regexp.MustCompile(`(?i)</p>`)
 	reIsWarning    = regexp.MustCompile(`(?i)tall|corte|anul|desvi|obres|obras|afectaci`)
+	reAttrClass    = regexp.MustCompile(`(?i)\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	reAttrHref     = regexp.MustCompile(`(?i)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	reLfrElemHTML  = regexp.MustCompile(`(?i)\bdata-lfr-editable-id\s*=\s*(?:"element-html"|'element-html')`)
+	reAnchorTag    = regexp.MustCompile(`(?i)<a\b[^>]*>`)
 	avisoEntities  = []struct {
 		re   *regexp.Regexp
 		repl string
@@ -296,8 +370,330 @@ var (
 	}
 )
 
-// parseAvisosHTML turns the portal page into notices.
-func parseAvisosHTML(data string) []any {
+type avisoCard struct {
+	title   string
+	summary string
+	url     string
+}
+
+func hasHTMLClass(openTag, className string) bool {
+	m := reAttrClass.FindStringSubmatch(openTag)
+	if m == nil {
+		return false
+	}
+	val := m[1]
+	if val == "" {
+		val = m[2]
+	}
+	for _, tok := range strings.Fields(val) {
+		if tok == className {
+			return true
+		}
+	}
+	return false
+}
+
+func extractHref(openTag string) string {
+	m := reAttrHref.FindStringSubmatch(openTag)
+	if m == nil {
+		return ""
+	}
+	href := m[1]
+	if href == "" {
+		href = m[2]
+	}
+	return jsTrim(html.UnescapeString(href))
+}
+
+func avisoHTMLToPlain(s string) string {
+	plain := reReplaceAll(reBrTag, s, "\n", true)
+	plain = reReplaceAll(rePClose, plain, "\n\n", true)
+	for _, e := range avisoEntities {
+		plain = reReplaceAll(e.re, plain, e.repl, true)
+	}
+	plain = reAnyTag.ReplaceAllLiteralString(plain, "")
+	plain = html.UnescapeString(plain)
+	plain = strings.ReplaceAll(plain, "\u00a0", " ")
+	return jsTrim(plain)
+}
+
+// extractBalancedTagInner returns the inner HTML of every <tagName> element
+// matching pred, tracking nested <tagName> / </tagName> depth.
+func extractBalancedTagInner(doc, tagName string, pred func(openTag string) bool) []string {
+	lower := strings.ToLower(doc)
+	openNeedle := "<" + tagName
+	closeNeedle := "</" + tagName
+	var out []string
+	pos := 0
+	for pos < len(lower) {
+		idx := strings.Index(lower[pos:], openNeedle)
+		if idx < 0 {
+			break
+		}
+		start := pos + idx
+		afterName := start + len(openNeedle)
+		if afterName < len(lower) {
+			ch := lower[afterName]
+			if ch != '>' && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '/' {
+				pos = afterName
+				continue
+			}
+		}
+		gt := strings.IndexByte(doc[start:], '>')
+		if gt < 0 {
+			break
+		}
+		openEnd := start + gt + 1
+		openTag := doc[start:openEnd]
+		if pred != nil && !pred(openTag) {
+			pos = openEnd
+			continue
+		}
+		depth := 1
+		scan := openEnd
+		for scan < len(lower) && depth > 0 {
+			nextOpen := strings.Index(lower[scan:], openNeedle)
+			nextClose := strings.Index(lower[scan:], closeNeedle)
+			if nextClose < 0 {
+				break
+			}
+			if nextOpen >= 0 && nextOpen < nextClose {
+				cand := scan + nextOpen
+				ac := cand + len(openNeedle)
+				if ac < len(lower) && (lower[ac] == '>' || lower[ac] == ' ' || lower[ac] == '\t' || lower[ac] == '\n' || lower[ac] == '\r' || lower[ac] == '/') {
+					if g2 := strings.IndexByte(doc[cand:], '>'); g2 >= 0 {
+						depth++
+						scan = cand + g2 + 1
+						continue
+					}
+				}
+				scan = ac
+				continue
+			}
+			closeStart := scan + nextClose
+			ac := closeStart + len(closeNeedle)
+			if ac < len(lower) && (lower[ac] == '>' || lower[ac] == ' ' || lower[ac] == '\t' || lower[ac] == '\n' || lower[ac] == '\r') {
+				depth--
+				if depth == 0 {
+					out = append(out, doc[openEnd:closeStart])
+					if g2 := strings.IndexByte(doc[closeStart:], '>'); g2 >= 0 {
+						pos = closeStart + g2 + 1
+					} else {
+						pos = ac
+					}
+					break
+				}
+				if g2 := strings.IndexByte(doc[closeStart:], '>'); g2 >= 0 {
+					scan = closeStart + g2 + 1
+					continue
+				}
+			}
+			scan = ac
+		}
+		if depth > 0 {
+			pos = openEnd
+		}
+	}
+	return out
+}
+
+func extractFirstInnerByClass(block, className string) string {
+	for _, tag := range []string{"h3", "h2", "h4", "p", "span", "div"} {
+		matches := extractBalancedTagInner(block, tag, func(openTag string) bool {
+			return hasHTMLClass(openTag, className)
+		})
+		if len(matches) > 0 {
+			return matches[0]
+		}
+	}
+	return ""
+}
+
+func extractLinkHrefByClass(block, className string) string {
+	for _, tag := range reAnchorTag.FindAllString(block, -1) {
+		if hasHTMLClass(tag, className) {
+			if href := extractHref(tag); href != "" {
+				return href
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeAvisoDetailURL(rawHref, baseURL string) string {
+	rawHref = jsTrim(rawHref)
+	if rawHref == "" {
+		return ""
+	}
+	if baseURL == "" {
+		baseURL = avisosURL
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil || base.Hostname() == "" {
+		return ""
+	}
+	ref, err := url.Parse(rawHref)
+	if err != nil {
+		return ""
+	}
+	resolved := base.ResolveReference(ref)
+	scheme := strings.ToLower(resolved.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	if strings.EqualFold(base.Scheme, "https") && scheme != "https" {
+		return ""
+	}
+	if !strings.EqualFold(resolved.Hostname(), base.Hostname()) {
+		return ""
+	}
+	if strings.HasPrefix(resolved.Path, "/w/") {
+		resolved.Path = "/ca" + resolved.Path
+		if resolved.RawPath != "" && strings.HasPrefix(resolved.RawPath, "/w/") {
+			resolved.RawPath = "/ca" + resolved.RawPath
+		}
+	}
+	return resolved.String()
+}
+
+// parseLiferayAvisosList extracts .aviso-card and .aviso-item entries from the
+// Liferay portal listing page, rewriting same-host /w/... links to /ca/w/...
+// and deduplicating by normalized URL.
+func parseLiferayAvisosList(data, baseURL string) []avisoCard {
+	var raw []avisoCard
+
+	for _, block := range extractBalancedTagInner(data, "div", func(openTag string) bool {
+		return hasHTMLClass(openTag, "aviso-card")
+	}) {
+		titleHTML := extractFirstInnerByClass(block, "aviso-card__titulo")
+		summaryHTML := extractFirstInnerByClass(block, "aviso-card__resumen")
+		href := extractLinkHrefByClass(block, "aviso-card__link")
+		if href == "" && titleHTML != "" {
+			if aTag := reAnchorTag.FindString(titleHTML); aTag != "" {
+				href = extractHref(aTag)
+			}
+		}
+		title := avisoHTMLToPlain(titleHTML)
+		summary := avisoHTMLToPlain(summaryHTML)
+		normURL := normalizeAvisoDetailURL(href, baseURL)
+		if title == "" && summary == "" && normURL == "" {
+			continue
+		}
+		raw = append(raw, avisoCard{title: title, summary: summary, url: normURL})
+	}
+
+	for _, block := range extractBalancedTagInner(data, "div", func(openTag string) bool {
+		return hasHTMLClass(openTag, "aviso-item")
+	}) {
+		titleHTML := extractFirstInnerByClass(block, "aviso-item__titulo")
+		href := extractLinkHrefByClass(block, "aviso-item__link")
+		if href == "" {
+			if aTag := reAnchorTag.FindString(block); aTag != "" {
+				href = extractHref(aTag)
+			}
+		}
+		title := avisoHTMLToPlain(titleHTML)
+		normURL := normalizeAvisoDetailURL(href, baseURL)
+		if title == "" && normURL == "" {
+			continue
+		}
+		raw = append(raw, avisoCard{title: title, url: normURL})
+	}
+
+	if len(raw) == 0 {
+		return nil
+	}
+
+	seen := map[string]int{}
+	out := make([]avisoCard, 0, len(raw))
+	for _, c := range raw {
+		if c.url != "" {
+			if idx, ok := seen[c.url]; ok {
+				if out[idx].title == "" && c.title != "" {
+					out[idx].title = c.title
+				}
+				if out[idx].summary == "" && c.summary != "" {
+					out[idx].summary = c.summary
+				}
+				continue
+			}
+			seen[c.url] = len(out)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// parseLiferayDetailHTML extracts the notice heading (h2.component-heading) and
+// full body (div.component-html) from a Liferay /ca/w/... detail page.
+func parseLiferayDetailHTML(data string) (string, string, bool) {
+	var title string
+	if headings := extractBalancedTagInner(data, "h2", func(openTag string) bool {
+		return hasHTMLClass(openTag, "component-heading")
+	}); len(headings) > 0 {
+		title = avisoHTMLToPlain(headings[0])
+	}
+
+	var bodyHTML string
+	if editable := extractBalancedTagInner(data, "div", func(openTag string) bool {
+		return hasHTMLClass(openTag, "component-html") && reLfrElemHTML.MatchString(openTag)
+	}); len(editable) > 0 {
+		bodyHTML = editable[0]
+	} else if bodies := extractBalancedTagInner(data, "div", func(openTag string) bool {
+		return hasHTMLClass(openTag, "component-html")
+	}); len(bodies) > 0 {
+		bodyHTML = bodies[0]
+	}
+
+	plain := avisoHTMLToPlain(bodyHTML)
+	if title == "" && plain == "" {
+		return "", "", false
+	}
+	return title, plain, true
+}
+
+func buildAvisoNotice(idx int, title, plain, noticeURL string) *Obj {
+	if noticeURL == "" {
+		noticeURL = avisosURL
+	}
+	lines := detectAffectedLines(title + "\n" + plain)
+	isWarning := reTestI(reIsWarning, title+" "+plain)
+	hasExplicit := len(lines) > 0
+	validity := parseAvisoValidity(title, plain, nowMs())
+	registerSeasonNotice(title, plain, validity)
+
+	affected := any("Informació General")
+	if hasExplicit {
+		parts := make([]string, len(lines))
+		for i, l := range lines {
+			parts[i] = "L" + l
+		}
+		affected = strings.Join(parts, ", ")
+	}
+	desc := plain
+	if desc == "" {
+		desc = title
+	}
+	severity := "info"
+	if isWarning {
+		severity = "warning"
+	}
+	return O(
+		"id", "aviso_"+strconv.Itoa(idx+1),
+		"title", title,
+		"description", desc,
+		"linesAffected", stringsToAny(lines),
+		"affectedLines", affected,
+		"agency", "Mataró Bus (Avanza)",
+		"severity", severity,
+		"isSpecific", hasExplicit,
+		"url", noticeURL,
+		"expiresAt", validity.expiryISO(),
+		"active", !validity.IsExpired,
+	)
+}
+
+func parseLegacyAvisosHTML(data string) []any {
 	avisos := []any{}
 	panes := jsSplitStrings(reTabPane, data, true)
 	if len(panes) > 0 {
@@ -317,50 +713,23 @@ func parseAvisosHTML(data string) []any {
 			descHTML = jsTrim(reReplaceFirst(reH2Block, pane, "", true))
 		}
 
-		plain := reReplaceAll(reBrTag, descHTML, "\n", true)
-		plain = reReplaceAll(rePClose, plain, "\n\n", true)
-		for _, e := range avisoEntities {
-			plain = reReplaceAll(e.re, plain, e.repl, true)
-		}
-		plain = jsTrim(reAnyTag.ReplaceAllLiteralString(plain, ""))
-
-		lines := detectAffectedLines(title + "\n" + plain)
-		isWarning := reTestI(reIsWarning, title+" "+plain)
-		hasExplicit := len(lines) > 0
-		validity := parseAvisoValidity(title, plain, nowMs())
-		registerSeasonNotice(title, plain, validity)
-
-		affected := any("Informació General")
-		if hasExplicit {
-			parts := make([]string, len(lines))
-			for i, l := range lines {
-				parts[i] = "L" + l
-			}
-			affected = strings.Join(parts, ", ")
-		}
-		desc := plain
-		if desc == "" {
-			desc = title
-		}
-		severity := "info"
-		if isWarning {
-			severity = "warning"
-		}
-		avisos = append(avisos, O(
-			"id", "aviso_"+strconv.Itoa(idx+1),
-			"title", title,
-			"description", desc,
-			"linesAffected", stringsToAny(lines),
-			"affectedLines", affected,
-			"agency", "Mataró Bus (Avanza)",
-			"severity", severity,
-			"isSpecific", hasExplicit,
-			"url", avisosURL,
-			"expiresAt", validity.expiryISO(),
-			"active", !validity.IsExpired,
-		))
+		plain := avisoHTMLToPlain(descHTML)
+		avisos = append(avisos, buildAvisoNotice(idx, title, plain, avisosURL))
 	}
 	return avisos
+}
+
+// parseAvisosHTML turns the portal page into notices, preferring Liferay
+// .aviso-card/.aviso-item markup and falling back to legacy .tab-pane markup.
+func parseAvisosHTML(data string) []any {
+	if cards := parseLiferayAvisosList(data, avisosURL); len(cards) > 0 {
+		avisos := make([]any, 0, len(cards))
+		for idx, c := range cards {
+			avisos = append(avisos, buildAvisoNotice(idx, c.title, c.summary, c.url))
+		}
+		return avisos
+	}
+	return parseLegacyAvisosHTML(data)
 }
 
 // fetchAvisosDirect is _fetchAvisos: the portal, then the bundled fallback.
@@ -411,6 +780,68 @@ func (t *MataroTracker) fetchAvisosDirect() []any {
 	return t.avisosList()
 }
 
+func newAvisosRequest(rawURL string) (*http.Request, error) {
+	req, err := http.NewRequest("GET", rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Cookie", "GUEST_LANGUAGE_ID=ca_ES")
+	return req, nil
+}
+
+// fetchAvisoDetailPage fetches a single Liferay detail page, following at most
+// one same-host 301/302 redirect while rejecting cross-host redirects.
+func fetchAvisoDetailPage(client *http.Client, detailURL string) (string, string, bool, error) {
+	curURL, err := url.Parse(detailURL)
+	if err != nil {
+		return "", "", false, err
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := newAvisosRequest(curURL.String())
+		if err != nil {
+			return "", "", false, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", "", false, errors.New(describeChainFailure(err))
+		}
+		if (resp.StatusCode == http.StatusMovedPermanently || resp.StatusCode == http.StatusFound) && attempt == 0 {
+			loc := resp.Header.Get("Location")
+			_ = resp.Body.Close()
+			if loc == "" {
+				return "", "", false, fmt.Errorf("HTTP %d without Location", resp.StatusCode)
+			}
+			ref, err := url.Parse(loc)
+			if err != nil {
+				return "", "", false, err
+			}
+			nextURL := curURL.ResolveReference(ref)
+			scheme := strings.ToLower(nextURL.Scheme)
+			if (scheme != "http" && scheme != "https") ||
+				(strings.EqualFold(curURL.Scheme, "https") && scheme != "https") ||
+				!strings.EqualFold(nextURL.Hostname(), curURL.Hostname()) {
+				return "", "", false, errors.New("refused cross-host or invalid redirect")
+			}
+			curURL = nextURL
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return "", "", false, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		body, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
+		_ = resp.Body.Close()
+		if err != nil {
+			return "", "", false, err
+		}
+		title, plain, ok := parseLiferayDetailHTML(body)
+		return title, plain, ok, nil
+	}
+	return "", "", false, errors.New("too many redirects")
+}
+
 // fetchAvisosOnline downloads and parses the portal page; nil on any failure.
 func fetchAvisosOnline() []any {
 	const backoffKey = "avisos:mataro.avanzagrupo.com"
@@ -421,13 +852,10 @@ func fetchAvisosOnline() []any {
 	if client == nil {
 		client = nodeRequestClient("mataro.avanzagrupo.com", srcDataDir(), 6000*time.Millisecond)
 	}
-	req, err := http.NewRequest("GET", avisosURL, nil)
+	req, err := newAvisosRequest(avisosURL)
 	if err != nil {
 		return nil
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Cookie", "GUEST_LANGUAGE_ID=ca_ES")
 	resp, err := client.Do(req)
 	if err != nil {
 		// A timeout is req.destroy() in Node, which still emits "socket hang up".
@@ -455,7 +883,52 @@ func fetchAvisosOnline() []any {
 		log.Printf("[MataroTracker] Avisos fetch failed — %s", msg)
 		return nil
 	}
-	return parseAvisosHTML(data)
+
+	if cards := parseLiferayAvisosList(data, avisosURL); len(cards) > 0 {
+		now := nowMs()
+		fetches := 0
+		avisos := make([]any, 0, len(cards))
+		for idx, c := range cards {
+			title := c.title
+			plain := c.summary
+			noticeURL := c.url
+			if noticeURL == "" {
+				noticeURL = avisosURL
+			}
+			if c.url != "" {
+				if cached, ok := getCachedAvisoDetail(c.url, now); ok {
+					if cached.title != "" {
+						title = cached.title
+					}
+					if cached.plain != "" {
+						plain = cached.plain
+					}
+				} else if fetches < avisosMaxDetailFetches {
+					fetches++
+					dTitle, dPlain, ok, dErr := fetchAvisoDetailPage(client, c.url)
+					if dErr != nil {
+						log.Printf("[MataroTracker] Avisos detail fetch failed (url=%s) — %s", c.url, dErr.Error())
+					} else if ok {
+						setCachedAvisoDetail(c.url, dTitle, dPlain, now)
+						if dTitle != "" {
+							title = dTitle
+						}
+						if dPlain != "" {
+							plain = dPlain
+						}
+					}
+				}
+			}
+			avisos = append(avisos, buildAvisoNotice(idx, title, plain, noticeURL))
+		}
+		return avisos
+	}
+
+	parsed := parseLegacyAvisosHTML(data)
+	if len(parsed) == 0 && len(strings.TrimSpace(data)) > 0 {
+		log.Printf("[MataroTracker] Avisos parse-zero warning: HTTP 200 (%d bytes) yielded 0 notices (url=%s)", len(data), avisosURL)
+	}
+	return parsed
 }
 
 // registerSeasonNotice feeds a seasonal-timetable notice to the season calendar.
@@ -545,6 +1018,9 @@ const avisoMonthAlt = "gener|enero|febrer|febrero|marc|març|marzo|abril|maig|ma
 
 const avisoOF = `(?:de\s+|d')`
 
+const avisoWeekday = `(?:dilluns|dimarts|dimecres|dijous|divendres|dissabte|diumenge|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)`
+const avisoWeekdayOpt = `(?:` + avisoWeekday + `,?\s+)?`
+
 // The text is lowercased before matching, so the source's i flag changes
 // nothing and is left off (it would also let Go fold U+017F into "s").
 var (
@@ -552,12 +1028,12 @@ var (
 	reApostrophes   = regexp.MustCompile("[’‘´ʼ`]")
 	reMultiDayHours = jsRe(`(\d{1,2})\s*(?:i|y|,)\s*(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?[^0-9\n\r]*?de\s+(\d{1,2})(?:[.:](\d{2}))?\s+a\s+(\d{1,2})(?:[.:](\d{2}))?`)
 	reDateTime      = jsRe(`(?:(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?|(\d{1,2})\s+(?:de\s+|d')([a-zç]+)(?:\s+de\s+(\d{4}))?)[^0-9\n\r]*?de\s+(\d{1,2})(?:[.:](\d{2}))?\s+a\s+(\d{1,2})(?:[.:](\d{2}))?(?:[^\n\r]*?i\s+de\s+(\d{1,2})(?:[.:](\d{2}))?\s+a\s+(\d{1,2})(?:[.:](\d{2}))?)?`)
-	reRangeNumeric  = jsRe(`(?:del|des de|des del)\s+(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?\s+(?:al|fins al|fins el|fins a|fins|a|fins les|hasta el)\s+(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?`)
-	reNamedRange    = jsRe(`(?:del|des de|des del)\s+(\d{1,2})(?:\s+` + avisoOF + `(` + avisoMonthAlt + `))?\s+(?:al|fins al|fins el|fins a|hasta el)\s+(\d{1,2})\s+` + avisoOF + `(` + avisoMonthAlt + `)(?:\s+de\s+(\d{4}))?`)
-	reUntilNumeric  = jsRe(`(?:fins al|fins el|fins a|fins|fins les|hasta el)\s+(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?`)
-	reUntilNamed    = jsRe(`(?:fins al|fins el|fins a|fins|hasta el)\s+(\d{1,2})\s+` + avisoOF + `(` + avisoMonthAlt + `)(?:\s+de\s+(\d{4}))?`)
+	reRangeNumeric  = jsRe(`(?:(?:del|des de|des del)\s+` + avisoWeekdayOpt + `|de\s+` + avisoWeekday + `,?\s+)(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?,?\s+(?:al|fins al|fins el|fins a|fins les|fins|a|hasta el|hasta)\s+` + avisoWeekdayOpt + `(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?`)
+	reNamedRange    = jsRe(`(?:del|des de|des del)\s+` + avisoWeekdayOpt + `(\d{1,2})(?:\s+` + avisoOF + `(` + avisoMonthAlt + `))?\s+(?:al|fins al|fins el|fins a|hasta el)\s+` + avisoWeekdayOpt + `(\d{1,2})\s+` + avisoOF + `(` + avisoMonthAlt + `)(?:\s+de\s+(\d{4}))?`)
+	reUntilNumeric  = jsRe(`(?:fins al|fins el|fins a|fins les|fins|hasta el)\s+` + avisoWeekdayOpt + `(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?`)
+	reUntilNamed    = jsRe(`(?:fins al|fins el|fins a|fins|hasta el)\s+` + avisoWeekdayOpt + `(\d{1,2})\s+` + avisoOF + `(` + avisoMonthAlt + `)(?:\s+de\s+(\d{4}))?`)
 	reStandaloneDMY = regexp.MustCompile(`\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\b`)
-	reAvisoTime     = jsRe(`(?:a|fins a|fins les|fins a les)\s+(\d{1,2})[.:](\d{2})\s*(?:h|hores)?`)
+	reAvisoTime     = jsRe(`(?:a|fins a les|fins a|fins les|fins)\s+(\d{1,2})[.:](\d{2})\s*(?:h|hores)?`)
 )
 
 func atoiJS(s string) int {
@@ -661,12 +1137,25 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 		}
 	}
 
-	// 3. Numeric date ranges: 'del 01/09 al 02/09'
+	// 3. Numeric date ranges: 'del 01/09 al 02/09', 'de dimecres 16/12 a divendres 18/12'
 	for _, mm := range reFindAll(reRangeNumeric, text, false) {
 		sDay, sMonth := atoiJS(mm.g(1)), atoiJS(mm.g(2))
+		hasSYear := mm.has(3) && mm.g(3) != ""
 		sYear := year2(mm, 3, currentYear)
 		eDay, eMonth := atoiJS(mm.g(4)), atoiJS(mm.g(5))
+		hasEYear := mm.has(6) && mm.g(6) != ""
 		eYear := year2(mm, 6, currentYear)
+		if !hasSYear && hasEYear {
+			sYear = eYear
+			if sMonth > eMonth {
+				sYear--
+			}
+		} else if hasSYear && !hasEYear {
+			eYear = sYear
+			if eMonth < sMonth {
+				eYear++
+			}
+		}
 		if sMonth >= 1 && sMonth <= 12 && sDay >= 1 && sDay <= 31 && eMonth >= 1 && eMonth <= 12 && eDay >= 1 && eDay <= 31 {
 			windows = append(windows, avisoWindow{
 				localTimeToUtcDate(sYear, sMonth-1, sDay, 0, 0, 0),
@@ -839,8 +1328,8 @@ var (
 	reJSWhiteRun  = jsRe(`\s+`)
 
 	reLineBlock  = regexp.MustCompile(`(?i)(?:l[íi]nia|l[ií]nea)` + jsWS + `*([1-8])`)
-	reAdrMatch   = regexp.MustCompile(`(?i)(?:adre[cçs]a|direcci[oó]n)` + jsWS + `*([^\n\r,]+)`)
-	reProvStop   = regexp.MustCompile(`(?i)parada` + jsWS + `+provisional` + jsWS + `*:` + jsWS + `*([^\n\r]+)`)
+	reAdrMatch   = regexp.MustCompile(`(?i)(?:adre[cçs]a|direcci[oó]n?)` + jsWS + `*([^\n\r,]+)`)
+	reProvStop   = regexp.MustCompile(`(?i)parad(?:a|es)` + jsWS + `+provisional(?:s)?` + jsWS + `*:` + jsWS + `*([^\n\r]+)`)
 	reParenNote  = regexp.MustCompile(`\(([^)]+)\)`)
 	reParenFirst = regexp.MustCompile(`\([^)]+\)`)
 	reCancStops  = regexp.MustCompile(`(?i)parad[ae]s?(?:\(es\))?` + jsWS + `*anul[^:\n\r]*:` + jsWS + `*([^\n\r]+)`)
