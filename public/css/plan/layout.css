@@ -481,26 +481,9 @@
       gap: 6px;
     }
 
-    .plan-empty-state {
-      text-align: center;
-      padding: 3rem 1rem;
-      color: var(--text-secondary);
-    }
-
-    .plan-empty-title {
-      font-weight: 700;
-      font-size: 1rem;
-      color: var(--text-primary);
-      margin-bottom: 0.35rem;
-    }
-
-    .plan-empty-desc {
-      font-size: 0.85rem;
-      line-height: 1.4;
-    }
-
-    .nav-guide-progress-fill-init {
-      width: 33%;
-    }
+    .plan-empty-state { text-align: center; padding: 3rem 1rem; color: var(--text-secondary); }
+    .plan-empty-title { font-weight: 700; font-size: 1rem; color: var(--text-primary); margin-bottom: 0.35rem; }
+    .plan-empty-desc { font-size: 0.85rem; line-height: 1.4; }
+    .nav-guide-progress-fill-init { width: 33%; }
 
 

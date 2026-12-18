@@ -456,11 +456,11 @@ console.log('Planner Bindings & Lifecycle Suite');
   // Scroll hint opacity on scroll
   resultsArea.scrollTop = 30;
   harness.dispatch(resultsArea, 'scroll', { bubbles: false });
-  assert.equal(scrollHint.style.opacity, '1', 'scrollTop === 30 keeps scroll hint visible');
+  assert.equal(scrollHint.classList.contains('is-dismissed'), false, 'scrollTop === 30 keeps scroll hint visible');
 
   resultsArea.scrollTop = 31;
   harness.dispatch(resultsArea, 'scroll', { bubbles: false });
-  assert.equal(scrollHint.style.opacity, '0', 'scrollTop > 30 hides scroll hint');
+  assert.equal(scrollHint.classList.contains('is-dismissed'), true, 'scrollTop > 30 hides scroll hint');
 
   ok('secondary options toggle, guided nav modal, results delegation, trip edit, and scroll hint');
 }

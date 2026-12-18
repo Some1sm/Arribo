@@ -501,12 +501,12 @@ async function runTests() {
 
     // pagehide cleanup aborts request and clears both timers
     let aborted = 0;
-    app._moventisAbort = { abort() { aborted++; } };
+    app._moventisReq = { cancel() { aborted++; } };
     const timerBeforeHide = app._moventisTimer;
     app._incidentRetryTimer = timers.setTimeout(() => {}, 5000);
     const retryBeforeHide = app._incidentRetryTimer;
     windowObj.dispatchEvent({ type: 'pagehide' });
-    assert.equal(aborted, 1, 'pagehide aborts _moventisAbort');
+    assert.equal(aborted, 1, 'pagehide aborts _moventisReq');
     assert.equal(app._moventisTimer, null, 'pagehide nulls _moventisTimer');
     assert.ok(timers.clearedIntervals.includes(timerBeforeHide), 'pagehide clears Moventis interval');
     assert.equal(app._incidentRetryTimer, null, 'pagehide nulls _incidentRetryTimer');

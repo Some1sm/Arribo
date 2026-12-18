@@ -270,7 +270,7 @@ async function runTests() {
     const { app, panel } = createDrilldownEnv();
     let aborted = 0;
     const connectedTrigger = makeEl('btn-inv-1', { isConnected: true });
-    app._inspectAbort = { abort() { aborted++; } };
+    app._inspectReq = { cancel() { aborted++; } };
     app._lastIncidentInspect = { data: {}, lineCode: 'L1', stopName: 'Plaça Sud' };
     app._inspectTriggerEl = connectedTrigger;
     panel.style.display = 'block';

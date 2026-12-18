@@ -498,7 +498,7 @@ async function run() {
     };
 
     const titleEl = makeAttrEl(
-      { i18n: 'index.pageTitle' },
+      { i18n: 'title.lines' },
       {},
       { textContent: 'Arribo! | Transport públic de Catalunya en temps real' }
     );
@@ -538,7 +538,7 @@ async function run() {
     assert.equal(radiusSliderEl.getAttribute('aria-label'), 'Radi en metres');
 
     await mainStaticEnv.sandbox.ArriboI18n.setLang('es');
-    assert.equal(titleEl.textContent, STRINGS.es['index.pageTitle']);
+    assert.equal(titleEl.textContent, STRINGS.es['title.lines']);
     assert.equal(fleetPillEl.getAttribute('aria-label'), STRINGS.es['netMap.fleetPillAria']);
     assert.equal(helpBtnEl.getAttribute('data-tooltip'), STRINGS.es['netMap.busRoutesHelp']);
     assert.equal(helpBtnEl.getAttribute('aria-label'), STRINGS.es['netMap.busRoutesHelp']);
@@ -546,7 +546,7 @@ async function run() {
     assert.equal(radiusSliderEl.getAttribute('aria-label'), STRINGS.es['zones.radiusAria']);
 
     await mainStaticEnv.sandbox.ArriboI18n.setLang('en');
-    assert.equal(titleEl.textContent, STRINGS.en['index.pageTitle']);
+    assert.equal(titleEl.textContent, STRINGS.en['title.lines']);
     assert.equal(fleetPillEl.getAttribute('aria-label'), STRINGS.en['netMap.fleetPillAria']);
     assert.equal(helpBtnEl.getAttribute('data-tooltip'), STRINGS.en['netMap.busRoutesHelp']);
     assert.equal(helpBtnEl.getAttribute('aria-label'), STRINGS.en['netMap.busRoutesHelp']);
@@ -1039,6 +1039,7 @@ async function run() {
     assert.equal(BY_NAMESPACE.dades.ca['dades.incRawMany'], 'mostres en brut');
     assert.equal(BY_NAMESPACE.dades.es['dades.incRawOne'], 'muestra en bruto');
     assert.equal(BY_NAMESPACE.dades.es['dades.incRawMany'], 'muestras en bruto');
+  }
 
   // 5c. Copy-style guards across all loaded catalogs
   {

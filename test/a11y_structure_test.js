@@ -1784,15 +1784,11 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
 
-// ==================================================================}
-
-{
+// =========================================================================
 // 13. Shared disclosure helper, trilingual keys, and three disclosure controls
 //     (stop-modal .modal-hub-toggle, observatori .stop-heat-col-expand,
 //     and bus popup [data-toggle-ghost-notice] live/lang refresh preservation)
-// ==================================================================}
-
-{
+// =========================================================================
 console.log('\n13. Shared disclosure helpers and dynamic disclosure controls (WCAG 2.2 SC 4.1.2)');
 
 function loadLocaleDict(lang) {
@@ -2458,7 +2454,6 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   ok('mobile landing footer avoids negative horizontal margins and Observatori .op-feed chips wrap cleanly');
 }
 
-{
 // ── Localized <title> and dynamic document.title updates (WCAG 2.2 SC 2.4.2, 3.1.2) ─
 {
   const loadLocaleDict = (lang, namespaces) => {

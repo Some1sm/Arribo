@@ -602,7 +602,6 @@
     'modal.hubToggleExpand': "Show {count} more connections",
     'header.subtitleSingle': "Mataró Bus Urbà live",
     'landing.defaultZone': "Mataró Urban",
-    'index.pageTitle': "Arribo! | Live public transport in Catalonia",
     'netMap.fleetPillAria': "Live fleet status",
     'zones.radiusAria': "Radius in metres"
   };

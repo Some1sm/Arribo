@@ -12,7 +12,7 @@
     'hero.title.lines': "Quina línia vols seguir?",
     'header.pill.multi': "Catalunya",
     'title.trains': "Arribo! | Busos i trens en temps real",
-    'title.lines': "Arribo! | Transport públic en temps real",
+    'title.lines': "Arribo! | Transport públic de Catalunya en temps real",
     'title.activeLine': "{line} | Temps real | Arribo!",
     'filter.allLines': "Totes les línies ({n})",
     'filter.moreOperators': "Mostra tots els operadors",

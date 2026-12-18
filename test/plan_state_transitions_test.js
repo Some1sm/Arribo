@@ -462,7 +462,7 @@ function testJourneyControls() {
   app.selectedPreference = 'direct_only';
   els.keepTimeCheckbox.checked = true;
   clickButton(jc, saveBtn);
-  assert.match(els.journeyRoot.innerHTML, /<div class="journey-library-actions">.*id="journey-keep-time" checked.*<\/div>/, 'wraps journey controls in flex container and preserves keep-time checked state');
+  assert.match(els.journeyRoot.innerHTML, /<div class="journey-library-actions\b[^>]*>.*id="journey-keep-time" checked.*<\/div>/, 'wraps journey controls in flex container and preserves keep-time checked state');
 
   saved = sandbox.TransitJourneys.listSaved();
   assert.equal(saved.length, 2);
@@ -1144,6 +1144,7 @@ async function testInitSecondaryOptionsSync() {
   assert.equal(toggleLabel.textContent, locales.ca['plan.lessOptions'], 'sets lessOptions label when expanded');
 
   ok('PlannerPageApp.init syncs aria-expanded, is-open, and localized toggle label');
+}
 
 async function testMobileOverlayCoordination() {
   console.log('\n6. Mobile overlay coordination (setMapPickMode, peek auto-expand, setSheetState refit)');

@@ -930,7 +930,8 @@ async function testObservatoriOnLangChangeHeaderAndMoventisWarming() {
     },
     TransitUtils: {
       esc: s => String(s ?? ''),
-      formatSignedDelay: v => `${v} min`
+      formatSignedDelay: v => `${v} min`,
+      renderScrollableRegion: ({ className, label, content }) => `<div class="${className || ''}" tabindex="0" role="region" aria-label="${label || ''}">${content || ''}</div>`
     },
     window: null
   };

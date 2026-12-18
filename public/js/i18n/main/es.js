@@ -602,7 +602,6 @@
     'modal.hubToggleExpand': "Mostrar {count} conexiones más",
     'header.subtitleSingle': "Mataró Bus Urbà en directo",
     'landing.defaultZone': "Mataró Urbano",
-    'index.pageTitle': "Arribo! | Transporte público de Cataluña en tiempo real",
     'netMap.fleetPillAria': "Estado de la flota en directo",
     'zones.radiusAria': "Radio en metros"
   };

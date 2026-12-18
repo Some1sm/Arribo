@@ -931,6 +931,7 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.equal(docQueries, 1, 'switchIncidentSubTab(top) does not query document wrappers');
 
   ok('initObservatoriTableScrolls(root) scopes wrapper queries and switchIncidentSubTab targets #incident-tab-panel');
+}
 
 // 14. Shared TransitUtils.renderScrollableRegion helper, 6 bypassed charts/tables, public/js/screens/observatori/operators.js audit, and :focus-visible CSS
 {

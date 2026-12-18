@@ -160,6 +160,7 @@ console.log('🧪 Testing phone-width layout rules...');
   assert.ok(/min-height:\s*32px/.test(mobileBtn) && /box-sizing:\s*border-box/.test(mobileBtn), '.btn-stop-nav aligns to 32px height with border-box sizing on mobile');
   assert.ok(/min-width:\s*0/.test(mobileLabel) && /text-overflow:\s*ellipsis/.test(mobileLabel), '.stop-nav-label truncates cleanly on mobile');
   ok('stop modal constrains flex overflow and balances mobile prev/next nav buttons');
+}
 
 // 7. Responsive chrome: schedule segment stacking, nav pill underlines,
 //    methodology toggle nowrap, icon-free modal search placeholders, and
@@ -219,6 +220,7 @@ console.log('🧪 Testing phone-width layout rules...');
 
   assert.ok(!/\.cookie-banner\b/.test(css), 'orphaned .cookie-banner CSS is removed');
   ok('responsive chrome fixes hold (stacked sched-seg-btn, un-underlined nav pills, nowrap methodology arrow, icon-free modal search, no .cookie-banner CSS)');
+}
 
 // 7. /plan mobile overlay stack: map-pick banner clear of zoom controls & location badge,
 //    floating routes button raised above Leaflet attribution with semantic tokens,

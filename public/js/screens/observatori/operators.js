@@ -387,8 +387,6 @@
         if (!trendData.has(tk)) trendFailed.add(tk);
         fillTrend(op.id, '');
       }
-    } finally {
-      if (trendAbort === controller) trendAbort = null;
     }
   }
 
@@ -731,8 +729,8 @@
   }
 
   function abortInFlight() {
-    if (loadAbort) { loadSeq++; loadAbort.abort(); loadAbort = null; pendingRefresh = true; }
-    if (trendAbort) { trendSeq++; trendAbort.abort(); trendAbort = null; }
+    if (loadReq.controller) { loadSeq++; loadReq.cancel(); pendingRefresh = true; }
+    if (trendReq.controller) { trendSeq++; trendReq.cancel(); }
   }
 
   function refreshIfStale() {
@@ -808,8 +806,6 @@
       if (err?.name === 'AbortError' || seq !== loadSeq) return;
       if (!opsLoaded) section.hidden = false;
       if (!section.hidden) body.innerHTML = `<p class="op-empty">${window.TransitUtils.esc(window.TransitUtils.t('ops.loadError'))}</p>`;
-    } finally {
-      if (loadAbort === controller) loadAbort = null;
     }
   }
 

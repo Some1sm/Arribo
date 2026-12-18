@@ -1222,12 +1222,16 @@ async function testFlow8ObservatoriConcurrency() {
   const opBody = sandbox.document.getElementById('operators-body');
   sandbox.document.getElementById('operators-updated');
   opSection.hidden = true;
+  sandbox.document.hidden = false;
+  sandbox.document.visibilityState = 'visible';
+  if (sandbox.document.body) sandbox.document.body.dataset = { dadesScope: 'all', dadesView: 'overview' };
   const beforeOps = h.pendingFetches.length;
   fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
   const opsInitialFetch = h.pendingFetches.slice(beforeOps).find(f => f.url.includes('/api/analytics/operators?hours=24'));
   assert.ok(opsInitialFetch, 'operators panel starts initial 24h operators fetch');
 
   h.setIgnoreAbortInFetch(true);
+  opSection.hidden = false;
   sandbox.document.dispatchEvent(new sandbox.CustomEvent('arribo:dades-hours', { detail: { hours: 168 } }));
   const ops168Fetch = h.pendingFetches.find(f => f.url.includes('/api/analytics/operators?hours=168'));
   assert.ok(ops168Fetch, 'operators panel starts 168h fetch on arribo:dades-hours');
