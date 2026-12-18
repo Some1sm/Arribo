@@ -172,7 +172,7 @@ function createHarness(opts = {}) {
     };
   `, sandbox);
   fl.loadSharedUtils(sandbox);
-  fl.runFilesInContext([fl.STOP_FEATURES_FILE], sandbox);
+  fl.runFilesInContext(fl.STOP_FEATURES_FILES, sandbox);
   fl.loadMainApp(sandbox);
   vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 

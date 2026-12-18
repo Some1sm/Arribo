@@ -356,7 +356,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   const planHtml = read('public/plan.html');
   const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/plan.css');
   const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
-  const stopFeaturesJs = read(fl.STOP_FEATURES_FILE);
+  const stopFeaturesJs = fl.readConcat(fl.STOP_FEATURES_FILES);
   const planJs = fl.readConcat(fl.PLANNER_CORE_FILES).replace(/\r\n/g, '\n');
 
   assert.doesNotMatch(indexHtml, /id="alarm-alert-backdrop"[^>]*style="/, '#alarm-alert-backdrop has no inline style');

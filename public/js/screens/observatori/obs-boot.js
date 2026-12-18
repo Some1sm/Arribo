@@ -411,6 +411,7 @@
 
   // Instantiate standalone Observatori application on DOM load
   window.addEventListener('DOMContentLoaded', () => {
+    window.TransitUtils?.syncStickyHeaderOffset?.({ selectors: ['.observatori-toolbar'] });
     window.observatoriApp = new globalThis.ObservatoriApp();
     // Provenance only; never blocks or fails the page.
     window.TransitUtils?.showSeasonPill?.();

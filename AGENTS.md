@@ -116,7 +116,9 @@ backend was removed on 2026-11-13 after the port was verified against it).
   via `@import`-only entrypoints [base.css](public/css/base.css),
   [dades.css](public/css/dades.css), and [plan.css](public/css/plan.css).
 - [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
-  [stopFeatures.js](public/js/features/stops/stopFeatures.js) extracts favorite/nearby
+  [stopFavorites.js](public/js/features/stops/stopFavorites.js),
+  [zonePicker.js](public/js/features/stops/zonePicker.js), and
+  [nearbyStops.js](public/js/features/stops/nearbyStops.js) extract favorite/nearby
   behavior behind existing app delegates.
 - [dades.html](public/dades.html) and [obs-core.js](public/js/screens/observatori/obs-core.js)
   (with `public/js/screens/observatori/*.js`) own standalone historical delay analysis,

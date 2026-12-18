@@ -28,7 +28,7 @@ const DYNAMIC_STYLE_ALLOWLIST = {
   'public/js/features/map/map-vehicles.js': 12,
   'public/js/features/map/network-core.js': 1,
   'public/js/features/map/network-vehicles.js': 1,
-  'public/js/features/stops/stopFeatures.js': 2,
+  'public/js/features/stops/nearbyStops.js': 2,
   'public/js/screens/main/landing-favorites.js': 1,
   'public/js/screens/main/landing-search.js': 3,
   'public/js/screens/main/planner-modal.js': 1,

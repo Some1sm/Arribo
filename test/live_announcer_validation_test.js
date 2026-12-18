@@ -445,7 +445,7 @@ async function testZonePreview() {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  fl.runFilesInContext([fl.STOP_FEATURES_FILE], sandbox);
+  fl.runFilesInContext(fl.STOP_FEATURES_FILES, sandbox);
 
   const ctx = { _zonePickerState: { lat: 41.54, lon: 2.44, radius: 500 } };
   await sandbox.TransitStopFeatures.refreshZonePreview.call(ctx);

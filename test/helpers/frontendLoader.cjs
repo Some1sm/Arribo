@@ -20,6 +20,8 @@ const SHARED_UTILS_FILES = [
   'public/js/shared/theme.js',
   'public/js/shared/clipboard.js',
   'public/js/shared/a11y.js',
+  'public/js/shared/modalFocus.js',
+  'public/js/features/map/popupA11y.js',
   'public/js/shared/combobox.js',
   'public/js/shared/utils.js'
 ];
@@ -95,9 +97,20 @@ const I18N_ENGINE_FILE = 'public/js/i18n/i18n.js';
 const I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
 const I18N_NAMESPACE_FILE = (ns, lang) => `public/js/i18n/${ns}/${lang}.js`;
 const I18N_LOCALE_FILES = (lang, namespaces = I18N_NAMESPACES) => namespaces.map((ns) => I18N_NAMESPACE_FILE(ns, lang));
-const STOP_FEATURES_FILE = 'public/js/features/stops/stopFeatures.js';
+const MODAL_FOCUS_FILE = 'public/js/shared/modalFocus.js';
+const POPUP_A11Y_FILE = 'public/js/features/map/popupA11y.js';
+const STOP_FEATURES_FILES = [
+  'public/js/features/stops/stopFavorites.js',
+  'public/js/features/stops/zonePicker.js',
+  'public/js/features/stops/nearbyStops.js'
+];
 const JOURNEYS_FILE = 'public/js/features/journeys/journeys.js';
 const JOURNEY_CONTROLS_FILE = 'public/js/features/journeys/journeyControls.js';
+const OPERATORS_FILES = [
+  'public/js/screens/observatori/operators-charts.js',
+  'public/js/screens/observatori/operators-scope.js',
+  'public/js/screens/observatori/operators.js'
+];
 const OPERATORS_FILE = 'public/js/screens/observatori/operators.js';
 const SOURCES_FILE = 'public/js/screens/sources/sources.js';
 const ABOUT_FILE = 'public/js/screens/about/about.js';
@@ -226,6 +239,14 @@ function loadPlanner(ctx, opts) {
   return loadScreen(PLANNER_CORE_FILES, PLANNER_BOOT_FILE, ctx, opts);
 }
 
+function loadStopFeatures(ctx) {
+  return runFilesInContext(STOP_FEATURES_FILES, ctx);
+}
+
+function loadOperators(ctx) {
+  return runFilesInContext(OPERATORS_FILES, ctx);
+}
+
 function loadMainApp(ctx, opts) {
   return loadScreen(MAIN_APP_CORE_FILES, MAIN_APP_BOOT_FILE, ctx, opts);
 }
@@ -256,9 +277,12 @@ module.exports = {
   I18N_NAMESPACES,
   I18N_NAMESPACE_FILE,
   I18N_LOCALE_FILES,
-  STOP_FEATURES_FILE,
+  MODAL_FOCUS_FILE,
+  POPUP_A11Y_FILE,
+  STOP_FEATURES_FILES,
   JOURNEYS_FILE,
   JOURNEY_CONTROLS_FILE,
+  OPERATORS_FILES,
   OPERATORS_FILE,
   SOURCES_FILE,
   ABOUT_FILE,
@@ -269,5 +293,7 @@ module.exports = {
   loadNetworkMap,
   loadObservatori,
   loadPlanner,
+  loadStopFeatures,
+  loadOperators,
   loadMainApp
 };

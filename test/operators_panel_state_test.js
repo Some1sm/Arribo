@@ -357,7 +357,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     const restoredPill = makeEl('', { dataset: { dadesScope: 'rodalies' } });
     env.scopeDock.querySelector = sel => (sel === '[data-dades-scope="rodalies"]' ? restoredPill : null);
 
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(20);
 
     assert.equal(env.documentObj.body.dataset.dadesScope, 'all', 'unknown ?xarxa falls back to all');
@@ -427,7 +427,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     const env = createOperatorsEnv({ search: '?xarxa=moventis', fetchImpl });
     env.documentObj.body.dataset.dadesScope = 'est';
     env.documentObj.addEventListener('arribo:scope', ev => scopeEvents.push(ev.detail));
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(20);
 
     assert.equal(env.section.hidden, true, 'section hidden when no operators active');
@@ -465,7 +465,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
 
     // Ranking order, MAX_PRIMARY=3 split, collapsed initial state, and toggle click handler
     const env = createOperatorsEnv({ search: '', fetchImpl: makeRankedFetch({ moventisEnabled: true }) });
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(25);
 
     const dockHtml = env.scopeDock.innerHTML;
@@ -522,7 +522,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
 
     // activeInExtra auto-expands scopeExpanded on initial load when URL selects an extra operator
     const envExtra = createOperatorsEnv({ search: '?xarxa=op_lines', fetchImpl: makeRankedFetch({ moventisEnabled: true }) });
-    fl.runFilesInContext([fl.OPERATORS_FILE], envExtra.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, envExtra.sandbox);
     await flushMicrotasks(25);
 
     const extraDockHtml = envExtra.scopeDock.innerHTML;
@@ -553,7 +553,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
       return jsonResponse({ success: true });
     };
     const envSmall = createOperatorsEnv({ search: '', fetchImpl: smallFetch });
-    fl.runFilesInContext([fl.OPERATORS_FILE], envSmall.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, envSmall.sandbox);
     await flushMicrotasks(20);
     assert.equal(envSmall.scopeDock.innerHTML.includes('data-dades-scope-toggle'), false, 'omits toggle when scope items <= MAX_PRIMARY');
     assert.equal(envSmall.scopeDock.innerHTML.includes('dades-scope-extra'), false, 'omits .dades-scope-extra when scope items <= MAX_PRIMARY');
@@ -592,7 +592,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl, i18n: i18nMock });
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(20);
 
     // Initial collapsed markup
@@ -691,7 +691,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
 
     // Deep-link ?xarxa=<overflow_op> renders expanded without inert or tabindex="-1"
     const deepEnv = createOperatorsEnv({ search: '?xarxa=fgc', fetchImpl, i18n: i18nMock });
-    fl.runFilesInContext([fl.OPERATORS_FILE], deepEnv.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, deepEnv.sandbox);
     await flushMicrotasks(20);
     const deepHtml = deepEnv.scopeDock.innerHTML;
     assert.ok(deepHtml.includes('aria-expanded="true"'), 'deep-link to overflow operator expands scope bar');
@@ -803,7 +803,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl });
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(25);
 
     const html = env.body.innerHTML;
@@ -927,7 +927,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl });
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(25);
 
     assert.equal(trendCalls.length, 1, 'initial load fetches 30-day trend for hasHistory operator only');
@@ -997,7 +997,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
         return jsonResponse({ success: true });
       }
     });
-    fl.runFilesInContext([fl.OPERATORS_FILE], errEnv.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, errEnv.sandbox);
     await flushMicrotasks(25);
     const fgcTrendHost = errEnv.documentObj.getElementById('op-trend-fgc');
     assert.ok(fgcTrendHost.innerHTML.includes('ops.loadError'), 'initial trend failure renders ops.loadError fallback');
@@ -1058,7 +1058,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     };
 
     const env = createOperatorsEnv({ search: '', fetchImpl });
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(20);
 
     // Click R1, then immediately click R2 before R1 resolves -> lineSeq race guard test
@@ -1261,7 +1261,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
       });
     }
 
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(25);
 
     assert.equal(bodyWrites, 1, 'initial load writes #operators-body once');
@@ -1385,7 +1385,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
       });
     }
 
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(25);
 
     assert.equal(toLocaleDateCalls, 0, 'fmtDay must never call Date.prototype.toLocaleDateString');
@@ -1510,7 +1510,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     trendHost0.contains = (el) => el === focusedToggleBtn || el === restoredBtn90;
     trendHost0.querySelector = (sel) => (sel === '[data-op-trend-days="90"]' ? restoredBtn90 : null);
 
-    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, env.sandbox);
     await flushMicrotasks(25);
 
     assert.equal(operatorsReqs.length, 1, 'initial load issues 1 /api/analytics/operators request');
@@ -1600,7 +1600,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
         return jsonResponse({ success: true });
       }
     });
-    fl.runFilesInContext([fl.OPERATORS_FILE], errBatchEnv.sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, errBatchEnv.sandbox);
     await flushMicrotasks(25);
     errBatchEnv.body.dispatchEvent({
       type: 'click',

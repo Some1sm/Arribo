@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v230';
+const CACHE_NAME = 'arribo-mataro-cache-v231';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.230';
+const VERSION = '9.4.231';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
@@ -19,6 +19,8 @@ const STATIC_SHELL_ASSETS = [
     'shared/theme',
     'shared/clipboard',
     'shared/a11y',
+    'shared/modalFocus',
+    'features/map/popupA11y',
     'shared/combobox',
     'shared/utils',
     'i18n/common/ca',
@@ -27,7 +29,9 @@ const STATIC_SHELL_ASSETS = [
     'shared/storage',
     'shared/requests',
     'shared/pwa',
-    'features/stops/stopFeatures',
+    'features/stops/stopFavorites',
+    'features/stops/zonePicker',
+    'features/stops/nearbyStops',
     'features/journeys/journeys',
     'features/journeys/journeyControls',
     'features/map/map-helpers',

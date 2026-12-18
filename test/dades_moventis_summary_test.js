@@ -224,7 +224,7 @@ async function flushMicrotasks(n = 10) {
     const { sandbox, windowObj, documentObj } = createDadesEnv({ search: '?h=168', fetchImpl, loadUtils: true });
     // Execute deferred scripts in exact public/dades.html order: utils -> observatori -> operators
     fl.loadObservatori(sandbox, { includeBoot: true });
-    fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, sandbox);
     // Now fire DOMContentLoaded (which triggers public/js/shared/utils.js #footer-sources and public/js/screens/observatori/ init)
     documentObj.dispatchEvent({ type: 'DOMContentLoaded' });
     windowObj.dispatchEvent({ type: 'DOMContentLoaded' });
@@ -263,7 +263,7 @@ async function flushMicrotasks(n = 10) {
 
     // Also verifies public/js/screens/observatori/operators.js runs safely without public/js/shared/utils.js or public/js/screens/observatori/obs-core.js
     const { sandbox, documentObj } = createDadesEnv({ search: '?h=24', fetchImpl, loadUtils: false });
-    fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
+    fl.runFilesInContext(fl.OPERATORS_FILES, sandbox);
     await flushMicrotasks(5);
 
     assert.equal(pendingOps.length, 1, 'initial operators load in flight');

@@ -387,7 +387,7 @@ async function testScreenDelegations() {
       setInterval() { return 0; },
       clearInterval() {}
     });
-    fl.runFilesInContext([fl.STOP_FEATURES_FILE], env.sandbox);
+    fl.runFilesInContext(fl.STOP_FEATURES_FILES, env.sandbox);
     fl.loadMainApp(env.sandbox);
     vm.runInContext('this.__TransitApp = TransitApp;', env.sandbox);
 

@@ -624,15 +624,19 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.equal(desktopEnv.props.get('--header-height'), '133px', 'ResizeObserver updates --header-height to 133px');
   assert.equal(desktopEnv.props.get('--sticky-offset-top'), '149px', 'ResizeObserver updates --sticky-offset-top to 149px');
 
-  // Observatory page with stacked sticky .observatori-toolbar
+  // Observatory page with stacked sticky .observatori-toolbar (registered via selectors option)
   const dadesEnv = makeMockEnv({ withResizeObserver: true, headerHeight: 56, toolbarHeight: 52, toolbarPosition: 'sticky' });
+  assert.equal(dadesEnv.roInstances[0].observed.length, 1, 'default syncStickyHeaderOffset only observes .app-header');
+  dadesEnv.sandbox.TransitUtils.syncStickyHeaderOffset({ selectors: ['.observatori-toolbar'] });
+  const dadesRo = dadesEnv.roInstances[dadesEnv.roInstances.length - 1];
+  assert.equal(dadesEnv.roInstances[0].disconnected, true, 'replacing default handle disconnects previous observer');
   assert.equal(dadesEnv.props.get('--header-height'), '56px', 'dades --header-height remains 56px (header only)');
   assert.equal(dadesEnv.props.get('--sticky-offset-top'), '124px', 'dades --sticky-offset-top includes header + sticky toolbar + 16px buffer');
-  assert.equal(dadesEnv.roInstances[0].observed.length, 2, 'ResizeObserver observes both .app-header and .observatori-toolbar');
+  assert.equal(dadesRo.observed.length, 2, 'ResizeObserver observes both .app-header and .observatori-toolbar');
 
   // Non-sticky toolbar is excluded from offset
   dadesEnv.setToolbarPosition('static');
-  dadesEnv.roInstances[0].trigger();
+  dadesRo.trigger();
   assert.equal(dadesEnv.props.get('--sticky-offset-top'), '72px', 'static .observatori-toolbar is excluded from --sticky-offset-top');
 
   // Legacy fallback without ResizeObserver uses window resize listener and disconnects cleanly
@@ -1866,6 +1870,7 @@ function makeMiniClassList(initial = []) {
   a11ySandbox.globalThis = a11yWin;
   a11yWin.document = a11yDoc;
   vm.runInNewContext(read('public/js/shared/a11y.js'), a11ySandbox, { filename: 'public/js/shared/a11y.js' });
+  vm.runInNewContext(read('public/js/features/map/popupA11y.js'), a11ySandbox, { filename: 'public/js/features/map/popupA11y.js' });
 
   const { syncDisclosureButton, disclosureAttrs, refreshMarkerPopup, clearMarkerPopupState } = a11yWin.__ArriboShared;
   assert.equal(typeof syncDisclosureButton, 'function', 'syncDisclosureButton exported on window.__ArriboShared');
@@ -2304,6 +2309,7 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   sandbox.globalThis = win;
 
   vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
+  vm.runInNewContext(read('public/js/features/map/popupA11y.js'), sandbox, { filename: 'public/js/features/map/popupA11y.js' });
   vm.runInNewContext(read('public/js/features/map/map-helpers.js'), sandbox, { filename: 'public/js/features/map/map-helpers.js' });
   vm.runInNewContext(read('public/js/features/map/map-core.js'), sandbox, { filename: 'public/js/features/map/map-core.js' });
   vm.runInNewContext(read('public/js/features/map/map-vehicles.js'), sandbox, { filename: 'public/js/features/map/map-vehicles.js' });
@@ -2412,6 +2418,27 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   assert.equal(entry.marker.getPopupDom().noticeEl.classList.contains('is-open'), false, 'reopened popup starts collapsed after popupclose');
 
   ok('[data-toggle-ghost-notice] binds aria-controls and preserves open state & focus across live, network, and language refreshes');
+}
+
+// 14. Pruned script loads: plan.html omits stop features; fonts.html and sobre.html omit modalFocus.js & popupA11y.js
+{
+  const planHtml = read('public/plan.html');
+  const dadesHtml = read('public/dades.html');
+  const fontsHtml = read('public/fonts.html');
+  const sobreHtml = read('public/sobre.html');
+
+  assert.doesNotMatch(planHtml, /\/js\/features\/stops\//, 'plan.html contains zero stop feature script tags');
+  assert.match(planHtml, /\/js\/shared\/modalFocus\.js/, 'plan.html loads modalFocus.js');
+  assert.match(planHtml, /\/js\/features\/map\/popupA11y\.js/, 'plan.html loads popupA11y.js');
+
+  assert.match(dadesHtml, /\/js\/shared\/modalFocus\.js/, 'dades.html loads modalFocus.js');
+  assert.doesNotMatch(dadesHtml, /\/js\/features\/map\/popupA11y\.js/, 'dades.html does not load popupA11y.js');
+
+  for (const [name, html] of [['fonts.html', fontsHtml], ['sobre.html', sobreHtml]]) {
+    assert.doesNotMatch(html, /\/js\/shared\/modalFocus\.js/, `${name} does not load modalFocus.js`);
+    assert.doesNotMatch(html, /\/js\/features\/map\/popupA11y\.js/, `${name} does not load popupA11y.js`);
+  }
+  ok('pruned script loads verified across index.html, plan.html, dades.html, fonts.html, and sobre.html');
 }
 
 stopModalCheckPromise.then(() => {
