@@ -83,7 +83,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		if len(scanQueries) != 1 {
 			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
 		}
-		explainScan(t, h, scanQueries[0], float64(nowMs())-168*3600*1000)
+		now := float64(nowMs())
+		explainScan(t, h, scanQueries[0], now-168*3600*1000, now)
 	})
 
 	t.Run("journalismReport_delay_logs_fallback", func(t *testing.T) {
@@ -111,7 +112,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		if len(scanQueries) != 1 {
 			t.Fatalf("expected 1 delay_logs scan query, got %d", len(scanQueries))
 		}
-		explainScan(t, h, scanQueries[0], float64(nowMs())-48*3600*1000)
+		now := float64(nowMs())
+		explainScan(t, h, scanQueries[0], now-48*3600*1000, now)
 	})
 
 	t.Run("monthlyReport_stop_visits", func(t *testing.T) {
@@ -387,7 +389,7 @@ func BenchmarkObservatoryStreaming100k(b *testing.B) {
 			return err
 		}
 		defer rdr.close()
-		_, err = rdr.scanJournalismReport(cutoff7d, true, "")
+		_, err = rdr.scanJournalismReport(cutoff7d, float64(nowMs()), true, "")
 		return err
 	}
 

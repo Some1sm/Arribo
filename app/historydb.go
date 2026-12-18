@@ -1592,6 +1592,7 @@ type dbReader struct {
 	relinkIdx      *anomalyIndex
 	relinkIdxValid bool
 	usedTemp       bool
+	inDeferredTx   bool
 }
 
 func (h *HistoryDB) readPool() (*sql.DB, error) {
@@ -1798,15 +1799,21 @@ func (r *dbReader) clearExcludedGen(tempTableName string) {
 	}
 }
 
-// withDeferredTx wraps temp-table batches on a mode=ro connection using a
-// deferred BEGIN (never BEGIN IMMEDIATE, which would request a write lock on
-// the read-only main database).
+// withDeferredTx wraps temp-table batches and multi-statement reads on a
+// mode=ro connection using a deferred BEGIN (never BEGIN IMMEDIATE, which
+// would request a write lock on the read-only main database). Calls are
+// re-entrant so nested helpers join an active outer WAL read snapshot.
 func (r *dbReader) withDeferredTx(fn func() error) error {
+	if r.inDeferredTx {
+		return fn()
+	}
 	if err := r.exec("BEGIN"); err != nil {
 		return err
 	}
+	r.inDeferredTx = true
 	needRollback := true
 	defer func() {
+		r.inDeferredTx = false
 		if needRollback {
 			_ = r.exec("ROLLBACK")
 		}
