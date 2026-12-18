@@ -30,7 +30,7 @@
     'about.howPrivDesc': "Les teves parades preferides, idioma, tema i filtres es desen només al teu dispositiu. No recollim dades personals ni ubicacions. Pots consultar totes les fonts oficials a la pàgina de Fonts de dades.",
     'sources.pageTitle': "Fonts de dades i atribucions | Arribo!",
     'sources.heroTitle': "Fonts de dades i atribucions",
-    'sources.heroIntro': "Operadors de transport públic, feeds en temps real, horaris GTFS, mapes i tarifes integrats a Arribo!.",
+    'sources.heroIntro': "Operadors de transport públic, feeds en temps real, horaris GTFS, mapes i tarifes integrats a Arribo!",
     'sources.operatorsHeading': "Operadors de transport",
     'sources.infraHeading': "Mapes, rutes a peu i tarifes",
     'sources.mapsTitle': "Mapes base",

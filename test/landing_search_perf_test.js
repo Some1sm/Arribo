@@ -564,7 +564,7 @@ async function run() {
         'landing.favLoading': 'Loading...',
         'fav.scheduled': 'Scheduled',
         'common.destination': 'Destination',
-        'stopFeat.favCount': 'Favorites ({n})'
+        'stopFeat.favCount': 'Favourites ({n})'
       }
     };
     const mockI18n = {

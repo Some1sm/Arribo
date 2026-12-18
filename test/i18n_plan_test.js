@@ -661,6 +661,28 @@ async function run() {
     assert.equal(BY_NAMESPACE.dades.ca['dades.incRawMany'], 'mostres en brut');
     assert.equal(BY_NAMESPACE.dades.es['dades.incRawOne'], 'muestra en bruto');
     assert.equal(BY_NAMESPACE.dades.es['dades.incRawMany'], 'muestras en bruto');
+
+  // 5c. Copy-style guards across all loaded catalogs
+  {
+    const styleViolations = [];
+    for (const lang of ['ca', 'es', 'en']) {
+      for (const [key, rawVal] of Object.entries(STRINGS[lang])) {
+        const val = String(rawVal);
+        if (val.includes('Arribo!.')) {
+          styleViolations.push(`${lang}.${key} contains double punctuation "Arribo!."`);
+        }
+        if (lang === 'ca' && /Estimaci[oó]\s+per\s+estima/i.test(val)) {
+          styleViolations.push(`${lang}.${key} contains pleonasm "Estimació per estima"`);
+        }
+        if (lang === 'es' && /Estimaci[oó]n\s+por\s+estima/i.test(val)) {
+          styleViolations.push(`${lang}.${key} contains pleonasm "Estimación por estima"`);
+        }
+        if (lang === 'en' && /\bfavorites?\b/i.test(val)) {
+          styleViolations.push(`${lang}.${key} uses US spelling "favorite(s)" instead of UK "favourite(s)"`);
+        }
+      }
+    }
+    assert.deepEqual(styleViolations, [], `i18n copy-style violations:\n${styleViolations.join('\n')}`);
   }
 
   // 6. Asset version sync: sw.js VERSION and CACHE_NAME stay aligned with every ?v= in all five pages

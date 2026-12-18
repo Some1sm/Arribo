@@ -852,7 +852,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     assert.equal(eyebrow.hasAttribute('data-i18n'), false, 'wordHeader removes data-i18n from eyebrow');
     assert.ok(eyebrow.textContent.includes('Mataró Bus · Rodalies · Sagalés · Girona · Moventis'), `wordHeader lists all active networks + Moventis, got: ${eyebrow.textContent}`);
     assert.equal(intro.hasAttribute('data-i18n'), false, 'wordHeader removes data-i18n from intro');
-    assert.ok(intro.textContent.includes('buses=Mataró Bus') && intro.textContent.includes('trains=Rodalies, Sagalés i Girona'), `wordHeader formats bus/train intro, got: ${intro.textContent}`);
+    assert.equal(intro.textContent, 'ops.headerIntro', `wordHeader sets ops.headerIntro without unused vars, got: ${intro.textContent}`);
     assert.equal(env.documentObj.title, 'dades.pageTitleMulti', 'wordHeader sets multi-network page title');
 
     // Ungrouped layout when scoped to a single measured operator

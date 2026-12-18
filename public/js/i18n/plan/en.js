@@ -153,7 +153,7 @@
     'plan.guideDestTitle': "Arrive at destination",
     'plan.guideDestDesc': "Walk {dist} (~{min} min) from {from} to {to}.",
     'plan.guideDestDescApprox': "Approximate walk of {dist} (~{min} min) from {from} to {to}.",
-    'plan.guideDestDetails': "You have completed your trip with Arribo!.",
+    'plan.guideDestDetails': "You have completed your trip with Arribo!",
     'plan.guideStepCounter': "Step {cur} of {total}",
     'plan.guideFinish': "Finish trip 🎉",
     'plan.guideNext': "Next step ➔",

@@ -334,7 +334,7 @@
       const legs = itinerary.legs;
       const firstLeg = legs[0];
       const lastLeg = legs[legs.length - 1];
-      const liveLabel = escHtml(mapT('map.itin.live', null, '🟢 En viu'));
+      const liveLabel = escHtml(mapT('map.itin.live', null, '🟢 En directe'));
       const schedLabel = escHtml(mapT('map.itin.timetable', null, '📅 Horari'));
 
       if (firstLeg && firstLeg.fromStop) {
