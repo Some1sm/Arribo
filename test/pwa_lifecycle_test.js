@@ -61,7 +61,7 @@ const FORBIDDEN_PRECACHE = [
   `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
   `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
+  ...fl.OPERATORS_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
   `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/js/i18n/dades/ca.js?v=${swVer}`,

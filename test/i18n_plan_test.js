@@ -465,7 +465,7 @@ async function run() {
     .filter(rel => !/^public\/js\/i18n\//.test(rel));
   for (const requiredScript of [
     ...fl.OBSERVATORI_CORE_FILES,
-    fl.OPERATORS_FILE,
+    ...fl.OPERATORS_FILES,
     fl.SOURCES_FILE,
     fl.JOURNEYS_FILE,
     fl.STORAGE_FILE,
@@ -1122,7 +1122,7 @@ async function run() {
       }
     }
     vm.runInContext(fl.read(fl.I18N_ENGINE_FILE), sandbox, { filename: fl.I18N_ENGINE_FILE });
-    vm.runInContext(fl.read(fl.OPERATORS_FILE), sandbox, { filename: fl.OPERATORS_FILE });
+    fl.loadOperators(sandbox);
     await new Promise(r => setImmediate(r));
     return {
       sandbox,
@@ -1359,7 +1359,7 @@ async function run() {
       '/sobre.html',
       ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
       `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
+      ...fl.OPERATORS_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
       ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
       `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,

@@ -48,8 +48,10 @@ const OBSERVATORI_CORE_FILES = [
   'public/js/screens/observatori/obs-heatmap.js',
   'public/js/screens/observatori/obs-termometre.js',
   'public/js/screens/observatori/obs-incidents.js',
+  'public/js/screens/observatori/obs-incidents-render.js',
   'public/js/screens/observatori/obs-incidents-export.js',
   'public/js/screens/observatori/obs-drilldown.js',
+  'public/js/screens/observatori/obs-drilldown-matching.js',
   'public/js/screens/observatori/obs-monthly.js'
 ];
 
@@ -99,6 +101,10 @@ const STOP_FEATURES_FILE = 'public/js/features/stops/stopFeatures.js';
 const JOURNEYS_FILE = 'public/js/features/journeys/journeys.js';
 const JOURNEY_CONTROLS_FILE = 'public/js/features/journeys/journeyControls.js';
 const OPERATORS_FILE = 'public/js/screens/observatori/operators.js';
+const OPERATORS_FILES = [
+  'public/js/screens/observatori/operators-render.js',
+  OPERATORS_FILE
+];
 const SOURCES_FILE = 'public/js/screens/sources/sources.js';
 const ABOUT_FILE = 'public/js/screens/about/about.js';
 
@@ -222,6 +228,10 @@ function loadObservatori(ctx, opts) {
   return loadScreen(OBSERVATORI_CORE_FILES, OBSERVATORI_BOOT_FILE, ctx, opts);
 }
 
+function loadOperators(ctx) {
+  return runFilesInContext(OPERATORS_FILES, ctx);
+}
+
 function loadPlanner(ctx, opts) {
   return loadScreen(PLANNER_CORE_FILES, PLANNER_BOOT_FILE, ctx, opts);
 }
@@ -260,6 +270,7 @@ module.exports = {
   JOURNEYS_FILE,
   JOURNEY_CONTROLS_FILE,
   OPERATORS_FILE,
+  OPERATORS_FILES,
   SOURCES_FILE,
   ABOUT_FILE,
   readConcat,
@@ -268,6 +279,7 @@ module.exports = {
   loadMap,
   loadNetworkMap,
   loadObservatori,
+  loadOperators,
   loadPlanner,
   loadMainApp
 };
