@@ -624,17 +624,17 @@ function loadSandbox(initialNow = 1_765_000_000_000) {
 
   const exports = vm.runInContext(`({
     NetworkMap,
-    NETWORK_LEGEND_MAX,
-    CARRIED_ENTRY_TTL_MS,
-    pathCrossesBounds,
-    formatAge,
-    buildTrainPopupHtml,
-    buildMoventisPopupHtml,
-    isGhostBus,
-    isStreamBlindBus,
-    carriedEntryAgeMs,
-    isCarriedEntryValid,
-    normalizeCoords
+    NETWORK_LEGEND_MAX: window.NetworkMapHelpers.NETWORK_LEGEND_MAX,
+    CARRIED_ENTRY_TTL_MS: window.NetworkMapHelpers.CARRIED_ENTRY_TTL_MS,
+    pathCrossesBounds: window.NetworkMapHelpers.pathCrossesBounds,
+    formatAge: window.NetworkMapHelpers.formatAge,
+    buildTrainPopupHtml: window.NetworkMapHelpers.buildTrainPopupHtml,
+    buildMoventisPopupHtml: window.NetworkMapHelpers.buildMoventisPopupHtml,
+    isGhostBus: window.NetworkMapHelpers.isGhostBus,
+    isStreamBlindBus: window.NetworkMapHelpers.isStreamBlindBus,
+    carriedEntryAgeMs: window.NetworkMapHelpers.carriedEntryAgeMs,
+    isCarriedEntryValid: window.NetworkMapHelpers.isCarriedEntryValid,
+    normalizeCoords: window.NetworkMapHelpers.normalizeCoords
   })`, ctx);
 
   return {

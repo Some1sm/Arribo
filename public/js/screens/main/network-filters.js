@@ -1,4 +1,4 @@
-/* global TransitApp, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS */
+/* global TransitApp */
 (() => {
   'use strict';
 
@@ -299,7 +299,7 @@
       const menu = document.getElementById('network-map-filter-menu');
       if (menu && menu.hidden) return;
       this.renderNetworkMapFilterBody();
-    }, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS);
+    }, window.TransitApp.NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS);
   },
 
   updateNetworkMapFilterHeader(stateArg, btnArg, countArg, resetArg) {

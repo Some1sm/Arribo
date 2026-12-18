@@ -1,129 +1,126 @@
-/* exported CANONICAL_BUS_ICON_SVG, NETWORK_MAP_FILTER_COLLATOR, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS */
-
-const CANONICAL_BUS_ICON_SVG = '<svg class="canonical-bus-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
-
-const NETWORK_MAP_FILTER_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
-  ? new Intl.Collator(undefined, { numeric: true })
-  : null;
-
-const NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS = 120;
-
-class TransitApp {
-constructor() {
-    this.activeLineId = null;
-    this.activeDirection = '1';
-
-    this.availableLines = [];
-    this.activeLineData = null;
-    
-    try { this.targetStopsByLine = JSON.parse(localStorage.getItem('bad_amb_target_stops') || '{}') || {}; } catch { this.targetStopsByLine = {}; }
-    this.favoriteStops = this.loadFavoriteStops();
-    this.favoriteLines = this.loadFavoriteLines();
-    this.currentNearbyStops = [];
-    this.activeNearbyZone = null;
-
-    this.lineCache = new Map(); // LRU bounded to max 8 active routes
-    this.stopDeparturesCache = new Map(); // Client-side SWR stop departures cache
-    this.targetEtaCache = new Map(); // Client-side SWR target stop ETA cache
-    this.TARGET_ETA_TTL_MS = 60000; // 60s target ETA cache TTL
-    this.activeRequestSeq = 0; // Monotonic request sequence ID to prevent race conditions
-    this._lineDetailsReq = null; // TransitRequest for /api/line/:id
-    this._targetEtaReq = null; // TransitRequest for /api/line/:id/target-eta
-    this._railStationReq = null; // TransitRequest for rail/catalog station departures
-    this._railStationSeq = 0; // Sequence ID for rail/catalog station departures
-    this._inFlightRefreshKey = null; // Active (line|dir|stop) key for background poll dedup
-    this._inspectStopReq = null; // TransitRequest for stop modal departures
-    this._inspectStopSeq = 0; // Sequence ID for stop modal departures
-    this._activeInspectStopId = null; // Exact stop ID currently shown in stop modal
-    this._hubConnReq = null; // TransitRequest for stop modal hub connections
-    this._hubConnSeq = 0; // Sequence ID for stop modal hub connections
-    this._scheduleReq = null; // TransitRequest for /api/line/:id/schedule
-    this._scheduleSeq = 0; // Sequence ID for schedule fetches
-    this._plannerRouteReq = null; // TransitRequest for planner modal /api/mataro/plan
-    this._plannerRouteSeq = 0; // Sequence ID for planner modal route search
-    this._plannerCancelFns = []; // Cancel callbacks for planner autocomplete inputs
-    this._favArrivalReqs = new Map(); // Per-stop TransitRequest map for landing favorites
-    this._favArrivalSeqs = new Map(); // Per-stop sequence map for landing favorites
-    this._favArrivalBatchReqs = new Map(); // Active chunked TransitRequest map for landing favorites
-    this._favArrivalBatchSeq = 0; // Sequence ID for batched landing favorite fetches
-    this._landingSearchSeq = 0; // Sequence ID for landing search debounce
-    this._globalSearchSeq = 0; // Sequence ID for global search debounce
-    this._landingSearchAbort = null; // Active AbortController for landing hero stop search
-    this._globalSearchAbort = null; // Active AbortController for global stop search
-    this.allStops = [];
-    this.activeBuses = [];
-    this.selectedVehicleId = null;
-
-    this.landingFilter = 'all';
-    this.landingSearch = '';
-    this.LANDING_SEARCH_CAP = 60; // max cards rendered per group during active search
-    this.expandedGroups = new Set(); // Group IDs expanded by user on landing page
-    this.linePickerExpandedGroups = new Set(); // Group IDs expanded by user in line picker modal
-    this._lineSearchIndex = new WeakMap(); // Pre-folded search keys per catalog line
-
-    this.pollInterval = 20;
-    // REST refresh cadence while the SSE fleet stream is healthy. Vehicle
-    // positions keep streaming at full rate, so this only governs how often the
-    // departure board and line details are re-fetched -- and it is the one knob
-    // that decides how stale a rider's board can look. Each refresh costs two
-    // /api calls per open tab against a 120 req/min per-IP limiter, so this is
-    // deliberately a named value rather than a literal repeated inline.
-    this.sseRestRefreshSec = 30;
-    this.secondsRemaining = this.pollInterval;
-    this.pollTimer = null;
-    this.searchDebounceTimer = null;
-    this.landingSearchDebounceTimer = null;
-    this.landingCatalogDebounceTimer = null;
-    this.linePickerDebounceTimer = null;
-    this.landingFavRefreshSec = 60;
-    this._landingFavRefreshElapsed = 0;
-    
-    try { this.soundEnabled = localStorage.getItem('c10_sound') === 'true'; } catch { this.soundEnabled = false; }
-    this.audioContext = null;
-    this.lastAlertedTrip = null;
-
-    // Inactive Tab Deep Sleep (Page Visibility API)
-    this.isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
-    this.animFrameId = null;
-
-    // All-lines network map (landing screen). Built lazily the first time the
-    // section scrolls into view so landing-page startup cost is unchanged, and
-    // paused whenever the single-line view takes over.
-    this.networkMap = null;
-    this.networkMapObserver = null;
-    this.networkMapInView = false;
-    this.networkMapTimer = null;
-    this.networkMapSeq = 0;
-    this.networkRefreshSec = 30;
-
-    // Train stations (Rodalies, FGC) appear in the stop search results: the
-    // server returns them (railstations.go). false hides them again.
-    this.showTrainsInUI = true;
-
-    // Feature States: Traffic Congestion, Proximity Alarm & Journey Planner
-    this.isTrafficVisible = false;
-    this.activeProximityAlarm = null;
-    this.alarmWatchId = null;
-    this._plannerOriginCoords = null;
-    this._plannerDestCoords = null;
-    this.stopsViewMode = 'schematic';
-    this.pendingFocusBusId = null;
-    this.pendingFocusStopId = null;
-    this.pendingSearchQuery = null;
-
-    // Theme Management (Light / Dark Mode)
-    this.currentTheme = this.getInitialTheme();
-    this.initTheme();
-
-    this.mapController = null;
-    this.registerServiceWorker();
-    this.init();
-  }
-}
-
-/* global TransitApp */
 (() => {
   'use strict';
+  const CANONICAL_BUS_ICON_SVG = '<svg class="canonical-bus-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
+
+  const NETWORK_MAP_FILTER_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator(undefined, { numeric: true })
+    : null;
+
+  const NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS = 120;
+
+  class TransitApp {
+  constructor() {
+      this.activeLineId = null;
+      this.activeDirection = '1';
+
+      this.availableLines = [];
+      this.activeLineData = null;
+      
+      try { this.targetStopsByLine = JSON.parse(localStorage.getItem('bad_amb_target_stops') || '{}') || {}; } catch { this.targetStopsByLine = {}; }
+      this.favoriteStops = this.loadFavoriteStops();
+      this.favoriteLines = this.loadFavoriteLines();
+      this.currentNearbyStops = [];
+      this.activeNearbyZone = null;
+
+      this.lineCache = new Map(); // LRU bounded to max 8 active routes
+      this.stopDeparturesCache = new Map(); // Client-side SWR stop departures cache
+      this.targetEtaCache = new Map(); // Client-side SWR target stop ETA cache
+      this.TARGET_ETA_TTL_MS = 60000; // 60s target ETA cache TTL
+      this.activeRequestSeq = 0; // Monotonic request sequence ID to prevent race conditions
+      this._lineDetailsReq = null; // TransitRequest for /api/line/:id
+      this._targetEtaReq = null; // TransitRequest for /api/line/:id/target-eta
+      this._railStationReq = null; // TransitRequest for rail/catalog station departures
+      this._railStationSeq = 0; // Sequence ID for rail/catalog station departures
+      this._inFlightRefreshKey = null; // Active (line|dir|stop) key for background poll dedup
+      this._inspectStopReq = null; // TransitRequest for stop modal departures
+      this._inspectStopSeq = 0; // Sequence ID for stop modal departures
+      this._activeInspectStopId = null; // Exact stop ID currently shown in stop modal
+      this._hubConnReq = null; // TransitRequest for stop modal hub connections
+      this._hubConnSeq = 0; // Sequence ID for stop modal hub connections
+      this._scheduleReq = null; // TransitRequest for /api/line/:id/schedule
+      this._scheduleSeq = 0; // Sequence ID for schedule fetches
+      this._plannerRouteReq = null; // TransitRequest for planner modal /api/mataro/plan
+      this._plannerRouteSeq = 0; // Sequence ID for planner modal route search
+      this._plannerCancelFns = []; // Cancel callbacks for planner autocomplete inputs
+      this._favArrivalReqs = new Map(); // Per-stop TransitRequest map for landing favorites
+      this._favArrivalSeqs = new Map(); // Per-stop sequence map for landing favorites
+      this._favArrivalBatchReqs = new Map(); // Active chunked TransitRequest map for landing favorites
+      this._favArrivalBatchSeq = 0; // Sequence ID for batched landing favorite fetches
+      this._landingSearchSeq = 0; // Sequence ID for landing search debounce
+      this._globalSearchSeq = 0; // Sequence ID for global search debounce
+      this._landingSearchAbort = null; // Active AbortController for landing hero stop search
+      this._globalSearchAbort = null; // Active AbortController for global stop search
+      this.allStops = [];
+      this.activeBuses = [];
+      this.selectedVehicleId = null;
+
+      this.landingFilter = 'all';
+      this.landingSearch = '';
+      this.LANDING_SEARCH_CAP = 60; // max cards rendered per group during active search
+      this.expandedGroups = new Set(); // Group IDs expanded by user on landing page
+      this.linePickerExpandedGroups = new Set(); // Group IDs expanded by user in line picker modal
+      this._lineSearchIndex = new WeakMap(); // Pre-folded search keys per catalog line
+
+      this.pollInterval = 20;
+      // REST refresh cadence while the SSE fleet stream is healthy. Vehicle
+      // positions keep streaming at full rate, so this only governs how often the
+      // departure board and line details are re-fetched -- and it is the one knob
+      // that decides how stale a rider's board can look. Each refresh costs two
+      // /api calls per open tab against a 120 req/min per-IP limiter, so this is
+      // deliberately a named value rather than a literal repeated inline.
+      this.sseRestRefreshSec = 30;
+      this.secondsRemaining = this.pollInterval;
+      this.pollTimer = null;
+      this.searchDebounceTimer = null;
+      this.landingSearchDebounceTimer = null;
+      this.landingCatalogDebounceTimer = null;
+      this.linePickerDebounceTimer = null;
+      this.landingFavRefreshSec = 60;
+      this._landingFavRefreshElapsed = 0;
+      
+      try { this.soundEnabled = localStorage.getItem('c10_sound') === 'true'; } catch { this.soundEnabled = false; }
+      this.audioContext = null;
+      this.lastAlertedTrip = null;
+
+      // Inactive Tab Deep Sleep (Page Visibility API)
+      this.isTabVisible = typeof document !== 'undefined' ? !document.hidden : true;
+      this.animFrameId = null;
+
+      // All-lines network map (landing screen). Built lazily the first time the
+      // section scrolls into view so landing-page startup cost is unchanged, and
+      // paused whenever the single-line view takes over.
+      this.networkMap = null;
+      this.networkMapObserver = null;
+      this.networkMapInView = false;
+      this.networkMapTimer = null;
+      this.networkMapSeq = 0;
+      this.networkRefreshSec = 30;
+
+      // Train stations (Rodalies, FGC) appear in the stop search results: the
+      // server returns them (railstations.go). false hides them again.
+      this.showTrainsInUI = true;
+
+      // Feature States: Traffic Congestion, Proximity Alarm & Journey Planner
+      this.isTrafficVisible = false;
+      this.activeProximityAlarm = null;
+      this.alarmWatchId = null;
+      this._plannerOriginCoords = null;
+      this._plannerDestCoords = null;
+      this.stopsViewMode = 'schematic';
+      this.pendingFocusBusId = null;
+      this.pendingFocusStopId = null;
+      this.pendingSearchQuery = null;
+
+      // Theme Management (Light / Dark Mode)
+      this.currentTheme = this.getInitialTheme();
+      this.initTheme();
+
+      this.mapController = null;
+      this.registerServiceWorker();
+      this.init();
+    }
+  }
+
   Object.assign(TransitApp.prototype, {
   registerServiceWorker() {
     window.TransitPwa?.init();
@@ -926,6 +923,9 @@ constructor() {
     return '#ffffff';
   }
   });
+  TransitApp.CANONICAL_BUS_ICON_SVG = CANONICAL_BUS_ICON_SVG;
+  TransitApp.NETWORK_MAP_FILTER_COLLATOR = NETWORK_MAP_FILTER_COLLATOR;
+  TransitApp.NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS = NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS;
+  globalThis.TransitApp = TransitApp;
+  if (typeof window !== 'undefined') window.TransitApp = TransitApp;
 })();
-
-if (typeof window !== 'undefined') window.TransitApp = TransitApp;

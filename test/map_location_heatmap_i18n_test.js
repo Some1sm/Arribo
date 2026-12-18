@@ -267,7 +267,10 @@ function loadMapHarness(opts = {}) {
   const ctx = vm.createContext(sandbox);
   fl.loadSharedUtils(ctx);
   fl.loadMap(ctx);
-  const { TransitMap, snapStopToPolyline } = vm.runInContext('({ TransitMap, snapStopToPolyline })', ctx);
+  const { TransitMap, snapStopToPolyline } = vm.runInContext(
+    '({ TransitMap, snapStopToPolyline: window.TransitMapHelpers.snapStopToPolyline })',
+    ctx
+  );
 
   return {
     TransitMap,

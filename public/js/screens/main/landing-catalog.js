@@ -1,4 +1,4 @@
-/* global TransitApp, NETWORK_MAP_FILTER_COLLATOR */
+/* global TransitApp */
 (() => {
   'use strict';
 
@@ -150,8 +150,8 @@
       nameLower: name.toLowerCase()
     }));
 
-    if (NETWORK_MAP_FILTER_COLLATOR) {
-      lines.sort((a, b) => NETWORK_MAP_FILTER_COLLATOR.compare(a.code, b.code));
+    if (window.TransitApp.NETWORK_MAP_FILTER_COLLATOR) {
+      lines.sort((a, b) => window.TransitApp.NETWORK_MAP_FILTER_COLLATOR.compare(a.code, b.code));
     } else {
       lines.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
     }

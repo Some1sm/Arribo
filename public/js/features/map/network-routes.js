@@ -1,22 +1,23 @@
 // NetworkMap route visibility, rail/user/line filters, theme sync, line geometry, and framing.
 
-/** Coerces a route payload into [[lat, lon], ...], preserving zero coordinates. */
-function normalizeCoords(coords) {
-  if (!Array.isArray(coords)) return [];
-  const out = [];
-  for (const p of coords) {
-    if (!p) continue;
-    const lat = Number(Array.isArray(p) ? p[0] : p.lat);
-    const lon = Number(Array.isArray(p) ? p[1] : p.lon);
-    if (Number.isFinite(lat) && Number.isFinite(lon)) out.push([lat, lon]);
-  }
-  return out;
-}
-
 (function () {
   'use strict';
 
+  /** Coerces a route payload into [[lat, lon], ...], preserving zero coordinates. */
+  function normalizeCoords(coords) {
+    if (!Array.isArray(coords)) return [];
+    const out = [];
+    for (const p of coords) {
+      if (!p) continue;
+      const lat = Number(Array.isArray(p) ? p[0] : p.lat);
+      const lon = Number(Array.isArray(p) ? p[1] : p.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) out.push([lat, lon]);
+    }
+    return out;
+  }
+
   const { canonicalLineCode, CATALONIA_BOUNDS } = window.NetworkMapHelpers;
+  window.NetworkMapHelpers.normalizeCoords = normalizeCoords;
 
   Object.assign(window.NetworkMap.prototype, {
     setAllBusRoutesShown(show) {

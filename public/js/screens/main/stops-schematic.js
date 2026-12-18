@@ -1,4 +1,4 @@
-/* global TransitApp, CANONICAL_BUS_ICON_SVG */
+/* global TransitApp */
 (() => {
   'use strict';
   Object.assign(TransitApp.prototype, {
@@ -129,7 +129,7 @@
   },
 
   _renderSchematicActiveCountHtml(count, t) {
-    return `${CANONICAL_BUS_ICON_SVG} ${this.esc(t(count === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: count }))}`;
+    return `${window.TransitApp.CANONICAL_BUS_ICON_SVG} ${this.esc(t(count === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: count }))}`;
   },
 
   renderSingleSchematicTrack({ stops, dirName, dirId, lineColor, lineCode, activeVehicles, currentTargetId, isHubStop, isBoth, dirIndex, stopCoords, precomputedMatches, placementOut }) {

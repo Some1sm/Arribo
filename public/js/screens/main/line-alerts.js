@@ -1,4 +1,4 @@
-/* global TransitApp, CANONICAL_BUS_ICON_SVG */
+/* global TransitApp */
 (() => {
   'use strict';
   Object.assign(TransitApp.prototype, {
@@ -573,7 +573,7 @@
           <span class="disruption-title">⚠️ ${this.esc(this.decodeHtml(d.title))}</span>
           ${d.affectedCities ? `<span class="disruption-tag">📍 ${this.esc(this.decodeHtml(d.affectedCities.trim()))}</span>` : ''}
         </div>
-        ${d.affectedLines ? `<div class="disruption-lines-badge">${CANONICAL_BUS_ICON_SVG} ${this.esc(this.decodeHtml(d.affectedLines))}</div>` : ''}
+        ${d.affectedLines ? `<div class="disruption-lines-badge">${window.TransitApp.CANONICAL_BUS_ICON_SVG} ${this.esc(this.decodeHtml(d.affectedLines))}</div>` : ''}
         ${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(this.decodeHtml(d.affectedStops))}</div>` : ''}
         <div class="disruption-body-text">${this.esc(this.decodeHtml(d.description))}</div>
       </div>
