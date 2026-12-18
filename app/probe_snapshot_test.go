@@ -596,3 +596,184 @@ func TestIngestionDaemonConcurrentOpenVisitsSafety(t *testing.T) {
 		t.Fatalf("expected openVisits empty after flushAllVisits, got %d", remaining)
 	}
 }
+
+func TestProbeStalenessCeilings(t *testing.T) {
+	t.Run("startup grace before WORKER_READY keeps /api/health 200 and /api/ready starting", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		now := float64(nowMs())
+		// Even if the initial snapshot was published long ago, cold start before
+		// hasBeenReady / first heartbeat must not trigger unhealthy.
+		s.probeSnap.Store(&probeSnapshot{
+			publishedAt:        now - 10*60*1000,
+			heartbeatTimeoutMs: 60_000,
+			workerHealthy:      false,
+			workerRunning:      true,
+			catalogReady:       true,
+			hasBeenReady:       false,
+		})
+
+		recH := doProbeReq(s, http.MethodGet, "/api/health", "10.0.0.10:1234")
+		if recH.Code != http.StatusOK {
+			t.Fatalf("cold start /api/health status=%d, want 200 (body=%s)", recH.Code, recH.Body.String())
+		}
+		if m := decodeJSONMap(t, recH.Body.Bytes()); m["status"] != "ok" {
+			t.Fatalf("cold start /api/health status field=%v, want ok", m["status"])
+		}
+
+		recR := doProbeReq(s, http.MethodGet, "/api/ready", "10.0.0.10:1234")
+		if recR.Code != http.StatusServiceUnavailable {
+			t.Fatalf("cold start /api/ready status=%d, want 503 (body=%s)", recR.Code, recR.Body.String())
+		}
+		mR := decodeJSONMap(t, recR.Body.Bytes())
+		if mR["ready"] != false || mR["status"] != "starting" {
+			t.Fatalf("cold start /api/ready payload=%v, want ready=false status=starting", mR)
+		}
+	})
+
+	t.Run("healthy heartbeat and brief pause below ceiling stay HTTP 200", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		now := float64(nowMs())
+		// 90s age is above pingTimeout (60s) but below staleness ceiling (120s).
+		s.probeSnap.Store(&probeSnapshot{
+			publishedAt:         now - 90_000,
+			heartbeatTimeoutMs:  60_000,
+			workerHealthy:       true,
+			workerRunning:       true,
+			workerLastHeartbeat: now - 90_000,
+			workerMetrics:       O("upstream", O("lastVehicleSuccessAt", now-5_000)),
+			catalogReady:        true,
+			hasBeenReady:        true,
+		})
+
+		recH := doProbeReq(s, http.MethodGet, "/api/health", "10.0.0.11:1234")
+		if recH.Code != http.StatusOK {
+			t.Fatalf("below-ceiling /api/health status=%d, want 200 (body=%s)", recH.Code, recH.Body.String())
+		}
+		if m := decodeJSONMap(t, recH.Body.Bytes()); m["status"] != "ok" {
+			t.Fatalf("below-ceiling /api/health status field=%v, want ok", m["status"])
+		}
+
+		recR := doProbeReq(s, http.MethodGet, "/api/ready", "10.0.0.11:1234")
+		if recR.Code != http.StatusOK {
+			t.Fatalf("below-ceiling /api/ready status=%d, want 200 (body=%s)", recR.Code, recR.Body.String())
+		}
+		if m := decodeJSONMap(t, recR.Body.Bytes()); m["ready"] != true || m["status"] != "ready" {
+			t.Fatalf("below-ceiling /api/ready payload=%v, want ready=true status=ready", m)
+		}
+	})
+
+	t.Run("wedged server loop with stale workerLastHeartbeat returns 503 unhealthy while s.w.mu is held", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		k := newWorker(func(serverMsg) {})
+
+		s.w.mu.Lock()
+		s.bridge.mu.Lock()
+		s.bridge.worker = k
+		s.bridge.mu.Unlock()
+		s.bridge.handleWorkerMessage(serverMsg{typ: "WORKER_READY", sender: k})
+		// Backdate lastHeartbeat past the 2*pingTimeout (120s) ceiling and republish,
+		// then keep s.w.mu held to simulate a deadlocked server loop.
+		staleAgeMs := 300_001.0
+		s.bridge.lastHeartbeat = float64(nowMs()) - staleAgeMs
+		s.publishProbeSnapshot()
+		defer s.w.mu.Unlock()
+
+		snap := s.probeSnap.Load()
+		if snap.publishedAt <= 0 || snap.heartbeatTimeoutMs != 60_000 {
+			t.Fatalf("publishProbeSnapshot did not record metadata: publishedAt=%v heartbeatTimeoutMs=%v", snap.publishedAt, snap.heartbeatTimeoutMs)
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for _, p := range []string{"/api/health", "/health"} {
+				rec := doProbeReq(s, http.MethodGet, p, "10.0.0.12:1234")
+				if rec.Code != http.StatusServiceUnavailable {
+					t.Errorf("wedged %s status=%d, want 503 (body=%s)", p, rec.Code, rec.Body.String())
+					continue
+				}
+				m := decodeJSONMap(t, rec.Body.Bytes())
+				if m["status"] != "unhealthy" {
+					t.Errorf("wedged %s status field=%v, want unhealthy", p, m["status"])
+				}
+				workerObj, _ := m["worker"].(map[string]any)
+				hbAge, ok := workerObj["heartbeatAgeMs"].(float64)
+				if !ok || hbAge < staleAgeMs-1000 {
+					t.Errorf("wedged %s heartbeatAgeMs=%v, want >= %v", p, workerObj["heartbeatAgeMs"], staleAgeMs-1000)
+				}
+			}
+			for _, p := range []string{"/api/ready", "/ready"} {
+				rec := doProbeReq(s, http.MethodGet, p, "10.0.0.12:1234")
+				if rec.Code != http.StatusServiceUnavailable {
+					t.Errorf("wedged %s status=%d, want 503 (body=%s)", p, rec.Code, rec.Body.String())
+					continue
+				}
+				m := decodeJSONMap(t, rec.Body.Bytes())
+				if m["ready"] != false || m["status"] != "unhealthy" {
+					t.Errorf("wedged %s payload=%v, want ready=false status=unhealthy", p, m)
+				}
+			}
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("probes blocked while s.w.mu was held")
+		}
+	})
+
+	t.Run("stale snapshot publish age triggers 503 unhealthy after readiness", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		now := float64(nowMs())
+		// Snapshot publish age exceeds 2*pingTimeout (20s for 10s pingTimeout),
+		// even if workerLastHeartbeat is nil or recent.
+		s.probeSnap.Store(&probeSnapshot{
+			publishedAt:         now - 25_000,
+			heartbeatTimeoutMs:  10_000,
+			workerHealthy:       true,
+			workerRunning:       true,
+			workerLastHeartbeat: nil,
+			catalogReady:        true,
+			hasBeenReady:        true,
+		})
+
+		recH := doProbeReq(s, http.MethodGet, "/api/health", "10.0.0.13:1234")
+		if recH.Code != http.StatusServiceUnavailable {
+			t.Fatalf("stale publish /api/health status=%d, want 503", recH.Code)
+		}
+		if m := decodeJSONMap(t, recH.Body.Bytes()); m["status"] != "unhealthy" {
+			t.Fatalf("stale publish /api/health status field=%v, want unhealthy", m["status"])
+		}
+
+		recR := doProbeReq(s, http.MethodGet, "/api/ready", "10.0.0.13:1234")
+		if recR.Code != http.StatusServiceUnavailable {
+			t.Fatalf("stale publish /api/ready status=%d, want 503", recR.Code)
+		}
+		if m := decodeJSONMap(t, recR.Body.Bytes()); m["ready"] != false || m["status"] != "unhealthy" {
+			t.Fatalf("stale publish /api/ready payload=%v, want ready=false status=unhealthy", m)
+		}
+	})
+
+	t.Run("shuttingDown preserves stopping status on /api/ready even with stale timestamps", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		now := float64(nowMs())
+		s.probeSnap.Store(&probeSnapshot{
+			publishedAt:         now - 5*60*1000,
+			heartbeatTimeoutMs:  60_000,
+			workerHealthy:       true,
+			workerRunning:       true,
+			workerLastHeartbeat: now - 5*60*1000,
+			catalogReady:        true,
+			shuttingDown:        true,
+			hasBeenReady:        true,
+		})
+
+		recR := doProbeReq(s, http.MethodGet, "/api/ready", "10.0.0.14:1234")
+		if recR.Code != http.StatusServiceUnavailable {
+			t.Fatalf("shuttingDown /api/ready status=%d, want 503", recR.Code)
+		}
+		if m := decodeJSONMap(t, recR.Body.Bytes()); m["ready"] != false || m["status"] != "stopping" {
+			t.Fatalf("shuttingDown /api/ready payload=%v, want ready=false status=stopping", m)
+		}
+	})
+}

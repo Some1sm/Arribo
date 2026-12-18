@@ -573,6 +573,17 @@ func TestRailScheduledHoursBeforeNoon(t *testing.T) {
 	if got, want := k.railScheduledHours(nil, 6)["renfe_rodalies"], []int{3, 9}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("6h before noon: railScheduledHours[renfe_rodalies] = %v, want %v", got, want)
 	}
+
+	// Verify both before-noon and after-noon Madrid times include today's service day.
+	for _, ts := range []time.Time{
+		time.Date(2026, 12, 18, 9, 30, 0, 0, madrid),
+		time.Date(2026, 12, 18, 15, 30, 0, 0, madrid),
+	} {
+		got := k.railScheduledHoursAt(context.Background(), 24, ts)
+		if !reflect.DeepEqual(got["renfe_rodalies"], want) {
+			t.Fatalf("railScheduledHoursAt(%s)[renfe_rodalies] = %v, want %v", ts.Format(time.RFC3339), got["renfe_rodalies"], want)
+		}
+	}
 }
 
 func TestRailDeparturesHorizonGating(t *testing.T) {

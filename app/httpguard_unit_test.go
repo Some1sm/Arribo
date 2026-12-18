@@ -233,6 +233,14 @@ func TestServiceStatusCanaryAndFleetAnomaly(t *testing.T) {
 		if got := serviceStatus(O("isHealthy", false, "isRunning", true, "isWedged", true, "metrics", O()), O(), true, false, false, now).Get("status"); got != "unhealthy" {
 			t.Errorf("wedged status = %v, want unhealthy", got)
 		}
+		wedgedHealthy := serviceStatus(O("isHealthy", true, "isRunning", true, "isWedged", true, "metrics", O()), O(), true, false, true, now)
+		if wedgedHealthy.Get("ready") != false || wedgedHealthy.Get("status") != "unhealthy" {
+			t.Errorf("wedged healthy worker: ready=%v status=%v, want false/unhealthy", wedgedHealthy.Get("ready"), wedgedHealthy.Get("status"))
+		}
+		wedgedStopping := serviceStatus(O("isHealthy", true, "isRunning", true, "isWedged", true, "metrics", O()), O(), true, true, true, now)
+		if wedgedStopping.Get("ready") != false || wedgedStopping.Get("status") != "stopping" {
+			t.Errorf("wedged shuttingDown worker: ready=%v status=%v, want false/stopping", wedgedStopping.Get("ready"), wedgedStopping.Get("status"))
+		}
 	})
 }
 

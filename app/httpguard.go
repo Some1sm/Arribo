@@ -309,14 +309,15 @@ func serviceStatus(worker *Obj, reports any, catalogReady, shuttingDown, hasBeen
 	if isUndef(fleetAnomaly) {
 		fleetAnomaly = nil
 	}
-	ready := catalogReady && truthy(worker.Get("isHealthy")) && truthy(worker.Get("isRunning")) && !shuttingDown
+	isWedged := truthy(worker.Get("isWedged"))
+	ready := catalogReady && truthy(worker.Get("isHealthy")) && truthy(worker.Get("isRunning")) && !shuttingDown && !isWedged
 	degraded := fleetAge == nil || fleetAge.(float64) > 60000 || canaryFailed || truthy(fleetAnomaly)
 	status := "ready"
 	switch {
 	case shuttingDown:
 		status = "stopping"
 	case !ready:
-		if hasBeenReady || truthy(worker.Get("isWedged")) {
+		if hasBeenReady || isWedged {
 			status = "unhealthy"
 		} else {
 			status = "starting"
