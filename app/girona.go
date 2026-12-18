@@ -156,9 +156,10 @@ func gironaLineNumber(code string) string {
 
 type gironaArrival struct {
 	MinutesAway int
-	ClockHHMM   string // non-empty when parsed from "HH:MM"
-	RealTime    bool   // true for "N min" / "Imminent"; false for "HH:MM"
-	Direction   string // "0" (anada) or "1" (tornada)
+	ClockHHMM   string    // non-empty when parsed from "HH:MM"
+	RealTime    bool      // true for "N min" / "Imminent"; false for "HH:MM"
+	Direction   string    // "0" (anada) or "1" (tornada)
+	FetchedAt   time.Time // upstream observation timestamp
 }
 
 var (
@@ -352,6 +353,9 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	if err != nil {
 		return nil, time.Time{}, false
 	}
+	for i := range arr {
+		arr[i].FetchedAt = now
+	}
 	func() {
 		gironaCache.mu.Lock()
 		defer gironaCache.mu.Unlock()
@@ -402,21 +406,45 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	} else if direction == "1" {
 		dirs = []string{"tornada"}
 	}
-	var all []gironaArrival
+	type gironaFetchedArrival struct {
+		arr       gironaArrival
+		fetchedAt time.Time
+	}
+	var all []gironaFetchedArrival
 	if len(dirs) == 1 {
-		if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirs[0], codi, now); ok {
-			all = append(all, arr...)
+		if arr, fetchedAt, ok := fetchGironaAppBus(ctx, lineNum, dirs[0], codi, now); ok {
+			if fetchedAt.IsZero() {
+				fetchedAt = now
+			}
+			for _, a := range arr {
+				ts := a.FetchedAt
+				if ts.IsZero() {
+					ts = fetchedAt
+				}
+				all = append(all, gironaFetchedArrival{arr: a, fetchedAt: ts})
+			}
 		}
 	} else {
-		results := make([][]gironaArrival, len(dirs))
+		results := make([][]gironaFetchedArrival, len(dirs))
 		var wg sync.WaitGroup
 		for i, d := range dirs {
 			wg.Add(1)
 			go func(idx int, dirWord string) {
 				defer wg.Done()
 				recoverRun("Girona:liveDepartures", func() {
-					if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirWord, codi, now); ok {
-						results[idx] = arr
+					if arr, fetchedAt, ok := fetchGironaAppBus(ctx, lineNum, dirWord, codi, now); ok {
+						if fetchedAt.IsZero() {
+							fetchedAt = now
+						}
+						wrapped := make([]gironaFetchedArrival, 0, len(arr))
+						for _, a := range arr {
+							ts := a.FetchedAt
+							if ts.IsZero() {
+								ts = fetchedAt
+							}
+							wrapped = append(wrapped, gironaFetchedArrival{arr: a, fetchedAt: ts})
+						}
+						results[idx] = wrapped
 					}
 				})
 			}(i, d)
@@ -426,12 +454,18 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			all = append(all, r...)
 		}
 	}
-	// Only override GTFS when at least one live (RealTime) prediction was found.
+	// Filter out elapsed predictions beyond -30 seconds and require at least
+	// one remaining live (RealTime) prediction before overriding GTFS.
+	var active []gironaFetchedArrival
 	hasLive := false
-	for _, a := range all {
-		if a.RealTime {
+	for _, item := range all {
+		exp := item.fetchedAt.Add(time.Duration(item.arr.MinutesAway) * time.Minute)
+		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
+			continue
+		}
+		active = append(active, item)
+		if item.arr.RealTime {
 			hasLive = true
-			break
 		}
 	}
 	if !hasLive {
@@ -451,8 +485,14 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		}
 	}
 	deps := []any{}
-	for _, a := range all {
-		exp := now.Add(time.Duration(a.MinutesAway) * time.Minute)
+	for _, item := range active {
+		a := item.arr
+		exp := item.fetchedAt.Add(time.Duration(a.MinutesAway) * time.Minute)
+		remSec := exp.Sub(now).Seconds()
+		if remSec < 0 {
+			remSec = 0
+		}
+		minsAway := math.Floor(remSec / 60.0)
 		hhmm := exp.In(madrid).Format("15:04")
 		if a.ClockHHMM != "" {
 			hhmm = a.ClockHHMM
@@ -496,7 +536,7 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			"scheduledTime", schedTime,
 			"aimedIso", aimedIso,
 			"expectedIso", isoString(exp.UnixMilli()),
-			"minutesAway", float64(a.MinutesAway),
+			"minutesAway", minsAway,
 			"delayMins", delayMins,
 			"delayMinutes", delayMins,
 			"delayStatus", status,
@@ -529,7 +569,7 @@ var errGironaBadInput = errors.New("invalid girona request")
 // Per-line TTL cache for estimated TMG Girona city bus positions.
 type gironaLineCacheEntry struct {
 	at    time.Time
-	buses []any
+	buses []estimatedBusRecord
 }
 
 var gironaLineCache = struct {
@@ -537,14 +577,13 @@ var gironaLineCache = struct {
 	entries map[string]gironaLineCacheEntry
 }{entries: map[string]gironaLineCacheEntry{}}
 
-// gironaEstimateLineBusesFromSamples back-projects live appbus stop
-// predictions ("N min" / "Imminent") onto the GTFS stop polyline for each
-// direction and deduplicates nearby predictions within gironaDedupKm (keeping
-// the closer/smaller-ETA observation).
-func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []any {
-	buses := []any{}
+// gironaEstimateLineBusRecords back-projects live appbus stop predictions onto
+// the GTFS stop polyline for each direction and returns read-time ageable
+// records anchored to each stop's upstream fetch timestamp.
+func gironaEstimateLineBusRecords(agencyID string, route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []estimatedBusRecord {
+	var records []estimatedBusRecord
 	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
-		return buses
+		return records
 	}
 	if agencyID == "" {
 		agencyID = gironaAgencyID
@@ -561,10 +600,13 @@ func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rt
 	}
 
 	type cand struct {
-		dir     *rtLineDirection
-		stopIdx int
-		etaMin  int
-		busKm   float64
+		dir        *rtLineDirection
+		stopIdx    int
+		obsAt      time.Time
+		baseEtaSec float64
+		etaSec     float64
+		ageSec     float64
+		busKm      float64
 	}
 	for di := range prof.Directions {
 		d := &prof.Directions[di]
@@ -586,17 +628,44 @@ func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rt
 				if !a.RealTime || a.MinutesAway < 0 || a.MinutesAway > 25 {
 					continue
 				}
-				backKm := (float64(a.MinutesAway) / 60.0) * gironaCommercialKmh
+				obsAt := a.FetchedAt
+				if obsAt.IsZero() {
+					obsAt = now
+				}
+				ageSec := now.Sub(obsAt).Seconds()
+				if ageSec < 0 {
+					ageSec = 0
+				}
+				if ageSec > gironaLineMaxAge.Seconds() {
+					continue
+				}
+				baseEtaSec := float64(a.MinutesAway * 60)
+				remSec := baseEtaSec - ageSec
+				if remSec < estimatedBusElapsedGraceSec || remSec > 25*60 {
+					continue
+				}
+				if remSec < 0 {
+					remSec = 0
+				}
+				backKm := (remSec / 3600.0) * gironaCommercialKmh
 				busKm := cum[si] - backKm
 				if busKm < 0 {
 					busKm = 0
 				}
-				cands = append(cands, cand{dir: d, stopIdx: si, etaMin: a.MinutesAway, busKm: busKm})
+				cands = append(cands, cand{
+					dir:        d,
+					stopIdx:    si,
+					obsAt:      obsAt,
+					baseEtaSec: baseEtaSec,
+					etaSec:     remSec,
+					ageSec:     ageSec,
+					busKm:      busKm,
+				})
 			}
 		}
 		// Keep closest/smallest-ETA observations first, deduplicating within gironaDedupKm.
 		sort.Slice(cands, func(i, j int) bool {
-			return cands[i].etaMin < cands[j].etaMin
+			return cands[i].etaSec < cands[j].etaSec
 		})
 		var kept []cand
 		for _, c := range cands {
@@ -614,7 +683,7 @@ func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rt
 		for idx, c := range kept {
 			lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, c.busKm)
 			status := "IN_TRANSIT_TO"
-			if c.etaMin == 0 {
+			if c.etaSec == 0 {
 				status = "STOPPED_AT"
 				nextIdx = c.stopIdx
 				lat = d.Stops[c.stopIdx].Lat
@@ -622,7 +691,7 @@ func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rt
 			}
 			nextStop := d.Stops[nextIdx]
 			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			buses = append(buses, O(
+			obj := O(
 				"id", "GIRONA_BUS_"+route.Code+"_"+vid,
 				"agencyId", agencyID,
 				"agency", agencyName,
@@ -645,7 +714,7 @@ func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rt
 				"stopId", strOrNil(nextStop.ID),
 				"stopName", strOrNil(nextStop.Name),
 				"toStop", strOrNil(nextStop.Name),
-				"nextStopEtaSec", float64(c.etaMin*60),
+				"nextStopEtaSec", jsRound(c.etaSec),
 				"currentStatus", status,
 				"isEstimated", true,
 				"isRealTime", false,
@@ -653,40 +722,54 @@ func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rt
 				"isGhostVehicle", false,
 				"unofficial", true,
 				"positionSource", "girona_stop_predictions",
-				"predictionAgeSec", 0.0,
+				"predictionAgeSec", jsRound(c.ageSec),
 				"delayMins", nil,
 				"stale", false,
 				"attribution", gironaAttribution,
-			))
+			)
+			records = append(records, newEstimatedBusRecord(obj, c.obsAt, c.baseEtaSec, true, gironaLineMaxAge))
 		}
 	}
-	return buses
+	return records
 }
 
-// gironaBusLineBuses samples up to gironaSamplePerDir stops per visible
-// direction via Girona's appbus endpoint (sharing the 20 s per-stop cache
-// plus a 20 s per-line cache) to estimate bus positions on the single-line view.
-func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, code, direction string, now time.Time) []any {
-	if !gironaEnabled() || op == nil || op.Profiles == nil {
+// gironaEstimateLineBusesFromSamples back-projects live appbus stop
+// predictions ("N min" / "Imminent") onto the GTFS stop polyline for each
+// direction and deduplicates nearby predictions within gironaDedupKm (keeping
+// the closer/smaller-ETA observation).
+func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []any {
+	records := gironaEstimateLineBusRecords(agencyID, route, prof, direction, samples, now)
+	out := materializeEstimatedBusRecords(records, now, nil)
+	if out == nil {
 		return []any{}
+	}
+	return out
+}
+
+// gironaBusLineBusRecords samples up to gironaSamplePerDir stops per visible
+// direction via Girona's appbus endpoint (sharing the 20 s per-stop cache
+// plus a 20 s per-line cache) and returns ageable bus records.
+func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalogOp, code, direction string, now time.Time) []estimatedBusRecord {
+	if !gironaEnabled() || op == nil || op.Profiles == nil {
+		return nil
 	}
 	if agencyID == "" {
 		agencyID = gironaAgencyID
 	}
 	lineNum := gironaAppBusLineNumber(agencyID, code)
 	if lineNum == "" {
-		return []any{}
+		return nil
 	}
 	prof := op.Profiles[code]
 	if prof == nil || len(prof.Directions) == 0 {
-		return []any{}
+		return nil
 	}
 	cacheKey := agencyID + "\x00" + strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	if out, hit := func() ([]any, bool) {
+	if out, hit := func() ([]estimatedBusRecord, bool) {
 		gironaLineCache.mu.Lock()
 		defer gironaLineCache.mu.Unlock()
 		if e, ok := gironaLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= gironaCacheTTL {
-			return append([]any(nil), e.buses...), true
+			return append([]estimatedBusRecord(nil), e.buses...), true
 		}
 		return nil, false
 	}(); hit {
@@ -733,7 +816,7 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 		}
 	}
 	if len(reqs) == 0 {
-		return []any{}
+		return nil
 	}
 
 	samples := make(map[string][]gironaArrival, len(reqs))
@@ -751,19 +834,29 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 				case <-ctx.Done():
 					return
 				}
-				arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
+				arr, fetchedAt, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
 				if !ok || len(arr) == 0 {
 					return
 				}
+				if fetchedAt.IsZero() {
+					fetchedAt = now
+				}
+				stamped := make([]gironaArrival, len(arr))
+				copy(stamped, arr)
+				for i := range stamped {
+					if stamped[i].FetchedAt.IsZero() {
+						stamped[i].FetchedAt = fetchedAt
+					}
+				}
 				smu.Lock()
 				defer smu.Unlock()
-				samples[item.dirStr+"\x00"+item.stopID] = arr
+				samples[item.dirStr+"\x00"+item.stopID] = stamped
 			})
 		}(r)
 	}
 	wg.Wait()
 
-	buses := gironaEstimateLineBusesFromSamples(agencyID, route, prof, direction, samples, now)
+	records := gironaEstimateLineBusRecords(agencyID, route, prof, direction, samples, now)
 
 	// Record live prediction vs GTFS timetable delays into /dades (in-memory only).
 	for di := range prof.Directions {
@@ -776,7 +869,11 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 			}
 			for _, a := range arrs {
 				if a.RealTime && a.MinutesAway >= 0 && a.MinutesAway <= 25 {
-					recordScheduleLiveDelay(ctx, agencyID, route.Code, st.ID, st.Name, d.DirectionID, now.Add(time.Duration(a.MinutesAway)*time.Minute), now)
+					obsAt := a.FetchedAt
+					if obsAt.IsZero() {
+						obsAt = now
+					}
+					recordScheduleLiveDelay(ctx, agencyID, route.Code, st.ID, st.Name, d.DirectionID, obsAt.Add(time.Duration(a.MinutesAway)*time.Minute), now)
 					break // score soonest live bus per sampled stop
 				}
 			}
@@ -796,10 +893,22 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 				gironaLineCache.entries = map[string]gironaLineCacheEntry{}
 			}
 		}
-		gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+		gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: append([]estimatedBusRecord(nil), records...)}
 	}()
 
-	return buses
+	return records
+}
+
+// gironaBusLineBuses samples up to gironaSamplePerDir stops per visible
+// direction via Girona's appbus endpoint (sharing the 20 s per-stop cache
+// plus a 20 s per-line cache) to estimate bus positions on the single-line view.
+func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, code, direction string, now time.Time) []any {
+	records := gironaBusLineBusRecords(ctx, agencyID, op, code, direction, now)
+	out := materializeEstimatedBusRecords(records, now, nil)
+	if out == nil {
+		return []any{}
+	}
+	return out
 }
 
 // Background poller for TMG Girona city buses so estimated live pins appear
@@ -811,7 +920,7 @@ const (
 
 type gironaFleetSnap struct {
 	at       time.Time
-	vehicles []*Obj
+	vehicles []estimatedBusRecord
 }
 
 var gironaFleetLive atomic.Pointer[gironaFleetSnap]
@@ -826,13 +935,13 @@ func startGironaPoller() (stop func()) {
 		defer close(done)
 		byLine := map[string]struct {
 			at    time.Time
-			buses []*Obj
+			buses []estimatedBusRecord
 		}{}
 		idx := 0
 		errStreak := 0
 		var lastErrLog time.Time
 		publish := func(now time.Time) {
-			var out []*Obj
+			var out []estimatedBusRecord
 			for k, v := range byLine {
 				if now.Sub(v.at) > gironaLineMaxAge {
 					delete(byLine, k)
@@ -877,21 +986,15 @@ func startGironaPoller() (stop func()) {
 					idx++
 					pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
 					defer pcancel()
-					raw := gironaBusLineBuses(pctx, t.agencyID, t.op, t.code, "both", time.Now())
+					recs := gironaBusLineBusRecords(pctx, t.agencyID, t.op, t.code, "both", time.Now())
 					now := time.Now()
-					objs := make([]*Obj, 0, len(raw))
-					for _, item := range raw {
-						if o, _ := item.(*Obj); o != nil {
-							objs = append(objs, o)
-						}
-					}
 					key := t.agencyID + ":" + t.code
 					byLine[key] = struct {
 						at    time.Time
-						buses []*Obj
-					}{at: now, buses: objs}
+						buses []estimatedBusRecord
+					}{at: now, buses: recs}
 					publish(now)
-					if len(objs) == 0 {
+					if len(recs) == 0 {
 						errStreak++
 						if errStreak >= 5 && now.Sub(lastErrLog) >= 2*time.Minute {
 							lastErrLog = now
@@ -934,14 +1037,7 @@ func gironaAllVehicles(now time.Time, box *trainBox) []any {
 	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > gironaLineMaxAge {
 		return nil
 	}
-	out := make([]any, 0, len(snap.vehicles))
-	for _, o := range snap.vehicles {
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		out = append(out, o)
-	}
-	return out
+	return materializeEstimatedBusRecords(snap.vehicles, now, box)
 }
 
 // gironaVehicleCounts counts active TMG Girona buses directly from the atomic
@@ -951,5 +1047,5 @@ func gironaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > gironaLineMaxAge {
 		return feedVehicleCounts{}
 	}
-	return countSnapshotVehicles(snap.vehicles, box)
+	return countEstimatedBusRecords(snap.vehicles, now, box)
 }

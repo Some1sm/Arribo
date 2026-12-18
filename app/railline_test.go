@@ -1228,8 +1228,8 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	gironaLineCache.mu.Lock()
 	origGironaEntries := gironaLineCache.entries
 	gironaLineCache.entries = map[string]gironaLineCacheEntry{
-		gironaAgencyID + "\x00L1\x000":    {at: now, buses: []any{O("id", "gir:1", "lat", 41.98, "lon", 2.82)}},
-		gencatBusAgencyID + "\x00L3\x000": {at: now, buses: []any{O("id", "gir:3", "lat", 41.98, "lon", 2.82)}},
+		gironaAgencyID + "\x00L1\x000":    {at: now, buses: []estimatedBusRecord{newEstimatedBusRecord(O("id", "gir:1", "lat", 41.98, "lon", 2.82), now, 180, true, gironaLineMaxAge)}},
+		gencatBusAgencyID + "\x00L3\x000": {at: now, buses: []estimatedBusRecord{newEstimatedBusRecord(O("id", "gir:3", "lat", 41.98, "lon", 2.82), now, 180, true, gironaLineMaxAge)}},
 	}
 	gironaLineCache.mu.Unlock()
 	t.Cleanup(func() {
@@ -1256,7 +1256,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	reusLineCache.mu.Lock()
 	origReusEntries := reusLineCache.entries
 	reusLineCache.entries = map[string]reusLineCacheEntry{
-		"L10\x000": {at: now, buses: []any{O("id", "reus:1", "lat", 41.15, "lon", 1.10)}},
+		"L10\x000": {at: now, buses: []estimatedBusRecord{newEstimatedBusRecord(O("id", "reus:1", "lat", 41.15, "lon", 1.10), now, 180, true, reusLineMaxAge)}},
 	}
 	reusLineCache.mu.Unlock()
 	t.Cleanup(func() {

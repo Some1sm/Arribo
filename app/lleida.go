@@ -447,11 +447,13 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		return nil
 	}
 	var arrs []lleidaArrival
+	var fetchedAt time.Time
 	if interurban {
-		napArrs, _, fetched := fetchMovNapStopTimes(ctx, stop.ID, movID, true, now)
+		napArrs, at, fetched := fetchMovNapStopTimes(ctx, stop.ID, movID, true, now)
 		if !fetched || len(napArrs) == 0 {
 			return nil
 		}
+		fetchedAt = at
 		for _, a := range napArrs {
 			if code, ok := lleidaCodeByMovID[a.MovLineID]; ok {
 				arrs = append(arrs, lleidaArrival{
@@ -464,7 +466,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		}
 	} else {
 		var fetched bool
-		arrs, _, fetched = fetchLleidaStopTimes(ctx, stop.ID, movID, true, now)
+		arrs, fetchedAt, fetched = fetchLleidaStopTimes(ctx, stop.ID, movID, true, now)
 		if !fetched || len(arrs) == 0 {
 			return nil
 		}
@@ -472,10 +474,17 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	if len(arrs) == 0 {
 		return nil
 	}
+	if fetchedAt.IsZero() {
+		fetchedAt = now
+	}
 	var matching []lleidaArrival
 	hasLive := false
 	for _, a := range arrs {
 		if !strings.EqualFold(a.LineCode, lineCode) {
+			continue
+		}
+		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
+		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
 			continue
 		}
 		matching = append(matching, a)
@@ -503,9 +512,13 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	}
 	deps := make([]any, 0, len(matching))
 	for _, a := range matching {
-		exp := now.Add(time.Duration(a.EtaSec) * time.Second)
+		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
+		remSec := exp.Sub(now).Seconds()
+		if remSec < 0 {
+			remSec = 0
+		}
 		hhmm := exp.In(madrid).Format("15:04")
-		minsAway := math.Floor(a.EtaSec / 60.0)
+		minsAway := math.Floor(remSec / 60.0)
 		var schedTime any = hhmm
 		var aimedIso any = isoString(exp.UnixMilli())
 		var delayMins any
@@ -582,7 +595,7 @@ type lleidaHubObs struct {
 
 type lleidaFleetSnap struct {
 	at       time.Time
-	vehicles []*Obj
+	vehicles []estimatedBusRecord
 }
 
 var (
@@ -593,10 +606,10 @@ var (
 	}{byStp: map[string]lleidaHubObs{}}
 )
 
-// lleidaEstimateLineBuses back-projects live ("real":"S") Moventis Lleida stop
-// ETAs onto each direction's GTFS stops (advancing by elapsed observation age)
-// and deduplicates nearby estimates within lleidaDedupKm.
-func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction string, obs map[string]lleidaHubObs, now time.Time) []*Obj {
+// lleidaEstimateLineBusRecords back-projects live ("real":"S") Moventis Lleida
+// stop ETAs onto each direction's GTFS stops and returns read-time ageable
+// records anchored to each stop's observation timestamp.
+func lleidaEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction string, obs map[string]lleidaHubObs, now time.Time) []estimatedBusRecord {
 	if prof == nil || len(prof.Directions) == 0 || len(obs) == 0 {
 		return nil
 	}
@@ -611,13 +624,15 @@ func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction strin
 	}
 
 	type cand struct {
-		dir     *rtLineDirection
-		stopIdx int
-		etaSec  float64
-		ageSec  float64
-		busKm   float64
+		dir        *rtLineDirection
+		stopIdx    int
+		obsAt      time.Time
+		baseEtaSec float64
+		etaSec     float64
+		ageSec     float64
+		busKm      float64
 	}
-	var out []*Obj
+	var out []estimatedBusRecord
 	for di := range prof.Directions {
 		d := &prof.Directions[di]
 		dirStr := strconv.Itoa(d.DirectionID)
@@ -643,7 +658,7 @@ func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction strin
 					continue
 				}
 				remSec := a.EtaSec - ageSec
-				if remSec < -30 || remSec > 30*60 {
+				if remSec < estimatedBusElapsedGraceSec || remSec > 30*60 {
 					continue
 				}
 				if remSec < 0 {
@@ -654,7 +669,15 @@ func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction strin
 				if busKm < 0 {
 					busKm = 0
 				}
-				cands = append(cands, cand{dir: d, stopIdx: si, etaSec: remSec, ageSec: ageSec, busKm: busKm})
+				cands = append(cands, cand{
+					dir:        d,
+					stopIdx:    si,
+					obsAt:      o.at,
+					baseEtaSec: a.EtaSec,
+					etaSec:     remSec,
+					ageSec:     ageSec,
+					busKm:      busKm,
+				})
 			}
 		}
 		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
@@ -682,7 +705,7 @@ func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction strin
 			}
 			nextStop := d.Stops[nextIdx]
 			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			out = append(out, O(
+			obj := O(
 				"id", "LLEIDA_BUS_"+route.Code+"_"+vid,
 				"agencyId", movLleidaAgencyID,
 				"agency", "Moventis Lleida",
@@ -717,7 +740,25 @@ func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction strin
 				"delayMins", nil,
 				"stale", false,
 				"attribution", lleidaAttribution,
-			))
+			)
+			out = append(out, newEstimatedBusRecord(obj, c.obsAt, c.baseEtaSec, true, lleidaObsMaxAge))
+		}
+	}
+	return out
+}
+
+// lleidaEstimateLineBuses back-projects live ("real":"S") Moventis Lleida stop
+// ETAs onto each direction's GTFS stops (advancing by elapsed observation age)
+// and deduplicates nearby estimates within lleidaDedupKm.
+func lleidaEstimateLineBuses(route rtRoute, prof *rtLineProfile, direction string, obs map[string]lleidaHubObs, now time.Time) []*Obj {
+	records := lleidaEstimateLineBusRecords(route, prof, direction, obs, now)
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]*Obj, 0, len(records))
+	for i := range records {
+		if o := records[i].toJSON(now); o != nil {
+			out = append(out, o)
 		}
 	}
 	return out
@@ -868,10 +909,10 @@ func startLleidaPoller() (stop func()) {
 							}
 
 							// Rebuild estimated fleet across all Lleida lines.
-							var vehicles []*Obj
+							var vehicles []estimatedBusRecord
 							for _, r := range op.Lines {
 								if prof := op.Profiles[r.Code]; prof != nil {
-									vehicles = append(vehicles, lleidaEstimateLineBuses(r, prof, "both", obsCopy, now)...)
+									vehicles = append(vehicles, lleidaEstimateLineBusRecords(r, prof, "both", obsCopy, now)...)
 								}
 							}
 							lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
@@ -919,14 +960,7 @@ func lleidaAllVehicles(now time.Time, box *trainBox) []any {
 	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > lleidaObsMaxAge {
 		return nil
 	}
-	out := make([]any, 0, len(snap.vehicles))
-	for _, o := range snap.vehicles {
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		out = append(out, o)
-	}
-	return out
+	return materializeEstimatedBusRecords(snap.vehicles, now, box)
 }
 
 // lleidaVehicleCounts counts active Autobusos de Lleida vehicles directly from
@@ -936,7 +970,7 @@ func lleidaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > lleidaObsMaxAge {
 		return feedVehicleCounts{}
 	}
-	return countSnapshotVehicles(snap.vehicles, box)
+	return countEstimatedBusRecords(snap.vehicles, now, box)
 }
 
 // lleidaIngestExternalHubObs records a Lleida interurban hub observation
@@ -975,10 +1009,10 @@ func lleidaIngestExternalHubObs(stopID string, at time.Time, arrs []movNapArriva
 
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
 		op := v.(*rtCatalogOp)
-		var vehicles []*Obj
+		var vehicles []estimatedBusRecord
 		for _, r := range op.Lines {
 			if prof := op.Profiles[r.Code]; prof != nil {
-				vehicles = append(vehicles, lleidaEstimateLineBuses(r, prof, "both", obsCopy, now)...)
+				vehicles = append(vehicles, lleidaEstimateLineBusRecords(r, prof, "both", obsCopy, now)...)
 			}
 		}
 		lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
