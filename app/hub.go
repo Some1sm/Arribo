@@ -12,6 +12,7 @@ import (
 )
 
 func (s *Server) hHubConnections(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	lat := parseFloatJS(qv(q, "lat"))
 	lon := parseFloatJS(qv(q, "lon"))
 	if !isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
@@ -196,7 +197,6 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 			"distanceMeters", c.distM,
 		))
 	}
-	res.h.Set("Cache-Control", "public, max-age=60")
 	res.json(O("success", true, "radiusMeters", radius, "count", float64(len(out)), "truncated", len(hits) >= hubNearbyCap, "connections", out))
 	return nil
 }

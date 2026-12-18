@@ -1921,6 +1921,7 @@ func (s *Server) hLines(q *xreq, res *xres) error {
 }
 
 func (s *Server) hSearchStops(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	qs, _ := qv(q, "q").(string)
 	if jsTrim(qs) == "" {
 		res.json(O("success", true, "query", "", "results", []any{}, "stops", []any{}, "streets", []any{}))
@@ -1980,8 +1981,10 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 		))
 	}
 	streets := []any{}
-	if utf16Count(jsTrim(qs)) >= 3 {
-		if found, err := s.searchStreets(jsTrim(qs), 4); err == nil {
+	trimmed := jsTrim(qs)
+	if utf16Count(trimmed) >= 3 {
+		geoQ := truncateGeocodeQuery(trimmed)
+		if found, err := s.searchStreets(geoQ, 4); err == nil {
 			streets = objsAny(found)
 		}
 		// Supplement with Catalonia-wide geocoding when Mataró local streets
@@ -1992,7 +1995,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 				awaitFn = s.w.await
 			}
 			ctx, cancel := context.WithTimeout(q.r.Context(), 3*time.Second)
-			catHits := s.geocodeCataloniaWithAwait(ctx, jsTrim(qs), 4, awaitFn)
+			catHits := s.geocodeCataloniaWithAwait(ctx, geoQ, 4, awaitFn)
 			cancel()
 			for _, h := range catHits {
 				if h.Type == "stop" {
@@ -2383,6 +2386,7 @@ func (s *Server) hMataroStopsDepartures(q *xreq, res *xres) error {
 }
 
 func (s *Server) hNearby(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	lat := qv(q, "lat")
 	lon := qv(q, "lon")
 	radius := math.Max(100, math.Min(10000, parseIntOr(qv(q, "radius"), 800)))
@@ -2467,7 +2471,8 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 	if canonical := s.resolveStopName(str); canonical != "" {
 		return canonical
 	}
-	found, err := s.searchStreets(str, 1)
+	geoQ := truncateGeocodeQuery(jsTrim(str))
+	found, err := s.searchStreets(geoQ, 1)
 	if err == nil && len(found) > 0 {
 		return O("lat", found[0].Get("lat"), "lon", found[0].Get("lon"), "name", or(found[0].Get("name"), str))
 	}
@@ -2480,7 +2485,7 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 		baseCtx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 4*time.Second)
-	catHits := s.geocodeCataloniaWithAwait(ctx, str, 1, awaitFn)
+	catHits := s.geocodeCataloniaWithAwait(ctx, geoQ, 1, awaitFn)
 	cancel()
 	if len(catHits) > 0 && (catHits[0].Lat != 0 || catHits[0].Lon != 0) {
 		return O("lat", catHits[0].Lat, "lon", catHits[0].Lon, "name", catHits[0].Name)
@@ -2489,6 +2494,7 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 }
 
 func (s *Server) hPlan(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	numeric := func(name string, min, max float64) bool {
 		v := qv(q, name)
 		if isUndef(v) {

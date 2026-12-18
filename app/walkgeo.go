@@ -362,7 +362,7 @@ func sliceObjs(list []*Obj, limit int) []*Obj {
 
 // searchStreets queries Photon around Mataró; errors yield an empty list.
 func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() []*Obj) []*Obj {
-	rawQ := jsTrim(query)
+	rawQ := truncateGeocodeQuery(jsTrim(query))
 	if utf16Count(rawQ) < 2 {
 		return []*Obj{}
 	}
