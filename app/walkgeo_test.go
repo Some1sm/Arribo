@@ -737,3 +737,94 @@ func TestStreetGeocoderSortsAndCachesAllFeaturesBeforeSlicing(t *testing.T) {
 		t.Fatalf("out-of-radius query returned %d results, want 0", len(got))
 	}
 }
+
+func TestPedestrianRouterFallbackDetourFactor(t *testing.T) {
+	if streetWalkDetour != 1.25 || railWalkDetour != streetWalkDetour {
+		t.Fatalf("detour constants mismatch: streetWalkDetour=%v railWalkDetour=%v, want 1.25", streetWalkDetour, railWalkDetour)
+	}
+
+	// Build two points separated by exactly ~320m straight-line distance.
+	from := []float64{41.5400, 2.4400}
+	dLat320 := 320.0 / (6371000.0 * math.Pi / 180.0)
+	to320 := []float64{from[0] + dLat320, from[1]}
+	straight := distM(from[0], from[1], to320[0], to320[1])
+	if math.Abs(straight-320.0) > 0.01 {
+		t.Fatalf("test fixture straight-line distance = %.4f, want 320.0", straight)
+	}
+
+	// 1. Offline / fallback route applies 1.25x street detour to both distance and duration.
+	prOffline := &pedestrianRouter{maxEntry: 16, cache: map[string]*walkCacheEntry{}, pending: map[string]*walkFlight{}}
+	res, err := prOffline.route(context.Background(), from, to320, 80, &walkBudget{remaining: 1})
+	if err != nil {
+		t.Fatalf("offline route error: %v", err)
+	}
+	if !res.approximate || res.source != "approximate" {
+		t.Fatalf("expected approximate fallback, got source=%q approximate=%v", res.source, res.approximate)
+	}
+	if res.distanceMeters != 400 {
+		t.Fatalf("fallback distanceMeters = %v, want 400 (320 * 1.25)", res.distanceMeters)
+	}
+	if res.durationSeconds != 300 {
+		t.Fatalf("fallback durationSeconds = %v, want 300 (ceil(400 / 80 * 60))", res.durationSeconds)
+	}
+
+	// 2. Same-point and sub-1m legs short-circuit without calling ORS (even if 0.85 * 1.25 > 1).
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"features": [{
+				"properties": {"summary": {"distance": 350, "duration": 260}},
+				"geometry": {"type": "LineString", "coordinates": [[2.4400, 41.5400], [2.4400, 41.5429]]}
+			}]
+		}`))
+	}))
+	defer srv.Close()
+	t.Cleanup(func() { upstreamGuard.recordSuccess("ors:" + upstreamHostKey(srv.URL)) })
+
+	prOnline := &pedestrianRouter{
+		url:      srv.URL,
+		timeout:  2 * time.Second,
+		maxEntry: 16,
+		cache:    map[string]*walkCacheEntry{},
+		pending:  map[string]*walkFlight{},
+	}
+
+	sameRes, err := prOnline.route(context.Background(), from, from, 80, &walkBudget{remaining: 4})
+	if err != nil {
+		t.Fatalf("same-point route error: %v", err)
+	}
+	if sameRes.distanceMeters != 0 || sameRes.durationSeconds != 0 || hits.Load() != 0 {
+		t.Fatalf("same-point unexpected: dist=%v dur=%v hits=%d", sameRes.distanceMeters, sameRes.durationSeconds, hits.Load())
+	}
+
+	dLatSub1m := 0.85 / (6371000.0 * math.Pi / 180.0)
+	sub1mTo := []float64{from[0] + dLatSub1m, from[1]}
+	if d := distM(from[0], from[1], sub1mTo[0], sub1mTo[1]); d >= 1 {
+		t.Fatalf("sub-1m fixture dist = %.4f, want < 1", d)
+	}
+	sub1mRes, err := prOnline.route(context.Background(), from, sub1mTo, 80, &walkBudget{remaining: 4})
+	if err != nil {
+		t.Fatalf("sub-1m route error: %v", err)
+	}
+	if !sub1mRes.approximate || hits.Load() != 0 {
+		t.Fatalf("sub-1m leg should short-circuit without ORS call: approx=%v hits=%d", sub1mRes.approximate, hits.Load())
+	}
+
+	// 3. ORS-routed results are NOT multiplied by streetWalkDetour.
+	orsRes, err := prOnline.route(context.Background(), from, to320, 80, &walkBudget{remaining: 4})
+	if err != nil {
+		t.Fatalf("ORS route error: %v", err)
+	}
+	if orsRes.approximate || orsRes.source != "openrouteservice" {
+		t.Fatalf("expected ORS result, got %+v", orsRes)
+	}
+	if orsRes.distanceMeters != 350 {
+		t.Fatalf("ORS distanceMeters = %v, want 350 (no 1.25x detour applied)", orsRes.distanceMeters)
+	}
+	wantORSDur := math.Max(260, math.Ceil(350.0/80.0*60.0))
+	if orsRes.durationSeconds != wantORSDur {
+		t.Fatalf("ORS durationSeconds = %v, want %v", orsRes.durationSeconds, wantORSDur)
+	}
+}
