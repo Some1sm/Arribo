@@ -197,7 +197,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		headsign[d.DirectionID] = d.Headsign
 	}
 	buses, stale := railLineTrains(info, code, ref, direction, headsign, feeds, now)
-	source := "gtfsrt"
+	prov := operatorProvenanceFor(info)
+	source := prov.RailPositionSource
 	var turnaround any
 	switch info.ID {
 	case movAgencyID:
@@ -241,9 +242,14 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			source = "timetable"
 		}
 	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID:
-		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: prefer AMB real GPS if present,
-		// else estimate positions from live moventis.es hub/stop predictions.
-		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
+		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: non-live Sarbus routes (TAD,
+		// Valldoreix) stay on static GTFS schedules; otherwise prefer AMB real
+		// GPS if present, else estimate positions from live moventis.es
+		// hub/stop predictions.
+		if info.ID == movSarbusAgencyID && isMovSarbusNonLiveRoute(code, prof) {
+			buses, stale = []any{}, 0
+			source = "gtfs_schedule"
+		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
 		} else {
@@ -333,7 +339,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"railData", O(
 			"source", source,
 			"attribution", attribution,
-			"positionsEstimated", (info.ID == movAgencyID && !anyMeasured(buses)) || (isMovNapLiveAgency(info.ID) && !anyMeasured(buses)) || (info.ID == tmbAgencyID && !tmbIsMetroCode(code)) || info.ID == gironaAgencyID || source == "girona_bus_predictions" || info.ID == movLleidaAgencyID || info.ID == reusAgencyID || isTramAgency(info.ID),
+			"positionsEstimated", railLinePositionsEstimated(info, code, prof, source, buses),
 			"stopsFrom", "longest_trip",
 			"staleAfterSec", trainStaleAfter(info.ID),
 			"staleTrains", float64(stale),
@@ -341,6 +347,26 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			"profileAvailable", prof != nil,
 		),
 	)
+}
+
+func railLinePositionsEstimated(info operatorInfo, code string, prof *rtLineProfile, source string, buses []any) bool {
+	if source == "gtfs_schedule" {
+		return false
+	}
+	if source == "girona_bus_predictions" {
+		return true
+	}
+	if info.ID == movSarbusAgencyID && isMovSarbusNonLiveRoute(code, prof) {
+		return false
+	}
+	prov := operatorProvenanceFor(info)
+	if prov.Positions != catalogPositionsEstimated {
+		return false
+	}
+	if (info.ID == movAgencyID || isMovNapLiveAgency(info.ID)) && anyMeasured(buses) {
+		return false
+	}
+	return true
 }
 
 // railLineTrains is the line's trains for the view, built on trainJSON so

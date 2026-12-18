@@ -12,11 +12,17 @@
     const rt = op?.realtime || (op?.id === 'mataro' ? 'gps' : '');
     switch (rt) {
       case 'gps': return window.TransitUtils.t('sources.tierGps', null, 'GPS en temps real');
-      case 'gtfsrt': return window.TransitUtils.t('sources.tierGtfsrt', null, 'GTFS-RT en temps real');
-      case 'predictions': return window.TransitUtils.t('sources.tierPred', null, 'Previsions en temps real');
+      case 'positions':
+      case 'gtfsrt':
+        return window.TransitUtils.t('sources.tierGtfsrt', null, 'GTFS-RT en temps real');
+      case 'predicted':
+      case 'predictions':
+        return window.TransitUtils.t('sources.tierPred', null, 'Previsions en temps real');
       case 'estimated': return window.TransitUtils.t('sources.tierEst', null, 'Posició estimada');
       case 'unofficial': return window.TransitUtils.t('sources.tierUnofficial', null, 'Temps real (no oficial)');
-      default: return window.TransitUtils.t('sources.tierSchedule', null, 'Horari GTFS');
+      case 'timetable':
+      default:
+        return window.TransitUtils.t('sources.tierSchedule', null, 'Horari GTFS');
     }
   }
 
