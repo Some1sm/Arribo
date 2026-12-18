@@ -1,7 +1,4 @@
-/**
- * Arribo! i18n dictionary: CA (main).
- * Loaded on demand by public/js/i18n/i18n.js.
- */
+/* Arribo! i18n dictionary: CA (main). Loaded on demand by public/js/i18n/i18n.js. */
 (function (global) {
   'use strict';
   const dict = {
@@ -16,6 +13,7 @@
     'header.pill.multi': "Catalunya",
     'title.trains': "Arribo! | Busos i trens en temps real",
     'title.lines': "Arribo! | Transport públic en temps real",
+    'title.activeLine': "{line} | Temps real | Arribo!",
     'filter.allLines': "Totes les línies ({n})",
     'filter.moreOperators': "Mostra tots els operadors",
     'filter.lessOperators': "Mostra menys operadors",

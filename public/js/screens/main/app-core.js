@@ -489,6 +489,31 @@ constructor() {
     this._openModalBackdrop(overlay, backBtn, { onClose: closeDialog, fallbackFocus });
   },
 
+  formatLineTitle(lineData, fallbackId) {
+    const code = String(lineData?.code || lineData?.id || fallbackId || '').trim();
+    const name = String(lineData?.name || '').trim();
+    if (!name || (code && name.toLowerCase() === code.toLowerCase())) return code;
+    if (!code || name.toLowerCase().startsWith(code.toLowerCase())) return name;
+    return `${code} — ${name}`;
+  },
+
+  updateDocumentTitle(lineData) {
+    const t = window.TransitUtils?.t || ((k, _v, fb) => fb || k);
+    if (this.activeLineId) {
+      const info = lineData || this.catalogLine?.(this.activeLineId) || null;
+      const line = this.formatLineTitle(info, this.activeLineId);
+      if (line) {
+        const next = t('title.activeLine', { line }, `${line} | Temps real | Arribo!`);
+        if (next && next !== 'title.activeLine') document.title = next;
+        return;
+      }
+    }
+    const ops = this.catalogOperators?.() || [];
+    const key = ops.some(o => o.mode && o.mode !== 'bus') ? 'title.trains' : 'title.lines';
+    const next = t(key, undefined, 'Arribo! | Transport públic en temps real');
+    if (next && next !== key) document.title = next;
+  },
+
   showLandingView() {
     this.activeRequestSeq = (this.activeRequestSeq || 0) + 1;
     this._inFlightRefreshKey = null;
@@ -500,15 +525,8 @@ constructor() {
 
     const landingView = document.getElementById('view-landing');
     const activeLineView = document.getElementById('view-active-line');
-
-    if (landingView) {
-      landingView.classList.add('active');
-      landingView.removeAttribute('style');
-    }
-    if (activeLineView) {
-      activeLineView.classList.remove('active');
-      activeLineView.removeAttribute('style');
-    }
+    if (landingView) { landingView.classList.add('active'); landingView.removeAttribute('style'); }
+    if (activeLineView) { activeLineView.classList.remove('active'); activeLineView.removeAttribute('style'); }
     document.body?.classList?.add('is-landing-view');
     this._setWorkspaceReordering?.(false);
     this._syncNetworkMapFullscreen?.();
@@ -535,7 +553,8 @@ constructor() {
       modeBadge.className = 'header-mode-badge universal';
     }
     if (subtitle) subtitle.textContent = window.TransitUtils?.t ? window.TransitUtils.t('header.subtitleSingle') : 'Mataró Bus Urbà en directe';
-    document.title = window.TransitUtils?.t ? window.TransitUtils.t('title.lines') : 'Arribo! | Transport públic en temps real';
+
+    this.updateDocumentTitle?.();
     this._landingFavRefreshElapsed = 0;
     this.renderLandingHeader();
     this.renderLandingFavoriteLines();
@@ -543,30 +562,22 @@ constructor() {
     this.updateHeaderFavoritesBadge();
 
     this.resumeNetworkMap();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
-    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
   },
 
   showActiveLineView() {
     this.ensureViewModeControlsExist();
     const landingView = document.getElementById('view-landing');
     const activeLineView = document.getElementById('view-active-line');
-
-    if (landingView) {
-      landingView.classList.remove('active');
-      landingView.removeAttribute('style');
-    }
-    if (activeLineView) {
-      activeLineView.classList.add('active');
-      activeLineView.removeAttribute('style');
-    }
+    if (landingView) { landingView.classList.remove('active'); landingView.removeAttribute('style'); }
+    if (activeLineView) { activeLineView.classList.add('active'); activeLineView.removeAttribute('style'); }
     document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
     this._scrollingToLandingTop = false;
     this.closeNetworkMapFilter?.({ restoreFocus: false });
     window.TransitUtils?.OverlayCoordinator?.dismissAll?.();
     this._syncNetworkMapFullscreen?.();
     this.setLandingForegroundInert(false);
+    this.updateDocumentTitle?.();
 
     // The landing map is now off-screen; stop its poll and drop it out of the
     // animation loop so only the single-line map is doing per-frame work.
@@ -574,14 +585,8 @@ constructor() {
 
     if (this.mapController) {
       this.mapController.invalidateSize();
-      setTimeout(() => {
-        this.mapController?.invalidateSize();
-        this.mapController?.fitRouteBounds();
-      }, 100);
-      setTimeout(() => {
-        this.mapController?.invalidateSize();
-        this.mapController?.fitRouteBounds();
-      }, 350);
+      setTimeout(() => { this.mapController?.invalidateSize(); this.mapController?.fitRouteBounds(); }, 100);
+      setTimeout(() => { this.mapController?.invalidateSize(); this.mapController?.fitRouteBounds(); }, 350);
     }
   },
 

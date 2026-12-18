@@ -1784,11 +1784,15 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
 
-// =========================================================================
+// ==================================================================}
+
+{
 // 13. Shared disclosure helper, trilingual keys, and three disclosure controls
 //     (stop-modal .modal-hub-toggle, observatori .stop-heat-col-expand,
 //     and bus popup [data-toggle-ghost-notice] live/lang refresh preservation)
-// =========================================================================
+// ==================================================================}
+
+{
 console.log('\n13. Shared disclosure helpers and dynamic disclosure controls (WCAG 2.2 SC 4.1.2)');
 
 function loadLocaleDict(lang) {
@@ -2452,6 +2456,216 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   assert.match(globalChipRule[1], /\bwhite-space\s*:\s*nowrap\b/, 'global .chip retains white-space: nowrap');
 
   ok('mobile landing footer avoids negative horizontal margins and Observatori .op-feed chips wrap cleanly');
+}
+
+{
+// ── Localized <title> and dynamic document.title updates (WCAG 2.2 SC 2.4.2, 3.1.2) ─
+{
+  const loadLocaleDict = (lang, namespaces) => {
+    const dicts = {};
+    const s = {
+      window: {
+        ArriboI18n: {
+          _register(code, d) { dicts[code] = Object.assign(dicts[code] || {}, d); }
+        }
+      }
+    };
+    s.globalThis = s.window;
+    for (const file of fl.I18N_LOCALE_FILES(lang, namespaces)) {
+      vm.runInNewContext(read(file), s, { filename: file });
+    }
+    return dicts[lang] || {};
+  };
+
+  for (const file of htmlFiles) {
+    const html = read(file);
+    const titles = extractTagBlocks(html, 'title');
+    assert.equal(titles.length, 1, `${file}: must have exactly one <title> element`);
+    const titleEl = titles[0];
+    assert.ok(titleEl.inner.trim().length > 0, `${file}: <title> must have non-empty Catalan text`);
+    const i18nKey = getAttr(titleEl.attrs, 'data-i18n');
+    assert.ok(i18nKey, `${file}: <title> must bind a data-i18n key`);
+
+    const nsMatch = /data-i18n-namespaces="([^"]+)"/i.exec(html);
+    const namespaces = nsMatch ? nsMatch[1].trim().split(/\s+/) : ['common'];
+    for (const lang of ['es', 'en']) {
+      const dict = loadLocaleDict(lang, namespaces);
+      assert.ok(typeof dict[i18nKey] === 'string' && dict[i18nKey].trim().length > 0, `${file}: ${lang} dictionary defines ${i18nKey}`);
+    }
+  }
+
+  const mainDicts = {
+    ca: loadLocaleDict('ca', ['common', 'main']),
+    es: loadLocaleDict('es', ['common', 'main']),
+    en: loadLocaleDict('en', ['common', 'main'])
+  };
+  for (const lang of ['ca', 'es', 'en']) {
+    for (const key of ['title.lines', 'title.trains', 'title.activeLine']) {
+      assert.ok(typeof mainDicts[lang][key] === 'string' && mainDicts[lang][key].trim().length > 0, `${lang} main dictionary defines ${key}`);
+    }
+    assert.ok(mainDicts[lang]['title.activeLine'].startsWith('{line}'), `${lang} title.activeLine leads with {line} (G88/G127)`);
+  }
+  const catalanLeakRe = /\b(temps real|transport públic|busos i trens)\b/i;
+  for (const lang of ['es', 'en']) {
+    for (const key of ['title.lines', 'title.trains', 'title.activeLine']) {
+      assert.doesNotMatch(mainDicts[lang][key], catalanLeakRe, `${lang} ${key} has no Catalan leftovers`);
+    }
+  }
+
+  // Behavioral VM check on TransitApp.prototype + ArriboI18n.setLang
+  const docListeners = new Map();
+  const titleNode = {
+    tagName: 'TITLE',
+    dataset: { i18n: 'title.lines' },
+    get textContent() { return doc.title; },
+    set textContent(v) { doc.title = String(v); }
+  };
+  const doc = {
+    title: 'Arribo! | Transport públic de Catalunya en temps real',
+    readyState: 'complete',
+    documentElement: {
+      lang: 'ca',
+      getAttribute(attr) { return attr === 'data-i18n-namespaces' ? 'common main' : null; }
+    },
+    body: { classList: { add() {}, remove() {}, toggle() {} }, dataset: {}, style: {} },
+    head: { appendChild() {} },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      if (sel === '[data-i18n]') return [titleNode];
+      return [];
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of docListeners.get(ev.type) || []) fn(ev);
+    }
+  };
+  const win = {
+    document: doc,
+    location: { hash: '', search: '', pathname: '/' },
+    history: { replaceState() {}, pushState() {} },
+    addEventListener() {},
+    localStorage: { getItem: () => null, setItem() {} }
+  };
+  const sandbox = {
+    window: win,
+    document: doc,
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    URLSearchParams,
+    console, Math, Number, String, Boolean, Array, Object, Date, RegExp, Map, Set, Promise, Error, setTimeout, clearTimeout
+  };
+  sandbox.globalThis = win;
+  vm.createContext(sandbox);
+  for (const lang of ['ca', 'es', 'en']) {
+    for (const file of fl.I18N_LOCALE_FILES(lang, ['common', 'main'])) {
+      vm.runInContext(read(file), sandbox, { filename: file });
+    }
+  }
+  vm.runInContext(read(fl.I18N_ENGINE_FILE), sandbox, { filename: fl.I18N_ENGINE_FILE });
+  vm.runInContext(read('public/js/shared/formatters.js'), sandbox, { filename: 'public/js/shared/formatters.js' });
+  vm.runInContext(read('public/js/shared/utils.js'), sandbox, { filename: 'public/js/shared/utils.js' });
+  vm.runInContext(read('public/js/screens/main/app-core.js'), sandbox, { filename: 'public/js/screens/main/app-core.js' });
+  vm.runInContext(read('public/js/screens/main/landing-catalog.js'), sandbox, { filename: 'public/js/screens/main/landing-catalog.js' });
+  vm.runInContext(read('public/js/screens/main/line-status.js'), sandbox, { filename: 'public/js/screens/main/line-status.js' });
+  vm.runInContext(read('public/js/screens/main/landing-search.js'), sandbox, { filename: 'public/js/screens/main/landing-search.js' });
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'export-transit-app.js' });
+
+  const app = Object.create(win.__TransitApp.prototype);
+  app.activeLineId = null;
+  app.activeLineData = null;
+  app.targetStopsByLine = {};
+  app.availableLines = [{ id: '1', code: 'L1', name: 'Circular Mataró' }];
+  app.catalogAllLines = [];
+  app.operators = [{ id: 'mataro', name: 'Mataró Bus', mode: 'bus' }];
+  app.catalogOperators = () => app.operators;
+  app.pickerLines = () => app.availableLines;
+  app.renderLandingFeatures = () => {};
+  app.renderLandingFavoriteLines = () => {};
+  app.renderLandingFavorites = () => {};
+  app.updateHeaderFavoritesBadge = () => {};
+  app.resumeNetworkMap = () => {};
+  app.pauseNetworkMap = () => {};
+  app.ensureViewModeControlsExist = () => {};
+  app.setLandingForegroundInert = () => {};
+  app._cancelRailStationRequest = () => {};
+  app.updateThemeButton = () => {};
+  app.renderLandingFilterTabs = () => {};
+  app.renderLandingLines = () => {};
+  app.renderPickerFilterTabs = () => {};
+  app.renderLinePickerHeader = () => {};
+  app.renderLinePicker = () => {};
+  app.renderDirectionButtons = () => {};
+  app.updateTargetFavButton = () => {};
+  app.updateCountdownLabel = () => {};
+  app.renderLineBanner = () => {};
+  app.renderDisruptionsBanner = () => {};
+  app.renderRailPanel = () => {};
+  app.updateActiveBusesCount = () => {};
+  app.populateSelect = () => {};
+  app.renderRouteTimeline = () => {};
+  app.setStopsViewMode = () => {};
+  app.renderStopsBrowser = () => {};
+  app.renderMapDirectionLegend = () => {};
+
+  app.setupLandingControls();
+
+  // 1. Single-operator fallback (ops.length <= 1) across ca, en, es
+  app.showLandingView();
+  assert.equal(doc.title, mainDicts.ca['title.lines'], 'single-operator landing view sets ca title.lines');
+  win.ArriboI18n.setLang('en');
+  assert.equal(doc.title, mainDicts.en['title.lines'], 'live switch to en updates single-operator landing title');
+  assert.doesNotMatch(doc.title, catalanLeakRe);
+  win.ArriboI18n.setLang('es');
+  assert.equal(doc.title, mainDicts.es['title.lines'], 'live switch to es updates single-operator landing title');
+  assert.doesNotMatch(doc.title, catalanLeakRe);
+
+  // 2. Multi-operator with rail across es, en, ca
+  app.operators = [
+    { id: 'mataro', name: 'Mataró Bus', mode: 'bus' },
+    { id: 'rodalies', name: 'Rodalies', mode: 'rail' }
+  ];
+  app.renderLandingHeader();
+  assert.equal(doc.title, mainDicts.es['title.trains'], 'multi-operator rail landing view sets es title.trains');
+  win.ArriboI18n.setLang('en');
+  assert.equal(doc.title, mainDicts.en['title.trains'], 'live switch to en updates rail landing title');
+
+  // 3. Active line view: optimistic catalog lookup, updateHeaderBrand, and live arribo:lang switch
+  app.activeLineId = '1';
+  app.activeLineData = null;
+  app.showActiveLineView();
+  assert.equal(doc.title, 'L1 — Circular Mataró | Live | Arribo!', 'showActiveLineView sets optimistic localized active line title');
+
+  // Language switch before activeLineData finishes loading must still keep line title (not reset to title.lines)
+  win.ArriboI18n.setLang('es');
+  assert.equal(doc.title, 'L1 — Circular Mataró | Tiempo real | Arribo!', 'arribo:lang updates active line title before activeLineData loads');
+  assert.doesNotMatch(doc.title, catalanLeakRe);
+
+  // Full line data via updateHeaderBrand (including name starting with code and name === code)
+  app.activeLineData = { id: '1', code: 'L1', name: 'L1 Circular' };
+  app.updateHeaderBrand(app.activeLineData);
+  assert.equal(doc.title, 'L1 Circular | Tiempo real | Arribo!', 'updateHeaderBrand avoids duplicating code when name starts with code');
+
+  app.activeLineData = { id: 'rodalies:R1', code: 'R1', name: 'R1' };
+  app.activeLineId = 'rodalies:R1';
+  app.updateHeaderBrand(app.activeLineData);
+  assert.equal(doc.title, 'R1 | Tiempo real | Arribo!', 'updateHeaderBrand avoids duplicating code when name equals code');
+
+  win.ArriboI18n.setLang('en');
+  assert.equal(doc.title, 'R1 | Live | Arribo!', 'arribo:lang translates active line title with activeLineData to en');
+  win.ArriboI18n.setLang('ca');
+  assert.equal(doc.title, 'R1 | Temps real | Arribo!', 'arribo:lang translates active line title with activeLineData to ca');
+
+  // 4. Invalid line recovery restores localized landing title
+  win.ArriboI18n.setLang('en');
+  app.activeLineId = null;
+  app.activeLineData = null;
+  app.showLandingView();
+  assert.equal(doc.title, mainDicts.en['title.trains'], 'returning to landing view restores localized landing title');
+
+  ok('all HTML pages bind localized <title> keys and TransitApp updates document.title across landing, active line, single-operator fallback, and arribo:lang switches');
 }
 
 stopModalCheckPromise.then(() => {
