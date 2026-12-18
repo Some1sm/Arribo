@@ -28,6 +28,134 @@ const (
 	railNetworkMinVisits  = 3
 )
 
+type netAgg struct {
+	visits   float64
+	delaySum float64
+	maxDelay float64
+	hasMax   bool
+	early    float64
+	onTime   float64
+	late     float64
+	severe   float64
+}
+
+func addNet(a *netAgg, visits, delaySum, maxDelay, early, onTime, late, severe float64, hasMax bool) {
+	a.visits += visits
+	a.delaySum += delaySum
+	if hasMax && (!a.hasMax || maxDelay > a.maxDelay) {
+		a.maxDelay = maxDelay
+		a.hasMax = true
+	}
+	a.early += early
+	a.onTime += onTime
+	a.late += late
+	a.severe += severe
+}
+
+type netStopKey struct{ line, stop string }
+
+type netStopAgg struct {
+	line   string
+	stop   string
+	agg    netAgg
+	byHour map[int]*netAgg
+}
+
+type netOpAgg struct {
+	total netAgg
+	lines map[string]*netAgg
+	stops map[netStopKey]*netStopAgg
+	hours [24]*netAgg
+}
+
+func addNetLineHour(oa *netOpAgg, line string, hr int, visits, delaySum, maxDelay, early, onTime, late, severe float64, hasMax bool) {
+	addNet(&oa.total, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+	la := oa.lines[line]
+	if la == nil {
+		la = &netAgg{}
+		oa.lines[line] = la
+	}
+	addNet(la, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+	if hr >= 0 && hr < 24 {
+		ha := oa.hours[hr]
+		if ha == nil {
+			ha = &netAgg{}
+			oa.hours[hr] = ha
+		}
+		addNet(ha, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+	}
+}
+
+func addNetStopHour(oa *netOpAgg, line, stop string, hr int, visits, delaySum, maxDelay, severe float64, hasMax bool) {
+	sk := netStopKey{line, stop}
+	sa := oa.stops[sk]
+	if sa == nil {
+		sa = &netStopAgg{line: line, stop: stop, byHour: map[int]*netAgg{}}
+		oa.stops[sk] = sa
+	}
+	addNet(&sa.agg, visits, delaySum, maxDelay, 0, 0, 0, severe, hasMax)
+	if hr >= 0 && hr < 24 {
+		sha := sa.byHour[hr]
+		if sha == nil {
+			sha = &netAgg{}
+			sa.byHour[hr] = sha
+		}
+		addNet(sha, visits, delaySum, maxDelay, 0, 0, 0, severe, hasMax)
+	}
+}
+
+func classifyNetDelay(delay, onTimeMax float64) (early, onTime, late, severe float64) {
+	if delay < -1 {
+		early = 1
+	} else if delay <= onTimeMax {
+		onTime = 1
+	} else {
+		late = 1
+	}
+	if delay > railSevereLateMins {
+		severe = 1
+	}
+	return
+}
+
+// networkStopVisitScanner returns an h.each row callback for stop_visits scans
+// in getNetworkReport. When includeStops is true, rows carry 5 columns
+// (agency_id, line_code, stop_name, delay_mins, last_ts); when false, rows
+// carry 4 columns (agency_id, line_code, delay_mins, last_ts).
+func networkStopVisitScanner(
+	opAggs map[string]*netOpAgg,
+	opOnTime map[string]float64,
+	includeLines, includeStops bool,
+) func([]string, []any) bool {
+	return func(_ []string, vals []any) bool {
+		agID := jsString(vals[0])
+		oa := opAggs[agID]
+		if oa == nil {
+			return true
+		}
+		line := jsString(vals[1])
+		var stop string
+		var delay, ts float64
+		if includeStops {
+			stop = jsString(vals[2])
+			delay = jsNumber(vals[3])
+			ts = jsNumber(vals[4])
+		} else {
+			delay = jsNumber(vals[2])
+			ts = jsNumber(vals[3])
+		}
+		hr := madridTime(int64(ts)).Hour()
+		early, onTime, late, severe := classifyNetDelay(delay, opOnTime[agID])
+		if includeLines {
+			addNetLineHour(oa, line, hr, 1, delay, delay, early, onTime, late, severe, true)
+		}
+		if includeStops {
+			addNetStopHour(oa, line, stop, hr, 1, delay, delay, severe, true)
+		}
+		return true
+	}
+}
+
 // getNetworkReport builds the per-operator blocks for the last `hours`.
 // feeds is each poller's live state (gtfsRtFeedStats), for the operator's
 // data-status panel.
@@ -51,41 +179,6 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 		}
 		return jsRound(jsNumber(part)*1000/n) / 10
 	}
-	type netAgg struct {
-		visits   float64
-		delaySum float64
-		maxDelay float64
-		hasMax   bool
-		early    float64
-		onTime   float64
-		late     float64
-		severe   float64
-	}
-	addNet := func(a *netAgg, visits, delaySum, maxDelay, early, onTime, late, severe float64, hasMax bool) {
-		a.visits += visits
-		a.delaySum += delaySum
-		if hasMax && (!a.hasMax || maxDelay > a.maxDelay) {
-			a.maxDelay = maxDelay
-			a.hasMax = true
-		}
-		a.early += early
-		a.onTime += onTime
-		a.late += late
-		a.severe += severe
-	}
-	type stopKey struct{ line, stop string }
-	type netStopAgg struct {
-		line   string
-		stop   string
-		agg    netAgg
-		byHour map[int]*netAgg
-	}
-	type netOpAgg struct {
-		total netAgg
-		lines map[string]*netAgg
-		stops map[stopKey]*netStopAgg
-		hours [24]*netAgg
-	}
 
 	opAggs := map[string]*netOpAgg{}
 	opOnTime := map[string]float64{}
@@ -94,60 +187,13 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 	for i, op := range reportOperators {
 		opAggs[op.ID] = &netOpAgg{
 			lines: map[string]*netAgg{},
-			stops: map[stopKey]*netStopAgg{},
+			stops: map[netStopKey]*netStopAgg{},
 		}
 		opOnTime[op.ID] = op.OnTimeMaxMins
 		placeholders[i] = "?"
 		opIDs[i] = op.ID
 	}
 	inPlaceholders := strings.Join(placeholders, ", ")
-	addLineHour := func(oa *netOpAgg, line string, hr int, visits, delaySum, maxDelay, early, onTime, late, severe float64, hasMax bool) {
-		addNet(&oa.total, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
-		la := oa.lines[line]
-		if la == nil {
-			la = &netAgg{}
-			oa.lines[line] = la
-		}
-		addNet(la, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
-		if hr >= 0 && hr < 24 {
-			ha := oa.hours[hr]
-			if ha == nil {
-				ha = &netAgg{}
-				oa.hours[hr] = ha
-			}
-			addNet(ha, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
-		}
-	}
-	addStopHour := func(oa *netOpAgg, line, stop string, hr int, visits, delaySum, maxDelay, severe float64, hasMax bool) {
-		sk := stopKey{line, stop}
-		sa := oa.stops[sk]
-		if sa == nil {
-			sa = &netStopAgg{line: line, stop: stop, byHour: map[int]*netAgg{}}
-			oa.stops[sk] = sa
-		}
-		addNet(&sa.agg, visits, delaySum, maxDelay, 0, 0, 0, severe, hasMax)
-		if hr >= 0 && hr < 24 {
-			sha := sa.byHour[hr]
-			if sha == nil {
-				sha = &netAgg{}
-				sa.byHour[hr] = sha
-			}
-			addNet(sha, visits, delaySum, maxDelay, 0, 0, 0, severe, hasMax)
-		}
-	}
-	classifyDelay := func(delay, onTimeMax float64) (early, onTime, late, severe float64) {
-		if delay < -1 {
-			early = 1
-		} else if delay <= onTimeMax {
-			onTime = 1
-		} else {
-			late = 1
-		}
-		if delay > railSevereLateMins {
-			severe = 1
-		}
-		return
-	}
 	parseHour2 := func(s string) int {
 		if len(s) == 2 && s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' {
 			return int(s[0]-'0')*10 + int(s[1]-'0')
@@ -174,21 +220,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 			  FROM stop_visits
 			  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
 				args,
-				func(_ []string, vals []any) bool {
-					agID := jsString(vals[0])
-					oa := opAggs[agID]
-					if oa == nil {
-						return true
-					}
-					line := jsString(vals[1])
-					stop := jsString(vals[2])
-					delay := jsNumber(vals[3])
-					hr := madridTime(int64(jsNumber(vals[4]))).Hour()
-					early, onTime, late, severe := classifyDelay(delay, opOnTime[agID])
-					addLineHour(oa, line, hr, 1, delay, delay, early, onTime, late, severe, true)
-					addStopHour(oa, line, stop, hr, 1, delay, delay, severe, true)
-					return true
-				})
+				networkStopVisitScanner(opAggs, opOnTime, true, true))
 			if err != nil {
 				return nil, err
 			}
@@ -228,7 +260,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 					onTime := jsNumber(or(vals[7], 0.0))
 					late := jsNumber(or(vals[8], 0.0))
 					severe := jsNumber(or(vals[9], 0.0))
-					addLineHour(oa, line, hr, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+					addNetLineHour(oa, line, hr, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
 					return true
 				})
 			if err != nil {
@@ -259,7 +291,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 					hasMax := !isNullish(vals[6])
 					maxDelay := jsNumber(or(vals[6], 0.0))
 					severe := jsNumber(or(vals[7], 0.0))
-					addStopHour(oa, line, stop, hr, visits, delaySum, maxDelay, severe, hasMax)
+					addNetStopHour(oa, line, stop, hr, visits, delaySum, maxDelay, severe, hasMax)
 					return true
 				})
 			if err != nil {
@@ -273,21 +305,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 				  FROM stop_visits
 				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
 					boundaryArgs,
-					func(_ []string, vals []any) bool {
-						agID := jsString(vals[0])
-						oa := opAggs[agID]
-						if oa == nil {
-							return true
-						}
-						line := jsString(vals[1])
-						stop := jsString(vals[2])
-						delay := jsNumber(vals[3])
-						hr := madridTime(int64(jsNumber(vals[4]))).Hour()
-						early, onTime, late, severe := classifyDelay(delay, opOnTime[agID])
-						addLineHour(oa, line, hr, 1, delay, delay, early, onTime, late, severe, true)
-						addStopHour(oa, line, stop, hr, 1, delay, delay, severe, true)
-						return true
-					})
+					networkStopVisitScanner(opAggs, opOnTime, true, true))
 				if err != nil {
 					return nil, err
 				}
@@ -300,21 +318,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 					  FROM stop_visits
 					  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
 						tailArgs,
-						func(_ []string, vals []any) bool {
-							agID := jsString(vals[0])
-							oa := opAggs[agID]
-							if oa == nil {
-								return true
-							}
-							line := jsString(vals[1])
-							stop := jsString(vals[2])
-							delay := jsNumber(vals[3])
-							hr := madridTime(int64(jsNumber(vals[4]))).Hour()
-							early, onTime, late, severe := classifyDelay(delay, opOnTime[agID])
-							addLineHour(oa, line, hr, 1, delay, delay, early, onTime, late, severe, true)
-							addStopHour(oa, line, stop, hr, 1, delay, delay, severe, true)
-							return true
-						})
+						networkStopVisitScanner(opAggs, opOnTime, true, true))
 					if err != nil {
 						return nil, err
 					}
@@ -326,19 +330,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 				  FROM stop_visits
 				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
 					lineBoundaryArgs,
-					func(_ []string, vals []any) bool {
-						agID := jsString(vals[0])
-						oa := opAggs[agID]
-						if oa == nil {
-							return true
-						}
-						line := jsString(vals[1])
-						delay := jsNumber(vals[2])
-						hr := madridTime(int64(jsNumber(vals[3]))).Hour()
-						early, onTime, late, severe := classifyDelay(delay, opOnTime[agID])
-						addLineHour(oa, line, hr, 1, delay, delay, early, onTime, late, severe, true)
-						return true
-					})
+					networkStopVisitScanner(opAggs, opOnTime, true, false))
 				if err != nil {
 					return nil, err
 				}
@@ -349,19 +341,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 					  FROM stop_visits
 					  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
 						lineTailArgs,
-						func(_ []string, vals []any) bool {
-							agID := jsString(vals[0])
-							oa := opAggs[agID]
-							if oa == nil {
-								return true
-							}
-							line := jsString(vals[1])
-							delay := jsNumber(vals[2])
-							hr := madridTime(int64(jsNumber(vals[3]))).Hour()
-							early, onTime, late, severe := classifyDelay(delay, opOnTime[agID])
-							addLineHour(oa, line, hr, 1, delay, delay, early, onTime, late, severe, true)
-							return true
-						})
+						networkStopVisitScanner(opAggs, opOnTime, true, false))
 					if err != nil {
 						return nil, err
 					}
@@ -371,20 +351,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 				  FROM stop_visits
 				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
 					stationBoundaryArgs,
-					func(_ []string, vals []any) bool {
-						agID := jsString(vals[0])
-						oa := opAggs[agID]
-						if oa == nil {
-							return true
-						}
-						line := jsString(vals[1])
-						stop := jsString(vals[2])
-						delay := jsNumber(vals[3])
-						hr := madridTime(int64(jsNumber(vals[4]))).Hour()
-						_, _, _, severe := classifyDelay(delay, opOnTime[agID])
-						addStopHour(oa, line, stop, hr, 1, delay, delay, severe, true)
-						return true
-					})
+					networkStopVisitScanner(opAggs, opOnTime, false, true))
 				if err != nil {
 					return nil, err
 				}
@@ -395,20 +362,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 					  FROM stop_visits
 					  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
 						stationTailArgs,
-						func(_ []string, vals []any) bool {
-							agID := jsString(vals[0])
-							oa := opAggs[agID]
-							if oa == nil {
-								return true
-							}
-							line := jsString(vals[1])
-							stop := jsString(vals[2])
-							delay := jsNumber(vals[3])
-							hr := madridTime(int64(jsNumber(vals[4]))).Hour()
-							_, _, _, severe := classifyDelay(delay, opOnTime[agID])
-							addStopHour(oa, line, stop, hr, 1, delay, delay, severe, true)
-							return true
-						})
+						networkStopVisitScanner(opAggs, opOnTime, false, true))
 					if err != nil {
 						return nil, err
 					}
