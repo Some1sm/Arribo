@@ -167,12 +167,102 @@ withFixture(dir => {
     path.join(dir, 'docs', 'history', 'ARCHITECTURE.md'),
     `# Legacy\nHistorically used ${legacy('app')}, ${legacy('map')}, ${legacy('style', 'css')}.\n`
   );
+  writeFile(
+    path.join(dir, 'docs', 'catalonia-review', 'gemini-raw', 'lane3.md'),
+    `Raw archive mention of public/js/${legacy('app')} and public/css/${legacy('style', 'css')}.\n`
+  );
+  writeFile(
+    path.join(dir, 'docs', 'research', 'catalonia-2026', '02-rodalies-trains.md'),
+    `- ComputingVictor/Renfetraso: \`${legacy('app')}\`, README\n`
+  );
 
   const res = checkDocs(dir);
-  assert.equal(res.failures, 0, `expected 0 errors for valid modular paths and docs/history/, got:\n${res.errors.join('\n')}`);
+  assert.equal(res.failures, 0, `expected 0 errors for valid modular paths and excluded docs/, got:\n${res.errors.join('\n')}`);
 });
 
-// 7. Cleaned repository passes via both checkDocs() and CLI
+// 7. Frontend CSS entrypoint, CSS core, and i18n namespace live-filesystem parity checks
+withFixture(dir => {
+  writeFile(path.join(dir, 'public', 'css', 'base.css'), '/* base */\n');
+  writeFile(path.join(dir, 'public', 'css', 'index.css'), '/* index */\n');
+  writeFile(path.join(dir, 'public', 'css', 'core', 'tokens.css'), '/* tokens */\n');
+  writeFile(path.join(dir, 'public', 'css', 'core', 'utilities.css'), '/* utilities */\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', legacy('i18n')), '// loader\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'es.js'), '// main\n');
+
+  for (const guide of GUIDES) {
+    writeFile(path.join(dir, guide), `# ${guide}\nUses base.css and index.css.\n`);
+  }
+  // Omit index.css in README.md, utilities.css in UI_GUIDE.md, and main namespace in AGENTS.md
+  writeFile(path.join(dir, 'README.md'), '# README\nUses base.css only.\n');
+  writeFile(path.join(dir, 'UI_GUIDE.md'), '# UI Guide\nEntrypoints: base.css, index.css.\nCore: tokens.css.\n');
+  writeFile(
+    path.join(dir, 'AGENTS.md'),
+    '# AGENTS\n- Uses `public/js/i18n/` (`public/js/i18n/i18n.js`, namespace `common`).\nEntrypoints: base.css, index.css.\n'
+  );
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 3, `expected 3 parity errors, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('index.css')));
+  assert.ok(bad.errors.some(e => e.startsWith('UI_GUIDE.md:') && e.includes('utilities.css')));
+  assert.ok(bad.errors.some(e => e.startsWith('AGENTS.md:') && e.includes('main')));
+
+  // Sync all three guides and verify 0 errors
+  writeFile(path.join(dir, 'README.md'), '# README\nUses base.css and index.css.\n');
+  writeFile(path.join(dir, 'UI_GUIDE.md'), '# UI Guide\nEntrypoints: base.css, index.css.\nCore: tokens.css, utilities.css.\n');
+  writeFile(
+    path.join(dir, 'AGENTS.md'),
+    '# AGENTS\n- Uses `public/js/i18n/` (`public/js/i18n/i18n.js`, namespaces `common`, `main`).\nEntrypoints: base.css, index.css.\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors once parity synced, got:\n${good.errors.join('\n')}`);
+});
+
+// 8. Retired monolithic i18n filenames fail when cited outside a namespace subdirectory
+withFixture(dir => {
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common es\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'en.js'), '// common en\n');
+  writeFile(
+    path.join(dir, 'AGENTS.md'),
+    [
+      '# AGENTS',
+      '- Uses `public/js/i18n/` (`common`) and `public/js/i18n/common/es.js` plus `public/js/i18n/{common}/{es,en}.js`.',
+      '- Stale bare refs: `ca.js`, `es.js`, `en.js`.',
+      '- Stale flat paths: `/js/i18n/es.js` and `public/js/i18n/{ca,es,en}.js`.'
+    ].join('\n') + '\n'
+  );
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 5, `expected 5 retired i18n errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.every(e => e.includes('Retired monolithic i18n path')));
+});
+
+// 9. Stale recursive JS minification and unchanged HTML/sw.js claims fail in GUIDES
+withFixture(dir => {
+  writeFile(path.join(dir, 'README.md'), '# README\nThe build recursively minifies JS and CSS.\n');
+  writeFile(path.join(dir, 'CLAUDE.md'), '# CLAUDE\nScripts include a recursive minifier.\n');
+  writeFile(path.join(dir, 'OPERATIONS.md'), '# OPERATIONS\nHTML, `sw.js` and the manifest are served unchanged.\n');
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 3, `expected 3 stale build claim errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes('Stale build claim')));
+  assert.ok(res.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('Stale build claim')));
+  assert.ok(res.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('Stale build claim')));
+});
+
+// 10. Banned monolith references fail in GUIDES and active docs/
+withFixture(dir => {
+  writeFile(path.join(dir, 'README.md'), `# README\nEdit public/css/${legacy('style', 'css')} directly.\n`);
+  writeFile(path.join(dir, 'docs', 'plan', 'ACTIVE_PLAN.md'), `# Plan\nTouch public/js/${legacy('app')} and ${legacy('networkMap')}.\n`);
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 3, `expected 3 banned monolith errors in GUIDES/docs, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes(legacy('style', 'css'))));
+  assert.ok(res.errors.some(e => e.startsWith('docs/plan/ACTIVE_PLAN.md:') && e.includes(legacy('app'))));
+  assert.ok(res.errors.some(e => e.startsWith('docs/plan/ACTIVE_PLAN.md:') && e.includes(legacy('networkMap'))));
+});
+
+// 11. Cleaned repository passes via both checkDocs() and CLI
 {
   const res = checkDocs(ROOT);
   assert.equal(res.failures, 0, `repository failed docs_check:\n${res.errors.join('\n')}`);

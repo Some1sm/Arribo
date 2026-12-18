@@ -20,14 +20,15 @@ All buttons and interactive controls reference CSS Custom Properties defined in 
 
 ### 2.0 Modular Stylesheet Architecture
 
-Stylesheets are organized into modular slices behind three `@import`-only entrypoints in `public/css/`:
+Stylesheets are organized into modular slices behind four `@import`-only entrypoints in `public/css/`:
 
 - **Entrypoints**:
-  - `public/css/base.css` — shared core, components, and main/shared screen slices (imported on all pages).
+  - `public/css/base.css` — shared `core/` and cross-page `components/` slices only (zero `screens/*` imports; imported on all pages).
+  - `public/css/index.css` — main screen (`index.html`) component and screen slices loaded after `base.css`.
   - `public/css/plan.css` — journey planner layout and advanced-option slices (`public/css/plan/`).
   - `public/css/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`public/css/dades/`).
 - **Slice directories**:
-  - `public/css/core/` — `tokens.css`, `reset.css`, `motion.css`.
+  - `public/css/core/` — `tokens.css`, `reset.css`, `motion.css`, `utilities.css`.
   - `public/css/components/` — `design-system.css` plus sibling component sheets (`header.css`, `buttons.css`, `departures.css`, `favorites.css`, `modals.css`, etc.).
   - `public/css/screens/` — screen-specific sheets (`line-workspace.css`, `landing-desktop.css`, `landing-mobile.css`, `planner.css`, `data-page.css`, `responsive.css`, etc.).
   - `public/css/dades/` & `public/css/plan/` — page-scoped slices for `/dades` and `/plan`.

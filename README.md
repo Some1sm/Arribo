@@ -88,7 +88,7 @@ Browser (vanilla JS/CSS/HTML PWA + Leaflet canvas maps)
 ```
 
 - **Backend:** Single static Go 1.26 binary (`CGO_ENABLED=0`, pure-Go SQLite, no cgo). See [app/README.md](app/README.md).
-- **Frontend:** Vanilla HTML/CSS/JS with zero build step for local development across 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS (`public/js/{i18n,shared,features,screens}/`, with `screens/{main,planner,observatori,sources,about}/`), and modular CSS (`public/css/{core,components,screens,dades,plan}/`) exposed via `@import`-only entrypoints (`base.css`, `dades.css`, `plan.css`). During the Docker build, [scripts/lib/css_bundle.js](scripts/lib/css_bundle.js) resolves CSS `@import` graphs and [scripts/minify_public.js](scripts/minify_public.js) recursively minifies JS and CSS entrypoints with esbuild.
+- **Frontend:** Vanilla HTML/CSS/JS with zero build step for local development across 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS (`public/js/{i18n,shared,features,screens}/`, with `screens/{main,planner,observatori,sources,about}/`), and modular CSS (`public/css/{core,components,screens,dades,plan}/`) exposed via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`, `plan.css`). During the Docker build, [scripts/lib/css_bundle.js](scripts/lib/css_bundle.js) resolves CSS `@import` graphs and [scripts/minify_public.js](scripts/minify_public.js) emits per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves and minifies the split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`), minifies the bundled CSS entrypoints, and rewrites the HTML `<script>` tags plus `public/sw.js` precache arrays.
 - **Container:** Minimal `FROM scratch` image ([Dockerfile](Dockerfile)) running as uid `1000` with read-only rootfs and dropped capabilities.
 - **CI/CD:** Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) runs Go (`gofmt`, `go vet`, `go test`, `go test -race`) and Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) checks on every push/PR and deploys pushes to `main`.
 
@@ -211,10 +211,10 @@ node scripts/docs_check.js       # verifies local doc links and npm script refer
 
 ```text
 app/            Go 1.26 server, trackers, planner, operator pollers, SQLite store, *_test.go
-public/         Modular vanilla PWA: 5 HTML shells (index, plan, dades, fonts, sobre), js/{i18n,shared,features,screens}/, css/{core,components,screens,dades,plan}/ (@import entrypoints base.css, dades.css, plan.css), sw.js, manifest.webmanifest
+public/         Modular vanilla PWA: 5 HTML shells (index, plan, dades, fonts, sobre), js/{i18n,shared,features,screens}/, css/{core,components,screens,dades,plan}/ (@import entrypoints base.css, index.css, dades.css, plan.css), sw.js, manifest.webmanifest
 data/           Runtime & city geometry/stop files (cities/mataro/), poller caches (e.g. sagales/static.json), generated reports/
 src/data/       Published timetables (mataro_schedules*.json, gencat_casas.json, fares.json, holidays.json, certs/)
-scripts/        AI codebase index (ai_index.js), CSS bundler (lib/css_bundle.js), recursive minifier, timetable scrapers, GTFS importers, SQLite backup/verify, docs check
+scripts/        AI codebase index (ai_index.js), CSS bundler (lib/css_bundle.js), per-page esbuild bundler/minifier (minify_public.js), timetable scrapers, GTFS importers, SQLite backup/verify, docs check
 test/           83 Node test suites (AI index, design system ratchet, i18n, portal TLS, data format, minification, UI checks) + test/helpers/frontendLoader.cjs
 flake.nix       Nix dev shell (Go 1.26, Node 22, Python 3, arribo-* helpers) + .envrc for nix-direnv
 docs/           Architecture history, Catalonia integration research & implementation plans

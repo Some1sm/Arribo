@@ -108,13 +108,15 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Responses are built with the JavaScript value types in [jsobj.go](app/jsobj.go)
   (ordered `Obj`, `JSON.stringify` number formatting) so key order and numbers stay
   what the browser code expects; do not switch a route to Go maps or `encoding/json`.
-- Modular frontend JS lives under `public/js/i18n/` (`ca.js`, `es.js`, `en.js`, `i18n.js`),
+- Modular frontend JS lives under `public/js/i18n/` (`public/js/i18n/i18n.js` plus
+  5 split screen namespaces `public/js/i18n/{common,main,dades,plan,static}/`),
   `public/js/shared/` (formatting, caching, theme, a11y, storage, requests, PWA),
   `public/js/features/` (map/network-map, stops, journeys), and
   `public/js/screens/{main,planner,observatori,sources,about}/`. Modular CSS lives under
   `public/css/{core,components,screens,dades,plan}/` and is imported in cascade order
   via `@import`-only entrypoints [base.css](public/css/base.css),
-  [dades.css](public/css/dades.css), and [plan.css](public/css/plan.css).
+  [index.css](public/css/index.css), [dades.css](public/css/dades.css), and
+  [plan.css](public/css/plan.css).
 - [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
   [stopFeatures.js](public/js/features/stops/stopFeatures.js) extracts favorite/nearby
   behavior behind existing app delegates.
@@ -338,15 +340,19 @@ backend was removed on 2026-11-13 after the port was verified against it).
   polls) and close its clients/timers on shutdown. Dynamic arrivals,
   fleet and planner responses stay out of offline caches.
 - Keep HTML script order/versions aligned with the service-worker shell across all five pages.
-- **Three things move together for any shell asset change** (modular CSS entrypoints
-  `base.css`, `dades.css`, `plan.css` — or slices under `public/css/{core,components,screens,dades,plan}/` —
-  and any `public/js/**/*.js`): the `?v=` query in all five HTML files
-  (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), `VERSION` in
-  [sw.js](public/sw.js), **and** `CACHE_NAME`. Bumping only the HTML `?v=` is not enough
-  — the worker precaches `/css/base.css?v=VERSION`, so an unchanged URL keeps serving the
-  stale copy and the fix appears to do nothing in the browser. The `CACHE_NAME` bump is
-  what evicts the old shell on activate; `VERSION` alone does not. When a CSS/JS change
-  mysteriously has no effect locally, check for a precached shell before re-debugging.
+- **Four things move together for any shell asset change** (modular CSS entrypoints
+  `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
+  `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
+  the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
+  `fonts.html`, `sobre.html`), the 61 `?v=<VERSION>` CSS `@import` rules across
+  `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
+  `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
+  Bumping only the HTML `?v=` is not enough — the worker precaches
+  `/css/base.css?v=VERSION` (and validates relative CSS `@import` `?v=` versions),
+  so an unchanged URL keeps serving the stale copy and the fix appears to do nothing
+  in the browser. The `CACHE_NAME` bump is what evicts the old shell on activate;
+  `VERSION` alone does not. When a CSS/JS change mysteriously has no effect locally,
+  check for a precached shell before re-debugging.
 - **Observatori rates are per stop visit (one bus, one stop), use the shared punctuality bands (`anomalies.go`), and report early running separately. Raw sample counts are only ever labelled as samples.** Consolidated stop visits (`stop_visits`) eliminate dwell/congestion sampling bias. The platform punctuality contract is: early (< -1 min), on-time (-1..+3 min), late (> 3 min), severe late (>= 5 min). Delays <= -15 min are sentinels, not genuine time-travel.
 - The planner is a full-bleed app shell: `body.planner-page-body .header-container`
   spans the viewport while the map and Observatori pages keep a centred
