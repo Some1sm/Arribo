@@ -12,6 +12,8 @@
  *  4. Every relative @import in public/css/*.css carries ?v=<VERSION> matching
  *     public/sw.js and passes sw.js's isVersionedAsset() predicate.
  *  5. bundleCss() resolves all 4 root CSS entrypoints with zero missing imports.
+ *  6. public/css/index.css imports ./screens/responsive.css after base component
+ *     and screen stylesheets and before landing-mode viewport overrides.
  */
 
 const assert = require('node:assert/strict');
@@ -129,6 +131,46 @@ console.log('🧪 Testing CSS architecture, line limits, and versioned @import r
     assert.ok(!/(?:^|[;{}])\s*@import\b/i.test(withoutComments), `bundled ${name} must have zero remaining @import rules`);
   }
   console.log(`  ✓ bundleCss() resolves all ${ROOT_ENTRYPOINTS.length} root CSS entrypoints cleanly`);
+}
+
+// 6. index.css imports responsive.css after base component/screen sheets and before landing overrides.
+{
+  const indexCss = fs.readFileSync(path.join(CSS_DIR, 'index.css'), 'utf8');
+  const indexImports = [...indexCss.matchAll(IMPORT_RE)]
+    .map((m) => (m[1] ?? m[2]).split('?')[0]);
+  const responsiveIdx = indexImports.indexOf('./screens/responsive.css');
+  assert.ok(responsiveIdx >= 0, 'public/css/index.css must import ./screens/responsive.css');
+
+  const mustPrecede = [
+    './screens/command-strip.css',
+    './components/network-map.css',
+    './components/favorites-zone.css',
+    './components/schematic.css',
+    './screens/schedule-viewer-reorder.css'
+  ];
+  for (const spec of mustPrecede) {
+    const idx = indexImports.indexOf(spec);
+    assert.ok(idx >= 0, `public/css/index.css must import ${spec}`);
+    assert.ok(
+      responsiveIdx > idx,
+      `public/css/index.css must import ./screens/responsive.css after ${spec} (got ${responsiveIdx} vs ${idx})`
+    );
+  }
+
+  const mustFollow = [
+    './screens/landing-desktop.css',
+    './screens/landing-mobile.css'
+  ];
+  for (const spec of mustFollow) {
+    const idx = indexImports.indexOf(spec);
+    assert.ok(idx >= 0, `public/css/index.css must import ${spec}`);
+    assert.ok(
+      responsiveIdx < idx,
+      `public/css/index.css must import ./screens/responsive.css before ${spec} (got ${responsiveIdx} vs ${idx})`
+    );
+  }
+
+  console.log('  ✓ public/css/index.css imports ./screens/responsive.css after base sheets and before landing overrides');
 }
 
 console.log('🎉 ALL CSS ARCHITECTURE ASSERTIONS PASSED!');
