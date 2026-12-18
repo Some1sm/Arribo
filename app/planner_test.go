@@ -762,6 +762,302 @@ func TestRequestedInstantDST(t *testing.T) {
 	}
 }
 
+func TestEvaluateJourneysDST(t *testing.T) {
+	mkStops := func(aID, aName, bID, bName string) []*SchedStop {
+		return []*SchedStop{
+			{ID: aID, Name: aName, Lat: 41.5000, Lon: 2.4000},
+			{ID: bID, Name: bName, Lat: 41.5100, Lon: 2.4100},
+		}
+	}
+	dayTrip := func(h1, m1, s1, h2, m2, s2 int) tripRow {
+		return tripRow{S: []float64{
+			float64(h1*3600 + m1*60 + s1),
+			float64(h2*3600 + m2*60 + s2),
+		}}
+	}
+
+	cases := []struct {
+		name            string
+		depDate         string
+		depTime         string
+		clockUTC        time.Time
+		lines           map[string]*SchedLine
+		fromID          string
+		toID            string
+		wantFeasible    bool
+		wantBoardAtUTC  time.Time
+		wantDepTime     string
+		wantWaitMinutes float64
+	}{
+		{
+			name:     "spring_forward_trips_skips_nonexistent_0230",
+			depDate:  "2026-03-29",
+			depTime:  "01:15",
+			clockUTC: time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:       mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasDayTrips: true,
+							DayTrips: map[string][]tripRow{
+								"sunday": {
+									dayTrip(2, 30, 0, 2, 40, 0),
+									dayTrip(3, 15, 0, 3, 25, 0),
+								},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 3, 29, 1, 15, 0, 0, time.UTC),
+			wantDepTime:     "03:15",
+			wantWaitMinutes: 60,
+		},
+		{
+			name:     "spring_forward_trips_only_nonexistent_0230_infeasible",
+			depDate:  "2026-03-29",
+			depTime:  "01:15",
+			clockUTC: time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:       mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasDayTrips: true,
+							DayTrips: map[string][]tripRow{
+								"sunday": {
+									dayTrip(2, 30, 0, 2, 40, 0),
+								},
+							},
+						},
+					},
+				},
+			},
+			fromID:       "9101",
+			toID:         "9102",
+			wantFeasible: false,
+		},
+		{
+			name:     "spring_forward_departures_skips_nonexistent_0230",
+			depDate:  "2026-03-29",
+			depTime:  "01:15",
+			clockUTC: time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:            mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasStopTravelMap: true,
+							StopTravelSecMap: O("9101", 120.0, "9102", 720.0),
+							Schedules: map[string][]string{
+								"sunday": {"02:30", "03:15"},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 3, 29, 1, 17, 0, 0, time.UTC),
+			wantDepTime:     "03:17",
+			wantWaitMinutes: 62,
+		},
+		{
+			name:     "spring_forward_post_midnight_overflow_skips_nonexistent_2630",
+			depDate:  "2026-03-29",
+			depTime:  "01:15",
+			clockUTC: time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:       mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasDayTrips: true,
+							DayTrips: map[string][]tripRow{
+								"saturday": {dayTrip(26, 30, 0, 26, 40, 0)},
+								"sunday":   {dayTrip(3, 15, 0, 3, 25, 0)},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 3, 29, 1, 15, 0, 0, time.UTC),
+			wantDepTime:     "03:15",
+			wantWaitMinutes: 60,
+		},
+		{
+			name:     "fall_back_trips_disambiguates_0215_to_first_cest",
+			depDate:  "2026-10-25",
+			depTime:  "02:00",
+			clockUTC: time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:       mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasDayTrips: true,
+							DayTrips: map[string][]tripRow{
+								"sunday": {dayTrip(2, 15, 0, 2, 25, 0)},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 10, 25, 0, 15, 0, 0, time.UTC),
+			wantDepTime:     "02:15",
+			wantWaitMinutes: 15,
+		},
+		{
+			name:     "fall_back_departures_disambiguates_0215_to_first_cest_with_offset",
+			depDate:  "2026-10-25",
+			depTime:  "02:00",
+			clockUTC: time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:            mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasStopTravelMap: true,
+							StopTravelSecMap: O("9101", 300.0, "9102", 900.0),
+							Schedules: map[string][]string{
+								"sunday": {"02:15"},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 10, 25, 0, 20, 0, 0, time.UTC),
+			wantDepTime:     "02:20",
+			wantWaitMinutes: 20,
+		},
+		{
+			name:     "fall_back_departures_additive_offset_across_transition",
+			depDate:  "2026-10-25",
+			depTime:  "02:50",
+			clockUTC: time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:            mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasStopTravelMap: true,
+							StopTravelSecMap: O("9101", 600.0, "9102", 1200.0),
+							Schedules: map[string][]string{
+								"sunday": {"02:55"},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 10, 25, 1, 5, 0, 0, time.UTC),
+			wantDepTime:     "02:05",
+			wantWaitMinutes: 15,
+		},
+		{
+			name:     "fall_back_post_midnight_overflow_disambiguates_2615_to_first_cest",
+			depDate:  "2026-10-25",
+			depTime:  "02:00",
+			clockUTC: time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC),
+			lines: map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+							Stops:       mkStops("9101", "Stop A", "9102", "Stop B"),
+							HasDayTrips: true,
+							DayTrips: map[string][]tripRow{
+								"saturday": {dayTrip(26, 15, 0, 26, 25, 0)},
+							},
+						},
+					},
+				},
+			},
+			fromID:          "9101",
+			toID:            "9102",
+			wantFeasible:    true,
+			wantBoardAtUTC:  time.Date(2026, 10, 25, 0, 15, 0, 0, time.UTC),
+			wantDepTime:     "02:15",
+			wantWaitMinutes: 15,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			freezeTestClock(t, tc.clockUTC.UnixMilli())
+			withSyntheticScheduleGrid(t, tc.lines)
+			resetWalkRouter(t, "")
+
+			leg := makeTestLeg("1", "0", tc.fromID, "Stop A", tc.toID, "Stop B", 10)
+			cand := makeTestDirectCandidate(leg, 0, 0)
+
+			got, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+				departureDate: tc.depDate,
+				departureTime: tc.depTime,
+				preference:    "fastest",
+			})
+			if err != nil {
+				t.Fatalf("evaluateJourneys returned error: %v", err)
+			}
+			if !tc.wantFeasible {
+				if len(got) != 0 {
+					t.Fatalf("expected 0 feasible itineraries, got %d (boardAt=%q)", len(got), got[0].Arr("legs")[0].(*Obj).Str("boardAt"))
+				}
+				return
+			}
+			if len(got) != 1 {
+				t.Fatalf("expected 1 feasible itinerary, got %d", len(got))
+			}
+			legs := got[0].Arr("legs")
+			if len(legs) != 1 {
+				t.Fatalf("expected 1 leg, got %d", len(legs))
+			}
+			gotLeg := legs[0].(*Obj)
+			wantBoardAt := isoString(tc.wantBoardAtUTC.UnixMilli())
+			if boardAt := gotLeg.Str("boardAt"); boardAt != wantBoardAt {
+				t.Errorf("boardAt = %q, want %q", boardAt, wantBoardAt)
+			}
+			if depTime := gotLeg.Str("departureTime"); depTime != tc.wantDepTime {
+				t.Errorf("departureTime = %q, want %q", depTime, tc.wantDepTime)
+			}
+			if waitMins := jsNumber(gotLeg.Get("waitMinutes")); waitMins != tc.wantWaitMinutes {
+				t.Errorf("waitMinutes = %v, want %v", waitMins, tc.wantWaitMinutes)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Offline table-driven planner unit tests
 // ---------------------------------------------------------------------------

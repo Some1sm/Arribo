@@ -924,6 +924,24 @@ func (r *TransitRouter) buildCandidates(orig, dest []*stopCand) []cachedCandidat
 
 // ---------------------------------------------------------------- journeyTimeline
 
+// resolveScheduledLocalTime converts a Europe/Madrid wall-clock time (1-indexed
+// month) to UTC epoch milliseconds, rejecting nonexistent spring-forward gap
+// times and disambiguating fall-back hours to their first (CEST) occurrence.
+func resolveScheduledLocalTime(y, m, d, h, mi, s int) (float64, bool) {
+	candidate := float64(localTimeToUtcDate(y, m-1, d, h, mi, s))
+	matches := func(v float64) bool {
+		k := getDateComponents(int64(v))
+		return k.Year == y && k.Month == m && k.Day == d && k.Hour%24 == h && k.Minute == mi && k.Second == s
+	}
+	if !matches(candidate) {
+		return 0, false
+	}
+	if matches(candidate - 3600000) {
+		return candidate - 3600000, true
+	}
+	return candidate, true
+}
+
 // requestedInstant is the departure instant asked for, or now.
 func requestedInstant(depDate, depTime any, now float64) (float64, error) {
 	if !truthy(depDate) && !truthy(depTime) {
@@ -953,18 +971,11 @@ func requestedInstant(depDate, depTime any, now float64) (float64, error) {
 	cp := strings.Split(cs, ":")
 	y, m, d := int(stringToNumber(dp[0])), int(stringToNumber(dp[1])), int(stringToNumber(dp[2]))
 	h, mi := int(stringToNumber(cp[0])), int(stringToNumber(cp[1]))
-	candidate := float64(localTimeToUtcDate(y, m-1, d, h, mi, 0))
-	matches := func(v float64) bool {
-		k := getDateComponents(int64(v))
-		return k.Year == y && k.Month == m && k.Day == d && k.Hour%24 == h && k.Minute == mi
-	}
-	if !matches(candidate) {
+	instant, ok := resolveScheduledLocalTime(y, m, d, h, mi, 0)
+	if !ok {
 		return 0, errors.New("Data o hora inexistent a Europe/Madrid")
 	}
-	if matches(candidate - 3600000) {
-		return candidate - 3600000, nil
-	}
-	return candidate, nil
+	return instant, nil
 }
 
 type timelineDep struct {
@@ -1370,8 +1381,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 							}
 							sd := dateUTC(day.Year, day.Month-1, day.Day+int(math.Floor(fs/86400)), 0, 0, 0)
 							st := msUTC(sd)
-							at := float64(localTimeToUtcDate(st.Year(), int(st.Month())-1, st.Day(),
-								int(math.Floor(fs/3600))%24, int(math.Floor(math.Mod(fs, 3600)/60)), int(math.Mod(fs, 60))))
+							at, okTime := resolveScheduledLocalTime(st.Year(), int(st.Month()), st.Day(),
+								int(math.Floor(fs/3600))%24, int(math.Floor(math.Mod(fs, 3600)/60)), int(math.Mod(fs, 60)))
+							if !okTime {
+								continue
+							}
 							_ = ti
 							scheduled = append(scheduled, timelineDep{at: at, dayType: dayType, duration: ts - fs, hasDuration: true})
 						}
@@ -1388,8 +1402,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 						secs := timeStringToSeconds(clk)
 						sd := dateUTC(day.Year, day.Month-1, day.Day+int(math.Floor(secs/86400)), 0, 0, 0)
 						st := msUTC(sd)
-						base := float64(localTimeToUtcDate(st.Year(), int(st.Month())-1, st.Day(),
-							int(math.Floor(secs/3600))%24, int(math.Floor(secs/60))%60, 0))
+						base, okTime := resolveScheduledLocalTime(st.Year(), int(st.Month()), st.Day(),
+							int(math.Floor(secs/3600))%24, int(math.Floor(secs/60))%60, 0)
+						if !okTime {
+							continue
+						}
 						scheduled = append(scheduled, timelineDep{at: base + off*1000, dayType: dayType})
 					}
 				}
