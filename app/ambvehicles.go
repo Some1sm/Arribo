@@ -1360,9 +1360,10 @@ func cachedAmbRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 }
 
 func ambBusCatalogCandidates() []operatorInfo {
-	candidates := make([]operatorInfo, 0, 2+len(moventisNapOperators))
+	candidates := make([]operatorInfo, 0, 3+len(moventisNapOperators))
 	candidates = append(candidates, ambOperator)
 	candidates = append(candidates, moventisNapOperators...)
+	candidates = append(candidates, movVallesOperator)
 	candidates = append(candidates, gencatBusOperator)
 	return candidates
 }
@@ -1397,7 +1398,7 @@ func ambProfileMinDistKm(prof *rtLineProfile, lat, lon float64) float64 {
 // When multiple operators or routes share a rider code (e.g. amb:A1 Aerobús vs
 // moventis_sarbus:A1 Sabadell, or multiple gencat_bus e1 corridors), the route
 // closest to (lat, lon) wins.
-func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry) (entry *ambCatalogEntry, route rtRoute, matched bool) {
+func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry, prec *busCatalogPrecedence) (entry *ambCatalogEntry, route rtRoute, matched bool) {
 	ambResolveMatchCalls.Add(1)
 	norm := ambNormLine(v.Line)
 	bestDist := math.Inf(1)
@@ -1408,6 +1409,9 @@ func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry) (entry *ambCat
 			continue
 		}
 		for _, r := range routes {
+			if prec.isSuppressed(c.info.ID, r.Code) {
+				continue
+			}
 			var prof *rtLineProfile
 			if c.op != nil && c.op.Profiles != nil {
 				prof = c.op.Profiles[r.Code]
@@ -1706,12 +1710,34 @@ type ambCatalogCacheKey struct {
 	sagalesVer       uint64
 	sagalesByCodeLen int
 	sagalesLinesLen  int
+	prec             *busCatalogPrecedence
 }
 
 type ambCatalogCacheEntry struct {
-	key        ambCatalogCacheKey
-	catalogOps []*rtCatalogOp
-	vehicles   []ambPrecomputedVeh
+	key              ambCatalogCacheKey
+	catalogOps       []*rtCatalogOp
+	vehicles         []ambPrecomputedVeh
+	latestObsByRoute map[busRouteKey]time.Time
+}
+
+func (e *ambCatalogCacheEntry) hasFreshRoute(agencyID, code string, now time.Time) bool {
+	if e == nil || len(e.latestObsByRoute) == 0 || agencyID == "" || code == "" {
+		return false
+	}
+	obsAt, ok := e.latestObsByRoute[busRouteKey{agencyID: agencyID, code: code}]
+	return ok && now.Sub(obsAt) <= ambVehMaxAge
+}
+
+func ambFreshCatalogEntry(now time.Time) *ambCatalogCacheEntry {
+	p := ambVehLive.Load()
+	if p == nil {
+		return nil
+	}
+	snap := p.snap.Load()
+	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
+		return nil
+	}
+	return ambPrecomputedEntry(snap)
 }
 
 var (
@@ -1732,6 +1758,13 @@ func catalogOpsEqual(a, b []*rtCatalogOp) bool {
 }
 
 func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
+	if entry := ambPrecomputedEntry(snap); entry != nil {
+		return entry.vehicles
+	}
+	return nil
+}
+
+func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 	var movSnap *movSnapshot
 	if mp := movLive.Load(); mp != nil {
 		movSnap = mp.snap.Load()
@@ -1748,6 +1781,7 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 		sp.mu.RUnlock()
 	}
 
+	prec := cachedBusCatalogPrecedence()
 	key := ambCatalogCacheKey{
 		snap:             snap,
 		movSnap:          movSnap,
@@ -1755,12 +1789,13 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 		sagalesVer:       sagVer,
 		sagalesByCodeLen: sagByCodeLen,
 		sagalesLinesLen:  sagLinesLen,
+		prec:             prec,
 	}
 
 	// Collect current loaded *rtCatalogOp pointers in candidate priority order
 	// using a stack buffer so cache hits perform zero heap allocations.
 	var opsBuf [16]*rtCatalogOp
-	nCand := 2 + len(moventisNapOperators)
+	nCand := 3 + len(moventisNapOperators)
 	var ops []*rtCatalogOp
 	if nCand <= len(opsBuf) {
 		ops = opsBuf[:nCand]
@@ -1782,13 +1817,14 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 	for i, info := range moventisNapOperators {
 		ops[1+i] = loadOp(info.ID)
 	}
-	ops[1+len(moventisNapOperators)] = loadOp(gencatBusOperator.ID)
+	ops[1+len(moventisNapOperators)] = loadOp(movVallesOperator.ID)
+	ops[2+len(moventisNapOperators)] = loadOp(gencatBusOperator.ID)
 
 	ambCatalogCacheMu.RLock()
 	cached := ambCatalogCache
 	ambCatalogCacheMu.RUnlock()
 	if cached != nil && cached.key == key && catalogOpsEqual(cached.catalogOps, ops) {
-		return cached.vehicles
+		return cached
 	}
 
 	// Cache miss: compute without holding ambCatalogCacheMu so unrelated
@@ -1827,6 +1863,9 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 		key.sagalesByCodeLen = len(sp.byCode)
 		key.sagalesLinesLen = len(sp.lines)
 		for code, rids := range sp.byCode {
+			if prec.isSuppressed(sagalesAgencyID, code) {
+				continue
+			}
 			var pts [][2]float64
 			for _, rid := range rids {
 				if lm := sp.lines[rid]; lm != nil {
@@ -1878,34 +1917,43 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 	}
 
 	var precomputed []ambPrecomputedVeh
+	latestObsByRoute := map[busRouteKey]time.Time{}
 	for _, k := range keys {
 		pts := skipPts[k]
 		for _, v := range snap.ByLine[k] {
 			if skipLine[k] && (len(pts) == 0 || nearAny(v.Lat, v.Lon, pts)) {
 				continue
 			}
-			entry, route, matched := ambResolveCatalogMatch(v, catalogs)
+			entry, route, matched := ambResolveCatalogMatch(v, catalogs, prec)
 			info := ambOperator
 			var op *rtCatalogOp
 			if matched && entry != nil {
 				info = entry.info
 				op = entry.op
 			}
-			precomputed = append(precomputed, precomputeAmbCatalogVeh(v, snap.At, info, op, route, matched))
+			rec := precomputeAmbCatalogVeh(v, snap.At, info, op, route, matched)
+			if rec.inCatalog && rec.agencyID != "" && rec.code != "" {
+				rk := busRouteKey{agencyID: rec.agencyID, code: rec.code}
+				if prev, ok := latestObsByRoute[rk]; !ok || rec.obsAt.After(prev) {
+					latestObsByRoute[rk] = rec.obsAt
+				}
+			}
+			precomputed = append(precomputed, rec)
 		}
 	}
 
 	storedOps := make([]*rtCatalogOp, len(ops))
 	copy(storedOps, ops)
 	newEntry := &ambCatalogCacheEntry{
-		key:        key,
-		catalogOps: storedOps,
-		vehicles:   precomputed,
+		key:              key,
+		catalogOps:       storedOps,
+		vehicles:         precomputed,
+		latestObsByRoute: latestObsByRoute,
 	}
 	ambCatalogCacheMu.Lock()
 	ambCatalogCache = newEntry
 	ambCatalogCacheMu.Unlock()
-	return precomputed
+	return newEntry
 }
 
 // ambCatalogVehicles returns all live GPS buses from AMB's feed (excluding

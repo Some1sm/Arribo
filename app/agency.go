@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -557,8 +558,123 @@ func isGencatBusDuplicate(displayCode, subAgency string, prof *rtLineProfile, de
 	return false
 }
 
-func railCatalog() (lines []any, ops []any) {
+type busRouteKey struct {
+	agencyID string
+	code     string
+}
+
+const maxBusCatalogOps = 32
+
+type busCatalogPrecedence struct {
+	ops        [maxBusCatalogOps]*rtCatalogOp
+	lineLens   [maxBusCatalogOps]int
+	opCount    int
+	suppressed map[busRouteKey]bool
+}
+
+var (
+	busCatalogOps       []operatorInfo
+	busCatalogPrecCache atomic.Pointer[busCatalogPrecedence]
+)
+
+func init() {
+	ops := make([]operatorInfo, 0, 10+len(cataloniaUrbanOperators)+len(moventisNapOperators))
+	ops = append(ops,
+		movOperator,
+		ambOperator,
+		tmbOperator,
+		sagalesOperator,
+		gironaOperator,
+		emtTarragonaOperator,
+		reusOperator,
+	)
+	ops = append(ops, cataloniaUrbanOperators...)
+	ops = append(ops, moventisNapOperators...)
+	ops = append(ops, movVallesOperator, gencatBusOperator)
+	if len(ops) > maxBusCatalogOps {
+		panic("busCatalogOps exceeds maxBusCatalogOps")
+	}
+	busCatalogOps = ops
+}
+
+// cachedBusCatalogPrecedence returns a cached, read-only bus route suppression
+// index derived from lineOperators() precedence and isBusCatalogDuplicate.
+// The hot read path is lock-free and performs zero heap allocations.
+func cachedBusCatalogPrecedence() *busCatalogPrecedence {
+	var curOps [maxBusCatalogOps]*rtCatalogOp
+	var curLens [maxBusCatalogOps]int
+	n := len(busCatalogOps)
+	for i, info := range busCatalogOps {
+		if v, ok := rtCatalog.Load(info.ID); ok {
+			if op, _ := v.(*rtCatalogOp); op != nil {
+				curOps[i] = op
+				curLens[i] = len(op.Lines)
+			}
+		}
+	}
+	if cached := busCatalogPrecCache.Load(); cached != nil && cached.opCount == n && cached.ops == curOps && cached.lineLens == curLens {
+		return cached
+	}
+
 	dedicatedBus := newDedicatedBusIndex()
+	suppressed := map[busRouteKey]bool{}
+	kept := map[busRouteKey]bool{}
+	for i, info := range busCatalogOps {
+		op := curOps[i]
+		if op == nil {
+			continue
+		}
+		var agSuppressed []string
+		for _, r := range op.Lines {
+			prof := op.Profiles[r.Code]
+			if info.ID == movSarbusAgencyID && op.Profiles != nil && profileTotalStops(prof) == 0 {
+				continue
+			}
+			disp := r.displayCode()
+			mode := routeModeFor(info, disp)
+			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
+				suppressed[busRouteKey{agencyID: info.ID, code: r.Code}] = true
+				agSuppressed = append(agSuppressed, r.Code)
+				continue
+			}
+			if mode == "bus" {
+				kept[busRouteKey{agencyID: info.ID, code: r.Code}] = true
+				if info.ID != gencatBusAgencyID {
+					recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
+				}
+			}
+		}
+		for _, code := range agSuppressed {
+			if up := strings.ToUpper(code); up != code && !kept[busRouteKey{agencyID: info.ID, code: up}] {
+				suppressed[busRouteKey{agencyID: info.ID, code: up}] = true
+			}
+			if lo := strings.ToLower(code); lo != code && !kept[busRouteKey{agencyID: info.ID, code: lo}] {
+				suppressed[busRouteKey{agencyID: info.ID, code: lo}] = true
+			}
+		}
+	}
+
+	prec := &busCatalogPrecedence{
+		ops:        curOps,
+		lineLens:   curLens,
+		opCount:    n,
+		suppressed: suppressed,
+	}
+	busCatalogPrecCache.Store(prec)
+	return prec
+}
+
+// isSuppressed reports whether (agencyID, code) is shadowed by a higher-precedence
+// bus operator in the current route catalog.
+func (p *busCatalogPrecedence) isSuppressed(agencyID, code string) bool {
+	if p == nil || len(p.suppressed) == 0 || agencyID == "" || code == "" {
+		return false
+	}
+	return p.suppressed[busRouteKey{agencyID: agencyID, code: code}]
+}
+
+func railCatalog() (lines []any, ops []any) {
+	prec := cachedBusCatalogPrecedence()
 	for _, info := range lineOperators() {
 		v, ok := rtCatalog.Load(info.ID)
 		if !ok {
@@ -573,11 +689,8 @@ func railCatalog() (lines []any, ops []any) {
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && prec.isSuppressed(info.ID, r.Code) {
 				continue
-			}
-			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 			var color, ink any = nil, nil
 			if r.Color != "" {

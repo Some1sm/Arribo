@@ -1304,12 +1304,16 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 	if p == nil {
 		return nil
 	}
+	prec := cachedBusCatalogPrecedence()
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	nowMs := now.UnixMilli()
 	var out []any
 	for _, routeID := range p.lineIDs {
 		lm := p.lines[routeID]
+		if lm != nil && prec.isSuppressed(sagalesAgencyID, lm.Code) {
+			continue
+		}
 		color := "#007a5a"
 		textColor := "#ffffff"
 		lineName := ""
@@ -1325,6 +1329,9 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 		for d := 0; d < 2; d++ {
 			dirStr := strconv.Itoa(d)
 			for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
+				if b.LineCode != "" && prec.isSuppressed(sagalesAgencyID, b.LineCode) {
+					continue
+				}
 				if !box.has(b.Lat, b.Lon) {
 					continue
 				}
@@ -1382,11 +1389,15 @@ func sagalesVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 	if p == nil {
 		return feedVehicleCounts{}
 	}
+	prec := cachedBusCatalogPrecedence()
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	nowMs := now.UnixMilli()
 	var c feedVehicleCounts
 	for _, routeID := range p.lineIDs {
+		if lm := p.lines[routeID]; lm != nil && prec.isSuppressed(sagalesAgencyID, lm.Code) {
+			continue
+		}
 		prefix := strconv.Itoa(routeID) + ":"
 		for d := 0; d < 2; d++ {
 			key := prefix + "0"
@@ -1394,6 +1405,9 @@ func sagalesVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 				key = prefix + "1"
 			}
 			for _, b := range p.buses[key] {
+				if b.LineCode != "" && prec.isSuppressed(sagalesAgencyID, b.LineCode) {
+					continue
+				}
 				if !box.has(b.Lat, b.Lon) {
 					continue
 				}
