@@ -21,7 +21,7 @@ class PlannerPageApp {
     this.timeMode = 'now';
     this.guideSteps = [];
     this.currentGuideStepIdx = 0;
-    this.searchAbortController = null;
+    this._searchReq = null;
     this.pollTimer = null;
     this._pollBackoffStep = 0;
     this._lastPlanFetchAt = null;

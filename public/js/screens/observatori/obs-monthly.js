@@ -24,11 +24,7 @@
       }
 
       const reqSeq = (this._monthlySeq = (this._monthlySeq || 0) + 1);
-      if (this._monthlyTimeout) {
-        clearTimeout(this._monthlyTimeout);
-        this._monthlyTimeout = null;
-      }
-      this._monthlyAbort?.abort();
+      this._monthlyReq?.cancel();
 
       const qMonth = month || this._currentMonthlyMonth || '';
       const lookupKey = qMonth || this._defaultMonthlyKey || '';
@@ -53,28 +49,16 @@
         monthlyContainer.innerHTML = `<div class="u-state-box-lg"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.mLoading'))}</div>`;
       }
 
-      const controller = new AbortController();
-      this._monthlyAbort = controller;
+      if (!this._monthlyReq) this._monthlyReq = new window.TransitRequest();
       const timeoutMs = Number.isFinite(this._monthlyTimeoutMs) && this._monthlyTimeoutMs > 0
         ? this._monthlyTimeoutMs
         : 15000;
-      let timedOut = false;
-      this._monthlyTimeout = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs);
       if (monthlyContainer) monthlyContainer.setAttribute('aria-busy', 'true');
       try {
         const url = qMonth ? `/api/analytics/report/monthly?month=${encodeURIComponent(qMonth)}` : '/api/analytics/report/monthly';
-        const rawRes = await fetch(url, { signal: controller.signal });
-        let res = null;
-        try {
-          res = await rawRes.json();
-        } catch {
-          res = null;
-        }
+        const res = await this._monthlyReq.json(url, { timeoutMs, parseErrorBody: true });
         if (reqSeq !== this._monthlySeq) return;
-        if (rawRes.ok !== false && res && res.success === true && !res.error) {
+        if (res && res.success === true && !res.error) {
           const resolvedKey = res.month || qMonth || 'default';
           if (!qMonth && res.month) {
             this._defaultMonthlyKey = res.month;
@@ -87,28 +71,26 @@
         } else {
           this._renderedMonthly = null;
           if (monthlyContainer) {
-            const errDetail = res?.error || (rawRes && rawRes.ok === false ? `HTTP ${rawRes.status}` : this.t('dades.mUnavailable'));
+            const errDetail = res?.error || this.t('dades.mUnavailable');
             this.renderMonthlyErrorState(monthlyContainer, this.t('dades.mLoadError', { err: errDetail }), qMonth);
           }
         }
       } catch (e) {
-        if (reqSeq !== this._monthlySeq) return;
-        if (e?.name === 'AbortError' && !timedOut) return;
+        if (reqSeq !== this._monthlySeq || e?.name === 'AbortError') return;
         this._renderedMonthly = null;
         if (monthlyContainer) {
-          const msg = timedOut
-            ? this.t('dades.mTimeoutError')
-            : this.t('dades.mConnError', { err: e?.message || this.t('dades.mUnavailable') });
+          let msg;
+          if (e?.name === 'TimeoutError') {
+            msg = this.t('dades.mTimeoutError');
+          } else if (typeof e?.status === 'number') {
+            const errDetail = e.body?.error || e.message || `HTTP ${e.status}`;
+            msg = this.t('dades.mLoadError', { err: errDetail });
+          } else {
+            msg = this.t('dades.mConnError', { err: e?.message || this.t('dades.mUnavailable') });
+          }
           this.renderMonthlyErrorState(monthlyContainer, msg, qMonth);
         }
       } finally {
-        if (this._monthlyAbort === controller) {
-          if (this._monthlyTimeout) {
-            clearTimeout(this._monthlyTimeout);
-            this._monthlyTimeout = null;
-          }
-          this._monthlyAbort = null;
-        }
         if (reqSeq === this._monthlySeq && monthlyContainer) {
           monthlyContainer.setAttribute('aria-busy', 'false');
         }

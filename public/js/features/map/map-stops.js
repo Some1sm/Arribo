@@ -441,8 +441,8 @@
         if (box) box.innerHTML = `${depsHead}<div class="itin-stop-dep-empty">${escHtml(mapT('map.itin.stopDepsEmpty', null, 'Sense sortides imminents'))}</div>`;
       };
 
-      fetch(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${dirParam}`)
-        .then(r => (r.ok ? r.json() : null))
+      if (!this._itinStopPopupReq) this._itinStopPopupReq = new window.TransitRequest();
+      this._itinStopPopupReq.json(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${dirParam}`)
         .then(payload => {
           if (seq !== this._itinStopPopupSeq) return;
           const box = document.querySelector(`.itin-stop-deps[data-popup-seq="${seq}"]`);
@@ -462,7 +462,7 @@
           }).join('');
           box.innerHTML = `${depsHead}<div class="itin-stop-deps-list">${rows}</div>`;
         })
-        .catch(renderEmpty);
+        .catch(err => { if (err?.name !== 'AbortError') renderEmpty(); });
     },
 
     layoutItineraryBadges() {

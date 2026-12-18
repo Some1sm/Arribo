@@ -12,12 +12,10 @@
       this._moventisTimer = setInterval(async () => {
         if (this._moventisInFlight || document.hidden || document.body.dataset.dadesScope !== 'est') return;
         this._moventisInFlight = true;
-        this._moventisAbort?.abort();
-        this._moventisAbort = new AbortController();
+        if (!this._moventisReq) this._moventisReq = new window.TransitRequest();
         try {
           const h = this.currentHours || 24;
-          const m = await fetch(`/api/moventis?hours=${encodeURIComponent(h)}&includeVehicles=false`, { signal: this._moventisAbort.signal })
-            .then(r => (r.ok ? r.json() : null))
+          const m = await this._moventisReq.json(`/api/moventis?hours=${encodeURIComponent(h)}&includeVehicles=false`)
             .catch(() => null);
           if (!m || document.body.dataset.dadesScope !== 'est') return;
           this.moventisData = m;
@@ -41,7 +39,7 @@
         }
       }, 60000);
       window.addEventListener('pagehide', () => {
-        this._moventisAbort?.abort();
+        this._moventisReq?.cancel();
         if (this._moventisTimer) {
           clearInterval(this._moventisTimer);
           this._moventisTimer = null;

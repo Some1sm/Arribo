@@ -81,5 +81,32 @@ module.exports = [
       }
     },
     rules: correctness
+  },
+
+  // Screen and feature modules must use window.TransitRequest (public/js/shared/requests.js)
+  // instead of raw fetch() or manual AbortController allocation.
+  {
+    files: ['public/js/screens/**/*.js', 'public/js/features/**/*.js'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'CallExpression[callee.name="fetch"]',
+          message: 'Use window.TransitRequest instead of raw fetch() in screen/feature modules.'
+        },
+        {
+          selector: 'CallExpression[callee.type="MemberExpression"][callee.property.name="fetch"][callee.object.name=/^(window|globalThis|self)$/]',
+          message: 'Use window.TransitRequest instead of raw fetch() in screen/feature modules.'
+        },
+        {
+          selector: 'NewExpression[callee.name="AbortController"]',
+          message: 'Use window.TransitRequest instead of manual new AbortController() in screen/feature modules.'
+        },
+        {
+          selector: 'NewExpression[callee.type="MemberExpression"][callee.property.name="AbortController"][callee.object.name=/^(window|globalThis|self)$/]',
+          message: 'Use window.TransitRequest instead of manual new AbortController() in screen/feature modules.'
+        }
+      ]
+    }
   }
 ];

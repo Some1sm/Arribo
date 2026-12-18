@@ -210,22 +210,21 @@
         return;
       }
       if (summary) summary.textContent = this.t('dades.gpsLoading');
-      this._gpsGapAbort?.abort();
+      this._gpsGapReqHandle?.cancel();
       // Quick clicks send one request, for the last choice.
       await new Promise(resolve => setTimeout(resolve, 200));
       if (reqId !== this._gpsGapReq) return;
-      this._gpsGapAbort = new AbortController();
+      if (!this._gpsGapReqHandle) this._gpsGapReqHandle = new window.TransitRequest();
       let data = null;
       let retryAfter = 0;
       let unsupported = false;
       try {
-        const r = await fetch(url, { signal: this._gpsGapAbort.signal });
-        if (r.status === 429) retryAfter = Math.min(60, Math.max(1, Number(r.headers.get('Retry-After')) || 10));
-        if (r.status === 400 || r.status === 404) unsupported = true;
-        const res = await r.json();
+        const res = await this._gpsGapReqHandle.json(url);
         data = res && res.success ? res : null;
       } catch (err) {
         if (err?.name === 'AbortError' || reqId !== this._gpsGapReq) return;
+        if (err?.status === 429) retryAfter = Math.min(60, Math.max(1, Number(err.headers?.get?.('Retry-After')) || 10));
+        if (err?.status === 400 || err?.status === 404) unsupported = true;
         data = null;
       }
       await leafletReady;

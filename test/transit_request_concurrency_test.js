@@ -154,14 +154,16 @@ function createHarness() {
     const record = {
       url: String(url),
       signal: sig,
+      headers: fetchOpts.headers || null,
       aborted: false,
       settled: false,
-      resolveJson(body, { ok = true, status = 200 } = {}) {
+      resolveJson(body, { ok = true, status = 200, headers = null } = {}) {
         if (record.settled) return;
         record.settled = true;
         d.resolve({
           ok,
           status,
+          headers,
           json: async () => body
         });
       },
@@ -437,7 +439,95 @@ async function testTransitRequestExtensions() {
   assert.deepEqual(await pFresh, { fresh: true });
   h.setIgnoreAbortInFetch(false);
 
-  console.log('  ✓ TransitRequest supports options (timeoutMs, parseErrorBody), AbortError, and backwards-compatible json(url)');
+  // 6. Custom headers option is forwarded to fetch
+  const pHdr = req.json('/api/headers', { headers: { 'X-Custom': 'yes' } });
+  const hdrRec = h.pendingFetches.at(-1);
+  assert.deepEqual(hdrRec.headers, { 'X-Custom': 'yes' }, 'headers forwarded to fetch');
+  hdrRec.resolveJson({ ok: true });
+  assert.deepEqual(await pHdr, { ok: true });
+
+  // 7. External AbortSignal forwarding (pre-aborted and mid-flight abort)
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const countBeforePre = h.pendingFetches.length;
+  await assert.rejects(
+    req.json('/api/pre-aborted', { signal: preAborted.signal }),
+    (err) => err && err.name === 'AbortError'
+  );
+  assert.equal(h.pendingFetches.length, countBeforePre, 'pre-aborted signal does not dispatch fetch');
+
+  const extCtrl = new AbortController();
+  const pExt = req.json('/api/ext-abort', { signal: extCtrl.signal });
+  const extRec = h.pendingFetches.at(-1);
+  const pExtCheck = assert.rejects(pExt, (err) => err && err.name === 'AbortError');
+  extCtrl.abort();
+  await pExtCheck;
+  assert.equal(extRec.aborted, true, 'external signal abort propagates to internal fetch');
+
+  // 8. Response headers preserved on HTTP error
+  const fakeHeaders = { get: (k) => (k === 'Retry-After' ? '30' : null) };
+  const pErrHdr = req.json('/api/rate-limit');
+  const errHdrRec = h.pendingFetches.at(-1);
+  const pErrHdrCheck = assert.rejects(
+    pErrHdr,
+    (err) => err.status === 429 && err.headers === fakeHeaders && err.headers.get('Retry-After') === '30'
+  );
+  errHdrRec.resolveJson({}, { ok: false, status: 429, headers: fakeHeaders });
+  await pErrHdrCheck;
+
+  // 9. allSettled parallel execution, cancellation, stale rejection, and timeout
+  const groupReq = new TransitRequest();
+  const pGroupOk = groupReq.allSettled([
+    ({ json }) => json('/api/g1'),
+    ({ json }) => json('/api/g2')
+  ]);
+  const g1 = h.pendingFetches.at(-2);
+  const g2 = h.pendingFetches.at(-1);
+  g1.resolveJson({ a: 1 });
+  g2.resolveJson({ error: 'boom' }, { ok: false, status: 500 });
+  const settled = await pGroupOk;
+  assert.equal(settled[0].status, 'fulfilled');
+  assert.deepEqual(settled[0].value, { a: 1 });
+  assert.equal(settled[1].status, 'rejected');
+  assert.equal(settled[1].reason.status, 500);
+
+  // Superseded allSettled rejects prior group with AbortError even when fetch ignores abort
+  h.setIgnoreAbortInFetch(true);
+  const pGroupStale = groupReq.allSettled([
+    ({ json }) => json('/api/gs1'),
+    ({ json }) => json('/api/gs2')
+  ]);
+  const gs1 = h.pendingFetches.at(-2);
+  const gs2 = h.pendingFetches.at(-1);
+  const pGroupStaleCheck = assert.rejects(pGroupStale, (err) => err && err.name === 'AbortError');
+  const pGroupFresh = groupReq.allSettled([
+    ({ json }) => json('/api/gf1')
+  ]);
+  const gf1 = h.pendingFetches.at(-1);
+  assert.equal(gs1.aborted, true, 'first task of superseded group aborted');
+  assert.equal(gs2.aborted, true, 'second task of superseded group aborted');
+  gs1.resolveJson({ stale: 1 });
+  gs2.resolveJson({ stale: 2 });
+  gf1.resolveJson({ fresh: 1 });
+  await pGroupStaleCheck;
+  const freshSettled = await pGroupFresh;
+  assert.deepEqual(freshSettled[0].value, { fresh: 1 });
+  h.setIgnoreAbortInFetch(false);
+
+  // allSettled timeout rejects with TimeoutError and aborts all tasks
+  const pGroupTimeout = groupReq.allSettled([
+    ({ json }) => json('/api/gt1'),
+    ({ json }) => json('/api/gt2')
+  ], { timeoutMs: 300 });
+  const gt1 = h.pendingFetches.at(-2);
+  const gt2 = h.pendingFetches.at(-1);
+  const pGroupTimeoutCheck = assert.rejects(pGroupTimeout, (err) => err && err.name === 'TimeoutError');
+  await h.advance(300);
+  await pGroupTimeoutCheck;
+  assert.equal(gt1.aborted, true, 'timed-out allSettled aborts task 1');
+  assert.equal(gt2.aborted, true, 'timed-out allSettled aborts task 2');
+
+  console.log('  ✓ TransitRequest supports options (timeoutMs, parseErrorBody, headers, signal), allSettled, AbortError, and backwards-compatible json(url)');
 }
 
 async function testFlow1RefreshAllDataAndNavigation() {
@@ -1025,8 +1115,309 @@ async function testFlow7HubConnections() {
   console.log('  ✓ Flow 7 (loadModalHubConnections): closeStopModal abort, invalid-coords cancel, latest-only render, and accessible overflow toggle pass');
 }
 
+async function testFlow8ObservatoriConcurrency() {
+  const h = createHarness();
+  const { sandbox } = h;
+  sandbox.CustomEvent = class CustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  };
+  sandbox.document.body = h.makeEl('body');
+  sandbox.document.body.dataset = {};
+  sandbox.URL = URL;
+  sandbox.location = { href: 'https://arribo.cat/dades', search: '', pathname: '/dades' };
+  sandbox.ArriboI18n = {
+    lang: 'ca',
+    t: (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k),
+    list: (xs) => xs.join(', ')
+  };
+  sandbox.TransitUtils = {
+    ...sandbox.TransitUtils,
+    t: (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k),
+    esc: (s) => String(s ?? ''),
+    applyLineColors() {}
+  };
+
+  fl.loadObservatori(sandbox);
+  const app = Object.create(sandbox.ObservatoriApp.prototype);
+  app._monthlyCache = new Map();
+  app._journalismCache = new Map();
+  app.currentTab = 'report';
+  app.currentHours = 24;
+  app.renderLineFilter = () => {};
+  app.showGpsGaps = () => {};
+  app.setGpsGapPeriod = () => {};
+  app.clearOperatorComparison = () => {};
+  app._makeRenderState = (k) => k;
+  app._isSameRenderState = (a, b) => a === b;
+  app._setBoundedCache = (m, k, v) => m.set(k, v);
+  app.t = (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k);
+  app.esc = (s) => String(s ?? '');
+  const renderedMonths = [];
+  const renderedReports = [];
+  app.renderMonthlyReport = (data) => { renderedMonths.push(data.month); };
+  app.renderJournalismReport = (data) => { renderedReports.push(data.period); };
+
+  // 8a. obs-monthly.js: rapid month switch aborts prior request, ignores stale response, and surfaces timeout error
+  h.setIgnoreAbortInFetch(true);
+  const pJan = app.loadMonthlyReport('2026-01', true);
+  const fJan = h.pendingFetches.at(-1);
+  const pFeb = app.loadMonthlyReport('2026-02', true);
+  const fFeb = h.pendingFetches.at(-1);
+  assert.equal(fJan.aborted, true, 'obs-monthly aborts superseded month request');
+  fFeb.resolveJson({ success: true, month: '2026-02' });
+  await pFeb;
+  fJan.resolveJson({ success: true, month: '2026-01' });
+  await pJan;
+  await h.flushMicrotasks();
+  assert.deepEqual(renderedMonths, ['2026-02'], 'obs-monthly ignores stale 2026-01 response');
+  h.setIgnoreAbortInFetch(false);
+
+  const pMonthTimeout = app.loadMonthlyReport('2026-03', true);
+  const fMonthTimeout = h.pendingFetches.at(-1);
+  await h.advance(15000);
+  await pMonthTimeout;
+  assert.equal(fMonthTimeout.aborted, true, 'obs-monthly aborts timed-out request at 15s');
+  const monthlyContainer = sandbox.document.getElementById('journalism-monthly-container');
+  assert.ok(monthlyContainer.innerHTML.includes('dades.mTimeoutError'), 'obs-monthly renders localized timeout message');
+
+  // 8b. obs-report.js: rapid period switch aborts prior allSettled group, ignores stale response, and surfaces timeout error
+  h.setIgnoreAbortInFetch(true);
+  const beforeReport1 = h.pendingFetches.length;
+  const pRep24 = app.loadJournalismReport(24, true);
+  const rep24Fetches = h.pendingFetches.slice(beforeReport1);
+  assert.equal(rep24Fetches.length, 3, 'obs-report dispatches 3 parallel requests via allSettled');
+  const beforeReport2 = h.pendingFetches.length;
+  const pRep168 = app.loadJournalismReport(168, true);
+  const rep168Fetches = h.pendingFetches.slice(beforeReport2);
+  assert.equal(rep168Fetches.length, 3, 'second obs-report dispatches 3 parallel requests');
+  assert.equal(rep24Fetches[0].aborted, true, 'obs-report aborts journalism fetch of superseded allSettled group');
+  assert.equal(rep24Fetches[1].aborted, true, 'obs-report aborts network fetch of superseded allSettled group');
+  rep168Fetches[0].resolveJson({ success: true, report: { period: 168 } });
+  rep168Fetches[1].resolveJson({ success: true });
+  rep168Fetches[2].resolveJson({ enabled: false });
+  await pRep168;
+  rep24Fetches[0].resolveJson({ success: true, report: { period: 24 } });
+  rep24Fetches[1].resolveJson({ success: true });
+  rep24Fetches[2].resolveJson({ enabled: false });
+  await pRep24;
+  await h.flushMicrotasks();
+  assert.deepEqual(renderedReports, [168], 'obs-report ignores stale 24h allSettled response');
+  h.setIgnoreAbortInFetch(false);
+
+  const beforeRepTimeout = h.pendingFetches.length;
+  const pRepTimeout = app.loadJournalismReport(48, true);
+  const repTimeoutFetches = h.pendingFetches.slice(beforeRepTimeout);
+  await h.advance(15000);
+  await pRepTimeout;
+  assert.equal(repTimeoutFetches[0].aborted, true, 'obs-report aborts journalism fetch on 15s timeout');
+  assert.equal(repTimeoutFetches[1].aborted, true, 'obs-report aborts network fetch on 15s timeout');
+  const reportContainer = sandbox.document.getElementById('journalism-content-container');
+  assert.ok(reportContainer.innerHTML.includes('dades.reportLoadError'), 'obs-report surfaces error state on timeout');
+
+  // 8c. operators panel: rapid period switch aborts prior request, ignores stale response, and handles timeout
+  const opSection = sandbox.document.getElementById('operators-section');
+  const opBody = sandbox.document.getElementById('operators-body');
+  sandbox.document.getElementById('operators-updated');
+  opSection.hidden = true;
+  const beforeOps = h.pendingFetches.length;
+  fl.runFilesInContext([fl.OPERATORS_FILE], sandbox);
+  const opsInitialFetch = h.pendingFetches.slice(beforeOps).find(f => f.url.includes('/api/analytics/operators?hours=24'));
+  assert.ok(opsInitialFetch, 'operators panel starts initial 24h operators fetch');
+
+  h.setIgnoreAbortInFetch(true);
+  sandbox.document.dispatchEvent(new sandbox.CustomEvent('arribo:dades-hours', { detail: { hours: 168 } }));
+  const ops168Fetch = h.pendingFetches.find(f => f.url.includes('/api/analytics/operators?hours=168'));
+  assert.ok(ops168Fetch, 'operators panel starts 168h fetch on arribo:dades-hours');
+  assert.equal(opsInitialFetch.aborted, true, 'operators panel aborts superseded 24h fetch');
+
+  ops168Fetch.resolveJson({ operators: [{ id: 'fgc', name: 'FGC', visits: 10, onTimePct: 95, lines: [] }], generatedAt: Date.now() });
+  await h.flushMicrotasks();
+  opsInitialFetch.resolveJson({ operators: [{ id: 'stale-op', name: 'StaleOp', visits: 10, onTimePct: 10, lines: [] }], generatedAt: Date.now() });
+  await h.flushMicrotasks();
+  assert.equal(opBody.innerHTML.includes('StaleOp'), false, 'operators panel ignores stale 24h response');
+  assert.equal(opBody.innerHTML.includes('FGC'), true, 'operators panel renders fresh 168h response');
+  h.setIgnoreAbortInFetch(false);
+
+  sandbox.document.dispatchEvent(new sandbox.CustomEvent('arribo:dades-hours', { detail: { hours: 48 } }));
+  const ops48Fetch = h.pendingFetches.find(f => f.url.includes('/api/analytics/operators?hours=48'));
+  await h.advance(15000);
+  assert.equal(ops48Fetch.aborted, true, 'operators panel aborts timed-out fetch at 15s');
+  assert.ok(opBody.innerHTML.includes('ops.loadError'), 'operators panel renders ops.loadError on timeout');
+
+  console.log('  ✓ Flow 8 (Observatori: obs-monthly, obs-report, operators): cancellation, stale rejection, and timeout handling pass');
+}
+
+async function testFlow9PlannerConcurrency() {
+  const h = createHarness();
+  const { sandbox } = h;
+  sandbox.innerWidth = 1024;
+  sandbox.Intl = Intl;
+  sandbox.ArriboI18n = {
+    lang: 'ca',
+    t: (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k)
+  };
+  sandbox.TransitUtils = {
+    ...sandbox.TransitUtils,
+    esc: (s) => String(s ?? ''),
+    safeCssColor: (c, fb = '#3b82f6') => c || fb,
+    announceStatus() {}
+  };
+
+  fl.loadPlanner(sandbox);
+  const originEl = sandbox.document.getElementById('page-planner-origin');
+  const destEl = sandbox.document.getElementById('page-planner-dest');
+  const resultsEl = sandbox.document.getElementById('page-planner-results');
+  originEl.value = 'Estació Rodalies';
+  destEl.value = 'Hospital de Mataró';
+
+  const makeItin = (id, mins) => ({
+    id,
+    totalDurationMins: mins,
+    isRealTime: true,
+    nextDepartureMins: 4,
+    legs: [{ mode: 'bus', isRealTime: true, departureTime: '10:00', nextDepartureMins: 4 }]
+  });
+
+  const app = Object.assign(Object.create(sandbox.PlannerPageApp.prototype), {
+    mapController: null,
+    currentItineraries: [],
+    activeItineraryIndex: 0,
+    selectedPreference: 'fastest',
+    timeMode: 'now',
+    searchGeneration: 0,
+    pollTimer: null,
+    _pollBackoffStep: 0,
+    _lastPlanFetchAt: 0,
+    _lastInteractionAt: 0,
+    _lastRenderedFingerprint: null,
+    mapPickMode: null,
+    mapPickMarkers: { origin: null, dest: null },
+    clearPickMarkers() {},
+    setSecondaryOptionsVisibility() {},
+    toggleSearchForm() {},
+    selectItinerary() {},
+    closeGuidedNavigation() {},
+    renderItineraries(itins) { this._renderedIds.push(itins.map(i => i.id)); },
+    _renderedIds: []
+  });
+
+  // 9a. planner-results.js: repeated runSearch aborts prior, ignores stale, surfaces parseErrorBody and 15s timeout
+  h.setIgnoreAbortInFetch(true);
+  const pSearch1 = app.runSearch();
+  const fSearch1 = h.pendingFetches.at(-1);
+  const pSearch2 = app.runSearch();
+  const fSearch2 = h.pendingFetches.at(-1);
+  assert.equal(fSearch1.aborted, true, 'planner runSearch aborts superseded request');
+  fSearch2.resolveJson({ success: true, originStop: { name: 'A' }, destStop: { name: 'B' }, itineraries: [makeItin('fresh', 12)] });
+  await pSearch2;
+  fSearch1.resolveJson({ success: true, originStop: { name: 'A' }, destStop: { name: 'B' }, itineraries: [makeItin('stale', 99)] });
+  await pSearch1;
+  await h.flushMicrotasks();
+  assert.deepEqual(app._renderedIds, [['fresh']], 'planner runSearch ignores stale response');
+  app.stopPolling();
+  h.setIgnoreAbortInFetch(false);
+
+  // parseErrorBody surfaces JSON error message
+  const pErrBody = app.runSearch();
+  const fErrBody = h.pendingFetches.at(-1);
+  fErrBody.resolveJson({ error: 'Sense servei nocturn' }, { ok: false, status: 400 });
+  await pErrBody;
+  assert.equal(app.lastResultView?.serverMessage, 'Sense servei nocturn', 'planner runSearch preserves JSON error body');
+
+  // 15s timeout aborts and renders error state
+  const pSearchTimeout = app.runSearch();
+  const fSearchTimeout = h.pendingFetches.at(-1);
+  await h.advance(15000);
+  await pSearchTimeout;
+  assert.equal(fSearchTimeout.aborted, true, 'planner runSearch aborts timed-out request at 15s');
+  assert.ok(resultsEl.innerHTML.length > 0, 'planner runSearch renders error state on timeout');
+
+  // 9b. planner-form.js: rapid autocomplete & map-pick nearby cancel prior requests and ignore stale responses
+  const autoInput = h.makeEl('auto-in', { tagName: 'INPUT' });
+  const autoDrop = h.makeEl('auto-drop');
+  app.setupAutocomplete(autoInput, autoDrop);
+
+  h.setIgnoreAbortInFetch(true);
+  autoInput.value = 'Hosp';
+  autoInput.dispatchEvent({ type: 'input' });
+  await h.advance(180);
+  const fAuto1 = h.pendingFetches.at(-1);
+  assert.ok(fAuto1.url.includes('/api/search/stops?q=Hosp'), 'autocomplete dispatches first search');
+
+  autoInput.value = 'Rodalies';
+  autoInput.dispatchEvent({ type: 'input' });
+  assert.equal(fAuto1.aborted, true, 'autocomplete aborts prior search on next input');
+  await h.advance(180);
+  const fAuto2 = h.pendingFetches.at(-1);
+  fAuto2.resolveJson({ stops: [{ id: '10', name: 'Estació Rodalies' }], streets: [] });
+  await h.flushMicrotasks();
+  fAuto1.resolveJson({ stops: [{ id: '99', name: 'Stale Hospital' }], streets: [] });
+  await h.flushMicrotasks();
+  assert.equal(autoDrop.innerHTML.includes('Estació Rodalies'), true, 'autocomplete renders fresh results');
+  assert.equal(autoDrop.innerHTML.includes('Stale Hospital'), false, 'autocomplete ignores stale results');
+
+  // Map pick nearby cancellation
+  let runSearchSpy = 0;
+  const origRunSearch = app.runSearch.bind(app);
+  app.runSearch = () => { runSearchSpy++; };
+  app.setMapPickMode('origin');
+  const pPick1 = app.handleMapPickClick({ latlng: { lat: 41.5381, lng: 2.4447 } });
+  const fPick1 = h.pendingFetches.at(-1);
+  app.setMapPickMode('origin');
+  const pPick2 = app.handleMapPickClick({ latlng: { lat: 41.5420, lng: 2.4490 } });
+  const fPick2 = h.pendingFetches.at(-1);
+  assert.equal(fPick1.aborted, true, 'map-pick nearby aborts prior request');
+  fPick2.resolveJson({ stops: [{ id: '20', name: 'Parada Nova', distanceMeters: 15 }] });
+  await pPick2;
+  fPick1.resolveJson({ stops: [{ id: '19', name: 'Parada Vella', distanceMeters: 15 }] });
+  await pPick1;
+  assert.equal(originEl.value, 'Parada Nova', 'map-pick nearby ignores stale stop name');
+  assert.ok(runSearchSpy >= 1, 'map-pick triggers search once both endpoints are populated');
+  app.runSearch = origRunSearch;
+  h.setIgnoreAbortInFetch(false);
+
+  // 9c. planner-polling.js: stopPolling cancels in-flight poll, stale generation ignored, 10s timeout backs off
+  app.lastSearchUrl = '/api/mataro/plan?from=A&to=B';
+  app.currentItineraries = [makeItin('fresh', 12)];
+  app.activeItineraryIndex = 0;
+  app.searchGeneration = 10;
+  app._pollBackoffStep = 0;
+  app._renderedIds.length = 0;
+
+  const pPollCancel = app.refreshLiveDepartures();
+  const fPollCancel = h.pendingFetches.at(-1);
+  app.stopPolling();
+  assert.equal(fPollCancel.aborted, true, 'stopPolling aborts in-flight refreshLiveDepartures');
+  await pPollCancel;
+
+  // Stale generation poll ignored even if fetch ignores abort
+  h.setIgnoreAbortInFetch(true);
+  const pPollStale = app.refreshLiveDepartures();
+  const fPollStale = h.pendingFetches.at(-1);
+  app.searchGeneration = 11;
+  fPollStale.resolveJson({ success: true, itineraries: [makeItin('stale-poll', 77)] });
+  await pPollStale;
+  assert.equal(app._renderedIds.length, 0, 'refreshLiveDepartures ignores response from previous searchGeneration');
+  h.setIgnoreAbortInFetch(false);
+
+  // 10s timeout aborts poll and increments backoff step
+  app._pollBackoffStep = 0;
+  const pPollTimeout = app.refreshLiveDepartures();
+  const fPollTimeout = h.pendingFetches.at(-1);
+  await h.advance(10000);
+  await pPollTimeout;
+  assert.equal(fPollTimeout.aborted, true, 'refreshLiveDepartures aborts timed-out poll at 10s');
+  assert.equal(app._pollBackoffStep, 1, 'refreshLiveDepartures increments backoff step after timeout');
+  app.stopPolling();
+
+  console.log('  ✓ Flow 9 (Planner: planner-results, planner-form, planner-polling): cancellation, stale rejection, error body, and timeout handling pass');
+}
+
 (async () => {
-  console.log('🧪 Testing TransitRequest standardization and concurrency guards across all 6 flows...');
+  console.log('🧪 Testing TransitRequest standardization and concurrency guards across all 9 flows...');
   await testTransitRequestExtensions();
   await testFlow1RefreshAllDataAndNavigation();
   await testFlow2InspectStop();
@@ -1034,6 +1425,8 @@ async function testFlow7HubConnections() {
   await testFlow5FavoriteArrivals();
   await testFlow6RailPanelDepartures();
   await testFlow7HubConnections();
+  await testFlow8ObservatoriConcurrency();
+  await testFlow9PlannerConcurrency();
   console.log('🎉 ALL TRANSIT REQUEST CONCURRENCY TESTS PASSED!');
 })().catch((err) => {
   console.error('FAIL:', err);

@@ -18,7 +18,7 @@
     "public/js/screens/main/landing-catalog.js": 941,
     "public/js/screens/main/landing-search.js": 667,
     "public/js/screens/main/line-alerts.js": 594,
-    "public/js/screens/main/line-status.js": 674,
+    "public/js/screens/main/line-status.js": 648,
     "public/js/screens/main/network-controls.js": 847,
     "public/js/screens/main/network-filters.js": 662,
     "public/js/screens/main/network-lifecycle.js": 706,

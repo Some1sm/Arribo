@@ -127,8 +127,8 @@
     // Fetch and render historical GPS breadcrumb trail for this bus
     if (vehicleId) {
       const requestedVehicleId = vehicleId;
-      fetch(`/api/vehicle/${encodeURIComponent(vehicleId)}/trail`)
-        .then(r => r.json())
+      if (!this._vehicleTrailReq) this._vehicleTrailReq = this._createRequest();
+      this._vehicleTrailReq.json(`/api/vehicle/${encodeURIComponent(vehicleId)}/trail`)
         .then(res => {
           // Discard stale trail responses if user switched vehicle or line meanwhile
           if (this.selectedVehicleId !== requestedVehicleId || !this.activeLineId) return;
@@ -158,40 +158,7 @@
   },
 
   _createRequest() {
-    if (typeof window !== 'undefined' && typeof window.TransitRequest === 'function') {
-      return new window.TransitRequest();
-    }
-    let generation = 0;
-    let controller = null;
-    return {
-      get controller() { return controller; },
-      cancel() { generation++; controller?.abort(); controller = null; },
-      async json(url) {
-        this.cancel();
-        const gen = generation;
-        controller = new AbortController();
-        const ctrl = controller;
-        try {
-          const res = await fetch(url, { signal: ctrl.signal });
-          if (gen !== generation) {
-            const err = new Error('Obsolete request');
-            err.name = 'AbortError';
-            throw err;
-          }
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const body = await res.json();
-          if (gen !== generation) {
-            const err = new Error('Obsolete request');
-            err.name = 'AbortError';
-            throw err;
-          }
-          return body;
-        } finally {
-          if (controller === ctrl) controller = null;
-        }
-      },
-      dispose() { this.cancel(); }
-    };
+    return new window.TransitRequest();
   },
 
   async refreshAllData(shouldFitBounds = false, opts = {}) {
@@ -506,7 +473,8 @@
         stats = cached.stats;
       } else {
         try {
-          const res = await fetch(`/api/line/${encodeURIComponent(lId)}/stats`).then(r => r.json());
+          if (!this._lineStatsReq) this._lineStatsReq = this._createRequest();
+          const res = await this._lineStatsReq.json(`/api/line/${encodeURIComponent(lId)}/stats`);
           // Discard stale response if the user switched lines while fetching
           if (String(this.activeLineId || '').toLowerCase() !== cacheKey) return;
           stats = (res.success && res.stats) ? res.stats : null;
@@ -548,18 +516,24 @@
     const others = dirs.filter(d => d !== String(currentDir));
     if (others.length === 0) return;
 
-    const results = await Promise.all(others.map(async (otherDir) => {
-      try {
-        const res = await fetch(`/api/line/${encodeURIComponent(lId)}?direction=${otherDir}`).then(r => r.json());
-        if (res && res.success && res.data) {
-          this.setLineCache(`${lId}_${otherDir}`, res.data);
-          return { dir: otherDir, count: countActive(res.data.activeBuses) };
-        }
-      } catch {
-        // ignore probe error
-      }
-      return { dir: otherDir, count: 0 };
-    }));
+    if (!this._autoDirReq) this._autoDirReq = this._createRequest();
+    let settled = [];
+    try {
+      settled = await this._autoDirReq.allSettled(others.map((otherDir) => ({ json }) =>
+        json(`/api/line/${encodeURIComponent(lId)}?direction=${otherDir}`).then((res) => {
+          if (res && res.success && res.data) {
+            this.setLineCache(`${lId}_${otherDir}`, res.data);
+            return { dir: otherDir, count: countActive(res.data.activeBuses) };
+          }
+          return { dir: otherDir, count: 0 };
+        })
+      ));
+    } catch {
+      return;
+    }
+    const results = settled.map((item, idx) => (
+      item.status === 'fulfilled' && item.value ? item.value : { dir: others[idx], count: 0 }
+    ));
 
     if (this.activeLineId !== String(lId) || this.activeDirection !== String(currentDir)) return;
     const activeOthers = results.filter(r => r.count > 0);

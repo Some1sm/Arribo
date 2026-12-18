@@ -6,7 +6,7 @@
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     closeIncidentDrilldown() {
-      this._inspectAbort?.abort();
+      this._inspectReq?.cancel();
       this._lastIncidentInspect = null;
       const panel = document.getElementById('incident-drilldown-panel');
       if (panel) panel.style.display = 'none';
@@ -26,8 +26,7 @@
         this._inspectTriggerEl = document.activeElement || null;
       }
       const seq = (this._inspectSeq = (this._inspectSeq || 0) + 1);
-      this._inspectAbort?.abort();
-      this._inspectAbort = new AbortController();
+      if (!this._inspectReq) this._inspectReq = new window.TransitRequest();
       this._lastIncidentInspect = null;
       panel.style.display = 'block';
       content.innerHTML = `<span class="u-text-muted">${this.esc(this.t('dades.invLoading'))}</span>`;
@@ -41,8 +40,7 @@
         // stops the drill-down from resolving to a neighbour that touched the
         // same stop inside the window.
         if (vehicleId) params.set('vehicle', vehicleId);
-        const res = await fetch(`/api/analytics/incidents/inspect?${params}`, { signal: this._inspectAbort.signal });
-        const data = await res.json();
+        const data = await this._inspectReq.json(`/api/analytics/incidents/inspect?${params}`);
         if (seq !== this._inspectSeq) return;
         if (!data || data.found === false) {
           content.innerHTML = `<span class="u-text-danger">${this.esc(this.t('dades.invLoadError', { err: data?.error || '' }))}</span>`;

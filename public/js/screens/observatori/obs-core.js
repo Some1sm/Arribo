@@ -241,14 +241,10 @@ class ObservatoriApp {
         clearTimeout(this._incidentRetryTimer);
         this._incidentRetryTimer = null;
       }
-      this._incidentAbort?.abort();
+      this._incidentReq?.cancel();
     }
     if (view !== 'monthly') {
-      if (this._monthlyTimeout) {
-        clearTimeout(this._monthlyTimeout);
-        this._monthlyTimeout = null;
-      }
-      this._monthlyAbort?.abort();
+      this._monthlyReq?.cancel();
     }
     this.currentView = view;
     this.announceTabChange(view);
@@ -300,7 +296,7 @@ class ObservatoriApp {
 
   onScopeChange(e) {
     if (document.body.dataset.dadesScope !== 'est') {
-      this._moventisAbort?.abort();
+      this._moventisReq?.cancel();
     }
     const active = this.isLineFilterActive();
     if (this._lastLineFilterActive !== active) {
@@ -393,9 +389,13 @@ class ObservatoriApp {
 
   async fetchLinesMetadata() {
     try {
-      const res = window.TransitUtils?.fetchLines
-        ? await window.TransitUtils.fetchLines()
-        : await fetch('/api/lines').then(r => (r.ok ? r.json() : null));
+      let res;
+      if (window.TransitUtils?.fetchLines) {
+        res = await window.TransitUtils.fetchLines();
+      } else {
+        if (!this._linesMetaReq) this._linesMetaReq = new window.TransitRequest();
+        res = await this._linesMetaReq.json('/api/lines');
+      }
       if (res && res.success && Array.isArray(res.lines)) {
         this.availableLines = res.lines;
         window.TransitUtils?.applyLineColors?.(res.lines);

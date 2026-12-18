@@ -7,8 +7,7 @@
   Object.assign(globalThis.PlannerPageApp.prototype, {
   async runSearch(targetIndex = 0) {
     this.stopPolling();
-    this.searchAbortController?.abort();
-    this.searchAbortController = new AbortController();
+    this._searchReq?.cancel();
     const requestId = this.searchGeneration = (this.searchGeneration || 0) + 1;
 
     const originEl = document.getElementById('page-planner-origin');
@@ -54,19 +53,8 @@
         url += `&toLat=${destEl.dataset.lat}&toLon=${destEl.dataset.lon}`;
       }
       url += `&walkingSpeed=${encodeURIComponent(document.getElementById('plan-walking-speed')?.value || 80)}&maxWalkingDistance=${encodeURIComponent(document.getElementById('plan-max-walk')?.value || 2000)}`;
-      const res = await fetch(url, { signal: this.searchAbortController.signal });
-      if (!res.ok) {
-        let serverErrorMsg = null;
-        try {
-          const errJson = await res.json();
-          if (errJson.error) serverErrorMsg = errJson.error;
-        } catch {}
-        const httpErr = new Error(serverErrorMsg || this.t('plan.httpError', { status: res.status }));
-        httpErr._httpStatus = serverErrorMsg ? null : res.status;
-        throw httpErr;
-      }
-
-      const data = await res.json();
+      if (!this._searchReq) this._searchReq = new window.TransitRequest();
+      const data = await this._searchReq.json(url, { parseErrorBody: true });
       if (requestId !== this.searchGeneration) return;
 
       if (!data.success) {
@@ -188,18 +176,20 @@
       }
 
       let errKind = 'connect';
+      const serverJsonErr = err.body && typeof err.body.error === 'string' && err.body.error ? err.body.error : null;
+      const httpStatus = !serverJsonErr && typeof err.status === 'number' ? err.status : null;
       if (!navigator.onLine) {
         errKind = 'offline';
       } else if (err.name === 'TypeError' && String(err.message).toLowerCase().includes('fetch')) {
         errKind = 'unavailable';
-      } else if (err._httpStatus) {
+      } else if (httpStatus) {
         errKind = 'http';
       }
       this.lastResultView = {
         kind: 'network_error',
         errKind,
-        httpStatus: err._httpStatus || null,
-        serverMessage: errKind === 'connect' && err.message ? err.message : null
+        httpStatus,
+        serverMessage: errKind === 'connect' ? (serverJsonErr || err.message || null) : null
       };
       this.renderResultErrorView(this.lastResultView);
       let errTitle = this.t('plan.connectErrTitle');
@@ -210,8 +200,8 @@
       } else if (errKind === 'unavailable') {
         errTitle = this.t('plan.serverUnavailableTitle');
         errDesc = this.t('plan.serverUnavailableDesc');
-      } else if (errKind === 'http' && err._httpStatus) {
-        errDesc = this.t('plan.httpError', { status: err._httpStatus });
+      } else if (errKind === 'http' && httpStatus) {
+        errDesc = this.t('plan.httpError', { status: httpStatus });
       } else if (this.lastResultView.serverMessage) {
         errDesc = this.lastResultView.serverMessage;
       }

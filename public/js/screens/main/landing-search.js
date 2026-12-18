@@ -129,12 +129,11 @@
       this.landingSearchDebounceTimer = setTimeout(async () => {
         this.landingSearchDebounceTimer = null;
         if (seq !== this._landingSearchSeq || heroInput.value.trim() !== q) return;
-        const controller = new AbortController();
-        this._landingSearchAbort = controller;
+        if (!this._landingSearchReq) this._landingSearchReq = this._createRequest();
         const prevStopsKey = this.getLandingStopResultsKey(this.landingSearchResults);
         let stopsChanged = false;
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`, { signal: controller.signal }).then(r => r.json());
+          const res = await this._landingSearchReq.json(`/api/search/stops?q=${encodeURIComponent(q)}`);
           if (seq !== this._landingSearchSeq || heroInput.value.trim() !== q) return;
           if (res.success && Array.isArray(res.results)) {
             this.landingSearchResults = res.results;
@@ -146,8 +145,6 @@
         } catch (err) {
           if (err && err.name === 'AbortError') return;
           console.error('[LandingSearch] Search error:', err);
-        } finally {
-          if (this._landingSearchAbort === controller) this._landingSearchAbort = null;
         }
         if (seq === this._landingSearchSeq && (stopsChanged || this.landingCatalogDebounceTimer)) {
           clearTimeout(this.landingCatalogDebounceTimer);
@@ -430,19 +427,13 @@
     this.landingSearchDebounceTimer = null;
     clearTimeout(this.landingCatalogDebounceTimer);
     this.landingCatalogDebounceTimer = null;
-    if (this._landingSearchAbort) {
-      this._landingSearchAbort.abort();
-      this._landingSearchAbort = null;
-    }
+    this._landingSearchReq?.cancel();
   },
 
   cancelGlobalSearch() {
     clearTimeout(this.searchDebounceTimer);
     this.searchDebounceTimer = null;
-    if (this._globalSearchAbort) {
-      this._globalSearchAbort.abort();
-      this._globalSearchAbort = null;
-    }
+    this._globalSearchReq?.cancel();
   },
 
   getLandingStopResultsKey(results) {
@@ -507,10 +498,9 @@
       this.searchDebounceTimer = setTimeout(async () => {
         this.searchDebounceTimer = null;
         if (seq !== this._globalSearchSeq || input.value.trim() !== q) return;
-        const controller = new AbortController();
-        this._globalSearchAbort = controller;
+        if (!this._globalSearchReq) this._globalSearchReq = this._createRequest();
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(q)}`, { signal: controller.signal }).then(r => r.json());
+          const res = await this._globalSearchReq.json(`/api/search/stops?q=${encodeURIComponent(q)}`);
           if (seq !== this._globalSearchSeq || input.value.trim() !== q) return;
           if (res.success && Array.isArray(res.results)) {
             this.globalSearchResults = res.results;
@@ -519,8 +509,6 @@
         } catch (e) {
           if (e && e.name === 'AbortError') return;
           console.error('Search error:', e);
-        } finally {
-          if (this._globalSearchAbort === controller) this._globalSearchAbort = null;
         }
       }, 180);
     });

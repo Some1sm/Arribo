@@ -17,7 +17,10 @@
     try { const h = parseInt(new URLSearchParams(window.location.search).get('h') || '', 10); return [24, 48, 168].includes(h) ? h : 24; } catch { return 24; }
   })();
   let loadSeq = 0;
-  let loadAbort = null;
+  const loadReq = new window.TransitRequest();
+  const trendReq = new window.TransitRequest();
+  const lineReq = new window.TransitRequest();
+  const trendHistoryReqs = new Map();
   let lastOps = [];
   let lastGeneratedAt = null;
 
@@ -38,7 +41,7 @@
   let opsLoaded = false; // the train operators' answer has arrived (applyScope then knows every id)
   const movSummaryReq = window.TransitUtils?.fetchMoventisSummary
     ? window.TransitUtils.fetchMoventisSummary(hours)
-    : fetch(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`).then(r => (r.ok ? r.json() : null));
+    : new window.TransitRequest().json(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`).catch(() => null);
   movSummaryReq.then(j => {
     movLoaded = true;
     movEnabled = Boolean(j && j.enabled);
@@ -205,7 +208,6 @@
   // for the open line. Days without data are drawn as gaps, never as zero.
   let trendDays = 30;
   let trendSeq = 0;
-  let trendAbort = null;
   const trendData = new Map(); // "<agency>:<line>:<days>" -> { at, data }
   const trendPending = new Set();
   const trendFailed = new Set(); // keys whose last load failed (retried on the next refresh)
@@ -304,15 +306,23 @@
     if (forceFill) fillTrend(agency, line);
     if (isFresh || trendPending.has(key)) return;
     trendPending.add(key);
+    let keyReq = trendHistoryReqs.get(key);
+    if (!keyReq) {
+      keyReq = new window.TransitRequest();
+      trendHistoryReqs.set(key, keyReq);
+    }
     try {
       const q = `agency=${encodeURIComponent(agency)}${line ? `&line=${encodeURIComponent(line)}` : ''}&days=${trendDays}`;
-      const res = await fetch(`/api/analytics/operators/history?${q}`);
-      const data = await res.json();
-      if (!res.ok || !data || !data.success) throw new Error(`HTTP ${res.status}`);
+      const data = await keyReq.json(`/api/analytics/operators/history?${q}`);
+      if (!data || !data.success) throw new Error('Invalid history response');
       trendFailed.delete(key);
       trendData.set(key, { at: Date.now(), data });
       if (trendData.size > 40) trendData.delete(trendData.keys().next().value);
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        trendPending.delete(key);
+        return;
+      }
       // A stale chart stays as it was; one never loaded says it failed.
       if (!trendData.has(key)) trendFailed.add(key);
     }
@@ -332,8 +342,7 @@
 
   async function switchTrendDays(targetDays) {
     const seq = ++trendSeq;
-    trendAbort?.abort();
-    trendAbort = null;
+    trendReq.cancel();
 
     const shown = scope === 'all' || scope === 'mataro' ? lastOps : lastOps.filter(o => o.id === scope);
     const histOps = shown.filter(o => o.tier !== 'timetable' && o.hasHistory !== false);
@@ -352,12 +361,8 @@
     const missingOps = histOps.filter(o => !isFresh(o.id));
     if (!missingOps.length) return;
 
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    trendAbort = controller;
     try {
-      const res = await fetch(`/api/analytics/operators?hours=${hours}&trendDays=${targetDays}`, controller ? { signal: controller.signal } : undefined);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await trendReq.json(`/api/analytics/operators?hours=${hours}&trendDays=${targetDays}`);
       if (seq !== trendSeq || trendDays !== targetDays) return;
       const ops = Array.isArray(data.operators) ? data.operators : [];
       const fetchedAt = Date.now();
@@ -463,8 +468,7 @@
     const host = document.getElementById(`op-line-detail-${agency}`);
     if (host && !host.innerHTML) host.innerHTML = `<p class="op-empty">${window.TransitUtils.esc(window.TransitUtils.t('ops.loading'))}</p>`;
     try {
-      const res = await fetch(`/api/analytics/operators/line?agency=${encodeURIComponent(agency)}&line=${encodeURIComponent(line)}&hours=${hours}`);
-      const data = await res.json();
+      const data = await lineReq.json(`/api/analytics/operators/line?agency=${encodeURIComponent(agency)}&line=${encodeURIComponent(line)}&hours=${hours}`);
       if (seq !== lineSeq || !openLine || openLine.agency !== agency || openLine.line !== line) return;
       const el = document.getElementById(`op-line-detail-${agency}`);
       if (!el) return;
@@ -474,8 +478,8 @@
         lastLineData = { key: lineKey(), data };
         loadTrend(agency, line);
       }
-    } catch {
-      if (seq !== lineSeq) return;
+    } catch (err) {
+      if (err?.name === 'AbortError' || seq !== lineSeq) return;
       const el = document.getElementById(`op-line-detail-${agency}`);
       if (el) el.innerHTML = `<p class="op-empty">${window.TransitUtils.esc(window.TransitUtils.t('ops.lineError'))}</p>`;
     }
@@ -494,6 +498,7 @@
       openLine = null;
       lastLineData = null;
       lineSeq++;
+      lineReq.cancel();
       if (prev) {
         setLineExpanded(prev.agency, prev.line, false);
         const prevHost = document.getElementById(`op-line-detail-${prev.agency}`);
@@ -756,17 +761,11 @@
   async function load() {
     const seq = ++loadSeq;
     pendingRefresh = false;
-    loadAbort?.abort();
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    loadAbort = controller;
     trendSeq++;
-    trendAbort?.abort();
-    trendAbort = null;
+    trendReq.cancel();
     lastFetchAt = Date.now();
     try {
-      const res = await fetch(`/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`, controller ? { signal: controller.signal } : undefined);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await loadReq.json(`/api/analytics/operators?hours=${hours}&trendDays=${trendDays}`);
       if (seq !== loadSeq) return;
       const ops = Array.isArray(data.operators) ? data.operators : [];
       const active = ops.some(o => o.visits > 0 || o.feed || o.tier === 'timetable');
@@ -852,7 +851,7 @@
   // Line colours (GTFS route_color / route_text_color) for the badges, from the catalog.
   const linesReq = window.TransitUtils?.fetchLines
     ? window.TransitUtils.fetchLines()
-    : fetch('/api/lines').then(r => (r.ok ? r.json() : null));
+    : new window.TransitRequest().json('/api/lines').catch(() => null);
   linesReq.then(j => {
     if (j && Array.isArray(j.lines)) window.TransitUtils?.applyLineColors?.(j.lines);
     if (j && Array.isArray(j.operators)) { catalogOps = j.operators; if (lastOps.length) wordHeader(lastOps); }

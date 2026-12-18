@@ -9,10 +9,9 @@
       const grid = document.getElementById('data-health-grid');
       if (grid) grid.setAttribute('aria-busy', 'true');
       const seq = (this._healthSeq = (this._healthSeq || 0) + 1);
-      this._healthAbort?.abort();
-      this._healthAbort = new AbortController();
+      if (!this._healthReq) this._healthReq = new window.TransitRequest();
       try {
-        const res = await fetch('/api/data-health', { signal: this._healthAbort.signal }).then(r => r.json());
+        const res = await this._healthReq.json('/api/data-health');
         if (seq !== this._healthSeq) return;
         if (res && res.success) {
           this.renderDataHealth(res);

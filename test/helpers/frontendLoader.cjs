@@ -192,8 +192,24 @@ function readConcat(files) {
   return files.map(read).join('\n');
 }
 
+function ensureTransitRequest(target) {
+  if (!target) return;
+  if (typeof target.AbortController !== 'function') target.AbortController = AbortController;
+  if (typeof target.DOMException !== 'function') target.DOMException = DOMException;
+  if (typeof target.setTimeout !== 'function') target.setTimeout = setTimeout;
+  if (typeof target.clearTimeout !== 'function') target.clearTimeout = clearTimeout;
+  const hasReq = typeof target.TransitRequest === 'function'
+    || (target.window && typeof target.window.TransitRequest === 'function');
+  if (!hasReq) {
+    vm.runInContext(read(REQUESTS_FILE), target, { filename: REQUESTS_FILE });
+  }
+}
+
 function runFilesInContext(files, ctx) {
   const target = ctx && vm.isContext(ctx) ? ctx : vm.createContext(ctx || {});
+  if (files.some(f => f.startsWith('public/js/screens/') || f.startsWith('public/js/features/'))) {
+    ensureTransitRequest(target);
+  }
   for (const rel of files) {
     vm.runInContext(read(rel), target, { filename: rel });
   }
@@ -201,7 +217,9 @@ function runFilesInContext(files, ctx) {
 }
 
 function loadSharedUtils(ctx) {
-  return runFilesInContext(SHARED_UTILS_FILES, ctx);
+  const target = runFilesInContext(SHARED_UTILS_FILES, ctx);
+  ensureTransitRequest(target);
+  return target;
 }
 
 function loadMap(ctx) {

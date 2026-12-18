@@ -37,7 +37,7 @@
       if (!container) return;
 
       const seq = (this._incidentSeq = (this._incidentSeq || 0) + 1);
-      this._incidentAbort?.abort();
+      this._incidentReq?.cancel();
 
       // Cache key intentionally excludes viewMode because all three incident sub-tabs render from the same payload.
       const cacheKey = `${lineCode}:${hours}`;
@@ -62,7 +62,7 @@
         </div>
       `;
 
-      this._incidentAbort = new AbortController();
+      if (!this._incidentReq) this._incidentReq = new window.TransitRequest();
       let scheduledRetry = false;
       const handleLoadFailure = () => {
         if (retryCount === 0) {
@@ -77,7 +77,7 @@
       };
       try {
         const cleanLine = encodeURIComponent(lineCode);
-        const res = await fetch(`/api/analytics/incidents?line=${cleanLine}&hours=${hours}&limit=30&minDelay=5`, { signal: this._incidentAbort.signal }).then(r => r.json());
+        const res = await this._incidentReq.json(`/api/analytics/incidents?line=${cleanLine}&hours=${hours}&limit=30&minDelay=5`);
         if (seq !== this._incidentSeq) return;
         if (res && res.success) {
           if (this._incidentCache) {

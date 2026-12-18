@@ -48,8 +48,8 @@ constructor() {
     this._favArrivalBatchSeq = 0; // Sequence ID for batched landing favorite fetches
     this._landingSearchSeq = 0; // Sequence ID for landing search debounce
     this._globalSearchSeq = 0; // Sequence ID for global search debounce
-    this._landingSearchAbort = null; // Active AbortController for landing hero stop search
-    this._globalSearchAbort = null; // Active AbortController for global stop search
+    this._landingSearchReq = null; // Active TransitRequest for landing hero stop search
+    this._globalSearchReq = null; // Active TransitRequest for global stop search
     this.allStops = [];
     this.activeBuses = [];
     this.selectedVehicleId = null;
@@ -654,34 +654,29 @@ constructor() {
 
     // Fast non-blocking fetch to update the catalog in background
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch('/api/lines', { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && Array.isArray(json.lines) && json.lines.length > 0) {
-          // All lines colour badges anywhere; only trackable ones (with a live
-          // line view) are listed, filtered and drawn on the network map.
-          this.catalogAllLines = json.lines;
-          this.availableLines = json.lines.filter(l => l.trackable !== false);
-          if (Array.isArray(json.operators)) this.availableOperators = json.operators;
-          try {
-            localStorage.setItem('arribo_lines_cache', JSON.stringify(json.lines));
-            if (Array.isArray(json.operators)) localStorage.setItem('arribo_operators_cache', JSON.stringify(json.operators));
-          } catch {}
-          this.applyCatalog();
-          if (this.activeLineId) {
-        this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
-        if (this._scheduleData) this.renderLineSchedule?.();
-      }
-      if (!this.activeLineId) {
-            this.renderLandingLines();
-          }
+      if (!this._linesSyncReq) this._linesSyncReq = this._createRequest();
+      const json = await this._linesSyncReq.json('/api/lines', { timeoutMs: 4000 });
+      if (json && json.success && Array.isArray(json.lines) && json.lines.length > 0) {
+        // All lines colour badges anywhere; only trackable ones (with a live
+        // line view) are listed, filtered and drawn on the network map.
+        this.catalogAllLines = json.lines;
+        this.availableLines = json.lines.filter(l => l.trackable !== false);
+        if (Array.isArray(json.operators)) this.availableOperators = json.operators;
+        try {
+          localStorage.setItem('arribo_lines_cache', JSON.stringify(json.lines));
+          if (Array.isArray(json.operators)) localStorage.setItem('arribo_operators_cache', JSON.stringify(json.operators));
+        } catch {}
+        this.applyCatalog();
+        if (this.activeLineId) {
+          this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
+          if (this._scheduleData) this.renderLineSchedule?.();
+        }
+        if (!this.activeLineId) {
+          this.renderLandingLines();
         }
       }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       console.warn('[TransitApp] /api/lines background sync notice:', e.message);
     }
   },
