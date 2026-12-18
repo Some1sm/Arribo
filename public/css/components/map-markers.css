@@ -289,14 +289,6 @@
   box-shadow: 0 0 10px rgba(251, 191, 36, 0.45), 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
-/* A train whose operator stopped updating its position: hollow, dashed, neutral. */
-.live-bus-marker-wrap.stale-train .live-bus-pin {
-  border: 2px dashed var(--text-muted);
-  color: var(--text-muted);
-  box-shadow: var(--shadow-sm);
-  opacity: 0.85;
-}
-
 .bus-status-dot.stale {
   background: var(--text-muted);
 }

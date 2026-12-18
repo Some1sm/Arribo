@@ -39,8 +39,6 @@
 .btn.btn-secondary:hover { background: var(--bg-hover-strong); color: var(--text-primary) !important; border-color: var(--focus-ring); }
 .btn.btn-ghost { background: transparent; color: var(--text-secondary); }
 .btn.btn-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
-.btn.btn-danger { background: var(--danger-tint); color: var(--danger); border-color: var(--danger); }
-.btn.btn-danger:hover { background: var(--danger); color: var(--text-inverse); }
 .btn.btn-sm { min-height: 28px; padding: 0 10px; font-size: 0.72rem; border-radius: var(--radius-sm); }
 .btn.btn-icon { width: 36px; padding: 0; border-radius: var(--radius-full); background: var(--bg-surface-elevated); color: var(--text-secondary); border-color: var(--border-subtle); }
 .btn.btn-icon:hover { color: var(--text-primary); border-color: var(--focus-ring); }
@@ -56,8 +54,6 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
 }
-/* Between the operator pills and the picked operator's line pills. */
-.pill-group-divider { align-self: stretch; width: 1px; margin: var(--space-1) var(--space-2); background: var(--border-subtle); }
 .landing-op-row-wrap {
   display: flex;
   align-items: flex-start;
@@ -192,27 +188,6 @@
 .pill:hover { background: var(--bg-hover-strong); color: var(--text-primary); }
 .pill.is-active, .pill[aria-pressed="true"] { background: var(--action); color: var(--on-action); }
 
-/* NavPill: header links between Mapa, Com anar-hi and Dades */
-.nav-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-sans);
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-decoration: none;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-}
-.nav-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
-.nav-pill[aria-current="page"], .nav-pill.is-current { background: var(--brand-tint); color: var(--brand); border-color: var(--brand-strong); }
-.nav-pill svg { width: 14px; height: 14px; }
-
 /* StatusChip: .chip plus one state */
 .chip {
   display: inline-flex;
@@ -232,7 +207,6 @@
 .chip-live, .chip-on-time { color: var(--status-live); background: var(--status-live-tint); }
 .chip-estimated, .chip-late { color: var(--status-estimated); background: var(--status-estimated-tint); }
 .chip-scheduled, .chip-early { color: var(--status-scheduled); background: var(--status-scheduled-tint); }
-.chip-regulating { color: var(--status-regulating); background: var(--status-regulating-tint); }
 .chip-severe, .chip-danger { color: var(--danger); background: var(--danger-tint); }
 .chip-neutral { color: var(--text-secondary); background: var(--bg-surface-elevated); border-color: var(--border-strong); }
 
@@ -282,7 +256,6 @@
 .kpi-value.is-good { color: var(--punct-on-time); }
 .kpi-value.is-warn { color: var(--punct-late); }
 .kpi-value.is-bad { color: var(--punct-severe); }
-.kpi-value.is-info { color: var(--status-scheduled); }
 .kpi-note { font-size: 0.74rem; color: var(--text-secondary); }
 
 /* Line colours from data on the older badge classes (landing cards, line
@@ -396,14 +369,8 @@ body.network-map-fullscreen-open { overflow: hidden; }
    hidden when there are none; display:flex above would otherwise win. */
 .network-map-legend[hidden] { display: none; }
 
-/* Footer data sources link & dedicated /fonts page */
+/* Footer data sources & dedicated /fonts page */
 .footer-sources { overflow-wrap: anywhere; }
-.footer-sources-link {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.footer-sources-link:hover { color: var(--text-primary); }
 
 .sources-section { margin-bottom: 2rem; }
 .sources-section-header {

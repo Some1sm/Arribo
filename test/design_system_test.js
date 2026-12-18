@@ -23,7 +23,7 @@ const cssFiles = ['public/css/base.css', 'public/css/index.css', 'public/css/pla
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = [...fl.HTML_PAGE_FILES, ...fl.listJsFiles()];
 
-const CEILING = { hex: 229, rgba: 293, lightRules: 19, inlineStyles: 63 };
+const CEILING = { hex: 218, rgba: 275, lightRules: 17, inlineStyles: 62 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -207,8 +207,6 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
   ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge and .line-not-found-action pair semantic tokens`);
   const semanticPairedGuards = [
     { sel: '.line-badge-sm', bg: '--action', fg: '--on-action' },
-    { sel: '.line-not-found-back-btn', bg: '--action', fg: '--on-action' },
-    { sel: '.line-not-found-back-btn:hover', bg: '--action-hover', fg: '--on-action' },
     { sel: '.btn-start-guided-nav', bg: '--action', fg: '--on-action' },
     { sel: '.btn-start-guided-nav:hover', bg: '--action-hover', fg: '--on-action' },
     { sel: '.cancelled-stop-banner', bg: '--danger-tint', fg: '--danger' },

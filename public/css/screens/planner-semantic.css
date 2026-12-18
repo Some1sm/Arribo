@@ -34,12 +34,6 @@
   color: var(--text-secondary);
 }
 
-.planner-state-card--compact {
-  text-align: center;
-  padding: 2rem;
-  color: var(--text-secondary);
-}
-
 .planner-state-badge {
   width: 36px;
   height: 36px;
@@ -63,22 +57,11 @@
   font-size: 1rem;
 }
 
-.planner-state-emoji {
-  font-size: 1.8rem;
-  margin-bottom: 0.4rem;
-}
-
 .planner-state-title {
   font-weight: 700;
   color: var(--text-primary);
   font-size: 1.05rem;
   margin-bottom: 0.4rem;
-}
-
-.planner-state-title--sm {
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 0.25rem;
 }
 
 .planner-state-desc {
@@ -100,12 +83,6 @@
   font-size: 0.78rem;
   color: var(--text-muted);
   line-height: 1.4;
-}
-
-.planner-state-tip {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  margin-top: 0.4rem;
 }
 
 .plan-retry-btn {
@@ -140,37 +117,9 @@
   gap: 4px;
 }
 
-.planner-modal-results-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 10px;
-  padding: 0 4px;
-}
-
-.planner-modal-results-count {
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.planner-modal-fullpage-link {
-  font-size: 0.75rem;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .planner-total-duration--wrap {
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.planner-wait-sub {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text-secondary);
 }
 
 .planner-walk-row {
@@ -191,25 +140,6 @@
   padding: 6px 0 2px 0;
   border-top: 1px dashed var(--border-subtle);
   margin-top: 6px;
-}
-
-.planner-walk-row--modal-start {
-  padding: 3px 0 5px 0;
-  font-size: 0.8rem;
-  border-bottom: 1px dashed var(--border-subtle);
-  margin-bottom: 5px;
-}
-
-.planner-walk-row--modal-end {
-  padding: 5px 0 2px 0;
-  font-size: 0.8rem;
-  border-top: 1px dashed var(--border-subtle);
-  margin-top: 5px;
-}
-
-.planner-walk-icon {
-  font-size: 1rem;
-  line-height: 1;
 }
 
 .planner-walk-badge {
@@ -234,21 +164,12 @@
   margin-bottom: 4px;
 }
 
-.planner-transfer-walk--modal {
-  padding: 3px 0 5px 0;
-  font-size: 0.78rem;
-}
-
 .planner-leg-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   margin-bottom: 3px;
-}
-
-.planner-leg-header--modal {
-  margin-bottom: 2px;
 }
 
 .planner-leg-title-group {
@@ -263,10 +184,6 @@
   color: var(--text-primary);
 }
 
-.planner-leg-dest--modal {
-  font-size: 0.82rem;
-}
-
 .planner-leg-stop {
   font-size: 0.82rem;
   color: var(--text-secondary);
@@ -274,10 +191,6 @@
 
 .planner-leg-stop--board {
   margin-top: 3px;
-}
-
-.planner-leg-stop--modal-board {
-  margin-top: 2px;
 }
 
 .planner-itinerary-notices {
@@ -325,16 +238,5 @@
   color: var(--text-muted);
   font-weight: 600;
   text-align: right;
-}
-
-.planner-modal-footer-hint {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
-.btn-view-itinerary-map {
-  padding: 0.35rem 0.8rem;
-  font-size: 0.82rem;
 }
 
