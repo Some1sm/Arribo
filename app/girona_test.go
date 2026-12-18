@@ -706,3 +706,101 @@ func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 		t.Errorf("dir='' tornada dep = %s", toJSON(tornada))
 	}
 }
+
+func TestGironaInvertedInferredDirectionFallback(t *testing.T) {
+	t.Setenv("ARRIBO_GIRONA", "1")
+	resetGironaCachesForTest()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 10, 30, 0, 0, madrid)
+
+	// Model Girona L1 where inferRouteDirections assigned direction_id=0 to
+	// appbus "tornada" (stops 15014, 15015) and direction_id=1 to appbus "anada"
+	// (stops 15001, 15002).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		dir, codi := q.Get("dir"), q.Get("codi")
+		switch {
+		case dir == "tornada" && (codi == "15014" || codi == "15015"):
+			_, _ = w.Write([]byte(`{"contingut":"<div>4 minuts</div>"}`))
+		case dir == "anada" && (codi == "15001" || codi == "15002"):
+			_, _ = w.Write([]byte(`{"contingut":"<div>7 minuts</div>"}`))
+		default:
+			_, _ = w.Write([]byte(`{"contingut":"<span>(sense informació)</span>"}`))
+		}
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	origURL := gironaAppBusURL
+	gironaAppBusURL = srv.URL
+	t.Cleanup(func() {
+		gironaAppBusURL = origURL
+		resetGironaCachesForTest()
+	})
+
+	// 1. gironaLiveDepartures for direction="0" at stop 15014 tries anada (empty),
+	// falls back to tornada, and returns live departures tagged with direction="0".
+	stop0 := rtLineStop{ID: "15014", StopCode: "15014", Name: "Avellaneda", Lat: 41.972, Lon: 2.808}
+	got0 := gironaLiveDepartures(ctx, gironaAgencyID, stop0, "L1", "0", now)
+	if got0 == nil {
+		t.Fatal("expected live departures for inverted dir=0 stop 15014, got nil")
+	}
+	deps0 := got0.Arr("departures")
+	if len(deps0) != 1 || deps0[0].(*Obj).Str("direction") != "0" || deps0[0].(*Obj).Num("minutesAway") != 4 {
+		t.Fatalf("unexpected inverted dir=0 departures: %s", toJSON(deps0))
+	}
+
+	// 2. gironaLiveDepartures for direction="1" at stop 15001 tries tornada (empty),
+	// falls back to anada, and returns live departures tagged with direction="1".
+	stop1 := rtLineStop{ID: "15001", StopCode: "15001", Name: "Montjuïc", Lat: 41.990, Lon: 2.835}
+	got1 := gironaLiveDepartures(ctx, gironaAgencyID, stop1, "L1", "1", now)
+	if got1 == nil {
+		t.Fatal("expected live departures for inverted dir=1 stop 15001, got nil")
+	}
+	deps1 := got1.Arr("departures")
+	if len(deps1) != 1 || deps1[0].(*Obj).Str("direction") != "1" || deps1[0].(*Obj).Num("minutesAway") != 7 {
+		t.Fatalf("unexpected inverted dir=1 departures: %s", toJSON(deps1))
+	}
+
+	// 3. gironaBusLineBuses estimates buses for both inverted directions.
+	resetGironaCachesForTest()
+	route := rtRoute{Code: "L1", Name: "Montjuïc - Avellaneda", Color: "#E2001A", TextColor: "#FFFFFF"}
+	prof := &rtLineProfile{
+		Code: "L1",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Headsign:    "Montjuïc",
+				Stops: []rtLineStop{
+					{ID: "15014", StopCode: "15014", Name: "Avellaneda", Lat: 41.972, Lon: 2.808},
+					{ID: "15015", StopCode: "15015", Name: "Estació", Lat: 41.979, Lon: 2.817},
+				},
+			},
+			{
+				DirectionID: 1,
+				Headsign:    "Avellaneda",
+				Stops: []rtLineStop{
+					{ID: "15001", StopCode: "15001", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
+					{ID: "15002", StopCode: "15002", Name: "Centre", Lat: 41.984, Lon: 2.824},
+				},
+			},
+		},
+	}
+	op := &rtCatalogOp{
+		AgencyID: gironaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{route},
+		Profiles: map[string]*rtLineProfile{"L1": prof},
+	}
+	buses := gironaBusLineBuses(ctx, gironaAgencyID, op, "L1", "both", now)
+	if len(buses) != 2 {
+		t.Fatalf("expected 2 estimated buses across both inverted directions, got %d (%s)", len(buses), toJSON(buses))
+	}
+	seenDir := map[string]bool{}
+	for _, b := range buses {
+		seenDir[b.(*Obj).Str("direction")] = true
+	}
+	if !seenDir["0"] || !seenDir["1"] {
+		t.Errorf("expected buses in both directions 0 and 1, got %v (%s)", seenDir, toJSON(buses))
+	}
+}

@@ -381,6 +381,31 @@ func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now
 	return arr, now, true
 }
 
+func oppositeGironaDirWord(dirWord string) string {
+	if dirWord == "tornada" {
+		return "anada"
+	}
+	return "tornada"
+}
+
+func hasLiveGironaArrival(arr []gironaArrival) bool {
+	for _, a := range arr {
+		if a.RealTime {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneGironaArrivalsWithDir(arr []gironaArrival, dirCode string) []gironaArrival {
+	out := make([]gironaArrival, len(arr))
+	for i, a := range arr {
+		a.Direction = dirCode
+		out[i] = a
+	}
+	return out
+}
+
 // gironaLiveDepartures returns live unofficial predictions for a TMG Girona
 // or mapped TEISA Girona/Salt stop when available; returns nil so the caller
 // falls back to GTFS timetable.
@@ -407,6 +432,14 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		if arr, _, ok := fetchGironaAppBus(ctx, lineNum, dirs[0], codi, now); ok {
 			all = append(all, arr...)
 		}
+		// TMG Girona omits direction_id in GTFS, so inferred 0/1 may be inverted
+		// relative to appbus anada/tornada. Fall back to the opposite appbus
+		// direction when the primary direction returns no live predictions.
+		if agencyID == gironaAgencyID && !hasLiveGironaArrival(all) {
+			if altArr, _, ok := fetchGironaAppBus(ctx, lineNum, oppositeGironaDirWord(dirs[0]), codi, now); ok && hasLiveGironaArrival(altArr) {
+				all = cloneGironaArrivalsWithDir(altArr, direction)
+			}
+		}
 	} else {
 		results := make([][]gironaArrival, len(dirs))
 		var wg sync.WaitGroup
@@ -427,14 +460,7 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		}
 	}
 	// Only override GTFS when at least one live (RealTime) prediction was found.
-	hasLive := false
-	for _, a := range all {
-		if a.RealTime {
-			hasLive = true
-			break
-		}
-	}
-	if !hasLive {
+	if !hasLiveGironaArrival(all) {
 		return nil
 	}
 	// Load GTFS scheduled departures once so live arrivals show delay vs. timetable.
@@ -738,30 +764,58 @@ func gironaBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 
 	samples := make(map[string][]gironaArrival, len(reqs))
 	var smu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	for _, r := range reqs {
-		wg.Add(1)
-		go func(item reqItem) {
-			defer wg.Done()
-			recoverRun("Girona:busLineBuses", func() {
-				select {
-				case sem <- struct{}{}:
-					defer func() { <-sem }()
-				case <-ctx.Done():
-					return
-				}
-				arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
-				if !ok || len(arr) == 0 {
-					return
-				}
-				smu.Lock()
-				defer smu.Unlock()
-				samples[item.dirStr+"\x00"+item.stopID] = arr
-			})
-		}(r)
+	fetchReqs := func(batch []reqItem, normalizeDir bool) {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for _, r := range batch {
+			wg.Add(1)
+			go func(item reqItem) {
+				defer wg.Done()
+				recoverRun("Girona:busLineBuses", func() {
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-ctx.Done():
+						return
+					}
+					arr, _, ok := fetchGironaAppBus(ctx, lineNum, item.dirWord, item.codi, now)
+					if !ok || len(arr) == 0 {
+						return
+					}
+					if normalizeDir {
+						arr = cloneGironaArrivalsWithDir(arr, item.dirStr)
+					}
+					smu.Lock()
+					defer smu.Unlock()
+					samples[item.dirStr+"\x00"+item.stopID] = arr
+				})
+			}(r)
+		}
+		wg.Wait()
 	}
-	wg.Wait()
+	fetchReqs(reqs, false)
+
+	// TMG Girona omits direction_id in GTFS, so inferred 0/1 may be inverted
+	// relative to appbus anada/tornada. If a sampled direction produced zero
+	// live predictions, retry its sampled stops with the opposite dirWord.
+	if agencyID == gironaAgencyID {
+		dirHasLive := map[string]bool{}
+		for _, r := range reqs {
+			if hasLiveGironaArrival(samples[r.dirStr+"\x00"+r.stopID]) {
+				dirHasLive[r.dirStr] = true
+			}
+		}
+		var fallbackReqs []reqItem
+		for _, r := range reqs {
+			if !dirHasLive[r.dirStr] {
+				r.dirWord = oppositeGironaDirWord(r.dirWord)
+				fallbackReqs = append(fallbackReqs, r)
+			}
+		}
+		if len(fallbackReqs) > 0 {
+			fetchReqs(fallbackReqs, true)
+		}
+	}
 
 	buses := gironaEstimateLineBusesFromSamples(agencyID, route, prof, direction, samples, now)
 

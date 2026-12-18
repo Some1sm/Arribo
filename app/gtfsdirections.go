@@ -15,6 +15,7 @@ package main
 
 import (
 	"database/sql"
+	"math"
 	"sort"
 )
 
@@ -25,7 +26,20 @@ import (
 // 4: stop_times(stop_id, arrival_sec) index and trips.max_stop_sequence.
 // 5: stops.stop_code (Generalitat GTFS stop_code matches Girona appbus codi).
 // 6: trips.stop_count (exact stop count per trip for lineProfiles).
-const gtfsImportFormat = "6"
+// 7: spatial stop pairing and endpoint-reversal direction inference.
+const gtfsImportFormat = "7"
+
+const (
+	// spatialStopPairMaxM is the maximum distance between opposite-curb stops
+	// when pairing an unoriented pattern against an oriented pattern.
+	spatialStopPairMaxM = 200.0
+	// endpointReversalMaxM is the maximum terminal distance for the strict
+	// endpoint-reversal fallback and the circular-loop start/end guard.
+	endpointReversalMaxM = 250.0
+	// endpointReversalMinBearingDeg is the minimum angular difference between
+	// start-to-end bearings required by the endpoint-reversal fallback.
+	endpointReversalMinBearingDeg = 120.0
+)
 
 // inferDirections fills trips.direction_id for routes where no trip has
 // one, and returns how many trips got a direction.
@@ -47,11 +61,11 @@ func inferDirections(db *sql.DB) (int, error) {
 	defer upd.Close()
 	set := 0
 	for _, line := range lines {
-		seqs, err := tripStopSequences(tx, line)
+		seqs, coords, err := tripStopSequences(tx, line)
 		if err != nil {
 			return 0, err
 		}
-		dirs := inferRouteDirections(seqs)
+		dirs := inferRouteDirectionsWithCoords(seqs, coords)
 		ids := make([]string, 0, len(dirs))
 		for id := range dirs {
 			ids = append(ids, id)
@@ -71,15 +85,22 @@ func inferDirections(db *sql.DB) (int, error) {
 }
 
 // inferRouteDirections maps trip id -> 0 or 1 for the trips whose direction
-// can be told. The reference is the trip with the most stations (on a tie,
-// the smallest trip id): direction 0. Directions then spread from oriented
-// trips to the trips they share two stations with, until nothing changes,
-// so a line whose longest trip covers only one section (Rodalies R3: the
-// Puigcerdà end, while most trips run Vic/Granollers - Barcelona) is still
-// oriented through the trips that span both. The work is per distinct
-// station sequence, in a fixed order, so the result is deterministic.
-// Trips left out stay unknown.
+// can be told from exact station IDs alone.
 func inferRouteDirections(seqs map[string][]string) map[string]int {
+	return inferRouteDirectionsWithCoords(seqs, nil)
+}
+
+// inferRouteDirectionsWithCoords maps trip id -> 0 or 1 for the trips whose
+// direction can be told. The reference is the trip with the most stations (on
+// a tie, the smallest trip id): direction 0.
+//
+// Pass 1 spreads from oriented trips to unoriented trips that share two exact
+// stations with them (BFS), preserving rail and shared-stop behavior.
+// If unoriented patterns remain and stop coordinates are available, pass 2
+// pairs opposite-curb stops within spatialStopPairMaxM and pass 3 applies a
+// strict endpoint-reversal fallback, propagating each newly oriented pattern
+// through the same exact-station BFS loop.
+func inferRouteDirectionsWithCoords(seqs map[string][]string, coords map[string]LatLon) map[string]int {
 	type pattern struct {
 		key   string
 		stops []string
@@ -130,6 +151,33 @@ func inferRouteDirections(seqs map[string][]string) map[string]int {
 			}
 		}
 	}
+	runExactBFS := func(queue []int) {
+		for len(queue) > 0 {
+			o := pats[queue[0]]
+			queue = queue[1:]
+			pos, twice := stationPositions(o.stops)
+			var cand []int
+			seenCand := map[int]bool{}
+			for st := range pos {
+				for _, i := range byStation[st] {
+					if !seenCand[i] && pats[i].dir < 0 {
+						seenCand[i] = true
+						cand = append(cand, i)
+					}
+				}
+			}
+			sort.Ints(cand)
+			for _, i := range cand {
+				if same, ok := orderAgainst(pos, twice, pats[i].stops); ok {
+					pats[i].dir = o.dir
+					if !same {
+						pats[i].dir = 1 - o.dir
+					}
+					queue = append(queue, i)
+				}
+			}
+		}
+	}
 	var queue []int
 	for i, p := range pats {
 		for _, t := range p.trips {
@@ -139,31 +187,76 @@ func inferRouteDirections(seqs map[string][]string) map[string]int {
 			}
 		}
 	}
-	for len(queue) > 0 {
-		o := pats[queue[0]]
-		queue = queue[1:]
-		pos, twice := stationPositions(o.stops)
-		var cand []int
-		seenCand := map[int]bool{}
-		for st := range pos {
-			for _, i := range byStation[st] {
-				if !seenCand[i] && pats[i].dir < 0 {
-					seenCand[i] = true
-					cand = append(cand, i)
-				}
+	// Pass 1: exact-station BFS.
+	runExactBFS(queue)
+
+	// Pass 2 & 3: spatial opposite-curb stop pairing and endpoint-reversal
+	// fallback, only when unoriented patterns remain and coordinates exist.
+	hasUnoriented := func() bool {
+		for _, p := range pats {
+			if p.dir < 0 {
+				return true
 			}
 		}
-		sort.Ints(cand)
-		for _, i := range cand {
-			if same, ok := orderAgainst(pos, twice, pats[i].stops); ok {
-				pats[i].dir = o.dir
-				if !same {
-					pats[i].dir = 1 - o.dir
+		return false
+	}
+	if len(coords) > 0 && hasUnoriented() {
+		for hasUnoriented() {
+			orientedIdx := -1
+			// Pass 2: deterministic spatial stop pairing.
+			for _, o := range pats {
+				if o.dir < 0 {
+					continue
 				}
-				queue = append(queue, i)
+				pos, twice := stationPositions(o.stops)
+				for j, c := range pats {
+					if c.dir >= 0 {
+						continue
+					}
+					if same, ok := spatialOrderAgainst(o.stops, pos, twice, c.stops, coords); ok {
+						c.dir = o.dir
+						if !same {
+							c.dir = 1 - o.dir
+						}
+						orientedIdx = j
+						break
+					}
+				}
+				if orientedIdx >= 0 {
+					break
+				}
 			}
+			// Pass 3: strict endpoint-reversal fallback when spatial pairing
+			// found no new orientation.
+			if orientedIdx < 0 {
+				for _, o := range pats {
+					if o.dir < 0 {
+						continue
+					}
+					for j, c := range pats {
+						if c.dir >= 0 {
+							continue
+						}
+						if isEndpointReversal(o.stops, c.stops, coords) {
+							c.dir = 1 - o.dir
+							orientedIdx = j
+							break
+						}
+					}
+					if orientedIdx >= 0 {
+						break
+					}
+				}
+			}
+			if orientedIdx < 0 {
+				break
+			}
+			// Propagate the newly oriented pattern via exact-station BFS so
+			// secondary variants sharing exact stops with it get oriented first.
+			runExactBFS([]int{orientedIdx})
 		}
 	}
+
 	for _, p := range pats {
 		if p.dir >= 0 {
 			for _, t := range p.trips {
@@ -172,6 +265,151 @@ func inferRouteDirections(seqs map[string][]string) map[string]int {
 		}
 	}
 	return out
+}
+
+func validStopCoord(c LatLon) bool {
+	if math.IsNaN(c.Lat) || math.IsInf(c.Lat, 0) || math.IsNaN(c.Lon) || math.IsInf(c.Lon, 0) {
+		return false
+	}
+	if c.Lat == 0 && c.Lon == 0 {
+		return false
+	}
+	return c.Lat >= -90 && c.Lat <= 90 && c.Lon >= -180 && c.Lon <= 180
+}
+
+// spatialOrderAgainst pairs each stop of b with its nearest stop in a within
+// spatialStopPairMaxM (breaking ties by smallest distance then stop ID), skips
+// stops that a visits more than once, and determines whether b traverses those
+// paired stops in ascending (same=true) or descending (same=false) order.
+func spatialOrderAgainst(aStops []string, pos map[string]int, twice map[string]bool, bStops []string, coords map[string]LatLon) (same, ok bool) {
+	// Deduplicate aStops with valid coordinates in deterministic order for nearest search.
+	type aNode struct {
+		id    string
+		coord LatLon
+	}
+	aNodes := make([]aNode, 0, len(pos))
+	seenA := make(map[string]bool, len(pos))
+	for _, st := range aStops {
+		if seenA[st] {
+			continue
+		}
+		seenA[st] = true
+		c, has := coords[st]
+		if !has || !validStopCoord(c) {
+			continue
+		}
+		aNodes = append(aNodes, aNode{id: st, coord: c})
+	}
+	if len(aNodes) < 2 {
+		return false, false
+	}
+
+	var matched []int
+	distinct := map[int]bool{}
+	for _, bst := range bStops {
+		bc, has := coords[bst]
+		if !has || !validStopCoord(bc) {
+			continue
+		}
+		bestStop := ""
+		bestD := math.Inf(1)
+		for _, an := range aNodes {
+			d := distM(bc.Lat, bc.Lon, an.coord.Lat, an.coord.Lon)
+			if d <= spatialStopPairMaxM && (d < bestD || (d == bestD && an.id < bestStop)) {
+				bestD = d
+				bestStop = an.id
+			}
+		}
+		if bestStop == "" || twice[bestStop] {
+			continue
+		}
+		p := pos[bestStop]
+		if len(matched) == 0 || matched[len(matched)-1] != p {
+			matched = append(matched, p)
+		}
+		distinct[p] = true
+	}
+	if len(distinct) < 2 || len(matched) < 2 {
+		return false, false
+	}
+	asc, desc := 0, 0
+	for i := 1; i < len(matched); i++ {
+		if matched[i] > matched[i-1] {
+			asc++
+		} else if matched[i] < matched[i-1] {
+			desc++
+		}
+	}
+	if asc > 0 && desc == 0 {
+		return true, true
+	}
+	if desc > 0 && asc == 0 {
+		return false, true
+	}
+	// Allow minor opposite-curb stagger on longer corridors only when one
+	// direction strongly dominates and agrees with overall start-to-end order.
+	if len(distinct) >= 3 {
+		if asc >= 2*desc && matched[len(matched)-1] > matched[0] {
+			return true, true
+		}
+		if desc >= 2*asc && matched[len(matched)-1] < matched[0] {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func hasRepeatedStop(stops []string) bool {
+	seen := make(map[string]bool, len(stops))
+	for _, st := range stops {
+		if seen[st] {
+			return true
+		}
+		seen[st] = true
+	}
+	return false
+}
+
+func bearingDiffDeg(a, b float64) float64 {
+	d := math.Abs(a - b)
+	if d > 180 {
+		d = 360 - d
+	}
+	return d
+}
+
+// isEndpointReversal reports whether b is a reverse-direction counterpart of a
+// based on bidirectional terminal proximity (<= endpointReversalMaxM) and
+// opposing start-to-end bearings (>= endpointReversalMinBearingDeg). Circular
+// loops (repeated stops or start/end within endpointReversalMaxM) are skipped.
+func isEndpointReversal(aStops, bStops []string, coords map[string]LatLon) bool {
+	if len(aStops) < 2 || len(bStops) < 2 {
+		return false
+	}
+	if hasRepeatedStop(aStops) || hasRepeatedStop(bStops) {
+		return false
+	}
+	aStart, ok1 := coords[aStops[0]]
+	aEnd, ok2 := coords[aStops[len(aStops)-1]]
+	bStart, ok3 := coords[bStops[0]]
+	bEnd, ok4 := coords[bStops[len(bStops)-1]]
+	if !ok1 || !ok2 || !ok3 || !ok4 ||
+		!validStopCoord(aStart) || !validStopCoord(aEnd) ||
+		!validStopCoord(bStart) || !validStopCoord(bEnd) {
+		return false
+	}
+	// Guard circular loops: start and end must be separated by > 250 m.
+	if distM(aStart.Lat, aStart.Lon, aEnd.Lat, aEnd.Lon) <= endpointReversalMaxM ||
+		distM(bStart.Lat, bStart.Lon, bEnd.Lat, bEnd.Lon) <= endpointReversalMaxM {
+		return false
+	}
+	if distM(bStart.Lat, bStart.Lon, aEnd.Lat, aEnd.Lon) > endpointReversalMaxM ||
+		distM(bEnd.Lat, bEnd.Lon, aStart.Lat, aStart.Lon) > endpointReversalMaxM {
+		return false
+	}
+	aBrg := bearing(aStart.Lat, aStart.Lon, aEnd.Lat, aEnd.Lon)
+	bBrg := bearing(bStart.Lat, bStart.Lon, bEnd.Lat, bEnd.Lon)
+	return bearingDiffDeg(aBrg, bBrg) >= endpointReversalMinBearingDeg
 }
 
 // sameOrder compares b's station order with a's: at the first two stations
@@ -224,28 +462,40 @@ func orderAgainst(pos map[string]int, twice map[string]bool, b []string) (same, 
 const gtfsLineKeySQL = "COALESCE(NULLIF(r.short_name, ''), r.route_id)"
 
 // tripStopSequences returns each trip of a line with its stations in
-// stop_sequence order. A station is the stop's parent station when it has
-// one: FGC gives each direction its own platform (GR1, GR2 under GR), so
-// trips running opposite ways share no stop id, only the station.
-func tripStopSequences(tx *sql.Tx, line string) (map[string][]string, error) {
-	rows, err := tx.Query(`SELECT st.trip_id, COALESCE(NULLIF(s.parent_station, ''), st.stop_id) FROM stop_times st
+// stop_sequence order, plus valid coordinates keyed by station ID. A station
+// is the stop's parent station when it has one: FGC gives each direction its
+// own platform (GR1, GR2 under GR), so trips running opposite ways share no
+// stop id, only the station.
+func tripStopSequences(tx *sql.Tx, line string) (map[string][]string, map[string]LatLon, error) {
+	rows, err := tx.Query(`SELECT st.trip_id, COALESCE(NULLIF(s.parent_station, ''), st.stop_id),
+	    COALESCE(ps.lat, s.lat), COALESCE(ps.lon, s.lon)
+	  FROM stop_times st
 	  JOIN trips t ON t.trip_id = st.trip_id
 	  JOIN routes r ON r.route_id = t.route_id
 	  LEFT JOIN stops s ON s.stop_id = st.stop_id
+	  LEFT JOIN stops ps ON ps.stop_id = NULLIF(s.parent_station, '')
 	  WHERE `+gtfsLineKeySQL+` = ? ORDER BY st.trip_id, st.stop_sequence`, line)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := map[string][]string{}
+	coords := map[string]LatLon{}
 	for rows.Next() {
 		var trip, stop string
-		if err := rows.Scan(&trip, &stop); err != nil {
-			return nil, err
+		var lat, lon sql.NullFloat64
+		if err := rows.Scan(&trip, &stop, &lat, &lon); err != nil {
+			return nil, nil, err
 		}
 		out[trip] = append(out[trip], stop)
+		if _, seen := coords[stop]; !seen && lat.Valid && lon.Valid {
+			c := LatLon{Lat: lat.Float64, Lon: lon.Float64}
+			if validStopCoord(c) {
+				coords[stop] = c
+			}
+		}
 	}
-	return out, rows.Err()
+	return out, coords, rows.Err()
 }
 
 func queryStrings(db *sql.DB, q string, args ...any) ([]string, error) {
