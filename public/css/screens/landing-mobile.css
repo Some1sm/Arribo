@@ -157,9 +157,9 @@
     pointer-events: auto;
   }
 
-  /* Keep Leaflet zoom controls clear of the top-left "N buses" HUD pill */
+  /* Keep Leaflet zoom controls clear of the hero card and HUD row */
   body.is-landing-view #network-map-container .leaflet-top.leaflet-left {
-    top: 52px;
+    top: 304px;
   }
 
   /* Compact expandable fleet pill on mobile (shows "810 buses ▾", tap to expand full breakdown) */
@@ -306,7 +306,7 @@
   /* Open live map window between hero card and peeking bottom sheet (max 1 row visible) */
   body.is-landing-view .landing-map-window {
     display: block;
-    height: clamp(220px, calc(100dvh - 395px), 520px);
+    height: clamp(180px, calc(100dvh - 475px), 520px);
     pointer-events: none;
     transition: height 280ms var(--ease-out);
   }
@@ -458,6 +458,11 @@
 
   body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-exit {
     display: block;
+  }
+
+  /* Restore compact zoom offset once Explore Map hides the hero card */
+  body.is-landing-view.is-map-explore #network-map-container .leaflet-top.leaflet-left {
+    top: 52px;
   }
 }
 
