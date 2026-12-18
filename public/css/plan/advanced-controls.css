@@ -259,6 +259,16 @@ input#plan-max-walk:focus {
   display: none !important;
 }
 
+@media (min-width: 769px) {
+  .planner-secondary-options {
+    margin-top: var(--space-3);
+    padding-right: var(--space-1);
+    max-height: clamp(180px, 34vh, 320px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 .plan-search-box.has-results {
   padding: 0.75rem 1.15rem 0.6rem 1.15rem;
 }

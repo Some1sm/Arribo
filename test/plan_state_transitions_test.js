@@ -1083,6 +1083,69 @@ async function testRefreshLiveDepartures() {
   ok('blocks re-entrancy, guards searchGeneration, enforces 10s timeout, and tears down on connectionLost');
 }
 
+async function testInitSecondaryOptionsSync() {
+  console.log('\n6. PlannerPageApp.init secondary options state synchronization');
+  const h = createPlannerHarness();
+  const { dom, sandbox } = h;
+
+  const secondary = dom.makeEl('div', 'planner-secondary-options');
+  secondary.classList.add('is-collapsed');
+  const toggleBtn = dom.makeEl('button', 'btn-toggle-secondary-options');
+  toggleBtn.classList.add('is-open');
+  toggleBtn.setAttribute('aria-expanded', 'true');
+  const toggleLabel = dom.makeEl('span', 'label-secondary-toggle');
+  toggleLabel.textContent = 'Stale label';
+
+  const locales = {
+    en: {
+      'plan.moreOptions': 'More options (Time, walking, trips)',
+      'plan.lessOptions': 'Hide options'
+    },
+    ca: {
+      'plan.moreOptions': 'Més opcions (Horari, a peu, trajectes)',
+      'plan.lessOptions': 'Amagar opcions'
+    }
+  };
+  let activeLang = 'en';
+  sandbox.window.ArriboI18n = {
+    get lang() { return activeLang; },
+    t(key) { return (locales[activeLang] && locales[activeLang][key]) || key; }
+  };
+  sandbox.ArriboI18n = sandbox.window.ArriboI18n;
+  sandbox.JourneyControls = function JourneyControls() {};
+  sandbox.window.JourneyControls = sandbox.JourneyControls;
+  sandbox.window.addEventListener = () => {};
+
+  const app = Object.create(sandbox.PlannerPageApp.prototype);
+  app.initTheme = () => {};
+  app.initMap = () => {};
+  app.bindEvents = () => {};
+  app.checkUrlParams = () => {};
+  app.handleVisibilityChange = () => {};
+
+  // 6a. Collapsed initial markup syncs toggle button and English label
+  await app.init();
+  assert.equal(secondary.classList.contains('is-collapsed'), true, 'keeps is-collapsed');
+  assert.equal(toggleBtn.classList.contains('is-open'), false, 'removes stale is-open on init');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'sets aria-expanded="false" on init');
+  assert.equal(toggleLabel.textContent, locales.en['plan.moreOptions'], 'sets English moreOptions label on init');
+
+  // 6b. Catalan locale syncs Catalan label on init
+  activeLang = 'ca';
+  await app.init();
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false', 'keeps aria-expanded="false" in Catalan');
+  assert.equal(toggleLabel.textContent, locales.ca['plan.moreOptions'], 'sets Catalan moreOptions label on init');
+
+  // 6c. Expanded markup syncs is-open, aria-expanded="true", and lessOptions label
+  secondary.classList.remove('is-collapsed');
+  await app.init();
+  assert.equal(toggleBtn.classList.contains('is-open'), true, 'adds is-open when expanded');
+  assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true', 'sets aria-expanded="true" when expanded');
+  assert.equal(toggleLabel.textContent, locales.ca['plan.lessOptions'], 'sets lessOptions label when expanded');
+
+  ok('PlannerPageApp.init syncs aria-expanded, is-open, and localized toggle label');
+}
+
 (async () => {
   console.log('🧪 Testing journeyControls.js and public/js/screens/planner/ state transitions offline...');
   testJourneyControls();
@@ -1090,6 +1153,7 @@ async function testRefreshLiveDepartures() {
   await testHandleMapPickClick();
   await testRunSearchAndErrorViews();
   await testRefreshLiveDepartures();
+  await testInitSecondaryOptionsSync();
   console.log('\n✅ All planner state transition tests passed.');
 })().catch((err) => {
   console.error('\n❌ plan_state_transitions_test failed:', err);

@@ -140,6 +140,18 @@
       display: none;
     }
 
+    /* Desktop sidebar vertical scroll and usable results floor */
+    @media (min-width: 769px) {
+      .plan-sidebar {
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+
+      .plan-results-wrapper {
+        min-height: 220px;
+      }
+    }
+
     /* Responsive Mobile adjustments */
     @media (max-width: 768px) {
       .plan-main-container {
