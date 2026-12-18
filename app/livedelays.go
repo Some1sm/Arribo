@@ -663,6 +663,9 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 			"onTimePct", liveDelayPct(float64(a.onTime), n),
 		))
 	}
+	sort.Slice(stationRows, func(i, j int) bool {
+		return stationRows[i].(*Obj).Str("station") < stationRows[j].(*Obj).Str("station")
+	})
 	hourRows := make([]any, 0, 24)
 	for h := 0; h < 24; h++ {
 		a := &byHour[h]

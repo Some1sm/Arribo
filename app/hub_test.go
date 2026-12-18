@@ -385,3 +385,136 @@ func TestHHubConnectionsOmittedExcludeLineId(t *testing.T) {
 		t.Fatalf("explicit excludeLineId=undefined: got %d connections, want 2: %#v", len(connsExplicit), connsExplicit)
 	}
 }
+
+func TestHHubConnectionsDeterminismAtCutoff(t *testing.T) {
+	const baseLat, baseLon = 41.5000, 2.4000
+	for _, ag := range []string{"fgc", "renfe_rodalies"} {
+		ag := ag
+		prev, had := rtCatalog.Load(ag)
+		t.Cleanup(func() {
+			if had {
+				rtCatalog.Store(ag, prev)
+			} else {
+				rtCatalog.Delete(ag)
+			}
+			resetHubCatalogSearchCache()
+		})
+	}
+
+	// Subtest 1: 2 rail agencies x 10 shared codes = 20 lines all at (baseLat, baseLon),
+	// tying on (mode="rail", distM=0, code) so agencyID breaks ties across the 16-item cutoff.
+	for _, ag := range []string{"fgc", "renfe_rodalies"} {
+		routes := make([]rtRoute, 0, 10)
+		profs := make(map[string]*rtLineProfile, 10)
+		for i := 1; i <= 10; i++ {
+			code := fmt.Sprintf("R%02d", i)
+			routes = append(routes, rtRoute{Code: code, Name: "Line " + code})
+			profs[code] = &rtLineProfile{
+				Code: code,
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{{
+						ID:   ag + "_S",
+						Name: "Hub Stop",
+						Lat:  baseLat,
+						Lon:  baseLon,
+					}},
+				}},
+			}
+		}
+		rtCatalog.Store(ag, &rtCatalogOp{
+			AgencyID: ag,
+			Mode:     "rail",
+			Lines:    routes,
+			Profiles: profs,
+		})
+	}
+	resetHubCatalogSearchCache()
+
+	q := O("lat", fmt.Sprintf("%.4f", baseLat), "lon", fmt.Sprintf("%.4f", baseLon), "radius", "180")
+	t.Run("agencyID_tiebreaker_at_cutoff", func(t *testing.T) {
+		s := &Server{}
+		var baseline string
+		for iter := 0; iter < 50; iter++ {
+			res, payload := invokeHubConnections(t, s, q)
+			if res.status != 200 {
+				t.Fatalf("iter %d status = %d", iter, res.status)
+			}
+			got := string(res.body)
+			if iter == 0 {
+				baseline = got
+				conns := payload["connections"].([]any)
+				if len(conns) != 16 {
+					t.Fatalf("expected 16 connections at cap, got %d", len(conns))
+				}
+				for i := 1; i < len(conns); i++ {
+					a := conns[i-1].(map[string]any)
+					b := conns[i].(map[string]any)
+					ca, cb := a["code"].(string), b["code"].(string)
+					aa, ab := a["agencyId"].(string), b["agencyId"].(string)
+					la, lb := a["lineId"].(string), b["lineId"].(string)
+					if ca > cb || (ca == cb && (aa > ab || (aa == ab && la >= lb))) {
+						t.Fatalf("out of deterministic order at %d: %v >= %v", i, a, b)
+					}
+				}
+			} else if got != baseline {
+				t.Fatalf("hHubConnections drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+			}
+		}
+	})
+
+	// Subtest 2: 20 Mataró Bus lines all at (baseLat, baseLon) sharing mode="bus", distM=0,
+	// code="L1", and agencyID="mataro" with distinct lineIDs ("m01".."m20") so lineID
+	// breaks ties across the 16-item cutoff.
+	t.Run("lineID_tiebreaker_at_cutoff", func(t *testing.T) {
+		rtCatalog.Delete("fgc")
+		rtCatalog.Delete("renfe_rodalies")
+		resetHubCatalogSearchCache()
+
+		lineas := make([]any, 0, 20)
+		cachedLines := make([]any, 0, 20)
+		for i := 20; i >= 1; i-- {
+			lid := fmt.Sprintf("m%02d", i)
+			lineas = append(lineas, O("id", lid, "name", "Line "+lid, "color", "#111111"))
+			cachedLines = append(cachedLines, O("id", lid, "code", "L1", "name", "Line "+lid, "color", "#111111"))
+		}
+		stops := newJSMap()
+		stops.Set("M_HUB", O(
+			"id", "M_HUB",
+			"name", "Hub Mataro",
+			"lat", baseLat,
+			"lon", baseLon,
+			"lineas", lineas,
+		))
+		tr := &MataroTracker{allStopsMap: stops}
+		reg := newTrackerRegistry(tr)
+		reg.hasCache = true
+		reg.lastCacheTime = float64(nowMs())
+		reg.cachedLines = cachedLines
+		s := &Server{w: &World{tracker: tr}, registry: reg}
+
+		var baseline string
+		for iter := 0; iter < 50; iter++ {
+			res, payload := invokeHubConnections(t, s, q)
+			if res.status != 200 {
+				t.Fatalf("iter %d status = %d", iter, res.status)
+			}
+			got := string(res.body)
+			if iter == 0 {
+				baseline = got
+				conns := payload["connections"].([]any)
+				if len(conns) != 16 {
+					t.Fatalf("expected 16 connections at cap, got %d", len(conns))
+				}
+				for i := 0; i < 16; i++ {
+					wantID := fmt.Sprintf("m%02d", i+1)
+					if gotID := conns[i].(map[string]any)["lineId"]; gotID != wantID {
+						t.Fatalf("connections[%d].lineId = %v, want %q", i, gotID, wantID)
+					}
+				}
+			} else if got != baseline {
+				t.Fatalf("hHubConnections drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+			}
+		}
+	})
+}

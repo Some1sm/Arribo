@@ -325,3 +325,57 @@ func TestHOperatorHistoryValidationCacheAndDaysClamping(t *testing.T) {
 		t.Fatalf("worker error status = %d, want 500", rErr.status)
 	}
 }
+
+func TestOrderStationsAlongLineAndHandlerDeterminism(t *testing.T) {
+	prof := &rtLineProfile{Code: "B25", Directions: []rtLineDirection{
+		{Stops: []rtLineStop{{Name: "Origin"}, {Name: "Terminus"}}},
+	}}
+
+	// Direct unit check: tied off-profile stations sort deterministically by station name
+	// regardless of input permutation.
+	wantOrder := []string{"Origin", "Terminus", "Alpha", "Beta", "Delta", "Gamma", "Omega", "Zeta"}
+	for iter := 0; iter < 50; iter++ {
+		raw := map[string]float64{
+			"Origin": 1.0, "Terminus": 1.0,
+			"Zeta": 4.0, "Alpha": 4.0, "Gamma": 4.0, "Beta": 4.0, "Omega": 4.0, "Delta": 4.0,
+		}
+		st := make([]any, 0, len(raw))
+		for nm, d := range raw {
+			st = append(st, O("station", nm, "avgDelay", d))
+		}
+		orderStationsAlongLine(st, prof)
+		for i, want := range wantOrder {
+			if got := st[i].(*Obj).Str("station"); got != want {
+				t.Fatalf("iter %d pos %d: got %q, want %q", iter, i, got, want)
+			}
+		}
+	}
+
+	// End-to-end httptest contract check on /api/analytics/operators/line (live-only operator).
+	resetLiveDelaysForAgency(t, ambAgencyID)
+	setTestRTCatalogOp(t, ambAgencyID, &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Lines:    []rtRoute{{Code: "B25", Name: "B25"}},
+		Profiles: map[string]*rtLineProfile{"B25": prof},
+	})
+	now := time.UnixMilli(nowMs())
+	for i, nm := range []string{"Zeta", "Alpha", "Gamma", "Beta", "Omega", "Delta", "Origin", "Terminus"} {
+		liveDelaysLive.record(ambAgencyID, "B25", nm, "det-"+nm, 240, now.Add(-time.Duration(i+1)*time.Minute))
+	}
+
+	s := newTestServer(t, nil)
+	var baseline string
+	for iter := 0; iter < 50; iter++ {
+		s.operatorCache = newJSMap() // force fresh recomputation every iteration
+		res := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/line?agency=amb&line=B25&hours=24", nil, s.hOperatorLine)
+		if res.status != 200 {
+			t.Fatalf("iter %d status = %d, want 200 (%s)", iter, res.status, string(res.body))
+		}
+		got := string(res.body)
+		if iter == 0 {
+			baseline = got
+		} else if got != baseline {
+			t.Fatalf("hOperatorLine drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+		}
+	}
+}

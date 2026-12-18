@@ -39,12 +39,16 @@ func orderStationsAlongLine(stations []any, prof *rtLineProfile) {
 		return len(pos), -jsNumber(o.Get("avgDelay"))
 	}
 	sort.SliceStable(stations, func(i, j int) bool {
-		pi, di := rank(stations[i].(*Obj))
-		pj, dj := rank(stations[j].(*Obj))
+		oi, oj := stations[i].(*Obj), stations[j].(*Obj)
+		pi, di := rank(oi)
+		pj, dj := rank(oj)
 		if pi != pj {
 			return pi < pj
 		}
-		return di < dj
+		if di != dj {
+			return di < dj
+		}
+		return jsString(oi.Get("station")) < jsString(oj.Get("station"))
 	})
 	for _, s := range stations {
 		o := s.(*Obj)

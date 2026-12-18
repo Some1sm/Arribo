@@ -128,7 +128,7 @@ func buildRailAlerts(ctx context.Context, agencyID string, tt *rtTimetable, fm *
 		for id, n := range stops {
 			r.Stops = append(r.Stops, railAlertStop{ID: id, Name: n})
 		}
-		sort.Slice(r.Stops, func(i, j int) bool { return r.Stops[i].Name < r.Stops[j].Name })
+		sortRailAlertStops(r.Stops)
 		out = append(out, r)
 	}
 	// Renfe sends some alerts twice under one id: tagged with the line it is
@@ -148,6 +148,7 @@ func buildRailAlerts(ctx context.Context, agencyID string, tt *rtTimetable, fm *
 		if len(a.Lines) > 0 && (len(cur.Lines) == 0 || len(a.Lines) < len(cur.Lines)) {
 			cur.Lines = a.Lines
 		}
+		addedStop := false
 		for _, s := range a.Stops {
 			dup := false
 			for _, c := range cur.Stops {
@@ -157,12 +158,25 @@ func buildRailAlerts(ctx context.Context, agencyID string, tt *rtTimetable, fm *
 			}
 			if !dup {
 				cur.Stops = append(cur.Stops, s)
+				addedStop = true
 			}
+		}
+		if addedStop {
+			sortRailAlertStops(cur.Stops)
 		}
 	}
 	out = merged
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+func sortRailAlertStops(stops []railAlertStop) {
+	sort.Slice(stops, func(i, j int) bool {
+		if stops[i].Name != stops[j].Name {
+			return stops[i].Name < stops[j].Name
+		}
+		return stops[i].ID < stops[j].ID
+	})
 }
 
 // pollAlerts fetches and stores the operator's alerts. A failed fetch keeps
