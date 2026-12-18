@@ -23,6 +23,7 @@
     }
 
     this.lastResultView = null;
+    document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
     if (this.mapController && typeof this.mapController.clearItinerary === 'function') {
       this.mapController.clearItinerary();
     }
@@ -71,8 +72,7 @@
       if (!data.success) {
         this.currentItineraries = [];
         this._lastRenderedFingerprint = null;
-        const scrollHint = document.getElementById('plan-scroll-hint');
-        if (scrollHint) scrollHint.style.display = 'none';
+        document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
         const searchBox = document.getElementById('plan-search-box');
         if (searchBox) searchBox.classList.remove('has-results');
         this.setSecondaryOptionsVisibility(false);
@@ -93,8 +93,7 @@
       this.journeyControls?.record();
       if (this.currentItineraries.length === 0) {
         this._lastRenderedFingerprint = null;
-        const scrollHint = document.getElementById('plan-scroll-hint');
-        if (scrollHint) scrollHint.style.display = 'none';
+        document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
         const searchBox = document.getElementById('plan-search-box');
         if (searchBox) searchBox.classList.remove('has-results');
         this.setSecondaryOptionsVisibility(false);
@@ -151,8 +150,8 @@
 
       const scrollHint = document.getElementById('plan-scroll-hint');
       if (scrollHint) {
-        scrollHint.style.display = this.currentItineraries.length > 1 ? 'flex' : 'none';
-        scrollHint.style.opacity = '1';
+        scrollHint.classList.toggle('is-visible', this.currentItineraries.length > 1);
+        scrollHint.classList.remove('is-dismissed');
       }
 
       // A live response from /api/plan proves connectivity is working; clear any stale offline banner.
@@ -180,8 +179,7 @@
       console.error('Plan search error:', err);
       this.currentItineraries = [];
       this._lastRenderedFingerprint = null;
-      const scrollHint = document.getElementById('plan-scroll-hint');
-      if (scrollHint) scrollHint.style.display = 'none';
+      document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
       const searchBox = document.getElementById('plan-search-box');
       if (searchBox) searchBox.classList.remove('has-results');
       this.setSecondaryOptionsVisibility(false);
@@ -381,7 +379,7 @@
             </button>
 
             <p class="journey-timeline">${this.esc(timelineLine)}</p>
-            <p>${this.esc(walkTimingLine)}</p>
+            <p class="planner-timing-note">${this.esc(walkTimingLine)}</p>
             <div class="planner-legs-flow">
               ${it.walkToFirstStop && it.walkToFirstStop.distanceMeters > 15 ? `
                 <div class="planner-walk-row planner-walk-row--start">

@@ -173,6 +173,20 @@
   color: var(--text-secondary);
 }
 
+.journey-timeline {
+  margin: 0 0 0.2rem 0;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.planner-timing-note {
+  margin: 0 0 0.55rem 0;
+  font-size: 0.7rem;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
 .planner-walk-row {
   display: flex;
   align-items: center;

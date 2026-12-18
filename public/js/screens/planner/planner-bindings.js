@@ -372,13 +372,13 @@
       btnExpandSearch.addEventListener('click', () => this.toggleSearchForm(true));
     }
 
-    // Fade out scroll hint when scrolled
+    // Hide scroll hint when scrolled
     const resultsArea = document.getElementById('page-planner-results');
     if (resultsArea) {
       resultsArea.addEventListener('scroll', () => {
         const hint = document.getElementById('plan-scroll-hint');
         if (hint && resultsArea.scrollTop > 30) {
-          hint.style.opacity = '0';
+          hint.classList.add('is-dismissed');
         }
       }, { passive: true });
     }
