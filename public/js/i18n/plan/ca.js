@@ -5,13 +5,8 @@
 (function (global) {
   'use strict';
   const dict = {
-    'plan.originPlaceholder': "Adreça o parada",
-    'plan.pickOriginTitle': "Triar origen al mapa",
-    'plan.pickDestTitle': "Triar destinació al mapa",
     'plan.pickOriginBanner': "Fes clic al mapa per marcar l'origen",
     'plan.pickDestBanner': "Fes clic al mapa per marcar la destinació",
-    'plan.pickCancel': "Cancel·lar",
-    'plan.destPlaceholder': "Adreça o parada",
     'plan.moreOptions': "Més opcions (Horari, a peu, trajectes)",
     'plan.lessOptions': "Menys opcions (Amagar detalls)",
     'plan.streetInCity': "Carrer a {city}",
