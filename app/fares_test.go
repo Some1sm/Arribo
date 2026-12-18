@@ -184,7 +184,7 @@ func TestFareOverridesNonIntegratedAerobusAndAirport(t *testing.T) {
 		t.Errorf("Aerobús override expected 7.75 single / nil ten, got: %v", ab)
 	}
 	// Airport Metro L9 Sud: Bitllet Aeroport 5.90 €, T-casual not valid.
-	am := fareOf(t, fareLegFull("rail", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona Universitària",
+	am := fareOf(t, fareLegFull("metro", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona Universitària",
 		"2026-11-24T10:00:00.000Z", "2026-11-24T10:32:00.000Z"))
 	if am == nil || am.ObjAt("cheapestSingle").Num("price") != 5.9 || am.Get("perTripWithTen") != nil {
 		t.Errorf("Airport metro override expected 5.90 single / nil ten, got: %v", am)
@@ -556,7 +556,7 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 		t.Errorf("zero-price Aerobús override must return nil, got %v", got)
 	}
 	tbl.Overrides.AirportMetro.Single = 0
-	if got := fareOf(t, fareLegFull("rail", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona U", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z")); got != nil {
+	if got := fareOf(t, fareLegFull("metro", "tmb", "L9S", "1.901", "Aeroport T1", "1.111", "Zona U", "2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z")); got != nil {
 		t.Errorf("zero-price Airport Metro override must return nil, got %v", got)
 	}
 }
@@ -576,7 +576,9 @@ func TestFareAirportMetroModeAndLines(t *testing.T) {
 		f := fareOf(t, fareLegFull("bus", "tmb", "46", "2.108", "Pl. Espanya", dest.id, dest.name,
 			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"))
 		if f != nil {
-			t.Errorf("TMB Bus 46 to %s (%s) must not get Airport Metro surcharge, got: %v", dest.name, dest.id, f)
+			if s := f.ObjAt("cheapestSingle"); s != nil && s.Str("product") == "tmb_airport_single" {
+				t.Errorf("TMB Bus 46 to %s (%s) must not get Airport Metro surcharge, got: %v", dest.name, dest.id, f)
+			}
 		}
 	}
 
@@ -668,5 +670,139 @@ func TestFareAirportMetroModeAndLines(t *testing.T) {
 	}
 	if customTbl.isAirportMetroLeg(fareLeg{mode: "metro", agency: "tmb", lineCode: "L9 Sud", toID: "1.901"}) {
 		t.Error("configured AirportMetro.Lines [\"L9S\"] should not match L9 Sud")
+	}
+}
+
+func TestFareATMIntegratedModesAndZone1Defaults(t *testing.T) {
+	testFareTable(t)
+
+	// 1. Single-leg TMB Metro L3 inside Barcelona (mode: "metro") -> 1 zone, 2.90 single, 1.30 T-casual.
+	metro := fareOf(t, fareLegFull("metro", "tmb", "L3", "1.318", "Liceu", "1.322", "Diagonal",
+		"2026-11-24T10:00:00.000Z", "2026-11-24T10:08:00.000Z"))
+	if metro == nil {
+		t.Fatal("expected ATM fare for TMB Metro L3")
+	}
+	if z := metro.ObjAt("zones"); z == nil || z.Num("count") != 1 || z.Str("from") != "1" || z.Str("to") != "1" {
+		t.Errorf("TMB Metro zones = %v, want 1 zone (1 -> 1)", z)
+	}
+	if s := metro.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 || s.Str("product") != "atm_single" {
+		t.Errorf("TMB Metro single = %v, want 2.90 atm_single", s)
+	}
+	if ten := metro.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Str("product") != "atm_t_casual" {
+		t.Errorf("TMB Metro T-casual = %v, want 1.30 atm_t_casual", ten)
+	}
+
+	// 2. Single-leg TRAM (tram_tbx and tram_tbs, mode: "tram") -> 1 zone, 2.90 single, 1.30 T-casual.
+	for _, tc := range []struct {
+		agency, line, fromID, fromName, toID, toName string
+	}{
+		{"tram_tbx", "T1", "101", "Francesc Macià", "105", "Maria Cristina"},
+		{"tram_tbs", "T4", "201", "Ciutadella | Vila Olímpica", "204", "Glòries"},
+	} {
+		tr := fareOf(t, fareLegFull("tram", tc.agency, tc.line, tc.fromID, tc.fromName, tc.toID, tc.toName,
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:12:00.000Z"))
+		if tr == nil {
+			t.Fatalf("expected ATM fare for TRAM %s %s", tc.agency, tc.line)
+		}
+		if z := tr.ObjAt("zones"); z == nil || z.Num("count") != 1 || z.Str("from") != "1" || z.Str("to") != "1" {
+			t.Errorf("TRAM %s zones = %v, want 1 zone (1 -> 1)", tc.agency, z)
+		}
+		if s := tr.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 {
+			t.Errorf("TRAM %s single = %v, want 2.90", tc.agency, s)
+		}
+		if ten := tr.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 {
+			t.Errorf("TRAM %s T-casual = %v, want 1.30", tc.agency, ten)
+		}
+	}
+
+	// 3. Single-leg TMB Bus (mode: "bus", agencyId: "tmb" / "tmb_bus") -> 1 zone ATM fare (not Mataró Bus).
+	for _, ag := range []string{"tmb", "tmb_bus"} {
+		bus := fareOf(t, fareLegFull("bus", ag, "H10", "2.108", "Pl. Sants", "2.412", "Glòries",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:22:00.000Z"))
+		if bus == nil {
+			t.Fatalf("expected ATM fare for TMB bus (%s)", ag)
+		}
+		if s := bus.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 || s.Str("product") != "atm_single" {
+			t.Errorf("TMB bus (%s) single = %v, want 2.90 atm_single", ag, s)
+		}
+		if ten := bus.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Str("product") != "atm_t_casual" {
+			t.Errorf("TMB bus (%s) T-casual = %v, want 1.30 atm_t_casual", ag, ten)
+		}
+	}
+
+	// 4. Multimodal Rodalies (mode: "rail") + TMB Metro (mode: "metro"): Mataró -> Barcelona-El Clot -> Universitat.
+	// 3 zones (3E -> 1), 105-min transfer window, 3.47 EUR T-casual (1 ticket), 8.30 EUR single (5.40 + 2.90, 2 tickets).
+	multi := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "79009", "Barcelona-El Clot",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"),
+		fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.120", "Universitat",
+			"2026-11-24T10:42:00.000Z", "2026-11-24T10:52:00.000Z"),
+	)
+	if multi == nil {
+		t.Fatal("expected ATM fare for Rodalies + TMB Metro transfer")
+	}
+	if z := multi.ObjAt("zones"); z == nil || z.Num("count") != 3 || z.Str("from") != "3E" || z.Str("to") != "1" {
+		t.Errorf("Rodalies+Metro zones = %v, want 3 zones (3E -> 1)", z)
+	}
+	if ten := multi.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
+		t.Errorf("Rodalies+Metro T-casual = %v, want 3.47 / 1 ticket", ten)
+	}
+	if s := multi.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 8.3 || s.Num("tickets") != 2 {
+		t.Errorf("Rodalies+Metro single = %v, want 8.30 / 2 tickets", s)
+	}
+	if multi.Num("transferWindowMinutes") != 105 || multi.Get("needsRevalidation") != false {
+		t.Errorf("Rodalies+Metro transfer window = %v, needsRevalidation = %v; want 105 / false",
+			multi.Num("transferWindowMinutes"), multi.Get("needsRevalidation"))
+	}
+
+	// 5. Multimodal FGC (mode: "rail") + TRAM (mode: "tram"): Bellaterra -> Pl. Catalunya + TRAM T4.
+	fgcTram := fareOf(t,
+		fareLegFull("rail", "fgc", "S2", "BT1", "Bellaterra", "PC1", "Pl. Catalunya",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z"),
+		fareLegFull("tram", "tram_tbs", "T4", "201", "Ciutadella | Vila Olímpica", "204", "Glòries",
+			"2026-11-24T10:40:00.000Z", "2026-11-24T10:50:00.000Z"),
+	)
+	if fgcTram == nil {
+		t.Fatal("expected ATM fare for FGC + TRAM transfer")
+	}
+	if ten := fgcTram.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Num("tickets") != 1 {
+		t.Errorf("FGC+TRAM T-casual = %v, want 1.30 / 1 ticket", ten)
+	}
+
+	// 6. Mode normalization (uppercase / whitespace) works in fareLegsOf.
+	norm := fareOf(t, fareLegFull(" METRO ", "tmb_metro", "L3", "1.318", "Liceu", "1.322", "Diagonal",
+		"2026-11-24T10:00:00.000Z", "2026-11-24T10:08:00.000Z"))
+	if norm == nil || norm.ObjAt("cheapestSingle").Num("price") != 2.9 {
+		t.Errorf("normalized mode ' METRO ' expected 2.90 single, got %v", norm)
+	}
+
+	// 7. Unknown / non-integrated bus agencies still return nil; mixed Mataró Bus + TMB Metro returns nil.
+	if got := fareOf(t, fareLegFull("bus", "sagales", "E11.1", "S1", "Stop 1", "S2", "Stop 2",
+		"2026-11-24T10:00:00.000Z", "2026-11-24T10:25:00.000Z")); got != nil {
+		t.Errorf("unknown bus agency must return nil, got %v", got)
+	}
+	if got := fareOf(t,
+		fareLegFull("bus", mataroAgency.ID, "L1", "M1", "Pl. Tereses", "M2", "Estació Rodalies",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+		fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.120", "Universitat",
+			"2026-11-24T10:45:00.000Z", "2026-11-24T10:55:00.000Z"),
+	); got != nil {
+		t.Errorf("mixed Mataró Bus + TMB Metro must return nil, got %v", got)
+	}
+
+	// 8. Explicit stopSectors / stations entry takes precedence over Zone 1 default.
+	tbl := useSyntheticFareTable(t, syntheticFareTableJSON)
+	tbl.StopSectors["tmb:9.999"] = "2A"
+	if sec, ok := tbl.stopSector("tmb", "9.999", "Custom Stop"); !ok || sec != "2A" {
+		t.Errorf("explicit tmb stopSector = (%q, %v), want ('2A', true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("tmb_bus", "unknown", "Unmapped Stop"); !ok || sec != "1" {
+		t.Errorf("default tmb_bus stopSector = (%q, %v), want ('1', true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("tram_tbx", "unknown", "Unmapped Tram"); !ok || sec != "1" {
+		t.Errorf("default tram_tbx stopSector = (%q, %v), want ('1', true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("tram_tbs", "unknown", "Unmapped Tram"); !ok || sec != "1" {
+		t.Errorf("default tram_tbs stopSector = (%q, %v), want ('1', true)", sec, ok)
 	}
 }
