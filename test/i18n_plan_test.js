@@ -354,6 +354,43 @@ function extractJsI18nKeys(src) {
   return keys;
 }
 
+function decodeHtmlEntities(str) {
+  return String(str)
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#([0-9]+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&nbsp;/g, '\u00a0')
+    .replace(/&mdash;/g, '\u2014')
+    .replace(/&ndash;/g, '\u2013')
+    .replace(/&hellip;/g, '\u2026')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, '\'');
+}
+
+function normalizeHtmlText(str) {
+  return decodeHtmlEntities(str).replace(/\s+/g, ' ').trim();
+}
+
+function extractElementText(html, tag, afterOpenIdx) {
+  const tokenRe = new RegExp(`<(\\/)?${tag}\\b[^>]*>`, 'gi');
+  tokenRe.lastIndex = afterOpenIdx;
+  let depth = 1;
+  let m;
+  while ((m = tokenRe.exec(html)) !== null) {
+    if (m[1]) {
+      depth--;
+      if (depth === 0) {
+        return html.slice(afterOpenIdx, m.index).replace(/<[^>]+>/g, '');
+      }
+    } else if (!m[0].endsWith('/>')) {
+      depth++;
+    }
+  }
+  return null;
+}
+
 async function run() {
   const i18nSrc = fl.read(fl.I18N_ENGINE_FILE);
   const { STRINGS, BY_NAMESPACE, AUTO_DETECT } = extractStringsTable(i18nSrc);
@@ -371,6 +408,7 @@ async function run() {
     { rel: 'public/sobre.html', minKeys: 45, expectedNs: ['common', 'static'] }
   ];
   const allStaticKeys = new Set();
+  const allHrefKeys = new Set();
   const missingStatic = [];
   const missingPageNs = [];
   for (const { rel, minKeys, expectedNs } of htmlFiles) {
@@ -392,6 +430,7 @@ async function run() {
     }
     const hrefKeys = [...html.matchAll(/data-i18n-href="([^"]+)"/g)].map(m => m[1]);
     for (const key of new Set(hrefKeys)) {
+      allHrefKeys.add(key);
       if (!(key in STRINGS.ca)) missingStatic.push(`${rel}:ca:${key}`);
     }
   }
@@ -514,30 +553,37 @@ async function run() {
   }
 
   // 3c. Zero orphan keys across all namespaces (every key must have >= 1 HTML/JS/SW reference or dynamic pattern)
+  const dynamicAllowed = new Set([
+    'dep.tRealDiffRail', 'dep.realtimeSubRail', 'dep.realtimeTitleRail',
+    'rail.trainsNow.bus', 'rail.trainsOnLine.bus', 'rail.listNone.bus', 'rail.noneReported.bus',
+    'rail.noDeparturesHint.bus', 'rail.forecast.bus', 'rail.position.bus', 'timeline.subtitleRail.bus', 'rail.noStation.bus',
+    'rail.trainsNow.amb', 'rail.trainsOnLine.amb', 'rail.listNone.amb', 'rail.noneReported.amb',
+    'rail.noDeparturesHint.amb', 'rail.forecast.amb', 'timeline.subtitleRail.amb',
+    'tier.measured', 'tier.predicted', 'tier.timetable',
+    'tier.method.gps', 'tier.method.operator_gps', 'tier.method.operator_delay', 'tier.method.operator_prediction',
+    'feat.rt.gps', 'feat.rt.positions', 'feat.rt.estimated', 'feat.rt.predicted'
+  ]);
+  const jsReferencedLiterals = new Set();
   {
     const referencedLiterals = new Set();
-    const scanFiles = [
-      ...htmlFiles.map(h => h.rel),
+    const jsScanFiles = [
       ...jsFiles,
       fl.I18N_ENGINE_FILE,
       'public/sw.js'
     ];
-    for (const rel of scanFiles) {
+    for (const rel of jsScanFiles) {
+      const src = fl.read(rel);
+      for (const m of src.matchAll(/['"]([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)['"]/g)) {
+        jsReferencedLiterals.add(m[1]);
+        referencedLiterals.add(m[1]);
+      }
+    }
+    for (const { rel } of htmlFiles) {
       const src = fl.read(rel);
       for (const m of src.matchAll(/['"]([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]+)['"]/g)) {
         referencedLiterals.add(m[1]);
       }
     }
-    const dynamicAllowed = new Set([
-      'dep.tRealDiffRail', 'dep.realtimeSubRail', 'dep.realtimeTitleRail',
-      'rail.trainsNow.bus', 'rail.trainsOnLine.bus', 'rail.listNone.bus', 'rail.noneReported.bus',
-      'rail.noDeparturesHint.bus', 'rail.forecast.bus', 'rail.position.bus', 'timeline.subtitleRail.bus', 'rail.noStation.bus',
-      'rail.trainsNow.amb', 'rail.trainsOnLine.amb', 'rail.listNone.amb', 'rail.noneReported.amb',
-      'rail.noDeparturesHint.amb', 'rail.forecast.amb', 'timeline.subtitleRail.amb',
-      'tier.measured', 'tier.predicted', 'tier.timetable',
-      'tier.method.gps', 'tier.method.operator_gps', 'tier.method.operator_delay', 'tier.method.operator_prediction',
-      'feat.rt.gps', 'feat.rt.positions', 'feat.rt.estimated', 'feat.rt.predicted'
-    ]);
     const orphans = [];
     const dictKeysAll = new Set([...Object.keys(STRINGS.ca), ...Object.keys(STRINGS.es), ...Object.keys(STRINGS.en)]);
     for (const key of dictKeysAll) {
@@ -566,6 +612,81 @@ async function run() {
     assert.deepEqual(Object.keys(STRINGS.es).sort(), Object.keys(STRINGS.en).sort(), 'Global es and en keys must match exactly');
     const caOnlyGlobal = Object.keys(STRINGS.ca).filter(k => !(k in STRINGS.es));
     assert.deepEqual(caOnlyGlobal, [], `Global ca-only keys not allowed: ${caOnlyGlobal.join(', ')}`);
+  }
+
+  // 3d-i. HTML-to-ca.js parity: whenever a key appears in both HTML and ca.js, their Catalan values must match
+  {
+    const attrPairs = [
+      ['data-i18n-placeholder', 'placeholder'],
+      ['data-i18n-title', 'title'],
+      ['data-i18n-aria-label', 'aria-label'],
+      ['data-i18n-href', 'href']
+    ];
+    const htmlCaMismatches = [];
+    let checkedPairs = 0;
+    for (const { rel } of htmlFiles) {
+      const html = fl.read(rel);
+      const tagRe = /<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g;
+      for (const m of html.matchAll(tagRe)) {
+        const tag = m[1];
+        const attrs = m[2];
+        if (!attrs.includes('data-i18n')) continue;
+        const line = html.slice(0, m.index).split('\n').length;
+        const getAttr = (name) => {
+          const am = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs);
+          return am ? am[1] : null;
+        };
+        for (const [dataAttr, targetAttr] of attrPairs) {
+          const key = getAttr(dataAttr);
+          if (key && key in STRINGS.ca) {
+            checkedPairs++;
+            const rawVal = getAttr(targetAttr);
+            const normHtml = rawVal === null ? '' : normalizeHtmlText(rawVal);
+            const normCa = normalizeHtmlText(STRINGS.ca[key]);
+            if (normHtml !== normCa) {
+              htmlCaMismatches.push(`${rel}:${line} [${dataAttr}="${key}"] HTML=${JSON.stringify(normHtml)} vs ca.js=${JSON.stringify(normCa)}`);
+            }
+          }
+        }
+        const textKey = getAttr('data-i18n');
+        if (textKey && textKey in STRINGS.ca) {
+          const inner = extractElementText(html, tag, m.index + m[0].length);
+          if (inner !== null) {
+            checkedPairs++;
+            const normHtml = normalizeHtmlText(inner);
+            const normCa = normalizeHtmlText(STRINGS.ca[textKey]);
+            if (normHtml !== normCa) {
+              htmlCaMismatches.push(`${rel}:${line} [data-i18n="${textKey}"] HTML=${JSON.stringify(normHtml)} vs ca.js=${JSON.stringify(normCa)}`);
+            }
+          }
+        }
+      }
+    }
+    assert.ok(checkedPairs >= 50, `Expected >=50 dual-use HTML/ca.js parity checks, checked ${checkedPairs}`);
+    assert.deepEqual(htmlCaMismatches, [], `HTML-to-ca.js Catalan parity mismatches:\n${htmlCaMismatches.join('\n')}`);
+  }
+
+  // 3d-ii. No static-only HTML keys duplicated in ca.js (excluding data-i18n-href and dynamicAllowed)
+  {
+    const redundantStaticCaKeys = [];
+    for (const ns of fl.I18N_NAMESPACES) {
+      for (const key of Object.keys(BY_NAMESPACE[ns].ca)) {
+        if (
+          allStaticKeys.has(key)
+          && !foundJsKeys.has(key)
+          && !jsReferencedLiterals.has(key)
+          && !allHrefKeys.has(key)
+          && !dynamicAllowed.has(key)
+        ) {
+          redundantStaticCaKeys.push(`${ns}:${key}`);
+        }
+      }
+    }
+    assert.deepEqual(
+      redundantStaticCaKeys,
+      [],
+      `Static-only HTML keys must not be duplicated in ca.js: ${redundantStaticCaKeys.join(', ')}`
+    );
   }
 
   // 3e. Additive _register() merging preserves keys from multiple namespace parts

@@ -280,10 +280,11 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.equal(getAttr(barAttrs, 'data-i18n-aria-label'), 'line.resizeAria', '#map-resize-bar binds line.resizeAria');
   assert.ok(getAttr(barAttrs, 'aria-label'), '#map-resize-bar provides Catalan fallback aria-label');
   assert.equal(getAttr(barAttrs, 'data-i18n-title'), 'line.resizeTitle', '#map-resize-bar binds line.resizeTitle');
+  assert.ok(getAttr(barAttrs, 'title'), '#map-resize-bar provides Catalan fallback title');
   assert.match(barMatch[2], /<span\b[^>]*class="resize-handle-dots"[^>]*aria-hidden="true"/, '.resize-handle-dots is aria-hidden="true"');
 
-  // Localized strings across ca, es, en
-  for (const lang of ['ca', 'es', 'en']) {
+  // Localized strings across es and en (Catalan comes from HTML fallback attributes above)
+  for (const lang of ['es', 'en']) {
     const dictSrc = fl.readConcat(fl.I18N_LOCALE_FILES(lang, ['common', 'main']));
     for (const key of ['line.resizeTitle', 'line.resizeAria', 'line.resizeDecreaseAria', 'line.resizeIncreaseAria']) {
       assert.ok(dictSrc.includes(`'${key}':`), `${lang} (common+main) defines ${key}`);

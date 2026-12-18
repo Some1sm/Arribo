@@ -5,17 +5,9 @@
 (function (global) {
   'use strict';
   const dict = {
-    'dades.pageTitle': "Observatori de Retards i Puntualitat — Dades | Arribo!",
     'dades.pageTitleMulti': "Observatori de Retards i Puntualitat — Dades | Arribo!",
-    'dades.viewTabsAria': "Vista de l'observatori",
-    'dades.viewOverview': "Resum",
-    'dades.viewOverviewTitle': "Resum general i comparativa d'operadors",
-    'dades.viewRankings': "Línies i Parades",
     'dades.viewRankingsCompact': "Línies",
-    'dades.viewRankingsTitle': "Rànquing de línies i parades més afectades",
-    'dades.viewSignal': "GPS i Salut",
     'dades.viewSignalCompact': "GPS",
-    'dades.viewSignalTitle': "Estat dels canals i mapa de pèrdues de GPS",
     'dades.allKpiOps': "{n} operadors actius · últimes {h} h",
     'dades.allKpiMeasuredSub': "Xarxes mesurades ({n} operadors)",
     'dades.allKpiCancelled': "Trens cancel·lats",
@@ -266,11 +258,7 @@
     'dades.railHourTip': "{win}: retard mitjà {d} · {pct}% tard · {n} passos",
     'dades.opRule': "puntual ≤{n} min",
     'dades.contrastBusOnly': "Només autobusos de Mataró: per als trens no hi ha una mesura independent (GPS) amb què comparar el retard que publica l'operador.",
-    'dades.gpsTrainsNote': "Disponible per a Mataró Bus, Moventis (GPS i pèrdues de previsió per parada), AMB Bus, Sagalés, Rodalies i FGC.",
     'dades.gpsAgencyAria': "Operador",
-    'dades.gpsModeAria': "Mode de detecció de pèrdues",
-    'dades.gpsModeGps': "GPS directe",
-    'dades.gpsModeStop': "Per parada (previsions)",
     'dades.gpsStopSubtitle': "Parades on la previsió d'arribada en directe desapareix abans que el bus hi pugui arribar.",
     'dades.gpsStopEmpty': "Cap pèrdua de previsió per parada registrada{onLine} {period}.",
     'dades.gpsStopEmptyMap': "Encara no hi ha pèrdues de previsió registrades en aquest període.",
@@ -741,8 +729,6 @@
     'dades.mSec3': "3. Puntualitat per Franja Horària Operativa",
     'dades.mSec4': "4. Parades amb Major Retard Acumulat (mínim 50 passos)",
     'dades.mMethTitle': "Metodologia de Càlcul i Criteris d'Auditoria:",
-    'ops.sectionTitle': "Operadors en temps real",
-    'ops.sectionSubtitle': "Puntualitat de cada operador a partir dels seus canals en temps real (≤ 5 min en tren, ≤ 3 min en bus i tramvia).",
     'ops.scopeAll': "Tot",
     'ops.scopeMore': "Mostrar més xarxes",
     'ops.scopeLess': "Amagar xarxes",
@@ -862,7 +848,6 @@
     'tier.predictedNote': "Aquestes xifres provenen de previsions i es mostren a part, sense barrejar-les ni comparar-les amb les dades mesurades.",
     'dades.stopFallback': "Parada {id}",
     'dades.topN': "Top {n}",
-    'dades.searchAriaLabel': "Cercar incidències",
     'dades.heatColCollapse': "Reduir columna de parades",
     'dades.heatColExpand': "Ampliar columna de parades"
   };
