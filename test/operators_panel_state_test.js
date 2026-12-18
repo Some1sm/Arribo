@@ -1611,6 +1611,267 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     ok('batched 30d->90d trend toggle, open-line history, rapid toggle race guard, error fallback, and focus preservation verified');
   }
 
+  // ── 8. Regression: scope/view visibility gating, lazy refresh, in-flight aborts, pagehide, and obs-core view events ──
+  {
+    const makeOpsPayload = () => ({
+      success: true,
+      generatedAt: Date.UTC(2026, 9, 15, 10, 0, 0),
+      operators: [
+        {
+          id: 'rodalies',
+          name: 'Rodalies de Catalunya',
+          shortName: 'Rodalies',
+          mode: 'rail',
+          tier: 'measured',
+          visits: 120,
+          trips: 14,
+          onTimeMaxMins: 5,
+          onTimePct: 84,
+          avgDelay: 3.2,
+          maxDelay: 18,
+          hasHistory: true,
+          trend: {
+            onTimeMaxMins: 5,
+            from: '2026-10-01',
+            to: '2026-10-02',
+            firstDate: '2026-10-01',
+            daily: [
+              { date: '2026-10-01', onTimePct: 85, avgDelay: 2.0, visits: 40 },
+              { date: '2026-10-02', onTimePct: 88, avgDelay: 1.5, visits: 45 }
+            ],
+            total: { onTimePct: 86.5, avgDelay: 1.7, daysWithData: 2, visits: 85 }
+          }
+        },
+        {
+          id: 'fgc',
+          name: 'Ferrocarrils',
+          shortName: 'FGC',
+          mode: 'rail',
+          tier: 'measured',
+          visits: 80,
+          trips: 10,
+          onTimeMaxMins: 3,
+          onTimePct: 96,
+          avgDelay: 0.4,
+          maxDelay: 4,
+          hasHistory: false
+        }
+      ]
+    });
+
+    const opsReqs = [];
+    let holdNextOps = null;
+    const fetchImpl = (url, init) => {
+      const u = String(url);
+      if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: true, lines: [], vehicles: [] });
+      if (u === '/api/lines') {
+        return jsonResponse({
+          success: true,
+          lines: [],
+          operators: [
+            { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró Bus', trackable: true },
+            { id: 'rodalies', name: 'Rodalies de Catalunya', shortName: 'Rodalies', trackable: false }
+          ]
+        });
+      }
+      if (u.startsWith('/api/analytics/operators?')) {
+        opsReqs.push({ url: u, signal: init?.signal || null });
+        if (holdNextOps) {
+          const holder = holdNextOps;
+          holdNextOps = null;
+          return new Promise((resolve, reject) => {
+            holder.resolve = () => resolve({ ok: true, status: 200, json: async () => makeOpsPayload() });
+            init?.signal?.addEventListener('abort', () => {
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              reject(err);
+            }, { once: true });
+          });
+        }
+        return jsonResponse(makeOpsPayload());
+      }
+      return jsonResponse({ success: true });
+    };
+
+    const env = createOperatorsEnv({ search: '', fetchImpl });
+    fl.loadObservatori(env.sandbox);
+    const app = Object.create(env.sandbox.ObservatoriApp.prototype);
+    app.currentView = 'overview';
+    app.currentHours = 24;
+
+    const viewEvents = [];
+    env.documentObj.addEventListener('arribo:dades-view', ev => viewEvents.push(ev.detail));
+
+    // obs-core syncToolbarUi dispatches arribo:dades-view only when dadesView changes
+    app.syncToolbarUi();
+    app.syncToolbarUi();
+    assert.deepEqual(viewEvents.map(e => ({ ...e })), [{ view: 'overview' }], 'syncToolbarUi dispatches arribo:dades-view once on initial view set');
+
+    fl.runFilesInContext([fl.OPERATORS_FILE], env.sandbox);
+    await flushMicrotasks(25);
+    assert.equal(opsReqs.length, 1, 'initial load issues 1 /api/analytics/operators request');
+    const pollInterval = env.timers.find(t => t.kind === 'interval' && t.ms === 120000);
+    assert.ok(pollInterval, '120s poll interval registered');
+
+    // 8a. Zero fetches while hidden in bus scope, est scope, or any non-overview view
+    env.documentObj.dispatchEvent({ type: 'arribo:set-scope', detail: { scope: 'mataro' } });
+    assert.equal(env.documentObj.body.dataset.dadesScope, 'bus');
+    env.FakeDate.advance(120000);
+    pollInterval.fn();
+    env.documentObj.dispatchEvent({ type: 'visibilitychange' });
+    env.documentObj.dispatchEvent({ type: 'arribo:dades-hours', detail: { hours: 48 } });
+    await flushMicrotasks(15);
+    assert.equal(opsReqs.length, 1, '0 fetches in bus scope during 120s tick, visibilitychange, and arribo:dades-hours');
+
+    // Return to 'all' in overview -> pendingRefresh triggers immediate fetch for updated hours=48
+    env.documentObj.dispatchEvent({ type: 'arribo:set-scope', detail: { scope: 'all' } });
+    await flushMicrotasks(25);
+    assert.equal(opsReqs.length, 2, 'returning from bus to all triggers deferred refresh');
+    assert.equal(opsReqs[1].url, '/api/analytics/operators?hours=48&trendDays=30', 'deferred refresh uses updated hours=48');
+
+    // Switch to est (Moventis) scope: 0 fetches during poll, visibilitychange, and hours change
+    env.documentObj.dispatchEvent({ type: 'arribo:set-scope', detail: { scope: 'moventis' } });
+    assert.equal(env.documentObj.body.dataset.dadesScope, 'est');
+    env.FakeDate.advance(30000);
+    pollInterval.fn();
+    env.documentObj.dispatchEvent({ type: 'visibilitychange' });
+    await flushMicrotasks(15);
+    assert.equal(opsReqs.length, 2, '0 fetches in est scope during poll and visibilitychange');
+
+    // Returning within < 120s without pendingRefresh issues 0 fetches
+    env.documentObj.dispatchEvent({ type: 'arribo:set-scope', detail: { scope: 'rodalies' } });
+    await flushMicrotasks(15);
+    assert.equal(env.documentObj.body.dataset.dadesScope, 'rail');
+    assert.equal(opsReqs.length, 2, 'returning to rail within 120s without pendingRefresh issues 0 fetches');
+
+    // Non-overview views hide #operators-section via rework.css: 0 fetches across all 5 views
+    for (const hiddenView of ['rankings', 'signal', 'termometre', 'incidents', 'monthly']) {
+      app.currentView = hiddenView;
+      app.syncToolbarUi();
+      env.FakeDate.advance(20000);
+      pollInterval.fn();
+      env.documentObj.dispatchEvent({ type: 'visibilitychange' });
+    }
+    assert.deepEqual(
+      viewEvents.map(e => e.view),
+      ['overview', 'rankings', 'signal', 'termometre', 'incidents', 'monthly'],
+      'syncToolbarUi emits arribo:dades-view for each view transition'
+    );
+    env.documentObj.dispatchEvent({ type: 'arribo:dades-hours', detail: { hours: 168 } });
+    await flushMicrotasks(15);
+    assert.equal(opsReqs.length, 2, '0 fetches across non-overview views on poll, visibilitychange, and arribo:dades-hours');
+
+    // Returning to overview triggers lazy refresh with updated hours=168
+    app.currentView = 'overview';
+    app.syncToolbarUi();
+    await flushMicrotasks(25);
+    assert.equal(opsReqs.length, 3, 'returning to overview triggers deferred refresh for hours=168');
+    assert.equal(opsReqs[2].url, '/api/analytics/operators?hours=168&trendDays=30');
+
+    // Stale refresh (>= 120s hidden without hours change) via popstate transition into visible scope
+    env.locationObj.search = '?xarxa=mataro';
+    env.locationObj.href = 'http://localhost/dades?xarxa=mataro';
+    env.windowObj.dispatchEvent({ type: 'popstate' });
+    assert.equal(env.documentObj.body.dataset.dadesScope, 'bus');
+    env.FakeDate.advance(120000);
+    pollInterval.fn();
+    await flushMicrotasks(15);
+    assert.equal(opsReqs.length, 3, 'still 0 fetches while hidden in bus via popstate');
+    env.locationObj.search = '';
+    env.locationObj.href = 'http://localhost/dades';
+    env.windowObj.dispatchEvent({ type: 'popstate' });
+    await flushMicrotasks(25);
+    assert.equal(opsReqs.length, 4, 'popstate return to visible all scope after >= 120s triggers stale refresh');
+
+    // Visible polling still works normally in all + overview
+    env.FakeDate.advance(120000);
+    pollInterval.fn();
+    await flushMicrotasks(25);
+    assert.equal(opsReqs.length, 5, '120s poll fetches normally when visible in all + overview');
+
+    // 8b. Hiding via scope or view aborts in-flight loadAbort and trendAbort when opsLoaded is true
+    const heldLoad = {};
+    holdNextOps = heldLoad;
+    env.FakeDate.advance(120000);
+    pollInterval.fn();
+    const inFlightLoad = opsReqs[opsReqs.length - 1];
+    assert.equal(inFlightLoad.signal?.aborted, false, 'poll load starts in flight');
+    env.documentObj.dispatchEvent({ type: 'arribo:set-scope', detail: { scope: 'mataro' } });
+    assert.equal(inFlightLoad.signal?.aborted, true, 'switching to bus scope aborts in-flight loadAbort');
+    // Returning to visible retries the aborted load (pendingRefresh was marked)
+    env.documentObj.dispatchEvent({ type: 'arribo:set-scope', detail: { scope: 'all' } });
+    await flushMicrotasks(25);
+    assert.equal(opsReqs.length, 7, 'returning to visible after aborted in-flight load retries fetch');
+
+    // In-flight batched trendAbort aborted when switching to non-overview view
+    const heldTrend = {};
+    holdNextOps = heldTrend;
+    env.body.dispatchEvent({
+      type: 'click',
+      target: { closest: sel => (sel === '[data-op-trend-days]' ? { dataset: { opTrendDays: '90' } } : null) }
+    });
+    const inFlightTrend = opsReqs[opsReqs.length - 1];
+    assert.equal(inFlightTrend.url, '/api/analytics/operators?hours=168&trendDays=90');
+    assert.equal(inFlightTrend.signal?.aborted, false, 'trend batch request starts in flight');
+    app.currentView = 'rankings';
+    app.syncToolbarUi();
+    assert.equal(inFlightTrend.signal?.aborted, true, 'switching to rankings view aborts in-flight trendAbort');
+
+    // 8c. pagehide clears pollTimer and aborts any in-flight request
+    app.currentView = 'overview';
+    app.syncToolbarUi();
+    const heldPagehide = {};
+    holdNextOps = heldPagehide;
+    env.FakeDate.advance(120000);
+    pollInterval.fn();
+    const pagehideReq = opsReqs[opsReqs.length - 1];
+    assert.equal(pagehideReq.signal?.aborted, false);
+    env.windowObj.dispatchEvent({ type: 'pagehide' });
+    assert.ok(env.clearedIntervals.includes(pollInterval.id), 'pagehide clears 120s pollTimer');
+    assert.equal(pagehideReq.signal?.aborted, true, 'pagehide aborts in-flight request');
+
+    // 8d. Deep-link initial load (?xarxa=mataro, rankings view) still initializes #dades-scope and wordHeader()
+    const deepOpsReqs = [];
+    const deepHolder = {};
+    const deepEnv = createOperatorsEnv({
+      search: '?xarxa=mataro',
+      fetchImpl: (url, init) => {
+        const u = String(url);
+        if (u.startsWith('/api/moventis')) return jsonResponse({ success: true, enabled: false });
+        if (u === '/api/lines') {
+          return jsonResponse({
+            success: true,
+            lines: [],
+            operators: [
+              { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró Bus', trackable: true },
+              { id: 'rodalies', name: 'Rodalies de Catalunya', shortName: 'Rodalies', trackable: false }
+            ]
+          });
+        }
+        if (u.startsWith('/api/analytics/operators?')) {
+          deepOpsReqs.push({ url: u, signal: init?.signal || null });
+          return new Promise((resolve) => {
+            deepHolder.resolve = () => resolve({ ok: true, status: 200, json: async () => makeOpsPayload() });
+          });
+        }
+        return jsonResponse({ success: true });
+      }
+    });
+    deepEnv.documentObj.body.dataset.dadesView = 'rankings';
+    fl.runFilesInContext([fl.OPERATORS_FILE], deepEnv.sandbox);
+    // Early arribo:dades-view before opsLoaded must NOT abort the initial deep-link load
+    deepEnv.documentObj.dispatchEvent({ type: 'arribo:dades-view', detail: { view: 'rankings' } });
+    assert.equal(deepOpsReqs.length, 1, 'deep-link initial load runs unconditionally');
+    assert.equal(deepOpsReqs[0].signal?.aborted, false, 'early arribo:dades-view does not abort initial load before opsLoaded');
+    deepHolder.resolve();
+    await flushMicrotasks(25);
+    assert.equal(deepEnv.documentObj.body.dataset.dadesScope, 'bus', 'deep-link initializes dadesScope=bus');
+    assert.ok(deepEnv.scopeDock.innerHTML.includes('data-dades-scope="mataro"'), 'deep-link initializes #dades-scope pills');
+    assert.ok(deepEnv.elements.get('dades-eyebrow').textContent.includes('ops.headerEyebrow'), 'deep-link initializes wordHeader()');
+
+    ok('scope/view visibility gating, deferred refresh, stale refresh, in-flight aborts, pagehide teardown, deep-link init, and obs-core arribo:dades-view verified');
+  }
+
   console.log('🎉 ALL OPERATORS PANEL STATE TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

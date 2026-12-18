@@ -186,7 +186,11 @@ class ObservatoriApp {
   }
 
   syncToolbarUi() {
-    document.body.dataset.dadesView = this.currentView || 'overview';
+    const nextView = this.currentView || 'overview';
+    if (document.body.dataset.dadesView !== nextView) {
+      document.body.dataset.dadesView = nextView;
+      if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('arribo:dades-view', { detail: { view: nextView } }));
+    }
     document.body.classList.toggle('dades-monthly-active', this.currentView === 'monthly');
     document.querySelectorAll('#dades-view-tabs button').forEach(btn => {
       const v = btn.getAttribute('data-view') || btn.getAttribute('data-tab');
