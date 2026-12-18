@@ -316,8 +316,17 @@
       const card = e.target.closest('.landing-fav-card');
       if (card) {
         e.preventDefault();
+        const lineId = card.getAttribute('data-line-id');
         const stopId = card.getAttribute('data-stop-id');
         const stopName = card.getAttribute('data-stop-name');
+        if (lineId && lineId.includes(':')) {
+          this.switchLine(lineId);
+          if (stopId) {
+            this.setTargetStop(stopId);
+            this.inspectStop(stopId, stopName);
+          }
+          return;
+        }
         if (stopId) {
           this.inspectStop(stopId, stopName);
         }

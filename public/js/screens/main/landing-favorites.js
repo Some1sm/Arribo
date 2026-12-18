@@ -77,6 +77,27 @@
     }).join('');
   },
 
+  resolveFavoriteStopLines(stop) {
+    const mataro = [];
+    const external = [];
+    const seenExt = new Set();
+    for (const l of (stop?.lines || [])) {
+      const rawId = String((typeof l === 'object' && l !== null) ? (l.id || l.lineRef || l.code || '') : (l ?? '')).trim();
+      if (!rawId) continue;
+      const meta = this.catalogLine?.(rawId) || this.railCatalogLine?.(rawId) || (typeof l === 'object' && l !== null ? l : null);
+      const lineRef = String(meta?.lineRef || rawId).trim();
+      if (lineRef.includes(':')) {
+        if (!seenExt.has(lineRef)) {
+          seenExt.add(lineRef);
+          external.push({ lineRef, meta: meta || { id: lineRef, code: lineRef.split(':').pop() } });
+        }
+      } else {
+        mataro.push(lineRef);
+      }
+    }
+    return { mataro, external };
+  },
+
   renderLandingFavorites({ reuseCache = false, fetchMissing = false } = {}) {
     const section = document.getElementById('landing-favorites-section');
     const grid = document.getElementById('landing-favorites-grid');
@@ -111,10 +132,14 @@
         }).join('')
         : '<span class="line-badge landing-fav-line-badge">L1..L8</span>';
 
+      const { external: extLines } = this.resolveFavoriteStopLines(stop);
+      const primaryExtLineId = extLines.length > 0 ? extLines[0].lineRef : '';
+      const lineIdAttr = primaryExtLineId ? ` data-line-id="${this.esc(primaryExtLineId)}"` : '';
+
       return `
-        <div class="landing-fav-card" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}">
+        <div class="landing-fav-card" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}"${lineIdAttr}>
           <div class="landing-fav-card-header">
-            <button type="button" class="landing-fav-card-main" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}">
+            <button type="button" class="landing-fav-card-main" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}"${lineIdAttr}>
               <span class="landing-fav-title">${this.esc(stop.name)}</span>
               <span class="landing-fav-code">${this.esc(window.TransitUtils.t('landing.favCode', { code: stop.code || stop.id }))}</span>
             </button>
@@ -168,8 +193,18 @@
 
     const topDeps = deps.slice(0, 2);
     el.innerHTML = topDeps.map(d => {
-      const lineCode = d.lineId ? `L${String(d.lineId).replace(/^L/i, '')}` : 'Bus';
-      const lineObj = this.availableLines?.find(l => String(l.id) === String(d.lineId) || String(l.code) === lineCode);
+      const rawLineId = d.lineId ? String(d.lineId) : '';
+      const isExternal = rawLineId.includes(':');
+      const lineMeta = isExternal
+        ? (this.catalogLine?.(rawLineId) || this.railCatalogLine?.(rawLineId) || null)
+        : null;
+      const lineCode = d.lineCode
+        || (isExternal
+          ? (lineMeta?.code || rawLineId.split(':').pop())
+          : (rawLineId ? `L${rawLineId.replace(/^L/i, '')}` : 'Bus'));
+      const lineObj = isExternal
+        ? lineMeta
+        : this.availableLines?.find(l => String(l.id) === rawLineId || String(l.code) === lineCode);
       const lineColor = lineObj?.color || d.lineColor || '#0ea5e9';
       const lineTextColor = lineObj?.textColor || d.lineTextColor || d.textColor || null;
       const contrastColor = window.TransitUtils?.contrastInk
@@ -244,46 +279,157 @@
     this._favArrivalBatchReqs ||= new Map();
 
     const batchSeq = this._favArrivalBatchSeq;
-    const batchSize = 50;
-    const chunks = [];
-    for (let i = 0; i < uniqueIds.length; i += batchSize) {
-      chunks.push(uniqueIds.slice(i, i + batchSize));
+    const favById = new Map((this.favoriteStops || []).map(s => [String(s.id).trim(), s]));
+    const mataroIds = [];
+    const externalStops = [];
+    const mixedStopIds = new Set();
+
+    for (const id of uniqueIds) {
+      const stop = favById.get(id);
+      const { mataro, external } = this.resolveFavoriteStopLines(stop);
+      if (external.length > 0) {
+        externalStops.push({ id, external });
+        if (mataro.length > 0) {
+          mataroIds.push(id);
+          mixedStopIds.add(id);
+        }
+      } else {
+        mataroIds.push(id);
+      }
     }
 
-    await Promise.all(chunks.map(async (chunk, chunkIdx) => {
+    const compareDeps = (a, b) => {
+      const am = (a?.minutesAway !== undefined && a?.minutesAway !== null && Number.isFinite(Number(a.minutesAway)))
+        ? Number(a.minutesAway)
+        : Infinity;
+      const bm = (b?.minutesAway !== undefined && b?.minutesAway !== null && Number.isFinite(Number(b.minutesAway)))
+        ? Number(b.minutesAway)
+        : Infinity;
+      if (am !== bm) return am - bm;
+      return String(a?.expectedIso || a?.departureTime || '').localeCompare(String(b?.expectedIso || b?.departureTime || ''));
+    };
+
+    const isActiveFav = (stopId) => (
+      this._favArrivalBatchSeq === batchSeq &&
+      (this.favoriteStops || []).some(s => String(s.id) === stopId)
+    );
+
+    const writeEntry = (stopId, entry) => {
+      if (!isActiveFav(stopId)) return;
+      this._favArrivalsCache.set(stopId, entry);
+      this.renderFavArrivals(stopId, entry);
+    };
+
+    const mixedMataroResults = new Map();
+    const mixedMataroPromises = new Map();
+
+    const batchSize = 50;
+    const chunks = [];
+    for (let i = 0; i < mataroIds.length; i += batchSize) {
+      chunks.push(mataroIds.slice(i, i + batchSize));
+    }
+
+    const tasks = chunks.map((chunk, chunkIdx) => {
       const reqKey = `${batchSeq}:${chunkIdx}`;
       const req = this._createRequest();
       this._favArrivalBatchReqs.set(reqKey, req);
-      try {
-        const res = await req.json(`/api/mataro/stops/departures?stopIds=${encodeURIComponent(chunk.join(','))}`);
-        if (this._favArrivalBatchSeq !== batchSeq) return;
-        const activeFavIds = new Set((this.favoriteStops || []).map(s => String(s.id)));
-        const batchData = res?.data && typeof res.data === 'object' ? res.data : {};
-        for (const stopId of chunk) {
-          if (!activeFavIds.has(stopId)) continue;
-          const stopData = batchData[stopId];
-          const entry = (!stopData || stopData.error)
-            ? { status: 'error', departures: [] }
-            : { status: 'ok', departures: stopData.departures || [] };
-          this._favArrivalsCache.set(stopId, entry);
-          this.renderFavArrivals(stopId, entry);
+      const promise = (async () => {
+        try {
+          const res = await req.json(`/api/mataro/stops/departures?stopIds=${encodeURIComponent(chunk.join(','))}`);
+          if (this._favArrivalBatchSeq !== batchSeq) return;
+          const batchData = res?.data && typeof res.data === 'object' ? res.data : {};
+          for (const stopId of chunk) {
+            const stopData = batchData[stopId];
+            const entry = (!stopData || stopData.error)
+              ? { status: 'error', departures: [] }
+              : { status: 'ok', departures: stopData.departures || [] };
+            if (mixedStopIds.has(stopId)) {
+              mixedMataroResults.set(stopId, entry);
+            } else {
+              writeEntry(stopId, entry);
+            }
+          }
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+          if (this._favArrivalBatchSeq !== batchSeq) return;
+          for (const stopId of chunk) {
+            const entry = { status: 'error', departures: [] };
+            if (mixedStopIds.has(stopId)) {
+              mixedMataroResults.set(stopId, entry);
+            } else {
+              writeEntry(stopId, entry);
+            }
+          }
+        } finally {
+          if (this._favArrivalBatchReqs?.get(reqKey) === req) {
+            this._favArrivalBatchReqs.delete(reqKey);
+          }
         }
-      } catch (err) {
-        if (err?.name === 'AbortError') return;
-        if (this._favArrivalBatchSeq !== batchSeq) return;
-        const activeFavIds = new Set((this.favoriteStops || []).map(s => String(s.id)));
-        for (const stopId of chunk) {
-          if (!activeFavIds.has(stopId)) continue;
-          const entry = { status: 'error', departures: [] };
-          this._favArrivalsCache.set(stopId, entry);
-          this.renderFavArrivals(stopId, entry);
-        }
-      } finally {
-        if (this._favArrivalBatchReqs?.get(reqKey) === req) {
-          this._favArrivalBatchReqs.delete(reqKey);
-        }
+      })();
+      for (const stopId of chunk) {
+        if (mixedStopIds.has(stopId)) mixedMataroPromises.set(stopId, promise);
       }
-    }));
+      return promise;
+    });
+
+    for (const { id: stopId, external } of externalStops) {
+      tasks.push((async () => {
+        const lineResults = await Promise.all(external.map(async ({ lineRef, meta }) => {
+          const reqKey = `${batchSeq}:ext:${stopId}:${lineRef}`;
+          const req = this._createRequest();
+          this._favArrivalBatchReqs.set(reqKey, req);
+          try {
+            const res = await req.json(`/api/line/${encodeURIComponent(lineRef)}/stop/${encodeURIComponent(stopId)}/departures?direction=both`);
+            if (res?.success && res?.data && !res.data.error) {
+              const fallbackCode = meta?.code || lineRef.split(':').pop();
+              const rawDeps = Array.isArray(res.data.departures) ? res.data.departures : [];
+              const tagged = rawDeps.map(d => ({
+                ...d,
+                lineId: d.lineId || lineRef,
+                lineCode: d.lineCode || fallbackCode,
+                lineColor: d.lineColor || meta?.color || null,
+                lineTextColor: d.lineTextColor || meta?.textColor || null
+              }));
+              return { ok: true, departures: tagged };
+            }
+            return { ok: false, departures: [] };
+          } catch (err) {
+            if (err?.name === 'AbortError') return { aborted: true, ok: false, departures: [] };
+            return { ok: false, departures: [] };
+          } finally {
+            if (this._favArrivalBatchReqs?.get(reqKey) === req) {
+              this._favArrivalBatchReqs.delete(reqKey);
+            }
+          }
+        }));
+
+        if (this._favArrivalBatchSeq !== batchSeq) return;
+        if (lineResults.some(r => r.aborted)) return;
+
+        let anyOk = lineResults.some(r => r.ok);
+        const merged = [];
+        for (const r of lineResults) {
+          if (r.ok && r.departures.length > 0) merged.push(...r.departures);
+        }
+
+        if (mixedStopIds.has(stopId)) {
+          await mixedMataroPromises.get(stopId);
+          if (this._favArrivalBatchSeq !== batchSeq) return;
+          const mataroEntry = mixedMataroResults.get(stopId);
+          if (mataroEntry?.status === 'ok') {
+            anyOk = true;
+            if (Array.isArray(mataroEntry.departures) && mataroEntry.departures.length > 0) {
+              merged.push(...mataroEntry.departures);
+            }
+          }
+        }
+
+        merged.sort(compareDeps);
+        writeEntry(stopId, { status: anyOk ? 'ok' : 'error', departures: merged });
+      })());
+    }
+
+    await Promise.all(tasks);
   }
   });
 })();

@@ -825,7 +825,110 @@ async function testFlow5FavoriteArrivals() {
   assert.equal(app._favArrivalsCache.get('255').status, 'error', 'failed chunk stop is marked error');
   assert.equal(h.consoleErrors.length, 0, 'no AbortError noise in favorite arrivals');
 
-  console.log('  ✓ Flow 5 (Favorite arrivals): batched URLs, cancel, chunking (50+10), isolation, and live DOM re-query pass');
+  // 5e. Non-Mataró favorite stops (e.g. moventis:C-10) fetch /api/line/:lineId/stop/:stopId/departures?direction=both
+  app.favoriteStops = [
+    { id: '7206', code: '7206', name: 'Ctra. N-II (Camping Hispano)', lines: ['moventis:C-10'] },
+    { id: '7168', code: '7168', name: 'Ctra. N-II (Camping Hispano)', lines: ['moventis:C-10'] }
+  ];
+  const beforeExtCount = h.pendingFetches.length;
+  app.renderLandingFavorites();
+  const favGridHtml = h.documentObj.getElementById('landing-favorites-grid').innerHTML;
+  assert.ok(favGridHtml.includes('data-line-id="moventis:C-10"'), 'external favorite card exposes data-line-id for click navigation');
+  const extReqs = h.pendingFetches.slice(beforeExtCount);
+  assert.equal(
+    extReqs.some(f => f.url.includes('/api/mataro/stops/departures')),
+    false,
+    'external favorite stops must not be sent to /api/mataro/stops/departures'
+  );
+  assert.equal(extReqs.length, 2, 'two external favorite stops issue 2 line-departure requests');
+  assert.equal(extReqs[0].url, '/api/line/moventis%3AC-10/stop/7206/departures?direction=both');
+  assert.equal(extReqs[1].url, '/api/line/moventis%3AC-10/stop/7168/departures?direction=both');
+
+  extReqs[0].resolveJson({
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 35, departureTime: '19:51', destination: 'Mataró', isRealTime: false, delayMinutes: null },
+        { minutesAway: 65, departureTime: '20:21', destination: 'Mataró', isRealTime: false, delayMinutes: null }
+      ]
+    }
+  });
+  extReqs[1].resolveJson({
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 40, departureTime: '19:56', destination: 'Barcelona', isRealTime: false, delayMinutes: null }
+      ]
+    }
+  });
+  await h.flushMicrotasks();
+
+  const html7206 = h.documentObj.getElementById('fav-arrivals-7206').innerHTML;
+  const html7168 = h.documentObj.getElementById('fav-arrivals-7168').innerHTML;
+  assert.ok(html7206.includes('35 min'), 'stop 7206 renders 35 min departure');
+  assert.ok(html7206.includes('>C-10<'), 'stop 7206 renders C-10 chip without L prefix');
+  assert.equal(html7206.includes('LC-10'), false, 'stop 7206 must not prefix L onto C-10');
+  assert.equal(html7206.includes('>Bus<'), false, 'stop 7206 must not fall back to generic Bus chip');
+  assert.ok(html7168.includes('40 min'), 'stop 7168 renders 40 min departure');
+  assert.ok(html7168.includes('Barcelona'), 'stop 7168 renders destination');
+
+  // 5f. Mixed Mataró + external favorites batch only Mataró stop IDs separately
+  app.favoriteStops = [
+    { id: '101', code: '101', name: 'Stop 101', lines: ['1'] },
+    { id: '7206', code: '7206', name: 'Camping Hispano', lines: ['moventis:C-10'] }
+  ];
+  const beforeMixedCount = h.pendingFetches.length;
+  app.renderLandingFavorites();
+  const mixedReqs = h.pendingFetches.slice(beforeMixedCount);
+  assert.equal(mixedReqs.length, 2, 'mixed favorites issue 1 Mataró batch + 1 external request');
+  assert.equal(mixedReqs[0].url, '/api/mataro/stops/departures?stopIds=101');
+  assert.equal(mixedReqs[1].url, '/api/line/moventis%3AC-10/stop/7206/departures?direction=both');
+  // Overlapping refresh cancels external request too
+  app.fetchAndRenderFavArrivalsBatch(['101', '7206']);
+  assert.equal(mixedReqs[0].aborted, true, 'overlapping refresh cancels Mataró batch');
+  assert.equal(mixedReqs[1].aborted, true, 'overlapping refresh cancels external line request');
+  const mixedRetry = h.pendingFetches.slice(beforeMixedCount + 2);
+  mixedRetry[0].resolveJson({ success: true, data: { '101': { departures: [{ lineId: '1', minutesAway: 4, destination: 'Centre', isRealTime: true }] } } });
+  mixedRetry[1].resolveJson({ success: true, data: { departures: [{ minutesAway: 35, departureTime: '19:51', destination: 'Mataró', isRealTime: false }] } });
+  await h.flushMicrotasks();
+  assert.ok(h.documentObj.getElementById('fav-arrivals-101').innerHTML.includes('4 min'));
+  assert.ok(h.documentObj.getElementById('fav-arrivals-7206').innerHTML.includes('35 min'));
+
+  // 5g. Multi-line external favorite stop merges sorted by minutesAway and isolates per-line failure
+  app.favoriteStops = [
+    { id: '9001', code: '9001', name: 'Hub', lines: ['moventis:C-10', 'moventis:C-20'] }
+  ];
+  const beforeMultiCount = h.pendingFetches.length;
+  app.renderLandingFavorites();
+  const multiReqs = h.pendingFetches.slice(beforeMultiCount);
+  assert.equal(multiReqs.length, 2, 'multi-line external favorite requests each distinct line');
+  multiReqs[0].resolveJson({
+    success: true,
+    data: { departures: [{ minutesAway: 22, departureTime: '19:38', destination: 'Mataró', isRealTime: false }] }
+  });
+  multiReqs[1].rejectWith(new Error('HTTP 503'));
+  await h.flushMicrotasks();
+  assert.equal(app._favArrivalsCache.get('9001').status, 'ok', 'partial external line failure still yields ok result');
+  assert.ok(h.documentObj.getElementById('fav-arrivals-9001').innerHTML.includes('22 min'));
+
+  // 5h. Multi-line merge orders soonest departure first across lines
+  const beforeSortCount = h.pendingFetches.length;
+  app.fetchAndRenderFavArrivalsBatch(['9001']);
+  const sortReqs = h.pendingFetches.slice(beforeSortCount);
+  sortReqs[0].resolveJson({
+    success: true,
+    data: { departures: [{ minutesAway: 40, departureTime: '19:56', destination: 'Mataró', isRealTime: false }] }
+  });
+  sortReqs[1].resolveJson({
+    success: true,
+    data: { departures: [{ minutesAway: 12, departureTime: '19:28', destination: 'Arenys', isRealTime: true }] }
+  });
+  await h.flushMicrotasks();
+  const multiHtml = h.documentObj.getElementById('fav-arrivals-9001').innerHTML;
+  assert.ok(multiHtml.indexOf('12 min') < multiHtml.indexOf('40 min'), 'merged external departures sorted soonest first');
+  assert.ok(multiHtml.includes('>C-20<') && multiHtml.includes('>C-10<'), 'both line chips rendered without L prefix');
+
+  console.log('  ✓ Flow 5 (Favorite arrivals): batched URLs, external lines, merge/sort, cancel, chunking (50+10), isolation, and live DOM re-query pass');
 }
 
 async function testFlow6RailPanelDepartures() {

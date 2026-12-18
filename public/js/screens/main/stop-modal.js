@@ -176,7 +176,7 @@
 
     const handleFavToggle = (e) => {
       e.preventDefault();
-      this.toggleFavoriteStop(stopId, displayName);
+      this.toggleFavoriteStop(stopId, displayName, this.activeLineId ? [this.activeLineId] : []);
       updateFavBtnState();
     };
 
