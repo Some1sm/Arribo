@@ -5,7 +5,7 @@ const VERSION = '9.4.230';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
-const ALLOWED_I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
+const ALLOWED_I18N_NAMESPACES = ['common', 'main', 'main-line', 'dades', 'dades-incidents', 'dades-signal', 'plan', 'static'];
 const STATIC_SHELL_ASSETS = [
   '/index.html',
   '/manifest.webmanifest',
@@ -23,6 +23,7 @@ const STATIC_SHELL_ASSETS = [
     'shared/utils',
     'i18n/common/ca',
     'i18n/main/ca',
+    'i18n/main-line/ca',
     'i18n/i18n',
     'shared/storage',
     'shared/requests',
@@ -91,7 +92,7 @@ self.addEventListener('message', event => {
     if (!ALLOWED_LOCALES.includes(lang)) return;
     const rawNs = event.data?.namespaces;
     if (rawNs !== undefined && !Array.isArray(rawNs)) return;
-    const uniqueRaw = rawNs === undefined ? ['common', 'main'] : [...new Set(rawNs)];
+    const uniqueRaw = rawNs === undefined ? ['common', 'main', 'main-line'] : [...new Set(rawNs)];
     const namespaces = uniqueRaw.filter(ns => typeof ns === 'string' && ALLOWED_I18N_NAMESPACES.includes(ns));
     if (!namespaces.length || namespaces.length !== uniqueRaw.length) return;
     const urls = namespaces.map(ns => `/js/i18n/${ns}/${lang}.js?v=${VERSION}`);

@@ -16,7 +16,7 @@
   'use strict';
 
   const LANGS = ['ca', 'es', 'en'];
-  const ALLOWED_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
+  const ALLOWED_NAMESPACES = ['common', 'main', 'main-line', 'dades', 'dades-incidents', 'dades-signal', 'plan', 'static'];
   const LABELS = { ca: 'CA', es: 'ES', en: 'EN' };
   const STORAGE_KEY = 'arribo_lang';
   const AUTO_DETECT = true;

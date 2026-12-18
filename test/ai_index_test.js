@@ -48,6 +48,15 @@ assert.strictEqual(
   `Expected 0 frontend JS/CSS files > 950L, got: ${oversizedFrontend.map((f) => `${f.file}(${f.lines}L)`).join(', ')}`
 );
 
+// 4b. Every namespaced locale dictionary under public/js/i18n/<ns>/ reports a locale key count symbol
+const localeFiles = index.js.filter((f) => /^public\/js\/i18n\/[a-z0-9-]+\/(ca|es|en)\.js$/.test(f.file));
+assert.strictEqual(localeFiles.length, 24, `Expected 24 namespaced locale files (8 namespaces x 3 locales), got ${localeFiles.length}`);
+for (const lf of localeFiles) {
+  assert.strictEqual(lf.symbols.length, 1, `Expected 1 locale symbol for ${lf.file}, got ${lf.symbols.length}`);
+  assert.strictEqual(lf.symbols[0].kind, 'locale', `Expected locale kind for ${lf.file}`);
+  assert.match(lf.symbols[0].name, /^(ca|es|en) \(\d+ keys\)$/, `Unexpected locale symbol name for ${lf.file}: ${lf.symbols[0].name}`);
+}
+
 // 5. CLI invocation works end-to-end
 const cli = cp.spawnSync(process.execPath, [path.join(ROOT, 'scripts/ai_index.js'), '--search', '/api/ready'], {
   encoding: 'utf8'

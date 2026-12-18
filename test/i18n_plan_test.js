@@ -35,7 +35,7 @@ function loadI18nAndUtils(opts = {}) {
     };
   }
 
-  const namespaces = opts.namespaces || ['common', 'main'];
+  const namespaces = opts.namespaces || ['common', 'main', 'main-line'];
   const loadedScripts = [];
   const headChildren = [];
   const currentScript = {
@@ -57,7 +57,7 @@ function loadI18nAndUtils(opts = {}) {
     head: {
       appendChild(el) {
         headChildren.push(el);
-        const match = String(el.src || '').match(/\/js\/i18n\/(common|main|dades|plan|static)\/(ca|es|en)\.js(?:\?.*)?$/);
+        const match = String(el.src || '').match(/\/js\/i18n\/(common|main|main-line|dades|dades-incidents|dades-signal|plan|static)\/(ca|es|en)\.js(?:\?.*)?$/);
         loadedScripts.push(el.src);
         if (match && !opts.failScriptLoad) {
           const runScript = () => {
@@ -364,8 +364,8 @@ async function run() {
   // 2. Static keys across all 5 HTML pages (including sobre.html) must exist in es and en
   // and must be covered by each page's declared data-i18n-namespaces.
   const htmlFiles = [
-    { rel: 'public/index.html', minKeys: 90, expectedNs: ['common', 'main'] },
-    { rel: 'public/dades.html', minKeys: 30, expectedNs: ['common', 'dades'] },
+    { rel: 'public/index.html', minKeys: 90, expectedNs: ['common', 'main', 'main-line'] },
+    { rel: 'public/dades.html', minKeys: 30, expectedNs: ['common', 'dades', 'dades-incidents', 'dades-signal'] },
     { rel: 'public/plan.html', minKeys: 40, expectedNs: ['common', 'plan'] },
     { rel: 'public/fonts.html', minKeys: 25, expectedNs: ['common', 'static'] },
     { rel: 'public/sobre.html', minKeys: 45, expectedNs: ['common', 'static'] }
@@ -502,7 +502,7 @@ async function run() {
       'dades.gpsBusesIntro': "Cada bus comparat amb els altres que fan les mateixes línies, per cada 100 parades. Si un bus el perd molt més que els companys pels mateixos carrers, apunta a l'equip del bus; si el perd on els altres també el perden, és la cobertura.",
       'dades.gpsAllLines': 'Totes'
     };
-    const caEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: ['common', 'dades'], languages: ['ca-ES'] });
+    const caEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: ['common', 'dades', 'dades-incidents', 'dades-signal'], languages: ['ca-ES'] });
     await caEnv.sandbox.ArriboI18n.ready;
     assert.equal(caEnv.sandbox.ArriboI18n.lang, 'ca');
     for (const [key, expectedText] of Object.entries(expectedCatalanGpsKeys)) {
@@ -685,10 +685,11 @@ async function run() {
     await env.sandbox.ArriboI18n.ready;
     assert.equal(env.sandbox.ArriboI18n.lang, tc.expected, `Detection failed for case: ${tc.name}`);
     assert.equal(env.documentObj.documentElement.lang, tc.expected, `<html lang> mismatch for case: ${tc.name}`);
-    // Startup loads ONLY the declared namespaces (common + main) for the detected locale
-    assert.equal(env.loadedScripts.length, 2, `Expected 2 namespace scripts on startup for ${tc.name}, got ${env.loadedScripts.length}`);
+    // Startup loads ONLY the declared namespaces (common + main + main-line) for the detected locale
+    assert.equal(env.loadedScripts.length, 3, `Expected 3 namespace scripts on startup for ${tc.name}, got ${env.loadedScripts.length}`);
     assert.ok(env.loadedScripts[0].includes(`/js/i18n/common/${tc.expected}.js?v=`), `Expected i18n/common/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[0]}`);
     assert.ok(env.loadedScripts[1].includes(`/js/i18n/main/${tc.expected}.js?v=`), `Expected i18n/main/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[1]}`);
+    assert.ok(env.loadedScripts[2].includes(`/js/i18n/main-line/${tc.expected}.js?v=`), `Expected i18n/main-line/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[2]}`);
     if (tc.expected === 'es') assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     if (tc.expected === 'en') assert.equal(sampleEl.textContent, STRINGS.en['modal.stopBadge']);
     if (tc.expected === 'ca') assert.equal(sampleEl.textContent, 'Detalls de parada');
@@ -706,13 +707,13 @@ async function run() {
     });
     env.documentObj.addEventListener('arribo:lang', ev => langEvents.push(ev.detail.lang));
     await env.sandbox.ArriboI18n.ready;
-    assert.deepEqual(env.loadedScripts, ['/js/i18n/common/ca.js?v=9.4.230', '/js/i18n/main/ca.js?v=9.4.230'], 'Initial boot only fetches declared ca namespaces');
+    assert.deepEqual(env.loadedScripts, ['/js/i18n/common/ca.js?v=9.4.230', '/js/i18n/main/ca.js?v=9.4.230', '/js/i18n/main-line/ca.js?v=9.4.230'], 'Initial boot only fetches declared ca namespaces');
 
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(env.sandbox.ArriboI18n.lang, 'es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
-    assert.equal(env.loadedScripts.length, 4, 'Switching to es loads declared es namespaces once');
-    assert.deepEqual(env.loadedScripts.slice(2), ['/js/i18n/common/es.js?v=9.4.230', '/js/i18n/main/es.js?v=9.4.230']);
+    assert.equal(env.loadedScripts.length, 6, 'Switching to es loads declared es namespaces once');
+    assert.deepEqual(env.loadedScripts.slice(3), ['/js/i18n/common/es.js?v=9.4.230', '/js/i18n/main/es.js?v=9.4.230', '/js/i18n/main-line/es.js?v=9.4.230']);
     assert.equal(langEvents[langEvents.length - 1], 'es', 'arribo:lang dispatched for es');
 
     // Switching back to ca and again to es must reuse cached dictionaries with zero new fetches
@@ -720,7 +721,7 @@ async function run() {
     assert.equal(sampleEl.textContent, 'Detalls de parada');
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
-    assert.equal(env.loadedScripts.length, 4, 'Cached locales must not be fetched again');
+    assert.equal(env.loadedScripts.length, 6, 'Cached locales must not be fetched again');
   }
 
   // 7c. Boot-race regression: snapshot Catalan attributes before main app modules runs & refresh #btn-theme-toggle
@@ -898,9 +899,10 @@ async function run() {
     assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.ca['dep.onTime'], 'Preloaded ca serves as readable fallback while es loads');
     await esEnv.sandbox.ArriboI18n.ready;
     assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.es['dep.onTime']);
-    assert.equal(esEnv.loadedScripts.length, 2, 'es visitor fetches only declared es namespaces on demand');
+    assert.equal(esEnv.loadedScripts.length, 3, 'es visitor fetches only declared es namespaces on demand');
     assert.ok(esEnv.loadedScripts[0].includes('/js/i18n/common/es.js?v='));
     assert.ok(esEnv.loadedScripts[1].includes('/js/i18n/main/es.js?v='));
+    assert.ok(esEnv.loadedScripts[2].includes('/js/i18n/main-line/es.js?v='));
   }
 
   // 8. Runtime tests for TransitUtils.freshness() and showSeasonPill() (including seasonSource localization)
@@ -1117,7 +1119,7 @@ async function run() {
     vm.createContext(sandbox);
     fl.loadSharedUtils(sandbox);
     for (const code of ['ca', 'es', 'en']) {
-      for (const localeFile of fl.I18N_LOCALE_FILES(code, ['common', 'dades'])) {
+      for (const localeFile of fl.I18N_LOCALE_FILES(code, ['common', 'dades', 'dades-incidents', 'dades-signal'])) {
         vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
       }
     }
@@ -1328,7 +1330,7 @@ async function run() {
       `/css/index.css?v=${swVer}`,
       ...[
         ...fl.SHARED_UTILS_FILES,
-        ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
+        ...fl.I18N_LOCALE_FILES('ca', ['common', 'main', 'main-line']),
         fl.I18N_ENGINE_FILE,
         fl.STORAGE_FILE,
         fl.REQUESTS_FILE,
@@ -1367,12 +1369,16 @@ async function run() {
       `/css/plan.css?v=${swVer}`,
       `/css/dades.css?v=${swVer}`,
       `/js/i18n/dades/ca.js?v=${swVer}`,
+      `/js/i18n/dades-incidents/ca.js?v=${swVer}`,
+      `/js/i18n/dades-signal/ca.js?v=${swVer}`,
       `/js/i18n/plan/ca.js?v=${swVer}`,
       `/js/i18n/static/ca.js?v=${swVer}`,
       `/js/i18n/common/es.js?v=${swVer}`,
       `/js/i18n/main/es.js?v=${swVer}`,
+      `/js/i18n/main-line/es.js?v=${swVer}`,
       `/js/i18n/common/en.js?v=${swVer}`,
-      `/js/i18n/main/en.js?v=${swVer}`
+      `/js/i18n/main/en.js?v=${swVer}`,
+      `/js/i18n/main-line/en.js?v=${swVer}`
     ];
     for (const forbidden of forbiddenAssets) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);

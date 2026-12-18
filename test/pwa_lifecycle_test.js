@@ -30,7 +30,7 @@ const EXPECTED_HOME_SHELL = [
   `/css/index.css?v=${swVer}`,
   ...[
     ...fl.SHARED_UTILS_FILES,
-    ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
+    ...fl.I18N_LOCALE_FILES('ca', ['common', 'main', 'main-line']),
     fl.I18N_ENGINE_FILE,
     fl.STORAGE_FILE,
     fl.REQUESTS_FILE,
@@ -65,12 +65,16 @@ const FORBIDDEN_PRECACHE = [
   `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/js/i18n/dades/ca.js?v=${swVer}`,
+  `/js/i18n/dades-incidents/ca.js?v=${swVer}`,
+  `/js/i18n/dades-signal/ca.js?v=${swVer}`,
   `/js/i18n/plan/ca.js?v=${swVer}`,
   `/js/i18n/static/ca.js?v=${swVer}`,
   `/js/i18n/common/es.js?v=${swVer}`,
   `/js/i18n/main/es.js?v=${swVer}`,
+  `/js/i18n/main-line/es.js?v=${swVer}`,
   `/js/i18n/common/en.js?v=${swVer}`,
-  `/js/i18n/main/en.js?v=${swVer}`
+  `/js/i18n/main/en.js?v=${swVer}`,
+  `/js/i18n/main-line/en.js?v=${swVer}`
 ];
 
 function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
@@ -417,19 +421,22 @@ async function run() {
     }
     assert.equal(sw.fetchedUrls.length, fetchesBefore, 'invalid WARM_LOCALE payloads must not trigger fetches');
 
-    // Already-cached ca common+main must not re-fetch
-    await sw.message({ type: 'WARM_LOCALE', lang: 'ca', namespaces: ['common', 'main'] });
+    // Already-cached ca common+main+main-line must not re-fetch
+    await sw.message({ type: 'WARM_LOCALE', lang: 'ca', namespaces: ['common', 'main', 'main-line'] });
     assert.equal(sw.fetchedUrls.length, fetchesBefore, 'already-cached ca locale must not re-fetch');
 
-    // Valid es and en locales warm only requested namespaces and serve offline
-    await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: ['common', 'plan'] });
-    await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: ['common', 'static'] });
+    // Valid es and en locales warm only requested namespaces (including new sub-namespaces) and serve offline
+    await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: ['common', 'plan', 'dades-incidents'] });
+    await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: ['common', 'static', 'main-line', 'dades-signal'] });
     sw.setOnline(false);
     for (const url of [
       `/js/i18n/common/es.js?v=${swVer}`,
       `/js/i18n/plan/es.js?v=${swVer}`,
+      `/js/i18n/dades-incidents/es.js?v=${swVer}`,
       `/js/i18n/common/en.js?v=${swVer}`,
-      `/js/i18n/static/en.js?v=${swVer}`
+      `/js/i18n/static/en.js?v=${swVer}`,
+      `/js/i18n/main-line/en.js?v=${swVer}`,
+      `/js/i18n/dades-signal/en.js?v=${swVer}`
     ]) {
       const res = await sw.swFetch(url);
       assert.equal(res.status, 200, `Warmed namespace ${url} must return 200 offline`);
@@ -492,7 +499,7 @@ async function run() {
 
     const postedCa = [];
     const envCa = createPwaClientHarness({
-      i18n: { lang: 'ca', namespaces: ['common', 'main'], t: k => k },
+      i18n: { lang: 'ca', namespaces: ['common', 'main', 'main-line'], t: k => k },
       active: { postMessage(msg) { postedCa.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } }
     });
     envCa.windowObj.TransitPwa.init();

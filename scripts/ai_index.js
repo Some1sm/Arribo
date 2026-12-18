@@ -107,7 +107,7 @@ function extractGoRoutes(lines, relPath) {
 
 function extractJsSymbols(lines, relPath) {
   const symbols = [];
-  const isLocaleDict = /^public\/js\/i18n\/(ca|es|en)\.js$/.test(relPath);
+  const isLocaleDict = /^public\/js\/i18n\/[a-z0-9-]+\/(ca|es|en)\.js$/.test(relPath);
   if (isLocaleDict) {
     let keyCount = 0;
     for (let i = 0; i < lines.length; i++) {

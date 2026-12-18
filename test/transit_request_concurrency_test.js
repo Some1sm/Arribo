@@ -1016,7 +1016,7 @@ async function testFlow7HubConnections() {
   assert.equal(countSpan.hidden, false, 'hub toggle shows count span again when collapsed');
 
   // Verify i18n key parity for modal.hubToggleExpand and modal.hubToggleCollapse across ca, es, en
-  for (const localeFile of ['ca', 'es', 'en'].map(l => fl.I18N_NAMESPACE_FILE('main', l))) {
+  for (const localeFile of ['ca', 'es', 'en'].map(l => fl.I18N_NAMESPACE_FILE('main-line', l))) {
     const src = fl.read(localeFile);
     assert.match(src, /'modal\.hubToggleExpand'\s*:\s*['"][^'"]*\{count\}[^'"]*['"]/, `${localeFile} defines modal.hubToggleExpand with {count}`);
     assert.match(src, /'modal\.hubToggleCollapse'\s*:\s*['"][^'"]+['"]/, `${localeFile} defines non-empty modal.hubToggleCollapse`);

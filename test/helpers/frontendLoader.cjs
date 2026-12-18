@@ -92,7 +92,7 @@ const STORAGE_FILE = 'public/js/shared/storage.js';
 const REQUESTS_FILE = 'public/js/shared/requests.js';
 const PWA_FILE = 'public/js/shared/pwa.js';
 const I18N_ENGINE_FILE = 'public/js/i18n/i18n.js';
-const I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
+const I18N_NAMESPACES = ['common', 'main', 'main-line', 'dades', 'dades-incidents', 'dades-signal', 'plan', 'static'];
 const I18N_NAMESPACE_FILE = (ns, lang) => `public/js/i18n/${ns}/${lang}.js`;
 const I18N_LOCALE_FILES = (lang, namespaces = I18N_NAMESPACES) => namespaces.map((ns) => I18N_NAMESPACE_FILE(ns, lang));
 const STOP_FEATURES_FILE = 'public/js/features/stops/stopFeatures.js';

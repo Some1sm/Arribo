@@ -142,7 +142,7 @@ function createI18nHarness(opts = {}) {
   fl.runFilesInContext([fl.I18N_ENGINE_FILE], sandbox);
 
   function finishScript(script, { ok = true, register = true } = {}) {
-    const match = script.src.match(/\/js\/i18n\/(?:common|main|dades|plan|static)\/(ca|es|en)\.js/);
+    const match = script.src.match(/\/js\/i18n\/(?:common|main|main-line|dades|dades-incidents|dades-signal|plan|static)\/(ca|es|en)\.js/);
     const code = match ? match[1] : null;
     if (ok) {
       if (register && code && dicts[code]) {

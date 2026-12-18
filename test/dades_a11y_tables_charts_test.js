@@ -258,7 +258,7 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
 {
   // Verify dades.ecColAction exists in all 3 locale dictionaries
   for (const lang of ['ca', 'es', 'en']) {
-    const file = fl.I18N_NAMESPACE_FILE('dades', lang);
+    const file = fl.I18N_NAMESPACE_FILE('dades-incidents', lang);
     const src = read(file);
     assert.match(src, /'dades\.ecColAction':\s*['"][^'"]+['"]/, `${file} defines non-empty dades.ecColAction`);
   }

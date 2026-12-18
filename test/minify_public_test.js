@@ -33,8 +33,14 @@ const PRESERVED_LOCALES = [
   'js/i18n/common/es.js',
   'js/i18n/dades/en.js',
   'js/i18n/dades/es.js',
+  'js/i18n/dades-incidents/en.js',
+  'js/i18n/dades-incidents/es.js',
+  'js/i18n/dades-signal/en.js',
+  'js/i18n/dades-signal/es.js',
   'js/i18n/main/en.js',
   'js/i18n/main/es.js',
+  'js/i18n/main-line/en.js',
+  'js/i18n/main-line/es.js',
   'js/i18n/plan/en.js',
   'js/i18n/plan/es.js',
   'js/i18n/static/en.js',
@@ -228,7 +234,7 @@ async function run() {
     }
 
     // 2. Verify preserved locale files and removal of superseded individual JS files
-    const remainingJs = listJsFiles(copy);
+    const remainingJs = listJsFiles(copy).sort();
     const expectedJs = [
       ...PAGES.map((page) => `js/bundles/${page}.bundle.js`),
       ...PRESERVED_LOCALES
@@ -311,8 +317,10 @@ async function run() {
       await sw.message({ type: 'WARM_LOCALE', lang: 'en' });
       sw.setOnline(false);
       for (const lang of ['es', 'en']) {
-        const res = await sw.swFetch(`/js/i18n/common/${lang}.js?v=${swVer}`);
-        assert.equal(res.status, 200, `WARM_LOCALE ${lang} must serve 200 offline`);
+        for (const ns of ['common', 'main', 'main-line']) {
+          const res = await sw.swFetch(`/js/i18n/${ns}/${lang}.js?v=${swVer}`);
+          assert.equal(res.status, 200, `WARM_LOCALE ${ns}/${lang} must serve 200 offline`);
+        }
       }
       const bundleRes = await sw.swFetch(`/js/bundles/index.bundle.js?v=${swVer}`);
       assert.equal(bundleRes.status, 200, 'index.bundle.js must serve 200 offline');

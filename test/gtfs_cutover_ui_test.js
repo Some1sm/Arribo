@@ -45,7 +45,7 @@ function loadLocaleDict(lang) {
       }
     }
   };
-  for (const localeFile of fl.I18N_LOCALE_FILES(lang, ['common', 'main'])) {
+  for (const localeFile of fl.I18N_LOCALE_FILES(lang, ['common', 'main', 'main-line'])) {
     vm.runInNewContext(fl.read(localeFile), sandbox, { filename: localeFile });
   }
   assert.ok(Object.keys(captured).length > 0, `Failed to load i18n namespaces for ${lang}`);

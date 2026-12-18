@@ -496,7 +496,7 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    fl.runFilesInContext([...fl.I18N_LOCALE_FILES(locale, ['common', 'main']), fl.I18N_ENGINE_FILE], sandbox);
+    fl.runFilesInContext([...fl.I18N_LOCALE_FILES(locale, ['common', 'main', 'main-line']), fl.I18N_ENGINE_FILE], sandbox);
 
     assert.equal(sandbox.ArriboI18n.lang, locale, `ArriboI18n initialized to ${locale}`);
     assert.equal(sandbox.ArriboI18n.t('app.lineNotFoundTitle'), expected[locale].title, `${locale} title matches`);
