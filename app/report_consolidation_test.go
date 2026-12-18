@@ -1221,7 +1221,8 @@ func TestReportConsolidationGoldenEquivalence(t *testing.T) {
 	loadTestSchedules(t)
 
 	t.Run("journalismReport_visits_and_comparison", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		seedRichFixtureDB(t, h, 3, true)
 		catalog := []any{
 			O("id", "1", "code", "L1", "name", "Línia 1", "color", "#e53935", "agency", "Mataró Bus"),
@@ -1244,7 +1245,8 @@ func TestReportConsolidationGoldenEquivalence(t *testing.T) {
 	})
 
 	t.Run("journalismReport_delay_logs_fallback", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		seedRichFixtureDB(t, h, 2, false)
 		want, err := legacyJournalismReport(h, 48.0, nil)
 		if err != nil {
@@ -1260,13 +1262,15 @@ func TestReportConsolidationGoldenEquivalence(t *testing.T) {
 	})
 
 	t.Run("monthlyReport_visits_and_fallback", func(t *testing.T) {
+		t.Parallel()
 		for _, includeVisits := range []bool{true, false} {
 			name := "visits"
 			if !includeVisits {
 				name = "delay_logs_fallback"
 			}
 			t.Run(name, func(t *testing.T) {
-				h := newTestHistoryDB(t)
+				t.Parallel()
+				h := newIsolatedTestHistoryDB(t)
 				monthStr, _ := seedRichFixtureDB(t, h, 4, includeVisits)
 				want, err := legacyMonthlyReport(h, monthStr)
 				if err != nil {
@@ -1286,7 +1290,8 @@ func TestReportConsolidationGoldenEquivalence(t *testing.T) {
 	})
 
 	t.Run("getNetworkReport", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		seedRichFixtureDB(t, h, 3, true)
 		sched := map[string][]int{"renfe_rodalies": {6, 7, 8, 9}, "fgc": {6, 7, 8}}
 		for _, hours := range []float64{24, 168} {
@@ -1307,7 +1312,8 @@ func TestReportConsolidationGoldenEquivalence(t *testing.T) {
 	})
 
 	t.Run("findPhantomStretches", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		_, sc := seedRichFixtureDB(t, h, 2, true)
 		want, err := legacyFindPhantomStretches(h, sc)
 		if err != nil {

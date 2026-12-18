@@ -14,7 +14,63 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: docker
+    timeout-minutes: 5
+    container:
+      # Reuse the pinned Node image from the node job / Dockerfile so it stays cached locally.
+      image: node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+    steps:
+      - name: Fetch Repository
+        uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
+
+      - name: Detect changed paths
+        id: filter
+        shell: sh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -e
+          run_go=true
+          changed=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch: running Go checks"
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              BASE="$PR_BASE_SHA"
+              HEAD="$PR_HEAD_SHA"
+            else
+              BASE="$BEFORE_SHA"
+              HEAD="$AFTER_SHA"
+            fi
+            if [ -n "$BASE" ] && [ -n "$HEAD" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
+              git cat-file -e "${BASE}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE" 2>/dev/null || true
+              if git cat-file -e "${BASE}^{commit}" 2>/dev/null && git cat-file -e "${HEAD}^{commit}" 2>/dev/null; then
+                changed=$(git diff --name-only "$BASE" "$HEAD")
+              fi
+            fi
+            if [ -n "$changed" ]; then
+              echo "Changed files:"
+              echo "$changed"
+              if ! echo "$changed" | grep -qE '^(app/|src/data/|data/|\.forgejo/workflows/deploy\.yaml$)'; then
+                run_go=false
+              fi
+            else
+              echo "Could not determine changed files (failing open): running Go checks"
+            fi
+          fi
+          echo "go=$run_go"
+          echo "go=$run_go" >> "$GITHUB_OUTPUT"
+
   go:
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true'
     runs-on: docker
     timeout-minutes: 10
     container:
@@ -42,10 +98,12 @@ jobs:
             echo "gofmt would change:"; echo "$unformatted"; exit 1
           fi
           go vet ./...
-          go test -v -count=1
+          go test -count=1
           go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
 
   go-race:
+    needs: [changes]
+    if: needs.changes.outputs.go == 'true'
     runs-on: docker
     timeout-minutes: 15
     container:
@@ -68,7 +126,7 @@ jobs:
             mkdir -p "$GOMODCACHE" "$GOCACHE"
           fi
           cd app
-          go test -race -v -count=1
+          go test -race -count=1
 
   node:
     runs-on: docker
@@ -98,8 +156,15 @@ jobs:
           node scripts/docs_check.js
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [go, go-race, node]
+    needs: [changes, go, go-race, node]
+    if: |
+      always() &&
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      needs.changes.result == 'success' &&
+      (needs.go.result == 'success' || needs.go.result == 'skipped') &&
+      (needs.go-race.result == 'success' || needs.go-race.result == 'skipped') &&
+      needs.node.result == 'success'
     runs-on: docker
     timeout-minutes: 15
     container:

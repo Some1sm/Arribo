@@ -101,12 +101,14 @@ func uniqueDirectionStops(t *testing.T, lineCode, dir string) []string {
 }
 
 func TestInspectIncidentVerdicts(t *testing.T) {
+	loadTestSchedules(t)
 	// Fixed weekday noon in Europe/Madrid (inside revenue service hours, post-2026-09-19).
 	base := float64(time.Date(2026, 11, 10, 12, 0, 0, 0, madrid).UnixMilli())
 	const minMs = 60_000.0
 
 	t.Run("deadhead_return", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		dir0 := directionStopNames("L1", "0")
 		dir1 := directionStopNames("L1", "1")
 		if len(dir0) < 12 || len(dir1) < 2 {
@@ -145,7 +147,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("backward_leg", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		stops := uniqueDirectionStops(t, "L1", "0")
 		// Peak at index 10 (+22), then 3 visits stepping back to 5, 4, 3 at same delay (+22).
 		insertInspectDelayLog(t, h, inspectDelayRow{vehicleID: "2679", lineCode: "L1", direction: "0", stopName: stops[10], delayMins: 22, ts: base, isRealtime: 1})
@@ -170,7 +173,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("trip_relink", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		stops := uniqueDirectionStops(t, "L1", "0")
 		// Mid-route stop at +20 followed by next stop at +1 within 3 min -> trip_relink.
 		insertInspectDelayLog(t, h, inspectDelayRow{vehicleID: "2671", lineCode: "L1", direction: "0", stopName: stops[3], delayMins: 20, ts: base, isRealtime: 1})
@@ -194,7 +198,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("telemetry_anomaly", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		// 02:30 Madrid time is outside revenue service -> is_telemetry_anomaly = 1.
 		nightTs := float64(time.Date(2026, 11, 10, 2, 30, 0, 0, madrid).UnixMilli())
 		insertInspectDelayLog(t, h, inspectDelayRow{vehicleID: "2672", lineCode: "L1", direction: "0", stopName: "Cotxeres", delayMins: 15, ts: nightTs, isRealtime: 1})
@@ -210,7 +215,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("corroborated_observed_times", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		insertInspectDelayLog(t, h, inspectDelayRow{
 			vehicleID: "2673", lineCode: "L1", direction: "0", stopName: "Pl. Tereses",
 			delayMins: 9, ts: base, scheduledTime: "11:51", actualTime: "12:00", timesSource: "siri", isRealtime: 1,
@@ -232,7 +238,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("corroborated_snapshot_trail", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		insertInspectDelayLog(t, h, inspectDelayRow{
 			vehicleID: "2674", lineCode: "L1", direction: "0", stopName: "Pl. Tereses",
 			delayMins: 8, ts: base, isRealtime: 1,
@@ -252,6 +259,7 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("derived_only_three_sub_branches", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name      string
 			sources   []string
@@ -279,7 +287,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				h := openInspectTestDB(t)
+				t.Parallel()
+				h := newIsolatedTestHistoryDB(t)
 				for i, src := range tc.sources {
 					insertInspectDelayLog(t, h, inspectDelayRow{
 						vehicleID: "2680", lineCode: "L1", direction: "0", stopName: "Pl. Tereses",
@@ -303,7 +312,8 @@ func TestInspectIncidentVerdicts(t *testing.T) {
 	})
 
 	t.Run("poll_inflated_and_vehicle_id_notes", func(t *testing.T) {
-		h := openInspectTestDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		// 3 polls 20s apart without vehicle ID, post-2026-09-19 -> poll_inflated + omitted note.
 		for i := 0; i < 3; i++ {
 			insertInspectDelayLog(t, h, inspectDelayRow{

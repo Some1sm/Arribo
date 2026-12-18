@@ -142,6 +142,7 @@ func countTableRows(tb testing.TB, h *HistoryDB, table string) int {
 }
 
 func TestPruneOldRecordsAllSixTablesAndPassiveCheckpoint(t *testing.T) {
+	t.Parallel()
 	h := openMaintTestDB(t, "maint_all_six.db")
 
 	// Seed more than one batch (1250 > pruneBatchSize=1000) of expired rows plus

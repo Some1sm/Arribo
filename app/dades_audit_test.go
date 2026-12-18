@@ -27,6 +27,22 @@ func newTestHistoryDB(t *testing.T) *HistoryDB {
 	return h
 }
 
+// newIsolatedTestHistoryDB creates a per-test HistoryDB without mutating
+// process env vars (so callers can safely use t.Parallel()).
+func newIsolatedTestHistoryDB(t *testing.T) *HistoryDB {
+	t.Helper()
+	h := &HistoryDB{
+		dbPath:                 filepath.Join(t.TempDir(), "test.db"),
+		snapshotRetentionHours: 6,
+		delayRetentionDays:     30,
+	}
+	if !h.init() {
+		t.Fatal("HistoryDB init failed")
+	}
+	t.Cleanup(func() { h.close() })
+	return h
+}
+
 func newTestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
 	t.Helper()
 	t.Setenv("REPORTS_DIR", filepath.Join(t.TempDir(), "reports"))

@@ -55,7 +55,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 	}
 
 	t.Run("journalismReport_stop_visits", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		seedRichFixtureDB(t, h, 3, true)
 
 		var allQueries, scanQueries []string
@@ -88,7 +89,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 	})
 
 	t.Run("journalismReport_delay_logs_fallback", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		seedRichFixtureDB(t, h, 2, false)
 
 		var allQueries, scanQueries []string
@@ -117,7 +119,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 	})
 
 	t.Run("monthlyReport_stop_visits", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		monthStr, _ := seedRichFixtureDB(t, h, 4, true)
 		mr := getMadridMonthRange(monthStr)
 
@@ -150,7 +153,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 	})
 
 	t.Run("monthlyReport_delay_logs_fallback", func(t *testing.T) {
-		h := newTestHistoryDB(t)
+		t.Parallel()
+		h := newIsolatedTestHistoryDB(t)
 		monthStr, _ := seedRichFixtureDB(t, h, 4, false)
 		mr := getMadridMonthRange(monthStr)
 
