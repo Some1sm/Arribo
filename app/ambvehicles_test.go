@@ -576,7 +576,7 @@ func TestMovAmbGpsStopDepsEstimatesETAFromLiveBus(t *testing.T) {
 		t.Fatalf("expected 1 estimated departure for downstream stop 7218, got deps=%d claimed=%d", len(deps), len(claimed))
 	}
 	d := deps[0].(*Obj)
-	if !truthy(d.Get("isRealTime")) || !truthy(d.Get("isEstimated")) || jsString(d.Get("etaSource")) != "amb_gps" {
+	if truthy(d.Get("isRealTime")) || !truthy(d.Get("isEstimated")) || truthy(d.Get("isTheoretical")) || jsString(d.Get("etaSource")) != "amb_gps" {
 		t.Fatalf("unexpected AMB GPS departure flags: %s", toJSON(d))
 	}
 	if d.Num("minutesAway") < 8 || d.Num("minutesAway") > 12 {

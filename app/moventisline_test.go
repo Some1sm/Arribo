@@ -972,7 +972,7 @@ func TestMovAnnotateTurnaroundDelay(t *testing.T) {
 	}
 	// Incoming bus reaches terminus at 14:15; + 2m dwell + 3m travel to stop 89002 = earliestAtStop 14:20.
 	etaAt := time.Date(2026, 12, 16, 14, 15, 0, 0, madrid)
-	turnaround := O("etaUnixMs", float64(etaAt.UnixMilli()))
+	turnaround := O("etaUnixMs", float64(etaAt.UnixMilli()), "isRealTime", true)
 
 	// 1. Invalid inputs are safe no-ops.
 	dep := movTheoDep("Barcelona", "0", time.Date(2026, 12, 16, 14, 10, 0, 0, madrid), now)
@@ -1033,6 +1033,25 @@ func TestMovAnnotateTurnaroundDelay(t *testing.T) {
 			}
 			if second.Get("turnaroundDelayMins") != Undefined {
 				t.Fatalf("expected second theoretical dep to stay untouched, got %s", toJSON(second))
+			}
+		})
+	}
+
+	// 4. turnaroundSource reflects whether the opposite-direction turnaround hint is real-time GPS or estimated.
+	for _, tc := range []struct {
+		name       string
+		turnaround *Obj
+		wantSource string
+	}{
+		{"realtime_gps", O("etaUnixMs", float64(etaAt.UnixMilli()), "isRealTime", true), "opposite_direction_gps"},
+		{"estimated_false", O("etaUnixMs", float64(etaAt.UnixMilli()), "isRealTime", false), "opposite_direction_estimated"},
+		{"estimated_absent", O("etaUnixMs", float64(etaAt.UnixMilli())), "opposite_direction_estimated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dep := movTheoDep("Barcelona", "0", time.Date(2026, 12, 16, 14, 10, 0, 0, madrid), now)
+			movAnnotateTurnaroundDelay(lineID, 89002, routes, "0", []any{dep}, tc.turnaround, now)
+			if dep.Num("turnaroundDelayMins") != 10 || jsString(dep.Get("turnaroundSource")) != tc.wantSource {
+				t.Fatalf("expected turnaroundDelayMins=10 %s, got %s", tc.wantSource, toJSON(dep))
 			}
 		})
 	}
@@ -1449,7 +1468,7 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 			t.Fatalf("expected 1 AMB GPS departure, got deps=%d claimed=%d (%s)", len(deps), len(claimed), toJSON(deps))
 		}
 		d0 := deps[0].(*Obj)
-		if jsString(d0.Get("vehicleId")) != "V_VALID" || jsString(d0.Get("etaSource")) != "amb_gps" || !truthy(d0.Get("isRealTime")) {
+		if jsString(d0.Get("vehicleId")) != "V_VALID" || jsString(d0.Get("etaSource")) != "amb_gps" || truthy(d0.Get("isRealTime")) || !truthy(d0.Get("isEstimated")) || truthy(d0.Get("isTheoretical")) {
 			t.Fatalf("unexpected AMB GPS dep: %s", toJSON(d0))
 		}
 		// Calling again with claimed suppresses duplicate.
@@ -1981,11 +2000,11 @@ func TestMovStopDeparturesFallbacksAndAmbGpsEdgeCases(t *testing.T) {
 		})
 		ambVehLive.Store(ap)
 
-		// 1. At Mid B (7101) in dir "0": AMB GPS fallback injects a live amb_gps departure.
+		// 1. At Mid B (7101) in dir "0": AMB GPS fallback injects an estimated amb_gps departure.
 		resGps := movStopDepartures(context.Background(), rtLineStop{ID: "7101", Name: "Mid B"}, "C-10", "0", now)
 		gpsDeps := resGps.Arr("departures")
-		if len(gpsDeps) != 1 || jsString(gpsDeps[0].(*Obj).Get("etaSource")) != "amb_gps" || resGps.Get("note") != nil {
-			t.Fatalf("expected 1 amb_gps departure with cleared note, got %s", toJSON(resGps))
+		if len(gpsDeps) != 1 || jsString(gpsDeps[0].(*Obj).Get("etaSource")) != "amb_gps" || truthy(gpsDeps[0].(*Obj).Get("isRealTime")) || !truthy(gpsDeps[0].(*Obj).Get("isEstimated")) || truthy(gpsDeps[0].(*Obj).Get("isTheoretical")) || resGps.Get("note") != nil {
+			t.Fatalf("expected 1 estimated amb_gps departure with cleared note, got %s", toJSON(resGps))
 		}
 
 		// 2. At Terminus C (7102) in dir "1": no dir-1 bus, incoming dir-0 bus annotates 10:05 with turnaroundDelayMins.

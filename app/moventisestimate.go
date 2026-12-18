@@ -410,6 +410,7 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	lines := []any{}
 	vehicles := []any{}
 	vehicleCount := 0
+	liveGpsCount := 0
 	var countsByLine map[string]int
 	if !includeVehicles {
 		countsByLine = map[string]int{}
@@ -427,6 +428,7 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 		} else {
 			summary := movVehiclesWithAMBSummary(snap.Static, snap.Lines, snap.Preds, now, box, countsByLine)
 			vehicleCount = summary.Total
+			liveGpsCount = summary.LiveGps
 		}
 	}
 	if includeVehicles {
@@ -472,10 +474,14 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 		}
 		delaysObj = cachedMovDelayReport(p.delays, hours, now, st)
 	}
+	positionsEstimated := liveGpsCount == 0
+	if includeVehicles {
+		positionsEstimated = !anyMeasured(vehicles)
+	}
 	payload := O("success", true, "enabled", true, "agencyId", movAgencyID, "mode", "bus",
 		"attribution", movAttributionText(),
 		"bbox", boxJSON(box),
-		"positionsEstimated", true, "lines", lines, "vehicles", vehicles, "status", status, "delays", delaysObj)
+		"positionsEstimated", positionsEstimated, "lines", lines, "vehicles", vehicles, "status", status, "delays", delaysObj)
 	if !includeVehicles {
 		countsObj := O()
 		emitted := map[string]bool{}
