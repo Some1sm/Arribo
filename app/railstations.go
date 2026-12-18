@@ -76,7 +76,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 		stopsByOp:  map[string][]*indexedCatalogStop{},
 		spatialMap: map[[2]int][]*indexedCatalogStop{},
 	}
-	dedicatedBus := newDedicatedBusIndex()
+	dedup := getBusDedupSnapshotFor(ops, loaded)
 	lineIdx := 0
 	for i, info := range ops {
 		op := loaded[i]
@@ -94,11 +94,8 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && dedup.isSuppressed(info.ID, r.Code) {
 				continue
-			}
-			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 			fCode := foldStationName(disp)
 			snap.lines = append(snap.lines, indexedCatalogLine{

@@ -858,7 +858,7 @@ type gencatScheduleEntry struct {
 	prof          *rtLineProfile
 	distinctStops [][2]float64
 	bounds        GeoBounds
-	dedicatedOp   string
+	dedicatedOps  []string
 }
 
 type gencatScheduleIndex struct {
@@ -909,13 +909,13 @@ func buildGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
 		if len(distinct) > 0 {
 			bounds = geoBoundsForPoints(distinct, gencatStopBoundsPadDeg)
 		}
-		dedicatedOp := gencatSubAgencyToDedicatedOperator(r.SubAgency)
+		dedicatedOps := gencatSubAgencyToDedicatedOperator(r.SubAgency)
 		entry := &gencatScheduleEntry{
 			route:         r,
 			prof:          p,
 			distinctStops: distinct,
 			bounds:        bounds,
-			dedicatedOp:   dedicatedOp,
+			dedicatedOps:  dedicatedOps,
 		}
 		disp := r.displayCode()
 		for _, cand := range gencatNormCodeCandidates(disp) {
@@ -934,8 +934,10 @@ func buildGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
 				addCode(ambNormLine(trimmed), entry)
 			}
 		}
-		if dedicatedOp != "" {
-			idx.byAgency[dedicatedOp] = append(idx.byAgency[dedicatedOp], entry)
+		for _, dedicatedOp := range dedicatedOps {
+			if dedicatedOp != "" {
+				idx.byAgency[dedicatedOp] = append(idx.byAgency[dedicatedOp], entry)
+			}
 		}
 	}
 	return idx
@@ -1106,7 +1108,7 @@ func findGencatBusScheduleMatch(agencyID, code string, srcProf *rtLineProfile) (
 			if m.matchedCount < minRequired {
 				continue
 			}
-			agencyMatch := agencyID != "" && cand.dedicatedOp == agencyID
+			agencyMatch := agencyID != "" && containsString(cand.dedicatedOps, agencyID)
 			if best == nil || betterGencatScheduleCandidate(agencyMatch, m, cand.route.Code, bestAgencyMatch, bestMetrics, best.route.Code) {
 				best = cand
 				bestAgencyMatch = agencyMatch
