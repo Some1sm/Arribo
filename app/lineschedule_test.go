@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -3344,6 +3346,76 @@ func TestHLineScheduleCacheEviction(t *testing.T) {
 			t.Fatalf("after full reset: len=%d oldExists=%v, want len=1 oldExists=false", gotLen, oldExists)
 		}
 	})
+}
+
+func TestHLineScheduleOmittedStopIDCacheAndLogs(t *testing.T) {
+	lineScheduleCache.mu.Lock()
+	origEntries := lineScheduleCache.entries
+	lineScheduleCache.entries = map[string]lineScheduleCacheEntry{}
+	lineScheduleCache.mu.Unlock()
+	t.Cleanup(func() {
+		lineScheduleCache.mu.Lock()
+		lineScheduleCache.entries = origEntries
+		lineScheduleCache.mu.Unlock()
+	})
+
+	gcOnce.Do(func() {})
+	prevLoaded := gcLoaded
+	gcLoaded = &gcData{
+		Lines: []gcLine{
+			{
+				Code:     "mataro:1",
+				GtfsCode: "mataro:1",
+				Directions: []gcDir{
+					{Stops: []gcStop{{ID: "S1", Code: "1001", Name: "Stop 1"}}},
+				},
+			},
+		},
+	}
+	t.Cleanup(func() { gcLoaded = prevLoaded })
+
+	var logBuf bytes.Buffer
+	origLogOut := log.Default().Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origLogOut) })
+
+	s := newOfflineAPITestServer(t, nil)
+
+	// 1. Omitted stopId must cache under stopID="" and emit no crosswalk miss logs.
+	recOmitted := serveReq(s, http.MethodGet, "/api/line/mataro:1/schedule", nil)
+	if recOmitted.Code != http.StatusOK {
+		t.Fatalf("omitted stopId status = %d, want 200; body=%s", recOmitted.Code, recOmitted.Body.String())
+	}
+	if strings.Contains(logBuf.String(), "stopId=undefined") || strings.Contains(logBuf.String(), "NO MATCH") {
+		t.Fatalf("omitted stopId should not log crosswalk miss, got logs: %s", logBuf.String())
+	}
+
+	wantKey := "mataro:1\x00\x00" + time.Now().In(madrid).Format("2006-01-02")
+	lineScheduleCache.mu.Lock()
+	keysAfterOmitted := make([]string, 0, len(lineScheduleCache.entries))
+	for k := range lineScheduleCache.entries {
+		keysAfterOmitted = append(keysAfterOmitted, k)
+	}
+	_, hasEmptyKey := lineScheduleCache.entries[wantKey]
+	lineScheduleCache.mu.Unlock()
+	if !hasEmptyKey || len(keysAfterOmitted) != 1 {
+		t.Fatalf("cache keys after omitted stopId = %q, want single key %q", keysAfterOmitted, wantKey)
+	}
+
+	// 2. Explicit stopId="" must hit the exact same cache entry (no second key created).
+	recEmpty := serveReq(s, http.MethodGet, "/api/line/mataro:1/schedule?stopId=", nil)
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("empty stopId status = %d, want 200; body=%s", recEmpty.Code, recEmpty.Body.String())
+	}
+	lineScheduleCache.mu.Lock()
+	gotLen := len(lineScheduleCache.entries)
+	lineScheduleCache.mu.Unlock()
+	if gotLen != 1 {
+		t.Fatalf("cache len after stopId=\"\" = %d, want 1 (shared cache key with omitted stopId)", gotLen)
+	}
+	if strings.Contains(logBuf.String(), "stopId=undefined") {
+		t.Fatalf("unexpected stopId=undefined log: %s", logBuf.String())
+	}
 }
 
 func TestMovSarbusCatalogTADClassificationAndZeroStopOmission(t *testing.T) {

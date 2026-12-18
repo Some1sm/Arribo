@@ -979,3 +979,29 @@ func TestHPlanValidationLazyGraphAndRailOnlyFallbackOffline(t *testing.T) {
 		t.Fatalf("expected rail-only fallback to clear error field, got %v", body.Get("error"))
 	}
 }
+
+func TestQvStr(t *testing.T) {
+	cases := []struct {
+		name string
+		req  *xreq
+		key  string
+		want string
+	}{
+		{name: "nil_request", req: nil, key: "q", want: ""},
+		{name: "nil_query", req: &xreq{}, key: "q", want: ""},
+		{name: "omitted_key", req: &xreq{query: O("other", "1")}, key: "q", want: ""},
+		{name: "explicit_undefined", req: &xreq{query: O("q", Undefined)}, key: "q", want: ""},
+		{name: "explicit_nil", req: &xreq{query: O("q", nil)}, key: "q", want: ""},
+		{name: "empty_string", req: &xreq{query: O("q", "")}, key: "q", want: ""},
+		{name: "literal_undefined_string", req: &xreq{query: O("q", "undefined")}, key: "q", want: "undefined"},
+		{name: "present_string", req: &xreq{query: O("q", "Mataró")}, key: "q", want: "Mataró"},
+		{name: "numeric_value", req: &xreq{query: O("q", 42.0)}, key: "q", want: "42"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := qvStr(tc.req, tc.key); got != tc.want {
+				t.Errorf("qvStr(%q) = %q, want %q", tc.key, got, tc.want)
+			}
+		})
+	}
+}

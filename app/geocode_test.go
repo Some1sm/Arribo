@@ -335,25 +335,36 @@ func TestHGeocodeShortQueryAndUTF8Truncation(t *testing.T) {
 
 	s := newTestServer(t, nil)
 
-	// Short queries (<2 bytes) return empty results immediately without hitting Nominatim.
-	for _, q := range []string{"", "a", "%20"} {
-		res := runHandlerReq(t, s, http.MethodGet, "/api/geocode?q="+q, nil, s.hGeocode)
+	// Omitted q and short queries (<2 bytes) return empty results immediately without hitting Nominatim.
+	shortCases := []struct {
+		name      string
+		path      string
+		wantQuery string
+	}{
+		{name: "omitted_q", path: "/api/geocode", wantQuery: ""},
+		{name: "empty_q", path: "/api/geocode?q=", wantQuery: ""},
+		{name: "single_char", path: "/api/geocode?q=a", wantQuery: "a"},
+		{name: "whitespace_only", path: "/api/geocode?q=%20", wantQuery: ""},
+	}
+	for _, tc := range shortCases {
+		res := runHandlerReq(t, s, http.MethodGet, tc.path, nil, s.hGeocode)
 		if res.status != 200 {
-			t.Fatalf("short query %q: status = %d, want 200", q, res.status)
+			t.Fatalf("%s (%s): status = %d, want 200", tc.name, tc.path, res.status)
 		}
 		var payload struct {
-			Success bool  `json:"success"`
-			Results []any `json:"results"`
+			Success bool   `json:"success"`
+			Query   string `json:"query"`
+			Results []any  `json:"results"`
 		}
 		if err := json.Unmarshal(res.body, &payload); err != nil {
-			t.Fatalf("unmarshal short query %q: %v", q, err)
+			t.Fatalf("unmarshal %s: %v", tc.name, err)
 		}
-		if !payload.Success || len(payload.Results) != 0 {
-			t.Errorf("short query %q: unexpected payload %s", q, string(res.body))
+		if !payload.Success || payload.Query != tc.wantQuery || len(payload.Results) != 0 {
+			t.Errorf("%s: unexpected payload %s (want query=%q, results=[])", tc.name, string(res.body), tc.wantQuery)
 		}
 	}
 	if len(seenQueries) != 0 {
-		t.Fatalf("short queries should not call Nominatim, got %d calls", len(seenQueries))
+		t.Fatalf("omitted/short queries should not call Nominatim, got %d calls (%v)", len(seenQueries), seenQueries)
 	}
 
 	// >160-byte UTF-8 query with 2-byte rune 'ç' (0xC3 0xA7) straddling byte 160.
