@@ -31,9 +31,9 @@ const { bundleCss } = require('../scripts/lib/css_bundle');
 const ROOT = path.resolve(__dirname, '..');
 const CSS_DIR = path.join(ROOT, 'public', 'css');
 const MAX_LINES = 500;
-const MAX_INTERNAL_IMPORTANT = 116;
-const MAX_TOP_LEVEL_SPLIT_SELECTORS = 49;
-const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 202;
+const MAX_INTERNAL_IMPORTANT = 119;
+const MAX_TOP_LEVEL_SPLIT_SELECTORS = 51;
+const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 203;
 const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 

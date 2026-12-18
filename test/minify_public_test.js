@@ -233,13 +233,19 @@ async function run() {
         assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
       }
     }
-    for (const marker of ['class TransitMap', 'function snapStopToPolyline', 'TransitRequest=class']) {
+    for (const marker of ['class TransitMap', 'function snapStopToPolyline']) {
       assert.ok(bundleCodeByName['feature-map'].includes(marker), `feature-map.bundle.js must define ${marker}`);
       assert.ok(!bundleCodeByName.common.includes(marker), `common.bundle.js must not duplicate ${marker}`);
       for (const page of PAGES) {
         assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
       }
     }
+    assert.ok(bundleCodeByName['feature-map'].includes('TransitRequest=class'), 'feature-map.bundle.js must define TransitRequest=class');
+    assert.ok(!bundleCodeByName.common.includes('TransitRequest=class'), 'common.bundle.js must not duplicate TransitRequest=class');
+    for (const page of ['index', 'plan', 'fonts', 'sobre']) {
+      assert.ok(!bundleCodeByName[page].includes('TransitRequest=class'), `${page}.bundle.js must not duplicate TransitRequest=class`);
+    }
+    assert.ok(bundleCodeByName.dades.includes('TransitRequest=class'), 'dades.bundle.js includes TransitRequest=class (does not load feature-map)');
 
     // 2. Verify each page's rewritten HTML script tags, ordering, shrinking, and top-level declarations
     for (const page of PAGES) {
@@ -349,8 +355,8 @@ async function run() {
         'common Catalan keys must resolve synchronously from common.bundle.js'
       );
       assert.notEqual(
-        sandbox.ArriboI18n.t('sources.loading'),
-        'sources.loading',
+        sandbox.ArriboI18n.t('sources.empty'),
+        'sources.empty',
         'page Catalan keys must resolve synchronously from sobre.bundle.js before DOMContentLoaded'
       );
     }
