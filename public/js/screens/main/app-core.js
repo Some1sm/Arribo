@@ -133,17 +133,20 @@ constructor() {
     // Ensure Stops Card Header Pills exist
     const headerRow = document.querySelector('.stops-card-header-row');
     if (headerRow && !document.getElementById('stops-view-mode-pills')) {
+      const tr = (key) => window.ArriboI18n?.t?.(key) ?? window.TransitUtils?.t?.(key) ?? key;
+      const esc = (s) => (window.TransitUtils?.escapeHtml ? window.TransitUtils.escapeHtml(s) : String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
       const pillsDiv = document.createElement('div');
       pillsDiv.className = 'stops-view-mode-pills';
       pillsDiv.id = 'stops-view-mode-pills';
       pillsDiv.setAttribute('role', 'tablist');
-      pillsDiv.setAttribute('aria-label', 'Mode de visualització de parades');
+      pillsDiv.setAttribute('data-i18n-aria-label', 'line.viewModeAria');
+      pillsDiv.setAttribute('aria-label', tr('line.viewModeAria'));
       pillsDiv.innerHTML = `
-        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'schematic' ? 'active' : ''}" id="btn-stops-mode-schematic" data-mode="schematic" role="tab" aria-selected="${this.stopsViewMode === 'schematic'}" title="Veure termòmetre esquemàtic estil metro amb posició de busos en viu">
-          <span>🚇 Termòmetre</span>
+        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'schematic' ? 'active' : ''}" id="btn-stops-mode-schematic" data-mode="schematic" role="tab" aria-selected="${this.stopsViewMode === 'schematic'}" data-i18n-title="line.modeSchematicTitle" title="${esc(tr('line.modeSchematicTitle'))}">
+          <span data-i18n="line.modeSchematic">${esc(tr('line.modeSchematic'))}</span>
         </button>
-        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'list' ? 'active' : ''}" id="btn-stops-mode-list" data-mode="list" role="tab" aria-selected="${this.stopsViewMode === 'list'}" title="Veure llista detallada de parades">
-          <span>📋 Llista</span>
+        <button type="button" class="btn-map-control btn-stops-view-mode ${this.stopsViewMode === 'list' ? 'active' : ''}" id="btn-stops-mode-list" data-mode="list" role="tab" aria-selected="${this.stopsViewMode === 'list'}" data-i18n-title="line.modeListTitle" title="${esc(tr('line.modeListTitle'))}">
+          <span data-i18n="line.modeList">${esc(tr('line.modeList'))}</span>
         </button>
       `;
       pillsDiv.addEventListener('click', (e) => {
@@ -514,8 +517,6 @@ constructor() {
 
     // Reset Header to Arribo! Brand State
     const badge = document.getElementById('header-line-badge');
-    const modeBadge = document.getElementById('header-mode-badge');
-    const subtitle = document.getElementById('header-subtitle');
 
     if (badge) {
       badge.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -528,15 +529,8 @@ constructor() {
       </svg>`;
       badge.removeAttribute('style');
     }
-    if (modeBadge) {
-      modeBadge.textContent = 'Temps Real';
-      modeBadge.className = 'header-mode-badge universal';
-    }
-    if (subtitle) {
-      subtitle.textContent = 'Mataró Bus Urbà en directe';
-    }
 
-    document.title = "Arribo! | Transport públic en temps real";
+    document.title = window.ArriboI18n?.t?.('title.lines') ?? window.TransitUtils?.t?.('title.lines') ?? 'title.lines';
     this._landingFavRefreshElapsed = 0;
     this.renderLandingHeader();
     this.renderLandingFavoriteLines();

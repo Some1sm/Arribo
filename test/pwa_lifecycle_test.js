@@ -30,7 +30,7 @@ const EXPECTED_HOME_SHELL = [
   `/css/index.css?v=${swVer}`,
   ...[
     ...fl.SHARED_UTILS_FILES,
-    ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
+    ...fl.I18N_LOCALE_FILES('ca', fl.MAIN_I18N_NAMESPACES),
     fl.I18N_ENGINE_FILE,
     fl.STORAGE_FILE,
     fl.REQUESTS_FILE,
@@ -64,13 +64,17 @@ const FORBIDDEN_PRECACHE = [
   `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/js/i18n/dades/ca.js?v=${swVer}`,
+  `/js/i18n/dades-core/ca.js?v=${swVer}`,
+  `/js/i18n/dades-gps/ca.js?v=${swVer}`,
+  `/js/i18n/dades-incidents/ca.js?v=${swVer}`,
   `/js/i18n/plan/ca.js?v=${swVer}`,
   `/js/i18n/static/ca.js?v=${swVer}`,
   `/js/i18n/common/es.js?v=${swVer}`,
-  `/js/i18n/main/es.js?v=${swVer}`,
+  `/js/i18n/main-landing/es.js?v=${swVer}`,
+  `/js/i18n/main-line/es.js?v=${swVer}`,
   `/js/i18n/common/en.js?v=${swVer}`,
-  `/js/i18n/main/en.js?v=${swVer}`
+  `/js/i18n/main-landing/en.js?v=${swVer}`,
+  `/js/i18n/main-line/en.js?v=${swVer}`
 ];
 
 function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
@@ -417,8 +421,8 @@ async function run() {
     }
     assert.equal(sw.fetchedUrls.length, fetchesBefore, 'invalid WARM_LOCALE payloads must not trigger fetches');
 
-    // Already-cached ca common+main must not re-fetch
-    await sw.message({ type: 'WARM_LOCALE', lang: 'ca', namespaces: ['common', 'main'] });
+    // Already-cached ca common+main-landing+main-line must not re-fetch
+    await sw.message({ type: 'WARM_LOCALE', lang: 'ca', namespaces: fl.MAIN_I18N_NAMESPACES });
     assert.equal(sw.fetchedUrls.length, fetchesBefore, 'already-cached ca locale must not re-fetch');
 
     // Valid es and en locales warm only requested namespaces and serve offline
@@ -434,7 +438,7 @@ async function run() {
       const res = await sw.swFetch(url);
       assert.equal(res.status, 200, `Warmed namespace ${url} must return 200 offline`);
     }
-    const unrequested = await sw.swFetch(`/js/i18n/dades/es.js?v=${swVer}`);
+    const unrequested = await sw.swFetch(`/js/i18n/dades-core/es.js?v=${swVer}`);
     assert.equal(unrequested.status, 503, 'Unrequested namespace must not be warmed');
     console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] + allowed namespaces and caches only requested slices');
   }
@@ -492,7 +496,7 @@ async function run() {
 
     const postedCa = [];
     const envCa = createPwaClientHarness({
-      i18n: { lang: 'ca', namespaces: ['common', 'main'], t: k => k },
+      i18n: { lang: 'ca', namespaces: fl.MAIN_I18N_NAMESPACES, t: k => k },
       active: { postMessage(msg) { postedCa.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } }
     });
     envCa.windowObj.TransitPwa.init();

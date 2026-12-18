@@ -911,7 +911,7 @@ function makeEl(extra = {}) {
       const win = { addEventListener() {}, dispatchEvent() {}, location: { search: '' }, document: doc };
       const { ObservatoriApp, sandbox } = loadObservatori({ window: win, document: doc, CustomEvent });
       sandbox.localStorage = { getItem: () => lang, setItem() {} };
-      fl.runFilesInContext([...fl.I18N_LOCALE_FILES(lang, ['common', 'dades']), fl.I18N_ENGINE_FILE], sandbox);
+      fl.runFilesInContext([...fl.I18N_LOCALE_FILES(lang, fl.DADES_I18N_NAMESPACES), fl.I18N_ENGINE_FILE], sandbox);
       sandbox.window.ArriboI18n.setLang(lang);
 
       const app = Object.create(ObservatoriApp.prototype);

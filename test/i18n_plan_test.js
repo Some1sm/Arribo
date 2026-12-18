@@ -35,13 +35,15 @@ function loadI18nAndUtils(opts = {}) {
     };
   }
 
-  const namespaces = opts.namespaces || ['common', 'main'];
+  const namespaces = opts.namespaces || fl.MAIN_I18N_NAMESPACES;
   const loadedScripts = [];
   const headChildren = [];
   const currentScript = {
-    src: '/js/i18n/i18n.js?v=9.4.230',
+    src: '/js/i18n/i18n.js?v=9.4.231',
     getAttribute(attr) { return attr === 'src' ? this.src : null; }
   };
+  const nsPattern = fl.I18N_NAMESPACES.map(ns => ns.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const scriptSrcRe = new RegExp(`/js/i18n/(${nsPattern})/(ca|es|en)\\.js(?:\\?.*)?$`);
 
   const documentObj = {
     readyState: opts.readyState || 'complete',
@@ -57,7 +59,7 @@ function loadI18nAndUtils(opts = {}) {
     head: {
       appendChild(el) {
         headChildren.push(el);
-        const match = String(el.src || '').match(/\/js\/i18n\/(common|main|dades|plan|static)\/(ca|es|en)\.js(?:\?.*)?$/);
+        const match = String(el.src || '').match(scriptSrcRe);
         loadedScripts.push(el.src);
         if (match && !opts.failScriptLoad) {
           const runScript = () => {
@@ -354,6 +356,153 @@ function extractJsI18nKeys(src) {
   return keys;
 }
 
+function stripJsCommentsPreserveLines(src) {
+  let out = '';
+  let i = 0;
+  const len = src.length;
+  let quote = null;
+  let esc = false;
+  while (i < len) {
+    const ch = src[i];
+    if (quote) {
+      out += ch;
+      if (esc) {
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      while (i < len && src[i] !== '\n') {
+        out += ' ';
+        i++;
+      }
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      out += '  ';
+      i += 2;
+      while (i < len && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' ? '\n' : ' ';
+        i++;
+      }
+      if (i < len) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function lineNumberAt(text, idx) {
+  let line = 1;
+  for (let i = 0; i < idx && i < text.length; i++) {
+    if (text[i] === '\n') line++;
+  }
+  return line;
+}
+
+const HTML_UNLOCALIZED_ATTR_ALLOWLIST = [
+  // select[data-lang-picker] aria-label is localized dynamically by ArriboI18n.mountPickers()
+  { tag: 'select', hasAttr: 'data-lang-picker', attr: 'aria-label' },
+  // #btn-map-expand-width title is toggled dynamically in JS between expand/collapse labels
+  { tag: 'button', id: 'btn-map-expand-width', attr: 'title' }
+];
+
+function isAllowlistedHtmlAttr(tag, id, rawAttrs, attr) {
+  return HTML_UNLOCALIZED_ATTR_ALLOWLIST.some(rule => {
+    if (rule.tag && rule.tag !== tag) return false;
+    if (rule.attr && rule.attr !== attr) return false;
+    if (rule.id && rule.id !== id) return false;
+    if (rule.hasAttr && !new RegExp(`(?:^|\\s)${rule.hasAttr}(?:=|\\s|$)`).test(rawAttrs)) return false;
+    return true;
+  });
+}
+
+function auditHtmlUnlocalizedAttrs(html, rel) {
+  const violations = [];
+  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, ' '));
+  for (const m of withoutComments.matchAll(/<title\b([^>]*)>/gi)) {
+    if (!/\bdata-i18n\s*=/.test(m[1])) {
+      violations.push(`${rel}:${lineNumberAt(withoutComments, m.index)} <title> missing data-i18n attribute`);
+    }
+  }
+  const attrPairs = [
+    ['aria-label', 'data-i18n-aria-label'],
+    ['title', 'data-i18n-title'],
+    ['placeholder', 'data-i18n-placeholder']
+  ];
+  for (const m of withoutComments.matchAll(/<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g)) {
+    const tag = m[1].toLowerCase();
+    const rawAttrs = m[2];
+    const id = rawAttrs.match(/\bid="([^"]+)"/)?.[1] || '';
+    const line = lineNumberAt(withoutComments, m.index);
+    for (const [attr, i18nAttr] of attrPairs) {
+      const valMatch = rawAttrs.match(new RegExp(`(?:^|\\s)${attr}="([^"]*)"`));
+      if (!valMatch || !valMatch[1].trim()) continue;
+      if (new RegExp(`(?:^|\\s)${i18nAttr}\\s*=`).test(rawAttrs)) continue;
+      if (isAllowlistedHtmlAttr(tag, id, rawAttrs, attr)) continue;
+      const target = id ? `<${tag}#${id}>` : `<${tag}>`;
+      violations.push(`${rel}:${line} ${target} has ${attr}="${valMatch[1]}" without ${i18nAttr}`);
+    }
+  }
+  return violations;
+}
+
+const CATALAN_UI_LITERAL_RE = /[àèéíòóúïüç·]|(?:^|[\s|·])(?:parades|visualització|en directe|temps real|termòmetre|llista|radi en metres|estat de la flota)/i;
+
+function auditJsHardcodedUiStrings(src, rel) {
+  const violations = [];
+  const clean = stripJsCommentsPreserveLines(src);
+
+  // 1. Direct string-literal document.title assignments bypassing ArriboI18n
+  for (const m of clean.matchAll(/\bdocument\.title\s*=\s*(['"`])((?:\\.|(?!\1)[\s\S])*)\1/g)) {
+    const rawVal = m[2];
+    if (m[1] === '`' && /\$\{/.test(rawVal)) continue;
+    if (!rawVal.trim()) continue;
+    violations.push(`${rel}:${lineNumberAt(clean, m.index)} hardcoded document.title assignment (${m[1]}${rawVal.slice(0, 60)}${m[1]})`);
+  }
+
+  // 2. Hardcoded string-literal DOM attribute writes (aria-label / title / placeholder)
+  const attrWriteRe = /(?:\.setAttribute\(\s*(['"])(aria-label|title|placeholder)\1\s*,\s*(['"`])((?:\\.|(?!\3)[\s\S])*)\3|(?<!\bdocument)\.(title|placeholder)\s*=\s*(['"`])((?:\\.|(?!\6)[\s\S])*)\6)/g;
+  for (const m of clean.matchAll(attrWriteRe)) {
+    const attrName = m[2] || m[5];
+    const quote = m[3] || m[6];
+    const rawVal = (m[4] !== undefined ? m[4] : m[7]) || '';
+    if (quote === '`' && /\$\{/.test(rawVal)) continue;
+    if (!rawVal.trim()) continue;
+    violations.push(`${rel}:${lineNumberAt(clean, m.index)} hardcoded DOM ${attrName} write (${quote}${rawVal.slice(0, 60)}${quote})`);
+  }
+
+  // 3. Hardcoded Catalan text in .textContent = literal or HTML title/aria-label attributes inside template strings
+  for (const m of clean.matchAll(/\.textContent\s*=\s*(['"])((?:\\.|(?!\1)[^\\])*)\1/g)) {
+    const rawVal = m[2].trim();
+    if (!rawVal || !CATALAN_UI_LITERAL_RE.test(rawVal)) continue;
+    violations.push(`${rel}:${lineNumberAt(clean, m.index)} hardcoded Catalan textContent (${m[1]}${rawVal.slice(0, 60)}${m[1]})`);
+  }
+  for (const m of clean.matchAll(/\.innerHTML\s*=\s*`([\s\S]*?)`/g)) {
+    const tpl = m[1];
+    for (const am of tpl.matchAll(/\b(aria-label|title|placeholder)="([^"$]+)"/g)) {
+      if (CATALAN_UI_LITERAL_RE.test(am[2])) {
+        violations.push(`${rel}:${lineNumberAt(clean, m.index + am.index)} hardcoded Catalan ${am[1]} in innerHTML template ("${am[2].slice(0, 60)}")`);
+      }
+    }
+  }
+
+  return violations;
+}
+
 async function run() {
   const i18nSrc = fl.read(fl.I18N_ENGINE_FILE);
   const { STRINGS, BY_NAMESPACE, AUTO_DETECT } = extractStringsTable(i18nSrc);
@@ -364,8 +513,8 @@ async function run() {
   // 2. Static keys across all 5 HTML pages (including sobre.html) must exist in es and en
   // and must be covered by each page's declared data-i18n-namespaces.
   const htmlFiles = [
-    { rel: 'public/index.html', minKeys: 90, expectedNs: ['common', 'main'] },
-    { rel: 'public/dades.html', minKeys: 30, expectedNs: ['common', 'dades'] },
+    { rel: 'public/index.html', minKeys: 90, expectedNs: fl.MAIN_I18N_NAMESPACES },
+    { rel: 'public/dades.html', minKeys: 30, expectedNs: fl.DADES_I18N_NAMESPACES },
     { rel: 'public/plan.html', minKeys: 40, expectedNs: ['common', 'plan'] },
     { rel: 'public/fonts.html', minKeys: 25, expectedNs: ['common', 'static'] },
     { rel: 'public/sobre.html', minKeys: 45, expectedNs: ['common', 'static'] }
@@ -502,7 +651,7 @@ async function run() {
       'dades.gpsBusesIntro': "Cada bus comparat amb els altres que fan les mateixes línies, per cada 100 parades. Si un bus el perd molt més que els companys pels mateixos carrers, apunta a l'equip del bus; si el perd on els altres també el perden, és la cobertura.",
       'dades.gpsAllLines': 'Totes'
     };
-    const caEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: ['common', 'dades'], languages: ['ca-ES'] });
+    const caEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: fl.DADES_I18N_NAMESPACES, languages: ['ca-ES'] });
     await caEnv.sandbox.ArriboI18n.ready;
     assert.equal(caEnv.sandbox.ArriboI18n.lang, 'ca');
     for (const [key, expectedText] of Object.entries(expectedCatalanGpsKeys)) {
@@ -577,6 +726,142 @@ async function run() {
     assert.equal(mergeEnv.sandbox.ArriboI18n.t('test.partA'), 'Valor A', '_register must preserve partA keys');
     assert.equal(mergeEnv.sandbox.ArriboI18n.t('test.partB'), 'Valor B', '_register must preserve partB keys');
     assert.equal(mergeEnv.sandbox.ArriboI18n.t('test.shared'), 'Desde A', '_register must not wipe earlier keys');
+  }
+
+  // 3f. Static audit guardrail 1: every HTML shell must bind <title>, aria-label, title, and placeholder via data-i18n*
+  {
+    const htmlViolations = [];
+    for (const { rel } of htmlFiles) {
+      htmlViolations.push(...auditHtmlUnlocalizedAttrs(fl.read(rel), rel));
+    }
+    assert.deepEqual(
+      htmlViolations,
+      [],
+      `Unlocalized HTML attributes found:\n- ${htmlViolations.join('\n- ')}`
+    );
+
+    // Self-tests: unlocalized <title> and aria-label must fail with file:line diagnostics
+    const badHtml = '<!doctype html>\n<html>\n<head>\n<title>Sense i18n</title>\n</head>\n<body>\n<button id="x" aria-label="Radi en metres">X</button>\n</body>\n</html>\n';
+    const selfErrs = auditHtmlUnlocalizedAttrs(badHtml, 'public/fixture.html');
+    assert.equal(selfErrs.length, 2, `Expected 2 HTML audit diagnostics, got: ${selfErrs.join('; ')}`);
+    assert.ok(selfErrs[0].includes('public/fixture.html:4') && selfErrs[0].includes('<title>'), `Unexpected title diagnostic: ${selfErrs[0]}`);
+    assert.ok(selfErrs[1].includes('public/fixture.html:7') && selfErrs[1].includes('aria-label'), `Unexpected aria-label diagnostic: ${selfErrs[1]}`);
+  }
+
+  // 3g. Static audit guardrail 2: non-dictionary public/js/ must not hardcode document.title or Catalan DOM writes
+  {
+    const jsViolations = [];
+    for (const rel of jsFiles) {
+      jsViolations.push(...auditJsHardcodedUiStrings(fl.read(rel), rel));
+    }
+    assert.deepEqual(
+      jsViolations,
+      [],
+      `Hardcoded UI strings bypassing ArriboI18n found in public/js/:\n- ${jsViolations.join('\n- ')}`
+    );
+
+    // Self-tests: hardcoded document.title, DOM attribute write, and Catalan textContent must fail with file:line diagnostics
+    const badJs = [
+      '// document.title = "Commented out is ignored";',
+      'document.title = "Arribo! | Transport públic en temps real";',
+      "el.setAttribute('aria-label', 'Mode de visualització de parades');",
+      "badge.textContent = 'Temps Real';"
+    ].join('\n');
+    const jsErrs = auditJsHardcodedUiStrings(badJs, 'public/js/fixture.js');
+    assert.equal(jsErrs.length, 3, `Expected 3 JS audit diagnostics, got: ${jsErrs.join('; ')}`);
+    assert.ok(jsErrs[0].includes('public/js/fixture.js:2') && jsErrs[0].includes('document.title'), `Unexpected title diagnostic: ${jsErrs[0]}`);
+    assert.ok(jsErrs[1].includes('public/js/fixture.js:3') && jsErrs[1].includes('aria-label'), `Unexpected attr diagnostic: ${jsErrs[1]}`);
+    assert.ok(jsErrs[2].includes('public/js/fixture.js:4') && jsErrs[2].includes('textContent'), `Unexpected textContent diagnostic: ${jsErrs[2]}`);
+  }
+
+  // 3h. Runtime check: index.html <title>, #network-map-fleet-pill, #zone-radius-slider, and app-core.js localize across ca/es/en
+  {
+    const makeStaticEl = (id, dataset, initialProps = {}, initialAttrs = {}) => {
+      const attrs = { ...initialAttrs };
+      return {
+        id,
+        dataset: { ...dataset },
+        textContent: initialProps.textContent || '',
+        title: initialProps.title || '',
+        getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+        setAttribute(name, val) { attrs[name] = String(val); }
+      };
+    };
+    const titleEl = makeStaticEl('doc-title', { i18n: 'title.lines' }, { textContent: 'Arribo! | Transport públic de Catalunya en temps real' });
+    const fleetPillEl = makeStaticEl('network-map-fleet-pill', { i18nAriaLabel: 'netMap.fleetPillAria' }, {}, { 'aria-label': 'Estat de la flota en directe' });
+    const sliderEl = makeStaticEl('zone-radius-slider', { i18nAriaLabel: 'zones.radiusAria' }, {}, { 'aria-label': 'Radi en metres' });
+    const env = loadI18nAndUtils({
+      i18nOnly: true,
+      readyState: 'loading',
+      languages: ['ca-ES'],
+      namespaces: fl.MAIN_I18N_NAMESPACES,
+      staticEls: [titleEl, fleetPillEl, sliderEl]
+    });
+    await env.sandbox.ArriboI18n.ready;
+    assert.equal(titleEl.textContent, 'Arribo! | Transport públic de Catalunya en temps real');
+    assert.equal(fleetPillEl.getAttribute('aria-label'), 'Estat de la flota en directe');
+    assert.equal(sliderEl.getAttribute('aria-label'), 'Radi en metres');
+
+    await env.sandbox.ArriboI18n.setLang('es');
+    assert.equal(titleEl.textContent, STRINGS.es['title.lines']);
+    assert.equal(fleetPillEl.getAttribute('aria-label'), STRINGS.es['netMap.fleetPillAria']);
+    assert.equal(sliderEl.getAttribute('aria-label'), STRINGS.es['zones.radiusAria']);
+
+    await env.sandbox.ArriboI18n.setLang('en');
+    assert.equal(titleEl.textContent, STRINGS.en['title.lines']);
+    assert.equal(fleetPillEl.getAttribute('aria-label'), STRINGS.en['netMap.fleetPillAria']);
+    assert.equal(sliderEl.getAttribute('aria-label'), STRINGS.en['zones.radiusAria']);
+
+    await env.sandbox.ArriboI18n.setLang('ca');
+    assert.equal(titleEl.textContent, 'Arribo! | Transport públic de Catalunya en temps real');
+    assert.equal(fleetPillEl.getAttribute('aria-label'), 'Estat de la flota en directe');
+    assert.equal(sliderEl.getAttribute('aria-label'), 'Radi en metres');
+
+    // Verify ensureViewModeControlsExist() and showLandingView() localize across ca/es/en
+    const appEnv = loadI18nAndUtils({ preloadAllLocales: true, namespaces: fl.MAIN_I18N_NAMESPACES });
+    fl.loadMainApp(appEnv.sandbox);
+    let injectedPills = null;
+    const headerRow = {
+      appendChild(el) { injectedPills = el; },
+      insertBefore(el) { injectedPills = el; }
+    };
+    appEnv.documentObj.querySelector = sel => (sel === '.stops-card-header-row' ? headerRow : null);
+    appEnv.documentObj.createElement = tag => {
+      const attrs = {};
+      return {
+        tagName: tag.toUpperCase(),
+        className: '',
+        id: '',
+        innerHTML: '',
+        setAttribute(k, v) { attrs[k] = String(v); },
+        getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+        addEventListener() {}
+      };
+    };
+    appEnv.documentObj.getElementById = id => (id === 'stops-view-mode-pills' ? null : null);
+    appEnv.documentObj.body = { classList: { add() {}, remove() {} } };
+    const app = Object.create(appEnv.sandbox.TransitApp.prototype);
+    app.stopsViewMode = 'schematic';
+    app.renderLandingHeader = () => {};
+    app.renderLandingFavoriteLines = () => {};
+    app.renderLandingFavorites = () => {};
+    app.updateHeaderFavoritesBadge = () => {};
+    app.resumeNetworkMap = () => {};
+
+    for (const lang of ['ca', 'es', 'en']) {
+      appEnv.sandbox.ArriboI18n.setLang(lang);
+      injectedPills = null;
+      app.ensureViewModeControlsExist();
+      assert.ok(injectedPills, `ensureViewModeControlsExist must inject pills in ${lang}`);
+      assert.equal(injectedPills.getAttribute('aria-label'), STRINGS[lang]['line.viewModeAria']);
+      assert.ok(injectedPills.innerHTML.includes(STRINGS[lang]['line.modeSchematic']), `${lang} schematic label`);
+      assert.ok(injectedPills.innerHTML.includes(STRINGS[lang]['line.modeSchematicTitle']), `${lang} schematic title`);
+      assert.ok(injectedPills.innerHTML.includes(STRINGS[lang]['line.modeList']), `${lang} list label`);
+      assert.ok(injectedPills.innerHTML.includes(STRINGS[lang]['line.modeListTitle']), `${lang} list title`);
+
+      app.showLandingView();
+      assert.equal(appEnv.documentObj.title, STRINGS[lang]['title.lines'], `showLandingView sets localized document.title in ${lang}`);
+    }
   }
 
   // 4. Placeholder parity across all languages for every key in STRINGS
@@ -685,10 +970,11 @@ async function run() {
     await env.sandbox.ArriboI18n.ready;
     assert.equal(env.sandbox.ArriboI18n.lang, tc.expected, `Detection failed for case: ${tc.name}`);
     assert.equal(env.documentObj.documentElement.lang, tc.expected, `<html lang> mismatch for case: ${tc.name}`);
-    // Startup loads ONLY the declared namespaces (common + main) for the detected locale
-    assert.equal(env.loadedScripts.length, 2, `Expected 2 namespace scripts on startup for ${tc.name}, got ${env.loadedScripts.length}`);
+    // Startup loads ONLY the declared namespaces (common + main-landing + main-line) for the detected locale
+    assert.equal(env.loadedScripts.length, 3, `Expected 3 namespace scripts on startup for ${tc.name}, got ${env.loadedScripts.length}`);
     assert.ok(env.loadedScripts[0].includes(`/js/i18n/common/${tc.expected}.js?v=`), `Expected i18n/common/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[0]}`);
-    assert.ok(env.loadedScripts[1].includes(`/js/i18n/main/${tc.expected}.js?v=`), `Expected i18n/main/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[1]}`);
+    assert.ok(env.loadedScripts[1].includes(`/js/i18n/main-landing/${tc.expected}.js?v=`), `Expected i18n/main-landing/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[1]}`);
+    assert.ok(env.loadedScripts[2].includes(`/js/i18n/main-line/${tc.expected}.js?v=`), `Expected i18n/main-line/${tc.expected}.js for ${tc.name}, got ${env.loadedScripts[2]}`);
     if (tc.expected === 'es') assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     if (tc.expected === 'en') assert.equal(sampleEl.textContent, STRINGS.en['modal.stopBadge']);
     if (tc.expected === 'ca') assert.equal(sampleEl.textContent, 'Detalls de parada');
@@ -706,13 +992,20 @@ async function run() {
     });
     env.documentObj.addEventListener('arribo:lang', ev => langEvents.push(ev.detail.lang));
     await env.sandbox.ArriboI18n.ready;
-    assert.deepEqual(env.loadedScripts, ['/js/i18n/common/ca.js?v=9.4.230', '/js/i18n/main/ca.js?v=9.4.230'], 'Initial boot only fetches declared ca namespaces');
+    assert.deepEqual(
+      env.loadedScripts,
+      ['/js/i18n/common/ca.js?v=9.4.231', '/js/i18n/main-landing/ca.js?v=9.4.231', '/js/i18n/main-line/ca.js?v=9.4.231'],
+      'Initial boot only fetches declared ca namespaces'
+    );
 
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(env.sandbox.ArriboI18n.lang, 'es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
-    assert.equal(env.loadedScripts.length, 4, 'Switching to es loads declared es namespaces once');
-    assert.deepEqual(env.loadedScripts.slice(2), ['/js/i18n/common/es.js?v=9.4.230', '/js/i18n/main/es.js?v=9.4.230']);
+    assert.equal(env.loadedScripts.length, 6, 'Switching to es loads declared es namespaces once');
+    assert.deepEqual(
+      env.loadedScripts.slice(3),
+      ['/js/i18n/common/es.js?v=9.4.231', '/js/i18n/main-landing/es.js?v=9.4.231', '/js/i18n/main-line/es.js?v=9.4.231']
+    );
     assert.equal(langEvents[langEvents.length - 1], 'es', 'arribo:lang dispatched for es');
 
     // Switching back to ca and again to es must reuse cached dictionaries with zero new fetches
@@ -720,7 +1013,7 @@ async function run() {
     assert.equal(sampleEl.textContent, 'Detalls de parada');
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
-    assert.equal(env.loadedScripts.length, 4, 'Cached locales must not be fetched again');
+    assert.equal(env.loadedScripts.length, 6, 'Cached locales must not be fetched again');
   }
 
   // 7c. Boot-race regression: snapshot Catalan attributes before main app modules runs & refresh #btn-theme-toggle
@@ -898,9 +1191,10 @@ async function run() {
     assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.ca['dep.onTime'], 'Preloaded ca serves as readable fallback while es loads');
     await esEnv.sandbox.ArriboI18n.ready;
     assert.equal(esEnv.sandbox.ArriboI18n.t('dep.onTime'), STRINGS.es['dep.onTime']);
-    assert.equal(esEnv.loadedScripts.length, 2, 'es visitor fetches only declared es namespaces on demand');
+    assert.equal(esEnv.loadedScripts.length, 3, 'es visitor fetches only declared es namespaces on demand');
     assert.ok(esEnv.loadedScripts[0].includes('/js/i18n/common/es.js?v='));
-    assert.ok(esEnv.loadedScripts[1].includes('/js/i18n/main/es.js?v='));
+    assert.ok(esEnv.loadedScripts[1].includes('/js/i18n/main-landing/es.js?v='));
+    assert.ok(esEnv.loadedScripts[2].includes('/js/i18n/main-line/es.js?v='));
   }
 
   // 8. Runtime tests for TransitUtils.freshness() and showSeasonPill() (including seasonSource localization)
@@ -1117,7 +1411,7 @@ async function run() {
     vm.createContext(sandbox);
     fl.loadSharedUtils(sandbox);
     for (const code of ['ca', 'es', 'en']) {
-      for (const localeFile of fl.I18N_LOCALE_FILES(code, ['common', 'dades'])) {
+      for (const localeFile of fl.I18N_LOCALE_FILES(code, fl.DADES_I18N_NAMESPACES)) {
         vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
       }
     }
@@ -1328,7 +1622,7 @@ async function run() {
       `/css/index.css?v=${swVer}`,
       ...[
         ...fl.SHARED_UTILS_FILES,
-        ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
+        ...fl.I18N_LOCALE_FILES('ca', fl.MAIN_I18N_NAMESPACES),
         fl.I18N_ENGINE_FILE,
         fl.STORAGE_FILE,
         fl.REQUESTS_FILE,
@@ -1366,13 +1660,17 @@ async function run() {
       `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/css/plan.css?v=${swVer}`,
       `/css/dades.css?v=${swVer}`,
-      `/js/i18n/dades/ca.js?v=${swVer}`,
+      `/js/i18n/dades-core/ca.js?v=${swVer}`,
+      `/js/i18n/dades-gps/ca.js?v=${swVer}`,
+      `/js/i18n/dades-incidents/ca.js?v=${swVer}`,
       `/js/i18n/plan/ca.js?v=${swVer}`,
       `/js/i18n/static/ca.js?v=${swVer}`,
       `/js/i18n/common/es.js?v=${swVer}`,
-      `/js/i18n/main/es.js?v=${swVer}`,
+      `/js/i18n/main-landing/es.js?v=${swVer}`,
+      `/js/i18n/main-line/es.js?v=${swVer}`,
       `/js/i18n/common/en.js?v=${swVer}`,
-      `/js/i18n/main/en.js?v=${swVer}`
+      `/js/i18n/main-landing/en.js?v=${swVer}`,
+      `/js/i18n/main-line/en.js?v=${swVer}`
     ];
     for (const forbidden of forbiddenAssets) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);

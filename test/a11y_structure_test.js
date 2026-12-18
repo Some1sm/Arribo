@@ -284,9 +284,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
   // Localized strings across ca, es, en
   for (const lang of ['ca', 'es', 'en']) {
-    const dictSrc = fl.readConcat(fl.I18N_LOCALE_FILES(lang, ['common', 'main']));
+    const dictSrc = fl.readConcat(fl.I18N_LOCALE_FILES(lang, fl.MAIN_I18N_NAMESPACES));
     for (const key of ['line.resizeTitle', 'line.resizeAria', 'line.resizeDecreaseAria', 'line.resizeIncreaseAria']) {
-      assert.ok(dictSrc.includes(`'${key}':`), `${lang} (common+main) defines ${key}`);
+      assert.ok(dictSrc.includes(`'${key}':`), `${lang} (main namespaces) defines ${key}`);
     }
   }
 
@@ -916,7 +916,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   const pillInner = pillMatch[2];
   assert.equal(getAttr(pillAttrs, 'aria-expanded'), 'false', '#network-map-fleet-pill starts collapsed');
   assert.ok(getAttr(pillAttrs, 'aria-label'), '#network-map-fleet-pill declares an initial aria-label before counts load');
-  assert.equal(getAttr(pillAttrs, 'data-i18n-aria-label'), null, '#network-map-fleet-pill omits data-i18n-aria-label so cleared label is not re-added');
+  assert.equal(getAttr(pillAttrs, 'data-i18n-aria-label'), 'netMap.fleetPillAria', '#network-map-fleet-pill localizes its initial aria-label via data-i18n-aria-label');
 
   // Static #network-map-fleet-badge must be outside #network-map-fleet-pill
   assert.ok(/<span\b[^>]*\bid="network-map-fleet-badge"[^>]*>/.test(indexHtml), 'index.html contains #network-map-fleet-badge');
@@ -1044,15 +1044,18 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.equal(fullEl.textContent, '12 busos · 10 en directe · 2 estimats · 3 trens', 'updateNetworkMapBadge writes full count to #network-map-fleet-full');
   assert.equal(compactEl.textContent, '12 busos', 'updateNetworkMapBadge writes short count to #network-map-fleet-compact');
   assert.equal(pillEl.getAttribute('aria-label'), null, 'updateNetworkMapBadge removes initial aria-label from #network-map-fleet-pill');
+  assert.equal(pillEl.getAttribute('data-i18n-aria-label'), null, 'updateNetworkMapBadge removes data-i18n-aria-label so cleared label is not re-added on language switch');
 
   // Zero-bus branch also populates all three spans and keeps aria-label removed
   pillEl.setAttribute('aria-label', 'Estat de la flota en directe');
+  pillEl.setAttribute('data-i18n-aria-label', 'netMap.fleetPillAria');
   app.networkMap.fleetCounts = () => ({ total: 0, live: 0, estimated: 0 });
   app.updateNetworkMapBadge();
   assert.equal(badgeEl.textContent, 'Sense autobusos ara mateix · 3 trens', 'zero-bus branch updates #network-map-fleet-badge');
   assert.equal(fullEl.textContent, 'Sense autobusos ara mateix · 3 trens', 'zero-bus branch updates #network-map-fleet-full');
   assert.equal(compactEl.textContent, 'Sense autobusos ara mateix', 'zero-bus branch updates #network-map-fleet-compact');
   assert.equal(pillEl.getAttribute('aria-label'), null, 'zero-bus branch removes initial aria-label from #network-map-fleet-pill');
+  assert.equal(pillEl.getAttribute('data-i18n-aria-label'), null, 'zero-bus branch removes data-i18n-aria-label from #network-map-fleet-pill');
 
   // setupLandingMapCollapse click guard & desktop viewport reset
   app.setupLandingMapCollapse();

@@ -84,7 +84,7 @@
           if (lang !== 'es' && lang !== 'en') return;
           const namespaces = Array.isArray(global.ArriboI18n?.namespaces) && global.ArriboI18n.namespaces.length
             ? global.ArriboI18n.namespaces
-            : ['common', 'main'];
+            : ['common', 'main-landing', 'main-line'];
           const worker = registration.active || global.navigator.serviceWorker.controller;
           if (worker) {
             worker.postMessage({ type: 'WARM_LOCALE', lang, namespaces });
@@ -95,7 +95,7 @@
             if (activeLang === 'es' || activeLang === 'en') {
               const activeNs = Array.isArray(global.ArriboI18n?.namespaces) && global.ArriboI18n.namespaces.length
                 ? global.ArriboI18n.namespaces
-                : ['common', 'main'];
+                : ['common', 'main-landing', 'main-line'];
               reg?.active?.postMessage({ type: 'WARM_LOCALE', lang: activeLang, namespaces: activeNs });
             }
           }).catch(() => {});

@@ -214,7 +214,7 @@
       badge.textContent = full;
       if (fullEl) fullEl.textContent = full;
       if (compact) compact.textContent = `${scope}${window.TransitUtils.t('netMap.noBusesNow')}`;
-      if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
+      if (pill && typeof pill.removeAttribute === 'function') { pill.removeAttribute('aria-label'); pill.removeAttribute('data-i18n-aria-label'); }
       return;
     }
     const busText = estimated > 0
@@ -227,7 +227,7 @@
       const shortBus = String(busText).split(/\s*[·•]\s*/)[0].trim();
       compact.textContent = scope + shortBus;
     }
-    if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
+    if (pill && typeof pill.removeAttribute === 'function') { pill.removeAttribute('aria-label'); pill.removeAttribute('data-i18n-aria-label'); }
   },
 
   readNetworkMapFilter() {
