@@ -16,7 +16,7 @@ names the module it came from), for reading the git history before the removal.
 | `src/core/WorkerBridge.js`, `src/worker.js` (forked process) | `bridge.go`, `worker.go`: the worker is a second *world* in the same process |
 | `src/mataroTracker.js`, `mataroSiriClient.js`, `flightRecorder.js` | `tracker*.go`, `siri.go`, `flightrecorder.go` |
 | `src/historyDb.js` | `historydb*.go` (modernc.org/sqlite, no cgo) |
-| schedules, calendar, geo, planner | `schedules.go`, `schedlogic.go`, `calendar.go`, `geo.go`, `planner.go`, `walkgeo.go` |
+| schedules, calendar, geo, planner | `schedules.go`, `schedlogic.go`, `calendar.go`, `geo.go`, `planner_*.go`, `walkgeo.go` |
 
 Each Node process is a `World` with one lock that stands for the event loop:
 code runs holding it, `await` releases it around real I/O, and `spawn` (an
