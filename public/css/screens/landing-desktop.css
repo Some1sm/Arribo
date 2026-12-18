@@ -157,6 +157,7 @@
 
   /* Centered floating frosted-glass hero command card */
   body.is-landing-view .landing-hero-card {
+    width: 100%;
     max-width: 720px;
     margin: 2.75rem auto 0;
     padding: 0.95rem 1.35rem 0.9rem;
