@@ -432,9 +432,12 @@ func TestRailDeparturesResponse(t *testing.T) {
 		O("tripId", "notStarted", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()+5400)),
 	}
 	snap := &rtSnapshot{
-		Vehicles:      []rtVehicle{{TripID: "live"}, {TripID: "gone"}, {TripID: "weird"}},
-		TripDelays:    map[string]int32{"live": 120, "gone": 60, "weird": -40 * 60, "notStarted": 0},
-		ComputedTrips: map[string]bool{"live": true},
+		FeedTimestamp:     uint64(now.Unix()),
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		Vehicles:          []rtVehicle{{TripID: "live"}, {TripID: "gone"}, {TripID: "weird"}},
+		TripDelays:        map[string]int32{"live": 120, "gone": 60, "weird": -40 * 60, "notStarted": 0},
+		ComputedTrips:     map[string]bool{"live": true},
 	}
 	o := railDeparturesResponse(reportOperators[1], rtLineStop{ID: "A", Name: "Sarrià", Lat: 41.4, Lon: 2.12}, sched, snap, nil, nil, now)
 	deps := o.Get("departures").([]any)
@@ -551,7 +554,13 @@ func TestRailDeparturesLateTrain(t *testing.T) {
 		O("tripId", "gone", "headsign", "X", "directionId", 0.0, "departUnix", float64(now.Unix()-120)), // 2 min ago, no data
 		O("tripId", "next", "headsign", "X", "directionId", 0.0, "departUnix", float64(now.Unix()+180)), // in 3 min
 	}
-	snap := &rtSnapshot{Vehicles: []rtVehicle{{TripID: "late"}}, TripDelays: map[string]int32{"late": 720}}
+	snap := &rtSnapshot{
+		FeedTimestamp:     uint64(now.Unix()),
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		Vehicles:          []rtVehicle{{TripID: "late"}},
+		TripDelays:        map[string]int32{"late": 720},
+	}
 	deps := railDeparturesResponse(reportOperators[0], rtLineStop{ID: "A"}, sched, snap, nil, nil, now).Get("departures").([]any)
 	if len(deps) != 2 || deps[0].(*Obj).Get("tripId") != "next" || deps[1].(*Obj).Get("tripId") != "late" {
 		t.Fatalf("board: %s", toJSON(deps))
@@ -752,17 +761,23 @@ func TestRailDeparturesHandlerAndOperators(t *testing.T) {
 	// 1. Newest snapshot selection from liveLineFeeds + FGC ridership enrichment.
 	pOld := &rtPoller{src: rtSource{AgencyID: "fgc"}}
 	pOld.snap.Store(&rtSnapshot{
-		AgencyID:   "fgc",
-		FetchedAt:  now.Add(-2 * time.Minute),
-		Vehicles:   []rtVehicle{{TripID: "t1"}},
-		TripDelays: map[string]int32{"t1": 60}, // +1 min (stale snapshot)
+		AgencyID:          "fgc",
+		FetchedAt:         now.Add(-2 * time.Minute),
+		FeedTimestamp:     uint64(now.Add(-2 * time.Minute).Unix()),
+		TripsFetchedAt:    now.Add(-2 * time.Minute),
+		TripFeedTimestamp: uint64(now.Add(-2 * time.Minute).Unix()),
+		Vehicles:          []rtVehicle{{TripID: "t1"}},
+		TripDelays:        map[string]int32{"t1": 60}, // +1 min (older snapshot)
 	})
 	pNew := &rtPoller{src: rtSource{AgencyID: "fgc"}}
 	pNew.snap.Store(&rtSnapshot{
-		AgencyID:   "fgc",
-		FetchedAt:  now,
-		Vehicles:   []rtVehicle{{TripID: "t1"}},
-		TripDelays: map[string]int32{"t1": 300}, // +5 min (newest snapshot)
+		AgencyID:          "fgc",
+		FetchedAt:         now,
+		FeedTimestamp:     uint64(now.Unix()),
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		Vehicles:          []rtVehicle{{TripID: "t1"}},
+		TripDelays:        map[string]int32{"t1": 300}, // +5 min (newest snapshot)
 	})
 	pollers := []*rtPoller{pOld, pNew}
 	rtLivePollers.Store(&pollers)

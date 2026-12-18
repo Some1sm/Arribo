@@ -104,6 +104,15 @@ func (m *renfeMapSnapshot) ldFresh(now time.Time) bool {
 	return !t.IsZero() && now.Sub(t) <= renfeMapMaxAge
 }
 
+// fresh reports whether an individual flotaLD.json train's ObservedSec (when
+// present) is within renfeMapMaxAge of now.
+func (ld renfeLDTrain) fresh(now time.Time) bool {
+	if ld.ObservedSec <= 0 {
+		return true
+	}
+	return now.Sub(time.Unix(ld.ObservedSec, 0)) <= renfeMapMaxAge
+}
+
 // parseRenfeFlota parses Renfe's commuter visor flota.json, keeping only
 // núcleo 50 (Rodalies de Catalunya).
 func parseRenfeFlota(b []byte) (map[string]renfeFlotaTrain, error) {
@@ -353,7 +362,7 @@ func renfeMapPlatformFor(m *renfeMapSnapshot, tripID, label, stopID, status stri
 		}
 	}
 	if m.ldFresh(now) {
-		if ld, ok := m.LD[num]; ok && ld.Platform != "" {
+		if ld, ok := m.LD[num]; ok && ld.fresh(now) && ld.Platform != "" {
 			if stopID == "" || ld.CodEstSig == "" || ld.CodEstSig == stopID {
 				return ld.Platform
 			}
@@ -373,7 +382,7 @@ func renfeMapUnitJSON(m *renfeMapSnapshot, tripID, label string, now time.Time) 
 		return nil
 	}
 	ld, ok := m.LD[num]
-	if !ok || len(ld.Units) == 0 {
+	if !ok || !ld.fresh(now) || len(ld.Units) == 0 {
 		return nil
 	}
 	units := make([]any, len(ld.Units))
@@ -422,7 +431,7 @@ func renfeMapAccessible(m *renfeMapSnapshot, tripID, label string, now time.Time
 		}
 	}
 	if m.ldFresh(now) {
-		if ld, ok := m.LD[num]; ok && ld.Accessible != nil {
+		if ld, ok := m.LD[num]; ok && ld.fresh(now) && ld.Accessible != nil {
 			return ld.Accessible
 		}
 	}
@@ -445,7 +454,7 @@ func renfeMapDelayFor(m *renfeMapSnapshot, tripID, label string, now time.Time) 
 		}
 	}
 	if m.ldFresh(now) {
-		if ld, ok := m.LD[num]; ok && ld.DelayMins != nil {
+		if ld, ok := m.LD[num]; ok && ld.fresh(now) && ld.DelayMins != nil {
 			return *ld.DelayMins, true
 		}
 	}
@@ -488,6 +497,8 @@ func renfeMapFallbackBuses(m *renfeMapSnapshot, info operatorInfo, lineCode, ref
 	if obsAt.IsZero() {
 		obsAt = m.At
 	}
+	ageSec := math.Max(0, math.Round(now.Sub(obsAt).Seconds()))
+	stale := now.Sub(obsAt) > renfeMapMaxAge
 	var out []any
 	for _, c := range m.Commuter {
 		if !strings.EqualFold(c.CodLinea, want) {
@@ -523,9 +534,14 @@ func renfeMapFallbackBuses(m *renfeMapSnapshot, info operatorInfo, lineCode, ref
 			"delayFormatted", badge,
 			"delaySource", renfeMapSourceTag,
 			"source", renfeMapSourceTag,
+			"positionSource", renfeMapSourceTag,
 			"unofficial", true,
+			"isRealTime", !stale,
 			"isGhostVehicle", false,
 			"isEstimated", false,
+			"isTheoretical", false,
+			"stale", stale,
+			"ageSec", ageSec,
 			"observedAt", float64(obsAt.UnixMilli()),
 			"agency", info.Name,
 			"attribution", trainAttribution[info.ID],

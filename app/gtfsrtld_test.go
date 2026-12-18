@@ -443,3 +443,65 @@ func TestLDSubfeedCanceledContextDoesNotActivateCooldown(t *testing.T) {
 		t.Fatal("expected request to proceed after canceled context")
 	}
 }
+
+func TestPollLDTripsFreshnessAndExpiration(t *testing.T) {
+	feedTS := uint64(time.Now().Unix())
+	var failMode atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failMode.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(ldTestFeedBytes(feedTS, ldTU("15916", "1", "2026-11-23", 240)))
+	}))
+	defer srv.Close()
+	withTestRTTransport(t, srv.Client().Transport)
+
+	p := &rtPoller{
+		src: rtSource{
+			AgencyID:  "renfe_rodalies",
+			Mode:      "rail",
+			ldTripURL: srv.URL,
+			tripEvery: 30 * time.Second,
+		},
+		guard: &upstreamBackoff{
+			entries: map[string]*upstreamBackoffEntry{},
+			nowFn:   time.Now,
+			randFn:  func() float64 { return 0.5 },
+		},
+	}
+
+	// 1. Good poll records LDTripsFetchedAt and LDTripFeedTimestamp.
+	p.pollLDTrips(context.Background())
+	p.mu.Lock()
+	if p.ldTripsErr != "" || p.ldDelays["15916"] != 240 || p.ldTripsFetchedAt.IsZero() || p.ldTripFeedTS != feedTS {
+		p.mu.Unlock()
+		t.Fatalf("unexpected good LD poll state: err=%q delays=%v fetched=%v ts=%d",
+			p.ldTripsErr, p.ldDelays, p.ldTripsFetchedAt, p.ldTripFeedTS)
+	}
+	p.mu.Unlock()
+
+	// 2. Error while fresh retains p.ldDelays and records LDTripsErr.
+	failMode.Store(true)
+	p.pollLDTrips(context.Background())
+	p.mu.Lock()
+	if p.ldTripsErr != "HTTP 503" || p.ldDelays["15916"] != 240 {
+		p.mu.Unlock()
+		t.Fatalf("expected brief LD error to retain ldDelays: err=%q delays=%v", p.ldTripsErr, p.ldDelays)
+	}
+	// 3. Age LD timestamps past trainStaleAfter; next error expires p.ldDelays.
+	staleTime := time.Now().Add(-time.Duration(trainStaleAfter("renfe_rodalies")+60) * time.Second)
+	p.ldTripsFetchedAt = staleTime
+	p.ldTripFeedTS = uint64(staleTime.Unix())
+	p.mu.Unlock()
+
+	p.pollLDTrips(context.Background())
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ldTripsErr == "" {
+		t.Fatal("expected non-empty LDTripsErr on failure")
+	}
+	if len(p.ldDelays) != 0 {
+		t.Fatalf("expected stale ldDelays to be cleared on error, got %v", p.ldDelays)
+	}
+}

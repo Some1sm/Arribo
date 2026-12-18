@@ -614,3 +614,75 @@ func TestRenfeMapPlatformUnitStatusAndFallbackBranches(t *testing.T) {
 		t.Fatalf("unexpected fallback train 25548: %s", toJSON(t2))
 	}
 }
+
+func TestRenfeMapLDPerTrainFreshnessAndFallbackHonesty(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	yes := true
+	delayFresh := 5.0
+	delayStale := 9.0
+
+	snap := &renfeMapSnapshot{
+		At:         now.Add(-45 * time.Second),
+		CommuterAt: now.Add(-45 * time.Second),
+		LDAt:       now.Add(-20 * time.Second),
+		Commuter: map[string]renfeFlotaTrain{
+			"25547": {
+				CodTren: "25547", TripID: "5127M25547R2S", CodLinea: "R2S",
+				NextVia: "11", PorAvanc: "A", DelayMins: &delayFresh, Lat: 41.38, Lon: 2.17,
+			},
+		},
+		LD: map[string]renfeLDTrain{
+			"15780": {
+				CodComercial: "15780", Units: []string{"449027"}, Series: "449",
+				Platform: "7", CodEstSig: "79300", DelayMins: &delayFresh,
+				Accessible: &yes, ObservedSec: now.Add(-60 * time.Second).Unix(),
+			},
+			"15781": {
+				CodComercial: "15781", Units: []string{"449028"}, Series: "449",
+				Platform: "8", CodEstSig: "79300", DelayMins: &delayStale,
+				Accessible: &yes, ObservedSec: now.Add(-(renfeMapMaxAge + time.Minute)).Unix(),
+			},
+		},
+	}
+
+	// Fresh LD train is accepted by all four helpers.
+	if dm, ok := renfeMapDelayFor(snap, "5127M15780R11", "", now); !ok || dm != 5 {
+		t.Errorf("fresh LD delay = (%v, %v), want (5, true)", dm, ok)
+	}
+	if p := renfeMapPlatformFor(snap, "5127M15780R11", "", "79300", "IN_TRANSIT_TO", now); p != "7" {
+		t.Errorf("fresh LD platform = %q, want 7", p)
+	}
+	if u := renfeMapUnitJSON(snap, "5127M15780R11", "", now); u == nil {
+		t.Errorf("fresh LD unit = nil, want non-nil")
+	}
+	if acc := renfeMapAccessible(snap, "5127M15780R11", "", now); acc == nil || !*acc {
+		t.Errorf("fresh LD accessible = %v, want true", acc)
+	}
+
+	// Stale per-train ObservedSec is rejected by all four helpers even though LDAt is fresh.
+	if dm, ok := renfeMapDelayFor(snap, "5127M15781R11", "", now); ok || dm != 0 {
+		t.Errorf("stale LD delay = (%v, %v), want (0, false)", dm, ok)
+	}
+	if p := renfeMapPlatformFor(snap, "5127M15781R11", "", "79300", "IN_TRANSIT_TO", now); p != "" {
+		t.Errorf("stale LD platform = %q, want empty", p)
+	}
+	if u := renfeMapUnitJSON(snap, "5127M15781R11", "", now); u != nil {
+		t.Errorf("stale LD unit = %v, want nil", u)
+	}
+	if acc := renfeMapAccessible(snap, "5127M15781R11", "", now); acc != nil {
+		t.Errorf("stale LD accessible = %v, want nil", acc)
+	}
+
+	// renfeMapFallbackBuses emits full honesty and provenance fields.
+	info := operatorInfo{ID: "renfe_rodalies", Name: "Rodalies", Mode: "rail"}
+	fb := renfeMapFallbackBuses(snap, info, "R2S", "renfe_rodalies:R2S", now)
+	if len(fb) != 1 {
+		t.Fatalf("expected 1 fallback bus, got %d", len(fb))
+	}
+	o := fb[0].(*Obj)
+	if o.Get("isRealTime") != true || o.Get("isTheoretical") != false ||
+		o.Str("positionSource") != renfeMapSourceTag || o.Get("stale") != false ||
+		o.Num("ageSec") != 45 || o.Get("unofficial") != true {
+		t.Fatalf("fallback train missing honesty fields: %s", toJSON(o))
+	}
+}

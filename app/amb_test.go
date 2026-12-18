@@ -36,8 +36,13 @@ func TestAmbDeparturesUseTripVehicles(t *testing.T) {
 	now := time.Unix(1795546731, 0)
 	sched := []any{O("tripId", "T1", "departUnix", float64(now.Unix()+600), "destination", "Barcelona", "direction", "0"),
 		O("tripId", "T2", "departUnix", float64(now.Unix()+900), "destination", "Barcelona", "direction", "0")}
-	snap := &rtSnapshot{TripDelays: map[string]int32{"T1": 120, "T2": 60}, ComputedTrips: map[string]bool{"T1": true, "T2": true},
-		TripVehicles: map[string]string{"T1": "3318"}}
+	snap := &rtSnapshot{
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		TripDelays:        map[string]int32{"T1": 120, "T2": 60},
+		ComputedTrips:     map[string]bool{"T1": true, "T2": true},
+		TripVehicles:      map[string]string{"T1": "3318"},
+	}
 	res := railDeparturesResponse(ambOperator, rtLineStop{ID: "000119", Name: "Pl Lesseps"}, sched, snap, nil, nil, now)
 	deps := res.Get("departures").([]any)
 	if len(deps) != 2 {
