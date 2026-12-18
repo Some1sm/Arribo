@@ -631,3 +631,92 @@ func TestDisruptionAlerts(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildRailAlertsAndHandlerDeterminism(t *testing.T) {
+	feed := railTestFeed()
+	// Add multiple stops that share the exact same name "Pl. Catalunya" with different IDs,
+	// plus another stop "Alfa" so merging out-of-order stops must re-sort by (Name, ID).
+	feed["stops.txt"] += "" +
+		"PC_3,Pl. Catalunya,41.385,2.170,0,\n" +
+		"PC_1,Pl. Catalunya,41.385,2.170,0,\n" +
+		"PC_2,Pl. Catalunya,41.385,2.170,0,\n" +
+		"ALFA_2,Alfa,41.380,2.160,0,\n" +
+		"ALFA_1,Alfa,41.380,2.160,0,\n"
+	tt := openRailTestTimetableWith(t, feed)
+	ctx := context.Background()
+	h := TranslatedString{{Language: "ca", Text: "Obres a diverses estacions"}}
+
+	// Duplicate alert ID "dup-merge" with overlapping and out-of-order stops sharing names.
+	fm := &FeedMessage{Entities: []Entity{
+		{ID: "dup-merge", Alert: &Alert{
+			HeaderText: h,
+			InformedEntities: []EntitySelector{
+				{RouteID: "RL6"},
+				{StopID: "PC_3"}, {StopID: "PC_1"}, {StopID: "B"},
+			},
+		}},
+		{ID: "dup-merge", Alert: &Alert{
+			HeaderText: h,
+			InformedEntities: []EntitySelector{
+				{RouteID: "RL6"},
+				{StopID: "PC_2"}, {StopID: "ALFA_2"}, {StopID: "ALFA_1"}, {StopID: "PC_1"},
+			},
+		}},
+	}}
+
+	wantStops := []railAlertStop{
+		{ID: "ALFA_1", Name: "Alfa"},
+		{ID: "ALFA_2", Name: "Alfa"},
+		{ID: "B", Name: "Gràcia"},
+		{ID: "PC_1", Name: "Pl. Catalunya"},
+		{ID: "PC_2", Name: "Pl. Catalunya"},
+		{ID: "PC_3", Name: "Pl. Catalunya"},
+	}
+
+	prevPollers := rtLivePollers.Load()
+	prevMov := movAlertsLive.Load()
+	prevSag := sagalesLive.Load()
+	t.Cleanup(func() {
+		rtLivePollers.Store(prevPollers)
+		movAlertsLive.Store(prevMov)
+		sagalesLive.Store(prevSag)
+	})
+	movAlertsLive.Store(nil)
+	sagalesLive.Store(nil)
+
+	s := &Server{}
+	var baseline string
+	for iter := 0; iter < 50; iter++ {
+		alerts := buildRailAlerts(ctx, "fgc", tt, fm)
+		if len(alerts) != 1 {
+			t.Fatalf("iter %d: expected 1 merged alert, got %d", iter, len(alerts))
+		}
+		if len(alerts[0].Stops) != len(wantStops) {
+			t.Fatalf("iter %d: stops len = %d, want %d (%+v)", iter, len(alerts[0].Stops), len(wantStops), alerts[0].Stops)
+		}
+		for i, w := range wantStops {
+			if alerts[0].Stops[i] != w {
+				t.Fatalf("iter %d: stop[%d] = %+v, want %+v", iter, i, alerts[0].Stops[i], w)
+			}
+		}
+
+		p := &rtPoller{src: rtSource{AgencyID: "fgc"}}
+		p.alerts.Store(&alerts)
+		pollers := []*rtPoller{p}
+		rtLivePollers.Store(&pollers)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/rail/alerts?agency=fgc", nil)
+		q := &xreq{r: req, method: http.MethodGet, params: O(), query: O("agency", "fgc")}
+		rec := httptest.NewRecorder()
+		res := newXres(rec, q)
+		if err := s.hRailAlerts(q, res); err != nil {
+			t.Fatalf("iter %d: hRailAlerts error: %v", iter, err)
+		}
+		got := string(res.body)
+		if iter == 0 {
+			baseline = got
+		} else if got != baseline {
+			t.Fatalf("hRailAlerts drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+		}
+	}
+}

@@ -168,7 +168,13 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 		if list[i].distM != list[j].distM {
 			return list[i].distM < list[j].distM
 		}
-		return list[i].code < list[j].code
+		if list[i].code != list[j].code {
+			return list[i].code < list[j].code
+		}
+		if list[i].agencyID != list[j].agencyID {
+			return list[i].agencyID < list[j].agencyID
+		}
+		return list[i].lineID < list[j].lineID
 	})
 	if len(list) > 16 {
 		list = list[:16]

@@ -897,3 +897,37 @@ func BenchmarkLiveDelaysLineStats24h(b *testing.B) {
 		}
 	}
 }
+
+func TestLiveDelaysLineReportDeterminism(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+	stops := []string{
+		"Zeta", "Alfa", "Delta", "Beta", "Gamma", "Omega",
+		"Epsilon", "Theta", "Kappa", "Lambda", "Mu", "Nu",
+	}
+	for i, st := range stops {
+		s.record(ambAgencyID, "B25", st, fmt.Sprintf("trip-%d", i), 180, t0.Add(time.Duration(i)*time.Second))
+	}
+
+	var baseline string
+	for iter := 0; iter < 50; iter++ {
+		lr := s.lineReport(ambAgencyID, "B25", 24, t0.Add(5*time.Minute))
+		got := string(toJSON(lr))
+		if iter == 0 {
+			baseline = got
+			rows := lr.Arr("stations")
+			if len(rows) != len(stops) {
+				t.Fatalf("stations len = %d, want %d", len(rows), len(stops))
+			}
+			for i := 1; i < len(rows); i++ {
+				prev := rows[i-1].(*Obj).Str("station")
+				cur := rows[i].(*Obj).Str("station")
+				if prev >= cur {
+					t.Fatalf("stations not strictly sorted at %d: %q >= %q", i, prev, cur)
+				}
+			}
+		} else if got != baseline {
+			t.Fatalf("lineReport output drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+		}
+	}
+}

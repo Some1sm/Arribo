@@ -2877,3 +2877,84 @@ func TestRailLegGeometryAndStopsFallbacks(t *testing.T) {
 		t.Fatalf("reversed stops = (inter=%d, poly=%d, est=%v), want (0, 2, true)", len(inter), len(poly), est)
 	}
 }
+
+func TestRailEndsForAndRailPlanOpDeterminismAtCutoff(t *testing.T) {
+	const baseLat, baseLon = 41.5500, 2.1000
+	// Pick 8 rank-3 operators from lineOperators() (all allowed by railPlanOperators)
+	// and place one stop for each at the exact same coordinate so rank (3) and minWalk (0)
+	// tie across the 6-operator truncation cutoff.
+	agencies := []string{
+		ambAgencyID,
+		gironaAgencyID,
+		emtTarragonaAgencyID,
+		reusAgencyID,
+		movVallesAgencyID,
+		gencatBusAgencyID,
+		"tus_sabadell",
+		"tmesa_terrassa",
+	}
+	for idx, ag := range agencies {
+		code := fmt.Sprintf("B%02d", idx+1)
+		setTestRTCatalogOp(t, ag, &rtCatalogOp{
+			AgencyID: ag,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: code, Name: ag + " " + code}},
+			Profiles: map[string]*rtLineProfile{
+				code: {
+					Code: code,
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Stops: []rtLineStop{{
+							ID:   ag + "_S1",
+							Name: "Interchange " + ag,
+							Lat:  baseLat,
+							Lon:  baseLon,
+						}},
+					}},
+				},
+			},
+		})
+	}
+
+	sortedAll := append([]string(nil), agencies...)
+	sort.Strings(sortedAll)
+	wantSix := sortedAll[:6]
+
+	for iter := 0; iter < 50; iter++ {
+		ends := railEndsFor("Interchange", baseLat, baseLon, true, 1000)
+		gotAgencies := make([]string, 0, len(ends))
+		for _, e := range ends {
+			gotAgencies = append(gotAgencies, e.Agency)
+		}
+		sort.Strings(gotAgencies)
+		if !reflect.DeepEqual(gotAgencies, wantSix) {
+			t.Fatalf("iter %d: selected agencies = %v, want %v", iter, gotAgencies, wantSix)
+		}
+	}
+
+	// Also exercise railPlanOp across 50 iterations with tied operator selection.
+	t.Setenv("DATA_DIR", t.TempDir())
+	k := &Worker{railTT: &railTimetables{}}
+	defer k.railTT.close()
+	args := O(
+		"from", O("name", "Interchange", "lat", baseLat, "lon", baseLon, "hasPoint", true),
+		"to", O("name", "Interchange", "lat", baseLat+0.001, "lon", baseLon+0.001, "hasPoint", true),
+		"departUnix", float64(time.Date(2026, 12, 16, 10, 0, 0, 0, madrid).Unix()),
+		"walkingSpeed", 80.0,
+		"maxWalkingDistance", 1000.0,
+		"preference", "fastest",
+	)
+	var baseline string
+	for iter := 0; iter < 50; iter++ {
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("iter %d: railPlanOp error: %v", iter, err)
+		}
+		got := string(toJSON(res))
+		if iter == 0 {
+			baseline = got
+		} else if got != baseline {
+			t.Fatalf("railPlanOp drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+		}
+	}
+}

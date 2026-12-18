@@ -461,14 +461,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	}
 	// In the order trains are expected (a late train may now come after a
 	// later scheduled one), then the first railDepShown.
-	sort.SliceStable(deps, func(i, j int) bool {
-		a := jsString(deps[i].(*Obj).Get("expectedIso"))
-		b := jsString(deps[j].(*Obj).Get("expectedIso"))
-		if a == "" || b == "" {
-			return a == "" && b != "" // missing timestamps sort last
-		}
-		return a < b
-	})
+	sortRailDepartures(deps)
 	if len(deps) > railDepShown {
 		deps = deps[:railDepShown]
 	}
@@ -480,6 +473,29 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 		"calendarExpired", calExpired,
 		"attribution", trainAttribution[info.ID],
 	)
+}
+
+func sortRailDepartures(deps []any) {
+	sort.SliceStable(deps, func(i, j int) bool {
+		oi, oj := deps[i].(*Obj), deps[j].(*Obj)
+		a := jsString(oi.Get("expectedIso"))
+		b := jsString(oj.Get("expectedIso"))
+		if a != b {
+			if a == "" || b == "" {
+				return a != "" && b == "" // missing timestamps sort last
+			}
+			return a < b
+		}
+		ai := jsString(oi.Get("aimedIso"))
+		aj := jsString(oj.Get("aimedIso"))
+		if ai != aj {
+			if ai == "" || aj == "" {
+				return ai != "" && aj == ""
+			}
+			return ai < aj
+		}
+		return jsString(oi.Get("tripId")) < jsString(oj.Get("tripId"))
+	})
 }
 
 // lineStop finds a station of the line's profile by id.

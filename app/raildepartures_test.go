@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -682,5 +684,147 @@ func TestRecordScheduleLiveDelaySkipsExpiredFeed(t *testing.T) {
 	recordScheduleLiveDelay(context.Background(), testAgency, "L1", "S1", "Origin", 0, expected, now)
 	if got := snapshotLiveDelaySamples(testAgency); len(got) != 0 {
 		t.Fatalf("expected 0 live delay samples on expired GTFS feed, got %+v", got)
+	}
+}
+
+func TestSortRailDeparturesEmptyExpectedIsoAndTieBreakers(t *testing.T) {
+	// 1. Missing expectedIso must sort AFTER all timed departures and must never
+	// displace valid timed departures before railDepShown truncation.
+	deps := []any{
+		O("tripId", "missing-b", "aimedIso", "2026-12-16T09:05:00.000Z", "expectedIso", ""),
+		O("tripId", "missing-a", "aimedIso", "2026-12-16T09:05:00.000Z", "expectedIso", ""),
+		O("tripId", "missing-no-aimed", "aimedIso", "", "expectedIso", ""),
+	}
+	base := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	for i := railDepShown + 1; i >= 0; i-- {
+		ts := isoString(base.Add(time.Duration(i) * time.Minute).UnixMilli())
+		deps = append(deps, O(
+			"tripId", fmt.Sprintf("timed-%02d", i),
+			"aimedIso", ts,
+			"expectedIso", ts,
+		))
+	}
+
+	sortRailDepartures(deps)
+	if len(deps) <= railDepShown {
+		t.Fatalf("expected > railDepShown (%d) departures, got %d", railDepShown, len(deps))
+	}
+	truncated := deps[:railDepShown]
+	for i, raw := range truncated {
+		o := raw.(*Obj)
+		if o.Str("expectedIso") == "" {
+			t.Fatalf("empty expectedIso displaced valid timed departure at index %d: %s", i, toJSON(o))
+		}
+		wantID := fmt.Sprintf("timed-%02d", i)
+		if o.Str("tripId") != wantID {
+			t.Fatalf("truncated[%d].tripId = %q, want %q", i, o.Str("tripId"), wantID)
+		}
+	}
+	// The last 3 items in the full sorted slice must be the 3 missing-expectedIso entries,
+	// ordered by (aimedIso with empty last, tripId).
+	tail := deps[len(deps)-3:]
+	wantTail := []string{"missing-a", "missing-b", "missing-no-aimed"}
+	for i, want := range wantTail {
+		if got := tail[i].(*Obj).Str("tripId"); got != want {
+			t.Fatalf("tail[%d].tripId = %q, want %q", i, got, want)
+		}
+	}
+
+	// 2. Tied expectedIso breaks ties deterministically by aimedIso, then tripId.
+	tied := []any{
+		O("tripId", "T3", "aimedIso", "2026-12-16T10:05:00.000Z", "expectedIso", "2026-12-16T10:10:00.000Z"),
+		O("tripId", "T1", "aimedIso", "2026-12-16T10:05:00.000Z", "expectedIso", "2026-12-16T10:10:00.000Z"),
+		O("tripId", "T2", "aimedIso", "2026-12-16T10:02:00.000Z", "expectedIso", "2026-12-16T10:10:00.000Z"),
+	}
+	sortRailDepartures(tied)
+	wantTied := []string{"T2", "T1", "T3"}
+	for i, want := range wantTied {
+		if got := tied[i].(*Obj).Str("tripId"); got != want {
+			t.Fatalf("tied[%d].tripId = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestRailDeparturesHandlerDeterminism(t *testing.T) {
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "L6", Name: "L6"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{{
+						ID: "ST1", Name: "Sarrià", Lat: 41.398, Lon: 2.125,
+					}},
+				}},
+			},
+		},
+	})
+
+	// Build scheduled departures with identical expected times (same departUnix)
+	// and different tripIds in scrambled order, served through /api/line/fgc:L6/stop/ST1/departures.
+	departUnix := float64(time.Now().Unix() + 900)
+	s := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		if op != "getRailDepartures" {
+			return nil, fmt.Errorf("unexpected op %s", op)
+		}
+		// Build from a Go map to simulate randomized input ordering across calls.
+		raw := map[string]float64{
+			"trip-d": departUnix,
+			"trip-a": departUnix,
+			"trip-c": departUnix,
+			"trip-b": departUnix,
+			"trip-e": departUnix + 60,
+		}
+		sched := make([]any, 0, len(raw))
+		for id, du := range raw {
+			sched = append(sched, O(
+				"tripId", id,
+				"headsign", "Pl. Catalunya",
+				"directionId", 0.0,
+				"departUnix", du,
+				"stopId", "ST1",
+				"platform", "1",
+			))
+		}
+		return O("departures", sched, "platforms", O(), "usualPlatforms", nil, "calendarExpired", false), nil
+	})
+
+	var baseline string
+	for iter := 0; iter < 50; iter++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/line/fgc:L6/stop/ST1/departures", nil)
+		q := &xreq{
+			r:      req,
+			method: http.MethodGet,
+			params: O("lineId", "fgc:L6", "stopId", "ST1"),
+			query:  O(),
+		}
+		rec := httptest.NewRecorder()
+		res := newXres(rec, q)
+		if !s.hRailLine(q, res, "departures") {
+			t.Fatalf("iter %d: hRailLine did not handle fgc:L6 departures", iter)
+		}
+		if res.status != 200 {
+			t.Fatalf("iter %d: status = %d, want 200 (%s)", iter, res.status, string(res.body))
+		}
+		got := string(res.body)
+		if iter == 0 {
+			baseline = got
+			parsed, _ := parseJSON(res.body)
+			deps := parsed.(*Obj).ObjAt("data").Arr("departures")
+			wantIDs := []string{"trip-a", "trip-b", "trip-c", "trip-d", "trip-e"}
+			if len(deps) != len(wantIDs) {
+				t.Fatalf("departures len = %d, want %d", len(deps), len(wantIDs))
+			}
+			for i, w := range wantIDs {
+				if id := deps[i].(*Obj).Str("tripId"); id != w {
+					t.Fatalf("departures[%d].tripId = %q, want %q", i, id, w)
+				}
+			}
+		} else if got != baseline {
+			t.Fatalf("departures handler drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
+		}
 	}
 }
