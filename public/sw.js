@@ -52,7 +52,11 @@ const STATIC_SHELL_ASSETS = [
     'screens/main/traffic-overlay',
     'screens/main/proximity-alarm',
     'screens/main/network-controls',
+    'screens/main/workspace-card-order',
     'screens/main/network-lifecycle',
+    'screens/main/map-resize-controls',
+    'screens/main/landing-map-ui',
+    'screens/main/network-feed',
     'screens/main/network-filters',
     'screens/main/main-boot'
   ].map(name => `/js/${name}.js?v=${VERSION}`)

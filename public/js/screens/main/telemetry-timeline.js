@@ -358,6 +358,68 @@
       const atEnd = Math.ceil(track.scrollLeft + track.clientWidth) >= (track.scrollWidth - 5) || !canScroll;
       rightBtn.classList.toggle('is-disabled', atEnd);
     }
+  },
+
+  setupTimelineInteractions() {
+    // Timeline Horizontal Interaction (Mouse Wheel, Drag-to-Scroll, Arrow Navigation)
+    const timelineContainer = document.getElementById('corridor-timeline-container');
+    if (timelineContainer) {
+      // 1. Mouse wheel horizontal scrolling (translates deltaY to scrollLeft)
+      timelineContainer.addEventListener('wheel', (e) => {
+        const track = e.target.closest('.corridor-timeline-track');
+        if (!track) return;
+        if (e.deltaY !== 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+          e.preventDefault();
+          track.scrollLeft += e.deltaY * 1.2;
+        }
+      }, { passive: false });
+
+      // 2. Mouse Drag-to-Scroll (Fluid pan)
+      let isDragging = false;
+      let startX = 0;
+      let startScroll = 0;
+      let activeTrack = null;
+
+      const onMouseMove = (e) => {
+        if (!isDragging || !activeTrack) return;
+        const dx = e.pageX - startX;
+        if (Math.abs(dx) > 4) {
+          this._timelineDragged = true;
+          e.preventDefault();
+        }
+        activeTrack.scrollLeft = startScroll - dx;
+      };
+
+      const onMouseUp = () => {
+        if (isDragging && activeTrack) {
+          activeTrack.classList.remove('is-dragging');
+        }
+        isDragging = false;
+        activeTrack = null;
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        setTimeout(() => { this._timelineDragged = false; }, 60);
+      };
+
+      timelineContainer.addEventListener('mousedown', (e) => {
+        const track = e.target.closest('.corridor-timeline-track');
+        if (!track || e.target.closest('button')) return;
+        isDragging = true;
+        activeTrack = track;
+        startX = e.pageX;
+        startScroll = track.scrollLeft;
+        this._timelineDragged = false;
+        track.classList.add('is-dragging');
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+      });
+
+      // 3. Update arrow button states on scroll
+      timelineContainer.addEventListener('scroll', (e) => {
+        const track = e.target.closest('.corridor-timeline-track');
+        if (track) this.updateTimelineScrollButtons(track);
+      }, { capture: true, passive: true });
+    }
   }
   });
 })();

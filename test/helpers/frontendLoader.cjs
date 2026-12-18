@@ -82,7 +82,11 @@ const MAIN_APP_CORE_FILES = [
   'public/js/screens/main/traffic-overlay.js',
   'public/js/screens/main/proximity-alarm.js',
   'public/js/screens/main/network-controls.js',
+  'public/js/screens/main/workspace-card-order.js',
   'public/js/screens/main/network-lifecycle.js',
+  'public/js/screens/main/map-resize-controls.js',
+  'public/js/screens/main/landing-map-ui.js',
+  'public/js/screens/main/network-feed.js',
   'public/js/screens/main/network-filters.js'
 ];
 
