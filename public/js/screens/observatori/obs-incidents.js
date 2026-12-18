@@ -227,64 +227,6 @@
       `;
     },
 
-    _renderInvestigationSection(investigationList, selectedHours, options = {}) {
-      const wrapperClass = options.standalone ? 'inc-investigation-section inc-investigation-section--standalone' : 'inc-investigation-section';
-      const statusBadgeHtml = `
-        <span class="inc-status-pending">
-          ${this.esc(this.t('dades.incStatusPending'))}
-        </span>
-      `;
-      return `
-        <div class="${wrapperClass}" id="section-investigation-incidents">
-          <div class="inc-section-head">
-            <div>
-              <span class="chip chip-plain chip-danger">${this.esc(this.t('dades.incInvBadge'))}</span>
-              <h4 class="inc-section-title">
-                ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
-              </h4>
-              <p class="inc-section-desc">
-                ${this.t('dades.incInvDesc')}
-              </p>
-            </div>
-            ${investigationList.length > 0 ? `
-              <button type="button" class="btn-report-action btn-report-investigation" id="btn-copy-investigation-report" title="${this.esc(this.t('dades.incInvCopyTip'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <span>${this.esc(this.t('dades.incInvCopyBtn'))}</span>
-              </button>
-            ` : ''}
-          </div>
-
-          ${investigationList.length === 0 ? `
-            <div class="inc-empty-box">
-              ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
-            </div>
-          ` : `
-            ${this.renderAccessibleTable({
-              className: 'observatori-table',
-              caption: this.t('dades.incInvTitle', { n: investigationList.length }),
-              columns: [
-                { label: '#', className: 'inc-col-rank' },
-                this.t('dades.incColDelaySent'),
-                this.t('dades.contrastColLine'),
-                this.t('dades.incColStop'),
-                this.t('dades.incColDateTime'),
-                this.t('dades.incColStatus'),
-                { label: this.t('dades.invColSignal'), className: 'inc-col-signal', title: this.t('dades.incColSignalTip') },
-                { label: this.t('dades.incColMap'), className: 'inc-col-center' }
-              ],
-              rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
-                delayColor: 'var(--accent-danger)',
-                contextHtml: statusBadgeHtml,
-                gpsTooltipKey: 'dades.incSigTipGps',
-                estTooltipKey: 'dades.incSigTipEstShort'
-              })).join(''),
-              scrollable: true
-            })}
-          `}
-        </div>
-      `;
-    },
-
     _renderIncidentDrilldownPanel() {
       return `
         <div id="incident-drilldown-panel" class="drilldown-panel u-hidden">
@@ -443,6 +385,23 @@
 
         <!-- View Content Partition -->
         <div id="incident-tab-panel" role="tabpanel">
+        ${this._renderIncidentTabPanelContent(data, selectedHours, activeTab)}
+        </div>
+
+        ${this._renderEdgeCaseTable(data)}
+      `;
+      this.initObservatoriTableScrolls();
+    },
+
+    _renderIncidentTabPanelContent(data, selectedHours = 168, activeTab = 'top') {
+      const s = data.summary || {};
+      const topList = data.topIncidents || [];
+      const investigationList = data.investigationIncidents || [];
+      const anomaliesList = data.telemetryAnomalies || [];
+      const tripsList = data.incidentTrips || [];
+      const minThr = s.minDelayThreshold || 5;
+
+      return `
         ${activeTab === 'top' ? `
           <!-- Table 1: Top Delays Table (Peak per Trip 0-24m) -->
           <div class="inc-top-bar">
@@ -698,11 +657,42 @@
             </div>
           `}
         `}
-        </div>
-
-        ${this._renderEdgeCaseTable(data)}
       `;
-      this.initObservatoriTableScrolls();
+    },
+
+    switchIncidentSubTab(mode = 'top') {
+      const activeTab = mode || 'top';
+      this._currentIncidentMode = activeTab;
+      if (!this.lastIncidentData) {
+        this.openDelayIncidentsView(this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
+        return;
+      }
+      const panel = document.getElementById('incident-tab-panel');
+      if (!panel) {
+        this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
+        return;
+      }
+      this._inspectAbort?.abort();
+      this._lastIncidentInspect = null;
+      this._inspectTriggerEl = null;
+
+      const container = document.getElementById('journalism-incidents-container');
+      const containerTabs = container && typeof container.querySelectorAll === 'function'
+        ? container.querySelectorAll('.incident-view-mode-tab')
+        : [];
+      const tabButtons = containerTabs.length
+        ? containerTabs
+        : document.querySelectorAll('.incident-view-mode-tab');
+      tabButtons.forEach(btn => {
+        const btnMode = btn.dataset?.incidentTab || btn.getAttribute?.('data-incident-tab');
+        const isActive = btnMode === activeTab;
+        btn.classList?.toggle('active', isActive);
+        btn.setAttribute?.('aria-selected', String(isActive));
+        btn.setAttribute?.('tabindex', isActive ? '0' : '-1');
+      });
+
+      panel.innerHTML = this._renderIncidentTabPanelContent(this.lastIncidentData, this._currentIncidentHours || 168, activeTab);
+      this.initObservatoriTableScrolls(panel);
     }
   });
 })();

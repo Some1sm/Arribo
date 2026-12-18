@@ -364,10 +364,11 @@
       }
     },
 
-    initObservatoriTableScrolls() {
+    initObservatoriTableScrolls(root = document) {
       const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn => fn());
       schedule(() => {
-        const wrappers = document.querySelectorAll('.observatori-table-wrapper, .drilldown-table-scroll');
+        const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+        const wrappers = scope.querySelectorAll('.observatori-table-wrapper, .drilldown-table-scroll');
         wrappers.forEach(wrapper => {
           const updateScrollState = () => {
             const maxScroll = wrapper.scrollWidth - wrapper.clientWidth;

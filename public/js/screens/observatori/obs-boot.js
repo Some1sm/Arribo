@@ -222,7 +222,7 @@
           const mode = tabBtn.dataset.incidentTab;
           this._currentIncidentMode = mode;
           if (this.lastIncidentData) {
-            this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, mode);
+            this.switchIncidentSubTab(mode);
           } else {
             this.openDelayIncidentsView(this._currentIncidentLine || 'all', this._currentIncidentHours || 168, mode);
           }
