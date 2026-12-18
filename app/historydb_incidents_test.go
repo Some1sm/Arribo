@@ -1753,3 +1753,337 @@ func TestIncidentsShell(t *testing.T) {
 		})
 	}
 }
+
+func TestIncidentBatchWindowFilterSparseMultiDay(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	const min = 60 * 1000.0
+
+	day1 := testDayBaseMs(5, 10)
+	day5 := testDayBaseMs(1, 10)
+
+	// Two sparse vehicle clusters for the same bus 4 days apart, plus 120 out-of-window rows in between.
+	if err := h.withTx(func() error {
+		// Day 1 vehicle cluster + recovery (delay 8 -> 2, drop < 10 min so not a trip_relink)
+		for s := 0; s < 2; s++ {
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '8801', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 8, 1, 1)`,
+				day1+float64(s)*2*min, stops0[s+1],
+			); err != nil {
+				return err
+			}
+		}
+		if _, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+			 VALUES (?, '8801', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 2, 1, 0)`,
+			day1+6*min, stops0[3],
+		); err != nil {
+			return err
+		}
+
+		// Out-of-window noise rows across the 4-day gap for vehicle 8801 and vehicle-less L1.
+		for k := 1; k <= 120; k++ {
+			ts := day1 + float64(k)*45*min
+			if ts >= day5-20*min {
+				break
+			}
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '8801', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 2, 1, 0)`,
+				ts, stops0[2],
+			); err != nil {
+				return err
+			}
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 1, 1, 0)`,
+				ts, stops0[2],
+			); err != nil {
+				return err
+			}
+		}
+
+		// Day 5 vehicle cluster + recovery (delay 9 -> 2, drop < 10 min so not a trip_relink)
+		for s := 0; s < 2; s++ {
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '8801', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 9, 1, 1)`,
+				day5+float64(s)*2*min, stops0[s+1],
+			); err != nil {
+				return err
+			}
+		}
+		if _, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+			 VALUES (?, '8801', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 2, 1, 0)`,
+			day5+6*min, stops0[3],
+		); err != nil {
+			return err
+		}
+
+		// Two sparse vehicle-less clusters 4 days apart with recovery pings inside their 15m windows.
+		for _, base := range []float64{day1 + 30*min, day5 + 30*min} {
+			for s := 0; s < 2; s++ {
+				if _, err := h.run(
+					`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+					 VALUES (?, '', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 9, 1, 1)`,
+					base+float64(s)*2*min, stops0[s+1],
+				); err != nil {
+					return err
+				}
+			}
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 1, 1, 0)`,
+				base+6*min, stops0[3],
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed sparse multi-day fixture: %v", err)
+	}
+
+	var trajSQL, fallbackSQL string
+	h.onQuery = func(q string) {
+		if strings.Contains(q, "WHERE vehicle_id IN (") && strings.Contains(q, "FROM delay_logs") {
+			trajSQL = q
+		}
+		if strings.Contains(q, "WHERE line_code IN (") && strings.Contains(q, "FROM delay_logs") {
+			fallbackSQL = q
+		}
+	}
+	res := h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+	h.onQuery = nil
+
+	if !strings.Contains(trajSQL, "AND ((timestamp >= ? AND timestamp <= ?) OR (timestamp >= ? AND timestamp <= ?))") {
+		t.Fatalf("expected merged window predicate in trajectory query, got:\n%s", trajSQL)
+	}
+	if !strings.Contains(fallbackSQL, "AND ((timestamp > ? AND timestamp <= ?) OR (timestamp > ? AND timestamp <= ?))") {
+		t.Fatalf("expected merged window predicate in fallback query, got:\n%s", fallbackSQL)
+	}
+
+	trips := res.Arr("incidentTrips")
+	if len(trips) != 4 {
+		t.Fatalf("expected 4 incidentTrips, got %d", len(trips))
+	}
+	for i, raw := range trips {
+		tr := asObj(raw)
+		if tr.Str("endReason") != "recovered" {
+			t.Errorf("trip[%d] (veh=%q) endReason = %q, want recovered", i, tr.Str("vehicleId"), tr.Str("endReason"))
+		}
+	}
+
+	// Verify EXPLAIN QUERY PLAN still uses idx_delay_veh_cover and idx_delay_line_time with merged window predicates.
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	trajPlan, err := rdr.all("EXPLAIN QUERY PLAN "+trajSQL, "8801", day1, day5+20*min, day1, day1+20*min, day5, day5+20*min)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN trajectory: %v", err)
+	}
+	var trajDetails []string
+	for _, r := range trajPlan {
+		trajDetails = append(trajDetails, r.Str("detail"))
+	}
+	if !strings.Contains(strings.Join(trajDetails, "\n"), "idx_delay_veh_cover") {
+		t.Errorf("windowed trajectory query did not use idx_delay_veh_cover:\n%s", strings.Join(trajDetails, "\n"))
+	}
+
+	fbPlan, err := rdr.all("EXPLAIN QUERY PLAN "+fallbackSQL, "L1", "1", day1, day5+45*min, 5.0, day1+30*min, day1+47*min, day5+30*min, day5+47*min)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN fallback: %v", err)
+	}
+	var fbDetails []string
+	for _, r := range fbPlan {
+		fbDetails = append(fbDetails, r.Str("detail"))
+	}
+	if !strings.Contains(strings.Join(fbDetails, "\n"), "idx_delay_line_time") {
+		t.Errorf("windowed fallback query did not use idx_delay_line_time:\n%s", strings.Join(fbDetails, "\n"))
+	}
+
+	// Verify > 32 disjoint merged windows omit the OR predicate.
+	var many []tsWindow
+	for i := 0; i < 40; i++ {
+		lo := float64(i * 1000)
+		many = append(many, tsWindow{lo: lo, hi: lo + 100})
+	}
+	if sql, args := buildWindowFilterSQL(mergeTimeWindows(many), false); sql != "" || len(args) != 0 {
+		t.Errorf("expected empty window SQL when > 32 intervals, got sql=%q args=%d", sql, len(args))
+	}
+}
+
+func TestFetchTrajectoryRowsBatchCap2000(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	base := testDayBaseMs(1, 10)
+	const totalRows = 2050
+
+	if err := h.withTx(func() error {
+		for i := 0; i < totalRows; i++ {
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '8901', '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, 8, 1, 1)`,
+				base+float64(i)*100, stops0[1+(i%3)],
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed >2000 trajectory rows: %v", err)
+	}
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	clusters := []*incTrack{
+		{
+			vehicleID: "8901",
+			lineCode:  "L1",
+			firstTs:   base,
+			lastTs:    base + float64(totalRows)*100,
+		},
+	}
+	got, err := rdr.fetchTrajectoryRowsBatch(clusters)
+	if err != nil {
+		t.Fatalf("fetchTrajectoryRowsBatch: %v", err)
+	}
+	if len(got) != 1 || len(got[0]) != trajRowCap {
+		t.Fatalf("expected %d capped trajectory rows, got %d", trajRowCap, len(got[0]))
+	}
+	if got[0][0].ts != base || got[0][trajRowCap-1].ts != base+float64(trajRowCap-1)*100 {
+		t.Errorf("trajectory cap order mismatch: first=%v last=%v, want first=%v last=%v",
+			got[0][0].ts, got[0][trajRowCap-1].ts, base, base+float64(trajRowCap-1)*100)
+	}
+}
+
+func TestFetchFallbackRowsBatchCap10AndChunkNormalization(t *testing.T) {
+	h := newTestHistoryDB(t)
+	base := testDayBaseMs(1, 10)
+	const min = 60 * 1000.0
+
+	// 1) >10 fallback rows in window plus extra rows after window to exercise cap=10 and early stop.
+	if err := h.withTx(func() error {
+		for i := 1; i <= 25; i++ {
+			lc := "L1"
+			if i%2 == 0 {
+				lc = "1"
+			}
+			if _, err := h.run(
+				`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+				 VALUES (?, '', '1', ?, '0', 'Mataró Bus', 'mataro', ?, 1, 1, 0)`,
+				base+float64(i)*1000, lc, fmt.Sprintf("Stop_%02d", i),
+			); err != nil {
+				return err
+			}
+		}
+		// Add 105 distinct line pairs (210 line codes > sqlInChunkSize=200) to force multi-chunk execution,
+		// with matching rows for the final line (L105 / 105) at identical timestamps to verify pairing & (ts, seq) tie-breaking.
+		for ln := 2; ln <= 105; ln++ {
+			codeL := fmt.Sprintf("L%d", ln)
+			codeNoL := fmt.Sprintf("%d", ln)
+			if ln == 105 {
+				// Insert interleaved same-timestamp rows under "L105" and "105".
+				for k := 0; k < 12; k++ {
+					lc := codeL
+					if k%2 == 1 {
+						lc = codeNoL
+					}
+					ts := base + float64(1+k/2)*1000
+					if _, err := h.run(
+						`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+						 VALUES (?, '', ?, ?, '0', 'Mataró Bus', 'mataro', ?, 1, 1, 0)`,
+						ts, codeNoL, lc, fmt.Sprintf("L105_Stop_%02d", k),
+					); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed fallback cap & chunk fixture: %v", err)
+	}
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	clusters := make([]*incTrack, 0, 105)
+	for ln := 1; ln <= 105; ln++ {
+		code := fmt.Sprintf("L%d", ln)
+		if ln == 105 {
+			code = "105" // normalized to ("L105", "105")
+		}
+		clusters = append(clusters, &incTrack{
+			lineCode: code,
+			lastTs:   base,
+		})
+	}
+
+	var fallbackQueries int
+	h.onQuery = func(q string) {
+		if strings.Contains(q, "WHERE line_code IN (") && strings.Contains(q, "FROM delay_logs") {
+			fallbackQueries++
+		}
+	}
+	got, err := rdr.fetchFallbackRowsBatch(clusters, 5.0)
+	h.onQuery = nil
+	if err != nil {
+		t.Fatalf("fetchFallbackRowsBatch: %v", err)
+	}
+	if fallbackQueries != 2 {
+		t.Fatalf("expected 2 chunked fallback queries for 210 line codes, got %d", fallbackQueries)
+	}
+
+	// Cluster 0 (L1 / 1): exactly 10 candidates in ascending timestamp order (Stop_01..Stop_10).
+	if len(got[0]) != fallbackCandidateCap {
+		t.Fatalf("L1 fallback candidates len = %d, want %d", len(got[0]), fallbackCandidateCap)
+	}
+	for i, c := range got[0] {
+		wantStop := fmt.Sprintf("Stop_%02d", i+1)
+		if jsString(c.stopName) != wantStop {
+			t.Errorf("L1 candidate[%d].stopName = %q, want %q", i, jsString(c.stopName), wantStop)
+		}
+	}
+
+	// Cluster 104 (105 -> paired L105 & 105 in chunk 2): exactly 10 candidates in (ts, id/seq) order (L105_Stop_00..09).
+	c105 := got[104]
+	if len(c105) != fallbackCandidateCap {
+		t.Fatalf("L105 fallback candidates len = %d, want %d", len(c105), fallbackCandidateCap)
+	}
+	for i, c := range c105 {
+		wantStop := fmt.Sprintf("L105_Stop_%02d", i)
+		if jsString(c.stopName) != wantStop {
+			t.Errorf("L105 candidate[%d].stopName = %q, want %q", i, jsString(c.stopName), wantStop)
+		}
+	}
+
+	// Verify insertFallbackCandidate maintains top-10 (ts, seq) order even when rows arrive out of timestamp order across chunks.
+	var merged []fallbackRow
+	for _, r := range []fallbackRow{
+		{stopName: "t20_s1", ts: 20, seq: 1},
+		{stopName: "t30_s2", ts: 30, seq: 2},
+		{stopName: "t10_s3", ts: 10, seq: 3},
+		{stopName: "t20_s0", ts: 20, seq: 0},
+	} {
+		merged = insertFallbackCandidate(merged, r)
+	}
+	wantOrder := []string{"t10_s3", "t20_s0", "t20_s1", "t30_s2"}
+	for i, want := range wantOrder {
+		if jsString(merged[i].stopName) != want {
+			t.Errorf("insertFallbackCandidate[%d] = %q, want %q", i, jsString(merged[i].stopName), want)
+		}
+	}
+}
