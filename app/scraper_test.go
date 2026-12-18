@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -695,6 +696,83 @@ func TestDiffAgainstShippedBranches(t *testing.T) {
 
 		if _, err := diffAgainstShipped(shipped, fresh); !errors.Is(err, errTypeError) {
 			t.Fatalf("expected errTypeError on nullish trip element, got %v", err)
+		}
+	})
+}
+
+func TestFetchTimetablePageCtxAndScrapeSeasonsCtxDeadline(t *testing.T) {
+	if driftCheckTotalTimeout != 60*time.Second {
+		t.Fatalf("driftCheckTotalTimeout = %v, want 60s", driftCheckTotalTimeout)
+	}
+	if driftCheckPageTimeout != 30*time.Second {
+		t.Fatalf("driftCheckPageTimeout = %v, want 30s", driftCheckPageTimeout)
+	}
+
+	t.Run("fetchTimetablePageCtx_respects_shorter_parent_deadline", func(t *testing.T) {
+		unblock := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+		}))
+		defer func() {
+			close(unblock)
+			srv.Close()
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		_, err := fetchTimetablePageCtx(ctx, srv.URL+"/slow")
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("fetchTimetablePageCtx took %v, expected abort near 80ms", elapsed)
+		}
+	})
+
+	t.Run("scrapeSeasonsCtx_sequential_and_bounded_by_shared_deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		defer cancel()
+
+		var active atomic.Int32
+		var maxConcurrent atomic.Int32
+		var calls atomic.Int32
+
+		start := time.Now()
+		_, err := scrapeSeasonsCtx(ctx, O(), func(callCtx context.Context, _ string) (string, error) {
+			cur := active.Add(1)
+			for {
+				prev := maxConcurrent.Load()
+				if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer active.Add(-1)
+			calls.Add(1)
+			select {
+			case <-callCtx.Done():
+				return "", callCtx.Err()
+			case <-time.After(5 * time.Second):
+				return "<html></html>", nil
+			}
+		})
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("scrapeSeasonsCtx took %v, expected abort near 120ms", elapsed)
+		}
+		if maxConcurrent.Load() != 1 {
+			t.Fatalf("expected sequential scraping (maxConcurrent=1), got %d", maxConcurrent.Load())
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected scrape to abort on first stalled page, got %d calls", calls.Load())
 		}
 	})
 }

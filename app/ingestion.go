@@ -5,6 +5,7 @@ package main
 // event loop; timers take the lock before they call in.
 
 import (
+	"context"
 	"log"
 	"math"
 	"os"
@@ -35,9 +36,12 @@ type openVisit struct {
 }
 
 const (
-	daemonStopTimeout      = 4 * time.Second
-	visitExpiryMs          = 5 * 60 * 1000
-	maxLastObservedEntries = 1000
+	daemonStopTimeout       = 4 * time.Second
+	visitExpiryMs           = 5 * 60 * 1000
+	maxLastObservedEntries  = 1000
+	driftCheckTotalTimeout  = 60 * time.Second
+	driftMaxNightlyAttempts = 2
+	driftRetryCooldownMs    = 3 * 60 * 1000
 )
 
 type IngestionDaemon struct {
@@ -54,22 +58,28 @@ type IngestionDaemon struct {
 	wg             sync.WaitGroup
 	stopTimeout    time.Duration
 
-	ipc              func(typ string, payload any)
-	lastFleetEmit    float64
-	fleetEmitPending bool
-	lastWarnAt       map[string]float64
-	upstreamCanary   any // *Obj or nil
-	fleetAnomaly     any // string or nil
-	zeroFleetSince   float64
-	scheduleDrift    any // *Obj or nil
-	lastDriftDate    string
-	driftInFlight    bool
-	noticesUpdatedAt any
-	gpsGaps          *GpsGapDetector
-	retryRailVisits  []railVisit
+	ipc                func(typ string, payload any)
+	lastFleetEmit      float64
+	fleetEmitPending   bool
+	lastWarnAt         map[string]float64
+	upstreamCanary     any // *Obj or nil
+	fleetAnomaly       any // string or nil
+	zeroFleetSince     float64
+	scheduleDrift      any // *Obj or nil
+	lastDriftDate      string
+	driftInFlight      bool
+	driftAttemptDate   string
+	driftFailedCount   int
+	driftLastAttemptMs float64
+	driftTimeout       time.Duration
+	noticesUpdatedAt   any
+	gpsGaps            *GpsGapDetector
+	retryRailVisits    []railVisit
 
 	// fetchPage replaces the timetable download in tests.
 	fetchPage func(url string) (string, error)
+	// fetchPageCtx replaces the timetable download with context awareness in tests.
+	fetchPageCtx func(ctx context.Context, url string) (string, error)
 	// nowFn overrides the wall clock in tests when non-nil.
 	nowFn func() float64
 	// afterFunc overrides deferred timer scheduling in tests when non-nil.
@@ -272,7 +282,7 @@ func (d *IngestionDaemon) start() {
 	d.every(stop, 30*time.Minute, d.generateJournalismReport)
 	d.after(stop, 1500*time.Millisecond, d.pollCanary)
 	d.every(stop, 5*time.Minute, d.pollCanary)
-	d.every(stop, 60*time.Second, func() { d.checkScheduleDriftSchedule(float64(nowMs())) })
+	d.every(stop, 60*time.Second, func() { d.checkScheduleDriftSchedule(d.nowMsF()) })
 	d.every(stop, 30*time.Second, d.writeRailVisits)
 	d.every(stop, 30*time.Second, d.writeRailCancels)
 	d.every(stop, 30*time.Second, d.writeRailPlatforms)
@@ -917,25 +927,121 @@ func (d *IngestionDaemon) generateJournalismReport() {
 	d.reports.generateAllReports(all)
 }
 
-func (d *IngestionDaemon) checkScheduleDriftSchedule(now float64) {
-	net := getNetworkTime(int64(now))
-	if net.Hour == 4 && net.Minute >= 10 && net.Minute <= 20 {
-		key := itoa(net.Year) + "-" + itoa(net.Month) + "-" + itoa(net.Day)
-		if d.lastDriftDate != key && !d.driftInFlight {
-			d.driftInFlight = true
-			d.w.spawn(func() {
-				defer func() { d.driftInFlight = false }()
-				if d.checkScheduleDrift() != nil {
-					d.lastDriftDate = key
-				}
-			})
-		}
+func (d *IngestionDaemon) driftContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
 	}
+	timeout := d.driftTimeout
+	if timeout <= 0 {
+		timeout = driftCheckTotalTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+
+	d.timersMu.Lock()
+	stopping := d.stopping.Load()
+	stop := d.stopCh
+	d.timersMu.Unlock()
+
+	if stopping {
+		cancel()
+		return ctx, cancel
+	}
+	if stop == nil {
+		return ctx, cancel
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		cancel()
+		<-done
+	}
+}
+
+func (d *IngestionDaemon) checkScheduleDriftSchedule(now float64) {
+	if d.stopping.Load() {
+		return
+	}
+	net := getNetworkTime(int64(now))
+	if net.Hour != 4 || net.Minute < 10 || net.Minute > 20 {
+		return
+	}
+	key := itoa(net.Year) + "-" + itoa(net.Month) + "-" + itoa(net.Day)
+	if d.lastDriftDate == key || d.driftInFlight {
+		return
+	}
+	if d.driftAttemptDate != key {
+		d.driftAttemptDate = key
+		d.driftFailedCount = 0
+		d.driftLastAttemptMs = 0
+	}
+	if d.driftFailedCount >= driftMaxNightlyAttempts {
+		return
+	}
+	if d.driftFailedCount > 0 && now-d.driftLastAttemptMs < driftRetryCooldownMs {
+		return
+	}
+
+	d.timersMu.Lock()
+	if d.stopping.Load() {
+		d.timersMu.Unlock()
+		return
+	}
+	stop := d.stopCh
+	if stop == nil {
+		stop = make(chan struct{})
+		d.stopCh = stop
+	}
+	d.wg.Add(1)
+	d.timersMu.Unlock()
+
+	d.driftInFlight = true
+	d.driftLastAttemptMs = now
+	go func() {
+		defer d.wg.Done()
+		ran := false
+		d.task(stop, func() {
+			ran = true
+			defer func() { d.driftInFlight = false }()
+			res := d.checkScheduleDrift()
+			if d.stopping.Load() {
+				return
+			}
+			if res != nil {
+				d.lastDriftDate = key
+				d.driftFailedCount = 0
+			} else {
+				d.driftFailedCount++
+			}
+		})
+		if !ran {
+			d.w.mu.Lock()
+			d.driftInFlight = false
+			d.w.mu.Unlock()
+		}
+	}()
 }
 
 // checkScheduleDrift compares the published grids on maresme.net with the
 // shipped seasons file. Returns nil when the check could not run.
 func (d *IngestionDaemon) checkScheduleDrift() any {
+	return d.checkScheduleDriftCtx(context.Background())
+}
+
+// checkScheduleDriftCtx compares the published grids on maresme.net with the
+// shipped seasons file under a shared total deadline and daemon shutdown
+// cancellation. Returns nil when the check could not run or was canceled.
+func (d *IngestionDaemon) checkScheduleDriftCtx(parent context.Context) any {
+	if d.stopping.Load() {
+		return nil
+	}
 	shippedPath := scraperOutputPath()
 	shippedRaw, err := readFileIfExists(shippedPath)
 	if err != nil || shippedRaw == nil {
@@ -959,13 +1065,27 @@ func (d *IngestionDaemon) checkScheduleDrift() any {
 		log.Printf("[IngestionDaemon] Schedule drift check failed: %v", err)
 		return nil
 	}
+	ctx, cancel := d.driftContext(parent)
+	defer cancel()
 	var fresh *Obj
-	fetch := d.fetchPage
+	fetch := d.fetchPageCtx
 	if fetch == nil {
-		fetch = fetchTimetablePage
+		if legacyFetch := d.fetchPage; legacyFetch != nil {
+			fetch = func(ctx context.Context, u string) (string, error) {
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				return legacyFetch(u)
+			}
+		} else {
+			fetch = fetchTimetablePageCtx
+		}
 	}
 	// The download is real I/O: the event loop keeps running meanwhile.
-	d.w.await(func() { fresh, err = scrapeSeasons(current, fetch) })
+	d.w.await(func() { fresh, err = scrapeSeasonsCtx(ctx, current, fetch) })
+	if d.stopping.Load() {
+		return nil
+	}
 	if err != nil {
 		log.Printf("[IngestionDaemon] Schedule drift check failed: %v", err)
 		return nil
@@ -983,6 +1103,9 @@ func (d *IngestionDaemon) checkScheduleDrift() any {
 			log.Printf("[IngestionDaemon] Schedule drift check failed: %v", err)
 			return nil
 		}
+	}
+	if d.stopping.Load() {
+		return nil
 	}
 	res := O(
 		"drift", truthy(layoutErr) || len(differences) > 0,

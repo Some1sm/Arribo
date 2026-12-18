@@ -777,7 +777,7 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		}
 		return k.reports.generateAndSaveReport(args.Get("hours"), catalog)
 	case "checkScheduleDrift":
-		return k.daemon.checkScheduleDrift(), nil
+		return k.daemon.checkScheduleDriftCtx(ctx), nil
 	}
 	return nil, errors.New("Unknown DB operation: " + op)
 }
