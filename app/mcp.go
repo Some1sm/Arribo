@@ -149,7 +149,7 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		return
 	}
 
-	if jsString(reqObj.Get("jsonrpc")) != "2.0" {
+	if v, ok := reqObj.Get("jsonrpc").(string); !ok || v != "2.0" {
 		res.status = http.StatusBadRequest
 		res.json(mcpErrObj(mcpID(reqObj), -32600, "Invalid Request: jsonrpc must be \"2.0\""))
 		_ = res.flush()
@@ -165,8 +165,17 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 	}
 
 	hasID := reqObj.Has("id")
-	id := mcpID(reqObj)
-	params, _ := reqObj.Get("params").(*Obj)
+	var id any
+	if hasID {
+		var ok bool
+		id, ok = mcpValidID(reqObj.Get("id"))
+		if !ok {
+			res.status = http.StatusBadRequest
+			res.json(mcpErrObj(nil, -32600, "Invalid Request: id must be a string or number"))
+			_ = res.flush()
+			return
+		}
+	}
 
 	// Notifications (no "id") return 202 Accepted with an empty body per MCP Streamable HTTP.
 	if !hasID {
@@ -174,6 +183,18 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		res.ended = true
 		_ = res.flush()
 		return
+	}
+
+	var params *Obj
+	if reqObj.Has("params") {
+		p, ok := reqObj.Get("params").(*Obj)
+		if !ok || p == nil {
+			res.status = http.StatusOK
+			res.json(mcpErrObj(id, -32602, "Invalid params: params must be an object"))
+			_ = res.flush()
+			return
+		}
+		params = p
 	}
 
 	var resp *Obj
@@ -222,15 +243,30 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 	_ = res.flush()
 }
 
+func mcpValidID(v any) (any, bool) {
+	switch id := v.(type) {
+	case string:
+		return id, true
+	case float64:
+		if isFinite(id) {
+			return id, true
+		}
+	case int:
+		return float64(id), true
+	case int64:
+		return float64(id), true
+	}
+	return nil, false
+}
+
 func mcpID(req *Obj) any {
 	if req == nil || !req.Has("id") {
 		return nil
 	}
-	v := req.Get("id")
-	if isUndef(v) {
-		return nil
+	if id, ok := mcpValidID(req.Get("id")); ok {
+		return id
 	}
-	return v
+	return nil
 }
 
 func mcpResultObj(id any, result any) *Obj {
@@ -256,6 +292,32 @@ func mcpReadOnlyAnnotations() *Obj {
 		"idempotentHint", true,
 		"openWorldHint", false,
 	)
+}
+
+var mcpPunctualityHours = []int{24, 48, 168}
+
+func mcpMataroLineCodes() []string {
+	out := make([]string, len(mataroAgency.LineIDs))
+	for i, id := range mataroAgency.LineIDs {
+		out[i] = "L" + id
+	}
+	return out
+}
+
+func mcpStringSliceAny(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
+}
+
+func mcpIntSliceAny(ns []int) []any {
+	out := make([]any, len(ns))
+	for i, n := range ns {
+		out[i] = float64(n)
+	}
+	return out
 }
 
 func mcpToolDefinitions() []any {
@@ -284,7 +346,12 @@ func mcpToolDefinitions() []any {
 			"inputSchema", O(
 				"type", "object",
 				"properties", O(
-					"hours", O("type", "integer", "description", "Lookback window in hours (1-168, default 24).", "minimum", 1.0, "maximum", 168.0),
+					"hours", O(
+						"type", "integer",
+						"description", "Lookback window in hours (24, 48, or 168; default 24).",
+						"enum", mcpIntSliceAny(mcpPunctualityHours),
+						"default", 24.0,
+					),
 				),
 				"additionalProperties", false,
 			),
@@ -297,7 +364,7 @@ func mcpToolDefinitions() []any {
 				"type", "object",
 				"properties", O(
 					"hours", O("type", "integer", "description", "Lookback window in hours (1-168, default 24).", "minimum", 1.0, "maximum", 168.0),
-					"lineId", O("type", "string", "description", "Optional Mataró line ID filter (e.g. \"1\"..\"8\")."),
+					"lineId", O("type", "string", "description", "Optional Mataró line ID filter (\"1\"..\"8\").", "enum", mataroAgency.lineIDsAny()),
 					"limit", O("type", "integer", "description", "Maximum incidents to return (1-50, default 20).", "minimum", 1.0, "maximum", 50.0),
 				),
 				"additionalProperties", false,
@@ -311,7 +378,7 @@ func mcpToolDefinitions() []any {
 				"type", "object",
 				"properties", O(
 					"days", O("type", "integer", "description", "Lookback window in days (1-30, default 7).", "minimum", 1.0, "maximum", 30.0),
-					"lineCode", O("type", "string", "description", "Optional Mataró line code filter (e.g. \"L1\"..\"L8\")."),
+					"lineCode", O("type", "string", "description", "Optional Mataró line code filter (\"L1\"..\"L8\").", "enum", mcpStringSliceAny(mcpMataroLineCodes())),
 				),
 				"additionalProperties", false,
 			),
@@ -338,10 +405,13 @@ func mcpResourceDefinitions() []any {
 }
 
 func (s *Server) mcpHandleResourceRead(id any, params *Obj) *Obj {
-	if params == nil {
+	if params == nil || !params.Has("uri") {
 		return mcpErrObj(id, -32602, "Invalid params: missing uri")
 	}
-	uri, _ := params.Get("uri").(string)
+	uri, ok := params.Get("uri").(string)
+	if !ok {
+		return mcpErrObj(id, -32602, "Invalid params: uri must be a string")
+	}
 	var data any
 	switch uri {
 	case "arribo://health":
@@ -359,77 +429,159 @@ func (s *Server) mcpHandleResourceRead(id any, params *Obj) *Obj {
 }
 
 func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Obj {
-	if params == nil {
+	if params == nil || !params.Has("name") {
 		return mcpErrObj(id, -32602, "Invalid params: missing tool name")
 	}
-	name, _ := params.Get("name").(string)
-	if name == "" {
+	name, ok := params.Get("name").(string)
+	if !ok || name == "" {
 		return mcpErrObj(id, -32602, "Invalid params: missing tool name")
 	}
-	args, _ := params.Get("arguments").(*Obj)
+	var args *Obj
+	if params.Has("arguments") {
+		a, ok := params.Get("arguments").(*Obj)
+		if !ok || a == nil {
+			return mcpErrObj(id, -32602, "Invalid params: arguments must be an object")
+		}
+		args = a
+	}
 
 	switch name {
 	case "get_service_health":
+		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
 		return mcpToolTextResult(id, s.mcpBuildServiceHealth(), false)
 	case "get_mataro_fleet_status":
+		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
 		return mcpToolTextResult(id, s.mcpBuildMataroFleetStatus(), false)
 	case "get_catalonia_feeds_status":
+		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
 		return mcpToolTextResult(id, s.mcpBuildCataloniaFeedsStatus(), false)
 	case "get_punctuality_summary":
-		hours := mcpClampInt(args, "hours", 24, 1, 168)
+		if errMsg := mcpRejectUnknownKeys(args, "hours"); errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
+		hours, errMsg := mcpStrictIntEnum(args, "hours", 24, mcpPunctualityHours)
+		if errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
 		data, err := s.mcpBuildPunctualitySummary(ctx, hours)
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
-		return mcpToolTextResult(id, data, false)
+		isErr := mcpHasPayloadError(data) || mcpHasPayloadError(data.Get("mataro")) || mcpHasPayloadError(data.Get("railOperators"))
+		return mcpToolTextResult(id, data, isErr)
 	case "get_recent_incidents":
-		hours := mcpClampInt(args, "hours", 24, 1, 168)
-		limit := mcpClampInt(args, "limit", 20, 1, 50)
-		lineID := ""
-		if args != nil {
-			if raw, ok := args.Get("lineId").(string); ok {
-				lineID = strings.TrimSpace(raw)
-			}
+		if errMsg := mcpRejectUnknownKeys(args, "hours", "lineId", "limit"); errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
+		hours, errMsg := mcpStrictInt(args, "hours", 24, 1, 168)
+		if errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
+		limit, errMsg := mcpStrictInt(args, "limit", 20, 1, 50)
+		if errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
+		lineID, errMsg := mcpStrictStringEnum(args, "lineId", mataroAgency.LineIDs)
+		if errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
 		}
 		data, err := s.mcpBuildRecentIncidents(ctx, hours, lineID, limit)
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
-		return mcpToolTextResult(id, data, false)
+		isErr := mcpHasPayloadError(data) || mcpHasPayloadError(data.Get("incidents"))
+		return mcpToolTextResult(id, data, isErr)
 	case "get_gps_gaps":
-		days := mcpClampInt(args, "days", 7, 1, 30)
-		lineCode := ""
-		if args != nil {
-			if raw, ok := args.Get("lineCode").(string); ok {
-				lineCode = strings.TrimSpace(raw)
-			}
+		if errMsg := mcpRejectUnknownKeys(args, "days", "lineCode"); errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
+		days, errMsg := mcpStrictInt(args, "days", 7, 1, 30)
+		if errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
+		}
+		lineCode, errMsg := mcpStrictStringEnum(args, "lineCode", mcpMataroLineCodes())
+		if errMsg != "" {
+			return mcpErrObj(id, -32602, errMsg)
 		}
 		data, err := s.mcpBuildGpsGaps(ctx, days, lineCode)
 		if err != nil {
 			return mcpToolTextResult(id, O("error", err.Error()), true)
 		}
-		return mcpToolTextResult(id, data, false)
+		isErr := mcpHasPayloadError(data) || mcpHasPayloadError(data.Get("gpsGaps"))
+		return mcpToolTextResult(id, data, isErr)
 	default:
 		return mcpErrObj(id, -32602, "Unknown tool: "+name)
 	}
 }
 
-func mcpClampInt(args *Obj, key string, def, minV, maxV int) int {
+func mcpHasPayloadError(v any) bool {
+	if !truthy(v) {
+		return false
+	}
+	e := field(v, "error")
+	return !isUndef(e) && e != nil && truthy(e)
+}
+
+func mcpRejectUnknownKeys(args *Obj, allowed ...string) string {
+	if args == nil {
+		return ""
+	}
+	for _, k := range args.Keys() {
+		if !containsString(allowed, k) {
+			return "Invalid params: unknown argument " + k
+		}
+	}
+	return ""
+}
+
+func mcpStrictInt(args *Obj, key string, def, minV, maxV int) (int, string) {
 	if args == nil || !args.Has(key) {
-		return def
+		return def, ""
 	}
-	n := jsNumber(args.Get(key))
-	if !isFinite(n) {
-		return def
+	f, ok := args.Get(key).(float64)
+	if !ok || !isFinite(f) || math.Trunc(f) != f {
+		return 0, "Invalid params: " + key + " must be an integer"
 	}
-	v := int(math.Round(n))
-	if v < minV {
-		return minV
+	if f < float64(minV) || f > float64(maxV) {
+		return 0, "Invalid params: " + key + " out of range"
 	}
-	if v > maxV {
-		return maxV
+	return int(f), ""
+}
+
+func mcpStrictIntEnum(args *Obj, key string, def int, allowed []int) (int, string) {
+	if args == nil || !args.Has(key) {
+		return def, ""
 	}
-	return v
+	f, ok := args.Get(key).(float64)
+	if !ok || !isFinite(f) || math.Trunc(f) != f {
+		return 0, "Invalid params: " + key + " must be an integer"
+	}
+	for _, a := range allowed {
+		if f == float64(a) {
+			return a, ""
+		}
+	}
+	return 0, "Invalid params: " + key + " must be one of 24, 48, 168"
+}
+
+func mcpStrictStringEnum(args *Obj, key string, allowed []string) (string, string) {
+	if args == nil || !args.Has(key) {
+		return "", ""
+	}
+	s, ok := args.Get(key).(string)
+	if !ok {
+		return "", "Invalid params: " + key + " must be a string"
+	}
+	if !containsString(allowed, s) {
+		return "", "Invalid params: invalid " + key
+	}
+	return s, ""
 }
 
 // ---------------------------------------------------------------- tool builders
