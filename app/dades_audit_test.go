@@ -18,29 +18,16 @@ import (
 
 func newTestHistoryDB(t *testing.T) *HistoryDB {
 	t.Helper()
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "test.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
-	t.Cleanup(func() { h.close() })
-	return h
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	t.Setenv("DB_PATH", dbPath)
+	return openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 }
 
 // newIsolatedTestHistoryDB creates a per-test HistoryDB without mutating
 // process env vars (so callers can safely use t.Parallel()).
 func newIsolatedTestHistoryDB(t *testing.T) *HistoryDB {
 	t.Helper()
-	h := &HistoryDB{
-		dbPath:                 filepath.Join(t.TempDir(), "test.db"),
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
-	t.Cleanup(func() { h.close() })
-	return h
+	return openSeededTestHistoryDB(t, filepath.Join(t.TempDir(), "test.db"), defaultSnapshotHours, 30)
 }
 
 func newTestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
@@ -496,10 +483,7 @@ func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
 }
 
 func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		t.Fatalf("schedules: %v", err)
-	}
+	loadTestSchedules(t)
 	h := newTestHistoryDB(t)
 	// Anchor inside L1 weekday daytime service hours so serviceFilter never excludes our test rows.
 	nowT := madridTime(nowMs())

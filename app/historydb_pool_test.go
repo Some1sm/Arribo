@@ -14,20 +14,9 @@ import (
 // temp.excluded_* are populated), vehicle_snapshots, and gps_gaps.
 func seedPoolTestDB(tb testing.TB, numStops int) *HistoryDB {
 	tb.Helper()
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(dataDir, "mataro_schedules.seasons.json"), filepath.Join(dataDir, "mataro_schedules.json")); err != nil {
-		tb.Fatalf("loadSchedules failed: %v", err)
-	}
+	loadTestSchedules(tb)
 	dir := tb.TempDir()
-	h := &HistoryDB{
-		dbPath:                 filepath.Join(dir, "pool_test.db"),
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		tb.Fatal("HistoryDB init failed")
-	}
-	tb.Cleanup(h.close)
+	h := openSeededTestHistoryDB(tb, filepath.Join(dir, "pool_test.db"), 6, 30)
 
 	// Anchor timestamps around today at 12:00 Europe/Madrid (guaranteed inside
 	// revenue service for all Mataró lines, and within a 24h window from now).
@@ -505,17 +494,11 @@ func TestHistoryDBReaderCloseReclaimsTempTablesAndSnaps(t *testing.T) {
 }
 
 func TestHistoryDBReadPoolIdleExpiry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	h := &HistoryDB{
-		dbPath:                 filepath.Join(dir, "idle_expiry.db"),
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-		readConnMaxIdle:        40 * time.Millisecond,
-	}
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
-	t.Cleanup(func() { h.close() })
+	h := openSeededTestHistoryDB(t, filepath.Join(dir, "idle_expiry.db"), 6, 30)
+	h.readConnMaxIdle = 40 * time.Millisecond
+	h.readDB.SetConnMaxIdleTime(40 * time.Millisecond)
 
 	if got := h.readDB.Stats().MaxOpenConnections; got != 4 {
 		t.Fatalf("readDB MaxOpenConnections = %d, want 4", got)

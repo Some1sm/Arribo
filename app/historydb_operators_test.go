@@ -11,13 +11,9 @@ import (
 
 func newOperatorTestDB(tb testing.TB) *HistoryDB {
 	tb.Helper()
-	tb.Setenv("DB_PATH", filepath.Join(tb.TempDir(), "operators.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		tb.Fatal("HistoryDB init failed")
-	}
-	tb.Cleanup(func() { h.close() })
-	return h
+	dbPath := filepath.Join(tb.TempDir(), "operators.db")
+	tb.Setenv("DB_PATH", dbPath)
+	return openSeededTestHistoryDB(tb, dbPath, defaultSnapshotHours, 30)
 }
 
 func findOperatorBlock(t *testing.T, rep *Obj, id string) *Obj {

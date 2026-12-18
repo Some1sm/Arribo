@@ -19,12 +19,9 @@ func decodeContractJSON(t *testing.T, raw []byte) map[string]any {
 
 func TestAPIContractOperatorLineByHourStringParity(t *testing.T) {
 	// 1. Database-backed operator (FGC) via HistoryDB -> getOperatorLineReport
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "contract_ophour.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("historyDB init failed")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "contract_ophour.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	// Record visits at hours 00, 09, 23 (using relative timestamps within 24h of real nowMs() for DB query)
 	realNow := time.UnixMilli(nowMs()).In(madrid)

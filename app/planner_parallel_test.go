@@ -8,28 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-var testSchedulesOnce sync.Once
-
 func ensurePlannerTestSchedules(t testing.TB) {
 	t.Helper()
-	var loadErr error
-	testSchedulesOnce.Do(func() {
-		data := filepath.Join("..", "src", "data")
-		loadErr = loadSchedules(
-			filepath.Join(data, "mataro_schedules.seasons.json"),
-			filepath.Join(data, "mataro_schedules.json"),
-		)
-	})
-	if loadErr != nil {
-		t.Fatalf("loadSchedules failed: %v", loadErr)
-	}
+	loadTestSchedules(t)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

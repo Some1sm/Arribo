@@ -9,16 +9,10 @@ import (
 )
 
 func TestRailCancellationsStoredAndCounted(t *testing.T) {
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		t.Fatalf("schedules: %v", err)
-	}
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	loadTestSchedules(t)
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := nowMs() / 1000
 	c := railCancel{AgencyID: "renfe_rodalies", TripID: "t1", ServiceDate: "20261123", Line: "R1", Headsign: "Mataró", Start: now - 600, Seen: now - 900}
 	c2 := c
@@ -126,12 +120,9 @@ func TestQueueAndTakeRailCancels(t *testing.T) {
 }
 
 func TestWriteRailCancels(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "cancels.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("history db init failed")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "cancels.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	prevPollers := gtfsRtPollers
 	t.Cleanup(func() { gtfsRtPollers = prevPollers })

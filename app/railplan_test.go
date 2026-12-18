@@ -946,6 +946,7 @@ func TestRailLegsQuery(t *testing.T) {
 	})
 
 	t.Run("cross_midnight_day_expansion", func(t *testing.T) {
+		t.Parallel()
 		feed := map[string]string{
 			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
 				"FGC,FGC,http://example.com,Europe/Madrid\n",
@@ -999,6 +1000,7 @@ func TestRailLegsQuery(t *testing.T) {
 	})
 
 	t.Run("expired_calendar_fallback", func(t *testing.T) {
+		t.Parallel()
 		feed := map[string]string{
 			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
 				"FGC,FGC,http://example.com,Europe/Madrid\n",
@@ -1042,6 +1044,7 @@ func TestRailLegsQuery(t *testing.T) {
 	})
 
 	t.Run("expired_calendar_dates_only_fallback", func(t *testing.T) {
+		t.Parallel()
 		feed := map[string]string{
 			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
 				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
@@ -1088,6 +1091,7 @@ func TestRailLegsQuery(t *testing.T) {
 	})
 
 	t.Run("expired_calendar_dates_skips_public_holidays", func(t *testing.T) {
+		t.Parallel()
 		feed := map[string]string{
 			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
 				"RUBI,RubiBus,http://example.com,Europe/Madrid\n",
@@ -1127,6 +1131,7 @@ func TestRailLegsQuery(t *testing.T) {
 	})
 
 	t.Run("expired_calendar_dates_stop_specific_multi_candidate", func(t *testing.T) {
+		t.Parallel()
 		feed := map[string]string{
 			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
 				"TUS,TUS Sabadell,http://example.com,Europe/Madrid\n",

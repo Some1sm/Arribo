@@ -9,16 +9,10 @@ import (
 // report's numbers for the same rows, across incremental runs, and keeps
 // Mataró out (Mataró's hourly rollup, in turn, keeps trains out).
 func TestRailHistoryMatchesReport(t *testing.T) {
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		t.Fatalf("schedules: %v", err)
-	}
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	loadTestSchedules(t)
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := float64(nowMs())
 	visit := func(agency, line, stop string, delay, agoMin float64) {
 		mode := "rail"
@@ -91,12 +85,9 @@ func TestRailHistoryMatchesReport(t *testing.T) {
 // TestRailHistoryDaily: per-day figures from the folded history; days
 // without visits are absent, today is partial, a line filter applies.
 func TestRailHistoryDaily(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := float64(nowMs())
 	add := func(line string, delay, daysAgo float64) {
 		h.recordStopVisit(O("vehicleId", "v"+numToString(delay)+line, "lineCode", line, "stopName", "Sarrià",
@@ -162,12 +153,9 @@ func TestRailHistoryDaily(t *testing.T) {
 // sentinel rows (delay_mins <= -15) from both rail_hourly_stats and
 // rail_daily_station_stats and preserves bucket-sum conservation.
 func TestRailHistoryExcludesSentinelDelays(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	now := float64(nowMs())
 	ts := now - 120000

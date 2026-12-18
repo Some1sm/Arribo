@@ -1048,14 +1048,6 @@ func captureSQL(h *HistoryDB, fn func()) sqlStats {
 	return st
 }
 
-func loadTestSchedules(t testing.TB) {
-	t.Helper()
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		t.Fatalf("loadSchedules: %v", err)
-	}
-}
-
 func seedRichFixtureDB(t testing.TB, h *HistoryDB, days int, includeVisits bool) (monthStr string, sc lineScope) {
 	t.Helper()
 	// Anchor to a fixed recent daytime window inside the current month so 24h, 7d, 30d, and monthly all see rows.

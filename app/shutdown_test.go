@@ -14,16 +14,10 @@ import (
 )
 
 func TestWorkerGracefulShutdownSlowPoller(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "history.db")
-	h := &HistoryDB{
-		dbPath:                 dbPath,
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
+	h := openSeededTestHistoryDB(t, dbPath, 6, 30)
 
 	// Open an isolated railTimetables handle to verify synchronous close.
 	ttPath := filepath.Join(dir, "tt.db")
@@ -504,14 +498,7 @@ func TestStartMemTrimmerStopTerminatesGoroutine(t *testing.T) {
 func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "history.db")
-	h := &HistoryDB{
-		dbPath:                 dbPath,
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
+	h := openSeededTestHistoryDB(t, dbPath, 6, 30)
 
 	ttPath := filepath.Join(dir, "tt.db")
 	rawTT, err := sql.Open("sqlite", ttPath)
@@ -721,16 +708,10 @@ func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
 }
 
 func TestWorkerShutdownReservesPersistenceWindowWhenBudgetTight(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "history.db")
-	h := &HistoryDB{
-		dbPath:                 dbPath,
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
+	h := openSeededTestHistoryDB(t, dbPath, 6, 30)
 
 	srvWorld := newWorld("server")
 	reports := newReportCache(srvWorld)

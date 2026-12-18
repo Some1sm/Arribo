@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -14,10 +13,7 @@ import (
 
 func ensureTestSchedules(tb testing.TB) {
 	tb.Helper()
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		tb.Fatalf("loadSchedules: %v", err)
-	}
+	loadTestSchedules(tb)
 }
 
 func newTestNearbyWorld(numStops int) (*World, []string) {

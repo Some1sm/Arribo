@@ -14,13 +14,7 @@ import (
 
 func loadTestMataroSchedules(t *testing.T) {
 	t.Helper()
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(
-		filepath.Join(data, "mataro_schedules.seasons.json"),
-		filepath.Join(data, "mataro_schedules.json"),
-	); err != nil {
-		t.Fatalf("loadSchedules: %v", err)
-	}
+	loadTestSchedules(t)
 }
 
 func newTestDaemon(t *testing.T) (*IngestionDaemon, *HistoryDB) {

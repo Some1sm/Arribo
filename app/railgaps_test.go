@@ -47,12 +47,9 @@ func TestRailGapsDetected(t *testing.T) {
 // buses by default, a train operator when asked; a shared line code (L6)
 // does not mix them.
 func TestGapReadersPerOperator(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := float64(nowMs())
 	gap := func(agency, mode, vehicle string, lat float64) {
 		h.recordGpsGap(O("vehicleId", vehicle, "lineCode", "L6", "lostTs", now-3600000, "regainedTs", now-3500000, "gapSec", 100.0,
@@ -154,12 +151,9 @@ func TestNoteGapsEdgeCasesAndCap(t *testing.T) {
 }
 
 func TestWriteRailGaps(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "railgaps.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
-	t.Cleanup(func() { h.close() })
+	dbPath := filepath.Join(t.TempDir(), "railgaps.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	prevPollers := gtfsRtPollers
 	t.Cleanup(func() { gtfsRtPollers = prevPollers })

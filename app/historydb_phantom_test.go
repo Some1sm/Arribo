@@ -12,13 +12,9 @@ import (
 func openPhantomTestDB(t *testing.T) *HistoryDB {
 	t.Helper()
 	ensureIncidentTestSchedules(t)
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "phantom.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB.init failed")
-	}
-	t.Cleanup(func() { h.close() })
-	return h
+	dbPath := filepath.Join(t.TempDir(), "phantom.db")
+	t.Setenv("DB_PATH", dbPath)
+	return openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 }
 
 func insertPhantomDelayLog(t *testing.T, h *HistoryDB, vehicleID, lineCode, direction, stopName string, delayMins, ts float64, schedTime string) {

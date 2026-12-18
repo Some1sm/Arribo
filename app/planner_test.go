@@ -18,14 +18,7 @@ func newMataroTestRouter(tb testing.TB) *TransitRouter {
 	prevRoot := appRoot
 	appRoot = filepath.Clean("..")
 	tb.Cleanup(func() { appRoot = prevRoot })
-	if legacyGrid == nil {
-		if err := loadSchedules(
-			filepath.Join(srcDataDir(), "mataro_schedules.seasons.json"),
-			filepath.Join(srcDataDir(), "mataro_schedules.json"),
-		); err != nil {
-			tb.Fatalf("loadSchedules failed: %v", err)
-		}
-	}
+	loadTestSchedules(tb)
 	trk := newMataroTracker(nil)
 	r := newTransitRouter(trk)
 	if len(r.routesGraph) == 0 {
@@ -291,6 +284,7 @@ func TestBuildCandidatesEquivalence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			orig, err := r.resolveStopCandidates(tc.origin)
 			if err != nil || len(orig) == 0 {
 				t.Fatalf("resolve origin failed: len=%d err=%v", len(orig), err)

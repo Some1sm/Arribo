@@ -13,17 +13,7 @@ import (
 
 func openMaintTestDB(tb testing.TB, name string) *HistoryDB {
 	tb.Helper()
-	dir := tb.TempDir()
-	h := &HistoryDB{
-		dbPath:                 filepath.Join(dir, name),
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		tb.Fatal("HistoryDB init failed")
-	}
-	tb.Cleanup(h.close)
-	return h
+	return openSeededTestHistoryDB(tb, filepath.Join(tb.TempDir(), name), 6, 30)
 }
 
 // seedExpiredAndFreshAllSixTables populates expired and fresh rows across all
@@ -241,6 +231,7 @@ func TestPruneOldRecordsAllSixTablesAndPassiveCheckpoint(t *testing.T) {
 }
 
 func TestPruneTableBatchedAbortsOnShutdown(t *testing.T) {
+	t.Parallel()
 	h := openMaintTestDB(t, "maint_shutdown_abort.db")
 
 	// Seed 3500 expired snapshots (requires 4 batches of 1000).

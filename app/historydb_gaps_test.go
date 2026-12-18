@@ -9,13 +9,9 @@ import (
 
 func openGapsTestDB(t *testing.T) *HistoryDB {
 	t.Helper()
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "gaps.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB.init failed")
-	}
-	t.Cleanup(func() { h.close() })
-	return h
+	dbPath := filepath.Join(t.TempDir(), "gaps.db")
+	t.Setenv("DB_PATH", dbPath)
+	return openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 }
 
 func insertGapRow(t *testing.T, h *HistoryDB, vehicleID, lineCode, stopName string, lostTs float64, agencyID string) float64 {
@@ -387,13 +383,7 @@ func recentInServiceMadridMs() float64 {
 }
 
 func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(
-		filepath.Join(dataDir, "mataro_schedules.seasons.json"),
-		filepath.Join(dataDir, "mataro_schedules.json"),
-	); err != nil {
-		t.Fatalf("loadSchedules failed: %v", err)
-	}
+	loadTestSchedules(t)
 	ts := recentInServiceMadridMs()
 
 	t.Run("defaults_empty_and_closed", func(t *testing.T) {

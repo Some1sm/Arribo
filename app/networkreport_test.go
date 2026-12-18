@@ -17,12 +17,9 @@ import (
 // rail rules (on time up to 5 min, severe beyond 15), stations below the
 // minimum left out, and the per-hour heatmap cells.
 func TestNetworkReport(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := float64(nowMs())
 	i := 0
 	add := func(agency, line, stop string, delay float64) {
@@ -126,12 +123,9 @@ func TestScheduledHoursOn(t *testing.T) {
 // delay_mins <= -15 in stop_visits are excluded from getNetworkReport and that
 // its totals, averages, and punctuality shares match getOperatorReport.
 func TestNetworkReportExcludesSentinelDelays(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	now := float64(nowMs())
 	ts := now - 60000

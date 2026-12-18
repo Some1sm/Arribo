@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,10 +11,7 @@ import (
 
 func anchorServiceDaytimeMs(t testing.TB) float64 {
 	t.Helper()
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(dataDir, "mataro_schedules.seasons.json"), filepath.Join(dataDir, "mataro_schedules.json")); err != nil {
-		t.Fatalf("loadSchedules: %v", err)
-	}
+	loadTestSchedules(t)
 	now := nowMs()
 	nowT := madridTime(now)
 	// Pick a daytime service hour strictly before now (same day if >= 11:00,

@@ -3,17 +3,13 @@ package main
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func ensureIncidentTestSchedules(tb testing.TB) {
 	tb.Helper()
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		tb.Fatalf("loadSchedules: %v", err)
-	}
+	loadTestSchedules(tb)
 }
 
 func TestAnomalyIndexParity(t *testing.T) {

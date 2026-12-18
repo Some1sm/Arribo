@@ -10,19 +10,8 @@ import (
 
 func seedMultiLine24hFixture(tb testing.TB, rowsPerLine int) (*HistoryDB, float64) {
 	tb.Helper()
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(dataDir, "mataro_schedules.seasons.json"), filepath.Join(dataDir, "mataro_schedules.json")); err != nil {
-		tb.Fatalf("loadSchedules failed: %v", err)
-	}
-	h := &HistoryDB{
-		dbPath:                 filepath.Join(tb.TempDir(), "line_stats_fixture.db"),
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		tb.Fatal("HistoryDB init failed")
-	}
-	tb.Cleanup(h.close)
+	loadTestSchedules(tb)
+	h := openSeededTestHistoryDB(tb, filepath.Join(tb.TempDir(), "line_stats_fixture.db"), 6, 30)
 
 	now := float64(nowMs())
 	cutoff := now - 24*3600*1000
@@ -128,10 +117,7 @@ func TestGetLineDelayStatsQueryPlans(t *testing.T) {
 }
 
 func TestGetLineDelayStatsLineVariantsAndNormalization(t *testing.T) {
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(dataDir, "mataro_schedules.seasons.json"), filepath.Join(dataDir, "mataro_schedules.json")); err != nil {
-		t.Fatalf("loadSchedules failed: %v", err)
-	}
+	loadTestSchedules(t)
 	h := newTestHistoryDB(t)
 
 	// Anchor inside weekday service hours so serviceFilter keeps the test rows.

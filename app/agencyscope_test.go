@@ -12,16 +12,10 @@ import (
 // Mataró's per-line stats or incidents.
 func TestMataroLineReadsIgnoreOtherAgencies(t *testing.T) {
 	// The history readers' anomaly filter consults Mataró's timetables.
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		t.Fatalf("schedules: %v", err)
-	}
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	loadTestSchedules(t)
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	// The visits sit in the hour before an anchor inside L6's weekday service
 	// hours: now between 08:00 and 21:00 Madrid, else the latest 20:00. L6 has
 	// no service on Sundays or public holidays (e.g. 8 Dec La Immaculada), so
@@ -66,16 +60,10 @@ func TestMataroLineReadsIgnoreOtherAgencies(t *testing.T) {
 // operator's visits on that line, with rail's on-time bound (late is more
 // than 5 min, early below -1), and is nil with nothing recorded.
 func TestRailLineStats(t *testing.T) {
-	data := filepath.Join("..", "src", "data")
-	if err := loadSchedules(filepath.Join(data, "mataro_schedules.seasons.json"), filepath.Join(data, "mataro_schedules.json")); err != nil {
-		t.Fatalf("schedules: %v", err)
-	}
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	loadTestSchedules(t)
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := float64(nowMs())
 	rec := func(agency, line string, delay float64, i int) {
 		ts := now - float64(i+1)*60000

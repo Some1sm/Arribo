@@ -14,12 +14,9 @@ import (
 // TestUsualPlatforms: a usual platform is named only with enough
 // announcements and a clear majority, per direction; stale ones do not count.
 func TestUsualPlatforms(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := nowMs() / 1000
 	rec := func(dir int, platform string, n int, seen int64) {
 		if err := h.withTx(func() error {
@@ -166,12 +163,9 @@ func TestWriteRailPlatformsAndRecordGuard(t *testing.T) {
 		AgencyID: "renfe_rodalies", StopID: "79500", Line: "R1", Platform: "1", Dir: 0, Seen: 1_800_000_000,
 	})
 
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "railplatforms.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
-	t.Cleanup(func() { h.close() })
+	dbPath := filepath.Join(t.TempDir(), "railplatforms.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	prevPollers := gtfsRtPollers
 	t.Cleanup(func() { gtfsRtPollers = prevPollers })
@@ -286,12 +280,9 @@ func TestWorkerUsualPlatformsFor(t *testing.T) {
 	}
 
 	// Populated db returns qualifying directions ("-1", "0", "1") and omits others.
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "worker_platforms.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB init failed")
-	}
-	t.Cleanup(func() { h.close() })
+	dbPath := filepath.Join(t.TempDir(), "worker_platforms.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
 	now := nowMs() / 1000
 	if err := h.withTx(func() error {

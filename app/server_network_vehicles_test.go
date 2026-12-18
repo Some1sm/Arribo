@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-var loadNetVehiclesSchedulesOnce sync.Once
-
 func newNetworkVehiclesTestServer(t *testing.T, rpcFn func(op string, args *Obj) (any, error)) *Server {
 	t.Helper()
 	prevRoot := appRoot
@@ -26,16 +24,7 @@ func newNetworkVehiclesTestServer(t *testing.T, rpcFn func(op string, args *Obj)
 	appRoot = absRoot
 	t.Cleanup(func() { appRoot = prevRoot })
 
-	var schedErr error
-	loadNetVehiclesSchedulesOnce.Do(func() {
-		schedErr = loadSchedules(
-			filepath.Join(srcDataDir(), "mataro_schedules.seasons.json"),
-			filepath.Join(srcDataDir(), "mataro_schedules.json"),
-		)
-	})
-	if schedErr != nil {
-		t.Fatalf("loadSchedules: %v", schedErr)
-	}
+	loadTestSchedules(t)
 
 	s := newTestServer(t, nil)
 	s.limiter = newAPILimiter()

@@ -9,12 +9,9 @@ import (
 )
 
 func TestOperatorLineReport(t *testing.T) {
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "h.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("init")
-	}
-	defer h.close()
+	dbPath := filepath.Join(t.TempDir(), "h.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 	now := float64(nowMs())
 	visit := func(agency, line, stop string, delay float64, ago int) {
 		ts := now - float64(ago)*60000

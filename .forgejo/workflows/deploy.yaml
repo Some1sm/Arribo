@@ -85,6 +85,8 @@ jobs:
 
       - name: gofmt, go vet, go test, and go build
         shell: sh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -e
           if [ -d /home/server/containers ]; then
@@ -99,7 +101,9 @@ jobs:
           fi
           go vet ./...
           go test -count=1
-          go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
+          fi
 
   go-race:
     needs: [changes]

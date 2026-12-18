@@ -9,20 +9,10 @@ import (
 
 func openReportTestDB(t *testing.T) *HistoryDB {
 	t.Helper()
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(
-		filepath.Join(dataDir, "mataro_schedules.seasons.json"),
-		filepath.Join(dataDir, "mataro_schedules.json"),
-	); err != nil {
-		t.Fatalf("loadSchedules failed: %v", err)
-	}
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "report.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB.init failed")
-	}
-	t.Cleanup(func() { h.close() })
-	return h
+	loadTestSchedules(t)
+	dbPath := filepath.Join(t.TempDir(), "report.db")
+	t.Setenv("DB_PATH", dbPath)
+	return openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 }
 
 func recentOutOfServiceMadridMs() float64 {
@@ -90,13 +80,7 @@ func TestReportPureHelpers(t *testing.T) {
 	})
 
 	t.Run("getAnomalyContext", func(t *testing.T) {
-		dataDir := filepath.Join("..", "src", "data")
-		if err := loadSchedules(
-			filepath.Join(dataDir, "mataro_schedules.seasons.json"),
-			filepath.Join(dataDir, "mataro_schedules.json"),
-		); err != nil {
-			t.Fatalf("loadSchedules failed: %v", err)
-		}
+		loadTestSchedules(t)
 		noon := float64(time.Date(2026, 11, 10, 12, 0, 0, 0, madrid).UnixMilli())
 		night := float64(time.Date(2026, 11, 10, 2, 30, 0, 0, madrid).UnixMilli())
 

@@ -409,15 +409,7 @@ func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 func seed30dServiceFilterBenchDB(tb testing.TB) (*HistoryDB, float64, float64) {
 	tb.Helper()
 	loadTestSchedules(tb)
-	h := &HistoryDB{
-		dbPath:                 filepath.Join(tb.TempDir(), "service_filter_30d_bench.db"),
-		snapshotRetentionHours: 6,
-		delayRetentionDays:     30,
-	}
-	if !h.init() {
-		tb.Fatal("HistoryDB init failed")
-	}
-	tb.Cleanup(h.close)
+	h := openSeededTestHistoryDB(tb, filepath.Join(tb.TempDir(), "service_filter_30d_bench.db"), 6, 30)
 
 	const (
 		totalLogs   = 120_000

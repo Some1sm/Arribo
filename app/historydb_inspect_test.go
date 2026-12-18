@@ -10,20 +10,10 @@ import (
 
 func openInspectTestDB(t *testing.T) *HistoryDB {
 	t.Helper()
-	dataDir := filepath.Join("..", "src", "data")
-	if err := loadSchedules(
-		filepath.Join(dataDir, "mataro_schedules.seasons.json"),
-		filepath.Join(dataDir, "mataro_schedules.json"),
-	); err != nil {
-		t.Fatalf("loadSchedules failed: %v", err)
-	}
-	t.Setenv("DB_PATH", filepath.Join(t.TempDir(), "inspect.db"))
-	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB.init failed")
-	}
-	t.Cleanup(func() { h.close() })
-	return h
+	loadTestSchedules(t)
+	dbPath := filepath.Join(t.TempDir(), "inspect.db")
+	t.Setenv("DB_PATH", dbPath)
+	return openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 }
 
 type inspectDelayRow struct {
