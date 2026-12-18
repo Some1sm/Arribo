@@ -971,6 +971,7 @@ type timelineDep struct {
 	at          float64
 	duration    float64
 	dayType     string // "" for a live observation
+	season      string // "" for a live observation
 	live        bool
 	hasDuration bool
 }
@@ -1164,13 +1165,17 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 	startDay := getDateComponents(int64(start))
 	serviceDays := make([]DateComponents, 3)
 	dayTypeByDate := map[string]string{}
+	seasonByDate := map[string]string{}
 	for i, off := range []int{-1, 0, 1} {
 		ms := dateUTC(startDay.Year, startDay.Month-1, startDay.Day+off, 12, 0, 0)
 		serviceDays[i] = getDateComponents(ms)
 	}
 	for _, day := range serviceDays {
-		dayTypeByDate[day.DateStr] = resolveDayType(dateUTC(day.Year, day.Month-1, day.Day, 12, 0, 0)).DayType
+		midday := dateUTC(day.Year, day.Month-1, day.Day, 12, 0, 0)
+		dayTypeByDate[day.DateStr] = resolveDayType(midday).DayType
+		seasonByDate[day.DateStr] = resolveSeason(midday).Season
 	}
+	startSeason := seasonByDate[startDay.DateStr]
 	configs := map[string]*DirSchedule{}
 	walkFields := []string{"walkToFirstStop", "transferWalk", "walkFromLastStop"}
 
@@ -1303,7 +1308,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			configKey := lineID + "/" + direction
 			cfg, ok := configs[configKey]
 			if !ok {
-				cfg = getDirectionSchedule(lineID, direction, "", "")
+				cfg = getDirectionSchedule(lineID, direction, "", startSeason)
 				configs[configKey] = cfg
 			}
 			if live && trk != nil {
@@ -1347,7 +1352,8 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				scheduled = []timelineDep{}
 				for _, day := range serviceDays {
 					dayType := dayTypeByDate[day.DateStr]
-					sch := getDirectionSchedule(lineID, direction, dayType, "")
+					season := seasonByDate[day.DateStr]
+					sch := getDirectionSchedule(lineID, direction, dayType, season)
 					fromIdx, toIdx := -1, -1
 					if sch != nil {
 						for idx, st := range sch.Stops {
@@ -1373,7 +1379,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 							at := float64(localTimeToUtcDate(st.Year(), int(st.Month())-1, st.Day(),
 								int(math.Floor(fs/3600))%24, int(math.Floor(math.Mod(fs, 3600)/60)), int(math.Mod(fs, 60))))
 							_ = ti
-							scheduled = append(scheduled, timelineDep{at: at, dayType: dayType, duration: ts - fs, hasDuration: true})
+							scheduled = append(scheduled, timelineDep{at: at, dayType: dayType, season: season, duration: ts - fs, hasDuration: true})
 						}
 						continue
 					}
@@ -1390,7 +1396,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 						st := msUTC(sd)
 						base := float64(localTimeToUtcDate(st.Year(), int(st.Month())-1, st.Day(),
 							int(math.Floor(secs/3600))%24, int(math.Floor(secs/60))%60, 0))
-						scheduled = append(scheduled, timelineDep{at: base + off*1000, dayType: dayType})
+						scheduled = append(scheduled, timelineDep{at: base + off*1000, dayType: dayType, season: season})
 					}
 				}
 				scheduleBoards[schedKey] = scheduled
@@ -1411,7 +1417,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				}
 			}
 
-			legDirKey := resolveDirectionKey(getLineSchedule(lineID, ""), direction)
+			legDirKey := resolveDirectionKey(getLineSchedule(lineID, startSeason), direction)
 			legDirStr := legDirKey
 			if legDirStr == "" {
 				legDirStr = "null"
@@ -1425,7 +1431,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				if dt == "" {
 					dt = resolveDayType(int64(dep.at)).DayType
 				}
-				dc := getDirectionSchedule(lineID, direction, dt, "")
+				sn := dep.season
+				if sn == "" {
+					sn = resolveSeason(int64(dep.at)).Season
+				}
+				dc := getDirectionSchedule(lineID, direction, dt, sn)
 				var offs *Obj
 				if dc != nil {
 					offs = dc.StopTravelSecMap
@@ -1490,7 +1500,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			if dt == "" {
 				dt = resolveDayType(int64(departure.at)).DayType
 			}
-			dc := getDirectionSchedule(lineID, direction, dt, "")
+			sn := departure.season
+			if sn == "" {
+				sn = resolveSeason(int64(departure.at)).Season
+			}
+			dc := getDirectionSchedule(lineID, direction, dt, sn)
 			var offs *Obj
 			var estimated []any
 			if dc != nil {
