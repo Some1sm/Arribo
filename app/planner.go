@@ -980,10 +980,12 @@ func requestedInstant(depDate, depTime any, now float64) (float64, error) {
 
 type timelineDep struct {
 	at          float64
+	aimedAt     float64
 	duration    float64
 	dayType     string // "" for a live observation
 	season      string // "" for a live observation
 	live        bool
+	hasAimed    bool
 	hasDuration bool
 }
 
@@ -1355,7 +1357,18 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 					if ms, ok := parseDateJS(jsString(or(dep.Get("expectedIso"), dep.Get("aimedIso")))); ok {
 						at = float64(ms)
 					}
-					deps = append(deps, timelineDep{at: at, live: truthy(dep.Get("isRealTime"))})
+					var aimedAt float64
+					var hasAimed bool
+					if aimedRaw := dep.Get("aimedIso"); !isNullish(aimedRaw) {
+						aimedStr := strings.TrimSpace(jsString(aimedRaw))
+						if aimedStr != "" && !strings.HasPrefix(aimedStr, "0001-") && !strings.HasPrefix(aimedStr, "1970-") {
+							if ms, ok := parseDateJS(aimedStr); ok {
+								aimedAt = float64(ms)
+								hasAimed = true
+							}
+						}
+					}
+					deps = append(deps, timelineDep{at: at, aimedAt: aimedAt, hasAimed: hasAimed, live: truthy(dep.Get("isRealTime"))})
 				}
 			}
 			scheduled, ok := scheduleBoards[schedKey]
@@ -1424,7 +1437,11 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			for _, dep := range scheduled {
 				dup := false
 				for _, o := range observed {
-					if math.Abs(o.at-dep.at) < 60000 {
+					ref := o.at
+					if o.hasAimed {
+						ref = o.aimedAt
+					}
+					if math.Abs(ref-dep.at) < 60000 {
 						dup = true
 						break
 					}

@@ -1774,6 +1774,407 @@ func TestEvaluateJourneysSIRIMatchingAndDedup(t *testing.T) {
 	}
 }
 
+func TestEvaluateJourneysSIRIAimedDedup(t *testing.T) {
+	// Fixed weekday: Thursday 2026-10-15 09:58:00 Europe/Madrid (07:58:00Z).
+	baseMs := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC).UnixMilli() // 10:00:00 Madrid
+	atMin := func(mins int64) string {
+		return isoString(baseMs + mins*60*1000)
+	}
+	atSec := func(secs int64) string {
+		return isoString(baseMs + secs*1000)
+	}
+
+	t.Run("delayed_live_bus_suppresses_scheduled_trip", func(t *testing.T) {
+		// Query at 09:58:00 (ready at 09:59:00).
+		// Scheduled at 10:00 and 10:15; live bus aimed at 10:00 is 5 min late (10:05).
+		// Must suppress 10:00 scheduled and select 10:05 live.
+		queryMs := baseMs - 2*60*1000
+		freezeTestClock(t, queryMs)
+		withSyntheticScheduleGrid(t, map[string]*SchedLine{
+			"1": {
+				LineID: "1", Code: "L1", DirKeys: []string{"0"},
+				Directions: map[string]*SchedDirection{
+					"0": {
+						DirID: "DIR_OUT", Direction: "0", DirectionName: "Stop B",
+						Stops: []*SchedStop{
+							{ID: "9101", Name: "Stop A", Lat: 41.5000, Lon: 2.4000},
+							{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+						},
+						HasStopTravelMap: true,
+						StopTravelSecMap: O("9101", 0.0, "9102", 600.0),
+						Schedules: map[string][]string{
+							"weekday": {"10:00:00", "10:15:00"},
+						},
+					},
+				},
+			},
+		})
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-siri-aimed-delayed")
+		trk := w.tracker
+		trk.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+		seedCachedStopBoard(trk, "9101", "1", "0", queryMs, []any{
+			O("direction", "0", "aimedIso", atMin(0), "expectedIso", atMin(5), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{preference: "fastest"})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 itinerary, got %d", len(got))
+		}
+		gotLeg := got[0].Arr("legs")[0].(*Obj)
+		if b := gotLeg.Str("boardAt"); b != atMin(5) {
+			t.Fatalf("boardAt = %q, want %q", b, atMin(5))
+		}
+		if rt := truthy(gotLeg.Get("isRealTime")); !rt {
+			t.Fatalf("isRealTime = %v, want true", rt)
+		}
+		if src := gotLeg.Str("timingSource"); src != "live" {
+			t.Fatalf("timingSource = %q, want live", src)
+		}
+	})
+
+	t.Run("early_live_bus_suppresses_scheduled_trip_and_picks_next", func(t *testing.T) {
+		// Query at 10:03:00 (ready at 10:04:00).
+		// Scheduled at 10:05 and 10:15; live bus aimed at 10:05 departed 3 min early at 10:02.
+		// Must suppress 10:05 scheduled so query after 10:02 selects 10:15 scheduled.
+		queryMs := baseMs + 3*60*1000
+		freezeTestClock(t, queryMs)
+		withSyntheticScheduleGrid(t, map[string]*SchedLine{
+			"1": {
+				LineID: "1", Code: "L1", DirKeys: []string{"0"},
+				Directions: map[string]*SchedDirection{
+					"0": {
+						DirID: "DIR_OUT", Direction: "0", DirectionName: "Stop B",
+						Stops: []*SchedStop{
+							{ID: "9101", Name: "Stop A", Lat: 41.5000, Lon: 2.4000},
+							{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+						},
+						HasStopTravelMap: true,
+						StopTravelSecMap: O("9101", 0.0, "9102", 600.0),
+						Schedules: map[string][]string{
+							"weekday": {"10:05:00", "10:15:00"},
+						},
+					},
+				},
+			},
+		})
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-siri-aimed-early")
+		trk := w.tracker
+		trk.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+		seedCachedStopBoard(trk, "9101", "1", "0", queryMs, []any{
+			O("direction", "0", "aimedIso", atMin(5), "expectedIso", atMin(2), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{preference: "fastest"})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 itinerary, got %d", len(got))
+		}
+		gotLeg := got[0].Arr("legs")[0].(*Obj)
+		if b := gotLeg.Str("boardAt"); b != atMin(15) {
+			t.Fatalf("boardAt = %q, want %q", b, atMin(15))
+		}
+		if rt := truthy(gotLeg.Get("isRealTime")); rt {
+			t.Fatalf("isRealTime = %v, want false", rt)
+		}
+		if src := gotLeg.Str("timingSource"); src != "timetable" {
+			t.Fatalf("timingSource = %q, want timetable", src)
+		}
+	})
+
+	t.Run("aimed_dedup_does_not_suppress_unrelated_neighbor_trip", func(t *testing.T) {
+		// Frequent line with scheduled trips at 10:02 and 10:05.
+		// Live bus aimed at 10:05 leaves early at 10:01:40 (within 60s of 10:02!).
+		// Query at 10:00:50 (ready at 10:01:50, after 10:01:40).
+		// Because aimedIso (10:05) is authoritative, the 10:02 scheduled trip must NOT be suppressed.
+		queryMs := baseMs + 50*1000
+		freezeTestClock(t, queryMs)
+		withSyntheticScheduleGrid(t, map[string]*SchedLine{
+			"1": {
+				LineID: "1", Code: "L1", DirKeys: []string{"0"},
+				Directions: map[string]*SchedDirection{
+					"0": {
+						DirID: "DIR_OUT", Direction: "0", DirectionName: "Stop B",
+						Stops: []*SchedStop{
+							{ID: "9101", Name: "Stop A", Lat: 41.5000, Lon: 2.4000},
+							{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+						},
+						HasStopTravelMap: true,
+						StopTravelSecMap: O("9101", 0.0, "9102", 600.0),
+						Schedules: map[string][]string{
+							"weekday": {"10:02:00", "10:05:00", "10:15:00"},
+						},
+					},
+				},
+			},
+		})
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-siri-aimed-neighbor")
+		trk := w.tracker
+		trk.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+		seedCachedStopBoard(trk, "9101", "1", "0", queryMs, []any{
+			O("direction", "0", "aimedIso", atMin(5), "expectedIso", atSec(100), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{preference: "fastest"})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 itinerary, got %d", len(got))
+		}
+		gotLeg := got[0].Arr("legs")[0].(*Obj)
+		if b := gotLeg.Str("boardAt"); b != atMin(2) {
+			t.Fatalf("boardAt = %q, want %q (unrelated 10:02 trip must not be suppressed)", b, atMin(2))
+		}
+		if src := gotLeg.Str("timingSource"); src != "timetable" {
+			t.Fatalf("timingSource = %q, want timetable", src)
+		}
+	})
+
+	t.Run("missing_or_sentinel_aimedIso_falls_back_strictly_to_60s_expectedIso", func(t *testing.T) {
+		queryMs := baseMs - 2*60*1000
+		subcases := []struct {
+			name          string
+			aimedIso      any
+			expectedSec   int64
+			wantBoardAt   string
+			wantRealTime  bool
+			wantTimingSrc string
+		}{
+			{
+				name:          "missing_aimedIso_within_60s_dedups",
+				aimedIso:      nil,
+				expectedSec:   30, // 10:00:30 (<60s from 10:00:00)
+				wantBoardAt:   atSec(30),
+				wantRealTime:  true,
+				wantTimingSrc: "live",
+			},
+			{
+				name:          "missing_aimedIso_at_60s_boundary_does_not_dedup",
+				aimedIso:      nil,
+				expectedSec:   60, // 10:01:00 (exactly 60s from 10:00:00)
+				wantBoardAt:   atMin(0),
+				wantRealTime:  false,
+				wantTimingSrc: "timetable",
+			},
+			{
+				name:          "sentinel_1970_aimedIso_falls_back_to_expectedIso",
+				aimedIso:      "1970-01-01T00:00:00Z",
+				expectedSec:   30,
+				wantBoardAt:   atSec(30),
+				wantRealTime:  true,
+				wantTimingSrc: "live",
+			},
+			{
+				name:          "invalid_aimedIso_falls_back_to_expectedIso",
+				aimedIso:      "not-a-timestamp",
+				expectedSec:   60,
+				wantBoardAt:   atMin(0),
+				wantRealTime:  false,
+				wantTimingSrc: "timetable",
+			},
+		}
+
+		for _, sc := range subcases {
+			t.Run(sc.name, func(t *testing.T) {
+				freezeTestClock(t, queryMs)
+				withSyntheticScheduleGrid(t, map[string]*SchedLine{
+					"1": {
+						LineID: "1", Code: "L1", DirKeys: []string{"0"},
+						Directions: map[string]*SchedDirection{
+							"0": {
+								DirID: "DIR_OUT", Direction: "0", DirectionName: "Stop B",
+								Stops: []*SchedStop{
+									{ID: "9101", Name: "Stop A", Lat: 41.5000, Lon: 2.4000},
+									{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+								},
+								HasStopTravelMap: true,
+								StopTravelSecMap: O("9101", 0.0, "9102", 600.0),
+								Schedules: map[string][]string{
+									"weekday": {"10:00:00", "10:15:00"},
+								},
+							},
+						},
+					},
+				})
+				resetWalkRouter(t, "")
+
+				w := newWorld("test-siri-aimed-fallback")
+				trk := w.tracker
+				trk.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+				dep := O("direction", "0", "expectedIso", atSec(sc.expectedSec), "isRealTime", true)
+				if sc.aimedIso != nil {
+					dep.Set("aimedIso", sc.aimedIso)
+				}
+				seedCachedStopBoard(trk, "9101", "1", "0", queryMs, []any{dep})
+
+				leg := makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10)
+				cand := makeTestDirectCandidate(leg, 0, 0)
+
+				w.mu.Lock()
+				got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{preference: "fastest"})
+				w.mu.Unlock()
+				if err != nil {
+					t.Fatalf("evaluateJourneys returned error: %v", err)
+				}
+				if len(got) != 1 {
+					t.Fatalf("expected 1 itinerary, got %d", len(got))
+				}
+				gotLeg := got[0].Arr("legs")[0].(*Obj)
+				if b := gotLeg.Str("boardAt"); b != sc.wantBoardAt {
+					t.Fatalf("boardAt = %q, want %q", b, sc.wantBoardAt)
+				}
+				if rt := truthy(gotLeg.Get("isRealTime")); rt != sc.wantRealTime {
+					t.Fatalf("isRealTime = %v, want %v", rt, sc.wantRealTime)
+				}
+				if src := gotLeg.Str("timingSource"); src != sc.wantTimingSrc {
+					t.Fatalf("timingSource = %q, want %q", src, sc.wantTimingSrc)
+				}
+			})
+		}
+	})
+
+	t.Run("transfer_itinerary_computes_readiness_from_delayed_first_leg", func(t *testing.T) {
+		// Query at 09:58:00 (ready at 09:59:00).
+		// Leg 1 (Line 1, 9101->9102, 10 min ride): scheduled 10:00 (arrives 10:10),
+		// live bus aimed at 10:00 delayed 5 min to 10:05 (arrives 10:15).
+		// Leg 2 (Line 2, 9102->9103, 10 min ride): scheduled at 10:13 and 10:25.
+		// Transfer buffer is 120s: on-time 10:10 -> ready 10:12 (would falsely catch 10:13);
+		// delayed 10:15 -> ready 10:17 (must reject 10:13 and catch 10:25).
+		queryMs := baseMs - 2*60*1000
+		makeTransferLines := func(leg2Sched []string) map[string]*SchedLine {
+			return map[string]*SchedLine{
+				"1": {
+					LineID: "1", Code: "L1", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "DIR_L1", Direction: "0", DirectionName: "Stop B",
+							Stops: []*SchedStop{
+								{ID: "9101", Name: "Stop A", Lat: 41.5000, Lon: 2.4000},
+								{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+							},
+							HasStopTravelMap: true,
+							StopTravelSecMap: O("9101", 0.0, "9102", 600.0),
+							Schedules: map[string][]string{
+								"weekday": {"10:00:00"},
+							},
+						},
+					},
+				},
+				"2": {
+					LineID: "2", Code: "L2", DirKeys: []string{"0"},
+					Directions: map[string]*SchedDirection{
+						"0": {
+							DirID: "DIR_L2", Direction: "0", DirectionName: "Stop C",
+							Stops: []*SchedStop{
+								{ID: "9102", Name: "Stop B", Lat: 41.5100, Lon: 2.4100},
+								{ID: "9103", Name: "Stop C", Lat: 41.5200, Lon: 2.4200},
+							},
+							HasStopTravelMap: true,
+							StopTravelSecMap: O("9102", 0.0, "9103", 600.0),
+							Schedules: map[string][]string{
+								"weekday": leg2Sched,
+							},
+						},
+					},
+				},
+			}
+		}
+
+		// Subcase 1: Next Leg 2 departure (10:25) is selected after 10:13 becomes unreachable.
+		freezeTestClock(t, queryMs)
+		withSyntheticScheduleGrid(t, makeTransferLines([]string{"10:13:00", "10:25:00"}))
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-siri-aimed-transfer")
+		trk := w.tracker
+		trk.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+		trk.allStopsMap.Set("9102", O("id", "9102", "name", "Stop B", "latitude", 41.5100, "longitude", 2.4100))
+		seedCachedStopBoard(trk, "9101", "1", "0", queryMs, []any{
+			O("direction", "0", "aimedIso", atMin(0), "expectedIso", atMin(5), "isRealTime", true),
+		})
+		seedCachedStopBoard(trk, "9102", "2", "0", queryMs, []any{})
+
+		leg1 := makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10)
+		leg2 := makeTestLeg("2", "0", "9102", "Stop B", "9103", "Stop C", 10)
+		cand := makeTestTransferCandidate(leg1, leg2, 0, 0, 0)
+
+		w.mu.Lock()
+		got, err := evaluateJourneys(w, []*Obj{cand}, trk, planOptions{preference: "fastest"})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 transfer itinerary, got %d", len(got))
+		}
+		gotLegs := got[0].Arr("legs")
+		if b1 := gotLegs[0].(*Obj).Str("boardAt"); b1 != atMin(5) {
+			t.Fatalf("leg1 boardAt = %q, want %q", b1, atMin(5))
+		}
+		if a1 := gotLegs[0].(*Obj).Str("alightAt"); a1 != atMin(15) {
+			t.Fatalf("leg1 alightAt = %q, want %q", a1, atMin(15))
+		}
+		if b2 := gotLegs[1].(*Obj).Str("boardAt"); b2 != atMin(25) {
+			t.Fatalf("leg2 boardAt = %q, want %q (unreachable 10:13 must be rejected)", b2, atMin(25))
+		}
+
+		// Subcase 2: When 10:13 is the only Leg 2 departure, the transfer itinerary becomes infeasible.
+		freezeTestClock(t, queryMs)
+		withSyntheticScheduleGrid(t, makeTransferLines([]string{"10:13:00"}))
+		resetWalkRouter(t, "")
+
+		w2 := newWorld("test-siri-aimed-transfer-infeasible")
+		trk2 := w2.tracker
+		trk2.allStopsMap.Set("9101", O("id", "9101", "name", "Stop A", "latitude", 41.5000, "longitude", 2.4000))
+		trk2.allStopsMap.Set("9102", O("id", "9102", "name", "Stop B", "latitude", 41.5100, "longitude", 2.4100))
+		seedCachedStopBoard(trk2, "9101", "1", "0", queryMs, []any{
+			O("direction", "0", "aimedIso", atMin(0), "expectedIso", atMin(5), "isRealTime", true),
+		})
+		seedCachedStopBoard(trk2, "9102", "2", "0", queryMs, []any{})
+
+		cand2 := makeTestTransferCandidate(
+			makeTestLeg("1", "0", "9101", "Stop A", "9102", "Stop B", 10),
+			makeTestLeg("2", "0", "9102", "Stop B", "9103", "Stop C", 10),
+			0, 0, 0,
+		)
+		w2.mu.Lock()
+		got2, err2 := evaluateJourneys(w2, []*Obj{cand2}, trk2, planOptions{preference: "fastest"})
+		w2.mu.Unlock()
+		if err2 != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err2)
+		}
+		if len(got2) != 0 {
+			t.Fatalf("expected 0 feasible transfer itineraries when only Leg 2 bus is unreachable, got %d", len(got2))
+		}
+	})
+}
+
 func TestEvaluateJourneysStopCancellationsAndNotices(t *testing.T) {
 	// Fixed weekday: Thursday 2026-10-15 10:00:00 Europe/Madrid (08:00:00Z).
 	startMs := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC).UnixMilli()
