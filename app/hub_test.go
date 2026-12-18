@@ -317,3 +317,71 @@ func TestHHubConnectionsDedupSortCapAndTruncated(t *testing.T) {
 		t.Errorf("truncated = %v, want true when >= 24 catalog stops hit", capped["truncated"])
 	}
 }
+
+func TestHHubConnectionsOmittedExcludeLineId(t *testing.T) {
+	resetHubCatalogSearchCache()
+	t.Cleanup(func() {
+		rtCatalog.Delete("fgc")
+		resetHubCatalogSearchCache()
+	})
+
+	const baseLat, baseLon = 41.5000, 2.4000
+	rtCatalog.Store("fgc", &rtCatalogOp{
+		AgencyID: "fgc",
+		Mode:     "rail",
+		Lines:    []rtRoute{{Code: "L6", Name: "L6 Test", Color: "#7C7CBF", TextColor: "#FFFFFF"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "FGC_ST1", Name: "Estació Nord", Lat: baseLat + 0.00027, Lon: baseLon},
+					},
+				}},
+			},
+		},
+	})
+	resetHubCatalogSearchCache()
+
+	stops := newJSMap()
+	stops.Set("M1", O(
+		"id", "M1",
+		"name", "Parada Centre",
+		"lat", baseLat+0.00018,
+		"lon", baseLon,
+		"lineas", []any{
+			O("id", "1", "name", "Línia 1", "color", "#FF0000"),
+			O("id", "undefined", "name", "Literal Undefined Line", "color", "#00FF00"),
+		},
+	))
+	s := &Server{w: &World{tracker: &MataroTracker{allStopsMap: stops}}}
+
+	// Omitted excludeLineId via HTTP request must not coerce to "undefined" or filter out any line.
+	res := runHandlerReq(t, s, http.MethodGet, "/api/hub/connections?lat=41.5000&lon=2.4000", nil, s.hHubConnections)
+	if res.status != 200 {
+		t.Fatalf("omitted excludeLineId status = %d, want 200", res.status)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(res.body, &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	conns := payload["connections"].([]any)
+	if len(conns) != 3 {
+		t.Fatalf("omitted excludeLineId: got %d connections, want 3 (all lines kept): %#v", len(conns), conns)
+	}
+
+	// Explicit ?excludeLineId=undefined still filters only the literal "undefined" line.
+	resExplicit := runHandlerReq(t, s, http.MethodGet, "/api/hub/connections?lat=41.5000&lon=2.4000&excludeLineId=undefined", nil, s.hHubConnections)
+	if resExplicit.status != 200 {
+		t.Fatalf("explicit excludeLineId=undefined status = %d, want 200", resExplicit.status)
+	}
+	var payloadExplicit map[string]any
+	if err := json.Unmarshal(resExplicit.body, &payloadExplicit); err != nil {
+		t.Fatalf("unmarshal explicit response: %v", err)
+	}
+	connsExplicit := payloadExplicit["connections"].([]any)
+	if len(connsExplicit) != 2 {
+		t.Fatalf("explicit excludeLineId=undefined: got %d connections, want 2: %#v", len(connsExplicit), connsExplicit)
+	}
+}

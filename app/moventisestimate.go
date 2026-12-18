@@ -382,8 +382,8 @@ func movErrText(err error) string {
 // Moventis buses. No lock, no database: it reads the pollers' published snapshots.
 func (s *Server) hMoventis(q *xreq, res *xres) error {
 	p := movLive.Load()
-	box := parseTrainBox(jsString(qv(q, "bbox")))
-	includeVehicles := jsString(qv(q, "includeVehicles")) != "false"
+	box := parseTrainBox(qvStr(q, "bbox"))
+	includeVehicles := qvStr(q, "includeVehicles") != "false"
 	now := time.Now()
 	var extraBuses []any
 	if includeVehicles {
@@ -467,7 +467,7 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	}
 	hours := clampHours(qv(q, "hours"), 24, 168)
 	var delaysObj any
-	if p != nil && p.delays != nil && jsString(qv(q, "includeDelays")) != "false" {
+	if p != nil && p.delays != nil && qvStr(q, "includeDelays") != "false" {
 		var st *movStatic
 		if snap != nil {
 			st = snap.Static

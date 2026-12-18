@@ -460,6 +460,17 @@ func (s *Server) resolveTrackerOr404(res *xres, lineID any) *lineResolution {
 
 func qv(q *xreq, k string) any { return q.query.Get(k) }
 
+func qvStr(q *xreq, k string) string {
+	if q == nil || q.query == nil {
+		return ""
+	}
+	v := q.query.Get(k)
+	if v == nil || isUndef(v) {
+		return ""
+	}
+	return jsString(v)
+}
+
 func field(x any, k string) any {
 	switch o := x.(type) {
 	case *Obj:
@@ -2576,10 +2587,7 @@ func (s *Server) hDisruptions(q *xreq, res *xres) error {
 }
 
 func (s *Server) hVehicles(q *xreq, res *xres) error {
-	rawLine := ""
-	if !isUndef(qv(q, "line")) {
-		rawLine = jsTrim(jsString(qv(q, "line")))
-	}
+	rawLine := jsTrim(qvStr(q, "line"))
 	vehicles := s.w.fr.getAllVehicles()
 	if rawLine != "" {
 		filter := "L" + reLeadingL.ReplaceAllString(rawLine, "")

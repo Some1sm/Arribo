@@ -1468,7 +1468,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 
 func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 	lineID := jsTrim(jsString(q.params.Get("lineId")))
-	stopID := jsTrim(jsString(qv(q, "stopId")))
+	stopID := jsTrim(qvStr(q, "stopId"))
 	if lineID == "" {
 		res.status = 400
 		res.json(O("success", false, "error", "Missing lineId"))

@@ -56,7 +56,7 @@ var (
 )
 
 func (s *Server) hGeocode(q *xreq, res *xres) error {
-	raw := strings.TrimSpace(jsString(qv(q, "q")))
+	raw := strings.TrimSpace(qvStr(q, "q"))
 	if len(raw) < 2 {
 		res.json(O("success", true, "query", raw, "results", []any{}))
 		return nil

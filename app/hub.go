@@ -29,7 +29,7 @@ func (s *Server) hHubConnections(q *xreq, res *xres) error {
 	if v := parseFloatJS(qv(q, "radius")); isFinite(v) && v > 0 {
 		radius = math.Min(hubRadiusMax, math.Max(hubRadiusMin, v))
 	}
-	excludeLine := strings.ToLower(strings.TrimSpace(jsString(qv(q, "excludeLineId"))))
+	excludeLine := strings.ToLower(strings.TrimSpace(qvStr(q, "excludeLineId")))
 
 	type hubConn struct {
 		lineID   string
