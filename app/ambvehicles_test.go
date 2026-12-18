@@ -2221,3 +2221,116 @@ func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
 		}
 	})
 }
+
+func TestAmbResolveCatalogMatchSpatialCapAndNoGeometry(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+
+	// 1. Direct ambResolveCatalogMatch: reject vehicles > 3.0 km from colliding
+	// moventis_lleida, moventis_sarfa, and gencat_bus routes.
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Lines:    []rtRoute{{Code: "L1", Name: "Lleida Interior"}},
+		Profiles: map[string]*rtLineProfile{
+			"L1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.617, Lon: 0.620}}}}},
+		},
+	}
+	sarfaOp := &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Lines:    []rtRoute{{Code: "1", Name: "Girona - Costa Brava"}},
+		Profiles: map[string]*rtLineProfile{
+			"1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.979, Lon: 2.821}}}}},
+		},
+	}
+	gencatOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines: []rtRoute{
+			{Code: "L0777", DisplayCode: "777", Name: "La Seu d'Urgell - Puigcerdà"},
+			{Code: "L0888", DisplayCode: "888", Name: "No-profile nil route"},
+			{Code: "L0889", DisplayCode: "889", Name: "Empty-profile route"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0777": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 42.356, Lon: 1.462}}}}},
+			"L0889": {Directions: []rtLineDirection{{DirectionID: 0}}}, // no stops or geometry -> +Inf
+		},
+	}
+	catalogs := []ambCatalogEntry{
+		{info: movLleidaOperator, op: lleidaOp, routeIdx: ambCatalogRouteIndex(lleidaOp)},
+		{info: movSarfaOperator, op: sarfaOp, routeIdx: ambCatalogRouteIndex(sarfaOp)},
+		{info: gencatBusOperator, op: gencatOp, routeIdx: ambCatalogRouteIndex(gencatOp)},
+	}
+
+	bcnLat, bcnLon := 41.387, 2.170
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{name: "distant_moventis_lleida", line: "L1"},
+		{name: "distant_moventis_sarfa", line: "1"},
+		{name: "distant_gencat_bus", line: "777"},
+		{name: "non_amb_nil_profile", line: "888"},
+		{name: "non_amb_empty_profile", line: "889"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, route, matched := ambResolveCatalogMatch(ambVeh{
+				Line: tc.line, Lat: bcnLat, Lon: bcnLon, VehID: "V_" + tc.name, ObservedAt: now,
+			}, catalogs)
+			if matched || entry != nil || route.Code != "" {
+				t.Fatalf("ambResolveCatalogMatch(%q) = (entry=%v, route=%q, matched=%v), want unmatched",
+					tc.line, entry, route.Code, matched)
+			}
+		})
+	}
+
+	// 2. End-to-end ambCatalogVehicles: unmatched distant collisions fall back to
+	// unlinked AMB vehicles (agencyId="amb", lineRef=nil) and never attach to
+	// distant moventis_lleida, moventis_sarfa, or gencat_bus entries.
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevSarfa, hadSarfa := rtCatalog.Load(movSarfaAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
+	restore := func(id string, prev any, had bool) {
+		if had {
+			rtCatalog.Store(id, prev)
+		} else {
+			rtCatalog.Delete(id)
+		}
+	}
+	rtCatalog.Delete(ambAgencyID)
+	rtCatalog.Store(movLleidaAgencyID, lleidaOp)
+	rtCatalog.Store(movSarfaAgencyID, sarfaOp)
+	rtCatalog.Store(gencatBusAgencyID, gencatOp)
+	t.Cleanup(func() {
+		restore(ambAgencyID, prevAmb, hadAmb)
+		restore(movLleidaAgencyID, prevLleida, hadLleida)
+		restore(movSarfaAgencyID, prevSarfa, hadSarfa)
+		restore(gencatBusAgencyID, prevGencat, hadGencat)
+	})
+
+	origAmb := ambVehLive.Load()
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			"l1":  {{Line: "L1", Dir: 1, Lat: bcnLat, Lon: bcnLon, VehID: "v_lleida_far", ObservedAt: now}},
+			"1":   {{Line: "1", Dir: 1, Lat: bcnLat, Lon: bcnLon, VehID: "v_sarfa_far", ObservedAt: now}},
+			"777": {{Line: "777", Dir: 1, Lat: bcnLat, Lon: bcnLon, VehID: "v_gencat_far", ObservedAt: now}},
+			"888": {{Line: "888", Dir: 1, Lat: bcnLat, Lon: bcnLon, VehID: "v_gencat_noprof", ObservedAt: now}},
+		},
+	})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(origAmb) })
+
+	all := ambCatalogVehicles(now, nil)
+	if len(all) != 4 {
+		t.Fatalf("expected 4 fallback unlinked AMB vehicles, got %d (%s)", len(all), toJSON(all))
+	}
+	for _, raw := range all {
+		o := raw.(*Obj)
+		if got := o.Str("agencyId"); got != ambAgencyID {
+			t.Errorf("vehicle %s misattributed to agencyId=%q, want %q (%s)", o.Str("vehicleId"), got, ambAgencyID, toJSON(o))
+		}
+		if o.Get("lineRef") != nil {
+			t.Errorf("vehicle %s should have nil lineRef when unmatched, got %v (%s)", o.Str("vehicleId"), o.Get("lineRef"), toJSON(o))
+		}
+	}
+}

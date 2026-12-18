@@ -36,12 +36,13 @@ import (
 )
 
 const (
-	ambVehURL       = "https://api.ambmobilitat.cat/v2/bus/vehicles"
-	ambVehMaxAge    = 90 * time.Second // live GPS cutoff: older than this switches to dead-reckoning estimate
-	ambVehCarryMax  = 10 * time.Minute // keep extrapolating from last live GPS up to this long between pings
-	ambVehSaveGap   = 40 * time.Second // throttle disk snapshots of tracked buses
-	ambDedupKm      = 6.0              // suppress Moventis stop-prediction estimate within this haversine radius of an AMB bus
-	ambDedupAheadKm = 8.5              // suppress Moventis stop-prediction estimate up to this far ahead along-route of an AMB bus
+	ambVehURL           = "https://api.ambmobilitat.cat/v2/bus/vehicles"
+	ambVehMaxAge        = 90 * time.Second // live GPS cutoff: older than this switches to dead-reckoning estimate
+	ambVehCarryMax      = 10 * time.Minute // keep extrapolating from last live GPS up to this long between pings
+	ambVehSaveGap       = 40 * time.Second // throttle disk snapshots of tracked buses
+	ambDedupKm          = 6.0              // suppress Moventis stop-prediction estimate within this haversine radius of an AMB bus
+	ambDedupAheadKm     = 8.5              // suppress Moventis stop-prediction estimate up to this far ahead along-route of an AMB bus
+	ambCatalogMaxDistKm = 3.0              // maximum haversine distance from a route profile to attribute an AMB GPS bus
 )
 
 var ambVehGap = 20 * time.Second
@@ -1396,7 +1397,9 @@ func ambProfileMinDistKm(prof *rtLineProfile, lat, lon float64) float64 {
 // ambResolveCatalogMatch finds the best catalog entry for an AMB GPS vehicle.
 // When multiple operators or routes share a rider code (e.g. amb:A1 Aerobús vs
 // moventis_sarbus:A1 Sabadell, or multiple gencat_bus e1 corridors), the route
-// closest to (lat, lon) wins.
+// closest to (lat, lon) within ambCatalogMaxDistKm wins. Non-AMB routes without
+// profile coordinates (+Inf distance) are rejected so missing geometry cannot
+// hijack AMB vehicles.
 func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry) (entry *ambCatalogEntry, route rtRoute, matched bool) {
 	ambResolveMatchCalls.Add(1)
 	norm := ambNormLine(v.Line)
@@ -1413,6 +1416,13 @@ func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry) (entry *ambCat
 				prof = c.op.Profiles[r.Code]
 			}
 			dist := ambProfileMinDistKm(prof, v.Lat, v.Lon)
+			if math.IsInf(dist, 1) {
+				if c.info.ID != ambAgencyID {
+					continue
+				}
+			} else if dist > ambCatalogMaxDistKm {
+				continue
+			}
 			margin := 0.25
 			if matched && entry == c {
 				margin = 0
@@ -2093,7 +2103,7 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 	}
 	for _, v := range vs {
 		if prof != nil {
-			if dist := ambProfileMinDistKm(prof, v.Lat, v.Lon); !math.IsInf(dist, 1) && dist > 3.0 {
+			if dist := ambProfileMinDistKm(prof, v.Lat, v.Lon); !math.IsInf(dist, 1) && dist > ambCatalogMaxDistKm {
 				continue
 			}
 		}
