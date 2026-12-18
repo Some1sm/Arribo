@@ -44,7 +44,7 @@ func TestCombineRailLegs(t *testing.T) {
 		{Agency: "fgc", Trip: "s1", Line: "S1", BoardStop: "PC", BoardKey: "fgc:PC", BoardName: "Pl. Catalunya", BoardLat: 41.3863, BoardLon: 2.1698,
 			AlightStop: "TRN", AlightKey: "fgc:TRN", AlightName: "Terrassa Rambla", Board: t0 + 2400, Alight: t0 + 4800, Stops: 12},
 	}
-	got := combineRailLegs(first, second, origins, dests, t0, 80)
+	got := combineRailLegs(first, second, origins, dests, t0, 80, "fastest")
 	if len(got) == 0 {
 		t.Fatal("no journeys")
 	}
@@ -70,7 +70,7 @@ func TestCombineRailLegs(t *testing.T) {
 		t.Errorf("the earlier direct train should be kept: %+v", got)
 	}
 	// Nothing leaves before the requested instant.
-	if r := combineRailLegs(first, second, origins, dests, t0+3000, 80); len(r) != 0 {
+	if r := combineRailLegs(first, second, origins, dests, t0+3000, 80, "fastest"); len(r) != 0 {
 		t.Errorf("journeys leaving before the request: %+v", r)
 	}
 }
@@ -103,11 +103,11 @@ func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
 		leg("renfe", "r3", "R3", "VIC_R", "renfe:VIC_R", "RIB", "renfe:RIB", t0+6600, t0+9600, 41.9318, 2.2495, 42.30, 2.16),
 	}
 
-	if directOrOne := combineRailLegs(first, second, origins, dests, t0, 80); len(directOrOne) != 0 {
+	if directOrOne := combineRailLegs(first, second, origins, dests, t0, 80, "fastest"); len(directOrOne) != 0 {
 		t.Fatalf("expected 0 direct/1-transfer routes, got %d", len(directOrOne))
 	}
 
-	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80)
+	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80, "fastest")
 	if len(got) != 1 {
 		t.Fatalf("expected 1 two-transfer itinerary, got %d: %+v", len(got), got)
 	}
@@ -125,7 +125,8 @@ func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
 }
 
 // Reference quadratic implementations for equivalence verification.
-func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64) []railItin {
+func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64, preference string) []railItin {
+	leastWalking := preference == "least_walking"
 	var out []railItin
 	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
 		e, ok := m[agency+"\x00"+stop]
@@ -171,6 +172,7 @@ func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railE
 		best := -1
 		var bestLeg railLeg
 		var bestWalk float64
+		var bestTotalWalk float64
 		var bestArrive int64
 		for _, sp := range spots {
 			walk := 0.0
@@ -187,7 +189,12 @@ func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railE
 				}
 				d, _ := endOf(dests, s.Agency, s.AlightStop)
 				arrive := s.alightAt() + int64(walkSecsFor(d.WalkM, speed))
-				if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk < bestWalk) {
+				if leastWalking {
+					candWalk := walk + d.WalkM
+					if best < 0 || candWalk < bestTotalWalk || (candWalk == bestTotalWalk && (arrive < bestArrive || (arrive == bestArrive && walk < bestWalk))) {
+						best, bestLeg, bestWalk, bestTotalWalk, bestArrive = 1, s, walk, candWalk, arrive
+					}
+				} else if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk < bestWalk) {
 					best, bestLeg, bestWalk, bestArrive = 1, s, walk, arrive
 				}
 			}
@@ -202,13 +209,14 @@ func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railE
 	for i := range out {
 		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
 	}
-	return pickRailItins(out)
+	return pickRailItins(out, preference)
 }
 
-func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64) []railItin {
+func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64, preference string) []railItin {
 	if len(first) == 0 || len(middle) == 0 || len(second) == 0 {
 		return nil
 	}
+	leastWalking := preference == "least_walking"
 	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
 		e, ok := m[agency+"\x00"+stop]
 		return e, ok
@@ -234,6 +242,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 	type tail struct {
 		mid, sec railLeg
 		walk2    float64
+		tailWalk float64
 		dest     railEnd
 		arrive   int64
 	}
@@ -245,6 +254,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 		best := -1
 		var bestSec railLeg
 		var bestWalk2 float64
+		var bestTailWalk float64
 		var bestArrive int64
 		for _, sp := range secSpots {
 			walk2 := 0.0
@@ -261,7 +271,12 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 				}
 				d, _ := endOf(dests, s.Agency, s.AlightStop)
 				arrive := s.alightAt() + int64(walkSecsFor(d.WalkM, speed))
-				if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk2 < bestWalk2) {
+				if leastWalking {
+					candWalk := walk2 + d.WalkM
+					if best < 0 || candWalk < bestTailWalk || (candWalk == bestTailWalk && (arrive < bestArrive || (arrive == bestArrive && walk2 < bestWalk2))) {
+						best, bestSec, bestWalk2, bestTailWalk, bestArrive = 1, s, walk2, candWalk, arrive
+					}
+				} else if best < 0 || arrive < bestArrive || (arrive == bestArrive && walk2 < bestWalk2) {
 					best, bestSec, bestWalk2, bestArrive = 1, s, walk2, arrive
 				}
 			}
@@ -269,7 +284,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 		if best >= 0 {
 			d, _ := endOf(dests, bestSec.Agency, bestSec.AlightStop)
 			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], tail{
-				mid: m, sec: bestSec, walk2: bestWalk2, dest: d, arrive: bestArrive,
+				mid: m, sec: bestSec, walk2: bestWalk2, tailWalk: bestTailWalk, dest: d, arrive: bestArrive,
 			})
 		}
 	}
@@ -295,6 +310,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 		var bestTail tail
 		var bestWalk1 float64
 		var bestTotalWalk float64
+		var bestJourneyWalk float64
 		var bestArrive int64
 		for _, sp := range midSpots {
 			walk1 := 0.0
@@ -310,7 +326,12 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 					continue
 				}
 				totalWalk := walk1 + tl.walk2
-				if best < 0 || tl.arrive < bestArrive || (tl.arrive == bestArrive && totalWalk < bestTotalWalk) {
+				if leastWalking {
+					candWalk := walk1 + tl.tailWalk
+					if best < 0 || candWalk < bestJourneyWalk || (candWalk == bestJourneyWalk && (tl.arrive < bestArrive || (tl.arrive == bestArrive && walk1 < bestWalk1))) {
+						best, bestTail, bestWalk1, bestTotalWalk, bestJourneyWalk, bestArrive = 1, tl, walk1, totalWalk, candWalk, tl.arrive
+					}
+				} else if best < 0 || tl.arrive < bestArrive || (tl.arrive == bestArrive && totalWalk < bestTotalWalk) {
 					best, bestTail, bestWalk1, bestTotalWalk, bestArrive = 1, tl, walk1, totalWalk, tl.arrive
 				}
 			}
@@ -332,7 +353,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 	for i := range out {
 		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
 	}
-	return pickRailItins(out)
+	return pickRailItins(out, preference)
 }
 
 func makeSyntheticRailData(seed int64, nFirst, nMiddle, nSecond, nHubs int) (first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64) {
@@ -417,19 +438,21 @@ func makeSyntheticRailData(seed int64, nFirst, nMiddle, nSecond, nHubs int) (fir
 }
 
 func TestCombineRailLegs_Equivalence(t *testing.T) {
-	for _, seed := range []int64{1, 7, 42, 99} {
-		first, middle, second, origins, dests, depart := makeSyntheticRailData(seed, 160, 140, 320, 24)
+	for _, pref := range []string{"fastest", "least_walking"} {
+		for _, seed := range []int64{1, 7, 42, 99} {
+			first, middle, second, origins, dests, depart := makeSyntheticRailData(seed, 160, 140, 320, 24)
 
-		got1 := combineRailLegs(first, second, origins, dests, depart, 80)
-		want1 := combineRailLegsRef(first, second, origins, dests, depart, 80)
-		if !reflect.DeepEqual(got1, want1) {
-			t.Fatalf("seed %d combineRailLegs mismatch:\ngot:  %+v\nwant: %+v", seed, got1, want1)
-		}
+			got1 := combineRailLegs(first, second, origins, dests, depart, 80, pref)
+			want1 := combineRailLegsRef(first, second, origins, dests, depart, 80, pref)
+			if !reflect.DeepEqual(got1, want1) {
+				t.Fatalf("pref %s seed %d combineRailLegs mismatch:\ngot:  %+v\nwant: %+v", pref, seed, got1, want1)
+			}
 
-		got3 := combineRailLegs3(first, middle, second, origins, dests, depart, 80)
-		want3 := combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80)
-		if !reflect.DeepEqual(got3, want3) {
-			t.Fatalf("seed %d combineRailLegs3 mismatch:\ngot:  %+v\nwant: %+v", seed, got3, want3)
+			got3 := combineRailLegs3(first, middle, second, origins, dests, depart, 80, pref)
+			want3 := combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80, pref)
+			if !reflect.DeepEqual(got3, want3) {
+				t.Fatalf("pref %s seed %d combineRailLegs3 mismatch:\ngot:  %+v\nwant: %+v", pref, seed, got3, want3)
+			}
 		}
 	}
 }
@@ -450,7 +473,7 @@ func TestCombineRailLegs_ExpressOvertakingLocal(t *testing.T) {
 		{Agency: "renfe", Trip: "express", Line: "R4E", BoardStop: "SAN", BoardKey: "renfe:SAN",
 			AlightStop: "TER", AlightKey: "renfe:TER", Board: t0 + 2600, Alight: t0 + 4500},
 	}
-	got := combineRailLegs(first, second, origins, dests, t0, 80)
+	got := combineRailLegs(first, second, origins, dests, t0, 80, "fastest")
 	if len(got) != 1 || got[0].Legs[1].Trip != "express" {
 		t.Fatalf("expected express to beat earlier local, got %+v", got)
 	}
@@ -460,7 +483,7 @@ func BenchmarkCombineRailLegs(b *testing.B) {
 	first, _, second, origins, dests, depart := makeSyntheticRailData(42, 600, 0, 2000, 50)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = combineRailLegs(first, second, origins, dests, depart, 80)
+		_ = combineRailLegs(first, second, origins, dests, depart, 80, "fastest")
 	}
 }
 
@@ -468,7 +491,7 @@ func BenchmarkCombineRailLegsRef(b *testing.B) {
 	first, _, second, origins, dests, depart := makeSyntheticRailData(42, 600, 0, 2000, 50)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = combineRailLegsRef(first, second, origins, dests, depart, 80)
+		_ = combineRailLegsRef(first, second, origins, dests, depart, 80, "fastest")
 	}
 }
 
@@ -476,7 +499,7 @@ func BenchmarkCombineRailLegs3(b *testing.B) {
 	first, middle, second, origins, dests, depart := makeSyntheticRailData(42, 400, 500, 1500, 50)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = combineRailLegs3(first, middle, second, origins, dests, depart, 80)
+		_ = combineRailLegs3(first, middle, second, origins, dests, depart, 80, "fastest")
 	}
 }
 
@@ -484,7 +507,7 @@ func BenchmarkCombineRailLegs3Ref(b *testing.B) {
 	first, middle, second, origins, dests, depart := makeSyntheticRailData(42, 400, 500, 1500, 50)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80)
+		_ = combineRailLegs3Ref(first, middle, second, origins, dests, depart, 80, "fastest")
 	}
 }
 
@@ -513,7 +536,7 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 			AlightStop: "TER", AlightKey: "renfe:TER", AlightName: "Terrassa", AlightLat: 41.5600, AlightLon: 2.0200,
 			Board: t0 + 1800, Alight: t0 + 3600, Stops: 5,
 		}}
-		if got := combineRailLegs(first, second, origins, dests, t0, speed); len(got) != 0 {
+		if got := combineRailLegs(first, second, origins, dests, t0, speed, "fastest"); len(got) != 0 {
 			t.Fatalf("expected origin-station backtrack transfer to be rejected, got %+v", got)
 		}
 	})
@@ -537,14 +560,14 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 			AlightStop: "TER", AlightKey: "renfe:TER", AlightName: "Terrassa", AlightLat: 41.56, AlightLon: 2.02,
 			Board: t0 + 2400, Alight: t0 + 4200, Stops: 6,
 		}}
-		if got := combineRailLegs(first, sameTripSecond, origins, dests, t0, speed); len(got) != 0 {
+		if got := combineRailLegs(first, sameTripSecond, origins, dests, t0, speed, "fastest"); len(got) != 0 {
 			t.Fatalf("expected same-trip transfer to be rejected, got %+v", got)
 		}
 
 		// Control: a different trip at the exact same time and station succeeds.
 		otherTripSecond := []railLeg{sameTripSecond[0]}
 		otherTripSecond[0].Trip = "other-trip"
-		got := combineRailLegs(first, otherTripSecond, origins, dests, t0, speed)
+		got := combineRailLegs(first, otherTripSecond, origins, dests, t0, speed, "fastest")
 		if len(got) != 1 || len(got[0].Legs) != 2 || got[0].Legs[1].Trip != "other-trip" {
 			t.Fatalf("expected different-trip transfer to succeed, got %+v", got)
 		}
@@ -574,10 +597,10 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 				Board: boardAt, Alight: boardAt + 1800, Stops: 6,
 			}}
 		}
-		if got := combineRailLegs(first, sameStation(t0+2100+railChangeSec-1), origins, dests, t0, speed); len(got) != 0 {
+		if got := combineRailLegs(first, sameStation(t0+2100+railChangeSec-1), origins, dests, t0, speed, "fastest"); len(got) != 0 {
 			t.Fatalf("expected 179s same-station change to be rejected, got %+v", got)
 		}
-		if got := combineRailLegs(first, sameStation(t0+2100+railChangeSec), origins, dests, t0, speed); len(got) != 1 {
+		if got := combineRailLegs(first, sameStation(t0+2100+railChangeSec), origins, dests, t0, speed, "fastest"); len(got) != 1 {
 			t.Fatalf("expected exact 180s same-station change to be accepted, got %+v", got)
 		}
 
@@ -597,10 +620,10 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 			}}
 		}
 		ready := t0 + 2100 + railChangeSec + walkSecs
-		if got := combineRailLegs(first, crossStation(ready-1), origins, dests, t0, speed); len(got) != 0 {
+		if got := combineRailLegs(first, crossStation(ready-1), origins, dests, t0, speed, "fastest"); len(got) != 0 {
 			t.Fatalf("expected 1s-too-short cross-station walk change (ready-1) to be rejected, got %+v", got)
 		}
-		got := combineRailLegs(first, crossStation(ready), origins, dests, t0, speed)
+		got := combineRailLegs(first, crossStation(ready), origins, dests, t0, speed, "fastest")
 		if len(got) != 1 || got[0].Legs[1].Trip != "s1" {
 			t.Fatalf("expected exact 180s+walkSecs cross-station change to be accepted, got %+v", got)
 		}
@@ -2561,26 +2584,26 @@ func TestCombineRailLegs3GuardsAndEdgeCases(t *testing.T) {
 
 	// 1. Empty slice guards.
 	sampleLeg := leg("renfe", "t1", "R1", "A", "renfe:A", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43)
-	if got := combineRailLegs3(nil, []railLeg{sampleLeg}, []railLeg{sampleLeg}, origins, dests, t0, 80); got != nil {
+	if got := combineRailLegs3(nil, []railLeg{sampleLeg}, []railLeg{sampleLeg}, origins, dests, t0, 80, "fastest"); got != nil {
 		t.Fatalf("empty first = %+v, want nil", got)
 	}
-	if got := combineRailLegs3([]railLeg{sampleLeg}, nil, []railLeg{sampleLeg}, origins, dests, t0, 80); got != nil {
+	if got := combineRailLegs3([]railLeg{sampleLeg}, nil, []railLeg{sampleLeg}, origins, dests, t0, 80, "fastest"); got != nil {
 		t.Fatalf("empty middle = %+v, want nil", got)
 	}
-	if got := combineRailLegs3([]railLeg{sampleLeg}, []railLeg{sampleLeg}, nil, origins, dests, t0, 80); got != nil {
+	if got := combineRailLegs3([]railLeg{sampleLeg}, []railLeg{sampleLeg}, nil, origins, dests, t0, 80, "fastest"); got != nil {
 		t.Fatalf("empty second = %+v, want nil", got)
 	}
 
 	// 2. Unmatched second destinations -> len(secGroups) == 0.
 	unmatchedSec := []railLeg{leg("renfe", "s_bad", "R3", "C", "renfe:C", "Z", "renfe:Z", t0+4000, t0+5000, 41.56, 2.46, 41.70, 2.60)}
-	if got := combineRailLegs3([]railLeg{sampleLeg}, []railLeg{sampleLeg}, unmatchedSec, origins, dests, t0, 80); got != nil {
+	if got := combineRailLegs3([]railLeg{sampleLeg}, []railLeg{sampleLeg}, unmatchedSec, origins, dests, t0, 80, "fastest"); got != nil {
 		t.Fatalf("unmatched second = %+v, want nil", got)
 	}
 
 	// 3. Duplicate trip between middle and second (and unreachable middle) -> len(tailsByKey) == 0.
 	secSameTrip := []railLeg{leg("renfe", "dupTrip", "R3", "C", "renfe:C", "D", "renfe:D", t0+4000, t0+5000, 41.56, 2.46, 41.60, 2.50)}
 	midSameTrip := []railLeg{leg("bus", "dupTrip", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46)}
-	if got := combineRailLegs3([]railLeg{sampleLeg}, midSameTrip, secSameTrip, origins, dests, t0, 80); got != nil {
+	if got := combineRailLegs3([]railLeg{sampleLeg}, midSameTrip, secSameTrip, origins, dests, t0, 80, "fastest"); got != nil {
 		t.Fatalf("duplicate middle/second trip = %+v, want nil", got)
 	}
 
@@ -2603,7 +2626,7 @@ func TestCombineRailLegs3GuardsAndEdgeCases(t *testing.T) {
 	second := []railLeg{
 		leg("renfe", "s_ok", "R3", "C", "renfe:C", "D", "renfe:D", t0+3600, t0+4600, 41.56, 2.46, 41.60, 2.50),
 	}
-	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80)
+	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80, "fastest")
 	if len(got) != 1 || got[0].Legs[1].Trip == "t_first" {
 		t.Fatalf("expected 1 valid 3-leg itin not reusing t_first, got %+v", got)
 	}
@@ -2876,4 +2899,240 @@ func TestRailLegGeometryAndStopsFallbacks(t *testing.T) {
 	if len(inter) != 0 || len(poly) != 2 || !est {
 		t.Fatalf("reversed stops = (inter=%d, poly=%d, est=%v), want (0, 2, true)", len(inter), len(poly), est)
 	}
+}
+
+func TestCombineRailLegs_LeastWalking(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+	const speed = 80.0
+
+	t.Run("nearby_station_survives_top5_cap", func(t *testing.T) {
+		origins := map[string]railEnd{
+			"renfe\x00FAR":  {Agency: "renfe", StopID: "FAR", Name: "Distant Hub", Lat: 41.53, Lon: 2.44, WalkM: 900},
+			"renfe\x00NEAR": {Agency: "renfe", StopID: "NEAR", Name: "Local Stop", Lat: 41.535, Lon: 2.445, WalkM: 80},
+		}
+		dests := map[string]railEnd{
+			"renfe\x00DST": {Agency: "renfe", StopID: "DST", Name: "Destination", Lat: 41.38, Lon: 2.17, WalkM: 0},
+		}
+		var first []railLeg
+		// 5 faster departures from the distant station (each leaving and arriving later than the previous so none dominate each other).
+		for i := 0; i < 5; i++ {
+			dep := t0 + 1200 + int64(i)*300
+			first = append(first, railLeg{
+				Agency: "renfe", Trip: fmt.Sprintf("far_%d", i), Line: "R1",
+				BoardStop: "FAR", BoardKey: "renfe:FAR", BoardName: "Distant Hub", BoardLat: 41.53, BoardLon: 2.44,
+				AlightStop: "DST", AlightKey: "renfe:DST", AlightName: "Destination", AlightLat: 41.38, AlightLon: 2.17,
+				Board: dep, Alight: dep + 1200, Stops: 3,
+			})
+		}
+		// 1 slower departure from the nearby station, arriving after all 5 distant trains.
+		first = append(first, railLeg{
+			Agency: "renfe", Trip: "near_slow", Line: "R1L",
+			BoardStop: "NEAR", BoardKey: "renfe:NEAR", BoardName: "Local Stop", BoardLat: 41.535, BoardLon: 2.445,
+			AlightStop: "DST", AlightKey: "renfe:DST", AlightName: "Destination", AlightLat: 41.38, AlightLon: 2.17,
+			Board: t0 + 900, Alight: t0 + 6000, Stops: 8,
+		})
+
+		gotLeast := combineRailLegs(first, nil, origins, dests, t0, speed, "least_walking")
+		if len(gotLeast) != railPlanMaxResults {
+			t.Fatalf("least_walking len = %d, want %d", len(gotLeast), railPlanMaxResults)
+		}
+		if gotLeast[0].Legs[0].Trip != "near_slow" {
+			t.Fatalf("least_walking[0] = %s (walk=%.0fm), want near_slow", gotLeast[0].Legs[0].Trip, gotLeast[0].WalkM)
+		}
+
+		// Under fastest, the 5 earlier distant trains fill all 5 slots and near_slow is excluded.
+		gotFast := combineRailLegs(first, nil, origins, dests, t0, speed, "fastest")
+		if len(gotFast) != railPlanMaxResults {
+			t.Fatalf("fastest len = %d, want %d", len(gotFast), railPlanMaxResults)
+		}
+		for _, it := range gotFast {
+			if it.Legs[0].Trip == "near_slow" {
+				t.Fatalf("fastest unexpectedly included slower near_slow ahead of 5 faster trips: %+v", gotFast)
+			}
+		}
+	})
+
+	t.Run("same_station_transfer_beats_faster_walk_transfer", func(t *testing.T) {
+		origins := map[string]railEnd{
+			"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró", Lat: 41.53, Lon: 2.44},
+		}
+		dests := map[string]railEnd{
+			"renfe\x00TER": {Agency: "renfe", StopID: "TER", Name: "Terrassa", Lat: 41.56, Lon: 2.02},
+			"fgc\x00TRN":   {Agency: "fgc", StopID: "TRN", Name: "Terrassa Rambla", Lat: 41.562, Lon: 2.012},
+		}
+		first := []railLeg{{
+			Agency: "renfe", Trip: "r1", Line: "R1",
+			BoardStop: "MAT", BoardKey: "renfe:MAT", BoardName: "Mataró", BoardLat: 41.53, BoardLon: 2.44,
+			AlightStop: "PCR", AlightKey: "renfe:PCR", AlightName: "Pl. Catalunya", AlightLat: 41.3858, AlightLon: 2.1700,
+			Board: t0 + 600, Alight: t0 + 2100, Stops: 5,
+		}}
+		// Walk transfer (~350m north) arrives 60s earlier than same-station transfer.
+		second := []railLeg{
+			{
+				Agency: "fgc", Trip: "s1_walk", Line: "S1",
+				BoardStop: "PC_FAR", BoardKey: "fgc:PC_FAR", BoardName: "Pl. Catalunya FGC", BoardLat: 41.3889, BoardLon: 2.1700,
+				AlightStop: "TRN", AlightKey: "fgc:TRN", AlightName: "Terrassa Rambla", AlightLat: 41.562, AlightLon: 2.012,
+				Board: t0 + 2700, Alight: t0 + 4740, Stops: 10,
+			},
+			{
+				Agency: "renfe", Trip: "r4_same", Line: "R4",
+				BoardStop: "PCR", BoardKey: "renfe:PCR", BoardName: "Pl. Catalunya", BoardLat: 41.3858, BoardLon: 2.1700,
+				AlightStop: "TER", AlightKey: "renfe:TER", AlightName: "Terrassa", AlightLat: 41.56, AlightLon: 2.02,
+				Board: t0 + 2400, Alight: t0 + 4800, Stops: 8,
+			},
+		}
+
+		gotLeast := combineRailLegs(first, second, origins, dests, t0, speed, "least_walking")
+		if len(gotLeast) != 1 || gotLeast[0].Legs[1].Trip != "r4_same" || gotLeast[0].ChangeWalkM != 0 {
+			t.Fatalf("least_walking should prefer 0m same-station r4_same, got %+v", gotLeast)
+		}
+
+		gotFast := combineRailLegs(first, second, origins, dests, t0, speed, "fastest")
+		if len(gotFast) != 1 || gotFast[0].Legs[1].Trip != "s1_walk" || gotFast[0].ChangeWalkM <= 0 {
+			t.Fatalf("fastest should prefer earlier-arriving s1_walk, got %+v", gotFast)
+		}
+	})
+
+	t.Run("destination_walk_included_in_transfer_selection", func(t *testing.T) {
+		origins := map[string]railEnd{
+			"renfe\x00MAT": {Agency: "renfe", StopID: "MAT", Name: "Mataró", Lat: 41.53, Lon: 2.44},
+		}
+		dests := map[string]railEnd{
+			"renfe\x00DST_FAR": {Agency: "renfe", StopID: "DST_FAR", Name: "Far Dest", Lat: 41.56, Lon: 2.02, WalkM: 500},
+			"fgc\x00DST_NEAR":  {Agency: "fgc", StopID: "DST_NEAR", Name: "Near Dest", Lat: 41.562, Lon: 2.012, WalkM: 0},
+		}
+		first := []railLeg{{
+			Agency: "renfe", Trip: "r1", Line: "R1",
+			BoardStop: "MAT", BoardKey: "renfe:MAT", BoardName: "Mataró", BoardLat: 41.53, BoardLon: 2.44,
+			AlightStop: "PCR", AlightKey: "renfe:PCR", AlightName: "Pl. Catalunya", AlightLat: 41.3858, AlightLon: 2.1700,
+			Board: t0 + 600, Alight: t0 + 2100, Stops: 5,
+		}}
+		second := []railLeg{
+			// 0m transfer walk + 500m destination walk = 500m total, arrives earlier.
+			{
+				Agency: "renfe", Trip: "r4_dest_far", Line: "R4",
+				BoardStop: "PCR", BoardKey: "renfe:PCR", BoardName: "Pl. Catalunya", BoardLat: 41.3858, BoardLon: 2.1700,
+				AlightStop: "DST_FAR", AlightKey: "renfe:DST_FAR", AlightName: "Far Dest", AlightLat: 41.56, AlightLon: 2.02,
+				Board: t0 + 2400, Alight: t0 + 4200, Stops: 6,
+			},
+			// ~100m transfer walk + 0m destination walk = ~100m total, arrives later.
+			{
+				Agency: "fgc", Trip: "s1_dest_near", Line: "S1",
+				BoardStop: "PC", BoardKey: "fgc:PC", BoardName: "Pl. Catalunya FGC", BoardLat: 41.3867, BoardLon: 2.1700,
+				AlightStop: "DST_NEAR", AlightKey: "fgc:DST_NEAR", AlightName: "Near Dest", AlightLat: 41.562, AlightLon: 2.012,
+				Board: t0 + 2500, Alight: t0 + 5100, Stops: 8,
+			},
+		}
+
+		gotLeast := combineRailLegs(first, second, origins, dests, t0, speed, "least_walking")
+		if len(gotLeast) != 1 || gotLeast[0].Legs[1].Trip != "s1_dest_near" {
+			t.Fatalf("least_walking should minimize total walk (transfer+dest) and choose s1_dest_near, got %+v", gotLeast)
+		}
+	})
+}
+
+func TestCombineRailLegs3_LeastWalking(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+	const speed = 80.0
+	leg := func(agency, trip, line, from, fromKey, to, toKey string, board, alight int64, blat, blon, alat, alon float64) railLeg {
+		return railLeg{
+			Agency: agency, Trip: trip, Line: line, Dir: 0,
+			BoardStop: from, BoardKey: fromKey, BoardName: from,
+			AlightStop: to, AlightKey: toKey, AlightName: to,
+			BoardLat: blat, BoardLon: blon, AlightLat: alat, AlightLon: alon,
+			Board: board, Alight: alight, Stops: 3,
+		}
+	}
+	origins := map[string]railEnd{
+		"renfe\x00A": {Agency: "renfe", StopID: "A", Name: "Stop A", Lat: 41.50, Lon: 2.40},
+	}
+	dests := map[string]railEnd{
+		"renfe\x00D": {Agency: "renfe", StopID: "D", Name: "Stop D", Lat: 41.60, Lon: 2.50, WalkM: 0},
+	}
+
+	first := []railLeg{
+		leg("renfe", "f1", "R1", "A", "renfe:A", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.5300, 2.4300),
+	}
+	middle := []railLeg{
+		// Walking first transfer (~220m north of renfe:B), arrives earlier at C.
+		leg("bus", "m_walk", "B1", "B_WALK", "bus:B_WALK", "C", "renfe:C", t0+1700, t0+2600, 41.5320, 2.4300, 41.5600, 2.4600),
+		// Zero-meter same-station first transfer at renfe:B, arrives slightly later at C.
+		leg("renfe", "m_zero", "R2", "B", "renfe:B", "C", "renfe:C", t0+1600, t0+2900, 41.5300, 2.4300, 41.5600, 2.4600),
+	}
+	second := []railLeg{
+		// Faster second leg requiring a ~220m walking transfer at C_WALK.
+		leg("bus", "s_walk", "B2", "C_WALK", "bus:C_WALK", "D", "renfe:D", t0+3200, t0+4000, 41.5620, 2.4600, 41.60, 2.50),
+		// Same-station second leg at renfe:C arriving later.
+		leg("renfe", "s_zero", "R3", "C", "renfe:C", "D", "renfe:D", t0+3300, t0+4500, 41.5600, 2.4600, 41.60, 2.50),
+	}
+	// Make bus:C_WALK->D valid in dests as well.
+	dests["bus\x00D"] = railEnd{Agency: "bus", StopID: "D", Name: "Stop D Bus", Lat: 41.60, Lon: 2.50, WalkM: 0}
+
+	gotLeast := combineRailLegs3(first, middle, second, origins, dests, t0, speed, "least_walking")
+	if len(gotLeast) != 1 {
+		t.Fatalf("least_walking len = %d, want 1", len(gotLeast))
+	}
+	if gotLeast[0].Legs[1].Trip != "m_zero" || gotLeast[0].Legs[2].Trip != "s_zero" || gotLeast[0].ChangeWalkM != 0 {
+		t.Fatalf("least_walking should choose 0m transfers m_zero+s_zero, got legs=[%s,%s,%s] walk=%.1f",
+			gotLeast[0].Legs[0].Trip, gotLeast[0].Legs[1].Trip, gotLeast[0].Legs[2].Trip, gotLeast[0].ChangeWalkM)
+	}
+
+	gotFast := combineRailLegs3(first, middle, second, origins, dests, t0, speed, "fastest")
+	if len(gotFast) != 1 {
+		t.Fatalf("fastest len = %d, want 1", len(gotFast))
+	}
+	if gotFast[0].Legs[2].Trip != "s_walk" || gotFast[0].Arrive != t0+4000 {
+		t.Fatalf("fastest should choose earliest arrival s_walk at %d, got trip=%s arrive=%d",
+			t0+4000, gotFast[0].Legs[2].Trip, gotFast[0].Arrive)
+	}
+}
+
+func TestPickRailItins_LeastWalking(t *testing.T) {
+	makeItin := func(id string, walkM float64, leave, arrive int64, legs int) railItin {
+		ls := make([]railLeg, legs)
+		ls[0].Trip = id
+		return railItin{Legs: ls, Leave: leave, Arrive: arrive, WalkM: walkM}
+	}
+
+	t.Run("tie_breaking_and_pareto_dominance", func(t *testing.T) {
+		cands := []railItin{
+			// Strictly dominated by w100_a200 (same walk=100, later arrive=250, earlier leave=90, more legs=2) -> must be dropped.
+			makeItin("dominated", 100, 90, 250, 2),
+			// Higher walk=300, earliest arrive=150 -> not dominated, ranked after lower-walk options.
+			makeItin("w300_a150", 300, 100, 150, 1),
+			// Lowest walk=100, arrive=200, 1 leg, leave=100.
+			makeItin("w100_a200_1leg", 100, 100, 200, 1),
+			// Same walk=100, same arrive=200, 2 legs, leaves later (120) -> not dominated because Leave > 100, ranks after 1-leg.
+			makeItin("w100_a200_2leg_late", 100, 120, 200, 2),
+			// Same walk=100, same arrive=200, 2 legs, leaves earlier (110) -> dominated by w100_a200_2leg_late.
+			makeItin("w100_a200_2leg_early", 100, 110, 200, 2),
+			// Walk=200, arrives earlier (180) than walk=100 -> not dominated.
+			makeItin("w200_a180", 200, 100, 180, 1),
+		}
+
+		got := pickRailItins(cands, "least_walking")
+		wantIDs := []string{"w100_a200_1leg", "w100_a200_2leg_late", "w200_a180", "w300_a150"}
+		if len(got) != len(wantIDs) {
+			t.Fatalf("got %d itineraries, want %d: %+v", len(got), len(wantIDs), got)
+		}
+		for i, want := range wantIDs {
+			if got[i].Legs[0].Trip != want {
+				t.Errorf("index %d: got %q, want %q", i, got[i].Legs[0].Trip, want)
+			}
+		}
+	})
+
+	t.Run("fastest_and_direct_only_keep_arrival_first", func(t *testing.T) {
+		for _, pref := range []string{"fastest", "direct_only"} {
+			cands := []railItin{
+				makeItin("low_walk_late", 50, 100, 300, 1),
+				makeItin("high_walk_early", 600, 100, 150, 1),
+			}
+			got := pickRailItins(cands, pref)
+			if len(got) != 2 || got[0].Legs[0].Trip != "high_walk_early" || got[1].Legs[0].Trip != "low_walk_late" {
+				t.Fatalf("%s order = [%s, %s], want [high_walk_early, low_walk_late]",
+					pref, got[0].Legs[0].Trip, got[1].Legs[0].Trip)
+			}
+		}
+	})
 }
