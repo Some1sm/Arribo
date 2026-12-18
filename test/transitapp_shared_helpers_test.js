@@ -639,8 +639,8 @@ async function testInitStaticPageShell() {
     const lines = src.split('\n');
     lines.forEach((line, idx) => {
       if (/\bconst\s+t\s*=\s*\([^)]*\)\s*=>\s*(?:\{\s*$|[^\n]*(?:ArriboI18n|i18n))/.test(line)) {
-        // Allow only the specialized operator/bus suffix resolver in line-alerts.js if present
-        if (!(rel === 'public/js/screens/main/line-alerts.js' && /const\s+t\s*=\s*\(k,\s*v\)\s*=>\s*\{/.test(line))) {
+        // Allow only the specialized operator/bus suffix resolver in line-rail-panel.js if present
+        if (!(rel === 'public/js/screens/main/line-rail-panel.js' && /const\s+t\s*=\s*\(k,\s*v\)\s*=>\s*\{/.test(line))) {
           dupT.push(`${rel}:${idx + 1}`);
         }
       }
