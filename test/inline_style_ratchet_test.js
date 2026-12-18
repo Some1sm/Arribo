@@ -37,8 +37,9 @@ const DYNAMIC_STYLE_ALLOWLIST = {
   'public/js/screens/observatori/obs-health.js': 1,
   'public/js/screens/observatori/obs-heatmap.js': 4,
   'public/js/screens/observatori/obs-incidents.js': 3,
-  'public/js/screens/observatori/obs-report-render.js': 4,
-  'public/js/screens/observatori/obs-report.js': 7,
+  'public/js/screens/observatori/obs-report-rankings.js': 5,
+  'public/js/screens/observatori/obs-report-sections.js': 4,
+  'public/js/screens/observatori/obs-report.js': 2,
   'public/js/screens/observatori/obs-termometre.js': 2,
   'public/js/screens/planner/planner-guide.js': 1,
   'public/js/screens/planner/planner-results.js': 1
