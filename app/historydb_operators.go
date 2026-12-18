@@ -96,6 +96,14 @@ func (h *HistoryDB) railStationHourlyLastID() (float64, error) {
 	return jsNumber(p.Get("last_id")), nil
 }
 
+func (r *dbReader) railStationHourlyLastID() (float64, error) {
+	p, err := r.get("SELECT last_id FROM rail_station_hourly_progress WHERE singleton = 1")
+	if err != nil || p == nil {
+		return 0, err
+	}
+	return jsNumber(p.Get("last_id")), nil
+}
+
 func (h *HistoryDB) stopVisitsMaxID() (float64, error) {
 	r, err := h.get("SELECT COALESCE(MAX(id), 0) AS id FROM stop_visits")
 	if err != nil || r == nil {
