@@ -595,20 +595,25 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 		t.Fatalf("expected 3 results, got %d", len(res))
 	}
 	// Mataró entries sort before Argentona, and within Mataró closer nearestStop sorts first.
-	if res[0].Str("name") != "La Riera" || res[1].Str("name") != "Camí de la Geganta" || res[2].Str("name") != "Carrer Argentona" {
+	// All 4 valid features are collected and sorted before slicing to limit=3.
+	if res[0].Str("name") != "La Riera" || res[1].Str("name") != "Extra Beyond Limit" || res[2].Str("name") != "Camí de la Geganta" {
 		t.Fatalf("unexpected sort order: [%s, %s, %s]", res[0].Str("name"), res[1].Str("name"), res[2].Str("name"))
 	}
 	if !strings.Contains(res[0].Str("subtitle"), "Plaça Santa Anna") {
 		t.Fatalf("expected nearestStop subtitle, got %q", res[0].Str("subtitle"))
 	}
-	if res[1].Str("cityName") != "Mataró" || !strings.HasPrefix(res[1].Str("id"), "street_") {
-		t.Fatalf("unexpected fallback city/id on res[1]: %s", string(toJSON(res[1])))
+	if res[2].Str("cityName") != "Mataró" || !strings.HasPrefix(res[2].Str("id"), "street_") {
+		t.Fatalf("unexpected fallback city/id on res[2]: %s", string(toJSON(res[2])))
 	}
 
-	// Diacritic-stripped cache hit with tighter limit (2) makes no extra HTTP call.
+	// Diacritic-stripped cache hit with tighter limit (2) and larger limit (4) makes no extra HTTP call.
 	cached := g.searchStreets("la riera", 2, catalogFn)
 	if len(cached) != 2 || calls.Load() != 1 {
 		t.Fatalf("expected cached slice of 2 with 1 HTTP call, got len=%d calls=%d", len(cached), calls.Load())
+	}
+	cachedAll := g.searchStreets("la riera", 4, catalogFn)
+	if len(cachedAll) != 4 || calls.Load() != 1 || cachedAll[3].Str("name") != "Carrer Argentona" {
+		t.Fatalf("expected all 4 cached sorted results with 1 HTTP call, got len=%d calls=%d", len(cachedAll), calls.Load())
 	}
 
 	// 5. LRU eviction at geocodeCacheMax (250) and refresh of expired existing key.
@@ -651,5 +656,84 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 	}
 	if !strings.HasPrefix(resNoStops[0].Str("subtitle"), "Carrer • ") {
 		t.Fatalf("expected fallback street subtitle, got %q", resNoStops[0].Str("subtitle"))
+	}
+}
+
+func TestStreetGeocoderSortsAndCachesAllFeaturesBeforeSlicing(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+	upstreamGuard.recordSuccess(photonKey)
+
+	g := &streetGeocoderT{cache: map[string]*geocodeEntry{}}
+
+	var calls atomic.Int32
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		var payload string
+		if strings.Contains(r.URL.RawQuery, "FarOnly") {
+			payload = `{
+				"features": [
+					{"properties": {"name": "Far Street", "city": "Barcelona", "osm_id": 901}, "geometry": {"coordinates": [2.1700, 41.3870]}}
+				]
+			}`
+		} else {
+			// Neighboring town appears BEFORE Mataró features in Photon's response.
+			payload = `{
+				"features": [
+					{"properties": {"name": "Carrer Nou", "city": "Argentona", "osm_id": 501}, "geometry": {"coordinates": [2.4010, 41.5550]}},
+					{"properties": {"name": "Carrer Nou Nord", "city": "Mataró", "osm_id": 502}, "geometry": {"coordinates": [2.4490, 41.5440]}},
+					{"properties": {"name": "Carrer Nou", "city": "Mataró", "osm_id": 503}, "geometry": {"coordinates": [2.4446, 41.5390]}}
+				]
+			}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewBufferString(payload)),
+		}, nil
+	})
+
+	catalogFn := func() []*Obj {
+		return []*Obj{
+			O("id", "S1", "name", "Plaça Santa Anna - 1", "lat", 41.5389, "lon", 2.4445),
+		}
+	}
+
+	// First call with limit=1 (like geocodeEndpoint during /api/plan) must still sort
+	// Mataró matches first instead of breaking on the neighboring town.
+	one := g.searchStreets("Carrer Nou", 1, catalogFn)
+	if calls.Load() != 1 {
+		t.Fatalf("HTTP calls = %d, want 1", calls.Load())
+	}
+	if len(one) != 1 {
+		t.Fatalf("limit=1 returned %d results, want 1", len(one))
+	}
+	if one[0].Str("cityName") != "Mataró" || one[0].Str("name") != "Carrer Nou" {
+		t.Fatalf("limit=1 returned %s (%s), want Carrer Nou (Mataró)", one[0].Str("name"), one[0].Str("cityName"))
+	}
+
+	// Follow-up call with limit=4 (like /api/stops/search) must hit the cache and return all sorted matches.
+	four := g.searchStreets("carrer nou", 4, catalogFn)
+	if calls.Load() != 1 {
+		t.Fatalf("expected cache hit with 1 total HTTP call, got %d", calls.Load())
+	}
+	if len(four) != 3 {
+		t.Fatalf("limit=4 returned %d results, want 3", len(four))
+	}
+	if four[0].Str("id") != "street_503" || four[1].Str("id") != "street_502" || four[2].Str("id") != "street_501" {
+		t.Fatalf("unexpected cached sort order: [%s, %s, %s]", four[0].Str("id"), four[1].Str("id"), four[2].Str("id"))
+	}
+
+	// Edge cases: limit <= 0 returns empty slice safely without panic.
+	if got := g.searchStreets("carrer nou", 0, catalogFn); len(got) != 0 {
+		t.Fatalf("limit=0 returned %d results, want 0", len(got))
+	}
+	if got := g.searchStreets("carrer nou", -1, catalogFn); len(got) != 0 {
+		t.Fatalf("limit=-1 returned %d results, want 0", len(got))
+	}
+
+	// Edge case: zero valid features after radius filtering returns empty slice.
+	if got := g.searchStreets("FarOnly", 4, catalogFn); len(got) != 0 {
+		t.Fatalf("out-of-radius query returned %d results, want 0", len(got))
 	}
 }
