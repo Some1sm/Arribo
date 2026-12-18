@@ -425,18 +425,6 @@
       });
     }
 
-    document.getElementById('btn-line-schedule')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (this.isMapWidthExpanded()) {
-        this.setStopsViewMode('schedule');
-        const card = document.querySelector('.stops-browser-card');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        this.loadLineSchedule();
-        const card = document.getElementById('line-schedule-card');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
     document.getElementById('btn-back-to-landing')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.navigateToLanding();

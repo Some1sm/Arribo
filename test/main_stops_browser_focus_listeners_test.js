@@ -1097,15 +1097,7 @@ function testSetupEventListenersInteractions() {
   body.appendChild(searchInput);
   body.appendChild(clearSearchBtn);
 
-  const explorerGrid = createFakeElement('div', { className: 'explorer-grid' });
-  const stopsBrowserCard = createFakeElement('section', { className: 'stops-browser-card' });
-  const lineScheduleCard = createFakeElement('section', { id: 'line-schedule-card' });
-  const btnLineSchedule = createFakeElement('button', { id: 'btn-line-schedule' });
   const headerLogo = createFakeElement('div', { id: 'header-logo-group' });
-  body.appendChild(explorerGrid);
-  body.appendChild(stopsBrowserCard);
-  body.appendChild(lineScheduleCard);
-  body.appendChild(btnLineSchedule);
   body.appendChild(headerLogo);
 
   // Spy methods on app instance
@@ -1119,8 +1111,6 @@ function testSetupEventListenersInteractions() {
     updateTimelineScrollButtons: [],
     filterSchematicStops: [],
     filterListStops: [],
-    setStopsViewMode: [],
-    loadLineSchedule: 0,
     navigateToLanding: 0
   };
 
@@ -1155,11 +1145,6 @@ function testSetupEventListenersInteractions() {
     updateTimelineScrollButtons(track) { calls.updateTimelineScrollButtons.push(track); },
     filterSchematicStops(q) { calls.filterSchematicStops.push(q); },
     filterListStops(q) { calls.filterListStops.push(q); },
-    setStopsViewMode(m) {
-      app.stopsViewMode = m;
-      calls.setStopsViewMode.push(m);
-    },
-    loadLineSchedule() { calls.loadLineSchedule += 1; },
     navigateToLanding() { calls.navigateToLanding += 1; }
   });
 
@@ -1323,16 +1308,7 @@ function testSetupEventListenersInteractions() {
   assert.equal(searchInput.focused, true);
   assert.deepEqual(calls.filterListStops, ['hospital', '']);
 
-  // 9. #btn-line-schedule (compact vs expanded) and #header-logo-group
-  btnLineSchedule.click();
-  assert.equal(calls.loadLineSchedule, 1);
-  assert.deepEqual(lineScheduleCard.scrollIntoViewCalls, [{ behavior: 'smooth', block: 'start' }]);
-
-  explorerGrid.classList.add('expanded-width');
-  btnLineSchedule.click();
-  assert.deepEqual(calls.setStopsViewMode, ['schedule']);
-  assert.deepEqual(stopsBrowserCard.scrollIntoViewCalls, [{ behavior: 'smooth', block: 'start' }]);
-
+  // 9. #header-logo-group
   headerLogo.click();
   headerLogo.dispatchEvent('keydown', { key: 'Enter', target: headerLogo });
   assert.equal(calls.navigateToLanding, 2);

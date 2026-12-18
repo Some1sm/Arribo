@@ -31,8 +31,8 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
   
   <!-- App Styles -->
-  <link rel="stylesheet" href="/css/base.css?v=9.4.235">
-  <link rel="stylesheet" href="/css/index.css?v=9.4.235">
+  <link rel="stylesheet" href="/css/base.css?v=9.4.236">
+  <link rel="stylesheet" href="/css/index.css?v=9.4.236">
 </head>
 <body>
   <a href="#main-content" class="skip-link" data-i18n="common.skipToContent">Salta al contingut principal</a>
@@ -448,10 +448,6 @@
               <span class="star-icon" id="active-line-star-icon">☆</span>
               <span class="star-label" id="active-line-star-label" data-i18n="fav.label">Preferida</span>
             </button>
-            <button type="button" class="btn-line-schedule" id="btn-line-schedule" data-i18n-title="line.modeScheduleTitle" title="Veure l'horari complet de feiners, dissabtes i diumenges">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-              <span data-i18n="line.scheduleBtn">Horaris</span>
-            </button>
           </div>
 
           <!-- 24h Delay & Reliability Telemetry Metric -->
@@ -530,8 +526,8 @@
                   </div>
                 </div>
                 <h2 class="target-name" id="target-stop-title">Selecciona una parada</h2>
-                <div class="target-subname">
-                  <span class="nerd-only"><span data-i18n="stop.codeLabel">Codi:</span> <strong id="target-stop-code">--</strong><span aria-hidden="true"> • </span></span><span id="target-direction-sub">Sentit</span>
+                <div class="target-subname nerd-only">
+                  <span><span data-i18n="stop.codeLabel">Codi:</span> <strong id="target-stop-code">--</strong><span aria-hidden="true"> • </span></span><span id="target-direction-sub">Sentit</span>
                 </div>
               </div>
 
@@ -1025,46 +1021,46 @@
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   
   <!-- App Scripts -->
-  <script defer src="/js/shared/formatters.js?v=9.4.235"></script>
-  <script defer src="/js/shared/fetchCache.js?v=9.4.235"></script>
-  <script defer src="/js/shared/theme.js?v=9.4.235"></script>
-  <script defer src="/js/shared/clipboard.js?v=9.4.235"></script>
-  <script defer src="/js/shared/a11y.js?v=9.4.235"></script>
-  <script defer src="/js/shared/combobox.js?v=9.4.235"></script>
-  <script defer src="/js/shared/utils.js?v=9.4.235"></script>
-  <script defer src="/js/i18n/common/ca.js?v=9.4.235"></script>
-  <script defer src="/js/i18n/main/ca.js?v=9.4.235"></script>
-  <script defer src="/js/i18n/i18n.js?v=9.4.235"></script>
-  <script defer src="/js/shared/storage.js?v=9.4.235"></script>
-  <script defer src="/js/shared/pwa.js?v=9.4.235"></script>
-  <script defer src="/js/shared/requests.js?v=9.4.235"></script>
-  <script defer src="/js/features/stops/stopFeatures.js?v=9.4.235"></script>
-  <script defer src="/js/features/journeys/journeys.js?v=9.4.235"></script>
-  <script defer src="/js/features/journeys/journeyControls.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/map-helpers.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/map-core.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/map-stops.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/map-vehicles.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/network-core.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/network-routes.js?v=9.4.235"></script>
-  <script defer src="/js/features/map/network-vehicles.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/app-core.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/fleet-realtime.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/landing-catalog.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/landing-favorites.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/landing-search.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/line-status.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/line-alerts.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/departures.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/telemetry-timeline.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/stops-browser.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/stops-schematic.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/stop-modal.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/traffic-overlay.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/proximity-alarm.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/network-controls.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/network-lifecycle.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/network-filters.js?v=9.4.235"></script>
-  <script defer src="/js/screens/main/main-boot.js?v=9.4.235"></script>
+  <script defer src="/js/shared/formatters.js?v=9.4.236"></script>
+  <script defer src="/js/shared/fetchCache.js?v=9.4.236"></script>
+  <script defer src="/js/shared/theme.js?v=9.4.236"></script>
+  <script defer src="/js/shared/clipboard.js?v=9.4.236"></script>
+  <script defer src="/js/shared/a11y.js?v=9.4.236"></script>
+  <script defer src="/js/shared/combobox.js?v=9.4.236"></script>
+  <script defer src="/js/shared/utils.js?v=9.4.236"></script>
+  <script defer src="/js/i18n/common/ca.js?v=9.4.236"></script>
+  <script defer src="/js/i18n/main/ca.js?v=9.4.236"></script>
+  <script defer src="/js/i18n/i18n.js?v=9.4.236"></script>
+  <script defer src="/js/shared/storage.js?v=9.4.236"></script>
+  <script defer src="/js/shared/pwa.js?v=9.4.236"></script>
+  <script defer src="/js/shared/requests.js?v=9.4.236"></script>
+  <script defer src="/js/features/stops/stopFeatures.js?v=9.4.236"></script>
+  <script defer src="/js/features/journeys/journeys.js?v=9.4.236"></script>
+  <script defer src="/js/features/journeys/journeyControls.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/map-helpers.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/map-core.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/map-stops.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/map-vehicles.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/network-core.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/network-routes.js?v=9.4.236"></script>
+  <script defer src="/js/features/map/network-vehicles.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/app-core.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/fleet-realtime.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/landing-catalog.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/landing-favorites.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/landing-search.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/line-status.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/line-alerts.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/departures.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/telemetry-timeline.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/stops-browser.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/stops-schematic.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/stop-modal.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/traffic-overlay.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/proximity-alarm.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/network-controls.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/network-lifecycle.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/network-filters.js?v=9.4.236"></script>
+  <script defer src="/js/screens/main/main-boot.js?v=9.4.236"></script>
 </body>
 </html>

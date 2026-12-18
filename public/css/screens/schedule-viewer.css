@@ -1,27 +1,6 @@
 /* ============================================================
    Full-Line Schedule Viewer (Weekdays / Saturdays / Sundays)
    ============================================================ */
-.btn-line-schedule {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.52rem 0.9rem;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--brand-strong);
-  background: var(--brand-tint);
-  color: var(--brand);
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-}
-.btn-line-schedule:hover {
-  border-color: var(--action);
-  background: var(--action);
-  color: var(--on-action);
-}
 .stops-schedule-scroll {
   padding: 0.75rem 0.85rem 1rem;
   display: flex;

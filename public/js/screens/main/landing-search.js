@@ -29,12 +29,11 @@
         for (const code of this.networkMap.busesByLine?.keys?.() || []) this.networkMap.redrawLineBuses(code);
         this.wakeAnimationLoop();
       }
+      const chipCount = document.getElementById('incidents-count-text');
+      if (chipCount) chipCount.textContent = window.TransitUtils.t('banner.notices');
       if (this.activeLineId) {
         this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
         if (this._scheduleData) this.renderLineSchedule?.();
-      } else {
-        const chipCount = document.getElementById('incidents-count-text');
-        if (chipCount && !/\d/.test(chipCount.textContent || '')) chipCount.textContent = window.TransitUtils.t('banner.notices');
       }
       const disruptionsModal = document.getElementById('disruptions-modal-backdrop');
       if (disruptionsModal?.classList.contains('active') && Array.isArray(this._lastDisruptions)) {

@@ -81,12 +81,11 @@
     const banner = document.getElementById('route-disruption-banner');
     const titleEl = document.getElementById('disruption-banner-title');
     const descEl = document.getElementById('disruption-banner-desc');
-    const chipCount = document.getElementById('incidents-count-text');
 
     // A train line shows its operator's GTFS-RT service alerts (railAlerts
     // from /api/line/<agency>:<code>), in the operator's own words.
     if (window.TransitUtils?.isRailLineId?.(this.activeLineId)) {
-      this.renderRailAlertsBanner(lData, { banner, titleEl, descEl, chipCount, t: window.TransitUtils.t });
+      this.renderRailAlertsBanner(lData, { banner, titleEl, descEl, t: window.TransitUtils.t });
       return;
     }
 
@@ -98,12 +97,6 @@
         (!d.linesAffected || d.linesAffected.length === 0)
       )
     );
-
-    if (chipCount) {
-      chipCount.textContent = disruptions.length > 0
-        ? window.TransitUtils.t(disruptions.length === 1 ? 'banner.noticesOne' : 'banner.noticesMany', { n: disruptions.length })
-        : window.TransitUtils.t('banner.notices');
-    }
 
     if (!banner || !titleEl || !descEl) return;
 
@@ -133,13 +126,8 @@
     }
   },
 
-  renderRailAlertsBanner(lData, { banner, titleEl, descEl, chipCount, t }) {
+  renderRailAlertsBanner(lData, { banner, titleEl, descEl, t }) {
     const alerts = Array.isArray(lData?.railAlerts) ? lData.railAlerts : [];
-    if (chipCount) {
-      chipCount.textContent = alerts.length > 0
-        ? t(alerts.length === 1 ? 'banner.noticesOne' : 'banner.noticesMany', { n: alerts.length })
-        : t('banner.notices');
-    }
     if (!banner || !titleEl || !descEl) return;
     let drawer = document.getElementById('rail-alerts-drawer');
     if (alerts.length === 0) {

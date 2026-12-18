@@ -1022,6 +1022,7 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
   const titleEl = h.ensureEl('disruption-banner-title');
   const descEl = h.ensureEl('disruption-banner-desc');
   const chipCount = h.ensureEl('incidents-count-text');
+  chipCount.textContent = 'Avisos';
   const btn = h.ensureEl('btn-view-disruption-details', { tagName: 'BUTTON' });
 
   const app = h.createApp({ activeLineId: '1' });
@@ -1038,7 +1039,7 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
     ]
   });
   assert.equal(banner.style.display, 'flex');
-  assert.equal(chipCount.textContent, 'banner.noticesMany(n=2)');
+  assert.equal(chipCount.textContent, 'Avisos', 'header incidents button stays network-level without per-line count');
   assert.equal(titleEl.textContent, 'banner.alert(title=Tall Riera)');
   assert.equal(descEl.textContent, 'Fins nou avís');
   assert.equal(h.announcements.length, 1);
@@ -1057,7 +1058,7 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
   // Empty bus disruptions hides banner
   app.renderDisruptionsBanner({ id: '1', disruptions: [] });
   assert.equal(banner.style.display, 'none');
-  assert.equal(chipCount.textContent, 'banner.notices');
+  assert.equal(chipCount.textContent, 'Avisos');
 
   // Rail line routes renderDisruptionsBanner -> renderRailAlertsBanner
   app.activeLineId = 'rodalies:R1';
@@ -1082,7 +1083,7 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
   });
 
   assert.equal(banner.style.display, 'flex');
-  assert.equal(chipCount.textContent, 'banner.noticesMany(n=2)');
+  assert.equal(chipCount.textContent, 'Avisos', 'rail alerts must not overwrite header incidents button with per-line count');
   assert.equal(titleEl.textContent, 'banner.alert(title=Circulació interrompuda) [ES]', 'Foreign alert language must get [ES] tag');
   assert.equal(
     descEl.textContent,

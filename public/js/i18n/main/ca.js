@@ -192,8 +192,6 @@
     'banner.pdfLink': "📄 Web PDF oficial ↗",
     'banner.lowData': "Poques dades ({n} passos per parada en 24 h)",
     'banner.notices': "Avisos",
-    'banner.noticesOne': "{n} Avís",
-    'banner.noticesMany': "{n} Avisos",
     'banner.alert': "Avís de servei: {title}",
     'banner.defaultDesc': "Afectacions al recorregut habitual d'aquesta línia.",
     'banner.details': "Veure detall",
