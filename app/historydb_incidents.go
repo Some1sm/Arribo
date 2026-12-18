@@ -987,6 +987,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			allClusters = append(allClusters, t)
 		}
 	}
+	clusterRows = nil
+	byLine = nil
 
 	resetRecovered := func(ps []*Obj) []*Obj {
 		out := make([]*Obj, len(ps))
@@ -1062,15 +1064,27 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 		return orF(orF(ar-br, b.track.maxDelay-a.track.maxDelay), b.track.sampleCount-a.track.sampleCount) < 0
 	})
-	kept := ranked
-	if float64(len(kept)) > limitNum {
-		kept = kept[:int(limitNum)]
+	keptLen := len(ranked)
+	if float64(keptLen) > limitNum {
+		keptLen = int(limitNum)
 	}
+	if keptLen < 0 {
+		keptLen = 0
+	}
+	kept := make([]rankedCluster, keptLen)
+	copy(kept, ranked[:keptLen])
+	allClusters = nil
+	ranked = nil
 
 	var vehClusters []*incTrack
 	var noVehClusters []*incTrack
 	for _, rc := range kept {
 		c := rc.track
+		c.endReason = nil
+		c.endStop = c.lastStop
+		c.endMomentTs = c.lastTs
+		c.endDelayMins = c.lastDelay
+		c.nextTrip = nil
 		if !c.isDepot && len(c.stops) > 1 {
 			if truthy(c.vehicleID) {
 				vehClusters = append(vehClusters, c)
@@ -1079,22 +1093,13 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			}
 		}
 	}
-	trajRowsByVeh, trajBatchErr := rdr.fetchTrajectoryRowsBatch(vehClusters)
-	fallbackRowsByLine, fallbackBatchErr := rdr.fetchFallbackRowsBatch(noVehClusters, minDelayNum)
-	stopIndex := scheduleStopIndex()
 
-	enrichedClusters := make([]*Obj, 0, len(kept))
-	for _, rc := range kept {
-		c := rc.track
-		c.endReason = nil
-		c.endStop = c.lastStop
-		c.endMomentTs = c.lastTs
-		c.endDelayMins = c.lastDelay
-		c.nextTrip = nil
-		if truthy(c.vehicleID) && !c.isDepot && len(c.stops) > 1 {
-			if trajBatchErr == nil {
-				cRows := sliceTrajectoryRows(trajRowsByVeh[jsString(c.vehicleID)], c.firstTs, c.lastTs+15*60*1000, jsString(c.lineCode))
-				traj := buildVehicleTrajectoryFromRows(c, minDelayNum, cRows, stopIndex)
+	if len(vehClusters) > 0 {
+		trajRowsByCluster, trajBatchErr := rdr.fetchTrajectoryRowsBatch(vehClusters)
+		if trajBatchErr == nil {
+			stopIndex := scheduleStopIndex()
+			for i, c := range vehClusters {
+				traj := buildVehicleTrajectoryFromRows(c, minDelayNum, trajRowsByCluster[i], stopIndex)
 				if len(traj.progression) > 0 {
 					c.stopProgression = traj.progression
 					c.stops = stopNames(traj.progression)
@@ -1106,35 +1111,35 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 				c.endDelayMins = traj.endDelayMins
 				c.nextTrip = traj.nextTrip
 			}
-		} else if !c.isDepot && len(c.stops) > 1 {
+		}
+		trajRowsByCluster = nil
+		vehClusters = nil
+	}
+
+	if len(noVehClusters) > 0 {
+		fallbackRowsByCluster, fallbackBatchErr := rdr.fetchFallbackRowsBatch(noVehClusters, minDelayNum)
+		for i, c := range noVehClusters {
 			if fallbackBatchErr == nil {
-				if lkStr, ok := c.lineCode.(string); ok {
-					lkWithL := lkStr
-					if !strings.HasPrefix(lkStr, "L") {
-						lkWithL = "L" + lkStr
+				candidates := fallbackRowsByCluster[i]
+				var ping *fallbackRow
+				for j := range candidates {
+					cand := &candidates[j]
+					var hit bool
+					if truthy(c.vehicleID) && truthy(cand.vehicleID) {
+						hit = strictEq(cand.vehicleID, c.vehicleID)
+					} else {
+						d := h.stopDistanceAny(c.lastStop, cand.stopName)
+						hit = d == nil || d.(float64) < 1500
 					}
-					lkNoL := reLeadingLi.ReplaceAllLiteralString(lkStr, "")
-					candidates := selectFallbackCandidates(fallbackRowsByLine, lkWithL, lkNoL, c.lastTs, c.lastTs+15*60*1000)
-					var ping *fallbackRow
-					for i := range candidates {
-						cand := &candidates[i]
-						var hit bool
-						if truthy(c.vehicleID) && truthy(cand.vehicleID) {
-							hit = strictEq(cand.vehicleID, c.vehicleID)
-						} else {
-							d := h.stopDistanceAny(c.lastStop, cand.stopName)
-							hit = d == nil || d.(float64) < 1500
-						}
-						if hit {
-							ping = cand
-							break
-						}
+					if hit {
+						ping = cand
+						break
 					}
-					if ping != nil && truthy(ping.stopName) && !includesAny(c.stops, ping.stopName) {
-						c.stops = append(c.stops, ping.stopName)
-						c.stopProgression = append(c.stopProgression, O("stopName", ping.stopName, "delayMins", ping.delayMins, "isRecovered", true))
-						c.lastStop = ping.stopName
-					}
+				}
+				if ping != nil && truthy(ping.stopName) && !includesAny(c.stops, ping.stopName) {
+					c.stops = append(c.stops, ping.stopName)
+					c.stopProgression = append(c.stopProgression, O("stopName", ping.stopName, "delayMins", ping.delayMins, "isRecovered", true))
+					c.lastStop = ping.stopName
 				}
 			}
 			c.endReason = "unknown"
@@ -1146,6 +1151,13 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			}
 			c.endStop = c.lastStop
 		}
+		fallbackRowsByCluster = nil
+		noVehClusters = nil
+	}
+
+	enrichedClusters := make([]*Obj, 0, len(kept))
+	for _, rc := range kept {
+		c := rc.track
 
 		relink, deadhead, backward := rc.relink, rc.deadhead, rc.backward
 		if relink != nil {
@@ -1375,6 +1387,68 @@ func (r *dbReader) eachChunkedIn(
 	return nil
 }
 
+const (
+	trajRowCap                = 2000
+	fallbackCandidateCap      = 10
+	maxMergedWindowPredicates = 32
+)
+
+type tsWindow struct {
+	lo float64
+	hi float64
+}
+
+// mergeTimeWindows sorts and merges overlapping or touching intervals.
+// Merging on w.lo <= cur.hi is exact for both closed [lo, hi] and
+// half-open (lo, hi] intervals.
+func mergeTimeWindows(windows []tsWindow) []tsWindow {
+	if len(windows) <= 1 {
+		return windows
+	}
+	sort.Slice(windows, func(i, j int) bool {
+		if windows[i].lo != windows[j].lo {
+			return windows[i].lo < windows[j].lo
+		}
+		return windows[i].hi < windows[j].hi
+	})
+	merged := windows[:1]
+	for _, w := range windows[1:] {
+		last := &merged[len(merged)-1]
+		if w.lo <= last.hi {
+			if w.hi > last.hi {
+				last.hi = w.hi
+			}
+		} else {
+			merged = append(merged, w)
+		}
+	}
+	return merged
+}
+
+func buildWindowFilterSQL(merged []tsWindow, exclusiveLower bool) (string, []any) {
+	if len(merged) <= 1 || len(merged) > maxMergedWindowPredicates {
+		return "", nil
+	}
+	lowerOp := ">="
+	if exclusiveLower {
+		lowerOp = ">"
+	}
+	var sb strings.Builder
+	sb.WriteString(" AND (")
+	args := make([]any, 0, len(merged)*2)
+	for i, w := range merged {
+		if i > 0 {
+			sb.WriteString(" OR ")
+		}
+		sb.WriteString("(timestamp ")
+		sb.WriteString(lowerOp)
+		sb.WriteString(" ? AND timestamp <= ?)")
+		args = append(args, w.lo, w.hi)
+	}
+	sb.WriteByte(')')
+	return sb.String(), args
+}
+
 type trajRow struct {
 	lineCode  string
 	stopName  any
@@ -1384,87 +1458,114 @@ type trajRow struct {
 	ts        float64
 }
 
-func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) (map[string][]trajRow, error) {
+func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) ([][]trajRow, error) {
 	if len(clusters) == 0 {
 		return nil, nil
 	}
+	type trajTarget struct {
+		idx      int
+		fromTs   float64
+		toTs     float64
+		lineCode string
+	}
 	seenVeh := make(map[string]bool, len(clusters))
 	vehIDs := make([]string, 0, len(clusters))
-	minTs := math.Inf(1)
-	maxTs := math.Inf(-1)
-	for _, c := range clusters {
+	targetsByVeh := make(map[string][]trajTarget, len(clusters))
+	for i, c := range clusters {
 		vid := jsString(c.vehicleID)
-		if vid == "" {
+		if vid == "" || !isFinite(c.firstTs) || !isFinite(c.lastTs) {
 			continue
 		}
 		if !seenVeh[vid] {
 			seenVeh[vid] = true
 			vehIDs = append(vehIDs, vid)
 		}
-		if c.firstTs < minTs {
-			minTs = c.firstTs
-		}
-		if end := c.lastTs + 15*60*1000; end > maxTs {
-			maxTs = end
-		}
+		targetsByVeh[vid] = append(targetsByVeh[vid], trajTarget{
+			idx:      i,
+			fromTs:   c.firstTs,
+			toTs:     c.lastTs + 15*60*1000,
+			lineCode: jsString(c.lineCode),
+		})
 	}
-	if len(vehIDs) == 0 || !isFinite(minTs) || !isFinite(maxTs) {
-		return nil, nil
+	if len(vehIDs) == 0 {
+		return make([][]trajRow, len(clusters)), nil
 	}
-	byVeh := make(map[string][]trajRow, len(vehIDs))
-	err := r.eachChunkedIn(
-		vehIDs,
-		func(placeholders string) string {
-			return `
+	out := make([][]trajRow, len(clusters))
+	for start := 0; start < len(vehIDs); start += sqlInChunkSize {
+		end := start + sqlInChunkSize
+		if end > len(vehIDs) {
+			end = len(vehIDs)
+		}
+		chunk := vehIDs[start:end]
+		windows := make([]tsWindow, 0, len(chunk))
+		activeTargets := 0
+		for _, vid := range chunk {
+			for _, t := range targetsByVeh[vid] {
+				windows = append(windows, tsWindow{lo: t.fromTs, hi: t.toTs})
+				activeTargets++
+			}
+		}
+		if len(windows) == 0 {
+			continue
+		}
+		merged := mergeTimeWindows(windows)
+		minTs := merged[0].lo
+		maxTs := merged[len(merged)-1].hi
+		winSQL, winArgs := buildWindowFilterSQL(merged, false)
+
+		args := make([]any, 0, len(chunk)+2+len(winArgs))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, minTs, maxTs)
+		args = append(args, winArgs...)
+
+		query := `
         SELECT vehicle_id, line_code, stop_name, delay_mins, direction, timestamp
         FROM delay_logs
-        WHERE vehicle_id IN (` + placeholders + `)
-          AND timestamp >= ? AND timestamp <= ?
+        WHERE vehicle_id IN (` + sqlPlaceholders(len(chunk)) + `)
+          AND timestamp >= ? AND timestamp <= ?` + winSQL + `
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
           AND ` + validDelaySQL + `
         ORDER BY vehicle_id ASC, timestamp ASC, id ASC
       `
-		},
-		[]any{minTs, maxTs},
-		func(_ []string, vals []any) bool {
+		err := r.each(query, args, func(_ []string, vals []any) bool {
 			vid := jsString(vals[0])
-			byVeh[vid] = append(byVeh[vid], trajRow{
-				lineCode:  jsString(vals[1]),
-				stopName:  vals[2],
-				delayMins: vals[3],
-				direction: vals[4],
-				timestamp: vals[5],
-				ts:        jsNumber(vals[5]),
-			})
-			return true
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return byVeh, nil
-}
-
-func sliceTrajectoryRows(all []trajRow, fromTs, toTs float64, lineCode string) []trajRow {
-	if len(all) == 0 {
-		return nil
-	}
-	lo := sort.Search(len(all), func(i int) bool { return all[i].ts >= fromTs })
-	var out []trajRow
-	for i := lo; i < len(all); i++ {
-		r := all[i]
-		if r.ts > toTs {
-			break
-		}
-		if lineCode != "" && r.lineCode != lineCode {
-			continue
-		}
-		out = append(out, r)
-		if len(out) >= 2000 {
-			break
+			targets := targetsByVeh[vid]
+			if len(targets) == 0 {
+				return true
+			}
+			lc := jsString(vals[1])
+			ts := jsNumber(vals[5])
+			for _, t := range targets {
+				if len(out[t.idx]) >= trajRowCap {
+					continue
+				}
+				if ts < t.fromTs || ts > t.toTs {
+					continue
+				}
+				if t.lineCode != "" && lc != t.lineCode {
+					continue
+				}
+				out[t.idx] = append(out[t.idx], trajRow{
+					lineCode:  lc,
+					stopName:  vals[2],
+					delayMins: vals[3],
+					direction: vals[4],
+					timestamp: vals[5],
+					ts:        ts,
+				})
+				if len(out[t.idx]) >= trajRowCap {
+					activeTargets--
+				}
+			}
+			return activeTargets > 0
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
-	return out
+	return out, nil
 }
 
 type fallbackRow struct {
@@ -1476,17 +1577,46 @@ type fallbackRow struct {
 	seq       int
 }
 
-func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64) (map[string][]fallbackRow, error) {
+func insertFallbackCandidate(dst []fallbackRow, row fallbackRow) []fallbackRow {
+	n := len(dst)
+	if n == 0 || row.ts > dst[n-1].ts || (row.ts == dst[n-1].ts && row.seq >= dst[n-1].seq) {
+		if n < fallbackCandidateCap {
+			return append(dst, row)
+		}
+		return dst
+	}
+	pos := sort.Search(n, func(i int) bool {
+		return dst[i].ts > row.ts || (dst[i].ts == row.ts && dst[i].seq > row.seq)
+	})
+	if pos >= fallbackCandidateCap {
+		return dst
+	}
+	if n < fallbackCandidateCap {
+		dst = append(dst, fallbackRow{})
+	}
+	copy(dst[pos+1:], dst[pos:])
+	dst[pos] = row
+	return dst
+}
+
+func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64) ([][]fallbackRow, error) {
 	if len(clusters) == 0 {
 		return nil, nil
 	}
-	seenLine := make(map[string]bool, len(clusters)*2)
-	lines := make([]string, 0, len(clusters)*2)
-	minTs := math.Inf(1)
-	maxTs := math.Inf(-1)
-	for _, c := range clusters {
+	type fallbackTarget struct {
+		idx     int
+		lkWithL string
+		lkNoL   string
+		afterTs float64
+		toTs    float64
+	}
+	targets := make([]fallbackTarget, 0, len(clusters))
+	lineChunk := make(map[string]int, len(clusters)*2)
+	var chunks [][]string
+	var curChunk []string
+	for i, c := range clusters {
 		lkStr, ok := c.lineCode.(string)
-		if !ok {
+		if !ok || !isFinite(c.lastTs) {
 			continue
 		}
 		lkWithL := lkStr
@@ -1494,86 +1624,166 @@ func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64
 			lkWithL = "L" + lkStr
 		}
 		lkNoL := reLeadingLi.ReplaceAllLiteralString(lkStr, "")
-		if !seenLine[lkWithL] {
-			seenLine[lkWithL] = true
-			lines = append(lines, lkWithL)
+		targets = append(targets, fallbackTarget{
+			idx:     i,
+			lkWithL: lkWithL,
+			lkNoL:   lkNoL,
+			afterTs: c.lastTs,
+			toTs:    c.lastTs + 15*60*1000,
+		})
+		var toAdd [2]string
+		nAdd := 0
+		if _, seen := lineChunk[lkWithL]; !seen {
+			toAdd[nAdd] = lkWithL
+			nAdd++
 		}
-		if !seenLine[lkNoL] {
-			seenLine[lkNoL] = true
-			lines = append(lines, lkNoL)
+		if lkNoL != lkWithL {
+			if _, seen := lineChunk[lkNoL]; !seen {
+				toAdd[nAdd] = lkNoL
+				nAdd++
+			}
 		}
-		if c.lastTs < minTs {
-			minTs = c.lastTs
-		}
-		if end := c.lastTs + 15*60*1000; end > maxTs {
-			maxTs = end
+		if nAdd > 0 {
+			if len(curChunk)+nAdd > sqlInChunkSize && len(curChunk) > 0 {
+				chunks = append(chunks, curChunk)
+				curChunk = nil
+			}
+			chunkIdx := len(chunks)
+			for k := 0; k < nAdd; k++ {
+				lineChunk[toAdd[k]] = chunkIdx
+				curChunk = append(curChunk, toAdd[k])
+			}
 		}
 	}
-	if len(lines) == 0 || !isFinite(minTs) || !isFinite(maxTs) {
-		return nil, nil
+	if len(curChunk) > 0 {
+		chunks = append(chunks, curChunk)
 	}
-	byLine := make(map[string][]fallbackRow, len(lines))
+	out := make([][]fallbackRow, len(clusters))
+	if len(chunks) == 0 {
+		return out, nil
+	}
+
 	seq := 0
-	err := r.eachChunkedIn(
-		lines,
-		func(placeholders string) string {
-			return `
+	for chunkIdx, chunk := range chunks {
+		type chunkTarget struct {
+			localIdx        int
+			idx             int
+			afterTs         float64
+			toTs            float64
+			allLinesInChunk bool
+		}
+		targetsByLine := make(map[string][]int, len(chunk))
+		var chunkTargets []chunkTarget
+		windows := make([]tsWindow, 0, len(targets))
+		for _, t := range targets {
+			inWithL := lineChunk[t.lkWithL] == chunkIdx
+			inNoL := lineChunk[t.lkNoL] == chunkIdx
+			if !inWithL && !inNoL {
+				continue
+			}
+			localIdx := len(chunkTargets)
+			chunkTargets = append(chunkTargets, chunkTarget{
+				localIdx:        localIdx,
+				idx:             t.idx,
+				afterTs:         t.afterTs,
+				toTs:            t.toTs,
+				allLinesInChunk: inWithL && inNoL,
+			})
+			if inWithL {
+				targetsByLine[t.lkWithL] = append(targetsByLine[t.lkWithL], localIdx)
+			}
+			if inNoL && t.lkNoL != t.lkWithL {
+				targetsByLine[t.lkNoL] = append(targetsByLine[t.lkNoL], localIdx)
+			}
+			windows = append(windows, tsWindow{lo: t.afterTs, hi: t.toTs})
+		}
+		if len(chunkTargets) == 0 {
+			continue
+		}
+
+		byExpiry := make([]int, len(chunkTargets))
+		for i := range byExpiry {
+			byExpiry[i] = i
+		}
+		sort.Slice(byExpiry, func(i, j int) bool {
+			return chunkTargets[byExpiry[i]].toTs < chunkTargets[byExpiry[j]].toTs
+		})
+		done := make([]bool, len(chunkTargets))
+		activeCount := len(chunkTargets)
+		nextExpiry := 0
+
+		merged := mergeTimeWindows(windows)
+		minTs := merged[0].lo
+		maxTs := merged[len(merged)-1].hi
+		winSQL, winArgs := buildWindowFilterSQL(merged, true)
+
+		args := make([]any, 0, len(chunk)+3+len(winArgs))
+		for _, lc := range chunk {
+			args = append(args, lc)
+		}
+		args = append(args, minTs, maxTs, minDelay)
+		args = append(args, winArgs...)
+
+		query := `
         SELECT line_code, vehicle_id, stop_name, delay_mins, timestamp
         FROM delay_logs
-        WHERE line_code IN (` + placeholders + `)
+        WHERE line_code IN (` + sqlPlaceholders(len(chunk)) + `)
           AND timestamp > ?
           AND timestamp <= ?
-          AND delay_mins < ?
+          AND delay_mins < ?` + winSQL + `
           AND is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 0
           AND ` + validDelaySQL + `
         ORDER BY timestamp ASC, id ASC
       `
-		},
-		[]any{minTs, maxTs, minDelay},
-		func(_ []string, vals []any) bool {
+		err := r.each(query, args, func(_ []string, vals []any) bool {
+			ts := jsNumber(vals[4])
+			for nextExpiry < len(byExpiry) && chunkTargets[byExpiry[nextExpiry]].toTs < ts {
+				li := byExpiry[nextExpiry]
+				if !done[li] {
+					done[li] = true
+					activeCount--
+				}
+				nextExpiry++
+			}
+			if activeCount == 0 {
+				return false
+			}
 			lc := jsString(vals[0])
+			matched := targetsByLine[lc]
+			if len(matched) == 0 {
+				return true
+			}
 			seq++
-			byLine[lc] = append(byLine[lc], fallbackRow{
+			row := fallbackRow{
 				vehicleID: vals[1],
 				stopName:  vals[2],
 				delayMins: vals[3],
 				timestamp: vals[4],
-				ts:        jsNumber(vals[4]),
+				ts:        ts,
 				seq:       seq,
-			})
-			return true
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return byLine, nil
-}
-
-func selectFallbackCandidates(byLine map[string][]fallbackRow, lkWithL, lkNoL string, afterTs, maxTs float64) []fallbackRow {
-	a := byLine[lkWithL]
-	var b []fallbackRow
-	if lkNoL != lkWithL {
-		b = byLine[lkNoL]
-	}
-	ia := sort.Search(len(a), func(i int) bool { return a[i].ts > afterTs })
-	ib := sort.Search(len(b), func(i int) bool { return b[i].ts > afterTs })
-	out := make([]fallbackRow, 0, 10)
-	for len(out) < 10 {
-		hasA := ia < len(a) && a[ia].ts <= maxTs
-		hasB := ib < len(b) && b[ib].ts <= maxTs
-		if !hasA && !hasB {
-			break
-		}
-		if hasA && (!hasB || a[ia].ts < b[ib].ts || (a[ia].ts == b[ib].ts && a[ia].seq < b[ib].seq)) {
-			out = append(out, a[ia])
-			ia++
-		} else {
-			out = append(out, b[ib])
-			ib++
+			}
+			for _, li := range matched {
+				if done[li] {
+					continue
+				}
+				ct := chunkTargets[li]
+				if ts <= ct.afterTs {
+					continue
+				}
+				cands := insertFallbackCandidate(out[ct.idx], row)
+				out[ct.idx] = cands
+				if len(cands) == fallbackCandidateCap && (ct.allLinesInChunk || ts >= cands[fallbackCandidateCap-1].ts) {
+					done[li] = true
+					activeCount--
+				}
+			}
+			return activeCount > 0
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
-	return out
+	return out, nil
 }
 
 func buildVehicleTrajectoryFromRows(c *incTrack, minDelay float64, rows []trajRow, stopIndex StopIndexFn) *vehicleTrajectory {
