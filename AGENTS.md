@@ -65,7 +65,7 @@ Rodalies and FGC trains (GTFS-RT, `app/gtfsrtpoll.go`, plus optional Renfe visor
 enrichment in `app/renfemap.go` and FGC Geotren occupancy in `app/fgcgeotren.go`),
 the seven Moventis lines through Mataró + Maresme Casas (positions estimated from moventis.es
 predictions, `app/moventis.go`), AMB Bus Metropolità (`app/amb.go`) and Maresme/Casas
-live GPS (`app/ambvehicles.go` via `ARRIBO_AMB_VEHICLES=1` + `AMB_API_KEY`), Moventis
+live GPS (`app/ambvehicles_*.go` via `ARRIBO_AMB_VEHICLES=1` + `AMB_API_KEY`), Moventis
 NAP networks — Sarfa, Costa, TCC, Sarbus (`app/moventisnap.go`, `app/moventisnaplive.go`),
 Moventis Lleida (`app/lleida.go`, NAP 1579 + interurban `120`/`121`/`122`/`401`),
 Moventis Vallès (`app/moventisvalles.go`, `ARRIBO_MOVENTIS_VALLES=1`), TRAM
@@ -545,7 +545,7 @@ usable (including degraded timetable-only operation). Probes must not query prov
 or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
 
 Never publish credential values or log endpoint queries, coordinates or keys.
-ORS_BASE_URL / ORS_API_KEY configure walking; `AMB_API_KEY` is active for Maresme / Empresa Casas GPS (`ARRIBO_AMB_VEHICLES=1`, `app/ambvehicles.go`); `ARRIBO_MOVENTIS_VALLES=1` enables Vallès Sarbus + Lleida `120/121/122/401`; `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` configure the read-only `/mcp` endpoint.
+ORS_BASE_URL / ORS_API_KEY configure walking; `AMB_API_KEY` is active for Maresme / Empresa Casas GPS (`ARRIBO_AMB_VEHICLES=1`, `app/ambvehicles_*.go`); `ARRIBO_MOVENTIS_VALLES=1` enables Vallès Sarbus + Lleida `120/121/122/401`; `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` configure the read-only `/mcp` endpoint.
 MATARO_SIRI_ACCOUNT_ID / MATARO_SIRI_ACCOUNT_KEY override the SIRI account and fall
 back to the built-in Avanza well-known defaults when unset. Documentation
 redaction does not revoke secrets, erase history or remove legacy source defaults.
