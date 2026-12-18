@@ -713,6 +713,12 @@ func (c *SiriClient) parseVehicles(lineRef, ts, envelope string) ([]any, error) 
 		if !valid {
 			continue
 		}
+		if hasRec && recRaw != "" && observedAt == nil {
+			if ms, ok := parseDateJS(recRaw); ok && ms > 0 && float64(ms) < float64(nowMs())-c.staleFallbackTtlMs {
+				c.rejectedFixes++
+				continue
+			}
+		}
 		var delayV any
 		var delayFmt string
 		if hasDelay {

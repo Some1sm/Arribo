@@ -1369,3 +1369,70 @@ func TestSiriRequestCoalescing(t *testing.T) {
 		}
 	})
 }
+
+func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
+	w, c := newTestSiriClient(t)
+	now := nowMs()
+	expiredISO := isoString(now - 11*60*1000)
+	stale60sISO := isoString(now - 60*1000)
+	nowISO := isoString(now)
+
+	xml := fmt.Sprintf(`<VehicleMonitoringDelivery><Status>true</Status>
+		<VehicleActivity>
+			<RecordedAtTime>%s</RecordedAtTime>
+			<LineRef>1</LineRef>
+			<VehicleRef>2670</VehicleRef>
+			<Latitude>41.541</Latitude>
+			<Longitude>2.441</Longitude>
+		</VehicleActivity>
+		<VehicleActivity>
+			<RecordedAtTime>%s</RecordedAtTime>
+			<LineRef>1</LineRef>
+			<VehicleRef>2671</VehicleRef>
+			<Latitude>41.542</Latitude>
+			<Longitude>2.442</Longitude>
+		</VehicleActivity>
+		<VehicleActivity>
+			<LineRef>1</LineRef>
+			<VehicleRef>2672</VehicleRef>
+			<Latitude>41.543</Latitude>
+			<Longitude>2.443</Longitude>
+		</VehicleActivity>
+	</VehicleMonitoringDelivery>`, expiredISO, stale60sISO)
+
+	c.soap = func(action, body string) (int, string, error) {
+		return 200, xml, nil
+	}
+
+	w.mu.Lock()
+	vehs, err := c.parseVehicles("1", nowISO, "<env/>")
+	w.mu.Unlock()
+	if err != nil {
+		t.Fatalf("parseVehicles error: %v", err)
+	}
+	if len(vehs) != 2 {
+		t.Fatalf("got %d vehicles, want 2 (expired 11-min vehicle must be excluded)", len(vehs))
+	}
+	if c.rejectedFixes != 1 {
+		t.Fatalf("rejectedFixes = %v, want 1", c.rejectedFixes)
+	}
+
+	v0 := vehs[0].(*Obj)
+	if v0.Str("vehicleId") != "2671" {
+		t.Fatalf("v0 vehicleId = %q, want 2671", v0.Str("vehicleId"))
+	}
+	if v0.ObjAt("freshness").Get("observedAt") == nil {
+		t.Fatalf("v0 expected non-nil freshness.observedAt")
+	}
+
+	v1 := vehs[1].(*Obj)
+	if v1.Str("vehicleId") != "2672" {
+		t.Fatalf("v1 vehicleId = %q, want 2672", v1.Str("vehicleId"))
+	}
+	if v1.ObjAt("freshness").Get("observedAt") != nil {
+		t.Fatalf("v1 missing RecordedAtTime should yield nil freshness.observedAt, got %v", v1.ObjAt("freshness").Get("observedAt"))
+	}
+	if v1.Str("recordedAt") != nowISO {
+		t.Fatalf("v1 recordedAt = %q, want %q", v1.Str("recordedAt"), nowISO)
+	}
+}

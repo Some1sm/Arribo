@@ -1993,3 +1993,92 @@ func TestGetTargetStopETAFallbacksAndNightStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestEstimateArrivalsForStopExtrapolatesFromObservedAt(t *testing.T) {
+	freezeTestClock(t, 1780480800000) // 2026-06-03 12:00:00 Europe/Madrid
+	ensureTestSchedules(t)
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+	now := float64(nowMs())
+
+	// ~4 km straight west-to-east route at lat 41.5400.
+	routeCoords := []any{
+		O("Latitude", 41.5400, "Longitude", 2.4400),
+		O("Latitude", 41.5400, "Longitude", 2.4560),
+		O("Latitude", 41.5400, "Longitude", 2.4720),
+		O("Latitude", 41.5400, "Longitude", 2.4880),
+	}
+	routeStops := []any{
+		O("id", "10", "name", "Origin", "latitude", 41.5400, "longitude", 2.4400),
+		O("id", "11", "name", "Mid", "latitude", 41.5400, "longitude", 2.4640),
+		O("id", "12", "name", "Target", "latitude", 41.5400, "longitude", 2.4880),
+	}
+	route := O("id", "0", "name", "Anada", "coords", routeCoords, "stops", routeStops)
+	tr.routesByID["1"] = []*Obj{route}
+	tr.linesData = []*Obj{O("id", "1", "name", "L1")}
+	tr.allStopsMap.Set("12", O("id", "12", "name", "Target", "lat", 41.5400, "lon", 2.4880, "lineas", []any{O("id", "1", "name", "L1")}))
+
+	// Both vehicles sit at the same coordinates with a fresh poll timestamp=now,
+	// but V_OLD_OBS has a 180s-old observedAt while V_FRESH has observedAt=now.
+	vFresh := O(
+		"id", "V_FRESH",
+		"vehicleId", "V_FRESH",
+		"lineId", "1",
+		"direction", "0",
+		"lat", 41.5400,
+		"lon", 2.4420,
+		"bearing", 90.0,
+		"speedKmh", 36.0,
+		"freshness", O("source", "live", "fetchedAt", now, "observedAt", now),
+		"observedAt", now,
+		"timestamp", now,
+	)
+	vOldObs := O(
+		"id", "V_OLD_OBS",
+		"vehicleId", "V_OLD_OBS",
+		"lineId", "1",
+		"direction", "0",
+		"lat", 41.5400,
+		"lon", 2.4420,
+		"bearing", 90.0,
+		"speedKmh", 36.0,
+		"freshness", O("source", "live", "fetchedAt", now, "observedAt", now-180000),
+		"observedAt", now-180000,
+		"timestamp", now,
+	)
+	vehSlice := []any{vFresh, vOldObs}
+	siriEntry := &siriCacheEntry{ts: now, data: &vehSlice}
+	tr.w.siri.setCache("veh_1", siriEntry)
+	tr.lineDetailsCache.Set("1_both", &lineDetailsEntry{
+		result:     O("activeBuses", vehSlice),
+		source:     siriEntry,
+		bucket:     int64(math.Floor(now / 1000)),
+		generation: tr.lineCacheGen,
+	})
+
+	w.mu.Lock()
+	est, ok := tr.estimateArrivalsForStop("12", "1", nil, O())
+	w.mu.Unlock()
+	if !ok {
+		t.Fatal("estimateArrivalsForStop returned ok=false")
+	}
+	if len(est) != 2 {
+		t.Fatalf("expected 2 estimated arrivals, got %d: %s", len(est), toJSON(est))
+	}
+
+	mins := map[string]float64{}
+	for _, x := range est {
+		o := x.(*Obj)
+		mins[o.Str("vehicleId")] = o.Num("minutesAway")
+	}
+	if _, ok := mins["V_FRESH"]; !ok {
+		t.Fatalf("missing V_FRESH in estimates: %v", mins)
+	}
+	if _, ok := mins["V_OLD_OBS"]; !ok {
+		t.Fatalf("missing V_OLD_OBS in estimates: %v", mins)
+	}
+	// At 36 km/h (10 m/s), 180s extrapolation advances 1800 m along the route -> ~3 min earlier ETA.
+	if !(mins["V_OLD_OBS"] < mins["V_FRESH"]-1) {
+		t.Fatalf("expected V_OLD_OBS minutesAway (%v) to be extrapolated earlier than V_FRESH (%v)", mins["V_OLD_OBS"], mins["V_FRESH"])
+	}
+}
