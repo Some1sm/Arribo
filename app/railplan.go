@@ -1125,6 +1125,16 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	return ends
 }
 
+// railPlanLookbackSec returns the SQLite lower-bound lookback for live-window
+// queries so delayed trains scheduled before depart are still read before
+// applyLiveRailDelays runs. Future-date (and distant past) queries use 0.
+func railPlanLookbackSec(depart, now int64) int64 {
+	if depart < now-railDepLookbackSec || depart > now+railDepLookbackSec {
+		return 0
+	}
+	return int64(railDepLookbackSec)
+}
+
 // railPlanOp is the worker op behind the planner's train journeys. args:
 // from / to (name, and lat/lon when a point), departUnix, walkingSpeed,
 // maxWalkingDistance. It answers with the itineraries, ready to merge.
@@ -1142,6 +1152,10 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	depart := now
 	if isFinite(depNum) && depNum > 0 {
 		depart = int64(depNum)
+	}
+	lookbackSec := int64(0)
+	if rtLivePollers.Load() != nil {
+		lookbackSec = railPlanLookbackSec(depart, now)
 	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
 	end := func(key string) map[string]railEnd {
@@ -1287,7 +1301,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						originPlatsByIdx[idx] = ids
 						originHasPlats[idx] = true
 					}
-					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, depart, depart+leaveWin)
+					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin)
 					if err != nil {
 						recordErr(err)
 						return
@@ -1324,7 +1338,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						if preference == "direct_only" {
 							return
 						}
-						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, depart, depart+arriveWin)
+						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin)
 						if err != nil {
 							recordErr(err)
 							return
@@ -1390,9 +1404,12 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			if len(bridgeByAgency) > 0 {
-				minFirstAlight := first[0].alightAt()
-				for _, f := range first[1:] {
-					if a := f.alightAt(); a < minFirstAlight {
+				minFirstAlight := int64(0)
+				for _, f := range first {
+					if f.boardAt() < depart {
+						continue
+					}
+					if a := f.alightAt(); minFirstAlight == 0 || a < minFirstAlight {
 						minFirstAlight = a
 					}
 				}
@@ -1402,7 +1419,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						maxSecondBoard = b
 					}
 				}
-				if minFirstAlight < maxSecondBoard {
+				if minFirstAlight > 0 && minFirstAlight < maxSecondBoard {
 					var middle []railLeg
 					var midErr error
 					runMid := func() {
@@ -1440,7 +1457,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 									if err != nil {
 										return
 									}
-									ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight, maxSecondBoard)
+									ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight-lookbackSec, maxSecondBoard)
 									if err != nil {
 										recordErr(err)
 										return
