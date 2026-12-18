@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -368,5 +370,87 @@ func TestReportCacheGetLatestReportFreshnessAndStaleness(t *testing.T) {
 	}
 	if asObj(status[2]).Get("fresh") != false || asObj(status[2]).Get("generatedTimestamp") != nil {
 		t.Errorf("expected 168h fresh=false and nil generatedTimestamp: %s", toJSON(status[2]))
+	}
+}
+
+func TestReportEntryPrecompressedMetadataAndBytes(t *testing.T) {
+	// 1. Large valid report (>= 1024 bytes): precompressed gzip stored, respRaw left nil to save RAM.
+	stops := make([]any, 60)
+	for i := range stops {
+		stops[i] = O("stopId", fmt.Sprintf("S%03d", i), "stopName", fmt.Sprintf("Parada de prova %d", i), "avgDelaySec", float64(i*3))
+	}
+	large := newReportEntry(O(
+		"summary", O("totalRecordedArrivals", 420.0, "avgDelaySec", 35.5),
+		"meta", O("generatedTimestamp", float64(nowMs())),
+		"allStopDelays", stops,
+	))
+	if large == nil {
+		t.Fatal("newReportEntry(large) returned nil")
+	}
+	if !large.hasSummary {
+		t.Errorf("expected large.hasSummary=true")
+	}
+	if large.errorMsg != "" {
+		t.Errorf("expected empty errorMsg, got %q", large.errorMsg)
+	}
+	if len(large.respGz) == 0 {
+		t.Fatalf("expected non-empty respGz for large report")
+	}
+	if large.respRaw != nil {
+		t.Errorf("expected respRaw=nil when respGz is populated, got len=%d", len(large.respRaw))
+	}
+	if !strings.HasPrefix(large.respETagGz, `W/"`) || large.respETagGz != weakETagBytes(large.respGz) {
+		t.Errorf("unexpected respETagGz=%q", large.respETagGz)
+	}
+	raw := gunzipBytes(large.respGz)
+	if len(raw) < 1024 {
+		t.Fatalf("expected gunzipped raw >= 1024 bytes, got %d", len(raw))
+	}
+	if large.respETagRaw != weakETagBytes(raw) {
+		t.Errorf("respETagRaw=%q, want %q", large.respETagRaw, weakETagBytes(raw))
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal gunzipped response: %v", err)
+	}
+	if len(decoded) != 2 || decoded["success"] != true || decoded["report"] == nil {
+		t.Fatalf("expected single-copy {success:true, report:{...}}, got keys=%v", decoded)
+	}
+
+	// 2. Small valid report (< 1024 bytes): skips gzip and keeps respRaw directly.
+	small := newReportEntry(O("summary", O("totalRecordedArrivals", 5.0)))
+	if small == nil {
+		t.Fatal("newReportEntry(small) returned nil")
+	}
+	if !small.hasSummary || small.errorMsg != "" {
+		t.Errorf("unexpected small metadata: hasSummary=%v errorMsg=%q", small.hasSummary, small.errorMsg)
+	}
+	if small.respGz != nil || small.respETagGz != "" {
+		t.Errorf("expected no gzip for small report, got len(respGz)=%d etag=%q", len(small.respGz), small.respETagGz)
+	}
+	if len(small.respRaw) == 0 || small.respETagRaw != weakETagBytes(small.respRaw) {
+		t.Errorf("unexpected small respRaw/respETagRaw: len=%d etag=%q", len(small.respRaw), small.respETagRaw)
+	}
+
+	// 3. Empty or missing summary -> hasSummary=false.
+	emptySum := newReportEntry(O("summary", O()))
+	if emptySum == nil || emptySum.hasSummary {
+		t.Errorf("expected hasSummary=false for empty summary")
+	}
+	noSum := newReportEntry(O("meta", O("generatedTimestamp", 1.0)))
+	if noSum == nil || noSum.hasSummary {
+		t.Errorf("expected hasSummary=false for missing summary")
+	}
+
+	// 4. Error report -> errorMsg populated and no precompressed response cached.
+	errEntry := newReportEntry(O("summary", O("totalRecordedArrivals", 1.0), "error", "Query failed"))
+	if errEntry == nil {
+		t.Fatal("newReportEntry(errEntry) returned nil")
+	}
+	if errEntry.errorMsg != "Query failed" {
+		t.Errorf("errorMsg=%q, want %q", errEntry.errorMsg, "Query failed")
+	}
+	if errEntry.respRaw != nil || errEntry.respGz != nil || errEntry.respETagRaw != "" || errEntry.respETagGz != "" {
+		t.Errorf("error report should not cache response bytes or ETags")
 	}
 }

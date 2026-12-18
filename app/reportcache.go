@@ -30,12 +30,19 @@ type rawField struct {
 const reportDefaultTTLMs = 30 * 60 * 1000
 
 // reportEntry is one report as JSON: its top-level keys in order, each with
-// its value's compact JSON.
+// its value's compact JSON, plus precomputed response metadata and compressed
+// bytes for {"success":true,"report":<entry>}.
 type reportEntry struct {
 	fields []rawField
 	// metaTs is report.meta.generatedTimestamp when it is a number.
-	metaTs    float64
-	hasMetaTs bool
+	metaTs      float64
+	hasMetaTs   bool
+	hasSummary  bool
+	errorMsg    string
+	respRaw     []byte
+	respGz      []byte
+	respETagRaw string
+	respETagGz  string
 }
 
 func (r *reportEntry) WriteJSON(b *bytes.Buffer) {
@@ -125,6 +132,27 @@ func reportEntryFromJSON(b []byte) (*reportEntry, error) {
 	if m, ok := e.get("meta").(*Obj); ok {
 		if ts, isNum := m.Get("generatedTimestamp").(float64); isNum && isFinite(ts) {
 			e.metaTs, e.hasMetaTs = ts, true
+		}
+	}
+	if sum := e.get("summary"); truthy(sum) && objKeysLen(sum) > 0 {
+		e.hasSummary = true
+	}
+	if errVal := e.get("error"); truthy(errVal) {
+		e.errorMsg = jsString(errVal)
+	}
+	if e.errorMsg == "" {
+		var respBuf bytes.Buffer
+		respBuf.Grow(len(b) + 32)
+		respBuf.WriteString(`{"success":true,"report":`)
+		e.WriteJSON(&respBuf)
+		respBuf.WriteByte('}')
+		raw := respBuf.Bytes()
+		e.respETagRaw = weakETagBytes(raw)
+		if gz := gzipBytes(raw); len(gz) > 0 {
+			e.respGz = gz
+			e.respETagGz = weakETagBytes(gz)
+		} else {
+			e.respRaw = raw
 		}
 	}
 	return e, nil
