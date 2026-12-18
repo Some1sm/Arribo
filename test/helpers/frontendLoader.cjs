@@ -146,10 +146,31 @@ function read(rel) {
   return fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
 }
 
+const CSS_IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
+
 function readAllCss() {
-  return ['public/css/base.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css']
-    .map(bundleCss)
-    .join('\n');
+  const seen = new Set();
+  const chunks = [];
+  for (const entry of ['public/css/base.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css']) {
+    const absEntry = path.resolve(ROOT, entry);
+    const src = fs.readFileSync(absEntry, 'utf8');
+    const dir = path.dirname(absEntry);
+    const imports = [...src.matchAll(CSS_IMPORT_RE)].map((m) => m[1] ?? m[2]);
+    if (imports.length === 0) {
+      if (!seen.has(absEntry)) {
+        seen.add(absEntry);
+        chunks.push(src);
+      }
+      continue;
+    }
+    for (const spec of imports) {
+      const target = path.resolve(dir, spec.split('?')[0]);
+      if (seen.has(target)) continue;
+      seen.add(target);
+      chunks.push(bundleCss(target));
+    }
+  }
+  return chunks.join('\n');
 }
 
 function listJsFiles() {

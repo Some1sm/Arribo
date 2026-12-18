@@ -6,11 +6,6 @@
 }
 
 @media (max-width: 768px) {
-  :root {
-    --header-height: 136px;
-    --sticky-offset-top: 152px;
-  }
-
   .app-header,
   .plan-header,
   .observatori-header {
