@@ -1479,10 +1479,14 @@ type probeReportEntry struct {
 	hasMetaTs bool
 }
 
+const defaultProbeHeartbeatTimeoutMs = 60_000.0
+
 // probeSnapshot is an immutable snapshot of server/worker/report state published
 // via atomic.Pointer so /api/health, /health, /api/ready, and /ready never
 // acquire s.w.mu, b.mu, or k.w.mu.
 type probeSnapshot struct {
+	publishedAt             float64
+	heartbeatTimeoutMs      float64
 	workerHealthy           bool
 	workerRunning           bool
 	workerWedged            bool
@@ -1513,7 +1517,9 @@ func probeRoute(pathname string) string {
 // atomically. Caller must hold s.w.mu.
 func (s *Server) publishProbeSnapshot() {
 	snap := &probeSnapshot{
-		shuttingDown: s.shuttingDown,
+		publishedAt:        float64(nowMs()),
+		heartbeatTimeoutMs: defaultProbeHeartbeatTimeoutMs,
+		shuttingDown:       s.shuttingDown,
 	}
 	if s.bridge != nil {
 		snap.workerHealthy = s.bridge.isHealthy
@@ -1523,6 +1529,9 @@ func (s *Server) publishProbeSnapshot() {
 		snap.pendingReplacementSince = s.bridge.pendingReplacementSince
 		snap.workerLastHeartbeat = s.bridge.lastHeartbeat
 		snap.workerRestarts = s.bridge.restarts
+		if isFinite(s.bridge.pingTimeout) && s.bridge.pingTimeout > 0 {
+			snap.heartbeatTimeoutMs = s.bridge.pingTimeout
+		}
 		if s.bridge.workerMetrics != nil {
 			if cloned, ok := passJSON(s.bridge.workerMetrics).(*Obj); ok {
 				snap.workerMetrics = cloned
@@ -1552,11 +1561,37 @@ func (s *Server) publishProbeSnapshot() {
 	s.probeSnap.Store(snap)
 }
 
+func (snap *probeSnapshot) stalenessCeilingMs() float64 {
+	timeout := snap.heartbeatTimeoutMs
+	if !isFinite(timeout) || timeout <= 0 {
+		timeout = defaultProbeHeartbeatTimeoutMs
+	}
+	return timeout * 2
+}
+
 func (snap *probeSnapshot) isWedged(now float64) bool {
 	if snap == nil {
 		return false
 	}
-	return snap.workerWedged || (snap.pendingReplacement && snap.pendingReplacementSince > 0 && now-snap.pendingReplacementSince > 3*60*1000)
+	if snap.workerWedged || (snap.pendingReplacement && snap.pendingReplacementSince > 0 && now-snap.pendingReplacementSince > 3*60*1000) {
+		return true
+	}
+	if snap.shuttingDown {
+		return false
+	}
+	hb, hasHeartbeat := snap.workerLastHeartbeat.(float64)
+	hasHeartbeat = hasHeartbeat && isFinite(hb) && hb > 0
+	if !snap.hasBeenReady && !hasHeartbeat {
+		return false
+	}
+	ceiling := snap.stalenessCeilingMs()
+	if hasHeartbeat && now-hb > ceiling {
+		return true
+	}
+	if isFinite(snap.publishedAt) && snap.publishedAt > 0 && now-snap.publishedAt > ceiling {
+		return true
+	}
+	return false
 }
 
 func (snap *probeSnapshot) reportFreshness(now float64) ([]any, bool) {
@@ -1599,7 +1634,7 @@ func (s *Server) serveProbe(kind string, res *xres) {
 
 	if kind == "ready" {
 		worker := O(
-			"isHealthy", snap.workerHealthy,
+			"isHealthy", snap.workerHealthy && !wedged,
 			"isRunning", snap.workerRunning,
 			"isWedged", wedged,
 			"metrics", snap.workerMetrics,
