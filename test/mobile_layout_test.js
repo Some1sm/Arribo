@@ -254,4 +254,13 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('/plan mobile overlay stack rules hold (banner clearance, floating routes tokens, fixed dropdown, 0x0 marker wrapper)');
 }
 
+// Active landing search suggestions must lift .landing-hero-card above the z-index: 520 map HUD pills.
+{
+  const m = /body\.is-landing-view\s+\.landing-hero-card:has\(\.landing-search-results-dropdown\.active\)\s*\{([^}]*)\}/.exec(css);
+  assert.ok(m, 'landing hero card must elevate when .landing-search-results-dropdown.active is open');
+  const z = /z-index:\s*(\d+)/.exec(m[1]);
+  assert.ok(z && Number(z[1]) > 520 && Number(z[1]) < 1000, `expected hero search overlay z-index between 521 and 999, got ${z && z[1]}`);
+  ok('active landing search dropdown lifts .landing-hero-card above map HUD pills and below header');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');

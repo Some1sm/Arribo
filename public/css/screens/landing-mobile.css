@@ -490,7 +490,8 @@ body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-contro
   body.is-landing-view .landing-map-window { height: 150px; }
 }
 
-/* Float expanded operator-filter dropdown above the map HUD without shifting layout below */
-body.is-landing-view .landing-hero-card.is-op-expanded {
+/* Float expanded operator-filter and search-suggestions dropdowns above the map HUD without shifting layout below */
+body.is-landing-view .landing-hero-card.is-op-expanded,
+body.is-landing-view .landing-hero-card:has(.landing-search-results-dropdown.active) {
   z-index: 600;
 }
