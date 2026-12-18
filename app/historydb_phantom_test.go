@@ -704,3 +704,281 @@ func TestSetRelinkWindowsCached(t *testing.T) {
 		t.Fatalf("expected 0 relink_window rows after clear, got %v err=%v", cnt, err)
 	}
 }
+
+func TestBackwardLegScannerStreamingParity(t *testing.T) {
+	h := openPhantomTestDB(t)
+	ds := getDirectionSchedule("8", "0", "weekday", "")
+	if ds == nil || len(ds.Stops) < 10 {
+		t.Fatalf("unexpected L8 dir 0 schedule: %v", ds)
+	}
+	stopAt := func(idx int) string { return strOr(ds.Stops[idx].Raw.Get("name"), "") }
+	base := float64(time.Date(2026, 11, 10, 14, 0, 0, 0, madrid).UnixMilli())
+
+	// Use mixed-case vehicle IDs where SQLite binary ORDER BY ("B2" < "a1")
+	// differs from localeCompareJS ("a1" < "B2") to verify localeCompareJS sorting.
+	// Vehicle "B2": coalesced peak samples + 3 backward stops -> emitted leg.
+	insertPhantomDelayLog(t, h, "B2", "L8", "0", stopAt(9), 20, base, "")
+	insertPhantomDelayLog(t, h, "B2", "L8", "0", stopAt(9), 22, base+60*1000, "") // coalesces into peak (delay=22)
+	insertPhantomDelayLog(t, h, "B2", "L8", "0", stopAt(4), 22, base+4*60*1000, "")
+	insertPhantomDelayLog(t, h, "B2", "L8", "0", stopAt(3), 21, base+7*60*1000, "")
+	insertPhantomDelayLog(t, h, "B2", "L8", "0", stopAt(2), 23, base+10*60*1000, "")
+	insertPhantomDelayLog(t, h, "B2", "L8", "0", stopAt(2), 22, base+11*60*1000, "") // coalesces into last visit
+
+	// Vehicle "a1": first leg returns to peak (must be discarded), second leg after run gap is emitted.
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(9), 25, base, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(4), 25, base+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(3), 25, base+4*60*1000, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(2), 25, base+6*60*1000, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(9), 25, base+8*60*1000, "") // returned -> discard
+
+	t2 := base + 25*60*1000 // > backRunGapMs
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(8), 19, t2, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(3), 18, t2+2*60*1000, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(2), 19, t2+4*60*1000, "")
+	insertPhantomDelayLog(t, h, "a1", "L8", "0", stopAt(1), 20, t2+6*60*1000, "")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	sc := lineScope{since: base - 60*1000, until: t2 + 20*60*1000, lineWhereSQL: mataroScopeSQL}
+	rawRows, err := r.all(`
+		SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName
+		FROM delay_logs
+		WHERE vehicle_id <> '' AND delay_mins >= ? AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
+		ORDER BY vehicle_id, timestamp, id`, backMinDelayMins, sc.since, sc.until)
+	if err != nil {
+		t.Fatalf("query raw rows: %v", err)
+	}
+	want := findBackwardLegs(rawRows, scheduleStopIndex())
+	if len(want) != 2 || want[0].Str("vehicleId") != "a1" || want[1].Str("vehicleId") != "B2" {
+		t.Fatalf("unexpected reference legs: %s", toJSON(want))
+	}
+
+	_, gotScan, err := r.scanPhantomCandidates(sc, true)
+	if err != nil {
+		t.Fatalf("scanPhantomCandidates: %v", err)
+	}
+	if string(toJSON(gotScan)) != string(toJSON(want)) {
+		t.Errorf("scanPhantomCandidates backs mismatch:\ngot:  %s\nwant: %s", toJSON(gotScan), toJSON(want))
+	}
+
+	gotDB, err := r.findBackwardLegsDB(sc)
+	if err != nil {
+		t.Fatalf("findBackwardLegsDB: %v", err)
+	}
+	if string(toJSON(gotDB)) != string(toJSON(want)) {
+		t.Errorf("findBackwardLegsDB backs mismatch:\ngot:  %s\nwant: %s", toJSON(gotDB), toJSON(want))
+	}
+
+	// Verify row cap enforcement on backwardLegScanner.
+	capScanner := newBackwardLegScanner(scheduleStopIndex())
+	capScanner.rowCount = backwardLegRowCap - 1
+	capScanner.add("B2", "L8", "0", stopAt(9), base, 20)
+	if !capScanner.hitCap {
+		t.Fatalf("expected hitCap=true at backwardLegRowCap")
+	}
+	capScanner.add("B2", "L8", "0", stopAt(4), base+60*1000, 20)
+	if capScanner.rowCount != backwardLegRowCap {
+		t.Fatalf("expected rowCount capped at %d, got %d", backwardLegRowCap, capScanner.rowCount)
+	}
+}
+
+func TestVehicleSampleCacheTypedSlicing(t *testing.T) {
+	h := openPhantomTestDB(t)
+	base := float64(time.Date(2026, 11, 10, 10, 0, 0, 0, madrid).UnixMilli())
+
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "Rodalies", 2, base, "10:00")
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "Pl. Tereses", 4, base+2*60*1000, "10:02")
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "Parc Central", 6, base+4*60*1000, "10:04")
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "La Coma", 8, base+6*60*1000, "10:06")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	ws := []vehicleTimeWindow{{vehicleID: "2601", fromTs: base, toTs: base + 6*60*1000}}
+
+	// Without scheduledTime: slice returns only matched sub-range without scheduledTime key.
+	cacheNoSched, err := r.loadVehicleSampleCache(ws, false)
+	if err != nil {
+		t.Fatalf("loadVehicleSampleCache(false): %v", err)
+	}
+	if len(cacheNoSched.byVehicle["2601"]) != 1 || len(cacheNoSched.byVehicle["2601"][0].rows) != 4 {
+		t.Fatalf("expected 4 cached vehicleSample rows, got %+v", cacheNoSched.byVehicle["2601"])
+	}
+	sliced, err := cacheNoSched.slice(r, "2601", base+2*60*1000, base+4*60*1000, false)
+	if err != nil {
+		t.Fatalf("slice(false): %v", err)
+	}
+	if len(sliced) != 2 || sliced[0].Str("stopName") != "Pl. Tereses" || sliced[1].Str("stopName") != "Parc Central" {
+		t.Fatalf("unexpected sub-slice: %s", toJSON(sliced))
+	}
+	if sliced[0].Has("scheduledTime") {
+		t.Errorf("expected no scheduledTime when loaded with needSchedTime=false, got %v", sliced[0].Get("scheduledTime"))
+	}
+
+	// Requesting needSchedTime=true from a cache loaded without scheduledTime falls back to SQL.
+	fallback, err := cacheNoSched.slice(r, "2601", base+2*60*1000, base+4*60*1000, true)
+	if err != nil {
+		t.Fatalf("slice(true fallback): %v", err)
+	}
+	if len(fallback) != 2 || fallback[0].Str("scheduledTime") != "10:02" {
+		t.Fatalf("expected scheduledTime from fallback, got %s", toJSON(fallback))
+	}
+
+	// With scheduledTime: slice materializes scheduledTime from typed cache without querying SQL.
+	cacheWithSched, err := r.loadVehicleSampleCache(ws, true)
+	if err != nil {
+		t.Fatalf("loadVehicleSampleCache(true): %v", err)
+	}
+	var sqlQueries int
+	h.queryHook = func(string) { sqlQueries++ }
+	slicedSched, err := cacheWithSched.slice(r, "2601", base+2*60*1000, base+6*60*1000, true)
+	h.queryHook = nil
+	if err != nil {
+		t.Fatalf("slice(true): %v", err)
+	}
+	if sqlQueries != 0 {
+		t.Errorf("expected 0 SQL queries on cache hit, got %d", sqlQueries)
+	}
+	if len(slicedSched) != 3 || slicedSched[0].Str("scheduledTime") != "10:02" || slicedSched[2].Str("scheduledTime") != "10:06" {
+		t.Fatalf("unexpected scheduled sub-slice: %s", toJSON(slicedSched))
+	}
+}
+
+func TestCsvSnapsProactiveTTLEvictionAndCloseSafety(t *testing.T) {
+	t.Run("proactive_afterfunc_and_lookup_prune", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		h.csvSnapTTL = 40 * time.Millisecond
+
+		// Seed an already-expired entry to verify lookup pruning removes it immediately.
+		h.csvSnapMu.Lock()
+		h.csvSnaps = map[float64]*csvPhantomSnapshot{
+			99: {hoursBack: 99, createdAt: time.Now().Add(-time.Second)},
+		}
+		h.csvSnapMu.Unlock()
+
+		snap, rdr, err := h.getOrComputeCsvPhantomSnapshot(24)
+		if err != nil {
+			t.Fatalf("getOrComputeCsvPhantomSnapshot(24): %v", err)
+		}
+		if rdr != nil {
+			rdr.close()
+		}
+		if snap == nil {
+			t.Fatal("expected non-nil snapshot")
+		}
+
+		h.csvSnapMu.Lock()
+		_, expiredStillThere := h.csvSnaps[99]
+		_, freshThere := h.csvSnaps[24]
+		h.csvSnapMu.Unlock()
+		if expiredStillThere {
+			t.Errorf("expected expired key 99 to be pruned on lookup/insert")
+		}
+		if !freshThere {
+			t.Fatalf("expected fresh key 24 to be cached")
+		}
+
+		// Wait for proactive time.AfterFunc eviction without any further lookups.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			h.csvSnapMu.Lock()
+			_, ok := h.csvSnaps[24]
+			h.csvSnapMu.Unlock()
+			if !ok {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("expected key 24 to be proactively evicted after TTL")
+	})
+
+	t.Run("close_before_timer_fires_is_safe", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		h.csvSnapTTL = 30 * time.Millisecond
+
+		_, rdr, err := h.getOrComputeCsvPhantomSnapshot(12)
+		if err != nil {
+			t.Fatalf("getOrComputeCsvPhantomSnapshot(12): %v", err)
+		}
+		if rdr != nil {
+			rdr.close()
+		}
+
+		h.close()
+		time.Sleep(60 * time.Millisecond)
+
+		h.csvSnapMu.Lock()
+		snaps := h.csvSnaps
+		h.csvSnapMu.Unlock()
+		if snaps != nil {
+			t.Fatalf("expected csvSnaps to remain nil after close, got %v", snaps)
+		}
+	})
+}
+
+func TestCsvSnapsTotalExcludedIDBudgetCap(t *testing.T) {
+	h := openPhantomTestDB(t)
+	h.csvSnapMaxIDs = 10
+	h.csvSnapMaxTotalIDs = 3
+
+	// Seed 2 outside-service-hours (03:00 Madrid) delay logs within the last 24h so both are excluded.
+	night := madridTime(nowMs())
+	nightTs := float64(time.Date(night.Year(), night.Month(), night.Day(), 3, 0, 0, 0, madrid).UnixMilli())
+	if nightTs > float64(nowMs()) {
+		nightTs -= 24 * 3600 * 1000
+	}
+	insertPhantomDelayLog(t, h, "2680", "L1", "0", "Rodalies", 20, nightTs, "")
+	insertPhantomDelayLog(t, h, "2681", "L1", "0", "Rodalies", 22, nightTs+60_000, "")
+
+	// First snapshot (hoursBack=24): 2 excluded IDs <= total budget 3 -> cached with hasIDs=true.
+	snap1, tbl1, r1, _, err := h.getCsvFilterSnapshot(24, "logs")
+	if err != nil {
+		t.Fatalf("getCsvFilterSnapshot(24): %v", err)
+	}
+	if r1 != nil {
+		r1.close()
+	}
+	if snap1 == nil || tbl1 == nil || !tbl1.hasIDs || len(tbl1.excludedIDs) != 2 {
+		t.Fatalf("expected first snapshot to retain 2 excluded IDs, got hasIDs=%v len=%d", tbl1.hasIDs, len(tbl1.excludedIDs))
+	}
+
+	// Second snapshot (hoursBack=48): 2 + 2 = 4 > total budget 3 -> falls back to hasIDs=false.
+	snap2, tbl2, r2, _, err := h.getCsvFilterSnapshot(48, "logs")
+	if err != nil {
+		t.Fatalf("getCsvFilterSnapshot(48): %v", err)
+	}
+	if r2 != nil {
+		r2.close()
+	}
+	if snap2 == nil || tbl2 == nil {
+		t.Fatalf("expected non-nil second snapshot")
+	}
+	if tbl2.hasIDs || len(tbl2.excludedIDs) != 0 {
+		t.Fatalf("expected hasIDs=false and empty excludedIDs when global cap exceeded, got hasIDs=%v len=%d", tbl2.hasIDs, len(tbl2.excludedIDs))
+	}
+
+	// Verify fallback path via applyCsvTableFilter still excludes the 2 anomalous rows.
+	r3, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r3.close()
+	clause, err := h.applyCsvTableFilter(r3, snap2, tbl2, "logs", false)
+	if err != nil || clause == "" {
+		t.Fatalf("applyCsvTableFilter fallback: clause=%q err=%v", clause, err)
+	}
+	cnt, err := r3.get("SELECT COUNT(*) AS n FROM delay_logs WHERE timestamp >= ? AND timestamp <= ?"+mataroScopeSQL+clause, snap2.cutoff, snap2.until)
+	if err != nil {
+		t.Fatalf("count filtered logs: %v", err)
+	}
+	if cnt.Num("n") != 0 {
+		t.Fatalf("expected 0 surviving logs after fallback filter, got %v", cnt.Num("n"))
+	}
+}

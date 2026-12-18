@@ -382,6 +382,12 @@ func (h *HistoryDB) checkpointTruncateLocked() bool {
 
 func (h *HistoryDB) closeDBLocked() {
 	h.csvSnapMu.Lock()
+	for _, snap := range h.csvSnaps {
+		if snap != nil && snap.evictTimer != nil {
+			snap.evictTimer.Stop()
+			snap.evictTimer = nil
+		}
+	}
 	h.csvSnaps = nil
 	h.csvSnapFlights = nil
 	h.readerSnaps = nil

@@ -247,6 +247,7 @@ type HistoryDB struct {
 	readerSnaps            map[any]*readerSnapState
 	csvSnapTTL             time.Duration // optional override for tests; 0 = csvFilterCacheTTL
 	csvSnapMaxIDs          int           // optional override for tests; 0 = csvFilterMaxExcludedIDs
+	csvSnapMaxTotalIDs     int           // optional override for tests; 0 = csvFilterMaxTotalExcludedIDs
 }
 
 func (h *HistoryDB) isClosed() bool { return h.closed.Load() }
