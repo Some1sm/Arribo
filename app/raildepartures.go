@@ -502,15 +502,20 @@ func lineStop(op *rtCatalogOp, code, stopID string) (rtLineStop, bool) {
 // `hours`: each service day from the one before the period (its trips run
 // past midnight) to today, keeping only the hours inside the period.
 func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[string][]int {
+	return k.railScheduledHoursAt(ctx, hours, time.UnixMilli(nowMs()).In(madrid))
+}
+
+func (k *Worker) railScheduledHoursAt(ctx context.Context, hours float64, now time.Time) map[string][]int {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	now = now.In(madrid)
 	out := map[string][]int{}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	now := time.UnixMilli(nowMs()).In(madrid)
 	start := now.Add(-time.Duration(hours * float64(time.Hour)))
 	first := start.AddDate(0, 0, -1)
+	end := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, madrid)
 	for _, op := range reportOperators {
 		tt, err := k.railTT.get(op.ID)
 		if err != nil || tt == nil {
@@ -518,7 +523,7 @@ func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[stri
 		}
 		seen := map[int]bool{}
 		ok := true
-		for d := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, madrid); !d.After(now); d = d.AddDate(0, 0, 1) {
+		for d := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, madrid); !d.After(end); d = d.AddDate(0, 0, 1) {
 			hs, err := tt.scheduledHoursOn(ctx, d)
 			if err == nil {
 				var ref time.Time
