@@ -13,7 +13,6 @@
     "public/js/i18n/main/ca.js": 505,
     "public/js/i18n/main/en.js": 616,
     "public/js/i18n/main/es.js": 616,
-    "public/js/screens/main/app-core.js": 931,
     "public/js/screens/main/departures.js": 613,
     "public/js/screens/main/landing-catalog.js": 941,
     "public/js/screens/main/landing-search.js": 667,
@@ -40,7 +39,6 @@
     "public/js/features/map/network-core.js",
     "public/js/features/map/network-routes.js",
     "public/js/features/map/network-vehicles.js",
-    "public/js/screens/main/app-core.js",
     "public/js/screens/observatori/obs-core.js",
     "public/js/screens/planner/planner-core.js"
   ]

@@ -68,6 +68,8 @@ const PLANNER_BOOT_FILE = 'public/js/screens/planner/planner-boot.js';
 
 const MAIN_APP_CORE_FILES = [
   'public/js/screens/main/app-core.js',
+  'public/js/screens/main/app-routing.js',
+  'public/js/screens/main/line-switching.js',
   'public/js/screens/main/fleet-realtime.js',
   'public/js/screens/main/landing-catalog.js',
   'public/js/screens/main/landing-favorites.js',

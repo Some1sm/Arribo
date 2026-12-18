@@ -38,6 +38,8 @@ const STATIC_SHELL_ASSETS = [
     'features/map/network-routes',
     'features/map/network-vehicles',
     'screens/main/app-core',
+    'screens/main/app-routing',
+    'screens/main/line-switching',
     'screens/main/fleet-realtime',
     'screens/main/landing-catalog',
     'screens/main/landing-favorites',
