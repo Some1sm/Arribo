@@ -278,8 +278,6 @@
     'timeline.subtitleRail': "Estacions del trajecte més llarg de la línia{approx}. Trens on l'operador els situa, sense estimacions.",
     'timeline.approxTrace': "; traç aproximat entre estacions",
     'timeline.title': "Recorregut {code}: {name}",
-    'timeline.dir1': "Sentit 1",
-    'timeline.dir2': "Sentit 2",
     'timeline.onlyDirTitle': "Veure i fixar només {name}",
     'timeline.onlyDir': "Veure només aquest sentit",
     'timeline.scrollLeft': "Desplaçar a l'esquerra",
@@ -491,8 +489,6 @@
     'line.reorderMoved': "{card} mogut a la posició {pos} de {total}",
     'line.reorderResetCard': "Restablir ordre des de {card}",
     'line.reorderResetDone': "Ordre de seccions restablert",
-    'map.popup.noGpsToggleCollapse': "Amagar explicació de l'horari teòric sense GPS",
-    'map.popup.noGpsToggleExpand': "Mostrar explicació de l'horari teòric sense GPS",
     'modal.hubToggleCollapse': "Mostrar menys connexions",
     'modal.hubToggleExpand': "Mostrar {count} connexions més"
   };

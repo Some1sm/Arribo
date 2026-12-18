@@ -164,6 +164,8 @@
     'map.popup.sourceStopPreds': "Posició estimada (previsions)",
     'map.popup.sourceLiveGps': "GPS Directe (SIRI)",
     'map.popup.openLine': "Obre la línia {line}",
+    'map.popup.noGpsToggleCollapse': "Amagar explicació de l'horari teòric sense GPS",
+    'map.popup.noGpsToggleExpand': "Mostrar explicació de l'horari teòric sense GPS",
     'plan.noStopsOrStreets': "No s'han trobat parades ni carrers",
     'plan.walkFrom': "Caminar des de {name}",
     'plan.originFallback': "l'origen",
@@ -203,6 +205,8 @@
     'footer.reportIssue': "Reportar un error",
     'footer.sources': "Fonts de dades",
     'footer.sourcesCount': "Fonts de dades ({n} operadors)",
+    'timeline.dir1': "Sentit 1",
+    'timeline.dir2': "Sentit 2",
     'trainPopup.noDelay': "Sense dada de retard"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {

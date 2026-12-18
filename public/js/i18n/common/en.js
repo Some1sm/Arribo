@@ -175,6 +175,8 @@
     'map.popup.sourceStopPreds': "Estimated (stop predictions)",
     'map.popup.sourceLiveGps': "Direct GPS (SIRI)",
     'map.popup.openLine': "Open line {line}",
+    'map.popup.noGpsToggleCollapse': "Hide no-GPS timetable explanation",
+    'map.popup.noGpsToggleExpand': "Show no-GPS timetable explanation",
     'plan.noStopsOrStreets': "No stops or streets found",
     'plan.walkFrom': "Walk from {name}",
     'plan.originFallback': "the origin",
@@ -214,6 +216,8 @@
     'footer.reportIssue': "Report an issue",
     'footer.sources': "Data sources",
     'footer.sourcesCount': "Data sources ({n} operators)",
+    'timeline.dir1': "Direction 1",
+    'timeline.dir2': "Direction 2",
     'trainPopup.noDelay': "No delay data"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {

@@ -476,9 +476,12 @@ async function run() {
     assert.ok(jsFiles.includes(requiredScript), `Expected ${requiredScript} to be included in JS i18n scan`);
   }
   const foundJsKeys = new Set();
+  const keysByScript = new Map();
   for (const rel of jsFiles) {
     const src = fl.read(rel);
-    for (const key of extractJsI18nKeys(src)) {
+    const scriptKeys = extractJsI18nKeys(src);
+    keysByScript.set(rel, scriptKeys);
+    for (const key of scriptKeys) {
       foundJsKeys.add(key);
     }
   }
@@ -490,6 +493,76 @@ async function run() {
     }
   }
   assert.deepEqual(missingJs, [], `Missing JS i18n keys: ${missingJs.join(', ')}`);
+
+  // 3a. Per-page JS namespace coverage: every JS i18n key called by any non-i18n script loaded by an
+  // HTML page must exist in that page's declared data-i18n-namespaces across ca, es, and en.
+  {
+    const missingPageJsNs = [];
+    for (const { rel: pageRel } of htmlFiles) {
+      const html = fl.read(pageRel);
+      const nsMatch = html.match(/<html\b[^>]*\bdata-i18n-namespaces="([^"]+)"/);
+      assert.ok(nsMatch, `${pageRel} must declare data-i18n-namespaces on <html>`);
+      const declaredNs = nsMatch[1].trim().split(/\s+/);
+      const pageScripts = [...html.matchAll(/<script\b[^>]*\bsrc=["'](\/js\/[^"'?#]+\.js)(?:\?[^"']*)?["']/g)]
+        .map(m => `public${m[1]}`)
+        .filter(scriptRel => !/^public\/js\/i18n\//.test(scriptRel));
+      assert.ok(pageScripts.length > 0, `Expected >=1 non-i18n local script in ${pageRel}`);
+      for (const scriptRel of pageScripts) {
+        const scriptKeys = keysByScript.get(scriptRel) || extractJsI18nKeys(fl.read(scriptRel));
+        for (const key of scriptKeys) {
+          for (const lang of ['ca', 'es', 'en']) {
+            const inDeclaredNs = declaredNs.some(ns => key in BY_NAMESPACE[ns][lang]);
+            if (!inDeclaredNs) {
+              missingPageJsNs.push(`${pageRel}:${scriptRel}:${lang}:${key}`);
+            }
+          }
+        }
+      }
+    }
+    assert.deepEqual(
+      missingPageJsNs,
+      [],
+      `JS i18n keys missing from page data-i18n-namespaces: ${missingPageJsNs.join(', ')}`
+    );
+  }
+
+  // 3a2. Runtime regression check: plan.html loads ['common', 'plan'] namespaces and must resolve
+  // shared ghost-vehicle toggle labels and formatter direction labels in ca, es, and en.
+  {
+    const expectedPlanSharedKeys = {
+      ca: {
+        'map.popup.noGpsToggleExpand': "Mostrar explicació de l'horari teòric sense GPS",
+        'map.popup.noGpsToggleCollapse': "Amagar explicació de l'horari teòric sense GPS",
+        'timeline.dir1': 'Sentit 1',
+        'timeline.dir2': 'Sentit 2'
+      },
+      es: {
+        'map.popup.noGpsToggleExpand': 'Mostrar explicación del horario teórico sin GPS',
+        'map.popup.noGpsToggleCollapse': 'Ocultar explicación del horario teórico sin GPS',
+        'timeline.dir1': 'Sentido 1',
+        'timeline.dir2': 'Sentido 2'
+      },
+      en: {
+        'map.popup.noGpsToggleExpand': 'Show no-GPS timetable explanation',
+        'map.popup.noGpsToggleCollapse': 'Hide no-GPS timetable explanation',
+        'timeline.dir1': 'Direction 1',
+        'timeline.dir2': 'Direction 2'
+      }
+    };
+    const planEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: ['common', 'plan'], languages: ['ca-ES'] });
+    await planEnv.sandbox.ArriboI18n.ready;
+    for (const lang of ['ca', 'es', 'en']) {
+      if (planEnv.sandbox.ArriboI18n.lang !== lang) {
+        await planEnv.sandbox.ArriboI18n.setLang(lang);
+      }
+      assert.equal(planEnv.sandbox.ArriboI18n.lang, lang);
+      for (const [key, expectedText] of Object.entries(expectedPlanSharedKeys[lang])) {
+        const resolved = planEnv.sandbox.ArriboI18n.t(key);
+        assert.notEqual(resolved, key, `plan.html ${lang} t('${key}') must not fall back to raw key`);
+        assert.equal(resolved, expectedText, `plan.html ${lang} t('${key}') mismatch`);
+      }
+    }
+  }
 
   // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori modules syncGpsGapAgencyUi()
   // must resolve to Catalan strings (never raw key names) and be captured by the ternary extractor.
