@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1006,5 +1009,224 @@ func TestLiveDelaysLineReportDeterminism(t *testing.T) {
 		} else if got != baseline {
 			t.Fatalf("lineReport output drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
 		}
+	}
+}
+
+func shiftBenchStoreToNow(s *liveDelaysStore, benchNow time.Time) {
+	// Keep all 600,000 samples inside liveDelayMaxAge with a 5-minute buffer.
+	deltaMs := time.Now().Add(5*time.Minute).UnixMilli() - benchNow.UnixMilli()
+	for _, bkt := range s.byAgency {
+		for i := range bkt.samples {
+			bkt.samples[i].TsMs += deltaMs
+			bkt.samples[i].madridDay, bkt.samples[i].madridHour = madridDayHour(bkt.samples[i].TsMs)
+		}
+	}
+}
+
+func TestLiveDelaysSaveAllocationBudgetAndRoundTrip(t *testing.T) {
+	s, benchNow := newBenchLiveDelaysStore()
+	shiftBenchStoreToNow(s, benchNow)
+	savePath := filepath.Join(t.TempDir(), "live_delays.json")
+	s.path = savePath
+	s.dirty = true
+	s.byAgency[ambAgencyID].dropped = 42
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	s.save(true)
+
+	runtime.ReadMemStats(&after)
+	allocDelta := after.TotalAlloc - before.TotalAlloc
+	t.Logf("save(true) 600k samples: TotalAlloc delta = %d bytes (%.2f MiB), HeapAlloc before = %.2f MiB, after = %.2f MiB",
+		allocDelta, float64(allocDelta)/(1024*1024),
+		float64(before.HeapAlloc)/(1024*1024), float64(after.HeapAlloc)/(1024*1024))
+
+	const maxSaveAllocBytes = 2 * 1024 * 1024 // 2 MiB budget
+	if allocDelta >= maxSaveAllocBytes {
+		t.Fatalf("save(true) allocated %d bytes (%.2f MiB), want < 2 MiB", allocDelta, float64(allocDelta)/(1024*1024))
+	}
+
+	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	reloaded.initPath(savePath)
+
+	if len(reloaded.byAgency) != len(s.byAgency) {
+		t.Fatalf("expected %d agencies reloaded, got %d", len(s.byAgency), len(reloaded.byAgency))
+	}
+	totalSamples := 0
+	for agency, wantBkt := range s.byAgency {
+		gotBkt := reloaded.byAgency[agency]
+		if gotBkt == nil {
+			t.Fatalf("missing agency %s after reload", agency)
+		}
+		if gotBkt.dropped != wantBkt.dropped {
+			t.Fatalf("agency %s dropped=%d, want %d", agency, gotBkt.dropped, wantBkt.dropped)
+		}
+		if len(gotBkt.samples) != len(wantBkt.samples) {
+			t.Fatalf("agency %s reloaded %d samples, want %d", agency, len(gotBkt.samples), len(wantBkt.samples))
+		}
+		for i := range wantBkt.samples {
+			if gotBkt.samples[i] != wantBkt.samples[i] {
+				t.Fatalf("agency %s sample[%d] mismatch:\ngot:  %+v\nwant: %+v", agency, i, gotBkt.samples[i], wantBkt.samples[i])
+			}
+		}
+		totalSamples += len(gotBkt.samples)
+	}
+	if totalSamples != 10*liveDelayMaxPerAgency {
+		t.Fatalf("expected %d total samples reloaded, got %d", 10*liveDelayMaxPerAgency, totalSamples)
+	}
+}
+
+func assertNoDuplicateAgencyKeysInLiveDelayJSON(t *testing.T, raw []byte) {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		t.Fatalf("expected top-level '{', got tok=%v err=%v", tok, err)
+	}
+	topSeen := map[string]bool{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			t.Fatalf("read top-level key: %v", err)
+		}
+		key := keyTok.(string)
+		if topSeen[key] {
+			t.Fatalf("duplicate top-level JSON key %q", key)
+		}
+		topSeen[key] = true
+		switch key {
+		case "samples":
+			objTok, err := dec.Token()
+			if err != nil || objTok != json.Delim('{') {
+				t.Fatalf("expected samples '{', got tok=%v err=%v", objTok, err)
+			}
+			agSeen := map[string]bool{}
+			for dec.More() {
+				agTok, err := dec.Token()
+				if err != nil {
+					t.Fatalf("read agency key: %v", err)
+				}
+				ag := agTok.(string)
+				if agSeen[ag] {
+					t.Fatalf("duplicate agency JSON key %q in samples", ag)
+				}
+				agSeen[ag] = true
+				var list []liveDelaySample
+				if err := dec.Decode(&list); err != nil {
+					t.Fatalf("decode samples for %q: %v", ag, err)
+				}
+			}
+			if endTok, err := dec.Token(); err != nil || endTok != json.Delim('}') {
+				t.Fatalf("expected samples '}', got tok=%v err=%v", endTok, err)
+			}
+		case "dropped":
+			var dropped map[string]int
+			if err := dec.Decode(&dropped); err != nil {
+				t.Fatalf("decode dropped: %v", err)
+			}
+		default:
+			t.Fatalf("unexpected top-level key %q", key)
+		}
+	}
+	if endTok, err := dec.Token(); err != nil || endTok != json.Delim('}') {
+		t.Fatalf("expected top-level '}', got tok=%v err=%v", endTok, err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		t.Fatalf("expected EOF after JSON object, got %v", err)
+	}
+}
+
+func TestLiveDelaysConcurrentChunkedSaveAndRecord(t *testing.T) {
+	savePath := filepath.Join(t.TempDir(), "chunked_concurrent.json")
+	s := &liveDelaysStore{
+		path:     savePath,
+		byAgency: map[string]*liveDelayBucket{},
+	}
+	agencies := []string{ambAgencyID, tramTbxAgencyID, sagalesAgencyID, gironaAgencyID}
+	base := time.Now().Add(-2 * time.Hour)
+
+	// Pre-populate each agency with >2.5 chunks (5,200 samples), including
+	// identical timestamps across chunk boundaries.
+	for _, agency := range agencies {
+		samples := make([]liveDelaySample, 5200)
+		for i := range samples {
+			ts := base.Add(time.Duration(i/4) * time.Second).UnixMilli()
+			day, hour := madridDayHour(ts)
+			samples[i] = liveDelaySample{
+				TsMs:       ts,
+				Line:       "L1",
+				Stop:       "Centre",
+				TripKey:    fmt.Sprintf("init-%d", i),
+				DelayMins:  float64(i%8) * 0.5,
+				madridDay:  day,
+				madridHour: hour,
+			}
+		}
+		s.byAgency[agency] = &liveDelayBucket{
+			samples:  samples,
+			lastSeen: map[string]int64{},
+			dropped:  3,
+		}
+	}
+	s.dirty = true
+
+	var wg sync.WaitGroup
+	// Concurrent writers appending and inserting out-of-order samples.
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 400; i++ {
+				agency := agencies[(id+i)%len(agencies)]
+				ts := base.Add(time.Duration(1400+i)*time.Second - time.Duration(i%5)*time.Second)
+				s.record(agency, "L2", "Estació", fmt.Sprintf("w%d-%d", id, i), int32((i%12)*30), ts)
+			}
+		}(w)
+	}
+
+	// Concurrent savers exercising multi-chunk locking and atomic renames.
+	for sv := 0; sv < 2; sv++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 8; i++ {
+				s.save(true)
+			}
+		}()
+	}
+
+	wg.Wait()
+	s.mu.Lock()
+	s.dirty = true
+	s.mu.Unlock()
+	s.save(true)
+
+	raw, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatalf("read saved file: %v", err)
+	}
+	assertNoDuplicateAgencyKeysInLiveDelayJSON(t, raw)
+
+	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	reloaded.initPath(savePath)
+	for _, agency := range agencies {
+		bkt := reloaded.byAgency[agency]
+		if bkt == nil || len(bkt.samples) < 5200 {
+			t.Fatalf("expected >=5200 reloaded samples for %s, got %+v", agency, bkt)
+		}
+	}
+}
+
+func BenchmarkLiveDelaysSaveFull(b *testing.B) {
+	s, benchNow := newBenchLiveDelaysStore()
+	shiftBenchStoreToNow(s, benchNow)
+	s.path = filepath.Join(b.TempDir(), "bench_live_delays.json")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s.dirty = true
+		s.save(true)
 	}
 }
