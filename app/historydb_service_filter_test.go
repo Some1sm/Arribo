@@ -270,7 +270,7 @@ func TestSinglePassAndGoExcludeEquivalenceWithLegacySQL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("legacyCandidates: %v", err)
 			}
-			gotC, backRows, err := r.scanPhantomCandidates(tc.sc, true)
+			gotC, gotBacks, err := r.scanPhantomCandidates(tc.sc, true)
 			if err != nil {
 				t.Fatalf("scanPhantomCandidates: %v", err)
 			}
@@ -287,7 +287,6 @@ func TestSinglePassAndGoExcludeEquivalenceWithLegacySQL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("findBackwardLegsDB: %v", err)
 			}
-			gotBacks := findBackwardLegs(backRows, scheduleStopIndex())
 			if string(toJSON(gotBacks)) != string(toJSON(wantBacks)) {
 				t.Errorf("backs mismatch:\ngot:  %s\nwant: %s", toJSON(gotBacks), toJSON(wantBacks))
 			}

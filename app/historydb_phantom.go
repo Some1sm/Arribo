@@ -63,21 +63,36 @@ type vehicleTimeWindow struct {
 	toTs      float64
 }
 
+type vehicleSample struct {
+	vehicleID     string
+	lineCode      string
+	direction     string
+	delayMins     float64
+	timestamp     float64
+	stopName      string
+	scheduledTime string
+	hasSchedTime  bool
+}
+
 type mergedVehicleRange struct {
 	vehicleID string
 	fromTs    float64
 	toTs      float64
 	count     int
-	rows      []*Obj
+	rows      []vehicleSample
 	truncated bool
 }
 
 type vehicleSampleCache struct {
-	byVehicle map[string][]mergedVehicleRange
+	byVehicle    map[string][]mergedVehicleRange
+	hasSchedTime bool
 }
 
 func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSchedTime bool) (*vehicleSampleCache, error) {
-	cache := &vehicleSampleCache{byVehicle: map[string][]mergedVehicleRange{}}
+	cache := &vehicleSampleCache{
+		byVehicle:    map[string][]mergedVehicleRange{},
+		hasSchedTime: needSchedTime,
+	}
 	if len(windows) == 0 {
 		return cache, nil
 	}
@@ -144,16 +159,24 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 			b.WriteString("SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND " + validDelaySQL + " ORDER BY timestamp ASC LIMIT ?)")
 			args = append(args, float64(i), r.vehicleID, r.fromTs, r.toTs, float64(lim))
 		}
-		err := rdr.each(b.String(), args, func(cols []string, vals []any) bool {
+		err := rdr.each(b.String(), args, func(_ []string, vals []any) bool {
 			idx := int(jsNumber(vals[0]))
 			if idx < 0 || idx >= len(chunk) {
 				return true
 			}
-			o := &Obj{kvs: make([]objKV, 0, len(cols)-1)}
-			for ci := 1; ci < len(cols); ci++ {
-				o.Set(cols[ci], vals[ci])
+			s := vehicleSample{
+				vehicleID: sqlStr(vals[1]),
+				lineCode:  sqlStr(vals[2]),
+				direction: sqlStr(vals[3]),
+				delayMins: jsNumber(vals[4]),
+				timestamp: jsNumber(vals[5]),
+				stopName:  sqlStr(vals[6]),
 			}
-			chunk[idx].rows = append(chunk[idx].rows, o)
+			if needSchedTime && len(vals) > 7 {
+				s.scheduledTime = sqlStr(vals[7])
+				s.hasSchedTime = true
+			}
+			chunk[idx].rows = append(chunk[idx].rows, s)
 			return true
 		})
 		if err != nil {
@@ -170,7 +193,7 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 }
 
 func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs float64, needSchedTime bool) ([]*Obj, error) {
-	if c != nil {
+	if c != nil && (!needSchedTime || c.hasSchedTime) {
 		for i := range c.byVehicle[vehicleID] {
 			r := &c.byVehicle[vehicleID][i]
 			if fromTs >= r.fromTs && toTs <= r.toTs {
@@ -178,13 +201,36 @@ func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs
 					break
 				}
 				start := sort.Search(len(r.rows), func(j int) bool {
-					return jsNumber(r.rows[j].Get("timestamp")) >= fromTs
+					return r.rows[j].timestamp >= fromTs
 				})
 				end := start
-				for end < len(r.rows) && jsNumber(r.rows[end].Get("timestamp")) <= toTs && end-start < phantomSampleCap {
+				for end < len(r.rows) && r.rows[end].timestamp <= toTs && end-start < phantomSampleCap {
 					end++
 				}
-				return r.rows[start:end], nil
+				out := make([]*Obj, end-start)
+				for k, s := range r.rows[start:end] {
+					if s.hasSchedTime {
+						out[k] = O(
+							"vehicleId", s.vehicleID,
+							"lineCode", s.lineCode,
+							"direction", s.direction,
+							"delayMins", s.delayMins,
+							"timestamp", s.timestamp,
+							"stopName", s.stopName,
+							"scheduledTime", s.scheduledTime,
+						)
+					} else {
+						out[k] = O(
+							"vehicleId", s.vehicleID,
+							"lineCode", s.lineCode,
+							"direction", s.direction,
+							"delayMins", s.delayMins,
+							"timestamp", s.timestamp,
+							"stopName", s.stopName,
+						)
+					}
+				}
+				return out, nil
 			}
 		}
 	}
@@ -601,6 +647,171 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 
 const backwardLegRowCap = 200000
 
+// backwardLegScanner streams ordered (vehicle_id, timestamp, id) rows through
+// the same visit-coalescing and leg-detection rules as findBackwardLegs in
+// app/anomalies.go without buffering raw *Obj rows in memory.
+type backwardLegScanner struct {
+	stopIndex StopIndexFn
+	rowCount  int
+	hitCap    bool
+
+	hasVeh        bool
+	curVeh        string
+	hasPending    bool
+	pending       backVisit
+	hasPrevVisit  bool
+	prevLineCode  string
+	prevDirection string
+	prevLastTs    float64
+	hasPeak       bool
+	peak          backVisit
+	legActive     bool
+	legPeak       backVisit
+	legVisits     []backVisit
+	legs          []*Obj
+}
+
+func newBackwardLegScanner(stopIndex StopIndexFn) *backwardLegScanner {
+	return &backwardLegScanner{
+		stopIndex: stopIndex,
+		legs:      []*Obj{},
+	}
+}
+
+func (s *backwardLegScanner) add(vehID, lineUpper, dir, stopName string, ts, delay float64) {
+	if delay < backMinDelayMins || s.rowCount >= backwardLegRowCap {
+		return
+	}
+	s.rowCount++
+	if s.rowCount == backwardLegRowCap {
+		s.hitCap = true
+	}
+	if s.stopIndex == nil || vehID == "" || !isFinite(ts) || !isFinite(delay) {
+		return
+	}
+	if !s.hasVeh {
+		s.curVeh = vehID
+		s.hasVeh = true
+	} else if vehID != s.curVeh {
+		s.flushVehicle()
+		s.curVeh = vehID
+	}
+	if s.hasPending &&
+		s.pending.lineCode == lineUpper &&
+		s.pending.direction == dir &&
+		s.pending.stopName == stopName &&
+		ts-s.pending.lastTs <= backVisitGapMs {
+		s.pending.lastTs = ts
+		s.pending.delay = delay
+		return
+	}
+	if s.hasPending {
+		s.processVisit(s.pending)
+	}
+	v := backVisit{
+		lineCode:  lineUpper,
+		direction: dir,
+		stopName:  stopName,
+		firstTs:   ts,
+		lastTs:    ts,
+		delay:     delay,
+	}
+	if dir != "" {
+		if pos := s.stopIndex(lineUpper, dir, stopName); pos != nil && len(pos.Indexes) == 1 {
+			v.known, v.low, v.high = true, pos.Indexes[0], pos.Indexes[0]
+		}
+	}
+	s.pending = v
+	s.hasPending = true
+}
+
+func (s *backwardLegScanner) closeLeg(returned bool) {
+	if s.legActive && !returned && len(s.legVisits) >= backMinVisits {
+		names := make([]any, 0, len(s.legVisits))
+		for i := range s.legVisits {
+			name := s.legVisits[i].stopName
+			if len(names) == 0 || names[len(names)-1] != name {
+				names = append(names, name)
+			}
+		}
+		lowest := s.legVisits[0]
+		for i := 1; i < len(s.legVisits); i++ {
+			if s.legVisits[i].high < lowest.high {
+				lowest = s.legVisits[i]
+			}
+		}
+		s.legs = append(s.legs, O(
+			"vehicleId", s.curVeh,
+			"lineCode", s.legPeak.lineCode,
+			"direction", s.legPeak.direction,
+			"lastServedStop", s.legPeak.stopName,
+			"lastServedTs", s.legPeak.lastTs,
+			"lastServedDelay", s.legPeak.delay,
+			"staleFromTs", s.legVisits[0].firstTs,
+			"staleToTs", s.legVisits[len(s.legVisits)-1].lastTs,
+			"lowestStop", lowest.stopName,
+			"stepsBack", s.legPeak.low-lowest.high,
+			"staleStops", names,
+			"visitCount", len(s.legVisits),
+		))
+	}
+	s.legActive = false
+	s.legVisits = s.legVisits[:0]
+	s.hasPeak = false
+}
+
+func (s *backwardLegScanner) processVisit(v backVisit) {
+	if s.hasPrevVisit {
+		if s.prevLineCode != v.lineCode || s.prevDirection != v.direction || v.firstTs-s.prevLastTs > backRunGapMs {
+			s.closeLeg(false)
+		}
+	}
+	s.hasPrevVisit = true
+	s.prevLineCode = v.lineCode
+	s.prevDirection = v.direction
+	s.prevLastTs = v.lastTs
+	if !v.known {
+		return
+	}
+	if s.legActive {
+		behind := s.legPeak.low - v.high
+		if behind >= backKeepStops && math.Abs(v.delay-s.legPeak.delay) <= backDelayToleranceMn {
+			s.legVisits = append(s.legVisits, v)
+			return
+		}
+		s.closeLeg(v.high >= s.legPeak.low-1)
+	}
+	if !s.hasPeak || v.high >= s.peak.high {
+		s.peak = v
+		s.hasPeak = true
+		return
+	}
+	if s.peak.low-v.high >= backMinStops && math.Abs(v.delay-s.peak.delay) <= backDelayToleranceMn {
+		s.legPeak = s.peak
+		s.legVisits = append(s.legVisits[:0], v)
+		s.legActive = true
+	}
+}
+
+func (s *backwardLegScanner) flushVehicle() {
+	if s.hasPending {
+		s.processVisit(s.pending)
+		s.hasPending = false
+	}
+	s.closeLeg(false)
+	s.hasPrevVisit = false
+}
+
+func (s *backwardLegScanner) finish() ([]*Obj, bool) {
+	if s.hasVeh {
+		s.flushVehicle()
+	}
+	sort.SliceStable(s.legs, func(i, j int) bool {
+		return localeCompareJS(s.legs[i].Str("vehicleId"), s.legs[j].Str("vehicleId"), false) < 0
+	})
+	return s.legs, s.hitCap
+}
+
 type phantomCands struct{ drops, changes, rises []*Obj }
 
 func sqlStr(v any) string {
@@ -624,7 +835,10 @@ func phantomScanQuerySQL(lineWhereSQL string) string {
 
 func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phantomCands, []*Obj, error) {
 	pc := phantomCands{drops: []*Obj{}, changes: []*Obj{}, rises: []*Obj{}}
-	var backRows []*Obj
+	var backScanner *backwardLegScanner
+	if collectBacks {
+		backScanner = newBackwardLegScanner(scheduleStopIndex())
+	}
 
 	var (
 		hasPrev       bool
@@ -685,25 +899,22 @@ func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phant
 		prevDelay = delay
 		hasPrev = true
 
-		if collectBacks && delay >= backMinDelayMins && len(backRows) < backwardLegRowCap {
-			backRows = append(backRows, O(
-				"vehicleId", vehID,
-				"lineCode", vals[1],
-				"direction", dirRaw,
-				"delayMins", delay,
-				"timestamp", ts,
-				"stopName", vals[5],
-			))
+		if backScanner != nil && delay >= backMinDelayMins {
+			backScanner.add(vehID, lineUpper, dirStr, sqlStr(vals[5]), ts, delay)
 		}
 		return true
 	})
 	if err != nil {
 		return phantomCands{}, nil, err
 	}
-	if collectBacks && len(backRows) == backwardLegRowCap {
+	if backScanner == nil {
+		return pc, nil, nil
+	}
+	backs, hitCap := backScanner.finish()
+	if hitCap {
 		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
 	}
-	return pc, backRows, nil
+	return pc, backs, nil
 }
 
 func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
@@ -714,20 +925,30 @@ func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
 func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
 	args := []any{backMinDelayMins, sc.since, sc.until}
 	args = append(args, sc.lineParams...)
-	rows, err := r.all(`
-      SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName
+	scanner := newBackwardLegScanner(scheduleStopIndex())
+	err := r.each(`
+      SELECT vehicle_id, line_code, direction, delay_mins, timestamp, stop_name
       FROM delay_logs INDEXED BY idx_delay_veh_cover
       WHERE vehicle_id <> '' AND delay_mins >= ? AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
       ORDER BY vehicle_id, timestamp, id
       LIMIT 200000
-    `, args...)
+    `, args, func(_ []string, vals []any) bool {
+		vehID := sqlStr(vals[0])
+		lineUpper := ""
+		if vals[1] != nil {
+			lineUpper = upperStringFast(sqlStr(vals[1]))
+		}
+		scanner.add(vehID, lineUpper, sqlStr(vals[2]), sqlStr(vals[5]), jsNumber(vals[4]), jsNumber(vals[3]))
+		return true
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == backwardLegRowCap {
+	backs, hitCap := scanner.finish()
+	if hitCap {
 		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
 	}
-	return findBackwardLegs(rows, scheduleStopIndex()), nil
+	return backs, nil
 }
 
 type phantomStretches struct {
@@ -735,7 +956,7 @@ type phantomStretches struct {
 }
 
 func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error) {
-	c, backRows, err := r.scanPhantomCandidates(sc, true)
+	c, backs, err := r.scanPhantomCandidates(sc, true)
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +978,7 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 		return nil, err
 	}
 
-	p := &phantomStretches{}
+	p := &phantomStretches{backs: backs}
 	if p.relinks, err = r.findTripRelinksDBWithCache(sc, c.drops, cache); err != nil {
 		return nil, err
 	}
@@ -767,7 +988,6 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 	if p.jumps, err = r.findDelayJumpsDBWithCache(sc, c.rises, cache); err != nil {
 		return nil, err
 	}
-	p.backs = findBackwardLegs(backRows, scheduleStopIndex())
 	p.windows = append(p.windows, p.relinks...)
 	for _, d := range p.deadheads {
 		p.windows = append(p.windows, O("vehicleId", d.Get("vehicleId"), "lineCode", d.Get("lineCode"), "staleFromTs", d.Get("phantomFromTs"), "staleToTs", d.Get("phantomToTs")))
@@ -1049,10 +1269,11 @@ func (r *dbReader) setRelinkWindows(rs []*Obj) error {
 }
 
 const (
-	csvFilterCacheTTL        = 60 * time.Second
-	csvFilterCacheMaxEntries = 8
-	csvFilterMaxExcludedIDs  = 250_000
-	csvFilterInsertBatchSize = 500
+	csvFilterCacheTTL            = 60 * time.Second
+	csvFilterCacheMaxEntries     = 8
+	csvFilterMaxExcludedIDs      = 250_000
+	csvFilterMaxTotalExcludedIDs = 250_000
+	csvFilterInsertBatchSize     = 500
 )
 
 type relinkWindow struct {
@@ -1076,11 +1297,12 @@ type csvTableFlight struct {
 }
 
 type csvPhantomSnapshot struct {
-	hoursBack float64
-	cutoff    float64
-	until     float64
-	createdAt time.Time
-	windows   []relinkWindow
+	hoursBack  float64
+	cutoff     float64
+	until      float64
+	createdAt  time.Time
+	windows    []relinkWindow
+	evictTimer *time.Timer // protected by HistoryDB.csvSnapMu
 
 	mu           sync.Mutex
 	logs         *csvTableSnapshot
@@ -1109,6 +1331,50 @@ func (h *HistoryDB) csvFilterMaxIDs() int {
 	return csvFilterMaxExcludedIDs
 }
 
+func (h *HistoryDB) csvFilterMaxTotalIDs() int {
+	if h.csvSnapMaxTotalIDs > 0 {
+		return h.csvSnapMaxTotalIDs
+	}
+	return csvFilterMaxTotalExcludedIDs
+}
+
+func (h *HistoryDB) deleteCsvSnapLocked(key float64) {
+	if h.csvSnaps == nil {
+		return
+	}
+	if prev := h.csvSnaps[key]; prev != nil && prev.evictTimer != nil {
+		prev.evictTimer.Stop()
+		prev.evictTimer = nil
+	}
+	delete(h.csvSnaps, key)
+}
+
+func (h *HistoryDB) pruneExpiredCsvSnapsLocked(now time.Time, ttl time.Duration) {
+	for k, v := range h.csvSnaps {
+		if v == nil || now.Sub(v.createdAt) >= ttl {
+			h.deleteCsvSnapLocked(k)
+		}
+	}
+}
+
+func (h *HistoryDB) totalCsvCachedIDsLocked() int {
+	total := 0
+	for _, s := range h.csvSnaps {
+		if s == nil {
+			continue
+		}
+		s.mu.Lock()
+		if s.logs != nil && s.logs.hasIDs {
+			total += len(s.logs.excludedIDs)
+		}
+		if s.visits != nil && s.visits.hasIDs {
+			total += len(s.visits.excludedIDs)
+		}
+		s.mu.Unlock()
+	}
+	return total
+}
+
 func (h *HistoryDB) nextCsvSnapGen() uint64 {
 	h.csvSnapMu.Lock()
 	h.csvSnapGen++
@@ -1132,7 +1398,8 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 	var flight *csvSnapFlight
 	if cacheable {
 		h.csvSnapMu.Lock()
-		if e := h.csvSnaps[hoursBack]; e != nil && nowTime.Sub(e.createdAt) < ttl {
+		h.pruneExpiredCsvSnapsLocked(nowTime, ttl)
+		if e := h.csvSnaps[hoursBack]; e != nil {
 			h.csvSnapMu.Unlock()
 			return e, nil, nil
 		}
@@ -1200,8 +1467,18 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 			if h.csvSnaps == nil {
 				h.csvSnaps = map[float64]*csvPhantomSnapshot{}
 			}
+			h.pruneExpiredCsvSnapsLocked(snap.createdAt, ttl)
+			h.deleteCsvSnapLocked(hoursBack)
 			h.csvSnaps[hoursBack] = snap
-			if len(h.csvSnaps) > csvFilterCacheMaxEntries {
+			snap.evictTimer = time.AfterFunc(ttl, func() {
+				h.csvSnapMu.Lock()
+				if !h.closed.Load() && h.csvSnaps != nil && h.csvSnaps[hoursBack] == snap {
+					snap.evictTimer = nil
+					delete(h.csvSnaps, hoursBack)
+				}
+				h.csvSnapMu.Unlock()
+			})
+			for len(h.csvSnaps) > csvFilterCacheMaxEntries {
 				var oldestKey float64
 				var oldestTime time.Time
 				first := true
@@ -1215,9 +1492,10 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 						first = false
 					}
 				}
-				if !first {
-					delete(h.csvSnaps, oldestKey)
+				if first {
+					break
 				}
+				h.deleteCsvSnapLocked(oldestKey)
 			}
 		}
 		h.csvSnapMu.Unlock()
@@ -1344,14 +1622,16 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 	}
 
 	tSnap := &csvTableSnapshot{total: total}
-	if len(excludedIDs) <= h.csvFilterMaxIDs() {
-		gen := h.nextCsvSnapGen()
+	var assignedGen uint64
+	h.csvSnapMu.Lock()
+	h.pruneExpiredCsvSnapsLocked(time.Now(), h.csvFilterTTL())
+	if len(excludedIDs) <= h.csvFilterMaxIDs() && h.totalCsvCachedIDsLocked()+len(excludedIDs) <= h.csvFilterMaxTotalIDs() {
+		h.csvSnapGen++
+		assignedGen = h.csvSnapGen
 		tSnap.excludedIDs = excludedIDs
 		tSnap.hasIDs = true
-		tSnap.gen = gen
-		rdr.setExcludedGen(table, gen)
+		tSnap.gen = assignedGen
 	}
-
 	snap.mu.Lock()
 	if table == "logs" {
 		snap.logs = tSnap
@@ -1359,6 +1639,11 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 		snap.visits = tSnap
 	}
 	snap.mu.Unlock()
+	h.csvSnapMu.Unlock()
+
+	if assignedGen != 0 {
+		rdr.setExcludedGen(table, assignedGen)
+	}
 
 	outTbl = tSnap
 	return snap, tSnap, rdr, true, nil

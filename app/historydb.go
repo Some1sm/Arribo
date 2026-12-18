@@ -249,6 +249,7 @@ type HistoryDB struct {
 	csvSnapTTL             time.Duration // optional override for tests; 0 = csvFilterCacheTTL
 	csvSnapMaxIDs          int           // optional override for tests; 0 = csvFilterMaxExcludedIDs
 	readConnMaxIdle        time.Duration // optional override for tests; 0 = historyDBReadConnMaxIdle
+	csvSnapMaxTotalIDs     int           // optional override for tests; 0 = csvFilterMaxTotalExcludedIDs
 }
 
 const (
