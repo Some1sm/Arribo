@@ -68,12 +68,12 @@ func (h *HistoryDB) aggregateRailHistory() (float64, error) {
 	}
 	in, on := railHistoryAgencies()
 	cols := railBucketsSQL(on)
-	last, stationLast, maxID, err := func() (float64, float64, float64, error) {
+	last, stationLast, tripLast, maxID, err := func() (float64, float64, float64, float64, error) {
 		h.writeMu.Lock()
 		defer h.writeMu.Unlock()
 		p, err := h.getWriter("SELECT last_id FROM rail_rollup_progress WHERE singleton = 1")
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		l := 0.0
 		if p != nil {
@@ -81,44 +81,43 @@ func (h *HistoryDB) aggregateRailHistory() (float64, error) {
 		}
 		sp, err := h.getWriter("SELECT last_id FROM rail_station_hourly_progress WHERE singleton = 1")
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		sl := 0.0
 		if sp != nil {
 			sl = jsNumber(sp.Get("last_id"))
 		}
+		tp, err := h.getWriter("SELECT last_id FROM rail_trip_rollup_progress WHERE singleton = 1")
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		tl := 0.0
+		if tp != nil {
+			tl = jsNumber(tp.Get("last_id"))
+		}
 		mx, err := h.getWriter("SELECT COALESCE(MAX(id), 0) AS id FROM stop_visits")
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
-		return l, sl, jsNumber(mx.Get("id")), nil
+		return l, sl, tl, jsNumber(mx.Get("id")), nil
 	}()
 	if err != nil {
 		return 0, err
 	}
 	start := last
-	if last == stationLast {
-		for last < maxID {
-			to := last + railRollupChunk
-			if to > maxID {
-				to = maxID
-			}
-			if err := h.foldRailChunk(in, cols, last, to, true); err != nil {
-				return last - start, err
-			}
-			last = to
+	syncStation := last == stationLast
+	syncTrip := last == tripLast
+	for last < maxID {
+		to := last + railRollupChunk
+		if to > maxID {
+			to = maxID
 		}
-	} else {
-		for last < maxID {
-			to := last + railRollupChunk
-			if to > maxID {
-				to = maxID
-			}
-			if err := h.foldRailChunk(in, cols, last, to, false); err != nil {
-				return last - start, err
-			}
-			last = to
+		if err := h.foldRailChunkOpts(in, cols, last, to, syncStation, syncTrip); err != nil {
+			return last - start, err
 		}
+		last = to
+	}
+	if !syncStation {
 		for stationLast < maxID {
 			to := stationLast + railRollupChunk
 			if to > maxID {
@@ -128,6 +127,18 @@ func (h *HistoryDB) aggregateRailHistory() (float64, error) {
 				return last - start, err
 			}
 			stationLast = to
+		}
+	}
+	if !syncTrip {
+		for tripLast < maxID {
+			to := tripLast + railRollupChunk
+			if to > maxID {
+				to = maxID
+			}
+			if err := h.foldRailTripLastSeenChunk(in, tripLast, to); err != nil {
+				return last - start, err
+			}
+			tripLast = to
 		}
 	}
 	if err := h.foldRailCancels(); err != nil {
@@ -183,9 +194,13 @@ func (h *HistoryDB) foldRailCancels() error {
 }
 
 // foldRailChunk folds visit ids (from, to] in one transaction. When
-// includeStationHourly is true, rail_hourly_station_stats and its progress
-// watermark are updated in the same transaction.
+// includeStationHourly is true, rail_hourly_station_stats, rail_trip_last_seen,
+// and their progress watermarks are updated in the same transaction.
 func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64, includeStationHourly bool) error {
+	return h.foldRailChunkOpts(in, cols, from, to, includeStationHourly, includeStationHourly)
+}
+
+func (h *HistoryDB) foldRailChunkOpts(in, cols string, from, to float64, includeStationHourly, includeTripLastSeen bool) error {
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
@@ -217,6 +232,15 @@ func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64, includeStat
 				return err
 			}
 		}
+		if includeTripLastSeen {
+			if err := h.upsertRailTripLastSeenLocked(in, from, to); err != nil {
+				return err
+			}
+			if _, err := h.run(`INSERT INTO rail_trip_rollup_progress (singleton, last_id) VALUES (1, ?)
+			  ON CONFLICT(singleton) DO UPDATE SET last_id = excluded.last_id`, to); err != nil {
+				return err
+			}
+		}
 		_, err := h.run(`INSERT INTO rail_rollup_progress (singleton, last_id) VALUES (1, ?)
 		  ON CONFLICT(singleton) DO UPDATE SET last_id = excluded.last_id`, to)
 		return err
@@ -226,6 +250,39 @@ func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64, includeStat
 		return err
 	}
 	return h.exec("COMMIT")
+}
+
+// foldRailTripLastSeenChunk folds visit ids (from, to] into rail_trip_last_seen
+// in one transaction, used to backfill existing databases where
+// rail_rollup_progress is ahead of rail_trip_rollup_progress.
+func (h *HistoryDB) foldRailTripLastSeenChunk(in string, from, to float64) error {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	err := func() error {
+		if err := h.upsertRailTripLastSeenLocked(in, from, to); err != nil {
+			return err
+		}
+		_, err := h.run(`INSERT INTO rail_trip_rollup_progress (singleton, last_id) VALUES (1, ?)
+		  ON CONFLICT(singleton) DO UPDATE SET last_id = excluded.last_id`, to)
+		return err
+	}()
+	if err != nil {
+		_ = h.exec("ROLLBACK")
+		return err
+	}
+	return h.exec("COMMIT")
+}
+
+func (h *HistoryDB) upsertRailTripLastSeenLocked(in string, from, to float64) error {
+	_, err := h.run(`INSERT INTO rail_trip_last_seen (agency_id, vehicle_id, last_ts)
+	  SELECT agency_id, vehicle_id, MAX(last_ts) AS last_ts
+	  FROM stop_visits WHERE id > ? AND id <= ? AND agency_id IN `+in+` AND `+validDelaySQL+`
+	  GROUP BY agency_id, vehicle_id
+	  ON CONFLICT(agency_id, vehicle_id) DO UPDATE SET last_ts = MAX(last_ts, excluded.last_ts)`, from, to)
+	return err
 }
 
 // foldRailStationHourlyChunk folds visit ids (from, to] into

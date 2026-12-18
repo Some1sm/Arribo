@@ -291,6 +291,7 @@ func (h *HistoryDB) pruneOldRecords() {
 			{"gps_gaps", "lost_ts"},
 			{"rail_cancellations", "last_seen"},
 			{"rail_platforms", "last_seen"},
+			{"rail_trip_last_seen", "last_ts"},
 		} {
 			if _, err := h.pruneTableBatched(spec.table, spec.col, cutoff, pruneBatchSize); err != nil {
 				return err

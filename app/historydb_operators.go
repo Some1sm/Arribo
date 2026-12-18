@@ -96,6 +96,22 @@ func (h *HistoryDB) railStationHourlyLastID() (float64, error) {
 	return jsNumber(p.Get("last_id")), nil
 }
 
+func (h *HistoryDB) railTripRollupLastID() (float64, error) {
+	p, err := h.get("SELECT last_id FROM rail_trip_rollup_progress WHERE singleton = 1")
+	if err != nil || p == nil {
+		return 0, err
+	}
+	return jsNumber(p.Get("last_id")), nil
+}
+
+func (r *dbReader) railTripRollupLastID() (float64, error) {
+	p, err := r.get("SELECT last_id FROM rail_trip_rollup_progress WHERE singleton = 1")
+	if err != nil || p == nil {
+		return 0, err
+	}
+	return jsNumber(p.Get("last_id")), nil
+}
+
 func (h *HistoryDB) stopVisitsMaxID() (float64, error) {
 	r, err := h.get("SELECT COALESCE(MAX(id), 0) AS id FROM stop_visits")
 	if err != nil || r == nil {
@@ -160,6 +176,7 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 			return err
 		}
 		var (
+			tripLastID      float64
 			maxID           float64
 			cutoffHour      string
 			hourBoundaryEnd float64
@@ -167,6 +184,10 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 			dayBoundaryEnd  float64
 		)
 		if lastID > 0 {
+			tripLastID, err = r.railTripRollupLastID()
+			if err != nil {
+				return err
+			}
 			maxID, err = r.stopVisitsMaxID()
 			if err != nil {
 				return err
@@ -416,18 +437,59 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 					mergeStationRows(tailStations)
 				}
 
-				// 6. Distinct trips and MAX(last_ts) from stop_visits via idx_visits_agency_time.
-				meta, err := r.get(`SELECT COUNT(DISTINCT vehicle_id) AS trips, MAX(last_ts) AS last_ts
-				  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL,
-					op.ID, cutoff)
-				if err != nil {
-					return err
-				}
-				if meta != nil {
-					tripCount = jsNumber(meta.Get("trips"))
-					if !isNullish(meta.Get("last_ts")) {
-						lastTs = jsNumber(meta.Get("last_ts"))
-						hasLastTs = true
+				// 6. Distinct trips and MAX(last_ts) from rail_trip_last_seen (+ bounded tail),
+				// falling back to raw stop_visits until rail_trip_rollup_progress is backfilled.
+				if tripLastID > 0 {
+					meta, err := r.get(`SELECT COUNT(*) AS trips, MAX(last_ts) AS last_ts
+					  FROM rail_trip_last_seen WHERE agency_id = ? AND last_ts >= ?`,
+						op.ID, cutoff)
+					if err != nil {
+						return err
+					}
+					if meta != nil {
+						tripCount = jsNumber(meta.Get("trips"))
+						if !isNullish(meta.Get("last_ts")) {
+							lastTs = jsNumber(meta.Get("last_ts"))
+							hasLastTs = true
+						}
+					}
+					if maxID > tripLastID {
+						tailMeta, err := r.get(`SELECT
+						    COUNT(DISTINCT CASE WHEN NOT EXISTS (
+						      SELECT 1 FROM rail_trip_last_seen t
+						      WHERE t.agency_id = ? AND t.vehicle_id = stop_visits.vehicle_id AND t.last_ts >= ?
+						    ) THEN vehicle_id END) AS trips,
+						    MAX(last_ts) AS last_ts
+						  FROM stop_visits
+						  WHERE id > ? AND +agency_id = ? AND last_ts >= ? AND `+validDelaySQL,
+							op.ID, cutoff, tripLastID, op.ID, cutoff)
+						if err != nil {
+							return err
+						}
+						if tailMeta != nil {
+							tripCount += jsNumber(tailMeta.Get("trips"))
+							if !isNullish(tailMeta.Get("last_ts")) {
+								tLast := jsNumber(tailMeta.Get("last_ts"))
+								if !hasLastTs || tLast > lastTs {
+									lastTs = tLast
+									hasLastTs = true
+								}
+							}
+						}
+					}
+				} else {
+					meta, err := r.get(`SELECT COUNT(DISTINCT vehicle_id) AS trips, MAX(last_ts) AS last_ts
+					  FROM stop_visits WHERE agency_id = ? AND last_ts >= ? AND `+validDelaySQL,
+						op.ID, cutoff)
+					if err != nil {
+						return err
+					}
+					if meta != nil {
+						tripCount = jsNumber(meta.Get("trips"))
+						if !isNullish(meta.Get("last_ts")) {
+							lastTs = jsNumber(meta.Get("last_ts"))
+							hasLastTs = true
+						}
 					}
 				}
 			}
