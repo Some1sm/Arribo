@@ -27,15 +27,16 @@ func newSSETestServer() *Server {
 }
 
 type sseTestWriter struct {
-	mu           sync.Mutex
-	header       http.Header
-	status       int
-	buf          bytes.Buffer
-	flushes      int
-	writes       int
-	onFlush      func(flushNum int) error
-	onWrite      func(writeNum int, p []byte) error
-	writeDeadlin time.Time
+	mu                 sync.Mutex
+	header             http.Header
+	status             int
+	buf                bytes.Buffer
+	flushes            int
+	writes             int
+	onFlush            func(flushNum int) error
+	onWrite            func(writeNum int, p []byte) error
+	onSetWriteDeadline func(t time.Time) error
+	writeDeadlin       time.Time
 }
 
 func newSSETestWriter() *sseTestWriter {
@@ -84,7 +85,11 @@ func (w *sseTestWriter) FlushError() error {
 func (w *sseTestWriter) SetWriteDeadline(t time.Time) error {
 	w.mu.Lock()
 	w.writeDeadlin = t
+	onSet := w.onSetWriteDeadline
 	w.mu.Unlock()
+	if onSet != nil {
+		return onSet(t)
+	}
 	return nil
 }
 
@@ -497,4 +502,143 @@ func TestSSEHeartbeatPreservesQueuedFleetSnapshotsAndPriority(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SSE handler to exit")
 	}
+}
+
+func TestSSEShutdownAbortsBlockedWriter(t *testing.T) {
+	t.Run("expires write deadline and unblocks stalled Write on shutdown", func(t *testing.T) {
+		s := newSSETestServer()
+		const clientIP = "192.0.2.60"
+
+		writeBlocked := make(chan struct{})
+		deadlineExpired := make(chan time.Time, 1)
+		var expireOnce sync.Once
+
+		w := newSSETestWriter()
+		w.onSetWriteDeadline = func(d time.Time) error {
+			// Normal frame writes extend the deadline by sseWriteTimeout (30s).
+			// Shutdown expires it immediately (at or before now).
+			if !d.IsZero() && time.Until(d) <= time.Second {
+				expireOnce.Do(func() {
+					deadlineExpired <- d
+				})
+			}
+			return nil
+		}
+		w.onWrite = func(n int, _ []byte) error {
+			if n == 1 {
+				close(writeBlocked)
+				<-deadlineExpired
+				return context.DeadlineExceeded
+			}
+			return nil
+		}
+
+		done := make(chan struct{})
+		req := httptest.NewRequest(http.MethodGet, "/api/fleet/events", nil)
+		req.RemoteAddr = clientIP + ":6000"
+		go func() {
+			defer close(done)
+			s.ServeHTTP(w, req)
+		}()
+
+		select {
+		case <-writeBlocked:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for SSE Write to block")
+		}
+
+		shutdownAt := time.Now()
+		s.w.mu.Lock()
+		s.fleet.shutdown()
+		s.w.mu.Unlock()
+
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("timed out waiting for stalled SSE handler to exit on shutdown")
+		}
+
+		w.mu.Lock()
+		gotDeadline := w.writeDeadlin
+		w.mu.Unlock()
+		if gotDeadline.IsZero() || gotDeadline.After(shutdownAt.Add(time.Second)) {
+			t.Fatalf("expected expired write deadline near %v, got %v", shutdownAt, gotDeadline)
+		}
+
+		s.w.mu.Lock()
+		clients := len(s.fleet.clients)
+		perClient := s.fleet.perClient[clientIP]
+		s.w.mu.Unlock()
+		if clients != 0 || perClient != 0 {
+			t.Fatalf("expected 0 clients/perClient after shutdown, got clients=%d perClient=%d", clients, perClient)
+		}
+	})
+
+	t.Run("skips headers and deadline extension when shut down before serve starts", func(t *testing.T) {
+		s := newSSETestServer()
+		w := newSSETestWriter()
+		req := httptest.NewRequest(http.MethodGet, "/api/fleet/events", nil)
+		req.RemoteAddr = "192.0.2.61:6001"
+		q := &xreq{r: req, method: http.MethodGet, ip: "192.0.2.61"}
+		res := newXres(w, q)
+
+		s.w.mu.Lock()
+		if err := s.fleet.handleRequest(q, res); err != nil {
+			s.w.mu.Unlock()
+			t.Fatalf("handleRequest: %v", err)
+		}
+		// Shut down after handleRequest registered the client, before serve runs.
+		s.fleet.shutdown()
+		s.w.mu.Unlock()
+
+		s.fleet.serve(res)
+
+		w.mu.Lock()
+		status := w.status
+		flushes := w.flushes
+		writes := w.writes
+		w.mu.Unlock()
+		if status != 0 || flushes != 0 || writes != 0 {
+			t.Fatalf("expected serve to exit before writing headers/body, got status=%d flushes=%d writes=%d", status, flushes, writes)
+		}
+	})
+
+	t.Run("ignores ErrNotSupported from SetWriteDeadline on shutdown", func(t *testing.T) {
+		s := newSSETestServer()
+		w := newSSETestWriter()
+		w.onSetWriteDeadline = func(time.Time) error {
+			return http.ErrNotSupported
+		}
+		firstWriteDone := make(chan struct{})
+		w.onWrite = func(n int, _ []byte) error {
+			if n == 1 {
+				close(firstWriteDone)
+			}
+			return nil
+		}
+
+		done := make(chan struct{})
+		req := httptest.NewRequest(http.MethodGet, "/api/fleet/events", nil)
+		req.RemoteAddr = "192.0.2.62:6002"
+		go func() {
+			defer close(done)
+			s.ServeHTTP(w, req)
+		}()
+
+		select {
+		case <-firstWriteDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for initial SSE write")
+		}
+
+		s.w.mu.Lock()
+		s.fleet.shutdown()
+		s.w.mu.Unlock()
+
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("timed out waiting for SSE handler to exit when SetWriteDeadline returns ErrNotSupported")
+		}
+	})
 }

@@ -877,8 +877,33 @@ var ssePingFrame = []byte(": ping\n\n")
 type sseClient struct {
 	key         string
 	queue       *msgQueue[[]byte]
-	pingPending bool // guarded by queue.mu
+	rc          *http.ResponseController // guarded by queue.mu
+	pingPending bool                     // guarded by queue.mu
 	removed     bool
+}
+
+func (c *sseClient) extendWriteDeadline() *http.ResponseController {
+	q := c.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || c.rc == nil {
+		return nil
+	}
+	_ = c.rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+	return c.rc
+}
+
+func (c *sseClient) closeAndAbort() {
+	q := c.queue
+	q.mu.Lock()
+	q.closed = true
+	q.cond.Broadcast()
+	rc := c.rc
+	c.rc = nil
+	if rc != nil {
+		_ = rc.SetWriteDeadline(time.Now())
+	}
+	q.mu.Unlock()
 }
 
 func (c *sseClient) signalPing() {
@@ -970,7 +995,7 @@ func (b *fleetBroadcaster) removeClient(c *sseClient) {
 	} else {
 		delete(b.perClient, c.key)
 	}
-	c.queue.close()
+	c.closeAndAbort()
 }
 
 // stripFleetHistory returns a shallow copy of the SSE fleet snapshot with
@@ -1075,7 +1100,11 @@ func (b *fleetBroadcaster) handleRequest(q *xreq, res *xres) error {
 	res.h.Set("Cache-Control", "no-cache, no-store, no-transform")
 	res.h.Set("Connection", "keep-alive")
 	res.h.Set("X-Accel-Buffering", "no")
-	c := &sseClient{key: key, queue: newMsgQueue[[]byte]()}
+	var rc *http.ResponseController
+	if res.w != nil {
+		rc = http.NewResponseController(res.w)
+	}
+	c := &sseClient{key: key, queue: newMsgQueue[[]byte](), rc: rc}
 	b.clients = append(b.clients, c)
 	b.perClient[key]++
 	res.sse = c
@@ -1097,9 +1126,11 @@ func (b *fleetBroadcaster) serve(res *xres) {
 		close(done)
 	}()
 	w := res.w
-	rc := http.NewResponseController(w)
 	res.h.Del("Connection") // hop-by-hop: net/http manages keep-alive itself
-	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+	rc := c.extendWriteDeadline()
+	if rc == nil {
+		return
+	}
 	w.WriteHeader(200)
 	if err := rc.Flush(); err != nil {
 		return
@@ -1113,18 +1144,21 @@ func (b *fleetBroadcaster) serve(res *xres) {
 		}()
 		select {
 		case <-ctx.Done():
+			b.s.w.mu.Lock()
+			defer b.s.w.mu.Unlock()
+			b.removeClient(c)
 		case <-done:
+			return
 		}
-		b.s.w.mu.Lock()
-		defer b.s.w.mu.Unlock()
-		b.removeClient(c)
 	}()
 	for {
 		f, isPing, ok := c.nextFrame()
 		if !ok {
 			return
 		}
-		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+		if c.extendWriteDeadline() == nil {
+			return
+		}
 		if _, err := w.Write(f); err != nil {
 			return
 		}
