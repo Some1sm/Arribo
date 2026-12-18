@@ -240,16 +240,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			buses, stale = []any{}, 0
 			source = "timetable"
 		}
-	case movVallesAgencyID:
-		// Moventis Sarbus Vallès: estimated positions from live moventis.es
-		// hub/stop predictions (unofficial, never measured GPS).
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = movNapBusLineBuses(ctx, info.ID, op, code, direction, now)
-		cancel()
-		stale = 0
-		source = "moventis_valles_predictions"
-	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID:
-		// Moventis Sarfa / Costa / TCC / Sarbus: prefer AMB real GPS if present,
+	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID:
+		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: prefer AMB real GPS if present,
 		// else estimate positions from live moventis.es hub/stop predictions.
 		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
 			buses, stale = ambBuses, ambStale

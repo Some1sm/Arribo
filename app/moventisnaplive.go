@@ -720,12 +720,16 @@ func movNapPickHubStops(agencyID string, op *rtCatalogOp, maxHubs int) []movNapH
 	if op == nil || op.Profiles == nil || maxHubs <= 0 {
 		return nil
 	}
+	prec := cachedBusCatalogPrecedence()
 	_, byCode := movNapLineMaps(op)
 	stopLines := map[string]map[string]bool{}
 	stopNames := map[string]string{}
 	stopAnyMovID := map[string]int{}
 	uncovered := map[string]bool{}
 	for _, r := range op.Lines {
+		if prec.isSuppressed(agencyID, r.Code) {
+			continue
+		}
 		code := strings.ToUpper(strings.TrimSpace(r.Code))
 		movID, ok := byCode[code]
 		if !ok || movID <= 0 {
@@ -820,6 +824,7 @@ func startMovNapLivePoller() (stop func()) {
 		hubsByAgency := map[string][]movNapHubStop{}
 		var vallesLleidaHubs []movNapHubStop
 		var vallesLineCount, lleidaLineCount int
+		var lastPrec *busCatalogPrecedence
 		var flatHubs []movNapHubStop
 		idx := 0
 		errStreak := 0
@@ -827,6 +832,12 @@ func startMovNapLivePoller() (stop func()) {
 		for {
 			if recoverRun("MoventisNAP", func() {
 				rebuilt := false
+				if curPrec := cachedBusCatalogPrecedence(); curPrec != lastPrec {
+					lastPrec = curPrec
+					clear(hubsByAgency)
+					vallesLineCount, lleidaLineCount = -1, -1
+					rebuilt = true
+				}
 				if napOn {
 					for _, agID := range movNapLiveOrder {
 						if len(hubsByAgency[agID]) > 0 {
@@ -946,6 +957,8 @@ func startMovNapLivePoller() (stop func()) {
 						}
 
 						// Rebuild estimated fleet across active Moventis NAP + Vallès agencies.
+						prec := cachedBusCatalogPrecedence()
+						ambEntry := ambFreshCatalogEntry(now)
 						var fleetAgencies []string
 						if napOn {
 							fleetAgencies = append(fleetAgencies, movNapLiveOrder...)
@@ -971,6 +984,12 @@ func startMovNapLivePoller() (stop func()) {
 							_, byCode := movNapLineMaps(op)
 							var agVeh []*Obj
 							for _, r := range op.Lines {
+								if prec.isSuppressed(agID, r.Code) {
+									continue
+								}
+								if ambEntry.hasFreshRoute(agID, r.Code, now) {
+									continue
+								}
 								movID := byCode[strings.ToUpper(strings.TrimSpace(r.Code))]
 								prof := op.Profiles[r.Code]
 								if prof == nil || movID <= 0 || prof.IsOnDemandService {
@@ -1026,6 +1045,21 @@ func startMovNapLivePoller() (stop func()) {
 	}
 }
 
+func movNapVehicleSuppressed(o *Obj, prec *busCatalogPrecedence, ambEntry *ambCatalogCacheEntry, now time.Time) bool {
+	if o == nil {
+		return false
+	}
+	agID := o.Str("agencyId")
+	code := o.Str("lineCode")
+	if agID == "" || code == "" {
+		return false
+	}
+	if prec.isSuppressed(agID, code) {
+		return true
+	}
+	return ambEntry.hasFreshRoute(agID, code, now)
+}
+
 // movNapAllVehicles returns the latest estimated Moventis Sarfa/Costa/TCC
 // vehicles for /api/moventis?bbox=... on the homepage network map.
 func movNapAllVehicles(now time.Time, box *trainBox) []any {
@@ -1033,8 +1067,13 @@ func movNapAllVehicles(now time.Time, box *trainBox) []any {
 	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > 20*time.Minute {
 		return nil
 	}
+	prec := cachedBusCatalogPrecedence()
+	ambEntry := ambFreshCatalogEntry(now)
 	out := make([]any, 0, len(snap.vehicles))
 	for _, o := range snap.vehicles {
+		if movNapVehicleSuppressed(o, prec, ambEntry, now) {
+			continue
+		}
 		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
 			continue
 		}
@@ -1050,7 +1089,30 @@ func movNapVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > 20*time.Minute {
 		return feedVehicleCounts{}
 	}
-	return countSnapshotVehicles(snap.vehicles, box)
+	prec := cachedBusCatalogPrecedence()
+	ambEntry := ambFreshCatalogEntry(now)
+	var c feedVehicleCounts
+	for _, o := range snap.vehicles {
+		if movNapVehicleSuppressed(o, prec, ambEntry, now) {
+			continue
+		}
+		if o == nil {
+			if box == nil {
+				c.Total++
+			}
+			continue
+		}
+		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
+			continue
+		}
+		c.Total++
+		if truthy(o.Get("isRealTime")) && !truthy(o.Get("isEstimated")) {
+			c.LiveGps++
+		} else {
+			c.Estimated++
+		}
+	}
+	return c
 }
 
 // movNapBusLineBuses returns estimated bus positions for a single opened

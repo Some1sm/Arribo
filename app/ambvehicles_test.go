@@ -2273,7 +2273,7 @@ func TestAmbResolveCatalogMatchSpatialCapAndNoGeometry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			entry, route, matched := ambResolveCatalogMatch(ambVeh{
 				Line: tc.line, Lat: bcnLat, Lon: bcnLon, VehID: "V_" + tc.name, ObservedAt: now,
-			}, catalogs)
+			}, catalogs, nil)
 			if matched || entry != nil || route.Code != "" {
 				t.Fatalf("ambResolveCatalogMatch(%q) = (entry=%v, route=%q, matched=%v), want unmatched",
 					tc.line, entry, route.Code, matched)
