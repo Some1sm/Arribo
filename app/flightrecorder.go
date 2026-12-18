@@ -32,6 +32,7 @@ type statsEntry struct {
 type FlightRecorder struct {
 	w                      *World
 	vehicles               *JSMap // vehicleId -> *Obj
+	vehiclesScratch        *JSMap // reusable scratch map for syncFleetFromWorker
 	lineIndex              *JSMap // lineCode -> *JSMap (ordered set)
 	maxMemoryBreadcrumbs   int
 	snapshotIntervalMs     float64
@@ -342,6 +343,94 @@ func (f *FlightRecorder) getAllVehicles() []any {
 	return out
 }
 
+// snapshotVehicleForIPC copies a vehicle *Obj once into an immutable,
+// history-free snapshot with normalized lat/lon/latitude/longitude fields
+// suitable for sharing across the in-process worker bridge without passJSON.
+func snapshotVehicleForIPC(o *Obj) *Obj {
+	if o == nil {
+		return nil
+	}
+	capHint := len(o.kvs)
+	cp := &Obj{
+		kvs:  make([]objKV, 0, capHint),
+		nIdx: o.nIdx,
+	}
+	appendEntry := func(k string, val any) {
+		if k == "history" || isUndef(val) {
+			return
+		}
+		switch x := val.(type) {
+		case nil, bool, string:
+			// Immutable scalar; keep as-is.
+		case float64:
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				val = nil
+			} else {
+				val = boxNumber(x + 0)
+			}
+		case int:
+			val = boxNumber(float64(x))
+		case int64:
+			val = boxNumber(float64(x))
+		default:
+			val = jsonClone(val)
+		}
+		cp.kvs = append(cp.kvs, objKV{k, val})
+	}
+	if o.nIdx == 0 {
+		for i := range o.kvs {
+			appendEntry(o.kvs[i].k, o.kvs[i].v)
+		}
+	} else {
+		o.each(appendEntry)
+	}
+	cp.buildIndex()
+	if cp.IsUndef("lat") {
+		if rawLat := cp.Get("latitude"); !isNullish(rawLat) {
+			if n := jsNumber(rawLat); isFinite(n) {
+				cp.Set("lat", n)
+			}
+		}
+	}
+	if cp.IsUndef("lon") {
+		if rawLon := cp.Get("longitude"); !isNullish(rawLon) {
+			if n := jsNumber(rawLon); isFinite(n) {
+				cp.Set("lon", n)
+			}
+		}
+	}
+	if cp.IsUndef("latitude") {
+		if rawLat := cp.Get("lat"); !isNullish(rawLat) {
+			if n := jsNumber(rawLat); isFinite(n) {
+				cp.Set("latitude", n)
+			}
+		}
+	}
+	if cp.IsUndef("longitude") {
+		if rawLon := cp.Get("lon"); !isNullish(rawLon) {
+			if n := jsNumber(rawLon); isFinite(n) {
+				cp.Set("longitude", n)
+			}
+		}
+	}
+	cp.fleetSnapshot = true
+	return cp
+}
+
+// getAllVehicleSnapshots returns serviceable vehicles copied once without
+// their breadcrumb history array, ready for zero-clone in-process FLEET_UPDATE.
+func (f *FlightRecorder) getAllVehicleSnapshots() []any {
+	out := make([]any, 0, len(f.vehicles.keys))
+	for _, id := range f.vehicles.keys {
+		vv, _ := f.vehicles.vals[id]
+		v, _ := vv.(*Obj)
+		if f.isServiceable(v) {
+			out = append(out, snapshotVehicleForIPC(v))
+		}
+	}
+	return out
+}
+
 func (f *FlightRecorder) getVehicleTrail(vehicleID any) (any, error) {
 	if vv, ok := f.vehicles.Get(jsString(vehicleID)); ok {
 		if h, _ := vv.(*Obj).Get("history").([]any); len(h) > 0 {
@@ -409,13 +498,46 @@ func (f *FlightRecorder) exportVisitsCsv(hours, page any, raw bool) (any, error)
 	return f.callGateway("exportStopVisitsCsv", O("hours", hours, "page", page, "raw", raw))
 }
 
+func canAdoptFleetSnapshot(v, existing *Obj) bool {
+	if !v.fleetSnapshot {
+		return false
+	}
+	if existing == nil {
+		return true
+	}
+	if v.IsUndef("direction") && !existing.IsUndef("direction") {
+		return false
+	}
+	if !truthy(v.Get("extrapolatedMs")) && truthy(existing.Get("extrapolatedMs")) {
+		return false
+	}
+	if h, ok := existing.Get("history").([]any); ok && len(h) > 0 {
+		return false
+	}
+	for _, k := range []string{"fromStop", "toStop", "fromSeq", "toSeq", "totalProgress", "distanceToNextMeters"} {
+		if v.IsUndef(k) && !existing.IsUndef(k) {
+			return false
+		}
+	}
+	return true
+}
+
 func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {
 	list, ok := vehicles.([]any)
 	if !ok {
 		return
 	}
-	newMap := newJSMap()
-	newIndex := newJSMap()
+	nextVehicles := f.vehiclesScratch
+	if nextVehicles == nil {
+		nextVehicles = newJSMap()
+	} else {
+		nextVehicles.ClearReuse()
+	}
+	for _, lk := range f.lineIndex.keys {
+		if sv, ok := f.lineIndex.vals[lk]; ok {
+			sv.(*JSMap).ClearReuse()
+		}
+	}
 	now := float64(nowMs())
 	for _, x := range list {
 		v, _ := x.(*Obj)
@@ -428,106 +550,112 @@ func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {
 		if ev, ok := f.vehicles.Get(vID); ok {
 			existing = ev.(*Obj)
 		}
-		fromExisting := func(k string) any {
-			if !v.IsUndef(k) {
-				return v.Get(k)
+		var state *Obj
+		if canAdoptFleetSnapshot(v, existing) {
+			state = v
+		} else {
+			fromExisting := func(k string) any {
+				if !v.IsUndef(k) {
+					return v.Get(k)
+				}
+				if existing != nil {
+					return existing.Get(k)
+				}
+				return Undefined
 			}
-			if existing != nil {
-				return existing.Get(k)
+			var history any = []any{}
+			if h, ok := v.Get("history").([]any); ok && len(h) > 0 {
+				history = h
+			} else if existing != nil {
+				history = existing.Get("history")
 			}
-			return Undefined
-		}
-		var history any = []any{}
-		if h, ok := v.Get("history").([]any); ok && len(h) > 0 {
-			history = h
-		} else if existing != nil {
-			history = existing.Get("history")
-		}
-		var dir any = Undefined
-		if !v.IsUndef("direction") {
-			dir = jsString(v.Get("direction"))
-		} else if existing != nil {
-			dir = existing.Get("direction")
-		}
-		hasSpeed := any(isFinite(jsNumber(v.Get("speedKmh"))))
-		if !v.IsUndef("hasSpeed") {
-			hasSpeed = truthy(v.Get("hasSpeed"))
-		}
-		hasDelay := any(isFinite(jsNumber(v.Get("delayMins"))))
-		if !v.IsUndef("hasDelay") {
-			hasDelay = truthy(v.Get("hasDelay"))
-		}
-		var serviceable any = Undefined
-		if s := jsNumber(v.Get("serviceableMs")); s > 0 {
-			serviceable = s
-		}
-		lastSeen := or(v.Get("lastSeen"), now)
-		var observedAt any = lastSeen
-		if o := jsNumber(v.Get("observedAt")); isFinite(o) {
-			observedAt = o
-		}
-		var extrap any = v.Get("extrapolatedMs")
-		if !truthy(extrap) {
-			if existing != nil {
-				extrap = existing.Get("extrapolatedMs")
-			} else {
-				extrap = 0.0
+			var dir any = Undefined
+			if !v.IsUndef("direction") {
+				dir = jsString(v.Get("direction"))
+			} else if existing != nil {
+				dir = existing.Get("direction")
 			}
+			hasSpeed := any(isFinite(jsNumber(v.Get("speedKmh"))))
+			if !v.IsUndef("hasSpeed") {
+				hasSpeed = truthy(v.Get("hasSpeed"))
+			}
+			hasDelay := any(isFinite(jsNumber(v.Get("delayMins"))))
+			if !v.IsUndef("hasDelay") {
+				hasDelay = truthy(v.Get("hasDelay"))
+			}
+			var serviceable any = Undefined
+			if s := jsNumber(v.Get("serviceableMs")); s > 0 {
+				serviceable = s
+			}
+			lastSeen := or(v.Get("lastSeen"), now)
+			var observedAt any = lastSeen
+			if o := jsNumber(v.Get("observedAt")); isFinite(o) {
+				observedAt = o
+			}
+			var extrap any = v.Get("extrapolatedMs")
+			if !truthy(extrap) {
+				if existing != nil {
+					extrap = existing.Get("extrapolatedMs")
+				} else {
+					extrap = 0.0
+				}
+			}
+			offRouteM := any(nil)
+			if truthy(v.Get("offRoute")) {
+				offRouteM = v.Get("offRouteM")
+			}
+			rawLat := v.Get("lat")
+			rawLon := v.Get("lon")
+			lat := jsNumber(rawLat)
+			lon := jsNumber(rawLon)
+			state = O(
+				"vehicleId", vID,
+				"lineId", or(v.Get("lineId"), ""),
+				"lineCode", lineCode,
+				"direction", dir,
+				"agency", or(v.Get("agency"), "Transit"),
+				"plateNumber", or(v.Get("plateNumber"), ""),
+				"lat", lat,
+				"lon", lon,
+				"latitude", finiteCoordOrUndef(rawLat, lat),
+				"longitude", finiteCoordOrUndef(rawLon, lon),
+				"speedKmh", finiteNumOrNull(v.Get("speedKmh")),
+				"hasSpeed", hasSpeed,
+				"bearing", jsNumber(or(v.Get("bearing"), 0.0)),
+				"delayMins", finiteNumOrNull(v.Get("delayMins")),
+				"hasDelay", hasDelay,
+				"destination", or(v.Get("destination"), ""),
+				"isRealTime", v.Get("isRealTime") != false,
+				"isEstimated", truthy(v.Get("isEstimated")) || truthy(v.Get("isDeadReckoned")),
+				"serviceableMs", serviceable,
+				"status", or(v.Get("status"), "active"),
+				"lastSeen", lastSeen,
+				"observedAt", observedAt,
+				"lastPersistedAt", or(v.Get("lastPersistedAt"), 0.0),
+				"extrapolatedMs", extrap,
+				"history", history,
+				"isTerminalLayover", truthy(v.Get("isTerminalLayover")),
+				"offRoute", truthy(v.Get("offRoute")),
+				"offRouteM", offRouteM,
+				"fromStop", fromExisting("fromStop"),
+				"toStop", fromExisting("toStop"),
+				"fromSeq", fromExisting("fromSeq"),
+				"toSeq", fromExisting("toSeq"),
+				"totalProgress", fromExisting("totalProgress"),
+				"distanceToNextMeters", fromExisting("distanceToNextMeters"),
+			)
 		}
-		offRouteM := any(nil)
-		if truthy(v.Get("offRoute")) {
-			offRouteM = v.Get("offRouteM")
-		}
-		rawLat := v.Get("lat")
-		rawLon := v.Get("lon")
-		lat := jsNumber(rawLat)
-		lon := jsNumber(rawLon)
-		state := O(
-			"vehicleId", vID,
-			"lineId", or(v.Get("lineId"), ""),
-			"lineCode", lineCode,
-			"direction", dir,
-			"agency", or(v.Get("agency"), "Transit"),
-			"plateNumber", or(v.Get("plateNumber"), ""),
-			"lat", lat,
-			"lon", lon,
-			"latitude", finiteCoordOrUndef(rawLat, lat),
-			"longitude", finiteCoordOrUndef(rawLon, lon),
-			"speedKmh", finiteNumOrNull(v.Get("speedKmh")),
-			"hasSpeed", hasSpeed,
-			"bearing", jsNumber(or(v.Get("bearing"), 0.0)),
-			"delayMins", finiteNumOrNull(v.Get("delayMins")),
-			"hasDelay", hasDelay,
-			"destination", or(v.Get("destination"), ""),
-			"isRealTime", v.Get("isRealTime") != false,
-			"isEstimated", truthy(v.Get("isEstimated")) || truthy(v.Get("isDeadReckoned")),
-			"serviceableMs", serviceable,
-			"status", or(v.Get("status"), "active"),
-			"lastSeen", lastSeen,
-			"observedAt", observedAt,
-			"lastPersistedAt", or(v.Get("lastPersistedAt"), 0.0),
-			"extrapolatedMs", extrap,
-			"history", history,
-			"isTerminalLayover", truthy(v.Get("isTerminalLayover")),
-			"offRoute", truthy(v.Get("offRoute")),
-			"offRouteM", offRouteM,
-			"fromStop", fromExisting("fromStop"),
-			"toStop", fromExisting("toStop"),
-			"fromSeq", fromExisting("fromSeq"),
-			"toSeq", fromExisting("toSeq"),
-			"totalProgress", fromExisting("totalProgress"),
-			"distanceToNextMeters", fromExisting("distanceToNextMeters"),
-		)
-		newMap.Set(vID, state)
+		nextVehicles.Set(vID, state)
 		if lineCode != "" {
-			sv, ok := newIndex.Get(lineCode)
+			sv, ok := f.lineIndex.Get(lineCode)
 			if !ok {
 				sv = newJSMap()
-				newIndex.Set(lineCode, sv)
+				f.lineIndex.Set(lineCode, sv)
 			}
 			sv.(*JSMap).Set(vID, true)
 		}
 	}
-	f.vehicles = newMap
-	f.lineIndex = newIndex
+	f.vehicles.ClearReuse()
+	f.vehiclesScratch = f.vehicles
+	f.vehicles = nextVehicles
 }

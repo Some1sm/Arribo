@@ -74,6 +74,13 @@ func (m *JSMap) Clear() {
 	m.vals = map[string]any{}
 }
 
+// ClearReuse empties the map while retaining its backing slice and map storage.
+func (m *JSMap) ClearReuse() {
+	clear(m.keys)
+	m.keys = m.keys[:0]
+	clear(m.vals)
+}
+
 // deepClone is structuredClone for the JSON-like values that cross between the
 // worker and server worlds.
 func deepClone(v any) any {

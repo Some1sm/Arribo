@@ -316,12 +316,16 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 	}
 
 	isMultiDir := len(routes) > 1
-	for _, x := range live {
+	for i, x := range live {
 		v := asObj(x)
 		if d := v.Get("direction"); isNullish(d) || d == "" {
 			idx := 0
 			if isMultiDir {
 				idx = t.matchVehicleToRouteIndex(v, routes)
+			}
+			if v.fleetSnapshot {
+				v = v.Clone()
+				live[i] = v
 			}
 			v.Set("direction", numToString(float64(idx)))
 		}

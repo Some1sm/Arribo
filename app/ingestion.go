@@ -145,7 +145,7 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 	}
 	d.fleetEmitPending = false
 	d.lastFleetEmit = now
-	vehicles := d.w.fr.getAllVehicles()
+	vehicles := d.w.fr.getAllVehicleSnapshots()
 	d.emitIpc("FLEET_UPDATE", O(
 		"timestamp", now,
 		"vehicles", vehicles,
