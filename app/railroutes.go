@@ -197,7 +197,7 @@ func railRoutesCatalogKey(ops []operatorInfo) (string, []*rtCatalogOp) {
 
 func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded bool) []byte {
 	lines := []any{}
-	dedicatedBus := newDedicatedBusIndex()
+	dedup := getBusDedupSnapshotFor(ops, loaded)
 	for i, info := range ops {
 		op := loaded[i]
 		if op == nil {
@@ -211,14 +211,11 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
 			prof := op.Profiles[r.Code]
-			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && dedup.isSuppressed(info.ID, r.Code) {
 				continue
 			}
 			if prof == nil || len(prof.Directions) == 0 {
 				continue
-			}
-			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 			d := prof.Directions[0]
 			if len(d.Geometry) < 2 {

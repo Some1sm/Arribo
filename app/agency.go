@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -365,19 +367,37 @@ func gencatNormCodeCandidates(displayCode string) []string {
 }
 
 // gencatSubAgencyToDedicatedOperator maps Generalitat GTFS concessionaire names
-// to the dedicated live operator ID that covers their network when loaded.
-func gencatSubAgencyToDedicatedOperator(subAgency string) string {
+// to the dedicated operator IDs that cover their network when loaded.
+func gencatSubAgencyToDedicatedOperator(subAgency string) []string {
 	switch strings.ToLower(strings.TrimSpace(subAgency)) {
-	case "sarfa sl":
-		return movSarfaAgencyID
-	case "marfina bus, sa":
-		return movLleidaAgencyID
-	case "circuitos ruri slu":
-		return movCostaAgencyID
+	case "sarfa sl", "sarfa, sl", "sarfa, s.l.":
+		return []string{movSarfaAgencyID}
+	case "marfina bus, sa", "marfina bus sa", "marfina bus, s.a.":
+		return []string{movLleidaAgencyID, movSarbusAgencyID, movVallesAgencyID}
+	case "circuitos ruri slu", "empresa pujol i pujol, sl", "pujol i pujol, sl":
+		return []string{movCostaAgencyID}
 	case "barcelona bus, sl", "barcelona bus sl i sarfa", "eix-bus, sa", "empresa sagalés, sa", "empresa sagales, sa":
-		return sagalesAgencyID
+		return []string{sagalesAgencyID}
+	case "transports ciutat comtal, sa", "transports ciutat comtal sa", "transports ciutat comtal, s.a.", "tcc", "moventis tcc":
+		return []string{movTccAgencyID}
+	case "empresa casas, sa", "empresa casas sa", "empresa casas, s.a.", "casas, sa", "moventis":
+		return []string{movAgencyID}
+	case "amb", "amb mobilitat", "àrea metropolitana de barcelona", "area metropolitana de barcelona",
+		"tusgsal", "transports urbans i serveis generals, sal", "direxis tusgsal",
+		"mohn, sl", "mohn sl", "oliveras, sl", "oliveras sl", "rosanbus, sl", "rosanbus sl",
+		"baixbus", "baixas bus", "authosa", "autos hospi, sa":
+		return []string{ambAgencyID}
+	case "tmb", "transports metropolitans de barcelona", "transports de barcelona, sa", "transports de barcelona sa":
+		return []string{tmbAgencyID}
+	case "atm", "atm urban", "urbans de catalunya",
+		"fisa", "transports públics de figueres", "transports publics de figueres",
+		"teisa", "transports elèctrics interurbans, sa", "transports electrics interurbans, sa",
+		"empresa plana", "empresa plana, sl", "autocars plana",
+		"hife", "hife, sa", "hife s.a.",
+		"alsina graells", "alsa":
+		return []string{atmUrbanAgencyID}
 	default:
-		return ""
+		return nil
 	}
 }
 
@@ -396,11 +416,23 @@ func recordDedicatedBus(idx *dedicatedBusIndex, agencyID, code string, prof *rtL
 		// dedicated operator line has no geometry to prove geographic overlap.
 		return
 	}
-	if norm := ambNormLine(code); norm != "" {
-		entry := dedicatedBusCodeEntry{agencyID: agencyID, pts: pts}
+	entry := dedicatedBusCodeEntry{agencyID: agencyID, pts: pts}
+	addCode := func(norm string) {
+		if norm == "" {
+			return
+		}
 		idx.byCode[norm] = append(idx.byCode[norm], entry)
 		if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
 			idx.byCode[alias] = append(idx.byCode[alias], entry)
+		}
+	}
+	norm := ambNormLine(code)
+	addCode(norm)
+	if agencyID == atmUrbanAgencyID {
+		if unpref := atmUrbanUnprefixedCode(code); unpref != "" {
+			if unprefNorm := ambNormLine(unpref); unprefNorm != "" && unprefNorm != norm {
+				addCode(unprefNorm)
+			}
 		}
 	}
 	if agencyID != "" {
@@ -441,19 +473,62 @@ func hasCodeGeographicOverlap(prof *rtLineProfile, candSamples, candStops, dedPt
 	return false
 }
 
-func hasDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSamples, candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
+func findDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSamples, candStops [][2]float64, dedicated *dedicatedBusIndex) (string, bool) {
 	if norm == "" {
-		return false
+		return "", false
 	}
 	for _, entry := range dedicated.byCode[norm] {
 		if agencyID != "" && entry.agencyID == agencyID {
 			continue
 		}
 		if hasCodeGeographicOverlap(prof, candSamples, candStops, entry.pts) {
-			return true
+			return entry.agencyID, true
 		}
 	}
-	return false
+	return "", false
+}
+
+func hasDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSamples, candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
+	_, ok := findDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated)
+	return ok
+}
+
+// busCatalogDuplicateSuperseder reports whether a bus route duplicates an
+// already emitted higher-precedence bus route in dedicated and returns the
+// superseding operator ID.
+func busCatalogDuplicateSuperseder(agencyID, code, displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) (string, bool) {
+	if dedicated == nil || prof == nil {
+		return "", false
+	}
+	if agencyID == gencatBusAgencyID {
+		if winner, ok := gencatBusDuplicateSuperseder(displayCode, subAgency, prof, dedicated); ok {
+			return winner, true
+		}
+		if code != "" && code != displayCode {
+			if winner, ok := gencatBusDuplicateSuperseder(code, subAgency, prof, dedicated); ok {
+				return winner, true
+			}
+		}
+		return "", false
+	}
+	candSamples := profileSamplePoints(prof)
+	if len(candSamples) == 0 {
+		return "", false
+	}
+	candStops := profileStopPoints(prof)
+	if norm := ambNormLine(displayCode); norm != "" {
+		if winner, ok := findDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated); ok {
+			return winner, true
+		}
+	}
+	if code != "" && code != displayCode {
+		if norm := ambNormLine(code); norm != "" {
+			if winner, ok := findDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated); ok {
+				return winner, true
+			}
+		}
+	}
+	return "", false
 }
 
 // isBusCatalogDuplicate reports whether a bus route duplicates an already
@@ -470,27 +545,63 @@ func hasDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSam
 // suppressed while non-overlapping same-code routes in other towns remain
 // visible.
 func isBusCatalogDuplicate(agencyID, code, displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) bool {
+	_, dup := busCatalogDuplicateSuperseder(agencyID, code, displayCode, subAgency, prof, dedicated)
+	return dup
+}
+
+// gencatBusDuplicateSuperseder reports whether a gencat_bus route duplicates an
+// already registered dedicated bus line and returns the superseding operator ID.
+func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) (string, bool) {
 	if dedicated == nil || prof == nil {
-		return false
-	}
-	if agencyID == gencatBusAgencyID {
-		return isGencatBusDuplicate(displayCode, subAgency, prof, dedicated) ||
-			(code != "" && code != displayCode && isGencatBusDuplicate(code, subAgency, prof, dedicated))
+		return "", false
 	}
 	candSamples := profileSamplePoints(prof)
-	if len(candSamples) == 0 {
-		return false
-	}
 	candStops := profileStopPoints(prof)
-	if norm := ambNormLine(displayCode); hasDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated) {
-		return true
-	}
-	if code != "" && code != displayCode {
-		if norm := ambNormLine(code); hasDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated) {
-			return true
+	if len(candSamples) > 0 {
+		for _, norm := range gencatNormCodeCandidates(displayCode) {
+			if winner, ok := findDedicatedCodeOverlap(gencatBusAgencyID, norm, prof, candSamples, candStops, dedicated); ok {
+				return winner, true
+			}
+			if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
+				if winner, ok := findDedicatedCodeOverlap(gencatBusAgencyID, alias, prof, candSamples, candStops, dedicated); ok {
+					return winner, true
+				}
+			}
 		}
 	}
-	return false
+
+	targetAgencies := gencatSubAgencyToDedicatedOperator(subAgency)
+	if len(targetAgencies) == 0 {
+		return "", false
+	}
+	distinctStops := dedupGeoPoints(candStops, gencatStopDedupRadiusKm)
+	if len(distinctStops) < gencatMinStopOverlapCount {
+		return "", false
+	}
+	for _, targetAgency := range targetAgencies {
+		agencyLines := dedicated.byAgency[targetAgency]
+		if len(agencyLines) == 0 {
+			continue
+		}
+		for _, dl := range agencyLines {
+			matched := 0
+			for _, cp := range distinctStops {
+				if !dl.bounds.contains(cp[0], cp[1]) {
+					continue
+				}
+				for _, dp := range dl.stops {
+					if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= gencatStopMatchRadiusKm {
+						matched++
+						break
+					}
+				}
+			}
+			if matched >= gencatMinStopOverlapCount && float64(matched)/float64(len(distinctStops)) >= gencatMinStopOverlapRatio {
+				return targetAgency, true
+			}
+		}
+	}
+	return "", false
 }
 
 // isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
@@ -502,69 +613,131 @@ func isBusCatalogDuplicate(agencyID, code, displayCode, subAgency string, prof *
 // generic codes (e.g. Vila-seca L11/L33 vs Reus, El Vendrell L1/L2 vs Calafell)
 // are never shadowed.
 //
-// Second, when the route's GTFS sub-agency maps to a loaded dedicated operator,
-// it checks stop-level overlap against each single dedicated line of that
-// operator, requiring both at least 2 distinct matched stops within 0.5 km and
+// Second, when the route's GTFS sub-agency maps to loaded dedicated operators,
+// it checks stop-level overlap against each single dedicated line of those
+// operators, requiring both at least 2 distinct matched stops within 0.5 km and
 // at least 50% coverage of the candidate's distinct stops.
 func isGencatBusDuplicate(displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) bool {
-	if dedicated == nil || prof == nil {
-		return false
-	}
-	candSamples := profileSamplePoints(prof)
-	candStops := profileStopPoints(prof)
-	if len(candSamples) > 0 {
-		for _, norm := range gencatNormCodeCandidates(displayCode) {
-			if hasDedicatedCodeOverlap(gencatBusAgencyID, norm, prof, candSamples, candStops, dedicated) {
-				return true
-			}
-			if alias, ok := gencatBusScheduleAliases[norm]; ok && alias != "" && alias != norm {
-				if hasDedicatedCodeOverlap(gencatBusAgencyID, alias, prof, candSamples, candStops, dedicated) {
-					return true
-				}
-			}
-		}
-	}
+	_, dup := gencatBusDuplicateSuperseder(displayCode, subAgency, prof, dedicated)
+	return dup
+}
 
-	targetAgency := gencatSubAgencyToDedicatedOperator(subAgency)
-	if targetAgency == "" {
-		return false
+type busDedupRouteKey struct {
+	agencyID  string
+	routeCode string
+}
+
+type busDedupSnapshot struct {
+	key        string
+	suppressed map[busDedupRouteKey]string  // (agencyID, routeCode) -> superseding operator ID
+	byAgency   map[string]map[string]string // agencyID -> routeCode -> superseding operator ID
+}
+
+func (s *busDedupSnapshot) superseder(agencyID, routeCode string) (string, bool) {
+	if s == nil || len(s.suppressed) == 0 {
+		return "", false
 	}
-	agencyLines := dedicated.byAgency[targetAgency]
-	if len(agencyLines) == 0 {
-		return false
+	winner, ok := s.suppressed[busDedupRouteKey{agencyID: agencyID, routeCode: routeCode}]
+	return winner, ok
+}
+
+func (s *busDedupSnapshot) isSuppressed(agencyID, routeCode string) bool {
+	_, ok := s.superseder(agencyID, routeCode)
+	return ok
+}
+
+var (
+	busDedupMu    sync.RWMutex
+	busDedupCache *busDedupSnapshot
+)
+
+func busDedupCatalogKey(ops []operatorInfo, loaded []*rtCatalogOp) string {
+	var b strings.Builder
+	for i, info := range ops {
+		if i >= len(loaded) || loaded[i] == nil {
+			continue
+		}
+		op := loaded[i]
+		fmt.Fprintf(&b, "%s:%p:%d|", info.ID, op, len(op.Lines))
 	}
-	distinctStops := dedupGeoPoints(candStops, gencatStopDedupRadiusKm)
-	if len(distinctStops) < gencatMinStopOverlapCount {
-		return false
+	return b.String()
+}
+
+func buildBusDedupSnapshot(key string, ops []operatorInfo, loaded []*rtCatalogOp) *busDedupSnapshot {
+	snap := &busDedupSnapshot{
+		key:        key,
+		suppressed: map[busDedupRouteKey]string{},
+		byAgency:   map[string]map[string]string{},
 	}
-	for _, dl := range agencyLines {
-		matched := 0
-		for _, cp := range distinctStops {
-			if !dl.bounds.contains(cp[0], cp[1]) {
+	dedicatedBus := newDedicatedBusIndex()
+	for i, info := range ops {
+		if i >= len(loaded) || loaded[i] == nil {
+			continue
+		}
+		op := loaded[i]
+		for _, r := range op.Lines {
+			prof := op.Profiles[r.Code]
+			if info.ID == movSarbusAgencyID && op.Profiles != nil && profileTotalStops(prof) == 0 {
 				continue
 			}
-			for _, dp := range dl.stops {
-				if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= gencatStopMatchRadiusKm {
-					matched++
-					break
+			disp := r.displayCode()
+			mode := routeModeFor(info, disp)
+			if mode != "bus" {
+				continue
+			}
+			if winner, dup := busCatalogDuplicateSuperseder(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus); dup {
+				snap.suppressed[busDedupRouteKey{agencyID: info.ID, routeCode: r.Code}] = winner
+				byRoute := snap.byAgency[info.ID]
+				if byRoute == nil {
+					byRoute = map[string]string{}
+					snap.byAgency[info.ID] = byRoute
 				}
+				byRoute[r.Code] = winner
+				continue
+			}
+			if info.ID != gencatBusAgencyID {
+				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 		}
-		if matched >= gencatMinStopOverlapCount && float64(matched)/float64(len(distinctStops)) >= gencatMinStopOverlapRatio {
-			return true
-		}
 	}
-	return false
+	return snap
+}
+
+func getBusDedupSnapshotWithKey(key string, ops []operatorInfo, loaded []*rtCatalogOp) *busDedupSnapshot {
+	busDedupMu.RLock()
+	if busDedupCache != nil && busDedupCache.key == key {
+		snap := busDedupCache
+		busDedupMu.RUnlock()
+		return snap
+	}
+	busDedupMu.RUnlock()
+
+	snap := buildBusDedupSnapshot(key, ops, loaded)
+	busDedupMu.Lock()
+	busDedupCache = snap
+	busDedupMu.Unlock()
+	return snap
+}
+
+func getBusDedupSnapshotFor(ops []operatorInfo, loaded []*rtCatalogOp) *busDedupSnapshot {
+	return getBusDedupSnapshotWithKey(busDedupCatalogKey(ops, loaded), ops, loaded)
+}
+
+func getBusDedupSnapshot() *busDedupSnapshot {
+	ops := lineOperators()
+	key, loaded := railRoutesCatalogKey(ops)
+	return getBusDedupSnapshotWithKey(key, ops, loaded)
 }
 
 func railCatalog() (lines []any, ops []any) {
-	dedicatedBus := newDedicatedBusIndex()
-	for _, info := range lineOperators() {
-		v, ok := rtCatalog.Load(info.ID)
-		if !ok {
+	allOps := lineOperators()
+	key, loaded := railRoutesCatalogKey(allOps)
+	dedup := getBusDedupSnapshotWithKey(key, allOps, loaded)
+	for i, info := range allOps {
+		op := loaded[i]
+		if op == nil {
 			continue
 		}
-		op := v.(*rtCatalogOp)
 		emitted := 0
 		for _, r := range op.Lines {
 			prof, hasProfile := op.Profiles[r.Code]
@@ -573,11 +746,8 @@ func railCatalog() (lines []any, ops []any) {
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
+			if mode == "bus" && dedup.isSuppressed(info.ID, r.Code) {
 				continue
-			}
-			if mode == "bus" && info.ID != gencatBusAgencyID {
-				recordDedicatedBus(dedicatedBus, info.ID, disp, prof)
 			}
 			var color, ink any = nil, nil
 			if r.Color != "" {

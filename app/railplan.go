@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"log"
 	"math"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -659,12 +660,54 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 
 const railPlanCalDateFallbackCandidates = 3
 
+// plannerSuppressedLinesForAgency returns the set of route codes for agency
+// that are suppressed in the shared bus deduplication snapshot AND whose
+// superseding higher-precedence operator also participates in railPlanOperators
+// with a loaded local SQLite timetable. Returns nil when nothing is suppressed.
+func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
+	dedup := getBusDedupSnapshot()
+	if dedup == nil {
+		return nil
+	}
+	agSuppressed := dedup.byAgency[agency]
+	if len(agSuppressed) == 0 {
+		return nil
+	}
+	planOps := railPlanOperators()
+	planOpSet := make(map[string]bool, len(planOps))
+	for _, op := range planOps {
+		planOpSet[op.ID] = true
+	}
+	winnerHasTT := make(map[string]bool, 4)
+	var suppressed map[string]struct{}
+	for routeCode, winner := range agSuppressed {
+		hasTT, checked := winnerHasTT[winner]
+		if !checked {
+			if planOpSet[winner] {
+				if fi, err := os.Stat(gtfsTimetablePath(winner)); err == nil && !fi.IsDir() {
+					hasTT = true
+				}
+			}
+			winnerHasTT[winner] = hasTT
+		}
+		if !hasTT {
+			continue
+		}
+		if suppressed == nil {
+			suppressed = make(map[string]struct{}, len(agSuppressed))
+		}
+		suppressed[routeCode] = struct{}{}
+	}
+	return suppressed
+}
+
 // railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
 // stop IDs so callers that already expanded platforms do not query stops twice.
 func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	suppressedLines := plannerSuppressedLinesForAgency(agency)
 	var movSnap *movSnapshot
 	if agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis") {
 		if p := movLive.Load(); p != nil {
@@ -732,6 +775,11 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			}
 			if !bsec.Valid || !asec.Valid {
 				continue
+			}
+			if suppressedLines != nil {
+				if _, suppressed := suppressedLines[l.Line]; suppressed {
+					continue
+				}
 			}
 			if movSnap != nil {
 				key := movLegKey{line: l.Line, boardStop: l.BoardStop, alightStop: l.AlightStop}
@@ -970,8 +1018,8 @@ func railPlanOperators() []operatorInfo {
 	all := lineOperators()
 	out := make([]operatorInfo, 0, len(all))
 	for _, info := range all {
-		if info.ID == movAgencyID || info.ID == sagalesAgencyID {
-			continue // no local GTFS SQLite timetable for these two
+		if info.ID == movAgencyID || info.ID == sagalesAgencyID || info.ID == movVallesAgencyID {
+			continue // no local GTFS SQLite timetable for these web-polled operators
 		}
 		out = append(out, info)
 	}

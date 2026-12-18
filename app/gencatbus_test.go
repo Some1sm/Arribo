@@ -365,3 +365,181 @@ func TestGencatBusDedupConsistentAcrossCatalogRoutesAndSearch(t *testing.T) {
 		t.Errorf("expected L0885 still hidden while sagales remains loaded")
 	}
 }
+
+func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T) {
+	prof := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops, Geometry: pts}}}
+	}
+
+	// 1. Marfina Bus, SA maps to moventis_lleida, moventis_sarbus, and moventis_valles.
+	marfinaOps := gencatSubAgencyToDedicatedOperator("Marfina Bus, SA")
+	for _, want := range []string{movLleidaAgencyID, movSarbusAgencyID, movVallesAgencyID} {
+		if !containsString(marfinaOps, want) {
+			t.Fatalf("gencatSubAgencyToDedicatedOperator(%q) = %v, missing %q", "Marfina Bus, SA", marfinaOps, want)
+		}
+	}
+
+	// Verify Marfina Bus, SA stop-overlap deduplication against each of its three operators.
+	t.Run("marfina bus suppresses against sarbus, valles, and lleida", func(t *testing.T) {
+		lleidaPts := [][2]float64{{41.6176, 0.6200}, {41.5640, 0.5250}, {41.5350, 0.5140}}
+		sarbusPts := [][2]float64{{41.5463, 2.1086}, {41.5194, 2.1267}, {41.4926, 2.1408}}
+		vallesPts := [][2]float64{{41.4730, 2.0860}, {41.4820, 2.0940}, {41.4910, 2.1030}}
+
+		idx := newDedicatedBusIndex()
+		recordDedicatedBus(idx, movLleidaAgencyID, "120", prof("120", lleidaPts...))
+		recordDedicatedBus(idx, movSarbusAgencyID, "B1", prof("B1", sarbusPts...))
+		recordDedicatedBus(idx, movVallesAgencyID, "CV1", prof("CV1", vallesPts...))
+
+		if w, dup := gencatBusDuplicateSuperseder("L0755", "Marfina Bus, SA", prof("L0755", lleidaPts...), idx); !dup || w != movLleidaAgencyID {
+			t.Errorf("expected Marfina Lleida overlap superseded by %s, got (%q, %v)", movLleidaAgencyID, w, dup)
+		}
+		if w, dup := gencatBusDuplicateSuperseder("L0618", "Marfina Bus, SA", prof("L0618", sarbusPts...), idx); !dup || w != movSarbusAgencyID {
+			t.Errorf("expected Marfina Sarbus overlap superseded by %s, got (%q, %v)", movSarbusAgencyID, w, dup)
+		}
+		if w, dup := gencatBusDuplicateSuperseder("L0999", "Marfina Bus, SA", prof("L0999", vallesPts...), idx); !dup || w != movVallesAgencyID {
+			t.Errorf("expected Marfina Valles overlap superseded by %s, got (%q, %v)", movVallesAgencyID, w, dup)
+		}
+	})
+
+	// 2. Sub-agency stop-overlap for moventis_tcc, moventis, amb, tmb, and atm_urban.
+	t.Run("sub-agency stop overlap for tcc, moventis, amb, tmb, atm_urban", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			agencyID  string
+			dedCode   string
+			subAgency string
+			gcCode    string
+			pts       [][2]float64
+		}{
+			{
+				name:      "moventis_tcc",
+				agencyID:  movTccAgencyID,
+				dedCode:   "SL1",
+				subAgency: "Transports Ciutat Comtal, SA",
+				gcCode:    "L0510",
+				pts:       [][2]float64{{41.2370, 1.8110}, {41.2420, 1.8250}, {41.2500, 1.8400}},
+			},
+			{
+				name:      "moventis",
+				agencyID:  movAgencyID,
+				dedCode:   "C-10",
+				subAgency: "Empresa Casas, SA",
+				gcCode:    "L0010",
+				pts:       [][2]float64{{41.5385, 2.4450}, {41.4830, 2.3190}, {41.3910, 2.1810}},
+			},
+			{
+				name:      "amb",
+				agencyID:  ambAgencyID,
+				dedCode:   "M19",
+				subAgency: "TUSGSAL",
+				gcCode:    "L0419",
+				pts:       [][2]float64{{41.4500, 2.2470}, {41.4420, 2.2300}, {41.4340, 2.2150}},
+			},
+			{
+				name:      "tmb",
+				agencyID:  tmbAgencyID,
+				dedCode:   "H10",
+				subAgency: "Transports de Barcelona, SA",
+				gcCode:    "L0810",
+				pts:       [][2]float64{{41.3870, 2.1700}, {41.3950, 2.1620}, {41.4040, 2.1540}},
+			},
+			{
+				name:      "atm_urban",
+				agencyID:  atmUrbanAgencyID,
+				dedCode:   "OLO-A",
+				subAgency: "TEISA",
+				gcCode:    "L0530",
+				pts:       [][2]float64{{42.1820, 2.4890}, {42.1860, 2.4950}, {42.1900, 2.5010}},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				idx := newDedicatedBusIndex()
+				recordDedicatedBus(idx, tc.agencyID, tc.dedCode, prof(tc.dedCode, tc.pts...))
+				w, dup := gencatBusDuplicateSuperseder(tc.gcCode, tc.subAgency, prof(tc.gcCode, tc.pts...), idx)
+				if !dup || w != tc.agencyID {
+					t.Errorf("gencatBusDuplicateSuperseder(%q, %q) = (%q, %v), want (%q, true)",
+						tc.gcCode, tc.subAgency, w, dup, tc.agencyID)
+				}
+			})
+		}
+	})
+
+	// 3. atm_urban unprefixed code deduplication with geographic proximity guard.
+	t.Run("atm_urban unprefixed municipal codes match same town only", func(t *testing.T) {
+		idx := newDedicatedBusIndex()
+		figL1Pts := [][2]float64{{42.2660, 2.9610}, {42.2710, 2.9680}}
+		calL1Pts := [][2]float64{{41.1910, 1.5690}, {41.1980, 1.5760}}
+		vendrellL1Pts := [][2]float64{{41.2200, 1.5350}, {41.2160, 1.5400}}
+
+		recordDedicatedBus(idx, atmUrbanAgencyID, "FIG-L1", prof("FIG-L1", figL1Pts...))
+		recordDedicatedBus(idx, atmUrbanAgencyID, "CAL-L1", prof("CAL-L1", calL1Pts...))
+
+		if w, dup := gencatBusDuplicateSuperseder("L1", "", prof("L0901", figL1Pts...), idx); !dup || w != atmUrbanAgencyID {
+			t.Errorf("expected Figueres gencat_bus L1 deduplicated against FIG-L1, got (%q, %v)", w, dup)
+		}
+		if w, dup := gencatBusDuplicateSuperseder("L1", "", prof("L0902", calL1Pts...), idx); !dup || w != atmUrbanAgencyID {
+			t.Errorf("expected Calafell gencat_bus L1 deduplicated against CAL-L1, got (%q, %v)", w, dup)
+		}
+		if isGencatBusDuplicate("L1", "", prof("L0801", vendrellL1Pts...), idx) {
+			t.Error("expected El Vendrell gencat_bus L1 NOT to be shadowed by Calafell CAL-L1")
+		}
+	})
+
+	// 4. buildGencatScheduleIndex indexes Marfina Bus, SA under all three operators.
+	t.Run("buildGencatScheduleIndex indexes multi-operator sub-agency", func(t *testing.T) {
+		gcOp := &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "L0618", DisplayCode: "B1", SubAgency: "Marfina Bus, SA"}},
+			Profiles: map[string]*rtLineProfile{"L0618": prof("L0618", [2]float64{41.5463, 2.1086}, [2]float64{41.5194, 2.1267})},
+		}
+		schedIdx := buildGencatScheduleIndex(gcOp)
+		for _, opID := range []string{movLleidaAgencyID, movSarbusAgencyID, movVallesAgencyID} {
+			if len(schedIdx.byAgency[opID]) != 1 || schedIdx.byAgency[opID][0].route.Code != "L0618" {
+				t.Errorf("expected buildGencatScheduleIndex.byAgency[%q] to contain L0618, got %v", opID, schedIdx.byAgency[opID])
+			}
+		}
+	})
+
+	// 5. Shared busDedupSnapshot caches by catalog fingerprint and records superseding operator.
+	t.Run("shared busDedupSnapshot caches and invalidates on catalog change", func(t *testing.T) {
+		pts := [][2]float64{{41.5463, 2.1086}, {41.5194, 2.1267}}
+		ambOp := &rtCatalogOp{
+			AgencyID: ambAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "B1", Name: "AMB B1"}},
+			Profiles: map[string]*rtLineProfile{"B1": prof("B1", pts...)},
+		}
+		sarbusOp := &rtCatalogOp{
+			AgencyID: movSarbusAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "B1", Name: "Sarbus B1"}},
+			Profiles: map[string]*rtLineProfile{"B1": prof("B1", pts...)},
+		}
+		ops := []operatorInfo{ambOperator, movSarbusOperator}
+		loaded := []*rtCatalogOp{ambOp, sarbusOp}
+
+		snap1 := getBusDedupSnapshotFor(ops, loaded)
+		snap2 := getBusDedupSnapshotFor(ops, loaded)
+		if snap1 != snap2 {
+			t.Fatal("expected identical catalog state to reuse cached busDedupSnapshot pointer")
+		}
+		if w, ok := snap1.superseder(movSarbusAgencyID, "B1"); !ok || w != ambAgencyID {
+			t.Fatalf("expected moventis_sarbus:B1 superseded by %s, got (%q, %v)", ambAgencyID, w, ok)
+		}
+
+		// Removing AMB invalidates the cached snapshot and restores moventis_sarbus:B1.
+		snap3 := getBusDedupSnapshotFor([]operatorInfo{movSarbusOperator}, []*rtCatalogOp{sarbusOp})
+		if snap3 == snap1 {
+			t.Fatal("expected changed catalog state to rebuild busDedupSnapshot")
+		}
+		if snap3.isSuppressed(movSarbusAgencyID, "B1") {
+			t.Fatal("expected moventis_sarbus:B1 restored when AMB is unloaded")
+		}
+	})
+}

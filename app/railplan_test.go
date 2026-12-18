@@ -2877,3 +2877,194 @@ func TestRailLegGeometryAndStopsFallbacks(t *testing.T) {
 		t.Fatalf("reversed stops = (inter=%d, poly=%d, est=%v), want (0, 2, true)", len(inter), len(poly), est)
 	}
 }
+
+func TestRailLegsQueryBusDedupSuppressionAndWebPolledFallback(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	t.Setenv("ARRIBO_GTFS_DIR", "")
+
+	makeProf := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{DirectionID: 0, Stops: stops, Geometry: pts}}}
+	}
+
+	buildBusTT := func(agencyID, routeCode string, stopA, stopB [2]float64) *rtTimetable {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,BusOp,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": fmt.Sprintf("route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,%s,Line %s,3\n", routeCode, routeCode),
+			"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nST_A,Stop A,%.4f,%.4f,0,\nST_B,Stop B,%.4f,%.4f,0,\n",
+				stopA[0], stopA[1], stopB[0], stopB[1]),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":    "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nR1,ALL,T1,Stop B,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T1,08:10:00,08:10:00,ST_A,1\nT1,08:30:00,08:30:00,ST_B,2\n",
+		}
+		dbPath := gtfsTimetablePath(agencyID)
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dbPath, err)
+		}
+		zipPath := filepath.Join(t.TempDir(), agencyID+".zip")
+		writeTestZip(t, zipPath, feed)
+		if code := runGtfsImport([]string{agencyID, zipPath, dbPath}); code != 0 {
+			t.Fatalf("runGtfsImport(%s) = %d", agencyID, code)
+		}
+		tt, err := openRtTimetable(dbPath)
+		if err != nil {
+			t.Fatalf("openRtTimetable(%s): %v", agencyID, err)
+		}
+		t.Cleanup(func() { _ = tt.db.Close() })
+		return tt
+	}
+
+	depart := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+
+	// 1. Overlapping amb and moventis_sarbus timetables: amb wins, moventis_sarbus legs are suppressed.
+	t.Run("amb suppresses moventis_sarbus in planner", func(t *testing.T) {
+		pA, pB := [2]float64{41.5463, 2.1086}, [2]float64{41.5194, 2.1267}
+		ambTT := buildBusTT(ambAgencyID, "B1", pA, pB)
+		sarbusTT := buildBusTT(movSarbusAgencyID, "B1", pA, pB)
+
+		setTestRTCatalogOp(t, ambAgencyID, &rtCatalogOp{
+			AgencyID: ambAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "B1", Name: "AMB B1"}},
+			Profiles: map[string]*rtLineProfile{"B1": makeProf("B1", pA, pB)},
+		})
+		setTestRTCatalogOp(t, movSarbusAgencyID, &rtCatalogOp{
+			AgencyID: movSarbusAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "B1", Name: "Sarbus B1"}},
+			Profiles: map[string]*rtLineProfile{"B1": makeProf("B1", pA, pB)},
+		})
+
+		ambLegs, err := ambTT.railLegsQueryWithPlatforms(ctx, ambAgencyID, []string{"ST_A"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("amb railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(ambLegs) != 1 {
+			t.Fatalf("expected 1 amb leg, got %d", len(ambLegs))
+		}
+		sarbusLegs, err := sarbusTT.railLegsQueryWithPlatforms(ctx, movSarbusAgencyID, []string{"ST_A"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("moventis_sarbus railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(sarbusLegs) != 0 {
+			t.Fatalf("expected 0 suppressed moventis_sarbus legs when amb has loaded SQLite timetable, got %d", len(sarbusLegs))
+		}
+	})
+
+	// 2. Overlapping gencat_bus and moventis_sarfa timetables: moventis_sarfa wins, gencat_bus legs are suppressed.
+	t.Run("moventis_sarfa suppresses gencat_bus in planner", func(t *testing.T) {
+		pA, pB := [2]float64{41.3940, 2.1830}, [2]float64{41.8490, 3.1280}
+		sarfaTT := buildBusTT(movSarfaAgencyID, "1", pA, pB)
+		gcTT := buildBusTT(gencatBusAgencyID, "L0134", pA, pB)
+
+		setTestRTCatalogOp(t, movSarfaAgencyID, &rtCatalogOp{
+			AgencyID: movSarfaAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "1", Name: "Barcelona - Costa Brava"}},
+			Profiles: map[string]*rtLineProfile{"1": makeProf("1", pA, pB)},
+		})
+		setTestRTCatalogOp(t, gencatBusAgencyID, &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "L0134", DisplayCode: "L0134", Name: "Barcelona - Costa Brava", SubAgency: "SARFA SL"}},
+			Profiles: map[string]*rtLineProfile{"L0134": makeProf("L0134", pA, pB)},
+		})
+
+		sarfaLegs, err := sarfaTT.railLegsQueryWithPlatforms(ctx, movSarfaAgencyID, []string{"ST_A"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("moventis_sarfa railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(sarfaLegs) != 1 {
+			t.Fatalf("expected 1 moventis_sarfa leg, got %d", len(sarfaLegs))
+		}
+		gcLegs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"ST_A"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("gencat_bus railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(gcLegs) != 0 {
+			t.Fatalf("expected 0 suppressed gencat_bus legs when moventis_sarfa has loaded SQLite timetable, got %d", len(gcLegs))
+		}
+	})
+
+	// 3. Web-polled operators (sagales, moventis, moventis_valles) without local SQLite timetables
+	// must NEVER suppress gencat_bus legs in the planner.
+	t.Run("web-polled winners preserve gencat_bus planner coverage", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			winnerID  string
+			winnerCod string
+			gcCode    string
+			gcDisp    string
+			subAgency string
+			pA, pB    [2]float64
+		}{
+			{
+				name:      "sagales",
+				winnerID:  sagalesAgencyID,
+				winnerCod: "e4",
+				gcCode:    "L0885",
+				gcDisp:    "E4",
+				subAgency: "Barcelona Bus, SL",
+				pA:        [2]float64{41.9790, 2.8170},
+				pB:        [2]float64{41.7000, 2.8460},
+			},
+			{
+				name:      "moventis",
+				winnerID:  movAgencyID,
+				winnerCod: "C-10",
+				gcCode:    "0010",
+				gcDisp:    "C10",
+				subAgency: "Empresa Casas, SA",
+				pA:        [2]float64{41.5385, 2.4450},
+				pB:        [2]float64{41.3910, 2.1810},
+			},
+			{
+				name:      "moventis_valles",
+				winnerID:  movVallesAgencyID,
+				winnerCod: "CV1",
+				gcCode:    "L0999",
+				gcDisp:    "L0999",
+				subAgency: "Marfina Bus, SA",
+				pA:        [2]float64{41.4730, 2.0860},
+				pB:        [2]float64{41.4910, 2.1030},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				gcTT := buildBusTT(gencatBusAgencyID, tc.gcCode, tc.pA, tc.pB)
+				setTestRTCatalogOp(t, tc.winnerID, &rtCatalogOp{
+					AgencyID: tc.winnerID,
+					Mode:     "bus",
+					Lines:    []rtRoute{{Code: tc.winnerCod, Name: "Live " + tc.winnerCod}},
+					Profiles: map[string]*rtLineProfile{tc.winnerCod: makeProf(tc.winnerCod, tc.pA, tc.pB)},
+				})
+				setTestRTCatalogOp(t, gencatBusAgencyID, &rtCatalogOp{
+					AgencyID: gencatBusAgencyID,
+					Mode:     "bus",
+					Lines:    []rtRoute{{Code: tc.gcCode, DisplayCode: tc.gcDisp, Name: "Gencat " + tc.gcDisp, SubAgency: tc.subAgency}},
+					Profiles: map[string]*rtLineProfile{tc.gcCode: makeProf(tc.gcCode, tc.pA, tc.pB)},
+				})
+
+				// Confirm catalog suppresses gencat_bus in favor of the web-polled operator...
+				dedup := getBusDedupSnapshot()
+				if w, ok := dedup.superseder(gencatBusAgencyID, tc.gcCode); !ok || w != tc.winnerID {
+					t.Fatalf("expected catalog to suppress gencat_bus:%s in favor of %s, got (%q, %v)", tc.gcCode, tc.winnerID, w, ok)
+				}
+				// ...while the planner still returns the gencat_bus leg because winner has no SQLite timetable.
+				gcLegs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"ST_A"}, true, depart, depart+3600)
+				if err != nil {
+					t.Fatalf("gencat_bus railLegsQueryWithPlatforms: %v", err)
+				}
+				if len(gcLegs) != 1 {
+					t.Fatalf("expected gencat_bus leg preserved when catalog winner is web-polled %s, got %d legs", tc.winnerID, len(gcLegs))
+				}
+			})
+		}
+	})
+}
