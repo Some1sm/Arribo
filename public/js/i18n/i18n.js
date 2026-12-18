@@ -33,6 +33,7 @@
     const src = doc.currentScript?.getAttribute?.('src')
       || doc.currentScript?.src
       || doc.querySelector?.('script[src*="/js/i18n/i18n.js"]')?.getAttribute?.('src')
+      || doc.querySelector?.('script[src*="/js/bundles/common.bundle.js"]')?.getAttribute?.('src')
       || '';
     const q = src.indexOf('?');
     return q >= 0 ? src.slice(q) : '';
@@ -191,7 +192,13 @@
       if (LANGS.includes(code) && dict && typeof dict === 'object') {
         STRINGS[code] = Object.assign(STRINGS[code] || {}, dict);
         registerCalls[code]++;
-        if (!pendingLoads[code]) manualRegistered.add(code);
+        if (!pendingLoads[code]) {
+          manualRegistered.add(code);
+          if (code === lang && global.document) {
+            I18n.apply();
+            I18n.mountPickers();
+          }
+        }
       }
     },
 

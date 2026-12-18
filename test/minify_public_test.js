@@ -28,6 +28,9 @@ const { bundleCss } = require('../scripts/lib/css_bundle');
 
 const SOURCE = path.join(__dirname, '..', 'public');
 const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
+const SHARED_CHUNKS = ['common', 'feature-map'];
+const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
+const MAX_TOTAL_BUNDLE_BYTES = 900 * 1024;
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
   'js/i18n/common/es.js',
@@ -172,15 +175,73 @@ async function run() {
 
     const cssFiles = listCssFiles(SOURCE);
     const result = minifyPublicDir(copy);
-    assert.equal(result.bundles, PAGES.length, 'must emit 5 per-page JS bundles');
+    const expectedBundleCount = SHARED_CHUNKS.length + PAGES.length;
+    assert.equal(result.bundles, expectedBundleCount, 'must emit 2 shared chunks + 5 per-page JS bundles');
     assert.equal(
       result.files,
-      PAGES.length + PRESERVED_LOCALES.length + cssFiles.length,
-      'must count 5 bundles + 10 preserved split locales + 4 css files'
+      expectedBundleCount + PRESERVED_LOCALES.length + cssFiles.length,
+      'must count 7 bundles + 10 preserved split locales + 4 css files'
     );
     assert.ok(result.bytesAfter < result.bytesBefore, 'minified total must be smaller');
 
-    // 1. Verify each page bundle and rewritten HTML script tags
+    // Compute expected shared scripts from source HTML pages
+    const pageSourceLocal = {};
+    for (const page of PAGES) {
+      const sourceHtml = fs.readFileSync(path.join(SOURCE, `${page}.html`), 'utf8');
+      pageSourceLocal[page] = parseScriptTags(sourceHtml)
+        .filter((s) => s.startsWith('/js/'))
+        .map((s) => s.split('?')[0]);
+    }
+    const commonScripts = pageSourceLocal.index.filter((u) => PAGES.every((p) => pageSourceLocal[p].includes(u)));
+    const featureMapScripts = pageSourceLocal.index.filter(
+      (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u)
+    );
+    assert.equal(commonScripts.length, 11, 'all 5 pages must share 11 common scripts');
+    assert.equal(featureMapScripts.length, 8, 'index and plan must share 8 feature-map scripts');
+
+    // 1. Verify emitted shared chunks exist, shrink, parse cleanly, and total bundle size < 900 KB
+    const bundleCodeByName = {};
+    let totalBundleBytes = 0;
+    for (const name of [...SHARED_CHUNKS, ...PAGES]) {
+      const bundleRel = `js/bundles/${name}.bundle.js`;
+      const bundlePath = path.join(copy, ...bundleRel.split('/'));
+      assert.ok(fs.existsSync(bundlePath), `missing emitted bundle ${bundleRel}`);
+      const code = fs.readFileSync(bundlePath, 'utf8');
+      new vm.Script(code, { filename: bundleRel });
+      bundleCodeByName[name] = code;
+      totalBundleBytes += Buffer.byteLength(code);
+    }
+    assert.ok(
+      totalBundleBytes < MAX_TOTAL_BUNDLE_BYTES,
+      `total emitted JS bundles must be under 900 KB (got ${totalBundleBytes} bytes)`
+    );
+
+    const commonRaw = commonScripts
+      .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
+      .join('\n;\n');
+    const featureMapRaw = featureMapScripts
+      .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
+      .join('\n;\n');
+    assert.ok(bundleCodeByName.common.length < commonRaw.length, 'common.bundle.js must shrink');
+    assert.ok(bundleCodeByName['feature-map'].length < featureMapRaw.length, 'feature-map.bundle.js must shrink');
+
+    // Verify zero duplication of shared scripts across bundles
+    for (const marker of ['TransitUtils=', 'ArriboConnectivity=', 'ArriboI18n=']) {
+      assert.ok(bundleCodeByName.common.includes(marker), `common.bundle.js must define ${marker}`);
+      assert.ok(!bundleCodeByName['feature-map'].includes(marker), `feature-map.bundle.js must not duplicate ${marker}`);
+      for (const page of PAGES) {
+        assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
+      }
+    }
+    for (const marker of ['class TransitMap', 'function snapStopToPolyline', 'TransitRequest=class']) {
+      assert.ok(bundleCodeByName['feature-map'].includes(marker), `feature-map.bundle.js must define ${marker}`);
+      assert.ok(!bundleCodeByName.common.includes(marker), `common.bundle.js must not duplicate ${marker}`);
+      for (const page of PAGES) {
+        assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
+      }
+    }
+
+    // 2. Verify each page's rewritten HTML script tags, ordering, shrinking, and top-level declarations
     for (const page of PAGES) {
       const sourceHtml = fs.readFileSync(path.join(SOURCE, `${page}.html`), 'utf8');
       const copyHtml = fs.readFileSync(path.join(copy, `${page}.html`), 'utf8');
@@ -194,46 +255,114 @@ async function run() {
       const copyLocal = copyScripts.filter((s) => s.startsWith('/js/'));
 
       assert.deepEqual(copyExternal, sourceExternal, `${page}.html must preserve external <script> tags`);
-      assert.equal(copyLocal.length, 1, `${page}.html must load exactly 1 local JS bundle`);
-      assert.match(
-        copyLocal[0],
-        new RegExp(`^/js/bundles/${page}\\.bundle\\.js\\?v=[^&]+$`),
-        `${page}.html must reference /js/bundles/${page}.bundle.js?v=...`
-      );
+
+      const expectedChunks = FEATURE_MAP_PAGES.has(page)
+        ? ['common', 'feature-map', page]
+        : ['common', page];
+      assert.equal(copyLocal.length, expectedChunks.length, `${page}.html must load ${expectedChunks.length} local JS chunks`);
+
+      const versions = new Set();
+      for (let i = 0; i < expectedChunks.length; i++) {
+        const chunk = expectedChunks[i];
+        const m = copyLocal[i].match(new RegExp(`^/js/bundles/${chunk}\\.bundle\\.js\\?v=([^&]+)$`));
+        assert.ok(m, `${page}.html chunk #${i} must reference /js/bundles/${chunk}.bundle.js?v=... (got ${copyLocal[i]})`);
+        versions.add(m[1]);
+      }
+      assert.equal(versions.size, 1, `${page}.html local chunks must share matching ?v= query parameter`);
+
       if (copyExternal.length > 0) {
         assert.ok(
-          copyScripts.indexOf(copyExternal[0]) < copyScripts.indexOf(copyLocal[0]),
-          `${page}.html must keep external scripts before the local bundle`
+          copyScripts.indexOf(copyExternal[copyExternal.length - 1]) < copyScripts.indexOf(copyLocal[0]),
+          `${page}.html must keep external scripts before local bundles`
         );
       }
 
-      const bundleRel = `js/bundles/${page}.bundle.js`;
-      const bundlePath = path.join(copy, ...bundleRel.split('/'));
-      assert.ok(fs.existsSync(bundlePath), `missing emitted bundle ${bundleRel}`);
-      const bundleCode = fs.readFileSync(bundlePath, 'utf8');
-      const combinedSource = sourceLocal
-        .map((src) => fs.readFileSync(path.join(SOURCE, src.split('?')[0].replace(/^\/+/, '')), 'utf8'))
+      const remainingScripts = pageSourceLocal[page].filter(
+        (u) => !commonScripts.includes(u) && (!FEATURE_MAP_PAGES.has(page) || !featureMapScripts.includes(u))
+      );
+      const remainingRaw = remainingScripts
+        .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
         .join('\n;\n');
+      assert.ok(bundleCodeByName[page].length < remainingRaw.length, `js/bundles/${page}.bundle.js must shrink`);
 
-      assert.ok(bundleCode.length < combinedSource.length, `${bundleRel} must shrink`);
-      new vm.Script(bundleCode, { filename: bundleRel });
-
+      const loadedCode = expectedChunks.map((chunk) => bundleCodeByName[chunk]).join('\n;\n');
       for (const src of sourceLocal) {
         const relPath = src.split('?')[0].replace(/^\/+/, '');
         const original = fs.readFileSync(path.join(SOURCE, relPath), 'utf8');
         for (const [, name] of original.matchAll(TOP_LEVEL)) {
-          assert.ok(hasWord(bundleCode, name), `${bundleRel} must keep top-level name ${name} from ${relPath}`);
+          assert.ok(hasWord(loadedCode, name), `${page}.html loaded chunks must keep top-level name ${name} from ${relPath}`);
         }
       }
     }
 
-    // 2. Verify preserved locale files and removal of superseded individual JS files
+    // 2b. Verify synchronous Catalan page dictionary registration across common.bundle.js + sobre.bundle.js
+    {
+      const injectedScripts = [];
+      const docListeners = [];
+      const docEl = {
+        lang: 'ca',
+        dataset: { i18nNamespaces: 'common static' },
+        classList: { toggle() {}, contains() { return false; } },
+        getAttribute(name) { return name === 'data-i18n-namespaces' ? 'common static' : null; }
+      };
+      const head = { appendChild(el) { injectedScripts.push(el); return el; } };
+      const documentObj = {
+        readyState: 'loading',
+        currentScript: { getAttribute: () => '/js/bundles/common.bundle.js?v=test' },
+        documentElement: docEl,
+        head,
+        body: null,
+        createElement: (tag) => ({ tagName: tag.toUpperCase(), setAttribute() {}, addEventListener() {} }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: (type, fn) => { docListeners.push({ type, fn }); },
+        dispatchEvent: () => {}
+      };
+      const sandbox = {
+        document: documentObj,
+        navigator: { languages: ['ca-ES'], language: 'ca-ES', onLine: true },
+        localStorage: { getItem: () => null, setItem() {} },
+        matchMedia: () => ({ matches: false, addEventListener() {} }),
+        addEventListener() {},
+        CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+        console,
+        setTimeout,
+        clearTimeout,
+        Promise,
+        URL,
+        Array,
+        Object,
+        String,
+        Boolean,
+        RegExp
+      };
+      sandbox.window = sandbox;
+      sandbox.globalThis = sandbox;
+      vm.createContext(sandbox);
+      vm.runInContext(bundleCodeByName.common, sandbox, { filename: 'js/bundles/common.bundle.js' });
+      vm.runInContext(bundleCodeByName.sobre, sandbox, { filename: 'js/bundles/sobre.bundle.js' });
+      assert.equal(sandbox.ArriboI18n.lang, 'ca');
+      assert.equal(injectedScripts.length, 0, 'split common + sobre Catalan bundles must trigger 0 extra network fetches');
+      assert.notEqual(
+        sandbox.ArriboI18n.t('lang.label'),
+        'lang.label',
+        'common Catalan keys must resolve synchronously from common.bundle.js'
+      );
+      assert.notEqual(
+        sandbox.ArriboI18n.t('sources.loading'),
+        'sources.loading',
+        'page Catalan keys must resolve synchronously from sobre.bundle.js before DOMContentLoaded'
+      );
+    }
+
+    // 3. Verify preserved locale files and removal of superseded individual JS files
     const remainingJs = listJsFiles(copy);
     const expectedJs = [
+      ...SHARED_CHUNKS.map((chunk) => `js/bundles/${chunk}.bundle.js`),
       ...PAGES.map((page) => `js/bundles/${page}.bundle.js`),
       ...PRESERVED_LOCALES
     ].sort();
-    assert.deepEqual(remainingJs, expectedJs, 'only page bundles and es/en locale files must remain under js/');
+    assert.deepEqual(remainingJs, expectedJs, 'only shared chunks, page bundles, and es/en locale files must remain under js/');
 
     for (const rel of PRESERVED_LOCALES) {
       const original = fs.readFileSync(path.join(SOURCE, ...rel.split('/')), 'utf8');
@@ -242,7 +371,7 @@ async function run() {
       new vm.Script(minified, { filename: rel });
     }
 
-    // 3. Verify CSS bundling/minification and subdirectory cleanup
+    // 4. Verify CSS bundling/minification and subdirectory cleanup
     for (const rel of cssFiles) {
       const minified = fs.readFileSync(path.join(copy, ...rel.split('/')), 'utf8');
       const bundled = bundleCss(path.join(SOURCE, ...rel.split('/')));
@@ -253,13 +382,13 @@ async function run() {
     const remainingCssDirs = fs.readdirSync(path.join(copy, 'css'), { withFileTypes: true }).filter((e) => e.isDirectory());
     assert.equal(remainingCssDirs.length, 0, 'CSS module subdirectories must be removed from the minified copy');
 
-    // 4. Verify manifest.webmanifest stays byte-identical
+    // 5. Verify manifest.webmanifest stays byte-identical
     assert.ok(
       fs.readFileSync(path.join(copy, 'manifest.webmanifest')).equals(fs.readFileSync(path.join(SOURCE, 'manifest.webmanifest'))),
       'manifest.webmanifest must stay byte-identical'
     );
 
-    // 5. Verify generated sw.js precache entries, disk parity, fault isolation, and WARM_LOCALE
+    // 6. Verify generated sw.js precache entries, disk parity, fault isolation, and WARM_LOCALE
     const swSrc = fs.readFileSync(path.join(copy, 'sw.js'), 'utf8');
     new vm.Script(swSrc, { filename: 'dist/public/sw.js' });
     const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
@@ -284,6 +413,8 @@ async function run() {
       '/icons/icon-512.png',
       `/css/base.css?v=${swVer}`,
       `/css/index.css?v=${swVer}`,
+      `/js/bundles/common.bundle.js?v=${swVer}`,
+      `/js/bundles/feature-map.bundle.js?v=${swVer}`,
       `/js/bundles/index.bundle.js?v=${swVer}`
     ]);
     assert.deepEqual(optionalAssets, [
@@ -314,8 +445,10 @@ async function run() {
         const res = await sw.swFetch(`/js/i18n/common/${lang}.js?v=${swVer}`);
         assert.equal(res.status, 200, `WARM_LOCALE ${lang} must serve 200 offline`);
       }
-      const bundleRes = await sw.swFetch(`/js/bundles/index.bundle.js?v=${swVer}`);
-      assert.equal(bundleRes.status, 200, 'index.bundle.js must serve 200 offline');
+      for (const chunk of ['common', 'feature-map', 'index', 'plan', 'dades', 'fonts', 'sobre']) {
+        const bundleRes = await sw.swFetch(`/js/bundles/${chunk}.bundle.js?v=${swVer}`);
+        assert.equal(bundleRes.status, 200, `${chunk}.bundle.js must serve 200 offline`);
+      }
     }
 
     // Transient failure on a secondary bundle must NOT abort SW install
@@ -330,16 +463,19 @@ async function run() {
       assert.ok(shell.has(`/js/bundles/dades.bundle.js?v=${swVer}`), 'other secondary bundles must still cache');
     }
 
-    // Failure on a critical home shell asset must still abort SW install atomically
-    {
-      const sw = createSwHarness(swSrc, { failUrl: `/js/bundles/index.bundle.js?v=${swVer}` });
-      await assert.rejects(() => sw.install(), /network-fail/);
+    // Failure on any critical home shell chunk must still abort SW install atomically
+    for (const criticalChunk of ['common', 'feature-map', 'index']) {
+      const sw = createSwHarness(swSrc, { failUrl: `/js/bundles/${criticalChunk}.bundle.js?v=${swVer}` });
+      await assert.rejects(() => sw.install(), /network-fail/, `SW install must fail atomically if ${criticalChunk}.bundle.js fails`);
     }
 
-    // 6. Safeguard: refusing to overwrite source public/
+    // 7. Safeguard: refusing to overwrite source public/
     assert.throws(() => minifyPublicDir(SOURCE), /refusing to minify the source public\/ directory/);
 
-    console.log(`✓ ${result.bundles} bundles + ${PRESERVED_LOCALES.length} locales + ${cssFiles.length} CSS minified: ${result.bytesBefore} -> ${result.bytesAfter} bytes`);
+    console.log(
+      `✓ ${result.bundles} bundles (${totalBundleBytes} bytes) + ${PRESERVED_LOCALES.length} locales + ` +
+      `${cssFiles.length} CSS minified: ${result.bytesBefore} -> ${result.bytesAfter} bytes`
+    );
 
     // Unit tests for scripts/lib/css_bundle.js edge cases
     const bundleDir = path.join(scratch, 'css-bundle-cases');
