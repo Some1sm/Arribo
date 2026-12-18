@@ -15,13 +15,27 @@ import (
 
 type JSMap struct {
 	keys []string
+	head int
 	vals map[string]any
 }
 
 func newJSMap() *JSMap { return &JSMap{vals: map[string]any{}} }
 
+func (m *JSMap) compactKeys() {
+	if m.head == 0 {
+		return
+	}
+	n := copy(m.keys, m.keys[m.head:])
+	clear(m.keys[n:])
+	m.keys = m.keys[:n]
+	m.head = 0
+}
+
 func (m *JSMap) Set(k string, v any) {
 	if _, ok := m.vals[k]; !ok {
+		if m.head > 0 && len(m.keys) == cap(m.keys) {
+			m.compactKeys()
+		}
 		m.keys = append(m.keys, k)
 	}
 	m.vals[k] = v
@@ -42,9 +56,22 @@ func (m *JSMap) Delete(k string) bool {
 		return false
 	}
 	delete(m.vals, k)
-	for i, key := range m.keys {
-		if key == k {
-			m.keys = append(m.keys[:i:i], m.keys[i+1:]...)
+	for i := m.head; i < len(m.keys); i++ {
+		if m.keys[i] == k {
+			if i == m.head {
+				m.keys[m.head] = ""
+				m.head++
+				if m.head == len(m.keys) {
+					m.keys = m.keys[:0]
+					m.head = 0
+				} else if m.head*2 >= cap(m.keys) {
+					m.compactKeys()
+				}
+			} else {
+				copy(m.keys[i:], m.keys[i+1:])
+				m.keys[len(m.keys)-1] = ""
+				m.keys = m.keys[:len(m.keys)-1]
+			}
 			break
 		}
 	}
@@ -53,24 +80,32 @@ func (m *JSMap) Delete(k string) bool {
 
 // DeleteOldest removes the oldest inserted entry without allocating a full Keys() slice.
 func (m *JSMap) DeleteOldest() bool {
-	if len(m.keys) == 0 {
+	if m.head >= len(m.keys) {
 		return false
 	}
-	oldest := m.keys[0]
+	oldest := m.keys[m.head]
+	m.keys[m.head] = ""
+	m.head++
 	delete(m.vals, oldest)
-	m.keys = m.keys[1:]
+	if m.head == len(m.keys) {
+		m.keys = m.keys[:0]
+		m.head = 0
+	} else if m.head*2 >= cap(m.keys) {
+		m.compactKeys()
+	}
 	return true
 }
 
-func (m *JSMap) Len() int { return len(m.keys) }
+func (m *JSMap) Len() int { return len(m.keys) - m.head }
 
 // Keys returns a snapshot of the keys in insertion order. Iterating a snapshot
 // while deleting matches JavaScript's Map iteration for the deletions the
 // tracker performs (it only ever deletes the entry being visited or earlier).
-func (m *JSMap) Keys() []string { return append([]string(nil), m.keys...) }
+func (m *JSMap) Keys() []string { return append([]string(nil), m.keys[m.head:]...) }
 
 func (m *JSMap) Clear() {
 	m.keys = nil
+	m.head = 0
 	m.vals = map[string]any{}
 }
 

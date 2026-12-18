@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -145,12 +146,21 @@ func (o *Obj) Delete(k string) {
 	if i < 0 {
 		return
 	}
-	o.kvs = append(o.kvs[:i:i], o.kvs[i+1:]...)
+	copy(o.kvs[i:], o.kvs[i+1:])
+	o.kvs[len(o.kvs)-1] = objKV{}
+	o.kvs = o.kvs[:len(o.kvs)-1]
 	if isArrayIndex(k) {
 		o.nIdx--
 	}
 	if o.index != nil {
-		o.buildIndex()
+		if len(o.kvs) <= objIndexMin {
+			o.index = nil
+		} else {
+			delete(o.index, k)
+			for j := i; j < len(o.kvs); j++ {
+				o.index[o.kvs[j].k] = int32(j)
+			}
+		}
 	}
 }
 
@@ -610,51 +620,90 @@ func toFixed(x float64, digits int) string {
 	return s
 }
 
-// numToString is JavaScript Number::toString (also JSON number output).
-func numToString(f float64) string {
+// appendJSFloat appends JavaScript Number::toString formatting for f to dst
+// without heap allocations when dst has sufficient capacity (32 bytes suffices
+// for every float64).
+func appendJSFloat(dst []byte, f float64) []byte {
 	if math.IsNaN(f) {
-		return "NaN"
+		return append(dst, "NaN"...)
 	}
 	if math.IsInf(f, 1) {
-		return "Infinity"
+		return append(dst, "Infinity"...)
 	}
 	if math.IsInf(f, -1) {
-		return "-Infinity"
+		return append(dst, "-Infinity"...)
 	}
 	if f == 0 {
-		return "0"
+		return append(dst, '0')
 	}
-	sign := ""
 	if f < 0 {
-		sign = "-"
+		dst = append(dst, '-')
 		f = -f
 	}
-	e := strconv.FormatFloat(f, 'e', -1, 64) // d.ddde±xx
-	mant, expStr, _ := strings.Cut(e, "e")
-	digits := strings.Replace(mant, ".", "", 1)
-	exp, _ := strconv.Atoi(expStr)
+	var scratch [32]byte
+	e := strconv.AppendFloat(scratch[:0], f, 'e', -1, 64) // d.ddde±xx
+	ei := bytes.IndexByte(e, 'e')
+	mant := e[:ei]
+	expBytes := e[ei+1:]
+	expSign := 1
+	expIdx := 0
+	if expBytes[0] == '-' {
+		expSign = -1
+		expIdx = 1
+	} else if expBytes[0] == '+' {
+		expIdx = 1
+	}
+	exp := 0
+	for ; expIdx < len(expBytes); expIdx++ {
+		exp = exp*10 + int(expBytes[expIdx]-'0')
+	}
+	exp *= expSign
+
+	digits := mant
+	if len(mant) > 1 && mant[1] == '.' {
+		copy(mant[1:], mant[2:])
+		digits = mant[:len(mant)-1]
+	}
 	k := len(digits)
 	n := exp + 1 // decimal point position
 	switch {
 	case k <= n && n <= 21:
-		return sign + digits + strings.Repeat("0", n-k)
+		dst = append(dst, digits...)
+		for i := 0; i < n-k; i++ {
+			dst = append(dst, '0')
+		}
+		return dst
 	case 0 < n && n <= 21:
-		return sign + digits[:n] + "." + digits[n:]
+		dst = append(dst, digits[:n]...)
+		dst = append(dst, '.')
+		return append(dst, digits[n:]...)
 	case -6 < n && n <= 0:
-		return sign + "0." + strings.Repeat("0", -n) + digits
+		dst = append(dst, '0', '.')
+		for i := 0; i < -n; i++ {
+			dst = append(dst, '0')
+		}
+		return append(dst, digits...)
 	}
-	es := "+"
-	if n-1 < 0 {
-		es = "-"
+	dst = append(dst, digits[0])
+	if k > 1 {
+		dst = append(dst, '.')
+		dst = append(dst, digits[1:]...)
 	}
+	dst = append(dst, 'e')
 	ex := n - 1
 	if ex < 0 {
+		dst = append(dst, '-')
 		ex = -ex
+	} else {
+		dst = append(dst, '+')
 	}
-	if k == 1 {
-		return sign + digits + "e" + es + strconv.Itoa(ex)
-	}
-	return sign + digits[:1] + "." + digits[1:] + "e" + es + strconv.Itoa(ex)
+	return strconv.AppendInt(dst, int64(ex), 10)
+}
+
+// numToString is JavaScript Number::toString (also JSON number output).
+func numToString(f float64) string {
+	var scratch [32]byte
+	return string(appendJSFloat(scratch[:0], f))
 }
 
 // jsString is JavaScript String(v).
@@ -726,18 +775,41 @@ type JSMarshaler interface {
 	WriteJSON(b *bytes.Buffer)
 }
 
+const (
+	jsonBufInitCap = 4 << 10
+	jsonBufMaxCap  = 256 << 10
+)
+
+var jsonBufPool = sync.Pool{
+	New: func() any {
+		b := new(bytes.Buffer)
+		b.Grow(jsonBufInitCap)
+		return b
+	},
+}
+
 func toJSON(v any) []byte {
-	var b bytes.Buffer
-	writeJSON(&b, v)
-	return b.Bytes()
+	b := jsonBufPool.Get().(*bytes.Buffer)
+	b.Reset()
+	defer func() {
+		if b.Cap() <= jsonBufMaxCap {
+			b.Reset()
+			jsonBufPool.Put(b)
+		}
+	}()
+	writeJSON(b, v)
+	out := make([]byte, b.Len())
+	copy(out, b.Bytes())
+	return out
 }
 
 func writeJSONFloat(b *bytes.Buffer, x float64) {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		b.WriteString("null")
-	} else {
-		b.WriteString(numToString(x))
+		return
 	}
+	var scratch [32]byte
+	b.Write(appendJSFloat(scratch[:0], x))
 }
 
 func writeJSON(b *bytes.Buffer, v any) {
@@ -753,9 +825,11 @@ func writeJSON(b *bytes.Buffer, v any) {
 	case float64:
 		writeJSONFloat(b, x)
 	case int:
-		b.WriteString(strconv.Itoa(x))
+		var scratch [24]byte
+		b.Write(strconv.AppendInt(scratch[:0], int64(x), 10))
 	case int64:
-		b.WriteString(strconv.FormatInt(x, 10))
+		var scratch [24]byte
+		b.Write(strconv.AppendInt(scratch[:0], x, 10))
 	case string:
 		writeJSONString(b, x)
 	case *Obj:
@@ -806,16 +880,17 @@ func writeJSON(b *bytes.Buffer, v any) {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			writeJSON(b, e)
+			writeJSONFloat(b, e)
 		}
 		b.WriteByte(']')
 	case []int:
 		b.WriteByte('[')
+		var scratch [24]byte
 		for i, e := range x {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			b.WriteString(strconv.Itoa(e))
+			b.Write(strconv.AppendInt(scratch[:0], int64(e), 10))
 		}
 		b.WriteByte(']')
 	case [][]float64:

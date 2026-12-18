@@ -507,18 +507,25 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 	g.mu.Lock()
 	if len(g.cache) >= geocodeCacheMax && len(g.order) > 0 {
 		delete(g.cache, g.order[0])
-		g.order = g.order[1:]
+		copy(g.order, g.order[1:])
+		g.order[len(g.order)-1] = ""
+		g.order = g.order[:len(g.order)-1]
 	}
 	if _, exists := g.cache[normKey]; !exists {
 		g.order = append(g.order, normKey)
 	} else {
+		found := false
 		for i, k := range g.order {
 			if k == normKey {
-				g.order = append(g.order[:i:i], g.order[i+1:]...)
+				copy(g.order[i:], g.order[i+1:])
+				g.order[len(g.order)-1] = normKey
+				found = true
 				break
 			}
 		}
-		g.order = append(g.order, normKey)
+		if !found {
+			g.order = append(g.order, normKey)
+		}
 	}
 	g.cache[normKey] = &geocodeEntry{ts: float64(nowMs()), results: results}
 	g.mu.Unlock()

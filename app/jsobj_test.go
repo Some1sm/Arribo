@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"math"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -515,5 +517,263 @@ func TestWriteJSONAndWriteJSONStringBranches(t *testing.T) {
 	want := `"\"\\\b\f\n\r\t\u0000\u000b\u001fMataró` + "\ufffd\""
 	if got != want {
 		t.Fatalf("toJSON(control chars) =\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestAppendJSFloatAndWriteJSONFloatParity(t *testing.T) {
+	negZero := math.Copysign(0, -1)
+	cases := []struct {
+		in       float64
+		wantStr  string
+		wantJSON string
+	}{
+		{0, "0", "0"},
+		{negZero, "0", "0"},
+		{math.NaN(), "NaN", "null"},
+		{math.Inf(1), "Infinity", "null"},
+		{math.Inf(-1), "-Infinity", "null"},
+		{math.SmallestNonzeroFloat64, "5e-324", "5e-324"},
+		{-math.SmallestNonzeroFloat64, "-5e-324", "-5e-324"},
+		{math.MaxFloat64, "1.7976931348623157e+308", "1.7976931348623157e+308"},
+		{-math.MaxFloat64, "-1.7976931348623157e+308", "-1.7976931348623157e+308"},
+		{1e-7, "1e-7", "1e-7"},
+		{-1e-7, "-1e-7", "-1e-7"},
+		{9.999999e-7, "9.999999e-7", "9.999999e-7"},
+		{1e-6, "0.000001", "0.000001"},
+		{-1e-6, "-0.000001", "-0.000001"},
+		{1.23e-6, "0.00000123", "0.00000123"},
+		{1e-5, "0.00001", "0.00001"},
+		{0.1, "0.1", "0.1"},
+		{1, "1", "1"},
+		{-42, "-42", "-42"},
+		{1e20, "100000000000000000000", "100000000000000000000"},
+		{-1e20, "-100000000000000000000", "-100000000000000000000"},
+		{1e21, "1e+21", "1e+21"},
+		{-1e21, "-1e+21", "-1e+21"},
+		{1.23e21, "1.23e+21", "1.23e+21"},
+		{-1.23e21, "-1.23e+21", "-1.23e+21"},
+		{41.5388, "41.5388", "41.5388"},
+		{2.4445, "2.4445", "2.4445"},
+		{-41.53881, "-41.53881", "-41.53881"},
+	}
+
+	for _, tc := range cases {
+		var scratch [32]byte
+		gotAppend := string(appendJSFloat(scratch[:0], tc.in))
+		gotNum := numToString(tc.in)
+		if gotAppend != tc.wantStr || gotNum != tc.wantStr {
+			t.Fatalf("float %g: appendJSFloat=%q numToString=%q want=%q", tc.in, gotAppend, gotNum, tc.wantStr)
+		}
+
+		// Preserves existing prefix bytes in dst.
+		prefixed := append([]byte("v="), make([]byte, 0, 32)...)
+		if got := string(appendJSFloat(prefixed, tc.in)); got != "v="+tc.wantStr {
+			t.Fatalf("appendJSFloat with prefix for %g = %q, want %q", tc.in, got, "v="+tc.wantStr)
+		}
+
+		var buf bytes.Buffer
+		writeJSONFloat(&buf, tc.in)
+		if buf.String() != tc.wantJSON {
+			t.Fatalf("writeJSONFloat(%g) = %q, want %q", tc.in, buf.String(), tc.wantJSON)
+		}
+	}
+
+	// Verify writeJSONFloat performs zero heap allocations on a pre-grown buffer.
+	var pre bytes.Buffer
+	pre.Grow(256)
+	allocs := testing.AllocsPerRun(100, func() {
+		pre.Reset()
+		writeJSONFloat(&pre, 41.5388)
+		writeJSONFloat(&pre, 2.4445)
+		writeJSONFloat(&pre, 1e-6)
+		writeJSONFloat(&pre, 1e21)
+	})
+	if allocs != 0 {
+		t.Fatalf("writeJSONFloat allocated %.1f times per run, want 0", allocs)
+	}
+}
+
+func TestToJSONPoolOwnershipPanicAndOversizeCap(t *testing.T) {
+	// Owned slices must not alias each other across consecutive toJSON calls.
+	first := toJSON(O("a", 1, "b", int64(math.MinInt64), "c", []int{-5, 0, 42}, "d", []float64{41.5, math.NaN(), math.Copysign(0, -1)}))
+	firstCopy := append([]byte(nil), first...)
+	second := toJSON(O("x", "overwrite-buffer-contents-with-different-bytes"))
+	if !bytes.Equal(first, firstCopy) {
+		t.Fatalf("first toJSON result mutated by subsequent call:\n got: %s\nwant: %s", first, firstCopy)
+	}
+	if string(first) != `{"a":1,"b":-9223372036854775808,"c":[-5,0,42],"d":[41.5,null,0]}` {
+		t.Fatalf("unexpected integer/float JSON: %s", first)
+	}
+	if string(second) != `{"x":"overwrite-buffer-contents-with-different-bytes"}` {
+		t.Fatalf("unexpected second JSON: %s", second)
+	}
+
+	// Oversized payload (> jsonBufMaxCap) must serialize accurately and not be retained in the pool.
+	big := strings.Repeat("x", jsonBufMaxCap+1024)
+	bigJSON := toJSON(big)
+	if len(bigJSON) != len(big)+2 {
+		t.Fatalf("oversized toJSON len = %d, want %d", len(bigJSON), len(big)+2)
+	}
+	pooled := jsonBufPool.Get().(*bytes.Buffer)
+	if pooled.Cap() > jsonBufMaxCap {
+		t.Fatalf("oversized buffer retained in jsonBufPool: cap=%d > max=%d", pooled.Cap(), jsonBufMaxCap)
+	}
+	jsonBufPool.Put(pooled)
+}
+
+func TestObjDeleteInPlaceAndIndexUpdate(t *testing.T) {
+	o := O()
+	for i := 0; i < 24; i++ {
+		o.Set("k"+itoa(i), "val-"+itoa(i))
+	}
+	if o.index == nil {
+		t.Fatal("expected Obj with 24 keys to have map index")
+	}
+	origCap := cap(o.kvs)
+	origIndexPtr := reflect.ValueOf(o.index).Pointer()
+
+	// Delete middle key while remaining > objIndexMin: updates index in place without reallocating map or slice.
+	o.Delete("k5")
+	if o.Has("k5") || o.Len() != 23 {
+		t.Fatalf("Delete('k5') failed: has=%v len=%d", o.Has("k5"), o.Len())
+	}
+	if reflect.ValueOf(o.index).Pointer() != origIndexPtr {
+		t.Fatal("Obj.Delete reallocated o.index map instead of updating in place")
+	}
+	if cap(o.kvs) != origCap {
+		t.Fatalf("Obj.Delete changed kvs cap from %d to %d", origCap, cap(o.kvs))
+	}
+	// Vacated tail slot in backing array must be zeroed.
+	backing := o.kvs[:cap(o.kvs)]
+	if backing[len(o.kvs)] != (objKV{}) {
+		t.Fatalf("vacated tail slot not cleared: %#v", backing[len(o.kvs)])
+	}
+	// All shifted keys must resolve to their exact values and preserve order.
+	for i := 0; i < 24; i++ {
+		if i == 5 {
+			continue
+		}
+		k := "k" + itoa(i)
+		if got := o.Str(k); got != "val-"+itoa(i) {
+			t.Fatalf("o.Str(%q) = %q, want %q", k, got, "val-"+itoa(i))
+		}
+	}
+
+	// Steady-state Delete + Set churn must not grow backing slice or reallocate map.
+	for round := 0; round < 50; round++ {
+		k := "churn-" + itoa(round)
+		o.Set(k, round)
+		if o.Len() != 24 {
+			t.Fatalf("round %d: len=%d, want 24", round, o.Len())
+		}
+		o.Delete(k)
+		if o.Len() != 23 {
+			t.Fatalf("round %d: len=%d after delete, want 23", round, o.Len())
+		}
+	}
+	if cap(o.kvs) != origCap {
+		t.Fatalf("steady-state churn grew kvs cap from %d to %d", origCap, cap(o.kvs))
+	}
+	if reflect.ValueOf(o.index).Pointer() != origIndexPtr {
+		t.Fatal("steady-state churn reallocated o.index map")
+	}
+
+	// Deleting down to <= objIndexMin drops o.index.
+	for o.Len() > objIndexMin {
+		o.Delete(o.kvs[0].k)
+	}
+	if o.index != nil {
+		t.Fatalf("expected o.index == nil at len=%d", o.Len())
+	}
+}
+
+func TestJSMapDeleteAndDeleteOldestCompaction(t *testing.T) {
+	// 1. DeleteOldest clears evicted slots, compacts when unused head reaches half backing cap,
+	// and avoids backing-array growth on steady-state churn.
+	m := newJSMap()
+	const cacheSize = 64
+	for i := 0; i < cacheSize; i++ {
+		m.Set("k"+itoa(i), i)
+	}
+	steadyCap := cap(m.keys)
+
+	for i := cacheSize; i < cacheSize+1000; i++ {
+		if !m.DeleteOldest() {
+			t.Fatalf("DeleteOldest returned false at iteration %d", i)
+		}
+		// Evicted slot must be cleared immediately.
+		if m.head > 0 && m.keys[m.head-1] != "" {
+			t.Fatalf("evicted slot %d not cleared: %q", m.head-1, m.keys[m.head-1])
+		}
+		m.Set("k"+itoa(i), i)
+		if m.Len() != cacheSize {
+			t.Fatalf("Len() = %d, want %d", m.Len(), cacheSize)
+		}
+	}
+	if cap(m.keys) != steadyCap {
+		t.Fatalf("steady-state DeleteOldest+Set churn grew backing cap from %d to %d", steadyCap, cap(m.keys))
+	}
+	// Verify insertion order of remaining keys.
+	gotKeys := m.Keys()
+	if len(gotKeys) != cacheSize || gotKeys[0] != "k1000" || gotKeys[cacheSize-1] != "k1063" {
+		t.Fatalf("unexpected keys after churn: len=%d first=%q last=%q", len(gotKeys), gotKeys[0], gotKeys[len(gotKeys)-1])
+	}
+
+	// Draining past half capacity compacts m.keys in place and clears tail slots.
+	for i := 0; i < cacheSize/2+1; i++ {
+		if !m.DeleteOldest() {
+			t.Fatalf("DeleteOldest failed at drain step %d", i)
+		}
+	}
+	if m.head*2 >= cap(m.keys) {
+		t.Fatalf("expected head compaction, got head=%d cap=%d", m.head, cap(m.keys))
+	}
+	fullBacking := m.keys[:cap(m.keys)]
+	for i := 0; i < m.head; i++ {
+		if fullBacking[i] != "" {
+			t.Fatalf("uncompacted head slot %d not cleared: %q", i, fullBacking[i])
+		}
+	}
+	for i := len(m.keys); i < len(fullBacking); i++ {
+		if fullBacking[i] != "" {
+			t.Fatalf("vacated tail slot %d not cleared: %q", i, fullBacking[i])
+		}
+	}
+
+	// 2. Delete (head, middle, tail, missing) preserves order, clears vacated slots, and avoids growth.
+	m2 := newJSMap()
+	for i := 0; i < 32; i++ {
+		m2.Set("m"+itoa(i), i)
+	}
+	m2Cap := cap(m2.keys)
+	if m2.Delete("missing") {
+		t.Fatal("Delete('missing') should return false")
+	}
+	if !m2.Delete("m0") || !m2.Delete("m15") || !m2.Delete("m31") {
+		t.Fatal("Delete of existing keys returned false")
+	}
+	if m2.Len() != 29 {
+		t.Fatalf("m2.Len() = %d, want 29", m2.Len())
+	}
+	ks := m2.Keys()
+	if ks[0] != "m1" || ks[len(ks)-1] != "m30" {
+		t.Fatalf("unexpected m2 keys after Delete: first=%q last=%q", ks[0], ks[len(ks)-1])
+	}
+	// Steady-state Delete(middle) + Set churn must not grow backing array.
+	for round := 0; round < 100; round++ {
+		k := "mid-" + itoa(round)
+		m2.Set(k, round)
+		if !m2.Delete(k) {
+			t.Fatalf("Delete(%q) returned false", k)
+		}
+	}
+	if cap(m2.keys) != m2Cap {
+		t.Fatalf("steady-state Delete+Set churn grew cap from %d to %d", m2Cap, cap(m2.keys))
+	}
+	backing2 := m2.keys[:cap(m2.keys)]
+	for i := len(m2.keys); i < len(backing2); i++ {
+		if backing2[i] != "" {
+			t.Fatalf("m2 vacated tail slot %d not cleared: %q", i, backing2[i])
+		}
 	}
 }

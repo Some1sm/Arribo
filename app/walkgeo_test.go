@@ -653,3 +653,77 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 		t.Fatalf("expected fallback street subtitle, got %q", resNoStops[0].Str("subtitle"))
 	}
 }
+
+func TestStreetGeocoderCacheEvictionAndRefreshNoRetention(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	upstreamGuard.recordSuccess(photonKey)
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+
+	stubDefaultTransport(t, func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"features":[]}`)),
+		}, nil
+	})
+
+	g := &streetGeocoderT{
+		cache:      make(map[string]*geocodeEntry, geocodeCacheMax),
+		order:      make([]string, 0, geocodeCacheMax),
+		catalogSet: true,
+	}
+	now := float64(nowMs())
+	for i := 0; i < geocodeCacheMax; i++ {
+		k := fmt.Sprintf("key-%03d", i)
+		g.cache[k] = &geocodeEntry{ts: now, results: []*Obj{}}
+		g.order = append(g.order, k)
+	}
+	steadyCap := cap(g.order)
+
+	// Steady-state evictions: insert 50 new keys at full capacity.
+	for i := 0; i < 50; i++ {
+		_ = g.searchStreets(fmt.Sprintf("new-%03d", i), 2, nil)
+	}
+	if len(g.cache) != geocodeCacheMax || len(g.order) != geocodeCacheMax {
+		t.Fatalf("cache=%d order=%d, want %d", len(g.cache), len(g.order), geocodeCacheMax)
+	}
+	if cap(g.order) != steadyCap {
+		t.Fatalf("steady-state evictions grew g.order cap from %d to %d", steadyCap, cap(g.order))
+	}
+	if g.order[0] != "key-050" || g.order[len(g.order)-1] != "new-049" {
+		t.Fatalf("unexpected order bounds after evictions: first=%q last=%q", g.order[0], g.order[len(g.order)-1])
+	}
+
+	// Refresh an expired non-head existing key while below capacity to exercise the in-place shift branch.
+	g.mu.Lock()
+	delete(g.cache, g.order[0])
+	copy(g.order, g.order[1:])
+	g.order[len(g.order)-1] = ""
+	g.order = g.order[:len(g.order)-1]
+	g.cache["key-100"].ts = now - geocodeCacheTTLms - 1000
+	g.mu.Unlock()
+
+	_ = g.searchStreets("key-100", 2, nil)
+	if cap(g.order) != steadyCap {
+		t.Fatalf("existing-key refresh grew g.order cap from %d to %d", steadyCap, cap(g.order))
+	}
+	if g.order[len(g.order)-1] != "key-100" {
+		t.Fatalf("expected refreshed key-100 at tail, got %q", g.order[len(g.order)-1])
+	}
+	// Ensure no duplicate "key-100" and vacated tail slots in backing array are cleared.
+	seen := 0
+	for _, k := range g.order {
+		if k == "key-100" {
+			seen++
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("expected key-100 once in g.order, saw %d", seen)
+	}
+	backing := g.order[:cap(g.order)]
+	for i := len(g.order); i < len(backing); i++ {
+		if backing[i] != "" {
+			t.Fatalf("vacated backing slot %d not cleared: %q", i, backing[i])
+		}
+	}
+}
