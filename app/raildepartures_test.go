@@ -452,13 +452,24 @@ func TestRailScheduledHoursSuccess(t *testing.T) {
 	t.Cleanup(func() { k.railTT.close() })
 
 	// Pass nil context to exercise default context.Background().
-	hours := k.railScheduledHours(nil, 24)
 	want := []int{3, 9, 15, 21}
-	if !reflect.DeepEqual(hours["renfe_rodalies"], want) {
-		t.Fatalf("railScheduledHours[renfe_rodalies] = %v, want %v", hours["renfe_rodalies"], want)
-	}
-	if _, ok := hours["fgc"]; ok {
-		t.Errorf("expected missing fgc timetable to be skipped, got %v", hours["fgc"])
+	for _, tc := range []struct {
+		name string
+		ts   time.Time
+	}{
+		{"morning_before_noon", time.Date(2026, 12, 18, 9, 30, 0, 0, madrid)},
+		{"afternoon_after_noon", time.Date(2026, 12, 18, 15, 30, 0, 0, madrid)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			freezeTestClock(t, tc.ts.UnixMilli())
+			hours := k.railScheduledHours(nil, 24)
+			if !reflect.DeepEqual(hours["renfe_rodalies"], want) {
+				t.Fatalf("railScheduledHours[renfe_rodalies] = %v, want %v", hours["renfe_rodalies"], want)
+			}
+			if _, ok := hours["fgc"]; ok {
+				t.Errorf("expected missing fgc timetable to be skipped, got %v", hours["fgc"])
+			}
+		})
 	}
 
 	// Regression: before 12:00 Europe/Madrid, today's service day must still be
