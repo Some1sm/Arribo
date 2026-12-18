@@ -123,6 +123,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   user-select: none;
   color: var(--text-primary);
   font-size: 0.9rem;
@@ -132,12 +133,15 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
 }
 
 .methodology-arrow {
   font-size: 0.8rem;
   color: var(--brand-primary);
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .observatori-methodology-body {

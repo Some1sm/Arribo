@@ -159,6 +159,65 @@ console.log('🧪 Testing phone-width layout rules...');
   assert.ok(/min-height:\s*32px/.test(mobileBtn) && /box-sizing:\s*border-box/.test(mobileBtn), '.btn-stop-nav aligns to 32px height with border-box sizing on mobile');
   assert.ok(/min-width:\s*0/.test(mobileLabel) && /text-overflow:\s*ellipsis/.test(mobileLabel), '.stop-nav-label truncates cleanly on mobile');
   ok('stop modal constrains flex overflow and balances mobile prev/next nav buttons');
+
+// 7. Responsive chrome: schedule segment stacking, nav pill underlines,
+//    methodology toggle nowrap, icon-free modal search placeholders, and
+//    removal of orphaned cookie-banner CSS.
+{
+  const narrow = mediaBlock('(max-width: 480px)');
+  const seg = rule(narrow, '.sched-seg-btn') || '';
+  assert.ok(/flex-direction:\s*column/.test(seg), '.sched-seg-btn stacks vertically under 480px');
+  assert.ok(/white-space:\s*normal/.test(seg), '.sched-seg-btn allows wrapping under 480px');
+  assert.ok(/text-align:\s*center/.test(seg), '.sched-seg-btn centers stacked text under 480px');
+  assert.ok(/min-height:\s*36px/.test(seg), '.sched-seg-btn keeps at least 36px height under 480px');
+
+  const navBtn = rule(css, '.btn-header-nav') || '';
+  assert.ok(/text-decoration:\s*none/.test(navBtn), '.btn-header-nav suppresses link underlines');
+  for (const page of ['public/fonts.html', 'public/sobre.html']) {
+    const html = fl.read(page);
+    const navLinks = [...html.matchAll(/<a\b[^>]*class="[^"]*\bbtn-header-nav\b[^"]*"[^>]*>/g)];
+    assert.equal(navLinks.length, 3, `${page} has 3 .btn-header-nav links`);
+    for (const m of navLinks) {
+      assert.ok(/\bu-link-plain\b/.test(m[0]), `${page} header nav link includes u-link-plain: ${m[0]}`);
+    }
+  }
+
+  const methSummary = rule(css, '.observatori-methodology-summary') || '';
+  assert.ok(/gap:\s*0\.75rem/.test(methSummary), '.observatori-methodology-summary keeps a gap before the toggle');
+  const methTitle = rule(css, '.observatori-methodology-summary-title') || '';
+  assert.ok(/min-width:\s*0/.test(methTitle), '.observatori-methodology-summary-title can shrink inside flex row');
+  const methArrow = rule(css, '.methodology-arrow') || '';
+  assert.ok(/white-space:\s*nowrap/.test(methArrow), '.methodology-arrow does not wrap its chevron');
+  assert.ok(/flex-shrink:\s*0/.test(methArrow), '.methodology-arrow does not shrink inside flex row');
+
+  const indexHtml = fl.read('public/index.html');
+  for (const id of ['line-picker-search-input', 'disruptions-search-input']) {
+    const blockRe = new RegExp(`<div class="line-picker-search-bar[^>]*>\\s*(<svg\\b[^>]*>)[\\s\\S]*?(<input\\b[^>]*id="${id}"[^>]*>)`);
+    const m = blockRe.exec(indexHtml);
+    assert.ok(m, `public/index.html contains search bar for #${id}`);
+    assert.ok(/aria-hidden="true"/.test(m[1]), `#${id} decorative search SVG has aria-hidden="true"`);
+    const ph = /placeholder="([^"]*)"/.exec(m[2]);
+    assert.ok(ph, `#${id} defines a placeholder`);
+    assert.ok(!ph[1].includes('🔍'), `#${id} HTML placeholder omits duplicate search emoji`);
+    assert.ok(ph[1].length <= 34, `#${id} HTML placeholder fits 360px modal input (${ph[1].length} chars)`);
+  }
+
+  for (const [locale, keys] of [
+    ['ca', ['picker.headerSearch']],
+    ['es', ['picker.search', 'picker.headerSearch', 'disruptions.searchPlaceholder']],
+    ['en', ['picker.search', 'picker.headerSearch', 'disruptions.searchPlaceholder']]
+  ]) {
+    const src = fl.read(`public/js/i18n/main/${locale}.js`);
+    for (const key of keys) {
+      const m = new RegExp(`'${key.replace('.', '\\.')}':\\s*"([^"]*)"`).exec(src);
+      assert.ok(m, `${locale}.js defines ${key}`);
+      assert.ok(!m[1].includes('🔍'), `${locale}.js ${key} omits duplicate search emoji`);
+      assert.ok(m[1].length <= 34, `${locale}.js ${key} fits 360px modal input (${m[1].length} chars)`);
+    }
+  }
+
+  assert.ok(!/\.cookie-banner\b/.test(css), 'orphaned .cookie-banner CSS is removed');
+  ok('responsive chrome fixes hold (stacked sched-seg-btn, un-underlined nav pills, nowrap methodology arrow, icon-free modal search, no .cookie-banner CSS)');
 }
 
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
