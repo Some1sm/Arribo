@@ -665,3 +665,366 @@ func TestSharedAnalyticsCachesDoNotStoreErrorsOrFalsy(t *testing.T) {
 			nilSrv.operatorCache.Len(), nilSrv.incidentCache.Len(), nilSrv.gpsGapCache.Len())
 	}
 }
+
+func assertMCPError(t *testing.T, rec *httptest.ResponseRecorder, wantHTTP, wantCode int, wantID any) {
+	t.Helper()
+	if rec.Code != wantHTTP {
+		t.Fatalf("expected HTTP %d, got %d: %s", wantHTTP, rec.Code, rec.Body.String())
+	}
+	v, err := parseJSON(rec.Body.Bytes())
+	if err != nil {
+		t.Fatalf("invalid JSON error response: %v (%s)", err, rec.Body.String())
+	}
+	env, _ := v.(*Obj)
+	if env == nil {
+		t.Fatalf("expected object error response, got %T", v)
+	}
+	keys := env.Keys()
+	if len(keys) != 3 || keys[0] != "jsonrpc" || keys[1] != "id" || keys[2] != "error" {
+		t.Fatalf("unexpected error envelope key order: %v (%s)", keys, rec.Body.String())
+	}
+	if env.Get("id") != wantID {
+		t.Fatalf("expected id=%v (%T), got %v (%T) in %s", wantID, wantID, env.Get("id"), env.Get("id"), rec.Body.String())
+	}
+	errObj, _ := env.Get("error").(*Obj)
+	if errObj == nil {
+		t.Fatalf("expected error object, got %s", rec.Body.String())
+	}
+	errKeys := errObj.Keys()
+	if len(errKeys) != 2 || errKeys[0] != "code" || errKeys[1] != "message" {
+		t.Fatalf("unexpected error object key order: %v (%s)", errKeys, rec.Body.String())
+	}
+	if gotCode := int(jsNumber(errObj.Get("code"))); gotCode != wantCode {
+		t.Fatalf("expected JSON-RPC error %d, got %d: %s", wantCode, gotCode, rec.Body.String())
+	}
+}
+
+func TestMCPJSONRPCValidation(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	// Invalid id types -> HTTP 400 + -32600 with id: null
+	invalidIDs := []string{
+		`{"jsonrpc":"2.0","id":null,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":true,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":false,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":[],"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":[1],"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":{},"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":1e309,"method":"ping"}`,
+	}
+	for _, body := range invalidIDs {
+		rec := doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusBadRequest, -32600, nil)
+	}
+
+	// Invalid jsonrpc with invalid id must not echo invalid id
+	rec := doMCPReq(t, s, "POST", `{"jsonrpc":"1.0","id":true,"method":"ping"}`, nil)
+	assertMCPError(t, rec, http.StatusBadRequest, -32600, nil)
+
+	// Valid string and numeric IDs succeed and echo their id
+	for _, tc := range []struct {
+		body   string
+		wantID any
+	}{
+		{`{"jsonrpc":"2.0","id":"req-abc","method":"ping"}`, "req-abc"},
+		{`{"jsonrpc":"2.0","id":42,"method":"ping"}`, float64(42)},
+	} {
+		rec = doMCPReq(t, s, "POST", tc.body, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d: %s", tc.body, rec.Code, rec.Body.String())
+		}
+		v, err := parseJSON(rec.Body.Bytes())
+		if err != nil {
+			t.Fatalf("invalid json: %v", err)
+		}
+		if field(v, "id") != tc.wantID {
+			t.Fatalf("expected echoed id %v, got %v", tc.wantID, field(v, "id"))
+		}
+	}
+
+	// Non-object params -> HTTP 200 + -32602
+	invalidParams := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"ping","params":null}`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping","params":[]}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":"bad"}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":123}`,
+		`{"jsonrpc":"2.0","id":5,"method":"resources/read","params":true}`,
+	}
+	for i, body := range invalidParams {
+		rec = doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusOK, -32602, float64(i+1))
+	}
+
+	// Non-object arguments -> HTTP 200 + -32602
+	invalidArgs := []string{
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_service_health","arguments":null}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_service_health","arguments":[]}}`,
+		`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_service_health","arguments":"bad"}}`,
+		`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_service_health","arguments":42}}`,
+		`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"get_service_health","arguments":false}}`,
+	}
+	for i, body := range invalidArgs {
+		rec = doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusOK, -32602, float64(10+i))
+	}
+}
+
+func TestMCPResourceReadValidation(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	// Missing or non-string uri -> -32602
+	badURI := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"resources/read"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":null}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":123}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":true}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":[]}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":{}}}`,
+	}
+	for i, body := range badURI {
+		rec := doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusOK, -32602, float64(i+1))
+	}
+
+	// Valid string uri matching no resource -> -32002
+	for i, body := range []string{
+		`{"jsonrpc":"2.0","id":20,"method":"resources/read","params":{"uri":"arribo://nope"}}`,
+		`{"jsonrpc":"2.0","id":21,"method":"resources/read","params":{"uri":""}}`,
+	} {
+		rec := doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusOK, -32002, float64(20+i))
+	}
+}
+
+func TestMCPSchemaDefinitionsAndDeterministicOrder(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	rec1 := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, nil)
+	rec2 := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, nil)
+	if rec1.Code != http.StatusOK || rec1.Body.String() != rec2.Body.String() {
+		t.Fatalf("tools/list not deterministic: %d vs %d", rec1.Code, rec2.Code)
+	}
+
+	v, err := parseJSON(rec1.Body.Bytes())
+	if err != nil {
+		t.Fatalf("invalid tools/list json: %v", err)
+	}
+	tools, _ := field(field(v, "result"), "tools").([]any)
+	byName := map[string]*Obj{}
+	for _, raw := range tools {
+		o, _ := raw.(*Obj)
+		if o != nil {
+			byName[jsString(o.Get("name"))] = o
+		}
+	}
+
+	// get_punctuality_summary hours enum [24, 48, 168]
+	psHours, _ := field(field(field(byName["get_punctuality_summary"], "inputSchema"), "properties"), "hours").(*Obj)
+	if psHours == nil {
+		t.Fatalf("missing get_punctuality_summary hours schema")
+	}
+	if string(toJSON(psHours.Get("enum"))) != "[24,48,168]" {
+		t.Fatalf("expected hours enum [24,48,168], got %s", toJSON(psHours.Get("enum")))
+	}
+	if jsNumber(psHours.Get("default")) != 24 {
+		t.Fatalf("expected hours default 24, got %v", psHours.Get("default"))
+	}
+
+	// get_recent_incidents lineId enum "1".."8"
+	incLine, _ := field(field(field(byName["get_recent_incidents"], "inputSchema"), "properties"), "lineId").(*Obj)
+	if incLine == nil || string(toJSON(incLine.Get("enum"))) != `["1","2","3","4","5","6","7","8"]` {
+		t.Fatalf("unexpected lineId schema: %s", toJSON(incLine))
+	}
+
+	// get_gps_gaps lineCode enum "L1".."L8"
+	gapLine, _ := field(field(field(byName["get_gps_gaps"], "inputSchema"), "properties"), "lineCode").(*Obj)
+	if gapLine == nil || string(toJSON(gapLine.Get("enum"))) != `["L1","L2","L3","L4","L5","L6","L7","L8"]` {
+		t.Fatalf("unexpected lineCode schema: %s", toJSON(gapLine))
+	}
+}
+
+func TestMCPStrictToolArgumentsAndCacheBounds(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	var calls int
+	s := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		calls++
+		return O(), nil
+	})
+
+	badCalls := []string{
+		// Unknown keys on all six tools
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_service_health","arguments":{"extra":1}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_mataro_fleet_status","arguments":{"extra":true}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_catalonia_feeds_status","arguments":{"extra":"x"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24,"extra":1}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"extra":1}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7,"extra":1}}}`,
+
+		// Non-integer / wrong-type numeric arguments
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":null}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":true}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":"24"}}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":[24]}}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24.5}}}`,
+		`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":null}}}`,
+		`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":false}}}`,
+		`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":"24"}}}`,
+		`{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":12.5}}}`,
+		`{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"limit":true}}}`,
+		`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"limit":10.2}}}`,
+		`{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":null}}}`,
+		`{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":"7"}}}`,
+		`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7.5}}}`,
+
+		// Out-of-range integers
+		`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":0}}}`,
+		`{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":169}}}`,
+		`{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"limit":0}}}`,
+		`{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"limit":51}}}`,
+		`{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":0}}}`,
+		`{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":31}}}`,
+
+		// Invalid lineId / lineCode values
+		`{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"lineId":null}}}`,
+		`{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"lineId":1}}}`,
+		`{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"lineId":""}}}`,
+		`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"lineId":"9"}}}`,
+		`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"lineId":"L1"}}}`,
+		`{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"lineId":" 1 "}}}`,
+		`{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"lineCode":null}}}`,
+		`{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"lineCode":2}}}`,
+		`{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"lineCode":""}}}`,
+		`{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"lineCode":"2"}}}`,
+		`{"jsonrpc":"2.0","id":37,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"lineCode":"L9"}}}`,
+		`{"jsonrpc":"2.0","id":38,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"lineCode":"l2"}}}`,
+	}
+
+	for i, body := range badCalls {
+		rec := doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusOK, -32602, float64(i+1))
+	}
+
+	if calls != 0 {
+		t.Fatalf("expected 0 worker bridge calls for invalid tool arguments, got %d", calls)
+	}
+	if s.incidentCache.Len() != 0 || s.gpsGapCache.Len() != 0 || s.operatorCache.Len() != 0 {
+		t.Fatalf("invalid arguments polluted analytics caches: inc=%d gap=%d op=%d",
+			s.incidentCache.Len(), s.gpsGapCache.Len(), s.operatorCache.Len())
+	}
+}
+
+func TestMCPPunctualitySummaryAlignedWindows(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	var opHours []float64
+	s := newTestMCPServer(t, func(op string, args any, _ float64) (any, error) {
+		if op == "getOperatorReport" {
+			h := jsNumber(field(args, "hours"))
+			opHours = append(opHours, h)
+			return O("windowHours", h, "operators", []any{O("id", "renfe_rodalies", "visits", 10.0)}), nil
+		}
+		return O(), nil
+	})
+	now := float64(nowMs())
+	for _, h := range []string{"24", "48", "168"} {
+		s.reports.cached[h] = newReportEntry(O(
+			"summary", O("windowHours", h, "totalVisits", 100.0),
+			"meta", O("generatedTimestamp", now),
+		))
+	}
+
+	// Non-bucketed integers must be rejected with -32602
+	for i, badH := range []string{"1", "12", "36", "72", "96", "169", "0", "-24"} {
+		body := `{"jsonrpc":"2.0","id":` + itoa(i+1) + `,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":` + badH + `}}}`
+		rec := doMCPReq(t, s, "POST", body, nil)
+		assertMCPError(t, rec, http.StatusOK, -32602, float64(i+1))
+	}
+	if len(opHours) != 0 {
+		t.Fatalf("rejected hours should not query worker, got %v", opHours)
+	}
+
+	// Default (omitted hours -> 24), 24, 48, 168 all align Mataró and rail windows
+	for _, tc := range []struct {
+		body    string
+		wantH   float64
+		wantStr string
+	}{
+		{`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"get_punctuality_summary"}}`, 24, "24"},
+		{`{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, 24, "24"},
+		{`{"jsonrpc":"2.0","id":102,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":48}}}`, 48, "48"},
+		{`{"jsonrpc":"2.0","id":103,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":168}}}`, 168, "168"},
+	} {
+		payload := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", tc.body, nil))
+		if jsNumber(payload.Get("hours")) != tc.wantH {
+			t.Fatalf("expected hours=%v, got %v", tc.wantH, payload.Get("hours"))
+		}
+		if gotMataro := jsString(field(field(payload.Get("mataro"), "summary"), "windowHours")); gotMataro != tc.wantStr {
+			t.Fatalf("expected mataro window %q, got %q", tc.wantStr, gotMataro)
+		}
+		if gotRail := jsNumber(field(payload.Get("railOperators"), "windowHours")); gotRail != tc.wantH {
+			t.Fatalf("expected rail window %v, got %v", tc.wantH, gotRail)
+		}
+	}
+}
+
+func TestMCPWorkerPayloadErrorsSetIsError(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	assertToolIsError := func(t *testing.T, rec *httptest.ResponseRecorder, wantSubstr string) {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected HTTP 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		env, err := parseJSON(rec.Body.Bytes())
+		if err != nil {
+			t.Fatalf("invalid json: %v", err)
+		}
+		if !truthy(field(field(env, "result"), "isError")) {
+			t.Fatalf("expected isError=true, got: %s", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), wantSubstr) {
+			t.Fatalf("expected %q in response: %s", wantSubstr, rec.Body.String())
+		}
+	}
+
+	// 1. generateReport payload error on get_punctuality_summary
+	s1 := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		if op == "generateReport" {
+			return O("error", "mataro report failed"), nil
+		}
+		return O("operators", []any{}), nil
+	})
+	rec := doMCPReq(t, s1, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, nil)
+	assertToolIsError(t, rec, "mataro report failed")
+
+	// 2. getOperatorReport payload error on get_punctuality_summary (with cached Mataró report)
+	s2 := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		return O("error", "operator query failed"), nil
+	})
+	s2.reports.cached["24"] = newReportEntry(O(
+		"summary", O("totalVisits", 10.0),
+		"meta", O("generatedTimestamp", float64(nowMs())),
+	))
+	rec = doMCPReq(t, s2, "POST", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`, nil)
+	assertToolIsError(t, rec, "operator query failed")
+
+	// 3. getDelayIncidents payload error on get_recent_incidents
+	rec = doMCPReq(t, s2, "POST", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24}}}`, nil)
+	assertToolIsError(t, rec, "operator query failed")
+
+	// 4. getGpsGapHotspots payload error on get_gps_gaps
+	rec = doMCPReq(t, s2, "POST", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_gps_gaps","arguments":{"days":7}}}`, nil)
+	assertToolIsError(t, rec, "operator query failed")
+}
