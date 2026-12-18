@@ -250,7 +250,8 @@ func newWorker(out func(serverMsg)) *Worker {
 
 func (k *Worker) sendToMaster(typ string, payload any) {
 	m := serverMsg{typ: typ}
-	if typ == "REPORT_CACHE_UPDATE" {
+	switch typ {
+	case "REPORT_CACHE_UPDATE":
 		if p, ok := payload.(*Obj); ok {
 			e, _ := p.Get("report").(*reportEntry)
 			m.report = e
@@ -258,7 +259,11 @@ func (k *Worker) sendToMaster(typ string, payload any) {
 			rest.Delete("report")
 			m.payload = passJSON(rest)
 		}
-	} else {
+	case "FLEET_UPDATE":
+		// FLEET_UPDATE carries pre-built immutable vehicle snapshots (without
+		// history) in-process; pass directly without recursive passJSON cloning.
+		m.payload = payload
+	default:
 		m.payload = passJSON(payload)
 	}
 	k.out(m)

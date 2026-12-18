@@ -35,9 +35,10 @@ var Undefined = undefinedT{}
 // most objects have a handful of keys, where a scan beats a map and costs a
 // fraction of the memory. Objects past objIndexMin keys also get a map index.
 type Obj struct {
-	kvs   []objKV
-	index map[string]int32
-	nIdx  int32 // keys that are array indices (they enumerate first)
+	kvs           []objKV
+	index         map[string]int32
+	nIdx          int32 // keys that are array indices (they enumerate first)
+	fleetSnapshot bool  // true for read-only IPC vehicle snapshots shared across goroutines
 }
 
 type objKV struct {

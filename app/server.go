@@ -957,12 +957,13 @@ func (c *sseClient) nextFrame() (frame []byte, isPing bool, ok bool) {
 }
 
 type fleetBroadcaster struct {
-	s         *Server
-	clients   []*sseClient
-	perClient map[string]int
-	latest    []byte // the latest snapshot's JSON, nil before the first
-	stop      chan struct{}
-	closed    bool
+	s              *Server
+	clients        []*sseClient
+	perClient      map[string]int
+	latestSnapshot *Obj   // latest immutable snapshot passed to broadcast; nil before first
+	latest         []byte // cached JSON of latestSnapshot, lazily populated when a client connects
+	stop           chan struct{}
+	closed         bool
 }
 
 const sseMaxClients = 200
@@ -979,7 +980,57 @@ func newFleetBroadcaster(s *Server) *fleetBroadcaster {
 	return &fleetBroadcaster{s: s, perClient: map[string]int{}}
 }
 
+// fleetSnapshotReadyForSSE reports whether every vehicle in snapshot already
+// omits "history" and has normalized lat/lon/latitude/longitude coordinates,
+// allowing SSE framing to skip stripFleetHistory's per-vehicle rebuild.
+func fleetSnapshotReadyForSSE(snapshot *Obj) bool {
+	if snapshot == nil {
+		return true
+	}
+	raw, ok := snapshot.Get("vehicles").([]any)
+	if !ok || len(raw) == 0 {
+		return true
+	}
+	for _, item := range raw {
+		o, ok := item.(*Obj)
+		if !ok || o == nil || o.fleetSnapshot {
+			continue
+		}
+		if o.Has("history") {
+			return false
+		}
+		if o.IsUndef("lat") {
+			if rawLat := o.Get("latitude"); !isNullish(rawLat) && isFinite(jsNumber(rawLat)) {
+				return false
+			}
+		}
+		if o.IsUndef("lon") {
+			if rawLon := o.Get("longitude"); !isNullish(rawLon) && isFinite(jsNumber(rawLon)) {
+				return false
+			}
+		}
+		if o.IsUndef("latitude") {
+			if rawLat := o.Get("lat"); !isNullish(rawLat) && isFinite(jsNumber(rawLat)) {
+				return false
+			}
+		}
+		if o.IsUndef("longitude") {
+			if rawLon := o.Get("lon"); !isNullish(rawLon) && isFinite(jsNumber(rawLon)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (b *fleetBroadcaster) frame() []byte {
+	if b.latest == nil && b.latestSnapshot != nil {
+		snap := b.latestSnapshot
+		if !fleetSnapshotReadyForSSE(snap) {
+			snap = stripFleetHistory(snap)
+		}
+		b.latest = toJSON(snap)
+	}
 	if b.latest != nil {
 		return append(append([]byte("event: fleet\ndata: "), b.latest...), '\n', '\n')
 	}
@@ -1077,7 +1128,11 @@ func stripFleetHistory(snapshot *Obj) *Obj {
 }
 
 func (b *fleetBroadcaster) broadcast(snapshot *Obj) {
-	b.latest = toJSON(stripFleetHistory(snapshot))
+	b.latestSnapshot = snapshot
+	b.latest = nil
+	if len(b.clients) == 0 {
+		return
+	}
 	f := b.frame()
 	for _, c := range append([]*sseClient(nil), b.clients...) {
 		c.queue.pushLatest(f, sseMaxQueued)

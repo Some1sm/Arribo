@@ -572,6 +572,10 @@ func (t *MataroTracker) normalizeStopId(stopID any) string {
 
 // recordVehicleState stores a vehicle's telemetry for dead reckoning.
 func (t *MataroTracker) recordVehicleState(v *Obj) {
+	t.recordVehicleStateWithLastSeen(v, Undefined)
+}
+
+func (t *MataroTracker) recordVehicleStateWithLastSeen(v *Obj, lastSeenOverride any) {
 	if v == nil || !truthy(v.Get("vehicleId")) {
 		return
 	}
@@ -620,6 +624,10 @@ func (t *MataroTracker) recordVehicleState(v *Obj) {
 	}
 	histLat, _ := pickCoord(v.Get("lat"), v.Get("latitude"))
 	histLon, _ := pickCoord(v.Get("lon"), v.Get("longitude"))
+	lastSeen := lastSeenOverride
+	if isUndef(lastSeen) {
+		lastSeen = or(v.Get("lastSeen"), or(v.Get("timestamp"), now))
+	}
 	t.vehicleHistory.Set(vID, O(
 		"vehicleId", vID,
 		"lineId", lID,
@@ -631,7 +639,7 @@ func (t *MataroTracker) recordVehicleState(v *Obj) {
 		"hasSpeed", hasSpeed,
 		"delayMins", delay,
 		"hasDelay", hasDelay,
-		"lastSeen", jsNumber(or(v.Get("lastSeen"), or(v.Get("timestamp"), now))),
+		"lastSeen", jsNumber(lastSeen),
 		"observedAt", observedAt,
 		"directionName", or(v.Get("directionName"), ""),
 		"origin", or(v.Get("origin"), ""),
@@ -678,9 +686,7 @@ func (t *MataroTracker) syncFleetVehicles(vehicles any) {
 		if !isMataro {
 			continue
 		}
-		c := v.Clone()
-		c.Set("lastSeen", or(v.Get("lastSeen"), now))
-		t.recordVehicleState(c)
+		t.recordVehicleStateWithLastSeen(v, or(v.Get("lastSeen"), now))
 	}
 	t.invalidateLineDetailsCache()
 }
@@ -1066,7 +1072,7 @@ func (t *MataroTracker) stitchAnonymousVehicles(live []any, lineID string, route
 		return live
 	}
 	claimed := map[string]bool{}
-	for _, x := range live {
+	for idx, x := range live {
 		anon := asObj(x)
 		if !t.isAnonymousVehicle(anon) {
 			continue
@@ -1111,6 +1117,10 @@ func (t *MataroTracker) stitchAnonymousVehicles(live []any, lineID string, route
 		b := best.obj
 		claimed[best.vehicleID] = true
 		activeKnown[best.vehicleID] = true
+		if anon.fleetSnapshot {
+			anon = anon.Clone()
+			live[idx] = anon
+		}
 		anon.Set("vehicleId", best.vehicleID)
 		anon.Set("stitchedFromHistory", true)
 		for _, k := range []string{"lineName", "directionName", "origin", "destination"} {
