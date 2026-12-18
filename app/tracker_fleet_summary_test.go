@@ -33,6 +33,7 @@ func setupMataroBenchWorld(tb testing.TB, fixedNowMs int64) *World {
 
 	w := &World{name: "mataro-bench"}
 	w.siri = newSiriClient(w)
+	w.siri.setRpcBackend(func(op string, args *Obj) (any, error) { return []any{}, nil })
 	w.fr = newFlightRecorder(w)
 	w.tracker = newMataroTracker(w)
 	if len(w.tracker.linesData) != 8 {

@@ -19,6 +19,7 @@ func newTestMCPServer(t *testing.T, queryFn func(op string, args any, timeoutMs 
 	s := newTestServer(t, queryFn)
 	s.bridge = newWorkerBridge(s.w, s.reports)
 	s.limiter = newAPILimiter()
+	s.w.siri.setRpcBackend(func(op string, args *Obj) (any, error) { return []any{}, nil })
 	s.w.tracker.setAvisosRpcBackend(func() (*Obj, error) { return O("avisos", []any{}), nil })
 	return s
 }

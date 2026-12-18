@@ -87,6 +87,7 @@ func newBenchWorldWithSoap(
 		}
 	}
 	if soapFn != nil {
+		w.siri.setRpcBackend(nil)
 		w.siri.soap = soapFn
 	}
 	return w
