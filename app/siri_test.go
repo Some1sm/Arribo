@@ -1370,6 +1370,87 @@ func TestSiriRequestCoalescing(t *testing.T) {
 	})
 }
 
+func TestSiriCallSoapFallsBackToBrowserUserAgentOnWafPage(t *testing.T) {
+	waf := `<html><head><title>Request Rejected</title></head><body>The requested URL was rejected.</body></html>`
+	okXML := `<soap:Envelope><soap:Body><VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery></soap:Body></soap:Envelope>`
+
+	t.Run("primary app UA rejected, browser UA fallback serves SOAP", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		var uas []string
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			uas = append(uas, ua)
+			if ua == siriPrimaryUserAgent {
+				return 200, waf, nil
+			}
+			return 200, okXML, nil
+		}
+		status, body, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != 200 || body != okXML {
+			t.Fatalf("fallback result mismatch: status=%d err=%v body=%q", status, err, body)
+		}
+		if len(uas) != 2 || uas[0] != siriPrimaryUserAgent || uas[1] != siriFallbackUserAgent {
+			t.Fatalf("UA attempts = %q, want app then browser fallback", uas)
+		}
+	})
+
+	t.Run("primary app UA succeeds and no fallback is made", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		var calls int
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			calls++
+			if ua != siriPrimaryUserAgent {
+				t.Fatalf("unexpected UA %q", ua)
+			}
+			return 200, okXML, nil
+		}
+		status, body, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != 200 || body != okXML || calls != 1 {
+			t.Fatalf("primary attempt failed: status=%d err=%v calls=%d", status, err, calls)
+		}
+	})
+
+	t.Run("transport error is not retried with another UA", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		var calls int
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			calls++
+			return 0, "", errors.New("dial failed")
+		}
+		if _, _, err := c.callSoap("GetVehicleMonitoring", "<env/>"); err == nil {
+			t.Fatalf("expected transport error")
+		}
+		if calls != 1 {
+			t.Fatalf("calls = %d, want 1", calls)
+		}
+	})
+
+	t.Run("non-WAF error responses are not retried", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		var calls int
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			calls++
+			return 500, "<soap:Envelope/>", nil
+		}
+		status, _, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != 500 || calls != 1 {
+			t.Fatalf("expected single 500 attempt: status=%d err=%v calls=%d", status, err, calls)
+		}
+	})
+
+	t.Run("both attempts rejected returns rejected response after two calls", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		var calls int
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			calls++
+			return 200, waf, nil
+		}
+		status, body, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != 200 || body != waf || calls != 2 {
+			t.Fatalf("expected two WAF attempts: status=%d err=%v calls=%d", status, err, calls)
+		}
+	})
+}
+
 func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
 	w, c := newTestSiriClient(t)
 	now := nowMs()
