@@ -789,6 +789,7 @@ type serviceFilterOpts struct {
 type serviceSQL struct{ visits, logs string }
 
 func (r *dbReader) insertExcludedIDs(tempName string, ids []int64) error {
+	r.usedTemp = true
 	r.clearExcludedGen(tempName)
 	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
 		return err
@@ -971,6 +972,7 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 }
 
 func (r *dbReader) writeRelinkWindows(n int, rowArgs func(i int) (vehicleID, lineCode, fromTs, toTs any)) error {
+	r.usedTemp = true
 	r.relinkIdx = nil
 	r.relinkIdxValid = false
 	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {

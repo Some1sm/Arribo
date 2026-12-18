@@ -247,7 +247,14 @@ type HistoryDB struct {
 	readerSnaps            map[any]*readerSnapState
 	csvSnapTTL             time.Duration // optional override for tests; 0 = csvFilterCacheTTL
 	csvSnapMaxIDs          int           // optional override for tests; 0 = csvFilterMaxExcludedIDs
+	readConnMaxIdle        time.Duration // optional override for tests; 0 = historyDBReadConnMaxIdle
 }
+
+const (
+	historyDBReadMaxOpenConns = 4
+	historyDBReadMaxIdleConns = 1
+	historyDBReadConnMaxIdle  = 2 * time.Minute
+)
 
 func (h *HistoryDB) isClosed() bool { return h.closed.Load() }
 
@@ -506,9 +513,14 @@ func (h *HistoryDB) ensureOpen() bool {
 			var rdb *sql.DB
 			rdb, err = sql.Open("sqlite", readDSN)
 			if err == nil {
-				rdb.SetMaxOpenConns(4)
-				rdb.SetMaxIdleConns(4)
+				rdb.SetMaxOpenConns(historyDBReadMaxOpenConns)
+				rdb.SetMaxIdleConns(historyDBReadMaxIdleConns)
 				rdb.SetConnMaxLifetime(0)
+				idleTime := h.readConnMaxIdle
+				if idleTime <= 0 {
+					idleTime = historyDBReadConnMaxIdle
+				}
+				rdb.SetConnMaxIdleTime(idleTime)
 				ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
 				err = rdb.PingContext(ctx)
 				cancel()
@@ -1551,6 +1563,7 @@ type dbReader struct {
 	conn           *sql.Conn
 	relinkIdx      *anomalyIndex
 	relinkIdxValid bool
+	usedTemp       bool
 }
 
 func (h *HistoryDB) readPool() (*sql.DB, error) {
@@ -1581,13 +1594,23 @@ func (h *HistoryDB) acquireReader() (*dbReader, error) {
 }
 
 func (r *dbReader) close() {
-	if r != nil && r.conn != nil {
-		_ = r.conn.Close()
-		r.conn = nil
+	if r == nil || r.conn == nil {
+		return
 	}
+	if r.usedTemp {
+		_ = execOn(r.conn, "DROP TABLE IF EXISTS temp.excluded_logs; DROP TABLE IF EXISTS temp.excluded_visits; DROP TABLE IF EXISTS temp.relink_windows;")
+		r.clearReaderSnap()
+		r.usedTemp = false
+	}
+	_ = execOn(r.conn, "PRAGMA shrink_memory;")
+	_ = r.conn.Close()
+	r.conn = nil
 }
 
 func (r *dbReader) exec(q string, args ...any) error {
+	if strings.Contains(q, "CREATE TEMP TABLE") {
+		r.usedTemp = true
+	}
 	r.h.fireQueryHooks(q)
 	return execOn(r.conn, q, args...)
 }
@@ -1703,6 +1726,7 @@ func (r *dbReader) setExcludedGen(table string, gen uint64) {
 	if r == nil || r.h == nil {
 		return
 	}
+	r.usedTemp = true
 	key := r.rawConnKey()
 	if key == nil {
 		return
@@ -1722,6 +1746,19 @@ func (r *dbReader) setExcludedGen(table string, gen uint64) {
 	} else if table == "visits" {
 		st.visitsGen = gen
 	}
+}
+
+func (r *dbReader) clearReaderSnap() {
+	if r == nil || r.h == nil {
+		return
+	}
+	key := r.rawConnKey()
+	if key == nil {
+		return
+	}
+	r.h.csvSnapMu.Lock()
+	delete(r.h.readerSnaps, key)
+	r.h.csvSnapMu.Unlock()
 }
 
 func (r *dbReader) clearExcludedGen(tempTableName string) {

@@ -539,22 +539,23 @@ func defaultRtSources() []rtSource {
 }
 
 // pollTrips refreshes trip-level delays.
-// syncTimetable (re)opens the imported timetable when the file appears or
-// is replaced by a refresh; an open handle keeps reading the old file until
-// then, so a refresh never breaks a lookup in progress.
+// syncTimetable acquires the imported timetable from the shared process-wide
+// pool when the file appears or is replaced by a refresh; sharedRailTT owns
+// handle closure (with a grace period on refresh) so a refresh never breaks a
+// lookup in progress.
 func (p *rtPoller) syncTimetable(ctx context.Context) {
 	path := gtfsTimetablePath(p.src.AgencyID)
 	fi, err := os.Stat(path)
-	if err != nil || fi.ModTime().Equal(p.ttMod) {
+	if err != nil {
 		return
 	}
-	tt, err := openRtTimetable(path)
+	if p.tt != nil && fi.ModTime().Equal(p.ttMod) {
+		return
+	}
+	tt, err := sharedRailTT.get(p.src.AgencyID)
 	if err != nil || tt == nil {
 		log.Printf("[GTFS-RT] %s: timetable not opened: %v", p.src.AgencyID, err)
 		return
-	}
-	if p.tt != nil {
-		_ = p.tt.db.Close()
 	}
 	p.tt, p.ttMod = tt, fi.ModTime()
 	if routes, err := tt.catalogRoutes(ctx); err == nil {
@@ -891,11 +892,6 @@ func rtNextInterval(guard *upstreamBackoff, key string, normalEvery time.Duratio
 // (trip updates first, so the first snapshot can carry delays).
 func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	defer wg.Done()
-	defer func() {
-		if p.tt != nil {
-			_ = p.tt.db.Close()
-		}
-	}()
 	guard := p.backoffGuard()
 	tripKey := "rt:" + p.src.AgencyID + ":trips"
 	vehKey := "rt:" + p.src.AgencyID + ":vehicles"

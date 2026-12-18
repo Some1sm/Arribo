@@ -498,9 +498,9 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 
 	// Page 1..4 of delay_logs.
 	for p := 1; p <= 4; p++ {
-		beforeSQL := totalSQL.Load()
+		beforePhantom := phantomRuns.Load()
+		beforeCount := countRuns.Load()
 		got := h.exportDelayLogsCsv(hours, float64(p), 5.0)
-		pageOps := totalSQL.Load() - beforeSQL
 		if !got.IsUndef("error") {
 			t.Fatalf("cached delay_logs page %d error: %v", p, got.Get("error"))
 		}
@@ -511,17 +511,18 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 			t.Errorf("delay_logs page %d meta mismatch: got total=%v pages=%v, want total=%v pages=%v",
 				p, got.Num("total"), got.Num("totalPages"), uncachedLogs[p-1].Num("total"), uncachedLogs[p-1].Num("totalPages"))
 		}
-		// Warm pages on the same pooled connection should execute just the page SELECT (1 SQL op).
-		if p >= 2 && pageOps != 1 {
-			t.Errorf("delay_logs warm page %d executed %d SQL ops, want 1", p, pageOps)
+		// Warm pages repopulate temp.excluded_logs from cached excludedIDs after dbReader.close()
+		// drops temp tables, without re-running findPhantomStretches or COUNT(*).
+		if p >= 2 && (phantomRuns.Load() != beforePhantom || countRuns.Load() != beforeCount) {
+			t.Errorf("delay_logs warm page %d unexpectedly re-ran phantom/count queries", p)
 		}
 	}
 
 	// Page 1..3 of stop_visits for the same hoursBack should reuse findPhantomStretches!
 	for p := 1; p <= 3; p++ {
-		beforeSQL := totalSQL.Load()
+		beforePhantom := phantomRuns.Load()
+		beforeCount := countRuns.Load()
 		got := h.exportStopVisitsCsv(hours, float64(p), 3.0)
-		pageOps := totalSQL.Load() - beforeSQL
 		if !got.IsUndef("error") {
 			t.Fatalf("cached stop_visits page %d error: %v", p, got.Get("error"))
 		}
@@ -532,8 +533,8 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 			t.Errorf("stop_visits page %d meta mismatch: got total=%v pages=%v, want total=%v pages=%v",
 				p, got.Num("total"), got.Num("totalPages"), uncachedVisits[p-1].Num("total"), uncachedVisits[p-1].Num("totalPages"))
 		}
-		if p >= 2 && pageOps != 1 {
-			t.Errorf("stop_visits warm page %d executed %d SQL ops, want 1", p, pageOps)
+		if p >= 2 && (phantomRuns.Load() != beforePhantom || countRuns.Load() != beforeCount) {
+			t.Errorf("stop_visits warm page %d unexpectedly re-ran phantom/count queries", p)
 		}
 	}
 

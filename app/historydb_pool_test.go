@@ -444,3 +444,127 @@ func BenchmarkConcurrentReadsWithPingAndWrite(b *testing.B) {
 		b.ReportMetric(float64(totalWriteNs)/float64(b.N)/1e6, "write_ms/op")
 	})
 }
+
+func TestHistoryDBReaderCloseReclaimsTempTablesAndSnaps(t *testing.T) {
+	h := newTestHistoryDB(t)
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	if err := r.insertExcludedIDs("excluded_logs", []int64{1, 2, 3}); err != nil {
+		r.close()
+		t.Fatalf("insertExcludedIDs(logs): %v", err)
+	}
+	r.setExcludedGen("logs", 1)
+	if err := r.insertExcludedIDs("excluded_visits", []int64{10, 20}); err != nil {
+		r.close()
+		t.Fatalf("insertExcludedIDs(visits): %v", err)
+	}
+	r.setExcludedGen("visits", 2)
+	if err := r.setRelinkWindows([]*Obj{
+		O("vehicleId", "2670", "lineCode", "L1", "staleFromTs", 1000.0, "staleToTs", 2000.0),
+	}); err != nil {
+		r.close()
+		t.Fatalf("setRelinkWindows: %v", err)
+	}
+
+	key := r.rawConnKey()
+	h.csvSnapMu.Lock()
+	_, hadSnap := h.readerSnaps[key]
+	h.csvSnapMu.Unlock()
+	if !hadSnap {
+		r.close()
+		t.Fatal("expected readerSnaps entry before dbReader.close()")
+	}
+
+	r.close()
+
+	h.csvSnapMu.Lock()
+	_, stillHasSnap := h.readerSnaps[key]
+	h.csvSnapMu.Unlock()
+	if stillHasSnap {
+		t.Fatal("expected readerSnaps entry removed on dbReader.close()")
+	}
+
+	// Reacquire the pooled connection and verify no lingering temp table schema or rows.
+	r2, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("reacquireReader: %v", err)
+	}
+	defer r2.close()
+
+	rows, err := r2.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows')`)
+	if err != nil {
+		t.Fatalf("query sqlite_temp_master: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("expected all temp tables dropped on dbReader.close(), found %d remaining: %+v", len(rows), rows)
+	}
+}
+
+func TestHistoryDBReadPoolIdleExpiry(t *testing.T) {
+	dir := t.TempDir()
+	h := &HistoryDB{
+		dbPath:                 filepath.Join(dir, "idle_expiry.db"),
+		snapshotRetentionHours: 6,
+		delayRetentionDays:     30,
+		readConnMaxIdle:        40 * time.Millisecond,
+	}
+	if !h.init() {
+		t.Fatal("HistoryDB init failed")
+	}
+	t.Cleanup(func() { h.close() })
+
+	if got := h.readDB.Stats().MaxOpenConnections; got != 4 {
+		t.Fatalf("readDB MaxOpenConnections = %d, want 4", got)
+	}
+
+	// Hold 3 concurrent readers, then release all 3; SetMaxIdleConns(1) should cap idle to 1.
+	readers := make([]*dbReader, 3)
+	for i := range readers {
+		r, err := h.acquireReader()
+		if err != nil {
+			t.Fatalf("acquireReader[%d]: %v", i, err)
+		}
+		if _, err := r.get("SELECT 1 AS ok"); err != nil {
+			r.close()
+			t.Fatalf("reader[%d] query: %v", i, err)
+		}
+		readers[i] = r
+	}
+	for _, r := range readers {
+		r.close()
+	}
+	if idle := h.readDB.Stats().Idle; idle > 1 {
+		t.Fatalf("expected at most 1 idle readDB conn after release, got %d", idle)
+	}
+
+	// Wait for SetConnMaxIdleTime to close the remaining idle connection automatically.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := h.readDB.Stats()
+		if st.OpenConnections == 0 && st.Idle == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st := h.readDB.Stats(); st.OpenConnections != 0 || st.Idle != 0 {
+		t.Fatalf("expected idle readDB connections to close after SetConnMaxIdleTime, got open=%d idle=%d", st.OpenConnections, st.Idle)
+	}
+
+	// Maintenance routines and subsequent reader queries must remain functional after idle expiry.
+	h.pruneOldRecords()
+	if !h.checkpointPassive() {
+		t.Fatal("expected checkpointPassive to succeed after readDB idle expiry")
+	}
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader after idle expiry: %v", err)
+	}
+	defer r.close()
+	row, err := r.get("SELECT 1 AS ok")
+	if err != nil || row == nil || row.Num("ok") != 1 {
+		t.Fatalf("query after idle expiry failed: row=%v err=%v", row, err)
+	}
+}
