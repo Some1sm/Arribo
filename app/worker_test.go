@@ -799,3 +799,179 @@ func TestWorkerShutdownDbQueueWaitGroupRace(t *testing.T) {
 		t.Fatal("timed out waiting for post-shutdown DB_RESPONSE")
 	}
 }
+
+func TestWorkerForceStopClosesDBStoreHooksAndExited(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "transit_history.db")
+	t.Setenv("DB_PATH", dbPath)
+
+	k := newWorker(func(serverMsg) {})
+	if !k.db.init() {
+		t.Fatal("expected initial HistoryDB.init() to succeed")
+	}
+
+	var liveCalls, busCalls atomic.Int32
+	k.pollersMu.Lock()
+	k.stopLiveD = func() { liveCalls.Add(1) }
+	k.stopBusG = func() { busCalls.Add(1) }
+	k.pollersMu.Unlock()
+
+	// Hold k.w.mu to simulate a wedged worker goroutine.
+	k.w.mu.Lock()
+	k.forceStop()
+	// Calling forceStop a second time must be idempotent.
+	k.forceStop()
+	k.w.mu.Unlock()
+
+	if !k.db.isClosed() {
+		t.Fatal("expected k.db.isClosed() == true after forceStop")
+	}
+	k.db.handleMu.Lock()
+	dbNil := k.db.db == nil
+	connNil := k.db.conn == nil
+	readDBNil := k.db.readDB == nil
+	k.db.handleMu.Unlock()
+	if !dbNil || !connNil || !readDBNil {
+		t.Fatalf("expected all SQLite handles closed and nil after forceStop, got dbNil=%v connNil=%v readDBNil=%v", dbNil, connNil, readDBNil)
+	}
+
+	select {
+	case <-k.exited:
+	default:
+		t.Fatal("expected k.exited closed after forceStop")
+	}
+
+	if liveCalls.Load() != 1 || busCalls.Load() != 1 {
+		t.Fatalf("expected store hooks to run once each, got stopLiveD=%d stopBusG=%d", liveCalls.Load(), busCalls.Load())
+	}
+
+	// Verify a replacement HistoryDB on the same path initializes and operates cleanly without SQLITE_BUSY.
+	replacement := newHistoryDB()
+	t.Cleanup(func() { replacement.close() })
+	if !replacement.init() {
+		t.Fatal("expected replacement HistoryDB.init() to succeed without SQLITE_BUSY")
+	}
+	now := float64(time.Now().UnixMilli())
+	replacement.recordVehicleSnapshot(O(
+		"vehicleId", "2670",
+		"lineId", "1",
+		"lineCode", "L1",
+		"lat", 41.538,
+		"lon", 2.445,
+		"timestamp", now,
+	))
+	trail := replacement.getVehicleTrail("2670", 10)
+	if len(trail) != 1 {
+		t.Fatalf("expected replacement HistoryDB to read back inserted snapshot, got %d rows", len(trail))
+	}
+}
+
+func TestWorkerForceStopWedgedWriteMuAndStoreTimeout(t *testing.T) {
+	t.Run("wedged writeMu does not block forceStop and subsequent close is idempotent", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "transit_history.db")
+		t.Setenv("DB_PATH", dbPath)
+
+		k := newWorker(func(serverMsg) {})
+		if !k.db.init() {
+			t.Fatal("expected HistoryDB.init() to succeed")
+		}
+
+		// Simulate a worker wedged while holding both k.w.mu and k.db.writeMu.
+		k.w.mu.Lock()
+		k.db.writeMu.Lock()
+
+		done := make(chan struct{})
+		go func() {
+			k.forceStop()
+			close(done)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			k.db.writeMu.Unlock()
+			k.w.mu.Unlock()
+			t.Fatal("forceStop blocked while k.db.writeMu was held")
+		}
+
+		if !k.db.isClosed() {
+			k.db.writeMu.Unlock()
+			k.w.mu.Unlock()
+			t.Fatal("expected k.db.isClosed() == true after forceStop")
+		}
+		k.db.handleMu.Lock()
+		dbNil := k.db.db == nil
+		readDBNil := k.db.readDB == nil
+		k.db.handleMu.Unlock()
+		if !dbNil || !readDBNil {
+			k.db.writeMu.Unlock()
+			k.w.mu.Unlock()
+			t.Fatalf("expected db and readDB closed even when writeMu is held, got dbNil=%v readDBNil=%v", dbNil, readDBNil)
+		}
+		select {
+		case <-k.exited:
+		default:
+			k.db.writeMu.Unlock()
+			k.w.mu.Unlock()
+			t.Fatal("expected k.exited closed after forceStop")
+		}
+
+		k.db.writeMu.Unlock()
+		k.w.mu.Unlock()
+
+		// Subsequent normal close must be idempotent and clean up the remaining conn reference.
+		k.db.close()
+		k.db.handleMu.Lock()
+		allNil := k.db.db == nil && k.db.conn == nil && k.db.readDB == nil
+		k.db.handleMu.Unlock()
+		if !allNil {
+			t.Fatal("expected all handles nil after subsequent close()")
+		}
+
+		replacement := newHistoryDB()
+		t.Cleanup(func() { replacement.close() })
+		if !replacement.init() {
+			t.Fatal("expected replacement HistoryDB.init() to succeed after wedged forceStop")
+		}
+	})
+
+	t.Run("hanging store hook respects bounded timeout", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "transit_history.db")
+		t.Setenv("DB_PATH", dbPath)
+
+		k := newWorker(func(serverMsg) {})
+		if !k.db.init() {
+			t.Fatal("expected HistoryDB.init() to succeed")
+		}
+		k.storeStopTimeout = 20 * time.Millisecond
+
+		releaseStore := make(chan struct{})
+		t.Cleanup(func() { close(releaseStore) })
+		var busCalls atomic.Int32
+
+		k.pollersMu.Lock()
+		k.stopLiveD = func() { <-releaseStore }
+		k.stopBusG = func() { busCalls.Add(1) }
+		k.pollersMu.Unlock()
+
+		start := time.Now()
+		k.w.mu.Lock()
+		k.forceStop()
+		k.w.mu.Unlock()
+		elapsed := time.Since(start)
+
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("expected forceStop to respect short storeStopTimeout, took %v", elapsed)
+		}
+		if busCalls.Load() != 1 {
+			t.Fatalf("expected non-hanging store hook stopBusG to run once, got %d", busCalls.Load())
+		}
+		if !k.db.isClosed() {
+			t.Fatal("expected k.db.isClosed() == true after forceStop timeout")
+		}
+		select {
+		case <-k.exited:
+		default:
+			t.Fatal("expected k.exited closed after forceStop timeout")
+		}
+	})
+}

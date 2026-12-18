@@ -226,6 +226,7 @@ type Worker struct {
 	dbQueueDone         chan struct{}
 	handlerWG           sync.WaitGroup
 	pollerStopTimeout   time.Duration
+	storeStopTimeout    time.Duration
 	handlerDrainTimeout time.Duration
 }
 
@@ -283,8 +284,8 @@ func (k *Worker) boot() {
 	})
 	k.registry.isInitialized = true
 	k.daemon.start()
-	k.stopBusG = startBusGapStore()
-	k.stopLiveD = startLiveDelayStore()
+	stopBusG := startBusGapStore()
+	stopLiveD := startLiveDelayStore()
 	stopRt := startGtfsRtPollers()
 	stopMov := startMoventisPoller()
 	stopSag := startSagalesPoller()
@@ -298,6 +299,8 @@ func (k *Worker) boot() {
 		stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
 	}
 	k.pollersMu.Lock()
+	k.stopBusG = stopBusG
+	k.stopLiveD = stopLiveD
 	k.stopRt = stopRt
 	k.stopMov = stopMov
 	k.stopSag = stopSag
@@ -348,14 +351,64 @@ func (k *Worker) stopPollers() <-chan struct{} {
 	return stopDone
 }
 
-// forceStop tears down a wedged worker's inbox, daemon timers, and pollers
-// without blocking on k.w.mu (which a wedged worker may still hold).
+// claimStores atomically claims store flush/stop hooks so each runs at most once.
+func (k *Worker) claimStores() (stopLiveD, stopBusG func()) {
+	k.pollersMu.Lock()
+	stopLiveD, stopBusG = k.stopLiveD, k.stopBusG
+	k.stopLiveD, k.stopBusG = nil, nil
+	k.pollersMu.Unlock()
+	return stopLiveD, stopBusG
+}
+
+// stopStoresBounded claims store stop hooks and runs them concurrently up to timeout.
+func (k *Worker) stopStoresBounded(timeout time.Duration) {
+	stopLiveD, stopBusG := k.claimStores()
+	if stopLiveD == nil && stopBusG == nil {
+		return
+	}
+	var stopWG sync.WaitGroup
+	for _, stop := range []func(){stopLiveD, stopBusG} {
+		if stop != nil {
+			stopWG.Add(1)
+			go func(fn func()) {
+				defer stopWG.Done()
+				fn()
+			}(stop)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		stopWG.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		log.Printf("[Worker] Force-stop store flush timed out after %s; continuing", timeout)
+	}
+}
+
+// forceStop tears down a wedged worker's inbox, daemon timers, pollers,
+// live stores, SQLite pools, and exited channel without blocking on k.w.mu
+// (which a wedged worker may still hold). Shared k.railTT is left open for
+// the replacement worker.
 func (k *Worker) forceStop() {
 	k.inbox.close()
 	if k.daemon != nil {
 		k.daemon.cancelTimers()
 	}
 	k.stopPollers()
+	storeStopTimeout := k.storeStopTimeout
+	if storeStopTimeout <= 0 {
+		storeStopTimeout = 500 * time.Millisecond
+	}
+	k.stopStoresBounded(storeStopTimeout)
+	if k.db != nil {
+		k.db.forceClose()
+	}
+	k.exit()
 }
 
 // dispatch routes control messages (PING, SHUTDOWN) outside the 32-slot
@@ -605,11 +658,12 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 			}
 		})
 		// Reserved persistence flush window: flush stores and visits, then close timetables and SQLite (WAL checkpoint).
-		if k.stopLiveD != nil {
-			k.stopLiveD()
+		stopLiveD, stopBusG := k.claimStores()
+		if stopLiveD != nil {
+			stopLiveD()
 		}
-		if k.stopBusG != nil {
-			k.stopBusG()
+		if stopBusG != nil {
+			stopBusG()
 		}
 		if k.daemon != nil {
 			k.daemon.flushAllVisits()

@@ -228,6 +228,7 @@ func getMadridMonthRange(monthStr any) monthRange {
 type HistoryDB struct {
 	mu                     sync.Mutex
 	writeMu                sync.Mutex
+	handleMu               sync.Mutex
 	dbPath                 string
 	snapshotRetentionHours float64
 	delayRetentionDays     float64
@@ -481,7 +482,10 @@ func (h *HistoryDB) ensureOpen() bool {
 	if h.closed.Load() {
 		return false
 	}
-	if h.conn != nil && h.readDB != nil {
+	h.handleMu.Lock()
+	alreadyOpen := h.conn != nil && h.readDB != nil
+	h.handleMu.Unlock()
+	if alreadyOpen {
 		return true
 	}
 	if err := os.MkdirAll(filepath.Dir(h.dbPath), 0o755); err != nil {
@@ -497,8 +501,15 @@ func (h *HistoryDB) ensureOpen() bool {
 		var conn *sql.Conn
 		conn, err = db.Conn(context.Background())
 		if err == nil {
-			h.db, h.conn = db, conn
-			err = h.migrate()
+			h.handleMu.Lock()
+			if h.closed.Load() {
+				h.handleMu.Unlock()
+				err = errors.New("database closed")
+			} else {
+				h.db, h.conn = db, conn
+				h.handleMu.Unlock()
+				err = h.migrate()
+			}
 		}
 		if err == nil {
 			readDSN := "file:" + strings.NewReplacer("?", "%3F", "#", "%23").Replace(filepath.ToSlash(h.dbPath)) +
@@ -515,19 +526,36 @@ func (h *HistoryDB) ensureOpen() bool {
 				if err != nil {
 					_ = rdb.Close()
 				} else {
-					h.readDB = rdb
+					h.handleMu.Lock()
+					if h.closed.Load() {
+						h.handleMu.Unlock()
+						_ = rdb.Close()
+						err = errors.New("database closed")
+					} else {
+						h.readDB = rdb
+						h.handleMu.Unlock()
+					}
 				}
 			}
 		}
 		if err != nil {
-			if h.readDB != nil {
-				_ = h.readDB.Close()
-			}
-			if h.conn != nil {
-				_ = h.conn.Close()
-			}
-			_ = db.Close()
+			h.handleMu.Lock()
+			rdb, c, wdb := h.readDB, h.conn, h.db
 			h.db, h.conn, h.readDB = nil, nil, nil
+			h.handleMu.Unlock()
+			if rdb != nil {
+				_ = rdb.Close()
+			}
+			if c != nil {
+				_ = c.Close()
+			} else if conn != nil {
+				_ = conn.Close()
+			}
+			if wdb != nil {
+				_ = wdb.Close()
+			} else if db != nil {
+				_ = db.Close()
+			}
 		}
 	}
 	if err != nil {
@@ -1554,10 +1582,10 @@ type dbReader struct {
 }
 
 func (h *HistoryDB) readPool() (*sql.DB, error) {
-	h.mu.Lock()
+	h.handleMu.Lock()
 	rdb := h.readDB
-	h.mu.Unlock()
-	if rdb == nil {
+	h.handleMu.Unlock()
+	if rdb == nil || h.closed.Load() {
 		return nil, errors.New("database unavailable")
 	}
 	return rdb, nil
@@ -2147,6 +2175,59 @@ func (h *HistoryDB) close() {
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	h.closeDBLocked()
+}
+
+// forceClose tears down SQLite pools for a wedged worker without blocking on
+// h.mu or h.writeMu. It marks the database closed immediately, skips the WAL
+// truncate checkpoint, and closes the underlying *sql.DB pools directly when
+// a wedged goroutine still holds h.mu or h.writeMu.
+func (h *HistoryDB) forceClose() {
+	if h == nil {
+		return
+	}
+	h.closed.Store(true)
+	h.csvSnapMu.Lock()
+	h.csvSnaps = nil
+	h.csvSnapFlights = nil
+	h.readerSnaps = nil
+	h.csvSnapMu.Unlock()
+
+	gotMu := h.mu.TryLock()
+	if gotMu {
+		defer h.mu.Unlock()
+	}
+	gotWrite := h.writeMu.TryLock()
+	if gotWrite {
+		defer h.writeMu.Unlock()
+	}
+
+	h.handleMu.Lock()
+	rdb := h.readDB
+	h.readDB = nil
+	wdb := h.db
+	h.db = nil
+	var conn *sql.Conn
+	if gotMu && gotWrite {
+		conn = h.conn
+		h.conn = nil
+	}
+	h.handleMu.Unlock()
+
+	if rdb != nil {
+		if err := rdb.Close(); err != nil {
+			log.Printf("[HistoryDB] forceClose readDB error: %s", err.Error())
+		}
+	}
+	if conn != nil {
+		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
+			log.Printf("[HistoryDB] forceClose conn error: %s", err.Error())
+		}
+	}
+	if wdb != nil {
+		if err := wdb.Close(); err != nil {
+			log.Printf("[HistoryDB] forceClose db error: %s", err.Error())
+		}
+	}
 }
 
 // parseJSONValue is JSON.parse for a file's bytes (undefined on error).

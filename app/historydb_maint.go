@@ -4,6 +4,7 @@ package main
 // WAL checkpoints and close.
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -386,25 +387,39 @@ func (h *HistoryDB) closeDBLocked() {
 	h.csvSnapFlights = nil
 	h.readerSnaps = nil
 	h.csvSnapMu.Unlock()
-	if h.readDB != nil {
-		if err := h.readDB.Close(); err != nil {
+
+	h.handleMu.Lock()
+	rdb := h.readDB
+	h.readDB = nil
+	hasConn := h.conn != nil
+	hasDB := h.db != nil
+	h.handleMu.Unlock()
+
+	if rdb != nil {
+		if err := rdb.Close(); err != nil {
 			log.Printf("[HistoryDB] close readDB error: %s", err.Error())
 		}
-		h.readDB = nil
 	}
-	if h.conn == nil && h.db == nil {
+	if !hasConn && !hasDB {
 		return
 	}
-	h.checkpointTruncateLocked()
-	if h.conn != nil {
-		if err := h.conn.Close(); err != nil {
-			log.Printf("[HistoryDB] close error: %s", err.Error())
-		}
+	if hasConn && hasDB {
+		h.checkpointTruncateLocked()
 	}
-	if h.db != nil {
-		if err := h.db.Close(); err != nil {
-			log.Printf("[HistoryDB] close error: %s", err.Error())
-		}
-	}
+
+	h.handleMu.Lock()
+	conn, wdb := h.conn, h.db
 	h.conn, h.db = nil, nil
+	h.handleMu.Unlock()
+
+	if conn != nil {
+		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
+			log.Printf("[HistoryDB] close error: %s", err.Error())
+		}
+	}
+	if wdb != nil {
+		if err := wdb.Close(); err != nil {
+			log.Printf("[HistoryDB] close error: %s", err.Error())
+		}
+	}
 }
