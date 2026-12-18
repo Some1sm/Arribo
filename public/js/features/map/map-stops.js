@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { escHtml, mapT, mapFmtMeters, snapStopToPolyline, safeLegColor } = window.TransitMapHelpers;
+  const { escHtml, mapT, mapFmtMeters, snapStopToPolyline, safeLegColor, fitItineraryBoundsOnMap, layoutItineraryBadgeList } = window.TransitMapHelpers;
 
   function createStopMarker(mapInstance, latLng, { stop, stopIdentifier, stopSeq, icon, tooltipHtml, tooltipOffset, className, meta, onStopClick }) {
     const stopLabel = mapInstance.buildStopAriaLabel(stop, stopSeq, { isCancelled: meta.isCancelled, isSecondary: meta.isSecondary });
@@ -363,11 +363,16 @@
         });
       }
 
+      this._lastItineraryPoints = allPoints.slice();
       if (opts.fitBounds !== false && allPoints.length > 1) {
-        const bounds = L.latLngBounds(allPoints);
-        if (bounds && bounds.isValid()) this.map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16 });
+        this.fitItineraryBounds();
       }
       requestAnimationFrame(() => this.layoutItineraryBadges());
+    },
+
+    fitItineraryBounds() {
+      if (!this.isItineraryMode) return false;
+      return fitItineraryBoundsOnMap(this.map, this._lastItineraryPoints);
     },
 
     openItineraryStopPopup(latlng, info) {
@@ -461,49 +466,13 @@
     },
 
     layoutItineraryBadges() {
-      if (!this.map || !Array.isArray(this._itineraryBadgeMarkers) || this._itineraryBadgeMarkers.length === 0) return;
-      const compact = this.map.getZoom() <= 10;
-      const pad = 8;
-      const placed = [];
-      const overlapArea = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
-
-      for (const item of this._itineraryBadgeMarkers) {
-        const root = item.marker?.getElement?.();
-        const el = root ? root.querySelector('.itinerary-node-badge') : null;
-        if (!el) continue;
-
-        el.classList.toggle('is-compact', compact);
-        const p = this.map.latLngToContainerPoint(item.marker.getLatLng());
-        const w = el.offsetWidth || 190;
-        const h = el.offsetHeight || 42;
-        const stepY = h + 10;
-        const leftX = -(w - item.anchorX * 2);
-        const candidates = [
-          [0, 0], [0, -stepY], [0, stepY], [leftX, 0], [leftX, -stepY],
-          [leftX, stepY], [0, -stepY * 2], [0, stepY * 2], [leftX, -stepY * 2], [leftX, stepY * 2]
-        ];
-
-        let best = candidates[0];
-        let bestScore = Infinity;
-        let bestBox = null;
-        for (const cand of candidates) {
-          const l = p.x - item.anchorX + cand[0] - pad;
-          const t = p.y - item.anchorY + cand[1] - pad;
-          const box = { l, t, r: l + w + pad * 2, b: t + h + pad * 2 };
-          let area = 0;
-          for (const other of placed) area += overlapArea(box, other);
-          if (area === 0) { best = cand; bestBox = box; break; }
-          if (area < bestScore) { bestScore = area; best = cand; bestBox = box; }
-        }
-        el.style.setProperty('--badge-dx', `${Math.round(best[0])}px`);
-        el.style.setProperty('--badge-dy', `${Math.round(best[1])}px`);
-        if (bestBox) placed.push(bestBox);
-      }
+      layoutItineraryBadgeList(this.map, this._itineraryBadgeMarkers);
     },
 
     clearItinerary() {
       this.isItineraryMode = false;
       this._lastItinerary = null;
+      this._lastItineraryPoints = [];
       this._itineraryBadgeMarkers = [];
       if (this.itineraryLayerGroup) this.itineraryLayerGroup.clearLayers();
     },

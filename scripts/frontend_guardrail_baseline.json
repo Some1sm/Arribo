@@ -2,7 +2,7 @@
   "maxLines": 500,
   "ratchetMargin": 20,
   "jsMaxLines": {
-    "public/js/features/map/map-stops.js": 606,
+    "public/js/features/map/map-stops.js": 575,
     "public/js/features/map/map-vehicles.js": 770,
     "public/js/features/map/network-core.js": 560,
     "public/js/features/map/network-vehicles.js": 544,

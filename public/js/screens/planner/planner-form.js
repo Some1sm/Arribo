@@ -45,15 +45,72 @@
       activeClass: 'is-active',
       useDisplayToggle: true,
       selectFirstOnEnter: false,
-      onSelect: selectItem
+      onSelect: selectItem,
+      onOpen: () => this.positionAutocompleteDropdown(inputElem, dropdownElem),
+      onClose: () => this.resetAutocompleteDropdown(dropdownElem)
     });
 
     const closeDropdown = (clearStatus = false) => {
       if (combobox) combobox.close({ clearStatus });
       else dropdownElem.style.display = 'none';
+      this.resetAutocompleteDropdown(dropdownElem);
     };
 
+    const isDropdownOpen = () => (combobox && typeof combobox.isOpen === 'function'
+      ? combobox.isOpen()
+      : dropdownElem.style.display === 'block');
+
+    const expandFromPeekIfNeeded = () => {
+      if (window.innerWidth <= 768 && this.currentSheetState === 'peek' && typeof this.setSheetState === 'function') {
+        this.setSheetState('split');
+      }
+    };
+
+    if (!Array.isArray(this._autocompleteControllers)) {
+      this._autocompleteControllers = [];
+    }
+    this._autocompleteControllers.push({ inputElem, dropdownElem, combobox, closeDropdown });
+
+    inputElem.addEventListener('focus', () => {
+      expandFromPeekIfNeeded();
+      if (isDropdownOpen()) {
+        this.positionAutocompleteDropdown(inputElem, dropdownElem);
+      }
+    });
+
+    const handleViewportShift = () => {
+      if (!isDropdownOpen()) return;
+      if (window.innerWidth > 768) {
+        this.resetAutocompleteDropdown(dropdownElem);
+        return;
+      }
+      const searchBox = document.getElementById('plan-search-box');
+      const anchor = (typeof inputElem.closest === 'function' ? inputElem.closest('.planner-input-wrapper') : null) || inputElem;
+      if (searchBox && typeof searchBox.getBoundingClientRect === 'function' && typeof anchor.getBoundingClientRect === 'function') {
+        const sbRect = searchBox.getBoundingClientRect();
+        const aRect = anchor.getBoundingClientRect();
+        if (aRect.bottom <= sbRect.top || aRect.top >= sbRect.bottom) {
+          closeDropdown(false);
+          return;
+        }
+      }
+      this.positionAutocompleteDropdown(inputElem, dropdownElem);
+    };
+
+    const searchBox = document.getElementById('plan-search-box');
+    if (searchBox && typeof searchBox.addEventListener === 'function') {
+      searchBox.addEventListener('scroll', handleViewportShift, { passive: true });
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', handleViewportShift, { passive: true });
+    }
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      window.visualViewport.addEventListener('resize', handleViewportShift, { passive: true });
+      window.visualViewport.addEventListener('scroll', handleViewportShift, { passive: true });
+    }
+
     inputElem.addEventListener('input', () => {
+      expandFromPeekIfNeeded();
       clearTimeout(debounceTimer);
       if (abortController) abortController.abort();
       abortController = null;
@@ -83,6 +140,7 @@
             dropdownElem.innerHTML = `<div class="planner-dropdown-empty">${this.esc(emptyMsg)}</div>`;
             if (combobox) combobox.open({ announce: true, emptyMessage: emptyMsg });
             else dropdownElem.style.display = 'block';
+            this.positionAutocompleteDropdown(inputElem, dropdownElem);
             return;
           }
 
@@ -132,6 +190,7 @@
           dropdownElem.innerHTML = html;
           if (combobox) combobox.open({ announce: true });
           else dropdownElem.style.display = 'block';
+          this.positionAutocompleteDropdown(inputElem, dropdownElem);
         } catch (err) {
           if (err.name !== 'AbortError') closeDropdown();
         }
@@ -149,6 +208,7 @@
     const banner = document.getElementById('plan-map-pick-banner');
     const dot = document.getElementById('plan-map-pick-dot');
     const text = document.getElementById('plan-map-pick-text');
+    const locBadge = document.getElementById('user-location-badge');
 
     if (originBtn) {
       originBtn.classList.toggle('is-picking', this.mapPickMode === 'origin');
@@ -170,8 +230,25 @@
     if (text && this.mapPickMode) {
       text.textContent = this.t(this.mapPickMode === 'dest' ? 'plan.pickDestBanner' : 'plan.pickOriginBanner');
     }
-    if (this.mapPickMode && window.innerWidth <= 768) {
-      this.setSheetState('peek');
+    if (this.mapPickMode) {
+      if (locBadge && locBadge.style.display !== 'none') {
+        this._restoreLocBadgeAfterPick = true;
+        locBadge.style.display = 'none';
+        locBadge.setAttribute('aria-hidden', 'true');
+      }
+      if (window.innerWidth <= 768) {
+        this.setSheetState('peek');
+      }
+    } else {
+      let dismissed = false;
+      try {
+        dismissed = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('arribo_loc_hint_dismissed') === '1';
+      } catch {}
+      if (!dismissed && locBadge && (this._restoreLocBadgeAfterPick || this.mapController?._lastLocHintState)) {
+        locBadge.style.display = 'flex';
+        locBadge.removeAttribute('aria-hidden');
+      }
+      this._restoreLocBadgeAfterPick = false;
     }
   },
 

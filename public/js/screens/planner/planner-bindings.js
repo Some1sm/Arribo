@@ -382,6 +382,84 @@
         }
       }, { passive: true });
     }
+  },
+
+  resetAutocompleteDropdown(dropdownElem) {
+    if (!dropdownElem) return;
+    dropdownElem.classList?.remove?.('is-mobile-overlay', 'is-flipped-above');
+    if (dropdownElem.style && typeof dropdownElem.style.removeProperty === 'function') {
+      dropdownElem.style.removeProperty('--dropdown-top');
+      dropdownElem.style.removeProperty('--dropdown-left');
+      dropdownElem.style.removeProperty('--dropdown-width');
+      dropdownElem.style.removeProperty('--dropdown-max-height');
+    }
+  },
+
+  positionAutocompleteDropdown(inputElem, dropdownElem) {
+    if (!inputElem || !dropdownElem) return;
+    if (window.innerWidth > 768) {
+      this.resetAutocompleteDropdown(dropdownElem);
+      return;
+    }
+    const anchor = (typeof inputElem.closest === 'function' ? inputElem.closest('.planner-input-wrapper') : null) || inputElem;
+    if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return;
+    const rect = anchor.getBoundingClientRect();
+    if (!rect || (rect.width <= 0 && rect.height <= 0)) return;
+
+    const vv = window.visualViewport;
+    const vw = (vv && vv.width > 0) ? vv.width : (window.innerWidth || 360);
+    const vh = (vv && vv.height > 0) ? vv.height : (window.innerHeight || 800);
+    const vTop = (vv && Number.isFinite(vv.offsetTop)) ? vv.offsetTop : 0;
+    const margin = 8;
+    const gap = 4;
+
+    const headerEl = typeof document.querySelector === 'function' ? document.querySelector('.app-header') : null;
+    const headerBottom = (headerEl && typeof headerEl.getBoundingClientRect === 'function')
+      ? Math.max(0, headerEl.getBoundingClientRect().bottom)
+      : 0;
+    const topBound = Math.max(vTop + margin, headerBottom + 4);
+    const bottomBound = vTop + vh - margin;
+
+    const spaceBelow = Math.max(0, bottomBound - (rect.bottom + gap));
+    const spaceAbove = Math.max(0, (rect.top - gap) - topBound);
+    const naturalH = Math.min(260, Math.max(120, dropdownElem.scrollHeight || 220));
+    const flipAbove = spaceBelow < Math.min(naturalH, 150) && spaceAbove > spaceBelow;
+
+    const maxH = Math.max(88, Math.min(260, Math.floor(flipAbove ? spaceAbove : spaceBelow)));
+    const width = Math.min(Math.round(rect.width), Math.max(180, Math.round(vw - margin * 2)));
+    const left = Math.max(margin, Math.min(Math.round(rect.left), Math.round(vw - width - margin)));
+
+    dropdownElem.classList?.add?.('is-mobile-overlay');
+    dropdownElem.classList?.toggle?.('is-flipped-above', flipAbove);
+
+    if (dropdownElem.style && typeof dropdownElem.style.setProperty === 'function') {
+      dropdownElem.style.setProperty('--dropdown-left', `${left}px`);
+      dropdownElem.style.setProperty('--dropdown-width', `${width}px`);
+      dropdownElem.style.setProperty('--dropdown-max-height', `${maxH}px`);
+      const renderedH = Math.min(dropdownElem.scrollHeight || maxH, maxH);
+      const top = flipAbove
+        ? Math.max(Math.round(topBound), Math.round(rect.top - gap - renderedH))
+        : Math.max(Math.round(topBound), Math.min(Math.round(rect.bottom + gap), Math.round(bottomBound - Math.min(renderedH, maxH))));
+      dropdownElem.style.setProperty('--dropdown-top', `${top}px`);
+    }
+  },
+
+  repositionOpenAutocompletes() {
+    if (!Array.isArray(this._autocompleteControllers)) return;
+    for (const ctrl of this._autocompleteControllers) {
+      const isOpen = ctrl.combobox
+        ? (typeof ctrl.combobox.isOpen === 'function' ? ctrl.combobox.isOpen() : ctrl.dropdownElem.style.display === 'block')
+        : ctrl.dropdownElem.style.display === 'block';
+      if (!isOpen) continue;
+      this.positionAutocompleteDropdown(ctrl.inputElem, ctrl.dropdownElem);
+    }
+  },
+
+  closeOpenAutocompletes() {
+    if (!Array.isArray(this._autocompleteControllers)) return;
+    for (const ctrl of this._autocompleteControllers) {
+      ctrl.closeDropdown(false);
+    }
   }
   });
 })();

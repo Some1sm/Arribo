@@ -219,6 +219,37 @@ console.log('🧪 Testing phone-width layout rules...');
 
   assert.ok(!/\.cookie-banner\b/.test(css), 'orphaned .cookie-banner CSS is removed');
   ok('responsive chrome fixes hold (stacked sched-seg-btn, un-underlined nav pills, nowrap methodology arrow, icon-free modal search, no .cookie-banner CSS)');
+
+// 7. /plan mobile overlay stack: map-pick banner clear of zoom controls & location badge,
+//    floating routes button raised above Leaflet attribution with semantic tokens,
+//    and fixed viewport-anchored autocomplete dropdown.
+{
+  const m = mediaBlock('(max-width: 768px)');
+  const pickBanner = rule(m, '.plan-map-view .plan-map-pick-banner') || '';
+  assert.ok(/right:\s*10px/.test(pickBanner) && /max-width:\s*calc\(100%\s*-\s*64px\)/.test(pickBanner),
+    '.plan-map-view .plan-map-pick-banner clears left zoom controls on mobile');
+  assert.ok(/z-index:\s*1050/.test(pickBanner), '.plan-map-view .plan-map-pick-banner stacks above .user-location-badge');
+
+  const pickCancel = rule(css, '.plan-map-pick-cancel') || '';
+  assert.ok(/min-height:\s*var\(--target-size-min\)/.test(pickCancel) && /min-width:\s*var\(--target-size-min\)/.test(pickCancel),
+    '.plan-map-pick-cancel meets --target-size-min');
+
+  const suspendRule = rule(m, '#plan-map.is-map-picking .user-location-badge') || '';
+  assert.ok(/display:\s*none\s*!important/.test(suspendRule), '#plan-map.is-map-picking hides .user-location-badge');
+
+  const floatBtn = rule(m, '.btn-floating-routes') || '';
+  assert.ok(/bottom:\s*44px/.test(floatBtn), '.btn-floating-routes sits clear of .leaflet-control-attribution');
+  assert.ok(/background:\s*var\(--action\)/.test(floatBtn) && /color:\s*var\(--on-action\)/.test(floatBtn),
+    '.btn-floating-routes uses semantic action tokens');
+
+  const mobileDropdown = rule(m, '.planner-dropdown.is-mobile-overlay') || '';
+  assert.ok(/position:\s*fixed/.test(mobileDropdown), '.planner-dropdown.is-mobile-overlay escapes scroll clipping with position: fixed');
+
+  const markerWrap = rule(css, '.custom-itinerary-marker') || '';
+  assert.ok(/width:\s*0\s*!important/.test(markerWrap) && /height:\s*0\s*!important/.test(markerWrap),
+    '.custom-itinerary-marker uses 0x0 wrapper to prevent horizontal map overflow');
+
+  ok('/plan mobile overlay stack rules hold (banner clearance, floating routes tokens, fixed dropdown, 0x0 marker wrapper)');
 }
 
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');

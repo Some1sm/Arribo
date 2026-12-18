@@ -34,6 +34,9 @@ class PlannerPageApp {
     this.currentSheetState = 'split';
     this.mapPickMode = null;
     this.mapPickMarkers = { origin: null, dest: null };
+    this._sheetResizeTimer = null;
+    this._autocompleteControllers = [];
+    this._restoreLocBadgeAfterPick = false;
     this.init();
   }
 
@@ -254,13 +257,36 @@ class PlannerPageApp {
       floatBtn.style.display = (state === 'peek' && this.currentItineraries.length > 0) ? 'flex' : 'none';
     }
 
-    if (this.mapController && this.mapController.map) {
-      setTimeout(() => {
-        try {
-          this.mapController.map.invalidateSize();
-        } catch {}
-      }, 320);
+    if (state === 'peek') {
+      if (typeof this.closeOpenAutocompletes === 'function') this.closeOpenAutocompletes();
+    } else if (typeof this.repositionOpenAutocompletes === 'function') {
+      this.repositionOpenAutocompletes();
     }
+
+    if (this._sheetResizeTimer) {
+      clearTimeout(this._sheetResizeTimer);
+      this._sheetResizeTimer = null;
+    }
+
+    this._sheetResizeTimer = setTimeout(() => {
+      this._sheetResizeTimer = null;
+      if (state !== 'peek' && typeof this.repositionOpenAutocompletes === 'function') {
+        this.repositionOpenAutocompletes();
+      }
+      if (this.mapController && this.mapController.map) {
+        try {
+          this.mapController.map.invalidateSize({ pan: false });
+          if (this.mapController.isItineraryMode) {
+            if (typeof this.mapController.fitItineraryBounds === 'function') {
+              this.mapController.fitItineraryBounds();
+            }
+            if (typeof this.mapController.layoutItineraryBadges === 'function') {
+              this.mapController.layoutItineraryBadges();
+            }
+          }
+        } catch {}
+      }
+    }, 320);
   }
 
   _containsActiveElement(container) {

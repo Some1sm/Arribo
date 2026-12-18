@@ -135,7 +135,7 @@
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 650;
+  z-index: 1050;
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -172,6 +172,12 @@
   color: var(--text-secondary);
   border-radius: var(--radius-full);
   padding: 0.22rem 0.65rem;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;

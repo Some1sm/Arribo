@@ -94,6 +94,149 @@ function mapSafeLegColor(rawColor, fallback) {
     : fallback;
 }
 
+function fitItineraryBoundsOnMap(map, points) {
+  if (!map || !Array.isArray(points) || points.length < 2) return false;
+  if (typeof L === 'undefined' || typeof L.latLngBounds !== 'function') return false;
+  const size = typeof map.getSize === 'function' ? map.getSize() : null;
+  if (size && (size.x <= 0 || size.y <= 0)) return false;
+
+  const bounds = L.latLngBounds(points);
+  if (!bounds || !bounds.isValid()) return false;
+
+  const isNarrow = (size && size.x <= 768) || (typeof window !== 'undefined' && window.innerWidth <= 768);
+  if (isNarrow && size) {
+    const padX = Math.max(28, Math.min(56, Math.round(size.x * 0.14)));
+    const padTop = Math.max(48, Math.min(82, Math.round(size.y * 0.18)));
+    const padBottom = Math.max(64, Math.min(96, Math.round(size.y * 0.22)));
+    map.fitBounds(bounds, {
+      paddingTopLeft: [padX, padTop],
+      paddingBottomRight: [padX, padBottom],
+      maxZoom: 16,
+      animate: false
+    });
+  } else {
+    map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16 });
+  }
+  return true;
+}
+
+function layoutItineraryBadgeList(map, badgeMarkers) {
+  if (!map || !Array.isArray(badgeMarkers) || badgeMarkers.length === 0) return;
+  const size = typeof map.getSize === 'function' ? map.getSize() : null;
+  const mapW = (size && size.x > 0) ? size.x : 1280;
+  const mapH = (size && size.y > 0) ? size.y : 800;
+  const baseCompact = map.getZoom() <= 10 || mapW <= 480;
+  const pad = 8;
+  const edgeMargin = 8;
+  const minX = edgeMargin;
+  const maxX = Math.max(minX, mapW - edgeMargin);
+  const minY = edgeMargin;
+  const maxY = Math.max(minY, mapH - edgeMargin);
+  const placed = [];
+  const overlapArea = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+
+  const obstacles = [];
+  const container = typeof map.getContainer === 'function' ? map.getContainer() : null;
+  const containerRect = (container && typeof container.getBoundingClientRect === 'function')
+    ? container.getBoundingClientRect()
+    : null;
+  const pushOverlayRect = (el, extraPad = 4) => {
+    if (!el || el.hidden || !containerRect || typeof el.getBoundingClientRect !== 'function') return;
+    if (el.style && el.style.display === 'none') return;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) return;
+    const box = {
+      l: r.left - containerRect.left - extraPad,
+      t: r.top - containerRect.top - extraPad,
+      r: r.right - containerRect.left + extraPad,
+      b: r.bottom - containerRect.top + extraPad
+    };
+    if (box.r > 0 && box.l < mapW && box.b > 0 && box.t < mapH) obstacles.push(box);
+  };
+
+  if (container && containerRect && containerRect.width > 0 && containerRect.height > 0) {
+    if (typeof container.querySelector === 'function') {
+      pushOverlayRect(container.querySelector('.leaflet-control-zoom'), 4);
+      pushOverlayRect(container.querySelector('.leaflet-control-attribution'), 4);
+      pushOverlayRect(container.querySelector('.user-location-badge'), 4);
+    }
+    if (typeof container.querySelectorAll === 'function') {
+      container.querySelectorAll('.itinerary-walk-pin').forEach((pin) => pushOverlayRect(pin, 4));
+    }
+    const parent = container.parentElement;
+    if (parent && typeof parent.querySelector === 'function') {
+      pushOverlayRect(parent.querySelector('.plan-map-pick-banner'), 4);
+      pushOverlayRect(parent.querySelector('.btn-floating-routes'), 6);
+    }
+  } else if (mapW <= 768) {
+    obstacles.push({ l: 0, t: 0, r: 52, b: 86 });
+    obstacles.push({ l: 0, t: Math.max(0, mapH - 86), r: mapW, b: mapH });
+  }
+
+  for (const item of badgeMarkers) {
+    const root = item.marker?.getElement?.();
+    const el = root ? root.querySelector('.itinerary-node-badge') : null;
+    if (!el) continue;
+
+    el.classList.toggle('is-compact', baseCompact);
+    let w = el.offsetWidth || 190;
+    let h = el.offsetHeight || 42;
+    if (!baseCompact && w > mapW - edgeMargin * 2) {
+      el.classList.add('is-compact');
+      w = el.offsetWidth || Math.min(160, w);
+      h = el.offsetHeight || h;
+    }
+
+    const p = map.latLngToContainerPoint(item.marker.getLatLng());
+    const stepY = h + 10;
+    const leftX = -(w - item.anchorX * 2);
+    const minDx = minX - (p.x - item.anchorX);
+    const maxDx = maxX - (p.x - item.anchorX + w);
+    const clampDx = (dx) => (minDx <= maxDx ? Math.max(minDx, Math.min(maxDx, dx)) : Math.round((minDx + maxDx) / 2));
+    const minDy = minY - (p.y - item.anchorY);
+    const maxDy = maxY - (p.y - item.anchorY + h);
+    const clampDy = (dy) => (minDy <= maxDy ? Math.max(minDy, Math.min(maxDy, dy)) : Math.round((minDy + maxDy) / 2));
+
+    const clampedX0 = Math.round(clampDx(0));
+    const candidates = [
+      [0, 0], [0, -stepY], [0, stepY], [leftX, 0], [leftX, -stepY],
+      [leftX, stepY], [0, -stepY * 2], [0, stepY * 2], [leftX, -stepY * 2], [leftX, stepY * 2],
+      [clampedX0, 0], [clampedX0, -stepY], [clampedX0, stepY],
+      [clampedX0, Math.round(clampDy(0))], [clampedX0, Math.round(clampDy(-stepY))], [clampedX0, Math.round(clampDy(stepY))]
+    ];
+
+    let best = candidates[0];
+    let bestScore = Infinity;
+    for (const cand of candidates) {
+      const rawL = p.x - item.anchorX + cand[0];
+      const rawT = p.y - item.anchorY + cand[1];
+      const rawR = rawL + w;
+      const rawB = rawT + h;
+      const box = { l: rawL - pad, t: rawT - pad, r: rawR + pad, b: rawB + pad };
+      const rawBox = { l: rawL, t: rawT, r: rawR, b: rawB };
+
+      const overflowX = Math.max(0, minX - rawL) + Math.max(0, rawR - maxX);
+      const overflowY = Math.max(0, minY - rawT) + Math.max(0, rawB - maxY);
+      let badgeOverlap = 0;
+      for (const other of placed) badgeOverlap += overlapArea(box, other);
+      let obstacleOverlap = 0;
+      for (const obs of obstacles) obstacleOverlap += overlapArea(rawBox, obs);
+
+      const score = overflowX * 100000 + overflowY * 50000 + badgeOverlap * 100 + obstacleOverlap * 10;
+      if (score === 0) { best = cand; break; }
+      if (score < bestScore) { bestScore = score; best = cand; }
+    }
+
+    const finalDx = Math.round(clampDx(best[0]));
+    const finalDy = Math.round(best[1]);
+    const finalL = p.x - item.anchorX + finalDx;
+    const finalT = p.y - item.anchorY + finalDy;
+    el.style.setProperty('--badge-dx', `${finalDx}px`);
+    el.style.setProperty('--badge-dy', `${finalDy}px`);
+    placed.push({ l: finalL - pad, t: finalT - pad, r: finalL + w + pad, b: finalT + h + pad });
+  }
+}
+
 if (typeof window !== 'undefined') {
   window.vehicleIconForMode = vehicleIconForMode;
   window.TransitMapHelpers = {
@@ -109,6 +252,8 @@ if (typeof window !== 'undefined') {
     snapStopToPolyline,
     calculateDistanceMeters: mapDistanceMeters,
     calculateBearing: mapBearing,
-    safeLegColor: mapSafeLegColor
+    safeLegColor: mapSafeLegColor,
+    fitItineraryBoundsOnMap,
+    layoutItineraryBadgeList
   };
 }
