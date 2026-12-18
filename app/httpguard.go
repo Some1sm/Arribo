@@ -380,10 +380,14 @@ var (
 	repairClient *http.Client
 )
 
+// dialContextGuard is an optional test-only hook (set in TestMain) that wraps
+// outbound DialContext functions to block non-loopback dials during offline tests.
+var dialContextGuard func(next func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error)
+
 // newTransport builds an HTTP transport with bounded keep-alive connection pooling,
 // verifying with the given roots (nil = system).
 func newTransport(roots *x509.CertPool) *http.Transport {
-	return &http.Transport{
+	tr := &http.Transport{
 		Proxy:                 nil,
 		DisableKeepAlives:     false,
 		MaxIdleConns:          32,
@@ -394,6 +398,10 @@ func newTransport(roots *x509.CertPool) *http.Transport {
 		TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		ForceAttemptHTTP2:     false,
 	}
+	if dialContextGuard != nil {
+		tr.DialContext = dialContextGuard(nil)
+	}
+	return tr
 }
 
 const maxSafeRedirects = 10
@@ -600,8 +608,12 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 	}
 	tr.TLSHandshakeTimeout = hsTimeout
 	tr.ResponseHeaderTimeout = 0 // idleConn deadline governs response timing
+	dialFn := dialer.DialContext
+	if dialContextGuard != nil {
+		dialFn = dialContextGuard(dialFn)
+	}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := dialer.DialContext(ctx, network, addr)
+		c, err := dialFn(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
