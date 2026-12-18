@@ -98,7 +98,7 @@ function extractGoRoutes(lines, relPath) {
       continue;
     }
 
-    if (relPath === 'app/server.go' && line.includes('q.pathname == "/mcp"')) {
+    if ((relPath === 'app/server.go' || relPath === 'app/server_http.go') && line.includes('q.pathname == "/mcp"')) {
       routes.push({ method: 'POST', path: '/mcp', handler: 's.handleMCP', file: relPath, line: i + 1 });
     }
   }
@@ -201,7 +201,7 @@ function buildIndex(rootDir = ROOT) {
     }
     const symbols = extractGoSymbols(lines);
     goFiles.push({ file: rel, lines: lines.length, symbols });
-    if (rel === 'app/server.go' || rel === 'app/mcp.go') {
+    if (rel === 'app/server.go' || rel === 'app/server_http.go' || rel === 'app/mcp.go') {
       routes.push(...extractGoRoutes(lines, rel));
     }
   }
