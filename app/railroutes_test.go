@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -231,6 +233,72 @@ func TestGunzipBytesInvalidAndTruncated(t *testing.T) {
 	if got := gunzipBytes(gz[:len(gz)-10]); got != nil {
 		t.Fatalf("gunzipBytes(truncated) = %v, want nil", got)
 	}
+}
+
+func TestGzipBytesThresholdRepeatedAndConcurrent(t *testing.T) {
+	t.Run("threshold_boundary", func(t *testing.T) {
+		for _, size := range []int{0, 1, 512, 1023} {
+			if got := gzipBytes(bytes.Repeat([]byte("a"), size)); got != nil {
+				t.Fatalf("gzipBytes(%d bytes) = %d bytes, want nil", size, len(got))
+			}
+		}
+		for _, size := range []int{1024, 1025, 8192} {
+			raw := bytes.Repeat([]byte("b"), size)
+			gz := gzipBytes(raw)
+			if len(gz) == 0 {
+				t.Fatalf("gzipBytes(%d bytes) returned empty", size)
+			}
+			got := gunzipBytes(gz)
+			if !bytes.Equal(got, raw) {
+				t.Fatalf("gunzipBytes roundtrip mismatch for %d bytes: got %d", size, len(got))
+			}
+		}
+	})
+
+	t.Run("repeated_calls", func(t *testing.T) {
+		for i := range 12 {
+			raw := []byte(fmt.Sprintf(`{"iter":%d,"payload":"%s"}`, i, strings.Repeat(fmt.Sprintf("v%d-", i), 512)))
+			gz := gzipBytes(raw)
+			if len(gz) == 0 {
+				t.Fatalf("repeated gzipBytes(%d) returned empty", i)
+			}
+			got := gunzipBytes(gz)
+			if !bytes.Equal(got, raw) {
+				t.Fatalf("repeated gzipBytes(%d) roundtrip mismatch", i)
+			}
+		}
+	})
+
+	t.Run("concurrent_calls", func(t *testing.T) {
+		const workers = 8
+		const iters = 8
+		errCh := make(chan error, workers*iters)
+		var wg sync.WaitGroup
+		for g := range workers {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for i := range iters {
+					raw := []byte(fmt.Sprintf(`{"w":%d,"i":%d,"data":"%s"}`, worker, i, strings.Repeat("network-vehicles-", 100)))
+					gz := gzipBytes(raw)
+					if len(gz) == 0 {
+						errCh <- fmt.Errorf("gzipBytes(w=%d, i=%d) returned empty", worker, i)
+						return
+					}
+					got := gunzipBytes(gz)
+					if !bytes.Equal(got, raw) {
+						errCh <- fmt.Errorf("gunzipBytes(w=%d, i=%d) mismatch", worker, i)
+						return
+					}
+				}
+			}(g)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestToFiniteFloat64AndAnyToLatLonPairs(t *testing.T) {

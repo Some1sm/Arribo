@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -830,6 +832,29 @@ func TestExpressNegotiateEncodingCompressionAndFlush(t *testing.T) {
 		}
 	})
 
+	decompress := func(enc string, compressed []byte) ([]byte, error) {
+		switch enc {
+		case "br":
+			return io.ReadAll(brotli.NewReader(bytes.NewReader(compressed)))
+		case "gzip":
+			gr, err := gzip.NewReader(bytes.NewReader(compressed))
+			if err != nil {
+				return nil, err
+			}
+			defer gr.Close()
+			return io.ReadAll(gr)
+		case "deflate":
+			zr, err := zlib.NewReader(bytes.NewReader(compressed))
+			if err != nil {
+				return nil, err
+			}
+			defer zr.Close()
+			return io.ReadAll(zr)
+		default:
+			return nil, fmt.Errorf("unexpected encoding %q", enc)
+		}
+	}
+
 	t.Run("flush_roundtrip_br_gzip_deflate", func(t *testing.T) {
 		for _, enc := range []string{"br", "gzip", "deflate"} {
 			t.Run(enc, func(t *testing.T) {
@@ -847,26 +872,7 @@ func TestExpressNegotiateEncodingCompressionAndFlush(t *testing.T) {
 				if got := rec.Header().Get("Content-Length"); got != "" {
 					t.Fatalf("Content-Length should be stripped when compressed, got %q", got)
 				}
-				var decoded []byte
-				var err error
-				switch enc {
-				case "br":
-					decoded, err = io.ReadAll(brotli.NewReader(bytes.NewReader(rec.Body.Bytes())))
-				case "gzip":
-					gr, gerr := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
-					if gerr != nil {
-						t.Fatal(gerr)
-					}
-					decoded, err = io.ReadAll(gr)
-					_ = gr.Close()
-				case "deflate":
-					zr, zerr := zlib.NewReader(bytes.NewReader(rec.Body.Bytes()))
-					if zerr != nil {
-						t.Fatal(zerr)
-					}
-					decoded, err = io.ReadAll(zr)
-					_ = zr.Close()
-				}
+				decoded, err := decompress(enc, rec.Body.Bytes())
 				if err != nil {
 					t.Fatalf("decompress(%s) failed: %v", enc, err)
 				}
@@ -876,6 +882,173 @@ func TestExpressNegotiateEncodingCompressionAndFlush(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("flush_repeated_and_concurrent", func(t *testing.T) {
+		for _, enc := range []string{"br", "gzip", "deflate"} {
+			t.Run(enc+"_repeated", func(t *testing.T) {
+				for i := range 8 {
+					payload := []byte(fmt.Sprintf(`{"seq":%d,"data":"%s"}`, i, strings.Repeat(fmt.Sprintf("item-%d-", i), 256)))
+					rec := httptest.NewRecorder()
+					res := newXres(rec, newTestXreq("GET", "/api/data", map[string]string{"Accept-Encoding": enc}))
+					res.compress = true
+					res.setContentType("application/json")
+					res.send(payload)
+					if err := res.flush(); err != nil {
+						t.Fatalf("repeated flush(%s, %d) error: %v", enc, i, err)
+					}
+					decoded, err := decompress(enc, rec.Body.Bytes())
+					if err != nil {
+						t.Fatalf("repeated decompress(%s, %d) error: %v", enc, i, err)
+					}
+					if !bytes.Equal(decoded, payload) {
+						t.Fatalf("repeated flush(%s, %d) body mismatch", enc, i)
+					}
+				}
+			})
+
+			t.Run(enc+"_concurrent", func(t *testing.T) {
+				const workers = 8
+				const iters = 6
+				errCh := make(chan error, workers*iters)
+				var wg sync.WaitGroup
+				for g := range workers {
+					wg.Add(1)
+					go func(worker int) {
+						defer wg.Done()
+						for i := range iters {
+							payload := []byte(fmt.Sprintf(`{"w":%d,"i":%d,"body":"%s"}`, worker, i, strings.Repeat("arribo-concurrent-", 120)))
+							rec := httptest.NewRecorder()
+							res := newXres(rec, newTestXreq("GET", "/api/data", map[string]string{"Accept-Encoding": enc}))
+							res.compress = true
+							res.setContentType("application/json")
+							res.send(payload)
+							if err := res.flush(); err != nil {
+								errCh <- fmt.Errorf("flush(%s, w=%d, i=%d): %w", enc, worker, i, err)
+								return
+							}
+							decoded, err := decompress(enc, rec.Body.Bytes())
+							if err != nil {
+								errCh <- fmt.Errorf("decompress(%s, w=%d, i=%d): %w", enc, worker, i, err)
+								return
+							}
+							if !bytes.Equal(decoded, payload) {
+								errCh <- fmt.Errorf("body mismatch(%s, w=%d, i=%d)", enc, worker, i)
+								return
+							}
+						}
+					}(g)
+				}
+				wg.Wait()
+				close(errCh)
+				for err := range errCh {
+					t.Fatal(err)
+				}
+			})
+		}
+	})
+
+	t.Run("flush_large_payload_over_1mib", func(t *testing.T) {
+		over1MiB := bytes.Repeat([]byte(`{"line":"L1","lat":41.54,"lon":2.44,"delay":12}`), (brotliPoolMaxPayload/47)+256)
+		if len(over1MiB) <= brotliPoolMaxPayload {
+			t.Fatalf("expected payload > 1 MiB, got %d", len(over1MiB))
+		}
+		for _, enc := range []string{"br", "gzip", "deflate"} {
+			t.Run(enc, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				res := newXres(rec, newTestXreq("GET", "/api/large", map[string]string{"Accept-Encoding": enc}))
+				res.compress = true
+				res.setContentType("application/json")
+				res.send(over1MiB)
+				if err := res.flush(); err != nil {
+					t.Fatalf("large flush(%s) error: %v", enc, err)
+				}
+				decoded, err := decompress(enc, rec.Body.Bytes())
+				if err != nil {
+					t.Fatalf("large decompress(%s) error: %v", enc, err)
+				}
+				if !bytes.Equal(decoded, over1MiB) {
+					t.Fatalf("large flush(%s) body mismatch: got %d, want %d", enc, len(decoded), len(over1MiB))
+				}
+
+				// Follow-up normal flush must continue to work cleanly.
+				rec2 := httptest.NewRecorder()
+				res2 := newXres(rec2, newTestXreq("GET", "/api/small", map[string]string{"Accept-Encoding": enc}))
+				res2.compress = true
+				res2.setContentType("application/json")
+				res2.send(largeBody)
+				if err := res2.flush(); err != nil {
+					t.Fatalf("post-large flush(%s) error: %v", enc, err)
+				}
+				decoded2, err := decompress(enc, rec2.Body.Bytes())
+				if err != nil {
+					t.Fatalf("post-large decompress(%s) error: %v", enc, err)
+				}
+				if !bytes.Equal(decoded2, largeBody) {
+					t.Fatalf("post-large flush(%s) body mismatch", enc)
+				}
+			})
+		}
+	})
+
+	t.Run("flush_write_errors_do_not_poison_pool", func(t *testing.T) {
+		writeErr := errors.New("simulated response write failure")
+		bigPayload := bytes.Repeat([]byte("0123456789abcdef"), 16384) // 256 KiB to trigger mid-Write flush
+		for _, enc := range []string{"br", "gzip", "deflate"} {
+			for _, tc := range []struct {
+				name    string
+				payload []byte
+			}{
+				{name: "close_err", payload: largeBody},
+				{name: "write_err", payload: bigPayload},
+			} {
+				t.Run(enc+"_"+tc.name, func(t *testing.T) {
+					fw := &failingResponseWriter{err: writeErr}
+					res := newXres(fw, newTestXreq("GET", "/api/err", map[string]string{"Accept-Encoding": enc}))
+					res.compress = true
+					res.setContentType("application/json")
+					res.send(tc.payload)
+					if err := res.flush(); !errors.Is(err, writeErr) {
+						t.Fatalf("flush(%s, %s) err = %v, want %v", enc, tc.name, err, writeErr)
+					}
+
+					// Subsequent healthy flush must succeed with uncorrupted output.
+					rec := httptest.NewRecorder()
+					resOK := newXres(rec, newTestXreq("GET", "/api/ok", map[string]string{"Accept-Encoding": enc}))
+					resOK.compress = true
+					resOK.setContentType("application/json")
+					resOK.send(largeBody)
+					if err := resOK.flush(); err != nil {
+						t.Fatalf("post-error flush(%s, %s) error: %v", enc, tc.name, err)
+					}
+					decoded, err := decompress(enc, rec.Body.Bytes())
+					if err != nil {
+						t.Fatalf("post-error decompress(%s, %s) error: %v", enc, tc.name, err)
+					}
+					if !bytes.Equal(decoded, largeBody) {
+						t.Fatalf("post-error flush(%s, %s) body mismatch", enc, tc.name)
+					}
+				})
+			}
+		}
+	})
+}
+
+type failingResponseWriter struct {
+	header http.Header
+	err    error
+}
+
+func (w *failingResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *failingResponseWriter) WriteHeader(int) {}
+
+func (w *failingResponseWriter) Write([]byte) (int, error) {
+	return 0, w.err
 }
 
 func TestExpressRouteMatchingAndDecodeParam(t *testing.T) {

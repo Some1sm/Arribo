@@ -9,7 +9,7 @@ package main
 //   - send 0.19.2 / serve-static 1.16.3 for express.static and res.sendFile:
 //     stat ETag, Last-Modified, Cache-Control, Accept-Ranges, conditional
 //     GET, single byte ranges (range-parser 1.2.1), directory redirects;
-//   - compression 1.8.2 (negotiator 0.6.4): br (quality 4), gzip, deflate,
+//   - compression 1.8.2 (negotiator 0.6.4): br (quality 2), gzip, deflate,
 //     1 KB threshold, Vary: Accept-Encoding, no-transform, HEAD;
 //   - cors 2.8.6 defaults and vary 1.1.2;
 //   - path-to-regexp 0.1.13 route patterns (case-insensitive, optional
@@ -959,11 +959,17 @@ func (res *xres) compressionMethod() string {
 	return method
 }
 
+const brotliPoolMaxPayload = 1 << 20 // 1 MiB
+
 var brotliPool = sync.Pool{New: func() any {
-	return brotli.NewWriterOptions(io.Discard, brotli.WriterOptions{Quality: 4, LGWin: 22})
+	return brotli.NewWriterOptions(io.Discard, brotli.WriterOptions{Quality: 2, LGWin: 18})
 }}
 var gzipPool = sync.Pool{New: func() any {
 	w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+	return w
+}}
+var deflatePool = sync.Pool{New: func() any {
+	w, _ := zlib.NewWriterLevel(io.Discard, zlib.DefaultCompression)
 	return w
 }}
 
@@ -994,15 +1000,22 @@ func (res *xres) flush() error {
 	if res.req.method == "HEAD" || (res.body == nil && res.file == nil) {
 		return nil
 	}
+	payloadSize := int64(len(res.body))
+	if res.file != nil {
+		payloadSize = res.file.n
+	}
 	var out io.Writer = res.w
 	var closer flushWriter
+	ok := false
 	switch method {
 	case "br":
 		bw := brotliPool.Get().(*brotli.Writer)
 		bw.Reset(res.w)
 		defer func() {
 			bw.Reset(io.Discard)
-			brotliPool.Put(bw)
+			if ok && payloadSize <= brotliPoolMaxPayload {
+				brotliPool.Put(bw)
+			}
 		}()
 		out, closer = bw, bw
 	case "gzip":
@@ -1010,11 +1023,20 @@ func (res *xres) flush() error {
 		gw.Reset(res.w)
 		defer func() {
 			gw.Reset(io.Discard)
-			gzipPool.Put(gw)
+			if ok {
+				gzipPool.Put(gw)
+			}
 		}()
 		out, closer = gw, gw
 	case "deflate":
-		zw, _ := zlib.NewWriterLevel(res.w, zlib.DefaultCompression)
+		zw := deflatePool.Get().(*zlib.Writer)
+		zw.Reset(res.w)
+		defer func() {
+			zw.Reset(io.Discard)
+			if ok {
+				deflatePool.Put(zw)
+			}
+		}()
 		out, closer = zw, zw
 	}
 	var err error
@@ -1028,6 +1050,7 @@ func (res *xres) flush() error {
 			err = cerr
 		}
 	}
+	ok = err == nil
 	return err
 }
 

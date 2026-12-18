@@ -14,6 +14,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"sync"
@@ -93,16 +94,22 @@ func gzipBytes(raw []byte) []byte {
 		return nil
 	}
 	var buf bytes.Buffer
-	gw, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
-	if err != nil {
-		return nil
-	}
+	gw := gzipPool.Get().(*gzip.Writer)
+	gw.Reset(&buf)
+	ok := false
+	defer func() {
+		gw.Reset(io.Discard)
+		if ok {
+			gzipPool.Put(gw)
+		}
+	}()
 	if _, err := gw.Write(raw); err != nil {
 		return nil
 	}
 	if err := gw.Close(); err != nil {
 		return nil
 	}
+	ok = true
 	return buf.Bytes()
 }
 
