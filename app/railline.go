@@ -217,19 +217,28 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// Sagalés: real GPS vehicles from sagales.com (unofficial).
 		buses, stale = sagalesLineBuses(code, direction, now)
 		source = "sagales_gps_unofficial"
-	case ambAgencyID, gencatBusAgencyID:
-		// AMB Bus Metropolità and Generalitat interurban lines: live GPS from
-		// AMB's vehicles feed (plus Girona appbus predictions for the 5 TEISA
-		// Girona/Salt urban lines).
-		if info.ID == gencatBusAgencyID && isGironaAppBusLine(info.ID, code) && gironaEnabled() {
+	case ambAgencyID:
+		// AMB Bus Metropolità: live GPS from AMB's vehicles feed.
+		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
+			buses, stale = ambBuses, ambStale
+			source = "amb_gps_unofficial"
+		}
+	case gencatBusAgencyID:
+		// Generalitat interurban lines: Girona appbus predictions for the 5 TEISA
+		// Girona/Salt urban lines, live AMB GPS only when active buses match this
+		// route, and timetable-only otherwise.
+		if isGironaAppBusLine(info.ID, code) && gironaEnabled() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
 			cancel()
 			stale = 0
 			source = "girona_bus_predictions"
-		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
+		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
+		} else {
+			buses, stale = []any{}, 0
+			source = "timetable"
 		}
 	case movVallesAgencyID:
 		// Moventis Sarbus Vallès: estimated positions from live moventis.es
@@ -336,7 +345,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			"stopsFrom", "longest_trip",
 			"staleAfterSec", trainStaleAfter(info.ID),
 			"staleTrains", float64(stale),
-			"liveFeed", feeds != nil,
+			"liveFeed", feeds != nil && source != "timetable",
 			"profileAvailable", prof != nil,
 		),
 	)

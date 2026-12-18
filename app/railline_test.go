@@ -1919,3 +1919,106 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 		t.Fatalf("expected 0 vehicles on Valldoreix Línia V1, got %d", len(resV1.Arr("activeBuses")))
 	}
 }
+
+func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+
+	origAmb := ambVehLive.Load()
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			// Active metropolitan gencat_bus:221 vehicle within 3.0 km of Caldes de Montbui.
+			"221": {{VehID: "AMB221", Line: "221", Dir: 1, Lat: 41.635, Lon: 2.165, ObservedAt: now}},
+			// Colliding code "L0999" operating in Barcelona (~131 km from the Lleida rural route).
+			"l0999": {{VehID: "AMBFAR", Line: "L0999", Dir: 1, Lat: 41.387, Lon: 2.170, ObservedAt: now}},
+		},
+	})
+	ambVehLive.Store(ap)
+	t.Cleanup(func() { ambVehLive.Store(origAmb) })
+
+	gencatOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "L0999", DisplayCode: "L0999", Name: "Lleida - Tremp (rural)"},
+			{Code: "221", DisplayCode: "221", Name: "Sabadell - Caldes - Bigues"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0999": {
+				Code: "L0999",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Tremp",
+					Stops:       []rtLineStop{{ID: "LL1", Name: "Lleida", Lat: 41.617, Lon: 0.620}},
+					Geometry:    [][2]float64{{41.617, 0.620}, {42.167, 0.895}},
+				}},
+			},
+			"221": {
+				Code: "221",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Bigues",
+					Stops:       []rtLineStop{{ID: "CM1", Name: "Caldes de Montbui", Lat: 41.634, Lon: 2.164}},
+					Geometry:    [][2]float64{{41.634, 2.164}, {41.675, 2.210}},
+				}},
+			},
+		},
+	}
+	setTestRTCatalogOp(t, gencatBusAgencyID, gencatOp)
+
+	ambOp := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "H10", DisplayCode: "H10", Name: "Pl. Sants - Olímpic Badalona"}},
+		Profiles: map[string]*rtLineProfile{
+			"H10": {
+				Code: "H10",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Badalona",
+					Stops:       []rtLineStop{{ID: "S1", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135}},
+					Geometry:    [][2]float64{{41.375, 2.135}, {41.440, 2.230}},
+				}},
+			},
+		},
+	}
+	setTestRTCatalogOp(t, ambAgencyID, ambOp)
+
+	// 1. Rural non-TEISA gencat_bus route with ambVehLive != nil and zero matching vehicles -> timetable.
+	dummyFeeds := []trainFeed{{info: operatorInfo{ID: "fgc", Mode: "rail"}}}
+	resRural := railLineDetails(gencatBusOperator, gencatOp, "L0999", "0", dummyFeeds, now)
+	rdRural := resRural.ObjAt("railData")
+	if got := rdRural.Str("source"); got != "timetable" {
+		t.Fatalf("rural gencat_bus source = %q, want timetable", got)
+	}
+	if rdRural.Get("liveFeed") != false {
+		t.Fatalf("rural gencat_bus liveFeed = %v, want false", rdRural.Get("liveFeed"))
+	}
+	if len(resRural.Arr("activeBuses")) != 0 {
+		t.Fatalf("rural gencat_bus activeBuses = %d, want 0", len(resRural.Arr("activeBuses")))
+	}
+
+	// 2. Metropolitan gencat_bus route with active matching AMB vehicle -> amb_gps_unofficial, positionsEstimated=false.
+	resMetro := railLineDetails(gencatBusOperator, gencatOp, "221", "0", dummyFeeds, now)
+	rdMetro := resMetro.ObjAt("railData")
+	if got := rdMetro.Str("source"); got != "amb_gps_unofficial" {
+		t.Fatalf("active gencat_bus source = %q, want amb_gps_unofficial", got)
+	}
+	if rdMetro.Get("positionsEstimated") != false {
+		t.Fatalf("active gencat_bus positionsEstimated = %v, want false", rdMetro.Get("positionsEstimated"))
+	}
+	if len(resMetro.Arr("activeBuses")) != 1 {
+		t.Fatalf("active gencat_bus activeBuses = %d, want 1", len(resMetro.Arr("activeBuses")))
+	}
+
+	// 3. ambAgencyID continues to return amb_gps_unofficial when ambVehLive != nil even with zero active vehicles.
+	resAmbEmpty := railLineDetails(ambOperator, ambOp, "H10", "0", dummyFeeds, now)
+	rdAmbEmpty := resAmbEmpty.ObjAt("railData")
+	if got := rdAmbEmpty.Str("source"); got != "amb_gps_unofficial" {
+		t.Fatalf("amb empty-vehicles source = %q, want amb_gps_unofficial", got)
+	}
+	if len(resAmbEmpty.Arr("activeBuses")) != 0 {
+		t.Fatalf("amb empty-vehicles activeBuses = %d, want 0", len(resAmbEmpty.Arr("activeBuses")))
+	}
+}
