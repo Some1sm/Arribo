@@ -215,7 +215,7 @@ public/         Modular vanilla PWA: 5 HTML shells (index, plan, dades, fonts, s
 data/           Runtime & city geometry/stop files (cities/mataro/), poller caches (e.g. sagales/static.json), generated reports/
 src/data/       Published timetables (mataro_schedules*.json, gencat_casas.json, fares.json, holidays.json, certs/)
 scripts/        AI codebase index (ai_index.js), CSS bundler (lib/css_bundle.js), recursive minifier, timetable scrapers, GTFS importers, SQLite backup/verify, docs check
-test/           78 Node test suites (AI index, design system ratchet, i18n, portal TLS, data format, minification, UI checks) + test/helpers/frontendLoader.cjs
+test/           80 Node test suites (AI index, design system ratchet, i18n, portal TLS, data format, minification, UI checks) + test/helpers/frontendLoader.cjs
 flake.nix       Nix dev shell (Go 1.26, Node 22, Python 3, arribo-* helpers) + .envrc for nix-direnv
 docs/           Architecture history, Catalonia integration research & implementation plans
 .forgejo/       CI/CD workflow (deploy.yaml)
