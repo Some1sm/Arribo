@@ -1272,24 +1272,60 @@ function findRuleBody(scope, selector) {
   return m ? { index: m.index, body: m[2] } : null;
 }
 
+function stripMediaBlocks(css) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  let out = '';
+  let i = 0;
+  while (i < clean.length) {
+    const idx = clean.indexOf('@media ', i);
+    if (idx < 0) {
+      out += clean.slice(i);
+      break;
+    }
+    out += clean.slice(i, idx);
+    const open = clean.indexOf('{', idx);
+    if (open < 0) break;
+    let depth = 0;
+    let end = open;
+    for (let j = open; j < clean.length; j++) {
+      if (clean[j] === '{') depth += 1;
+      else if (clean[j] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = j + 1;
+          break;
+        }
+      }
+    }
+    i = end;
+  }
+  return out;
+}
+
 function testDesktopLegendCssGating() {
   const baseCss = (fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css')).replace(/\r\n/g, '\n');
+  const unscopedCss = stripMediaBlocks(baseCss);
   const blocks = extractMediaBlocks(baseCss, '(min-width: 960px)');
-  assert.ok(blocks.length > 0, 'public/css/base.css contains @media (min-width: 960px) block(s)');
+  assert.ok(blocks.length > 0, 'public/css/index.css contains @media (min-width: 960px) block(s)');
   const desktopCss = blocks.join('\n');
 
-  const hiddenRule = findRuleBody(desktopCss, 'body.is-landing-view .network-map-legend');
-  assert.ok(hiddenRule, 'missing body.is-landing-view .network-map-legend rule inside @media (min-width: 960px)');
-  assert.match(hiddenRule.body, /\bopacity\s*:\s*0\s*;/, 'desktop landing hides .network-map-legend with opacity: 0');
-  assert.match(hiddenRule.body, /\btransform\s*:\s*translateY\(\s*10px\s*\)\s*;/, 'desktop landing shifts .network-map-legend with transform: translateY(10px)');
+  const hiddenRule = findRuleBody(unscopedCss, 'body.is-landing-view .network-map-legend');
+  assert.ok(hiddenRule, 'missing shared body.is-landing-view .network-map-legend rule in unscoped CSS');
+  assert.match(hiddenRule.body, /\bopacity\s*:\s*0\s*;/, 'landing hides .network-map-legend with opacity: 0');
+  assert.match(hiddenRule.body, /\btransform\s*:\s*translateY\(\s*10px\s*\)\s*;/, 'landing shifts .network-map-legend with transform: translateY(10px)');
 
-  const exploreRule = findRuleBody(desktopCss, 'body.is-landing-view.is-map-explore .network-map-legend');
-  assert.ok(exploreRule, 'missing body.is-landing-view.is-map-explore .network-map-legend rule inside @media (min-width: 960px)');
-  assert.match(exploreRule.body, /\bopacity\s*:\s*1\s*;/, 'desktop Explore Map reveals .network-map-legend with opacity: 1');
-  assert.match(exploreRule.body, /\btransform\s*:\s*translateY\(\s*0(?:px)?\s*\)\s*;/, 'desktop Explore Map resets transform: translateY(0)');
+  const desktopLegendRule = findRuleBody(desktopCss, 'body.is-landing-view .network-map-legend');
+  assert.ok(desktopLegendRule, 'missing desktop body.is-landing-view .network-map-legend override inside @media (min-width: 960px)');
+  assert.match(desktopLegendRule.body, /\bleft\s*:\s*16px\s*;/, 'desktop positions .network-map-legend at left: 16px');
+  assert.match(desktopLegendRule.body, /\bbottom\s*:\s*16px\s*;/, 'desktop positions .network-map-legend at bottom: 16px');
+
+  const exploreRule = findRuleBody(unscopedCss, 'body.is-landing-view.is-map-explore .network-map-legend');
+  assert.ok(exploreRule, 'missing shared body.is-landing-view.is-map-explore .network-map-legend rule in unscoped CSS');
+  assert.match(exploreRule.body, /\bopacity\s*:\s*1\s*;/, 'Explore Map reveals .network-map-legend with opacity: 1');
+  assert.match(exploreRule.body, /\btransform\s*:\s*translateY\(\s*0(?:px)?\s*\)\s*;/, 'Explore Map resets transform: translateY(0)');
   assert.ok(exploreRule.index > hiddenRule.index, 'Explore Map reveal rule appears after hidden landing rule');
 
-  ok('public/css/base.css @media (min-width: 960px) hides legend on landing and reveals it in Explore Map mode');
+  ok('landing shared CSS hides legend on landing and reveals it in Explore Map mode with desktop @media (min-width: 960px) positioning');
 }
 
 (async () => {

@@ -1,82 +1,29 @@
 /* ===================================================================
    MOBILE LANDING — FULL-VIEWPORT LIVE MAP BACKGROUND (< 960px)
-   Mirrors the desktop floating-glass command card + open map window +
-   peeking discovery sheet with scroll-collapse & Explore Map support.
+   Mobile-specific overrides; shared base rules live in landing-shared.css.
    =================================================================== */
 
 @media (max-width: 959px) {
-  /* Hide duplicate header search bar on mobile landing view (hero card has it) */
-  body.is-landing-view .app-header .global-search-container {
-    display: none;
-  }
-
   body.is-landing-view .app-main {
-    position: relative;
     padding-top: 0;
     padding-bottom: 0;
-    pointer-events: none;
-  }
-
-  body.is-landing-view #view-landing {
-    position: relative;
-    pointer-events: none;
   }
 
   /* Keep wrapper out of stacking context (no z-index) so fixed map stays at z=1
      while HUD pills & filter menu float above hero and discovery sheet */
   body.is-landing-view #landing-network-map-section {
     position: relative;
-    margin: 0;
     padding-top: 0.45rem;
-    pointer-events: none;
-    animation: none;
-  }
-
-  body.is-landing-view .landing-network-map-section .network-map-frame {
-    position: static;
-    width: auto;
-    height: auto;
-    min-height: 0;
-    pointer-events: none;
-  }
-
-  /* Fixed full-viewport Catalonia network map canvas below the sticky header */
-  body.is-landing-view #network-map-container {
-    position: fixed;
-    top: var(--header-height);
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 1;
-    width: auto;
-    max-width: none;
-    height: auto;
-    min-height: 0;
-    border-radius: 0;
-    border: none;
-    box-shadow: none;
-    pointer-events: auto;
   }
 
   /* Compact floating glass hero command card */
   body.is-landing-view .landing-hero-card {
     margin: 0.55rem 0 0;
     padding: 0.7rem 0.75rem 0.65rem;
-    background: var(--bg-surface-glass);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid var(--border-strong);
     border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-lg);
-    visibility: visible;
-    pointer-events: auto;
-    position: relative;
-    z-index: 20;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   body.is-landing-view .landing-hero-bus,
-  body.is-landing-view .landing-hero-subtitle,
   body.is-landing-view .landing-hero-badge {
     display: none;
   }
@@ -125,20 +72,13 @@
   /* Compact floating glass HUD row directly below the hero card */
   body.is-landing-view .landing-network-map-section .landing-group-header {
     position: relative;
-    z-index: 520;
     display: flex;
     flex-wrap: nowrap;
-    align-items: center;
     justify-content: space-between;
     gap: 0.4rem;
-    min-height: 34px;
-    margin: 0;
     padding: 0 42px 0 0;
-    border-bottom: none;
-    pointer-events: none;
   }
 
-  body.is-landing-view .landing-network-map-section .network-map-header-left h2,
   body.is-landing-view .landing-network-map-section #network-map-fleet-badge,
   body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
     display: none;
@@ -148,13 +88,11 @@
     flex: 0 1 auto;
     min-width: 0;
     width: auto;
-    pointer-events: auto;
   }
 
   body.is-landing-view .landing-network-map-section .network-map-header-tools {
     flex: 0 0 auto;
     width: auto;
-    pointer-events: auto;
   }
 
   /* Keep Leaflet zoom controls clear of the top-left "N buses" HUD pill */
@@ -231,15 +169,8 @@
 
   body.is-landing-view .landing-network-map-section .network-map-filter-btn {
     height: 34px;
-    min-height: 34px;
     padding: 0 0.75rem;
     font-size: 0.78rem;
-    background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-sm);
-    border-radius: var(--radius-full);
   }
 
   /* Fullscreen / Explore toggle aligned pixel-perfectly on the right edge of the HUD row */
@@ -247,24 +178,6 @@
     position: absolute;
     top: 0.45rem;
     right: 0;
-    bottom: auto;
-    left: auto;
-    z-index: 520;
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    min-height: 34px;
-    padding: 0;
-    border-radius: var(--radius-full);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    pointer-events: auto;
-    background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-sm);
   }
 
   /* Hide map HUD row while scrolled/collapsed so hero and sheet sit cleanly together */
@@ -278,102 +191,34 @@
   }
 
   body.is-landing-view .network-map-legend {
-    position: fixed;
     left: 10px;
     right: 10px;
     bottom: 12px;
-    z-index: 520;
     max-width: calc(100vw - 20px);
-    background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--border-strong);
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transform: translateY(10px);
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
-  }
-
-  body.is-landing-view.is-map-explore .network-map-legend {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-    transform: translateY(0);
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   /* Open live map window between hero card and peeking bottom sheet (max 1 row visible) */
   body.is-landing-view .landing-map-window {
-    display: block;
     height: clamp(220px, calc(100dvh - 395px), 520px);
-    pointer-events: none;
-    transition: height 280ms var(--ease-out);
   }
 
   body.is-landing-view.is-map-collapsed .landing-map-window {
     height: 0.65rem;
   }
 
-  body.is-landing-view.is-map-collapsed .landing-sheet-handle {
-    display: none;
-  }
-
   body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn {
-    display: flex;
-    width: fit-content;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
     margin: 0 auto 0.75rem;
-    padding: 0.38rem 0.9rem;
-    min-height: var(--target-size-min);
-    border-radius: var(--radius-full);
-    background: var(--bg-surface-2);
-    border: 1px solid var(--border-control);
-    color: var(--text-secondary);
-    font-size: 0.78rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
-  }
-
-  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:hover,
-  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
-    background: var(--bg-surface-hover);
-    border-color: var(--c10-primary);
-    color: var(--text-primary);
-  }
-
-  /* Hide duplicate header search bar on landing view (map overlay bubble has its own search) */
-  body.is-landing-view .global-search-container {
-    display: none;
   }
 
   /* Rounded frosted-glass bottom discovery sheet */
   body.is-landing-view .landing-discovery-sheet {
-    position: relative;
-    z-index: 15;
     margin: 0 -0.25rem 0.75rem;
     padding: 0.65rem 0.75rem 1.25rem;
-    border-radius: var(--radius-xl);
-    background: var(--bg-surface-glass);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-lg);
-    visibility: visible;
-    pointer-events: auto;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
   body.is-landing-view .landing-sheet-handle {
-    display: block;
     width: 40px;
-    height: 4px;
     margin: 0 auto 0.7rem;
-    border-radius: var(--radius-full);
-    background: var(--border-strong);
   }
 
   /* 2-column compact line cards grid on mobile */
@@ -407,36 +252,10 @@
 
   /* Keep site footer above the fixed map background when scrolled to the bottom */
   body.is-landing-view .app-footer {
-    position: relative;
-    z-index: 15;
     margin: 0 -0.25rem 1rem;
-    border-radius: var(--radius-xl);
-    background: var(--bg-surface);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-md);
-    visibility: visible;
-    pointer-events: auto;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
-  /* Explore-map mode on mobile: hide hero & sheet and pin HUD pills to top */
-  body.is-landing-view.is-map-explore .landing-hero-card {
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(-14px);
-    pointer-events: none;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
-  }
-
-  body.is-landing-view.is-map-explore .landing-discovery-sheet,
-  body.is-landing-view.is-map-explore .app-footer {
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(20px);
-    pointer-events: none;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
-  }
-
+  /* Explore-map mode on mobile: pin HUD pills to top */
   body.is-landing-view.is-map-explore .landing-network-map-section .landing-group-header {
     position: fixed;
     top: calc(var(--header-height) + 10px);
@@ -450,14 +269,6 @@
     position: fixed;
     top: calc(var(--header-height) + 10px);
     right: 10px;
-  }
-
-  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-enter {
-    display: none;
-  }
-
-  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-exit {
-    display: block;
   }
 }
 

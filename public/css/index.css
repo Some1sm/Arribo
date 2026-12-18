@@ -22,5 +22,6 @@
 @import './components/schematic.css?v=9.4.230';
 @import './screens/schedule-viewer.css?v=9.4.230';
 @import './screens/schedule-viewer-reorder.css?v=9.4.230';
+@import './screens/landing-shared.css?v=9.4.230';
 @import './screens/landing-desktop.css?v=9.4.230';
 @import './screens/landing-mobile.css?v=9.4.230';

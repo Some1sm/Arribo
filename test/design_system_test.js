@@ -309,7 +309,7 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
   assert.deepEqual(['--radius-xs', '--radius-sm', '--radius-md', '--radius-lg', '--radius-xl', '--radius-full'].map(n => consts[n]),
     ['4px', '6px', '8px', '12px', '16px', '9999px']);
   assert.ok(!/\.btn-header-nav\.(map|planner|journalism|incidents)-btn/.test(css), 'no per-destination header nav colours');
-  for (const theme of [dark, light]) assert.equal(theme['--btn-primary-bg'], 'var(--action)', 'primary buttons are a flat action fill');
+  for (const theme of [dark, light]) assert.equal(theme['--btn-primary-bg'] ?? consts['--btn-primary-bg'], 'var(--action)', 'primary buttons are a flat action fill');
   ok('radius scale 4/6/8/12/16/full; header nav has one style; primary buttons are flat');
 }
 

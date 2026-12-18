@@ -64,8 +64,19 @@ console.log('🧪 Testing the bus drawings...');
   assert.ok(/>MATARÓ<\/text>/.test(s), 'the destination sign reads MATARÓ');
   assert.ok(!/(fill|stroke)="#[0-9a-f]{3,6}"/i.test(s), 'colours come from tokens');
   const css = fl.bundleCss('public/css/base.css').replace(/\r\n/g, '\n');
+  const parseBlock = (opener) => {
+    const at = css.indexOf(opener);
+    assert.ok(at >= 0, `missing ${opener}`);
+    const end = css.indexOf('\n}\n', at);
+    return new Set([...css.slice(at, end).matchAll(/^\s*(--[a-z0-9-]+):/gm)].map(m => m[1]));
+  };
+  const darkTokens = parseBlock(':root,\n[data-theme="dark"] {');
+  const lightTokens = parseBlock('[data-theme="light"] {');
+  const constTokens = parseBlock('/* Constants */\n:root {');
   for (const name of new Set([...s.matchAll(/var\((--bus-[a-z-]+)\)/g)].map(m => m[1]))) {
-    assert.equal(css.split(`${name}:`).length - 1, 2, `${name} is defined once per theme`);
+    const inBothThemes = darkTokens.has(name) && lightTokens.has(name);
+    const inSharedRoot = constTokens.has(name);
+    assert.ok(inBothThemes || inSharedRoot, `${name} must be defined in both themes or in shared :root constants`);
   }
   const wheels = [...s.matchAll(/<circle cx="(\d+)" cy="88" r="15"/g)].map(m => Number(m[1]));
   assert.deepEqual(wheels, [90, 226], 'rear and front axle');

@@ -46,6 +46,34 @@ const mediaBlock = (query) => {
   return blocks.join('\n');
 };
 
+const stripMediaBlocks = (src) => {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const at = src.indexOf('@media ', i);
+    if (at < 0) {
+      out += src.slice(i);
+      break;
+    }
+    out += src.slice(i, at);
+    const open = src.indexOf('{', at);
+    if (open < 0) break;
+    let depth = 0;
+    let end = open;
+    for (let j = open; j < src.length; j++) {
+      if (src[j] === '{') depth++;
+      else if (src[j] === '}' && --depth === 0) {
+        end = j + 1;
+        break;
+      }
+    }
+    i = end;
+  }
+  return out;
+};
+
+const unscopedCss = stripMediaBlocks(css);
+
 const rule = (scope, selector) => {
   const re = new RegExp(`(^|\\n)\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`);
   const m = re.exec(scope);
@@ -314,30 +342,31 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
 // 1. Desktop CSS stacking context flattening & hero clearance
 {
   const desktop = mediaBlock('(min-width: 960px)');
+  const desktopRule = (sel) => [rule(unscopedCss, sel), rule(desktop, sel)].filter(Boolean).join('\n');
 
-  const appMain = rule(desktop, 'body.is-landing-view .app-main') || '';
+  const appMain = desktopRule('body.is-landing-view .app-main');
   assert.ok(!/\bz-index\s*:/.test(appMain), 'desktop .app-main must not create a z-index stacking context');
   assert.ok(/pointer-events:\s*none/.test(appMain), 'desktop .app-main passes pointer events through to the map');
 
-  const mapSection = rule(desktop, 'body.is-landing-view #landing-network-map-section') || '';
-  assert.ok(/position:\s*static/.test(mapSection), '#landing-network-map-section is position: static on desktop');
+  const mapSection = desktopRule('body.is-landing-view #landing-network-map-section');
+  assert.ok(/position:\s*static/.test(rule(desktop, 'body.is-landing-view #landing-network-map-section') || ''), '#landing-network-map-section is position: static on desktop');
   assert.ok(/pointer-events:\s*none/.test(mapSection), '#landing-network-map-section has pointer-events: none');
   assert.ok(!/position:\s*fixed/.test(mapSection) && !/\bz-index\s*:/.test(mapSection), '#landing-network-map-section must not be fixed or set z-index');
 
-  const mapFrame = rule(desktop, 'body.is-landing-view .landing-network-map-section .network-map-frame') || '';
+  const mapFrame = desktopRule('body.is-landing-view .landing-network-map-section .network-map-frame');
   assert.ok(/position:\s*static/.test(mapFrame), '.network-map-frame is position: static on desktop');
   assert.ok(/pointer-events:\s*none/.test(mapFrame), '.network-map-frame has pointer-events: none');
 
-  const mapContainer = rule(desktop, 'body.is-landing-view #network-map-container') || '';
+  const mapContainer = desktopRule('body.is-landing-view #network-map-container');
   assert.ok(/position:\s*fixed/.test(mapContainer), '#network-map-container is position: fixed on desktop');
   assert.ok(/top:\s*var\(--header-height\)/.test(mapContainer), '#network-map-container starts below --header-height');
   assert.ok(/right:\s*0/.test(mapContainer) && /bottom:\s*0/.test(mapContainer) && /left:\s*0/.test(mapContainer), '#network-map-container pins to viewport edges');
   assert.ok(/z-index:\s*1\b/.test(mapContainer), '#network-map-container stays behind foreground cards at z-index: 1');
   assert.ok(/pointer-events:\s*auto/.test(mapContainer), '#network-map-container remains interactive');
 
-  const groupHeader = rule(desktop, 'body.is-landing-view .landing-network-map-section .landing-group-header') || '';
-  const fsBtn = rule(desktop, 'body.is-landing-view .network-map-fullscreen-btn') || '';
-  const legend = rule(desktop, 'body.is-landing-view .network-map-legend') || '';
+  const groupHeader = desktopRule('body.is-landing-view .landing-network-map-section .landing-group-header');
+  const fsBtn = desktopRule('body.is-landing-view .network-map-fullscreen-btn');
+  const legend = desktopRule('body.is-landing-view .network-map-legend');
   assert.ok(/z-index:\s*520\b/.test(groupHeader), '.landing-group-header floats at root z-index: 520');
   assert.ok(/z-index:\s*520\b/.test(fsBtn), '.network-map-fullscreen-btn floats at root z-index: 520');
   assert.ok(/pointer-events:\s*auto/.test(fsBtn), '.network-map-fullscreen-btn restores pointer-events: auto inside pointer-events: none frame');
@@ -352,16 +381,15 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
 
 // 2. Explore Map CSS visibility: hidden and transition rules
 {
-  const desktop = mediaBlock('(min-width: 960px)');
-  const heroBase = rule(desktop, 'body.is-landing-view .landing-hero-card') || '';
-  const sheetBase = rule(desktop, 'body.is-landing-view .landing-discovery-sheet') || '';
-  const footerBase = rule(desktop, 'body.is-landing-view .app-footer') || '';
+  const heroBase = rule(unscopedCss, 'body.is-landing-view .landing-hero-card') || '';
+  const sheetBase = rule(unscopedCss, 'body.is-landing-view .landing-discovery-sheet') || '';
+  const footerBase = rule(unscopedCss, 'body.is-landing-view .app-footer') || '';
   assert.ok(/visibility:\s*visible/.test(heroBase) && /visibility\s+0s/.test(heroBase), 'hero transitions visibility cleanly on reveal');
   assert.ok(/visibility:\s*visible/.test(sheetBase) && /visibility\s+0s/.test(sheetBase), 'discovery sheet transitions visibility cleanly on reveal');
   assert.ok(/visibility:\s*visible/.test(footerBase) && /visibility\s+0s/.test(footerBase), 'footer transitions visibility cleanly on reveal');
 
-  const exploreHero = rule(desktop, 'body.is-landing-view.is-map-explore .landing-hero-card') || '';
-  const exploreLower = rule(desktop, 'body.is-landing-view.is-map-explore .landing-discovery-sheet,\n  body.is-landing-view.is-map-explore .app-footer') || '';
+  const exploreHero = rule(unscopedCss, 'body.is-landing-view.is-map-explore .landing-hero-card') || '';
+  const exploreLower = rule(unscopedCss, 'body.is-landing-view.is-map-explore .landing-discovery-sheet,\nbody.is-landing-view.is-map-explore .app-footer') || '';
   assert.ok(/visibility:\s*hidden/.test(exploreHero), 'Explore Map sets visibility: hidden on .landing-hero-card');
   assert.ok(/visibility:\s*hidden/.test(exploreLower), 'Explore Map sets visibility: hidden on .landing-discovery-sheet and .app-footer');
 
@@ -443,7 +471,8 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
 
   // Verify mobile (< 960px) CSS defines floating map, map window, and 2-col line grid
   const mobile = mediaBlock('(max-width: 959px)');
-  assert.ok(/position:\s*fixed/.test(rule(mobile, 'body.is-landing-view #network-map-container') || ''), 'mobile #network-map-container is fixed full-viewport');
+  const mobileMapContainer = [rule(unscopedCss, 'body.is-landing-view #network-map-container'), rule(mobile, 'body.is-landing-view #network-map-container')].filter(Boolean).join('\n');
+  assert.ok(/position:\s*fixed/.test(mobileMapContainer), 'mobile #network-map-container is fixed full-viewport');
   assert.ok(/height:\s*clamp\(/.test(rule(mobile, 'body.is-landing-view .landing-map-window') || ''), 'mobile .landing-map-window defines open map window');
   assert.ok(/repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(rule(mobile, 'body.is-landing-view .landing-lines-grid') || ''), 'mobile .landing-lines-grid uses 2-column grid');
   ok('mobile CSS (< 960px) defines floating map, open map window, and 2-column line grid');
