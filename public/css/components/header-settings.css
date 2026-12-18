@@ -55,6 +55,40 @@
   font-weight: 500;
   color: var(--text-primary);
 }
+.header-settings-label-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+.header-settings-hint {
+  font-size: 0.69rem;
+  line-height: 1.25;
+  color: var(--text-muted);
+}
+.header-settings-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.85rem;
+  background: var(--bg-surface-elevated);
+  border-top: 1px solid var(--border-subtle);
+}
+.header-settings-link {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 0.2rem 0.35rem;
+  border-radius: var(--radius-xs);
+  transition: color 150ms var(--ease-out), background 150ms var(--ease-out);
+}
+.header-settings-link:hover,
+.header-settings-link:focus-visible {
+  color: var(--c10-primary);
+  background: var(--bg-hover-strong);
+}
 .header-settings-row .lang-select {
   min-width: 72px;
 }
@@ -63,6 +97,9 @@ body.is-landing-view .header-settings-row-reorder {
 }
 :root:not([data-nerd-mode="on"]) .nerd-only {
   display: none !important;
+}
+:root[data-nerd-mode="on"] .schematic-friendly-id {
+  display: none;
 }
 .btn-nerd-toggle {
   display: inline-flex;

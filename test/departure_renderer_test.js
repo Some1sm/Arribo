@@ -416,7 +416,26 @@ function loadTransitApp() {
     { departureTime: '11:00', minutesAway: 2, delayMins: 0, delayStatus: 'bad class!', isRealTime: true, destination: 'X' }
   ]);
   assert.ok(invalidPillHtml.includes('class="dep-delay-pill scheduled"'), 'invalid pillClass falls back to scheduled');
-  ok('midnight rollover layover, dSec < aSec clamping, and pillClass fallback work as expected');
+
+  // Scheduled-only departure carrying backend delayMins: 0 must NEVER claim "dep.onTime"
+  const schedZeroDelayHtml = app.buildDepartureRowsHtml([
+    {
+      departureTime: '18:19',
+      scheduledTime: '18:19',
+      minutesAway: 8,
+      delayMins: 0,
+      delayStatus: 'scheduled',
+      delayBadgeText: 'Horari teòric',
+      isToday: true,
+      isRealTime: false,
+      isEstimated: false,
+      destination: 'Hospital - Rodalies'
+    }
+  ]);
+  assert.ok(schedZeroDelayHtml.includes('class="dep-delay-pill scheduled"'), 'scheduled-only row uses scheduled pill class');
+  assert.ok(schedZeroDelayHtml.includes('dep.scheduled'), 'scheduled-only row with delayMins: 0 renders dep.scheduled');
+  assert.ok(!schedZeroDelayHtml.includes('dep.onTime'), 'scheduled-only row with delayMins: 0 must never render dep.onTime');
+  ok('midnight rollover layover, dSec < aSec clamping, pillClass fallback, and scheduled delayMins: 0 guard work as expected');
 }
 
 console.log('🎉 ALL DEPARTURE RENDERER ASSERTIONS PASSED!');

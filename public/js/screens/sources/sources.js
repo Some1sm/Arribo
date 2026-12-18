@@ -9,6 +9,32 @@
     return safe.replace(/https?:\/\/[^\s)]+/g, (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
   }
 
+  function formatUpdatedDate(raw) {
+    const s = String(raw || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return s;
+    const lang = (window.ArriboI18n && window.ArriboI18n.lang) || 'ca';
+    return lang === 'en' ? `${m[2]}/${m[3]}/${m[1]}` : `${m[3]}/${m[2]}/${m[1]}`;
+  }
+
+  function realtimeTierClass(op) {
+    const rt = op?.realtime || (op?.id === 'mataro' ? 'gps' : '');
+    switch (rt) {
+      case 'gps':
+      case 'positions':
+      case 'gtfsrt':
+        return 'is-gps';
+      case 'predicted':
+      case 'predictions':
+      case 'unofficial':
+        return 'is-live';
+      case 'estimated':
+        return 'is-estimated';
+      default:
+        return 'is-static';
+    }
+  }
+
   function realtimeLabel(op) {
     const rt = op?.realtime || (op?.id === 'mataro' ? 'gps' : '');
     switch (rt) {
@@ -46,7 +72,8 @@
     if (!grid || !cachedCatalog) return;
 
     const ops = Array.isArray(cachedCatalog.operators) ? cachedCatalog.operators : [];
-    const lines = Array.isArray(cachedCatalog.lines) ? cachedCatalog.lines : [];
+    const rawLines = Array.isArray(cachedCatalog.lines) ? cachedCatalog.lines : [];
+    const lines = rawLines.filter(l => l && l.openable !== false);
     const counts = new Map();
     for (const l of lines) {
       const id = l?.agencyId || 'mataro';
@@ -54,7 +81,9 @@
     }
 
     if (summary) {
-      summary.textContent = window.TransitUtils.t('sources.summary', { ops: ops.length, lines: lines.length }, `${ops.length} operadors · ${lines.length} línies`);
+      const loc = window.ArriboI18n?.lang === 'en' ? 'en-GB' : (window.ArriboI18n?.lang === 'es' ? 'es-ES' : 'ca-ES');
+      const linesFmt = lines.length.toLocaleString(loc);
+      summary.textContent = window.TransitUtils.t('sources.summary', { ops: ops.length, lines: linesFmt }, `${ops.length} operadors · ${linesFmt} línies`);
     }
 
     if (ops.length === 0) {
@@ -69,16 +98,18 @@
     grid.innerHTML = ops.map((op) => {
       const n = counts.get(op.id) || 0;
       const attr = (typeof op.attribution === 'string' && op.attribution.trim()) || op.name || '';
-      const updated = op.dataUpdatedAt ? `<span class="source-card-updated">${window.TransitUtils.esc(window.TransitUtils.t('sources.updated', { date: op.dataUpdatedAt }, `Actualitzat ${op.dataUpdatedAt}`))}</span>` : '';
+      const updatedLabel = op.dataUpdatedAt ? formatUpdatedDate(op.dataUpdatedAt) : '';
+      const updated = updatedLabel ? `<span class="source-card-updated">${window.TransitUtils.esc(window.TransitUtils.t('sources.updated', { date: updatedLabel }, `Actualitzat ${updatedLabel}`))}</span>` : '';
       const lineBadge = n > 0 ? `<span class="source-card-lines">${window.TransitUtils.esc(window.TransitUtils.t(n === 1 ? 'landing.linesOne' : 'landing.linesMany', { n }, `${n} línies`))}</span>` : '';
+      const tierCls = realtimeTierClass(op);
       return `
         <article class="source-card">
-          <div class="source-card-header">
-            <h3 class="source-card-title">${window.TransitUtils.esc(op.name || op.id)}</h3>
-            <span class="source-card-tier">${window.TransitUtils.esc(realtimeLabel(op))}</span>
-          </div>
+          <h3 class="source-card-title">${window.TransitUtils.esc(op.name || op.id)}</h3>
           <p class="source-card-attribution">${linkify(attr)}</p>
-          <div class="source-card-meta">${lineBadge}${updated}</div>
+          <div class="source-card-meta" data-tier="${tierCls}">
+            <span class="source-card-tier">${window.TransitUtils.esc(realtimeLabel(op))}</span>
+            ${lineBadge}${updated}
+          </div>
         </article>`;
     }).join('');
 

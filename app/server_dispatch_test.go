@@ -309,7 +309,6 @@ func TestSendPageAndBuildRoutesClosures(t *testing.T) {
 		{"/info", "SOBRE_PAGE"},
 		{"/contacte", "SOBRE_PAGE"},
 		{"/contacto", "SOBRE_PAGE"},
-		{"/unmatched/spa/view", "INDEX_PAGE"},
 	}
 
 	for _, tc := range cases {
@@ -369,7 +368,20 @@ func TestSendPageAndBuildRoutesClosures(t *testing.T) {
 		}
 	})
 
-	t.Run("directory target in sendPage returns errNext and falls back to SPA", func(t *testing.T) {
+	t.Run("unmatched route returns real HTTP 404 page", func(t *testing.T) {
+		rec := serveReq(s, http.MethodGet, "/unmatched/spa/view", nil)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET /unmatched/spa/view status = %d, want 404", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "<h1>404</h1>") {
+			t.Fatalf("GET /unmatched/spa/view body = %q, want 404 page", rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("GET /unmatched/spa/view Cache-Control = %q, want no-store", got)
+		}
+	})
+
+	t.Run("directory target in sendPage returns errNext and falls back to 404", func(t *testing.T) {
 		dirPub := t.TempDir()
 		if err := os.Mkdir(filepath.Join(dirPub, "plan.html"), 0o755); err != nil {
 			t.Fatalf("mkdir plan.html: %v", err)
@@ -384,13 +396,13 @@ func TestSendPageAndBuildRoutesClosures(t *testing.T) {
 			t.Fatalf("sendPage(dir) err = %v, want errNext", err)
 		}
 
-		// End-to-end through ServeHTTP falls through errNext to the '*' SPA route.
+		// End-to-end through ServeHTTP falls through errNext to the '*' 404 route.
 		rec := serveReq(sDir, http.MethodGet, "/plan", nil)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET /plan with dir plan.html status = %d, want 200", rec.Code)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET /plan with dir plan.html status = %d, want 404", rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "SPA_FALLBACK") {
-			t.Fatalf("GET /plan fallback body = %q, want SPA_FALLBACK", rec.Body.String())
+		if !strings.Contains(rec.Body.String(), "<h1>404</h1>") {
+			t.Fatalf("GET /plan fallback body = %q, want 404 page", rec.Body.String())
 		}
 	})
 }

@@ -150,15 +150,13 @@
           const dotCls = pct === null ? '' : (pct >= 80 ? '' : (pct >= 60 ? ' is-warn' : ' is-bad'));
           const shortLabel = id === 'mataro' ? 'Mataró Bus' : (netOps.find(o => o.agencyId === id)?.shortName || a.agency);
           const meta = pct !== null ? `${pct.toLocaleString(loc)}%` : `${(a.totalVisits || a.totalSamples || 0).toLocaleString(loc)}`;
-          return `<button type="button" class="dades-health-pill" data-jump-scope="${this.esc(id)}" title="${this.esc(this.t('dades.opJumpTitle', { op: a.agency }))}"><span class="dades-health-dot${dotCls}" aria-hidden="true"></span><span>${this.esc(shortLabel)}</span><span class="dades-health-pill-meta">${this.esc(meta)}</span></button>`;
+          const isMeasured = (a.tier || 'measured') === 'measured';
+          return `<button type="button" class="dades-health-pill${isMeasured ? ' is-measured' : ''}" data-jump-scope="${this.esc(id)}" title="${this.esc(this.t('dades.opJumpTitle', { op: a.agency }))}"><span class="dades-health-dot${dotCls}" aria-hidden="true"></span><span>${this.esc(shortLabel)}</span><span class="dades-health-pill-meta">${this.esc(meta)}</span></button>`;
         }).join('');
-        return `<section class="dades-health-strip" aria-label="${this.esc(this.t('dades.healthStripTitle'))}">
-          <div class="dades-health-strip-head">
-            <span class="dades-health-strip-title">${this.esc(this.t('dades.healthStripTitle'))}</span>
-            <span class="dades-health-strip-hint">${this.esc(this.t('dades.healthStripHint'))}</span>
-          </div>
-          <div class="dades-health-pills">${pills}</div>
-        </section>`;
+        const measuredN = kpiSummary ? kpiSummary.measuredOpsCount : 0;
+        const estN = Math.max(0, agencies.length - measuredN);
+        const stripHint = estN > 0 ? `${this.t('dades.allKpiMeasuredSub', { n: measuredN })} · ${estN} est./prev. · ${this.t('dades.healthStripHint')}` : this.t('dades.healthStripHint');
+        return `<section class="dades-health-strip" aria-label="${this.esc(this.t('dades.healthStripTitle'))}"><div class="dades-health-strip-head"><span class="dades-health-strip-title">${this.esc(this.t('dades.healthStripTitle'))}</span><span class="dades-health-strip-hint">${this.esc(stripHint)}</span></div><div class="dades-health-pills">${pills}</div></section>`;
       })();
 
       // Filter by search text
@@ -238,14 +236,14 @@
             <div class="dades-kpi-label">${this.esc(this.t('dades.kpiAvgDelay'))}</div>
             ${(() => {
               const dVal = kpiSummary ? kpiSummary.measuredAvgDelay : s.networkAvgDelay;
-              return `<div class="dades-kpi-value u-text-scheduled">${dVal === null || dVal === undefined ? '—' : `${Number(dVal) > 0 ? '+' : ''}${dVal} min`}</div>
+              return `<div class="dades-kpi-value u-text-scheduled">${dVal === null || dVal === undefined ? '—' : `${Number(dVal) > 0 ? '+' : ''}${Number(dVal).toLocaleString(loc)} min`}</div>
             <div class="dades-kpi-sub">${kpiSummary ? this.esc(this.t('dades.allKpiMeasuredSub', { n: kpiSummary.measuredOpsCount })) : this.esc(this.t('dades.kpiAvgDelaySub'))}</div>`;
             })()}
           </div>
 
           <div class="dades-kpi-card">
             <div class="dades-kpi-label">${this.esc(this.t(kpiSummary ? 'dades.allKpiCancelled' : 'dades.kpiMaxDelay'))}</div>
-            <div class="dades-kpi-value u-text-danger">${kpiSummary ? kpiSummary.totalCancelled.toLocaleString(loc) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? '—' : `${Number(s.networkMaxDelay) > 0 ? '+' : ''}${s.networkMaxDelay} min`)}</div>
+            <div class="dades-kpi-value u-text-danger">${kpiSummary ? kpiSummary.totalCancelled.toLocaleString(loc) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? '—' : `${Number(s.networkMaxDelay) > 0 ? '+' : ''}${Number(s.networkMaxDelay).toLocaleString(loc)} min`)}</div>
             <div class="dades-kpi-sub">${kpiSummary ? this.esc(this.t('dades.allKpiCancelledSub')) : (s.networkMaxDelay === null || s.networkMaxDelay === undefined ? this.esc(this.t('dades.kpiMaxDelayEmpty')) : this.esc(this.t('dades.kpiMaxDelaySub')))}</div>
           </div>
         </div>
@@ -389,7 +387,7 @@
             ` : `<div class="hourly-chart-header">
               <div class="dades-hourly-controls">
                 <h3 class="hourly-chart-title">
-                  <span>${this.esc(this.t('dades.hourlyTitle'))}</span>
+                  <span>${this.esc(isAllScope ? this.t('dades.hourlyTitleOp', { op: 'Mataró Bus' }) : this.t('dades.hourlyTitle'))}</span>
                 </h3>
                 ${hourlySelectHtml}
               </div>
@@ -432,7 +430,7 @@
                     <div class="peak-hour-metrics">
                       <div class="peak-hour-stat">
                         <span class="stat-label">${this.esc(this.t('dades.peakAvgDelay'))}</span>
-                        <strong class="stat-val ${ph.avgDelay >= (ph.severeFrom ?? 3) ? 'severe' : 'warning'}">${this.formatSignedDelay(ph.avgDelay)}</strong>
+                        <strong class="stat-val ${ph.avgDelay >= (ph.severeFrom ?? 3) ? 'severe' : 'warning'}">${this.formatSignedDelay(ph.avgDelay, ' min', { dec: true })}</strong>
                       </div>
                       <div class="peak-hour-stat">
                         <span class="stat-label">${this.esc(this.t('dades.peakAffected'))}</span>
@@ -452,7 +450,7 @@
                             <div class="bottleneck-item">
                               <span class="bottleneck-stop" title="${this.esc(bs.stopName)}">${this.esc(bs.stopName)}</span>
                               <span class="bottleneck-line"${bs.agencyId && bs.agencyId !== 'mataro' ? ` data-line="${this.esc(`${bs.agencyId}:${bs.lineCode}`)}"` : ''}>${this.esc(bs.lineCode)}</span>
-                              <span class="bottleneck-delay">${this.formatSignedDelay(bs.avgDelay, 'm')}</span>
+                              <span class="bottleneck-delay">${this.formatSignedDelay(bs.avgDelay, 'm', { dec: true })}</span>
                             </div>
                           `).join('')}
                         </div>

@@ -166,6 +166,10 @@
     formatSignedDelay: s.formatSignedDelay,
     formatPct: s.formatPct,
     resolveDirection: s.resolveDirection,
+    isEstimatedVehicle: s.isEstimatedVehicle,
+    formatFriendlyBusLabel: s.formatFriendlyBusLabel,
+    allEstimatedVehicles: s.allEstimatedVehicles,
+    normalizeDisplayLineName: s.normalizeDisplayLineName,
 
     // Fetch cache, service area, season provenance, tiles & lazy Leaflet
     fetchSharedJson: s.fetchSharedJson,

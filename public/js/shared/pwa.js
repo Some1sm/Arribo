@@ -28,15 +28,39 @@
     update.hidden = true;
     update.addEventListener('click', applyUpdate);
     document.body.appendChild(update);
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'update-banner-dismiss';
+    dismiss.textContent = '×';
+    dismiss.hidden = true;
+    let dismissedWorker = null;
+    const syncDismissPos = () => {
+      if (dismiss.hidden || typeof update.getBoundingClientRect !== 'function') return;
+      const r = update.getBoundingClientRect();
+      if (!r || !r.width) return;
+      dismiss.style.left = `${Math.round(r.right - 34)}px`;
+      dismiss.style.top = `${Math.round(r.top + (r.height - 28) / 2)}px`;
+      dismiss.style.bottom = 'auto';
+      dismiss.style.right = 'auto';
+      dismiss.style.transform = 'none';
+    };
+    const hideUpdate = () => {
+      update.hidden = true;
+      dismiss.hidden = true;
+    };
+    document.body.appendChild(dismiss);
 
     let verifiedOnline = false;
     const isOffline = () => !verifiedOnline && global.navigator.onLine === false;
     const applyLabels = () => {
       update.textContent = t('pwa.updateAvailable', 'Nova versió disponible · Actualitzar');
+      dismiss.setAttribute('aria-label', t('pwa.dismissUpdate', "Amaga l'avís d'actualització"));
       banner.textContent = t('pwa.offlineBanner', 'Sense connexió · Les arribades no estan actualitzades. Els trajectes desats continuen disponibles.');
+      if (!update.hidden) syncDismissPos();
     };
     applyLabels();
     document.addEventListener('arribo:lang', applyLabels);
+    global.addEventListener?.('resize', syncDismissPos);
     const applyState = (offline, triggerRecovery = true) => {
       document.documentElement.classList.toggle('is-offline', offline);
       banner.hidden = !offline;
@@ -79,6 +103,10 @@
     const register = async () => {
       try {
         const registration = await global.navigator.serviceWorker.register('/sw.js');
+        dismiss.addEventListener('click', () => {
+          dismissedWorker = registration.waiting || null;
+          hideUpdate();
+        });
         const warmLocale = () => {
           const lang = global.ArriboI18n?.lang;
           if (lang !== 'es' && lang !== 'en') return;
@@ -102,7 +130,15 @@
         };
         warmLocale();
         document.addEventListener('arribo:lang', warmLocale);
-        const inspect = () => { update.hidden = !registration.waiting; };
+        const inspect = () => {
+          const show = Boolean(registration.waiting && registration.waiting !== dismissedWorker);
+          update.hidden = !show;
+          dismiss.hidden = !show;
+          if (show) {
+            if (typeof global.requestAnimationFrame === 'function') global.requestAnimationFrame(syncDismissPos);
+            else syncDismissPos();
+          }
+        };
         inspect();
         registration.addEventListener('updatefound', () => {
           inspect();

@@ -1585,7 +1585,7 @@ func (s *Server) buildRoutes() {
 		return nil
 	})
 	s.routes[len(s.routes)-1].all = true
-	s.get(p("*"), func(q *xreq, res *xres) error { return s.sendPage(res, "index.html") })
+	s.get(p("*"), s.sendNotFoundOrHome)
 }
 
 // ---------------------------------------------------------------- probes

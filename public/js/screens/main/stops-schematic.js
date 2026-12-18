@@ -128,8 +128,10 @@
     return { busesByDir, precomputedMatches };
   },
 
-  _renderSchematicActiveCountHtml(count, t) {
-    return `${CANONICAL_BUS_ICON_SVG} ${this.esc(t(count === 1 ? 'timeline.activeOne' : 'timeline.activeMany', { n: count }))}`;
+  _renderSchematicActiveCountHtml(count, t, vehicles = null) {
+    const allEst = vehicles ? window.TransitUtils.allEstimatedVehicles(vehicles) : false;
+    const key = allEst ? (count === 1 ? 'timeline.estOne' : 'timeline.estMany') : (count === 1 ? 'timeline.activeOne' : 'timeline.activeMany');
+    return `${CANONICAL_BUS_ICON_SVG} ${this.esc(t(key, { n: count }))}`;
   },
 
   renderSingleSchematicTrack({ stops, dirName, dirId, lineColor, lineCode, activeVehicles, currentTargetId, isHubStop, isBoth, dirIndex, stopCoords, precomputedMatches, placementOut }) {
@@ -154,7 +156,8 @@
 
     const dirIcon = dirIndex === 0 ? '➔' : (dirIndex === 1 ? '⬅' : '⇄');
     const escapedDirId = this.esc(dirId);
-    const activeCountHtml = this._renderSchematicActiveCountHtml(activeVehicles.length, window.TransitUtils.t);
+    const activeEstClass = window.TransitUtils.allEstimatedVehicles(activeVehicles) ? ' is-estimated' : '';
+    const activeCountHtml = this._renderSchematicActiveCountHtml(activeVehicles.length, window.TransitUtils.t, activeVehicles);
     if (placementOut) {
       placementOut.activeCountHtml = activeCountHtml;
     }
@@ -167,7 +170,7 @@
               <span class="stops-dir-icon">${dirIcon}</span>
               <strong class="stops-dir-name">${this.esc(dirName)}</strong>
               <span class="stops-dir-count-pill">${this.esc(window.TransitUtils.t('stops.count', { n: stops.length }))}</span>
-              <span class="schematic-bus-active-count" data-dir-id="${escapedDirId}">${activeCountHtml}</span>
+              ${isBoth ? `<span class="schematic-bus-active-count${activeEstClass}" data-dir-id="${escapedDirId}">${activeCountHtml}</span>` : ''}
             </div>
           </div>
           ${isBoth ? `
@@ -221,7 +224,7 @@
                   ${isCancelled ? `<span class="schematic-cancelled-badge">${this.esc(window.TransitUtils.t(s.divertedBy ? 'timeline.divertedBadge' : 'timeline.cancelledBadge'))}</span>` : ''}
                 </span>
 
-                ${hub ? `
+                ${(hub && String(hub.label || '').trim().toLowerCase() !== String(s.name || '').trim().toLowerCase()) ? `
                   <span class="schematic-hub-badge">
                     <span>${hub.icon}</span>
                     <span>${this.esc(hub.label)}</span>
@@ -264,36 +267,35 @@
     const badgeText = hasDelay
       ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
       : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
+    const isSynth = window.TransitUtils.isEstimatedVehicle(b);
     const chipId = b.vehicleRef || b.vehicleId;
+    const idHtml = isSynth ? `<strong class="schematic-bus-id schematic-friendly-id">${this.esc(window.TransitUtils.formatFriendlyBusLabel(b, t))}</strong><strong class="schematic-bus-id nerd-only">#${this.esc(chipId)}</strong>` : `<strong class="schematic-bus-id">#${this.esc(chipId)}</strong>`;
     const isHybrid = Boolean(b.isHybrid || b.propulsion === 'hybrid');
-    // Only a sourced fact gets a chip (see the fleet registry in app/schedules.go).
     const ecoBadge = b.propulsionBadge || (isHybrid ? t('timeline.hybridEco') : '');
     const busLatAttr = this.esc(window.TransitUtils.formatCoordAttr(window.TransitUtils.pickCoord(b, 'latitude', 'lat')));
     const busLonAttr = this.esc(window.TransitUtils.formatCoordAttr(window.TransitUtils.pickCoord(b, 'longitude', 'lon')));
-    const leadingIndicator = isInTransit
-      ? '<span class="schematic-transit-arrow">↓</span>'
-      : '<span class="schematic-bus-pulse-dot"></span>';
-    const speedSpan = isInTransit
-      ? `<span class="schematic-bus-speed">${this.esc(b.speedKmh ? `${Math.round(b.speedKmh)} km/h` : t('timeline.inTransit'))}</span>`
-      : '';
+    const leadingIndicator = isInTransit ? '<span class="schematic-transit-arrow">↓</span>' : '<span class="schematic-bus-pulse-dot"></span>';
+    const speedSpan = !isInTransit ? '' : (isSynth ? (b.speedKmh ? `<span class="schematic-bus-speed nerd-only">~${this.esc(`${Math.round(b.speedKmh)} km/h`)}</span>` : '') : `<span class="schematic-bus-speed">${this.esc(b.speedKmh ? `${Math.round(b.speedKmh)} km/h` : t('timeline.inTransit'))}</span>`);
+    const shareTitle = isSynth ? t('timeline.sharePlannedTitle') : t('timeline.shareTitle', { id: b.vehicleId });
     return `
       <div class="schematic-bus-chip ${modeClass} ${delayClass}" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}">
         <button type="button" class="schematic-bus-chip-main" data-vehicle-id="${this.esc(b.vehicleId)}" data-lat="${busLatAttr}" data-lon="${busLonAttr}" title="${this.esc(t('timeline.centreBusTitle'))}">
           ${leadingIndicator}
-          <strong class="schematic-bus-id">#${this.esc(chipId)}</strong>
+          ${idHtml}
           ${speedSpan}
           <span class="schematic-bus-badge">${this.esc(badgeText)}</span>
           ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
         </button>
-        <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}" aria-label="${this.esc(t('timeline.shareTitle', { id: b.vehicleId }))}">
+        <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(shareTitle)}" aria-label="${this.esc(shareTitle)}">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         </button>
       </div>
     `;
   },
 
-  _renderSchematicHeader({ lineColor, lineData, lineKey, titleText, activeCount, t }) {
+  _renderSchematicHeader({ lineColor, lineData, lineKey, titleText, activeCount, activeVehicles, t }) {
     const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || '#ffffff';
+    const estClass = window.TransitUtils.allEstimatedVehicles(activeVehicles) ? ' is-estimated' : '';
     return `
       <div class="schematic-header-summary">
         <div class="schematic-header-title-group">
@@ -302,7 +304,7 @@
           </span>
           <span class="schematic-dir-title">${this.esc(titleText)}</span>
         </div>
-        <span class="schematic-bus-active-count" data-dir-id="__header__">${this._renderSchematicActiveCountHtml(activeCount, t)}</span>
+        <span class="schematic-bus-active-count${estClass}" data-dir-id="__header__">${this._renderSchematicActiveCountHtml(activeCount, t, activeVehicles)}</span>
       </div>
     `;
   },
@@ -332,7 +334,7 @@
     const vehiclesPart = list.map(b => {
       const lat = b.latitude ?? b.lat ?? '';
       const lon = b.longitude ?? b.lon ?? '';
-      return `${b.vehicleId ?? ''}\x1f${b.vehicleRef ?? ''}\x1f${lat}\x1f${lon}\x1f${b.direction ?? ''}\x1f${b.destination ?? ''}\x1f${b.delayMins ?? ''}\x1f${b.delayBadgeText ?? ''}\x1f${b.isRealTime ? 1 : 0}\x1f${b.speedKmh ?? ''}\x1f${b.isHybrid ? 1 : 0}\x1f${b.propulsion ?? ''}\x1f${b.propulsionBadge ?? ''}`;
+      return `${b.vehicleId ?? ''}\x1f${b.vehicleRef ?? ''}\x1f${lat}\x1f${lon}\x1f${b.direction ?? ''}\x1f${b.destination ?? ''}\x1f${b.delayMins ?? ''}\x1f${b.delayBadgeText ?? ''}\x1f${b.isRealTime ? 1 : 0}\x1f${b.isEstimated ? 1 : 0}\x1f${b.isGhostVehicle ? 1 : 0}\x1f${b.isTheoretical ? 1 : 0}\x1f${b.speedKmh ?? ''}\x1f${b.isHybrid ? 1 : 0}\x1f${b.propulsion ?? ''}\x1f${b.propulsionBadge ?? ''}`;
     }).join('\x1e');
 
     return `v:${list.length}:${vehiclesPart}`;
@@ -385,7 +387,7 @@
     for (let i = 0; i < dirs.length; i++) {
       const d = dirs[i];
       if (d.stopCount > 0) {
-        if (!dirCountEls.has(d.dirId)) return null;
+        if (isBothDirs && !dirCountEls.has(d.dirId)) return null;
         expectedDocked += d.stopCount;
         expectedSegments += Math.max(0, d.stopCount - 1);
       }
@@ -414,9 +416,11 @@
       return true;
     };
     if (!isNodeAttached(state.headerCountEl)) return false;
-    for (let i = 0; i < state.dirs.length; i++) {
-      const d = state.dirs[i];
-      if (d.stopCount > 0 && !isNodeAttached(state.dirCountEls.get(d.dirId))) return false;
+    if (state.isBothDirs) {
+      for (let i = 0; i < state.dirs.length; i++) {
+        const d = state.dirs[i];
+        if (d.stopCount > 0 && !isNodeAttached(state.dirCountEls.get(d.dirId))) return false;
+      }
     }
     return true;
   },
@@ -435,23 +439,19 @@
       }
     }
 
-    const nextHeaderHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t);
-    if (nextHeaderHtml !== state.lastHeaderCountHtml) {
-      state.headerCountEl.innerHTML = nextHeaderHtml;
-      state.lastHeaderCountHtml = nextHeaderHtml;
-    }
-
+    const nextHeaderHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, t, allActiveVehicles);
+    if (nextHeaderHtml !== state.lastHeaderCountHtml) { state.headerCountEl.innerHTML = nextHeaderHtml; state.lastHeaderCountHtml = nextHeaderHtml; }
+    state.headerCountEl.classList?.toggle?.('is-estimated', window.TransitUtils.allEstimatedVehicles(allActiveVehicles));
     for (let dIdx = 0; dIdx < state.dirs.length; dIdx++) {
       const d = state.dirs[dIdx];
       if (d.stopCount === 0) continue;
-
       const dirBuses = busesByDir.get(d.dirId) || [];
-      const nextDirCountHtml = this._renderSchematicActiveCountHtml(dirBuses.length, t);
-      if (nextDirCountHtml !== d.lastActiveCountHtml) {
+      if (state.isBothDirs) {
+        const nextDirCountHtml = this._renderSchematicActiveCountHtml(dirBuses.length, t, dirBuses);
         const countEl = state.dirCountEls.get(d.dirId);
         if (!countEl || countEl.isConnected === false) return false;
-        countEl.innerHTML = nextDirCountHtml;
-        d.lastActiveCountHtml = nextDirCountHtml;
+        countEl.classList?.toggle?.('is-estimated', window.TransitUtils.allEstimatedVehicles(dirBuses));
+        if (nextDirCountHtml !== d.lastActiveCountHtml) { countEl.innerHTML = nextDirCountHtml; d.lastActiveCountHtml = nextDirCountHtml; }
       }
 
       const { dockedBusesByStop, transitBusesBySegment } = this._placeSchematicVehicles(
@@ -599,18 +599,9 @@
 
       const { busesByDir, precomputedMatches } = this._assignSchematicVehiclesToDirs(dirDescs, allActiveVehicles);
       const totalStops = allDirs.reduce((acc, d) => acc + (d.stops?.length || 0), 0);
-      const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, window.TransitUtils.t);
+      const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, window.TransitUtils.t, allActiveVehicles);
 
-      let html = `
-        <div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">
-          ${this._renderSchematicHeader({
-            lineColor,
-            lineData,
-            lineKey,
-            titleText: window.TransitUtils.t('timeline.bothSummary', { dirs: allDirs.length, stops: totalStops }),
-            activeCount: allActiveVehicles.length,
-            t: window.TransitUtils.t
-          })}
+      let html = `<div class="schematic-container" style="--schematic-line-color:${this.esc(lineColor)};">${this._renderSchematicHeader({ lineColor, lineData, lineKey, titleText: window.TransitUtils.t('timeline.bothSummary', { dirs: allDirs.length, stops: totalStops }), activeCount: allActiveVehicles.length, activeVehicles: allActiveVehicles, t: window.TransitUtils.t })}
 
           <!-- Direction Jump Navigator Bar for Schematic -->
           <div class="stops-directions-nav stops-directions-nav--spaced">
@@ -689,7 +680,7 @@
       lastDockedHtml: new Map(),
       lastSegmentHtml: new Map()
     };
-    const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, window.TransitUtils.t);
+    const lastHeaderCountHtml = this._renderSchematicActiveCountHtml(allActiveVehicles.length, window.TransitUtils.t, allActiveVehicles);
     const placementOut = {
       activeCountHtml: '',
       lastDockedHtml: singleDesc.lastDockedHtml,
@@ -704,6 +695,7 @@
           lineKey,
           titleText: dirName,
           activeCount: allActiveVehicles.length,
+          activeVehicles: allActiveVehicles,
           t: window.TransitUtils.t
         })}
     `;

@@ -208,8 +208,8 @@
         const dVal = hasSamples ? (Number(h.avgDelay) || 0) : null;
         const pctHeight = hasSamples ? Math.max(6, Math.min(100, Math.round((Math.abs(dVal) / safeMax) * 100))) : 6;
         const tone = !hasSamples ? 'none' : (dVal >= 3.5 ? 'bad' : (dVal >= 1.5 ? 'mid' : 'good'));
-        const delayLabel = hasSamples ? this.formatSignedDelay(dVal, 'm') : '-';
-        const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: this.formatSignedDelay(dVal), pct: h.latePercentage, n: h.sampleCount });
+        const delayLabel = hasSamples ? this.formatSignedDelay(dVal, 'm', { dec: true }) : '-';
+        const tooltip = this.t('dades.hourlyBarTip', { win: h.timeWindow, d: this.formatSignedDelay(dVal, ' min', { dec: true }), pct: h.latePercentage, n: h.sampleCount });
         return `
           <div class="hourly-bar-col" title="${this.esc(tooltip)}">
             <div class="hourly-bar-track">
@@ -224,7 +224,7 @@
       const tableRowsHtml = serviceHours.map(h => {
         const hasSamples = (Number(h.sampleCount) || 0) > 0;
         const dVal = hasSamples ? (Number(h.avgDelay) || 0) : null;
-        const delayText = hasSamples ? this.formatSignedDelay(dVal) : '—';
+        const delayText = hasSamples ? this.formatSignedDelay(dVal, ' min', { dec: true }) : '—';
         const lateText = hasSamples ? `${h.latePercentage ?? 0}%` : '—';
         const countText = (Number(h.sampleCount) || 0).toLocaleString(loc);
         return `
@@ -337,8 +337,8 @@
             </thead>
             <tbody>
               ${displayedLines.map((l, i) => {
-                const avgStr = this.formatSignedDelay(l.avgDelay);
-                const maxStr = this.formatSignedDelay(l.maxDelay);
+                const avgStr = this.formatSignedDelay(l.avgDelay, ' min', { dec: true });
+                const maxStr = this.formatSignedDelay(l.maxDelay, ' min', { dec: true });
                 const onTime = l.onTimePercentage !== null && l.onTimePercentage !== undefined && Number.isFinite(Number(l.onTimePercentage))
                   ? Number(l.onTimePercentage)
                   : null;
@@ -458,7 +458,7 @@
             ${st.criticalHour && st.criticalHour !== '--' && Number(st.criticalHourAvgDelay) >= 1.5 ? `
               <div class="bottleneck-hour-badge" title="${this.esc(this.t('dades.criticalHourTip', { d: st.criticalHourAvgDelay }))}">
                 <span class="badge-time">${this.esc(st.criticalHour)}</span>
-                <span class="badge-delay">(${this.formatSignedDelay(st.criticalHourAvgDelay, 'm')})</span>
+                <span class="badge-delay">(${this.formatSignedDelay(st.criticalHourAvgDelay, 'm', { dec: true })})</span>
               </div>
             ` : (isSevereStop ? `<span class="observatori-stop-uniform">${this.esc(this.t('dades.stopsUniform'))}</span>` : `<span class="observatori-stop-punctual">${this.esc(this.t('dades.stopsPunctual'))}</span>`)}
           </td>
@@ -511,7 +511,7 @@
                     <span class="observatori-group-count">(${lineStops.length} ${this.esc(this.t(lineStops.length === 1 ? 'dades.stopOne' : 'dades.stopMany'))})</span>
                   </div>
                   <div class="observatori-group-header-right">
-                    <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong class="${Number(lineAvg) >= 3 ? 'u-text-danger' : 'u-text-warning'}">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1 })}</strong></span>
+                    <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong class="${Number(lineAvg) >= 3 ? 'u-text-danger' : 'u-text-warning'}">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1, dec: true })}</strong></span>
                     <span class="observatori-group-slowest">${this.esc(this.t('dades.groupSlowest'))} <strong class="u-text-brand">#${slowestStop.overallRank}</strong> (${this.esc(slowestStop.stopName)})</span>
                   </div>
                 </div>

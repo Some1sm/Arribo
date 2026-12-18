@@ -705,7 +705,7 @@ async function testSourcesEmptyStateAndFallbacks() {
 
     assert.equal(summary.textContent, '1 operadors · 1 línies');
     assert.ok(grid.innerHTML.includes('GPS en temps real'));
-    assert.ok(grid.innerHTML.includes('Actualitzat 2026-10-01'));
+    assert.ok(grid.innerHTML.includes('Actualitzat 01/10/2026'));
   }
 
   ok('sources.js handles empty catalogs, HTTP/network/null errors with XSS escaping, and missing ArriboI18n fallbacks');

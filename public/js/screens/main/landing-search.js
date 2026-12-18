@@ -583,6 +583,11 @@
     const lines = itemsToRender.filter(r => r.isLine);
     const stops = itemsToRender.filter(r => !r.isLine);
 
+    const normalizeDisplayName = (s) => String(s || '')
+      .replace(/\bSant Vicenc\b/g, 'Sant Vicenç')
+      .replace(/\bCircuït\b/g, 'Circuit')
+      .replace(/\s+-(?=\S)/g, ' – ');
+
     const renderLineItem = (r) => {
       const color = safeColor(r.lineColor);
       const ink = window.TransitUtils?.contrastInk?.(color) || '#ffffff';
@@ -591,11 +596,11 @@
           <div class="search-result-left">
             <span class="search-result-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(r.lineCode)}</span>
             <div class="search-result-info">
-              <div class="search-result-name">${this.esc(r.lineName)}</div>
+              <div class="search-result-name">${this.esc(normalizeDisplayName(r.lineName))}</div>
               <div class="search-result-zone">${this.esc(r.zone || r.agency || window.TransitUtils.t('app.searchLineFallback'))}</div>
             </div>
           </div>
-          <span class="search-result-action">${this.esc(window.TransitUtils.t('app.searchSwitch'))}</span>
+          <span class="search-result-action">${this.esc(window.TransitUtils.t(this.activeLineId ? 'app.searchSwitch' : 'app.searchView'))}</span>
         </div>
       `;
     };

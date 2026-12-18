@@ -29,6 +29,7 @@
     'about.howPrivTitle': "Privacy & open data",
     'about.howPrivDesc': "Your favourite stops, language, theme, and filters stay on your device. We never collect personal data or user locations. Full operator attributions live on the Data sources page.",
     'sources.pageTitle': "Data sources & attributions | Arribo!",
+    'sources.headerPill': "Sources",
     'sources.heroTitle': "Data sources & attributions",
     'sources.heroIntro': "Public transport operators, real-time feeds, GTFS schedules, basemaps and integrated fares used in Arribo!",
     'sources.operatorsHeading': "Transport operators",

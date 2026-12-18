@@ -208,9 +208,12 @@
       if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
       return;
     }
+    const langCode = window.ArriboI18n?.lang || 'ca';
+    const loc = langCode === 'en' ? 'en-GB' : (langCode === 'es' ? 'es-ES' : 'ca-ES');
+    const fmt = (n) => Number(n || 0).toLocaleString(loc);
     const busText = estimated > 0
-      ? window.TransitUtils.t('netMap.busesSplit', { total, live, estimated })
-      : window.TransitUtils.t('netMap.busesLive', { total, live });
+      ? window.TransitUtils.t('netMap.busesSplit', { total: fmt(total), live: fmt(live), estimated: fmt(estimated) })
+      : window.TransitUtils.t('netMap.busesLive', { total: fmt(total), live: fmt(live) });
     const full = scope + busText + trainText;
     badge.textContent = full;
     if (fullEl) fullEl.textContent = full;
@@ -397,7 +400,7 @@
     const allSelected = opsList.length > 0 && opsList.every(o => !state.hiddenOps.has(o.id));
     toggleBtn.dataset.action = allSelected ? 'deselect' : 'select';
     toggleBtn.textContent = allSelected
-      ? window.TransitUtils.t('netMap.deselectAll', null, 'Desseleccionar-ho tot')
+      ? window.TransitUtils.t('netMap.deselectAll', null, 'Desmarca-ho tot')
       : window.TransitUtils.t('netMap.selectAll', null, 'Seleccionar-ho tot');
   },
 

@@ -7,8 +7,8 @@
   const dict = {
     'plan.pickOriginBanner': "Fes clic al mapa per marcar l'origen",
     'plan.pickDestBanner': "Fes clic al mapa per marcar la destinació",
-    'plan.moreOptions': "Més opcions (Horari, a peu, trajectes)",
-    'plan.lessOptions': "Menys opcions (Amagar detalls)",
+    'plan.moreOptions': "Més opcions",
+    'plan.lessOptions': "Menys opcions",
     'plan.streetInCity': "Carrer a {city}",
     'plan.streetBadge': "Carrer",
     'plan.geoUnavailable': "La geolocalització no està disponible al teu navegador. Escriu o selecciona un origen manualment.",

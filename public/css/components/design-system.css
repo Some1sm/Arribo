@@ -84,8 +84,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  padding: 5px 7px;
+  min-width: 36px;
+  min-height: 32px;
+  padding: 5px 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface-elevated);
   color: var(--text-secondary);
@@ -398,7 +399,7 @@ body.network-map-fullscreen-open { overflow: hidden; }
 }
 .sources-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 0.9rem;
 }
 .source-card {
@@ -434,6 +435,9 @@ body.network-map-fullscreen-open { overflow: hidden; }
   white-space: nowrap;
   flex-shrink: 0;
 }
+.source-card-meta[data-tier="is-gps"] .source-card-tier { color: var(--status-live); background: var(--status-live-tint); border-color: var(--status-live); }
+.source-card-meta[data-tier="is-live"] .source-card-tier { color: var(--status-scheduled); background: var(--status-scheduled-tint); border-color: var(--status-scheduled); }
+.source-card-meta[data-tier="is-estimated"] .source-card-tier { color: var(--status-estimated); background: var(--status-estimated-tint); border-color: var(--status-estimated); }
 .source-card-attribution {
   font-size: 0.84rem;
   color: var(--text-secondary);

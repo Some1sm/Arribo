@@ -252,8 +252,8 @@ body.network-map-filter-open {
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   border-radius: var(--radius-full);
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -360,6 +360,13 @@ body.network-map-filter-open {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+@media (min-width: 560px) {
+  .network-map-filter-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 0.2rem 0.45rem;
+  }
 }
 .network-map-filter-row {
   display: flex;

@@ -642,9 +642,9 @@ function makeEl(extra = {}) {
       { hour: '23', timeWindow: '23:00-23:59', avgDelay: 0, latePercentage: 0, sampleCount: 0 }
     ];
     const chartHtml = app.renderHourlyCongestionChart(serviceHours, 5, 'ca-ES');
-    assert.ok(chartHtml.includes('<span class="hourly-bar-val">-2.5m</span>'), 'negative hourly bar shows signed -2.5m label');
+    assert.ok(chartHtml.includes('<span class="hourly-bar-val">-2,5m</span>'), 'negative hourly bar shows signed -2,5m label');
     assert.ok(chartHtml.includes('<div class="hourly-bar-fill op-fill-good" data-bar-h="50"></div>'), 'negative hourly bar scales height with Math.abs and uses op-fill-good');
-    assert.ok(chartHtml.includes('<td>-2.5 min</td>'), 'accessible hourly table preserves negative delay');
+    assert.ok(chartHtml.includes('<td>-2,5 min</td>'), 'accessible hourly table preserves negative delay');
     assert.ok(chartHtml.includes('<span class="hourly-bar-val">0m</span>'), 'zero delay with samples shows 0m');
     assert.ok(chartHtml.includes('<span class="hourly-bar-val">-</span>') && chartHtml.includes('op-fill-none'), 'unsampled hour uses - and op-fill-none');
     assert.ok(!chartHtml.includes('+-'), 'hourly chart never produces +- formatting');
@@ -928,9 +928,9 @@ function makeEl(extra = {}) {
       ], 5, app.locale());
       assert.ok(!chartHtml.includes('+-'), `${lang}: hourly chart tooltip never renders +-`);
       assert.ok(!chartHtml.includes('+0 min'), `${lang}: hourly chart tooltip never renders +0 min`);
-      assert.ok(chartHtml.includes('-4.5 min'), `${lang}: negative hourly delay renders -4.5 min`);
+      assert.ok(chartHtml.includes(lang === 'en' ? '-4.5 min' : '-4,5 min'), `${lang}: negative hourly delay renders signed localized decimal`);
       assert.ok(chartHtml.includes('0 min'), `${lang}: zero hourly delay renders 0 min`);
-      assert.ok(chartHtml.includes('+2.5 min'), `${lang}: positive hourly delay renders +2.5 min`);
+      assert.ok(chartHtml.includes(lang === 'en' ? '+2.5 min' : '+2,5 min'), `${lang}: positive hourly delay renders signed localized decimal`);
       assert.match(chartHtml, /11:00 - 12:00[^"]*—/, `${lang}: empty hour tooltip renders em-dash`);
 
       // Rail hourly chart: negative (-1.2), zero (0), positive (+4.5)

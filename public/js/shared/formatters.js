@@ -233,6 +233,25 @@
     const suffix = o.suffix ?? '%';
     return `${res.text}${suffix}`;
   }
+  function isEstimatedVehicle(b) {
+    if (!b) return false;
+    const id = String(b.vehicleRef || b.vehicleId || '');
+    return Boolean(b.isGhostVehicle || b.isTheoretical || (!b.isRealTime && b.isEstimated) || id.startsWith('EST_'));
+  }
+  function formatFriendlyBusLabel(b, translate = t) {
+    const dep = b?.tripStartTime || b?.departureTime;
+    if (dep && /^\d{1,2}:\d{2}/.test(String(dep).trim())) {
+      return translate('timeline.plannedDep', { time: String(dep).trim().slice(0, 5) });
+    }
+    const m = String(b?.vehicleId || '').match(/^EST_[^_]+_[^_]+_(\d{2})(\d{2})$/);
+    return m ? translate('timeline.plannedDep', { time: `${m[1]}:${m[2]}` }) : translate('timeline.plannedBus');
+  }
+  function allEstimatedVehicles(list) {
+    return Array.isArray(list) && list.length > 0 && list.every(isEstimatedVehicle);
+  }
+  function normalizeDisplayLineName(s) {
+    return String(s || '').replace(/\bSant Vicenc\b/g, 'Sant Vicenç').replace(/\bCircuït\b/g, 'Circuit').replace(/\s+-(?=\S)/g, ' – ');
+  }
   Object.assign(shared, {
     t,
     esc,
@@ -252,6 +271,10 @@
     formatTimeHHMM,
     formatSignedDelay,
     formatPct,
-    resolveDirection
+    resolveDirection,
+    isEstimatedVehicle,
+    formatFriendlyBusLabel,
+    allEstimatedVehicles,
+    normalizeDisplayLineName
   });
 })(typeof window !== 'undefined' ? window : globalThis);

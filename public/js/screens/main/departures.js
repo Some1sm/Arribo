@@ -441,9 +441,9 @@
       } else if (dep.delayDiscarded) {
         // The operator published an impossible delay: say so, never "on time".
         pillLabel = window.TransitUtils.t('trainPopup.delayDiscarded');
-      } else if (dep.delayMins === null || dep.delayMins === undefined) {
-        // No live delay for this departure: timetable only, never "on time".
-        pillLabel = dep.isRealTime ? window.TransitUtils.t('trainPopup.noDelay') : window.TransitUtils.t('dep.scheduled');
+      } else if (dep.delayMins === null || dep.delayMins === undefined || !dep.isRealTime || dep.delayStatus === 'scheduled') {
+        // No live delay for this departure (or backend sent delayMins: 0 on scheduled-only): never "on time".
+        pillLabel = (dep.isRealTime && (dep.delayMins === null || dep.delayMins === undefined)) ? window.TransitUtils.t('trainPopup.noDelay') : window.TransitUtils.t('dep.scheduled');
       } else {
         pillLabel = delayText;
       }
@@ -453,7 +453,7 @@
 
       const pillClass = isRegulating
         ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
-        : ((isTomorrow || isFirstToday) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (dep.delayStatus || 'on-time'))));
+        : ((isTomorrow || isFirstToday || !dep.isRealTime) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (dep.delayStatus || 'on-time'))));
 
       const cleanDest = (dep.destination || window.TransitUtils.t('common.destination')).replace(/^Cap a\s+/i, '').trim() || window.TransitUtils.t('common.destination');
       let subtextHtml = '';

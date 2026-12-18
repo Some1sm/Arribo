@@ -130,6 +130,9 @@ body[data-dades-view="monthly"] #observatori-methodology-details { display: none
   cursor: pointer;
   transition: border-color var(--transition-fast), background var(--transition-fast);
 }
+.dades-health-pill.is-measured {
+  border-color: var(--border-strong);
+}
 .dades-health-pill:hover {
   border-color: var(--brand);
   background: var(--brand-tint);

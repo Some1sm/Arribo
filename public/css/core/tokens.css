@@ -16,6 +16,7 @@
 
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   /* Theme Identity */
   --theme-name: 'dark';
 
@@ -158,6 +159,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   /* Theme Identity */
   --theme-name: 'light';
 

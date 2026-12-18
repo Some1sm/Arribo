@@ -249,7 +249,9 @@
   renderLandingHeader() {
     // Header pill: every line the app follows (Mataró's and the train lines).
     const countEl = document.getElementById('header-lines-count');
-    if (countEl) countEl.textContent = window.ArriboI18n ? window.ArriboI18n.t('header.linesCount', { n: this.pickerLines().length }) : `${this.pickerLines().length} línies`;
+    const loc = { en: 'en-GB', es: 'es-ES' }[window.ArriboI18n?.lang] || 'ca-ES';
+    const pickerCountFmt = this.pickerLines().length.toLocaleString(loc);
+    if (countEl) countEl.textContent = window.ArriboI18n ? window.ArriboI18n.t('header.linesCount', { n: pickerCountFmt }) : `${pickerCountFmt} línies`;
     const ops = this.catalogOperators();
     this.renderLandingFeatures(ops);
     window.TransitUtils?.renderFooterSources?.(ops);
@@ -662,7 +664,7 @@
                   <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(window.TransitUtils.t('landing.followLine', { code: l.code }))}">
                     <span class="landing-line-badge"${this.lineAttr(l)}>${this.esc(l.code)}</span>
                     <span class="landing-line-info">
-                      <span class="landing-line-title">${this.esc(lineName(l))}</span>
+                      <span class="landing-line-title">${this.esc(String(lineName(l) || '').replace(/\bSant Vicenc\b/g, 'Sant Vicenç').replace(/\bCircuït\b/g, 'Circuit').replace(/\s+-(?=\S)/g, ' – '))}</span>
                       <span class="landing-line-operator">
                         <span>${this.esc(l.agency || op.name)}</span>
                         <span>•</span>

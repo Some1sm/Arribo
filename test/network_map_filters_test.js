@@ -1742,7 +1742,7 @@ function runTests() {
     app.renderNetworkMapFilter();
     btn.dispatchClick();
     assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'all operators selected sets dataset.action=deselect');
-    assert.equal(opsToggleAllBtn.textContent, 'Desseleccionar-ho tot', 'fallback deselect-all label applied without ArriboI18n');
+    assert.equal(opsToggleAllBtn.textContent, 'Desmarca-ho tot', 'fallback deselect-all label applied without ArriboI18n');
 
     // Click to deselect all operators (full list)
     const opsSetsBeforeToggle = opsEl.innerHTMLSetCount;
@@ -1778,7 +1778,7 @@ function runTests() {
     assert.equal(fresh.TransitCookies.getJSON('arribo_netmap_filter', null), null, 'select-all clears filter cookie when empty');
     assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === true), 'all operator checkboxes checked after select-all');
     assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'action flips back to deselect');
-    assert.equal(opsToggleAllBtn.textContent, 'Desseleccionar-ho tot');
+    assert.equal(opsToggleAllBtn.textContent, 'Desmarca-ho tot');
     assert.equal(countEl.hidden, true);
     assert.equal(resetBtn.hidden, true);
 

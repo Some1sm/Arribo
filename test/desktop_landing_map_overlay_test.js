@@ -452,7 +452,7 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   const mobileMapWindow = rule(mobile, 'body.is-landing-view .landing-map-window') || '';
   const mobileMapWindowSubtract = /height:\s*clamp\([^,]+,\s*calc\(100dvh\s*-\s*(\d+)px\)/.exec(mobileMapWindow);
   assert.ok(mobileMapWindowSubtract && Number(mobileMapWindowSubtract[1]) >= 450, 'mobile .landing-map-window uses clamp() with enough subtraction for discovery sheet peek');
-  assert.ok(/repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(rule(mobile, 'body.is-landing-view .landing-lines-grid') || ''), 'mobile .landing-lines-grid uses 2-column grid');
+  assert.ok(/grid-template-columns:\s*1fr\b/.test(rule(mobile, 'body.is-landing-view .landing-lines-grid') || ''), 'mobile .landing-lines-grid uses 1-column grid so titles stay readable');
   const lineOperator = rule(css, '.landing-line-operator') || '';
   assert.ok(/display:\s*block/.test(lineOperator) && !/display:\s*flex/.test(lineOperator), '.landing-line-operator uses block layout for ellipsis truncation');
   assert.ok(/white-space:\s*nowrap/.test(lineOperator) && /overflow:\s*hidden/.test(lineOperator) && /text-overflow:\s*ellipsis/.test(lineOperator), '.landing-line-operator keeps nowrap, hidden overflow, and ellipsis');

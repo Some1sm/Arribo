@@ -135,6 +135,7 @@
   font-weight: 700;
   line-height: 1.2;
 }
+.schematic-bus-active-count.is-estimated { color: var(--status-estimated); background: var(--status-estimated-tint); }
 
 .schematic-spine-wrapper {
   position: relative;

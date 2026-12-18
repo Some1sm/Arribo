@@ -105,7 +105,7 @@ console.log('🧪 Testing phone-width layout rules...');
     ['.peak-hours-grid', '310px'],
     ['.landing-lines-grid', '280px'],
     ['.landing-favorites-grid,\n.landing-nearby-grid', '280px'],
-    ['.sources-grid', '290px']
+    ['.sources-grid', '340px']
   ]) {
     const r = allRules(css, sel);
     assert.ok(r.includes(`minmax(min(100%, ${minPx}), 1fr)`), `${sel} clamps minimum track width with min(100%, ${minPx})`);

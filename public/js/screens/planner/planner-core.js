@@ -229,6 +229,9 @@ class PlannerPageApp {
     try {
       this.mapController = new TransitMap('plan-map');
       if (this.mapController && this.mapController.map) {
+        if (typeof this.mapController.map.setView === 'function') {
+          this.mapController.map.setView([41.72, 1.82], 8);
+        }
         this.mapController.map.on('click', (e) => this.handleMapPickClick(e));
       }
     } catch (err) {

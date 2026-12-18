@@ -250,6 +250,10 @@
   },
 
   updateSoundIcons() {
+    const btn = document.getElementById('btn-sound');
+    if (btn && typeof btn.setAttribute === 'function') {
+      btn.setAttribute('aria-pressed', this.soundEnabled ? 'true' : 'false');
+    }
     const on = document.getElementById('sound-icon-on');
     const off = document.getElementById('sound-icon-off');
     if (on && off) {

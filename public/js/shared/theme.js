@@ -201,6 +201,11 @@
   function initHeaderSettingsMenu() {
     const doc = global.document;
     if (!doc || typeof doc.getElementById !== 'function') return;
+    const plat = String((global.navigator && (global.navigator.userAgentData?.platform || global.navigator.platform || global.navigator.userAgent)) || '');
+    if (plat && !/mac|iphone|ipad|ipod/i.test(plat)) {
+      const kbd = doc.querySelector?.('.search-shortcut-hint kbd');
+      if (kbd) kbd.textContent = 'Ctrl';
+    }
     const wrap = doc.getElementById('header-settings-wrap');
     const btn = doc.getElementById('btn-header-settings');
     const menu = doc.getElementById('header-settings-menu');

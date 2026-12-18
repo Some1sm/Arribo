@@ -484,12 +484,14 @@
       const affectedStops = d.affectedStops ? this.decodeHtml(d.affectedStops) : '';
       const description = this.decodeHtml(d.description);
       const searchText = [title, affectedLines, affectedCities, description].join('\0').toLowerCase();
+      const isRail = d.mode === 'rail' || d.mode === 'metro' || d.mode === 'tram' || /\b(rodalies|renfe|fgc|tram|metro)\b/i.test(`${affectedCities} ${title}`);
+      const iconSvg = isRail ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16M12 3v8m-4 8-2 3m10 0-2-3"/></svg>' : CANONICAL_BUS_ICON_SVG;
+      const opLabel = affectedCities || (/^L[1-8]\b/i.test(affectedLines) ? 'Mataró Bus' : '');
+      const langAttr = /\b(circulaci[oó]n|ferroviaria|tramo|mediante|servicios de la l[ií]nea|hasta nuevo aviso)\b/i.test(`${title} ${description}`) ? ' lang="es"' : '';
       const cardHtml = `<div class="disruption-item-card">`
-        + `<div class="disruption-header-row"><span class="disruption-title">⚠️ ${this.esc(title)}</span>`
-        + `${d.affectedCities ? `<span class="disruption-tag">📍 ${this.esc(affectedCities)}</span>` : ''}</div>`
-        + `${d.affectedLines ? `<div class="disruption-lines-badge">${CANONICAL_BUS_ICON_SVG} ${this.esc(affectedLines)}</div>` : ''}`
-        + `${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(affectedStops)}</div>` : ''}`
-        + `<div class="disruption-body-text">${this.esc(description)}</div></div>`;
+        + `<div class="disruption-header-row"><span class="disruption-title"${langAttr}>⚠️ ${this.esc(title)}</span>${opLabel ? `<span class="disruption-tag">${this.esc(opLabel)}</span>` : ''}</div>`
+        + `${d.affectedLines ? `<div class="disruption-lines-badge">${iconSvg} ${this.esc(affectedLines)}</div>` : ''}${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(affectedStops)}</div>` : ''}`
+        + `<div class="disruption-body-text"${langAttr}>${this.esc(description)}</div></div>`;
       prepared.push({ ...d, [PREPARED_DISRUPTION]: { searchText, cardHtml } });
     }
     prepared[PREPARED_DISRUPTION_LIST] = true;

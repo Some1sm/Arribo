@@ -94,9 +94,15 @@
   padding: 0.85rem;
   font-size: 1rem;
   font-weight: 800;
-  background: #10b981;
+  color: #ffffff;
+  background: #047857;
   border-radius: var(--radius-sm);
   border: none;
   cursor: pointer;
+}
+
+.btn-alarm-dismiss:hover,
+.btn-alarm-dismiss:focus-visible {
+  background: #065f46;
 }
 

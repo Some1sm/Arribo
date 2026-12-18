@@ -155,7 +155,7 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 			"lineName", l.Get("name"),
 			"lineColor", or(l.Get("color"), "#009485"),
 			"agency", agency,
-			"zone", "🚌 Línia • "+jsString(agency),
+			"zone", jsString(agency),
 			"isTrain", false,
 		))
 	}

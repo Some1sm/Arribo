@@ -203,7 +203,7 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.ok(chartHtml.includes('<details class="hourly-chart-data-details">'), 'hourly chart includes collapsible <details> companion table');
   assert.ok(chartHtml.includes('<table class="observatori-table hourly-chart-data-table">'), 'companion data table is a semantic <table>');
   assert.ok(chartHtml.includes('<th scope="row">08:00-08:59</th>'), 'companion data table lists hour windows as row headers');
-  assert.ok(chartHtml.includes('+3.8 min') && chartHtml.includes('42%') && chartHtml.includes('120'), 'companion data table lists avg delay, late %, and sample count');
+  assert.ok(chartHtml.includes('+3,8 min') && chartHtml.includes('42%') && chartHtml.includes('120'), 'companion data table lists avg delay, late %, and sample count');
   assert.ok(!/style="/.test(chartHtml), 'renderHourlyCongestionChart introduces zero inline style attributes');
   ok('renderHourlyCongestionChart renders accessible <figure> and companion data <table> without inline styles');
 }

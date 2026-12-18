@@ -153,6 +153,10 @@ class NetworkMap extends TransitMap {
       fadeAnimation: true,
       zoomAnimation: true
     }).setView(CATALONIA_CENTER, CATALONIA_ZOOM);
+    if (typeof this.map.fitBounds === 'function' && typeof document !== 'undefined' && document.body?.classList?.contains('is-landing-view') && typeof window !== 'undefined') {
+      const isDesktop = (window.innerWidth || 1280) >= 960;
+      this.map.fitBounds([[CATALONIA_BOUNDS[0].lat, CATALONIA_BOUNDS[0].lng], [CATALONIA_BOUNDS[1].lat, CATALONIA_BOUNDS[1].lng]], { paddingTopLeft: [24, isDesktop ? 360 : 280], paddingBottomRight: [24, isDesktop ? 70 : 190], maxZoom: 9, animate: false });
+    }
 
     this.operatorNames = this.operatorNames || new Map();
     // Dedicated non-interactive Canvas for static route polylines.
@@ -161,15 +165,8 @@ class NetworkMap extends TransitMap {
     this.vehicleCanvas = createVehicleCanvas({ padding: 0.5, tolerance: 6 });
     // Dedicated interactive Canvas for gliding Mataró buses in its own pane above overlayPane.
     const busPane = typeof this.map.createPane === 'function' ? this.map.createPane('busPane') : null;
-    if (busPane?.style) {
-      busPane.style.zIndex = '410';
-      busPane.style.pointerEvents = 'none';
-    }
-    this.busCanvas = createVehicleCanvas({
-      ...(busPane ? { pane: 'busPane' } : {}),
-      padding: 0.5,
-      tolerance: 6
-    });
+    if (busPane?.style) { busPane.style.zIndex = '410'; busPane.style.pointerEvents = 'none'; }
+    this.busCanvas = createVehicleCanvas({ ...(busPane ? { pane: 'busPane' } : {}), padding: 0.5, tolerance: 6 });
     this.railRouteLayer = L.featureGroup().addTo(this.map);
     this.railRoutes = [];              // [{ agencyId, code, mode, color, path, polyline, bounds }]
     this.catalogMeta = new Map();      // "agencyId:code" -> { name, agency, mode, color, textColor, lineRef, openable }

@@ -102,6 +102,8 @@
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
+  min-width: 36px;
+  min-height: 36px;
   padding: 0.34rem 0.45rem;
   border-radius: var(--radius-xs);
   cursor: pointer;
@@ -218,6 +220,7 @@
   color: var(--status-scheduled);
   font-size: 0.78rem;
   font-weight: 700;
+  min-height: 36px;
   padding: 0.32rem 0.65rem;
   border-radius: 6px;
   cursor: pointer;
@@ -251,8 +254,8 @@
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   cursor: pointer;
   font-size: 1.1rem;

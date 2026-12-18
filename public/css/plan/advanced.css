@@ -59,6 +59,11 @@
   align-items: center;
   justify-content: space-between;
 }
+@media (max-width: 768px) {
+  .planner-time-toggle-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .planner-time-tabs { width: 100%; }
+  .planner-time-tabs .plan-time-tab { flex: 1; justify-content: center; }
+}
 
 .planner-time-tabs {
   display: flex;
@@ -70,11 +75,15 @@
   background: var(--btn-secondary-bg);
   border: 1px solid var(--btn-secondary-border);
   border-radius: var(--btn-radius-sm, 8px);
+  min-height: 36px;
   padding: 5px 11px;
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   transition: var(--btn-transition);
 }
 

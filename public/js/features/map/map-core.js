@@ -280,7 +280,7 @@ class TransitMap {
       denied: mapT('map.loc.denied', null, '📍 Ubicació blocada: permet-la des del candau 🔒 de la barra d\'adreces del navegador'),
       insecure: mapT('map.loc.insecure', null, '📍 La geolocalització només funciona per HTTPS o localhost'),
       unsupported: mapT('map.loc.unsupported', null, '📍 El teu navegador no suporta geolocalització'),
-      error: mapT('map.loc.error', null, '📍 Clica aquí per activar la teva ubicació al mapa')
+      error: mapT('map.loc.error', null, '📍 Activa la teva ubicació al mapa')
     };
     const msg = messages[state] || messages.error;
     const closeAria = escHtml(mapT('map.loc.closeAria', null, 'Tanca l\'avís'));
