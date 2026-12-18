@@ -345,8 +345,9 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g');
     const decls = {};
     for (const m of css.matchAll(re)) {
-      for (const prop of m[1].matchAll(/^\s*([a-z-]+)\s*:\s*([^;]+);/gm)) {
-        decls[prop[1].trim()] = prop[2].trim();
+      for (const raw of m[1].split(';')) {
+        const prop = /^\s*([a-z-]+)\s*:\s*(.+)$/.exec(raw.trim());
+        if (prop) decls[prop[1].trim()] = prop[2].trim();
       }
     }
     return decls;
@@ -355,6 +356,13 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
   assert.ok(consts['--target-size-min'], 'missing --target-size-min token in /* Constants */ :root');
   const minTargetPx = parsePx(consts['--target-size-min']);
   assert.ok(minTargetPx >= 24, `--target-size-min must be >= 24px, got ${consts['--target-size-min']}`);
+
+  const mobileTargetMatch = /@media\s*\(max-width:\s*768px\),\s*\(pointer:\s*coarse\)\s*\{\s*:root\s*\{([^}]*)\}\s*\}/.exec(css);
+  assert.ok(mobileTargetMatch, 'missing mobile/coarse-pointer @media override for --target-size-min');
+  const mobileTargetVal = /--target-size-min\s*:\s*([^;]+);/.exec(mobileTargetMatch[1]);
+  assert.ok(mobileTargetVal, 'missing --target-size-min inside mobile @media :root');
+  const mobileTargetPx = parsePx(mobileTargetVal[1]);
+  assert.ok(mobileTargetPx >= 40, `mobile --target-size-min must be >= 40px, got ${mobileTargetVal[1]}`);
 
   const sharedControls = [
     { selector: '.btn-share-bus', requireWidth: true, requireHeight: true },
@@ -385,7 +393,35 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
       assert.ok(wPx >= 24, `${selector} width (${wRaw} -> ${wPx}px) must be >= 24px`);
     }
   }
-  ok(`--target-size-min (${consts['--target-size-min']}) enforced on all ${sharedControls.length} shared controls`);
+
+  const mobileControls = [
+    { selector: '.btn-header-nav', requireWidth: true, requireHeight: true },
+    { selector: '.btn-icon', requireWidth: true, requireHeight: true },
+    { selector: '.sheet-toggle-btn', requireWidth: false, requireHeight: true },
+    { selector: '.plan-pref-pill', requireWidth: false, requireHeight: true },
+    { selector: '.btn-planner-map-pick', requireWidth: true, requireHeight: true },
+    { selector: '.btn-planner-swap', requireWidth: true, requireHeight: true },
+    { selector: '.observatori-page .line-filter-tab', requireWidth: false, requireHeight: true },
+    { selector: '.stop-heat-col-expand', requireWidth: true, requireHeight: true },
+    { selector: '.gps-gaps-filters .observatori-pill-btn', requireWidth: true, requireHeight: true },
+    { selector: '.network-map-filter-close', requireWidth: true, requireHeight: true },
+    { selector: '.network-map-filter-toggle-all', requireWidth: false, requireHeight: true },
+    { selector: '.network-map-filter-chip', requireWidth: false, requireHeight: true },
+    { selector: '.network-map-filter-row', requireWidth: false, requireHeight: true }
+  ];
+
+  for (const { selector, requireWidth, requireHeight } of mobileControls) {
+    const decls = ruleDecls(selector);
+    if (requireHeight) {
+      const hRaw = decls['min-height'] || decls.height;
+      assert.equal(hRaw, 'var(--target-size-min)', `${selector} must use var(--target-size-min) for mobile height`);
+    }
+    if (requireWidth) {
+      const wRaw = decls['min-width'] || decls.width;
+      assert.equal(wRaw, 'var(--target-size-min)', `${selector} must use var(--target-size-min) for mobile width`);
+    }
+  }
+  ok(`--target-size-min (${consts['--target-size-min']} desktop / ${mobileTargetVal[1].trim()} mobile) enforced on ${sharedControls.length} shared controls and ${mobileControls.length} mobile controls`);
 }
 
 console.log('🎉 ALL DESIGN SYSTEM ASSERTIONS PASSED!');

@@ -68,7 +68,7 @@
   .header-actions {
     display: flex;
     align-items: center;
-    gap: 0.2rem;
+    gap: var(--space-3);
     width: auto;
     flex: 0 0 auto;
     box-sizing: border-box;
@@ -76,11 +76,11 @@
   }
 
   .header-nav {
-    gap: 0.2rem;
+    gap: var(--space-3);
   }
 
   /* Icon-only circles on phones: the label (and its counter) would spill out
-     of 29px and cover the icons. Restored after faf972c removed it as unused. */
+     of the circular button and cover the icons. Restored after faf972c removed it as unused. */
   .btn-header-nav span:not(.nav-icon) {
     display: none;
   }
@@ -88,34 +88,41 @@
   .btn-header-nav {
     padding: 0;
     border-radius: 50%;
-    width: 29px;
-    height: 29px;
-    min-width: 29px;
+    width: var(--target-size-min);
+    height: var(--target-size-min);
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
     justify-content: center;
     flex-shrink: 0;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-header-nav svg {
+    width: 18px;
+    height: 18px;
   }
 
   .btn-icon {
     flex-shrink: 0;
-    width: 29px;
-    height: 29px;
-    min-width: 29px;
+    width: var(--target-size-min);
+    height: var(--target-size-min);
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   .btn-icon svg {
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
   }
 }
 
 @media (max-width: 480px) {
-  .btn-header-nav {
-    padding: 0;
-    border-radius: 50%;
-    width: 29px;
-    height: 29px;
-    min-width: 29px;
-    justify-content: center;
+  .brand-badge-pill,
+  #header-city-pill {
+    display: none !important;
   }
 
   .global-search-input {
@@ -124,8 +131,9 @@
   }
 }
 
-@media (max-width: 360px) {
-  #header-city-pill {
-    display: none !important;
+@media (max-width: 400px) {
+  .header-actions,
+  .header-nav {
+    gap: var(--space-2);
   }
 }
