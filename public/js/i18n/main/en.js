@@ -601,7 +601,12 @@
     'line.reorderResetCard': "Reset order from {card}",
     'line.reorderResetDone': "Section order reset to default",
     'modal.hubToggleCollapse': "Show fewer connections",
-    'modal.hubToggleExpand': "Show {count} more connections"
+    'modal.hubToggleExpand': "Show {count} more connections",
+    'header.subtitleSingle': "Mataró Bus Urbà live",
+    'landing.defaultZone': "Mataró Urban",
+    'index.pageTitle': "Arribo! | Live public transport in Catalonia",
+    'netMap.fleetPillAria': "Live fleet status",
+    'zones.radiusAria': "Radius in metres"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

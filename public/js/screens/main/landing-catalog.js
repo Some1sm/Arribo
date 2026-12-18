@@ -700,7 +700,7 @@
                   <span class="landing-line-info">
                     <span class="landing-line-title">${this.esc(s.stopName || s.name)}</span>
                     <span class="landing-line-operator">
-                      <span>${this.esc(s.zone || 'Mataró Urbà')}${s.code && !s.isTrain ? ` • ${this.esc(window.TransitUtils.t('landing.codeLabel', { code: s.code }))}` : ''}</span>
+                      <span>${this.esc(s.zone || window.TransitUtils.t('landing.defaultZone'))}${s.code && !s.isTrain ? ` • ${this.esc(window.TransitUtils.t('landing.codeLabel', { code: s.code }))}` : ''}</span>
                       ${s.directionText ? `<span>• ${this.esc(s.directionText)}</span>` : ''}
                     </span>
                   </span>

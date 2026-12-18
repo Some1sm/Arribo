@@ -140,21 +140,31 @@
     ['i18nPlaceholder', 'placeholder'],
     ['i18nTitle', 'title'],
     ['i18nAriaLabel', 'aria-label'],
-    ['i18nHref', 'href']
+    ['i18nHref', 'href'],
+    ['i18nTooltip', 'data-tooltip']
   ];
 
   function attrSelector(attr) {
     return `[data-${attr.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}]`;
   }
 
+  function matchedElements(root, selector) {
+    const out = [];
+    if (typeof root?.matches === 'function' && root.matches(selector)) out.push(root);
+    if (typeof root?.querySelectorAll === 'function') {
+      root.querySelectorAll(selector).forEach(el => out.push(el));
+    }
+    return out;
+  }
+
   function readTarget(el, prop) {
-    if (prop === 'aria-label') return el.getAttribute?.('aria-label');
+    if (prop === 'aria-label' || prop === 'data-tooltip') return el.getAttribute?.(prop);
     if (prop === 'href') return el.getAttribute?.('href') ?? el.href;
     return el[prop];
   }
 
   function writeTarget(el, prop, value) {
-    if (prop === 'aria-label') el.setAttribute('aria-label', value);
+    if (prop === 'aria-label' || prop === 'data-tooltip') el.setAttribute(prop, value);
     else if (prop === 'href') {
       if (typeof el.setAttribute === 'function') el.setAttribute('href', value);
       el.href = value;
@@ -162,10 +172,10 @@
   }
 
   function snapshotOriginals(root = global.document) {
-    if (!root?.querySelectorAll) return;
+    if (!root?.querySelectorAll && typeof root?.matches !== 'function') return;
     for (const [attr, prop] of TARGETS) {
       const origKey = `${attr}Ca`;
-      root.querySelectorAll(attrSelector(attr)).forEach(el => {
+      matchedElements(root, attrSelector(attr)).forEach(el => {
         if (el.dataset[origKey] === undefined) {
           el.dataset[origKey] = readTarget(el, prop) ?? '';
         }
@@ -214,7 +224,8 @@
       snapshotOriginals(root);
       for (const [attr, prop] of TARGETS) {
         const origKey = `${attr}Ca`;
-        root.querySelectorAll(attrSelector(attr)).forEach(el => {
+        matchedElements(root, attrSelector(attr)).forEach(el => {
+          if (prop === 'aria-label' && typeof el.getAttribute === 'function' && el.getAttribute('aria-label') === null) return;
           const key = el.dataset[attr];
           const value = lang === 'ca' ? el.dataset[origKey] : (STRINGS[lang]?.[key] ?? el.dataset[origKey]);
           if (readTarget(el, prop) !== value) writeTarget(el, prop, value);

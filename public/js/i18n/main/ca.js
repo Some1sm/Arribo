@@ -461,7 +461,9 @@
     'line.reorderResetCard': "Restablir ordre des de {card}",
     'line.reorderResetDone': "Ordre de seccions restablert",
     'modal.hubToggleCollapse': "Mostrar menys connexions",
-    'modal.hubToggleExpand': "Mostrar {count} connexions més"
+    'modal.hubToggleExpand': "Mostrar {count} connexions més",
+    'header.subtitleSingle': "Mataró Bus Urbà en directe",
+    'landing.defaultZone': "Mataró Urbà"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

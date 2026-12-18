@@ -249,7 +249,7 @@
     let expiredHtml = '';
     if (data.cutoverWarning) {
       const cw = data.cutoverWarning;
-      const lang = window.ArriboI18n?.getLang?.() || 'ca';
+      const lang = window.ArriboI18n?.lang || 'ca';
       const msg = (cw.notices && (cw.notices[lang] || cw.notices.ca))
         || window.TransitUtils.t(cw.noticeKey || 'schedule.cutoverNote', {
           agency: data.agency || '',

@@ -108,7 +108,7 @@
     if (coordsEl) coordsEl.textContent = isGhost
       ? window.TransitUtils.t('veh.theoPos', { lat: `${b.lat.toFixed(5)}°`, lon: `${b.lon.toFixed(5)}°` })
       : (b.coordinatesFormatted || `${b.lat.toFixed(5)}° N, ${b.lon.toFixed(5)}° E`);
-    if (bearingEl) bearingEl.textContent = `${b.compass?.label || 'N/A'} (${b.bearing || 0}°)`;
+    if (bearingEl) bearingEl.textContent = `${b.compass?.label || window.TransitUtils.t('veh.noData')} (${b.bearing || 0}°)`;
     // Speed honesty: only show a km/h figure for a real finite measurement;
     // synthetic/estimated vehicles or a missing speed read as unknown, never a
     // fabricated number. Source-side fabrication (mataroSiriClient.js:319) is

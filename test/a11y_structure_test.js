@@ -917,7 +917,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   const pillInner = pillMatch[2];
   assert.equal(getAttr(pillAttrs, 'aria-expanded'), 'false', '#network-map-fleet-pill starts collapsed');
   assert.ok(getAttr(pillAttrs, 'aria-label'), '#network-map-fleet-pill declares an initial aria-label before counts load');
-  assert.equal(getAttr(pillAttrs, 'data-i18n-aria-label'), null, '#network-map-fleet-pill omits data-i18n-aria-label so cleared label is not re-added');
+  assert.equal(getAttr(pillAttrs, 'data-i18n-aria-label'), 'netMap.fleetPillAria', '#network-map-fleet-pill binds netMap.fleetPillAria for pre-load localization');
 
   // Static #network-map-fleet-badge must be outside #network-map-fleet-pill
   assert.ok(/<span\b[^>]*\bid="network-map-fleet-badge"[^>]*>/.test(indexHtml), 'index.html contains #network-map-fleet-badge');
