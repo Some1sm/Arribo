@@ -141,6 +141,7 @@
     bindAccessibleTooltip,
     refreshMarkerPopup: s.refreshMarkerPopup,
     clearMarkerPopupState: s.clearMarkerPopupState,
+    renderScrollableRegion: s.renderScrollableRegion,
 
     // Combobox
     attachCombobox: s.attachCombobox,

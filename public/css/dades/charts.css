@@ -126,6 +126,21 @@
   box-sizing: border-box;
 }
 
+.hourly-chart-container:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.hourly-chart-track {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex: 1 0 auto;
+  min-width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+}
+
 .hourly-bar-col {
   flex: 1 1 0;
   min-width: 28px;
