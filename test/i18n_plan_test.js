@@ -39,7 +39,7 @@ function loadI18nAndUtils(opts = {}) {
   const loadedScripts = [];
   const headChildren = [];
   const currentScript = {
-    src: '/js/i18n/i18n.js?v=9.4.230',
+    src: '/js/i18n/i18n.js?v=9.4.231',
     getAttribute(attr) { return attr === 'src' ? this.src : null; }
   };
 
@@ -706,13 +706,13 @@ async function run() {
     });
     env.documentObj.addEventListener('arribo:lang', ev => langEvents.push(ev.detail.lang));
     await env.sandbox.ArriboI18n.ready;
-    assert.deepEqual(env.loadedScripts, ['/js/i18n/common/ca.js?v=9.4.230', '/js/i18n/main/ca.js?v=9.4.230'], 'Initial boot only fetches declared ca namespaces');
+    assert.deepEqual(env.loadedScripts, ['/js/i18n/common/ca.js?v=9.4.231', '/js/i18n/main/ca.js?v=9.4.231'], 'Initial boot only fetches declared ca namespaces');
 
     await env.sandbox.ArriboI18n.setLang('es');
     assert.equal(env.sandbox.ArriboI18n.lang, 'es');
     assert.equal(sampleEl.textContent, STRINGS.es['modal.stopBadge']);
     assert.equal(env.loadedScripts.length, 4, 'Switching to es loads declared es namespaces once');
-    assert.deepEqual(env.loadedScripts.slice(2), ['/js/i18n/common/es.js?v=9.4.230', '/js/i18n/main/es.js?v=9.4.230']);
+    assert.deepEqual(env.loadedScripts.slice(2), ['/js/i18n/common/es.js?v=9.4.231', '/js/i18n/main/es.js?v=9.4.231']);
     assert.equal(langEvents[langEvents.length - 1], 'es', 'arribo:lang dispatched for es');
 
     // Switching back to ca and again to es must reuse cached dictionaries with zero new fetches

@@ -44,7 +44,7 @@
     'picker.allNetworks': "Totes les xarxes",
     'picker.headerTitle': "Explorador de línies",
     'picker.headerSubtitle': "{n} línies de {m} operadors: {ops}",
-    'picker.headerSearch': "🔍 Cerca per línia o operador (ex: L1, R1, S2, FGC)...",
+    'picker.headerSearch': "Cerca línia o operador...",
     'picker.allLines': "Totes les línies",
     'picker.noLines': "Cap línia trobada",
     'picker.noLinesHint': "Prova amb un altre codi o nom de línia.",

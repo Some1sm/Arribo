@@ -111,6 +111,18 @@
   color: var(--c10-primary);
   opacity: 1;
 }
+@media (max-width: 480px) {
+  .sched-seg-btn {
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.35rem 0.3rem;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    white-space: normal;
+    text-align: center;
+    min-height: 36px;
+  }
+}
 .sched-controls-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

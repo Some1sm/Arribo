@@ -121,6 +121,7 @@
   color: var(--text-secondary);
   border: 1px solid var(--border-strong);
   cursor: pointer;
+  text-decoration: none;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
   white-space: nowrap;
 }
