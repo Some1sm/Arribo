@@ -45,6 +45,7 @@ const (
 	railChangeSec           = 180              // minimum change between trains
 	railChangeWalkMaxM      = 400              // a change may walk to another station this far
 	railWalkDetour          = streetWalkDetour // straight-line distance to walking distance
+	railDefaultMaxWalkM     = 2000.0           // default max walking distance when omitted or non-positive
 	railPlanMaxResults      = 5                // itineraries returned
 	railEndpointNearM       = 2500.0           // stations considered around a point
 	railEndpointPerOp       = 3                // nearest stations per operator around a point
@@ -94,6 +95,17 @@ func walkSecsFor(m, speed float64) float64 {
 		return 0
 	}
 	return math.Round(m * railWalkDetour / speed * 60)
+}
+
+func effectiveRailMaxWalk(maxWalk float64) float64 {
+	if !isFinite(maxWalk) || maxWalk <= 0 {
+		return railDefaultMaxWalkM
+	}
+	return maxWalk
+}
+
+func railWalkExceedsMax(straightM, maxWalk float64) bool {
+	return math.Round(straightM*railWalkDetour) > maxWalk
 }
 
 type railTransferSpot struct {
@@ -211,8 +223,10 @@ func reachableTransferSpots(cache map[string][]railReachableSpot, key string, la
 
 // combineRailLegs builds direct and one-change journeys from the legs that
 // leave an origin station (first) and those that reach a destination
-// station (second). speed is walking metres per minute.
-func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64, preference string) []railItin {
+// station (second). speed is walking metres per minute; maxWalk is the
+// detour-adjusted walking distance budget in metres.
+func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed, maxWalk float64, preference string) []railItin {
+	maxWalk = effectiveRailMaxWalk(maxWalk)
 	leastWalking := preference == "least_walking"
 	var out []railItin
 	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
@@ -224,6 +238,9 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 		o, ok1 := endOf(origins, l.Agency, l.BoardStop)
 		d, ok2 := endOf(dests, l.Agency, l.AlightStop)
 		if !ok1 || !ok2 || l.BoardKey == l.AlightKey {
+			continue
+		}
+		if railWalkExceedsMax(o.WalkM+d.WalkM, maxWalk) {
 			continue
 		}
 		leave := l.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
@@ -243,6 +260,9 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 			if !ok {
 				continue
 			}
+			if railWalkExceedsMax(o.WalkM, maxWalk) {
+				continue
+			}
 			leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
 			if leave < depart {
 				continue
@@ -254,6 +274,9 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 			var bestArrive int64
 			fAlight := f.alightAt()
 			for _, r := range reach {
+				if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
+					break
+				}
 				g := &groups[r.idx]
 				if g.key == f.BoardKey {
 					continue
@@ -273,6 +296,9 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 					}
 					sl := g.legs[i]
 					if second[sl.idx].Trip == f.Trip {
+						continue
+					}
+					if railWalkExceedsMax(o.WalkM+r.walk+sl.destWalk, maxWalk) {
 						continue
 					}
 					if leastWalking {
@@ -302,10 +328,11 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 
 // combineRailLegs3 builds 2-transfer (3-leg) journeys: origin -> bridge -> dest,
 // used when 0-1 transfer routing finds no connection (e.g. during line cuts).
-func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed float64, preference string) []railItin {
+func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed, maxWalk float64, preference string) []railItin {
 	if len(first) == 0 || len(middle) == 0 || len(second) == 0 {
 		return nil
 	}
+	maxWalk = effectiveRailMaxWalk(maxWalk)
 	leastWalking := preference == "least_walking"
 	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
 		e, ok := m[agency+"\x00"+stop]
@@ -317,12 +344,15 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		return nil
 	}
 
-	// Pair each middle leg with its best valid second leg, indexed by m.BoardKey.
+	// Pair each middle leg with its Pareto-optimal valid second legs (arrival
+	// vs walking distance), indexed by m.BoardKey, so a faster higher-walk
+	// second transfer cannot discard a shorter-walk alternative that fits maxWalk.
 	type tail struct {
 		midIdx, secIdx int
 		boardAt        int64
 		walk2          float64
-		tailWalk       float64 // walk2 + dest.WalkM
+		destWalk       float64
+		tailWalk       float64 // walk2 + destWalk
 		arrive         int64
 	}
 	tailsByKey := map[string][]tail{}
@@ -333,12 +363,21 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 			continue
 		}
 		reach := reachableTransferSpots(secReachCache, m.AlightKey, m.AlightLat, m.AlightLon, secSpots, speed)
-		bestSecIdx := -1
-		var bestWalk2 float64
-		var bestTailWalk float64
-		var bestArrive int64
+		var cands []tail
+		dominatedByCands := func(minArr int64, minWalk2, minTailWalk float64) bool {
+			for _, c := range cands {
+				if c.walk2+c.destWalk <= minTailWalk &&
+					(c.arrive < minArr || (c.arrive == minArr && c.walk2 <= minWalk2)) {
+					return true
+				}
+			}
+			return false
+		}
 		mAlight := m.alightAt()
 		for _, r := range reach {
+			if railWalkExceedsMax(r.walk, maxWalk) {
+				break
+			}
 			g := &secGroups[r.idx]
 			if g.key == m.BoardKey {
 				continue
@@ -346,34 +385,65 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 			ready := mAlight + railChangeSec + r.walkSecs
 			idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
 			for i := idx; i < len(g.legs); i++ {
-				if bestSecIdx >= 0 {
-					if leastWalking {
-						minWalk := r.walk + g.minDestWalk[i]
-						if minWalk > bestTailWalk || (minWalk == bestTailWalk && g.minArrive[i] >= bestArrive) {
-							break
-						}
-					} else if g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestWalk2) {
-						break
-					}
+				if dominatedByCands(g.minArrive[i], r.walk, r.walk+g.minDestWalk[i]) {
+					break
 				}
 				sl := g.legs[i]
 				if second[sl.idx].Trip == m.Trip {
 					continue
 				}
-				if leastWalking {
-					candWalk := r.walk + sl.destWalk
-					if bestSecIdx < 0 || candWalk < bestTailWalk || (candWalk == bestTailWalk && sl.arrive < bestArrive) {
-						bestSecIdx, bestWalk2, bestTailWalk, bestArrive = sl.idx, r.walk, candWalk, sl.arrive
-					}
-				} else if bestSecIdx < 0 || sl.arrive < bestArrive || (sl.arrive == bestArrive && r.walk < bestWalk2) {
-					bestSecIdx, bestWalk2, bestArrive = sl.idx, r.walk, sl.arrive
+				if railWalkExceedsMax(r.walk+sl.destWalk, maxWalk) {
+					continue
 				}
+				cand := tail{
+					midIdx:   mi,
+					secIdx:   sl.idx,
+					boardAt:  m.boardAt(),
+					walk2:    r.walk,
+					destWalk: sl.destWalk,
+					tailWalk: r.walk + sl.destWalk,
+					arrive:   sl.arrive,
+				}
+				if dominatedByCands(cand.arrive, cand.walk2, cand.walk2+cand.destWalk) {
+					continue
+				}
+				n := 0
+				for _, c := range cands {
+					if cand.walk2+cand.destWalk <= c.walk2+c.destWalk &&
+						(cand.arrive < c.arrive || (cand.arrive == c.arrive && cand.walk2 <= c.walk2)) {
+						continue
+					}
+					cands[n] = c
+					n++
+				}
+				cands = append(cands[:n], cand)
 			}
 		}
-		if bestSecIdx >= 0 {
-			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], tail{
-				midIdx: mi, secIdx: bestSecIdx, boardAt: m.boardAt(), walk2: bestWalk2, tailWalk: bestTailWalk, arrive: bestArrive,
+		if len(cands) > 1 {
+			slices.SortStableFunc(cands, func(a, b tail) int {
+				if a.arrive != b.arrive {
+					if a.arrive < b.arrive {
+						return -1
+					}
+					return 1
+				}
+				if a.walk2 != b.walk2 {
+					if a.walk2 < b.walk2 {
+						return -1
+					}
+					return 1
+				}
+				if a.destWalk < b.destWalk {
+					return -1
+				}
+				if a.destWalk > b.destWalk {
+					return 1
+				}
+				return 0
 			})
+		}
+		if len(cands) > 0 {
+			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], cands...)
 		}
 	}
 	if len(tailsByKey) == 0 {
@@ -431,6 +501,9 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		if !ok {
 			continue
 		}
+		if railWalkExceedsMax(o.WalkM, maxWalk) {
+			continue
+		}
 		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
 		if leave < depart {
 			continue
@@ -444,6 +517,9 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		var bestArrive int64
 		fAlight := f.alightAt()
 		for _, r := range reach {
+			if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
+				break
+			}
 			g := &midGroups[r.idx]
 			if g.key == f.BoardKey {
 				continue
@@ -463,6 +539,9 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 				}
 				tl := g.tails[i]
 				if middle[tl.midIdx].Trip == f.Trip || second[tl.secIdx].Trip == f.Trip {
+					continue
+				}
+				if railWalkExceedsMax(o.WalkM+r.walk+tl.walk2+tl.destWalk, maxWalk) {
 					continue
 				}
 				totalWalk := r.walk + tl.walk2
@@ -1091,7 +1170,8 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 		}
 		return ends
 	}
-	limit := math.Min(railEndpointNearM, maxWalk)
+	maxWalk = effectiveRailMaxWalk(maxWalk)
+	limit := math.Min(railEndpointNearM, maxWalk/railWalkDetour)
 	snap := getCatalogSearchSnapshot()
 	dLat := (limit / 110574.0) * 1.05
 	cosLat := math.Cos(lat * math.Pi / 180)
@@ -1126,7 +1206,8 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 				}
 				seenStop[k] = true
 				m := distM(lat, lon, st.lat, st.lon)
-				if m > limit {
+				walkM := math.Round(m)
+				if m > limit || railWalkExceedsMax(m, maxWalk) || railWalkExceedsMax(walkM, maxWalk) {
 					continue
 				}
 				byOp[st.agency.ID] = append(byOp[st.agency.ID], nearEnd{
@@ -1134,7 +1215,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 						Agency: st.agency.ID, StopID: st.stopID, Name: st.name,
 						Lat: st.lat, Lon: st.lon,
 						PointLat: lat, PointLon: lon, PointName: name,
-						WalkM: math.Round(m),
+						WalkM: walkM,
 					},
 					lineCount: len(st.lines),
 				})
@@ -1226,7 +1307,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if speed <= 0 {
 		speed = 80
 	}
-	maxWalk := orF(jsNumber(args.Get("maxWalkingDistance")), 2000)
+	maxWalk := effectiveRailMaxWalk(orF(jsNumber(args.Get("maxWalkingDistance")), railDefaultMaxWalkM))
 	now := railPlanNow()
 	depNum := jsNumber(args.Get("departUnix"))
 	depart := now
@@ -1480,7 +1561,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		}
 		first = applyLiveRailDelays(first, now)
 		second = applyLiveRailDelays(second, now)
-		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed, preference)
+		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
 		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			if len(bridgeByAgency) > 0 {
@@ -1566,7 +1647,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					}
 					if midErr == nil && len(middle) > 0 {
 						middle = applyLiveRailDelays(middle, now)
-						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed, preference)
+						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed, maxWalk, preference)
 					}
 				}
 			}
